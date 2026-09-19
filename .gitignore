@@ -1,0 +1,6 @@
+# Einmalige Quelldateien der Migration - bereits nach data/archive bzw. data/profile.md übernommen
+/Trainingsplan 2.xlsx
+/handoff-metabolism.md
+
+# Lokale, sessionspezifische Berechtigungen
+.claude/settings.local.json
