@@ -6,7 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/post_write_training_log.sh\""
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/post_write_training_log.sh\"",
+            "if": "Edit(**/training_log.csv)"
           }
         ]
       }
