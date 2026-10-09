@@ -4,3 +4,6 @@
 
 # Lokale, sessionspezifische Berechtigungen
 .claude/settings.local.json
+
+# Python-Bytecode der Helfer/Tests
+__pycache__/
