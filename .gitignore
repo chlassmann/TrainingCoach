@@ -5,5 +5,10 @@
 # Lokale, sessionspezifische Berechtigungen
 .claude/settings.local.json
 
+# Laufzeitdateien des Log-Watchers (tools/watch_copilot_logs.ps1)
+data/inbox/watch.log
+data/inbox/watch.log.old
+data/inbox/.watch.lock
+
 # Python-Bytecode der Helfer/Tests
 __pycache__/
