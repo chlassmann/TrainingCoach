@@ -9,6 +9,9 @@
 data/inbox/watch.log
 data/inbox/watch.log.old
 data/inbox/.watch.lock
+# Log des ereignisgesteuerten Starters (tools/watch_copilot_logs_events.ps1)
+data/inbox/watcher.log
+data/inbox/watcher.log.old
 
 # Python-Bytecode der Helfer/Tests
 __pycache__/
