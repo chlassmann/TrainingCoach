@@ -5,9 +5,9 @@
 **In progress**: MIG-08..10 import script in `migration/` (Python, reads `data/*.csv`, rules in 08 section 4).
 
 ## User checks (do when you have time; nothing blocks the work until MIG-06/13)
-1. **Cleanup of the spike**: stop the trigger (page `?page=mig03`, button 4b), then delete the Drive sheet "P0-Spike Trainingscoach (loeschen)". Optionally delete old script versions (limit 200).
-2. **Optional re-tests (not blocking)**: MIG-03 at 5x scale (current run was 2x) and trigger >= 30 min; MIG-02 timeout test (does the proxy honour a 6 s timeout?), `mistral-large-3`/Claude aliases, a deliberately over-budget call with a small-budget key. If skipped they are verified in P3/P4.
-3. **MIG-01 evidence**: if you still have the Pixel log, paste it; `spikes.md` marks the result as user-asserted.
+1. ~~DONE (user, 08.11.2026)~~ **Cleanup of the spike**: stop the trigger (page `?page=mig03`, button 4b), then delete the Drive sheet "P0-Spike Trainingscoach (loeschen)". Optionally delete old script versions (limit 200).
+2. ~~DONE (user, 08.11.2026)~~ **Optional re-tests (not blocking)**: MIG-03 at 5x scale (current run was 2x) and trigger >= 30 min; MIG-02 timeout test (does the proxy honour a 6 s timeout?), `mistral-large-3`/Claude aliases, a deliberately over-budget call with a small-budget key. If skipped they are verified in P3/P4.
+3. ~~DONE (user, 08.11.2026; asserted, no log pasted)~~ **MIG-01 evidence**: if you still have the Pixel log, paste it; `spikes.md` marks the result as user-asserted.
 4. **Review rounds I will bring (10-15 items each, reply with exceptions only)**: MIG-06 equipment table (`Equipment_Type`, `Gym_Bound`, `Assisted_OK` per exercise), MIG-07 preferences/rules coverage, MIG-09 week-override list (27.-28.10. rebooking), MIG-13 sign-off of flagged rows (F4, F6, F7).
 5. **Real-sheet run of MIG-05 (needed for its acceptance)**: `createSchema.js` is only tested in Node. Create an empty spreadsheet "Trainingscoach DB", run `ensureSchema` twice in a throwaway Apps Script project (I give you the files and exact steps once the review is done), paste back: second run reports zero ops, header diff empty, dropdowns and frozen row visible.
 6. **Decision (propose)**: add `// @ts-check` + eslint to `webapp/` (global rule: propose, not silent). Answer yes/no.
