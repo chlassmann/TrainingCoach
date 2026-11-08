@@ -58,8 +58,9 @@ must come from a corrected version; per-set logging (D9) makes the filter exact.
 
 ## Open questions for the user (checkpoint)
 Q1 answered: private account (D11). Q2 answered: < 30 EUR/month (D12).
-Q3 phone / OS / browser — localStorage persistence in the googleusercontent iframe.
-Q4 search API for research (LiteLLM web search vs Brave/Tavily key vs PubMed-only).
+Q3 answered: Android / Pixel / Chrome (D20). Q4 answered: all reasonable sources combined (D21).
+User changes to SCR-04 after checkpoint 1: D15–D19 (free-text weight, no equipment hint, no
+connectivity/timing header, skip/add sets and exercises, free-text new exercises).
 
 ## Template for one item (all sections)
 `### <ID> <Name>` → Purpose (1–2 lines) → Details (table or bullets) → Depends on (IDs) → Open points.

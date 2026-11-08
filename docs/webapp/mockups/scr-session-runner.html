@@ -16,33 +16,40 @@ h1{font-size:16px;margin:0}
 .chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 10px;font-size:12px;background:var(--card2);border:1px solid var(--ln);min-height:28px;white-space:nowrap}
 .chip.btn{min-height:48px;cursor:pointer}
 .dot{width:10px;height:10px;border-radius:50%;background:var(--gr);display:inline-block;flex:none}
-.dot.s-sending{background:var(--am);animation:pu 1s infinite}.dot.s-saved{background:var(--ac)}.dot.s-error{background:var(--rd)}
+.dot.s-sending{background:var(--am);animation:pu 1s infinite}.dot.s-error{background:var(--rd)}
 .dw{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;flex:none;cursor:default}
 .dw.err{cursor:pointer}
 @keyframes pu{50%{opacity:.35}}
-.bar{height:6px;background:var(--card2);border-radius:3px;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;background:var(--bl)}
 #timer{display:none;background:#12372a;border-bottom:1px solid #1f6b4d;padding:6px 12px;align-items:center;gap:8px}
 #timer b{font-size:20px;font-variant-numeric:tabular-nums}
 #tabs{display:flex;gap:6px;padding:6px 12px;overflow-x:auto}
 #tabs button{flex:none;min-height:48px;font-size:13px}
 #tabs button.on{background:var(--bl);color:#04121f;border-color:var(--bl);font-weight:700}
+#tabs button.sk{text-decoration:line-through;opacity:.6}
+#tabs button.add{border-style:dashed;color:var(--bl)}
 main{flex:1;overflow-y:auto;padding:0 12px 72px}
 .card{background:var(--card);border:1px solid var(--ln);border-radius:16px;padding:12px;margin-bottom:10px}
 .card h2{font-size:17px;margin:0}
 .mu{color:var(--mu);font-size:12px}
 .badge{font-size:11px;border-radius:6px;padding:2px 7px;background:#3b2f10;color:var(--am);border:1px solid #6b5217;white-space:nowrap}
 .badge.ki{background:#1c2b44;color:var(--bl);border-color:#2f4d7a}.badge.rule{background:#12372a;color:var(--ac);border-color:#1f6b4d}
-.srow{display:flex;align-items:center;gap:8px;padding:0 0 0 0;min-height:48px;border-top:1px solid var(--ln)}
+.srow{display:flex;align-items:center;gap:8px;min-height:48px;border-top:1px solid var(--ln)}
 .srow.done{opacity:.85}.srow .n{width:24px;font-weight:700;color:var(--mu)}
+.srow.skipped{opacity:.55}.srow.skipped s{color:var(--mu)}
 .val{font-variant-numeric:tabular-nums;font-weight:600}
 .act{background:var(--card2);border-radius:14px;padding:10px;margin-top:8px;border:1px solid var(--bl)}
-.stp{display:flex;align-items:center;gap:8px;margin:3px 0}.stp .lab{width:50px;font-size:12px;color:var(--mu)}
+.stp{display:flex;align-items:center;gap:6px;margin:3px 0}.stp .lab{width:50px;font-size:12px;color:var(--mu)}
 .stp .v{flex:1;text-align:center;font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
-.stp button{width:56px;font-size:22px;padding:0}
+.stp button{width:48px;font-size:22px;padding:0}
+.wi,.fld{background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-radius:12px;font:inherit}
+.wi{flex:1;min-width:0;height:48px;text-align:center;font-size:20px;font-weight:700;padding:0 4px}
+.fld{width:100%;height:48px;padding:0 12px;margin:6px 0}
+.hint{display:none;font-size:11px;color:var(--am);margin:0 0 2px 56px}
 .chips{display:flex;gap:6px}.chips button{flex:1;min-height:48px;font-weight:700;padding:0}
 .chips button.on{background:var(--ac);color:#05160d;border-color:var(--ac)}
 .chips button.tgt{border-color:var(--bl);box-shadow:inset 0 0 0 1px var(--bl)}
 .ok{width:100%;height:64px;font-size:20px;font-weight:800;background:var(--ac);color:#05160d;border:0;border-radius:16px;margin-top:8px}
+.acts{display:flex;gap:8px;margin-top:8px}.acts button{flex:1;font-size:13px}
 .note{border-radius:12px;padding:10px;margin:8px 0;font-size:13px}
 .n-rule{background:#12372a;border:1px solid #1f6b4d}.n-cal{background:#3b2f10;border:1px solid #6b5217}
 .tg{display:flex;align-items:center;gap:10px;min-height:48px}
@@ -54,6 +61,7 @@ main{flex:1;overflow-y:auto;padding:0 12px 72px}
 .sheet.show{display:flex}
 .sheet .in{background:var(--card);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto}
 .alt{display:block;width:100%;text-align:left;margin:8px 0;padding:10px 12px;min-height:56px}
+.sug{display:block;width:100%;text-align:left;margin:6px 0;min-height:48px}
 textarea{width:100%;background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-radius:12px;padding:10px;font:inherit;min-height:64px}
 #dev{margin-top:14px;width:390px;background:#141b22;border:1px dashed var(--ln);border-radius:14px;padding:10px;color:var(--mu);font-size:12px}
 #dev .row{flex-wrap:wrap;margin-top:6px}#dev button{min-height:48px;font-size:12px}#dev button.on{background:var(--bl);color:#04121f}
@@ -62,11 +70,8 @@ textarea{width:100%;background:var(--bg);color:var(--tx);border:1px solid var(--
 <div id="phone">
  <header>
   <div class="row"><h1>Push · Sa 07.11.</h1><span class="sp"></span>
-   <span class="chip" id="wk">Woche: Chest 7/12 · Triceps 7/12</span></div>
-  <div class="row" style="margin-top:6px">
-   <span class="chip" id="conn"></span><span class="chip btn" id="queue" style="display:none">0 offen</span><span class="sp"></span>
-   <span class="mu" id="el">23 / 75 Min</span></div>
-  <div class="bar"><i id="elbar" style="width:31%"></i></div>
+   <span class="chip" id="wk"></span></div>
+  <div class="row" id="hrow2" style="margin-top:6px;display:none"><span class="chip btn" id="queue">0 offen</span><span class="sp"></span></div>
  </header>
  <div id="timer" class="row"><span class="mu">Pause</span><b id="tt">2:30</b><span class="sp"></span>
   <button id="tadd">+30 s</button><button id="tskip">Überspringen</button></div>
@@ -76,21 +81,27 @@ textarea{width:100%;background:var(--bg);color:var(--tx);border:1px solid var(--
  <div class="sheet" id="sheet"><div class="in" id="sheetin"></div></div>
 </div>
 
-<div id="dev"><b>Dev: Verbindung simulieren</b> (nur Mock-up)
- <div class="row"><button data-c="online" class="on">online</button><button data-c="weak">schwach</button><button data-c="offline">offline</button>
+<div id="dev"><b>Dev: Speichern simulieren</b> (nur Mock-up, nicht Teil der App)
+ <div class="row"><button data-c="online" class="on">Speichern normal</button><button data-c="offline">Speichern hängt (kein Netz)</button>
  <button id="fail">nächsten Sendevorgang fehlschlagen lassen</button></div></div>
 
 <script>
 const fmt=(n,d=1)=>n.toFixed(d).replace('.',',');
 const rnd=(w,s=2.5)=>Math.round(w/s)*s;
+const parseW=t=>/^\s*\d+([.,]\d+)?\s*$/.test(t)?parseFloat(t.replace(',','.')):null;
+const EXLIST=['Overhead Cable Triceps Extension','Triceps Pushdown (Seil)','Skull Crusher (SZ-Stange)','Triceps Dips (Maschine)','Pec Deck (tiefe Dehnung)','Cable Fly (tiefe Dehnung)','KH-Seitheben hinter dem Körper','Reverse Pec Deck','Incline DB Curl','Bayesian Cable Curl'];
+const ALTS={
+ bench:[{n:'Kurzhantel-Bankdrücken',d:'Gleiches Muster, KH gymübergreifend gleich',tab:'KH-Bank'},{n:'Langhantel-Schrägbankdrücken',d:'Obere Brust, gedehnte Position',tab:'Schrägbank'},{n:'Chest Press Maschine',d:'Gerät: wird Kalibrierung (neues Gerät)',tab:'Chest Press',cal:1}],
+ super:[{n:'KH-Seitheben, brustgestützt (Schrägbank)',d:'Ersetzt A1, bleibt Kurzhantel (Präferenz)',tab:'Supersatz A',slot:'a'},{n:'Pec Deck (tiefe Dehnung)',d:'Ersetzt A2, gleicher Zielmuskel',tab:'Supersatz A',slot:'b'},{n:'KH-Fly auf Schrägbank',d:'Ersetzt A2, KH gymübergreifend gleich',tab:'Supersatz A',slot:'b'}],
+ incline:[{n:'Kurzhantel-Schrägbankdrücken beidarmig',d:'Gleiches Muster, KH gymübergreifend gleich',tab:'Incline'},{n:'Langhantel-Schrägbankdrücken',d:'Obere Brust, gedehnte Position',tab:'Schrägbank'},{n:'Schrägbank-Chest-Press (Maschine)',d:'Gerät: wird Kalibrierung (neues Gerät)',tab:'Incline Masch.',cal:1}]};
 const S={ex:0,conn:'online',failNext:false,timer:0,tInt:null,
  ex_:[
- {name:'Barbell Bench Press',kind:'anchor',unit:'kg',step:2.5,rest:150,src:'zuletzt Elz, 01.11.: 62,5 kg × 6 @ RIR 1 → +2,5 kg (Regel)',
+ {id:'bench',tab:'Bench',topset:1,fixedDev:1,name:'Barbell Bench Press',kind:'anchor',unit:'kg',step:2.5,rest:150,src:'zuletzt Elz, 01.11.: 62,5 kg × 6 @ RIR 1 → +2,5 kg (Regel)',
   sets:[{lbl:'Top-Set',w:65,r:6,rir:null,tr:'4–6',t:'12'},{lbl:'Back-off',w:57.5,r:9,rir:null,tr:'8–10',t:'12'},{lbl:'Back-off',w:57.5,r:9,rir:null,tr:'8–10',t:'12'}],backoff:null},
- {name:'Supersatz A',kind:'super',rest:90,a:'KH-Seitheben hinter dem Körper',b:'Cable Fly (tiefe Dehnung)',
+ {id:'super',tab:'Supersatz A',name:'Supersatz A',kind:'super',rest:90,a:'KH-Seitheben hinter dem Körper',b:'Cable Fly (tiefe Dehnung)',
   src:'zuletzt Elz: 8 kg 14;15;13 · 15 kg 14;13',
   rounds:[{w:8,r:14,rir:null,w2:15,r2:12,rir2:null},{w:8,r:14,rir:null,w2:15,r2:12,rir2:null},{w:8,r:14,rir:null,solo:1},{w:8,r:14,rir:null,solo:1}]},
- {name:'Unilateral Incline Press',kind:'anchor',unit:'kg je Seite',step:2.5,rest:120,newDev:false,src:'zuletzt Elz, 31.10.: 22,5 kg je Seite, 8;8;7 @ RIR 1',
+ {id:'incline',tab:'Incline',name:'Unilateral Incline Press',kind:'anchor',unit:'kg je Seite',step:2.5,rest:120,newDev:false,src:'zuletzt Elz, 31.10.: 22,5 kg je Seite, 8;8;7 @ RIR 1',
   sets:[{lbl:'Satz',w:22.5,r:8,rir:null,tr:'8–12',t:'1'},{lbl:'Satz',w:22.5,r:8,rir:null,tr:'8–12',t:'1'}],basePending:false}
  ]};
 const ex=()=>S.ex_[S.ex];
@@ -100,69 +111,97 @@ function pending(){return allSets().filter(s=>s.st&&s.st!=='saved').length}
 function send(s){
  s.st='sending';render();
  if(S.conn==='offline'){s.st='queued';render();return}
- setTimeout(()=>{ if(S.conn==='offline'){s.st='queued'}else if(S.failNext){S.failNext=false;s.st='error'}else s.st='saved'; render()},S.conn==='weak'?3500:900);
+ setTimeout(()=>{ if(S.conn==='offline'){s.st='queued'}else if(S.failNext){S.failNext=false;s.st='error'}else s.st='saved'; render()},900);
 }
 function flush(){allSets().filter(s=>s.st==='queued').forEach(send)}
 function startTimer(sec){clearInterval(S.tInt);S.timer=sec;tick();S.tInt=setInterval(()=>{S.timer--;tick()},1000)}
 function tick(){const t=document.getElementById('timer');if(S.timer<=0){clearInterval(S.tInt);t.style.display='none';return}
  t.style.display='flex';document.getElementById('tt').textContent=Math.floor(S.timer/60)+':'+String(S.timer%60).padStart(2,'0')}
 function active(e){return items(e).findIndex(s=>!s.done)}
-function dot(s){const c=!s.st||s.st==='queued'?'':'s-'+s.st;
- const t={queued:'lokal gespeichert',sending:'wird gesendet',saved:'gesichert',error:'Fehler – tippen zum Wiederholen'}[s.st]||'';
+// D17: Speicherstatus nur sichtbar, solange etwas nicht gesichert ist
+function dot(s){if(!s.st||s.st==='saved')return '';
+ const c=s.st==='queued'?'':'s-'+s.st;
+ const t={queued:'lokal gespeichert, noch nicht gesichert',sending:'wird gesendet',error:'Fehler – tippen zum Wiederholen'}[s.st]||'';
  return `<span class="dw ${s.st==='error'?'err':''}" ${s.st==='error'?'data-retry="1"':''} title="${t}"><span class="dot ${c}"></span></span>`}
 function chipsRir(cur,tgt,key){return `<div class="chips">${[0,1,2,3,4].map(i=>`<button data-rir="${key}:${i}" class="${cur===i?'on':''} ${(cur===null&&tgt.includes(String(i)))?'tgt':''}">${i}</button>`).join('')}</div>`}
-function stepper(lab,val,key,unit){return `<div class="stp"><span class="lab">${lab}</span><button data-st="${key}:-1">−</button><span class="v">${val}</span><button data-st="${key}:1">+</button><span class="mu" style="width:40px">${unit}</span></div>`}
+function stepper(lab,val,key,unit){return `<div class="stp"><span class="lab">${lab}</span><button data-st="${key}:-1">−</button><span class="v">${val}</span><button data-st="${key}:1">+</button><span class="mu" style="width:34px">${unit}</span></div>`}
+// D15: Gewicht = Freitextfeld (Dezimalkomma, "Stufe 7" usw.), ±-Buttons bleiben Shortcut
+const wtext=(s,k)=>s[k+'t']!==undefined?s[k+'t']:(s[k]!=null?fmt(s[k]):'');
+const wshow=(s,k='w')=>s[k]!=null?fmt(s[k]):(s[k+'t']||'–');
+const nonNum=(s,k='w')=>s[k]==null&&!!(s[k+'t']||'').trim();
+function stepperW(lab,s,k,unit){const bad=nonNum(s,k);
+ return `<div class="stp"><span class="lab">${lab}</span><button data-st="${k}:-1" aria-label="weniger">−</button><input class="wi" data-wi="${k}" type="text" inputmode="decimal" autocomplete="off" aria-label="${lab}" placeholder="z. B. 57,5" value="${wtext(s,k).replace(/"/g,'&quot;')}"><button data-st="${k}:1" aria-label="mehr">+</button><span class="mu" style="width:34px">${unit}</span></div>
+ <div class="hint" id="h_${k}" style="display:${bad?'block':'none'}">kein Zahlenwert – zählt nicht für Progression</div>`}
+
+function footer(e){const done=items(e).every(s=>s.done);
+ return `<div class="acts"><button id="addset">Satz +</button>${done?'':'<button id="skipex">Übung überspringen</button>'}</div>`}
 
 function renderAnchor(e){
  const ai=active(e);let h='';
- h+=`<div class="card"><div class="row"><h2>${e.name}</h2><span class="sp"></span>${e.newDev?'<span class="badge">Kalibrierung</span>':''}</div>
+ h+=`<div class="card"><div class="row"><h2>${e.name}</h2><span class="sp"></span>${e.isNew?'<span class="badge">neu – Zuordnung später</span>':''}${e.newDev?'<span class="badge">Kalibrierung</span>':''}</div>
+ ${e.unplanned?'<div class="mu">ungeplante Übung</div>':''}
  <div class="mu">${e.newDev?'Neues Gerät: nicht in Progression/Ermüdung · Startgewicht Regel: −15 % vom anderen Gerät':e.src}</div>
- <div class="tg"><span class="sw ${e.newDev?'on':''}" id="swNew"></span><span>Gerät neu?</span><span class="mu">${e.name.startsWith('Barbell')?'(Langhantel: nie neu)':''}</span></div>`;
+ ${e.note?`<div class="mu">Notiz: ${e.note.replace(/</g,'&lt;')}</div>`:''}
+ ${e.isNew?'<div class="mu" style="color:var(--am)">nicht zugeordnet: zählt noch nicht zum Wochenvolumen</div>':''}
+ ${e.custom?'':`<div class="tg"><span class="sw ${e.newDev?'on':''}" id="swNew"></span><span>Gerät neu?</span></div>`}`;
  if(e.basePending)h+=`<div class="note n-cal"><b>Das ist deine Basis, passt?</b><br><span class="mu">Satz 1 „Einstellen“ geloggt, Satz 2 wird neu berechnet.</span><div class="row" style="margin-top:8px"><button id="baseYes" class="sp" style="background:var(--ac);color:#05160d">Ja, weiter</button><button id="baseNo" class="sp">Anpassen</button></div></div>`;
  e.sets.forEach((s,i)=>{
-  const lbl=e.newDev&&i===0?'Einstellen':s.lbl;
-  if(s.done){h+=`<div class="srow done"><span class="n">${i+1}</span><span class="val">${fmt(s.w)} kg × ${s.r} @ RIR ${s.rir}</span><span class="mu">${lbl}</span><span class="sp"></span>${dot(s)}</div>`;
+  const lbl=e.newDev&&i===0?'Einstellen':s.lbl;const xtra=s.extra?' · ungeplant':'';
+  if(s.skipped){h+=`<div class="srow skipped"><span class="n">${i+1}</span><span class="val"><s>${wshow(s)} kg × ${s.tr}</s></span><span class="mu">übersprungen</span><span class="sp"></span>${dot(s)}</div>`}
+  else if(s.done){h+=`<div class="srow done"><span class="n">${i+1}</span><span class="val">${wshow(s)} kg × ${s.r} @ RIR ${s.rir}</span><span class="mu">${lbl}${xtra}</span>${nonNum(s)?'<span class="badge">kein Zahlenwert</span>':''}<span class="sp"></span>${dot(s)}</div>`;
    if(i===0&&e.backoff)h+=`<div class="note n-rule"><span class="badge rule">Regel, sofort</span> Back-off-Vorschlag: <b>${fmt(e.backoff.w)} kg</b> (${e.backoff.p} % von ${fmt(s.w)} kg, auf 2,5-kg-Schritte gerundet) – in Satz 2–3 vorbefüllt</div>`}
   else if(i===ai&&!e.basePending){
-   h+=`<div class="act"><div class="row"><b>Satz ${i+1} · ${lbl}</b><span class="sp"></span><span class="mu">Ziel ${s.tr} Wdh. @ RIR ${s.t.split('').join('–')}</span></div>
-   ${stepper('Gewicht',fmt(s.w),'w',e.unit==='kg'?'kg':'kg/S.')}${stepper('Wdh.',s.r,'r','Wdh.')}
+   h+=`<div class="act"><div class="row"><b>Satz ${i+1} · ${lbl}${xtra}</b><span class="sp"></span><span class="mu">Ziel ${s.tr} Wdh. @ RIR ${s.t.split('').join('–')}</span></div>
+   ${stepperW('Gewicht',s,'w',e.unit==='kg'?'kg':'kg/S.')}${stepper('Wdh.',s.r,'r','Wdh.')}
    <div class="mu" style="margin:4px 0 2px">RIR (Tippen nötig)</div>${chipsRir(s.rir,s.t,'x')}
-   <button class="ok" id="ok" ${s.rir===null?'disabled':''}>Satz OK</button></div>`}
-  else h+=`<div class="srow"><span class="n">${i+1}</span><span class="val">${fmt(s.w)} kg × ${s.tr}</span><span class="mu">${lbl}</span><span class="sp"></span>${dot(s)}</div>`;
+   <button class="ok" id="ok" ${s.rir===null?'disabled':''}>Satz OK</button>
+   <div class="acts"><button data-skipset="1">Überspringen</button></div></div>`}
+  else h+=`<div class="srow"><span class="n">${i+1}</span><span class="val">${wshow(s)} kg × ${s.tr}</span><span class="mu">${lbl}${xtra}</span><span class="sp"></span>${dot(s)}</div>`;
  });
- if(e.sets.every(s=>s.done))h+=`<div class="note n-rule">Übung fertig. Weiter mit der nächsten Übung (Tab oben).</div>`;
- return h+'</div>'}
+ if(e.sets.every(s=>s.done))h+=`<div class="note n-rule">${e.skipped?'Übung übersprungen.':'Übung fertig.'} Weiter mit der nächsten Übung (Tab oben).</div>`;
+ return h+footer(e)+'</div>'}
 
 function renderSuper(e){
- const ai=active(e);let h=`<div class="card"><div class="row"><h2>${e.name}</h2><span class="sp"></span><span class="chip">Runde ${ai<0?4:ai+1}/4</span></div>
+ const ai=active(e);const N=e.rounds.length;let h=`<div class="card"><div class="row"><h2>${e.name}</h2><span class="sp"></span><span class="chip">Runde ${ai<0?N:ai+1}/${N}</span></div>
  <div class="mu">A1 ${e.a} · A2 ${e.b}<br>${e.src}</div>`;
  e.rounds.forEach((s,i)=>{
-  const txt=s.solo?`${fmt(s.w)} × ${s.r} <span class="mu">solo</span>`:`${fmt(s.w)} × ${s.r} | ${fmt(s.w2)} × ${s.r2}`;
-  if(s.done)h+=`<div class="srow done"><span class="n">R${i+1}</span><span class="val">${txt} <span class="mu">RIR ${s.rir}${s.solo?'':' | '+s.rir2}</span></span><span class="sp"></span>${dot(s)}</div>`;
+  const txt=s.solo?`${wshow(s)} × ${s.r} <span class="mu">solo</span>`:`${wshow(s)} × ${s.r} | ${wshow(s,'w2')} × ${s.r2}`;
+  if(s.skipped)h+=`<div class="srow skipped"><span class="n">R${i+1}</span><span class="val"><s>${wshow(s)} × ${s.r}${s.solo?'':' | '+wshow(s,'w2')+' × '+s.r2}</s></span><span class="mu">übersprungen</span><span class="sp"></span>${dot(s)}</div>`;
+  else if(s.done)h+=`<div class="srow done"><span class="n">R${i+1}</span><span class="val">${txt} <span class="mu">RIR ${s.rir}${s.solo?'':' | '+s.rir2}</span></span><span class="sp"></span>${dot(s)}</div>`;
   else if(i===ai){
-   h+=`<div class="act"><b>Runde ${i+1}</b> <span class="mu">${s.solo?'nur A1 (solo)':'A1 dann A2, ein OK pro Runde'}</span>
-   <div class="half"><b>A1</b> <span class="mu">${e.a}</span>${stepper('kg',fmt(s.w),'w','kg')}${stepper('Wdh.',s.r,'r','Wdh.')}${chipsRir(s.rir,'01','x')}</div>
-   ${s.solo?'':`<div class="half"><b>A2</b> <span class="mu">${e.b}</span>${stepper('kg',fmt(s.w2),'w2','kg')}${stepper('Wdh.',s.r2,'r2','Wdh.')}${chipsRir(s.rir2,'01','y')}</div>`}
-   <button class="ok" id="ok" ${(s.rir===null||(!s.solo&&s.rir2===null))?'disabled':''}>Runde OK</button></div>`}
+   h+=`<div class="act"><b>Runde ${i+1}</b> <span class="mu">${s.extra?'ungeplant · ':''}${s.solo?'nur A1 (solo)':'A1 dann A2, ein OK pro Runde'}</span>
+   <div class="half"><b>A1</b> <span class="mu">${e.a}</span>${stepperW('kg',s,'w','kg')}${stepper('Wdh.',s.r,'r','Wdh.')}${chipsRir(s.rir,'01','x')}</div>
+   ${s.solo?'':`<div class="half"><b>A2</b> <span class="mu">${e.b}</span>${stepperW('kg',s,'w2','kg')}${stepper('Wdh.',s.r2,'r2','Wdh.')}${chipsRir(s.rir2,'01','y')}</div>`}
+   <button class="ok" id="ok" ${(s.rir===null||(!s.solo&&s.rir2===null))?'disabled':''}>Runde OK</button>
+   <div class="acts"><button data-skipset="1">Überspringen</button></div></div>`}
   else h+=`<div class="srow"><span class="n">R${i+1}</span><span class="val">${txt}</span><span class="sp"></span>${dot(s)}</div>`});
- return h+'</div>'}
+ return h+footer(e)+'</div>'}
 
 function render(){
  const e=ex();
- document.getElementById('tabs').innerHTML=S.ex_.map((x,i)=>`<button data-tab="${i}" class="${i===S.ex?'on':''}">${i+1} ${x.kind==='super'?'Supersatz A':x.name.split(' ')[x.name.startsWith('Uni')?1:(x.name.startsWith('Barbell')?1:0)]}</button>`).join('');
+ document.getElementById('tabs').innerHTML=S.ex_.map((x,i)=>`<button data-tab="${i}" class="${i===S.ex?'on':''} ${x.skipped?'sk':''}">${i+1} ${x.tab}</button>`).join('')+'<button id="addex" class="add">+ Übung</button>';
  document.getElementById('main').innerHTML=e.kind==='super'?renderSuper(e):renderAnchor(e);
- const n=pending(),q=document.getElementById('queue');q.style.display=n?'inline-flex':'none';q.textContent=n+' offen';
- const c={online:['var(--ac)','online'],weak:['var(--am)','Empfang schwach'],offline:['var(--rd)','offline, wird gespeichert']}[S.conn];
- document.getElementById('conn').innerHTML=`<span class="dot" style="background:${c[0]}"></span>${c[1]}`;
+ const n=pending(),q=document.getElementById('queue');document.getElementById('hrow2').style.display=n?'flex':'none';q.textContent=n+' offen';
+ const un=S.ex_.filter(x=>x.isNew).length;
+ document.getElementById('wk').textContent='Woche: Chest 7/12 · Triceps 7/12'+(un?` · ${un} Übung nicht zugeordnet`:'');
  document.querySelectorAll('#dev [data-c]').forEach(b=>b.classList.toggle('on',b.dataset.c===S.conn));
 }
 function confirmSet(){
  const e=ex(),i=active(e),s=items(e)[i];s.done=true;
- if(e.kind==='anchor'&&e.name.startsWith('Barbell')&&i===0){const p=s.rir<=2?88:85;const w=rnd(s.w*p/100);e.backoff={w,p};e.sets.slice(1).forEach(x=>x.w=w)}
+ if(e.topset&&i===0&&s.w!=null){const p=s.rir<=2?88:85;const w=rnd(s.w*p/100);e.backoff={w,p};e.sets.slice(1).forEach(x=>{if(!x.done){x.w=w;delete x.wt}})}
  if(e.kind==='anchor'&&e.newDev&&i===0)e.basePending=true;
  startTimer(e.rest);send(s);
 }
-function baseRecompute(){const e=ex(),s=e.sets[0];let d=0;if(s.rir===0)d=-2.5;else if(s.rir>=3)d=2.5;e.sets[1].w=s.w+d;e.sets[1].r=Math.max(s.r,8);e.basePending=false;render()}
+function baseRecompute(){const e=ex(),s=e.sets[0];let d=0;if(s.rir===0)d=-2.5;else if(s.rir>=3)d=2.5;if(s.w!=null){e.sets[1].w=s.w+d;delete e.sets[1].wt}e.sets[1].r=Math.max(s.r,8);e.basePending=false;render()}
+function applyAlt(a){const o=ex();
+ if(o.kind==='super'){o[a.slot]=a.n}else{o.name=a.n}
+ o.tab=a.tab;o.src='Substitution: '+a.n+', in Notes vermerkt';
+ if(a.cal&&o.kind==='anchor'){o.newDev=true;const s0=o.sets.find(s=>!s.done);if(s0&&s0.w!=null){s0.w=rnd(s0.w*.85);delete s0.wt}}
+ closeSheet();render()}
+document.addEventListener('input',ev=>{const t=ev.target;
+ if(t.dataset.wi){const e=ex(),s=items(e)[active(e)],k=t.dataset.wi;s[k+'t']=t.value;s[k]=parseW(t.value);
+  const h=document.getElementById('h_'+k);if(h)h.style.display=(t.value.trim()&&s[k]===null)?'block':'none';return}
+ if(t.id==='nn')updateSug()});
 document.addEventListener('click',ev=>{
  const t=ev.target.closest('button,.sw,.dw');if(!t)return;const e=ex();
  if(t.dataset.tab!==undefined){S.ex=+t.dataset.tab;render();return}
@@ -171,32 +210,60 @@ document.addEventListener('click',ev=>{
  if(t.id==='ok'){confirmSet();render();return}
  if(t.id==='tskip'){S.timer=0;tick();return}
  if(t.id==='tadd'){S.timer+=30;tick();return}
- if(t.id==='swNew'){if(e.name.startsWith('Barbell'))return;
-  e.newDev=!e.newDev;const s0=e.sets[0];if(!s0.done){s0.w=e.newDev?rnd(22.5*.85):22.5}render();return}
+ if(t.id==='swNew'){if(e.fixedDev)return;
+  e.newDev=!e.newDev;const s0=e.sets[0];if(!s0.done){s0.w=e.newDev?rnd(22.5*.85):22.5;delete s0.wt}render();return}
  if(t.id==='baseYes'){baseRecompute();return}
  if(t.id==='baseNo'){e.basePending=false;e.sets[0].done=false;e.sets[0].st=undefined;render();return}
  if(t.dataset.retry){const s=allSets().find(x=>x.st==='error');if(s)send(s);return}
  if(t.id==='queue'){if(S.conn!=='offline')flush();return}
  if(t.dataset.rir){const[k,v]=t.dataset.rir.split(':');const s=items(e)[active(e)];if(k==='x')s.rir=+v;else s.rir2=+v;render();return}
  if(t.dataset.st){const[k,d]=t.dataset.st.split(':');const s=items(e)[active(e)];
-  if(k==='w'||k==='w2')s[k]=Math.max(0,s[k]+d*(e.step||(k==='w'?1:2.5)));else s[k]=Math.max(1,s[k]+ +d);render();return}
+  if(k==='w'||k==='w2'){const v=Math.max(0,(s[k]??0)+d*(e.step||(k==='w'?1:2.5)));s[k]=v;s[k+'t']=fmt(v)}else s[k]=Math.max(1,s[k]+ +d);render();return}
+ // D18: Überspringen / Hinzufügen
+ if(t.dataset.skipset){const s=items(e)[active(e)];s.done=true;s.skipped=true;send(s);render();return}
+ if(t.id==='addset'){const L=items(e)[items(e).length-1],c=Object.assign({},L,{done:false,skipped:false,rir:null,rir2:null,st:undefined,extra:1});
+  if(e.kind==='super')delete c.solo;items(e).push(c);e.skipped=false;render();return}
+ if(t.id==='skipex'){items(e).forEach(s=>{if(!s.done){s.done=true;s.skipped=true;send(s)}});e.skipped=items(e).every(s=>s.skipped);render();return}
+ if(t.id==='addex'){openAdd();return}
+ if(t.dataset.sug!==undefined){document.getElementById('nn').value=EXLIST[+t.dataset.sug];updateSug();return}
+ if(t.dataset.ns){const i=document.getElementById('ns');i.value=Math.max(1,Math.min(10,(+i.value||3)+ +t.dataset.ns));return}
+ if(t.id==='doadd'){addExercise();return}
  if(t.id==='swap'){openSwap();return}
  if(t.id==='ask'){openSwap(true);return}
- if(t.dataset.alt!==undefined){const alts=['Kurzhantel-Bankdrücken','Langhantel-Schrägbankdrücken','Chest Press Maschine'];
-  const o=ex();o.name=alts[+t.dataset.alt];o.src='Substitution für Barbell Bench Press, in Notes vermerkt';
-  if(+t.dataset.alt===2){o.newDev=true;o.sets[0].w=rnd(65*.85)}
-  closeSheet();render();return}
+ if(t.dataset.alt!==undefined){applyAlt((ALTS[e.id]||[])[+t.dataset.alt]);return}
  if(t.id==='close'){closeSheet();return}
  if(t.id==='send'){const q=document.getElementById('q').value||'(leer)';document.getElementById('ans').innerHTML=`<div class="note n-cal"><span class="badge ki">Coach, KI</span> Frage „${q.replace(/</g,'&lt;')}“ steht hinter dem Logging in der Warteschlange, Antwort in ca. 10–20 s. (Mock-up: keine echte Antwort)</div>`;return}
 });
 function closeSheet(){document.getElementById('sheet').classList.remove('show')}
-function openSwap(focus){
+function openSwap(focus){const alts=ALTS[ex().id]||[];
  document.getElementById('sheetin').innerHTML=`<div class="row"><h2 style="margin:0;font-size:18px">Übung tauschen</h2><span class="sp"></span><button id="close">Schließen</button></div>
  <div class="mu">Für: ${ex().name} · gleicher Zielmuskel, Elz, Präferenzen beachtet</div>
- ${[['Kurzhantel-Bankdrücken','Gleiches Muster, KH gymübergreifend gleich'],['Langhantel-Schrägbankdrücken','Obere Brust, gedehnte Position'],['Chest Press Maschine','Gerät: wird Kalibrierung (neues Gerät)']].map((a,i)=>`<button class="alt" data-alt="${i}"><b>${i+1}. ${a[0]}</b> <span class="badge ki">Coach-Vorschlag, KI</span><br><span class="mu">${a[1]}</span></button>`).join('')}
+ ${alts.length?alts.map((a,i)=>`<button class="alt" data-alt="${i}"><b>${i+1}. ${a.n}</b> <span class="badge ki">Coach-Vorschlag, KI</span><br><span class="mu">${a.d}</span></button>`).join(''):'<div class="note n-cal">Für diese Übung gibt es keine gespeicherten Alternativen. Frag den Coach.</div>'}
  <div style="margin-top:10px"><b>Frage an Coach</b><textarea id="q" placeholder="z. B. Bank ist belegt, was jetzt?"></textarea>
  <button id="send" style="margin-top:8px;width:100%">Frage senden</button><div id="ans"></div></div>`;
  document.getElementById('sheet').classList.add('show');if(focus)setTimeout(()=>document.getElementById('q').focus(),50)}
+// D19: neue Übung als Freitext
+function sugList(v){const tk=v.toLowerCase().split(/[\s\-–,()]+/).filter(x=>x.length>=3);if(!tk.length)return[];
+ return EXLIST.map((n,i)=>({n,i,sc:tk.filter(x=>n.toLowerCase().includes(x)).length})).filter(x=>x.sc).sort((a,b)=>b.sc-a.sc).slice(0,3)}
+function updateSug(){const v=document.getElementById('nn').value.trim();const l=sugList(v);
+ const exact=EXLIST.some(n=>n.toLowerCase()===v.toLowerCase());
+ document.getElementById('sugs').innerHTML=(l.length?'<div class="mu">Vorschläge aus der Übungsliste</div>'+l.map(x=>`<button class="sug" data-sug="${x.i}">${x.n}</button>`).join(''):'')
+  +(v&&!exact?'<div class="note n-cal"><span class="badge">neu – Zuordnung später</span> Wird so gespeichert, wie du es schreibst; zählt erst nach der Zuordnung zum Wochenvolumen.</div>':'');
+ document.getElementById('doadd').disabled=!v}
+function openAdd(){
+ document.getElementById('sheetin').innerHTML=`<div class="row"><h2 style="margin:0;font-size:18px">+ Übung</h2><span class="sp"></span><button id="close">Schließen</button></div>
+ <label class="mu" for="nn">Name der Übung (Freitext)</label><input class="fld" id="nn" type="text" autocomplete="off" placeholder="z. B. Triceps Kickback">
+ <div id="sugs"></div>
+ <div class="row" style="margin-top:6px"><span>Sätze</span><span class="sp"></span><button data-ns="-1">−</button><input class="wi" id="ns" type="text" inputmode="numeric" value="3" style="flex:none;width:64px"><button data-ns="1">+</button></div>
+ <label class="mu" for="nt">Notiz (optional)</label><textarea id="nt" placeholder="z. B. Gerät frei geworden"></textarea>
+ <button class="ok" id="doadd" disabled>Hinzufügen</button>`;
+ document.getElementById('sheet').classList.add('show')}
+function addExercise(){const v=document.getElementById('nn').value.trim();if(!v)return;
+ const n=Math.max(1,Math.min(10,parseInt(document.getElementById('ns').value)||3));
+ const known=EXLIST.find(x=>x.toLowerCase()===v.toLowerCase());
+ S.ex_.push({id:'custom'+S.ex_.length,tab:v.length>10?v.slice(0,10)+'…':v,name:known||v,kind:'anchor',unit:'kg',step:2.5,rest:90,src:'',custom:1,unplanned:1,isNew:!known,
+  note:document.getElementById('nt').value.trim(),
+  sets:Array.from({length:n},()=>({lbl:'Satz',w:null,wt:'',r:10,rir:null,tr:'8–12',t:'12',extra:1}))});
+ S.ex=S.ex_.length-1;closeSheet();render()}
 render();
 </script></body></html>
-
