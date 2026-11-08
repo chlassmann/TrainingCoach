@@ -15,3 +15,4 @@ data/inbox/watcher.log.old
 
 # Python-Bytecode der Helfer/Tests
 __pycache__/
+migration/out/
