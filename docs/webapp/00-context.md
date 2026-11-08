@@ -13,7 +13,7 @@ horizon update, recommendations — running fully from the phone.
 ## Fixed constraints (user decisions)
 1. LLM access via a **self-hosted LiteLLM proxy with public HTTPS URL** (OpenAI-compatible
    `/chat/completions`, tool calls). Key in Apps Script Script Properties.
-2. Data in **Google Sheets**; files (exports, research notes, archives, photos) on **Google Drive**.
+2. Data in **Google Sheets**; files (exports, research notes, archives, body-data screenshots per D32; no physique photos, D30) on **Google Drive**.
 3. Code runs as **Google Apps Script** bound to / alongside the sheet.
 4. Frontend = **Apps Script Web App** (HtmlService); structured forms wherever reasonable, free text/LLM chat only where it adds value.
 5. **Single user only** (web app executes as owner, access "only myself").

@@ -1,6 +1,6 @@
 # 07 Frontend: screens, navigation, forms
 
-Status: design, 08.11.2026. Binding: `decided_rules.md` D1–D24 (D15–D19 apply wherever the same inputs
+Status: design, 08.11.2026. Binding: `decided_rules.md` (append-only; D15–D19 apply wherever the same inputs
 appear, not only in SCR-04). Mock-ups: `mockups/scr-session-runner.html` (SCR-04, approved, do not change),
 `mockups/scr-app.html` (all other screens, clickable; contact sheet `mockups/scr-app.png`).
 UI copy is German with decimal comma; this document is English.
@@ -9,7 +9,7 @@ UI copy is German with decimal comma; this document is English.
 - Bottom tab bar, four tabs: **Heute · Woche · Körper · Coach**. Gear icon in the header opens **Einstellungen**
   (no fifth tab, rarely used). Default tab: Heute.
 - SCR-04 (Session runner) takes over the full viewport; leaving it returns to Heute, which then shows "Weiter: Satz n".
-- Sheets (Readiness, Finish, Swap, + Übung) are bottom sheets with a Close button; no deep stacks.
+- Sheets (Readiness, Duration/RPE, Swap, + Übung) are bottom sheets with a Close button; no deep stacks.
 - Banner "Körperpaket fehlt seit n Tagen" (> 8 days) shows on Heute and Körper; it replaces `bodycheck`.
 - Hash routes for testing: `scr-app.html#heute|woche|koerper|coach|settings|readiness`.
 
@@ -19,7 +19,7 @@ UI copy is German with decimal comma; this document is English.
 | SCR-01 | Heute (today card, readiness, start) | tab |
 | SCR-02 | Readiness sheet (+ safety gate) | SCR-01 |
 | SCR-03 | Woche (volume vs corridor, horizon, past sessions) | tab |
-| SCR-04 | Session runner incl. Finish sheet, Swap, + Übung | SCR-01 "Training starten" |
+| SCR-04 | Session runner incl. duration/RPE sheet, Swap, + Übung | SCR-01 "Training starten" |
 | SCR-05 | Körper (weekly package, trend) | tab |
 | SCR-06 | Coach (proposals inbox, chat) | tab |
 | SCR-07 | Einstellungen (rules, gyms, time budget, days, model routing) | gear |
@@ -55,14 +55,15 @@ SCR-08 and SCR-09 are specified here but not mocked up (simple list/edit views u
 
 ### SCR-04 Session runner
 Approved mock-up. Free-text weight, skip/add sets and exercises, free-text new exercises, unsaved dot only when needed
-(D15–D19). Not repeated here.
+(D15–D19). Not repeated here. The duration and session-RPE sheet (bottom sheet) opens when the last set of the last exercise becomes active (D31, user rule 06.11.2026, FL-08), can be skipped, and its values go into the `session_finish` op. The runner offers "Gerät bekannt" on a machine with only gym-less history (sets `New_Device=nein`).
 
 ### SCR-05 Körper
 - Data: 7 morning weights (Fr–Do), weekly mean, previous mean, trend vs 0,25–0,5 %/week, Taille/Oberarm/Oberschenkel, Ø kcal, Ø Protein,
-  photo flag (monthly), note. Mean is shown only from 4 weigh-ins (`health.md` §3); below that "kein Urteil".
-- Actions: save package (one write), photo toggle (upload to Drive, never sent to a model, D6).
-- States: pristine ("nichts geändert", Save disabled), unsaved (amber chip), sending, saved (green), error (red, local copy kept, retry).
-- Plausibility: any weight deviating > 1,5 kg from the previous mean asks a confirm chip, never blocks.
+  note. Mean is shown only with 4+ weigh-ins; below that "kein Urteil". Photos are out of scope (D30).
+- Actions: save package (one write; re-saving a week appends a row with `Supersedes_ID`), **"Screenshot hinzufügen"** (D32).
+- Screenshot intake (FL-05, FN-18, AG-09): the button (48 px, above the weight fields) opens the file picker for one or more screenshots (scale app, nutrition tracker). The client downscales to a 1568 px long edge (JPEG), uploads and shows "Screenshot wird gelesen …" while the job is polled; the form stays usable. **Prefill/confirm state:** extracted values fill the form fields (weights, Taille, Oberarm, Oberschenkel, Ø kcal, Ø Protein), the box states the source ("Aus Screenshot erkannt (Waagen-App)") and how many values are marked. Fields with low confidence (below 0,8) or failing the plausibility rule are highlighted amber with the text "Bitte prüfen" (colour plus text); editing a field clears its mark. **"Übernehmen"** confirms all values and clears the marks, saving still needs "Paket speichern", so nothing is written without confirmation. Failure: "Screenshot konnte nicht gelesen werden, bitte manuell eintragen". Extracted and user text is rendered as text, never as HTML. Mock-up: `scr-app.html#koerper`.
+- States: prefilled from screenshot (amber chip "ungespeichert", marked fields, Übernehmen visible), pristine ("nichts geändert", Save disabled), unsaved (amber chip), sending, saved (green), error (red, local copy kept, retry).
+- Plausibility (one rule): a morning weight differing > 1,5 kg from the previous weigh-in asks a confirm chip; hard reject only outside 30–200 kg.
 
 ### SCR-06 Coach
 - Proposals inbox: card per proposal (weekly review change, rule from chat, principle change from the monthly evidence review) with
@@ -73,7 +74,7 @@ Approved mock-up. Free-text weight, skip/add sets and exercises, free-text new e
 - States: job running ("Wird erstellt", polling), LLM error (fallback model, then plain message), over budget (soft warning at 80 %, D12).
 
 ### SCR-07 Einstellungen
-- Sections: Regeln, Gyms und Geräte, Trainingstage und Zeitbudget, Modell-Routing (read-only, source sheet tab "Modelle").
+- Sections: Regeln, Gyms und Geräte, Trainingstage und Zeitbudget, Modell-Routing (read-only, source sheet tab `ModelRouting`).
 - Save model: edits are local until "Speichern"; header chip "ungespeichert / gespeichert"; "Verwerfen" restores last saved state.
 - No rule exists only in chat: chat may propose, SCR-06 or SCR-07 writes.
 
@@ -90,26 +91,26 @@ Approved mock-up. Free-text weight, skip/add sets and exercises, free-text new e
 ### 5.1 Weekly body package (`body_metrics`)
 | Field | Type | Rule |
 |---|---|---|
-| Gewicht Fr…Do (7) | text, `inputmode="decimal"`, comma or dot | 30,0–200,0 kg, empty allowed, > 1,5 kg off previous mean asks confirm; stored as number, raw text kept |
+| Gewicht Fr…Do (7) | text, `inputmode="decimal"`, comma or dot | 30,0–200,0 kg (reject outside), empty allowed, > 1,5 kg off the previous weigh-in asks confirm; stored as number, raw text kept; mean only with 4+ weigh-ins |
 | Taille, Oberarm, Oberschenkel | decimal | 10–200 cm, optional |
 | Ø kcal | integer | 500–10 000, optional |
 | Ø Protein | integer | 0–500 g, optional; hint if outside 1,6–2,2 g/kg |
-| Foto | toggle | monthly; upload only when on |
 | Notiz | text | max 500 chars |
-Week key = Friday date; saving an existing week overwrites that package (append event, state tab keeps latest).
+Week key = Friday date (`Week_Start`); saving an existing week appends a new row with `Supersedes_ID`, readers take the latest non-superseded row per week.
 
 ### 5.2 Preferences and settings
 | Field | Type | Rule |
 |---|---|---|
-| Regel | one sentence, max 300 chars | stored with date and source ("App" / "Chat" / "Review"); scope tag (Übung, Supersatz, Gym, Wochenzählung, Allgemein) |
-| Trainingstage | 7 toggles | default Mo, Mi, Fr, Sa, So; exactly 5 recommended, other counts warn, never block |
-| Zeitbudget je Wochentag | integer minutes, 20–150 | default Mo–Fr 60, Sa/So 75; hard limit used by `estimateMinutes` |
+| Regel | one sentence, max 300 chars | stored with date and `Source` enum `chat`/`app`/`migration`/`proposal`; `Scope_Type` enum `global`/`exercise`/`superset`/`muscle`/`week_count`/`session_type` (chip labels: Allgemein, Übung, Supersatz, Muskelgruppe, Wochenzählung, Session-Typ) |
+| Trainingstage | 7 toggles | stored in Cycle key `Training_Days`; default Mo, Mi, Fr, Sa, So; exactly 5 recommended, other counts warn, never block |
+| Zeitbudget je Wochentag | integer minutes, 20 up to the cap | stored in Cycle key `Day_Budget_Min`; default Mo–Fr 60, Sa/So 75; may be lower than the `RuleParams` caps (60/75), never higher, field max = cap; hard limit used by `estimateMinutes` |
 | Gym | name, equipment level (Full, Basic, Free), notes | notes carry facts like "Hack Squat: Plattengewicht gesamt", "kein Rack" |
 | Gerät/Übung je Gym | `Equipment_Type` (KH/LH vs Maschine/Kabel) | KH/LH loads gym-independent, machines per gym; applied silently (D16) |
 | Übungsregeln | rules above | e.g. superset order, solo cable lateral raise |
-| Modell-Routing | read-only | edited only in the sheet |
+| Modell-Routing | read-only | `ModelRouting` tab, edited only in the sheet |
 
 ## 6. Cross-cutting states
+- **Language (D33, general rule for every screen):** all UI text, labels, errors, safety messages and LLM output are German. Numbers use the decimal comma and dates are displayed as TT.MM.JJJJ (short form "Fr 06.11." allowed), parsing accepts comma or dot. Storage and payloads stay ISO `YYYY-MM-DD` with a decimal point, enums and IDs stay English and are mapped to German labels in the client (for example `LegsA` -> "Legs A", `pain_mode` -> "Schmerzmodus"). Server `err.msg` is already German (05); the client keeps German fallback texts per `err.code`. This document and the code stay English. LLM text is checked for German by the validator (04 guardrail 9).
 - Loading: skeletons, no spinner-only screens. Error: inline message plus retry, cached data stays visible.
 - Unsaved: amber chip in the screen header (forms) or per-set dot (SCR-04, D17). Nothing unsaved shows nothing.
 - No connectivity indicator or timing bar anywhere in the runner (D17); other screens show errors only when an action fails.
@@ -125,9 +126,8 @@ Week key = Friday date; saving an existing week overwrites that package (append 
 - Font scale: layout must survive 130 % system font size without clipping (tables wrap).
 
 ## Depends on
-D1–D24, SCR-04 mock-up, `perspectives/ux.md`, `perspectives/health.md`; data tabs from `02-data-model.md`; FN-xx from `05-api-requirements.md`.
+`decided_rules.md`, SCR-04 mock-up, `perspectives/ux.md`, `perspectives/health.md`; data tabs from `02-data-model.md`; FN-xx from `05-api-requirements.md`.
 
 ## Open points
-- Photo upload path (Drive picker vs camera) not yet specified; no model access (D6).
 - SCR-08 matching UI depends on the embedding design in `04-agents.md`.
 - Gym confirmation for future days: chip on SCR-03 vs question from the coach; to decide with the user.

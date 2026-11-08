@@ -46,6 +46,7 @@ label{font-size:12px;color:var(--mu);display:block}
 .bub{padding:8px 10px;border-radius:12px;margin:6px 0;font-size:13px;max-width:88%}.bub.u{background:#1c2b44;margin-left:auto}.bub.a{background:var(--card2)}
 svg{display:block}
 .err{display:none}
+.lowc{border-color:var(--am)!important;background:#3b2f10!important}.w.bad{border-color:var(--rd)!important}.pruef{color:var(--am);font-weight:700}
 </style></head><body>
 <div id="phone">
  <header><h1 id="ttl">Heute</h1><span class="sp"></span><span class="chip" id="hchip">So 08.11.</span><button id="gear" aria-label="Einstellungen" style="font-size:20px">⚙</button></header>
@@ -94,6 +95,8 @@ svg{display:block}
  <section class="scr" id="s-koerper">
   <div class="row"><b>Wochenpaket Fr 06.11. – Do 12.11.</b><span class="sp"></span><span class="chip" id="kState">nichts geändert</span></div>
   <div class="mu">Morgengewichte, leere Tage sind erlaubt. Vorwoche als Platzhalter.</div>
+  <button id="shotBtn" style="width:100%;margin:6px 0">📷 Screenshot hinzufügen</button>
+  <div id="shotBox" class="note n-rule" style="display:none"><div id="shotTxt"></div><button class="pri" id="shotOk" style="margin-top:8px;min-height:48px;font-size:16px">Übernehmen</button></div>
   <div class="g7" id="wts"></div>
   <div class="card" style="margin-top:10px"><div class="row"><span>Ø Woche</span><span class="sp"></span><b id="avg">–</b></div>
    <div class="mu" id="trend">Trend: mind. 4 Wägungen nötig</div>
@@ -198,7 +201,7 @@ function rdUpd(){
   msg=c3?'C3: je Übung 1 Satz weniger, Last halten.':c?'Plan wie geplant, Top-Set nicht über letzten Wert steigern.':'Plan wie geplant.';
   $('#rdPrev').style.display='block';$('#rdPrev').innerHTML='<span class="badge rule">Regel, sofort</span> '+msg}else $('#rdPrev').style.display='none';
  $('#gout').innerHTML=out;$('#rdGo').disabled=!(ok&&!block);
- const mb=$('#misclick');if(mb)mb.onclick=()=>{R.g1='nein';R.g2='nein';$$('#g1 button').forEach(b=>b.classList.toggle('on',b.dataset.v==='nein'));rdUpd()};
+ const mb=$('#misclick');if(mb)mb.onclick=()=>{R.bang=false;R.g1=R.g2=null;$('#bang').classList.remove('on');$$('#g1 button,#g2 button').forEach(b=>b.classList.remove('on'));rdUpd()};
 }
 $('#openRd').onclick=()=>$('#sheet').classList.add('show');
 $('#rdClose').onclick=()=>$('#sheet').classList.remove('show');
@@ -208,34 +211,70 @@ $('#rdGo').onclick=()=>{const code=R.s+R.e+(R.bang?'!':'');$('#rdChip').textCont
  $('#startBtn').classList.remove('dis')};
 
 // SCR-03 Woche
+const PARAMS={corridor:[12,16],accept:[10,20],cap:{Calves:8},prevMean:68.10,minWeighIns:4,plausKg:1.5,prevWeighIn:68.30,hardKg:[30,200],'screenshot.conf_min':0.8}; // RuleParams (X1/X4); prevWeighIn = letzte Wägung der Vorwoche
 const V=[['Back',11,4],['Chest',9,5],['Quads',4,8],['Hamstrings',3,8],['Glutes',3,8],['Side Delts',9,8],['Rear Delts',4,4],['Biceps',6,6],['Triceps',7,7],['Calves',3,3]];
-$('#vols').innerHTML=V.map(([n,a,p])=>{const sc=22,cap=n==='Calves';const col=(a+p)<10?'var(--am)':(a+p)>20?'var(--rd)':'var(--tx)';
- return `<div class="vr"><div class="top"><span>${n}</span><span style="color:${col}">${a} → ${a+p}${cap?' · Cap 8':' · Ziel 12–16'}</span></div><div class="bar"><div class="cor" style="left:${12/sc*100}%;width:${4/sc*100}%${cap?';display:none':''}"></div>${cap?'<div class="cor" style="left:0;width:'+8/sc*100+'%;background:rgba(242,177,52,.18);border-color:var(--am)"></div>':''}<i style="width:${a/sc*100}%"></i><i class="pl" style="left:${a/sc*100}%;width:${p/sc*100}%"></i></div></div>`}).join('');
+function volColor(n,t){const cap=PARAMS.cap[n],[cl,ch]=PARAMS.corridor,[al,ah]=PARAMS.accept;
+ if(cap!==undefined)return t<=cap?'var(--ac)':'var(--rd)'; // Nutzer-Cap: nur <= Cap, keine Untergrenze
+ return(t>=cl&&t<=ch)?'var(--ac)':(t>=al&&t<=ah)?'var(--am)':'var(--rd)'}
+$('#vols').innerHTML=V.map(([n,a,p])=>{const sc=22,cap=PARAMS.cap[n]!==undefined,col=volColor(n,a+p),[cl,ch]=PARAMS.corridor;
+ return `<div class="vr"><div class="top"><span>${n}</span><span style="color:${col}">${a} → ${a+p}${cap?' · Cap '+PARAMS.cap[n]:' · Ziel '+cl+'–'+ch}</span></div><div class="bar"><div class="cor" style="left:${cl/sc*100}%;width:${(ch-cl)/sc*100}%${cap?';display:none':''}"></div>${cap?'<div class="cor" style="left:0;width:'+PARAMS.cap[n]/sc*100+'%;background:rgba(242,177,52,.18);border-color:var(--am)"></div>':''}<i style="width:${a/sc*100}%"></i><i class="pl" style="left:${a/sc*100}%;width:${p/sc*100}%"></i></div></div>`}).join('');
 
 // SCR-05 Körper
 const D=['Fr 06.','Sa 07.','So 08.','Mo 09.','Di 10.','Mi 11.','Do 12.'],PH=['68,4','68,3','68,6','68,5','68,7','68,6','68,8'];
 $('#wts').innerHTML=D.map((d,i)=>`<div><label>${d}</label><input class="fld w" inputmode="decimal" placeholder="${PH[i]}" aria-label="Gewicht ${d}"></div>`).join('')+'<div><label>kg</label><div class="fld" style="border:0;color:var(--mu);line-height:48px">Morgen</div></div>';
 const p=v=>{v=v.trim().replace(',','.');return /^\d+(\.\d+)?$/.test(v)?parseFloat(v):null};
-function kUpd(){const v=$$('.w').map(i=>p(i.value)).filter(x=>x!==null);const dirty=$$('.w,.k').some(i=>i.value)||$('#foto').classList.contains('on');
- $('#kSave').disabled=!dirty;$('#kState').textContent=dirty?'ungespeichert':'nichts geändert';$('#kState').style.color=dirty?'var(--am)':'';
+const OKV=new Set(); // "Ja, stimmt" je Wert gemerkt (Index:Wert)
+function kUpd(){const W=$$('.w'),vals=W.map(i=>p(i.value));const v=vals.filter(x=>x!==null);
+ const dirty=$$('.w,.k').some(i=>i.value)||$('#foto').classList.contains('on');
  const pl=$('#plaus');pl.style.display='none';
- if(v.length){const a=v.reduce((x,y)=>x+y,0)/v.length;$('#avg').textContent=fmt(a,2)+' kg ('+v.length+' Wägungen)';
-  const prev=68.1,pct=(a-prev)/prev*100;
-  $('#trend').textContent=v.length<4?'Zu wenige Wägungen (mind. 4), kein Urteil.':'Vorwoche Ø 68,10 kg: '+(pct>=0?'+':'')+fmt(pct,2)+' % (Ziel +0,25 bis +0,5 % pro Woche)';
-  if(v.some(x=>Math.abs(x-68.5)>1.5)){pl.style.display='block';pl.innerHTML='Ein Wert weicht &gt; 1,5 kg von der Vorwoche ab. Stimmt das? <button id="okp" style="min-height:48px;margin-top:6px">Ja, stimmt</button>';$('#okp').onclick=()=>pl.style.display='none'}}
+ let hard=false,ask=[],prev=PARAMS.prevWeighIn; // Plausibilität: gegen die vorherige Wägung, nicht gegen den Wochenmittelwert
+ W.forEach((inp,i)=>{const x=vals[i];inp.classList.toggle('bad',false);if(x===null)return;
+  if(x<PARAMS.hardKg[0]||x>PARAMS.hardKg[1]){hard=true;inp.classList.toggle('bad',true)}
+  else{if(Math.abs(x-prev)>PARAMS.plausKg&&!OKV.has(i+':'+x))ask.push([i,x]);else prev=x}}); // unbestätigter Ausreißer wird nicht zur Referenz
+ const low=$$('.lowc').length,blocked=hard||ask.length>0||low>0;
+ $('#kSave').disabled=!dirty||blocked;$('#kState').textContent=dirty?'ungespeichert':'nichts geändert';$('#kState').style.color=dirty?'var(--am)':'';
+ if(hard){pl.style.display='block';pl.innerHTML='Wert außerhalb '+PARAMS.hardKg[0]+'–'+PARAMS.hardKg[1]+' kg wird nicht angenommen. Bitte korrigieren.'}
+ else if(ask.length){const [i,x]=ask[0];pl.style.display='block';pl.innerHTML='Ein Wert ('+fmt(x,1)+' kg) weicht &gt; 1,5 kg von der vorherigen Wägung ab. Stimmt das? <button id="okp" style="min-height:48px;margin-top:6px">Ja, stimmt</button>';$('#okp').onclick=()=>{OKV.add(i+':'+x);kUpd()}}
+ else if(low){pl.style.display='block';pl.innerHTML='Bitte markierte Felder prüfen oder mit „Übernehmen“ bestätigen, vorher kein Speichern.'}
+ const ok=v.filter(x=>x>=PARAMS.hardKg[0]&&x<=PARAMS.hardKg[1]);
+ if(ok.length){const a=ok.reduce((x,y)=>x+y,0)/ok.length,enough=ok.length>=PARAMS.minWeighIns;
+  $('#avg').textContent=enough?fmt(a,2)+' kg ('+ok.length+' Wägungen)':'– ('+ok.length+' Wägung'+(ok.length>1?'en':'')+')';
+  const pm=PARAMS.prevMean,pct=(a-pm)/pm*100;
+  $('#trend').textContent=!enough?'Zu wenige Wägungen (mind. '+PARAMS.minWeighIns+'), kein Ø und kein Urteil.':'Vorwoche Ø '+fmt(pm,2)+' kg: '+(pct>=0?'+':'')+fmt(pct,2)+' % (Ziel +0,25 bis +0,5 % pro Woche)'}
  else{$('#avg').textContent='–'}}
 document.addEventListener('input',e=>{if(e.target.matches('.w,.k'))kUpd()});
 $('#foto').onclick=()=>{$('#foto').classList.toggle('on');kUpd()};
 $('#kSave').onclick=()=>{$('#kState').textContent='wird gesendet';$('#kSave').disabled=true;
  setTimeout(()=>{$('#kState').textContent='gespeichert';$('#kState').style.color='var(--ac)';$('#kMsg').textContent='Paket gespeichert. Hinweis „fehlt seit 9 Tagen“ entfällt.';$('#bodyBanner').style.display='none'},800)};
 
+// D32: Screenshot-Import (Demo): Extraktion wird simuliert, nichts wird ohne "Übernehmen" und "Paket speichern" geschrieben
+const SHOT=[['w',0,'68,4',.97],['w',1,'68,3',.95],['w',2,'70,1',.52],['w',3,'68,5',.93],['w',5,'68,6',.91],['k',3,'3050',.61],['k',4,'142',.94]]; // [Feld, Index, Wert, Konfidenz]
+const CONF_MIN=PARAMS['screenshot.conf_min'];
+function shotMark(inp,low){inp.classList.toggle('lowc',low);const lb=inp.previousElementSibling;if(!lb)return;const o=lb.querySelector('.pruef');if(o)o.remove();
+ if(low){const sp=document.createElement('span');sp.className='pruef';sp.textContent=' Bitte prüfen';lb.appendChild(sp)}}
+$('#shotBtn').onclick=()=>{const t=$('#shotTxt');$('#shotBox').style.display='block';t.textContent='Screenshot wird gelesen …';$('#shotOk').style.display='none';$('#shotBtn').disabled=true;
+ setTimeout(()=>{const W=$$('.w'),K=$$('.k');let low=0;
+  SHOT.forEach(([f,i,val,c])=>{const inp=(f==='w'?W:K)[i];inp.value=val;const isLow=c<CONF_MIN;shotMark(inp,isLow);if(isLow)low++});
+  t.textContent='Aus Screenshot erkannt (Waagen-App, 1 Bild): '+SHOT.length+' Werte vorausgefüllt, '+low+' mit niedriger Sicherheit markiert. Bitte prüfen, ändern oder übernehmen. Gespeichert wird erst mit „Paket speichern“.';
+  $('#shotOk').style.display='';$('#shotBtn').disabled=false;kUpd()},700)};
+document.addEventListener('input',e=>{if(e.target.classList&&e.target.classList.contains('lowc')){shotMark(e.target,false);kUpd()}});
+$('#shotOk').onclick=()=>{$$('.lowc').forEach(i=>shotMark(i,false));$('#shotTxt').textContent='Werte übernommen. Prüfe sie noch einmal und speichere das Paket.';$('#shotOk').style.display='none';kUpd()};
+
 // SCR-06 Coach
+// @@SAFE-begin
+// Sicherheits-Schlüsselwörter (Config safety_keywords: stems_substring, stems_boundary, phrases).
+// Lange, eindeutige Stämme: Teilstring (deutsche Komposita: "Schulterschmerzen"). Kurze Stämme: Wortgrenze links ("sore" nicht in "Brustpresse").  taugt nicht (Umlaute).
+const SAFETY_KEYWORDS={stems_substring:['schmerz','krank','schwindel','fieber','ohnmacht','atemnot','kribbel','zwick','schwellung','blockier','übelkeit','herzrasen','brustenge','dizz','faint'],
+ stems_boundary:['pain','hurt','sore','sick','numb','taub','zieht','tut weh','tun weh','sticht','stechen'],
+ phrases:['druck auf (der |die )?brust','chest pressure','short of breath']};
+const SAFE=new RegExp('('+SAFETY_KEYWORDS.stems_substring.join('|')+'|'+SAFETY_KEYWORDS.phrases.join('|')+')|(^|[^a-zäöüß])('+SAFETY_KEYWORDS.stems_boundary.join('|')+')','i');
+// @@SAFE-end
 function pLeft(){const n=$$('[data-p]:not([hidden])').length;$('#pcount').textContent=n+' offen';$('#pdone').style.display=n?'none':'block'}
 $$('.acc').forEach(b=>b.onclick=()=>{const c=b.closest('[data-p]');c.innerHTML='<span class="badge rule">angenommen</span> <span class="mu">Änderung geschrieben, im Änderungsprotokoll vermerkt.</span>';setTimeout(()=>{c.hidden=true;pLeft()},900)});
 $$('.rej').forEach(b=>b.onclick=()=>{const c=b.closest('[data-p]');c.hidden=true;pLeft()});
 $('#csend').onclick=()=>{const v=$('#cq').value.trim();if(!v)return;$('#cq').value='';
- const s=/schmerz|krank|schwindel|brust|atemnot|fieber|ohnmacht/i.test(v);
- $('#cq').closest('.card').insertAdjacentHTML('afterbegin',`<div class="bub u">${v.replace(/</g,'&lt;')}</div>`+(s?'<div class="note n-red"><span class="badge rule">feste Regel</span> Sicherheitsabfrage gestartet: bitte Readiness mit „!“ beantworten. Die KI wird nicht gefragt.</div>':'<div class="bub a"><span class="badge ki">Coach, KI</span> (Mock-up: Antwort in ca. 10–20 s)</div>'))};
+ const s=SAFE.test(v);
+ $('#cq').closest('.card').insertAdjacentHTML('afterbegin',`<div class="bub u">${v.replace(/&/g,'&amp;').replace(/</g,'&lt;')}</div>`+(s?'<div class="note n-red"><span class="badge rule">feste Regel</span> Sicherheitsabfrage gestartet: bitte Readiness mit „!“ beantworten. Die KI wird nicht gefragt.</div>':'<div class="bub a"><span class="badge ki">Coach, KI</span> (Mock-up: Antwort in ca. 10–20 s)</div>'))};
 
 // SCR-07 Einstellungen
 let rules=['Seitheben im Supersatz nur mit Kurzhanteln; solo am Kabel erlaubt.','Unilateral Incline Press: Gewicht je Seite.','Calves: max. 8 direkte Sätze pro Woche.','Calf Raise im Supersatz mit Leg Press, wenn Leg Press im Plan steht.'];
