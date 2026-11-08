@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<base target="_top">
+<style>
+  body { font-family: system-ui, sans-serif; margin: 12px; font-size: 16px; }
+  button, input { font-size: 16px; padding: 10px; margin: 4px 0; width: 100%; box-sizing: border-box; }
+  pre { white-space: pre-wrap; font-size: 12px; background: #f4f4f4; padding: 8px; max-height: 400px; overflow: auto; }
+</style>
+</head>
+<body>
+<h2>MIG-03 · Tabellen-Messung (Build <?= build ?>)</h2>
+<label>Skalierung (1 = ca. ein Jahr Satz-Logging) <input id="scale" type="number" value="5"></label>
+<button id="create">1. Testtabelle anlegen und füllen</button>
+<button id="measure">2. Messen (Bootstrap, Schreiben, Trigger-Tick)</button>
+<div id="status">–</div>
+<div id="sheet"></div>
+<h3>Ergebnisse (zum Kopieren)</h3>
+<pre id="raw"></pre>
+
+<script>
+// @ts-check
+(function () {
+  /** @param {string} id */
+  function el(id) { return /** @type {any} */ (document.getElementById(id)); }
+  var raw = [];
+  function run(fn, args) {
+    return new Promise(function (resolve, reject) {
+      var r = google.script.run.withSuccessHandler(resolve).withFailureHandler(reject);
+      r[fn].apply(r, args);
+    });
+  }
+  function status(t) { el('status').textContent = t; }
+  function dump() { el('raw').textContent = JSON.stringify(raw, null, 1); }
+  var busy = false;
+  /** @param {boolean} b */
+  function setBusy(b) {
+    busy = b;
+    Array.prototype.forEach.call(document.querySelectorAll('button'), function (x) { x.disabled = b; });
+  }
+  function showSheet(url) {
+    var d = el('sheet'); while (d.firstChild) d.removeChild(d.firstChild);
+    var a = document.createElement('a'); a.href = url; a.textContent = 'Testtabelle öffnen (nach dem Spike löschen)'; a.target = '_blank';
+    d.appendChild(a);
+  }
+  /** Run fn n times in sequence, collect results. */
+  function repeat(fn, args, n) {
+    var out = [];
+    function step(i) {
+      if (i >= n) return Promise.resolve(out);
+      var t0 = Date.now();
+      return run(fn, args).then(function (r) { r.clientMs = Date.now() - t0; out.push(r); return step(i + 1); });
+    }
+    return step(0);
+  }
+
+  el('create').addEventListener('click', function () {
+    var scale = Number(el('scale').value) || 5;
+    status('Tabelle wird angelegt …');
+    if (busy) return;
+    setBusy(true);
+    run('mig03_createSheet', []).then(function (s) {
+      showSheet(s.url);
+      raw.push({ test: 'create', id: s.id, scale: scale }); dump();
+      var i = 0;
+      function next() {
+        if (i >= s.tabs.length) { setBusy(false); status('Testtabelle gefüllt.'); return; }
+        status('Fülle ' + s.tabs[i] + ' …');
+        run('mig03_fillTab', [s.id, s.tabs[i], scale]).then(function (r) { raw.push(r); dump(); i++; next(); },
+          function (e) { setBusy(false); status('Fehler bei ' + s.tabs[i] + ': ' + e); });
+      }
+      next();
+    }).catch(function (e) { setBusy(false); status('Fehler: ' + e); });
+  });
+
+  el('measure').addEventListener('click', function () {
+    if (busy) return;
+    setBusy(true);
+    var id = '';
+    run('mig03_sheetId', []).then(function (sid) {
+      if (!sid) throw new Error('Erst Testtabelle anlegen.');
+      id = String(sid);
+      status('Bootstrap (alle Tabs) 3× …');
+      return repeat('mig03_bootstrap', [id], 3);
+    }).then(function (r) {
+      raw.push({ test: 'bootstrap_all', runs: r }); dump();
+      status('Bootstrap (klein) 3× …');
+      return repeat('mig03_bootstrapSmall', [id], 3);
+    }).then(function (r) {
+      raw.push({ test: 'bootstrap_small', runs: r }); dump();
+      status('Schreiben 30 Zeilen unter ScriptLock 3× …');
+      return repeat('mig03_batchWrite', [id], 3);
+    }).then(function (r) {
+      raw.push({ test: 'batch_write_30', runs: r }); dump();
+      status('Leerer Trigger-Tick 5× …');
+      return repeat('mig03_emptyTick', [id], 5);
+    }).then(function (r) {
+      raw.push({ test: 'empty_tick', runs: r }); dump();
+      setBusy(false);
+      status('Fertig.');
+    }).catch(function (e) { setBusy(false); status('Fehler: ' + e); });
+  });
+})();
+</script>
+</body>
+</html>

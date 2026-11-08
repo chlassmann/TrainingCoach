@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<base target="_top">
+<style>
+  body { font-family: system-ui, sans-serif; margin: 12px; font-size: 16px; }
+  button, select { font-size: 17px; padding: 12px; margin: 4px 0; width: 100%; }
+  .big { font-size: 28px; font-weight: bold; margin: 12px 0; }
+  .ok { color: #070; } .bad { color: #b00; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  td, th { border: 1px solid #ccc; padding: 3px; text-align: left; }
+  pre { white-space: pre-wrap; font-size: 13px; background: #f4f4f4; padding: 8px; }
+</style>
+</head>
+<body>
+<h2>MIG-01 · localStorage</h2>
+<div>Build auf dem Server: <b id="build"><?= build ?></b></div>
+<label>Modus dieser Prüfung
+  <select id="mode">
+    <option value="tab">Chrome-Tab</option>
+    <option value="shortcut">Startbildschirm-Verknüpfung</option>
+  </select>
+</label>
+<label>Anlass
+  <select id="moment">
+    <option value="direkt">direkt nach dem Schreiben</option>
+    <option value="1h">nach ca. 1 Stunde</option>
+    <option value="chrome-neustart">nach Chrome-Neustart</option>
+    <option value="ueber-nacht">nach der Nacht</option>
+    <option value="neue-version">nach neuer Version (Redeploy)</option>
+    <option value="speicher-freigeben">nach „Speicher freigeben“</option>
+    <option value="sonstiges">sonstiges</option>
+  </select>
+</label>
+<button id="write">Schreiben (50 Einträge)</button>
+<button id="check">Prüfen</button>
+<button id="persist">Dauerhaften Speicher anfordern</button>
+<div class="big" id="result">–</div>
+<pre id="info"></pre>
+<h3>Bisherige Prüfungen (Kopie auf dem Server)</h3>
+<table><thead><tr><th>Zeit</th><th>Modus</th><th>Anlass</th><th>Ergebnis</th><th>Build</th><th>Origin</th></tr></thead><tbody id="log"></tbody></table>
+<button id="clear">Testdaten löschen</button>
+
+<script>
+// @ts-check
+(function () {
+  var QKEY = 'spike_q_v1', LOGKEY = 'spike_checks_v1', N = 50;
+  var build = /** @type {HTMLElement} */ (document.getElementById('build')).textContent || '';
+
+  /** @param {string} id */
+  function el(id) { return /** @type {HTMLElement} */ (document.getElementById(id)); }
+  /** @param {Date} d */
+  function fmt(d) {
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return p(d.getDate()) + '.' + p(d.getMonth() + 1) + '.' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function readJson(key, fallback) {
+    try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
+  }
+
+  function writeQueue() {
+    var now = Date.now(), q = [];
+    for (var i = 0; i < N; i++) {
+      q.push({ opId: 'op-' + now + '-' + i, n: i, ts: now, payload: 'Satz ' + (i + 1) + ': 62,5 kg × 8' });
+    }
+    try {
+      localStorage.setItem(QKEY, JSON.stringify({ writtenAt: now, build: build, origin: location.origin, items: q }));
+    } catch (e) {
+      el('result').textContent = 'Schreiben fehlgeschlagen: ' + e;
+      el('result').className = 'big bad';
+      return;
+    }
+    el('result').textContent = N + ' Einträge geschrieben (' + fmt(new Date(now)) + ')';
+    el('result').className = 'big';
+    info();
+  }
+
+  function checkQueue() {
+    var data = readJson(QKEY, null), ok = 0;
+    if (data && Array.isArray(data.items)) {
+      data.items.forEach(function (it, i) {
+        if (it && it.n === i && it.opId === 'op-' + data.writtenAt + '-' + i) ok++;
+      });
+    }
+    var found = !!(data && Array.isArray(data.items));
+    var res = !found ? 'Keine Testdaten gefunden (gelöscht oder nie geschrieben)'
+      : ok + '/' + N + (ok === N ? ' intakt' : ' – Einträge beschädigt!');
+    el('result').textContent = res + (found ? ' (geschrieben ' + fmt(new Date(data.writtenAt)) + ', Build ' + data.build + ')' : '');
+    el('result').className = 'big ' + (ok === N ? 'ok' : 'bad');
+    var rec = { ts: Date.now(), mode: /** @type {HTMLSelectElement} */ (el('mode')).value,
+      moment: /** @type {HTMLSelectElement} */ (el('moment')).value, ok: ok, found: found, build: build, origin: location.origin };
+    var log = readJson(LOGKEY, []);
+    log.push(rec);
+    try { localStorage.setItem(LOGKEY, JSON.stringify(log)); } catch (e) { /* server copy below still records it */ }
+    // Server copy: survives a wipe of the browser storage.
+    google.script.run.withSuccessHandler(renderLog).withFailureHandler(function (e) {
+      el('info').textContent += '\nServer-Protokoll fehlgeschlagen: ' + e;
+    }).mig01_logCheck(rec);
+    info();
+  }
+
+  /** Render the server copy of the log (falls back to the local copy). @param {any[]=} serverLog */
+  function renderLog(serverLog) {
+    var tb = el('log');
+    while (tb.firstChild) tb.removeChild(tb.firstChild);
+    (serverLog || readJson(LOGKEY, [])).forEach(function (r) {
+      var tr = document.createElement('tr');
+      var resTxt = r.found === false ? 'keine Daten' : r.ok + '/' + N;
+      [fmt(new Date(r.ts)), r.mode, r.moment, resTxt, r.build, r.origin].forEach(function (v) {
+        var td = document.createElement('td');
+        td.textContent = String(v);   // textContent only: no string-built HTML
+        tr.appendChild(td);
+      });
+      tb.appendChild(tr);
+    });
+  }
+
+  function info() {
+    var lines = [
+      'Origin (iframe): ' + location.origin,
+      'Referrer: ' + (document.referrer || '–'),
+      'Standalone: ' + (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches ? 'ja' : 'nein'),
+      'User-Agent: ' + navigator.userAgent
+    ];
+    el('info').textContent = lines.join('\n');
+    if (navigator.storage && navigator.storage.persisted) {
+      Promise.all([navigator.storage.persisted(), navigator.storage.estimate ? navigator.storage.estimate() : Promise.resolve(null)])
+        .then(function (r) {
+          var est = r[1];
+          lines.push('Dauerhaft (persisted): ' + (r[0] ? 'ja' : 'nein'));
+          if (est) lines.push('Speicher: ' + Math.round((est.usage || 0) / 1024) + ' KB von ' + Math.round((est.quota || 0) / 1048576) + ' MB');
+          el('info').textContent = lines.join('\n');
+        }).catch(function (e) {
+          lines.push('Storage-API: Fehler ' + e);
+          el('info').textContent = lines.join('\n');
+        });
+    } else {
+      lines.push('Storage-API: nicht verfügbar');
+      el('info').textContent = lines.join('\n');
+    }
+  }
+
+  el('write').addEventListener('click', writeQueue);
+  el('check').addEventListener('click', checkQueue);
+  el('persist').addEventListener('click', function () {
+    if (!navigator.storage || !navigator.storage.persist) { el('result').textContent = 'persist() nicht verfügbar'; return; }
+    navigator.storage.persist().then(function (g) {
+      el('result').textContent = g ? 'Dauerhafter Speicher gewährt' : 'Dauerhafter Speicher abgelehnt';
+      info();
+    });
+  });
+  el('clear').addEventListener('click', function () {
+    if (!confirm('Testdaten und Prüfprotokoll wirklich löschen?')) return;
+    localStorage.removeItem(QKEY); localStorage.removeItem(LOGKEY);
+    el('result').textContent = 'Gelöscht'; renderLog();
+  });
+
+  try { localStorage.setItem('spike_probe', '1'); localStorage.removeItem('spike_probe'); }
+  catch (e) { el('result').textContent = 'localStorage nicht nutzbar: ' + e; el('result').className = 'big bad'; }
+  renderLog();
+  google.script.run.withSuccessHandler(function (l) { if (l && l.length) renderLog(l); }).mig01_getLog();
+  info();
+})();
+</script>
+</body>
+</html>
