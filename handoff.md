@@ -1,6 +1,7 @@
 # Handoff index
 
 - **Web app (current, 08.11.2026)**: see `docs/webapp/handoff/P1.md` (design package reviewed and committed; next: P0 spikes).
+- **Web app P0 spikes (08.11.2026, partial, NO go/no-go yet)**: `docs/webapp/handoff/P0.md` on branch `claude/quizzical-pascal-991a20` (worktree `quizzical-pascal-991a20`, file uncommitted). Commit 2391e3d in; builds 2+3 uncommitted and not code-reviewed. Open: Pixel MIG-01, MIG-02 rerun with real aliases, MIG-03 batch/cache results; then spikes.md, MIG-04, `/code-review high`, commit. Do not start P1. User deletes test sheet in Drive.
 - Copilot log path (05.11.2026): below, unchanged.
 
 # Handoff – Copilot-Logweg (05.11.2026)
