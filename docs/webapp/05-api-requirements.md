@@ -63,7 +63,7 @@ Purpose: one pre-load call at session start (D3, FL-01); also used for refresh (
 - Response `data`: `{ session: {planned exercises, supersets, est_min, gym, equipment_class, weekday cap (Cycle key `Day_Budget_Min` for the weekday, never above the RuleParams cap 60/75)}, last: {exerciseKey: {gymKey: lastRowSets[]}} (all sets, never truncated),
   preferences (rules), weekVolume (per group, fractional, Fri-Thu incl. Week_Override), readinessState, gateState (Cycle key `Gate_State`: mode none|pain_mode|red_flag, since, event_id), trainingDays (Cycle key `Training_Days`), `exerciseAlias` (TAB-30 `Alias_Norm` -> `Exercise_ID` map for exact lookup), params (active rows of TAB-28 `RuleParams`: corridor, session cap, time caps, back-off %, calves cap; plus plate steps from `Exercises`),
   swapCandidates (2-3 likeliest per exercise, cached), unmapped[] (D19), proposalsOpen (count), budget {month_eur, pct}, serverBuildId, minClientSchemaV }`.
-- Reads: one batched `getValues()` per tab, no per-row reads. Cache 6 h max (CacheService value limit about 100 KB per key, **verify**; split by section if exceeded).
+- Reads: a bounded window per tab in one `getRanges` batch, never the whole sheet and no per-row reads (P0 spike). Cache 6 h max (CacheService value limit about 100 KB per key, **verify**; split by section if exceeded).
 - Errors: `CLIENT_STALE`, `FORBIDDEN`, `INTERNAL`.
 - Max latency: 3 s warm; client shows cached bundle instantly.
 
@@ -132,7 +132,7 @@ Purpose: skip/add sets, skip/reorder/add exercises.
 - `type` (the `Jobs.Type` enum, 02; parameter named `agent` in older text) in `daily_plan | horizon_update | plan_review | weekly_review | research_run | exercise_mapping | log_parse | nightly_explain | backup_export | eval_run | screenshot_extract`.
   `job_id = opId` (idempotent: second enqueue returns the existing job). `params` are references and small values only (dates, ids), never raw logs; the context builder runs server-side.
 - Behaviour: appends a `Jobs` row `{job_id, type, params_json, status:'queued', attempts:0, created}`, then immediately calls `processNextJob_()` (claim under short lock, lease token, run outside lock);
-  1-minute time trigger is the safety net (GS-05). Long jobs are split into step jobs (each < about 4 min, **verify** against the 6-min execution cap). Every LLM call inside a job has `Timeout_s` <= 50 (UrlFetch ends at about 60 s and is not configurable); `research_run` synthesis runs **per question** (one call per `ResearchQueries` topic), never one call for all topics.
+  safety-net time trigger (>= 2 min, P0) is the safety net (GS-05). Long jobs are split into step jobs (each < about 4 min, **verify** against the 6-min execution cap). Every LLM call inside a job has `Timeout_s` <= 50 (UrlFetch ends at about 60 s and is not configurable); `research_run` synthesis runs **per question** (one call per `ResearchQueries` topic), never one call for all topics.
 - `getJob` response `data`: `{status:'queued'|'running'|'done'|'failed', progress?, resultRef?, result?, err?, attempts, modelUsed, proposalIds?}`. Client polls every 2-3 s for the first 30 s, then every 5 s.
 - Errors: `VALIDATION` (unknown agent), `BUDGET`, `GATE_BLOCKED` (planning agents blocked while a red flag is open). Job failures after one repair retry and fallback chain end as `failed` with reason (no silent write).
 - Max latency: enqueue 2 s; job runtime targets: daily plan < 60 s, weekly review < 120 s, research step < 4 min.
@@ -257,12 +257,12 @@ POST /v1/chat/completions
 Every routed model has a LiteLLM alias (LIT-05) and is on the key allowlist (LIT-04); `ModelRouting.Alias` is the only name the app sends.
 | Agent | Primary alias -> model | Fallback alias -> model |
 |---|---|---|
-| AG-01 gym floor, AG-07, AG-08 log parse | `gym-floor` -> `mistral-medium-2505` | `gym-floor-fb` -> `gpt-5.4-mini` (eval aliases `eval-small` -> `mistral-small-2503`, `eval-large` -> `mistral-large-3`); **no Haiku** |
-| AG-09 screenshot extraction (D32) | `ocr` -> `mistral-medium-2505` (vision) | `ocr-fb` -> `mistral-small-2503`; a dedicated `mistral-ocr` is not in the package |
+| AG-01 gym floor, AG-07, AG-08 log parse | `gym-floor` -> `mistral-medium-3` | `gym-floor-fb` -> `azure_ai/gpt-5.4-mini` (eval aliases `eval-small` -> `mistral-small-3`, `eval-large` -> `mistral-large-3`); **no Haiku** |
+| AG-09 screenshot extraction (D32) | `ocr` -> `mistral-medium-3` (vision) | `ocr-fb` -> `mistral-small-3`; a dedicated `mistral-ocr` is not in the package |
 | AG-02 planner, horizon draft | `planner` -> `mistral-large-3` | `planner-fb` -> `gpt-5.4` |
-| AG-03/AG-04 reviewer | `reviewer` -> `claude-sonnet-5.5` | `reviewer-fb` -> `gpt-5.4` (cross-vendor, so an Anthropic outage does not stop reviews) |
-| AG-05 research synthesis | `research` -> `claude-opus-5.5` | `research-fb` -> `gpt-5.4-pro` |
-| AG-05 screening | `screen` -> `gpt-5.4-mini` | none (screen is rerun later) |
+| AG-03/AG-04 reviewer | `reviewer` -> `claude-sonnet-5-5` | `reviewer-fb` -> `gpt-5.4` (cross-vendor, so an Anthropic outage does not stop reviews) |
+| AG-05 research synthesis | `research` -> `claude-opus-5-5` | `research-fb` -> `gpt-5.4-pro` |
+| AG-05 screening | `screen` -> `azure_ai/gpt-5.4-mini` | none (screen is rerun later) |
 | AG-06 mapping | `embed` -> `text-embedding-3-small` | **none** (user maps manually; the embedding cache `Trainingscoach/cache/exercise_embeddings.json` stores the model name and is re-embedded on a model change) |
 
 ### 3.7 Cost capture and budget guard (D12)
@@ -279,7 +279,7 @@ Every routed model has a LiteLLM alias (LIT-05) and is on the key allowlist (LIT
 | LIT-02 | Public HTTPS with valid TLS (reverse proxy such as Caddy/Traefik), HTTP redirected, HSTS; admin UI not exposed publicly (IP allowlist or VPN/localhost) | `curl` over HTTPS succeeds; admin path blocked from internet |
 | LIT-03 | Auth: master key only for the operator; Apps Script uses one dedicated virtual key, no admin rights, stored in Script Properties only | Key never in Sheet/HTML/logs; rotation every ~6 months or on suspicion |
 | LIT-04 | Virtual key budget: `max_budget` < 30 EUR (or USD equivalent, **verify** currency handling), `budget_duration` monthly, model allowlist = exactly the aliases of LIT-05 (`gym-floor`, `gym-floor-fb`, `planner`, `planner-fb`, `reviewer`, `reviewer-fb`, `research`, `research-fb`, `screen`, `embed`, `eval-small`, `eval-large`, `ocr`, `ocr-fb`) | Request over budget returns HTTP 4xx; Apps Script maps it to `BUDGET`. 80 % soft warning is app-side (D12) |
-| LIT-05 | Model aliases (client-facing names) mapped to upstream models via `model_list`/`model_group_alias`: `gym-floor` -> `mistral/mistral-medium-2505`; `gym-floor-fb` -> `openai/gpt-5.4-mini`; `planner` -> `mistral/mistral-large-3`; `planner-fb` -> `openai/gpt-5.4`; `reviewer` -> `anthropic/claude-sonnet-5.5`; `reviewer-fb` -> `openai/gpt-5.4`; `research` -> `anthropic/claude-opus-5.5`; `research-fb` -> `openai/gpt-5.4-pro`; `screen` -> `openai/gpt-5.4-mini`; `embed` -> `openai/text-embedding-3-small` (no embedding fallback); `eval-small` -> `mistral/mistral-small-2503`; `eval-large` -> `mistral/mistral-large-3`; `ocr` -> `mistral/mistral-medium-2505` (vision input, LIT-15); `ocr-fb` -> `mistral/mistral-small-2503` (vision input). Every model that `ModelRouting` can route has an alias and is on the LIT-04 allowlist | Changing an upstream model is a proxy config change; app code and `ModelRouting` use aliases (provisional per D13/D14, evals decide) |
+| LIT-05 | Model aliases (client-facing names) mapped to upstream models via `model_list`/`model_group_alias`: `gym-floor` -> `mistral/mistral-medium-3`; `gym-floor-fb` -> `openai/azure_ai/gpt-5.4-mini`; `planner` -> `mistral/mistral-large-3`; `planner-fb` -> `openai/gpt-5.4`; `reviewer` -> `anthropic/claude-sonnet-5-5`; `reviewer-fb` -> `openai/gpt-5.4`; `research` -> `anthropic/claude-opus-5-5`; `research-fb` -> `openai/gpt-5.4-pro`; `screen` -> `openai/azure_ai/gpt-5.4-mini`; `embed` -> `openai/text-embedding-3-small` (no embedding fallback); `eval-small` -> `mistral/mistral-small-3`; `eval-large` -> `mistral/mistral-large-3`; `ocr` -> `mistral/mistral-medium-3` (vision input, LIT-15); `ocr-fb` -> `mistral/mistral-small-3` (vision input). Every model that `ModelRouting` can route has an alias and is on the LIT-04 allowlist | Changing an upstream model is a proxy config change; app code and `ModelRouting` use aliases (provisional per D13/D14, evals decide) |
 | LIT-06 | Rate limits on the virtual key: `rpm_limit` about 30, `tpm_limit` sized for the biggest research step, `max_parallel_requests` about 4 | Prevents runaway loops; Apps Script backoff handles 429 |
 | LIT-07 | Router fallbacks and retries optional (`num_retries: 1`, per-model `timeout`, `fallbacks` gym-floor -> gym-floor-fb); Apps Script chain stays authoritative | Both layers logged distinctly via `x-litellm-model-id` / returned `model` (**verify** header names) |
 | LIT-08 | Cost headers: responses include `x-litellm-response-cost`; `usage` includes cached tokens where the provider supports it (**verify**) | Gateway test asserts cost parse for each alias |
@@ -310,13 +310,13 @@ The search window `since` is the Cycle key `Last_Evidence_Review` only; query st
 ### 6.1 Services used
 | ID | Service | Use | Constraints (consumer account D11, **verify** on current quota page) |
 |---|---|---|---|
-| GS-01 | SpreadsheetApp | all data tabs; one batched `getValues`/`setValues` per tab; header row = schema, read by header name | spreadsheet cell cap 10 M cells; script runtime per execution about 6 min; write only under lock; `flush()` before release |
+| GS-01 | SpreadsheetApp | all data tabs; one batched `getValues`/`setValues` per tab; header row = schema, read by header name | spreadsheet cap 20 M cells or 100 MB; script runtime per execution about 6 min; write only under lock; `flush()` before release |
 | GS-02 | DriveApp | private folders under the Drive root `Trainingscoach/` (names as in 02 section 5): `db/`, `backups/`, `exports/`, `screens/` (D32 screenshots, retention in 02), `research/` (markdown reports), `principles/` (approved text), `cache/` (`exercise_embeddings.json`), `legacy/`; no photos or attachments (D6, D30); `makeCopy` for backups | files private to owner, no link sharing; retention trim (8 weekly + 12 monthly) |
 | GS-03 | UrlFetchApp | LiteLLM (sec. 3), research APIs (sec. 5) | calls/day about 20k consumer, simultaneous 30, response about 50 MB, timeout about 60 s (all **verify**) |
 | GS-04 | LockService | `getScriptLock()` for write path and job claiming; `tryLock(8000)`; friendly `LOCK_BUSY` | no `getUserLock` reliance; keep hold short |
 | GS-05 | ScriptApp triggers | time-driven: job processor every 1 min (minimum granularity), weekly backup, Thursday-evening weekly-review enqueue (needs user to open result), daily log trim, LiteLLM health check every 15 min, monthly CSV export; web-app `doGet` | trigger count per script limit about 20 (**verify**); total trigger runtime per day about 90 min on consumer (**verify**), so the 1-min job processor must exit immediately when the queue is empty (design target < 1 s per empty run, about 1,440 runs/day) |
 | GS-06 | PropertiesService (Script Properties) | `LITELLM_KEY`, `LITELLM_BASE_URL`, `NCBI_API_KEY`, `BRAVE_OR_TAVILY_KEY`, `OWNER_EMAIL`, `INSTALLATION_ID`, `SCHEMA_V`, job lease tokens | value size about 9 KB, total about 500 KB (**verify**); never returned to client |
-| GS-07 | CacheService (Script cache) | `bootstrap` bundle per data version (<= 6 h), tool result cache for research queries | value about 100 KB per key, total about 1 MB (**verify**) |
+| GS-07 | CacheService (Script cache) | `bootstrap` bundle per data version (<= 6 h), tool result cache for research queries | value 100 KB per key, cap 1,000 items (verified 08.11.2026) |
 | GS-08 | HtmlService | `doGet` -> `createTemplateFromFile('index').evaluate()`; `include()` uses `getContent()` only | deploy "execute as me", access "only myself"; versioned `/exec` deployment (stable URL) |
 | GS-09 | Session / Utilities | `Session.getActiveUser().getEmail()` owner check, `Utilities.getUuid()`, `Utilities.sleep`, `Utilities.formatDate` (Europe/Berlin) | `getActiveUser` can be empty in some contexts: fail closed (**verify** behaviour for "only myself" deployments) |
 
@@ -333,7 +333,7 @@ Not requested: Gmail, Calendar, contacts, `script.container.ui`, `script.send_ma
 
 ## 7. Conflicts and notes against outline and perspectives
 
-- `research-llmops.md` sets AG-01/AG-08/AG-05-screen to `claude-haiku-5.5` and AG-02 to `claude-sonnet-5.5`: overridden by D13/D14 (no Haiku; planning on `mistral-large-3`; Sonnet only for review). Tables above follow the decisions.
+- `research-llmops.md` sets AG-01/AG-08/AG-05-screen to `claude-haiku-5.5` and AG-02 to `claude-sonnet-5-5`: overridden by D13/D14 (no Haiku; planning on `mistral-large-3`; Sonnet only for review). Tables above follow the decisions.
 - `health.md` section 5 (pseudonymise, redact free text, no body logging, retention filter) is superseded by D5/D6 for this round; the gateway keeps an allowlist-based context builder (cheap, still useful), but there is no alias layer and free text may be sent. LIT-09 keeps body logging off as a light default only.
 - Outline FN list has no explicit function for session start/finish, reorder or unmapped confirmation: handled as ops in FN-02/FN-07 and proposal type `exercise_mapping` (FN-13).
 - Outline names five aliases (`gym-floor, planner, reviewer, research, embed`); this document adds `-fb` fallback, `screen` and `eval-*` aliases (all aliases in LIT-05, including `ocr` and `ocr-fb` for D32; X9). If the architecture prefers router-side fallbacks only, drop the `-fb` ones.

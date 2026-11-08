@@ -48,22 +48,22 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
   7. Cite sources for evidence claims; say "uncertain" instead of inventing studies.
   8. Output must match the schema; no cardio, no dedicated warm-up lines, no Hyrox-type exercises.
   9. **German (D33):** every text the user sees (plans, notes, reasons, review texts, swap suggestions, chat answers) is written in German with decimal comma and dates as TT.MM.JJJJ in prose. JSON keys, enum values and IDs stay English, stored dates stay ISO `YYYY-MM-DD`. Every prompt states this rule in its stable prefix, and every output schema marks its user-visible string fields (for example `text`, `reason`, `notes`, `rationale_de`). The schema validator runs a cheap German check on those fields (language-detection heuristic: German stop words and diacritics, no mostly-English text) and counts a failure as a schema failure (one repair call, then the fallback model, `Schema_Valid = false` in `LlmUsage`). Code-only fallback texts and safety texts are German constants.
-- **Job agents** run via tab `Jobs` (`Type` enum per 02; started right after enqueue, 1-min trigger as safety net, client polls). Each LLM call inside a job has `Timeout_s` <= 50 (UrlFetch ends at ~60 s); long work is split into several calls. Sync agents: 6 s per attempt, 8 s total including one fallback (client gives up at 8 s, target < 5 s).
+- **Job agents** run via tab `Jobs` (`Type` enum per 02; started right after enqueue, safety-net trigger (>= 2 min, P0) as safety net, client polls). Each LLM call inside a job has `Timeout_s` <= 50 (UrlFetch ends at ~60 s); long work is split into several calls. Sync agents: 6 s per attempt, 8 s total including one fallback (client gives up at 8 s, target < 5 s).
 - **Budget (D29):** at 100 % of the monthly budget the proxy blocks every key call and the app runs **code only** (instant rules, catalogue swap list, safety gate which is code). No agent has an exemption.
 - **Eval cases** below are replays of `data/training_log.csv` Fri-Thu windows with data as known on that day (golden files), plus pitfall cases from CLAUDE.md. Deterministic checks run on every case (schema, `validatePlan`, citation existence); an LLM judge from a **different model family** is advisory only.
 
 ### B.2 Agent index
 | ID | Agent | Sync / job | Primary | Fallback |
 |---|---|---|---|---|
-| AG-01 | Gym-floor assistant | sync | `gym-floor` (`mistral-medium-2505`) | `gym-floor-fb` (`gpt-5.4-mini`) |
+| AG-01 | Gym-floor assistant | sync | `gym-floor` (`mistral-medium-3`) | `gym-floor-fb` (`azure_ai/gpt-5.4-mini`) |
 | AG-02 | Planner (daily plan, horizon draft) | job (`daily_plan`, `horizon_update`) | `planner` (`mistral-large-3`) | `planner-fb` (`gpt-5.4`) |
-| AG-03 | Plan reviewer | job (`plan_review`, chained after AG-02) | `reviewer` (`claude-sonnet-5.5`) | `reviewer-fb` (`gpt-5.4`) |
-| AG-04 | Weekly reviewer | job (`weekly_review`) | `reviewer` (`claude-sonnet-5.5`) | `reviewer-fb` (`gpt-5.4`) |
-| AG-05 | Research agent (monthly) | job (`research_run`, multi-step) | `research` (`claude-opus-5.5`, synthesis); `screen` (`gpt-5.4-mini`, screening) | `research-fb` (`gpt-5.4-pro`) |
+| AG-03 | Plan reviewer | job (`plan_review`, chained after AG-02) | `reviewer` (`claude-sonnet-5-5`) | `reviewer-fb` (`gpt-5.4`) |
+| AG-04 | Weekly reviewer | job (`weekly_review`) | `reviewer` (`claude-sonnet-5-5`) | `reviewer-fb` (`gpt-5.4`) |
+| AG-05 | Research agent (monthly) | job (`research_run`, multi-step) | `research` (`claude-opus-5-5`, synthesis); `screen` (`azure_ai/gpt-5.4-mini`, screening) | `research-fb` (`gpt-5.4-pro`) |
 | AG-06 | Exercise mapper | sync (confirm UI) + job (`exercise_mapping`) | `embed` (`text-embedding-3-small`) | none (user maps manually) |
-| AG-07 | Data-quality explainer | job (`nightly_explain`) | `gym-floor` (`mistral-medium-2505`) | `gym-floor-fb` (`gpt-5.4-mini`) |
-| AG-08 | Log intake parser | sync (long tables: job `log_parse`) | `gym-floor` (`mistral-medium-2505`) | `gym-floor-fb` (`gpt-5.4-mini`) |
-| AG-09 | Screenshot-Extraktor (D32) | job (`screenshot_extract`, client polls) | `ocr` (`mistral-medium-2505`, vision) | `ocr-fb` (`mistral-small-2503`) |
+| AG-07 | Data-quality explainer | job (`nightly_explain`) | `gym-floor` (`mistral-medium-3`) | `gym-floor-fb` (`azure_ai/gpt-5.4-mini`) |
+| AG-08 | Log intake parser | sync (long tables: job `log_parse`) | `gym-floor` (`mistral-medium-3`) | `gym-floor-fb` (`azure_ai/gpt-5.4-mini`) |
+| AG-09 | Screenshot-Extraktor (D32) | job (`screenshot_extract`, client polls) | `ocr` (`mistral-medium-3`, vision) | `ocr-fb` (`mistral-small-3`) |
 | NA-01 | Safety gate | code | none | none |
 
 ---
@@ -71,7 +71,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 - **Purpose:** (1) exercise swap suggestion when a machine is busy/missing; (2) free question during a session; (3) after the code gate returns "no warning signs": pain-free variant for the affected region. Instant things (back-off, RIR deviation, new-device baseline, readiness, rest timer) are **not** this agent; they are rules-module calls on the phone.
 - **Trigger:** user taps "Tauschen > Anderes suchen" or sends a chat line in the runner. Swap candidates from the catalogue are ranked locally first (works offline); the LLM is called only for "Anderes suchen"/free text.
 - **Sync/job:** sync, target < 5 s, `Timeout_s` 6 per attempt, 8 s total including one fallback, `Max_Tokens` 400. Streaming not needed. At 100 % budget (D29) this agent is off: the runner uses the local catalogue swap list.
-- **Model:** `mistral-medium-2505` -> `gpt-5.4-mini` (D13). **No Haiku.** Eval before go-live vs `mistral-small-2503` (latency) and `mistral-large-3` (quality); routing changes by sheet edit only.
+- **Model:** `mistral-medium-3` -> `azure_ai/gpt-5.4-mini` (D13). **No Haiku.** Eval before go-live vs `mistral-small-3` (latency) and `mistral-large-3` (quality); routing changes by sheet edit only.
 - **Tools (read-only):** `get_last(exercise, gym)`, `get_session_state()`, `search_exercise_map(query, k)`, `get_preferences()`, `volume_so_far()`.
 - **Input context:** current session JSON (exercises, done sets, remaining plan, gym, equipment class, readiness code, `gate`), preferences rules, question text, top-5 candidates from the local ranker (id, muscle, pattern, equipment type). ~2-3k tokens.
 - **Output schema (sketch):**
@@ -122,7 +122,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 - **Purpose:** independent review of AG-02 drafts against `validatePlan` result and CLAUDE.md principles (the second pair of eyes; replaces the human "does this look right" step of the PC workflow).
 - **Trigger:** automatically when `validatePlan` passes or fails with soft warnings. Hard failures go back to AG-02 (max 2 repairs) without calling Sonnet. Horizon drafts always reviewed; daily plans reviewed when the planner needed repair/fallback or `validatePlan` raised warnings (cost control).
 - **Sync/job:** job, chained.
-- **Model:** `reviewer` (`claude-sonnet-5.5`) -> `reviewer-fb` (`gpt-5.4`) (D14: Sonnet only for review; fallback is cross-vendor so an Anthropic outage does not take out the reviewer). Different family from planner, intentionally.
+- **Model:** `reviewer` (`claude-sonnet-5-5`) -> `reviewer-fb` (`gpt-5.4`) (D14: Sonnet only for review; fallback is cross-vendor so an Anthropic outage does not take out the reviewer). Different family from planner, intentionally.
 - **Tools (read-only):** `get_validate_result(proposal_id)`, `get_preferences()`, `week_volume(date)`, `get_principles()`.
 - **Input context:** the draft, `validatePlan` output (rule id, pass/fail, values), preferences, `Principles` text (approved version only), week-to-date volume. ~5k tokens.
 - **Output schema (sketch):**
@@ -140,7 +140,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 - **Purpose:** replaces skill `weekly-review` (+ narrative of `deload-check`). Comments on tables **computed by code**: fractional volume vs corridor, e1RM trend of anchors, readiness trend, body/nutrition trend, stagnation list, deload signals; recommends; hands a horizon request to AG-02.
 - **Trigger:** Thursday evening / Friday morning trigger or user tap ("Wochenreview"); monthly evidence review (AG-05) is a separate, user-started job.
 - **Sync/job:** job (20-60 s).
-- **Model:** `reviewer` (`claude-sonnet-5.5`) -> `reviewer-fb` (`gpt-5.4`) (cross-vendor fallback, D14).
+- **Model:** `reviewer` (`claude-sonnet-5-5`) -> `reviewer-fb` (`gpt-5.4`) (cross-vendor fallback, D14).
 - **Tools (read-only):** `get_volume_table(weeks)`, `get_e1rm_trend(anchors)`, `get_readiness(weeks)`, `get_body_trend()`, `get_deload_signals()`, `get_plan_horizon()`, `get_preferences()`, `propose_review(report)`.
 - **Input context:** the tool results above for the last 4 weeks; body package of the week; open questions. Deload is decided by the user: the reviewer only reports signals (2+ drops of the same anchor on the same gym/device, repeated C/3 in >= 3 of 5 sessions).
 - **Output schema (sketch):**
@@ -161,7 +161,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 - **Purpose:** replaces the `WebSearch` step "Evidenz-Review (monatlich)". Pipeline per `06-research-approach.md`: code runs searches (PubMed E-utilities, Europe PMC, Crossref per D21), a cheap model screens, Opus synthesises against the current `Principles`, output = evidence report + `Proposals`. Default outcome "no change needed".
 - **Trigger:** user taps "Evidenz-Review" in Coach (first weekly review of the month); never automatic.
 - **Sync/job:** multi-step job (steps resume across the 6-min Apps Script cap; state in `Jobs`). **Synthesis runs per question** (one call per active `ResearchQueries` row), each call `Timeout_s` <= 50, never one call over all topics. Search window `since` = Cycle key `Last_Evidence_Review` only; PubMed `datetype=edat`.
-- **Model:** screening `screen` (`gpt-5.4-mini`; cheap, not gym floor; mechanical include/exclude with reason); synthesis `research` (`claude-opus-5.5`) -> `research-fb` (`gpt-5.4-pro`) (D14: Opus for research).
+- **Model:** screening `screen` (`azure_ai/gpt-5.4-mini`; cheap, not gym floor; mechanical include/exclude with reason); synthesis `research` (`claude-opus-5-5`) -> `research-fb` (`gpt-5.4-pro`) (D14: Opus for research).
 - **Tools (read-only):** `search_pubmed(query, since)`, `fetch_abstracts(pmids)`, `search_europepmc(query, since)`, `crossref_lookup(doi)`, `web_search(query)` (LiteLLM search or Brave/Tavily, leads to primary sources only), `get_principles()`, `save_note(markdown)` (Drive `research/` only), `propose_change(...)` -> `Proposals`.
 - **Tool example (`search_pubmed`):**
 ```json
@@ -188,7 +188,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 - **Purpose:** free-text exercise typed in the runner (stored as typed, flagged `unmapped`, excluded from volume with a hint in Woche) is matched to the exercise map afterwards: embeddings propose, **user confirms** (never auto-map).
 - **Trigger:** (a) at save of a session containing unmapped names (job); (b) "Zuordnen" button in Woche/Einstellungen (sync, shows top 3). Embeddings of catalogue names (German + English names and TAB-30 `ExerciseAlias` rows) are cached in the Drive file `Trainingscoach/cache/exercise_embeddings.json` (not a sheet tab; the file stores the embedding model name), recomputed on catalogue change and on any embedding-model change.
 - **Sync/job:** sync for lookup (one embedding call, < 2 s); job `exercise_mapping` for batch re-embedding.
-- **Model:** `embed` (`text-embedding-3-small`), **no fallback** (if the embedding call fails the user maps manually via the "neue Übung anlegen" form). An LLM is used only when the top-1 and top-2 cosine scores are within 0.03: `gym-floor` (`mistral-medium-2505`) -> `gym-floor-fb` (`gpt-5.4-mini`) picks/explains among top-5 (no new mapping invented).
+- **Model:** `embed` (`text-embedding-3-small`), **no fallback** (if the embedding call fails the user maps manually via the "neue Übung anlegen" form). An LLM is used only when the top-1 and top-2 cosine scores are within 0.03: `gym-floor` (`mistral-medium-3`) -> `gym-floor-fb` (`azure_ai/gpt-5.4-mini`) picks/explains among top-5 (no new mapping invented).
 - **Tools:** `embed(text)` (gateway), `get_exercise_map()`, `propose_mapping(raw_name, exercise_id | new_entry)` -> `Proposals`.
 - **Input context:** raw name, optional session context (muscle hints from preceding exercises, equipment), top-5 candidates with scores.
 - **Output schema (sketch):**
@@ -207,7 +207,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 - **Purpose:** **code-first** (rules `validate` ported from `training_tools.py validate`: column counts, numeric sets, decimal comma, duplicates, orphan sessions, week-window checks, K1 hard-set filter). The LLM only turns findings into short German explanations with a suggested fix for the `DataQuality` tab. It never changes data.
 - **Trigger:** after each `api_batchWrite` flush (code validator, no LLM), nightly job for the explainer when new findings exist.
 - **Sync/job:** code sync; explainer job.
-- **Model:** `gym-floor` (`mistral-medium-2505`) -> `gym-floor-fb` (`gpt-5.4-mini`).
+- **Model:** `gym-floor` (`mistral-medium-3`) -> `gym-floor-fb` (`azure_ai/gpt-5.4-mini`).
 - **Tools:** `get_dq_findings(since)`, `get_rows(refs)` (<= 20 rows).
 - **Output schema (sketch):** `{ "findings": [ { "finding_id": "...", "explain_de": "<=200 chars", "suggested_fix": "edit_row|merge_dups|set_week_override|none", "safe_to_autofix": false } ] }` (`safe_to_autofix` is informational; fixes are user taps).
 - **Guardrails:** shared block; no row edits; unparsed free-text weights (D15) are **not** errors, only "flagged for progression/volume".
@@ -218,7 +218,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 - **Purpose:** scoped to (a) the one-time legacy backfill (old `*_log.md` / CSV text in the migration, `08-migration-plan.md` MIG) and (b) the paste fallback for pasted mobile tables or free text ("Bench 3x5 80, RIR 2"). After cut-over the app logs directly through the runner form, which is the only normal path; AG-08 is not part of daily operation. Output rows are candidates; code runs `validate`, user confirms in a form before append.
 - **Trigger:** user pastes text in Coach/Heute ("Log einfügen"); legacy backfill runs as a one-time operator-started job during migration.
 - **Sync/job:** sync, `Max_Tokens` 1200, `Timeout_s` 6 per attempt (8 s total); long tables go to job `log_parse` (`Timeout_s` <= 50 per call, table chunked).
-- **Model:** `gym-floor` (`mistral-medium-2505`) -> `gym-floor-fb` (`gpt-5.4-mini`) (D13, log parsing). No Haiku.
+- **Model:** `gym-floor` (`mistral-medium-3`) -> `gym-floor-fb` (`azure_ai/gpt-5.4-mini`) (D13, log parsing). No Haiku.
 - **Tools:** `parse_candidates` is the output itself; read-only `search_exercise_map`, `get_gym_list()`.
 - **Output schema (sketch):** `{ "rows": [ {"date":"2026-11-08","exercise_raw":"...","sets":3,"reps":"5","weight_raw":"62,5","rir":2,"gym":"Elz","granularity":"exercise|set"} ], "warnings":[], "needs_confirmation":[] }`
 - **Guardrails:** keep `weight_raw` verbatim (D15); never invent per-set RIR (D9: legacy rows stay `exercise` granularity); `Training_Phase` vs `Week` confusion flagged (pitfall); `*_chat_export.md` content rejected (plan table != log).
@@ -229,7 +229,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 - **Purpose:** reads body data and calorie/protein intake from screenshots (scale app, nutrition tracker) and returns structured candidates that **only prefill** the Körper form (FL-05). The user confirms before anything is written. No agent writes data.
 - **Trigger:** user taps "Screenshot hinzufügen" in Körper; FN-18 enqueues job `screenshot_extract`.
 - **Sync/job:** job, the client polls `getJob` (FN-11). `Max_Tokens` 1500, `Timeout_s` <= 50 per call; images are sent with at most 3 per call, more are split into several calls.
-- **Model:** alias `ocr` = `mistral-medium-2505` (vision), fallback `ocr-fb` = `mistral-small-2503`. Images pass as OpenAI-style `image_url` content parts through the proxy (LIT-15, **verify**). A dedicated `mistral-ocr` model is not in the package (open point, README).
+- **Model:** alias `ocr` = `mistral-medium-3` (vision), fallback `ocr-fb` = `mistral-small-3`. Images pass as OpenAI-style `image_url` content parts through the proxy (LIT-15, **verify**). A dedicated `mistral-ocr` model is not in the package (open point, README).
 - **Tools:** none (input only). No `propose_*`: the result goes back to the client as job `result`, not into `Proposals`.
 - **Input:** the downscaled JPEG(s) (1568 px long edge) plus the expected fields: dates (week `Week_Start` for context), morning weights, waist/arm/thigh circumference, kcal, protein. The week context is a hint for the model, never a value to copy.
 - **Output schema (sketch):**
@@ -256,35 +256,35 @@ Code in the rules module (`safetyGate`), UI texts fixed (D7). Documented here be
 ## 3. Model routing and cost
 
 ### 3.1 Conflicts resolved (D13/D14 over perspectives)
-Research perspective proposed Haiku 5.5 for gym floor, intake and screening, Sonnet for planning, Opus 4.8 as reviewer fallback (overridden: reviewer fallback is `gpt-5.4`, cross-vendor). Binding: no Haiku on the gym floor or log parsing (D13); planning drafts on Mistral Large (D14); Sonnet only for review tasks; Opus for research. Screening (not gym floor) uses `gpt-5.4-mini` (my choice, to be proven by eval R1; Haiku is not forbidden there but also not needed).
+Research perspective proposed Haiku 5.5 for gym floor, intake and screening, Sonnet for planning, Opus 4.8 as reviewer fallback (overridden: reviewer fallback is `gpt-5.4`, cross-vendor). Binding: no Haiku on the gym floor or log parsing (D13); planning drafts on Mistral Large (D14); Sonnet only for review tasks; Opus for research. Screening (not gym floor) uses `azure_ai/gpt-5.4-mini` (my choice, to be proven by eval R1; Haiku is not forbidden there but also not needed).
 
 ### 3.2 ModelRouting tab (TAB-22, initial content, provisional until evals)
 Columns: `Task_Key`, `Order` (1 = primary, 2.. = fallbacks), `Alias`, `Model`, `Timeout_s`, `Max_Tokens`, `Temperature`, `Price_In_per_1M`, `Price_Out_per_1M`, `Active`. The gateway walks rows of a `Task_Key` in `Order`. Prices are ASSUMPTIONS from section 3.3 (`tbd` = fill from the LiteLLM price table); prompt versions live in `Prompts`, not here. Sync tasks (AG-01, AG-08, AG-06 lookup): `Timeout_s` = 6 (6 s per attempt, 8 s total incl. one fallback). Job tasks: `Timeout_s` <= 50 (UrlFetch ends at ~60 s and is not configurable). Fallback triggers: HTTP 429/5xx/timeout, invalid JSON after one repair, `validatePlan` failing twice.
 
 | Task_Key | Order | Alias | Model | Timeout_s | Max_Tokens | Temperature | Price_In_per_1M | Price_Out_per_1M | Active |
 |---|---|---|---|---|---|---|---|---|---|
-| AG-01 | 1 | gym-floor | mistral-medium-2505 | 6 | 400 | 0.3 | 0.4 | 2 | TRUE |
-| AG-01 | 2 | gym-floor-fb | gpt-5.4-mini | 6 | 400 | 0.3 | 0.3 | 1.2 | TRUE |
-| AG-01 | 3 | eval-small | mistral-small-2503 | 6 | 400 | 0.3 | tbd | tbd | FALSE |
+| AG-01 | 1 | gym-floor | mistral-medium-3 | 6 | 400 | 0.3 | 0.4 | 2 | TRUE |
+| AG-01 | 2 | gym-floor-fb | azure_ai/gpt-5.4-mini | 6 | 400 | 0.3 | 0.3 | 1.2 | TRUE |
+| AG-01 | 3 | eval-small | mistral-small-3 | 6 | 400 | 0.3 | tbd | tbd | FALSE |
 | AG-01 | 4 | eval-large | mistral-large-3 | 6 | 400 | 0.3 | 0.5 | 1.5 | FALSE |
 | AG-02 | 1 | planner | mistral-large-3 | 50 | 4000 | 0.2 | 0.5 | 1.5 | TRUE |
 | AG-02 | 2 | planner-fb | gpt-5.4 | 50 | 4000 | 0.2 | tbd | tbd | TRUE |
-| AG-03 | 1 | reviewer | claude-sonnet-5.5 | 50 | 1200 | 0 | 3 | 15 | TRUE |
+| AG-03 | 1 | reviewer | claude-sonnet-5-5 | 50 | 1200 | 0 | 3 | 15 | TRUE |
 | AG-03 | 2 | reviewer-fb | gpt-5.4 | 50 | 1200 | 0 | tbd | tbd | TRUE |
-| AG-04 | 1 | reviewer | claude-sonnet-5.5 | 50 | 2500 | 0.2 | 3 | 15 | TRUE |
+| AG-04 | 1 | reviewer | claude-sonnet-5-5 | 50 | 2500 | 0.2 | 3 | 15 | TRUE |
 | AG-04 | 2 | reviewer-fb | gpt-5.4 | 50 | 2500 | 0.2 | tbd | tbd | TRUE |
-| AG-05-screen | 1 | screen | gpt-5.4-mini | 50 | 1500 | 0 | 0.3 | 1.2 | TRUE |
-| AG-05-synth | 1 | research | claude-opus-5.5 | 50 | 6000 | 0.2 | 5 | 25 | TRUE |
+| AG-05-screen | 1 | screen | azure_ai/gpt-5.4-mini | 50 | 1500 | 0 | 0.3 | 1.2 | TRUE |
+| AG-05-synth | 1 | research | claude-opus-5-5 | 50 | 6000 | 0.2 | 5 | 25 | TRUE |
 | AG-05-synth | 2 | research-fb | gpt-5.4-pro | 50 | 6000 | 0.2 | tbd | tbd | TRUE |
 | AG-06-embed | 1 | embed | text-embedding-3-small | 6 | n/a | n/a | 0.02 | 0 | TRUE |
-| AG-06-pick | 1 | gym-floor | mistral-medium-2505 | 6 | 300 | 0 | 0.4 | 2 | TRUE |
-| AG-06-pick | 2 | gym-floor-fb | gpt-5.4-mini | 6 | 300 | 0 | 0.3 | 1.2 | TRUE |
-| AG-07 | 1 | gym-floor | mistral-medium-2505 | 50 | 1200 | 0.2 | 0.4 | 2 | TRUE |
-| AG-07 | 2 | gym-floor-fb | gpt-5.4-mini | 50 | 1200 | 0.2 | 0.3 | 1.2 | TRUE |
-| AG-08 | 1 | gym-floor | mistral-medium-2505 | 6 | 1200 | 0 | 0.4 | 2 | TRUE |
-| AG-08 | 2 | gym-floor-fb | gpt-5.4-mini | 6 | 1200 | 0 | 0.3 | 1.2 | TRUE |
-| AG-09 | 1 | ocr | mistral-medium-2505 | 50 | 1500 | 0 | 0.4 | 2 | TRUE |
-| AG-09 | 2 | ocr-fb | mistral-small-2503 | 50 | 1500 | 0 | tbd | tbd | TRUE |
+| AG-06-pick | 1 | gym-floor | mistral-medium-3 | 6 | 300 | 0 | 0.4 | 2 | TRUE |
+| AG-06-pick | 2 | gym-floor-fb | azure_ai/gpt-5.4-mini | 6 | 300 | 0 | 0.3 | 1.2 | TRUE |
+| AG-07 | 1 | gym-floor | mistral-medium-3 | 50 | 1200 | 0.2 | 0.4 | 2 | TRUE |
+| AG-07 | 2 | gym-floor-fb | azure_ai/gpt-5.4-mini | 50 | 1200 | 0.2 | 0.3 | 1.2 | TRUE |
+| AG-08 | 1 | gym-floor | mistral-medium-3 | 6 | 1200 | 0 | 0.4 | 2 | TRUE |
+| AG-08 | 2 | gym-floor-fb | azure_ai/gpt-5.4-mini | 6 | 1200 | 0 | 0.3 | 1.2 | TRUE |
+| AG-09 | 1 | ocr | mistral-medium-3 | 50 | 1500 | 0 | 0.4 | 2 | TRUE |
+| AG-09 | 2 | ocr-fb | mistral-small-3 | 50 | 1500 | 0 | tbd | tbd | TRUE |
 
 Notes: the screening model has no fallback row (a failed screen is re-run later). There is **no embedding fallback**: the embedding cache file (`Trainingscoach/cache/exercise_embeddings.json`) stores the model name and is re-embedded on a model change; if embedding fails the user maps manually. The repair call reuses the same model. Every alias above is defined in 05 LIT-05 and on the LIT-04 allowlist.
 
@@ -310,8 +310,8 @@ Expected total roughly 10-15 EUR/month, below the D12 cap of 30 EUR. Controls: L
 
 ---
 ## 4. Open points
-0. AG-09 (D32): eval `ocr` (`mistral-medium-2505`) against `ocr-fb` (`mistral-small-2503`) and a dedicated `mistral-ocr` model on a golden set of real screenshots (decimal comma, mixed units, 7-day week view, cropped screen). A dedicated `mistral-ocr` model is **not in the LiteLLM package**: decide whether to add it (new alias and LIT-04/05 entry). Image token cost and `image_url` pass-through via the proxy are unverified (LIT-15).
-1. Verify that `mistral-medium-2505` handles reliable JSON/tool calls in German at < 5 s p95 (D13 eval); if not, swap to `mistral-large-3` by sheet edit.
+0. AG-09 (D32): eval `ocr` (`mistral-medium-3`) against `ocr-fb` (`mistral-small-3`) and a dedicated `mistral-ocr` model on a golden set of real screenshots (decimal comma, mixed units, 7-day week view, cropped screen). A dedicated `mistral-ocr` model is **not in the LiteLLM package**: decide whether to add it (new alias and LIT-04/05 entry). Image token cost and `image_url` pass-through via the proxy are unverified (LIT-15).
+1. Verify that `mistral-medium-3` handles reliable JSON/tool calls in German at < 5 s p95 (D13 eval); if not, swap to `mistral-large-3` by sheet edit.
 2. Does the LiteLLM proxy pass `cache_control` and return cost headers (needed for the cost table)? Prices above are assumptions.
 3. Resolved (C15): review fallback is `gpt-5.4` (cross-vendor), not Opus.
 4. AG-03 on every daily plan or only on warnings: set to warnings-only for cost; switch by routing flag after eval.

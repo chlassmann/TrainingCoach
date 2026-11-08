@@ -14,7 +14,7 @@ server for validation. Writes go phone → local queue (op IDs) → `api_batchWr
 append-only event tabs + small state tabs; the server confirms in the background (D3). LLM work goes
 through one `LlmGateway` to the EU LiteLLM proxy: only the gym-floor assistant is synchronous;
 planning, weekly review, research and validation run as jobs in a `Jobs` tab (started immediately
-after enqueue, 1-min trigger as safety net), the client polls. LLM output is schema-validated JSON
+after enqueue, safety-net trigger (>= 2 min, P0) as safety net), the client polls. LLM output is schema-validated JSON
 and becomes a **proposal**; only a user tap applies it. Safety gate is code (D7). Drive holds
 backups, monthly CSV exports, research notes and the approved principles text.
 The PC parts (Claude Code skills, `training_tools.py`, inbox sync, Copilot pack, log watcher,
@@ -41,13 +41,13 @@ gym-floor addendum) are retired after migration.
   time running out, readiness adjustment, rest timer. LLM (sync, gym floor): exercise swap
   suggestion, free question. LLM (job): daily plan, horizon update, weekly review, research, deload
   proposal narrative.
-- Models (D13, D14; provisional until evals): gym floor + log parsing `mistral-medium-2505`
-  (fallback `gpt-5.4-mini`; eval vs `mistral-small-2503` and `mistral-large-3`; **no Haiku**),
-  planning drafts `mistral-large-3` (fallback `gpt-5.4`), review tasks only `claude-sonnet-5.5`
-  (weekly review, check of plan drafts), research synthesis `claude-opus-5.5`, embeddings
+- Models (D13, D14; provisional until evals): gym floor + log parsing `mistral-medium-3`
+  (fallback `azure_ai/gpt-5.4-mini`; eval vs `mistral-small-3` and `mistral-large-3`; **no Haiku**),
+  planning drafts `mistral-large-3` (fallback `gpt-5.4`), review tasks only `claude-sonnet-5-5`
+  (weekly review, check of plan drafts), research synthesis `claude-opus-5-5`, embeddings
   `text-embedding-3-small`. Routing lives in a sheet tab, not in code. Budget < 30 EUR/month (D12).
 - **German app (D33):** all UI text, error and safety messages and everything the LLM shows the user are German, display with decimal comma and TT.MM.JJJJ. Storage stays ISO `YYYY-MM-DD`, enums, IDs and JSON keys stay English, design docs stay English. Every prompt demands German output (shared guardrail block, 04) and the schema validator checks user-visible string fields; `err.msg` in the 05 envelope is German, `err.code` English.
-- **Screenshot intake (D32):** body data and kcal/protein may arrive as screenshots: client downscale to 1568 px (JPEG) -> FN-18 `api_uploadScreenshot` -> Drive `screens/` -> job `screenshot_extract` -> AG-09 (`ocr` = `mistral-medium-2505`, `ocr-fb` = `mistral-small-2503`) -> prefill with per-field confidence -> user confirms -> normal body write (`Source = screenshot`). Nothing is written without that confirmation. Not applicable to physique photos (D6/D30).
+- **Screenshot intake (D32):** body data and kcal/protein may arrive as screenshots: client downscale to 1568 px (JPEG) -> FN-18 `api_uploadScreenshot` -> Drive `screens/` -> job `screenshot_extract` -> AG-09 (`ocr` = `mistral-medium-3`, `ocr-fb` = `mistral-small-3`) -> prefill with per-field confidence -> user confirms -> normal body write (`Source = screenshot`). Nothing is written without that confirmation. Not applicable to physique photos (D6/D30).
 - Week = Fri–Thu; time caps Mo–Fr 60 / Sa–So 75 min; KH/LH loads gym-independent, machines per gym.
 - Every CLAUDE.md "Known pitfall" must map to a design element; `08` contains that mapping table.
 - Single-user: no multi-tenant features. Privacy per D5 (light); still owner-only access, key in

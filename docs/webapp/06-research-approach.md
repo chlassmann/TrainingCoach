@@ -75,7 +75,7 @@ Rules:
 | Status | Peer reviewed | Retracted; preprints are kept but tagged `preprint` (see RES-07) |
 | Language | English, German | other |
 
-Screening model: alias `screen` = `gpt-5.4-mini` (fallback as in the 04 routing table), JSON output per paper `{include, reason<=160 chars, design, population_trained: yes|no|unclear, outcome_type}`. Reason: cheap, bulk work, not on the gym floor so D13 does not apply; Haiku from the research-llmops perspective is not used (consistency with D13/D14, and one fewer model to evaluate). Borderline items (`unclear`) go to synthesis with the label.
+Screening model: alias `screen` = `azure_ai/gpt-5.4-mini` (fallback as in the 04 routing table), JSON output per paper `{include, reason<=160 chars, design, population_trained: yes|no|unclear, outcome_type}`. Reason: cheap, bulk work, not on the gym floor so D13 does not apply; Haiku from the research-llmops perspective is not used (consistency with D13/D14, and one fewer model to evaluate). Borderline items (`unclear`) go to synthesis with the label.
 
 ### RES-06 Evidence grade (simple scale)
 | Grade | Meaning |
@@ -96,7 +96,7 @@ Also recorded per finding: effect direction vs current principle (`supports | ne
 ## 4. Synthesis
 
 ### RES-08 Synthesis by research agent
-- Model: alias `research` = `claude-opus-5.5` (D14), fallback alias `research-fb` = `gpt-5.4-pro` (ModelRouting tab; changing it is a user action only, see health perspective section 4). Synthesis is split per question; each LLM call has `Timeout_s` <= 50 (UrlFetch limit ~60 s).
+- Model: alias `research` = `claude-opus-5-5` (D14), fallback alias `research-fb` = `gpt-5.4-pro` (ModelRouting tab; changing it is a user action only, see health perspective section 4). Synthesis is split per question; each LLM call has `Timeout_s` <= 50 (UrlFetch limit ~60 s).
 - Input (built by code): current `Principles` text (version hash), the question list, included papers with API-sourced abstracts, grading rules, previous run's watch items. Pasted/fetched text is wrapped as data, never instructions (guardrail 6, health perspective).
 - Output JSON (schema-validated, one repair retry): `{run_id, topics:[{q_id, summary<=600 chars, findings:[{claim, source_ids:[PMID|DOI], grade, direction}], conclusion: no_change|add_source|reword|change|watch}], proposals:[...], dropped:[...]}`.
 - Rule: no number, effect size or author statement without a source ID from the retrieved set (RES-09).
@@ -150,8 +150,8 @@ A second example outcome of the same run: `Q03 Deload: conclusion no_change, 2 n
 ### RES-14 Budget per run (D12)
 | Step | Model | Estimated tokens | Note |
 |---|---|---|---|
-| Screening (150-400 abstracts, batches of 20) | gpt-5.4-mini | ~150-300k in, ~30k out | assumption: ~600 tokens per abstract |
-| Extraction + synthesis (<= 40 included papers) | claude-opus-5.5 | ~60-90k in (cached prefix ~8k), ~12k out | single largest cost |
+| Screening (150-400 abstracts, batches of 20) | azure_ai/gpt-5.4-mini | ~150-300k in, ~30k out | assumption: ~600 tokens per abstract |
+| Extraction + synthesis (<= 40 included papers) | claude-opus-5-5 | ~60-90k in (cached prefix ~8k), ~12k out | single largest cost |
 | Web search, API calls | n/a | <= 15 queries | within free tiers (verify) |
 - Soft target: **<= 3 EUR per run, hard cap 5 EUR** (about 10-17 % of the 30 EUR month; 12 runs per year is cheap relative to the weekly jobs). Prices are not known here: compute from the LiteLLM price table, show the estimate on the Start card, abort when `LlmUsage` month sum would exceed the 80 % warning level (D12) unless the user confirms.
 - Caps per run in `Config`: max papers to synthesis (40), max tool iterations (12/step), max screening batches (20); a run that hits a cap stops with a partial report (marked), never silently truncates.

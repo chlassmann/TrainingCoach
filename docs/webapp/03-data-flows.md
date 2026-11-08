@@ -222,7 +222,7 @@ sequenceDiagram
   G->>L: completion, JSON schema
   L-->>G: horizon draft
   J->>R: validatePlan (corridor, session cap, time cap, preferences, safety state)
-  J->>G: review pass (claude-sonnet-5.5) and narrative
+  J->>G: review pass (claude-sonnet-5-5) and narrative
   J->>S: write Proposals (pending), LlmUsage, Jobs done
   C-->>U: inbox card with diff and per-session sums
   U->>C: Annehmen / Ablehnen
@@ -234,7 +234,7 @@ sequenceDiagram
 2. Validator failure: one repair retry to the same model, then the fallback model, then the proposal is shown with a visible warning and cannot be accepted until fixed or manually edited.
 3. Accept uses `baseRev` on PlanHorizon; a stale revision shows a diff before merge. Deload is never proposed automatically, only flagged; "Deload" starts only after user choice (CLAUDE.md principle 3).
 4. Acceptance may trigger FL-08 for the next session.
-**Failure/retry.** Job states queued/running/done/failed; runner claims under lock, one job per execution; 1-min trigger is the safety net, attempts capped at 3. Poll timeout shows "läuft noch, du kannst die App schließen".
+**Failure/retry.** Job states queued/running/done/failed; runner claims under lock, one job per execution; safety-net trigger (>= 2 min, P0) is the safety net, attempts capped at 3. Poll timeout shows "läuft noch, du kannst die App schließen".
 **Latency.** Whole job under about 3 min; enqueue ack under 3 s; poll result under 5 s after done.
 **Tabs touched.** Jobs, Proposals, PlanHorizon (on accept), ChangeLog, LlmUsage, ModelRouting/Config (read), Sets/BodyMetrics/Readiness (read).
 
@@ -257,7 +257,7 @@ sequenceDiagram
   A->>S: Jobs: steps search, screen, synthesize
   J->>X: PubMed E-utilities, Europe PMC, Crossref (per principle question)
   J->>L: optional web search tool (hits lead to a primary source only)
-  J->>G: screening (cheap model), then synthesis (claude-opus-5.5)
+  J->>G: screening (cheap model), then synthesis (claude-opus-5-5)
   J->>D: save notes and source list (Drive `research/` folder, EvidenceLog rows)
   J->>S: Proposals (principle change or "no change needed"), EvidenceLog, Cycle Last_Evidence_Review, LlmUsage
   C-->>U: proposal card with sources, grade, old vs new wording
@@ -294,7 +294,7 @@ sequenceDiagram
   C-->>U: summary: week volume per group, next session card
 ```
 **Steps.** The plan reviewer (AG-03) runs on every horizon draft but on daily plans only when validation produced warnings or repairs (cost choice); the deterministic checks (`validatePlan`) run always. If the draft equals the PlanHorizon session after validation, it is stored as the next planned session without a proposal; any deviation (redistributed sets, substitutions) becomes a proposal with reasons. Unknown inputs (readiness, gym) are marked "offen", never asked first. Heute at next open shows the card; readiness is applied client-side at start (FL-01/04), so the plan stays valid.
-**Failure/retry.** LLM or validator failure falls back to the deterministic PlanHorizon session ("Plan aus Horizont") so a plan always exists; job retried by the 1-min trigger; failure is written to AppLog and shown in Coach only.
+**Failure/retry.** LLM or validator failure falls back to the deterministic PlanHorizon session ("Plan aus Horizont") so a plan always exists; job retried by the safety-net trigger (>= 2 min, P0); failure is written to AppLog and shown in Coach only.
 **Latency.** Enqueue ack under 3 s; plan ready usually under 60 s; not on the gym-floor critical path.
 **Tabs touched.** Sessions, Jobs, Proposals, PlanHorizon (read), Sets/Readiness (read), LlmUsage.
 

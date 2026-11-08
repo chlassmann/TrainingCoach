@@ -20,7 +20,7 @@ flowchart LR
     API["API layer: guard(fn), envelope, owner check"]
     RM_S["rules module (server build) + validators"]
     SG["Safety gate (code, D7)"]
-    JOB["Job runner: processNextJob + 1-min trigger"]
+    JOB["Job runner: processNextJob + safety-net trigger (>= 2 min, P0)"]
     GW["LlmGateway (routing, schema check, budget)"]
     RES["Research connectors"]
     MNT["Maintenance: backup, export, trim, migrate"]
@@ -66,10 +66,10 @@ Screenshot intake (D32): the client sends downscaled JPEGs to `api_uploadScreens
 | Deploy | `clasp push` then `clasp version` then `clasp deploy -i <deploymentId>`; rollback = redeploy previous version. `BUILD_ID` (git short hash) and `SCHEMA_V` embedded in server and client. |
 | LLM | Self-hosted LiteLLM in the EU, public HTTPS, one virtual key (budget, rate limit, model allowlist, no admin). Key only in Script Properties. |
 | Drive | Private root folder `Trainingscoach/` with `db/` (the Sheet), `backups/` (sheet copies: 8 weekly + 12 monthly), `exports/` (monthly CSV), `screens/` (D32 screenshots, retention in 02), `legacy/` (read-only import originals), `research/` (YYYY-MM evidence reports), `principles/` (approved text, versioned), `cache/` (`exercise_embeddings.json` incl. model name). No physique-photo folder (D30). No link sharing. |
-| Triggers | (1) 1-min job safety net, (2) weekly backup, (3) monthly export, (4) daily log trim + budget roll-up, (5) Thursday-evening weekly-review enqueue (optional). Installed by an owner-only `installTriggers_()`. |
+| Triggers | (1) job safety net (>= 2 min), (2) weekly backup, (3) monthly export, (4) daily log trim + budget roll-up, (5) Thursday-evening weekly-review enqueue (optional). Installed by an owner-only `installTriggers_()`. |
 | Environments | `prod` sheet+script and a throwaway `test` sheet+script (same code, other `.clasp.json`); system tests run only against `test`. |
 
-Depends on: ADR-01, ADR-10. Open points: Q-A1 whether the 1-min trigger plus self-started `processNextJob()` meets the job latency budgets (spike).
+Depends on: ADR-01, ADR-10. Open points: Q-A1 whether the safety-net trigger (>= 2 min, P0) plus self-started `processNextJob()` meets the job latency budgets (spike).
 
 ## ARCH-03 Repository layout (`webapp/`)
 
@@ -135,7 +135,7 @@ Budgets are p95 on the Pixel over mobile data. Measure with per-action `ms` in t
 | Tap to visual feedback | < 100 ms | purely client |
 | Set commit to local queue | < 50 ms | localStorage write |
 | Set ack from server (batch) | < 3 s, shown only if unacked (D17) | `api_batchWrite`, lock held ~100-300 ms |
-| Bootstrap (session start) | < 3 s; cached bundle shown instantly | one call, one `getValues` per tab, CacheService |
+| Bootstrap (session start) | < 3 s; cached bundle shown instantly | one call, bounded window per tab read with one `getRanges` batch (never the whole sheet; P0: full read 8,7-9,1 s at 2x, batch 0,9-1,3 s server / ~2 s client), CacheService hit ~0,1 s server |
 | Weight adaptation / new-device baseline | instant client (rules module), server confirm < 4 s | no LLM (D3, D8) |
 | Time-running-out, readiness adjustment, rest timer | instant client | |
 | Safety gate decision | instant client, server re-check < 3 s | |
@@ -150,7 +150,7 @@ Budgets are p95 on the Pixel over mobile data. Measure with per-action `ms` in t
 Other NFRs: availability best effort (single user, Google/LiteLLM outages degrade to rules-only); data durability via
 weekly backups; no data loss on poor reception (persisted queue, ADR-04); every public FN returns the envelope defined only in 05,
 `{ok, data, err:{code,msg}, retryable, schemaV, rulesHash, serverTs}`; maintainability: no file over ~500 lines.
-Depends on: ADR-04, ADR-08. Open points: LLM p95 for `mistral-medium-2505` is unmeasured; the eval (D13) decides.
+Depends on: ADR-04, ADR-08. Open points: LLM p95 for `mistral-medium-3` is unmeasured; the eval (D13) decides.
 
 ## ARCH-07 Quotas (consumer account, D11)
 
@@ -159,15 +159,15 @@ Every figure below is an assumption from documentation as known at design time: 
 | Resource | Consumer figure (verify on current Google quota page) | Our expected use | Design consequence |
 |---|---|---|---|
 | Script runtime per execution | 6 min (verify on current Google quota page) | jobs split to < 4 min | step-wise jobs, one job per execution |
-| Trigger total runtime per day | ~90 min (verify on current Google quota page) | jobs plus maintenance, a few min | 1-min trigger exits immediately if queue empty |
+| Trigger total runtime per day | ~90 min (verify on current Google quota page) | jobs plus maintenance, a few min | P0: a 1-min trigger is billed ~2,7 s/tick = ~64 min/day (71 %), fails the 50 % rule; poll interval >= 2 min (~32 min/day) or install the trigger only while `Jobs` has open rows. Budget on billed Executions durations |
 | Triggers per script | 20 (verify on current Google quota page) | 5 | none |
 | Simultaneous executions | 30 (verify on current Google quota page) | 1-2 | queue is serialised per client |
 | UrlFetch calls per day | 20,000 (verify on current Google quota page) | a few hundred (LLM, research) | daily counter in `Config`, hard stop at 80 % |
 | UrlFetch timeout | ~60 s, not configurable (verify on current Google quota page) | sync calls 6 s per attempt, job calls <= 50 s | `max_tokens` cap, `Timeout_s` in `ModelRouting`, LiteLLM-side timeout |
 | Script lock wait | `tryLock` max in ms | 8,000 ms | retryable `LOCK_BUSY` |
-| Cache value size / lifetime | 100 KB per value, 6 h max (verify on current Google quota page) | bundle slices | chunk or split keys; invalidate on write |
+| Cache value size / lifetime | 100 KB per value, 6 h max, **cap 1,000 items** (read 08.11.2026) | bundle slices (532 KB = 6 chunks measured) | chunk or split keys; keep slices few; invalidate on write |
 | Properties storage | ~500 KB total, 9 KB per value (verify on current Google quota page) | keys, ids | no data in properties |
-| Spreadsheet size | 10 M cells (verify on current Google quota page) | per-set rows, a few thousand per year | far from limit; yearly archive tab optional |
+| Spreadsheet size | 20 M cells or 100 MB (read 08.11.2026; also 200 versions per script, prune old ones) | per-set rows, a few thousand per year | far from limit; yearly archive tab optional |
 | Drive/Spreadsheet create/copy per day | consumer limits apply (verify on current Google quota page) | 1 weekly copy | n/a |
 | External APIs | PubMed ~3 req/s without key, ~10/s with key; Europe PMC and Crossref polite use (verify at build time) | monthly | throttle in `research.gs` |
 
@@ -183,7 +183,7 @@ Depends on: ADR-05. Open points: whether `UrlFetchApp` daily quota counts retrie
 - Thresholds: 80 % of 30 EUR (24 EUR) raises a warning banner in Coach and Settings; at 100 % the proxy blocks every key call, including the gym floor (D29), and the app runs on code only (instant
   rules, catalogue swap list); the safety gate and the rules module are code and unaffected. Per-agent daily caps and
   max tool-loop iterations live in `ModelRouting`/`Config`, not in code.
-- Cost drivers watched first: `claude-opus-5.5` (research) and `claude-sonnet-5.5` (reviews); research runs only on
+- Cost drivers watched first: `claude-opus-5-5` (research) and `claude-sonnet-5-5` (reviews); research runs only on
   user start, so monthly cost is bounded by explicit taps.
 Depends on: ADR-08. Open points: LiteLLM must expose spend per key via response header or `/key/info` (LIT-xx in 05).
 
@@ -229,7 +229,7 @@ Consequence: LLM cannot corrupt data; extra latency for validation; some good dr
 
 ### ADR-06 Job queue for LLM work
 Context: no streaming in `UrlFetchApp`, 6-min cap, consumer quotas, `google.script.run` is unreliable for long calls.
-Decision: only the gym-floor assistant and log parsing are synchronous (<= 8 s, with rule-based fallback). All else is a row in `Jobs` (`job_id` = idempotent client ID); the web app calls `processNextJob()` immediately after enqueue, the 1-min trigger is the safety net; jobs claim under lock, run outside it; long jobs are split into steps; the client polls.
+Decision: only the gym-floor assistant and log parsing are synchronous (<= 8 s, with rule-based fallback). All else is a row in `Jobs` (`job_id` = idempotent client ID); the web app calls `processNextJob()` immediately after enqueue, the safety-net trigger (>= 2 min, P0) is the safety net; jobs claim under lock, run outside it; long jobs are split into steps; the client polls.
 Consequence: results arrive in seconds to minutes, not instantly; polling traffic is small; a crashed job is re-claimed after a lease expiry.
 
 ### ADR-07 Safety gate as code (D7)
@@ -239,7 +239,7 @@ Consequence: false positives accepted (cheap); texts change only via code review
 
 ### ADR-08 Model routing and prompts in sheet tabs (D13, D14)
 Context: models change faster than deploys; provisional choices until evals.
-Decision: tab `ModelRouting` (columns per 02 TAB-22: `Task_Key`, `Order`, `Alias`, `Model`, `Timeout_s`, ...) and `Prompts` with versions; every routed model has a LiteLLM alias; defaults: gym floor and log parsing `mistral-medium-2505` then `gpt-5.4-mini` (no Haiku), planning `mistral-large-3` then `gpt-5.4`, review only `claude-sonnet-5.5`, research synthesis `claude-opus-5.5`, embeddings `text-embedding-3-small` (alias `embed`, no fallback; needed for D19 mapping; overrides the research perspective's "no embeddings"). Model change triggers the Golden set first.
+Decision: tab `ModelRouting` (columns per 02 TAB-22: `Task_Key`, `Order`, `Alias`, `Model`, `Timeout_s`, ...) and `Prompts` with versions; every routed model has a LiteLLM alias; defaults: gym floor and log parsing `mistral-medium-3` then `azure_ai/gpt-5.4-mini` (no Haiku), planning `mistral-large-3` then `gpt-5.4`, review only `claude-sonnet-5-5`, research synthesis `claude-opus-5-5`, embeddings `text-embedding-3-small` (alias `embed`, no fallback; needed for D19 mapping; overrides the research perspective's "no embeddings"). Model change triggers the Golden set first.
 Consequence: switching is a sheet edit; typos in model names fail at call time, so `ModelRouting` is validated against the proxy's model list on save.
 
 ### ADR-09 Per-set logging with Granularity flag (D9)
@@ -269,7 +269,7 @@ Consequence: `RULES_HASH` covers logic only; a golden test fixes the initial `pa
 
 ### ADR-14 Screenshot intake (D32) and German app (D33)
 Context: body and nutrition data often exist only as screenshots of scale and tracker apps, and the user wants the app in German.
-Decision: screenshots (not physique photos, D6/D30) are downscaled on the phone to a 1568 px long edge, uploaded via FN-18 into Drive `screens/` and read by the vision agent AG-09 (alias `ocr` = `mistral-medium-2505`, fallback `ocr-fb`) as a `screenshot_extract` job. The result only prefills the Körper form with per-field confidence, the user confirms, then the normal `saveBodyWeek` write follows (`Source = screenshot`). All UI text, error and safety messages and LLM output are German (decimal comma, TT.MM.JJJJ); storage stays ISO, enums and IDs stay English, design docs stay English. Every prompt demands German output and the schema validator checks it (04 guardrail 9).
+Decision: screenshots (not physique photos, D6/D30) are downscaled on the phone to a 1568 px long edge, uploaded via FN-18 into Drive `screens/` and read by the vision agent AG-09 (alias `ocr` = `mistral-medium-3`, fallback `ocr-fb`) as a `screenshot_extract` job. The result only prefills the Körper form with per-field confidence, the user confirms, then the normal `saveBodyWeek` write follows (`Source = screenshot`). All UI text, error and safety messages and LLM output are German (decimal comma, TT.MM.JJJJ); storage stays ISO, enums and IDs stay English, design docs stay English. Every prompt demands German output and the schema validator checks it (04 guardrail 9).
 Consequence: one more job type, two more LiteLLM aliases, a Drive retention rule (unverified, 02 section 5); a German check can reject valid English-looking output (repair, then fallback); no screenshot content is ever written without a tap.
 
 ## Pitfall mapping (summary, full table in `08-migration-plan.md`)

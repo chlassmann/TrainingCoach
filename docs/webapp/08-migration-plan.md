@@ -46,13 +46,13 @@ Purpose: confirm the write queue survives app close and next-day reopen on the t
 - Acceptance: all 50 entries intact after the overnight test in both modes. If lost in either: fall back to server-first writes with an IndexedDB mirror, or a PWA wrapper; this changes `01` ADR on the queue and blocks P3. Result recorded as GO / GO-with-restriction / NO-GO.
 ### MIG-02 LiteLLM reachability and latency from Apps Script (D1, D13)
 - From a scratch Apps Script project (private account), `UrlFetchApp.fetch` to the proxy `/v1/chat/completions` and `/v1/models`, with the virtual key (D12) in Script Properties.
-- Measure per model (`mistral-medium-2505`, `gpt-5.4-mini`, `mistral-small-2503`, `mistral-large-3`, `claude-sonnet-5.5`, `claude-opus-5.5`): 10 calls each with a small and a ~3k-token prompt; record p50/p95 total latency, first-token not available (no streaming in UrlFetchApp), error codes, timeout behaviour, max response size.
+- Measure per model (`mistral-medium-3`, `azure_ai/gpt-5.4-mini`, `mistral-small-3`, `mistral-large-3`, `claude-sonnet-5-5`, `claude-opus-5-5`): 10 calls each with a small and a ~3k-token prompt; record p50/p95 total latency, first-token not available (no streaming in UrlFetchApp), error codes, timeout behaviour, max response size.
 - Check: Google Apps Script does not publish an egress IP range; if the proxy has an IP allow-list this fails. Test with the real firewall/TLS settings; test the JSON schema output / tool-calling mode per model.
 - Acceptance: p95 for the gym-floor model within the budget set in `01` (proposal: <= 8 s for the sync assistant, else it is demoted to a job); fallback model reachable; virtual key budget cap proven by a deliberate over-budget call that returns an error the gateway can handle. NO-GO for a model = routing row changed, not a design change.
 ### MIG-03 Quota check (D11, consumer account)
 - Verify on the current Google quota page (do not rely on memory): script runtime per execution, daily trigger runtime, `UrlFetchApp` calls per day, triggers per script, LockService, CacheService limits, URL fetch response size, Sheets cell/row limits for the expected data volume (see section 7 for the growth estimate).
 - Measure instead of estimate: one `bootstrap` equivalent reading all tabs with `getValues()` on a Sheet filled with 5x the expected history; one `api_batchWrite` of 30 rows under `ScriptLock`.
-- Acceptance: bootstrap < 3 s at 5x data; daily quota consumption of the planned jobs (1-min trigger safety net is the main consumer) below 50 % of every limit. If the 1-min trigger is too costly: trigger only while `Jobs` has open rows (install/delete trigger dynamically).
+- Acceptance: bootstrap < 3 s at 5x data; daily quota consumption of the planned jobs (1-min trigger safety net is the main consumer) below 50 % of every limit. P0 result: the 1-min trigger is too costly (billed ~64 min/day); use >= 2 min or trigger only while `Jobs` has open rows (install/delete trigger dynamically).
 ### MIG-04 Go/no-go record
 `docs/webapp/spikes.md`: result, date, device, decision. Advisor call and user approval before P1 only if any spike is NO-GO.
 ### P1 Sheet and import
@@ -131,10 +131,10 @@ Acceptance: forced failure of the primary model returns the fallback result; cos
 Daily plan job after session end (FL-08, replaces the "Schlussschritt" of `log-workout`), weekly review, horizon proposal, deload proposal. All outputs are proposals; user tap applies.
 Acceptance: for the last 4 real weeks, replay the planning inputs and run `validatePlan` on the generated drafts: no draft with a corridor, cap or preference violation reaches the proposal inbox without a warning.
 ### MIG-42 Research job (D21) and log parsing
-Monthly review via PubMed (`datetype=edat`)/Europe PMC/Crossref from `ResearchQueries`, window from Cycle key `Last_Evidence_Review`; proposal format of `06`. AG-08 log intake parser (`mistral-medium-2505`), scoped to the one-time legacy backfill and the paste fallback only (the app logs directly after cut-over), only for pasted old-style tables, with the same parser as the import (section 4.2) as the deterministic fallback.
+Monthly review via PubMed (`datetype=edat`)/Europe PMC/Crossref from `ResearchQueries`, window from Cycle key `Last_Evidence_Review`; proposal format of `06`. AG-08 log intake parser (`mistral-medium-3`), scoped to the one-time legacy backfill and the paste fallback only (the app logs directly after cut-over), only for pasted old-style tables, with the same parser as the import (section 4.2) as the deterministic fallback.
 Acceptance: one research run produces a principle proposal with DOIs checked by Crossref lookup; accepting it writes a `Principles` version and a `ChangeLog` row.
 ### MIG-43 LiteLLM aliases `ocr`/`ocr-fb` and vision check (D32, LIT-05, LIT-15)
-Add the aliases `ocr` (mistral-medium-2505) and `ocr-fb` (mistral-small-2503) to the proxy `model_list` and the LIT-04 allowlist; run the LIT-15 `image_url` pass-through check with one real screenshot per alias (JSON-schema output, image tokens in `usage`).
+Add the aliases `ocr` (mistral-medium-3) and `ocr-fb` (mistral-small-3) to the proxy `model_list` and the LIT-04 allowlist; run the LIT-15 `image_url` pass-through check with one real screenshot per alias (JSON-schema output, image tokens in `usage`).
 Acceptance: both aliases return schema-valid JSON for a real screenshot; the key allowlist matches LIT-05 exactly.
 ### MIG-44 FN-18 and AG-09 with eval cases (D32)
 Implement `api_uploadScreenshot` (FN-18) and the `screenshot_extract` job with agent AG-09 (04). Eval cases: scale app, nutrition tracker, unreadable image, wrong week, decimal comma, value outside plausible range; compare `ocr` against `ocr-fb`. Extraction target at most 2 min per job, at most 50 s per call.
@@ -287,7 +287,7 @@ New goldens without a Python predecessor are listed in MIG-21.
 | Log commit with foreign changes | Append-only event tabs separate from state tabs; no git in the data path |
 | Calibration/deviation not marked | `New_Device` and `Deviation` flags on the row, set by instant rules (FL-03); calibration rows excluded in `nextLoad` |
 | User wish stored only in chat | Every wish becomes a `Preferences` row through an app function or accepted proposal; chat alone changes nothing |
-| Follow-up step forgotten (plan after log) | FL-08: job enqueued automatically at session end, 1-min trigger safety net, test for a stale plan |
+| Follow-up step forgotten (plan after log) | FL-08: job enqueued automatically at session end, safety-net trigger (>= 2 min, P0) safety net, test for a stale plan |
 | Windows stdout encoding truncates output | No console tools; UTF-8 Sheets; rules return complete arrays; Node golden tests compare full output |
 | Filter hides shared resources | `Gym_Bound` makes shared resources explicit (D25 exclusion only for gym-bound); golden cases "dumbbell from another gym is returned" and "gym-less DB row is the last load" |
 | Mobile chat plans without the PC plan | One database and one planner; the gym-floor assistant reads the same `bootstrap` |
