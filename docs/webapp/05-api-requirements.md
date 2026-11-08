@@ -1,6 +1,6 @@
 # 05 API requirements: server API, rules module, LLM gateway, LiteLLM proxy, research APIs, Google services
 
-Binding inputs: `decided_rules.md` D1-D21, `00-outline.md`, perspectives (ui-robustness, research-llmops, health, coach).
+Binding inputs: `decided_rules.md` D1-D24, `00-outline.md`, perspectives (ui-robustness, research-llmops, health, coach).
 Everything marked **verify** (quota, limit, header or endpoint behaviour) must be re-checked at build time against the
 current vendor documentation; none of it was measured for this design. D4: design only, no implementation code.
 Where a perspective note conflicts with a decision, the decision wins (see section 7).
@@ -10,14 +10,14 @@ Where a perspective note conflicts with a decision, the decision wins (see secti
 - IDs: `FN-xx` server functions, `RM-xx` rules functions, `LIT-xx` proxy requirements, `EXT-xx` research APIs, `GS-xx` Google services.
 - Public server functions are exposed to the browser via `google.script.run`. Admin/trigger functions end with `_` and are
   not callable from the client. Each public function is wrapped by `guard(fn)` which checks `Session.getActiveUser().getEmail() == owner` (D2),
-  logs to the `Log` tab, measures `ms`, and returns the envelope.
+  logs to the `AppLog` tab, measures `ms`, and returns the envelope.
 - **Response envelope (all FN):**
   `{ ok: bool, data: any|null, err: null | {code, msg, field?, retryable: bool}, serverTs: ISO, schemaV: int, buildId: string }`.
   Nothing is thrown across the boundary. The client rejects any response whose `schemaV` < `MIN_CLIENT_SCHEMA_V` with code `CLIENT_STALE` (reload banner, never with a non-empty queue).
 - **Common error codes:** `FORBIDDEN`, `VALIDATION` (field-level, not retryable), `LOCK_BUSY` (retryable), `TIMEOUT` (retryable),
   `UPSTREAM` (LLM/research API 5xx, retryable), `BUDGET` (D12 hard stop, not retryable), `GATE_BLOCKED` (D7, not retryable),
   `STALE_REV` (returns current record), `CLIENT_STALE`, `NOT_FOUND`, `INTERNAL`.
-- **Idempotency:** every mutation carries `opId` (UUID v4 created at tap). Inside the ScriptLock the server checks the `Ops` tab
+- **Idempotency:** every mutation carries `opId` (UUID v4 created at tap). Inside the ScriptLock the server checks the `OpsDedup` tab
   (`opId, type, ts, result_json`); a known `opId` returns the stored result without writing. Secondary natural key for sets:
   `sessionId|exerciseKey|setNo|attemptNo` so a re-keyed retry cannot duplicate (pitfall "doppeltes Anhaengen").
 - **Lock scope:** ScriptLock (`LockService.getScriptLock().tryLock(8000)`) wraps only the Sheet write section (dedup check, `getLastRow()+1`,
@@ -49,13 +49,14 @@ Summary table (details in the items below).
 | FN-13 | `listProposals(filter)` / `decideProposal(opId, id, decision, baseRev)` | read / write | ScriptLock (decide) | 2 s | `opId` |
 | FN-14 | `getWeekStatus(date)` | read | none | 2 s | n/a |
 | FN-15 | `exportData(opId, scope)` | job-backed | none (outside lock) | enqueue 2 s | `opId` |
+| FN-17 | `proposeMapping(opId, exerciseId)` / `confirmMapping(opId, proposalId, candidateId or newCanonical, baseRev)` | write (confirm via FN-13 decide) | ScriptLock | 2 s | `opId` |
 | FN-16 | `logClient(entries[])` | write (Log tab) | none (append, best effort) | 1 s | none (lossy ok) |
 
 ### FN-01 `bootstrap(sessionDate, clientVersion)`
 Purpose: one pre-load call at session start (D3, FL-01); also used for refresh (stale-while-revalidate).
 - Params: `sessionDate` (DD.MM.YYYY string), `clientVersion {buildId, schemaV}`.
 - Response `data`: `{ session: {planned exercises, supersets, est_min, gym, equipment_class, weekday cap}, last: {exerciseKey: {gymKey: lastRowSets[]}} (all sets, never truncated),
-  preferences (rules), weekVolume (per group, fractional, Fri-Thu incl. Week_Override), readinessState, gateState (pain_mode, open flags), config (corridor, caps, plate steps, back-off %),
+  preferences (rules), weekVolume (per group, fractional, Fri-Thu incl. Week_Override), readinessState, gateState (pain_mode, open flags), params (active rows of TAB-28 `RuleParams`: corridor, session cap, time caps, back-off %, calves cap; plus plate steps from `Exercises`),
   swapCandidates (2-3 likeliest per exercise, cached), unmapped[] (D19), proposalsOpen (count), budget {month_eur, pct}, serverBuildId, minClientSchemaV }`.
 - Reads: one batched `getValues()` per tab, no per-row reads. Cache 6 h max (CacheService value limit about 100 KB per key, **verify**; split by section if exceeded).
 - Errors: `CLIENT_STALE`, `FORBIDDEN`, `INTERNAL`.
@@ -66,7 +67,7 @@ Purpose: the single write path (FL-02). The local queue flushes up to N=20 ops p
 - Op shape: `{opId, type, payload, createdAt, baseRev?}`; `type` in
   `set_log | set_edit | set_skip | set_add | exercise_skip | exercise_add | exercise_reorder | session_start | session_finish | readiness | body_week | note | new_device_baseline | pref_save | proposal_decide | exercise_free_text`.
   Types FN-04, FN-06..FN-09 and FN-13(decide) are thin wrappers that submit one op to this path.
-- Behaviour: validate all ops (outside lock), take ScriptLock once, per op: dedup by `opId` then natural key, append to its target tab, record in `Ops`, flush, release.
+- Behaviour: validate all ops (outside lock), take ScriptLock once, per op: dedup by `opId` then natural key, append to its target tab, record in `OpsDedup`, flush, release.
   Partial failure is allowed: each op gets its own result.
 - Response `data`: `{ results: [{opId, status: "acked"|"duplicate"|"rejected"|"failed", err?, stored?: {rowRef, computed?}}], weekVolumeDelta?, dataVersion }`.
   Whole-call errors: `LOCK_BUSY` (retryable, client backoff 2-4-8-16-30 s + jitter), `TIMEOUT`.
@@ -97,9 +98,9 @@ Purpose: deterministic safety gate (D7). Sources: readiness flag, keyword scan o
 
 ### FN-06 `addExercise(opId, freeText, {sessionId, position, gym, planned:false})` (D19, D18)
 Purpose: add an unplanned exercise typed as free text, mid-session.
-- Behaviour: stores the text as typed in `SessionExercises` (`planned=false`, `mapped=false`, `Exercise_Free_Text`), attempts instant keyword match against `exercise_map` (no LLM, `RM-01` mapping helper);
+- Behaviour: stores the text as typed in `Exercises` (`Typed_As`, `Mapping_Status=unmapped`) and the `Sets` rows (`Status=unplanned`, `Exercise_Typed`), attempts instant keyword match against `exercise_map` (no LLM, `RM-01` mapping helper);
   on exact/keyword hit returns `mapped:true` and the key. Otherwise it stays `unmapped` (excluded from volume, hint in Woche) and an async mapping job is enqueued (embeddings alias `embed` + candidate
-  list, user confirms later in Coach, see FN-13 proposal type `exercise_mapping`).
+  list; the job (FL-10, agent AG-06 exercise mapper) writes an `exercise_mapping` proposal via FN-17 `proposeMapping`, the user confirms later in Coach via FN-17 `confirmMapping` / FN-13 decide).
 - Response `data`: `{ exerciseRef, mapped: bool, key?, lastLoads?: (via FN-03), mappingJobId?, unmappedCount }`.
 - Lock: ScriptLock for the write; embedding job runs outside. Max latency 2 s (job async). Errors: `VALIDATION` (empty/too long), `GATE_BLOCKED` if `pain_mode` forbids it.
 
@@ -112,7 +113,7 @@ Purpose: skip/add sets, skip/reorder/add exercises.
 
 ### FN-08 `saveBodyWeek(opId, {weekStart, weights[], waist, arm, thigh, kcalAvg, proteinAvg, photoNote?})` (FL-05)
 - Validation: plausibility confirmations (change > 1.5 kg/day, circumference jump > 3 cm/week, kcal < 1500 or > 6000, protein > 300 g) return `err.code='VALIDATION'` with `confirmable:true`; resend with `confirm:true` saves.
-- Behaviour: appends `BodyWeek`; computes `weeklyMean`, delta vs prior week (needs >= 4 weigh-ins, else `insufficient_data`), TDEE back-calculation (trend only with >= 2 weeks), calorie suggestion text from fixed rules.
+- Behaviour: appends `BodyMetrics`; computes `weeklyMean`, delta vs prior week (needs >= 4 weigh-ins, else `insufficient_data`), TDEE back-calculation (trend only with >= 2 weeks), calorie suggestion text from fixed rules.
 - Response `data`: `{ weeklyMean, deltaPct, verdict, suggestion?, tdeeEstimate?, caveats[] }`. Lock: ScriptLock. Max latency 2 s.
 
 ### FN-09 `savePreference(opId, rule, baseRev)`
@@ -121,7 +122,7 @@ Purpose: skip/add sets, skip/reorder/add exercises.
 - Response `data`: `{ruleId, rev}`. Lock: ScriptLock. Max latency 2 s.
 
 ### FN-10 `enqueueJob(opId, agent, params)` and FN-11 `getJob(jobId)`
-- `agent` in `daily_plan | horizon_update | weekly_review | deload_narrative | research_screen | research_synthesize | log_parse | exercise_mapping | eval_run | export`.
+- `agent` in `daily_plan | horizon | weekly_review | deload_narrative | research | log_parse | exercise_mapping | eval_run | export`.
   `job_id = opId` (idempotent: second enqueue returns the existing job). `params` are references and small values only (dates, ids), never raw logs; the context builder runs server-side.
 - Behaviour: appends a `Jobs` row `{job_id, agent, params_json, status:'queued', attempts:0, created}`, then immediately calls `processNextJob_()` (claim under short lock, lease token, run outside lock);
   1-minute time trigger is the safety net (GS-05). Long jobs are split into step jobs (each < about 4 min, **verify** against the 6-min execution cap).
@@ -137,7 +138,7 @@ Purpose: skip/add sets, skip/reorder/add exercises.
 - Timeouts: whole function budget 8 s (LiteLLM timeout 6 s primary, 1 fallback attempt only if time remains); on `TIMEOUT` the client shows the local rule-based suggestion (RM-04/RM-03). Errors: `UPSTREAM`, `TIMEOUT`, `BUDGET`, `GATE_BLOCKED`.
 
 ### FN-13 `listProposals(filter)` and `decideProposal(opId, proposalId, decision, baseRev)`
-- Proposal types: `horizon_update | daily_plan | principle_change | preference_rule | exercise_mapping | deload`. `filter`: `{status, type, sinceTs}`.
+- Proposal kinds (as `Proposals.Kind` in 02): `horizon | daily_plan | exercise_swap | exercise_mapping | preference | principle | deload | config`. Deciding a `principle` proposal that only changes a number (`Principle_ID` + `RuleParams` rows) writes the new `RuleParams` row and bumps the bootstrap cache version in the same lock, no release needed; a proposal that changes rule logic stays `approved` with `needs_release=true` until a new build ships. `filter`: `{status, type, sinceTs}`.
 - `listProposals` data: `[{id, type, created, status, summary, diff, validation:{passed, issues[]}, evidenceGrade?, sources?[], modelUsed, promptVersion, rev}]`.
 - `decide` `decision` in `approve|reject|defer`. `approve` re-runs validators (`RM-09 validatePlan`, gate state) inside the lock and applies atomically: plan horizon rows, `Principles` new version + hash,
   `Preferences` row, or exercise map entry; writes the change log; invalidates caches. Failing validation returns `VALIDATION` with issues and does not apply. Principle approval queues follow-up job (plan recalculation).
@@ -153,22 +154,22 @@ Purpose: skip/add sets, skip/reorder/add exercises.
   Weekly sheet backup (copy, keep 8 weekly + 12 monthly) and monthly CSV export also run by triggers (FL-09). Max latency: enqueue 2 s, job < 2 min.
 
 ### FN-16 `logClient(entries[])`
-- Batched client errors (`window.onerror`, failed ops), max 20 per minute, 1 KB each; appended to `Log`. Lossy by design; returns `{ok:true}` always.
+- Batched client errors (`window.onerror`, failed ops), max 20 per minute, 1 KB each; appended to `AppLog`. Lossy by design; returns `{ok:true}` always.
 
 ## 2. Rules module API (pure JS, no Apps Script globals, D8)
 
-One source, built into server `.gs` and client include; tested in Node (golden files from the corrected `training_tools.py`, known issue K1).
-All functions are pure: inputs in, outputs out, no I/O, no clock (date passed in), no randomness. Config comes in as an argument object `cfg` (corridor, caps, plate steps, back-off %, rep ranges).
+One source, built into server `.gs` and client include; tested in Node. Golden files: `volumeWeek`, `lastLoad` and `validate`-type checks come from the corrected `training_tools.py` (known issue K1); `nextLoad`, `topSetBackoff`, `applyReadiness`, `estimateMinutes`, `deloadSets`, `e1rm` and `safetyGate` are hand-written cases derived from CLAUDE.md and the skills, reviewed by the user (the Python tool does not implement them).
+All functions are pure: inputs in, outputs out, no I/O, no clock (date passed in), no randomness. Numeric rule parameters come in as an argument object `params` built from TAB-28 `RuleParams` (corridor, session cap, time caps, back-off %, calves cap, RIR targets) delivered by `bootstrap`; plate steps and rep ranges come from `Exercises`. The module never reads a sheet and has no numeric rule constants of its own; approving a numeric principle proposal changes `RuleParams` and takes effect at the next bootstrap without a release.
 
 | ID | Signature | Input | Output |
 |---|---|---|---|
-| RM-01 | `volumeWeek(rows, exerciseMap, weekStart, cfg)` | set rows (per-set and legacy per-exercise with `Granularity`), map (keywords, direct, indirect, `Equipment_Type`), Fri date | `{byGroup:{g:frac}, bySession:{date:{g:frac}}, unmapped:[...], flags:[{type:'week_out_of_corridor'\|'session_cap'\|'calves_cap', group, value}]}`. Direct 1.0, indirect 0.5; first-keyword-wins; warm-ups and RIR > 4 excluded; `Week_Override` honoured; unmapped -> listed (D19), never silent 0 |
+| RM-01 | `volumeWeek(rows, exerciseMap, weekStart, params)` | set rows (per-set and legacy per-exercise with `Granularity`), map (keywords, direct, indirect, `Equipment_Type`), Fri date | `{byGroup:{g:frac}, bySession:{date:{g:frac}}, unmapped:[...], flags:[{type:'week_out_of_corridor'\|'session_cap'\|'calves_cap', group, value}]}`. Direct 1.0, indirect 0.5; first-keyword-wins; warm-ups and RIR > 4 excluded; `Week_Override` honoured; unmapped -> listed (D19), never silent 0 |
 | RM-02 | `lastLoad(rows, exerciseKey, gym, exerciseMap)` | rows, key, gym | `{rows:[...all sets...], crossGym:bool, found:bool}`; `Equipment_Type` free -> any gym, machine/cable -> that gym only; calibration rows (`New_Device`) flagged |
 | RM-03 | `nextLoad(lastSets, repRange, targetRir, plateStep, flags)` | last sets (weightNum null when raw text, D15), rep range, RIR target | `{weight, repTarget, basis:'double_progression'\|'hold'\|'unparsed', note}`; upper end in all sets at target RIR -> +1 plate step, reps from bottom; excludes `New_Device` and `deviation` rows; `weight_unparsed` -> `basis:'unparsed'`, no progression |
 | RM-04 | `topSetBackoff(topSet, anchorCfg, readiness)` | `{weight, reps, rir}`, `{plateStep, upperIncrement}`, readiness code | `{backoff:{weight, reps:'8-10', sets:2, rir:'1-2'}, nextTopHint:'+2.5 kg'\|null, flag:null\|'rir0'\|'reps_low'}`; 85-90 % of the **actual** top load rounded to plate step; readiness C/3 -> no increase hint |
 | RM-05 | `applyReadiness(code, plan)` | `'B2'`, optional `'!'` suffix, planned session | `{plan', modifier:{noTopSetIncrease, dropSetPerExercise}, gateRequired: bool}`; C3 -> -1 set per exercise, load held; `!` -> `gateRequired:true`, plan not modified (gate decides) |
 | RM-06 | `estimateMinutes(plan, weekday, calibration)` | planned sets, superset pairs, weekday, optional calibration factor from logged `Session_Min` | `{minutes, cap, over:bool, suggestions:[{type:'pair_isolation'\|'drop_set', target}]}`; caps Mo-Fr 60, Sa-So 75 |
-| RM-07 | `deloadSets(plan, weekVolume, cfg)` | normal plan, flag | plan with sets x 0.5-0.7 per group (30-50 % fewer), loads held, top set <= last; includes `checkReduction(before, after)` returning `{ok, reductionPct}` |
+| RM-07 | `deloadSets(plan, weekVolume, params)` | normal plan, flag | plan with sets x 0.5-0.7 per group (30-50 % fewer), loads held, top set <= last; includes `checkReduction(before, after)` returning `{ok, reductionPct}` |
 | RM-08 | `e1rm(weight, reps, rir)` | numbers | `Epley w*(1+(reps+rir)/30)` or `null` when `reps+rir > 10` or weight not numeric; `e1rmTrend(rows, anchors)` returns best per anchor per week |
 | RM-09 | `validatePlan(plan, ctx)` | LLM/horizon plan JSON, ctx: weekVolume, preferences, caps, gateState, exerciseMap | `{ok, issues:[{code, group?, exercise?, msg}]}`; checks: schema, sets are numbers, week sum 10-20 per core group, session <= 11, calves <= 8, time cap, preference hard rules (e.g. side raises in supersets only dumbbell), no cardio/Hyrox/warm-up lines, anchors unchanged, no progression while `pain_mode`, all exercises mapped |
 | RM-10 | `safetyGate(input)` | `{flag, text?, answers?, painMode?}` | `{branch, text, painMode?, llmAllowed}`; keyword list DE/EN may only escalate; fixed German texts; LLM-free. Branch logic per D7 and CLAUDE.md principle 7 |
@@ -215,7 +216,7 @@ POST /v1/chat/completions
 ### 3.4 Response handling
 - Read `choices[0].message.content` / `tool_calls`, `usage {prompt_tokens, completion_tokens, prompt_tokens_details.cached_tokens}`, `model`, headers.
 - Pipeline: parse JSON -> schema validation -> code validators (RM-09 etc.) -> proposal. One **repair retry** (same model, error message appended) on invalid JSON/schema; then fallback model.
-- Never write to state from the gateway; only to `LLMUsage`, `Jobs`, `Proposals`.
+- Never write to state from the gateway; only to `LlmUsage`, `Jobs`, `Proposals`.
 
 ### 3.5 Timeouts and retries
 | Path | Per-attempt timeout | Attempts | Notes |
@@ -237,9 +238,9 @@ POST /v1/chat/completions
 | D19 mapping | `embed` -> `text-embedding-3-small` | none (user confirms manually) |
 
 ### 3.7 Cost capture and budget guard (D12)
-- After each call write `LLMUsage`: `ts, job_id, opId, agent, alias, model_returned, fallback_used, prompt_tokens, cached_tokens, completion_tokens, latency_ms, cost_eur, cost_source ('header'|'computed'), schema_valid, repair_used, prompt_version`.
+- After each call write `LlmUsage`: `ts, job_id, opId, agent, alias, model_returned, fallback_used, prompt_tokens, cached_tokens, completion_tokens, latency_ms, cost_eur, cost_source ('header'|'computed'), schema_valid, repair_used, prompt_version`.
 - Cost source order: response header `x-litellm-response-cost` (USD, **verify** header name and currency), else computed from `usage` x price table in `Config` (`Prices` tab). Convert with a `Config` USD/EUR rate.
-- Budget guard before every call (`BudgetGuard.check(agent, estimate)`): month-to-date from `LLMUsage` summary row. At 80 % of 30 EUR: soft warning (banner, `bootstrap.budget`); at 100 %: `BUDGET` error for
+- Budget guard before every call (`BudgetGuard.check(agent, estimate)`): month-to-date from `LlmUsage` summary row. At 80 % of 30 EUR: soft warning (banner, `bootstrap.budget`); at 100 %: `BUDGET` error for
   all LLM calls (recommended; rule-based fallbacks continue; exemption for A1 is an open point). Per-agent daily caps and `max_tokens` in `ModelRouting`/`Config`. LiteLLM virtual-key budget (LIT-04) is the second, independent stop.
 - Prompt bodies are not logged in Apps Script (metadata only).
 
@@ -265,7 +266,7 @@ POST /v1/chat/completions
 ## 5. External research APIs (D21, all limits **verify at build time**)
 
 All called from Apps Script `UrlFetchApp` by the research agent's tool functions (A5), server-side only; every response is truncated and treated as data.
-Dedup against the `Evidence` tab by PMID/DOI. Retracted items (Crossref `update-to`/PubMed publication type "Retracted Publication") are excluded.
+Dedup against the `EvidenceLog` tab by PMID/DOI. Retracted items (Crossref `update-to`/PubMed publication type "Retracted Publication") are excluded.
 
 | ID | API | Endpoint and key params | Limits and etiquette |
 |---|---|---|---|

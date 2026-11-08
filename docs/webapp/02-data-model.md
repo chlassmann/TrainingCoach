@@ -1,6 +1,6 @@
 # 02 Data model: sheet tabs and Drive layout
 
-Status: design, 08.11.2026. Binding inputs: `decided_rules.md` D1-D21, `00-outline.md`, perspectives `coach.md` (section D) and `ui-robustness.md`.
+Status: design, 08.11.2026. Binding inputs: `decided_rules.md` D1-D24, `00-outline.md`, perspectives `coach.md` (section D) and `ui-robustness.md`.
 No code in this round (D4). Language English; sheet column names are ASCII `Snake_Case` (no umlauts), values/UI copy German.
 
 ## 1. Conventions (apply to every tab)
@@ -43,6 +43,7 @@ No code in this round (D4). Language English; sheet column names are ASCII `Snak
 | TAB-25 | OpsDedup | E | Op_ID | Processed client ops |
 | TAB-26 | AppLog | E | Log_ID | Server/client errors and events |
 | TAB-27 | DataQuality | E | DQ_ID | Visible flags on rows |
+| TAB-28 | RuleParams | S | Param_ID | Numeric rule parameters (corridor, caps, time limits, back-off %) read by the rules module via bootstrap |
 
 ## 3. Tab definitions
 ### TAB-01 Config
@@ -164,14 +165,18 @@ Purpose: **one row per set** (D9, D18). Legacy per-exercise rows are migrated wi
 | Exercise_ID | id | yes | | unmapped exercises get an `unmapped` Exercises row (D19) |
 | Exercise_Typed | text | yes | `Unilateral Incline Press` | name as logged or typed, kept after mapping |
 | Set_No / Sets_Count | int | set / legacy | 2 / 3 | |
+| Exercise_Order | int | no | 3 | position of the exercise in the session (D18 reorder via `exercise_reorder` op) |
 | Role | enum(top\|backoff\|work\|warmup) | yes | `top` | warmup excluded from volume |
 | Status | enum(done\|skipped\|unplanned) | yes | `done` | D18: skipped is logged, not missing; unplanned = added in session |
 | Weight_Raw | text | done/unplanned | `62,5` / `Stufe 7` / `KG` | D15 verbatim, never rejected; legacy `62,5;52,5` stays raw |
 | Weight_Kg | num | no | 62.5 | parsed or empty; empty is flagged and excluded from progression |
-| Weight_Parse | enum(ok\|text\|multi\|empty) | yes | `text` | `multi` = legacy semicolon list |
+| Weight_Parse | enum(ok\|text\|multi\|empty\|negative) | yes | `text` | `multi` = legacy semicolon list; `negative` = legacy negative value = assisted dip (assistance in kg, D22); `Weight_Kg` stays negative, e1RM/progression treat it as assisted load |
 | Reps | text | done | `5` | legacy keeps ranges like `10-12` |
 | RIR | num | no | 1.5 | empty in legacy |
 | RPE | text | no | `7-8` | legacy range text |
+| Intensity_Raw | text | no | `RIR 1-2` / `75%` | legacy only, verbatim: semantics changed over time (percent vs "RIR n" lists); never parsed into RIR |
+| RPE_Raw | text | no | `7?8` | legacy only, verbatim: mangled characters (encoding) kept as-is, `RPE` holds the cleaned range if unambiguous |
+| Session_Min_Raw | text | no | `k.A.` | legacy only, verbatim: non-numeric values stay here, `Sessions.Session_Min` stays empty |
 | Superset_Group / Round | text / int | no | `A` / 2 | |
 | New_Device | bool | yes | FALSE | KH/LH never TRUE; rule applied silently (D16) |
 | Deviation | bool | no | FALSE | RIR off target, progression discounts |
@@ -208,7 +213,11 @@ Kind E, key `Op_ID`. Columns: `Op_ID` text, req, UUID; `Op_Type` text, req, `set
 ### TAB-26 AppLog
 Kind E. Columns: `Log_ID` id, req; `Ts` ts, req; `Level` enum(info|warn|error), req; `Origin` enum(server|client), req; `Fn` text, req, `api_batchWrite`; `Message` text, req; `Context_Json` json (throttled, no secrets); `App_Version` text; `Schema_V` int.
 ### TAB-27 DataQuality
-Purpose: visible flags instead of silent drops (unmapped is never a silent 0). Kind E. Columns: `DQ_ID` id, req; `Ts` ts, req; `Tab`/`Row_Key`/`Field` text, req, `Sets`/`SET_...`/`Weight_Raw`; `Type` enum(weight_unparsed|weight_multi|exercise_unmapped|legacy_no_rir|week_override|stale_bodycheck|duplicate_skipped|other), req; `Raw_Value` text, req, `Stufe 7`; `Handling` text, req, `excluded from progression`; `Status` enum(open|resolved|ignored), req.
+Purpose: visible flags instead of silent drops (unmapped is never a silent 0). Kind E. Columns: `DQ_ID` id, req; `Ts` ts, req; `Tab`/`Row_Key`/`Field` text, req, `Sets`/`SET_...`/`Weight_Raw`; `Type` enum(weight_unparsed|weight_multi|weight_negative|exercise_unmapped|legacy_no_rir|legacy_intensity_semantics|legacy_rpe_mangled|legacy_session_min_na|gym_missing|week_override|stale_bodycheck|duplicate_skipped|other), req; `Raw_Value` text, req, `Stufe 7`; `Handling` text, req, `excluded from progression` (rules: `weight_negative` = kept as assisted load per D22; `gym_missing` = ignored for gym-specific last-load/progression, counted in volume per D23); `Status` enum(open|resolved|ignored), req.
+### TAB-28 RuleParams
+Purpose: numeric rule parameters live in data, not in code (consistency C3/C19). Kind S. Columns: `Param_ID` text, req, `corridor_min`; `Value` num, req, `12`; `Unit` text, req, `sets_per_week`; `Principle_ID` id, req, FK TAB-20, `PRI_volume`; `Valid_From` date, req; `Status` enum(active|superseded), req (a changed value is a new row, the old one becomes `superseded`; ChangeLog row per change).
+Initial rows: `corridor_min` 12, `corridor_max` 16, `session_cap` 11, `time_cap_weekday` 60, `time_cap_weekend` 75, `backoff_pct_min` 0.85, `backoff_pct_max` 0.90, `calves_cap` 8 (plus acceptable corridor 10/20 and RIR targets as further rows).
+Use: bootstrap delivers the active rows as `params` to the rules module (see 05 FN-01). Approving a numeric principle proposal (`Proposals.Kind=principle`) writes a new row here and updates TAB-20 text without a code release; only a change of rule *logic* needs a release.
 
 ## 4. Entity relationships
 ```mermaid
@@ -227,6 +236,7 @@ erDiagram
   Proposals ||--o| ChangeLog : applied_as
   Proposals ||--o| PlanHorizon : may_create
   Principles ||--o{ EvidenceLog : reviewed_by
+  Principles ||--o{ RuleParams : parameterised_by
   ModelRouting }o--|| Prompts : uses
   LlmUsage }o--o| Jobs : billed_to
   Sets ||--o{ DataQuality : flagged_by

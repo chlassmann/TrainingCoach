@@ -1,6 +1,6 @@
 # 08 Migration plan: repo (Claude Code + CSV) to Google Sheets web app
 
-Status: design, 08.11.2026. No implementation code (D4). Binding: `decided_rules.md` D1-D21.
+Status: design, 08.11.2026. No implementation code (D4). Binding: `decided_rules.md` D1-D24.
 Read with `00-outline.md` (K1), `perspectives/coach.md`, `perspectives/ui-robustness.md`.
 Table names are generic; `02-data-model.md` (TAB-xx) is authoritative for exact column names. Where
 this file and `02` disagree on a name, `02` wins and this file is corrected.
@@ -13,10 +13,10 @@ the real ones, nothing in this file is a gate.
 | F1 | Two log formats in one CSV. Old rows (Jul-Sep 2026, `Hypertrophy Focus` etc.): one row per exercise, `Sets` = plan range (`3-4`, `2-3`), `Reps` = plan range (`10-12`), `Weight` = single number (`45.0`), `Intensity` = percent (`65.0`), `RPE` = range (`7-8`), `Gym/New_Device/Session_Min/Readiness` empty. New rows (since ~10.10.2026): `Sets` = integer, `Reps`, `Weight`, `Intensity`, `RPE` = `;`-separated per-set lists. | Old rows become `Granularity=legacy_exercise` (D9), new rows are exploded to `Granularity=set`. No per-set RIR is invented for old rows. |
 | F2 | Column `Intensity` changed meaning: numeric percent in old rows, `RIR 0;RIR 1;RIR 0` in new rows. | Parse by shape: number -> `Legacy_Intensity_Pct`; `RIR n` list -> per-set `RIR`. |
 | F3 | Decimal comma inside quoted lists: `"12;12,5;12,5"`, `"62,5;52,5"`; old rows use dot (`27.5`). | One parser `parseWeight` (D15): accepts comma and dot, keeps `Weight_Raw`, parsed `Weight_Num`, `Weight_Parse` in {ok, text, empty}. |
-| F4 | Negative weights (`-50.0`, `-40`) on dips rows. Probably assistance, not confirmed. | Keep raw, `Weight_Mode=assisted?` flagged for user decision in the import review; excluded from progression until confirmed. |
+| F4 | Negative weights (`-50.0`, `-40`) on dips rows = assisted dips, assistance in kg (D22). | Import as negative `Weight_Kg` (`Weight_Parse=negative`) with note "assisted"; e1RM/progression treat them as assisted load, never as a normal weight. |
 | F5 | `Week` is not unique (each block restarts at 1.0), `Training_Phase` mixes legacy phase names and `Block 1`. | `Block_Week` and `Training_Phase` stored as informational columns only; every aggregation uses `Date` -> `Week_Start` (Fri) plus `Week_Override`. |
 | F6 | `Gym`, `New_Device`, `Session_Min`, `Readiness` are empty for all rows before 01.11.2026 and partly empty after; `Session_Min` also contains `k.A.`; `RPE` contains a mangled character (encoding damage of an en dash). | Empty -> null, never default values. `k.A.` -> null + flag. Mangled RPE kept in `RPE_Raw`, parsed value null, flagged. |
-| F7 | New rows may have an empty Gym although per-set data exist (Oct 2026). | Gym backfill from the gym table in `plan_horizon.md` plus user confirmation (MIG-09); unknown stays null, `Equipment_Type` rule then treats machines as "gym unknown". |
+| F7 | Rows without Gym (Oct 2026). | No backfill (D23): import with Gym empty, `DataQuality` type `gym_missing`; ignored for gym-specific last-load and progression, still counted in volume. |
 | F8 | Manual rebooking (Pull 27.-28.10.2026 counts to block week 4; Fr 30.10. not trained) lives only in `data/preferences.md` prose. | Becomes explicit `Week_Override` values on the affected sessions (D10), created in MIG-09. |
 | F9 | K1: `volume()` counts the `Sets` column; hard-set filter (<= 4 RIR) from `muscle_map.md` is not applied. For old rows RIR is unknown. | Corrected reference (MIG-20/21): per-set RIR>4 and warm-ups excluded where RIR exists; legacy rows count as hard sets (documented assumption, lower bound of a `Sets` range as today). |
 | F10 | `exercise_map.csv` is first-keyword-wins on substrings; the order carries meaning. | `Exercises` tab stores an explicit `Match_Order`; unmapped = hard error (never silent 0), D19 flow for new free-text names. |
@@ -29,7 +29,7 @@ the real ones, nothing in this file is a gate.
 | P2 | Rules module port with golden tests | Golden suite green in Node, K1 regression test in place | 4-5 days |
 | P3 | Web app incl. session runner (SCR-04), bootstrap, queue | Used in the gym for 1 session without data loss | 8-12 days |
 | P4 | Coach, jobs, agents, research | Weekly review + horizon proposal + accept, one full cycle | 6-9 days |
-| P5 | Parallel run, about 2 training weeks (10 sessions) | Comparison criteria met (MIG-50..53) | 2 weeks elapsed, ~2 days effort |
+| P5 | Parallel run, 3 training days (D24) | Comparison criteria met (MIG-50..53) | 3 training days elapsed, ~1 day effort |
 | P6 | Cut-over | Checklist done, user declares web app system of record | 0.5 day |
 | P7 | Retirement, archive | Retirement checklist done, scheduled task gone | 1 day |
 
@@ -72,10 +72,10 @@ Acceptance: each rule row in `Preferences` has `Source_Text` (verbatim original 
 - Parsing rules in section 4.2. Idempotency: `Op_ID` for imported rows = `mig-` + hash of (Date, Session_Type, Exercise, set_no, raw weight list, raw reps list) plus occurrence index for exact repeats; re-running the import skips existing Op_IDs (same dedup tab as the live path).
 - Rows that cannot be parsed (list lengths differ from `Sets`, unknown shapes) are NOT dropped: they are imported as `legacy_exercise` with `Import_Flag` = reason, and listed in the review sheet.
 Acceptance: dry run twice, the second run produces zero new rows; reconcile.json lists every flag class with counts.
-### MIG-09 Session-level data: Sessions, week overrides, gym backfill
+### MIG-09 Session-level data: Sessions, week overrides
 - `Sessions` rows from distinct (Date, Session_Type); `Session_Min`, `Readiness_Code`, `Gym_ID`, session RPE where present. A second session on the same day (extra short units exist in October) stays a separate session.
 - `Week_Override` for the rebooked sessions of F8 (27.-28.10.2026 Pull -> block week 4); the list is built from `preferences.md` and confirmed by the user.
-- Gym backfill per F7, user confirms a table of (date, session, proposed gym).
+- Gym stays empty for rows without Gym (F7, D23); no backfill table.
 Acceptance: every training date in the log has exactly one `Sessions` row per session type; Fr-Thu week assignment of every session printed and checked against `volume` output of the old tool for the last 8 weeks.
 ### MIG-10 Body metrics
 `body_metrics.csv` -> `BodyMetrics` (one row per date, `Week_Start` derived, `Package_Complete` flag for the weekly package). Decimal comma/dot both accepted; empty fields stay null. Notes (scale time, body fat) kept as text.
@@ -107,7 +107,7 @@ Run the ported `volumeWeek` against the real imported Sheet through the server (
 Acceptance: identical numbers for all weeks in the history; time for one call recorded (feeds NFR in `01`).
 ### P3 Web app session runner
 ### MIG-30 App skeleton, envelope, bootstrap, queue
-`doGet`, `bootstrap`, `api_batchWrite`, `Ops` dedup, localStorage queue (spike result applied). Clasp deploy pipeline with build id.
+`doGet`, `bootstrap`, `api_batchWrite`, `OpsDedup` dedup, localStorage queue (spike result applied). Clasp deploy pipeline with build id.
 Acceptance: write 20 sets with the phone in airplane mode, reconnect, rows appear once; replay of the same op IDs adds nothing; build-id mismatch shows the reload banner.
 ### MIG-31 Session runner (SCR-04, D15-D19)
 Set card, superset card, rest timer, free-text weight with D15 parsing, skip/add sets and exercises (skipped vs unplanned flags), free-text new exercise flagged "unmapped", finish sheet. No connectivity/timing header (D17).
@@ -126,10 +126,10 @@ Acceptance: forced failure of the primary model returns the fallback result; cos
 Daily plan job after session end (FL-08, replaces the "Schlussschritt" of `log-workout`), weekly review, horizon proposal, deload proposal. All outputs are proposals; user tap applies.
 Acceptance: for the last 4 real weeks, replay the planning inputs and run `validatePlan` on the generated drafts: no draft with a corridor, cap or preference violation reaches the proposal inbox without a warning.
 ### MIG-42 Research job (D21) and log parsing
-Monthly review via PubMed/Europe PMC/Crossref; proposal format of `06`. Log-text parsing agent (`mistral-medium-2505`) only for pasted old-style tables, with the same parser as the import (section 4.2) as the deterministic fallback.
+Monthly review via PubMed/Europe PMC/Crossref; proposal format of `06`. AG-08 log intake parser (`mistral-medium-2505`), scoped to the one-time legacy backfill and the paste fallback only (the app logs directly after cut-over), only for pasted old-style tables, with the same parser as the import (section 4.2) as the deterministic fallback.
 Acceptance: one research run produces a principle proposal with DOIs checked by Crossref lookup; accepting it writes a `Principles` version and a `ChangeLog` row.
-### P5 Parallel run (about 2 training weeks, 10 sessions)
-Operating mode (proposal, confirm with the user): the web app is the **only logging path in the gym**; the repo stays alive read-only for comparison. A one-way export (`export_legacy_csv`) turns new `Sets` rows back into the legacy CSV shape (per-exercise rows, `;` lists, decimal comma quoted) so `training_tools.py volume/last` and the skills can run on the same data. Double entry in the gym is rejected as unrealistic.
+### P5 Parallel run (3 training days, D24)
+Operating mode (D24): the web app is the **only logging path in the gym**; the repo stays alive read-only for comparison. A one-way export (`export_legacy_csv`) turns new `Sets` rows back into the legacy CSV shape (per-exercise rows, `;` lists, decimal comma quoted) so `training_tools.py volume/last` and the skills can run on the same data. Double entry in the gym is rejected as unrealistic.
 Fallback inside P5: if the app fails on the floor, the user logs in the old way (notes, Copilot, Gym-Floor Chat) and the rows are back-filled through the idempotent import (same Op_ID rule); incident noted in `WORKSTREAMS.md`/`decided_rules.md`.
 The old watcher task and `sync-inbox` stay active during P5 (they are the safety net); nothing is deleted.
 ### MIG-50 Daily comparison: last loads
@@ -137,12 +137,12 @@ After each session compare `lastLoad` (app) against `training_tools.py last "<ex
 Acceptance: identical weights/reps/RIR for 100 % of lookups, or a documented, intended difference.
 ### MIG-51 Weekly comparison: volume
 Each Thursday evening: app `volumeWeek` vs corrected Python `volume` for the finished week, including the manual overrides.
-Acceptance: zero differences for all core groups and session caps over 2 weeks.
+Acceptance: zero differences for all core groups and session caps for the weeks touched by the 3 training days (volume compared per session instead of only on Thursday).
 ### MIG-52 Plan comparison
 For the next session: app plan (job) vs `daily-plan` skill output (same inputs). Compare structure, not wording: exercise list, set counts, superset pairs, estimated minutes, preference compliance (calves cap, superset rules, KH side raises).
-Acceptance: user judges the app plan at least as usable on 8 of 10 sessions; every preference violation is fixed or documented before cut-over; `validatePlan` flags zero hard violations on accepted plans.
+Acceptance: user judges the app plan at least as usable on at least 2 of the 3 sessions; every preference violation is fixed or documented before cut-over; `validatePlan` flags zero hard violations on accepted plans.
 ### MIG-53 Data-loss and ops audit
-Count sets entered (user's own count for 2 random sessions) vs rows; `Ops` duplicates; queue dead letters; error log; LiteLLM cost vs budget; quota consumption.
+Count sets entered (user's own count for 2 random sessions) vs rows; `OpsDedup` duplicates; queue dead letters; error log; LiteLLM cost vs budget; quota consumption.
 Acceptance: zero lost sets, zero duplicates, no unexplained error-log entries, monthly cost trajectory below 30 EUR.
 ### P6 Cut-over
 ### MIG-60 Cut-over checklist
@@ -173,7 +173,7 @@ Acceptance: section 5 checklist ticked item by item with command output pasted i
 | | Rest_Period | Sets | `Rest_Raw` | text (`2-3 Min`, `90 s`) |
 | | Notes | Sets | `Notes` | one text per exercise copied to each exploded set row marked `Notes_Scope=exercise`; also source of `Substitution_Of`, `Top/Backoff` role hints (not auto-parsed beyond `Top-Set`/`Back-off` keywords, rest left as text) |
 | | RPE | Sets | `RPE` (per set) or `RPE_Raw` | damaged characters -> null + flag (F6) |
-| | Gym | Sessions | `Gym_ID` | via Gyms alias; empty -> null, then backfill (MIG-09) |
+| | Gym | Sessions | `Gym_ID` | via Gyms alias; empty -> null, no backfill (D23) |
 | | New_Device | Sets | `New_Device` (bool) | empty -> null (not "no"); KH/LH rows are forced `false` by rule, not by import |
 | | Session_Min | Sessions | `Session_Min` | `k.A.` -> null; feeds `estimateMinutes` calibration (D10) only when present |
 | | Readiness | Sessions | `Readiness_Code`, `Safety_Flag` | letter+digit, `!` suffix -> flag; empty -> null |
@@ -253,7 +253,7 @@ New goldens without a Python predecessor are listed in MIG-21.
 ## 7. CLAUDE.md "Known pitfalls" -> design element
 | Pitfall | Design element that addresses it |
 |---|---|
-| Duplicate appends of logs | `Op_ID` on every row, `Ops` dedup tab, `api_batchWrite` under ScriptLock; import uses deterministic `mig-` IDs (MIG-08, MIG-30) |
+| Duplicate appends of logs | `Op_ID` on every row, `OpsDedup` dedup tab, `api_batchWrite` under ScriptLock; import uses deterministic `mig-` IDs (MIG-08, MIG-30) |
 | Decimal comma in CSV shifts columns | No CSV in the write path; typed Sheet cells; `parseWeight` accepts comma and dot, raw kept (D15, 4.2) |
 | `Sets` must be a number (structure belongs in Notes) | Per-set rows (D9), `Role` column (top/backoff/work/warmup), `Sets_Count` only for legacy rows |
 | `Week` not unique | `Week_Start` from the date, `Block_Week` informational, `Week_Override` (D10) |
@@ -296,7 +296,7 @@ Point of no return: P7, not P6. Until P7 the legacy path can be resumed within a
 | Legacy data ambiguity (F4 negative weights, F6 damaged RPE, F7 missing gyms) | Wrong progression or volume | flags, user review, excluded from progression until resolved |
 | Rules drift between the Python oracle and JS | Wrong numbers | goldens from one oracle, double-build identical test (MIG-22), parallel run (MIG-51) |
 | Oracle itself wrong (K1, `Sets` range lower bound) | Golden tests lock in a bug | K1 fixed first, documented assumptions, user reviews coach-table cases |
-| Parallel run too short (2 weeks) to see rare cases (deload, travel gym, `!` flow) | Late surprise | scripted scenario sessions (dry runs) for deload, `!`, new device, free-text exercise before cut-over; extend P5 if one is untested |
+| Parallel run short (3 training days, D24) to see rare cases (deload, travel gym, `!` flow) | Late surprise | scripted scenario sessions (dry runs) for deload, `!`, new device, free-text exercise before cut-over; extend P5 if one is untested |
 | Scope creep in P4 (agents, research) | Cut-over delayed | cut-over needs only P3 + weekly plan job; research job may follow after cut-over |
 | Single developer/assistant availability, long sessions | Slipping plan | one handoff note per phase (`handoff/P<n>.md`), WORKSTREAMS.md |
 | Watcher task left running after files deleted | Silent error loop each minute | R1 before R2, verification commands |

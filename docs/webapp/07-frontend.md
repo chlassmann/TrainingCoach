@@ -1,6 +1,6 @@
 # 07 Frontend: screens, navigation, forms
 
-Status: design, 08.11.2026. Binding: `decided_rules.md` D1–D21 (D15–D19 apply wherever the same inputs
+Status: design, 08.11.2026. Binding: `decided_rules.md` D1–D24 (D15–D19 apply wherever the same inputs
 appear, not only in SCR-04). Mock-ups: `mockups/scr-session-runner.html` (SCR-04, approved, do not change),
 `mockups/scr-app.html` (all other screens, clickable; contact sheet `mockups/scr-app.png`).
 UI copy is German with decimal comma; this document is English.
@@ -125,7 +125,7 @@ Week key = Friday date; saving an existing week overwrites that package (append 
 - Font scale: layout must survive 130 % system font size without clipping (tables wrap).
 
 ## Depends on
-D1–D21, SCR-04 mock-up, `perspectives/ux.md`, `perspectives/health.md`; data tabs from `02-data-model.md`; FN-xx from `05-api-requirements.md`.
+D1–D24, SCR-04 mock-up, `perspectives/ux.md`, `perspectives/health.md`; data tabs from `02-data-model.md`; FN-xx from `05-api-requirements.md`.
 
 ## Open points
 - Photo upload path (Drive picker vs camera) not yet specified; no model access (D6).

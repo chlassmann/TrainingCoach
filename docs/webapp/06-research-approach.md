@@ -16,9 +16,9 @@ sources, models read and judge, the user decides (D7-style gate: no agent has wr
   - Auto-offer: when the first weekly review of a calendar month finishes (FL-06), the Coach tab shows a card
     "Evidence review for <month> available" with a Start button. Manual: Coach tab > "Run evidence review" (any time, max 1 run per 14 days unless forced).
   - Never starts by itself without a tap (cost control, D12).
-  - Date window: `since = date of last completed run` (tab `ResearchRuns`, field `window_to`), first run: `since = 22.10.2026` (last change-log review). Overlap of 14 days is added to catch late indexing; dedup by PMID/DOI removes repeats.
+  - Date window: `since = date of last completed run` (TAB-08 `Cycle` key `last_evidence_review` (run state in `Jobs`)), first run: `since = 22.10.2026` (last change-log review). Overlap of 14 days is added to catch late indexing; dedup by PMID/DOI removes repeats.
   - Run state lives in `Jobs` (steps RES-04 to RES-09 are separate jobs, each < 4 min, idempotent by `run_id + step`).
-- Depends on: FL-07, TAB `Jobs`, `ResearchRuns`.
+- Depends on: FL-07, TAB `Jobs`.
 - Open points: none.
 
 ### RES-02 Question list per principle
@@ -55,9 +55,9 @@ All searches are executed by code (Apps Script `UrlFetchApp`), not by the model.
 
 Rules:
 - Web hits never count as evidence. A web hit is followed by a PMID/DOI lookup (RES-06); no identifier, no inclusion.
-- Dedup against tab `Evidence` by PMID, then DOI, then normalized title. Already screened papers are not re-screened unless a correction/retraction appeared.
+- Dedup against tab `EvidenceLog` by PMID, then DOI, then normalized title. Already screened papers are not re-screened unless a correction/retraction appeared.
 - PubMed rate (about 3 requests/s without key, higher with free key) and `tool`/`email` parameters: verify at build time. Expected volume per run: 10 queries x 2 indices, roughly 150-400 raw hits after dedup.
-- Depends on: LIT-xx (search tool), FN-xx (fetch wrappers), TAB `Evidence`.
+- Depends on: LIT-xx (search tool), FN-xx (fetch wrappers), TAB `EvidenceLog`.
 
 ### RES-04 Fetch and verify (code only)
 - For every candidate: PMID and/or DOI must be returned by PubMed or Europe PMC **in this run**. Title, authors, year, journal, abstract are stored from the API response, not from model output.
@@ -75,7 +75,7 @@ Rules:
 | Status | Peer reviewed | Retracted; preprints are kept but tagged `preprint` (see RES-07) |
 | Language | English, German | other |
 
-Screening model: `mistral-large-3` (fallback `claude-sonnet-5.5`), JSON output per paper `{include, reason<=160 chars, design, population_trained: yes|no|unclear, outcome_type}`. Reason: cheap, bulk work, not on the gym floor so D13 does not apply; Haiku from the research-llmops perspective is not used (consistency with D13/D14, and one fewer model to evaluate). Borderline items (`unclear`) go to synthesis with the label.
+Screening model: `gpt-5.4-mini` (fallback `mistral-medium-2505`, as in the 04 routing table), JSON output per paper `{include, reason<=160 chars, design, population_trained: yes|no|unclear, outcome_type}`. Reason: cheap, bulk work, not on the gym floor so D13 does not apply; Haiku from the research-llmops perspective is not used (consistency with D13/D14, and one fewer model to evaluate). Borderline items (`unclear`) go to synthesis with the label.
 
 ### RES-06 Evidence grade (simple scale)
 | Grade | Meaning |
@@ -111,7 +111,7 @@ Also recorded per finding: effect direction vs current principle (`supports | ne
 ## 5. Proposals
 
 ### RES-10 Proposal format
-A proposal is a row in the tab `ChangeProposals` (also exported into the markdown report). Fields: `id, run_id, date, principle_id, type (reword|change|add_source|watch), current_text, proposed_text, evidence_grade, sources[] (PMID/DOI + short cite from API), direction, rationale<=400 chars, affected_plans (computed by code), status (proposed|approved|rejected|deferred), decided_on, decided_by, drive_link`.
+A proposal is a row in the tab `Proposals` (also exported into the markdown report). Fields: `id, run_id, date, principle_id, type (reword|change|add_source|watch), current_text, proposed_text, evidence_grade, sources[] (PMID/DOI + short cite from API), direction, rationale<=400 chars, affected_plans (computed by code), status (proposed|approved|rejected|deferred), decided_on, decided_by, drive_link`.
 
 Example (hypothetical, for illustration only; PMIDs are placeholders and would not pass verification):
 ```
@@ -129,18 +129,18 @@ A second example outcome of the same run: `Q03 Deload: conclusion no_change, 2 n
 
 ### RES-11 "No change needed" is a valid outcome
 - Expected most months. The report then shows: per-question one line ("Q05 Rest: 4 new items screened, 1 included, consistent with 60-120 s, no change"), a counts table, and the card in the Coach tab reads "Evidence review done: no change needed" with a Close action. No approval step is created.
-- `ResearchRuns` stores the result so the next window starts from `window_to`.
+- `Jobs` stores the result so the next window starts from `window_to`.
 
 ### RES-12 Storage
-- Sheet: `ResearchRuns` (run state, counts, cost), `Evidence` (one row per verified paper: PMID, DOI, design, trained, grade tags, first seen, watch_count), `ChangeProposals`, `ResearchQueries`.
+- Sheet: `Jobs` (run state, counts, cost), `EvidenceLog` (one row per verified paper: PMID, DOI, design, trained, grade tags, first seen, watch_count), `Proposals`; the query list is a `Config` key (no separate tab).
 - Drive: `research/YYYY-MM_evidence_review.md` (summary, per-question table, proposals, appendix of dropped/retracted items) and `research/raw/YYYY-MM_*.json` (API responses for audit). Private folder, no link sharing.
-- Naming note: outline says "Proposals tab"; this document uses `ChangeProposals` (as in the LLMOps perspective). `02-data-model.md` must pick one name.
+- Naming: tab names follow `02-data-model.md` (TAB-19 `Proposals`, TAB-21 `EvidenceLog`, run state in TAB-17 `Jobs`).
 
 ### RES-13 Approval and update chain (user tap in Coach tab, flow FL-07)
 1. Notification row "Review ready" > summary card > per proposal: text diff, grade chip, sources with DOI links (open in browser), Approve / Reject / Defer.
 2. Only the tap sets `status = approved` (server checks owner e-mail, proposal still `proposed`, `Principles` version hash unchanged since the run, else "stale, rerun").
 3. On approve, in one ScriptLock section: new version row in `Principles` (hash changes, prompt caches invalidate); append to the change-log tab in the existing format (date, source, reason, user decision); mark proposal `approved`.
-4. Follow-up tasks queued as jobs, each again a proposal for the user, not an automatic write: (a) update dependent text/prompt versions (replaces the manual addendum sync); (b) rules-module constants (`volume corridor`, caps, rest defaults) are a *code* change: the app shows "needs release" and the proposal stays `approved_pending_release` until the constants are changed in the repo (D8, no duplicated rule logic); (c) recompute the plan horizon (weekly-review draft over the next ~2 weeks) and show the diff; today's `next_session_plan` is regenerated only if the change affects it.
+4. Follow-up tasks queued as jobs, each again a proposal for the user, not an automatic write: (a) update dependent text/prompt versions (replaces the manual addendum sync); (b) numeric rule parameters (`volume corridor`, caps, time caps, back-off %, rest defaults) live in TAB-28 `RuleParams` (02, ADR-13): approving such a proposal writes a new `RuleParams` row and takes effect at the next bootstrap, no code release; only a proposal that changes rule *logic* stays `approved_pending_release` (shown as "needs release") until the code is changed in the repo (D8, no duplicated rule logic); (c) recompute the plan horizon (weekly-review draft over the next ~2 weeks) and show the diff; today's `next_session_plan` is regenerated only if the change affects it.
 5. Nothing already logged is altered. Plans already accepted for the current week stay unless the user accepts the new draft.
 6. Rejected/deferred proposals are kept; a rejected one is not re-proposed with the same sources (`Evidence.rejected_with`), a deferred one reappears next run.
 - Safety: proposals touching principle 7 (safety gate) or the nutrition bounds in the health perspective guardrails (gain rate cap, protein ceiling) are tagged `needs_human_review` and can only be applied by editing code, never by the Approve tap alone.
@@ -150,10 +150,10 @@ A second example outcome of the same run: `Q03 Deload: conclusion no_change, 2 n
 ### RES-14 Budget per run (D12)
 | Step | Model | Estimated tokens | Note |
 |---|---|---|---|
-| Screening (150-400 abstracts, batches of 20) | mistral-large-3 | ~150-300k in, ~30k out | assumption: ~600 tokens per abstract |
+| Screening (150-400 abstracts, batches of 20) | gpt-5.4-mini | ~150-300k in, ~30k out | assumption: ~600 tokens per abstract |
 | Extraction + synthesis (<= 40 included papers) | claude-opus-5.5 | ~60-90k in (cached prefix ~8k), ~12k out | single largest cost |
 | Web search, API calls | n/a | <= 15 queries | within free tiers (verify) |
-- Soft target: **<= 3 EUR per run, hard cap 5 EUR** (about 10-17 % of the 30 EUR month; 12 runs per year is cheap relative to the weekly jobs). Prices are not known here: compute from the LiteLLM price table, show the estimate on the Start card, abort when `LLMUsage` month sum would exceed the 80 % warning level (D12) unless the user confirms.
+- Soft target: **<= 3 EUR per run, hard cap 5 EUR** (about 10-17 % of the 30 EUR month; 12 runs per year is cheap relative to the weekly jobs). Prices are not known here: compute from the LiteLLM price table, show the estimate on the Start card, abort when `LlmUsage` month sum would exceed the 80 % warning level (D12) unless the user confirms.
 - Caps per run in `Config`: max papers to synthesis (40), max tool iterations (12/step), max screening batches (20); a run that hits a cap stops with a partial report (marked), never silently truncates.
 - A Start while the monthly budget is above 80 % shows a warning and requires a second tap.
 
@@ -164,12 +164,12 @@ A second example outcome of the same run: `Q03 Deload: conclusion no_change, 2 n
 - Reproducibility: query strings, API params, model, prompt version, `Principles` version hash and raw responses are stored per run (RES-12).
 - Eval for the agent: owner-labelled reference set of ~20 known papers (recall of screening), citation check as above, and a replay of the 09.10. and 22.10.2026 reviews to check that known sources (Pelland 2026, Enes 2023, Singer 2024) are found or flagged as not retrievable.
 - Failure modes shown to the user: API down (retry later, no partial proposals), `low_quality` run, budget stop.
-- Depends on: AG research agent, ModelRouting, `LLMUsage`, `Prompts`.
+- Depends on: AG research agent, ModelRouting, `LlmUsage`, `Prompts`.
 - Open points: whether the LiteLLM proxy supports a search tool (else Brave/Tavily key, D21); whether Opus runs within the 4-minute step limit for 40 papers (split by question otherwise).
 
 ## 7. How this design was researched
 
 - **Specialist panel (5 perspectives):** UX, UI robustness, Coach (training logic), Health (safety and privacy), Research and LLMOps. Each wrote an independent perspective note under `docs/webapp/perspectives/` from the repo files and the model list. They ran before the section writers, so conflicts show up in the notes instead of in the build. The research agent in this document is the runtime counterpart of the Research/LLMOps perspective; the Health perspective supplies its guardrails.
 - **Outline first:** `00-outline.md` fixed target picture, section list, ID schemes (RES-, ADR-, TAB-, FL-, AG-, FN-, LIT-, SCR-, MIG-), the shared rules-module function names, the model assignment and the template per item; one writer per section, in parallel, then a separate consistency pass.
-- **Decisions log:** `decided_rules.md` (D1-D21, append-only, final wording) holds the user's decisions. Those relevant here: D5 (no pseudonymisation), D7 (safety gate is code), D12 (budget), D14 (Opus for research), D21 (sources). After checkpoint 1, D15-D21 were added; section writers treat them as binding.
+- **Decisions log:** `decided_rules.md` (D1-D24, append-only, final wording) holds the user's decisions. Those relevant here: D5 (no pseudonymisation), D7 (safety gate is code), D12 (budget), D14 (Opus for research), D21 (sources). After checkpoint 1, D15-D21 were added; section writers treat them as binding.
 - **Honest limit:** this design is based on the repository, the user's answers and the specialists' notes; external quotas, prices and API limits named here were not verified live and carry the "verify" flag. The studies cited in the question table come from CLAUDE.md and the change log and were not re-checked in this document.

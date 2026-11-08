@@ -1,6 +1,6 @@
 # Outline: Training Coach web app (Google Sheets + Apps Script + LiteLLM)
 
-Read first: `00-context.md` (constraints, model list), `decided_rules.md` (D1–D10, binding),
+Read first: `00-context.md` (constraints, model list), `decided_rules.md` (D1–D24, binding),
 `perspectives/*.md` (specialist input: ux, ui-robustness, coach, health, research-llmops).
 Language of all design docs: English. UI copy in mock-ups: German, decimal comma.
 

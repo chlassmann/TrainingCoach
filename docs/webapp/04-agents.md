@@ -1,6 +1,6 @@
 # 04 Agents: design-time specialist team and runtime agents
 
-Status: design, 08.11.2026. Binding inputs: `decided_rules.md` D1-D21, `00-outline.md`, `00-context.md`.
+Status: design, 08.11.2026. Binding inputs: `decided_rules.md` D1-D24, `00-outline.md`, `00-context.md`.
 Where a perspective file names another model than D13/D14, **D13/D14 win** (see section 3.1).
 Principle (coach + research perspectives): numbers and rules in code (rules module, D8), judgment and language in the LLM;
 every LLM output is schema-validated JSON and becomes a **proposal**; only a user tap applies it.
@@ -18,14 +18,14 @@ Model for review agents: Sonnet (judgment on logic/design); Haiku only for mecha
 | SP-02 | UI robustness | `perspectives/ui-robustness.md`: single-page client, `include()` split, Promise-wrapped `google.script.run`, envelope, local queue states, `opId` dedup, `rev` conflicts, deploy/version banner | Review client code and API contracts (`05`): queue state machine, idempotency, localStorage spike, deploy procedure. Trigger: each PR touching `js/api`, `js/queue`, `api_*` functions; before each deployment. |
 | SP-03 | Sport coach | `perspectives/coach.md`: split of rules (code) vs judgment (LLM), validator layer, in-session decision table, data fields | Reviews `rules module` specs, `validatePlan` rule list, golden cases, agent prompts for domain drift vs `CLAUDE.md`. Trigger: any change to rules, prompts, `Principles`; weekly during build. |
 | SP-04 | Health and safety | `perspectives/health.md`: code safety gate, shared guardrail block, nutrition bounds, data minimisation, audit trail | Reviews safety gate table, guardrail block, context allowlists per agent, tool exposure (no write tools). Trigger: any change to gate, prompts, tool list, context builders. Has veto on D7 violations. |
-| SP-05 | Research and LLM-ops | `perspectives/research-llmops.md`: runtime agent set, gateway, `ModelRouting`/`LLMUsage`/`Prompts` tabs, eval design, monthly research pipeline | Reviews gateway contract, router, eval harness, cost model, research pipeline. Trigger: model or prompt change, monthly cost review, before go-live. |
+| SP-05 | Research and LLM-ops | `perspectives/research-llmops.md`: runtime agent set, gateway, `ModelRouting`/`LlmUsage`/`Prompts` tabs, eval design, monthly research pipeline | Reviews gateway contract, router, eval harness, cost model, research pipeline. Trigger: model or prompt change, monthly cost review, before go-live. |
 
 ### Prompt sketches (system prompt of each review agent; the artefact is passed as input)
 - **SP-01:** "You are a UX reviewer for a one-handed gym-floor app (Pixel, Chrome, German UI, decimal comma). Check the attached screen against `ux.md` and decided rules D15-D19 (no equipment hint, no connectivity header, no timing bar, free-text weight, skip/add allowed). Output a table: finding | severity (blocker/major/minor) | screen id | proposed fix. Count taps for the readiness flow and the log-a-set flow and state them. Do not restyle."
 - **SP-02:** "You are a client-robustness reviewer for an Apps Script HtmlService app. Given code/contract, find: calls without timeout/failure handler, mutations without `opId`, state-machine gaps in the queue, double-flush races, places where a failed save is silent (D17 requires visible 'N offen' only when unsaved), localStorage assumptions (D20). Return failing scenarios as test cases (steps, expected, actual)."
 - **SP-03:** "You are an evidence-based hypertrophy/strength coach reviewing against CLAUDE.md principles 1-7 and `data/muscle_map.md`. Check the attached rule spec, plan or prompt for: wrong corridor/caps, week window Fr-Thu, calves cap 8, KH/LH gym-independence, top-set structure, RIR rules, deload set reduction 30-50 %, pitfalls list. Never invent studies; flag claims needing a source."
 - **SP-04:** "You are a health-and-safety reviewer. Verify: gate is code and the LLM cannot lift a block (D7); red-flag text is fixed; guardrail block present in every agent prompt; no agent has write tools; context allowlist minimal; nutrition bounds enforced in code. Return violations with the file/line or prompt id."
-- **SP-05:** "You are an LLM-ops reviewer. Check routing against D13/D14, JSON schema coverage, fallback triggers, repair-once rule, `LLMUsage` fields, budget math (D12), eval coverage per agent, prompt versioning. List missing golden cases."
+- **SP-05:** "You are an LLM-ops reviewer. Check routing against D13/D14, JSON schema coverage, fallback triggers, repair-once rule, `LlmUsage` fields, budget math (D12), eval coverage per agent, prompt versioning. List missing golden cases."
 
 When to call (build phases): SP-03/SP-04 on spec freeze of rules and gate; SP-02 on the queue spike and API freeze; SP-01 per screen;
 SP-05 before the first live LLM call and after every routing change. A fresh-context `/code-review high` on code remains mandatory before commit (user rule); the specialists complement it, they do not replace it.
@@ -55,8 +55,8 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 |---|---|---|---|---|
 | AG-01 | Gym-floor assistant | sync | `mistral-medium-2505` | `gpt-5.4-mini` |
 | AG-02 | Planner (daily plan, horizon draft) | job | `mistral-large-3` | `gpt-5.4` |
-| AG-03 | Plan reviewer | job (chained after AG-02) | `claude-sonnet-5.5` | `claude-opus-4.8` |
-| AG-04 | Weekly reviewer | job | `claude-sonnet-5.5` | `claude-opus-4.8`, then `gpt-5.4` |
+| AG-03 | Plan reviewer | job (chained after AG-02) | `claude-sonnet-5.5` | `gpt-5.4` |
+| AG-04 | Weekly reviewer | job | `claude-sonnet-5.5` | `gpt-5.4` |
 | AG-05 | Research agent (monthly) | job (multi-step) | `claude-opus-5.5` (synthesis) | `claude-sonnet-5.5`, then `gpt-5.4-pro` |
 | AG-06 | Exercise mapper | sync (confirm UI) + job (batch) | `text-embedding-3-small` | `text-embedding-3-large` |
 | AG-07 | Data-quality explainer | job | `mistral-medium-2505` | `gpt-5.4-mini` |
@@ -119,7 +119,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 - **Purpose:** independent review of AG-02 drafts against `validatePlan` result and CLAUDE.md principles (the second pair of eyes; replaces the human "does this look right" step of the PC workflow).
 - **Trigger:** automatically when `validatePlan` passes or fails with soft warnings. Hard failures go back to AG-02 (max 2 repairs) without calling Sonnet. Horizon drafts always reviewed; daily plans reviewed when the planner needed repair/fallback or `validatePlan` raised warnings (cost control).
 - **Sync/job:** job, chained.
-- **Model:** `claude-sonnet-5.5` -> `claude-opus-4.8` (D14: Sonnet only for review). Different family from planner, intentionally.
+- **Model:** `claude-sonnet-5.5` -> `gpt-5.4` (D14: Sonnet only for review; fallback is cross-vendor so an Anthropic outage does not take out the reviewer). Different family from planner, intentionally.
 - **Tools (read-only):** `get_validate_result(proposal_id)`, `get_preferences()`, `week_volume(date)`, `get_principles()`.
 - **Input context:** the draft, `validatePlan` output (rule id, pass/fail, values), preferences, `Principles` text (approved version only), week-to-date volume. ~5k tokens.
 - **Output schema (sketch):**
@@ -137,7 +137,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 - **Purpose:** replaces skill `weekly-review` (+ narrative of `deload-check`). Comments on tables **computed by code**: fractional volume vs corridor, e1RM trend of anchors, readiness trend, body/nutrition trend, stagnation list, deload signals; recommends; hands a horizon request to AG-02.
 - **Trigger:** Thursday evening / Friday morning trigger or user tap ("Wochenreview"); monthly evidence review (AG-05) is a separate, user-started job.
 - **Sync/job:** job (20-60 s).
-- **Model:** `claude-sonnet-5.5` -> `claude-opus-4.8` (when code quality gate fails) -> `gpt-5.4` (D14).
+- **Model:** `claude-sonnet-5.5` -> `gpt-5.4` (cross-vendor fallback, D14).
 - **Tools (read-only):** `get_volume_table(weeks)`, `get_e1rm_trend(anchors)`, `get_readiness(weeks)`, `get_body_trend()`, `get_deload_signals()`, `get_plan_horizon()`, `get_preferences()`, `propose_review(report)`.
 - **Input context:** the tool results above for the last 4 weeks; body package of the week; open questions. Deload is decided by the user: the reviewer only reports signals (2+ drops of the same anchor on the same gym/device, repeated C/3 in >= 3 of 5 sessions).
 - **Output schema (sketch):**
@@ -155,11 +155,11 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 
 ---
 ### AG-05 Research agent (monthly evidence review)
-- **Purpose:** replaces the `WebSearch` step "Evidenz-Review (monatlich)". Pipeline per `06-research-approach.md`: code runs searches (PubMed E-utilities, Europe PMC, Crossref per D21), a cheap model screens, Opus synthesises against the current `Principles`, output = evidence report + `ChangeProposals`. Default outcome "no change needed".
+- **Purpose:** replaces the `WebSearch` step "Evidenz-Review (monatlich)". Pipeline per `06-research-approach.md`: code runs searches (PubMed E-utilities, Europe PMC, Crossref per D21), a cheap model screens, Opus synthesises against the current `Principles`, output = evidence report + `Proposals`. Default outcome "no change needed".
 - **Trigger:** user taps "Evidenz-Review" in Coach (first weekly review of the month); never automatic.
 - **Sync/job:** multi-step job (steps resume across the 6-min Apps Script cap; state in `Jobs`).
 - **Model:** screening `gpt-5.4-mini` -> `mistral-medium-2505` (cheap, not gym floor; mechanical include/exclude with reason); synthesis `claude-opus-5.5` -> `claude-sonnet-5.5` -> `gpt-5.4-pro` (D14: Opus for research).
-- **Tools (read-only):** `search_pubmed(query, since)`, `fetch_abstracts(pmids)`, `search_europepmc(query, since)`, `crossref_lookup(doi)`, `web_search(query)` (LiteLLM search or Brave/Tavily, leads to primary sources only), `get_principles()`, `save_note(markdown)` (Drive `research/` only), `propose_change(...)` -> `ChangeProposals`.
+- **Tools (read-only):** `search_pubmed(query, since)`, `fetch_abstracts(pmids)`, `search_europepmc(query, since)`, `crossref_lookup(doi)`, `web_search(query)` (LiteLLM search or Brave/Tavily, leads to primary sources only), `get_principles()`, `save_note(markdown)` (Drive `research/` only), `propose_change(...)` -> `Proposals`.
 - **Tool example (`search_pubmed`):**
 ```json
 { "type": "function", "function": { "name": "search_pubmed",
@@ -183,7 +183,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 ---
 ### AG-06 Exercise mapper (D19)
 - **Purpose:** free-text exercise typed in the runner (stored as typed, flagged `unmapped`, excluded from volume with a hint in Woche) is matched to the exercise map afterwards: embeddings propose, **user confirms** (never auto-map).
-- **Trigger:** (a) at save of a session containing unmapped names (job); (b) "Zuordnen" button in Woche/Einstellungen (sync, shows top 3). Embeddings of catalogue names (German + English aliases + keywords) are cached in tab `ExerciseEmbeddings`, recomputed on catalogue change.
+- **Trigger:** (a) at save of a session containing unmapped names (job); (b) "Zuordnen" button in Woche/Einstellungen (sync, shows top 3). Embeddings of catalogue names (German + English aliases + keywords) are cached in Drive cache file `exports/exercise_embeddings.json` (not a sheet tab), recomputed on catalogue change.
 - **Sync/job:** sync for lookup (one embedding call, < 2 s); job for batch re-embedding.
 - **Model:** `text-embedding-3-small` -> `text-embedding-3-large`. An LLM is used only when the top-1 and top-2 cosine scores are within 0.03: `mistral-medium-2505` -> `gpt-5.4-mini` picks/explains among top-5 (no new mapping invented).
 - **Tools:** `embed(text)` (gateway), `get_exercise_map()`, `propose_mapping(raw_name, exercise_id | new_entry)` -> `Proposals`.
@@ -212,8 +212,8 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 
 ---
 ### AG-08 Log intake parser
-- **Purpose:** only for pasted mobile tables or free text ("Bench 3x5 80, RIR 2"); the runner form is the default path. Output rows are candidates; code runs `validate`, user confirms in a form before append.
-- **Trigger:** user pastes text in Coach/Heute ("Log einfügen"); also legacy migration of old `*_log.md` tables if needed.
+- **Purpose:** scoped to (a) the one-time legacy backfill (old `*_log.md` / CSV text in the migration, `08-migration-plan.md` MIG) and (b) the paste fallback for pasted mobile tables or free text ("Bench 3x5 80, RIR 2"). After cut-over the app logs directly through the runner form, which is the only normal path; AG-08 is not part of daily operation. Output rows are candidates; code runs `validate`, user confirms in a form before append.
+- **Trigger:** user pastes text in Coach/Heute ("Log einfügen"); legacy backfill runs as a one-time operator-started job during migration.
 - **Sync/job:** sync, `max_tokens` 1200, timeout 25 s (long tables: job).
 - **Model:** `mistral-medium-2505` -> `gpt-5.4-mini` (D13, log parsing). No Haiku.
 - **Tools:** `parse_candidates` is the output itself; read-only `search_exercise_map`, `get_gym_list()`.
@@ -233,7 +233,7 @@ Code in the rules module (`safetyGate`), UI texts fixed (D7). Documented here be
 ## 3. Model routing and cost
 
 ### 3.1 Conflicts resolved (D13/D14 over perspectives)
-Research perspective proposed Haiku 5.5 for gym floor, intake and screening, Sonnet for planning, Opus 4.8 as reviewer fallback. Binding: no Haiku on the gym floor or log parsing (D13); planning drafts on Mistral Large (D14); Sonnet only for review tasks; Opus for research. Screening (not gym floor) uses `gpt-5.4-mini` (my choice, to be proven by eval R1; Haiku is not forbidden there but also not needed).
+Research perspective proposed Haiku 5.5 for gym floor, intake and screening, Sonnet for planning, Opus 4.8 as reviewer fallback (overridden: reviewer fallback is `gpt-5.4`, cross-vendor). Binding: no Haiku on the gym floor or log parsing (D13); planning drafts on Mistral Large (D14); Sonnet only for review tasks; Opus for research. Screening (not gym floor) uses `gpt-5.4-mini` (my choice, to be proven by eval R1; Haiku is not forbidden there but also not needed).
 
 ### 3.2 ModelRouting tab (initial content, provisional until evals)
 Columns: `agent, role, model, max_tokens, temperature, timeout_s, enabled, prompt_version`. Fallback triggers: HTTP 429/5xx/timeout, invalid JSON after one repair, `validatePlan` failing twice.
@@ -247,10 +247,9 @@ Columns: `agent, role, model, max_tokens, temperature, timeout_s, enabled, promp
 | AG-02 | primary | mistral-large-3 | 4000 | 0.2 | 90 | TRUE | p1 |
 | AG-02 | fallback1 | gpt-5.4 | 4000 | 0.2 | 90 | TRUE | p1 |
 | AG-03 | primary | claude-sonnet-5.5 | 1200 | 0 | 60 | TRUE | p1 |
-| AG-03 | fallback1 | claude-opus-4.8 | 1200 | 0 | 90 | TRUE | p1 |
+| AG-03 | fallback1 | gpt-5.4 | 1200 | 0 | 90 | TRUE | p1 |
 | AG-04 | primary | claude-sonnet-5.5 | 2500 | 0.2 | 90 | TRUE | p1 |
-| AG-04 | fallback1 | claude-opus-4.8 | 2500 | 0.2 | 120 | TRUE | p1 |
-| AG-04 | fallback2 | gpt-5.4 | 2500 | 0.2 | 90 | TRUE | p1 |
+| AG-04 | fallback1 | gpt-5.4 | 2500 | 0.2 | 120 | TRUE | p1 |
 | AG-05 | screening | gpt-5.4-mini | 1500 | 0 | 60 | TRUE | p1 |
 | AG-05 | screening-fb | mistral-medium-2505 | 1500 | 0 | 60 | TRUE | p1 |
 | AG-05 | primary | claude-opus-5.5 | 6000 | 0.2 | 180 | TRUE | p1 |
@@ -283,12 +282,12 @@ Assumed list prices per 1M tokens (input/output, USD, roughly EUR): Mistral Medi
 | Eval runs (golden set, per prompt/model change, ~4 per month) | | | | 3-6 |
 | Buffer for fallbacks, Opus fallback in AG-03/04, long chats | | | | 5 |
 
-Expected total roughly 10-15 EUR/month, below the D12 cap of 30 EUR. Controls: LiteLLM virtual-key budget (hard stop), `LLMUsage` per-call cost, soft warning at 80 % (24 EUR) in the app, AG-05 asks for confirmation if estimated cost > 3 EUR, when the budget is exhausted only AG-01 fallback chain and code paths stay available (planning shows "Budget erreicht").
+Expected total roughly 10-15 EUR/month, below the D12 cap of 30 EUR. Controls: LiteLLM virtual-key budget (hard stop), `LlmUsage` per-call cost, soft warning at 80 % (24 EUR) in the app, AG-05 asks for confirmation if estimated cost > 3 EUR, when the budget is exhausted only AG-01 fallback chain and code paths stay available (planning shows "Budget erreicht").
 
 ---
 ## 4. Open points
 1. Verify that `mistral-medium-2505` handles reliable JSON/tool calls in German at < 5 s p95 (D13 eval); if not, swap to `mistral-large-3` by sheet edit.
 2. Does the LiteLLM proxy pass `cache_control` and return cost headers (needed for the cost table)? Prices above are assumptions.
-3. Is `claude-opus-4.8` acceptable as Sonnet fallback for review, or should review fall back to `gpt-5.4`? (kept as review-by-different-family: Opus is same family as Sonnet.)
+3. Resolved (C15): review fallback is `gpt-5.4` (cross-vendor), not Opus.
 4. AG-03 on every daily plan or only on warnings: set to warnings-only for cost; switch by routing flag after eval.
 5. Prompt-injection from synced free text (notes, exercise names) into AG-01/AG-08: covered by data rule and tool-less write path; SP-04 to review.
