@@ -158,6 +158,11 @@ class TestImport(unittest.TestCase):
         b = sets(build([row(Sets="1", Reps="8", Intensity="RIR 1", Gym="Elz")]))[0]
         self.assertEqual((a["Op_ID"], a["Slot_ID"], a["Set_ID"]), (b["Op_ID"], b["Slot_ID"], b["Set_ID"]))
 
+    def test_fractional_week_is_not_truncated(self):
+        res = build([row(Week="3.5", Sets="1", Reps="8", Intensity="RIR 1")])
+        self.assertEqual(res["tabs"]["Sessions"][0]["Block_Week"], "")
+        self.assertEqual(sets(res)[0]["Block_Week"], 3.5)
+
     def test_real_data_reconciles(self):
         res = ih.run(out=tempfile.mkdtemp())
         rc = res["reconcile"]

@@ -387,7 +387,11 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
         bw = ""
         for r in rs:
             if re.fullmatch(r"\d+(\.\d+)?", r["Week"].strip()):
-                bw = int(float(r["Week"]))
+                wf = float(r["Week"])
+                if wf == int(wf):
+                    bw = int(wf)
+                else:   # Sessions.Block_Week is int: never truncate, leave empty and flag; Sets.Block_Week keeps the raw number
+                    flag("other", "review", r["_line"], "Week not an integer; Sessions.Block_Week left empty", r["Week"], tab="Sessions")
                 break
         # readiness: one row per session
         codes = list(OrderedDict.fromkeys(r["Readiness"].strip() for r in rs if r["Readiness"].strip()))

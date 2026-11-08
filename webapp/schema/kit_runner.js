@@ -39,7 +39,7 @@ function verifySchema() {
   var ss = openTestSheet_(false);
   var schema = JSON.parse(SCHEMA_JSON);
   var t0 = Date.now();
-  var second = ensureSchema(ss.getId(), schema, { deadlineMs: t0 + BUDGET_MS });
+  var second = ensureSchema(ss.getId(), schema, { dryRun: true }); // plan only, never mutates
   var bad = [];
   schema.tabs.forEach(function (t) {
     var sh = ss.getSheetByName(t.tab);

@@ -30,6 +30,13 @@ function normalizeState_(st) {
   };
 }
 
+/** 1 -> A, 26 -> Z, 27 -> AA (A1 notation for open-ended column ranges). */
+function colLetter_(n) {
+  var s = '';
+  while (n > 0) { var m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
+  return s;
+}
+
 function sameList_(a, b) {
   if (!a || !b || a.length !== b.length) return false;
   for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
@@ -153,12 +160,13 @@ function applyOps_(ss, ops, deadlineMs) {
         ensureGrid_(sh, o.index, 2);
         {
           var rule = SpreadsheetApp.newDataValidation().requireValueInList(o.values, true).setAllowInvalid(false).build();
-          sh.getRange(2, o.index, sh.getMaxRows() - 1, 1).setDataValidation(rule);
+          // open-ended A1 range (C2:C): covers rows added later, not only the current grid
+          sh.getRange(colLetter_(o.index) + '2:' + colLetter_(o.index)).setDataValidation(rule);
         }
         break;
       case 'text_format':
         ensureGrid_(sh, o.index, 2);
-        sh.getRange(2, o.index, sh.getMaxRows() - 1, 1).setNumberFormat('@');
+        sh.getRange(colLetter_(o.index) + '2:' + colLetter_(o.index)).setNumberFormat('@');
         break;
       case 'protect_header':
         ensureGrid_(sh, o.columns, 2);
@@ -176,20 +184,21 @@ function applyOps_(ss, ops, deadlineMs) {
  * Entry point (Apps Script).
  * @param {string} spreadsheetId
  * @param {Object|string} schemaJson tabs.json content
- * @param {{deadlineMs: (number|undefined)}=} opts deadlineMs: epoch ms after which no new op starts (Apps Script 6 min limit)
+ * @param {{deadlineMs: (number|undefined), dryRun: (boolean|undefined)}=} opts deadlineMs: epoch ms after which no new op starts
+ *   (Apps Script 6 min limit); dryRun: plan only, apply nothing (used for verification)
  * @return {{ok: boolean, applied: number, planned: number, partial: boolean, ops: Array, errors: Array, diffs: Array}}
  */
 function ensureSchema(spreadsheetId, schemaJson, opts) {
   var schema = typeof schemaJson === 'string' ? JSON.parse(schemaJson) : schemaJson;
   var ss = SpreadsheetApp.openById(spreadsheetId);
   var plan = planSchema(schema, readState_(ss, schema));
-  var applied = applyOps_(ss, plan.ops, opts && opts.deadlineMs);
-  var report = { ok: plan.errors.length === 0, applied: applied, planned: plan.ops.length, partial: applied < plan.ops.length,
+  var applied = (opts && opts.dryRun) ? 0 : applyOps_(ss, plan.ops, opts && opts.deadlineMs);
+  var report = { ok: plan.errors.length === 0, applied: applied, planned: plan.ops.length, partial: !(opts && opts.dryRun) && applied < plan.ops.length,
                  ops: plan.ops, errors: plan.errors, diffs: plan.diffs };
   if (typeof Logger !== 'undefined') Logger.log(JSON.stringify({ ok: report.ok, applied: applied, planned: report.planned, partial: report.partial, errors: report.errors, diffs: report.diffs }));
   return report;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { planSchema: planSchema, HEADER_PROTECTION_DESC: HEADER_PROTECTION_DESC, ensureGrid_: ensureGrid_, TEXT_FORMAT_TYPES: TEXT_FORMAT_TYPES };
+  module.exports = { planSchema: planSchema, HEADER_PROTECTION_DESC: HEADER_PROTECTION_DESC, ensureGrid_: ensureGrid_, colLetter_: colLetter_, TEXT_FORMAT_TYPES: TEXT_FORMAT_TYPES };
 }

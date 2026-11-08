@@ -259,4 +259,9 @@ test('ensureGrid_ grows a 26-column, 1-row grid to fit the 39-column Sets tab', 
   ensureGrid_(sh, 39, 2); assert.strictEqual(g.c, 39);
 });
 
+test('colLetter_ builds A1 column letters', () => {
+  const { colLetter_ } = require('./createSchema.js');
+  assert.deepStrictEqual([1, 26, 27, 39, 52, 53].map(colLetter_), ['A', 'Z', 'AA', 'AM', 'AZ', 'BA']);
+});
+
 console.log('\nall tests passed');
