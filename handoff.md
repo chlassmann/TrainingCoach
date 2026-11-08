@@ -1,3 +1,8 @@
+# Handoff index
+
+- **Web app (current, 08.11.2026)**: see `docs/webapp/handoff/P1.md` (design package reviewed and committed; next: P0 spikes).
+- Copilot log path (05.11.2026): below, unchanged.
+
 # Handoff – Copilot-Logweg (05.11.2026)
 
 **Done**: Pack-Builder (04 Plan + 06 Mapping, `--check/--publish`), `notebook_instructions.txt` (<8000 Zeichen), Mapping-Aliase, Watcher `tools/watch_copilot_logs.ps1`, README, Konzept, `patches_01_03.md`, Skills (sync-inbox, log-workout, daily-plan, weekly-review: Publish-Schritt). 38 Tests grün.
