@@ -16,8 +16,9 @@ origin, `navigator.storage.persisted()` and `estimate()`, and keeps a local log 
 Results: pending.
 
 ## MIG-02 LiteLLM reachability and latency (D1, D13)
-Scope approved 08.11.2026 (reduced): `mistral-medium-2505` 10 small + 10 ~3k-token calls; `gpt-5.4-mini`
-(fallback) and `mistral-small-2503` 3 + 3. Budget per 01/05: 6 s per attempt, 8 s total.
+Scope approved 08.11.2026 (reduced): `mistral-medium-3` 10 small + 10 ~3k-token calls; `azure_ai/gpt-5.4-mini`
+(fallback) and `mistral-small-3` 3 + 3. The design aliases `mistral-medium-2505`, `gpt-5.4-mini`, `mistral-small-2503`
+do not exist on the key (first run 08.11.2026); D13, 04 and 05 must be updated after the go/no-go. Budget per 01/05: 6 s per attempt, 8 s total.
 Note on statistics: with n = 10, nearest-rank p95 is the slowest sample.
 Note on timeouts: `UrlFetchApp` has no timeout option, so the 6 s cap can only be enforced proxy-side
 (LiteLLM request `timeout`); the timeout test checks whether the proxy honours it.

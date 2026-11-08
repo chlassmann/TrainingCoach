@@ -13,6 +13,9 @@
 <label>Skalierung (1 = ca. ein Jahr Satz-Logging) <input id="scale" type="number" value="5"></label>
 <button id="create">1. Testtabelle anlegen und füllen</button>
 <button id="measure">2. Messen (Bootstrap, Schreiben, Trigger-Tick)</button>
+<button id="batch">3. Messen: Batch-Lesen und Cache</button>
+<button id="tickStart">4a. Echten 1-Min-Trigger starten (mind. 30 Min laufen lassen)</button>
+<button id="tickStop">4b. Trigger stoppen und Ticks auslesen</button>
 <div id="status">–</div>
 <div id="sheet"></div>
 <h3>Ergebnisse (zum Kopieren)</h3>
@@ -49,7 +52,11 @@
     function step(i) {
       if (i >= n) return Promise.resolve(out);
       var t0 = Date.now();
-      return run(fn, args).then(function (r) { r.clientMs = Date.now() - t0; out.push(r); return step(i + 1); });
+      return run(fn, args).then(function (r) {
+        r.clientMs = Date.now() - t0; r.run = i; r.cold = i === 0;   // run 0 may include a cold start
+        if (r.data) { r.payloadBytes = JSON.stringify(r.data).length; delete r.data; }
+        out.push(r); return step(i + 1);
+      });
     }
     return step(0);
   }
@@ -73,6 +80,56 @@
     }).catch(function (e) { setBusy(false); status('Fehler: ' + e); });
   });
 
+  el('batch').addEventListener('click', function () {
+    if (busy) return;
+    setBusy(true);
+    var id = '';
+    run('mig03_sheetId', []).then(function (sid) {
+      if (!sid) throw new Error('Erst Testtabelle anlegen.');
+      id = String(sid);
+      return run('mig03_sheetInfo', [id]);
+    }).then(function (info) {
+      raw.push({ test: 'sheet_info', info: info }); dump();
+      status('Batch-Lesen (Sheets API) 5× …');
+      return repeat('mig03_bootstrapBatch', [id], 5);
+    }).then(function (r) {
+      raw.push({ test: 'bootstrap_batch', runs: r }); dump();
+      status('Batch-Lesen mit Übertragung ans Handy 5× …');
+      return repeat('mig03_bootstrapPayload', [id], 5);
+    }).then(function (r) {
+      raw.push({ test: 'bootstrap_payload', runs: r }); dump();
+      status('Cache füllen …');
+      return repeat('mig03_cachePut', [id], 1);
+    }).then(function (r) {
+      raw.push({ test: 'cache_put', runs: r }); dump();
+      status('Aus Cache lesen 5× …');
+      return repeat('mig03_cacheRead', [], 5);
+    }).then(function (r) {
+      raw.push({ test: 'cache_read', runs: r }); dump();
+      setBusy(false);
+      status('Fertig.');
+    }).catch(function (e) { setBusy(false); status('Fehler: ' + e); });
+  });
+
+  el('tickStart').addEventListener('click', function () {
+    if (busy) return;
+    run('mig03_tickStart', []).then(function (r) {
+      raw.push({ test: 'tick_start', at: r.started }); dump();
+      status('Trigger läuft. Nach mind. 30 Min „Trigger stoppen“ drücken.');
+    }).catch(function (e) { status('Fehler: ' + e); });
+  });
+
+  el('tickStop').addEventListener('click', function () {
+    if (busy) return;
+    run('mig03_tickStop', []).then(function () { return run('mig03_tickLog', []); }).then(function (log) {
+      var ms = log.map(function (x) { return x[2]; }).sort(function (a, b) { return a - b; });
+      var avg = ms.length ? Math.round(ms.reduce(function (a, b) { return a + b; }, 0) / ms.length) : 0;
+      raw.push({ test: 'tick_real', n: ms.length, avgHandlerMs: avg, maxMs: ms[ms.length - 1] || 0,
+        note: 'Abgerechnete Dauer inkl. Kaltstart: Apps-Script-Seite „Ausführungen“', ticks: log }); dump();
+      status('Trigger gestoppt, ' + ms.length + ' Ticks, Ø ' + avg + ' ms (Handler).');
+    }).catch(function (e) { status('Fehler: ' + e); });
+  });
+
   el('measure').addEventListener('click', function () {
     if (busy) return;
     setBusy(true);
@@ -80,6 +137,9 @@
     run('mig03_sheetId', []).then(function (sid) {
       if (!sid) throw new Error('Erst Testtabelle anlegen.');
       id = String(sid);
+      return run('mig03_sheetInfo', [id]);
+    }).then(function (info) {
+      raw.push({ test: 'sheet_info', info: info }); dump();
       status('Bootstrap (alle Tabs) 3× …');
       return repeat('mig03_bootstrap', [id], 3);
     }).then(function (r) {
@@ -92,7 +152,15 @@
       return repeat('mig03_batchWrite', [id], 3);
     }).then(function (r) {
       raw.push({ test: 'batch_write_30', runs: r }); dump();
-      status('Leerer Trigger-Tick 5× …');
+      status('Schreiben 3× gleichzeitig (Lock-Konkurrenz) …');
+      var t0 = Date.now();
+      return Promise.all([0, 1, 2].map(function () {
+        return run('mig03_batchWrite', [id]).then(function (x) { x.clientMs = Date.now() - t0; return x; },
+          function (e) { return { error: String(e), clientMs: Date.now() - t0 }; });
+      }));
+    }).then(function (r) {
+      raw.push({ test: 'batch_write_30_parallel', runs: r }); dump();
+      status('Leerer Trigger-Tick 5× (Web-App-Aufruf, ohne Kaltstart) …');
       return repeat('mig03_emptyTick', [id], 5);
     }).then(function (r) {
       raw.push({ test: 'empty_tick', runs: r }); dump();

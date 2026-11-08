@@ -38,7 +38,7 @@
 <div class="big" id="result">–</div>
 <pre id="info"></pre>
 <h3>Bisherige Prüfungen (Kopie auf dem Server)</h3>
-<table><thead><tr><th>Zeit</th><th>Modus</th><th>Anlass</th><th>Ergebnis</th><th>Build</th><th>Origin</th></tr></thead><tbody id="log"></tbody></table>
+<table><thead><tr><th>Zeit</th><th>Modus</th><th>Anlass</th><th>Ergebnis</th><th>Build</th><th>Origin</th><th>Standalone</th></tr></thead><tbody id="log"></tbody></table>
 <button id="clear">Testdaten löschen</button>
 
 <script>
@@ -58,6 +58,10 @@
     try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
   }
 
+  function isStandalone() {
+    return !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+  }
+
   function writeQueue() {
     var now = Date.now(), q = [];
     for (var i = 0; i < N; i++) {
@@ -70,8 +74,18 @@
       el('result').className = 'big bad';
       return;
     }
-    el('result').textContent = N + ' Einträge geschrieben (' + fmt(new Date(now)) + ')';
-    el('result').className = 'big';
+    // Read back at once: separates "write failed" from "lost later".
+    var back = readJson(QKEY, null);
+    var okBack = back && back.writtenAt === now && Array.isArray(back.items) && back.items.length === N;
+    el('result').textContent = okBack
+      ? N + ' Einträge geschrieben und sofort zurückgelesen (' + fmt(new Date(now)) + ')'
+      : 'Geschrieben, aber sofortiges Zurücklesen fehlgeschlagen!';
+    el('result').className = 'big ' + (okBack ? 'ok' : 'bad');
+    // Server copy of the write event: ties later checks to this write time and origin.
+    google.script.run.withSuccessHandler(renderLog).withFailureHandler(function (e) {
+      el('info').textContent += '\nServer-Protokoll fehlgeschlagen: ' + e;
+    }).mig01_logCheck({ ts: now, mode: 'schreiben', moment: 'Schreiben', ok: okBack ? N : 0, found: !!okBack,
+      build: build, origin: location.origin, standalone: isStandalone(), writtenAt: now });
     info();
   }
 
@@ -88,7 +102,8 @@
     el('result').textContent = res + (found ? ' (geschrieben ' + fmt(new Date(data.writtenAt)) + ', Build ' + data.build + ')' : '');
     el('result').className = 'big ' + (ok === N ? 'ok' : 'bad');
     var rec = { ts: Date.now(), mode: /** @type {HTMLSelectElement} */ (el('mode')).value,
-      moment: /** @type {HTMLSelectElement} */ (el('moment')).value, ok: ok, found: found, build: build, origin: location.origin };
+      moment: /** @type {HTMLSelectElement} */ (el('moment')).value, ok: ok, found: found, build: build, origin: location.origin,
+      standalone: isStandalone(), writtenAt: data ? data.writtenAt : null };
     var log = readJson(LOGKEY, []);
     log.push(rec);
     try { localStorage.setItem(LOGKEY, JSON.stringify(log)); } catch (e) { /* server copy below still records it */ }
@@ -106,7 +121,7 @@
     (serverLog || readJson(LOGKEY, [])).forEach(function (r) {
       var tr = document.createElement('tr');
       var resTxt = r.found === false ? 'keine Daten' : r.ok + '/' + N;
-      [fmt(new Date(r.ts)), r.mode, r.moment, resTxt, r.build, r.origin].forEach(function (v) {
+      [fmt(new Date(r.ts)), r.mode, r.moment, resTxt, r.build, r.origin, r.standalone ? 'ja' : 'nein'].forEach(function (v) {
         var td = document.createElement('td');
         td.textContent = String(v);   // textContent only: no string-built HTML
         tr.appendChild(td);
@@ -119,6 +134,7 @@
     var lines = [
       'Origin (iframe): ' + location.origin,
       'Referrer: ' + (document.referrer || '–'),
+      'localStorage-Schlüssel: ' + (function () { try { return localStorage.length + ' (' + Object.keys(localStorage).join(', ') + ')'; } catch (e) { return 'Fehler ' + e; } })(),
       'Standalone: ' + (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches ? 'ja' : 'nein'),
       'User-Agent: ' + navigator.userAgent
     ];

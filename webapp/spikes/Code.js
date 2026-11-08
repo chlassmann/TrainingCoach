@@ -1,10 +1,10 @@
 // @ts-check
-/* global ScriptApp, HtmlService,PropertiesService, UrlFetchApp, SpreadsheetApp, LockService, Utilities */
+/* global ScriptApp, CacheService, Sheets, HtmlService,PropertiesService, UrlFetchApp, SpreadsheetApp, LockService, Utilities */
 // P0 spikes (08 MIG-01..03). Throwaway code: not part of the real app.
 // Secrets live only in Script Properties: LITELLM_BASE_URL, LITELLM_KEY, optional LITELLM_KEY_SMALLBUDGET.
 
 /** Bump on every redeploy so the MIG-01 page shows which version is running. */
-var BUILD = '1';
+var BUILD = '4';
 
 var PAGES = { index: 'Index', mig01: 'Mig01', mig02: 'Mig02', mig03: 'Mig03' };
 
@@ -30,14 +30,15 @@ function spike_ping() {
 /**
  * Keep a copy of every MIG-01 check outside localStorage, so a wipe of the browser storage
  * does not also erase the evidence of when it happened. Last 60 entries (Properties value limit 9 KB).
- * @param {{ts:number, mode:string, moment:string, ok:number, found:boolean, build:string, origin:string}} rec
+ * @param {{ts:number, mode:string, moment:string, ok:number, found:boolean, build:string, origin:string, standalone?:boolean, writtenAt?:number}} rec
  */
 function mig01_logCheck(rec) {
   var props = PropertiesService.getScriptProperties();
   var log = [];
   try { log = JSON.parse(props.getProperty('MIG01_LOG') || '[]'); } catch (e) { log = []; }
   log.push({ ts: Number(rec.ts), mode: String(rec.mode).slice(0, 20), moment: String(rec.moment).slice(0, 30),
-    ok: Number(rec.ok), found: !!rec.found, build: String(rec.build).slice(0, 10), origin: String(rec.origin).slice(0, 90) });
+    ok: Number(rec.ok), found: !!rec.found, build: String(rec.build).slice(0, 10), origin: String(rec.origin).slice(0, 90),
+    standalone: !!rec.standalone, writtenAt: Number(rec.writtenAt) || null });
   while (JSON.stringify(log).length > 8500) log.shift();
   props.setProperty('MIG01_LOG', JSON.stringify(log));
   return log;
@@ -151,7 +152,7 @@ function mig02_call(model, size, timeoutS, smallBudgetKey) {
       out.error = 'Antwort ist kein JSON';
     }
   } else {
-    out.error = redact_(text).slice(0, 300);
+    out.error = redact_(text).slice(0, 800);
   }
   return out;
 }
@@ -159,10 +160,15 @@ function mig02_call(model, size, timeoutS, smallBudgetKey) {
 /** List model ids visible to the virtual key. */
 function mig02_models() {
   var t0 = Date.now();
-  var res = UrlFetchApp.fetch(baseUrl_() + '/v1/models', {
-    headers: { Authorization: 'Bearer ' + prop_('LITELLM_KEY') },
-    muteHttpExceptions: true
-  });
+  var res;
+  try {
+    res = UrlFetchApp.fetch(baseUrl_() + '/v1/models', {
+      headers: { Authorization: 'Bearer ' + prop_('LITELLM_KEY') },
+      muteHttpExceptions: true
+    });
+  } catch (err) {
+    return { ms: Date.now() - t0, status: 0, ids: [], error: redact_(String(err)).slice(0, 300) };
+  }
   var status = res.getResponseCode();
   var ids = [];
   if (status === 200) {
@@ -191,15 +197,17 @@ function mig03_createSheet() {
   if (existing) {
     try {
       var old = SpreadsheetApp.openById(existing);
-      return { id: existing, url: old.getUrl(), tabs: Object.keys(TABS), reused: true };
+      // Reuse only a complete sheet. A sheet in the Drive trash still opens: delete MIG03_SHEET_ID by hand then.
+      var complete = Object.keys(TABS).every(function (t) { return !!old.getSheetByName(t); });
+      if (complete) return { id: existing, url: old.getUrl(), tabs: Object.keys(TABS), reused: true };
     } catch (e) { /* deleted in Drive: create a new one */ }
   }
   var ss = SpreadsheetApp.create('P0-Spike Trainingscoach (löschen)');
-  props.setProperty('MIG03_SHEET_ID', ss.getId());
   var names = Object.keys(TABS);
   var first = ss.getSheets()[0];
   first.setName(names[0]);
   for (var i = 1; i < names.length; i++) ss.insertSheet(names[i]);
+  props.setProperty('MIG03_SHEET_ID', ss.getId()); // only after all tabs exist
   return { id: ss.getId(), url: ss.getUrl(), tabs: names, reused: false };
 }
 
@@ -237,6 +245,20 @@ function mig03_fillTab(id, tab, scale) {
   return { tab: tab, rows: rows, cols: cols, ms: Date.now() - t0 };
 }
 
+/** Actual size of the test sheet (rows per tab and the scale it implies), logged before every measurement. @param {string} id */
+function mig03_sheetInfo(id) {
+  var ss = SpreadsheetApp.openById(id);
+  /** @type {Object<string, number>} */
+  var rows = {};
+  var cells = 0;
+  ss.getSheets().forEach(function (sh) {
+    var r = Math.max(0, sh.getLastRow() - 1);
+    rows[sh.getName()] = r;
+    cells += sh.getLastRow() * sh.getLastColumn();
+  });
+  return { rows: rows, cells: cells, scaleFromSets: Math.round(((rows.Sets || 0) / TABS.Sets[0]) * 100) / 100 };
+}
+
 /** Bootstrap equivalent: read every tab with getValues(). @param {string} id */
 function mig03_bootstrap(id) {
   var t0 = Date.now();
@@ -244,15 +266,20 @@ function mig03_bootstrap(id) {
   var tOpen = Date.now() - t0;
   /** @type {Object<string, number>} */
   var perTab = {};
-  var cells = 0, jsonBytes = 0;
+  var cells = 0;
+  /** @type {any[][][]} */
+  var all = [];
   ss.getSheets().forEach(function (sh) {
     var t1 = Date.now();
     var v = sh.getDataRange().getValues();
     perTab[sh.getName()] = Date.now() - t1;
     cells += v.length * (v[0] ? v[0].length : 0);
-    jsonBytes += JSON.stringify(v).length;
+    all.push(v);
   });
-  return { totalMs: Date.now() - t0, openMs: tOpen, perTabMs: perTab, cells: cells, jsonBytes: jsonBytes };
+  var totalMs = Date.now() - t0;
+  // Serialised size measured outside the timer, like the other bootstrap arms.
+  var jsonBytes = all.reduce(function (n, v) { return n + JSON.stringify(v).length; }, 0);
+  return { totalMs: totalMs, openMs: tOpen, perTabMs: perTab, cells: cells, jsonBytes: jsonBytes };
 }
 
 /** Bootstrap variant that skips the large append-only tabs (what the real app would likely do). @param {string} id */
@@ -274,6 +301,72 @@ function mig03_bootstrapSmall(id) {
     if (n > 0) cells += sets.getRange(last - n + 1, 1, n, sets.getLastColumn()).getValues().length * sets.getLastColumn();
   }
   return { totalMs: Date.now() - t0, cells: cells };
+}
+
+var BIG_TABS = { Sets: 1, LlmUsage: 1, OpsDedup: 1, AppLog: 1 };
+
+/** A1 ranges of the reduced bootstrap: all small tabs whole, Sets only the last 600 rows. @param {string} id */
+function smallRanges_(id) {
+  var ranges = Object.keys(TABS).filter(function (t) { return !Object.prototype.hasOwnProperty.call(BIG_TABS, t); });
+  var sets = SpreadsheetApp.openById(id).getSheetByName('Sets');
+  if (sets) {
+    var last = sets.getLastRow();
+    ranges.push('Sets!A' + Math.max(2, last - 599) + ':AD' + last);
+  }
+  return ranges;
+}
+
+/** Reduced bootstrap with ONE Sheets API call (values.batchGet) instead of one getValues per tab. @param {string} id */
+function mig03_bootstrapBatch(id) {
+  var t0 = Date.now();
+  var ranges = smallRanges_(id);
+  var tRanges = Date.now() - t0;
+  var res = Sheets.Spreadsheets.Values.batchGet(id, { ranges: ranges, valueRenderOption: 'UNFORMATTED_VALUE' });
+  var cells = 0;
+  (res.valueRanges || []).forEach(function (vr) { (vr.values || []).forEach(function (r) { cells += r.length; }); });
+  return { totalMs: Date.now() - t0, rangesMs: tRanges, cells: cells, jsonBytes: JSON.stringify(res.valueRanges || []).length };
+}
+
+/**
+ * Reduced bootstrap that returns the data itself, so the client round trip (clientMs) includes
+ * serialisation and transport to the phone, as the real app would pay it. @param {string} id
+ */
+function mig03_bootstrapPayload(id) {
+  var t0 = Date.now();
+  var res = Sheets.Spreadsheets.Values.batchGet(id, { ranges: smallRanges_(id), valueRenderOption: 'UNFORMATTED_VALUE' });
+  return { serverMs: Date.now() - t0, data: res.valueRanges || [] };
+}
+
+var CACHE_PREFIX = 'mig03_bundle_';
+var CHUNK = 90000; // below the 100 KB per-value cache limit
+
+/** Build the reduced bundle and store it in CacheService in chunks (what a write would refresh). @param {string} id */
+function mig03_cachePut(id) {
+  var t0 = Date.now();
+  var res = Sheets.Spreadsheets.Values.batchGet(id, { ranges: smallRanges_(id), valueRenderOption: 'UNFORMATTED_VALUE' });
+  var json = JSON.stringify(res.valueRanges || []);
+  /** @type {Object<string,string>} */
+  var parts = {};
+  var n = Math.ceil(json.length / CHUNK);
+  for (var i = 0; i < n; i++) parts[CACHE_PREFIX + i] = json.slice(i * CHUNK, (i + 1) * CHUNK);
+  parts[CACHE_PREFIX + 'n'] = String(n);
+  CacheService.getScriptCache().putAll(parts, 21600);
+  return { totalMs: Date.now() - t0, bytes: json.length, chunks: n };
+}
+
+/** Bootstrap from the cached bundle only (no Sheet access). */
+function mig03_cacheRead() {
+  var t0 = Date.now();
+  var cache = CacheService.getScriptCache();
+  var n = Number(cache.get(CACHE_PREFIX + 'n') || 0);
+  if (!n) return { totalMs: Date.now() - t0, hit: false };
+  var keys = [];
+  for (var i = 0; i < n; i++) keys.push(CACHE_PREFIX + i);
+  var got = cache.getAll(keys);
+  var json = keys.map(function (k) { return got[k] || ''; }).join('');
+  var complete = keys.every(function (k) { return Object.prototype.hasOwnProperty.call(got, k); });
+  var data = complete ? JSON.parse(json) : null;
+  return { totalMs: Date.now() - t0, hit: complete, bytes: json.length, ranges: data ? data.length : 0 };
 }
 
 /** api_batchWrite equivalent: 30 rows appended to Sets under ScriptLock. @param {string} id */
@@ -300,6 +393,43 @@ function mig03_batchWrite(id) {
     lock.releaseLock();
   }
   return { totalMs: Date.now() - t0, lockMs: tLock };
+}
+
+var TICK_HANDLER = 'mig03_tickHandler';
+
+/** Start a real 1-min time-driven trigger running the empty tick (stop it with mig03_tickStop). */
+function mig03_tickStart() {
+  mig03_tickStop();
+  PropertiesService.getScriptProperties().deleteProperty('MIG03_TICKS');
+  ScriptApp.newTrigger(TICK_HANDLER).timeBased().everyMinutes(1).create();
+  return { started: Date.now() };
+}
+
+/** Delete every trigger of the tick test. */
+function mig03_tickStop() {
+  var n = 0;
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === TICK_HANDLER) { ScriptApp.deleteTrigger(t); n++; }
+  });
+  return { deleted: n };
+}
+
+/** Trigger handler: one empty tick, duration kept in Script Properties (last ~150). Billed time incl. cold start: Executions page. */
+function mig03_tickHandler() {
+  var t0 = Date.now();
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('MIG03_SHEET_ID');
+  var r = id ? mig03_emptyTick(id) : { ms: 0, open: 0 };
+  var log = [];
+  try { log = JSON.parse(props.getProperty('MIG03_TICKS') || '[]'); } catch (e) { log = []; }
+  log.push([t0, r.ms, Date.now() - t0]);
+  while (JSON.stringify(log).length > 8500) log.shift();
+  props.setProperty('MIG03_TICKS', JSON.stringify(log));
+}
+
+/** Recorded real ticks: [startTs, tickMs, handlerMs]. */
+function mig03_tickLog() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('MIG03_TICKS') || '[]'); } catch (e) { return []; }
 }
 
 /** Cost of one empty 1-min trigger tick: open sheet, read Jobs, find no open row. @param {string} id */

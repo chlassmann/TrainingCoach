@@ -14,7 +14,7 @@
 <body>
 <h2>MIG-02 · LiteLLM-Latenz (Build <?= build ?>)</h2>
 <label>Modelle (Komma-getrennt), Aufrufe je Größe
-  <input id="models" value="mistral-medium-2505:10, gpt-5.4-mini:3, mistral-small-2503:3">
+  <input id="models" value="mistral-medium-3:10, azure_ai/gpt-5.4-mini:3, mistral-small-3:3">
 </label>
 <label>Timeout an LiteLLM (s) <input id="timeout" type="number" value="6"></label>
 <button id="ping">Kaltstart/Ping messen (5×)</button>
@@ -130,7 +130,11 @@
     status('Timeout-Test läuft (' + model + ') …');
     timedCall(model, 'long_output', 3, false).then(function (r) {
       setBusy(false);
-      status('Timeout-Test: Status ' + r.status + ', Server ' + sec(r.ms) + ', Client ' + sec(r.clientMs) + (r.finish ? ', finish ' + r.finish : ''));
+      // Verdict: a timeout of 3 s is honoured only if the call ends early with an error.
+      var verdict = r.status !== 200 && r.ms < 6000 ? 'Timeout greift'
+        : r.ms > 4500 ? 'Proxy ignoriert den Timeout'
+        : 'nicht eindeutig (Antwort kam vor 3 s)';
+      status('Timeout-Test: ' + verdict + ' · Status ' + r.status + ', Server ' + sec(r.ms) + ', Client ' + sec(r.clientMs) + (r.finish ? ', finish ' + r.finish : '') + (r.error ? ' · ' + r.error : ''));
     });
   });
 
