@@ -1,0 +1,202 @@
+﻿<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SCR-04 Session Runner (Mock-up)</title>
+<style>
+:root{--bg:#0f1419;--card:#1b232c;--card2:#243039;--tx:#eef2f5;--mu:#9aa8b4;--ac:#4cc38a;--am:#f2b134;--rd:#ef5b5b;--gr:#6b7782;--bl:#5aa9ff;--ln:#33414d}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#06090c;color:var(--tx);font:15px/1.35 system-ui,Segoe UI,Roboto,sans-serif;display:flex;flex-direction:column;align-items:center;padding:12px 0 24px}
+button{font:inherit;color:inherit;background:var(--card2);border:1px solid var(--ln);border-radius:12px;min-height:48px;min-width:48px;cursor:pointer;padding:0 12px}
+button:disabled{opacity:.4;cursor:not-allowed}
+#phone{width:390px;height:844px;background:var(--bg);border:8px solid #2a343d;border-radius:36px;position:relative;overflow:hidden;display:flex;flex-direction:column}
+header{padding:10px 12px 8px;background:#141b22;border-bottom:1px solid var(--ln)}
+.row{display:flex;align-items:center;gap:8px}
+.sp{flex:1}
+h1{font-size:16px;margin:0}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 10px;font-size:12px;background:var(--card2);border:1px solid var(--ln);min-height:28px;white-space:nowrap}
+.chip.btn{min-height:48px;cursor:pointer}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--gr);display:inline-block;flex:none}
+.dot.s-sending{background:var(--am);animation:pu 1s infinite}.dot.s-saved{background:var(--ac)}.dot.s-error{background:var(--rd)}
+.dw{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;flex:none;cursor:default}
+.dw.err{cursor:pointer}
+@keyframes pu{50%{opacity:.35}}
+.bar{height:6px;background:var(--card2);border-radius:3px;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;background:var(--bl)}
+#timer{display:none;background:#12372a;border-bottom:1px solid #1f6b4d;padding:6px 12px;align-items:center;gap:8px}
+#timer b{font-size:20px;font-variant-numeric:tabular-nums}
+#tabs{display:flex;gap:6px;padding:6px 12px;overflow-x:auto}
+#tabs button{flex:none;min-height:48px;font-size:13px}
+#tabs button.on{background:var(--bl);color:#04121f;border-color:var(--bl);font-weight:700}
+main{flex:1;overflow-y:auto;padding:0 12px 72px}
+.card{background:var(--card);border:1px solid var(--ln);border-radius:16px;padding:12px;margin-bottom:10px}
+.card h2{font-size:17px;margin:0}
+.mu{color:var(--mu);font-size:12px}
+.badge{font-size:11px;border-radius:6px;padding:2px 7px;background:#3b2f10;color:var(--am);border:1px solid #6b5217;white-space:nowrap}
+.badge.ki{background:#1c2b44;color:var(--bl);border-color:#2f4d7a}.badge.rule{background:#12372a;color:var(--ac);border-color:#1f6b4d}
+.srow{display:flex;align-items:center;gap:8px;padding:0 0 0 0;min-height:48px;border-top:1px solid var(--ln)}
+.srow.done{opacity:.85}.srow .n{width:24px;font-weight:700;color:var(--mu)}
+.val{font-variant-numeric:tabular-nums;font-weight:600}
+.act{background:var(--card2);border-radius:14px;padding:10px;margin-top:8px;border:1px solid var(--bl)}
+.stp{display:flex;align-items:center;gap:8px;margin:3px 0}.stp .lab{width:50px;font-size:12px;color:var(--mu)}
+.stp .v{flex:1;text-align:center;font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.stp button{width:56px;font-size:22px;padding:0}
+.chips{display:flex;gap:6px}.chips button{flex:1;min-height:48px;font-weight:700;padding:0}
+.chips button.on{background:var(--ac);color:#05160d;border-color:var(--ac)}
+.chips button.tgt{border-color:var(--bl);box-shadow:inset 0 0 0 1px var(--bl)}
+.ok{width:100%;height:64px;font-size:20px;font-weight:800;background:var(--ac);color:#05160d;border:0;border-radius:16px;margin-top:8px}
+.note{border-radius:12px;padding:10px;margin:8px 0;font-size:13px}
+.n-rule{background:#12372a;border:1px solid #1f6b4d}.n-cal{background:#3b2f10;border:1px solid #6b5217}
+.tg{display:flex;align-items:center;gap:10px;min-height:48px}
+.sw{width:52px;height:30px;border-radius:15px;background:var(--gr);position:relative;flex:none;cursor:pointer}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:.15s}
+.sw.on{background:var(--am)}.sw.on::after{left:25px}
+.half{background:var(--bg);border-radius:12px;padding:8px;margin-top:8px}
+.sheet{position:absolute;inset:0;background:rgba(0,0,0,.6);display:none;align-items:flex-end;z-index:9}
+.sheet.show{display:flex}
+.sheet .in{background:var(--card);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto}
+.alt{display:block;width:100%;text-align:left;margin:8px 0;padding:10px 12px;min-height:56px}
+textarea{width:100%;background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-radius:12px;padding:10px;font:inherit;min-height:64px}
+#dev{margin-top:14px;width:390px;background:#141b22;border:1px dashed var(--ln);border-radius:14px;padding:10px;color:var(--mu);font-size:12px}
+#dev .row{flex-wrap:wrap;margin-top:6px}#dev button{min-height:48px;font-size:12px}#dev button.on{background:var(--bl);color:#04121f}
+#bottom{position:absolute;left:0;right:0;bottom:0;background:#141b22;border-top:1px solid var(--ln);padding:6px 12px;display:flex;gap:8px}
+</style></head><body>
+<div id="phone">
+ <header>
+  <div class="row"><h1>Push · Sa 07.11.</h1><span class="sp"></span>
+   <span class="chip" id="wk">Woche: Chest 7/12 · Triceps 7/12</span></div>
+  <div class="row" style="margin-top:6px">
+   <span class="chip" id="conn"></span><span class="chip btn" id="queue" style="display:none">0 offen</span><span class="sp"></span>
+   <span class="mu" id="el">23 / 75 Min</span></div>
+  <div class="bar"><i id="elbar" style="width:31%"></i></div>
+ </header>
+ <div id="timer" class="row"><span class="mu">Pause</span><b id="tt">2:30</b><span class="sp"></span>
+  <button id="tadd">+30 s</button><button id="tskip">Überspringen</button></div>
+ <div id="tabs"></div>
+ <main id="main"></main>
+ <div id="bottom"><button id="swap" class="sp">Übung tauschen</button><button id="ask" class="sp">Frage an Coach</button></div>
+ <div class="sheet" id="sheet"><div class="in" id="sheetin"></div></div>
+</div>
+
+<div id="dev"><b>Dev: Verbindung simulieren</b> (nur Mock-up)
+ <div class="row"><button data-c="online" class="on">online</button><button data-c="weak">schwach</button><button data-c="offline">offline</button>
+ <button id="fail">nächsten Sendevorgang fehlschlagen lassen</button></div></div>
+
+<script>
+const fmt=(n,d=1)=>n.toFixed(d).replace('.',',');
+const rnd=(w,s=2.5)=>Math.round(w/s)*s;
+const S={ex:0,conn:'online',failNext:false,timer:0,tInt:null,
+ ex_:[
+ {name:'Barbell Bench Press',kind:'anchor',unit:'kg',step:2.5,rest:150,src:'zuletzt Elz, 01.11.: 62,5 kg × 6 @ RIR 1 → +2,5 kg (Regel)',
+  sets:[{lbl:'Top-Set',w:65,r:6,rir:null,tr:'4–6',t:'12'},{lbl:'Back-off',w:57.5,r:9,rir:null,tr:'8–10',t:'12'},{lbl:'Back-off',w:57.5,r:9,rir:null,tr:'8–10',t:'12'}],backoff:null},
+ {name:'Supersatz A',kind:'super',rest:90,a:'KH-Seitheben hinter dem Körper',b:'Cable Fly (tiefe Dehnung)',
+  src:'zuletzt Elz: 8 kg 14;15;13 · 15 kg 14;13',
+  rounds:[{w:8,r:14,rir:null,w2:15,r2:12,rir2:null},{w:8,r:14,rir:null,w2:15,r2:12,rir2:null},{w:8,r:14,rir:null,solo:1},{w:8,r:14,rir:null,solo:1}]},
+ {name:'Unilateral Incline Press',kind:'anchor',unit:'kg je Seite',step:2.5,rest:120,newDev:false,src:'zuletzt Elz, 31.10.: 22,5 kg je Seite, 8;8;7 @ RIR 1',
+  sets:[{lbl:'Satz',w:22.5,r:8,rir:null,tr:'8–12',t:'1'},{lbl:'Satz',w:22.5,r:8,rir:null,tr:'8–12',t:'1'}],basePending:false}
+ ]};
+const ex=()=>S.ex_[S.ex];
+const items=e=>e.sets||e.rounds;
+function allSets(){const a=[];S.ex_.forEach(e=>items(e).forEach(s=>a.push(s)));return a}
+function pending(){return allSets().filter(s=>s.st&&s.st!=='saved').length}
+function send(s){
+ s.st='sending';render();
+ if(S.conn==='offline'){s.st='queued';render();return}
+ setTimeout(()=>{ if(S.conn==='offline'){s.st='queued'}else if(S.failNext){S.failNext=false;s.st='error'}else s.st='saved'; render()},S.conn==='weak'?3500:900);
+}
+function flush(){allSets().filter(s=>s.st==='queued').forEach(send)}
+function startTimer(sec){clearInterval(S.tInt);S.timer=sec;tick();S.tInt=setInterval(()=>{S.timer--;tick()},1000)}
+function tick(){const t=document.getElementById('timer');if(S.timer<=0){clearInterval(S.tInt);t.style.display='none';return}
+ t.style.display='flex';document.getElementById('tt').textContent=Math.floor(S.timer/60)+':'+String(S.timer%60).padStart(2,'0')}
+function active(e){return items(e).findIndex(s=>!s.done)}
+function dot(s){const c=!s.st||s.st==='queued'?'':'s-'+s.st;
+ const t={queued:'lokal gespeichert',sending:'wird gesendet',saved:'gesichert',error:'Fehler – tippen zum Wiederholen'}[s.st]||'';
+ return `<span class="dw ${s.st==='error'?'err':''}" ${s.st==='error'?'data-retry="1"':''} title="${t}"><span class="dot ${c}"></span></span>`}
+function chipsRir(cur,tgt,key){return `<div class="chips">${[0,1,2,3,4].map(i=>`<button data-rir="${key}:${i}" class="${cur===i?'on':''} ${(cur===null&&tgt.includes(String(i)))?'tgt':''}">${i}</button>`).join('')}</div>`}
+function stepper(lab,val,key,unit){return `<div class="stp"><span class="lab">${lab}</span><button data-st="${key}:-1">−</button><span class="v">${val}</span><button data-st="${key}:1">+</button><span class="mu" style="width:40px">${unit}</span></div>`}
+
+function renderAnchor(e){
+ const ai=active(e);let h='';
+ h+=`<div class="card"><div class="row"><h2>${e.name}</h2><span class="sp"></span>${e.newDev?'<span class="badge">Kalibrierung</span>':''}</div>
+ <div class="mu">${e.newDev?'Neues Gerät: nicht in Progression/Ermüdung · Startgewicht Regel: −15 % vom anderen Gerät':e.src}</div>
+ <div class="tg"><span class="sw ${e.newDev?'on':''}" id="swNew"></span><span>Gerät neu?</span><span class="mu">${e.name.startsWith('Barbell')?'(Langhantel: nie neu)':''}</span></div>`;
+ if(e.basePending)h+=`<div class="note n-cal"><b>Das ist deine Basis, passt?</b><br><span class="mu">Satz 1 „Einstellen“ geloggt, Satz 2 wird neu berechnet.</span><div class="row" style="margin-top:8px"><button id="baseYes" class="sp" style="background:var(--ac);color:#05160d">Ja, weiter</button><button id="baseNo" class="sp">Anpassen</button></div></div>`;
+ e.sets.forEach((s,i)=>{
+  const lbl=e.newDev&&i===0?'Einstellen':s.lbl;
+  if(s.done){h+=`<div class="srow done"><span class="n">${i+1}</span><span class="val">${fmt(s.w)} kg × ${s.r} @ RIR ${s.rir}</span><span class="mu">${lbl}</span><span class="sp"></span>${dot(s)}</div>`;
+   if(i===0&&e.backoff)h+=`<div class="note n-rule"><span class="badge rule">Regel, sofort</span> Back-off-Vorschlag: <b>${fmt(e.backoff.w)} kg</b> (${e.backoff.p} % von ${fmt(s.w)} kg, auf 2,5-kg-Schritte gerundet) – in Satz 2–3 vorbefüllt</div>`}
+  else if(i===ai&&!e.basePending){
+   h+=`<div class="act"><div class="row"><b>Satz ${i+1} · ${lbl}</b><span class="sp"></span><span class="mu">Ziel ${s.tr} Wdh. @ RIR ${s.t.split('').join('–')}</span></div>
+   ${stepper('Gewicht',fmt(s.w),'w',e.unit==='kg'?'kg':'kg/S.')}${stepper('Wdh.',s.r,'r','Wdh.')}
+   <div class="mu" style="margin:4px 0 2px">RIR (Tippen nötig)</div>${chipsRir(s.rir,s.t,'x')}
+   <button class="ok" id="ok" ${s.rir===null?'disabled':''}>Satz OK</button></div>`}
+  else h+=`<div class="srow"><span class="n">${i+1}</span><span class="val">${fmt(s.w)} kg × ${s.tr}</span><span class="mu">${lbl}</span><span class="sp"></span>${dot(s)}</div>`;
+ });
+ if(e.sets.every(s=>s.done))h+=`<div class="note n-rule">Übung fertig. Weiter mit der nächsten Übung (Tab oben).</div>`;
+ return h+'</div>'}
+
+function renderSuper(e){
+ const ai=active(e);let h=`<div class="card"><div class="row"><h2>${e.name}</h2><span class="sp"></span><span class="chip">Runde ${ai<0?4:ai+1}/4</span></div>
+ <div class="mu">A1 ${e.a} · A2 ${e.b}<br>${e.src}</div>`;
+ e.rounds.forEach((s,i)=>{
+  const txt=s.solo?`${fmt(s.w)} × ${s.r} <span class="mu">solo</span>`:`${fmt(s.w)} × ${s.r} | ${fmt(s.w2)} × ${s.r2}`;
+  if(s.done)h+=`<div class="srow done"><span class="n">R${i+1}</span><span class="val">${txt} <span class="mu">RIR ${s.rir}${s.solo?'':' | '+s.rir2}</span></span><span class="sp"></span>${dot(s)}</div>`;
+  else if(i===ai){
+   h+=`<div class="act"><b>Runde ${i+1}</b> <span class="mu">${s.solo?'nur A1 (solo)':'A1 dann A2, ein OK pro Runde'}</span>
+   <div class="half"><b>A1</b> <span class="mu">${e.a}</span>${stepper('kg',fmt(s.w),'w','kg')}${stepper('Wdh.',s.r,'r','Wdh.')}${chipsRir(s.rir,'01','x')}</div>
+   ${s.solo?'':`<div class="half"><b>A2</b> <span class="mu">${e.b}</span>${stepper('kg',fmt(s.w2),'w2','kg')}${stepper('Wdh.',s.r2,'r2','Wdh.')}${chipsRir(s.rir2,'01','y')}</div>`}
+   <button class="ok" id="ok" ${(s.rir===null||(!s.solo&&s.rir2===null))?'disabled':''}>Runde OK</button></div>`}
+  else h+=`<div class="srow"><span class="n">R${i+1}</span><span class="val">${txt}</span><span class="sp"></span>${dot(s)}</div>`});
+ return h+'</div>'}
+
+function render(){
+ const e=ex();
+ document.getElementById('tabs').innerHTML=S.ex_.map((x,i)=>`<button data-tab="${i}" class="${i===S.ex?'on':''}">${i+1} ${x.kind==='super'?'Supersatz A':x.name.split(' ')[x.name.startsWith('Uni')?1:(x.name.startsWith('Barbell')?1:0)]}</button>`).join('');
+ document.getElementById('main').innerHTML=e.kind==='super'?renderSuper(e):renderAnchor(e);
+ const n=pending(),q=document.getElementById('queue');q.style.display=n?'inline-flex':'none';q.textContent=n+' offen';
+ const c={online:['var(--ac)','online'],weak:['var(--am)','Empfang schwach'],offline:['var(--rd)','offline, wird gespeichert']}[S.conn];
+ document.getElementById('conn').innerHTML=`<span class="dot" style="background:${c[0]}"></span>${c[1]}`;
+ document.querySelectorAll('#dev [data-c]').forEach(b=>b.classList.toggle('on',b.dataset.c===S.conn));
+}
+function confirmSet(){
+ const e=ex(),i=active(e),s=items(e)[i];s.done=true;
+ if(e.kind==='anchor'&&e.name.startsWith('Barbell')&&i===0){const p=s.rir<=2?88:85;const w=rnd(s.w*p/100);e.backoff={w,p};e.sets.slice(1).forEach(x=>x.w=w)}
+ if(e.kind==='anchor'&&e.newDev&&i===0)e.basePending=true;
+ startTimer(e.rest);send(s);
+}
+function baseRecompute(){const e=ex(),s=e.sets[0];let d=0;if(s.rir===0)d=-2.5;else if(s.rir>=3)d=2.5;e.sets[1].w=s.w+d;e.sets[1].r=Math.max(s.r,8);e.basePending=false;render()}
+document.addEventListener('click',ev=>{
+ const t=ev.target.closest('button,.sw,.dw');if(!t)return;const e=ex();
+ if(t.dataset.tab!==undefined){S.ex=+t.dataset.tab;render();return}
+ if(t.dataset.c){S.conn=t.dataset.c;if(S.conn!=='offline')flush();render();return}
+ if(t.id==='fail'){S.failNext=true;t.textContent='Nächster Sendevorgang schlägt fehl (aktiv)';return}
+ if(t.id==='ok'){confirmSet();render();return}
+ if(t.id==='tskip'){S.timer=0;tick();return}
+ if(t.id==='tadd'){S.timer+=30;tick();return}
+ if(t.id==='swNew'){if(e.name.startsWith('Barbell'))return;
+  e.newDev=!e.newDev;const s0=e.sets[0];if(!s0.done){s0.w=e.newDev?rnd(22.5*.85):22.5}render();return}
+ if(t.id==='baseYes'){baseRecompute();return}
+ if(t.id==='baseNo'){e.basePending=false;e.sets[0].done=false;e.sets[0].st=undefined;render();return}
+ if(t.dataset.retry){const s=allSets().find(x=>x.st==='error');if(s)send(s);return}
+ if(t.id==='queue'){if(S.conn!=='offline')flush();return}
+ if(t.dataset.rir){const[k,v]=t.dataset.rir.split(':');const s=items(e)[active(e)];if(k==='x')s.rir=+v;else s.rir2=+v;render();return}
+ if(t.dataset.st){const[k,d]=t.dataset.st.split(':');const s=items(e)[active(e)];
+  if(k==='w'||k==='w2')s[k]=Math.max(0,s[k]+d*(e.step||(k==='w'?1:2.5)));else s[k]=Math.max(1,s[k]+ +d);render();return}
+ if(t.id==='swap'){openSwap();return}
+ if(t.id==='ask'){openSwap(true);return}
+ if(t.dataset.alt!==undefined){const alts=['Kurzhantel-Bankdrücken','Langhantel-Schrägbankdrücken','Chest Press Maschine'];
+  const o=ex();o.name=alts[+t.dataset.alt];o.src='Substitution für Barbell Bench Press, in Notes vermerkt';
+  if(+t.dataset.alt===2){o.newDev=true;o.sets[0].w=rnd(65*.85)}
+  closeSheet();render();return}
+ if(t.id==='close'){closeSheet();return}
+ if(t.id==='send'){const q=document.getElementById('q').value||'(leer)';document.getElementById('ans').innerHTML=`<div class="note n-cal"><span class="badge ki">Coach, KI</span> Frage „${q.replace(/</g,'&lt;')}“ steht hinter dem Logging in der Warteschlange, Antwort in ca. 10–20 s. (Mock-up: keine echte Antwort)</div>`;return}
+});
+function closeSheet(){document.getElementById('sheet').classList.remove('show')}
+function openSwap(focus){
+ document.getElementById('sheetin').innerHTML=`<div class="row"><h2 style="margin:0;font-size:18px">Übung tauschen</h2><span class="sp"></span><button id="close">Schließen</button></div>
+ <div class="mu">Für: ${ex().name} · gleicher Zielmuskel, Elz, Präferenzen beachtet</div>
+ ${[['Kurzhantel-Bankdrücken','Gleiches Muster, KH gymübergreifend gleich'],['Langhantel-Schrägbankdrücken','Obere Brust, gedehnte Position'],['Chest Press Maschine','Gerät: wird Kalibrierung (neues Gerät)']].map((a,i)=>`<button class="alt" data-alt="${i}"><b>${i+1}. ${a[0]}</b> <span class="badge ki">Coach-Vorschlag, KI</span><br><span class="mu">${a[1]}</span></button>`).join('')}
+ <div style="margin-top:10px"><b>Frage an Coach</b><textarea id="q" placeholder="z. B. Bank ist belegt, was jetzt?"></textarea>
+ <button id="send" style="margin-top:8px;width:100%">Frage senden</button><div id="ans"></div></div>`;
+ document.getElementById('sheet').classList.add('show');if(focus)setTimeout(()=>document.getElementById('q').focus(),50)}
+render();
+</script></body></html>
+
