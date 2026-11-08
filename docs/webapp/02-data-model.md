@@ -40,7 +40,7 @@ No code in this round (D4). Language English; sheet column names are ASCII `Snak
 | TAB-19 | Proposals | S | Proposal_ID | LLM proposals awaiting a user tap |
 | TAB-20 | Principles | S | Principle_ID+Version | Approved principles text |
 | TAB-21 | EvidenceLog | E | Evidence_ID | Monthly research sources and outcomes |
-| TAB-22 | ModelRouting | S | Task_Key | Task to model primary/fallback |
+| TAB-22 | ModelRouting | S | Task_Key+Order | Task to model primary/fallback |
 | TAB-23 | Prompts | S | Prompt_ID+Version | Prompt templates and output schemas |
 | TAB-24 | LlmUsage | E | Usage_ID | Tokens, cost, latency per call |
 | TAB-25 | OpsDedup | E | Op_ID | Processed client ops |

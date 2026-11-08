@@ -9,7 +9,9 @@
 2. **Optional re-tests (not blocking)**: MIG-03 at 5x scale (current run was 2x) and trigger >= 30 min; MIG-02 timeout test (does the proxy honour a 6 s timeout?), `mistral-large-3`/Claude aliases, a deliberately over-budget call with a small-budget key. If skipped they are verified in P3/P4.
 3. **MIG-01 evidence**: if you still have the Pixel log, paste it; `spikes.md` marks the result as user-asserted.
 4. **Review rounds I will bring (10-15 items each, reply with exceptions only)**: MIG-06 equipment table (`Equipment_Type`, `Gym_Bound`, `Assisted_OK` per exercise), MIG-07 preferences/rules coverage, MIG-09 week-override list (27.-28.10. rebooking), MIG-13 sign-off of flagged rows (F4, F6, F7).
-5. **Drive upload** for MIG-11 (you upload `migration/out/` files; I give a manifest with SHA-256).
+5. **Real-sheet run of MIG-05 (needed for its acceptance)**: `createSchema.js` is only tested in Node. Create an empty spreadsheet "Trainingscoach DB", run `ensureSchema` twice in a throwaway Apps Script project (I give you the files and exact steps once the review is done), paste back: second run reports zero ops, header diff empty, dropdowns and frozen row visible.
+6. **Decision (propose)**: add `// @ts-check` + eslint to `webapp/` (global rule: propose, not silent). Answer yes/no.
+7. **Drive upload** for MIG-11 (you upload `migration/out/` files; I give a manifest with SHA-256).
 
 **Decisions**: none new beyond `decided_rules.md` D1-D33. Poll interval >= 2 min is a spike finding, apply in P3/P4 (01 ARCH-07).
 **Next (first step)**: read this file, `08-migration-plan.md` section 3 (MIG-05..13) and 4, the subagent report, then proceed as above.
