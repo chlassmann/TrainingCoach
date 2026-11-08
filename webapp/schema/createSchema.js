@@ -127,9 +127,16 @@ function ensureGrid_(sh, minCols, minRows) {
   if (r < minRows) sh.insertRowsAfter(r, minRows - r);
 }
 
-/** Applies planned ops to a Spreadsheet (Apps Script only). */
-function applyOps_(ss, ops) {
-  ops.forEach(function (o) {
+/**
+ * Applies planned ops to a Spreadsheet (Apps Script only).
+ * deadlineMs (optional, epoch ms): stop before the next op once passed; returns the number applied.
+ * Safe because every op is idempotent and the planner re-plans from the sheet state on the next run.
+ */
+function applyOps_(ss, ops, deadlineMs) {
+  var applied = 0;
+  for (var k = 0; k < ops.length; k++) {
+    if (deadlineMs && Date.now() > deadlineMs) break;
+    var o = ops[k];
     var sh = o.op === 'create_tab' ? null : ss.getSheetByName(o.tab);
     switch (o.op) {
       case 'create_tab':
@@ -160,22 +167,26 @@ function applyOps_(ss, ops) {
       default:
         throw new Error('unknown op ' + o.op);
     }
-  });
+    applied++;
+  }
+  return applied;
 }
 
 /**
  * Entry point (Apps Script).
  * @param {string} spreadsheetId
  * @param {Object|string} schemaJson tabs.json content
- * @return {{ok: boolean, applied: number, ops: Array, errors: Array, diffs: Array}}
+ * @param {{deadlineMs: (number|undefined)}=} opts deadlineMs: epoch ms after which no new op starts (Apps Script 6 min limit)
+ * @return {{ok: boolean, applied: number, planned: number, partial: boolean, ops: Array, errors: Array, diffs: Array}}
  */
-function ensureSchema(spreadsheetId, schemaJson) {
+function ensureSchema(spreadsheetId, schemaJson, opts) {
   var schema = typeof schemaJson === 'string' ? JSON.parse(schemaJson) : schemaJson;
   var ss = SpreadsheetApp.openById(spreadsheetId);
   var plan = planSchema(schema, readState_(ss, schema));
-  applyOps_(ss, plan.ops);
-  var report = { ok: plan.errors.length === 0, applied: plan.ops.length, ops: plan.ops, errors: plan.errors, diffs: plan.diffs };
-  if (typeof Logger !== 'undefined') Logger.log(JSON.stringify({ ok: report.ok, applied: report.applied, errors: report.errors, diffs: report.diffs }));
+  var applied = applyOps_(ss, plan.ops, opts && opts.deadlineMs);
+  var report = { ok: plan.errors.length === 0, applied: applied, planned: plan.ops.length, partial: applied < plan.ops.length,
+                 ops: plan.ops, errors: plan.errors, diffs: plan.diffs };
+  if (typeof Logger !== 'undefined') Logger.log(JSON.stringify({ ok: report.ok, applied: applied, planned: report.planned, partial: report.partial, errors: report.errors, diffs: report.diffs }));
   return report;
 }
 
