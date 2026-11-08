@@ -1,0 +1,133 @@
+# 07 Frontend: screens, navigation, forms
+
+Status: design, 08.11.2026. Binding: `decided_rules.md` D1–D21 (D15–D19 apply wherever the same inputs
+appear, not only in SCR-04). Mock-ups: `mockups/scr-session-runner.html` (SCR-04, approved, do not change),
+`mockups/scr-app.html` (all other screens, clickable; contact sheet `mockups/scr-app.png`).
+UI copy is German with decimal comma; this document is English.
+
+## 1. Navigation
+- Bottom tab bar, four tabs: **Heute · Woche · Körper · Coach**. Gear icon in the header opens **Einstellungen**
+  (no fifth tab, rarely used). Default tab: Heute.
+- SCR-04 (Session runner) takes over the full viewport; leaving it returns to Heute, which then shows "Weiter: Satz n".
+- Sheets (Readiness, Finish, Swap, + Übung) are bottom sheets with a Close button; no deep stacks.
+- Banner "Körperpaket fehlt seit n Tagen" (> 8 days) shows on Heute and Körper; it replaces `bodycheck`.
+- Hash routes for testing: `scr-app.html#heute|woche|koerper|coach|settings|readiness`.
+
+## 2. Screen inventory
+| ID | Screen | Entry |
+|---|---|---|
+| SCR-01 | Heute (today card, readiness, start) | tab |
+| SCR-02 | Readiness sheet (+ safety gate) | SCR-01 |
+| SCR-03 | Woche (volume vs corridor, horizon, past sessions) | tab |
+| SCR-04 | Session runner incl. Finish sheet, Swap, + Übung | SCR-01 "Training starten" |
+| SCR-05 | Körper (weekly package, trend) | tab |
+| SCR-06 | Coach (proposals inbox, chat) | tab |
+| SCR-07 | Einstellungen (rules, gyms, time budget, days, model routing) | gear |
+| SCR-08 | Zuordnung unmapped exercises (list, confirm suggested match) | link from SCR-03 |
+| SCR-09 | Session correction (edit a past session, read-only until "Korrigieren") | SCR-03 |
+
+SCR-08 and SCR-09 are specified here but not mocked up (simple list/edit views using SCR-04 components).
+
+## 3. Per screen
+### SCR-01 Heute
+- Purpose: show today's session and get to the first set in under 10 s.
+- Data: session name, date, gym, equipment, block week, estimated vs limit minutes (`estimateMinutes`), exercise list with set
+  counts, week status for the groups this session touches, readiness chip, plan timestamp, body-package banner.
+- Actions: open readiness, start (disabled until readiness is complete or safety gate passed), reload plan, change gym (chip).
+- Form vs chat: form only. Pre-load of plan, last loads and preferences happens on open (D3); no cache indicator (D17).
+- States: loading (skeleton card), plan missing ("Plan wird erstellt", job running, poll), readiness adjustment note after entry
+  ("Top-Set nicht steigern", "−1 Satz je Übung"), error (retry button, last cached plan stays usable).
+
+### SCR-02 Readiness sheet
+- Fields: Schlaf A/B/C chips, Frische 1/2/3 chips, toggle "!" (tut weh / krank). Nothing preselected; "Los" needs 2 taps (3 with "!").
+- `!` opens the fixed safety questions (code, D7): red flags yes/no; if no, musculoskeletal warning signs yes/no.
+  Outcomes: red flag = block with fixed text (override only via logged "Fehlklick" confirm); warning sign = "Abklärung vor Belastung";
+  none = "nur schmerzfreie Varianten, keine Progression" and `pain_mode` flag. The LLM never appears here.
+- Live preview of the rule effect (A/B with 1/2 as planned; C or 3 no top-set increase; C3 minus one set per exercise).
+- States: unsaved until "Los"; error on save keeps the code locally and retries.
+
+### SCR-03 Woche
+- Data: per core group fractional sets so far → planned, bar with corridor 12–16 (acceptable 10–20 shown by colour of the number),
+  Calves with user cap 8, horizon list (~2 weeks, gym marked "unbestätigt" when assumed), past sessions.
+- Unmapped hint (D19): "N Übung nicht zugeordnet, zählt noch nicht" with link to SCR-08.
+- Actions: correct a past session (SCR-09), confirm gym for a future day, open unmapped list.
+- Form vs chat: no free text. States: loading skeleton, empty week, error with retry.
+
+### SCR-04 Session runner
+Approved mock-up. Free-text weight, skip/add sets and exercises, free-text new exercises, unsaved dot only when needed
+(D15–D19). Not repeated here.
+
+### SCR-05 Körper
+- Data: 7 morning weights (Fr–Do), weekly mean, previous mean, trend vs 0,25–0,5 %/week, Taille/Oberarm/Oberschenkel, Ø kcal, Ø Protein,
+  photo flag (monthly), note. Mean is shown only from 4 weigh-ins (`health.md` §3); below that "kein Urteil".
+- Actions: save package (one write), photo toggle (upload to Drive, never sent to a model, D6).
+- States: pristine ("nichts geändert", Save disabled), unsaved (amber chip), sending, saved (green), error (red, local copy kept, retry).
+- Plausibility: any weight deviating > 1,5 kg from the previous mean asks a confirm chip, never blocks.
+
+### SCR-06 Coach
+- Proposals inbox: card per proposal (weekly review change, rule from chat, principle change from the monthly evidence review) with
+  source, check status from the rules module, **Annehmen / Ablehnen**. Only the tap writes (D7 spirit, outline: "only a user tap applies it").
+  Accepted proposals leave a line in the change log.
+- Chat: free text, synchronous, answers labelled "Coach, KI". Numbers come from tool calls. Pain/illness keywords bypass the LLM and open
+  the fixed safety questions (client and server).
+- States: job running ("Wird erstellt", polling), LLM error (fallback model, then plain message), over budget (soft warning at 80 %, D12).
+
+### SCR-07 Einstellungen
+- Sections: Regeln, Gyms und Geräte, Trainingstage und Zeitbudget, Modell-Routing (read-only, source sheet tab "Modelle").
+- Save model: edits are local until "Speichern"; header chip "ungespeichert / gespeichert"; "Verwerfen" restores last saved state.
+- No rule exists only in chat: chat may propose, SCR-06 or SCR-07 writes.
+
+## 4. Forms versus LLM chat
+| Input | Where | Why |
+|---|---|---|
+| Readiness, safety questions, weights, body package, time budget, days, gym, equipment | Form | deterministic, validated, one-hand |
+| Preference rule | Form (one sentence + scope chip); chat may propose | must persist (CLAUDE.md pitfall "only in conversation") |
+| Exercise swap, free question on the floor | LLM sync (SCR-04 sheet) | D13 model, output labelled KI |
+| Daily plan, weekly review, deload narrative, research | Job result as proposal | schema-validated, tap to apply |
+| Pain description | Fixed gate first; free text only after, as a note | D7 |
+
+## 5. Form field specs
+### 5.1 Weekly body package (`body_metrics`)
+| Field | Type | Rule |
+|---|---|---|
+| Gewicht Fr…Do (7) | text, `inputmode="decimal"`, comma or dot | 30,0–200,0 kg, empty allowed, > 1,5 kg off previous mean asks confirm; stored as number, raw text kept |
+| Taille, Oberarm, Oberschenkel | decimal | 10–200 cm, optional |
+| Ø kcal | integer | 500–10 000, optional |
+| Ø Protein | integer | 0–500 g, optional; hint if outside 1,6–2,2 g/kg |
+| Foto | toggle | monthly; upload only when on |
+| Notiz | text | max 500 chars |
+Week key = Friday date; saving an existing week overwrites that package (append event, state tab keeps latest).
+
+### 5.2 Preferences and settings
+| Field | Type | Rule |
+|---|---|---|
+| Regel | one sentence, max 300 chars | stored with date and source ("App" / "Chat" / "Review"); scope tag (Übung, Supersatz, Gym, Wochenzählung, Allgemein) |
+| Trainingstage | 7 toggles | default Mo, Mi, Fr, Sa, So; exactly 5 recommended, other counts warn, never block |
+| Zeitbudget je Wochentag | integer minutes, 20–150 | default Mo–Fr 60, Sa/So 75; hard limit used by `estimateMinutes` |
+| Gym | name, equipment level (Full, Basic, Free), notes | notes carry facts like "Hack Squat: Plattengewicht gesamt", "kein Rack" |
+| Gerät/Übung je Gym | `Equipment_Type` (KH/LH vs Maschine/Kabel) | KH/LH loads gym-independent, machines per gym; applied silently (D16) |
+| Übungsregeln | rules above | e.g. superset order, solo cable lateral raise |
+| Modell-Routing | read-only | edited only in the sheet |
+
+## 6. Cross-cutting states
+- Loading: skeletons, no spinner-only screens. Error: inline message plus retry, cached data stays visible.
+- Unsaved: amber chip in the screen header (forms) or per-set dot (SCR-04, D17). Nothing unsaved shows nothing.
+- No connectivity indicator or timing bar anywhere in the runner (D17); other screens show errors only when an action fails.
+- LLM content always carries a badge "KI"; rule-computed content carries "Regel, sofort".
+- Destructive actions (delete rule, reject proposal) are undoable for the session via a toast.
+
+## 7. Accessibility and tap targets
+- Minimum tap target 48×48 px (as in SCR-04), primary action 60–64 px; ≥ 8 px gap between adjacent targets.
+- Contrast: text on dark theme ≥ 4.5:1; state is never colour-only (labels "ungespeichert", "gespeichert", badges with text).
+- Numeric fields use `inputmode="decimal"`/`numeric` and accept comma; every input has a label or `aria-label`.
+- Icon-only buttons (gear, send, delete) carry `aria-label`. Respect `prefers-reduced-motion` for the pulse animation.
+- One-handed: primary actions in the lower half, bottom tab bar, sheets from the bottom. Dark theme is the only theme.
+- Font scale: layout must survive 130 % system font size without clipping (tables wrap).
+
+## Depends on
+D1–D21, SCR-04 mock-up, `perspectives/ux.md`, `perspectives/health.md`; data tabs from `02-data-model.md`; FN-xx from `05-api-requirements.md`.
+
+## Open points
+- Photo upload path (Drive picker vs camera) not yet specified; no model access (D6).
+- SCR-08 matching UI depends on the embedding design in `04-agents.md`.
+- Gym confirmation for future days: chip on SCR-03 vs question from the coach; to decide with the user.
