@@ -7,7 +7,7 @@ Decision per spike: GO / GO-with-restriction / NO-GO. Advisor call and user appr
 |---|---|---|---|---|
 | MIG-01 localStorage persistence | Pixel test reported successful by the user (no log pasted); PC reload 50/50 intact | 08.11.2026 | Pixel, Chrome; PC | **GO** (Pixel result user-asserted, not independently seen) |
 | MIG-02 LiteLLM reachability/latency | reachable; warm 0,2-0,65 s server, 0,8-1,4 s client; first call up to 3,4 s | 08.11.2026 | Apps Script, consumer account | **GO-with-restriction** (aliases; timeout, budget, large/Claude models untested) |
-| MIG-03 Quotas | full-sheet read FAILS (8,7-9,1 s); partial batch read + cache passes (0,9-1,3 s server, ~2 s client); trigger 1,17 s/tick = 28 min/day | 08.11.2026 | consumer account | **GO-with-restriction** (partial read mandatory; measured at 2x, not 5x; trigger ran 18 min) |
+| MIG-03 Quotas | full-sheet read FAILS (8,7-9,1 s); partial batch read + cache passes (0,9-1,3 s server, ~2 s client); 1-min trigger billed 2,67 s/tick = 64 min/day (fails 50 %) | 08.11.2026 | consumer account | **GO-with-restriction** (partial read mandatory; measured at 2x, not 5x; trigger ran 18 min) |
 
 Overall: P1 may start only with the restrictions below; decision is the user's.
 
@@ -91,10 +91,15 @@ window (72,012 cells), so it should be scale-independent only if the window is b
 | Write 30 rows under lock | 0,67-1,2 s, lock wait 43-292 ms | pass |
 | Write 30 rows, parallel | 0,87-2,5 s, lock wait up to 1,2 s | pass (acceptable) |
 | Empty tick from web app | 0,47-1,18 s | pass |
-| Real 1-min trigger | 19 ticks over ~18 min, avg 1,17 s (max 5,25 s, first tick 2,2 s) → ×1440 = ~28 min/day = 31 % of 90 min | pass (< 45 min) |
+| Real 1-min trigger, handler-reported | 19 ticks over ~18 min, avg 1,17 s → ×1440 = ~28 min/day | superseded by billed figure |
+| Real 1-min trigger, **billed (Executions page, 18:10-18:28)** | 19 ticks: avg 2,67 s, median 2,10 s, min 1,31 s, max 7,70 s → ×1440 = **~64 min/day = 71 %** of 90 min (median: 50 min = 56 %) | **FAIL** (< 45 min; needs avg < 1,9 s) |
 
-Gaps: trigger ran 18 min, not the planned ≥ 30; Executions-page billed durations (incl. cold start) not supplied;
-5x scale not run. Decision: GO-with-restriction.
+Billed durations from the Executions page (user screenshot, 08.11.2026) are ~2,3x the handler-reported time
+(cold start and runtime overhead): web-app calls billed 0,9-1,8 s for an empty tick, 1,6-1,9 s for the batch read,
+1,3-2,3 s for the payload call, 0,37-0,63 s for a cache read, 5,3 s for `sheetInfo`. The 1-min trigger therefore
+exceeds the 50 % budget. Restriction: poll interval must be ≥ 2 min (billed avg 2,67 s → ~32 min/day = 36 %; 5 min → 13 min/day),
+or the tick must be skipped cheaply when there is no work. Gaps: trigger ran 18 min, not the planned ≥ 30; 5x scale not
+run. Decision: GO-with-restriction.
 
 ## Design fixes to carry into the design documents (not yet applied)
 - **Bootstrap (01 ARCH-06):** never read the whole sheet. Read a bounded window with one `getRanges` batch and serve
@@ -106,4 +111,5 @@ Gaps: trigger ran 18 min, not the planned ≥ 30; Executions-page billed duratio
 - **Sheets limit (01 ARCH-07):** 20 M cells or 100 MB (was assumed 10 M).
 - **CacheService:** 1,000-item cap in addition to 100 KB / key; keep bundle slices few (532 KB = 6 chunks).
 - **Versions:** 200 per script; every deployment version counts, prune old ones.
-- **Trigger budget:** 1-min trigger ≈ 28 min/day measured; keep it, but re-check against Executions page.
+- **Trigger budget (D11, 01 ARCH-07):** billed 1-min trigger ≈ 64 min/day (71 % of 90 min) → fails 50 %. Use a ≥ 2-min
+  interval (≈ 32 min/day) or longer; budget on billed durations, not handler-reported times.
