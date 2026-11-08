@@ -1,0 +1,16 @@
+# Handoff MIG-P1: Sheet + import (migration phase P1), status 08.11.2026
+(Not to be confused with `P1.md`, the design-package handoff.) Branch claude/quizzical-pascal-991a20.
+
+**Done**: P0 spikes recorded in `spikes.md` (f3f4adf, 62cc9f4): MIG-01 GO (Pixel result user-asserted), MIG-02 and MIG-03 GO-with-restriction. Spike fixes applied to 00/01/03/04/05/06/08 (3017191, 7ebb874): real model aliases, partial `getRanges` bootstrap + cache, 20 M cells, cache 1,000-item cap, 200 versions, safety-net trigger >= 2 min (billed 1-min = 64 min/day, fails 50 %). User approved P1 on 08.11.2026.
+**In progress**: MIG-05 in a Sonnet subagent (`webapp/schema/tabs.json`, `createSchema.js`, `test_schema.js`). Its output is NOT reviewed, NOT committed. Next after it: read its report, run `node webapp/schema/test_schema.js`, `/code-review high` in a fresh context, advisor, commit. Then MIG-08..10 import script in `migration/` (Python, reads `data/*.csv`, rules in 08 section 4).
+
+## User checks (do when you have time; nothing blocks the work until MIG-06/13)
+1. **Cleanup of the spike**: stop the trigger (page `?page=mig03`, button 4b), then delete the Drive sheet "P0-Spike Trainingscoach (loeschen)". Optionally delete old script versions (limit 200).
+2. **Optional re-tests (not blocking)**: MIG-03 at 5x scale (current run was 2x) and trigger >= 30 min; MIG-02 timeout test (does the proxy honour a 6 s timeout?), `mistral-large-3`/Claude aliases, a deliberately over-budget call with a small-budget key. If skipped they are verified in P3/P4.
+3. **MIG-01 evidence**: if you still have the Pixel log, paste it; `spikes.md` marks the result as user-asserted.
+4. **Review rounds I will bring (10-15 items each, reply with exceptions only)**: MIG-06 equipment table (`Equipment_Type`, `Gym_Bound`, `Assisted_OK` per exercise), MIG-07 preferences/rules coverage, MIG-09 week-override list (27.-28.10. rebooking), MIG-13 sign-off of flagged rows (F4, F6, F7).
+5. **Drive upload** for MIG-11 (you upload `migration/out/` files; I give a manifest with SHA-256).
+
+**Decisions**: none new beyond `decided_rules.md` D1-D33. Poll interval >= 2 min is a spike finding, apply in P3/P4 (01 ARCH-07).
+**Next (first step)**: read this file, `08-migration-plan.md` section 3 (MIG-05..13) and 4, the subagent report, then proceed as above.
+**Verified**: only doc edits (grep for leftover old aliases / "1-min"). **Not verified**: schema files, anything in Apps Script, import.
