@@ -2,7 +2,7 @@
 (Not to be confused with `P1.md`, the design-package handoff.) Branch claude/quizzical-pascal-991a20.
 
 **Done**: P0 spikes recorded in `spikes.md` (f3f4adf, 62cc9f4): MIG-01 GO (Pixel result user-asserted), MIG-02 and MIG-03 GO-with-restriction. Spike fixes applied to 00/01/03/04/05/06/08 (3017191, 7ebb874): real model aliases, partial `getRanges` bootstrap + cache, 20 M cells, cache 1,000-item cap, 200 versions, safety-net trigger >= 2 min (billed 1-min = 64 min/day, fails 50 %). User approved P1 on 08.11.2026.
-**In progress**: MIG-05 in a Sonnet subagent (`webapp/schema/tabs.json`, `createSchema.js`, `test_schema.js`). Its output is NOT reviewed, NOT committed. Next after it: read its report, run `node webapp/schema/test_schema.js`, `/code-review high` in a fresh context, advisor, commit. Then MIG-08..10 import script in `migration/` (Python, reads `data/*.csv`, rules in 08 section 4).
+**In progress**: MIG-08..10 import script in `migration/` (Python, reads `data/*.csv`, rules in 08 section 4).
 
 ## User checks (do when you have time; nothing blocks the work until MIG-06/13)
 1. **Cleanup of the spike**: stop the trigger (page `?page=mig03`, button 4b), then delete the Drive sheet "P0-Spike Trainingscoach (loeschen)". Optionally delete old script versions (limit 200).
@@ -13,6 +13,8 @@
 6. **Decision (propose)**: add `// @ts-check` + eslint to `webapp/` (global rule: propose, not silent). Answer yes/no.
 7. **Drive upload** for MIG-11 (you upload `migration/out/` files; I give a manifest with SHA-256).
 
+**Data sync**: master merged into this branch (log up to Legs A 08.11.2026, 673 rows, `validate` OK; master head 4f63c81). Master keeps getting log commits, so before the final import/reconcile run `git merge master` again; the import is idempotent (Op_ID), so later sessions append only.
+**MIG-05**: committed fe1b603 (Node-verified, reviewed once; grid-size fix not re-reviewed).
 **Decisions**: none new beyond `decided_rules.md` D1-D33. Poll interval >= 2 min is a spike finding, apply in P3/P4 (01 ARCH-07).
 **Next (first step)**: read this file, `08-migration-plan.md` section 3 (MIG-05..13) and 4, the subagent report, then proceed as above.
 **Verified**: only doc edits (grep for leftover old aliases / "1-min"). **Not verified**: schema files, anything in Apps Script, import.
