@@ -1,0 +1,166 @@
+{
+ "function": "e1rm",
+ "contract": "RM-08",
+ "written_by": "hand (MIG-21), from rule text, not from code",
+ "conventions": [
+  "Keys present in `expected` are asserted exactly; output keys absent from `expected` are not asserted.",
+  "`*_include`: every listed object must match (partially: listed keys only) some element of the output list; extra elements are allowed and the list length is NOT checked. `*_exclude`: no element may match.",
+  "`<key>_partial` (opt-in): output[key] is compared partially. Objects: every expected key must match, extra output keys are allowed, recursive. Arrays: same length, elementwise partial. Without the suffix the comparison is exact (nested objects too).",
+  "`params` holds only the RuleParams keys (migration/seed_rules.py RULE_PARAMS) the case depends on; values equal the seed.",
+  "Dates are ISO (storage format, D33). Weights in kg as numbers; `Weight_Raw` keeps the typed text.",
+  "status `blocked` = rule ambiguous or sources conflict; `expected` is empty and `open_question` names the entry in coach.md.",
+  "`value` compared with `tolerance` (absolute) where given; null means the function returns null."
+ ],
+ "cases": [
+  {
+   "id": "e1rm-001",
+   "description": "100 kg x5 @RIR 1 -> 100 x (1 + 6/30) = 120",
+   "input": {
+    "weight": 100,
+    "reps": 5,
+    "rir": 1,
+    "params": {
+     "e1rm.max_reps_rir": 10
+    }
+   },
+   "expected": {
+    "value": 120,
+    "tolerance": 1e-09
+   },
+   "source": "data/muscle_map.md: \"e1RM = Gewicht × (1 + (Wdh. + RIR) / 30) (Epley mit RIR-Korrektur), nur für Sätze mit Wdh. + RIR ≤ 10\"",
+   "status": "reviewed",
+   "reviewed": "user, 09.11.2026 (D50-D61)"
+  },
+  {
+   "id": "e1rm-002",
+   "description": "6 reps at RIR 1: 90 kg -> 90 x (1 + 7/30) = 111",
+   "input": {
+    "weight": 90,
+    "reps": 6,
+    "rir": 1,
+    "params": {
+     "e1rm.max_reps_rir": 10
+    }
+   },
+   "expected": {
+    "value": 111,
+    "tolerance": 1e-09
+   },
+   "source": "data/muscle_map.md: \"e1RM = Gewicht × (1 + (Wdh. + RIR) / 30) (Epley mit RIR-Korrektur), nur für Sätze mit Wdh. + RIR ≤ 10\"",
+   "status": "reviewed",
+   "reviewed": "user, 09.11.2026 (D50-D61)"
+  },
+  {
+   "id": "e1rm-003",
+   "description": "Boundary reps + RIR = 10 is allowed: 100 x6 @RIR 4 -> 133,33",
+   "input": {
+    "weight": 100,
+    "reps": 6,
+    "rir": 4,
+    "params": {
+     "e1rm.max_reps_rir": 10
+    }
+   },
+   "expected": {
+    "value": 133.3333333,
+    "tolerance": 1e-06
+   },
+   "source": "data/muscle_map.md: \"e1RM = Gewicht × (1 + (Wdh. + RIR) / 30) (Epley mit RIR-Korrektur), nur für Sätze mit Wdh. + RIR ≤ 10\"",
+   "status": "reviewed",
+   "reviewed": "user, 09.11.2026 (D50-D61)"
+  },
+  {
+   "id": "e1rm-004",
+   "description": "reps + RIR = 11 -> null (unreliable)",
+   "input": {
+    "weight": 100,
+    "reps": 8,
+    "rir": 3,
+    "params": {
+     "e1rm.max_reps_rir": 10
+    }
+   },
+   "expected": {
+    "value": null
+   },
+   "source": "data/muscle_map.md: \"e1RM = Gewicht × (1 + (Wdh. + RIR) / 30) (Epley mit RIR-Korrektur), nur für Sätze mit Wdh. + RIR ≤ 10\"",
+   "status": "reviewed",
+   "reviewed": "user, 09.11.2026 (D50-D61)"
+  },
+  {
+   "id": "e1rm-005",
+   "description": "Assisted (-20 kg) -> null",
+   "input": {
+    "weight": -20,
+    "reps": 8,
+    "rir": 1,
+    "params": {
+     "e1rm.max_reps_rir": 10
+    }
+   },
+   "expected": {
+    "value": null
+   },
+   "source": "docs/webapp/05-api-requirements.md RM-08: \"`null` when `reps+rir > 10`, weight not numeric, or **assisted (weight < 0, no bodyweight math in v1)**\"; decided_rules.md D28: \"Assisted (negative) loads: no e1RM\"",
+   "status": "reviewed",
+   "reviewed": "user, 09.11.2026 (D50-D61)"
+  },
+  {
+   "id": "e1rm-006",
+   "description": "Weight not numeric (unparsed, null) -> null",
+   "input": {
+    "weight": null,
+    "reps": 8,
+    "rir": 1,
+    "params": {
+     "e1rm.max_reps_rir": 10
+    }
+   },
+   "expected": {
+    "value": null
+   },
+   "source": "docs/webapp/05-api-requirements.md RM-08: \"`null` when `reps+rir > 10`, weight not numeric, or **assisted (weight < 0, no bodyweight math in v1)**\"; decided_rules.md D28: \"Assisted (negative) loads: no e1RM\"",
+   "status": "reviewed",
+   "reviewed": "user, 09.11.2026 (D50-D61)"
+  },
+  {
+   "id": "e1rm-007",
+   "description": "Decimal load 62,5 x 4 @RIR 2 -> 62,5 x 1,2 = 75",
+   "input": {
+    "weight": 62.5,
+    "reps": 4,
+    "rir": 2,
+    "params": {
+     "e1rm.max_reps_rir": 10
+    }
+   },
+   "expected": {
+    "value": 75,
+    "tolerance": 1e-09
+   },
+   "source": "data/muscle_map.md: \"e1RM = Gewicht × (1 + (Wdh. + RIR) / 30) (Epley mit RIR-Korrektur), nur für Sätze mit Wdh. + RIR ≤ 10\"",
+   "status": "reviewed",
+   "reviewed": "user, 09.11.2026 (D50-D61)"
+  },
+  {
+   "id": "e1rm-008",
+   "description": "RIR null (legacy row without RIR) is treated as RIR 0: 100 x (1 + 5/30) = 116,67",
+   "input": {
+    "weight": 100,
+    "reps": 5,
+    "rir": null,
+    "params": {
+     "e1rm.max_reps_rir": 10
+    }
+   },
+   "expected": {
+    "value": 116.6666667,
+    "tolerance": 1e-06
+   },
+   "source": "data/muscle_map.md: \"e1RM = Gewicht × (1 + (Wdh. + RIR) / 30) (Epley mit RIR-Korrektur), nur für Sätze mit Wdh. + RIR ≤ 10\"",
+   "status": "reviewed",
+   "decision": "D50 (user, 09.11.2026)",
+   "reviewed": "user, 09.11.2026 (D50-D61)"
+  }
+ ]
+}

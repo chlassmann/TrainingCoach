@@ -1,0 +1,498 @@
+{
+ "function": "volumeWeek",
+ "oracle": "tools/training_tools.py volume() (K1 fixed, MIG-20)",
+ "generated_from_commit": "c712e41b93bb62d48a9203762d2c1df8bf2a7be6",
+ "inputs": {
+  "training_log.csv": "dc22d7efbae4b4847803715bb8f97c9c6d0bb6fc49310ac8868543cbcf6cc29d",
+  "exercise_map.csv": "f4048190fa52b0af09583745558423b4ed6d7d94590839ec72d7972e5a2822b1"
+ },
+ "params": {
+  "hard_set.max_rir": 4,
+  "session.group_cap": 11,
+  "indirect.weight": 0.5,
+  "core_groups": [
+   "Chest",
+   "Back",
+   "Side Delts",
+   "Rear Delts",
+   "Biceps",
+   "Triceps",
+   "Quads",
+   "Hamstrings",
+   "Glutes",
+   "Calves"
+  ]
+ },
+ "not_covered": "Week_Override (D10), set_edit supersede and legacy_exercise rows: the Python oracle buckets by Datum only; these are hand-written cases (hand_written/*.json).",
+ "weeks": [
+  {
+   "week_start": "2026-06-19",
+   "week_end": "2026-06-25",
+   "volume": {
+    "Abductors": 3.0,
+    "Abs": 3.0,
+    "Adductors": 6.0,
+    "Back": 21.0,
+    "Biceps": 17.5,
+    "Chest": 18.0,
+    "Front Delts": 14.0,
+    "Glutes": 10.5,
+    "Hamstrings": 7.0,
+    "Quads": 8.0,
+    "Rear Delts": 8.0,
+    "Side Delts": 5.5,
+    "Triceps": 17.5
+   },
+   "cap_violations": [],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-06-26",
+   "week_end": "2026-07-02",
+   "volume": {
+    "Abductors": 2.0,
+    "Abs": 2.0,
+    "Adductors": 5.0,
+    "Back": 21.0,
+    "Biceps": 16.5,
+    "Chest": 16.0,
+    "Front Delts": 13.0,
+    "Glutes": 10.5,
+    "Hamstrings": 7.0,
+    "Quads": 8.0,
+    "Rear Delts": 8.0,
+    "Side Delts": 5.5,
+    "Triceps": 15.5
+   },
+   "cap_violations": [],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-07-03",
+   "week_end": "2026-07-09",
+   "volume": {
+    "Abductors": 3.0,
+    "Abs": 3.0,
+    "Adductors": 6.0,
+    "Back": 20.0,
+    "Biceps": 16.0,
+    "Chest": 20.0,
+    "Front Delts": 14.5,
+    "Glutes": 11.5,
+    "Hamstrings": 7.0,
+    "Quads": 8.0,
+    "Rear Delts": 8.5,
+    "Side Delts": 6.0,
+    "Triceps": 16.5
+   },
+   "cap_violations": [],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-07-10",
+   "week_end": "2026-07-16",
+   "volume": {
+    "Abductors": 3.0,
+    "Abs": 3.0,
+    "Adductors": 6.5,
+    "Back": 26.0,
+    "Biceps": 20.0,
+    "Chest": 21.0,
+    "Front Delts": 14.5,
+    "Glutes": 11.0,
+    "Hamstrings": 8.0,
+    "Quads": 9.0,
+    "Rear Delts": 10.5,
+    "Side Delts": 6.0,
+    "Triceps": 16.5
+   },
+   "cap_violations": [
+    [
+     "2026-07-10",
+     "Back",
+     14.0
+    ]
+   ],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-07-17",
+   "week_end": "2026-07-23",
+   "volume": {
+    "Abductors": 3.0,
+    "Abs": 3.0,
+    "Adductors": 6.5,
+    "Back": 21.0,
+    "Biceps": 16.5,
+    "Chest": 19.0,
+    "Front Delts": 14.0,
+    "Glutes": 11.0,
+    "Hamstrings": 8.0,
+    "Quads": 9.0,
+    "Rear Delts": 9.0,
+    "Side Delts": 6.0,
+    "Triceps": 16.0
+   },
+   "cap_violations": [
+    [
+     "2026-07-17",
+     "Back",
+     14.0
+    ],
+    [
+     "2026-07-18",
+     "Chest",
+     12.0
+    ]
+   ],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-07-24",
+   "week_end": "2026-07-30",
+   "volume": {
+    "Abductors": 2.0,
+    "Abs": 2.0,
+    "Adductors": 5.0,
+    "Back": 18.0,
+    "Biceps": 13.0,
+    "Chest": 15.0,
+    "Front Delts": 11.0,
+    "Glutes": 10.5,
+    "Hamstrings": 7.0,
+    "Quads": 8.0,
+    "Rear Delts": 7.5,
+    "Side Delts": 4.5,
+    "Triceps": 12.5
+   },
+   "cap_violations": [],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-07-31",
+   "week_end": "2026-08-06",
+   "volume": {
+    "Abductors": 2.0,
+    "Abs": 2.0,
+    "Adductors": 5.0,
+    "Back": 18.0,
+    "Biceps": 13.0,
+    "Chest": 15.0,
+    "Front Delts": 11.0,
+    "Glutes": 10.5,
+    "Hamstrings": 7.0,
+    "Quads": 8.0,
+    "Rear Delts": 7.5,
+    "Side Delts": 4.5,
+    "Triceps": 12.5
+   },
+   "cap_violations": [],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-08-07",
+   "week_end": "2026-08-13",
+   "volume": {
+    "Abductors": 2.0,
+    "Abs": 2.0,
+    "Adductors": 5.0,
+    "Back": 18.0,
+    "Biceps": 13.0,
+    "Chest": 15.0,
+    "Front Delts": 11.0,
+    "Glutes": 10.5,
+    "Hamstrings": 7.0,
+    "Quads": 8.0,
+    "Rear Delts": 7.5,
+    "Side Delts": 4.5,
+    "Triceps": 12.5
+   },
+   "cap_violations": [],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-08-14",
+   "week_end": "2026-08-20",
+   "volume": {
+    "Abductors": 2.0,
+    "Abs": 2.0,
+    "Adductors": 5.0,
+    "Back": 18.0,
+    "Biceps": 13.0,
+    "Chest": 15.0,
+    "Front Delts": 11.0,
+    "Glutes": 10.5,
+    "Hamstrings": 7.0,
+    "Quads": 8.0,
+    "Rear Delts": 7.5,
+    "Side Delts": 4.5,
+    "Triceps": 12.5
+   },
+   "cap_violations": [],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-08-21",
+   "week_end": "2026-08-27",
+   "volume": {
+    "Abductors": 2.0,
+    "Abs": 2.0,
+    "Adductors": 5.0,
+    "Back": 18.0,
+    "Biceps": 13.0,
+    "Chest": 15.0,
+    "Front Delts": 11.0,
+    "Glutes": 10.5,
+    "Hamstrings": 7.0,
+    "Quads": 8.0,
+    "Rear Delts": 7.5,
+    "Side Delts": 4.5,
+    "Triceps": 12.5
+   },
+   "cap_violations": [],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-08-28",
+   "week_end": "2026-09-03",
+   "volume": {
+    "Abductors": 2.0,
+    "Abs": 2.0,
+    "Adductors": 5.0,
+    "Back": 18.0,
+    "Biceps": 13.0,
+    "Chest": 15.0,
+    "Front Delts": 11.0,
+    "Glutes": 10.5,
+    "Hamstrings": 7.0,
+    "Quads": 8.0,
+    "Rear Delts": 7.5,
+    "Side Delts": 4.5,
+    "Triceps": 12.5
+   },
+   "cap_violations": [],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-09-04",
+   "week_end": "2026-09-10",
+   "volume": {
+    "Abductors": 2.0,
+    "Abs": 2.0,
+    "Adductors": 5.0,
+    "Back": 18.0,
+    "Biceps": 13.0,
+    "Chest": 15.0,
+    "Front Delts": 11.0,
+    "Glutes": 10.5,
+    "Hamstrings": 7.0,
+    "Quads": 8.0,
+    "Rear Delts": 7.5,
+    "Side Delts": 4.5,
+    "Triceps": 12.5
+   },
+   "cap_violations": [],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-09-11",
+   "week_end": "2026-09-17",
+   "volume": {
+    "Abductors": 2.0,
+    "Abs": 2.0,
+    "Adductors": 5.0,
+    "Back": 18.0,
+    "Biceps": 13.0,
+    "Chest": 15.0,
+    "Front Delts": 11.0,
+    "Glutes": 10.5,
+    "Hamstrings": 7.0,
+    "Quads": 8.0,
+    "Rear Delts": 7.5,
+    "Side Delts": 4.5,
+    "Triceps": 12.5
+   },
+   "cap_violations": [],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-09-18",
+   "week_end": "2026-09-24",
+   "volume": {
+    "Abductors": 2.0,
+    "Abs": 4.0,
+    "Adductors": 7.5,
+    "Back": 30.0,
+    "Biceps": 23.0,
+    "Chest": 18.0,
+    "Front Delts": 15.5,
+    "Glutes": 15.0,
+    "Hamstrings": 9.5,
+    "Quads": 17.0,
+    "Rear Delts": 12.5,
+    "Side Delts": 6.0,
+    "Triceps": 19.5
+   },
+   "cap_violations": [
+    [
+     "2026-09-18",
+     "Back",
+     18.0
+    ],
+    [
+     "2026-09-18",
+     "Biceps",
+     14.0
+    ],
+    [
+     "2026-09-20",
+     "Quads",
+     14.0
+    ]
+   ],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-09-25",
+   "week_end": "2026-10-01",
+   "volume": {
+    "Abductors": 2.0,
+    "Adductors": 6.0,
+    "Back": 14.0,
+    "Biceps": 15.0,
+    "Calves": 6.0,
+    "Chest": 15.0,
+    "Front Delts": 12.0,
+    "Glutes": 7.0,
+    "Hamstrings": 6.0,
+    "Quads": 11.0,
+    "Rear Delts": 13.0,
+    "Side Delts": 6.0,
+    "Triceps": 14.0
+   },
+   "cap_violations": [],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-10-02",
+   "week_end": "2026-10-08",
+   "volume": {
+    "Abductors": 2.0,
+    "Adductors": 5.0,
+    "Back": 15.0,
+    "Biceps": 16.5,
+    "Calves": 6.0,
+    "Chest": 12.0,
+    "Front Delts": 10.5,
+    "Glutes": 6.0,
+    "Hamstrings": 10.0,
+    "Quads": 9.0,
+    "Rear Delts": 16.5,
+    "Side Delts": 7.0,
+    "Triceps": 13.5
+   },
+   "cap_violations": [],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-10-09",
+   "week_end": "2026-10-15",
+   "volume": {
+    "Adductors": 4.5,
+    "Back": 14.0,
+    "Biceps": 16.0,
+    "Calves": 10.0,
+    "Chest": 12.0,
+    "Front Delts": 7.0,
+    "Glutes": 10.5,
+    "Hamstrings": 12.0,
+    "Quads": 14.0,
+    "Rear Delts": 15.0,
+    "Side Delts": 14.5,
+    "Triceps": 13.5
+   },
+   "cap_violations": [],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-10-16",
+   "week_end": "2026-10-22",
+   "volume": {
+    "Adductors": 4.5,
+    "Back": 12.0,
+    "Biceps": 12.0,
+    "Calves": 12.0,
+    "Chest": 12.0,
+    "Front Delts": 7.0,
+    "Glutes": 12.5,
+    "Hamstrings": 13.0,
+    "Quads": 16.0,
+    "Rear Delts": 11.0,
+    "Side Delts": 12.5,
+    "Triceps": 11.5
+   },
+   "cap_violations": [],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-10-23",
+   "week_end": "2026-10-29",
+   "volume": {
+    "Adductors": 5.5,
+    "Back": 24.0,
+    "Biceps": 20.0,
+    "Calves": 12.0,
+    "Chest": 15.0,
+    "Front Delts": 8.5,
+    "Glutes": 12.5,
+    "Hamstrings": 11.0,
+    "Quads": 17.0,
+    "Rear Delts": 18.5,
+    "Side Delts": 12.5,
+    "Triceps": 15.0
+   },
+   "cap_violations": [],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-10-30",
+   "week_end": "2026-11-05",
+   "volume": {
+    "Adductors": 3.0,
+    "Back": 12.0,
+    "Biceps": 12.0,
+    "Calves": 8.0,
+    "Chest": 14.0,
+    "Front Delts": 7.5,
+    "Glutes": 10.5,
+    "Hamstrings": 12.0,
+    "Quads": 13.0,
+    "Rear Delts": 13.0,
+    "Side Delts": 11.5,
+    "Triceps": 11.0
+   },
+   "cap_violations": [],
+   "unmapped": []
+  },
+  {
+   "week_start": "2026-11-06",
+   "week_end": "2026-11-12",
+   "volume": {
+    "Adductors": 3.0,
+    "Back": 15.0,
+    "Biceps": 13.5,
+    "Calves": 6.0,
+    "Chest": 14.0,
+    "Front Delts": 7.5,
+    "Glutes": 6.0,
+    "Hamstrings": 5.0,
+    "Quads": 9.0,
+    "Rear Delts": 12.5,
+    "Side Delts": 8.5,
+    "Triceps": 12.0
+   },
+   "cap_violations": [],
+   "unmapped": []
+  }
+ ]
+}

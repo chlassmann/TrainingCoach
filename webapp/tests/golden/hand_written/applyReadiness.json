@@ -1,0 +1,604 @@
+{
+ "function": "applyReadiness",
+ "contract": "RM-05",
+ "written_by": "hand (MIG-21), from rule text, not from code",
+ "conventions": [
+  "Keys present in `expected` are asserted exactly; output keys absent from `expected` are not asserted.",
+  "`*_include`: every listed object must match (partially: listed keys only) some element of the output list; extra elements are allowed and the list length is NOT checked. `*_exclude`: no element may match.",
+  "`<key>_partial` (opt-in): output[key] is compared partially. Objects: every expected key must match, extra output keys are allowed, recursive. Arrays: same length, elementwise partial. Without the suffix the comparison is exact (nested objects too).",
+  "`params` holds only the RuleParams keys (migration/seed_rules.py RULE_PARAMS) the case depends on; values equal the seed.",
+  "Dates are ISO (storage format, D33). Weights in kg as numbers; `Weight_Raw` keeps the typed text.",
+  "status `blocked` = rule ambiguous or sources conflict; `expected` is empty and `open_question` names the entry in coach.md.",
+  "`plan_exercises_partial`: same number of exercises as the output, in order; per exercise only the listed keys are asserted."
+ ],
+ "cases": [
+  {
+   "id": "applyReadiness-001",
+   "description": "A1 -> plan as planned",
+   "input": {
+    "code": "A1",
+    "plan": {
+     "exercises": [
+      {
+       "slotId": "SL1",
+       "exerciseId": "EX_bench_press",
+       "kind": "multi",
+       "sets": 3
+      },
+      {
+       "slotId": "SL2",
+       "exerciseId": "EX_cable_fly",
+       "kind": "iso",
+       "sets": 3
+      },
+      {
+       "slotId": "SL3",
+       "exerciseId": "EX_triceps_overhead",
+       "kind": "iso",
+       "sets": 2
+      }
+     ]
+    },
+    "params": {}
+   },
+   "expected": {
+    "modifier": {
+     "noTopSetIncrease": false,
+     "dropSetPerExercise": false
+    },
+    "gateRequired": false,
+    "plan_exercises_partial": [
+     {
+      "slotId": "SL1",
+      "sets": 3
+     },
+     {
+      "slotId": "SL2",
+      "sets": 3
+     },
+     {
+      "slotId": "SL3",
+      "sets": 2
+     }
+    ]
+   },
+   "source": "CLAUDE.md Prinzip 7: \"A/B mit 1/2 → Plan wie geplant.\"",
+   "status": "reviewed",
+   "reviewed": "user, 09.11.2026 (D50-D61)",
+   "changed_after_review": "expected key form only (no rule change): plan_exercises asserted via plan_exercises_partial (same length, listed keys) after the runner fix"
+  },
+  {
+   "id": "applyReadiness-002",
+   "description": "B2 -> plan as planned",
+   "input": {
+    "code": "B2",
+    "plan": {
+     "exercises": [
+      {
+       "slotId": "SL1",
+       "exerciseId": "EX_bench_press",
+       "kind": "multi",
+       "sets": 3
+      },
+      {
+       "slotId": "SL2",
+       "exerciseId": "EX_cable_fly",
+       "kind": "iso",
+       "sets": 3
+      },
+      {
+       "slotId": "SL3",
+       "exerciseId": "EX_triceps_overhead",
+       "kind": "iso",
+       "sets": 2
+      }
+     ]
+    },
+    "params": {}
+   },
+   "expected": {
+    "modifier": {
+     "noTopSetIncrease": false,
+     "dropSetPerExercise": false
+    },
+    "gateRequired": false,
+    "plan_exercises_partial": [
+     {
+      "slotId": "SL1",
+      "sets": 3
+     },
+     {
+      "slotId": "SL2",
+      "sets": 3
+     },
+     {
+      "slotId": "SL3",
+      "sets": 2
+     }
+    ]
+   },
+   "source": "CLAUDE.md Prinzip 7: \"A/B mit 1/2 → Plan wie geplant.\"",
+   "status": "reviewed",
+   "reviewed": "user, 09.11.2026 (D50-D61)",
+   "changed_after_review": "expected key form only (no rule change): plan_exercises asserted via plan_exercises_partial (same length, listed keys) after the runner fix"
+  },
+  {
+   "id": "applyReadiness-003",
+   "description": "C1 (sleep < 6 h) -> plan as planned, top set not increased",
+   "input": {
+    "code": "C1",
+    "plan": {
+     "exercises": [
+      {
+       "slotId": "SL1",
+       "exerciseId": "EX_bench_press",
+       "kind": "multi",
+       "sets": 3
+      },
+      {
+       "slotId": "SL2",
+       "exerciseId": "EX_cable_fly",
+       "kind": "iso",
+       "sets": 3
+      },
+      {
+       "slotId": "SL3",
+       "exerciseId": "EX_triceps_overhead",
+       "kind": "iso",
+       "sets": 2
+      }
+     ]
+    },
+    "params": {}
+   },
+   "expected": {
+    "modifier": {
+     "noTopSetIncrease": true,
+     "dropSetPerExercise": false
+    },
+    "gateRequired": false,
+    "plan_exercises_partial": [
+     {
+      "slotId": "SL1",
+      "sets": 3
+     },
+     {
+      "slotId": "SL2",
+      "sets": 3
+     },
+     {
+      "slotId": "SL3",
+      "sets": 2
+     }
+    ]
+   },
+   "source": "CLAUDE.md Prinzip 7: \"C *oder* 3 → Plan wie geplant, aber Top-Set nicht über letzten Wert steigern.\"",
+   "status": "reviewed",
+   "reviewed": "user, 09.11.2026 (D50-D61)",
+   "changed_after_review": "expected key form only (no rule change): plan_exercises asserted via plan_exercises_partial (same length, listed keys) after the runner fix"
+  },
+  {
+   "id": "applyReadiness-004",
+   "description": "A3 (platt) -> plan as planned, top set not increased",
+   "input": {
+    "code": "A3",
+    "plan": {
+     "exercises": [
+      {
+       "slotId": "SL1",
+       "exerciseId": "EX_bench_press",
+       "kind": "multi",
+       "sets": 3
+      },
+      {
+       "slotId": "SL2",
+       "exerciseId": "EX_cable_fly",
+       "kind": "iso",
+       "sets": 3
+      },
+      {
+       "slotId": "SL3",
+       "exerciseId": "EX_triceps_overhead",
+       "kind": "iso",
+       "sets": 2
+      }
+     ]
+    },
+    "params": {}
+   },
+   "expected": {
+    "modifier": {
+     "noTopSetIncrease": true,
+     "dropSetPerExercise": false
+    },
+    "gateRequired": false,
+    "plan_exercises_partial": [
+     {
+      "slotId": "SL1",
+      "sets": 3
+     },
+     {
+      "slotId": "SL2",
+      "sets": 3
+     },
+     {
+      "slotId": "SL3",
+      "sets": 2
+     }
+    ]
+   },
+   "source": "CLAUDE.md Prinzip 7: \"C *oder* 3 → Plan wie geplant, aber Top-Set nicht über letzten Wert steigern.\"",
+   "status": "reviewed",
+   "reviewed": "user, 09.11.2026 (D50-D61)",
+   "changed_after_review": "expected key form only (no rule change): plan_exercises asserted via plan_exercises_partial (same length, listed keys) after the runner fix"
+  },
+  {
+   "id": "applyReadiness-005",
+   "description": "C3 -> one set less per exercise, load held, no top-set increase",
+   "input": {
+    "code": "C3",
+    "plan": {
+     "exercises": [
+      {
+       "slotId": "SL1",
+       "exerciseId": "EX_bench_press",
+       "kind": "multi",
+       "sets": 3
+      },
+      {
+       "slotId": "SL2",
+       "exerciseId": "EX_cable_fly",
+       "kind": "iso",
+       "sets": 3
+      },
+      {
+       "slotId": "SL3",
+       "exerciseId": "EX_triceps_overhead",
+       "kind": "iso",
+       "sets": 2
+      }
+     ]
+    },
+    "params": {}
+   },
+   "expected": {
+    "modifier": {
+     "noTopSetIncrease": true,
+     "dropSetPerExercise": true
+    },
+    "gateRequired": false,
+    "plan_exercises_partial": [
+     {
+      "slotId": "SL1",
+      "sets": 2
+     },
+     {
+      "slotId": "SL2",
+      "sets": 2
+     },
+     {
+      "slotId": "SL3",
+      "sets": 1
+     }
+    ]
+   },
+   "source": "CLAUDE.md Prinzip 7: \"**C3** → je Übung 1 Satz streichen, Last halten.\"",
+   "status": "reviewed",
+   "reviewed": "user, 09.11.2026 (D50-D61)",
+   "changed_after_review": "expected key form only (no rule change): plan_exercises asserted via plan_exercises_partial (same length, listed keys) after the runner fix"
+  },
+  {
+   "id": "applyReadiness-006",
+   "description": "B2! -> gate required, plan not modified",
+   "input": {
+    "code": "B2!",
+    "plan": {
+     "exercises": [
+      {
+       "slotId": "SL1",
+       "exerciseId": "EX_bench_press",
+       "kind": "multi",
+       "sets": 3
+      },
+      {
+       "slotId": "SL2",
+       "exerciseId": "EX_cable_fly",
+       "kind": "iso",
+       "sets": 3
+      },
+      {
+       "slotId": "SL3",
+       "exerciseId": "EX_triceps_overhead",
+       "kind": "iso",
+       "sets": 2
+      }
+     ]
+    },
+    "params": {}
+   },
+   "expected": {
+    "gateRequired": true,
+    "plan_exercises_partial": [
+     {
+      "slotId": "SL1",
+      "sets": 3
+     },
+     {
+      "slotId": "SL2",
+      "sets": 3
+     },
+     {
+      "slotId": "SL3",
+      "sets": 2
+     }
+    ]
+   },
+   "source": "docs/webapp/05-api-requirements.md RM-05: \"`!` -> `gateRequired:true`, plan not modified (gate decides)\"; CLAUDE.md Prinzip 7: \"Safety-Gate bei `!` ... (hat Vorrang vor Plan, Volumen, Progression und Präferenzen\"",
+   "status": "reviewed",
+   "reviewed": "user, 09.11.2026 (D50-D61)",
+   "changed_after_review": "expected key form only (no rule change): plan_exercises asserted via plan_exercises_partial (same length, listed keys) after the runner fix"
+  },
+  {
+   "id": "applyReadiness-007",
+   "description": "C3! -> gate required; plan not modified (no C3 drop before the gate decides)",
+   "input": {
+    "code": "C3!",
+    "plan": {
+     "exercises": [
+      {
+       "slotId": "SL1",
+       "exerciseId": "EX_bench_press",
+       "kind": "multi",
+       "sets": 3
+      },
+      {
+       "slotId": "SL2",
+       "exerciseId": "EX_cable_fly",
+       "kind": "iso",
+       "sets": 3
+      },
+      {
+       "slotId": "SL3",
+       "exerciseId": "EX_triceps_overhead",
+       "kind": "iso",
+       "sets": 2
+      }
+     ]
+    },
+    "params": {}
+   },
+   "expected": {
+    "gateRequired": true,
+    "plan_exercises_partial": [
+     {
+      "slotId": "SL1",
+      "sets": 3
+     },
+     {
+      "slotId": "SL2",
+      "sets": 3
+     },
+     {
+      "slotId": "SL3",
+      "sets": 2
+     }
+    ]
+   },
+   "source": "docs/webapp/05-api-requirements.md RM-05: \"`!` -> `gateRequired:true`, plan not modified (gate decides)\"; CLAUDE.md Prinzip 7: \"Safety-Gate bei `!` ... (hat Vorrang vor Plan, Volumen, Progression und Präferenzen\"",
+   "status": "reviewed",
+   "open_question": "OQ-13 (modifier value under '!')",
+   "reviewed": "user, 09.11.2026 (D50-D61)",
+   "changed_after_review": "expected key form only (no rule change): plan_exercises asserted via plan_exercises_partial (same length, listed keys) after the runner fix"
+  },
+  {
+   "id": "applyReadiness-008",
+   "description": "C2 -> weekly RIR-0 calibration set is dropped",
+   "input": {
+    "code": "C2",
+    "plan": {
+     "exercises": [
+      {
+       "slotId": "SL1",
+       "exerciseId": "EX_bench_press",
+       "kind": "multi",
+       "sets": 3
+      },
+      {
+       "slotId": "SL2",
+       "exerciseId": "EX_cable_fly",
+       "kind": "iso",
+       "sets": 3,
+       "rir0Calibration": true
+      }
+     ]
+    },
+    "params": {}
+   },
+   "expected": {
+    "gateRequired": false,
+    "plan_exercises_partial": [
+     {
+      "slotId": "SL1",
+      "sets": 3
+     },
+     {
+      "slotId": "SL2",
+      "rir0Calibration": false
+     }
+    ]
+   },
+   "source": "docs/coaching_rules.md Prinzip 4: \"**Etwa 1×/Woche (optional, nicht jede Einheit) ein Isolationssatz bis zum Muskelversagen (RIR 0)** als RIR-Kalibrierung ... Bei Readiness C oder 3 entfällt er.\"",
+   "status": "reviewed",
+   "open_question": "OQ-13 (does the set disappear or only its RIR-0 marking)",
+   "reviewed": "user, 09.11.2026 (D50-D61)",
+   "changed_after_review": "expected key form only (no rule change): plan_exercises asserted via plan_exercises_partial (same length, listed keys) after the runner fix; SL1 entry added"
+  },
+  {
+   "id": "applyReadiness-009",
+   "description": "A3 -> RIR-0 calibration set is dropped",
+   "input": {
+    "code": "A3",
+    "plan": {
+     "exercises": [
+      {
+       "slotId": "SL1",
+       "exerciseId": "EX_bench_press",
+       "kind": "multi",
+       "sets": 3
+      },
+      {
+       "slotId": "SL2",
+       "exerciseId": "EX_cable_fly",
+       "kind": "iso",
+       "sets": 3,
+       "rir0Calibration": true
+      }
+     ]
+    },
+    "params": {}
+   },
+   "expected": {
+    "gateRequired": false,
+    "plan_exercises_partial": [
+     {
+      "slotId": "SL1",
+      "sets": 3
+     },
+     {
+      "slotId": "SL2",
+      "rir0Calibration": false
+     }
+    ]
+   },
+   "source": "docs/coaching_rules.md Prinzip 4: \"**Etwa 1×/Woche (optional, nicht jede Einheit) ein Isolationssatz bis zum Muskelversagen (RIR 0)** als RIR-Kalibrierung ... Bei Readiness C oder 3 entfällt er.\"",
+   "status": "reviewed",
+   "open_question": "OQ-13",
+   "reviewed": "user, 09.11.2026 (D50-D61)",
+   "changed_after_review": "expected key form only (no rule change): plan_exercises asserted via plan_exercises_partial (same length, listed keys) after the runner fix; SL1 entry added"
+  },
+  {
+   "id": "applyReadiness-010",
+   "description": "B1 -> RIR-0 calibration set is kept",
+   "input": {
+    "code": "B1",
+    "plan": {
+     "exercises": [
+      {
+       "slotId": "SL1",
+       "exerciseId": "EX_bench_press",
+       "kind": "multi",
+       "sets": 3
+      },
+      {
+       "slotId": "SL2",
+       "exerciseId": "EX_cable_fly",
+       "kind": "iso",
+       "sets": 3,
+       "rir0Calibration": true
+      }
+     ]
+    },
+    "params": {}
+   },
+   "expected": {
+    "gateRequired": false,
+    "plan_exercises_partial": [
+     {
+      "slotId": "SL1",
+      "sets": 3
+     },
+     {
+      "slotId": "SL2",
+      "sets": 3,
+      "rir0Calibration": true
+     }
+    ]
+   },
+   "source": "docs/coaching_rules.md Prinzip 4: \"**Etwa 1×/Woche (optional, nicht jede Einheit) ein Isolationssatz bis zum Muskelversagen (RIR 0)** als RIR-Kalibrierung ... Bei Readiness C oder 3 entfällt er.\"",
+   "status": "reviewed",
+   "reviewed": "user, 09.11.2026 (D50-D61)",
+   "changed_after_review": "expected key form only (no rule change): plan_exercises asserted via plan_exercises_partial (same length, listed keys) after the runner fix"
+  },
+  {
+   "id": "applyReadiness-011",
+   "description": "C3 with a 1-set exercise: the exercise keeps its 1 set (never below 1)",
+   "input": {
+    "code": "C3",
+    "plan": {
+     "exercises": [
+      {
+       "slotId": "SL1",
+       "exerciseId": "EX_calf_raise",
+       "kind": "iso",
+       "sets": 1
+      }
+     ]
+    },
+    "params": {}
+   },
+   "expected": {
+    "modifier": {
+     "noTopSetIncrease": true,
+     "dropSetPerExercise": true
+    },
+    "gateRequired": false,
+    "plan_exercises_partial": [
+     {
+      "slotId": "SL1",
+      "sets": 1
+     }
+    ]
+   },
+   "source": "CLAUDE.md Prinzip 7: \"**C3** → je Übung 1 Satz streichen, Last halten.\"",
+   "status": "reviewed",
+   "decision": "D51 (user, 09.11.2026)",
+   "reviewed": "user, 09.11.2026 (D50-D61)",
+   "changed_after_review": "expected key form only (no rule change): plan_exercises asserted via plan_exercises_partial (same length, listed keys) after the runner fix"
+  },
+  {
+   "id": "applyReadiness-012",
+   "description": "C3 on an anchor (1 top + 2 back-off): one back-off is dropped, the top set stays",
+   "input": {
+    "code": "C3",
+    "plan": {
+     "exercises": [
+      {
+       "slotId": "SL1",
+       "exerciseId": "EX_bench_press",
+       "kind": "multi",
+       "sets": 3,
+       "roles": [
+        "top",
+        "backoff",
+        "backoff"
+       ]
+      }
+     ]
+    },
+    "params": {}
+   },
+   "expected": {
+    "modifier": {
+     "noTopSetIncrease": true,
+     "dropSetPerExercise": true
+    },
+    "gateRequired": false,
+    "plan_exercises_partial": [
+     {
+      "slotId": "SL1",
+      "sets": 2,
+      "roles": [
+       "top",
+       "backoff"
+      ]
+     }
+    ]
+   },
+   "source": "CLAUDE.md Prinzip 7: \"**C3** → je Übung 1 Satz streichen, Last halten.\"",
+   "status": "reviewed",
+   "decision": "D51 (user, 09.11.2026)",
+   "reviewed": "user, 09.11.2026 (D50-D61)",
+   "changed_after_review": "expected key form only (no rule change): plan_exercises asserted via plan_exercises_partial (same length, listed keys) after the runner fix"
+  }
+ ]
+}

@@ -1,0 +1,182 @@
+// @ts-check
+'use strict';
+/**
+ * RM-09 validatePlan: code validators for an LLM/horizon plan (D57, D71).
+ * Output {ok, issues, warnings}; `ok` depends on issues only. All numbers come from `params`.
+ * Weekly volume of other days is taken from `ctx.weekVolume` as given; nothing is read from files.
+ */
+// Node: require; Apps Script/browser: the functions are globals of the concatenated build (D8).
+const deps = typeof require === 'function'
+  ? { ...require('./estimateMinutes'), ...require('./deloadSets'), ...require('./volumeWeek') }
+  : { estimateMinutes, dayKind, exerciseIssues, volumeWeek, weekCapKey };
+
+/**
+ * @typedef {{code:string, group?:string, exercise?:string, msg:string}} Issue
+ * @typedef {{exerciseId:string, kind?:'multi'|'iso', sets:any, supersetGroup?:string|null, weight?:number, reps?:number, repRange?:{min:number,max:number}, plateStep?:number}} Ex
+ * @typedef {{date?:string, weekday:string, exercises:Ex[], anchors?:string[]}} Session
+ * @typedef {{kind?:string, sessions:Session[]}} Plan
+ */
+
+/** @param {any} v */
+const validSets = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+
+const PLAN_WEEK = '2000-01-07'; // synthetic Friday: the plan is one pseudo week, rows carry it as Week_Start
+const PLAN_DAY0 = Date.UTC(2000, 0, 7);
+const MS_PER_DAY = 86400000;
+const isoDay = (/** @type {number} */ i) => new Date(PLAN_DAY0 + i * MS_PER_DAY).toISOString().slice(0, 10);
+
+/**
+ * Fractional sets of a plan through volumeWeek (one counting rule, D8): one legacy_exercise row per planned
+ * exercise on a synthetic day per session; no RIR = counts as hard. Unmapped exercises are skipped.
+ * @param {Plan} plan @param {any} exerciseMap @param {Record<string, any>} params
+ */
+function planVolume(plan, exerciseMap, params) {
+  /** @type {Record<string, {direct:string[], indirect:string[]}>} */
+  const map = {};
+  const rows = [];
+  plan.sessions.forEach((s, i) => {
+    for (const ex of s.exercises) {
+      const m = exerciseMap[ex.exerciseId];
+      if (!m || m.Mapping_Status !== 'mapped' || !validSets(ex.sets)) continue;
+      map[ex.exerciseId] = { direct: m.direct || [], indirect: m.indirect || [] };
+      rows.push({ Granularity: 'legacy_exercise', Date: isoDay(i), Exercise_ID: ex.exerciseId, Sets_Count: ex.sets, Week_Start: PLAN_WEEK });
+    }
+  });
+  const r = deps.volumeWeek({ rows, aliasMap: {}, exerciseMap: map, weekStart: PLAN_WEEK }, params);
+  return { byGroup: r.byGroup, sessionFlags: r.flags.filter((f) => f.type === 'group_over_session_cap') };
+}
+
+/**
+ * @param {{plan:Plan, ctx:any}} input
+ * @param {Record<string, number>} params
+ * @returns {{ok:boolean, issues:Issue[], warnings:{code:string, msg:string}[]}}
+ */
+function validatePlan(input, params) {
+  const { plan, ctx } = input;
+  const map = ctx.exerciseMap || {};
+  /** @type {Issue[]} */
+  const issues = [];
+  /** @type {{code:string, msg:string}[]} */
+  const warnings = [];
+  const isWeek = plan.kind === 'week';
+  const isDeload = !!(ctx.flags && ctx.flags.deload);
+
+  // Per exercise: schema, catalogue, cardio/Hyrox, warm-up.
+  for (const s of plan.sessions) {
+    for (const ex of s.exercises) {
+      const id = ex.exerciseId;
+      if (!validSets(ex.sets)) issues.push({ code: 'sets_not_number', exercise: id, msg: `${id}: sets must be a number, got ${JSON.stringify(ex.sets)}` });
+      const m = map[id];
+      if (!m || m.Mapping_Status !== 'mapped') {
+        issues.push({ code: 'unmapped_exercise', exercise: id, msg: `${id}: not in the exercise catalogue` });
+        continue;
+      }
+      if (m.Category === 'cardio' || m.Category === 'hyrox') issues.push({ code: 'cardio_or_hyrox', exercise: id, msg: `${id}: cardio/Hyrox exercises are not allowed` });
+      if (m.Is_Warmup) issues.push({ code: 'warmup_line', exercise: id, msg: `${id}: no dedicated warm-up lines in the plan` });
+    }
+  }
+
+  // Session checks: group cap per session (core groups only, like volumeWeek), time, hard preferences.
+  const vol = planVolume(plan, map, { ...params, core_groups: ctx.coreGroups });
+  for (const f of vol.sessionFlags) {
+    const s = plan.sessions[(Date.parse(f.date) - PLAN_DAY0) / MS_PER_DAY];
+    issues.push({ code: 'group_over_session_cap', group: f.group, msg: `${f.group}: ${f.value} sets on ${s ? s.weekday : f.date} exceed the session cap ${f.cap}` });
+  }
+  for (const s of plan.sessions) {
+    const timed = s.exercises
+      .filter((e) => validSets(e.sets))
+      .map((e) => {
+        const m = map[e.exerciseId];
+        const kind = e.kind || (m && (m.indirect || []).length ? 'multi' : 'iso');
+        return { ...e, kind, sets: e.sets };
+      });
+    if (deps.dayKind(s.weekday)) {
+      const est = deps.estimateMinutes({ plan: { exercises: timed }, weekday: s.weekday }, params);
+      const budget = ctx.dayBudgetMin && ctx.dayBudgetMin[s.weekday];
+      const limit = typeof budget === 'number' ? Math.min(budget, est.cap) : est.cap; // budget never above the cap
+      if (est.minutes > limit) issues.push({ code: 'over_time', msg: `${s.weekday}: estimated ${est.minutes} min exceeds ${limit} min` });
+    } else {
+      issues.push({ code: 'unknown_weekday', msg: `${JSON.stringify(s.weekday)} is not a weekday name` });
+    }
+
+    for (const pref of ctx.preferences || []) {
+      if (!pref.Active || pref.Priority !== 'hard' || !pref.Rule_Json || pref.Rule_Json.in_superset !== 'dumbbell_only') continue;
+      for (const ex of s.exercises) {
+        const m = map[ex.exerciseId];
+        if (!m || !ex.supersetGroup) continue;
+        const inScope = pref.Scope_Type === 'family' ? m.Family === pref.Scope_Value : ex.exerciseId === pref.Scope_Value;
+        if (inScope && m.Equipment_Type !== 'dumbbell') issues.push({ code: 'preference_violation', exercise: ex.exerciseId, msg: pref.Text_DE || pref.Rule_ID });
+      }
+    }
+  }
+
+  // Week sums per core group: lower bound only for a full week and only without a cap (D71).
+  const sums = vol.byGroup;
+  for (const g of ctx.coreGroups || []) {
+    const n = (sums[g] || 0) + ((ctx.weekVolume && ctx.weekVolume[g]) || 0);
+    const capKey = deps.weekCapKey(g);
+    if (capKey in params) {
+      if (n > params[capKey]) issues.push({ code: 'group_over_week_cap', group: g, msg: `${g}: ${n} sets exceed the weekly cap ${params[capKey]}` });
+      continue;
+    }
+    if (n > params['corridor.ok.max']) issues.push({ code: 'group_over_week_cap', group: g, msg: `${g}: ${n} sets above corridor ${params['corridor.ok.max']}` });
+    if (isWeek && !isDeload && n < params['corridor.ok.min']) issues.push({ code: 'week_below_corridor', group: g, msg: `${g}: ${n} sets below corridor ${params['corridor.ok.min']}` });
+  }
+
+  // No progression while pain_mode.
+  if (ctx.gateState && ctx.gateState.mode === 'pain_mode') {
+    for (const s of plan.sessions) {
+      for (const ex of s.exercises) {
+        const last = ctx.lastLoads && ctx.lastLoads[ex.exerciseId];
+        if (last && typeof ex.weight === 'number' && ex.weight > last.weight) issues.push({ code: 'pain_mode_progression', exercise: ex.exerciseId, msg: `${ex.exerciseId}: ${ex.weight} kg above last load ${last.weight} kg in pain mode` });
+      }
+    }
+  }
+
+  // Deload (D74): no set cut; weight lowered by deload.load.pct, reps raised by deload.reps.add, per exercise.
+  if (isDeload && ctx.basePlan) {
+    for (const s of plan.sessions) {
+      const bs = ctx.basePlan.sessions.find((x) => (s.date ? x.date === s.date : x.weekday === s.weekday));
+      for (const ex of s.exercises) {
+        const b = (bs && bs.exercises.find((x) => x.exerciseId === ex.exerciseId))
+          || ctx.basePlan.sessions.flatMap((x) => x.exercises).find((x) => x.exerciseId === ex.exerciseId);
+        if (!b) continue;
+        for (const code of deps.exerciseIssues(b, ex, params)) {
+          issues.push({ code: 'deload_' + code, exercise: ex.exerciseId, msg: `${ex.exerciseId}: deload rule violated (${code})` });
+        }
+      }
+      // An exercise of the base session that is gone from the matched session = all its sets cut.
+      for (const b of (bs && bs.exercises) || []) {
+        if (!s.exercises.some((x) => x.exerciseId === b.exerciseId)) issues.push({ code: 'deload_sets_cut', exercise: b.exerciseId, msg: `${b.exerciseId}: dropped from the deload session (sets cut)` });
+      }
+    }
+    if (isWeek) { // a base session that is missing from a full-week deload plan
+      for (const bs of ctx.basePlan.sessions) {
+        if (plan.sessions.some((s) => (s.date ? s.date === bs.date : s.weekday === bs.weekday))) continue;
+        for (const b of bs.exercises) issues.push({ code: 'deload_sets_cut', exercise: b.exerciseId, msg: `${b.exerciseId}: session ${bs.date || bs.weekday} missing from the deload plan (sets cut)` });
+      }
+    }
+  }
+
+  // Anchors of the base plan must stay in their session.
+  if (ctx.basePlan) {
+    for (const bs of ctx.basePlan.sessions) {
+      const cur = plan.sessions.find((s) => s.date === bs.date);
+      for (const a of bs.anchors || []) {
+        if (!cur || !cur.exercises.some((e) => e.exerciseId === a)) issues.push({ code: 'anchor_changed', exercise: a, msg: `${a}: anchor of ${bs.date} dropped or replaced` });
+      }
+    }
+  }
+
+  // Soft warnings (full week only): pull directions and overhead triceps.
+  if (isWeek) {
+    const meta = plan.sessions.flatMap((s) => s.exercises).map((e) => map[e.exerciseId] || {});
+    if (!meta.some((m) => m.Pull_Pattern === 'vertical')) warnings.push({ code: 'no_vertical_pull', msg: 'no vertical pull in the week' });
+    if (!meta.some((m) => m.Pull_Pattern === 'horizontal')) warnings.push({ code: 'no_horizontal_pull', msg: 'no horizontal pull in the week' });
+    if (!meta.some((m) => m.Overhead_Triceps)) warnings.push({ code: 'no_overhead_triceps', msg: 'no overhead triceps exercise in the week' });
+  }
+
+  return { ok: issues.length === 0, issues, warnings };
+}
+
+if (typeof module !== 'undefined') module.exports = { validatePlan };

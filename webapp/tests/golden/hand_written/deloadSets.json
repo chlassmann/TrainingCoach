@@ -1,0 +1,995 @@
+{
+  "function": "deloadSets",
+  "contract": "RM-07",
+  "written_by": "hand (MIG-21), from rule text, not from code; rewritten for D74",
+  "conventions": [
+    "Keys present in `expected` are asserted exactly; output keys absent from `expected` are not asserted.",
+    "`*_include`: every listed object must match (partially: listed keys only) some element of the output list; extra elements are allowed and the list length is NOT checked. `*_exclude`: no element may match.",
+    "`<key>_partial` (opt-in): output[key] is compared partially. Objects: every expected key must match, extra output keys are allowed, recursive. Arrays: same length, elementwise partial. Without the suffix the comparison is exact (nested objects too).",
+    "`params` holds only the RuleParams keys (migration/seed_rules.py RULE_PARAMS) the case depends on. D74 keys: deload.load.pct (0.2) and deload.reps.add (2); both numbers are proposed defaults, not yet confirmed by the user.",
+    "Dates are ISO (storage format, D33). Weights in kg as numbers; `Weight_Raw` keeps the typed text.",
+    "status `blocked` = rule ambiguous or sources conflict; `expected` is empty and `open_question` names the entry in coach.md.",
+    "D74 (overrides D56/D73): a deload does NOT cut sets; it lowers the weight and raises the repetitions. deloadSets: a weight above lastTopWeight is capped first, then weight = nearest plate step (exercise.plateStep, default 2.5) of weight x (1 - deload.load.pct); reps = reps + deload.reps.add (a repRange raises both ends); sets unchanged. `input.call` selects `deloadSets` or `checkDeload`. deloadSets output: plan_exercises, group_sets {group: total sets}, invariants (named properties: sets_unchanged, checkDeload_ok, top_weight_lte_lastTopWeight).",
+    "`checkDeload` input {before, after} (exercise lists matched by exerciseId); returns {ok, issues:[{code, exerciseId}]}; codes: sets_cut (after.sets < before.sets), load_not_reduced (after.weight > nearest-step(before.weight x (1 - pct))), reps_not_raised (after.reps < before.reps + add); `ok` = no issues."
+  ],
+  "cases": [
+    {
+      "id": "deloadSets-001",
+      "description": "deloadSets: sets unchanged for every exercise and group (no set cut, D74); weights x0.8 and reps +2 (proposed defaults)",
+      "input": {
+        "call": "deloadSets",
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_bench_press",
+              "group": "Chest",
+              "sets": 4,
+              "weight": 80,
+              "reps": 8,
+              "lastTopWeight": 80,
+              "anchorTopSet": true
+            },
+            {
+              "exerciseId": "EX_incline_db_press",
+              "group": "Chest",
+              "sets": 4,
+              "weight": 30,
+              "reps": 10
+            },
+            {
+              "exerciseId": "EX_row",
+              "group": "Back",
+              "sets": 5,
+              "weight": 60,
+              "reps": 10
+            }
+          ]
+        },
+        "weekVolume": {},
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "group_sets": {
+          "Chest": 8,
+          "Back": 5
+        },
+        "plan_exercises": [
+          {
+            "exerciseId": "EX_bench_press",
+            "group": "Chest",
+            "sets": 4,
+            "weight": 65,
+            "reps": 10,
+            "lastTopWeight": 80,
+            "anchorTopSet": true
+          },
+          {
+            "exerciseId": "EX_incline_db_press",
+            "group": "Chest",
+            "sets": 4,
+            "weight": 25,
+            "reps": 12
+          },
+          {
+            "exerciseId": "EX_row",
+            "group": "Back",
+            "sets": 5,
+            "weight": 47.5,
+            "reps": 12
+          }
+        ],
+        "invariants": [
+          "sets_unchanged",
+          "checkDeload_ok",
+          "top_weight_lte_lastTopWeight"
+        ]
+      },
+      "source": "D74: \"A deload does NOT cut sets. It lowers the weight and raises the repetitions.\" (user 09.11.2026: don't cut sets for deload but only weight; repetitions go up). Values 0.2 / +2 are proposed defaults.",
+      "status": "draft",
+      "decision": "D74",
+      "changed_after_review": "D74 deload rule (lower load, raise reps, no set cut) replaces the D56/D73 set cut; cases rewritten after review"
+    },
+    {
+      "id": "deloadSets-002",
+      "description": "deloadSets: 100 kg, step 2.5 -> 80 (x0.8; depends on proposed deload.load.pct 0.2)",
+      "input": {
+        "call": "deloadSets",
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_squat",
+              "group": "Quads",
+              "sets": 3,
+              "weight": 100,
+              "reps": 6,
+              "plateStep": 2.5
+            }
+          ]
+        },
+        "weekVolume": {},
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "plan_exercises_partial": [
+          {
+            "exerciseId": "EX_squat",
+            "weight": 80
+          }
+        ]
+      },
+      "source": "D74: \"A deload does NOT cut sets. It lowers the weight and raises the repetitions.\" (user 09.11.2026: don't cut sets for deload but only weight; repetitions go up). Values 0.2 / +2 are proposed defaults.",
+      "status": "draft",
+      "decision": "D74",
+      "changed_after_review": "D74 deload rule (lower load, raise reps, no set cut) replaces the D56/D73 set cut; cases rewritten after review"
+    },
+    {
+      "id": "deloadSets-003",
+      "description": "deloadSets: 62.5 kg -> 50 (x0.8 exact; depends on proposed pct 0.2)",
+      "input": {
+        "call": "deloadSets",
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_ohp",
+              "group": "Front Delts",
+              "sets": 3,
+              "weight": 62.5,
+              "reps": 8,
+              "plateStep": 2.5
+            }
+          ]
+        },
+        "weekVolume": {},
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "plan_exercises_partial": [
+          {
+            "exerciseId": "EX_ohp",
+            "weight": 50
+          }
+        ]
+      },
+      "source": "D74: \"A deload does NOT cut sets. It lowers the weight and raises the repetitions.\" (user 09.11.2026: don't cut sets for deload but only weight; repetitions go up). Values 0.2 / +2 are proposed defaults.",
+      "status": "draft",
+      "decision": "D74",
+      "changed_after_review": "D74 deload rule (lower load, raise reps, no set cut) replaces the D56/D73 set cut; cases rewritten after review"
+    },
+    {
+      "id": "deloadSets-004",
+      "description": "deloadSets: 72.5 kg x0.8 = 58 -> nearest 2.5 step = 57.5 (depends on proposed pct 0.2)",
+      "input": {
+        "call": "deloadSets",
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_rdl",
+              "group": "Hamstrings",
+              "sets": 3,
+              "weight": 72.5,
+              "reps": 8,
+              "plateStep": 2.5
+            }
+          ]
+        },
+        "weekVolume": {},
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "plan_exercises_partial": [
+          {
+            "exerciseId": "EX_rdl",
+            "weight": 57.5
+          }
+        ]
+      },
+      "source": "D74: \"A deload does NOT cut sets. It lowers the weight and raises the repetitions.\" (user 09.11.2026: don't cut sets for deload but only weight; repetitions go up). Values 0.2 / +2 are proposed defaults.",
+      "status": "draft",
+      "decision": "D74",
+      "changed_after_review": "D74 deload rule (lower load, raise reps, no set cut) replaces the D56/D73 set cut; cases rewritten after review"
+    },
+    {
+      "id": "deloadSets-005",
+      "description": "deloadSets: no plateStep field uses default step 2.5 (72.5 -> 57.5; proposed pct 0.2)",
+      "input": {
+        "call": "deloadSets",
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_rdl",
+              "group": "Hamstrings",
+              "sets": 3,
+              "weight": 72.5,
+              "reps": 8
+            }
+          ]
+        },
+        "weekVolume": {},
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "plan_exercises_partial": [
+          {
+            "exerciseId": "EX_rdl",
+            "weight": 57.5
+          }
+        ]
+      },
+      "source": "D74: \"A deload does NOT cut sets. It lowers the weight and raises the repetitions.\" (user 09.11.2026: don't cut sets for deload but only weight; repetitions go up). Values 0.2 / +2 are proposed defaults.",
+      "status": "draft",
+      "decision": "D74",
+      "changed_after_review": "D74 deload rule (lower load, raise reps, no set cut) replaces the D56/D73 set cut; cases rewritten after review"
+    },
+    {
+      "id": "deloadSets-006",
+      "description": "deloadSets: plateStep 5 machine, 90 kg x0.8 = 72 -> nearest step 5 = 70 (proposed pct 0.2)",
+      "input": {
+        "call": "deloadSets",
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_leg_press",
+              "group": "Quads",
+              "sets": 3,
+              "weight": 90,
+              "reps": 10,
+              "plateStep": 5
+            }
+          ]
+        },
+        "weekVolume": {},
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "plan_exercises_partial": [
+          {
+            "exerciseId": "EX_leg_press",
+            "weight": 70
+          }
+        ]
+      },
+      "source": "D74: \"A deload does NOT cut sets. It lowers the weight and raises the repetitions.\" (user 09.11.2026: don't cut sets for deload but only weight; repetitions go up). Values 0.2 / +2 are proposed defaults.",
+      "status": "draft",
+      "decision": "D74",
+      "changed_after_review": "D74 deload rule (lower load, raise reps, no set cut) replaces the D56/D73 set cut; cases rewritten after review"
+    },
+    {
+      "id": "deloadSets-007",
+      "description": "deloadSets: reps +2 (8 -> 10; depends on proposed deload.reps.add 2)",
+      "input": {
+        "call": "deloadSets",
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_bench_press",
+              "group": "Chest",
+              "sets": 4,
+              "weight": 80,
+              "reps": 8
+            }
+          ]
+        },
+        "weekVolume": {},
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "plan_exercises_partial": [
+          {
+            "exerciseId": "EX_bench_press",
+            "reps": 10
+          }
+        ]
+      },
+      "source": "D74: \"A deload does NOT cut sets. It lowers the weight and raises the repetitions.\" (user 09.11.2026: don't cut sets for deload but only weight; repetitions go up). Values 0.2 / +2 are proposed defaults.",
+      "status": "draft",
+      "decision": "D74",
+      "changed_after_review": "D74 deload rule (lower load, raise reps, no set cut) replaces the D56/D73 set cut; cases rewritten after review"
+    },
+    {
+      "id": "deloadSets-008",
+      "description": "deloadSets: repRange 8-12 raises both ends to 10-14 (proposed +2)",
+      "input": {
+        "call": "deloadSets",
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_curl",
+              "group": "Biceps",
+              "sets": 3,
+              "weight": 20,
+              "repRange": {
+                "min": 8,
+                "max": 12
+              }
+            }
+          ]
+        },
+        "weekVolume": {},
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "plan_exercises_partial": [
+          {
+            "exerciseId": "EX_curl",
+            "repRange": {
+              "min": 10,
+              "max": 14
+            }
+          }
+        ]
+      },
+      "source": "D74: \"A deload does NOT cut sets. It lowers the weight and raises the repetitions.\" (user 09.11.2026: don't cut sets for deload but only weight; repetitions go up). Values 0.2 / +2 are proposed defaults.",
+      "status": "draft",
+      "decision": "D74",
+      "changed_after_review": "D74 deload rule (lower load, raise reps, no set cut) replaces the D56/D73 set cut; cases rewritten after review"
+    },
+    {
+      "id": "deloadSets-009",
+      "description": "deloadSets: planned top set 82.5 above lastTopWeight 80 is capped first, then x0.8 = 64 -> 65 (not 66; proposed pct 0.2), sets stay 4",
+      "input": {
+        "call": "deloadSets",
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_bench_press",
+              "group": "Chest",
+              "sets": 4,
+              "weight": 82.5,
+              "reps": 8,
+              "lastTopWeight": 80,
+              "anchorTopSet": true
+            }
+          ]
+        },
+        "weekVolume": {},
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "invariants": [
+          "sets_unchanged",
+          "checkDeload_ok",
+          "top_weight_lte_lastTopWeight"
+        ],
+        "plan_exercises_partial": [
+          {
+            "exerciseId": "EX_bench_press",
+            "weight": 65,
+            "sets": 4
+          }
+        ]
+      },
+      "source": "D74: \"A deload does NOT cut sets. It lowers the weight and raises the repetitions.\" (user 09.11.2026: don't cut sets for deload but only weight; repetitions go up). Values 0.2 / +2 are proposed defaults.",
+      "status": "draft",
+      "decision": "D74",
+      "changed_after_review": "D74 deload rule (lower load, raise reps, no set cut) replaces the D56/D73 set cut; cases rewritten after review"
+    },
+    {
+      "id": "deloadSets-010",
+      "description": "deloadSets: 1-set exercise keeps its 1 set; weight 40 -> 32 -> 32.5, reps +2 (proposed defaults)",
+      "input": {
+        "call": "deloadSets",
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_calf_raise",
+              "group": "Calves",
+              "sets": 1,
+              "weight": 40,
+              "reps": 12
+            }
+          ]
+        },
+        "weekVolume": {},
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "group_sets": {
+          "Calves": 1
+        },
+        "plan_exercises": [
+          {
+            "exerciseId": "EX_calf_raise",
+            "group": "Calves",
+            "sets": 1,
+            "weight": 32.5,
+            "reps": 14
+          }
+        ]
+      },
+      "source": "D74: \"A deload does NOT cut sets. It lowers the weight and raises the repetitions.\" (user 09.11.2026: don't cut sets for deload but only weight; repetitions go up). Values 0.2 / +2 are proposed defaults.",
+      "status": "draft",
+      "decision": "D74",
+      "changed_after_review": "D74 deload rule (lower load, raise reps, no set cut) replaces the D56/D73 set cut; cases rewritten after review"
+    },
+    {
+      "id": "deloadSets-011",
+      "description": "checkDeload ok: sets same, bench 100 -> 80, row 60 -> 47.5, reps +2 (proposed defaults 0.2 / +2)",
+      "input": {
+        "call": "checkDeload",
+        "before": [
+          {
+            "exerciseId": "EX_bench_press",
+            "group": "Chest",
+            "sets": 4,
+            "weight": 100,
+            "reps": 8
+          },
+          {
+            "exerciseId": "EX_row",
+            "group": "Back",
+            "sets": 3,
+            "weight": 60,
+            "reps": 10
+          }
+        ],
+        "after": [
+          {
+            "exerciseId": "EX_bench_press",
+            "group": "Chest",
+            "sets": 4,
+            "weight": 80,
+            "reps": 10
+          },
+          {
+            "exerciseId": "EX_row",
+            "group": "Back",
+            "sets": 3,
+            "weight": 47.5,
+            "reps": 12
+          }
+        ],
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "ok": true,
+        "issues": []
+      },
+      "source": "D74: \"A deload does NOT cut sets. It lowers the weight and raises the repetitions.\" (user 09.11.2026: don't cut sets for deload but only weight; repetitions go up). Values 0.2 / +2 are proposed defaults.",
+      "status": "draft",
+      "decision": "D74",
+      "changed_after_review": "D74 deload rule (lower load, raise reps, no set cut) replaces the D56/D73 set cut; cases rewritten after review"
+    },
+    {
+      "id": "deloadSets-012",
+      "description": "checkDeload sets_cut: bench 4 -> 3 sets (weight and reps fine)",
+      "input": {
+        "call": "checkDeload",
+        "before": [
+          {
+            "exerciseId": "EX_bench_press",
+            "group": "Chest",
+            "sets": 4,
+            "weight": 100,
+            "reps": 8
+          },
+          {
+            "exerciseId": "EX_row",
+            "group": "Back",
+            "sets": 3,
+            "weight": 60,
+            "reps": 10
+          }
+        ],
+        "after": [
+          {
+            "exerciseId": "EX_bench_press",
+            "group": "Chest",
+            "sets": 3,
+            "weight": 80,
+            "reps": 10
+          },
+          {
+            "exerciseId": "EX_row",
+            "group": "Back",
+            "sets": 3,
+            "weight": 47.5,
+            "reps": 12
+          }
+        ],
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "ok": false,
+        "issues": [
+          {
+            "code": "sets_cut",
+            "exerciseId": "EX_bench_press"
+          }
+        ]
+      },
+      "source": "D74: \"A deload does NOT cut sets. It lowers the weight and raises the repetitions.\" (user 09.11.2026: don't cut sets for deload but only weight; repetitions go up). Values 0.2 / +2 are proposed defaults.",
+      "status": "draft",
+      "decision": "D74",
+      "changed_after_review": "D74 deload rule (lower load, raise reps, no set cut) replaces the D56/D73 set cut; cases rewritten after review"
+    },
+    {
+      "id": "deloadSets-013",
+      "description": "checkDeload load_not_reduced: row stays 60 kg (must be <= nearest-step(60 x 0.8) = 47.5; proposed pct 0.2)",
+      "input": {
+        "call": "checkDeload",
+        "before": [
+          {
+            "exerciseId": "EX_bench_press",
+            "group": "Chest",
+            "sets": 4,
+            "weight": 100,
+            "reps": 8
+          },
+          {
+            "exerciseId": "EX_row",
+            "group": "Back",
+            "sets": 3,
+            "weight": 60,
+            "reps": 10
+          }
+        ],
+        "after": [
+          {
+            "exerciseId": "EX_bench_press",
+            "group": "Chest",
+            "sets": 4,
+            "weight": 80,
+            "reps": 10
+          },
+          {
+            "exerciseId": "EX_row",
+            "group": "Back",
+            "sets": 3,
+            "weight": 60,
+            "reps": 12
+          }
+        ],
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "ok": false,
+        "issues": [
+          {
+            "code": "load_not_reduced",
+            "exerciseId": "EX_row"
+          }
+        ]
+      },
+      "source": "D74: \"A deload does NOT cut sets. It lowers the weight and raises the repetitions.\" (user 09.11.2026: don't cut sets for deload but only weight; repetitions go up). Values 0.2 / +2 are proposed defaults.",
+      "status": "draft",
+      "decision": "D74",
+      "changed_after_review": "D74 deload rule (lower load, raise reps, no set cut) replaces the D56/D73 set cut; cases rewritten after review"
+    },
+    {
+      "id": "deloadSets-014",
+      "description": "checkDeload reps_not_raised: bench reps 8 -> 9 (< 8 + 2; proposed add 2)",
+      "input": {
+        "call": "checkDeload",
+        "before": [
+          {
+            "exerciseId": "EX_bench_press",
+            "group": "Chest",
+            "sets": 4,
+            "weight": 100,
+            "reps": 8
+          },
+          {
+            "exerciseId": "EX_row",
+            "group": "Back",
+            "sets": 3,
+            "weight": 60,
+            "reps": 10
+          }
+        ],
+        "after": [
+          {
+            "exerciseId": "EX_bench_press",
+            "group": "Chest",
+            "sets": 4,
+            "weight": 80,
+            "reps": 9
+          },
+          {
+            "exerciseId": "EX_row",
+            "group": "Back",
+            "sets": 3,
+            "weight": 47.5,
+            "reps": 12
+          }
+        ],
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "ok": false,
+        "issues": [
+          {
+            "code": "reps_not_raised",
+            "exerciseId": "EX_bench_press"
+          }
+        ]
+      },
+      "source": "D74: \"A deload does NOT cut sets. It lowers the weight and raises the repetitions.\" (user 09.11.2026: don't cut sets for deload but only weight; repetitions go up). Values 0.2 / +2 are proposed defaults.",
+      "status": "draft",
+      "decision": "D74",
+      "changed_after_review": "D74 deload rule (lower load, raise reps, no set cut) replaces the D56/D73 set cut; cases rewritten after review"
+    },
+    {
+      "id": "deloadSets-015",
+      "description": "checkDeload: unchanged exercise reports load_not_reduced and reps_not_raised, no sets_cut",
+      "input": {
+        "call": "checkDeload",
+        "before": [
+          {
+            "exerciseId": "EX_bench_press",
+            "group": "Chest",
+            "sets": 4,
+            "weight": 100,
+            "reps": 8
+          }
+        ],
+        "after": [
+          {
+            "exerciseId": "EX_bench_press",
+            "group": "Chest",
+            "sets": 4,
+            "weight": 100,
+            "reps": 8
+          }
+        ],
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "ok": false,
+        "issues": [
+          {
+            "code": "load_not_reduced",
+            "exerciseId": "EX_bench_press"
+          },
+          {
+            "code": "reps_not_raised",
+            "exerciseId": "EX_bench_press"
+          }
+        ]
+      },
+      "source": "D74: \"A deload does NOT cut sets. It lowers the weight and raises the repetitions.\" (user 09.11.2026: don't cut sets for deload but only weight; repetitions go up). Values 0.2 / +2 are proposed defaults.",
+      "status": "draft",
+      "decision": "D74",
+      "changed_after_review": "D74 deload rule (lower load, raise reps, no set cut) replaces the D56/D73 set cut; cases rewritten after review"
+    },
+    {
+      "id": "deloadSets-016",
+      "description": "checkDeload: 1-set exercise with unchanged sets passes when weight and reps follow the rule (proposed defaults)",
+      "input": {
+        "call": "checkDeload",
+        "before": [
+          {
+            "exerciseId": "EX_calf_raise",
+            "group": "Calves",
+            "sets": 1,
+            "weight": 40,
+            "reps": 12
+          }
+        ],
+        "after": [
+          {
+            "exerciseId": "EX_calf_raise",
+            "group": "Calves",
+            "sets": 1,
+            "weight": 32.5,
+            "reps": 14
+          }
+        ],
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "ok": true,
+        "issues": []
+      },
+      "source": "D74: \"A deload does NOT cut sets. It lowers the weight and raises the repetitions.\" (user 09.11.2026: don't cut sets for deload but only weight; repetitions go up). Values 0.2 / +2 are proposed defaults.",
+      "status": "draft",
+      "decision": "D74",
+      "changed_after_review": "D74 deload rule (lower load, raise reps, no set cut) replaces the D56/D73 set cut; cases rewritten after review"
+    },
+    {
+      "id": "deloadSets-017",
+      "description": "checkDeload with plateStep 5: 90 kg -> 70 passes, 75 fails (limit nearest-step(72) = 70; proposed pct 0.2)",
+      "input": {
+        "call": "checkDeload",
+        "before": [
+          {
+            "exerciseId": "EX_leg_press",
+            "group": "Quads",
+            "sets": 3,
+            "weight": 90,
+            "reps": 10,
+            "plateStep": 5
+          },
+          {
+            "exerciseId": "EX_hack",
+            "group": "Quads",
+            "sets": 3,
+            "weight": 90,
+            "reps": 10,
+            "plateStep": 5
+          }
+        ],
+        "after": [
+          {
+            "exerciseId": "EX_leg_press",
+            "group": "Quads",
+            "sets": 3,
+            "weight": 70,
+            "reps": 12,
+            "plateStep": 5
+          },
+          {
+            "exerciseId": "EX_hack",
+            "group": "Quads",
+            "sets": 3,
+            "weight": 75,
+            "reps": 12,
+            "plateStep": 5
+          }
+        ],
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "ok": false,
+        "issues": [
+          {
+            "code": "load_not_reduced",
+            "exerciseId": "EX_hack"
+          }
+        ]
+      },
+      "source": "D74: \"A deload does NOT cut sets. It lowers the weight and raises the repetitions.\" (user 09.11.2026: don't cut sets for deload but only weight; repetitions go up). Values 0.2 / +2 are proposed defaults.",
+      "status": "draft",
+      "decision": "D74",
+      "changed_after_review": "D74 deload rule (lower load, raise reps, no set cut) replaces the D56/D73 set cut; cases rewritten after review"
+    },
+    {
+      "id": "deloadSets-018",
+      "description": "Assisted pull-up (weight -20 = 20 kg assistance): deload adds assistance (-25), never removes it",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_assisted_pullup",
+              "group": "Back",
+              "sets": 3,
+              "weight": -20,
+              "reps": 8,
+              "plateStep": 2.5
+            }
+          ]
+        },
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "plan_exercises_partial": [
+          {
+            "weight": -25,
+            "reps": 10,
+            "sets": 3
+          }
+        ]
+      },
+      "source": "D66 assisted = negative weight; D74 lower the load",
+      "status": "draft",
+      "decision": "D75",
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed"
+    },
+    {
+      "id": "deloadSets-019",
+      "description": "checkDeload assisted: -20 -> -20 fails (load_not_reduced), -20 -> -25 passes",
+      "input": {
+        "call": "checkDeload",
+        "before": [
+          {
+            "exerciseId": "EX_a1",
+            "group": "Back",
+            "sets": 3,
+            "weight": -20,
+            "reps": 8,
+            "plateStep": 2.5
+          },
+          {
+            "exerciseId": "EX_a2",
+            "group": "Back",
+            "sets": 3,
+            "weight": -20,
+            "reps": 8,
+            "plateStep": 2.5
+          }
+        ],
+        "after": [
+          {
+            "exerciseId": "EX_a1",
+            "group": "Back",
+            "sets": 3,
+            "weight": -20,
+            "reps": 10,
+            "plateStep": 2.5
+          },
+          {
+            "exerciseId": "EX_a2",
+            "group": "Back",
+            "sets": 3,
+            "weight": -25,
+            "reps": 10,
+            "plateStep": 2.5
+          }
+        ],
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "ok": false,
+        "issues": [
+          {
+            "code": "load_not_reduced",
+            "exerciseId": "EX_a1"
+          }
+        ]
+      },
+      "source": "D74",
+      "status": "draft",
+      "decision": "D75",
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed"
+    },
+    {
+      "id": "deloadSets-020",
+      "description": "checkDeload: an exercise dropped from the deload plan counts as sets_cut",
+      "input": {
+        "call": "checkDeload",
+        "before": [
+          {
+            "exerciseId": "EX_lat",
+            "group": "Side Delts",
+            "sets": 4,
+            "weight": 10,
+            "reps": 12
+          },
+          {
+            "exerciseId": "EX_bench",
+            "group": "Chest",
+            "sets": 3,
+            "weight": 80,
+            "reps": 8
+          }
+        ],
+        "after": [
+          {
+            "exerciseId": "EX_bench",
+            "group": "Chest",
+            "sets": 3,
+            "weight": 64,
+            "reps": 10
+          }
+        ],
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 2.5
+        }
+      },
+      "expected": {
+        "ok": false,
+        "issues": [
+          {
+            "code": "sets_cut",
+            "exerciseId": "EX_lat"
+          }
+        ]
+      },
+      "source": "D74: a deload does not cut sets",
+      "status": "draft",
+      "decision": "D75",
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed"
+    },
+    {
+      "id": "deloadSets-021",
+      "description": "No plateStep on the exercise: default step comes from RuleParams plate.step.default (5) -> 77.5 x 0.8 = 62 -> 60",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_x",
+              "group": "Quads",
+              "sets": 3,
+              "weight": 77.5,
+              "reps": 10
+            }
+          ]
+        },
+        "params": {
+          "deload.load.pct": 0.2,
+          "deload.reps.add": 2,
+          "plate.step.default": 5
+        }
+      },
+      "expected": {
+        "plan_exercises_partial": [
+          {
+            "weight": 60,
+            "reps": 12
+          }
+        ]
+      },
+      "source": "MIG-12: no numeric rule constants in code",
+      "status": "draft",
+      "decision": "D75",
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed"
+    }
+  ]
+}
