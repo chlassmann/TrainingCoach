@@ -3002,8 +3002,9 @@
         ]
       },
       "source": "docs/webapp/decided_rules.md D69: (d) corridor check uses 10-20 (12-16 target only), raised only for a completed week, running week gets `partial:true`; RM-01: calves are exempt from the corridor (upper cap only)",
-      "status": "draft",
-      "note": "written by Claude from D69, not yet coach-reviewed"
+      "status": "reviewed",
+      "note": "written by Claude from D69, not yet coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
     },
     {
       "id": "volumeWeek-018",
@@ -3432,8 +3433,9 @@
         ]
       },
       "source": "docs/webapp/decided_rules.md D69: (d) corridor check uses 10-20 (12-16 target only), raised only for a completed week, running week gets `partial:true`",
-      "status": "draft",
-      "note": "written by Claude from D69, not yet coach-reviewed"
+      "status": "reviewed",
+      "note": "written by Claude from D69, not yet coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
     },
     {
       "id": "volumeWeek-019",
@@ -3560,8 +3562,9 @@
         ]
       },
       "source": "docs/webapp/decided_rules.md D69: (d) corridor check uses 10-20 (12-16 target only), raised only for a completed week, running week gets `partial:true`",
-      "status": "draft",
-      "note": "written by Claude from D69, not yet coach-reviewed"
+      "status": "reviewed",
+      "note": "written by Claude from D69, not yet coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
     },
     {
       "id": "volumeWeek-020",
@@ -3687,8 +3690,9 @@
         ]
       },
       "source": "docs/webapp/decided_rules.md D69: (d) corridor check uses 10-20 (12-16 target only), raised only for a completed week, running week gets `partial:true`",
-      "status": "draft",
-      "note": "written by Claude from D69, not yet coach-reviewed"
+      "status": "reviewed",
+      "note": "written by Claude from D69, not yet coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
     },
     {
       "id": "volumeWeek-021",
@@ -3815,8 +3819,9 @@
         ]
       },
       "source": "docs/webapp/decided_rules.md D69: (d) corridor check uses 10-20 (12-16 target only), raised only for a completed week, running week gets `partial:true`",
-      "status": "draft",
-      "note": "written by Claude from D69, not yet coach-reviewed"
+      "status": "reviewed",
+      "note": "written by Claude from D69, not yet coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
     },
     {
       "id": "volumeWeek-022",
@@ -3944,8 +3949,9 @@
         ]
       },
       "source": "docs/webapp/decided_rules.md D69: (b) resolve by `Exercise_ID`, `aliasMap` fallback for typed names",
-      "status": "draft",
-      "note": "written by Claude from D69, not yet coach-reviewed"
+      "status": "reviewed",
+      "note": "written by Claude from D69, not yet coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
     },
     {
       "id": "volumeWeek-023",
@@ -4070,8 +4076,9 @@
         }
       },
       "source": "docs/webapp/decided_rules.md D69: (f) volumeWeek also ignores superseded rows",
-      "status": "draft",
-      "note": "written by Claude from D69, not yet coach-reviewed"
+      "status": "reviewed",
+      "note": "written by Claude from D69, not yet coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
     },
     {
       "id": "volumeWeek-024",
@@ -4286,9 +4293,10 @@
         ]
       },
       "source": "tools/training_tools.py volume(): g in CORE and v > SESSION_CAP; muscle_map.md: Front Delts kein eigenes Ziel",
-      "status": "draft",
+      "status": "reviewed",
       "decision": "D75",
-      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed"
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
     },
     {
       "id": "volumeWeek-025",
@@ -4501,9 +4509,10 @@
         ]
       },
       "source": "D69 default when the adapter passes no core list",
-      "status": "draft",
+      "status": "reviewed",
       "decision": "D75",
-      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed"
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
     }
   ]
 }

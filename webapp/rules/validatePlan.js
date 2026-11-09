@@ -133,7 +133,7 @@ function validatePlan(input, params) {
     }
   }
 
-  // Deload (D74): no set cut; weight lowered by deload.load.pct, reps raised by deload.reps.add, per exercise.
+  // Deload (D74): no set cut; weight lowered by deload.load.pct, reps raised by deload.reps.add.min..max (cap deload.reps.cap), per exercise.
   if (isDeload && ctx.basePlan) {
     for (const s of plan.sessions) {
       const bs = ctx.basePlan.sessions.find((x) => (s.date ? x.date === s.date : x.weekday === s.weekday));

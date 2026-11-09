@@ -1,324 +1,324 @@
 {
- "function": "parseWeight",
- "contract": "RM-11",
- "written_by": "hand (MIG-21), from rule text, not from code",
- "conventions": [
-  "Keys present in `expected` are asserted exactly; output keys absent from `expected` are not asserted.",
-  "`*_include`: every listed object must match (partially: listed keys only) some element of the output list; extra elements are allowed and the list length is NOT checked. `*_exclude`: no element may match.",
-  "`<key>_partial` (opt-in): output[key] is compared partially. Objects: every expected key must match, extra output keys are allowed, recursive. Arrays: same length, elementwise partial. Without the suffix the comparison is exact (nested objects too).",
-  "`params` holds only the RuleParams keys (migration/seed_rules.py RULE_PARAMS) the case depends on; values equal the seed.",
-  "Dates are ISO (storage format, D33). Weights in kg as numbers; `Weight_Raw` keeps the typed text.",
-  "status `blocked` = rule ambiguous or sources conflict; `expected` is empty and `open_question` names the entry in coach.md.",
-  "Not in the MIG-21 function list but hand-written per 05 RM table intro; covers 'bare - is empty' and the decimal-comma pitfall."
- ],
- "cases": [
-  {
-   "id": "parseWeight-001",
-   "description": "Decimal comma '62,5' -> 62.5 ok",
-   "input": {
-    "raw": "62,5",
-    "assistedOk": false,
-    "params": {
-     "weight.range.min": -100,
-     "weight.range.max": 500
+  "function": "parseWeight",
+  "contract": "RM-11",
+  "written_by": "hand (MIG-21), from rule text, not from code",
+  "conventions": [
+    "Keys present in `expected` are asserted exactly; output keys absent from `expected` are not asserted.",
+    "`*_include`: every listed object must match (partially: listed keys only) some element of the output list; extra elements are allowed and the list length is NOT checked. `*_exclude`: no element may match.",
+    "`<key>_partial` (opt-in): output[key] is compared partially. Objects: every expected key must match, extra output keys are allowed, recursive. Arrays: same length, elementwise partial. Without the suffix the comparison is exact (nested objects too).",
+    "`params` holds only the RuleParams keys (migration/seed_rules.py RULE_PARAMS) the case depends on; values equal the seed.",
+    "Dates are ISO (storage format, D33). Weights in kg as numbers; `Weight_Raw` keeps the typed text.",
+    "status `blocked` = rule ambiguous or sources conflict; `expected` is empty and `open_question` names the entry in coach.md.",
+    "Not in the MIG-21 function list but hand-written per 05 RM table intro; covers 'bare - is empty' and the decimal-comma pitfall."
+  ],
+  "cases": [
+    {
+      "id": "parseWeight-001",
+      "description": "Decimal comma '62,5' -> 62.5 ok",
+      "input": {
+        "raw": "62,5",
+        "assistedOk": false,
+        "params": {
+          "weight.range.min": -100,
+          "weight.range.max": 500
+        }
+      },
+      "expected": {
+        "raw": "62,5",
+        "num": 62.5,
+        "parse": "ok"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\" ; CLAUDE.md Known pitfalls: \"**Dezimalkomma in CSV**: Gewichte wie `62,5;52,5` enthalten Kommas\"; 02-data-model.md: \"`multi` = semicolon list or `2x20`\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "parseWeight-002",
+      "description": "'62,5 kg' with unit -> 62.5 ok",
+      "input": {
+        "raw": "62,5 kg",
+        "assistedOk": false,
+        "params": {
+          "weight.range.min": -100,
+          "weight.range.max": 500
+        }
+      },
+      "expected": {
+        "raw": "62,5 kg",
+        "num": 62.5,
+        "parse": "ok"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "parseWeight-003",
+      "description": "Decimal point '62.5' -> 62.5 ok",
+      "input": {
+        "raw": "62.5",
+        "assistedOk": false,
+        "params": {
+          "weight.range.min": -100,
+          "weight.range.max": 500
+        }
+      },
+      "expected": {
+        "raw": "62.5",
+        "num": 62.5,
+        "parse": "ok"
+      },
+      "source": "docs/webapp/08-migration-plan.md MIG-10: \"Decimal comma/dot both accepted\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "parseWeight-004",
+      "description": "Legacy list '62,5;52,5;52,5' -> multi, num null",
+      "input": {
+        "raw": "62,5;52,5;52,5",
+        "assistedOk": false,
+        "params": {
+          "weight.range.min": -100,
+          "weight.range.max": 500
+        }
+      },
+      "expected": {
+        "num": null,
+        "parse": "multi"
+      },
+      "source": "CLAUDE.md Known pitfalls: \"**Dezimalkomma in CSV**: Gewichte wie `62,5;52,5` enthalten Kommas\"; 02-data-model.md: \"`multi` = semicolon list or `2x20`\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "parseWeight-005",
+      "description": "'2x20' -> multi",
+      "input": {
+        "raw": "2x20",
+        "assistedOk": false,
+        "params": {
+          "weight.range.min": -100,
+          "weight.range.max": 500
+        }
+      },
+      "expected": {
+        "num": null,
+        "parse": "multi"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "parseWeight-006",
+      "description": "'Stufe 7' -> text",
+      "input": {
+        "raw": "Stufe 7",
+        "assistedOk": false,
+        "params": {
+          "weight.range.min": -100,
+          "weight.range.max": 500
+        }
+      },
+      "expected": {
+        "num": null,
+        "parse": "text"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "parseWeight-007",
+      "description": "'KG' (body weight word) -> text",
+      "input": {
+        "raw": "KG",
+        "assistedOk": false,
+        "params": {
+          "weight.range.min": -100,
+          "weight.range.max": 500
+        }
+      },
+      "expected": {
+        "num": null,
+        "parse": "text"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "parseWeight-008",
+      "description": "Bare '-' -> empty",
+      "input": {
+        "raw": "-",
+        "assistedOk": false,
+        "params": {
+          "weight.range.min": -100,
+          "weight.range.max": 500
+        }
+      },
+      "expected": {
+        "num": null,
+        "parse": "empty"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "parseWeight-009",
+      "description": "En dash '–' -> empty",
+      "input": {
+        "raw": "–",
+        "assistedOk": false,
+        "params": {
+          "weight.range.min": -100,
+          "weight.range.max": 500
+        }
+      },
+      "expected": {
+        "num": null,
+        "parse": "empty"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "parseWeight-010",
+      "description": "Empty string -> empty",
+      "input": {
+        "raw": "",
+        "assistedOk": false,
+        "params": {
+          "weight.range.min": -100,
+          "weight.range.max": 500
+        }
+      },
+      "expected": {
+        "num": null,
+        "parse": "empty"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "parseWeight-011",
+      "description": "'-20' on an Assisted_OK exercise -> negative -20, no flag",
+      "input": {
+        "raw": "-20",
+        "assistedOk": true,
+        "params": {
+          "weight.range.min": -100,
+          "weight.range.max": 500
+        }
+      },
+      "expected": {
+        "num": -20,
+        "parse": "negative"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\" ; docs/webapp/05-api-requirements.md RM-11: \"Valid range -100...500 kg; a `negative` value is accepted only when `Exercises.Assisted_OK = TRUE`, else flagged `negative_not_allowed` (flag, not reject, D15); out-of-range flagged. Never throws\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "parseWeight-012",
+      "description": "'-20' on a normal exercise -> negative, flagged negative_not_allowed (not rejected)",
+      "input": {
+        "raw": "-20",
+        "assistedOk": false,
+        "params": {
+          "weight.range.min": -100,
+          "weight.range.max": 500
+        }
+      },
+      "expected": {
+        "parse": "negative",
+        "flag": "negative_not_allowed"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-11: \"Valid range -100...500 kg; a `negative` value is accepted only when `Exercises.Assisted_OK = TRUE`, else flagged `negative_not_allowed` (flag, not reject, D15); out-of-range flagged. Never throws\"",
+      "status": "reviewed",
+      "open_question": "OQ-18 (num kept?)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "parseWeight-013",
+      "description": "'500' (= weight.range.max) -> ok, no flag",
+      "input": {
+        "raw": "500",
+        "assistedOk": false,
+        "params": {
+          "weight.range.min": -100,
+          "weight.range.max": 500
+        }
+      },
+      "expected": {
+        "num": 500,
+        "parse": "ok"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-11: \"Valid range -100...500 kg; a `negative` value is accepted only when `Exercises.Assisted_OK = TRUE`, else flagged `negative_not_allowed` (flag, not reject, D15); out-of-range flagged. Never throws\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "parseWeight-014",
+      "description": "'600' -> flagged out_of_range",
+      "input": {
+        "raw": "600",
+        "assistedOk": false,
+        "params": {
+          "weight.range.min": -100,
+          "weight.range.max": 500
+        }
+      },
+      "expected": {
+        "flag": "out_of_range"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-11: \"Valid range -100...500 kg; a `negative` value is accepted only when `Exercises.Assisted_OK = TRUE`, else flagged `negative_not_allowed` (flag, not reject, D15); out-of-range flagged. Never throws\"",
+      "status": "reviewed",
+      "open_question": "OQ-18 (parse/num for out-of-range)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "parseWeight-015",
+      "description": "'-100' assisted (= weight.range.min) -> negative, no flag",
+      "input": {
+        "raw": "-100",
+        "assistedOk": true,
+        "params": {
+          "weight.range.min": -100,
+          "weight.range.max": 500
+        }
+      },
+      "expected": {
+        "num": -100,
+        "parse": "negative"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-11: \"Valid range -100...500 kg; a `negative` value is accepted only when `Exercises.Assisted_OK = TRUE`, else flagged `negative_not_allowed` (flag, not reject, D15); out-of-range flagged. Never throws\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "parseWeight-016",
+      "description": "'-120' assisted -> flagged out_of_range",
+      "input": {
+        "raw": "-120",
+        "assistedOk": true,
+        "params": {
+          "weight.range.min": -100,
+          "weight.range.max": 500
+        }
+      },
+      "expected": {
+        "flag": "out_of_range"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-11: \"Valid range -100...500 kg; a `negative` value is accepted only when `Exercises.Assisted_OK = TRUE`, else flagged `negative_not_allowed` (flag, not reject, D15); out-of-range flagged. Never throws\"",
+      "status": "reviewed",
+      "open_question": "OQ-18",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
     }
-   },
-   "expected": {
-    "raw": "62,5",
-    "num": 62.5,
-    "parse": "ok"
-   },
-   "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\" ; CLAUDE.md Known pitfalls: \"**Dezimalkomma in CSV**: Gewichte wie `62,5;52,5` enthalten Kommas\"; 02-data-model.md: \"`multi` = semicolon list or `2x20`\"",
-   "status": "reviewed",
-   "reviewed": "user, 09.11.2026 (D50-D61)"
-  },
-  {
-   "id": "parseWeight-002",
-   "description": "'62,5 kg' with unit -> 62.5 ok",
-   "input": {
-    "raw": "62,5 kg",
-    "assistedOk": false,
-    "params": {
-     "weight.range.min": -100,
-     "weight.range.max": 500
-    }
-   },
-   "expected": {
-    "raw": "62,5 kg",
-    "num": 62.5,
-    "parse": "ok"
-   },
-   "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\"",
-   "status": "reviewed",
-   "reviewed": "user, 09.11.2026 (D50-D61)"
-  },
-  {
-   "id": "parseWeight-003",
-   "description": "Decimal point '62.5' -> 62.5 ok",
-   "input": {
-    "raw": "62.5",
-    "assistedOk": false,
-    "params": {
-     "weight.range.min": -100,
-     "weight.range.max": 500
-    }
-   },
-   "expected": {
-    "raw": "62.5",
-    "num": 62.5,
-    "parse": "ok"
-   },
-   "source": "docs/webapp/08-migration-plan.md MIG-10: \"Decimal comma/dot both accepted\"",
-   "status": "reviewed",
-   "reviewed": "user, 09.11.2026 (D50-D61)"
-  },
-  {
-   "id": "parseWeight-004",
-   "description": "Legacy list '62,5;52,5;52,5' -> multi, num null",
-   "input": {
-    "raw": "62,5;52,5;52,5",
-    "assistedOk": false,
-    "params": {
-     "weight.range.min": -100,
-     "weight.range.max": 500
-    }
-   },
-   "expected": {
-    "num": null,
-    "parse": "multi"
-   },
-   "source": "CLAUDE.md Known pitfalls: \"**Dezimalkomma in CSV**: Gewichte wie `62,5;52,5` enthalten Kommas\"; 02-data-model.md: \"`multi` = semicolon list or `2x20`\"",
-   "status": "reviewed",
-   "reviewed": "user, 09.11.2026 (D50-D61)"
-  },
-  {
-   "id": "parseWeight-005",
-   "description": "'2x20' -> multi",
-   "input": {
-    "raw": "2x20",
-    "assistedOk": false,
-    "params": {
-     "weight.range.min": -100,
-     "weight.range.max": 500
-    }
-   },
-   "expected": {
-    "num": null,
-    "parse": "multi"
-   },
-   "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\"",
-   "status": "reviewed",
-   "reviewed": "user, 09.11.2026 (D50-D61)"
-  },
-  {
-   "id": "parseWeight-006",
-   "description": "'Stufe 7' -> text",
-   "input": {
-    "raw": "Stufe 7",
-    "assistedOk": false,
-    "params": {
-     "weight.range.min": -100,
-     "weight.range.max": 500
-    }
-   },
-   "expected": {
-    "num": null,
-    "parse": "text"
-   },
-   "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\"",
-   "status": "reviewed",
-   "reviewed": "user, 09.11.2026 (D50-D61)"
-  },
-  {
-   "id": "parseWeight-007",
-   "description": "'KG' (body weight word) -> text",
-   "input": {
-    "raw": "KG",
-    "assistedOk": false,
-    "params": {
-     "weight.range.min": -100,
-     "weight.range.max": 500
-    }
-   },
-   "expected": {
-    "num": null,
-    "parse": "text"
-   },
-   "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\"",
-   "status": "reviewed",
-   "reviewed": "user, 09.11.2026 (D50-D61)"
-  },
-  {
-   "id": "parseWeight-008",
-   "description": "Bare '-' -> empty",
-   "input": {
-    "raw": "-",
-    "assistedOk": false,
-    "params": {
-     "weight.range.min": -100,
-     "weight.range.max": 500
-    }
-   },
-   "expected": {
-    "num": null,
-    "parse": "empty"
-   },
-   "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\"",
-   "status": "reviewed",
-   "reviewed": "user, 09.11.2026 (D50-D61)"
-  },
-  {
-   "id": "parseWeight-009",
-   "description": "En dash '–' -> empty",
-   "input": {
-    "raw": "–",
-    "assistedOk": false,
-    "params": {
-     "weight.range.min": -100,
-     "weight.range.max": 500
-    }
-   },
-   "expected": {
-    "num": null,
-    "parse": "empty"
-   },
-   "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\"",
-   "status": "reviewed",
-   "reviewed": "user, 09.11.2026 (D50-D61)"
-  },
-  {
-   "id": "parseWeight-010",
-   "description": "Empty string -> empty",
-   "input": {
-    "raw": "",
-    "assistedOk": false,
-    "params": {
-     "weight.range.min": -100,
-     "weight.range.max": 500
-    }
-   },
-   "expected": {
-    "num": null,
-    "parse": "empty"
-   },
-   "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\"",
-   "status": "reviewed",
-   "reviewed": "user, 09.11.2026 (D50-D61)"
-  },
-  {
-   "id": "parseWeight-011",
-   "description": "'-20' on an Assisted_OK exercise -> negative -20, no flag",
-   "input": {
-    "raw": "-20",
-    "assistedOk": true,
-    "params": {
-     "weight.range.min": -100,
-     "weight.range.max": 500
-    }
-   },
-   "expected": {
-    "num": -20,
-    "parse": "negative"
-   },
-   "source": "docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\" ; docs/webapp/05-api-requirements.md RM-11: \"Valid range -100...500 kg; a `negative` value is accepted only when `Exercises.Assisted_OK = TRUE`, else flagged `negative_not_allowed` (flag, not reject, D15); out-of-range flagged. Never throws\"",
-   "status": "reviewed",
-   "reviewed": "user, 09.11.2026 (D50-D61)"
-  },
-  {
-   "id": "parseWeight-012",
-   "description": "'-20' on a normal exercise -> negative, flagged negative_not_allowed (not rejected)",
-   "input": {
-    "raw": "-20",
-    "assistedOk": false,
-    "params": {
-     "weight.range.min": -100,
-     "weight.range.max": 500
-    }
-   },
-   "expected": {
-    "parse": "negative",
-    "flag": "negative_not_allowed"
-   },
-   "source": "docs/webapp/05-api-requirements.md RM-11: \"Valid range -100...500 kg; a `negative` value is accepted only when `Exercises.Assisted_OK = TRUE`, else flagged `negative_not_allowed` (flag, not reject, D15); out-of-range flagged. Never throws\"",
-   "status": "reviewed",
-   "open_question": "OQ-18 (num kept?)",
-   "reviewed": "user, 09.11.2026 (D50-D61)"
-  },
-  {
-   "id": "parseWeight-013",
-   "description": "'500' (= weight.range.max) -> ok, no flag",
-   "input": {
-    "raw": "500",
-    "assistedOk": false,
-    "params": {
-     "weight.range.min": -100,
-     "weight.range.max": 500
-    }
-   },
-   "expected": {
-    "num": 500,
-    "parse": "ok"
-   },
-   "source": "docs/webapp/05-api-requirements.md RM-11: \"Valid range -100...500 kg; a `negative` value is accepted only when `Exercises.Assisted_OK = TRUE`, else flagged `negative_not_allowed` (flag, not reject, D15); out-of-range flagged. Never throws\"",
-   "status": "reviewed",
-   "reviewed": "user, 09.11.2026 (D50-D61)"
-  },
-  {
-   "id": "parseWeight-014",
-   "description": "'600' -> flagged out_of_range",
-   "input": {
-    "raw": "600",
-    "assistedOk": false,
-    "params": {
-     "weight.range.min": -100,
-     "weight.range.max": 500
-    }
-   },
-   "expected": {
-    "flag": "out_of_range"
-   },
-   "source": "docs/webapp/05-api-requirements.md RM-11: \"Valid range -100...500 kg; a `negative` value is accepted only when `Exercises.Assisted_OK = TRUE`, else flagged `negative_not_allowed` (flag, not reject, D15); out-of-range flagged. Never throws\"",
-   "status": "reviewed",
-   "open_question": "OQ-18 (parse/num for out-of-range)",
-   "reviewed": "user, 09.11.2026 (D50-D61)"
-  },
-  {
-   "id": "parseWeight-015",
-   "description": "'-100' assisted (= weight.range.min) -> negative, no flag",
-   "input": {
-    "raw": "-100",
-    "assistedOk": true,
-    "params": {
-     "weight.range.min": -100,
-     "weight.range.max": 500
-    }
-   },
-   "expected": {
-    "num": -100,
-    "parse": "negative"
-   },
-   "source": "docs/webapp/05-api-requirements.md RM-11: \"Valid range -100...500 kg; a `negative` value is accepted only when `Exercises.Assisted_OK = TRUE`, else flagged `negative_not_allowed` (flag, not reject, D15); out-of-range flagged. Never throws\"",
-   "status": "reviewed",
-   "reviewed": "user, 09.11.2026 (D50-D61)"
-  },
-  {
-   "id": "parseWeight-016",
-   "description": "'-120' assisted -> flagged out_of_range",
-   "input": {
-    "raw": "-120",
-    "assistedOk": true,
-    "params": {
-     "weight.range.min": -100,
-     "weight.range.max": 500
-    }
-   },
-   "expected": {
-    "flag": "out_of_range"
-   },
-   "source": "docs/webapp/05-api-requirements.md RM-11: \"Valid range -100...500 kg; a `negative` value is accepted only when `Exercises.Assisted_OK = TRUE`, else flagged `negative_not_allowed` (flag, not reject, D15); out-of-range flagged. Never throws\"",
-   "status": "reviewed",
-   "open_question": "OQ-18",
-   "reviewed": "user, 09.11.2026 (D50-D61)"
-  }
- ]
+  ]
 }

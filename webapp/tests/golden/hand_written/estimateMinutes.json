@@ -556,9 +556,10 @@
         "cap": 75
       },
       "source": "CLAUDE.md: Sa/So 75 min",
-      "status": "draft",
+      "status": "reviewed",
       "decision": "D75",
-      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed"
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
     },
     {
       "id": "estimateMinutes-013",
@@ -595,9 +596,10 @@
         "cap": 75
       },
       "source": "CLAUDE.md: Sa/So 75 min",
-      "status": "draft",
+      "status": "reviewed",
       "decision": "D75",
-      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed"
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
     },
     {
       "id": "estimateMinutes-014",
@@ -634,9 +636,10 @@
         "cap": 60
       },
       "source": "CLAUDE.md: Mo-Fr 60 min",
-      "status": "draft",
+      "status": "reviewed",
       "decision": "D75",
-      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed"
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
     }
   ]
 }

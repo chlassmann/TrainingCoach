@@ -952,9 +952,10 @@
         "llmAllowed": false
       },
       "source": "CLAUDE.md principle 7: Safety-Gate has priority; D64 override only clears the red flag",
-      "status": "draft",
+      "status": "reviewed",
       "decision": "D75",
-      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed"
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
     },
     {
       "id": "safetyGate-022",
@@ -985,9 +986,10 @@
         "overridden": true
       },
       "source": "D64: override applies to keyword-only red flags",
-      "status": "draft",
+      "status": "reviewed",
       "decision": "D75",
-      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed"
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
     },
     {
       "id": "safetyGate-023",
@@ -1016,9 +1018,10 @@
         "llmAllowed": false
       },
       "source": "D7",
-      "status": "draft",
+      "status": "reviewed",
       "decision": "D75",
-      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed"
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
     }
   ]
 }

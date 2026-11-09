@@ -5,7 +5,8 @@
  * A deload does NOT cut sets. It lowers the weight and raises the repetitions:
  *   weight = nearest plate step of (weight x (1 - deload.load.pct)), step = exercise.plateStep, else RuleParams plate.step.default;
  *   assisted exercises (negative weight = assistance, D66) get MORE assistance: weight x (1 + deload.load.pct);
- *   reps   = reps + deload.reps.add (a repRange raises both ends).
+ *   reps   = reps + deload.reps.add.min, never above deload.reps.cap (a repRange raises both ends); an exercise already
+ *            at or above the cap keeps its reps. checkDeload accepts +add.min .. +add.max (same cap).
  * A planned top weight above lastTopWeight is capped at lastTopWeight first. Sets stay unchanged.
  * checkDeload compares before/after per exercise (matched by exerciseId): sets_cut (also when the exercise is gone),
  * load_not_reduced, reps_not_raised.
@@ -39,11 +40,20 @@ function deloadWeight(weight, step, params) {
 }
 
 /**
+ * Allowed rep window of a deload for planned reps `r`: [r + add.min, r + add.max], both capped at deload.reps.cap, never below r.
+ * @param {number} r @param {Record<string, number>} params @returns {{lo:number, hi:number}}
+ */
+function repWindow(r, params) {
+  const cap = params['deload.reps.cap'];
+  return { lo: Math.max(r, Math.min(r + params['deload.reps.add.min'], cap)), hi: Math.max(r, Math.min(r + params['deload.reps.add.max'], cap)) };
+}
+
+/**
  * Per-exercise deload issues of `after` against `before` (shared with validatePlan).
  * @param {{sets?:any, weight?:number, reps?:number, repRange?:{min:number,max:number}, plateStep?:number}} b
  * @param {{sets?:any, weight?:number, reps?:number, repRange?:{min:number,max:number}, plateStep?:number}} a
  * @param {Record<string, number>} params
- * @returns {string[]} codes: sets_cut | load_not_reduced | reps_not_raised
+ * @returns {string[]} codes: sets_cut | load_not_reduced | reps_not_raised | reps_too_high
  */
 function exerciseIssues(b, a, params) {
   /** @type {string[]} */
@@ -53,17 +63,18 @@ function exerciseIssues(b, a, params) {
     const step = typeof b.plateStep === 'number' ? stepOf(b, params) : stepOf(a, params);
     if (a.weight > deloadWeight(b.weight, step, params) + 1e-9) codes.push('load_not_reduced');
   }
-  const add = params['deload.reps.add'];
-  let repsBad = false;
-  if (b.repRange && a.repRange) repsBad = a.repRange.min < b.repRange.min + add || a.repRange.max < b.repRange.max + add;
-  else if (typeof b.reps === 'number' && typeof a.reps === 'number') repsBad = a.reps < b.reps + add;
-  if (repsBad) codes.push('reps_not_raised');
+  /** @type {[number, number][]} pairs of [before, after] reps to compare */
+  let pairs = [];
+  if (b.repRange && a.repRange) pairs = [[b.repRange.min, a.repRange.min], [b.repRange.max, a.repRange.max]];
+  else if (typeof b.reps === 'number' && typeof a.reps === 'number') pairs = [[b.reps, a.reps]];
+  if (pairs.some(([x, y]) => y < repWindow(x, params).lo)) codes.push('reps_not_raised');
+  if (pairs.some(([x, y]) => y > repWindow(x, params).hi)) codes.push('reps_too_high');
   return codes;
 }
 
 /**
  * @param {{before:Exercise[], after:Exercise[]}} input
- * @param {Record<string, number>} params needs deload.load.pct / deload.reps.add
+ * @param {Record<string, number>} params needs deload.load.pct / deload.reps.add.min/max/cap
  * @returns {{ok:boolean, issues:{code:string, exerciseId:string}[]}}
  */
 function checkDeload(input, params) {
@@ -79,11 +90,10 @@ function checkDeload(input, params) {
 
 /**
  * @param {{plan:{exercises:Exercise[]}, weekVolume?:Record<string, number>}} input
- * @param {Record<string, number>} params needs deload.load.pct / deload.reps.add
+ * @param {Record<string, number>} params needs deload.load.pct / deload.reps.add.min/max/cap
  * @returns {{plan:{exercises:Exercise[]}, group_sets:Record<string, number>, before:Record<string, number>, capped:Exercise[]}}
  */
 function deloadSets(input, params) {
-  const add = params['deload.reps.add'];
   const capped = input.plan.exercises.map((e) => {
     const x = { ...e };
     if (typeof x.lastTopWeight === 'number' && typeof x.weight === 'number' && x.weight > x.lastTopWeight) x.weight = x.lastTopWeight;
@@ -95,8 +105,8 @@ function deloadSets(input, params) {
   const exs = capped.map((x) => {
     const e = { ...x };
     if (typeof e.weight === 'number') e.weight = deloadWeight(e.weight, stepOf(e, params), params);
-    if (typeof e.reps === 'number') e.reps += add;
-    if (e.repRange) e.repRange = { min: e.repRange.min + add, max: e.repRange.max + add };
+    if (typeof e.reps === 'number') e.reps = repWindow(e.reps, params).lo;
+    if (e.repRange) e.repRange = { min: repWindow(e.repRange.min, params).lo, max: repWindow(e.repRange.max, params).lo };
     return e;
   });
   /** @type {Record<string, number>} */
