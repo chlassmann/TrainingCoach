@@ -216,18 +216,27 @@ def propose_equipment(name, negative_seen=False):
 
 
 # ----------------------------------------------------------------------------- build
+MERGE_STATUS = {"proposed", "confirmed", "open", "rejected"}
+
+
 def resolve_merges(merges, pre_id):
     """merges = [{'Source_Exercise_ID', 'Target_Exercise_ID', ...}] (pre-merge IDs) -> ({source norm: target norm}, report).
     Chains are followed to the final target; unknown IDs, self-merges and cycles raise ValueError."""
     norm_of = {v: k for k, v in pre_id.items()}
     direct = {}
     for m in merges:
-        s_id, t_id = m["Source_Exercise_ID"].strip(), m["Target_Exercise_ID"].strip()
+        s_id, t_id = (m.get("Source_Exercise_ID") or "").strip(), (m.get("Target_Exercise_ID") or "").strip()
         for x in (s_id, t_id):
             if x not in norm_of:
                 raise ValueError("merges: unknown Exercise_ID %r" % x)
         if s_id == t_id:
             raise ValueError("merges: self-merge %r" % s_id)
+        status = (m["Status"] if "Status" in m else "proposed")
+        status = (status or "").strip().lower()
+        if status not in MERGE_STATUS:
+            raise ValueError("merges: %s -> %s has Status %r, expected one of %s" % (s_id, t_id, m.get("Status"), sorted(MERGE_STATUS)))
+        if status not in ("proposed", "confirmed"):
+            continue  # open / rejected: validated above, not applied
         if s_id in direct and direct[s_id] != t_id:
             raise ValueError("merges: %r merged into two targets" % s_id)
         direct[s_id] = t_id
@@ -244,8 +253,48 @@ def resolve_merges(merges, pre_id):
     return final, report
 
 
-def _bool(v):
-    return str(v).strip().lower() in ("true", "1", "yes", "ja")
+def strict_bool(v, what="value"):
+    t = str(v).strip().lower()
+    if t in ("true", "1", "yes", "ja"):
+        return True
+    if t in ("false", "0", "no", "nein"):
+        return False
+    raise ValueError("%s: not a boolean: %r" % (what, v))
+
+
+def load_equipment_enum(path=SCHEMA_FILE):
+    with open(path, encoding="utf-8") as f:
+        for t in json.load(f)["tabs"]:
+            for c in t["columns"]:
+                if t["tab"] == "Exercises" and c["name"] == "Equipment_Type":
+                    return list(c["enum"])
+    raise ValueError("Exercises.Equipment_Type enum not found in schema")
+
+
+def check_equipment_overrides(equipment, final_ids, enum, taken_norms):
+    """Validate user override rows against the FINAL (post-merge) exercise IDs; raises ValueError on any problem.
+    taken_norms = {normalised name: Exercise_ID} of every known log name. Returns {eid: cleaned row}."""
+    out, new_norms = {}, {}
+    for eid, ov in equipment.items():
+        if eid not in final_ids:
+            raise ValueError("equipment_overrides: %r is not a final Exercise_ID (unknown or merged away)" % eid)
+        et = (ov.get("Equipment_Type") or "").strip().lower()
+        if et not in enum:
+            raise ValueError("equipment_overrides: %s Equipment_Type %r not in %s" % (eid, ov.get("Equipment_Type"), enum))
+        row = dict(ov)
+        row["Equipment_Type"] = et
+        row["Gym_Bound"] = strict_bool(ov.get("Gym_Bound"), eid + " Gym_Bound")
+        row["Assisted_OK"] = strict_bool(ov.get("Assisted_OK"), eid + " Assisted_OK")
+        nm = (ov.get("Name_Canonical") or "").strip()
+        row["Name_Canonical"] = nm
+        if nm:
+            n = norm_name(nm)
+            other = taken_norms.get(n)
+            if (other is not None and other != eid) or new_norms.get(n, eid) != eid:
+                raise ValueError("equipment_overrides: rename of %s to %r collides with another exercise" % (eid, nm))
+            new_norms[n] = eid
+        out[eid] = row
+    return out
 
 
 def mapping_from_rows(map_rows):
@@ -311,6 +360,9 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
         g["neg"] = g["neg"] or e["neg"]
         g["members"].append(nrm)
 
+    equipment = check_equipment_overrides(
+        equipment or {}, {pre_id[t] for t in groups}, load_equipment_enum(),
+        {n: pre_id[target_of.get(n, n)] for n in names})
     ex_id_of, ex_info = {}, {}
     unmapped, collisions, prefix_diffs = [], [], []
     ex_rows, em_rows, alias_rows, review = [], [], [], []
@@ -339,11 +391,11 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
         if not m:
             unmapped.append(e["canonical"])
         eq, gb, asst, conf, reason = propose_equipment(e["canonical"], e["neg"])
-        ov = (equipment or {}).get(eid)
+        ov = equipment.get(eid)
         display_name = e["canonical"]
         if ov:  # user-confirmed row of migration/equipment_overrides.csv wins over the name-pattern guess
-            eq, gb, asst = ov["Equipment_Type"], _bool(ov["Gym_Bound"]), _bool(ov["Assisted_OK"])
-            display_name = (ov.get("Name_Canonical") or "").strip() or display_name
+            eq, gb, asst = ov["Equipment_Type"], ov["Gym_Bound"], ov["Assisted_OK"]
+            display_name = ov["Name_Canonical"] or display_name
             conf, reason = "confirmed", "user-confirmed: " + (ov.get("Reason") or "")
         anchor = bool(ANCHOR_RE.match(e["canonical"]))
         ex_info[eid] = {"assisted": asst, "name": e["canonical"], "status": status}
@@ -355,11 +407,14 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
             "Superset_Eligible": "", "Stretch_Variant": "", "Mapping_Status": status, "Mapping_Candidate": "",
             "Typed_As": "" if m else e["canonical"], "Created_At": import_ts, "Created_By": "migration", "Rev": 1})
         if m:
-            for role, groups in (("direct", m[0]), ("indirect", m[1])):
-                for g in groups:
+            for role, muscle_groups in (("direct", m[0]), ("indirect", m[1])):
+                for g in muscle_groups:
                     em_rows.append({"Exercise_ID": eid, "Muscle": g, "Role": role, "Confirmed_At": import_ts, "Rev": 1})
         for member in e["members"]:
             alias_rows.append({"Alias_Norm": member, "Exercise_ID": eid, "Source": "import" if member == nrm else "merge",
+                               "Created_At": import_ts, "Rev": 1})
+        if norm_name(display_name) not in e["members"]:  # D26: the displayed name must resolve by exact alias too
+            alias_rows.append({"Alias_Norm": norm_name(display_name), "Exercise_ID": eid, "Source": "rename",
                                "Created_At": import_ts, "Rev": 1})
         review.append({"Exercise_ID": eid, "Exercise": e["canonical"], "Equipment_Type": eq, "Gym_Bound": gb,
                        "Assisted_OK": asst, "Confidence": conf, "Log_Rows": e["rows"], "Reason": reason})
@@ -726,7 +781,8 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
         ("unmapped", unmapped),
         ("keyword_collisions", collisions),
         ("prefix_mapping_differs", prefix_diffs),
-        ("alias_rows_equal_distinct_names", len(alias_rows) == len(names)),
+        ("alias_rows_equal_distinct_names", len({a["Alias_Norm"] for a in alias_rows}) == len(alias_rows)
+         and set(names) <= {a["Alias_Norm"] for a in alias_rows}),
         ("merges_applied", merge_report),
         ("distinct_normalised_names", len(names)),
         ("set_count_check", {"sessions_checked": len(sess_csv), "mismatches": set_mismatch}),
@@ -771,13 +827,17 @@ def run(root=ROOT, out=None):
     mpath = root / "migration" / "merges.csv"
     merges = []
     if mpath.exists():
-        with open(mpath, encoding="utf-8", newline="") as f:
-            merges = [r for r in csv.DictReader(f) if (r.get("Status") or "proposed").strip().lower() in ("proposed", "confirmed")]
+        with open(mpath, encoding="utf-8-sig", newline="") as f:
+            merges = list(csv.DictReader(f))
     epath = root / "migration" / "equipment_overrides.csv"
     equipment = {}
     if epath.exists():
-        with open(epath, encoding="utf-8", newline="") as f:
-            equipment = {r["Exercise_ID"]: r for r in csv.DictReader(f)}
+        with open(epath, encoding="utf-8-sig", newline="") as f:
+            for r in csv.DictReader(f):
+                eid = (r.get("Exercise_ID") or "").strip()
+                if eid in equipment:
+                    raise ValueError("equipment_overrides: duplicate Exercise_ID %r" % eid)
+                equipment[eid] = r
     result = build(log_rows, body, mp, merges=merges, equipment=equipment)
     write_outputs(result, out or (HERE / "out"))
     return result
@@ -793,7 +853,11 @@ def main(argv=None):
     print("flag classes:", json.dumps(rc["import_flag_classes"]))
     print("unmapped:", len(rc["unmapped"]), "| set-count mismatches:", len(rc["set_count_check"]["mismatches"]),
           "| volume parity mismatches:", len(rc["volume_parity_natural_weeks"]["mismatches"]))
-    return 0
+    bad_merges = [k for k, v in rc["merges_applied"].items() if not v["muscles_same_as_target"]]
+    if bad_merges:
+        print("merges that change the muscle mapping:", bad_merges)
+    ok = not (rc["set_count_check"]["mismatches"] or rc["volume_parity_natural_weeks"]["mismatches"] or bad_merges)
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

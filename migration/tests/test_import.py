@@ -216,6 +216,60 @@ class TestImport(unittest.TestCase):
         self.assertEqual(e["Exercise_ID"], guess["Exercise_ID"])
         self.assertEqual(res["review_equipment"][0]["Confidence"], "confirmed")
 
+    def test_rename_resolves_by_alias_and_overrides_are_validated(self):
+        rows = [row(Exercise="Flat DB Press / Chest Press", Sets="1", Reps="8", Intensity="RIR 1"),
+                row(Exercise="Leg Press", Sets="1", Reps="8", Intensity="RIR 1")]
+        eid = "EX_flat_db_press_chest_press"
+        ok = {"Equipment_Type": "dumbbell", "Gym_Bound": "FALSE", "Assisted_OK": "FALSE", "Name_Canonical": "Flat DB Press"}
+
+        def go(**changes):
+            ov = dict(ok)
+            ov.update(changes)
+            return ih.build([tt.COLUMNS] + rows, [], MAP, equipment={eid: ov})
+
+        res = go()
+        al = {a["Alias_Norm"]: a for a in res["tabs"]["ExerciseAlias"]}
+        self.assertEqual(al["flat db press"]["Exercise_ID"], eid)
+        self.assertEqual(al["flat db press"]["Source"], "rename")
+        self.assertEqual(al["flat db press / chest press"]["Exercise_ID"], eid)
+        self.assertTrue(res["reconcile"]["alias_rows_equal_distinct_names"])
+        names = {e["Name_Canonical"] for e in res["tabs"]["Exercises"]}
+        self.assertTrue({ih.norm_name(n) for n in names} <= set(al))   # every displayed name resolves
+        self.assertEqual(go(Equipment_Type=" Machine ")["tabs"]["Exercises"][0]["Equipment_Type"], "machine")  # normalised, not rejected
+        for bad in ({"Equipment_Type": "plates"}, {"Equipment_Type": ""},
+                    {"Gym_Bound": "ture"}, {"Assisted_OK": ""}, {"Name_Canonical": "Leg Press"}):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                go(**bad)
+        with self.assertRaises(ValueError):   # unknown ID
+            ih.build([tt.COLUMNS] + rows, [], MAP, equipment={"EX_nope": dict(ok)})
+
+    def test_override_on_merged_away_id_raises(self):
+        rows = [row(Exercise="Face Pull", Sets="1", Reps="8", Intensity="RIR 1"),
+                row(Exercise="Face Pulls", Sets="1", Reps="8", Intensity="RIR 1")]
+        merge = [{"Source_Exercise_ID": "EX_face_pull", "Target_Exercise_ID": "EX_face_pulls", "Status": "confirmed"}]
+        ov = {"EX_face_pull": {"Equipment_Type": "cable", "Gym_Bound": "TRUE", "Assisted_OK": "FALSE", "Name_Canonical": ""}}
+        with self.assertRaises(ValueError):
+            ih.build([tt.COLUMNS] + rows, [], MAP, merges=merge, equipment=ov)
+
+    def test_merge_status_is_strict_and_rejected_rows_are_still_validated(self):
+        rows = [row(Exercise="Face Pull", Sets="1", Reps="8", Intensity="RIR 1"),
+                row(Exercise="Face Pulls", Sets="1", Reps="8", Intensity="RIR 1")]
+        base = {"Source_Exercise_ID": "EX_face_pull", "Target_Exercise_ID": "EX_face_pulls"}
+        for status in ("confirmd", "", "yes"):
+            with self.assertRaises(ValueError, msg=status):
+                ih.build([tt.COLUMNS] + rows, [], MAP, merges=[dict(base, Status=status)])
+        with self.assertRaises(ValueError):   # typo'd ID in a rejected row is caught too
+            ih.build([tt.COLUMNS] + rows, [], MAP, merges=[dict(base, Target_Exercise_ID="EX_typo", Status="rejected")])
+        res = ih.build([tt.COLUMNS] + rows, [], MAP, merges=[dict(base, Status="rejected")])
+        self.assertEqual(len(res["tabs"]["Exercises"]), 2)
+
+    def test_equipment_enum_matches_schema_and_bool_is_strict(self):
+        self.assertEqual(set(ih.load_equipment_enum()), {"barbell", "dumbbell", "machine", "cable", "bodyweight", "kettlebell"})
+        self.assertIs(ih.strict_bool(" TRUE "), True)
+        self.assertIs(ih.strict_bool("nein"), False)
+        with self.assertRaises(ValueError):
+            ih.strict_bool("ture")
+
     def test_real_data_reconciles(self):
         res = ih.run(out=tempfile.mkdtemp())
         rc = res["reconcile"]
