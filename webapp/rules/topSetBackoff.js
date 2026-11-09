@@ -25,7 +25,7 @@ function topSetBackoff(input, params) {
   // Assisted: back-offs keep the top-set assistance (never less assistance). Otherwise nearest plate step.
   const weight = assisted ? topSet.weight : Math.round((topSet.weight * pct) / anchorCfg.plateStep) * anchorCfg.plateStep;
 
-  const range = (a, b) => `${params[a]}-${params[b]}`;
+  const range = (/** @type {string} */ a, /** @type {string} */ b) => `${params[a]}-${params[b]}`;
   const backoff = {
     weight,
     reps: range('backoff.reps.min', 'backoff.reps.max'),

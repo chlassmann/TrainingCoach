@@ -9,7 +9,7 @@
  *            at or above the cap keeps its reps. checkDeload accepts +add.min .. +add.max (same cap).
  * A planned top weight above lastTopWeight is capped at lastTopWeight first. Sets stay unchanged.
  * checkDeload compares before/after per exercise (matched by exerciseId): sets_cut (also when the exercise is gone),
- * load_not_reduced, reps_not_raised.
+ * load_not_reduced, reps_not_raised, reps_too_high. A repRange at the cap collapses (12-15 -> 15-15: both ends are capped).
  */
 
 /**
@@ -32,11 +32,13 @@ function stepOf(e, params) {
 
 /**
  * Deload weight: nearest plate step of weight x (1 - pct); assisted (negative) weight x (1 + pct): more assistance.
+ * A load that would round to 0 (below one plate step) is kept; a load that rounds back to itself (e.g. 2.5 at step 2.5) stays.
  * @param {number} weight @param {number} step @param {Record<string, number>} params
  */
 function deloadWeight(weight, step, params) {
   const pct = params['deload.load.pct'];
-  return clean(Math.round((weight * (weight < 0 ? 1 + pct : 1 - pct)) / step) * step);
+  const w = clean(Math.round((weight * (weight < 0 ? 1 + pct : 1 - pct)) / step) * step);
+  return weight > 0 && w <= 0 ? weight : w; // below one plate step: keep the load, never turn a loaded exercise into 0 kg
 }
 
 /**

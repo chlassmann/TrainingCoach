@@ -99,9 +99,9 @@ Depends on: ADR-03. Open points: none.
 
 1. `rules/*.js` are written as UMD-light pure functions (no `SpreadsheetApp`, `Date.now()` injected via argument)
    and exported through `index.js` with a guarded `if (typeof module !== 'undefined') module.exports = ...`.
-2. `build.mjs` produces from the same sources: (a) `dist/rules.gs` (concatenated, wrapped in a `Rules` namespace
-   object, server), (b) `dist/js/rules.html` (`<script>` wrapper, client, loaded via `include('js/rules')`).
-   Both carry the same `RULES_HASH` (SHA-256 of the concatenated source); server and client expose it and the
+2. `build.mjs` produces from the same sources: (a) `dist/rules.gs` (each module in its own function scope with a `require` registry, merged into one `Rules` namespace
+   object, server; plain concatenation collides on top-level `const` names, D77), (b) `dist/js/rules.html` (`<script>` wrapper, client, loaded via `include('js/rules')`).
+   Both carry the same `RULES_HASH` (SHA-256 of the generated code incl. wrapper and module names); server and client expose it and the
    envelope returns it (shape: see 05). Mismatch = client shows the reload banner (ARCH-07).
 3. Gates in order: typecheck (`// @ts-check` + JSDoc via `tsc --noEmit`) and eslint, Node unit tests, harness tests,
    build, check that `RULES_HASH` in `rules.gs` equals the one in `rules.html`, then `clasp push` to `test`,

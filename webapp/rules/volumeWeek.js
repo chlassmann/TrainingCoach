@@ -15,7 +15,7 @@ const toMs = (iso) => Date.parse(iso.slice(0, 10) + 'T00:00:00Z');
 /** @param {number} ms @returns {string} */
 const toIso = (ms) => new Date(ms).toISOString().slice(0, 10);
 
-/** Friday on or before the given ISO date. */
+/** Friday on or before the given ISO date. @param {string} iso */
 function weekOf(iso) {
   const ms = toMs(iso);
   const dow = new Date(ms).getUTCDay();
@@ -26,7 +26,7 @@ function weekOf(iso) {
 const weekCapKey = (g) => 'cap.week.' + g.toLowerCase().replace(/ /g, '_');
 
 /** Alias normalisation (FN-06): lower-case, trimmed, single spaces. */
-const norm = (s) => String(s == null ? '' : s).trim().replace(/\s+/g, ' ').toLowerCase();
+const norm = (/** @type {any} */ s) => String(s == null ? '' : s).trim().replace(/\s+/g, ' ').toLowerCase();
 
 /**
  * @typedef {{Set_ID?:string, Granularity?:string, Date:string, Exercise_ID?:string, Exercise_Typed?:string,

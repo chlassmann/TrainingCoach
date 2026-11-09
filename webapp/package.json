@@ -1,0 +1,20 @@
+{
+  "name": "trainingscoach-webapp",
+  "private": true,
+  "description": "Rules module, goldens and build for the Trainingscoach web app (docs/webapp/01-architecture.md ARCH-04)",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "lint": "eslint .",
+    "test": "node tests/run_goldens.js && node tests/check_volume_real_log.js && node schema/test_schema.js",
+    "build": "node build.mjs",
+    "test:bundle": "node tests/test_bundle.js",
+    "check": "npm run typecheck && npm run lint && npm test && npm run test:bundle"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.6",
+    "eslint": "^10.14.0",
+    "globals": "^17.14.0",
+    "typescript": "^7.0.2"
+  }
+}

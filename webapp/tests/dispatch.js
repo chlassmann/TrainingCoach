@@ -5,7 +5,19 @@
  * case's `expected` uses. Kept out of webapp/rules/*.js so the production modules ship no test code (D8, D67).
  * Rule logic keeps the signature fn(input, params).
  */
-const R = (/** @type {string} */ n) => require('../rules/' + n + '.js');
+/**
+ * RULES_BUNDLE=<path to dist/rules.gs> runs the same dispatchers against the built bundle, evaluated in a bare vm
+ * context (no require/module/process, like Apps Script) instead of the Node modules (tests/test_bundle.js).
+ */
+const bundle = process.env.RULES_BUNDLE
+  ? (() => {
+    const vm = require('vm');
+    const ctx = vm.createContext({});
+    vm.runInContext(require('fs').readFileSync(process.env.RULES_BUNDLE, 'utf8'), ctx);
+    return ctx.Rules;
+  })()
+  : null;
+const R = (/** @type {string} */ n) => bundle || require('../rules/' + n + '.js');
 
 /** @type {Record<string, (input:any, params:Record<string, any>) => any>} */
 module.exports = {

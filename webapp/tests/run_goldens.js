@@ -18,7 +18,7 @@ const SKIP = new Set(['blocked', 'deferred_v2']);
 /** @param {any} v @returns {boolean} */
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-/** Exact deep equality, numbers compared with an absolute tolerance. */
+/** Exact deep equality, numbers compared with an absolute tolerance. @param {any} a @param {any} b @param {number} tol @returns {boolean} */
 function equal(a, b, tol) {
   if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) <= tol;
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => equal(x, b[i], tol));
@@ -32,6 +32,7 @@ function equal(a, b, tol) {
 /**
  * Partial match: objects: every key in `want` matches in `got`, extra keys in `got` allowed, recursive;
  * arrays: same length, elementwise partial; everything else exact.
+ * @param {any} got @param {any} want @param {number} tol @returns {boolean}
  */
 function partial(got, want, tol) {
   if (isObj(want)) return isObj(got) && Object.keys(want).every((k) => k in got && partial(got[k], want[k], tol));
@@ -39,7 +40,7 @@ function partial(got, want, tol) {
   return equal(got, want, tol);
 }
 
-/** Default is exact; `<key>_partial` is the opt-in partial form; `_include`/`_exclude` test list membership. @returns {string[]} failure messages */
+/** Default is exact; `<key>_partial` is the opt-in partial form; `_include`/`_exclude` test list membership. @returns {string[]} failure messages @param {any} out @param {any} expected */
 function check(out, expected) {
   const fails = [];
   const tol = typeof expected.tolerance === 'number' ? expected.tolerance : EPS;
@@ -83,7 +84,7 @@ function main() {
         const { params, ...input } = c.input;
         fails = check(run(input, params || {}), c.expected);
       } catch (e) {
-        fails = ['threw: ' + (e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e)];
+        fails = ['threw: ' + (e instanceof Error && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : String(e))];
       }
       if (fails.length) { fail++; console.log(`FAIL ${c.id}: ${c.description}\n  ` + fails.join('\n  ')); } else pass++;
     }

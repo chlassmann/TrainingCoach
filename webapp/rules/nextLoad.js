@@ -41,7 +41,7 @@ function nextLoad(input, params) {
   const load = Math.max(...weights); // assisted: -17.5 > -20 = less assistance, so max is the heaviest effective load
   const assisted = usable.some((s) => s.Weight_Parse === 'negative' || (s.Weight_Kg != null && s.Weight_Kg < 0));
   const atTop = usable.every((s) => s.Reps >= repRange.max && ((s.RIR == null ? 0 : s.RIR) >= targetRir.min));
-  const hold = (note) => ({ weight: load, repTarget: repRange.max, basis: 'hold', note });
+  const hold = (/** @type {string} */ note) => ({ weight: load, repTarget: repRange.max, basis: 'hold', note });
 
   if (!atTop) return hold('upper end not reached at target RIR in all sets');
   if (flags.painMode) return hold('pain mode: no increase');

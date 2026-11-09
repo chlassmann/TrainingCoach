@@ -13,7 +13,7 @@ const { volumeWeek } = require('../rules/volumeWeek.js');
 const G = path.join(__dirname, 'golden');
 const TOL = 1e-6;
 
-/** Minimal RFC-4180 CSV parser (quotes, doubled quotes, embedded newlines). @returns {string[][]} */
+/** Minimal RFC-4180 CSV parser (quotes, doubled quotes, embedded newlines). @param {string} text @returns {string[][]} */
 function parseCsv(text) {
   const out = []; let row = []; let cell = ''; let q = false;
   for (let i = 0; i < text.length; i++) {
@@ -31,23 +31,26 @@ function parseCsv(text) {
   return out;
 }
 
-const read = (f) => fs.readFileSync(path.join(G, f), 'utf8').replace(/^﻿/, '');
+const read = (/** @type {string} */ f) => fs.readFileSync(path.join(G, f), 'utf8').replace(/^\uFEFF/, '');
 const log = parseCsv(read('inputs/training_log.csv'));
 const header = /** @type {string[]} */ (log.shift());
-const col = (name) => header.indexOf(name);
+const col = (/** @type {string} */ name) => header.indexOf(name);
 const mapRows = parseCsv(read('inputs/exercise_map.csv'));
 const mh = /** @type {string[]} */ (mapRows.shift());
-const splitG = (v) => (v || '').split(';').map((s) => s.trim()).filter(Boolean);
+const splitG = (/** @type {string} */ v) => (v || '').split(';').map((s) => s.trim()).filter(Boolean);
 const keywords = mapRows.filter((r) => r.length > 1).map((r) => ({
   kw: r[mh.indexOf('keyword')].toLowerCase(), direct: splitG(r[mh.indexOf('direct')]), indirect: splitG(r[mh.indexOf('indirect')]),
 }));
-const matchExercise = (name) => keywords.find((k) => name.toLowerCase().includes(k.kw));
+const matchExercise = (/** @type {string} */ name) => keywords.find((k) => name.toLowerCase().includes(k.kw));
 
-const norm = (s) => s.trim().replace(/\s+/g, ' ').toLowerCase();
-const isoDate = (de) => { const [d, m, y] = de.trim().split('.'); return `${y}-${m}-${d}`; };
+const norm = (/** @type {string} */ s) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+const isoDate = (/** @type {string} */ de) => { const [d, m, y] = de.trim().split('.'); return `${y}-${m}-${d}`; };
 
 // ---- adapter: log rows -> volumeWeek input ----
-const aliasMap = {}; const exerciseMap = {}; const rows = [];
+/** @type {Record<string, string>} */
+const aliasMap = {};
+/** @type {Record<string, any>} */
+const exerciseMap = {}; const rows = [];
 let n = 0;
 for (const r of log) {
   const name = r[col('Exercise')];
@@ -84,10 +87,10 @@ for (const w of oracle.weeks) {
     const a = out.byGroup[g] || 0, b = w.volume[g] || 0;
     if (Math.abs(a - b) > TOL) fails.push(`${g}: got ${a}, oracle ${b}`);
   }
-  const key = (t) => t.join('|');
+  const key = (/** @type {any[]} */ t) => t.join('|');
   const got = out.flags.filter((f) => f.type === 'group_over_session_cap' && params.core_groups.includes(f.group))
     .map((f) => [f.date, f.group, f.value]);
-  const want = w.cap_violations.map(([d, g, v]) => [d, g, v]);
+  const want = w.cap_violations.map((/** @type {any[]} */ [d, g, v]) => [d, g, v]);
   const gk = got.map(key).sort(), wk = want.map(key).sort();
   if (gk.join(';') !== wk.join(';')) fails.push(`cap violations: got ${JSON.stringify(got)}, oracle ${JSON.stringify(want)}`);
   if (JSON.stringify(out.unmapped) !== JSON.stringify([...w.unmapped].sort())) fails.push(`unmapped: got ${JSON.stringify(out.unmapped)}, oracle ${JSON.stringify(w.unmapped)}`);

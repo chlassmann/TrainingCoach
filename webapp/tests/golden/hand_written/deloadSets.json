@@ -1273,6 +1273,88 @@
       "decision": "D76",
       "changed_after_review": "D76 rep window and cap; written by Claude, not coach-reviewed",
       "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "deloadSets-022",
+      "description": "Light load below one plate step (1 kg, step 2.5): the weight is kept, never rounded to 0 (a loaded exercise must not become unloaded)",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_light",
+              "group": "Side Delts",
+              "sets": 3,
+              "weight": 1,
+              "reps": 12,
+              "plateStep": 2.5
+            }
+          ]
+        },
+        "params": {
+          "deload.load.pct": 0.2,
+          "plate.step.default": 5,
+          "deload.reps.add.min": 3,
+          "deload.reps.add.max": 5,
+          "deload.reps.cap": 15
+        }
+      },
+      "expected": {
+        "plan_exercises_partial": [
+          {
+            "weight": 1,
+            "reps": 15,
+            "sets": 3
+          }
+        ]
+      },
+      "source": "review finding: weight 1 -> 0",
+      "status": "draft",
+      "decision": "D77",
+      "changed_after_review": "code review high (fresh context), 09.11.2026; written test-first, not coach-reviewed"
+    },
+    {
+      "id": "deloadSets-023",
+      "description": "Rep range at the cap collapses: 12-15 becomes 15-15 (both ends capped at deload.reps.cap), documented behaviour",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_r",
+              "group": "Chest",
+              "sets": 3,
+              "weight": 50,
+              "repRange": {
+                "min": 12,
+                "max": 15
+              },
+              "plateStep": 2.5
+            }
+          ]
+        },
+        "params": {
+          "deload.load.pct": 0.2,
+          "plate.step.default": 5,
+          "deload.reps.add.min": 3,
+          "deload.reps.add.max": 5,
+          "deload.reps.cap": 15
+        }
+      },
+      "expected": {
+        "plan_exercises_partial": [
+          {
+            "weight": 40,
+            "repRange": {
+              "min": 15,
+              "max": 15
+            },
+            "sets": 3
+          }
+        ]
+      },
+      "source": "D76 cap 15; review finding documented",
+      "status": "draft",
+      "decision": "D77",
+      "changed_after_review": "code review high (fresh context), 09.11.2026; written test-first, not coach-reviewed"
     }
   ]
 }

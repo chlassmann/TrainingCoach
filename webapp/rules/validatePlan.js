@@ -5,10 +5,8 @@
  * Output {ok, issues, warnings}; `ok` depends on issues only. All numbers come from `params`.
  * Weekly volume of other days is taken from `ctx.weekVolume` as given; nothing is read from files.
  */
-// Node: require; Apps Script/browser: the functions are globals of the concatenated build (D8).
-const deps = typeof require === 'function'
-  ? { ...require('./estimateMinutes'), ...require('./deloadSets'), ...require('./volumeWeek') }
-  : { estimateMinutes, dayKind, exerciseIssues, volumeWeek, weekCapKey };
+// Node and the bundle (build.mjs provides a module registry with `require`): one shared `require` path (D8).
+const deps = { ...require('./estimateMinutes'), ...require('./deloadSets'), ...require('./volumeWeek') };
 
 /**
  * @typedef {{code:string, group?:string, exercise?:string, msg:string}} Issue
@@ -33,6 +31,7 @@ const isoDay = (/** @type {number} */ i) => new Date(PLAN_DAY0 + i * MS_PER_DAY)
 function planVolume(plan, exerciseMap, params) {
   /** @type {Record<string, {direct:string[], indirect:string[]}>} */
   const map = {};
+  /** @type {any[]} */
   const rows = [];
   plan.sessions.forEach((s, i) => {
     for (const ex of s.exercises) {
@@ -136,10 +135,10 @@ function validatePlan(input, params) {
   // Deload (D74): no set cut; weight lowered by deload.load.pct, reps raised by deload.reps.add.min..max (cap deload.reps.cap), per exercise.
   if (isDeload && ctx.basePlan) {
     for (const s of plan.sessions) {
-      const bs = ctx.basePlan.sessions.find((x) => (s.date ? x.date === s.date : x.weekday === s.weekday));
+      const bs = ctx.basePlan.sessions.find((/** @type {any} */ x) => (s.date ? x.date === s.date : x.weekday === s.weekday));
       for (const ex of s.exercises) {
-        const b = (bs && bs.exercises.find((x) => x.exerciseId === ex.exerciseId))
-          || ctx.basePlan.sessions.flatMap((x) => x.exercises).find((x) => x.exerciseId === ex.exerciseId);
+        const b = (bs && bs.exercises.find((/** @type {any} */ x) => x.exerciseId === ex.exerciseId))
+          || ctx.basePlan.sessions.flatMap((/** @type {any} */ x) => x.exercises).find((/** @type {any} */ x) => x.exerciseId === ex.exerciseId);
         if (!b) continue;
         for (const code of deps.exerciseIssues(b, ex, params)) {
           issues.push({ code: 'deload_' + code, exercise: ex.exerciseId, msg: `${ex.exerciseId}: deload rule violated (${code})` });
