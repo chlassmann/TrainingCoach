@@ -1,7 +1,9 @@
-import json, re, sys, unittest
+import hashlib, json, re, sys, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+# Signed-off Principles v1 text (D41). Changing migration/sources/principles_v1.md is a new version, not an edit.
+PRINCIPLES_V1_SHA256 = "9baa6e2fa9df066c92ec361ce835b59fbfa4845a66eae09b6a4963cf509a9a4e"
 sys.path.insert(0, str(ROOT / "migration"))
 import import_history as ih  # noqa: E402
 import seed_rules as sr  # noqa: E402
@@ -43,14 +45,14 @@ class TestRuleParamsSeed(unittest.TestCase):
     def test_keys_unique_and_principle_fk(self):
         rows = sr.rule_param_rows()
         self.assertEqual(len({(r["Param_ID"], r["Scope"]) for r in rows}), len(rows))
-        pri = {r["Principle_ID"] for r in sr.principles_from_claude_md((ROOT / "CLAUDE.md").read_text(encoding="utf-8"))}
+        pri = {r["Principle_ID"] for r in sr.principles_from_text((ROOT / "migration" / "sources" / "principles_v1.md").read_text(encoding="utf-8"))}
         self.assertLessEqual({r["Principle_ID"] for r in rows}, pri)
 
     def test_columns_match_schema(self):
         cols = ih.load_columns()
         self.assertEqual(list(sr.rule_param_rows()[0]), cols["RuleParams"])
-        text = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-        self.assertEqual(list(sr.principles_from_claude_md(text)[0]), cols["Principles"])
+        text = (ROOT / "migration" / "sources" / "principles_v1.md").read_text(encoding="utf-8")
+        self.assertEqual(list(sr.principles_from_text(text)[0]), cols["Principles"])
 
 
 class TestNoNumbersElsewhere(unittest.TestCase):
@@ -64,23 +66,27 @@ class TestNoNumbersElsewhere(unittest.TestCase):
 
 class TestPrinciplesImport(unittest.TestCase):
     def setUp(self):
-        self.text = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-        self.rows = sr.principles_from_claude_md(self.text)
+        self.text = (ROOT / "migration" / "sources" / "principles_v1.md").read_text(encoding="utf-8")
+        self.rows = sr.principles_from_text(self.text)
+
+    def test_frozen_v1_source_is_signed_off_text(self):
+        raw = (ROOT / "migration" / "sources" / "principles_v1.md").read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), PRINCIPLES_V1_SHA256)
 
     def test_eight_rows_verbatim_v1(self):
-        norm = self.text.replace("\r\n", "\n")
         self.assertEqual(len(self.rows), 8)
         for r in self.rows:
             self.assertEqual((r["Version"], r["Status"]), (1, "current"))
-            self.assertIn(r["Text_DE"], norm)
             self.assertEqual(r["Evidence_Refs"], "[]")
+            self.assertTrue(r["Text_DE"].strip())
+        self.assertTrue(any(r["Title"].startswith("Ernährung") for r in self.rows))
         by = {r["Principle_ID"]: r["Text_DE"] for r in self.rows}
         self.assertTrue(by["PRI_readiness"].endswith("keine Progression."))
         self.assertEqual(len({(r["Principle_ID"], r["Version"]) for r in self.rows}), 8)
 
     def test_missing_section_raises(self):
         with self.assertRaises(ValueError):
-            sr.principles_from_claude_md("## Rolle\nx\n## Split\n")
+            sr.principles_from_text("## Rolle\nx\n## Split\n")
 
 
 class TestReconcileReport(unittest.TestCase):

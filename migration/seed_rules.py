@@ -61,12 +61,16 @@ def _title(block):
     return re.sub(r"[:\s]+$", "", m.group(1)) if m else block.split("\n", 1)[0]
 
 
-def principles_from_claude_md(text):
-    """Principles 1-7 plus the nutrition section, verbatim (LF-normalised, outer whitespace stripped)."""
+def principles_from_text(text):
+    """Principles 1-7 plus the nutrition section, verbatim (LF-normalised, outer whitespace stripped).
+
+    `text` is the frozen v1 source (migration/sources/principles_v1.md): a "## Die Prinzipien" section
+    followed by a "## Ernährung" section. A section ends at the next "## " heading or at end of file.
+    The v1 text itself is pinned by a sha256 test (tests/test_seed_rules.py), not by this parser."""
     text = text.replace("\r\n", "\n")
-    m = re.search(r"^## Die Prinzipien[^\n]*\n(.*?)(?=^## )", text, re.S | re.M)
+    m = re.search(r"^## Die Prinzipien[^\n]*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
     if not m:
-        raise ValueError("CLAUDE.md: section 'Die Prinzipien' not found")
+        raise ValueError("principles source: section 'Die Prinzipien' not found")
     parts = re.split(r"^(?=\d\. \*\*)", m.group(1), flags=re.M)
     found = {}
     for p in parts:
@@ -74,10 +78,10 @@ def principles_from_claude_md(text):
         if mm:
             found[int(mm.group(1))] = p.strip()
     if sorted(found) != sorted(PRINCIPLE_IDS):
-        raise ValueError("CLAUDE.md: principles found %s, expected %s" % (sorted(found), sorted(PRINCIPLE_IDS)))
-    n = re.search(r"^## (Ernährung[^\n]*)\n(.*?)(?=^## )", text, re.S | re.M)
+        raise ValueError("principles source: principles found %s, expected %s" % (sorted(found), sorted(PRINCIPLE_IDS)))
+    n = re.search(r"^## (Ernährung[^\n]*)\n(.*?)(?=^## |\Z)", text, re.S | re.M)
     if not n:
-        raise ValueError("CLAUDE.md: nutrition section not found")
+        raise ValueError("principles source: nutrition section not found")
     rows = []
     for k in sorted(found):
         rows.append({"Principle_ID": PRINCIPLE_IDS[k], "Version": 1, "Title": _title(found[k]), "Text_DE": found[k],

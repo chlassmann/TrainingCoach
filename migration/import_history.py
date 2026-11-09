@@ -327,7 +327,7 @@ def gym_equipment_rows():
     return rows
 
 
-def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMPORT_TS, columns=None, merges=None, equipment=None, claude_md=None):
+def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMPORT_TS, columns=None, merges=None, equipment=None, principles_text=None):
     """log_rows = tt.read_log() shape (header + records), body_rows = list of dicts, map_rows = list of dicts.
     Returns {'tabs': {tab: [row dict]}, 'reconcile': {...}, 'review_equipment': [row dict]}."""
     columns = columns or load_columns()
@@ -760,7 +760,7 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
     tabs = {"Sets": set_rows, "Sessions": session_rows, "Readiness": readiness_rows, "BodyMetrics": bm_rows,
             "WeekOverride": ov_rows, "Exercises": ex_rows, "ExerciseMuscle": em_rows, "ExerciseAlias": alias_rows,
             "Gyms": gym_rows, "GymEquipment": gym_equipment_rows(),
-            "Principles": seed_rules.principles_from_claude_md(claude_md) if claude_md else [],
+            "Principles": seed_rules.principles_from_text(principles_text) if principles_text else [],
             "RuleParams": seed_rules.rule_param_rows()}
 
     # ---- reconcile
@@ -866,11 +866,13 @@ def run(root=ROOT, out=None):
                 if eid in equipment:
                     raise ValueError("equipment_overrides: duplicate Exercise_ID %r" % eid)
                 equipment[eid] = r
-    cpath = root / "CLAUDE.md"
+    # Principles v1 come from the frozen copy of the signed-off text (CLAUDE.md "Die Prinzipien" as of e016106);
+    # CLAUDE.md no longer holds principles 1-6 (moved to docs/coaching_rules.md, db3bb0d).
+    cpath = root / "migration" / "sources" / "principles_v1.md"
     if not cpath.exists():
-        raise FileNotFoundError("CLAUDE.md not found at %s: Principles v1 cannot be seeded (RuleParams reference them)" % cpath)
-    claude_md = cpath.read_text(encoding="utf-8")
-    result = build(log_rows, body, mp, merges=merges, equipment=equipment, claude_md=claude_md)
+        raise FileNotFoundError("%s missing: Principles v1 cannot be seeded (RuleParams reference them)" % cpath)
+    principles_text = cpath.read_text(encoding="utf-8")
+    result = build(log_rows, body, mp, merges=merges, equipment=equipment, principles_text=principles_text)
     write_outputs(result, out or (HERE / "out"))
     return result
 
