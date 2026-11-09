@@ -278,5 +278,25 @@ class TestImport(unittest.TestCase):
         self.assertTrue(rc["header_ok"])
 
 
+    def test_gym_seed_matches_decisions_d43_d45_d48(self):
+        # Regression: D45 (gym100 has a rack) was fixed in docs on master but the importer seed still said FALSE.
+        res = build([tt.COLUMNS])
+        gyms = {g["Gym_ID"]: g for g in res["tabs"]["Gyms"]}
+        self.assertEqual(gyms["GYM_gym100"]["Has_Rack"], "TRUE")
+        self.assertNotIn("Kein Rack", gyms["GYM_gym100"]["Quirks"])
+        self.assertEqual(json.loads(gyms["GYM_gym100"]["Brands"]), ["Gym80"])
+        self.assertEqual(json.loads(gyms["GYM_sheraton"]["Brands"]), ["Technogym"])
+        self.assertEqual(json.loads(gyms["GYM_ff"]["Brands"]), ["EGYM", "Hammer Strength", "Glutebuilder", "Technogym"])
+        self.assertEqual(gyms["GYM_elz"]["Brands"], "")
+
+    def test_gym_equipment_seed_is_present_yes_with_unknown_default(self):
+        res = build([tt.COLUMNS])
+        items = res["tabs"]["GymEquipment"]
+        ff = [r for r in items if r["Gym_ID"] == "GYM_ff"]
+        self.assertEqual(len(ff), 16)
+        self.assertTrue(all(r["Present"] == "yes" and r["Source"] == "user" and r["Equipment_ID"] == "" for r in ff))
+        self.assertIn("Butterfly", [r["Generic_Name"] for r in ff])
+
+
 if __name__ == "__main__":
     unittest.main()

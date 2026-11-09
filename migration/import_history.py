@@ -28,7 +28,7 @@ import seed_rules  # noqa: E402
 SCHEMA_FILE = ROOT / "webapp" / "schema" / "tabs.json"
 IMPORT_TS = "2026-11-08T00:00:00+01:00"  # fixed: output must not depend on the clock
 
-OUT_TABS = ["Sets", "Sessions", "Readiness", "BodyMetrics", "WeekOverride",
+OUT_TABS = ["Sets", "Sessions", "Readiness", "BodyMetrics", "WeekOverride", "GymEquipment",
             "Exercises", "ExerciseMuscle", "ExerciseAlias", "Gyms", "Principles", "RuleParams"]
 
 # Rebooking source: data/preferences.md "Wochenzaehlung" (decision 26.10.2026). Needs user confirmation (MIG-09).
@@ -44,13 +44,21 @@ WEEK_OVERRIDES = [
 # Gym seed: names from plan_horizon.md gym table / preferences.md. id, equipment class, rack, quirks (all DRAFT).
 GYM_SEED = {
     "Sportpark Elz": ("GYM_elz", "full", "TRUE", ""),
-    "gym100 Limburg": ("GYM_gym100", "full", "FALSE",
-                       "Kein Rack (Hack Squat statt Back Squat); Leg Extension und Leg Curl nicht im Supersatz"),
+    "gym100 Limburg": ("GYM_gym100", "full", "TRUE",
+                       "Rack vorhanden (Nutzer 09.11.2026); Leg Extension und Leg Curl nicht im Supersatz"),
     "Fitness First Frankfurt": ("GYM_ff", "full", "", "Hack Squat: Gewichtsangabe = Plattengewicht gesamt (preferences.md)"),
     "Sheraton Frankfurt": ("GYM_sheraton", "basic", "FALSE",
                            "Hotel: keine Langhanteln, keine schweren KH, keine Beinbeugermaschine, kein Hip-Thrust-Geraet"),
     "Fremdes Gym (unbenannt)": ("GYM_fremd", "basic", "", "low-trust alias: unbenanntes fremdes Gym"),
 }
+
+# D48 (user, 09.11.2026): brands per gym for Gyms.Brands; Elz is mixed, no mapping (empty).
+GYM_BRANDS = {
+    "GYM_gym100": ["Gym80"],
+    "GYM_ff": ["EGYM", "Hammer Strength", "Glutebuilder", "Technogym"],
+    "GYM_sheraton": ["Technogym"],
+}
+GYM_EQUIPMENT_SEED = Path(__file__).resolve().parent / "gym_equipment_seed.csv"
 
 SESSION_ORDER = ["Pull", "Push", "LegsA", "Upper", "FullBody", "Other"]
 
@@ -304,6 +312,21 @@ def mapping_from_rows(map_rows):
     return [(r["keyword"].lower(), split(r["direct"]), split(r["indirect"])) for r in map_rows]
 
 
+def gym_equipment_rows():
+    """D48: declared item presence per gym, seeded from migration/gym_equipment_seed.csv (user-entered)."""
+    if not GYM_EQUIPMENT_SEED.exists():
+        return []
+    rows = []
+    with open(GYM_EQUIPMENT_SEED, encoding="utf-8-sig", newline="") as f:
+        for r in csv.DictReader(f):
+            slug = re.sub(r"[^a-z0-9]+", "_", r["Generic_Name"].lower()).strip("_")
+            rows.append({"Gym_Item_ID": "GI_%s_%s" % (r["Gym_ID"][4:], slug), "Gym_ID": r["Gym_ID"],
+                         "Equipment_ID": r.get("Equipment_ID", ""), "Generic_Name": r["Generic_Name"],
+                         "Present": r["Present"], "Notes": r.get("Notes", ""), "Source": r["Source"],
+                         "Updated_At": r["Updated_At"], "Rev": 1})
+    return rows
+
+
 def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMPORT_TS, columns=None, merges=None, equipment=None, claude_md=None):
     """log_rows = tt.read_log() shape (header + records), body_rows = list of dicts, map_rows = list of dicts.
     Returns {'tabs': {tab: [row dict]}, 'reconcile': {...}, 'review_equipment': [row dict]}."""
@@ -441,6 +464,7 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
         gym_id[g] = gid
         gym_rows.append({"Gym_ID": gid, "Name": g, "Equipment_Class": seed[1] if seed else "full",
                          "Has_Rack": seed[2] if seed else "", "Quirks": seed[3] if seed else "",
+                         "Brands": json.dumps(GYM_BRANDS[gid], ensure_ascii=False) if gid in GYM_BRANDS else "",
                          "Known_Devices": "", "Active": True, "Rev": 1})
     gym_rows.sort(key=lambda r: r["Gym_ID"])
 
@@ -735,7 +759,7 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
 
     tabs = {"Sets": set_rows, "Sessions": session_rows, "Readiness": readiness_rows, "BodyMetrics": bm_rows,
             "WeekOverride": ov_rows, "Exercises": ex_rows, "ExerciseMuscle": em_rows, "ExerciseAlias": alias_rows,
-            "Gyms": gym_rows,
+            "Gyms": gym_rows, "GymEquipment": gym_equipment_rows(),
             "Principles": seed_rules.principles_from_claude_md(claude_md) if claude_md else [],
             "RuleParams": seed_rules.rule_param_rows()}
 

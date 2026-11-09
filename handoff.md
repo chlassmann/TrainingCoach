@@ -5,22 +5,15 @@
 
 # Handoff web app, combined (09.11.2026, worktree `.claude/worktrees/quizzical-pascal-991a20`, branch claude/quizzical-pascal-991a20, nothing pushed)
 
-**Done**: MIG-05 PASS on a real Sheet (user-asserted); MIG-06 (D35-D38); MIG-07 rounds 1-2 + MIG-09 (D42-D43); MIG-12/13 (D40-D41); ts-check/eslint declined (D39); D44/D45 applied on master (b92c269); design branch merged (b9b7196); TAB-32/33 equipment catalogue (D46); `Gyms.Brands` added and `GymEquipment.Present` made yes/no/unknown (D48). User-asserted: throwaway sheet deleted; P0 Pixel tests done; build 4 deploy closed.
-**Decisions**: `docs/webapp/decided_rules.md` D1-D48 (re-read it, not the chat). D47: `/code-review high` declined.
-**Verified**: `node webapp/schema/test_schema.js` 16 ok / 0 fail (after D48); kit rebuilt; `migration/tests` 42 OK and `reconcile_report.py` exit 0 (before D48; not re-run).
-**Not verified**: TAB-32/33 and the new `Brands` column in Apps Script on a real Sheet; 64 high-confidence equipment rows one by one; rules-source numeric scan (MIG-22); Drive upload.
-**Review to check**: `docs/webapp/02-data-model.md` TAB-04 (line 78), TAB-32/33 (lines 241-247); `webapp/schema/tabs.json` TAB-04, TAB-32/33; `decided_rules.md` D46-D48.
+**Done**: MIG-05 PASS on a real Sheet (user-asserted); MIG-06 (D35-D38); MIG-07 rounds 1-2 + MIG-09 (D42-D43); MIG-12/13 (D40-D41); ts-check/eslint declined (D39); D44/D45 on master (b92c269); design branch merged (b9b7196); TAB-32/33 (D46); `Gyms.Brands` + `GymEquipment.Present` yes/no/unknown (D48); brand and item seeds (D49). Importer gym seed fixed: gym100 has a rack (regression test added first, failed, then passed).
+**Decisions**: `docs/webapp/decided_rules.md` D1-D49 (re-read it, not the chat). D47: `/code-review high` declined.
+**Verified**: `migration/tests` 44 OK; importer re-run exit 0; `reconcile_report.py` exit 0; `webapp/schema/test_schema.js` 16 ok (before D49, which is data only).
+**Not verified**: TAB-32/33 and `Gyms.Brands` in Apps Script on a real Sheet; the new seeds in a real Sheet; 64 high-confidence equipment rows one by one; rules-source numeric scan (MIG-22); Drive upload.
+**Pitfall for main CLAUDE.md (not edited, branch rule)**: "docs fixed on master, importer seed still old (D45)". Add to Known pitfalls on main.
+**Review to check**: `migration/import_history.py` (GYM_SEED, GYM_BRANDS, gym_equipment_rows, OUT_TABS), `migration/gym_equipment_seed.csv`, `migration/tests/test_import.py` (2 new tests), `docs/webapp/decided_rules.md` D46-D49.
 
-**Gym facts (user, 09.11.2026)**
-- Limburg (gym100): Gym80. Sheraton: Matrix and Technogym. Elz: mixed, no brand mapping.
-- Frankfurt = Fitness First at **myZeil** (not Skyline Plaza). Current page (fetched): EGYM, Hammer Strength, Glutebuilder. User says the 2009 list (Life Fitness, Technogym, Star Trac) is correct. Not seeded.
-- Item presence is entered by the user during sessions; everything else stays `unknown`.
+**Still open (waiting for you)**
+1. Sheraton: "Matrix & Technogym" changed to "Technogym" (D49). Confirm this is final, and whether the Sheraton item list is wanted.
+2. MIG-11 Drive upload after the master merge (you do it, compare sha256).
 
-**Open, waiting for user input**
-1. myZeil brands: record the 2009 list, the current page's brands, or both?
-2. Confirm the brand seeds for Limburg (Gym80) and Sheraton (Matrix, Technogym) for `Gyms.Brands`.
-3. Plan abductors/adductors later? Default: no.
-4. MIG-05 re-run on a real Sheet: kept open (checks tab, column and dropdown creation). Say "skip" to drop it.
-5. MIG-11 Drive upload after the master merge (you do it, compare sha256).
-
-**Next**: after answer 1–2: seed `Gyms.Brands` (migration importer and reconcile to re-run); `git merge master`; merge to master with "code review not run (user declined 09.11.2026)".
+**Next**: `git merge master`, re-run importer and reconcile, merge to master with "code review not run (user declined 09.11.2026)".
