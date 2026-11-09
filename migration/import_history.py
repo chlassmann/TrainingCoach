@@ -185,12 +185,12 @@ EQUIP_RES = OrderedDict([
     ("machine", re.compile(r"maschine|machine|hammer strength|pec deck|leg press|beinpresse|leg extension|"
                            r"beinstrecker|leg curl|beincurler|beinbeuger|hack squat|glute builder|glute isolator|"
                            r"abduct|abdukt|adduct|addukt|brustpresse|butterfly|bizepsmaschine|technogym|gym80|"
-                           r"life fitness|t-bar|split squat maschine", re.I)),
+                           r"life fitness|t-bar|split squat maschine|chest press|lat covers", re.I)),
     ("cable", re.compile(r"cable|kabel|pushdown|pulldown|face pull|latzug|seilzug", re.I)),
     ("kettlebell", re.compile(r"kettlebell|\bkb\b", re.I)),
     ("dumbbell", re.compile(r"\b(kh|db|dumbbells?|kurzhantel\w*)\b", re.I)),
     ("barbell", re.compile(r"barbell|langhantel|\blh\b|romanian deadlift", re.I)),
-    ("bodyweight", re.compile(r"push-?\s?ups?|\bdips?\b|pull-?\s?ups?|chin|klimmzug|hyperextension|nordic|sissy|"
+    ("bodyweight", re.compile(r"push-?\s?ups?|\bdips?\b|pull-?\s?ups?|\bchin-?\s?ups?\b|klimmzug|hyperextension|nordic|sissy|"
                               r"bodyweight|bauch|leg raise", re.I)),
 ])
 
@@ -210,7 +210,7 @@ def propose_equipment(name, negative_seen=False):
     elif negative_seen:
         reason += "; NEGATIVE weight in log but name is not dips/assist: confirm Assisted_OK"
         conf = "low"
-    if re.search(r"pull-?\s?ups?|chin", name, re.I) and not assisted:
+    if re.search(r"pull-?\s?ups?|\bchin-?\s?ups?\b", name, re.I) and not assisted:
         reason += "; pull-up: set Assisted_OK only if done with assistance"
     return eq, eq in ("machine", "cable"), assisted, conf, reason
 

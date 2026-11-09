@@ -196,6 +196,14 @@ class TestImport(unittest.TestCase):
         self.assertEqual([k for k, v in rep.items() if not v["muscles_same_as_target"]], [])
         self.assertEqual(res["reconcile"]["volume_parity_natural_weeks"]["mismatches"], [])
 
+    def test_equipment_guess_maschine_is_not_bodyweight(self):
+        # pitfall: "Maschine" contains "chin" -> was also matched as chin-up (bodyweight)
+        eq, gb, asst, conf, reason = ih.propose_equipment("Hammer Strength MTS Bizepsmaschine")
+        self.assertEqual((eq, gb, conf), ("machine", True, "high"))
+        self.assertNotIn("pull-up", reason)
+        self.assertEqual(ih.propose_equipment("Chest press")[:2], ("machine", True))
+        self.assertEqual(ih.propose_equipment("Chin-ups")[0], "bodyweight")
+
     def test_real_data_reconciles(self):
         res = ih.run(out=tempfile.mkdtemp())
         rc = res["reconcile"]
