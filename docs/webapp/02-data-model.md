@@ -50,6 +50,8 @@ No code in this round (D4). Language English; sheet column names are ASCII `Snak
 | TAB-29 | ResearchQueries | S | Query_ID | Search questions of the monthly research job, per principle |
 | TAB-30 | ExerciseAlias | S | Alias_Norm | Exact-match alias to Exercise_ID (the only runtime name matching) |
 | TAB-31 | ChatLog | E | Msg_ID | Coach and gym-floor chat messages |
+| TAB-32 | EquipmentCatalog | S | Equipment_ID | Equipment models by manufacturer (descriptive; seeds in `docs/webapp/equipment/`) |
+| TAB-33 | GymEquipment | S | Gym_Item_ID | Equipment declared per gym (present or known absent); gym-to-brand link via `Manufacturer` |
 
 ## 3. Tab definitions
 ### TAB-01 Config
@@ -235,6 +237,12 @@ Purpose: the search questions of the monthly research job, so queries are data n
 Purpose: the **only runtime name matcher**: exact match of a normalised name to an exercise (D26). No substring or keyword matching at runtime. Kind S. Columns: `Alias_Norm` text, req, key (lower-case, trimmed, single spaces, `lat pulldown eng`); `Exercise_ID` id, req, FK TAB-05; `Source` enum(import|user|mapper), req (`import` = created by the one-time legacy keyword run, `user` = confirmed in the app, `mapper` = proposed by AG-06 and confirmed); `Created_At` ts, req. An unknown name has no row and the exercise is `unmapped` (D19) until a row is added by a confirmed proposal (`Proposals.Kind=exercise_alias`).
 ### TAB-31 ChatLog
 Purpose: coach and gym-floor chat messages (replaces the chat files). Kind E. Columns: `Msg_ID` id, req; `Ts` ts, req; `Role` enum(user|assistant|system), req; `Text` text, req; `Agent` text, `AG-01`; `Session_ID` id (set when the chat belongs to a session).
+
+### TAB-32 EquipmentCatalog
+Purpose: descriptive catalogue of equipment models per manufacturer (D34; seeds from `docs/webapp/equipment/*.csv`, later a manufacturer lookup adds rows without a schema change). Does not drive rule logic: gym-bound vs free stays in TAB-05 `Equipment_Type`, which is the same vocabulary used here. Kind S, key `Equipment_ID`. Columns: `Equipment_ID` id, req; `Manufacturer` text (empty = generic); `Product_Line` text; `Model` text, req; `Equipment_Type` enum(barbell|dumbbell|machine|cable|bodyweight|kettlebell), req; `Loading` enum(selectorised|plate|digital|free|unknown), req; `Unilateral` enum(yes|no|unknown), req; `Primary_Muscles` text (comma list of TAB-07 `Muscle` values); `Movement` text; `Muscles_Verified` bool, req (seed "(unverified)" = FALSE; the importer strips the suffix); `Source_URL` text; `Seed_Source` text (`catalog_gym80.csv`, `catalog_technogym.csv`, `user`); `Active` bool, req.
+
+### TAB-33 GymEquipment
+Purpose: what each gym has, as declared by the user (e.g. Sheraton: no barbell, D43). The brands of a gym are the distinct `Manufacturer` values of its `Present` rows; no separate link tab. `Known_Devices` (TAB-04) is not replaced: it stays a derived cache from Sets for the new-device test, a different fact (logged vs declared). Kind S, key `Gym_Item_ID`. Columns: `Gym_Item_ID` id, req; `Gym_ID` id, req, FK TAB-04; `Equipment_ID` id, FK TAB-32 (empty = generic item); `Generic_Name` text (required when `Equipment_ID` is empty, e.g. `Langhantel`); `Present` bool, req (FALSE = known absent); `Notes` text; `Source` enum(user|seed|log), req; `Updated_At` ts, req.
 
 ## 4. Entity relationships
 ```mermaid

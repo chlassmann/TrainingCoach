@@ -2306,6 +2306,162 @@
      "req": false
     }
    ]
+  },
+  {
+   "id": "TAB-32",
+   "tab": "EquipmentCatalog",
+   "kind": "S",
+   "key": "Equipment_ID",
+   "columns": [
+    {
+     "name": "Equipment_ID",
+     "type": "id",
+     "req": true
+    },
+    {
+     "name": "Manufacturer",
+     "type": "text",
+     "req": false
+    },
+    {
+     "name": "Product_Line",
+     "type": "text",
+     "req": false
+    },
+    {
+     "name": "Model",
+     "type": "text",
+     "req": true
+    },
+    {
+     "name": "Equipment_Type",
+     "type": "enum",
+     "req": true,
+     "enum": [
+      "barbell",
+      "dumbbell",
+      "machine",
+      "cable",
+      "bodyweight",
+      "kettlebell"
+     ]
+    },
+    {
+     "name": "Loading",
+     "type": "enum",
+     "req": true,
+     "enum": [
+      "selectorised",
+      "plate",
+      "digital",
+      "free",
+      "unknown"
+     ]
+    },
+    {
+     "name": "Unilateral",
+     "type": "enum",
+     "req": true,
+     "enum": [
+      "yes",
+      "no",
+      "unknown"
+     ]
+    },
+    {
+     "name": "Primary_Muscles",
+     "type": "text",
+     "req": false
+    },
+    {
+     "name": "Movement",
+     "type": "text",
+     "req": false
+    },
+    {
+     "name": "Muscles_Verified",
+     "type": "bool",
+     "req": true
+    },
+    {
+     "name": "Source_URL",
+     "type": "text",
+     "req": false
+    },
+    {
+     "name": "Seed_Source",
+     "type": "text",
+     "req": false
+    },
+    {
+     "name": "Active",
+     "type": "bool",
+     "req": true
+    },
+    {
+     "name": "Rev",
+     "type": "int",
+     "req": true
+    }
+   ]
+  },
+  {
+   "id": "TAB-33",
+   "tab": "GymEquipment",
+   "kind": "S",
+   "key": "Gym_Item_ID",
+   "columns": [
+    {
+     "name": "Gym_Item_ID",
+     "type": "id",
+     "req": true
+    },
+    {
+     "name": "Gym_ID",
+     "type": "id",
+     "req": true
+    },
+    {
+     "name": "Equipment_ID",
+     "type": "id",
+     "req": false
+    },
+    {
+     "name": "Generic_Name",
+     "type": "text",
+     "req": false
+    },
+    {
+     "name": "Present",
+     "type": "bool",
+     "req": true
+    },
+    {
+     "name": "Notes",
+     "type": "text",
+     "req": false
+    },
+    {
+     "name": "Source",
+     "type": "enum",
+     "req": true,
+     "enum": [
+      "user",
+      "seed",
+      "log"
+     ]
+    },
+    {
+     "name": "Updated_At",
+     "type": "ts",
+     "req": true
+    },
+    {
+     "name": "Rev",
+     "type": "int",
+     "req": true
+    }
+   ]
   }
  ]
 }
