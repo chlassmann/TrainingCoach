@@ -163,6 +163,39 @@ class TestImport(unittest.TestCase):
         self.assertEqual(res["tabs"]["Sessions"][0]["Block_Week"], "")
         self.assertEqual(sets(res)[0]["Block_Week"], 3.5)
 
+    def test_merge_keeps_aliases_and_points_sets_at_target(self):
+        rows = [row(Exercise="Face Pull", Sets="1", Reps="8", Intensity="RIR 1"),
+                row(Exercise="Face Pulls", Sets="1", Reps="8", Intensity="RIR 1", Datum="31.10.2026")]
+        plain = ih.build([tt.COLUMNS] + rows, [], MAP)
+        self.assertEqual(len(plain["tabs"]["Exercises"]), 2)
+        res = ih.build([tt.COLUMNS] + rows, [], MAP, merges=[
+            {"Source_Exercise_ID": "EX_face_pull", "Target_Exercise_ID": "EX_face_pulls"}])
+        self.assertEqual([e["Exercise_ID"] for e in res["tabs"]["Exercises"]], ["EX_face_pulls"])
+        self.assertEqual({s["Exercise_ID"] for s in sets(res)}, {"EX_face_pulls"})
+        al = {a["Alias_Norm"]: a for a in res["tabs"]["ExerciseAlias"]}
+        self.assertEqual({a["Exercise_ID"] for a in al.values()}, {"EX_face_pulls"})
+        self.assertEqual(len(al), 2)
+        self.assertEqual(al["face pull"]["Source"], "merge")
+        self.assertTrue(res["reconcile"]["alias_rows_equal_distinct_names"])
+        self.assertEqual(res["reconcile"]["merges_applied"]["EX_face_pull"]["target"], "EX_face_pulls")
+
+    def test_merge_chain_resolves_and_bad_merges_raise(self):
+        pre = {"a": "EX_a", "b": "EX_b", "c": "EX_c"}
+        t, _ = ih.resolve_merges([{"Source_Exercise_ID": "EX_a", "Target_Exercise_ID": "EX_b"},
+                                  {"Source_Exercise_ID": "EX_b", "Target_Exercise_ID": "EX_c"}], pre)
+        self.assertEqual(t, {"a": "c", "b": "c"})
+        for bad in ([("EX_a", "EX_a")], [("EX_a", "EX_zzz")], [("EX_a", "EX_b"), ("EX_b", "EX_a")],
+                    [("EX_a", "EX_b"), ("EX_a", "EX_c")]):
+            with self.assertRaises(ValueError):
+                ih.resolve_merges([{"Source_Exercise_ID": s, "Target_Exercise_ID": x} for s, x in bad], pre)
+
+    def test_real_merges_csv_is_valid_and_never_changes_muscles(self):
+        res = ih.run(out=tempfile.mkdtemp())
+        rep = res["reconcile"]["merges_applied"]
+        self.assertTrue(rep)
+        self.assertEqual([k for k, v in rep.items() if not v["muscles_same_as_target"]], [])
+        self.assertEqual(res["reconcile"]["volume_parity_natural_weeks"]["mismatches"], [])
+
     def test_real_data_reconciles(self):
         res = ih.run(out=tempfile.mkdtemp())
         rc = res["reconcile"]

@@ -1,6 +1,6 @@
 # Handoff index
 
-- **Web app (current, 08.11.2026)**: see `docs/webapp/handoff/P1.md` (design package reviewed and committed; next: P0 spikes).
+- **Web app (current, 09.11.2026)**: see `docs/webapp/handoff/MIG-P1.md` (migration P1; `P1.md` is the older design-package handoff).
 - Copilot log path (05.11.2026): below, unchanged.
 
 # Handoff – Copilot-Logweg (05.11.2026)

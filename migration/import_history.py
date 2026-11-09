@@ -216,12 +216,40 @@ def propose_equipment(name, negative_seen=False):
 
 
 # ----------------------------------------------------------------------------- build
+def resolve_merges(merges, pre_id):
+    """merges = [{'Source_Exercise_ID', 'Target_Exercise_ID', ...}] (pre-merge IDs) -> ({source norm: target norm}, report).
+    Chains are followed to the final target; unknown IDs, self-merges and cycles raise ValueError."""
+    norm_of = {v: k for k, v in pre_id.items()}
+    direct = {}
+    for m in merges:
+        s_id, t_id = m["Source_Exercise_ID"].strip(), m["Target_Exercise_ID"].strip()
+        for x in (s_id, t_id):
+            if x not in norm_of:
+                raise ValueError("merges: unknown Exercise_ID %r" % x)
+        if s_id == t_id:
+            raise ValueError("merges: self-merge %r" % s_id)
+        if s_id in direct and direct[s_id] != t_id:
+            raise ValueError("merges: %r merged into two targets" % s_id)
+        direct[s_id] = t_id
+    final, report = {}, OrderedDict()
+    for s_id in direct:
+        seen, cur = [s_id], direct[s_id]
+        while cur in direct:
+            if cur in seen:
+                raise ValueError("merges: cycle at %r" % cur)
+            seen.append(cur)
+            cur = direct[cur]
+        final[norm_of[s_id]] = norm_of[cur]
+        report[s_id] = {"target": cur, "muscles_same_as_target": None}
+    return final, report
+
+
 def mapping_from_rows(map_rows):
     split = lambda v: [m.strip() for m in (v or "").split(";") if m.strip()]
     return [(r["keyword"].lower(), split(r["direct"]), split(r["indirect"])) for r in map_rows]
 
 
-def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMPORT_TS, columns=None):
+def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMPORT_TS, columns=None, merges=None):
     """log_rows = tt.read_log() shape (header + records), body_rows = list of dicts, map_rows = list of dicts.
     Returns {'tabs': {tab: [row dict]}, 'reconcile': {...}, 'review_equipment': [row dict]}."""
     columns = columns or load_columns()
@@ -260,24 +288,44 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
                 parse_weight(w)[1] == "negative" for w in split_list(rec["Weight"])):
             e["neg"] = True
 
-    used_ids, ex_id_of, ex_info = set(), {}, {}
-    unmapped, collisions, prefix_diffs = [], [], []
-    ex_rows, em_rows, alias_rows, review = [], [], [], []
-    for nrm, e in names.items():
+    # pre-merge IDs (one per distinct normalised name; unchanged by merges, so unmerged IDs stay stable)
+    used_ids, pre_id = set(), {}
+    for nrm in names:
         slug = re.sub(r"[^a-z0-9]+", "_", nrm).strip("_") or "x"
         eid = "EX_" + slug
         if eid in used_ids:
             eid = "EX_" + slug + "_" + h(nrm, n=4)
         used_ids.add(eid)
-        ex_id_of[nrm] = eid
+        pre_id[nrm] = eid
+    target_of, merge_report = resolve_merges(merges or [], pre_id)
+    groups = OrderedDict()  # target norm -> merged entry (canonical name = the target's own name)
+    for nrm, e in names.items():
+        t = target_of.get(nrm, nrm)
+        g = groups.setdefault(t, {"canonical": names[t]["canonical"], "raws": set(), "rows": 0, "neg": False, "members": []})
+        g["raws"] |= e["raws"]
+        g["rows"] += e["rows"]
+        g["neg"] = g["neg"] or e["neg"]
+        g["members"].append(nrm)
+
+    ex_id_of, ex_info = {}, {}
+    unmapped, collisions, prefix_diffs = [], [], []
+    ex_rows, em_rows, alias_rows, review = [], [], [], []
+    for nrm, e in groups.items():
+        eid = pre_id[nrm]
+        for member in e["members"]:
+            ex_id_of[member] = eid
         low = e["canonical"].lower()
         hits = [(kw, d, ind) for kw, d, ind in mapping if kw in low]
         m = tt.match_exercise(e["canonical"], mapping)  # the legacy matcher decides
         assert (m is None) == (not hits)
-        # parity with the Python volume() which matched the raw (prefixed) name
-        for raw in sorted(e["raws"]):
-            if tt.match_exercise(raw, mapping) != m:
-                prefix_diffs.append({"raw": raw, "canonical": e["canonical"]})
+        # parity with the Python volume() which matched the raw (prefixed) name (each against its own name's mapping)
+        for member in e["members"]:
+            m_own = tt.match_exercise(names[member]["canonical"], mapping)
+            for raw in sorted(names[member]["raws"]):
+                if tt.match_exercise(raw, mapping) != m_own:
+                    prefix_diffs.append({"raw": raw, "canonical": names[member]["canonical"]})
+            if member != nrm:
+                merge_report[pre_id[member]]["muscles_same_as_target"] = (m_own == m)
         if len(hits) > 1:
             outcomes = {(tuple(d), tuple(ind)) for _, d, ind in hits}
             collisions.append({"name": e["canonical"], "winning_keyword": hits[0][0],
@@ -300,7 +348,9 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
             for role, groups in (("direct", m[0]), ("indirect", m[1])):
                 for g in groups:
                     em_rows.append({"Exercise_ID": eid, "Muscle": g, "Role": role, "Confirmed_At": import_ts, "Rev": 1})
-        alias_rows.append({"Alias_Norm": nrm, "Exercise_ID": eid, "Source": "import", "Created_At": import_ts, "Rev": 1})
+        for member in e["members"]:
+            alias_rows.append({"Alias_Norm": member, "Exercise_ID": eid, "Source": "import" if member == nrm else "merge",
+                               "Created_At": import_ts, "Rev": 1})
         review.append({"Exercise_ID": eid, "Exercise": e["canonical"], "Equipment_Type": eq, "Gym_Bound": gb,
                        "Assisted_OK": asst, "Confidence": conf, "Log_Rows": e["rows"], "Reason": reason})
         if not m:
@@ -667,6 +717,7 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
         ("keyword_collisions", collisions),
         ("prefix_mapping_differs", prefix_diffs),
         ("alias_rows_equal_distinct_names", len(alias_rows) == len(names)),
+        ("merges_applied", merge_report),
         ("distinct_normalised_names", len(names)),
         ("set_count_check", {"sessions_checked": len(sess_csv), "mismatches": set_mismatch}),
         ("volume_parity_natural_weeks", {"weeks_checked": len(tab_vol), "mismatches": parity}),
@@ -707,7 +758,12 @@ def run(root=ROOT, out=None):
         body = list(csv.DictReader(f))
     with open(root / "data" / "exercise_map.csv", encoding="utf-8", newline="") as f:
         mp = list(csv.DictReader(f))
-    result = build(log_rows, body, mp)
+    mpath = root / "migration" / "merges.csv"
+    merges = []
+    if mpath.exists():
+        with open(mpath, encoding="utf-8", newline="") as f:
+            merges = [r for r in csv.DictReader(f) if (r.get("Status") or "proposed").strip().lower() in ("proposed", "confirmed")]
+    result = build(log_rows, body, mp, merges=merges)
     write_outputs(result, out or (HERE / "out"))
     return result
 

@@ -1,0 +1,67 @@
+Source_Exercise_ID,Target_Exercise_ID,Confidence,Status,Reason
+EX_abduktoren_maschine,EX_abductors_machine,high,proposed,DE/EN spelling of the same machine
+EX_adduktoren_maschine,EX_adductors_machine,high,proposed,DE/EN spelling of the same machine
+EX_barbell_row,EX_barbell_rows,high,proposed,"singular/plural; anchor row, e1RM history must not split"
+EX_barbell_reverse_curls_substitution_fuer_barbell_curls,EX_barbell_reverse_curls,high,proposed,annotation in name
+EX_bayesian_cable_curl_arm_hinter_k_rper,EX_bayesian_cable_curl,high,proposed,arm-position annotation
+EX_cable_fly,EX_cable_chest_flies,high,proposed,"same movement, naming"
+EX_cable_fly_tiefe_dehnung,EX_cable_chest_flies,medium,proposed,deep-stretch variant of the same cable fly
+EX_cable_lateral_raise_hinter_dem_k_rper_e02d,EX_cable_lateral_raise_hinter_dem_k_rper,high,proposed,spelling with/without parentheses
+EX_cable_lateral_raise_hinter_dem_k_rper,EX_cable_lateral_raises,medium,proposed,behind-the-body = variant of the cable lateral raise
+EX_seitheben_kabel_solo,EX_cable_lateral_raises,medium,proposed,DE name; Solo = not in superset
+EX_cable_reverse_flyes,EX_cable_reverse_fly,high,proposed,singular/plural
+EX_close_grip_db_rows,EX_close_grip_dumbbell_rows,high,proposed,DB = dumbbell
+EX_face_pull,EX_face_pulls,high,proposed,singular/plural (the handoff example)
+EX_face_pulls_kabel,EX_face_pulls,high,proposed,(Kabel) annotation; Face Pulls is cable anyway
+EX_hammer_curls_kh,EX_hammer_curls_dumbbell,high,proposed,KH = dumbbell
+EX_bicep_curl_maschine_hammer_strength_mts_bizeps,EX_hammer_strength_mts_bizepsmaschine,high,proposed,same Hammer Strength MTS biceps machine
+EX_incline_db_press,EX_incline_dumbbell_press,high,proposed,DB = dumbbell
+EX_kurzhantel_seitheben_hinter_dem_k_rper_93a1,EX_kurzhantel_seitheben_hinter_dem_k_rper,high,proposed,spelling with/without parentheses
+EX_kurzhantel_seitheben_hinter_dem_k_rper_substitution_f_r_cable_lateral_raise,EX_kurzhantel_seitheben_hinter_dem_k_rper,high,proposed,substitution note in name; fixes the wrongly inferred Equipment_Type cable
+EX_seitheben_kh_lateral_raise,EX_kurzhantel_seitheben_hinter_dem_k_rper,medium,proposed,dumbbell lateral raise; behind-the-body not stated
+EX_triceps_cable_overhead,EX_overhead_cable_triceps_extension,high,proposed,"same exercise, two spellings (18 + 19 rows)"
+EX_rope_triceps_pushdowns_substitution_statt_overhead_cable_wurde_bereits_mo_21_09_trainiert,EX_cable_triceps_pushdowns,medium,proposed,"rope vs bar pushdown: same pattern, small load difference"
+EX_butterfly_reverse_reverse_pec_deck,EX_reverse_pec_deck,high,proposed,same machine
+EX_reverse_fly_maschine,EX_reverse_pec_deck,high,proposed,same machine (Reverse Fly Maschine = reverse pec deck)
+EX_reverse_pec_deck_rear_deltoid_life_fitness,EX_reverse_pec_deck,high,proposed,brand annotation
+EX_t_bar_chest_supported_row,EX_t_bar_rows,high,proposed,T-Bar family
+EX_t_bar_row_brustgest_tzt,EX_t_bar_rows,high,proposed,"DE name, chest-supported"
+EX_t_bar_row_maschine_brustgest_tzt,EX_t_bar_rows,high,proposed,"DE name, chest-supported"
+EX_triangle_push_ups_fec3,EX_triangle_push_ups,high,proposed,hyphen spelling
+EX_unilateral_lat_pulldown,EX_unilateral_cable_lat_pulldowns,high,proposed,"both cable, same movement"
+EX_leg_press_beinpresse,EX_leg_press,high,proposed,DE annotation
+EX_leg_press_gym80_4361_maschine_dann_nicht_verf_gbar,EX_leg_press,high,proposed,gym80 annotation (device tracked via Gym/New_Device)
+EX_seated_leg_curl,EX_leg_curl_sitzend,high,proposed,"seated leg curl, EN/DE"
+EX_beincurler_sitzend,EX_leg_curl_sitzend,high,proposed,"seated leg curl, DE"
+EX_leg_curl_liegend_variante_gewechselt_von_sitzend,EX_leg_curl_liegend_ersatz_f_r_sitzend,high,proposed,both lying
+EX_leg_curls,EX_leg_curl_sitzend,open,open,legacy rows 24.06.-16.09. without gym; seated or lying unknown (matters for the stretched-position rule)
+EX_leg_curl,EX_leg_curl_sitzend,open,open,04.10.: seated or lying unknown
+EX_leg_curl_gleiche_maschine_wie_wk13,EX_leg_curl_sitzend,open,open,"22.09. 'same machine as Wk13', position unknown"
+EX_leg_curl_technogym_maschine,EX_leg_curl_sitzend,open,open,"Technogym, unnamed gym; position unknown"
+EX_leg_extension_sitz_zur_ckgelehnt,EX_leg_extension,medium,proposed,backrest-tilt variant of the same machine
+EX_45_beinpresse_test_lift,EX_leg_press,open,open,'Test-Lift' may be a deliberate test with its own history
+EX_glute_builder_anderes_ger_t_als_wk13_substitution,EX_glute_builder,medium,proposed,different device noted; Gym_Bound/New_Device handle comparability
+EX_standing_calf_raise,EX_calf_raise_maschine,medium,proposed,assumes 'Calf Raise (Maschine)' = standing machine
+EX_standing_calf_raise_maschine,EX_calf_raise_maschine,medium,proposed,same assumption
+EX_standing_calf_raise_2_s_pause_unten,EX_calf_raise_maschine,medium,proposed,"2 s pause = technique, same machine"
+EX_standing_calf_raise_superset_mit_leg_press,EX_calf_raise_maschine,medium,proposed,superset note in name
+EX_calf_raise_maschine_2_s_pause_unten,EX_calf_raise_maschine,high,proposed,2 s pause = technique
+EX_calf_raise_einseitig_2_s_pause_unten,EX_calf_raise_einseitig_2_s_pause_unten_zusatzgewicht,medium,proposed,"single-leg, added weight in both"
+EX_toe_calf_press_auf_beinpresse,EX_calf_raise_beinpresse_2_s_pause_unten,medium,proposed,calf raise on the leg press
+EX_chest_press_maschine,EX_chest_press,medium,proposed,chest press machine; brand differs per gym (Gym_Bound handles it)
+EX_brustpresse_chest_press_maschine,EX_chest_press,medium,proposed,DE name
+EX_hip_thrust_maschine,EX_hip_thrust_lh_maschine,medium,proposed,machine hip thrust
+EX_hip_thrust_maschine_statt_langhantel,EX_hip_thrust_lh_maschine,medium,proposed,substitution note in name
+EX_machine_row_ersatz_f_r_barbell_row,EX_machine_rows_chest_supported_or_seated,medium,proposed,"machine row, substitution note"
+EX_rudermaschine_eng,EX_machine_rows_chest_supported_or_seated,medium,proposed,"seated machine row, narrow grip"
+EX_rudermaschine_seated_row,EX_machine_rows_chest_supported_or_seated,medium,proposed,seated machine row
+EX_split_squat_maschine_booty_builder_substitution_f_r_walking_lunges,EX_split_squat_maschine_tief,medium,proposed,"machine split squat, substitution notes in name"
+EX_split_squat_maschine_substitution_f_r_walking_lunges,EX_split_squat_maschine_tief,medium,proposed,"same, umlaut spelling"
+EX_split_squat_maschine_substitution_fuer_walking_lunges,EX_split_squat_maschine_tief,medium,proposed,"same, ue spelling"
+EX_split_squat_maschine_tief_dehnung_unten,EX_split_squat_maschine_tief,medium,proposed,"same machine, stretch note"
+EX_walking_lunges,EX_split_squat_maschine_tief,open,open,"legacy plan name; the machine split squat replaced it from 20.09., the earlier 13 rows were probably free lunges"
+EX_bulgarian_split_squat_tief_maschine_kh,EX_split_squat_maschine_tief,open,open,machine + KH vs plain machine
+EX_unilateral_lat_pulldown_maschine_gewicht_gesamt,EX_unilateral_cable_lat_pulldowns,open,open,"machine vs cable, 'weight total' load semantics"
+EX_overhead_triceps_extension_einarmig_kh,EX_overhead_triceps_extension_kh,open,open,one-handed vs two-handed: load semantics differ
+EX_flat_db_press_chest_press,EX_chest_press,open,open,'Flat DB Press / Chest Press' is ambiguous (dumbbell vs machine)
+EX_cable_fly_low_to_high,EX_cable_chest_flies,open,open,different line of pull; separate exercise or merge?
