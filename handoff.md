@@ -17,7 +17,7 @@
 - Sheraton: Matrix and Technogym.
 - Frankfurt = Fitness First (user, 09.11.2026). Sheraton and Fitness First are separate gyms in the repo, so no conflict.
 - Elz: mixed equipment, no brand mapping possible (user). Seed Elz items only if the user later gives item-level data.
-- Fitness First Skyline Plaza: web search (09.11.2026) found no Fitness First at Skyline Plaza. A Gallusviertel guide places Meridian Spa & Fitness there instead. Fitness First Frankfurt clubs found: Konstablerwache, Westend, Eckenheim, Eschenheimer Turm, Preungesheim; no brand or machine list for them. Confirm the club name and address with the user.
+- Frankfurt Fitness First = **myZeil** (user correction 09.11.2026; not Skyline Plaza). Web search found no current equipment list. Old press (2009 report) lists Life Fitness, Technogym, Star Trac; likely outdated after a refit. Other Frankfurt clubs (Bockenheim) advertise MATRIX equipment. Club to be confirmed by the user's list or a call to the studio.
 - Gym80 (Limburg): product catalogue is seeded (`docs/webapp/equipment/catalog_gym80.csv`). Gym-level presence is not on the website, so it needs the user's list.
 - Item-level presence is not given for any gym, so `GymEquipment` cannot be seeded yet. Brand-level `Gyms.Brands` column is left open (user, 09.11.2026).
 
