@@ -1,20 +1,19 @@
-# Handoff index
-
-- **Web app, combined (09.11.2026)**: block below. History: `docs/webapp/handoff/MIG-P1.md` (migration), `docs/webapp/handoff/P1.md` (design package), `docs/webapp/handoff/P0.md` (spikes).
-- Copilot-Logweg open items (publish, watcher, review of 89d82e7/9a19369): **ignored by user**, not tracked here.
-
-# Handoff web app, combined (09.11.2026, worktree `.claude/worktrees/quizzical-pascal-991a20`, branch claude/quizzical-pascal-991a20, nothing pushed)
-
-**Done**: MIG-05 PASS on a real Sheet (user-asserted); MIG-06 (D35-D38); MIG-07 rounds 1-2 + MIG-09 (D42-D43); MIG-12/13 (D40-D41); MIG-22 rules JS + goldens (D62-D77), tsc strict + eslint + bundle build (D77, supersedes D39), fresh-context code review high done; D44/D45 on master (b92c269); design branch merged (b9b7196); TAB-32/33 (D46); `Gyms.Brands` + `GymEquipment.Present` yes/no/unknown (D48); brand and item seeds (D49). Importer gym seed fixed: gym100 has a rack (regression test added first, failed, then passed).
-**Decisions**: `docs/webapp/decided_rules.md` D1-D49 (re-read it, not the chat). D47: `/code-review high` declined.
-**Verified**: `migration/tests` 44 OK; importer re-run exit 0; `reconcile_report.py` exit 0; `webapp/schema/test_schema.js` 16 ok (before D49, which is data only).
-**Not verified**: TAB-32/33 and `Gyms.Brands` in Apps Script on a real Sheet; the new seeds in a real Sheet; 64 high-confidence equipment rows one by one; rules-source numeric scan (MIG-22); Drive upload.
-**Pitfall for main CLAUDE.md (not edited, branch rule)**: "docs fixed on master, importer seed still old (D45)". Add to Known pitfalls on main.
-**Review to check**: `migration/import_history.py` (GYM_SEED, GYM_BRANDS, gym_equipment_rows, OUT_TABS), `migration/gym_equipment_seed.csv`, `migration/tests/test_import.py` (2 new tests), `docs/webapp/decided_rules.md` D46-D49.
-
-**Still open (waiting for you)**
-1. MIG-11 Drive upload after the master merge (you do it, compare sha256). Instructions: `docs/webapp/08-migration-plan.md` line 84 ("MIG-11 Drive layout and archive"); manifest: `python -I migration/make_manifest.py`. `migration/README.md` does not cover MIG-11.
-2. Real Apps Script load of `webapp/dist/rules.gs` / `dist/js/rules.html` (`include('js/rules')`, `clasp push`): you do it; only verified so far in a bare Node vm and headless Edge. Run `cd webapp && npm run check` first.
-(Sheraton = Technogym only, confirmed by user 09.11.2026; items logged during sessions.)
-
-**Next**: `git merge master`, re-run importer and reconcile, merge to master (MIG-22 code reviewed in a fresh context 09.11.2026; the earlier migration commits stay "code review not run, declined D47").
+# Handoff index
+
+- **Web app (10.11.2026)**: block below. History: `docs/webapp/handoff/MIG-P1.md` (migration), `docs/webapp/handoff/P1.md` (design package), `docs/webapp/handoff/P0.md` (spikes).
+- Copilot-Logweg open items (publish, watcher, review of 89d82e7/9a19369): **ignored by user**, not tracked here.
+
+# Handoff web app (10.11.2026, on master, nothing pushed)
+
+**Done**: Web-app branch merged into master (963872e): design package, migration scripts (MIG-05..13), MIG-22 rule functions in JS with goldens (D62-D78), tsc strict + eslint + bundle build (D77, supersedes D39). Fresh-context code review high of the rule functions, fixes test-first (D78). K1 docs + test committed (47c2320). Worktree and branch deleted.
+**Decisions**: `docs/webapp/decided_rules.md` D1-D78 (re-read it, not the chat). D47: `/code-review high` declined for the early migration commits (MIG-05 kit, MIG-06, gym seeds): they stay unreviewed.
+**Verified**: on master: `python -I -m unittest discover -s tests` and `-s migration/tests` OK; `cd webapp && npm ci && npm run check` green (typecheck, eslint, goldens, real-log parity, schema test, bundle test); bundle loaded in headless Edge.
+**Not verified**: real Apps Script load; TAB-32/33 and `Gyms.Brands` on a real Sheet; the new seeds in a real Sheet; 64 high-confidence equipment rows one by one; rules-source numeric scan (MIG-22); Drive upload. No web app exists to run.
+
+**Open (waiting for you)**
+1. MIG-11 Drive upload (you do it, compare sha256). Instructions: `docs/webapp/08-migration-plan.md` line 84; manifest: `python -I migration/make_manifest.py`.
+2. Real Apps Script load of the bundle: `cd webapp && npm run build`, then `include('js/rules')` / `clasp push` of `dist/rules.gs`, `dist/js/rules.html` (`dist/` is gitignored).
+3. Coach review of the goldens with status `draft` (deload D76 cases, D75/D78 review cases): list with `grep -l '"status": "draft"' webapp/tests/golden/hand_written/*.json`.
+4. Deload prescription +3 reps (lower end of +3..5) is my assumption (D76).
+
+**Next**: coach review of draft goldens (review-rounds, 10-15 per round), then the Apps Script load; Sheraton = Technogym only (user, 09.11.2026).
