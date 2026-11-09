@@ -3,7 +3,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 # Signed-off Principles v1 text (D41). Changing migration/sources/principles_v1.md is a new version, not an edit.
-PRINCIPLES_V1_SHA256 = "9baa6e2fa9df066c92ec361ce835b59fbfa4845a66eae09b6a4963cf509a9a4e"
+# Hash of the LF-normalised bytes: git stores LF, Windows checkouts (autocrlf) write CRLF.
+PRINCIPLES_V1_SHA256 = "2cf0e046047e82187cc239f7fa220c08796ab9d9f94309a469982661ed713928"
 sys.path.insert(0, str(ROOT / "migration"))
 import import_history as ih  # noqa: E402
 import seed_rules as sr  # noqa: E402
@@ -70,15 +71,17 @@ class TestPrinciplesImport(unittest.TestCase):
         self.rows = sr.principles_from_text(self.text)
 
     def test_frozen_v1_source_is_signed_off_text(self):
-        raw = (ROOT / "migration" / "sources" / "principles_v1.md").read_bytes()
+        raw = (ROOT / "migration" / "sources" / "principles_v1.md").read_bytes().replace(b"\r\n", b"\n")
         self.assertEqual(hashlib.sha256(raw).hexdigest(), PRINCIPLES_V1_SHA256)
 
     def test_eight_rows_verbatim_v1(self):
+        norm = self.text.replace("\r\n", "\n")
         self.assertEqual(len(self.rows), 8)
         for r in self.rows:
             self.assertEqual((r["Version"], r["Status"]), (1, "current"))
             self.assertEqual(r["Evidence_Refs"], "[]")
             self.assertTrue(r["Text_DE"].strip())
+            self.assertIn(r["Text_DE"], norm)
         self.assertTrue(any(r["Title"].startswith("Ernährung") for r in self.rows))
         by = {r["Principle_ID"]: r["Text_DE"] for r in self.rows}
         self.assertTrue(by["PRI_readiness"].endswith("keine Progression."))
