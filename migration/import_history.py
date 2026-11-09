@@ -244,12 +244,16 @@ def resolve_merges(merges, pre_id):
     return final, report
 
 
+def _bool(v):
+    return str(v).strip().lower() in ("true", "1", "yes", "ja")
+
+
 def mapping_from_rows(map_rows):
     split = lambda v: [m.strip() for m in (v or "").split(";") if m.strip()]
     return [(r["keyword"].lower(), split(r["direct"]), split(r["indirect"])) for r in map_rows]
 
 
-def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMPORT_TS, columns=None, merges=None):
+def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMPORT_TS, columns=None, merges=None, equipment=None):
     """log_rows = tt.read_log() shape (header + records), body_rows = list of dicts, map_rows = list of dicts.
     Returns {'tabs': {tab: [row dict]}, 'reconcile': {...}, 'review_equipment': [row dict]}."""
     columns = columns or load_columns()
@@ -335,10 +339,16 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
         if not m:
             unmapped.append(e["canonical"])
         eq, gb, asst, conf, reason = propose_equipment(e["canonical"], e["neg"])
+        ov = (equipment or {}).get(eid)
+        display_name = e["canonical"]
+        if ov:  # user-confirmed row of migration/equipment_overrides.csv wins over the name-pattern guess
+            eq, gb, asst = ov["Equipment_Type"], _bool(ov["Gym_Bound"]), _bool(ov["Assisted_OK"])
+            display_name = (ov.get("Name_Canonical") or "").strip() or display_name
+            conf, reason = "confirmed", "user-confirmed: " + (ov.get("Reason") or "")
         anchor = bool(ANCHOR_RE.match(e["canonical"]))
         ex_info[eid] = {"assisted": asst, "name": e["canonical"], "status": status}
         ex_rows.append({
-            "Exercise_ID": eid, "Name_Canonical": e["canonical"], "Name_DE": "", "Equipment_Type": eq,
+            "Exercise_ID": eid, "Name_Canonical": display_name, "Name_DE": "", "Equipment_Type": eq,
             "Gym_Bound": gb, "Assisted_OK": asst, "Is_Anchor": anchor,
             "Has_E1rm": anchor and not re.match(r"lat pulldown", e["canonical"], re.I),
             "Rep_Min": "", "Rep_Max": "", "Plate_Step_Kg": "", "Unilateral": bool(UNILATERAL_RE.search(e["canonical"])),
@@ -763,7 +773,12 @@ def run(root=ROOT, out=None):
     if mpath.exists():
         with open(mpath, encoding="utf-8", newline="") as f:
             merges = [r for r in csv.DictReader(f) if (r.get("Status") or "proposed").strip().lower() in ("proposed", "confirmed")]
-    result = build(log_rows, body, mp, merges=merges)
+    epath = root / "migration" / "equipment_overrides.csv"
+    equipment = {}
+    if epath.exists():
+        with open(epath, encoding="utf-8", newline="") as f:
+            equipment = {r["Exercise_ID"]: r for r in csv.DictReader(f)}
+    result = build(log_rows, body, mp, merges=merges, equipment=equipment)
     write_outputs(result, out or (HERE / "out"))
     return result
 

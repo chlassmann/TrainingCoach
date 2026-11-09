@@ -204,6 +204,18 @@ class TestImport(unittest.TestCase):
         self.assertEqual(ih.propose_equipment("Chest press")[:2], ("machine", True))
         self.assertEqual(ih.propose_equipment("Chin-ups")[0], "bodyweight")
 
+    def test_equipment_override_wins_and_renames(self):
+        rows = [row(Exercise="Flat DB Press / Chest Press", Sets="1", Reps="8", Intensity="RIR 1")]
+        guess = ih.build([tt.COLUMNS] + rows, [], MAP)["tabs"]["Exercises"][0]
+        self.assertEqual((guess["Equipment_Type"], guess["Gym_Bound"]), ("machine", True))
+        ov = {guess["Exercise_ID"]: {"Equipment_Type": "dumbbell", "Gym_Bound": "FALSE", "Assisted_OK": "FALSE",
+                                      "Name_Canonical": "Flat DB Press", "Reason": "t"}}
+        res = ih.build([tt.COLUMNS] + rows, [], MAP, equipment=ov)
+        e = res["tabs"]["Exercises"][0]
+        self.assertEqual((e["Name_Canonical"], e["Equipment_Type"], e["Gym_Bound"]), ("Flat DB Press", "dumbbell", False))
+        self.assertEqual(e["Exercise_ID"], guess["Exercise_ID"])
+        self.assertEqual(res["review_equipment"][0]["Confidence"], "confirmed")
+
     def test_real_data_reconciles(self):
         res = ih.run(out=tempfile.mkdtemp())
         rc = res["reconcile"]
