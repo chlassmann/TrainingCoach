@@ -13,7 +13,7 @@
 **Review to check**: `migration/import_history.py` (GYM_SEED, GYM_BRANDS, gym_equipment_rows, OUT_TABS), `migration/gym_equipment_seed.csv`, `migration/tests/test_import.py` (2 new tests), `docs/webapp/decided_rules.md` D46-D49.
 
 **Still open (waiting for you)**
-1. Sheraton: "Matrix & Technogym" changed to "Technogym" (D49). Confirm this is final, and whether the Sheraton item list is wanted.
-2. MIG-11 Drive upload after the master merge (you do it, compare sha256).
+1. MIG-11 Drive upload after the master merge (you do it, compare sha256). Instructions: `docs/webapp/08-migration-plan.md` line 84 ("MIG-11 Drive layout and archive"); manifest: `python -I migration/make_manifest.py`. `migration/README.md` does not cover MIG-11.
+(Sheraton = Technogym only, confirmed by user 09.11.2026; items logged during sessions.)
 
 **Next**: `git merge master`, re-run importer and reconcile, merge to master with "code review not run (user declined 09.11.2026)".
