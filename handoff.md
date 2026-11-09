@@ -18,5 +18,5 @@
 6. Delete throwaway sheet "Trainingscoach DB (MIG-05 Test)".
 7. P0 spike user tests (Pixel MIG-01, MIG-02 aliases, MIG-03 buttons 2-4; build 4 deploy): still pending? Confirm.
 
-**Verified**: earlier session: unit tests, real-data import, fresh-context review of MIG-06 and MIG-12/13. This combine: see the commit log.
+**Verified**: earlier session: unit tests, real-data import, fresh-context review of MIG-06 and MIG-12/13. This combine (b9b7196): `migration/tests` 42 OK; `reconcile_report.py` exit 0, 0 differences in all checks.
 **Not verified**: 64 high-confidence equipment rows one by one; rules-source numeric scan (MIG-22); Drive upload; P0 spikes on device.
