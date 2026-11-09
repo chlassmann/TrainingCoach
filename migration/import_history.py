@@ -21,13 +21,15 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 # `python -I` drops the script directory and PYTHONPATH from sys.path: add tools/ explicitly.
 sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(HERE))
 import training_tools as tt  # noqa: E402  (legacy matcher, not modified)
+import seed_rules  # noqa: E402
 
 SCHEMA_FILE = ROOT / "webapp" / "schema" / "tabs.json"
 IMPORT_TS = "2026-11-08T00:00:00+01:00"  # fixed: output must not depend on the clock
 
 OUT_TABS = ["Sets", "Sessions", "Readiness", "BodyMetrics", "WeekOverride",
-            "Exercises", "ExerciseMuscle", "ExerciseAlias", "Gyms"]
+            "Exercises", "ExerciseMuscle", "ExerciseAlias", "Gyms", "Principles", "RuleParams"]
 
 # Rebooking source: data/preferences.md "Wochenzaehlung" (decision 26.10.2026). Needs user confirmation (MIG-09).
 WEEK_OVERRIDES = [
@@ -302,7 +304,7 @@ def mapping_from_rows(map_rows):
     return [(r["keyword"].lower(), split(r["direct"]), split(r["indirect"])) for r in map_rows]
 
 
-def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMPORT_TS, columns=None, merges=None, equipment=None):
+def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMPORT_TS, columns=None, merges=None, equipment=None, claude_md=None):
     """log_rows = tt.read_log() shape (header + records), body_rows = list of dicts, map_rows = list of dicts.
     Returns {'tabs': {tab: [row dict]}, 'reconcile': {...}, 'review_equipment': [row dict]}."""
     columns = columns or load_columns()
@@ -733,7 +735,9 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
 
     tabs = {"Sets": set_rows, "Sessions": session_rows, "Readiness": readiness_rows, "BodyMetrics": bm_rows,
             "WeekOverride": ov_rows, "Exercises": ex_rows, "ExerciseMuscle": em_rows, "ExerciseAlias": alias_rows,
-            "Gyms": gym_rows}
+            "Gyms": gym_rows,
+            "Principles": seed_rules.principles_from_claude_md(claude_md) if claude_md else [],
+            "RuleParams": seed_rules.rule_param_rows()}
 
     # ---- reconcile
     sess_csv = Counter()
@@ -838,7 +842,11 @@ def run(root=ROOT, out=None):
                 if eid in equipment:
                     raise ValueError("equipment_overrides: duplicate Exercise_ID %r" % eid)
                 equipment[eid] = r
-    result = build(log_rows, body, mp, merges=merges, equipment=equipment)
+    cpath = root / "CLAUDE.md"
+    if not cpath.exists():
+        raise FileNotFoundError("CLAUDE.md not found at %s: Principles v1 cannot be seeded (RuleParams reference them)" % cpath)
+    claude_md = cpath.read_text(encoding="utf-8")
+    result = build(log_rows, body, mp, merges=merges, equipment=equipment, claude_md=claude_md)
     write_outputs(result, out or (HERE / "out"))
     return result
 

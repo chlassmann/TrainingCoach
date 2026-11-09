@@ -4,7 +4,7 @@ import csv, hashlib, sys
 from pathlib import Path
 
 out = Path(__file__).resolve().parent / "out"
-KNOWN = {"Sets", "Sessions", "Readiness", "BodyMetrics", "WeekOverride", "Exercises", "ExerciseMuscle", "ExerciseAlias", "Gyms"}
+KNOWN = {"Sets", "Sessions", "Readiness", "BodyMetrics", "WeekOverride", "Exercises", "ExerciseMuscle", "ExerciseAlias", "Gyms", "Principles", "RuleParams"}
 files = sorted(p for p in out.glob("*.csv") if p.stem in KNOWN) + [out / "reconcile.json"]  # stale files are ignored
 if not files[:-1] or not files[-1].exists():
     sys.exit("no CSVs in migration/out; run import_history.py first")
