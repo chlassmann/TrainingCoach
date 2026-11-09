@@ -10,7 +10,7 @@
 
 /**
  * @typedef {{Set_ID:string, Granularity?:string, Date:string, Gym?:string, Exercise_ID:string, Set_No:number,
- *   New_Device?:boolean, Supersedes_ID?:string}} SetRow
+ *   New_Device?:boolean, Supersedes_ID?:string, Status?:string, Role?:string}} SetRow
  */
 
 /**
@@ -27,6 +27,7 @@ function lastLoad(input, _params) {
   const qualifying = rows.filter((r) =>
     r.Exercise_ID === exerciseKey &&
     (r.Granularity === undefined || r.Granularity === 'set') &&
+    r.Status !== 'skipped' && r.Role !== 'warmup' && // only performed work sets can be the last load (D78)
     !superseded.has(r.Set_ID) &&
     (!gymBound || r.Gym === gym));
   if (!qualifying.length) return { rows: [], crossGym: false, found: false };

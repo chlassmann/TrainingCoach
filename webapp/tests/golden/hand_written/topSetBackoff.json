@@ -502,6 +502,82 @@
       "status": "reviewed",
       "decision": "D54 (user, 09.11.2026)",
       "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "topSetBackoff-013",
+      "description": "Lower-case readiness code c2 counts as tired like applyReadiness: no increase hint",
+      "input": {
+        "topSet": {
+          "weight": 100,
+          "reps": 6,
+          "rir": 1
+        },
+        "anchorCfg": {
+          "plateStep": 2.5,
+          "region": "upper"
+        },
+        "readiness": "c2",
+        "params": {
+          "backoff.pct.default": 0.88,
+          "backoff.pct.deviation": 0.85,
+          "inc.top.upper": 2.5,
+          "inc.top.lower.min": 2.5,
+          "inc.top.lower.max": 5,
+          "top.reps.min": 4,
+          "top.reps.max": 6,
+          "backoff.sets": 2,
+          "backoff.reps.min": 8,
+          "backoff.reps.max": 10,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "nextTopHint": null,
+        "flag": null
+      },
+      "source": "code review high (fresh context), 09.11.2026",
+      "status": "draft",
+      "decision": "D78",
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed"
+    },
+    {
+      "id": "topSetBackoff-014",
+      "description": "Readiness code with spaces: B3 is tired (3)",
+      "input": {
+        "topSet": {
+          "weight": 100,
+          "reps": 6,
+          "rir": 1
+        },
+        "anchorCfg": {
+          "plateStep": 2.5,
+          "region": "upper"
+        },
+        "readiness": " B3 ",
+        "params": {
+          "backoff.pct.default": 0.88,
+          "backoff.pct.deviation": 0.85,
+          "inc.top.upper": 2.5,
+          "inc.top.lower.min": 2.5,
+          "inc.top.lower.max": 5,
+          "top.reps.min": 4,
+          "top.reps.max": 6,
+          "backoff.sets": 2,
+          "backoff.reps.min": 8,
+          "backoff.reps.max": 10,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "nextTopHint": null,
+        "flag": null
+      },
+      "source": "code review high (fresh context), 09.11.2026",
+      "status": "draft",
+      "decision": "D78",
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed"
     }
   ]
 }

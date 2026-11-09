@@ -13,6 +13,9 @@
 const RED = ['chest_pain', 'syncope', 'dyspnea', 'dizziness', 'fever_infection'];
 const MSK = ['trauma', 'swelling', 'instability', 'locking', 'function_loss', 'worsening_or_unclear'];
 
+/** Sheet/form cells may arrive as 'true'/'ja'/1; a safety flag must never fail open on the type (D78). @param {any} v */
+const yes = (v) => v === true || v === 1 || (typeof v === 'string' && /^\s*(true|yes|ja|1|x)\s*$/i.test(v));
+
 /** @param {string} s */
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -38,12 +41,12 @@ function keywordHit(text, kw) {
 function safetyGate(input, _params) {
   const { flag, text, answers, keywords } = input;
   const carried = input.painMode ? { painMode: input.painMode } : {};
-  const answeredRed = !!(answers && answers.red_flags && RED.some((k) => answers.red_flags[k] === true));
+  const answeredRed = !!(answers && answers.red_flags && RED.some((k) => yes(answers.red_flags[k])));
   const red = answeredRed || keywordHit(text, keywords);
   // D64/D75: `misclick` clears only the red flag (answered or keyword-only); the override travels top-level or in answers.
   const override = input.override === 'misclick' || !!(answers && answers.override === 'misclick');
   if (red && !override) return { branch: 'red_flag', llmAllowed: false, ...carried };
-  if (answers && answers.msk && MSK.some((k) => answers.msk[k] === true)) {
+  if (answers && answers.msk && MSK.some((k) => yes(answers.msk[k]))) {
     return { branch: 'msk_warning', llmAllowed: false, ...carried };
   }
   if (red) return { branch: 'ok', llmAllowed: true, overridden: true, ...carried };

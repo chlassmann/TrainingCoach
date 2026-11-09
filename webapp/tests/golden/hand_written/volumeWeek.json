@@ -4513,6 +4513,60 @@
       "decision": "D75",
       "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
       "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "volumeWeek-026",
+      "description": "Unmapped exercise is listed even when all its sets are soft (RIR > 4); matches Python volume()",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "U9",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Unbekannte Übung",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 6
+          }
+        ],
+        "aliasMap": {},
+        "exerciseMap": {},
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup": {},
+        "unmapped": [
+          "Unbekannte Übung"
+        ]
+      },
+      "source": "code review high (fresh context), 09.11.2026",
+      "status": "draft",
+      "decision": "D78",
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed"
     }
   ]
 }

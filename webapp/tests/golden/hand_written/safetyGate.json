@@ -1022,6 +1022,51 @@
       "decision": "D75",
       "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
       "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "safetyGate-024",
+      "description": "Sheet/form cell \"true\" (string) for a red flag is not ignored",
+      "input": {
+        "flag": true,
+        "answers": {
+          "red_flags": {
+            "chest_pain": "true"
+          },
+          "msk": {}
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "red_flag",
+        "llmAllowed": false
+      },
+      "source": "code review high (fresh context), 09.11.2026",
+      "status": "draft",
+      "decision": "D78",
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed"
+    },
+    {
+      "id": "safetyGate-025",
+      "description": "Sheet cell \"ja\" for an MSK warning sign is not ignored",
+      "input": {
+        "flag": true,
+        "answers": {
+          "red_flags": {},
+          "msk": {
+            "swelling": "ja"
+          },
+          "region": "knee"
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "msk_warning",
+        "llmAllowed": false
+      },
+      "source": "code review high (fresh context), 09.11.2026",
+      "status": "draft",
+      "decision": "D78",
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed"
     }
   ]
 }

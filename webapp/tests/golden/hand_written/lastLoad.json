@@ -1892,6 +1892,114 @@
       "decision": "D75",
       "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
       "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "lastLoad-018",
+      "description": "Skipped and warm-up rows on newer dates never become the last session",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "A1",
+            "Granularity": "set",
+            "Date": "2026-10-01",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "Weight_Kg": 7.5,
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "A2",
+            "Granularity": "set",
+            "Date": "2026-10-05",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "skipped",
+            "Weight_Kg": 7.5,
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "A3",
+            "Granularity": "set",
+            "Date": "2026-10-06",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 1,
+            "Role": "warmup",
+            "Status": "done",
+            "Weight_Kg": 7.5,
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_db_lateral_raise",
+        "gym": "Sportpark Elz",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": true,
+        "rowIds": [
+          "A1"
+        ]
+      },
+      "source": "code review high (fresh context), 09.11.2026",
+      "status": "draft",
+      "decision": "D78",
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed"
+    },
+    {
+      "id": "lastLoad-019",
+      "description": "Only skipped rows -> found false",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "A2",
+            "Granularity": "set",
+            "Date": "2026-10-05",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "skipped",
+            "Weight_Kg": 7.5,
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_db_lateral_raise",
+        "gym": "Sportpark Elz",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": false,
+        "rowIds": []
+      },
+      "source": "code review high (fresh context), 09.11.2026",
+      "status": "draft",
+      "decision": "D78",
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed"
     }
   ]
 }

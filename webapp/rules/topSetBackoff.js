@@ -14,7 +14,7 @@
  */
 function topSetBackoff(input, params) {
   const { topSet, anchorCfg } = input;
-  const readiness = String(input.readiness || '');
+  const readiness = String(input.readiness || '').trim().toUpperCase(); // same normalisation as applyReadiness
   const assisted = topSet.weight < 0;
   /** @type {'rir0'|'reps_low'|null} */
   let flag = null;

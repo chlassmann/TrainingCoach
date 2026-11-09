@@ -53,11 +53,11 @@ function volumeWeek(input, params) {
     if (r.Set_ID && superseded.has(r.Set_ID)) continue;
     if (r.Role === 'warmup' || r.Status === 'skipped') continue;
     if ((r.Week_Start || weekOf(r.Date)) !== weekStart) continue;
-    if (r.RIR != null && r.RIR > params['hard_set.max_rir']) continue; // null RIR counts as hard (D69e)
     const count = r.Granularity === 'legacy_exercise' ? (r.Sets_Count || 0) : 1;
     const id = r.Exercise_ID || aliasMap[norm(r.Exercise_Typed)];
     const ex = id ? exerciseMap[id] : undefined;
-    if (!ex) { unmapped.add(r.Exercise_Typed || String(r.Exercise_ID)); continue; }
+    if (!ex) { unmapped.add(r.Exercise_Typed || String(r.Exercise_ID)); continue; } // listed before the hard-set filter, like Python volume()
+    if (r.RIR != null && r.RIR > params['hard_set.max_rir']) continue; // null RIR counts as hard (D69e)
     const day = r.Date.slice(0, 10);
     const sess = bySession[day] || (bySession[day] = {});
     for (const g of ex.direct) { add(byGroup, g, count); add(sess, g, count); }
@@ -93,4 +93,4 @@ function volumeWeek(input, params) {
   return { byGroup, bySession, unmapped: [...unmapped].sort(), flags, partial: !completed };
 }
 
-if (typeof module !== 'undefined') module.exports = { volumeWeek, weekOf, weekCapKey };
+if (typeof module !== 'undefined') module.exports = { volumeWeek, weekOf, weekCapKey, MS_PER_DAY };

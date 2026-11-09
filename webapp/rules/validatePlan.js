@@ -20,7 +20,7 @@ const validSets = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 
 const PLAN_WEEK = '2000-01-07'; // synthetic Friday: the plan is one pseudo week, rows carry it as Week_Start
 const PLAN_DAY0 = Date.UTC(2000, 0, 7);
-const MS_PER_DAY = 86400000;
+const MS_PER_DAY = deps.MS_PER_DAY; // single definition in volumeWeek
 const isoDay = (/** @type {number} */ i) => new Date(PLAN_DAY0 + i * MS_PER_DAY).toISOString().slice(0, 10);
 
 /**
@@ -160,9 +160,11 @@ function validatePlan(input, params) {
   // Anchors of the base plan must stay in their session.
   if (ctx.basePlan) {
     for (const bs of ctx.basePlan.sessions) {
-      const cur = plan.sessions.find((s) => s.date === bs.date);
+      const cur = plan.sessions.find((s) => (s.date ? s.date === bs.date : s.weekday === bs.weekday));
+      // A day plan only covers its own day: base sessions it does not contain are not checked (D78).
+      if (!cur && !isWeek) continue;
       for (const a of bs.anchors || []) {
-        if (!cur || !cur.exercises.some((e) => e.exerciseId === a)) issues.push({ code: 'anchor_changed', exercise: a, msg: `${a}: anchor of ${bs.date} dropped or replaced` });
+        if (!cur || !cur.exercises.some((e) => e.exerciseId === a)) issues.push({ code: 'anchor_changed', exercise: a, msg: `${a}: anchor of ${bs.date || bs.weekday} dropped or replaced` });
       }
     }
   }

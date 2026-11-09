@@ -6555,6 +6555,627 @@
       "decision": "D75",
       "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
       "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "validatePlan-033",
+      "description": "Single-day plan checked against a multi-session horizon basePlan: anchors of other days are not \"dropped\"",
+      "input": {
+        "plan": {
+          "kind": "day",
+          "sessions": [
+            {
+              "date": "2026-11-09",
+              "weekday": "Mon",
+              "exercises": [
+                {
+                  "exerciseId": "EX_bench_press",
+                  "sets": 4,
+                  "kind": "multi"
+                }
+              ]
+            }
+          ]
+        },
+        "ctx": {
+          "weekVolume": {},
+          "preferences": [
+            {
+              "Rule_ID": "PR_001",
+              "Priority": "hard",
+              "Scope_Type": "family",
+              "Scope_Value": "lateral_raise",
+              "Rule_Type": "pairing",
+              "Rule_Json": {
+                "in_superset": "dumbbell_only"
+              },
+              "Text_DE": "Seitheben im Supersatz nur mit Kurzhanteln",
+              "Active": true
+            }
+          ],
+          "gateState": {
+            "mode": "none"
+          },
+          "exerciseMap": {
+            "EX_bench_press": {
+              "direct": [
+                "Chest"
+              ],
+              "indirect": [
+                "Triceps",
+                "Front Delts"
+              ],
+              "Equipment_Type": "barbell",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false
+            },
+            "EX_cable_fly": {
+              "direct": [
+                "Chest"
+              ],
+              "indirect": [],
+              "Equipment_Type": "cable",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false
+            },
+            "EX_calf_raise": {
+              "direct": [
+                "Calves"
+              ],
+              "indirect": [],
+              "Equipment_Type": "machine",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false
+            },
+            "EX_db_lateral_raise": {
+              "direct": [
+                "Side Delts"
+              ],
+              "indirect": [],
+              "Equipment_Type": "dumbbell",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false,
+              "Family": "lateral_raise"
+            },
+            "EX_cable_lateral_raise": {
+              "direct": [
+                "Side Delts"
+              ],
+              "indirect": [],
+              "Equipment_Type": "cable",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false,
+              "Family": "lateral_raise"
+            },
+            "EX_incline_db_press": {
+              "direct": [
+                "Chest"
+              ],
+              "indirect": [
+                "Triceps",
+                "Front Delts"
+              ],
+              "Equipment_Type": "dumbbell",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false
+            },
+            "EX_ohp": {
+              "direct": [
+                "Front Delts"
+              ],
+              "indirect": [
+                "Triceps"
+              ],
+              "Equipment_Type": "barbell",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false
+            },
+            "EX_sled_push": {
+              "direct": [],
+              "indirect": [],
+              "Equipment_Type": "machine",
+              "Mapping_Status": "mapped",
+              "Category": "hyrox",
+              "Is_Warmup": false
+            },
+            "EX_warmup_row": {
+              "direct": [],
+              "indirect": [],
+              "Equipment_Type": "machine",
+              "Mapping_Status": "mapped",
+              "Category": "cardio",
+              "Is_Warmup": true
+            }
+          },
+          "coreGroups": [
+            "Chest",
+            "Calves"
+          ],
+          "dayBudgetMin": {
+            "Mon": 60,
+            "Fri": 60,
+            "Sat": 75,
+            "Sun": 75
+          },
+          "basePlan": {
+            "kind": "week",
+            "sessions": [
+              {
+                "date": "2026-11-09",
+                "weekday": "Mon",
+                "exercises": [
+                  {
+                    "exerciseId": "EX_bench_press",
+                    "sets": 4,
+                    "kind": "multi"
+                  }
+                ],
+                "anchors": [
+                  "EX_bench_press"
+                ]
+              },
+              {
+                "date": "2026-11-10",
+                "weekday": "Tue",
+                "exercises": [
+                  {
+                    "exerciseId": "EX_cable_fly",
+                    "sets": 3,
+                    "kind": "iso"
+                  }
+                ],
+                "anchors": [
+                  "EX_cable_fly"
+                ]
+              }
+            ]
+          }
+        },
+        "params": {
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "cap.week.calves": 8,
+          "session.group_cap": 11,
+          "time.cap.weekday": 60,
+          "time.cap.weekend": 75,
+          "indirect.weight": 0.5,
+          "est.multi.min": 3.75,
+          "est.iso.min": 2,
+          "est.superset_round.min": 3.75,
+          "est.overhead.min": 8
+        }
+      },
+      "expected": {
+        "issues_exclude": [
+          {
+            "code": "anchor_changed"
+          }
+        ]
+      },
+      "source": "code review high (fresh context), 09.11.2026",
+      "status": "draft",
+      "decision": "D78",
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed"
+    },
+    {
+      "id": "validatePlan-034",
+      "description": "Plan session without date matches its base session by weekday for the anchor check",
+      "input": {
+        "plan": {
+          "kind": "day",
+          "sessions": [
+            {
+              "weekday": "Mon",
+              "exercises": [
+                {
+                  "exerciseId": "EX_bench_press",
+                  "sets": 4,
+                  "kind": "multi"
+                }
+              ]
+            }
+          ]
+        },
+        "ctx": {
+          "weekVolume": {},
+          "preferences": [
+            {
+              "Rule_ID": "PR_001",
+              "Priority": "hard",
+              "Scope_Type": "family",
+              "Scope_Value": "lateral_raise",
+              "Rule_Type": "pairing",
+              "Rule_Json": {
+                "in_superset": "dumbbell_only"
+              },
+              "Text_DE": "Seitheben im Supersatz nur mit Kurzhanteln",
+              "Active": true
+            }
+          ],
+          "gateState": {
+            "mode": "none"
+          },
+          "exerciseMap": {
+            "EX_bench_press": {
+              "direct": [
+                "Chest"
+              ],
+              "indirect": [
+                "Triceps",
+                "Front Delts"
+              ],
+              "Equipment_Type": "barbell",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false
+            },
+            "EX_cable_fly": {
+              "direct": [
+                "Chest"
+              ],
+              "indirect": [],
+              "Equipment_Type": "cable",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false
+            },
+            "EX_calf_raise": {
+              "direct": [
+                "Calves"
+              ],
+              "indirect": [],
+              "Equipment_Type": "machine",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false
+            },
+            "EX_db_lateral_raise": {
+              "direct": [
+                "Side Delts"
+              ],
+              "indirect": [],
+              "Equipment_Type": "dumbbell",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false,
+              "Family": "lateral_raise"
+            },
+            "EX_cable_lateral_raise": {
+              "direct": [
+                "Side Delts"
+              ],
+              "indirect": [],
+              "Equipment_Type": "cable",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false,
+              "Family": "lateral_raise"
+            },
+            "EX_incline_db_press": {
+              "direct": [
+                "Chest"
+              ],
+              "indirect": [
+                "Triceps",
+                "Front Delts"
+              ],
+              "Equipment_Type": "dumbbell",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false
+            },
+            "EX_ohp": {
+              "direct": [
+                "Front Delts"
+              ],
+              "indirect": [
+                "Triceps"
+              ],
+              "Equipment_Type": "barbell",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false
+            },
+            "EX_sled_push": {
+              "direct": [],
+              "indirect": [],
+              "Equipment_Type": "machine",
+              "Mapping_Status": "mapped",
+              "Category": "hyrox",
+              "Is_Warmup": false
+            },
+            "EX_warmup_row": {
+              "direct": [],
+              "indirect": [],
+              "Equipment_Type": "machine",
+              "Mapping_Status": "mapped",
+              "Category": "cardio",
+              "Is_Warmup": true
+            }
+          },
+          "coreGroups": [
+            "Chest",
+            "Calves"
+          ],
+          "dayBudgetMin": {
+            "Mon": 60,
+            "Fri": 60,
+            "Sat": 75,
+            "Sun": 75
+          },
+          "basePlan": {
+            "kind": "week",
+            "sessions": [
+              {
+                "date": "2026-11-09",
+                "weekday": "Mon",
+                "exercises": [
+                  {
+                    "exerciseId": "EX_bench_press",
+                    "sets": 4,
+                    "kind": "multi"
+                  }
+                ],
+                "anchors": [
+                  "EX_bench_press"
+                ]
+              },
+              {
+                "date": "2026-11-10",
+                "weekday": "Tue",
+                "exercises": [
+                  {
+                    "exerciseId": "EX_cable_fly",
+                    "sets": 3,
+                    "kind": "iso"
+                  }
+                ],
+                "anchors": [
+                  "EX_cable_fly"
+                ]
+              }
+            ]
+          }
+        },
+        "params": {
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "cap.week.calves": 8,
+          "session.group_cap": 11,
+          "time.cap.weekday": 60,
+          "time.cap.weekend": 75,
+          "indirect.weight": 0.5,
+          "est.multi.min": 3.75,
+          "est.iso.min": 2,
+          "est.superset_round.min": 3.75,
+          "est.overhead.min": 8
+        }
+      },
+      "expected": {
+        "issues_exclude": [
+          {
+            "code": "anchor_changed"
+          }
+        ]
+      },
+      "source": "code review high (fresh context), 09.11.2026",
+      "status": "draft",
+      "decision": "D78",
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed"
+    },
+    {
+      "id": "validatePlan-035",
+      "description": "Single-day plan that replaces the anchor of its own day still reports anchor_changed",
+      "input": {
+        "plan": {
+          "kind": "day",
+          "sessions": [
+            {
+              "date": "2026-11-09",
+              "weekday": "Mon",
+              "exercises": [
+                {
+                  "exerciseId": "EX_incline_db_press",
+                  "sets": 4,
+                  "kind": "multi"
+                }
+              ]
+            }
+          ]
+        },
+        "ctx": {
+          "weekVolume": {},
+          "preferences": [
+            {
+              "Rule_ID": "PR_001",
+              "Priority": "hard",
+              "Scope_Type": "family",
+              "Scope_Value": "lateral_raise",
+              "Rule_Type": "pairing",
+              "Rule_Json": {
+                "in_superset": "dumbbell_only"
+              },
+              "Text_DE": "Seitheben im Supersatz nur mit Kurzhanteln",
+              "Active": true
+            }
+          ],
+          "gateState": {
+            "mode": "none"
+          },
+          "exerciseMap": {
+            "EX_bench_press": {
+              "direct": [
+                "Chest"
+              ],
+              "indirect": [
+                "Triceps",
+                "Front Delts"
+              ],
+              "Equipment_Type": "barbell",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false
+            },
+            "EX_cable_fly": {
+              "direct": [
+                "Chest"
+              ],
+              "indirect": [],
+              "Equipment_Type": "cable",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false
+            },
+            "EX_calf_raise": {
+              "direct": [
+                "Calves"
+              ],
+              "indirect": [],
+              "Equipment_Type": "machine",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false
+            },
+            "EX_db_lateral_raise": {
+              "direct": [
+                "Side Delts"
+              ],
+              "indirect": [],
+              "Equipment_Type": "dumbbell",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false,
+              "Family": "lateral_raise"
+            },
+            "EX_cable_lateral_raise": {
+              "direct": [
+                "Side Delts"
+              ],
+              "indirect": [],
+              "Equipment_Type": "cable",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false,
+              "Family": "lateral_raise"
+            },
+            "EX_incline_db_press": {
+              "direct": [
+                "Chest"
+              ],
+              "indirect": [
+                "Triceps",
+                "Front Delts"
+              ],
+              "Equipment_Type": "dumbbell",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false
+            },
+            "EX_ohp": {
+              "direct": [
+                "Front Delts"
+              ],
+              "indirect": [
+                "Triceps"
+              ],
+              "Equipment_Type": "barbell",
+              "Mapping_Status": "mapped",
+              "Category": "strength",
+              "Is_Warmup": false
+            },
+            "EX_sled_push": {
+              "direct": [],
+              "indirect": [],
+              "Equipment_Type": "machine",
+              "Mapping_Status": "mapped",
+              "Category": "hyrox",
+              "Is_Warmup": false
+            },
+            "EX_warmup_row": {
+              "direct": [],
+              "indirect": [],
+              "Equipment_Type": "machine",
+              "Mapping_Status": "mapped",
+              "Category": "cardio",
+              "Is_Warmup": true
+            }
+          },
+          "coreGroups": [
+            "Chest",
+            "Calves"
+          ],
+          "dayBudgetMin": {
+            "Mon": 60,
+            "Fri": 60,
+            "Sat": 75,
+            "Sun": 75
+          },
+          "basePlan": {
+            "kind": "week",
+            "sessions": [
+              {
+                "date": "2026-11-09",
+                "weekday": "Mon",
+                "exercises": [
+                  {
+                    "exerciseId": "EX_bench_press",
+                    "sets": 4,
+                    "kind": "multi"
+                  }
+                ],
+                "anchors": [
+                  "EX_bench_press"
+                ]
+              },
+              {
+                "date": "2026-11-10",
+                "weekday": "Tue",
+                "exercises": [
+                  {
+                    "exerciseId": "EX_cable_fly",
+                    "sets": 3,
+                    "kind": "iso"
+                  }
+                ],
+                "anchors": [
+                  "EX_cable_fly"
+                ]
+              }
+            ]
+          }
+        },
+        "params": {
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "cap.week.calves": 8,
+          "session.group_cap": 11,
+          "time.cap.weekday": 60,
+          "time.cap.weekend": 75,
+          "indirect.weight": 0.5,
+          "est.multi.min": 3.75,
+          "est.iso.min": 2,
+          "est.superset_round.min": 3.75,
+          "est.overhead.min": 8
+        }
+      },
+      "expected": {
+        "issues_include": [
+          {
+            "code": "anchor_changed",
+            "exercise": "EX_bench_press"
+          }
+        ]
+      },
+      "source": "code review high (fresh context), 09.11.2026",
+      "status": "draft",
+      "decision": "D78",
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed"
     }
   ]
 }
