@@ -207,6 +207,11 @@
      "req": false
     },
     {
+     "name": "Brands",
+     "type": "json",
+     "req": false
+    },
+    {
      "name": "Quirks",
      "type": "text",
      "req": false
@@ -2433,8 +2438,13 @@
     },
     {
      "name": "Present",
-     "type": "bool",
-     "req": true
+     "type": "enum",
+     "req": true,
+     "enum": [
+      "yes",
+      "no",
+      "unknown"
+     ]
     },
     {
      "name": "Notes",
