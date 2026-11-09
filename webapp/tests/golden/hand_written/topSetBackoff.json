@@ -537,9 +537,10 @@
         "flag": null
       },
       "source": "code review high (fresh context), 09.11.2026",
-      "status": "draft",
+      "status": "reviewed",
       "decision": "D78",
-      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed"
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed",
+      "reviewed": "user, 10.11.2026 (coach review of the D78 cases, \"Alle ok\")"
     },
     {
       "id": "topSetBackoff-014",
@@ -575,9 +576,10 @@
         "flag": null
       },
       "source": "code review high (fresh context), 09.11.2026",
-      "status": "draft",
+      "status": "reviewed",
       "decision": "D78",
-      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed"
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed",
+      "reviewed": "user, 10.11.2026 (coach review of the D78 cases, \"Alle ok\")"
     }
   ]
 }

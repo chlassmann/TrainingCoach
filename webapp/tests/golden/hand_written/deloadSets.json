@@ -1275,7 +1275,7 @@
       "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
     },
     {
-      "id": "deloadSets-022",
+      "id": "deloadSets-026",
       "description": "Light load below one plate step (1 kg, step 2.5): the weight is kept, never rounded to 0 (a loaded exercise must not become unloaded)",
       "input": {
         "plan": {
@@ -1308,12 +1308,12 @@
         ]
       },
       "source": "review finding: weight 1 -> 0",
-      "status": "draft",
+      "status": "reviewed",
       "decision": "D77",
       "changed_after_review": "code review high (fresh context), 09.11.2026; written test-first, not coach-reviewed"
     },
     {
-      "id": "deloadSets-023",
+      "id": "deloadSets-027",
       "description": "Rep range at the cap collapses: 12-15 becomes 15-15 (both ends capped at deload.reps.cap), documented behaviour",
       "input": {
         "plan": {
@@ -1352,7 +1352,7 @@
         ]
       },
       "source": "D76 cap 15; review finding documented",
-      "status": "draft",
+      "status": "reviewed",
       "decision": "D77",
       "changed_after_review": "code review high (fresh context), 09.11.2026; written test-first, not coach-reviewed"
     }
