@@ -328,18 +328,24 @@ def gym_equipment_rows():
 
 
 # MIG-35: hard rule "Seitheben im Supersatz nur mit Kurzhanteln" (data/preferences.md, genannt 12.10. und 17.10.2026). Scope_Type 'family' is not in the
-# schema enum, so the rule is scoped per exercise id (non-dumbbell lateral raises). The gym100 Leg Extension/Curl quirk lives in Gyms.Quirks.
-PREFERENCE_SEED = [
-    {"Rule_ID": "PR_lateral_raise_db_cable", "Scope_Value": "EX_cable_lateral_raises"},
-    {"Rule_ID": "PR_lateral_raise_db_machine", "Scope_Value": "EX_machine_lateral_raise"},
-]
+# schema enum, so the rule is scoped per exercise id. The ids are DERIVED from the built catalogue (every non-dumbbell lateral raise), never hard-coded:
+# a rename or merge changes the id and the rule follows. The gym100 Leg Extension/Curl quirk lives in Gyms.Quirks.
+LATERAL_RE = re.compile(r"lateral raise|side raise|seitheben|seiten ?heben|seitlich heben", re.I)
 
 
-def preference_rows():
-    return [{"Rule_ID": r["Rule_ID"], "Priority": "hard", "Scope_Type": "exercise", "Scope_Value": r["Scope_Value"], "Rule_Type": "pairing",
-             "Rule_Json": json.dumps({"in_superset": "dumbbell_only"}, separators=(",", ":")),
-             "Text_DE": "Seitheben im Supersatz nur mit Kurzhanteln (solo erlaubt)", "Stated_On": "2026-10-17", "Source": "migration",
-             "Active": True, "Supersedes": "", "Rev": 1} for r in PREFERENCE_SEED]
+def preference_rows(ex_rows, require=False):
+    rows = []
+    for e in ex_rows:
+        if not LATERAL_RE.search(e["Name_Canonical"]) or str(e["Equipment_Type"]).lower() == "dumbbell":
+            continue
+        rows.append({"Rule_ID": "PR_lateral_raise_db_" + re.sub(r"^EX_", "", e["Exercise_ID"]), "Priority": "hard", "Scope_Type": "exercise",
+                     "Scope_Value": e["Exercise_ID"], "Rule_Type": "pairing",
+                     "Rule_Json": json.dumps({"in_superset": "dumbbell_only"}, separators=(",", ":")),
+                     "Text_DE": "Seitheben im Supersatz nur mit Kurzhanteln (solo erlaubt)", "Stated_On": "2026-10-17", "Source": "migration",
+                     "Active": True, "Supersedes": "", "Rev": 1})
+    if require and not rows:
+        raise ValueError("no non-dumbbell lateral raise in the catalogue: the dumbbell-only superset rule would be inactive")
+    return rows
 
 
 def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMPORT_TS, columns=None, merges=None, equipment=None, principles_text=None, extra_names=None):
@@ -778,7 +784,7 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
 
     tabs = {"Sets": set_rows, "Sessions": session_rows, "Readiness": readiness_rows, "BodyMetrics": bm_rows,
             "WeekOverride": ov_rows, "Exercises": ex_rows, "ExerciseMuscle": em_rows, "ExerciseAlias": alias_rows,
-            "Gyms": gym_rows, "GymEquipment": gym_equipment_rows(), "Preferences": preference_rows(),
+            "Gyms": gym_rows, "GymEquipment": gym_equipment_rows(), "Preferences": preference_rows(ex_rows),
             "Principles": seed_rules.principles_from_text(principles_text) if principles_text else [],
             "RuleParams": seed_rules.rule_param_rows()}
 
@@ -898,6 +904,7 @@ def run(root=ROOT, out=None):
             extra = [r["Name_Canonical"] for r in csv.DictReader(f) if (r.get("Name_Canonical") or "").strip()]
     result = build(log_rows, body, mp, merges=merges, equipment=equipment, principles_text=principles_text,
                    extra_names=extra)
+    preference_rows(result["tabs"]["Exercises"], require=True)  # loud: an empty rule set would silently disable the planner rule
     write_outputs(result, out or (HERE / "out"))
     return result
 

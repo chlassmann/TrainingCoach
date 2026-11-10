@@ -585,15 +585,15 @@ var TcRunner = (function () {
   }
   /**
    * Replan panel of the start view (MIG-35): estimate, warnings and the planner's PROPOSALS. Nothing is applied unless its button is on (user approval).
-   * @param {any} rp {busy, err, res, accepted} or null @returns {string}
+   * @param {any} rp {busy, err, res, accepted} or null @param {string} [readiness] effect line of today's readiness code (applied by buildState at start, not by the planner) @returns {string}
    */
-  function replanHtml(rp) {
+  function replanHtml(rp, readiness) {
     if (!rp) return '';
     if (rp.busy) return '<div class="mu" id="tcr-rp">Plane ...</div>';
     if (rp.err) return '<div class="mu" id="tcr-rp" style="color:var(--rd)">' + esc(rp.err) + ' Du kannst trotzdem starten.</div>';
     var r = rp.res; if (!r || !r.plan) return '';
     var acc = rp.accepted || [];
-    var h = '<div id="tcr-rp"><div class="mu">' + esc(r.plan.sessionType) + ' · ' + (r.plan.exercises || []).length + ' Übungen · ca. ' + Math.round(r.estMin) + ' Min (Budget ' + Math.round(r.timeBudgetMin) + ')' +
+    var h = '<div id="tcr-rp">' + (rp.note ? '<div class="mu" style="color:var(--rd)">' + esc(rp.note) + ' Der letzte Plan bleibt gültig.</div>' : '') + '<div class="mu">' + esc(r.plan.sessionType) + ' · ' + (r.plan.exercises || []).length + ' Übungen · ca. ' + Math.round(r.estMin) + ' Min (Budget ' + Math.round(r.timeBudgetMin) + ')' +
       (r.ok === false ? ' · Regelprüfung: nicht ok' : '') + '</div>';
     (r.warnings || []).forEach(function (/** @type {any} */ w) { h += '<div class="mu" style="color:var(--am)">' + esc(w.msg || w.code) + '</div>'; });
     (r.proposals || []).forEach(function (/** @type {any} */ p) {
@@ -601,24 +601,34 @@ var TcRunner = (function () {
       var imp = Object.keys(p.weekImpact || {}).map(function (k) { return k + ' ' + (p.weekImpact[k] > 0 ? '+' : '') + String(p.weekImpact[k]).replace('.', ','); }).join(', ');
       h += '<button data-act="prop" data-id="' + esc(p.id) + '" class="' + (on ? 'on' : '') + '">' + (on ? '✓ ' : '') + esc(p.label || p.id) + (p.minSaved ? ' · −' + Math.round(p.minSaved) + ' Min' : '') + (imp ? ' · Woche: ' + esc(imp) : '') + '</button>';
     });
+    if (readiness) h += '<div class="mu" id="tcr-rd">' + esc(readiness) + '</div>';
     return h + '</div>';
+  }
+
+  /** Plain-language effect of today's readiness result (Prinzip 7). The planner never applies it; buildState does at start, so the panel only says what will happen. @param {any} sf safety state @returns {string} */
+  function readinessLine(sf) {
+    if (sf && sf.painMode) return 'Schmerzmodus aktiv: nur schmerzfreie Varianten, Last halten' + (sf.code ? ' (Bereitschaft ' + sf.code + ')' : '') + '.';
+    if (!sf || !sf.code) return 'Bereitschaft: noch nicht erfasst, wird vor dem Start abgefragt.';
+    var m = sf.modifier || {};
+    var eff = m.dropSetPerExercise ? 'je Übung 1 Satz weniger, Last halten (wird beim Start angewendet)' : m.noTopSetIncrease ? 'Top-Set nicht steigern' : 'Plan wie geplant';
+    return 'Bereitschaft ' + sf.code + ': ' + eff + '.';
   }
 
   /**
    * Whole screen as HTML. No connectivity or timing header (D17): only the per-set dot.
-   * @param {State|null} st @param {{now:number, ui:any, pending:Record<string,boolean>, rejected:Record<string,boolean>, startInfo?:any, blocked?:string}} view @param {Deps} deps @returns {string}
+   * @param {State|null} st @param {{now:number, ui:any, pending:Record<string,boolean>, rejected:Record<string,boolean>, startInfo?:any, blocked?:string, readiness?:string}} view @param {Deps} deps @returns {string}
    */
   function renderHtml(st, view, deps) {
     var head = '<style>' + CSS + '</style>';
     if (!st) {
       var si = view.startInfo || {};
-      var rp = view.ui.rp || null; var rin = (rp && rp.in) || null;
+      var rp = view.ui.rp || null; var rin = view.ui.form || (rp && rp.in) || null; // typed values survive any render, even before the first replan
       return head + '<div class="tcr"><header><h1>Training</h1></header><main><div class="card"><h2>' + (si.hasPlan ? esc(si.title || 'Heutige Einheit') : 'Kein Plan geladen') + '</h2>' +
         '<div class="mu">' + (si.hasPlan ? esc(si.count + ' Übungen geplant') : 'Du kannst trotzdem starten und Übungen frei hinzufügen.') + '</div>' +
-        '<label class="mu" for="tcr-gym">Gym</label><input class="fld" id="tcr-gym" type="text" autocomplete="off" value="' + esc(rin ? rin.gym : (si.gymId || '')) + '" placeholder="Gym-ID">' +
-        '<label class="mu" for="tcr-bud">Zeitbudget (Min)</label><input class="fld" id="tcr-bud" type="text" inputmode="numeric" value="' + esc(rin ? rin.bud : (si.budget || '')) + '">' +
-        '<label class="mu" for="tcr-type">Einheit (leer = nächste der Rotation)</label><input class="fld" id="tcr-type" type="text" autocomplete="off" value="' + esc(rin ? rin.type : '') + '" placeholder="z. B. Pull, Legs A, Lower A">' +
-        '<div class="acts"><button data-act="replan">Neu planen</button></div>' + replanHtml(rp) +
+        '<label class="mu" for="tcr-gym">Gym</label><input class="fld" id="tcr-gym" type="text" autocomplete="off" value="' + esc(rin && rin.gym != null ? rin.gym : (si.gymId || '')) + '" placeholder="Gym-ID">' +
+        '<label class="mu" for="tcr-bud">Zeitbudget (Min)</label><input class="fld" id="tcr-bud" type="text" inputmode="numeric" value="' + esc(rin && rin.bud != null ? rin.bud : (si.budget || '')) + '">' +
+        '<label class="mu" for="tcr-type">Einheit (leer = nächste der Rotation)</label><input class="fld" id="tcr-type" type="text" autocomplete="off" value="' + esc(rin && rin.type != null ? rin.type : '') + '" placeholder="z. B. Pull, Legs A, Lower A">' +
+        '<div class="acts"><button data-act="replan">Neu planen</button></div>' + replanHtml(rp, view.readiness) +
         '<div class="mu" id="tcr-smsg" style="color:var(--rd)">' + esc(view.ui.startMsg || '') + '</div><button class="ok" data-act="start">Training starten</button></div></main></div>';
     }
     if (view.blocked) {
@@ -646,8 +656,8 @@ var TcRunner = (function () {
     var g = /** @type {any} */ (globalThis);
     /** @type {State|null} */
     var st = null;
-    /** @type {{sheet:string, rpe:number|null, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any}} */
-    var ui = { sheet: '', rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null };
+    /** @type {{sheet:string, rpe:number|null, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any}} */
+    var ui = { sheet: '', rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null };
 
     function boot() {
       var b = ctx.bootstrap && ctx.bootstrap();
@@ -669,6 +679,10 @@ var TcRunner = (function () {
         var fresh = !s.date || s.date === ctx.isoToday();
         return { modifier: fresh && s.modifier ? s.modifier : { noTopSetIncrease: false, dropSetPerExercise: false }, noProgression: fresh ? !!s.noProgression : !!s.painMode, painMode: s.painMode || null };
       } catch { return null; }
+    }
+    /** Today's readiness result for the start panel (code + modifier); a result from an earlier day does not count. @returns {any} */
+    function readinessNow() {
+      try { var s = typeof ctx.safetyState === 'function' ? ctx.safetyState() : null; return s && (s.painMode || (s.code && (!s.date || s.date === ctx.isoToday()))) ? s : null; } catch { return null; }
     }
     /** @returns {string} why logging is blocked right now ('' = free): session of an earlier day, or the start gate is closed (red flag reported mid-session) */
     function blockReason() {
@@ -692,7 +706,8 @@ var TcRunner = (function () {
       var inp = planned || { gym: val('tcr-gym').trim(), bud: val('tcr-bud').trim(), type: val('tcr-type').trim() }; // a proposal toggle re-plans with the inputs it was shown for
       var bud = Number(inp.bud);
       if (!/^[A-Za-z0-9_\-:.]{1,64}$/.test(inp.gym) || !(bud >= 10 && bud <= 240)) { ui.rp = { in: inp, err: 'Gym und Zeitbudget (10–240 Min) angeben.', accepted: [] }; render(); return; }
-      var seq = ++rpSeq; var day = ctx.isoToday(); ui.rp = { in: inp, busy: true, accepted: accepted, day: day }; render();
+      if (!planned) ui.form = { gym: inp.gym, bud: inp.bud, type: inp.type }; // fields typed so far stay what is shown; a toggle does not touch them
+      var prev = planned ? ui.rp : null; var seq = ++rpSeq; var day = ctx.isoToday(); ui.rp = { in: inp, busy: true, accepted: accepted, day: day, res: prev && prev.res }; render();
       /** @type {any} */ var p = { date: day, gymId: inp.gym, timeBudgetMin: Math.round(bud), accepted: accepted };
       if (inp.type) p.sessionType = inp.type;
       var done = function (/** @type {any} */ env) {
@@ -701,7 +716,11 @@ var TcRunner = (function () {
           // proposal ids are positional and the server rebuilds the chain on every call: keep only ids the server reports as applied
           var applied = (env.data.proposals || []).filter(function (/** @type {any} */ x) { return x.applied; }).map(function (/** @type {any} */ x) { return x.id; });
           ui.rp = { in: inp, res: env.data, accepted: accepted.filter(function (x) { return applied.indexOf(x) >= 0; }), day: day };
-        } else ui.rp = { in: inp, err: (env && env.err && env.err.msg) || 'Planer nicht erreichbar.', accepted: [], day: day };
+        } else {
+          var msg = (env && env.err && env.err.msg) || 'Planer nicht erreichbar.';
+          // a failed toggle keeps the last good plan, its buttons and approvals; only a failed first plan shows the bare error
+          ui.rp = prev && prev.res ? { in: prev.in, res: prev.res, accepted: prev.accepted, day: prev.day, note: msg } : { in: inp, err: msg, accepted: [], day: day };
+        }
         render();
       };
       try { Promise.resolve(ctx.call('api_planDay', p)).then(done, function () { done(null); }); } catch { done(null); }
@@ -723,7 +742,7 @@ var TcRunner = (function () {
       tt.textContent = left > 0 ? mmss(left) : '';
     }
     function render() {
-      root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { startInfo: st ? null : startInfo(), blocked: blockReason() }), deps());
+      root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()) }), deps());
       tickTimer();
     }
     function sync(/** @type {boolean} */ open) {
@@ -751,7 +770,7 @@ var TcRunner = (function () {
       if (!(budget >= 10 && budget <= 240)) { ui.startMsg = 'Zeitbudget 10–240 Minuten.'; render(); return false; }
       ctx.lsSet(GYM_KEY, gymId);
       st = buildState(plan, { gymId: gymId, timeBudgetMin: Math.round(budget), date: ctx.isoToday() }, d);
-      ui = { sheet: '', rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null };
+      ui = { sheet: '', rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null };
       enqueueStart(st, d);
       sync(false);
       return true;
@@ -768,6 +787,7 @@ var TcRunner = (function () {
     function val(id) { var el = /** @type {HTMLInputElement|null} */ (root.querySelector('#' + id)); return el ? el.value : ''; }
     root.addEventListener('input', function (/** @type {any} */ ev) {
       var t = ev.target; if (!t) return;
+      if (!st && (t.id === 'tcr-gym' || t.id === 'tcr-bud' || t.id === 'tcr-type')) { var f = ui.form || { gym: val('tcr-gym'), bud: val('tcr-bud'), type: val('tcr-type') }; f[t.id.slice(4)] = t.value; ui.form = f; return; }
       if (t.id === 'tcr-nn') { var s = root.querySelector('#tcr-sugs'); if (s) s.innerHTML = sugsHtml(t.value, boot()); return; }
       if (!st || t.dataset.wi === undefined) return;
       var ex = st.exercises[st.cur]; var row = ex && activeRow(ex); if (!row) return;
@@ -786,7 +806,9 @@ var TcRunner = (function () {
         var order = (ui.rp.res.proposals || []).map(function (/** @type {any} */ x) { return x.id; });
         var pos = order.indexOf(pid); if (pos < 0) return;
         // approving adds one id; withdrawing drops it AND every later id of the chain (later cuts were computed as if the earlier ones applied)
-        var next = cur.indexOf(pid) >= 0 ? cur.filter(function (/** @type {string} */ x) { return order.indexOf(x) < pos; }) : cur.concat([pid]);
+        var chain = (ui.rp.res.proposals || []).filter(function (/** @type {any} */ x, /** @type {number} */ i) { return i <= pos && x.kind !== 'swap'; }).map(function (/** @type {any} */ x) { return x.id; });
+        var next = cur.indexOf(pid) >= 0 ? cur.filter(function (/** @type {string} */ x) { return order.indexOf(x) < pos; })
+          : cur.concat(chain.filter(function (/** @type {string} */ x) { return cur.indexOf(x) < 0; }).concat(pid).filter(function (/** @type {string} */ x, /** @type {number} */ i, /** @type {string[]} */ a) { return a.indexOf(x) === i && cur.indexOf(x) < 0; }));
         replan(next, ui.rp.in); return;
       }
       if (act === 'start') {

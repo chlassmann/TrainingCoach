@@ -463,6 +463,50 @@ asyncTests.push((async () => {
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 })());
 
+asyncTests.push((async () => {
+  const name = 'replan review 2: panel states the readiness effect (applied at start by the runner), typed start-form values survive a render before the first replan';
+  try {
+    const tick = () => new Promise((r) => setTimeout(r, 5));
+    const hint = async (/** @type {any} */ safety) => {
+      const g = replanGlue(); if (safety) g.ctx.safetyState = () => safety;
+      g.click('replan'); await tick(); return g.html();
+    };
+    assert.ok((await hint(null)).includes('noch nicht erfasst'));
+    const c3 = await hint({ date: '2026-11-10', code: 'C3', modifier: { dropSetPerExercise: true, noTopSetIncrease: true } });
+    assert.ok(c3.includes('C3') && c3.includes('Last halten'), 'C3');
+    const c1 = await hint({ date: '2026-11-10', code: 'C1', modifier: { dropSetPerExercise: false, noTopSetIncrease: true } });
+    assert.ok(c1.includes('C1') && c1.includes('nicht steigern') && !c1.includes('Last halten'), 'C1');
+    assert.ok((await hint({ date: '2026-11-10', code: 'B2', modifier: { dropSetPerExercise: false, noTopSetIncrease: false } })).includes('wie geplant'));
+    // typed values survive a render without any replan (gate blocks start -> render)
+    const g = glue({ boot: { params: PARAMS, session: null }, gate: { ok: false, msg: 'Erst Bereitschaft.' } });
+    g.handlers.input({ target: { id: 'tcr-gym', value: 'GYM_typed' } }); g.handlers.input({ target: { id: 'tcr-bud', value: '52' } });
+    g.click('start');
+    assert.ok(g.html().includes('value="GYM_typed"') && g.html().includes('value="52"'), 'typed values lost');
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+
+asyncTests.push((async () => {
+  const name = 'replan review 3: edits after a replan survive renders, pain mode shows in the hint, approving a later cut pulls in earlier ones, a toggle error keeps the plan and buttons';
+  try {
+    const tick = () => new Promise((r) => setTimeout(r, 5));
+    const g = replanGlue();
+    g.props = (/** @type {string[]} */ a) => ['cut:X:1', 'cut:X:2', 'cut:X:3'].map((id) => ({ id, kind: 'time_cut', label: id, minSaved: 2, weekImpact: {}, applied: a.includes(id) }));
+    g.click('replan'); await tick();
+    g.handlers.input({ target: { id: 'tcr-bud', value: '60' } }); // user edits the budget after planning
+    g.click('prop', { id: 'cut:X:2' }); await tick();
+    assert.deepStrictEqual(g.calls[1].p.accepted, ['cut:X:1', 'cut:X:2'], 'later approval implies the earlier chain');
+    assert.strictEqual(g.calls[1].p.timeBudgetMin, 45); assert.ok(g.html().includes('value="60"'), 'edit lost after toggle render');
+    g.ctx.call = () => Promise.resolve({ ok: false, err: { code: 'X', msg: 'Netzfehler' } });
+    g.click('prop', { id: 'cut:X:3' }); await tick();
+    assert.ok(g.html().includes('Netzfehler') && g.html().includes('data-act="prop"') && g.html().includes('✓ cut:X:1'), 'toggle error must keep plan, buttons and approvals');
+    const p = replanGlue(); p.ctx.safetyState = () => ({ date: '2026-11-01', code: 'B2', painMode: { region: 'Knie' }, modifier: { dropSetPerExercise: false, noTopSetIncrease: false } });
+    p.click('replan'); await tick();
+    assert.ok(p.html().includes('Schmerz'), 'pain mode hint');
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+
 Promise.all(asyncTests).then(() => {
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');
 });

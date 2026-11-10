@@ -291,10 +291,10 @@ class TestImport(unittest.TestCase):
 
     def test_preferences_seed_has_hard_dumbbell_only_rules_in_schema_enums(self):
         """MIG-35: Preferences had no seed, so the planner's superset rules were inactive on the real Sheet. Scope_Type 'family' is NOT in the schema enum: rules scope by exercise id."""
-        res = build([tt.COLUMNS])
+        res = ih.build([tt.COLUMNS], [], MAP, extra_names=["Cable Lateral Raises", "Machine Lateral Raise", "Kurzhantel-Seitheben hinter dem Körper"])
         prefs = res["tabs"]["Preferences"]
         scoped = {r["Scope_Value"] for r in prefs if json.loads(r["Rule_Json"]).get("in_superset") == "dumbbell_only"}
-        self.assertEqual(scoped, {"EX_cable_lateral_raises", "EX_machine_lateral_raise"})
+        self.assertEqual(scoped, {"EX_cable_lateral_raises", "EX_machine_lateral_raise"})  # derived from names; the dumbbell variant is not scoped
         schema = json.load(open(ih.SCHEMA_FILE, encoding="utf-8"))
         tabs = schema["tabs"] if isinstance(schema, dict) else schema
         enums = {c["name"]: c.get("enum") for t in tabs if t["tab"] == "Preferences" for c in t["columns"] if c.get("enum")}
@@ -303,6 +303,20 @@ class TestImport(unittest.TestCase):
             for k, allowed in enums.items():
                 self.assertIn(r[k], allowed, k)
             self.assertTrue(r["Rule_ID"].startswith("PR_") and r["Text_DE"] and r["Stated_On"])
+
+    def test_preference_rules_follow_the_catalogue_not_hard_coded_ids(self):
+        """MIG-35 review: hard-coded exercise ids would die silently on a rename/merge. Rules are derived from the built catalogue; none found = loud error."""
+        ex = [{"Exercise_ID": "EX_a", "Name_Canonical": "Cable Lateral Raises", "Equipment_Type": "cable"},
+              {"Exercise_ID": "EX_b", "Name_Canonical": "Kurzhantel-Seitheben", "Equipment_Type": "dumbbell"},
+              {"Exercise_ID": "EX_c", "Name_Canonical": "Seitheben Maschine", "Equipment_Type": "machine"},
+              {"Exercise_ID": "EX_d", "Name_Canonical": "Bench Press", "Equipment_Type": "barbell"}]
+        ex += [{"Exercise_ID": "EX_e", "Name_Canonical": "Side Raise Cable", "Equipment_Type": "cable"},
+               {"Exercise_ID": "EX_f", "Name_Canonical": "Seitenheben am Kabel", "Equipment_Type": "cable"}]
+        rows = ih.preference_rows(ex)
+        self.assertEqual(sorted(r["Scope_Value"] for r in rows), ["EX_a", "EX_c", "EX_e", "EX_f"])
+        self.assertEqual(len({r["Rule_ID"] for r in rows}), 4)
+        with self.assertRaises(ValueError):
+            ih.preference_rows([ex[1], ex[3]], require=True)
 
     def test_gym_equipment_seed_is_present_yes_with_unknown_default(self):
         res = build([tt.COLUMNS])
