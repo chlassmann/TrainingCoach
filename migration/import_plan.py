@@ -4,7 +4,8 @@ Run (after `python -I migration/import_history.py`, which writes the Exercises/E
     python -I migration/import_plan.py [--out DIR]
 Python 3 stdlib only, deterministic (no clock). Contract: docs/webapp/09-plan-generator.md.
 
-Reads the latest full table per session type from data/plan_horizon.md and data/next_session_plan.md, maps each name
+Reads the latest full table per session type from data/plan_horizon.md only (data/next_session_plan.md is overwritten after every
+log, so no template may live there), maps each name
 to an Exercise_ID (explicit NAME_MAP first, then the ExerciseAlias seed) and FAILS LOUDLY (nothing written) if any
 name is unmapped. No Markdown parser ships in Apps Script: the Sheet only ever sees these CSV rows.
 """
@@ -25,7 +26,6 @@ IMPORT_TS = ih.IMPORT_TS
 HORIZON_ID = "HZ_tpl_20261110"
 HORIZON_FROM, HORIZON_TO = "2026-11-10", "2026-11-19"
 PLAN_MD = "data/plan_horizon.md"
-NEXT_MD = "data/next_session_plan.md"
 
 # key -> template definition. Date/Gym_Confirmed follow the Block-Woche 5/6 tables of plan_horizon.md (Nutzerangaben 08.11.);
 # a template whose gym is not the planned gym of that date is Gym_Confirmed FALSE. est: fallback if the text has no "geschätzt ~N Min".
@@ -44,10 +44,10 @@ SOURCES = [
          date="2026-11-16", confirmed=False, label="Upper (gym100)"),
     dict(key="fullbody_ff", file=PLAN_MD, heading=r"^### Mi 14\.10\. Full Body", stype="FullBody", gym="GYM_ff",
          date="2026-11-18", confirmed=False, label="Full Body (Fitness First)"),
-    dict(key="lowera_sheraton", file=NEXT_MD, heading=r"^## Di 10\.11\.2026 .{1,3} Lower A", stype="LegsA", gym="GYM_sheraton",
+    dict(key="lowera_sheraton", file=PLAN_MD, heading=r"^### Di 10\.11\. Lower A \(Sheraton\)", stype="LegsA", gym="GYM_sheraton",
          date="2026-11-10", confirmed=True, label="Lower A (Sheraton)"),
-    dict(key="lowerb_sheraton", file=NEXT_MD, heading=r"^## Mi 11\.11\.2026 .{1,3} Lower B", stype="FullBody", gym="GYM_sheraton",
-         date="2026-11-11", confirmed=True, label="Lower B (Sheraton)"),
+    dict(key="fullbody2_sheraton", file=PLAN_MD, heading=r"^### Mi 11\.11\. Full Body Teil 2 \(Sheraton\)", stype="FullBody", gym="GYM_sheraton",
+         date="2026-11-11", confirmed=True, label="Full Body Teil 2 (Sheraton)"),
 ]
 
 # Legs A at the Elz exists only as prose (plan_horizon.md So 18.10. / So 25.10.); reps/RIR/rest taken from the gym100 table.
@@ -306,7 +306,7 @@ def build_plan(root, alias, exercise_ids, columns=None):
                     Status="accepted", Generated_By="user",
                     Validation_Json=json.dumps({"source": "markdown_import", "templates": [s["key"] for s in SOURCES]}),
                     Group_Sums_Json="{}",
-                    Assumptions="Session-Vorlagen aus data/plan_horizon.md und data/next_session_plan.md (MIG-35); Lasten stehen nicht im Plan",
+                    Assumptions="Session-Vorlagen aus data/plan_horizon.md (MIG-35); Lasten stehen nicht im Plan",
                     Created_At=IMPORT_TS, Accepted_At=IMPORT_TS, Rev=1)]
     return {"PlanHorizon": horizon, "PlanSessions": items, "unmapped": []}
 

@@ -48,7 +48,7 @@ GYM_SEED = {
                        "Rack vorhanden (Nutzer 09.11.2026); Leg Extension und Leg Curl nicht im Supersatz"),
     "Fitness First Frankfurt": ("GYM_ff", "full", "", "Hack Squat: Gewichtsangabe = Plattengewicht gesamt (preferences.md)"),
     "Sheraton Frankfurt": ("GYM_sheraton", "basic", "FALSE",
-                           "Hotel: keine Langhanteln, keine schweren KH, keine Beinbeugermaschine, kein Hip-Thrust-Geraet"),
+                           "Hotel: keine Langhanteln, keine Beinbeugermaschine, keine Beinstrecker-Maschine, kein Hip-Thrust-Geraet; Life-Fitness-Liste 10.11.2026, KH bis 25 kg"),
     "Fremdes Gym (unbenannt)": ("GYM_fremd", "basic", "", "low-trust alias: unbenanntes fremdes Gym"),
 }
 
@@ -56,7 +56,7 @@ GYM_SEED = {
 GYM_BRANDS = {
     "GYM_gym100": ["Gym80"],
     "GYM_ff": ["EGYM", "Hammer Strength", "Glutebuilder", "Technogym"],
-    "GYM_sheraton": ["Technogym"],
+    "GYM_sheraton": ["Life Fitness"],  # D79 (user, 10.11.2026) replaces Technogym (D49)
 }
 GYM_EQUIPMENT_SEED = Path(__file__).resolve().parent / "gym_equipment_seed.csv"
 

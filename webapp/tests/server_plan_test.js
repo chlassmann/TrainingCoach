@@ -3,6 +3,7 @@
 /** MIG-35 plan generator core (server/plan_core.js planDay): property tests on small inline fixtures. Usage: node tests/server_plan_test.js */
 const assert = require('assert');
 const PlanCore = require('../server/plan_core.js');
+const { parseCsv } = require('./crosscheck_csv.js');
 
 let failed = 0;
 /** @param {string} name @param {() => void} fn */
@@ -350,6 +351,58 @@ test('Sheraton: Leg Curl = no blocks the machine (also plural) but not the user-
   const flagged = r.plan.exercises.filter((/** @type {any} */ e) => e.unavailable).map((/** @type {any} */ e) => e.exerciseId).sort();
   assert.deepStrictEqual(flagged, ['EX_leg_curls', 'EX_lying_leg_curl']);
   for (const p of r.proposals.filter((/** @type {any} */ x) => x.kind === 'swap')) assert.ok(!['EX_leg_curls', 'EX_lying_leg_curl'].includes(p.to || ''), 'swap target must be available: ' + p.id);
+});
+
+/** Real Sheraton seed (migration/gym_equipment_seed.csv). Only the first four columns are read: Gym_ID, Generic_Name, Equipment_ID, Present (parseCsv: quoted commas are safe). @returns {Array<{Gym_ID:string, Generic_Name:string, Present:string}>} */
+function sheratonSeed() {
+  const file = require('path').join(__dirname, '..', '..', 'migration', 'gym_equipment_seed.csv');
+  return parseCsv(require('fs').readFileSync(file, 'utf8')).slice(1).filter((c) => c.length > 3)
+    .map((c) => ({ Gym_ID: c[0], Generic_Name: c[1], Present: c[3] }))
+    .filter((r) => r.Gym_ID === 'GYM_sheraton');
+}
+/** @param {any[]} rows @returns {string[]} ids flagged unavailable for a Sheraton plan over the whole catalogue */
+function sheratonFlagged(rows) {
+  const ids = ['EX_back_squat', 'EX_barbell_rdl', 'EX_hip_thrust', 'EX_lying_leg_curl', 'EX_leg_curls', 'EX_cable_leg_curl', 'EX_leg_press', 'EX_leg_extension',
+    'EX_seated_row', 'EX_lat_pulldown', 'EX_single_leg_glute_bridge', 'EX_lateral_raise_db', 'EX_calf_raise'];
+  const t = tpl('Lower A', 'GYM_sheraton', ids.map((id) => /** @type {[string, number]} */ ([id, 2])));
+  const r = PlanCore.planDay(input({ templates: t, gymEquipment: rows, timeBudgetMin: 240 }), params);
+  return r.plan.exercises.filter((/** @type {any} */ e) => e.unavailable).map((/** @type {any} */ e) => e.exerciseId).sort();
+}
+
+test('Sheraton seed (real CSV): barbell, leg curl machine, leg extension machine and hip thrust blocked; leg press and cable leg curl stay available', () => {
+  assert.deepStrictEqual(sheratonFlagged(sheratonSeed()), ['EX_back_squat', 'EX_barbell_rdl', 'EX_hip_thrust', 'EX_leg_curls', 'EX_leg_extension', 'EX_lying_leg_curl']);
+});
+
+test('Sheraton is class basic: Present=yes rows are inventory only, availability is decided by the no rows (docs/webapp/09-plan-generator.md)', () => {
+  const seed = sheratonSeed();
+  assert.ok(seed.some((r) => r.Present === 'yes'), 'seed has yes rows');
+  assert.deepStrictEqual(sheratonFlagged(seed), sheratonFlagged(seed.filter((r) => r.Present === 'no')));
+});
+
+/** Real importer output (migration/out, rebuild with `python -I migration/import_history.py` and `python -I migration/import_plan.py`). @param {string} name @returns {any[]} */
+function outRows(name) {
+  const file = require('path').join(__dirname, '..', '..', 'migration', 'out', name + '.csv');
+  if (!require('fs').existsSync(file)) throw new Error('migration/out/' + name + '.csv fehlt: python -I migration/import_history.py und import_plan.py ausfuehren');
+  const [head, ...body] = parseCsv(require('fs').readFileSync(file, 'utf8'));
+  return body.filter((c) => c.length === head.length).map((c) => Object.fromEntries(head.map((h, i) => [h, c[i]])));
+}
+
+test('Sheraton on REAL importer output: both templates have no unavailable line and no Nordic/Slider swap (catalogue typing, GymEquipment rows)', () => {
+  /** @type {Record<string, number>} */ const p = {};
+  outRows('RuleParams').forEach((r) => { p[r.Param_ID] = Number(r.Value); });
+  const base = { gymId: 'GYM_sheraton', timeBudgetMin: 240, templates: outRows('PlanSessions'), exercises: outRows('Exercises'), exerciseMuscle: outRows('ExerciseMuscle'),
+    gymEquipment: outRows('GymEquipment'), gyms: outRows('Gyms'), prefs: outRows('Preferences'), weekRows: [], accepted: [], coreGroups: CORE };
+  for (const [sessionType, date] of [['LegsA', '2026-11-10'], ['FullBody', '2026-11-11']]) {
+    const r = PlanCore.planDay({ ...base, date, sessionType }, p);
+    assert.ok(r.ok, sessionType + ': ' + (r.err || ''));
+    /** @type {string[]} */ const bad = [];
+    for (const e of r.plan.exercises) {
+      if (e.unavailable) bad.push(e.exerciseId + ' (' + (e.why || e.unavailableWhy || '') + ')');
+      for (const part of e.parts || []) if (part.unavailable) bad.push(part.exerciseId);
+    }
+    assert.deepStrictEqual(bad, [], sessionType + ' unavailable on real data');
+    assert.ok(!/nordic|hamstring_slider/i.test(JSON.stringify(r.proposals)), sessionType + ' proposes Nordic/Slider, which do not work at the Sheraton (user 10.11.2026)');
+  }
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

@@ -14,3 +14,4 @@ EX_nordic_curl_assistiert,bodyweight,FALSE,TRUE,,plan-only exercise (data/next_s
 EX_sissy_squat,bodyweight,FALSE,FALSE,,plan-only exercise (data/next_session_plan.md; MIG-35 seed)
 EX_glute_bridge_einbeinig_fu_erh_ht_kh,dumbbell,FALSE,FALSE,,plan-only exercise (data/next_session_plan.md; MIG-35 seed)
 EX_hamstring_slider_handtuch,bodyweight,FALSE,FALSE,,plan-only exercise (data/next_session_plan.md; MIG-35 seed)
+EX_cable_leg_curl,cable,TRUE,FALSE,,"Kabel-Leg-Curl mit Fussmanschette am Dual Cable, nicht die Beinbeugermaschine (user 10.11.2026)"

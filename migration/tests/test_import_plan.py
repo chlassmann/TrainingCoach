@@ -1,6 +1,6 @@
 """MIG-35 importer: Markdown plan tables -> PlanHorizon.csv / PlanSessions.csv, plus the Sheraton GymEquipment seed.
 Real files (data/*.md) are the fixtures. Run: python -I -m unittest discover -s migration/tests"""
-import csv, re, sys, tempfile, unittest
+import csv, re, shutil, sys, tempfile, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -52,7 +52,7 @@ class TestPlanImport(unittest.TestCase):
 
     def test_eight_templates_each_with_header_row(self):
         self.assertEqual(set(self.by_tpl), {"PI_pull_elz", "PI_push_elz", "PI_legsa_elz", "PI_legsa_gym100", "PI_upper_gym100",
-                                            "PI_fullbody_ff", "PI_lowera_sheraton", "PI_lowerb_sheraton"})
+                                            "PI_fullbody_ff", "PI_lowera_sheraton", "PI_fullbody2_sheraton"})
         self.assertEqual(len({r["Plan_Item_ID"] for r in self.items}), len(self.items))
         for key, rows in self.by_tpl.items():
             rows = self.tpl(key)
@@ -129,7 +129,7 @@ class TestPlanImport(unittest.TestCase):
         def calves(key):
             return sum(int(r["Sets"]) for r in self.tpl(key)[1:] if "calf" in r["Exercise_ID"])
         self.assertEqual((calves("PI_push_elz"), calves("PI_legsa_elz"), calves("PI_legsa_gym100")), (3, 3, 3))
-        self.assertEqual((calves("PI_fullbody_ff"), calves("PI_lowerb_sheraton")), (2, 2))
+        self.assertEqual((calves("PI_fullbody_ff"), calves("PI_fullbody2_sheraton")), (2, 2))
 
     def test_topset_structure_parsed(self):
         bench = next(r for r in self.tpl("PI_push_elz") if r["Exercise_ID"] == "EX_barbell_bench_press")
@@ -148,16 +148,16 @@ class TestPlanImport(unittest.TestCase):
         self.assertEqual(ip.parse_reps("10–15/Bein"), (10, 15))
 
     def test_sheraton_templates_use_sheraton_and_new_exercises(self):
-        for key in ("PI_lowera_sheraton", "PI_lowerb_sheraton"):
+        for key in ("PI_lowera_sheraton", "PI_fullbody2_sheraton"):
             rows = self.tpl(key)
             self.assertTrue(all(r["Gym_ID"] == "GYM_sheraton" for r in rows))
         lower_a = self.tpl("PI_lowera_sheraton")
         self.assertEqual(lower_a[0]["Session_Type"], "LegsA")
         self.assertEqual(lower_a[0]["Date"], "2026-11-10")
-        self.assertEqual(self.tpl("PI_lowerb_sheraton")[0]["Session_Type"], "FullBody")
-        # no barbell / hip thrust / leg curl machine at the Sheraton
-        for r in lower_a[1:] + self.tpl("PI_lowerb_sheraton")[1:]:
-            self.assertNotRegex(r["Exercise_ID"], r"barbell|hip_thrust|leg_curl_sitzend|hack|leg_press")
+        self.assertEqual(self.tpl("PI_fullbody2_sheraton")[0]["Session_Type"], "FullBody")
+        # no barbell / hip thrust / leg curl machine at the Sheraton; Nordic Curl and Slider do not work there either (user 10.11.2026)
+        for r in lower_a[1:] + self.tpl("PI_fullbody2_sheraton")[1:]:
+            self.assertNotRegex(r["Exercise_ID"], r"barbell|hip_thrust|leg_curl_sitzend|hack|nordic|slider|sissy")
         # new plan-only exercises map to the right muscles
         mus = lambda sub: next(self.em[e] for e in self.em if sub in e)
         self.assertIn(("Hamstrings", "direct"), mus("nordic"))
@@ -165,6 +165,24 @@ class TestPlanImport(unittest.TestCase):
         self.assertIn(("Quads", "direct"), mus("sissy"))
         self.assertIn(("Hamstrings", "direct"), mus("slider"))
         self.assertIn(("Glutes", "direct"), mus("glute_bridge"))
+
+    def test_sheraton_full_body_part2_matches_the_confirmed_equipment(self):
+        """Mi 11.11.: cable leg curl replaces the slider, leg press is on the Life Fitness list, shoulder press replaces the KH side raise."""
+        ids = [r["Exercise_ID"] for r in self.tpl("PI_fullbody2_sheraton")[1:]]
+        for want in ("EX_cable_leg_curl", "EX_leg_press", "EX_reverse_pec_deck", "EX_overhead_cable_triceps_extension"):
+            self.assertIn(want, ids)
+        self.assertTrue(any("schulterdr" in i for i in ids), ids)
+        self.assertFalse(any("seitheben" in i or "lateral" in i for i in ids), ids)
+
+    def test_templates_do_not_depend_on_next_session_plan(self):
+        """next_session_plan.md is overwritten after every log (daily-plan step 9). Importer sources there broke the import once (10.11.2026, after the Di log)."""
+        # None = template embedded in import_plan.py (Elz Legs A exists only as prose); every file source must be plan_horizon.md
+        self.assertLessEqual({s["file"] for s in ip.SOURCES}, {ip.PLAN_MD, None})
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as out:
+            (Path(root) / "data").mkdir()
+            shutil.copy(ROOT / ip.PLAN_MD, Path(root) / ip.PLAN_MD)
+            res = ip.run(root=root, out=out, seed_dir=self.b["out"])
+            self.assertEqual(len(res["PlanSessions"]), len(self.items))
 
     def test_horizon_row(self):
         self.assertEqual(len(self.horizon), 1)
@@ -192,16 +210,25 @@ class TestSheratonEquipmentSeed(unittest.TestCase):
 
     def test_sheraton_absent_facts_match_preferences(self):
         text = (ROOT / "data" / "preferences.md").read_text(encoding="utf-8")
-        self.assertRegex(text, r"Sheraton Frankfurt \(Hotel\): keine Langhanteln, keine schweren Kurzhanteln, keine Beinbeugermaschine, kein Hip-Thrust-Ger")
+        self.assertRegex(text, r"Sheraton Frankfurt \(Hotel\): keine Langhanteln, keine Beinbeugermaschine, keine Beinstrecker-Maschine, kein Hip-Thrust-Ger")
         absent = {r["Generic_Name"] for r in self.rows() if r["Present"] == "no"}
-        self.assertEqual(absent, {"Barbell", "Schwere Kurzhanteln", "Leg Curl", "Hip Thrust"})
+        self.assertEqual(absent, {"Barbell", "Leg Curl", "Leg Extension", "Hip Thrust", "EX_nordic_curl_assistiert", "EX_hamstring_slider_handtuch"})
+        # Leg Extension: not on the 10.11. list, absence confirmed by the user 10.11.2026 ("nein") -> blocks
+        by = {r["Generic_Name"]: r for r in self.rows()}
+        self.assertEqual(by["Leg Extension"]["Present"], "no")
+        self.assertEqual(by["Leg Extension"]["Source"], "user")
+        # Nordic Curl / Hamstring Slider do not work at the Sheraton (user 10.11.2026): bodyweight exercises can only be blocked by Exercise_ID
+        for eid in ("EX_nordic_curl_assistiert", "EX_hamstring_slider_handtuch"):
+            self.assertEqual((by[eid]["Present"], by[eid]["Source"]), ("no", "user"), eid)
 
     def test_sheraton_present_and_unknown(self):
         by = {r["Generic_Name"]: r for r in self.rows()}
-        for n in ("Seated-Row-Maschine", "Reverse Pec Deck", "Kabelzug", "Leichte Kurzhanteln"):
+        # Life Fitness list, confirmed by the user 10.11.2026 (Kurzhanteln bis 25 kg)
+        for n in ("Ruderzugmaschine", "Chest Press", "Pulldown", "Leg Press", "Pec Fly / Rear Delt",
+                  "Dual Cable", "Kettlebell", "BOSU", "Kurzhanteln bis 25 kg"):
             self.assertEqual(by[n]["Present"], "yes", n)
-        for n in ("Beinpresse", "Leg Extension"):
-            self.assertEqual(by[n]["Present"], "unknown", n)
+        self.assertNotIn("Schwere Kurzhanteln", by)
+        self.assertEqual(by["Dual Cable"]["Source"], "user")
         self.assertTrue(all(r["Source"] in ("user", "log") and r["Equipment_ID"] == "" for r in self.rows()))
         ids = [r["Gym_Item_ID"] for r in ih.gym_equipment_rows()]
         self.assertEqual(len(ids), len(set(ids)))

@@ -285,7 +285,7 @@ class TestImport(unittest.TestCase):
         self.assertEqual(gyms["GYM_gym100"]["Has_Rack"], "TRUE")
         self.assertNotIn("Kein Rack", gyms["GYM_gym100"]["Quirks"])
         self.assertEqual(json.loads(gyms["GYM_gym100"]["Brands"]), ["Gym80"])
-        self.assertEqual(json.loads(gyms["GYM_sheraton"]["Brands"]), ["Technogym"])
+        self.assertEqual(json.loads(gyms["GYM_sheraton"]["Brands"]), ["Life Fitness"])
         self.assertEqual(json.loads(gyms["GYM_ff"]["Brands"]), ["EGYM", "Hammer Strength", "Glutebuilder", "Technogym"])
         self.assertEqual(gyms["GYM_elz"]["Brands"], "")
 
