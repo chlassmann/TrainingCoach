@@ -12,8 +12,8 @@ module.exports = [
   },
   {
     // Apps Script server files: GAS globals, functions are called by the runtime / other .gs files.
-    files: ['schema/createSchema.js', 'schema/kit_runner.js'],
-    languageOptions: { globals: { SpreadsheetApp: 'readonly', PropertiesService: 'readonly', Logger: 'readonly', SCHEMA_JSON: 'readonly', ensureSchema: 'readonly' } },
+    files: ['schema/createSchema.js', 'schema/kit_runner.js', 'schema/importCsv.js'],
+    languageOptions: { globals: { SpreadsheetApp: 'readonly', PropertiesService: 'readonly', Logger: 'readonly', SCHEMA_JSON: 'readonly', ensureSchema: 'readonly', ensureGrid_: 'readonly', DriveApp: 'readonly', LockService: 'readonly' } },
     rules: { 'no-unused-vars': 'off' },
   },
   { files: ['**/*.mjs'], languageOptions: { ecmaVersion: 2022, sourceType: 'module', globals: globals.node } },
