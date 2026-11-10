@@ -17,4 +17,5 @@
 4. Deload prescription +3 reps (lower end of +3..5) is my assumption (D76).
 
 **MIG-13 (10.11.2026)**: `import_history.py` + `reconcile_report.py` rerun: volume (full history, last 8 weeks), sets per session, weight x reps: 0 differences; 436 legacy_exercise / 744 set rows. Flagged-row sign-off (F4, F6, F7) and equipment/draft reviews: user, during workouts (user, 10.11.2026).
-**Next**: real-Sheet checks of the seeds (TAB-32/33, `Gyms.Brands`); Sheraton = Technogym only (user, 09.11.2026).
+**MIG-05 real Sheet (10.11.2026)**: kit run by user: `verifySchema` PASS (33/33 tabs, Sets 39 columns, 2nd run plans 0 ops). Test sheet id 1Z_UiehE7iZf9qBQhsbbU4ANA5IrL1jlnTBPOUzavEfg.
+**Next**: seed import into that Sheet (MIG-08 `admin_importCsv`), then check TAB-32/33 / `Gyms.Brands` data; Sheraton = Technogym only (user, 09.11.2026).
