@@ -10,6 +10,49 @@
 
 # Handoff web app (10.11.2026, on master, nothing pushed)
 
+## CURRENT STATE (11.11.2026, plan-load close-out)
+
+**Committed b1c3e78** (webapp/schema only): plan-tab CSV load (`PLAN_IMPORT_ORDER`, `importPlanDryRun`/`importPlanApply`), kit manifest scopes (spreadsheets, drive.readonly).
+**Fixed test-first in that commit**:
+- F1: duplicate `<tab>.csv` names in the Drive folder → error in report, nothing written (`pickCsvFile_`).
+- F2: existing keys compared with the Sheet row; changed columns listed in the dry run, never written (ts columns and Rev ignored).
+- F3 (review follow-up): keys named like Object.prototype members (`constructor`) no longer match existing rows.
+- F2b (review follow-up): CRLF vs LF in multi-line cells is not a change.
+**Review outcome (honest)**: a fresh-context Sonnet reviewer (subagent with a brief, NOT the `/code-review` skill) ran on the diff before F1-F3 were fixed: verdict NON-BLOCKING, no correctness bug. Its findings are fixed (F1 wiring test incl. mixed valid/duplicate tabs and plan order, F3, F2b). **The follow-up fixes are NOT re-reviewed.** F4 (apply not atomic across tabs) accepted: rerun repairs it.
+**Tests**: `node schema/test_import.js` (incl. admin_importCsv wiring via vm stubs), `node schema/test_schema.js`, eslint on touched files, `node schema/build_kit.js` (kit/Code.gs regenerated). Mutation check: wiring test red against the old `= true` storage. Red runs seen: F1 (pickCsvFile_ missing), ts/Rev, F3. F2 and F1-wiring red only via mutation/ordering, not as separate red runs.
+**Not verified**: Apps Script runtime, real Sheet. The user still has to load the plan CSVs and run importPlanDryRun/importPlanApply in the editor.
+**Next**: (1) optional fresh-context re-review of b1c3e78 follow-ups; (2) MIG-35 sign-off items (Elz Legs A pairing, Sheraton Lower A duration) stay with the user; (3) re-review the un-reviewed fix rounds MIG-31..34 and the MIG-35 replan UI last round (see the older notes below).
+
+### Earlier state (10.11.2026, before the plan-load close-out; still valid except where it says uncommitted or open review items 1-2)
+
+
+**User-reported, not verified by the agent**: all user checks of MIG-31..35 and the P3 exit gate (home dry run + real gym session) reported done on 10.11.2026. No logs or outcomes pasted. Treat as claimed.
+
+**Uncommitted on master** (review before commit, see below):
+- `webapp/schema/importCsv.js`: `PLAN_IMPORT_ORDER` = Preferences, GymEquipment, PlanHorizon, PlanSessions; editor entries `importPlanDryRun` / `importPlanApply`. Keys already in the Sheet are skipped, never updated.
+- `webapp/schema/build_kit.js` + generated `webapp/schema/kit/Code.gs`, `kit/appsscript.json`: kit manifest declares `spreadsheets` and `drive.readonly` (fix for "Berechtigungen reichen nicht aus" on DriveApp).
+- `webapp/schema/test_import.js`: plan-tab tests.
+- Tests green locally: `node schema/test_import.js`, `node schema/test_schema.js`, eslint on touched files. NOT run in Apps Script by the agent.
+
+**Review of the uncommitted diff** (`/code-review high`, 10.11.2026, findings only, nothing fixed):
+1. `importCsv.js:99` `getFilesByName` takes the first file if two CSVs share a name (e.g. old GymEquipment.csv left in Drive). Loads the wrong file silently.
+2. `importCsv.js:75` rows with an existing key are skipped without comparing content; dry run only counts `skipped_existing`. Changed values never reach the Sheet and nothing says so.
+3. `importCsv.js:105` the Sheet-read path that builds the existing-key map is not tested for plan tabs.
+4. `importCsv.js:97` apply is not atomic across the four tabs; rerun repairs it (idempotent), but nothing logs a partial load.
+5. `test_import.js:44` duplicated tab loop (maintainability only).
+
+**Deploy facts**: use `npx @google/clasp push -f` from `webapp/` (clasp is not installed globally). `dist/` does NOT contain the plan-load functions; they live only in the kit project (`webapp/schema/kit/Code.gs`, pasted by hand).
+
+**Known pitfalls to keep in mind**: duplicate Drive file names (finding 1); key-skip hides changed values (finding 2); `Rule_ID` change creates a second row (not an upsert).
+
+**Next (for the next orchestrator)**:
+1. Fix findings 1 and 2 test-first (project rule: failing test first, then fix).
+2. Run `/code-review high` on the diff in a fresh context before any commit (user rule).
+3. Commit the plan-load change with an honest message ("review: not yet run" or the review outcome). Check `git status` and `git log` first.
+4. Re-review the un-reviewed fix rounds: MIG-31..34 (`reports/fix-a.md`, `fix-b.md`), MIG-35 replan UI (`reports/fix-plan.md`, last round after `review-replan-ui-2.md`).
+5. Open MIG-35 sign-off items (Elz Legs A pairing, Sheraton Lower A duration) if the user has not confirmed them.
+6. Update `WORKSTREAMS.md` (P3 streams still say "in review") and record the user-reported gate result with its date.
+
 
 
 **Done**: Web-app branch merged into master (963872e): design package, migration scripts (MIG-05..13), MIG-22 rule functions in JS with goldens (D62-D78), tsc strict + eslint + bundle build (D77, supersedes D39). Fresh-context code review high of the rule functions, fixes test-first (D78). K1 docs + test committed (47c2320). Worktree and branch deleted.
