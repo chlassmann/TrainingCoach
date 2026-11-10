@@ -175,7 +175,7 @@ class TestImport(unittest.TestCase):
         al = {a["Alias_Norm"]: a for a in res["tabs"]["ExerciseAlias"]}
         self.assertEqual({a["Exercise_ID"] for a in al.values()}, {"EX_face_pulls"})
         self.assertEqual(len(al), 2)
-        self.assertEqual(al["face pull"]["Source"], "merge")
+        self.assertEqual(al["face pull"]["Source"], "import")
         self.assertTrue(res["reconcile"]["alias_rows_equal_distinct_names"])
         self.assertEqual(res["reconcile"]["merges_applied"]["EX_face_pull"]["target"], "EX_face_pulls")
 
@@ -230,7 +230,7 @@ class TestImport(unittest.TestCase):
         res = go()
         al = {a["Alias_Norm"]: a for a in res["tabs"]["ExerciseAlias"]}
         self.assertEqual(al["flat db press"]["Exercise_ID"], eid)
-        self.assertEqual(al["flat db press"]["Source"], "rename")
+        self.assertEqual(al["flat db press"]["Source"], "import")
         self.assertEqual(al["flat db press / chest press"]["Exercise_ID"], eid)
         self.assertTrue(res["reconcile"]["alias_rows_equal_distinct_names"])
         names = {e["Name_Canonical"] for e in res["tabs"]["Exercises"]}

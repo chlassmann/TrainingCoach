@@ -339,6 +339,9 @@ function planImport(spec, csvText, existing) {
     var r = parsed[i];
     if (r.length === 1 && r[0] === '') continue; // blank line
     if (r.length !== names.length) { errors.push(spec.tab + ' line ' + (i + 1) + ': ' + r.length + ' fields, expected ' + names.length); continue; }
+    var bad = null;
+    spec.columns.forEach(function (c, ix) { if (!bad && c.type === 'enum' && c.enum && r[ix] !== '' && c.enum.indexOf(r[ix]) < 0) bad = c.name + '=' + r[ix]; });
+    if (bad) { errors.push(spec.tab + ' line ' + (i + 1) + ': value not in enum (' + bad + ')'); continue; }
     var parts = kc.map(function (ix) { return normKey_(r[ix], spec.columns[ix].type); });
     if (parts.indexOf('') >= 0) { errors.push(spec.tab + ' line ' + (i + 1) + ': empty key part'); continue; }
     var k = parts.join(KEY_SEP_), ok = opIx >= 0 && r[opIx] !== '' ? 'op' + KEY_SEP_ + r[opIx] : null;

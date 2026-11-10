@@ -436,10 +436,10 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
                 for g in muscle_groups:
                     em_rows.append({"Exercise_ID": eid, "Muscle": g, "Role": role, "Confirmed_At": import_ts, "Rev": 1})
         for member in e["members"]:
-            alias_rows.append({"Alias_Norm": member, "Exercise_ID": eid, "Source": "import" if member == nrm else "merge",
+            alias_rows.append({"Alias_Norm": member, "Exercise_ID": eid, "Source": "import",
                                "Created_At": import_ts, "Rev": 1})
         if norm_name(display_name) not in e["members"]:  # D26: the displayed name must resolve by exact alias too
-            alias_rows.append({"Alias_Norm": norm_name(display_name), "Exercise_ID": eid, "Source": "rename",
+            alias_rows.append({"Alias_Norm": norm_name(display_name), "Exercise_ID": eid, "Source": "import",
                                "Created_At": import_ts, "Rev": 1})
         review.append({"Exercise_ID": eid, "Exercise": e["canonical"], "Equipment_Type": eq, "Gym_Bound": gb,
                        "Assisted_OK": asst, "Confidence": conf, "Log_Rows": e["rows"], "Reason": reason})
