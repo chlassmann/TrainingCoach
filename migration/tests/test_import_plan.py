@@ -1,0 +1,215 @@
+"""MIG-35 importer: Markdown plan tables -> PlanHorizon.csv / PlanSessions.csv, plus the Sheraton GymEquipment seed.
+Real files (data/*.md) are the fixtures. Run: python -I -m unittest discover -s migration/tests"""
+import csv, re, sys, tempfile, unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "migration"))
+import import_history as ih  # noqa: E402
+import import_plan as ip  # noqa: E402
+
+_CACHE = {}
+
+
+def built():
+    """Run the history import into a temp dir once (aliases/exercises/muscles/gym seed), then the plan import."""
+    if not _CACHE:
+        tmp = tempfile.mkdtemp(prefix="plan_import_")
+        ih.run(out=tmp)
+        _CACHE["out"] = Path(tmp)
+        _CACHE["res"] = ip.run(root=ROOT, out=tmp, seed_dir=tmp)
+    return _CACHE
+
+
+def read(path):
+    with open(path, encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+class TestPlanImport(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.b = built()
+        cls.items = read(cls.b["out"] / "PlanSessions.csv")
+        cls.horizon = read(cls.b["out"] / "PlanHorizon.csv")
+        cls.ex = {r["Exercise_ID"]: r for r in read(cls.b["out"] / "Exercises.csv")}
+        cls.em = {}
+        for r in read(cls.b["out"] / "ExerciseMuscle.csv"):
+            cls.em.setdefault(r["Exercise_ID"], []).append((r["Muscle"], r["Role"]))
+        cls.by_tpl = {}
+        for r in cls.items:
+            cls.by_tpl.setdefault(r["Plan_Item_ID"].rsplit("_", 1)[0], []).append(r)
+
+    def tpl(self, key):
+        return sorted(self.by_tpl[key], key=lambda r: int(r["Pos"]))
+
+    def test_columns_exactly_as_schema(self):
+        cols = ih.load_columns()
+        with open(self.b["out"] / "PlanSessions.csv", encoding="utf-8") as f:
+            self.assertEqual(f.readline().strip().split(","), cols["PlanSessions"])
+        with open(self.b["out"] / "PlanHorizon.csv", encoding="utf-8") as f:
+            self.assertEqual(f.readline().strip().split(","), cols["PlanHorizon"])
+
+    def test_eight_templates_each_with_header_row(self):
+        self.assertEqual(set(self.by_tpl), {"PI_pull_elz", "PI_push_elz", "PI_legsa_elz", "PI_legsa_gym100", "PI_upper_gym100",
+                                            "PI_fullbody_ff", "PI_lowera_sheraton", "PI_lowerb_sheraton"})
+        self.assertEqual(len({r["Plan_Item_ID"] for r in self.items}), len(self.items))
+        for key, rows in self.by_tpl.items():
+            rows = self.tpl(key)
+            self.assertEqual(rows[0]["Pos"], "0", key)
+            self.assertEqual(rows[0]["Exercise_ID"], "")
+            self.assertTrue(rows[0]["Est_Min"].isdigit(), key)
+            self.assertEqual([int(r["Pos"]) for r in rows], list(range(len(rows))), key)
+            for r in rows:
+                self.assertEqual(r["Plan_Kind"], "horizon")
+                self.assertEqual(r["Status"], "planned")
+                self.assertEqual(r["Horizon_ID"], self.horizon[0]["Horizon_ID"])
+
+    def test_every_exercise_id_exists_and_has_direct_muscle(self):
+        for r in self.items:
+            if r["Pos"] == "0":
+                continue
+            self.assertIn(r["Exercise_ID"], self.ex, r["Plan_Item_ID"])
+            self.assertTrue(any(role == "direct" for _, role in self.em.get(r["Exercise_ID"], [])), r["Exercise_ID"])
+            self.assertTrue(r["Sets"].isdigit() and r["Rep_Min"].isdigit() and r["Rep_Max"].isdigit(), r["Plan_Item_ID"])
+            self.assertLessEqual(int(r["Rep_Min"]), int(r["Rep_Max"]))
+
+    def test_est_min_within_time_cap(self):
+        for key, rows in self.by_tpl.items():
+            est = int(self.tpl(key)[0]["Est_Min"])
+            cap = 75 if rows[0]["Date"] in ("2026-11-14", "2026-11-15") else 60
+            self.assertLessEqual(est, cap, key)
+
+    def test_supersets_follow_round_rule(self):
+        """Groups have >= 2 members, are contiguous, and the member with MORE sets comes first (preferences.md)."""
+        for key in self.by_tpl:
+            rows = self.tpl(key)[1:]
+            groups = {}
+            for i, r in enumerate(rows):
+                if r["Superset_Group"]:
+                    groups.setdefault(r["Superset_Group"], []).append((i, int(r["Sets"])))
+            for g, mem in groups.items():
+                self.assertGreaterEqual(len(mem), 2, (key, g))
+                idx = [i for i, _ in mem]
+                self.assertEqual(idx, list(range(idx[0], idx[0] + len(idx))), (key, g, "not contiguous"))
+                self.assertEqual(mem[0][1], max(s for _, s in mem), (key, g, "round starter has fewer sets"))
+
+    def test_preferences_applied(self):
+        names = lambda key: [self.ex[r["Exercise_ID"]]["Name_Canonical"] for r in self.tpl(key)[1:]]
+        # Side raise in a superset only with dumbbells
+        for key, rows in self.by_tpl.items():
+            for r in rows:
+                if r["Superset_Group"] and "cable_lateral" in r["Exercise_ID"]:
+                    self.fail("cable side raise in a superset: " + key)
+        # Leg Extension / Leg Curl at gym100 not in a superset
+        for r in self.tpl("PI_legsa_gym100")[1:]:
+            if r["Exercise_ID"] in ("EX_leg_extension", "EX_leg_curl_sitzend"):
+                self.assertEqual(r["Superset_Group"], "")
+        # Calf Raise with Leg Press when Leg Press is in the session, Hip Thrust solo
+        for key in ("PI_legsa_elz", "PI_legsa_gym100"):
+            rows = self.tpl(key)[1:]
+            calf = next(r for r in rows if "calf" in r["Exercise_ID"])
+            lp = next(r for r in rows if r["Exercise_ID"] == "EX_leg_press")
+            self.assertTrue(calf["Superset_Group"] and calf["Superset_Group"] == lp["Superset_Group"], key)
+            ht = next(r for r in rows if "hip_thrust" in r["Exercise_ID"])
+            self.assertEqual(ht["Superset_Group"], "", key)
+        # Upper pairs B1+C1 (Pulldown + side raise) and B2+C2 (Fly + Reverse Pec Deck)
+        up = self.tpl("PI_upper_gym100")[1:]
+        # plan_horizon.md Block-Woche 6: Mo 16.11. Upper = gym100 Limburg
+        self.assertTrue(all(r["Gym_ID"] == "GYM_gym100" for r in self.tpl("PI_upper_gym100")))
+        grp = {}
+        for r in up:
+            grp.setdefault(r["Superset_Group"], []).append(r["Exercise_ID"])
+        pairs = [tuple(v) for v in grp.values() if len(v) == 2]
+        self.assertTrue(any("lat_pulldown" in a and "seitheben" in b for a, b in pairs), pairs)
+        self.assertTrue(any("fly" in a and ("reverse_pec_deck" in b or "face_pull" in b) for a, b in pairs), pairs)
+
+    def test_calves_cap_week_8(self):
+        """Sa 3 (Push) + So 3 (Legs A) + Mi 2 (Full Body / Lower B) = 8 (preferences.md 05.11.2026)."""
+        def calves(key):
+            return sum(int(r["Sets"]) for r in self.tpl(key)[1:] if "calf" in r["Exercise_ID"])
+        self.assertEqual((calves("PI_push_elz"), calves("PI_legsa_elz"), calves("PI_legsa_gym100")), (3, 3, 3))
+        self.assertEqual((calves("PI_fullbody_ff"), calves("PI_lowerb_sheraton")), (2, 2))
+
+    def test_topset_structure_parsed(self):
+        bench = next(r for r in self.tpl("PI_push_elz") if r["Exercise_ID"] == "EX_barbell_bench_press")
+        self.assertEqual((bench["Sets"], bench["Structure"], bench["Rep_Min"], bench["Rep_Max"]), ("3", "topset_backoff", "4", "6"))
+        self.assertIn("8-10", bench["Notes"])
+        ohp = next(r for r in self.tpl("PI_push_elz") if r["Exercise_ID"] == "EX_barbell_overhead_press")
+        self.assertEqual(ohp["Sets"], "3")  # Sa 24.10. line: OHP 3 sets (table still says 2)
+
+    def test_rest_and_rir_parsing(self):
+        self.assertEqual(ip.parse_rest("2 Min/Runde"), 120)
+        self.assertEqual(ip.parse_rest("60–120 s"), 90)
+        self.assertEqual(ip.parse_rest("90 s/Runde"), 90)
+        self.assertEqual(ip.parse_rest("2–3 Min"), 150)
+        self.assertEqual(ip.parse_rir("0–1"), "0-1")
+        self.assertEqual(ip.parse_reps("4–6 / 8–10"), (4, 6))
+        self.assertEqual(ip.parse_reps("10–15/Bein"), (10, 15))
+
+    def test_sheraton_templates_use_sheraton_and_new_exercises(self):
+        for key in ("PI_lowera_sheraton", "PI_lowerb_sheraton"):
+            rows = self.tpl(key)
+            self.assertTrue(all(r["Gym_ID"] == "GYM_sheraton" for r in rows))
+        lower_a = self.tpl("PI_lowera_sheraton")
+        self.assertEqual(lower_a[0]["Session_Type"], "LegsA")
+        self.assertEqual(lower_a[0]["Date"], "2026-11-10")
+        self.assertEqual(self.tpl("PI_lowerb_sheraton")[0]["Session_Type"], "FullBody")
+        # no barbell / hip thrust / leg curl machine at the Sheraton
+        for r in lower_a[1:] + self.tpl("PI_lowerb_sheraton")[1:]:
+            self.assertNotRegex(r["Exercise_ID"], r"barbell|hip_thrust|leg_curl_sitzend|hack|leg_press")
+        # new plan-only exercises map to the right muscles
+        mus = lambda sub: next(self.em[e] for e in self.em if sub in e)
+        self.assertIn(("Hamstrings", "direct"), mus("nordic"))
+        self.assertNotIn(("Biceps", "direct"), mus("nordic"))
+        self.assertIn(("Quads", "direct"), mus("sissy"))
+        self.assertIn(("Hamstrings", "direct"), mus("slider"))
+        self.assertIn(("Glutes", "direct"), mus("glute_bridge"))
+
+    def test_horizon_row(self):
+        self.assertEqual(len(self.horizon), 1)
+        h = self.horizon[0]
+        self.assertEqual((h["Status"], h["Generated_By"], h["Rev"]), ("accepted", "user", "1"))
+        self.assertLessEqual(h["From_Date"], h["To_Date"])
+
+    def test_fails_loudly_on_unmapped_names(self):
+        md = "### Fr 23.10. Pull (voll) — geschätzt ~50 Min\n| Übung | Sätze | Wdh. | RIR | Pause | Hinweis |\n|---|---|---|---|---|---|\n" \
+             "| Zauberübung XY | 3 | 8–12 | 1 | 90 s | |\n| Nordic Fantasie | 2 | 8–12 | 1 | 90 s | |\n"
+        alias = {"lat pulldown": "EX_lat_pulldown"}
+        with self.assertRaises(ip.UnmappedError) as cm:
+            ip.parse_table_rows(ip.table_after(md, r"^### Fr 23\.10\. Pull"), alias, ip.NAME_MAP)
+        self.assertEqual(cm.exception.names, ["Nordic Fantasie", "Zauberübung XY"])
+
+    def test_real_files_have_no_unmapped_names(self):
+        self.assertEqual(self.b["res"]["unmapped"], [])
+
+
+class TestSheratonEquipmentSeed(unittest.TestCase):
+    """Pitfall 'Doku-Fix ohne Quelle': Sheraton facts in preferences.md must exist as GymEquipment seed rows."""
+
+    def rows(self):
+        return [r for r in ih.gym_equipment_rows() if r["Gym_ID"] == "GYM_sheraton"]
+
+    def test_sheraton_absent_facts_match_preferences(self):
+        text = (ROOT / "data" / "preferences.md").read_text(encoding="utf-8")
+        self.assertRegex(text, r"Sheraton Frankfurt \(Hotel\): keine Langhanteln, keine schweren Kurzhanteln, keine Beinbeugermaschine, kein Hip-Thrust-Ger")
+        absent = {r["Generic_Name"] for r in self.rows() if r["Present"] == "no"}
+        self.assertEqual(absent, {"Barbell", "Schwere Kurzhanteln", "Leg Curl", "Hip Thrust"})
+
+    def test_sheraton_present_and_unknown(self):
+        by = {r["Generic_Name"]: r for r in self.rows()}
+        for n in ("Seated-Row-Maschine", "Reverse Pec Deck", "Kabelzug", "Leichte Kurzhanteln"):
+            self.assertEqual(by[n]["Present"], "yes", n)
+        for n in ("Beinpresse", "Leg Extension"):
+            self.assertEqual(by[n]["Present"], "unknown", n)
+        self.assertTrue(all(r["Source"] in ("user", "log") and r["Equipment_ID"] == "" for r in self.rows()))
+        ids = [r["Gym_Item_ID"] for r in ih.gym_equipment_rows()]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_sheraton_rows_in_build_output(self):
+        res = ih.build([ih.tt.COLUMNS], [], [])
+        self.assertEqual(len([r for r in res["tabs"]["GymEquipment"] if r["Gym_ID"] == "GYM_sheraton"]), len(self.rows()))
+
+
+if __name__ == "__main__":
+    unittest.main()

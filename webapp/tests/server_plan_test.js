@@ -1,0 +1,356 @@
+// @ts-check
+'use strict';
+/** MIG-35 plan generator core (server/plan_core.js planDay): property tests on small inline fixtures. Usage: node tests/server_plan_test.js */
+const assert = require('assert');
+const PlanCore = require('../server/plan_core.js');
+
+let failed = 0;
+/** @param {string} name @param {() => void} fn */
+function test(name, fn) {
+  try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+}
+
+const params = {
+  'corridor.target.min': 12, 'corridor.target.max': 16, 'corridor.ok.min': 10, 'corridor.ok.max': 20, 'indirect.weight': 0.5, 'hard_set.max_rir': 4,
+  'cap.week.calves': 8, 'session.group_cap': 11, 'time.cap.weekday': 60, 'time.cap.weekend': 75,
+  'est.multi.min': 3.75, 'est.iso.min': 2, 'est.superset_round.min': 3.75, 'est.overhead.min': 8,
+};
+const CORE = ['Chest', 'Back', 'Side Delts', 'Rear Delts', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Glutes', 'Calves'];
+
+/** @type {Array<[string,string,string,string[],string[],string?]>} id, name, equipment, direct, indirect, extra (Superset_Eligible=FALSE) */
+const CATALOGUE = [
+  ['EX_back_squat', 'Back Squat', 'barbell', ['Quads'], ['Glutes']],
+  ['EX_bulgarian_split_squat', 'Bulgarian Split Squat', 'dumbbell', ['Quads'], ['Glutes']],
+  ['EX_goblet_squat', 'Goblet Squat', 'dumbbell', ['Quads'], ['Glutes']],
+  ['EX_leg_press', 'Leg Press', 'machine', ['Quads'], ['Glutes']],
+  ['EX_barbell_rdl', 'Romanian Deadlift', 'barbell', ['Hamstrings'], ['Glutes']],
+  ['EX_single_leg_rdl', 'Single Leg RDL', 'dumbbell', ['Hamstrings'], ['Glutes']],
+  ['EX_lying_leg_curl', 'Lying Leg Curl', 'machine', ['Hamstrings'], []],
+  ['EX_cable_leg_curl', 'Cable Leg Curl', 'cable', ['Hamstrings'], []],
+  ['EX_leg_curls', 'Leg curls', 'machine', ['Hamstrings'], []],
+  ['EX_nordic_curl', 'Nordic Curl', 'bodyweight', ['Hamstrings'], []],
+  ['EX_hip_thrust', 'Hip Thrust', 'barbell', ['Glutes'], []],
+  ['EX_single_leg_glute_bridge', 'Single Leg Glute Bridge', 'bodyweight', ['Glutes'], []],
+  ['EX_calf_raise', 'Calf Raise', 'machine', ['Calves'], []],
+  ['EX_lateral_raise_db', 'Lateral Raise DB', 'dumbbell', ['Side Delts'], []],
+  ['EX_lateral_raise_cable', 'Lateral Raise Cable', 'cable', ['Side Delts'], []],
+  ['EX_lat_pulldown', 'Lat Pulldown', 'cable', ['Back'], ['Biceps']],
+  ['EX_seated_row', 'Seated Row', 'machine', ['Back'], ['Biceps']],
+  ['EX_biceps_curl', 'Biceps Curl', 'dumbbell', ['Biceps'], []],
+  ['EX_face_pull', 'Face Pull', 'cable', ['Rear Delts'], []],
+  ['EX_triceps_pushdown', 'Triceps Pushdown', 'cable', ['Triceps'], []],
+  ['EX_cable_fly', 'Cable Fly', 'cable', ['Chest'], []],
+  ['EX_bench_press', 'Bench Press', 'barbell', ['Chest'], ['Triceps']],
+  ['EX_leg_extension', 'Leg Extension', 'machine', ['Quads'], []],
+];
+const exercises = CATALOGUE.map(([id, name, eq]) => ({ Exercise_ID: id, Name_Canonical: name, Name_DE: '', Equipment_Type: eq, Gym_Bound: eq === 'machine' || eq === 'cable', Mapping_Status: 'mapped' }));
+const exerciseMuscle = CATALOGUE.flatMap(([id, , , d, i]) => [...d.map((m) => ({ Exercise_ID: id, Muscle: m, Role: 'direct' })), ...i.map((m) => ({ Exercise_ID: id, Muscle: m, Role: 'indirect' }))]);
+const gyms = [
+  { Gym_ID: 'GYM_sheraton', Name: 'Sheraton Frankfurt', Equipment_Class: 'basic', Has_Rack: false, Quirks: '' },
+  { Gym_ID: 'GYM_elz', Name: 'Sportpark Elz', Equipment_Class: 'full', Has_Rack: true, Quirks: '' },
+  { Gym_ID: 'GYM_100', Name: 'gym100 Limburg', Equipment_Class: 'full', Has_Rack: true, Quirks: 'Leg Extension/Curl not in superset' },
+  { Gym_ID: 'GYM_gym100', Name: 'gym100 Limburg', Equipment_Class: 'full', Has_Rack: true, Quirks: 'Leg Extension und Leg Curl nicht im Supersatz' }, // real seed string (migration/out/Gyms.csv)
+];
+const gymEquipment = ['Barbell', 'Hip Thrust', 'Leg Curl'].map((g) => ({ Gym_ID: 'GYM_sheraton', Generic_Name: g, Present: 'no' }));
+const prefs = [{ Rule_ID: 'PR_001', Priority: 'hard', Scope_Type: 'family', Scope_Value: 'lateral_raise', Rule_Type: 'pairing', Rule_Json: '{"in_superset":"dumbbell_only"}', Text_DE: 'Seitheben im Supersatz nur mit Kurzhanteln', Active: 'TRUE' }];
+
+/** @param {string} type @param {string} gym @param {Array<[string,number,string?,string?]>} lines exerciseId, sets, group, structure @param {string} [date] */
+function tpl(type, gym, lines, date) {
+  return lines.map(([id, sets, group, structure], i) => ({ Plan_Item_ID: type + gym + i, Horizon_ID: 'H1', Plan_Kind: 'horizon', Date: date || '2026-11-06', Session_Type: type, Gym_ID: gym, Pos: i + 1,
+    Exercise_ID: id, Superset_Group: group || '', Sets: sets, Rep_Min: 8, Rep_Max: 12, Structure: structure || 'straight', Target_RIR: '1-2', Rest_s: 120, Notes: '' }));
+}
+
+const lowerA = tpl('Lower A', 'GYM_sheraton', [
+  ['EX_back_squat', 3, '', 'topset_backoff'], ['EX_barbell_rdl', 3], ['EX_lying_leg_curl', 3], ['EX_hip_thrust', 3], ['EX_leg_press', 3], ['EX_calf_raise', 3, 'A'], ['EX_lateral_raise_db', 3, 'A'],
+]);
+const elzPull = tpl('Pull', 'GYM_elz', [
+  ['EX_lat_pulldown', 3, '', 'topset_backoff'], ['EX_seated_row', 3], ['EX_biceps_curl', 4, 'A'], ['EX_face_pull', 2, 'A'],
+]);
+const templates = [...lowerA, ...elzPull];
+
+/** @param {Record<string, any>} over */
+function input(over) {
+  return { date: '2026-11-10', gymId: 'GYM_sheraton', sessionType: 'Lower A', timeBudgetMin: 60, templates, exercises, exerciseMuscle, gymEquipment, gyms, prefs, weekRows: [], accepted: [], coreGroups: CORE, ...over };
+}
+/** @param {any} plan @returns {Array<{exerciseId:string, sets:number, superset:boolean}>} flat view */
+function flat(plan) {
+  /** @type {any[]} */ const out = [];
+  for (const e of plan.exercises) {
+    if (e.kind === 'superset') e.parts.forEach((/** @type {any} */ p, /** @type {number} */ i) => out.push({ exerciseId: p.exerciseId, sets: e.rounds.filter((/** @type {any} */ r) => r.parts[i]).length, superset: true }));
+    else out.push({ exerciseId: e.exerciseId, sets: e.sets.length, superset: false });
+  }
+  return out;
+}
+const byId = Object.fromEntries(exercises.map((e) => [e.Exercise_ID, e]));
+const direct = (/** @type {string} */ id) => exerciseMuscle.filter((m) => m.Exercise_ID === id && m.Role === 'direct').map((m) => m.Muscle).sort().join('|');
+const gymOf = (/** @type {string} */ id) => gyms.filter((g) => g.Gym_ID === id)[0];
+const availableAt = (/** @type {string} */ ex, /** @type {string} */ gym) => PlanCore.availability({ id: ex, canon: byId[ex].Name_Canonical, name: byId[ex].Name_Canonical, eqType: byId[ex].Equipment_Type }, gymOf(gym), gymEquipment).ok;
+
+// ---- availability + swaps ----
+test('Sheraton Lower A: unavailable exercises are flagged, never dropped; swaps are derived proposals', () => {
+  const r = PlanCore.planDay(input({}), params);
+  assert.ok(r.plan, String(r.err));
+  const ids = flat(r.plan).map((f) => f.exerciseId);
+  for (const id of ['EX_back_squat', 'EX_barbell_rdl', 'EX_lying_leg_curl', 'EX_hip_thrust']) assert.ok(ids.includes(id), id + ' must stay in the base plan');
+  const flagged = r.plan.exercises.filter((/** @type {any} */ e) => e.unavailable).map((/** @type {any} */ e) => e.exerciseId).sort();
+  assert.deepStrictEqual(flagged, ['EX_back_squat', 'EX_barbell_rdl', 'EX_hip_thrust', 'EX_lying_leg_curl']);
+  assert.ok(!flagged.includes('EX_leg_press'));
+  const swaps = r.proposals.filter((/** @type {any} */ p) => p.kind === 'swap');
+  for (const id of flagged) assert.ok(swaps.some((/** @type {any} */ p) => p.exerciseId === id), 'swap proposal for ' + id);
+  for (const p of swaps) {
+    assert.strictEqual(direct(p.to), direct(p.exerciseId), 'same direct muscles');
+    assert.ok(availableAt(p.to, 'GYM_sheraton'), p.to + ' available at Sheraton');
+    assert.ok(!ids.includes(p.to), 'alternative not already in the plan');
+    assert.ok(typeof p.label === 'string' && p.label.length && p.reason);
+    assert.strictEqual(p.applied, false);
+  }
+  assert.ok(r.warnings.some((w) => w.code === 'unavailable'));
+});
+
+test('swaps respect preferences: a cable side raise is not offered for a superset member', () => {
+  const t = tpl('Lower A', 'GYM_sheraton', [['EX_calf_raise', 3, 'A'], ['EX_lateral_raise_db', 3, 'A']]);
+  const ex2 = exercises.filter((e) => e.Exercise_ID !== 'EX_lateral_raise_db' || true);
+  const eqRows = [...gymEquipment, { Gym_ID: 'GYM_sheraton', Generic_Name: 'Lateral Raise DB', Present: 'no' }];
+  const r = PlanCore.planDay(input({ templates: t, exercises: ex2, gymEquipment: eqRows }), params);
+  const swaps = r.proposals.filter((/** @type {any} */ p) => p.exerciseId === 'EX_lateral_raise_db');
+  assert.ok(!swaps.some((/** @type {any} */ p) => p.to === 'EX_lateral_raise_cable'), 'cable raise must not replace a superset dumbbell raise');
+});
+
+test('accepted swaps are applied; resulting plan is fully available and valid', () => {
+  const base = PlanCore.planDay(input({}), params);
+  const first = new Map();
+  for (const p of base.proposals.filter((/** @type {any} */ x) => x.kind === 'swap')) if (!first.has(p.exerciseId)) first.set(p.exerciseId, p.id);
+  const r = PlanCore.planDay(input({ accepted: [...first.values()] }), params);
+  assert.ok(!r.plan.exercises.some((/** @type {any} */ e) => e.unavailable));
+  for (const f of flat(r.plan)) assert.ok(availableAt(f.exerciseId, 'GYM_sheraton'), f.exerciseId + ' available');
+  assert.ok(!flat(r.plan).some((f) => f.exerciseId === 'EX_back_squat'));
+  assert.strictEqual(r.proposals.filter((/** @type {any} */ p) => p.applied).length, first.size);
+  assert.ok(r.ok, JSON.stringify(r.validation.issues));
+  assert.ok(r.estMin <= 60, 'estMin ' + r.estMin);
+});
+
+test('unknown accepted ids produce a warning, not a silent change', () => {
+  const r = PlanCore.planDay(input({ accepted: ['cut:EX_nope:1'] }), params);
+  assert.ok(r.warnings.some((w) => w.code === 'unknown_proposal'));
+});
+
+// ---- time fit ----
+const bigIso = tpl('Pull', 'GYM_elz', [
+  ['EX_lat_pulldown', 4], ['EX_seated_row', 4], ['EX_biceps_curl', 4], ['EX_face_pull', 4], ['EX_lateral_raise_db', 4], ['EX_triceps_pushdown', 4], ['EX_cable_fly', 4],
+]);
+
+test('time fit: proposals only, in CLAUDE.md order (superset first, then cuts), with minSaved and weekImpact; nothing applied unaccepted', () => {
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: bigIso, timeBudgetMin: 50 }), params);
+  const tp = r.proposals.filter((/** @type {any} */ p) => p.kind === 'superset' || p.kind === 'time_cut');
+  assert.ok(tp.length > 0);
+  const firstCut = tp.findIndex((/** @type {any} */ p) => p.kind === 'time_cut');
+  const lastSuper = tp.map((/** @type {any} */ p) => p.kind).lastIndexOf('superset');
+  assert.ok(lastSuper >= 0 && (firstCut === -1 || lastSuper < firstCut), 'supersets before cuts');
+  for (const p of tp) { assert.ok(p.minSaved > 0, p.id); assert.ok(p.weekImpact && typeof p.weekImpact === 'object'); assert.strictEqual(p.applied, false); }
+  for (const p of tp.filter((/** @type {any} */ x) => x.kind === 'time_cut')) assert.ok(Object.values(p.weekImpact).every((v) => /** @type {number} */ (v) < 0));
+  assert.ok(flat(r.plan).every((f) => f.sets === 4 && !f.superset), 'plan untouched without accepted');
+  assert.ok(r.warnings.some((w) => w.code === 'over_time'));
+  assert.ok(r.estMin > 50);
+});
+
+test('time fit: accepting all proposals fits the budget; each applied cut removes one set', () => {
+  const r0 = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: bigIso, timeBudgetMin: 50 }), params);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: bigIso, timeBudgetMin: 50, accepted: r0.proposals.map((/** @type {any} */ p) => p.id) }), params);
+  assert.ok(r.estMin <= 50, 'estMin ' + r.estMin);
+  assert.ok(!r.warnings.some((w) => w.code === 'over_time'));
+  const cuts = r.proposals.filter((/** @type {any} */ p) => p.kind === 'time_cut' && p.applied).length;
+  const total = flat(r.plan).reduce((s, f) => s + f.sets, 0);
+  assert.strictEqual(total, 28 - cuts);
+  assert.ok(r.proposals.every((/** @type {any} */ p) => p.applied));
+});
+
+test('time fit: cuts hit the group with the largest week buffer', () => {
+  // Back already at 14 this week (small buffer), Chest and Triceps untouched: the first cut must not be a Back exercise.
+  const weekRows = Array.from({ length: 14 }, (_, i) => ({ Date: '2026-11-06', Exercise_ID: 'EX_seated_row', Session_Type: 'Pull', Role: 'work', Set_No: i }));
+  const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 5], ['EX_cable_fly', 5], ['EX_triceps_pushdown', 5], ['EX_seated_row', 5]]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 40, weekRows }), params);
+  const cut = r.proposals.find((/** @type {any} */ p) => p.kind === 'time_cut');
+  assert.ok(cut, 'a cut is proposed');
+  assert.ok(!['EX_lat_pulldown', 'EX_seated_row'].includes(cut.exerciseId), 'first cut: ' + cut.exerciseId);
+});
+
+test('time fit: no proposals when the plan fits', () => {
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', timeBudgetMin: 60 }), params);
+  assert.deepStrictEqual(r.proposals.filter((/** @type {any} */ p) => p.kind !== 'swap'), []);
+});
+
+// ---- shifted day ----
+test('shifted day: sessionType absent -> next not yet logged session of Pull, Push, Legs A, Upper, Full Body', () => {
+  const allTemplates = [...templates, ...tpl('Push', 'GYM_elz', [['EX_bench_press', 3], ['EX_cable_fly', 3]]), ...tpl('Legs A', 'GYM_elz', [['EX_leg_press', 3], ['EX_calf_raise', 3]])];
+  /** @param {string[]} types */
+  const rows = (types) => types.map((t) => ({ Date: '2026-11-06', Exercise_ID: 'EX_bench_press', Session_Type: t }));
+  const pick = (/** @type {string[]} */ types) => PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: undefined, templates: allTemplates, weekRows: rows(types) }), params);
+  assert.strictEqual(pick([]).plan.sessionType, 'Pull');
+  assert.strictEqual(pick(['Pull']).plan.sessionType, 'Push');
+  assert.strictEqual(pick(['Pull', 'Push']).plan.sessionType, 'Legs A');
+  assert.strictEqual(pick(['Push']).plan.sessionType, 'Pull', 'Pull missing -> Pull first');
+  const none = pick(['Pull', 'Push', 'Legs A']);
+  assert.strictEqual(none.ok, false, 'no Upper template: fails loudly');
+  assert.ok(none.err && /upper/i.test(none.err));
+});
+
+// ---- superset rules ----
+test('Elz Pull: superset round rule (more sets starts, the other drops out of the later rounds)', () => {
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull' }), params);
+  assert.ok(r.plan, String(r.err));
+  const ss = r.plan.exercises.find((/** @type {any} */ e) => e.kind === 'superset');
+  assert.ok(ss);
+  assert.strictEqual(ss.parts[0].exerciseId, 'EX_biceps_curl', 'member with more sets starts');
+  assert.strictEqual(ss.parts[1].exerciseId, 'EX_face_pull');
+  assert.strictEqual(ss.rounds.length, 4);
+  ss.rounds.forEach((/** @type {any} */ rd, /** @type {number} */ i) => {
+    if (i < 2) { assert.strictEqual(rd.parts.length, 2); assert.ok(!rd.solo); } else { assert.strictEqual(rd.parts.length, 1); assert.strictEqual(rd.solo, true); }
+  });
+  const lat = r.plan.exercises[0];
+  assert.deepStrictEqual(lat.sets.map((/** @type {any} */ s) => s.role), ['top', 'backoff', 'backoff']);
+  assert.ok(r.ok, JSON.stringify(r.validation.issues));
+  for (const f of flat(r.plan)) assert.ok(availableAt(f.exerciseId, 'GYM_elz'));
+});
+
+test('Calf Raise pairs with Leg Press when Leg Press is in the session (Hip Thrust solo)', () => {
+  const t = tpl('Legs A', 'GYM_elz', [['EX_leg_press', 3], ['EX_hip_thrust', 3, 'A'], ['EX_calf_raise', 4, 'A'], ['EX_lateral_raise_db', 3]]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Legs A', templates: t }), params);
+  const ss = r.plan.exercises.filter((/** @type {any} */ e) => e.kind === 'superset');
+  assert.strictEqual(ss.length, 1);
+  assert.deepStrictEqual(ss[0].parts.map((/** @type {any} */ p) => p.exerciseId), ['EX_calf_raise', 'EX_leg_press'], 'calf starts (4 > 3)');
+  assert.ok(r.plan.exercises.some((/** @type {any} */ e) => e.kind === 'single' && e.exerciseId === 'EX_hip_thrust'), 'hip thrust solo');
+});
+
+test('Calf Raise without Leg Press keeps its own pairing', () => {
+  const t = tpl('Legs A', 'GYM_elz', [['EX_hip_thrust', 3], ['EX_calf_raise', 3, 'A'], ['EX_lateral_raise_db', 3, 'A']]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Legs A', templates: t }), params);
+  const ss = r.plan.exercises.find((/** @type {any} */ e) => e.kind === 'superset');
+  assert.deepStrictEqual(ss.parts.map((/** @type {any} */ p) => p.exerciseId).sort(), ['EX_calf_raise', 'EX_lateral_raise_db']);
+});
+
+test('side raise in a superset only with dumbbells: cable raise in a template superset is dissolved with a warning', () => {
+  const t = tpl('Pull', 'GYM_elz', [['EX_lateral_raise_cable', 3, 'A'], ['EX_face_pull', 3, 'A'], ['EX_lat_pulldown', 3]]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t }), params);
+  assert.ok(!r.plan.exercises.some((/** @type {any} */ e) => e.kind === 'superset'));
+  assert.ok(r.warnings.some((w) => w.code === 'superset_dissolved'));
+  assert.ok(r.ok, JSON.stringify(r.validation.issues));
+});
+
+test('side raise in a superset only with dumbbells: pairing proposals never contain a cable side raise', () => {
+  const t = tpl('Pull', 'GYM_elz', [['EX_lateral_raise_cable', 4], ['EX_face_pull', 4], ['EX_biceps_curl', 4], ['EX_triceps_pushdown', 4], ['EX_cable_fly', 4]]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 30 }), params);
+  const sup = r.proposals.filter((/** @type {any} */ p) => p.kind === 'superset');
+  assert.ok(sup.length > 0);
+  for (const p of sup) assert.ok(p.exerciseId !== 'EX_lateral_raise_cable' && p.with !== 'EX_lateral_raise_cable', p.id);
+  const all = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 30, accepted: r.proposals.map((/** @type {any} */ p) => p.id) }), params);
+  assert.ok(!all.validation.issues.some((/** @type {any} */ i) => i.code === 'preference_violation'));
+});
+
+test('dumbbell side raise may be proposed as superset member', () => {
+  const t = tpl('Pull', 'GYM_elz', [['EX_lateral_raise_db', 4], ['EX_face_pull', 4]]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 20 }), params);
+  assert.ok(r.proposals.some((/** @type {any} */ p) => p.kind === 'superset' && [p.exerciseId, p.with].includes('EX_lateral_raise_db')));
+});
+
+test('gym100: Leg Extension / Leg Curl never in a superset (Gyms.Quirks), neither base nor proposed', () => {
+  const t = tpl('Legs A', 'GYM_100', [['EX_leg_extension', 3, 'A'], ['EX_lying_leg_curl', 3, 'A'], ['EX_calf_raise', 3], ['EX_face_pull', 3]]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_100', sessionType: 'Legs A', templates: t, timeBudgetMin: 20 }), params);
+  for (const e of r.plan.exercises.filter((/** @type {any} */ x) => x.kind === 'superset')) {
+    for (const p of e.parts) assert.ok(!['EX_leg_extension', 'EX_lying_leg_curl'].includes(p.exerciseId));
+  }
+  for (const p of r.proposals.filter((/** @type {any} */ x) => x.kind === 'superset')) assert.ok(!['EX_leg_extension', 'EX_lying_leg_curl'].includes(p.exerciseId) && !['EX_leg_extension', 'EX_lying_leg_curl'].includes(p.with));
+});
+
+test('gym100 with the REAL German quirk string: Leg Extension / Leg Curl never in a superset (base dissolved, none proposed)', () => {
+  const t = tpl('Legs A', 'GYM_gym100', [['EX_leg_extension', 3, 'A'], ['EX_lying_leg_curl', 3, 'A'], ['EX_calf_raise', 3], ['EX_face_pull', 3]]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_gym100', sessionType: 'Legs A', templates: t, timeBudgetMin: 20 }), params);
+  assert.ok(r.warnings.some((w) => w.code === 'superset_dissolved'), 'base superset dissolved');
+  const bad = ['EX_leg_extension', 'EX_lying_leg_curl'];
+  for (const e of r.plan.exercises.filter((/** @type {any} */ x) => x.kind === 'superset')) for (const p of e.parts) assert.ok(!bad.includes(p.exerciseId));
+  for (const p of r.proposals.filter((/** @type {any} */ x) => x.kind === 'superset')) assert.ok(!bad.includes(p.exerciseId) && !bad.includes(p.with), p.id);
+});
+
+test('shifted day: sets logged TODAY do not advance the rotation nor double-count in weekAfter', () => {
+  const allTemplates = [...templates, ...tpl('Push', 'GYM_elz', [['EX_bench_press', 3], ['EX_cable_fly', 3]])];
+  const today = [{ Date: '2026-11-10', Exercise_ID: 'EX_lat_pulldown', Session_Type: 'Pull', Role: 'work' }];
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: undefined, templates: allTemplates, weekRows: today }), params);
+  assert.strictEqual(r.plan.sessionType, 'Pull', 'one Pull set logged today still plans Pull');
+  assert.strictEqual(r.weekAfter.Back, 3 + 3, 'today set is part of the plan, not counted twice');
+  const earlier = [{ Date: '2026-11-07', Exercise_ID: 'EX_lat_pulldown', Session_Type: 'Pull', Role: 'work' }];
+  const r2 = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: undefined, templates: allTemplates, weekRows: earlier }), params);
+  assert.strictEqual(r2.plan.sessionType, 'Push', 'an earlier day still counts');
+});
+
+test('time fit: never proposes a cut or superset that saves 0 minutes (multi-joint + isolation superset with equal sets: the surplus solo set costs as much as the dropped round)', () => {
+  const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3, 'A'], ['EX_face_pull', 3, 'A'], ['EX_seated_row', 3], ['EX_biceps_curl', 3]]);
+  for (const budget of [20, 25, 30, 35, 40]) {
+    const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: budget }), params);
+    for (const p of r.proposals.filter((/** @type {any} */ x) => x.kind !== 'swap')) assert.ok(p.minSaved > 0, budget + ' ' + p.id + ' saves ' + p.minSaved);
+  }
+});
+
+test('Calves over the week cap 8 through planDay: validation issue when coreGroups is given', () => {
+  const weekRows = Array.from({ length: 7 }, (_, i) => ({ Date: '2026-11-07', Exercise_ID: 'EX_calf_raise', Session_Type: 'Push', Role: 'work', Set_No: i }));
+  const t = tpl('Push', 'GYM_elz', [['EX_bench_press', 3], ['EX_calf_raise', 3]]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Push', templates: t, weekRows }), params);
+  assert.strictEqual(r.ok, false);
+  assert.ok(r.validation.issues.some((/** @type {any} */ i) => i.code === 'group_over_week_cap'), JSON.stringify(r.validation.issues));
+});
+
+test('Api_plan.gs hands the core groups (MuscleGroups.Core, same source as Api_screens.gs) to PlanCore', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../server/Api_plan.gs'), 'utf8');
+  assert.ok(/coreGroups\s*:/.test(src) && /ApiScreens_muscleGroups_\(/.test(src) && /\.Core/.test(src), 'coreGroups built from ApiScreens_muscleGroups_ .Core');
+});
+
+test('superset tie-break: equal sets -> the member earlier in the template starts the round', () => {
+  const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3], ['EX_face_pull', 3, 'A'], ['EX_biceps_curl', 3, 'A']]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t }), params);
+  const ss = r.plan.exercises.find((/** @type {any} */ e) => e.kind === 'superset');
+  assert.deepStrictEqual(ss.parts.map((/** @type {any} */ p) => p.exerciseId), ['EX_face_pull', 'EX_biceps_curl']);
+  assert.strictEqual(ss.slotId, 'slot_2');
+});
+
+// ---- output contract ----
+test('no applyReadiness, load-free plan', () => {
+  const a = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull' }), params);
+  const b = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', readiness: 'C3', readinessCode: 'C3' }), params);
+  assert.deepStrictEqual(flat(b.plan), flat(a.plan), 'readiness does not change sets');
+  assert.ok(!/weight|kg/i.test(JSON.stringify(a.plan)), 'no load fields in the plan');
+  for (const e of a.plan.exercises) for (const s of e.sets || []) assert.ok(!('weightKg' in s));
+});
+
+test('validatePlan result is returned; violations surface as ok=false', () => {
+  const ok = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull' }), params);
+  assert.ok(ok.validation && Array.isArray(ok.validation.issues) && Array.isArray(ok.validation.warnings));
+  assert.strictEqual(ok.ok, ok.validation.ok);
+  const heavy = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 8], ['EX_seated_row', 8]]);
+  const bad = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: heavy }), params);
+  assert.strictEqual(bad.ok, false);
+  assert.ok(bad.validation.issues.some((/** @type {any} */ i) => i.code === 'group_over_session_cap'));
+});
+
+test('weekAfter = logged week + plan; plan shape matches the runner typedef', () => {
+  const weekRows = [{ Date: '2026-11-06', Exercise_ID: 'EX_seated_row', Session_Type: 'Pull', Role: 'work' }];
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', weekRows }), params);
+  assert.strictEqual(r.weekAfter.Back, 1 + 3 + 3 + 0); // logged 1 + lat 3 + row 3
+  assert.strictEqual(r.plan.gymId, 'GYM_elz');
+  assert.strictEqual(r.plan.date, '2026-11-10');
+  for (const e of r.plan.exercises) { assert.ok(['single', 'superset'].includes(e.kind)); assert.ok(e.slotId); assert.ok(e.region === 'upper' || e.region === 'lower'); }
+});
+
+test('missing template fails loudly', () => {
+  const r = PlanCore.planDay(input({ sessionType: 'Upper' }), params);
+  assert.strictEqual(r.ok, false);
+  assert.ok(r.err);
+});
+
+test('Sheraton: Leg Curl = no blocks the machine (also plural) but not the user-approved cable leg curl fallback (10.11.2026)', () => {
+  const t = tpl('Lower A', 'GYM_sheraton', [['EX_cable_leg_curl', 3], ['EX_leg_curls', 3], ['EX_lying_leg_curl', 3]]);
+  const r = PlanCore.planDay(input({ templates: t }), params);
+  const flagged = r.plan.exercises.filter((/** @type {any} */ e) => e.unavailable).map((/** @type {any} */ e) => e.exerciseId).sort();
+  assert.deepStrictEqual(flagged, ['EX_leg_curls', 'EX_lying_leg_curl']);
+  for (const p of r.proposals.filter((/** @type {any} */ x) => x.kind === 'swap')) assert.ok(!['EX_leg_curls', 'EX_lying_leg_curl'].includes(p.to || ''), 'swap target must be available: ' + p.id);
+});
+
+if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
+console.log('all server_plan tests passed');

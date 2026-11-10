@@ -350,7 +350,7 @@ function Api_buildBootstrap_(sessionDate) {
   if (cycle.Training_Days) { try { trainingDays = JSON.parse(cycle.Training_Days); } catch (e) { trainingDays = String(cycle.Training_Days); } }
 
   return {
-    session: null,          // MIG-31/32 (planned exercises, supersets, est_min come with the plan generator)
+    session: ApiPlan_baseSession_(sessionDate), // MIG-35: base plan of today (PlanCore, accepted = []); null + AppLog reason if no template matches; never throws
     last: last,
     preferences: null,      // MIG-31/32
     weekVolume: weekVolume,

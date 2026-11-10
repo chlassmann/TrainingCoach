@@ -79,7 +79,7 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
     const stub = () => ({});
     const ctx = vm.createContext({ console, Logger: { log() {} }, SpreadsheetApp: stub(), PropertiesService: stub(), LockService: stub(), CacheService: stub(), Session: stub(), HtmlService: stub(), ContentService: stub(), DriveApp: stub(), Utilities: stub() });
     for (const f of fs.readdirSync(DIST).filter((n) => n.endsWith('.gs')).sort()) vm.runInContext(read(f), ctx, { filename: f });
-    assert.ok(vm.runInContext("typeof Rules === 'object' && typeof ApiCore === 'object' && typeof ScreensCore === 'object' && typeof api_batchWrite === 'function' && typeof api_weekVolume === 'function'", ctx));
+    assert.ok(vm.runInContext("typeof Rules === 'object' && typeof ApiCore === 'object' && typeof ScreensCore === 'object' && typeof api_batchWrite === 'function' && typeof api_weekVolume === 'function' && typeof api_planDay === 'function' && typeof PlanCore === 'object'", ctx));
   });
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
   console.log('all client build tests passed');

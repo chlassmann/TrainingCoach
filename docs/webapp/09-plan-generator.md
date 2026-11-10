@@ -1,0 +1,34 @@
+# 09 Plan generator (MIG-35, deterministic, no LLM)
+
+Status: contract for two parallel workstreams. Decisions from the user (10.11.2026): planner is part of P3; deterministic; replanning inputs are time, gym/equipment, readiness, shifted days; evidence research stays offline (Claude Code monthly review) and only arrives as data/rule changes; time cuts are PROPOSALS the user approves; free exercise choice waits for P4.
+
+## Facts found (do not re-derive)
+- `PlanSessions` has no alternatives column and no technique/Evidence_Note column. No schema change in P3 (user did not approve one): use `Notes`.
+- Alternatives are DERIVED: same direct muscles (`ExerciseMuscle` role=direct), present at the gym (`GymEquipment.Present`, `Gyms.Equipment_Class`, `Has_Rack`), allowed by `Preferences` Rule_Json. Offered only as proposals.
+- `GymEquipment` seed has 0 Sheraton rows; Sheraton facts live in `data/preferences.md` prose (no barbell, no heavy DB, no leg curl machine, no hip thrust device). Seed rows must be added (test first).
+- Runner (`client/runner.js`) and safety (`client/safety.js`, `safetyOwnsReadiness:true`) own readiness. `planDay` must NOT apply `applyReadiness` (C3 would cut twice). Loads are computed by the runner (`lastLoad`/`nextLoad`): plan output is load-free.
+- Session templates: the latest full table per session type in `data/plan_horizon.md` / `data/next_session_plan.md` (Pull, Push, Legs A Elz, Legs A gym100, Upper, Full Body, Lower A/B Sheraton). Future weeks are one-line prose; the generator picks a template by session type + gym.
+- Supersets: the exercise with MORE sets starts the round, the other drops out of later rounds (`PlanRound.solo`). Calf Raise pairs with Leg Press when Leg Press is in the session. Side raise in a superset only with dumbbells. Leg Extension/Leg Curl at gym100 not in a superset. All in `Preferences`/`data/preferences.md`.
+
+## planDay contract (`webapp/server/plan_core.js` -> `dist/PlanCore.gs`, pure, Node-testable)
+```
+planDay(input, params) -> { ok, plan, proposals, estMin, weekAfter, validation, warnings, err? }
+input = { date, sessionType?, gymId, timeBudgetMin, templates: PlanSessionsRow[], exercises, exerciseMuscle, gymEquipment, gyms, prefs,
+          weekRows (logged sets of the current Fri-Thu week), accepted: string[] /* proposal ids the user approved */ }
+proposals[i] = { id, kind: 'time_cut'|'swap'|'superset', exerciseId, label (German), minSaved, weekImpact: {group: delta}, reason }
+plan = runner Plan typedef (client/runner.js lines 11-19), load-free
+```
+- Base plan = template filtered for availability; unavailable exercise -> `swap` proposal (derived alternative) or, if none, it stays flagged `unavailable` (never silently dropped).
+- Time fit: if `estimateMinutes` > budget, produce proposals in CLAUDE.md order: (1) iso into superset, (2) cut sets of the group with the largest week buffer (`volumeWeek` + corridor). Apply only proposals whose id is in `accepted`. Never cut silently.
+- Shifted day: when `sessionType` is absent, take the next not-yet-logged session of the rotation Pull, Push, Legs A, Upper, Full Body from `weekRows`.
+- Result must pass `validatePlan`; its issues/warnings are returned.
+- Acceptance is property-based, not equality with the hand-made plan: every exercise available at the gym, validatePlan ok, preferences respected, unequal supersets follow the round rule. Case: Sheraton Lower A (10.11.) and Elz Pull (13.11.).
+
+## Server adapter (`server/Api_plan.gs`, untestable I/O)
+`api_planDay(params)` reads tabs through `Api_ss_`, calls `PlanCore.planDay`; `api_bootstrap` fills `session` with the base plan for today (no proposals applied). Owner guard like the other endpoints. Failure -> envelope `retryable`.
+
+## Import (offline, migration style)
+Python/Node script parses the Markdown plan tables into `PlanHorizon`/`PlanSessions` rows (Plan_Kind horizon, Pos=0 header), maps names via `ExerciseAlias`, FAILS LOUDLY on unmapped names. No Markdown parser in Apps Script. Real files as test fixtures.
+
+## Out of scope (P4)
+LLM planner AG-02, free exercise choice, automatic evidence research, new schema columns.

@@ -1,0 +1,437 @@
+// @ts-check
+'use strict';
+/**
+ * MIG-35 server core of the plan generator (docs/webapp/09-plan-generator.md): PURE (no Sheet, no clock, no Apps Script globals).
+ * Api_plan.gs does the I/O. Global `PlanCore` (build.mjs ships it as dist/PlanCore.gs).
+ * Rules are injected via `input.rules` = { estimateMinutes, volumeWeek, validatePlan, weekOf } (the Apps Script adapter passes Rules.*);
+ * under Node they default to ../rules/*.js.
+ *
+ * planDay(input, params) -> { ok, plan, proposals, estMin, weekAfter, validation, warnings, err? }
+ *  - base plan = latest template of the session type (gym first), availability filtered; unavailable -> `swap` proposals (derived)
+ *    or the exercise stays in the plan flagged `unavailable` (never silently dropped);
+ *  - time fit: only PROPOSALS (1 iso into superset, 2 one set at a time from the group with the largest week buffer); applied only
+ *    when the id is in `input.accepted`. The proposal chain is built as if all earlier steps were applied; `applied` marks accepted ones;
+ *  - no applyReadiness, no loads (runner owns both).
+ * Preference rules read from `prefs` (Rule_Json): `in_superset:'dumbbell_only'`, `no_superset:true`; Calf Raise <-> Leg Press and
+ * Leg Extension/Curl quirks (Gyms.Quirks 'not in superset' / 'nicht im Supersatz') are code rules from data/preferences.md.
+ */
+var PlanCore = (function () {
+  var ROTATION = ['pull', 'push', 'legsa', 'upper', 'fullbody'];
+  var ALIAS = { lowera: 'legsa', lowerb: 'fullbody' };
+  var WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  var LOWER = ['Quads', 'Hamstrings', 'Glutes', 'Calves', 'Adductors', 'Abductors'];
+  var MAX_ALTERNATIVES = 3;
+  var MAX_STEPS = 60;
+
+  /** @param {any} s @returns {string} */
+  function stKey(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  /** @param {string} k @returns {string} */
+  function stRot(k) { return /** @type {Record<string,string>} */ (ALIAS)[k] || k; }
+  /** @param {any} v @returns {boolean} */
+  function truthy(v) { return v === true || /^(true|yes|ja|1)$/i.test(String(v == null ? '' : v).trim()); }
+  /** @param {any} v @returns {boolean} */
+  function isNo(v) { return v === false || /^(false|no|nein|0)$/i.test(String(v == null ? '' : v).trim()); }
+  /** @param {any} s @returns {string} */
+  function words(s) { return ' ' + String(s == null ? '' : s).toLowerCase().replace(/^ex_/, '').replace(/[^a-z0-9]+/g, ' ').trim() + ' '; }
+  /** like words() but plural-tolerant (Leg curls = Leg Curl), only for equipment name matching. @param {any} s @returns {string} */
+  function stemmed(s) { return ' ' + words(s).trim().split(' ').map(function (/** @type {string} */ w) { return w.length > 3 ? w.replace(/s$/, '') : w; }).join(' ') + ' '; }
+  /** @param {number} n @returns {number} */
+  function r2(n) { return Math.round(n * 100) / 100; }
+
+  /** @param {string} iso @returns {string} */
+  function weekdayOf(iso) { return WEEKDAYS[new Date(Date.parse(iso.slice(0, 10) + 'T00:00:00Z')).getUTCDay()]; }
+
+  /** @param {any} input @returns {any} */
+  function rulesOf(input) {
+    if (input && input.rules) return input.rules;
+    if (typeof require === 'function') {
+      return { estimateMinutes: require('../rules/estimateMinutes').estimateMinutes, volumeWeek: require('../rules/volumeWeek').volumeWeek,
+        validatePlan: require('../rules/validatePlan').validatePlan, weekOf: require('../rules/volumeWeek').weekOf };
+    }
+    throw new Error('PlanCore.planDay: input.rules (estimateMinutes, volumeWeek, validatePlan, weekOf) missing');
+  }
+
+  /** @param {any} p @returns {any} */
+  function normPref(p) {
+    var rj = p.Rule_Json;
+    if (typeof rj === 'string') { try { rj = JSON.parse(rj); } catch { rj = null; } }
+    return { Rule_ID: p.Rule_ID, Priority: p.Priority, Scope_Type: p.Scope_Type, Scope_Value: p.Scope_Value, Rule_Type: p.Rule_Type,
+      Rule_Json: rj, Text_DE: p.Text_DE, Active: p.Active === undefined ? true : truthy(p.Active) };
+  }
+
+  /** @param {any} pref @param {any} ex catalogue entry @returns {boolean} */
+  function inScope(pref, ex) {
+    if (pref.Scope_Type === 'family') return ex.Family === pref.Scope_Value;
+    return ex.id === pref.Scope_Value;
+  }
+
+  /**
+   * Catalogue index: id -> { id, name, nameDE, eqType, unilateral, supersetEligible, direct, indirect, mapped, Family, row }.
+   * Family is derived from family-scoped preferences (Exercises has no Family column): Scope_Value is a word-sequence of the id/name.
+   * @param {any} input @param {any[]} prefs
+   */
+  function catalogue(input, prefs) {
+    /** @type {Record<string, any>} */ var cat = {};
+    (input.exercises || []).forEach(function (/** @type {any} */ r) {
+      var id = String(r.Exercise_ID);
+      var family = r.Family || null;
+      if (!family) {
+        prefs.forEach(function (/** @type {any} */ p) {
+          if (family || p.Scope_Type !== 'family') return;
+          if (words(id + ' ' + r.Name_Canonical).indexOf(words(String(p.Scope_Value).replace(/_/g, ' '))) >= 0) family = p.Scope_Value;
+        });
+      }
+      cat[id] = { id: id, name: r.Name_DE || r.Name_Canonical || id, canon: r.Name_Canonical || id, eqType: String(r.Equipment_Type || '').toLowerCase(),
+        unilateral: truthy(r.Unilateral), supersetEligible: !isNo(r.Superset_Eligible), gymBound: truthy(r.Gym_Bound), assisted: truthy(r.Assisted_OK),
+        plateStep: Number(r.Plate_Step_Kg) || 0, direct: /** @type {string[]} */ ([]), indirect: /** @type {string[]} */ ([]),
+        mapped: r.Mapping_Status === undefined || r.Mapping_Status === 'mapped', Family: family };
+    });
+    (input.exerciseMuscle || []).forEach(function (/** @type {any} */ m) {
+      var e = cat[String(m.Exercise_ID)];
+      if (!e) return;
+      if (m.Role === 'direct') e.direct.push(m.Muscle); else if (m.Role === 'indirect') e.indirect.push(m.Muscle);
+    });
+    return cat;
+  }
+
+  /**
+   * Availability of one exercise at a gym. Blocked by: GymEquipment Present=no whose Generic_Name equals the Equipment_Type, the
+   * Exercise_ID or is a whole-word part of the exercise name; Equipment_Class free_weight (no machine/cable) unless a Present=yes row
+   * names the exercise; barbell squat without rack.
+   * @param {any} ex @param {any} gym @param {any[]} gymEq @returns {{ok:boolean, why:string}}
+   */
+  function availability(ex, gym, gymEq) {
+    var hay = stemmed(ex.id + ' ' + ex.canon + ' ' + ex.name);
+    /** @param {any} row @returns {boolean} */
+    function hit(row) {
+      var g = String(row.Generic_Name || '').trim().toLowerCase();
+      if (!g) return false;
+      // a name-word hit only blocks fixed/heavy equipment: 'Leg Curl = no' means the machine, the cable variant (user 10.11.2026) stays possible
+      var nameHit = hay.indexOf(stemmed(g)) >= 0 && (ex.eqType === 'machine' || ex.eqType === 'barbell' || !ex.eqType);
+      return g === ex.eqType || g === ex.id.toLowerCase() || nameHit;
+    }
+    var rows = gymEq.filter(function (r) { return !gym || String(r.Gym_ID) === String(gym.Gym_ID); });
+    var no = rows.filter(function (r) { return isNo(r.Present) && hit(r); })[0];
+    if (no) return { ok: false, why: 'im Gym nicht vorhanden: ' + no.Generic_Name };
+    var yes = rows.some(function (r) { return truthy(r.Present) && hit(r) && String(r.Generic_Name).trim().toLowerCase() !== ex.eqType; });
+    if (gym && gym.Equipment_Class === 'free_weight' && (ex.eqType === 'machine' || ex.eqType === 'cable') && !yes) return { ok: false, why: 'Gym nur Freihanteln' };
+    if (gym && ex.eqType === 'barbell' && hay.indexOf(' squat ') >= 0 && !truthy(gym.Has_Rack)) return { ok: false, why: 'kein Rack' };
+    return { ok: true, why: '' };
+  }
+
+  /** @param {any} tag @returns {{min:number,max:number}|undefined} */
+  function parseRir(tag) {
+    var m = /^\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*$/.exec(String(tag == null ? '' : tag));
+    return m ? { min: Number(m[1]), max: Number(m[2] || m[1]) } : undefined;
+  }
+
+  /** Latest template rows of a session type, gym first. @param {any[]} templates @param {string} sessionKey @param {any} gymId @returns {{rows:any[], gymFallback:boolean}|null} */
+  function pickTemplate(templates, sessionKey, gymId) {
+    var rows = templates.filter(function (/** @type {any} */ r) { return Number(r.Pos) > 0 && r.Exercise_ID; });
+    var exact = rows.filter(function (r) { return stKey(r.Session_Type) === sessionKey; });
+    var pool = exact.length ? exact : rows.filter(function (r) { return stRot(stKey(r.Session_Type)) === stRot(sessionKey); });
+    if (!pool.length) return null;
+    var atGym = pool.filter(function (r) { return String(r.Gym_ID) === String(gymId); });
+    var generic = pool.filter(function (r) { return !r.Gym_ID; });
+    var use = atGym.length ? atGym : generic.length ? generic : pool;
+    /** @type {Record<string, any[]>} */ var groups = {};
+    use.forEach(function (r) { var k = String(r.Horizon_ID || '') + '|' + String(r.Date || '') + '|' + String(r.Gym_ID || ''); (groups[k] = groups[k] || []).push(r); });
+    var best = Object.keys(groups).sort(function (a, b) {
+      var da = String(groups[a][0].Date || ''), db = String(groups[b][0].Date || '');
+      return da < db ? 1 : da > db ? -1 : a < b ? 1 : -1;
+    })[0];
+    return { rows: groups[best].slice().sort(function (a, b) { return Number(a.Pos) - Number(b.Pos); }), gymFallback: !atGym.length && !generic.length };
+  }
+
+  /**
+   * @param {any} input @param {Record<string, any>} params
+   * @returns {{ok:boolean, plan:any, proposals:any[], estMin:number, weekAfter:Record<string,number>, validation:any, warnings:Array<{code:string,msg:string}>, err?:string}}
+   */
+  function planDay(input, params) {
+    /** @type {Array<{code:string,msg:string}>} */ var warnings = [];
+    var fail = function (/** @type {string} */ err) { return { ok: false, plan: null, proposals: [], estMin: 0, weekAfter: {}, validation: null, warnings: warnings, err: err }; };
+    var rules = rulesOf(input);
+    var date = String(input.date || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail('date missing or not ISO');
+    var weekday = weekdayOf(date);
+    var prefs = (input.prefs || []).map(normPref).filter(function (/** @type {any} */ p) { return p.Active; });
+    var cat = catalogue(input, prefs);
+    var gym = (input.gyms || []).filter(function (/** @type {any} */ g) { return String(g.Gym_ID) === String(input.gymId); })[0] || null;
+    var gymEq = input.gymEquipment || [];
+    // rows of the planned date are the session being planned (re-plan mid-workout): they neither advance the rotation nor count twice in weekAfter
+    var weekRows = (input.weekRows || []).filter(function (/** @type {any} */ r) { return String(r.Date == null ? '' : r.Date).slice(0, 10) !== date; });
+    var accepted = new Set(input.accepted || []);
+    var coreGroups = input.coreGroups || params.core_groups || [];
+    var vParams = Object.assign({}, params, { core_groups: coreGroups });
+    var indW = typeof params['indirect.weight'] === 'number' ? params['indirect.weight'] : 0.5;
+
+    // --- session type (shifted day: next not yet logged of the rotation) ---
+    var sessionKey = stKey(input.sessionType);
+    if (!sessionKey) {
+      var logged = new Set(weekRows.map(function (/** @type {any} */ r) { return r.Session_Type ? stRot(stKey(r.Session_Type)) : ''; }));
+      var next = ROTATION.filter(function (k) { return !logged.has(k); })[0];
+      if (!next) { next = ROTATION[0]; warnings.push({ code: 'rotation_complete', msg: 'all rotation sessions of this week are logged, starting again with Pull' }); }
+      sessionKey = next;
+    }
+    var tpl = pickTemplate(input.templates || [], sessionKey, input.gymId);
+    if (!tpl) return fail('no template for session type ' + sessionKey);
+    if (tpl.gymFallback) warnings.push({ code: 'template_other_gym', msg: 'no template for this gym, using another gym\'s table (availability filtered)' });
+    var sessionType = String(tpl.rows[0].Session_Type || input.sessionType || sessionKey);
+
+    // --- exercise map for the rules ---
+    /** @type {Record<string, any>} */ var exerciseMap = {};
+    Object.keys(cat).forEach(function (id) {
+      var e = cat[id];
+      exerciseMap[id] = { direct: e.direct, indirect: e.indirect, Mapping_Status: e.mapped ? 'mapped' : 'unmapped', Equipment_Type: e.eqType, Family: e.Family, Category: 'strength' };
+    });
+    var weekStart = rules.weekOf(date);
+    var weekVol = rules.volumeWeek({ rows: weekRows, aliasMap: {}, exerciseMap: exerciseMap, weekStart: weekStart }, vParams);
+
+    // --- internal item list ---
+    var items = tpl.rows.map(function (/** @type {any} */ r) {
+      var e = cat[String(r.Exercise_ID)];
+      return { pos: Number(r.Pos), exerciseId: String(r.Exercise_ID), sets: Number(r.Sets), group: r.Superset_Group ? String(r.Superset_Group) : null,
+        repMin: Number(r.Rep_Min) || null, repMax: Number(r.Rep_Max) || null, structure: r.Structure || 'straight', rir: parseRir(r.Target_RIR),
+        restSec: Number(r.Rest_s) || null, note: r.Notes || '', unavailable: false, unavailableWhy: '', e: e };
+    });
+    var unknown = items.filter(function (it) { return !it.e; });
+    if (unknown.length) return fail('exercise not in catalogue: ' + unknown.map(function (u) { return u.exerciseId; }).join(', '));
+
+    /** @param {any} a @param {any} b @returns {boolean} both may share one superset (preferences, gym quirks) */
+    function pairOk(a, b) {
+      for (var i = 0; i < prefs.length; i++) {
+        var p = prefs[i];
+        if (p.Priority !== 'hard' || !p.Rule_Json) continue;
+        [a, b].forEach(function (x) {
+          if (p.Rule_Json.in_superset === 'dumbbell_only' && inScope(p, x.e) && x.e.eqType !== 'dumbbell') p._bad = true;
+          if (p.Rule_Json.no_superset === true && inScope(p, x.e)) p._bad = true;
+        });
+        if (p._bad) { delete p._bad; return false; }
+      }
+      return [a, b].every(function (x) { return x.e.supersetEligible && !soloOnly(x); });
+    }
+    /** @param {any} it @returns {boolean} gym quirk: Leg Extension/Curl not in a superset */
+    function soloOnly(it) {
+      var q = String((gym && gym.Quirks) || '').toLowerCase();
+      return /not in superset|nicht im supersatz/.test(q) && /leg (extension|curl)/.test(words(it.e.canon + ' ' + it.e.id));
+    }
+    /** Dissolves supersets that violate a preference/quirk (base plan rule, with a warning). */
+    function dissolveInvalid() {
+      /** @type {Record<string,number>} */ var tags = {};
+      items.forEach(function (it) { if (it.group) /** @type {any} */ (tags)[it.group] = 1; });
+      Object.keys(tags).forEach(function (tag) {
+        var m = items.filter(function (it) { return it.group === tag; });
+        var bad = m.length < 2 || m.some(function (x) { return m.some(function (y) { return x !== y && !pairOk(x, y); }); });
+        if (!bad) return;
+        m.forEach(function (it) { it.group = null; });
+        if (m.length > 1) warnings.push({ code: 'superset_dissolved', msg: 'Supersatz ' + tag + ' aufgelöst (Präferenz/Gerätefakt): ' + m.map(function (x) { return x.e.name; }).join(' + ') });
+      });
+    }
+    /** Calf Raise always pairs with Leg Press when Leg Press is in the session (data/preferences.md 25.10./27.10.2026). */
+    function pairCalfLegPress() {
+      var calf = items.filter(function (it) { return words(it.e.canon).indexOf(' calf raise') >= 0 || words(it.e.canon).indexOf(' calf raises') >= 0; })[0];
+      var lp = items.filter(function (it) { return words(it.e.canon).indexOf(' leg press ') >= 0 && !it.unavailable; })[0];
+      if (!calf || !lp || calf.unavailable || (calf.group && calf.group === lp.group)) return;
+      [calf, lp].forEach(function (x) {
+        if (x.group) items.forEach(function (o) { if (o !== x && o.group === x.group && items.filter(function (z) { return z.group === x.group; }).length === 2) o.group = null; });
+        x.group = null;
+      });
+      calf.group = lp.group = 'CL';
+    }
+
+    // --- availability + swap proposals ---
+    /** @type {any[]} */ var proposals = [];
+    /** @param {any} it */
+    function groupSet(it) { return it.e.direct.slice().sort().join('|'); }
+    items.forEach(function (it) {
+      var av = availability(it.e, gym, gymEq);
+      if (av.ok) return;
+      it.unavailable = true; it.unavailableWhy = av.why;
+      var inPlan = new Set(items.map(function (x) { return x.exerciseId; }));
+      var cands = Object.keys(cat).map(function (id) { return cat[id]; }).filter(function (c) {
+        if (c.id === it.exerciseId || inPlan.has(c.id) || !c.mapped || !c.direct.length || groupSet({ e: c }) !== groupSet(it)) return false;
+        if (!availability(c, gym, gymEq).ok) return false;
+        if (it.group) return items.filter(function (m) { return m.group === it.group && m !== it; }).every(function (m) { return pairOk({ e: c }, m); });
+        return true;
+      }).sort(function (a, b) {
+        var ka = [a.eqType === it.e.eqType ? 0 : 1, a.unilateral === it.e.unilateral ? 0 : 1, (a.indirect.length > 0) === (it.e.indirect.length > 0) ? 0 : 1];
+        var kb = [b.eqType === it.e.eqType ? 0 : 1, b.unilateral === it.e.unilateral ? 0 : 1, (b.indirect.length > 0) === (it.e.indirect.length > 0) ? 0 : 1];
+        for (var i = 0; i < 3; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
+        return a.id < b.id ? -1 : 1;
+      }).slice(0, MAX_ALTERNATIVES);
+      if (!cands.length) warnings.push({ code: 'unavailable_no_alternative', msg: it.e.name + ': ' + av.why + ', keine Alternative gefunden (bleibt im Plan, markiert)' });
+      cands.forEach(function (c) {
+        /** @type {Record<string,number>} */ var impact = {};
+        contributions(c, it.sets, impact, 1); contributions(it.e, it.sets, impact, -1);
+        proposals.push({ id: 'swap:' + it.exerciseId + ':' + c.id, kind: 'swap', exerciseId: it.exerciseId, to: c.id,
+          label: it.e.name + ' -> ' + c.name + ' (' + av.why + ')', minSaved: 0, weekImpact: cleanImpact(impact), reason: av.why, applied: false });
+      });
+    });
+    /** @param {any} e @param {number} sets @param {Record<string,number>} acc @param {number} sign */
+    function contributions(e, sets, acc, sign) {
+      e.direct.forEach(function (/** @type {string} */ g) { acc[g] = (acc[g] || 0) + sign * sets; });
+      e.indirect.forEach(function (/** @type {string} */ g) { acc[g] = (acc[g] || 0) + sign * sets * indW; });
+    }
+    /** @param {Record<string,number>} acc */
+    function cleanImpact(acc) {
+      /** @type {Record<string,number>} */
+      var o = {};
+      Object.keys(acc).forEach(function (g) { if (Math.abs(acc[g]) > 1e-9) o[g] = r2(acc[g]); });
+      return o;
+    }
+
+    // apply accepted swaps (first accepted alternative per exercise wins)
+    proposals.filter(function (p) { return p.kind === 'swap' && accepted.has(p.id); }).forEach(function (p) {
+      var it = items.filter(function (x) { return x.exerciseId === p.exerciseId; })[0];
+      if (!it || !it.unavailable) return;
+      it.exerciseId = p.to; it.e = cat[p.to]; it.unavailable = false; it.unavailableWhy = ''; p.applied = true;
+    });
+    dissolveInvalid();
+    pairCalfLegPress();
+
+    // --- time model ---
+    /** @param {any[]} list */
+    function timed(list) {
+      return list.map(function (it) {
+        return { exerciseId: it.exerciseId, kind: it.e.indirect.length ? 'multi' : 'iso', sets: it.sets, supersetGroup: it.group, group: it.e.direct[0] };
+      });
+    }
+    /** @param {any[]} list @returns {number} */
+    function minutesOf(list) { return rules.estimateMinutes({ plan: { exercises: timed(list) }, weekday: weekday }, params).minutes; }
+    var cap = rules.estimateMinutes({ plan: { exercises: [] }, weekday: weekday }, params).cap;
+    var budget = typeof input.timeBudgetMin === 'number' ? input.timeBudgetMin : cap;
+    var limit = Math.min(budget, cap);
+    /** @param {any[]} list @returns {Record<string,number>} fractional plan sets per group */
+    function planVol(list) {
+      /** @type {Record<string,number>} */ var acc = {};
+      list.forEach(function (it) { contributions(it.e, it.sets, acc, 1); });
+      return acc;
+    }
+    /** @param {any[]} list @returns {any[]} deep-enough copy */
+    function copy(list) { return list.map(function (it) { return Object.assign({}, it); }); }
+
+    // --- time-fit proposals: simulate the chain, mark accepted ones, apply them to the real item list ---
+    var sim = copy(items);
+    var steps = 0;
+    /** @type {Array<{p:any, apply:(list:any[])=>void}>} */ var chain = [];
+    var tagN = 0;
+    while (minutesOf(sim) > limit && steps++ < MAX_STEPS) {
+      var before = minutesOf(sim);
+      var loose = sim.filter(function (it) { return !it.group && !it.unavailable && !it.e.indirect.length; });
+      /** @type {any} */ var bestPair = null;
+      for (var i = 0; i < loose.length; i++) {
+        for (var j = i + 1; j < loose.length; j++) {
+          if (!pairOk(loose[i], loose[j])) continue;
+          var t = copy(sim);
+          var tag = 'P' + (tagN + 1);
+          t.filter(function (x) { return x.exerciseId === loose[i].exerciseId || x.exerciseId === loose[j].exerciseId; }).forEach(function (x) { x.group = tag; });
+          var saved = before - minutesOf(t);
+          var diffMuscle = loose[i].e.direct[0] !== loose[j].e.direct[0] ? 1 : 0;
+          if (saved > 0 && (!bestPair || saved > bestPair.saved || (saved === bestPair.saved && diffMuscle > bestPair.diffMuscle))) bestPair = { a: loose[i], b: loose[j], saved: saved, diffMuscle: diffMuscle, tag: tag, state: t };
+        }
+      }
+      if (bestPair) {
+        tagN++;
+        var ida = bestPair.a.exerciseId, idb = bestPair.b.exerciseId;
+        chain.push({ p: { id: 'superset:' + ida + '+' + idb, kind: 'superset', exerciseId: ida, with: idb, label: bestPair.a.e.name + ' + ' + bestPair.b.e.name + ' als Supersatz', minSaved: r2(bestPair.saved), weekImpact: {}, reason: 'Zeit: ' + r2(before) + ' > ' + limit + ' min', applied: false },
+          apply: (function (a, b, tg) { return function (/** @type {any[]} */ list) { list.forEach(function (x) { if (x.exerciseId === a || x.exerciseId === b) x.group = tg; }); }; })(ida, idb, bestPair.tag) });
+        sim = bestPair.state;
+        continue;
+      }
+      // cut one set: group with the largest week buffer
+      var totals = planVol(sim);
+      /** @param {string} g @returns {number} */
+      var buffer = function (g) {
+        var capKey = 'cap.week.' + g.toLowerCase().replace(/ /g, '_');
+        var top = typeof params[capKey] === 'number' ? params[capKey] : params['corridor.target.max'];
+        return top - ((weekVol.byGroup[g] || 0) + (totals[g] || 0));
+      };
+      var droppable = sim.filter(function (it) { return it.sets > 1 && !it.unavailable; });
+      if (!droppable.length) break;
+      var groupsLeft = Array.from(new Set(droppable.map(function (it) { return it.e.direct[0] || it.exerciseId; })));
+      groupsLeft.sort(function (a, b) { return (buffer(b) - buffer(a)) || ((totals[b] || 0) - (totals[a] || 0)); });
+      // first candidate (group order, then most sets) whose cut really saves time; never offer a 0-minute cut
+      /** @type {any} */ var pick = null; var g0 = ''; var after = before;
+      for (var gi = 0; gi < groupsLeft.length && !pick; gi++) {
+        var cands2 = droppable.filter(function (it) { return (it.e.direct[0] || it.exerciseId) === groupsLeft[gi]; }).sort(function (a, b) { return b.sets - a.sets; });
+        for (var ci = 0; ci < cands2.length; ci++) {
+          cands2[ci].sets -= 1;
+          var aft = minutesOf(sim);
+          if (before - aft > 1e-9) { pick = cands2[ci]; g0 = groupsLeft[gi]; after = aft; break; }
+          cands2[ci].sets += 1;
+        }
+      }
+      if (!pick) break;
+      var cutNo = chain.filter(function (c) { return c.p.kind === 'time_cut' && c.p.exerciseId === pick.exerciseId; }).length + 1;
+      /** @type {Record<string,number>} */ var imp = {}; contributions(pick.e, 1, imp, -1);
+      chain.push({ p: { id: 'cut:' + pick.exerciseId + ':' + cutNo, kind: 'time_cut', exerciseId: pick.exerciseId, label: pick.e.name + ': 1 Satz weniger', minSaved: r2(before - after), weekImpact: cleanImpact(imp),
+        reason: 'Zeit: ' + r2(before) + ' > ' + limit + ' min; Wochenpuffer ' + g0 + ' ' + r2(buffer(g0) + 1) }, apply: (function (id) { return function (/** @type {any[]} */ list) { list.forEach(function (x) { if (x.exerciseId === id) x.sets -= 1; }); }; })(pick.exerciseId) });
+    }
+    chain.forEach(function (c) {
+      c.p.applied = accepted.has(c.p.id);
+      proposals.push(c.p);
+      if (c.p.applied) c.apply(items);
+    });
+    var known = new Set(proposals.map(function (p) { return p.id; }));
+    (input.accepted || []).forEach(function (/** @type {string} */ id) { if (!known.has(id)) warnings.push({ code: 'unknown_proposal', msg: 'accepted id not in current proposals: ' + id }); });
+    dissolveInvalid();
+
+    // --- render ---
+    var estMin = minutesOf(items);
+    if (estMin > limit) warnings.push({ code: 'over_time', msg: 'geschätzt ' + r2(estMin) + ' min > ' + limit + ' min (Vorschläge offen)' });
+    items.forEach(function (it) { if (it.unavailable) warnings.push({ code: 'unavailable', msg: it.e.name + ': ' + it.unavailableWhy }); });
+
+    /** @param {any} it @returns {any} */
+    function partOf(it) {
+      return { exerciseId: it.exerciseId, name: it.e.name, slotId: 'slot_' + it.pos, gymBound: it.e.gymBound, plateStep: it.e.plateStep || undefined };
+    }
+    /** @param {any} it @param {number} idx @returns {string} */
+    function roleOf(it, idx) { return it.structure === 'topset_backoff' ? (idx === 0 ? 'top' : 'backoff') : 'work'; }
+    /** @param {any} it @param {number} idx @returns {number|undefined} */
+    function repsOf(it, idx) { return it.structure === 'topset_backoff' && idx === 0 ? (it.repMin || undefined) : (it.repMax || it.repMin || undefined); }
+    /** @param {any} it @returns {string} */
+    function regionOf(it) { return it.e.direct.some(function (/** @type {string} */ g) { return LOWER.indexOf(g) >= 0; }) ? 'lower' : 'upper'; }
+
+    /** @type {any[]} */ var planEx = [];
+    /** @type {Set<string>} */ var done = new Set();
+    items.forEach(function (it) {
+      if (done.has(it.exerciseId)) return;
+      var members = it.group ? items.filter(function (x) { return x.group === it.group; }) : [it];
+      if (members.length < 2) {
+        done.add(it.exerciseId);
+        var sets = [];
+        for (var s = 0; s < it.sets; s++) sets.push({ role: roleOf(it, s), reps: repsOf(it, s) });
+        planEx.push({ kind: 'single', exerciseId: it.exerciseId, name: it.e.name, slotId: 'slot_' + it.pos, gymBound: it.e.gymBound, newDevice: false, assisted: it.e.assisted, plateStep: it.e.plateStep || undefined,
+          restSec: it.restSec || undefined, repRange: it.repMin && it.repMax ? { min: it.repMin, max: it.repMax } : undefined, targetRir: it.rir, region: regionOf(it), topSet: it.structure === 'topset_backoff',
+          note: it.unavailable ? ('nicht verfügbar: ' + it.unavailableWhy + (it.note ? ' | ' + it.note : '')) : it.note, unavailable: it.unavailable || undefined, sets: sets });
+        return;
+      }
+      // superset: the member with MORE sets starts the round; in later rounds it runs solo-free (PlanRound.solo)
+      var ord = members.slice().sort(function (a, b) { return b.sets - a.sets || a.pos - b.pos; });
+      ord.forEach(function (m) { done.add(m.exerciseId); });
+      var nRounds = ord[0].sets;
+      var rounds = [];
+      for (var r = 0; r < nRounds; r++) {
+        var inRound = ord.filter(function (m) { return m.sets > r; });
+        rounds.push({ solo: inRound.length === 1 ? true : undefined, parts: inRound.map(function (m) { return { reps: repsOf(m, r) }; }) });
+      }
+      planEx.push({ kind: 'superset', slotId: 'slot_' + ord[0].pos, parts: ord.map(partOf), rounds: rounds, restSec: ord[0].restSec || undefined,
+        targetRir: ord[0].rir, region: regionOf(ord[0]), note: ord.map(function (m) { return m.note; }).filter(Boolean).join(' | '),
+        unavailable: ord.some(function (m) { return m.unavailable; }) || undefined });
+    });
+    var plan = { sessionType: sessionType, gymId: input.gymId, date: date, timeBudgetMin: input.timeBudgetMin, exercises: planEx };
+
+    // --- validate (volume of the applied plan on top of the logged week) ---
+    var vp = rules.validatePlan({ plan: { sessions: [{ date: date, weekday: weekday, exercises: timed(items).map(function (e) { return Object.assign({}, e, { kind: e.kind, supersetGroup: e.supersetGroup }); }) }] },
+      ctx: { exerciseMap: exerciseMap, coreGroups: coreGroups, weekVolume: weekVol.byGroup, preferences: prefs, dayBudgetMin: { [weekday]: budget } } }, params);
+    (vp.warnings || []).forEach(function (/** @type {any} */ w) { warnings.push(w); });
+    var pv = planVol(items);
+    /** @type {Record<string,number>} */ var weekAfter = {};
+    Object.keys(weekVol.byGroup).concat(Object.keys(pv)).forEach(function (g) { weekAfter[g] = r2((weekVol.byGroup[g] || 0) + (pv[g] || 0)); });
+    return { ok: vp.ok, plan: plan, proposals: proposals, estMin: r2(estMin), weekAfter: weekAfter, validation: vp, warnings: warnings };
+  }
+
+  return { planDay: planDay, availability: availability, ROTATION: ROTATION };
+})();
+
+if (typeof module !== 'undefined') module.exports = PlanCore;

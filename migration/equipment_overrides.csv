@@ -9,3 +9,8 @@ EX_unilateral_incline_press,machine,TRUE,FALSE,,machine (user ok 09.11.2026)
 EX_unilateral_lat_pulldown_maschine_gewicht_gesamt,machine,TRUE,FALSE,,name says machine (user ok 09.11.2026)
 EX_walking_lunges,dumbbell,FALSE,FALSE,,"legacy free lunges, dumbbell, not gym-bound (user 09.11.2026)"
 EX_weighted_pull_ups_or_lat_pulldowns,cable,TRUE,FALSE,,"legacy plan name, conservative (user ok 09.11.2026)"
+EX_romanian_deadlift_einbeinig_leichte_kh,dumbbell,FALSE,FALSE,,plan-only exercise (data/next_session_plan.md; MIG-35 seed)
+EX_nordic_curl_assistiert,bodyweight,FALSE,TRUE,,plan-only exercise (data/next_session_plan.md; MIG-35 seed)
+EX_sissy_squat,bodyweight,FALSE,FALSE,,plan-only exercise (data/next_session_plan.md; MIG-35 seed)
+EX_glute_bridge_einbeinig_fu_erh_ht_kh,dumbbell,FALSE,FALSE,,plan-only exercise (data/next_session_plan.md; MIG-35 seed)
+EX_hamstring_slider_handtuch,bodyweight,FALSE,FALSE,,plan-only exercise (data/next_session_plan.md; MIG-35 seed)

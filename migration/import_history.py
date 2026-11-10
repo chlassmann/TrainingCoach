@@ -327,7 +327,7 @@ def gym_equipment_rows():
     return rows
 
 
-def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMPORT_TS, columns=None, merges=None, equipment=None, principles_text=None):
+def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMPORT_TS, columns=None, merges=None, equipment=None, principles_text=None, extra_names=None):
     """log_rows = tt.read_log() shape (header + records), body_rows = list of dicts, map_rows = list of dicts.
     Returns {'tabs': {tab: [row dict]}, 'reconcile': {...}, 'review_equipment': [row dict]}."""
     columns = columns or load_columns()
@@ -365,6 +365,10 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
         if parse_weight(rec["Weight"])[1] == "negative" or any(
                 parse_weight(w)[1] == "negative" for w in split_list(rec["Weight"])):
             e["neg"] = True
+
+    # MIG-35: exercises that only occur in plan templates (no log row yet, e.g. Sheraton variants); same ID/alias/muscle path
+    for nm in extra_names or []:
+        names.setdefault(norm_name(nm), {"canonical": nm.strip(), "raws": set(), "rows": 0, "neg": False})
 
     # pre-merge IDs (one per distinct normalised name; unchanged by merges, so unmerged IDs stay stable)
     used_ids, pre_id = set(), {}
@@ -872,7 +876,13 @@ def run(root=ROOT, out=None):
     if not cpath.exists():
         raise FileNotFoundError("%s missing: Principles v1 cannot be seeded (RuleParams reference them)" % cpath)
     principles_text = cpath.read_text(encoding="utf-8")
-    result = build(log_rows, body, mp, merges=merges, equipment=equipment, principles_text=principles_text)
+    xpath = root / "migration" / "plan_exercises.csv"
+    extra = []
+    if xpath.exists():
+        with open(xpath, encoding="utf-8-sig", newline="") as f:
+            extra = [r["Name_Canonical"] for r in csv.DictReader(f) if (r.get("Name_Canonical") or "").strip()]
+    result = build(log_rows, body, mp, merges=merges, equipment=equipment, principles_text=principles_text,
+                   extra_names=extra)
     write_outputs(result, out or (HERE / "out"))
     return result
 
