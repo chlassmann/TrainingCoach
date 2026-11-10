@@ -16,4 +16,5 @@
 3. ~~Coach review of draft goldens~~ done (4966528; no draft left).
 4. Deload prescription +3 reps (lower end of +3..5) is my assumption (D76).
 
+**MIG-13 (10.11.2026)**: `import_history.py` + `reconcile_report.py` rerun: volume (full history, last 8 weeks), sets per session, weight x reps: 0 differences; 436 legacy_exercise / 744 set rows. Flagged-row sign-off (F4, F6, F7) and equipment/draft reviews: user, during workouts (user, 10.11.2026).
 **Next**: real-Sheet checks of the seeds (TAB-32/33, `Gyms.Brands`); Sheraton = Technogym only (user, 09.11.2026).
