@@ -15,7 +15,7 @@ const ROOT = path.join(__dirname, '..');
 const GS = path.join(ROOT, 'dist', 'rules.gs');
 const HTML = path.join(ROOT, 'dist', 'js', 'rules.html');
 const FUNCTIONS = ['volumeWeek', 'lastLoad', 'nextLoad', 'topSetBackoff', 'applyReadiness', 'estimateMinutes',
-  'deloadSets', 'checkDeload', 'e1rm', 'validatePlan', 'safetyGate', 'parseWeight'];
+  'deloadSets', 'checkDeload', 'volumeAllWeeks', 'e1rm', 'validatePlan', 'safetyGate', 'parseWeight'];
 
 let failed = 0;
 /** @param {string} name @param {() => void} fn */
@@ -50,6 +50,28 @@ test('goldens pass against the bundle', () => {
     env: { ...process.env, RULES_BUNDLE: GS }, encoding: 'utf8' });
   assert.strictEqual(r.status, 0, r.stdout.split('\n').slice(-12).join('\n'));
   assert.ok(/\d+ passed, 0 failed/.test(r.stdout), r.stdout.slice(-200));
+});
+
+test('Crosscheck.gs entry runs in a bare Apps Script-like context and matches the offline CSV result', () => {
+  const { sheetJsonFromCsv, parseCsv } = require('./crosscheck_csv.js');
+  const out = path.join(ROOT, '..', 'migration', 'out');
+  const sheet = (/** @type {string} */ n) => ({ getDataRange: () => ({ getValues: () => parseCsv(fs.readFileSync(path.join(out, n + '.csv'), 'utf8')) }) });
+  /** @type {string[]} */ const logged = [];
+  const c = vm.createContext({
+    SpreadsheetApp: { openById: () => ({ getSpreadsheetTimeZone: () => 'Europe/Berlin', getSheetByName: sheet }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => 'X' }) },
+    Utilities: { formatDate: () => '1970-01-01' }, Logger: { log: (/** @type {string} */ s) => logged.push(s) },
+  });
+  vm.runInContext(gs, c);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'dist', 'Crosscheck.gs'), 'utf8'), c);
+  vm.runInContext('crosscheckVolume()', c);
+  assert.strictEqual(logged.length, 1, 'exactly one log line');
+  const j = JSON.parse(logged[0]);
+  assert.strictEqual(j.kind, 'volume_crosscheck');
+  assert.strictEqual(j.rules_hash, hashOf(gs));
+  assert.deepStrictEqual(j.weeks, sheetJsonFromCsv().weeks);
+  assert.strictEqual(j.n_weeks, Object.keys(j.weeks).length);
+  assert.strictEqual(typeof j.volume_ms_total, 'number');
 });
 
 process.exitCode = failed ? 1 : 0;

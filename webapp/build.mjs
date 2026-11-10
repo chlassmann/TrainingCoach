@@ -5,10 +5,11 @@
  * top-level `const` names of different modules never collide in the single global scope of Apps Script / the browser.
  * Both outputs carry the same RULES_HASH: SHA-256 of the whole generated code (wrapper, module names, sources; LF-normalised,
  * modules sorted by file name), computed with a placeholder, so a wrapper or rename change also changes the hash (ARCH-07).
+ * server/*.gs (editor entry points such as Crosscheck.gs) are copied unchanged to dist/ next to rules.gs.
  * Usage: node build.mjs
  */
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -71,6 +72,7 @@ function main() {
   mkdirSync(join(DIST, 'js'), { recursive: true });
   writeFileSync(join(DIST, 'rules.gs'), gs);
   writeFileSync(join(DIST, 'js', 'rules.html'), html);
+  for (const f of readdirSync(join(ROOT, 'server')).filter((n) => n.endsWith('.gs'))) copyFileSync(join(ROOT, 'server', f), join(DIST, f)); // Apps Script entries shipped next to rules.gs
   console.log(`built dist/rules.gs, dist/js/rules.html  RULES_HASH=${hash}`);
 }
 

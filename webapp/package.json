@@ -5,7 +5,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
     "lint": "eslint .",
-    "test": "node tests/run_goldens.js && node tests/check_volume_real_log.js && node schema/test_schema.js && node schema/test_import.js",
+    "test": "node tests/run_goldens.js && node tests/check_volume_real_log.js && node tests/test_volume_adapter.js && node schema/test_schema.js && node schema/test_import.js",
     "build": "node build.mjs",
     "test:bundle": "node tests/test_bundle.js",
     "check": "npm run typecheck && npm run lint && npm test && npm run test:bundle"
