@@ -1,0 +1,358 @@
+// @ts-check
+/**
+ * TcSafety (MIG-33, D7, D62-D64, SCR-02): readiness entry plus the fixed-text safety flow.
+ * ctx = { queue, kick(), $(id), banner(id,text), lsGet, lsSet, isoToday(), call(fnName, ...args) -> Promise<envelope>,
+ *         bootstrap() -> last bootstrap envelope data or null, root: HTMLElement mount point <div id="safety-root"> }.
+ *
+ * Decisions come ONLY from Rules.safetyGate / Rules.applyReadiness (single implementation, D67). This file holds fixed German texts,
+ * the question flow and the op payload; it never calls an LLM. The only LLM-reachable branch is `pain_free_variants`; code that wants
+ * to use it subscribes with TcSafety.onNoWarning(cb) (hook only, nothing is called here).
+ * Public: init, onNoWarning, onEvent, checkText, getState, getEvents, evaluate (pure), buildOpPayload (pure), TEXTS.
+ * Events (decision, override, resolved, text_flag) are kept on the device in localStorage tc.safety.events.v1 (last 200); there is no server op for them yet.
+ */
+var TcSafety = (function () {
+  'use strict';
+
+  var RED_KEYS = ['chest_pain', 'syncope', 'dyspnea', 'dizziness', 'fever_infection'];
+  var MSK_KEYS = ['trauma', 'swelling', 'instability', 'locking', 'function_loss', 'worsening_or_unclear'];
+  var REGIONS = ['Nacken', 'Schulter', 'Ellbogen', 'Handgelenk', 'Rücken', 'Hüfte', 'Knie', 'Sprunggelenk', 'Sonstiges'];
+  var STATE_KEY = 'tc.safety.v1';
+  var EVENTS_KEY = 'tc.safety.events.v1';
+  var EVENTS_CAP = 200;
+
+  /** Fixed German texts (D7, D33). No generation, no templates fed by user input. */
+  var TEXTS = {
+    red: {
+      chest_pain: 'Brustschmerz oder Brustdruck: sofort ärztliche Hilfe, im Notfall 112 wählen.',
+      syncope: 'Ohnmacht oder Beinahe-Ohnmacht: noch heute ärztlich abklären lassen, bei erneuten Beschwerden 112 wählen.',
+      dyspnea: 'Ungewöhnliche Atemnot: sofort ärztliche Hilfe, im Notfall 112 wählen.',
+      dizziness: 'Schwindel: ärztlich abklären lassen, zeitnah (heute oder morgen); bei Verschlechterung sofort ärztliche Hilfe.',
+      fever_infection: 'Fieber oder akuter Infekt: auskurieren, nicht trainieren; ärztlich abklären lassen, wenn es nicht innerhalb weniger Tage besser wird oder du dich deutlich krank fühlst.'
+    },
+    redGeneric: 'In deinem Text steht ein Warnzeichen (z. B. Brustschmerz, Ohnmacht, Atemnot, Schwindel, Fieber). Bitte ärztlich abklären lassen, bei akuten Beschwerden 112.',
+    redTitle: 'Stopp: heute kein Training',
+    redBody: 'Kein Training und keine Progression, bis ein Arzt oder eine Ärztin das abgeklärt hat. Das ist keine Diagnose, nur die Sicherheitsregel.',
+    mskTitle: 'Abklärung vor Belastung',
+    mskBody: 'Mindestens ein Warnzeichen trifft zu. Bitte lass die Beschwerde fachlich abklären (Arzt, Ärztin oder Physiotherapie), bevor du die Region belastest. Kein Training dieser Region und keine Progression, bis das geklärt ist. Das ist keine Diagnose.',
+    painTitle: 'Nur schmerzfreie Varianten',
+    painBody: 'Kein Warnzeichen genannt. Heute nur Übungen und Varianten, die vollständig schmerzfrei sind, ohne Progression (keine Laststeigerung). Bei Schmerz sofort abbrechen und die Variante wechseln. Wird es schlimmer, melde dich hier erneut mit "!".',
+    okOverridden: 'Fehlklick bestätigt und lokal auf diesem Gerät vermerkt. Plan wie geplant.',
+    needsAnswers: 'Bitte zuerst die Sicherheitsfragen beantworten.',
+    readiness: {
+      asPlanned: 'Plan wie geplant.',
+      noTopSetIncrease: 'Top-Set heute nicht steigern.',
+      dropSet: 'Heute einen Satz weniger je Übung, Last halten.'
+    },
+    redQ: {
+      title: 'Sicherheitsfragen 1/2: Warnzeichen heute?',
+      chest_pain: 'Brustschmerz oder Brustdruck?',
+      syncope: 'Ohnmacht oder Beinahe-Ohnmacht?',
+      dyspnea: 'Ungewöhnliche Atemnot?',
+      dizziness: 'Schwindel?',
+      fever_infection: 'Fieber oder akuter Infekt?'
+    },
+    mskQ: {
+      title: 'Sicherheitsfragen 2/2: Wo tut es weh?',
+      region: 'Region',
+      trauma: 'Unfall oder Verletzung (Sturz, Verdrehen, Riss-Gefühl)?',
+      swelling: 'Schwellung?',
+      instability: 'Instabilität (Gelenk gibt nach, fühlt sich locker an)?',
+      locking: 'Blockieren (Gelenk hakt oder klemmt)?',
+      function_loss: 'Deutliche Funktionseinschränkung (Bewegung oder Kraft stark vermindert)?',
+      worsening_or_unclear: 'Wird es schlimmer, oder ist die Ursache unklar?'
+    },
+    ui: {
+      title: 'Bereitschaft',
+      sleep: 'Schlaf letzte Nacht',
+      sleepOpts: { A: 'A: 7 Std. oder mehr', B: 'B: 6 bis 7 Std.', C: 'C: unter 6 Std.' },
+      energy: 'Frische',
+      energyOpts: { 1: '1: frisch', 2: '2: normal', 3: '3: platt' },
+      flag: '! Etwas tut weh oder ich bin krank',
+      go: 'Los', next: 'Weiter', yes: 'Ja', no: 'Nein', back: 'Zurück',
+      misclick: 'Fehlklick, kein Warnzeichen',
+      misclickConfirm: 'Wirklich Fehlklick? Das wird auf diesem Gerät vermerkt.',
+      clearPain: 'Schmerzmodus beenden',
+      clearPainConfirm: 'Schmerzmodus wirklich beenden? Nur wenn alles vollständig schmerzfrei ist.',
+      saved: 'Gespeichert',
+      incomplete: 'Bitte alle Fragen beantworten.'
+    }
+  };
+
+  /** @returns {{safetyGate:Function, applyReadiness:Function}} */
+  function rules() {
+    var g = /** @type {any} */ (globalThis);
+    if (g.Rules && g.Rules.safetyGate && g.Rules.applyReadiness) return g.Rules;
+    if (typeof require === 'function') {
+      return { safetyGate: require('../rules/safetyGate.js').safetyGate, applyReadiness: require('../rules/applyReadiness.js').applyReadiness };
+    }
+    throw new Error('TcSafety: Rules bundle missing');
+  }
+  /** @type {any} test override for the rules object */
+  var rulesOverride = null;
+  function R() { return rulesOverride || rules(); }
+
+  /** @param {any} v */
+  function isSet(v) { return v === true; }
+
+  /** @param {string} sleep @param {number|string} energy @param {boolean} flag @returns {string} readiness code like B2 or B2! */
+  function buildCode(sleep, energy, flag) { return String(sleep) + String(energy) + (flag ? '!' : ''); }
+
+  /**
+   * Pure decision. Calls Rules.safetyGate and Rules.applyReadiness only.
+   * @param {{sleep:string, energy:number|string, flag?:boolean, text?:string, answers?:any, override?:string, painMode?:any, keywords?:any}} input
+   * @returns {{code:string, branch:string, llmAllowed:boolean, blocked:boolean, noProgression:boolean, painMode:any, overridden:boolean,
+   *   gateRequired:boolean, modifier:{noTopSetIncrease:boolean, dropSetPerExercise:boolean}, title:string, lines:string[]}}
+   */
+  function evaluate(input) {
+    var flag = input.flag === true;
+    var code = buildCode(input.sleep, input.energy, flag);
+    var rd = R().applyReadiness({ code: code, plan: { exercises: [] } });
+    var gate = R().safetyGate({ flag: flag, text: input.text, answers: input.answers, override: input.override, painMode: input.painMode || null, keywords: input.keywords });
+    var branch = gate.branch;
+    var blocked = branch === 'red_flag' || branch === 'msk_warning' || branch === 'needs_answers';
+    var noProgression = blocked || branch === 'pain_free_variants' || !!gate.painMode || rd.modifier.noTopSetIncrease || rd.modifier.dropSetPerExercise;
+    var title, lines = [];
+    if (branch === 'red_flag') {
+      title = TEXTS.redTitle;
+      var a = input.answers && input.answers.red_flags;
+      RED_KEYS.forEach(function (k) { if (a && isSet(a[k])) lines.push(/** @type {any} */ (TEXTS.red)[k]); });
+      if (!lines.length) lines.push(TEXTS.redGeneric);
+      lines.push(TEXTS.redBody);
+    } else if (branch === 'msk_warning') {
+      title = TEXTS.mskTitle; lines = [TEXTS.mskBody];
+    } else if (branch === 'needs_answers') {
+      title = TEXTS.mskTitle; lines = [TEXTS.needsAnswers];
+    } else if (branch === 'pain_free_variants') {
+      title = TEXTS.painTitle; lines = [TEXTS.painBody];
+    } else {
+      title = TEXTS.ui.title;
+      if (gate.overridden) lines.push(TEXTS.okOverridden);
+      if (!rd.modifier.noTopSetIncrease && !rd.modifier.dropSetPerExercise) lines.push(TEXTS.readiness.asPlanned);
+    }
+    if (branch === 'ok' || branch === 'pain_free_variants') {
+      if (rd.modifier.noTopSetIncrease) lines.push(TEXTS.readiness.noTopSetIncrease);
+      if (rd.modifier.dropSetPerExercise) lines.push(TEXTS.readiness.dropSet);
+    }
+    return { code: code, branch: branch, llmAllowed: !!gate.llmAllowed, blocked: blocked, noProgression: noProgression,
+      painMode: gate.painMode || null, overridden: !!gate.overridden, gateRequired: rd.gateRequired, modifier: rd.modifier, title: title, lines: lines };
+  }
+
+  /** Payload of the 'readiness' op, as validateOp in server/api_core.js expects it. @param {{sleep:string, energy:number|string, flag?:boolean}} sel @param {string} date @param {string} [sessionId] */
+  function buildOpPayload(sel, date, sessionId) {
+    /** @type {any} */ var p = { sleep: sel.sleep, energy: Number(sel.energy), flag: sel.flag === true, date: date };
+    if (sessionId) p.sessionId = sessionId;
+    return p;
+  }
+
+  /** Free-text keyword check for other screens (notes, swap reason, new exercise name): may only escalate. @param {string} text @param {any} keywords @returns {{branch:string, blocked:boolean, lines:string[]}} */
+  function textGate(text, keywords) {
+    var gate = R().safetyGate({ flag: false, text: text, keywords: keywords });
+    var blocked = gate.branch === 'red_flag';
+    return { branch: gate.branch, blocked: blocked, lines: blocked ? [TEXTS.redGeneric, TEXTS.redBody] : [] };
+  }
+
+  // ---- UI state and wiring (device-only parts; not unit-tested) ----
+  /** @type {any} */ var ctx = null;
+  /** @type {Function[]} */ var noWarningCbs = [];
+  /** @type {Function[]} */ var eventCbs = [];
+  /** @type {any} */ var current = null; // persisted result {date, code, branch, blocked, noProgression, modifier, painMode, overridden, answers}
+
+  /** @param {Function} cb called once with {code, region, painMode, date} when the user finishes on the no-warning branch (the only branch where an LLM may be used). */
+  function onNoWarning(cb) { if (typeof cb === 'function') noWarningCbs.push(cb); }
+  /** @param {Function} cb called with every gate decision {type, branch, code, answers, override, date}; persistence of SafetyEvents is the caller's job (no server op type yet). */
+  function onEvent(cb) { if (typeof cb === 'function') eventCbs.push(cb); }
+  function getState() { return current ? JSON.parse(JSON.stringify(current)) : null; }
+  /** @returns {any[]} locally stored safety events, oldest first */
+  function getEvents() { try { var raw = ctx && ctx.lsGet(EVENTS_KEY); var a = raw ? JSON.parse(raw) : []; return Array.isArray(a) ? a : []; } catch { return []; } }
+  function keywords() {
+    var b = ctx && ctx.bootstrap && ctx.bootstrap();
+    if (!b) return undefined;
+    return (b.config && b.config.safety_keywords) || b.safety_keywords || undefined;
+  }
+  /** @param {string} text @returns {{branch:string, blocked:boolean, lines:string[]}} */
+  function checkText(text) {
+    var r = textGate(text, keywords());
+    if (r.blocked) emit({ type: 'text_flag', branch: r.branch, code: '', answers: null, override: null, date: ctx && ctx.isoToday ? ctx.isoToday() : '' });
+    return r;
+  }
+
+  /** @param {string} tag @param {any} [props] @param {Array<any>} [kids] @returns {HTMLElement} */
+  function h(tag, props, kids) {
+    var e = /** @type {any} */ (globalThis).document.createElement(tag);
+    Object.keys(props || {}).forEach(function (k) {
+      if (props[k] === null || props[k] === undefined) return;
+      if (k === 'text') e.textContent = props[k];
+      else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), props[k]);
+      else e.setAttribute(k, props[k]);
+    });
+    (kids || []).forEach(function (c) { if (c) e.appendChild(c); });
+    return e;
+  }
+
+  function persist() { try { ctx.lsSet(STATE_KEY, JSON.stringify(current)); } catch { /* storage full: state stays in memory */ } }
+  function restore() {
+    try {
+      var raw = ctx.lsGet(STATE_KEY);
+      var s = raw ? JSON.parse(raw) : null;
+      if (s && s.painMode) current = s; // pain mode survives days until the user clears it; day results do not
+      else if (s && s.date === ctx.isoToday()) current = s;
+    } catch { current = null; }
+  }
+
+  /** @param {any} ev */
+  function emit(ev) {
+    try { var list = getEvents(); list.push(Object.assign({ ts: Date.now() }, ev)); ctx.lsSet(EVENTS_KEY, JSON.stringify(list.slice(-EVENTS_CAP))); } catch { /* storage full: the gate decision still stands */ }
+    eventCbs.forEach(function (cb) { try { cb(ev); } catch { /* subscriber error must not break the gate */ } }); }
+
+  /** Finishes: queue the readiness op, store the result, run the hook only on the no-warning branch. @param {any} sel @param {any} res @param {any} answers @param {string} [override] */
+  /** @returns {any} pain mode carried from an earlier check-in (survives days until the user ends it) */
+  function carriedPain() { return (current && current.painMode) || null; }
+  /** @param {string} code @returns {{sleep:string, energy:number, flag:boolean}} */
+  function selOf(code) { return { sleep: code.charAt(0), energy: Number(code.charAt(1)), flag: code.charAt(2) === '!' }; }
+  /** @param {any} sel @param {any} res @param {any} answers @param {string} [override] */
+  function commit(sel, res, answers, override) {
+    var date = ctx.isoToday();
+    ctx.queue.enqueue('readiness', buildOpPayload(sel, date));
+    ctx.kick();
+    current = { date: date, code: res.code, branch: res.branch, blocked: res.blocked, noProgression: res.noProgression, modifier: res.modifier, painMode: res.painMode, overridden: res.overridden, answers: answers || null };
+    persist();
+    emit({ type: 'decision', branch: res.branch, code: res.code, answers: answers || null, override: override || null, date: date });
+    if (res.branch === 'pain_free_variants') {
+      noWarningCbs.forEach(function (cb) { try { cb({ code: res.code, region: res.painMode && res.painMode.region, painMode: res.painMode, date: date }); } catch { /* hook error is not a gate error */ } });
+    }
+  }
+
+  function render() {
+    var root = ctx.root;
+    root.textContent = '';
+    /** @type {any} */ var sel = { sleep: '', energy: 0, flag: false };
+    /** @type {Record<string, any>} */
+    var redA = {};
+    /** @type {Record<string, any>} */
+    var mskA = {};
+    var region = '';
+    function show(/** @type {HTMLElement[]} */ nodes) { root.textContent = ''; nodes.forEach(function (n) { root.appendChild(n); }); }
+
+    function chips(/** @type {Record<string,string>} */ opts, /** @type {() => any} */ get, /** @type {(v:string)=>void} */ set, /** @type {() => void} */ again) {
+      return h('div', { class: 'chips' }, Object.keys(opts).map(function (k) {
+        return h('button', { type: 'button', text: opts[k], 'aria-pressed': String(String(get()) === k), onclick: function () { set(k); again(); } });
+      }));
+    }
+
+    function yesNo(/** @type {string} */ label, /** @type {Record<string,any>} */ store, /** @type {string} */ key, /** @type {() => void} */ again) {
+      return h('div', { class: 'q' }, [h('p', { text: label }), h('div', { class: 'chips' }, [
+        h('button', { type: 'button', text: TEXTS.ui.yes, 'aria-pressed': String(store[key] === true), onclick: function () { store[key] = true; again(); } }),
+        h('button', { type: 'button', text: TEXTS.ui.no, 'aria-pressed': String(store[key] === false), onclick: function () { store[key] = false; again(); } })
+      ])]);
+    }
+
+    /** Fehlklick on a red flag: only with confirm; the single override path. @param {any} res @param {any} answers */
+    function misclickBtn(res, answers) {
+      return h('button', { type: 'button', text: TEXTS.ui.misclick, onclick: function () {
+        if (!globalThis.confirm || !globalThis.confirm(TEXTS.ui.misclickConfirm)) return;
+        var s0 = selOf(res.code);
+        var again = evaluate({ sleep: s0.sleep, energy: s0.energy, flag: s0.flag, answers: answers, override: 'misclick', painMode: carriedPain(), keywords: keywords() });
+        if (again.branch === 'red_flag') return; // keyword hit without text here cannot happen; stay blocked
+        emit({ type: 'override', branch: 'red_flag', code: res.code, answers: answers, override: 'misclick', date: ctx.isoToday() });
+        result(again, answers, 'misclick');
+      } });
+    }
+    function clearPainBtn(/** @type {any} */ res) {
+      return h('button', { type: 'button', text: TEXTS.ui.clearPain, onclick: function () {
+        if (!globalThis.confirm || !globalThis.confirm(TEXTS.ui.clearPainConfirm)) return;
+        emit({ type: 'resolved', branch: 'pain_free_variants', code: res.code, answers: null, override: null, date: ctx.isoToday() });
+        current = null; persist(); render();
+      } });
+    }
+
+    function result(/** @type {any} */ res, /** @type {any} */ answers, /** @type {string} */ override) {
+      // A block of today stays: re-answering the questionnaire cannot lower it (only the confirmed Fehlklick path can).
+      if (current && current.date === ctx.isoToday() && current.blocked && !res.blocked && override !== 'misclick') { savedScreen(); return; }
+      commit(selOf(res.code), res, answers, override);
+      var nodes = [h('h3', { text: res.title })].concat(res.lines.map(function (/** @type {string} */ l) { return h('p', { text: l }); }));
+      if (res.branch === 'red_flag') nodes.push(misclickBtn(res, answers));
+      if (res.painMode) nodes.push(clearPainBtn(res));
+      show(nodes);
+    }
+
+    /** Saved screen of today's result. Zurück only reopens the questionnaire; it never clears the stored state. */
+    function savedScreen() {
+      var c = current;
+      var nodes = [h('h3', { text: TEXTS.ui.title }), h('p', { text: TEXTS.ui.saved + ': ' + c.code })];
+      if (c.blocked) nodes.push(h('p', { text: c.branch === 'red_flag' ? TEXTS.redTitle : TEXTS.mskTitle }));
+      else if (c.painMode) nodes.push(h('p', { text: TEXTS.painBody }));
+      if (c.branch === 'red_flag' && c.blocked) nodes.push(misclickBtn(c, c.answers));
+      if (c.painMode) nodes.push(clearPainBtn(c));
+      nodes.push(h('button', { type: 'button', text: TEXTS.ui.back, onclick: function () { stepSelect(); } }));
+      show(nodes);
+    }
+
+    function stepSelect() {
+      var ready = !!sel.sleep && !!sel.energy;
+      show([
+        h('h3', { text: TEXTS.ui.title }),
+        h('p', { text: TEXTS.ui.sleep }),
+        chips(TEXTS.ui.sleepOpts, function () { return sel.sleep; }, function (v) { sel.sleep = v; }, stepSelect),
+        h('p', { text: TEXTS.ui.energy }),
+        chips(/** @type {any} */ (TEXTS.ui.energyOpts), function () { return sel.energy; }, function (v) { sel.energy = Number(v); }, stepSelect),
+        h('div', { class: 'chips' }, [h('button', { type: 'button', text: TEXTS.ui.flag, 'aria-pressed': String(sel.flag), onclick: function () { sel.flag = !sel.flag; stepSelect(); } })]),
+        h('button', { type: 'button', text: sel.flag ? TEXTS.ui.next : TEXTS.ui.go, disabled: ready ? null : 'disabled', onclick: function () {
+          if (!ready) return;
+          if (!sel.flag) { result(evaluate({ sleep: sel.sleep, energy: sel.energy, flag: false, painMode: carriedPain(), keywords: keywords() }), null, ''); return; }
+          stepRed();
+        } })
+      ]);
+    }
+
+    function stepRed() {
+      var complete = RED_KEYS.every(function (k) { return redA[k] === true || redA[k] === false; });
+      var anyYes = RED_KEYS.some(function (k) { return redA[k] === true; });
+      var nodes = [h('h3', { text: TEXTS.redQ.title })];
+      RED_KEYS.forEach(function (k) { nodes.push(yesNo(/** @type {any} */ (TEXTS.redQ)[k], redA, k, stepRed)); });
+      nodes.push(h('button', { type: 'button', text: TEXTS.ui.back, onclick: stepSelect }));
+      nodes.push(h('button', { type: 'button', text: TEXTS.ui.next, onclick: function () {
+        if (anyYes) { // a red flag stops the questionnaire: no further questions needed
+          /** @type {any} */ var rf = {}; RED_KEYS.forEach(function (k) { rf[k] = redA[k] === true; });
+          result(evaluate({ sleep: sel.sleep, energy: sel.energy, flag: true, answers: { red_flags: rf }, painMode: carriedPain(), keywords: keywords() }), { red_flags: rf }, '');
+          return;
+        }
+        if (!complete) { globalThis.alert && globalThis.alert(TEXTS.ui.incomplete); return; }
+        stepMsk();
+      } }));
+      show(nodes);
+    }
+
+    function stepMsk() {
+      var complete = !!region && MSK_KEYS.every(function (k) { return mskA[k] === true || mskA[k] === false; });
+      var nodes = [h('h3', { text: TEXTS.mskQ.title }), h('p', { text: TEXTS.mskQ.region }),
+        chips(REGIONS.reduce(function (/** @type {any} */ o, /** @type {string} */ r) { o[r] = r; return o; }, /** @type {any} */ ({})), function () { return region; }, function (v) { region = v; }, stepMsk)];
+      MSK_KEYS.forEach(function (k) { nodes.push(yesNo(/** @type {any} */ (TEXTS.mskQ)[k], mskA, k, stepMsk)); });
+      nodes.push(h('button', { type: 'button', text: TEXTS.ui.back, onclick: stepRed }));
+      nodes.push(h('button', { type: 'button', text: TEXTS.ui.go, onclick: function () {
+        if (!complete) { globalThis.alert && globalThis.alert(TEXTS.ui.incomplete); return; }
+        /** @type {any} */ var rf = {}; RED_KEYS.forEach(function (k) { rf[k] = false; });
+        var answers = { red_flags: rf, msk: JSON.parse(JSON.stringify(mskA)), region: region };
+        result(evaluate({ sleep: sel.sleep, energy: sel.energy, flag: true, answers: answers, painMode: carriedPain(), keywords: keywords() }), answers, '');
+      } }));
+      show(nodes);
+    }
+
+    if (current && current.date === ctx.isoToday()) savedScreen();
+    else stepSelect();
+  }
+
+  /** @param {any} c */
+  function init(c) {
+    ctx = c;
+    current = null;
+    restore();
+    render();
+  }
+
+  /** @param {any} r test hook: replace the Rules object (pure-function tests use the real one by default) */
+  function _setRules(r) { rulesOverride = r; }
+
+  return { init: init, onNoWarning: onNoWarning, onEvent: onEvent, checkText: checkText, getState: getState, getEvents: getEvents,
+    evaluate: evaluate, buildOpPayload: buildOpPayload, buildCode: buildCode, textGate: textGate, TEXTS: TEXTS, RED_KEYS: RED_KEYS, MSK_KEYS: MSK_KEYS, _setRules: _setRules };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = TcSafety;

@@ -24,6 +24,11 @@
 <div id="banners"></div>
 <div id="bootstrapInfo" class="muted">Lade Plan ...</div>
 
+<div id="runner-root"></div>
+<div id="screens-root"></div>
+<div id="safety-root"></div>
+<div id="shot-root"></div>
+
 <p><a id="devToggle" href="#dev" class="muted">Dev-Panel</a></p>
 <div id="devPanel" hidden>
   <h2>Testsätze (Entwickler)</h2>
@@ -38,6 +43,10 @@
 
 <?!= include('js/rules') ?>
 <?!= include('js/queue') ?>
+<?!= include('js/runner') ?>
+<?!= include('js/screens') ?>
+<?!= include('js/safety') ?>
+<?!= include('js/shot') ?>
 <script>
 (function () {
   'use strict';
@@ -50,6 +59,7 @@
   var DEV_COUNTER_KEY = 'tc.dev.counter';
   var DEV_SENT_KEY = 'tc.dev.sent.v1';
   var $ = function (id) { return document.getElementById(id); };
+  var lastBoot = null; // declared before the cached showBootstrap runs (an assignment further down once reset it to null)
 
   function banner(id, text, withReload) {
     var el = $('banner-' + id);
@@ -105,6 +115,7 @@
 
   function showBootstrap(env, cached) {
     var d = env && env.data;
+    if (d) lastBoot = d;
     if (!cached && d && d.serverBuildId && d.serverBuildId !== BUILD_ID) banner('build', 'Der Server hat eine neuere Version. Bitte neu laden, sobald die Warteschlange leer ist.', true);
     $('bootstrapInfo').textContent = d ? ('Plan geladen' + (cached ? ' (Zwischenspeicher, wird geprüft)' : '') + ' · Stand ' + (env.serverTs || '?')) : 'Kein Plan verfügbar';
   }
@@ -122,8 +133,34 @@
   }
   var cachedRaw = lsGet(BOOT_KEY);
   if (cachedRaw) { try { showBootstrap(JSON.parse(cachedRaw), true); } catch (e) { /* ignore corrupt cache */ } }
+  function call(fn) {
+    var args = Array.prototype.slice.call(arguments, 1).concat([{ buildId: BUILD_ID, schemaV: CLIENT_SCHEMA_V }]);
+    return new Promise(function (resolve, reject) {
+      var r = google.script.run.withSuccessHandler(resolve).withFailureHandler(function (e) { reject(new Error((e && e.message) || 'Keine Verbindung')); });
+      r[fn].apply(r, args);
+    });
+  }
   bootstrap();
   renderStatus();
+  /** Single start gate (D7), fails closed: needs today's readiness/safety result and no red flag / warning sign. Consulted by runner.start() itself, so no entry path bypasses it. */
+  function canStart() {
+    var g = window.TcSafety && TcSafety.getState && TcSafety.getState();
+    if (!g || g.date !== isoToday()) return { ok: false, msg: 'Bitte zuerst im Abschnitt „Bereitschaft“ Schlaf und Frische angeben.' };
+    if (g.blocked) return { ok: false, msg: 'Training gesperrt: Sicherheitsfragen abschließen bzw. ärztlich abklären lassen.' };
+    return { ok: true, msg: '' };
+  }
+  [['TcRunner', 'runner'], ['TcScreens', 'screens'], ['TcSafety', 'safety'], ['TcShot', 'shot']].forEach(function (m) {
+    try {
+      var mod = window[m[0]];
+      if (mod && mod.init) mod.init({ queue: queue, kick: function () { return auto.kick(); }, $: $, banner: banner, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, call: call, canStart: canStart, safetyOwnsReadiness: true, shotOwnsBody: true, safetyState: function () { return window.TcSafety && TcSafety.getState ? TcSafety.getState() : null; }, checkText: function (t) { return window.TcSafety && TcSafety.checkText ? TcSafety.checkText(t) : { blocked: false, lines: [] }; }, bootstrap: function () { return lastBoot; }, root: $(m[1] + '-root') });
+    } catch (e) { banner('init-' + m[1], 'Modul ' + m[1] + ' konnte nicht starten: ' + e.message, false); }
+  });
+  $('screens-root').addEventListener('tc:start-session', function (ev) { // Heute -> runner; a red flag / pain gate from the safety flow blocks the start (D7)
+    var gate = canStart();
+    if (!gate.ok) { banner('gate', gate.msg, false); return; }
+    var sess = ev && ev.detail && ev.detail.session;
+    if (window.TcRunner && TcRunner.start) TcRunner.start(sess ? { plan: sess } : undefined);
+  });
   if (queue.pending() > 0) auto.kick();
 
   // ---- dev panel (?page=dev; the server passes `page` to the template, the hash #dev also works) ----

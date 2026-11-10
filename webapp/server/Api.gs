@@ -67,7 +67,7 @@ function api_batchWrite(ops, clientVersion) {
     var lock = LockService.getScriptLock();
     if (anyValid && !lock.tryLock(8000)) return { err: { code: 'LOCK_BUSY' }, retryable: true };
     try {
-      var tabs = ['Sets', 'Sessions', 'Readiness', 'OpsDedup'];
+      var tabs = ['Sets', 'Sessions', 'Readiness', 'OpsDedup', 'BodyMetrics'];
       var columns = {};
       tabs.forEach(function (n) { columns[n] = Api_header_(Api_sheet_(ss, n)); });
       var state = {
@@ -76,7 +76,12 @@ function api_batchWrite(ops, clientVersion) {
         sessionIds: Api_columnTail_(Api_sheet_(ss, 'Sessions'), columns.Sessions, 'Session_ID', API_SESSIONS_WINDOW_ROWS),
         readinessIds: Api_columnTail_(Api_sheet_(ss, 'Readiness'), columns.Readiness, 'Readiness_ID', API_READINESS_DEDUP_ROWS)
       };
-      var plan = ApiCore.planBatch(ops, state, { columns: columns, schema: schema, nowIso: new Date().toISOString() });
+      state.body = {};
+      state.bodyFailed = {};
+      ApiCore.bodyWeekStarts(ops, Rules.weekOf).forEach(function (ws) { // body_week needs the current/previous week rows; a failed read leaves the week unset and only that op is rejected
+        try { state.body[ws] = ApiScreens_bodyState_(ss, ws); } catch (e) { state.bodyFailed[ws] = true; Api_log_('WARN', 'batchWrite', 'bodyState read failed: ' + String(e), { weekStart: ws }); }
+      });
+      var plan = ApiCore.planBatch(ops, state, { columns: columns, schema: schema, nowIso: new Date().toISOString(), screensCore: ScreensCore });
       var wrote = false;
       Object.keys(plan.appends).forEach(function (tab) { // data first, then OpsDedup: a crash in between is healed by natural key / opId retry
         var rows = plan.appends[tab];

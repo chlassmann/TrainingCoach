@@ -1,0 +1,215 @@
+// @ts-check
+'use strict';
+/**
+ * MIG-32 tests: ScreensCore (server pure logic: Woche view, body_week validation/row), client mirrors (drift), fake-DOM smoke of TcScreens.
+ * Usage: node tests/client_screens.js
+ */
+const assert = require('assert');
+const ScreensCore = require('../server/screens_core.js');
+const TcScreens = require('../client/screens.js');
+const { weekOf } = require('../rules/volumeWeek.js');
+const { volumeAllWeeks } = require('../rules/volumeAdapter.js');
+
+let failed = 0;
+/** @param {string} name @param {() => Promise<void>|void} fn */
+async function test(name, fn) {
+  try { await fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+}
+const T = /** @type {any} */ (TcScreens).__test;
+const PARAMS = { 'corridor.target.min': 12, 'corridor.target.max': 16, 'corridor.ok.min': 10, 'corridor.ok.max': 20, 'session.group_cap': 11, 'cap.week.calves': 8, 'hard_set.max_rir': 4, 'indirect.weight': 0.5 };
+const NOW = '2026-11-10T10:00:00.000Z';
+const ctxPlan = { weekOf, nowIso: NOW };
+
+(async () => {
+  // ---------- Woche view ----------
+  await test('weekVolumeView: corridor bands, calves cap without lower bound, sessionMax, partial flag', () => {
+    const v = ScreensCore.weekVolumeView({
+      volume: { byGroup: { Chest: 14, Back: 9, Side_X: 0, Triceps: 21, Calves: 0, Quads: 4.5 }, bySession: { '2026-11-06': { Chest: 6, Quads: 4.5 }, '2026-11-07': { Chest: 8 } }, unmapped: ['Foo'] },
+      params: PARAMS, weekStart: '2026-11-06', asOf: '2026-11-10' });
+    const g = (/** @type {string} */ n) => /** @type {any} */ (v.groups.find((x) => x.group === n));
+    assert.strictEqual(g('Chest').status, 'in_target'); assert.deepStrictEqual(g('Chest').corridor, [10, 12, 16, 20]); assert.strictEqual(g('Chest').sessionMax, 8);
+    assert.strictEqual(g('Back').status, 'below'); assert.strictEqual(g('Triceps').status, 'above');
+    assert.strictEqual(g('Calves').status, 'ok'); assert.strictEqual(g('Calves').corridor, null); assert.strictEqual(g('Calves').cap, 8);
+    assert.strictEqual(v.partial, true); assert.strictEqual(v.weekEnd, '2026-11-12'); assert.strictEqual(v.unmappedCount, 1);
+    assert.strictEqual(ScreensCore.weekVolumeView({ volume: { byGroup: {} }, params: PARAMS, weekStart: '2026-11-06', asOf: '2026-11-13' }).partial, false);
+    assert.strictEqual(ScreensCore.groupStatus(9, { targetMin: 12, targetMax: 16, okMin: 10, okMax: 20, cap: 8 }), 'over_cap');
+  });
+
+  await test('Woche equals the MIG-23 adapter output (volumeAllWeeks) for the week, incl. superseded + unmapped + RIR 5 exclusion', () => {
+    const t = (/** @type {any[]} */ rows) => rows;
+    const tables = {
+      Sets: t([['Set_ID', 'Granularity', 'Date', 'Exercise_ID', 'Exercise_Typed', 'Sets_Count', 'Role', 'Status', 'RIR', 'Supersedes_ID', 'Week_Start'],
+        ['a', 'set', '2026-11-06', 'EX_bench', '', 1, 'work', 'done', 2, '', ''], ['b', 'set', '2026-11-06', 'EX_bench', '', 1, 'work', 'done', 1, '', ''],
+        ['b2', 'set', '2026-11-06', 'EX_bench', '', 1, 'work', 'done', 2, 'b', ''], ['c', 'set', '2026-11-07', 'EX_bench', '', 1, 'work', 'done', 5, '', ''],
+        ['d', 'set', '2026-11-07', '', 'Mystery Machine', 1, 'work', 'done', 2, '', ''], ['e', 'set', '2026-11-05', 'EX_bench', '', 1, 'work', 'done', 2, '', '']]),
+      ExerciseAlias: t([['Alias_Norm', 'Exercise_ID']]),
+      ExerciseMuscle: t([['Exercise_ID', 'Muscle', 'Role'], ['EX_bench', 'Chest', 'direct'], ['EX_bench', 'Triceps', 'indirect']]),
+      RuleParams: t([['Param_ID', 'Value', 'Status'], ['hard_set.max_rir', 4, 'active'], ['indirect.weight', 0.5, 'active']]),
+    };
+    const all = volumeAllWeeks(tables);
+    const { buildVolumeInput } = require('../rules/volumeAdapter.js');
+    const { volumeWeek } = require('../rules/volumeWeek.js');
+    const vi = buildVolumeInput(tables);
+    const vw = volumeWeek({ rows: vi.rows, aliasMap: vi.aliasMap, exerciseMap: vi.exerciseMap, weekStart: '2026-11-06' }, vi.params);
+    const view = ScreensCore.weekVolumeView({ volume: vw, params: PARAMS, weekStart: '2026-11-06', asOf: '2026-11-10' });
+    for (const [grp, val] of Object.entries(all.weeks['2026-11-06'])) assert.strictEqual(view.groups.find((x) => x.group === grp)?.frac, Math.round(val * 10) / 10, grp);
+    assert.strictEqual(view.groups.find((x) => x.group === 'Chest')?.frac, 2); // a + b2 (b superseded, c RIR 5 excluded)
+    assert.strictEqual(view.groups.find((x) => x.group === 'Triceps')?.frac, 1);
+    assert.deepStrictEqual(view.unmapped, ['Mystery Machine']);
+  });
+
+  // ---------- body_week ----------
+  const base = () => ({ weekStart: '2026-11-06', weights: [82.4, '82,1', 82.6, 82.2, '', 82.3, 82.0], waist: 84, arm: 36, thigh: 58, kcalAvg: 2500, proteinAvg: 170, photo: false, note: '' });
+  /** @param {any} pl @param {any} [prev] */
+  const val = (pl, prev) => ScreensCore.validateBodyWeek(pl, { prev: prev || null, weekOf, todayIso: '2026-11-10' });
+
+  await test('validateBodyWeek: happy path normalises German decimals, keeps blank day as null', () => {
+    const r = /** @type {any} */ (val(base()));
+    assert.ok(r.ok); assert.deepStrictEqual(r.p.weights, [82.4, 82.1, 82.6, 82.2, null, 82.3, 82.0]); assert.strictEqual(r.p.source, 'manual'); assert.strictEqual(r.p.date, '2026-11-10');
+  });
+  await test('validateBodyWeek: hard rejects (30-200 kg, non-Friday week, >7 weights, junk, empty package, bad source)', () => {
+    assert.ok(!val({ ...base(), weights: [29.9] }).ok); assert.ok(!val({ ...base(), weights: [200.1] }).ok); assert.ok(val({ ...base(), weights: [30], confirm: true }).ok && val({ ...base(), weights: [200], confirm: true }).ok);
+    assert.ok(!val({ ...base(), weekStart: '2026-11-07' }).ok); assert.ok(!val({ ...base(), weights: new Array(8).fill(80) }).ok);
+    assert.ok(!val({ ...base(), weights: ['abc'] }).ok); assert.ok(!val({ ...base(), waist: 'x' }).ok); assert.ok(!val({ ...base(), kcalAvg: 2500.5 }).ok);
+    assert.ok(!val({ weekStart: '2026-11-06', weights: [] }).ok); assert.ok(!val({ ...base(), source: 'photo' }).ok);
+    const r = /** @type {any} */ (val({ ...base(), weights: [20] })); assert.strictEqual(r.err.code, 'VALIDATION'); assert.ok(!r.err.confirmable);
+  });
+  await test('validateBodyWeek: plausibility is confirmable (1.5 kg jump, 3 cm jump, kcal, protein) and confirm:true saves', () => {
+    const prev = { weekStart: '2026-10-30', weights: [80, 80.2], mean: 80.1, count: 2, waist: 80, arm: 35, thigh: 57 };
+    const r = /** @type {any} */ (val({ ...base(), weights: [82.0], kcalAvg: 1400, proteinAvg: 301 }, prev));
+    assert.ok(!r.ok && r.err.confirmable === true); assert.strictEqual(r.err.reasons.length, 4); // weight +1.8, waist +4, kcal 1400, protein 301
+    assert.ok(val({ ...base(), weights: [82.0], kcalAvg: 1400, proteinAvg: 301, confirm: true }, prev).ok);
+  });
+  await test('validateBodyWeek: each plausibility rule alone, boundaries are not flagged', () => {
+    const prev = { weekStart: '2026-10-30', weights: [80], mean: null, count: 1, waist: 80, arm: 35, thigh: 57 };
+    const only = (/** @type {any} */ o) => /** @type {any} */ (val({ weekStart: '2026-11-06', weights: [80.5], ...o }, prev));
+    assert.ok(only({}).ok); assert.ok(only({ weights: [81.5] }).ok); assert.ok(!only({ weights: [81.6] }).ok); assert.ok(only({ weights: [78.5] }).ok); assert.ok(!only({ weights: [78.4] }).ok);
+    assert.ok(only({ waist: 83 }).ok); assert.ok(!only({ waist: 83.1 }).ok); assert.ok(only({ kcalAvg: 1500 }).ok && only({ kcalAvg: 6000 }).ok); assert.ok(!only({ kcalAvg: 1499 }).ok && !only({ kcalAvg: 6001 }).ok);
+    assert.ok(only({ proteinAvg: 300 }).ok); assert.ok(!only({ proteinAvg: 301 }).ok);
+    assert.ok(only({ kcalAvg: 1499, confirm: true }).ok);
+    assert.ok(!only({ weights: [80, 81.6] }).ok, 'consecutive weigh-ins inside the week are compared too');
+  });
+  await test('planBodyWeek: row matches BodyMetrics columns, supersedes current row, mean needs 4 weigh-ins, delta vs previous mean', () => {
+    const cols = /** @type {any} */ (require('../schema/tabs.json')).tabs.find((/** @type {any} */ t) => t.tab === 'BodyMetrics').columns.map((/** @type {any} */ c) => c.name);
+    const r = /** @type {any} */ (ScreensCore.planBodyWeek('op1', base(), { prev: null, currentMetricId: 'B_old', prevMean: 82 }, ctxPlan));
+    assert.ok(r.ok); assert.deepStrictEqual(Object.keys(r.row).sort(), [...cols].sort());
+    assert.strictEqual(r.row.Metric_ID, 'B_op1'); assert.strictEqual(r.row.Supersedes_ID, 'B_old'); assert.strictEqual(r.row.Op_ID, 'op1'); assert.strictEqual(r.row.Source, 'manual');
+    assert.strictEqual(r.row.Weight_Mean_Kg, 82.27); assert.deepStrictEqual(JSON.parse(r.row.Weights_Json), [82.4, 82.1, 82.6, 82.2, null, 82.3, 82]);
+    assert.strictEqual(r.stored.computed.verdict, 'ok'); assert.strictEqual(r.stored.computed.deltaPct, 0.33);
+    const few = /** @type {any} */ (ScreensCore.planBodyWeek('op2', { ...base(), weights: [82, 82.1, 82.2] }, {}, ctxPlan));
+    assert.strictEqual(few.row.Weight_Mean_Kg, ''); assert.strictEqual(few.stored.computed.verdict, 'insufficient_data'); assert.strictEqual(few.row.Supersedes_ID, '');
+    const x = /** @type {any} */ (ScreensCore.planBodyWeek('op3', { ...base(), note: '=HYPERLINK("x")' }, {}, ctxPlan)); assert.strictEqual(x.row.Note, "'=HYPERLINK(\"x\")");
+    assert.ok(!ScreensCore.planBodyWeek('op4', { ...base(), weights: [10] }, {}, ctxPlan).ok);
+  });
+  await test('latestBodyWeeks / bodyState: superseded rows dropped, newest week first, prev + current', () => {
+    const rows = [
+      { Metric_ID: 'B1', Week_Start: '2026-10-30', Weights_Json: '[80,80,80,80]', Weight_Mean_Kg: 80, Supersedes_ID: '' },
+      { Metric_ID: 'B2', Week_Start: '2026-11-06', Weights_Json: '[81]', Weight_Mean_Kg: '', Supersedes_ID: '' },
+      { Metric_ID: 'B3', Week_Start: '2026-11-06', Weights_Json: '[82,82,82,82]', Weight_Mean_Kg: 82, Supersedes_ID: 'B2', Photo: 'TRUE' }];
+    const w = ScreensCore.latestBodyWeeks(rows);
+    assert.deepStrictEqual(w.map((x) => x.metricId), ['B3', 'B1']); assert.strictEqual(w[0].photo, true);
+    const s = ScreensCore.bodyState(w, '2026-11-06');
+    assert.strictEqual(s.prevWeighIn, 80); assert.strictEqual(s.currentMetricId, 'B3'); assert.strictEqual(s.prevMean, 80); assert.strictEqual(s.prevWeekLastWeight, 80); assert.strictEqual(s.history.length, 2);
+    assert.strictEqual(ScreensCore.bodyState(w, '2026-11-13').currentMetricId, null);
+  });
+
+  // ---------- drift: client mirrors vs server core ----------
+  await test('drift: client groupStatus == ScreensCore.groupStatus on a value grid (with and without cap)', () => {
+    for (const cap of [null, 8]) for (let v = 0; v <= 26; v += 0.5) {
+      const c = { targetMin: 12, targetMax: 16, okMin: 10, okMax: 20, cap };
+      assert.strictEqual(T.groupStatus(v, c), ScreensCore.groupStatus(v, c), 'v=' + v + ' cap=' + cap);
+    }
+  });
+  await test('drift: client checkBody agrees with validateBodyWeek (errors block, reasons = confirmable)', () => {
+    const prev = { weekStart: '2026-10-30', weights: [80], mean: null, count: 1, waist: 80, arm: 35, thigh: 57 };
+    const cases = [base(), { ...base(), weights: [29, 80] }, { ...base(), weights: [82], waist: 90 }, { ...base(), kcalAvg: 1000 }, { ...base(), proteinAvg: 350 }, { ...base(), weights: ['x'] },
+      { ...base(), weights: [80.5, 82.2] }, { ...base(), waist: 83, arm: 38.1 }, { weekStart: '2026-11-06', weights: [], waist: '', arm: '', thigh: '', kcalAvg: '', proteinAvg: '' }];
+    for (const c of cases) {
+      const cl = T.checkBody({ weights: c.weights, waist: c.waist, arm: c.arm, thigh: c.thigh, kcal: c.kcalAvg, protein: c.proteinAvg }, prev);
+      const sv = /** @type {any} */ (val(c, prev));
+      if (cl.empty) assert.ok(!sv.ok && !sv.err.confirmable, 'empty');
+      else if (cl.errors.length) assert.ok(!sv.ok && !sv.err.confirmable, JSON.stringify(c));
+      else if (cl.reasons.length) assert.ok(!sv.ok && sv.err.confirmable && sv.err.reasons.length === cl.reasons.length, JSON.stringify(c));
+      else assert.ok(sv.ok, JSON.stringify(c) + JSON.stringify(sv));
+    }
+  });
+  await test('drift: weekOfIso fallback == rules weekOf; GROUP_NAMES == ScreensCore.FALLBACK_GROUPS; readiness effect text', () => {
+    for (const d of ['2026-11-05', '2026-11-06', '2026-11-07', '2026-11-12', '2026-11-13', '2026-01-01', '2024-02-29']) assert.strictEqual(T.weekOfIso(d), weekOf(d), d);
+    assert.deepStrictEqual(T.GROUP_NAMES, Object.fromEntries(ScreensCore.FALLBACK_GROUPS.map((g) => [g.Muscle, g.Name_DE])));
+    assert.match(T.readinessEffect({ sleep: 'C', energy: 3 }), /1 Satz/); assert.match(T.readinessEffect({ sleep: 'B', energy: 2 }), /wie geplant/); assert.match(T.readinessEffect({ sleep: 'A', energy: 3 }), /nicht über/);
+  });
+  await test('weekFromBootstrap: offline fallback from bootstrap weekVolume, calves capped, D19 count', () => {
+    const w = T.weekFromBootstrap({ weekVolume: { Chest: 13, Calves: 9 }, params: PARAMS, unmapped: ['A', 'B'] }, '2026-11-06');
+    assert.strictEqual(w.unmappedCount, 2); assert.strictEqual(w.groups.find((/** @type {any} */ g) => g.group === 'Chest').status, 'in_target');
+    assert.strictEqual(w.groups.find((/** @type {any} */ g) => g.group === 'Calves').status, 'over_cap'); assert.strictEqual(T.weekFromBootstrap(null, 'x'), null);
+  });
+
+  // ---------- fake-DOM smoke ----------
+  await test('smoke: init renders all four tabs offline, readiness + body package enqueue ops, unmapped hint shown, no throw', async () => {
+    class El {
+      /** @type {any[]} */ children = [];
+      /** @type {Record<string,any>} */ attrs = {};
+      /** @type {Record<string,any[]>} */ l = {};
+      className = ''; disabled = false; value = ''; nodeType = 1;
+      /** @param {string} tag */ constructor(tag) { this.tag = tag; }
+      get firstChild() { return this.children[0] || null; }
+      /** @param {any} c */ appendChild(c) { this.children.push(c); return c; }
+      /** @param {any} c */ removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; }
+      /** @param {string} k @param {any} v */ setAttribute(k, v) { this.attrs[k] = v; }
+      /** @param {string} t @param {any} f */ addEventListener(t, f) { (this.l[t] = this.l[t] || []).push(f); }
+      /** @param {any} ev */ dispatchEvent(ev) { (this.l[ev.type] || []).forEach((f) => f(ev)); return true; }
+      scrollIntoView() { /* noop */ }
+      /** @returns {string} */ get text() { return this.children.map((c) => (typeof c === 'string' ? c : c.text !== undefined ? c.text : c.t)).join(' '); }
+    }
+    class Txt { t = ""; text = ""; constructor(/** @type {string} */ t) { this.t = t; this.text = t; } }
+    /** @param {any} n @param {(e:any)=>boolean} pred @param {any[]} [out] @returns {any[]} */
+    const findAll = (n, pred, out = []) => { if (n instanceof El) { if (pred(n)) out.push(n); n.children.forEach((/** @type {any} */ c) => findAll(c, pred, out)); } return out; };
+    /** @param {any} n @param {string} s */ const click = (n, s) => { const b = findAll(n, (e) => e.tag === 'button' && e.text.includes(s))[0]; assert.ok(b, 'button ' + s); b.l.click.forEach((/** @type {any} */ f) => f()); };
+    Object.assign(globalThis, { document: { createElement: (/** @type {string} */ t) => new El(t), createTextNode: (/** @type {string} */ t) => new Txt(t) } });
+    /** @type {Record<string,string>} */ const store = {};
+    const enq = /** @type {any[]} */ ([]);
+    const root = new El('div');
+    /** @type {any} */ const ctx = {
+      root, queue: { enqueue: (/** @type {string} */ t, /** @type {any} */ p) => { enq.push({ t, p }); return { opId: 'x' }; }, pending: () => enq.length, rejected: () => [] }, kick: () => Promise.resolve(),
+      lsGet: (/** @type {string} */ k) => (k in store ? store[k] : null), lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store[k] = v; return true; }, isoToday: () => '2026-11-10', banner: () => {}, $: () => null,
+      call: () => Promise.reject(new Error('offline')),
+      bootstrap: () => ({ weekVolume: { Chest: 13, Back: 5 }, params: PARAMS, unmapped: ['Mystery Machine'], session: null, serverBuildId: 'b1', rulesHash: 'h1', schemaV: 1 }),
+    };
+    const realSetInterval = globalThis.setInterval;
+    /** @type {any} */ (globalThis).setInterval = () => 0;
+    try { TcScreens.init(ctx); } finally { globalThis.setInterval = realSetInterval; }
+    await new Promise((r) => setTimeout(r, 0));
+    assert.ok(root.text.includes('Heute'), 'Heute');
+    click(root, 'Woche'); await new Promise((r) => setTimeout(r, 0));
+    assert.ok(root.text.includes('nicht zugeordnet') && root.text.includes('zählt noch nicht'), 'D19 hint');
+    assert.ok(root.text.includes('Brust') && root.text.includes('Keine Verbindung'), 'offline fallback + notice');
+    click(root, 'Körper'); await new Promise((r) => setTimeout(r, 0));
+    assert.ok(root.text.includes('kein Urteil'), 'mean needs 4');
+    const inputs = findAll(root, (e) => e.tag === 'input' && e.attrs.type === 'text');
+    assert.strictEqual(inputs.length, 7 + 6); // 7 weights, Taille Oberarm Oberschenkel kcal protein note
+    const set = (/** @type {number} */ i, /** @type {string} */ v) => inputs[i].l.input.forEach((/** @type {any} */ f) => f({ target: { value: v } }));
+    ['82,4', '82,1', '82,6', '82,2'].forEach((v, i) => set(i, v)); set(7, '84');
+    click(root, 'Paket speichern');
+    const bodyOp = enq.find((e) => e.t === 'body_week'); assert.ok(bodyOp, 'body_week enqueued');
+    assert.deepStrictEqual(bodyOp.p.weights, [82.4, 82.1, 82.6, 82.2, null, null, null]); assert.strictEqual(bodyOp.p.weekStart, '2026-11-06'); assert.strictEqual(bodyOp.p.waist, 84); assert.strictEqual(bodyOp.p.confirm, false);
+    assert.ok(root.text.includes('Gespeichert'));
+    click(root, 'Heute');
+    click(root, 'A ≥ 7 h'); click(root, '2 normal'); click(root, 'Los');
+    assert.deepStrictEqual(enq.find((e) => e.t === 'readiness').p, { sleep: 'A', energy: 2, flag: false, date: '2026-11-10' });
+    assert.ok(root.text.includes('A2') && root.text.includes('Training starten'));
+    click(root, 'Einstellungen'); assert.ok(root.text.includes('Offene Einträge') && root.text.includes('b1'));
+    // targets: every button has min-height 44+ (builder style), tab bar present
+    const small = findAll(root, (e) => e.tag === 'button' && !/min-height:(4[4-9]|[5-9]\d)px/.test(e.attrs.style || ''));
+    assert.strictEqual(small.length, 0, 'all buttons >= 44 px');
+    // B1: with ctx.shotOwnsBody the Koerper tab is only a note (TcShot is the single writer), no form, no body_week op
+    const root2 = new El('div'); const before = enq.length;
+    /** @type {any} */ (globalThis).setInterval = () => 0;
+    try { TcScreens.init({ ...ctx, root: root2, shotOwnsBody: true }); } finally { globalThis.setInterval = realSetInterval; }
+    click(root2, 'Körper'); await new Promise((r) => setTimeout(r, 0));
+    assert.strictEqual(findAll(root2, (e) => e.tag === 'input').length, 0, 'no form'); assert.ok(!findAll(root2, (e) => e.tag === 'button' && e.text.includes('Paket speichern')).length);
+    assert.ok(/Abschnitt/.test(root2.text) && root2.text.includes('Körper'), 'note points to the Körper section'); assert.strictEqual(enq.length, before);
+  });
+
+  if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
+  console.log('client_screens: all passed');
+})();

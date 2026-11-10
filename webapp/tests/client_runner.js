@@ -1,0 +1,379 @@
+// @ts-check
+'use strict';
+/** MIG-31 runner tests: state machine, op payloads (validated through ApiCore.validateOp), finish trigger, render. Usage: node tests/client_runner.js */
+const assert = require('assert');
+const TcRunner = require('../client/runner.js');
+const ApiCore = require('../server/api_core.js');
+const { parseWeight } = require('../rules/parseWeight.js');
+const { nextLoad } = require('../rules/nextLoad.js');
+const { topSetBackoff } = require('../rules/topSetBackoff.js');
+
+const L = TcRunner.logic;
+let failed = 0;
+/** @param {string} name @param {() => void} fn */
+function test(name, fn) { try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); } }
+
+const PARAMS = { 'weight.range.min': -100, 'weight.range.max': 500, 'backoff.pct.default': 0.88, 'backoff.pct.deviation': 0.85, 'top.reps.min': 4, 'top.reps.max': 6,
+  'backoff.reps.min': 8, 'backoff.reps.max': 10, 'backoff.sets': 2, 'rir.multi.min': 1, 'rir.multi.max': 2 };
+const SCHEMA = { params: PARAMS, rules: { parseWeight }, assistedIds: { ASSIST: true } };
+
+/** @param {any} boot */
+function mkDeps(boot) {
+  /** @type {Array<{opId:string, type:string, payload:any}>} */
+  const ops = [];
+  let n = 0, t = 1000000;
+  return { ops, deps: { enqueue: (/** @type {string} */ type, /** @type {any} */ payload) => { const op = { opId: 'op' + (++n), type, payload }; ops.push(op); return op; },
+    now: () => t, random: () => 0.5, rules: { parseWeight, nextLoad, topSetBackoff }, params: PARAMS, boot: boot || null }, tick: (/** @type {number} */ ms) => { t += ms; } };
+}
+/** Every enqueued op must pass the server validator. @param {any[]} ops */
+function validateAll(ops) {
+  ops.forEach((o) => { const v = ApiCore.validateOp({ opId: o.opId, type: o.type, payload: o.payload }, SCHEMA); assert.ok(v.ok, o.type + ' rejected: ' + JSON.stringify(v)); });
+}
+const opts = { gymId: 'gym100', timeBudgetMin: 60, date: '2026-11-10' };
+/** @type {any} */
+const PLAN = { sessionType: 'Push', blockWeek: 4, planItemId: 'P1', exercises: [
+  { exerciseId: 'BENCH', name: 'Barbell Bench Press', gymBound: false, topSet: true, plateStep: 2.5, repRange: { min: 4, max: 6 }, targetRir: { min: 0, max: 1 },
+    sets: [{ role: 'top', weightKg: 65, reps: 5 }, { role: 'backoff', weightKg: 57.5, reps: 9 }, { role: 'backoff', weightKg: 57.5, reps: 9 }] },
+  { kind: 'superset', parts: [{ exerciseId: 'LAT', name: 'KH-Seitheben' }, { exerciseId: 'FLY', name: 'Cable Fly', gymBound: true }],
+    rounds: [{ parts: [{ weightKg: 8, reps: 14 }, { weightKg: 15, reps: 12 }] }, { solo: true, parts: [{ weightKg: 8, reps: 14 }] }] },
+  { exerciseId: 'INCL', name: 'Unilateral Incline Press', gymBound: true, sets: [{ weightKg: 22.5, reps: 8 }, { weightKg: 22.5, reps: 8 }] },
+] };
+/** @param {any} boot */
+const fresh = (boot) => { const m = mkDeps(boot); return Object.assign(m, { st: L.buildState(PLAN, opts, m.deps) }); };
+/** Active row's cell (tests always have one). @param {any} st @param {number} i @param {number} [k] @returns {any} */
+function cell(st, i, k) { return /** @type {any} */ (L.activeRow(st.exercises[i])).cells[k || 0]; }
+/** Set RIR on every used cell of the active row. @param {any} st @param {number} i @param {number} rir */
+function tapRir(st, i, rir) { const r = /** @type {any} */ (L.activeRow(st.exercises[i])); r.cells.forEach((/** @type {any} */ c) => { c.rir = rir; }); }
+/** Finish an exercise completely. @param {any} m @param {number} i */
+function logAll(m, i) { while (L.activeIdx(m.st.exercises[i]) >= 0) { tapRir(m.st, i, 1); assert.ok(L.confirmRow(m.st, i, m.deps).ok); } }
+
+test('session_start payload validates and carries type/gym/budget', () => {
+  const m = fresh(null); L.enqueueStart(m.st, m.deps);
+  assert.strictEqual(m.ops[0].type, 'session_start'); validateAll(m.ops);
+  assert.strictEqual(m.ops[0].payload.sessionType, 'Push'); assert.strictEqual(m.ops[0].payload.timeBudgetMin, 60);
+});
+
+test('set OK needs RIR; set_log carries raw string + parsed value (D15, comma), validates, never blocks on text', () => {
+  const m = fresh(null);
+  assert.strictEqual(L.confirmRow(m.st, 0, m.deps).ok, false);
+  const c = cell(m.st, 0); c.weightRaw = '62,5'; tapRir(m.st, 0, 1);
+  const r = L.confirmRow(m.st, 0, m.deps);
+  assert.ok(r.ok); assert.strictEqual(m.ops.length, 1);
+  const p = m.ops[0].payload; assert.strictEqual(m.ops[0].type, 'set_log');
+  assert.strictEqual(p.weightRaw, '62,5'); assert.strictEqual(p.weightKg, 62.5); assert.strictEqual(p.weightParse, 'ok'); assert.strictEqual(p.setNo, 1); assert.strictEqual(p.role, 'top');
+  validateAll(m.ops);
+  const c2 = cell(m.st, 0); c2.weightRaw = 'Stufe 7'; tapRir(m.st, 0, 2);
+  assert.ok(L.confirmRow(m.st, 0, m.deps).ok); assert.strictEqual(m.ops[1].payload.weightParse, 'text'); assert.strictEqual(m.ops[1].payload.weightKg, ''); validateAll(m.ops);
+});
+
+test('top set triggers back-off suggestion on the pending back-off rows (RM-04)', () => {
+  const m = fresh(null);
+  cell(m.st, 0).weightRaw = '65'; tapRir(m.st, 0, 1); L.confirmRow(m.st, 0, m.deps);
+  assert.strictEqual(m.st.exercises[0].rows[1].cells[0].weightRaw, '57,5');
+  assert.ok(m.st.exercises[0].backoff);
+});
+
+test('rest timer runs from a stored end timestamp and survives JSON round trip', () => {
+  const m = fresh(null); cell(m.st, 0).weightRaw = '65'; tapRir(m.st, 0, 1); L.confirmRow(m.st, 0, m.deps);
+  const st2 = JSON.parse(JSON.stringify(m.st));
+  assert.strictEqual(L.restLeft(st2, m.deps.now()), 90); assert.strictEqual(L.restLeft(st2, m.deps.now() + 100000), 0);
+  L.addRest(st2, m.deps.now(), 30); assert.strictEqual(L.restLeft(st2, m.deps.now()), 120);
+});
+
+test('superset round: one OK -> two set_log (A1, A2) with own slotIds, group and round; solo round only A1', () => {
+  const m = fresh(null); const ex = m.st.exercises[1];
+  tapRir(m.st, 1, 1); assert.ok(L.confirmRow(m.st, 1, m.deps).ok);
+  assert.strictEqual(m.ops.length, 2);
+  assert.notStrictEqual(m.ops[0].payload.slotId, m.ops[1].payload.slotId);
+  assert.strictEqual(m.ops[0].payload.supersetGroup, ex.group); assert.strictEqual(m.ops[0].payload.round, 1); assert.strictEqual(m.ops[1].payload.exerciseId, 'FLY');
+  assert.strictEqual(m.ops[1].payload.newDevice, true); // gym-bound with no last entry -> New_Device default ja
+  validateAll(m.ops);
+  tapRir(m.st, 1, 0); L.confirmRow(m.st, 1, m.deps); assert.strictEqual(m.ops.length, 3);
+});
+
+test('skip set / skip exercise write set_skip (never set_log); skipped flag, validates', () => {
+  const m = fresh(null);
+  assert.ok(L.skipRow(m.st, 0, m.deps).ok); assert.strictEqual(m.ops[0].type, 'set_skip'); assert.strictEqual(m.st.exercises[0].rows[0].status, 'skipped');
+  assert.ok(L.skipExercise(m.st, 0, m.deps).ok); assert.strictEqual(m.ops.length, 3); assert.ok(m.ops.every((o) => o.type === 'set_skip'));
+  assert.strictEqual(L.activeIdx(m.st.exercises[0]), -1); validateAll(m.ops);
+  assert.strictEqual(L.skipExercise(m.st, 1, m.deps).ops.length, 3); // superset: round (2 cells) + solo round (1 cell)
+});
+
+test('add set -> set_add flagged unplanned; add exercise free text -> exerciseId "" + notes unmapped; alias hit maps', () => {
+  const m = fresh({ exerciseAlias: { 'triceps kickback': 'TRIKICK' } });
+  logAll(m, 2); L.addRow(m.st, 2); tapRir(m.st, 2, 1);
+  assert.ok(L.confirmRow(m.st, 2, m.deps).ok); const added = m.ops[m.ops.length - 1];
+  assert.strictEqual(added.type, 'set_add'); assert.strictEqual(added.payload.setNo, 3);
+  const ex = L.addExercise(m.st, { name: 'Neue Übung X', sets: 2, note: 'Gerät frei' }, m.deps);
+  assert.ok(ex && ex.unmapped); tapRir(m.st, 3, 2); L.confirmRow(m.st, 3, m.deps);
+  const u = m.ops[m.ops.length - 1]; assert.strictEqual(u.type, 'set_add'); assert.strictEqual(u.payload.exerciseId, ''); assert.strictEqual(u.payload.exerciseTyped, 'Neue Übung X');
+  assert.ok(u.payload.notes.startsWith('unmapped')); validateAll(m.ops);
+  const ex2 = L.addExercise(m.st, { name: ' Triceps Kickback ' }, m.deps);
+  assert.ok(ex2 && !ex2.unmapped); assert.strictEqual(ex2.parts[0].exerciseId, 'TRIKICK');
+  assert.strictEqual(L.addExercise(m.st, { name: '  ' }, m.deps), null);
+});
+
+test('edit writes set_edit with Supersedes_ID = S_ + opId; a second edit supersedes the first edit, not the original', () => {
+  const m = fresh(null);
+  cell(m.st, 0).weightRaw = '65'; tapRir(m.st, 0, 1); L.confirmRow(m.st, 0, m.deps);
+  const first = m.ops[0].opId;
+  assert.ok(L.startEdit(m.st, 0, 1)); cell(m.st, 0).weightRaw = '67,5';
+  assert.ok(L.confirmRow(m.st, 0, m.deps).ok);
+  const e1 = m.ops[m.ops.length - 1]; assert.strictEqual(e1.type, 'set_edit'); assert.strictEqual(e1.payload.supersedesId, 'S_' + first); assert.strictEqual(e1.payload.weightKg, 67.5);
+  assert.ok(L.startEdit(m.st, 0, 1)); L.confirmRow(m.st, 0, m.deps);
+  assert.strictEqual(m.ops[m.ops.length - 1].payload.supersedesId, 'S_' + e1.opId);
+  assert.ok(m.st.exercises[0].rows[0].corrected); validateAll(m.ops);
+  assert.strictEqual(L.startEdit(m.st, 0, 2), false); // pending rows are not editable
+});
+
+test('a skipped set can be corrected to done via set_edit', () => {
+  const m = fresh(null); L.skipRow(m.st, 0, m.deps); const sk = m.ops[0].opId;
+  assert.ok(L.startEdit(m.st, 0, 1)); tapRir(m.st, 0, 1); L.confirmRow(m.st, 0, m.deps);
+  assert.strictEqual(m.ops[1].type, 'set_edit'); assert.strictEqual(m.ops[1].payload.supersedesId, 'S_' + sk); validateAll(m.ops);
+});
+
+test('Gerät bekannt toggle: only for gym-bound singles; flips newDevice for the next sets', () => {
+  const m = fresh(null); const i = 2;
+  assert.strictEqual(m.st.exercises[i].parts[0].newDevice, true);
+  assert.strictEqual(L.setDeviceKnown(m.st, 0, true), false); // barbell: not gym-bound
+  assert.ok(L.setDeviceKnown(m.st, i, true)); tapRir(m.st, i, 1); L.confirmRow(m.st, i, m.deps);
+  assert.strictEqual(m.ops[0].payload.newDevice, false);
+  const m2 = fresh({ last: { INCL: { gym100: [{ Weight_Kg: 22.5, Reps: 8 }] } } });
+  assert.strictEqual(m2.st.exercises[2].parts[0].newDevice, false); // history at this gym -> known
+});
+
+test('finishDue edge cases (D31)', () => {
+  const m = fresh(null); const exs = m.st.exercises;
+  assert.strictEqual(L.finishDue(exs), false); // nothing logged yet
+  logAll(m, 0); logAll(m, 1);
+  assert.strictEqual(L.finishDue(exs), false); // last exercise: set 1 of 2 is active
+  tapRir(m.st, 2, 1); const r = L.confirmRow(m.st, 2, m.deps);
+  assert.ok(r.openFinish); assert.ok(m.st.finish.shown); // last set became active
+  assert.strictEqual(L.checkFinish(m.st), false); // never twice
+  assert.strictEqual(L.finishDue([]), false);
+  // single set, single exercise: not due at start, due once skipped
+  const one = mkDeps(null); const s1 = L.buildState({ exercises: [{ exerciseId: 'A', name: 'A', sets: [{ weightKg: 10, reps: 8 }] }] }, opts, one.deps);
+  assert.strictEqual(L.finishDue(s1.exercises), false);
+  // skipping the last set -> due (nothing pending)
+  assert.ok(L.skipRow(s1, 0, one.deps).ok); assert.strictEqual(L.allDone(s1.exercises), true);
+});
+
+test('skipping the second-to-last set makes the last set active -> sheet opens', () => {
+  const m = fresh(null); logAll(m, 0); logAll(m, 1);
+  const r = L.skipRow(m.st, 2, m.deps); assert.ok(r.openFinish);
+});
+
+test('adding a set after the sheet opened does not reopen it; session_finish carries sheet values; skipped sheet -> one empty finish', () => {
+  const m = fresh(null); L.enqueueStart(m.st, m.deps); logAll(m, 0); logAll(m, 1);
+  tapRir(m.st, 2, 1); assert.ok(L.confirmRow(m.st, 2, m.deps).openFinish);
+  const pf = L.parseFinishInput('62', 8); assert.ok(pf.ok);
+  const fin = L.saveFinish(m.st, /** @type {any} */ (pf), m.deps);
+  const op = /** @type {any} */ (m.ops.find((o) => o.opId === fin.opId)); assert.deepStrictEqual([op.type, op.payload.sessionMin, op.payload.sessionRpe, op.payload.status], ['session_finish', 62, 8, 'finished']);
+  L.addRow(m.st, 2); assert.strictEqual(L.checkFinish(m.st), false);
+  tapRir(m.st, 2, 1); L.confirmRow(m.st, 2, m.deps); // all done again; finish already sent -> no extra auto finish
+  assert.strictEqual(m.ops.filter((o) => o.type === 'session_finish').length, 1); validateAll(m.ops);
+  // skipped path
+  const k = fresh(null); L.enqueueStart(k.st, k.deps); logAll(k, 0); logAll(k, 1);
+  tapRir(k.st, 2, 1); L.confirmRow(k.st, 2, k.deps); assert.strictEqual(k.ops.filter((o) => o.type === 'session_finish').length, 0); // sheet shown, user skipped, one set left
+  tapRir(k.st, 2, 1); L.confirmRow(k.st, 2, k.deps);
+  const f = k.ops.filter((o) => o.type === 'session_finish'); assert.strictEqual(f.length, 1); assert.strictEqual(f[0].payload.sessionMin, ''); assert.strictEqual(f[0].payload.sessionRpe, ''); validateAll(k.ops);
+});
+
+test('finish input validation (5-240 min, RPE 1-10, both optional)', () => {
+  assert.strictEqual(L.parseFinishInput('', null).ok, true);
+  assert.strictEqual(L.parseFinishInput('4', null).ok, false); assert.strictEqual(L.parseFinishInput('241', null).ok, false); assert.strictEqual(L.parseFinishInput('abc', null).ok, false);
+  assert.strictEqual(L.parseFinishInput('60', 11).ok, false); assert.strictEqual(L.parseFinishInput(' 60 ', 10).ok, true);
+});
+
+test('prefill: plan weight wins; otherwise nextLoad from last rows; weight hints never block', () => {
+  const boot = { last: { INCL: { gym100: [{ Weight_Kg: 20, Weight_Raw: '20', Reps: 12, RIR: 1, Role: 'work' }, { Weight_Kg: 20, Weight_Raw: '20', Reps: 12, RIR: 1, Role: 'work' }] } }, plateSteps: { INCL: 2.5 } };
+  const m = mkDeps(boot);
+  const st = L.buildState({ exercises: [{ exerciseId: 'INCL', name: 'Incline', gymBound: true, repRange: { min: 8, max: 12 }, targetRir: { min: 0, max: 2 }, sets: [{ reps: 8 }, { weightKg: 30, reps: 8 }] }] }, opts, m.deps);
+  assert.strictEqual(st.exercises[0].rows[0].cells[0].weightRaw, '22,5'); // double progression: 20 + 2.5
+  assert.strictEqual(st.exercises[0].rows[1].cells[0].weightRaw, '30');
+  assert.match(st.exercises[0].src, /^zuletzt: 20 × 12 @ RIR 1/);
+  assert.match(L.weightHint('-20', m.deps), /Unterstützung/); assert.match(L.weightHint('Stufe 7', m.deps), /kein Zahlenwert/); assert.strictEqual(L.weightHint('62,5', m.deps), '');
+});
+
+test('render: escapes free text, no connectivity header, per-set dot only when unsaved, 64px OK, 48px targets', () => {
+  const m = fresh(null);
+  L.addExercise(m.st, { name: '<img src=x onerror=alert(1)>', sets: 1 }, m.deps);
+  const view = { now: m.deps.now(), ui: { sheet: '' }, pending: /** @type {Record<string,boolean>} */ ({}), rejected: /** @type {Record<string,boolean>} */ ({}) };
+  let html = L.renderHtml(m.st, view, m.deps);
+  assert.ok(!html.includes('<img src=x'), 'unescaped'); assert.ok(html.includes('&lt;img'));
+  assert.ok(!/offen|online|offline|Verbindung/i.test(html), 'D17: no connectivity header'); assert.ok(!html.includes('class="dw"'), 'no dot when saved');
+  assert.match(html, /\.ok\{[^}]*min-height:64px/); assert.match(html, /button\{[^}]*min-height:48px/);
+  m.st.cur = 0; tapRir(m.st, 0, 1); L.confirmRow(m.st, 0, m.deps);
+  view.pending[m.ops[0].opId] = true; html = L.renderHtml(m.st, view, m.deps); assert.ok(html.includes('class="dw"'));
+  view.pending = {}; view.rejected[m.ops[0].opId] = true; assert.ok(L.renderHtml(m.st, view, m.deps).includes('dot err'));
+  assert.ok(L.renderHtml(m.st, Object.assign({}, view, { ui: { sheet: 'finish' } }), m.deps).includes('Training abschließen'));
+  assert.ok(L.renderHtml(null, Object.assign({}, view, { startInfo: { hasPlan: false } }), m.deps).includes('Training starten'));
+});
+
+test('state survives JSON round trip (persisted via lsSet) and slotIds are stable', () => {
+  const m = fresh(null); const slots = m.st.exercises.flatMap((e) => e.parts.map((p) => p.slotId));
+  assert.strictEqual(new Set(slots).size, slots.length);
+  const back = JSON.parse(JSON.stringify(m.st)); assert.deepStrictEqual(back, m.st);
+});
+
+test('init glue: start() enqueues session_start, click handler logs a set, state is persisted and resumed', () => {
+  /** @type {Record<string,Function>} */ const handlers = {};
+  const root = /** @type {any} */ ({ innerHTML: '', addEventListener: (/** @type {string} */ n, /** @type {Function} */ f) => { handlers[n] = f; }, querySelector: () => null });
+  const store = new Map();
+  /** @type {any[]} */
+  const q = [];
+  /** @type {any} */ const ctx = { root, queue: { enqueue: (/** @type {string} */ type, /** @type {any} */ payload) => { const op = { opId: 'q' + (q.length + 1), type, payload }; q.push(op); return op; }, peek: () => q.slice(), rejected: () => [] },
+    kick: () => Promise.resolve(), lsGet: (/** @type {string} */ k) => store.get(k) || null, lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store.set(k, v); }, isoToday: () => '2026-11-10', bootstrap: () => ({ params: PARAMS, session: PLAN }) };
+  /** @type {any} */ (globalThis).Rules = { parseWeight, nextLoad, topSetBackoff };
+  TcRunner.init(ctx);
+  assert.ok(root.innerHTML.includes('Training starten'));
+  // D7: the start gate lives inside start() and fails closed (no canStart, or canStart refusing, never enqueues anything)
+  assert.strictEqual(/** @type {any} */ (TcRunner).start({ gymId: 'gym100', timeBudgetMin: 60 }), false);
+  /** @type {any} */ const gate = { ok: false, msg: 'Training gesperrt: test' };
+  ctx.canStart = () => gate;
+  TcRunner.init(ctx);
+  assert.strictEqual(/** @type {any} */ (TcRunner).start({ gymId: 'gym100', timeBudgetMin: 60 }), false);
+  assert.ok(root.innerHTML.includes('Training gesperrt: test')); assert.strictEqual(q.length, 0);
+  gate.ok = true;
+  assert.strictEqual(/** @type {any} */ (TcRunner).start({ gymId: 'gym100', timeBudgetMin: 60 }), true);
+  assert.strictEqual(q[0].type, 'session_start'); assert.ok(root.innerHTML.includes('Barbell Bench Press'));
+  const click = (/** @type {string} */ act) => handlers.click({ target: { closest: () => ({ dataset: { act, v: '1', part: '0', d: '1' } }) } });
+  click('rir'); click('ok');
+  assert.strictEqual(q[1].type, 'set_log'); validateAll(q);
+  const saved = JSON.parse(/** @type {string} */ (store.get('tc.runner.v1'))); assert.strictEqual(saved.exercises[0].rows[0].status, 'done');
+  delete /** @type {any} */ (globalThis).Rules;
+  const root2 = /** @type {any} */ ({ innerHTML: '', addEventListener: () => {}, querySelector: () => null });
+  TcRunner.init(Object.assign({}, ctx, { root: root2 })); assert.ok(root2.innerHTML.includes('Barbell Bench Press')); // resumed
+});
+
+
+// ---------- fix round A: glue harness ----------
+/** @param {{today?:string, gate?:any, checkText?:Function, safety?:any, boot?:any, store?:Map<string,string>}} [o] */
+function glue(o) {
+  const op = o || {};
+  /** @type {Record<string,Function>} */ const handlers = {};
+  let renders = 0; let html = '';
+  const root = /** @type {any} */ ({ addEventListener: (/** @type {string} */ n, /** @type {Function} */ f) => { handlers[n] = f; }, querySelector: () => null });
+  Object.defineProperty(root, 'innerHTML', { get: () => html, set: (v) => { html = v; renders++; } });
+  const store = op.store || new Map();
+  /** @type {any[]} */ const q = [];
+  /** @type {any} */ const ctx = { root, queue: { enqueue: (/** @type {string} */ type, /** @type {any} */ payload) => { const x = { opId: 'q' + (q.length + 1), type, payload }; q.push(x); return x; }, peek: () => q.slice(), rejected: () => [] },
+    kick: () => Promise.resolve(), lsGet: (/** @type {string} */ k) => store.get(k) || null, lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store.set(k, v); },
+    isoToday: () => op.today || '2026-11-10', bootstrap: () => op.boot || ({ params: PARAMS, session: PLAN }), canStart: () => op.gate || { ok: true } };
+  if (op.checkText) ctx.checkText = op.checkText;
+  if (op.safety) ctx.safetyState = () => op.safety;
+  /** @type {any} */ (globalThis).Rules = { parseWeight, nextLoad, topSetBackoff };
+  TcRunner.init(ctx);
+  /** @param {string} act @param {any} [extra] */
+  const click = (act, extra) => handlers.click({ target: { closest: () => ({ dataset: Object.assign({ act, v: '1', part: '0', d: '1' }, extra || {}) }) } });
+  const start = () => /** @type {any} */ (TcRunner).start({ gymId: 'gym100', timeBudgetMin: 60 });
+  return { ctx, q, store, click, start, html: () => html, renders: () => renders, handlers };
+}
+/** @type {Array<Promise<void>>} */
+const asyncTests = [];
+/** @param {Map<string,string>} store @returns {any} */
+function savedState(store) { return JSON.parse(/** @type {string} */ (store.get('tc.runner.v1'))); }
+
+test('fix A(a): start() while a session is active is a no-op (double tap, Heute start)', () => {
+  const g = glue();
+  assert.strictEqual(g.start(), true);
+  assert.strictEqual(g.start(), false);
+  assert.strictEqual(g.q.filter((x) => x.type === 'session_start').length, 1);
+  const sid = savedState(g.store).sessionId;
+  g.start(); assert.strictEqual(savedState(g.store).sessionId, sid);
+});
+
+test('fix A(b): stale session from an earlier day blocks sets, only "Einheit beenden" (session_finish aborted) remains', () => {
+  const g0 = glue({ today: '2026-11-09' }); g0.start();
+  const g = glue({ today: '2026-11-10', store: g0.store });
+  assert.ok(g.html().includes('Einheit beenden'));
+  g.click('rir'); g.click('ok'); g.click('skipset');
+  assert.deepStrictEqual(g.q.map((x) => x.type), []);
+  assert.strictEqual(g.start(), false);
+  g.click('abort');
+  assert.strictEqual(g.q.length, 1); assert.strictEqual(g.q[0].type, 'session_finish'); assert.strictEqual(g.q[0].payload.status, 'aborted');
+  validateAll(g.q);
+  assert.ok(!g0.store.get('tc.runner.v1')); assert.strictEqual(g.start(), true);
+});
+test('fix A(b): gate not ok at resume shows the gate message, blocks confirming, abort still works', () => {
+  const g0 = glue(); g0.start();
+  const g = glue({ store: g0.store, gate: { ok: false, msg: 'Rotes Warnsignal: gesperrt' } });
+  assert.ok(g.html().includes('Rotes Warnsignal: gesperrt')); assert.ok(g.html().includes('Einheit beenden'));
+  g.click('rir'); g.click('ok'); assert.strictEqual(g.q.length, 0);
+  g.click('abort'); assert.strictEqual(g.q[0].payload.status, 'aborted');
+});
+
+/** @type {any} */
+const LASTBOOT = { params: PARAMS, session: null, last: { BENCH: { gym100: [{ Weight_Kg: 65, Reps: 6, RIR: 0, Role: 'top' }, { Weight_Kg: 57.5, Reps: 10, RIR: 1, Role: 'backoff' }, { Weight_Kg: 57.5, Reps: 10, RIR: 1, Role: 'backoff' }] } } };
+/** @type {any} */
+const NOPLAN = { sessionType: 'Push', exercises: [{ exerciseId: 'BENCH', name: 'Bench', topSet: true, plateStep: 2.5, repRange: { min: 4, max: 6 }, targetRir: { min: 0, max: 1 },
+  sets: [{ role: 'top', reps: 5 }, { role: 'backoff', reps: 9 }, { role: 'backoff', reps: 9 }] }] };
+/** @param {any} safety @param {any} [plan] */
+function withSafety(safety, plan) { const m = mkDeps(LASTBOOT); /** @type {any} */ (m.deps).safety = safety; return L.buildState(plan || NOPLAN, opts, m.deps); }
+/** @param {any} st @param {number} i @returns {number} */
+function w(st, i) { return Number(st.exercises[0].rows[i].cells[0].weightRaw.replace(',', '.')); }
+const MOD_TOP = { modifier: { noTopSetIncrease: true, dropSetPerExercise: false }, noProgression: true, painMode: null };
+test('fix A(c): baseline nextLoad raises the top set (so the cap below is meaningful)', () => {
+  assert.ok(w(withSafety(null), 0) > 65);
+});
+test('fix A(c): noTopSetIncrease never suggests more than last top load, also for plan weights', () => {
+  assert.ok(w(withSafety(MOD_TOP), 0) <= 65);
+  const plan70 = JSON.parse(JSON.stringify(NOPLAN)); plan70.exercises[0].sets[0].weightKg = 70;
+  assert.strictEqual(w(withSafety(MOD_TOP, plan70), 0), 65);
+  assert.strictEqual(w(withSafety(null, plan70), 0), 70);
+});
+test('fix A(c): C3 (dropSetPerExercise) removes one set per exercise and holds the load', () => {
+  const c3 = { modifier: { noTopSetIncrease: true, dropSetPerExercise: true }, noProgression: true, painMode: null };
+  const st = withSafety(c3);
+  assert.strictEqual(st.exercises[0].rows.length, 2);
+  assert.ok(w(st, 0) <= 65 && w(st, 1) <= 57.5);
+  const one = JSON.parse(JSON.stringify(NOPLAN)); one.exercises[0].sets = [one.exercises[0].sets[0]];
+  assert.strictEqual(withSafety(c3, one).exercises[0].rows.length, 1);
+});
+test('fix A(c): pain mode caps every set at the last load (no progression)', () => {
+  const plan = JSON.parse(JSON.stringify(NOPLAN)); plan.exercises[0].sets[1].weightKg = 60;
+  const st = withSafety({ modifier: { noTopSetIncrease: false, dropSetPerExercise: false }, noProgression: true, painMode: { region: 'Knie' } }, plan);
+  assert.strictEqual(w(st, 1), 57.5);
+});
+test('fix A(c): runner reads ctx.safetyState() on start (glue); a stale-day modifier is ignored', () => {
+  const sess = { modifier: { noTopSetIncrease: true, dropSetPerExercise: true }, noProgression: true, painMode: null };
+  const g = glue({ boot: Object.assign({}, LASTBOOT, { session: NOPLAN }), safety: Object.assign({ date: '2026-11-10' }, sess) });
+  g.start(); assert.strictEqual(savedState(g.store).exercises[0].rows.length, 2);
+  const g2 = glue({ boot: Object.assign({}, LASTBOOT, { session: NOPLAN }), safety: Object.assign({ date: '2026-11-09' }, sess) });
+  g2.start(); assert.strictEqual(savedState(g2.store).exercises[0].rows.length, 3);
+});
+
+test('fix A(f): checkText red-flag hit on a new exercise name or note blocks adding and shows the fixed text', () => {
+  const g = glue({ checkText: (/** @type {string} */ t) => /brust/i.test(t) ? { blocked: true, branch: 'red_flag', lines: ['FIXTEXT Warnzeichen'] } : { blocked: false, branch: 'ok', lines: [] } });
+  g.start();
+  /** @type {Record<string,string>} */ const fields = { 'tcr-nn': 'Brustschmerz Übung', 'tcr-ns': '3', 'tcr-nt': '' };
+  /** @type {any} */ (g.ctx.root).querySelector = (/** @type {string} */ sel) => (sel.slice(1) in fields ? { value: fields[sel.slice(1)] } : null);
+  const n0 = savedState(g.store).exercises.length;
+  g.click('addex'); g.click('doadd');
+  assert.strictEqual(savedState(g.store).exercises.length, n0);
+  assert.ok(g.html().includes('FIXTEXT Warnzeichen'));
+  fields['tcr-nn'] = 'Curl'; fields['tcr-nt'] = 'Brust zieht'; g.click('doadd');
+  assert.strictEqual(savedState(g.store).exercises.length, n0);
+  fields['tcr-nt'] = ''; g.click('doadd');
+  assert.strictEqual(savedState(g.store).exercises.length, n0 + 1);
+});
+
+test('fix A(14): double tap on Überspringen skips only one set', () => {
+  const g = glue(); g.start(); g.click('skipset'); g.click('skipset');
+  assert.strictEqual(g.q.filter((x) => x.type === 'set_skip').length, 1);
+});
+
+asyncTests.push((async () => {
+  let resolveKick = () => {};
+  const g = glue(); g.start();
+  g.ctx.kick = () => new Promise((r) => { resolveKick = () => r(undefined); });
+  g.click('rir'); g.click('ok'); // kick pending
+  g.click('addex'); const before = g.renders();
+  resolveKick(); await new Promise((r) => setTimeout(r, 5));
+  try { assert.strictEqual(g.renders(), before); console.log('ok   fix A(10): post-kick refresh does not re-render while a sheet is open (typed values survive)'); }
+  catch (e) { failed++; console.log('FAIL fix A(10): post-kick refresh\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+
+Promise.all(asyncTests).then(() => {
+if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');
+});

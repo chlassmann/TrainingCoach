@@ -5,7 +5,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
     "lint": "eslint .",
-    "test": "node tests/run_goldens.js && node tests/check_volume_real_log.js && node tests/test_volume_adapter.js && node schema/test_schema.js && node schema/test_import.js && node tests/client_queue.js",
+    "test": "node tests/run_goldens.js && node tests/check_volume_real_log.js && node tests/test_volume_adapter.js && node schema/test_schema.js && node schema/test_import.js && node tests/client_queue.js && node tests/client_runner.js && node tests/client_screens.js && node tests/client_safety.js && node tests/client_shot.js",
     "build": "node build.mjs",
     "test:server": "node tests/server_core_test.js",
     "test:bundle": "node tests/test_bundle.js && node tests/client_build.js",

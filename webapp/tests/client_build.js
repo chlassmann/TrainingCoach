@@ -61,6 +61,26 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
     assert.ok(idx.includes("<?!= include('js/rules') ?>") && idx.includes("<?!= include('js/queue') ?>"));
     assert.ok(/name="viewport"/.test(idx));
   });
+  await test('all dist/js/*.html load into ONE browser-like context: every module defined with init, every include present in Index.html', () => {
+    const idx = read('Index.html');
+    const ctx = vm.createContext({ console, setTimeout, clearTimeout, localStorage: { getItem: () => null, setItem() {}, removeItem() {} } });
+    /** @type {Record<string,string>} */ const globalsOf = { queue: 'TcQueue', runner: 'TcRunner', screens: 'TcScreens', safety: 'TcSafety', shot: 'TcShot' };
+    for (const f of fs.readdirSync(path.join(DIST, 'js')).sort()) {
+      const name = f.replace(/\.html$/, '');
+      assert.ok(idx.includes("<?!= include('js/" + name + "') ?>"), f + ' is built but not included by Index.html');
+      vm.runInContext(read('js/' + f).replace(/^<script>\r?\n/, '').replace(/<\/script>\r?\n$/, ''), ctx, { filename: f });
+    }
+    for (const [name, g] of Object.entries(globalsOf)) {
+      const ok = vm.runInContext('typeof ' + g + " !== 'undefined' && typeof " + g + '.' + (name === 'queue' ? 'create' : 'init') + " === 'function'", ctx);
+      assert.ok(ok, g + ' missing or without ' + (name === 'queue' ? 'create' : 'init'));
+    }
+  });
+  await test('all dist/*.gs load into ONE Apps Script-like global scope without redeclaration errors', () => {
+    const stub = () => ({});
+    const ctx = vm.createContext({ console, Logger: { log() {} }, SpreadsheetApp: stub(), PropertiesService: stub(), LockService: stub(), CacheService: stub(), Session: stub(), HtmlService: stub(), ContentService: stub(), DriveApp: stub(), Utilities: stub() });
+    for (const f of fs.readdirSync(DIST).filter((n) => n.endsWith('.gs')).sort()) vm.runInContext(read(f), ctx, { filename: f });
+    assert.ok(vm.runInContext("typeof Rules === 'object' && typeof ApiCore === 'object' && typeof ScreensCore === 'object' && typeof api_batchWrite === 'function' && typeof api_weekVolume === 'function'", ctx));
+  });
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
   console.log('all client build tests passed');
 })();

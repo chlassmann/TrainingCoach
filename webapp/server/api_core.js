@@ -26,6 +26,7 @@ var ApiCore = (function () {
     Sessions: ['Date', 'Week_Start', 'Block_Week', 'Started_At', 'Ended_At', 'Time_Budget_Min', 'Session_Min', 'Session_RPE', 'Summary_Json', 'Rev'],
     Sets: ['Date', 'Week_Start', 'Set_No', 'Sets_Count', 'Exercise_Order', 'Weight_Kg', 'RIR', 'Round', 'New_Device', 'Deviation', 'Hard_Set', 'Block_Week', 'Written_At'],
     Readiness: ['Date', 'Flag', 'Adjustment_Json'],
+    BodyMetrics: ['Date', 'Week_Start', 'Weights_Json', 'Weight_Mean_Kg', 'Waist_cm', 'Arm_cm', 'Thigh_cm', 'Kcal_Avg', 'Protein_g_Avg', 'Photo'],
     OpsDedup: ['Result_Json', 'Processed_At'],
     AppLog: ['Ts', 'Context_Json', 'Schema_V'],
   };
@@ -38,7 +39,7 @@ var ApiCore = (function () {
   }
   var OP_TYPES = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'exercise_reorder', 'session_start',
     'session_finish', 'readiness', 'body_week', 'note', 'new_device_baseline', 'pref_save', 'proposal_decide', 'exercise_free_text'];
-  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'session_start', 'session_finish', 'readiness'];
+  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'session_start', 'session_finish', 'readiness', 'body_week'];
   var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
   var ROLES = ['top', 'backoff', 'work', 'warmup'];
   var CAP_ID = 64, CAP_TEXT = 200, CAP_NOTES = 500;
@@ -88,6 +89,7 @@ var ApiCore = (function () {
     var pl = op.payload;
     if (!pl || typeof pl !== 'object') return bad('VALIDATION', 'Payload fehlt.');
     var t = op.type;
+    if (t === 'body_week') return { ok: true, type: t, p: pl }; // validated in ScreensCore.planBodyWeek (needs the previous week)
     if (t === 'session_start') {
       if (!idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId fehlt.');
       if (!isIsoDate(pl.date)) return bad('VALIDATION', 'Datum muss JJJJ-MM-TT sein.');
@@ -175,8 +177,8 @@ var ApiCore = (function () {
   /**
    * Replay protection only covers the tail windows Api.gs reads (OpsDedup, Sets, Sessions, Readiness); replays older than those windows are
    * unsupported (queue ops are minutes/days old, not weeks). sessionIds/readinessIds undefined = check skipped (unit tests / legacy callers).
-   * @typedef {{opIds: Record<string,string|object>|Map<string,string|object>, naturalKeys?: Iterable<string>, sessionIds?: Iterable<string>, readinessIds?: Iterable<string>}} PlanState
-   * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string}} PlanCtx
+   * @typedef {{opIds: Record<string,string|object>|Map<string,string|object>, naturalKeys?: Iterable<string>, sessionIds?: Iterable<string>, readinessIds?: Iterable<string>, body?: Record<string,any>, bodyFailed?: Record<string,boolean>}} PlanState
+   * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any}} PlanCtx
    * @typedef {{opId:string, status:'acked'|'duplicate'|'rejected'|'failed', err?:{code:string,msg:string,retryable?:boolean}, stored?:any}} OpResult
    * @param {any[]} ops @param {PlanState} state @param {PlanCtx} ctx
    * @returns {{results:OpResult[], appends:Record<string,any[][]>, updates:Array<{tab:string,keyCol:string,key:string,values:Record<string,any>}>, dedupRows:any[][]}}
@@ -213,6 +215,24 @@ var ApiCore = (function () {
         }
         var p = v.p, t = v.type;
         /** @type {any} */ var stored;
+        if (t === 'body_week') { // ScreensCore.planBodyWeek validates (hard reject 30-200 kg, Friday week start, confirmable plausibility) and builds the row
+          state.body = state.body || {};
+          var bst = state.body[p.weekStart] || {};
+          if (state.bodyFailed && state.bodyFailed[p.weekStart]) { // the week could not be read: never accept blind (no supersede, no plausibility), retry later; nothing written
+            results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: ERR_MSG.INTERNAL, retryable: true } });
+            return;
+          }
+          if (bst.currentMetricId === 'B_' + opId) { results.push(dupResult(opId, t, { duplicateOf: 'metric_id', rowRef: { tab: 'BodyMetrics', id: bst.currentMetricId } })); return; } // retry after a crash between the BodyMetrics and OpsDedup appends: the row exists, do not supersede it with itself
+          if (!ctx.screensCore) { results.push({ opId: opId, status: 'rejected', err: { code: 'NOT_IMPLEMENTED', msg: ERR_MSG.NOT_IMPLEMENTED, retryable: false } }); return; }
+          var bw = ctx.screensCore.planBodyWeek(opId, p, bst, { weekOf: ctx.schema.rules.weekOf, nowIso: now });
+          if (!bw.ok) { results.push({ opId: opId, status: 'rejected', err: { code: (bw.err && bw.err.code) || 'VALIDATION', msg: (bw.err && bw.err.msg) || 'Ungültige Eingabe.', retryable: false } }); return; }
+          add('BodyMetrics', bw.row);
+          state.body[p.weekStart] = Object.assign({}, bst, { currentMetricId: bw.row.Metric_ID }); // a second op of the same week in this batch supersedes the first
+          known.set(opId, bw.stored);
+          dedupRows.push(toRow({ Op_ID: opId, Op_Type: t, Result_Json: JSON.stringify(bw.stored), Processed_At: now }, ctx.columns.OpsDedup));
+          results.push({ opId: opId, status: 'acked', stored: bw.stored });
+          return;
+        }
         var isSet = t === 'set_log' || t === 'set_edit' || t === 'set_skip' || t === 'set_add';
         if (isSet) {
           if (t === 'set_log' || t === 'set_add' || t === 'set_skip') {
@@ -270,7 +290,21 @@ var ApiCore = (function () {
     return { results: results, appends: appends, updates: updates, dedupRows: dedupRows };
   }
 
-  return { ERR_MSG: ERR_MSG, MAX_OPS: MAX_OPS, TYPED_COLUMNS: TYPED_COLUMNS, textColumns: textColumns, OP_TYPES: OP_TYPES, IMPLEMENTED: IMPLEMENTED, envelope: envelope, safeText: safeText, validateOp: validateOp, planBatch: planBatch, naturalKey: naturalKey, skipKey: skipKey, toRow: toRow };
+  /**
+   * Week starts (Fridays, ISO) of the body_week ops in a batch, so Api.gs reads only those weeks. Anything else is left out: planBatch then rejects
+   * that op alone, a malformed op must never make the read throw and stall the whole batch.
+   * @param {any[]} ops @param {(iso:string)=>string} weekOf @returns {string[]}
+   */
+  function bodyWeekStarts(ops, weekOf) {
+    /** @type {string[]} */ var out = [];
+    (Array.isArray(ops) ? ops : []).forEach(function (op) {
+      var ws = op && op.type === 'body_week' && op.payload && op.payload.weekStart;
+      if (typeof ws === 'string' && isIsoDate(ws) && weekOf(ws) === ws && out.indexOf(ws) < 0) out.push(ws);
+    });
+    return out;
+  }
+
+  return { bodyWeekStarts: bodyWeekStarts, ERR_MSG: ERR_MSG, MAX_OPS: MAX_OPS, TYPED_COLUMNS: TYPED_COLUMNS, textColumns: textColumns, OP_TYPES: OP_TYPES, IMPLEMENTED: IMPLEMENTED, envelope: envelope, safeText: safeText, validateOp: validateOp, planBatch: planBatch, naturalKey: naturalKey, skipKey: skipKey, toRow: toRow };
 })();
 
 if (typeof module !== 'undefined') module.exports = ApiCore;

@@ -248,5 +248,70 @@ test('textColumns: TYPED_COLUMNS matches tabs.json (id/enum/text -> plain text, 
   assert.ok(ApiCore.textColumns('Readiness', columns.Readiness).map((i) => columns.Readiness[i - 1]).includes('Readiness_ID'));
 });
 
+test('body_week via planBatch: row with BodyMetrics column count, replay is duplicate, same-week second op supersedes, Saturday start rejected', () => {
+  const ScreensCore = require('../server/screens_core.js');
+  const bctx = { ...ctx, screensCore: ScreensCore };
+  const mk = (/** @type {string} */ id, /** @type {any} */ over) => ({ opId: id, type: 'body_week', createdAt: NOW, payload: { weekStart: '2026-11-06', weights: [68.4, 68.5, null, 68.3, null, null, null], waist: 82, arm: null, thigh: null, kcalAvg: 2900, proteinAvg: 140, photo: false, ...over } });
+  const st = { ...emptyState(), body: {} };
+  const p1 = ApiCore.planBatch([mk('b1', {}), mk('b2', { waist: 81 }), mk('b3', { weekStart: '2026-11-07' })], st, bctx);
+  assert.deepStrictEqual(p1.results.map((r) => r.status), ['acked', 'acked', 'rejected']);
+  const rows = p1.appends.BodyMetrics;
+  assert.strictEqual(rows.length, 2);
+  assert.strictEqual(rows[0].length, columns.BodyMetrics.length);
+  assert.strictEqual(rows[1][columns.BodyMetrics.indexOf('Supersedes_ID')], 'B_b1');
+  applyPlan(p1, st);
+  const p2 = ApiCore.planBatch([mk('b1', {})], st, bctx);
+  assert.strictEqual(p2.results[0].status, 'duplicate');
+  assert.ok(!p2.appends.BodyMetrics);
+  const p3 = ApiCore.planBatch([mk('b9', {})], emptyState(), ctx);
+  assert.strictEqual(p3.results[0].status, 'rejected'); // no ScreensCore injected -> NOT_IMPLEMENTED, nothing written
+});
+
+
+test('bodyWeekStarts: only valid Friday ISO strings, deduplicated, never throws on junk', () => {
+  const mk = (/** @type {any} */ ws) => ({ opId: 'x', type: 'body_week', payload: { weekStart: ws } });
+  assert.deepStrictEqual(ApiCore.bodyWeekStarts([mk('2026-11-06'), mk('2026-11-06'), mk('2026-11-07'), mk(5), mk(null), null, { type: 'set_log' }, { type: 'body_week' }], weekOf), ['2026-11-06']);
+  assert.deepStrictEqual(ApiCore.bodyWeekStarts(/** @type {any} */ (undefined), weekOf), []);
+});
+
+test('every enum/bool value planBatch writes is accepted by the tabs.json validation (the AppLog Level bug class)', () => {
+  const ScreensCore = require('../server/screens_core.js');
+  const wp = ['1', '1,5x', '', '-5', '60/70', 'kein Plan'];
+  const ops = /** @type {any[]} */ ([
+    { opId: 's1', type: 'session_start', payload: { sessionId: 'SES9', date: '2026-11-10', sessionType: 'FullBody', gymId: 'gym80', timeBudgetMin: 60 } },
+    { opId: 'r1', type: 'readiness', payload: { sleep: 'C', energy: 3, flag: true, date: '2026-11-10' } },
+    { opId: 'f1', type: 'session_finish', payload: { sessionId: 'SES9', status: 'aborted', sessionMin: 40, sessionRpe: 7 } },
+    { opId: 'b1', type: 'body_week', payload: { weekStart: '2026-11-06', weights: [68.4], photo: true, source: 'screenshot' } },
+    setOp('k1', { status: 'skipped' }, 'set_skip'), setOp('k2', { setNo: 2 }, 'set_add'), setOp('k3', { setNo: 3, deviation: true, newDevice: true, role: 'warmup' }),
+    ...wp.map((w, i) => setOp('w' + i, { setNo: 10 + i, weightRaw: w })),
+  ]);
+  const st = { ...emptyState(), body: {}, sessionIds: ['SES9'] };
+  const plan = ApiCore.planBatch(ops, st, { ...ctx, screensCore: ScreensCore });
+  /** @type {Record<string, any[][]>} */ const ap = plan.appends;
+  assert.ok(ap.Sets.length >= 8 && ap.BodyMetrics.length === 1 && ap.Readiness.length === 1);
+  for (const tab of Object.keys(ap)) {
+    const spec = /** @type {any} */ (tabs.tabs.find((/** @type {any} */ t) => t.tab === tab));
+    for (const row of ap[tab]) spec.columns.forEach((/** @type {any} */ c, /** @type {number} */ i) => {
+      const v = row[i];
+      if (c.type === 'enum' && v !== '') assert.ok(c.enum.map(String).includes(String(v)), tab + '.' + c.name + ' = ' + v);
+      if (c.type === 'bool' && v !== '') assert.strictEqual(typeof v, 'boolean', tab + '.' + c.name + ' = ' + v);
+    });
+  }
+  for (const u of plan.updates) assert.ok(['open', 'finished', 'aborted'].includes(u.values.Status));
+});
+
+test('body_week: unreadable week -> failed+retryable, nothing written; crash-heal retry (own row is current) -> duplicate, no self-supersede', () => {
+  const ScreensCore = require('../server/screens_core.js');
+  const bctx = { ...ctx, screensCore: ScreensCore };
+  const op = { opId: 'bx', type: 'body_week', createdAt: NOW, payload: { weekStart: '2026-11-06', weights: [68.4], waist: null, arm: null, thigh: null, kcalAvg: null, proteinAvg: null, photo: false, source: 'manual' } };
+  const f = ApiCore.planBatch([op, setOp('ok1')], { ...emptyState(), body: {}, bodyFailed: { '2026-11-06': true } }, bbctx());
+  assert.deepStrictEqual(f.results.map((r) => r.status), ['failed', 'acked']);
+  assert.strictEqual(f.results[0].err && f.results[0].err.retryable, true);
+  assert.ok(!f.appends.BodyMetrics && !f.dedupRows.some((r) => r[0] === 'bx'));
+  const d = ApiCore.planBatch([op], { ...emptyState(), body: { '2026-11-06': { currentMetricId: 'B_bx' } } }, bbctx());
+  assert.strictEqual(d.results[0].status, 'duplicate'); assert.ok(!d.appends.BodyMetrics);
+  function bbctx() { return bctx; }
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('all server_core tests passed');

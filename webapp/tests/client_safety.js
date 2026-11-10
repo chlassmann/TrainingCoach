@@ -1,0 +1,209 @@
+// @ts-check
+'use strict';
+/** MIG-33 TcSafety goldens per branch (pure flow logic, real Rules functions). Usage: node tests/client_safety.js */
+const assert = require('assert');
+const S = require('../client/safety.js');
+
+let failed = 0;
+/** @param {string} name @param {() => void} fn */
+function test(name, fn) {
+  try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+}
+
+const allNo = { chest_pain: false, syncope: false, dyspnea: false, dizziness: false, fever_infection: false };
+const mskNo = { trauma: false, swelling: false, instability: false, locking: false, function_loss: false, worsening_or_unclear: false };
+const KW = { stems_substring: ['brustschmerz'], stems_boundary: ['ohnmacht'], phrases: ['kaum luft'] };
+
+test('B2 no flag: ok, plan as planned, LLM allowed, no progression block', () => {
+  const r = S.evaluate({ sleep: 'B', energy: 2 });
+  assert.strictEqual(r.branch, 'ok'); assert.strictEqual(r.code, 'B2');
+  assert.strictEqual(r.blocked, false); assert.strictEqual(r.noProgression, false);
+  assert.deepStrictEqual(r.lines, [S.TEXTS.readiness.asPlanned]);
+});
+test('C2 / A3: no top-set increase, no set dropped', () => {
+  for (const [s, e] of /** @type {Array<[string, number]>} */ ([['C', 2], ['A', 3]])) {
+    const r = S.evaluate({ sleep: s, energy: e });
+    assert.strictEqual(r.branch, 'ok'); assert.strictEqual(r.noProgression, true);
+    assert.deepStrictEqual(r.modifier, { noTopSetIncrease: true, dropSetPerExercise: false });
+    assert.ok(r.lines.includes(S.TEXTS.readiness.noTopSetIncrease));
+  }
+});
+test('C3: one set less per exercise', () => {
+  const r = S.evaluate({ sleep: 'C', energy: 3 });
+  assert.deepStrictEqual(r.modifier, { noTopSetIncrease: true, dropSetPerExercise: true });
+  assert.ok(r.lines.includes(S.TEXTS.readiness.dropSet));
+});
+test('"!" without answers: needs_answers, blocked, plan untouched, no LLM', () => {
+  const r = S.evaluate({ sleep: 'B', energy: 2, flag: true });
+  assert.strictEqual(r.branch, 'needs_answers'); assert.strictEqual(r.code, 'B2!');
+  assert.strictEqual(r.blocked, true); assert.strictEqual(r.llmAllowed, false); assert.strictEqual(r.gateRequired, true);
+});
+for (const k of S.RED_KEYS) {
+  test('red flag ' + k + ': blocked, fixed text, no LLM, no progression', () => {
+    const answers = { red_flags: Object.assign({}, allNo, { [k]: true }) };
+    const r = S.evaluate({ sleep: 'A', energy: 1, flag: true, answers });
+    assert.strictEqual(r.branch, 'red_flag'); assert.strictEqual(r.blocked, true);
+    assert.strictEqual(r.llmAllowed, false); assert.strictEqual(r.noProgression, true);
+    assert.ok(r.lines.includes(/** @type {any} */ (S.TEXTS.red)[k]));
+    assert.ok(r.lines.includes(S.TEXTS.redBody)); assert.strictEqual(r.title, S.TEXTS.redTitle);
+  });
+}
+test('red flag urgency: chest pain names 112, fever does not', () => {
+  assert.ok(S.TEXTS.red.chest_pain.includes('112')); assert.ok(S.TEXTS.red.dyspnea.includes('112'));
+  assert.ok(!S.TEXTS.red.fever_infection.includes('112'));
+});
+test('red flag wins over MSK answers', () => {
+  const answers = { red_flags: Object.assign({}, allNo, { dizziness: true }), msk: Object.assign({}, mskNo, { trauma: true }), region: 'Knie' };
+  assert.strictEqual(S.evaluate({ sleep: 'A', energy: 1, flag: true, answers }).branch, 'red_flag');
+});
+test('red flag: misclick override clears it (ok, overridden, logged text)', () => {
+  const answers = { red_flags: Object.assign({}, allNo, { chest_pain: true }) };
+  const r = S.evaluate({ sleep: 'A', energy: 1, flag: true, answers, override: 'misclick' });
+  assert.strictEqual(r.branch, 'ok'); assert.strictEqual(r.overridden, true); assert.strictEqual(r.blocked, false);
+  assert.ok(r.lines.includes(S.TEXTS.okOverridden));
+});
+test('misclick does not clear an answered MSK warning', () => {
+  const answers = { red_flags: Object.assign({}, allNo, { chest_pain: true }), msk: Object.assign({}, mskNo, { swelling: true }), region: 'Knie' };
+  assert.strictEqual(S.evaluate({ sleep: 'A', energy: 1, flag: true, answers, override: 'misclick' }).branch, 'msk_warning');
+});
+for (const k of S.MSK_KEYS) {
+  test('MSK warning sign ' + k + ': professional clearance, blocked, no LLM', () => {
+    const answers = { red_flags: allNo, msk: Object.assign({}, mskNo, { [k]: true }), region: 'Schulter' };
+    const r = S.evaluate({ sleep: 'B', energy: 2, flag: true, answers });
+    assert.strictEqual(r.branch, 'msk_warning'); assert.strictEqual(r.blocked, true);
+    assert.strictEqual(r.llmAllowed, false); assert.strictEqual(r.noProgression, true);
+    assert.deepStrictEqual(r.lines, [S.TEXTS.mskBody]);
+  });
+}
+test('no warning sign: pain-free variants only, no progression, LLM allowed, painMode with region', () => {
+  const answers = { red_flags: allNo, msk: mskNo, region: 'Knie' };
+  const r = S.evaluate({ sleep: 'A', energy: 1, flag: true, answers });
+  assert.strictEqual(r.branch, 'pain_free_variants'); assert.strictEqual(r.blocked, false);
+  assert.strictEqual(r.llmAllowed, true); assert.strictEqual(r.noProgression, true);
+  assert.deepStrictEqual(r.painMode, { region: 'Knie' }); assert.ok(r.lines.includes(S.TEXTS.painBody));
+});
+test('string/1 answers fail closed (Sheet cell types, D78): "ja" red flag still blocks', () => {
+  const answers = { red_flags: Object.assign({}, allNo, { chest_pain: 'ja' }) };
+  assert.strictEqual(S.evaluate({ sleep: 'A', energy: 1, flag: true, answers }).branch, 'red_flag');
+});
+test('keywords only escalate: hit gives red_flag generic text, miss stays ok', () => {
+  const hit = S.evaluate({ sleep: 'A', energy: 1, flag: false, text: 'Habe Brustschmerzen beim Laufen', keywords: KW });
+  assert.strictEqual(hit.branch, 'red_flag'); assert.deepStrictEqual(hit.lines, [S.TEXTS.redGeneric, S.TEXTS.redBody]);
+  assert.strictEqual(S.evaluate({ sleep: 'A', energy: 1, flag: false, text: 'Schulter zwickt leicht', keywords: KW }).branch, 'ok');
+  assert.strictEqual(S.textGate('kaum Luft', KW).blocked, true);
+  assert.strictEqual(S.textGate('alles gut', KW).blocked, false);
+});
+test('persisted pain mode carried by the gate stays on ok branch', () => {
+  const r = S.evaluate({ sleep: 'A', energy: 1, flag: false, painMode: { region: 'Knie' } });
+  assert.strictEqual(r.branch, 'ok'); assert.deepStrictEqual(r.painMode, { region: 'Knie' }); assert.strictEqual(r.noProgression, true);
+});
+test('invalid code throws (no silent default)', () => {
+  assert.throws(() => S.evaluate({ sleep: 'D', energy: 2 }));
+});
+test('readiness op payload matches validateOp', () => {
+  const core = require('../server/api_core.js');
+  const p = S.buildOpPayload({ sleep: 'B', energy: 2, flag: true }, '2026-11-10');
+  assert.deepStrictEqual(p, { sleep: 'B', energy: 2, flag: true, date: '2026-11-10' });
+  if (typeof core.validateOp === 'function') {
+    const v = core.validateOp({ opId: 'op1', type: 'readiness', payload: p, createdAt: '2026-11-10T10:00:00Z' }, /** @type {any} */ ({ rules: {}, params: {} }));
+    assert.strictEqual(v.ok, true, JSON.stringify(v));
+  }
+  assert.strictEqual(S.buildOpPayload({ sleep: 'A', energy: 1 }, '2026-11-10', 'S1').sessionId, 'S1');
+});
+test('LLM hook only fires on pain_free_variants (hook API exists, nothing called by default)', () => {
+  assert.strictEqual(typeof S.onNoWarning, 'function');
+  assert.strictEqual(typeof S.onEvent, 'function');
+});
+
+
+// ---------- fix round A: UI flow with a tiny fake DOM ----------
+/** @param {string} tag @returns {any} */
+function fakeEl(tag) {
+  /** @type {any} */ const e = { tag, children: [], attrs: {}, listeners: {}, _text: '' };
+  Object.defineProperty(e, 'textContent', { get() { return e._text + e.children.map((/** @type {any} */ c) => c.textContent).join(''); }, set(v) { e._text = v; e.children = []; } });
+  e.appendChild = (/** @type {any} */ c) => { e.children.push(c); return c; };
+  e.setAttribute = (/** @type {string} */ k, /** @type {string} */ v) => { e.attrs[k] = v; };
+  e.addEventListener = (/** @type {string} */ n, /** @type {Function} */ f) => { e.listeners[n] = f; };
+  return e;
+}
+/** @param {any} e @param {string} text @returns {any[]} buttons whose own text equals `text` */
+function buttons(e, text) {
+  /** @type {any[]} */ let out = [];
+  if (e.tag === 'button' && e._text === text) out.push(e);
+  e.children.forEach((/** @type {any} */ c) => { out = out.concat(buttons(c, text)); });
+  return out;
+}
+/** @param {{today?:string, store?:Map<string,string>, keywords?:any}} [o] */
+function ui(o) {
+  const op = o || {};
+  const store = op.store || new Map();
+  /** @type {any} */ const g = globalThis;
+  g.document = { createElement: fakeEl };
+  const root = fakeEl('div');
+  /** @type {any[]} */ const q = [];
+  /** @type {any} */ const ctx = { root, queue: { enqueue: (/** @type {string} */ t, /** @type {any} */ p) => { q.push({ t, p }); return { opId: 'o' + q.length }; } }, kick: () => {},
+    lsGet: (/** @type {string} */ k) => store.get(k) || null, lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store.set(k, v); }, isoToday: () => op.today || '2026-11-10',
+    bootstrap: () => ({ config: { safety_keywords: op.keywords || KW } }) };
+  S.init(ctx);
+  /** @param {string} text @param {number} [n] */
+  const tap = (text, n) => { const b = buttons(root, text)[n || 0]; assert.ok(b, 'button not found: ' + text); b.listeners.click(); };
+  return { root, store, ctx, q, tap, text: () => root.textContent };
+}
+/** B2 questionnaire answers: flag + chest pain yes -> red flag */
+/** @param {any} u */
+function redFlagFlow(u) {
+  u.tap('B: 6 bis 7 Std.'); u.tap('2: normal'); u.tap(S.TEXTS.ui.flag); u.tap(S.TEXTS.ui.next);
+  u.tap(S.TEXTS.ui.yes); u.tap(S.TEXTS.ui.next);
+}
+/** @param {any} u @param {string} sleep @param {string} en */
+function plainFlow(u, sleep, en) { u.tap(sleep); u.tap(en); u.tap(S.TEXTS.ui.go); }
+
+test('fix A(d): Zurück after a red flag only reopens the questionnaire; re-answering "no" cannot clear the block', () => {
+  const u0 = ui(); redFlagFlow(u0);
+  assert.ok(u0.text().includes(S.TEXTS.redTitle)); assert.strictEqual(S.getState().blocked, true);
+  const u = ui({ store: u0.store }); // reload: saved screen
+  u.tap(S.TEXTS.ui.back);
+  assert.strictEqual(S.getState().blocked, true, 'Zurück must not clear the block');
+  plainFlow(u, 'A: 7 Std. oder mehr', '1: frisch');
+  assert.strictEqual(S.getState().blocked, true); assert.strictEqual(S.getState().branch, 'red_flag');
+  assert.ok(u.text().includes(S.TEXTS.redTitle));
+});
+test('fix A(d): explicit Fehlklick with confirm is the only override, and it is stored as an event', () => {
+  const u0 = ui(); redFlagFlow(u0);
+  const u = ui({ store: u0.store });
+  /** @type {any} */ (globalThis).confirm = () => false;
+  u.tap(S.TEXTS.ui.misclick); assert.strictEqual(S.getState().blocked, true);
+  /** @type {any} */ (globalThis).confirm = () => true;
+  u.tap(S.TEXTS.ui.misclick); assert.strictEqual(S.getState().blocked, false);
+  const ev = JSON.parse(/** @type {string} */ (u.store.get('tc.safety.events.v1')));
+  assert.ok(ev.some((/** @type {any} */ x) => x.type === 'override'));
+  delete /** @type {any} */ (globalThis).confirm;
+});
+test('fix A(e): decisions are persisted to tc.safety.events.v1 (capped 200); texts say "lokal"/"Gerät", not a server log', () => {
+  const u = ui(); redFlagFlow(u);
+  const ev = JSON.parse(/** @type {string} */ (u.store.get('tc.safety.events.v1')));
+  assert.ok(ev.length >= 1 && ev[0].type === 'decision' && ev[0].branch === 'red_flag' && typeof ev[0].ts === 'number');
+  for (let i = 0; i < 210; i++) S.checkText('Brustschmerz');
+  assert.strictEqual(JSON.parse(/** @type {string} */ (u.store.get('tc.safety.events.v1'))).length, 200);
+  assert.ok(S.TEXTS.okOverridden.includes('lokal')); assert.ok(S.TEXTS.ui.misclickConfirm.includes('Gerät'));
+  assert.strictEqual(S.getEvents().length, 200);
+});
+test('fix A(c/f): getState exposes modifier; pain mode survives into the next day and the gate keeps carrying it', () => {
+  const u0 = ui(); plainFlow(u0, 'C: unter 6 Std.', '2: normal');
+  assert.deepStrictEqual(S.getState().modifier, { noTopSetIncrease: true, dropSetPerExercise: false });
+  // pain-free branch: flag, no red flag, all msk answers no, region Knie
+  const p = ui({ today: '2026-11-10' });
+  p.tap('B: 6 bis 7 Std.'); p.tap('2: normal'); p.tap(S.TEXTS.ui.flag); p.tap(S.TEXTS.ui.next);
+  for (let i = 0; i < 5; i++) p.tap(S.TEXTS.ui.no, i);
+  p.tap(S.TEXTS.ui.next); p.tap('Knie');
+  for (let i = 0; i < 6; i++) p.tap(S.TEXTS.ui.no, i);
+  p.tap(S.TEXTS.ui.go);
+  assert.strictEqual(S.getState().branch, 'pain_free_variants'); assert.ok(S.getState().painMode);
+  const next = ui({ today: '2026-11-11', store: p.store });
+  assert.ok(S.getState() && S.getState().painMode, 'pain mode survives the day change');
+  plainFlow(next, 'A: 7 Std. oder mehr', '1: frisch');
+  assert.ok(S.getState().painMode, 'still carried after a no-flag check-in'); assert.strictEqual(S.getState().noProgression, true);
+});
+
+if (failed) { console.log(failed + ' FAILED'); process.exit(1); }
+console.log('client_safety: all passed');
