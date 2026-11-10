@@ -2,7 +2,7 @@
  * MIG-08 import side: appends migration/out/<Tab>.csv rows to the Sheet tabs. Idempotent: rows whose key already exists are skipped.
  * Pure parts (parseCsv, planImport) run in Node; admin_importCsv needs Apps Script (DriveApp, SpreadsheetApp, LockService).
  */
-var IMPORT_ORDER = ['Gyms', 'Exercises', 'ExerciseMuscle', 'ExerciseAlias', 'GymEquipment', 'Principles', 'RuleParams',
+var IMPORT_ORDER = ['Gyms', 'Exercises', 'ExerciseMuscle', 'ExerciseAlias', 'EquipmentCatalog', 'GymEquipment', 'Principles', 'RuleParams',
   'WeekOverride', 'Sessions', 'Readiness', 'Sets', 'BodyMetrics'];
 
 /** RFC 4180 CSV parser (quotes, doubled quotes, CRLF, embedded newlines); strips a BOM. */
