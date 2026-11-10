@@ -29,7 +29,7 @@ SCHEMA_FILE = ROOT / "webapp" / "schema" / "tabs.json"
 IMPORT_TS = "2026-11-08T00:00:00+01:00"  # fixed: output must not depend on the clock
 
 OUT_TABS = ["Sets", "Sessions", "Readiness", "BodyMetrics", "WeekOverride", "GymEquipment",
-            "Exercises", "ExerciseMuscle", "ExerciseAlias", "Gyms", "Principles", "RuleParams"]
+            "Exercises", "ExerciseMuscle", "ExerciseAlias", "Gyms", "Principles", "RuleParams", "Preferences"]
 
 # Rebooking source: data/preferences.md "Wochenzaehlung" (decision 26.10.2026). Needs user confirmation (MIG-09).
 WEEK_OVERRIDES = [
@@ -325,6 +325,21 @@ def gym_equipment_rows():
                          "Present": r["Present"], "Notes": r.get("Notes", ""), "Source": r["Source"],
                          "Updated_At": r["Updated_At"], "Rev": 1})
     return rows
+
+
+# MIG-35: hard rule "Seitheben im Supersatz nur mit Kurzhanteln" (data/preferences.md, genannt 12.10. und 17.10.2026). Scope_Type 'family' is not in the
+# schema enum, so the rule is scoped per exercise id (non-dumbbell lateral raises). The gym100 Leg Extension/Curl quirk lives in Gyms.Quirks.
+PREFERENCE_SEED = [
+    {"Rule_ID": "PR_lateral_raise_db_cable", "Scope_Value": "EX_cable_lateral_raises"},
+    {"Rule_ID": "PR_lateral_raise_db_machine", "Scope_Value": "EX_machine_lateral_raise"},
+]
+
+
+def preference_rows():
+    return [{"Rule_ID": r["Rule_ID"], "Priority": "hard", "Scope_Type": "exercise", "Scope_Value": r["Scope_Value"], "Rule_Type": "pairing",
+             "Rule_Json": json.dumps({"in_superset": "dumbbell_only"}, separators=(",", ":")),
+             "Text_DE": "Seitheben im Supersatz nur mit Kurzhanteln (solo erlaubt)", "Stated_On": "2026-10-17", "Source": "migration",
+             "Active": True, "Supersedes": "", "Rev": 1} for r in PREFERENCE_SEED]
 
 
 def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMPORT_TS, columns=None, merges=None, equipment=None, principles_text=None, extra_names=None):
@@ -763,7 +778,7 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
 
     tabs = {"Sets": set_rows, "Sessions": session_rows, "Readiness": readiness_rows, "BodyMetrics": bm_rows,
             "WeekOverride": ov_rows, "Exercises": ex_rows, "ExerciseMuscle": em_rows, "ExerciseAlias": alias_rows,
-            "Gyms": gym_rows, "GymEquipment": gym_equipment_rows(),
+            "Gyms": gym_rows, "GymEquipment": gym_equipment_rows(), "Preferences": preference_rows(),
             "Principles": seed_rules.principles_from_text(principles_text) if principles_text else [],
             "RuleParams": seed_rules.rule_param_rows()}
 

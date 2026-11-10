@@ -289,6 +289,21 @@ class TestImport(unittest.TestCase):
         self.assertEqual(json.loads(gyms["GYM_ff"]["Brands"]), ["EGYM", "Hammer Strength", "Glutebuilder", "Technogym"])
         self.assertEqual(gyms["GYM_elz"]["Brands"], "")
 
+    def test_preferences_seed_has_hard_dumbbell_only_rules_in_schema_enums(self):
+        """MIG-35: Preferences had no seed, so the planner's superset rules were inactive on the real Sheet. Scope_Type 'family' is NOT in the schema enum: rules scope by exercise id."""
+        res = build([tt.COLUMNS])
+        prefs = res["tabs"]["Preferences"]
+        scoped = {r["Scope_Value"] for r in prefs if json.loads(r["Rule_Json"]).get("in_superset") == "dumbbell_only"}
+        self.assertEqual(scoped, {"EX_cable_lateral_raises", "EX_machine_lateral_raise"})
+        schema = json.load(open(ih.SCHEMA_FILE, encoding="utf-8"))
+        tabs = schema["tabs"] if isinstance(schema, dict) else schema
+        enums = {c["name"]: c.get("enum") for t in tabs if t["tab"] == "Preferences" for c in t["columns"] if c.get("enum")}
+        for r in prefs:
+            self.assertEqual((r["Priority"], r["Active"], r["Rev"]), ("hard", True, 1))
+            for k, allowed in enums.items():
+                self.assertIn(r[k], allowed, k)
+            self.assertTrue(r["Rule_ID"].startswith("PR_") and r["Text_DE"] and r["Stated_On"])
+
     def test_gym_equipment_seed_is_present_yes_with_unknown_default(self):
         res = build([tt.COLUMNS])
         items = res["tabs"]["GymEquipment"]

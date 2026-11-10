@@ -584,6 +584,27 @@ var TcRunner = (function () {
     return '';
   }
   /**
+   * Replan panel of the start view (MIG-35): estimate, warnings and the planner's PROPOSALS. Nothing is applied unless its button is on (user approval).
+   * @param {any} rp {busy, err, res, accepted} or null @returns {string}
+   */
+  function replanHtml(rp) {
+    if (!rp) return '';
+    if (rp.busy) return '<div class="mu" id="tcr-rp">Plane ...</div>';
+    if (rp.err) return '<div class="mu" id="tcr-rp" style="color:var(--rd)">' + esc(rp.err) + ' Du kannst trotzdem starten.</div>';
+    var r = rp.res; if (!r || !r.plan) return '';
+    var acc = rp.accepted || [];
+    var h = '<div id="tcr-rp"><div class="mu">' + esc(r.plan.sessionType) + ' · ' + (r.plan.exercises || []).length + ' Übungen · ca. ' + Math.round(r.estMin) + ' Min (Budget ' + Math.round(r.timeBudgetMin) + ')' +
+      (r.ok === false ? ' · Regelprüfung: nicht ok' : '') + '</div>';
+    (r.warnings || []).forEach(function (/** @type {any} */ w) { h += '<div class="mu" style="color:var(--am)">' + esc(w.msg || w.code) + '</div>'; });
+    (r.proposals || []).forEach(function (/** @type {any} */ p) {
+      var on = acc.indexOf(p.id) >= 0;
+      var imp = Object.keys(p.weekImpact || {}).map(function (k) { return k + ' ' + (p.weekImpact[k] > 0 ? '+' : '') + String(p.weekImpact[k]).replace('.', ','); }).join(', ');
+      h += '<button data-act="prop" data-id="' + esc(p.id) + '" class="' + (on ? 'on' : '') + '">' + (on ? '✓ ' : '') + esc(p.label || p.id) + (p.minSaved ? ' · −' + Math.round(p.minSaved) + ' Min' : '') + (imp ? ' · Woche: ' + esc(imp) : '') + '</button>';
+    });
+    return h + '</div>';
+  }
+
+  /**
    * Whole screen as HTML. No connectivity or timing header (D17): only the per-set dot.
    * @param {State|null} st @param {{now:number, ui:any, pending:Record<string,boolean>, rejected:Record<string,boolean>, startInfo?:any, blocked?:string}} view @param {Deps} deps @returns {string}
    */
@@ -591,10 +612,13 @@ var TcRunner = (function () {
     var head = '<style>' + CSS + '</style>';
     if (!st) {
       var si = view.startInfo || {};
+      var rp = view.ui.rp || null; var rin = (rp && rp.in) || null;
       return head + '<div class="tcr"><header><h1>Training</h1></header><main><div class="card"><h2>' + (si.hasPlan ? esc(si.title || 'Heutige Einheit') : 'Kein Plan geladen') + '</h2>' +
         '<div class="mu">' + (si.hasPlan ? esc(si.count + ' Übungen geplant') : 'Du kannst trotzdem starten und Übungen frei hinzufügen.') + '</div>' +
-        '<label class="mu" for="tcr-gym">Gym</label><input class="fld" id="tcr-gym" type="text" autocomplete="off" value="' + esc(si.gymId || '') + '" placeholder="Gym-ID">' +
-        '<label class="mu" for="tcr-bud">Zeitbudget (Min)</label><input class="fld" id="tcr-bud" type="text" inputmode="numeric" value="' + esc(si.budget || '') + '">' +
+        '<label class="mu" for="tcr-gym">Gym</label><input class="fld" id="tcr-gym" type="text" autocomplete="off" value="' + esc(rin ? rin.gym : (si.gymId || '')) + '" placeholder="Gym-ID">' +
+        '<label class="mu" for="tcr-bud">Zeitbudget (Min)</label><input class="fld" id="tcr-bud" type="text" inputmode="numeric" value="' + esc(rin ? rin.bud : (si.budget || '')) + '">' +
+        '<label class="mu" for="tcr-type">Einheit (leer = nächste der Rotation)</label><input class="fld" id="tcr-type" type="text" autocomplete="off" value="' + esc(rin ? rin.type : '') + '" placeholder="z. B. Pull, Legs A, Lower A">' +
+        '<div class="acts"><button data-act="replan">Neu planen</button></div>' + replanHtml(rp) +
         '<div class="mu" id="tcr-smsg" style="color:var(--rd)">' + esc(view.ui.startMsg || '') + '</div><button class="ok" data-act="start">Training starten</button></div></main></div>';
     }
     if (view.blocked) {
@@ -622,8 +646,8 @@ var TcRunner = (function () {
     var g = /** @type {any} */ (globalThis);
     /** @type {State|null} */
     var st = null;
-    /** @type {{sheet:string, rpe:number|null, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}}} */
-    var ui = { sheet: '', rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' } };
+    /** @type {{sheet:string, rpe:number|null, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any}} */
+    var ui = { sheet: '', rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null };
 
     function boot() {
       var b = ctx.bootstrap && ctx.bootstrap();
@@ -661,6 +685,26 @@ var TcRunner = (function () {
       /** @type {Record<string,boolean>} */ var rejected = {};
       try { ctx.queue.peek().forEach(function (/** @type {any} */ o) { pending[o.opId] = true; }); ctx.queue.rejected().forEach(function (/** @type {any} */ r) { rejected[r.op.opId] = true; }); } catch { /* no queue view */ }
       return { pending: pending, rejected: rejected };
+    }
+    var rpSeq = 0;
+    /** Ask the server planner; `accepted` = proposal ids the user approved. Form values live in ui.rp.in, so a re-render never loses them. @param {string[]} accepted @param {{gym:string,bud:string,type:string}} [planned] */
+    function replan(accepted, planned) {
+      var inp = planned || { gym: val('tcr-gym').trim(), bud: val('tcr-bud').trim(), type: val('tcr-type').trim() }; // a proposal toggle re-plans with the inputs it was shown for
+      var bud = Number(inp.bud);
+      if (!/^[A-Za-z0-9_\-:.]{1,64}$/.test(inp.gym) || !(bud >= 10 && bud <= 240)) { ui.rp = { in: inp, err: 'Gym und Zeitbudget (10–240 Min) angeben.', accepted: [] }; render(); return; }
+      var seq = ++rpSeq; var day = ctx.isoToday(); ui.rp = { in: inp, busy: true, accepted: accepted, day: day }; render();
+      /** @type {any} */ var p = { date: day, gymId: inp.gym, timeBudgetMin: Math.round(bud), accepted: accepted };
+      if (inp.type) p.sessionType = inp.type;
+      var done = function (/** @type {any} */ env) {
+        if (seq !== rpSeq || st) return; // superseded, or a session started meanwhile
+        if (env && env.ok && env.data && env.data.plan) {
+          // proposal ids are positional and the server rebuilds the chain on every call: keep only ids the server reports as applied
+          var applied = (env.data.proposals || []).filter(function (/** @type {any} */ x) { return x.applied; }).map(function (/** @type {any} */ x) { return x.id; });
+          ui.rp = { in: inp, res: env.data, accepted: accepted.filter(function (x) { return applied.indexOf(x) >= 0; }), day: day };
+        } else ui.rp = { in: inp, err: (env && env.err && env.err.msg) || 'Planer nicht erreichbar.', accepted: [], day: day };
+        render();
+      };
+      try { Promise.resolve(ctx.call('api_planDay', p)).then(done, function () { done(null); }); } catch { done(null); }
     }
     function startInfo() {
       var b = boot(); var plan = b && b.session;
@@ -707,7 +751,7 @@ var TcRunner = (function () {
       if (!(budget >= 10 && budget <= 240)) { ui.startMsg = 'Zeitbudget 10–240 Minuten.'; render(); return false; }
       ctx.lsSet(GYM_KEY, gymId);
       st = buildState(plan, { gymId: gymId, timeBudgetMin: Math.round(budget), date: ctx.isoToday() }, d);
-      ui = { sheet: '', rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' } };
+      ui = { sheet: '', rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null };
       enqueueStart(st, d);
       sync(false);
       return true;
@@ -735,7 +779,23 @@ var TcRunner = (function () {
       var t = ev.target && ev.target.closest && ev.target.closest('button'); if (!t) return;
       var act = t.dataset.act; if (!act) return;
       var d = deps();
-      if (act === 'start') { var gi = val('tcr-gym'), bi = val('tcr-bud'); start({ gymId: gi, timeBudgetMin: Number(bi) }); return; }
+      if (!st && act === 'replan') { replan([]); return; }
+      if (!st && act === 'prop') {
+        var cur = (ui.rp && ui.rp.accepted) || []; var pid = String(t.dataset.id || '');
+        if (!ui.rp || ui.rp.busy || !ui.rp.res) return;
+        var order = (ui.rp.res.proposals || []).map(function (/** @type {any} */ x) { return x.id; });
+        var pos = order.indexOf(pid); if (pos < 0) return;
+        // approving adds one id; withdrawing drops it AND every later id of the chain (later cuts were computed as if the earlier ones applied)
+        var next = cur.indexOf(pid) >= 0 ? cur.filter(function (/** @type {string} */ x) { return order.indexOf(x) < pos; }) : cur.concat([pid]);
+        replan(next, ui.rp.in); return;
+      }
+      if (act === 'start') {
+        var gi = val('tcr-gym').trim(), bi = val('tcr-bud').trim(), ti = val('tcr-type').trim(); var rp = ui.rp;
+        if (rp && rp.busy) { ui.startMsg = 'Plan wird berechnet, einen Moment.'; render(); return; }
+        // the approved plan is used only while the form still matches what was planned; otherwise the bootstrap plan applies
+        var fresh = rp && rp.res && rp.res.plan && rp.day === ctx.isoToday() && rp.in.gym === gi && rp.in.bud === bi && rp.in.type === ti;
+        start({ gymId: gi, timeBudgetMin: Number(bi), plan: fresh ? rp.res.plan : undefined }); return;
+      }
       if (!st) return;
       if (act === 'abort') { abortSession(st, d); clearSaved(); st = null; ui.sheet = ''; sync(false); return; }
       if (blockReason()) { render(); return; }

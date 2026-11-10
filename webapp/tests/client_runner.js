@@ -374,6 +374,95 @@ asyncTests.push((async () => {
   catch (e) { failed++; console.log('FAIL fix A(10): post-kick refresh\n     ' + (e instanceof Error ? e.stack : e)); }
 })());
 
+// ---- MIG-35 replan panel (start view): inputs -> api_planDay -> proposals with approval -> start with the approved plan ----
+/** Replan glue: fake api_planDay that applies accepted ids. @returns {any} */
+function replanGlue() {
+  const g = /** @type {any} */ (glue({ boot: { params: PARAMS, session: null } }));
+  /** @type {Record<string,string>} */ const fields = { 'tcr-gym': 'GYM_sheraton', 'tcr-bud': '45', 'tcr-type': 'Pull' };
+  /** @type {any} */ (g.ctx.root).querySelector = (/** @type {string} */ sel) => (sel.slice(1) in fields ? { value: fields[sel.slice(1)] } : null);
+  /** @type {any[]} */ const calls = [];
+  g.ctx.call = (/** @type {string} */ fn, /** @type {any} */ p) => {
+    calls.push({ fn, p });
+    const acc = p.accepted || [];
+    const plan = Object.assign({}, PLAN, { gymId: p.gymId, timeBudgetMin: p.timeBudgetMin, sessionType: p.sessionType || 'Pull', exercises: acc.includes('cut:INCL:1') ? [PLAN.exercises[0]] : PLAN.exercises });
+    const props = (/** @type {any} */ (g.props) || ((/** @type {string[]} */ a) => [{ id: 'cut:INCL:1', kind: 'time_cut', label: 'Incline: 1 Satz weniger', minSaved: 8, weekImpact: { Chest: -1 }, applied: a.includes('cut:INCL:1') }]))(acc);
+    const out = { ok: true, data: { ok: true, plan, gymId: p.gymId, timeBudgetMin: p.timeBudgetMin, estMin: acc.length ? 44 : 52, warnings: [{ code: 'w1', msg: 'Hinweis Eins' }], proposals: props, weekAfter: {} } };
+    return /** @type {any} */ (g).hold ? new Promise((res) => { /** @type {any} */ (g).release = () => res(out); }) : Promise.resolve(out);
+  };
+  return Object.assign(g, { fields, calls, props: null, hold: false, release: () => {} });
+}
+asyncTests.push((async () => {
+  const name = 'replan: click calls api_planDay with form values and shows estimate, proposal and warning; nothing accepted yet';
+  try {
+    const g = replanGlue(); g.click('replan'); await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(g.calls.length, 1); assert.strictEqual(g.calls[0].fn, 'api_planDay');
+    assert.deepStrictEqual([g.calls[0].p.gymId, g.calls[0].p.timeBudgetMin, g.calls[0].p.sessionType, g.calls[0].p.date, g.calls[0].p.accepted], ['GYM_sheraton', 45, 'Pull', '2026-11-10', []]);
+    const h = g.html(); assert.ok(h.includes('Incline: 1 Satz weniger') && h.includes('8 Min') && h.includes('Hinweis Eins') && h.includes('52'), h.slice(0, 300));
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+asyncTests.push((async () => {
+  const name = 'replan: approving a proposal re-plans with its id; start then uses the approved plan (not bootstrap session) and enqueues session_start';
+  try {
+    const g = replanGlue(); g.click('replan'); await new Promise((r) => setTimeout(r, 5));
+    g.click('prop', { id: 'cut:INCL:1' }); await new Promise((r) => setTimeout(r, 5));
+    assert.deepStrictEqual(g.calls[1].p.accepted, ['cut:INCL:1']);
+    assert.ok(g.html().includes('44'));
+    g.click('start');
+    const s = savedState(g.store);
+    assert.strictEqual(s.exercises.length, 1); assert.strictEqual(s.gymId, 'GYM_sheraton');
+    assert.strictEqual(g.q.filter((/** @type {any} */ x) => x.type === 'session_start').length, 1);
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+asyncTests.push((async () => {
+  const name = 'replan: toggling the same proposal off removes it; changing an input discards a stale plan; server error is shown, start stays possible';
+  try {
+    const g = replanGlue(); g.click('replan'); await new Promise((r) => setTimeout(r, 5));
+    g.click('prop', { id: 'cut:INCL:1' }); await new Promise((r) => setTimeout(r, 5));
+    g.click('prop', { id: 'cut:INCL:1' }); await new Promise((r) => setTimeout(r, 5));
+    assert.deepStrictEqual(g.calls[2].p.accepted, []);
+    g.fields['tcr-bud'] = '30'; g.click('start'); // budget changed after planning: plan must not be reused silently
+    assert.strictEqual(savedState(g.store).timeBudgetMin, 30); assert.strictEqual(savedState(g.store).exercises.length, 0, 'stale plan reused');
+    const e = replanGlue(); e.ctx.call = () => Promise.resolve({ ok: false, err: { code: 'PLAN_FAILED', msg: 'Kein Template' } });
+    e.click('replan'); await new Promise((r) => setTimeout(r, 5));
+    assert.ok(e.html().includes('Kein Template')); assert.ok(e.html().includes('data-act="start"'));
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+
+asyncTests.push((async () => {
+  const name = 'replan review: toggling off an earlier cut drops later chain ids; a toggle replans with the planned inputs, not the edited form; vanished ids are not re-sent';
+  try {
+    const g = replanGlue(); const tick = () => new Promise((r) => setTimeout(r, 5));
+    g.props = (/** @type {string[]} */ a) => [{ id: 'cut:X:1', kind: 'time_cut', label: 'c1', minSaved: 3, weekImpact: {}, applied: a.includes('cut:X:1') }, { id: 'cut:X:2', kind: 'time_cut', label: 'c2', minSaved: 3, weekImpact: {}, applied: a.includes('cut:X:2') }];
+    g.click('replan'); await tick(); g.click('prop', { id: 'cut:X:1' }); await tick(); g.click('prop', { id: 'cut:X:2' }); await tick();
+    assert.deepStrictEqual(g.calls[2].p.accepted, ['cut:X:1', 'cut:X:2']);
+    g.fields['tcr-bud'] = '60'; g.click('prop', { id: 'cut:X:1' }); await tick(); // off: cut 2 depends on it
+    assert.deepStrictEqual(g.calls[3].p.accepted, []); assert.strictEqual(g.calls[3].p.timeBudgetMin, 45);
+    g.props = () => [{ id: 'cut:Y:1', kind: 'time_cut', label: 'y', minSaved: 2, weekImpact: {}, applied: false }];
+    g.click('prop', { id: 'cut:X:2' }); await tick(); // answer no longer lists cut:X:2 -> must not stay accepted
+    g.click('prop', { id: 'cut:Y:1' }); await tick();
+    assert.deepStrictEqual(g.calls[5].p.accepted, ['cut:Y:1']);
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+asyncTests.push((async () => {
+  const name = 'replan review: stale response ignored, start while busy says so, plan from yesterday not reused';
+  try {
+    const g = replanGlue(); const tick = () => new Promise((r) => setTimeout(r, 5));
+    g.hold = true; g.click('replan'); const r1 = g.release; g.click('start');
+    assert.ok(g.html().includes('berechnet'), 'busy start gives feedback'); assert.strictEqual(g.q.length, 0);
+    g.fields['tcr-bud'] = '50'; g.click('replan'); const r2 = g.release;
+    r2(); await tick(); r1(); await tick(); // newest answer first, stale one later
+    assert.strictEqual(g.calls.length, 2); assert.ok(g.html().includes('Budget 50') && !g.html().includes('Budget 45'), 'stale answer must not overwrite');
+    g.fields['tcr-bud'] = '50';
+    g.hold = false; g.ctx.isoToday = () => '2026-11-11'; g.click('start'); // planned on 10.11., app open on 11.11.
+    assert.strictEqual(savedState(g.store).exercises.length, 0, 'old-day plan reused');
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+
 Promise.all(asyncTests).then(() => {
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');
 });
