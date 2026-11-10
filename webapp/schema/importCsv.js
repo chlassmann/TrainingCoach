@@ -4,6 +4,8 @@
  */
 var IMPORT_ORDER = ['Gyms', 'Exercises', 'ExerciseMuscle', 'ExerciseAlias', 'EquipmentCatalog', 'GymEquipment', 'Principles', 'RuleParams',
   'WeekOverride', 'Sessions', 'Readiness', 'Sets', 'BodyMetrics'];
+/** MIG-35 plan tabs (load with importPlanDryRun / importPlanApply). Same rules: keys already in the Sheet are skipped, never updated. */
+var PLAN_IMPORT_ORDER = ['Preferences', 'GymEquipment', 'PlanHorizon', 'PlanSessions'];
 
 /** RFC 4180 CSV parser (quotes, doubled quotes, CRLF, embedded newlines); strips a BOM. */
 function parseCsv(text) {
@@ -25,6 +27,8 @@ function parseCsv(text) {
 }
 
 var KEY_SEP_ = String.fromCharCode(1);
+/** Own-property lookup: keys such as 'constructor' must not match Object.prototype. */
+function own_(obj, k) { return Object.prototype.hasOwnProperty.call(obj, k); }
 var NUM_RE_ = /^-?\d+(\.\d+)?$/;
 
 /** Key part normalized the same way for CSV strings and Sheet cell values (numbers: 1, "1", "1.0", "01" all become "1"). */
@@ -44,20 +48,34 @@ function coerce_(v, type) {
 /** key spec "A+B" or "Set_ID (dedup Op_ID)" -> ['A','B'] / ['Set_ID'] */
 function keyColumns_(key) { return String(key).replace(/\s*\(.*\)\s*$/, '').split('+').map(function (s) { return s.trim(); }); }
 
+/** Column names where the CSV row differs from the Sheet row (both as displayed strings; Date objects compare by calendar day).
+ * ts columns and Rev are written by the app after import (audit metadata), so they are not compared. */
+function diffCols_(spec, csvRow, sheetRow) {
+  var out = [];
+  spec.columns.forEach(function (c, ix) {
+    if (c.type === 'ts' || c.name === 'Rev') return;
+    var sv = sheetRow[ix], a = String(coerce_(csvRow[ix], c.type)).replace(/\r\n/g, '\n').trim(), b;
+    if (sv instanceof Date) b = sv.getFullYear() + '-' + String(sv.getMonth() + 1).padStart(2, '0') + '-' + String(sv.getDate()).padStart(2, '0');
+    else b = sv === null || sv === undefined ? '' : String(sv).replace(/\r\n/g, '\n').trim();
+    if (a !== b) out.push(c.name);
+  });
+  return out;
+}
+
 /**
  * @param {{tab: string, key: string, columns: Array<{name: string}>}} spec
  * @param {string} csvText
- * @param {Object<string, boolean>} existing set of keys already in the tab (keys joined with '|')
- * @return {{rows: string[][], skipped: number, errors: string[], keys: string[]}} rows to append, in spec column order
+ * @param {Object<string, (boolean|Array)>} existing keys already in the tab (keys joined with KEY_SEP_); value = the Sheet row values, or true when unknown
+ * @return {{rows: string[][], skipped: number, errors: string[], keys: string[], changed: Array<{key: string, cols: string[]}>}} rows to append, in spec column order; changed = existing keys whose CSV content differs (not written)
  */
 function planImport(spec, csvText, existing) {
   var parsed = parseCsv(csvText), errors = [];
   var names = spec.columns.map(function (c) { return c.name; });
-  if (!parsed.length || parsed[0].join('|') !== names.join('|')) return { rows: [], skipped: 0, errors: [spec.tab + ': CSV header differs from spec'], keys: [] };
+  if (!parsed.length || parsed[0].join('|') !== names.join('|')) return { rows: [], skipped: 0, errors: [spec.tab + ': CSV header differs from spec'], keys: [], changed: [] };
   var kc = keyColumns_(spec.key).map(function (k) { return names.indexOf(k); });
   var opIx = /dedup Op_ID/.test(spec.key) ? names.indexOf('Op_ID') : -1; // second uniqueness key (Sets)
-  if (kc.indexOf(-1) >= 0) return { rows: [], skipped: 0, errors: [spec.tab + ': key column not in spec'], keys: [] };
-  var seen = {}, rows = [], keys = [], skipped = 0;
+  if (kc.indexOf(-1) >= 0) return { rows: [], skipped: 0, errors: [spec.tab + ': key column not in spec'], keys: [], changed: [] };
+  var seen = Object.create(null), rows = [], keys = [], skipped = 0, changed = [];
   for (var i = 1; i < parsed.length; i++) {
     var r = parsed[i];
     if (r.length === 1 && r[0] === '') continue; // blank line
@@ -70,10 +88,22 @@ function planImport(spec, csvText, existing) {
     var k = parts.join(KEY_SEP_), ok = opIx >= 0 && r[opIx] !== '' ? 'op' + KEY_SEP_ + r[opIx] : null;
     if (seen[k] || (ok && seen[ok])) { errors.push(spec.tab + ' line ' + (i + 1) + ': duplicate key ' + parts.join('|')); continue; }
     seen[k] = true; if (ok) seen[ok] = true;
-    if (existing[k] || (ok && existing[ok])) { skipped++; continue; }
+    var sheetRow = own_(existing, k) ? existing[k] : (ok && own_(existing, ok) ? existing[ok] : null);
+    if (sheetRow) {
+      var cols = Array.isArray(sheetRow) ? diffCols_(spec, r, sheetRow) : [];
+      if (cols.length) changed.push({ key: parts.join('|'), cols: cols });
+      skipped++; continue;
+    }
     rows.push(r.map(function (v, ix) { return coerce_(v, spec.columns[ix].type); })); keys.push(k); if (ok) keys.push(ok);
   }
-  return { rows: rows, skipped: skipped, errors: errors, keys: keys };
+  return { rows: rows, skipped: skipped, errors: errors, keys: keys, changed: changed };
+}
+
+/** Exactly one file named <tab>.csv in the folder; several files with the same name are an error (never pick one silently). */
+function pickCsvFile_(tab, files) {
+  if (!files.length) return { error: tab + '.csv missing in folder' };
+  if (files.length > 1) return { error: tab + '.csv: ' + files.length + ' files named ' + tab + '.csv in the folder, remove the extra copies' };
+  return { file: files[0] };
 }
 
 /**
@@ -83,6 +113,7 @@ function planImport(spec, csvText, existing) {
  * @param {{dryRun: (boolean|undefined)}=} opts
  */
 function admin_importCsv(folderId, opts) {
+  var order = (opts && opts.order) || IMPORT_ORDER;
   var schema = JSON.parse(SCHEMA_JSON);
   var ssId = PropertiesService.getScriptProperties().getProperty('TEST_SS_ID');
   if (!ssId) throw new Error('No sheet: run applySchema first');
@@ -91,22 +122,24 @@ function admin_importCsv(folderId, opts) {
   lock.waitLock(30000);
   try {
     var plans = [], errors = [];
-    IMPORT_ORDER.forEach(function (tab) {
+    order.forEach(function (tab) {
       var spec = schema.tabs.filter(function (t) { return t.tab === tab; })[0];
-      var it = folder.getFilesByName(tab + '.csv');
-      if (!it.hasNext()) { errors.push(tab + '.csv missing in folder'); return; }
+      var found = [], it = folder.getFilesByName(tab + '.csv');
+      while (it.hasNext()) found.push(it.next());
+      var pick = pickCsvFile_(tab, found);
+      if (pick.error) { errors.push(pick.error); return; }
       var sh = ss.getSheetByName(tab);
       var names = spec.columns.map(function (c) { return c.name; });
-      var existing = {}, last = sh.getLastRow();
+      var existing = Object.create(null), last = sh.getLastRow();
       if (last > 1) {
         var kcols = keyColumns_(spec.key).map(function (k) { return names.indexOf(k); });
         var opIx = /dedup Op_ID/.test(spec.key) ? names.indexOf('Op_ID') : -1;
         sh.getRange(2, 1, last - 1, names.length).getValues().forEach(function (r) {
-          existing[kcols.map(function (ix) { return normKey_(r[ix], spec.columns[ix].type); }).join(KEY_SEP_)] = true;
-          if (opIx >= 0 && r[opIx] !== '') existing['op' + KEY_SEP_ + r[opIx]] = true;
+          existing[kcols.map(function (ix) { return normKey_(r[ix], spec.columns[ix].type); }).join(KEY_SEP_)] = r;
+          if (opIx >= 0 && r[opIx] !== '') existing['op' + KEY_SEP_ + r[opIx]] = r;
         });
       }
-      var p = planImport(spec, it.next().getBlob().getDataAsString('UTF-8'), existing);
+      var p = planImport(spec, pick.file.getBlob().getDataAsString('UTF-8'), existing);
       errors = errors.concat(p.errors);
       plans.push({ tab: tab, sh: sh, spec: spec, plan: p });
     });
@@ -122,7 +155,7 @@ function admin_importCsv(folderId, opts) {
       });
       SpreadsheetApp.flush();
     }
-    plans.forEach(function (x) { report.tabs[x.tab] = { new_rows: x.plan.rows.length, skipped_existing: x.plan.skipped }; });
+    plans.forEach(function (x) { report.tabs[x.tab] = { new_rows: x.plan.rows.length, skipped_existing: x.plan.skipped, changed_total: x.plan.changed.length, changed_existing: x.plan.changed.slice(0, 50).map(function (c) { return c.key + ' [' + c.cols.join(', ') + ']'; }) }; });
     Logger.log(JSON.stringify(report, null, 1));
     return report;
   } finally { lock.releaseLock(); }
@@ -132,5 +165,8 @@ function admin_importCsv(folderId, opts) {
 var IMPORT_FOLDER_ID = 'PASTE_FOLDER_ID_HERE';
 function importDryRun() { return admin_importCsv(IMPORT_FOLDER_ID, { dryRun: true }); }
 function importApply() { return admin_importCsv(IMPORT_FOLDER_ID); }
+/** Plan tabs only (Preferences, GymEquipment, PlanHorizon, PlanSessions). Run importPlanDryRun first; importPlanApply twice must report 0 new rows. */
+function importPlanDryRun() { return admin_importCsv(IMPORT_FOLDER_ID, { dryRun: true, order: PLAN_IMPORT_ORDER }); }
+function importPlanApply() { return admin_importCsv(IMPORT_FOLDER_ID, { order: PLAN_IMPORT_ORDER }); }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { parseCsv: parseCsv, planImport: planImport, IMPORT_ORDER: IMPORT_ORDER };
+if (typeof module !== 'undefined' && module.exports) module.exports = { parseCsv: parseCsv, planImport: planImport, pickCsvFile_: pickCsvFile_, IMPORT_ORDER: IMPORT_ORDER, PLAN_IMPORT_ORDER: PLAN_IMPORT_ORDER };
