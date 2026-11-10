@@ -35,4 +35,5 @@
 **MIG-05 real Sheet (10.11.2026)**: kit run by user: `verifySchema` PASS (33/33 tabs, Sets 39 columns, 2nd run plans 0 ops). Test sheet id 1Z_UiehE7iZf9qBQhsbbU4ANA5IrL1jlnTBPOUzavEfg.
 **MIG-08 real Sheet (10.11.2026)**: `importApply` OK, 0 errors; all 12 tabs now match the CSV row counts (Sets 1180, Sessions 113, Alias 130 = 127 new + 3 seed). Second `importApply` confirmed by user: 0 new rows on every tab (idempotent). Enum-check delta not separately reviewed.
 **MIG-08 EquipmentCatalog (10.11.2026)**: generator `migration/make_equipment_catalog.py` (fc26a7c, reviewed); user ran dry run, apply, apply: success (235 rows, idempotent). Equipment_ID = slug of Manufacturer+Line+Model, frozen once imported.
-**Next**: check TAB-32/33 / `Gyms.Brands` data; Sheraton = Technogym only (user, 09.11.2026).
+**Gyms.Brands (10.11.2026)**: seed values (Sheraton = Technogym only, gym100 = Gym80, FF = 4 brands, Elz/fremd empty = unknown) came from the checked CSV via the idempotent import; not read back cell by cell. P1 real-Sheet work done.
+**Next**: P3 web app (MIG-30+), needs estimate and approval first.
