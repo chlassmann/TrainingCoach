@@ -34,4 +34,5 @@
 **MIG-13 (10.11.2026)**: `import_history.py` + `reconcile_report.py` rerun: volume (full history, last 8 weeks), sets per session, weight x reps: 0 differences; 436 legacy_exercise / 744 set rows. Flagged-row sign-off (F4, F6, F7) and equipment/draft reviews: user, during workouts (user, 10.11.2026).
 **MIG-05 real Sheet (10.11.2026)**: kit run by user: `verifySchema` PASS (33/33 tabs, Sets 39 columns, 2nd run plans 0 ops). Test sheet id 1Z_UiehE7iZf9qBQhsbbU4ANA5IrL1jlnTBPOUzavEfg.
 **MIG-08 real Sheet (10.11.2026)**: `importApply` OK, 0 errors; all 12 tabs now match the CSV row counts (Sets 1180, Sessions 113, Alias 130 = 127 new + 3 seed). Second `importApply` confirmed by user: 0 new rows on every tab (idempotent). Enum-check delta not separately reviewed.
+**MIG-08 EquipmentCatalog (10.11.2026)**: generator `migration/make_equipment_catalog.py` (fc26a7c, reviewed); user ran dry run, apply, apply: success (235 rows, idempotent). Equipment_ID = slug of Manufacturer+Line+Model, frozen once imported.
 **Next**: check TAB-32/33 / `Gyms.Brands` data; Sheraton = Technogym only (user, 09.11.2026).
