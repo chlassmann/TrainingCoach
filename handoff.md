@@ -1,21 +1,37 @@
-# Handoff index
-
-- **Web app (10.11.2026)**: block below. History: `docs/webapp/handoff/MIG-P1.md` (migration), `docs/webapp/handoff/P1.md` (design package), `docs/webapp/handoff/P0.md` (spikes).
-- Copilot-Logweg open items (publish, watcher, review of 89d82e7/9a19369): **ignored by user**, not tracked here.
-
-# Handoff web app (10.11.2026, on master, nothing pushed)
-
-**Done**: Web-app branch merged into master (963872e): design package, migration scripts (MIG-05..13), MIG-22 rule functions in JS with goldens (D62-D78), tsc strict + eslint + bundle build (D77, supersedes D39). Fresh-context code review high of the rule functions, fixes test-first (D78). K1 docs + test committed (47c2320). Worktree and branch deleted.
-**Decisions**: `docs/webapp/decided_rules.md` D1-D78 (re-read it, not the chat). D47: `/code-review high` declined for the early migration commits (MIG-05 kit, MIG-06, gym seeds): they stay unreviewed.
-**Verified**: on master: `python -I -m unittest discover -s tests` and `-s migration/tests` OK; `cd webapp && npm ci && npm run check` green (typecheck, eslint, goldens, real-log parity, schema test, bundle test); bundle loaded in headless Edge.
-**Not verified**: real Apps Script load; TAB-32/33 and `Gyms.Brands` on a real Sheet; the new seeds in a real Sheet; 64 high-confidence equipment rows one by one; rules-source numeric scan (MIG-22); Drive upload. No web app exists to run.
-
-**Open (waiting for you)**
+# Handoff index
+
+
+
+- **Web app (10.11.2026)**: block below. History: `docs/webapp/handoff/MIG-P1.md` (migration), `docs/webapp/handoff/P1.md` (design package), `docs/webapp/handoff/P0.md` (spikes).
+
+- Copilot-Logweg open items (publish, watcher, review of 89d82e7/9a19369): **ignored by user**, not tracked here.
+
+
+
+# Handoff web app (10.11.2026, on master, nothing pushed)
+
+
+
+**Done**: Web-app branch merged into master (963872e): design package, migration scripts (MIG-05..13), MIG-22 rule functions in JS with goldens (D62-D78), tsc strict + eslint + bundle build (D77, supersedes D39). Fresh-context code review high of the rule functions, fixes test-first (D78). K1 docs + test committed (47c2320). Worktree and branch deleted.
+
+**Decisions**: `docs/webapp/decided_rules.md` D1-D78 (re-read it, not the chat). D47: `/code-review high` declined for the early migration commits (MIG-05 kit, MIG-06, gym seeds): they stay unreviewed.
+
+**Verified**: on master: `python -I -m unittest discover -s tests` and `-s migration/tests` OK; `cd webapp && npm ci && npm run check` green (typecheck, eslint, goldens, real-log parity, schema test, bundle test); bundle loaded in headless Edge.
+
+**Not verified**: real Apps Script load; TAB-32/33 and `Gyms.Brands` on a real Sheet; the new seeds in a real Sheet; 64 high-confidence equipment rows one by one; rules-source numeric scan (MIG-22); Drive upload. No web app exists to run.
+
+
+
+**Open (waiting for you)**
+
 1. ~~MIG-11 Drive upload~~ done by user; `verify_manifest.py` on the Downloads copy: 44 files, 0 problems (10.11.2026). Frozen copies of muscle_map/current_cycle/plan_horizon/training_log differ from today's repo by design (upload snapshot 09.11.).
 2. ~~Real Apps Script load~~ done 10.11.2026: bundle (RULES_HASH c8656744...) pushed via clasp to the script project, `smoke` ran OK in the editor (user-confirmed). Smoke.gs is a throwaway in that project. Still open: TAB-32/33 / `Gyms.Brands` / new seeds on a real Sheet.
 3. ~~Coach review of draft goldens~~ done (4966528; no draft left).
-4. Deload prescription +3 reps (lower end of +3..5) is my assumption (D76).
-
+4. Deload prescription +3 reps (lower end of +3..5) is my assumption (D76).
+
+
+
 **MIG-13 (10.11.2026)**: `import_history.py` + `reconcile_report.py` rerun: volume (full history, last 8 weeks), sets per session, weight x reps: 0 differences; 436 legacy_exercise / 744 set rows. Flagged-row sign-off (F4, F6, F7) and equipment/draft reviews: user, during workouts (user, 10.11.2026).
 **MIG-05 real Sheet (10.11.2026)**: kit run by user: `verifySchema` PASS (33/33 tabs, Sets 39 columns, 2nd run plans 0 ops). Test sheet id 1Z_UiehE7iZf9qBQhsbbU4ANA5IrL1jlnTBPOUzavEfg.
-**Next**: seed import into that Sheet (MIG-08 `admin_importCsv`), then check TAB-32/33 / `Gyms.Brands` data; Sheraton = Technogym only (user, 09.11.2026).
+**MIG-08 real Sheet (10.11.2026)**: `importApply` OK, 0 errors; all 12 tabs now match the CSV row counts (Sets 1180, Sessions 113, Alias 130 = 127 new + 3 seed). Second `importApply` (must show 0 new rows) not yet confirmed. Enum-check delta not separately reviewed.
+**Next**: confirm 2nd `importApply` = 0 new rows, then check TAB-32/33 / `Gyms.Brands` data; Sheraton = Technogym only (user, 09.11.2026).
