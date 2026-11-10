@@ -30,6 +30,11 @@ function api_ping() {
   }, 'ping');
 }
 
+/** Editor entry (the editor shows no return values): select pingLog, Run, read the execution log. */
+function pingLog() {
+  Logger.log(JSON.stringify(api_ping()));
+}
+
 /** @param {string} sessionDate ISO yyyy-mm-dd @param {{buildId:string, schemaV:number}} clientVersion */
 function api_bootstrap(sessionDate, clientVersion) {
   return guard(function () {
@@ -109,6 +114,7 @@ function guard(fn, name) {
       if (r.err && r.err.code !== 'LOCK_BUSY') Api_log_('WARN', name, 'error ' + r.err.code, {});
     }
   } catch (e) {
+    console.error(name + ': ' + String(e && e.stack ? e.stack : e)); // Executions view works even when AppLog is unreachable (bad TEST_SS_ID, no access)
     Api_log_('ERROR', name, String(e && e.stack ? e.stack : e), {});
     env = Api_env_(false, null, { code: 'INTERNAL' }, true);
   }
@@ -127,15 +133,18 @@ function Api_log_(level, fn, message, ctx) {
     var sh = Api_ss_().getSheetByName('AppLog');
     if (!sh) return;
     var now = new Date().toISOString();
-    Api_append_(sh, [['L_' + now + '_' + Math.floor(Math.random() * 1e6), now, level, 'server', fn || '', String(message).slice(0, 2000), JSON.stringify(ctx || {}), BUILD_ID, SCHEMA_V]], 'AppLog');
+    Api_append_(sh, [['L_' + now + '_' + Math.floor(Math.random() * 1e6), now, String(level).toLowerCase(), 'server', fn || '', String(message).slice(0, 2000), JSON.stringify(ctx || {}), BUILD_ID, SCHEMA_V]], 'AppLog');
   } catch (e) { /* logging never breaks a call */ }
 }
 
 // ---------- Sheet helpers (bounded reads only) ----------
 
 function Api_ss_() {
-  var id = PropertiesService.getScriptProperties().getProperty('SHEET_ID');
-  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('TEST_SS_ID') || props.getProperty('SHEET_ID'); // TEST_SS_ID: same property the kit, import and crosscheck use
+  var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive(); // getActive() is null in a standalone script
+  if (!ss) throw new Error('No sheet: set script property TEST_SS_ID');
+  return ss;
 }
 function Api_sheet_(ss, name) {
   var sh = ss.getSheetByName(name);
