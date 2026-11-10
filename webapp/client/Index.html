@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trainingscoach</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 12px; font-size: 17px; color: #111; background: #fafafa; }
+  h1 { font-size: 20px; margin: 4px 0 8px; }
+  #status { padding: 10px 12px; background: #e8eef8; border-radius: 8px; margin-bottom: 8px; }
+  #status.warn { background: #fff1d6; }
+  .banner { padding: 10px 12px; border-radius: 8px; margin-bottom: 8px; background: #ffe0e0; }
+  .banner button { margin-left: 8px; }
+  button { font-size: 17px; padding: 12px 14px; margin: 4px 4px 4px 0; border-radius: 8px; border: 1px solid #889; background: #fff; min-height: 44px; }
+  button.primary { background: #1a4fa0; color: #fff; border-color: #1a4fa0; }
+  pre { white-space: pre-wrap; font-size: 13px; background: #fff; border: 1px solid #ddd; padding: 8px; border-radius: 6px; max-height: 40vh; overflow: auto; }
+  .muted { color: #667; font-size: 14px; }
+</style>
+</head>
+<body>
+<h1>Trainingscoach</h1>
+<div id="status" role="status">Offline-Warteschlange: 0 offen</div>
+<div id="banners"></div>
+<div id="bootstrapInfo" class="muted">Lade Plan ...</div>
+
+<p><a id="devToggle" href="#dev" class="muted">Dev-Panel</a></p>
+<div id="devPanel" hidden>
+  <h2>Testsätze (Entwickler)</h2>
+  <div class="muted">Counter: <span id="devCounter">0</span> · Session <span id="devSession"></span></div>
+  <button id="btnOne" class="primary">Testsatz erfassen</button>
+  <button id="btnTwenty">Alle 20 Testsätze</button>
+  <button id="btnFlush">Jetzt senden</button>
+  <button id="btnReplay">Gleiche Op-IDs erneut senden (Replay)</button>
+  <button id="btnReset">Counter zurücksetzen</button>
+  <pre id="devLog"></pre>
+</div>
+
+<?!= include('js/rules') ?>
+<?!= include('js/queue') ?>
+<script>
+(function () {
+  'use strict';
+  var BUILD_ID = '__BUILD_ID__';
+  var MIN_SCHEMA_V = 1; // lowest envelope schemaV this client understands (else CLIENT_STALE)
+  var CLIENT_SCHEMA_V = 1; // reported to the server in api_bootstrap
+  function isoToday() { var t = new Date(); return t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2); }
+  var TIMEOUT_MS = 25000;
+  var BOOT_KEY = 'tc.bootstrap.v1';
+  var DEV_COUNTER_KEY = 'tc.dev.counter';
+  var DEV_SENT_KEY = 'tc.dev.sent.v1';
+  var $ = function (id) { return document.getElementById(id); };
+
+  function banner(id, text, withReload) {
+    var el = $('banner-' + id);
+    if (!el) { el = document.createElement('div'); el.id = 'banner-' + id; el.className = 'banner'; $('banners').appendChild(el); }
+    el.textContent = text;
+    if (withReload) {
+      var b = document.createElement('button');
+      b.textContent = 'Neu laden';
+      b.onclick = function () {
+        if (queue.pending() > 0) { alert('Erst die Warteschlange leeren (' + queue.pending() + ' offen), sonst gehen keine Daten verloren, aber die neue Version wird erst danach geladen.'); return; }
+        location.reload();
+      };
+      el.appendChild(b);
+    }
+  }
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+  function logDev(msg) { var p = $('devLog'); p.textContent = new Date().toLocaleTimeString('de-DE') + ' ' + msg + '\n' + p.textContent; }
+
+  var queue = TcQueue.create({
+    buildId: BUILD_ID,
+    minSchemaV: MIN_SCHEMA_V,
+    rulesHash: (Rules && Rules.RULES_HASH) || '',
+    onChange: renderStatus,
+    onStorageError: function () { banner('storage', 'Speicher voll oder gesperrt: Offline-Warteschlange nur im Arbeitsspeicher, nicht neu laden.', false); },
+    onClientStale: function () { banner('stale', 'Neue Version verfügbar. Offene Einträge bleiben erhalten.', true); },
+    onBuildMismatch: function () { banner('build', 'Der Server hat eine neuere Version. Bitte neu laden, sobald die Warteschlange leer ist.', true); },
+    onRulesHashChanged: function () { logDev('Regeln geändert, lade Bootstrap neu'); bootstrap(); },
+    onRejected: function (e) { banner('rej', 'Ein Eintrag wurde vom Server abgelehnt: ' + ((e.err && e.err.msg) || 'unbekannt') + ' (' + queue.rejected().length + ' insgesamt)', false); },
+    onError: function (e) { $('status').classList.add('warn'); $('status').title = e.code + ': ' + e.msg; }
+  });
+
+  function renderStatus() {
+    var n = queue.pending();
+    $('status').textContent = 'Offline-Warteschlange: ' + n + ' offen';
+    $('status').classList.toggle('warn', n > 0);
+  }
+
+  /** Thin transport: google.script.run.api_batchWrite with a hard 25 s client timeout (FN-02). */
+  function transport(ops) {
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var timer = setTimeout(function () { if (!done) { done = true; reject(new Error('Zeitüberschreitung')); } }, TIMEOUT_MS);
+      google.script.run
+        .withSuccessHandler(function (env) { if (!done) { done = true; clearTimeout(timer); resolve(env); } })
+        .withFailureHandler(function (err) { if (!done) { done = true; clearTimeout(timer); reject(new Error((err && err.message) || 'Keine Verbindung')); } })
+        .api_batchWrite(ops, { buildId: BUILD_ID, schemaV: CLIENT_SCHEMA_V });
+    });
+  }
+  var auto = queue.startAutoFlush(transport);
+  window.addEventListener('online', function () { auto.kick(); });
+  setInterval(function () { if (queue.pending() > 0) auto.kick(); }, 30000);
+
+  function showBootstrap(env, cached) {
+    var d = env && env.data;
+    if (!cached && d && d.serverBuildId && d.serverBuildId !== BUILD_ID) banner('build', 'Der Server hat eine neuere Version. Bitte neu laden, sobald die Warteschlange leer ist.', true);
+    $('bootstrapInfo').textContent = d ? ('Plan geladen' + (cached ? ' (Zwischenspeicher, wird geprüft)' : '') + ' · Stand ' + (env.serverTs || '?')) : 'Kein Plan verfügbar';
+  }
+  function bootstrap() {
+    google.script.run
+      .withSuccessHandler(function (env) {
+        if (env && env.ok) { lsSet(BOOT_KEY, JSON.stringify(env)); showBootstrap(env, false); }
+        else if (env && env.err && env.err.code === 'CLIENT_STALE') { // never reload automatically: a non-empty queue must survive; the banner button reloads on demand
+          banner('stale', 'Neue Version verfügbar. Offene Einträge bleiben erhalten.', true);
+          $('bootstrapInfo').textContent = 'App veraltet, bitte neu laden.';
+        } else $('bootstrapInfo').textContent = 'Plan konnte nicht geladen werden: ' + ((env && env.err && env.err.msg) || 'Fehler');
+      })
+      .withFailureHandler(function () { $('bootstrapInfo').textContent += ' · offline, Zwischenspeicher aktiv'; })
+      .api_bootstrap(isoToday(), { buildId: BUILD_ID, schemaV: CLIENT_SCHEMA_V });
+  }
+  var cachedRaw = lsGet(BOOT_KEY);
+  if (cachedRaw) { try { showBootstrap(JSON.parse(cachedRaw), true); } catch (e) { /* ignore corrupt cache */ } }
+  bootstrap();
+  renderStatus();
+  if (queue.pending() > 0) auto.kick();
+
+  // ---- dev panel (?page=dev; the server passes `page` to the template, the hash #dev also works) ----
+  var page = '<?!= typeof page === "undefined" ? "" : String(page).replace(/[^a-z]/g, "") ?>';
+  function initDev() {
+    $('devPanel').hidden = false;
+    var iso = isoToday();
+    var sessionId = 'DEV-' + iso;
+    $('devToggle').hidden = true;
+    $('devSession').textContent = sessionId;
+    var counter = function () { return parseInt(lsGet(DEV_COUNTER_KEY) || '0', 10) || 0; };
+    var sent = function () { try { return JSON.parse(lsGet(DEV_SENT_KEY) || '[]'); } catch (e) { return []; } };
+    var showCounter = function () { $('devCounter').textContent = String(counter()); };
+    var addOne = function () {
+      var n = counter() + 1;
+      var op = queue.enqueue('set_log', { sessionId: sessionId, slotId: 'DEV-SLOT', date: iso, setNo: n, exerciseId: 'DEV-EX', exerciseOrder: 1, role: 'work', weightRaw: String(50 + (n % 5) * 2.5).replace('.', ','), reps: 8 + (n % 3), rir: 2 });
+      lsSet(DEV_COUNTER_KEY, String(n));
+      var list = sent(); list.push(op); lsSet(DEV_SENT_KEY, JSON.stringify(list));
+      showCounter(); logDev('Satz ' + n + ' eingereiht, op ' + op.opId.slice(0, 8));
+    };
+    $('btnOne').onclick = function () { addOne(); auto.kick(); };
+    $('btnTwenty').onclick = function () { for (var i = 0; i < 20; i++) addOne(); logDev('20 Sätze eingereiht (nicht gesendet, falls offline)'); auto.kick(); };
+    $('btnFlush').onclick = function () { auto.kick().then(function (r) { logDev('Senden: ' + JSON.stringify(r)); }); };
+    $('btnReplay').onclick = function () {
+      var list = sent(); var added = queue.replay(list);
+      logDev('Replay: ' + list.length + ' Op-IDs, ' + added + ' neu eingereiht'); auto.kick().then(function (r) { logDev('Senden: ' + JSON.stringify(r)); });
+    };
+    $('btnReset').onclick = function () { lsSet(DEV_COUNTER_KEY, '0'); lsSet(DEV_SENT_KEY, '[]'); showCounter(); };
+    showCounter();
+  }
+  $('devToggle').onclick = function (ev) { ev.preventDefault(); initDev(); };
+  if (page === 'dev' || location.hash === '#dev' || /[?&]page=dev/.test(location.search)) initDev();
+})();
+</script>
+</body>
+</html>

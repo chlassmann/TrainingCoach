@@ -1,0 +1,354 @@
+// MIG-30 Apps Script adapter (05 section 0, FN-01, FN-02). Pure logic lives in ApiCore (api_core.js); this file only does I/O.
+// All globals are prefixed Api_/api_ (one shared Apps Script global scope); public client functions are api_*; helpers start with Api_.
+var API_BOOTSTRAP_TTL_S = 21600;      // 6 h (CacheService max)
+var API_CACHE_CHUNK_CHARS = 30000;    // <= 90 KB UTF-8 worst case (3 bytes/char), key limit is 100 KB
+var API_SETS_WINDOW_ROWS = 800;       // MIG-03: never a full-sheet read; ~6 weeks of per-set rows
+var API_SESSIONS_WINDOW_ROWS = 200;
+var API_READINESS_WINDOW_ROWS = 60;
+var API_OPS_WINDOW_ROWS = 2000;
+// Replay protection (OpsDedup opIds, natural keys, Session_ID / Readiness_ID) only covers these tail windows. Replays older than the
+// windows are unsupported: queue ops are minutes/days old, not weeks. Natural-key window = Sets bootstrap window (800 rows).
+var API_NATKEY_WINDOW_ROWS = API_SETS_WINDOW_ROWS;
+var API_READINESS_DEDUP_ROWS = 200;
+
+function doGet(e) {
+  var t = HtmlService.createTemplateFromFile('Index');
+  t.page = (e && e.parameter && e.parameter.page) || '';
+  return t.evaluate().setTitle('Training Coach');
+}
+
+/** Template helper: <?!= include('js/rules') ?> */
+function include(name) {
+  return HtmlService.createHtmlOutputFromFile(name).getContent();
+}
+
+// ---------- public API (callable via google.script.run) ----------
+
+function api_ping() {
+  return guard(function () {
+    return { data: { pong: true, buildId: BUILD_ID, ownerConfigured: !!PropertiesService.getScriptProperties().getProperty('OWNER_EMAIL') } };
+  }, 'ping');
+}
+
+/** @param {string} sessionDate ISO yyyy-mm-dd @param {{buildId:string, schemaV:number}} clientVersion */
+function api_bootstrap(sessionDate, clientVersion) {
+  return guard(function () {
+    if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(sessionDate))) return { err: { code: 'VALIDATION', msg: 'Datum muss JJJJ-MM-TT sein.' } };
+    var key = 'bs:' + BUILD_ID + ':' + Api_dataVersion_() + ':' + sessionDate; // BUILD_ID: a new deploy never serves an old payload shape
+    var data = Api_cacheGet_(key);
+    if (!data) {
+      data = Api_buildBootstrap_(sessionDate);
+      Api_cachePut_(key, data);
+    }
+    data.serverBuildId = BUILD_ID;
+    data.minClientSchemaV = MIN_CLIENT_SCHEMA_V;
+    data.rulesHash = Rules.RULES_HASH;
+    data.schemaV = SCHEMA_V;
+    return { data: data };
+  }, 'bootstrap');
+}
+
+/** @param {Array<{opId:string,type:string,payload:object,createdAt?:string,baseRev?:number}>} ops max 20 @param {{buildId:string, schemaV:number}=} clientVersion optional; too old -> CLIENT_STALE, nothing is written */
+function api_batchWrite(ops, clientVersion) {
+  return guard(function () {
+    if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
+    if (!Array.isArray(ops) || ops.length === 0) return { err: { code: 'VALIDATION', msg: 'Keine Operationen übergeben.' } };
+    if (ops.length > ApiCore.MAX_OPS) return { err: { code: 'VALIDATION', msg: 'Maximal ' + ApiCore.MAX_OPS + ' Operationen pro Aufruf.' } };
+    var ss = Api_ss_();
+    // outside the lock: params + assisted ids, validation (a batch with nothing writable skips the lock)
+    var schema = Api_schema_(ss);
+    var anyValid = ops.some(function (op) { return ApiCore.validateOp(op, schema).ok; });
+    var lock = LockService.getScriptLock();
+    if (anyValid && !lock.tryLock(8000)) return { err: { code: 'LOCK_BUSY' }, retryable: true };
+    try {
+      var tabs = ['Sets', 'Sessions', 'Readiness', 'OpsDedup'];
+      var columns = {};
+      tabs.forEach(function (n) { columns[n] = Api_header_(Api_sheet_(ss, n)); });
+      var state = {
+        opIds: Api_knownOps_(Api_sheet_(ss, 'OpsDedup')),
+        naturalKeys: Api_naturalKeys_(Api_sheet_(ss, 'Sets'), columns.Sets, ops),
+        sessionIds: Api_columnTail_(Api_sheet_(ss, 'Sessions'), columns.Sessions, 'Session_ID', API_SESSIONS_WINDOW_ROWS),
+        readinessIds: Api_columnTail_(Api_sheet_(ss, 'Readiness'), columns.Readiness, 'Readiness_ID', API_READINESS_DEDUP_ROWS)
+      };
+      var plan = ApiCore.planBatch(ops, state, { columns: columns, schema: schema, nowIso: new Date().toISOString() });
+      var wrote = false;
+      Object.keys(plan.appends).forEach(function (tab) { // data first, then OpsDedup: a crash in between is healed by natural key / opId retry
+        var rows = plan.appends[tab];
+        if (rows.length) { Api_append_(Api_sheet_(ss, tab), rows, tab, columns[tab]); wrote = true; }
+      });
+      plan.updates.forEach(function (u) { if (Api_applyUpdate_(Api_sheet_(ss, u.tab), columns[u.tab] || Api_header_(Api_sheet_(ss, u.tab)), u)) wrote = true; });
+      if (plan.dedupRows.length) { Api_append_(Api_sheet_(ss, 'OpsDedup'), plan.dedupRows, 'OpsDedup', columns.OpsDedup); wrote = true; }
+      if (wrote) { Api_bumpVersion_(); SpreadsheetApp.flush(); }
+      return { data: { results: plan.results, dataVersion: Api_dataVersion_(), serverBuildId: BUILD_ID } };
+    } finally {
+      if (anyValid) { try { lock.releaseLock(); } catch (e) { /* not held */ } }
+    }
+  }, 'batchWrite');
+}
+
+// ---------- guard / envelope ----------
+
+/** Wraps a handler thunk returning {data}|{err:{code,msg?},retryable?}. Owner check, timing, AppLog, never throws. */
+function guard(fn, name) {
+  var t0 = Date.now();
+  var env;
+  try {
+    var owner = PropertiesService.getScriptProperties().getProperty('OWNER_EMAIL');
+    var email = '';
+    try { email = Session.getActiveUser().getEmail() || ''; } catch (e) { email = ''; }
+    if (!owner && name !== 'ping') { // fail closed; ping stays open so a missing setup can be diagnosed (ownerConfigured:false)
+      env = Api_env_(false, null, { code: 'FORBIDDEN', msg: 'Kein Zugriff: Die Script-Property OWNER_EMAIL ist nicht gesetzt. Bitte in den Projekteinstellungen setzen.' }, false);
+      Api_log_('WARN', name, 'OWNER_EMAIL not set, call refused', {});
+    } else if (owner && String(owner).toLowerCase() !== email.toLowerCase()) {
+      env = Api_env_(false, null, { code: 'FORBIDDEN' }, false);
+      Api_log_('WARN', name, 'forbidden call', {});
+    } else {
+      var r = fn() || {};
+      env = r.err ? Api_env_(false, null, r.err, !!r.retryable) : Api_env_(true, r.data, null, false);
+      if (r.err && r.err.code !== 'LOCK_BUSY') Api_log_('WARN', name, 'error ' + r.err.code, {});
+    }
+  } catch (e) {
+    Api_log_('ERROR', name, String(e && e.stack ? e.stack : e), {});
+    env = Api_env_(false, null, { code: 'INTERNAL' }, true);
+  }
+  var ms = Date.now() - t0;
+  if (ms > 2000) Api_log_('INFO', name, 'slow call', { ms: ms });
+  return env;
+}
+
+function Api_env_(ok, data, err, retryable) {
+  return ApiCore.envelope(ok, data, err, retryable, { schemaV: SCHEMA_V, rulesHash: Rules.RULES_HASH, nowIso: new Date().toISOString() });
+}
+
+/** Best effort: AppLog columns Log_ID, Ts, Level, Origin, Fn, Message, Context_Json, App_Version, Schema_V. */
+function Api_log_(level, fn, message, ctx) {
+  try {
+    var sh = Api_ss_().getSheetByName('AppLog');
+    if (!sh) return;
+    var now = new Date().toISOString();
+    Api_append_(sh, [['L_' + now + '_' + Math.floor(Math.random() * 1e6), now, level, 'server', fn || '', String(message).slice(0, 2000), JSON.stringify(ctx || {}), BUILD_ID, SCHEMA_V]], 'AppLog');
+  } catch (e) { /* logging never breaks a call */ }
+}
+
+// ---------- Sheet helpers (bounded reads only) ----------
+
+function Api_ss_() {
+  var id = PropertiesService.getScriptProperties().getProperty('SHEET_ID');
+  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
+}
+function Api_sheet_(ss, name) {
+  var sh = ss.getSheetByName(name);
+  if (!sh) throw new Error('tab missing: ' + name);
+  return sh;
+}
+function Api_header_(sh) {
+  return sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function (h) { return String(h).trim(); });
+}
+/** Header row + the last maxRows data rows in one getRangeList call. Returns {header, rows}. */
+function Api_readTail_(sh, maxRows) {
+  var lr = sh.getLastRow(), lc = sh.getLastColumn();
+  if (lr < 1 || lc < 1) return { header: [], rows: [] };
+  if (lr < 2) return { header: Api_header_(sh), rows: [] };
+  var start = Math.max(2, lr - maxRows + 1);
+  var rl = sh.getRangeList([sh.getRange(1, 1, 1, lc).getA1Notation(), sh.getRange(start, 1, lr - start + 1, lc).getA1Notation()]).getRanges();
+  return { header: rl[0].getValues()[0].map(function (h) { return String(h).trim(); }), rows: rl[1].getValues() };
+}
+/**
+ * Appends rows after the last data row. Grows the grid first (setValues beyond getMaxRows() throws; same approach as ensureGrid_ in schema/importCsv.js)
+ * and formats the string-like columns (ApiCore.textColumns, from tabs.json types) as plain text BEFORE setValues, so "52,5", "1/2" or "007" are stored raw.
+ * @param {string=} tab tab name (selects the text columns; omitted = no formatting) @param {string[]=} header header row (read from the sheet when omitted)
+ */
+function Api_append_(sh, rows, tab, header) {
+  if (!rows.length) return;
+  var start = sh.getLastRow() + 1, n = rows.length, w = rows[0].length;
+  var maxR = sh.getMaxRows(), maxC = sh.getMaxColumns();
+  if (maxC < w) sh.insertColumnsAfter(maxC, w - maxC);
+  if (maxR < start + n - 1) sh.insertRowsAfter(maxR, start + n - 1 - maxR);
+  if (tab) {
+    var cols = ApiCore.textColumns(tab, header || Api_header_(sh)).filter(function (c) { return c <= w; });
+    if (cols.length) sh.getRangeList(cols.map(function (c) { return sh.getRange(start, c, n, 1).getA1Notation(); })).setNumberFormat('@');
+  }
+  sh.getRange(start, 1, n, w).setValues(rows);
+}
+/** Values of one column over the tail window, as strings (replay protection for Session_ID / Readiness_ID). */
+function Api_columnTail_(sh, header, colName, maxRows) {
+  var t = Api_readTail_(sh, maxRows), i = t.header.length ? t.header.indexOf(colName) : header.indexOf(colName);
+  if (i < 0) return [];
+  return t.rows.map(function (r) { return String(r[i]); }).filter(function (v) { return v !== ''; });
+}
+function Api_knownOps_(sh) {
+  var t = Api_readTail_(sh, API_OPS_WINDOW_ROWS);
+  var m = {};
+  t.rows.forEach(function (r) { if (r[0] !== '' && r[2] !== '') m[String(r[0])] = r[2]; }); // only ops with a stored result_json count as known
+  return m;
+}
+/** Natural keys of the sessions touched by set_log/set_add/set_skip ops, from the tail window of Sets (API_NATKEY_WINDOW_ROWS). */
+function Api_naturalKeys_(sh, header, ops) {
+  var sessions = {};
+  ops.forEach(function (op) {
+    if (op && (op.type === 'set_log' || op.type === 'set_add' || op.type === 'set_skip') && op.payload && op.payload.sessionId) sessions[String(op.payload.sessionId)] = true;
+  });
+  if (!Object.keys(sessions).length) return [];
+  var t = Api_readTail_(sh, API_NATKEY_WINDOW_ROWS);
+  var iS = header.indexOf('Session_ID'), iSl = header.indexOf('Slot_ID'), iN = header.indexOf('Set_No'), iSt = header.indexOf('Status');
+  var keys = [];
+  t.rows.forEach(function (r) {
+    if (sessions[String(r[iS])] && r[iN] !== '') keys.push((r[iSt] === 'skipped' ? 'skip:' : '') + r[iS] + '|' + r[iSl] + '|' + r[iN]); // skip: namespace = ApiCore.skipKey
+  });
+  return keys;
+}
+function Api_applyUpdate_(sh, header, u) {
+  var lr = sh.getLastRow();
+  if (lr < 2) return false;
+  var kc = header.indexOf(u.keyCol) + 1;
+  var col = sh.getRange(2, kc, lr - 1, 1).getValues();
+  for (var i = 0; i < col.length; i++) {
+    if (String(col[i][0]) === u.key) {
+      Object.keys(u.values).forEach(function (k) {
+        var c = header.indexOf(k) + 1;
+        if (c > 0) sh.getRange(i + 2, c).setValue(u.values[k]);
+      });
+      return true;
+    }
+  }
+  return false; // session row not found: nothing to update (client retries stay idempotent)
+}
+function Api_schema_(ss) {
+  var rp = Api_readTail_(Api_sheet_(ss, 'RuleParams'), 500);
+  var params = Api_params_(rp);
+  var ex = Api_readTail_(Api_sheet_(ss, 'Exercises'), 1000);
+  var assisted = {};
+  Rules.tableObjects({ header: ex.header, rows: ex.rows }).forEach(function (r) {
+    if (r.Assisted_OK === true || String(r.Assisted_OK).toUpperCase() === 'TRUE') assisted[String(r.Exercise_ID)] = true;
+  });
+  return { params: params, rules: { parseWeight: Rules.parseWeight, applyReadiness: Rules.applyReadiness, weekOf: Rules.weekOf }, assistedIds: assisted };
+}
+function Api_params_(table) {
+  var p = {};
+  if (!table.header.length) return p;
+  Rules.tableObjects(table).forEach(function (r) {
+    if (r.Status !== '' && r.Status !== 'active') return;
+    var n = Number(r.Value);
+    p[String(r.Param_ID)] = isNaN(n) ? r.Value : n;
+  });
+  return p;
+}
+
+// ---------- data version + chunked cache ----------
+
+function Api_dataVersion_() {
+  var c = CacheService.getScriptCache();
+  var v = c.get('dataVersion');
+  if (!v) { v = String(Date.now()); c.put('dataVersion', v, API_BOOTSTRAP_TTL_S); }
+  return v;
+}
+function Api_bumpVersion_() {
+  CacheService.getScriptCache().put('dataVersion', String(Date.now()) + Math.floor(Math.random() * 1000), API_BOOTSTRAP_TTL_S);
+}
+function Api_cachePut_(key, obj) {
+  try {
+    var s = JSON.stringify(obj), n = Math.ceil(s.length / API_CACHE_CHUNK_CHARS), all = {};
+    if (n > 40) return; // too big to be worth caching; skip rather than fail
+    for (var i = 0; i < n; i++) all[key + ':' + i] = s.slice(i * API_CACHE_CHUNK_CHARS, (i + 1) * API_CACHE_CHUNK_CHARS);
+    all[key + ':n'] = String(n);
+    CacheService.getScriptCache().putAll(all, API_BOOTSTRAP_TTL_S);
+  } catch (e) { /* cache is best effort */ }
+}
+function Api_cacheGet_(key) {
+  try {
+    var c = CacheService.getScriptCache(), n = Number(c.get(key + ':n'));
+    if (!n) return null;
+    var keys = [];
+    for (var i = 0; i < n; i++) keys.push(key + ':' + i);
+    var got = c.getAll(keys), s = '';
+    for (var j = 0; j < n; j++) { if (got[keys[j]] == null) return null; s += got[keys[j]]; }
+    return JSON.parse(s);
+  } catch (e) { return null; }
+}
+
+// ---------- bootstrap (FN-01) ----------
+
+function Api_isTrue_(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
+
+function Api_buildBootstrap_(sessionDate) {
+  var ss = Api_ss_();
+  var tz = ss.getSpreadsheetTimeZone();
+  var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
+  var opt = function (name, n) { var sh = ss.getSheetByName(name); return sh ? Api_readTail_(sh, n) : { header: [], rows: [] }; };
+  var rp = opt('RuleParams', 500), gyms = opt('Gyms', 50), ex = opt('Exercises', 1000), al = opt('ExerciseAlias', 2000), em = opt('ExerciseMuscle', 3000);
+  var sets = opt('Sets', API_SETS_WINDOW_ROWS), sess = opt('Sessions', API_SESSIONS_WINDOW_ROWS), rd = opt('Readiness', API_READINESS_WINDOW_ROWS), cy = opt('Cycle', 100);
+  var params = Api_params_(rp);
+  var cycle = {};
+  if (cy.header.length) Rules.tableObjects(cy).forEach(function (r) { cycle[String(r.Key)] = r.Value; });
+  var aliasMap = {};
+  if (al.header.length) Rules.tableObjects(al).forEach(function (r) { aliasMap[String(r.Alias_Norm).trim().toLowerCase()] = String(r.Exercise_ID); });
+  var plateSteps = {}, exMap = {};
+  if (ex.header.length) Rules.tableObjects(ex).forEach(function (r) {
+    plateSteps[r.Exercise_ID] = r.Plate_Step_Kg === '' ? null : Number(r.Plate_Step_Kg);
+    exMap[r.Exercise_ID] = { Equipment_Type: r.Equipment_Type, Gym_Bound: Api_isTrue_(r.Gym_Bound) };
+  });
+
+  var weekVolume = null, unmapped = [];
+  try {
+    var vi = Rules.buildVolumeInput({ Sets: sets, ExerciseAlias: al, ExerciseMuscle: em, RuleParams: rp }, { formatDate: fmt });
+    var vw = Rules.volumeWeek({ rows: vi.rows, aliasMap: vi.aliasMap, exerciseMap: vi.exerciseMap, weekStart: Rules.weekOf(sessionDate) }, vi.params);
+    weekVolume = vw.byGroup;
+    unmapped = vw.unmapped;
+  } catch (e) { Api_log_('WARN', 'bootstrap', 'weekVolume failed: ' + e, {}); }
+
+  // last: per exercise and gym, lastLoad over the Sets window joined with Sessions.Gym_ID (Sets has no gym column)
+  var last = {};
+  try {
+    var gymOf = {};
+    if (sess.header.length) Rules.tableObjects(sess).forEach(function (r) { gymOf[String(r.Session_ID)] = String(r.Gym_ID); });
+    var rows = sets.header.length ? Rules.tableObjects(sets).map(function (r) {
+      return { Set_ID: String(r.Set_ID), Granularity: String(r.Granularity), Date: Rules.isoDateCell(r.Date, fmt), Gym: gymOf[String(r.Session_ID)] || '', Exercise_ID: String(r.Exercise_ID),
+        Set_No: Number(r.Set_No) || 0, New_Device: Api_isTrue_(r.New_Device), Supersedes_ID: r.Supersedes_ID === '' ? undefined : String(r.Supersedes_ID),
+        Status: String(r.Status), Role: String(r.Role), Weight_Raw: String(r.Weight_Raw), Weight_Kg: r.Weight_Kg === '' ? null : Number(r.Weight_Kg), Reps: r.Reps, RIR: r.RIR === '' ? null : Number(r.RIR) };
+    }) : [];
+    var exIds = {};
+    rows.forEach(function (r) { if (r.Exercise_ID) exIds[r.Exercise_ID] = true; });
+    var gymIds = gyms.header.length ? Rules.tableObjects(gyms).map(function (g) { return String(g.Gym_ID); }) : [];
+    Object.keys(exIds).forEach(function (id) {
+      gymIds.forEach(function (g) {
+        var l = Rules.lastLoad({ rows: rows, exerciseKey: id, gym: g, exerciseMap: exMap });
+        if (l.found) { (last[id] = last[id] || {})[g] = l.rows; }
+      });
+    });
+  } catch (e) { Api_log_('WARN', 'bootstrap', 'last failed: ' + e, {}); }
+
+  // readinessState: latest non-superseded readiness row of sessionDate
+  var readinessState = null;
+  if (rd.header.length) {
+    var rdRows = Rules.tableObjects(rd), sup = {};
+    rdRows.forEach(function (r) { if (r.Supersedes_ID !== '') sup[String(r.Supersedes_ID)] = true; });
+    rdRows.forEach(function (r) {
+      if (!sup[String(r.Readiness_ID)] && Rules.isoDateCell(r.Date, fmt) === sessionDate) {
+        readinessState = { code: r.Code, sleep: r.Sleep, energy: r.Energy, flag: Api_isTrue_(r.Flag), sessionId: r.Session_ID };
+      }
+    });
+  }
+
+  var gateState = null;
+  if (cycle.Gate_State) { try { gateState = JSON.parse(cycle.Gate_State); } catch (e) { gateState = { mode: String(cycle.Gate_State) }; } }
+  var trainingDays = null;
+  if (cycle.Training_Days) { try { trainingDays = JSON.parse(cycle.Training_Days); } catch (e) { trainingDays = String(cycle.Training_Days); } }
+
+  return {
+    session: null,          // MIG-31/32 (planned exercises, supersets, est_min come with the plan generator)
+    last: last,
+    preferences: null,      // MIG-31/32
+    weekVolume: weekVolume,
+    readinessState: readinessState,
+    gateState: gateState,
+    trainingDays: trainingDays,
+    exerciseAlias: aliasMap,
+    params: params,
+    plateSteps: plateSteps,
+    swapCandidates: null,   // MIG-31/32
+    unmapped: unmapped,
+    proposalsOpen: null,    // MIG-31/32
+    budget: null            // MIG-31/32
+  };
+}

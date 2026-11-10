@@ -1,0 +1,31 @@
+# Deploy and airplane-mode test (MIG-30)
+
+Steps marked **[USER]** can only be done by the owner (Google login, phone). Nothing here needs a secret in the repo.
+
+## Build
+`cd webapp && npm run check` (typecheck, lint, tests, bundle), then `node build.mjs` writes `webapp/dist/`:
+`rules.gs`, `ApiCore.gs`, `Api.gs`, `Config.gs`, `Crosscheck.gs`, `Index.html`, `js/rules.html`, `js/queue.html`, `appsscript.json`.
+`BUILD_ID` (12 hex chars, SHA-256 over all dist files) replaces `__BUILD_ID__` in server and client files after `RULES_HASH` is computed; `RULES_HASH` never changes because of it.
+
+## One-time setup
+1. **[USER]** Enable the Apps Script API (https://script.google.com/home/usersettings), then `npx @google/clasp login`.
+2. **[USER]** The Apps Script project of the rules bundle already exists. In `webapp/` create `.clasp.json` (git-ignored) with `{"scriptId":"<id>","rootDir":"dist"}` (or `npx @google/clasp clone <id> --rootDir dist`). Only `dist/` is uploaded; `.claspignore` just guards against stray `*.md`/`*.map` files.
+3. **[USER]** Script properties (project settings): `OWNER_EMAIL` (your Google account, D2 owner check in `guard()`; set it BEFORE first use: without it every call except `api_ping` is refused with FORBIDDEN, fail closed) and `TEST_SS_ID` (id of the test spreadsheet). Never commit them.
+4. **[USER]** `npx @google/clasp push -f`, open the editor once, run `api_ping` and grant the scopes (Sheets, userinfo.email). The ping result shows `ownerConfigured` (must be `true`) and `buildId`.
+
+## Web app settings (`appsscript.json`)
+`executeAs: USER_ACCESSING`, `access: MYSELF`. Reason: the owner check in 05 section 0 / D2 compares `Session.getActiveUser().getEmail()` with `OWNER_EMAIL`; with `USER_DEPLOYING` the email can be empty and every caller would run with the owner's rights. With `USER_ACCESSING` the identity is the real visitor and only the owner can open the app at all. The Sheet must then be owned by or shared with that same account.
+
+## Each release
+1. `npm run check`, `node build.mjs`, `npx @google/clasp push -f`.
+2. **[USER]** `npx @google/clasp create-deployment -i <deploymentId> --description "<BUILD_ID>"` (older clasp: `deploy -i`) so the `/exec` URL stays the same.
+3. Prune old versions (limit 200): `npx @google/clasp list-versions`, delete via the editor (Deploy > Manage deployments / Project history) when above ~150.
+
+## Airplane-mode acceptance test (MIG-30) **[USER, Pixel]**
+Dev panel: open the `/exec` URL, tap "Dev-Panel" at the bottom (or `?page=dev` if `doGet` passes `page`).
+1. Open the app online once (bootstrap cached), switch on airplane mode.
+2. Tap "Alle 20 Testsätze": status line shows "Offline-Warteschlange: 20 offen". Close and reopen the tab: still 20 open.
+3. Switch airplane mode off. Within ~30 s the queue drops to 0 (or tap "Jetzt senden"). Check the `Sets` tab of the test sheet: 20 rows `DEV-<date>`, set numbers once each; `OpsDedup` has 20 rows.
+4. Tap "Gleiche Op-IDs erneut senden (Replay)": the queue returns to 0 and the sheet gains no rows.
+5. Build mismatch: deploy a new version (any change), keep the old tab open until its next bootstrap (the server reports `serverBuildId` there; batchWrite does not): the banner "Der Server hat eine neuere Version" appears; "Neu laden" refuses while operations are queued.
+Write results into the P3 status, not here.

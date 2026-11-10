@@ -5,10 +5,11 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
     "lint": "eslint .",
-    "test": "node tests/run_goldens.js && node tests/check_volume_real_log.js && node tests/test_volume_adapter.js && node schema/test_schema.js && node schema/test_import.js",
+    "test": "node tests/run_goldens.js && node tests/check_volume_real_log.js && node tests/test_volume_adapter.js && node schema/test_schema.js && node schema/test_import.js && node tests/client_queue.js",
     "build": "node build.mjs",
-    "test:bundle": "node tests/test_bundle.js",
-    "check": "npm run typecheck && npm run lint && npm test && npm run test:bundle"
+    "test:server": "node tests/server_core_test.js",
+    "test:bundle": "node tests/test_bundle.js && node tests/client_build.js",
+    "check": "npm run typecheck && npm run lint && npm test && npm run test:bundle && npm run test:server"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

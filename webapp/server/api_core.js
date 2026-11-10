@@ -1,0 +1,276 @@
+// @ts-check
+'use strict';
+/**
+ * MIG-30 server core (05 sections 0, FN-02): response envelope, op validation, PURE batch planning.
+ * No Sheet, no clock, no Apps Script globals; Api.gs does the I/O. Single global `ApiCore` (Apps Script shares one global scope).
+ * Rules are injected (ctx.rules = {parseWeight, applyReadiness, weekOf}) because Apps Script has no require(): Api.gs passes the `Rules` namespace.
+ * Shipping note: build.mjs copies only server/*.gs, so this file must be copied to dist/ApiCore.gs by the build.
+ */
+var ApiCore = (function () {
+  /** German texts per error code (05 section 0, D33). */
+  /** @type {Record<string,string>} */
+  var ERR_MSG = {
+    FORBIDDEN: 'Kein Zugriff.',
+    VALIDATION: 'Eingabe ungültig.',
+    LOCK_BUSY: 'Gerade beschäftigt, ich versuche es nochmal.',
+    TIMEOUT: 'Zeitüberschreitung, ich versuche es nochmal.',
+    CLIENT_STALE: 'Die App ist veraltet, bitte neu laden.',
+    STALE_REV: 'Wurde inzwischen geändert, bitte neu laden.',
+    NOT_FOUND: 'Nicht gefunden.',
+    NOT_IMPLEMENTED: 'Diese Aktion wird noch nicht unterstützt.',
+    INTERNAL: 'Interner Fehler, bitte später nochmal versuchen.',
+  };
+  var MAX_OPS = 20;
+  /** Columns (per tab written by Api.gs) whose tabs.json type is NOT string-like (id/enum/text); everything else is written as plain text ('@') so locale parsing cannot alter raw values. Drift-checked against tabs.json in server_core_test.js. */
+  var TYPED_COLUMNS = {
+    Sessions: ['Date', 'Week_Start', 'Block_Week', 'Started_At', 'Ended_At', 'Time_Budget_Min', 'Session_Min', 'Session_RPE', 'Summary_Json', 'Rev'],
+    Sets: ['Date', 'Week_Start', 'Set_No', 'Sets_Count', 'Exercise_Order', 'Weight_Kg', 'RIR', 'Round', 'New_Device', 'Deviation', 'Hard_Set', 'Block_Week', 'Written_At'],
+    Readiness: ['Date', 'Flag', 'Adjustment_Json'],
+    OpsDedup: ['Result_Json', 'Processed_At'],
+    AppLog: ['Ts', 'Context_Json', 'Schema_V'],
+  };
+  /** 1-based column numbers to format as plain text for tab `tab`. @param {string} tab @param {string[]} header */
+  function textColumns(tab, header) {
+    var typed = /** @type {Record<string,string[]>} */ (TYPED_COLUMNS)[tab] || [];
+    var out = [];
+    for (var i = 0; i < header.length; i++) if (header[i] && typed.indexOf(header[i]) < 0) out.push(i + 1);
+    return out;
+  }
+  var OP_TYPES = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'exercise_reorder', 'session_start',
+    'session_finish', 'readiness', 'body_week', 'note', 'new_device_baseline', 'pref_save', 'proposal_decide', 'exercise_free_text'];
+  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'session_start', 'session_finish', 'readiness'];
+  var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
+  var ROLES = ['top', 'backoff', 'work', 'warmup'];
+  var CAP_ID = 64, CAP_TEXT = 200, CAP_NOTES = 500;
+
+  /**
+   * @param {boolean} ok @param {any} data @param {{code:string, msg?:string}|null} err @param {boolean} retryable
+   * @param {{schemaV:number, rulesHash:string, nowIso:string}} ctx
+   */
+  function envelope(ok, data, err, retryable, ctx) {
+    return {
+      ok: !!ok,
+      data: data === undefined ? null : data,
+      err: err ? { code: err.code, msg: err.msg || ERR_MSG[err.code] || ERR_MSG.INTERNAL } : null,
+      retryable: !!retryable,
+      schemaV: ctx.schemaV,
+      rulesHash: ctx.rulesHash,
+      serverTs: ctx.nowIso,
+    };
+  }
+
+  /** Formula-injection guard (central toCell): cell text starting with = + - @ (or tab/CR) gets a leading apostrophe; capped. @param {any} v @param {number} [max] */
+  function safeText(v, max) {
+    var s = v == null ? '' : String(v).trim();
+    if (s.length > (max || CAP_TEXT)) s = s.slice(0, max || CAP_TEXT);
+    return /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+  }
+
+    var bad = function (/** @type {string} */ code, /** @type {string} */ msg) { return /** @type {{ok:false, err:{code:string,msg:string}}} */ ({ ok: false, err: { code: code, msg: msg } }); };
+  /** @param {any} v */
+  var isIsoDate = function (v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v + 'T00:00:00Z')); };
+  /** @param {any} v @param {number} lo @param {number} hi */
+  var intIn = function (v, lo, hi) { var n = typeof v === 'number' ? v : (typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : NaN); return Number.isInteger(n) && n >= lo && n <= hi ? n : null; };
+  /** @param {any} v */
+  var idOk = function (v) { return typeof v === 'string' && /^[A-Za-z0-9_\-:.]{1,64}$/.test(v); };
+
+  /**
+   * @typedef {{params:Record<string,number>, rules:{parseWeight:Function, applyReadiness?:Function, weekOf?:Function}, assistedIds?:Record<string,boolean>}} Schema
+   * Validates one op and returns the normalised payload (sanitised strings, parsed weight). Never throws.
+   * @param {any} op @param {Schema} schema
+   * @returns {{ok:true, type:string, p:Record<string,any>}|{ok:false, err:{code:string,msg:string}}}
+   */
+  function validateOp(op, schema) {
+    if (!op || typeof op !== 'object') return bad('VALIDATION', 'Ungültige Operation.');
+    if (!idOk(op.opId)) return bad('VALIDATION', 'opId fehlt oder ist ungültig.');
+    if (OP_TYPES.indexOf(op.type) < 0) return bad('VALIDATION', 'Unbekannter Operationstyp.');
+    if (IMPLEMENTED.indexOf(op.type) < 0) return bad('NOT_IMPLEMENTED', ERR_MSG.NOT_IMPLEMENTED);
+    var pl = op.payload;
+    if (!pl || typeof pl !== 'object') return bad('VALIDATION', 'Payload fehlt.');
+    var t = op.type;
+    if (t === 'session_start') {
+      if (!idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId fehlt.');
+      if (!isIsoDate(pl.date)) return bad('VALIDATION', 'Datum muss JJJJ-MM-TT sein.');
+      if (SESSION_TYPES.indexOf(pl.sessionType) < 0) return bad('VALIDATION', 'Einheitstyp ungültig.');
+      if (!idOk(pl.gymId)) return bad('VALIDATION', 'Gym fehlt.');
+      var budget = intIn(pl.timeBudgetMin, 10, 240);
+      if (budget === null) return bad('VALIDATION', 'Zeitbudget muss zwischen 10 und 240 Minuten liegen.');
+      return { ok: true, type: t, p: { sessionId: pl.sessionId, date: pl.date, sessionType: pl.sessionType, gymId: pl.gymId, timeBudgetMin: budget,
+        blockWeek: pl.blockWeek == null || pl.blockWeek === '' ? '' : intIn(pl.blockWeek, 1, 99), planItemId: pl.planItemId ? safeText(pl.planItemId, CAP_ID) : '' } };
+    }
+    if (t === 'session_finish') {
+      if (!idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId fehlt.');
+      var status = pl.status == null ? 'finished' : pl.status;
+      if (status !== 'finished' && status !== 'aborted') return bad('VALIDATION', 'Status ungültig.');
+      var min = pl.sessionMin == null || pl.sessionMin === '' ? '' : intIn(pl.sessionMin, 0, 600);
+      if (min === null) return bad('VALIDATION', 'Dauer muss zwischen 0 und 600 Minuten liegen.');
+      /** @type {number|string} */ var srpe = pl.sessionRpe == null || pl.sessionRpe === '' ? '' : Number(pl.sessionRpe);
+      if (typeof srpe === 'number' && !(srpe >= 0 && srpe <= 10)) return bad('VALIDATION', 'RPE muss zwischen 0 und 10 liegen.');
+      return { ok: true, type: t, p: { sessionId: pl.sessionId, status: status, sessionMin: min, sessionRpe: srpe } };
+    }
+    if (t === 'readiness') {
+      if (['A', 'B', 'C'].indexOf(pl.sleep) < 0) return bad('VALIDATION', 'Schlaf muss A, B oder C sein.');
+      var en = intIn(pl.energy, 1, 3);
+      if (en === null) return bad('VALIDATION', 'Energie muss 1, 2 oder 3 sein.');
+      if (!isIsoDate(pl.date)) return bad('VALIDATION', 'Datum muss JJJJ-MM-TT sein.');
+      if (pl.sessionId != null && pl.sessionId !== '' && !idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId ungültig.');
+      return { ok: true, type: t, p: { sleep: pl.sleep, energy: en, flag: pl.flag === true, date: pl.date, sessionId: pl.sessionId || '',
+        supersedesId: pl.supersedesId ? safeText(pl.supersedesId, CAP_ID) : '' } };
+    }
+    // set_log | set_edit | set_skip | set_add
+    if (!idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId fehlt.');
+    if (!idOk(pl.slotId)) return bad('VALIDATION', 'slotId fehlt.');
+    if (!isIsoDate(pl.date)) return bad('VALIDATION', 'Datum muss JJJJ-MM-TT sein.');
+    var setNo = intIn(pl.setNo, 1, 50);
+    if (setNo === null) return bad('VALIDATION', 'Satznummer muss zwischen 1 und 50 liegen.');
+    var exId = pl.exerciseId == null ? '' : pl.exerciseId;
+    if (exId !== '' && !idOk(exId)) return bad('VALIDATION', 'exerciseId ungültig.');
+    var typed = safeText(pl.exerciseTyped, CAP_TEXT);
+    if (exId === '' && typed === '') return bad('VALIDATION', 'Übung fehlt.');
+    var role = pl.role == null ? 'work' : pl.role;
+    if (ROLES.indexOf(role) < 0) return bad('VALIDATION', 'Rolle ungültig.');
+    /** @type {Record<string, any>} */ var p = { sessionId: pl.sessionId, slotId: pl.slotId, date: pl.date, setNo: setNo, exerciseId: exId, exerciseTyped: typed || exId, role: role,
+      exerciseOrder: pl.exerciseOrder == null || pl.exerciseOrder === '' ? '' : intIn(pl.exerciseOrder, 0, 99),
+      supersetGroup: safeText(pl.supersetGroup, CAP_ID), round: pl.round == null || pl.round === '' ? '' : intIn(pl.round, 1, 50),
+      newDevice: pl.newDevice === true, deviation: pl.deviation === true, notes: safeText(pl.notes, CAP_NOTES),
+      substitutionOf: pl.substitutionOf ? safeText(pl.substitutionOf, CAP_ID) : '', blockWeek: pl.blockWeek == null || pl.blockWeek === '' ? '' : Number(pl.blockWeek),
+      supersedesId: '', status: t === 'set_skip' ? 'skipped' : (t === 'set_add' ? 'unplanned' : 'done'),
+      weightRaw: '', weightKg: '', weightParse: 'empty', weightFlag: '', reps: '', rir: '', rpe: '' };
+    if (p.exerciseOrder === null || p.round === null) return bad('VALIDATION', 'Reihenfolge/Runde ungültig.');
+    if (t === 'set_edit') {
+      if (!idOk(pl.supersedesId)) return bad('VALIDATION', 'supersedesId fehlt.');
+      p.supersedesId = pl.supersedesId;
+    }
+    if (t !== 'set_skip') {
+      var reps = intIn(pl.reps, 0, 50);
+      if (reps === null) return bad('VALIDATION', 'Wiederholungen müssen zwischen 0 und 50 liegen.');
+      p.reps = reps;
+      if (pl.rir != null && pl.rir !== '') {
+        var rir = Number(pl.rir);
+        if (!(rir >= 0 && rir <= 5)) return bad('VALIDATION', 'RIR muss zwischen 0 und 5 liegen.');
+        p.rir = rir;
+      }
+      if (pl.rpe != null && pl.rpe !== '') {
+        var rpe = Number(pl.rpe);
+        if (!(rpe >= 0 && rpe <= 10)) return bad('VALIDATION', 'RPE muss zwischen 0 und 10 liegen.');
+        p.rpe = rpe;
+      }
+      var w = schema.rules.parseWeight({ raw: pl.weightRaw == null ? '' : String(pl.weightRaw), assistedOk: !!(schema.assistedIds && schema.assistedIds[exId]) }, schema.params);
+      p.weightParse = w.parse;
+      p.weightKg = w.num == null ? '' : w.num;
+      p.weightFlag = w.flag || '';
+      p.weightRaw = (w.parse === 'ok' || w.parse === 'negative') ? String(w.raw).trim().slice(0, 40) : safeText(w.raw, 40); // raw kept; weight is never rejected (D15)
+    }
+    return { ok: true, type: t, p: p };
+  }
+
+  /** @param {Record<string,any>} obj @param {string[]} cols */
+  var toRow = function (obj, cols) { return cols.map(function (c) { return obj[c] === undefined || obj[c] === null ? '' : obj[c]; }); };
+
+  /** Natural key of set_log/set_add (05 section 0). @param {Record<string,any>} p */
+  var naturalKey = function (p) { return p.sessionId + '|' + p.slotId + '|' + p.setNo; };
+  /** Natural key of set_skip: separate namespace so a skipped set and a later logged set of the same slot do not collide. @param {Record<string,any>} p */
+  var skipKey = function (p) { return 'skip:' + naturalKey(p); };
+
+  /**
+   * Replay protection only covers the tail windows Api.gs reads (OpsDedup, Sets, Sessions, Readiness); replays older than those windows are
+   * unsupported (queue ops are minutes/days old, not weeks). sessionIds/readinessIds undefined = check skipped (unit tests / legacy callers).
+   * @typedef {{opIds: Record<string,string|object>|Map<string,string|object>, naturalKeys?: Iterable<string>, sessionIds?: Iterable<string>, readinessIds?: Iterable<string>}} PlanState
+   * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string}} PlanCtx
+   * @typedef {{opId:string, status:'acked'|'duplicate'|'rejected'|'failed', err?:{code:string,msg:string,retryable?:boolean}, stored?:any}} OpResult
+   * @param {any[]} ops @param {PlanState} state @param {PlanCtx} ctx
+   * @returns {{results:OpResult[], appends:Record<string,any[][]>, updates:Array<{tab:string,keyCol:string,key:string,values:Record<string,any>}>, dedupRows:any[][]}}
+   */
+  function planBatch(ops, state, ctx) {
+    /** @type {OpResult[]} */ var results = [];
+    /** @type {Record<string,any[][]>} */ var appends = {};
+    /** @type {Array<{tab:string,keyCol:string,key:string,values:Record<string,any>}>} */ var updates = [];
+    /** @type {any[][]} */ var dedupRows = [];
+    var known = state.opIds instanceof Map ? state.opIds : new Map(Object.entries(state.opIds || {}));
+    var keys = new Set(state.naturalKeys || []);
+    var sessionIds = state.sessionIds ? new Set(state.sessionIds) : null;
+    var readinessIds = new Set(state.readinessIds || []);
+    /** Remembers the op as duplicate (so a later retry hits the opId path) and returns the result. @param {string} opId @param {string} t @param {any} stored */
+    var dupResult = function (opId, t, stored) {
+      known.set(opId, stored);
+      dedupRows.push(toRow({ Op_ID: opId, Op_Type: t, Result_Json: JSON.stringify(stored), Processed_At: now }, ctx.columns.OpsDedup));
+      return { opId: opId, status: /** @type {'duplicate'} */ ('duplicate'), stored: stored };
+    };
+    var now = ctx.nowIso;
+    /** @param {string} tab @param {Record<string,any>} obj */
+    var add = function (tab, obj) { (appends[tab] = appends[tab] || []).push(toRow(obj, ctx.columns[tab])); };
+    /** @param {any} s */
+    var parse = function (s) { if (typeof s !== 'string') return s; try { return JSON.parse(s); } catch { return s; } };
+
+    (ops || []).forEach(function (op) {
+      var opId = op && typeof op.opId === 'string' ? op.opId : '';
+      try {
+        if (opId && known.has(opId)) { results.push({ opId: opId, status: 'duplicate', stored: parse(known.get(opId)) }); return; }
+        var v = validateOp(op, ctx.schema);
+        if (!v.ok) {
+          results.push({ opId: opId, status: 'rejected', err: { code: v.err.code, msg: v.err.msg, retryable: false } });
+          return;
+        }
+        var p = v.p, t = v.type;
+        /** @type {any} */ var stored;
+        var isSet = t === 'set_log' || t === 'set_edit' || t === 'set_skip' || t === 'set_add';
+        if (isSet) {
+          if (t === 'set_log' || t === 'set_add' || t === 'set_skip') {
+            var nk = t === 'set_skip' ? skipKey(p) : naturalKey(p);
+            if (keys.has(nk)) {
+              results.push(dupResult(opId, t, { duplicateOf: 'natural_key', naturalKey: nk }));
+              return;
+            }
+            keys.add(nk);
+          }
+          var setId = 'S_' + opId;
+          var hard = p.status === 'done' && p.role !== 'warmup' && (p.rir === '' || p.rir <= (ctx.schema.params['hard_set.max_rir'] == null ? 4 : ctx.schema.params['hard_set.max_rir']));
+          add('Sets', {
+            Set_ID: setId, Op_ID: opId, Granularity: 'set', Session_ID: p.sessionId, Slot_ID: p.slotId, Date: p.date,
+            Week_Start: ctx.schema.rules.weekOf ? ctx.schema.rules.weekOf(p.date) : '', Exercise_ID: p.exerciseId, Exercise_Typed: p.exerciseTyped,
+            Set_No: p.setNo, Exercise_Order: p.exerciseOrder, Role: p.role, Status: p.status, Weight_Raw: p.weightRaw, Weight_Kg: p.weightKg,
+            Weight_Parse: p.weightParse, Reps: p.reps, RIR: p.rir, RPE: p.rpe, Superset_Group: p.supersetGroup, Round: p.round,
+            New_Device: p.newDevice, Deviation: p.deviation, Substitution_Of: p.substitutionOf, Hard_Set: hard, Supersedes_ID: p.supersedesId,
+            Block_Week: p.blockWeek, Notes: p.notes, Import_Flag: p.weightFlag, Written_At: now,
+          });
+          stored = { rowRef: { tab: 'Sets', id: setId }, computed: { weightParse: p.weightParse, weightKg: p.weightKg === '' ? null : p.weightKg, weightFlag: p.weightFlag || null, hardSet: hard } };
+        } else if (t === 'session_start') {
+          if (sessionIds && sessionIds.has(p.sessionId)) { results.push(dupResult(opId, t, { duplicateOf: 'session_id', sessionId: p.sessionId })); return; }
+          if (sessionIds) sessionIds.add(p.sessionId);
+          add('Sessions', {
+            Session_ID: p.sessionId, Date: p.date, Week_Start: ctx.schema.rules.weekOf ? ctx.schema.rules.weekOf(p.date) : '', Session_Type: p.sessionType,
+            Plan_Item_ID: p.planItemId, Gym_ID: p.gymId, Block_Week: p.blockWeek, Status: 'open', Started_At: now, Time_Budget_Min: p.timeBudgetMin, Op_ID: opId, Rev: 1,
+          });
+          stored = { rowRef: { tab: 'Sessions', id: p.sessionId } };
+        } else if (t === 'session_finish') {
+          if (sessionIds && !sessionIds.has(p.sessionId)) { // unknown session: retryable, never acked, no OpsDedup row (the start may still be queued/in flight)
+            results.push({ opId: opId, status: 'failed', err: { code: 'NOT_FOUND', msg: 'Einheit nicht gefunden, ich versuche es nochmal.', retryable: true } });
+            return;
+          }
+          updates.push({ tab: 'Sessions', keyCol: 'Session_ID', key: p.sessionId, values: { Status: p.status, Ended_At: now, Session_Min: p.sessionMin, Session_RPE: p.sessionRpe } });
+          stored = { rowRef: { tab: 'Sessions', id: p.sessionId } };
+        } else { // readiness
+          var code = p.sleep + p.energy + (p.flag ? '!' : '');
+          var modifier = { noTopSetIncrease: p.sleep === 'C' || p.energy === 3, dropSetPerExercise: p.sleep === 'C' && p.energy === 3 };
+          if (ctx.schema.rules.applyReadiness) modifier = ctx.schema.rules.applyReadiness({ code: code, plan: { exercises: [] } }, ctx.schema.params).modifier;
+          var rid = 'R_' + opId;
+          if (readinessIds.has(rid)) { results.push(dupResult(opId, t, { duplicateOf: 'readiness_id', readinessId: rid })); return; }
+          readinessIds.add(rid);
+          add('Readiness', { Readiness_ID: rid, Date: p.date, Session_ID: p.sessionId, Sleep: p.sleep, Energy: p.energy, Flag: p.flag, Code: code,
+            Adjustment_Json: JSON.stringify(modifier), Supersedes_ID: p.supersedesId, Op_ID: opId });
+          stored = { rowRef: { tab: 'Readiness', id: rid }, computed: { readinessCode: code, modifier: modifier, gateRequired: p.flag } };
+        }
+        known.set(opId, stored);
+        dedupRows.push(toRow({ Op_ID: opId, Op_Type: t, Result_Json: JSON.stringify(stored), Processed_At: now }, ctx.columns.OpsDedup));
+        results.push({ opId: opId, status: 'acked', stored: stored });
+      } catch {
+        results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: ERR_MSG.INTERNAL, retryable: true } });
+      }
+    });
+    return { results: results, appends: appends, updates: updates, dedupRows: dedupRows };
+  }
+
+  return { ERR_MSG: ERR_MSG, MAX_OPS: MAX_OPS, TYPED_COLUMNS: TYPED_COLUMNS, textColumns: textColumns, OP_TYPES: OP_TYPES, IMPLEMENTED: IMPLEMENTED, envelope: envelope, safeText: safeText, validateOp: validateOp, planBatch: planBatch, naturalKey: naturalKey, skipKey: skipKey, toRow: toRow };
+})();
+
+if (typeof module !== 'undefined') module.exports = ApiCore;

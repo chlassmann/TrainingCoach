@@ -9,6 +9,6 @@
     "types": ["node"],
     "skipLibCheck": true
   },
-  "include": ["rules/**/*.js", "tests/**/*.js", "build.mjs"],
+  "include": ["rules/**/*.js", "client/**/*.js", "tests/**/*.js", "build.mjs"],
   "exclude": ["node_modules", "dist"]
 }

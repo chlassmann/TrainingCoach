@@ -5,11 +5,12 @@
  * top-level `const` names of different modules never collide in the single global scope of Apps Script / the browser.
  * Both outputs carry the same RULES_HASH: SHA-256 of the whole generated code (wrapper, module names, sources; LF-normalised,
  * modules sorted by file name), computed with a placeholder, so a wrapper or rename change also changes the hash (ARCH-07).
- * server/*.gs (editor entry points such as Crosscheck.gs) are copied unchanged to dist/ next to rules.gs.
+ * server/*.gs (Crosscheck.gs, API) and client/ (queue.js -> js/queue.html, Index.html) plus appsscript.json go to dist/ too;
+ * the literal __BUILD_ID__ in them is replaced by BUILD_ID (MIG-30), computed after RULES_HASH and never altering it.
  * Usage: node build.mjs
  */
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -66,14 +67,57 @@ ${modules}
   return { hash, gs: code, html: `<script>\n${code}</script>\n` };
 }
 
+const BUILD_ID_PLACEHOLDER = '__BUILD_ID__';
+const CLIENT_DIR = join(ROOT, 'client');
+
+/**
+ * BUILD_ID = first 12 hex of SHA-256 over every dist file (sorted by name) while it still carries the placeholder, so the id
+ * covers all content, is deterministic and never depends on itself. Rules outputs are hashed but never rewritten.
+ * @param {{name:string, content:string}[]} files
+ */
+export function computeBuildId(files) {
+  const h = createHash('sha256');
+  for (const f of [...files].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) h.update(`${f.name}
+${f.content.length}
+${f.content}
+`);
+  return h.digest('hex').slice(0, 12);
+}
+
+/** @param {string} name @param {string} src */
+function wrapScript(name, src) {
+  if (/<\/script|<!--/i.test(src)) throw new Error(`${name} contains "</script" or "<!--", which would break the HTML wrapper`);
+  return `<script>
+${src}</script>
+`;
+}
+
+/**
+ * Assembles all dist files in memory (rules bundle, server/*.gs, client queue + Index, appsscript.json) and substitutes the build id.
+ * @returns {{files:{name:string, content:string}[], rulesHash:string, buildId:string}}
+ */
+export function assembleDist() {
+  const { hash, gs, html } = buildBundle(readSources());
+  /** @type {{name:string, content:string}[]} */
+  const files = [{ name: 'rules.gs', content: gs }, { name: 'js/rules.html', content: html }];
+  const norm = (/** @type {string} */ s) => s.replace(/\r\n/g, '\n').replace(/^\u{FEFF}/u, '');
+  for (const f of readdirSync(join(ROOT, 'server')).filter((n) => n.endsWith('.gs'))) files.push({ name: f, content: norm(readFileSync(join(ROOT, 'server', f), 'utf8')) }); // Apps Script entries shipped next to rules.gs
+  files.push({ name: 'ApiCore.gs', content: norm(readFileSync(join(ROOT, 'server', 'api_core.js'), 'utf8')) }); // pure core (global ApiCore), Node-tested; the module.exports guard is inert in Apps Script
+  files.push({ name: 'js/queue.html', content: wrapScript('client/queue.js', norm(readFileSync(join(CLIENT_DIR, 'queue.js'), 'utf8'))) });
+  files.push({ name: 'Index.html', content: norm(readFileSync(join(CLIENT_DIR, 'Index.html'), 'utf8')) });
+  files.push({ name: 'appsscript.json', content: norm(readFileSync(join(ROOT, 'appsscript.json'), 'utf8')) });
+  const buildId = computeBuildId(files);
+  const out = files.map((f) => (f.name === 'rules.gs' || f.name === 'js/rules.html' ? f : { name: f.name, content: f.content.split(BUILD_ID_PLACEHOLDER).join(buildId) }));
+  for (const f of out.slice(0, 2)) if (!f.content.includes(`RULES_HASH: '${hash}'`)) throw new Error(`${f.name}: RULES_HASH changed by the build id step`);
+  return { files: out, rulesHash: hash, buildId };
+}
+
 /** Same module evaluated twice would diverge from the Node tests, so the bundle is only ever built here. */
 function main() {
-  const { hash, gs, html } = buildBundle(readSources());
+  const { files, rulesHash, buildId } = assembleDist();
   mkdirSync(join(DIST, 'js'), { recursive: true });
-  writeFileSync(join(DIST, 'rules.gs'), gs);
-  writeFileSync(join(DIST, 'js', 'rules.html'), html);
-  for (const f of readdirSync(join(ROOT, 'server')).filter((n) => n.endsWith('.gs'))) copyFileSync(join(ROOT, 'server', f), join(DIST, f)); // Apps Script entries shipped next to rules.gs
-  console.log(`built dist/rules.gs, dist/js/rules.html  RULES_HASH=${hash}`);
+  for (const f of files) writeFileSync(join(DIST, f.name), f.content);
+  console.log(`built ${files.map((f) => 'dist/' + f.name).join(', ')}  RULES_HASH=${rulesHash}  BUILD_ID=${buildId}`);
 }
 
 // realpath.native normalises case, 8.3 short names and symlinks on Windows, so the guard cannot silently skip main()

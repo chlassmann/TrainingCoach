@@ -1,0 +1,66 @@
+// @ts-check
+'use strict';
+/** MIG-30 build gate: BUILD_ID is deterministic, substituted everywhere, and never changes RULES_HASH. Usage: node tests/client_build.js */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { spawnSync } = require('child_process');
+
+const ROOT = path.join(__dirname, '..');
+const DIST = path.join(ROOT, 'dist');
+let failed = 0;
+/** @param {string} name @param {() => void|Promise<void>} fn */
+async function test(name, fn) {
+  try { await fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.message : e)); }
+}
+function build() {
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'build.mjs')], { encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  return r.stdout;
+}
+const read = (/** @type {string} */ f) => fs.readFileSync(path.join(DIST, f), 'utf8');
+const idOf = (/** @type {string} */ out) => (/BUILD_ID=([0-9a-f]{12})/.exec(out) || [])[1];
+const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(out) || [])[1];
+
+(async () => {
+  const out1 = build();
+  const snapshot = ['rules.gs', 'js/rules.html', 'js/queue.html', 'Index.html', 'appsscript.json'].map((f) => read(f));
+  const out2 = build();
+
+  await test('BUILD_ID is deterministic across builds and identical files', () => {
+    assert.ok(idOf(out1)); assert.strictEqual(idOf(out1), idOf(out2));
+    ['rules.gs', 'js/rules.html', 'js/queue.html', 'Index.html', 'appsscript.json'].forEach((f, i) => assert.strictEqual(read(f), snapshot[i], f));
+  });
+  await test('placeholder replaced in Index.html and every dist .gs, id present in Index', () => {
+    const id = idOf(out1);
+    assert.ok(read('Index.html').includes(`'${id}'`));
+    for (const f of ['Index.html', 'js/queue.html', 'Crosscheck.gs', 'Config.gs', 'ApiCore.gs', 'Api.gs']) assert.ok(!read(f).includes('__BUILD_ID__'), f);
+  });
+  await test('RULES_HASH unchanged by the build id step (rules.gs, rules.html, build output agree)', () => {
+    const h = hashOf(out1);
+    assert.strictEqual(hashOf(out2), h);
+    for (const f of ['rules.gs', 'js/rules.html']) assert.ok(read(f).includes(`RULES_HASH: '${h}'`), f);
+    const ctx = vm.createContext({}); vm.runInContext(read('rules.gs'), ctx);
+    assert.strictEqual(ctx.Rules.RULES_HASH, h);
+  });
+  await test('queue.html is queue.js in one script tag and exposes TcQueue without module', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'client', 'queue.js'), 'utf8').replace(/\r\n/g, '\n');
+    assert.strictEqual(read('js/queue.html'), '<script>\n' + src + '</script>\n');
+    const ctx = vm.createContext({ Date, Math, Array, JSON, Promise, Uint32Array, Object, Error });
+    vm.runInContext(read('js/queue.html').replace(/^<script>\n|<\/script>\n$/g, '') + '\nthis.TcQueue = TcQueue;', ctx);
+    assert.strictEqual(typeof ctx.TcQueue.create, 'function');
+  });
+  await test('appsscript.json: Europe/Berlin, V8, webapp access MYSELF', () => {
+    const j = JSON.parse(read('appsscript.json'));
+    assert.strictEqual(j.timeZone, 'Europe/Berlin'); assert.strictEqual(j.runtimeVersion, 'V8');
+    assert.strictEqual(j.webapp.access, 'MYSELF'); assert.strictEqual(j.webapp.executeAs, 'USER_ACCESSING');
+  });
+  await test('Index.html uses the include scriptlets for rules and queue', () => {
+    const idx = fs.readFileSync(path.join(ROOT, 'client', 'Index.html'), 'utf8');
+    assert.ok(idx.includes("<?!= include('js/rules') ?>") && idx.includes("<?!= include('js/queue') ?>"));
+    assert.ok(/name="viewport"/.test(idx));
+  });
+  if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
+  console.log('all client build tests passed');
+})();
