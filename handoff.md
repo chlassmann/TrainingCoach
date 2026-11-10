@@ -11,9 +11,9 @@
 **Not verified**: real Apps Script load; TAB-32/33 and `Gyms.Brands` on a real Sheet; the new seeds in a real Sheet; 64 high-confidence equipment rows one by one; rules-source numeric scan (MIG-22); Drive upload. No web app exists to run.
 
 **Open (waiting for you)**
-1. MIG-11 Drive upload (you do it, compare sha256). Instructions: `docs/webapp/08-migration-plan.md` line 84; manifest: `python -I migration/make_manifest.py`.
-2. Real Apps Script load of the bundle: `cd webapp && npm run build`, then `include('js/rules')` / `clasp push` of `dist/rules.gs`, `dist/js/rules.html` (`dist/` is gitignored).
-3. Coach review of the goldens with status `draft` (deload D76 cases, D75/D78 review cases): list with `grep -l '"status": "draft"' webapp/tests/golden/hand_written/*.json`.
+1. ~~MIG-11 Drive upload~~ done by user; `verify_manifest.py` on the Downloads copy: 44 files, 0 problems (10.11.2026). Frozen copies of muscle_map/current_cycle/plan_horizon/training_log differ from today's repo by design (upload snapshot 09.11.).
+2. ~~Real Apps Script load~~ done 10.11.2026: bundle (RULES_HASH c8656744...) pushed via clasp to the script project, `smoke` ran OK in the editor (user-confirmed). Smoke.gs is a throwaway in that project. Still open: TAB-32/33 / `Gyms.Brands` / new seeds on a real Sheet.
+3. ~~Coach review of draft goldens~~ done (4966528; no draft left).
 4. Deload prescription +3 reps (lower end of +3..5) is my assumption (D76).
 
-**Next**: coach review of draft goldens (review-rounds, 10-15 per round), then the Apps Script load; Sheraton = Technogym only (user, 09.11.2026).
+**Next**: real-Sheet checks of the seeds (TAB-32/33, `Gyms.Brands`); Sheraton = Technogym only (user, 09.11.2026).
