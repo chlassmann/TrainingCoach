@@ -1,0 +1,45 @@
+# MIG-41 user checks, stage 1 (jobs adapter + AG-02 daily plan), stand 11.11.2026
+
+Agent-side "done" = Node tests only (`npm run check` in `webapp/`). Nothing ran in Apps Script, no real proxy call was made. Stage 1 = job runner + one agent (AG-02, job type `daily_plan`). Not in stage 1: AG-03 review, weekly review, horizon, deload proposal, `api_enqueueJob`/`api_getJob`, `decideProposal`, trigger from `session_finish` (FL-08), replay of the last 4 real weeks.
+
+## Locking (the open question of MIG-40)
+`ApiLlm_writeUsage_` takes the script lock and locks are not reentrant. The worker therefore never holds the script lock while calling the gateway: `AgentsCore.tick` = (1) claim + write under the lock, (2) run the job OUTSIDE the lock, (3) re-read the row under the lock and write done/failed only if `JobsCore.holdsLease(stored, claimed)`. Proposals append and LlmUsage write each take their own short lock, never nested. Tested with a fake lock (the run step sees lock depth 0). Not verifiable here: real Apps Script lock behaviour (steps 5 to 7 below).
+
+## Steps (editor, after `node build.mjs` and `clasp push -f`)
+1. Prerequisites from `MIG-40-user-checks.md` (ModelRouting incl. an active `AG-02` row, Script properties, `usd_eur`). Check that the live `ModelRouting` has `Task_Key = AG-02`; the seed has no AG-02 fallback (D80), add one if wanted.
+2. Tabs `Jobs` and `Proposals` must exist with the columns of `schema/tabs.json` (the job rows are written as plain text on purpose, do not format the columns as dates).
+3. Run `jobsStatusLog`: expect `window:0`, `triggers:0`.
+4. Run `jobsDailyPlanLog` (a real planner call, a few cents; needs `PlanSessions`/`Exercises` filled). Expect log lines: `enqueue {ok:true, created:true}`, `tick {ran:true, outcome:"done"}`, `proposal {status:"pending", ...}`. Jobs row: `Status done`, `Result_Ref = PR_<job id>`. Proposals row: `Status pending`, `Summary_DE` German, `Validation_Json.passed` true/false (false = warnings present, that is the intended behaviour, not an error). `LlmUsage` gets one row with `Job_ID`.
+5. Run `jobsDailyPlanLog` while another editor execution runs `llmBudgetLog` or twice quickly: no `LlmUsage lock busy` error in `AppLog`.
+6. Failure paths (optional): clear `LITELLM_KEY` and run again -> job ends `failed` with `NOT_CONFIGURED` after one attempt (permanent code); restore the key.
+7. Run `jobsInstallTrigger` -> trigger `jobsTick` every 5 min (ClockTriggerBuilder only allows 1/5/10/15/30; spikes MIG-03 wants >= 2 min). Run `jobsStatusLog`: `triggers:1`. After ~10 min check Executions: ticks short (empty tick ~2,7 s billed), no errors. Remove with `jobsRemoveTrigger` if not wanted yet.
+8. Open: (a) real `getLastRow()`/`getRange` behaviour of text-formatted Jobs columns after `setNumberFormat('@')`; (b) whether the Jobs tail window (300 rows) is enough once finished rows pile up (rows are never deleted); (c) the Gate_State format in `Cycle` (JSON or plain mode string both handled).
+
+## Stage 2 (11.11.2026): repair loop, AG-03 review chain, horizon, deload, client job API, replay
+
+Same rule: agent-side "done" = `npm run check` in `webapp/` (new: `tests/agents_stage2_test.js`, `tests/replay_plan_test.js`). Nothing ran in Apps Script, no real LLM or proxy call.
+
+What exists
+- Repair loop (`AgentsCore.runPlanner`): hard `validatePlan` failure -> up to `MAX_REPAIRS` (2) repairs back to AG-02 (issues as feedback) -> ONE attempt with `req.skipPrimary` (new field in `LlmCore.call`, starts at the fallback row; no fallback row = NO_ROUTE) -> still failing = pending proposal with blocker warnings (`payload.planner.unresolved`). A gateway error after a first draft also ends as a flagged proposal. A crashed validator is not repaired.
+- AG-03 (`ReviewCore.executePlanReview`, job `plan_review`, task `AG-03`): chained by `executeJob` through `env.enqueueJob('plan_review', {proposalId}, 'rev-<proposalId>')`. Trigger (`ReviewCore.reviewState`): horizon always; daily when repaired, fallback used, or validatePlan soft warnings (the own `est_min_mismatch` hint does not count); never after an unresolved hard failure. The review is written into `Validation_Json.review` (+ Summary_DE, Rev+1) of a still-pending proposal; plan and Status are never touched. `accept` on a failed validatePlan becomes `revise`. `revise` enqueues one re-plan job (`rev2-<proposalId>`, findings in params, revisions are not revised again). `reject` sets `review.offered=false`.
+- `horizon_update` (scope horizon, validated week by week Fri-Thu; later weeks as full weeks) and deterministic deload (`horizon_update` with `params.deload===true`, `Rules.deloadSets`, kind `deload`, no LLM, sets unchanged, a load that cannot be read stays missing with a hint).
+- Client API in `Api_jobs.gs` (guard envelope): `api_enqueueJob(type, params, opId)`, `api_getJob(jobId)`, `api_processJobs()`. Allowed client types: daily_plan, horizon_update, weekly_review (plan_review is server-only). FL-08: `api_enqueueJob('daily_plan', {afterDate, afterSessionId, ...})` -> date = next split day after `afterDate`, opId `fl08-<sessionId>` (idempotent). `api_core.js` OP_TYPES untouched (jobs are not offline-queue ops).
+
+Open decisions (not guessed)
+1. `weekly_review` is NOT executable: `Proposals.Kind` has no value for a review report (enum: daily_plan, horizon, deload, principle_*, exercise_alias). The job ends `failed DECISION_PENDING` before any LLM call. Options: add Kind `weekly_review` (schema + tabs.json + sheet validation), or store the report elsewhere. Prompt, schema, deload signals and the numeric-traceability check exist and are tested.
+2. FL-08 wiring: the client must call `api_enqueueJob` (then fire `api_processJobs`, poll `api_getJob`) after the `session_finish` ack. A server hook inside `api_batchWrite` would be a one-line call to `ApiJobs_enqueue_('daily_plan', ...)` in Api.gs (orchestrator-owned, not touched).
+3. `revise`/`reject` have no Status value: stored as `review.verdict` / `review.offered=false` inside Validation_Json, the client inbox must render it. A review job that fails permanently leaves `review.state='queued'` (no sweeper).
+4. e1RM trend and body/nutrition tables for AG-04 are not assembled by any loader yet.
+5. Each planner attempt has `maxTotalMs` 90 s; 4 attempts + review can exceed the 6 min Apps Script execution limit: the lease (5 min) then expires and the idempotent retry applies. Consider a per-job deadline.
+
+User checks (editor, after `node build.mjs`, `clasp push -f`)
+- Live `ModelRouting` has active rows for `AG-02` (order 1 and 2 = planner, planner-fb) and `AG-03` (reviewer, reviewer-fb). The seed (`migration/make_model_routing.py`) has them; confirm the live sheet.
+- Run `jobsDailyPlanLog`, then check the proposal row: `Validation_Json.review.state` is `not_needed`, `queued` or `skipped_hard_fail`; if `queued`, run `jobsTick` once more (or wait 5 min) and check `review.state='done'` and the Summary_DE prefix.
+- Enqueue a horizon job (`api_enqueueJob('horizon_update', {date:'<today>'}, '<8+ char key>')` from a web app console call) and a deload job (`deload:true`): expect pending proposals of kind `horizon` / `deload`; for the deload compare 3 rows by hand (weight -20 %, sets unchanged). `ApiJobs_loadDeloadInput_` (Rules.lastLoad row shape: fields `Weight`, `Reps`) is UNVERIFIED in Apps Script.
+- `api_enqueueJob` twice with the same opId: same jobId, `created:false`. `api_getJob` returns status and a proposal summary, no params.
+- The replay test uses a fake LLM: real planner quality (repair rate target < 15 %, 04 eval cases) is measured only with live calls.
+
+## Stage 2 review round (fixes)
+- Gate now fails CLOSED: Cycle key `Gate_State` must exist with `none` (or JSON `{"mode":"none"}`); a missing or unreadable value is mode `unknown` and blocks planning (GATE_BLOCKED, no LLM call). USER CHECK: confirm the live Cycle tab has `Gate_State`.
+- Deload loads: machine/cable loads count only at the asked gym (needs `Gym_Bound` on the Exercises rows, else equipment type decides, else the load stays missing). `Plate_Step_Kg` is passed through. USER CHECK: deload proposal for a gym with a cable exercise logged only elsewhere shows the hint.
+- FL-08: a failed job can be requested again (opId suffix -r2, -r3); an over-limit proposal fails permanently with PAYLOAD_TOO_LARGE; runPlanner stops starting paid attempts after about 4 min.

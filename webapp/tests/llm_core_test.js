@@ -51,6 +51,18 @@ test('review: empty 200 (no content, no tool calls) without schema is retried / 
   assert.strictEqual(r.result.content, 'antwort');
 });
 
+test('review F1: skipPrimary marks the fallback honestly: Fallback_Used=true on the usage row and fallbackUsed=true in the result', () => {
+  const h = harness([ok('antwort')]);
+  const r = LlmCore.call(h.deps, h.cfg, Object.assign({}, REQ, { maxTotalMs: 60000, skipPrimary: true }));
+  assert.strictEqual(r.result.ok, true);
+  assert.strictEqual(r.result.modelUsed, 'x');
+  assert.strictEqual(r.result.fallbackUsed, true);
+  assert.deepStrictEqual(r.usageRows.map((u) => u.Fallback_Used), [true]);
+  assert.ok(/fb-model/.test(JSON.stringify(h.fetches[0].f)), 'the fallback row was called');
+  const n = LlmCore.call(harness([ok('a')]).deps, harness([]).cfg, Object.assign({}, REQ, { maxTotalMs: 60000 }));
+  assert.deepStrictEqual([n.result.fallbackUsed, n.usageRows[0].Fallback_Used], [false, false], 'without skipPrimary the primary stays unflagged');
+});
+
 test('review: schema validator enforces minimum/maximum/minItems/maxItems/const/anyOf and rejects unsupported keywords', () => {
   const v = (/** @type {any} */ sc, /** @type {any} */ val) => LlmCore.validate(sc, val);
   assert.ok(v({ type: 'number', minimum: 1 }, 0).length);

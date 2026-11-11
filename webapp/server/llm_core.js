@@ -134,7 +134,7 @@ var LlmCore = (function () {
   // ---------- the call ----------
 
   /**
-   * @typedef {{task:string, messages:any[], tools?:any[], schema?:{name:string, schema:any}, jobId?:string, opId?:string, promptId?:string, promptVersion?:number, sync?:boolean, maxTotalMs?:number}} CallReq
+   * @typedef {{task:string, messages:any[], tools?:any[], schema?:{name:string, schema:any}, jobId?:string, opId?:string, promptId?:string, promptVersion?:number, sync?:boolean, maxTotalMs?:number, skipPrimary?:boolean}} CallReq
    * @param {{fetch:Function, now:()=>number, sleep:(ms:number)=>void, random:()=>number}} deps
    * @param {{baseUrl:string, key:string, usdEur?:number, routing:any[], budgetEur:number, spendEur:number, warnPct:number}} cfg
    * @param {CallReq} req
@@ -144,6 +144,8 @@ var LlmCore = (function () {
     /** @type {any[]} */
     var usageRows = [];
     var routes = routesFor(cfg.routing, req.task);
+    var isFb = function (/** @type {number} */ i) { return i > 0 || !!req.skipPrimary; }; // skipPrimary: every attempt is on a fallback row, flag it as such (usage row + result)
+    if (req.skipPrimary) routes = routes.slice(1); // MIG-41: AG-02 repairs exhausted -> the next attempt goes straight to the fallback row(s); no fallback row = NO_ROUTE
     if (!routes.length) return { result: { ok: false, code: 'NO_ROUTE', msg: 'Keine aktive Modellroute für ' + req.task }, usageRows: usageRows };
     if (budgetState(cfg.spendEur, cfg.budgetEur, cfg.warnPct).state === 'exhausted') return { result: { ok: false, code: 'BUDGET' }, usageRows: usageRows }; // no usage row: no call was made
     var t0 = deps.now();
@@ -173,17 +175,17 @@ var LlmCore = (function () {
             var valid = errs.length === 0;
             if (!valid && !repairUsed) { // one repair on the same model, error message appended (05 3.4)
               repairUsed = true;
-              record(a, route, 'schema_fail', false, ri > 0, true);
+              record(a, route, 'schema_fail', false, isFb(ri), true);
               messages = req.messages.concat([{ role: 'assistant', content: a.content }, { role: 'user', content: 'Die Antwort war ungültig (' + errs.slice(0, 5).join('; ') + '). Antworte erneut ausschließlich mit gültigem JSON nach dem Schema.' }]);
               continue;
             }
-            if (!valid) { record(a, route, 'schema_fail', false, ri > 0, repairUsed); lastErr = { code: 'SCHEMA_FAIL' }; break; } // -> fallback model
+            if (!valid) { record(a, route, 'schema_fail', false, isFb(ri), repairUsed); lastErr = { code: 'SCHEMA_FAIL' }; break; } // -> fallback model
           }
-          record(a, route, 'ok', req.schema ? true : undefined, ri > 0, repairUsed);
-          return { result: { ok: true, content: a.content, parsed: parsed, toolCalls: a.toolCalls, usage: a.usage, costEur: a.cost.costEur, modelUsed: a.model || route.Alias, fallbackUsed: ri > 0, latencyMs: deps.now() - t0, repairUsed: repairUsed }, usageRows: usageRows };
+          record(a, route, 'ok', req.schema ? true : undefined, isFb(ri), repairUsed);
+          return { result: { ok: true, content: a.content, parsed: parsed, toolCalls: a.toolCalls, usage: a.usage, costEur: a.cost.costEur, modelUsed: a.model || route.Alias, fallbackUsed: isFb(ri), latencyMs: deps.now() - t0, repairUsed: repairUsed }, usageRows: usageRows };
         }
         // failure kinds: retry inside the budget for rate_limit/server/timeout/network, never for rejected
-        record(a, route, kind === 'timeout' ? 'timeout' : 'error', undefined, ri > 0, repairUsed);
+        record(a, route, kind === 'timeout' ? 'timeout' : 'error', undefined, isFb(ri), repairUsed);
         if (kind === 'rejected') return { result: { ok: false, code: 'REJECTED', status: a.status }, usageRows: usageRows }; // 4xx other than 429: no retry, no fallback
         lastErr = { code: kind === 'timeout' ? 'TIMEOUT' : kind === 'rate_limit' ? 'RATE_LIMIT' : 'ERROR' };
         if (tries >= MAX_TRIES) break;
