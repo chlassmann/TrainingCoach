@@ -154,7 +154,7 @@ class TestPlanImport(unittest.TestCase):
         lower_a = self.tpl("PI_lowera_sheraton")
         self.assertEqual(lower_a[0]["Session_Type"], "LegsA")
         self.assertEqual(lower_a[0]["Date"], "2026-11-10")
-        self.assertEqual(self.tpl("PI_fullbody2_sheraton")[0]["Session_Type"], "FullBody")
+        self.assertEqual(self.tpl("PI_fullbody2_sheraton")[0]["Session_Type"], "Other")  # short unit, not a Full Body base plan
         # no barbell / hip thrust / leg curl machine at the Sheraton; Nordic Curl and Slider do not work there either (user 10.11.2026)
         for r in lower_a[1:] + self.tpl("PI_fullbody2_sheraton")[1:]:
             self.assertNotRegex(r["Exercise_ID"], r"barbell|hip_thrust|leg_curl_sitzend|hack|nordic|slider|sissy")
@@ -224,11 +224,14 @@ class TestSheratonEquipmentSeed(unittest.TestCase):
     def test_sheraton_present_and_unknown(self):
         by = {r["Generic_Name"]: r for r in self.rows()}
         # Life Fitness list, confirmed by the user 10.11.2026 (Kurzhanteln bis 25 kg)
-        for n in ("Ruderzugmaschine", "Chest Press", "Pulldown", "Leg Press", "Pec Fly / Rear Delt",
-                  "Dual Cable", "Kettlebell", "BOSU", "Kurzhanteln bis 25 kg"):
+        for n in ("Ruderzugmaschine", "Brustpresse", "Latzug", "Beinpresse", "Butterfly / Butterfly reverse",
+                  "Kabelzug (Dual Cable)", "Kettlebell", "BOSU", "Kurzhanteln bis 25 kg"):
             self.assertEqual(by[n]["Present"], "yes", n)
         self.assertNotIn("Schwere Kurzhanteln", by)
-        self.assertEqual(by["Dual Cable"]["Source"], "user")
+        self.assertEqual(by["Kabelzug (Dual Cable)"]["Source"], "user")
+        # one row per machine (finding 7): the old log-sourced twins (Seated-Row-Maschine, Reverse Pec Deck, Kabelzug) are folded into the Life Fitness rows
+        for twin in ("Seated-Row-Maschine", "Reverse Pec Deck", "Kabelzug", "Dual Cable", "Chest Press", "Pulldown", "Leg Press"):
+            self.assertNotIn(twin, by, twin)
         self.assertTrue(all(r["Source"] in ("user", "log") and r["Equipment_ID"] == "" for r in self.rows()))
         ids = [r["Gym_Item_ID"] for r in ih.gym_equipment_rows()]
         self.assertEqual(len(ids), len(set(ids)))

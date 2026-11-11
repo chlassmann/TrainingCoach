@@ -46,7 +46,8 @@ SOURCES = [
          date="2026-11-18", confirmed=False, label="Full Body (Fitness First)"),
     dict(key="lowera_sheraton", file=PLAN_MD, heading=r"^### Di 10\.11\. Lower A \(Sheraton\)", stype="LegsA", gym="GYM_sheraton",
          date="2026-11-10", confirmed=True, label="Lower A (Sheraton)"),
-    dict(key="fullbody2_sheraton", file=PLAN_MD, heading=r"^### Mi 11\.11\. Full Body Teil 2 \(Sheraton\)", stype="FullBody", gym="GYM_sheraton",
+    # Short unit (~35 min, no chest/back/biceps): Session_Type Other (docs/webapp/02-data-model.md), so a later Sheraton Full Body day never inherits it as base plan.
+    dict(key="fullbody2_sheraton", file=PLAN_MD, heading=r"^### Mi 11\.11\. Full Body Teil 2 \(Sheraton\)", stype="Other", gym="GYM_sheraton",
          date="2026-11-11", confirmed=True, label="Full Body Teil 2 (Sheraton)"),
 ]
 

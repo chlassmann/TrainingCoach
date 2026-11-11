@@ -133,6 +133,8 @@ var PlanCore = (function () {
     if (!pool.length) return null;
     var atGym = pool.filter(function (r) { return String(r.Gym_ID) === String(gymId); });
     var generic = pool.filter(function (r) { return !r.Gym_ID; });
+    // a short 'Other' unit is gym-specific by nature: never borrow another gym's table for it
+    if (sessionKey === 'other' && !atGym.length && !generic.length) return null;
     var use = atGym.length ? atGym : generic.length ? generic : pool;
     /** @type {Record<string, any[]>} */ var groups = {};
     use.forEach(function (r) { var k = String(r.Horizon_ID || '') + '|' + String(r.Date || '') + '|' + String(r.Gym_ID || ''); (groups[k] = groups[k] || []).push(r); });

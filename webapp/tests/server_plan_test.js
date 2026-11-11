@@ -392,7 +392,7 @@ test('Sheraton on REAL importer output: both templates have no unavailable line 
   outRows('RuleParams').forEach((r) => { p[r.Param_ID] = Number(r.Value); });
   const base = { gymId: 'GYM_sheraton', timeBudgetMin: 240, templates: outRows('PlanSessions'), exercises: outRows('Exercises'), exerciseMuscle: outRows('ExerciseMuscle'),
     gymEquipment: outRows('GymEquipment'), gyms: outRows('Gyms'), prefs: outRows('Preferences'), weekRows: [], accepted: [], coreGroups: CORE };
-  for (const [sessionType, date] of [['LegsA', '2026-11-10'], ['FullBody', '2026-11-11']]) {
+  for (const [sessionType, date] of [['LegsA', '2026-11-10'], ['Other', '2026-11-11']]) {
     const r = PlanCore.planDay({ ...base, date, sessionType }, p);
     assert.ok(r.ok, sessionType + ': ' + (r.err || ''));
     /** @type {string[]} */ const bad = [];
@@ -403,6 +403,20 @@ test('Sheraton on REAL importer output: both templates have no unavailable line 
     assert.deepStrictEqual(bad, [], sessionType + ' unavailable on real data');
     assert.ok(!/nordic|hamstring_slider/i.test(JSON.stringify(r.proposals)), sessionType + ' proposes Nordic/Slider, which do not work at the Sheraton (user 10.11.2026)');
   }
+});
+
+test('Sheraton FullBody day falls back to a foreign gym template (warning, availability-checked, no Nordic/Slider); Other never borrows a foreign gym table', () => {
+  /** @type {Record<string, number>} */ const p = {};
+  outRows('RuleParams').forEach((r) => { p[r.Param_ID] = Number(r.Value); });
+  const base = { timeBudgetMin: 240, templates: outRows('PlanSessions'), exercises: outRows('Exercises'), exerciseMuscle: outRows('ExerciseMuscle'),
+    gymEquipment: outRows('GymEquipment'), gyms: outRows('Gyms'), prefs: outRows('Preferences'), weekRows: [], accepted: [], coreGroups: CORE };
+  const r = PlanCore.planDay({ ...base, gymId: 'GYM_sheraton', date: '2026-11-18', sessionType: 'FullBody' }, p);
+  assert.ok(r.ok, r.err || '');
+  assert.ok(r.warnings.some((w) => w.code === 'template_other_gym'), 'fallback must be announced');
+  assert.ok(!/nordic|hamstring_slider/i.test(JSON.stringify(r.proposals)), 'proposes Nordic/Slider');
+  for (const e of r.plan.exercises) if (!e.unavailable) assert.ok(!/barbell|hip_thrust/i.test(e.exerciseId), 'unflagged barbell/hip thrust line ' + e.exerciseId);
+  const o = PlanCore.planDay({ ...base, gymId: 'GYM_elz', date: '2026-11-18', sessionType: 'Other' }, p);
+  assert.ok(!o.ok, 'Other at Elz must not inherit the Sheraton Teil 2 table');
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
