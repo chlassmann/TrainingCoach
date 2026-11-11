@@ -137,3 +137,18 @@ const planDry = runAdmin(importSrc, PLAN_IMPORT_ORDER, planFiles, {}, true);
 assert.deepStrictEqual(JSON.parse(JSON.stringify(planDry.report.errors)), [], 'plan order dry run has no errors');
 assert.deepStrictEqual(Object.keys(JSON.parse(JSON.stringify(planDry.report.tabs))), PLAN_IMPORT_ORDER, 'plan order runs exactly the plan tabs');
 console.log('review follow-ups OK');
+
+// MIG-40: ModelRouting is not in IMPORT_ORDER or PLAN_IMPORT_ORDER; it has its own editor pair (importRoutingDryRun / importRoutingApply).
+const { ROUTING_IMPORT_ORDER } = require('./importCsv.js');
+assert.deepStrictEqual(ROUTING_IMPORT_ORDER, ['ModelRouting'], 'routing order is the ModelRouting tab only');
+assert.ok(!IMPORT_ORDER.includes('ModelRouting') && !PLAN_IMPORT_ORDER.includes('ModelRouting'), 'ModelRouting is not in the general or plan order');
+const routingSpec = schema.tabs.find((t) => t.tab === 'ModelRouting');
+const routingText = fs.readFileSync(path.join(out, 'ModelRouting.csv'), 'utf8');
+const routingPlan = planImport(routingSpec, routingText, {});
+assert.deepStrictEqual(routingPlan.errors, [], 'ModelRouting.csv parses against the spec');
+assert.ok(routingPlan.rows.length > 0, 'ModelRouting.csv has rows');
+assert.strictEqual(planImport(routingSpec, routingText, Object.fromEntries(routingPlan.keys.map((k) => [k, true]))).rows.length, 0, 'second load adds nothing');
+const routingDry = runAdmin(importSrc, ROUTING_IMPORT_ORDER, { 'ModelRouting.csv': [csvFile(routingText)] }, {}, true);
+assert.deepStrictEqual(JSON.parse(JSON.stringify(routingDry.report.errors)), [], 'routing dry run has no errors');
+assert.deepStrictEqual(Object.keys(JSON.parse(JSON.stringify(routingDry.report.tabs))), ['ModelRouting'], 'routing order runs only ModelRouting');
+console.log('routing import OK');

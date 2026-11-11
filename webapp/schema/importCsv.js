@@ -169,4 +169,9 @@ function importApply() { return admin_importCsv(IMPORT_FOLDER_ID); }
 function importPlanDryRun() { return admin_importCsv(IMPORT_FOLDER_ID, { dryRun: true, order: PLAN_IMPORT_ORDER }); }
 function importPlanApply() { return admin_importCsv(IMPORT_FOLDER_ID, { order: PLAN_IMPORT_ORDER }); }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { parseCsv: parseCsv, planImport: planImport, pickCsvFile_: pickCsvFile_, IMPORT_ORDER: IMPORT_ORDER, PLAN_IMPORT_ORDER: PLAN_IMPORT_ORDER };
+/** MIG-40 routing seed (ModelRouting.csv only). Upload it to the folder, run importRoutingDryRun, then importRoutingApply twice (second run: 0 new rows). */
+var ROUTING_IMPORT_ORDER = ['ModelRouting'];
+function importRoutingDryRun() { return admin_importCsv(IMPORT_FOLDER_ID, { dryRun: true, order: ROUTING_IMPORT_ORDER }); }
+function importRoutingApply() { return admin_importCsv(IMPORT_FOLDER_ID, { order: ROUTING_IMPORT_ORDER }); }
+
+if (typeof module !== 'undefined' && module.exports) module.exports = { parseCsv: parseCsv, planImport: planImport, pickCsvFile_: pickCsvFile_, IMPORT_ORDER: IMPORT_ORDER, PLAN_IMPORT_ORDER: PLAN_IMPORT_ORDER, ROUTING_IMPORT_ORDER: ROUTING_IMPORT_ORDER };
