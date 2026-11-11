@@ -479,5 +479,36 @@ test('Kind=report is mirrored: tabs.json enum, 02-data-model and 05 list it', ()
   ['02-data-model.md', '05-api-requirements.md'].forEach((f) => assert.ok(/Kind` enum.*\|report\b|daily_plan \| horizon.*\| report/.test(fs.readFileSync(path.join(__dirname, '../../docs/webapp', f), 'utf8')), f));
 });
 
+/** Loads one function from a .gs file into a vm context with stubbed Apps Script globals. @param {string} file @param {Record<string, any>} globals */
+function loadGs(file, globals) {
+  const vm = require('vm');
+  const ctx = vm.createContext(Object.assign({ Date, String, RegExp, Array }, globals));
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', file), 'utf8'), ctx, { filename: file });
+  return ctx;
+}
+
+test('FL-08 adapter: ApiJobs_afterFinish_ enqueues one fl08-<id> daily_plan job from the SESSION date (not the client), retryFailed on, and never throws', () => {
+  /** @type {any[]} */ const calls = [], logs = [];
+  const rows = [['SES_A', '2026-11-13'], ['SES_B', new Date('2026-11-14T00:00:00Z')], ['SES_C', 'garbage']];
+  const ctx = /** @type {any} */ (loadGs('Api_jobs.gs', {
+    Api_ss_: () => ({ getSpreadsheetTimeZone: () => 'UTC' }), Api_sheet_: () => ({}), Api_readTail_: () => ({ header: ['Session_ID', 'Date'], rows }),
+    Utilities: { formatDate: (/** @type {Date} */ d) => d.toISOString().slice(0, 10) }, ReviewCore, Api_log_: (/** @type {any[]} */ ...a) => logs.push(a),
+  }));
+  ctx.ApiJobs_enqueue_ = (/** @type {any[]} */ ...a) => { calls.push(a); return { ok: true }; }; // the file defines its own: override after load
+  ctx.ApiJobs_afterFinish_(['SES_A', 'SES_B', 'SES_C', 'SES_MISSING']);
+  assert.deepStrictEqual(calls.map((c) => [c[0], c[2], c[3]]), [['daily_plan', 'fl08-SES_A', true], ['daily_plan', 'fl08-SES_B', true]]);
+  assert.strictEqual(calls[0][1].date, ReviewCore.nextTrainingDay('2026-11-13'));
+  assert.strictEqual(logs.length, 2, 'garbage date and unknown session are logged, not thrown');
+  assert.doesNotThrow(() => { ctx.Api_readTail_ = () => { throw new Error('boom'); }; ctx.ApiJobs_afterFinish_(['SES_A']); });
+  assert.doesNotThrow(() => ctx.ApiJobs_afterFinish_([]));
+});
+
+test('FL-08 wiring: api_batchWrite calls afterFinish with finishedSessionIds AFTER releasing the script lock', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../server/Api.gs'), 'utf8');
+  const fn = src.slice(src.indexOf('function api_batchWrite'), src.indexOf('// ---------- guard'));
+  assert.ok(fn.indexOf('ApiCore.finishedSessionIds(') > 0);
+  assert.ok(fn.indexOf('releaseLock') < fn.indexOf('ApiJobs_afterFinish_('), 'enqueue takes the script lock itself: must run after the release');
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('agents_stage2_test: all passed');

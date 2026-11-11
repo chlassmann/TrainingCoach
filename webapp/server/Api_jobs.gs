@@ -248,6 +248,32 @@ function ApiJobs_processNext_() {
   return res;
 }
 
+/**
+ * FL-08, server side: called by api_batchWrite AFTER it released the script lock (ApiJobs_enqueue_ takes it again). One daily_plan job per finished session,
+ * opId 'fl08-<sessionId>' (idempotent: a replayed/duplicate finish creates nothing new). Never throws: the finish is already stored, a missing plan job only means
+ * the client can ask again (api_enqueueJob). Params come from the Sessions row (date), not from the client. @param {string[]} sessionIds
+ */
+function ApiJobs_afterFinish_(sessionIds) {
+  try {
+    if (!sessionIds || !sessionIds.length) return;
+    var ss = Api_ss_();
+    var t = Api_readTail_(Api_sheet_(ss, 'Sessions'), 200);
+    var ii = t.header.indexOf('Session_ID'), di = t.header.indexOf('Date');
+    if (ii < 0 || di < 0) return;
+    var tz = ss.getSpreadsheetTimeZone();
+    sessionIds.forEach(function (id) {
+      var date = '';
+      for (var i = t.rows.length - 1; i >= 0; i--) if (String(t.rows[i][ii]) === id) { var v = t.rows[i][di]; date = v instanceof Date ? Utilities.formatDate(v, tz, 'yyyy-MM-dd') : String(v); break; }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { Api_log_('WARN', 'fl08', 'session date not found, no plan job', { sessionId: id }); return; }
+      var chk = ReviewCore.sanitizeEnqueue('daily_plan', { afterDate: date, afterSessionId: id });
+      var key = 'fl08-' + id;
+      if (!chk.ok || !/^[A-Za-z0-9_.:-]{8,64}$/.test(key)) { Api_log_('WARN', 'fl08', 'enqueue skipped: bad params', { sessionId: id }); return; }
+      var res = ApiJobs_enqueue_(chk.type, chk.params, key, true);
+      if (!res.ok) Api_log_('WARN', 'fl08', 'enqueue failed ' + res.code, { sessionId: id });
+    });
+  } catch (e) { Api_log_('ERROR', 'fl08', 'afterFinish failed: ' + String(e).slice(0, 120), {}); }
+}
+
 // ---------- client API (FN-10; guard() = owner check + envelope; Jobs are NOT offline-queue ops, api_core OP_TYPES stay untouched) ----------
 
 /** type daily_plan|horizon_update|weekly_review; params {date|afterDate, gymId?, sessionType?, readiness?, timeBudgetMin?, deload?, afterSessionId?}; opId = client idempotency key (8-64 chars). */

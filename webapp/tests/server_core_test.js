@@ -313,5 +313,23 @@ test('body_week: unreadable week -> failed+retryable, nothing written; crash-hea
   function bbctx() { return bctx; }
 });
 
+test('FL-08: finishedSessionIds returns only sessions whose status=finished op was acked/duplicate (aborted, failed, rejected never trigger a plan job)', () => {
+  const ops = [
+    { opId: 'f1', type: 'session_finish', payload: { sessionId: 'SES1', status: 'finished' } },
+    { opId: 'f2', type: 'session_finish', payload: { sessionId: 'SES2', status: 'aborted' } },
+    { opId: 'f3', type: 'session_finish', payload: { sessionId: 'SES3', status: 'finished' } },
+    { opId: 'f4', type: 'session_finish', payload: { sessionId: 'SES4', status: 'finished' } },
+    { opId: 'f5', type: 'session_finish', payload: { sessionId: 'SES1', status: 'finished' } },
+    { opId: 's9', type: 'session_start', payload: { sessionId: 'SES9' } },
+  ];
+  const results = [
+    { opId: 'f1', status: 'acked' }, { opId: 'f2', status: 'acked' }, { opId: 'f3', status: 'failed' }, { opId: 'f4', status: 'duplicate' },
+    { opId: 'f5', status: 'duplicate' }, { opId: 's9', status: 'acked' },
+  ];
+  assert.deepStrictEqual(ApiCore.finishedSessionIds(ops, results), ['SES1', 'SES4']);
+  assert.deepStrictEqual(ApiCore.finishedSessionIds(ops, []), []);
+  assert.deepStrictEqual(ApiCore.finishedSessionIds(null, null), []);
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('all server_core tests passed');

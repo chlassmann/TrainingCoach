@@ -305,7 +305,21 @@ var ApiCore = (function () {
     return out;
   }
 
-  return { bodyWeekStarts: bodyWeekStarts, ERR_MSG: ERR_MSG, MAX_OPS: MAX_OPS, TYPED_COLUMNS: TYPED_COLUMNS, textColumns: textColumns, OP_TYPES: OP_TYPES, IMPLEMENTED: IMPLEMENTED, envelope: envelope, safeText: safeText, validateOp: validateOp, planBatch: planBatch, naturalKey: naturalKey, skipKey: skipKey, toRow: toRow };
+  /**
+   * FL-08: Session_IDs whose session_finish (status finished) was stored by this batch OR by an earlier one (duplicate: heals an enqueue that was lost after the write).
+   * Aborted/failed/rejected finishes never trigger a follow-up plan. @param {any} ops @param {any} results planBatch results @returns {string[]}
+   */
+  function finishedSessionIds(ops, results) {
+    /** @type {Record<string, boolean>} */ var ok = {};
+    (Array.isArray(results) ? results : []).forEach(function (r) { if (r && (r.status === 'acked' || r.status === 'duplicate')) ok[String(r.opId)] = true; });
+    /** @type {string[]} */ var out = [];
+    (Array.isArray(ops) ? ops : []).forEach(function (op) {
+      if (op && op.type === 'session_finish' && op.payload && op.payload.status === 'finished' && ok[String(op.opId)] && op.payload.sessionId && out.indexOf(String(op.payload.sessionId)) < 0) out.push(String(op.payload.sessionId));
+    });
+    return out;
+  }
+
+  return { finishedSessionIds: finishedSessionIds, bodyWeekStarts: bodyWeekStarts, ERR_MSG: ERR_MSG, MAX_OPS: MAX_OPS, TYPED_COLUMNS: TYPED_COLUMNS, textColumns: textColumns, OP_TYPES: OP_TYPES, IMPLEMENTED: IMPLEMENTED, envelope: envelope, safeText: safeText, validateOp: validateOp, planBatch: planBatch, naturalKey: naturalKey, skipKey: skipKey, toRow: toRow };
 })();
 
 if (typeof module !== 'undefined') module.exports = ApiCore;
