@@ -425,7 +425,7 @@ var AgentsCore = (function () {
   }
 
   /**
-   * Runs one claimed job (no lock held by the caller). env: {loadInput(params, type)->input, loadDeloadInput(params)->input, llmCall, rules, findProposalByJob(jobId)->row|null,
+   * Runs one claimed job (no lock held by the caller). env: {loadInput(params, type)->input, loadDeloadInput(params)->input, loadWeeklyInput(params)->input, llmCall, rules, findProposalByJob(jobId)->row|null,
    * appendProposal(row), getProposal(id), updateProposal(id, patch), enqueueJob(type, params, opId)->{ok}, nowIso()}.
    * @param {any} job @param {any} env @returns {{ok:true, resultRef:string, proposalId?:string}|{ok:false, error:string, permanent:boolean}}
    */
@@ -433,8 +433,7 @@ var AgentsCore = (function () {
     var fail = function (/** @type {string} */ code, /** @type {string} */ msg) { return { ok: /** @type {false} */ (false), error: code + ': ' + msg, permanent: PERMANENT.indexOf(code) >= 0 }; };
     var rc = ReviewApi();
     if (job.Type === 'plan_review') return rc.executePlanReview(job, { getProposal: env.getProposal, updateProposal: env.updateProposal, enqueueJob: env.enqueueJob, llmCall: env.llmCall, validateSchema: validateSchema });
-    if (job.Type === 'weekly_review') return fail('DECISION_PENDING', 'Wochenreview ist noch nicht ausführbar: Proposals.Kind kennt keinen Berichtstyp (offene Entscheidung, kein LLM-Aufruf).');
-    if (job.Type !== 'daily_plan' && job.Type !== 'horizon_update') return fail('NOT_IMPLEMENTED', 'Job-Typ ' + job.Type + ' ist in MIG-41 nicht vorgesehen.');
+    if (job.Type !== 'daily_plan' && job.Type !== 'horizon_update' && job.Type !== 'weekly_review') return fail('NOT_IMPLEMENTED', 'Job-Typ ' + job.Type + ' ist in MIG-41 nicht vorgesehen.');
     var existing = env.findProposalByJob(String(job.Job_ID));
     if (existing) { // retry after a lost lease: no second proposal, no second LLM call; a review enqueue that failed last time is re-attempted (idempotent by opId)
       var ev = rc.parseProposal(existing).validation;
@@ -445,9 +444,15 @@ var AgentsCore = (function () {
     try { params = JSON.parse(String(job.Params_Json || '{}')); } catch { return fail('BAD_INPUT', 'Params_Json ist kein JSON'); }
     var isDeload = job.Type === 'horizon_update' && params.deload === true;
     var input;
-    try { input = isDeload ? env.loadDeloadInput(params) : env.loadInput(params, job.Type); } catch (e) { return fail('ERROR', 'Planungsdaten konnten nicht gelesen werden: ' + String(e && /** @type {Error} */ (e).message || e).slice(0, 120)); }
+    var isWeekly = job.Type === 'weekly_review';
+    try { input = isDeload ? env.loadDeloadInput(params) : isWeekly ? env.loadWeeklyInput(params) : env.loadInput(params, job.Type); } catch (e) { return fail('ERROR', 'Planungsdaten konnten nicht gelesen werden: ' + String(e && /** @type {Error} */ (e).message || e).slice(0, 120)); }
     /** @type {any} */ var proposal;
-    if (isDeload) {
+    if (isWeekly) { // AG-04: read-only report (Kind report, D82), gate checked before the call
+      if (gateBlocked(input.gate)) return fail('GATE_BLOCKED', 'Planung gesperrt: Sicherheits-Gate offen oder unbekannt.');
+      var wr = rc.buildWeeklyReport(input, { llmCall: env.llmCall, validateSchema: validateSchema, jobId: String(job.Job_ID), opId: String(job.Op_ID) });
+      if (!wr.ok) return fail(wr.code, wr.msg);
+      proposal = wr.proposal;
+    } else if (isDeload) {
       if (gateBlocked(input.gate)) return fail('GATE_BLOCKED', 'Planung gesperrt: Sicherheits-Gate offen oder unbekannt.');
       try { proposal = rc.buildDeloadProposal(input, env.rules); } catch (e) { return fail('ERROR', 'Deload-Berechnung fehlgeschlagen: ' + String(e && /** @type {Error} */ (e).message || e).slice(0, 120)); }
     } else {

@@ -277,11 +277,7 @@ test('deload: deterministic proposal, sets unchanged, weight -20 % at the plate 
   assert.ok(!g.ok && g.permanent && /GATE_BLOCKED/.test(g.error));
 });
 
-test('weekly review: gated before any LLM call; the pure pieces work (deload signals, untraceable numbers, prompt, schema)', () => {
-  const e = env({});
-  const r = AgentsCore.executeJob(job('W1', 'weekly_review', {}), e);
-  assert.ok(!r.ok && r.permanent && /DECISION_PENDING/.test(r.error));
-  assert.strictEqual(e.llmCall.calls.length, 0);
+test('weekly review: the pure pieces work (deload signals, untraceable numbers, prompt, schema)', () => {
   assert.deepStrictEqual(ReviewCore.deloadSignals({ readiness: ['A1', 'C2', 'B3', 'C3', 'A1'], anchors: { 'bench@elz': [100, 97.5, 95], 'row@elz': [80, 82.5, 80] } }), { readiness_low: true, anchor_drops: ['bench@elz'] });
   const tables = { volume: { Back: 13.5 }, nutrition: { gain: 0.28 } };
   const rep = { week_start: '2026-10-30', week_end: '2026-11-05', highlights_de: ['Back 13,5 Sätze, im Korridor'], recommendations: [{ type: 'nutrition', target: 'kcal', rationale: 'Zunahme 0,28 kg, aber 99 g Protein', needs_user_decision: false }] };
@@ -424,6 +420,63 @@ test('F7: FL-08 re-request after a permanent failure gets a fresh opId; a runnin
   assert.strictEqual(ReviewCore.resolveOpId([f('fl08-S1', 'failed'), f('fl08-S1-r2', 'queued')], 'fl08-S1'), 'fl08-S1-r2');
   const src = fs.readFileSync(path.join(__dirname, '../server/Api_jobs.gs'), 'utf8');
   assert.ok(/ReviewCore\.resolveOpId\(/.test(src.slice(src.indexOf('function ApiJobs_enqueue_'), src.indexOf('function ApiJobs_findProposalByJob_'))), 'resolved inside the enqueue lock');
+});
+
+
+// ---------- weekly review persists as Kind=report (user decision 11.11.2026) ----------
+
+const WREP = { week_start: '2026-10-30', week_end: '2026-11-05', highlights_de: ['Back 13,5 Sätze, im Korridor'], recommendations: [{ type: 'nutrition', target: 'kcal', rationale: 'Zunahme 0,28 kg', needs_user_decision: false }] };
+/** @param {any=} over @returns {any} */
+const weeklyIn = (over) => Object.assign({ weekStart: '2026-10-30', weekEnd: '2026-11-05', tables: { volume: { Back: 13.5 }, nutrition: { gain: 0.28 } }, ctx: {}, signals: { readiness_low: false, anchor_drops: [] }, missing: [], gate: { mode: 'ok' } }, over || {});
+
+test('weekly review: the job writes ONE read-only Proposals row Kind=report (AG-04, German, nothing to apply, no review chain); untraceable numbers stay as blocker warnings', () => {
+  const e = env({ loadWeeklyInput: () => weeklyIn(), llmCall: scripted([WREP]) });
+  const r = /** @type {any} */ (AgentsCore.executeJob(job('W1', 'weekly_review', { weekStart: '2026-10-30' }), e));
+  assert.deepStrictEqual([r.ok, r.resultRef, e.appended.length, e.enq.length, e.llmCall.calls[0].task], [true, 'PR_W1', 1, 0, 'AG-04']);
+  const row = e.appended[0];
+  const pl = JSON.parse(row.Payload_Json), va = JSON.parse(row.Validation_Json);
+  assert.deepStrictEqual([row.Kind, row.Status, pl.scope, pl.readOnly, va.passed, va.review.state], ['report', 'pending', 'report', true, true, 'not_needed']);
+  assert.ok(/Wochenreview/.test(row.Summary_DE) && pl.report.highlights_de.length === 1);
+  const bad = env({ loadWeeklyInput: () => weeklyIn(), llmCall: scripted([Object.assign({}, WREP, { highlights_de: ['Protein 99 g'] })]) });
+  AgentsCore.executeJob(job('W2', 'weekly_review', {}), bad);
+  const bv = JSON.parse(bad.appended[0].Validation_Json);
+  assert.ok(bv.passed === false && bv.warnings.some((/** @type {any} */ w) => w.code === 'number_untraceable' && w.severity === 'blocker'), 'kept, but flagged');
+});
+
+test('weekly review: gate closed = no LLM call; invalid answer = permanent SCHEMA_FAIL; gateway error = transient; loader error = transient', () => {
+  const g = env({ loadWeeklyInput: () => weeklyIn({ gate: { mode: 'red_flag' } }) });
+  const a = /** @type {any} */ (AgentsCore.executeJob(job('W1', 'weekly_review', {}), g));
+  assert.ok(!a.ok && a.permanent && /GATE_BLOCKED/.test(a.error) && g.llmCall.calls.length === 0);
+  const s = /** @type {any} */ (AgentsCore.executeJob(job('W2', 'weekly_review', {}), env({ loadWeeklyInput: () => weeklyIn(), llmCall: scripted([{ nope: 1 }]) })));
+  assert.ok(!s.ok && s.permanent && /SCHEMA_FAIL/.test(s.error));
+  const t = /** @type {any} */ (AgentsCore.executeJob(job('W3', 'weekly_review', {}), env({ loadWeeklyInput: () => weeklyIn(), llmCall: scripted([null]) })));
+  assert.ok(!t.ok && !t.permanent);
+  const l = /** @type {any} */ (AgentsCore.executeJob(job('W4', 'weekly_review', {}), env({ loadWeeklyInput: () => { throw new Error('x'); } })));
+  assert.ok(!l.ok && !l.permanent);
+});
+
+test('weekly tables: e1RM per anchor/gym/week (warm-ups ignored), body rows (superseded skipped), readiness signals; absent sources are listed, not invented', () => {
+  const { e1rm } = require('../rules/e1rm.js');
+  const mk = (/** @type {string} */ id, /** @type {string} */ date, /** @type {string} */ gym, /** @type {number} */ w, /** @type {string} */ role) => ({ Set_ID: id, Date: date, Gym: gym, Exercise_ID: 'EX_bench_press', Weight_Kg: w, Reps: 5, RIR: 1, Role: role, Status: 'done' });
+  const sets = [mk('a', '2026-10-17', 'GYM_elz', 100, 'work'), mk('b', '2026-10-17', 'GYM_elz', 150, 'warmup'), mk('c', '2026-10-24', 'GYM_elz', 102.5, 'work'), mk('d', '2026-11-01', 'GYM_elz', 100, 'work'), mk('e', '2026-11-01', 'GYM_other', 80, 'work')];
+  const exs = [{ Exercise_ID: 'EX_bench_press', Is_Anchor: 'TRUE', Has_E1rm: 'TRUE' }, { Exercise_ID: 'EX_cable_fly', Is_Anchor: 'FALSE' }];
+  const body = [{ Metric_ID: 'b1', Week_Start: '2026-10-23', Weight_Mean_Kg: '82.0', Kcal_Avg: '2900', Protein_g_Avg: '170' }, { Metric_ID: 'b2', Week_Start: '2026-10-30', Weight_Mean_Kg: '82.4', Waist_cm: '84', Kcal_Avg: '2950', Protein_g_Avg: '172' }, { Metric_ID: 'b3', Week_Start: '2026-10-30', Weight_Mean_Kg: '82.6', Supersedes_ID: 'b2' }];
+  const readiness = [{ Date: '2026-10-30', Code: 'C3' }, { Date: '2026-10-31', Code: 'B3' }, { Date: '2026-11-01', Code: 'C2' }, { Date: '2026-11-02', Code: 'A1' }];
+  const w = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets, exercises: exs, body, readiness, e1rmFn: e1rm, params: { 'e1rm.max_reps_rir': 12 }, volume: { Back: 13.5 } });
+  assert.deepStrictEqual(w.tables.e1rm['EX_bench_press@GYM_elz'], [{ week: '2026-10-16', e1rm: 120 }, { week: '2026-10-23', e1rm: 123 }, { week: '2026-10-30', e1rm: 120 }]);
+  assert.deepStrictEqual(Object.keys(w.tables.e1rm).sort(), ['EX_bench_press@GYM_elz', 'EX_bench_press@GYM_other'], 'per gym; non-anchors absent');
+  assert.deepStrictEqual(w.tables.body.map((/** @type {any} */ b) => [b.week, b.weight_mean_kg, b.waist_cm]), [['2026-10-23', 82, null], ['2026-10-30', 82.6, null]]);
+  assert.strictEqual(w.tables.volume.Back, 13.5);
+  assert.deepStrictEqual(w.signals, { readiness_low: true, anchor_drops: [] });
+  const none = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets: [], exercises: [], body: [], readiness: [], e1rmFn: e1rm, params: {}, volume: {} });
+  assert.deepStrictEqual(none.missing.slice().sort(), ['BodyMetrics rows', 'Is_Anchor exercises', 'Readiness rows']);
+});
+
+test('Kind=report is mirrored: tabs.json enum, 02-data-model and 05 list it', () => {
+  const tabs = JSON.parse(fs.readFileSync(path.join(__dirname, '../schema/tabs.json'), 'utf8'));
+  const kind = tabs.tabs.find((/** @type {any} */ t) => t.tab === 'Proposals').columns.find((/** @type {any} */ c) => c.name === 'Kind');
+  assert.ok(kind.enum.includes('report'));
+  ['02-data-model.md', '05-api-requirements.md'].forEach((f) => assert.ok(/Kind` enum.*\|report\b|daily_plan \| horizon.*\| report/.test(fs.readFileSync(path.join(__dirname, '../../docs/webapp', f), 'utf8')), f));
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

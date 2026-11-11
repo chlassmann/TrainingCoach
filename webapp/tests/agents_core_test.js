@@ -274,8 +274,8 @@ test('executeJob: daily_plan writes one pending proposal; a retry with an existi
 test('executeJob: unimplemented type, bad params and unreadable inputs are failures (not proposals); gate-blocked is permanent', () => {
   const other = AgentsCore.executeJob(Object.assign(queued('J1'), { Type: 'research_run' }), env({}));
   assert.ok(!other.ok && other.permanent && /NOT_IMPLEMENTED/.test(other.error));
-  const weekly = AgentsCore.executeJob(Object.assign(queued('J1'), { Type: 'weekly_review' }), env({}));
-  assert.ok(!weekly.ok && weekly.permanent && /DECISION_PENDING/.test(weekly.error), 'weekly review is gated before any LLM call');
+  const weekly = AgentsCore.executeJob(Object.assign(queued('J1'), { Type: 'weekly_review' }), env({ loadWeeklyInput: () => ({ gate: { mode: 'red_flag' }, tables: {} }) }));
+  assert.ok(!weekly.ok && weekly.permanent && /GATE_BLOCKED/.test(weekly.error), 'weekly review is gated before any LLM call (no DECISION_PENDING any more: Kind report exists)');
   const badJson = AgentsCore.executeJob(Object.assign(queued('J2'), { Params_Json: '{nope' }), env({}));
   assert.ok(!badJson.ok && badJson.permanent);
   const noRead = AgentsCore.executeJob(queued('J3'), env({ loadInput: () => { throw new Error('tab missing'); } }));

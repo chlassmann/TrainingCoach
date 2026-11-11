@@ -9,7 +9,7 @@
  *    'accept' (downgraded to 'revise', flagged). Findings that cite a rule id the input did not contain are kept but flagged `rule_unverified`.
  *  - A deload proposal is deterministic (no LLM): weight -20 % (RuleParams via Rules.deloadSets), reps +3..5 (max 15), sets never cut (D74/D76); it exists
  *    only when the user asked for it (params.deload === true, 04: the user decides).
- *  - Weekly review (AG-04): schema, prompt, deload signals and the "every number must exist in the code tables" check are here; the job is NOT executable
+ *  - Weekly review (AG-04): schema, prompt, deload signals and the "every number must exist in the code tables" check are here; the job persists a read-only Proposals row Kind report (D82)
  *    yet because Proposals.Kind has no value for a review report (open decision, see docs/webapp/handoff/MIG-41-user-checks.md).
  */
 var ReviewCore = (function () {
@@ -315,6 +315,93 @@ var ReviewCore = (function () {
     return bad;
   }
 
+
+  /** @param {any} v @returns {number|null} */
+  function numOrNull(v) { if (v === undefined || v === null || v === '') return null; var n = Number(v); return isFinite(n) ? n : null; }
+  /** @param {any} v @returns {boolean} */
+  function truthyCell(v) { return v === true || /^(true|yes|ja|1)$/i.test(String(v == null ? '' : v).trim()); }
+
+  /**
+   * Code-computed tables of the weekly review (AG-04: the model only comments them). Sources: Sets (e1RM per anchor exercise, gym and Fri-Thu week, last 4 weeks),
+   * BodyMetrics (last 4 weekly packages), Readiness (codes of the last sessions -> deload signals), the week volume from the volume rule. A source that has no rows is
+   * LISTED in `missing`, never invented.
+   * @param {{weekStart:string, sets:any[], exercises:any[], body:any[], readiness:any[], e1rmFn:Function, params:Record<string,number>, volume:Record<string,number>}} d
+   * @returns {{tables:{volume:Record<string,number>, e1rm:Record<string,{week:string,e1rm:number}[]>, body:any[]}, signals:{readiness_low:boolean, anchor_drops:string[]}, missing:string[]}}
+   */
+  function buildWeeklyTables(d) {
+    /** @type {string[]} */ var missing = [];
+    var anchors = {};
+    d.exercises.forEach(function (/** @type {any} */ e) { if (truthyCell(e.Is_Anchor)) /** @type {any} */ (anchors)[String(e.Exercise_ID)] = true; });
+    if (!Object.keys(anchors).length) missing.push('Is_Anchor exercises');
+    var from = iso(ms(d.weekStart) - 3 * 7 * DAY_MS);
+    var superseded = {};
+    d.sets.forEach(function (/** @type {any} */ r) { if (r.Supersedes_ID) /** @type {any} */ (superseded)[String(r.Supersedes_ID)] = true; });
+    /** @type {Record<string, Record<string, {e:number, w:number}>>} */ var perKey = {};
+    d.sets.forEach(function (/** @type {any} */ r) {
+      var id = String(r.Exercise_ID);
+      if (!/** @type {any} */ (anchors)[id] || r.Role === 'warmup' || r.Status === 'skipped' || /** @type {any} */ (superseded)[String(r.Set_ID)]) return;
+      var date = String(r.Date).slice(0, 10);
+      var wk = weekStartOf(date);
+      if (wk < from || wk > d.weekStart) return;
+      var weight = numOrNull(r.Weight_Kg !== undefined && r.Weight_Kg !== '' ? r.Weight_Kg : r.Weight), reps = numOrNull(r.Reps), rir = numOrNull(r.RIR);
+      if (weight === null || reps === null) return;
+      var e = d.e1rmFn({ weight: weight, reps: reps, rir: rir }, d.params);
+      if (e === null || e === undefined) return;
+      var key = id + '@' + String(r.Gym || '');
+      var slot = perKey[key] = perKey[key] || {};
+      var cur = slot[wk] = slot[wk] || { e: 0, w: 0 };
+      cur.e = Math.max(cur.e, e); cur.w = Math.max(cur.w, weight);
+    });
+    /** @type {Record<string, {week:string,e1rm:number}[]>} */ var e1 = {};
+    /** @type {Record<string, number[]>} */ var tops = {};
+    Object.keys(perKey).forEach(function (k) {
+      var weeks = Object.keys(perKey[k]).sort();
+      e1[k] = weeks.map(function (w) { return { week: w, e1rm: Math.round(perKey[k][w].e * 10) / 10 }; });
+      tops[k] = weeks.map(function (w) { return perKey[k][w].w; });
+    });
+    if (Object.keys(anchors).length && !Object.keys(e1).length) missing.push('anchor sets in the last 4 weeks');
+    var bsup = {};
+    d.body.forEach(function (/** @type {any} */ r) { if (r.Supersedes_ID) /** @type {any} */ (bsup)[String(r.Supersedes_ID)] = true; });
+    var body = d.body.filter(function (/** @type {any} */ r) { return !/** @type {any} */ (bsup)[String(r.Metric_ID)]; })
+      .sort(function (/** @type {any} */ a, /** @type {any} */ b) { return String(a.Week_Start) < String(b.Week_Start) ? -1 : String(a.Week_Start) > String(b.Week_Start) ? 1 : 0; })
+      .slice(-4).map(function (/** @type {any} */ r) { return { week: String(r.Week_Start).slice(0, 10), weight_mean_kg: numOrNull(r.Weight_Mean_Kg), waist_cm: numOrNull(r.Waist_cm), arm_cm: numOrNull(r.Arm_cm), thigh_cm: numOrNull(r.Thigh_cm), kcal_avg: numOrNull(r.Kcal_Avg), protein_g_avg: numOrNull(r.Protein_g_Avg) }; });
+    if (!body.length) missing.push('BodyMetrics rows');
+    var rsup = {};
+    d.readiness.forEach(function (/** @type {any} */ r) { if (r.Supersedes_ID) /** @type {any} */ (rsup)[String(r.Supersedes_ID)] = true; });
+    var codes = d.readiness.filter(function (/** @type {any} */ r) { return !/** @type {any} */ (rsup)[String(r.Readiness_ID)] && r.Code; })
+      .sort(function (/** @type {any} */ a, /** @type {any} */ b) { return String(a.Date) < String(b.Date) ? -1 : String(a.Date) > String(b.Date) ? 1 : 0; })
+      .map(function (/** @type {any} */ r) { return String(r.Code); });
+    if (!codes.length) missing.push('Readiness rows');
+    return { tables: { volume: d.volume, e1rm: e1, body: body }, signals: deloadSignals({ readiness: codes, anchors: tops }), missing: missing };
+  }
+
+  /**
+   * AG-04 job body: one gateway call, schema check, code check of every number. The report becomes a read-only Proposals entry (Kind report, D82): nothing to apply, no review chain.
+   * An untraceable number does not drop the report; it is kept and flagged as a blocker warning.
+   * @param {{weekStart:string, weekEnd:string, tables:any, ctx?:any, signals?:any, missing?:string[]}} input
+   * @param {{llmCall:(req:any)=>any, validateSchema:(schema:any, v:any)=>string[], jobId?:string, opId?:string}} deps
+   * @returns {{ok:true, proposal:any}|{ok:false, code:string, msg:string}}
+   */
+  function buildWeeklyReport(input, deps) {
+    var ctx = Object.assign({}, input.ctx || {}, { week_start: input.weekStart, week_end: input.weekEnd, signals: input.signals || {}, missing_sources: input.missing || [] });
+    var res = deps.llmCall({ task: TASK_WEEKLY, messages: buildWeeklyMessages(input.tables, ctx), schema: { name: 'weekly_review', schema: WEEKLY_SCHEMA }, jobId: deps.jobId, opId: deps.opId, promptId: 'ag04_weekly', promptVersion: PROMPT_VERSION, sync: false, maxTotalMs: 120000 });
+    if (!res || !res.ok) { var code = String(res && res.code || 'ERROR'); return { ok: false, code: code, msg: 'Wochenreview fehlgeschlagen: ' + code }; }
+    var errs = res.parsed === undefined ? ['no parsed answer'] : deps.validateSchema(WEEKLY_SCHEMA, res.parsed);
+    if (errs.length) return { ok: false, code: 'SCHEMA_FAIL', msg: String(errs[0]) };
+    var bad = untraceableNumbers(res.parsed, { tables: input.tables, ctx: ctx });
+    var warnings = bad.length ? [{ code: 'number_untraceable', severity: 'blocker', msg: 'numbers not in the code tables: ' + bad.join(','), text_de: 'Nicht aus den Tabellen belegbare Zahl(en): ' + bad.join(', ') + '. Bitte nicht ungeprüft übernehmen.' }] : [];
+    var first = (res.parsed.highlights_de || [])[0];
+    return {
+      ok: true,
+      proposal: {
+        kind: 'report', status: 'pending',
+        payload: { schemaV: 1, scope: 'report', readOnly: true, report: res.parsed, tables: input.tables, signals: input.signals || {}, missing: input.missing || [], promptId: 'ag04_weekly', promptVersion: PROMPT_VERSION, model: String(res.modelUsed || '') },
+        validation: { passed: !bad.length, issues: [], warnings: warnings, review: { state: 'not_needed' } }, warnings: warnings,
+        summary_de: ('Wochenreview ' + input.weekStart + ' bis ' + input.weekEnd + ': ' + (first || 'keine Auffälligkeiten') + (bad.length ? ' ACHTUNG: nicht belegte Zahl(en).' : '')).slice(0, 600)
+      }
+    };
+  }
+
   // ---------- client job API (FN-10) ----------
 
   /**
@@ -348,7 +435,7 @@ var ReviewCore = (function () {
     TASK_REVIEW: TASK_REVIEW, TASK_WEEKLY: TASK_WEEKLY, REVIEW_SCHEMA: REVIEW_SCHEMA, WEEKLY_SCHEMA: WEEKLY_SCHEMA, CLIENT_JOB_TYPES: CLIENT_JOB_TYPES,
     nextTrainingDay: nextTrainingDay, horizonDays: horizonDays, weekStartOf: weekStartOf, reviewState: reviewState, parseProposal: parseProposal, buildReviewMessages: buildReviewMessages,
     checkReview: checkReview, executePlanReview: executePlanReview, buildDeloadProposal: buildDeloadProposal, deloadSignals: deloadSignals, buildWeeklyMessages: buildWeeklyMessages,
-    untraceableNumbers: untraceableNumbers, pickLastLoads: pickLastLoads, resolveOpId: resolveOpId, sanitizeEnqueue: sanitizeEnqueue, jobView: jobView
+    untraceableNumbers: untraceableNumbers, buildWeeklyTables: buildWeeklyTables, buildWeeklyReport: buildWeeklyReport, pickLastLoads: pickLastLoads, resolveOpId: resolveOpId, sanitizeEnqueue: sanitizeEnqueue, jobView: jobView
   };
 })();
 

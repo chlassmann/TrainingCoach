@@ -193,11 +193,30 @@ function ApiJobs_loadDeloadInput_(ss, p) {
   return { days: inp.days, rowsByType: inp.rowsByType, lastLoads: lastLoads, exerciseMap: inp.exerciseMap, params: r.raw.params, gate: r.raw.gate };
 }
 
+/**
+ * Input of the weekly review (AG-04): code tables for the Fri-Thu week (params.weekStart, else the week of params.date, else last week): week volume, e1RM per anchor
+ * exercise/gym/week (Rules.e1rm over Sets), BodyMetrics rows, Readiness codes -> deload signals. UNVERIFIED in Apps Script (user check): the Sets column names
+ * Weight_Kg/Reps/RIR/Role/Status and the BodyMetrics/Readiness tail reads.
+ */
+function ApiJobs_loadWeeklyInput_(ss, p) {
+  var lastWeek = Utilities.formatDate(new Date(Date.now() - 7 * 86400000), ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd');
+  var weekStart = p.weekStart ? String(p.weekStart) : ReviewCore.weekStartOf(String(p.date || lastWeek));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) throw new Error('weekStart must be yyyy-mm-dd');
+  var r = ApiJobs_loadRaw_(ss, { date: weekStart });
+  var w = ReviewCore.buildWeeklyTables({
+    weekStart: weekStart, sets: r.objs(r.opt('Sets', API_SETS_WINDOW_ROWS)), exercises: r.raw.exercises, body: r.objs(r.opt('BodyMetrics', 200)),
+    readiness: r.objs(r.opt('Readiness', 300)), e1rmFn: Rules.e1rm, params: r.raw.params, volume: r.raw.weekVolume
+  });
+  var weekEnd = new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
+  return { weekStart: weekStart, weekEnd: weekEnd, tables: w.tables, signals: w.signals, missing: w.missing, ctx: {}, gate: r.raw.gate };
+}
+
 /** The io object of AgentsCore.tick / the env of AgentsCore.executeJob, wired to the sheet. */
 function ApiJobs_io_(ss) {
   var env = {
     loadInput: function (params, type) { return ApiJobs_loadInput_(ss, params, type); },
     loadDeloadInput: function (params) { return ApiJobs_loadDeloadInput_(ss, params); },
+    loadWeeklyInput: function (params) { return ApiJobs_loadWeeklyInput_(ss, params); },
     llmCall: ApiLlm_call_,   // takes the script lock for its usage rows: tick() calls run() outside any lock
     rules: { validatePlan: Rules.validatePlan, estimateMinutes: Rules.estimateMinutes, deloadSets: Rules.deloadSets, checkDeload: Rules.checkDeload },
     findProposalByJob: function (jobId) { return ApiJobs_findProposalByJob_(ss, jobId); },
