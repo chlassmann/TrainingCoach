@@ -43,6 +43,27 @@ function harness(script, opts) {
 }
 const REQ = { task: 'AG-01', messages: [{ role: 'user', content: 'hi' }], sync: true, opId: 'op1', jobId: 'J1' };
 
+test('review: empty 200 (no content, no tool calls) without schema is retried / falls back, not ok', () => {
+  const h = harness([ok(''), ok(''), ok(''), ok('antwort')]);
+  const r = LlmCore.call(h.deps, h.cfg, Object.assign({}, REQ, { maxTotalMs: 60000 }));
+  assert.strictEqual(r.result.ok, true);
+  assert.strictEqual(r.result.fallbackUsed, true);
+  assert.strictEqual(r.result.content, 'antwort');
+});
+
+test('review: schema validator enforces minimum/maximum/minItems/maxItems/const/anyOf and rejects unsupported keywords', () => {
+  const v = (/** @type {any} */ sc, /** @type {any} */ val) => LlmCore.validate(sc, val);
+  assert.ok(v({ type: 'number', minimum: 1 }, 0).length);
+  assert.ok(v({ type: 'number', maximum: 5 }, 6).length);
+  assert.ok(v({ type: 'array', minItems: 2 }, [1]).length);
+  assert.ok(v({ type: 'array', maxItems: 1 }, [1, 2]).length);
+  assert.ok(v({ const: 'a' }, 'b').length);
+  assert.strictEqual(v({ anyOf: [{ type: 'null' }, { type: 'number' }] }, null).length, 0);
+  assert.ok(v({ anyOf: [{ type: 'null' }, { type: 'number' }] }, 'x').length);
+  assert.ok(v({ $ref: '#/x' }, 1).some((/** @type {string} */ e) => /unsupported/.test(e)));
+  assert.ok(v({ pattern: '^a' }, 'a').some((/** @type {string} */ e) => /unsupported/.test(e)));
+});
+
 test('acceptance: forced primary failure returns the fallback result, one usage row per attempt', () => {
   const h = harness([{ status: 500, body: 'x' }, { status: 500, body: 'x' }, { status: 500, body: 'x' }, ok('antwort')]);
   const r = LlmCore.call(h.deps, h.cfg, Object.assign({}, REQ, { maxTotalMs: 60000 }));

@@ -72,5 +72,14 @@ test('claim: blank/unparsable Lease_Until on a running job counts as expired; Re
   assert.strictEqual(JobsCore.fail(c, T0, 'x').Rev, 3);
 });
 
+test('review: holdsLease - a worker whose lease was taken over (attempt moved on) must not complete/fail the job', () => {
+  const j = enq('J1', 'op1').job;
+  const w1 = /** @type {any} */ (JobsCore.claim([j], T0)).job;                       // worker 1 claims (attempt 1)
+  const w2 = /** @type {any} */ (JobsCore.claim([w1], T0 + JobsCore.LEASE_MS + 1)).job; // lease expired -> worker 2 (attempt 2)
+  assert.strictEqual(JobsCore.holdsLease(w2, w1), false, 'stored row is worker 2\'s');
+  assert.strictEqual(JobsCore.holdsLease(w2, w2), true);
+  assert.strictEqual(JobsCore.holdsLease(JobsCore.complete(w2, T0), w2), false, 'already done');
+});
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

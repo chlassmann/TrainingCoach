@@ -30,6 +30,27 @@ var LlmCore = (function () {
     /** @type {string[]} */
     var errs = [];
     if (!schema || typeof schema !== 'object') return errs;
+    // keywords this validator cannot check are an error, never silently "valid" (a strict schema sent to the proxy must not pass unchecked)
+    var unsupported = ['oneOf', 'allOf', 'not', '$ref', 'pattern', 'format', 'exclusiveMinimum', 'exclusiveMaximum', 'patternProperties', 'uniqueItems', 'if', 'then', 'else', 'dependentRequired'];
+    var bad = unsupported.filter(function (k) { return k in schema; });
+    if (bad.length) return [p + ': unsupported schema keyword ' + bad.join(',')];
+    if (Array.isArray(schema.anyOf)) {
+      var alts = schema.anyOf.map(function (/** @type {any} */ s) { return validate(s, value, p); });
+      if (!alts.some(function (/** @type {string[]} */ e) { return e.length === 0; })) return [p + ': matches none of anyOf'];
+    }
+    if ('const' in schema && schema.const !== value) errs.push(p + ': value is not the const');
+    if (typeof value === 'number') {
+      if (typeof schema.minimum === 'number' && value < schema.minimum) errs.push(p + ': below minimum ' + schema.minimum);
+      if (typeof schema.maximum === 'number' && value > schema.maximum) errs.push(p + ': above maximum ' + schema.maximum);
+    }
+    if (typeof value === 'string') {
+      if (typeof schema.minLength === 'number' && value.length < schema.minLength) errs.push(p + ': shorter than minLength');
+      if (typeof schema.maxLength === 'number' && value.length > schema.maxLength) errs.push(p + ': longer than maxLength');
+    }
+    if (Array.isArray(value)) {
+      if (typeof schema.minItems === 'number' && value.length < schema.minItems) errs.push(p + ': fewer than minItems');
+      if (typeof schema.maxItems === 'number' && value.length > schema.maxItems) errs.push(p + ': more than maxItems');
+    }
     if (schema.type) {
       var types = Array.isArray(schema.type) ? schema.type : [schema.type];
       var t = typeOf(value);
@@ -142,6 +163,7 @@ var LlmCore = (function () {
         var a = attempt(route, messages);
         tries++;
         var kind = a.kind;
+        if (kind === 'ok' && !req.schema && !a.content && !(a.toolCalls && a.toolCalls.length)) kind = 'server'; // empty 200 (content filter / length): retry, then fall back
         if (kind === 'budget') return { result: { ok: false, code: 'BUDGET' }, usageRows: usageRows }; // not retryable, no fallback (ARCH-08); no row
         if (kind === 'ok') {
           var parsed;

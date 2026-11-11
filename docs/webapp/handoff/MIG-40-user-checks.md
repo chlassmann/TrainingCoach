@@ -12,9 +12,6 @@ The proxy exists and was reachable on 08.11.2026 (spikes.md MIG-02); budget, tim
 7. Editor: run `llmBudgetLog`; `usdEurConfigured` must be true.
 8. Open, not testable by the agent: (a) does the proxy honour `timeout` 6 s; (b) the budget-exhausted response body of a small-budget key (the classifier matches the word "budget" in the body of 429/400/401/403: confirm with a limited key); (c) the real prices for the pending rows; (d) whether `azure_ai/gpt-5.4-mini` still reports cost 0.0.
 
-## Open review findings (code-review high, not fixed in MIG-40; fix before MIG-41 uses the gateway)
-- Usage write has no ScriptLock (parallel job + sync call can write the same LlmUsage row).
-- `llm_core` schema validator ignores anyOf/$ref/minimum/minItems/pattern/const: real Output_Schema_Json must stay within the implemented keywords or the validator must be extended.
-- `Jobs.complete/fail` do not check lease/attempt ownership (LEASE_MS 5 min vs 6 min execution limit).
-- HTTP 200 with empty content and no tool calls counts as ok (no repair/fallback without a schema).
-Fixed after review: LlmUsage typed columns, 408 = timeout, decimal comma in Config, usage-write failure no longer discards a billed answer, blank lease = expired, Jobs.Rev.
+## Review findings (code-review high)
+All 10 fixed (11.11.2026): LlmUsage typed columns, 408 = timeout, decimal comma in Config, usage-write failure no longer discards a billed answer, blank lease = expired, Jobs.Rev, usage write under the script lock, schema validator (minimum/maximum/minItems/maxItems/minLength/maxLength/const/anyOf; other keywords are rejected as unsupported), `JobsCore.holdsLease` (MIG-41 adapter must call it under lock before complete/fail), empty 200 is retried/falls back.
+Not verifiable here (Apps Script only): whether `ApiLlm_writeUsage_` may be called while the same execution already holds the script lock; check when MIG-41 wires the first job.

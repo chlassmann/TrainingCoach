@@ -69,6 +69,14 @@ function ApiLlm_writeUsage_(ss, rows) {
   if (!rows.length) return;
   var sh = Api_sheet_(ss, 'LlmUsage');
   var header = Api_header_(sh);
+  var lock = LockService.getScriptLock(); // Api_append_ reads getLastRow()+1 then writes: a parallel job/sync call must not hit the same row (spend would be undercounted)
+  if (!lock.tryLock(8000)) throw new Error('LlmUsage lock busy');
+  try {
+    ApiLlm_appendRows_(sh, header, rows);
+  } finally { lock.releaseLock(); }
+}
+
+function ApiLlm_appendRows_(sh, header, rows) {
   Api_append_(sh, rows.map(function (r) { return header.map(function (h) { return r[h] === undefined ? '' : r[h]; }); }), 'LlmUsage', header);
 }
 
