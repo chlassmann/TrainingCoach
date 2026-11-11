@@ -28,6 +28,7 @@ var ApiCore = (function () {
     Readiness: ['Date', 'Flag', 'Adjustment_Json'],
     BodyMetrics: ['Date', 'Week_Start', 'Weights_Json', 'Weight_Mean_Kg', 'Waist_cm', 'Arm_cm', 'Thigh_cm', 'Kcal_Avg', 'Protein_g_Avg', 'Photo'],
     OpsDedup: ['Result_Json', 'Processed_At'],
+    LlmUsage: ['Ts', 'Fallback_Used', 'Prompt_Version', 'Tokens_In', 'Tokens_Out', 'Cost_EUR', 'Latency_ms', 'Cached_Tokens', 'Schema_Valid', 'Repair_Used'],
     AppLog: ['Ts', 'Context_Json', 'Schema_V'],
   };
   /** 1-based column numbers to format as plain text for tab `tab`. @param {string} tab @param {string[]} header */

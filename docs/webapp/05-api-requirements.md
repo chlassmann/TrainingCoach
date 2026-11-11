@@ -265,6 +265,7 @@ POST /v1/chat/completions
 - Fallback triggers (from `ModelRouting`): 429/5xx/timeout after retries, invalid JSON after one repair, validators fail twice. LiteLLM-side router fallbacks (LIT-07) are secondary; the Apps Script chain is authoritative.
 
 ### 3.6 Fallback per ModelRouting (provisional, D13/D14, confirmed by evals)
+**D80 (11.11.2026, MIG-40): the alias names below are design names; the live `ModelRouting.Alias` holds the real proxy model names (spikes.md MIG-02), `tbd`-price and unconfirmed-model rows are not seeded, and cost/budget rules differ in detail. See D80 in decided_rules.md.**
 Every routed model has a LiteLLM alias (LIT-05) and is on the key allowlist (LIT-04); `ModelRouting.Alias` is the only name the app sends.
 | Agent | Primary alias -> model | Fallback alias -> model |
 |---|---|---|

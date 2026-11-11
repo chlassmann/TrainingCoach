@@ -1,0 +1,59 @@
+// @ts-check
+'use strict';
+/**
+ * MIG-40 Jobs core (TAB-17). PURE state transitions on plain row objects; the Apps Script adapter (trigger, lock, Sheet I/O) is MIG-41 together with the
+ * first agent that runs as a job. Decided in spikes.md MIG-03: the safety-net trigger ticks no faster than every 2 min (billed avg 2,67 s per tick).
+ * Global `JobsCore` (build.mjs ships server/*_core.js as JobsCore.gs).
+ */
+var JobsCore = (function () {
+  var TYPES = ['daily_plan', 'horizon_update', 'plan_review', 'weekly_review', 'research_run', 'exercise_mapping', 'log_parse', 'nightly_explain', 'backup_export', 'eval_run', 'screenshot_extract'];
+  var LEASE_MS = 5 * 60 * 1000;   // longer than one job step (a call is <= 50 s; steps < 4 min, 05 3.5)
+  var MAX_ATTEMPTS = 3;           // 05 3.5: job-level retry up to 3 attempts
+
+  /**
+   * Idempotent enqueue: the same Op_ID returns the existing job, never a second one.
+   * @param {any[]} jobs existing rows @param {{type:string, params?:any, opId:string, nowIso:string, jobId:string, maxAttempts?:number}} a
+   * @returns {{job:any, created:boolean}|{error:string}}
+   */
+  function enqueue(jobs, a) {
+    if (TYPES.indexOf(a.type) < 0) return { error: 'unknown job type ' + a.type };
+    if (!a.opId) return { error: 'Op_ID required' };
+    for (var i = 0; i < jobs.length; i++) if (String(jobs[i].Op_ID) === a.opId) return { job: jobs[i], created: false };
+    var job = { Job_ID: a.jobId, Type: a.type, Status: 'queued', Params_Json: JSON.stringify(a.params || {}), Result_Ref: '', Attempts: 0, Max_Attempts: a.maxAttempts || MAX_ATTEMPTS, Created_At: a.nowIso, Started_At: '', Finished_At: '', Lease_Until: '', Error: '', Op_ID: a.opId, Rev: 1 };
+    return { job: job, created: true };
+  }
+
+  /**
+   * Picks one job to run: the oldest queued job, or a running job whose lease expired (worker died). Returns a NEW row (the caller writes it under a lock);
+   * a job with no attempts left is returned as failed. @param {any[]} jobs @param {number} nowMs @returns {{job:any}|{job:null}}
+   */
+  function claim(jobs, nowMs) {
+    var sorted = jobs.slice().sort(function (x, y) { return String(x.Created_At) < String(y.Created_At) ? -1 : 1; });
+    for (var i = 0; i < sorted.length; i++) {
+      var j = sorted[i];
+      var leaseExpired = j.Status === 'running' && !(Date.parse(String(j.Lease_Until)) > nowMs); // blank/unparsable lease = expired
+      if (j.Status !== 'queued' && !leaseExpired) continue;
+      var next = Object.assign({}, j);
+      if (Number(j.Attempts) >= Number(j.Max_Attempts)) { // nothing left to try
+        next.Rev = Number(j.Rev || 0) + 1; next.Status = 'failed'; next.Error = String(j.Error || 'lease expired, no attempts left'); next.Finished_At = new Date(nowMs).toISOString(); next.Lease_Until = '';
+        return { job: next };
+      }
+      next.Rev = Number(j.Rev || 0) + 1; next.Status = 'running'; next.Attempts = Number(j.Attempts) + 1; next.Started_At = new Date(nowMs).toISOString(); next.Lease_Until = new Date(nowMs + LEASE_MS).toISOString(); next.Finished_At = '';
+      return { job: next };
+    }
+    return { job: null };
+  }
+
+  /** @param {any} job @param {number} nowMs @param {string=} resultRef @returns {any} */
+  function complete(job, nowMs, resultRef) {
+    return Object.assign({}, job, { Rev: Number(job.Rev || 0) + 1, Status: 'done', Result_Ref: resultRef || '', Finished_At: new Date(nowMs).toISOString(), Lease_Until: '', Error: '' });
+  }
+  /** Failed attempt: back to queued while attempts are left, else failed. @param {any} job @param {number} nowMs @param {string} error @returns {any} */
+  function fail(job, nowMs, error) {
+    var retry = Number(job.Attempts) < Number(job.Max_Attempts);
+    return Object.assign({}, job, { Rev: Number(job.Rev || 0) + 1, Status: retry ? 'queued' : 'failed', Error: String(error).slice(0, 500), Lease_Until: '', Finished_At: retry ? '' : new Date(nowMs).toISOString() });
+  }
+  return { TYPES: TYPES, LEASE_MS: LEASE_MS, enqueue: enqueue, claim: claim, complete: complete, fail: fail };
+})();
+
+if (typeof module !== 'undefined' && module.exports) module.exports = JobsCore;

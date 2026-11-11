@@ -1,0 +1,35 @@
+import json, sys, unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "migration"))
+import make_model_routing as mr  # noqa: E402
+
+
+class TestModelRoutingSeed(unittest.TestCase):
+    def test_columns_equal_tab22_in_tabs_json(self):
+        tabs = json.loads((ROOT / "webapp/schema/tabs.json").read_text(encoding="utf-8"))["tabs"]
+        cols = [c["name"] for c in next(t for t in tabs if t["tab"] == "ModelRouting")["columns"]]
+        self.assertEqual(mr.COLUMNS, cols)
+
+    def test_no_invented_prices_and_every_alias_confirmed(self):
+        rows, pending = mr.split()
+        for r in rows:
+            self.assertNotEqual(r["Price_In_per_1M"], "", r)  # required num columns are never empty
+            self.assertNotEqual(r["Price_Out_per_1M"], "", r)
+            if r["Task_Key"] != "AG-06-embed":
+                self.assertIn(r["Alias"], mr.CONFIRMED)
+        reasons = {p[3] for p in pending}
+        self.assertTrue(reasons <= {"model not confirmed on the key", "price tbd in 04"})
+        self.assertTrue(any(p[2] == "gpt-5.4" for p in pending))  # unconfirmed fallbacks are listed, not seeded
+
+    def test_every_task_has_a_primary_and_keys_are_unique(self):
+        rows, _ = mr.split()
+        keys = [(r["Task_Key"], r["Order"]) for r in rows]
+        self.assertEqual(len(keys), len(set(keys)))
+        for t in {r["Task_Key"] for r in rows if r["Active"] == "TRUE"}:
+            self.assertIn((t, 1), keys)
+
+
+if __name__ == "__main__":
+    unittest.main()

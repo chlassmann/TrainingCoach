@@ -1,0 +1,114 @@
+// MIG-40 Apps Script adapter of the LLM gateway (05 section 3). I/O ONLY: all logic is LlmCore (llm_core.js -> dist/LlmCore.gs).
+// Reuses Api.gs helpers (Api_ss_, Api_sheet_, Api_readTail_, Api_append_, Api_log_; one shared Apps Script global scope). All helpers start with ApiLlm_.
+// Secrets: Script properties LITELLM_BASE_URL and LITELLM_KEY only. Neither the key nor any prompt/answer text goes to AppLog or LlmUsage.
+// Server-internal: no client-callable function here (agents arrive with MIG-41). Editor entries: llmLog (real proxy check), llmBudgetLog.
+// Config keys read: llm_budget_eur (30), llm_warn_pct (80), usd_eur (USD->EUR rate; without it the proxy cost header is ignored and the price table is used).
+var API_LLM_ROUTING_ROWS = 300;
+var API_LLM_USAGE_WINDOW_ROWS = 3000; // month-to-date window (~22 sessions/month x a few calls)
+
+/**
+ * Gateway entry for server code. @param {{task:string, messages:Array, tools?:Array, schema?:{name:string, schema:object}, jobId?:string, opId?:string, promptId?:string, promptVersion?:number, sync?:boolean, maxTotalMs?:number}} req
+ * @returns {{ok:boolean, content?:string, parsed?:*, toolCalls?:Array, usage?:object, costEur?:number, modelUsed?:string, fallbackUsed?:boolean, latencyMs?:number, repairUsed?:boolean, code?:string}}
+ * Writes one LlmUsage row per HTTP attempt (also failed ones); a BUDGET refusal makes no call and writes no row.
+ */
+function ApiLlm_call_(req) {
+  var props = PropertiesService.getScriptProperties();
+  var baseUrl = props.getProperty('LITELLM_BASE_URL'), key = props.getProperty('LITELLM_KEY');
+  if (!baseUrl || !key) return { ok: false, code: 'NOT_CONFIGURED' };
+  var ss = Api_ss_();
+  var cfg = ApiLlm_config_(ss);
+  var routing = Rules.tableObjects(Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS));
+  var month = new Date().toISOString().slice(0, 7);
+  var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), month);
+  var out = ApiLlm_run_(cfg, routing, spend, req);
+  try { ApiLlm_writeUsage_(ss, out.usageRows); } catch (e) { Api_log_('ERROR', 'llm_usage_write', 'usage rows not written: ' + String(e).slice(0, 120), { task: req.task, rows: out.usageRows.length }); } // the call is already billed: never throw it away
+  if (!out.result.ok && out.result.code !== 'NO_ROUTE') Api_log_('WARN', 'llm_' + req.task, 'call failed ' + out.result.code, { task: req.task, rows: out.usageRows.length }); // metadata only
+  return out.result;
+}
+
+/** One LlmCore.call with the real fetch/clock. Routing rows (and optionally the fetch) are passed in so probes can substitute them. @returns {{result:Object, usageRows:Array}} */
+function ApiLlm_run_(cfg, routing, spend, req, fetchFn) {
+  var props = PropertiesService.getScriptProperties();
+  return LlmCore.call(
+    { fetch: fetchFn || ApiLlm_fetch_, now: function () { return Date.now(); }, sleep: function (ms) { Utilities.sleep(ms); }, random: Math.random },
+    { baseUrl: props.getProperty('LITELLM_BASE_URL'), key: props.getProperty('LITELLM_KEY'), usdEur: cfg.usdEur, routing: routing, budgetEur: cfg.budgetEur, spendEur: spend, warnPct: cfg.warnPct },
+    req
+  );
+}
+
+/** UrlFetch has no timeout option: the proxy enforces payload.timeout (spikes.md MIG-02). @returns {{status:number, headers?:Object, body?:string, error?:string}} */
+function ApiLlm_fetch_(url, f) {
+  try {
+    var r = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', headers: f.headers, payload: JSON.stringify(f.payload), muteHttpExceptions: true });
+    return { status: r.getResponseCode(), headers: r.getAllHeaders(), body: r.getContentText() };
+  } catch (e) {
+    return { status: 0, error: /timed? ?out|timeout/i.test(String(e)) ? 'timeout' : 'network' }; // message text only; never logged with the request
+  }
+}
+
+/** @returns {{budgetEur:number, warnPct:number, usdEur:(number|undefined)}} Config tab (Key, Value) */
+function ApiLlm_config_(ss) {
+  var m = {};
+  var t = Api_readTail_(Api_sheet_(ss, 'Config'), 200);
+  var ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value');
+  t.rows.forEach(function (r) { if (ki >= 0 && vi >= 0) m[String(r[ki])] = r[vi]; });
+  // decimal comma (de locale) is normalised before Number()
+  var num = function (k, d) { var n = Number(String(m[k]).replace(',', '.')); return m[k] !== undefined && m[k] !== '' && isFinite(n) ? n : d; };
+  return { budgetEur: num('llm_budget_eur', 30), warnPct: num('llm_warn_pct', 80), usdEur: num('usd_eur', undefined) };
+}
+
+function ApiLlm_usageRows_(ss) {
+  var sh = ss.getSheetByName('LlmUsage');
+  if (!sh) return [];
+  var t = Api_readTail_(sh, API_LLM_USAGE_WINDOW_ROWS);
+  return t.header.length ? Rules.tableObjects(t) : [];
+}
+
+/** Appends usage rows in the sheet's own column order (missing columns stay empty). */
+function ApiLlm_writeUsage_(ss, rows) {
+  if (!rows.length) return;
+  var sh = Api_sheet_(ss, 'LlmUsage');
+  var header = Api_header_(sh);
+  Api_append_(sh, rows.map(function (r) { return header.map(function (h) { return r[h] === undefined ? '' : r[h]; }); }), 'LlmUsage', header);
+}
+
+// ---------- editor entries (the user runs them; they spend a few cents) ----------
+
+/** One tiny call per distinct active alias (primary AND fallback rows), each forced as the only route. Check: every ok, Cost_EUR > 0 (0 = unpriced model), no AppLog error. */
+function llmLog() {
+  var ss = Api_ss_();
+  var cfg = ApiLlm_config_(ss);
+  var routing = Rules.tableObjects(Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS));
+  var seen = {};
+  routing.forEach(function (r) {
+    if (!Api_isTrue_(r.Active) || seen[r.Alias] || String(r.Alias).indexOf('embed') >= 0) return; // embeddings use another endpoint (MIG-41+)
+    seen[r.Alias] = true;
+    var t0 = Date.now();
+    var only = [Object.assign({}, r, { Order: 1, Active: true })];
+    var out = ApiLlm_run_(cfg, only, 0, { task: String(r.Task_Key), messages: [{ role: 'user', content: 'Antworte nur mit dem Wort: ok' }], sync: false, maxTotalMs: 50000, opId: 'llmlog-' + t0 });
+    ApiLlm_writeUsage_(ss, out.usageRows);
+    console.log(JSON.stringify({ task: r.Task_Key, alias: r.Alias, ok: out.result.ok, code: out.result.code, model: out.result.modelUsed, costEur: out.result.costEur, ms: Date.now() - t0 }));
+  });
+  llmBudgetLog();
+}
+
+/** Forced primary outage: the fetch is wrapped so every call to the AG-01 primary alias returns a simulated 503 (an unknown alias would give a 4xx = REJECTED, no fallback); the fallback goes to the real proxy. */
+function llmFallbackLog() {
+  var ss = Api_ss_();
+  var cfg = ApiLlm_config_(ss);
+  var routing = Rules.tableObjects(Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS));
+  var rows = LlmCore.routesFor(routing, 'AG-01');
+  if (rows.length < 2) { console.log('llmFallbackLog: AG-01 has no active fallback row'); return; }
+  var primary = String(rows[0].Alias);
+  var outage = function (url, f) { return f.payload.model === primary ? { status: 503, body: 'simulated outage' } : ApiLlm_fetch_(url, f); };
+  var out = ApiLlm_run_(cfg, routing, 0, { task: 'AG-01', messages: [{ role: 'user', content: 'Antworte nur mit dem Wort: ok' }], sync: false, maxTotalMs: 50000, opId: 'llmfb-' + Date.now() }, outage);
+  ApiLlm_writeUsage_(ss, out.usageRows);
+  console.log(JSON.stringify({ ok: out.result.ok, code: out.result.code, fallbackUsed: out.result.fallbackUsed, model: out.result.modelUsed, rows: out.usageRows.map(function (u) { return [u.Model, u.Status, u.Fallback_Used]; }) }));
+}
+
+function llmBudgetLog() {
+  var ss = Api_ss_();
+  var cfg = ApiLlm_config_(ss);
+  var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), new Date().toISOString().slice(0, 7));
+  console.log(JSON.stringify({ spendEur: spend, budget: LlmCore.budgetState(spend, cfg.budgetEur, cfg.warnPct), usdEurConfigured: cfg.usdEur !== undefined }));
+}

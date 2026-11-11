@@ -1,0 +1,239 @@
+// @ts-check
+'use strict';
+/**
+ * MIG-40 LlmGateway core (05 section 3, ARCH-08). PURE: no UrlFetch, no Sheet, no clock, no secrets. All I/O is injected:
+ *   deps.fetch(url, {headers, payload, timeoutS}) -> {status, headers, body} | {status: 0, error: 'timeout'|'network'}
+ *   deps.now() -> ms, deps.sleep(ms), deps.random() -> [0,1)
+ * `call` returns the result plus the LlmUsage rows (one per HTTP attempt incl. the repair call); the adapter writes them.
+ * Global `LlmCore` (build.mjs ships server/*_core.js as LlmCore.gs). Contract = webapp/schema/tabs.json (TAB-22, TAB-24), not prose.
+ * Not in this module: tool-call loop (MIG-41 agents), prompts, Jobs (jobs_core.js).
+ */
+var LlmCore = (function () {
+  var SYNC_TOTAL_MS = 8000;   // 05 3.5: client gives up at 8 s
+  var FALLBACK_MIN_LEFT_MS = 2000; // fallback only if >= 2 s remain (sync path)
+  var JOB_TOTAL_MS = 200000;  // job calls: < 4 min per step (05 3.5), well inside the 6 min execution limit
+  var MAX_TRIES = 3;          // per route row: first try + 2 retries (1 s, 2 s backoff; the 4 s step is never reached with 3 tries)
+  var BACKOFF_MS = [1000, 2000, 4000];
+
+  // ---------- JSON schema subset (Apps Script has no npm): type, required, properties, enum, items, additionalProperties ----------
+
+  /** @param {any} v @returns {string} */
+  function typeOf(v) {
+    if (v === null) return 'null';
+    if (Array.isArray(v)) return 'array';
+    if (typeof v === 'number' && Math.floor(v) === v) return 'integer';
+    return typeof v;
+  }
+  /** @param {any} schema @param {any} value @param {string=} path @returns {string[]} error messages, empty = valid */
+  function validate(schema, value, path) {
+    var p = path || '$';
+    /** @type {string[]} */
+    var errs = [];
+    if (!schema || typeof schema !== 'object') return errs;
+    if (schema.type) {
+      var types = Array.isArray(schema.type) ? schema.type : [schema.type];
+      var t = typeOf(value);
+      var okType = types.some(function (/** @type {string} */ x) { return x === t || (x === 'number' && t === 'integer'); });
+      if (!okType) { errs.push(p + ': type ' + t + ', expected ' + types.join('|')); return errs; }
+    }
+    if (schema.enum && schema.enum.indexOf(value) < 0) errs.push(p + ': value not in enum');
+    if (typeOf(value) === 'object') {
+      var props = schema.properties || {};
+      (schema.required || []).forEach(function (/** @type {string} */ k) { if (!(k in value)) errs.push(p + '.' + k + ': required'); });
+      Object.keys(props).forEach(function (k) { if (k in value) errs = errs.concat(validate(props[k], value[k], p + '.' + k)); });
+      if (schema.additionalProperties === false) Object.keys(value).forEach(function (k) { if (!(k in props)) errs.push(p + '.' + k + ': not allowed'); });
+    }
+    if (typeOf(value) === 'array' && schema.items) value.forEach(function (/** @type {any} */ x, /** @type {number} */ i) { errs = errs.concat(validate(schema.items, x, p + '[' + i + ']')); });
+    return errs;
+  }
+
+  // ---------- routing, cost, budget ----------
+
+  /** Active rows of one task in Order. Rows come from the sheet (strings or typed). @param {any[]} rows @param {string} task @returns {any[]} */
+  function routesFor(rows, task) {
+    return rows.filter(function (r) { return String(r.Task_Key) === task && isTrue(r.Active); })
+      .sort(function (a, b) { return Number(a.Order) - Number(b.Order); });
+  }
+  /** @param {any} v @returns {boolean} */
+  function isTrue(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
+
+  /**
+   * Cost in EUR. Header (USD, `x-litellm-response-cost`) only when > 0 and a USD/EUR rate is configured; else price table (EUR per 1M tokens).
+   * azure_ai/gpt-5.4-mini reports 0.0 (spikes.md MIG-02), so 0 means "not priced", never "free".
+   * @param {Record<string,string>} headers lower-cased @param {{promptTokens:number, completionTokens:number}} u @param {any} route @param {number|undefined} usdEur
+   * @returns {{costEur:number, source:'proxy_header'|'price_table'}}
+   */
+  function cost(headers, u, route, usdEur) {
+    var h = Number(headers && headers['x-litellm-response-cost']);
+    if (isFinite(h) && h > 0 && typeof usdEur === 'number' && usdEur > 0) return { costEur: round6(h * usdEur), source: 'proxy_header' };
+    var pin = Number(route.Price_In_per_1M), pout = Number(route.Price_Out_per_1M);
+    var c = (isFinite(pin) ? pin : 0) * u.promptTokens / 1e6 + (isFinite(pout) ? pout : 0) * u.completionTokens / 1e6;
+    return { costEur: round6(c), source: 'price_table' };
+  }
+  /** @param {number} x @returns {number} */
+  function round6(x) { return Math.round(x * 1e6) / 1e6; }
+
+  /** @param {number} spendEur month to date (computed on read from LlmUsage) @param {number} budgetEur @param {number} warnPct @returns {{state:'ok'|'warn'|'exhausted', pct:number}} */
+  function budgetState(spendEur, budgetEur, warnPct) {
+    var pct = budgetEur > 0 ? spendEur / budgetEur * 100 : 100;
+    return { state: pct >= 100 ? 'exhausted' : pct >= warnPct ? 'warn' : 'ok', pct: Math.round(pct * 10) / 10 };
+  }
+
+  /**
+   * Classifies one HTTP response. BUDGET is decided on the body, not on the status alone (429 is also the rate limit; ARCH-08).
+   * @param {{status:number, headers?:Record<string,string>, body?:string, error?:string}} r
+   * @returns {'ok'|'budget'|'rate_limit'|'server'|'timeout'|'network'|'rejected'}
+   */
+  function classify(r) {
+    if (r.status === 0) return r.error === 'timeout' ? 'timeout' : 'network';
+    if (r.status >= 200 && r.status < 300) return 'ok';
+    var body = String(r.body || '');
+    if ((r.status === 429 || r.status === 400 || r.status === 401 || r.status === 403) && /budget_exceeded|ExceededBudget|budget has been exceeded|exceeded.{0,20}budget/i.test(body)) return 'budget'; // LiteLLM markers only: a bare 'budget' also matches 'Zeitbudget' echoed from a prompt
+    if (r.status === 408) return 'timeout'; // the proxy enforces payload.timeout and answers 408: retry/fallback like a timeout
+    if (r.status === 429) return 'rate_limit';
+    if (r.status >= 500) return 'server';
+    return 'rejected';
+  }
+
+  /** @param {Record<string,string>|undefined} headers @returns {Record<string,string>} lower-cased keys */
+  function lowerHeaders(headers) {
+    var o = /** @type {Record<string,string>} */ ({});
+    Object.keys(headers || {}).forEach(function (k) { o[k.toLowerCase()] = String(/** @type {any} */ (headers)[k]); });
+    return o;
+  }
+
+  /** @param {string} s @returns {any} parsed JSON or undefined; tolerates a ```json fence */
+  function parseJson(s) {
+    var t = String(s || '').trim();
+    var m = /^```(?:json)?\s*([\s\S]*?)\s*```$/.exec(t);
+    if (m) t = m[1];
+    try { return JSON.parse(t); } catch { return undefined; }
+  }
+
+  // ---------- the call ----------
+
+  /**
+   * @typedef {{task:string, messages:any[], tools?:any[], schema?:{name:string, schema:any}, jobId?:string, opId?:string, promptId?:string, promptVersion?:number, sync?:boolean, maxTotalMs?:number}} CallReq
+   * @param {{fetch:Function, now:()=>number, sleep:(ms:number)=>void, random:()=>number}} deps
+   * @param {{baseUrl:string, key:string, usdEur?:number, routing:any[], budgetEur:number, spendEur:number, warnPct:number}} cfg
+   * @param {CallReq} req
+   * @returns {{result:any, usageRows:any[]}}
+   */
+  function call(deps, cfg, req) {
+    /** @type {any[]} */
+    var usageRows = [];
+    var routes = routesFor(cfg.routing, req.task);
+    if (!routes.length) return { result: { ok: false, code: 'NO_ROUTE', msg: 'Keine aktive Modellroute für ' + req.task }, usageRows: usageRows };
+    if (budgetState(cfg.spendEur, cfg.budgetEur, cfg.warnPct).state === 'exhausted') return { result: { ok: false, code: 'BUDGET' }, usageRows: usageRows }; // no usage row: no call was made
+    var t0 = deps.now();
+    var totalMs = req.maxTotalMs || (req.sync ? SYNC_TOTAL_MS : JOB_TOTAL_MS);
+    var left = function () { return totalMs ? totalMs - (deps.now() - t0) : Infinity; };
+    var lastErr = { code: 'ERROR' };
+
+    for (var ri = 0; ri < routes.length; ri++) {
+      var route = routes[ri];
+      if (ri > 0 && left() < FALLBACK_MIN_LEFT_MS) break; // sync: fallback only if >= 2 s remain
+      var repairUsed = false;
+      var messages = req.messages;
+      var tries = 0;
+      var routeDone = false;
+      while (!routeDone) {
+        if (left() <= 0) { lastErr = { code: 'TIMEOUT' }; break; }
+        var a = attempt(route, messages);
+        tries++;
+        var kind = a.kind;
+        if (kind === 'budget') return { result: { ok: false, code: 'BUDGET' }, usageRows: usageRows }; // not retryable, no fallback (ARCH-08); no row
+        if (kind === 'ok') {
+          var parsed;
+          if (req.schema) {
+            parsed = parseJson(a.content);
+            var errs = parsed === undefined ? ['invalid JSON'] : validate(req.schema.schema, parsed);
+            var valid = errs.length === 0;
+            if (!valid && !repairUsed) { // one repair on the same model, error message appended (05 3.4)
+              repairUsed = true;
+              record(a, route, 'schema_fail', false, ri > 0, true);
+              messages = req.messages.concat([{ role: 'assistant', content: a.content }, { role: 'user', content: 'Die Antwort war ungültig (' + errs.slice(0, 5).join('; ') + '). Antworte erneut ausschließlich mit gültigem JSON nach dem Schema.' }]);
+              continue;
+            }
+            if (!valid) { record(a, route, 'schema_fail', false, ri > 0, repairUsed); lastErr = { code: 'SCHEMA_FAIL' }; break; } // -> fallback model
+          }
+          record(a, route, 'ok', req.schema ? true : undefined, ri > 0, repairUsed);
+          return { result: { ok: true, content: a.content, parsed: parsed, toolCalls: a.toolCalls, usage: a.usage, costEur: a.cost.costEur, modelUsed: a.model || route.Alias, fallbackUsed: ri > 0, latencyMs: deps.now() - t0, repairUsed: repairUsed }, usageRows: usageRows };
+        }
+        // failure kinds: retry inside the budget for rate_limit/server/timeout/network, never for rejected
+        record(a, route, kind === 'timeout' ? 'timeout' : 'error', undefined, ri > 0, repairUsed);
+        if (kind === 'rejected') return { result: { ok: false, code: 'REJECTED', status: a.status }, usageRows: usageRows }; // 4xx other than 429: no retry, no fallback
+        lastErr = { code: kind === 'timeout' ? 'TIMEOUT' : kind === 'rate_limit' ? 'RATE_LIMIT' : 'ERROR' };
+        if (tries >= MAX_TRIES) break;
+        var wait = a.retryAfterMs !== undefined ? a.retryAfterMs : Math.round(BACKOFF_MS[tries - 1] * (0.5 + deps.random()));
+        if (totalMs && left() - wait < FALLBACK_MIN_LEFT_MS) break; // sync: a retry needs the wait plus >= 2 s, else try the fallback or give up
+        deps.sleep(wait);
+      }
+    }
+    return { result: { ok: false, code: lastErr.code, latencyMs: deps.now() - t0 }, usageRows: usageRows };
+
+    /** One HTTP attempt. @param {any} route @param {any[]} messages */
+    function attempt(route, messages) {
+      var timeoutS = Math.max(1, Math.min(Number(route.Timeout_s), Math.floor(left() / 1000))); // never longer than the time left in the total budget
+      /** @type {any} */
+      var payload = { model: route.Alias, messages: messages, stream: false, timeout: timeoutS };
+      if (isNum(route.Max_Tokens)) payload.max_tokens = Number(route.Max_Tokens);
+      if (isNum(route.Temperature)) payload.temperature = Number(route.Temperature);
+      if (req.tools) { payload.tools = req.tools; payload.tool_choice = 'auto'; }
+      if (req.schema) payload.response_format = { type: 'json_schema', json_schema: { name: req.schema.name, strict: true, schema: req.schema.schema } };
+      payload.user = 'owner';
+      payload.metadata = { agent: req.task, job_id: req.jobId || '', prompt_version: req.promptVersion === undefined ? '' : String(req.promptVersion) };
+      var s = deps.now();
+      var r = deps.fetch(cfg.baseUrl.replace(/\/+$/, '') + '/v1/chat/completions', { headers: { Authorization: 'Bearer ' + cfg.key, 'x-request-id': req.opId || '' }, payload: payload, timeoutS: timeoutS });
+      var latency = deps.now() - s;
+      var headers = lowerHeaders(r.headers);
+      var kind = classify(r);
+      /** @type {any} */
+      var out = { kind: kind, status: r.status, latency: latency, headers: headers, content: '', usage: { promptTokens: 0, completionTokens: 0, cachedTokens: 0 } };
+      if (kind === 'rate_limit' && headers['retry-after'] !== undefined) {
+        var ra = Number(headers['retry-after']);
+        if (isFinite(ra) && ra >= 0) out.retryAfterMs = Math.round(ra * 1000);
+      }
+      if (kind === 'ok') {
+        var body = parseJson(r.body) || {};
+        var msg = (body.choices && body.choices[0] && body.choices[0].message) || {};
+        var u = body.usage || {};
+        out.content = typeof msg.content === 'string' ? msg.content : '';
+        out.toolCalls = msg.tool_calls;
+        out.model = body.model;
+        out.usage = { promptTokens: Number(u.prompt_tokens) || 0, completionTokens: Number(u.completion_tokens) || 0, cachedTokens: Number(u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens) || 0 };
+      }
+      out.cost = cost(headers, out.usage, route, cfg.usdEur);
+      return out;
+    }
+
+    /** @param {any} a @param {any} route @param {'ok'|'schema_fail'|'timeout'|'error'} status @param {boolean|undefined} schemaValid @param {boolean} fb @param {boolean} repair */
+    function record(a, route, status, schemaValid, fb, repair) {
+      var ts = new Date(deps.now()).toISOString();
+      usageRows.push({
+        Usage_ID: 'LU_' + ts + '_' + Math.floor(deps.random() * 1e6), Ts: ts, Task_Key: req.task, Model: a.model || String(route.Model || route.Alias), Fallback_Used: fb,
+        Prompt_ID: req.promptId || '', Prompt_Version: req.promptVersion === undefined ? '' : req.promptVersion,
+        Tokens_In: a.usage.promptTokens, Tokens_Out: a.usage.completionTokens, Cost_EUR: a.cost.costEur, Latency_ms: a.latency, Status: status,
+        Cached_Tokens: a.usage.cachedTokens, Cost_Source: a.cost.source, Schema_Valid: schemaValid === undefined ? '' : schemaValid, Repair_Used: repair,
+        Job_ID: req.jobId || '', Op_ID: req.opId || ''
+      });
+    }
+  }
+
+  /** @param {any} v @returns {boolean} */
+  function isNum(v) { return v !== '' && v !== null && v !== undefined && isFinite(Number(v)); }
+
+  /** Month-to-date spend from LlmUsage rows (computed on read, no rollup). @param {any[]} rows @param {string} monthPrefix 'YYYY-MM' @returns {number} */
+  function monthSpend(rows, monthPrefix) {
+    var s = 0;
+    rows.forEach(function (r) {
+      var ts = r.Ts && typeof r.Ts.getTime === 'function' ? r.Ts.toISOString() : String(r.Ts); // Sheets may hand back a Date for a ts cell
+      if (ts.indexOf(monthPrefix) === 0) s += Number(r.Cost_EUR) || 0;
+    });
+    return round6(s);
+  }
+
+  return { validate: validate, routesFor: routesFor, cost: cost, budgetState: budgetState, classify: classify, call: call, monthSpend: monthSpend, parseJson: parseJson };
+})();
+
+if (typeof module !== 'undefined' && module.exports) module.exports = LlmCore;
