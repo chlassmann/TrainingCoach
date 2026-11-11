@@ -36,6 +36,9 @@ var TcRunner = (function () {
   var STATE_KEY = 'tc.runner.v1';
   var BOOT_KEY = 'tc.bootstrap.v1';
   var GYM_KEY = 'tc.runner.gym';
+  /** @param {string} id @returns {string} readable gym name ("GYM_sheraton" -> "Sheraton"): the chips of step 1 and the plan panel say the same */
+  function gymLabel(id) { var s = String(id || '').replace(/^GYM[_-]/i, ''); return s ? s.charAt(0).toUpperCase() + s.slice(1) : String(id || ''); }
+  var GYM_RE = /^[A-Za-z0-9_\-:.]{1,64}$/; // the one gym-id pattern (exported; TcFlow uses it)
   var DEFAULT_REST_SEC = 90;
   var DEFAULT_REPS = 10;
   var DEFAULT_PLATE_STEP = 2.5;
@@ -451,26 +454,26 @@ var TcRunner = (function () {
   function mmss(s) { return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
 
   // ---------- render (pure state -> HTML string) ----------
-  var CSS = ':root{--bg:#0f1419;--card:#1b232c;--card2:#243039;--tx:#eef2f5;--mu:#9aa8b4;--ac:#4cc38a;--am:#f2b134;--rd:#ef5b5b;--bl:#5aa9ff;--ln:#33414d}' +
+  var CSS = ':root{--bg:#EDEEEF;--card:#FFFFFF;--card2:#F3F4F5;--tx:#101418;--mu:#47515A;--ac:#F5C400;--am:#8A5A00;--rd:#B3261E;--bl:#101418;--ln:#B9C0C6}' +
     '.tcr{background:var(--bg);color:var(--tx);font:15px/1.35 system-ui,Segoe UI,Roboto,sans-serif;min-height:100vh;position:relative;padding-bottom:24px}' +
     '.tcr *{box-sizing:border-box}.tcr button{font:inherit;color:inherit;background:var(--card2);border:1px solid var(--ln);border-radius:12px;min-height:48px;min-width:48px;padding:0 12px;cursor:pointer}' +
     '.tcr button:disabled{opacity:.4;cursor:not-allowed}.tcr .row{display:flex;align-items:center;gap:8px}.tcr .sp{flex:1}.tcr h1{font-size:16px;margin:0}.tcr h2{font-size:17px;margin:0}' +
-    '.tcr header{padding:10px 12px;background:#141b22;border-bottom:1px solid var(--ln)}.tcr .mu{color:var(--mu);font-size:12px}' +
-    '.tcr .timer{display:none;background:#12372a;border-bottom:1px solid #1f6b4d;padding:6px 12px;align-items:center;gap:8px}.tcr .timer b{font-size:20px;font-variant-numeric:tabular-nums}' +
-    '.tcr .tabs{display:flex;gap:6px;padding:6px 12px;overflow-x:auto}.tcr .tabs button{flex:none;font-size:13px}.tcr .tabs button.on{background:var(--bl);color:#04121f;border-color:var(--bl);font-weight:700}' +
+    '.tcr header{padding:10px 12px;background:var(--card);border-bottom:2px solid var(--tx)}.tcr h1{font-family:Bahnschrift,Roboto Condensed,Arial Narrow,system-ui,sans-serif;letter-spacing:.02em;text-transform:uppercase}.tcr .mu{color:var(--mu);font-size:13px}' +
+    '.tcr .timer{display:none;background:#F5C400;color:#101418;border-bottom:1px solid #101418;padding:6px 12px;align-items:center;gap:8px}.tcr .timer b{font-size:20px;font-variant-numeric:tabular-nums}' +
+    '.tcr .tabs{display:flex;gap:6px;padding:6px 12px;overflow-x:auto}.tcr .tabs button{flex:none;font-size:13px}.tcr .tabs button.on{background:var(--tx);color:#fff;border-color:var(--tx);font-weight:700}' +
     '.tcr .tabs button.sk{text-decoration:line-through;opacity:.6}.tcr .tabs button.add{border-style:dashed;color:var(--bl)}.tcr main{padding:0 12px}' +
-    '.tcr .card{background:var(--card);border:1px solid var(--ln);border-radius:16px;padding:12px;margin-bottom:10px}.tcr .badge{font-size:11px;border-radius:6px;padding:2px 7px;background:#3b2f10;color:var(--am);border:1px solid #6b5217}' +
+    '.tcr .card{background:var(--card);border:1px solid var(--ln);border-radius:16px;padding:12px;margin-bottom:10px}.tcr .badge{font-size:11px;border-radius:6px;padding:2px 7px;background:#FFF3CC;color:var(--am);border:1px solid var(--am)}' +
     '.tcr .srow{display:flex;align-items:center;gap:8px;min-height:48px;border-top:1px solid var(--ln)}.tcr .srow.skipped{opacity:.55}.tcr .srow .n{width:28px;font-weight:700;color:var(--mu)}.tcr .val{font-variant-numeric:tabular-nums;font-weight:600}' +
-    '.tcr .act{background:var(--card2);border-radius:14px;padding:10px;margin-top:8px;border:1px solid var(--bl)}.tcr .stp{display:flex;align-items:center;gap:6px;margin:4px 0}.tcr .stp .lab{width:54px;font-size:12px;color:var(--mu)}' +
+    '.tcr .act{background:var(--card2);border-radius:14px;padding:10px;margin-top:8px;border:2px solid var(--tx)}.tcr .stp{display:flex;align-items:center;gap:6px;margin:4px 0}.tcr .stp .lab{width:54px;font-size:12px;color:var(--mu)}' +
     '.tcr .stp .v{flex:1;text-align:center;font-size:22px;font-weight:700}.tcr .stp button{width:48px;font-size:22px;padding:0}.tcr .half{background:var(--bg);border-radius:12px;padding:8px;margin-top:8px}' +
     '.tcr .wi,.tcr .fld{background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-radius:12px;font:inherit;height:48px;padding:0 8px}.tcr .wi{flex:1;min-width:0;text-align:center;font-size:20px;font-weight:700}.tcr .fld{width:100%;margin:6px 0}' +
-    '.tcr .hint{font-size:11px;color:var(--am);margin:0 0 2px 60px;min-height:0}.tcr .chips{display:flex;gap:6px;flex-wrap:wrap}.tcr .chips button{flex:1;font-weight:700;padding:0}.tcr .chips button.on{background:var(--ac);color:#05160d;border-color:var(--ac)}' +
-    '.tcr .chips button.tgt{border-color:var(--bl)}.tcr .ok{width:100%;min-height:64px;font-size:20px;font-weight:800;background:var(--ac);color:#05160d;border:0;border-radius:16px;margin-top:8px}' +
-    '.tcr .acts{display:flex;gap:8px;margin-top:8px}.tcr .acts button{flex:1;font-size:13px}.tcr .note{border-radius:12px;padding:10px;margin:8px 0;font-size:13px;background:#12372a;border:1px solid #1f6b4d}.tcr .note.cal{background:#3b2f10;border-color:#6b5217}' +
+    '.tcr .hint{font-size:11px;color:var(--am);margin:0 0 2px 60px;min-height:0}.tcr .chips{display:flex;gap:6px;flex-wrap:wrap}.tcr .chips button{flex:1;font-weight:700;padding:0}.tcr .chips button.on{background:var(--tx);color:#fff;border-color:var(--tx)}' +
+    '.tcr .chips button.tgt{border-color:var(--bl)}.tcr .ok{width:100%;min-height:64px;font-size:20px;font-weight:800;background:var(--ac);color:#101418;border:2px solid #101418;border-radius:16px;margin-top:8px}' +
+    '.tcr .acts{display:flex;gap:8px;margin-top:8px}.tcr .acts button{flex:1;font-size:13px}.tcr .note{border-radius:12px;padding:10px;margin:8px 0;font-size:13px;background:#E6F2E6;border:1px solid #2E6B34}.tcr .note.cal{background:#FFF3CC;border-color:var(--am)}' +
     '.tcr .dw{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;flex:none}.tcr .dot{width:10px;height:10px;border-radius:50%;background:var(--am);display:inline-block}.tcr .dot.err{background:var(--rd)}' +
-    '.tcr .seg{display:flex;gap:6px;margin:6px 0}.tcr .seg button{flex:1}.tcr .seg button.on{background:var(--ac);color:#05160d;border-color:var(--ac)}' +
-    '.tcr .sheet{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;z-index:9}.tcr .sheet .in{background:var(--card);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto}' +
-    '.tcr textarea{width:100%;background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-radius:12px;padding:10px;font:inherit;min-height:64px}.tcr .sug{display:block;width:100%;text-align:left;margin:6px 0}';
+    '.tcr .seg{display:flex;gap:6px;margin:6px 0}.tcr .seg button{flex:1}.tcr .seg button.on{background:var(--tx);color:#fff;border-color:var(--tx)}' +
+    '.tcr .sheet{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:9}.tcr .sheet .in{background:var(--card);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto}' +
+    '.tcr textarea{width:100%;background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-radius:12px;padding:10px;font:inherit;min-height:64px}.tcr .sug{display:block;width:100%;text-align:left;margin:6px 0}.tcr .plist{margin:8px 0;padding-left:22px}.tcr .plist li{padding:4px 0;font-weight:600}.tcr .alt{margin-top:10px}.tcr .alt summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:600}';
 
   /** @param {Row} row @param {{pending:Record<string,boolean>, rejected:Record<string,boolean>}} view @returns {string} D17: a per-set dot only while something is unsaved or rejected, nothing otherwise */
   function dotHtml(row, view) {
@@ -590,7 +593,7 @@ var TcRunner = (function () {
   function replanHtml(rp, readiness) {
     if (!rp) return '';
     if (rp.busy) return '<div class="mu" id="tcr-rp">Plane ...</div>';
-    if (rp.err) return '<div class="mu" id="tcr-rp" style="color:var(--rd)">' + esc(rp.err) + ' Du kannst trotzdem starten.</div>';
+    if (rp.err) return '<div class="mu" id="tcr-rp" style="color:var(--rd)">' + esc(rp.err) + ' Der Plan konnte nicht geladen werden.</div>';
     var r = rp.res; if (!r || !r.plan) return '';
     var acc = rp.accepted || [];
     var h = '<div id="tcr-rp">' + (rp.note ? '<div class="mu" style="color:var(--rd)">' + esc(rp.note) + ' Der letzte Plan bleibt gültig.</div>' : '') + '<div class="mu">' + esc(r.plan.sessionType) + ' · ' + (r.plan.exercises || []).length + ' Übungen · ca. ' + Math.round(r.estMin) + ' Min (Budget ' + Math.round(r.timeBudgetMin) + ')' +
@@ -608,7 +611,7 @@ var TcRunner = (function () {
   /** Plain-language effect of today's readiness result (Prinzip 7). The planner never applies it; buildState does at start, so the panel only says what will happen. @param {any} sf safety state @returns {string} */
   function readinessLine(sf) {
     if (sf && sf.painMode) return 'Schmerzmodus aktiv: nur schmerzfreie Varianten, Last halten' + (sf.code ? ' (Bereitschaft ' + sf.code + ')' : '') + '.';
-    if (!sf || !sf.code) return 'Bereitschaft: noch nicht erfasst, wird vor dem Start abgefragt.';
+    if (!sf || !sf.code) return 'Bereitschaft: noch nicht erfasst, bitte zuerst „Vor dem Training“ ausfüllen.';
     var m = sf.modifier || {};
     var eff = m.dropSetPerExercise ? 'je Übung 1 Satz weniger, Last halten (wird beim Start angewendet)' : m.noTopSetIncrease ? 'Top-Set nicht steigern' : 'Plan wie geplant';
     return 'Bereitschaft ' + sf.code + ': ' + eff + '.';
@@ -616,20 +619,24 @@ var TcRunner = (function () {
 
   /**
    * Whole screen as HTML. No connectivity or timing header (D17): only the per-set dot.
-   * @param {State|null} st @param {{now:number, ui:any, pending:Record<string,boolean>, rejected:Record<string,boolean>, startInfo?:any, blocked?:string, readiness?:string}} view @param {Deps} deps @returns {string}
+   * @param {State|null} st @param {{now:number, ui:any, pending:Record<string,boolean>, rejected:Record<string,boolean>, startInfo?:any, blocked?:string, readiness?:string, canPlan?:boolean}} view @param {Deps} deps @returns {string}
    */
   function renderHtml(st, view, deps) {
     var head = '<style>' + CSS + '</style>';
     if (!st) {
       var si = view.startInfo || {};
-      var rp = view.ui.rp || null; var rin = view.ui.form || (rp && rp.in) || null; // typed values survive any render, even before the first replan
-      return head + '<div class="tcr"><header><h1>Training</h1></header><main><div class="card"><h2>' + (si.hasPlan ? esc(si.title || 'Heutige Einheit') : 'Kein Plan geladen') + '</h2>' +
-        '<div class="mu">' + (si.hasPlan ? esc(si.count + ' Übungen geplant') : 'Du kannst trotzdem starten und Übungen frei hinzufügen.') + '</div>' +
-        '<label class="mu" for="tcr-gym">Gym</label><input class="fld" id="tcr-gym" type="text" autocomplete="off" value="' + esc(rin && rin.gym != null ? rin.gym : (si.gymId || '')) + '" placeholder="Gym-ID">' +
-        '<label class="mu" for="tcr-bud">Zeitbudget (Min)</label><input class="fld" id="tcr-bud" type="text" inputmode="numeric" value="' + esc(rin && rin.bud != null ? rin.bud : (si.budget || '')) + '">' +
-        '<label class="mu" for="tcr-type">Einheit (leer = nächste der Rotation)</label><input class="fld" id="tcr-type" type="text" autocomplete="off" value="' + esc(rin && rin.type != null ? rin.type : '') + '" placeholder="z. B. Pull, Legs A, Lower A">' +
-        '<div class="acts"><button data-act="replan">Neu planen</button></div>' + replanHtml(rp, view.readiness) +
-        '<div class="mu" id="tcr-smsg" style="color:var(--rd)">' + esc(view.ui.startMsg || '') + '</div><button class="ok" data-act="start">Training starten</button></div></main></div>';
+      var rp = view.ui.rp || null; var rin = view.ui.form || (rp && rp.in) || null; // gym and budget come from the step before (setPlanInput); only the type override is typed here
+      var exs = rp && rp.res && rp.res.plan && !rp.busy ? (rp.res.plan.exercises || []) : [];
+      var unseen = !!view.canPlan && !(rp && rp.res && rp.res.plan); // the plan for these answers was never shown (failed or not asked): do not start the unseen bootstrap plan
+      var list = exs.length ? '<ol class="plist">' + exs.map(function (/** @type {any} */ e) { return '<li>' + esc(e.name || e.exerciseId || '') + (e.sets && e.sets.length ? ' <span class="mu">' + e.sets.length + ' Sätze</span>' : '') + '</li>'; }).join('') + '</ol>' : '';
+      return head + '<div class="tcr"><header><h1>Plan</h1></header><main><div class="card"><h2>' + (si.hasPlan ? esc(si.title || 'Heutige Einheit') : 'Kein Plan geladen') + '</h2>' +
+        '<div class="mu">' + (si.hasPlan ? esc(si.count + ' Übungen geplant') : 'Übungen kannst du im Training frei hinzufügen.') + (rin && rin.gym ? ' · ' + esc(gymLabel(rin.gym)) + (rin.bud ? ' · ' + esc(rin.bud) + ' Min' : '') : '') + '</div>' +
+        replanHtml(rp, view.readiness) + list +
+        '<details class="alt"><summary>Andere Einheit wählen</summary><label class="mu" for="tcr-type">Einheit (leer = nächste der Rotation)</label><input class="fld" id="tcr-type" type="text" autocomplete="off" value="' + esc(rin && rin.type != null ? rin.type : '') + '" placeholder="z. B. Pull, Legs A, Lower A">' +
+        '<div class="acts"><button data-act="replan">Neu planen</button></div></details>' +
+        '<div class="mu" id="tcr-smsg" style="color:var(--rd)">' + esc(view.ui.startMsg || '') + '</div>' +
+        (unseen ? '<button data-act="replan">Plan neu laden</button>' : '') +
+        '<button class="ok" data-act="start"' + (unseen || (rp && rp.busy) ? ' disabled' : '') + '>Training starten</button></div></main></div>';
     }
     if (view.blocked) {
       return head + '<div class="tcr"><header><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1></header><main><div class="card"><h2>Einheit gesperrt</h2><div class="mu" id="tcr-blk" style="color:var(--am)">' + esc(view.blocked) +
@@ -688,7 +695,7 @@ var TcRunner = (function () {
     function blockReason() {
       if (!st) return '';
       if (st.date !== ctx.isoToday()) return 'Diese Einheit ist vom ' + st.date + ' und noch offen. Bitte beenden, bevor du eine neue startest.';
-      if (typeof ctx.canStart === 'function') { var gt = ctx.canStart(); if (gt && !gt.ok) return gt.msg || 'Training gesperrt. Bitte Sicherheit und Bereitschaft prüfen.'; }
+      if (typeof ctx.canStart === 'function') { var gt = ctx.canStart({ active: true }); if (gt && !gt.ok) return gt.msg || 'Training gesperrt. Bitte „Vor dem Training“ prüfen.'; }
       return '';
     }
     function save() { if (st) { try { ctx.lsSet(STATE_KEY, JSON.stringify(st)); } catch { /* storage full: queue still holds the ops */ } } }
@@ -700,12 +707,14 @@ var TcRunner = (function () {
       try { ctx.queue.peek().forEach(function (/** @type {any} */ o) { pending[o.opId] = true; }); ctx.queue.rejected().forEach(function (/** @type {any} */ r) { rejected[r.op.opId] = true; }); } catch { /* no queue view */ }
       return { pending: pending, rejected: rejected };
     }
+    /** @returns {{gym:string,bud:string,type:string}} the plan inputs: gym and budget were set by the step before, the type override is typed on the preview */
+    function formNow() { var f = ui.form || {}; return { gym: String(f.gym == null ? '' : f.gym).trim(), bud: String(f.bud == null ? '' : f.bud).trim(), type: String(f.type == null ? '' : f.type).trim() }; }
     var rpSeq = 0;
     /** Ask the server planner; `accepted` = proposal ids the user approved. Form values live in ui.rp.in, so a re-render never loses them. @param {string[]} accepted @param {{gym:string,bud:string,type:string}} [planned] */
     function replan(accepted, planned) {
-      var inp = planned || { gym: val('tcr-gym').trim(), bud: val('tcr-bud').trim(), type: val('tcr-type').trim() }; // a proposal toggle re-plans with the inputs it was shown for
+      var inp = planned || formNow(); // a proposal toggle re-plans with the inputs it was shown for
       var bud = Number(inp.bud);
-      if (!/^[A-Za-z0-9_\-:.]{1,64}$/.test(inp.gym) || !(bud >= 10 && bud <= 240)) { ui.rp = { in: inp, err: 'Gym und Zeitbudget (10–240 Min) angeben.', accepted: [] }; render(); return; }
+      if (!GYM_RE.test(inp.gym) || !(bud >= 10 && bud <= 240)) { ui.rp = { in: inp, err: 'Gym und Zeitbudget (10–240 Min) angeben.', accepted: [] }; render(); return; }
       if (!planned) ui.form = { gym: inp.gym, bud: inp.bud, type: inp.type }; // fields typed so far stay what is shown; a toggle does not touch them
       var prev = planned ? ui.rp : null; var seq = ++rpSeq; var day = ctx.isoToday(); ui.rp = { in: inp, busy: true, accepted: accepted, day: day, res: prev && prev.res }; render();
       /** @type {any} */ var p = { date: day, gymId: inp.gym, timeBudgetMin: Math.round(bud), accepted: accepted };
@@ -742,8 +751,9 @@ var TcRunner = (function () {
       tt.textContent = left > 0 ? mmss(left) : '';
     }
     function render() {
-      root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()) }), deps());
+      root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { canPlan: typeof ctx.call === 'function', startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()) }), deps());
       tickTimer();
+      if (typeof ctx.onRender === 'function') { try { ctx.onRender(!!st); } catch { /* shell hook must never break the runner */ } }
     }
     function sync(/** @type {boolean} */ open) {
       if (open) ui.sheet = 'finish';
@@ -762,11 +772,11 @@ var TcRunner = (function () {
       if (st && !st.closed) return false; // an active session is never overwritten (double tap, Heute start)
       var o = opts || {}; var d = deps(); var b = d.boot;
       var gate = typeof ctx.canStart === 'function' ? ctx.canStart() : { ok: false, msg: 'Start nicht freigegeben.' }; // fails closed: no canStart = no start (D7)
-      if (!gate.ok) { ui.startMsg = gate.msg || 'Bitte zuerst Bereitschaft und Sicherheit ausfüllen.'; render(); return false; }
+      if (!gate.ok) { ui.startMsg = gate.msg || 'Bitte zuerst „Vor dem Training“ ausfüllen.'; render(); return false; }
       var plan = o.plan || (b && b.session) || null;
       var gymId = String(o.gymId || (plan && plan.gymId) || '').trim();
       var budget = Number(o.timeBudgetMin || (plan && plan.timeBudgetMin));
-      if (!/^[A-Za-z0-9_\-:.]{1,64}$/.test(gymId)) { ui.startMsg = 'Bitte ein Gym angeben (Buchstaben, Ziffern, - _).'; render(); return false; }
+      if (!GYM_RE.test(gymId)) { ui.startMsg = 'Bitte ein Gym angeben (Buchstaben, Ziffern, - _).'; render(); return false; }
       if (!(budget >= 10 && budget <= 240)) { ui.startMsg = 'Zeitbudget 10–240 Minuten.'; render(); return false; }
       ctx.lsSet(GYM_KEY, gymId);
       st = buildState(plan, { gymId: gymId, timeBudgetMin: Math.round(budget), date: ctx.isoToday() }, d);
@@ -787,7 +797,7 @@ var TcRunner = (function () {
     function val(id) { var el = /** @type {HTMLInputElement|null} */ (root.querySelector('#' + id)); return el ? el.value : ''; }
     root.addEventListener('input', function (/** @type {any} */ ev) {
       var t = ev.target; if (!t) return;
-      if (!st && (t.id === 'tcr-gym' || t.id === 'tcr-bud' || t.id === 'tcr-type')) { var f = ui.form || { gym: val('tcr-gym'), bud: val('tcr-bud'), type: val('tcr-type') }; f[t.id.slice(4)] = t.value; ui.form = f; return; }
+      if (!st && t.id === 'tcr-type') { var f = ui.form || { gym: '', bud: '', type: '' }; f.type = t.value; ui.form = f; return; }
       if (t.id === 'tcr-nn') { var s = root.querySelector('#tcr-sugs'); if (s) s.innerHTML = sugsHtml(t.value, boot()); return; }
       if (!st || t.dataset.wi === undefined) return;
       var ex = st.exercises[st.cur]; var row = ex && activeRow(ex); if (!row) return;
@@ -812,8 +822,9 @@ var TcRunner = (function () {
         replan(next, ui.rp.in); return;
       }
       if (act === 'start') {
-        var gi = val('tcr-gym').trim(), bi = val('tcr-bud').trim(), ti = val('tcr-type').trim(); var rp = ui.rp;
+        var fm = formNow(); var gi = fm.gym, bi = fm.bud, ti = fm.type; var rp = ui.rp;
         if (rp && rp.busy) { ui.startMsg = 'Plan wird berechnet, einen Moment.'; render(); return; }
+        if (typeof ctx.call === 'function' && !(rp && rp.res && rp.res.plan)) { ui.startMsg = 'Der Plan ist noch nicht geladen. Bitte „Plan neu laden“ tippen.'; render(); return; }
         // the approved plan is used only while the form still matches what was planned; otherwise the bootstrap plan applies
         var fresh = rp && rp.res && rp.res.plan && rp.day === ctx.isoToday() && rp.in.gym === gi && rp.in.bud === bi && rp.in.type === ti;
         start({ gymId: gi, timeBudgetMin: Number(bi), plan: fresh ? rp.res.plan : undefined }); return;
@@ -870,14 +881,34 @@ var TcRunner = (function () {
     render();
     var timerHandle = /** @type {any} */ (setInterval(tickTimer, 1000));
     if (timerHandle && typeof timerHandle.unref === 'function') timerHandle.unref();
+    /**
+     * Gym and time budget from the step before the plan (and preload on app open): store them and ask the planner in the background.
+     * Ignored while a session is active. `opts.replan === false` only stores. Same inputs as the last plan do not re-ask.
+     * @param {{gymId?:string, timeBudgetMin?:number|string}} inp @param {{replan?:boolean}} [opts]
+     */
+    function setPlanInput(inp, opts) {
+      if (st) return;
+      var f = ui.form || { gym: '', bud: '', type: '' };
+      var gym = String(inp && inp.gymId != null ? inp.gymId : f.gym).trim(); var bud = String(inp && inp.timeBudgetMin != null ? inp.timeBudgetMin : f.bud).trim();
+      ui.form = { gym: gym, bud: bud, type: f.type || '' };
+      if (opts && opts.replan === false) return;
+      var cur = ui.rp;
+      if (cur && cur.in && cur.in.gym === gym && cur.in.bud === bud && cur.in.type === ui.form.type && cur.day === ctx.isoToday() && !cur.err && (cur.busy || cur.res)) return;
+      replan([]);
+    }
+    TcRunner.setPlanInput = setPlanInput;
     TcRunner.start = start;
     TcRunner.isActive = function () { return !!st; };
+    TcRunner.rerender = function () { render(); }; // the shell changed what the panel shows (readiness committed)
   }
 
   return {
     init: init,
     /** @type {((opts?:{gymId?:string, timeBudgetMin?:number, plan?:Plan})=>boolean)|undefined} */ start: undefined,
+    GYM_RE: GYM_RE, GYM_KEY: GYM_KEY, gymLabel: gymLabel,
     /** @type {(()=>boolean)|undefined} */ isActive: undefined,
+    /** @type {(()=>void)|undefined} */ rerender: undefined,
+    /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string}, opts?:{replan?:boolean})=>void)|undefined} */ setPlanInput: undefined,
     logic: { esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
       allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
       cancelEdit: cancelEdit, abortSession: abortSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss }

@@ -6,45 +6,123 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Trainingscoach</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 0; padding: 12px; font-size: 17px; color: #111; background: #fafafa; }
-  h1 { font-size: 20px; margin: 4px 0 8px; }
-  #status { padding: 10px 12px; background: #e8eef8; border-radius: 8px; margin-bottom: 8px; }
-  #status.warn { background: #fff1d6; }
-  .banner { padding: 10px 12px; border-radius: 8px; margin-bottom: 8px; background: #ffe0e0; }
+  /* "Plates": concrete grey, white cards, ink text, one IWF-plate yellow for the single primary action per step.
+     Selected = ink fill + white text + check mark (never colour alone). Condensed display face only for step titles and numerals. */
+  :root { --bg: #EDEEEF; --card: #FFFFFF; --ink: #101418; --mu: #47515A; --ln: #B9C0C6; --plate: #F5C400; --red: #B3261E; --amber: #8A5A00; --amber-bg: #FFF3CC;
+    --disp: Bahnschrift, "Roboto Condensed", "Arial Narrow", system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { font-family: system-ui, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 0 0 84px; font-size: 17px; line-height: 1.35; color: var(--ink); background: var(--bg); }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background: var(--card); border-bottom: 2px solid var(--ink); }
+  .brand { font-family: var(--disp); font-weight: 700; font-size: 18px; letter-spacing: .06em; text-transform: uppercase; }
+  #status { font-size: 14px; font-weight: 700; padding: 6px 10px; border-radius: 8px; background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber); }
+  #banners { padding: 0 12px; }
+  .banner { padding: 10px 12px; border-radius: 8px; margin: 8px 0 0; background: #FBE4E2; border-left: 6px solid var(--red); }
   .banner button { margin-left: 8px; }
-  button { font-size: 17px; padding: 12px 14px; margin: 4px 4px 4px 0; border-radius: 8px; border: 1px solid #889; background: #fff; min-height: 44px; }
-  button.primary { background: #1a4fa0; color: #fff; border-color: #1a4fa0; }
-  /* Selected state of toggle buttons rendered by safety.js (aria-pressed): without this rule a chosen answer looked unchosen */
-  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
-  .chips button { flex: 1 1 auto; font-weight: 600; }
-  button[aria-pressed="true"] { background: #1a4fa0; color: #fff; border: 2px solid #1a4fa0; font-weight: 700; }
-  button:focus-visible { outline: 3px solid #f0a000; outline-offset: 2px; }
-  pre { white-space: pre-wrap; font-size: 13px; background: #fff; border: 1px solid #ddd; padding: 8px; border-radius: 6px; max-height: 40vh; overflow: auto; }
-  .muted { color: #667; font-size: 14px; }
+  main { padding: 12px; }
+  h1, h2, h3 { font-family: var(--disp); text-transform: uppercase; letter-spacing: .03em; margin: 0 0 8px; }
+  h3 { font-size: 22px; }
+  p { margin: 0 0 8px; }
+  button { font: inherit; font-size: 17px; padding: 10px 14px; margin: 4px 6px 4px 0; border-radius: 10px; border: 1.5px solid #6c757d; background: var(--card); color: var(--ink); min-height: 48px; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  /* one primary button per step: plate yellow, ink border, full width */
+  button.primary { display: block; width: 100%; min-height: 60px; margin: 14px 0 4px; font-family: var(--disp); font-size: 22px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+    background: var(--plate); color: var(--ink); border: 2px solid var(--ink); border-radius: 14px; }
+  button.primary:disabled { background: #DADDE0; color: #5C656D; border-color: #9AA3AB; opacity: 1; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chips button { flex: 1 1 auto; font-weight: 600; margin: 0; min-width: 56px; }
+  /* Selected state of toggle buttons (aria-pressed), used by safety.js and flow.js: ink fill, white text, check mark */
+  button[aria-pressed="true"] { background: var(--ink); color: #fff; border: 2px solid var(--ink); font-weight: 700; }
+  button[aria-pressed="true"]::before { content: "\2713\00a0"; }
+  button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid #1565C0; outline-offset: 2px; }
+  .muted, .hint { color: var(--mu); font-size: 14px; }
+  .hint { margin: 10px 0 0; }
+  .link { background: none; border: 0; padding: 0 4px; text-decoration: underline; min-height: 44px; font-size: 16px; }
+  .panel > section, #safety-root, #shot-root, #screens-root { max-width: 640px; margin-left: auto; margin-right: auto; }
+  #safety-root { background: var(--card); border: 1px solid var(--ln); border-radius: 14px; padding: 14px; }
+  .ask { margin: 14px 0 0; } .ask-l { font-weight: 700; margin: 0 0 6px; }
+  .fld { width: 100%; min-height: 48px; font: inherit; padding: 0 10px; border: 1.5px solid #6c757d; border-radius: 10px; background: #fff; color: var(--ink); margin: 8px 0 0; }
+  .nudge { background: var(--amber-bg); border-left: 6px solid var(--plate); border-radius: 8px; padding: 10px 12px; margin: 0 0 10px; }
+  /* signature: the step rail is a barbell, the plates fill as the steps are done */
+  .rail { list-style: none; display: flex; justify-content: space-between; margin: 0 4px 14px; padding: 0; position: relative; }
+  .rail::before { content: ""; position: absolute; left: 6%; right: 6%; top: 21px; height: 6px; background: var(--ink); border-radius: 3px; }
+  .rail li { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+  .rail .plate { width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-family: var(--disp); font-weight: 700; font-size: 22px; background: var(--bg); color: var(--ink); border: 3px solid var(--ink); }
+  .rail .done .plate { background: var(--plate); }
+  .rail .now .plate { background: var(--ink); color: #fff; box-shadow: 0 0 0 3px var(--plate); }
+  .rail .next .plate { color: var(--mu); border-color: #6c757d; }
+  .rail .rl { font-size: 13px; font-weight: 700; }
+  .rail .next .rl { color: var(--mu); font-weight: 400; }
+  /* bottom tab bar */
+  #flow-nav { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--card); border-top: 2px solid var(--ink); z-index: 50; }
+  #flow-nav button { overflow: hidden; text-overflow: ellipsis; padding: 0 2px; margin: 0; min-height: 60px; border: 0; border-radius: 0; font-size: 15px; font-weight: 600; background: var(--card); border-top: 5px solid transparent; }
+  #flow-nav button[aria-current="page"] { background: var(--ink); color: #fff; border-top-color: var(--plate); font-weight: 700; }
+  body.running #flow-nav { display: none; } /* the runner owns the screen (its bottom sheet and Save/Finish must stay tappable) */
+  body.running { padding-bottom: 0; }
+  body.running #status { display: none; } /* D17: no connectivity header while training */
+  /* Körper form (TcShot DOM) */
+  .shot { background: var(--card); border: 1px solid var(--ln); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+  .shot h2 { font-size: 22px; }
+  .shot-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin: 10px 0; }
+  .shot-grid .grp { grid-column: 1 / -1; font-size: 17px; margin: 10px 0 0; padding-top: 8px; border-top: 1px solid var(--ln); }
+  .shot-grid label { display: block; font-size: 14px; color: var(--mu); margin-bottom: 3px; }
+  .shot-grid input { width: 100%; min-height: 52px; font: inherit; font-size: 20px; font-variant-numeric: tabular-nums; padding: 0 10px; border: 1.5px solid #6c757d; border-radius: 10px; background: #fff; color: var(--ink); }
+  .shot-grid input.bad { border: 3px solid var(--red); }
+  .shot-grid input.flag { border: 3px solid var(--amber); }
+  #safety-root .chips + .chips { margin-top: 8px; }
+  .ferr { color: var(--red); font-weight: 700; font-size: 14px; margin-top: 3px; }
+  .shot .pruef { color: var(--amber); font-weight: 700; }
+  .shot-warn { background: var(--amber-bg); border-left: 6px solid var(--amber); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+  .shot-chip { display: inline-block; font-size: 14px; font-weight: 700; border: 1.5px solid var(--ink); border-radius: 999px; padding: 2px 10px; margin-bottom: 8px; }
+  .shot label:has(#shot-photo) { display: flex; align-items: center; gap: 10px; min-height: 48px; }
+  #shot-photo { width: 28px; height: 28px; }
+  #shot-msg { margin-top: 8px; }
+  pre { white-space: pre-wrap; font-size: 13px; background: #fff; border: 1px solid var(--ln); padding: 8px; border-radius: 6px; max-height: 40vh; overflow: auto; }
+  @media (prefers-reduced-motion: no-preference) { button { transition: background-color .12s; } }
 </style>
 </head>
 <body>
-<h1>Trainingscoach</h1>
-<div id="status" role="status">Offline-Warteschlange: 0 offen</div>
+<header class="top"><span class="brand">Trainingscoach</span><div id="status" role="status" hidden></div></header>
 <div id="banners"></div>
-<div id="bootstrapInfo" class="muted">Lade Plan ...</div>
 
-<div id="runner-root"></div>
-<div id="screens-root"></div>
-<div id="safety-root"></div>
-<div id="shot-root"></div>
+<main>
+  <section id="tab-heute" class="panel" aria-label="Heute">
+    <div id="flow-rail"></div>
+    <div id="flow-nudge" class="nudge" hidden></div>
+    <button id="flow-back" class="link" type="button" hidden>&lsaquo; Vor dem Training ändern</button>
+    <div id="safety-root"></div>
+    <div id="runner-root" hidden></div>
+    <div id="bootstrapInfo" class="muted">Lade Plan ...</div>
+  </section>
+  <section id="tab-koerper" class="panel" aria-label="Körper" hidden>
+    <div id="shot-root"></div>
+    <div id="slot-koerper"></div>
+  </section>
+  <section id="tab-woche" class="panel" aria-label="Woche" hidden>
+    <div id="slot-woche"><div id="screens-root"></div></div>
+  </section>
+  <section id="tab-einst" class="panel" aria-label="Einstellungen" hidden>
+    <div id="slot-einst"></div>
+    <p><a id="devToggle" href="#dev" class="muted">Dev-Panel</a></p>
+    <div id="devPanel" hidden>
+      <h2>Testsätze (Entwickler)</h2>
+      <div class="muted">Counter: <span id="devCounter">0</span> · Session <span id="devSession"></span></div>
+      <button id="btnOne">Testsatz erfassen</button>
+      <button id="btnTwenty">Alle 20 Testsätze</button>
+      <button id="btnFlush">Jetzt senden</button>
+      <button id="btnReplay">Gleiche Op-IDs erneut senden (Replay)</button>
+      <button id="btnReset">Counter zurücksetzen</button>
+      <pre id="devLog"></pre>
+    </div>
+  </section>
+</main>
 
-<p><a id="devToggle" href="#dev" class="muted">Dev-Panel</a></p>
-<div id="devPanel" hidden>
-  <h2>Testsätze (Entwickler)</h2>
-  <div class="muted">Counter: <span id="devCounter">0</span> · Session <span id="devSession"></span></div>
-  <button id="btnOne" class="primary">Testsatz erfassen</button>
-  <button id="btnTwenty">Alle 20 Testsätze</button>
-  <button id="btnFlush">Jetzt senden</button>
-  <button id="btnReplay">Gleiche Op-IDs erneut senden (Replay)</button>
-  <button id="btnReset">Counter zurücksetzen</button>
-  <pre id="devLog"></pre>
-</div>
+<nav id="flow-nav" aria-label="Bereiche">
+  <button type="button" data-tab="heute" aria-current="page">Heute</button>
+  <button type="button" data-tab="koerper">Körper</button>
+  <button type="button" data-tab="woche">Woche</button>
+  <button type="button" data-tab="einst">Einstellungen</button>
+</nav>
 
 <?!= include('js/rules') ?>
 <?!= include('js/queue') ?>
@@ -52,6 +130,7 @@
 <?!= include('js/screens') ?>
 <?!= include('js/safety') ?>
 <?!= include('js/shot') ?>
+<?!= include('js/flow') ?>
 <script>
 (function () {
   'use strict';
@@ -64,6 +143,7 @@
   var DEV_COUNTER_KEY = 'tc.dev.counter';
   var DEV_SENT_KEY = 'tc.dev.sent.v1';
   var $ = function (id) { return document.getElementById(id); };
+  var flow = null; // TcFlow instance (screen flow), set below; canStart() asks it for gym and time
   var lastBoot = null; // declared before the cached showBootstrap runs (an assignment further down once reset it to null)
 
   function banner(id, text, withReload) {
@@ -94,13 +174,13 @@
     onBuildMismatch: function () { banner('build', 'Der Server hat eine neuere Version. Bitte neu laden, sobald die Warteschlange leer ist.', true); },
     onRulesHashChanged: function () { logDev('Regeln geändert, lade Bootstrap neu'); bootstrap(); },
     onRejected: function (e) { banner('rej', 'Ein Eintrag wurde vom Server abgelehnt: ' + ((e.err && e.err.msg) || 'unbekannt') + ' (' + queue.rejected().length + ' insgesamt)', false); },
-    onError: function (e) { $('status').classList.add('warn'); $('status').title = e.code + ': ' + e.msg; }
+    onError: function (e) { var s = $('status'); s.hidden = false; s.title = e.code + ': ' + e.msg; if (queue.pending() === 0) s.textContent = 'Senden fehlgeschlagen: ' + (e.msg || e.code); }
   });
 
   function renderStatus() {
     var n = queue.pending();
-    $('status').textContent = 'Offline-Warteschlange: ' + n + ' offen';
-    $('status').classList.toggle('warn', n > 0);
+    $('status').hidden = n === 0; // a badge only while something is unsent (D17: no permanent connectivity header)
+    $('status').textContent = n === 1 ? '1 Eintrag noch nicht gesendet' : n + ' Einträge noch nicht gesendet';
   }
 
   /** Thin transport: google.script.run.api_batchWrite with a hard 25 s client timeout (FN-02). */
@@ -123,6 +203,7 @@
     if (d) lastBoot = d;
     if (!cached && d && d.serverBuildId && d.serverBuildId !== BUILD_ID) banner('build', 'Der Server hat eine neuere Version. Bitte neu laden, sobald die Warteschlange leer ist.', true);
     $('bootstrapInfo').textContent = d ? ('Plan geladen' + (cached ? ' (Zwischenspeicher, wird geprüft)' : '') + ' · Stand ' + (env.serverTs || '?')) : 'Kein Plan verfügbar';
+    if (d && flow) flow.onBootstrap(); // fresher gym list and plan inputs
   }
   function bootstrap() {
     google.script.run
@@ -148,24 +229,27 @@
   bootstrap();
   renderStatus();
   /** Single start gate (D7), fails closed: needs today's readiness/safety result and no red flag / warning sign. Consulted by runner.start() itself, so no entry path bypasses it. */
-  function canStart() {
+  /** @param {{active?:boolean}} [o] active = a session is running: only readiness/safety apply, gym and time gate STARTING only */
+  function canStart(o) {
     var g = window.TcSafety && TcSafety.getState && TcSafety.getState();
-    if (!g || g.date !== isoToday()) return { ok: false, msg: 'Bitte zuerst im Abschnitt „Bereitschaft“ Schlaf und Frische angeben.' };
+    if (!g || g.date !== isoToday()) return { ok: false, msg: 'Bitte zuerst unter „Vor dem Training“ Schlaf und Frische angeben.' };
     if (g.blocked) return { ok: false, msg: 'Training gesperrt: Sicherheitsfragen abschließen bzw. ärztlich abklären lassen.' };
+    if (flow && !(o && o.active)) { var fg = flow.gate(); if (!fg.ok) return fg; } // gym and time are answered before the plan shows or starts
     return { ok: true, msg: '' };
   }
+  try { // the flow first: it hands the other modules their hooks (tab bar, gym/time chips, validation, step changes)
+    flow = TcFlow.init({ $: $, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, bootstrap: function () { return lastBoot; },
+      runner: function () { return window.TcRunner; }, safety: function () { return window.TcSafety; }, screens: function () { return window.TcScreens; } });
+  } catch (e) { flow = null; banner('init-flow', 'Navigation konnte nicht starten: ' + e.message, false); }
   [['TcRunner', 'runner'], ['TcScreens', 'screens'], ['TcSafety', 'safety'], ['TcShot', 'shot']].forEach(function (m) {
     try {
       var mod = window[m[0]];
-      if (mod && mod.init) mod.init({ queue: queue, kick: function () { return auto.kick(); }, $: $, banner: banner, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, call: call, canStart: canStart, safetyOwnsReadiness: true, shotOwnsBody: true, safetyState: function () { return window.TcSafety && TcSafety.getState ? TcSafety.getState() : null; }, checkText: function (t) { return window.TcSafety && TcSafety.checkText ? TcSafety.checkText(t) : { blocked: false, lines: [] }; }, bootstrap: function () { return lastBoot; }, root: $(m[1] + '-root') });
+      var ctx = { queue: queue, kick: function () { return auto.kick(); }, $: $, banner: banner, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, call: call, canStart: canStart, safetyOwnsReadiness: true, shotOwnsBody: true, safetyState: function () { return window.TcSafety && TcSafety.getState ? TcSafety.getState() : null; }, checkText: function (t) { return window.TcSafety && TcSafety.checkText ? TcSafety.checkText(t) : { blocked: false, lines: [] }; }, bootstrap: function () { return lastBoot; }, root: $(m[1] + '-root') };
+      if (flow && flow.hooks[m[1]]) Object.assign(ctx, flow.hooks[m[1]]);
+      if (mod && mod.init) mod.init(ctx);
     } catch (e) { banner('init-' + m[1], 'Modul ' + m[1] + ' konnte nicht starten: ' + e.message, false); }
   });
-  $('screens-root').addEventListener('tc:start-session', function (ev) { // Heute -> runner; a red flag / pain gate from the safety flow blocks the start (D7)
-    var gate = canStart();
-    if (!gate.ok) { banner('gate', gate.msg, false); return; }
-    var sess = ev && ev.detail && ev.detail.session;
-    if (window.TcRunner && TcRunner.start) TcRunner.start(sess ? { plan: sess } : undefined);
-  });
+  if (flow) flow.start(); // nav, background plan preload, first screen
   if (queue.pending() > 0) auto.kick();
 
   // ---- dev panel (?page=dev; the server passes `page` to the template, the hash #dev also works) ----

@@ -208,6 +208,20 @@ const ctxPlan = { weekOf, nowIso: NOW };
     click(root2, 'Körper'); await new Promise((r) => setTimeout(r, 0));
     assert.strictEqual(findAll(root2, (e) => e.tag === 'input').length, 0, 'no form'); assert.ok(!findAll(root2, (e) => e.tag === 'button' && e.text.includes('Paket speichern')).length);
     assert.ok(/Abschnitt/.test(root2.text) && root2.text.includes('Körper'), 'note points to the Körper section'); assert.strictEqual(enq.length, before);
+    // flow shell: with ctx.externalNav the module draws no tab bar of its own (TcFlow owns it), only the content of the shown tab
+    const root3 = new El('div'); const before3 = enq.length;
+    /** @type {any} */ (globalThis).setInterval = () => 0;
+    try { TcScreens.init({ ...ctx, root: root3, shotOwnsBody: true, externalNav: true }); } finally { globalThis.setInterval = realSetInterval; }
+    await new Promise((r) => setTimeout(r, 0));
+    assert.ok(!findAll(root3, (e) => e.tag === 'button' && ['Heute', 'Körper', 'Woche', 'Einstellungen'].includes(e.text.trim())).length, 'no own tab bar in external mode');
+    assert.strictEqual(typeof TcScreens.showTab, 'function'); assert.strictEqual(typeof TcScreens.bodyDue, 'function');
+    /** @type {any} */ (TcScreens).showTab('woche'); await new Promise((r) => setTimeout(r, 0));
+    assert.ok(root3.text.includes('Brust'), 'Woche content is drawn');
+    /** @type {any} */ (TcScreens).showTab('koerper'); await new Promise((r) => setTimeout(r, 0));
+    assert.strictEqual(findAll(root3, (e) => e.tag === 'input').length, 0, "the form is TcShot's, not drawn here");
+    assert.ok(!/Abschnitt/.test(root3.text), 'no pointer note: the Körper tab itself holds the form');
+    assert.strictEqual(findAll(root3, (e) => e.tag === 'button' && !/min-height:(4[4-9]|[5-9]\d)px/.test(e.attrs.style || '')).length, 0, 'buttons >= 44 px');
+    assert.strictEqual(enq.length, before3);
   });
 
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

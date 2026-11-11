@@ -37,6 +37,14 @@ function mk(overrides) {
 const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, h: 10 }];
 
 (async () => {
+  await test('review(B): fieldErrors maps every hard error and every unparsable text to ITS field (not only weights)', () => {
+    const fe = /** @type {any} */ (TcShot).fieldErrors;
+    const r = fe(['Taille muss zwischen 40 und 250 cm liegen.', 'Ø Protein muss eine ganze Zahl zwischen 0 und 1000 g sein.', 'Oberarm ist keine Zahl.', 'Ø kcal muss eine ganze Zahl zwischen 0 und 20000 sein.', 'Oberschenkel muss zwischen 30 und 150 cm liegen.'], { waist: '300', arm: 'x', thigh: '200', kcal: '2,5', protein: '1500' });
+    assert.deepStrictEqual(Object.keys(r).sort(), ['arm', 'kcal', 'protein', 'thigh', 'waist']);
+    assert.ok(r.waist.includes('40') && r.protein.includes('1000'));
+    assert.deepStrictEqual(fe([], { waist: '84', arm: '', thigh: '', kcal: '', protein: '' }), {}, 'valid and empty fields are not marked');
+    assert.deepStrictEqual(Object.keys(fe([], { waist: 'abc', arm: '', thigh: '', kcal: '12x', protein: '' })).sort(), ['kcal', 'waist'], 'unparsable text is marked even without a checkBody error');
+  });
   await test('downscaleSize: 1568 long edge, no upscale, rounding', () => {
     assert.deepStrictEqual(TcShot.downscaleSize(3136, 1568), { w: 1568, h: 784 });
     assert.deepStrictEqual(TcShot.downscaleSize(1170, 2532), { w: 725, h: 1568 });

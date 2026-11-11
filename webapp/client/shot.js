@@ -10,7 +10,7 @@
 /**
  * @typedef {{queue:{enqueue:(type:string,payload:any)=>any, peek?:()=>any[], rejected?:()=>any[]}, kick:()=>any, $:(id:string)=>any, banner:(id:string,text:string,sticky?:boolean)=>void,
  *   lsGet:(k:string)=>string|null, lsSet:(k:string,v:string)=>void, isoToday:()=>string, call:(fn:string,...args:any[])=>Promise<any>,
- *   bootstrap:()=>any, root:any}} Ctx
+ *   bootstrap:()=>any, root:any, validateBody?:(p:any)=>{errors:string[]}}} Ctx
  * @typedef {{value:string, conf:number}} Prefill
  */
 var TcShot = (function () {
@@ -134,6 +134,22 @@ var TcShot = (function () {
     return { hard: hard, ask: ask };
   }
 
+  /**
+   * Which non-weight field a problem belongs to, so the form can mark it and say why saving is off (weights are marked via gate.hard / gate.ask).
+   * Sources: hard errors of the shared body check (matched by their field name at the start of the message) and texts that do not parse.
+   * @param {string[]} errors @param {Record<string,string>} others @returns {Record<string,string>} field key -> message
+   */
+  function fieldErrors(errors, others) {
+    /** @type {Record<string,string>} */ var out = {};
+    var PREFIX = /** @type {Array<[string,string]>} */ ([['Taille', 'waist'], ['Oberarm', 'arm'], ['Oberschenkel', 'thigh'], ['Ø kcal', 'kcal'], ['Ø Protein', 'protein']]);
+    (errors || []).forEach(function (m) { PREFIX.forEach(function (p) { if (String(m).indexOf(p[0]) === 0 && !out[p[1]]) out[p[1]] = String(m); }); });
+    Object.keys(others || {}).forEach(function (k) {
+      var t = String(others[k]).trim();
+      if (!out[k] && t !== '' && (k === 'kcal' || k === 'protein' ? parseIntLoose(t) === null : parseNum(t) === null)) out[k] = 'Keine gültige Zahl.';
+    });
+    return out;
+  }
+
   /** Marked = confidence below confMin and not yet confirmed/edited. @param {Record<string,number>} conf per-field confidence of prefilled values @param {Record<string,boolean>} cleared @param {number} confMin @returns {string[]} */
   function markedKeys(conf, cleared, confMin) {
     return Object.keys(conf).filter(function (k) { return conf[k] < confMin && !cleared[k]; });
@@ -141,19 +157,21 @@ var TcShot = (function () {
 
   /**
    * Save gate: enabled only if something changed, no hard reject, no open plausibility question, no marked field left, no unparsable text.
-   * @param {{dirty:boolean, weights:string[], others:Record<string,string>, prev:number|null, confirmed:Record<string,boolean>, marked:string[], photo?:boolean}} s
-   * @returns {{enabled:boolean, reason:''|'clean'|'empty'|'hard'|'plausibility'|'marked'|'invalid', hard:number[], ask:Array<{i:number,x:number}>}}
+   * `errors` = hard errors of the shared body check (TcScreens.checkBody via d.validate, fed with the PARSED payload); any of them blocks like an unparsable text.
+   * @param {{dirty:boolean, weights:string[], others:Record<string,string>, prev:number|null, confirmed:Record<string,boolean>, marked:string[], photo?:boolean, errors?:string[]}} s
+   * @returns {{enabled:boolean, reason:''|'clean'|'empty'|'hard'|'plausibility'|'marked'|'invalid', hard:number[], ask:Array<{i:number,x:number}>, errors:string[]}}
    */
   function saveState(s) {
     var p = plausibility(s.weights, s.prev, s.confirmed);
-    var invalid = Object.keys(s.others).some(function (k) {
+    var errs = s.errors || [];
+    var invalid = errs.length > 0 || Object.keys(s.others).some(function (k) {
       var t = String(s.others[k]).trim();
       return t !== '' && (k === 'kcal' || k === 'protein' ? parseIntLoose(t) === null : parseNum(t) === null);
     });
     var hasValue = !!s.photo || s.weights.some(function (t) { return String(t).trim() !== ''; }) || Object.keys(s.others).some(function (k) { return String(s.others[k]).trim() !== ''; });
     /** @type {'clean'|'empty'|'hard'|'plausibility'|'marked'|'invalid'|''} */
     var reason = !s.dirty ? 'clean' : !hasValue ? 'empty' : p.hard.length ? 'hard' : invalid ? 'invalid' : p.ask.length ? 'plausibility' : s.marked.length ? 'marked' : '';
-    return { enabled: reason === '', reason: reason, hard: p.hard, ask: p.ask };
+    return { enabled: reason === '', reason: reason, hard: p.hard, ask: p.ask, errors: errs };
   }
 
   /**
@@ -183,7 +201,7 @@ var TcShot = (function () {
   /**
    * @param {{call:(fn:string,...args:any[])=>Promise<any>, enqueue:(type:string,payload:any)=>any, kick?:()=>any, newId:()=>string,
    *   weekStart:string, prevWeighIn:number|null, confMin:number, pollMs?:number, maxPolls?:number, sleep?:(ms:number)=>Promise<void>, onChange?:()=>void,
-   *   pendingIds?:()=>string[], rejected?:()=>any[]}} d
+   *   pendingIds?:()=>string[], rejected?:()=>any[], validate?:(p:any)=>{errors:string[]}}} d  validate = the shared body check (checkBody), called with the parsed payload
    */
   function createController(d) {
     var pollMs = d.pollMs === undefined ? 2000 : d.pollMs;
@@ -203,7 +221,16 @@ var TcShot = (function () {
     function weights() { return KEYS.slice(0, 7).map(function (k) { return f[k]; }); }
     function others() { return { waist: f.waist, arm: f.arm, thigh: f.thigh, kcal: f.kcal, protein: f.protein }; }
     function marked() { return markedKeys(conf, cleared, d.confMin); }
-    function gate() { return saveState({ dirty: st.dirty, weights: weights(), others: others(), prev: prev, confirmed: confirmed, marked: marked(), photo: st.photo }); }
+    /** @returns {string[]} hard errors of the shared body check on the parsed values (kcal "3.050" is 3050 here, so it is checked after parsing, not as typed) */
+    function hardErrors() {
+      if (!d.validate) return [];
+      try {
+        var p = buildPayload({ weekStart: d.weekStart, weights: weights(), others: others(), photo: st.photo, source: st.source, confirmedPlaus: false });
+        var r = d.validate({ weights: p.weights, waist: p.waist, arm: p.arm, thigh: p.thigh, kcal: p.kcalAvg, protein: p.proteinAvg });
+        return r && Array.isArray(r.errors) ? r.errors : [];
+      } catch { return []; }
+    }
+    function gate() { return saveState({ dirty: st.dirty, weights: weights(), others: others(), prev: prev, confirmed: confirmed, marked: marked(), photo: st.photo, errors: hardErrors() }); }
 
     /** @param {any[]} files [{name,mime,dataB64,w,h}] already downscaled @param {'body'|'nutrition'|'auto'} kind */
     async function submitFiles(files, kind) {
@@ -372,7 +399,7 @@ var TcShot = (function () {
     /** @type {any} */ var c = null;
     c = createController({
       call: ctx.call, enqueue: function (t, p) { return ctx.queue.enqueue(t, p); }, kick: ctx.kick, newId: uuid,
-      weekStart: weekStart, prevWeighIn: prev, confMin: confMin, onChange: function () { render(); },
+      weekStart: weekStart, prevWeighIn: prev, confMin: confMin, onChange: function () { render(); }, validate: typeof ctx.validateBody === 'function' ? ctx.validateBody : undefined,
       pendingIds: function () { return ctx.queue.peek ? ctx.queue.peek().map(function (/** @type {any} */ o) { return o.opId; }) : []; },
       rejected: function () { return ctx.queue.rejected ? ctx.queue.rejected() : []; },
     });
@@ -382,27 +409,28 @@ var TcShot = (function () {
       return 'shot-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
     }
 
-    var wrap = el('section', undefined, { id: 'shot-section', 'aria-label': 'Körper-Wochenpaket' });
+    var wrap = el('section', undefined, { id: 'shot-section', 'aria-label': 'Körper-Wochenpaket', class: 'shot' });
     var head = el('h2', 'Körper: Wochenpaket Fr ' + ddmm(weekStart) + ' – Do ' + ddmm(dayIso(weekStart, 6)));
     var file = el('input', undefined, { type: 'file', accept: 'image/*', multiple: 'multiple', id: 'shot-file' });
     file.style.display = 'none';
-    var btn = el('button', TXT.add, { id: 'shot-btn', type: 'button' });
+    var btn = el('button', TXT.add, { id: 'shot-btn', type: 'button', class: 'shot-add' });
     var box = el('div', undefined, { id: 'shot-box', role: 'status' });
     var apply = el('button', TXT.apply, { id: 'shot-apply', type: 'button' });
-    var grid = el('div', undefined, { id: 'shot-grid' });
-    var plaus = el('div', undefined, { id: 'shot-plaus', role: 'alert' });
-    var save = el('button', TXT.save, { id: 'shot-save', type: 'button' });
-    var chip = el('span', '', { id: 'shot-state' });
+    var grid = el('div', undefined, { id: 'shot-grid', class: 'shot-grid' });
+    var plaus = el('div', undefined, { id: 'shot-plaus', role: 'alert', class: 'shot-warn' });
+    var save = el('button', TXT.save, { id: 'shot-save', type: 'button', class: 'primary' });
+    var chip = el('span', '', { id: 'shot-state', class: 'shot-chip' });
     var msg = el('div', '', { id: 'shot-msg' });
-    var mockBox = el('div', 'Testdaten: Diese Werte sind Beispiele, keine echte Erkennung. Nicht als eigene Werte speichern.', { id: 'shot-mock', role: 'alert' });
-    mockBox.style.display = 'none'; mockBox.style.background = '#fff1d6'; mockBox.style.padding = '8px'; mockBox.style.fontWeight = '700';
+    var mockBox = el('div', 'Testdaten: Diese Werte sind Beispiele, keine echte Erkennung. Nicht als eigene Werte speichern.', { id: 'shot-mock', role: 'alert', class: 'shot-warn' });
+    mockBox.style.display = 'none';
     var srvOk = el('button', TXT.confirmPlaus, { id: 'shot-srv-ok', type: 'button' });
     srvOk.addEventListener('click', function () { c.confirmServer(); });
-    wrap.append(head, chip, mockBox, el('div', 'Morgengewichte, leere Tage sind erlaubt.'), btn, file, box, srvOk, apply, grid, plaus, save, msg);
+    wrap.append(head, chip, mockBox, el('p', 'Leere Tage sind erlaubt. Gespeichert wird erst mit „' + TXT.save + '“.', { class: 'shot-sub' }), btn, file, box, srvOk, apply, grid, plaus, save, msg);
     root.appendChild(wrap);
 
     /** @type {Record<string, any>} */ var inputs = {};
     /** @type {Record<string, any>} */ var labels = {};
+    /** @type {Record<string, any>} */ var cellOf = {};
     var LABELS = /** @type {Record<string,string>} */ ({ waist: 'Taille cm', arm: 'Oberarm cm', thigh: 'Oberschenkel cm', kcal: 'Ø kcal / Tag', protein: 'Ø Protein g / Tag' });
     KEYS.forEach(function (k) {
       var i = k.charAt(0) === 'w' && k.length === 2 ? Number(k.charAt(1)) : -1;
@@ -410,8 +438,10 @@ var TcShot = (function () {
       var lab = el('label', text, { for: 'shot-f-' + k });
       var inp = el('input', undefined, { id: 'shot-f-' + k, inputmode: k === 'kcal' || k === 'protein' ? 'numeric' : 'decimal', autocomplete: 'off' });
       inp.addEventListener('input', function () { c.setField(k, inp.value); });
+      var grp = k === 'w0' ? 'Morgengewichte' : k === 'waist' ? 'Umfänge' : k === 'kcal' ? 'Ernährung (Ø pro Tag)' : '';
+      if (grp) grid.appendChild(el('h3', grp, { class: 'grp' }));
       var cell = el('div'); cell.append(lab, inp); grid.appendChild(cell);
-      inputs[k] = inp; labels[k] = lab;
+      inputs[k] = inp; labels[k] = lab; cellOf[k] = cell;
     });
     var photoLab = el('label'); var photo = el('input', undefined, { type: 'checkbox', id: 'shot-photo' });
     photo.addEventListener('change', function () { c.togglePhoto(); });
@@ -438,6 +468,7 @@ var TcShot = (function () {
       box.style.display = s.msg ? '' : 'none';
       btn.disabled = s.phase === 'reading';
       apply.style.display = s.phase === 'prefilled' && !s.applied ? '' : 'none';
+      var ferr = fieldErrors(v.gate.errors || [], { waist: v.fields.waist, arm: v.fields.arm, thigh: v.fields.thigh, kcal: v.fields.kcal, protein: v.fields.protein });
       KEYS.forEach(function (k) {
         if (inputs[k].value !== v.fields[k]) inputs[k].value = v.fields[k];
         var lab = labels[k];
@@ -445,10 +476,15 @@ var TcShot = (function () {
         var idx = k.length === 2 && k.charAt(0) === 'w' ? Number(k.charAt(1)) : -1;
         var flagged = isMarked || (idx >= 0 && v.gate.ask.some(function (/** @type {{i:number}} */ a) { return a.i === idx; }));
         var bad = idx >= 0 && v.gate.hard.indexOf(idx) >= 0;
-        inputs[k].style.borderColor = bad ? '#c0392b' : flagged ? '#d98e04' : '';
+        var fe = ferr[k]; // non-weight field with a hard error or unparsable text
+        inputs[k].className = bad || fe ? 'bad' : flagged ? 'flag' : '';
+        if (bad || fe) inputs[k].setAttribute('aria-invalid', 'true'); else inputs[k].removeAttribute('aria-invalid');
         var old = lab.querySelector('.pruef');
         if (old) old.remove();
-        if (flagged) { var sp = el('span', ' ' + TXT.review); sp.className = 'pruef'; sp.style.color = '#b26a00'; sp.style.fontWeight = '700'; lab.appendChild(sp); }
+        var oldE = cellOf[k].querySelector('.ferr');
+        if (oldE) oldE.remove();
+        if (fe) { var ep = el('div', fe, { class: 'ferr', role: 'alert' }); cellOf[k].appendChild(ep); }
+        if (flagged) { var sp = el('span', ' ' + TXT.review); sp.className = 'pruef'; lab.appendChild(sp); }
       });
       plaus.textContent = ''; plaus.style.display = 'none';
       mockBox.style.display = s.mock ? 'block' : 'none';
@@ -472,7 +508,7 @@ var TcShot = (function () {
         plaus.textContent = 'Bitte markierte Felder prüfen oder mit „' + TXT.apply + '“ bestätigen, vorher kein Speichern.';
       } else if (v.gate.reason === 'invalid') {
         plaus.style.display = 'block';
-        plaus.textContent = 'Ein Feld enthält keine gültige Zahl.';
+        plaus.textContent = 'Speichern nicht möglich: ' + (v.gate.errors && v.gate.errors.length ? v.gate.errors.join(' ') : 'Ein Feld enthält keine gültige Zahl.');
       }
       save.disabled = !v.gate.enabled || s.needConfirm;
       chip.textContent = s.phase === 'saved' ? 'gespeichert' : s.phase === 'queued' ? 'in der Warteschlange' : s.phase === 'rejected' ? 'abgelehnt, bitte korrigieren' : s.dirty ? 'ungespeichert' : 'nichts geändert';
@@ -498,7 +534,7 @@ var TcShot = (function () {
   return {
     init: init, createController: createController,
     downscaleSize: downscaleSize, parseNum: parseNum, parseIntLoose: parseIntLoose, weekStartOf: weekStartOf, dayIso: dayIso, mapResult: mapResult,
-    plausibility: plausibility, markedKeys: markedKeys, saveState: saveState, buildPayload: buildPayload, summaryText: summaryText,
+    fieldErrors: fieldErrors, plausibility: plausibility, markedKeys: markedKeys, saveState: saveState, buildPayload: buildPayload, summaryText: summaryText,
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcShot;

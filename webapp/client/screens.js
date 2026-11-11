@@ -157,10 +157,10 @@ var TcScreens = (function () {
     list.forEach(function (/** @type {any} */ c) { if (c == null || c === false) return; el.appendChild(typeof c === 'string' || typeof c === 'number' ? doc.createTextNode(String(c)) : c); });
     return el;
   }
-  var BTN = 'min-height:48px;min-width:48px;font-size:17px;padding:10px 14px;border-radius:10px;border:1px solid #889;background:#fff;color:#111;';
-  var BTN_ON = 'min-height:48px;min-width:48px;font-size:17px;padding:10px 14px;border-radius:10px;border:2px solid #1a4fa0;background:#1a4fa0;color:#fff;';
-  var CARD = 'background:#fff;border:1px solid #ddd;border-radius:12px;padding:12px;margin:0 0 10px;';
-  var MUTED = 'color:#556;font-size:14px;';
+  var BTN = 'min-height:48px;min-width:48px;font-size:17px;padding:10px 14px;border-radius:10px;border:1px solid #6c757d;background:#fff;color:#101418;';
+  var BTN_ON = 'min-height:48px;min-width:48px;font-size:17px;padding:10px 14px;border-radius:10px;border:2px solid #101418;background:#101418;color:#fff;font-weight:700;';
+  var CARD = 'background:#fff;border:1px solid #B9C0C6;border-radius:12px;padding:12px;margin:0 0 10px;';
+  var MUTED = 'color:#47515A;font-size:14px;';
 
   // ---------------- module ----------------
   /** @param {any} ctx */
@@ -174,7 +174,8 @@ var TcScreens = (function () {
     /** @param {string} k @returns {any} */
     var lsJson = function (k) { try { var r = ctx.lsGet(k); return r ? JSON.parse(r) : null; } catch { return null; } };
 
-    var savedTab = ctx.lsGet(LS_TAB);
+    var external = !!ctx.externalNav; // TcFlow owns the tab bar and the Heute flow: this module only draws Woche, Einstellungen and the Körper Verlauf
+    var savedTab = external ? null : ctx.lsGet(LS_TAB);
     if (savedTab && TABS.some(function (t) { return t[0] === savedTab; })) st.tab = savedTab;
     var cw = lsJson(LS_WEEK);
     if (cw && cw.weekStart === weekStart()) { st.week = cw.data; st.weekAt = cw.at || ''; }
@@ -366,7 +367,7 @@ var TcScreens = (function () {
     function renderKoerper() {
       if (ctx.shotOwnsBody) { // the Körper section (TcShot) is the only weekly-package form and writer: a second full-replace writer would wipe fields
         var hist0 = (st.body && st.body.history) || [];
-        var k0 = [note('Das Wochenpaket (Gewichte, Umfänge, Ernährung) trägst du im Abschnitt „Körper“ ein, nicht hier.')];
+        var k0 = external ? [] : [note('Das Wochenpaket (Gewichte, Umfänge, Ernährung) trägst du im Abschnitt „Körper“ ein, nicht hier.')];
         if (hist0.length) k0.push(card('Verlauf (Wochenmittel)', hist0.map(function (/** @type {any} */ w) {
           return h('div', { style: 'display:flex;justify-content:space-between;min-height:32px;' }, [h('span', null, deDate(w.weekStart)),
             h('span', null, w.mean != null ? fmtNum(w.mean) + ' kg' : 'kein Urteil (' + w.count + ' Wiegungen)')]);
@@ -461,15 +462,16 @@ var TcScreens = (function () {
     // ---- shell ----
     /** @param {string} tab */
     function setTab(tab) {
-      st.tab = tab; ctx.lsSet(LS_TAB, tab); st.msg = '';
+      st.tab = tab; if (!external) ctx.lsSet(LS_TAB, tab); st.msg = '';
       if (tab === 'woche') loadWeek();
       if (tab === 'koerper') loadBody();
       render();
-      try { root.scrollIntoView && root.scrollIntoView(); } catch { /* ignore */ }
+      if (!external) { try { root.scrollIntoView && root.scrollIntoView(); } catch { /* ignore */ } }
     }
     function render() {
       while (root.firstChild) root.removeChild(root.firstChild);
-      var body = st.tab === 'woche' ? renderWoche() : st.tab === 'koerper' ? renderKoerper() : st.tab === 'einst' ? renderEinst() : renderHeute();
+      var body = st.tab === 'woche' ? renderWoche() : st.tab === 'koerper' ? renderKoerper() : st.tab === 'einst' ? renderEinst() : external ? [] : renderHeute();
+      if (external) { body.forEach(function (n) { root.appendChild(n); }); return; }
       var bar = h('nav', { 'aria-label': 'Bereiche', style: 'position:fixed;left:0;right:0;bottom:0;display:flex;background:#fff;border-top:1px solid #ccd;z-index:50;' },
         TABS.map(function (t) {
           var on = t[0] === st.tab;
@@ -479,6 +481,8 @@ var TcScreens = (function () {
       root.appendChild(h('div', { style: 'padding-bottom:72px;' }, body));
       root.appendChild(bar);
     }
+    TcScreens.showTab = setTab; // shell hook: TcFlow shows the tab it owns
+    TcScreens.bodyDue = bodyDue; // shell hook: text for the Heute nudge ('' = nothing due)
     // initial paint from cache, then refresh what the visible tab needs
     render();
     if (!st.week) loadWeek(); else if (st.tab === 'woche') loadWeek();
@@ -492,6 +496,10 @@ var TcScreens = (function () {
     }, 5000);
   }
 
-  return { init: init, __test: { weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
+  return { init: init,
+    /** @type {((tab:string)=>void)|undefined} */ showTab: undefined,
+    /** @type {(()=>string)|undefined} */ bodyDue: undefined,
+    checkBody: checkBody, // the one body check: TcShot gets it as ctx.validateBody (drift-tested against ScreensCore.validateBodyWeek)
+    __test: { weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcScreens;

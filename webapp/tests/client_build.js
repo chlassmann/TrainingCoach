@@ -64,7 +64,7 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
   await test('all dist/js/*.html load into ONE browser-like context: every module defined with init, every include present in Index.html', () => {
     const idx = read('Index.html');
     const ctx = vm.createContext({ console, setTimeout, clearTimeout, localStorage: { getItem: () => null, setItem() {}, removeItem() {} } });
-    /** @type {Record<string,string>} */ const globalsOf = { queue: 'TcQueue', runner: 'TcRunner', screens: 'TcScreens', safety: 'TcSafety', shot: 'TcShot' };
+    /** @type {Record<string,string>} */ const globalsOf = { queue: 'TcQueue', runner: 'TcRunner', screens: 'TcScreens', safety: 'TcSafety', shot: 'TcShot', flow: 'TcFlow' };
     for (const f of fs.readdirSync(path.join(DIST, 'js')).sort()) {
       const name = f.replace(/\.html$/, '');
       assert.ok(idx.includes("<?!= include('js/" + name + "') ?>"), f + ' is built but not included by Index.html');
@@ -84,6 +84,11 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
   await test('aria-pressed toggle buttons (safety.js chips) have a visible selected style in Index.html', () => {
     const html = fs.readFileSync(path.join(ROOT, 'client/Index.html'), 'utf8');
     assert.ok(/button\[aria-pressed="true"\]\s*\{[^}]*background/.test(html), 'no CSS for button[aria-pressed="true"]');
+  });
+  await test('review(3,6): tab bar hides while a session runs (it would cover the runner sheet); onError always sets a visible message', () => {
+    const html = fs.readFileSync(path.join(ROOT, 'client/Index.html'), 'utf8');
+    assert.ok(/body\.running\s+#flow-nav\s*\{[^}]*display:\s*none/.test(html), 'body.running hides #flow-nav');
+    assert.ok(/onError:\s*function\s*\(e\)\s*\{[^}]*textContent/.test(html), 'onError sets the status text');
   });
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
   console.log('all client build tests passed');

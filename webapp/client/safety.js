@@ -74,7 +74,10 @@ var TcSafety = (function () {
       clearPain: 'Schmerzmodus beenden',
       clearPainConfirm: 'Schmerzmodus wirklich beenden? Nur wenn alles vollständig schmerzfrei ist.',
       saved: 'Gespeichert',
-      incomplete: 'Bitte alle Fragen beantworten.'
+      incomplete: 'Bitte alle Fragen beantworten.',
+      change: 'Bereitschaft ändern',
+      preview: 'Plan ansehen',
+      missing: 'Noch offen: '
     }
   };
 
@@ -155,6 +158,11 @@ var TcSafety = (function () {
   /** @type {any} */ var ctx = null;
   /** @type {Function[]} */ var noWarningCbs = [];
   /** @type {Function[]} */ var eventCbs = [];
+  /** @type {(() => void)|null} redraws the select/saved view without losing the typed selection (set by render) */
+  var refreshFn = null;
+  /** @type {(()=>void)|null} */ var reopenFn = null;
+  /** @type {string} current view: select | questions | result | saved (flow hooks only) */
+  var viewName = '';
   /** @type {any} */ var current = null; // persisted result {date, code, branch, blocked, noProgression, modifier, painMode, overridden, answers}
 
   /** @param {Function} cb called once with {code, region, painMode, date} when the user finishes on the no-warning branch (the only branch where an LLM may be used). */
@@ -231,7 +239,10 @@ var TcSafety = (function () {
     /** @type {Record<string, any>} */
     var mskA = {};
     var region = '';
-    function show(/** @type {HTMLElement[]} */ nodes) { root.textContent = ''; nodes.forEach(function (n) { root.appendChild(n); }); }
+    function show(/** @type {HTMLElement[]} */ nodes, /** @type {string} */ view) { viewName = view || viewName; root.textContent = ''; nodes.forEach(function (n) { root.appendChild(n); }); }
+    /** Optional hooks of the flow shell (TcFlow): extra answers (gym, time) shown above the primary button, and a go/no-go for that button. */
+    function extras() { return ctx.extraSelect ? ctx.extraSelect() : []; }
+    function extraMissing() { return ctx.missing ? ctx.missing() : []; }
 
     function chips(/** @type {Record<string,string>} */ opts, /** @type {() => any} */ get, /** @type {(v:string)=>void} */ set, /** @type {() => void} */ again) {
       return h('div', { class: 'chips' }, Object.keys(opts).map(function (k) {
@@ -272,7 +283,11 @@ var TcSafety = (function () {
       var nodes = [h('h3', { text: res.title })].concat(res.lines.map(function (/** @type {string} */ l) { return h('p', { text: l }); }));
       if (res.branch === 'red_flag') nodes.push(misclickBtn(res, answers));
       if (res.painMode) nodes.push(clearPainBtn(res));
-      show(nodes);
+      if (!res.blocked && ctx.onDone) { // flow shell: the no-warning branch reads its notice first, a plain ok goes straight on
+        if (res.branch === 'ok' && !res.painMode) { show(nodes, 'result'); ctx.onDone(current); return; }
+        nodes.push(h('button', { type: 'button', class: 'primary', text: TEXTS.ui.preview, onclick: function () { ctx.onDone(current); } }));
+      }
+      show(nodes, 'result');
     }
 
     /** Saved screen of today's result. Zurück only reopens the questionnaire; it never clears the stored state. */
@@ -283,25 +298,36 @@ var TcSafety = (function () {
       else if (c.painMode) nodes.push(h('p', { text: TEXTS.painBody }));
       if (c.branch === 'red_flag' && c.blocked) nodes.push(misclickBtn(c, c.answers));
       if (c.painMode) nodes.push(clearPainBtn(c));
-      nodes.push(h('button', { type: 'button', text: TEXTS.ui.back, onclick: function () { stepSelect(); } }));
-      show(nodes);
+      nodes.push(h('button', { type: 'button', text: ctx.onDone ? TEXTS.ui.change : TEXTS.ui.back, onclick: function () { stepSelect(); } }));
+      if (ctx.onDone && !c.blocked) { // flow shell: only gym and time are still open, the readiness op is already queued
+        extras().forEach(function (/** @type {any} */ n) { nodes.push(n); });
+        var miss = extraMissing();
+        if (miss.length) nodes.push(h('p', { class: 'hint', text: TEXTS.ui.missing + miss.join(', ') }));
+        nodes.push(h('button', { type: 'button', class: 'primary', text: TEXTS.ui.preview, disabled: miss.length ? 'disabled' : null, onclick: function () { if (!extraMissing().length) ctx.onDone(current); } }));
+      }
+      show(nodes, 'saved');
     }
 
     function stepSelect() {
       var ready = !!sel.sleep && !!sel.energy;
-      show([
+      var miss = (sel.sleep ? [] : ['Schlaf']).concat(sel.energy ? [] : ['Frische']).concat(extraMissing());
+      var go = ready && !extraMissing().length;
+      var nodes = [
         h('h3', { text: TEXTS.ui.title }),
         h('p', { text: TEXTS.ui.sleep }),
         chips(TEXTS.ui.sleepOpts, function () { return sel.sleep; }, function (v) { sel.sleep = v; }, stepSelect),
         h('p', { text: TEXTS.ui.energy }),
         chips(/** @type {any} */ (TEXTS.ui.energyOpts), function () { return sel.energy; }, function (v) { sel.energy = Number(v); }, stepSelect),
-        h('div', { class: 'chips' }, [h('button', { type: 'button', text: TEXTS.ui.flag, 'aria-pressed': String(sel.flag), onclick: function () { sel.flag = !sel.flag; stepSelect(); } })]),
-        h('button', { type: 'button', text: sel.flag ? TEXTS.ui.next : TEXTS.ui.go, disabled: ready ? null : 'disabled', onclick: function () {
-          if (!ready) return;
-          if (!sel.flag) { result(evaluate({ sleep: sel.sleep, energy: sel.energy, flag: false, painMode: carriedPain(), keywords: keywords() }), null, ''); return; }
-          stepRed();
-        } })
-      ]);
+        h('div', { class: 'chips' }, [h('button', { type: 'button', text: TEXTS.ui.flag, 'aria-pressed': String(sel.flag), onclick: function () { sel.flag = !sel.flag; stepSelect(); } })])
+      ];
+      extras().forEach(function (/** @type {any} */ n) { nodes.push(n); });
+      if (ctx.extraSelect && !go) nodes.push(h('p', { class: 'hint', text: TEXTS.ui.missing + miss.join(', ') }));
+      nodes.push(h('button', { type: 'button', class: 'primary', text: sel.flag ? TEXTS.ui.next : TEXTS.ui.go, disabled: go ? null : 'disabled', onclick: function () {
+        if (!go) return;
+        if (!sel.flag) { result(evaluate({ sleep: sel.sleep, energy: sel.energy, flag: false, painMode: carriedPain(), keywords: keywords() }), null, ''); return; }
+        stepRed();
+      } }));
+      show(nodes, 'select');
     }
 
     function stepRed() {
@@ -310,7 +336,7 @@ var TcSafety = (function () {
       var nodes = [h('h3', { text: TEXTS.redQ.title })];
       RED_KEYS.forEach(function (k) { nodes.push(yesNo(/** @type {any} */ (TEXTS.redQ)[k], redA, k, stepRed)); });
       nodes.push(h('button', { type: 'button', text: TEXTS.ui.back, onclick: stepSelect }));
-      nodes.push(h('button', { type: 'button', text: TEXTS.ui.next, onclick: function () {
+      nodes.push(h('button', { type: 'button', class: 'primary', text: TEXTS.ui.next, onclick: function () {
         if (anyYes) { // a red flag stops the questionnaire: no further questions needed
           /** @type {any} */ var rf = {}; RED_KEYS.forEach(function (k) { rf[k] = redA[k] === true; });
           result(evaluate({ sleep: sel.sleep, energy: sel.energy, flag: true, answers: { red_flags: rf }, painMode: carriedPain(), keywords: keywords() }), { red_flags: rf }, '');
@@ -319,7 +345,7 @@ var TcSafety = (function () {
         if (!complete) { globalThis.alert && globalThis.alert(TEXTS.ui.incomplete); return; }
         stepMsk();
       } }));
-      show(nodes);
+      show(nodes, 'questions');
     }
 
     function stepMsk() {
@@ -328,15 +354,22 @@ var TcSafety = (function () {
         chips(REGIONS.reduce(function (/** @type {any} */ o, /** @type {string} */ r) { o[r] = r; return o; }, /** @type {any} */ ({})), function () { return region; }, function (v) { region = v; }, stepMsk)];
       MSK_KEYS.forEach(function (k) { nodes.push(yesNo(/** @type {any} */ (TEXTS.mskQ)[k], mskA, k, stepMsk)); });
       nodes.push(h('button', { type: 'button', text: TEXTS.ui.back, onclick: stepRed }));
-      nodes.push(h('button', { type: 'button', text: TEXTS.ui.go, onclick: function () {
+      nodes.push(h('button', { type: 'button', class: 'primary', text: TEXTS.ui.go, onclick: function () {
         if (!complete) { globalThis.alert && globalThis.alert(TEXTS.ui.incomplete); return; }
         /** @type {any} */ var rf = {}; RED_KEYS.forEach(function (k) { rf[k] = false; });
         var answers = { red_flags: rf, msk: JSON.parse(JSON.stringify(mskA)), region: region };
         result(evaluate({ sleep: sel.sleep, energy: sel.energy, flag: true, answers: answers, painMode: carriedPain(), keywords: keywords() }), answers, '');
       } }));
-      show(nodes);
+      show(nodes, 'questions');
     }
 
+    refreshFn = function () { if (viewName === 'select') stepSelect(); else if ((viewName === 'saved' || viewName === 'result') && current) savedScreen(); }; // 'result' is the one-time notice; coming back to it redraws the stored result instead of unhiding stale nodes
+    /** Flow "Vor dem Training ändern": a plain-ok result reopens the readiness chips at once (preselected from the stored code); a block/pain result keeps its saved screen. */
+    reopenFn = function () {
+      var c = current, m = c && !c.blocked && !c.painMode ? /^([ABC])([123])/.exec(String(c.code || '')) : null;
+      if (m && (viewName === 'saved' || viewName === 'result')) { if (!sel.sleep) sel.sleep = m[1]; if (!sel.energy) sel.energy = Number(m[2]); stepSelect(); return; }
+      if (refreshFn) refreshFn();
+    };
     if (current && current.date === ctx.isoToday()) savedScreen();
     else stepSelect();
   }
@@ -349,10 +382,16 @@ var TcSafety = (function () {
     render();
   }
 
+  /** The flow shell changed an answer outside this module (gym, time): redraw the select/saved view, the selection stays. */
+  function refresh() { if (refreshFn) refreshFn(); }
+  function reopen() { if (reopenFn) reopenFn(); }
+  /** @returns {string} select | questions | result | saved */
+  function getView() { return viewName; }
+
   /** @param {any} r test hook: replace the Rules object (pure-function tests use the real one by default) */
   function _setRules(r) { rulesOverride = r; }
 
-  return { init: init, onNoWarning: onNoWarning, onEvent: onEvent, checkText: checkText, getState: getState, getEvents: getEvents,
+  return { init: init, refresh: refresh, reopen: reopen, getView: getView, onNoWarning: onNoWarning, onEvent: onEvent, checkText: checkText, getState: getState, getEvents: getEvents,
     evaluate: evaluate, buildOpPayload: buildOpPayload, buildCode: buildCode, textGate: textGate, TEXTS: TEXTS, RED_KEYS: RED_KEYS, MSK_KEYS: MSK_KEYS, _setRules: _setRules };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcSafety;
