@@ -314,12 +314,21 @@ var ApiCore = (function () {
     (Array.isArray(results) ? results : []).forEach(function (r) { if (r && (r.status === 'acked' || r.status === 'duplicate')) ok[String(r.opId)] = true; });
     /** @type {string[]} */ var out = [];
     (Array.isArray(ops) ? ops : []).forEach(function (op) {
-      if (op && op.type === 'session_finish' && op.payload && op.payload.status === 'finished' && ok[String(op.opId)] && op.payload.sessionId && out.indexOf(String(op.payload.sessionId)) < 0) out.push(String(op.payload.sessionId));
+      if (op && op.type === 'session_finish' && op.payload && (op.payload.status == null || op.payload.status === 'finished') && ok[String(op.opId)] && op.payload.sessionId && out.indexOf(String(op.payload.sessionId)) < 0) out.push(String(op.payload.sessionId));
     });
     return out;
   }
 
-  return { finishedSessionIds: finishedSessionIds, bodyWeekStarts: bodyWeekStarts, ERR_MSG: ERR_MSG, MAX_OPS: MAX_OPS, TYPED_COLUMNS: TYPED_COLUMNS, textColumns: textColumns, OP_TYPES: OP_TYPES, IMPLEMENTED: IMPLEMENTED, envelope: envelope, safeText: safeText, validateOp: validateOp, planBatch: planBatch, naturalKey: naturalKey, skipKey: skipKey, toRow: toRow };
+  /** Session_ID -> date from the session_start ops of a batch (saves the adapter a Sessions read). @param {any} ops @returns {Record<string, string>} */
+  function sessionStartDates(ops) {
+    /** @type {Record<string, string>} */ var m = {};
+    (Array.isArray(ops) ? ops : []).forEach(function (op) {
+      if (op && op.type === 'session_start' && op.payload && op.payload.sessionId && /^\d{4}-\d{2}-\d{2}$/.test(String(op.payload.date))) m[String(op.payload.sessionId)] = String(op.payload.date);
+    });
+    return m;
+  }
+
+  return { sessionStartDates: sessionStartDates, finishedSessionIds: finishedSessionIds, bodyWeekStarts: bodyWeekStarts, ERR_MSG: ERR_MSG, MAX_OPS: MAX_OPS, TYPED_COLUMNS: TYPED_COLUMNS, textColumns: textColumns, OP_TYPES: OP_TYPES, IMPLEMENTED: IMPLEMENTED, envelope: envelope, safeText: safeText, validateOp: validateOp, planBatch: planBatch, naturalKey: naturalKey, skipKey: skipKey, toRow: toRow };
 })();
 
 if (typeof module !== 'undefined') module.exports = ApiCore;

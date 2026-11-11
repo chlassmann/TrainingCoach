@@ -487,27 +487,41 @@ function loadGs(file, globals) {
   return ctx;
 }
 
-test('FL-08 adapter: ApiJobs_afterFinish_ enqueues one fl08-<id> daily_plan job from the SESSION date (not the client), retryFailed on, and never throws', () => {
+test('FL-08 adapter: one fl08-<id> daily_plan job per finished session, date from batch ops or the Sessions row, NO retryFailed, stale dates skipped, never throws', () => {
   /** @type {any[]} */ const calls = [], logs = [];
-  const rows = [['SES_A', '2026-11-13'], ['SES_B', new Date('2026-11-14T00:00:00Z')], ['SES_C', 'garbage']];
+  let reads = 0;
+  const rows = [['SES_A', '2026-11-13'], ['SES_B', new Date('2026-11-14T00:00:00Z')], ['SES_C', 'garbage'], ['SES_OLD', '2026-10-01']];
   const ctx = /** @type {any} */ (loadGs('Api_jobs.gs', {
-    Api_ss_: () => ({ getSpreadsheetTimeZone: () => 'UTC' }), Api_sheet_: () => ({}), Api_readTail_: () => ({ header: ['Session_ID', 'Date'], rows }),
+    Api_ss_: () => ({ getSpreadsheetTimeZone: () => 'UTC' }), Api_sheet_: () => ({}), Api_readTail_: () => { reads++; return { header: ['Session_ID', 'Date'], rows }; },
     Utilities: { formatDate: (/** @type {Date} */ d) => d.toISOString().slice(0, 10) }, ReviewCore, Api_log_: (/** @type {any[]} */ ...a) => logs.push(a),
   }));
   ctx.ApiJobs_enqueue_ = (/** @type {any[]} */ ...a) => { calls.push(a); return { ok: true }; }; // the file defines its own: override after load
-  ctx.ApiJobs_afterFinish_(['SES_A', 'SES_B', 'SES_C', 'SES_MISSING']);
-  assert.deepStrictEqual(calls.map((c) => [c[0], c[2], c[3]]), [['daily_plan', 'fl08-SES_A', true], ['daily_plan', 'fl08-SES_B', true]]);
+  ctx.ApiJobs_todayIso_ = () => '2026-11-12';
+  ctx.ApiJobs_afterFinish_(['SES_A', 'SES_B', 'SES_C', 'SES_OLD', 'SES_MISSING']);
+  assert.deepStrictEqual(calls.map((c) => [c[0], c[2], c[3]]), [['daily_plan', 'fl08-SES_A', false], ['daily_plan', 'fl08-SES_B', false]], 'retryFailed is false: a failed job is never re-created by a replayed finish');
   assert.strictEqual(calls[0][1].date, ReviewCore.nextTrainingDay('2026-11-13'));
-  assert.strictEqual(logs.length, 2, 'garbage date and unknown session are logged, not thrown');
+  assert.strictEqual(logs.length, 3, 'garbage date, stale date and unknown session are logged, not thrown');
+  calls.length = 0; reads = 0;
+  ctx.ApiJobs_afterFinish_(['SES_X'], { SES_X: '2026-11-13' });
+  assert.strictEqual(reads, 0, 'date known from the batch: no extra Sessions read');
+  assert.strictEqual(calls.length, 1);
   assert.doesNotThrow(() => { ctx.Api_readTail_ = () => { throw new Error('boom'); }; ctx.ApiJobs_afterFinish_(['SES_A']); });
   assert.doesNotThrow(() => ctx.ApiJobs_afterFinish_([]));
 });
 
-test('FL-08 wiring: api_batchWrite calls afterFinish with finishedSessionIds AFTER releasing the script lock', () => {
+test('FL-08 key: one shared validator for the hook and api_enqueueJob', () => {
+  assert.strictEqual(ReviewCore.fl08Key('SES_1'), 'fl08-SES_1');
+  assert.strictEqual(ReviewCore.fl08Key('x'.repeat(51)), '');
+  assert.strictEqual(ReviewCore.fl08Key('bad id'), '');
+  const src = fs.readFileSync(path.join(__dirname, '../server/Api_jobs.gs'), 'utf8');
+  assert.strictEqual((src.match(/'fl08-'/g) || []).length, 0, 'the key is built only in ReviewCore.fl08Key');
+});
+
+test('FL-08 wiring: api_batchWrite passes finishedSessionIds + batch session dates to afterFinish AFTER the try/finally that releases the lock', () => {
   const src = fs.readFileSync(path.join(__dirname, '../server/Api.gs'), 'utf8');
   const fn = src.slice(src.indexOf('function api_batchWrite'), src.indexOf('// ---------- guard'));
-  assert.ok(fn.indexOf('ApiCore.finishedSessionIds(') > 0);
-  assert.ok(fn.indexOf('releaseLock') < fn.indexOf('ApiJobs_afterFinish_('), 'enqueue takes the script lock itself: must run after the release');
+  assert.ok(fn.indexOf('ApiCore.finishedSessionIds(') > 0 && fn.indexOf('ApiCore.sessionStartDates(') > 0);
+  assert.ok(/\} finally \{[\s\S]*?\n {4}\}\n {4}ApiJobs_afterFinish_\(finished, /.test(fn.replace(/\r\n/g, '\n')), 'the call sits after the closing brace of the finally block (enqueue takes the script lock itself)');
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

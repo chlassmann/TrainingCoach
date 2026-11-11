@@ -66,7 +66,7 @@ function api_batchWrite(ops, clientVersion) {
     var anyValid = ops.some(function (op) { return ApiCore.validateOp(op, schema).ok; });
     var lock = LockService.getScriptLock();
     if (anyValid && !lock.tryLock(8000)) return { err: { code: 'LOCK_BUSY' }, retryable: true };
-    var finished = [], out;
+    var finished = [], startDates = {}, out;
     try {
       var tabs = ['Sets', 'Sessions', 'Readiness', 'OpsDedup', 'BodyMetrics'];
       var columns = {};
@@ -92,11 +92,12 @@ function api_batchWrite(ops, clientVersion) {
       if (plan.dedupRows.length) { Api_append_(Api_sheet_(ss, 'OpsDedup'), plan.dedupRows, 'OpsDedup', columns.OpsDedup); wrote = true; }
       if (wrote) { Api_bumpVersion_(); SpreadsheetApp.flush(); }
       finished = ApiCore.finishedSessionIds(ops, plan.results);
+      startDates = ApiCore.sessionStartDates(ops);
       out = { data: { results: plan.results, dataVersion: Api_dataVersion_(), serverBuildId: BUILD_ID } };
     } finally {
       if (anyValid) { try { lock.releaseLock(); } catch (e) { /* not held */ } }
     }
-    ApiJobs_afterFinish_(finished); // FL-08: after the lock is released (enqueue takes it); idempotent by opId fl08-<sessionId>, never throws
+    ApiJobs_afterFinish_(finished, startDates); // FL-08: after the lock is released (enqueue takes it); idempotent by opId fl08-<sessionId>, never throws
     return out;
   }, 'batchWrite');
 }

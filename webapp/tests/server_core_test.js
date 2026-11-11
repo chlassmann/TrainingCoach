@@ -329,6 +329,9 @@ test('FL-08: finishedSessionIds returns only sessions whose status=finished op w
   assert.deepStrictEqual(ApiCore.finishedSessionIds(ops, results), ['SES1', 'SES4']);
   assert.deepStrictEqual(ApiCore.finishedSessionIds(ops, []), []);
   assert.deepStrictEqual(ApiCore.finishedSessionIds(null, null), []);
+  // review: a missing status is stored as 'finished' by validateOp, so it counts too
+  assert.deepStrictEqual(ApiCore.finishedSessionIds([{ opId: 'g1', type: 'session_finish', payload: { sessionId: 'SES7', sessionMin: 50 } }], [{ opId: 'g1', status: 'acked' }]), ['SES7']);
+  assert.deepStrictEqual(ApiCore.sessionStartDates([{ opId: 's', type: 'session_start', payload: { sessionId: 'SES1', date: '2026-11-13' } }, { opId: 'x', type: 'session_start', payload: { sessionId: 'B', date: 'bad' } }, null]), { SES1: '2026-11-13' });
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

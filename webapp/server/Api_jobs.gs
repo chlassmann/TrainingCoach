@@ -248,27 +248,34 @@ function ApiJobs_processNext_() {
   return res;
 }
 
+/** Today as yyyy-mm-dd in the spreadsheet's time zone. */
+function ApiJobs_todayIso_() { return Utilities.formatDate(new Date(), Api_ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd'); }
+
 /**
  * FL-08, server side: called by api_batchWrite AFTER it released the script lock (ApiJobs_enqueue_ takes it again). One daily_plan job per finished session,
- * opId 'fl08-<sessionId>' (idempotent: a replayed/duplicate finish creates nothing new). Never throws: the finish is already stored, a missing plan job only means
- * the client can ask again (api_enqueueJob). Params come from the Sessions row (date), not from the client. @param {string[]} sessionIds
+ * key ReviewCore.fl08Key (idempotent). NO retryFailed here: a replayed finish must never re-create a failed (possibly paid) job; the user asks again via api_enqueueJob.
+ * Date: from the batch's session_start ops (knownDates), else the Sessions row; a plan day already in the past (late replay/backfill) is skipped.
+ * Never throws: the finish is already stored. @param {string[]} sessionIds @param {Record<string,string>=} knownDates
  */
-function ApiJobs_afterFinish_(sessionIds) {
+function ApiJobs_afterFinish_(sessionIds, knownDates) {
   try {
     if (!sessionIds || !sessionIds.length) return;
-    var ss = Api_ss_();
-    var t = Api_readTail_(Api_sheet_(ss, 'Sessions'), 200);
-    var ii = t.header.indexOf('Session_ID'), di = t.header.indexOf('Date');
-    if (ii < 0 || di < 0) return;
-    var tz = ss.getSpreadsheetTimeZone();
+    var dates = knownDates || {};
+    var t = null;
+    var today = ApiJobs_todayIso_();
     sessionIds.forEach(function (id) {
-      var date = '';
-      for (var i = t.rows.length - 1; i >= 0; i--) if (String(t.rows[i][ii]) === id) { var v = t.rows[i][di]; date = v instanceof Date ? Utilities.formatDate(v, tz, 'yyyy-MM-dd') : String(v); break; }
+      var date = dates[id] || '';
+      if (!date) {
+        if (!t) t = Api_readTail_(Api_sheet_(Api_ss_(), 'Sessions'), 200);
+        var ii = t.header.indexOf('Session_ID'), di = t.header.indexOf('Date');
+        for (var i = t.rows.length - 1; ii >= 0 && di >= 0 && i >= 0; i--) if (String(t.rows[i][ii]) === id) { var v = t.rows[i][di]; date = v instanceof Date ? Utilities.formatDate(v, Api_ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd') : String(v); break; }
+      }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { Api_log_('WARN', 'fl08', 'session date not found, no plan job', { sessionId: id }); return; }
-      var chk = ReviewCore.sanitizeEnqueue('daily_plan', { afterDate: date, afterSessionId: id });
-      var key = 'fl08-' + id;
-      if (!chk.ok || !/^[A-Za-z0-9_.:-]{8,64}$/.test(key)) { Api_log_('WARN', 'fl08', 'enqueue skipped: bad params', { sessionId: id }); return; }
-      var res = ApiJobs_enqueue_(chk.type, chk.params, key, true);
+      var chk = ReviewCore.sanitizeEnqueue('daily_plan', { afterDate: date });
+      var key = ReviewCore.fl08Key(id);
+      if (!chk.ok || !key) { Api_log_('WARN', 'fl08', 'enqueue skipped: bad params', { sessionId: id }); return; }
+      if (chk.params.date < today) { Api_log_('WARN', 'fl08', 'plan day already past, no plan job', { sessionId: id, planDate: chk.params.date }); return; }
+      var res = ApiJobs_enqueue_(chk.type, chk.params, key, false);
       if (!res.ok) Api_log_('WARN', 'fl08', 'enqueue failed ' + res.code, { sessionId: id });
     });
   } catch (e) { Api_log_('ERROR', 'fl08', 'afterFinish failed: ' + String(e).slice(0, 120), {}); }
@@ -282,8 +289,8 @@ function api_enqueueJob(type, params, opId) {
     var chk = ReviewCore.sanitizeEnqueue(type, params);
     if (!chk.ok) return { err: { code: 'VALIDATION', msg: chk.msg } };
     var after = params && params.afterSessionId ? String(params.afterSessionId) : '';
-    if (after && !/^[A-Za-z0-9_.:-]{1,50}$/.test(after)) return { err: { code: 'VALIDATION', msg: 'Einheiten-ID ungültig.' } };
-    var key = after ? 'fl08-' + after : String(opId || ''); // FL-08: one follow-up plan per finished session, however often the client retries
+    if (after && !ReviewCore.fl08Key(after)) return { err: { code: 'VALIDATION', msg: 'Einheiten-ID ungültig.' } };
+    var key = after ? ReviewCore.fl08Key(after) : String(opId || ''); // FL-08: one follow-up plan per finished session, however often the client retries
     if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(key)) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     var res = ApiJobs_enqueue_(chk.type, chk.params, key, !!after);
     if (!res.ok) return res.code === 'LOCK_BUSY' ? { err: { code: 'LOCK_BUSY' }, retryable: true } : { err: { code: res.code || 'INTERNAL', msg: res.msg } };
