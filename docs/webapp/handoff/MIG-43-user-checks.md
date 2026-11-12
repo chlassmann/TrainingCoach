@@ -1,35 +1,26 @@
-# MIG-43 user checks: LiteLLM aliases `ocr` / `ocr-fb` and vision check (D32, LIT-05, LIT-15)
+# MIG-43 user checks: AG-09 on a direct Gemini key (D84, supersedes the LiteLLM `ocr`/`ocr-fb` aliases)
 
-Nothing here was run by the agent. Proxy and sheet are yours. Source of truth: `docs/webapp/05-api-requirements.md` rows LIT-04, LIT-05, LIT-15 and `docs/webapp/04-agents.md` AG-09.
+Nothing here was run by the agent. The code side (gateway `Provider` column) is tested offline only. Decision: `docs/webapp/decided_rules.md` D84.
 
-## 1. Proxy config (LiteLLM host, `config.yaml` or the admin UI; not in this repo)
-Under `model_list` add (names as in LIT-05):
-- `model_name: ocr` -> `litellm_params.model: mistral/mistral-medium-3` (vision input)
-- `model_name: ocr-fb` -> `litellm_params.model: mistral/mistral-small-3` (vision input)
+## 1. Gemini key
+Create an API key in Google AI Studio and set a **spend cap on the key/project** there: the app-side 30 EUR budget only counts what the price table books.
+Apps Script editor -> Project settings -> Script properties: add `GEMINI_KEY` = the key. Optional `GEMINI_BASE_URL` (default `https://generativelanguage.googleapis.com/v1beta/openai`). Never paste the key into chat or the sheet.
 
-Same Mistral API key as the existing `mistral/...` entries.
+## 2. Live sheet tab `ModelRouting` (import never updates existing rows, add by hand)
+1. Add a column `Provider` before `Rev` (position does not matter to the code; `Rev` stays last by convention).
+2. Rows for AG-09 (both `Active=TRUE`, `Provider=gemini`, `Timeout_s 50`, `Max_Tokens 1500`, `Temperature 0`, `Rev 1`):
+   - `Order 1`, `Alias` and `Model` = `gemini-3.6-flash`
+   - `Order 2`, `Alias` and `Model` = `gemini-3.5-flash-lite`
+3. Set `Active=FALSE` on any old AG-09 Mistral rows (`mistral-medium-3`, `mistral-small-3`) so the order is clean.
+4. Prices: read the current EUR/USD price per 1M input/output tokens from the Google price page and enter them in `Price_In_per_1M` / `Price_Out_per_1M` (`usd_eur` in `Config` is only for the proxy cost header; here enter EUR values; Google's page is in USD, convert it with your current rate). Format the cells as plain number (German locale turns `0.4` into a date, see the "Zahlenfeld wird Datum" pitfall). A Gemini row with an empty price cell is not used at all (the gateway refuses it, `BAD_PRICE`), so spend can never go unbooked.
 
-## 2. Key allowlist (LIT-04, LiteLLM admin UI or `/key/update`)
-On the app's virtual key, `models` must be exactly these 14 aliases, no more, no less:
-`gym-floor, gym-floor-fb, planner, planner-fb, reviewer, reviewer-fb, research, research-fb, screen, embed, eval-small, eval-large, ocr, ocr-fb`.
-Only `ocr` and `ocr-fb` are new. Leave `max_budget` (< 30 EUR) and `budget_duration` (monthly) unchanged.
+## 3. Vision check (LIT-15 equivalent), once per model
+First run the editor entry `llmLog`: it sends a text prompt per active row (`ok`, `Cost_EUR` > 0), which proves key, model name and price cells but not the image path. For the image check, send one real screenshot (scale app; later a nutrition app), JPEG, long edge <= 1568 px, as an `image_url` data URL part next to a text part, with a small JSON schema (weight kg + date) as `response_format`, to `<GEMINI_BASE_URL>/chat/completions` with `model` = each of the two names.
+Pass per model: HTTP 200, schema-valid JSON, `usage.prompt_tokens` clearly above the text alone. Thinking models may count reasoning tokens against `max_tokens`: if the answer comes back empty or cut off, raise `Max_Tokens` for the row (e.g. 4000). A Gemini 4xx (bad schema, retired model) moves to the next row; the app has no hard timeout for Gemini calls. If Gemini rejects `response_format` json_schema or the `image_url` data URL, tell me the HTTP status and message (not the base64): the payload for `Provider=gemini` is adjusted in `llm_core.js`.
+Save raw responses under `data/test-results/mig43-<model>.json` and give me the path (CLAUDE.md, Testergebnisse).
 
-## 3. Vision check (LIT-15), once per alias
-POST to the proxy `/chat/completions` with the app key, `model` = `ocr`, then again with `ocr-fb`:
-- one real screenshot (scale app; later one nutrition app), JPEG, long edge <= 1568 px, as `{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,..."}}` next to a text part;
-- `response_format` = a JSON schema (any small one, e.g. weight kg + date).
-
-Pass per alias: HTTP 200, the answer parses as schema-valid JSON, `usage.prompt_tokens` is clearly larger than the text alone (image tokens counted), the cost shows up in the proxy spend log.
-Do not paste the base64 or raw responses into the chat: save them under `data/test-results/mig43-<alias>.json` and tell me the path (CLAUDE.md, Testergebnisse).
-
-## 4. Sheet tabs / files to change (app side)
-| Where | What | Needed now? |
-|---|---|---|
-| Live sheet tab `ModelRouting` | Two rows must exist and be `Active=TRUE`: `AG-09`, `Order 1`, `Alias ocr`, `Model mistral-medium-3`, `Timeout_s 50`, `Max_Tokens 1500`, `Temperature 0`, `Price_In_per_1M 0.4`, `Price_Out_per_1M 2`; and `AG-09`, `Order 2`, `Alias ocr-fb`, `Model mistral-small-3`, same timeout/tokens/temperature, prices still empty ("tbd" until the eval). Import never updates existing rows, so add or fix by hand. | Check now; rows only matter from MIG-44 |
-| Same tab, price cells | Enter prices with the cell format set to plain number (German locale turns `0.4` or `1.2` into a date and breaks cost, see the "Zahlenfeld wird Datum" pitfall). Leave `ocr-fb` prices empty rather than a guess. | When you know the prices |
-| `migration/make_model_routing.py` lines 35-36 | Seed source of the two AG-09 rows (`migration/out/ModelRouting.csv` is generated from it). Change only if the eval changes model or prices; then update the sheet by hand. | No |
-| Tab `LlmUsage` | Nothing to edit. After the vision check through the app (MIG-44) one row per call appears. | No |
-| Tab `Config` | Nothing for MIG-43. | No |
+## 4. Privacy
+Screenshots contain your body and nutrition data and go to Google under your private key. Check the key's data-use terms (paid tier vs. free tier training use) before the first real upload.
 
 ## 5. Report back
-Per alias PASS/FAIL, the `usage` numbers, and whether the allowlist now lists exactly the 14 aliases. MIG-44 (`screenshot_extract`, AG-09) needs both aliases passing.
+Per model PASS/FAIL, the `usage` numbers, and the `LlmUsage` row (`Cost_Source = price_table`, `Cost_EUR` > 0). MIG-44 (`screenshot_extract`, AG-09) needs both models passing.

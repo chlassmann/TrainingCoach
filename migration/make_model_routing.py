@@ -8,7 +8,8 @@ import sys
 from pathlib import Path
 
 CONFIRMED = {"mistral-small-3", "mistral-medium-3", "mistral-large-3", "azure_ai/gpt-5.4-mini", "claude-sonnet-5-5", "claude-opus-5-5"}  # spikes.md MIG-02, 08.11.2026
-COLUMNS = ["Task_Key", "Order", "Alias", "Model", "Timeout_s", "Max_Tokens", "Temperature", "Price_In_per_1M", "Price_Out_per_1M", "Active", "Rev"]
+GEMINI = {"gemini-3.6-flash", "gemini-3.5-flash-lite"}  # direct Gemini (Provider = gemini), model list from the user 12.11.2026; prices unknown -> pending until entered in the sheet
+COLUMNS = ["Task_Key", "Order", "Alias", "Model", "Timeout_s", "Max_Tokens", "Temperature", "Price_In_per_1M", "Price_Out_per_1M", "Active", "Provider", "Rev"]
 
 # (Task_Key, Order, model, Timeout_s, Max_Tokens, Temperature, price_in, price_out, Active); price None = `tbd` in 04. Prices are ASSUMPTIONS of 04 3.3 until the proxy price table is read.
 DESIGN = [
@@ -32,12 +33,12 @@ DESIGN = [
     ("AG-07", 2, "azure_ai/gpt-5.4-mini", 50, 1200, 0.2, 0.3, 1.2, True),
     ("AG-08", 1, "mistral-medium-3", 6, 1200, 0, 0.4, 2, True),
     ("AG-08", 2, "azure_ai/gpt-5.4-mini", 6, 1200, 0, 0.3, 1.2, True),
-    ("AG-09", 1, "mistral-medium-3", 50, 1500, 0, 0.4, 2, True),
-    ("AG-09", 2, "mistral-small-3", 50, 1500, 0, None, None, True),
+    ("AG-09", 1, "gemini-3.6-flash", 50, 1500, 0, None, None, True),  # D32 OCR on a private Gemini key (D84); price from the Google price page
+    ("AG-09", 2, "gemini-3.5-flash-lite", 50, 1500, 0, None, None, True),
 ]
 
 
-def split(design=DESIGN, confirmed=CONFIRMED):
+def split(design=DESIGN, confirmed=CONFIRMED | GEMINI):
     """-> (rows, pending): rows are complete and seedable; pending = (Task_Key, Order, model, reason)."""
     rows, pending = [], []
     for task, order, model, tmo, mx, temp, pin, pout, active in design:
@@ -48,7 +49,8 @@ def split(design=DESIGN, confirmed=CONFIRMED):
         else:
             rows.append({"Task_Key": task, "Order": order, "Alias": model, "Model": model, "Timeout_s": tmo,
                          "Max_Tokens": "" if mx is None else mx, "Temperature": "" if temp is None else temp,
-                         "Price_In_per_1M": pin, "Price_Out_per_1M": pout, "Active": "TRUE" if active else "FALSE", "Rev": 1})
+                         "Price_In_per_1M": pin, "Price_Out_per_1M": pout, "Active": "TRUE" if active else "FALSE", "Rev": 1,
+                         "Provider": "gemini" if model in GEMINI else ""})
     return rows, pending
 
 

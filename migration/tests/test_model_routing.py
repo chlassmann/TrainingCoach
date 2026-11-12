@@ -30,6 +30,15 @@ class TestModelRoutingSeed(unittest.TestCase):
         for t in {r["Task_Key"] for r in rows if r["Active"] == "TRUE"}:
             self.assertIn((t, 1), keys)
 
+    def test_direct_gemini_rows_carry_provider_and_proxy_rows_stay_blank(self):
+        design = [("AG-09", 1, "gemini-3.6-flash", 50, 1500, 0, 0.5, 3, True), ("AG-01", 1, "mistral-medium-3", 6, 400, 0.3, 0.4, 2, True)]
+        rows, pending = mr.split(design)
+        self.assertEqual({r["Task_Key"]: r["Provider"] for r in rows}, {"AG-09": "gemini", "AG-01": ""})
+        self.assertEqual(pending, [])
+        # unpriced Gemini rows are never seeded (a blank price disables the row in the gateway)
+        _, pend = mr.split([("AG-09", 1, "gemini-3.6-flash", 50, 1500, 0, None, None, True)])
+        self.assertEqual(len(pend), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 // MIG-40 Apps Script adapter of the LLM gateway (05 section 3). I/O ONLY: all logic is LlmCore (llm_core.js -> dist/LlmCore.gs).
 // Reuses Api.gs helpers (Api_ss_, Api_sheet_, Api_readTail_, Api_append_, Api_log_; one shared Apps Script global scope). All helpers start with ApiLlm_.
-// Secrets: Script properties LITELLM_BASE_URL and LITELLM_KEY only. Neither the key nor any prompt/answer text goes to AppLog or LlmUsage.
+// Secrets: Script properties LITELLM_BASE_URL and LITELLM_KEY (+ optional GEMINI_KEY, GEMINI_BASE_URL for ModelRouting.Provider = gemini) only. Neither the key nor any prompt/answer text goes to AppLog or LlmUsage.
 // Server-internal: no client-callable function here (agents arrive with MIG-41). Editor entries: llmLog (real proxy check), llmBudgetLog.
 // Config keys read: llm_budget_eur (30), llm_warn_pct (80), usd_eur (USD->EUR rate; without it the proxy cost header is ignored and the price table is used).
 var API_LLM_ROUTING_ROWS = 300;
@@ -14,7 +14,7 @@ var API_LLM_USAGE_WINDOW_ROWS = 3000; // month-to-date window (~22 sessions/mont
 function ApiLlm_call_(req) {
   var props = PropertiesService.getScriptProperties();
   var baseUrl = props.getProperty('LITELLM_BASE_URL'), key = props.getProperty('LITELLM_KEY');
-  if (!baseUrl || !key) return { ok: false, code: 'NOT_CONFIGURED' };
+  if ((!baseUrl || !key) && !props.getProperty('GEMINI_KEY')) return { ok: false, code: 'NOT_CONFIGURED' }; // proxy rows need LITELLM_*, Gemini rows GEMINI_KEY: LlmCore skips unconfigured rows
   var ss = Api_ss_();
   var cfg = ApiLlm_config_(ss);
   var routing = Rules.tableObjects(Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS));
@@ -31,14 +31,17 @@ function ApiLlm_call_(req) {
 /** One LlmCore.call with the real fetch/clock. Routing rows (and optionally the fetch) are passed in so probes can substitute them. @returns {{result:Object, usageRows:Array}} */
 function ApiLlm_run_(cfg, routing, spend, req, fetchFn) {
   var props = PropertiesService.getScriptProperties();
+  var providers = {}; // ModelRouting.Provider = 'gemini' -> direct Gemini (OpenAI-compatible); without GEMINI_KEY those rows are skipped
+  var gemKey = props.getProperty('GEMINI_KEY');
+  if (gemKey) providers.gemini = { baseUrl: props.getProperty('GEMINI_BASE_URL') || 'https://generativelanguage.googleapis.com/v1beta/openai', key: gemKey };
   return LlmCore.call(
     { fetch: fetchFn || ApiLlm_fetch_, now: function () { return Date.now(); }, sleep: function (ms) { Utilities.sleep(ms); }, random: Math.random },
-    { baseUrl: props.getProperty('LITELLM_BASE_URL'), key: props.getProperty('LITELLM_KEY'), usdEur: cfg.usdEur, routing: routing, budgetEur: cfg.budgetEur, spendEur: spend, warnPct: cfg.warnPct },
+    { baseUrl: props.getProperty('LITELLM_BASE_URL'), key: props.getProperty('LITELLM_KEY'), providers: providers, usdEur: cfg.usdEur, routing: routing, budgetEur: cfg.budgetEur, spendEur: spend, warnPct: cfg.warnPct },
     req
   );
 }
 
-/** UrlFetch has no timeout option: the proxy enforces payload.timeout (spikes.md MIG-02). @returns {{status:number, headers?:Object, body?:string, error?:string}} */
+/** UrlFetch has no timeout option: the proxy enforces payload.timeout (spikes.md MIG-02); a direct Gemini call has NO enforced timeout (UrlFetch's own limit applies), the job deadline D83 still bounds the next call. @returns {{status:number, headers?:Object, body?:string, error?:string}} */
 function ApiLlm_fetch_(url, f) {
   try {
     var r = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', headers: f.headers, payload: JSON.stringify(f.payload), muteHttpExceptions: true });

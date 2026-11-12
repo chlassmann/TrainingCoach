@@ -376,5 +376,43 @@ test('provider gemini without a configured key: that route is skipped, the proxy
   assert.strictEqual(h2.fetches.length, 0, 'no call was made');
 });
 
+test('review: a Gemini 4xx (bad schema, retired model) falls back to the next row without retries; the last row ends REJECTED', () => {
+  const h = gemHarness([{ status: 400, body: 'invalid argument' }, ok('{"text":"d"}')]);
+  const r = LlmCore.call(h.deps, h.cfg, REQ9);
+  assert.strictEqual(r.result.ok, true);
+  assert.strictEqual(r.result.fallbackUsed, true);
+  assert.strictEqual(h.fetches.length, 2, 'one Gemini attempt, then the proxy row');
+  const h2 = gemHarness([{ status: 404, body: 'model not found' }]);
+  h2.cfg.routing = h2.cfg.routing.slice(0, 1);
+  const n = LlmCore.call(h2.deps, h2.cfg, REQ9);
+  assert.deepStrictEqual([n.result.ok, n.result.code], [false, 'REJECTED']);
+  const p = gemHarness([{ status: 400, body: 'bad' }]); // proxy 4xx stays final (D80 5)
+  p.cfg.routing = [Object.assign({}, p.cfg.routing[1], { Order: 1 }), Object.assign({}, p.cfg.routing[1], { Order: 2, Alias: 'other' })];
+  assert.strictEqual(LlmCore.call(p.deps, p.cfg, REQ9).result.code, 'REJECTED');
+  assert.strictEqual(p.fetches.length, 1);
+});
+
+test('review: a Gemini row with a blank price cell is not used (cost would book 0 and hide the spend): BAD_PRICE or the proxy row', () => {
+  const h = gemHarness([ok('{"text":"e"}')]);
+  h.cfg.routing[0].Price_In_per_1M = ''; h.cfg.routing[0].Price_Out_per_1M = '';
+  const r = LlmCore.call(h.deps, h.cfg, REQ9);
+  assert.strictEqual(r.result.ok, true);
+  assert.strictEqual(h.fetches[0].url, 'https://proxy.example/v1/chat/completions');
+  const h2 = gemHarness([]);
+  h2.cfg.routing = h2.cfg.routing.slice(0, 1); h2.cfg.routing[0].Price_In_per_1M = '';
+  assert.strictEqual(LlmCore.call(h2.deps, h2.cfg, REQ9).result.code, 'BAD_PRICE');
+});
+
+test('review: only GEMINI configured (no proxy URL/key): a Gemini row works, a proxy row is skipped, never "undefined/v1/..."', () => {
+  const h = gemHarness([ok('{"text":"f"}')]);
+  h.cfg.baseUrl = ''; h.cfg.key = '';
+  const r = LlmCore.call(h.deps, h.cfg, REQ9);
+  assert.strictEqual(r.result.ok, true);
+  assert.strictEqual(h.fetches[0].url, GEM_URL + '/chat/completions');
+  const h2 = gemHarness([]);
+  h2.cfg.baseUrl = ''; h2.cfg.key = ''; h2.cfg.routing = h2.cfg.routing.slice(1);
+  assert.strictEqual(LlmCore.call(h2.deps, h2.cfg, REQ9).result.code, 'NOT_CONFIGURED');
+});
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

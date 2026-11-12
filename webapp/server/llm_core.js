@@ -80,8 +80,8 @@ var LlmCore = (function () {
     return rows.filter(function (r) { return String(r.Task_Key) === task && isTrue(r.Active) && !pricesOk(r); })
       .map(function (r) { return String(r.Alias); });
   }
-  /** Blank price = unpriced (allowed); a Date or non-numeric text is a broken cell and must not be priced. @param {any} r @returns {boolean} */
-  function pricesOk(r) { return priceOk(r.Price_In_per_1M) && priceOk(r.Price_Out_per_1M); }
+  /** Blank price = unpriced (allowed on proxy rows only); a Date or non-numeric text is a broken cell and must not be priced. @param {any} r @returns {boolean} */
+  function pricesOk(r) { return priceOk(r.Price_In_per_1M) && priceOk(r.Price_Out_per_1M) && (!providerOf(r) || (!isBlank(r.Price_In_per_1M) && !isBlank(r.Price_Out_per_1M))); } // a direct provider has no cost header: blank prices would book 0 and hide the spend
   /** @param {any} v @returns {boolean} */
   function priceOk(v) {
     if (v === null || v === undefined || v === '') return true;
@@ -89,6 +89,8 @@ var LlmCore = (function () {
     if (typeof v === 'number') return isFinite(v);
     return typeof v === 'string' && v.trim() !== '' && isFinite(Number(v));
   }
+  /** Optional ModelRouting.Provider ('' = LiteLLM proxy). @param {any} r @returns {string} */
+  function providerOf(r) { return r && r.Provider !== undefined && r.Provider !== null ? String(r.Provider).trim().toLowerCase() : ''; }
   /** @param {any} v @returns {boolean} */
   function isTrue(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
 
@@ -160,7 +162,7 @@ var LlmCore = (function () {
   /**
    * @typedef {{task:string, messages:any[], tools?:any[], schema?:{name:string, schema:any}, jobId?:string, opId?:string, promptId?:string, promptVersion?:number, sync?:boolean, maxTotalMs?:number, skipPrimary?:boolean}} CallReq
    * @param {{fetch:Function, now:()=>number, sleep:(ms:number)=>void, random:()=>number}} deps
-   * @param {{baseUrl:string, key:string, usdEur?:number, routing:any[], budgetEur:number, spendEur:number, warnPct:number}} cfg
+   * @param {{baseUrl:string, key:string, providers?:Record<string,{baseUrl:string, key:string}>, usdEur?:number, routing:any[], budgetEur:number, spendEur:number, warnPct:number}} cfg
    * @param {CallReq} req
    * @returns {{result:any, usageRows:any[]}}
    */
@@ -168,8 +170,15 @@ var LlmCore = (function () {
     /** @type {any[]} */
     var usageRows = [];
     var routes = routesFor(cfg.routing, req.task);
-    var isFb = function (/** @type {number} */ i) { return i > 0 || !!req.skipPrimary; }; // skipPrimary: every attempt is on a fallback row, flag it as such (usage row + result)
+    var primaryDropped = false; // the primary row names a provider without a key: every attempt runs on a fallback row
+    var isFb = function (/** @type {number} */ i) { return i > 0 || !!req.skipPrimary || primaryDropped; }; // skipPrimary: every attempt is on a fallback row, flag it as such (usage row + result)
     if (req.skipPrimary) routes = routes.slice(1); // MIG-41: AG-02 repairs exhausted -> the next attempt goes straight to the fallback row(s); no fallback row = NO_ROUTE
+    if (routes.length) { // Provider column: a row of a provider without a configured key is skipped (never sent to the proxy by mistake)
+      var usable = routes.filter(function (/** @type {any} */ r) { var pv = providerOf(r); return pv ? !!(cfg.providers && cfg.providers[pv]) : !!(cfg.baseUrl && cfg.key); });
+      if (!usable.length) return { result: { ok: false, code: 'NOT_CONFIGURED', msg: 'Kein Schlüssel für Anbieter ' + (providerOf(routes[0]) || 'LiteLLM') + ' (' + req.task + ')' }, usageRows: usageRows };
+      primaryDropped = !req.skipPrimary && usable[0] !== routes[0];
+      routes = usable;
+    }
     if (!routes.length) {
       var bad = invalidPriceAliases(cfg.routing, req.task);
       if (bad.length) return { result: { ok: false, code: 'BAD_PRICE', msg: 'Preiszelle ist keine Zahl (Datum?) bei Route ' + bad.join(', ') + ' — ' + req.task + ' übersprungen' }, usageRows: usageRows };
@@ -214,7 +223,8 @@ var LlmCore = (function () {
         }
         // failure kinds: retry inside the budget for rate_limit/server/timeout/network, never for rejected
         record(a, route, kind === 'timeout' ? 'timeout' : 'error', undefined, isFb(ri), repairUsed);
-        if (kind === 'rejected') return { result: { ok: false, code: 'REJECTED', status: a.status }, usageRows: usageRows }; // 4xx other than 429: no retry, no fallback
+        if (kind === 'rejected' && providerOf(route)) { lastErr = { code: 'REJECTED' }; break; } // direct provider 4xx (bad schema, retired model, bad key): no retry, but the next row may still work
+        if (kind === 'rejected') return { result: { ok: false, code: 'REJECTED', status: a.status }, usageRows: usageRows }; // proxy 4xx other than 429: no retry, no fallback
         lastErr = { code: kind === 'timeout' ? 'TIMEOUT' : kind === 'rate_limit' ? 'RATE_LIMIT' : 'ERROR' };
         if (tries >= MAX_TRIES) break;
         var wait = a.retryAfterMs !== undefined ? a.retryAfterMs : Math.round(BACKOFF_MS[tries - 1] * (0.5 + deps.random()));
@@ -227,18 +237,26 @@ var LlmCore = (function () {
     /** One HTTP attempt. @param {any} route @param {any[]} messages */
     function attempt(route, messages) {
       var timeoutS = Math.max(1, Math.min(Number(route.Timeout_s), Math.floor(left() / 1000))); // never longer than the time left in the total budget
+      var prov = providerOf(route);
+      var direct = prov && cfg.providers ? cfg.providers[prov] : null; // direct OpenAI-compatible provider (Gemini): no LiteLLM-only fields, own URL and key
       /** @type {any} */
-      var payload = { model: route.Alias, messages: messages, stream: false, timeout: timeoutS };
+      var payload = { model: route.Alias, messages: messages, stream: false };
+      if (!direct) payload.timeout = timeoutS;
       if (isNum(route.Max_Tokens)) payload.max_tokens = Number(route.Max_Tokens);
       if (isNum(route.Temperature)) payload.temperature = Number(route.Temperature);
       if (req.tools) { payload.tools = req.tools; payload.tool_choice = 'auto'; }
-      if (req.schema) payload.response_format = { type: 'json_schema', json_schema: { name: req.schema.name, strict: true, schema: req.schema.schema } };
-      payload.user = 'owner';
-      payload.metadata = { agent: req.task, job_id: req.jobId || '', prompt_version: req.promptVersion === undefined ? '' : String(req.promptVersion) };
+      if (req.schema) payload.response_format = { type: 'json_schema', json_schema: direct ? { name: req.schema.name, schema: req.schema.schema } : { name: req.schema.name, strict: true, schema: req.schema.schema } };
+      if (!direct) {
+        payload.user = 'owner';
+        payload.metadata = { agent: req.task, job_id: req.jobId || '', prompt_version: req.promptVersion === undefined ? '' : String(req.promptVersion) };
+      }
       var s = deps.now();
-      var r = deps.fetch(cfg.baseUrl.replace(/\/+$/, '') + '/v1/chat/completions', { headers: { Authorization: 'Bearer ' + cfg.key, 'x-request-id': req.opId || '' }, payload: payload, timeoutS: timeoutS });
+      var r = direct
+        ? deps.fetch(direct.baseUrl.replace(/\/+$/, '') + '/chat/completions', { headers: { Authorization: 'Bearer ' + direct.key }, payload: payload, timeoutS: timeoutS })
+        : deps.fetch(cfg.baseUrl.replace(/\/+$/, '') + '/v1/chat/completions', { headers: { Authorization: 'Bearer ' + cfg.key, 'x-request-id': req.opId || '' }, payload: payload, timeoutS: timeoutS });
       var latency = deps.now() - s;
-      var headers = lowerHeaders(r.headers);
+      var headers = direct ? {} : lowerHeaders(r.headers); // a direct provider has no proxy cost header; Retry-After is still honoured below
+      if (direct && r.headers) { var rh = lowerHeaders(r.headers); if (rh['retry-after'] !== undefined) headers['retry-after'] = rh['retry-after']; }
       var kind = classify(r);
       /** @type {any} */
       var out = { kind: kind, status: r.status, latency: latency, headers: headers, content: '', usage: { promptTokens: 0, completionTokens: 0, cachedTokens: 0 } };

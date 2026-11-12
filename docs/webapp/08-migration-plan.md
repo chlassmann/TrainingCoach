@@ -133,9 +133,9 @@ Acceptance: for the last 4 real weeks, replay the planning inputs and run `valid
 ### MIG-42 Research job (D21) and log parsing
 Monthly review via PubMed (`datetype=edat`)/Europe PMC/Crossref from `ResearchQueries`, window from Cycle key `Last_Evidence_Review`; proposal format of `06`. AG-08 log intake parser (`mistral-medium-3`), scoped to the one-time legacy backfill and the paste fallback only (the app logs directly after cut-over), only for pasted old-style tables, with the same parser as the import (section 4.2) as the deterministic fallback.
 Acceptance: one research run produces a principle proposal with DOIs checked by Crossref lookup; accepting it writes a `Principles` version and a `ChangeLog` row.
-### MIG-43 LiteLLM aliases `ocr`/`ocr-fb` and vision check (D32, LIT-05, LIT-15)
-Add the aliases `ocr` (mistral-medium-3) and `ocr-fb` (mistral-small-3) to the proxy `model_list` and the LIT-04 allowlist; run the LIT-15 `image_url` pass-through check with one real screenshot per alias (JSON-schema output, image tokens in `usage`).
-Acceptance: both aliases return schema-valid JSON for a real screenshot; the key allowlist matches LIT-05 exactly.
+### MIG-43 AG-09 on a direct Gemini key and vision check (D32, D84; replaces the LiteLLM `ocr`/`ocr-fb` aliases)
+`ModelRouting.Provider = gemini` routes AG-09 to the Gemini OpenAI-compatible endpoint with `GEMINI_KEY` (gateway change in `llm_core.js`, tests included). The user sets the key and the two sheet rows and runs the vision check with one real screenshot per model (JSON-schema output, image tokens in `usage`). Steps: `docs/webapp/handoff/MIG-43-user-checks.md`.
+Acceptance: both Gemini rows return schema-valid JSON for a real screenshot; cost appears in `LlmUsage` from the price table.
 ### MIG-44 FN-18 and AG-09 with eval cases (D32)
 Implement `api_uploadScreenshot` (FN-18) and the `screenshot_extract` job with agent AG-09 (04). Eval cases: scale app, nutrition tracker, unreadable image, wrong week, decimal comma, value outside plausible range; compare `ocr` against `ocr-fb`. Extraction target at most 2 min per job, at most 50 s per call.
 Acceptance: eval set passes the thresholds in 04; an unreadable image ends in the German fallback message and the manual form stays usable.
