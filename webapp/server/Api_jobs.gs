@@ -357,6 +357,7 @@ function jobsDailyPlanLog() {
   if (!enq.ok) return;
   var res = ApiJobs_processNext_();
   console.log('tick: ' + JSON.stringify(res));
+  ApiJobs_readJobs_(Api_ss_()).forEach(function (r) { if (r.Job_ID === enq.jobId) console.log('job: ' + JSON.stringify({ status: r.Status, attempts: r.Attempts, err: r.Error })); });
   var p = ApiJobs_findProposalByJob_(Api_ss_(), enq.jobId);
   console.log('proposal: ' + (p ? JSON.stringify({ id: p.Proposal_ID, status: p.Status, summary: p.Summary_DE, validation: JSON.parse(p.Validation_Json).passed }) : 'none (see the job Error column)'));
 }
