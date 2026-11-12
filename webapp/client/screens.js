@@ -178,6 +178,32 @@ var TcScreens = (function () {
   // ---------------- Verlauf: correct a saved set of a past session (set_edit) ----------------
   var HIST_MAX_WEEKS_BACK = 26; // server reads a bounded Sets window (Api_history.gs)
 
+  /**
+   * P9: filter of the loaded week (session type, exercise, free text over exercise name and date); never mutates the input.
+   * @param {any} data {sessions} @param {{type?:string, ex?:string, q?:string}} f @returns {{sessions:any[], count:number}}
+   */
+  function filterHist(data, f) {
+    var q = String((f && f.q) || '').trim().toLowerCase(), out = /** @type {any[]} */ ([]), count = 0;
+    ((data && data.sessions) || []).forEach(function (/** @type {any} */ se) {
+      if (f && f.type && se.type !== f.type) return;
+      var exs = (se.exercises || []).filter(function (/** @type {any} */ ex) {
+        return (!f || !f.ex || ex.name === f.ex) && (!q || String(ex.name).toLowerCase().indexOf(q) >= 0 || String(se.date).indexOf(q) >= 0 || String(se.date).split('-').reverse().join('.').indexOf(q) >= 0);
+      });
+      if (!exs.length) return;
+      exs.forEach(function (/** @type {any} */ ex) { (ex.sets || []).forEach(function (/** @type {any} */ x) { count += x.setsCount || 1; }); });
+      out.push(Object.assign({}, se, { exercises: exs }));
+    });
+    return { sessions: out, count: count };
+  }
+  /** @param {any} data @returns {{types:string[], exercises:string[]}} distinct values of the loaded week for the filter dropdowns */
+  function histOptions(data) {
+    var t = /** @type {string[]} */ ([]), e = /** @type {string[]} */ ([]);
+    ((data && data.sessions) || []).forEach(function (/** @type {any} */ se) {
+      if (se.type && t.indexOf(se.type) < 0) t.push(se.type);
+      (se.exercises || []).forEach(function (/** @type {any} */ ex) { if (ex.name && e.indexOf(ex.name) < 0) e.push(ex.name); });
+    });
+    return { types: t.sort(), exercises: e.sort(function (a, b) { return a.localeCompare(b, 'de', { numeric: true }); }) };
+  }
   /** One saved set as text, e.g. "62,5 × 8 @ RIR 2". @param {any} s @returns {string} */
   function histSetText(s) {
     if (s.status === 'skipped') return 'übersprungen';
@@ -374,7 +400,7 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
+    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
     var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
@@ -724,7 +750,7 @@ var TcScreens = (function () {
       }
       r.ops.forEach(function (o) { ctx.queue.enqueue(o.type, o.payload); });
       if (ctx.kick) ctx.kick();
-      st.hist.add = null; st.hist.dirtyWeek = st.hist.weekStart = weekOfIso(r.date); st.hist.data = null; st.hist.open = r.sessionId; st.hist.editing = null;
+      st.hist.add = null; st.hist.f = undefined; st.hist.dirtyWeek = st.hist.weekStart = weekOfIso(r.date); st.hist.data = null; st.hist.open = r.sessionId; st.hist.editing = null;
       st.hist.msg = 'Nachgetragen: ' + deDate(r.date) + ' (' + (r.ops.length - 2) + ' Sätze). Wird gesendet, sobald Verbindung besteht.';
       render(); loadHist();
     }
@@ -821,7 +847,21 @@ var TcScreens = (function () {
       if (hs.msg) kids.push(note(hs.msg));
       if (!hs.data) { if (!hs.err) kids.push(note('Lade …')); return kids; }
       if (!hs.data.sessions.length) kids.push(note('In dieser Woche sind keine Einheiten gespeichert.'));
-      hs.data.sessions.forEach(function (/** @type {any} */ se) {
+      var hf = /** @type {any} */ (hs.f || (hs.f = { type: '', ex: '', q: '' })), opt = histOptions(hs.data);
+      if (hf.type && opt.types.indexOf(hf.type) < 0) hf.type = ''; if (hf.ex && opt.exercises.indexOf(hf.ex) < 0) hf.ex = ''; // a kept choice that this week does not have
+      var fl = filterHist(hs.data, hf);
+      if (hs.data.sessions.length) {
+        var sel = function (/** @type {string} */ label, /** @type {string[]} */ vals, /** @type {string} */ key) {
+          return h('select', { 'aria-label': label, style: 'min-height:44px;font-size:17px;padding:4px 8px;flex:1;min-width:120px;', onchange: function (/** @type {any} */ ev) { hf[key] = String(ev.target.value); hs.editing = null; render(); } },
+            [h('option', { value: '', selected: !hf[key] }, label + ': alle')].concat(vals.map(function (v) { return h('option', { value: v, selected: hf[key] === v }, v); })));
+        };
+        kids.push(h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:0 0 6px;' }, [sel('Einheit', opt.types, 'type'), sel('Übung', opt.exercises, 'ex'),
+          h('input', { type: 'search', 'aria-label': 'Suche', placeholder: 'Suche', value: hf.q, style: 'min-height:44px;font-size:17px;padding:4px 8px;flex:1;min-width:120px;', onchange: function (/** @type {any} */ ev) { hf.q = String(ev.target.value); render(); } })]));
+        kids.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px;' }, [h('span', { style: MUTED, 'aria-live': 'polite' }, fl.count + ' Sätze'),
+          hf.type || hf.ex || hf.q ? h('button', { type: 'button', style: BTN, onclick: function () { hs.f = { type: '', ex: '', q: '' }; hs.editing = null; render(); } }, 'Filter zurücksetzen') : null]));
+        if (!fl.sessions.length) kids.push(note('Kein Satz passt zum Filter.'));
+      }
+      fl.sessions.forEach(function (/** @type {any} */ se) {
         var open = hs.open === se.sessionId;
         var title = deDate(se.date) + ' · ' + (se.type || 'Einheit') + (se.gymId ? ' · ' + gymName(se.gymId) : '') + (se.editable ? '' : ' · Altdaten');
         kids.push(h('button', { type: 'button', 'aria-expanded': open ? 'true' : 'false', style: BTN + 'width:100%;text-align:left;margin:0 0 6px;', onclick: function () { hs.open = open ? '' : se.sessionId; hs.editing = null; render(); } }, title));
@@ -1002,6 +1042,6 @@ var TcScreens = (function () {
     /** @type {((tab:string)=>void)|undefined} */ showTab: undefined,
     /** @type {(()=>string)|undefined} */ bodyDue: undefined,
     checkBody: checkBody, // the one body check: TcShot gets it as ctx.validateBody (drift-tested against ScreensCore.validateBodyWeek)
-    __test: { RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
+    __test: { RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcScreens;

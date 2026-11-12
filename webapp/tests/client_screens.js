@@ -338,6 +338,21 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.strictEqual(inputs()[0].value, '82,4', 'form shows the saved (optimistic) copy after save');
   });
 
+  test('P9: history filter by type, exercise and search; counts sets; empty filter keeps all', () => {
+    const data = { weekStart: '2026-11-06', sessions: [
+      { sessionId: 'a', date: '2026-11-06', type: 'Pull', exercises: [{ name: 'Lat Pulldown', sets: [{ setNo: 1 }, { setNo: 2 }] }, { name: 'Curl', sets: [{ setNo: 1 }] }] },
+      { sessionId: 'b', date: '2026-11-07', type: 'Push', exercises: [{ name: 'Bench Press', sets: [{ setNo: 1 }] }] }] };
+    const all = T.filterHist(data, {}); assert.strictEqual(all.count, 4); assert.strictEqual(all.sessions.length, 2);
+    assert.strictEqual(T.filterHist(data, { type: 'Pull' }).count, 3);
+    const ex = T.filterHist(data, { ex: 'Curl' }); assert.strictEqual(ex.count, 1); assert.strictEqual(ex.sessions.length, 1); assert.strictEqual(ex.sessions[0].exercises.length, 1);
+    assert.strictEqual(T.filterHist(data, { q: 'bench' }).sessions[0].sessionId, 'b');
+    assert.strictEqual(T.filterHist(data, { type: 'Push', ex: 'Curl' }).sessions.length, 0);
+    assert.strictEqual(T.filterHist(data, { q: '07.11' }).sessions[0].sessionId, 'b', 'search matches the displayed dd.mm date');
+    assert.strictEqual(T.filterHist({ sessions: [{ date: '2026-01-01', exercises: [{ name: 'Squat', sets: [{ setsCount: 4 }] }] }] }, {}).count, 4, 'legacy row counts setsCount');
+    assert.strictEqual(data.sessions[0].exercises.length, 2, 'input not mutated');
+    const o = T.histOptions(data); assert.deepStrictEqual(o.types, ['Pull', 'Push']); assert.deepStrictEqual(o.exercises, ['Bench Press', 'Curl', 'Lat Pulldown']);
+  });
+
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
   console.log('client_screens: all passed');
 })();

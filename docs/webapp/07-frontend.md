@@ -57,6 +57,8 @@ SCR-08 and SCR-09 are specified here but not mocked up (simple list/edit views u
 Approved mock-up. Free-text weight, skip/add sets and exercises, free-text new exercises, unsaved dot only when needed
 (D15–D19). Not repeated here. The duration and session-RPE sheet (bottom sheet) opens when the last set of the last exercise becomes active (D31, user rule 06.11.2026, FL-08), can be skipped, and its values go into the `session_finish` op. The runner offers "Gerät bekannt" on a machine with only gym-less history (sets `New_Device=nein`).
 
+- Woche > "Vergangene Einheiten" filter bar (D92, P9): session type, exercise and free-text search over the loaded week (client-side, `filterHist`), count "N Sätze", "Filter zurücksetzen"; the choice survives week changes (not an app reload) unless this week does not have it; a retro save resets it.
+
 ### SCR-05 Körper
 - Data: 7 morning weights (Fr–Do), weekly mean, previous mean, trend vs 0,25–0,5 %/week, Taille/Oberarm/Oberschenkel, Ø kcal, Ø Protein,
   note. Mean is shown only with 4+ weigh-ins; below that "kein Urteil". Photos are out of scope (D30).
