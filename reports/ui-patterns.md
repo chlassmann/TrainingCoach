@@ -1,6 +1,7 @@
-Status: partial - steps 1-6 done, 7 open (needs user scope answer).
-Commits on master: f96e42b (P21/P22), 3d4f64e (P5/P4), 12d3c50 (chart D90), efed473 (runner P1/P6/P17 subset D91), plus step 6 filter bar (D92).
-Tests: npm run check green at each code commit; fresh-context review per commit, findings fixed. Not verified in browser/Apps Script.
-Not built: reopen finished session (P6 part, needs server), P10 sortable table, P11 tabs, e1RM chart, step 7 (P18-P20).
-User checks: docs/webapp/handoff/ui-patterns-user-checks.md.
-Other findings: search box applies on change (blur) not per keystroke; Api_log_ text unguarded except text column; safeText duplicated; stale admin_importCsv mentions in old docs; screens tests lack TcChart branch.
+Status: done (steps 1-7). Branch claude/reusable-masks-code-gs-e0011f, commit E = 6fe3da8 (D97) on top of master 07182ed; master already has A-D (06c00a0 D93, 8ff48fa D94, 66bdb2b D95, 07182ed D96).
+Commit E: server/menu_core.js + server/Admin_menu.gs + tests/menu_test.js; installable onOpen (run installMenuTrigger once, project is standalone), start tab (write only on change), Wochenstatus Soll/Ist, Zielwert setzen (+ChangeLog), Markierte Zeile prüfen.
+Tests: npm run check exit 0 in the worktree at E; fresh-context Sonnet review per commit, findings fixed. NOT verified in browser or Apps Script.
+User checks: docs/webapp/handoff/ui-patterns-user-checks.md steps 6-13 (11-13 are E).
+Not done: WORKSTREAMS.md row (main has foreign edits; parent to update), CLAUDE.md pitfalls (main only): "test stubs hide API semantics (getActive in standalone, trigger scope)" and "one bad date cell must not abort a whole read".
+Open/other: judge() with a 0 target edge uses abs(actual)*100 as deviation (arbitrary scale); previous-round table duplicates "zuletzt:" and omits RIR; confirm() may be blocked in the sandboxed iframe; deep link is initial-only; second finish requests no new plan; trend not limited to anchor exercises; start tab overwrites A1:B16 of an existing user tab "Start"; Config read window 400 rows.
+Note: this file is in the worktree (hook blocks the main checkout); the parent should copy/merge it over reports/ui-patterns.md.
