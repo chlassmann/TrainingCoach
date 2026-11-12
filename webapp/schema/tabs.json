@@ -1948,7 +1948,8 @@
      "req": true,
      "enum": [
       "proxy_header",
-      "price_table"
+      "price_table",
+      "price_table_header_rejected"
      ]
     },
     {

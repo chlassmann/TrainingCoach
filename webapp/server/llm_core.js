@@ -72,8 +72,22 @@ var LlmCore = (function () {
 
   /** Active rows of one task in Order. Rows come from the sheet (strings or typed). @param {any[]} rows @param {string} task @returns {any[]} */
   function routesFor(rows, task) {
-    return rows.filter(function (r) { return String(r.Task_Key) === task && isTrue(r.Active); })
+    return rows.filter(function (r) { return String(r.Task_Key) === task && isTrue(r.Active) && pricesOk(r); })
       .sort(function (a, b) { return Number(a.Order) - Number(b.Order); });
+  }
+  /** Active rows of one task whose price cell is not a number (a German-locale "1.2" typed into a Sheet can become a date). @param {any[]} rows @param {string} task @returns {string[]} */
+  function invalidPriceAliases(rows, task) {
+    return rows.filter(function (r) { return String(r.Task_Key) === task && isTrue(r.Active) && !pricesOk(r); })
+      .map(function (r) { return String(r.Alias); });
+  }
+  /** Blank price = unpriced (allowed); a Date or non-numeric text is a broken cell and must not be priced. @param {any} r @returns {boolean} */
+  function pricesOk(r) { return priceOk(r.Price_In_per_1M) && priceOk(r.Price_Out_per_1M); }
+  /** @param {any} v @returns {boolean} */
+  function priceOk(v) {
+    if (v === null || v === undefined || v === '') return true;
+    if (v instanceof Date) return false;
+    if (typeof v === 'number') return isFinite(v);
+    return typeof v === 'string' && v.trim() !== '' && isFinite(Number(v));
   }
   /** @param {any} v @returns {boolean} */
   function isTrue(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
@@ -81,14 +95,20 @@ var LlmCore = (function () {
   /**
    * Cost in EUR. Header (USD, `x-litellm-response-cost`) only when > 0 and a USD/EUR rate is configured; else price table (EUR per 1M tokens).
    * azure_ai/gpt-5.4-mini reports 0.0 (spikes.md MIG-02), so 0 means "not priced", never "free".
+   * Priced route: a header more than 100x the token estimate is rejected (MIG-40 live run: 7695219 USD for 15+4 tokens became 7079601 EUR).
+   * Unpriced route: no estimate exists, so the header is the only cost signal and is kept (a rejection here would record 0 spend).
    * @param {Record<string,string>} headers lower-cased @param {{promptTokens:number, completionTokens:number}} u @param {any} route @param {number|undefined} usdEur
-   * @returns {{costEur:number, source:'proxy_header'|'price_table'}}
+   * @returns {{costEur:number, source:'proxy_header'|'price_table'|'price_table_header_rejected'}}
    */
   function cost(headers, u, route, usdEur) {
     var h = Number(headers && headers['x-litellm-response-cost']);
-    if (isFinite(h) && h > 0 && typeof usdEur === 'number' && usdEur > 0) return { costEur: round6(h * usdEur), source: 'proxy_header' };
     var pin = Number(route.Price_In_per_1M), pout = Number(route.Price_Out_per_1M);
     var c = (isFinite(pin) ? pin : 0) * u.promptTokens / 1e6 + (isFinite(pout) ? pout : 0) * u.completionTokens / 1e6;
+    if (isFinite(h) && h > 0 && typeof usdEur === 'number' && usdEur > 0) {
+      var hEur = h * usdEur;
+      if (!(c > 0) || hEur <= 100 * c + 0.001) return { costEur: round6(hEur), source: 'proxy_header' };
+      return { costEur: round6(c), source: 'price_table_header_rejected' };
+    }
     return { costEur: round6(c), source: 'price_table' };
   }
   /** @param {number} x @returns {number} */
@@ -146,7 +166,11 @@ var LlmCore = (function () {
     var routes = routesFor(cfg.routing, req.task);
     var isFb = function (/** @type {number} */ i) { return i > 0 || !!req.skipPrimary; }; // skipPrimary: every attempt is on a fallback row, flag it as such (usage row + result)
     if (req.skipPrimary) routes = routes.slice(1); // MIG-41: AG-02 repairs exhausted -> the next attempt goes straight to the fallback row(s); no fallback row = NO_ROUTE
-    if (!routes.length) return { result: { ok: false, code: 'NO_ROUTE', msg: 'Keine aktive Modellroute für ' + req.task }, usageRows: usageRows };
+    if (!routes.length) {
+      var bad = invalidPriceAliases(cfg.routing, req.task);
+      if (bad.length) return { result: { ok: false, code: 'BAD_PRICE', msg: 'Preiszelle ist keine Zahl (Datum?) bei Route ' + bad.join(', ') + ' — ' + req.task + ' übersprungen' }, usageRows: usageRows };
+      return { result: { ok: false, code: 'NO_ROUTE', msg: 'Keine aktive Modellroute für ' + req.task }, usageRows: usageRows };
+    }
     if (budgetState(cfg.spendEur, cfg.budgetEur, cfg.warnPct).state === 'exhausted') return { result: { ok: false, code: 'BUDGET' }, usageRows: usageRows }; // no usage row: no call was made
     var t0 = deps.now();
     var totalMs = req.maxTotalMs || (req.sync ? SYNC_TOTAL_MS : JOB_TOTAL_MS);
@@ -257,7 +281,7 @@ var LlmCore = (function () {
     return round6(s);
   }
 
-  return { validate: validate, routesFor: routesFor, cost: cost, budgetState: budgetState, classify: classify, call: call, monthSpend: monthSpend, parseJson: parseJson };
+  return { validate: validate, routesFor: routesFor, invalidPriceAliases: invalidPriceAliases, cost: cost, budgetState: budgetState, classify: classify, call: call, monthSpend: monthSpend, parseJson: parseJson };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = LlmCore;

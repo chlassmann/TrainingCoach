@@ -188,6 +188,65 @@ test('sync budget: fallback is used when >= 2 s remain after a fast timeout/serv
   assert.strictEqual(h.fetches[3].f.timeoutS, fbTimeout);
 });
 
+test('cost: priced route, header 100x+ above the token estimate is rejected (MIG-40 live: 7079601 EUR for 15+4 tokens)', () => {
+  const route = { Price_In_per_1M: 0.3, Price_Out_per_1M: 1.2 };
+  const c = LlmCore.cost({ 'x-litellm-response-cost': '7695219.13' }, { promptTokens: 15, completionTokens: 4 }, route, 0.92);
+  assert.strictEqual(c.source, 'price_table_header_rejected');
+  assert.ok(c.costEur < 0.001, 'cost must be the token estimate, got ' + c.costEur);
+});
+
+test('cost: header <= 1 EUR but > 100x the priced token estimate is rejected', () => {
+  const route = { Price_In_per_1M: 0.3, Price_Out_per_1M: 1.2 };
+  const c = LlmCore.cost({ 'x-litellm-response-cost': '0.5' }, { promptTokens: 15, completionTokens: 4 }, route, 0.92);
+  assert.strictEqual(c.source, 'price_table_header_rejected');
+});
+
+test('cost: unpriced route (blank prices) still uses a plausible header', () => {
+  const c = LlmCore.cost({ 'x-litellm-response-cost': '0.05' }, { promptTokens: 1000, completionTokens: 100 }, {}, 0.92);
+  assert.strictEqual(c.source, 'proxy_header', 'no price row means the header is the only cost signal');
+  assert.strictEqual(c.costEur, 0.046);
+});
+
+test('cost: plausible priced header is used', () => {
+  const route = { Price_In_per_1M: 0.3, Price_Out_per_1M: 1.2 };
+  const plausible = LlmCore.cost({ 'x-litellm-response-cost': '0.01' }, { promptTokens: 1000, completionTokens: 0 }, route, 0.92);
+  assert.strictEqual(plausible.source, 'proxy_header', 'a plausible header is still used');
+});
+
+test('cost: unpriced route keeps a legitimate header > 1 EUR (no silent 0 in the budget sum)', () => {
+  const c = LlmCore.cost({ 'x-litellm-response-cost': '1.5' }, { promptTokens: 200000, completionTokens: 4000 }, {}, 1);
+  assert.strictEqual(c.source, 'proxy_header');
+  assert.strictEqual(c.costEur, 1.5);
+});
+
+test('call: unpriced route with a 1.5 EUR header counts 1.5 EUR in month-to-date spend', () => {
+  const h = harness([ok('a', { 'x-litellm-response-cost': '1.5' })]);
+  h.cfg.usdEur = 1;
+  h.cfg.routing = [{ Task_Key: 'AG-01', Order: 1, Alias: 'm', Model: 'm', Timeout_s: 6, Active: true }];
+  const rows = LlmCore.call(h.deps, h.cfg, REQ).usageRows;
+  assert.strictEqual(rows[0].Cost_EUR, 1.5);
+  assert.strictEqual(LlmCore.monthSpend(rows, new Date(h.deps.now()).toISOString().slice(0, 7)), 1.5);
+});
+
+test('call: priced route with a rejected header records the token estimate in usageRows', () => {
+  const h = harness([ok('a', { 'x-litellm-response-cost': '7695219.13' })]);
+  const r = LlmCore.call(h.deps, h.cfg, REQ);
+  assert.strictEqual(r.usageRows[0].Cost_Source, 'price_table_header_rejected');
+  assert.strictEqual(r.usageRows[0].Cost_EUR, 0.0006); // 1000*0.4/1e6 + 100*2/1e6 (AG-01 main-model)
+});
+
+test('cost sources are exactly the LlmUsage.Cost_Source enum in tabs.json', () => {
+  const tabs = JSON.parse(fs.readFileSync(path.join(__dirname, '../schema/tabs.json'), 'utf8'));
+  const enumVals = tabs.tabs.find((/** @type {any} */ t) => t.tab === 'LlmUsage').columns.find((/** @type {any} */ c) => c.name === 'Cost_Source').enum;
+  const seen = new Set([
+    LlmCore.cost({ 'x-litellm-response-cost': '0.01' }, { promptTokens: 1000, completionTokens: 0 }, { Price_In_per_1M: 0.3 }, 0.92).source,
+    LlmCore.cost({}, { promptTokens: 1000, completionTokens: 0 }, { Price_In_per_1M: 0.3 }, 0.92).source,
+    LlmCore.cost({ 'x-litellm-response-cost': '7695219' }, { promptTokens: 15, completionTokens: 4 }, { Price_In_per_1M: 0.3 }, 0.92).source
+  ]);
+  assert.deepStrictEqual([...seen].filter((s) => !enumVals.includes(s)), [], 'source not in tabs.json enum');
+  assert.ok(seen.has('price_table_header_rejected') && seen.has('proxy_header') && seen.has('price_table'));
+});
+
 test('job mode: default total limit < 4 min, per-call timeout capped by it', () => {
   const h = harness([{ status: 0, error: 'timeout' }, { status: 0, error: 'timeout' }, { status: 0, error: 'timeout' }, { status: 0, error: 'timeout' }], { fetchMs: 50000 });
   const r = LlmCore.call(h.deps, h.cfg, { task: 'AG-02', messages: [{ role: 'user', content: 'x' }], opId: 'o' });
@@ -210,6 +269,20 @@ test('cost: header (USD) x rate when > 0, price table when 0.0 or no rate; usage
   const h3 = harness([ok('a', { 'x-litellm-response-cost': '0.01' })]);
   delete h3.cfg.usdEur;
   assert.strictEqual(LlmCore.call(h3.deps, h3.cfg, REQ).usageRows[0].Cost_Source, 'price_table', 'no FX rate: never mix USD into EUR');
+});
+
+test('price guard: a date in a price cell (German-locale "1.2" typed as date) drops the route and names the alias', () => {
+  const rows = [
+    { Task_Key: 'AG-03', Order: 1, Alias: 'bad-date', Model: 'm1', Timeout_s: 6, Max_Tokens: 400, Temperature: 0.3, Price_In_per_1M: 0.4, Price_Out_per_1M: new Date('2026-01-31T23:00:00Z'), Active: true },
+    { Task_Key: 'AG-03', Order: 2, Alias: 'bad-text', Model: 'm2', Timeout_s: 6, Max_Tokens: 400, Temperature: 0.3, Price_In_per_1M: '2026-01-31T23:00:00Z', Price_Out_per_1M: 1.2, Active: true },
+    { Task_Key: 'AG-03', Order: 3, Alias: 'good', Model: 'm3', Timeout_s: 6, Max_Tokens: 400, Temperature: 0.3, Price_In_per_1M: 0.4, Price_Out_per_1M: 2, Active: true }
+  ];
+  assert.deepStrictEqual(LlmCore.routesFor(rows, 'AG-03').map((r) => r.Alias), ['good']);
+  assert.deepStrictEqual(LlmCore.invalidPriceAliases(rows, 'AG-03'), ['bad-date', 'bad-text']);
+  const h = harness([ok('a')]);
+  const r = LlmCore.call(h.deps, Object.assign({}, h.cfg, { routing: rows }), Object.assign({}, REQ, { task: 'AG-03' }));
+  assert.strictEqual(r.result.ok, true);
+  assert.strictEqual(h.fetches[0].f.payload.model, 'good', 'the date-priced route is never called');
 });
 
 test('routing: inactive rows skipped, Order respected, unknown task = NO_ROUTE, request shape from the sheet row', () => {
