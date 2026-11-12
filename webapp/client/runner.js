@@ -760,19 +760,20 @@ var TcRunner = (function () {
     }
     /** @type {FollowUp|null} */
     var fu = null;
-    try { var fraw = ctx.lsGet(FU_KEY); var fp = fraw && JSON.parse(fraw); if (fp && fp.sessionId && fp.date) fu = fp; } catch { fu = null; }
+    try { var fraw = ctx.lsGet(FU_KEY); var fp = fraw && JSON.parse(fraw); if (fp && fp.sessionId && fp.date && !fuTerminal(fp)) { fu = fp; fp.tries = 0; fp.msg = ''; } } catch { fu = null; } // restored: poll afresh (a timed-out follow-up resumes); finished ones are never persisted
     var fuBusy = false;
-    function fuSave() { try { ctx.lsSet(FU_KEY, fu && fu.status !== 'done' && fu.status !== 'blocked' ? JSON.stringify(fu) : ''); } catch { /* ignore */ } }
+    function fuSave() { try { ctx.lsSet(FU_KEY, fu && !fuTerminal(fu) ? JSON.stringify(fu) : ''); } catch { /* ignore */ } }
     /** Advances the follow-up: arm after the finish went out, wait for the ack, then run (one at a time). */
     function fuTick() {
-      if (!fu && st) { fu = fuArm(st); if (fu) fuSave(); }
+      var next = st ? fuArm(st) : null; // a newer finished session replaces an old (also finished or stuck) follow-up: its own plan job is requested
+      if (next && (!fu || fu.sessionId !== next.sessionId)) { fu = next; fuSave(); }
       if (!fu || fuBusy || fuTerminal(fu) || typeof ctx.call !== 'function') return;
       /** @type {'wait'|'go'|'blocked'} */ var gate;
       try { gate = fuGate(fu, ctx.queue.peek(), ctx.queue.rejected()); } catch { return; }
       if (gate === 'wait') return;
       if (gate === 'blocked') { fu.status = 'blocked'; fuSave(); return; }
       fuBusy = true;
-      fuRun(fu, ctx.call, { onChange: function () { fuSave(); if (!ui.sheet && !(st && !allDone(st.exercises))) render(); } }).then(function () { fuBusy = false; fuSave(); });
+      fuRun(fu, ctx.call, { onChange: function () { fuSave(); if (!(st && !allDone(st.exercises))) refresh(); } }).then(function () { fuBusy = false; fuSave(); });
     }
     function save() { if (st) { try { ctx.lsSet(STATE_KEY, JSON.stringify(st)); } catch { /* storage full: queue still holds the ops */ } } }
     function clearSaved() { try { ctx.lsSet(STATE_KEY, ''); } catch { /* ignore */ } }
@@ -956,6 +957,9 @@ var TcRunner = (function () {
 
     resume();
     render();
+    fuTick(); // a follow-up restored from storage (offline finish, reload) continues without waiting for the next sync()
+    var fuHandle = /** @type {any} */ (setInterval(fuTick, 15000)); // retry of a waiting/lock-busy follow-up; fuTick is a no-op when nothing is due
+    if (fuHandle && typeof fuHandle.unref === 'function') fuHandle.unref();
     var timerHandle = /** @type {any} */ (setInterval(tickTimer, 1000));
     if (timerHandle && typeof timerHandle.unref === 'function') timerHandle.unref();
     /**

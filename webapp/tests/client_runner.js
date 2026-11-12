@@ -248,7 +248,7 @@ test('init glue: start() enqueues session_start, click handler logs a set, state
 
 
 // ---------- fix round A: glue harness ----------
-/** @param {{today?:string, gate?:any, checkText?:Function, safety?:any, boot?:any, store?:Map<string,string>}} [o] */
+/** @param {{today?:string, gate?:any, checkText?:Function, safety?:any, boot?:any, store?:Map<string,string>, call?:Function}} [o] */
 function glue(o) {
   const op = o || {};
   /** @type {Record<string,Function>} */ const handlers = {};
@@ -260,6 +260,8 @@ function glue(o) {
   /** @type {any} */ const ctx = { root, queue: { enqueue: (/** @type {string} */ type, /** @type {any} */ payload) => { const x = { opId: 'q' + (q.length + 1), type, payload }; q.push(x); return x; }, peek: () => q.slice(), rejected: () => [] },
     kick: () => Promise.resolve(), lsGet: (/** @type {string} */ k) => store.get(k) || null, lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store.set(k, v); },
     isoToday: () => op.today || '2026-11-10', bootstrap: () => op.boot || ({ params: PARAMS, session: PLAN }), canStart: () => op.gate || { ok: true } };
+  if (op.call) ctx.call = op.call;
+  if (op.call) ctx.call = op.call;
   if (op.checkText) ctx.checkText = op.checkText;
   if (op.safety) ctx.safetyState = () => op.safety;
   /** @type {any} */ (globalThis).Rules = { parseWeight, nextLoad, topSetBackoff };
@@ -633,6 +635,61 @@ test('fl08: status line shows on the finished card and the start panel, empty wh
   assert.ok(!L.renderHtml(null, Object.assign({}, view, { fuLine: '' }), m.deps).includes('id="tcr-fu"'));
   fu.status = 'blocked'; assert.strictEqual(L.fuLine(fu), '');
 });
+
+
+// ---- FL-08 glue regressions (code review 12.11.2026: stale fu blocked later sessions, timed-out fu never resumed, no tick at init, poll render wiped input) ----
+/** Fake server: enqueue -> job id from the key, getJob -> done with a summary. @param {any[]} calls @param {string} [jobStatus] @returns {any} */
+const fuCall = (calls, jobStatus) => (/** @type {string} */ fn, /** @type {any[]} */ ...a) => { calls.push([fn, ...a]);
+  if (fn === 'api_enqueueJob') return Promise.resolve({ ok: true, data: { jobId: 'J-' + a[2], created: true, status: 'queued' } });
+  if (fn === 'api_getJob') return Promise.resolve({ ok: true, data: { job: { status: jobStatus || 'done', proposal: { summary: 'Plan ' + a[0] } } } });
+  return Promise.resolve({ ok: true, data: {} }); };
+/** Skips every exercise (the clock advances past the double-tap guard) so the session finishes. @param {any} g */
+function skipAll(g) { const real = Date.now; let t = real(); try { Date.now = () => (t += 1000); for (let k = 0; k < 3; k++) g.click('skipex', { i: String(k) }); if (!g.html().includes('data-act="finsave"')) g.click('finopen'); g.click('finsave'); } finally { Date.now = real; } }
+/** TcRunner hooks (start, setPlanInput) and globalThis.document are module-global: these tests run one after another, after every earlier async test. @type {Promise<any>} */
+let chain = Promise.all(asyncTests.slice());
+const tick = () => new Promise((r) => setTimeout(r, 15));
+asyncTests.push(chain = chain.then(async () => {
+  const name = 'fl08 glue: a second finished session in the same page gets its own plan job (a done follow-up does not block it)';
+  try {
+    /** @type {any[]} */ const calls = [];
+    const g = glue({ call: fuCall(calls) }); g.ctx.kick = () => { g.q.length = 0; return Promise.resolve(); }; // every flush acks
+    g.start(); const s1 = savedState(g.store).sessionId; skipAll(g); await tick();
+    g.click('close'); g.start(); const s2 = savedState(g.store).sessionId; assert.notStrictEqual(s1, s2); skipAll(g); await tick();
+    const keys = calls.filter((c) => c[0] === 'api_enqueueJob').map((c) => c[3]);
+    assert.deepStrictEqual(keys, ['fl08-' + s1, 'fl08-' + s2]);
+    g.click('close'); assert.ok(g.html().includes('Plan J-fl08-' + s2), 'the start panel shows the status line of the newest session');
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+}));
+asyncTests.push(chain = chain.then(async () => {
+  const name = 'fl08 glue: a timed-out follow-up restored from storage polls afresh at init; a failed one is not restored';
+  try {
+    const store = new Map([['tc.runner.fu', JSON.stringify({ sessionId: 'S9', date: '2026-11-09', jobId: 'J9', status: 'queued', summary: '', msg: 'Der Plan braucht länger als üblich; er erscheint, sobald er fertig ist.', tries: 60 })]]);
+    /** @type {any[]} */ const calls = [];
+    const g = glue({ store, call: fuCall(calls) }); await tick();
+    assert.ok(calls.some((c) => c[0] === 'api_getJob' && c[1] === 'J9'), 'polled again without any sync()');
+    assert.ok(g.html().includes('liegt bereit') && g.html().includes('Plan J9'), g.html().slice(0, 200));
+    assert.ok(!store.get('tc.runner.fu'), 'a finished follow-up is not persisted');
+    const store2 = new Map([['tc.runner.fu', JSON.stringify({ sessionId: 'S8', date: '2026-11-09', jobId: 'J8', status: 'failed', summary: '', msg: 'alt', tries: 3 })]]);
+    /** @type {any[]} */ const calls2 = [];
+    const g2 = glue({ store: store2, call: fuCall(calls2) }); await tick();
+    assert.strictEqual(calls2.length, 0); assert.ok(!g2.html().includes('id="tcr-fu"'), 'no stale failure line');
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+}));
+asyncTests.push(chain.then(async () => {
+  const name = 'fl08 glue: a poll change never re-renders while an input has focus (typing on the start panel is not wiped)';
+  const g0 = /** @type {any} */ (globalThis);
+  try {
+    const store = new Map([['tc.runner.fu', JSON.stringify({ sessionId: 'S7', date: '2026-11-09', jobId: 'J7', status: 'queued', summary: '', msg: '', tries: 0 })]]);
+    g0.document = { activeElement: { tagName: 'INPUT' } };
+    const g = glue({ store, call: fuCall([]) });
+    g.ctx.root.contains = () => true;
+    const before = g.renders(); await tick();
+    assert.strictEqual(g.renders(), before, 'no re-render while the field has focus');
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); } finally { delete g0.document; }
+}));
 
 Promise.all(asyncTests).then(() => {
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');
