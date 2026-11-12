@@ -9,7 +9,7 @@
  * time cap, and re-asked on every gym/time tap. The answers only gate the display of the plan and the start.
  *
  * Contract: init(ctx) -> hooks {safety, runner, screens, shot} that Index merges into those modules' ctx; start() after all modules ran init.
- * ctx = { $(id), lsGet, lsSet, isoToday(), bootstrap(), runner() -> TcRunner, safety() -> TcSafety, screens() -> TcScreens, doc?: Document }
+ * ctx = { call?(fnName, ...args) (loads the form catalogue for the gym chips), $(id), lsGet, lsSet, isoToday(), bootstrap(), runner() -> TcRunner, safety() -> TcSafety, screens() -> TcScreens, doc?: Document }
  * DOM is touched only through ctx.doc / globalThis.document and only for ids that exist, so the logic runs under Node.
  */
 var TcFlow = (function () {
@@ -35,9 +35,15 @@ var TcFlow = (function () {
   /**
    * Gyms to offer, derived from what the app already knows (the bootstrap carries no gym list): last used gym first, then today's planned gym,
    * then every gym with logged history (boot.last[exercise][gym]). Never hard-coded; "Anderes Gym" covers the rest.
-   * @param {any} boot bootstrap data or null @param {string} lastGym last used gym id or '' @returns {Array<{id:string,label:string,recent:boolean}>}
+   * D86: when the form catalogue is loaded, the gyms are exactly those of the Gyms sheet (last used first, labelled with the sheet name).
+   * @param {any} boot bootstrap data or null @param {string} lastGym last used gym id or '' @param {any} [catalog] api_formCatalog data or null @returns {Array<{id:string,label:string,recent:boolean}>}
    */
-  function gymOptions(boot, lastGym) {
+  function gymOptions(boot, lastGym, catalog) {
+    if (catalog && Array.isArray(catalog.gyms) && catalog.gyms.length) {
+      var lg = String(lastGym || '').trim();
+      var gl = catalog.gyms.filter(function (/** @type {any} */ g) { return gymRe().test(String(g.gymId)); }).map(function (/** @type {any} */ g) { return { id: String(g.gymId), label: String(g.name || gymLabel(g.gymId)), recent: String(g.gymId) === lg }; });
+      return gl.filter(function (/** @type {any} */ g) { return g.recent; }).concat(gl.filter(function (/** @type {any} */ g) { return !g.recent; }));
+    }
     /** @type {string[]} */ var ids = [];
     /** @param {any} id */
     var add = function (id) { var s = String(id || '').trim(); if (gymRe().test(s) && ids.indexOf(s) < 0) ids.push(s); };
@@ -88,6 +94,8 @@ var TcFlow = (function () {
     function answers() { if (ans.date !== today()) ans = { date: today(), gym: null, bud: null }; return ans; }
     /** @returns {string[]} */
     function missing() { return missingOf(answers()); }
+    /** @returns {any} the form catalogue loaded so far (TcPicker), or null: gym chips fall back to the derivation from the bootstrap */
+    function formCatalog() { var P = g.TcPicker; return P && P.get ? P.get() : null; }
     function lastGym() { try { return String(ctx.lsGet(runnerMod().GYM_KEY) || ''); } catch { return ''; } }
     /** Start gate part of the flow: gym and time must be answered (readiness and red flags are TcSafety's business, combined in Index canStart). @returns {{ok:boolean,msg:string}} */
     function gate() {
@@ -126,7 +134,7 @@ var TcFlow = (function () {
     function extraSelect() {
       if (!doc) return [];
       var b = boot(); var a = answers();
-      var opts = gymOptions(b, lastGym());
+      var opts = gymOptions(b, lastGym(), formCatalog());
       if (a.gym && !opts.some(function (o) { return o.id === a.gym; })) opts.push({ id: a.gym, label: gymLabel(a.gym), recent: false });
       var gymBtns = opts.map(function (o) { return { id: o.id, text: o.label + (o.recent ? ' (zuletzt)' : '') }; });
       var other = h('button', { type: 'button', 'aria-pressed': String(otherOpen), onclick: function () { otherOpen = !otherOpen; refreshSafety(); } }, 'Anderes Gym');
@@ -220,6 +228,12 @@ var TcFlow = (function () {
       var r = ctx.runner && ctx.runner(); if (r && r.isActive && r.isActive()) { running = true; stage = 'run'; if (r.rerender) r.rerender(); } // the runner rendered first, before TcSafety had loaded today's result: redraw a resumed session now that every module is up
       preload();
       apply();
+      var P = g.TcPicker; // catalogue once per page in the background; the gym chips redraw from the Gyms sheet when it arrives
+      if (P && P.load && typeof ctx.call === 'function') Promise.resolve(P.load(ctx)).then(function () {
+        var d = /** @type {any} */ (g).document, ae = d && d.activeElement; // a late catalogue must not redraw under a focused text field (typed text and caret survive): redraw on blur
+        if (ae && /^(INPUT|TEXTAREA)$/i.test(String(ae.tagName || '')) && typeof ae.addEventListener === 'function') ae.addEventListener('blur', function () { refreshSafety(); }, { once: true });
+        else refreshSafety();
+      }, function () { /* offline: derived gym chips stay */ });
       if (typeof setInterval === 'function') { var t = /** @type {any} */ (setInterval(nudge, 4000)); if (t && typeof t.unref === 'function') t.unref(); }
     }
     /** A fresher bootstrap arrived: gym options and the plan inputs may have changed. */

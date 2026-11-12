@@ -419,5 +419,122 @@ test('Sheraton FullBody day falls back to a foreign gym template (warning, avail
   assert.ok(!o.ok, 'Other at Elz must not inherit the Sheraton Teil 2 table');
 });
 
+// ---- D86 form catalogue (server/form_core.js) ----
+const FormCore = require('../server/form_core.js');
+/** @param {any} over */
+const formIn = (over) => ({ exercises, exerciseMuscle, gymEquipment, gyms, templates, ...over });
+
+test('formCatalog: gyms, session types with templates (rotation order), exercises sorted by name', () => {
+  const c = FormCore.formCatalog(formIn({}));
+  assert.deepStrictEqual(c.gyms.map((g) => g.gymId), gyms.map((g) => g.Gym_ID));
+  assert.deepStrictEqual(c.sessionTypes, [{ key: 'pull', label: 'Pull' }, { key: 'legsa', label: 'Legs A' }].sort((a, b) => ['pull', 'push', 'legsa'].indexOf(a.key) - ['pull', 'push', 'legsa'].indexOf(b.key)), '"Lower A" template folds into legsa');
+  const names = c.exercises.map((e) => e.name.toLowerCase());
+  assert.deepStrictEqual(names, [...names].sort());
+});
+
+test('formCatalog: exercise belongs to a type when in a template or sharing a direct muscle; others only under "alle"', () => {
+  const c = FormCore.formCatalog(formIn({}));
+  /** @param {string} id */ const ty = (id) => (c.exercises.find((e) => e.exerciseId === id) || { sessionTypes: ['?'] }).sessionTypes;
+  assert.deepStrictEqual(ty('EX_lat_pulldown'), ['pull'], 'in Pull template');
+  assert.ok(ty('EX_leg_extension').includes('legsa'), 'not in a template but Quads is a direct muscle of Lower A');
+  assert.deepStrictEqual(ty('EX_cable_fly'), [], 'Chest is in no template -> only under "alle Übungen"');
+  assert.ok(ty('EX_lateral_raise_cable').includes('legsa'), 'Side Delts via Lower A superset line');
+});
+
+test('formCatalog: Present=no hides an exercise at that gym only; equipment never mentioned stays available (unknown = visible)', () => {
+  const c = FormCore.formCatalog(formIn({}));
+  /** @param {string} id */ const at = (id) => /** @type {any} */ (c.exercises.find((e) => e.exerciseId === id)).availableAt;
+  assert.strictEqual(at('EX_hip_thrust').GYM_sheraton, false, 'Hip Thrust = no at the Sheraton');
+  assert.strictEqual(at('EX_hip_thrust').GYM_elz, true, 'same exercise at another gym');
+  assert.strictEqual(at('EX_cable_fly').GYM_sheraton, true, 'not on any list -> unknown -> available');
+  assert.strictEqual(at('EX_back_squat').GYM_sheraton, false, 'barbell = no (and no rack)');
+});
+
+test('formCatalog: availableAt equals PlanCore.availability (no second copy of the rule)', () => {
+  const c = FormCore.formCatalog(formIn({}));
+  const cat = PlanCore.catalogue({ exercises, exerciseMuscle }, []);
+  for (const e of c.exercises) for (const g of gyms) assert.strictEqual(e.availableAt[g.Gym_ID], PlanCore.availability(cat[e.exerciseId], g, gymEquipment).ok, e.exerciseId + '@' + g.Gym_ID);
+});
+
+test('formCatalog templates: gym table first, unavailable lines dropped, reps = Rep_Min, generic key only when a generic table exists', () => {
+  const t = [...tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3], ['EX_seated_row', 2]]), ...tpl('Pull', '', [['EX_biceps_curl', 4]]), ...tpl('Pull', 'GYM_sheraton', [['EX_lat_pulldown', 3], ['EX_hip_thrust', 3]])];
+  const c = FormCore.formCatalog(formIn({ templates: t }));
+  assert.deepStrictEqual(c.templates['pull|GYM_elz'].map((l) => [l.exerciseId, l.sets, l.reps]), [['EX_lat_pulldown', 3, 8], ['EX_seated_row', 2, 8]]);
+  assert.deepStrictEqual(c.templates['pull|GYM_sheraton'].map((l) => l.exerciseId), ['EX_lat_pulldown'], 'Hip Thrust is not at the Sheraton');
+  assert.deepStrictEqual(c.templates['pull|'].map((l) => l.exerciseId), ['EX_biceps_curl']);
+  const none = FormCore.formCatalog(formIn({ templates: elzPull }));
+  assert.ok(!('pull|' in none.templates), 'no generic table -> no generic key');
+  assert.ok(none.templates['pull|GYM_sheraton'].length > 0, 'a gym without its own table borrows another gym table (availability filtered), like planDay');
+});
+
+test('formCatalog: repeated exercise in one template is merged (sets summed)', () => {
+  const c = FormCore.formCatalog(formIn({ templates: tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3], ['EX_lat_pulldown', 2]]) }));
+  assert.deepStrictEqual(c.templates['pull|GYM_elz'].map((l) => [l.exerciseId, l.sets]), [['EX_lat_pulldown', 5]]);
+});
+
+test('formCatalog on the real seeds: Present=no hides, unknown stays, every template line is a catalogue exercise, types come from PlanSessions', () => {
+  const real = { exercises: outRows('Exercises'), exerciseMuscle: outRows('ExerciseMuscle'), gymEquipment: outRows('GymEquipment'), gyms: outRows('Gyms'), templates: outRows('PlanSessions') };
+  const c = FormCore.formCatalog(real);
+  assert.ok(c.gyms.length >= 2 && c.exercises.length > 20 && c.sessionTypes.length >= 4, JSON.stringify([c.gyms.length, c.exercises.length, c.sessionTypes.length]));
+  const cat = PlanCore.catalogue({ exercises: real.exercises, exerciseMuscle: real.exerciseMuscle }, []);
+  const hidden = real.gymEquipment.filter((r) => /^(no|false|nein|0)$/i.test(String(r.Present)));
+  assert.ok(hidden.length > 0, 'seed has Present=no rows');
+  let sawHidden = 0, sawUnknown = 0;
+  for (const e of c.exercises) for (const g of real.gyms) {
+    const ok = PlanCore.availability(cat[e.exerciseId], g, real.gymEquipment).ok;
+    assert.strictEqual(e.availableAt[g.Gym_ID], ok);
+    if (!ok) sawHidden++; else sawUnknown++;
+  }
+  assert.ok(sawHidden > 0 && sawUnknown > sawHidden, 'some hidden, most still visible: ' + sawHidden + '/' + sawUnknown);
+  const sher = real.gyms.find((g) => g.Gym_ID === 'GYM_sheraton');
+  if (sher) for (const k of Object.keys(c.templates).filter((x) => x.endsWith('|GYM_sheraton'))) for (const l of c.templates[k]) {
+    assert.notStrictEqual(/** @type {any} */ (c.exercises.find((e) => e.exerciseId === l.exerciseId)).availableAt.GYM_sheraton, false, 'prefill line ' + l.exerciseId + ' unavailable at the Sheraton');
+  }
+  for (const k of Object.keys(c.templates)) for (const l of c.templates[k]) assert.ok(l.exerciseId in cat, l.exerciseId);
+});
+
+test('Api_forms.gs: api_formCatalog only reads and delegates to FormCore (no rule copy), cached, version-gated', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../server/Api_forms.gs'), 'utf8');
+  assert.ok(/function api_formCatalog\(/.test(src) && /FormCore\.formCatalog\(/.test(src) && /MIN_CLIENT_SCHEMA_V/.test(src) && /CacheService/.test(src));
+  assert.ok(!/availability\s*\(/.test(src), 'availability stays in PlanCore');
+});
+
+/** @param {any} pc @param {any} extra loads Api_forms.gs into a vm with stubs; returns the context */
+function formsCtx(pc, extra) {
+  const vm = require('vm');
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../server/Api_forms.gs'), 'utf8');
+  const cache = /** @type {Record<string,string>} */ ({});
+  const c = vm.createContext(Object.assign({ guard: (/** @type {any} */ fn) => { const r = fn(); return r.err ? { ok: false, err: r.err } : { ok: true, data: r.data }; }, MIN_CLIENT_SCHEMA_V: 1, PlanCore: pc,
+    CacheService: { getScriptCache: () => ({ get: (/** @type {string} */ k) => cache[k] || null, put: (/** @type {string} */ k, /** @type {string} */ v) => { cache[k] = v; } }) } }, extra));
+  vm.runInContext(src, c);
+  return c;
+}
+test('Api_forms.gs: BUNDLE_STALE when PlanCore lacks catalogue/pickTemplate/stKey (old PlanCore.gs next to new FormCore.gs)', () => {
+  const c = formsCtx({ planDay() { /* old bundle */ } }, { Api_ss_() { throw new Error('must not read the sheet'); }, FormCore: {} });
+  const r = c.api_formCatalog({ buildId: 'x', schemaV: 99 });
+  assert.strictEqual(r.ok, false); assert.strictEqual(r.err.code, 'BUNDLE_STALE');
+});
+test('Api_forms.gs: current bundle reads Api_readPlanInputs_, returns the catalogue, second call served from cache', () => {
+  let reads = 0;
+  const c = formsCtx(PlanCore, { FormCore, Utilities: { formatDate: () => '2026-11-12' },
+    Api_ss_: () => ({ getSpreadsheetTimeZone: () => 'UTC' }),
+    Api_readPlanInputs_: () => { reads++; return { templates: [], exercises: [], exerciseMuscle: [], gymEquipment: [], gyms: [{ Gym_ID: 'GYM_a', Name: 'Alpha' }] }; } });
+  const r1 = c.api_formCatalog({ buildId: 'x', schemaV: 99 }), r2 = c.api_formCatalog({ buildId: 'x', schemaV: 99 });
+  assert.strictEqual(r1.ok, true); assert.strictEqual(r1.data.gyms[0].gymId, 'GYM_a'); assert.strictEqual(JSON.stringify(r2.data), JSON.stringify(r1.data)); assert.strictEqual(reads, 1);
+});
+test('Api_readPlanInputs_ is the only reader of the plan tabs (Api_plan, Api_forms, Api_jobs use it)', () => {
+  const fs = require('fs'), path = require('path');
+  for (const f of ['Api_forms.gs', 'Api_jobs.gs']) assert.ok(!/opt\('(PlanSessions|Exercises|GymEquipment)'/.test(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8')), f);
+  for (const f of ['Api_forms.gs', 'Api_jobs.gs', 'Api_plan.gs']) assert.ok(/Api_readPlanInputs_\(/.test(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8')), f);
+});
+
+test('formCatalog: template lines carry the target RIR (lower end of a range) for the prefill, null when absent', () => {
+  const c = FormCore.formCatalog(formIn({}));
+  const lines = Object.keys(c.templates).flatMap((k) => c.templates[k]);
+  assert.ok(lines.length && lines.every((l) => l.rir === 1), 'fixtures use Target_RIR 1-2');
+  const none = FormCore.formCatalog(formIn({ templates: templates.map((t) => ({ ...t, Target_RIR: '' })) }));
+  assert.ok(Object.keys(none.templates).flatMap((k) => none.templates[k]).every((l) => l.rir === null));
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('all server_plan tests passed');

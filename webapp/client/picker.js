@@ -1,0 +1,151 @@
+// @ts-check
+/**
+ * TcPicker (D86): the form catalogue on the client (api_formCatalog, loaded ONCE per page, lazily, cached in localStorage for offline) and the
+ * shared exercise picker used by the Nachtrag form (screens.js) and the runner's "+ Übung" sheet (runner.js).
+ * Pure helpers are exported for tests: stKey/typeKey (same normalisation as PlanCore.stKey/stRot), weekdayType, filterExercises, templateFor, lastWeights.
+ * Picker RULE: list = exercises of the chosen session type AND available at the chosen gym (availableAt[gym] !== false: unknown equipment stays visible);
+ * "alle Übungen" widens to everything (exercises that are missing at the gym are marked); "Andere…" keeps the free-text path (stored unmapped as before).
+ * All text goes in via text nodes (no innerHTML). Contract: define the global TcPicker.
+ */
+var TcPicker = (function () {
+  'use strict';
+  var LS_CAT = 'tc.formcatalog.v1';
+  var MAX_LIST = 40;
+  /** @type {any} */ var cat = null;
+  /** @type {Promise<any>|null} */ var memo = null;
+  var FAIL_TTL_MS = 60000;
+  var failedAt = 0;
+  var lastErr = '';
+
+  /** @param {any} s @returns {string} same as PlanCore.stKey */
+  function stKey(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  /** Catalogue type key of any spelling ("Legs A", "LegsA", "Lower A", "Full Body"). @param {any} s @returns {string} */
+  function typeKey(s) { var k = stKey(s); return k === 'lowera' ? 'legsa' : k === 'lowerb' ? 'fullbody' : k; }
+  /** CLAUDE.md split: Fr Pull, Sa Push, So Legs A, Mo Upper, Mi Full Body; Di/Do none. @param {string} iso @returns {string} type key or '' */
+  function weekdayType(iso) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso))) return '';
+    var d = new Date(Date.parse(iso + 'T00:00:00Z')).getUTCDay();
+    return /** @type {Record<number,string>} */ ({ 5: 'pull', 6: 'push', 0: 'legsa', 1: 'upper', 3: 'fullbody' })[d] || '';
+  }
+  /**
+   * @param {any} c catalogue @param {{type?:string, gym?:string, all?:boolean, q?:string}} o
+   * @returns {Array<{exerciseId:string, name:string, missing:boolean}>} exercises to show (missing = not available at the gym, only listed under "alle")
+   */
+  function filterExercises(c, o) {
+    if (!c || !Array.isArray(c.exercises)) return [];
+    var tk = typeKey(o.type), gym = String(o.gym || '');
+    // "Other", an empty type or a type without a template in the catalogue has no exercise list of its own: no type filter (the gym filter stays)
+    var known = (c.sessionTypes || []).some(function (/** @type {any} */ t) { return t && t.key === tk; });
+    if (!known) tk = '';
+    var toks = String(o.q || '').toLowerCase().split(/\s+/).filter(Boolean);
+    return c.exercises.filter(function (/** @type {any} */ e) {
+      if (!o.all) {
+        if (tk && (e.sessionTypes || []).indexOf(tk) < 0) return false;
+        if (gym && e.availableAt && e.availableAt[gym] === false) return false;
+      }
+      var hay = (String(e.name) + ' ' + String(e.exerciseId).replace(/^EX_/, '').replace(/_/g, ' ')).toLowerCase();
+      return toks.every(function (t) { return hay.indexOf(t) >= 0; });
+    }).map(function (/** @type {any} */ e) { return { exerciseId: String(e.exerciseId), name: String(e.name), missing: !!(gym && e.availableAt && e.availableAt[gym] === false) }; });
+  }
+  /** Template lines for type + gym (gym table, else generic). @param {any} c @param {string} type @param {string} gym @returns {Array<{exerciseId:string,name:string,sets:number,reps:number|null}>|null} */
+  function templateFor(c, type, gym) {
+    var t = c && c.templates; var k = typeKey(type);
+    if (!t || !k) return null;
+    var l = t[k + '|' + gym] || t[k + '|'] || null;
+    return l && l.length ? l : null;
+  }
+  /** Weights of the most recent session of an exercise at a gym from bootstrap.last (one entry per logged set, in set order, '' where a set has no weight); [] when never logged there. @param {any} boot @param {string} exId @param {string} gym @returns {string[]} */
+  function lastWeights(boot, exId, gym) {
+    var l = boot && boot.last && boot.last[exId]; var rows = l && l[gym];
+    if (!Array.isArray(rows)) return [];
+    return rows.map(function (/** @type {any} */ r) { return r && r.Weight_Raw ? String(r.Weight_Raw) : (r && r.Weight_Kg != null && r.Weight_Kg !== '' ? String(r.Weight_Kg).replace('.', ',') : ''); }); // positional: set n keeps weight n, a missing weight stays ''
+  }
+
+  /**
+   * Catalogue from the server, once per page (memoised). A FAILED load is remembered for FAIL_TTL_MS (no refetch on every form open; error() tells the form why
+   * the list is missing), then retried. Offline: the last cached copy. @param {any} ctx {call, lsGet?, lsSet?, now?} @returns {Promise<any>} catalogue or null
+   */
+  function load(ctx) {
+    var now = ctx && ctx.now ? ctx.now() : Date.now();
+    if (memo) return memo;
+    if (!cat && ctx && ctx.lsGet) { try { var raw = ctx.lsGet(LS_CAT); if (raw) cat = JSON.parse(raw); } catch { /* corrupt cache: ignore */ } }
+    if (!ctx || typeof ctx.call !== 'function') return Promise.resolve(cat);
+    if (failedAt && now - failedAt < FAIL_TTL_MS) return Promise.resolve(cat);
+    /** @param {string} msg */
+    var fail = function (msg) { memo = null; failedAt = now; lastErr = msg; return cat; };
+    var p = Promise.resolve(ctx.call('api_formCatalog')).then(function (/** @type {any} */ env) {
+      if (env && env.ok && env.data && Array.isArray(env.data.exercises)) {
+        cat = env.data; failedAt = 0; lastErr = '';
+        if (ctx.lsSet) { try { ctx.lsSet(LS_CAT, JSON.stringify(cat)); } catch { /* storage full: memory only */ } }
+        return cat;
+      }
+      var e = env && env.err; return fail(e ? String(e.code || 'FEHLER') + (e.msg ? ' – ' + String(e.msg) : '') : 'keine Antwort');
+    }, function () { return fail('keine Verbindung'); });
+    memo = p;
+    return p;
+  }
+  /** @returns {string} why the last load failed ('' = no failure), shown by the form instead of an endless "wird geladen" */
+  function error() { return lastErr; }
+  /** @returns {any} the catalogue loaded so far (or the cached copy), else null */
+  function get() { return cat; }
+  /** @param {any} c test hook @returns {void} */
+  function reset(c) { cat = c || null; memo = null; failedAt = 0; lastErr = ''; }
+
+  /**
+   * Picker widget. o = { catalog():any, type():string, gym():string, onPick({name, exerciseId, free}), doc? }.
+   * Search + filtered list (max 40, newest tap picks), toggle "alle Übungen", "Andere…" = free text. @param {HTMLElement} el @param {any} o
+   * @returns {{refresh:()=>void}}
+   */
+  function mount(el, o) {
+    var doc = o.doc || /** @type {any} */ (globalThis).document;
+    var st = { q: '', all: false, other: false, free: '' };
+    /** @param {string} tag @param {Record<string,any>|null} a @param {Array<any>|string} [kids] @returns {any} */
+    function h(tag, a, kids) {
+      var n = doc.createElement(tag); var at = a || {};
+      Object.keys(at).forEach(function (k) {
+        var v = at[k]; if (v == null || v === false) return;
+        if (k === 'class') n.className = v; else if (k.slice(0, 2) === 'on') n.addEventListener(k.slice(2), v); else if (k === 'value') n.value = v; else n.setAttribute(k, v === true ? '' : String(v));
+      });
+      (typeof kids === 'string' ? [kids] : (kids || [])).forEach(function (/** @type {any} */ c) { if (c == null || c === false) return; n.appendChild(typeof c === 'string' ? doc.createTextNode(c) : c); });
+      return n;
+    }
+    var BTN = 'min-height:44px;font-size:16px;padding:6px 12px;border-radius:10px;border:1px solid #6c757d;background:#fff;color:#101418;margin:0 6px 6px 0;';
+    var BTN_ON = 'min-height:44px;font-size:16px;padding:6px 12px;border-radius:10px;border:2px solid #101418;background:#101418;color:#fff;font-weight:700;margin:0 6px 6px 0;';
+    var listBox = h('div', { class: 'tcp-list', style: 'margin:6px 0;' });
+    var otherBox = h('div', { class: 'tcp-other', style: 'margin:6px 0;' });
+    var allBtn = h('button', { type: 'button', class: 'tcp-all', 'aria-pressed': 'false', style: BTN, onclick: function () { st.all = !st.all; refresh(); } }, 'alle Übungen');
+    var otherBtn = h('button', { type: 'button', class: 'tcp-other-btn', 'aria-pressed': 'false', style: BTN, onclick: function () { st.other = !st.other; refresh(); } }, 'Andere…');
+    var search = h('input', { type: 'text', class: 'tcp-q', autocomplete: 'off', placeholder: 'Übung suchen', 'aria-label': 'Übung suchen', style: 'min-height:44px;font-size:17px;padding:4px 8px;width:100%;box-sizing:border-box;',
+      oninput: function (/** @type {any} */ ev) { st.q = String(ev && ev.target ? ev.target.value : ''); refreshList(); } });
+    var freeInp = h('input', { type: 'text', class: 'tcp-free', autocomplete: 'off', placeholder: 'Name der Übung (Freitext)', 'aria-label': 'Name der Übung (Freitext)', style: 'min-height:44px;font-size:17px;padding:4px 8px;width:100%;box-sizing:border-box;',
+      oninput: function (/** @type {any} */ ev) { st.free = String(ev && ev.target ? ev.target.value : ''); } });
+    var freeBtn = h('button', { type: 'button', class: 'tcp-free-ok', style: BTN, onclick: function () { var v = st.free.trim(); if (v) o.onPick({ name: v, exerciseId: '', free: true }); } }, 'Name übernehmen');
+    el.appendChild(search); el.appendChild(h('div', { style: 'margin:6px 0 0;' }, [allBtn, otherBtn])); el.appendChild(listBox); el.appendChild(otherBox);
+    /** @param {any} n */
+    function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+    function refreshList() {
+      clear(listBox);
+      var c = o.catalog();
+      if (!c) { var er = error(); listBox.appendChild(h('p', { style: 'color:' + (er ? '#a33' : '#47515A') + ';font-size:14px;margin:4px 0;' }, er ? 'Übungsliste nicht geladen: ' + er + '. „Andere…“ für Freitext.' : 'Übungsliste wird geladen … oder „Andere…“ für Freitext.')); return; }
+      var type = o.type(), gym = o.gym();
+      var l = filterExercises(c, { type: type, gym: gym, all: st.all, q: st.q });
+      l.slice(0, MAX_LIST).forEach(function (x) {
+        listBox.appendChild(h('button', { type: 'button', class: 'tcp-ex', 'aria-label': x.name + (x.missing ? ' (nicht in diesem Gym)' : ''), style: BTN, onclick: function () { o.onPick({ name: x.name, exerciseId: x.exerciseId, free: false }); } }, x.name + (x.missing ? ' ⚠' : '')));
+      });
+      if (l.length > MAX_LIST) listBox.appendChild(h('p', { style: 'color:#47515A;font-size:14px;margin:4px 0;' }, (l.length - MAX_LIST) + ' weitere: Suche eingrenzen.'));
+      if (!l.length) listBox.appendChild(h('p', { style: 'color:#47515A;font-size:14px;margin:4px 0;' }, st.all ? 'Keine Treffer. „Andere…“ nimmt einen freien Namen.' : 'Keine Treffer für diese Einheit und dieses Gym. „alle Übungen“ oder „Andere…“ wählen.'));
+    }
+    function refresh() {
+      allBtn.setAttribute('aria-pressed', String(st.all)); allBtn.setAttribute('style', st.all ? BTN_ON : BTN);
+      otherBtn.setAttribute('aria-pressed', String(st.other)); otherBtn.setAttribute('style', st.other ? BTN_ON : BTN);
+      clear(otherBox);
+      if (st.other || !o.catalog()) { otherBox.appendChild(freeInp); otherBox.appendChild(freeBtn); otherBox.appendChild(h('p', { style: 'color:#47515A;font-size:14px;margin:4px 0;' }, 'Neu – Zuordnung später: wird so gespeichert, wie du es schreibst, und zählt erst nach der Zuordnung zum Wochenvolumen.')); }
+      refreshList();
+    }
+    refresh();
+    return { refresh: refresh };
+  }
+
+  return { load: load, get: get, reset: reset, error: error, mount: mount, stKey: stKey, typeKey: typeKey, weekdayType: weekdayType, filterExercises: filterExercises, templateFor: templateFor, lastWeights: lastWeights };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = TcPicker;

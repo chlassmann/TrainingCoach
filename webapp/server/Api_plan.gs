@@ -22,16 +22,30 @@ function api_planDay(params, clientVersion) {
   }, 'planDay');
 }
 
+/**
+ * The plan-shaped sheet inputs (PlanSessions with ISO dates, Exercises, ExerciseMuscle, GymEquipment, Gyms) as header-keyed objects. One reader for
+ * api_planDay, api_formCatalog and the jobs loader, so a changed row limit or date normalisation cannot drift between them.
+ * @param {any} ss @param {(d: Date) => string} fmt @param {string[]=} only keys to read (default all); the others come back as [] and their tabs are not read @returns {{templates:object[], exercises:object[], exerciseMuscle:object[], gymEquipment:object[], gyms:object[]}}
+ */
+function Api_readPlanInputs_(ss, fmt, only) {
+  var want = function (k) { return !only || only.indexOf(k) >= 0; };
+  var opt = function (name, n) { var sh = ss.getSheetByName(name); return sh ? Api_readTail_(sh, n) : { header: [], rows: [] }; };
+  var objs = function (t) { return t.header.length ? Rules.tableObjects(t) : []; };
+  return {
+    templates: want('templates') ? objs(opt('PlanSessions', API_PLAN_TEMPLATE_ROWS)).map(function (r) { r.Date = Rules.isoDateCell(r.Date, fmt); return r; }) : [],
+    exercises: want('exercises') ? objs(opt('Exercises', API_PLAN_CATALOGUE_ROWS)) : [], exerciseMuscle: want('exerciseMuscle') ? objs(opt('ExerciseMuscle', API_PLAN_MUSCLE_ROWS)) : [],
+    gymEquipment: want('gymEquipment') ? objs(opt('GymEquipment', 500)) : [], gyms: want('gyms') ? objs(opt('Gyms', 50)) : []
+  };
+}
+
 /** Reads the tabs, calls PlanCore.planDay. @returns {object} the planDay result plus gymId and timeBudgetMin (the effective inputs). */
 function ApiPlan_run_(ss, p) {
   var tz = ss.getSpreadsheetTimeZone();
   var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
   var opt = function (name, n) { var sh = ss.getSheetByName(name); return sh ? Api_readTail_(sh, n) : { header: [], rows: [] }; };
   var objs = function (t) { return t.header.length ? Rules.tableObjects(t) : []; };
-  var tpl = objs(opt('PlanSessions', API_PLAN_TEMPLATE_ROWS)).map(function (r) {
-    r.Date = Rules.isoDateCell(r.Date, fmt);
-    return r;
-  });
+  var pin = Api_readPlanInputs_(ss, fmt);
+  var tpl = pin.templates;
   var sets = opt('Sets', API_SETS_WINDOW_ROWS), sess = opt('Sessions', API_SESSIONS_WINDOW_ROWS);
   var params = Api_params_(opt('RuleParams', 500));
   var weekStart = Rules.weekOf(p.date);
@@ -67,8 +81,8 @@ function ApiPlan_run_(ss, p) {
 
   var input = {
     date: p.date, sessionType: p.sessionType || undefined, gymId: gymId, timeBudgetMin: budget, templates: tpl,
-    exercises: objs(opt('Exercises', API_PLAN_CATALOGUE_ROWS)), exerciseMuscle: objs(opt('ExerciseMuscle', API_PLAN_MUSCLE_ROWS)),
-    gymEquipment: objs(opt('GymEquipment', 500)), gyms: objs(opt('Gyms', 50)), prefs: objs(opt('Preferences', 200)),
+    exercises: pin.exercises, exerciseMuscle: pin.exerciseMuscle,
+    gymEquipment: pin.gymEquipment, gyms: pin.gyms, prefs: objs(opt('Preferences', 200)),
     coreGroups: ApiScreens_muscleGroups_(ss).filter(function (g) { return g.Core === true || String(g.Core).toUpperCase() === 'TRUE'; }).map(function (g) { return g.Muscle; }),
     weekRows: weekRows, accepted: Array.isArray(p.accepted) ? p.accepted : [],
     rules: { estimateMinutes: Rules.estimateMinutes, volumeWeek: Rules.volumeWeek, validatePlan: Rules.validatePlan, weekOf: Rules.weekOf }

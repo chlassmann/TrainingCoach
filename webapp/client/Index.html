@@ -127,6 +127,7 @@
 
 <?!= include('js/rules') ?>
 <?!= include('js/queue') ?>
+<?!= include('js/picker') ?>
 <?!= include('js/runner') ?>
 <?!= include('js/screens') ?>
 <?!= include('js/safety') ?>
@@ -239,7 +240,7 @@
     return { ok: true, msg: '' };
   }
   try { // the flow first: it hands the other modules their hooks (tab bar, gym/time chips, validation, step changes)
-    flow = TcFlow.init({ $: $, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, bootstrap: function () { return lastBoot; },
+    flow = TcFlow.init({ call: call, $: $, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, bootstrap: function () { return lastBoot; },
       runner: function () { return window.TcRunner; }, safety: function () { return window.TcSafety; }, screens: function () { return window.TcScreens; } });
   } catch (e) { flow = null; banner('init-flow', 'Navigation konnte nicht starten: ' + e.message, false); }
   [['TcRunner', 'runner'], ['TcScreens', 'screens'], ['TcSafety', 'safety'], ['TcShot', 'shot']].forEach(function (m) {

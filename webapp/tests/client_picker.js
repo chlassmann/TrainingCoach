@@ -1,0 +1,198 @@
+// @ts-check
+'use strict';
+/**
+ * D86 client tests: TcPicker (filter by session type AND gym, "alle" widening, unknown equipment visible, weekday split, template/last weights),
+ * Nachtrag helpers in TcScreens.__test (type chips, date bounds, template prefill, Satz + copy, exerciseId through buildRetroOps), and the
+ * flow gym chips from the catalogue. Usage: node tests/client_picker.js
+ */
+const assert = require('assert');
+const P = require('../client/picker.js');
+const S = require('../client/screens.js');
+const Flow = require('../client/flow.js');
+
+let failed = 0;
+/** @type {Array<[string, () => any]>} */ const queue = [];
+/** @param {string} name @param {() => any} fn */
+function test(name, fn) { queue.push([name, fn]); }
+
+const cat = {
+  gyms: [{ gymId: 'GYM_a', name: 'Alpha' }, { gymId: 'GYM_b', name: 'Beta' }],
+  sessionTypes: [{ key: 'pull', label: 'Pull' }, { key: 'legsa', label: 'Legs A' }],
+  exercises: [
+    { exerciseId: 'EX_row', name: 'Rudern', sessionTypes: ['pull'], availableAt: { GYM_a: true, GYM_b: true } },
+    { exerciseId: 'EX_lat', name: 'Latzug', sessionTypes: ['pull'], availableAt: { GYM_a: false, GYM_b: true } },
+    { exerciseId: 'EX_new', name: 'Neues Gerät', sessionTypes: ['pull'], availableAt: {} },
+    { exerciseId: 'EX_sq', name: 'Kniebeuge', sessionTypes: ['legsa'], availableAt: { GYM_a: true, GYM_b: true } },
+    { exerciseId: 'EX_x', name: 'Ohne Typ', sessionTypes: [], availableAt: { GYM_a: true } }
+  ],
+  templates: { 'pull|GYM_a': [{ exerciseId: 'EX_row', name: 'Rudern', sets: 3, reps: 8 }], 'pull|': [{ exerciseId: 'EX_lat', name: 'Latzug', sets: 2, reps: 10 }] }
+};
+/** @param {any} o */
+const ids = (o) => P.filterExercises(cat, o).map((x) => x.exerciseId);
+
+test('picker filter: type AND gym, unknown equipment stays visible', () => {
+  assert.deepStrictEqual(ids({ type: 'Pull', gym: 'GYM_a' }), ['EX_row', 'EX_new']);
+  assert.deepStrictEqual(ids({ type: 'pull', gym: 'GYM_b' }), ['EX_row', 'EX_lat', 'EX_new']);
+  assert.deepStrictEqual(ids({ type: 'Legs A', gym: 'GYM_a' }), ['EX_sq']);
+});
+test('picker "alle" widens and marks missing; search is token based', () => {
+  const all = P.filterExercises(cat, { type: 'pull', gym: 'GYM_a', all: true });
+  assert.strictEqual(all.length, 5);
+  assert.strictEqual(all.find((x) => x.exerciseId === 'EX_lat')?.missing, true);
+  assert.strictEqual(all.find((x) => x.exerciseId === 'EX_row')?.missing, false);
+  assert.deepStrictEqual(ids({ all: true, q: 'knie' }), ['EX_sq']);
+  assert.deepStrictEqual(ids({ type: 'pull', gym: 'GYM_b', q: 'lat xyz' }), []);
+  assert.deepStrictEqual(P.filterExercises(null, {}), []);
+});
+test('weekdayType: Fr Pull, Sa Push, So Legs A, Mo Upper, Mi Full Body, Di/Do none', () => {
+  const m = { '2026-11-06': 'pull', '2026-11-07': 'push', '2026-11-08': 'legsa', '2026-11-09': 'upper', '2026-11-10': '', '2026-11-11': 'fullbody', '2026-11-12': '' };
+  for (const [d, t] of Object.entries(m)) assert.strictEqual(P.weekdayType(d), t, d);
+  assert.strictEqual(P.weekdayType('bad'), '');
+});
+test('typeKey normalises spellings', () => {
+  assert.deepStrictEqual(['Legs A', 'LegsA', 'Lower A', 'Full Body', 'Lower B'].map(P.typeKey), ['legsa', 'legsa', 'legsa', 'fullbody', 'fullbody']);
+});
+test('templateFor: gym table, else generic, else null', () => {
+  assert.strictEqual(P.templateFor(cat, 'Pull', 'GYM_a')?.[0].exerciseId, 'EX_row');
+  assert.strictEqual(P.templateFor(cat, 'pull', 'GYM_b')?.[0].exerciseId, 'EX_lat');
+  assert.strictEqual(P.templateFor(cat, 'push', 'GYM_a'), null);
+});
+const boot = { last: { EX_row: { GYM_a: [{ Weight_Raw: '62,5' }, { Weight_Raw: '60' }, { Weight_Kg: 57.5 }] } } };
+test('lastWeights and prefillRetro: sets from template, reps prefilled, weight from last', () => {
+  assert.deepStrictEqual(P.lastWeights(boot, 'EX_row', 'GYM_a'), ['62,5', '60', '57,5']);
+  assert.deepStrictEqual(P.lastWeights(boot, 'EX_row', 'GYM_b'), []);
+  const rows = S.__test.prefillRetro(cat, boot, 'Pull', 'GYM_a');
+  assert.ok(rows);
+  assert.deepStrictEqual(rows.map((r) => [r.exerciseId, r.sets.length]), [['EX_row', 3]]);
+  assert.deepStrictEqual(rows[0].sets.map((/** @type {any} */ s) => [s.w, s.r, s.i]), [['62,5', '8', ''], ['60', '8', ''], ['57,5', '8', '']]);
+  const gen = S.__test.prefillRetro(cat, boot, 'Pull', 'GYM_b');
+  assert.deepStrictEqual(gen?.[0].sets.map((/** @type {any} */ s) => s.w), ['', '']);
+  assert.strictEqual(S.__test.prefillRetro(cat, boot, 'Push', 'GYM_a'), null);
+});
+test('Satz +: copies weight, reps and RIR; empty start when none', () => {
+  assert.deepStrictEqual(S.__test.nextRetroSet({ w: '60', r: '8', i: '2' }), { w: '60', r: '8', i: '2' });
+  assert.deepStrictEqual(S.__test.nextRetroSet(undefined), { w: '', r: '', i: '' });
+});
+test('date bounds: today and 26 weeks back; retroTypeOf maps catalogue keys to chips', () => {
+  assert.deepStrictEqual(S.__test.retroDateBounds('2026-11-12'), { min: '2026-05-14', max: '2026-11-12' });
+  assert.strictEqual(S.__test.retroTypeOf('legsa'), 'LegsA');
+  assert.strictEqual(S.__test.retroTypeOf('fullbody'), 'FullBody');
+  assert.strictEqual(S.__test.retroTypeOf(''), '');
+});
+test('buildRetroOps: a picked exerciseId wins over the alias lookup, free text stays unmapped', () => {
+  const r = S.__test.buildRetroOps({ date: '2026-11-07', type: 'Push', gym: 'GYM_a', min: '55', exs: [
+    { name: 'Rudern', exerciseId: 'EX_row', sets: [{ w: '60', r: '8', i: '2' }] },
+    { name: 'Eigene Übung', sets: [{ w: '10', r: '12', i: '1' }] }] }, '2026-11-12', {}, () => 0.5);
+  assert.ok(r.ok, r.err);
+  const sets = r.ops.filter((o) => o.type === 'set_add');
+  assert.strictEqual(sets[0].payload.exerciseId, 'EX_row');
+  assert.ok(!sets[1].payload.exerciseId);
+});
+test('flow gymOptions: catalogue gyms (last used first) else derived fallback', () => {
+  const o = Flow.logic.gymOptions(null, 'GYM_b', cat);
+  assert.deepStrictEqual(o.map((g) => [g.id, g.label, g.recent]), [['GYM_b', 'Beta', true], ['GYM_a', 'Alpha', false]]);
+  const fb = Flow.logic.gymOptions({ last: { EX_row: { GYM_a: [] } } }, '', null);
+  assert.deepStrictEqual(fb.map((g) => g.id), ['GYM_a']);
+});
+
+test('picker filter: type Other / empty / not in the catalogue skips the type filter, the gym filter stays', () => {
+  const all = ['EX_row', 'EX_new', 'EX_sq', 'EX_x'];
+  assert.deepStrictEqual(ids({ type: 'Other', gym: 'GYM_a' }), all);
+  assert.deepStrictEqual(ids({ type: '', gym: 'GYM_a' }), all);
+  assert.deepStrictEqual(ids({ type: 'Upper', gym: 'GYM_a' }), all, 'Upper has no template in this catalogue');
+  assert.deepStrictEqual(ids({ type: 'Other', gym: 'GYM_b' }), ['EX_row', 'EX_lat', 'EX_new', 'EX_sq', 'EX_x']);
+});
+test('D86 prefill is planned, not performed: untouchedPlanned lists prefilled exercises nobody touched', () => {
+  const rows = S.__test.prefillRetro(cat, boot, 'Pull', 'GYM_a');
+  assert.ok(rows);
+  assert.deepStrictEqual(S.__test.untouchedPlanned(rows), ['Rudern']);
+  rows[0].touched = true; // any edit or the "wie geplant" tap
+  assert.deepStrictEqual(S.__test.untouchedPlanned(rows), []);
+  assert.deepStrictEqual(S.__test.untouchedPlanned([{ name: 'Frei', sets: [] }]), [], 'picked or typed rows are never planned');
+});
+test('buildRetroOps drops a picked row (id, no values) instead of failing; typed name without sets still fails', () => {
+  const base = { date: '2026-11-07', type: 'Push', gym: 'GYM_a', min: '' };
+  const ok = S.__test.buildRetroOps(Object.assign({ exs: [{ name: 'Rudern', exerciseId: 'EX_row', sets: [{ w: '', r: '', i: '' }] }, { name: 'Latzug', exerciseId: 'EX_lat', sets: [{ w: '50', r: '8', i: '1' }] }] }, base), '2026-11-12', {}, () => 0.5);
+  assert.ok(ok.ok, ok.err); assert.strictEqual(ok.ops.filter((o) => o.type === 'set_add').length, 1);
+  const none = S.__test.buildRetroOps(Object.assign({ exs: [{ name: 'Rudern', exerciseId: 'EX_row', sets: [{ w: '', r: '', i: '' }] }] }, base), '2026-11-12', {}, () => 0.5);
+  assert.strictEqual(none.ok, false);
+  const typed = S.__test.buildRetroOps(Object.assign({ exs: [{ name: 'Eigene', sets: [{ w: '', r: '', i: '' }] }] }, base), '2026-11-12', {}, () => 0.5);
+  assert.ok(!typed.ok && /Satz/.test(typed.err));
+});
+test('RIR chips offer 0 to 5 and no empty chip (an empty RIR is rejected by validateHistEdit)', () => {
+  assert.deepStrictEqual(S.__test.RIR_CHIPS, ['0', '1', '2', '3', '4', '5']);
+  assert.strictEqual(S.__test.validateHistEdit({ weight: '60', reps: '8', rir: '' }).ok, false);
+  assert.strictEqual(S.__test.validateHistEdit({ weight: '60', reps: '8', rir: '0,5' }).ok, true);
+});
+test('date change to Di/Do: untouched prefill is cleared with the type; touched rows keep the previous type', () => {
+  const mk = (/** @type {boolean} */ touched) => { const exs = S.__test.prefillRetro(cat, boot, 'Pull', 'GYM_a') || []; exs[0].touched = touched; return { date: '2026-11-06', type: 'Pull', typeTouched: false, dirty: touched, exs }; };
+  const a = mk(false); S.__test.applyRetroDate(a, '2026-11-10');
+  assert.deepStrictEqual([a.date, a.type, a.exs.length], ['2026-11-10', '', 0]);
+  const b = mk(true); S.__test.applyRetroDate(b, '2026-11-10');
+  assert.deepStrictEqual([b.date, b.type, b.exs.length], ['2026-11-10', 'Pull', 1]);
+  const c = mk(false); S.__test.applyRetroDate(c, '2026-11-07');
+  assert.strictEqual(c.type, 'Push');
+  const d = mk(false); d.typeTouched = true; S.__test.applyRetroDate(d, '2026-11-10');
+  assert.strictEqual(d.type, 'Pull', 'a chosen type is never overwritten by the weekday');
+});
+
+test('prefillRetro takes the RIR from the template line; none stays empty', () => {
+  const c2 = JSON.parse(JSON.stringify(cat)); c2.templates['pull|GYM_a'][0].rir = 1;
+  assert.deepStrictEqual(S.__test.prefillRetro(c2, boot, 'Pull', 'GYM_a')?.[0].sets.map((/** @type {any} */ s) => s.i), ['1', '1', '1']);
+  assert.deepStrictEqual(S.__test.prefillRetro(cat, boot, 'Pull', 'GYM_a')?.[0].sets.map((/** @type {any} */ s) => s.i), ['', '', '']);
+});
+test('retroPrepare validates BEFORE the untouched-plan confirm: missing RIR is reported with the exercise name, confirm only when all valid', () => {
+  const base = { date: '2026-11-07', type: 'Pull', gym: 'GYM_a', min: '' };
+  const c2 = JSON.parse(JSON.stringify(cat)); c2.templates['pull|GYM_a'][0].rir = 1;
+  const bad = S.__test.prefillRetro(cat, boot, 'Pull', 'GYM_a') || [];
+  const r1 = S.__test.retroPrepare(Object.assign({ exs: bad }, base), '2026-11-12', {}, () => 0.5);
+  assert.ok(!r1.ok && /Rudern/.test(r1.err) && /RIR/.test(r1.err)); assert.deepStrictEqual(r1.confirm, []);
+  const good = S.__test.prefillRetro(c2, boot, 'Pull', 'GYM_a') || [];
+  const r2 = S.__test.retroPrepare(Object.assign({ exs: good }, base), '2026-11-12', {}, () => 0.5);
+  assert.ok(r2.ok, r2.err); assert.deepStrictEqual(r2.confirm, ['Rudern']);
+  good[0].touched = true;
+  assert.deepStrictEqual(S.__test.retroPrepare(Object.assign({ exs: good }, base), '2026-11-12', {}, () => 0.5).confirm, []);
+});
+
+test('lastWeights keeps positions: set n gets weight n, a missing weight stays empty', () => {
+  const b = { last: { EX_row: { GYM_a: [{ Weight_Raw: '60' }, {}, { Weight_Raw: '55' }] } } };
+  assert.deepStrictEqual(P.lastWeights(b, 'EX_row', 'GYM_a'), ['60', '', '55']);
+  const rows = S.__test.prefillRetro(cat, b, 'Pull', 'GYM_a') || [];
+  assert.deepStrictEqual(rows[0].sets.map((/** @type {any} */ s) => s.w), ['60', '', '55']);
+});
+test('clearUntouchedPlanned: a type/gym without template clears untouched planned rows, touched rows stay', () => {
+  const a = { dirty: false, exs: S.__test.prefillRetro(cat, boot, 'Pull', 'GYM_a') || [] };
+  S.__test.clearUntouchedPlanned(a); assert.strictEqual(a.exs.length, 0);
+  const b = { dirty: true, exs: S.__test.prefillRetro(cat, boot, 'Pull', 'GYM_a') || [] }; b.exs[0].touched = true;
+  S.__test.clearUntouchedPlanned(b); assert.strictEqual(b.exs.length, 1);
+});
+test('applyRetroDate with touched rows: the new type is only proposed (returned), the old type and rows stay until confirmed', () => {
+  const exs = S.__test.prefillRetro(cat, boot, 'Pull', 'GYM_a') || []; exs[0].touched = true;
+  const f = { date: '2026-11-06', type: 'Pull', typeTouched: false, dirty: true, exs };
+  assert.strictEqual(S.__test.applyRetroDate(f, '2026-11-07'), 'Push');
+  assert.deepStrictEqual([f.date, f.type, f.exs.length], ['2026-11-07', 'Pull', 1]);
+  assert.strictEqual(S.__test.applyRetroDate(f, '2026-11-13'), '', 'same type: nothing to confirm');
+});
+test('catalogue load failure: cached for 60 s (no refetch), error exposed for the form, retry afterwards, success clears it', async () => {
+  P.reset(null);
+  let calls = 0, now = 1000, ok = false;
+  const ctx = { now: () => now, call: () => { calls++; return Promise.resolve(ok ? { ok: true, data: cat } : { ok: false, err: { code: 'BUNDLE_STALE', msg: 'alle dist-Dateien hochladen' } }); } };
+  await P.load(ctx); await P.load(ctx);
+  assert.strictEqual(calls, 1); assert.ok(/BUNDLE_STALE/.test(P.error()) && /dist/.test(P.error()));
+  now += 61000; ok = true; await P.load(ctx);
+  assert.strictEqual(calls, 2); assert.strictEqual(P.error(), ''); assert.ok(P.get());
+  P.reset(null);
+});
+test('runner typeHtml highlights the chip of an alias type (Lower A -> Legs A)', () => {
+  /** @type {any} */ (globalThis).TcPicker = P; const R = require('../client/runner.js');
+  const html = R.logic.typeHtml([{ key: 'pull', label: 'Pull' }, { key: 'legsa', label: 'Legs A' }], 'Lower A');
+  assert.ok(/data-k="legsa" class="on"/.test(html) && !/data-k="pull" class="on"/.test(html)); delete /** @type {any} */ (globalThis).TcPicker;
+});
+
+(async () => {
+  for (const [name, fn] of queue) {
+    try { await fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name); console.log(e instanceof Error ? e.stack : e); }
+  }
+  console.log(failed ? failed + ' FAILED' : 'client_picker: all passed');
+  process.exit(failed ? 1 : 0);
+})();

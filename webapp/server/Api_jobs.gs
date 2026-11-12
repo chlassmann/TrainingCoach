@@ -158,14 +158,15 @@ function ApiJobs_loadRaw_(ss, p) {
   var ki = ct.header.indexOf('Key'), vi2 = ct.header.indexOf('Value');
   if (ki >= 0 && vi2 >= 0) ct.rows.forEach(function (r) { cycle[String(r[ki])] = r[vi2]; });
   var gate = AgentsCore.parseGate(cycle.Gate_State); // fails CLOSED: a missing/garbled Gate_State is mode 'unknown' and blocks the planner (D7)
-  var gyms = objs(opt('Gyms', 50));
+  var pin = Api_readPlanInputs_(ss, fmt, ['templates', 'exercises', 'exerciseMuscle', 'gyms']); // exactly the tabs this loader read before (no GymEquipment)
+  var gyms = pin.gyms;
   var gym = null;
   gyms.forEach(function (g) { if (String(g.Gym_ID) === String(p.gymId || '')) gym = g; });
-  var templates = objs(opt('PlanSessions', 500)).map(function (r) { r.Date = Rules.isoDateCell(r.Date, fmt); return r; });
+  var templates = pin.templates;
   var findings = (Array.isArray(p.findings) ? p.findings : []).slice(0, 8).map(function (f) { return { rule: String(f.rule || '').slice(0, 40), fix: String(f.fix || '').slice(0, 160) }; });
   return {
     raw: {
-      date: p.date, params: ruleParams, prefs: objs(opt('Preferences', 200)), exercises: objs(opt('Exercises', 1000)), muscles: objs(opt('ExerciseMuscle', 3000)),
+      date: p.date, params: ruleParams, prefs: objs(opt('Preferences', 200)), exercises: pin.exercises, muscles: pin.exerciseMuscle,
       gym: gym, gymId: p.gymId, sessionType: p.sessionType, templates: templates, weekVolume: weekVolume, coreGroups: coreGroups, readiness: p.readiness,
       timeBudgetMin: p.timeBudgetMin, gate: gate, deload: p.deload === true, revisionFindings: findings
     },

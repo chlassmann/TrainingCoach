@@ -218,12 +218,76 @@ var TcScreens = (function () {
     return new Date(Date.parse(iso + 'T00:00:00Z')).toISOString().slice(0, 10) === iso ? iso : '';
   }
 
+  /** @returns {string} the runner's localStorage key of the last used gym (one source, not a copy) */
+  function gymKey() { var g = /** @type {any} */ (globalThis); return String((g.TcRunner || require('./runner.js')).GYM_KEY); }
+  /** @returns {any} the shared picker/catalogue module (global in the browser, require under Node) */
+  function picker() { var g = /** @type {any} */ (globalThis); return g.TcPicker || require('./picker.js'); }
+  /** Catalogue type key (pull, push, legsa, upper, fullbody, other) -> the RETRO_TYPES value the session_start carries, '' when none. @param {string} key @returns {string} */
+  function retroTypeOf(key) {
+    var k = picker().typeKey(key);
+    for (var i = 0; i < RETRO_TYPES.length; i++) if (picker().typeKey(RETRO_TYPES[i][0]) === k) return RETRO_TYPES[i][0];
+    return '';
+  }
+  /** Bounds of the date input: today and today minus HIST_MAX_WEEKS_BACK weeks (never looser than the buildRetroOps check). @param {string} today @returns {{min:string, max:string}} */
+  function retroDateBounds(today) { return { min: addWeeks(today, -HIST_MAX_WEEKS_BACK), max: today }; }
+  /**
+   * Exercises of the template for type + gym as form rows: one row per planned set, reps = the template's lower rep bound, weight = the weight of the
+   * same set at that gym last time (else the last known set, else empty), RIR empty. null when the catalogue has no template for the pair.
+   * @param {any} cat catalogue @param {any} boot bootstrap data @param {string} type RETRO_TYPES value @param {string} gym gym id
+   * @returns {Array<{name:string, exerciseId:string, sets:Array<{w:string, r:string, i:string}>, planned:boolean, touched:boolean}>|null}
+   */
+  function prefillRetro(cat, boot, type, gym) {
+    var P = picker();
+    var lines = P.templateFor(cat, type, gym);
+    if (!lines) return null;
+    return lines.map(function (/** @type {any} */ l) {
+      var lw = P.lastWeights(boot, l.exerciseId, gym);
+      var sets = [];
+      for (var i = 0; i < Math.max(1, Math.min(20, Number(l.sets) || 1)); i++) sets.push({ w: lw.length ? (lw[i] != null ? lw[i] : lw[lw.length - 1]) : '', r: l.reps ? String(l.reps) : '', i: l.rir != null && l.rir >= 0 && l.rir <= 5 ? String(l.rir) : '' });
+      return { name: l.name, exerciseId: l.exerciseId, sets: sets, planned: true, touched: false };
+    });
+  }
+  /**
+   * Save gate: validate FIRST (a missing RIR is reported with the exercise name), and only a fully valid form asks about untouched plan values.
+   * @param {any} f form (date, type, gym, min, exs) @param {string} today @param {Record<string,string>|null} alias @param {() => number} random
+   * @returns {{ok:boolean, err:string, sessionId:string, date:string, ops:Array<{type:string, payload:any}>, confirm:string[]}}
+   */
+  function retroPrepare(f, today, alias, random) {
+    var r = buildRetroOps({ date: f.date, type: f.type, gym: f.gym, min: f.min, exs: f.exs }, today, alias, random);
+    var named = f.exs.filter(function (/** @type {any} */ e) { return e.sets.some(function (/** @type {any} */ s) { return s.w.trim() || s.r.trim() || s.i.trim(); }); });
+    return Object.assign({ confirm: /** @type {string[]} */ ([]) }, r, { confirm: r.ok ? untouchedPlanned(named) : /** @type {string[]} */ ([]) });
+  }
+  /** RIR chips of the Nachtrag form. An empty RIR is rejected by validateHistEdit, so there is no empty chip; "andere" opens the text field for half values. */
+  var RIR_CHIPS = ['0', '1', '2', '3', '4', '5'];
+  /** Prefilled exercises nobody edited or confirmed ("wie geplant"): planned values must not be logged silently as performed. @param {any[]} exs @returns {string[]} names */
+  function untouchedPlanned(exs) { return (exs || []).filter(function (e) { return e && e.planned && !e.touched; }).map(function (e) { return String(e.name || ''); }); }
+  /** @param {any} f @returns {boolean} true when every exercise of the form is an untouched prefill (or there are none) */
+  function onlyUntouchedPlanned(f) { return !f.dirty && f.exs.every(function (/** @type {any} */ e) { return e.planned && !e.touched; }); }
+  /** No template for the new type/gym: untouched planned rows would be stale, so they go; rows the user touched stay. @param {any} f */
+  function clearUntouchedPlanned(f) { if (onlyUntouchedPlanned(f)) f.exs = []; }
+  /**
+   * The date input changed: set the date; the weekday proposes the type unless the user chose one. Untouched rows follow the type silently; a weekday
+   * without a session (Di/Do) clears an untouched prefill with the type. With touched rows nothing is replaced here: the proposed type is RETURNED and the
+   * caller asks (inline confirm) before switching; '' = nothing to ask. @param {any} f @param {string} iso @returns {string} proposed type needing confirmation or ''
+   */
+  function applyRetroDate(f, iso) {
+    f.date = iso;
+    if (f.typeTouched) return '';
+    var nt = retroTypeOf(picker().weekdayType(iso));
+    if (nt === f.type) return '';
+    if (!onlyUntouchedPlanned(f)) return nt; // touched rows (Di/Do: nt is '' and the previous type simply stays)
+    f.type = nt; if (!nt) f.exs = [];
+    return '';
+  }
+  /** "Satz +": the new set starts with the previous set's weight, reps and RIR. @param {{w:string,r:string,i:string}|undefined} last @returns {{w:string,r:string,i:string}} */
+  function nextRetroSet(last) { return { w: last ? last.w : '', r: last ? last.r : '', i: last ? last.i : '' }; }
+
   /**
    * Retroactive session (phone forgotten): the form -> ordered ops session_start, set_add per set, session_finish (retro). Pure; the caller enqueues in order.
    * Independent of today: the date is the chosen one (never later than today, at most HIST_MAX_WEEKS_BACK weeks back), no readiness, no plan, and the finish
    * carries retro:true so the server does not start the follow-up plan job. Exercise names resolve through the alias map exactly like "+ Übung" in the
    * runner; an unknown name is stored as typed with exerciseId '' (unmapped, counted after assignment). Block_Week stays empty (not derivable on the client).
-   * @param {{date:string, type:string, gym:string, min:string, exs:Array<{name:string, sets:Array<{w:string, r:string, i:string}>}>}} f
+   * @param {{date:string, type:string, gym:string, min:string, exs:Array<{name:string, exerciseId?:string, sets:Array<{w:string, r:string, i:string}>}>}} f
    * @param {string} today ISO @param {Record<string,string>|null} alias lower-case name -> Exercise_ID @param {() => number} random
    * @returns {{ok:boolean, err:string, sessionId:string, date:string, ops:Array<{type:string, payload:any}>}}
    */
@@ -240,7 +304,7 @@ var TcScreens = (function () {
     var min = minRaw === '' ? null : num(minRaw);
     if (minRaw !== '' && (min === null || min !== min || !Number.isInteger(min) || min < 0 || min > 600)) return fail('Dauer: ganze Minuten von 0 bis 600 (oder leer lassen).');
     if (f.exs.length > 99) return fail('Höchstens 99 Übungen pro Nachtrag.');
-    var exs = f.exs.filter(function (e) { return String(e.name || '').trim() !== '' || e.sets.some(function (s) { return s.w.trim() || s.r.trim() || s.i.trim(); }); });
+    var exs = f.exs.filter(function (e) { return e.sets.some(function (s) { return s.w.trim() || s.r.trim() || s.i.trim(); }) || (String(e.name || '').trim() !== '' && !e.exerciseId); }); // a picked row (id) without values is dropped; a typed name without values still reports the missing set
     if (!exs.length) return fail('Mindestens eine Übung mit einem Satz eintragen.');
     var rid = function (/** @type {number} */ n) { var a = 'abcdefghijklmnopqrstuvwxyz0123456789', o = ''; for (var i = 0; i < n; i++) o += a.charAt(Math.floor(random() * a.length)); return o; };
     var sessionId = 'SES-' + date + '-' + rid(5);
@@ -249,7 +313,7 @@ var TcScreens = (function () {
       var name = String(exs[x].name || '').trim();
       if (!name) return fail('Übung ' + (x + 1) + ': Name fehlt.');
       var key = name.toLowerCase();
-      var hit = alias && Object.prototype.hasOwnProperty.call(alias, key) ? String(alias[key]) : '';
+      var hit = exs[x].exerciseId ? String(exs[x].exerciseId) : (alias && Object.prototype.hasOwnProperty.call(alias, key) ? String(alias[key]) : ''); // a picked catalogue exercise carries its id: no name lookup
       var sets = exs[x].sets.filter(function (s) { return s.w.trim() || s.r.trim() || s.i.trim(); });
       if (!sets.length) return fail(name + ': mindestens ein Satz.');
       if (sets.length > 50) return fail(name + ': höchstens 50 Sätze.');
@@ -576,12 +640,45 @@ var TcScreens = (function () {
     /** @param {string} id @returns {string} */
     function gymName(id) { var g = String(id || '').replace(/^GYM[_-]/i, ''); return g ? g.charAt(0).toUpperCase() + g.slice(1) : String(id || ''); }
     // ---- Einheit nachtragen (retroactive session) ----
+    /** @returns {string} the last used gym id (written by the runner) or '' */
+    function lastGymId() { var g = ''; try { g = String(ctx.lsGet(gymKey()) || ''); } catch { /* storage blocked */ } return GYM_ID_RE.test(g) ? g : ''; }
+    /** @returns {any} the form catalogue loaded so far (D86), or null */
+    function catalog() { return picker().get(); }
+    /** @param {any} f @returns {string} the gym id the form currently stands on ('' = none/invalid) */
+    function retroGym(f) { var g = f.gym === '__other' ? String(f.gymOther || '').trim() : f.gym; return GYM_ID_RE.test(g || '') ? g : ''; }
+    /**
+     * Type or gym or date changed: fill the exercises from the template of type + gym. Untouched rows are replaced silently; rows the user already
+     * edited are replaced only after a confirmation (ctx.confirm, else window.confirm; neither available = keep the user's rows).
+     * @param {any} f
+     */
+    function autoPrefill(f) {
+      var gym = retroGym(f);
+      if (!f.type || !gym) return;
+      var rows = prefillRetro(catalog(), ctx.bootstrap(), f.type, gym);
+      if (!rows) { clearUntouchedPlanned(f); return; }
+      if (!onlyUntouchedPlanned(f) && f.exs.length) { // the user's edits: replace only after an inline confirm in the form (no window.confirm)
+        f.ask = { msg: 'Übungen aus der Vorlage übernehmen? Deine bisherigen Eingaben werden ersetzt.', yes: 'Übernehmen', no: 'Behalten', onYes: function () { f.exs = rows; f.dirty = false; f.picking = false; } };
+        return;
+      }
+      f.exs = rows; f.dirty = false; f.picking = false;
+    }
+    /** A late catalogue must not rebuild the form under the user's fingers: while a text field has focus, redraw after it loses focus (search text and caret survive). */
+    function renderWhenIdle() {
+      var doc = /** @type {any} */ (globalThis).document, ae = doc && doc.activeElement;
+      var typing = ae && /^(INPUT|TEXTAREA)$/i.test(String(ae.tagName || '')) && root.contains && root.contains(ae);
+      if (!typing) { render(); return; }
+      ae.addEventListener('blur', function () { if (st.hist.add) render(); }, { once: true });
+    }
     /** @returns {any} */
     function blankRetro() {
       var y = addDays(today(), -1);
-      return { date: deDate(y), type: '', gym: '', gymOther: '', min: '', exs: [{ name: '', sets: [{ w: '', r: '', i: '' }] }], err: '' };
+      var f = { date: y, type: retroTypeOf(picker().weekdayType(y)), typeTouched: false, gym: lastGymId(), gymOther: '', min: '', exs: /** @type {any[]} */ ([]), dirty: false, picking: false, err: '' };
+      autoPrefill(f);
+      // the catalogue loads lazily once per page; when it arrives an untouched form gets its template
+      Promise.resolve(picker().load(ctx)).then(function () { if (st.hist.add === f) { if (!f.exs.length && !f.dirty) autoPrefill(f); renderWhenIdle(); } }, function () { /* offline: free text path stays */ });
+      return f;
     }
-    /** Gym ids the app already knows (last used / logged history), never hard-coded. @returns {string[]} */
+    /** Gym ids the app already knows (last used / logged history), never hard-coded: only the fallback while the catalogue is not loaded. @returns {string[]} */
     function knownGyms() {
       var ids = /** @type {string[]} */ ([]);
       var add = function (/** @type {any} */ id) { var g = String(id || '').trim(); if (GYM_ID_RE.test(g) && ids.indexOf(g) < 0) ids.push(g); };
@@ -591,12 +688,22 @@ var TcScreens = (function () {
       if (last && typeof last === 'object') Object.keys(last).forEach(function (e) { var per = last[e]; if (per && typeof per === 'object') Object.keys(per).sort().forEach(add); });
       return ids;
     }
+    /** Gym chips: the Gyms sheet (catalogue) when loaded, else the derivation above. @returns {Array<{id:string,label:string}>} */
+    function gymChoices() {
+      var c = catalog();
+      if (c && Array.isArray(c.gyms) && c.gyms.length) return c.gyms.filter(function (/** @type {any} */ g) { return GYM_ID_RE.test(String(g.gymId)); }).map(function (/** @type {any} */ g) { return { id: String(g.gymId), label: String(g.name || gymName(g.gymId)) }; });
+      return knownGyms().map(function (g) { return { id: g, label: gymName(g) }; });
+    }
     function retroSave() {
       var f = st.hist.add; if (!f) return;
       var boot = /** @type {any} */ (ctx.bootstrap());
       var gym = f.gym === '__other' ? f.gymOther : f.gym;
-      var r = buildRetroOps({ date: f.date, type: f.type, gym: gym, min: f.min, exs: f.exs }, today(), (boot && boot.exerciseAlias) || null, Math.random);
+      var r = retroPrepare({ date: f.date, type: f.type, gym: gym, min: f.min, exs: f.exs }, today(), (boot && boot.exerciseAlias) || null, Math.random);
       if (!r.ok) { f.err = r.err; render(); return; }
+      if (r.confirm.length && !f.askedPlan) { // valid, but prefilled from the plan and never edited or confirmed: ask INLINE before it is logged as performed
+        f.ask = { msg: 'Unverändert aus Plan: ' + r.confirm.join(', ') + ' – so speichern?', yes: 'So speichern', no: 'Zurück', onYes: function () { f.askedPlan = true; retroSave(); } };
+        render(); return;
+      }
       r.ops.forEach(function (o) { ctx.queue.enqueue(o.type, o.payload); });
       if (ctx.kick) ctx.kick();
       st.hist.add = null; st.hist.dirtyWeek = st.hist.weekStart = weekOfIso(r.date); st.hist.data = null; st.hist.open = r.sessionId; st.hist.editing = null;
@@ -605,6 +712,7 @@ var TcScreens = (function () {
     }
     function renderRetro() {
       var f = st.hist.add;
+      var bounds = retroDateBounds(today());
       var box = function (/** @type {string} */ label, /** @type {string} */ key, /** @type {string} */ mode, /** @type {number} */ w) {
         return h('label', { style: 'display:flex;flex-direction:column;font-size:14px;gap:2px;' }, [label,
           h('input', { type: 'text', inputmode: mode, value: f[key], 'aria-label': label, style: 'min-height:44px;font-size:17px;width:' + w + 'px;padding:4px 8px;', oninput: function (/** @type {any} */ ev) { f[key] = ev.target.value; } })]);
@@ -612,31 +720,65 @@ var TcScreens = (function () {
       var chip = function (/** @type {string} */ label, /** @type {boolean} */ on, /** @type {() => void} */ fn) {
         return h('button', { type: 'button', 'aria-pressed': on ? 'true' : 'false', style: on ? BTN_ON : BTN, onclick: fn }, label);
       };
-      var gyms = knownGyms();
-      var kids = [h('strong', null, 'Einheit nachtragen'), note('Für eine Einheit, die du nicht live erfasst hast. Heutige Einheit und Plan bleiben unberührt.'),
-        h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:6px 0;' }, [box('Datum', 'date', 'numeric', 130), box('Dauer (Min., optional)', 'min', 'numeric', 90)]),
+      var dateBox = h('label', { style: 'display:flex;flex-direction:column;font-size:14px;gap:2px;' }, ['Datum',
+        h('input', { type: 'date', min: bounds.min, max: bounds.max, value: f.date, 'aria-label': 'Datum', style: 'min-height:44px;font-size:17px;padding:4px 8px;', onchange: function (/** @type {any} */ ev) {
+          var v = String(ev && ev.target ? ev.target.value : '');
+          if (!parseDateInput(v)) return; // cleared or half-typed: keep the last good date
+          var pend = applyRetroDate(f, v); // Fr Pull, Sa Push, So Legs A, Mo Upper, Mi Full Body, Di/Do none
+          if (pend) f.ask = { msg: 'Einheitstyp für diesen Wochentag auf „' + pend + '“ wechseln? Deine Eingaben werden ersetzt.', yes: 'Wechseln', no: 'Behalten', onYes: function () { f.type = pend; f.exs = []; f.dirty = false; autoPrefill(f); } };
+          else autoPrefill(f);
+          render();
+        } })]);
+      var gyms = gymChoices();
+      if (f.gym && f.gym !== '__other' && !gyms.some(function (g) { return g.id === f.gym; })) gyms.unshift({ id: f.gym, label: gymName(f.gym) });
+      var askBox = f.ask ? h('div', { role: 'alertdialog', 'aria-label': f.ask.msg, style: 'margin:8px 0;padding:10px;border:2px solid #101418;border-radius:10px;background:#fff7e0;' }, [
+        h('p', { style: 'margin:0 0 8px;font-weight:600;' }, f.ask.msg),
+        h('div', { style: 'display:flex;gap:8px;' }, [
+          h('button', { type: 'button', style: BTN_ON, onclick: function () { var a = f.ask; f.ask = null; a.onYes(); render(); } }, f.ask.yes),
+          h('button', { type: 'button', style: BTN, onclick: function () { f.ask = null; render(); } }, f.ask.no)])]) : null;
+      var kids = [h('strong', null, 'Einheit nachtragen'), askBox, note('Für eine Einheit, die du nicht live erfasst hast. Heutige Einheit und Plan bleiben unberührt.'),
+        h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:6px 0;' }, [dateBox, box('Dauer (Min., optional)', 'min', 'numeric', 90)]),
         h('div', { style: MUTED }, 'Einheitstyp'),
-        h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 8px;' }, RETRO_TYPES.map(function (t) { return chip(t[1], f.type === t[0], function () { f.type = t[0]; render(); }); })),
+        h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 8px;' }, RETRO_TYPES.map(function (t) { return chip(t[1], f.type === t[0], function () { f.type = t[0]; f.typeTouched = true; autoPrefill(f); render(); }); })),
         h('div', { style: MUTED }, 'Gym'),
-        h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 8px;' }, gyms.map(function (g) { return chip(gymName(g), f.gym === g, function () { f.gym = g; render(); }); })
+        h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 8px;' }, gyms.map(function (g) { return chip(g.label, f.gym === g.id, function () { f.gym = g.id; autoPrefill(f); render(); }); })
           .concat([chip('Anderes Gym', f.gym === '__other', function () { f.gym = '__other'; render(); })])),
         f.gym === '__other' ? h('div', { style: 'margin:0 0 8px;' }, [box('Gym-ID', 'gymOther', 'text', 200)]) : null];
       f.exs.forEach(function (/** @type {any} */ ex, /** @type {number} */ xi) {
         var alias = /** @type {any} */ (ctx.bootstrap()) && /** @type {any} */ (ctx.bootstrap()).exerciseAlias;
         var nm = String(ex.name || '').trim();
-        var known = !!nm && alias && Object.prototype.hasOwnProperty.call(alias, nm.toLowerCase());
+        var known = !!ex.exerciseId || (!!nm && alias && Object.prototype.hasOwnProperty.call(alias, nm.toLowerCase()));
         kids.push(h('div', { style: 'margin:10px 0 4px;padding:8px;background:#f4f6fa;border-radius:8px;' }, [
-          h('label', { style: 'display:flex;flex-direction:column;font-size:14px;gap:2px;' }, ['Übung ' + (xi + 1),
-            h('input', { type: 'text', value: ex.name, 'aria-label': 'Übung ' + (xi + 1), style: 'min-height:44px;font-size:17px;padding:4px 8px;', onchange: function (/** @type {any} */ ev) { ex.name = ev.target.value; render(); }, oninput: function (/** @type {any} */ ev) { ex.name = ev.target.value; } })]),
+          h('div', { style: 'display:flex;align-items:center;gap:8px;' }, [h('strong', { style: 'flex:1;' }, 'Übung ' + (xi + 1) + ': ' + nm),
+            h('button', { type: 'button', style: BTN, 'aria-label': 'Übung ' + (xi + 1) + ' entfernen', onclick: function () { f.exs.splice(xi, 1); f.dirty = true; render(); } }, 'Entfernen')]),
           nm && !known ? note('Neu – Zuordnung später: wird so gespeichert, wie du es schreibst, und zählt erst nach der Zuordnung zum Wochenvolumen.') : null,
         ].concat(ex.sets.map(function (/** @type {any} */ s, /** @type {number} */ si) {
           var cell = function (/** @type {string} */ label, /** @type {string} */ key, /** @type {string} */ mode) {
-            return h('input', { type: 'text', inputmode: mode, value: s[key], placeholder: label, 'aria-label': label + ' Satz ' + (si + 1) + ' Übung ' + (xi + 1), style: 'min-height:44px;font-size:17px;width:78px;padding:4px 8px;', oninput: function (/** @type {any} */ ev) { s[key] = ev.target.value; } });
+            return h('input', { type: 'text', inputmode: mode, value: s[key], placeholder: label, 'aria-label': label + ' Satz ' + (si + 1) + ' Übung ' + (xi + 1), style: 'min-height:44px;font-size:17px;width:78px;padding:4px 8px;', oninput: function (/** @type {any} */ ev) { s[key] = ev.target.value; f.dirty = true; ex.touched = true; } });
           };
-          return h('div', { style: 'display:flex;gap:8px;align-items:center;margin:6px 0 0;' }, [h('span', { style: 'min-width:20px;' }, String(si + 1)), cell('Gewicht', 'w', 'decimal'), cell('Wdh.', 'r', 'numeric'), cell('RIR', 'i', 'decimal')]);
-        })).concat([h('div', { style: 'margin-top:6px;' }, [h('button', { type: 'button', style: BTN, onclick: function () { var l = ex.sets[ex.sets.length - 1]; ex.sets.push({ w: l ? l.w : '', r: '', i: '' }); render(); } }, 'Satz +')])])));
+          var rirChips = RIR_CHIPS.map(function (v) {
+            return h('button', { type: 'button', 'aria-pressed': s.i === v ? 'true' : 'false', 'aria-label': 'RIR ' + (v === '' ? 'leer' : v) + ' Satz ' + (si + 1) + ' Übung ' + (xi + 1),
+              style: (s.i === v ? BTN_ON : BTN) + 'min-width:44px;padding:6px 8px;', onclick: function () { s.i = v; s.iFree = false; f.dirty = true; ex.touched = true; render(); } }, v);
+          });
+          var freeRir = s.iFree || (s.i !== '' && RIR_CHIPS.indexOf(s.i) < 0);
+          rirChips.push(h('button', { type: 'button', 'aria-pressed': freeRir ? 'true' : 'false', 'aria-label': 'RIR andere Satz ' + (si + 1) + ' Übung ' + (xi + 1), style: (freeRir ? BTN_ON : BTN) + 'padding:6px 10px;', onclick: function () { s.iFree = true; render(); } }, 'andere'));
+          if (freeRir) rirChips.push(cell('RIR (z. B. 0,5)', 'i', 'decimal'));
+          return h('div', { style: 'margin:6px 0 0;' }, [
+            h('div', { style: 'display:flex;gap:8px;align-items:center;' }, [h('span', { style: 'min-width:20px;' }, String(si + 1)), cell('Gewicht', 'w', 'decimal'), cell('Wdh.', 'r', 'numeric')]),
+            h('div', { style: 'display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin:4px 0 0 28px;' }, [h('span', { style: MUTED }, 'RIR')].concat(rirChips))]);
+        })).concat([h('div', { style: 'margin-top:6px;display:flex;gap:8px;' }, [
+          h('button', { type: 'button', style: BTN, onclick: function () { ex.sets.push(nextRetroSet(ex.sets[ex.sets.length - 1])); f.dirty = true; ex.touched = true; render(); } }, 'Satz +'),
+          ex.sets.length > 1 ? h('button', { type: 'button', style: BTN, 'aria-label': 'Letzten Satz von Übung ' + (xi + 1) + ' entfernen', onclick: function () { ex.sets.pop(); f.dirty = true; ex.touched = true; render(); } }, 'Satz −') : null,
+          ex.planned && !ex.touched ? h('button', { type: 'button', style: BTN, 'aria-label': 'Übung ' + (xi + 1) + ' wie geplant bestätigen', onclick: function () { ex.touched = true; render(); } }, '✓ wie geplant') : null])])));
       });
-      kids.push(h('button', { type: 'button', style: BTN + 'margin:6px 0;', onclick: function () { f.exs.push({ name: '', sets: [{ w: '', r: '', i: '' }] }); render(); } }, 'Übung +'));
+      if (f.picking || !f.exs.length) {
+        var box2 = h('div', { style: 'margin:8px 0;padding:8px;border:1px dashed #6c757d;border-radius:8px;' }, [h('div', { style: MUTED }, f.exs.length ? 'Übung hinzufügen' : 'Übung wählen')]);
+        picker().mount(box2, { catalog: catalog, type: function () { return f.type; }, gym: function () { return retroGym(f); }, onPick: function (/** @type {any} */ sel) {
+          var lw = sel.exerciseId ? picker().lastWeights(ctx.bootstrap(), sel.exerciseId, retroGym(f)) : [];
+          f.exs.push({ name: sel.name, exerciseId: sel.exerciseId, sets: [{ w: lw.length ? lw[0] : '', r: '', i: '' }] }); f.dirty = true; f.picking = false; render();
+        } });
+        kids.push(box2);
+      } else kids.push(h('button', { type: 'button', style: BTN + 'margin:6px 0;', onclick: function () { f.picking = true; render(); } }, 'Übung +'));
       if (f.err) kids.push(note(f.err, '#a33'));
       kids.push(h('div', { style: 'display:flex;gap:8px;margin-top:8px;' }, [
         h('button', { type: 'button', style: BTN_ON, onclick: retroSave }, 'Nachtrag speichern'),
@@ -825,6 +967,6 @@ var TcScreens = (function () {
     /** @type {((tab:string)=>void)|undefined} */ showTab: undefined,
     /** @type {(()=>string)|undefined} */ bodyDue: undefined,
     checkBody: checkBody, // the one body check: TcShot gets it as ctx.validateBody (drift-tested against ScreensCore.validateBodyWeek)
-    __test: { buildRetroOps: buildRetroOps, parseDateInput: parseDateInput, histSetText: histSetText, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
+    __test: { buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, nextRetroSet: nextRetroSet, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcScreens;

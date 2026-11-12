@@ -82,7 +82,7 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
     const stub = () => ({});
     const ctx = vm.createContext({ console, Logger: { log() {} }, SpreadsheetApp: stub(), PropertiesService: stub(), LockService: stub(), CacheService: stub(), Session: stub(), HtmlService: stub(), ContentService: stub(), DriveApp: stub(), Utilities: stub() });
     for (const f of fs.readdirSync(DIST).filter((n) => n.endsWith('.gs')).sort()) vm.runInContext(read(f), ctx, { filename: f });
-    assert.ok(vm.runInContext("typeof Rules === 'object' && typeof ApiCore === 'object' && typeof ScreensCore === 'object' && typeof api_batchWrite === 'function' && typeof api_weekVolume === 'function' && typeof api_planDay === 'function' && typeof PlanCore === 'object'", ctx));
+    assert.ok(vm.runInContext("typeof Rules === 'object' && typeof ApiCore === 'object' && typeof ScreensCore === 'object' && typeof api_batchWrite === 'function' && typeof api_weekVolume === 'function' && typeof api_planDay === 'function' && typeof PlanCore === 'object' && typeof api_formCatalog === 'function' && typeof FormCore === 'object'", ctx));
   });
   await test('aria-pressed toggle buttons (safety.js chips) have a visible selected style in Index.html', () => {
     const html = fs.readFileSync(path.join(ROOT, 'client/Index.html'), 'utf8');

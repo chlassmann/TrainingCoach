@@ -433,7 +433,7 @@ var PlanCore = (function () {
     return { ok: vp.ok, plan: plan, proposals: proposals, estMin: r2(estMin), weekAfter: weekAfter, validation: vp, warnings: warnings };
   }
 
-  return { planDay: planDay, availability: availability, ROTATION: ROTATION };
+  return { planDay: planDay, availability: availability, ROTATION: ROTATION, catalogue: catalogue, pickTemplate: pickTemplate, stKey: stKey, stRot: stRot, parseRir: parseRir };
 })();
 
 if (typeof module !== 'undefined') module.exports = PlanCore;

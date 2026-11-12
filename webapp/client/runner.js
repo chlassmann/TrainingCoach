@@ -480,14 +480,14 @@ var TcRunner = (function () {
   /**
    * "+ Übung": free text, exact alias hit gives the Exercise_ID, otherwise exerciseId '' = unmapped (the empty id is the flag the server and volumeWeek see;
    * notes also carry "unmapped"). Sets are written with set_add (Status unplanned).
-   * @param {State} st @param {{name:string, sets?:number, note?:string}} input @param {Deps} deps @returns {Exercise|null}
+   * @param {State} st @param {{name:string, sets?:number, note?:string, exerciseId?:string}} input @param {Deps} deps @returns {Exercise|null}
    */
   function addExercise(st, input, deps) {
     var name = String(input.name || '').trim();
     if (!name) return null;
     var n = Math.max(1, Math.min(10, Math.floor(Number(input.sets)) || 3));
     var alias = deps.boot && deps.boot.exerciseAlias;
-    var hit = alias && Object.prototype.hasOwnProperty.call(alias, name.toLowerCase()) ? String(alias[name.toLowerCase()]) : '';
+    var hit = input.exerciseId ? String(input.exerciseId) : (alias && Object.prototype.hasOwnProperty.call(alias, name.toLowerCase()) ? String(alias[name.toLowerCase()]) : ''); // a picked catalogue exercise carries its id (D86)
     var idx = st.exercises.length;
     var base = 'x' + (idx + 1) + rid(deps.random, 3);
     /** @type {Exercise} */
@@ -625,12 +625,24 @@ var TcRunner = (function () {
     return (l.length ? '<div class="mu">Vorschläge aus der Übungsliste</div>' + l.map(function (n) { return '<button class="sug" data-act="sug" data-name="' + esc(n) + '">' + esc(n) + '</button>'; }).join('') : '') +
       (v && !exact ? '<div class="note cal"><span class="badge">neu – Zuordnung später</span> Wird so gespeichert, wie du es schreibst; zählt erst nach der Zuordnung zum Wochenvolumen.</div>' : '');
   }
+  /**
+   * "Andere Einheit": chips of the session types that have a template (api_formCatalog), "Rotation" = empty = next of the rotation. Without a catalogue
+   * (offline, not loaded yet) the old free-text field stays. @param {Array<{key:string,label:string}>|null|undefined} types @param {string} cur @returns {string}
+   */
+  function typeHtml(types, cur) {
+    if (!types || !types.length) return '<label class="mu" for="tcr-type">Einheit (leer = nächste der Rotation)</label><input class="fld" id="tcr-type" type="text" autocomplete="off" value="' + esc(cur) + '" placeholder="z. B. Pull, Legs A, Lower A">';
+    var tp = /** @type {any} */ (globalThis).TcPicker; // same normalisation as the catalogue keys (Lower A -> legsa)
+    var k = tp && tp.typeKey ? tp.typeKey(cur) : String(cur || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    return '<div class="mu">Einheit (ohne Auswahl = nächste der Rotation)</div><div class="chips" id="tcr-types"><button data-act="settype" data-k="" class="' + (k ? '' : 'on') + '">Rotation</button>' +
+      types.map(function (t) { return '<button data-act="settype" data-k="' + esc(t.key) + '" class="' + (k === t.key ? 'on' : '') + '">' + esc(t.label) + '</button>'; }).join('') + '</div>';
+  }
   /** @param {string} sheet @param {State} st @param {{now:number, ui:any}} v @param {Deps} _deps @returns {string} */
   function sheetHtml(sheet, st, v, _deps) {
     if (sheet === 'add') {
       var dr = v.ui.draft || { nn: '', ns: '', nt: '' };
       return '<div class="sheet"><div class="in"><div class="row"><h2>+ Übung</h2><span class="sp"></span><button data-act="closesheet">Schließen</button></div>' +
-        '<label class="mu" for="tcr-nn">Name der Übung (Freitext)</label><input class="fld" id="tcr-nn" type="text" autocomplete="off" placeholder="z. B. Triceps Kickback" value="' + esc(dr.nn) + '">' +
+        '<div class="mu">Übung wählen (passend zu Einheit und Gym)</div><div id="tcr-picker"></div>' +
+        '<label class="mu" for="tcr-nn">Gewählte Übung oder Name (Freitext)</label><input class="fld" id="tcr-nn" type="text" autocomplete="off" placeholder="z. B. Triceps Kickback" value="' + esc(dr.nn) + '">' +
         (v.ui.addMsg ? '<div class="note" id="tcr-amsg" style="border-color:var(--rd)">' + esc(v.ui.addMsg) + '</div>' : '') + '<div id="tcr-sugs"></div><div class="row" style="margin-top:6px"><span>Sätze</span><span class="sp"></span><button data-act="nsets" data-d="-1">−</button><input class="wi" id="tcr-ns" type="text" inputmode="numeric" value="' + esc(dr.ns || '3') + '" style="flex:none;width:64px"><button data-act="nsets" data-d="1">+</button></div>' +
         '<label class="mu" for="tcr-nt">Notiz (optional)</label><textarea id="tcr-nt" placeholder="z. B. Gerät frei geworden">' + esc(dr.nt) + '</textarea><button class="ok" data-act="doadd">Hinzufügen</button></div></div>';
     }
@@ -680,7 +692,7 @@ var TcRunner = (function () {
 
   /**
    * Whole screen as HTML. No connectivity or timing header (D17): only the per-set dot.
-   * @param {State|null} st @param {{now:number, ui:any, pending:Record<string,boolean>, rejected:Record<string,boolean>, startInfo?:any, blocked?:string, readiness?:string, canPlan?:boolean, fuLine?:string}} view @param {Deps} deps @returns {string}
+   * @param {State|null} st @param {{now:number, ui:any, pending:Record<string,boolean>, rejected:Record<string,boolean>, startInfo?:any, blocked?:string, readiness?:string, canPlan?:boolean, fuLine?:string, types?:Array<{key:string,label:string}>|null}} view @param {Deps} deps @returns {string}
    */
   function renderHtml(st, view, deps) {
     var head = '<style>' + CSS + '</style>';
@@ -693,7 +705,7 @@ var TcRunner = (function () {
       return head + '<div class="tcr"><header><h1>Plan</h1></header><main><div class="card"><h2>' + (si.hasPlan ? esc(si.title || 'Heutige Einheit') : 'Kein Plan geladen') + '</h2>' +
         (view.fuLine ? '<div class="mu" id="tcr-fu">' + esc(view.fuLine) + '</div>' : '') + '<div class="mu">' + (si.hasPlan ? esc(si.count + ' Übungen geplant') : 'Übungen kannst du im Training frei hinzufügen.') + (rin && rin.gym ? ' · ' + esc(gymLabel(rin.gym)) + (rin.bud ? ' · ' + esc(rin.bud) + ' Min' : '') : '') + '</div>' +
         replanHtml(rp, view.readiness) + list +
-        '<details class="alt"><summary>Andere Einheit wählen</summary><label class="mu" for="tcr-type">Einheit (leer = nächste der Rotation)</label><input class="fld" id="tcr-type" type="text" autocomplete="off" value="' + esc(rin && rin.type != null ? rin.type : '') + '" placeholder="z. B. Pull, Legs A, Lower A">' +
+        '<details class="alt"><summary>Andere Einheit wählen</summary>' + typeHtml(view.types, rin && rin.type != null ? String(rin.type) : '') +
         '<div class="acts"><button data-act="replan">Neu planen</button></div></details>' +
         '<div class="mu" id="tcr-smsg" style="color:var(--rd)">' + esc(view.ui.startMsg || '') + '</div>' +
         (unseen ? '<button data-act="replan">Plan neu laden</button>' : '') +
@@ -724,8 +736,8 @@ var TcRunner = (function () {
     var g = /** @type {any} */ (globalThis);
     /** @type {State|null} */
     var st = null;
-    /** @type {{sheet:string, rpe:number|null, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any}} */
-    var ui = { sheet: '', rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null };
+    /** @type {{sheet:string, rpe:number|null, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string}} */
+    var ui = { sheet: '', rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '' };
 
     function boot() {
       var b = ctx.bootstrap && ctx.bootstrap();
@@ -828,8 +840,22 @@ var TcRunner = (function () {
       /** @type {HTMLElement} */ (t).style.display = left > 0 ? 'flex' : 'none';
       tt.textContent = left > 0 ? mmss(left) : '';
     }
+    /** @returns {Array<{key:string,label:string}>|null} session types of the form catalogue (null until it is loaded) */
+    function formTypes() { var P = g.TcPicker; var c = P && P.get && P.get(); return c && Array.isArray(c.sessionTypes) && c.sessionTypes.length ? c.sessionTypes : null; }
+    /** "+ Übung": the shared picker (session type + gym of the running session); a pick fills the name field and remembers the exercise id. */
+    function mountPicker() {
+      var P = g.TcPicker; var el = /** @type {HTMLElement|null} */ (root.querySelector('#tcr-picker'));
+      if (!P || !el || !st) return;
+      var h = P.mount(el, { catalog: function () { return P.get(); }, type: function () { return st ? st.sessionType : ''; }, gym: function () { return st ? st.gymId : ''; }, onPick: function (/** @type {any} */ sel) {
+        var nn = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-nn'));
+        if (nn) { nn.value = sel.name; var sg = root.querySelector('#tcr-sugs'); if (sg) sg.innerHTML = ''; }
+        ui.pickName = sel.name; ui.pickId = sel.exerciseId || '';
+      } });
+      if (typeof ctx.call === 'function') Promise.resolve(P.load(ctx)).then(function () { if (ui.sheet === 'add' && root.querySelector('#tcr-picker') === el) h.refresh(); }, function () { /* offline: free text stays */ });
+    }
     function render() {
-      root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { canPlan: typeof ctx.call === 'function', fuLine: fuLine(fu), startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()) }), deps());
+      root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { canPlan: typeof ctx.call === 'function', fuLine: fuLine(fu), startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()), types: st ? null : formTypes() }), deps());
+      if (st && ui.sheet === 'add') mountPicker();
       tickTimer();
       if (typeof ctx.onRender === 'function') { try { ctx.onRender(!!st); } catch { /* shell hook must never break the runner */ } }
     }
@@ -859,7 +885,7 @@ var TcRunner = (function () {
       if (!(budget >= 10 && budget <= 240)) { ui.startMsg = 'Zeitbudget 10–240 Minuten.'; render(); return false; }
       ctx.lsSet(GYM_KEY, gymId);
       st = buildState(plan, { gymId: gymId, timeBudgetMin: Math.round(budget), date: ctx.isoToday() }, d);
-      ui = { sheet: '', rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null };
+      ui = { sheet: '', rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '' };
       enqueueStart(st, d);
       sync(false);
       return true;
@@ -877,7 +903,7 @@ var TcRunner = (function () {
     root.addEventListener('input', function (/** @type {any} */ ev) {
       var t = ev.target; if (!t) return;
       if (!st && t.id === 'tcr-type') { var f = ui.form || { gym: '', bud: '', type: '' }; f.type = t.value; ui.form = f; return; }
-      if (t.id === 'tcr-nn') { var s = root.querySelector('#tcr-sugs'); if (s) s.innerHTML = sugsHtml(t.value, boot()); return; }
+      if (t.id === 'tcr-nn') { if (ui.pickName !== t.value) ui.pickId = ''; var s = root.querySelector('#tcr-sugs'); if (s) s.innerHTML = sugsHtml(t.value, boot()); return; }
       if (!st || t.dataset.wi === undefined) return;
       var ex = st.exercises[st.cur]; var row = ex && activeRow(ex); if (!row) return;
       var pi = Number(t.dataset.wi); row.cells[pi].weightRaw = t.value; // typing never re-renders (keeps focus); the hint updates in place
@@ -888,6 +914,11 @@ var TcRunner = (function () {
       var t = ev.target && ev.target.closest && ev.target.closest('button'); if (!t) return;
       var act = t.dataset.act; if (!act) return;
       var d = deps();
+      if (!st && act === 'settype') { // in place (no render): the surrounding <details> stays open
+        var tf = ui.form || { gym: '', bud: '', type: '' }; tf.type = String(t.dataset.k || ''); ui.form = tf;
+        Array.prototype.forEach.call(root.querySelectorAll('#tcr-types button'), function (/** @type {HTMLElement} */ b) { b.classList.toggle('on', b === t); });
+        return;
+      }
       if (!st && act === 'replan') { replan([]); return; }
       if (!st && act === 'prop') {
         var cur = (ui.rp && ui.rp.accepted) || []; var pid = String(t.dataset.id || '');
@@ -933,7 +964,7 @@ var TcRunner = (function () {
       if (act === 'devknown' || act === 'devnew') { if (setDeviceKnown(st, i, act === 'devknown')) { save(); render(); } return; }
       if (act === 'tadd') { addRest(st, Date.now(), 30); save(); tickTimer(); return; }
       if (act === 'tskip') { st.timerEnd = 0; save(); tickTimer(); return; }
-      if (act === 'addex') { ui.sheet = 'add'; ui.addMsg = ''; ui.draft = { nn: '', ns: '', nt: '' }; render(); return; }
+      if (act === 'addex') { ui.sheet = 'add'; ui.addMsg = ''; ui.draft = { nn: '', ns: '', nt: '' }; ui.pickId = ''; ui.pickName = ''; render(); return; }
       if (act === 'closesheet') { ui.sheet = ''; render(); return; }
       if (act === 'sug') { var nn = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-nn')); if (nn) { nn.value = t.dataset.name; var sg = root.querySelector('#tcr-sugs'); if (sg) sg.innerHTML = sugsHtml(nn.value, d.boot); } return; }
       if (act === 'nsets') { var ns = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-ns')); if (ns) ns.value = String(Math.max(1, Math.min(10, (Number(ns.value) || 3) + Number(t.dataset.d)))); return; }
@@ -941,7 +972,7 @@ var TcRunner = (function () {
         var dn = val('tcr-nn'), ds = val('tcr-ns'), dt = val('tcr-nt');
         var gt = gateTexts([dn, dt], ctx.checkText);
         if (gt.blocked) { ui.sheet = 'add'; ui.addMsg = gt.lines.join(' '); ui.draft = { nn: dn, ns: ds, nt: dt }; render(); return; }
-        var made = addExercise(st, { name: dn, sets: Number(ds), note: dt }, d);
+        var made = addExercise(st, { name: dn, sets: Number(ds), note: dt, exerciseId: ui.pickName === dn.trim() ? ui.pickId : '' }, d);
         if (made) { ui.sheet = ''; ui.addMsg = ''; save(); render(); }
         return;
       }
@@ -958,6 +989,8 @@ var TcRunner = (function () {
 
     resume();
     render();
+    // the form catalogue (once per page, memoised in TcPicker) brings the session-type chips of "Andere Einheit"; the start view redraws once, untouched
+    if (g.TcPicker && typeof ctx.call === 'function') Promise.resolve(g.TcPicker.load(ctx)).then(function () { var ae = /** @type {any} */ (g).document && /** @type {any} */ (g).document.activeElement; if (!st && !ui.sheet && !(ae && /^(INPUT|TEXTAREA)$/i.test(String(ae.tagName || '')))) render(); }, function () { /* offline: free-text type field stays */ });
     fuTick(); // a follow-up restored from storage (offline finish, reload) continues without waiting for the next sync()
     var fuHandle = /** @type {any} */ (setInterval(fuTick, 15000)); // retry of a waiting/lock-busy follow-up; fuTick is a no-op when nothing is due
     if (fuHandle && typeof fuHandle.unref === 'function') fuHandle.unref();
@@ -991,7 +1024,7 @@ var TcRunner = (function () {
     /** @type {(()=>boolean)|undefined} */ isActive: undefined,
     /** @type {(()=>void)|undefined} */ rerender: undefined,
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string}, opts?:{replan?:boolean})=>void)|undefined} */ setPlanInput: undefined,
-    logic: { fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
+    logic: { typeHtml: typeHtml, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
       allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
       cancelEdit: cancelEdit, abortSession: abortSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss }
   };
