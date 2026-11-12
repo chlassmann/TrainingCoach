@@ -266,19 +266,19 @@ var TcRunner = (function () {
     return 'go';
   }
   /**
-   * Enqueue (idempotent: server key fl08-<sessionId>, the server hook usually created the job already), fire one worker tick, poll the job.
+   * Enqueue (idempotent: the server key is built from afterSessionId, the server hook usually created the job already), fire one worker tick, poll the job.
    * Mutates fu; `call` = ctx.call-like. Never throws; a network failure leaves the state resumable.
    * @param {FollowUp} fu @param {(fn:string, ...a:any[])=>Promise<any>} call @param {{pollMs?:number, maxPolls?:number, sleep?:(ms:number)=>Promise<void>, onChange?:()=>void}} [o] @returns {Promise<FollowUp>}
    */
   async function fuRun(fu, call, o) {
-    var opt = o || {}; var pollMs = opt.pollMs == null ? 3000 : opt.pollMs; var maxPolls = opt.maxPolls == null ? 60 : opt.maxPolls;
+    var opt = o || {}; fu.tries = 0; /* every (re-)entry polls afresh: a timed-out follow-up resumes on the retry timer */ var pollMs = opt.pollMs == null ? 3000 : opt.pollMs; var maxPolls = opt.maxPolls == null ? 60 : opt.maxPolls;
     var sleep = opt.sleep || function (/** @type {number} */ ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
     var changed = function () { if (opt.onChange) { try { opt.onChange(); } catch { /* UI hook must not break the poll */ } } };
     try {
       if (!fu.jobId) {
-        var e = await call('api_enqueueJob', 'daily_plan', { afterDate: fu.date, afterSessionId: fu.sessionId }, 'fl08-' + fu.sessionId);
+        var e = await call('api_enqueueJob', 'daily_plan', { afterDate: fu.date, afterSessionId: fu.sessionId }); // the server derives the idempotency key (ReviewCore.fl08Key) from afterSessionId
         if (!e || !e.ok || !e.data || !e.data.jobId) {
-          if (e && e.err && e.err.code && e.err.code !== 'LOCK_BUSY' && !e.retryable) { fu.status = 'failed'; fu.msg = e.err.msg || 'Plan konnte nicht angefordert werden.'; } // permanent: the Horizont plan stays valid
+          if (e && e.err && e.err.code && e.err.code === 'VALIDATION') { fu.status = 'failed'; fu.msg = e.err.msg || 'Plan konnte nicht angefordert werden.'; } // only a rejected request is permanent (the Horizont plan stays valid); INTERNAL/LOCK_BUSY/network are retried
           changed(); return fu;
         }
         fu.jobId = String(e.data.jobId); fu.status = 'queued'; changed();
@@ -287,6 +287,7 @@ var TcRunner = (function () {
       while (fu.tries < maxPolls) {
         var r = await call('api_getJob', fu.jobId);
         var job = r && r.ok && r.data && r.data.job;
+        if (!job && r && r.err && r.err.code === 'NOT_FOUND') { fu.jobId = ''; fu.status = 'waiting'; changed(); return fu; } // job row gone: the retry enqueues again (idempotent)
         if (job) {
           var p = job.proposal;
           if (job.status === 'done') { fu.status = 'done'; fu.summary = p && p.summary ? String(p.summary) : ''; fu.msg = ''; changed(); return fu; }

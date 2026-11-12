@@ -315,7 +315,8 @@ function api_listProposals() {
   return guard(function () {
     var ss = Api_ss_();
     var proposals = ApiJobs_readTable_(Api_sheet_(ss, 'Proposals'), API_JOBS_PROPOSAL_WINDOW_ROWS).rows;
-    return { data: ReviewCore.inboxView(proposals, ApiJobs_readJobs_(ss)) };
+    var needJobs = proposals.some(function (p) { return String(p.Status) === 'pending' && String(p.Validation_Json).indexOf('revise') >= 0; }); // re-plan state only matters for a 'revise' verdict
+    return { data: ReviewCore.inboxView(proposals, needJobs ? ApiJobs_readJobs_(ss) : []) };
   }, 'listProposals');
 }
 

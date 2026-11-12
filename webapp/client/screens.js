@@ -65,8 +65,8 @@ var TcScreens = (function () {
 
   /**
    * MIG-43: German view model of one inbox item (server ReviewCore.inboxView). Pure; raw enum values never reach the screen.
-   * Review (AG-03) states not_needed|queued|done|skipped_hard_fail, verdict accept|revise|reject; a reject is never offered for accepting;
-   * a report (Kind report, D82) is read-only. @param {any} it @returns {{title:string, summary:string, reviewLine:string, reviewNote:string, findings:string[], replanLine:string, acceptLine:string, canAccept:boolean, warnings:string[], reportLines:string[]}}
+   * Review (AG-03) states not_needed|queued|done|skipped_hard_fail, verdict accept|revise|reject; the inbox is read-only (no accept action);
+   * a report (Kind report, D82) is read-only. @param {any} it @returns {{title:string, summary:string, reviewLine:string, reviewNote:string, findings:string[], replanLine:string, acceptLine:string, warnings:string[], reportLines:string[]}}
    */
   function inboxModel(it) {
     var rv = it.review || { state: 'not_needed' };
@@ -78,15 +78,14 @@ var TcScreens = (function () {
     if (!it.readOnly) {
       if (rv.state === 'queued') reviewLine = 'Prüfung steht aus …';
       else if (rv.state === 'skipped_hard_fail') reviewLine = 'Nicht geprüft: Die Regelprüfung ist fehlgeschlagen.';
-      else if (rv.state === 'done') reviewLine = rv.verdict === 'reject' ? 'Prüfung: Plan unbrauchbar.' : rv.verdict === 'revise' ? 'Prüfung: Nachbesserung empfohlen.' : 'Prüfung: ohne Einwand.';
+      else if (rv.state === 'done') reviewLine = rv.verdict === 'reject' ? 'Prüfung: Plan unbrauchbar.' : rv.verdict === 'revise' ? 'Prüfung: Nachbesserung empfohlen.' : rv.verdict === 'accept' ? 'Prüfung: ohne Einwand.' : 'Prüfung: kein eindeutiges Ergebnis.';
     }
     var findings = (rv.findings || []).map(function (/** @type {any} */ f) {
       return (/** @type {Record<string,string>} */ (SEVERITY_DE)[f.severity] || 'Hinweis') + ': ' + (f.where ? f.where + ' ' : '') + (f.rule ? '(' + f.rule + ') ' : '') + '– ' + f.fix;
     });
     var replanLine = '';
     if (it.replan) replanLine = it.replan === 'running' ? 'Neuer Plan wird erstellt …' : it.replan === 'done' ? 'Neuer Plan liegt bereit (siehe neuester Vorschlag).' : it.replan === 'failed' ? 'Neuer Plan konnte nicht erstellt werden.' : 'Neuer Plan wird eingeplant …';
-    var canAccept = it.acceptable === true && !it.readOnly && rv.offered !== false && rv.verdict !== 'reject'; // client re-checks: a reject is never offered
-    var acceptLine = it.readOnly ? 'Nur zur Ansicht – es gibt nichts zu übernehmen.' : !canAccept ? 'Nicht zur Übernahme angeboten.' : '';
+    var acceptLine = it.readOnly ? 'Nur zur Ansicht – es gibt nichts zu übernehmen.' : ''; // the inbox is read-only: no accept action exists, so no accept wording
     var reportLines = [];
     if (rep) {
       (rep.highlights || []).forEach(function (/** @type {string} */ x) { reportLines.push(x); });
@@ -96,7 +95,7 @@ var TcScreens = (function () {
       if (rep.nutrition) reportLines.push('Ernährung: ' + (rep.nutrition.gain == null ? 'Zunahme unbekannt' : (rep.nutrition.gain > 0 ? '+' : '') + fmtNum(rep.nutrition.gain) + ' kg pro Woche') + (rep.nutrition.within ? ', im Zielbereich.' : ', außerhalb des Zielbereichs.'));
       if ((rep.missing || []).length) reportLines.push('Fehlende Daten: ' + rep.missing.join(', ') + '.');
     }
-    return { title: title, summary: String(it.summary || ''), reviewLine: reviewLine, reviewNote: (rv.downgraded ? 'Kein Einverstanden, weil die Regelprüfung fehlschlug. ' : '') + (rv.summary_de || ''), findings: findings, replanLine: replanLine, acceptLine: acceptLine, canAccept: canAccept,
+    return { title: title, summary: String(it.summary || ''), reviewLine: reviewLine, reviewNote: (rv.downgraded ? 'Kein Einverstanden, weil die Regelprüfung fehlschlug. ' : '') + (rv.summary_de || ''), findings: findings, replanLine: replanLine, acceptLine: acceptLine,
       warnings: (it.warnings || []).map(function (/** @type {any} */ w) { return w.text; }), reportLines: reportLines };
   }
 
@@ -209,8 +208,8 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{tab:string, inbox:any[]|null, inboxErr:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
-    var st = { tab: 'heute', inbox: null, inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
+    /** @type {{tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
+    var st = { tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
     /** @param {string} k @returns {any} */
@@ -222,7 +221,7 @@ var TcScreens = (function () {
     var cw = lsJson(LS_WEEK);
     if (cw && cw.weekStart === weekStart()) { st.week = cw.data; st.weekAt = cw.at || ''; }
     var ci = lsJson(LS_INBOX);
-    if (Array.isArray(ci)) st.inbox = ci;
+    if (ci && Array.isArray(ci.items)) { st.inbox = ci.items; st.inboxAt = ci.at || ''; }
     var cb = lsJson(LS_BODY);
     if (cb && cb.weekStart === weekStart()) st.body = cb.data;
     var cr = lsJson(LS_READY);
@@ -253,9 +252,9 @@ var TcScreens = (function () {
     function loadInbox() {
       st.inboxErr = '';
       return ctx.call('api_listProposals').then(function (/** @type {any} */ env) {
-        if (env && env.ok && env.data) { st.inbox = env.data.items || []; ctx.lsSet(LS_INBOX, JSON.stringify(st.inbox)); }
+        if (env && env.ok && env.data) { st.inbox = env.data.items || []; st.inboxAt = new Date().toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); ctx.lsSet(LS_INBOX, JSON.stringify({ at: st.inboxAt, items: st.inbox })); }
         else st.inboxErr = (env && env.err && env.err.msg) || 'Vorschläge konnten nicht geladen werden.';
-      }, function () { if (!st.inbox) st.inboxErr = 'Vorschläge: keine Verbindung.'; }).then(function () { if (st.tab === 'woche') render(); });
+      }, function () { st.inboxErr = st.inbox ? 'Vorschläge: keine Verbindung, Zwischenspeicher' + (st.inboxAt ? ' von ' + st.inboxAt : '') + '.' : 'Vorschläge: keine Verbindung.'; }).then(function () { if (st.tab === 'woche') render(); });
     }
     /** @returns {any|null} Woche data to show: server copy, else bootstrap fallback */
     var weekData = function () { return st.week || weekFromBootstrap(ctx.bootstrap(), weekStart()); };

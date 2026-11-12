@@ -600,7 +600,7 @@ asyncTests.push((async () => {
     await L.fuRun(fu, call, { sleep: () => Promise.resolve(), pollMs: 0 });
     assert.strictEqual(fu.status, 'done'); assert.strictEqual(fu.summary, 'Push, 9 Übungen');
     const enq = calls.filter((c) => c[0] === 'api_enqueueJob'); assert.strictEqual(enq.length, 1);
-    assert.deepStrictEqual(enq[0].slice(1), ['daily_plan', { afterDate: fu.date, afterSessionId: 'S1' }, 'fl08-S1']);
+    assert.deepStrictEqual(enq[0].slice(1), ['daily_plan', { afterDate: fu.date, afterSessionId: 'S1' }]);
     assert.ok(calls.some((c) => c[0] === 'api_processJobs'));
     assert.ok(L.fuLine(fu).includes('Push, 9 Übungen'));
     console.log('ok   ' + name);
@@ -627,6 +627,30 @@ asyncTests.push((async () => {
     console.log('ok   ' + name);
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 })());
+asyncTests.push((async () => {
+  const name = 'fl08: re-entry after the poll limit polls afresh; NOT_FOUND job re-enqueues; INTERNAL enqueue error is retried; no client-built key';
+  try {
+    const sleep = () => Promise.resolve();
+    /** @type {string[]} */ const calls = [];
+    let status = 'queued';
+    const call = (/** @type {string} */ fn) => { calls.push(fn); return Promise.resolve(fn === 'api_enqueueJob' ? { ok: true, data: { jobId: 'J9' } } : fn === 'api_getJob' ? { ok: true, data: { job: { status } } } : { ok: true }); };
+    const fu = /** @type {any} */ (L.fuArm(mkSt('S9')));
+    await L.fuRun(fu, call, { sleep, maxPolls: 2 });
+    assert.strictEqual(fu.tries, 2); assert.ok(L.fuLine(fu).includes('länger'));
+    status = 'done'; // the retry timer re-enters: it must poll again and reach done
+    await L.fuRun(fu, call, { sleep, maxPolls: 2 });
+    assert.strictEqual(fu.status, 'done', 'timed-out follow-up resumes');
+    /** @type {any[]} */ let enqArgs = [];
+    const fuN = /** @type {any} */ (L.fuArm(mkSt('S10')));
+    fuN.jobId = 'GONE'; fuN.status = 'queued';
+    await L.fuRun(fuN, (/** @type {string} */ fn) => Promise.resolve(fn === 'api_getJob' ? { ok: false, err: { code: 'NOT_FOUND' } } : { ok: true }), { sleep });
+    assert.strictEqual(fuN.jobId, ''); assert.strictEqual(L.fuTerminal(fuN), false);
+    const fuI = /** @type {any} */ (L.fuArm(mkSt('S11')));
+    await L.fuRun(fuI, (/** @type {string} */ fn, /** @type {any[]} */ ...a) => { if (fn === 'api_enqueueJob') enqArgs = a; return Promise.resolve({ ok: false, err: { code: 'INTERNAL', msg: 'x' } }); }, { sleep });
+    assert.strictEqual(fuI.status, 'waiting'); assert.strictEqual(enqArgs.length, 2, 'type + params only, the server derives the key');
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
 test('fl08: status line shows on the finished card and the start panel, empty when blocked', () => {
   const fu = /** @type {any} */ (L.fuArm(mkSt('S1')));
   const m = mkDeps(null);
@@ -640,7 +664,7 @@ test('fl08: status line shows on the finished card and the start panel, empty wh
 // ---- FL-08 glue regressions (code review 12.11.2026: stale fu blocked later sessions, timed-out fu never resumed, no tick at init, poll render wiped input) ----
 /** Fake server: enqueue -> job id from the key, getJob -> done with a summary. @param {any[]} calls @param {string} [jobStatus] @returns {any} */
 const fuCall = (calls, jobStatus) => (/** @type {string} */ fn, /** @type {any[]} */ ...a) => { calls.push([fn, ...a]);
-  if (fn === 'api_enqueueJob') return Promise.resolve({ ok: true, data: { jobId: 'J-' + a[2], created: true, status: 'queued' } });
+  if (fn === 'api_enqueueJob') return Promise.resolve({ ok: true, data: { jobId: 'J-fl08-' + a[1].afterSessionId, created: true, status: 'queued' } });
   if (fn === 'api_getJob') return Promise.resolve({ ok: true, data: { job: { status: jobStatus || 'done', proposal: { summary: 'Plan ' + a[0] } } } });
   return Promise.resolve({ ok: true, data: {} }); };
 /** Skips every exercise (the clock advances past the double-tap guard) so the session finishes. @param {any} g */
@@ -655,8 +679,8 @@ asyncTests.push(chain = chain.then(async () => {
     const g = glue({ call: fuCall(calls) }); g.ctx.kick = () => { g.q.length = 0; return Promise.resolve(); }; // every flush acks
     g.start(); const s1 = savedState(g.store).sessionId; skipAll(g); await tick();
     g.click('close'); g.start(); const s2 = savedState(g.store).sessionId; assert.notStrictEqual(s1, s2); skipAll(g); await tick();
-    const keys = calls.filter((c) => c[0] === 'api_enqueueJob').map((c) => c[3]);
-    assert.deepStrictEqual(keys, ['fl08-' + s1, 'fl08-' + s2]);
+    const keys = calls.filter((c) => c[0] === 'api_enqueueJob').map((c) => c[2].afterSessionId);
+    assert.deepStrictEqual(keys, [s1, s2]);
     g.click('close'); assert.ok(g.html().includes('Plan J-fl08-' + s2), 'the start panel shows the status line of the newest session');
     console.log('ok   ' + name);
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
