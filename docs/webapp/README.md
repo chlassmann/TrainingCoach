@@ -14,6 +14,7 @@ Design only (D4), no implementation code. Status: draft plus merge pass, 08.11.2
 - `06-research-approach.md` - monthly evidence review pipeline, grading, proposal format, cost.
 - `07-frontend.md` - screens, navigation, session runner behaviour.
 - `08-migration-plan.md` - legacy data findings, phases (per 08), golden tests, cut-over, risks.
+- `reference-ui-patterns.md` - reusable UI patterns P1-P22 from an external Apps Script app ("how good looks like").
 - `mockups/` - HTML mock-ups of the app screens. `perspectives/` - specialist inputs (coach, ux, health, ...).
 ## How to read
 1. `decided_rules.md`, then `00-outline.md`. 2. `01` for the big picture, `02` for names (02 wins on any
