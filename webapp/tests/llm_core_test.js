@@ -320,5 +320,61 @@ test('usage rows carry only TAB-24 columns (schema contract) and no secret or pr
   enums.forEach((/** @type {any} */ c) => assert.ok(c.enum.indexOf(r.usageRows[0][c.name]) >= 0, c.name + ' enum'));
 });
 
+// ---------- per-route provider (Gemini direct, OpenAI-compatible endpoint) ----------
+const GEM_URL = 'https://gemini.example/v1beta/openai';
+/** @param {any[]} script @returns {any} harness whose AG-09 routing is a Gemini primary and a proxy fallback */
+function gemHarness(script) {
+  const h = harness(script);
+  h.cfg.routing = [
+    { Task_Key: 'AG-09', Order: 1, Alias: 'gemini-3.6-flash', Model: 'gemini-3.6-flash', Timeout_s: 50, Max_Tokens: 1500, Temperature: 0, Price_In_per_1M: 0.5, Price_Out_per_1M: 3, Active: true, Provider: 'gemini' },
+    { Task_Key: 'AG-09', Order: 2, Alias: 'mistral-medium-3', Model: 'mistral-medium-3', Timeout_s: 50, Max_Tokens: 1500, Temperature: 0, Price_In_per_1M: 0.4, Price_Out_per_1M: 2, Active: true }
+  ];
+  h.cfg.providers = { gemini: { baseUrl: GEM_URL, key: 'gem-secret' } };
+  return h;
+}
+const REQ9 = { task: 'AG-09', messages: [{ role: 'user', content: 'x' }], schema: SCHEMA, maxTotalMs: 60000, opId: 'op9', jobId: 'J9' };
+
+test('provider gemini: own URL and key, no LiteLLM-only payload fields, no strict, cost from the price table', () => {
+  const h = gemHarness([ok('{"text":"a"}', { 'x-litellm-response-cost': '9' })]);
+  const r = LlmCore.call(h.deps, h.cfg, REQ9);
+  assert.strictEqual(r.result.ok, true);
+  const f = h.fetches[0];
+  assert.strictEqual(f.url, GEM_URL + '/chat/completions');
+  assert.strictEqual(f.f.headers.Authorization, 'Bearer gem-secret');
+  const p = f.f.payload;
+  assert.strictEqual(p.model, 'gemini-3.6-flash');
+  ['timeout', 'metadata', 'user'].forEach((k) => assert.ok(!(k in p), k + ' must not go to Gemini'));
+  assert.strictEqual(p.response_format.type, 'json_schema');
+  assert.ok(!('strict' in p.response_format.json_schema), 'no strict flag');
+  assert.strictEqual(r.usageRows[0].Cost_Source, 'price_table', 'a foreign cost header is ignored');
+  assert.ok(JSON.stringify(r.usageRows).indexOf('gem-secret') < 0);
+});
+
+test('provider gemini: the proxy fallback still uses the proxy URL, key and payload', () => {
+  const h = gemHarness([{ status: 503, body: 'x' }, { status: 503, body: 'x' }, { status: 503, body: 'x' }, ok('{"text":"b"}')]);
+  const r = LlmCore.call(h.deps, h.cfg, REQ9);
+  assert.strictEqual(r.result.ok, true);
+  assert.strictEqual(r.result.fallbackUsed, true);
+  const last = h.fetches[h.fetches.length - 1];
+  assert.strictEqual(last.url, 'https://proxy.example/v1/chat/completions');
+  assert.strictEqual(last.f.headers.Authorization, 'Bearer sk-secret');
+  assert.strictEqual(last.f.payload.user, 'owner');
+});
+
+test('provider gemini without a configured key: that route is skipped, the proxy fallback runs; only gemini routes = NOT_CONFIGURED', () => {
+  const h = gemHarness([ok('{"text":"c"}')]);
+  h.cfg.providers = {};
+  const r = LlmCore.call(h.deps, h.cfg, REQ9);
+  assert.strictEqual(r.result.ok, true);
+  assert.strictEqual(h.fetches[0].url, 'https://proxy.example/v1/chat/completions');
+  assert.strictEqual(r.result.fallbackUsed, true, 'it ran on the second row, so it is flagged as fallback');
+  const h2 = gemHarness([]);
+  h2.cfg.providers = {};
+  h2.cfg.routing = h2.cfg.routing.slice(0, 1);
+  const n = LlmCore.call(h2.deps, h2.cfg, REQ9);
+  assert.strictEqual(n.result.code, 'NOT_CONFIGURED');
+  assert.strictEqual(h2.fetches.length, 0, 'no call was made');
+});
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');
