@@ -18,6 +18,7 @@
 var PlanCore = (function () {
   var ROTATION = ['pull', 'push', 'legsa', 'upper', 'fullbody'];
   var ALIAS = { lowera: 'legsa', lowerb: 'fullbody' };
+  var WEEKDAY_SPLIT = { 0: 'legsa', 1: 'upper', 3: 'fullbody', 5: 'pull', 6: 'push' }; // Date#getUTCDay -> session key (CLAUDE.md split: Fr Pull, Sa Push, So Legs A, Mo Upper, Mi Full Body; Di/Do none)
   var WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var LOWER = ['Quads', 'Hamstrings', 'Glutes', 'Calves', 'Adductors', 'Abductors'];
   var MAX_ALTERNATIVES = 3;
@@ -26,7 +27,7 @@ var PlanCore = (function () {
   /** @param {any} s @returns {string} */
   function stKey(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
   /** @param {string} k @returns {string} */
-  function stRot(k) { return /** @type {Record<string,string>} */ (ALIAS)[k] || k; }
+  function stRot(k) { return Object.prototype.hasOwnProperty.call(ALIAS, k) ? /** @type {Record<string,string>} */ (ALIAS)[k] : k; }
   /** @param {any} v @returns {boolean} */
   function truthy(v) { return v === true || /^(true|yes|ja|1)$/i.test(String(v == null ? '' : v).trim()); }
   /** @param {any} v @returns {boolean} */
@@ -433,7 +434,7 @@ var PlanCore = (function () {
     return { ok: vp.ok, plan: plan, proposals: proposals, estMin: r2(estMin), weekAfter: weekAfter, validation: vp, warnings: warnings };
   }
 
-  return { planDay: planDay, availability: availability, ROTATION: ROTATION, catalogue: catalogue, pickTemplate: pickTemplate, stKey: stKey, stRot: stRot, parseRir: parseRir };
+  return { planDay: planDay, availability: availability, ROTATION: ROTATION, ALIAS: ALIAS, WEEKDAY_SPLIT: WEEKDAY_SPLIT, catalogue: catalogue, pickTemplate: pickTemplate, stKey: stKey, stRot: stRot, parseRir: parseRir };
 })();
 
 if (typeof module !== 'undefined') module.exports = PlanCore;

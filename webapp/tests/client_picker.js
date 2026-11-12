@@ -52,6 +52,34 @@ test('weekdayType: Fr Pull, Sa Push, So Legs A, Mo Upper, Mi Full Body, Di/Do no
 test('typeKey normalises spellings', () => {
   assert.deepStrictEqual(['Legs A', 'LegsA', 'Lower A', 'Full Body', 'Lower B'].map(P.typeKey), ['legsa', 'legsa', 'legsa', 'fullbody', 'fullbody']);
 });
+test('drift guard: client fallback aliases/weekday split equal the server values (FormCore.formCatalog)', () => {
+  const FormCore = require('../server/form_core.js');
+  const sc = FormCore.formCatalog({ exercises: [], exerciseMuscle: [], gymEquipment: [], gyms: [], templates: [] });
+  assert.deepStrictEqual(P.FALLBACK.typeAliases, sc.typeAliases);
+  assert.deepStrictEqual(P.FALLBACK.weekdaySplit, sc.weekdaySplit);
+});
+test('drift guard: every Nachtrag chip value maps (typeKey) to a server session key or "other"', () => {
+  const FormCore = require('../server/form_core.js'), PlanCore = require('../server/plan_core.js');
+  const keys = PlanCore.ROTATION.concat(['other']);
+  for (const [v] of S.__test.RETRO_TYPES) assert.ok(keys.includes(P.typeKey(v)), v);
+  assert.deepStrictEqual(Object.values(FormCore.formCatalog({ exercises: [], exerciseMuscle: [], gymEquipment: [], gyms: [], templates: [] }).weekdaySplit).sort(), PlanCore.ROTATION.slice().sort());
+});
+test('drift guard: ReviewCore.SPLIT (weekday -> type) equals PlanCore.WEEKDAY_SPLIT; stRot ignores prototype keys', () => {
+  const PlanCore = require('../server/plan_core.js'), RC = require('../server/review_core.js');
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(RC.SPLIT).map(([d, t]) => [d, String(t).toLowerCase()])), { ...PlanCore.WEEKDAY_SPLIT });
+  assert.strictEqual(PlanCore.stRot('constructor'), 'constructor');
+});
+test('catalogue typeAliases/weekdaySplit override the fallback (one place to change)', () => {
+  const c = { typeAliases: { lowera: 'legsa', lowerb: 'fullbody', upperb: 'upper' }, weekdaySplit: { 2: 'push' } };
+  try {
+    P.reset(c);
+    assert.strictEqual(P.typeKey('Upper B'), 'upper');
+    assert.strictEqual(P.weekdayType('2026-11-10'), 'push'); // Di
+    assert.strictEqual(P.weekdayType('2026-11-06'), ''); // Fr no longer in the split
+    assert.strictEqual(P.filterExercises({ sessionTypes: [{ key: 'legsa' }], exercises: [{ exerciseId: 'EX_q', name: 'Q', sessionTypes: ['legsa'] }] }, { type: 'Lower A' }).length, 1); // catalogue without maps -> fallback aliases
+  } finally { P.reset(null); }
+  assert.strictEqual(P.weekdayType('2026-11-06'), 'pull');
+});
 test('templateFor: gym table, else generic, else null', () => {
   assert.strictEqual(P.templateFor(cat, 'Pull', 'GYM_a')?.[0].exerciseId, 'EX_row');
   assert.strictEqual(P.templateFor(cat, 'pull', 'GYM_b')?.[0].exerciseId, 'EX_lat');

@@ -9,7 +9,7 @@
  */
 var TcPicker = (function () {
   'use strict';
-  var LS_CAT = 'tc.formcatalog.v1';
+  var LS_CAT = 'tc.formcatalog.v2'; // v2: catalogue carries typeAliases/weekdaySplit
   var MAX_LIST = 40;
   /** @type {any} */ var cat = null;
   /** @type {Promise<any>|null} */ var memo = null;
@@ -19,13 +19,23 @@ var TcPicker = (function () {
 
   /** @param {any} s @returns {string} same as PlanCore.stKey */
   function stKey(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
-  /** Catalogue type key of any spelling ("Legs A", "LegsA", "Lower A", "Full Body"). @param {any} s @returns {string} */
-  function typeKey(s) { var k = stKey(s); return k === 'lowera' ? 'legsa' : k === 'lowerb' ? 'fullbody' : k; }
-  /** CLAUDE.md split: Fr Pull, Sa Push, So Legs A, Mo Upper, Mi Full Body; Di/Do none. @param {string} iso @returns {string} type key or '' */
+  /**
+   * Single source = the server (PlanCore.ALIAS / WEEKDAY_SPLIT via api_formCatalog: typeAliases, weekdaySplit). FALLBACK is used only while the catalogue
+   * is not loaded (offline first start) or lacks the maps (old cached copy); tests/client_picker.js asserts it equals the server values (drift guard).
+   * @type {{typeAliases:Record<string,string>, weekdaySplit:Record<string,string>}}
+   */
+  var FALLBACK = Object.freeze({ typeAliases: Object.freeze({ lowera: 'legsa', lowerb: 'fullbody' }), weekdaySplit: Object.freeze({ 0: 'legsa', 1: 'upper', 3: 'fullbody', 5: 'pull', 6: 'push' }) });
+  /** @param {any} c catalogue or undefined (= the loaded one) @param {'typeAliases'|'weekdaySplit'} name @returns {Record<string,string>} */
+  function mapOf(c, name) { var src = c === undefined ? cat : c; var m = src && src[name]; return m && typeof m === 'object' ? m : FALLBACK[name]; }
+  /** @param {any} s @param {any} c catalogue or undefined (= the loaded one) @returns {string} */
+  function typeKeyIn(s, c) { var k = stKey(s); var a = mapOf(c, 'typeAliases'); return Object.prototype.hasOwnProperty.call(a, k) ? a[k] : k; }
+  /** Catalogue type key of any spelling ("Legs A", "LegsA", "Lower A", "Full Body"), aliases from the loaded catalogue. Single argument on purpose (safe for .map). @param {any} s @returns {string} */
+  function typeKey(s) { return typeKeyIn(s, undefined); }
+  /** CLAUDE.md split (Fr Pull, Sa Push, So Legs A, Mo Upper, Mi Full Body; Di/Do none) from the catalogue's weekdaySplit. @param {string} iso @returns {string} type key or '' */
   function weekdayType(iso) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso))) return '';
     var d = new Date(Date.parse(iso + 'T00:00:00Z')).getUTCDay();
-    return /** @type {Record<number,string>} */ ({ 5: 'pull', 6: 'push', 0: 'legsa', 1: 'upper', 3: 'fullbody' })[d] || '';
+    return mapOf(undefined, 'weekdaySplit')[d] || '';
   }
   /**
    * @param {any} c catalogue @param {{type?:string, gym?:string, all?:boolean, q?:string}} o
@@ -33,7 +43,7 @@ var TcPicker = (function () {
    */
   function filterExercises(c, o) {
     if (!c || !Array.isArray(c.exercises)) return [];
-    var tk = typeKey(o.type), gym = String(o.gym || '');
+    var tk = typeKeyIn(o.type, c), gym = String(o.gym || '');
     // "Other", an empty type or a type without a template in the catalogue has no exercise list of its own: no type filter (the gym filter stays)
     var known = (c.sessionTypes || []).some(function (/** @type {any} */ t) { return t && t.key === tk; });
     if (!known) tk = '';
@@ -49,7 +59,7 @@ var TcPicker = (function () {
   }
   /** Template lines for type + gym (gym table, else generic). @param {any} c @param {string} type @param {string} gym @returns {Array<{exerciseId:string,name:string,sets:number,reps:number|null}>|null} */
   function templateFor(c, type, gym) {
-    var t = c && c.templates; var k = typeKey(type);
+    var t = c && c.templates; var k = typeKeyIn(type, c);
     if (!t || !k) return null;
     var l = t[k + '|' + gym] || t[k + '|'] || null;
     return l && l.length ? l : null;
@@ -146,6 +156,6 @@ var TcPicker = (function () {
     return { refresh: refresh };
   }
 
-  return { load: load, get: get, reset: reset, error: error, mount: mount, stKey: stKey, typeKey: typeKey, weekdayType: weekdayType, filterExercises: filterExercises, templateFor: templateFor, lastWeights: lastWeights };
+  return { load: load, get: get, reset: reset, error: error, mount: mount, stKey: stKey, typeKey: typeKey, weekdayType: weekdayType, FALLBACK: FALLBACK, filterExercises: filterExercises, templateFor: templateFor, lastWeights: lastWeights };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcPicker;
