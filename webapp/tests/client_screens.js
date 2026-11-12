@@ -144,6 +144,54 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.strictEqual(w.groups.find((/** @type {any} */ g) => g.group === 'Calves').status, 'over_cap'); assert.strictEqual(T.weekFromBootstrap(null, 'x'), null);
   });
 
+  // ---------- MIG-43 proposal inbox (German view model + Woche rendering) ----------
+  await test('inboxModel: German verdict, findings, re-plan line; reject is not offered; report is read-only; no English words', () => {
+    const base = { id: 'PR_1', kind: 'daily_plan', summary: 'Tagesplan 2026-11-12', passed: true, warnings: [], isRevision: false, readOnly: false, acceptable: true, replan: '', report: null };
+    const rev = (/** @type {any} */ o) => ({ state: 'done', verdict: 'accept', findings: [], summary_de: '', offered: true, downgraded: false, ...o });
+    const m = (/** @type {any} */ o) => T.inboxModel({ ...base, ...o });
+    assert.ok(m({ review: rev({}) }).reviewLine.includes('ohne Einwand'));
+    const rj = m({ review: rev({ verdict: 'reject', offered: false, findings: [{ rule: 'P3', severity: 'blocker', where: 'Bankdrücken', fix: 'Satzzahl senken' }] }), acceptable: false });
+    assert.ok(rj.reviewLine.includes('unbrauchbar') && rj.acceptLine.includes('Nicht zur Übernahme angeboten') && rj.canAccept === false);
+    assert.strictEqual(rj.findings[0], 'Blocker: Bankdrücken (P3) – Satzzahl senken');
+    const rv = (/** @type {string} */ replan) => m({ review: rev({ verdict: 'revise' }), replan });
+    assert.ok(rv('running').replanLine.includes('wird erstellt') && rv('queued').replanLine.includes('eingeplant') && rv('none').replanLine.includes('eingeplant'));
+    assert.ok(rv('done').replanLine.includes('liegt bereit') && rv('failed').replanLine.includes('nicht erstellt'));
+    assert.strictEqual(m({ review: rev({ verdict: 'revise' }), replan: '', isRevision: true }).replanLine, '');
+    assert.ok(m({ review: { state: 'queued' } }).reviewLine.includes('steht aus'));
+    assert.ok(m({ review: { state: 'skipped_hard_fail' } }).reviewLine.includes('Nicht geprüft'));
+    const rp = m({ kind: 'report', readOnly: true, acceptable: false, review: { state: 'not_needed' }, report: { weekStart: '2026-11-06', weekEnd: '2026-11-12', highlights: ['Rücken im Korridor'], recommendations: [{ type: 'deload_ask', target: 'Gesamt', rationale: 'Readiness C', needsUser: true }], nutrition: { gain: 0.2, within: true }, missing: ['BodyMetrics'] } });
+    assert.strictEqual(rp.canAccept, false); assert.ok(rp.title.startsWith('Wochenreview') && rp.title.includes('06.11.2026'));
+    assert.ok(rp.reportLines.some((/** @type {string} */ l) => l.includes('Deload erwägen') && l.includes('Entscheidung nötig')) && rp.reportLines.some((/** @type {string} */ l) => l.includes('0,2 kg')) && rp.reportLines.some((/** @type {string} */ l) => l.includes('BodyMetrics')));
+    const all = JSON.stringify([rj, rv('done'), rp]);
+    assert.ok(!/\b(accept|revise|reject|queued|running|major|minor)\b/i.test(all), 'no raw English state words in the copy');
+  });
+
+  await test('Woche shows the inbox: review verdict + findings, no accept button for a reject, report without any button', async () => {
+    const R = /** @type {any} */ (globalThis);
+    class El { constructor(/** @type {string} */ tag) { this.tag = tag; this.children = /** @type {any[]} */ ([]); this.attrs = /** @type {any} */ ({}); this.className = ''; this.nodeType = 1; }
+      get firstChild() { return this.children[0] || null; } appendChild(/** @type {any} */ c) { this.children.push(c); return c; } removeChild(/** @type {any} */ c) { this.children.splice(this.children.indexOf(c), 1); return c; }
+      setAttribute(/** @type {string} */ k, /** @type {any} */ v) { this.attrs[k] = v; } addEventListener() { /* noop */ } get text() { return this.children.map((/** @type {any} */ c) => (typeof c === 'string' ? c : c.text)).join(' '); } }
+    class Txt { constructor(/** @type {string} */ t) { this.text = t; } }
+    R.document = { createElement: (/** @type {string} */ t) => new El(t), createTextNode: (/** @type {string} */ t) => new Txt(t) };
+    const item = (/** @type {any} */ o) => ({ id: 'P', kind: 'daily_plan', summary: 'Tagesplan', passed: true, warnings: [], isRevision: false, readOnly: false, acceptable: true, replan: '', report: null, review: { state: 'not_needed' }, ...o });
+    const items = [item({ id: 'PR_rej', acceptable: false, review: { state: 'done', verdict: 'reject', offered: false, findings: [{ rule: 'P3', severity: 'blocker', where: 'Bankdrücken', fix: 'Satzzahl senken' }], summary_de: 'Unbrauchbar.' } }),
+      item({ id: 'PR_rev', review: { state: 'done', verdict: 'revise', offered: true, findings: [], summary_de: 'Nachbessern.' }, replan: 'running' }),
+      item({ id: 'PR_w', kind: 'report', readOnly: true, acceptable: false, report: { weekStart: '2026-11-06', weekEnd: '2026-11-12', highlights: ['Rücken im Korridor'], recommendations: [], nutrition: null, missing: [] } })];
+    const root = new El('div'); /** @type {Record<string,string>} */ const store = /** @type {any} */ ({});
+    const ctx = { root, externalNav: true, queue: { pending: () => 0, enqueue: () => ({ opId: 'x' }), rejected: () => [] }, kick: () => Promise.resolve(), lsGet: (/** @type {string} */ k) => (k in store ? store[k] : null), lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store[k] = v; return true; },
+      isoToday: () => '2026-11-10', banner: () => {}, $: () => null, bootstrap: () => ({ weekVolume: {}, params: PARAMS, unmapped: [], session: null }),
+      call: (/** @type {string} */ fn) => Promise.resolve(fn === 'api_listProposals' ? { ok: true, data: { items } } : { ok: false, err: { code: 'X', msg: 'n' } }) };
+    const realSI = globalThis.setInterval; R.setInterval = () => 0;
+    try { TcScreens.init(ctx); } finally { globalThis.setInterval = realSI; }
+    /** @type {any} */ (TcScreens).showTab('woche'); await new Promise((r) => setTimeout(r, 5));
+    const txt = root.text;
+    assert.ok(txt.includes('Vorschläge') && txt.includes('unbrauchbar') && txt.includes('Bankdrücken') && txt.includes('Nicht zur Übernahme angeboten'), 'reject shown');
+    assert.ok(txt.includes('Nachbesserung empfohlen') && txt.includes('wird erstellt'), 'revise + re-plan running');
+    assert.ok(txt.includes('Wochenreview') && txt.includes('Rücken im Korridor') && txt.includes('Nur zur Ansicht'), 'report read-only');
+    /** @param {any} n @param {any[]} out */ const btns = (n, out = []) => { if (n instanceof El) { if (n.tag === 'button') out.push(n.text); n.children.forEach((/** @type {any} */ c) => btns(c, out)); } return out; };
+    assert.ok(!btns(root).some((/** @type {string} */ t) => /übernehmen|annehmen|ablehnen/i.test(t)), 'no accept/decline buttons for reject or report');
+  });
+
   // ---------- fake-DOM smoke ----------
   await test('smoke: init renders all four tabs offline, readiness + body package enqueue ops, unmapped hint shown, no throw', async () => {
     class El {

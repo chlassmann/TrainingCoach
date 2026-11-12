@@ -555,5 +555,55 @@ test('FL-08 wiring: api_batchWrite passes finishedSessionIds + batch session dat
   assert.ok(/\} finally \{[\s\S]*?\n {4}\}\n {4}ApiJobs_afterFinish_\(finished, /.test(fn.replace(/\r\n/g, '\n')), 'the call sits after the closing brace of the finally block (enqueue takes the script lock itself)');
 });
 
+// ---------- MIG-43: client proposal inbox (server view) ----------
+
+test('inboxView: pending proposals only, newest first; review state/verdict/findings passed through; reject = not offered; no payload/params leak', () => {
+  const rev = { state: 'done', verdict: 'reject', findings: [{ rule: 'P3', severity: 'blocker', where: 'Bankdrücken', fix: 'Satzzahl senken' }], summary_de: 'Unbrauchbar.', downgraded: false, offered: false, model: 'x' };
+  const a = Object.assign(proposalRow({ validation: { review: rev } }), { Proposal_ID: 'PR_A' });
+  const b = Object.assign(proposalRow({}), { Proposal_ID: 'PR_B', Status: 'accepted' });
+  const c = Object.assign(proposalRow({ validation: { review: { state: 'done', verdict: 'accept', findings: [], summary_de: 'ok' } } }), { Proposal_ID: 'PR_C' });
+  const v = ReviewCore.inboxView([a, b, c], []);
+  assert.deepStrictEqual(v.items.map((i) => i.id), ['PR_C', 'PR_A']);
+  const ia = /** @type {any} */ (v.items[1]);
+  assert.deepStrictEqual([ia.review.state, ia.review.verdict, ia.review.offered, ia.acceptable, ia.readOnly], ['done', 'reject', false, false, false]);
+  assert.strictEqual(ia.review.findings[0].fix, 'Satzzahl senken');
+  assert.strictEqual(/** @type {any} */ (v.items[0]).acceptable, true);
+  assert.ok(!/Payload|Params_Json|"params"|"plan"/.test(JSON.stringify(v)), 'payload/params stay on the server');
+});
+
+test('inboxView: revise shows the re-plan job (Job_ID rev2-<id>) state; a revision itself has none; queued review has no verdict', () => {
+  const rev = { state: 'done', verdict: 'revise', findings: [], summary_de: 'Nachbessern', offered: true };
+  const r = Object.assign(proposalRow({ validation: { review: rev } }), { Proposal_ID: 'PR_R' });
+  const at = (/** @type {any[]} */ jobs) => /** @type {any} */ (ReviewCore.inboxView([r], jobs).items[0]).replan;
+  assert.strictEqual(at([]), 'none');
+  assert.strictEqual(at([{ Job_ID: 'rev2-PR_R', Status: 'running' }]), 'running');
+  assert.strictEqual(at([{ Job_ID: 'rev2-PR_R', Status: 'done' }]), 'done');
+  assert.strictEqual(at([{ Job_ID: 'rev2-PR_R', Status: 'failed' }, { Job_ID: 'rev2-PR_R-r2', Status: 'queued' }]), 'queued', 'retry key -r2 wins');
+  const rv = Object.assign(proposalRow({ payload: { isRevision: true }, validation: { review: rev } }), { Proposal_ID: 'PR_V' });
+  assert.strictEqual(/** @type {any} */ (ReviewCore.inboxView([rv], [{ Job_ID: 'rev2-PR_V', Status: 'done' }]).items[0]).replan, '');
+  const q = Object.assign(proposalRow({}), { Proposal_ID: 'PR_Q' });
+  assert.deepStrictEqual([/** @type {any} */ (ReviewCore.inboxView([q], []).items[0]).review.state, /** @type {any} */ (ReviewCore.inboxView([q], []).items[0]).replan], ['queued', '']);
+});
+
+test('inboxView: Kind report is read-only (never acceptable), carries the German report fields, drops the code tables; broken JSON does not throw', () => {
+  const report = { week_start: '2026-11-06', week_end: '2026-11-12', highlights_de: ['Rücken im Korridor'], recommendations: [{ type: 'deload_ask', target: 'Gesamt', rationale: 'Readiness C an 3 Tagen', needs_user_decision: true }], nutrition_note: { gain_kg_per_week: 0.2, within_target: true } };
+  const row = { Proposal_ID: 'PR_W', Kind: 'report', Status: 'pending', Payload_Json: JSON.stringify({ scope: 'report', readOnly: true, report, tables: { big: [1, 2, 3] }, missing: ['BodyMetrics'] }), Validation_Json: JSON.stringify({ passed: true, warnings: [{ code: 'number_untraceable', severity: 'blocker', text_de: 'Zahl nicht belegt' }], review: { state: 'not_needed' } }), Summary_DE: 'Wochenreview' };
+  const bad = { Proposal_ID: 'PR_X', Kind: 'daily_plan', Status: 'pending', Payload_Json: '{oops', Validation_Json: 'nope', Summary_DE: 's' };
+  const v = ReviewCore.inboxView([row, bad], []);
+  const w = /** @type {any} */ (v.items.find((i) => i.id === 'PR_W'));
+  assert.deepStrictEqual([w.kind, w.readOnly, w.acceptable], ['report', true, false]);
+  assert.deepStrictEqual([w.report.weekStart, w.report.highlights, w.report.missing], ['2026-11-06', ['Rücken im Korridor'], ['BodyMetrics']]);
+  assert.strictEqual(w.report.recommendations[0].needsUser, true); assert.strictEqual(w.report.nutrition.within, true);
+  assert.strictEqual(w.warnings[0].text, 'Zahl nicht belegt'); assert.ok(!JSON.stringify(w).includes('"big"'));
+  assert.strictEqual(v.items.length, 2);
+});
+
+test('Api_jobs.gs: api_listProposals exists, guard envelope, read-only (no write helper), uses ReviewCore.inboxView', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../server/Api_jobs.gs'), 'utf8');
+  const fn = src.slice(src.indexOf('function api_listProposals'), src.indexOf('function api_processJobs'));
+  assert.ok(fn.length > 40 && /guard\(function/.test(fn) && /ReviewCore\.inboxView\(/.test(fn));
+  assert.ok(!/Api_append_|ApiJobs_appendRow_|ApiJobs_writeRow_|setValues|ApiJobs_withLock_/.test(fn), 'read endpoint never writes');
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('agents_stage2_test: all passed');

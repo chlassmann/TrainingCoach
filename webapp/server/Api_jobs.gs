@@ -310,6 +310,15 @@ function api_getJob(jobId) {
   }, 'getJob');
 }
 
+/** MIG-43 proposal inbox (read-only): pending proposals of the tail window with the AG-03 review (Validation_Json.review), the re-plan job state and read-only reports (Kind report). No payload, no params. */
+function api_listProposals() {
+  return guard(function () {
+    var ss = Api_ss_();
+    var proposals = ApiJobs_readTable_(Api_sheet_(ss, 'Proposals'), API_JOBS_PROPOSAL_WINDOW_ROWS).rows;
+    return { data: ReviewCore.inboxView(proposals, ApiJobs_readJobs_(ss)) };
+  }, 'listProposals');
+}
+
 /** One worker tick on demand: the client fires it (fire-and-forget, the LLM call can take minutes) after api_enqueueJob and polls api_getJob; the time trigger is the safety net. */
 function api_processJobs() {
   return guard(function () {

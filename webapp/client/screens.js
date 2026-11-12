@@ -58,6 +58,46 @@ var TcScreens = (function () {
     return value < c.okMin ? 'below' : 'above';
   }
 
+  var KIND_DE = { daily_plan: 'Tagesplan', horizon: 'Horizont', deload: 'Deload', report: 'Wochenreview' };
+  var SEVERITY_DE = { blocker: 'Blocker', major: 'Wichtig', minor: 'Hinweis' };
+  var REC_DE = { volume_add: 'Volumen erhöhen', rotate_isolation: 'Isolation wechseln', deload_ask: 'Deload erwägen', nutrition: 'Ernährung', ask_user: 'Rückfrage' };
+
+  /**
+   * MIG-43: German view model of one inbox item (server ReviewCore.inboxView). Pure; raw enum values never reach the screen.
+   * Review (AG-03) states not_needed|queued|done|skipped_hard_fail, verdict accept|revise|reject; a reject is never offered for accepting;
+   * a report (Kind report, D82) is read-only. @param {any} it @returns {{title:string, summary:string, reviewLine:string, reviewNote:string, findings:string[], replanLine:string, acceptLine:string, canAccept:boolean, warnings:string[], reportLines:string[]}}
+   */
+  function inboxModel(it) {
+    var rv = it.review || { state: 'not_needed' };
+    var kindDe = /** @type {Record<string,string>} */ (KIND_DE)[it.kind] || 'Vorschlag';
+    var rep = it.report;
+    var title = kindDe + (rep && rep.weekStart ? ' ' + deDate(rep.weekStart) + ' – ' + deDate(rep.weekEnd || rep.weekStart) : '') + (it.isRevision ? ' (überarbeitet)' : '');
+    var reviewLine = '';
+    if (!it.readOnly) {
+      if (rv.state === 'queued') reviewLine = 'Prüfung steht aus …';
+      else if (rv.state === 'skipped_hard_fail') reviewLine = 'Nicht geprüft: Die Regelprüfung ist fehlgeschlagen.';
+      else if (rv.state === 'done') reviewLine = rv.verdict === 'reject' ? 'Prüfung: Plan unbrauchbar.' : rv.verdict === 'revise' ? 'Prüfung: Nachbesserung empfohlen.' : 'Prüfung: ohne Einwand.';
+    }
+    var findings = (rv.findings || []).map(function (/** @type {any} */ f) {
+      return (/** @type {Record<string,string>} */ (SEVERITY_DE)[f.severity] || 'Hinweis') + ': ' + (f.where ? f.where + ' ' : '') + (f.rule ? '(' + f.rule + ') ' : '') + '– ' + f.fix;
+    });
+    var replanLine = '';
+    if (it.replan) replanLine = it.replan === 'running' ? 'Neuer Plan wird erstellt …' : it.replan === 'done' ? 'Neuer Plan liegt bereit (siehe neuester Vorschlag).' : it.replan === 'failed' ? 'Neuer Plan konnte nicht erstellt werden.' : 'Neuer Plan wird eingeplant …';
+    var canAccept = it.acceptable === true && !it.readOnly && rv.offered !== false && rv.verdict !== 'reject'; // client re-checks: a reject is never offered
+    var acceptLine = it.readOnly ? 'Nur zur Ansicht – es gibt nichts zu übernehmen.' : !canAccept ? 'Nicht zur Übernahme angeboten.' : '';
+    var reportLines = [];
+    if (rep) {
+      (rep.highlights || []).forEach(function (/** @type {string} */ x) { reportLines.push(x); });
+      (rep.recommendations || []).forEach(function (/** @type {any} */ x) {
+        reportLines.push(((/** @type {Record<string,string>} */ (REC_DE))[x.type] || 'Empfehlung') + (x.target ? ' (' + x.target + ')' : '') + ': ' + x.rationale + (x.needsUser ? ' – Entscheidung nötig' : ''));
+      });
+      if (rep.nutrition) reportLines.push('Ernährung: ' + (rep.nutrition.gain == null ? 'Zunahme unbekannt' : (rep.nutrition.gain > 0 ? '+' : '') + fmtNum(rep.nutrition.gain) + ' kg pro Woche') + (rep.nutrition.within ? ', im Zielbereich.' : ', außerhalb des Zielbereichs.'));
+      if ((rep.missing || []).length) reportLines.push('Fehlende Daten: ' + rep.missing.join(', ') + '.');
+    }
+    return { title: title, summary: String(it.summary || ''), reviewLine: reviewLine, reviewNote: rv.summary_de || '', findings: findings, replanLine: replanLine, acceptLine: acceptLine, canAccept: canAccept,
+      warnings: (it.warnings || []).map(function (/** @type {any} */ w) { return w.text; }), reportLines: reportLines };
+  }
+
   /**
    * Fallback Woche view from the bootstrap payload (weekVolume byGroup + params + unmapped), used before the first server answer / without a connection.
    * @param {any} boot bootstrap data @param {string} weekStart @returns {any|null}
@@ -167,8 +207,8 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{tab:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
-    var st = { tab: 'heute', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
+    /** @type {{tab:string, inbox:any[]|null, inboxErr:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
+    var st = { tab: 'heute', inbox: null, inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
     /** @param {string} k @returns {any} */
@@ -187,7 +227,7 @@ var TcScreens = (function () {
     // ---- data ----
     /** @returns {Promise<void>} */
     function loadWeek() {
-      st.weekErr = '';
+      st.weekErr = ''; loadInbox();
       return ctx.call('api_weekVolume', today()).then(function (/** @type {any} */ env) {
         if (env && env.ok && env.data) {
           st.week = env.data; st.weekAt = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -204,6 +244,14 @@ var TcScreens = (function () {
           ctx.lsSet(LS_BODY, JSON.stringify({ weekStart: weekStart(), data: env.data }));
         } else st.bodyErr = (env && env.err && env.err.msg) || 'Körperdaten konnten nicht geladen werden.';
       }, function () { st.bodyErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'koerper' || st.tab === 'heute') render(); });
+    }
+    /** MIG-43: pending proposals (read-only inbox) for the Woche tab. @returns {Promise<void>} */
+    function loadInbox() {
+      st.inboxErr = '';
+      return ctx.call('api_listProposals').then(function (/** @type {any} */ env) {
+        if (env && env.ok && env.data) st.inbox = env.data.items || [];
+        else st.inboxErr = (env && env.err && env.err.msg) || 'Vorschläge konnten nicht geladen werden.';
+      }, function () { st.inboxErr = 'Vorschläge: keine Verbindung.'; }).then(function () { if (st.tab === 'woche') render(); });
     }
     /** @returns {any|null} Woche data to show: server copy, else bootstrap fallback */
     var weekData = function () { return st.week || weekFromBootstrap(ctx.bootstrap(), weekStart()); };
@@ -338,6 +386,28 @@ var TcScreens = (function () {
     }
 
     // ---- Woche ----
+
+    /** MIG-43: the proposal inbox card(s) of the Woche tab. Read-only: accepting/declining is not offered here (a reject and a report never are). @returns {Array<any>} */
+    function inboxCards() {
+      var kids = [];
+      if (st.inboxErr) kids.push(note(st.inboxErr, '#a33'));
+      var items = st.inbox || [];
+      if (!items.length) return kids;
+      kids.push(card('Vorschläge', items.map(function (/** @type {any} */ it) {
+        var m = inboxModel(it);
+        return h('div', { style: 'border-top:1px solid #dde1e5;padding:8px 0;', role: 'group', 'aria-label': m.title }, [
+          h('strong', null, m.title),
+          m.summary ? note(m.summary) : null,
+          m.reviewLine ? h('p', { style: 'margin:6px 0;font-weight:600;' }, m.reviewLine) : null,
+          m.reviewNote ? note(m.reviewNote) : null
+        ].concat(m.findings.map(function (/** @type {string} */ f) { return h('p', { style: 'margin:4px 0;' }, f); }),
+          m.warnings.map(function (/** @type {string} */ w) { return note(w, '#8a6100'); }),
+          [m.replanLine ? note(m.replanLine, '#1a4fa0') : null],
+          m.reportLines.map(function (/** @type {string} */ l) { return h('p', { style: 'margin:4px 0;' }, l); }),
+          [m.acceptLine ? note(m.acceptLine) : null]));
+      })));
+      return kids;
+    }
     function renderWoche() {
       var d = weekData();
       var kids = [];
@@ -347,6 +417,7 @@ var TcScreens = (function () {
       if (st.weekErr) kids.push(note(st.weekErr, '#a33'));
       var pend = ctx.queue && ctx.queue.pending ? ctx.queue.pending() : 0;
       if (pend > 0) kids.push(note(pend + ' Einträge sind noch nicht gesendet und fehlen in diesen Zahlen.', '#8a6100'));
+      inboxCards().forEach(function (n) { kids.push(n); });
       if (!d) { kids.push(card('', [note('Keine Daten vorhanden. Mit Verbindung "Aktualisieren" tippen.')])); return kids; }
       var hint = unmappedHint(d); if (hint) kids.push(hint);
       kids.push(card('Sätze je Muskelgruppe (Fr–Do)', (d.groups || []).map(groupRow).concat([
@@ -500,6 +571,6 @@ var TcScreens = (function () {
     /** @type {((tab:string)=>void)|undefined} */ showTab: undefined,
     /** @type {(()=>string)|undefined} */ bodyDue: undefined,
     checkBody: checkBody, // the one body check: TcShot gets it as ctx.validateBody (drift-tested against ScreensCore.validateBodyWeek)
-    __test: { weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
+    __test: { inboxModel: inboxModel, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcScreens;
