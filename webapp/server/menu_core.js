@@ -131,7 +131,7 @@ var MenuCore = (function () {
    * Target/actual judgement. Inside [min,max] = ok; outside: relative distance to the NEAREST edge <= tol % = warn ("knapp daneben"), else off.
    * No target or no actual = none (never a false green or red).
    * @param {number|null} actual @param {number|null} min @param {number|null} max @param {number} tolPct
-   * @returns {{status:'ok'|'warn'|'off'|'none', deviationPct:number|null}}
+   * @returns {{status:'ok'|'warn'|'off'|'none', deviationPct:number|null, deviationUnit?:number}} deviationUnit only when the nearest edge is 0
    */
   function judge(actual, min, max, tolPct) {
     if (actual === null || actual === undefined || (min === null && max === null)) return { status: 'none', deviationPct: null };
@@ -139,8 +139,12 @@ var MenuCore = (function () {
     if (lo === null || hi === null) return { status: 'none', deviationPct: null };
     if (lo > hi) { var t = lo; lo = hi; hi = t; }
     if (actual >= lo && actual <= hi) return { status: 'ok', deviationPct: 0 };
-    var edge = actual < lo ? lo : hi, dev = edge === 0 ? Math.abs(actual) * 100 : (Math.abs(actual - edge) / Math.abs(edge)) * 100;
-    dev = Math.round(dev * 10) / 10;
+    var edge = actual < lo ? lo : hi;
+    if (edge === 0) { // no percentage of 0 exists: deviation in the metric's own unit; tolerance = tol % of the target span (0 for a point target 0 = any deviation is off)
+      var du = Math.round((actual - edge) * 100) / 100;
+      return { status: Math.abs(actual - edge) <= (Math.abs(hi - lo) * tolPct) / 100 ? 'warn' : 'off', deviationPct: null, deviationUnit: du };
+    }
+    var dev = Math.round((Math.abs(actual - edge) / Math.abs(edge)) * 1000) / 10;
     return { status: dev <= tolPct ? 'warn' : 'off', deviationPct: actual < lo ? -dev : dev };
   }
 
@@ -179,7 +183,7 @@ var MenuCore = (function () {
     var add = function (metric, actual, lo, hi, unit, basis) {
       var j = judge(actual, lo, hi, tol);
       var missingTarget = lo === null && hi === null;
-      rows.push({ metric: metric, target: targetText(lo, hi, unit), actual: actual === null ? 'Keine Daten' : fmt(actual, unit), deviation: j.deviationPct === null ? '–' : (j.deviationPct > 0 ? '+' : '') + fmt(j.deviationPct) + ' %',
+      rows.push({ metric: metric, target: targetText(lo, hi, unit), actual: actual === null ? 'Keine Daten' : fmt(actual, unit), deviation: j.deviationUnit !== undefined ? (j.deviationUnit > 0 ? '+' : '') + fmt(j.deviationUnit, unit) : j.deviationPct === null ? '–' : (j.deviationPct > 0 ? '+' : '') + fmt(j.deviationPct) + ' %',
         status: j.status, statusText: missingTarget ? 'Noch nicht verfügbar' : STATUS_TEXT[j.status], color: STATUS_COLOR[j.status], basis: basis, grey: missingTarget || actual === null });
     };
     var st = cfgNum(d.cfg, 'dash.sessions_target'), kc = cfgNum(d.cfg, 'target.kcal');
@@ -222,6 +226,13 @@ var MenuCore = (function () {
     var t = String(v && v.text != null ? v.text : '');
     return /^[=+\-@]/.test(t) ? "'" + t : t; // text never turns into a formula
   }
+  /** True when the existing Start tab is the app's own (A1 = marker "Training Coach") or blank, so rewriting A1:B16 cannot destroy user content. @param {any[][]} current 16x2 values @returns {boolean} */
+  function startOwned(current) {
+    var a1 = String(current && current[0] && current[0][0] != null ? current[0][0] : '').trim();
+    if (a1 === 'Training Coach') return true;
+    return (current || []).every(function (r) { return (r || []).every(function (v) { return String(v == null ? '' : v).trim() === ''; }); });
+  }
+
   /** True when the start tab must be rewritten: A1:B16 as it is now (formulas where present) differs from the new content. @param {any[][]} current 16x2 @param {any[][]} next 16x2 @returns {boolean} */
   function startChanged(current, next) {
     if (!current || current.length !== next.length) return true;
@@ -230,7 +241,7 @@ var MenuCore = (function () {
   }
 
   return { TARGET_KEYS: TARGET_KEYS, DEFAULTS: DEFAULTS, parseNum: parseNum, uiPrompt: uiPrompt, uiNum: uiNum, uiRun: uiRun, uiSelected: uiSelected, configUpsert: configUpsert, pairCheck: pairCheck, cfgNum: cfgNum, judge: judge,
-    lastFullWeek: lastFullWeek, dashboardRows: dashboardRows, startRows: startRows, startCell: startCell, startChanged: startChanged };
+    lastFullWeek: lastFullWeek, dashboardRows: dashboardRows, startRows: startRows, startCell: startCell, startChanged: startChanged, startOwned: startOwned };
 })();
 
 if (typeof module !== 'undefined') module.exports = MenuCore;

@@ -63,7 +63,7 @@ function Menu_config_(ss) {
   return m;
 }
 
-/** P19: writes A1:B16 of the Start tab ONLY when the content differs from what is there (no flicker, no needless revision history). */
+/** P19: writes A1:B16 of the Start tab ONLY when the content differs from what is there (no flicker, no needless revision history), and never into a Start tab the app did not create (marker A1 "Training Coach"). */
 function menuStart_() {
   var ss = Api_ss_(), gids = {};
   ss.getSheets().forEach(function (sh) { gids[sh.getName()] = sh.getSheetId(); });
@@ -72,6 +72,7 @@ function menuStart_() {
   var sh = ss.getSheetByName(MENU_START_TAB) || ss.insertSheet(MENU_START_TAB, 0);
   var rng = sh.getRange(1, 1, 16, 2), vals = rng.getValues(), forms = rng.getFormulas();
   var cur = vals.map(function (r, i) { return r.map(function (v, c) { return forms[i][c] || v; }); });
+  if (!MenuCore.startOwned(vals)) return 'Der Tab "' + MENU_START_TAB + '" wurde nicht von der App angelegt (A1 ist nicht "Training Coach"). Es wurde nichts geschrieben. Bitte den Tab umbenennen oder löschen und den Menüpunkt erneut ausführen.';
   if (!MenuCore.startChanged(cur, next)) return 'Start-Tab ist aktuell, es wurde nichts geschrieben.';
   rng.setFormulas(next);
   rng.setWrap(false);

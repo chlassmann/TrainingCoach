@@ -65,9 +65,12 @@ var HistoryCore = (function () {
    * non-skipped sets with a usable load (e1rmFn returns null for reps + RIR above the limit). Also lists the exercises with usable sets, most used first.
    * @param {Array<Record<string,any>>} setRows Sets rows (Week_Start already ISO) @param {Array<Record<string,any>>} sessionRows @param {string} exerciseId
    * @param {(i:{weight:number, reps:number, rir:number|null}, p:Record<string,number>)=>number|null} e1rmFn @param {Record<string,number>} params
+   * @param {string[]=} anchorIds only these exercises (anchorIds(Exercises rows)); an empty list yields nothing (never guessed), undefined = unfiltered
    * @returns {{exerciseId:string, series:Array<{gymId:string, points:Array<{x:string, y:number}>}>, exercises:Array<{id:string, name:string, n:number}>}}
    */
-  function e1rmTrend(setRows, sessionRows, exerciseId, e1rmFn, params) {
+  function e1rmTrend(setRows, sessionRows, exerciseId, e1rmFn, params, anchorIds) {
+    /** @type {Record<string,boolean>|null} */ var only = null;
+    if (anchorIds) { only = {}; anchorIds.forEach(function (a) { /** @type {any} */ (only)[a] = true; }); }
     var superseded = {};
     (setRows || []).forEach(function (r) { if (str(r.Supersedes_ID)) /** @type {any} */ (superseded)[str(r.Supersedes_ID)] = true; });
     /** @type {Record<string,string>} */ var gymOf = {};
@@ -81,6 +84,7 @@ var HistoryCore = (function () {
       var e = e1rmFn({ weight: w, reps: reps, rir: numOrNull(r.RIR) }, params);
       if (e === null || e === undefined) return;
       var id = str(r.Exercise_ID);
+      if (only && !only[id]) return;
       var x = ex[id] = ex[id] || { id: id, name: str(r.Exercise_Typed) || id, n: 0 };
       x.n++;
       if (id !== exerciseId) return;
@@ -102,7 +106,13 @@ var HistoryCore = (function () {
       deviation: r.Deviation === true || str(r.Deviation).toUpperCase() === 'TRUE', notes: str(r.Notes), substitutionOf: str(r.Substitution_Of), blockWeek: numOrNull(r.Block_Week), supersedesId: str(r.Set_ID) };
   }
 
-  return { weekHistory: weekHistory, editBase: editBase, e1rmTrend: e1rmTrend };
+  /** Exercise_IDs flagged Is_Anchor in the Exercises catalogue (the one source of the anchor list; same truthy rule as ReviewCore). @param {Array<Record<string,any>>} exerciseRows @returns {string[]} */
+  function anchorIds(exerciseRows) {
+    return (exerciseRows || []).filter(function (e) { return e.Is_Anchor === true || /^(true|yes|ja|1)$/i.test(str(e.Is_Anchor).trim()); })
+      .map(function (e) { return str(e.Exercise_ID); }).filter(Boolean);
+  }
+
+  return { weekHistory: weekHistory, editBase: editBase, e1rmTrend: e1rmTrend, anchorIds: anchorIds };
 })();
 
 if (typeof module !== 'undefined') module.exports = HistoryCore;

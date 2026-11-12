@@ -56,8 +56,10 @@ function api_e1rmTrend(exerciseId) {
     var sets = norm(Api_readTail_(Api_sheet_(ss, 'Sets'), API_HISTORY_SETS_WINDOW_ROWS));
     var sessions = Api_readTail_(Api_sheet_(ss, 'Sessions'), API_SESSIONS_WINDOW_ROWS);
     var sess = sessions.header.length ? Rules.tableObjects(sessions) : [];
+    var exTab = Api_readTail_(Api_sheet_(ss, 'Exercises'), 1000);
+    var anchors = HistoryCore.anchorIds(exTab.header.length ? Rules.tableObjects(exTab) : []); // anchors only (Exercises.Is_Anchor)
     var id = String(exerciseId || '');
-    if (!id) id = (HistoryCore.e1rmTrend(sets, sess, '', Rules.e1rm, params).exercises[0] || { id: '' }).id;
-    return { data: HistoryCore.e1rmTrend(sets, sess, id, Rules.e1rm, params) };
+    if (!id) id = (HistoryCore.e1rmTrend(sets, sess, '', Rules.e1rm, params, anchors).exercises[0] || { id: '' }).id;
+    return { data: HistoryCore.e1rmTrend(sets, sess, id, Rules.e1rm, params, anchors) };
   }, 'e1rmTrend');
 }

@@ -65,6 +65,20 @@ const asObjects = (plan, tab) => (plan.appends[tab] || []).map((/** @type {any[]
     assert.deepStrictEqual(HistoryCore.e1rmTrend([], [], 'bench', e1rm, P), { exerciseId: 'bench', series: [], exercises: [] });
   });
 
+  await test('e1RM trend: anchor exercises only (list from the Exercises.Is_Anchor column, not hard-coded); no anchors -> empty, nothing guessed', () => {
+    const { e1rm } = require('../rules/e1rm.js');
+    const P = { 'e1rm.max_reps_rir': 12 };
+    const row = (/** @type {string} */ id) => ({ Set_ID: 's' + id, Exercise_ID: id, Exercise_Typed: id, Week_Start: '2026-11-06', Date: '2026-11-07', Role: 'work', Status: 'done', Weight_Kg: 60, Reps: 8, RIR: 2, Session_ID: 'S1', Supersedes_ID: '' });
+    const rows = [row('bench'), row('bench'), row('fly'), row('fly'), row('fly')];
+    const ids = HistoryCore.anchorIds([{ Exercise_ID: 'bench', Is_Anchor: 'TRUE' }, { Exercise_ID: 'fly', Is_Anchor: 'FALSE' }, { Exercise_ID: 'squat', Is_Anchor: true }, { Exercise_ID: 'x', Is_Anchor: 'ja' }, { Exercise_ID: 'y' }]);
+    assert.deepStrictEqual(ids.slice().sort(), ['bench', 'squat', 'x']);
+    const t = HistoryCore.e1rmTrend(rows, [], 'fly', e1rm, P, ids);
+    assert.deepStrictEqual(t.exercises.map((/** @type {any} */ e) => e.id), ['bench'], 'fly has more sets but is no anchor');
+    assert.deepStrictEqual(t.series, [], 'a non-anchor id asked directly returns nothing');
+    assert.deepStrictEqual(HistoryCore.e1rmTrend(rows, [], 'bench', e1rm, P, []).exercises, [], 'empty anchor list: nothing guessed');
+    assert.strictEqual(HistoryCore.e1rmTrend(rows, [], 'bench', e1rm, P).exercises.length, 2, 'no list passed: unfiltered (pure core default)');
+  });
+
   await test('Woche > Trend: reads api_e1rmTrend once, one chart per gym with the gym note, exercise change reloads, deep link opens it', async () => {
     const D = require('./fake_dom.js'); D.install();
     const { findAll } = D;

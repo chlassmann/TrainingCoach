@@ -255,9 +255,9 @@ var TcRunner = (function () {
   function prevRoundHtml(rows) {
     if (!rows || !rows.length) return '';
     var wk = rows[0].Week != null && rows[0].Week !== '' ? ', Woche ' + esc(rows[0].Week) : '';
-    return '<table class="prev" id="tcr-prev"><caption>Vorherige Runde' + wk + '</caption><tr><th>Satz</th><th>kg</th><th>Wdh</th></tr>' + rows.map(function (r, i) {
+    return '<table class="prev" id="tcr-prev"><caption>Vorherige Runde' + wk + '</caption><tr><th>Satz</th><th>kg</th><th>Wdh</th><th>RIR</th></tr>' + rows.map(function (r, i) {
       var kg = r.Weight_Raw ? String(r.Weight_Raw) : (r.Weight_Kg != null ? fmtNum(r.Weight_Kg) : '–');
-      return '<tr><td>' + (i + 1) + '</td><td>' + esc(kg) + '</td><td>' + esc(r.Reps) + '</td></tr>';
+      return '<tr><td>' + (i + 1) + '</td><td>' + esc(kg) + '</td><td>' + esc(r.Reps) + '</td><td>' + (r.RIR != null && r.RIR !== '' ? esc(r.RIR) : '') + '</td></tr>';
     }).join('') + '</table>';
   }
   /** @param {State} st @param {Deps} deps @returns {{opId:string}} */
@@ -653,7 +653,7 @@ var TcRunner = (function () {
     var ar = activeRow(ex);
     var h = '<div class="card"><div class="row"><h2>' + esc(ex.name) + '</h2><span class="sp"></span>' + (ex.unmapped ? '<span class="badge">neu – Zuordnung später</span>' : '') + '</div>';
     if (ex.unplanned) h += '<div class="mu">ungeplante Übung</div>';
-    if (ex.src) h += '<div class="mu">' + esc(ex.src) + '</div>';
+    if (ex.src && !(ex.kind === 'single' && st && ex.parts[0].exerciseId)) h += '<div class="mu">' + esc(ex.src) + '</div>'; // a single exercise shows the previous-round table (with RIR) instead
     if (ex.kind === 'single' && st && ex.parts[0].exerciseId) h += prevRoundHtml(lastRows(deps.boot, ex.parts[0].exerciseId, st.gymId));
     if (ex.note) h += '<div class="mu">Notiz: ' + esc(ex.note) + '</div>';
     if (ex.unmapped) h += '<div class="mu" style="color:var(--am)">nicht zugeordnet: zählt noch nicht zum Wochenvolumen</div>';
@@ -720,6 +720,10 @@ var TcRunner = (function () {
         '<label class="mu" for="tcr-nn">Gewählte Übung oder Name (Freitext)</label><input class="fld" id="tcr-nn" type="text" autocomplete="off" placeholder="z. B. Triceps Kickback" value="' + esc(dr.nn) + '">' +
         (v.ui.addMsg ? '<div class="note" id="tcr-amsg" style="border-color:var(--rd)">' + esc(v.ui.addMsg) + '</div>' : '') + '<div id="tcr-sugs"></div><div class="row" style="margin-top:6px"><span>Sätze</span><span class="sp"></span><button data-act="nsets" data-d="-1">−</button><input class="wi" id="tcr-ns" type="text" inputmode="numeric" value="' + esc(dr.ns || '3') + '" style="flex:none;width:64px"><button data-act="nsets" data-d="1">+</button></div>' +
         '<label class="mu" for="tcr-nt">Notiz (optional)</label><textarea id="tcr-nt" placeholder="z. B. Gerät frei geworden">' + esc(dr.nt) + '</textarea><button class="ok" data-act="doadd">Hinzufügen</button></div></div>';
+    }
+    if (sheet === 'abort') {
+      return '<div class="sheet"><div class="in" role="alertdialog"><h2>Einheit beenden?</h2><div class="note" id="tcr-abortq">' + esc(abortConfirmText(st)) + '</div>' +
+        '<button class="danger" data-act="abortyes" style="background:var(--rd);color:#fff">Einheit beenden</button><div class="acts"><button data-act="closesheet">Zurück</button></div></div></div>';
     }
     if (sheet === 'finish') {
       var el = Math.max(0, Math.round((v.now - st.startedAt) / 60000));
@@ -788,7 +792,7 @@ var TcRunner = (function () {
     }
     if (view.blocked) {
       return head + '<div class="tcr"><header><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1></header><main><div class="card"><h2>Einheit gesperrt</h2><div class="mu" id="tcr-blk" style="color:var(--am)">' + esc(view.blocked) +
-        '</div><div class="acts"><button data-act="abort">Einheit beenden</button></div></div></main></div>';
+        '</div><div class="acts"><button data-act="abort">Einheit beenden</button></div></div></main>' + sheetHtml(view.ui.sheet || '', st, view, deps) + '</div>';
     }
     var done = allDone(st.exercises);
     var h = head + '<div class="tcr"><header><div class="row"><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1></div></header>' +
@@ -1020,7 +1024,9 @@ var TcRunner = (function () {
         start({ gymId: gi, timeBudgetMin: Number(bi), plan: fresh ? rp.res.plan : undefined }); return;
       }
       if (!st) return;
-      if (act === 'abort') { if (typeof g.confirm === 'function' && !g.confirm(abortConfirmText(st))) return; abortSession(st, d); clearSaved(); st = null; ui.sheet = ''; sync(false); return; }
+      if (act === 'abort') { ui.sheet = 'abort'; render(); return; } // P17: in-app confirm sheet (window.confirm is blocked in the sandboxed iframe)
+      if (act === 'closesheet' && ui.sheet === 'abort') { ui.sheet = ''; render(); return; }
+      if (act === 'abortyes') { abortSession(st, d); clearSaved(); st = null; ui.sheet = ''; sync(false); return; }
       if (blockReason()) { render(); return; }
       var i = st.cur; var ex = st.exercises[i]; var row = ex && activeRow(ex);
       if (act === 'tab') { st.cur = Number(t.dataset.i); save(); render(); return; }

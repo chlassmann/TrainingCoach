@@ -70,9 +70,9 @@ var TcSafety = (function () {
       flag: '! Etwas tut weh oder ich bin krank',
       go: 'Los', next: 'Weiter', yes: 'Ja', no: 'Nein', back: 'Zurück',
       misclick: 'Fehlklick, kein Warnzeichen',
-      misclickConfirm: 'Wirklich Fehlklick? Das wird auf diesem Gerät vermerkt.',
+      misclickConfirm: 'Wirklich Fehlklick? Das wird auf diesem Gerät vermerkt.', misclickYes: 'Ja, Fehlklick', cancel: 'Abbrechen',
       clearPain: 'Schmerzmodus beenden',
-      clearPainConfirm: 'Schmerzmodus wirklich beenden? Nur wenn alles vollständig schmerzfrei ist.',
+      clearPainConfirm: 'Schmerzmodus wirklich beenden? Nur wenn alles vollständig schmerzfrei ist.', clearPainYes: 'Ja, Schmerzmodus beenden',
       saved: 'Gespeichert',
       incomplete: 'Bitte alle Fragen beantworten.',
       change: 'Bereitschaft ändern',
@@ -257,23 +257,35 @@ var TcSafety = (function () {
       ])]);
     }
 
+    /** P17 in-app confirm (window.confirm is blocked in the sandboxed iframe): the first tap swaps the button for the question, a danger button and Abbrechen. @param {string} label @param {string} ask @param {string} yes @param {() => void} onYes */
+    function confirmBtn(label, ask, yes, onYes) {
+      var wrap = h('div', { class: 'confirm' });
+      function idle() { wrap.textContent = ''; wrap.appendChild(h('button', { type: 'button', text: label, onclick: function () { asking(); } })); }
+      function asking() {
+        wrap.textContent = '';
+        wrap.appendChild(h('p', { role: 'alert', text: ask }));
+        wrap.appendChild(h('button', { type: 'button', text: TEXTS.ui.cancel, onclick: function () { idle(); } }));
+        wrap.appendChild(h('button', { type: 'button', class: 'danger', text: yes, onclick: function () { onYes(); } }));
+      }
+      idle();
+      return wrap;
+    }
+
     /** Fehlklick on a red flag: only with confirm; the single override path. @param {any} res @param {any} answers */
     function misclickBtn(res, answers) {
-      return h('button', { type: 'button', text: TEXTS.ui.misclick, onclick: function () {
-        if (!globalThis.confirm || !globalThis.confirm(TEXTS.ui.misclickConfirm)) return;
+      return confirmBtn(TEXTS.ui.misclick, TEXTS.ui.misclickConfirm, TEXTS.ui.misclickYes, function () {
         var s0 = selOf(res.code);
         var again = evaluate({ sleep: s0.sleep, energy: s0.energy, flag: s0.flag, answers: answers, override: 'misclick', painMode: carriedPain(), keywords: keywords() });
         if (again.branch === 'red_flag') return; // keyword hit without text here cannot happen; stay blocked
         emit({ type: 'override', branch: 'red_flag', code: res.code, answers: answers, override: 'misclick', date: ctx.isoToday() });
         result(again, answers, 'misclick');
-      } });
+      });
     }
     function clearPainBtn(/** @type {any} */ res) {
-      return h('button', { type: 'button', text: TEXTS.ui.clearPain, onclick: function () {
-        if (!globalThis.confirm || !globalThis.confirm(TEXTS.ui.clearPainConfirm)) return;
+      return confirmBtn(TEXTS.ui.clearPain, TEXTS.ui.clearPainConfirm, TEXTS.ui.clearPainYes, function () {
         emit({ type: 'resolved', branch: 'pain_free_variants', code: res.code, answers: null, override: null, date: ctx.isoToday() });
         current = null; persist(); render();
-      } });
+      });
     }
 
     function result(/** @type {any} */ res, /** @type {any} */ answers, /** @type {string} */ override) {

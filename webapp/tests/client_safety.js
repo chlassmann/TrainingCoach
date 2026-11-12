@@ -168,13 +168,14 @@ test('fix A(d): Zurück after a red flag only reopens the questionnaire; re-answ
   assert.strictEqual(S.getState().blocked, true); assert.strictEqual(S.getState().branch, 'red_flag');
   assert.ok(u.text().includes(S.TEXTS.redTitle));
 });
-test('fix A(d): explicit Fehlklick with confirm is the only override, and it is stored as an event', () => {
+test('fix A(d): explicit Fehlklick needs an in-app confirm (no window.confirm: sandboxed iframe) and is the only override, stored as an event', () => {
   const u0 = ui(); redFlagFlow(u0);
   const u = ui({ store: u0.store });
-  /** @type {any} */ (globalThis).confirm = () => false;
-  u.tap(S.TEXTS.ui.misclick); assert.strictEqual(S.getState().blocked, true);
-  /** @type {any} */ (globalThis).confirm = () => true;
-  u.tap(S.TEXTS.ui.misclick); assert.strictEqual(S.getState().blocked, false);
+  /** @type {any} */ (globalThis).confirm = () => { throw new Error('window.confirm must not be used'); };
+  u.tap(S.TEXTS.ui.misclick); assert.strictEqual(S.getState().blocked, true, 'first tap only asks');
+  assert.ok(u.text().includes(S.TEXTS.ui.misclickConfirm), 'confirm text shown in the page');
+  u.tap(S.TEXTS.ui.cancel); assert.strictEqual(S.getState().blocked, true, 'cancel keeps the block'); assert.ok(!u.text().includes(S.TEXTS.ui.misclickConfirm), 'box closed again');
+  u.tap(S.TEXTS.ui.misclick); u.tap(S.TEXTS.ui.misclickYes); assert.strictEqual(S.getState().blocked, false);
   const ev = JSON.parse(/** @type {string} */ (u.store.get('tc.safety.events.v1')));
   assert.ok(ev.some((/** @type {any} */ x) => x.type === 'override'));
   delete /** @type {any} */ (globalThis).confirm;

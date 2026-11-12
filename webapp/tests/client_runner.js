@@ -359,7 +359,11 @@ test('fix A(b): stale session from an earlier day blocks sets, only "Einheit bee
   g.change('rir','1'); g.click('ok'); g.click('skipset');
   assert.deepStrictEqual(g.q.map((x) => x.type), []);
   assert.strictEqual(g.start(), false);
-  g.click('abort');
+  /** @type {any} */ (globalThis).confirm = () => { throw new Error('window.confirm must not be used (sandboxed iframe)'); };
+  g.click('abort'); assert.strictEqual(g.q.length, 0, 'first tap only asks (P17 in-app confirm)');
+  assert.ok(g.html().includes('data-act="abortyes"') && g.html().includes('nichts wird gelöscht'), 'danger button + text saying what is kept');
+  g.click('closesheet'); assert.strictEqual(g.q.length, 0, 'Zurück: nothing happens'); assert.ok(!g.html().includes('abortyes'));
+  g.click('abort'); g.click('abortyes'); delete /** @type {any} */ (globalThis).confirm;
   assert.strictEqual(g.q.length, 1); assert.strictEqual(g.q[0].type, 'session_finish'); assert.strictEqual(g.q[0].payload.status, 'aborted');
   validateAll(g.q);
   assert.ok(!g0.store.get('tc.runner.v1')); assert.strictEqual(g.start(), true);
@@ -369,7 +373,7 @@ test('fix A(b): gate not ok at resume shows the gate message, blocks confirming,
   const g = glue({ store: g0.store, gate: { ok: false, msg: 'Rotes Warnsignal: gesperrt' } });
   assert.ok(g.html().includes('Rotes Warnsignal: gesperrt')); assert.ok(g.html().includes('Einheit beenden'));
   g.change('rir','1'); g.click('ok'); assert.strictEqual(g.q.length, 0);
-  g.click('abort'); assert.strictEqual(g.q[0].payload.status, 'aborted');
+  g.click('abort'); g.click('abortyes'); assert.strictEqual(g.q[0].payload.status, 'aborted');
 });
 
 /** @type {any} */
@@ -803,6 +807,16 @@ test('P1: previous round table lists set, kg, reps', () => {
   const h = L.prevRoundHtml([{ Weight_Kg: 62.5, Reps: 5, Week: 3 }, { Weight_Raw: '57,5', Reps: 9 }]);
   assert.ok(h.includes('Vorherige Runde')); assert.ok(h.includes('62,5')); assert.ok(h.includes('57,5')); assert.ok(h.includes('<td>9</td>'));
   assert.strictEqual(L.prevRoundHtml([]), '');
+});
+
+test('P1: previous round table has a RIR column (blank when unknown); a single exercise shows the table, not a duplicate "zuletzt:" line', () => {
+  const t = L.prevRoundHtml([{ Weight_Kg: 62.5, Reps: 5, RIR: 1, Week: 3 }, { Weight_Raw: '57,5', Reps: 9 }]);
+  assert.ok(t.includes('<th>RIR</th>') && t.includes('<td>1</td>'));
+  assert.strictEqual((t.match(/<tr>/g) || []).length, 3, 'header + 2 rows, a row without RIR still has all four cells');
+  assert.ok(/<td>9<\/td><td><\/td><\/tr>/.test(t));
+  const m = mkDeps(LASTBOOT); const st = L.buildState(NOPLAN, opts, m.deps);
+  const html = L.renderHtml(st, { now: Date.now(), ui: {}, pending: {}, rejected: {} }, m.deps);
+  assert.ok(html.includes('tcr-prev'), 'table shown'); assert.ok(!html.includes('zuletzt:'), 'no duplicate text line for a single exercise');
 });
 
 Promise.all(asyncTests).then(() => {

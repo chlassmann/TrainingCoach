@@ -80,6 +80,20 @@ test('P20 judge: inside = ok, near an edge = warn, far = off, no target/no actua
   assert.strictEqual(J(null, 3000, 3000, 10).status, 'none');
   assert.strictEqual(J(3000, null, null, 10).status, 'none');
   assert.strictEqual(J(5, 0, 0, 10).status, 'off', 'target 0 does not divide by zero');
+  // target edge 0: no percentage exists, so the deviation is in the metric's own unit; tolerance = tol % of the target span (0 for a point target 0)
+  assert.deepStrictEqual(J(-0.04, 0, 0.5, 10), { status: 'warn', deviationPct: null, deviationUnit: -0.04 }, 'span 0.5 x 10 % = 0.05 tolerance');
+  assert.deepStrictEqual(J(-0.2, 0, 0.5, 10), { status: 'off', deviationPct: null, deviationUnit: -0.2 });
+  assert.deepStrictEqual(J(3, 0, 0, 10), { status: 'off', deviationPct: null, deviationUnit: 3 }, 'point target 0: any deviation is off');
+  assert.deepStrictEqual(J(0, 0, 0, 10), { status: 'ok', deviationPct: 0 });
+});
+
+test('P20 dashboardRows: a target edge of 0 shows the deviation in the metric unit (not abs(actual)*100)', () => {
+  const rows = MenuCore.dashboardRows({ sessionsDone: 3, weightMean: 69.9, prevWeightMean: 70, kcal: null, protein: null, cfg: { 'dash.gain_min_pct': 0, 'dash.gain_max_pct': 0.5, 'dash.sessions_target': 0 } });
+  const g = /** @type {any} */ (rows.find((r) => r.metric === 'Gewichtstrend pro Woche'));
+  assert.strictEqual(g.deviation, '-0,14 %', 'gain -0.14 % vs lower edge 0 = -0,14 in percent points, not -14 %');
+  assert.strictEqual(g.status, 'off');
+  const e = /** @type {any} */ (rows.find((r) => r.metric === 'Einheiten'));
+  assert.strictEqual(e.deviation, '+3', 'unitless metric: plain number, no percent sign');
 });
 
 test('P20 lastFullWeek: Fri-Thu windows (Thursday is still the previous week, Friday opens a new one)', () => {
@@ -250,3 +264,18 @@ test('P18 wiring: menuCheckRow lists the marked row; header row, several rows or
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('menu tests passed');
+
+test('P19 start tab ownership: an existing "Start" tab the app did not create is never overwritten (marker = A1 "Training Coach"; blank sheet is fine)', () => {
+  assert.strictEqual(MenuCore.startOwned([['Training Coach', 'Start'], ['Web-App', '']]), true);
+  assert.strictEqual(MenuCore.startOwned([['', ''], ['', '']]), true, 'empty tab');
+  assert.strictEqual(MenuCore.startOwned([['Meine Notizen', ''], ['x', 'y']]), false);
+  assert.strictEqual(MenuCore.startOwned([['', ''], ['x', '']]), false, 'blank A1 but content below is the user content');
+  const h = harness(seed());
+  h.data.Start = [['Meine Notizen', 'wichtig'], ['Budget', '12']];
+  const before = JSON.stringify(h.data.Start), w = h.state.writes;
+  const msg = vm.runInContext('menuStart_()', h.ctx);
+  assert.ok(/nicht von der App angelegt/.test(msg) && /nichts geschrieben/.test(msg), msg);
+  assert.strictEqual(JSON.stringify(h.data.Start), before); assert.strictEqual(h.state.writes, w);
+  const own = harness(seed()); vm.runInContext('menuStart_()', own.ctx);
+  assert.strictEqual(own.data.Start[0][0], 'Training Coach'); assert.ok(/nichts geschrieben/.test(vm.runInContext('menuStart_()', own.ctx)), 'own tab: normal update path still works');
+});
