@@ -430,8 +430,8 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
-    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
+    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
+    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
     /** @param {string} k @returns {any} */
@@ -441,7 +441,7 @@ var TcScreens = (function () {
     var savedTab = external ? null : ctx.lsGet(LS_TAB);
     if (savedTab && TABS.some(function (t) { return t[0] === savedTab; })) st.tab = savedTab;
     var deep = ctx.deep || {}; // deep link (?view=tabelle&period=4w, validated server-side by ApiCore.deepLink)
-    if (deep.view === 'tabelle') st.hist.view = 'tabelle';
+    if (deep.view === 'tabelle' || deep.view === 'trend') st.hist.view = deep.view;
     if (deep.period === '4w') st.chartDays = 28; else if (deep.period === 'all') st.chartDays = 0;
     var cw = lsJson(LS_WEEK);
     if (cw && cw.weekStart === weekStart()) { st.week = cw.data; st.weekAt = cw.at || ''; }
@@ -679,6 +679,39 @@ var TcScreens = (function () {
         else st.hist.err = (env && env.err && env.err.msg) || 'Verlauf konnte nicht geladen werden.';
       }, function () { st.hist.err = 'Keine Verbindung. Vergangene Einheiten lassen sich nur mit Verbindung öffnen.'; }).then(function () { if (st.tab === 'woche') render(); });
     }
+    /** e1RM trend of one exercise (D95): one read, then drawn per gym. @param {string} ex '' = most used exercise */
+    function loadTrend(ex) {
+      var t = st.trend; t.state = 'loading'; t.err = ''; t.ex = ex; var seq = t.seq = (t.seq || 0) + 1;
+      return ctx.call('api_e1rmTrend', ex).then(function (/** @type {any} */ env) {
+        if (t.seq !== seq) return; // a newer request (exercise changed meanwhile) owns the state
+        if (env && env.ok && env.data) { t.data = env.data; t.ex = env.data.exerciseId || ''; t.state = 'done'; }
+        else { t.err = (env && env.err && env.err.msg) || 'Trend konnte nicht geladen werden.'; t.state = 'failed'; }
+      }, function () { if (t.seq !== seq) return; t.err = 'Keine Verbindung. Der Trend lässt sich nur mit Verbindung laden.'; t.state = 'failed'; }).then(function () { if (st.tab === 'woche') render(); });
+    }
+    /** @returns {any[]} the Trend view: exercise select, zoom, one chart line per gym (loads of different gyms are never compared) */
+    function trendKids() {
+      var t = st.trend, kids = /** @type {any[]} */ ([]);
+      if (t.state === '') loadTrend(t.ex);
+      if (t.err) kids.push(note(t.err, '#a33'), h('button', { type: 'button', style: BTN, onclick: function () { loadTrend(t.ex); render(); } }, 'Erneut laden'));
+      if (!t.data) { if (!t.err) kids.push(note('Lade …')); return kids; }
+      var d = t.data, C = /** @type {any} */ (globalThis).TcChart, doc = /** @type {any} */ (globalThis).document;
+      kids.push(h('select', { 'aria-label': 'Übung', style: 'min-height:44px;font-size:17px;padding:4px 8px;width:100%;margin:0 0 8px;', onchange: function (/** @type {any} */ ev) { t.ex = String(ev.target.value); t.data = null; loadTrend(t.ex); render(); } },
+        (d.exercises || []).map(function (/** @type {any} */ e) { return h('option', { value: e.id, selected: e.id === d.exerciseId }, e.name + ' (' + e.n + ' Sätze)'); })));
+      kids.push(h('div', { style: 'display:flex;gap:8px;margin:0 0 6px;' }, [[28, '4 Wochen'], [0, 'Alles']].map(function (/** @type {any} */ z) {
+        var on = (st.chartDays || 0) === z[0];
+        return h('button', { type: 'button', 'aria-pressed': on ? 'true' : 'false', style: on ? BTN_ON : BTN, onclick: function () { st.chartDays = z[0]; render(); } }, z[1]);
+      })));
+      var drawn = 0;
+      (d.series || []).forEach(function (/** @type {any} */ se) {
+        var svg = C ? C.render(doc, { points: se.points, periodDays: st.chartDays || null, unit: 'kg', label: 'e1RM ' + (se.gymId ? gymName(se.gymId) : 'ohne Gym') }) : null;
+        if (!svg) return;
+        drawn++;
+        kids.push(h('div', { style: 'font-weight:600;margin:6px 0 2px;' }, 'e1RM · ' + (se.gymId ? gymName(se.gymId) : 'ohne Gym')), h('div', { style: 'margin:0 0 8px;' }, [svg]));
+      });
+      if (!drawn) kids.push(note('Noch keine auswertbaren Sätze für diese Übung.'));
+      else if ((d.series || []).length > 1) kids.push(note('Je Gym eine eigene Linie: Maschinen- und Kabellasten verschiedener Gyms sind nicht vergleichbar.'));
+      return kids;
+    }
     /** @param {number} dir -1 earlier, +1 later */
     function histShift(dir) {
       var next = addWeeks(histWeek(), dir);
@@ -879,15 +912,16 @@ var TcScreens = (function () {
       if (hs.err) kids.push(note(hs.err, '#a33'));
       if (hs.msg) kids.push(note(hs.msg));
       if (!hs.data) { if (!hs.err) kids.push(note('Lade …')); return kids; }
+      var view = hs.view === 'tabelle' || hs.view === 'trend' ? hs.view : 'liste';
+      kids.push(h('div', { role: 'tablist', 'aria-label': 'Ansicht', style: 'display:flex;gap:8px;margin:0 0 8px;' }, [['liste', 'Einheiten'], ['tabelle', 'Tabelle'], ['trend', 'Trend']].map(function (t) {
+        var on = view === t[0];
+        return h('button', { type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false', style: on ? BTN_ON : BTN, onclick: function () { hs.view = t[0]; hs.editing = null; render(); } }, t[1]);
+      })));
+      if (view === 'trend') return kids.concat(trendKids());
       if (!hs.data.sessions.length) kids.push(note('In dieser Woche sind keine Einheiten gespeichert.'));
       var hf = /** @type {any} */ (hs.f || (hs.f = { type: '', ex: '', q: '' })), opt = histOptions(hs.data);
       if (hf.type && opt.types.indexOf(hf.type) < 0) hf.type = ''; if (hf.ex && opt.exercises.indexOf(hf.ex) < 0) hf.ex = ''; // a kept choice that this week does not have
-      var view = hs.view === 'tabelle' ? 'tabelle' : 'liste';
       if (hs.data.sessions.length) {
-        kids.push(h('div', { role: 'tablist', 'aria-label': 'Ansicht', style: 'display:flex;gap:8px;margin:0 0 8px;' }, [['liste', 'Einheiten'], ['tabelle', 'Tabelle']].map(function (t) {
-          var on = view === t[0];
-          return h('button', { type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false', style: on ? BTN_ON : BTN, onclick: function () { hs.view = t[0]; hs.editing = null; render(); } }, t[1]);
-        })));
         var sel = function (/** @type {string} */ label, /** @type {string[]} */ vals, /** @type {string} */ key) {
           return h('select', { 'aria-label': label, style: 'min-height:44px;font-size:17px;padding:4px 8px;flex:1;min-width:120px;', onchange: function (/** @type {any} */ ev) { hf[key] = String(ev.target.value); hs.editing = null; render(); } },
             [h('option', { value: '', selected: !hf[key] }, label + ': alle')].concat(vals.map(function (v) { return h('option', { value: v, selected: hf[key] === v }, v); })));
@@ -1106,7 +1140,7 @@ var TcScreens = (function () {
     var lastPend = ctx.queue && ctx.queue.pending ? ctx.queue.pending() : 0;
     if (typeof setInterval === 'function') setInterval(function () {
       var now = ctx.queue && ctx.queue.pending ? ctx.queue.pending() : 0;
-      if (lastPend > 0 && now === 0) { loadWeek(); loadBody(); if (st.hist.data) loadHist(); } else if (now === 0 && st.hist.stale) loadHist(); else if (now !== lastPend && (st.tab === 'woche' || st.tab === 'heute')) render();
+      if (lastPend > 0 && now === 0) { if (st.trend.state === 'done') st.trend.state = ''; /* saved sets are on the server now: re-read the trend on the next view */ loadWeek(); loadBody(); if (st.hist.data) loadHist(); } else if (now === 0 && st.hist.stale) loadHist(); else if (now !== lastPend && (st.tab === 'woche' || st.tab === 'heute')) render();
       lastPend = now;
     }, 5000);
   }

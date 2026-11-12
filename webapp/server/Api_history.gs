@@ -29,3 +29,35 @@ function api_weekHistory(weekStart) {
     return { data: HistoryCore.weekHistory(sets, sessions, ws) };
   }, 'weekHistory');
 }
+
+/**
+ * e1RM trend of one exercise (Woche > Tabelle/Trend): best e1RM per gym and Fri-Thu week over the same bounded Sets window as api_weekHistory.
+ * Pure logic: HistoryCore.e1rmTrend. UNVERIFIED in Apps Script (user check: column names Weight_Kg, Role, Status, Week_Start).
+ * @param {string} exerciseId '' = the most used exercise
+ */
+function api_e1rmTrend(exerciseId) {
+  return guard(function () {
+    var ss = Api_ss_();
+    var tz = ss.getSpreadsheetTimeZone();
+    var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
+    var norm = function (t) {
+      var out = [];
+      if (!t.header.length) return out;
+      Rules.tableObjects(t).forEach(function (r) {
+        try {
+          r.Date = Rules.isoDateCell(r.Date, fmt);
+          r.Week_Start = r.Week_Start === undefined || r.Week_Start === '' ? Rules.weekOf(r.Date) : Rules.isoDateCell(r.Week_Start, fmt);
+          out.push(r);
+        } catch (e) { /* skip */ }
+      });
+      return out;
+    };
+    var params = Api_params_(Api_readTail_(Api_sheet_(ss, 'RuleParams'), 500));
+    var sets = norm(Api_readTail_(Api_sheet_(ss, 'Sets'), API_HISTORY_SETS_WINDOW_ROWS));
+    var sessions = Api_readTail_(Api_sheet_(ss, 'Sessions'), API_SESSIONS_WINDOW_ROWS);
+    var sess = sessions.header.length ? Rules.tableObjects(sessions) : [];
+    var id = String(exerciseId || '');
+    if (!id) id = (HistoryCore.e1rmTrend(sets, sess, '', Rules.e1rm, params).exercises[0] || { id: '' }).id;
+    return { data: HistoryCore.e1rmTrend(sets, sess, id, Rules.e1rm, params) };
+  }, 'e1rmTrend');
+}

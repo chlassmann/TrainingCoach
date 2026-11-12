@@ -46,6 +46,64 @@ const asObjects = (plan, tab) => (plan.appends[tab] || []).map((/** @type {any[]
     assert.deepStrictEqual(s.exercises[0].sets.map((/** @type {any} */ x) => [x.setNo, x.setId, x.weightRaw, x.corrected]), [[1, 'b2', '62,5', true], [2, 'a', '60', false]]);
   });
 
+  await test('e1RM trend: best live work set per week, one series per gym, warmups/skipped/superseded/unusable ignored, exercise list sorted by use', () => {
+    const { e1rm } = require('../rules/e1rm.js');
+    const P = { 'e1rm.max_reps_rir': 12 };
+    /** @param {Record<string, any>} o */
+    const r = (o) => ({ Set_ID: 's' + Math.random(), Exercise_ID: 'bench', Exercise_Typed: 'Bankdrücken', Week_Start: '2026-11-06', Date: '2026-11-07', Role: 'work', Status: 'done', Weight_Kg: 60, Reps: 8, RIR: 2, Session_ID: 'S1', Supersedes_ID: '', ...o });
+    const sessions = [{ Session_ID: 'S1', Gym_ID: 'gymA' }, { Session_ID: 'S2', Gym_ID: 'gymB' }, { Session_ID: 'S3', Gym_ID: 'gymA' }];
+    const old = r({ Set_ID: 'old', Weight_Kg: 200 });
+    const rows = [old, r({ Supersedes_ID: 'old', Weight_Kg: 60 }), r({ Weight_Kg: 70, Reps: 5, RIR: 1 }), r({ Role: 'warmup', Weight_Kg: 300 }), r({ Status: 'skipped', Weight_Kg: 300 }), r({ Weight_Kg: 80, Reps: 20, RIR: 0 }),
+      r({ Session_ID: 'S2', Weight_Kg: 50 }), r({ Session_ID: 'S3', Week_Start: '2026-11-13', Date: '2026-11-14', Weight_Kg: 72, Reps: 5, RIR: 1 }), r({ Exercise_ID: 'squat', Exercise_Typed: 'Kniebeuge', Weight_Kg: 100 })];
+    const t = HistoryCore.e1rmTrend(rows, sessions, 'bench', e1rm, P);
+    const A = /** @type {any} */ (t.series.find((s) => s.gymId === 'gymA')), B = /** @type {any} */ (t.series.find((s) => s.gymId === 'gymB'));
+    assert.deepStrictEqual(A.points.map((/** @type {any} */ p) => p.x), ['2026-11-06', '2026-11-13']);
+    assert.strictEqual(A.points[0].y, Math.round(70 * (1 + 6 / 30) * 10) / 10, 'best of the usable sets (80x20 is over the reps+RIR limit, 300 kg warmup/skipped ignored, superseded 200 ignored)');
+    assert.strictEqual(B.points.length, 1, 'other gym is its own series, never mixed');
+    assert.deepStrictEqual(t.exercises.map((/** @type {any} */ e) => e.id), ['bench', 'squat'], 'most used first');
+    assert.strictEqual(t.exercises[0].name, 'Bankdrücken');
+    assert.deepStrictEqual(HistoryCore.e1rmTrend([], [], 'bench', e1rm, P), { exerciseId: 'bench', series: [], exercises: [] });
+  });
+
+  await test('Woche > Trend: reads api_e1rmTrend once, one chart per gym with the gym note, exercise change reloads, deep link opens it', async () => {
+    const D = require('./fake_dom.js'); D.install();
+    const { findAll } = D;
+    /** @type {string[]} */ const calls = [];
+    /** @type {string[]} */ const charts = [];
+    /** @type {any} */ (globalThis).TcChart = { render: (/** @type {any} */ _d, /** @type {any} */ o) => { charts.push(o.label + '|' + o.points.length + '|' + o.periodDays); return new D.El('svg'); } };
+    const trend = { exerciseId: 'bench', exercises: [{ id: 'bench', name: 'Bankdrücken', n: 5 }, { id: 'squat', name: 'Kniebeuge', n: 2 }], series: [{ gymId: 'gymA', points: [{ x: '2026-11-06', y: 84 }, { x: '2026-11-13', y: 86 }] }, { gymId: 'gymB', points: [{ x: '2026-11-06', y: 70 }] }] };
+    const boot = async (/** @type {any} */ deep) => {
+      const root = new D.El('div');
+      /** @type {Record<string,string>} */ const store = {};
+      /** @type {any} */ const c = { root, externalNav: true, shotOwnsBody: true, deep, queue: { enqueue: () => ({ opId: 'x' }), pending: () => 0, rejected: () => [] }, kick: () => Promise.resolve(),
+        lsGet: (/** @type {string} */ k) => (k in store ? store[k] : null), lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store[k] = v; return true; }, isoToday: () => '2026-11-12', banner: () => {}, $: () => null,
+        bootstrap: () => ({ weekVolume: {}, params: {}, unmapped: [], session: null }),
+        call: (/** @type {string} */ fn, /** @type {any} */ arg) => { calls.push(fn + ':' + arg); return Promise.resolve(fn === 'api_weekHistory' ? { ok: true, data: { weekStart: arg, sessions: [] } } : fn === 'api_e1rmTrend' ? { ok: true, data: { ...trend, exerciseId: arg || 'bench' } } : { ok: false, err: { code: 'X', msg: 'offline' } }); } };
+      const real = globalThis.setInterval; /** @type {any} */ (globalThis).setInterval = () => 0;
+      try { TcScreens.init(c); } finally { globalThis.setInterval = real; }
+      /** @type {any} */ (TcScreens).showTab('woche'); await new Promise((r) => setTimeout(r, 5));
+      return root;
+    };
+    const root = await boot(null);
+    assert.ok(!calls.some((c) => c.startsWith('api_e1rmTrend')), 'not read before the Trend tab is opened');
+    D.click(root, 'Trend'); await new Promise((r) => setTimeout(r, 5));
+    assert.deepStrictEqual(calls.filter((c) => c.startsWith('api_e1rmTrend')), ['api_e1rmTrend:'], 'one read, most used exercise (empty id)');
+    assert.deepStrictEqual(charts, ['e1RM GymA|2|null', 'e1RM GymB|1|null'], 'one chart per gym');
+    assert.ok(root.text.includes('Je Gym eine eigene Linie'), 'gyms are not comparable note');
+    assert.ok(findAll(root, (e) => e.tag === 'option' && e.text.includes('Kniebeuge')).length === 1, 'exercise select');
+    charts.length = 0; D.click(root, '4 Wochen');
+    assert.ok(charts.every((c) => c.endsWith('|28')), 'zoom passes periodDays 28: ' + charts.join(','));
+    const sel = findAll(root, (e) => e.tag === 'select' && e.attrs['aria-label'] === 'Übung')[0];
+    sel.value = 'squat'; D.fire(sel, 'change', { target: sel }); await new Promise((r) => setTimeout(r, 5));
+    assert.ok(calls.includes('api_e1rmTrend:squat'), 'exercise change reloads');
+    D.click(root, 'Einheiten'); assert.ok(!root.text.includes('Je Gym eine eigene Linie'), 'back to the list');
+    calls.length = 0;
+    const r2 = await boot({ view: 'trend' });
+    await new Promise((r) => setTimeout(r, 5));
+    assert.ok(r2.text.includes('Je Gym eine eigene Linie'), 'deep link view=trend opens it');
+    delete /** @type {any} */ (globalThis).TcChart;
+  });
+
   await test('legacy rows (exercise granularity / no Session_ID) are read-only without an edit payload', () => {
     const legacy = { Set_ID: 'L1', Granularity: 'exercise', Session_ID: '', Date: '2026-11-08', Week_Start: '2026-11-06', Exercise_Typed: 'Squat', Sets_Count: 3, Weight_Raw: '62,5;52,5' };
     const h = HistoryCore.weekHistory([legacy], [], '2026-11-06');

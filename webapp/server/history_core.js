@@ -60,6 +60,41 @@ var HistoryCore = (function () {
     return { weekStart: weekStart, sessions: out };
   }
 
+  /**
+   * e1RM trend of ONE exercise: per gym (loads of different gyms are never mixed) and Fri-Thu week the best e1RM over live (not superseded), non-warmup,
+   * non-skipped sets with a usable load (e1rmFn returns null for reps + RIR above the limit). Also lists the exercises with usable sets, most used first.
+   * @param {Array<Record<string,any>>} setRows Sets rows (Week_Start already ISO) @param {Array<Record<string,any>>} sessionRows @param {string} exerciseId
+   * @param {(i:{weight:number, reps:number, rir:number|null}, p:Record<string,number>)=>number|null} e1rmFn @param {Record<string,number>} params
+   * @returns {{exerciseId:string, series:Array<{gymId:string, points:Array<{x:string, y:number}>}>, exercises:Array<{id:string, name:string, n:number}>}}
+   */
+  function e1rmTrend(setRows, sessionRows, exerciseId, e1rmFn, params) {
+    var superseded = {};
+    (setRows || []).forEach(function (r) { if (str(r.Supersedes_ID)) /** @type {any} */ (superseded)[str(r.Supersedes_ID)] = true; });
+    /** @type {Record<string,string>} */ var gymOf = {};
+    (sessionRows || []).forEach(function (s) { if (str(s.Session_ID)) gymOf[str(s.Session_ID)] = str(s.Gym_ID); });
+    /** @type {Record<string,{id:string,name:string,n:number}>} */ var ex = {};
+    /** @type {Record<string, Record<string, number>>} */ var best = {};
+    (setRows || []).forEach(function (r) {
+      if (/** @type {any} */ (superseded)[str(r.Set_ID)] || str(r.Role) === 'warmup' || str(r.Status) === 'skipped') return;
+      var w = numOrNull(r.Weight_Kg), reps = numOrNull(r.Reps), wk = str(r.Week_Start);
+      if (w === null || reps === null || !wk) return;
+      var e = e1rmFn({ weight: w, reps: reps, rir: numOrNull(r.RIR) }, params);
+      if (e === null || e === undefined) return;
+      var id = str(r.Exercise_ID);
+      var x = ex[id] = ex[id] || { id: id, name: str(r.Exercise_Typed) || id, n: 0 };
+      x.n++;
+      if (id !== exerciseId) return;
+      var gym = gymOf[str(r.Session_ID)] || str(r.Gym_ID) || str(r.Gym);
+      var g = best[gym] = best[gym] || {};
+      g[wk] = Math.max(g[wk] || 0, e);
+    });
+    var series = Object.keys(best).sort().map(function (gym) {
+      return { gymId: gym, points: Object.keys(best[gym]).sort().map(function (wk) { return { x: wk, y: Math.round(best[gym][wk] * 10) / 10 }; }) };
+    });
+    var exercises = Object.keys(ex).map(function (k) { return ex[k]; }).sort(function (a, b) { return b.n - a.n || (a.name < b.name ? -1 : 1); });
+    return { exerciseId: exerciseId, series: series, exercises: exercises };
+  }
+
   /** The set_edit payload skeleton of a stored row: everything but the edited values. supersedesId = this row's Set_ID. @param {Record<string,any>} r */
   function editBase(r) {
     return { sessionId: str(r.Session_ID), slotId: str(r.Slot_ID), date: str(r.Date), setNo: numOrNull(r.Set_No), exerciseId: str(r.Exercise_ID), exerciseTyped: str(r.Exercise_Typed),
@@ -67,7 +102,7 @@ var HistoryCore = (function () {
       deviation: r.Deviation === true || str(r.Deviation).toUpperCase() === 'TRUE', notes: str(r.Notes), substitutionOf: str(r.Substitution_Of), blockWeek: numOrNull(r.Block_Week), supersedesId: str(r.Set_ID) };
   }
 
-  return { weekHistory: weekHistory, editBase: editBase };
+  return { weekHistory: weekHistory, editBase: editBase, e1rmTrend: e1rmTrend };
 })();
 
 if (typeof module !== 'undefined') module.exports = HistoryCore;

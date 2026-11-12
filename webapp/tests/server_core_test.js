@@ -267,6 +267,7 @@ test('safeText: one shared guard (screens_core has no copy of the formula regex)
 test('P11 deep link: ApiCore.deepLink whitelists tab/view/period; Index.html + doGet are wired to it', () => {
   const fs = require('fs'), path = require('path');
   assert.deepStrictEqual(ApiCore.deepLink({ tab: 'woche', view: 'tabelle', period: '4w' }), { tab: 'woche', view: 'tabelle', period: '4w' });
+  assert.strictEqual(ApiCore.deepLink({ view: 'trend' }).view, 'trend');
   assert.deepStrictEqual(ApiCore.deepLink({ tab: 'koerper', period: 'all' }), { tab: 'koerper', view: '', period: 'all' });
   assert.deepStrictEqual(ApiCore.deepLink({ tab: '"><script>alert(1)</script>', view: "x'y", period: '99d' }), { tab: '', view: '', period: '' }, 'anything off the lists is dropped');
   assert.deepStrictEqual(ApiCore.deepLink({ tab: ['woche'], view: { a: 1 } }), { tab: '', view: '', period: '' }, 'non-strings are dropped');
