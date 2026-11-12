@@ -175,6 +175,98 @@ var TcScreens = (function () {
     return 'Plan wie geplant.';
   }
 
+  // ---------------- Verlauf: correct a saved set of a past session (set_edit) ----------------
+  var HIST_MAX_WEEKS_BACK = 26; // server reads a bounded Sets window (Api_history.gs)
+
+  /** One saved set as text, e.g. "62,5 × 8 @ RIR 2". @param {any} s @returns {string} */
+  function histSetText(s) {
+    if (s.status === 'skipped') return 'übersprungen';
+    var w = s.weightRaw !== '' && s.weightRaw != null ? String(s.weightRaw) : '–';
+    return w + ' × ' + (s.reps == null ? '–' : s.reps) + (s.rir != null ? ' @ RIR ' + fmtNum(s.rir) : '');
+  }
+
+  /**
+   * Client check of an edit form (same limits as ApiCore.validateOp: reps 0-50, RIR 0-5; a done set needs a real RIR, like the runner).
+   * @param {{weight:string, reps:string, rir:string}} v @returns {{ok:boolean, err:string, weightRaw:string, reps:number, rir:number}}
+   */
+  function validateHistEdit(v) {
+    var fail = function (/** @type {string} */ m) { return { ok: false, err: m, weightRaw: '', reps: 0, rir: 0 }; };
+    var weightRaw = String(v.weight == null ? '' : v.weight).trim();
+    if (weightRaw === '') return fail('Gewicht fehlt.');
+    var reps = num(v.reps), rir = num(v.rir);
+    if (reps === null || reps !== reps || !Number.isInteger(reps) || reps < 0 || reps > 50) return fail('Wiederholungen: ganze Zahl von 0 bis 50.');
+    if (rir === null || rir !== rir || rir < 0 || rir > 5) return fail('RIR: Zahl von 0 bis 5.');
+    return { ok: true, err: '', weightRaw: weightRaw, reps: reps, rir: rir };
+  }
+
+  /** The set_edit payload: stored skeleton from the server (supersedesId = the LATEST Set_ID) + the edited values. @param {any} base @param {{weightRaw:string, reps:number, rir:number}} v */
+  function histEditPayload(base, v) { return Object.assign({}, base, { weightRaw: v.weightRaw, reps: v.reps, rir: v.rir }); }
+
+  /** @param {string} iso @param {number} n weeks @returns {string} */
+  function addWeeks(iso, n) { return addDays(iso, n * 7); }
+
+  var RETRO_TYPES = [['Pull', 'Pull'], ['Push', 'Push'], ['LegsA', 'Legs A'], ['Upper', 'Upper'], ['FullBody', 'Full Body'], ['Other', 'Andere']];
+  var GYM_ID_RE = /^[A-Za-z0-9_\-:.]{1,64}$/;
+
+  /** "10.11.2026" or "2026-11-10" -> ISO, '' when not a real date. @param {string} v @returns {string} */
+  function parseDateInput(v) {
+    var s = String(v == null ? '' : v).trim(), m;
+    var iso = '';
+    if ((m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(s))) iso = m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
+    else if (/^\d{4}-\d{2}-\d{2}$/.test(s)) iso = s;
+    if (!iso || isNaN(Date.parse(iso + 'T00:00:00Z'))) return '';
+    return new Date(Date.parse(iso + 'T00:00:00Z')).toISOString().slice(0, 10) === iso ? iso : '';
+  }
+
+  /**
+   * Retroactive session (phone forgotten): the form -> ordered ops session_start, set_add per set, session_finish (retro). Pure; the caller enqueues in order.
+   * Independent of today: the date is the chosen one (never later than today, at most HIST_MAX_WEEKS_BACK weeks back), no readiness, no plan, and the finish
+   * carries retro:true so the server does not start the follow-up plan job. Exercise names resolve through the alias map exactly like "+ Übung" in the
+   * runner; an unknown name is stored as typed with exerciseId '' (unmapped, counted after assignment). Block_Week stays empty (not derivable on the client).
+   * @param {{date:string, type:string, gym:string, min:string, exs:Array<{name:string, sets:Array<{w:string, r:string, i:string}>}>}} f
+   * @param {string} today ISO @param {Record<string,string>|null} alias lower-case name -> Exercise_ID @param {() => number} random
+   * @returns {{ok:boolean, err:string, sessionId:string, date:string, ops:Array<{type:string, payload:any}>}}
+   */
+  function buildRetroOps(f, today, alias, random) {
+    var fail = function (/** @type {string} */ m) { return { ok: false, err: m, sessionId: '', date: '', ops: [] }; };
+    var date = parseDateInput(f.date);
+    if (!date) return fail('Datum bitte als TT.MM.JJJJ eingeben.');
+    if (date > today) return fail('Das Datum liegt in der Zukunft.');
+    if (date < addWeeks(weekOfIso(today), -HIST_MAX_WEEKS_BACK)) return fail('Das Datum ist zu weit zurück (höchstens ' + HIST_MAX_WEEKS_BACK + ' Wochen).');
+    if (!RETRO_TYPES.some(function (t) { return t[0] === f.type; })) return fail('Bitte den Einheitstyp wählen.');
+    var gym = String(f.gym || '').trim();
+    if (!GYM_ID_RE.test(gym)) return fail('Bitte ein Gym wählen oder eine Gym-ID eingeben (Buchstaben, Ziffern, _ - : .).');
+    var minRaw = String(f.min == null ? '' : f.min).trim();
+    var min = minRaw === '' ? null : num(minRaw);
+    if (minRaw !== '' && (min === null || min !== min || !Number.isInteger(min) || min < 0 || min > 600)) return fail('Dauer: ganze Minuten von 0 bis 600 (oder leer lassen).');
+    if (f.exs.length > 99) return fail('Höchstens 99 Übungen pro Nachtrag.');
+    var exs = f.exs.filter(function (e) { return String(e.name || '').trim() !== '' || e.sets.some(function (s) { return s.w.trim() || s.r.trim() || s.i.trim(); }); });
+    if (!exs.length) return fail('Mindestens eine Übung mit einem Satz eintragen.');
+    var rid = function (/** @type {number} */ n) { var a = 'abcdefghijklmnopqrstuvwxyz0123456789', o = ''; for (var i = 0; i < n; i++) o += a.charAt(Math.floor(random() * a.length)); return o; };
+    var sessionId = 'SES-' + date + '-' + rid(5);
+    /** @type {Array<{type:string, payload:any}>} */ var ops = [{ type: 'session_start', payload: { sessionId: sessionId, date: date, sessionType: f.type, gymId: gym, timeBudgetMin: Math.min(240, Math.max(10, min || 60)) } }];
+    for (var x = 0; x < exs.length; x++) {
+      var name = String(exs[x].name || '').trim();
+      if (!name) return fail('Übung ' + (x + 1) + ': Name fehlt.');
+      var key = name.toLowerCase();
+      var hit = alias && Object.prototype.hasOwnProperty.call(alias, key) ? String(alias[key]) : '';
+      var sets = exs[x].sets.filter(function (s) { return s.w.trim() || s.r.trim() || s.i.trim(); });
+      if (!sets.length) return fail(name + ': mindestens ein Satz.');
+      if (sets.length > 50) return fail(name + ': höchstens 50 Sätze.');
+      if (name.length > 200) return fail('Übung ' + (x + 1) + ': Name zu lang (höchstens 200 Zeichen).');
+      var slotId = 'x' + (x + 1) + rid(3);
+      for (var k = 0; k < sets.length; k++) {
+        var v = validateHistEdit({ weight: sets[k].w, reps: sets[k].r, rir: sets[k].i });
+        if (!v.ok) return fail(name + ', Satz ' + (k + 1) + ': ' + v.err);
+        ops.push({ type: 'set_add', payload: { sessionId: sessionId, slotId: slotId, date: date, setNo: k + 1, exerciseId: hit, exerciseTyped: name, role: 'work', exerciseOrder: x, supersetGroup: '', round: null,
+          newDevice: false, deviation: false, notes: hit ? '' : 'unmapped', weightRaw: v.weightRaw, reps: v.reps, rir: v.rir } });
+      }
+    }
+    ops.push({ type: 'session_finish', payload: { sessionId: sessionId, status: 'finished', sessionMin: min == null ? '' : min, sessionRpe: '', retro: true } });
+    return { ok: true, err: '', sessionId: sessionId, date: date, ops: ops };
+  }
+
+
   // ---------------- tiny DOM builder ----------------
   /**
    * @param {string} tag @param {Record<string, any>|null} attrs @param {Array<any>|string=} kids strings become text nodes
@@ -208,8 +300,8 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
-    var st = { tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
+    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string}, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
+    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
     /** @param {string} k @returns {any} */
@@ -427,6 +519,164 @@ var TcScreens = (function () {
         note(d.fromBootstrap ? 'Stand: beim Start geladen (Zwischenspeicher).' : 'Stand ' + (st.weekAt || 'zuletzt geladen') + '. Fraktionale harte Sätze, indirekte Arbeit zählt halb; Aufwärmsätze und Sätze mit mehr als 4 RIR zählen nicht.'),
         d.partial ? note('Die Woche läuft noch: Werte unter dem Korridor sind noch kein Fehler.') : null,
       ])));
+      kids.push(card('Vergangene Einheiten', renderVerlauf()));
+      return kids;
+    }
+
+    // ---- Verlauf: past sessions of a chosen week, correct saved sets (independent of today's session) ----
+    /** @returns {string} */
+    var histWeek = function () { return st.hist.weekStart || weekStart(); };
+    /** @returns {Promise<void>} */
+    function loadHist() {
+      var ws = histWeek(); st.hist.err = '';
+      // queued edits/retros are not on the server yet: a read now would bring back old rows (a second edit would fork the chain); reload after the drain
+      if (ctx.queue && ctx.queue.pending && ctx.queue.pending() > 0 && st.hist.dirtyWeek === ws) { st.hist.stale = true; return Promise.resolve(); }
+      st.hist.stale = false;
+      return ctx.call('api_weekHistory', ws).then(function (/** @type {any} */ env) {
+        if (histWeek() !== ws) return;
+        if (env && env.ok && env.data) { st.hist.data = env.data; }
+        else st.hist.err = (env && env.err && env.err.msg) || 'Verlauf konnte nicht geladen werden.';
+      }, function () { st.hist.err = 'Keine Verbindung. Vergangene Einheiten lassen sich nur mit Verbindung öffnen.'; }).then(function () { if (st.tab === 'woche') render(); });
+    }
+    /** @param {number} dir -1 earlier, +1 later */
+    function histShift(dir) {
+      var next = addWeeks(histWeek(), dir);
+      if (next > weekStart() || next < addWeeks(weekStart(), -HIST_MAX_WEEKS_BACK)) return;
+      st.hist.weekStart = next; st.hist.data = null; st.hist.open = ''; st.hist.editing = null; st.hist.msg = '';
+      render(); loadHist();
+    }
+    /** @param {any} set @param {any} ex */
+    function histEditForm(set, ex) {
+      var e = st.hist.editing;
+      var inp = function (/** @type {string} */ key, /** @type {string} */ label, /** @type {string} */ mode) {
+        return h('label', { style: 'display:flex;flex-direction:column;font-size:14px;gap:2px;' }, [label,
+          h('input', { type: 'text', inputmode: mode, value: e.vals[key], 'aria-label': label + ' ' + ex.name, style: 'min-height:44px;font-size:17px;width:84px;padding:4px 8px;',
+            oninput: function (/** @type {any} */ ev) { e.vals[key] = ev.target.value; } })]);
+      };
+      return h('div', { style: 'margin:4px 0 8px;padding:8px;background:#f4f6fa;border-radius:8px;' }, [
+        h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;' }, [inp('weight', 'Gewicht', 'decimal'), inp('reps', 'Wdh.', 'numeric'), inp('rir', 'RIR', 'decimal')]),
+        e.err ? note(e.err, '#a33') : null,
+        h('div', { style: 'display:flex;gap:8px;margin-top:8px;' }, [
+          h('button', { type: 'button', style: BTN_ON, onclick: function () { histSave(set); } }, 'Speichern'),
+          h('button', { type: 'button', style: BTN, onclick: function () { st.hist.editing = null; render(); } }, 'Abbrechen')]),
+      ]);
+    }
+    /** @param {any} set */
+    function histSave(set) {
+      var e = st.hist.editing; if (!e || e.setId !== set.setId) return;
+      var v = validateHistEdit(e.vals);
+      if (!v.ok) { e.err = v.err; render(); return; }
+      var op = ctx.queue.enqueue('set_edit', histEditPayload(set.base, v));
+      set.weightRaw = v.weightRaw; set.reps = v.reps; set.rir = v.rir; set.status = 'done'; set.corrected = true; set.pending = true;
+      set.base = Object.assign({}, set.base, { supersedesId: 'S_' + op.opId }); // a second correction supersedes this one (server Set_ID = 'S_' + opId)
+      st.hist.dirtyWeek = histWeek(); st.hist.editing = null; st.hist.msg = 'Gespeichert' + (ctx.queue.pending() > 0 ? ' (wird gesendet, sobald Verbindung besteht).' : '.');
+      if (ctx.kick) ctx.kick();
+      render();
+    }
+    /** @param {string} id @returns {string} */
+    function gymName(id) { var g = String(id || '').replace(/^GYM[_-]/i, ''); return g ? g.charAt(0).toUpperCase() + g.slice(1) : String(id || ''); }
+    // ---- Einheit nachtragen (retroactive session) ----
+    /** @returns {any} */
+    function blankRetro() {
+      var y = addDays(today(), -1);
+      return { date: deDate(y), type: '', gym: '', gymOther: '', min: '', exs: [{ name: '', sets: [{ w: '', r: '', i: '' }] }], err: '' };
+    }
+    /** Gym ids the app already knows (last used / logged history), never hard-coded. @returns {string[]} */
+    function knownGyms() {
+      var ids = /** @type {string[]} */ ([]);
+      var add = function (/** @type {any} */ id) { var g = String(id || '').trim(); if (GYM_ID_RE.test(g) && ids.indexOf(g) < 0) ids.push(g); };
+      var boot = /** @type {any} */ (ctx.bootstrap());
+      if (boot && boot.session) add(boot.session.gymId);
+      var last = boot && boot.last;
+      if (last && typeof last === 'object') Object.keys(last).forEach(function (e) { var per = last[e]; if (per && typeof per === 'object') Object.keys(per).sort().forEach(add); });
+      return ids;
+    }
+    function retroSave() {
+      var f = st.hist.add; if (!f) return;
+      var boot = /** @type {any} */ (ctx.bootstrap());
+      var gym = f.gym === '__other' ? f.gymOther : f.gym;
+      var r = buildRetroOps({ date: f.date, type: f.type, gym: gym, min: f.min, exs: f.exs }, today(), (boot && boot.exerciseAlias) || null, Math.random);
+      if (!r.ok) { f.err = r.err; render(); return; }
+      r.ops.forEach(function (o) { ctx.queue.enqueue(o.type, o.payload); });
+      if (ctx.kick) ctx.kick();
+      st.hist.add = null; st.hist.dirtyWeek = st.hist.weekStart = weekOfIso(r.date); st.hist.data = null; st.hist.open = r.sessionId; st.hist.editing = null;
+      st.hist.msg = 'Nachgetragen: ' + deDate(r.date) + ' (' + (r.ops.length - 2) + ' Sätze). Wird gesendet, sobald Verbindung besteht.';
+      render(); loadHist();
+    }
+    function renderRetro() {
+      var f = st.hist.add;
+      var box = function (/** @type {string} */ label, /** @type {string} */ key, /** @type {string} */ mode, /** @type {number} */ w) {
+        return h('label', { style: 'display:flex;flex-direction:column;font-size:14px;gap:2px;' }, [label,
+          h('input', { type: 'text', inputmode: mode, value: f[key], 'aria-label': label, style: 'min-height:44px;font-size:17px;width:' + w + 'px;padding:4px 8px;', oninput: function (/** @type {any} */ ev) { f[key] = ev.target.value; } })]);
+      };
+      var chip = function (/** @type {string} */ label, /** @type {boolean} */ on, /** @type {() => void} */ fn) {
+        return h('button', { type: 'button', 'aria-pressed': on ? 'true' : 'false', style: on ? BTN_ON : BTN, onclick: fn }, label);
+      };
+      var gyms = knownGyms();
+      var kids = [h('strong', null, 'Einheit nachtragen'), note('Für eine Einheit, die du nicht live erfasst hast. Heutige Einheit und Plan bleiben unberührt.'),
+        h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:6px 0;' }, [box('Datum', 'date', 'numeric', 130), box('Dauer (Min., optional)', 'min', 'numeric', 90)]),
+        h('div', { style: MUTED }, 'Einheitstyp'),
+        h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 8px;' }, RETRO_TYPES.map(function (t) { return chip(t[1], f.type === t[0], function () { f.type = t[0]; render(); }); })),
+        h('div', { style: MUTED }, 'Gym'),
+        h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 8px;' }, gyms.map(function (g) { return chip(gymName(g), f.gym === g, function () { f.gym = g; render(); }); })
+          .concat([chip('Anderes Gym', f.gym === '__other', function () { f.gym = '__other'; render(); })])),
+        f.gym === '__other' ? h('div', { style: 'margin:0 0 8px;' }, [box('Gym-ID', 'gymOther', 'text', 200)]) : null];
+      f.exs.forEach(function (/** @type {any} */ ex, /** @type {number} */ xi) {
+        var alias = /** @type {any} */ (ctx.bootstrap()) && /** @type {any} */ (ctx.bootstrap()).exerciseAlias;
+        var nm = String(ex.name || '').trim();
+        var known = !!nm && alias && Object.prototype.hasOwnProperty.call(alias, nm.toLowerCase());
+        kids.push(h('div', { style: 'margin:10px 0 4px;padding:8px;background:#f4f6fa;border-radius:8px;' }, [
+          h('label', { style: 'display:flex;flex-direction:column;font-size:14px;gap:2px;' }, ['Übung ' + (xi + 1),
+            h('input', { type: 'text', value: ex.name, 'aria-label': 'Übung ' + (xi + 1), style: 'min-height:44px;font-size:17px;padding:4px 8px;', onchange: function (/** @type {any} */ ev) { ex.name = ev.target.value; render(); }, oninput: function (/** @type {any} */ ev) { ex.name = ev.target.value; } })]),
+          nm && !known ? note('Neu – Zuordnung später: wird so gespeichert, wie du es schreibst, und zählt erst nach der Zuordnung zum Wochenvolumen.') : null,
+        ].concat(ex.sets.map(function (/** @type {any} */ s, /** @type {number} */ si) {
+          var cell = function (/** @type {string} */ label, /** @type {string} */ key, /** @type {string} */ mode) {
+            return h('input', { type: 'text', inputmode: mode, value: s[key], placeholder: label, 'aria-label': label + ' Satz ' + (si + 1) + ' Übung ' + (xi + 1), style: 'min-height:44px;font-size:17px;width:78px;padding:4px 8px;', oninput: function (/** @type {any} */ ev) { s[key] = ev.target.value; } });
+          };
+          return h('div', { style: 'display:flex;gap:8px;align-items:center;margin:6px 0 0;' }, [h('span', { style: 'min-width:20px;' }, String(si + 1)), cell('Gewicht', 'w', 'decimal'), cell('Wdh.', 'r', 'numeric'), cell('RIR', 'i', 'decimal')]);
+        })).concat([h('div', { style: 'margin-top:6px;' }, [h('button', { type: 'button', style: BTN, onclick: function () { var l = ex.sets[ex.sets.length - 1]; ex.sets.push({ w: l ? l.w : '', r: '', i: '' }); render(); } }, 'Satz +')])])));
+      });
+      kids.push(h('button', { type: 'button', style: BTN + 'margin:6px 0;', onclick: function () { f.exs.push({ name: '', sets: [{ w: '', r: '', i: '' }] }); render(); } }, 'Übung +'));
+      if (f.err) kids.push(note(f.err, '#a33'));
+      kids.push(h('div', { style: 'display:flex;gap:8px;margin-top:8px;' }, [
+        h('button', { type: 'button', style: BTN_ON, onclick: retroSave }, 'Nachtrag speichern'),
+        h('button', { type: 'button', style: BTN, onclick: function () { st.hist.add = null; render(); } }, 'Abbrechen')]));
+      return h('div', { style: 'margin:0 0 12px;padding:10px;border:1px solid #B9C0C6;border-radius:10px;' }, kids);
+    }
+
+    function renderVerlauf() {
+      var hs = st.hist, ws = histWeek(), kids = [];
+      var canBack = ws > addWeeks(weekStart(), -HIST_MAX_WEEKS_BACK), canFwd = ws < weekStart();
+      kids.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px;' }, [
+        h('button', { type: 'button', style: BTN, disabled: !canBack, 'aria-label': 'Vorherige Woche', onclick: function () { histShift(-1); } }, '‹'),
+        h('strong', null, deDate(ws) + ' – ' + deDate(addDays(ws, 6))),
+        h('button', { type: 'button', style: BTN, disabled: !canFwd, 'aria-label': 'Nächste Woche', onclick: function () { histShift(1); } }, '›')]));
+      if (hs.add) kids.push(renderRetro());
+      else kids.push(h('button', { type: 'button', style: BTN + 'width:100%;margin:0 0 8px;', onclick: function () { hs.add = blankRetro(); hs.msg = ''; render(); } }, 'Einheit nachtragen'));
+      if (hs.err) kids.push(note(hs.err, '#a33'));
+      if (hs.msg) kids.push(note(hs.msg));
+      if (!hs.data) { if (!hs.err) kids.push(note('Lade …')); return kids; }
+      if (!hs.data.sessions.length) kids.push(note('In dieser Woche sind keine Einheiten gespeichert.'));
+      hs.data.sessions.forEach(function (/** @type {any} */ se) {
+        var open = hs.open === se.sessionId;
+        var title = deDate(se.date) + ' · ' + (se.type || 'Einheit') + (se.gymId ? ' · ' + gymName(se.gymId) : '') + (se.editable ? '' : ' · Altdaten');
+        kids.push(h('button', { type: 'button', 'aria-expanded': open ? 'true' : 'false', style: BTN + 'width:100%;text-align:left;margin:0 0 6px;', onclick: function () { hs.open = open ? '' : se.sessionId; hs.editing = null; render(); } }, title));
+        if (!open) return;
+        if (!se.editable) kids.push(note('Altdaten (Import) sind schreibgeschützt: sie liegen als Übungszeile ohne Einzelsätze vor.'));
+        se.exercises.forEach(function (/** @type {any} */ ex) {
+          kids.push(h('div', { style: 'margin:4px 0 2px;font-weight:600;' }, ex.name));
+          ex.sets.forEach(function (/** @type {any} */ s) {
+            if (!se.editable) { kids.push(note((s.setsCount ? s.setsCount + ' Sätze: ' : '') + (s.weightRaw || '–') + (s.reps != null ? ' × ' + s.reps : ''))); return; }
+            var editing = hs.editing && hs.editing.setId === s.setId;
+            kids.push(h('div', { style: 'display:flex;align-items:center;gap:8px;min-height:44px;' }, [
+              h('span', { style: 'min-width:24px;' }, String(s.setNo)), h('span', { style: 'flex:1;' }, histSetText(s)),
+              s.corrected ? h('span', { style: MUTED }, s.pending ? 'korrigiert (nicht gesendet)' : 'korrigiert') : null,
+              h('button', { type: 'button', style: BTN, 'aria-label': 'Satz ' + s.setNo + ' ' + ex.name + ' ändern', onclick: function () {
+                hs.editing = { setId: s.setId, err: '', vals: { weight: s.weightRaw || '', reps: s.reps == null ? '' : String(s.reps), rir: s.rir == null ? '' : String(s.rir).replace('.', ',') } }; render(); } }, 'Ändern')]));
+            if (editing) kids.push(histEditForm(s, ex));
+          });
+        });
+      });
       return kids;
     }
 
@@ -537,7 +787,7 @@ var TcScreens = (function () {
     /** @param {string} tab */
     function setTab(tab) {
       st.tab = tab; if (!external) ctx.lsSet(LS_TAB, tab); st.msg = '';
-      if (tab === 'woche') loadWeek();
+      if (tab === 'woche') { loadWeek(); loadHist(); }
       if (tab === 'koerper') loadBody();
       render();
       if (!external) { try { root.scrollIntoView && root.scrollIntoView(); } catch { /* ignore */ } }
@@ -560,12 +810,13 @@ var TcScreens = (function () {
     // initial paint from cache, then refresh what the visible tab needs
     render();
     if (!st.week) loadWeek(); else if (st.tab === 'woche') loadWeek();
+    if (st.tab === 'woche') loadHist();
     loadBody();
     // refresh Woche once the queue drained (numbers right after logging), at most every 5 s while the tab is visible
     var lastPend = ctx.queue && ctx.queue.pending ? ctx.queue.pending() : 0;
     if (typeof setInterval === 'function') setInterval(function () {
       var now = ctx.queue && ctx.queue.pending ? ctx.queue.pending() : 0;
-      if (lastPend > 0 && now === 0) { loadWeek(); loadBody(); } else if (now !== lastPend && (st.tab === 'woche' || st.tab === 'heute')) render();
+      if (lastPend > 0 && now === 0) { loadWeek(); loadBody(); if (st.hist.data) loadHist(); } else if (now === 0 && st.hist.stale) loadHist(); else if (now !== lastPend && (st.tab === 'woche' || st.tab === 'heute')) render();
       lastPend = now;
     }, 5000);
   }
@@ -574,6 +825,6 @@ var TcScreens = (function () {
     /** @type {((tab:string)=>void)|undefined} */ showTab: undefined,
     /** @type {(()=>string)|undefined} */ bodyDue: undefined,
     checkBody: checkBody, // the one body check: TcShot gets it as ctx.validateBody (drift-tested against ScreensCore.validateBodyWeek)
-    __test: { inboxModel: inboxModel, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
+    __test: { buildRetroOps: buildRetroOps, parseDateInput: parseDateInput, histSetText: histSetText, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcScreens;

@@ -109,7 +109,7 @@ var ApiCore = (function () {
       if (min === null) return bad('VALIDATION', 'Dauer muss zwischen 0 und 600 Minuten liegen.');
       /** @type {number|string} */ var srpe = pl.sessionRpe == null || pl.sessionRpe === '' ? '' : Number(pl.sessionRpe);
       if (typeof srpe === 'number' && !(srpe >= 0 && srpe <= 10)) return bad('VALIDATION', 'RPE muss zwischen 0 und 10 liegen.');
-      return { ok: true, type: t, p: { sessionId: pl.sessionId, status: status, sessionMin: min, sessionRpe: srpe } };
+      return { ok: true, type: t, p: { sessionId: pl.sessionId, status: status, sessionMin: min, sessionRpe: srpe, retro: pl.retro === true } };
     }
     if (t === 'readiness') {
       if (['A', 'B', 'C'].indexOf(pl.sleep) < 0) return bad('VALIDATION', 'Schlaf muss A, B oder C sein.');
@@ -307,14 +307,14 @@ var ApiCore = (function () {
 
   /**
    * FL-08: Session_IDs whose session_finish (status finished) was stored by this batch OR by an earlier one (duplicate: heals an enqueue that was lost after the write).
-   * Aborted/failed/rejected finishes never trigger a follow-up plan. @param {any} ops @param {any} results planBatch results @returns {string[]}
+   * Aborted/failed/rejected finishes never trigger a follow-up plan, and neither does a retroactive entry (payload.retro: a past session must not replan or spend LLM budget). @param {any} ops @param {any} results planBatch results @returns {string[]}
    */
   function finishedSessionIds(ops, results) {
     /** @type {Record<string, boolean>} */ var ok = {};
     (Array.isArray(results) ? results : []).forEach(function (r) { if (r && (r.status === 'acked' || r.status === 'duplicate')) ok[String(r.opId)] = true; });
     /** @type {string[]} */ var out = [];
     (Array.isArray(ops) ? ops : []).forEach(function (op) {
-      if (op && op.type === 'session_finish' && op.payload && (op.payload.status == null || op.payload.status === 'finished') && ok[String(op.opId)] && op.payload.sessionId && out.indexOf(String(op.payload.sessionId)) < 0) out.push(String(op.payload.sessionId));
+      if (op && op.type === 'session_finish' && op.payload && (op.payload.status == null || op.payload.status === 'finished') && op.payload.retro !== true && ok[String(op.opId)] && op.payload.sessionId && out.indexOf(String(op.payload.sessionId)) < 0) out.push(String(op.payload.sessionId));
     });
     return out;
   }
