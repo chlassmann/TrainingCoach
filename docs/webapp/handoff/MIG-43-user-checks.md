@@ -4,7 +4,7 @@ Nothing here was run by the agent. The code side (gateway `Provider` column) is 
 
 ## 1. Gemini key
 Create an API key in Google AI Studio and set a **spend cap on the key/project** there: the app-side 30 EUR budget only counts what the price table books.
-Apps Script editor -> Project settings -> Script properties: add `GEMINI_KEY` = the key. Optional `GEMINI_BASE_URL` (default `https://generativelanguage.googleapis.com/v1beta/openai`). Never paste the key into chat or the sheet.
+Apps Script editor -> Project settings -> Script properties: add `GEMINI_KEY` = the key. Optional `GEMINI_BASE_URL` (default `https://generativelanguage.googleapis.com/v1beta`; if set it must end in `/v1beta`, an old value ending in `/openai` gives 404). Never paste the key into chat or the sheet.
 
 ## 2. Live sheet tab `ModelRouting` (import never updates existing rows, add by hand)
 1. Add a column `Provider` before `Rev` (position does not matter to the code; `Rev` stays last by convention).
@@ -24,3 +24,5 @@ Screenshots contain your body and nutrition data and go to Google under your pri
 
 ## 5. Report back
 Per model PASS/FAIL, the `usage` numbers, and the `LlmUsage` row (`Cost_Source = price_table`, `Cost_EUR` > 0). MIG-44 (`screenshot_extract`, AG-09) needs both models passing.
+
+Always upload ALL `webapp/dist/*.gs` together (clasp push or copy every file). A new `Api_llm.gs` with an old `LlmCore.gs` makes AG-09 calls fail with `BUNDLE_STALE` (the log line `call failed BUNDLE_STALE`); on 12.11.2026 an old `LlmCore.gs` sent Gemini rows to the proxy.

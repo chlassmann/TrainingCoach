@@ -24,16 +24,23 @@ function ApiLlm_call_(req) {
   try { ApiLlm_writeUsage_(ss, out.usageRows); } catch (e) { Api_log_('ERROR', 'llm_usage_write', 'usage rows not written: ' + String(e).slice(0, 120), { task: req.task, rows: out.usageRows.length }); } // the call is already billed: never throw it away
   var rejected = out.usageRows.filter(function (u) { return u.Cost_Source === 'price_table_header_rejected'; }).length;
   if (rejected) Api_log_('WARN', 'llm_cost_header', 'proxy cost header rejected, token estimate used', { task: req.task, rows: rejected }); // metadata only
-  if (!out.result.ok && out.result.code !== 'NO_ROUTE') Api_log_('WARN', 'llm_' + req.task, 'call failed ' + out.result.code, { task: req.task, rows: out.usageRows.length }); // metadata only
+  if (!out.result.ok && out.result.code !== 'NO_ROUTE') Api_log_('WARN', 'llm_' + req.task, 'call failed ' + out.result.code, { task: req.task, rows: out.usageRows.length, status: out.result.status, reason: out.result.reason }); // metadata only
   return out.result;
+}
+
+/** Native Gemini base URL: GEMINI_BASE_URL or the default; an old value ending in /openai (OpenAI-compatible path, 404 on generateContent) is stripped. */
+function ApiLlm_geminiBase_(props) {
+  return String(props.getProperty('GEMINI_BASE_URL') || 'https://generativelanguage.googleapis.com/v1beta').trim().replace(/\/+$/, '').replace(/\/openai$/, '');
 }
 
 /** One LlmCore.call with the real fetch/clock. Routing rows (and optionally the fetch) are passed in so probes can substitute them. @returns {{result:Object, usageRows:Array}} */
 function ApiLlm_run_(cfg, routing, spend, req, fetchFn) {
   var props = PropertiesService.getScriptProperties();
-  var providers = {}; // ModelRouting.Provider = 'gemini' -> direct Gemini (OpenAI-compatible); without GEMINI_KEY those rows are skipped
-  var gemKey = props.getProperty('GEMINI_KEY');
-  if (gemKey) providers.gemini = { baseUrl: props.getProperty('GEMINI_BASE_URL') || 'https://generativelanguage.googleapis.com/v1beta/openai', key: gemKey };
+  var hasProvider = routing.some(function (r) { return String(r.Provider || '').trim() !== ''; });
+  if (hasProvider && !LlmCore.PROVIDERS) return { result: { ok: false, code: 'BUNDLE_STALE', msg: 'LlmCore.gs im Apps-Script-Projekt ist älter als Api_llm.gs: alle dist/*.gs zusammen hochladen' }, usageRows: [] }; // an old LlmCore would send Provider rows to the LiteLLM proxy
+  var providers = {}; // ModelRouting.Provider = 'gemini' -> direct Gemini (native generateContent, GEMINI_BASE_URL must end in /v1beta); without GEMINI_KEY those rows are skipped
+  var gemKey = String(props.getProperty('GEMINI_KEY') || '').trim();
+  if (gemKey) providers.gemini = { baseUrl: ApiLlm_geminiBase_(props), key: gemKey };
   return LlmCore.call(
     { fetch: fetchFn || ApiLlm_fetch_, now: function () { return Date.now(); }, sleep: function (ms) { Utilities.sleep(ms); }, random: Math.random },
     { baseUrl: props.getProperty('LITELLM_BASE_URL'), key: props.getProperty('LITELLM_KEY'), providers: providers, usdEur: cfg.usdEur, routing: routing, budgetEur: cfg.budgetEur, spendEur: spend, warnPct: cfg.warnPct },
@@ -117,6 +124,29 @@ function llmFallbackLog() {
   var out = ApiLlm_run_(cfg, routing, 0, { task: 'AG-01', messages: [{ role: 'user', content: 'Antworte nur mit dem Wort: ok' }], sync: false, maxTotalMs: 50000, opId: 'llmfb-' + Date.now() }, outage);
   ApiLlm_writeUsage_(ss, out.usageRows);
   console.log(JSON.stringify({ ok: out.result.ok, code: out.result.code, fallbackUsed: out.result.fallbackUsed, model: out.result.modelUsed, rows: out.usageRows.map(function (u) { return [u.Model, u.Status, u.Fallback_Used]; }) }));
+}
+
+/** Diagnosis for REJECTED on Gemini rows: runs the REAL gateway path (LlmCore, same payload as production) once per active Provider=gemini row with a tiny text prompt, and logs the raw HTTP status, finishReason and the first 400 chars of Google's answer/error (no own prompt content beyond the fixed word prompt). */
+function llmGeminiProbe() {
+  var ss = Api_ss_();
+  var cfg = ApiLlm_config_(ss);
+  var props = PropertiesService.getScriptProperties();
+  console.log(JSON.stringify({ baseUrlUsed: ApiLlm_geminiBase_(props), fromProperty: !!props.getProperty('GEMINI_BASE_URL'), keySet: !!String(props.getProperty('GEMINI_KEY') || '').trim() }));
+  var routing = Rules.tableObjects(Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS));
+  routing.forEach(function (r) {
+    if (String(r.Provider).toLowerCase() !== 'gemini' || !Api_isTrue_(r.Active)) return;
+    var seen = [];
+    var spy = function (url, f) {
+      var res = ApiLlm_fetch_(url, f);
+      var fr = ''; try { fr = (JSON.parse(res.body).candidates || [{}])[0].finishReason || ''; } catch (e) { /* not JSON */ }
+      seen.push({ status: res.status, finishReason: fr, sent: Object.keys(f.payload), gen: f.payload.generationConfig, body: String(res.body || res.error || '').slice(0, 400) });
+      return res;
+    };
+    var only = [Object.assign({}, r, { Order: 1, Active: true })];
+    var out = ApiLlm_run_(cfg, only, 0, { task: String(r.Task_Key), messages: [{ role: 'user', content: 'Antworte nur mit dem Wort: ok' }], sync: false, maxTotalMs: 50000, opId: 'gemprobe-' + Date.now() }, spy);
+    ApiLlm_writeUsage_(ss, out.usageRows);
+    console.log(JSON.stringify({ alias: r.Alias, ok: out.result.ok, code: out.result.code, attempts: seen }));
+  });
 }
 
 function llmBudgetLog() {

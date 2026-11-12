@@ -174,7 +174,10 @@ var LlmCore = (function () {
     var isFb = function (/** @type {number} */ i) { return i > 0 || !!req.skipPrimary || primaryDropped; }; // skipPrimary: every attempt is on a fallback row, flag it as such (usage row + result)
     if (req.skipPrimary) routes = routes.slice(1); // MIG-41: AG-02 repairs exhausted -> the next attempt goes straight to the fallback row(s); no fallback row = NO_ROUTE
     if (routes.length) { // Provider column: a row of a provider without a configured key is skipped (never sent to the proxy by mistake)
-      var usable = routes.filter(function (/** @type {any} */ r) { var pv = providerOf(r); return pv ? !!(cfg.providers && cfg.providers[pv]) : !!(cfg.baseUrl && cfg.key); });
+      var directOk = !req.tools && geminiFits(req.messages); // a direct route cannot do tool calls or non-base64-data-URL images: skip it up front (no attempt, no usage row)
+      var configured = routes.filter(function (/** @type {any} */ r) { var pv = providerOf(r); return pv ? !!(cfg.providers && cfg.providers[pv]) : !!(cfg.baseUrl && cfg.key); });
+      var usable = configured.filter(function (/** @type {any} */ r) { return !providerOf(r) || directOk; });
+      if (configured.length && !usable.length) return { result: { ok: false, code: 'UNSUPPORTED', msg: 'Direkter Anbieter unterstützt diese Anfrage nicht (Tools oder Bild ohne Data-URL): ' + req.task }, usageRows: usageRows };
       if (!usable.length) return { result: { ok: false, code: 'NOT_CONFIGURED', msg: 'Kein Schlüssel für Anbieter ' + (providerOf(routes[0]) || 'LiteLLM') + ' (' + req.task + ')' }, usageRows: usageRows };
       primaryDropped = !req.skipPrimary && usable[0] !== routes[0];
       routes = usable;
@@ -188,6 +191,7 @@ var LlmCore = (function () {
     var t0 = deps.now();
     var totalMs = req.maxTotalMs || (req.sync ? SYNC_TOTAL_MS : JOB_TOTAL_MS);
     var left = function () { return totalMs ? totalMs - (deps.now() - t0) : Infinity; };
+    /** @type {{code:string, status?:number, reason?:string}} */
     var lastErr = { code: 'ERROR' };
 
     for (var ri = 0; ri < routes.length; ri++) {
@@ -223,7 +227,7 @@ var LlmCore = (function () {
         }
         // failure kinds: retry inside the budget for rate_limit/server/timeout/network, never for rejected
         record(a, route, kind === 'timeout' ? 'timeout' : 'error', undefined, isFb(ri), repairUsed);
-        if (kind === 'rejected' && providerOf(route)) { lastErr = { code: 'REJECTED' }; break; } // direct provider 4xx (bad schema, retired model, bad key): no retry, but the next row may still work
+        if (kind === 'rejected' && providerOf(route)) { lastErr = { code: 'REJECTED', status: a.status, reason: a.reason || 'http ' + a.status }; break; } // direct provider 4xx (bad schema, retired model, bad key): no retry, but the next row may still work
         if (kind === 'rejected') return { result: { ok: false, code: 'REJECTED', status: a.status }, usageRows: usageRows }; // proxy 4xx other than 429: no retry, no fallback
         lastErr = { code: kind === 'timeout' ? 'TIMEOUT' : kind === 'rate_limit' ? 'RATE_LIMIT' : 'ERROR' };
         if (tries >= MAX_TRIES) break;
@@ -232,28 +236,16 @@ var LlmCore = (function () {
         deps.sleep(wait);
       }
     }
-    return { result: { ok: false, code: lastErr.code, latencyMs: deps.now() - t0 }, usageRows: usageRows };
+    return { result: { ok: false, code: lastErr.code, status: lastErr.status, reason: lastErr.reason, latencyMs: deps.now() - t0 }, usageRows: usageRows };
 
     /** One HTTP attempt. @param {any} route @param {any[]} messages */
     function attempt(route, messages) {
       var timeoutS = Math.max(1, Math.min(Number(route.Timeout_s), Math.floor(left() / 1000))); // never longer than the time left in the total budget
       var prov = providerOf(route);
-      var direct = prov && cfg.providers ? cfg.providers[prov] : null; // direct OpenAI-compatible provider (Gemini): no LiteLLM-only fields, own URL and key
-      /** @type {any} */
-      var payload = { model: route.Alias, messages: messages, stream: false };
-      if (!direct) payload.timeout = timeoutS;
-      if (isNum(route.Max_Tokens)) payload.max_tokens = Number(route.Max_Tokens);
-      if (isNum(route.Temperature)) payload.temperature = Number(route.Temperature);
-      if (req.tools) { payload.tools = req.tools; payload.tool_choice = 'auto'; }
-      if (req.schema) payload.response_format = { type: 'json_schema', json_schema: direct ? { name: req.schema.name, schema: req.schema.schema } : { name: req.schema.name, strict: true, schema: req.schema.schema } };
-      if (!direct) {
-        payload.user = 'owner';
-        payload.metadata = { agent: req.task, job_id: req.jobId || '', prompt_version: req.promptVersion === undefined ? '' : String(req.promptVersion) };
-      }
+      var direct = prov && cfg.providers ? cfg.providers[prov] : null; // direct provider (Gemini, NATIVE generateContent: the OpenAI-compatible path answered 404 for the user's key)
+      var rq = direct ? geminiRequest(direct, route, messages) : proxyRequest(route, messages, timeoutS);
       var s = deps.now();
-      var r = direct
-        ? deps.fetch(direct.baseUrl.replace(/\/+$/, '') + '/chat/completions', { headers: { Authorization: 'Bearer ' + direct.key }, payload: payload, timeoutS: timeoutS })
-        : deps.fetch(cfg.baseUrl.replace(/\/+$/, '') + '/v1/chat/completions', { headers: { Authorization: 'Bearer ' + cfg.key, 'x-request-id': req.opId || '' }, payload: payload, timeoutS: timeoutS });
+      var r = deps.fetch(rq.url, { headers: rq.headers, payload: rq.payload, timeoutS: timeoutS });
       var latency = deps.now() - s;
       var headers = direct ? {} : lowerHeaders(r.headers); // a direct provider has no proxy cost header; Retry-After is still honoured below
       if (direct && r.headers) { var rh = lowerHeaders(r.headers); if (rh['retry-after'] !== undefined) headers['retry-after'] = rh['retry-after']; }
@@ -265,16 +257,94 @@ var LlmCore = (function () {
         if (isFinite(ra) && ra >= 0) out.retryAfterMs = Math.round(ra * 1000);
       }
       if (kind === 'ok') {
-        var body = parseJson(r.body) || {};
-        var msg = (body.choices && body.choices[0] && body.choices[0].message) || {};
-        var u = body.usage || {};
-        out.content = typeof msg.content === 'string' ? msg.content : '';
-        out.toolCalls = msg.tool_calls;
-        out.model = body.model;
-        out.usage = { promptTokens: Number(u.prompt_tokens) || 0, completionTokens: Number(u.completion_tokens) || 0, cachedTokens: Number(u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens) || 0 };
+        var pr = direct ? parseGemini(parseJson(r.body) || {}) : parseProxy(parseJson(r.body) || {});
+        out.content = pr.content; out.toolCalls = pr.toolCalls; out.model = pr.model; out.usage = pr.usage;
+        if (pr.blocked) { out.kind = 'rejected'; out.reason = 'blocked:' + (pr.finishReason || 'no candidate'); } // safety block / truncated / no candidate: deterministic, no repair, no retry; the next row may still work (billed tokens stay in the usage row)
       }
       out.cost = cost(headers, out.usage, route, cfg.usdEur);
       return out;
+    }
+
+    /** @param {any} route @param {any[]} messages @param {number} timeoutS */
+    function proxyRequest(route, messages, timeoutS) {
+      /** @type {any} */
+      var payload = { model: route.Alias, messages: messages, stream: false, timeout: timeoutS };
+      if (isNum(route.Max_Tokens)) payload.max_tokens = Number(route.Max_Tokens);
+      if (isNum(route.Temperature)) payload.temperature = Number(route.Temperature);
+      if (req.tools) { payload.tools = req.tools; payload.tool_choice = 'auto'; }
+      if (req.schema) payload.response_format = { type: 'json_schema', json_schema: { name: req.schema.name, strict: true, schema: req.schema.schema } };
+      payload.user = 'owner';
+      payload.metadata = { agent: req.task, job_id: req.jobId || '', prompt_version: req.promptVersion === undefined ? '' : String(req.promptVersion) };
+      return { url: String(cfg.baseUrl).replace(/\/+$/, '') + '/v1/chat/completions', headers: { Authorization: 'Bearer ' + cfg.key, 'x-request-id': req.opId || '' }, payload: payload };
+    }
+
+    /** @param {any} direct @param {any} route @param {any[]} messages */
+    function geminiRequest(direct, route, messages) {
+      return { url: String(direct.baseUrl).replace(/\/+$/, '') + '/models/' + encodeURIComponent(String(route.Alias)) + ':generateContent', headers: { 'x-goog-api-key': direct.key }, payload: geminiPayload(route, messages) };
+    }
+
+    /** @param {any} body @returns {{content:string, toolCalls:any, model:any, usage:{promptTokens:number, completionTokens:number, cachedTokens:number}, blocked:boolean, finishReason?:string}} */
+    function parseProxy(body) {
+      var msg = (body.choices && body.choices[0] && body.choices[0].message) || {};
+      var u = body.usage || {};
+      return { content: typeof msg.content === 'string' ? msg.content : '', toolCalls: msg.tool_calls, model: body.model, blocked: false,
+        usage: { promptTokens: Number(u.prompt_tokens) || 0, completionTokens: Number(u.completion_tokens) || 0, cachedTokens: Number(u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens) || 0 } };
+    }
+
+    /** Native generateContent answer. blocked = no candidate (promptFeedback.blockReason) or finishReason other than STOP (SAFETY, MAX_TOKENS, ...). @param {any} body @returns {{content:string, toolCalls:any, model:any, usage:{promptTokens:number, completionTokens:number, cachedTokens:number}, blocked:boolean, finishReason?:string}} */
+    function parseGemini(body) {
+      var cand = (body.candidates && body.candidates[0]) || null;
+      var parts = (cand && cand.content && cand.content.parts) || [];
+      var um = body.usageMetadata || {};
+      var text = parts.filter(function (/** @type {any} */ p) { return typeof p.text === 'string' && !p.thought; }).map(function (/** @type {any} */ p) { return p.text; }).join('');
+      var fr = cand && cand.finishReason ? String(cand.finishReason) : '';
+      var okFinish = !fr || fr === 'STOP' || (fr === 'MAX_TOKENS' && !req.schema && !!text); // explicit list: a cut-off free-text answer with visible text is usable (already paid); everything else (SAFETY, RECITATION, cut JSON, ...) is not
+      return { toolCalls: undefined, model: body.modelVersion, blocked: !cand || !okFinish, finishReason: fr, content: text,
+        usage: { promptTokens: Number(um.promptTokenCount) || 0, completionTokens: (Number(um.candidatesTokenCount) || 0) + (Number(um.thoughtsTokenCount) || 0), cachedTokens: Number(um.cachedContentTokenCount) || 0 } }; // thinking tokens are billed as output
+    }
+
+    /** True when every message part can be sent natively: text, or an image_url that is a base64 data URL (anything else would be dropped silently). @param {any[]} messages */
+    function geminiFits(messages) {
+      return messages.every(function (/** @type {any} */ m) {
+        if (typeof m.content === 'string') return true;
+        return Array.isArray(m.content) && m.content.every(function (/** @type {any} */ it) { return it.type === 'text' || (it.type === 'image_url' && !!geminiImage(it)); });
+      });
+    }
+
+    /** @param {any} it @returns {RegExpExecArray|null} */
+    function geminiImage(it) {
+      var url = it.image_url && (typeof it.image_url === 'string' ? it.image_url : it.image_url.url);
+      return typeof url === 'string' ? /^data:([^;,]+);base64,(.*)$/.exec(url) : null;
+    }
+
+    /** OpenAI-style messages -> native Gemini body. system -> systemInstruction; assistant -> model; image_url data URLs -> inlineData. @param {any} route @param {any[]} messages */
+    function geminiPayload(route, messages) {
+      /** @type {string[]} */
+      var system = [];
+      /** @type {any[]} */
+      var contents = [];
+      messages.forEach(function (/** @type {any} */ m) {
+        var items = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : (Array.isArray(m.content) ? m.content : []);
+        /** @type {any[]} */
+        var parts = [];
+        items.forEach(function (/** @type {any} */ it) {
+          if (it.type === 'text') { parts.push({ text: String(it.text) }); return; }
+          var mt = geminiImage(it);
+          if (mt) parts.push({ inlineData: { mimeType: mt[1], data: mt[2] } });
+        });
+        if (m.role === 'system') parts.forEach(function (p) { if (p.text !== undefined) system.push(p.text); });
+        else contents.push({ role: m.role === 'assistant' ? 'model' : 'user', parts: parts });
+      });
+      /** @type {any} */
+      var body = { contents: contents };
+      if (system.length) body.systemInstruction = { parts: [{ text: system.join('\n') }] };
+      /** @type {any} */
+      var gc = {};
+      if (isNum(route.Max_Tokens)) gc.maxOutputTokens = Number(route.Max_Tokens);
+      if (isNum(route.Temperature)) gc.temperature = Number(route.Temperature);
+      if (req.schema) { gc.responseMimeType = 'application/json'; gc.responseJsonSchema = req.schema.schema; }
+      if (Object.keys(gc).length) body.generationConfig = gc;
+      return body;
     }
 
     /** @param {any} a @param {any} route @param {'ok'|'schema_fail'|'timeout'|'error'} status @param {boolean|undefined} schemaValid @param {boolean} fb @param {boolean} repair */
@@ -303,7 +373,7 @@ var LlmCore = (function () {
     return round6(s);
   }
 
-  return { validate: validate, routesFor: routesFor, invalidPriceAliases: invalidPriceAliases, cost: cost, budgetState: budgetState, classify: classify, call: call, monthSpend: monthSpend, parseJson: parseJson };
+  return { PROVIDERS: true, validate: validate, routesFor: routesFor, invalidPriceAliases: invalidPriceAliases, cost: cost, budgetState: budgetState, classify: classify, call: call, monthSpend: monthSpend, parseJson: parseJson };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = LlmCore;

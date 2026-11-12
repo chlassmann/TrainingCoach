@@ -320,8 +320,10 @@ test('usage rows carry only TAB-24 columns (schema contract) and no secret or pr
   enums.forEach((/** @type {any} */ c) => assert.ok(c.enum.indexOf(r.usageRows[0][c.name]) >= 0, c.name + ' enum'));
 });
 
-// ---------- per-route provider (Gemini direct, OpenAI-compatible endpoint) ----------
-const GEM_URL = 'https://gemini.example/v1beta/openai';
+// ---------- per-route provider (Gemini direct, NATIVE generateContent) ----------
+const GEM_URL = 'https://gemini.example/v1beta';
+/** @param {string} text @param {any} [um] @returns {any} a native generateContent answer */
+function gok(text, um) { return { status: 200, headers: {}, body: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'denke', thought: true }, { text: text }] } }], modelVersion: 'gemini-3.6-flash', usageMetadata: um || { promptTokenCount: 100, candidatesTokenCount: 20, thoughtsTokenCount: 30 } }) }; }
 /** @param {any[]} script @returns {any} harness whose AG-09 routing is a Gemini primary and a proxy fallback */
 function gemHarness(script) {
   const h = harness(script);
@@ -334,20 +336,32 @@ function gemHarness(script) {
 }
 const REQ9 = { task: 'AG-09', messages: [{ role: 'user', content: 'x' }], schema: SCHEMA, maxTotalMs: 60000, opId: 'op9', jobId: 'J9' };
 
-test('provider gemini: own URL and key, no LiteLLM-only payload fields, no strict, cost from the price table', () => {
-  const h = gemHarness([ok('{"text":"a"}', { 'x-litellm-response-cost': '9' })]);
-  const r = LlmCore.call(h.deps, h.cfg, REQ9);
+test('provider gemini: native URL, x-goog-api-key, native payload without LiteLLM fields, cost from the price table', () => {
+  const h = gemHarness([gok('{"text":"a"}')]);
+  const r = LlmCore.call(h.deps, h.cfg, Object.assign({}, REQ9, { messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: [{ type: 'text', text: 'lies' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,QUJD' } }] }] }));
   assert.strictEqual(r.result.ok, true);
+  assert.strictEqual(r.result.content, '{"text":"a"}', 'thought parts are dropped');
   const f = h.fetches[0];
-  assert.strictEqual(f.url, GEM_URL + '/chat/completions');
-  assert.strictEqual(f.f.headers.Authorization, 'Bearer gem-secret');
+  assert.strictEqual(f.url, GEM_URL + '/models/gemini-3.6-flash:generateContent');
+  assert.strictEqual(f.f.headers['x-goog-api-key'], 'gem-secret');
+  assert.ok(!('Authorization' in f.f.headers), 'AQ. keys: no Bearer');
   const p = f.f.payload;
-  assert.strictEqual(p.model, 'gemini-3.6-flash');
-  ['timeout', 'metadata', 'user'].forEach((k) => assert.ok(!(k in p), k + ' must not go to Gemini'));
-  assert.strictEqual(p.response_format.type, 'json_schema');
-  assert.ok(!('strict' in p.response_format.json_schema), 'no strict flag');
-  assert.strictEqual(r.usageRows[0].Cost_Source, 'price_table', 'a foreign cost header is ignored');
+  ['model', 'timeout', 'metadata', 'user', 'messages', 'response_format'].forEach((k) => assert.ok(!(k in p), k + ' must not go to Gemini'));
+  assert.deepStrictEqual(p.systemInstruction, { parts: [{ text: 'sys' }] });
+  assert.deepStrictEqual(p.contents, [{ role: 'user', parts: [{ text: 'lies' }, { inlineData: { mimeType: 'image/png', data: 'QUJD' } }] }]);
+  assert.deepStrictEqual([p.generationConfig.responseMimeType, p.generationConfig.maxOutputTokens, p.generationConfig.temperature], ['application/json', 1500, 0]);
+  assert.deepStrictEqual(p.generationConfig.responseJsonSchema, SCHEMA.schema);
+  assert.deepStrictEqual([r.usageRows[0].Tokens_In, r.usageRows[0].Tokens_Out], [100, 50], 'thinking tokens count as output');
+  assert.strictEqual(r.usageRows[0].Cost_Source, 'price_table');
   assert.ok(JSON.stringify(r.usageRows).indexOf('gem-secret') < 0);
+});
+
+test('provider gemini: tools are not supported on a direct route (no HTTP call), the next row runs', () => {
+  const h = gemHarness([ok('{"text":"t"}')]);
+  const r = LlmCore.call(h.deps, h.cfg, Object.assign({}, REQ9, { tools: [{ type: 'function', function: { name: 'f' } }] }));
+  assert.strictEqual(r.result.ok, true);
+  assert.strictEqual(h.fetches.length, 1);
+  assert.strictEqual(h.fetches[0].url, 'https://proxy.example/v1/chat/completions');
 });
 
 test('provider gemini: the proxy fallback still uses the proxy URL, key and payload', () => {
@@ -404,14 +418,102 @@ test('review: a Gemini row with a blank price cell is not used (cost would book 
 });
 
 test('review: only GEMINI configured (no proxy URL/key): a Gemini row works, a proxy row is skipped, never "undefined/v1/..."', () => {
-  const h = gemHarness([ok('{"text":"f"}')]);
+  const h = gemHarness([gok('{"text":"f"}')]);
   h.cfg.baseUrl = ''; h.cfg.key = '';
   const r = LlmCore.call(h.deps, h.cfg, REQ9);
   assert.strictEqual(r.result.ok, true);
-  assert.strictEqual(h.fetches[0].url, GEM_URL + '/chat/completions');
+  assert.strictEqual(h.fetches[0].url, GEM_URL + '/models/gemini-3.6-flash:generateContent');
   const h2 = gemHarness([]);
   h2.cfg.baseUrl = ''; h2.cfg.key = ''; h2.cfg.routing = h2.cfg.routing.slice(1);
   assert.strictEqual(LlmCore.call(h2.deps, h2.cfg, REQ9).result.code, 'NOT_CONFIGURED');
+});
+
+test('review: schema repair turn on Gemini maps assistant -> model; usage maps prompt/cached/thinking tokens', () => {
+  const h = gemHarness([gok('kaputt', { promptTokenCount: 100, candidatesTokenCount: 5, cachedContentTokenCount: 40 }), gok('{"text":"r"}')]);
+  const r = LlmCore.call(h.deps, h.cfg, REQ9);
+  assert.strictEqual(r.result.ok, true);
+  assert.strictEqual(r.result.repairUsed, true);
+  const roles = h.fetches[1].f.payload.contents.map((/** @type {any} */ c) => c.role);
+  assert.deepStrictEqual(roles, ['user', 'model', 'user']);
+  assert.ok(h.fetches[1].f.payload.contents.every((/** @type {any} */ c) => c.parts.every((/** @type {any} */ p) => p.text !== '')), 'no empty text part');
+  assert.deepStrictEqual([r.usageRows[0].Tokens_In, r.usageRows[0].Cached_Tokens], [100, 40]);
+});
+
+test('review: a blocked (no candidate) or truncated (MAX_TOKENS) Gemini answer is no repair and no retry: next row runs, billed tokens stay booked', () => {
+  const blocked = { status: 200, headers: {}, body: JSON.stringify({ promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: 10 } }) };
+  const cut = { status: 200, headers: {}, body: JSON.stringify({ candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: '{"te' }] } }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 1500 } }) };
+  [blocked, cut].forEach((bad) => {
+    const h = gemHarness([bad, ok('{"text":"n"}')]);
+    const r = LlmCore.call(h.deps, h.cfg, REQ9);
+    assert.strictEqual(r.result.ok, true);
+    assert.strictEqual(r.result.fallbackUsed, true);
+    assert.strictEqual(h.fetches.length, 2, 'one Gemini attempt (no repair, no retry), then the proxy row');
+    assert.strictEqual(r.usageRows[0].Status, 'error');
+  });
+  const only = gemHarness([cut]);
+  only.cfg.routing = only.cfg.routing.slice(0, 1);
+  assert.strictEqual(LlmCore.call(only.deps, only.cfg, REQ9).result.code, 'REJECTED');
+});
+
+test('review: an image that is not a base64 data URL is never sent to Gemini (would be dropped silently): proxy row or UNSUPPORTED, no usage row', () => {
+  const msgs = [{ role: 'user', content: [{ type: 'text', text: 'lies' }, { type: 'image_url', image_url: { url: 'https://x.example/a.png' } }] }];
+  const h = gemHarness([ok('{"text":"p"}')]);
+  const r = LlmCore.call(h.deps, h.cfg, Object.assign({}, REQ9, { messages: msgs }));
+  assert.strictEqual(h.fetches.length, 1);
+  assert.strictEqual(h.fetches[0].url, 'https://proxy.example/v1/chat/completions');
+  assert.strictEqual(r.usageRows.length, 1);
+  const g = gemHarness([]);
+  g.cfg.routing = g.cfg.routing.slice(0, 1);
+  const n = LlmCore.call(g.deps, g.cfg, Object.assign({}, REQ9, { messages: msgs }));
+  assert.deepStrictEqual([n.result.code, g.fetches.length, n.usageRows.length], ['UNSUPPORTED', 0, 0]);
+  const t = gemHarness([]);
+  t.cfg.routing = t.cfg.routing.slice(0, 1);
+  const nt = LlmCore.call(t.deps, t.cfg, Object.assign({}, REQ9, { tools: [{ type: 'function', function: { name: 'f' } }] }));
+  assert.deepStrictEqual([nt.result.code, t.fetches.length, nt.usageRows.length], ['UNSUPPORTED', 0, 0], 'tools: no attempt, no usage row');
+});
+
+test('review: capability skip flags the proxy row as fallback (UNSUPPORTED only when every configured row is skipped); NOT_CONFIGURED when nothing is configured', () => {
+  const tools = [{ type: 'function', function: { name: 'f' } }];
+  const h = gemHarness([ok('{"text":"p"}')]);
+  const r = LlmCore.call(h.deps, h.cfg, Object.assign({}, REQ9, { tools: tools }));
+  assert.deepStrictEqual([r.result.ok, r.result.fallbackUsed, r.usageRows[0].Fallback_Used], [true, true, true], 'primary skipped for capability: the proxy row is a fallback');
+  const g = gemHarness([]);
+  g.cfg.routing = g.cfg.routing.slice(0, 1);
+  assert.strictEqual(LlmCore.call(g.deps, g.cfg, Object.assign({}, REQ9, { tools: tools })).result.code, 'UNSUPPORTED');
+  const n = gemHarness([]);
+  n.cfg.providers = {}; n.cfg.baseUrl = ''; n.cfg.key = '';
+  assert.strictEqual(LlmCore.call(n.deps, n.cfg, REQ9).result.code, 'NOT_CONFIGURED');
+});
+
+test('review: a direct 4xx or a block carries status and reason in the result (no body text)', () => {
+  const h = gemHarness([{ status: 404, body: 'secret-body' }]);
+  h.cfg.routing = h.cfg.routing.slice(0, 1);
+  const r = LlmCore.call(h.deps, h.cfg, REQ9).result;
+  assert.deepStrictEqual([r.code, r.status, r.reason], ['REJECTED', 404, 'http 404']);
+  const b = gemHarness([{ status: 200, headers: {}, body: JSON.stringify({ promptFeedback: { blockReason: 'SAFETY' } }) }]);
+  b.cfg.routing = b.cfg.routing.slice(0, 1);
+  const rb = LlmCore.call(b.deps, b.cfg, REQ9).result;
+  assert.deepStrictEqual([rb.code, rb.status, rb.reason], ['REJECTED', 200, 'blocked:no candidate']);
+  assert.ok(JSON.stringify([r, rb]).indexOf('secret-body') < 0);
+});
+
+test('review: MAX_TOKENS with visible text and no schema is accepted; with a schema (cut JSON) or without text it is rejected', () => {
+  const cut = (/** @type {string} */ t) => ({ status: 200, headers: {}, body: JSON.stringify({ candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: t ? [{ text: t }] : [] } }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 } }) });
+  const free = Object.assign({}, REQ9, { schema: undefined });
+  const a = gemHarness([cut('halber Satz')]);
+  a.cfg.routing = a.cfg.routing.slice(0, 1);
+  assert.deepStrictEqual([LlmCore.call(a.deps, a.cfg, free).result.ok, a.fetches.length], [true, 1]);
+  const b = gemHarness([cut('')]);
+  b.cfg.routing = b.cfg.routing.slice(0, 1);
+  assert.strictEqual(LlmCore.call(b.deps, b.cfg, free).result.code, 'REJECTED');
+  const c = gemHarness([cut('{"te')]);
+  c.cfg.routing = c.cfg.routing.slice(0, 1);
+  assert.strictEqual(LlmCore.call(c.deps, c.cfg, REQ9).result.code, 'REJECTED');
+});
+
+test('review: LlmCore exposes the PROVIDERS marker that Api_llm.gs checks against a stale bundle', () => {
+  assert.strictEqual(LlmCore.PROVIDERS, true);
+  assert.ok(fs.readFileSync(path.join(__dirname, '../server/Api_llm.gs'), 'utf8').indexOf('LlmCore.PROVIDERS') >= 0);
 });
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
