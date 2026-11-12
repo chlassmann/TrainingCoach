@@ -333,11 +333,42 @@ test('F2: runPlanner has a total time budget: with a fake clock the repair loop 
   let clock = 0;
   const g = scripted([BAD]);
   const slow = Object.assign((/** @type {any} */ req) => { clock += 130000; return g(req); }, { calls: g.calls });
-  const r = /** @type {any} */ (AgentsCore.runPlanner('daily', input(), { llmCall: slow, rules, now: () => clock }));
+  const r = /** @type {any} */ (AgentsCore.runPlanner('daily', input(), { llmCall: slow, rules, now: () => clock, budgetMs: 240000 }));
   assert.strictEqual(r.ok, true);
   assert.strictEqual(g.calls.length, 2, 'no third/fourth paid call after the budget');
   assert.deepStrictEqual([r.proposal.payload.planner.stop, r.proposal.payload.planner.unresolved, r.proposal.status], ['TIME_BUDGET', true, 'pending']);
   assert.ok(r.proposal.warnings.some((/** @type {any} */ w) => w.code === 'planner_time_budget' && w.severity === 'blocker'));
+});
+
+
+test('F2b: per-job deadline: every call is capped to the time left, no call starts with < 30 s left, the planner ends as a flagged proposal', () => {
+  const t0 = Date.parse('2026-11-11T10:00:00.000Z');
+  let clock = t0 + 20000; // 20 s of loading already used
+  const seen = /** @type {number[]} */ ([]);
+  const g = scripted([BAD]);
+  const slow = Object.assign((/** @type {any} */ req) => { seen.push(req.maxTotalMs); clock += req.maxTotalMs; return g(req); }, { calls: g.calls });
+  const j = Object.assign(job('D1', 'daily_plan'), { Started_At: new Date(t0).toISOString() });
+  const r = /** @type {any} */ (AgentsCore.executeJob(j, env({ llmCall: slow, nowMs: () => clock })));
+  assert.strictEqual(r.ok, true);
+  assert.ok(seen.length >= 2 && seen.every((m) => m <= 90000), 'attempts capped at 90 s: ' + seen);
+  assert.ok(clock - t0 <= AgentsCore.JOB_DEADLINE_MS, 'last call ends before the deadline: ' + (clock - t0));
+  assert.ok(clock - t0 > AgentsCore.JOB_DEADLINE_MS - 60000);
+});
+
+test('F2c: deadlineCall refuses a paid call with < 30 s left and never raises a caller cap', () => {
+  let clock = 1000000;
+  const calls = /** @type {any[]} */ ([]);
+  const w = AgentsCore.deadlineCall((/** @type {any} */ q) => { calls.push(q); return { ok: true }; }, { Started_At: new Date(clock).toISOString() }, () => clock);
+  w({ maxTotalMs: 120000 });
+  assert.strictEqual(calls[0].maxTotalMs, 120000);
+  clock += 250000; // 20 s left
+  const r = /** @type {any} */ (w({ maxTotalMs: 90000 }));
+  assert.deepStrictEqual([r.ok, r.code, calls.length], [false, 'TIME_BUDGET', 1]);
+  clock -= 30000; // 50 s left -> cap 35 s
+  w({ maxTotalMs: 90000 });
+  assert.strictEqual(calls[1].maxTotalMs, 35000);
+  w({});
+  assert.strictEqual(calls[2].maxTotalMs, 35000, 'a missing cap becomes the remaining time');
 });
 
 test('F8: the gate fails CLOSED: unknown/missing mode blocks before any LLM call; none/ok/pain_mode pass; parseGate maps missing/garbled state to unknown', () => {

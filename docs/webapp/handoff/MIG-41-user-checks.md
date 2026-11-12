@@ -55,4 +55,4 @@ User checks (editor, after `node build.mjs`, `clasp push -f`)
 - Item 2 (FL-08 wiring): deferred to MIG-43; the server hook stays as built, client wiring comes with MIG-43.
 - Item 3: accepted (revise/reject live in `Validation_Json.review`, client inbox renders it).
 - Item 4: closed (e1RM, BodyMetrics, Readiness loaders exist, see D82 section).
-- Item 5: per-job deadline proposed, awaiting approval (see chat / next commit).
+- Item 5: implemented. One deadline per job execution: claim time (Started_At) + 270 s (`AgentsCore.JOB_DEADLINE_MS`), enforced by `deadlineCall` around every gateway call: cap = min(own cap, remaining - 15 s), no call starts with < 30 s left (TIME_BUDGET: planner = flagged proposal, other jobs retry). 270 s < lease 300 s < Apps Script limit 360 s. Replaces the 240 s planner budget.

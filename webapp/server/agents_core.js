@@ -25,7 +25,9 @@ var AgentsCore = (function () {
   var MAX_REPAIRS = 2;               // 04 AG-02 / AG-03: max 2 repairs back to AG-02, then the fallback model
   var EST_MISMATCH_MIN = 5;          // claimed est_min vs recomputed: advisory (04: "code recomputes")
   var OPEN_GATE = ['none', 'ok', 'pain_mode']; // gate FAILS CLOSED (D7): only these modes let the planner run; missing/unknown/garbled state blocks (pain_mode runs with the pain constraint)
-  var TOTAL_BUDGET_MS = 240000;               // runPlanner: no new paid attempt after ~4 min (each attempt <= 90 s, Apps Script run limit 6 min)
+  var JOB_DEADLINE_MS = 270000;               // one deadline per job execution, counted from the claim (Started_At): < lease 300 s < Apps Script run limit 360 s
+  var DEADLINE_RESERVE_MS = 15000;            // kept free after the last LLM call for the proposal write and the finish step
+  var MIN_CALL_MS = 30000;                    // no paid call is started with less than this left
   /** Failure codes that never get better by trying again (no job-level retry, no extra cost). */
   var PERMANENT = ['BUDGET', 'GATE_BLOCKED', 'NOT_CONFIGURED', 'NO_ROUTE', 'REJECTED', 'SCHEMA_FAIL', 'NOT_IMPLEMENTED', 'BAD_INPUT', 'BAD_PRICE', 'DECISION_PENDING', 'PAYLOAD_TOO_LARGE'];
   var WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -361,7 +363,7 @@ var AgentsCore = (function () {
     var stop = '';
     var now = deps.now || Date.now;
     var t0 = now();
-    var budgetMs = deps.budgetMs || TOTAL_BUDGET_MS;
+    var budgetMs = deps.budgetMs || Infinity; // the per-job deadline is enforced by the llmCall wrapper in executeJob (TIME_BUDGET)
     for (var attempt = 0; attempt <= MAX_REPAIRS + 1; attempt++) {
       if (attempt > 0 && now() - t0 >= budgetMs) { stop = 'TIME_BUDGET'; break; } // never start another paid attempt past the budget
       var toFallback = attempt === MAX_REPAIRS + 1; // 1 initial + MAX_REPAIRS repairs on the primary, then the fallback model
@@ -425,6 +427,22 @@ var AgentsCore = (function () {
   }
 
   /**
+   * Wraps the gateway call with the per-job deadline (claim time + JOB_DEADLINE_MS). Every paid call gets maxTotalMs = min(its own cap, remaining - reserve);
+   * with less than MIN_CALL_MS left no call is started and {ok:false, code:'TIME_BUDGET'} is returned (the planner turns that into a flagged proposal, other jobs retry).
+   * @param {(req:any)=>any} call @param {any} job @param {()=>number} nowMs @returns {(req:any)=>any}
+   */
+  function deadlineCall(call, job, nowMs) {
+    var t0 = Date.parse(String(job.Started_At || ''));
+    var deadline = (isNaN(t0) ? nowMs() : t0) + JOB_DEADLINE_MS;
+    return function (/** @type {any} */ req) {
+      var left = deadline - nowMs();
+      if (left < MIN_CALL_MS) return { ok: false, code: 'TIME_BUDGET', costEur: 0 };
+      var cap = left - DEADLINE_RESERVE_MS;
+      return call(Object.assign({}, req, { maxTotalMs: Math.min(req.maxTotalMs || cap, cap) }));
+    };
+  }
+
+  /**
    * Runs one claimed job (no lock held by the caller). env: {loadInput(params, type)->input, loadDeloadInput(params)->input, loadWeeklyInput(params)->input, llmCall, rules, findProposalByJob(jobId)->row|null,
    * appendProposal(row), getProposal(id), updateProposal(id, patch), enqueueJob(type, params, opId)->{ok}, nowIso()}.
    * @param {any} job @param {any} env @returns {{ok:true, resultRef:string, proposalId?:string}|{ok:false, error:string, permanent:boolean}}
@@ -432,6 +450,7 @@ var AgentsCore = (function () {
   function executeJob(job, env) {
     var fail = function (/** @type {string} */ code, /** @type {string} */ msg) { return { ok: /** @type {false} */ (false), error: code + ': ' + msg, permanent: PERMANENT.indexOf(code) >= 0 }; };
     var rc = ReviewApi();
+    env = Object.assign({}, env, { llmCall: deadlineCall(env.llmCall, job, env.nowMs || Date.now) });
     if (job.Type === 'plan_review') return rc.executePlanReview(job, { getProposal: env.getProposal, updateProposal: env.updateProposal, enqueueJob: env.enqueueJob, llmCall: env.llmCall, validateSchema: validateSchema });
     if (job.Type !== 'daily_plan' && job.Type !== 'horizon_update' && job.Type !== 'weekly_review') return fail('NOT_IMPLEMENTED', 'Job-Typ ' + job.Type + ' ist in MIG-41 nicht vorgesehen.');
     var existing = env.findProposalByJob(String(job.Job_ID));
@@ -507,7 +526,7 @@ var AgentsCore = (function () {
   }
 
   return {
-    TASK_DAILY: TASK_DAILY, PROMPT_ID: PROMPT_ID, PROMPT_VERSION: PROMPT_VERSION, SCHEMA_V: SCHEMA_V, DAILY_SCHEMA: DAILY_SCHEMA, HORIZON_SCHEMA: HORIZON_SCHEMA, MAX_REPAIRS: MAX_REPAIRS, PERMANENT: PERMANENT,
+    TASK_DAILY: TASK_DAILY, PROMPT_ID: PROMPT_ID, PROMPT_VERSION: PROMPT_VERSION, SCHEMA_V: SCHEMA_V, DAILY_SCHEMA: DAILY_SCHEMA, HORIZON_SCHEMA: HORIZON_SCHEMA, MAX_REPAIRS: MAX_REPAIRS, PERMANENT: PERMANENT, JOB_DEADLINE_MS: JOB_DEADLINE_MS, deadlineCall: deadlineCall,
     buildExerciseMap: buildExerciseMap, assembleDailyInput: assembleDailyInput, buildDailyMessages: buildDailyMessages, toDraft: toDraft, validateDraft: validateDraft,
     parseGate: parseGate, gateBlocked: gateBlocked, runDailyPlan: runDailyPlan, runPlanner: runPlanner, assembleHorizonInput: assembleHorizonInput, buildHorizonMessages: buildHorizonMessages, validateHorizon: validateHorizon, proposalIdFor: proposalIdFor, proposalRow: proposalRow, executeJob: executeJob, tick: tick
   };
