@@ -20,7 +20,12 @@ Why: `Cost_Source` gained `price_table_header_rejected` (tabs.json, kit, docs). 
 - Live sheet validation (manual step above).
 - Apps Script WARN log in `Api_llm.gs` (`llm_cost_header`): not executed.
 
-## Open (found in review, not fixed in this commit)
-- **Bad live row:** a header-based row of about 7.08M EUR (MIG-40 live run) may already be in `LlmUsage`. `monthSpend` sums it unfiltered, so the month stays `exhausted` (BUDGET) until that row is corrected by hand. Find it by `Cost_EUR` > 1000 and fix the cell.
+## Status
+- **Done (user, 12.11.2026):** live `Cost_Source` dropdown updated; bad live `LlmUsage` row (about 7.08M EUR) corrected.
+- **Fixed in code:** `BAD_PRICE` added to the permanent-error lists (`agents_core.js`, `review_core.js`).
+- **Fixed in docs:** `decided_rules.md` D80 (3) amended to the current header rule.
+
+## Open
+- None from this list.
 - **Priced route, no usage:** decided and fixed: a priced route with 0 tokens rejects the header and books 0 (`price_table_header_rejected`, WARN logged). Trade-off: a real cost on such a call is not counted. Unpriced routes (both price cells blank) still keep the header.
 - **BAD_PRICE:** new result code (`llm_core.js`) is not in the PERMANENT lists in `agents_core.js:30` and `review_core.js:162`, so it is retried as transient.

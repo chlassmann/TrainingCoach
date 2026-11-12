@@ -27,7 +27,7 @@ var AgentsCore = (function () {
   var OPEN_GATE = ['none', 'ok', 'pain_mode']; // gate FAILS CLOSED (D7): only these modes let the planner run; missing/unknown/garbled state blocks (pain_mode runs with the pain constraint)
   var TOTAL_BUDGET_MS = 240000;               // runPlanner: no new paid attempt after ~4 min (each attempt <= 90 s, Apps Script run limit 6 min)
   /** Failure codes that never get better by trying again (no job-level retry, no extra cost). */
-  var PERMANENT = ['BUDGET', 'GATE_BLOCKED', 'NOT_CONFIGURED', 'NO_ROUTE', 'REJECTED', 'SCHEMA_FAIL', 'NOT_IMPLEMENTED', 'BAD_INPUT', 'DECISION_PENDING', 'PAYLOAD_TOO_LARGE'];
+  var PERMANENT = ['BUDGET', 'GATE_BLOCKED', 'NOT_CONFIGURED', 'NO_ROUTE', 'REJECTED', 'SCHEMA_FAIL', 'NOT_IMPLEMENTED', 'BAD_INPUT', 'BAD_PRICE', 'DECISION_PENDING', 'PAYLOAD_TOO_LARGE'];
   var WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var PLAN_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
 

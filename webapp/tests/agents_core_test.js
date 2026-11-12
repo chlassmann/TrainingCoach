@@ -144,6 +144,7 @@ test('gateway failure and schema-invalid answer: no proposal, permanent codes re
   const fail = (/** @type {string} */ code) => AgentsCore.runDailyPlan(input(), { llmCall: () => ({ ok: false, code }), rules });
   assert.strictEqual(/** @type {any} */ (fail('BUDGET')).code, 'BUDGET');
   assert.ok(AgentsCore.PERMANENT.includes('BUDGET') && AgentsCore.PERMANENT.includes('SCHEMA_FAIL') && !AgentsCore.PERMANENT.includes('TIMEOUT'));
+  assert.ok(AgentsCore.PERMANENT.includes('BAD_PRICE'), 'a broken price cell never heals without a manual edit');
   // a parsed answer that violates the schema although the gateway reported ok (defence in depth)
   const bad = AgentsCore.runDailyPlan(input(), { llmCall: () => ({ ok: true, parsed: answer([{ exercise_id: 'EX_bench_press', sets: '3x' }]) }), rules });
   assert.strictEqual(/** @type {any} */ (bad).code, 'SCHEMA_FAIL');

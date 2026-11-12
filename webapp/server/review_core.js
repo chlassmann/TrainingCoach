@@ -159,7 +159,7 @@ var ReviewCore = (function () {
       return { ok: true, resultRef: String(row.Proposal_ID) };
     }
     var res = env.llmCall({ task: TASK_REVIEW, messages: buildReviewMessages(pv.payload, pv.validation), schema: { name: 'plan_review', schema: REVIEW_SCHEMA }, jobId: String(job.Job_ID), opId: String(job.Op_ID), promptId: PROMPT_ID, promptVersion: PROMPT_VERSION, sync: false, maxTotalMs: 120000 });
-    if (!res || !res.ok) { var code = String(res && res.code || 'ERROR'); return { ok: false, error: code + ': Review fehlgeschlagen', permanent: ['BUDGET', 'NO_ROUTE', 'REJECTED', 'SCHEMA_FAIL'].indexOf(code) >= 0 }; }
+    if (!res || !res.ok) { var code = String(res && res.code || 'ERROR'); return { ok: false, error: code + ': Review fehlgeschlagen', permanent: ['BUDGET', 'NO_ROUTE', 'REJECTED', 'SCHEMA_FAIL', 'BAD_PRICE'].indexOf(code) >= 0 }; }
     var errs = res.parsed === undefined ? ['no parsed answer'] : env.validateSchema(REVIEW_SCHEMA, res.parsed);
     if (errs.length) return perm('SCHEMA_FAIL', errs[0]);
     var r = checkReview(res.parsed, pv.payload, pv.validation);
