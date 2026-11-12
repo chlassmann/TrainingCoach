@@ -219,6 +219,13 @@ test('cost: unpriced route keeps a legitimate header > 1 EUR (no silent 0 in the
   assert.strictEqual(c.costEur, 1.5);
 });
 
+test('cost: priced route with no usage (0 tokens) rejects a bogus header and books 0, logged as rejected', () => {
+  const route = { Price_In_per_1M: 0.3, Price_Out_per_1M: 1.2 };
+  const c = LlmCore.cost({ 'x-litellm-response-cost': '7695219' }, { promptTokens: 0, completionTokens: 0 }, route, 0.92);
+  assert.strictEqual(c.source, 'price_table_header_rejected');
+  assert.strictEqual(c.costEur, 0);
+});
+
 test('call: unpriced route with a 1.5 EUR header counts 1.5 EUR in month-to-date spend', () => {
   const h = harness([ok('a', { 'x-litellm-response-cost': '1.5' })]);
   h.cfg.usdEur = 1;

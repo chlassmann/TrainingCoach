@@ -22,5 +22,5 @@ Why: `Cost_Source` gained `price_table_header_rejected` (tabs.json, kit, docs). 
 
 ## Open (found in review, not fixed in this commit)
 - **Bad live row:** a header-based row of about 7.08M EUR (MIG-40 live run) may already be in `LlmUsage`. `monthSpend` sums it unfiltered, so the month stays `exhausted` (BUDGET) until that row is corrected by hand. Find it by `Cost_EUR` > 1000 and fix the cell.
-- **Priced route, no usage:** when a priced route returns no usage (tokens 0), the header is still accepted, because the check needs a token estimate. Needs a decision: book the header, or book 0 and log it.
+- **Priced route, no usage:** decided and fixed: a priced route with 0 tokens rejects the header and books 0 (`price_table_header_rejected`, WARN logged). Trade-off: a real cost on such a call is not counted. Unpriced routes (both price cells blank) still keep the header.
 - **BAD_PRICE:** new result code (`llm_core.js`) is not in the PERMANENT lists in `agents_core.js:30` and `review_core.js:162`, so it is retried as transient.

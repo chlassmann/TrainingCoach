@@ -95,8 +95,9 @@ var LlmCore = (function () {
   /**
    * Cost in EUR. Header (USD, `x-litellm-response-cost`) only when > 0 and a USD/EUR rate is configured; else price table (EUR per 1M tokens).
    * azure_ai/gpt-5.4-mini reports 0.0 (spikes.md MIG-02), so 0 means "not priced", never "free".
-   * Priced route: a header more than 100x the token estimate is rejected (MIG-40 live run: 7695219 USD for 15+4 tokens became 7079601 EUR).
-   * Unpriced route: no estimate exists, so the header is the only cost signal and is kept (a rejection here would record 0 spend).
+   * Priced route (a price cell is filled): a header is rejected unless it is within 100x the token estimate; with no usage (0 tokens) every
+   * header is rejected and 0 is booked (MIG-40 live run: 7695219 USD for 15+4 tokens became 7079601 EUR). Rejections are logged by the adapter.
+   * Unpriced route (both price cells blank): no estimate exists, so the header is the only cost signal and is kept.
    * @param {Record<string,string>} headers lower-cased @param {{promptTokens:number, completionTokens:number}} u @param {any} route @param {number|undefined} usdEur
    * @returns {{costEur:number, source:'proxy_header'|'price_table'|'price_table_header_rejected'}}
    */
@@ -106,13 +107,16 @@ var LlmCore = (function () {
     var c = (isFinite(pin) ? pin : 0) * u.promptTokens / 1e6 + (isFinite(pout) ? pout : 0) * u.completionTokens / 1e6;
     if (isFinite(h) && h > 0 && typeof usdEur === 'number' && usdEur > 0) {
       var hEur = h * usdEur;
-      if (!(c > 0) || hEur <= 100 * c + 0.001) return { costEur: round6(hEur), source: 'proxy_header' };
+      var hasPrice = !isBlank(route.Price_In_per_1M) || !isBlank(route.Price_Out_per_1M);
+      if (!hasPrice || (c > 0 && hEur <= 100 * c + 0.001)) return { costEur: round6(hEur), source: 'proxy_header' };
       return { costEur: round6(c), source: 'price_table_header_rejected' };
     }
     return { costEur: round6(c), source: 'price_table' };
   }
   /** @param {number} x @returns {number} */
   function round6(x) { return Math.round(x * 1e6) / 1e6; }
+  /** @param {any} v @returns {boolean} */
+  function isBlank(v) { return v === null || v === undefined || v === ''; }
 
   /** @param {number} spendEur month to date (computed on read from LlmUsage) @param {number} budgetEur @param {number} warnPct @returns {{state:'ok'|'warn'|'exhausted', pct:number}} */
   function budgetState(spendEur, budgetEur, warnPct) {
