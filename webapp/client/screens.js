@@ -204,6 +204,36 @@ var TcScreens = (function () {
     });
     return { types: t.sort(), exercises: e.sort(function (a, b) { return a.localeCompare(b, 'de', { numeric: true }); }) };
   }
+  /**
+   * P10: the sets of already filtered sessions as flat table rows (kg parsed from the German raw text, blank/unreadable -> null).
+   * @param {any[]} sessions @returns {Array<{sessionId:string, setId:string, date:string, type:string, ex:string, setNo:number|null, weightRaw:string, kg:number|null, reps:number|null, rir:number|null}>}
+   */
+  function histRows(sessions) {
+    var out = /** @type {any[]} */ ([]);
+    (sessions || []).forEach(function (/** @type {any} */ se) {
+      (se.exercises || []).forEach(function (/** @type {any} */ ex) {
+        (ex.sets || []).forEach(function (/** @type {any} */ x) {
+          var raw = x.weightRaw == null ? '' : String(x.weightRaw), kg = raw.trim() === '' ? null : Number(raw.replace(',', '.'));
+          out.push({ sessionId: se.sessionId, setId: x.setId, date: se.date, type: se.type || '', ex: ex.name, setNo: x.setNo == null ? null : x.setNo, weightRaw: raw,
+            kg: kg !== null && isFinite(kg) ? kg : null, reps: x.reps == null ? null : x.reps, rir: x.rir == null ? null : x.rir });
+        });
+      });
+    });
+    return out;
+  }
+  /**
+   * P10: stable sort by one column. Empty values (null or '') always come last, ascending or descending; numbers numerically, text with localeCompare('de', numeric).
+   * @param {any[]} rows @param {string} key @param {string} dir 'asc'|'desc' @returns {any[]}
+   */
+  function sortRows(rows, key, dir) {
+    var m = dir === 'desc' ? -1 : 1;
+    return rows.map(function (r, i) { return { r: r, i: i }; }).sort(function (a, b) {
+      var x = a.r[key], y = b.r[key], xe = x == null || x === '', ye = y == null || y === '';
+      if (xe || ye) return xe && ye ? a.i - b.i : xe ? 1 : -1;
+      var c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'de', { numeric: true });
+      return c ? c * m : a.i - b.i;
+    }).map(function (o) { return o.r; });
+  }
   /** One saved set as text, e.g. "62,5 × 8 @ RIR 2". @param {any} s @returns {string} */
   function histSetText(s) {
     if (s.status === 'skipped') return 'übersprungen';
@@ -400,7 +430,7 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
+    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
     var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
@@ -410,6 +440,9 @@ var TcScreens = (function () {
     var external = !!ctx.externalNav; // TcFlow owns the tab bar and the Heute flow: this module only draws Woche, Einstellungen and the Körper Verlauf
     var savedTab = external ? null : ctx.lsGet(LS_TAB);
     if (savedTab && TABS.some(function (t) { return t[0] === savedTab; })) st.tab = savedTab;
+    var deep = ctx.deep || {}; // deep link (?view=tabelle&period=4w, validated server-side by ApiCore.deepLink)
+    if (deep.view === 'tabelle') st.hist.view = 'tabelle';
+    if (deep.period === '4w') st.chartDays = 28; else if (deep.period === 'all') st.chartDays = 0;
     var cw = lsJson(LS_WEEK);
     if (cw && cw.weekStart === weekStart()) { st.week = cw.data; st.weekAt = cw.at || ''; }
     var ci = lsJson(LS_INBOX);
@@ -849,38 +882,78 @@ var TcScreens = (function () {
       if (!hs.data.sessions.length) kids.push(note('In dieser Woche sind keine Einheiten gespeichert.'));
       var hf = /** @type {any} */ (hs.f || (hs.f = { type: '', ex: '', q: '' })), opt = histOptions(hs.data);
       if (hf.type && opt.types.indexOf(hf.type) < 0) hf.type = ''; if (hf.ex && opt.exercises.indexOf(hf.ex) < 0) hf.ex = ''; // a kept choice that this week does not have
-      var fl = filterHist(hs.data, hf);
+      var view = hs.view === 'tabelle' ? 'tabelle' : 'liste';
       if (hs.data.sessions.length) {
+        kids.push(h('div', { role: 'tablist', 'aria-label': 'Ansicht', style: 'display:flex;gap:8px;margin:0 0 8px;' }, [['liste', 'Einheiten'], ['tabelle', 'Tabelle']].map(function (t) {
+          var on = view === t[0];
+          return h('button', { type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false', style: on ? BTN_ON : BTN, onclick: function () { hs.view = t[0]; hs.editing = null; render(); } }, t[1]);
+        })));
         var sel = function (/** @type {string} */ label, /** @type {string[]} */ vals, /** @type {string} */ key) {
           return h('select', { 'aria-label': label, style: 'min-height:44px;font-size:17px;padding:4px 8px;flex:1;min-width:120px;', onchange: function (/** @type {any} */ ev) { hf[key] = String(ev.target.value); hs.editing = null; render(); } },
             [h('option', { value: '', selected: !hf[key] }, label + ': alle')].concat(vals.map(function (v) { return h('option', { value: v, selected: hf[key] === v }, v); })));
         };
+        // per keystroke only the box below is rebuilt: the input keeps focus and caret (a full render() would replace it)
         kids.push(h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:0 0 6px;' }, [sel('Einheit', opt.types, 'type'), sel('Übung', opt.exercises, 'ex'),
-          h('input', { type: 'search', 'aria-label': 'Suche', placeholder: 'Suche', value: hf.q, style: 'min-height:44px;font-size:17px;padding:4px 8px;flex:1;min-width:120px;', onchange: function (/** @type {any} */ ev) { hf.q = String(ev.target.value); render(); } })]));
-        kids.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px;' }, [h('span', { style: MUTED, 'aria-live': 'polite' }, fl.count + ' Sätze'),
-          hf.type || hf.ex || hf.q ? h('button', { type: 'button', style: BTN, onclick: function () { hs.f = { type: '', ex: '', q: '' }; hs.editing = null; render(); } }, 'Filter zurücksetzen') : null]));
-        if (!fl.sessions.length) kids.push(note('Kein Satz passt zum Filter.'));
+          h('input', { type: 'search', 'aria-label': 'Suche', placeholder: 'Suche', value: hf.q, style: 'min-height:44px;font-size:17px;padding:4px 8px;flex:1;min-width:120px;', oninput: function (/** @type {any} */ ev) { hf.q = String(ev.target.value); hs.editing = null; fill(); } })]));
       }
-      fl.sessions.forEach(function (/** @type {any} */ se) {
-        var open = hs.open === se.sessionId;
-        var title = deDate(se.date) + ' · ' + (se.type || 'Einheit') + (se.gymId ? ' · ' + gymName(se.gymId) : '') + (se.editable ? '' : ' · Altdaten');
-        kids.push(h('button', { type: 'button', 'aria-expanded': open ? 'true' : 'false', style: BTN + 'width:100%;text-align:left;margin:0 0 6px;', onclick: function () { hs.open = open ? '' : se.sessionId; hs.editing = null; render(); } }, title));
-        if (!open) return;
-        if (!se.editable) kids.push(note('Altdaten (Import) sind schreibgeschützt: sie liegen als Übungszeile ohne Einzelsätze vor.'));
-        se.exercises.forEach(function (/** @type {any} */ ex) {
-          kids.push(h('div', { style: 'margin:4px 0 2px;font-weight:600;' }, ex.name));
-          ex.sets.forEach(function (/** @type {any} */ s) {
-            if (!se.editable) { kids.push(note((s.setsCount ? s.setsCount + ' Sätze: ' : '') + (s.weightRaw || '–') + (s.reps != null ? ' × ' + s.reps : ''))); return; }
-            var editing = hs.editing && hs.editing.setId === s.setId;
-            kids.push(h('div', { style: 'display:flex;align-items:center;gap:8px;min-height:44px;' }, [
-              h('span', { style: 'min-width:24px;' }, String(s.setNo)), h('span', { style: 'flex:1;' }, histSetText(s)),
-              s.corrected ? h('span', { style: MUTED }, s.pending ? 'korrigiert (nicht gesendet)' : 'korrigiert') : null,
-              h('button', { type: 'button', style: BTN, 'aria-label': 'Satz ' + s.setNo + ' ' + ex.name + ' ändern', onclick: function () {
-                hs.editing = { setId: s.setId, err: '', vals: { weight: s.weightRaw || '', reps: s.reps == null ? '' : String(s.reps), rir: s.rir == null ? '' : String(s.rir).replace('.', ',') } }; render(); } }, 'Ändern')]));
-            if (editing) kids.push(histEditForm(s, ex));
+      var dyn = h('div', null, []);
+      var fill = function () {
+        while (dyn.firstChild) dyn.removeChild(dyn.firstChild);
+        var fl = filterHist(hs.data, hf), out = /** @type {any[]} */ ([]);
+        if (hs.data.sessions.length) {
+          out.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px;' }, [h('span', { style: MUTED, 'aria-live': 'polite' }, fl.count + ' Sätze'),
+            hf.type || hf.ex || hf.q ? h('button', { type: 'button', style: BTN, onclick: function () { hs.f = { type: '', ex: '', q: '' }; hs.editing = null; render(); } }, 'Filter zurücksetzen') : null]));
+          if (!fl.sessions.length) out.push(note('Kein Satz passt zum Filter.'));
+        }
+        (view === 'tabelle' ? [histTable(fl.sessions)] : histList(fl.sessions)).forEach(function (n) { out.push(n); });
+        out.forEach(function (n) { dyn.appendChild(n); });
+      };
+      /** P10 table: sortable columns (button in the header, aria-sort), scroll box with sticky header. @param {any[]} sessions @returns {any} */
+      function histTable(sessions) {
+        var sort = hs.sort || (hs.sort = { key: 'date', dir: 'asc' });
+        var cols = [['date', 'Datum'], ['type', 'Einheit'], ['ex', 'Übung'], ['setNo', 'Satz'], ['kg', 'kg'], ['reps', 'Wdh'], ['rir', 'RIR']];
+        var rows = sortRows(histRows(sessions), sort.key, sort.dir);
+        var TH = 'position:sticky;top:0;background:#eef1f4;text-align:left;padding:0;';
+        var head = h('tr', null, cols.map(function (c) {
+          var on = sort.key === c[0];
+          return h('th', { scope: 'col', 'data-key': c[0], 'aria-sort': on ? (sort.dir === 'desc' ? 'descending' : 'ascending') : 'none', style: TH },
+            [h('button', { type: 'button', style: BTN + 'border:0;background:transparent;font-size:15px;padding:6px 8px;width:100%;text-align:left;', onclick: function () { hs.sort = { key: c[0], dir: on && sort.dir === 'asc' ? 'desc' : 'asc' }; fill(); var nb = /** @type {any} */ (dyn.querySelector ? dyn.querySelector('th[data-key="' + c[0] + '"] button') : null); if (nb && nb.focus) nb.focus(); } }, c[1] + (on ? (sort.dir === 'desc' ? ' ▼' : ' ▲') : ''))]);
+        }));
+        var body = rows.map(function (r) {
+          return h('tr', null, cols.map(function (c) {
+            var v = r[c[0]];
+            return h('td', { 'data-key': c[0], style: 'padding:6px 8px;border-top:1px solid #dde;white-space:nowrap;' }, c[0] === 'date' ? deDate(String(v)).slice(0, 5) : c[0] === 'kg' ? (r.weightRaw || '–') : (v == null || v === '' ? '–' : String(v)));
+          }));
+        });
+        return h('div', { style: 'max-height:60vh;overflow:auto;margin:0 0 8px;' }, [h('table', { style: 'border-collapse:collapse;width:100%;font-size:15px;' }, [h('thead', null, [head]), h('tbody', null, body)])]);
+      }
+      /** The accordion list (open a session, correct a set). @param {any[]} sessions @returns {any[]} */
+      function histList(sessions) {
+        var kids = /** @type {any[]} */ ([]);
+        sessions.forEach(function (/** @type {any} */ se) {
+          var open = hs.open === se.sessionId;
+          var title = deDate(se.date) + ' · ' + (se.type || 'Einheit') + (se.gymId ? ' · ' + gymName(se.gymId) : '') + (se.editable ? '' : ' · Altdaten');
+          kids.push(h('button', { type: 'button', 'aria-expanded': open ? 'true' : 'false', style: BTN + 'width:100%;text-align:left;margin:0 0 6px;', onclick: function () { hs.open = open ? '' : se.sessionId; hs.editing = null; render(); } }, title));
+          if (!open) return;
+          if (!se.editable) kids.push(note('Altdaten (Import) sind schreibgeschützt: sie liegen als Übungszeile ohne Einzelsätze vor.'));
+          se.exercises.forEach(function (/** @type {any} */ ex) {
+            kids.push(h('div', { style: 'margin:4px 0 2px;font-weight:600;' }, ex.name));
+            ex.sets.forEach(function (/** @type {any} */ s) {
+              if (!se.editable) { kids.push(note((s.setsCount ? s.setsCount + ' Sätze: ' : '') + (s.weightRaw || '–') + (s.reps != null ? ' × ' + s.reps : ''))); return; }
+              var editing = hs.editing && hs.editing.setId === s.setId;
+              kids.push(h('div', { style: 'display:flex;align-items:center;gap:8px;min-height:44px;' }, [
+                h('span', { style: 'min-width:24px;' }, String(s.setNo)), h('span', { style: 'flex:1;' }, histSetText(s)),
+                s.corrected ? h('span', { style: MUTED }, s.pending ? 'korrigiert (nicht gesendet)' : 'korrigiert') : null,
+                h('button', { type: 'button', style: BTN, 'aria-label': 'Satz ' + s.setNo + ' ' + ex.name + ' ändern', onclick: function () {
+                  hs.editing = { setId: s.setId, err: '', vals: { weight: s.weightRaw || '', reps: s.reps == null ? '' : String(s.reps), rir: s.rir == null ? '' : String(s.rir).replace('.', ',') } }; render(); } }, 'Ändern')]));
+              if (editing) kids.push(histEditForm(s, ex));
+            });
           });
         });
-      });
+        return kids;
+      }
+      fill();
+      kids.push(dyn);
       return kids;
     }
 
@@ -1042,6 +1115,6 @@ var TcScreens = (function () {
     /** @type {((tab:string)=>void)|undefined} */ showTab: undefined,
     /** @type {(()=>string)|undefined} */ bodyDue: undefined,
     checkBody: checkBody, // the one body check: TcShot gets it as ctx.validateBody (drift-tested against ScreensCore.validateBodyWeek)
-    __test: { RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
+    __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcScreens;

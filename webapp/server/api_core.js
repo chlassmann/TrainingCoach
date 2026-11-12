@@ -38,6 +38,13 @@ var ApiCore = (function () {
     for (var i = 0; i < header.length; i++) if (header[i] && typed.indexOf(header[i]) < 0) out.push(i + 1);
     return out;
   }
+  var DEEP_TABS = ['heute', 'koerper', 'woche', 'einst'], DEEP_VIEWS = ['liste', 'tabelle'], DEEP_PERIODS = ['4w', 'all'];
+  /** P11 deep link (?tab=woche&view=tabelle&period=4w): only values from fixed lists survive, so the JSON is safe inside the page template. @param {any} p @returns {{tab:string, view:string, period:string}} */
+  function deepLink(p) {
+    /** @param {any} v @param {string[]} list */
+    var pick = function (v, list) { return typeof v === 'string' && list.indexOf(v) >= 0 ? v : ''; };
+    return { tab: pick(p && p.tab, DEEP_TABS), view: pick(p && p.view, DEEP_VIEWS), period: pick(p && p.period, DEEP_PERIODS) };
+  }
   var OP_TYPES = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'exercise_reorder', 'session_start',
     'session_finish', 'readiness', 'body_week', 'note', 'new_device_baseline', 'pref_save', 'proposal_decide', 'exercise_free_text'];
   var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'session_start', 'session_finish', 'readiness', 'body_week'];
@@ -328,7 +335,7 @@ var ApiCore = (function () {
     return m;
   }
 
-  return { sessionStartDates: sessionStartDates, finishedSessionIds: finishedSessionIds, bodyWeekStarts: bodyWeekStarts, ERR_MSG: ERR_MSG, MAX_OPS: MAX_OPS, TYPED_COLUMNS: TYPED_COLUMNS, textColumns: textColumns, OP_TYPES: OP_TYPES, IMPLEMENTED: IMPLEMENTED, envelope: envelope, safeText: safeText, validateOp: validateOp, planBatch: planBatch, naturalKey: naturalKey, skipKey: skipKey, toRow: toRow };
+  return { sessionStartDates: sessionStartDates, finishedSessionIds: finishedSessionIds, bodyWeekStarts: bodyWeekStarts, ERR_MSG: ERR_MSG, MAX_OPS: MAX_OPS, TYPED_COLUMNS: TYPED_COLUMNS, textColumns: textColumns, OP_TYPES: OP_TYPES, IMPLEMENTED: IMPLEMENTED, envelope: envelope, safeText: safeText, deepLink: deepLink, validateOp: validateOp, planBatch: planBatch, naturalKey: naturalKey, skipKey: skipKey, toRow: toRow };
 })();
 
 if (typeof module !== 'undefined') module.exports = ApiCore;

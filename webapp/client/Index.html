@@ -240,6 +240,7 @@
     if (flow && !(o && o.active)) { var fg = flow.gate(); if (!fg.ok) return fg; } // gym and time are answered before the plan shows or starts
     return { ok: true, msg: '' };
   }
+  var deep = JSON.parse('<?!= typeof deep === "undefined" ? "{}" : deep ?>'); window.TC_DEEP = deep; // ?tab=woche&view=tabelle&period=4w (validated server-side)
   try { // the flow first: it hands the other modules their hooks (tab bar, gym/time chips, validation, step changes)
     flow = TcFlow.init({ call: call, $: $, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, bootstrap: function () { return lastBoot; },
       runner: function () { return window.TcRunner; }, safety: function () { return window.TcSafety; }, screens: function () { return window.TcScreens; } });
@@ -247,12 +248,13 @@
   [['TcRunner', 'runner'], ['TcScreens', 'screens'], ['TcSafety', 'safety'], ['TcShot', 'shot']].forEach(function (m) {
     try {
       var mod = window[m[0]];
-      var ctx = { queue: queue, kick: function () { return auto.kick(); }, $: $, banner: banner, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, call: call, canStart: canStart, safetyOwnsReadiness: true, shotOwnsBody: true, safetyState: function () { return window.TcSafety && TcSafety.getState ? TcSafety.getState() : null; }, checkText: function (t) { return window.TcSafety && TcSafety.checkText ? TcSafety.checkText(t) : { blocked: false, lines: [] }; }, bootstrap: function () { return lastBoot; }, root: $(m[1] + '-root') };
+      var ctx = { queue: queue, kick: function () { return auto.kick(); }, $: $, banner: banner, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, call: call, deep: window.TC_DEEP, canStart: canStart, safetyOwnsReadiness: true, shotOwnsBody: true, safetyState: function () { return window.TcSafety && TcSafety.getState ? TcSafety.getState() : null; }, checkText: function (t) { return window.TcSafety && TcSafety.checkText ? TcSafety.checkText(t) : { blocked: false, lines: [] }; }, bootstrap: function () { return lastBoot; }, root: $(m[1] + '-root') };
       if (flow && flow.hooks[m[1]]) Object.assign(ctx, flow.hooks[m[1]]);
       if (mod && mod.init) mod.init(ctx);
     } catch (e) { banner('init-' + m[1], 'Modul ' + m[1] + ' konnte nicht starten: ' + e.message, false); }
   });
   if (flow) flow.start(); // nav, background plan preload, first screen
+  if (flow && deep.tab) flow.go(deep.tab);
   if (queue.pending() > 0) auto.kick();
 
   // ---- dev panel (?page=dev; the server passes `page` to the template, the hash #dev also works) ----

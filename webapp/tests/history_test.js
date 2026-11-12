@@ -207,6 +207,55 @@ const asObjects = (plan, tab) => (plan.appends[tab] || []).map((/** @type {any[]
     assert.deepStrictEqual(ll.rows.map((/** @type {any} */ x) => x.Set_ID), ['new']);
   });
 
+  await test('P9-P11: per-keystroke search keeps the input, sortable table (aria-sort, nulls last, numeric German order), view tabs, deep link', async () => {
+    const D = require('./fake_dom.js'); D.install();
+    const { findAll } = D;
+    const T = /** @type {any} */ (TcScreens).__test;
+    const rows = T.histRows([{ sessionId: 's1', date: '2026-11-07', type: 'Push', gymId: 'G', exercises: [{ name: 'Bankdrücken', sets: [{ setId: 'a', setNo: 1, weightRaw: '62,5', reps: 8, rir: 2 }, { setId: 'b', setNo: 10, weightRaw: '', reps: null, rir: null }, { setId: 'c', setNo: 2, weightRaw: '60', reps: 9, rir: null }] }] }]);
+    assert.deepStrictEqual(rows.map((/** @type {any} */ r) => [r.setNo, r.kg, r.reps]), [[1, 62.5, 8], [10, null, null], [2, 60, 9]], 'flattened, German decimals parsed, blank -> null');
+    const order = (/** @type {string} */ k, /** @type {string} */ d) => T.sortRows(rows, k, d).map((/** @type {any} */ r) => r.setNo);
+    assert.deepStrictEqual(order('kg', 'asc'), [2, 1, 10], 'asc: nulls last');
+    assert.deepStrictEqual(order('kg', 'desc'), [1, 2, 10], 'desc: nulls STILL last');
+    assert.deepStrictEqual(order('setNo', 'asc'), [1, 2, 10], 'numeric order, not 1,10,2');
+    assert.deepStrictEqual(T.sortRows([{ ex: 'Satz 10' }, { ex: 'Satz 2' }], 'ex', 'asc').map((/** @type {any} */ r) => r.ex), ['Satz 2', 'Satz 10'], 'localeCompare numeric');
+    const hist = { weekStart: '2026-11-06', sessions: [
+      { sessionId: 's1', date: '2026-11-07', type: 'Push', gymId: 'G', status: 'finished', editable: true, exercises: [{ slotId: 'e1', exerciseId: 'x', name: 'Bankdrücken', sets: [{ setId: 'a', setNo: 1, weightRaw: '62,5', reps: 8, rir: 2, base: {} }, { setId: 'c', setNo: 2, weightRaw: '60', reps: 9, rir: null, base: {} }] }] },
+      { sessionId: 's2', date: '2026-11-08', type: 'LegsA', gymId: 'G', status: 'finished', editable: true, exercises: [{ slotId: 'e2', exerciseId: 'y', name: 'Kniebeuge', sets: [{ setId: 'd', setNo: 1, weightRaw: '100', reps: 5, rir: 1, base: {} }] }] }] };
+    /** @param {any} deep */
+    const boot = async (deep) => {
+      const root = new D.El('div');
+      /** @type {Record<string,string>} */ const store = {};
+      /** @type {any} */ const c = { root, externalNav: true, shotOwnsBody: true, deep, queue: { enqueue: () => ({ opId: 'x' }), pending: () => 0, rejected: () => [] }, kick: () => Promise.resolve(),
+        lsGet: (/** @type {string} */ k) => (k in store ? store[k] : null), lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store[k] = v; return true; }, isoToday: () => '2026-11-12', banner: () => {}, $: () => null,
+        bootstrap: () => ({ weekVolume: {}, params: {}, unmapped: [], session: null }), call: (/** @type {string} */ fn, /** @type {any} */ arg) => Promise.resolve(fn === 'api_weekHistory' ? { ok: true, data: { ...hist, weekStart: arg } } : { ok: false, err: { code: 'X', msg: 'offline' } }) };
+      const real = globalThis.setInterval; /** @type {any} */ (globalThis).setInterval = () => 0;
+      try { TcScreens.init(c); } finally { globalThis.setInterval = real; }
+      /** @type {any} */ (TcScreens).showTab('woche'); await new Promise((r) => setTimeout(r, 5));
+      return root;
+    };
+    const root = await boot(null);
+    assert.ok(findAll(root, (e) => e.attrs.role === 'tablist').length === 1 && findAll(root, (e) => e.attrs.role === 'tab').length >= 2, 'view tabs');
+    assert.strictEqual(findAll(root, (e) => e.attrs.role === 'tab' && e.attrs['aria-selected'] === 'true')[0].text.trim(), 'Einheiten');
+    const search = findAll(root, (e) => e.tag === 'input' && e.attrs.type === 'search')[0];
+    search.value = 'knie'; D.fire(search, 'input', { target: search });
+    assert.ok(root.text.includes('08.11.2026') && !root.text.includes('07.11.2026'), 'filtered on input, without blur');
+    assert.ok(findAll(root, (e) => e === search).length === 1, 'the SAME input node stays in the tree (focus and caret survive)');
+    assert.ok(/(^|\D)1 Sätze/.test(root.text), 'count follows');
+    search.value = ''; D.fire(search, 'input', { target: search });
+    assert.ok(root.text.includes('07.11.2026') && root.text.includes('08.11.2026'));
+    D.click(root, 'Tabelle');
+    const th = (/** @type {string} */ k) => findAll(root, (e) => e.tag === 'th' && e.attrs['data-key'] === k)[0];
+    assert.ok(th('kg') && th('kg').attrs['aria-sort'] === 'none', 'sortable header, not sorted yet');
+    assert.strictEqual(th('date').attrs['aria-sort'], 'ascending', 'default sort: date ascending');
+    const kgs = () => findAll(root, (e) => e.tag === 'td' && e.attrs['data-key'] === 'kg').map((e) => e.text.trim());
+    D.click(root, 'kg'); assert.strictEqual(th('kg').attrs['aria-sort'], 'ascending'); assert.deepStrictEqual(kgs(), ['60', '62,5', '100']);
+    D.click(root, 'kg'); assert.strictEqual(th('kg').attrs['aria-sort'], 'descending'); assert.deepStrictEqual(kgs(), ['100', '62,5', '60']);
+    assert.ok(/[▲▼]/.test(th('kg').text), 'arrow in the header');
+    assert.strictEqual(findAll(root, (e) => e.tag === 'button' && !/min-height:(4[4-9]|[5-9]\d)px/.test(e.attrs.style || '')).length, 0, 'all buttons >= 44 px');
+    const r2 = await boot({ view: 'tabelle' });
+    assert.ok(findAll(r2, (e) => e.tag === 'th').length > 3, 'deep link view=tabelle opens the table');
+  });
+
   console.log(failed ? failed + ' FAILED' : 'all history tests ok');
   process.exit(failed ? 1 : 0);
 })();

@@ -264,6 +264,20 @@ test('safeText: one shared guard (screens_core has no copy of the formula regex)
   assert.ok(/^\{/.test(String(r[6])), 'JSON context stays a JSON object string');
 });
 
+test('P11 deep link: ApiCore.deepLink whitelists tab/view/period; Index.html + doGet are wired to it', () => {
+  const fs = require('fs'), path = require('path');
+  assert.deepStrictEqual(ApiCore.deepLink({ tab: 'woche', view: 'tabelle', period: '4w' }), { tab: 'woche', view: 'tabelle', period: '4w' });
+  assert.deepStrictEqual(ApiCore.deepLink({ tab: 'koerper', period: 'all' }), { tab: 'koerper', view: '', period: 'all' });
+  assert.deepStrictEqual(ApiCore.deepLink({ tab: '"><script>alert(1)</script>', view: "x'y", period: '99d' }), { tab: '', view: '', period: '' }, 'anything off the lists is dropped');
+  assert.deepStrictEqual(ApiCore.deepLink({ tab: ['woche'], view: { a: 1 } }), { tab: '', view: '', period: '' }, 'non-strings are dropped');
+  assert.deepStrictEqual(ApiCore.deepLink(null), { tab: '', view: '', period: '' });
+  const out = JSON.stringify(ApiCore.deepLink({ tab: 'woche', view: 'liste', period: 'all' }));
+  assert.ok(/^[a-z0-9":,{}]*$/.test(out), 'the JSON is safe inside a single-quoted template string: ' + out);
+  const api = fs.readFileSync(path.join(__dirname, '../server/Api.gs'), 'utf8'), idx = fs.readFileSync(path.join(__dirname, '../client/Index.html'), 'utf8');
+  assert.ok(/ApiCore\.deepLink\(e && e\.parameter\)/.test(api), 'doGet passes the validated deep link to the template');
+  assert.ok(/TC_DEEP/.test(idx) && /flow\.go\(/.test(idx) && /deep: window\.TC_DEEP/.test(idx), 'Index.html opens the tab and hands the rest to TcScreens');
+});
+
 test('textColumns: TYPED_COLUMNS matches tabs.json (id/enum/text -> plain text, others typed)', () => {
   for (const tab of Object.keys(ApiCore.TYPED_COLUMNS)) {
     const spec = tabs.tabs.find((/** @type {{tab:string}} */ t) => t.tab === tab);

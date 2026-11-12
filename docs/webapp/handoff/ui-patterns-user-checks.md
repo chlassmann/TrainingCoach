@@ -7,4 +7,6 @@ Nothing here could be run locally (Apps Script, browser).
 3. Apps Script: re-upload the kit `Code.gs`; confirm `adminImportCsv_` is no longer callable via `google.script.run` and the editor entry `importApply` still works.
 4. Re-upload client files (Index.html, chart.js, screens.js) after deploy.
 5. Runner: exercise card shows "Vorherige Runde" table; finish sheet shows the summary line; "Einheit beenden" (blocked card) asks a confirm - check the confirm appears (a sandboxed iframe without modal permission would make the button do nothing).
-6. Woche > Vergangene Einheiten: filter by type/exercise, search (applies on blur/Enter, not per keystroke), count, reset; after "Einheit nachtragen" the new session is visible.
+6. Woche > Vergangene Einheiten: filter by type/exercise, search (filters while typing, keyboard stays open), count, reset; after "Einheit nachtragen" the new session is visible.
+7. Same card: tap "Tabelle" - columns Datum/Einheit/Übung/Satz/kg/Wdh/RIR, tap a header twice (▲/▼), empty values stay at the bottom, header stays visible while scrolling; "Einheiten" switches back and the open session is still open.
+8. Deep link (the deployed /exec URL plus parameters): `?tab=woche&view=tabelle` opens Woche on the table; `?tab=koerper&period=4w` opens Körper with the 4-week chart; `?tab=<junk>` opens the normal start screen. Note: Apps Script passes the parameters only on the /exec URL, not inside the iframe.
