@@ -439,7 +439,9 @@ var ReviewCore = (function () {
    * @param {any[]} proposals Proposals rows (objects) @param {any[]} jobs Jobs rows (objects) @returns {{items:any[]}}
    */
   function inboxView(proposals, jobs) {
-    var pending = (proposals || []).filter(function (/** @type {any} */ r) { return String(r.Status) === 'pending'; }).reverse().slice(0, 15);
+    var pending = (proposals || []).filter(function (/** @type {any} */ r) { return String(r.Status) === 'pending'; }).reverse();
+    var seenReport = false; // reports stay pending forever and are read-only: only the newest one is listed, so it cannot crowd out proposals that need a decision
+    pending = pending.filter(function (/** @type {any} */ r) { if (String(r.Kind) !== 'report') return true; if (seenReport) return false; seenReport = true; return true; }).slice(0, 15);
     var items = pending.map(function (/** @type {any} */ row) {
       var pv = parseProposal(row);
       var v = pv.validation; var pl = pv.payload;
@@ -452,12 +454,12 @@ var ReviewCore = (function () {
       if (verdict === 'revise' && !pl.isRevision && !readOnly) {
         replan = 'none';
         var key = 'rev2-' + id;
-        (jobs || []).forEach(function (/** @type {any} */ j) { var jid = String(j.Job_ID); if (jid === key || jid.indexOf(key + '-r') === 0) replan = String(j.Status); }); // later rows (retries) win
+        (jobs || []).forEach(function (/** @type {any} */ j) { var jid = String(j.Job_ID); var oid = String(j.Op_ID || jid); if (jid === key || oid === key || jid.indexOf(key + '-r') === 0 || oid.indexOf(key + '-r') === 0) replan = String(j.Status); }); // later rows (retries) win
       }
       var rep = pl.report && typeof pl.report === 'object' ? pl.report : null;
       return {
-        id: id, kind: kind, scope: String(pl.scope || ''), summary: String(row.Summary_DE || ''), passed: v.passed !== false, isRevision: !!pl.isRevision, readOnly: readOnly, acceptable: !readOnly && offered,
-        warnings: (v.warnings || []).slice(0, 8).map(function (/** @type {any} */ w) { return { severity: String(w.severity || ''), text: String(w.text_de || w.msg || w.code || '') }; }),
+        id: id, kind: kind, summary: String(row.Summary_DE || ''), isRevision: !!pl.isRevision, readOnly: readOnly, acceptable: !readOnly && offered && v.passed !== false,
+        warnings: (v.warnings || []).slice(0, 8).map(function (/** @type {any} */ w) { return { text: String(w.text_de || w.msg || w.code || '') }; }),
         review: {
           state: String(rv.state || 'not_needed'), verdict: verdict, offered: offered, downgraded: !!rv.downgraded, summary_de: String(rv.summary_de || ''),
           findings: (rv.findings || []).slice(0, 12).map(function (/** @type {any} */ f) { return { rule: String(f.rule || ''), severity: String(f.severity || ''), where: String(f.where || ''), fix: String(f.fix || '') }; })

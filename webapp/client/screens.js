@@ -12,6 +12,7 @@
 var TcScreens = (function () {
   'use strict';
   var LS_WEEK = 'tc.screens.week.v1';
+  var LS_INBOX = 'tc.screens.inbox.v1';
   var LS_BODY = 'tc.screens.body.v1';
   var LS_READY = 'tc.screens.readiness.v1';
   var LS_TAB = 'tc.screens.tab.v1';
@@ -71,7 +72,8 @@ var TcScreens = (function () {
     var rv = it.review || { state: 'not_needed' };
     var kindDe = /** @type {Record<string,string>} */ (KIND_DE)[it.kind] || 'Vorschlag';
     var rep = it.report;
-    var title = kindDe + (rep && rep.weekStart ? ' ' + deDate(rep.weekStart) + ' – ' + deDate(rep.weekEnd || rep.weekStart) : '') + (it.isRevision ? ' (überarbeitet)' : '');
+    var isoOk = function (/** @type {any} */ x) { return /^\d{4}-\d{2}-\d{2}$/.test(String(x)); };
+    var title = kindDe + (rep && isoOk(rep.weekStart) && isoOk(rep.weekEnd || rep.weekStart) ? ' ' + deDate(rep.weekStart) + ' – ' + deDate(rep.weekEnd || rep.weekStart) : '') + (it.isRevision ? ' (überarbeitet)' : '');
     var reviewLine = '';
     if (!it.readOnly) {
       if (rv.state === 'queued') reviewLine = 'Prüfung steht aus …';
@@ -94,7 +96,7 @@ var TcScreens = (function () {
       if (rep.nutrition) reportLines.push('Ernährung: ' + (rep.nutrition.gain == null ? 'Zunahme unbekannt' : (rep.nutrition.gain > 0 ? '+' : '') + fmtNum(rep.nutrition.gain) + ' kg pro Woche') + (rep.nutrition.within ? ', im Zielbereich.' : ', außerhalb des Zielbereichs.'));
       if ((rep.missing || []).length) reportLines.push('Fehlende Daten: ' + rep.missing.join(', ') + '.');
     }
-    return { title: title, summary: String(it.summary || ''), reviewLine: reviewLine, reviewNote: rv.summary_de || '', findings: findings, replanLine: replanLine, acceptLine: acceptLine, canAccept: canAccept,
+    return { title: title, summary: String(it.summary || ''), reviewLine: reviewLine, reviewNote: (rv.downgraded ? 'Kein Einverstanden, weil die Regelprüfung fehlschlug. ' : '') + (rv.summary_de || ''), findings: findings, replanLine: replanLine, acceptLine: acceptLine, canAccept: canAccept,
       warnings: (it.warnings || []).map(function (/** @type {any} */ w) { return w.text; }), reportLines: reportLines };
   }
 
@@ -219,6 +221,8 @@ var TcScreens = (function () {
     if (savedTab && TABS.some(function (t) { return t[0] === savedTab; })) st.tab = savedTab;
     var cw = lsJson(LS_WEEK);
     if (cw && cw.weekStart === weekStart()) { st.week = cw.data; st.weekAt = cw.at || ''; }
+    var ci = lsJson(LS_INBOX);
+    if (Array.isArray(ci)) st.inbox = ci;
     var cb = lsJson(LS_BODY);
     if (cb && cb.weekStart === weekStart()) st.body = cb.data;
     var cr = lsJson(LS_READY);
@@ -227,7 +231,7 @@ var TcScreens = (function () {
     // ---- data ----
     /** @returns {Promise<void>} */
     function loadWeek() {
-      st.weekErr = ''; loadInbox();
+      st.weekErr = ''; if (st.tab === 'woche') loadInbox();
       return ctx.call('api_weekVolume', today()).then(function (/** @type {any} */ env) {
         if (env && env.ok && env.data) {
           st.week = env.data; st.weekAt = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -249,9 +253,9 @@ var TcScreens = (function () {
     function loadInbox() {
       st.inboxErr = '';
       return ctx.call('api_listProposals').then(function (/** @type {any} */ env) {
-        if (env && env.ok && env.data) st.inbox = env.data.items || [];
+        if (env && env.ok && env.data) { st.inbox = env.data.items || []; ctx.lsSet(LS_INBOX, JSON.stringify(st.inbox)); }
         else st.inboxErr = (env && env.err && env.err.msg) || 'Vorschläge konnten nicht geladen werden.';
-      }, function () { st.inboxErr = 'Vorschläge: keine Verbindung.'; }).then(function () { if (st.tab === 'woche') render(); });
+      }, function () { if (!st.inbox) st.inboxErr = 'Vorschläge: keine Verbindung.'; }).then(function () { if (st.tab === 'woche') render(); });
     }
     /** @returns {any|null} Woche data to show: server copy, else bootstrap fallback */
     var weekData = function () { return st.week || weekFromBootstrap(ctx.bootstrap(), weekStart()); };
