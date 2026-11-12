@@ -26,7 +26,7 @@
  *   src:string, group:string, knownDevice:boolean, backoff:{weight:number, hint:string}|null, rows:Row[]}} Exercise
  * @typedef {{v:number, sessionId:string, date:string, gymId:string, sessionType:string, blockWeek:number|string, planItemId:string,
  *   timeBudgetMin:number, startedAt:number, exercises:Exercise[], cur:number, timerEnd:number, closed:boolean,
- *   finish:{shown:boolean, sent:boolean, min:number|null, rpe:number|null}}} State
+ *   finish:{shown:boolean, sent:boolean, min:number|null, rpe:number|null, aborted?:boolean}}} State
  * @typedef {{enqueue:(type:string, payload:any)=>{opId:string}, now:()=>number, random:()=>number,
  *   rules:{parseWeight?:Function, nextLoad?:Function, topSetBackoff?:Function}, params:Record<string,number>, boot:any,
  *   safety?:{modifier?:{noTopSetIncrease?:boolean, dropSetPerExercise?:boolean}, noProgression?:boolean, painMode?:any}|null}} Deps
@@ -248,10 +248,70 @@ var TcRunner = (function () {
   /** @param {State} st @param {{min:number|null, rpe:number|null}} v @param {Deps} deps Save in the finish sheet. */
   function saveFinish(st, v, deps) { st.finish.min = v.min; st.finish.rpe = v.rpe; st.finish.shown = true; return sendFinish(st, deps); }
 
+  // ---------- FL-08 client side: follow-up plan job after session_finish ----------
+  var FU_KEY = 'tc.runner.fu';
+  /** @typedef {{sessionId:string, date:string, jobId:string, status:'waiting'|'queued'|'running'|'done'|'failed'|'blocked', summary:string, msg:string, tries:number}} FollowUp */
+  /** Armed when the finish op of a finished (not aborted) session went out. @param {State} st @returns {FollowUp|null} */
+  function fuArm(st) {
+    if (!st.finish.sent || st.finish.aborted || !st.sessionId || !/^\d{4}-\d{2}-\d{2}$/.test(st.date)) return null;
+    return { sessionId: st.sessionId, date: st.date, jobId: '', status: 'waiting', summary: '', msg: '', tries: 0 };
+  }
+  /** @param {FollowUp|null} fu @returns {boolean} no further work (and no polling) needed */
+  function fuTerminal(fu) { return !fu || fu.status === 'done' || fu.status === 'failed' || fu.status === 'blocked'; }
+  /** Starts once the session_finish op left the queue as acked: still pending = wait, rejected = blocked. @param {FollowUp} fu @param {any[]} pending @param {any[]} rejected @returns {'wait'|'go'|'blocked'} */
+  function fuGate(fu, pending, rejected) {
+    var mine = function (/** @type {any} */ o) { return !!o && o.type === 'session_finish' && !!o.payload && o.payload.sessionId === fu.sessionId; };
+    if ((rejected || []).some(function (/** @type {any} */ r) { return mine(r && r.op); })) return 'blocked';
+    if ((pending || []).some(mine)) return 'wait';
+    return 'go';
+  }
+  /**
+   * Enqueue (idempotent: server key fl08-<sessionId>, the server hook usually created the job already), fire one worker tick, poll the job.
+   * Mutates fu; `call` = ctx.call-like. Never throws; a network failure leaves the state resumable.
+   * @param {FollowUp} fu @param {(fn:string, ...a:any[])=>Promise<any>} call @param {{pollMs?:number, maxPolls?:number, sleep?:(ms:number)=>Promise<void>, onChange?:()=>void}} [o] @returns {Promise<FollowUp>}
+   */
+  async function fuRun(fu, call, o) {
+    var opt = o || {}; var pollMs = opt.pollMs == null ? 3000 : opt.pollMs; var maxPolls = opt.maxPolls == null ? 60 : opt.maxPolls;
+    var sleep = opt.sleep || function (/** @type {number} */ ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+    var changed = function () { if (opt.onChange) { try { opt.onChange(); } catch { /* UI hook must not break the poll */ } } };
+    try {
+      if (!fu.jobId) {
+        var e = await call('api_enqueueJob', 'daily_plan', { afterDate: fu.date, afterSessionId: fu.sessionId }, 'fl08-' + fu.sessionId);
+        if (!e || !e.ok || !e.data || !e.data.jobId) {
+          if (e && e.err && e.err.code && e.err.code !== 'LOCK_BUSY' && !e.retryable) { fu.status = 'failed'; fu.msg = e.err.msg || 'Plan konnte nicht angefordert werden.'; } // permanent: the Horizont plan stays valid
+          changed(); return fu;
+        }
+        fu.jobId = String(e.data.jobId); fu.status = 'queued'; changed();
+      }
+      try { Promise.resolve(call('api_processJobs')).catch(function () { /* the time trigger is the safety net */ }); } catch { /* ditto */ }
+      while (fu.tries < maxPolls) {
+        var r = await call('api_getJob', fu.jobId);
+        var job = r && r.ok && r.data && r.data.job;
+        if (job) {
+          var p = job.proposal;
+          if (job.status === 'done') { fu.status = 'done'; fu.summary = p && p.summary ? String(p.summary) : ''; fu.msg = ''; changed(); return fu; }
+          if (job.status === 'failed') { fu.status = 'failed'; fu.msg = 'Der Plan konnte nicht erstellt werden; es gilt der Plan aus dem Horizont.'; changed(); return fu; }
+          fu.status = job.status === 'running' ? 'running' : 'queued'; changed();
+        }
+        fu.tries++;
+        await sleep(pollMs);
+      }
+      fu.msg = 'Der Plan braucht länger als üblich; er erscheint, sobald er fertig ist.'; changed();
+    } catch { /* network down: stays resumable */ }
+    return fu;
+  }
+  /** German status line for Heute / the finished card. @param {FollowUp|null} fu @returns {string} */
+  function fuLine(fu) {
+    if (!fu || fu.status === 'blocked') return '';
+    if (fu.status === 'done') return 'Plan für die nächste Einheit liegt bereit' + (fu.summary ? ': ' + fu.summary : '.');
+    if (fu.status === 'failed') return fu.msg || 'Plan konnte nicht erstellt werden.';
+    return fu.msg || 'Plan für die nächste Einheit wird erstellt …';
+  }
+
   /** Ends an open session without logging more (stale day, gate closed): one session_finish with status aborted, unless a finish already went out. @param {State} st @param {Deps} deps @returns {{opId:string}|null} */
   function abortSession(st, deps) {
     var op = null;
-    if (!st.finish.sent) { st.finish.sent = true; op = deps.enqueue('session_finish', { sessionId: st.sessionId, status: 'aborted', sessionMin: '', sessionRpe: '' }); }
+    if (!st.finish.sent) { st.finish.sent = true; st.finish.aborted = true; op = deps.enqueue('session_finish', { sessionId: st.sessionId, status: 'aborted', sessionMin: '', sessionRpe: '' }); }
     st.closed = true;
     return op;
   }
@@ -619,7 +679,7 @@ var TcRunner = (function () {
 
   /**
    * Whole screen as HTML. No connectivity or timing header (D17): only the per-set dot.
-   * @param {State|null} st @param {{now:number, ui:any, pending:Record<string,boolean>, rejected:Record<string,boolean>, startInfo?:any, blocked?:string, readiness?:string, canPlan?:boolean}} view @param {Deps} deps @returns {string}
+   * @param {State|null} st @param {{now:number, ui:any, pending:Record<string,boolean>, rejected:Record<string,boolean>, startInfo?:any, blocked?:string, readiness?:string, canPlan?:boolean, fuLine?:string}} view @param {Deps} deps @returns {string}
    */
   function renderHtml(st, view, deps) {
     var head = '<style>' + CSS + '</style>';
@@ -630,7 +690,7 @@ var TcRunner = (function () {
       var unseen = !!view.canPlan && !(rp && rp.res && rp.res.plan); // the plan for these answers was never shown (failed or not asked): do not start the unseen bootstrap plan
       var list = exs.length ? '<ol class="plist">' + exs.map(function (/** @type {any} */ e) { return '<li>' + esc(e.name || e.exerciseId || '') + (e.sets && e.sets.length ? ' <span class="mu">' + e.sets.length + ' Sätze</span>' : '') + '</li>'; }).join('') + '</ol>' : '';
       return head + '<div class="tcr"><header><h1>Plan</h1></header><main><div class="card"><h2>' + (si.hasPlan ? esc(si.title || 'Heutige Einheit') : 'Kein Plan geladen') + '</h2>' +
-        '<div class="mu">' + (si.hasPlan ? esc(si.count + ' Übungen geplant') : 'Übungen kannst du im Training frei hinzufügen.') + (rin && rin.gym ? ' · ' + esc(gymLabel(rin.gym)) + (rin.bud ? ' · ' + esc(rin.bud) + ' Min' : '') : '') + '</div>' +
+        (view.fuLine ? '<div class="mu" id="tcr-fu">' + esc(view.fuLine) + '</div>' : '') + '<div class="mu">' + (si.hasPlan ? esc(si.count + ' Übungen geplant') : 'Übungen kannst du im Training frei hinzufügen.') + (rin && rin.gym ? ' · ' + esc(gymLabel(rin.gym)) + (rin.bud ? ' · ' + esc(rin.bud) + ' Min' : '') : '') + '</div>' +
         replanHtml(rp, view.readiness) + list +
         '<details class="alt"><summary>Andere Einheit wählen</summary><label class="mu" for="tcr-type">Einheit (leer = nächste der Rotation)</label><input class="fld" id="tcr-type" type="text" autocomplete="off" value="' + esc(rin && rin.type != null ? rin.type : '') + '" placeholder="z. B. Pull, Legs A, Lower A">' +
         '<div class="acts"><button data-act="replan">Neu planen</button></div></details>' +
@@ -649,7 +709,7 @@ var TcRunner = (function () {
       '<button data-act="addex" class="add">+ Übung</button></div><main>';
     var ex = st.exercises[st.cur];
     h += ex ? exerciseHtml(ex, st.cur, deps, view) : '<div class="card"><h2>Keine Übung</h2><div class="mu">Mit „+ Übung“ eine Übung hinzufügen.</div></div>';
-    if (done) h += '<div class="card"><h2>Alle Sätze erledigt</h2><div class="acts"><button data-act="finopen">' + (st.finish.min != null || st.finish.rpe != null ? 'Dauer/RPE ändern' : 'Dauer und RPE eintragen') + '</button><button data-act="close">Einheit schließen</button></div></div>';
+    if (done) h += '<div class="card"><h2>Alle Sätze erledigt</h2>' + (view.fuLine ? '<div class="mu" id="tcr-fu">' + esc(view.fuLine) + '</div>' : '') + '<div class="acts"><button data-act="finopen">' + (st.finish.min != null || st.finish.rpe != null ? 'Dauer/RPE ändern' : 'Dauer und RPE eintragen') + '</button><button data-act="close">Einheit schließen</button></div></div>';
     h += '</main>' + sheetHtml(view.ui.sheet || '', st, view, deps) + '</div>';
     return h;
   }
@@ -697,6 +757,22 @@ var TcRunner = (function () {
       if (st.date !== ctx.isoToday()) return 'Diese Einheit ist vom ' + st.date + ' und noch offen. Bitte beenden, bevor du eine neue startest.';
       if (typeof ctx.canStart === 'function') { var gt = ctx.canStart({ active: true }); if (gt && !gt.ok) return gt.msg || 'Training gesperrt. Bitte „Vor dem Training“ prüfen.'; }
       return '';
+    }
+    /** @type {FollowUp|null} */
+    var fu = null;
+    try { var fraw = ctx.lsGet(FU_KEY); var fp = fraw && JSON.parse(fraw); if (fp && fp.sessionId && fp.date) fu = fp; } catch { fu = null; }
+    var fuBusy = false;
+    function fuSave() { try { ctx.lsSet(FU_KEY, fu && fu.status !== 'done' && fu.status !== 'blocked' ? JSON.stringify(fu) : ''); } catch { /* ignore */ } }
+    /** Advances the follow-up: arm after the finish went out, wait for the ack, then run (one at a time). */
+    function fuTick() {
+      if (!fu && st) { fu = fuArm(st); if (fu) fuSave(); }
+      if (!fu || fuBusy || fuTerminal(fu) || typeof ctx.call !== 'function') return;
+      /** @type {'wait'|'go'|'blocked'} */ var gate;
+      try { gate = fuGate(fu, ctx.queue.peek(), ctx.queue.rejected()); } catch { return; }
+      if (gate === 'wait') return;
+      if (gate === 'blocked') { fu.status = 'blocked'; fuSave(); return; }
+      fuBusy = true;
+      fuRun(fu, ctx.call, { onChange: function () { fuSave(); if (!ui.sheet && !(st && !allDone(st.exercises))) render(); } }).then(function () { fuBusy = false; fuSave(); });
     }
     function save() { if (st) { try { ctx.lsSet(STATE_KEY, JSON.stringify(st)); } catch { /* storage full: queue still holds the ops */ } } }
     function clearSaved() { try { ctx.lsSet(STATE_KEY, ''); } catch { /* ignore */ } }
@@ -751,14 +827,15 @@ var TcRunner = (function () {
       tt.textContent = left > 0 ? mmss(left) : '';
     }
     function render() {
-      root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { canPlan: typeof ctx.call === 'function', startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()) }), deps());
+      root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { canPlan: typeof ctx.call === 'function', fuLine: fuLine(fu), startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()) }), deps());
       tickTimer();
       if (typeof ctx.onRender === 'function') { try { ctx.onRender(!!st); } catch { /* shell hook must never break the runner */ } }
     }
     function sync(/** @type {boolean} */ open) {
       if (open) ui.sheet = 'finish';
       save(); render();
-      Promise.resolve(ctx.kick()).then(refresh, refresh); // dots follow the real queue state once the flush attempt settled
+      fuTick();
+      Promise.resolve(ctx.kick()).then(function () { fuTick(); refresh(); }, refresh); // dots follow the real queue state once the flush attempt settled
     }
     /** Post-kick refresh must not wipe what the user is typing: skip while a sheet is open or an input has focus. */
     function refresh() {
@@ -909,7 +986,7 @@ var TcRunner = (function () {
     /** @type {(()=>boolean)|undefined} */ isActive: undefined,
     /** @type {(()=>void)|undefined} */ rerender: undefined,
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string}, opts?:{replan?:boolean})=>void)|undefined} */ setPlanInput: undefined,
-    logic: { esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
+    logic: { fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
       allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
       cancelEdit: cancelEdit, abortSession: abortSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss }
   };

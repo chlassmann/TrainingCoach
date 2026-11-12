@@ -564,6 +564,76 @@ asyncTests.push((async () => {
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 })());
 
+// ---- FL-08 client follow-up (fu*) ----
+/** @param {string} sid @param {string} [status] @returns {any} */
+const mkSt = (sid, status) => { const s = L.buildState(PLAN, opts, mkDeps(null).deps); s.sessionId = sid; s.finish.sent = true; if (status === 'aborted') s.finish.aborted = true; return s; };
+test('fl08: arm only for a finished (not aborted) session with a valid date', () => {
+  assert.strictEqual(/** @type {any} */ (L.fuArm(mkSt('S1'))).status, 'waiting');
+  assert.strictEqual(L.fuArm(mkSt('S1', 'aborted')), null);
+  const s = mkSt('S1'); s.finish.sent = false; assert.strictEqual(L.fuArm(s), null);
+  const d = mkSt('S1'); d.date = 'x'; assert.strictEqual(L.fuArm(d), null);
+});
+test('fl08: abortSession marks the finish as aborted (no plan job follows)', () => {
+  const m = mkDeps(null); const s = L.buildState(PLAN, opts, m.deps); L.abortSession(s, m.deps);
+  assert.strictEqual(L.fuArm(s), null);
+});
+test('fl08: gate waits while the finish op is queued, goes when acked, blocks when rejected', () => {
+  const fu = /** @type {any} */ (L.fuArm(mkSt('S1')));
+  const fin = { type: 'session_finish', payload: { sessionId: 'S1' } };
+  assert.strictEqual(L.fuGate(fu, [fin], []), 'wait');
+  assert.strictEqual(L.fuGate(fu, [{ type: 'set', payload: { sessionId: 'S1' } }], []), 'go');
+  assert.strictEqual(L.fuGate(fu, [], []), 'go');
+  assert.strictEqual(L.fuGate(fu, [], [{ op: fin }]), 'blocked');
+  assert.strictEqual(L.fuGate(fu, [{ type: 'session_finish', payload: { sessionId: 'S2' } }], []), 'go', 'another session does not hold it');
+});
+asyncTests.push((async () => {
+  const name = 'fl08: fuRun enqueues once with the fl08 key, fires a tick, polls to done and keeps the summary';
+  try {
+    const fu = /** @type {any} */ (L.fuArm(mkSt('S1')));
+    /** @type {any[]} */ const calls = []; let polls = 0;
+    const call = (/** @type {string} */ fn, /** @type {any[]} */ ...a) => { calls.push([fn, ...a]);
+      if (fn === 'api_enqueueJob') return Promise.resolve({ ok: true, data: { jobId: 'J1', created: false, status: 'queued' } });
+      if (fn === 'api_processJobs') return Promise.resolve({ ok: true, data: { ran: true } });
+      polls++; return Promise.resolve({ ok: true, data: { job: { status: polls < 2 ? 'running' : 'done', proposal: polls < 2 ? null : { summary: 'Push, 9 Übungen' } } } }); };
+    await L.fuRun(fu, call, { sleep: () => Promise.resolve(), pollMs: 0 });
+    assert.strictEqual(fu.status, 'done'); assert.strictEqual(fu.summary, 'Push, 9 Übungen');
+    const enq = calls.filter((c) => c[0] === 'api_enqueueJob'); assert.strictEqual(enq.length, 1);
+    assert.deepStrictEqual(enq[0].slice(1), ['daily_plan', { afterDate: fu.date, afterSessionId: 'S1' }, 'fl08-S1']);
+    assert.ok(calls.some((c) => c[0] === 'api_processJobs'));
+    assert.ok(L.fuLine(fu).includes('Push, 9 Übungen'));
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+asyncTests.push((async () => {
+  const name = 'fl08: fuRun failed job = Horizont message; permanent enqueue error = failed; lock busy / network = resumable; poll limit keeps jobId';
+  try {
+    const sleep = () => Promise.resolve();
+    const fu1 = /** @type {any} */ (L.fuArm(mkSt('S1')));
+    await L.fuRun(fu1, (/** @type {string} */ fn) => Promise.resolve(fn === 'api_enqueueJob' ? { ok: true, data: { jobId: 'J1' } } : fn === 'api_getJob' ? { ok: true, data: { job: { status: 'failed' } } } : { ok: true }), { sleep });
+    assert.strictEqual(fu1.status, 'failed'); assert.ok(L.fuLine(fu1).includes('Horizont'));
+    const fu2 = /** @type {any} */ (L.fuArm(mkSt('S2')));
+    await L.fuRun(fu2, () => Promise.resolve({ ok: false, err: { code: 'VALIDATION', msg: 'Einheiten-ID ungültig.' } }), { sleep });
+    assert.strictEqual(fu2.status, 'failed'); assert.strictEqual(fu2.jobId, '');
+    const fu3 = /** @type {any} */ (L.fuArm(mkSt('S3')));
+    await L.fuRun(fu3, () => Promise.resolve({ ok: false, err: { code: 'LOCK_BUSY' }, retryable: true }), { sleep });
+    assert.strictEqual(fu3.status, 'waiting', 'lock busy: retried on the next tick');
+    await L.fuRun(fu3, () => Promise.reject(new Error('offline')), { sleep });
+    assert.strictEqual(fu3.status, 'waiting', 'offline: retried later');
+    const fu4 = /** @type {any} */ (L.fuArm(mkSt('S4')));
+    await L.fuRun(fu4, (/** @type {string} */ fn) => Promise.resolve(fn === 'api_enqueueJob' ? { ok: true, data: { jobId: 'J4' } } : fn === 'api_getJob' ? { ok: true, data: { job: { status: 'queued' } } } : { ok: true }), { sleep, maxPolls: 3 });
+    assert.strictEqual(fu4.jobId, 'J4'); assert.strictEqual(L.fuTerminal(fu4), false); assert.ok(L.fuLine(fu4).includes('länger'));
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+test('fl08: status line shows on the finished card and the start panel, empty when blocked', () => {
+  const fu = /** @type {any} */ (L.fuArm(mkSt('S1')));
+  const m = mkDeps(null);
+  const view = { now: 1, ui: {}, pending: {}, rejected: {}, fuLine: L.fuLine(fu) };
+  assert.ok(L.renderHtml(null, view, m.deps).includes('id="tcr-fu"'));
+  assert.ok(!L.renderHtml(null, Object.assign({}, view, { fuLine: '' }), m.deps).includes('id="tcr-fu"'));
+  fu.status = 'blocked'; assert.strictEqual(L.fuLine(fu), '');
+});
+
 Promise.all(asyncTests).then(() => {
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');
 });
