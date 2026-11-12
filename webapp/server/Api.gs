@@ -14,7 +14,8 @@ var API_READINESS_DEDUP_ROWS = 200;
 function doGet(e) {
   var t = HtmlService.createTemplateFromFile('Index');
   t.page = (e && e.parameter && e.parameter.page) || '';
-  return t.evaluate().setTitle('Training Coach');
+  // Apps Script drops a <meta viewport> written in the template body; it must be added server-side or phones render a ~980px layout.
+  return t.evaluate().setTitle('Training Coach').addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
 }
 
 /** Template helper: <?!= include('js/rules') ?> */

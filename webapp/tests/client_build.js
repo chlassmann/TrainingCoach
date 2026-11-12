@@ -61,6 +61,9 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
     assert.ok(idx.includes("<?!= include('js/rules') ?>") && idx.includes("<?!= include('js/queue') ?>"));
     assert.ok(/name="viewport"/.test(idx));
   });
+  await test('doGet adds the viewport meta server-side (Apps Script ignores the template one: phones render a desktop-width layout)', () => {
+    assert.ok(/addMetaTag\('viewport',\s*'width=device-width/.test(read('Api.gs')));
+  });
   await test('all dist/js/*.html load into ONE browser-like context: every module defined with init, every include present in Index.html', () => {
     const idx = read('Index.html');
     const ctx = vm.createContext({ console, setTimeout, clearTimeout, localStorage: { getItem: () => null, setItem() {}, removeItem() {} } });
