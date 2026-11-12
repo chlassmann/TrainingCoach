@@ -49,3 +49,10 @@ User checks (editor, after `node build.mjs`, `clasp push -f`)
 - LIVE SHEET (import never updates existing tabs, so this is manual): open the live `Proposals` tab -> select column `Kind` (column B, rows 2 to end) -> Data -> Data validation -> edit the list rule -> add `report` to the list (daily_plan, horizon, deload, principle_param, principle_text, principle_logic, exercise_alias, report) -> Save. Without it the append of a report row is rejected or flagged by the sheet.
 - `webapp/schema/kit/Code.gs` embeds tabs.json (SCHEMA_JSON): regenerate with `node schema/build_kit.js` once the other session's uncommitted kit/importCsv changes are committed (not touched here).
 - USER CHECK: enqueue a weekly_review job, run a tick, confirm the Proposals row (Kind report), `Gate_State=none`, and that the Sets/BodyMetrics/Readiness column names read correctly (UNVERIFIED in Apps Script).
+
+## Decisions 12.11.2026 (user)
+- Item 1: Kind added, shipped as `report` (D82). Nothing further.
+- Item 2 (FL-08 wiring): deferred to MIG-43; the server hook stays as built, client wiring comes with MIG-43.
+- Item 3: accepted (revise/reject live in `Validation_Json.review`, client inbox renders it).
+- Item 4: closed (e1RM, BodyMetrics, Readiness loaders exist, see D82 section).
+- Item 5: per-job deadline proposed, awaiting approval (see chat / next commit).
