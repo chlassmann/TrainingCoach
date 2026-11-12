@@ -1,7 +1,7 @@
 // MIG-40 Apps Script adapter of the LLM gateway (05 section 3). I/O ONLY: all logic is LlmCore (llm_core.js -> dist/LlmCore.gs).
 // Reuses Api.gs helpers (Api_ss_, Api_sheet_, Api_readTail_, Api_append_, Api_log_; one shared Apps Script global scope). All helpers start with ApiLlm_.
 // Secrets: Script properties LITELLM_BASE_URL and LITELLM_KEY (+ optional GEMINI_KEY, GEMINI_BASE_URL for ModelRouting.Provider = gemini) only. Neither the key nor any prompt/answer text goes to AppLog or LlmUsage.
-// Server-internal: no client-callable function here (agents arrive with MIG-41). Editor entries: llmLog (real proxy check), llmBudgetLog.
+// Server-internal: no client-callable function here (agents arrive with MIG-41). Editor entries: llmLog (real proxy check), llmGeminiProbe (real Gemini check, books usage rows), llmBudgetLog.
 // Config keys read: llm_budget_eur (30), llm_warn_pct (80), usd_eur (USD->EUR rate; without it the proxy cost header is ignored and the price table is used).
 var API_LLM_ROUTING_ROWS = 300;
 var API_LLM_USAGE_WINDOW_ROWS = 3000; // month-to-date window (~22 sessions/month x a few calls)
@@ -133,6 +133,7 @@ function llmGeminiProbe() {
   var props = PropertiesService.getScriptProperties();
   console.log(JSON.stringify({ baseUrlUsed: ApiLlm_geminiBase_(props), fromProperty: !!props.getProperty('GEMINI_BASE_URL'), keySet: !!String(props.getProperty('GEMINI_KEY') || '').trim() }));
   var routing = Rules.tableObjects(Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS));
+  var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), new Date().toISOString().slice(0, 7)); // same budget gate as ApiLlm_call_: an exhausted month refuses the probe too
   routing.forEach(function (r) {
     if (String(r.Provider).toLowerCase() !== 'gemini' || !Api_isTrue_(r.Active)) return;
     var seen = [];
@@ -143,7 +144,7 @@ function llmGeminiProbe() {
       return res;
     };
     var only = [Object.assign({}, r, { Order: 1, Active: true })];
-    var out = ApiLlm_run_(cfg, only, 0, { task: String(r.Task_Key), messages: [{ role: 'user', content: 'Antworte nur mit dem Wort: ok' }], sync: false, maxTotalMs: 50000, opId: 'gemprobe-' + Date.now() }, spy);
+    var out = ApiLlm_run_(cfg, only, spend, { task: String(r.Task_Key), messages: [{ role: 'user', content: 'Antworte nur mit dem Wort: ok' }], sync: false, maxTotalMs: 50000, opId: 'gemprobe-' + Date.now() }, spy);
     ApiLlm_writeUsage_(ss, out.usageRows);
     console.log(JSON.stringify({ alias: r.Alias, ok: out.result.ok, code: out.result.code, attempts: seen }));
   });

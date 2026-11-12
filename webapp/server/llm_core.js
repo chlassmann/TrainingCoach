@@ -307,6 +307,7 @@ var LlmCore = (function () {
     function geminiFits(messages) {
       return messages.every(function (/** @type {any} */ m) {
         if (typeof m.content === 'string') return true;
+        if (m.role === 'system') return Array.isArray(m.content) && m.content.every(function (/** @type {any} */ it) { return it.type === 'text'; }); // systemInstruction is text only: an image there would be dropped
         return Array.isArray(m.content) && m.content.every(function (/** @type {any} */ it) { return it.type === 'text' || (it.type === 'image_url' && !!geminiImage(it)); });
       });
     }
@@ -328,12 +329,12 @@ var LlmCore = (function () {
         /** @type {any[]} */
         var parts = [];
         items.forEach(function (/** @type {any} */ it) {
-          if (it.type === 'text') { parts.push({ text: String(it.text) }); return; }
+          if (it.type === 'text') { if (String(it.text) !== '') parts.push({ text: String(it.text) }); return; } // Gemini rejects empty text parts (e.g. an empty answer repaired as the assistant turn)
           var mt = geminiImage(it);
           if (mt) parts.push({ inlineData: { mimeType: mt[1], data: mt[2] } });
         });
         if (m.role === 'system') parts.forEach(function (p) { if (p.text !== undefined) system.push(p.text); });
-        else contents.push({ role: m.role === 'assistant' ? 'model' : 'user', parts: parts });
+        else if (parts.length) contents.push({ role: m.role === 'assistant' ? 'model' : 'user', parts: parts });
       });
       /** @type {any} */
       var body = { contents: contents };

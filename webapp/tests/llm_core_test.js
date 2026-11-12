@@ -516,5 +516,34 @@ test('review: LlmCore exposes the PROVIDERS marker that Api_llm.gs checks agains
   assert.ok(fs.readFileSync(path.join(__dirname, '../server/Api_llm.gs'), 'utf8').indexOf('LlmCore.PROVIDERS') >= 0);
 });
 
+test('review2: an empty answer on Gemini is repaired without sending an empty text part', () => {
+  const h = gemHarness([gok(''), gok('{"text":"r"}')]);
+  const r = LlmCore.call(h.deps, h.cfg, REQ9);
+  assert.strictEqual(r.result.ok, true);
+  const parts = h.fetches[1].f.payload.contents.flatMap((/** @type {any} */ c) => c.parts);
+  assert.ok(parts.every((/** @type {any} */ p) => p.text === undefined || p.text !== ''), 'no empty text part on the repair turn');
+});
+
+test('review2: an image in a system message cannot go to Gemini (systemInstruction is text only): no direct call, no silent drop', () => {
+  const msgs = [{ role: 'system', content: [{ type: 'text', text: 'sys' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,QUJD' } }] }, { role: 'user', content: 'x' }];
+  const h = gemHarness([ok('{"text":"s"}')]);
+  const r = LlmCore.call(h.deps, h.cfg, Object.assign({}, REQ9, { messages: msgs }));
+  assert.strictEqual(h.fetches.length, 1);
+  assert.strictEqual(h.fetches[0].url, 'https://proxy.example/v1/chat/completions');
+  assert.strictEqual(r.result.ok, true);
+});
+
+test('review2: Api_llm.gs header lists llmGeminiProbe as an editor entry', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../server/Api_llm.gs'), 'utf8').split('\n').slice(0, 6).join('\n');
+  assert.ok(src.indexOf('llmGeminiProbe') >= 0, 'header comment must name llmGeminiProbe');
+});
+
+test('review2: llmGeminiProbe enforces the month spend (no hard-coded 0 spend)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../server/Api_llm.gs'), 'utf8');
+  const probe = src.slice(src.indexOf('function llmGeminiProbe'), src.indexOf('function llmBudgetLog'));
+  assert.ok(probe.indexOf('LlmCore.monthSpend') >= 0, 'probe must compute month spend');
+  assert.ok(probe.indexOf('ApiLlm_run_(cfg, only, 0,') < 0, 'probe must not pass spend 0');
+});
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');
