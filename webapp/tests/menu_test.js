@@ -1,0 +1,252 @@
+// @ts-check
+'use strict';
+/** P18-P20 tests: MenuCore (dialog helpers, Config upsert, start tab, dashboard) and the Admin_menu.gs wiring. Usage: node tests/menu_test.js */
+const assert = require('assert');
+const fs = require('fs'), path = require('path'), vm = require('vm');
+const MenuCore = require('../server/menu_core.js');
+const tabs = require('../schema/tabs.json');
+
+let failed = 0;
+/** @param {string} name @param {() => void} fn */
+function test(name, fn) {
+  try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+}
+/** @param {any[]} [prompts] answers in order @returns {any} */
+const fakeUi = (prompts) => {
+  const q = (prompts || []).slice(), alerts = /** @type {string[]} */ ([]);
+  return { alerts, prompt: () => (q.length ? q.shift() : { ok: false, text: '' }), alert: (/** @type {string} */ _t, /** @type {string} */ m) => { alerts.push(m); } };
+};
+
+test('P18 uiPrompt/uiNum: cancel and blank give null, German comma accepted, out of range or text alerts and writes nothing', () => {
+  assert.strictEqual(MenuCore.uiPrompt(fakeUi([{ ok: false, text: 'x' }]), 'T', 'q'), null);
+  assert.strictEqual(MenuCore.uiPrompt(fakeUi([{ ok: true, text: '   ' }]), 'T', 'q'), null);
+  assert.strictEqual(MenuCore.uiPrompt(fakeUi([{ ok: true, text: ' hi ' }]), 'T', 'q'), 'hi');
+  assert.strictEqual(MenuCore.uiNum(fakeUi([{ ok: true, text: '0,25' }]), 'T', 'q', { min: 0, max: 1 }), 0.25);
+  const ui = fakeUi([{ ok: true, text: '9' }, { ok: true, text: 'abc' }, { ok: true, text: '1.2.2026' }]);
+  assert.strictEqual(MenuCore.uiNum(ui, 'T', 'q', { min: 0, max: 1 }), null);
+  assert.strictEqual(MenuCore.uiNum(ui, 'T', 'q', { min: 0, max: 1 }), null);
+  assert.strictEqual(MenuCore.uiNum(ui, 'T', 'q'), null, 'a date-like text is not a number');
+  assert.strictEqual(ui.alerts.length, 3);
+});
+
+test('P18 uiRun: a thrown error becomes a short alert (no stack) and is logged; a string result is shown', () => {
+  const ui = fakeUi(), logged = /** @type {string[]} */ ([]);
+  const r = MenuCore.uiRun(ui, 'Aktion', () => { throw new Error('tab missing: Sets'); }, (/** @type {string} */ l, /** @type {any} */ e) => logged.push(l + ':' + e.message));
+  assert.deepStrictEqual([r.ok, r.err], [false, 'tab missing: Sets']);
+  assert.ok(ui.alerts[0].includes('tab missing: Sets') && !/\n\s+at /.test(ui.alerts[0]));
+  assert.deepStrictEqual(logged, ['Aktion:tab missing: Sets']);
+  assert.strictEqual(MenuCore.uiRun(ui, 'A', () => { throw new Error('x'); }, () => { throw new Error('log broken'); }).ok, false, 'a failing logger never masks the alert');
+  assert.strictEqual(MenuCore.uiRun(ui, 'A', () => 'fertig').ok, true);
+  assert.strictEqual(ui.alerts[ui.alerts.length - 1], 'fertig');
+});
+
+test('P18 uiSelected: right tab, data row, exactly one row', () => {
+  assert.strictEqual(MenuCore.uiSelected({ tab: 'Config', row: 3, rows: 1 }, ['Sessions']).ok, false);
+  assert.strictEqual(MenuCore.uiSelected({ tab: 'Sessions', row: 1, rows: 1 }, ['Sessions']).ok, false, 'header row');
+  assert.strictEqual(MenuCore.uiSelected({ tab: 'Sessions', row: 2, rows: 3 }, ['Sessions']).ok, false, 'several rows');
+  assert.deepStrictEqual(MenuCore.uiSelected({ tab: 'Sets', row: 5, rows: 1 }, ['Sessions', 'Sets']), { ok: true, row: 5 });
+});
+
+test('P18 configUpsert: only whitelisted keys inside their range; update bumps Rev, new row is appended', () => {
+  const H = /** @type {any} */ (tabs.tabs.find((/** @type {any} */ t) => t.tab === 'Config')).columns.map((/** @type {any} */ c) => c.name);
+  const rows = [['llm_budget_eur', 30, 'number', '', '', 2], ['target.kcal', 3000, 'number', 'x', '2026-11-01', 4]];
+  assert.strictEqual(MenuCore.configUpsert(H, rows, 'llm_budget_eur', 5, 'now').ok, false, 'not a target key');
+  assert.strictEqual(MenuCore.configUpsert(H, rows, 'target.kcal', 99999, 'now').ok, false, 'range');
+  assert.strictEqual(MenuCore.configUpsert(H, rows, 'target.kcal', NaN, 'now').ok, false);
+  const up = /** @type {any} */ (MenuCore.configUpsert(H, rows, 'target.kcal', 3300, 'NOW'));
+  assert.strictEqual(up.rowIndex, 1); assert.deepStrictEqual(up.row, ['target.kcal', 3300, 'number', 'x', 'NOW', 5]);
+  const add = /** @type {any} */ (MenuCore.configUpsert(H, rows, 'target.protein_min_g', 120, 'NOW'));
+  assert.strictEqual(add.rowIndex, null); assert.strictEqual(add.row[0], 'target.protein_min_g'); assert.strictEqual(add.row[5], 1);
+  assert.strictEqual(rows[1][1], 3000, 'input rows are not mutated');
+});
+
+test('P18 pairCheck: min may not exceed max (config or default) and vice versa', () => {
+  assert.match(MenuCore.pairCheck('target.protein_min_g', 160, {}), /Untergrenze/);
+  assert.strictEqual(MenuCore.pairCheck('target.protein_min_g', 120, {}), '');
+  assert.match(MenuCore.pairCheck('dash.gain_max_pct', 0.1, {}), /Obergrenze/);
+  assert.strictEqual(MenuCore.pairCheck('target.kcal', 3000, {}), '');
+  const H = ['Key', 'Value', 'Type', 'Description', 'Updated_At', 'Rev'];
+  assert.strictEqual(/** @type {any} */ (MenuCore.configUpsert(H, [], 'dash.sessions_target', 4, 'n')).row[2], 'int');
+  assert.strictEqual(/** @type {any} */ (MenuCore.configUpsert(H, [], 'dash.gain_min_pct', 0.12345, 'n')).row[1], 0.12, 'two decimals');
+});
+
+test('P20 judge: inside = ok, near an edge = warn, far = off, no target/no actual = none (never green or red)', () => {
+  const J = MenuCore.judge;
+  assert.deepStrictEqual(J(0.3, 0.25, 0.5, 10), { status: 'ok', deviationPct: 0 });
+  assert.strictEqual(J(0.23, 0.25, 0.5, 10).status, 'warn');
+  assert.strictEqual(J(0.1, 0.25, 0.5, 10).status, 'off');
+  assert.strictEqual(J(0.6, 0.25, 0.5, 10).status, 'off');
+  assert.deepStrictEqual(J(2700, 3000, 3000, 10), { status: 'warn', deviationPct: -10 });
+  assert.strictEqual(J(null, 3000, 3000, 10).status, 'none');
+  assert.strictEqual(J(3000, null, null, 10).status, 'none');
+  assert.strictEqual(J(5, 0, 0, 10).status, 'off', 'target 0 does not divide by zero');
+});
+
+test('P20 lastFullWeek: Fri-Thu windows (Thursday is still the previous week, Friday opens a new one)', () => {
+  // 12.11.2026 is a Thursday: the week running Fri 06.11.-Thu 12.11. is not over, so the last FULL week is 30.10.-05.11.
+  assert.deepStrictEqual(MenuCore.lastFullWeek('2026-11-12'), { weekStart: '2026-10-30', prevWeekStart: '2026-10-23' });
+  assert.deepStrictEqual(MenuCore.lastFullWeek('2026-11-13'), { weekStart: '2026-11-06', prevWeekStart: '2026-10-30' }, 'Friday: the week ending yesterday is complete');
+  assert.deepStrictEqual(MenuCore.lastFullWeek('2026-11-16'), { weekStart: '2026-11-06', prevWeekStart: '2026-10-30' }, 'Monday');
+});
+
+test('P20 dashboardRows: defaults from the profile, missing kcal target is grey "Noch nicht verfügbar", a date in a number cell falls back to the default', () => {
+  const rows = MenuCore.dashboardRows({ sessionsDone: 5, weightMean: 70.3, prevWeightMean: 70, kcal: 3100, protein: 160, cfg: {} });
+  const by = (/** @type {string} */ m) => /** @type {any} */ (rows.find((r) => r.metric === m));
+  assert.strictEqual(by('Einheiten').status, 'ok');
+  assert.strictEqual(by('Gewichtstrend pro Woche').status, 'ok', '+0,43 % lies in 0,25-0,5');
+  assert.strictEqual(by('Kalorien Ø pro Tag').statusText, 'Noch nicht verfügbar'); assert.strictEqual(by('Kalorien Ø pro Tag').grey, true);
+  assert.strictEqual(by('Kalorien Ø pro Tag').target, 'Ziel fehlt');
+  assert.strictEqual(by('Protein Ø pro Tag').status, 'warn', '160 g vs 152 g = +5,3 %');
+  const r2 = MenuCore.dashboardRows({ sessionsDone: 4, weightMean: null, prevWeightMean: 70, kcal: 2700, protein: null, cfg: { 'target.kcal': '3.000', 'dash.sessions_target': '2026-01-31T23:00:00.000Z', 'dash.tolerance_pct': '15' } });
+  const by2 = (/** @type {string} */ m) => /** @type {any} */ (r2.find((r) => r.metric === m));
+  assert.strictEqual(by2('Einheiten').target, '5', 'date-shaped cell ignored, default used');
+  assert.strictEqual(by2('Einheiten').status, 'off', '4 of 5 = -20 %, tolerance 15');
+  assert.strictEqual(by2('Gewichtstrend pro Woche').actual, 'Keine Daten'); assert.strictEqual(by2('Gewichtstrend pro Woche').status, 'none');
+  assert.strictEqual(by2('Kalorien Ø pro Tag').target, 'Ziel fehlt', '"3.000" is not a plain number: no target rather than a wrong one');
+  rows.forEach((r) => assert.ok(r.statusText && r.basis, 'status is also text (not colour only) and every row names its data basis'));
+});
+
+test('P19 startRows: exactly 16 x 2, missing web app URL / tab = grey text, no formula injection, write only on change', () => {
+  const none = MenuCore.startRows({ webAppUrl: '', tabs: {} });
+  assert.strictEqual(none.length, 16);
+  assert.ok(none.every((r) => r.length === 2));
+  assert.deepStrictEqual(none[1][1], { text: 'Noch nicht verfügbar', grey: true });
+  const full = MenuCore.startRows({ webAppUrl: 'https://script.google.com/macros/s/X/exec?x=1', tabs: { Sessions: 7, Sets: null } });
+  assert.strictEqual(MenuCore.startCell(full[1][1]), '=HYPERLINK("https://script.google.com/macros/s/X/exec","Öffnen")');
+  assert.ok(MenuCore.startCell(full[2][1]).includes('/exec?tab=woche&view=tabelle'));
+  const sess = full.find((r) => r[0] === 'Einheiten'), sets = full.find((r) => r[0] === 'Sätze');
+  assert.strictEqual(MenuCore.startCell(sess && sess[1]), '=HYPERLINK("#gid=7","Öffnen")');
+  assert.deepStrictEqual(sets && sets[1], { text: 'Noch nicht verfügbar', grey: true });
+  assert.strictEqual(MenuCore.startCell({ text: '=1+1' }), "'=1+1");
+  assert.strictEqual(MenuCore.startCell({ link: { url: 'u"x', label: 'a"b' } }), '=HYPERLINK("u""x","a""b")');
+  const next = full.map((r) => [r[0], MenuCore.startCell(r[1])]);
+  assert.strictEqual(MenuCore.startChanged(next.map((r) => r.slice()), next), false, 'identical content: no write');
+  const cur = next.map((r) => r.slice()); cur[3][1] = 'old';
+  assert.strictEqual(MenuCore.startChanged(cur, next), true);
+  assert.strictEqual(MenuCore.startChanged([], next), true);
+});
+
+/** Loads menu_core.js + Admin_menu.gs into one vm context with Apps Script stubs (one shared global scope, like the real project). @param {any} stubs */
+function loadGs(stubs) {
+  const ctx = vm.createContext({ console, ...stubs });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/menu_core.js'), 'utf8').replace(/if \(typeof module[\s\S]*$/, ''), ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Admin_menu.gs'), 'utf8'), ctx);
+  return ctx;
+}
+
+/** Fake Sheet (Apps Script surface used by Admin_menu.gs) over plain arrays + scripted prompts. @param {Record<string, any[][]>} data @param {boolean=} noUiSelection */
+function harness(data, noUiSelection) {
+  const state = { writes: 0, alerts: /** @type {string[]} */ ([]), answers: /** @type {Array<string|null>} */ ([]), appended: /** @type {any[][]} */ ([]), triggers: /** @type {string[]} */ ([]), items: /** @type {string[][]} */ ([]) };
+  /** @type {any} */ let active = { name: 'Sessions', row: 2, rows: 1 };
+  /** @param {string} name @returns {any} */
+  const mkSheet = (name) => {
+    const d = () => data[name];
+    return { getSheetId: () => 11, getName: () => name, getLastRow: () => d().length, getLastColumn: () => Math.max(0, ...d().map((r) => r.length)),
+      getRange: (/** @type {number} */ r, /** @type {number} */ c, /** @type {number=} */ nr, /** @type {number=} */ nc) => {
+        const get = () => d().slice(r - 1, r - 1 + (nr || 1)).map((x) => { const o = x.slice(c - 1, c - 1 + (nc || 1)); while (o.length < (nc || 1)) o.push(''); return o; });
+        const put = (/** @type {any[][]} */ v) => { state.writes++; v.forEach((row, i) => { d()[r - 1 + i] = d()[r - 1 + i] || []; row.forEach((x, k) => { d()[r - 1 + i][c - 1 + k] = x; }); }); return {}; };
+        return { getValues: get, getFormulas: () => get().map((row) => row.map((v) => (String(v).startsWith('=') ? String(v) : ''))), setFormulas: put, setValues: put,
+          setFontColors: () => ({}), setBackgrounds: () => ({}), setFontWeight: () => ({}), setWrap: () => ({}), setNumberFormat: () => ({}) };
+      }, clear: () => { data[name] = []; }, setColumnWidth: () => {}, setFrozenRows: () => {} };
+  };
+  const ss = { getSheetByName: (/** @type {string} */ n) => (n in data ? mkSheet(n) : null), insertSheet: (/** @type {string} */ n) => { data[n] = []; return mkSheet(n); }, getSheets: () => Object.keys(data).map(mkSheet), getSpreadsheetTimeZone: () => 'Europe/Berlin', getName: () => 'Live', getId: () => 'SID',
+    getActiveSheet: () => mkSheet(active.name), getActiveRange: () => ({ getRow: () => active.row, getNumRows: () => active.rows }) };
+  const menu = { addItem: (/** @type {string} */ l, /** @type {string} */ f) => { state.items.push([l, f]); return menu; }, addSeparator: () => menu, addToUi: () => {} };
+  const ui = { createMenu: () => menu, alert: (/** @type {string} */ _t, /** @type {string} */ m) => { state.alerts.push(m); }, ButtonSet: { OK: 1, OK_CANCEL: 2 }, Button: { OK: 'OK', CANCEL: 'CANCEL' },
+    prompt: () => { const a = state.answers.shift(); return { getSelectedButton: () => (a === null || a === undefined ? 'CANCEL' : 'OK'), getResponseText: () => a || '' }; } };
+  /** @type {any[]} */ const trig = [];
+  const ctx = loadGs({
+    SpreadsheetApp: { getUi: () => ui, getActive: () => (noUiSelection ? null : ss), openById: () => ss }, PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'WEBAPP_URL' ? 'https://script.google.com/macros/s/X/exec' : null) }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) }, Utilities: { formatDate: () => '2026-11-12', getUuid: () => 'u1' }, Rules: { isoDateCell: (/** @type {any} */ v) => { if (!/^\d{4}-\d\d-\d\d$/.test(String(v))) throw new Error('not an ISO date'); return String(v); }, weekOf: (/** @type {any} */ v) => String(v) },
+    ScriptApp: { getProjectTriggers: () => trig, newTrigger: (/** @type {string} */ fn) => ({ forSpreadsheet: () => ({ onOpen: () => ({ create: () => { trig.push({ getHandlerFunction: () => fn }); state.triggers.push(fn); } }) }) }) },
+    Api_ss_: () => ss, Api_header_: (/** @type {any} */ sh) => sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], Api_sheet_: (/** @type {any} */ _ss, /** @type {string} */ n) => mkSheet(n),
+    Api_append_: (/** @type {any} */ _sh, /** @type {any[][]} */ rows, /** @type {string} */ tab) => { state.appended.push(...rows); data[tab].push(...rows); }, console });
+  return { ctx, state, data, setActive: (/** @type {any} */ a) => { active = a; } };
+}
+/** @returns {Record<string, any[][]>} seed shaped like the live tabs (Status 'finished', weekly BodyMetrics rows, as in migration/out) */
+const seed = () => ({
+  Sessions: [['Session_ID', 'Date', 'Week_Start', 'Status'], ['a', '2026-10-30', '2026-10-30', 'finished'], ['b', '2026-10-31', '2026-10-30', 'finished'], ['c', '2026-11-01', '2026-10-30', 'open'], ['d', '2026-11-06', '2026-11-06', 'finished']],
+  BodyMetrics: [['Metric_ID', 'Date', 'Week_Start', 'Weight_Mean_Kg', 'Kcal_Avg', 'Protein_g_Avg', 'Supersedes_ID'], ['m1', '2026-10-22', '2026-10-23', 70, 3000, 140, ''], ['m2', '2026-10-29', '2026-10-30', 70.2, 3000, 150, ''], ['m3', '2026-10-29', '2026-10-30', 70.35, 2950, 151, 'm2']],
+  Config: [['Key', 'Value', 'Type', 'Description', 'Updated_At', 'Rev'], ['llm_budget_eur', 30, 'num', '', '', 1], ['target.kcal', 3000, 'num', 'x', '2026-11-01', 4]],
+  ChangeLog: [['Change_ID', 'Ts', 'Entity', 'Entity_ID', 'Action', 'Before_Json', 'After_Json', 'Source', 'Proposal_ID', 'Reason']],
+});
+
+test('P18 wiring: onOpen builds the menu with existing handler functions; installMenuTrigger is idempotent (the live project is standalone)', () => {
+  const h = harness(seed());
+  vm.runInContext('onOpen()', h.ctx);
+  ['menuStart', 'menuDashboard', 'menuSetTarget', 'menuCheckRow'].forEach((f) => assert.ok(h.state.items.some((i) => i[1] === f), f));
+  h.state.items.forEach((i) => assert.strictEqual(vm.runInContext('typeof ' + i[1], h.ctx), 'function', i[1]));
+  assert.ok(/installiert für das Sheet "Live" \(SID\)/.test(vm.runInContext('installMenuTrigger()', h.ctx)), 'names the target sheet (TEST_SS_ID could point elsewhere)');
+  assert.ok(/schon installiert/.test(vm.runInContext('installMenuTrigger()', h.ctx)));
+  assert.deepStrictEqual(h.state.triggers, ['onOpen'], 'exactly one trigger');
+});
+
+test('P19 wiring: start tab is created, written only on change, and rewritten when a tab appears', () => {
+  const h = harness(seed());
+  assert.ok(/aktualisiert/.test(vm.runInContext('menuStart_()', h.ctx)));
+  const w = h.state.writes;
+  assert.ok(/nichts geschrieben/.test(vm.runInContext('menuStart_()', h.ctx)));
+  assert.strictEqual(h.state.writes, w, 'identical content: zero writes');
+  assert.strictEqual(h.data.Start.length, 16);
+  h.data.AppLog = [['Log_ID']];
+  assert.ok(/aktualisiert/.test(vm.runInContext('menuStart_()', h.ctx)), 'a new tab changes the link rows');
+});
+
+test('P20 wiring: dashboard of the last complete week from Sessions/BodyMetrics (superseded metric ignored, open session not counted)', () => {
+  const h = harness(seed());
+  h.data.BodyMetrics.push(['m9', '', '', 99, 1, 1, '']); h.data.Sessions.push(['z', '31.10.2026', '', 'finished']);
+  const msg = vm.runInContext('menuDashboard_()', h.ctx);
+  assert.ok(msg.includes('2026-10-30') && /2 Zeile\(n\) mit unlesbarem Datum/.test(msg), 'unreadable dates are skipped and reported, not fatal');
+  const t = h.data.Wochenstatus, row = (/** @type {string} */ m) => /** @type {any[]} */ (t.find((r) => r[0] === m));
+  assert.deepStrictEqual(row('Einheiten').slice(1, 3), ['5', '2'], '2 finished in the week of 30.10.; the open one and the next week do not count');
+  assert.strictEqual(row('Einheiten')[4], 'Abweichung');
+  assert.strictEqual(row('Gewichtstrend pro Woche')[2], '0,5 %', 'm3 supersedes m2: (70,35-70)/70 = 0,5 %');
+  assert.strictEqual(row('Gewichtstrend pro Woche')[4], 'OK');
+  assert.strictEqual(row('Kalorien Ø pro Tag')[2], '2950 kcal'); assert.strictEqual(row('Kalorien Ø pro Tag')[3], '-1,7 %');
+  assert.strictEqual(row('Protein Ø pro Tag')[4], 'OK');
+  assert.ok(t.every((r) => r.length === 6) && t[0][0].startsWith('Wochenstatus'));
+  const noCfg = harness(seed()); noCfg.data.Config = [['Key', 'Value']];
+  vm.runInContext('menuDashboard_()', noCfg.ctx);
+  assert.strictEqual(/** @type {any[]} */ (noCfg.data.Wochenstatus.find((r) => r[0] === 'Kalorien Ø pro Tag'))[4], 'Noch nicht verfügbar');
+});
+
+test('P18 wiring: menuSetTarget updates an existing Config row (row mapped back, Rev+1), appends a new one, and writes nothing on cancel or bad input', () => {
+  const h = harness(seed());
+  h.state.answers.push('1', '3300');
+  assert.ok(/gespeichert/.test(vm.runInContext('menuSetTarget_()', h.ctx)));
+  assert.deepStrictEqual(h.data.Config[2].slice(0, 2).concat(h.data.Config[2][5]), ['target.kcal', 3300, 5]);
+  assert.strictEqual(h.data.Config[1][1], 30, 'the row above is untouched');
+  const cl = h.data.ChangeLog[1]; assert.deepStrictEqual([cl[2], cl[3], cl[4], cl[7]], ['config', 'target.kcal', 'update', 'user'], 'audit row like every other state change');
+  assert.ok(cl[5].includes('3000') && cl[6].includes('3300'));
+  h.state.answers.push('2', '120,5');
+  vm.runInContext('menuSetTarget_()', h.ctx);
+  assert.strictEqual(h.data.Config.length, 4); assert.deepStrictEqual(h.data.Config[3].slice(0, 3), ['target.protein_min_g', 120.5, 'num'], 'schema enum type');
+  assert.strictEqual(h.data.ChangeLog[2][4], 'create');
+  const before = JSON.stringify(h.data.Config);
+  h.state.answers.push('1', 'abc'); vm.runInContext('menuSetTarget_()', h.ctx);
+  h.state.answers.push('99'); vm.runInContext('menuSetTarget_()', h.ctx);
+  h.state.answers.push('1,5'); assert.throws(() => vm.runInContext('menuSetTarget_()', h.ctx), /ganze Zahl/, 'picker needs an integer');
+  h.state.answers.push('2', '200'); assert.throws(() => vm.runInContext('menuSetTarget_()', h.ctx), /Untergrenze/, 'min above max (152) is refused');
+  h.state.answers.push(null); vm.runInContext('menuSetTarget_()', h.ctx);
+  assert.strictEqual(JSON.stringify(h.data.Config), before, 'nothing written');
+  assert.ok(h.state.alerts.length >= 2);
+});
+
+test('P18 wiring: menuCheckRow lists the marked row; header row, several rows or another tab are explained, not acted on', () => {
+  const h = harness(seed());
+  h.setActive({ name: 'Sessions', row: 3, rows: 1 });
+  const out = vm.runInContext('menuCheckRow_()', h.ctx);
+  assert.ok(out.includes('Session_ID: b') && out.includes('Zeile 3'));
+  h.setActive({ name: 'Sessions', row: 1, rows: 1 }); assert.throws(() => vm.runInContext('menuCheckRow_()', h.ctx), /Kopfzeile/);
+  h.setActive({ name: 'Sessions', row: 2, rows: 3 }); assert.throws(() => vm.runInContext('menuCheckRow_()', h.ctx), /genau eine/);
+  h.setActive({ name: 'Config', row: 2, rows: 1 }); assert.throws(() => vm.runInContext('menuCheckRow_()', h.ctx), /Tab/);
+  const r = vm.runInContext("Menu_run_('x', menuCheckRow_)", h.ctx);
+  assert.strictEqual(r.ok, false);
+  const g = harness(seed(), true); // standalone: no UI selection -> asks for tab and row
+  g.state.answers.push('Sessions', '3');
+  assert.ok(vm.runInContext('menuCheckRow_()', g.ctx).includes('Session_ID: b'));
+  g.state.answers.push(null); assert.strictEqual(vm.runInContext('menuCheckRow_()', g.ctx), '');
+});
+
+if (failed) { console.log(failed + ' failed'); process.exit(1); }
+console.log('menu tests passed');

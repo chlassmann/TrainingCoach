@@ -120,6 +120,9 @@ Week key = Friday date (`Week_Start`); saving an existing week appends a new row
 - LLM content always carries a badge "KI"; rule-computed content carries "Regel, sofort".
 - Destructive actions (delete rule, reject proposal) are undoable for the session via a toast.
 
+### 6.1 Sheet admin menu (D97, P18-P20)
+Menu "Training Coach" in the Sheet (`Admin_menu.gs`, core `menu_core.js`): start tab (A1:B16, written only on change), Soll/Ist tab `Wochenstatus` for the last complete week, whitelisted target setter, read-only row check. Apps Script only, not part of the web app UI.
+
 ## 7. Accessibility and tap targets
 - Minimum tap target 48×48 px (as in SCR-04), primary action 60–64 px; ≥ 8 px gap between adjacent targets.
 - Contrast: text on dark theme ≥ 4.5:1; state is never colour-only (labels "ungespeichert", "gespeichert", badges with text).

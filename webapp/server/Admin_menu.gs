@@ -1,0 +1,173 @@
+// Admin menu (P18), start tab (P19) and target/actual dashboard (P20) for the live Sheet. Pure logic: MenuCore (menu_core.js). Reuses Api.gs helpers (one shared Apps Script global scope).
+// UNVERIFIED in Apps Script: see docs/webapp/handoff/ui-patterns-user-checks.md (steps 11-13). Needs the script property WEBAPP_URL (the deployed /exec URL) for the web links; without it they stay grey "Noch nicht verfügbar".
+var MENU_START_TAB = 'Start', MENU_DASH_TAB = 'Wochenstatus', MENU_READ_ROWS = 600;
+
+/**
+ * Run ONCE from the editor: the live project is standalone (not container-bound), so the simple trigger onOpen() would never fire. This installs the
+ * same function as an installable "on open" trigger of the Sheet (scope script.scriptapp is already in appsscript.json). Idempotent: no second trigger.
+ */
+function installMenuTrigger() {
+  var ss = Api_ss_();
+  var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'onOpen'; });
+  if (has) return 'Menü-Trigger ist schon installiert (Ziel dieses Projekts: "' + ss.getName() + '").';
+  ScriptApp.newTrigger('onOpen').forSpreadsheet(ss).onOpen().create();
+  return 'Menü-Trigger installiert für das Sheet "' + ss.getName() + '" (' + ss.getId() + '). Falls das nicht das Live-Sheet ist: Script-Property TEST_SS_ID entfernen und erneut ausführen. Sheet neu laden, dann erscheint das Menü "Training Coach".';
+}
+
+/** Runs when the Sheet is opened (installable trigger, see installMenuTrigger). Only adds the menu, never writes. */
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Training Coach')
+    .addItem('Start-Tab aktualisieren', 'menuStart')
+    .addItem('Wochenstatus aktualisieren', 'menuDashboard')
+    .addSeparator()
+    .addItem('Zielwert setzen …', 'menuSetTarget')
+    .addItem('Markierte Zeile prüfen', 'menuCheckRow')
+    .addToUi();
+}
+function menuStart() { Menu_run_('Start-Tab', menuStart_); }
+function menuDashboard() { Menu_run_('Wochenstatus', menuDashboard_); }
+function menuSetTarget() { Menu_run_('Zielwert setzen', menuSetTarget_); }
+function menuCheckRow() { Menu_run_('Markierte Zeile', menuCheckRow_); }
+
+/** The UI adapter MenuCore expects ({prompt, alert}); a thrown action error ends up as one alert plus an AppLog-style console line. */
+function Menu_ui_() {
+  var ui = SpreadsheetApp.getUi();
+  return {
+    prompt: function (title, text) { var r = ui.prompt(title, text, ui.ButtonSet.OK_CANCEL); return { ok: r.getSelectedButton() === ui.Button.OK, text: r.getResponseText() }; },
+    alert: function (title, text) { ui.alert(title, text, ui.ButtonSet.OK); },
+  };
+}
+function Menu_run_(label, fn) { return MenuCore.uiRun(Menu_ui_(), label, fn, function (l, e) { console.error('menu ' + l + ': ' + (e && e.message)); }); }
+
+/** Header + up to maxRows last data rows as {header, rows}; a missing or empty tab gives empty lists. */
+function Menu_read_(ss, name, maxRows) {
+  var sh = ss.getSheetByName(name);
+  if (!sh || sh.getLastRow() < 1 || sh.getLastColumn() < 1) return { header: [], rows: [] };
+  var lr = sh.getLastRow(), lc = sh.getLastColumn();
+  var header = sh.getRange(1, 1, 1, lc).getValues()[0].map(function (h) { return String(h).trim(); });
+  if (lr < 2) return { header: header, rows: [] };
+  var start = Math.max(2, lr - maxRows + 1);
+  return { header: header, rows: sh.getRange(start, 1, lr - start + 1, lc).getValues() };
+}
+function Menu_objects_(t) {
+  return t.rows.map(function (r) { var o = {}; t.header.forEach(function (h, i) { o[h] = r[i]; }); return o; });
+}
+function Menu_iso_(ss, v) {
+  var tz = ss.getSpreadsheetTimeZone();
+  return Rules.isoDateCell(v, function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); });
+}
+/** Config tab as key -> value map (later rows win). */
+function Menu_config_(ss) {
+  var t = Menu_read_(ss, 'Config', 400), m = {}, ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value');
+  if (ki >= 0 && vi >= 0) t.rows.forEach(function (r) { m[String(r[ki]).trim()] = r[vi]; });
+  return m;
+}
+
+/** P19: writes A1:B16 of the Start tab ONLY when the content differs from what is there (no flicker, no needless revision history). */
+function menuStart_() {
+  var ss = Api_ss_(), gids = {};
+  ss.getSheets().forEach(function (sh) { gids[sh.getName()] = sh.getSheetId(); });
+  var rows = MenuCore.startRows({ webAppUrl: PropertiesService.getScriptProperties().getProperty('WEBAPP_URL') || '', tabs: gids });
+  var next = rows.map(function (r) { return [r[0], MenuCore.startCell(r[1])]; });
+  var sh = ss.getSheetByName(MENU_START_TAB) || ss.insertSheet(MENU_START_TAB, 0);
+  var rng = sh.getRange(1, 1, 16, 2), vals = rng.getValues(), forms = rng.getFormulas();
+  var cur = vals.map(function (r, i) { return r.map(function (v, c) { return forms[i][c] || v; }); });
+  if (!MenuCore.startChanged(cur, next)) return 'Start-Tab ist aktuell, es wurde nichts geschrieben.';
+  rng.setFormulas(next);
+  rng.setWrap(false);
+  sh.getRange(1, 2, 16, 1).setFontColors(rows.map(function (r) { return [r[1] && r[1].grey ? '#888888' : '#000000']; }));
+  sh.getRange(1, 1, 1, 2).setFontWeight('bold');
+  sh.setColumnWidth(1, 260); sh.setColumnWidth(2, 220);
+  return 'Start-Tab aktualisiert.';
+}
+
+/** P20: Soll/Ist of the last COMPLETE training week (Fri-Thu), from tabs the app already fills (Sessions, BodyMetrics) against Config targets. The tab is derived: it is rewritten completely. */
+function menuDashboard_() {
+  var ss = Api_ss_(), tz = ss.getSpreadsheetTimeZone();
+  var today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  var wk = MenuCore.lastFullWeek(today), cfg = Menu_config_(ss);
+  var bad = []; // rows with an unreadable date, counted once each
+  var weekOfRow = function (o) { // one unreadable date skips that row, it never aborts the dashboard
+    try { return o.Week_Start === undefined || o.Week_Start === '' ? Rules.weekOf(Menu_iso_(ss, o.Date)) : Menu_iso_(ss, o.Week_Start); } catch (e) { if (bad.indexOf(o) < 0) bad.push(o); return ''; }
+  };
+  var sessions = Menu_objects_(Menu_read_(ss, 'Sessions', MENU_READ_ROWS)).filter(function (o) { return o.Status === 'finished' && weekOfRow(o) === wk.weekStart; });
+  var metrics = Menu_objects_(Menu_read_(ss, 'BodyMetrics', MENU_READ_ROWS));
+  var superseded = {};
+  metrics.forEach(function (o) { if (o.Supersedes_ID) superseded[String(o.Supersedes_ID)] = true; });
+  var live = metrics.filter(function (o) { return !superseded[String(o.Metric_ID)]; });
+  var pick = function (ws) { var m = live.filter(function (o) { return weekOfRow(o) === ws; }); return m.length ? m[m.length - 1] : null; };
+  var cur = pick(wk.weekStart), prev = pick(wk.prevWeekStart);
+  var num = function (o, k) { return o ? MenuCore.parseNum(o[k]) : null; };
+  var rows = MenuCore.dashboardRows({ sessionsDone: sessions.length, weightMean: num(cur, 'Weight_Mean_Kg'), prevWeightMean: num(prev, 'Weight_Mean_Kg'), kcal: num(cur, 'Kcal_Avg'), protein: num(cur, 'Protein_g_Avg'), cfg: cfg });
+  var out = [['Wochenstatus: Trainingswoche ab ' + wk.weekStart + ' (Fr–Do)', '', '', '', '', ''], ['Kennzahl', 'Soll', 'Ist', 'Abweichung', 'Status', 'Datenbasis']]
+    .concat(rows.map(function (r) { return [r.metric, r.target, r.actual, r.deviation, r.statusText, r.basis]; }));
+  var sh = ss.getSheetByName(MENU_DASH_TAB) || ss.insertSheet(MENU_DASH_TAB);
+  sh.clear();
+  sh.getRange(1, 1, out.length, 6).setNumberFormat('@'); // plain text: "+0,3 %" or "4" must not be re-parsed as percent/number
+  sh.getRange(1, 1, out.length, 6).setValues(out);
+  sh.getRange(3, 1, rows.length, 6).setBackgrounds(rows.map(function (r) { return [r.color, r.color, r.color, r.color, r.color, r.color]; }));
+  sh.getRange(1, 1, 2, 6).setFontWeight('bold');
+  sh.setFrozenRows(2);
+  return (bad.length ? bad.length + ' Zeile(n) mit unlesbarem Datum wurden übersprungen. ' : '') + 'Wochenstatus für die Woche ab ' + wk.weekStart + ' aktualisiert. Fehlende Ziele stehen als "Noch nicht verfügbar" (Menü: Zielwert setzen).';
+}
+
+/** P18: pick one of the whitelisted targets, enter a number, upsert it into Config (locked, Rev bumped). */
+function menuSetTarget_() {
+  var ui = Menu_ui_(), keys = MenuCore.TARGET_KEYS;
+  var list = keys.map(function (k, i) { return (i + 1) + ' = ' + k.label; }).join('\n');
+  var pick = MenuCore.uiNum(ui, 'Zielwert setzen', 'Welchen Wert? Nummer eingeben:\n' + list, { min: 1, max: keys.length });
+  if (pick === null) return '';
+  if (pick !== Math.floor(pick)) throw new Error('Bitte eine ganze Zahl aus der Liste eingeben.');
+  var spec = keys[pick - 1];
+  var v = MenuCore.uiNum(ui, spec.label, 'Neuer Wert (' + spec.min + ' bis ' + spec.max + '):', { min: spec.min, max: spec.max });
+  if (v === null) return '';
+  var ss = Api_ss_(), sh = Api_sheet_(ss, 'Config');
+  var pc = MenuCore.pairCheck(spec.key, v, Menu_config_(ss));
+  if (pc) throw new Error(pc);
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(8000)) throw new Error('Config ist gerade gesperrt, bitte erneut versuchen.');
+  try {
+    var t = Menu_read_(ss, 'Config', 400);
+    var u = MenuCore.configUpsert(t.header, t.rows, spec.key, v, new Date().toISOString());
+    if (!u.ok) throw new Error(u.msg);
+    var before = u.rowIndex === null ? null : t.rows[u.rowIndex];
+    if (u.rowIndex === null) Api_append_(sh, [u.row], 'Config', t.header);
+    else {
+      var start = Math.max(2, sh.getLastRow() - t.rows.length + 1); // Menu_read_ returned the last rows: map the index back to the sheet row
+      sh.getRange(start + u.rowIndex, 1, 1, t.header.length).setValues([u.row]);
+    }
+    Menu_changeLog_(ss, spec.key, before, u.row, t.header);
+  } finally { lock.releaseLock(); }
+  return spec.label + ' = ' + v + ' gespeichert. Wochenstatus über das Menü aktualisieren.';
+}
+
+/** One ChangeLog row (Entity config, Source user) like every other state change; skipped when the tab does not exist. */
+function Menu_changeLog_(ss, key, beforeRow, afterRow, header) {
+  var sh = ss.getSheetByName('ChangeLog');
+  if (!sh) return;
+  var obj = function (r) { if (!r) return ''; var o = {}; header.forEach(function (h, i) { o[h] = r[i]; }); return JSON.stringify(o); };
+  var h = Api_header_(sh), row = {
+    Change_ID: 'CHG_' + Utilities.getUuid(), Ts: new Date().toISOString(), Entity: 'config', Entity_ID: key, Action: beforeRow ? 'update' : 'create',
+    Before_Json: obj(beforeRow), After_Json: obj(afterRow), Source: 'user', Proposal_ID: '', Reason: 'Menü: Zielwert setzen' };
+  Api_append_(sh, [h.map(function (c) { return row[c] === undefined ? '' : row[c]; })], 'ChangeLog', h);
+}
+
+/** P18: read-only look at the marked row (Sessions, Sets, BodyMetrics), so a check does not need scrolling across 40 columns. */
+function menuCheckRow_() {
+  var tabs = ['Sessions', 'Sets', 'BodyMetrics'], act = SpreadsheetApp.getActive(), sel, ss = Api_ss_();
+  var rng = act && act.getActiveRange && act.getActiveRange();
+  if (act && rng) sel = { tab: act.getActiveSheet().getName(), row: rng.getRow(), rows: rng.getNumRows() };
+  else { // standalone project: the UI selection may be unavailable, so ask for tab and row
+    var ui = Menu_ui_(), tab = MenuCore.uiPrompt(ui, 'Markierte Zeile prüfen', 'Tab (' + tabs.join(', ') + '):');
+    if (tab === null) return '';
+    var n = MenuCore.uiNum(ui, 'Markierte Zeile prüfen', 'Zeilennummer (ab 2):', { min: 1, max: 100000 });
+    if (n === null) return '';
+    sel = { tab: tab, row: n, rows: 1 };
+  }
+  var s = MenuCore.uiSelected(sel, tabs);
+  if (!s.ok) throw new Error(s.msg);
+  var sh = ss.getSheetByName(sel.tab);
+  if (!sh) throw new Error('Tab fehlt: ' + sel.tab);
+  var lc = sh.getLastColumn(), header = sh.getRange(1, 1, 1, lc).getValues()[0], vals = sh.getRange(s.row, 1, 1, lc).getValues()[0];
+  return sh.getName() + ', Zeile ' + s.row + ':\n' + header.map(function (h, i) { return h + ': ' + (vals[i] === '' ? '–' : vals[i]); }).join('\n');
+}
