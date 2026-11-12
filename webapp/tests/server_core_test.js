@@ -249,6 +249,21 @@ test('P21: id-like fields never start with a formula character (CSV/Excel export
   for (const s of ['=1+1', '+1', '-2', '@x', '	=1', ' =1', 'Bank', '', null]) assert.strictEqual(SC.safeText(s, 200), ApiCore.safeText(s, 200), String(s));
 });
 
+test('safeText: one shared guard (screens_core has no copy of the formula regex), Api_log_ guards every free-text cell', () => {
+  const fs = require('fs'), path = require('path'), vm = require('vm');
+  assert.ok(!fs.readFileSync(path.join(__dirname, '../server/screens_core.js'), 'utf8').includes('[=+' + String.fromCharCode(92) + '-@'), 'screens_core must reuse ApiCore.safeText, not copy the regex');
+  const sandbox = { Date, String, Math, JSON, ApiCore, SCHEMA_V: 1, BUILD_ID: 'b' };
+  const c = vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api.gs'), 'utf8'), c, { filename: 'Api.gs' });
+  /** @type {any[]} */ const got = [];
+  Object.assign(c, { Api_ss_: () => ({ getSheetByName: () => ({}) }), Api_append_: (/** @type {any} */ _s, /** @type {any[][]} */ rows) => got.push(rows[0]) });
+  c.Api_log_('=EVIL', '+fn', '=HYPERLINK("http://x","y")', {});
+  assert.strictEqual(got.length, 1);
+  const r = got[0];
+  assert.ok(String(r[2]).startsWith("'=") && String(r[4]).startsWith("'+fn") && String(r[5]).startsWith("'=HYPERLINK"), JSON.stringify(r));
+  assert.ok(/^\{/.test(String(r[6])), 'JSON context stays a JSON object string');
+});
+
 test('textColumns: TYPED_COLUMNS matches tabs.json (id/enum/text -> plain text, others typed)', () => {
   for (const tab of Object.keys(ApiCore.TYPED_COLUMNS)) {
     const spec = tabs.tabs.find((/** @type {{tab:string}} */ t) => t.tab === tab);

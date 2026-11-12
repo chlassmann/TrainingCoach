@@ -138,13 +138,13 @@ function Api_env_(ok, data, err, retryable) {
   return ApiCore.envelope(ok, data, err, retryable, { schemaV: SCHEMA_V, rulesHash: Rules.RULES_HASH, nowIso: new Date().toISOString() });
 }
 
-/** Best effort: AppLog columns Log_ID, Ts, Level, Origin, Fn, Message, Context_Json, App_Version, Schema_V. */
+/** Best effort; every free-text cell goes through ApiCore.safeText (formula guard, same as client input). AppLog columns Log_ID, Ts, Level, Origin, Fn, Message, Context_Json, App_Version, Schema_V. */
 function Api_log_(level, fn, message, ctx) {
   try {
     var sh = Api_ss_().getSheetByName('AppLog');
     if (!sh) return;
     var now = new Date().toISOString();
-    Api_append_(sh, [['L_' + now + '_' + Math.floor(Math.random() * 1e6), now, String(level).toLowerCase(), 'server', fn || '', String(message).slice(0, 2000), JSON.stringify(ctx || {}), BUILD_ID, SCHEMA_V]], 'AppLog');
+    Api_append_(sh, [['L_' + now + '_' + Math.floor(Math.random() * 1e6), now, ApiCore.safeText(String(level).toLowerCase(), 20), 'server', ApiCore.safeText(fn || '', 100), ApiCore.safeText(message, 2000), JSON.stringify(ctx || {}), BUILD_ID, SCHEMA_V]], 'AppLog');
   } catch (e) { /* logging never breaks a call */ }
 }
 

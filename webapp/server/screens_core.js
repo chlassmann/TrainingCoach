@@ -90,12 +90,8 @@ var ScreensCore = (function () {
     if (s === '') return null;
     return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : NaN;
   }
-  /** Formula-injection guard like ApiCore.safeText (cell text starting with = + - @ gets an apostrophe). @param {any} v @param {number} max */
-  function safeText(v, max) {
-    var s = v == null ? '' : String(v).trim();
-    if (s.length > max) s = s.slice(0, max);
-    return /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
-  }
+  /** Formula-injection guard: the single copy lives in ApiCore.safeText (global in Apps Script, required in Node). @param {any} v @param {number} max */
+  function safeText(v, max) { var g = /** @type {any} */ (globalThis); var core = g.ApiCore || /** @type {any} */ (require)('./api_core.js'); return core.safeText(v, max); }
   var isIso = function (/** @type {any} */ v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v + 'T00:00:00Z')); };
   var bad = function (/** @type {string} */ msg) { return /** @type {{ok:false, err:{code:string,msg:string}}} */ ({ ok: false, err: { code: 'VALIDATION', msg: msg } }); };
 

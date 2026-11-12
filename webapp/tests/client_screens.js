@@ -353,6 +353,57 @@ const ctxPlan = { weekOf, nowIso: NOW };
     const o = T.histOptions(data); assert.deepStrictEqual(o.types, ['Pull', 'Push']); assert.deepStrictEqual(o.exercises, ['Bench Press', 'Curl', 'Lat Pulldown']);
   });
 
+  await test('Körper Verlauf: TcChart branch gets weekly means, zoom buttons re-render with the period, empty means show a note', async () => {
+    class El {
+      /** @type {any[]} */ children = [];
+      /** @type {Record<string,any>} */ attrs = {};
+      /** @type {Record<string,any[]>} */ l = {};
+      className = ''; disabled = false; value = ''; nodeType = 1;
+      /** @param {string} tag */ constructor(tag) { this.tag = tag; }
+      get firstChild() { return this.children[0] || null; }
+      /** @param {any} c */ appendChild(c) { this.children.push(c); return c; }
+      /** @param {any} c */ removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; }
+      /** @param {string} k @param {any} v */ setAttribute(k, v) { this.attrs[k] = v; }
+      /** @param {string} t @param {any} f */ addEventListener(t, f) { (this.l[t] = this.l[t] || []).push(f); }
+      scrollIntoView() { /* noop */ }
+      /** @returns {string} */ get text() { return this.children.map((c) => (typeof c === 'string' ? c : c.text !== undefined ? c.text : c.t)).join(' '); }
+    }
+    class Txt { t = ''; text = ''; constructor(/** @type {string} */ t) { this.t = t; this.text = t; } }
+    /** @param {any} n @param {(e:any)=>boolean} pred @param {any[]} [out] @returns {any[]} */
+    const findAll = (n, pred, out = []) => { if (n instanceof El) { if (pred(n)) out.push(n); n.children.forEach((/** @type {any} */ c) => findAll(c, pred, out)); } return out; };
+    /** @param {any} n @param {string} s */ const click = (n, s) => { const b = findAll(n, (e) => e.tag === 'button' && e.text.includes(s))[0]; assert.ok(b, 'button ' + s); b.l.click.forEach((/** @type {any} */ f) => f({})); };
+    Object.assign(globalThis, { document: { createElement: (/** @type {string} */ t) => new El(t), createTextNode: (/** @type {string} */ t) => new Txt(t) } });
+    /** @type {any[]} */ const calls = [];
+    let svgOut = /** @type {any} */ (new El('svg'));
+    /** @type {any} */ (globalThis).TcChart = { render: (/** @type {any} */ _d, /** @type {any} */ o) => { calls.push(o); return svgOut; } };
+    const hist = [{ weekStart: '2026-11-06', mean: 82.4, count: 5 }, { weekStart: '2026-10-30', mean: 82.9, count: 5 }, { weekStart: '2026-10-23', mean: null, count: 2 }];
+    const root = new El('div');
+    /** @type {any} */ const ctx = {
+      root, queue: { enqueue: () => ({ opId: 'x' }), pending: () => 0, rejected: () => [] }, kick: () => Promise.resolve(),
+      lsGet: () => null, lsSet: () => true, isoToday: () => '2026-11-10', banner: () => {}, $: () => null,
+      call: (/** @type {string} */ fn) => (fn === 'api_bodyState' ? Promise.resolve({ ok: true, data: { weekStart: '2026-11-06', current: null, prev: null, history: hist, weeks: [], dueDay: null } }) : Promise.reject(new Error('offline'))),
+      bootstrap: () => ({ weekVolume: {}, params: PARAMS, unmapped: [], session: null, serverBuildId: 'b1', rulesHash: 'h1', schemaV: 1 }),
+    };
+    const realSetInterval = globalThis.setInterval;
+    /** @type {any} */ (globalThis).setInterval = () => 0;
+    try { TcScreens.init(ctx); } finally { globalThis.setInterval = realSetInterval; }
+    try {
+      await new Promise((r) => setTimeout(r, 0));
+      click(root, 'Körper'); await new Promise((r) => setTimeout(r, 0));
+      const last = () => /** @type {any} */ (calls[calls.length - 1]);
+      assert.deepStrictEqual(last().points, [{ x: '2026-11-06', y: 82.4 }, { x: '2026-10-30', y: 82.9 }, { x: '2026-10-23', y: null }], 'weekly means passed, null means kept as gaps');
+      assert.strictEqual(last().periodDays, null, 'default zoom: all');
+      assert.strictEqual(findAll(root, (e) => e === svgOut).length, 1, 'chart node is in the tree');
+      click(root, '4 Wochen');
+      assert.strictEqual(last().periodDays, 28, 'zoom 4 weeks');
+      assert.strictEqual(findAll(root, (e) => e.tag === 'button' && /** @type {any} */ (e.attrs)['aria-pressed'] === 'true').length, 1, 'exactly one zoom button pressed');
+      click(root, 'Alles'); assert.strictEqual(last().periodDays, null);
+      svgOut = null; click(root, 'Alles');
+      assert.ok(root.text.includes('Noch kein Wochenmittel'), 'empty chart (model.empty -> null) shows the note, not zoom buttons');
+      assert.strictEqual(findAll(root, (e) => e.tag === 'button' && /4 Wochen/.test(e.text)).length, 0);
+    } finally { delete /** @type {any} */ (globalThis).TcChart; }
+  });
+
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
   console.log('client_screens: all passed');
 })();
