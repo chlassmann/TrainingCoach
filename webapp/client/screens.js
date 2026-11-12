@@ -374,8 +374,8 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string}, formDirty:boolean, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
-    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, formDirty: false, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
+    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
+    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
     /** @param {string} k @returns {any} */
@@ -852,14 +852,29 @@ var TcScreens = (function () {
       if (c) return { weights: DAY_LABELS.map(function (_d, i) { return s((c.weights || [])[i]); }), waist: s(c.waist), arm: s(c.arm), thigh: s(c.thigh), kcal: s(c.kcal), protein: s(c.protein), photo: !!c.photo, note: c.note || '' };
       return { weights: DAY_LABELS.map(function () { return ''; }), waist: '', arm: '', thigh: '', kcal: '', protein: '', photo: false, note: '' };
     }
+    /** P13: weekly means as TcChart line (zoom 4 weeks / all, period anchored at the latest value) above the list of weeks. @param {any[]} hist @returns {any[]} */
+    function verlaufKids(hist) {
+      /** @type {any[]} */ var kids = [];
+      var C = /** @type {any} */ (globalThis).TcChart;
+      var doc = /** @type {any} */ (globalThis).document;
+      var svg = C ? C.render(doc, { points: hist.map(function (/** @type {any} */ w) { return { x: w.weekStart, y: w.mean }; }), periodDays: st.chartDays || null, unit: 'kg', label: 'Wochenmittel Körpergewicht' }) : null;
+      if (svg) {
+        kids.push(h('div', { style: 'display:flex;gap:8px;margin:0 0 6px;' }, [[28, '4 Wochen'], [0, 'Alles']].map(function (/** @type {any} */ z) {
+          var on = (st.chartDays || 0) === z[0];
+          return h('button', { type: 'button', 'aria-pressed': on ? 'true' : 'false', style: on ? BTN_ON : BTN, onclick: function () { st.chartDays = z[0]; render(); } }, z[1]);
+        })));
+        kids.push(h('div', { style: 'margin:0 0 8px;' }, [svg]));
+      } else if (C && hist.length) kids.push(note('Noch kein Wochenmittel (mindestens 4 Wiegungen pro Woche).'));
+      return kids.concat(hist.map(function (/** @type {any} */ w) {
+        return h('div', { style: 'display:flex;justify-content:space-between;min-height:32px;' }, [h('span', null, deDate(w.weekStart)),
+          h('span', null, w.mean != null ? fmtNum(w.mean) + ' kg' : 'kein Urteil (' + w.count + ' Wiegungen)')]);
+      }));
+    }
     function renderKoerper() {
       if (ctx.shotOwnsBody) { // the Körper section (TcShot) is the only weekly-package form and writer: a second full-replace writer would wipe fields
         var hist0 = (st.body && st.body.history) || [];
         var k0 = external ? [] : [note('Das Wochenpaket (Gewichte, Umfänge, Ernährung) trägst du im Abschnitt „Körper“ ein, nicht hier.')];
-        if (hist0.length) k0.push(card('Verlauf (Wochenmittel)', hist0.map(function (/** @type {any} */ w) {
-          return h('div', { style: 'display:flex;justify-content:space-between;min-height:32px;' }, [h('span', null, deDate(w.weekStart)),
-            h('span', null, w.mean != null ? fmtNum(w.mean) + ' kg' : 'kein Urteil (' + w.count + ' Wiegungen)')]);
-        })));
+        if (hist0.length) k0.push(card('Verlauf (Wochenmittel)', verlaufKids(hist0)));
         return k0;
       }
       if (!st.form) st.form = blankForm();
@@ -896,10 +911,7 @@ var TcScreens = (function () {
       if (st.msg) kids.push(note(st.msg, '#1f7a3a'));
       kids.push(h('button', { type: 'button', style: chk.errors.length || chk.empty ? BTN : BTN_ON, disabled: chk.errors.length > 0 || chk.empty, onclick: function () { doSave(false); } }, 'Paket speichern'));
       var hist = (st.body && st.body.history) || [];
-      if (hist.length) kids.push(card('Verlauf (Wochenmittel)', hist.map(function (/** @type {any} */ w) {
-        return h('div', { style: 'display:flex;justify-content:space-between;min-height:32px;' }, [h('span', null, deDate(w.weekStart)),
-          h('span', null, w.mean != null ? fmtNum(w.mean) + ' kg' : 'kein Urteil (' + w.count + ' Wiegungen)')]);
-      })));
+      if (hist.length) kids.push(card('Verlauf (Wochenmittel)', verlaufKids(hist)));
       return kids;
     }
     /** @param {boolean} confirmed */

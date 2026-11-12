@@ -67,15 +67,15 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
   await test('all dist/js/*.html load into ONE browser-like context: every module defined with init, every include present in Index.html', () => {
     const idx = read('Index.html');
     const ctx = vm.createContext({ console, setTimeout, clearTimeout, localStorage: { getItem: () => null, setItem() {}, removeItem() {} } });
-    /** @type {Record<string,string>} */ const globalsOf = { queue: 'TcQueue', runner: 'TcRunner', screens: 'TcScreens', safety: 'TcSafety', shot: 'TcShot', flow: 'TcFlow' };
+    /** @type {Record<string,string>} */ const globalsOf = { queue: 'TcQueue', runner: 'TcRunner', screens: 'TcScreens', safety: 'TcSafety', shot: 'TcShot', flow: 'TcFlow', chart: 'TcChart' };
     for (const f of fs.readdirSync(path.join(DIST, 'js')).sort()) {
       const name = f.replace(/\.html$/, '');
       assert.ok(idx.includes("<?!= include('js/" + name + "') ?>"), f + ' is built but not included by Index.html');
       vm.runInContext(read('js/' + f).replace(/^<script>\r?\n/, '').replace(/<\/script>\r?\n$/, ''), ctx, { filename: f });
     }
     for (const [name, g] of Object.entries(globalsOf)) {
-      const ok = vm.runInContext('typeof ' + g + " !== 'undefined' && typeof " + g + '.' + (name === 'queue' ? 'create' : 'init') + " === 'function'", ctx);
-      assert.ok(ok, g + ' missing or without ' + (name === 'queue' ? 'create' : 'init'));
+      const ok = vm.runInContext('typeof ' + g + " !== 'undefined' && typeof " + g + '.' + (name === 'queue' ? 'create' : name === 'chart' ? 'render' : 'init') + " === 'function'", ctx);
+      assert.ok(ok, g + ' missing or without ' + (name === 'queue' ? 'create' : name === 'chart' ? 'render' : 'init'));
     }
   });
   await test('all dist/*.gs load into ONE Apps Script-like global scope without redeclaration errors', () => {
