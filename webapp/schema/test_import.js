@@ -82,7 +82,7 @@ const phRow = php.rows[0].slice();
 phRow[phCols.indexOf('Created_At')] = 'stamped by app'; phRow[phCols.indexOf('Rev')] = 99;
 assert.deepStrictEqual(planImport(ph, phcsv, { [php.keys[0]]: phRow }).changed, [], 'ts and Rev are not content changes');
 
-// Wiring of admin_importCsv (Apps Script globals stubbed, run in a vm): duplicate CSV names write nothing; a changed Sheet row is listed and not overwritten.
+// Wiring of adminImportCsv_ (Apps Script globals stubbed, run in a vm): duplicate CSV names write nothing; a changed Sheet row is listed and not overwritten.
 const vm = require('vm');
 const importSrc = fs.readFileSync(path.join(__dirname, 'importCsv.js'), 'utf8');
 function runAdmin(src, order, files, sheetRows, dryRun) {
@@ -99,7 +99,7 @@ function runAdmin(src, order, files, sheetRows, dryRun) {
   };
   vm.createContext(ctx);
   vm.runInContext(src, ctx);
-  const report = vm.runInContext(`admin_importCsv('F', ${JSON.stringify({ dryRun, order })})`, ctx);
+  const report = vm.runInContext(`adminImportCsv_('F', ${JSON.stringify({ dryRun, order })})`, ctx);
   return { report, writes };
 }
 const csvFile = (text) => ({ getBlob: () => ({ getDataAsString: () => text }) });
@@ -117,7 +117,7 @@ assert.deepStrictEqual(JSON.parse(JSON.stringify(dry.report.tabs.Principles.chan
 assert.strictEqual(dry.writes.length, 0, 'dry run writes nothing');
 const real = runAdmin(importSrc, ['Principles'], pFiles, pSheet, false);
 assert.deepStrictEqual(real.writes, [{ tab: 'Principles', rows: pCsvRows.length - 2 }], 'apply appends only the missing rows, never the changed row');
-console.log('admin_importCsv wiring OK');
+console.log('adminImportCsv_ wiring OK');
 
 // Review F3: keys that name Object.prototype members must not look like existing rows.
 const protoSpec = { tab: 'X', key: 'K', columns: [{ name: 'K', type: 'text' }, { name: 'T', type: 'text' }] };
@@ -126,7 +126,7 @@ assert.strictEqual(planImport(protoSpec, 'K,T\nconstructor,a\nvalueOf,b', {}).ro
 // Review F2: a multi-line cell is not a change when the Sheet holds the same text with LF newlines.
 assert.deepStrictEqual(planImport(protoSpec, 'K,T\nk1,"a\r\nb"', { k1: ['k1', 'a\nb'] }).changed, [], 'CRLF in CSV vs LF in Sheet is not a change');
 
-// Review F1: a duplicate in one tab blocks the write for every tab, and PLAN_IMPORT_ORDER runs through admin_importCsv.
+// Review F1: a duplicate in one tab blocks the write for every tab, and PLAN_IMPORT_ORDER runs through adminImportCsv_.
 const exText = fs.readFileSync(path.join(out, 'Exercises.csv'), 'utf8');
 const mixed = runAdmin(importSrc, ['Gyms', 'Exercises'], { 'Gyms.csv': [csvFile(gymsText)], 'Exercises.csv': [csvFile(exText), csvFile(exText)] }, {}, false);
 assert.ok(mixed.report.errors.some((e) => e.includes('2 files named Exercises.csv')), 'second tab duplicate reported');
@@ -152,3 +152,15 @@ const routingDry = runAdmin(importSrc, ROUTING_IMPORT_ORDER, { 'ModelRouting.csv
 assert.deepStrictEqual(JSON.parse(JSON.stringify(routingDry.report.errors)), [], 'routing dry run has no errors');
 assert.deepStrictEqual(Object.keys(JSON.parse(JSON.stringify(routingDry.report.tabs))), ['ModelRouting'], 'routing order runs only ModelRouting');
 console.log('routing import OK');
+
+// P22: google.script.run can call every global function whose name does not end in "_". Admin functions that take arguments (folder id, options) must be private.
+{
+  const dirs = [__dirname, path.join(__dirname, 'kit'), path.join(__dirname, '..', 'server')];
+  const pub = [];
+  for (const d of dirs) for (const f of fs.readdirSync(d)) {
+    if (!/\.(gs|js)$/.test(f)) continue;
+    for (const m of fs.readFileSync(path.join(d, f), 'utf8').matchAll(/^\s*(?:function\s+|(?:var|let|const)\s+)(admin[A-Za-z0-9_]*)\s*(?:\(|=\s*function)/gm)) if (!m[1].endsWith('_')) pub.push(f + ':' + m[1]);
+  }
+  assert.deepStrictEqual(pub, [], 'admin functions must be private (name ends with _): ' + pub.join(', '));
+  console.log('P22 admin functions private OK');
+}

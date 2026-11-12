@@ -1,6 +1,6 @@
 # MIG-35 user checks (live Sheet), stand 11.11.2026
 
-Import (`admin_importCsv`) liest `<Tab>.csv` aus dem Drive-Ordner `IMPORT_FOLDER_ID` (in `Code.gs` setzen), überspringt vorhandene Keys und aktualisiert nie. Gym_Item_ID = `GI_<gym>_<slug>`. `importPlanDryRun`/`importPlanApply` stehen erst in `webapp/schema/kit/Code.gs` ab Commit b1c3e78; ein früher eingefügter Apps-Script-Code kennt sie nicht (siehe Schritt 0).
+Import (`adminImportCsv_`) liest `<Tab>.csv` aus dem Drive-Ordner `IMPORT_FOLDER_ID` (in `Code.gs` setzen), überspringt vorhandene Keys und aktualisiert nie. Gym_Item_ID = `GI_<gym>_<slug>`. `importPlanDryRun`/`importPlanApply` stehen erst in `webapp/schema/kit/Code.gs` ab Commit b1c3e78; ein früher eingefügter Apps-Script-Code kennt sie nicht (siehe Schritt 0).
 
 0. Die Funktionen `importPlanDryRun`/`importPlanApply` stehen nur in der Datei `webapp/schema/kit/Code.gs` des Repos (Test-Kit, nicht in `webapp/server/*.gs`). Im Apps-Script-Projekt, das das Live-Sheet kennt (Script Property `TEST_SS_ID` oder `SHEET_ID` gesetzt), per `+` > Skript eine neue Datei `Code` anlegen und den kompletten Inhalt von `webapp/schema/kit/Code.gs` einfügen (50 KB; Datei in VS Code öffnen, alles kopieren). In `Code.gs` `IMPORT_FOLDER_ID` setzen, speichern, Drive-Scope neu autorisieren. Kollidiert ein Name mit `webapp/server/*.gs` (Fehler 'already been declared'), stattdessen ein eigenes Projekt nur für den Import nehmen und `TEST_SS_ID` dort setzen.
 1. Lokal neu bauen: `python -I migration/import_history.py` und `python -I migration/import_plan.py`.

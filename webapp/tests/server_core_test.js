@@ -234,6 +234,21 @@ test('session_finish for unknown Session_ID -> failed + retryable, no update, no
   assert.deepStrictEqual(inBatch.results.map((r) => r.status), ['acked', 'acked']);
 });
 
+test('P21: id-like fields never start with a formula character (CSV/Excel export), screens_core guard equals api_core guard', () => {
+  const start = (/** @type {Record<string, any>} */ over) => ({ opId: 'o1', type: 'session_start', payload: { sessionId: 'S1', date: '2026-11-10', sessionType: 'Pull', gymId: 'gym100', timeBudgetMin: 60, ...over } });
+  for (const bad of ['-23', '-x', '+1', '=1', '@x']) {
+    assert.strictEqual(ApiCore.validateOp(start({ gymId: bad }), schema).ok, false, 'gymId ' + bad);
+    assert.strictEqual(ApiCore.validateOp(start({ sessionId: bad }), schema).ok, false, 'sessionId ' + bad);
+    assert.strictEqual(ApiCore.validateOp(setOp('o1', { slotId: bad }), schema).ok, false, 'slotId ' + bad);
+  }
+  assert.strictEqual(ApiCore.validateOp(setOp('-o1'), schema).ok, false, 'opId');
+  assert.strictEqual(ApiCore.validateOp(setOp('o1', { exerciseId: '-x' }), schema).ok, false, 'exerciseId');
+  assert.strictEqual(ApiCore.validateOp({ opId: 'o1', type: 'readiness', payload: { sleep: 'A', energy: 2, date: '2026-11-10', sessionId: '-s' } }, schema).ok, false, 'readiness sessionId');
+  assert.ok(ApiCore.validateOp(start({ gymId: 'gym_100-b' }), schema).ok); // inner dash stays legal
+  const SC = require('../server/screens_core.js');
+  for (const s of ['=1+1', '+1', '-2', '@x', '	=1', ' =1', 'Bank', '', null]) assert.strictEqual(SC.safeText(s, 200), ApiCore.safeText(s, 200), String(s));
+});
+
 test('textColumns: TYPED_COLUMNS matches tabs.json (id/enum/text -> plain text, others typed)', () => {
   for (const tab of Object.keys(ApiCore.TYPED_COLUMNS)) {
     const spec = tabs.tabs.find((/** @type {{tab:string}} */ t) => t.tab === tab);

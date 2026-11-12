@@ -226,7 +226,7 @@ var ScreensCore = (function () {
       history: weeks.slice(0, 8).map(function (w) { return { weekStart: w.weekStart, mean: w.mean, count: w.count, waist: w.waist, arm: w.arm, thigh: w.thigh, kcal: w.kcal, protein: w.protein }; }) };
   }
 
-  return { FALLBACK_GROUPS: FALLBACK_GROUPS, groupStatus: groupStatus, weekVolumeView: weekVolumeView, validateBodyWeek: validateBodyWeek, planBodyWeek: planBodyWeek,
+  return { safeText: safeText, FALLBACK_GROUPS: FALLBACK_GROUPS, groupStatus: groupStatus, weekVolumeView: weekVolumeView, validateBodyWeek: validateBodyWeek, planBodyWeek: planBodyWeek,
     weeklyMean: weeklyMean, latestBodyWeeks: latestBodyWeeks, bodyState: bodyState, num: num };
 })();
 

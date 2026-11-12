@@ -12,7 +12,7 @@ fs.mkdirSync(path.join(dir, 'kit'), { recursive: true });
 fs.writeFileSync(path.join(dir, 'kit', 'Code.gs'), code);
 fs.writeFileSync(path.join(dir, 'kit', 'appsscript.json'), JSON.stringify({
   timeZone: 'Europe/Berlin', exceptionLogging: 'STACKDRIVER', runtimeVersion: 'V8',
-  // explicit: DriveApp (admin_importCsv) needs drive.readonly; without it the editor run fails with "Berechtigungen reichen nicht aus"
+  // explicit: DriveApp (adminImportCsv_) needs drive.readonly; without it the editor run fails with "Berechtigungen reichen nicht aus"
   oauthScopes: ['https://www.googleapis.com/auth/spreadsheets', 'https://www.googleapis.com/auth/drive.readonly']
 }, null, 2));
 console.log('wrote kit/Code.gs', code.length, 'bytes');
