@@ -10,7 +10,6 @@
 var TcPicker = (function () {
   'use strict';
   var LS_CAT = 'tc.formcatalog.v2'; // v2: catalogue carries typeAliases/weekdaySplit
-  var MAX_LIST = 40;
   /** @type {any} */ var cat = null;
   /** @type {Promise<any>|null} */ var memo = null;
   var FAIL_TTL_MS = 60000;
@@ -57,6 +56,22 @@ var TcPicker = (function () {
       return toks.every(function (t) { return hay.indexOf(t) >= 0; });
     }).map(function (/** @type {any} */ e) { return { exerciseId: String(e.exerciseId), name: String(e.name), missing: !!(gym && e.availableAt && e.availableAt[gym] === false) }; });
   }
+  /**
+   * Dropdown model of the exercise picker: a placeholder, then the filtered exercises (value = exerciseId, label marks a missing gym).
+   * @param {any} c catalogue @param {{type?:string, gym?:string, all?:boolean, q?:string}} o @returns {{options:Array<{value:string,label:string}>}}
+   */
+  function selectModel(c, o) {
+    var opts = [{ value: '', label: 'Übung wählen …' }];
+    filterExercises(c, o).forEach(function (x) { opts.push({ value: x.exerciseId, label: x.name + (x.missing ? ' (nicht in diesem Gym)' : '') }); });
+    return { options: opts };
+  }
+  /** Swaps item i with its neighbour (d = -1 up, +1 down) in place. @param {any[]} a @param {number} i @param {number} d @returns {boolean} true when it moved */
+  function moveItem(a, i, d) {
+    var j = i + d;
+    if (!Array.isArray(a) || i < 0 || i >= a.length || j < 0 || j >= a.length) return false;
+    var t = a[i]; a[i] = a[j]; a[j] = t;
+    return true;
+  }
   /** Template lines for type + gym (gym table, else generic). @param {any} c @param {string} type @param {string} gym @returns {Array<{exerciseId:string,name:string,sets:number,reps:number|null}>|null} */
   function templateFor(c, type, gym) {
     var t = c && c.templates; var k = typeKeyIn(type, c);
@@ -102,13 +117,13 @@ var TcPicker = (function () {
   function reset(c) { cat = c || null; memo = null; failedAt = 0; lastErr = ''; }
 
   /**
-   * Picker widget. o = { catalog():any, type():string, gym():string, onPick({name, exerciseId, free}), doc? }.
-   * Search + filtered list (max 40, newest tap picks), toggle "alle Übungen", "Andere…" = free text. @param {HTMLElement} el @param {any} o
+   * Picker widget: a dropdown of the exercises matching session type + gym (selectModel), a checkbox "alle Übungen" that widens the list, and
+   * "Andere …" = free text. o = { catalog():any, type():string, gym():string, onPick({name, exerciseId, free}), doc? }. @param {HTMLElement} el @param {any} o
    * @returns {{refresh:()=>void}}
    */
   function mount(el, o) {
     var doc = o.doc || /** @type {any} */ (globalThis).document;
-    var st = { q: '', all: false, other: false, free: '' };
+    var st = { all: false, other: false, free: '' };
     /** @param {string} tag @param {Record<string,any>|null} a @param {Array<any>|string} [kids] @returns {any} */
     function h(tag, a, kids) {
       var n = doc.createElement(tag); var at = a || {};
@@ -120,42 +135,45 @@ var TcPicker = (function () {
       return n;
     }
     var BTN = 'min-height:44px;font-size:16px;padding:6px 12px;border-radius:10px;border:1px solid #6c757d;background:#fff;color:#101418;margin:0 6px 6px 0;';
-    var BTN_ON = 'min-height:44px;font-size:16px;padding:6px 12px;border-radius:10px;border:2px solid #101418;background:#101418;color:#fff;font-weight:700;margin:0 6px 6px 0;';
-    var listBox = h('div', { class: 'tcp-list', style: 'margin:6px 0;' });
+    var SEL = 'min-height:44px;font-size:17px;padding:4px 8px;width:100%;box-sizing:border-box;margin:4px 0;';
+    var selBox = h('div', { class: 'tcp-list', style: 'margin:6px 0;' });
     var otherBox = h('div', { class: 'tcp-other', style: 'margin:6px 0;' });
-    var allBtn = h('button', { type: 'button', class: 'tcp-all', 'aria-pressed': 'false', style: BTN, onclick: function () { st.all = !st.all; refresh(); } }, 'alle Übungen');
-    var otherBtn = h('button', { type: 'button', class: 'tcp-other-btn', 'aria-pressed': 'false', style: BTN, onclick: function () { st.other = !st.other; refresh(); } }, 'Andere…');
-    var search = h('input', { type: 'text', class: 'tcp-q', autocomplete: 'off', placeholder: 'Übung suchen', 'aria-label': 'Übung suchen', style: 'min-height:44px;font-size:17px;padding:4px 8px;width:100%;box-sizing:border-box;',
-      oninput: function (/** @type {any} */ ev) { st.q = String(ev && ev.target ? ev.target.value : ''); refreshList(); } });
-    var freeInp = h('input', { type: 'text', class: 'tcp-free', autocomplete: 'off', placeholder: 'Name der Übung (Freitext)', 'aria-label': 'Name der Übung (Freitext)', style: 'min-height:44px;font-size:17px;padding:4px 8px;width:100%;box-sizing:border-box;',
+    var allChk = h('input', { type: 'checkbox', class: 'tcp-all', 'aria-label': 'alle Übungen anzeigen', onchange: function (/** @type {any} */ ev) { st.all = !!(ev && ev.target && ev.target.checked); refreshList(); } });
+    var otherChk = h('input', { type: 'checkbox', class: 'tcp-other-btn', 'aria-label': 'Andere Übung (Freitext)', onchange: function (/** @type {any} */ ev) { st.other = !!(ev && ev.target && ev.target.checked); refresh(); } });
+    var freeInp = h('input', { type: 'text', class: 'tcp-free', autocomplete: 'off', placeholder: 'Name der Übung (Freitext)', 'aria-label': 'Name der Übung (Freitext)', style: 'min-height:44px;font-size:17px;padding:4px 8px;width:100%;box-sizing:border-box;margin:4px 0;',
       oninput: function (/** @type {any} */ ev) { st.free = String(ev && ev.target ? ev.target.value : ''); } });
     var freeBtn = h('button', { type: 'button', class: 'tcp-free-ok', style: BTN, onclick: function () { var v = st.free.trim(); if (v) o.onPick({ name: v, exerciseId: '', free: true }); } }, 'Name übernehmen');
-    el.appendChild(search); el.appendChild(h('div', { style: 'margin:6px 0 0;' }, [allBtn, otherBtn])); el.appendChild(listBox); el.appendChild(otherBox);
+    el.appendChild(selBox);
+    el.appendChild(h('div', { style: 'margin:6px 0 0;display:flex;gap:16px;flex-wrap:wrap;font-size:15px;' }, [
+      h('label', { style: 'display:flex;align-items:center;gap:6px;min-height:44px;' }, [allChk, 'alle Übungen']),
+      h('label', { style: 'display:flex;align-items:center;gap:6px;min-height:44px;' }, [otherChk, 'Andere …'])]));
+    el.appendChild(otherBox);
     /** @param {any} n */
     function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
     function refreshList() {
-      clear(listBox);
+      clear(selBox);
       var c = o.catalog();
-      if (!c) { var er = error(); listBox.appendChild(h('p', { style: 'color:' + (er ? '#a33' : '#47515A') + ';font-size:14px;margin:4px 0;' }, er ? 'Übungsliste nicht geladen: ' + er + '. „Andere…“ für Freitext.' : 'Übungsliste wird geladen … oder „Andere…“ für Freitext.')); return; }
-      var type = o.type(), gym = o.gym();
-      var l = filterExercises(c, { type: type, gym: gym, all: st.all, q: st.q });
-      l.slice(0, MAX_LIST).forEach(function (x) {
-        listBox.appendChild(h('button', { type: 'button', class: 'tcp-ex', 'aria-label': x.name + (x.missing ? ' (nicht in diesem Gym)' : ''), style: BTN, onclick: function () { o.onPick({ name: x.name, exerciseId: x.exerciseId, free: false }); } }, x.name + (x.missing ? ' ⚠' : '')));
-      });
-      if (l.length > MAX_LIST) listBox.appendChild(h('p', { style: 'color:#47515A;font-size:14px;margin:4px 0;' }, (l.length - MAX_LIST) + ' weitere: Suche eingrenzen.'));
-      if (!l.length) listBox.appendChild(h('p', { style: 'color:#47515A;font-size:14px;margin:4px 0;' }, st.all ? 'Keine Treffer. „Andere…“ nimmt einen freien Namen.' : 'Keine Treffer für diese Einheit und dieses Gym. „alle Übungen“ oder „Andere…“ wählen.'));
+      if (!c) { var er = error(); selBox.appendChild(h('p', { style: 'color:' + (er ? '#a33' : '#47515A') + ';font-size:14px;margin:4px 0;' }, er ? 'Übungsliste nicht geladen: ' + er + '. „Andere …“ für Freitext.' : 'Übungsliste wird geladen … „Andere …“ geht auch ohne.')); return; }
+      var m = selectModel(c, { type: o.type(), gym: o.gym(), all: st.all });
+      var sel = h('select', { class: 'tcp-select', 'aria-label': 'Übung wählen', style: SEL, onchange: function (/** @type {any} */ ev) {
+        var id = String(ev && ev.target ? ev.target.value : ''); if (!id) return;
+        var ex = (c.exercises || []).filter(function (/** @type {any} */ e) { return String(e.exerciseId) === id; })[0];
+        o.onPick({ name: ex ? String(ex.name) : id, exerciseId: id, free: false });
+        if (ev && ev.target) ev.target.value = ''; // back to the placeholder: picking the same exercise again fires change again
+      } }, m.options.map(function (x) { return h('option', { value: x.value }, x.label); }));
+      selBox.appendChild(sel);
+      if (m.options.length < 2) selBox.appendChild(h('p', { style: 'color:#47515A;font-size:14px;margin:4px 0;' }, st.all ? 'Keine Übungen im Katalog. „Andere …“ nimmt einen freien Namen.' : 'Keine Treffer für diese Einheit und dieses Gym. „alle Übungen“ zeigt den ganzen Katalog.'));
     }
     function refresh() {
-      allBtn.setAttribute('aria-pressed', String(st.all)); allBtn.setAttribute('style', st.all ? BTN_ON : BTN);
-      otherBtn.setAttribute('aria-pressed', String(st.other)); otherBtn.setAttribute('style', st.other ? BTN_ON : BTN);
+      allChk.checked = st.all; otherChk.checked = st.other;
       clear(otherBox);
-      if (st.other || !o.catalog()) { otherBox.appendChild(freeInp); otherBox.appendChild(freeBtn); otherBox.appendChild(h('p', { style: 'color:#47515A;font-size:14px;margin:4px 0;' }, 'Neu – Zuordnung später: wird so gespeichert, wie du es schreibst, und zählt erst nach der Zuordnung zum Wochenvolumen.')); }
+      if (st.other || !o.catalog()) { otherBox.appendChild(freeInp); otherBox.appendChild(freeBtn); otherBox.appendChild(h('p', { style: 'color:#47515A;font-size:14px;margin:4px 0;' }, 'Neu – Zuordnung später: wird so gespeichert, wie du es schreibst; zählt erst nach der Zuordnung zum Wochenvolumen.')); }
       refreshList();
     }
     refresh();
     return { refresh: refresh };
   }
 
-  return { load: load, get: get, reset: reset, error: error, mount: mount, stKey: stKey, typeKey: typeKey, weekdayType: weekdayType, FALLBACK: FALLBACK, filterExercises: filterExercises, templateFor: templateFor, lastWeights: lastWeights };
+  return { selectModel: selectModel, moveItem: moveItem, load: load, get: get, reset: reset, error: error, mount: mount, stKey: stKey, typeKey: typeKey, weekdayType: weekdayType, FALLBACK: FALLBACK, filterExercises: filterExercises, templateFor: templateFor, lastWeights: lastWeights };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcPicker;

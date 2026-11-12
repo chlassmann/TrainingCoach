@@ -58,6 +58,15 @@ function buttons(n) { return n.children.reduce((/** @type {any[]} */ a, /** @typ
 /** @param {any} n @returns {string} */
 function textOf(n) { return n.textContent; }
 /** @param {any} root @param {string} text tap the button with exactly this text */
+/** @param {any} n @returns {any[]} all descendant selects */
+function selects(n) { return n.children.reduce((/** @type {any[]} */ a, /** @type {any} */ c) => a.concat(c.tag === 'select' ? [c] : [], selects(c)), []); }
+/** Picks an option of the select with this aria-label by its visible text. @param {any} root @param {string} label @param {string} optText */
+function choose(root, label, optText) {
+  const sel = selects(root).find((x) => x.attrs['aria-label'] === label); assert.ok(sel, 'select not found: ' + label);
+  const opt = sel.children.find((/** @type {any} */ o) => textOf(o) === optText); assert.ok(opt, 'option not found: ' + optText + ' in ' + sel.children.map(textOf).join('|'));
+  sel.value = opt.value; (sel.listeners.change[0])({ target: sel });
+}
+/** @param {any} root @param {string} text */
 function tap(root, text) { const b = buttons(root).find((x) => textOf(x) === text); assert.ok(b, 'button not found: ' + text); (b.listeners.click[0])(); }
 
 /**
@@ -171,16 +180,18 @@ test('step 1: Los stays disabled until readiness, gym and time are chosen; the h
 test('step 1 view: gym and time chips are buttons with aria-pressed that follow the answers; "Anderes Gym" is offered; chips stop at the day cap', () => {
   const w = wire(); w.flow.start();
   const labels = () => buttons(w.sroot).map(textOf);
-  assert.ok(labels().includes('Anderes Gym'), labels().join('|'));
+  const gymSel = () => selects(w.sroot).find((x) => x.attrs['aria-label'] === 'Gym'); assert.ok(gymSel(), 'gym is a dropdown');
+  assert.ok(gymSel().children.map(textOf).includes('Anderes Gym'), gymSel().children.map(textOf).join('|'));
+  assert.ok(!labels().includes('Anderes Gym'), 'no gym chips any more');
   assert.ok(labels().includes('45 Min') && labels().includes('60 Min') && !labels().includes('75 Min'), 'Tuesday: chips up to 60');
   assert.strictEqual(buttons(w.sroot).filter((b) => b.attrs['aria-pressed'] === 'true').length, 0, 'nothing selected before answering');
   tap(w.sroot, '45 Min');
   assert.strictEqual(w.flow.answers().bud, 45);
   assert.strictEqual(buttons(w.sroot).find((b) => textOf(b) === '45 Min').attrs['aria-pressed'], 'true');
   assert.strictEqual(buttons(w.sroot).find((b) => textOf(b) === '60 Min').attrs['aria-pressed'], 'false');
-  const gymBtn = buttons(w.sroot).find((b) => textOf(b) === 'B'); assert.ok(gymBtn, labels().join('|')); gymBtn.listeners.click[0]();
+  choose(w.sroot, 'Gym', 'B');
   assert.strictEqual(w.flow.answers().gym, 'GYM_b');
-  assert.strictEqual(buttons(w.sroot).find((b) => textOf(b) === 'B').attrs['aria-pressed'], 'true');
+  assert.ok('selected' in gymSel().children.find((/** @type {any} */ o) => textOf(o) === 'B').attrs, 'the chosen gym is the selected option');
 });
 test('session_start carries the step-1 gym and budget and passes ApiCore.validateOp once everything is answered', async () => {
   const w = wire(); w.flow.start();
@@ -210,7 +221,8 @@ test('answers are per day: yesterday\'s gym/time are not reused; today\'s surviv
 
 test('review(7): the "Anderes Gym" input keeps its node and typed text across refreshes; a button commits it (no blur/change race that eats the tap)', () => {
   const w = wire(); w.flow.start();
-  tap(w.sroot, 'Anderes Gym');
+  w.flow.setGym('GYM_a'); choose(w.sroot, 'Gym', 'Anderes Gym');
+  assert.strictEqual(w.flow.answers().gym, null, 'choosing "Anderes Gym" clears the answer (the box must not show a gym the state does not hold)');
   /** @param {any} n @returns {any} */
   const findInput = (n) => (n.tag === 'input' ? n : n.children.map(findInput).find(Boolean));
   const inp = findInput(w.sroot); assert.ok(inp, 'input shown');
@@ -220,7 +232,8 @@ test('review(7): the "Anderes Gym" input keeps its node and typed text across re
   assert.strictEqual(w.flow.answers().gym, null, 'typing alone does not answer');
   inp.value = 'bad id!'; tap(w.sroot, 'Gym übernehmen'); assert.strictEqual(w.flow.answers().gym, null); assert.ok(textOf(w.sroot).includes('Nur Buchstaben'));
   inp.value = 'GYM_neu'; tap(w.sroot, 'Gym übernehmen'); assert.strictEqual(w.flow.answers().gym, 'GYM_neu');
-  assert.ok(buttons(w.sroot).some((b) => textOf(b) === 'Neu' && b.attrs['aria-pressed'] === 'true'), 'new gym shown as a selected chip');
+  const gs = selects(w.sroot).find((x) => x.attrs['aria-label'] === 'Gym');
+  assert.ok('selected' in gs.children.find((/** @type {any} */ o) => textOf(o) === 'Neu').attrs, 'new gym shown as the selected option');
 });
 test('review(9): the gym id pattern and storage key exist once (runner exports them, flow uses them)', () => {
   const R = /** @type {any} */ (TcRunner);

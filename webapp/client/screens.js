@@ -279,6 +279,16 @@ var TcScreens = (function () {
     f.type = nt; if (!nt) f.exs = [];
     return '';
   }
+  /** Options of a Nachtrag dropdown: a current value that is not in the list (empty type on Di/Do, no gym yet) gets a "wählen …" placeholder, so the box never shows a value the form does not hold. @param {Array<[string,string]>} opts @param {string} cur @returns {Array<[string,string]>} */
+  function ddOptions(opts, cur) {
+    return opts.some(function (o) { return o[0] === cur; }) ? opts : /** @type {Array<[string,string]>} */ ([['', 'wählen …']]).concat(opts);
+  }
+  /** Reorders the exercises of the Nachtrag form (d = -1 up, +1 down); the order in the saved sets (exerciseOrder) follows. @param {any} f @param {number} xi @param {number} d @returns {boolean} true when it moved */
+  function moveRetroExercise(f, xi, d) {
+    if (!picker().moveItem(f.exs, xi, d)) return false;
+    f.dirty = true;
+    return true;
+  }
   /** "Satz +": the new set starts with the previous set's weight, reps and RIR. @param {{w:string,r:string,i:string}|undefined} last @returns {{w:string,r:string,i:string}} */
   function nextRetroSet(last) { return { w: last ? last.w : '', r: last ? last.r : '', i: last ? last.i : '' }; }
 
@@ -665,7 +675,7 @@ var TcScreens = (function () {
     /** A late catalogue must not rebuild the form under the user's fingers: while a text field has focus, redraw after it loses focus (search text and caret survive). */
     function renderWhenIdle() {
       var doc = /** @type {any} */ (globalThis).document, ae = doc && doc.activeElement;
-      var typing = ae && /^(INPUT|TEXTAREA)$/i.test(String(ae.tagName || '')) && root.contains && root.contains(ae);
+      var typing = ae && /^(INPUT|TEXTAREA|SELECT)$/i.test(String(ae.tagName || '')) && root.contains && root.contains(ae);
       if (!typing) { render(); return; }
       ae.addEventListener('blur', function () { if (st.hist.add) render(); }, { once: true });
     }
@@ -717,8 +727,12 @@ var TcScreens = (function () {
         return h('label', { style: 'display:flex;flex-direction:column;font-size:14px;gap:2px;' }, [label,
           h('input', { type: 'text', inputmode: mode, value: f[key], 'aria-label': label, style: 'min-height:44px;font-size:17px;width:' + w + 'px;padding:4px 8px;', oninput: function (/** @type {any} */ ev) { f[key] = ev.target.value; } })]);
       };
-      var chip = function (/** @type {string} */ label, /** @type {boolean} */ on, /** @type {() => void} */ fn) {
-        return h('button', { type: 'button', 'aria-pressed': on ? 'true' : 'false', style: on ? BTN_ON : BTN, onclick: fn }, label);
+      /** Dropdown: opts = [value,label]; onchange gets the chosen value. */
+      var dd = function (/** @type {string} */ label, /** @type {Array<[string,string]>} */ opts0, /** @type {string} */ cur, /** @type {(v:string)=>void} */ fn) {
+        var opts = ddOptions(opts0, cur);
+        return h('label', { style: 'display:flex;flex-direction:column;font-size:14px;gap:2px;flex:1;min-width:140px;' }, [label,
+          h('select', { 'aria-label': label, style: 'min-height:44px;font-size:17px;padding:4px 8px;', onchange: function (/** @type {any} */ ev) { fn(String(ev && ev.target ? ev.target.value : '')); } },
+            opts.map(function (/** @type {[string,string]} */ o) { return h('option', { value: o[0], selected: o[0] === cur }, o[1]); }))]);
       };
       var dateBox = h('label', { style: 'display:flex;flex-direction:column;font-size:14px;gap:2px;' }, ['Datum',
         h('input', { type: 'date', min: bounds.min, max: bounds.max, value: f.date, 'aria-label': 'Datum', style: 'min-height:44px;font-size:17px;padding:4px 8px;', onchange: function (/** @type {any} */ ev) {
@@ -738,11 +752,9 @@ var TcScreens = (function () {
           h('button', { type: 'button', style: BTN, onclick: function () { f.ask = null; render(); } }, f.ask.no)])]) : null;
       var kids = [h('strong', null, 'Einheit nachtragen'), askBox, note('Für eine Einheit, die du nicht live erfasst hast. Heutige Einheit und Plan bleiben unberührt.'),
         h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:6px 0;' }, [dateBox, box('Dauer (Min., optional)', 'min', 'numeric', 90)]),
-        h('div', { style: MUTED }, 'Einheitstyp'),
-        h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 8px;' }, RETRO_TYPES.map(function (t) { return chip(t[1], f.type === t[0], function () { f.type = t[0]; f.typeTouched = true; autoPrefill(f); render(); }); })),
-        h('div', { style: MUTED }, 'Gym'),
-        h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 8px;' }, gyms.map(function (g) { return chip(g.label, f.gym === g.id, function () { f.gym = g.id; autoPrefill(f); render(); }); })
-          .concat([chip('Anderes Gym', f.gym === '__other', function () { f.gym = '__other'; render(); })])),
+        h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin:6px 0;' }, [
+          dd('Einheitstyp', RETRO_TYPES.map(function (t) { return /** @type {[string,string]} */ ([t[0], t[1]]); }), f.type, function (v) { f.type = v; f.typeTouched = true; autoPrefill(f); render(); }),
+          dd('Gym', gyms.map(function (g) { return /** @type {[string,string]} */ ([g.id, g.label]); }).concat([/** @type {[string,string]} */ (['__other', 'Anderes Gym'])]), f.gym, function (v) { f.gym = v; if (v !== '__other') autoPrefill(f); render(); })]),
         f.gym === '__other' ? h('div', { style: 'margin:0 0 8px;' }, [box('Gym-ID', 'gymOther', 'text', 200)]) : null];
       f.exs.forEach(function (/** @type {any} */ ex, /** @type {number} */ xi) {
         var alias = /** @type {any} */ (ctx.bootstrap()) && /** @type {any} */ (ctx.bootstrap()).exerciseAlias;
@@ -750,22 +762,24 @@ var TcScreens = (function () {
         var known = !!ex.exerciseId || (!!nm && alias && Object.prototype.hasOwnProperty.call(alias, nm.toLowerCase()));
         kids.push(h('div', { style: 'margin:10px 0 4px;padding:8px;background:#f4f6fa;border-radius:8px;' }, [
           h('div', { style: 'display:flex;align-items:center;gap:8px;' }, [h('strong', { style: 'flex:1;' }, 'Übung ' + (xi + 1) + ': ' + nm),
+            h('button', { type: 'button', style: BTN, disabled: xi === 0, 'aria-label': 'Übung ' + (xi + 1) + ' nach oben', onclick: function () { if (moveRetroExercise(f, xi, -1)) render(); } }, '↑'),
+            h('button', { type: 'button', style: BTN, disabled: xi === f.exs.length - 1, 'aria-label': 'Übung ' + (xi + 1) + ' nach unten', onclick: function () { if (moveRetroExercise(f, xi, 1)) render(); } }, '↓'),
             h('button', { type: 'button', style: BTN, 'aria-label': 'Übung ' + (xi + 1) + ' entfernen', onclick: function () { f.exs.splice(xi, 1); f.dirty = true; render(); } }, 'Entfernen')]),
           nm && !known ? note('Neu – Zuordnung später: wird so gespeichert, wie du es schreibst, und zählt erst nach der Zuordnung zum Wochenvolumen.') : null,
         ].concat(ex.sets.map(function (/** @type {any} */ s, /** @type {number} */ si) {
           var cell = function (/** @type {string} */ label, /** @type {string} */ key, /** @type {string} */ mode) {
             return h('input', { type: 'text', inputmode: mode, value: s[key], placeholder: label, 'aria-label': label + ' Satz ' + (si + 1) + ' Übung ' + (xi + 1), style: 'min-height:44px;font-size:17px;width:78px;padding:4px 8px;', oninput: function (/** @type {any} */ ev) { s[key] = ev.target.value; f.dirty = true; ex.touched = true; } });
           };
-          var rirChips = RIR_CHIPS.map(function (v) {
-            return h('button', { type: 'button', 'aria-pressed': s.i === v ? 'true' : 'false', 'aria-label': 'RIR ' + (v === '' ? 'leer' : v) + ' Satz ' + (si + 1) + ' Übung ' + (xi + 1),
-              style: (s.i === v ? BTN_ON : BTN) + 'min-width:44px;padding:6px 8px;', onclick: function () { s.i = v; s.iFree = false; f.dirty = true; ex.touched = true; render(); } }, v);
-          });
           var freeRir = s.iFree || (s.i !== '' && RIR_CHIPS.indexOf(s.i) < 0);
-          rirChips.push(h('button', { type: 'button', 'aria-pressed': freeRir ? 'true' : 'false', 'aria-label': 'RIR andere Satz ' + (si + 1) + ' Übung ' + (xi + 1), style: (freeRir ? BTN_ON : BTN) + 'padding:6px 10px;', onclick: function () { s.iFree = true; render(); } }, 'andere'));
-          if (freeRir) rirChips.push(cell('RIR (z. B. 0,5)', 'i', 'decimal'));
+          var rirSel = h('select', { 'aria-label': 'RIR Satz ' + (si + 1) + ' Übung ' + (xi + 1), style: 'min-height:44px;font-size:17px;padding:4px 8px;min-width:84px;', onchange: function (/** @type {any} */ ev) {
+            var v = String(ev && ev.target ? ev.target.value : '');
+            if (v === '__free') { s.iFree = true; s.i = ''; } else { s.iFree = false; s.i = v; }
+            f.dirty = true; ex.touched = true; render(); } },
+            [h('option', { value: '', selected: s.i === '' && !freeRir }, 'RIR')].concat(RIR_CHIPS.map(function (v) { return h('option', { value: v, selected: !freeRir && s.i === v }, v); }))
+              .concat([h('option', { value: '__free', selected: !!freeRir }, 'andere …')]));
           return h('div', { style: 'margin:6px 0 0;' }, [
-            h('div', { style: 'display:flex;gap:8px;align-items:center;' }, [h('span', { style: 'min-width:20px;' }, String(si + 1)), cell('Gewicht', 'w', 'decimal'), cell('Wdh.', 'r', 'numeric')]),
-            h('div', { style: 'display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin:4px 0 0 28px;' }, [h('span', { style: MUTED }, 'RIR')].concat(rirChips))]);
+            h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;' }, [h('span', { style: 'min-width:20px;' }, String(si + 1)), cell('Gewicht', 'w', 'decimal'), cell('Wdh.', 'r', 'numeric'), rirSel]
+              .concat(freeRir ? [cell('RIR (z. B. 0,5)', 'i', 'decimal')] : []))]);
         })).concat([h('div', { style: 'margin-top:6px;display:flex;gap:8px;' }, [
           h('button', { type: 'button', style: BTN, onclick: function () { ex.sets.push(nextRetroSet(ex.sets[ex.sets.length - 1])); f.dirty = true; ex.touched = true; render(); } }, 'Satz +'),
           ex.sets.length > 1 ? h('button', { type: 'button', style: BTN, 'aria-label': 'Letzten Satz von Übung ' + (xi + 1) + ' entfernen', onclick: function () { ex.sets.pop(); f.dirty = true; ex.touched = true; render(); } }, 'Satz −') : null,
@@ -967,6 +981,6 @@ var TcScreens = (function () {
     /** @type {((tab:string)=>void)|undefined} */ showTab: undefined,
     /** @type {(()=>string)|undefined} */ bodyDue: undefined,
     checkBody: checkBody, // the one body check: TcShot gets it as ctx.validateBody (drift-tested against ScreensCore.validateBodyWeek)
-    __test: { RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, nextRetroSet: nextRetroSet, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
+    __test: { RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcScreens;

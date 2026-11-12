@@ -136,9 +136,15 @@ var TcFlow = (function () {
       var b = boot(); var a = answers();
       var opts = gymOptions(b, lastGym(), formCatalog());
       if (a.gym && !opts.some(function (o) { return o.id === a.gym; })) opts.push({ id: a.gym, label: gymLabel(a.gym), recent: false });
-      var gymBtns = opts.map(function (o) { return { id: o.id, text: o.label + (o.recent ? ' (zuletzt)' : '') }; });
-      var other = h('button', { type: 'button', 'aria-pressed': String(otherOpen), onclick: function () { otherOpen = !otherOpen; refreshSafety(); } }, 'Anderes Gym');
-      var nodes = [chipGroup('Gym', gymBtns, a.gym, setGym, [other])];
+      var gymSel = h('select', { class: 'fld', id: 'flow-gym', 'aria-label': 'Gym', onchange: function (/** @type {any} */ ev) {
+        var v = String(ev && ev.target ? ev.target.value : '');
+        if (v === '__other') { otherOpen = true; answers().gym = null; save(); preload(); refreshSafety(); return; } // the box shows "Anderes Gym": the state must not keep the old gym
+        if (!v) return;
+        otherOpen = false; setGym(v);
+      } }, [h('option', { value: '', selected: !a.gym && !otherOpen }, 'Gym wählen …')]
+        .concat(opts.map(function (o) { return h('option', { value: o.id, selected: !otherOpen && a.gym === o.id }, o.label + (o.recent ? ' (zuletzt)' : '')); }))
+        .concat([h('option', { value: '__other', selected: otherOpen }, 'Anderes Gym')]));
+      var nodes = [h('div', { class: 'ask', role: 'group', 'aria-label': 'Gym' }, [h('p', { class: 'ask-l' }, 'Gym'), gymSel])];
       if (otherOpen) {
         if (!otherInp) {
           otherInp = h('input', { type: 'text', id: 'flow-gym-other', class: 'fld', autocomplete: 'off', placeholder: 'Gym-ID, z. B. GYM_neu', 'aria-label': 'Gym-ID', value: '' });
@@ -231,7 +237,7 @@ var TcFlow = (function () {
       var P = g.TcPicker; // catalogue once per page in the background; the gym chips redraw from the Gyms sheet when it arrives
       if (P && P.load && typeof ctx.call === 'function') Promise.resolve(P.load(ctx)).then(function () {
         var d = /** @type {any} */ (g).document, ae = d && d.activeElement; // a late catalogue must not redraw under a focused text field (typed text and caret survive): redraw on blur
-        if (ae && /^(INPUT|TEXTAREA)$/i.test(String(ae.tagName || '')) && typeof ae.addEventListener === 'function') ae.addEventListener('blur', function () { refreshSafety(); }, { once: true });
+        if (ae && /^(INPUT|TEXTAREA|SELECT)$/i.test(String(ae.tagName || '')) && typeof ae.addEventListener === 'function') ae.addEventListener('blur', function () { refreshSafety(); }, { once: true });
         else refreshSafety();
       }, function () { /* offline: derived gym chips stay */ });
       if (typeof setInterval === 'function') { var t = /** @type {any} */ (setInterval(nudge, 4000)); if (t && typeof t.unref === 'function') t.unref(); }

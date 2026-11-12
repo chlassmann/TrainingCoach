@@ -21,7 +21,7 @@
  * @typedef {{weightRaw:string, reps:number, rir:number|null, opId:string}} Cell
  * @typedef {{no:number, role:string, status:'pending'|'done'|'skipped', unplanned:boolean, solo:boolean, editing:boolean, corrected:boolean, cells:Cell[]}} Row
  * @typedef {{exerciseId:string, name:string, slotId:string, gymBound:boolean, newDevice:boolean, plateStep:number}} Part
- * @typedef {{kind:'single'|'superset', name:string, tab:string, parts:Part[], unplanned:boolean, unmapped:boolean, assisted:boolean, region:string,
+ * @typedef {{kind:'single'|'superset', order?:number, name:string, tab:string, parts:Part[], unplanned:boolean, unmapped:boolean, assisted:boolean, region:string,
  *   restSec:number, repRange:{min:number,max:number}|null, targetRir:{min:number,max:number}|null, topSet:boolean, note:string, unit:string,
  *   src:string, group:string, knownDevice:boolean, backoff:{weight:number, hint:string}|null, rows:Row[]}} Exercise
  * @typedef {{v:number, sessionId:string, date:string, gymId:string, sessionType:string, blockWeek:number|string, planItemId:string,
@@ -327,15 +327,15 @@ var TcRunner = (function () {
     return { blocked: false, lines: [] };
   }
 
-  /** @param {State} st @param {Exercise} ex @param {number} pi @param {Row} row @param {Cell} _cell @param {number} exIdx @param {Deps} _deps @returns {Record<string,any>} common payload for the set ops */
-  function payloadFor(st, ex, pi, row, _cell, exIdx, _deps) {
+  /** @param {State} st @param {Exercise} ex @param {number} pi @param {Row} row @param {Cell} _cell @param {number} _exIdx @param {Deps} _deps @returns {Record<string,any>} common payload for the set ops */
+  function payloadFor(st, ex, pi, row, _cell, _exIdx, _deps) {
     var part = ex.parts[pi];
     var noteBits = [];
     if (!part.exerciseId) noteBits.push('unmapped');
     if (ex.note) noteBits.push(ex.note);
     /** @type {Record<string,any>} */
     var p = { sessionId: st.sessionId, slotId: part.slotId, date: st.date, setNo: row.no, exerciseId: part.exerciseId, exerciseTyped: part.name, role: row.role,
-      exerciseOrder: exIdx + 1, supersetGroup: ex.kind === 'superset' ? ex.group : '', round: ex.kind === 'superset' ? row.no : '',
+      exerciseOrder: orderOf(st, ex), supersetGroup: ex.kind === 'superset' ? ex.group : '', round: ex.kind === 'superset' ? row.no : '',
       newDevice: part.newDevice, deviation: false, notes: noteBits.join('; '), substitutionOf: '', blockWeek: st.blockWeek };
     return p;
   }
@@ -500,6 +500,28 @@ var TcRunner = (function () {
     st.cur = idx;
     return ex;
   }
+  /** Performed order: an exercise gets its position when its first set is logged or skipped (tabs and "↑/↓" are free, so the tab index is not the order). @param {State} st @param {Exercise} ex @returns {number} 1-based */
+  function orderOf(st, ex) {
+    if (!ex.order) { var mx = 0; st.exercises.forEach(function (e) { if (e.order && e.order > mx) mx = e.order; }); ex.order = mx + 1; }
+    return ex.order;
+  }
+  /** Resume of a session saved by the build that used the tab index: started exercises keep idx+1 (what their sets already carry). @param {State} st */
+  function backfillOrder(st) {
+    st.exercises.forEach(function (e, i) { if (!e.order && !unstarted(e)) e.order = i + 1; });
+  }
+  /** @param {Exercise} ex @returns {boolean} no set of it is logged or skipped yet (its position in the session is still free) */
+  function unstarted(ex) { return !!ex && ex.rows.every(function (r) { return r.status === 'pending'; }); }
+  /**
+   * Reorders the session: swaps exercise i with its neighbour (d = -1 earlier, +1 later). Only exercises without logged or skipped sets move (their sets
+   * carry the old exerciseOrder already); the open tab follows. @param {State} st @param {number} i @param {number} d @returns {boolean} true when it moved
+   */
+  function moveExercise(st, i, d) {
+    var j = i + d; var a = st.exercises;
+    if (i < 0 || i >= a.length || j < 0 || j >= a.length || !unstarted(a[i]) || !unstarted(a[j])) return false;
+    var t = a[i]; a[i] = a[j]; a[j] = t;
+    if (st.cur === i) st.cur = j; else if (st.cur === j) st.cur = i;
+    return true;
+  }
   /** Gym-bound machine toggle: "Gerät bekannt" (known=true -> New_Device nein) or "Gerät neu". Affects sets logged from now on. @param {State} st @param {number} exIdx @param {boolean} known */
   function setDeviceKnown(st, exIdx, known) {
     var ex = st.exercises[exIdx];
@@ -529,7 +551,7 @@ var TcRunner = (function () {
     '.tcr .stp .v{flex:1;text-align:center;font-size:22px;font-weight:700}.tcr .stp button{width:48px;font-size:22px;padding:0}.tcr .half{background:var(--bg);border-radius:12px;padding:8px;margin-top:8px}' +
     '.tcr .wi,.tcr .fld{background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-radius:12px;font:inherit;height:48px;padding:0 8px}.tcr .wi{flex:1;min-width:0;text-align:center;font-size:20px;font-weight:700}.tcr .fld{width:100%;margin:6px 0}' +
     '.tcr .hint{font-size:11px;color:var(--am);margin:0 0 2px 60px;min-height:0}.tcr .chips{display:flex;gap:6px;flex-wrap:wrap}.tcr .chips button{flex:1;font-weight:700;padding:0}.tcr .chips button.on{background:var(--tx);color:#fff;border-color:var(--tx)}' +
-    '.tcr .chips button.tgt{border-color:var(--bl)}.tcr .ok{width:100%;min-height:64px;font-size:20px;font-weight:800;background:var(--ac);color:#101418;border:2px solid #101418;border-radius:16px;margin-top:8px}' +
+    '.tcr .ok{width:100%;min-height:64px;font-size:20px;font-weight:800;background:var(--ac);color:#101418;border:2px solid #101418;border-radius:16px;margin-top:8px}' +
     '.tcr .acts{display:flex;gap:8px;margin-top:8px}.tcr .acts button{flex:1;font-size:13px}.tcr .note{border-radius:12px;padding:10px;margin:8px 0;font-size:13px;background:#E6F2E6;border:1px solid #2E6B34}.tcr .note.cal{background:#FFF3CC;border-color:var(--am)}' +
     '.tcr .dw{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;flex:none}.tcr .dot{width:10px;height:10px;border-radius:50%;background:var(--am);display:inline-block}.tcr .dot.err{background:var(--rd)}' +
     '.tcr .seg{display:flex;gap:6px;margin:6px 0}.tcr .seg button{flex:1}.tcr .seg button.on{background:var(--tx);color:#fff;border-color:var(--tx)}' +
@@ -559,12 +581,12 @@ var TcRunner = (function () {
   function stepperR(pi, c) {
     return '<div class="stp"><span class="lab">Wdh.</span><button data-act="rep" data-part="' + pi + '" data-d="-1" aria-label="weniger">−</button><span class="v">' + c.reps + '</span><button data-act="rep" data-part="' + pi + '" data-d="1" aria-label="mehr">+</button></div>';
   }
-  /** @param {number} pi @param {Cell} c @param {Exercise} ex @returns {string} */
+  /** RIR dropdown (value tapped before OK; the planned target range is marked). @param {number} pi @param {Cell} c @param {Exercise} ex @returns {string} */
   function chipsRir(pi, c, ex) {
     var tg = ex.targetRir || null;
-    var h = '<div class="mu" style="margin:4px 0 2px">RIR (Tippen nötig)</div><div class="chips">';
-    for (var i = 0; i <= 4; i++) h += '<button data-act="rir" data-part="' + pi + '" data-v="' + i + '" class="' + (c.rir === i ? 'on' : (c.rir === null && tg && i >= tg.min && i <= tg.max ? 'tgt' : '')) + '">' + i + '</button>';
-    return h + '</div>';
+    var h = '<label class="mu" style="display:block;margin:4px 0 2px" for="tcr-rir' + pi + '">RIR (Auswahl nötig)</label><select class="fld" id="tcr-rir' + pi + '" data-act="rir" data-part="' + pi + '" aria-label="RIR"><option value=""' + (c.rir === null ? ' selected' : '') + '>RIR wählen …</option>';
+    for (var i = 0; i <= 4; i++) h += '<option value="' + i + '"' + (c.rir === i ? ' selected' : '') + '>' + i + (tg && i >= tg.min && i <= tg.max ? ' (Ziel)' : '') + '</option>';
+    return h + '</select>';
   }
   /** @param {Exercise} ex @param {Row} row @param {Deps} deps @returns {string} */
   function activeCard(ex, row, deps) {
@@ -580,8 +602,8 @@ var TcRunner = (function () {
       (row.editing ? '<button data-act="canceledit" data-no="' + row.no + '">Abbrechen</button>' : '<button data-act="skipset">Überspringen</button>') + '</div></div>';
     return h;
   }
-  /** @param {Exercise} ex @param {number} exIdx @param {Deps} deps @param {{pending:Record<string,boolean>, rejected:Record<string,boolean>}} view @returns {string} */
-  function exerciseHtml(ex, exIdx, deps, view) {
+  /** @param {Exercise} ex @param {number} exIdx @param {Deps} deps @param {{pending:Record<string,boolean>, rejected:Record<string,boolean>}} view @param {State} [st] the session (for the earlier/later buttons) @returns {string} */
+  function exerciseHtml(ex, exIdx, deps, view, st) {
     var ar = activeRow(ex);
     var h = '<div class="card"><div class="row"><h2>' + esc(ex.name) + '</h2><span class="sp"></span>' + (ex.unmapped ? '<span class="badge">neu – Zuordnung später</span>' : '') + '</div>';
     if (ex.unplanned) h += '<div class="mu">ungeplante Übung</div>';
@@ -605,8 +627,12 @@ var TcRunner = (function () {
     });
     if (!ex.rows.length) h += '<div class="mu">Keine Sätze geplant. „Satz +“ fügt einen hinzu.</div>';
     else if (activeIdx(ex) < 0 && !ar) h += '<div class="note">Übung fertig. Weiter mit der nächsten Übung (Tab oben).</div>';
-    h += '<div class="acts"><button data-act="addset">Satz +</button>' + (activeIdx(ex) >= 0 ? '<button data-act="skipex">Übung überspringen</button>' : '') + '</div></div>';
-    return h;
+    h += '<div class="acts"><button data-act="addset">Satz +</button>' + (activeIdx(ex) >= 0 ? '<button data-act="skipex">Übung überspringen</button>' : '') + '</div>';
+    if (st && unstarted(ex)) { // order is free until the first set of an exercise is logged: earlier/later swaps with a neighbour that has not started either
+      var up = exIdx > 0 && unstarted(st.exercises[exIdx - 1]), dn = exIdx < st.exercises.length - 1 && unstarted(st.exercises[exIdx + 1]);
+      if (up || dn) h += '<div class="acts"><button data-act="exup"' + (up ? '' : ' disabled') + '>↑ früher</button><button data-act="exdown"' + (dn ? '' : ' disabled') + '>↓ später</button></div>';
+    }
+    return h + '</div>';
   }
   /** @param {string} q @param {any} boot @returns {string[]} up to 3 alias names containing a token of the query */
   function suggest(q, boot) {
@@ -626,15 +652,17 @@ var TcRunner = (function () {
       (v && !exact ? '<div class="note cal"><span class="badge">neu – Zuordnung später</span> Wird so gespeichert, wie du es schreibst; zählt erst nach der Zuordnung zum Wochenvolumen.</div>' : '');
   }
   /**
-   * "Andere Einheit": chips of the session types that have a template (api_formCatalog), "Rotation" = empty = next of the rotation. Without a catalogue
+   * "Andere Einheit": dropdown of the session types that have a template (api_formCatalog), "Rotation" = empty = next of the rotation. Without a catalogue
    * (offline, not loaded yet) the old free-text field stays. @param {Array<{key:string,label:string}>|null|undefined} types @param {string} cur @returns {string}
    */
   function typeHtml(types, cur) {
     if (!types || !types.length) return '<label class="mu" for="tcr-type">Einheit (leer = nächste der Rotation)</label><input class="fld" id="tcr-type" type="text" autocomplete="off" value="' + esc(cur) + '" placeholder="z. B. Pull, Legs A, Lower A">';
     var tp = /** @type {any} */ (globalThis).TcPicker; // same normalisation as the catalogue keys (Lower A -> legsa)
     var k = tp && tp.typeKey ? tp.typeKey(cur) : String(cur || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    return '<div class="mu">Einheit (ohne Auswahl = nächste der Rotation)</div><div class="chips" id="tcr-types"><button data-act="settype" data-k="" class="' + (k ? '' : 'on') + '">Rotation</button>' +
-      types.map(function (t) { return '<button data-act="settype" data-k="' + esc(t.key) + '" class="' + (k === t.key ? 'on' : '') + '">' + esc(t.label) + '</button>'; }).join('') + '</div>';
+    var known = !k || types.some(function (t) { return t.key === k; }); // a typed type outside the catalogue stays the selected option (the start uses it as typed)
+    return '<label class="mu" for="tcr-types">Einheit (ohne Auswahl = nächste der Rotation)</label><select class="fld" id="tcr-types" data-act="settype"><option value=""' + (k ? '' : ' selected') + '>Rotation</option>' +
+      (known ? '' : '<option value="' + esc(k) + '" selected>' + esc(String(cur)) + '</option>') +
+      types.map(function (t) { return '<option value="' + esc(t.key) + '"' + (k === t.key ? ' selected' : '') + '>' + esc(t.label) + '</option>'; }).join('') + '</select>';
   }
   /** @param {string} sheet @param {State} st @param {{now:number, ui:any}} v @param {Deps} _deps @returns {string} */
   function sheetHtml(sheet, st, v, _deps) {
@@ -721,7 +749,7 @@ var TcRunner = (function () {
       '<div class="tabs">' + st.exercises.map(function (x, i) { return '<button data-act="tab" data-i="' + i + '" class="' + (i === st.cur ? 'on' : '') + (x.rows.length && x.rows.every(function (r) { return r.status === 'skipped'; }) ? ' sk' : '') + '">' + (i + 1) + ' ' + esc(x.tab) + '</button>'; }).join('') +
       '<button data-act="addex" class="add">+ Übung</button></div><main>';
     var ex = st.exercises[st.cur];
-    h += ex ? exerciseHtml(ex, st.cur, deps, view) : '<div class="card"><h2>Keine Übung</h2><div class="mu">Mit „+ Übung“ eine Übung hinzufügen.</div></div>';
+    h += ex ? exerciseHtml(ex, st.cur, deps, view, st) : '<div class="card"><h2>Keine Übung</h2><div class="mu">Mit „+ Übung“ eine Übung hinzufügen.</div></div>';
     if (done) h += '<div class="card"><h2>Alle Sätze erledigt</h2>' + (view.fuLine ? '<div class="mu" id="tcr-fu">' + esc(view.fuLine) + '</div>' : '') + '<div class="acts"><button data-act="finopen">' + (st.finish.min != null || st.finish.rpe != null ? 'Dauer/RPE ändern' : 'Dauer und RPE eintragen') + '</button><button data-act="close">Einheit schließen</button></div></div>';
     h += '</main>' + sheetHtml(view.ui.sheet || '', st, view, deps) + '</div>';
     return h;
@@ -869,7 +897,7 @@ var TcRunner = (function () {
     function refresh() {
       var doc = g.document; var ae = doc && doc.activeElement;
       if (st && ui.sheet) return;
-      if (ae && root.contains && root.contains(ae) && /^(INPUT|TEXTAREA)$/.test(ae.tagName)) return;
+      if (ae && root.contains && root.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
       render();
     }
     /** @param {{gymId?:string, timeBudgetMin?:number, plan?:Plan}} [opts] */
@@ -894,7 +922,7 @@ var TcRunner = (function () {
     function resume() {
       try {
         var raw = ctx.lsGet(STATE_KEY); var s = raw && JSON.parse(raw);
-        if (s && s.v === 1 && s.sessionId && Array.isArray(s.exercises) && !s.closed) st = s;
+        if (s && s.v === 1 && s.sessionId && Array.isArray(s.exercises) && !s.closed) { st = s; backfillOrder(s); }
       } catch { st = null; }
     }
 
@@ -910,15 +938,20 @@ var TcRunner = (function () {
       var h = root.querySelector('#tcr-h' + pi); if (h) h.textContent = weightHint(t.value, deps());
       save();
     });
+    root.addEventListener('change', function (/** @type {any} */ ev) { // dropdowns: session type of "Andere Einheit" (start view) and RIR of the open set
+      var t = ev && ev.target; if (!t || !t.dataset) return;
+      if (!st && t.dataset.act === 'settype') { var tf = ui.form || { gym: '', bud: '', type: '' }; tf.type = String(t.value || ''); ui.form = tf; return; } // in place (no render): the surrounding <details> stays open
+      if (st && t.dataset.act === 'rir') {
+        if (blockReason()) { render(); return; }
+        var ex = st.exercises[st.cur]; var row = ex && activeRow(ex); var pi = Number(t.dataset.part);
+        if (!row || !row.cells[pi]) return;
+        row.cells[pi].rir = t.value === '' ? null : Number(t.value); save(); render();
+      }
+    });
     root.addEventListener('click', function (/** @type {any} */ ev) {
       var t = ev.target && ev.target.closest && ev.target.closest('button'); if (!t) return;
       var act = t.dataset.act; if (!act) return;
       var d = deps();
-      if (!st && act === 'settype') { // in place (no render): the surrounding <details> stays open
-        var tf = ui.form || { gym: '', bud: '', type: '' }; tf.type = String(t.dataset.k || ''); ui.form = tf;
-        Array.prototype.forEach.call(root.querySelectorAll('#tcr-types button'), function (/** @type {HTMLElement} */ b) { b.classList.toggle('on', b === t); });
-        return;
-      }
       if (!st && act === 'replan') { replan([]); return; }
       if (!st && act === 'prop') {
         var cur = (ui.rp && ui.rp.accepted) || []; var pid = String(t.dataset.id || '');
@@ -952,7 +985,7 @@ var TcRunner = (function () {
       if (act === 'addset') { if (addRow(st, i)) { save(); render(); } return; }
       if (act === 'edit') { if (startEdit(st, i, Number(t.dataset.no))) { save(); render(); } return; }
       if (act === 'canceledit') { cancelEdit(st, i, Number(t.dataset.no)); save(); render(); return; }
-      if (act === 'rir' && row) { row.cells[Number(t.dataset.part)].rir = Number(t.dataset.v); save(); render(); return; }
+      if (act === 'exup' || act === 'exdown') { if (moveExercise(st, i, act === 'exup' ? -1 : 1)) { save(); render(); } return; }
       if (act === 'rep' && row) { var c = row.cells[Number(t.dataset.part)]; c.reps = Math.max(0, Math.min(50, c.reps + Number(t.dataset.d))); save(); render(); return; }
       if (act === 'wstep' && row && ex) {
         var pi = Number(t.dataset.part); var cell = row.cells[pi]; var pw = d.rules.parseWeight;
@@ -1024,7 +1057,7 @@ var TcRunner = (function () {
     /** @type {(()=>boolean)|undefined} */ isActive: undefined,
     /** @type {(()=>void)|undefined} */ rerender: undefined,
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string}, opts?:{replan?:boolean})=>void)|undefined} */ setPlanInput: undefined,
-    logic: { typeHtml: typeHtml, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
+    logic: { typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
       allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
       cancelEdit: cancelEdit, abortSession: abortSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss }
   };

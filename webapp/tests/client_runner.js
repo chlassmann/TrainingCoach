@@ -210,6 +210,29 @@ test('render: escapes free text, no connectivity header, per-set dot only when u
   assert.ok(L.renderHtml(null, Object.assign({}, view, { startInfo: { hasPlan: false } }), m.deps).includes('Training starten'));
 });
 
+test('review: exerciseOrder is the PERFORMED order (first logged set), not the tab position; resume keeps it', () => {
+  const m = fresh(null);
+  m.st.cur = 2; tapRir(m.st, 2, 1); L.confirmRow(m.st, 2, m.deps); // Incline first
+  m.st.cur = 0; tapRir(m.st, 0, 1); L.confirmRow(m.st, 0, m.deps); // then Bench
+  tapRir(m.st, 2, 1); L.confirmRow(m.st, 2, m.deps); // second Incline set: still order 1
+  const ord = m.ops.filter((o) => o.type === 'set_log').map((o) => o.payload.exerciseId + ':' + o.payload.exerciseOrder);
+  assert.deepStrictEqual(ord, ['INCL:1', 'BENCH:2', 'INCL:1']);
+  validateAll(m.ops);
+  const back = JSON.parse(JSON.stringify(m.st)); assert.strictEqual(back.exercises[2].order, 1);
+});
+test('review: a session saved before the performed-order change keeps idx+1 for started exercises; a fresh one continues after them', () => {
+  const m = fresh(null);
+  m.st.exercises.forEach((e) => { delete e.order; });
+  m.st.exercises[0].rows[0].status = 'done'; m.st.exercises[1].rows[0].status = 'done'; // logged by the old build: exerciseOrder was idx+1
+  L.backfillOrder(m.st);
+  assert.deepStrictEqual(m.st.exercises.map((e) => e.order || 0), [1, 2, 0]);
+  m.st.cur = 2; tapRir(m.st, 2, 1); L.confirmRow(m.st, 2, m.deps);
+  assert.strictEqual(/** @type {any} */ (m.ops.filter((o) => o.type === 'set_log').pop()).payload.exerciseOrder, 3);
+});
+test('review: typeHtml keeps a typed type that is not in the catalogue as the selected option (no silent "Rotation")', () => {
+  const html = L.typeHtml([{ key: 'pull', label: 'Pull' }], 'Zirkel');
+  assert.ok(/<option value="zirkel" selected>/.test(html) && !/<option value="" selected>/.test(html), html);
+});
 test('state survives JSON round trip (persisted via lsSet) and slotIds are stable', () => {
   const m = fresh(null); const slots = m.st.exercises.flatMap((e) => e.parts.map((p) => p.slotId));
   assert.strictEqual(new Set(slots).size, slots.length);
@@ -238,7 +261,7 @@ test('init glue: start() enqueues session_start, click handler logs a set, state
   assert.strictEqual(/** @type {any} */ (TcRunner).start({ gymId: 'gym100', timeBudgetMin: 60 }), true);
   assert.strictEqual(q[0].type, 'session_start'); assert.ok(root.innerHTML.includes('Barbell Bench Press'));
   const click = (/** @type {string} */ act) => handlers.click({ target: { closest: () => ({ dataset: { act, v: '1', part: '0', d: '1' } }) } });
-  click('rir'); click('ok');
+  handlers.change({ target: { dataset: { act: 'rir', part: '0' }, value: '1' } }); click('ok');
   assert.strictEqual(q[1].type, 'set_log'); validateAll(q);
   const saved = JSON.parse(/** @type {string} */ (store.get('tc.runner.v1'))); assert.strictEqual(saved.exercises[0].rows[0].status, 'done');
   delete /** @type {any} */ (globalThis).Rules;
@@ -270,10 +293,29 @@ function glue(o) {
   const click = (act, extra) => handlers.click({ target: { closest: () => ({ dataset: Object.assign({ act, v: '1', part: '0', d: '1' }, extra || {}) }) } });
   const start = () => /** @type {any} */ (TcRunner).start({ gymId: 'gym100', timeBudgetMin: 60 });
   const setPlanInput = /** @type {any} */ (TcRunner).setPlanInput; // captured per glue: init rebinds the module-level hook
-  return { ctx, q, store, click, start, html: () => html, renders: () => renders, handlers, setPlanInput };
+  /** @param {string} act @param {string} value */
+  const change = (act, value) => handlers.change({ target: { dataset: { act, part: '0' }, value } });
+  return { ctx, q, store, click, change, start, html: () => html, renders: () => renders, handlers, setPlanInput };
 }
 /** @type {Array<Promise<void>>} */
 const asyncTests = [];
+asyncTests.push((async () => {
+  const name = 'review: an open dropdown (SELECT focus) blocks the post-kick refresh like a text field; a non-field element does not';
+  try {
+    for (const [tag, blocked] of /** @type {Array<[string, boolean]>} */ ([['SELECT', true], ['DIV', false]])) {
+      const g = glue(); g.start();
+      /** @type {any} */ (globalThis).document = { activeElement: { tagName: tag } };
+      let resolveKick = () => {};
+      g.ctx.kick = () => new Promise((r) => { resolveKick = () => r(undefined); });
+      g.ctx.root.contains = () => true;
+      g.change('rir', '1'); g.click('ok');
+      const before = g.renders(); resolveKick(); await new Promise((r) => setTimeout(r, 5));
+      delete /** @type {any} */ (globalThis).document;
+      assert.strictEqual(g.renders() === before, blocked, tag + ': refresh ' + (blocked ? 'skipped' : 'runs'));
+    }
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
 /** @param {Map<string,string>} store @returns {any} */
 function savedState(store) { return JSON.parse(/** @type {string} */ (store.get('tc.runner.v1'))); }
 
@@ -290,7 +332,7 @@ test('fix A(b): stale session from an earlier day blocks sets, only "Einheit bee
   const g0 = glue({ today: '2026-11-09' }); g0.start();
   const g = glue({ today: '2026-11-10', store: g0.store });
   assert.ok(g.html().includes('Einheit beenden'));
-  g.click('rir'); g.click('ok'); g.click('skipset');
+  g.change('rir','1'); g.click('ok'); g.click('skipset');
   assert.deepStrictEqual(g.q.map((x) => x.type), []);
   assert.strictEqual(g.start(), false);
   g.click('abort');
@@ -302,7 +344,7 @@ test('fix A(b): gate not ok at resume shows the gate message, blocks confirming,
   const g0 = glue(); g0.start();
   const g = glue({ store: g0.store, gate: { ok: false, msg: 'Rotes Warnsignal: gesperrt' } });
   assert.ok(g.html().includes('Rotes Warnsignal: gesperrt')); assert.ok(g.html().includes('Einheit beenden'));
-  g.click('rir'); g.click('ok'); assert.strictEqual(g.q.length, 0);
+  g.change('rir','1'); g.click('ok'); assert.strictEqual(g.q.length, 0);
   g.click('abort'); assert.strictEqual(g.q[0].payload.status, 'aborted');
 });
 
@@ -370,7 +412,7 @@ asyncTests.push((async () => {
   let resolveKick = () => {};
   const g = glue(); g.start();
   g.ctx.kick = () => new Promise((r) => { resolveKick = () => r(undefined); });
-  g.click('rir'); g.click('ok'); // kick pending
+  g.change('rir','1'); g.click('ok'); // kick pending
   g.click('addex'); const before = g.renders();
   resolveKick(); await new Promise((r) => setTimeout(r, 5));
   try { assert.strictEqual(g.renders(), before); console.log('ok   fix A(10): post-kick refresh does not re-render while a sheet is open (typed values survive)'); }
@@ -546,7 +588,7 @@ test('review(1): the flow gate (gym/time) applies to STARTING only; with an acti
   seen.length = 0;
   assert.strictEqual(/** @type {any} */ (TcRunner).start({ gymId: 'gym100', timeBudgetMin: 60 }), true);
   assert.strictEqual(seen[0], null, 'start() asks the full gate');
-  seen.length = 0; g.click('rir'); g.click('ok');
+  seen.length = 0; g.change('rir','1'); g.click('ok');
   assert.ok(seen.length > 0 && seen.every((o) => o && o.active === true), 'active-session actions ask the readiness/safety part only: ' + JSON.stringify(seen));
 });
 asyncTests.push((async () => {

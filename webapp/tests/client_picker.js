@@ -214,7 +214,55 @@ test('catalogue load failure: cached for 60 s (no refetch), error exposed for th
 test('runner typeHtml highlights the chip of an alias type (Lower A -> Legs A)', () => {
   /** @type {any} */ (globalThis).TcPicker = P; const R = require('../client/runner.js');
   const html = R.logic.typeHtml([{ key: 'pull', label: 'Pull' }, { key: 'legsa', label: 'Legs A' }], 'Lower A');
-  assert.ok(/data-k="legsa" class="on"/.test(html) && !/data-k="pull" class="on"/.test(html)); delete /** @type {any} */ (globalThis).TcPicker;
+  assert.ok(/<option value="legsa" selected>/.test(html) && !/<option value="pull" selected>/.test(html)); delete /** @type {any} */ (globalThis).TcPicker;
+});
+
+test('dropdown model: options = filtered exercises (id as value), missing ones marked, placeholder first, "alle" widens', () => {
+  const m = P.selectModel(cat, { type: 'pull', gym: 'GYM_a' });
+  assert.deepStrictEqual(m.options.map((o) => o.value), ['', 'EX_row', 'EX_new']);
+  assert.ok(/wählen/i.test(m.options[0].label));
+  const all = P.selectModel(cat, { type: 'pull', gym: 'GYM_a', all: true });
+  assert.strictEqual(all.options.length, 6);
+  assert.ok(/nicht in diesem Gym/.test(/** @type {any} */ (all.options.find((o) => o.value === 'EX_lat')).label));
+  assert.strictEqual(P.selectModel(null, { type: 'pull', gym: 'GYM_a' }).options.length, 1, 'no catalogue: placeholder only');
+});
+test('moveItem swaps within bounds and reports whether it moved', () => {
+  const a = ['a', 'b', 'c'];
+  assert.strictEqual(P.moveItem(a, 0, -1), false); assert.strictEqual(P.moveItem(a, 2, 1), false); assert.deepStrictEqual(a, ['a', 'b', 'c']);
+  assert.strictEqual(P.moveItem(a, 1, -1), true); assert.deepStrictEqual(a, ['b', 'a', 'c']);
+  assert.strictEqual(P.moveItem(a, 1, 1), true); assert.deepStrictEqual(a, ['b', 'c', 'a']);
+});
+test('Nachtrag dropdown options: a value that is not in the list (empty type on Di/Do, no gym yet) gets a placeholder, a known one does not', () => {
+  /** @type {Array<[string,string]>} */ const o = [['pull', 'Pull'], ['push', 'Push']];
+  assert.deepStrictEqual(S.__test.ddOptions(o, '').map((x) => x[0]), ['', 'pull', 'push']);
+  assert.ok(/wählen/.test(S.__test.ddOptions(o, '')[0][1]));
+  assert.deepStrictEqual(S.__test.ddOptions(o, 'push').map((x) => x[0]), ['pull', 'push']);
+});
+test('Nachtrag: moveRetroExercise reorders exercises and marks the form dirty', () => {
+  const f = { exs: [{ name: 'A' }, { name: 'B' }, { name: 'C' }], dirty: false };
+  assert.strictEqual(S.__test.moveRetroExercise(f, 0, -1), false); assert.strictEqual(f.dirty, false);
+  assert.strictEqual(S.__test.moveRetroExercise(f, 2, -1), true);
+  assert.deepStrictEqual(f.exs.map((e) => e.name), ['A', 'C', 'B']); assert.strictEqual(f.dirty, true);
+});
+test('Nachtrag: exerciseOrder in the ops follows the reordered list', () => {
+  const f = { date: '2026-11-10', type: 'Pull', gym: 'GYM_a', min: '', exs: [
+    { name: 'Rudern', exerciseId: 'EX_row', sets: [{ w: '60', r: '8', i: '2' }] }, { name: 'Latzug', exerciseId: 'EX_lat', sets: [{ w: '50', r: '10', i: '2' }] }] };
+  S.__test.moveRetroExercise(f, 1, -1);
+  const r = S.__test.retroPrepare(f, '2026-11-12', null, () => 0.5);
+  assert.ok(r.ok, r.err);
+  const sets = r.ops.filter((o) => o.type === 'set_add');
+  assert.deepStrictEqual(sets.map((o) => o.payload.exerciseId + ':' + o.payload.exerciseOrder), ['EX_lat:0', 'EX_row:1']);
+});
+test('runner moveExercise: only exercises without logged sets move; the open tab follows; started ones stay', () => {
+  /** @type {any} */ (globalThis).TcPicker = P; const R = require('../client/runner.js');
+  const mk = (/** @type {string} */ n, /** @type {string[]} */ rows) => ({ name: n, rows: rows.map((s, i) => ({ no: i + 1, status: s })) });
+  /** @type {any} */ const st = { cur: 1, exercises: [mk('A', ['pending']), mk('B', ['pending']), mk('C', ['done', 'pending']), mk('D', ['pending'])] };
+  assert.strictEqual(R.logic.moveExercise(st, 2, -1), false, 'C has a done set');
+  assert.strictEqual(R.logic.moveExercise(st, 1, 1), false, 'cannot swap with the started C');
+  assert.strictEqual(R.logic.moveExercise(st, 3, -1), false, 'cannot swap with the started C');
+  assert.strictEqual(R.logic.moveExercise(st, 1, -1), true);
+  assert.deepStrictEqual(st.exercises.map((/** @type {any} */ e) => e.name), ['B', 'A', 'C', 'D']); assert.strictEqual(st.cur, 0, 'cur follows the moved exercise');
+  delete /** @type {any} */ (globalThis).TcPicker;
 });
 
 (async () => {
