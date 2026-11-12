@@ -514,6 +514,12 @@ test('Api_forms.gs: BUNDLE_STALE when PlanCore lacks catalogue/pickTemplate/stKe
   const r = c.api_formCatalog({ buildId: 'x', schemaV: 99 });
   assert.strictEqual(r.ok, false); assert.strictEqual(r.err.code, 'BUNDLE_STALE');
 });
+test('Api_forms.gs: BUNDLE_STALE when PlanCore has no ALIAS/WEEKDAY_SPLIT (PlanCore.gs older than the typeAliases/weekdaySplit FormCore)', () => {
+  const old = { catalogue() { /* */ }, pickTemplate() { /* */ }, stKey() { /* */ } };
+  const c = formsCtx(old, { Api_ss_() { throw new Error('must not read the sheet'); }, FormCore: {} });
+  const r = c.api_formCatalog({ buildId: 'x', schemaV: 99 });
+  assert.strictEqual(r.ok, false); assert.strictEqual(r.err.code, 'BUNDLE_STALE');
+});
 test('Api_forms.gs: current bundle reads Api_readPlanInputs_, returns the catalogue, second call served from cache', () => {
   let reads = 0;
   const c = formsCtx(PlanCore, { FormCore, Utilities: { formatDate: () => '2026-11-12' },

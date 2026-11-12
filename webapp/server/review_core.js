@@ -483,7 +483,7 @@ var ReviewCore = (function () {
   }
 
   return {
-    fl08Key: fl08Key, TASK_REVIEW: TASK_REVIEW, TASK_WEEKLY: TASK_WEEKLY, REVIEW_SCHEMA: REVIEW_SCHEMA, WEEKLY_SCHEMA: WEEKLY_SCHEMA, CLIENT_JOB_TYPES: CLIENT_JOB_TYPES,
+    SPLIT: SPLIT, fl08Key: fl08Key, TASK_REVIEW: TASK_REVIEW, TASK_WEEKLY: TASK_WEEKLY, REVIEW_SCHEMA: REVIEW_SCHEMA, WEEKLY_SCHEMA: WEEKLY_SCHEMA, CLIENT_JOB_TYPES: CLIENT_JOB_TYPES,
     nextTrainingDay: nextTrainingDay, horizonDays: horizonDays, weekStartOf: weekStartOf, reviewState: reviewState, parseProposal: parseProposal, buildReviewMessages: buildReviewMessages,
     checkReview: checkReview, executePlanReview: executePlanReview, buildDeloadProposal: buildDeloadProposal, deloadSignals: deloadSignals, buildWeeklyMessages: buildWeeklyMessages,
     untraceableNumbers: untraceableNumbers, buildWeeklyTables: buildWeeklyTables, buildWeeklyReport: buildWeeklyReport, pickLastLoads: pickLastLoads, resolveOpId: resolveOpId, sanitizeEnqueue: sanitizeEnqueue, jobView: jobView, inboxView: inboxView
