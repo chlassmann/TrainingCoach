@@ -46,8 +46,8 @@ var ApiCore = (function () {
     return { tab: pick(p && p.tab, DEEP_TABS), view: pick(p && p.view, DEEP_VIEWS), period: pick(p && p.period, DEEP_PERIODS) };
   }
   var OP_TYPES = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'exercise_reorder', 'session_start',
-    'session_finish', 'readiness', 'body_week', 'note', 'new_device_baseline', 'pref_save', 'proposal_decide', 'exercise_free_text'];
-  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'session_start', 'session_finish', 'readiness', 'body_week'];
+    'session_finish', 'session_reopen', 'readiness', 'body_week', 'note', 'new_device_baseline', 'pref_save', 'proposal_decide', 'exercise_free_text'];
+  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week'];
   var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
   var ROLES = ['top', 'backoff', 'work', 'warmup'];
   var CAP_ID = 64, CAP_TEXT = 200, CAP_NOTES = 500;
@@ -107,6 +107,10 @@ var ApiCore = (function () {
       if (budget === null) return bad('VALIDATION', 'Zeitbudget muss zwischen 10 und 240 Minuten liegen.');
       return { ok: true, type: t, p: { sessionId: pl.sessionId, date: pl.date, sessionType: pl.sessionType, gymId: pl.gymId, timeBudgetMin: budget,
         blockWeek: pl.blockWeek == null || pl.blockWeek === '' ? '' : intIn(pl.blockWeek, 1, 99), planItemId: pl.planItemId ? safeText(pl.planItemId, CAP_ID) : '' } };
+    }
+    if (t === 'session_reopen') { // D96: a finished session goes back to open so the runner can correct/add sets and finish again
+      if (!idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId fehlt.');
+      return { ok: true, type: t, p: { sessionId: pl.sessionId } };
     }
     if (t === 'session_finish') {
       if (!idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId fehlt.');
@@ -270,12 +274,12 @@ var ApiCore = (function () {
             Plan_Item_ID: p.planItemId, Gym_ID: p.gymId, Block_Week: p.blockWeek, Status: 'open', Started_At: now, Time_Budget_Min: p.timeBudgetMin, Op_ID: opId, Rev: 1,
           });
           stored = { rowRef: { tab: 'Sessions', id: p.sessionId } };
-        } else if (t === 'session_finish') {
+        } else if (t === 'session_finish' || t === 'session_reopen') {
           if (sessionIds && !sessionIds.has(p.sessionId)) { // unknown session: retryable, never acked, no OpsDedup row (the start may still be queued/in flight)
             results.push({ opId: opId, status: 'failed', err: { code: 'NOT_FOUND', msg: 'Einheit nicht gefunden, ich versuche es nochmal.', retryable: true } });
             return;
           }
-          updates.push({ tab: 'Sessions', keyCol: 'Session_ID', key: p.sessionId, values: { Status: p.status, Ended_At: now, Session_Min: p.sessionMin, Session_RPE: p.sessionRpe } });
+          updates.push({ tab: 'Sessions', keyCol: 'Session_ID', key: p.sessionId, values: t === 'session_reopen' ? { Status: 'open', Ended_At: '' } : { Status: p.status, Ended_At: now, Session_Min: p.sessionMin, Session_RPE: p.sessionRpe } });
           stored = { rowRef: { tab: 'Sessions', id: p.sessionId } };
         } else { // readiness
           var code = p.sleep + p.energy + (p.flag ? '!' : '');

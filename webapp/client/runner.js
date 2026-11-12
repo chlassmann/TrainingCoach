@@ -26,7 +26,7 @@
  *   src:string, group:string, knownDevice:boolean, backoff:{weight:number, hint:string}|null, rows:Row[]}} Exercise
  * @typedef {{v:number, sessionId:string, date:string, gymId:string, sessionType:string, blockWeek:number|string, planItemId:string,
  *   timeBudgetMin:number, startedAt:number, exercises:Exercise[], cur:number, timerEnd:number, closed:boolean,
- *   finish:{shown:boolean, sent:boolean, min:number|null, rpe:number|null, aborted?:boolean}}} State
+ *   finish:{shown:boolean, sent:boolean, min:number|null, rpe:number|null, aborted?:boolean, reopened?:boolean}}} State
  * @typedef {{enqueue:(type:string, payload:any)=>{opId:string}, now:()=>number, random:()=>number,
  *   rules:{parseWeight?:Function, nextLoad?:Function, topSetBackoff?:Function}, params:Record<string,number>, boot:any,
  *   safety?:{modifier?:{noTopSetIncrease?:boolean, dropSetPerExercise?:boolean}, noProgression?:boolean, painMode?:any}|null}} Deps
@@ -280,6 +280,17 @@ var TcRunner = (function () {
     if (rpe != null && !(Number.isInteger(rpe) && rpe >= 1 && rpe <= 10)) return { ok: false, msg: 'RPE 1–10 oder leer lassen.' };
     return { ok: true, min: min, rpe: rpe };
   }
+  /**
+   * D96: take a finished session back to open (server: Sessions.Status 'open'), so sets can be corrected/added and the session finishes again. Only after a finish went out;
+   * the sheet values stay as defaults. The FL-08 plan job of the first finish stays (its opId is per session, a second finish does not request another).
+   * @param {State} st @param {Deps} deps @returns {{opId:string}|null} null when the session was never finished
+   */
+  function reopenSession(st, deps) {
+    if (!st.finish.sent || !st.sessionId) return null;
+    var r = deps.enqueue('session_reopen', { sessionId: st.sessionId });
+    st.finish.sent = false; st.finish.shown = false; st.finish.reopened = true; delete st.finish.aborted;
+    return r;
+  }
   /** @param {State} st @param {{min:number|null, rpe:number|null}} v @param {Deps} deps Save in the finish sheet. */
   function saveFinish(st, v, deps) { st.finish.min = v.min; st.finish.rpe = v.rpe; st.finish.shown = true; return sendFinish(st, deps); }
 
@@ -288,7 +299,7 @@ var TcRunner = (function () {
   /** @typedef {{sessionId:string, date:string, jobId:string, status:'waiting'|'queued'|'running'|'done'|'failed'|'blocked', summary:string, msg:string, tries:number}} FollowUp */
   /** Armed when the finish op of a finished (not aborted) session went out. @param {State} st @returns {FollowUp|null} */
   function fuArm(st) {
-    if (!st.finish.sent || st.finish.aborted || !st.sessionId || !/^\d{4}-\d{2}-\d{2}$/.test(st.date)) return null;
+    if (!st.finish.sent || st.finish.aborted || st.finish.reopened || !st.sessionId || !/^\d{4}-\d{2}-\d{2}$/.test(st.date)) return null;
     return { sessionId: st.sessionId, date: st.date, jobId: '', status: 'waiting', summary: '', msg: '', tries: 0 };
   }
   /** @param {FollowUp|null} fu @returns {boolean} no further work (and no polling) needed */
@@ -786,7 +797,7 @@ var TcRunner = (function () {
       '<button data-act="addex" class="add">+ Übung</button></div><main>';
     var ex = st.exercises[st.cur];
     h += ex ? exerciseHtml(ex, st.cur, deps, view, st) : '<div class="card"><h2>Keine Übung</h2><div class="mu">Mit „+ Übung“ eine Übung hinzufügen.</div></div>';
-    if (done) h += '<div class="card"><h2>Alle Sätze erledigt</h2>' + (view.fuLine ? '<div class="mu" id="tcr-fu">' + esc(view.fuLine) + '</div>' : '') + '<div class="acts"><button data-act="finopen">' + (st.finish.min != null || st.finish.rpe != null ? 'Dauer/RPE ändern' : 'Dauer und RPE eintragen') + '</button><button data-act="close">Einheit schließen</button></div></div>';
+    if (done) h += '<div class="card"><h2>Alle Sätze erledigt</h2>' + (view.fuLine ? '<div class="mu" id="tcr-fu">' + esc(view.fuLine) + '</div>' : '') + '<div class="acts"><button data-act="finopen">' + (st.finish.min != null || st.finish.rpe != null ? 'Dauer/RPE ändern' : 'Dauer und RPE eintragen') + '</button>' + (st.finish.sent && !st.finish.aborted ? '<button data-act="reopen">Wieder öffnen</button>' : '') + '<button data-act="close">Einheit schließen</button></div>' + (st.finish.sent ? '' : '<div class="mu" id="tcr-reopened">Die Einheit ist wieder offen: Satz mit „Ändern“ öffnen oder „+ Satz“, danach wird sie erneut beendet.</div>') + '</div>';
     h += '</main>' + sheetHtml(view.ui.sheet || '', st, view, deps) + '</div>';
     return h;
   }
@@ -1046,6 +1057,7 @@ var TcRunner = (function () {
         return;
       }
       if (act === 'rpe') { ui.rpe = Number(t.dataset.v); render(); return; }
+      if (act === 'reopen') { reopenSession(st, d); fu = null; fuSave(); save(); sync(false); return; }
       if (act === 'finopen') { ui.sheet = 'finish'; ui.rpe = st.finish.rpe; render(); return; }
       if (act === 'finlater') { ui.sheet = ''; ui.finMsg = ''; save(); render(); return; } // skipping is allowed; the auto session_finish still goes out once all sets are done
       if (act === 'finsave') {
@@ -1053,7 +1065,7 @@ var TcRunner = (function () {
         if (!pf.ok) { ui.finMsg = pf.msg; render(); return; }
         saveFinish(st, pf, d); ui.sheet = ''; ui.finMsg = ''; sync(false); return;
       }
-      if (act === 'close') { st.closed = true; clearSaved(); st = null; render(); return; }
+      if (act === 'close') { autoFinish(st, d); /* a reopened session must not stay open on the server */ st.closed = true; clearSaved(); st = null; render(); return; }
     });
 
     resume();
@@ -1095,7 +1107,7 @@ var TcRunner = (function () {
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string}, opts?:{replan?:boolean})=>void)|undefined} */ setPlanInput: undefined,
     logic: { finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
       allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
-      cancelEdit: cancelEdit, abortSession: abortSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss }
+      cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss }
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcRunner;

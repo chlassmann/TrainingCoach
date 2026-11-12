@@ -234,6 +234,19 @@ test('session_finish for unknown Session_ID -> failed + retryable, no update, no
   assert.deepStrictEqual(inBatch.results.map((r) => r.status), ['acked', 'acked']);
 });
 
+test('session_reopen: finished session back to open (Ended_At cleared), unknown id retryable, bad id rejected, never a plan job', () => {
+  const reo = { opId: 'r1', type: 'session_reopen', payload: { sessionId: 'SES1' } };
+  assert.strictEqual(ApiCore.validateOp({ ...reo, payload: { sessionId: '' } }, schema).ok, false);
+  assert.strictEqual(ApiCore.validateOp({ ...reo, payload: { sessionId: '=x' } }, schema).ok, false, 'formula guard');
+  const st = stateWithIds(); st.sessionIds.push('SES1');
+  const p = ApiCore.planBatch([reo], st, ctx);
+  assert.strictEqual(p.results[0].status, 'acked');
+  assert.deepStrictEqual(p.updates.map((u) => [u.tab, u.key, u.values.Status, u.values.Ended_At]), [['Sessions', 'SES1', 'open', '']]);
+  const ghost = ApiCore.planBatch([{ ...reo, payload: { sessionId: 'GHOST' } }], stateWithIds(), ctx);
+  assert.strictEqual(ghost.results[0].status, 'failed'); assert.strictEqual(ghost.results[0].err && ghost.results[0].err.retryable, true); assert.deepStrictEqual(ghost.updates, []);
+  assert.deepStrictEqual(ApiCore.finishedSessionIds([reo], [{ opId: 'r1', status: 'acked' }]), [], 'a reopen is not a finish: FL-08 is not triggered');
+});
+
 test('P21: id-like fields never start with a formula character (CSV/Excel export), screens_core guard equals api_core guard', () => {
   const start = (/** @type {Record<string, any>} */ over) => ({ opId: 'o1', type: 'session_start', payload: { sessionId: 'S1', date: '2026-11-10', sessionType: 'Pull', gymId: 'gym100', timeBudgetMin: 60, ...over } });
   for (const bad of ['-23', '-x', '+1', '=1', '@x']) {

@@ -179,6 +179,30 @@ test('adding a set after the sheet opened does not reopen it; session_finish car
   const f = k.ops.filter((o) => o.type === 'session_finish'); assert.strictEqual(f.length, 1); assert.strictEqual(f[0].payload.sessionMin, ''); assert.strictEqual(f[0].payload.sessionRpe, ''); validateAll(k.ops);
 });
 
+test('reopenSession (D96): only after a finish went out; one session_reopen op, finish state reset, follow-up dropped, next all-done sends a new finish', () => {
+  const m = fresh(null); L.enqueueStart(m.st, m.deps); logAll(m, 0); logAll(m, 1);
+  assert.strictEqual(L.reopenSession(m.st, m.deps), null, 'nothing finished yet: no op');
+  logAll(m, 2); assert.ok(L.allDone(m.st.exercises)); // all done -> finish via saveFinish
+  const pf = L.parseFinishInput('62', 8); assert.ok(pf.ok); L.saveFinish(m.st, /** @type {any} */ (pf), m.deps);
+  assert.ok(L.fuArm(m.st), 'follow-up armed by the finish');
+  const view = { now: m.deps.now(), ui: { sheet: '' }, pending: /** @type {Record<string,boolean>} */ ({}), rejected: /** @type {Record<string,boolean>} */ ({}) };
+  assert.ok(L.renderHtml(m.st, view, m.deps).includes('data-act="reopen"'), 'finished: Wieder öffnen offered');
+  const fins = () => m.ops.filter((o) => o.type === 'session_finish').length, before = fins();
+  const r = /** @type {any} */ (L.reopenSession(m.st, m.deps));
+  assert.ok(r && r.opId); const op = /** @type {any} */ (m.ops.find((o) => o.opId === r.opId));
+  assert.deepStrictEqual([op.type, op.payload.sessionId], ['session_reopen', m.st.sessionId]);
+  assert.strictEqual(m.st.finish.sent, false); assert.strictEqual(m.st.finish.aborted, undefined); assert.strictEqual(L.fuArm(m.st), null, 'no follow-up while the session is open');
+  assert.strictEqual(L.reopenSession(m.st, m.deps), null, 'a second tap sends nothing');
+  const html2 = L.renderHtml(m.st, view, m.deps); assert.ok(!html2.includes('data-act="reopen"') && html2.includes('tcr-reopened'), 'open again: no button, hint instead');
+  L.addRow(m.st, 2); tapRir(m.st, 2, 1); L.confirmRow(m.st, 2, m.deps);
+  assert.ok(m.st.finish.shown, 'the finish sheet opens again'); L.saveFinish(m.st, /** @type {any} */ (pf), m.deps);
+  assert.ok(fins() > before, 'finishing again sends a new finish'); validateAll(m.ops);
+  assert.strictEqual(L.fuArm(m.st), null, 'no plan follow-up after a re-finish (the first finish plan would be shown as fresh)');
+  // leaving a reopened session (Einheit schliessen calls autoFinish first) re-finishes it
+  const c = fresh(null); L.enqueueStart(c.st, c.deps); logAll(c, 0); logAll(c, 1); logAll(c, 2); L.saveFinish(c.st, /** @type {any} */ (pf), c.deps); L.reopenSession(c.st, c.deps);
+  const n0 = c.ops.filter((o) => o.type === 'session_finish').length; assert.strictEqual(L.autoFinish(c.st, c.deps), true); assert.strictEqual(c.ops.filter((o) => o.type === 'session_finish').length, n0 + 1);
+});
+
 test('finish input validation (5-240 min, RPE 1-10, both optional)', () => {
   assert.strictEqual(L.parseFinishInput('', null).ok, true);
   assert.strictEqual(L.parseFinishInput('4', null).ok, false); assert.strictEqual(L.parseFinishInput('241', null).ok, false); assert.strictEqual(L.parseFinishInput('abc', null).ok, false);
