@@ -374,8 +374,8 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string}, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
-    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
+    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string}, formDirty:boolean, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
+    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, formDirty: false, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
     /** @param {string} k @returns {any} */
@@ -394,33 +394,41 @@ var TcScreens = (function () {
     if (cr && cr.date === today()) st.ready = cr;
 
     // ---- data ----
+    /** P5 request counters: only the newest answer of each read is drawn */
+    var seqWeek = 0, seqBody = 0, seqInbox = 0;
     /** @returns {Promise<void>} */
     function loadWeek() {
       st.weekErr = ''; if (st.tab === 'woche') loadInbox();
-      return ctx.call('api_weekVolume', today()).then(function (/** @type {any} */ env) {
+      var seq = ++seqWeek, day = today();
+      return ctx.call('api_weekVolume', day).then(function (/** @type {any} */ env) {
+        if (seq !== seqWeek || day !== today()) return; // P5: superseded or the day changed while the answer was on its way
         if (env && env.ok && env.data) {
           st.week = env.data; st.weekAt = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
           ctx.lsSet(LS_WEEK, JSON.stringify({ weekStart: env.data.weekStart, at: st.weekAt, data: env.data }));
         } else st.weekErr = (env && env.err && env.err.msg) || 'Woche konnte nicht geladen werden.';
-      }, function () { st.weekErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'woche' || st.tab === 'heute') render(); });
+      }, function () { if (seq === seqWeek && day === today()) st.weekErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'woche' || st.tab === 'heute') render(); });
     }
     /** @returns {Promise<void>} */
     function loadBody() {
       st.bodyErr = '';
-      return ctx.call('api_bodyState', weekStart()).then(function (/** @type {any} */ env) {
+      var seq = ++seqBody, ws = weekStart();
+      return ctx.call('api_bodyState', ws).then(function (/** @type {any} */ env) {
+        if (seq !== seqBody || ws !== weekStart()) return; // P5: superseded or the week changed meanwhile
         if (env && env.ok && env.data) {
-          st.body = env.data; st.form = null;
-          ctx.lsSet(LS_BODY, JSON.stringify({ weekStart: weekStart(), data: env.data }));
+          st.body = env.data; if (!st.formDirty) st.form = null; // typed values must survive a late answer
+          ctx.lsSet(LS_BODY, JSON.stringify({ weekStart: ws, data: env.data }));
         } else st.bodyErr = (env && env.err && env.err.msg) || 'Körperdaten konnten nicht geladen werden.';
-      }, function () { st.bodyErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'koerper' || st.tab === 'heute') render(); });
+      }, function () { if (seq === seqBody && ws === weekStart()) st.bodyErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'koerper' || st.tab === 'heute') render(); });
     }
     /** MIG-43: pending proposals (read-only inbox) for the Woche tab. @returns {Promise<void>} */
     function loadInbox() {
       st.inboxErr = '';
+      var seq = ++seqInbox;
       return ctx.call('api_listProposals').then(function (/** @type {any} */ env) {
+        if (seq !== seqInbox) return; // P5: an older answer never replaces a newer one
         if (env && env.ok && env.data) { st.inbox = env.data.items || []; st.inboxAt = new Date().toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); ctx.lsSet(LS_INBOX, JSON.stringify({ at: st.inboxAt, items: st.inbox })); }
         else st.inboxErr = (env && env.err && env.err.msg) || 'Vorschläge konnten nicht geladen werden.';
-      }, function () { st.inboxErr = st.inbox ? 'Vorschläge: keine Verbindung, Zwischenspeicher' + (st.inboxAt ? ' von ' + st.inboxAt : '') + '.' : 'Vorschläge: keine Verbindung.'; }).then(function () { if (st.tab === 'woche') render(); });
+      }, function () { if (seq !== seqInbox) return; st.inboxErr = st.inbox ? 'Vorschläge: keine Verbindung, Zwischenspeicher' + (st.inboxAt ? ' von ' + st.inboxAt : '') + '.' : 'Vorschläge: keine Verbindung.'; }).then(function () { if (st.tab === 'woche') render(); });
     }
     /** @returns {any|null} Woche data to show: server copy, else bootstrap fallback */
     var weekData = function () { return st.week || weekFromBootstrap(ctx.bootstrap(), weekStart()); };
@@ -868,13 +876,13 @@ var TcScreens = (function () {
         return h('label', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 6px;min-height:48px;' }, [
           h('span', { style: 'min-width:110px;' }, label),
           h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: val, 'aria-label': label + ' (' + unit + ')', style: 'flex:1;min-height:44px;font-size:17px;padding:6px 10px;border:1px solid #889;border-radius:8px;',
-            oninput: function (/** @type {any} */ ev) { if (idx == null) /** @type {any} */ (f)[key] = ev.target.value; else f.weights[idx] = ev.target.value; st.confirm = null; st.msg = ''; } }),
+            oninput: function (/** @type {any} */ ev) { if (idx == null) /** @type {any} */ (f)[key] = ev.target.value; else f.weights[idx] = ev.target.value; st.confirm = null; st.msg = ''; st.formDirty = true; } }),
           h('span', { style: MUTED + 'min-width:32px;' }, unit)]);
       };
       kids.push(card('Morgengewichte', DAY_LABELS.map(function (dl, i) { return field(dl + ' ' + deDate(addDays(ws, i)).slice(0, 5), 'w', 'kg', i); })));
       kids.push(card('Umfänge und Ernährung', [field('Taille', 'waist', 'cm'), field('Oberarm', 'arm', 'cm'), field('Oberschenkel', 'thigh', 'cm'), field('Ø kcal', 'kcal', 'kcal'), field('Ø Protein', 'protein', 'g'),
         h('label', { style: 'display:flex;align-items:center;gap:10px;min-height:48px;' }, [
-          h('input', { type: 'checkbox', checked: f.photo, style: 'width:28px;height:28px;', onchange: function (/** @type {any} */ ev) { f.photo = !!ev.target.checked; } }), 'Foto gemacht (monatlich)']),
+          h('input', { type: 'checkbox', checked: f.photo, style: 'width:28px;height:28px;', onchange: function (/** @type {any} */ ev) { f.photo = !!ev.target.checked; st.formDirty = true; } }), 'Foto gemacht (monatlich)']),
         field('Notiz', 'note', '')]));
       var prev = st.body && st.body.prev;
       var chk = checkBody({ weights: f.weights, waist: f.waist, arm: f.arm, thigh: f.thigh, kcal: f.kcal, protein: f.protein }, prev);
@@ -912,7 +920,8 @@ var TcScreens = (function () {
       var body = st.body || { current: null, prev: null, history: [] };
       body = Object.assign({}, body, { current: cur, history: [cur].concat((body.history || []).filter(function (/** @type {any} */ w) { return w.weekStart !== cur.weekStart; })).slice(0, 8) });
       st.body = body; ctx.lsSet(LS_BODY, JSON.stringify({ weekStart: weekStart(), data: body }));
-      st.confirm = null; st.msg = 'Gespeichert' + (ctx.queue.pending() > 0 ? ' (wird gesendet, sobald Verbindung besteht).' : '.');
+      st.confirm = null; st.formDirty = false; st.form = null; // the form is rebuilt from the saved copy
+      st.msg = 'Gespeichert' + (ctx.queue.pending() > 0 ? ' (wird gesendet, sobald Verbindung besteht).' : '.');
       ctx.kick();
       render();
     }

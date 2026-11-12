@@ -273,6 +273,71 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.strictEqual(enq.length, before3);
   });
 
+  // P5 (stale-response guard): a late api_bodyState answer must not wipe values the user has typed meanwhile, and a superseded answer is dropped
+  await test('P5: late body answer keeps the typed form; older answer after a newer one is ignored', async () => {
+    class El {
+      /** @type {any[]} */ children = [];
+      /** @type {Record<string,any>} */ attrs = {};
+      /** @type {Record<string,any[]>} */ l = {};
+      className = ''; disabled = false; value = ''; nodeType = 1;
+      /** @param {string} tag */ constructor(tag) { this.tag = tag; }
+      get firstChild() { return this.children[0] || null; }
+      /** @param {any} c */ appendChild(c) { this.children.push(c); return c; }
+      /** @param {any} c */ removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; }
+      /** @param {string} k @param {any} v */ setAttribute(k, v) { this.attrs[k] = v; }
+      /** @param {string} t @param {any} f */ addEventListener(t, f) { (this.l[t] = this.l[t] || []).push(f); }
+      /** @param {any} ev */ dispatchEvent(ev) { (this.l[ev.type] || []).forEach((f) => f(ev)); return true; }
+      scrollIntoView() { /* noop */ }
+      /** @returns {string} */ get text() { return this.children.map((c) => (typeof c === 'string' ? c : c.text !== undefined ? c.text : c.t)).join(' '); }
+    }
+    class Txt { t = ''; text = ''; constructor(/** @type {string} */ t) { this.t = t; this.text = t; } }
+    /** @param {any} n @param {(e:any)=>boolean} pred @param {any[]} [out] @returns {any[]} */
+    const findAll = (n, pred, out = []) => { if (n instanceof El) { if (pred(n)) out.push(n); n.children.forEach((/** @type {any} */ c) => findAll(c, pred, out)); } return out; };
+    /** @param {any} n @param {string} s */ const click = (n, s) => { const b = findAll(n, (e) => e.tag === 'button' && e.text.includes(s))[0]; assert.ok(b, 'button ' + s); b.l.click.forEach((/** @type {any} */ f) => f()); };
+    Object.assign(globalThis, { document: { createElement: (/** @type {string} */ t) => new El(t), createTextNode: (/** @type {string} */ t) => new Txt(t) } });
+    /** @type {Record<string,string>} */ const store = {};
+    /** @type {Array<(v:any)=>void>} */ const bodyResolvers = [];
+    /** @type {Array<(e:any)=>void>} */ const bodyRejecters = [];
+    const root = new El('div');
+    /** @type {any} */ const ctx = {
+      root, queue: { enqueue: () => ({ opId: 'x' }), pending: () => 0, rejected: () => [] }, kick: () => Promise.resolve(),
+      lsGet: (/** @type {string} */ k) => (k in store ? store[k] : null), lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store[k] = v; return true; }, isoToday: () => '2026-11-10', banner: () => {}, $: () => null,
+      call: (/** @type {string} */ fn) => (fn === 'api_bodyState' ? new Promise((res, rej) => { bodyResolvers.push(res); bodyRejecters.push(rej); }) : Promise.reject(new Error('offline'))),
+      bootstrap: () => ({ weekVolume: {}, params: PARAMS, unmapped: [], session: null, serverBuildId: 'b1', rulesHash: 'h1', schemaV: 1 }),
+    };
+    const realSetInterval = globalThis.setInterval;
+    /** @type {any} */ (globalThis).setInterval = () => 0;
+    try { TcScreens.init(ctx); } finally { globalThis.setInterval = realSetInterval; }
+    await new Promise((r) => setTimeout(r, 0));
+    click(root, 'Körper'); await new Promise((r) => setTimeout(r, 0));
+    const inputs = () => findAll(root, (e) => e.tag === 'input' && e.attrs.type === 'text');
+    inputs()[0].l.input.forEach((/** @type {any} */ f) => f({ target: { value: '82,4' } }));
+    const answer = (/** @type {number} */ kg) => ({ ok: true, data: { weekStart: '2026-11-06', current: null, prev: null, history: [], weeks: [], dueDay: null, kg } });
+    bodyResolvers.forEach((res) => res(answer(1)));
+    await new Promise((r) => setTimeout(r, 0));
+    assert.strictEqual(inputs()[0].value, '82,4', 'typed weight survives a late answer');
+    // two requests in flight: the newer answer arrives first, the older one must not overwrite it
+    bodyResolvers.length = 0;
+    click(root, 'Einstellungen'); click(root, 'Daten neu laden'); click(root, 'Daten neu laden');
+    const [older, newer] = bodyResolvers.slice(-2);
+    newer(answer(2)); await new Promise((r) => setTimeout(r, 0));
+    older(answer(1)); await new Promise((r) => setTimeout(r, 0));
+    const cached = Object.values(store).map((v) => { try { return JSON.parse(v); } catch { return null; } }).find((v) => v && v.data && 'kg' in v.data);
+    assert.strictEqual(cached && cached.data.kg, 2, 'older answer ignored (cache keeps the newer one)');
+    // a superseded request that FAILS late must not paint an error next to fresh data
+    bodyResolvers.length = 0; bodyRejecters.length = 0;
+    click(root, 'Daten neu laden'); click(root, 'Daten neu laden');
+    const n = bodyResolvers.length;
+    bodyResolvers[n - 1](answer(3)); await new Promise((r) => setTimeout(r, 0));
+    bodyRejecters[n - 2](new Error('offline')); await new Promise((r) => setTimeout(r, 0));
+    click(root, 'Körper');
+    assert.ok(!root.text.includes('Keine Verbindung'), 'stale rejection shows no error');
+    // after a save the form follows the server copy again (typed strings no longer count as touched)
+    inputs()[0].l.input.forEach((/** @type {any} */ f) => f({ target: { value: '82.4' } })); inputs()[1].l.input.forEach((/** @type {any} */ f) => f({ target: { value: '82.1' } })); inputs()[2].l.input.forEach((/** @type {any} */ f) => f({ target: { value: '82.6' } })); inputs()[3].l.input.forEach((/** @type {any} */ f) => f({ target: { value: '82.2' } }));
+    click(root, 'Paket speichern');
+    assert.strictEqual(inputs()[0].value, '82,4', 'form shows the saved (optimistic) copy after save');
+  });
+
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
   console.log('client_screens: all passed');
 })();
