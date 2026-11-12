@@ -225,6 +225,41 @@ var TcRunner = (function () {
     sendFinish(st, deps);
     return true;
   }
+  /**
+   * P6: what the session looks like before it is finished binding. An exercise counts as done with at least one done set; planned = rows not added ad hoc.
+   * @param {State} st @returns {{exDone:number, exTotal:number, setsDone:number, setsPlanned:number, omitted:string[]}}
+   */
+  function finishSummary(st) {
+    var sm = { exDone: 0, exTotal: 0, setsDone: 0, setsPlanned: 0, omitted: /** @type {string[]} */ ([]) };
+    st.exercises.forEach(function (e) {
+      var d = e.rows.filter(function (r) { return r.status === 'done'; }).length;
+      var pl = e.rows.filter(function (r) { return !r.unplanned; });
+      sm.setsDone += pl.filter(function (r) { return r.status === 'done'; }).length; sm.setsPlanned += pl.length;
+      if (e.unplanned) { if (d) { sm.exTotal++; sm.exDone++; } return; } // ad-hoc exercises count only when something was logged
+      sm.exTotal++; if (d) sm.exDone++; else sm.omitted.push(e.name);
+    });
+    return sm;
+  }
+  /** @param {{exDone:number, exTotal:number, setsDone:number, setsPlanned:number, omitted:string[]}} sm @returns {string} */
+  function finishSummaryHtml(sm) {
+    return '<div class="mu" id="tcr-fsum">' + sm.exDone + '/' + sm.exTotal + ' Übungen · ' + sm.setsDone + ' von ' + sm.setsPlanned + ' geplanten Sätzen' +
+      (sm.omitted.length ? ' · ausgelassen: ' + esc(sm.omitted.join(', ')) : '') + '</div>';
+  }
+  /** P17: confirm text of the destructive "Einheit beenden"; names what is kept. @param {State} st @returns {string} */
+  function abortConfirmText(st) {
+    var n = st.exercises.reduce(function (a, e) { return a + e.rows.filter(function (r) { return r.status === 'done'; }).length; }, 0);
+    var kept = n === 0 ? 'Es sind noch keine Sätze gespeichert' : (n === 1 ? '1 Satz bleibt' : n + ' Sätze bleiben') + ' gespeichert';
+    return 'Einheit beenden? ' + kept + ', nichts wird gelöscht.' + (st.finish.sent ? '' : ' Die Einheit wird als abgebrochen markiert.');
+  }
+  /** P1: table of the previous round at this gym. @param {any[]} rows @returns {string} */
+  function prevRoundHtml(rows) {
+    if (!rows || !rows.length) return '';
+    var wk = rows[0].Week != null && rows[0].Week !== '' ? ', Woche ' + esc(rows[0].Week) : '';
+    return '<table class="prev" id="tcr-prev"><caption>Vorherige Runde' + wk + '</caption><tr><th>Satz</th><th>kg</th><th>Wdh</th></tr>' + rows.map(function (r, i) {
+      var kg = r.Weight_Raw ? String(r.Weight_Raw) : (r.Weight_Kg != null ? fmtNum(r.Weight_Kg) : '–');
+      return '<tr><td>' + (i + 1) + '</td><td>' + esc(kg) + '</td><td>' + esc(r.Reps) + '</td></tr>';
+    }).join('') + '</table>';
+  }
   /** @param {State} st @param {Deps} deps @returns {{opId:string}} */
   function sendFinish(st, deps) {
     st.finish.sent = true;
@@ -608,6 +643,7 @@ var TcRunner = (function () {
     var h = '<div class="card"><div class="row"><h2>' + esc(ex.name) + '</h2><span class="sp"></span>' + (ex.unmapped ? '<span class="badge">neu – Zuordnung später</span>' : '') + '</div>';
     if (ex.unplanned) h += '<div class="mu">ungeplante Übung</div>';
     if (ex.src) h += '<div class="mu">' + esc(ex.src) + '</div>';
+    if (ex.kind === 'single' && st && ex.parts[0].exerciseId) h += prevRoundHtml(lastRows(deps.boot, ex.parts[0].exerciseId, st.gymId));
     if (ex.note) h += '<div class="mu">Notiz: ' + esc(ex.note) + '</div>';
     if (ex.unmapped) h += '<div class="mu" style="color:var(--am)">nicht zugeordnet: zählt noch nicht zum Wochenvolumen</div>';
     if (ex.kind === 'single' && ex.parts[0].gymBound) {
@@ -680,7 +716,7 @@ var TcRunner = (function () {
       var rpe = v.ui.rpe != null ? v.ui.rpe : st.finish.rpe;
       var chips = '';
       for (var i = 1; i <= 10; i++) chips += '<button data-act="rpe" data-v="' + i + '" class="' + (rpe === i ? 'on' : '') + '" style="flex:0 0 calc(20% - 5px)">' + i + '</button>';
-      return '<div class="sheet"><div class="in"><h2>Training abschließen</h2><div class="mu">Beides optional, geht in die Einheit (session_finish).</div>' +
+      return '<div class="sheet"><div class="in"><h2>Training abschließen</h2>' + finishSummaryHtml(finishSummary(st)) + '<div class="mu">Beides optional, geht in die Einheit (session_finish).</div>' +
         '<label class="mu" for="tcr-fmin">Dauer (Min)</label><input class="fld" id="tcr-fmin" type="text" inputmode="numeric" autocomplete="off" placeholder="z. B. 62" value="' + esc(def) + '">' +
         '<div class="mu" style="margin:6px 0 2px">Session-RPE (1–10)</div><div class="chips">' + chips + '</div><div class="mu" id="tcr-fmsg" style="color:var(--rd)">' + esc(v.ui.finMsg || '') + '</div>' +
         '<button class="ok" data-act="finsave">Speichern</button><div class="acts"><button data-act="finlater">Später</button></div></div></div>';
@@ -973,7 +1009,7 @@ var TcRunner = (function () {
         start({ gymId: gi, timeBudgetMin: Number(bi), plan: fresh ? rp.res.plan : undefined }); return;
       }
       if (!st) return;
-      if (act === 'abort') { abortSession(st, d); clearSaved(); st = null; ui.sheet = ''; sync(false); return; }
+      if (act === 'abort') { if (typeof g.confirm === 'function' && !g.confirm(abortConfirmText(st))) return; abortSession(st, d); clearSaved(); st = null; ui.sheet = ''; sync(false); return; }
       if (blockReason()) { render(); return; }
       var i = st.cur; var ex = st.exercises[i]; var row = ex && activeRow(ex);
       if (act === 'tab') { st.cur = Number(t.dataset.i); save(); render(); return; }
@@ -1057,7 +1093,7 @@ var TcRunner = (function () {
     /** @type {(()=>boolean)|undefined} */ isActive: undefined,
     /** @type {(()=>void)|undefined} */ rerender: undefined,
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string}, opts?:{replan?:boolean})=>void)|undefined} */ setPlanInput: undefined,
-    logic: { typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
+    logic: { finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
       allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
       cancelEdit: cancelEdit, abortSession: abortSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss }
   };

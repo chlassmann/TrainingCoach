@@ -757,6 +757,30 @@ asyncTests.push(chain.then(async () => {
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); } finally { delete g0.document; }
 }));
 
+test('P6: finishSummary counts exercises and sets, names skipped exercises', () => {
+  const m = fresh(null); const exs = m.st.exercises;
+  logAll(m, 0); L.skipExercise(m.st, 1, m.deps);
+  const sm = L.finishSummary(m.st);
+  assert.strictEqual(sm.exTotal, 3); assert.strictEqual(sm.exDone, 1);
+  assert.strictEqual(sm.setsDone, exs[0].rows.length); assert.strictEqual(sm.setsPlanned, exs.reduce((n, e) => n + e.rows.filter((r) => !r.unplanned).length, 0));
+  assert.ok(sm.omitted.length >= 1);
+  assert.ok(L.finishSummaryHtml(sm).includes('1/3 Übungen')); assert.ok(L.finishSummaryHtml(sm).includes('ausgelassen'));
+});
+
+test('P17: abort confirm text names what is kept', () => {
+  const m = fresh(null); logAll(m, 0);
+  const t = L.abortConfirmText(m.st);
+  assert.ok(t.includes(String(m.st.exercises[0].rows.length) + ' Sätze bleiben gespeichert'), t); assert.ok(/abgebrochen/.test(t), t);
+  m.st.finish.sent = true; assert.ok(!/abgebrochen/.test(L.abortConfirmText(m.st)), 'finish already sent: no abort claim');
+  assert.ok(/keine Sätze/.test(L.abortConfirmText(fresh(null).st)));
+});
+
+test('P1: previous round table lists set, kg, reps', () => {
+  const h = L.prevRoundHtml([{ Weight_Kg: 62.5, Reps: 5, Week: 3 }, { Weight_Raw: '57,5', Reps: 9 }]);
+  assert.ok(h.includes('Vorherige Runde')); assert.ok(h.includes('62,5')); assert.ok(h.includes('57,5')); assert.ok(h.includes('<td>9</td>'));
+  assert.strictEqual(L.prevRoundHtml([]), '');
+});
+
 Promise.all(asyncTests).then(() => {
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');
 });
