@@ -22,3 +22,10 @@ Nothing here could be run against a real Sheet (Apps Script). Do it in this orde
 13. Woche > Vergangene Einheiten after deleting a logged set: check the deleted set does not show up as a skipped set (the superseding `set_skip` row carries Notes "deleted"; history filtering of it was not checked, code review item).
 14. Kill the app after the last set while the finish sheet is open, reopen: the sheet is back (resume), duration typed before tapping an RPE button stays.
 15. Not verified in a browser: alternative picker list, gym selection, badges "Alternative"/"zusätzlich", overview screen. Weeks from 27.11. have no HorizonTargets rows yet (fallback `no_horizon`); nothing maintains the rows yet (weekly-review skill untouched).
+
+11a. In the duration sheet type minutes, then tap a button in the same sheet that redraws it: the typed value must stay (no automated test).
+
+## Weekly HorizonTargets upkeep (weekly-review)
+16. Run `python -I tools/training_tools.py horizon <Friday of the current week>`; it writes `data/horizon_targets.csv`.
+17. In the Sheet tab `HorizonTargets` delete the old rows of those weeks, then paste the CSV (the live import never updates existing rows).
+18. Check that `Week_Start` is still an ISO Friday date (German Sheet locale can turn text into a date or number). `no_horizon` in the day plan means the week/type rows are missing or the date was mangled.
