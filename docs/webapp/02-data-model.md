@@ -52,6 +52,7 @@ No code in this round (D4). Language English; sheet column names are ASCII `Snak
 | TAB-31 | ChatLog | E | Msg_ID | Coach and gym-floor chat messages |
 | TAB-32 | EquipmentCatalog | S | Equipment_ID | Equipment models by manufacturer (descriptive; seeds in `docs/webapp/equipment/`) |
 | TAB-33 | GymEquipment | S | Gym_Item_ID | Equipment declared per gym (present or known absent); gym-to-brand link via `Manufacturer` |
+| TAB-34 | HorizonTargets | S | Week_Start+Session_Type+Muscle | Planned sets per muscle group and session for the coming weeks (the outlook; the plan generator builds each day from it, D103) |
 
 ## 3. Tab definitions
 ### TAB-01 Config
@@ -244,6 +245,16 @@ Purpose: descriptive catalogue of equipment models per manufacturer (D34; seeds 
 
 ### TAB-33 GymEquipment
 Purpose: what each gym has, entered by the user over time (e.g. Sheraton: no barbell, D43; `unknown` until recorded). Gym-to-brand is `Gyms.Brands` (TAB-04); item rows refine it, no separate link tab. `Known_Devices` (TAB-04) is not replaced: it stays a derived cache from Sets for the new-device test, a different fact (logged vs declared). Kind S, key `Gym_Item_ID`. Columns: `Gym_Item_ID` id, req; `Gym_ID` id, req, FK TAB-04; `Equipment_ID` id, FK TAB-32 (empty = generic item); `Generic_Name` text (required when `Equipment_ID` is empty, e.g. `Langhantel`); `Present` enum(yes|no|unknown), req (no = known absent; unknown = not yet recorded, the default); `Notes` text; `Source` enum(user|seed|log), req; `Updated_At` ts, req.
+
+### TAB-34 HorizonTargets
+Purpose: the outlook the plan generator works from (D103). One row per training week (Friday `Week_Start`), session type and muscle group: how many fractional sets that session should deliver. Maintained by the coach (weekly review, like `plan_horizon.md`) or by hand in the Sheet. The generator builds a day's plan from these rows (templates in `PlanSessions` only supply the exercise pool and structure) and clamps them: week corridor (logged sets plus the targets of the sessions not yet trained), `cap.week.*`, session cap. Not to be confused with `PlanHorizon` (TAB-10, batch header of `PlanSessions`). Kind S.
+| Column | Type | Req | Example | Note |
+|---|---|---|---|---|
+| Week_Start | date | yes | `2026-11-13` | Friday of the Fri-Thu training week |
+| Session_Type | enum(Pull\|Push\|LegsA\|Upper\|FullBody\|Other) | yes | `Pull` | |
+| Muscle | text | yes | `Back` | FK TAB-07; an unknown name is reported as a plan warning and ignored |
+| Target_Sets | num | yes | `6` | fractional sets (direct 1.0, indirect 0.5), 0-30 |
+| Notes | text | no | | |
 
 ## 4. Entity relationships
 ```mermaid

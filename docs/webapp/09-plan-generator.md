@@ -24,6 +24,16 @@ plan = runner Plan typedef (client/runner.js lines 11-19), load-free
 - Result must pass `validatePlan`; its issues/warnings are returned.
 - Acceptance is property-based, not equality with the hand-made plan: every exercise available at the gym, validatePlan ok, preferences respected, unequal supersets follow the round rule. Case: Sheraton Lower A (10.11.) and Elz Pull (13.11.).
 
+## Horizon-driven build (D103, D104)
+`input.horizon` = `HorizonTargets` rows (TAB-34). When the week (Friday of `date`) and session type have rows, `planDay` builds the items from them instead of replaying the template (`source:'horizon'`); otherwise it falls back to the latest template (`source:'template'`, warning `no_horizon`).
+- Pool: earlier templates of the session type (this gym first, newest first) + catalogue anchors (`Is_Anchor`), filtered by availability and mapping.
+- Targets are fractional sets (direct 1.0, indirect 0.5), clamped to min(session cap 11, week corridor max minus logged week sets minus the targets of the other not-yet-logged sessions); calves to the weekly cap 8.
+- Grow/shrink one set at a time, largest gap first; max 5 sets per exercise, top-set floor 2.
+- Variety: one non-anchor accessory per session may be swapped for a pool exercise with the same direct muscles; deterministic djb2 hash of `weekStart|sessionKey|gymId`.
+- Warnings: `horizon_clamped`, `horizon_unknown_muscle`, `horizon_bad_target`, `horizon_unfillable`, `no_horizon`.
+- Swap proposals, `dissolveInvalid`, calf/leg-press pairing, time fit and `validatePlan` are unchanged and run after the build.
+- Seed: `python -I migration/make_horizon_seed.py` -> `migration/out/HorizonTargets.csv`.
+
 ## Server adapter (`server/Api_plan.gs`, untestable I/O)
 `api_planDay(params)` reads tabs through `Api_ss_`, calls `PlanCore.planDay`; `api_bootstrap` fills `session` with the base plan for today (no proposals applied). Owner guard like the other endpoints. Failure -> envelope `retryable`.
 
