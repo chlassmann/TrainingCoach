@@ -23,7 +23,9 @@ var HistoryCore = (function () {
     var inWeek = (setRows || []).filter(function (r) { return str(r.Week_Start) === weekStart; });
     var superseded = {};
     (setRows || []).forEach(function (r) { if (str(r.Supersedes_ID)) /** @type {any} */ (superseded)[str(r.Supersedes_ID)] = true; });
-    var live = inWeek.filter(function (r) { return !(/** @type {any} */ (superseded)[str(r.Set_ID)]); });
+    // a deleted set (D106) = skipped row that supersedes the logged one (only api_core creates that; Notes text can be truncated, so not used): it hides the set and shows nothing itself
+    var isDeleted = function (/** @type {Record<string,any>} */ r) { return str(r.Status) === 'skipped' && !!str(r.Supersedes_ID); };
+    var live = inWeek.filter(function (r) { return !(/** @type {any} */ (superseded)[str(r.Set_ID)]) && !isDeleted(r); });
     /** @type {Record<string, Record<string,any>>} */ var byId = {};
     (sessionRows || []).forEach(function (s) { if (str(s.Session_ID)) byId[str(s.Session_ID)] = s; });
     /** @type {Record<string, any>} */ var sessions = {};

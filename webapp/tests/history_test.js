@@ -46,6 +46,13 @@ const asObjects = (plan, tab) => (plan.appends[tab] || []).map((/** @type {any[]
     assert.deepStrictEqual(s.exercises[0].sets.map((/** @type {any} */ x) => [x.setNo, x.setId, x.weightRaw, x.corrected]), [[1, 'b2', '62,5', true], [2, 'a', '60', false]]);
   });
 
+  await test('weekHistory: a deleted set (superseding skip, Notes "deleted") is not shown; a plain skipped set still is', () => {
+    const sets = [row({ Set_ID: 'a', Set_No: 1, Weight_Raw: '60', Reps: 8, RIR: 2 }), row({ Set_ID: 'b', Set_No: 2, Weight_Raw: '60', Reps: 8, RIR: 2 }),
+      row({ Set_ID: 'b2', Set_No: 2, Status: 'skipped', Notes: 'x; deleted', Supersedes_ID: 'b' }), row({ Set_ID: 'c', Set_No: 3, Status: 'skipped', Notes: '' })];
+    const s = HistoryCore.weekHistory(sets, SESS, '2026-11-06').sessions[0];
+    assert.deepStrictEqual(s.exercises[0].sets.map((/** @type {any} */ x) => x.setId), ['a', 'c']);
+  });
+
   await test('e1RM trend: best live work set per week, one series per gym, warmups/skipped/superseded/unusable ignored, exercise list sorted by use', () => {
     const { e1rm } = require('../rules/e1rm.js');
     const P = { 'e1rm.max_reps_rir': 12 };
