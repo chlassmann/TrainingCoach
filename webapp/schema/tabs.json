@@ -2479,6 +2479,52 @@
      "req": true
     }
    ]
+  },
+  {
+   "id": "TAB-34",
+   "tab": "HorizonTargets",
+   "kind": "S",
+   "key": "Week_Start+Session_Type+Muscle",
+   "columns": [
+    {
+     "name": "Week_Start",
+     "type": "date",
+     "req": true
+    },
+    {
+     "name": "Session_Type",
+     "type": "enum",
+     "req": true,
+     "enum": [
+      "Pull",
+      "Push",
+      "LegsA",
+      "Upper",
+      "FullBody",
+      "Other"
+     ]
+    },
+    {
+     "name": "Muscle",
+     "type": "text",
+     "req": true
+    },
+    {
+     "name": "Target_Sets",
+     "type": "num",
+     "req": true
+    },
+    {
+     "name": "Notes",
+     "type": "text",
+     "req": false
+    },
+    {
+     "name": "Rev",
+     "type": "int",
+     "req": true
+    }
+   ]
   }
  ]
 }

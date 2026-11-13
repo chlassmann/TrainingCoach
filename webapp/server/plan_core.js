@@ -12,6 +12,10 @@
  *  - time fit: only PROPOSALS (1 iso into superset, 2 one set at a time from the group with the largest week buffer); applied only
  *    when the id is in `input.accepted`. The proposal chain is built as if all earlier steps were applied; `applied` marks accepted ones;
  *  - no applyReadiness, no loads (runner owns both).
+ * Horizon (D103): `input.horizon` = HorizonTargets rows {Week_Start, Session_Type, Muscle, Target_Sets}. When the week and session type have rows, the plan is BUILT
+ *  from them: the templates only supply the exercise pool and structure, sets are adjusted to the targets (raised or lowered), clamped by the week corridor
+ *  (logged sets + targets of the not yet trained sessions), cap.week.* and the session cap; one accessory varies deterministically (hash of week/session/gym).
+ *  Without rows the latest template is used as before (`source: 'template'`, warning `no_horizon`).
  * Preference rules read from `prefs` (Rule_Json): `in_superset:'dumbbell_only'`, `no_superset:true`; Calf Raise <-> Leg Press and
  * Leg Extension/Curl quirks (Gyms.Quirks 'not in superset' / 'nicht im Supersatz') are code rules from data/preferences.md.
  */
@@ -36,6 +40,9 @@ var PlanCore = (function () {
   function words(s) { return ' ' + String(s == null ? '' : s).toLowerCase().replace(/^ex_/, '').replace(/[^a-z0-9]+/g, ' ').trim() + ' '; }
   /** like words() but plural-tolerant (Leg curls = Leg Curl), only for equipment name matching. @param {any} s @returns {string} */
   function stemmed(s) { return ' ' + words(s).trim().split(' ').map(function (/** @type {string} */ w) { return w.length > 3 ? w.replace(/s$/, '') : w; }).join(' ') + ' '; }
+  /** deterministic string hash (djb2), the only source of 'variety' so bootstrap, preload and re-plan agree. @param {string} str @returns {number} */
+  function hash(str) { var h = 5381; for (var i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0; return h; }
+  var MAX_SETS = 5;
   /** @param {number} n @returns {number} */
   function r2(n) { return Math.round(n * 100) / 100; }
 
@@ -83,7 +90,7 @@ var PlanCore = (function () {
         });
       }
       cat[id] = { id: id, name: r.Name_DE || r.Name_Canonical || id, canon: r.Name_Canonical || id, eqType: String(r.Equipment_Type || '').toLowerCase(),
-        unilateral: truthy(r.Unilateral), supersetEligible: !isNo(r.Superset_Eligible), gymBound: truthy(r.Gym_Bound), assisted: truthy(r.Assisted_OK),
+        unilateral: truthy(r.Unilateral), supersetEligible: !isNo(r.Superset_Eligible), gymBound: truthy(r.Gym_Bound), assisted: truthy(r.Assisted_OK), anchor: truthy(r.Is_Anchor),
         plateStep: Number(r.Plate_Step_Kg) || 0, direct: /** @type {string[]} */ ([]), indirect: /** @type {string[]} */ ([]),
         mapped: r.Mapping_Status === undefined || r.Mapping_Status === 'mapped', Family: family };
     });
@@ -148,7 +155,7 @@ var PlanCore = (function () {
 
   /**
    * @param {any} input @param {Record<string, any>} params
-   * @returns {{ok:boolean, plan:any, proposals:any[], estMin:number, weekAfter:Record<string,number>, validation:any, warnings:Array<{code:string,msg:string}>, err?:string}}
+   * @returns {{ok:boolean, source?:string, plan:any, proposals:any[], estMin:number, weekAfter:Record<string,number>, validation:any, warnings:Array<{code:string,msg:string}>, err?:string}}
    */
   function planDay(input, params) {
     /** @type {Array<{code:string,msg:string}>} */ var warnings = [];
@@ -191,14 +198,154 @@ var PlanCore = (function () {
     var weekVol = rules.volumeWeek({ rows: weekRows, aliasMap: {}, exerciseMap: exerciseMap, weekStart: weekStart }, vParams);
 
     // --- internal item list ---
-    var items = tpl.rows.map(function (/** @type {any} */ r) {
+    /** @param {any} r template row @returns {any} */
+    function itemOf(r) {
       var e = cat[String(r.Exercise_ID)];
       return { pos: Number(r.Pos), exerciseId: String(r.Exercise_ID), sets: Number(r.Sets), group: r.Superset_Group ? String(r.Superset_Group) : null,
         repMin: Number(r.Rep_Min) || null, repMax: Number(r.Rep_Max) || null, structure: r.Structure || 'straight', rir: parseRir(r.Target_RIR),
         restSec: Number(r.Rest_s) || null, note: r.Notes || '', unavailable: false, unavailableWhy: '', e: e };
-    });
+    }
+    var items = tpl.rows.map(itemOf);
     var unknown = items.filter(function (it) { return !it.e; });
     if (unknown.length) return fail('exercise not in catalogue: ' + unknown.map(function (u) { return u.exerciseId; }).join(', '));
+
+    // --- Horizon (D103): build the items from the weekly targets instead of replaying the template ---
+    var source = 'template';
+    var hzAll = Array.isArray(input.horizon) ? input.horizon : [];
+    var skKey = stRot(sessionKey);
+    var hzRows = hzAll.filter(function (/** @type {any} */ r) { return String(r.Week_Start == null ? '' : r.Week_Start).slice(0, 10) === weekStart && stRot(stKey(r.Session_Type)) === skKey; });
+    var hzUsed = false; // true once at least one row carried a usable target
+    if (hzRows.length) { items = fromHorizon(items, hzRows, hzAll); source = hzUsed ? 'horizon' : 'template'; }
+    if (source !== 'horizon') warnings.push({ code: 'no_horizon', msg: 'kein HorizonTargets-Eintrag für Woche ' + weekStart + ' / ' + sessionKey + ', Vorlage wird verwendet' });
+
+    /** @param {any} v @returns {number|null} a valid target (number or numeric text 0-30), else null; a date-typed cell never passes */
+    function targetOf(v) {
+      if (typeof v === 'number') return isFinite(v) && v >= 0 && v <= 30 ? v : null;
+      if (typeof v !== 'string' || !/^\s*\d+([.,]\d+)?\s*$/.test(v)) return null;
+      var n = Number(v.replace(',', '.'));
+      return n <= 30 ? n : null;
+    }
+    /**
+     * @param {any[]} skel template items (structure/exercise order) @param {any[]} rows this session's HorizonTargets rows @param {any[]} allRows all rows (for the sets reserved for the other sessions)
+     * @returns {any[]}
+     */
+    function fromHorizon(skel, rows, allRows) {
+      /** @type {Record<string,number>} */ var targets = {};
+      /** @type {Record<string,number>} */ var known = {};
+      Object.keys(cat).forEach(function (id) { cat[id].direct.concat(cat[id].indirect).forEach(function (/** @type {string} */ m) { known[m] = 1; }); });
+      rows.forEach(function (/** @type {any} */ r) {
+        var m = String(r.Muscle == null ? '' : r.Muscle).trim();
+        if (!m) return;
+        if (!known[m]) { warnings.push({ code: 'horizon_unknown_muscle', msg: 'HorizonTargets: unbekannte Muskelgruppe "' + m + '" (ignoriert)' }); return; }
+        var n = targetOf(r.Target_Sets);
+        if (n == null) { warnings.push({ code: 'horizon_bad_target', msg: 'HorizonTargets: ' + m + ' hat keine gültige Satzzahl (0-30), ignoriert' }); return; }
+        targets[m] = n; hzUsed = true;
+      });
+      // sets the not yet trained sessions of this week still need (their targets), so early sessions do not eat the week budget
+      var loggedKeys = new Set(weekRows.map(function (/** @type {any} */ r) { return r.Session_Type ? stRot(stKey(r.Session_Type)) : ''; }));
+      /** @type {Record<string,number>} */ var reserve = {};
+      allRows.forEach(function (/** @type {any} */ r) {
+        if (String(r.Week_Start == null ? '' : r.Week_Start).slice(0, 10) !== weekStart) return;
+        var k = stRot(stKey(r.Session_Type)); var n = targetOf(r.Target_Sets); var m = String(r.Muscle == null ? '' : r.Muscle).trim();
+        if (k === skKey || loggedKeys.has(k) || n == null || !known[m]) return;
+        reserve[m] = (reserve[m] || 0) + Math.min(n, typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11); // one typo'd target must not starve this session
+      });
+      var sessCap = typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11;
+      Object.keys(targets).forEach(function (m) {
+        var capKey = 'cap.week.' + m.toLowerCase().replace(/ /g, '_');
+        var weekMax = typeof params[capKey] === 'number' ? params[capKey] : params['corridor.target.max'];
+        var room = Math.max(0, weekMax - (weekVol.byGroup[m] || 0) - (reserve[m] || 0));
+        var lim = Math.min(sessCap, room);
+        if (targets[m] > lim + 1e-9) {
+          warnings.push({ code: 'horizon_clamped', msg: m + ': Ziel ' + targets[m] + ' auf ' + r2(lim) + ' begrenzt (Woche ' + r2(weekVol.byGroup[m] || 0) + ' geloggt + ' + r2(reserve[m] || 0) + ' für die anderen Einheiten, Maximum ' + weekMax + ', Einheit ' + sessCap + ')' });
+          targets[m] = lim;
+        }
+      });
+
+      // pool: exercises of earlier templates of this session type (this gym first, newest first), one row per exercise
+      var gymId = String(input.gymId);
+      var pool = (input.templates || []).filter(function (/** @type {any} */ r) {
+        return Number(r.Pos) > 0 && r.Exercise_ID && cat[String(r.Exercise_ID)] && stRot(stKey(r.Session_Type)) === skKey;
+      }).sort(function (/** @type {any} */ a, /** @type {any} */ b) {
+        var ga = String(a.Gym_ID) === gymId ? 0 : 1, gb = String(b.Gym_ID) === gymId ? 0 : 1;
+        if (ga !== gb) return ga - gb;
+        var da = String(a.Date || ''), db = String(b.Date || '');
+        return da < db ? 1 : da > db ? -1 : Number(a.Pos) - Number(b.Pos);
+      });
+      /** @type {Set<string>} */ var seenPool = new Set();
+      pool = pool.filter(function (/** @type {any} */ r) { var id = String(r.Exercise_ID); if (seenPool.has(id)) return false; seenPool.add(id); return true; });
+      var list = skel.map(function (it) { return Object.assign({}, it); });
+      /** @param {any} e @returns {boolean} */
+      function usable(e) { return !!e && e.mapped && e.direct.length > 0 && availability(e, gym, gymEq).ok; }
+
+      // variety: at most ONE non-anchor, non-top-set accessory may be exchanged for an exercise with the same direct muscles; deterministic per week/session/gym
+      var vkey = weekStart + '|' + skKey + '|' + gymId;
+      var cand = list.filter(function (it) { return !it.e.anchor && it.structure !== 'topset_backoff' && usable(it.e); })
+        .sort(function (a, b) { return (hash(vkey + a.exerciseId) - hash(vkey + b.exerciseId)) || (a.pos - b.pos); })[0];
+      if (cand) {
+        var inList = new Set(list.map(function (it) { return it.exerciseId; }));
+        var weekIds = new Set(weekRows.map(function (/** @type {any} */ r) { return String(r.Exercise_ID); }));
+        var alts = pool.map(function (/** @type {any} */ r) { return cat[String(r.Exercise_ID)]; }).filter(function (/** @type {any} */ c) {
+          return !inList.has(c.id) && usable(c) && !c.anchor && groupSet({ e: c }) === groupSet(cand)
+            && (!cand.group || list.filter(function (m) { return m.group === cand.group && m !== cand; }).every(function (m) { return pairOk({ e: c }, m); }));
+        }).sort(function (/** @type {any} */ a, /** @type {any} */ b) { return a.id < b.id ? -1 : 1; });
+        var pickIdx = hash(vkey + '|variant') % (alts.length + 1);
+        var alt = alts.length && pickIdx > 0 ? alts[pickIdx - 1] : null;
+        if (alt && !weekIds.has(alt.id)) { // an exercise already trained this week keeps the template line (the pick itself stays stable, so re-plans agree)
+          var was = cand.e.name;
+          cand.exerciseId = alt.id; cand.e = alt; cand.note = (cand.note ? cand.note + ' | ' : '') + 'Variante statt ' + was;
+        }
+      }
+
+      // fill / trim towards the targets, one set at a time, largest gap first (|gap| < 1 is as close as whole sets get)
+      /** @type {Record<string,boolean>} */ var settled = {};
+      /** @type {Record<string,number>} */ var moves = {};
+      /** @param {string} m @returns {any[]} */
+      function owners(m) { return list.filter(function (it) { return it.e.direct.indexOf(m) >= 0; }); }
+      /** @param {string} m @param {number} gap @returns {boolean} */
+      function grow(m, gap) {
+        var own = owners(m).filter(function (it) { return !it.unavailable && usable(it.e) && it.sets < MAX_SETS; }).sort(function (a, b) { return (a.sets - b.sets) || (a.pos - b.pos); })[0];
+        if (own) { own.sets += 1; return true; }
+        var inList = new Set(list.map(function (it) { return it.exerciseId; }));
+        /** @type {any[]} */ var cands = [];
+        pool.forEach(function (/** @type {any} */ r) { var e = cat[String(r.Exercise_ID)]; if (!inList.has(e.id) && e.direct.indexOf(m) >= 0 && usable(e)) cands.push({ e: e, row: r }); });
+        Object.keys(cat).forEach(function (id) { var e = cat[id]; if (e.anchor && !inList.has(id) && e.direct.indexOf(m) >= 0 && usable(e) && !cands.some(function (c) { return c.e.id === id; })) cands.push({ e: e, row: null }); });
+        cands.sort(function (a, b) { return (a.e.anchor ? 0 : 1) - (b.e.anchor ? 0 : 1); });
+        if (!cands.length) return false;
+        var c = cands[0], n = Math.min(3, Math.ceil(gap));
+        var pos = list.reduce(function (mx, it) { return Math.max(mx, it.pos); }, 0) + 1;
+        var it2 = c.row ? itemOf(c.row) : { pos: 0, exerciseId: c.e.id, sets: 0, group: null, repMin: 8, repMax: 12, structure: 'straight', rir: parseRir('1-2'), restSec: 120, note: '', unavailable: false, unavailableWhy: '', e: c.e };
+        it2.pos = pos; it2.sets = n; it2.group = null; it2.note = '';
+        if (it2.structure === 'topset_backoff' && n < 2) it2.structure = 'straight';
+        list.push(it2);
+        return true;
+      }
+      /** @param {string} m @returns {boolean} */
+      function shrink(m) {
+        var own = owners(m).filter(function (it) { return it.sets > (it.structure === 'topset_backoff' ? 2 : 1) || (!it.e.anchor && it.structure !== 'topset_backoff'); })
+          .sort(function (a, b) { return (b.sets - a.sets) || (b.pos - a.pos); })[0];
+        if (!own) return false;
+        if (own.sets > (own.structure === 'topset_backoff' ? 2 : 1)) own.sets -= 1; else list.splice(list.indexOf(own), 1);
+        return true;
+      }
+      for (var guard = 0; guard < 300; guard++) {
+        var v = planVol(list);
+        /** @type {string|null} */ var worst = null; var wd = 0;
+        Object.keys(targets).sort().forEach(function (m) {
+          if (settled[m]) return;
+          var d = targets[m] - (v[m] || 0);
+          if (Math.abs(d) >= 1 && Math.abs(d) > Math.abs(wd)) { worst = m; wd = d; }
+        });
+        if (!worst) break;
+        moves[worst] = (moves[worst] || 0) + 1;
+        var ok = moves[worst] > 14 ? false : (wd > 0 ? grow(worst, wd) : shrink(worst));
+        if (!ok) {
+          settled[worst] = true;
+          if (wd > 0) warnings.push({ code: 'horizon_unfillable', msg: worst + ': Ziel ' + r2(targets[worst]) + ' nicht erreichbar (' + r2(v[worst] || 0) + ' Sätze, keine weitere verfügbare Übung)' });
+        }
+      }
+      return list.sort(function (a, b) { return a.pos - b.pos; });
+    }
 
     /** @param {any} a @param {any} b @returns {boolean} both may share one superset (preferences, gym quirks) */
     function pairOk(a, b) {
@@ -431,7 +578,7 @@ var PlanCore = (function () {
     var pv = planVol(items);
     /** @type {Record<string,number>} */ var weekAfter = {};
     Object.keys(weekVol.byGroup).concat(Object.keys(pv)).forEach(function (g) { weekAfter[g] = r2((weekVol.byGroup[g] || 0) + (pv[g] || 0)); });
-    return { ok: vp.ok, plan: plan, proposals: proposals, estMin: r2(estMin), weekAfter: weekAfter, validation: vp, warnings: warnings };
+    return { ok: vp.ok, source: source, plan: plan, proposals: proposals, estMin: r2(estMin), weekAfter: weekAfter, validation: vp, warnings: warnings };
   }
 
   return { planDay: planDay, availability: availability, ROTATION: ROTATION, ALIAS: ALIAS, WEEKDAY_SPLIT: WEEKDAY_SPLIT, catalogue: catalogue, pickTemplate: pickTemplate, stKey: stKey, stRot: stRot, parseRir: parseRir };

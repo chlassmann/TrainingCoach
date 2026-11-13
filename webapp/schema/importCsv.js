@@ -5,7 +5,7 @@
 var IMPORT_ORDER = ['Gyms', 'Exercises', 'ExerciseMuscle', 'ExerciseAlias', 'EquipmentCatalog', 'GymEquipment', 'Principles', 'RuleParams',
   'WeekOverride', 'Sessions', 'Readiness', 'Sets', 'BodyMetrics'];
 /** MIG-35 plan tabs (load with importPlanDryRun / importPlanApply). Same rules: keys already in the Sheet are skipped, never updated. */
-var PLAN_IMPORT_ORDER = ['Preferences', 'GymEquipment', 'PlanHorizon', 'PlanSessions'];
+var PLAN_IMPORT_ORDER = ['Preferences', 'GymEquipment', 'PlanHorizon', 'PlanSessions', 'HorizonTargets'];
 
 /** RFC 4180 CSV parser (quotes, doubled quotes, CRLF, embedded newlines); strips a BOM. */
 function parseCsv(text) {
@@ -165,7 +165,7 @@ function adminImportCsv_(folderId, opts) {
 var IMPORT_FOLDER_ID = 'PASTE_FOLDER_ID_HERE';
 function importDryRun() { return adminImportCsv_(IMPORT_FOLDER_ID, { dryRun: true }); }
 function importApply() { return adminImportCsv_(IMPORT_FOLDER_ID); }
-/** Plan tabs only (Preferences, GymEquipment, PlanHorizon, PlanSessions). Run importPlanDryRun first; importPlanApply twice must report 0 new rows. */
+/** Plan tabs only (Preferences, GymEquipment, PlanHorizon, PlanSessions, HorizonTargets). Run importPlanDryRun first; importPlanApply twice must report 0 new rows. */
 function importPlanDryRun() { return adminImportCsv_(IMPORT_FOLDER_ID, { dryRun: true, order: PLAN_IMPORT_ORDER }); }
 function importPlanApply() { return adminImportCsv_(IMPORT_FOLDER_ID, { order: PLAN_IMPORT_ORDER }); }
 

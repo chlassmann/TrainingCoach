@@ -147,8 +147,11 @@ test('finishDue edge cases (D31)', () => {
   assert.strictEqual(L.finishDue(exs), false); // nothing logged yet
   logAll(m, 0); logAll(m, 1);
   assert.strictEqual(L.finishDue(exs), false); // last exercise: set 1 of 2 is active
+  tapRir(m.st, 2, 1); const r0 = L.confirmRow(m.st, 2, m.deps);
+  assert.strictEqual(r0.openFinish, false); assert.strictEqual(m.st.finish.shown, false); // last set only became active: sheet must NOT open yet
   tapRir(m.st, 2, 1); const r = L.confirmRow(m.st, 2, m.deps);
-  assert.ok(r.openFinish); assert.ok(m.st.finish.shown); // last set became active
+  assert.ok(r.openFinish); assert.ok(m.st.finish.shown); // last set done -> sheet opens
+  assert.strictEqual(m.ops.filter((o) => o.type === 'session_finish').length, 0); // no silent finish before the user decides
   assert.strictEqual(L.checkFinish(m.st), false); // never twice
   assert.strictEqual(L.finishDue([]), false);
   // single set, single exercise: not due at start, due once skipped
@@ -158,14 +161,15 @@ test('finishDue edge cases (D31)', () => {
   assert.ok(L.skipRow(s1, 0, one.deps).ok); assert.strictEqual(L.allDone(s1.exercises), true);
 });
 
-test('skipping the second-to-last set makes the last set active -> sheet opens', () => {
+test('skipping the second-to-last set does not open the sheet; skipping the last one does', () => {
   const m = fresh(null); logAll(m, 0); logAll(m, 1);
-  const r = L.skipRow(m.st, 2, m.deps); assert.ok(r.openFinish);
+  assert.strictEqual(L.skipRow(m.st, 2, m.deps).openFinish, false);
+  assert.ok(L.skipRow(m.st, 2, m.deps).openFinish);
 });
 
 test('adding a set after the sheet opened does not reopen it; session_finish carries sheet values; skipped sheet -> one empty finish', () => {
   const m = fresh(null); L.enqueueStart(m.st, m.deps); logAll(m, 0); logAll(m, 1);
-  tapRir(m.st, 2, 1); assert.ok(L.confirmRow(m.st, 2, m.deps).openFinish);
+  tapRir(m.st, 2, 1); L.confirmRow(m.st, 2, m.deps); tapRir(m.st, 2, 1); assert.ok(L.confirmRow(m.st, 2, m.deps).openFinish);
   const pf = L.parseFinishInput('62', 8); assert.ok(pf.ok);
   const fin = L.saveFinish(m.st, /** @type {any} */ (pf), m.deps);
   const op = /** @type {any} */ (m.ops.find((o) => o.opId === fin.opId)); assert.deepStrictEqual([op.type, op.payload.sessionMin, op.payload.sessionRpe, op.payload.status], ['session_finish', 62, 8, 'finished']);
@@ -174,8 +178,9 @@ test('adding a set after the sheet opened does not reopen it; session_finish car
   assert.strictEqual(m.ops.filter((o) => o.type === 'session_finish').length, 1); validateAll(m.ops);
   // skipped path
   const k = fresh(null); L.enqueueStart(k.st, k.deps); logAll(k, 0); logAll(k, 1);
-  tapRir(k.st, 2, 1); L.confirmRow(k.st, 2, k.deps); assert.strictEqual(k.ops.filter((o) => o.type === 'session_finish').length, 0); // sheet shown, user skipped, one set left
-  tapRir(k.st, 2, 1); L.confirmRow(k.st, 2, k.deps);
+  tapRir(k.st, 2, 1); L.confirmRow(k.st, 2, k.deps); tapRir(k.st, 2, 1); L.confirmRow(k.st, 2, k.deps);
+  assert.strictEqual(k.ops.filter((o) => o.type === 'session_finish').length, 0); // sheet shown, nothing sent until the user decides
+  assert.ok(L.autoFinish(k.st, k.deps)); // "Später" / close
   const f = k.ops.filter((o) => o.type === 'session_finish'); assert.strictEqual(f.length, 1); assert.strictEqual(f[0].payload.sessionMin, ''); assert.strictEqual(f[0].payload.sessionRpe, ''); validateAll(k.ops);
 });
 
@@ -201,6 +206,83 @@ test('reopenSession (D96): only after a finish went out; one session_reopen op, 
   // leaving a reopened session (Einheit schliessen calls autoFinish first) re-finishes it
   const c = fresh(null); L.enqueueStart(c.st, c.deps); logAll(c, 0); logAll(c, 1); logAll(c, 2); L.saveFinish(c.st, /** @type {any} */ (pf), c.deps); L.reopenSession(c.st, c.deps);
   const n0 = c.ops.filter((o) => o.type === 'session_finish').length; assert.strictEqual(L.autoFinish(c.st, c.deps), true); assert.strictEqual(c.ops.filter((o) => o.type === 'session_finish').length, n0 + 1);
+});
+
+test('deleteRow: pending row just leaves; logged row -> set_skip superseding it (validates), hidden, set number never reused', () => {
+  const m = fresh(null);
+  const n0 = m.st.exercises[0].rows.length;
+  assert.ok(L.deleteRow(m.st, 0, 3, m.deps).ok); assert.strictEqual(m.st.exercises[0].rows.length, n0 - 1); assert.strictEqual(m.ops.length, 0, 'pending: nothing written');
+  cell(m.st, 0).weightRaw = '65'; tapRir(m.st, 0, 1); L.confirmRow(m.st, 0, m.deps); const logged = m.ops[0].opId;
+  const r = L.deleteRow(m.st, 0, 1, m.deps); assert.ok(r.ok);
+  const op = m.ops[m.ops.length - 1]; assert.strictEqual(op.type, 'set_skip'); assert.strictEqual(op.payload.supersedesId, 'S_' + logged); assert.ok(op.payload.notes.includes('deleted'));
+  assert.strictEqual(m.st.exercises[0].rows[0].status, 'deleted'); validateAll(m.ops);
+  L.addRow(m.st, 0); const rows = m.st.exercises[0].rows; assert.strictEqual(rows[rows.length - 1].no, 3, 'a new row must not reuse the deleted number 1');
+  assert.strictEqual(L.deleteRow(m.st, 0, 1, m.deps).ok, false, 'already deleted');
+  const view = { now: m.deps.now(), ui: { sheet: '' }, pending: {}, rejected: {} };
+  assert.ok(!L.renderHtml(m.st, view, m.deps).includes('data-no="1"'), 'deleted row is not rendered');
+  // deleting the last pending row opens the finish sheet
+  const k = fresh(null); logAll(k, 0); logAll(k, 1); tapRir(k.st, 2, 1); L.confirmRow(k.st, 2, k.deps);
+  assert.ok(L.deleteRow(k.st, 2, 2, k.deps).openFinish);
+  // superset round delete: one skip per used cell
+  const q = fresh(null); tapRir(q.st, 1, 1); L.confirmRow(q.st, 1, q.deps); const before = q.ops.length;
+  assert.ok(L.deleteRow(q.st, 1, 1, q.deps).ok); assert.strictEqual(q.ops.length - before, 2); validateAll(q.ops);
+});
+
+test('planListHtml spells out supersets (they have parts/rounds, no name/sets)', () => {
+  const html = L.planListHtml(/** @type {any} */ (PLAN.exercises));
+  assert.ok(html.includes('Barbell Bench Press') && html.includes('3 Sätze'));
+  assert.ok(html.includes('Supersatz') && html.includes('KH-Seitheben') && html.includes('Cable Fly') && html.includes('2 Runden'));
+  assert.ok(html.includes('Unilateral Incline Press'));
+});
+
+test('moveExercise: an unstarted exercise may pass one that already started; a started one never moves', () => {
+  const m = fresh(null); logAll(m, 0);
+  assert.ok(L.moveExercise(m.st, 1, -1)); assert.strictEqual(m.st.exercises[0].name, 'KH-Seitheben + Cable Fly'); assert.strictEqual(m.st.exercises[1].name, 'Barbell Bench Press');
+  assert.strictEqual(L.moveExercise(m.st, 1, 1), false, 'started exercise stays');
+});
+
+test('swapExercise (Alternative): unstarted only; sets stay, weights re-suggested, Substitution_Of on later sets, validates', () => {
+  const m = fresh({ last: { ALT: { gym100: [{ Weight_Kg: 40, Reps: 8, RIR: 1 }] } } });
+  assert.ok(L.swapExercise(m.st, 2, 0, { name: 'Alt Press', exerciseId: 'ALT' }, m.deps));
+  const ex = m.st.exercises[2]; assert.strictEqual(ex.name, 'Alt Press'); assert.strictEqual(ex.rows.length, 2); assert.strictEqual(ex.rows[0].cells[0].weightRaw, '40');
+  tapRir(m.st, 2, 1); L.confirmRow(m.st, 2, m.deps);
+  const op = m.ops[m.ops.length - 1]; assert.strictEqual(op.payload.exerciseId, 'ALT'); assert.strictEqual(op.payload.substitutionOf, 'INCL'); validateAll(m.ops);
+  assert.strictEqual(L.swapExercise(m.st, 2, 0, { name: 'Other', exerciseId: 'OTH' }, m.deps), false, 'started: no swap');
+  const f = fresh(null); assert.ok(L.swapExercise(f.st, 1, 1, { name: 'Pec Deck' }, f.deps));
+  assert.strictEqual(f.st.exercises[1].name, 'KH-Seitheben + Pec Deck'); assert.ok(f.st.exercises[1].unmapped);
+  assert.strictEqual(L.swapExercise(f.st, 1, 0, { name: '  ' }, f.deps), false);
+});
+
+test('makeSuperset: two unstarted singles -> one superset (longer leads, extra rounds solo), unique group, ops validate; top-set/started refused', () => {
+  const m = fresh(null);
+  assert.strictEqual(L.makeSuperset(m.st, 0, 2, m.deps), null, 'bench is a top-set exercise');
+  assert.strictEqual(L.makeSuperset(m.st, 2, 1, m.deps), null, 'a superset cannot be an input');
+  const k = fresh(null); L.addExercise(k.st, { name: 'Curl', sets: 3 }, k.deps);
+  const merged = /** @type {any} */ (L.makeSuperset(k.st, 2, 3, k.deps));
+  assert.ok(merged); assert.strictEqual(k.st.exercises.length, 3); assert.strictEqual(merged.kind, 'superset'); assert.strictEqual(merged.rows.length, 3);
+  assert.strictEqual(merged.parts[0].name, 'Curl'); assert.strictEqual(merged.rows[2].solo, true); assert.strictEqual(merged.rows[0].solo, false);
+  assert.notStrictEqual(merged.group, k.st.exercises[1].group);
+  const view = { now: k.deps.now(), ui: { sheet: '' }, pending: {}, rejected: {} };
+  k.st.cur = 2; assert.ok(L.renderHtml(k.st, view, k.deps).includes('Runde 1'));
+  tapRir(k.st, 2, 1); assert.ok(L.confirmRow(k.st, 2, k.deps).ok); assert.strictEqual(k.ops.length, 2); assert.strictEqual(k.ops[0].payload.supersetGroup, merged.group); validateAll(k.ops);
+  assert.strictEqual(L.makeSuperset(k.st, 2, 1, k.deps), null, 'started exercise cannot be combined');
+});
+
+test('closing report: visual KPIs + per-exercise sets, technical state folded into details, omitted exercise flagged', () => {
+  const m = fresh(null); m.st.finish.rpe = 8; logAll(m, 0); logAll(m, 1);
+  const k = /** @type {any} */ (m.st.exercises[2]); k.rows.forEach((/** @type {any} */ r) => { r.status = 'skipped'; });
+  const view = { now: m.deps.now(), ui: { sheet: '' }, pending: {}, rejected: {}, fuLine: 'Folgeplan: wartet' };
+  const d = L.reportData(m.st, m.deps, view.now);
+  assert.strictEqual(d.rpe, 8); assert.ok(d.setsDone > 0); assert.ok(d.parts.some((p) => p.omitted));
+  const h = L.renderHtml(m.st, view, m.deps);
+  assert.ok(h.includes('id="tcr-report"') && h.includes('class="kpi"') && h.includes('Alles gesichert'));
+  assert.ok(h.includes('<details class="alt"><summary>Details</summary>') && h.indexOf('Folgeplan: wartet') > h.indexOf('<summary>Details'), 'technical status only inside details');
+  assert.ok(!h.includes('id="tcr-reopened"'), 'reopen hint only after reopen');
+  const vEx = Object.assign({}, view, { ui: { sheet: '', exView: true } }); const hEx = L.renderHtml(m.st, vEx, m.deps);
+  assert.ok(!hEx.includes('id="tcr-report"') && hEx.includes('data-act="toreport"'), 'after a tab tap the sets show and a button leads back to the report');
+  assert.ok(!h.includes('data-act="toreport"'));
+  const v2 = Object.assign({}, view, { rejected: Object.fromEntries(m.ops.filter((o) => o.type === 'set_log').slice(0, 1).map((o) => [o.opId, true])) });
+  assert.ok(L.renderHtml(m.st, v2, m.deps).includes('abgelehnt'));
 });
 
 test('finish input validation (5-240 min, RPE 1-10, both optional)', () => {
@@ -317,9 +399,11 @@ function glue(o) {
   const click = (act, extra) => handlers.click({ target: { closest: () => ({ dataset: Object.assign({ act, v: '1', part: '0', d: '1' }, extra || {}) }) } });
   const start = () => /** @type {any} */ (TcRunner).start({ gymId: 'gym100', timeBudgetMin: 60 });
   const setPlanInput = /** @type {any} */ (TcRunner).setPlanInput; // captured per glue: init rebinds the module-level hook
+  /** @param {string} id @param {string} value */
+  const type = (id, value) => handlers.input({ target: { id, value, dataset: {} } });
   /** @param {string} act @param {string} value */
   const change = (act, value) => handlers.change({ target: { dataset: { act, part: '0' }, value } });
-  return { ctx, q, store, click, change, start, html: () => html, renders: () => renders, handlers, setPlanInput };
+  return { ctx, q, store, click, change, type, start, html: () => html, renders: () => renders, handlers, setPlanInput };
 }
 /** @type {Array<Promise<void>>} */
 const asyncTests = [];
@@ -739,6 +823,31 @@ const fuCall = (calls, jobStatus) => (/** @type {string} */ fn, /** @type {any[]
   return Promise.resolve({ ok: true, data: {} }); };
 /** Skips every exercise (the clock advances past the double-tap guard) so the session finishes. @param {any} g */
 function skipAll(g) { const real = Date.now; let t = real(); try { Date.now = () => (t += 1000); for (let k = 0; k < 3; k++) g.click('skipex', { i: String(k) }); if (!g.html().includes('data-act="finsave"')) g.click('finopen'); g.click('finsave'); } finally { Date.now = real; } }
+test('finish sheet: a typed duration survives the RPE tap (re-render must not reset the field)', () => {
+  const g = glue({}); g.start();
+  const real = Date.now; let t = real();
+  try { Date.now = () => (t += 1000); for (let k = 0; k < 3; k++) g.click('skipex', { i: String(k) }); } finally { Date.now = real; }
+  if (!g.html().includes('data-act="finsave"')) g.click('finopen');
+  g.type('tcr-fmin', '55'); g.click('rpe', { v: '7' });
+  assert.ok(/id="tcr-fmin"[^>]*value="55"/.test(g.html()), 'typed duration lost after RPE tap');
+  g.click('finsave');
+  const fin = g.q.filter((/** @type {any} */ o) => o.type === 'session_finish').pop();
+  assert.ok(fin && fin.payload.sessionMin === 55 && fin.payload.sessionRpe === 7, 'session_finish carries the typed duration: ' + JSON.stringify(fin && fin.payload));
+});
+test('finishSummary: a deleted logged set is neither done nor planned (report shows 4/4, not 4/5)', () => {
+  const m = fresh(null); logAll(m, 0);
+  const before = L.finishSummary(m.st);
+  assert.ok(L.deleteRow(m.st, 0, 1, m.deps));
+  const after = L.finishSummary(m.st);
+  assert.strictEqual(after.setsDone, before.setsDone - 1); assert.strictEqual(after.setsPlanned, before.setsPlanned - 1);
+});
+test('resume: all done, finish sheet shown but never saved (app killed) -> the sheet is open again', () => {
+  const m = fresh(null); m.st.date = '2026-11-10'; logAll(m, 0); logAll(m, 1); logAll(m, 2);
+  assert.ok(L.allDone(m.st.exercises)); m.st.finish.shown = true;
+  const store = new Map([['tc.runner.v1', JSON.stringify(m.st)]]);
+  const g = glue({ store });
+  assert.ok(g.html().includes('data-act="finsave"'), 'finish sheet must be back after a restart');
+});
 /** TcRunner hooks (start, setPlanInput) and globalThis.document are module-global: these tests run one after another, after every earlier async test. @type {Promise<any>} */
 let chain = Promise.all(asyncTests.slice());
 const tick = () => new Promise((r) => setTimeout(r, 15));

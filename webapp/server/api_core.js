@@ -155,6 +155,10 @@ var ApiCore = (function () {
       if (!idOk(pl.supersedesId)) return bad('VALIDATION', 'supersedesId fehlt.');
       p.supersedesId = pl.supersedesId;
     }
+    if (t === 'set_skip' && pl.supersedesId != null && pl.supersedesId !== '') { // delete of a logged set: a skipped row that supersedes it
+      if (!idOk(pl.supersedesId)) return bad('VALIDATION', 'supersedesId ungültig.');
+      p.supersedesId = pl.supersedesId;
+    }
     if (t !== 'set_skip') {
       var reps = intIn(pl.reps, 0, 50);
       if (reps === null) return bad('VALIDATION', 'Wiederholungen müssen zwischen 0 und 50 liegen.');
@@ -247,7 +251,7 @@ var ApiCore = (function () {
         }
         var isSet = t === 'set_log' || t === 'set_edit' || t === 'set_skip' || t === 'set_add';
         if (isSet) {
-          if (t === 'set_log' || t === 'set_add' || t === 'set_skip') {
+          if (t === 'set_log' || t === 'set_add' || (t === 'set_skip' && !p.supersedesId)) { // a superseding skip (delete) is deduplicated by its opId only
             var nk = t === 'set_skip' ? skipKey(p) : naturalKey(p);
             if (keys.has(nk)) {
               results.push(dupResult(opId, t, { duplicateOf: 'natural_key', naturalKey: nk }));

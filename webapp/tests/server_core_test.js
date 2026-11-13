@@ -159,6 +159,14 @@ test('planBatch: set_skip, session_start, session_finish, readiness', () => {
   assert.deepStrictEqual(p.updates, [{ tab: 'Sessions', keyCol: 'Session_ID', key: 'SES1', values: { Status: 'finished', Ended_At: NOW, Session_Min: 55, Session_RPE: '' } }]);
 });
 
+test('set_skip with supersedesId (delete of a logged set): written as skipped row superseding it, even when the slot/setNo was logged before', () => {
+  const p = ApiCore.planBatch([setOp('d1'), setOp('d2', { supersedesId: 'S_d1', notes: 'deleted' }, 'set_skip')], emptyState(), ctx);
+  assert.deepStrictEqual(p.results.map((r) => r.status), ['acked', 'acked']);
+  const row = p.appends.Sets[1];
+  assert.strictEqual(row[columns.Sets.indexOf('Status')], 'skipped'); assert.strictEqual(row[columns.Sets.indexOf('Supersedes_ID')], 'S_d1');
+  assert.strictEqual(ApiCore.validateOp({ opId: 'x', type: 'set_skip', payload: { ...setOp('x').payload, supersedesId: '-bad' } }, ctx.schema).ok, false);
+});
+
 test('replay of the full batch against the state of the first run adds NO rows (airplane mode)', () => {
   const ops = [
     { opId: 's1', type: 'session_start', payload: { sessionId: 'SES1', date: '2026-11-10', sessionType: 'Pull', gymId: 'gym80', timeBudgetMin: 60 } },

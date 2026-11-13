@@ -84,15 +84,15 @@ const parsed = parseDoc();
 const byId = {};
 schema.tabs.forEach((t) => { byId[t.id] = t; });
 
-test('tab count is 33 in tabs.json and in 02', () => {
-  assert.strictEqual(schema.tabs.length, 33);
-  assert.strictEqual(Object.keys(parsed.tabs).length, 33);
-  assert.strictEqual(Object.keys(parsed.overview).length, 33);
+test('tab count is 34 in tabs.json and in 02', () => {
+  assert.strictEqual(schema.tabs.length, 34);
+  assert.strictEqual(Object.keys(parsed.tabs).length, 34);
+  assert.strictEqual(Object.keys(parsed.overview).length, 34);
 });
 
-test('tabs are TAB-01..TAB-33 in order, names unique', () => {
+test('tabs are TAB-01..TAB-34 in order, names unique', () => {
   schema.tabs.forEach((t, i) => assert.strictEqual(t.id, 'TAB-' + String(i + 1).padStart(2, '0')));
-  assert.strictEqual(new Set(schema.tabs.map((t) => t.tab)).size, 33);
+  assert.strictEqual(new Set(schema.tabs.map((t) => t.tab)).size, 34);
 });
 
 test('tab name, kind and key equal the overview table of 02', () => {
@@ -180,14 +180,14 @@ function applyOps(model, ops) {
   }
 }
 
-test('first run on an empty spreadsheet creates all 33 tabs', () => {
+test('first run on an empty spreadsheet creates all 34 tabs', () => {
   const m = emptyModel();
   const p = planSchema(schema, m);
   assert.strictEqual(p.errors.length, 0);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'create_tab').length, 33);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'write_headers').length, 33);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'freeze').length, 33);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'protect_header').length, 33);
+  assert.strictEqual(p.ops.filter((o) => o.op === 'create_tab').length, 34);
+  assert.strictEqual(p.ops.filter((o) => o.op === 'write_headers').length, 34);
+  assert.strictEqual(p.ops.filter((o) => o.op === 'freeze').length, 34);
+  assert.strictEqual(p.ops.filter((o) => o.op === 'protect_header').length, 34);
   const enumCols = schema.tabs.reduce((n, t) => n + t.columns.filter((c) => c.type === 'enum').length, 0);
   assert.strictEqual(p.ops.filter((o) => o.op === 'validation').length, enumCols);
   assert.ok(p.ops.some((o) => o.op === 'text_format' && o.tab === 'Sets' && o.column === 'Weight_Raw'));

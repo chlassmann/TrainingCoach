@@ -1,6 +1,7 @@
 // MIG-35 Apps Script adapter of the plan generator (docs/webapp/09-plan-generator.md). I/O ONLY: all logic is PlanCore (plan_core.js -> dist/PlanCore.gs).
 // Reuses Api.gs helpers (guard, Api_ss_, Api_sheet_, Api_readTail_, Api_params_, Api_log_; one shared Apps Script global scope). All helpers start with ApiPlan_.
 // Client function: api_planDay. api_bootstrap fills `session` through ApiPlan_baseSession_ (never throws, never blocks the bootstrap).
+var API_PLAN_HORIZON_ROWS = 600;       // HorizonTargets: ~10 muscle groups x 5 sessions x a few weeks
 var API_PLAN_TEMPLATE_ROWS = 500;     // PlanSessions: header + line rows of all templates (~60 today)
 var API_PLAN_CATALOGUE_ROWS = 1000;   // Exercises
 var API_PLAN_MUSCLE_ROWS = 3000;      // ExerciseMuscle
@@ -25,7 +26,7 @@ function api_planDay(params, clientVersion) {
 /**
  * The plan-shaped sheet inputs (PlanSessions with ISO dates, Exercises, ExerciseMuscle, GymEquipment, Gyms) as header-keyed objects. One reader for
  * api_planDay, api_formCatalog and the jobs loader, so a changed row limit or date normalisation cannot drift between them.
- * @param {any} ss @param {(d: Date) => string} fmt @param {string[]=} only keys to read (default all); the others come back as [] and their tabs are not read @returns {{templates:object[], exercises:object[], exerciseMuscle:object[], gymEquipment:object[], gyms:object[]}}
+ * @param {any} ss @param {(d: Date) => string} fmt @param {string[]=} only keys to read (default all); the others come back as [] and their tabs are not read @returns {{templates:object[], exercises:object[], exerciseMuscle:object[], gymEquipment:object[], gyms:object[], horizon:object[]}}
  */
 function Api_readPlanInputs_(ss, fmt, only) {
   var want = function (k) { return !only || only.indexOf(k) >= 0; };
@@ -34,7 +35,9 @@ function Api_readPlanInputs_(ss, fmt, only) {
   return {
     templates: want('templates') ? objs(opt('PlanSessions', API_PLAN_TEMPLATE_ROWS)).map(function (r) { r.Date = Rules.isoDateCell(r.Date, fmt); return r; }) : [],
     exercises: want('exercises') ? objs(opt('Exercises', API_PLAN_CATALOGUE_ROWS)) : [], exerciseMuscle: want('exerciseMuscle') ? objs(opt('ExerciseMuscle', API_PLAN_MUSCLE_ROWS)) : [],
-    gymEquipment: want('gymEquipment') ? objs(opt('GymEquipment', 500)) : [], gyms: want('gyms') ? objs(opt('Gyms', 50)) : []
+    gymEquipment: want('gymEquipment') ? objs(opt('GymEquipment', 500)) : [], gyms: want('gyms') ? objs(opt('Gyms', 50)) : [],
+    // HorizonTargets (D103): Week_Start as ISO text; a missing tab means no horizon (PlanCore falls back to the template and warns)
+    horizon: want('horizon') ? objs(opt('HorizonTargets', API_PLAN_HORIZON_ROWS)).filter(function (r) { try { r.Week_Start = Rules.isoDateCell(r.Week_Start, fmt); return true; } catch (e) { return false; } }) : [] // a row with a blank/text date is skipped, never aborts the read
   };
 }
 
@@ -80,7 +83,7 @@ function ApiPlan_run_(ss, p) {
   var budget = Number(p.timeBudgetMin) || (dow === 0 || dow === 6 ? params['time.cap.weekend'] : params['time.cap.weekday']) || 60;
 
   var input = {
-    date: p.date, sessionType: p.sessionType || undefined, gymId: gymId, timeBudgetMin: budget, templates: tpl,
+    date: p.date, sessionType: p.sessionType || undefined, gymId: gymId, timeBudgetMin: budget, templates: tpl, horizon: pin.horizon,
     exercises: pin.exercises, exerciseMuscle: pin.exerciseMuscle,
     gymEquipment: pin.gymEquipment, gyms: pin.gyms, prefs: objs(opt('Preferences', 200)),
     coreGroups: ApiScreens_muscleGroups_(ss).filter(function (g) { return g.Core === true || String(g.Core).toUpperCase() === 'TRUE'; }).map(function (g) { return g.Muscle; }),

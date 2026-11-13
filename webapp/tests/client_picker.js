@@ -253,13 +253,12 @@ test('Nachtrag: exerciseOrder in the ops follows the reordered list', () => {
   const sets = r.ops.filter((o) => o.type === 'set_add');
   assert.deepStrictEqual(sets.map((o) => o.payload.exerciseId + ':' + o.payload.exerciseOrder), ['EX_lat:0', 'EX_row:1']);
 });
-test('runner moveExercise: only exercises without logged sets move; the open tab follows; started ones stay', () => {
+test('runner moveExercise: only exercises without logged sets move (they may pass a started neighbour); the open tab follows', () => {
   /** @type {any} */ (globalThis).TcPicker = P; const R = require('../client/runner.js');
   const mk = (/** @type {string} */ n, /** @type {string[]} */ rows) => ({ name: n, rows: rows.map((s, i) => ({ no: i + 1, status: s })) });
   /** @type {any} */ const st = { cur: 1, exercises: [mk('A', ['pending']), mk('B', ['pending']), mk('C', ['done', 'pending']), mk('D', ['pending'])] };
   assert.strictEqual(R.logic.moveExercise(st, 2, -1), false, 'C has a done set');
-  assert.strictEqual(R.logic.moveExercise(st, 1, 1), false, 'cannot swap with the started C');
-  assert.strictEqual(R.logic.moveExercise(st, 3, -1), false, 'cannot swap with the started C');
+  assert.strictEqual(R.logic.moveExercise(st, 2, 1), false, 'started C never moves');
   assert.strictEqual(R.logic.moveExercise(st, 1, -1), true);
   assert.deepStrictEqual(st.exercises.map((/** @type {any} */ e) => e.name), ['B', 'A', 'C', 'D']); assert.strictEqual(st.cur, 0, 'cur follows the moved exercise');
   delete /** @type {any} */ (globalThis).TcPicker;

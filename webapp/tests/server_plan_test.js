@@ -542,5 +542,137 @@ test('formCatalog: template lines carry the target RIR (lower end of a range) fo
   assert.ok(Object.keys(none.templates).flatMap((k) => none.templates[k]).every((l) => l.rir === null));
 });
 
+// ---- Horizon: plans are built from weekly targets, templates are only the exercise pool (D103) ----
+const elzLegs = tpl('LegsA', 'GYM_elz', [['EX_back_squat', 3, '', 'topset_backoff'], ['EX_barbell_rdl', 3], ['EX_lying_leg_curl', 3], ['EX_hip_thrust', 3], ['EX_calf_raise', 3], ['EX_lateral_raise_db', 3]], '2026-11-06');
+const oldLegs = tpl('LegsA', 'GYM_elz', [['EX_back_squat', 3, '', 'topset_backoff'], ['EX_barbell_rdl', 3], ['EX_cable_leg_curl', 3], ['EX_hip_thrust', 3], ['EX_calf_raise', 3], ['EX_lateral_raise_cable', 3]], '2026-10-30');
+const hzTemplates = [...elzLegs, ...oldLegs];
+/** @param {Record<string, number>} t @param {string} [week] @param {string} [type] */
+const hz = (t, week = '2026-11-06', type = 'LegsA') => Object.keys(t).map((m) => ({ Week_Start: week, Session_Type: type, Muscle: m, Target_Sets: t[m], Notes: '' }));
+const anchorEx = exercises.map((e) => ({ ...e, Is_Anchor: e.Exercise_ID === 'EX_back_squat' || e.Exercise_ID === 'EX_barbell_rdl' }));
+const hzIn = (/** @type {Record<string, any>} */ over) => input({ date: '2026-11-08', gymId: 'GYM_elz', sessionType: 'LegsA', templates: hzTemplates, exercises: anchorEx, horizon: hz({ Quads: 5, Hamstrings: 4, Calves: 2, 'Side Delts': 2 }), ...over });
+const vol = (/** @type {any} */ r) => r.weekAfter;
+
+test('horizon: sets follow the weekly targets (raised and lowered), source is horizon', () => {
+  const r = PlanCore.planDay(hzIn({}), params);
+  assert.strictEqual(r.source, 'horizon'); assert.ok(r.plan, String(r.err));
+  const v = vol(r);
+  assert.ok(v.Quads >= 4 && v.Quads <= 6, 'Quads ' + v.Quads); // template 3 -> raised
+  assert.ok(v.Hamstrings >= 3 && v.Hamstrings <= 5, 'Hamstrings ' + v.Hamstrings); // template 6 -> lowered
+  assert.ok(v.Calves >= 1 && v.Calves <= 3, 'Calves ' + v.Calves);
+  assert.ok(v['Side Delts'] >= 1 && v['Side Delts'] <= 3, 'Side Delts ' + v['Side Delts']);
+});
+
+test('horizon: never exceeds the week corridor (logged week + planned + the other sessions\' targets)', () => {
+  const weekRows = Array.from({ length: 14 }, (_, i) => ({ Date: '2026-11-06', Exercise_ID: 'EX_leg_press', Session_Type: 'Pull', Role: 'work', Set_No: i }));
+  const r = PlanCore.planDay(hzIn({ weekRows, horizon: [...hz({ Quads: 10 }), ...hz({ Quads: 3 }, '2026-11-06', 'Upper')] }), params);
+  assert.ok(vol(r).Quads <= 16 + 1e-9, 'Quads ' + vol(r).Quads); // 14 logged + 3 reserved for Upper: nothing left, the top-set floor of 2 may sit at the line
+  assert.ok(r.warnings.some((/** @type {any} */ w) => w.code === 'horizon_clamped'));
+});
+
+test('horizon: calves stay under the weekly cap 8 even if the target asks for more', () => {
+  const r = PlanCore.planDay(hzIn({ horizon: hz({ Calves: 20 }) }), params);
+  assert.ok(vol(r).Calves <= 8, 'Calves ' + vol(r).Calves);
+});
+
+test('horizon: a group target is never above the session cap 11', () => {
+  const r = PlanCore.planDay(hzIn({ horizon: hz({ Hamstrings: 15 }) }), params);
+  assert.ok(vol(r).Hamstrings <= 11 + 1e-9, 'Hamstrings ' + vol(r).Hamstrings);
+});
+
+test('horizon: same input, same plan (bootstrap, preload and re-plan must agree)', () => {
+  assert.strictEqual(JSON.stringify(PlanCore.planDay(hzIn({}), params)), JSON.stringify(PlanCore.planDay(hzIn({}), params)));
+});
+
+test('horizon: variety changes at most one accessory per session and week to week, never the anchors', () => {
+  let changed = 0;
+  for (let w = 0; w < 10; w++) {
+    const week = new Date(Date.UTC(2026, 10, 6) + w * 7 * 864e5).toISOString().slice(0, 10);
+    const date = new Date(Date.UTC(2026, 10, 8) + w * 7 * 864e5).toISOString().slice(0, 10);
+    const r = PlanCore.planDay(hzIn({ date, horizon: hz({ Quads: 3, Hamstrings: 6, Glutes: 6, Calves: 3, 'Side Delts': 3 }, week) }), params);
+    assert.strictEqual(r.source, 'horizon');
+    const ids = flat(r.plan).map((x) => x.exerciseId);
+    assert.ok(ids.includes('EX_back_squat') && ids.includes('EX_barbell_rdl'), 'anchors stay: ' + ids);
+    const base = ['EX_back_squat', 'EX_barbell_rdl', 'EX_lying_leg_curl', 'EX_hip_thrust', 'EX_calf_raise', 'EX_lateral_raise_db'];
+    const diff = ids.filter((i) => !base.includes(i));
+    assert.ok(diff.length <= 1, 'at most one varied accessory: ' + diff);
+    if (diff.length) changed++;
+  }
+  assert.ok(changed >= 1 && changed < 10, 'varies sometimes, not always: ' + changed);
+});
+
+test('horizon: only available exercises are added', () => {
+  const r = PlanCore.planDay(input({ date: '2026-11-08', gymId: 'GYM_sheraton', sessionType: 'Lower A', templates: [...lowerA, ...oldLegs], horizon: hz({ Hamstrings: 9 }, '2026-11-06', 'Lower A') }), params);
+  const base = new Set(lowerA.map((l) => l.Exercise_ID));
+  flat(r.plan).filter((x) => !base.has(x.exerciseId)).forEach((x) => assert.ok(availableAt(x.exerciseId, 'GYM_sheraton'), x.exerciseId + ' is not available'));
+});
+
+test('horizon: no row for the week/session falls back to the template with a warning', () => {
+  const r = PlanCore.planDay(hzIn({ horizon: hz({ Quads: 9 }, '2026-10-30') }), params);
+  assert.strictEqual(r.source, 'template');
+  assert.ok(r.warnings.some((/** @type {any} */ w) => w.code === 'no_horizon'));
+  const none = PlanCore.planDay(hzIn({ horizon: undefined }), params);
+  assert.strictEqual(none.source, 'template'); assert.ok(none.plan);
+});
+
+test('horizon: an unknown muscle name is reported, not counted as zero', () => {
+  const r = PlanCore.planDay(hzIn({ horizon: hz({ Quads: 5, Quadzeps: 4 }) }), params);
+  assert.ok(r.warnings.some((/** @type {any} */ w) => w.code === 'horizon_unknown_muscle' && /Quadzeps/.test(w.msg)));
+});
+
+test('horizon: fractional counting equals the real volume rule (volumeWeek) on the generated plan', () => {
+  const rules = { volumeWeek: require('../rules/volumeWeek').volumeWeek };
+  const r = PlanCore.planDay(hzIn({ horizon: hz({ Quads: 5, Hamstrings: 4, Glutes: 6, Calves: 3 }) }), params);
+  const rows = flat(r.plan).flatMap((x) => Array.from({ length: x.sets }, (_, i) => ({ Date: '2026-11-08', Exercise_ID: x.exerciseId, Role: 'work', Set_No: i + 1, Status: 'done', RIR: 1, Hard_Set: true })));
+  const em = Object.fromEntries(exercises.map((e) => [e.Exercise_ID, { direct: exerciseMuscle.filter((m) => m.Exercise_ID === e.Exercise_ID && m.Role === 'direct').map((m) => m.Muscle), indirect: exerciseMuscle.filter((m) => m.Exercise_ID === e.Exercise_ID && m.Role === 'indirect').map((m) => m.Muscle), Mapping_Status: 'mapped', Equipment_Type: e.Equipment_Type, Category: 'strength' }]));
+  const real = rules.volumeWeek({ rows, aliasMap: {}, exerciseMap: em, weekStart: '2026-11-06' }, { ...params, core_groups: CORE }).byGroup;
+  for (const g of ['Quads', 'Hamstrings', 'Glutes', 'Calves']) assert.ok(Math.abs((real[g] || 0) - (r.weekAfter[g] || 0)) < 1e-9, g + ' ' + real[g] + ' vs ' + r.weekAfter[g]);
+});
+
+test('overview: a real planDay result with a superset is listed by planListHtml with every part name (user report: supersets looked empty)', () => {
+  const r = PlanCore.planDay(hzIn({ sessionType: 'Upper', horizon: undefined }), params);
+  const plan = r.plan || PlanCore.planDay(hzIn({}), params).plan;
+  const ss = plan.exercises.filter((/** @type {any} */ e) => e.kind === 'superset');
+  const src = ss.length ? plan : PlanCore.planDay(input({ date: '2026-11-08', gymId: 'GYM_sheraton', sessionType: 'Lower A', templates: lowerA }), params).plan;
+  const group = src.exercises.filter((/** @type {any} */ e) => e.kind === 'superset');
+  assert.ok(group.length, 'fixture must contain a superset');
+  const html = require('../client/runner.js').logic.planListHtml(src.exercises);
+  group.forEach((/** @type {any} */ e) => e.parts.forEach((/** @type {any} */ p) => assert.ok(html.includes(p.name), 'part missing in overview: ' + p.name)));
+});
+test('REAL seed: every session type of the seeded weeks plans from HorizonTargets (no unknown muscle, no bad target), week totals inside the corridor', () => {
+  /** @type {Record<string, number>} */ const p = {};
+  outRows('RuleParams').forEach((r) => { p[r.Param_ID] = Number(r.Value); });
+  const hzRows = outRows('HorizonTargets'); assert.ok(hzRows.length > 0, 'seed has rows');
+  const gyms = outRows('Gyms').map((g) => g.Gym_ID);
+  const base = { timeBudgetMin: 240, templates: outRows('PlanSessions'), exercises: outRows('Exercises'), exerciseMuscle: outRows('ExerciseMuscle'), gymEquipment: outRows('GymEquipment'),
+    gyms: outRows('Gyms'), prefs: outRows('Preferences'), weekRows: [], accepted: [], coreGroups: CORE, horizon: hzRows };
+  const weeks = [...new Set(hzRows.map((r) => r.Week_Start))];
+  for (const wk of weeks) {
+    /** @type {Record<string, number>} */ const tot = {};
+    hzRows.filter((r) => r.Week_Start === wk).forEach((r) => { tot[r.Muscle] = (tot[r.Muscle] || 0) + Number(r.Target_Sets); });
+    Object.keys(tot).forEach((m) => assert.ok(tot[m] <= (m === 'Calves' ? 8 : 16), wk + ' ' + m + ' ' + tot[m] + ' above the corridor/cap'));
+    for (const type of [...new Set(hzRows.filter((r) => r.Week_Start === wk).map((r) => r.Session_Type))]) {
+      const date = new Date(Date.parse(wk + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+      const r = PlanCore.planDay({ ...base, gymId: gyms.includes('GYM_elz') ? 'GYM_elz' : gyms[0], date, sessionType: type }, p);
+      assert.ok(r.ok, wk + ' ' + type + ': ' + (r.err || ''));
+      assert.strictEqual(r.source, 'horizon', wk + ' ' + type);
+      assert.deepStrictEqual(r.warnings.filter((/** @type {any} */ w) => /^horizon_(unknown_muscle|bad_target)$/.test(w.code)), [], wk + ' ' + type);
+    }
+  }
+});
+test('horizon: rows without any usable target count as no horizon (source template + warning)', () => {
+  const r = PlanCore.planDay(hzIn({ horizon: hz({ Quadzeps: 4 }) }), params);
+  assert.strictEqual(r.source, 'template'); assert.ok(r.warnings.some((/** @type {any} */ w) => w.code === 'no_horizon'));
+});
+test('horizon: a mistyped huge target in a later session does not starve this session (reserve is capped)', () => {
+  const r = PlanCore.planDay(hzIn({ horizon: [...hz({ Quads: 5 }), ...hz({ Quads: 30 }, '2026-11-06', 'Upper')] }), params);
+  assert.ok(vol(r).Quads >= 3, 'Quads ' + vol(r).Quads);
+});
+test('horizon: the varied accessory does not change when another session was logged in between (re-plan agrees)', () => {
+  const a = PlanCore.planDay(hzIn({}), params);
+  const weekRows = [{ Date: '2026-11-07', Exercise_ID: 'EX_leg_press', Session_Type: 'Pull', Role: 'work', Set_No: 1 }];
+  const b = PlanCore.planDay(hzIn({ weekRows }), params);
+  const ids = (/** @type {any} */ r) => flat(r.plan).map((x) => x.exerciseId).sort().join();
+  assert.strictEqual(ids(a), ids(b));
+});
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('all server_plan tests passed');

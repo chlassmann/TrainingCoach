@@ -17,7 +17,7 @@ function api_formCatalog(clientVersion) {
     } catch (e) { /* cache is an optimisation only */ }
     var ss = Api_ss_();
     var tz = ss.getSpreadsheetTimeZone();
-    var pin = Api_readPlanInputs_(ss, function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); });
+    var pin = Api_readPlanInputs_(ss, function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); }, ['templates', 'exercises', 'exerciseMuscle', 'gymEquipment', 'gyms']); // the catalogue needs no HorizonTargets
     var data = FormCore.formCatalog(pin);
     try { var s = JSON.stringify(data); if (s.length < 90000) CacheService.getScriptCache().put(API_FORMS_CACHE_KEY, s, API_FORMS_TTL_S); } catch (e) { /* too big or no cache: fine */ }
     return { data: data };
