@@ -272,8 +272,27 @@ test('executeJob: daily_plan writes one pending proposal; a retry with an existi
   assert.strictEqual(again.llmCall.calls.length, 0);
 });
 
+test('executeJob MIG-42: research_run and log_parse reach their cores through env.research / env.logparse; a missing env is a permanent NOT_CONFIGURED, not a throw', () => {
+  const rr = Object.assign(queued('J1'), { Type: 'research_run', Params_Json: '{"runId":"RUN-2026-11"}' });
+  const noEnv = AgentsCore.executeJob(rr, env({}));
+  assert.ok(!noEnv.ok && noEnv.permanent && /NOT_CONFIGURED/.test(noEnv.error));
+  /** @type {any[]} */ const enq = [];
+  const e = env({ research: { readCycle: () => '2026-10-01', readQueries: () => [{ Query_ID: 'Q1', Principle_ID: 'PRI_x', Active: 'TRUE', Search_String: 'x' }], listJobs: () => [], today: () => '2026-11-14' }, enqueueJob: (/** @type {any} */ j) => { enq.push(j); return { ok: true }; } });
+  const r = /** @type {any} */ (AgentsCore.executeJob(rr, e));
+  assert.ok(r.ok || /ERROR|BAD_INPUT/.test(r.error), 'reaches ResearchCore (not NOT_IMPLEMENTED/NOT_CONFIGURED)');
+  assert.ok(!/NOT_IMPLEMENTED|NOT_CONFIGURED/.test(String(r.error)));
+  const lp = Object.assign(queued('J2'), { Type: 'log_parse', Params_Json: JSON.stringify({ text: 'Day,Exercise,Sets,Reps,Weight,Datum\nSaturday,Bench Press,3,8,60kg,2026-11-07' }) });
+  const noLp = AgentsCore.executeJob(lp, env({}));
+  assert.ok(!noLp.ok && noLp.permanent && /NOT_CONFIGURED/.test(noLp.error));
+  const el = env({ logparse: { parseWeight: require('../rules/parseWeight.js').parseWeight } });
+  const rl = /** @type {any} */ (AgentsCore.executeJob(lp, el));
+  assert.ok(rl.ok, JSON.stringify(rl));
+  assert.strictEqual(el.appended.length, 1);
+  assert.strictEqual(JSON.parse(el.appended[0].Payload_Json).reportType, 'log_parse');
+});
+
 test('executeJob: unimplemented type, bad params and unreadable inputs are failures (not proposals); gate-blocked is permanent', () => {
-  const other = AgentsCore.executeJob(Object.assign(queued('J1'), { Type: 'research_run' }), env({}));
+  const other = AgentsCore.executeJob(Object.assign(queued('J1'), { Type: 'no_such_type' }), env({}));
   assert.ok(!other.ok && other.permanent && /NOT_IMPLEMENTED/.test(other.error));
   const weekly = AgentsCore.executeJob(Object.assign(queued('J1'), { Type: 'weekly_review' }), env({ loadWeeklyInput: () => ({ gate: { mode: 'red_flag' }, tables: {} }) }));
   assert.ok(!weekly.ok && weekly.permanent && /GATE_BLOCKED/.test(weekly.error), 'weekly review is gated before any LLM call (no DECISION_PENDING any more: Kind report exists)');
