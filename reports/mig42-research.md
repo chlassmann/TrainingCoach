@@ -1,0 +1,6 @@
+# MIG-42 research job + AG-08 — status: done, committed on claude/mig42-research-e1edf9 (not pushed)
+- Files: webapp/server/{research_core.js,logparse_core.js,Api_research.gs}; edited agents_core.js, Api_jobs.gs, package.json, tests/agents_core_test.js (shared: research_run no longer the "unimplemented" example + wiring test); new tests research_core_test.js, logparse_core_test.js; docs/webapp/handoff/MIG-42-research-user-checks.md.
+- Tests: `npm run check` in webapp/ green (typecheck, lint, all tests, bundle, server). Needed a copy of migration/out/ in the worktree (gitignored, pre-existing gap).
+- Code review: ran in a fresh Sonnet subagent (manual high depth; the /code-review skill itself was not run). Fixed: final report after permanent failure, duplicate Query_IDs, window not moved on capped/low-quality/truncated, PubMed truncation flag, log_parse payload cap, deterministic result wins over a shorter LLM result. Remaining findings listed in the handoff.
+- D-number: none used. Not verified live: UrlFetch, Sheet writes/locks, accept path, real API formats.
+- Open: live ModelRouting rows for AG-08 (mistral-medium-3 route unknown; fallback azure_ai/gpt-5.4-mini) and AG-05-synth (no priced fallback, D80). Deferred: UI, adopted/Watch_Count reset, Drive notes, RuleParams, AG-08 confirm/append.
