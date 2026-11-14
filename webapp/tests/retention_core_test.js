@@ -1,0 +1,152 @@
+// @ts-check
+'use strict';
+/** MIG-46 tests: screens/ retention selection (server/retention_core.js). Usage: node tests/retention_core_test.js */
+const assert = require('assert');
+const RC = require('../server/retention_core.js');
+
+let failed = 0;
+/** @param {string} name @param {() => void} fn */
+function test(name, fn) {
+  try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n  ' + (e && /** @type {Error} */ (e).message)); }
+}
+const S = 'SCREENS';
+/** @param {string} id @param {string|null|undefined} created @param {string[]=} parents */
+const f = (id, created, parents) => ({ id, createdIso: created, parentIds: parents || [S] });
+/** @param {any} files @param {any=} confirmations @param {string=} today @param {number=} days */
+const run = (files, confirmations, today, days) => RC.selectExpired({ files, confirmations: confirmations || [], screensFolderId: S, todayIso: today || '2026-11-30', days });
+
+test('retention period is 14 days (D108)', () => assert.strictEqual(RC.RETENTION_DAYS, 14));
+
+test('acceptance: test folder with dated files, only expired ones selected', () => {
+  const r = run([f('old', '2026-11-01'), f('young', '2026-11-25'), f('edge-before', '2026-11-17'), f('edge', '2026-11-16'), f('today', '2026-11-30')]);
+  assert.deepStrictEqual(r.delete.slice().sort(), ['edge', 'old']);
+  assert.deepStrictEqual(r.keep.map((k) => k.id).sort(), ['edge-before', 'today', 'young']);
+});
+
+test('boundary: due exactly on day anchor + 14, not the day before', () => {
+  assert.deepStrictEqual(run([f('a', '2026-11-16')]).delete, ['a']);
+  assert.deepStrictEqual(run([f('a', '2026-11-17')]).delete, []);
+});
+
+test('confirmed package: 14 days after confirmation, not after upload', () => {
+  const conf = [{ fileId: 'c', confirmedIso: '2026-11-20' }];
+  assert.deepStrictEqual(run([f('c', '2026-11-01')], conf).delete, []); // uploaded 29 days ago, confirmed 10 days ago
+  assert.deepStrictEqual(run([f('c', '2026-11-01')], conf, '2026-12-04').delete, ['c']); // 14 days after confirmation
+  assert.deepStrictEqual(run([f('c', '2026-11-01')], conf, '2026-12-03').delete, []);
+});
+
+test('confirmation date earlier than upload never shortens the period (anchor = later date)', () => {
+  const conf = [{ fileId: 'c', confirmedIso: '2026-11-06' }]; // package Date = week start, file uploaded later
+  assert.deepStrictEqual(run([f('c', '2026-11-25')], conf, '2026-11-30').delete, []);
+});
+
+test('several confirmations of one file: the latest counts', () => {
+  const conf = [{ fileId: 'c', confirmedIso: '2026-11-01' }, { fileId: 'c', confirmedIso: '2026-11-25' }];
+  assert.deepStrictEqual(run([f('c', '2026-10-01')], conf).delete, []);
+});
+
+test('unconfirmed upload: 14 days after upload', () => {
+  assert.deepStrictEqual(run([f('u', '2026-11-10')], [{ fileId: 'other', confirmedIso: '2026-11-29' }]).delete, ['u']);
+});
+
+test('missing or invalid dates are kept, never deleted', () => {
+  const r = run([f('n', null), f('u', undefined), f('bad', 'gestern'), f('cal', '2026-02-31'), f('empty', '')]);
+  assert.deepStrictEqual(r.delete, []);
+  assert.strictEqual(r.keep.length, 5);
+  assert.ok(r.keep.every((k) => k.reason === 'no_date'));
+});
+
+test('invalid confirmation date is ignored (falls back to the upload date, still never deletes early)', () => {
+  const r = run([f('c', '2026-11-25')], [{ fileId: 'c', confirmedIso: 'kaputt' }]);
+  assert.deepStrictEqual(r.delete, []);
+});
+
+test('future-dated file is kept', () => {
+  assert.deepStrictEqual(run([f('x', '2027-01-01')]).delete, []);
+});
+
+test('a file outside screens/ is never touched, even if ancient or confirmed', () => {
+  const r = run([f('db', '2020-01-01', ['ROOT']), f('nop', '2020-01-01', []), { id: 'noparents', createdIso: '2020-01-01' }, f('ok', '2020-01-01')], [{ fileId: 'db', confirmedIso: '2020-01-02' }]);
+  assert.deepStrictEqual(r.delete, ['ok']);
+  assert.deepStrictEqual(r.keep.map((k) => k.reason), ['not_in_screens', 'not_in_screens', 'not_in_screens']);
+});
+
+test('file in screens/ and another folder (multiple parents) is still selected only because it is in screens/', () => {
+  assert.deepStrictEqual(run([f('m', '2020-01-01', ['ROOT', S])]).delete, ['m']);
+});
+
+test('timestamps are cut to their date', () => {
+  assert.deepStrictEqual(run([f('t', '2026-11-16T23:59:59.000Z')]).delete, ['t']);
+});
+
+test('invalid input keeps everything and reports an error (no folder id, bad today, bad days)', () => {
+  const files = [f('a', '2020-01-01')];
+  for (const inp of [{ files, screensFolderId: '', todayIso: '2026-11-30' }, { files, screensFolderId: S, todayIso: 'x' }, { files, screensFolderId: S, todayIso: '2026-11-30', days: 0 }, { files, screensFolderId: S, todayIso: '2026-11-30', days: 1.5 }]) {
+    const r = RC.selectExpired(inp);
+    assert.deepStrictEqual(r.delete, []);
+    assert.ok(r.error);
+  }
+});
+
+test('one bad row does not abort the batch', () => {
+  const r = run([null, { id: 5 }, { id: 'p', createdIso: '2020-01-01', parentIds: 'x' }, f('good', '2020-01-01')]);
+  assert.deepStrictEqual(r.delete, ['good']);
+});
+
+test('prototype-like ids are plain ids', () => {
+  const r = run([f('__proto__', '2020-01-01'), f('constructor', '2026-11-29')], [{ fileId: 'constructor', confirmedIso: '2020-01-01' }]);
+  assert.deepStrictEqual(r.delete, ['__proto__']);
+});
+
+test('confirmationsFromBodyRows: only Source=screenshot with a file id', () => {
+  const c = RC.confirmationsFromBodyRows([
+    { Source: 'screenshot', Source_File_ID: ' F1 ', Date: '2026-11-06' },
+    { Source: 'manual', Source_File_ID: 'F2', Date: '2026-11-06' },
+    { Source: 'screenshot', Source_File_ID: '', Date: '2026-11-06' },
+    { Source: 'screenshot', Source_File_ID: 'F3', Date: 12 },
+    /** @type {any} */ (null)
+  ]);
+  assert.deepStrictEqual(c, [{ fileId: 'F1', confirmedIso: '2026-11-06' }, { fileId: 'F3', confirmedIso: null }]);
+});
+
+// ---- adapter wiring (stubbed Drive: proves the wiring only, not DriveApp behaviour -> user check MIG-46) ----
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const src = fs.readFileSync(path.join(__dirname, '../server/Api_retention.gs'), 'utf8');
+
+test('Api_retention.gs: no client-callable api_ function, trigger handler takes no arguments, no permanent delete', () => {
+  assert.ok(!/function\s+api_/.test(src));
+  assert.ok(/function screensRetentionTick\(\)/.test(src));
+  assert.ok(!/\.deleteFile|Drive\.Files\.(remove|delete)/.test(src));
+  assert.ok(/setTrashed\(true\)/.test(src));
+});
+
+test('adapter with a stub Drive: trashes only the due file of the folder, one failing trash does not abort the rest', () => {
+  /** @type {string[]} */ const trashed = [];
+  const mk = (/** @type {string} */ id, /** @type {string} */ created, /** @type {string[]} */ parents) => ({
+    getId: () => id, getDateCreated: () => new Date(created + 'T12:00:00Z'), getParents: () => iter(parents.map((p) => ({ getId: () => p }))),
+    setTrashed: () => { if (id === 'boom') throw new Error('x'); trashed.push(id); } });
+  const iter = (/** @type {any[]} */ a) => { let i = 0; return { hasNext: () => i < a.length, next: () => a[i++] }; };
+  const all = [mk('old', '2020-01-01', [S]), mk('boom', '2020-01-01', [S]), mk('new', '2999-01-01', [S]), mk('old2', '2020-01-01', [S])];
+  const ctx = vm.createContext({ RetentionCore: RC, console, Session: { getScriptTimeZone: () => 'UTC' },
+    Utilities: { formatDate: (/** @type {Date} */ d) => d.toISOString().slice(0, 10) },
+    DriveApp: { getFileById: (/** @type {string} */ id) => all.find((x) => x.getId() === id) } });
+  vm.runInContext(src, ctx);
+  const folder = { getId: () => S, getFiles: () => iter(all) };
+  const res = ctx.ApiRetention_apply_(folder, [], '2026-11-30', false);
+  assert.deepStrictEqual(trashed.sort(), ['old', 'old2']);
+  assert.strictEqual(res.failed, 1);
+  assert.strictEqual(res.trashed, 2);
+  trashed.length = 0;
+  const dry = ctx.ApiRetention_apply_(folder, [], '2026-11-30', true);
+  assert.strictEqual(dry.due, 3);
+  assert.deepStrictEqual(trashed, []);
+});
+
+test('RetentionCore ships as RetentionCore.gs in the build', () => {
+  assert.ok(/_core\.js/.test(fs.readFileSync(path.join(__dirname, '../build.mjs'), 'utf8')));
+});
+
+if (failed) { console.log(failed + ' failed'); process.exit(1); }
+console.log('all passed');
