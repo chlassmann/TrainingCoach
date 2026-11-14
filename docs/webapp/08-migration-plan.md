@@ -28,7 +28,7 @@ the real ones, nothing in this file is a gate.
 | P1 | Sheet + import of all history, reconcile | Reconcile report green, user signs off exceptions | 3-4 days |
 | P2 | Rules module port with golden tests | Golden suite green in Node, K1 regression test in place | 4-5 days |
 | P3 | Web app incl. session runner (SCR-04), bootstrap, queue | Used in the gym for 1 session without data loss | 8-12 days |
-| P4 | Coach, jobs, agents, research | Weekly review + horizon proposal + accept, one full cycle | 6-9 days |
+| P4 | Coach, jobs, agents, research | Weekly review + horizon proposal + accept, one full cycle (**done**, confirmed by the user 14.11.2026; MIG-42/44/45/46 still in progress) | 6-9 days |
 | P5 | Parallel run, 3 training days (D24) | Comparison criteria met (MIG-50..53) | 3 training days elapsed, ~1 day effort |
 | P6 | Cut-over | Checklist done, user declares web app system of record | 0.5 day |
 | P7 | Retirement, archive | Retirement checklist done, scheduled task gone | 1 day |

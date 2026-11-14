@@ -16,7 +16,15 @@ After build: fresh-context review, then user home dry run and gym session (P3 ex
 | Stream | Owner | Files (exclusive) | Status | Next |
 |---|---|---|---|---|
 | MIG-40 LlmGateway, Jobs core, routing seed | orchestrator | webapp/server/llm_core.js, Api_llm.gs, jobs_core.js, tests/llm_core_test.js, tests/jobs_core_test.js, migration/make_model_routing.py | built, `npm run check` green, NOT run in Apps Script | `/code-review high` fresh context, then user checks `docs/webapp/handoff/MIG-40-user-checks.md`; Jobs adapter (trigger, lock) comes with MIG-41 |
-| MIG-41 Plan and review agents, stages 1+2 (jobs adapter, AG-02 repair loop + horizon, AG-03 review chain, deload, client job API, replay) | agent-41 | webapp/server/agents_core.js, review_core.js (new), Api_jobs.gs, llm_core.js (req.skipPrimary), tests/agents_core_test.js, tests/agents_stage2_test.js, tests/replay_plan_test.js, docs/webapp/handoff/MIG-41-user-checks.md (+ webapp/package.json test chain) | stages 1+2 built, `npm run check` green, NOT run in Apps Script, not committed | orchestrator: `/code-review high` in a fresh context; decide the open items in the handoff (weekly_review Kind, Api.gs FL-08 hook or client call, client wiring); then user checks |
+| MIG-41 Plan and review agents, stages 1+2 (jobs adapter, AG-02 repair loop + horizon, AG-03 review chain, deload, client job API, replay) | agent-41 | webapp/server/agents_core.js, review_core.js (new), Api_jobs.gs, llm_core.js (req.skipPrimary), tests/agents_core_test.js, tests/agents_stage2_test.js, tests/replay_plan_test.js, docs/webapp/handoff/MIG-41-user-checks.md (+ webapp/package.json test chain) | committed on master (FL-08 wired server + client, weekly_review = Kind report) | user checks `docs/webapp/handoff/MIG-41-user-checks.md` |
+| MIG-42 Research job + AG-08 log parser | session mig42-research | own worktree, branch mig42-research | started 14.11.2026 | report `reports/mig42-research.md` |
+| MIG-43 AG-09 direct Gemini key | orchestrator | llm_core.js (Provider), handoff MIG-43 | done, vision check PASSED (both Gemini rows) | — |
+| MIG-44 FN-18 + screenshot_extract + eval cases | session mig44-screenshot | own worktree, branch mig44-screenshot | started 14.11.2026 | report `reports/mig44-screenshot.md` |
+| MIG-45 German output check | separate session (already running) | — | running | its report |
+| MIG-46 Drive `screens/` retention | session mig46-retention | own worktree, branch mig46-retention | started 14.11.2026 | report `reports/mig46-retention.md` |
+
+**P4 exit gate** (weekly review + horizon proposal + accept, one full cycle): marked done by the user 14.11.2026.
+Merge rule: worktree branches are merged into master only on the user's go (overlap risk: `webapp/package.json`, `build.mjs`, `Api.gs`).
 
 ## UI patterns (started 12.11.2026)
 | Stream | Owner | Files (exclusive) | Status | Next |
