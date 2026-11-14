@@ -4,7 +4,7 @@ Grund: Im Katalog fehlte ein normales Kurzhantel-Seitheben. Der Planer erfand ID
 
 1. `python -I migration/import_history.py` (erzeugt `migration/out/*.csv`, gitignored).
 2. `Exercises.csv`, `ExerciseMuscle.csv`, `ExerciseAlias.csv` aus `migration/out/` in den Drive-Importordner legen (alte Dateien gleichen Namens ersetzen, nicht doppelt lassen).
-3. Kit-Projekt: `webapp/schema/kit/Code.gs` komplett neu einfügen (nach `node webapp/schema/build_kit.js`). Dann `importCatalogDryRun` ausführen: erwartet 1 neue Zeile je Tab (Exercises, ExerciseMuscle, ExerciseAlias), 0 Fehler. Danach `importCatalogApply`, ein zweiter Lauf muss 0 neue Zeilen melden.
+3. Kit-Projekt: `webapp/schema/kit/Code.gs` komplett neu einfügen (nach `node webapp/schema/build_kit.js`). Dann `importCatalogDryRun` ausführen: erwartet 1 neue Zeile je Tab (Exercises, ExerciseMuscle, ExerciseAlias), 0 Fehler. Weicht die Zahl ab (mehr Zeilen = weiteres Seed-Drift im Sheet, 0 = Übung ist schon drin oder Datei alt): nicht anwenden, Dry-Run-Ausgabe an Claude geben; Fehler > 0 ebenso. Danach `importCatalogApply`, ein zweiter Lauf muss 0 neue Zeilen melden.
 4. Neuen Tagesplan für einen Push-Tag erzeugen: kein "nicht im Katalog" mehr, Seitheben mit Kurzhantel, wenn im Supersatz.
 5. Nicht Teil dieser Änderung: Der Planer kann weiter Maschinen-Seitheben solo wählen (erlaubt laut Regel).
 

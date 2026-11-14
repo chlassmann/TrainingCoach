@@ -213,6 +213,8 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.strictEqual(T.inboxActions([{ ...rep, id: 'PR_w2' }], [acts[0].key]).length, 1, 'a newer report asks again');
     const f = T.inboxModel({ kind: 'daily_plan', review: { state: 'done', verdict: 'revise', findings: [{ severity: 'major', where: 'assumptions[2] vs sessions[0].rows[4]', rule: 'PR_lateral_raise', fix: 'Annahme nennt EX_lateral_raise_db' }] } }).findings[0];
     assert.strictEqual(f, 'Wichtig: Der Prüfer hat einen Widerspruch im Plan gefunden.');
+    const f2 = T.inboxModel({ kind: 'daily_plan', review: { state: 'done', verdict: 'revise', findings: [{ severity: 'minor', fix: 'Last [kg] im ersten Satz um 5 senken, superset_with entfernen' }] } }).findings[0];
+    assert.strictEqual(f2, 'Hinweis: Last im ersten Satz um 5 senken, entfernen', 'internal tokens dropped, the instruction stays');
     const m = T.inboxModel({ kind: 'daily_plan', summary: 'Reviewer: validate_result ist bestanden. superset_with null | Tagesplan 2026-11-12: 6 Übungen, 17 Sätze, ca. 60 Min.', review: { state: 'done', verdict: 'accept', summary_de: 'validate_result' },
       warnings: [{ text: 'Übung nicht im Katalog (EX_a: not in the exercise catalogue)' }, { text: 'Übung nicht im Katalog (EX_b: not in the exercise catalogue)' }, { text: 'Zeitbudget überschritten (geschätzt 61 min > 60 min)' }] });
     assert.strictEqual(m.summary, 'Tagesplan 2026-11-12: 6 Übungen, 17 Sätze, ca. 60 Min.');

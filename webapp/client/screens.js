@@ -83,8 +83,9 @@ var TcScreens = (function () {
     }
     var findings = (rv.findings || []).map(function (/** @type {any} */ f) {
       var plain = function (/** @type {any} */ s) { return s && !/[[\]_]/.test(String(s)) ? String(s) : ''; }; // reviewer paths/IDs (sessions[0].rows[4], PR_x) are not for the user
+      var cleanFix = function (/** @type {any} */ x) { var raw = String(x || '').trim(), t = raw.replace(/\S*[[\]_]\S*/g, ' ').replace(/\s+/g, ' ').trim(); return t === raw || t.split(' ').length >= 3 ? t : ''; }; // fix text: drop only the internal tokens, keep the instruction if a sentence remains
       var where = plain(f.where), rule = plain(f.rule);
-      return (/** @type {Record<string,string>} */ (SEVERITY_DE)[f.severity] || 'Hinweis') + ': ' + (where ? where + ' ' : '') + (rule ? '(' + rule + ') ' : '') + (where || rule ? '– ' : '') + (plain(f.fix) || 'Der Prüfer hat einen Widerspruch im Plan gefunden.');
+      return (/** @type {Record<string,string>} */ (SEVERITY_DE)[f.severity] || 'Hinweis') + ': ' + (where ? where + ' ' : '') + (rule ? '(' + rule + ') ' : '') + (where || rule ? '– ' : '') + (cleanFix(f.fix) || 'Der Prüfer hat einen Widerspruch im Plan gefunden.');
     });
     var replanLine = '';
     if (it.replan) replanLine = it.replan === 'running' ? 'Neuer Plan wird erstellt …' : it.replan === 'done' ? 'Neuer Plan liegt bereit (siehe neuester Vorschlag).' : it.replan === 'failed' ? 'Neuer Plan konnte nicht erstellt werden.' : 'Neuer Plan wird eingeplant …';
