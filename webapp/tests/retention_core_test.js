@@ -56,9 +56,10 @@ test('missing or invalid dates are kept, never deleted', () => {
   assert.ok(r.keep.every((k) => k.reason === 'no_date'));
 });
 
-test('invalid confirmation date is ignored (falls back to the upload date, still never deletes early)', () => {
-  const r = run([f('c', '2026-11-25')], [{ fileId: 'c', confirmedIso: 'kaputt' }]);
-  assert.deepStrictEqual(r.delete, []);
+test('confirmation with an unreadable date keeps the file (no fallback to the upload anchor)', () => {
+  const r = run([f('c', '2020-01-01')], [{ fileId: 'c', confirmedIso: 'kaputt' }]);
+  assert.deepStrictEqual(r.delete, []); // confirmed but unreadable date: kept even though the upload is years old
+  assert.strictEqual(r.keep[0].reason, 'confirmation_date_invalid');
 });
 
 test('future-dated file is kept', () => {
@@ -71,8 +72,10 @@ test('a file outside screens/ is never touched, even if ancient or confirmed', (
   assert.deepStrictEqual(r.keep.map((k) => k.reason), ['not_in_screens', 'not_in_screens', 'not_in_screens']);
 });
 
-test('file in screens/ and another folder (multiple parents) is still selected only because it is in screens/', () => {
-  assert.deepStrictEqual(run([f('m', '2020-01-01', ['ROOT', S])]).delete, ['m']);
+test('a file with several parents is kept (trashing would remove it from the other folder too)', () => {
+  const r = run([f('m', '2020-01-01', ['ROOT', S])]);
+  assert.deepStrictEqual(r.delete, []);
+  assert.strictEqual(r.keep[0].reason, 'shared');
 });
 
 test('timestamps are cut to their date', () => {
@@ -133,7 +136,7 @@ test('adapter with a stub Drive: trashes only the due file of the folder, one fa
     Utilities: { formatDate: (/** @type {Date} */ d) => d.toISOString().slice(0, 10) },
     DriveApp: { getFileById: (/** @type {string} */ id) => all.find((x) => x.getId() === id) } });
   vm.runInContext(src, ctx);
-  const folder = { getId: () => S, getFiles: () => iter(all) };
+  const folder = { getId: () => S, getFiles: () => iter(all), getName: () => 'screens' };
   const res = ctx.ApiRetention_apply_(folder, [], '2026-11-30', false);
   assert.deepStrictEqual(trashed.sort(), ['old', 'old2']);
   assert.strictEqual(res.failed, 1);

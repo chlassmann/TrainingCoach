@@ -12,7 +12,11 @@ var API_RETENTION_FOLDER_NAME = 'screens';
 function ApiRetention_findFolder_() {
   var id = PropertiesService.getScriptProperties().getProperty('SCREENS_FOLDER_ID');
   if (id) {
-    try { return { folder: DriveApp.getFolderById(id) }; } catch (e) { return { error: 'SCREENS_FOLDER_ID nicht lesbar.' }; }
+    try {
+      var byId = DriveApp.getFolderById(id);
+      if (byId.getName() !== API_RETENTION_FOLDER_NAME) return { error: 'SCREENS_FOLDER_ID zeigt auf "' + byId.getName() + '", erwartet "' + API_RETENTION_FOLDER_NAME + '". Nichts gelöscht.' };
+      return { folder: byId };
+    } catch (e) { return { error: 'SCREENS_FOLDER_ID nicht lesbar.' }; }
   }
   var roots = DriveApp.getFoldersByName(API_RETENTION_ROOT_NAME);
   var root = null, nRoot = 0;
@@ -30,6 +34,7 @@ function ApiRetention_confirmations_() {
   var ss = Api_ss_();
   var tz = ss.getSpreadsheetTimeZone();
   var t = Api_readTail_(Api_sheet_(ss, 'BodyMetrics'), API_RETENTION_BODY_WINDOW_ROWS);
+  ['Source', 'Source_File_ID', 'Date'].forEach(function (h) { if (t.header.indexOf(h) < 0) throw new Error('BodyMetrics: Spalte ' + h + ' fehlt, keine Löschung.'); });
   var rows = t.rows.map(function (r) {
     var o = {};
     t.header.forEach(function (h, i) { o[h] = r[i] instanceof Date ? Utilities.formatDate(r[i], tz, 'yyyy-MM-dd') : r[i]; });
@@ -41,7 +46,7 @@ function ApiRetention_confirmations_() {
 /**
  * Applies the retention rule to one folder.
  * @param {any} folder DriveApp folder @param {Array<{fileId:string, confirmedIso:string|null}>} confirmations @param {string} todayIso yyyy-mm-dd @param {boolean} dryRun
- * @returns {{scanned:number, due:number, trashed:number, failed:number, error?:string, dueIds:string[]}}
+ * @returns {{scanned:number, due:number, trashed:number, failed:number, error?:string, dueIds:string[], truncated:boolean}}
  */
 function ApiRetention_apply_(folder, confirmations, todayIso, dryRun) {
   var tz = Session.getScriptTimeZone();
@@ -58,7 +63,7 @@ function ApiRetention_apply_(folder, confirmations, todayIso, dryRun) {
     } catch (e) { console.error('screensRetention: Datei nicht lesbar: ' + String(e).slice(0, 200)); } // one bad file never aborts the batch
   }
   var sel = RetentionCore.selectExpired({ files: files, screensFolderId: folderId, confirmations: confirmations, todayIso: todayIso });
-  var res = { scanned: files.length, due: sel.delete.length, trashed: 0, failed: 0, dueIds: sel.delete };
+  var res = { scanned: files.length, due: sel.delete.length, trashed: 0, failed: 0, dueIds: sel.delete, truncated: files.length >= API_RETENTION_MAX_FILES && it.hasNext() };
   if (sel.error) { res.error = sel.error; return res; }
   if (dryRun) return res;
   sel.delete.forEach(function (id) {
@@ -75,7 +80,8 @@ function ApiRetention_run_(dryRun) {
   var res = ApiRetention_apply_(found.folder, ApiRetention_confirmations_(), today, dryRun);
   var msg = (dryRun ? 'Probelauf: ' : 'Aufbewahrung: ') + res.scanned + ' Dateien, ' + res.due + ' abgelaufen, ' + res.trashed + ' in den Papierkorb, ' + res.failed + ' Fehler.';
   console.log('screensRetention: ' + msg);
-  if (!dryRun && (res.trashed || res.failed || res.error)) Api_log_(res.failed || res.error ? 'WARN' : 'INFO', 'screens_retention', msg + (res.error ? ' ' + res.error : ''), { scanned: res.scanned, trashed: res.trashed, failed: res.failed });
+  if (res.truncated) msg += ' Hinweis: Dateilimit erreicht, Rest beim nächsten Lauf.';
+  if (!dryRun && (res.trashed || res.failed || res.error || res.truncated)) Api_log_(res.failed || res.error || res.truncated ? 'WARN' : 'INFO', 'screens_retention', msg + (res.error ? ' ' + res.error : ''), { scanned: res.scanned, trashed: res.trashed, failed: res.failed });
   return res;
 }
 

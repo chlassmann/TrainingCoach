@@ -46,9 +46,10 @@ var RetentionCore = (function () {
     var today = /** @type {number} */ (todayN);
     /** @type {Object<string, number>} latest valid confirmation day per file id (own-property map; ids are not trusted as keys) */
     var conf = Object.create(null);
+    var badConf = Object.create(null); // confirmed file whose confirmation date is unreadable: keep it (never fall back to the earlier upload anchor)
     (Array.isArray(input.confirmations) ? input.confirmations : []).forEach(function (c) {
       var d = c && c.fileId ? dayNumber(c.confirmedIso) : null;
-      if (d === null) return;
+      if (d === null) { if (c && c.fileId) badConf[c.fileId] = true; return; }
       if (conf[c.fileId] === undefined || d > conf[c.fileId]) conf[c.fileId] = d;
     });
     files.forEach(function (f) {
@@ -56,6 +57,8 @@ var RetentionCore = (function () {
         var id = f && typeof f.id === 'string' ? f.id : '';
         if (!id) return;
         if (!Array.isArray(f.parentIds) || f.parentIds.indexOf(input.screensFolderId) < 0) { out.keep.push({ id: id, reason: 'not_in_screens' }); return; }
+        if (f.parentIds.length !== 1) { out.keep.push({ id: id, reason: 'shared' }); return; } // trashing a multi-parent file would remove it from the other folders too
+        if (badConf[id]) { out.keep.push({ id: id, reason: 'confirmation_date_invalid' }); return; }
         var up = dayNumber(f.createdIso);
         if (up === null) { out.keep.push({ id: id, reason: 'no_date' }); return; }
         var anchor = conf[id] !== undefined ? Math.max(conf[id], up) : up;
