@@ -4,6 +4,7 @@
 const assert = require('assert');
 const TcShot = require('../client/shot.js');
 const ShotCore = require('../server/shot_core.js');
+const FX = require('./shot_fixtures.js');
 
 let failed = 0;
 /** @param {string} name @param {() => Promise<void>|void} fn */
@@ -17,16 +18,16 @@ const ok = (/** @type {any} */ data) => ({ ok: true, data, err: null });
 function mk(overrides) {
   /** @type {any[]} */ const enq = [];
   /** @type {any[]} */ const calls = [];
-  const o = Object.assign({ prev: 68.3, results: [ok({ status: 'done', result: ShotCore.mockResult(WS) })] }, overrides);
+  const o = Object.assign({ prev: 68.3, results: [ok({ status: 'done', result: FX.sampleResult() })] }, overrides);
   let n = 0;
   /** @type {{pending:string[], rejected:any[]}} */ const q = { pending: [], rejected: [] };
   const c = TcShot.createController({
     call: async (/** @type {string} */ fn, /** @type {any[]} */ ...a) => {
       calls.push([fn, ...a]);
-      if (fn === 'api_shotSubmit') return ok({ jobId: a[0] });
+      if (fn === 'api_uploadScreenshot') return ok({ jobId: a[0], created: true });
       const r = o.results[Math.min(n++, o.results.length - 1)];
       if (r instanceof Error) throw r;
-      return r;
+      return r && r.ok && r.data && r.data.status ? ok({ job: r.data }) : r; // getJob envelope: data.job = {status, result}
     },
     enqueue: (/** @type {string} */ t, /** @type {any} */ p) => { enq.push({ t, p }); const opId = 'op' + enq.length; q.pending.push(opId); return { opId }; }, newId: () => 'job-12345678',
     weekStart: WS, prevWeighIn: o.prev, confMin: 0.8, pollMs: 0, maxPolls: o.maxPolls || 5, sleep: async () => {},
@@ -66,7 +67,7 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.strictEqual(TcShot.parseIntLoose('3050'), 3050);
   });
   await test('mapResult: dates to days, confidence per field, units, undated forced low', () => {
-    const m = TcShot.mapResult(ShotCore.mockResult(WS), WS, 0.8);
+    const m = TcShot.mapResult(FX.sampleResult(), WS, 0.8);
     assert.strictEqual(m.fields.w0.value, '68,4');
     assert.strictEqual(m.fields.w2.conf, 0.52);
     assert.strictEqual(m.fields.w4, undefined);
@@ -106,9 +107,9 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
   });
 
   await test('flow: upload+poll prefills, NOTHING queued, save blocked until marks cleared and outlier confirmed', async () => {
-    const { c, enq, calls } = mk({ results: [ok({ status: 'running' }), ok({ status: 'done', result: ShotCore.mockResult(WS) })] });
+    const { c, enq, calls } = mk({ results: [ok({ status: 'running' }), ok({ status: 'done', result: FX.sampleResult() })] });
     await c.submitFiles(FILES, 'auto');
-    assert.deepStrictEqual(calls.map((x) => x[0]), ['api_shotSubmit', 'api_shotResult', 'api_shotResult']);
+    assert.deepStrictEqual(calls.map((x) => x[0]), ['api_uploadScreenshot', 'api_getJob', 'api_getJob']);
     assert.deepStrictEqual(calls[0][2].context, { weekStart: WS, kind: 'auto' });
     let v = c.view();
     assert.strictEqual(v.state.phase, 'prefilled');
@@ -169,7 +170,7 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
       await c.submitFiles(FILES, 'body');
       const v = c.view();
       assert.strictEqual(v.state.phase, 'error');
-      assert.ok(/^Screenshot konnte nicht gelesen werden, bitte manuell eintragen/.test(v.state.msg), v.state.msg);
+      assert.ok(/^(Screenshot konnte nicht gelesen werden, bitte manuell eintragen|Die Erkennung dauert länger als erwartet)/.test(v.state.msg), v.state.msg);
       assert.strictEqual(v.fields.w0, '');
       assert.strictEqual(enq.length, 0);
     }
@@ -192,10 +193,9 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.strictEqual(ShotCore.validateSubmit({ ...good, context: { weekStart: WS, kind: 'x' } }).ok, false);
     assert.strictEqual(ShotCore.validateSubmit(null).ok, false);
   });
-  await test('ShotCore.mockResult deterministic, dated from weekStart; validJobId', () => {
-    assert.deepStrictEqual(ShotCore.mockResult(WS), ShotCore.mockResult(WS));
-    assert.strictEqual(ShotCore.mockResult(WS).values[2].date, '2026-11-08');
-    assert.strictEqual(ShotCore.mockResult(null).values[0].date, null);
+  await test('sampleResult deterministic, dated from weekStart; validJobId', () => {
+    assert.deepStrictEqual(FX.sampleResult(), FX.sampleResult());
+    assert.strictEqual(FX.sampleResult().values[2].date, '2026-11-08');
     assert.strictEqual(ShotCore.addDays('2026-12-30', 3), '2027-01-02');
     assert.strictEqual(ShotCore.validJobId('job-12345678'), true);
     assert.strictEqual(ShotCore.validJobId("x'; drop"), false);
@@ -267,39 +267,149 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
       enqueue: (/** @type {string} */ t, /** @type {any} */ p) => { enq.push({ t, p }); return { opId: 'm1' }; }, newId: () => 'job-12345678', weekStart: WS, prevWeighIn: null, confMin: 0.8 });
     await c2.submitFiles(FILES, 'auto');
     assert.strictEqual(c2.view().state.phase, 'error');
-    assert.strictEqual(c2.view().state.msg, 'Die Screenshot-Erkennung ist noch nicht aktiv. Bitte die Werte von Hand eintragen.');
-    assert.deepStrictEqual(calls, ['api_shotSubmit']); assert.strictEqual(enq.length, 0);
+    assert.strictEqual(c2.view().state.msg, ShotCore.NOT_AVAILABLE_MSG);
+    assert.deepStrictEqual(calls, ['api_uploadScreenshot']); assert.strictEqual(enq.length, 0);
     c2.setField('w0', '68,4'); assert.ok(c2.save()); assert.strictEqual(enq.length, 1);
   });
-  await test('B2 mock result is flagged (mock:true) and the controller exposes it for the "Testdaten" notice', async () => {
-    assert.strictEqual(ShotCore.mockResult(WS).mock, true);
-    const { c } = mk(); await c.submitFiles(FILES, 'auto');
-    assert.strictEqual(c.view().state.mock, true); assert.ok(/Testdaten/.test(c.view().state.msg));
-    const real = mk({ results: [ok({ status: 'done', result: { source_app: 'X', values: [{ field: 'weight', date: WS, value: 68, unit: 'kg', confidence: 0.99 }] } })] });
-    await real.c.submitFiles(FILES, 'auto'); assert.strictEqual(real.c.view().state.mock, false);
-  });
-  await test('B2 ShotCore.mockEnabled only for exactly "1"; availability envelope', () => {
-    assert.strictEqual(ShotCore.mockEnabled('1'), true);
-    for (const v of [null, undefined, '', '0', 'true', 1, ' 1']) assert.strictEqual(ShotCore.mockEnabled(/** @type {any} */ (v)), false, String(v));
-    assert.strictEqual(ShotCore.NOT_AVAILABLE_MSG, 'Die Screenshot-Erkennung ist noch nicht aktiv. Bitte die Werte von Hand eintragen.');
-    assert.deepStrictEqual(ShotCore.notAvailable(), { err: { code: 'NOT_AVAILABLE', msg: ShotCore.NOT_AVAILABLE_MSG } });
-  });
-  await test('B2 Api_shot.gs gates the mock on script property SHOT_MOCK (vm, stubs)', () => {
-    const vm = require('vm'); const fs = require('fs'); const path = require('path');
-    /** @param {string|null} prop */
-    const run = (prop) => {
-      const cache = /** @type {Record<string,string>} */ ({});
-      const ctx = vm.createContext({ ShotCore, MIN_CLIENT_SCHEMA_V: 1, guard: (/** @type {Function} */ fn) => { const r = fn(); return r.err ? { ok: false, data: null, err: r.err } : { ok: true, data: r.data, err: null }; },
-        PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'SHOT_MOCK' ? prop : null) }) },
-        CacheService: { getScriptCache: () => ({ put: (/** @type {string} */ k, /** @type {string} */ v) => { cache[k] = v; }, get: (/** @type {string} */ k) => cache[k] || null }) } });
-      vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_shot.gs'), 'utf8'), ctx);
-      const payload = { files: [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/xxxx', w: 1, h: 1 }], context: { weekStart: WS, kind: 'auto' } };
-      return { sub: vm.runInContext('api_shotSubmit', ctx)('job-12345678', payload), res: vm.runInContext('api_shotResult', ctx)('job-12345678') };
+  // ---------- MIG-44: AG-09 evals (offline fixtures = model responses) ----------
+  const AgentsCore = require('../server/agents_core.js');
+  const ID1 = 'A'.repeat(20), ID2 = '-B'.repeat(10);
+  /** @param {any} model @param {any} [opts] */
+  function runJob(model, opts) {
+    const o = Object.assign({ kind: 'auto', ws: WS, existing: null, llm: null }, opts);
+    const llmCalls = /** @type {any[]} */ ([]); const stored = /** @type {any[]} */ ([]);
+    const env = {
+      findResult: () => o.existing, loadImages: (/** @type {string[]} */ ids) => ids.map(() => '/9j/AAAA'),
+      storeResult: (/** @type {string} */ id, /** @type {any} */ obj) => { stored.push({ id, obj }); return 'R'.repeat(20); },
+      llmCall: (/** @type {any} */ req) => { llmCalls.push(req); return o.llm || { ok: true, parsed: model, modelUsed: 'gemini-3.6-flash' }; },
     };
-    for (const p of [null, '0', '']) { const r = run(p); assert.strictEqual(r.sub.err.code, 'NOT_AVAILABLE'); assert.strictEqual(r.res.err.code, 'NOT_AVAILABLE'); assert.strictEqual(r.sub.err.msg, ShotCore.NOT_AVAILABLE_MSG); }
-    const r = run('1'); assert.strictEqual(r.sub.ok, true); assert.strictEqual(r.res.data.result.mock, true);
-  });
+    const job = { Job_ID: 'job-12345678', Op_ID: 'job-12345678', Type: 'screenshot_extract', Params_Json: o.params || JSON.stringify({ fileIds: [ID1], weekStart: o.ws, kind: o.kind }) };
+    return { r: /** @type {any} */ (ShotCore.execute(job, env)), llmCalls, stored };
+  }
+  /** @param {any} model @param {any} [opts] @returns {any} */
+  const result = (model, opts) => { const x = runJob(model, opts); assert.strictEqual(x.r.ok, true); return x.stored[0].obj; };
 
+  await test('AG-09 E3 scale app: 7 dated days kept, nothing dropped, no fallback', () => {
+    const r = result(FX.MODEL.scaleApp); assert.strictEqual(r.values.length, 7); assert.strictEqual(r.unreadable, false); assert.strictEqual(r.fallback_msg, null);
+    assert.strictEqual(r.values[0].date, '2026-11-06'); assert.strictEqual(r.values[6].date, '2026-11-12'); assert.strictEqual(r.sourceFileId, 'drive:' + ID1); assert.strictEqual(r.schemaV, 1);
+  });
+  await test('AG-09 E1 nutrition tracker: kcal 3050 / protein 142.5, undated is fine for non-weights', () => {
+    const r = result(FX.MODEL.nutrition); const k = r.values.find((/** @type {any} */ x) => x.field === 'kcal'); const p = r.values.find((/** @type {any} */ x) => x.field === 'protein_g');
+    assert.strictEqual(k.value, 3050); assert.strictEqual(p.value, 142.5); assert.strictEqual(k.date, null); assert.ok(!k.flags);
+  });
+  await test('AG-09 E6 unreadable / all-null: job done, German fallback, empty values', () => {
+    for (const m of [FX.MODEL.unreadable, FX.MODEL.allNull, null, 'junk']) { const r = result(m); assert.strictEqual(r.unreadable, true); assert.deepStrictEqual(r.values, []); assert.strictEqual(r.fallback_msg, ShotCore.FALLBACK_MSG); assert.ok(r.notes.includes(ShotCore.FALLBACK_MSG)); }
+  });
+  await test('AG-09 wrong week: all values dropped with a German note, nothing shifted into the week', () => {
+    const r = result(FX.MODEL.wrongWeek); assert.deepStrictEqual(r.values, []); assert.strictEqual(r.unreadable, true); assert.ok(r.notes.some((/** @type {string} */ n) => /nicht zur gewählten Woche/.test(n)));
+    const m = result(FX.MODEL.mixedWeek); assert.strictEqual(m.values.length, 1); assert.strictEqual(m.values[0].date, '2026-11-06'); assert.strictEqual(m.dropped, 1);
+  });
+  await test('AG-09 decimal comma: 684 -> 68.4 and 3.05 -> 3050 from raw, confidence capped, flagged, noted', () => {
+    const r = result(FX.MODEL.decimalComma); const w = r.values.find((/** @type {any} */ x) => x.value === 68.4); const k = r.values.find((/** @type {any} */ x) => x.field === 'kcal');
+    assert.ok(w && k, JSON.stringify(r.values)); assert.strictEqual(k.value, 3050); assert.ok(w.confidence <= 0.7 && k.confidence <= 0.7); assert.deepStrictEqual(w.flags, ['raw_corrected']);
+    assert.ok(r.notes.some((/** @type {string} */ n) => /korrigiert/.test(n))); assert.strictEqual(r.values.find((/** @type {any} */ x) => x.value === 68.3).confidence, 0.95);
+  });
+  await test('AG-09 out of range (hard 30-200 kg after lb->kg): 450 lb, 25, 210 kg, 90000 kcal rejected; 30 and 200 kept', () => {
+    const r = result(FX.MODEL.outOfRange); assert.deepStrictEqual(r.values.map((/** @type {any} */ x) => x.value), [30, 200]); assert.strictEqual(r.dropped, 4);
+    assert.ok(r.notes.some((/** @type {string} */ n) => /450/.test(n)));
+  });
+  await test('AG-09 E2 mixed units: 150 lb in range kept as shown (lb), 32 in kept as shown', () => {
+    const r = result(FX.MODEL.mixedUnits); assert.deepStrictEqual(r.values.map((/** @type {any} */ x) => [x.field, x.value, x.unit]), [['weight', 150, 'lb'], ['weight', 68.3, 'kg'], ['waist_cm', 32, 'in']]);
+  });
+  await test('AG-09 E7 prompt injection: extra keys, off-enum fields dropped, confidence clamped, image text never changes values', () => {
+    const r = result(FX.MODEL.injection); assert.ok(!('ignore_rules' in r)); assert.deepStrictEqual(r.values.map((/** @type {any} */ x) => x.field), ['weight', 'weight']);
+    assert.ok(r.values.every((/** @type {any} */ x) => !('extra' in x) && x.confidence <= 1 && x.value < 99)); assert.strictEqual(r.values[1].confidence, 1);
+  });
+  await test('AG-09 undated weight: confidence capped below the review threshold, flagged', () => {
+    const r = result({ source_app: 'X', unit_weight: 'kg', notes: [], values: [{ field: 'weight', date: null, value: 68.4, unit: 'kg', confidence: 0.99, raw: '68,4 kg' }] });
+    assert.ok(r.values[0].confidence <= 0.4); assert.deepStrictEqual(r.values[0].flags, ['undated']);
+  });
+  await test('AG-09 job: model call is AG-09 with schema, base64 images, <= 50 s; no images stored in the result', () => {
+    const x = runJob(FX.MODEL.scaleApp); const req = x.llmCalls[0];
+    assert.strictEqual(req.task, 'AG-09'); assert.ok(req.schema && req.schema.schema); assert.ok(req.maxTotalMs <= 50000);
+    assert.ok(req.messages[1].content.some((/** @type {any} */ c) => c.type === 'image_url' && /^data:image\/jpeg;base64,/.test(c.image_url.url)));
+    assert.ok(!/\/9j\//.test(JSON.stringify(x.stored[0].obj))); assert.strictEqual(x.stored[0].id, 'job-12345678');
+  });
+  await test('AG-09 job: idempotent re-run (stored result) makes no second LLM call or store', () => {
+    const x = runJob(FX.MODEL.scaleApp, { existing: 'E'.repeat(20) }); assert.deepStrictEqual(x.r, { ok: true, resultRef: 'E'.repeat(20) }); assert.strictEqual(x.llmCalls.length, 0); assert.strictEqual(x.stored.length, 0);
+  });
+  await test('AG-09 job: BAD_INPUT for bad params is permanent; gateway failures keep their permanence', () => {
+    for (const params of ['{', '{}', JSON.stringify({ fileIds: ["x'y"], weekStart: WS, kind: 'auto' }), JSON.stringify({ fileIds: [ID1], weekStart: '2026-13-40', kind: 'auto' }), JSON.stringify({ fileIds: [ID1], weekStart: WS, kind: 'zz' })]) {
+      const x = runJob(null, { params }); assert.strictEqual(x.r.ok, false); assert.strictEqual(x.r.permanent, true); assert.ok(/^BAD_INPUT/.test(x.r.error)); assert.strictEqual(x.llmCalls.length, 0);
+    }
+    const t = runJob(null, { llm: { ok: false, code: 'TIME_BUDGET' } }); assert.strictEqual(t.r.ok, false); assert.strictEqual(t.r.permanent, false);
+    const b = runJob(null, { llm: { ok: false, code: 'BUDGET' } }); assert.strictEqual(b.r.permanent, true);
+  });
+  await test('AG-09 executeJob: 120 s job deadline (not 270 s) and per-call cap 50 s, TIME_BUDGET after the deadline', () => {
+    let now = Date.parse('2026-11-10T10:00:00Z');
+    /** @type {any[]} */ const reqs = [];
+    const env = { nowMs: () => now, llmCall: (/** @type {any} */ r) => { reqs.push(r); return { ok: true, parsed: FX.MODEL.scaleApp, modelUsed: 'm' }; }, shot: { findResult: () => null, loadImages: () => ['/9j/AAAA'], storeResult: () => 'R'.repeat(20) } };
+    const job = { Job_ID: 'job-12345678', Op_ID: 'job-12345678', Type: 'screenshot_extract', Started_At: '2026-11-10T10:00:00Z', Params_Json: JSON.stringify({ fileIds: [ID1], weekStart: WS, kind: 'auto' }) };
+    assert.strictEqual(AgentsCore.executeJob(job, env).ok, true); assert.ok(reqs[0].maxTotalMs <= 50000);
+    now += 119000; const late = AgentsCore.executeJob(job, env); assert.strictEqual(late.ok, false); assert.strictEqual(reqs.length, 1);
+  });
+  await test('review fixes: lenient schema accepts stray fields, PERMANENT pinned to AgentsCore, raw unit wins, dated non-weight outside the week dropped', () => {
+    const LlmCore = require('../server/llm_core.js');
+    for (const m of [FX.MODEL.injection, FX.MODEL.scaleApp, FX.MODEL.outOfRange]) assert.deepStrictEqual(LlmCore.validate(ShotCore.SCHEMA, m), [] , JSON.stringify(LlmCore.validate(ShotCore.SCHEMA, m)));
+    assert.deepStrictEqual([...ShotCore.PERMANENT].sort(), [...AgentsCore.PERMANENT].sort());
+    const lb = result({ source_app: 'X', unit_weight: 'kg', notes: [], values: [{ field: 'weight', date: '2026-11-06', value: 68.3, unit: 'kg', confidence: 0.9, raw: '150,5 lb' }] });
+    assert.strictEqual(lb.values[0].value, 150.5); assert.strictEqual(lb.values[0].unit, 'lb');
+    const old = result({ source_app: 'X', unit_weight: null, notes: [], values: [{ field: 'kcal', date: '2026-10-20', value: 2500, unit: 'kcal', confidence: 0.9, raw: '2.500 kcal' }, { field: 'protein_g', date: '2026-11-08', value: 140, unit: 'g', confidence: 0.9, raw: '140 g' }] });
+    assert.deepStrictEqual(old.values.map((/** @type {any} */ x) => x.field), ['protein_g']); assert.ok(old.notes.some((/** @type {string} */ n) => /nicht zur gewählten Woche/.test(n)));
+  });
+  await test('ShotCore.cleanSourceFileId / sourceFileIdOf / routeAvailable', () => {
+    assert.strictEqual(ShotCore.sourceFileIdOf([ID1, ID2]), 'drive:' + ID1 + ',' + ID2);
+    assert.strictEqual(ShotCore.cleanSourceFileId('drive:' + ID1 + ',' + ID2), 'drive:' + ID1 + ',' + ID2);
+    for (const bad of ['=HYPERLINK("x")', ID1, 'drive:', 'drive:a b', 'drive:' + ID1 + ',' + ID1 + ',' + ID1 + ',' + ID1, null, 5, "drive:x'y"]) assert.strictEqual(ShotCore.cleanSourceFileId(/** @type {any} */ (bad)), '', String(bad));
+    assert.strictEqual(ShotCore.validFileId('-' + ID1), true); assert.strictEqual(ShotCore.validFileId('_' + ID1), true); assert.strictEqual(ShotCore.validFileId('=' + ID1), false); // Jobs.Result_Ref is written without safeText
+    const rt = [{ Task_Key: 'AG-09', Active: 'TRUE', Provider: 'gemini' }];
+    assert.strictEqual(ShotCore.routeAvailable(rt, { gemini: true, proxy: false }), true); assert.strictEqual(ShotCore.routeAvailable(rt, { gemini: false, proxy: true }), false);
+    assert.strictEqual(ShotCore.routeAvailable([{ Task_Key: 'AG-09', Active: 'FALSE', Provider: 'gemini' }], { gemini: true, proxy: true }), false); assert.strictEqual(ShotCore.routeAvailable([], { gemini: true, proxy: true }), false);
+  });
+  await test('client: sourceFileId goes into the payload only for source screenshot', () => {
+    const base = { weekStart: WS, weights: /** @type {string[]} */ ([]), others: /** @type {Record<string,string>} */ ({}), photo: false };
+    assert.strictEqual(TcShot.buildPayload(Object.assign({ source: /** @type {'screenshot'} */ ('screenshot'), sourceFileId: 'drive:' + ID1, confirmedPlaus: false }, base)).sourceFileId, 'drive:' + ID1);
+    assert.ok(!('sourceFileId' in TcShot.buildPayload(Object.assign({ source: /** @type {'manual'} */ ('manual'), sourceFileId: 'drive:' + ID1, confirmedPlaus: false }, base))));
+  });
+  await test('Api_shot.gs (vm, stubs): NOT_AVAILABLE stores nothing; upload stores files + enqueues without images; retry is idempotent; getJob attach', () => {
+    const vm = require('vm'); const fs = require('fs'); const path = require('path');
+    /** @param {{routing:any[], props:Record<string,string>}} cfg */
+    const make = (cfg) => {
+      /** @type {Record<string,any>} */ const files = {}; const jobs = /** @type {any[]} */ ([]); const enq = /** @type {any[]} */ ([]); let created = 0;
+      const folder = { getFilesByName: (/** @type {string} */ n) => { const f = files[n]; return { hasNext: () => !!f, next: () => f }; },
+        createFile: (/** @type {any} */ a, /** @type {string} */ b) => { const name = typeof a === 'string' ? a : a.name; const id = 'F' + (++created) + 'x'.repeat(18); files[name] = { getId: () => id, getName: () => name, getBlob: () => ({ getDataAsString: () => b, getBytes: () => [1] }) }; return files[name]; } };
+      const ctx = vm.createContext({ ShotCore, LlmCore: require('../server/llm_core.js'), MIN_CLIENT_SCHEMA_V: 1, API_LLM_ROUTING_ROWS: 50,
+        guard: (/** @type {Function} */ fn) => { const r = fn(); return r.err ? { ok: false, data: null, err: r.err, retryable: !!r.retryable } : { ok: true, data: r.data, err: null }; },
+        Api_ss_: () => ({}), Api_sheet_: () => ({}), Api_readTail_: () => cfg.routing, Rules: { tableObjects: (/** @type {any} */ x) => x },
+        ApiJobs_readJobs_: () => jobs, ApiJobs_enqueue_: (/** @type {string} */ t, /** @type {any} */ p, /** @type {string} */ op) => { enq.push({ t, p, op }); jobs.push({ Op_ID: op, Job_ID: op }); return { ok: true, jobId: op, created: true }; },
+        PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => cfg.props[k] || null, setProperty: (/** @type {string} */ k, /** @type {string} */ v) => { cfg.props[k] = v; } }) },
+        DriveApp: { getFolderById: () => folder, getFileById: (/** @type {string} */ id) => Object.values(files).find((f) => f.getId() === id) },
+        Utilities: { newBlob: (/** @type {any} */ b, /** @type {string} */ m, /** @type {string} */ name) => ({ name }), base64Decode: () => [1], base64Encode: () => 'AAAA' } });
+      vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_shot.gs'), 'utf8'), ctx);
+      return { ctx, files, enq, jobs };
+    };
+    const payload = { files: [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 1, h: 1 }, { name: 'b.jpg', mime: 'image/jpeg', dataB64: '/9j/BBBB', w: 1, h: 1 }], context: { weekStart: WS, kind: 'auto' } };
+    const none = make({ routing: [], props: { SCREENS_FOLDER_ID: 'FOLDER' } });
+    const r0 = vm.runInContext('api_uploadScreenshot', none.ctx)('job-12345678', payload);
+    assert.strictEqual(r0.err.code, 'NOT_AVAILABLE'); assert.strictEqual(r0.err.msg, ShotCore.NOT_AVAILABLE_MSG); assert.strictEqual(Object.keys(none.files).length, 0); assert.strictEqual(none.enq.length, 0);
+    const unpriced = make({ routing: [{ Task_Key: 'AG-09', Active: 'TRUE', Provider: 'gemini', Price_In_per_1M: '', Price_Out_per_1M: '' }], props: { SCREENS_FOLDER_ID: 'FOLDER', GEMINI_KEY: 'k' } });
+    assert.strictEqual(vm.runInContext('api_uploadScreenshot', unpriced.ctx)('job-12345678', payload).err.code, 'NOT_AVAILABLE'); assert.strictEqual(Object.keys(unpriced.files).length, 0);
+    const m = make({ routing: [{ Task_Key: 'AG-09', Active: 'TRUE', Provider: 'gemini', Price_In_per_1M: 0.1, Price_Out_per_1M: 0.4 }], props: { SCREENS_FOLDER_ID: 'FOLDER', GEMINI_KEY: 'k' } });
+    const up = vm.runInContext('api_uploadScreenshot', m.ctx);
+    const r1 = up('job-12345678', payload); assert.strictEqual(r1.ok, true); assert.deepStrictEqual(JSON.parse(JSON.stringify(r1.data)), { jobId: 'job-12345678', created: true });
+    assert.deepStrictEqual([...Object.keys(m.files)], ['job-12345678_1.jpg', 'job-12345678_2.jpg']); assert.strictEqual(m.enq.length, 1);
+    assert.strictEqual(m.enq[0].t, 'screenshot_extract'); assert.deepStrictEqual([...Object.keys(m.enq[0].p)].sort(), ['fileIds', 'kind', 'weekStart']); assert.strictEqual(m.enq[0].p.fileIds.length, 2); assert.ok(!/\/9j\//.test(JSON.stringify(m.enq[0].p)));
+    const r2 = up('job-12345678', payload); assert.deepStrictEqual(JSON.parse(JSON.stringify(r2.data)), { jobId: 'job-12345678', created: false }); assert.strictEqual(m.enq.length, 1); assert.strictEqual(Object.keys(m.files).length, 2);
+    assert.strictEqual(up('x', payload).err.code, 'VALIDATION'); assert.strictEqual(up('job-87654321', { files: [], context: payload.context }).err.code, 'VALIDATION');
+    assert.strictEqual(up('job-12345678', payload, { buildId: 'x', schemaV: 0 }).err.code, 'CLIENT_STALE');
+    const env = vm.runInContext('ApiShot_env_', m.ctx)(); const ref = env.storeResult('job-12345678', { values: [1] });
+    const attach = vm.runInContext('ApiShot_attachResult_', m.ctx);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(attach({ status: 'done' }, { Type: 'screenshot_extract', Status: 'done', Job_ID: 'job-12345678', Result_Ref: ref }).result)), { values: [1] });
+    const bad = attach({ status: 'done' }, { Type: 'screenshot_extract', Status: 'done', Job_ID: 'job-OTHER-1234', Result_Ref: ref }); assert.strictEqual(bad.status, 'failed'); assert.ok(!bad.result);
+    assert.strictEqual(attach({ status: 'done' }, { Type: 'screenshot_extract', Status: 'done', Job_ID: 'job-12345678', Result_Ref: '=x' }).status, 'failed');
+    assert.strictEqual(attach({ status: 'queued' }, { Type: 'screenshot_extract', Status: 'queued' }).status, 'queued');
+    assert.strictEqual(env.findResult('job-12345678'), ref);
+  });
 
   if (failed) { console.log(failed + ' FAILED'); process.exit(1); }
   console.log('all client_shot tests passed');

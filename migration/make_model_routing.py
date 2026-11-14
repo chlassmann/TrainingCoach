@@ -33,8 +33,8 @@ DESIGN = [
     ("AG-07", 2, "azure_ai/gpt-5.4-mini", 50, 1200, 0.2, 0.3, 1.2, True),
     ("AG-08", 1, "mistral-medium-3", 6, 1200, 0, 0.4, 2, True),
     ("AG-08", 2, "azure_ai/gpt-5.4-mini", 6, 1200, 0, 0.3, 1.2, True),
-    ("AG-09", 1, "gemini-3.6-flash", 50, 1500, 0, None, None, True),  # D32 OCR on a private Gemini key (D84); price from the Google price page
-    ("AG-09", 2, "gemini-3.5-flash-lite", 50, 1500, 0, None, None, True),
+    ("AG-09", 1, "gemini-3.6-flash", 50, 3000, 0, None, None, True),  # D32 OCR on a private Gemini key (D84); price from the Google price page
+    ("AG-09", 2, "gemini-3.5-flash-lite", 50, 3000, 0, None, None, True),
 ]
 
 

@@ -222,6 +222,7 @@ function ApiJobs_io_(ss) {
     rules: { validatePlan: Rules.validatePlan, estimateMinutes: Rules.estimateMinutes, deloadSets: Rules.deloadSets, checkDeload: Rules.checkDeload },
     findProposalByJob: function (jobId) { return ApiJobs_findProposalByJob_(ss, jobId); },
     cellMax: API_JOBS_CELL_MAX,
+    shot: ApiShot_env_(), // MIG-44 screenshot_extract: Drive I/O (Api_shot.gs)
     appendProposal: function (row) { return ApiJobs_appendProposalOnce_(ss, row); },
     getProposal: function (id) { return ApiJobs_getProposal_(ss, id); },
     updateProposal: function (id, patch) { return ApiJobs_updateProposal_(ss, id, patch); },
@@ -307,7 +308,8 @@ function api_getJob(jobId) {
     var ss = Api_ss_();
     var rows = ApiJobs_readJobs_(ss).filter(function (j) { return String(j.Job_ID) === id; });
     if (!rows.length) return { err: { code: 'NOT_FOUND', msg: 'Job nicht gefunden.' } };
-    return { data: { job: ReviewCore.jobView(rows[0], ApiJobs_findProposalByJob_(ss, id)) } };
+    var view = ReviewCore.jobView(rows[0], rows[0].Type === 'screenshot_extract' ? null : ApiJobs_findProposalByJob_(ss, id));
+    return { data: { job: ApiShot_attachResult_(view, rows[0]) } }; // screenshot_extract: + result (MIG-44)
   }, 'getJob');
 }
 

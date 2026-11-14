@@ -92,6 +92,8 @@ var ScreensCore = (function () {
   }
   /** Formula-injection guard: the single copy lives in ApiCore.safeText (global in Apps Script, required in Node). @param {any} v @param {number} max */
   function safeText(v, max) { var g = /** @type {any} */ (globalThis); var core = g.ApiCore || /** @type {any} */ (require)('./api_core.js'); return core.safeText(v, max); }
+  /** ShotCore (MIG-44; global in Apps Script, required in Node): the Source_File_ID whitelist lives there. @returns {any} */
+  function shotCore() { var g = /** @type {any} */ (globalThis); return g.ShotCore || /** @type {any} */ (require)('./shot_core.js'); }
   var isIso = function (/** @type {any} */ v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v + 'T00:00:00Z')); };
   var bad = function (/** @type {string} */ msg) { return /** @type {{ok:false, err:{code:string,msg:string}}} */ ({ ok: false, err: { code: 'VALIDATION', msg: msg } }); };
 
@@ -151,7 +153,7 @@ var ScreensCore = (function () {
       return { ok: false, err: { code: 'VALIDATION', msg: 'Bitte prüfen: ' + reasons.join(' '), confirmable: true, reasons: reasons } };
     }
     return { ok: true, p: { weekStart: pl.weekStart, date: date, weights: weights, waist: circ.waist, arm: circ.arm, thigh: circ.thigh, kcalAvg: kcal, proteinAvg: protein,
-      photo: pl.photo === true, note: safeText(pl.note, MAX_NOTE), source: source, sourceFileId: pl.sourceFileId ? safeText(pl.sourceFileId, 200) : '',
+      photo: pl.photo === true, note: safeText(pl.note, MAX_NOTE), source: source, sourceFileId: source === 'screenshot' ? shotCore().cleanSourceFileId(pl.sourceFileId) : '', // MIG-44: whitelist 'drive:<id>[,<id>]', never free text
       supersedes: pl.supersedes ? safeText(pl.supersedes, 64) : '' } };
   }
 

@@ -286,6 +286,8 @@ var AgentsCore = (function () {
     return [{ role: 'system', content: system }, { role: 'user', content: 'Planungsdaten (JSON):\n' + JSON.stringify(ctx) }];
   }
 
+  /** @returns {any} ShotCore (MIG-44; global in Apps Script, module under Node) */
+  function ShotApi() { return /** @type {any} */ (globalThis).ShotCore || (typeof require === 'function' ? require('./shot_core.js') : null); }
   /** @returns {any} ReviewCore (global in Apps Script, module under Node) */
   function ReviewApi() { return /** @type {any} */ (globalThis).ReviewCore || (typeof require === 'function' ? require('./review_core.js') : null); }
 
@@ -434,11 +436,12 @@ var AgentsCore = (function () {
   /**
    * Wraps the gateway call with the per-job deadline (claim time + JOB_DEADLINE_MS). Every paid call gets maxTotalMs = min(its own cap, remaining - reserve);
    * with less than MIN_CALL_MS left no call is started and {ok:false, code:'TIME_BUDGET'} is returned (the planner turns that into a flagged proposal, other jobs retry).
-   * @param {(req:any)=>any} call @param {any} job @param {()=>number} nowMs @returns {(req:any)=>any}
+   * @param {(req:any)=>any} call @param {any} job @param {()=>number} nowMs @param {number=} totalMs per-type deadline (MIG-44: screenshot_extract 120 s); default JOB_DEADLINE_MS
+   * @returns {(req:any)=>any}
    */
-  function deadlineCall(call, job, nowMs) {
+  function deadlineCall(call, job, nowMs, totalMs) {
     var t0 = Date.parse(String(job.Started_At || ''));
-    var deadline = (isNaN(t0) ? nowMs() : t0) + JOB_DEADLINE_MS;
+    var deadline = (isNaN(t0) ? nowMs() : t0) + (totalMs || JOB_DEADLINE_MS);
     return function (/** @type {any} */ req) {
       var left = deadline - nowMs();
       if (left < MIN_CALL_MS) return { ok: false, code: 'TIME_BUDGET', costEur: 0 };
@@ -455,7 +458,9 @@ var AgentsCore = (function () {
   function executeJob(job, env) {
     var fail = function (/** @type {string} */ code, /** @type {string} */ msg) { return { ok: /** @type {false} */ (false), error: code + ': ' + msg, permanent: PERMANENT.indexOf(code) >= 0 }; };
     var rc = ReviewApi();
-    env = Object.assign({}, env, { llmCall: deadlineCall(env.llmCall, job, env.nowMs || Date.now) });
+    var isShot = job.Type === 'screenshot_extract'; // MIG-44: own deadline (2 min) and executor, env.shot = Drive I/O of Api_shot.gs
+    env = Object.assign({}, env, { llmCall: deadlineCall(env.llmCall, job, env.nowMs || Date.now, isShot ? ShotApi().JOB_DEADLINE_MS : undefined) });
+    if (isShot) return ShotApi().execute(job, Object.assign({}, env.shot, { llmCall: env.llmCall }));
     if (job.Type === 'plan_review') return rc.executePlanReview(job, { getProposal: env.getProposal, updateProposal: env.updateProposal, enqueueJob: env.enqueueJob, llmCall: env.llmCall, validateSchema: validateSchema });
     if (job.Type !== 'daily_plan' && job.Type !== 'horizon_update' && job.Type !== 'weekly_review') return fail('NOT_IMPLEMENTED', 'Job-Typ ' + job.Type + ' ist in MIG-41 nicht vorgesehen.');
     var existing = env.findProposalByJob(String(job.Job_ID));

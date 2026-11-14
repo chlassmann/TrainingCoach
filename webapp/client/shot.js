@@ -27,6 +27,7 @@ var TcShot = (function () {
   var TXT = {
     reading: 'Screenshot wird gelesen …',
     fail: 'Screenshot konnte nicht gelesen werden, bitte manuell eintragen',
+    slow: 'Die Erkennung dauert länger als erwartet. Bitte die Werte von Hand eintragen.',
     review: 'Bitte prüfen',
     confirmPlaus: 'Ja, stimmt',
     apply: 'Übernehmen',
@@ -100,7 +101,9 @@ var TcShot = (function () {
         if (unit === 'lb' || unit === 'lbs' || (!unit && result.unit_weight === 'lb')) x = Math.round(x * LB_TO_KG * 10) / 10;
         var idx = -1;
         for (var i = 0; i < 7; i++) if (v.date === dayIso(weekStart, i)) idx = i;
-        if (idx < 0) undated.push({ x: x, conf: conf }); else put('w' + idx, fmt(x, 1), conf);
+        if (idx >= 0) put('w' + idx, fmt(x, 1), conf);
+        else if (v.date) return; // dated outside the chosen week: never placed on another day (04 AG-09 E3); the server drops these with a note
+        else undated.push({ x: x, conf: conf });
       } else if (v.field === 'kcal' || v.field === 'protein_g') {
         put(FIELD_OF[v.field], String(Math.round(x)), conf);
       } else if (FIELD_OF[v.field]) {
@@ -177,7 +180,7 @@ var TcShot = (function () {
   /**
    * body_week op payload (05 FN-08): weights = 7 values Fr..Do, number or null (same shape as ScreensCore.validateBodyWeek), waist/arm/thigh numbers or null,
    * kcalAvg/proteinAvg integers or null, photo bool, source 'manual'|'screenshot', confirm:true when the user confirmed an outlier ("Ja, stimmt").
-   * @param {{weekStart:string, weights:string[], others:Record<string,string>, photo:boolean, source:'manual'|'screenshot', confirmedPlaus:boolean, note?:string}} s
+   * @param {{weekStart:string, weights:string[], others:Record<string,string>, photo:boolean, source:'manual'|'screenshot', confirmedPlaus:boolean, note?:string, sourceFileId?:string}} s
    */
   function buildPayload(s) {
     /** @type {Array<number|null>} */ var weights = [];
@@ -186,6 +189,7 @@ var TcShot = (function () {
     /** @type {any} */
     var p = { weekStart: s.weekStart, weights: weights, waist: parseNum(o.waist), arm: parseNum(o.arm), thigh: parseNum(o.thigh),
       kcalAvg: parseIntLoose(o.kcal), proteinAvg: parseIntLoose(o.protein), photo: !!s.photo, source: s.source };
+    if (s.source === 'screenshot' && s.sourceFileId) p.sourceFileId = s.sourceFileId; // 'drive:<id>[,<id>]' from the job result (MIG-46 retention reads it)
     if (s.note) p.note = s.note;
     if (s.confirmedPlaus) p.confirm = true;
     return p;
@@ -199,13 +203,13 @@ var TcShot = (function () {
   // ---------- controller (no DOM; deps injected, Node-testable) ----------
 
   /**
-   * @param {{call:(fn:string,...args:any[])=>Promise<any>, enqueue:(type:string,payload:any)=>any, kick?:()=>any, newId:()=>string,
+   * @param {{call:(fn:string,...args:any[])=>Promise<any>, enqueue:(type:string,payload:any)=>any, kick?:()=>any, kickJobs?:()=>void, newId:()=>string,
    *   weekStart:string, prevWeighIn:number|null, confMin:number, pollMs?:number, maxPolls?:number, sleep?:(ms:number)=>Promise<void>, onChange?:()=>void,
    *   pendingIds?:()=>string[], rejected?:()=>any[], validate?:(p:any)=>{errors:string[]}}} d  validate = the shared body check (checkBody), called with the parsed payload
    */
   function createController(d) {
     var pollMs = d.pollMs === undefined ? 2000 : d.pollMs;
-    var maxPolls = d.maxPolls || 60;
+    var maxPolls = d.maxPolls || 100; // 100 x 2 s: job deadline 2 min + claim wait
     var sleep = d.sleep || function (/** @type {number} */ ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
     /** @type {Record<string,string>} */ var f = {};
     KEYS.forEach(function (k) { f[k] = ''; });
@@ -216,7 +220,7 @@ var TcShot = (function () {
     var prev = d.prevWeighIn;
     var note = '';
     var st = { phase: /** @type {'idle'|'reading'|'prefilled'|'error'|'queued'|'rejected'|'saved'} */ ('idle'), msg: '', source: /** @type {'manual'|'screenshot'} */ ('manual'), photo: false,
-      dirty: false, usedPlaus: false, applied: false, sourceApp: '', total: 0, skipped: 0, mock: false, opId: '', needConfirm: false };
+      dirty: false, usedPlaus: false, applied: false, sourceApp: '', total: 0, skipped: 0, mock: false, opId: '', needConfirm: false, sourceFileId: '' };
     function changed() { if (d.onChange) d.onChange(); }
     function weights() { return KEYS.slice(0, 7).map(function (k) { return f[k]; }); }
     function others() { return { waist: f.waist, arm: f.arm, thigh: f.thigh, kcal: f.kcal, protein: f.protein }; }
@@ -237,18 +241,20 @@ var TcShot = (function () {
       st.phase = 'reading'; st.msg = TXT.reading; changed();
       try {
         var id = d.newId();
-        var sub = await d.call('api_shotSubmit', id, { files: files, context: { weekStart: d.weekStart, kind: kind } });
+        var sub = await d.call('api_uploadScreenshot', id, { files: files, context: { weekStart: d.weekStart, kind: kind } });
         if (!sub || !sub.ok) return unavailable(sub) || fail(sub && sub.err && sub.err.msg);
         var jobId = sub.data && sub.data.jobId ? sub.data.jobId : id;
+        if (d.kickJobs) d.kickJobs(); // fire-and-forget api_processJobs: the extraction runs outside the upload call (the 5-min trigger is the safety net)
         for (var n = 0; n < maxPolls; n++) {
-          var r = await d.call('api_shotResult', jobId);
+          var r = await d.call('api_getJob', jobId);
           if (!r || !r.ok) return unavailable(r) || fail(r && r.err && r.err.msg);
-          var s = r.data && r.data.status;
-          if (s === 'done') return prefill(r.data.result);
+          var job = r.data && r.data.job;
+          var s = job && job.status;
+          if (s === 'done') { st.sourceFileId = job.result && typeof job.result.sourceFileId === 'string' ? job.result.sourceFileId : ''; return prefill(job.result); }
           if (s === 'failed' || s === 'cancelled') return fail();
           await sleep(pollMs);
         }
-        return fail();
+        st.phase = 'error'; st.msg = TXT.slow; changed(); return;
       } catch { return fail(); }
     }
     /** NOT_AVAILABLE: show the server's German text as is, the manual form stays usable. @param {any} env @returns {boolean} */
@@ -267,7 +273,7 @@ var TcShot = (function () {
         if (touched[k]) { skipped++; return; } // never overwrite what the user typed by hand
         f[k] = m.fields[k].value; conf[k] = m.fields[k].conf; delete cleared[k]; total++;
       });
-      if (total === 0) { st.phase = 'error'; st.msg = 'Im Screenshot wurden keine passenden Werte erkannt, bitte manuell eintragen.'; changed(); return; }
+      if (total === 0) { st.phase = 'error'; st.msg = result && typeof result.fallback_msg === 'string' && result.fallback_msg ? result.fallback_msg : 'Im Screenshot wurden keine passenden Werte erkannt, bitte manuell eintragen.'; changed(); return; }
       st.phase = 'prefilled'; st.source = 'screenshot'; st.dirty = true; st.applied = false; st.total = total; st.skipped = skipped; st.sourceApp = m.sourceApp; st.mock = m.mock;
       st.msg = (m.mock ? 'Testdaten: Beispielwerte, keine echte Erkennung. ' : '') + summaryText(marked().length, total, m.sourceApp);
       changed();
@@ -286,7 +292,7 @@ var TcShot = (function () {
     function save() {
       var g = gate();
       if (!g.enabled || st.needConfirm) return null;
-      var op = d.enqueue('body_week', buildPayload({ weekStart: d.weekStart, weights: weights(), others: others(), photo: st.photo, source: st.source, confirmedPlaus: st.usedPlaus, note: note }));
+      var op = d.enqueue('body_week', buildPayload({ weekStart: d.weekStart, weights: weights(), others: others(), photo: st.photo, source: st.source, confirmedPlaus: st.usedPlaus, note: note, sourceFileId: st.sourceFileId }));
       st.opId = op && op.opId ? String(op.opId) : '';
       st.phase = 'queued'; st.dirty = false; st.msg = 'In der Warteschlange, noch nicht vom Server bestätigt.'; st.usedPlaus = false;
       conf = {}; cleared = {}; changed();
@@ -398,7 +404,7 @@ var TcShot = (function () {
     var weekStart = weekStartOf(ctx.isoToday());
     /** @type {any} */ var c = null;
     c = createController({
-      call: ctx.call, enqueue: function (t, p) { return ctx.queue.enqueue(t, p); }, kick: ctx.kick, newId: uuid,
+      call: ctx.call, enqueue: function (t, p) { return ctx.queue.enqueue(t, p); }, kick: ctx.kick, kickJobs: function () { try { Promise.resolve(ctx.call('api_processJobs')).catch(function () { /* the 5-min trigger picks the job up */ }); } catch { /* same */ } }, newId: uuid,
       weekStart: weekStart, prevWeighIn: prev, confMin: confMin, onChange: function () { render(); }, validate: typeof ctx.validateBody === 'function' ? ctx.validateBody : undefined,
       pendingIds: function () { return ctx.queue.peek ? ctx.queue.peek().map(function (/** @type {any} */ o) { return o.opId; }) : []; },
       rejected: function () { return ctx.queue.rejected ? ctx.queue.rejected() : []; },
