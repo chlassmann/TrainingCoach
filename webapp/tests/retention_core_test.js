@@ -133,16 +133,17 @@ test('confirmationsFromBodyRows: only Source=screenshot, every listed id confirm
   const r = RC.confirmationsFromBodyRows([
     { Source: 'screenshot', Source_File_ID: 'drive:F1,F2', Date: '2026-11-06' },
     { Source: 'screenshot', Source_File_ID: ' F4 ', Date: '2026-11-07' },
-    { Source: 'manual', Source_File_ID: 'F9', Date: '2026-11-06' },
+    { Source: 'manual', Source_File_ID: 'F9', Date: '2026-11-06' }, // id wins over Source: still a confirmation
+    { Source: 'Screenshots', Source_File_ID: 'F8', Date: '2026-11-06' },
     { Source: 'screenshot', Source_File_ID: '', Date: '2026-11-06' },
     { Source: 'screenshot', Source_File_ID: 'drive:F3', Date: 12 },
     { Source: 'screenshot', Source_File_ID: 'drive:F5,bad id!', Date: '2026-11-06' },
     /** @type {any} */ (null)
   ]);
   assert.deepStrictEqual(r.confirmations, [
-    { fileId: 'F1', confirmedIso: '2026-11-06' }, { fileId: 'F2', confirmedIso: '2026-11-06' }, { fileId: 'F4', confirmedIso: '2026-11-07' },
+    { fileId: 'F1', confirmedIso: '2026-11-06' }, { fileId: 'F2', confirmedIso: '2026-11-06' }, { fileId: 'F4', confirmedIso: '2026-11-07' }, { fileId: 'F9', confirmedIso: '2026-11-06' }, { fileId: 'F8', confirmedIso: '2026-11-06' },
     { fileId: 'F3', confirmedIso: null }, { fileId: 'F5', confirmedIso: null }, { fileId: 'bad', confirmedIso: null }, { fileId: 'id', confirmedIso: null }]);
-  assert.deepStrictEqual(r.malformedRows, [{ index: 5, date: '2026-11-06' }]);
+  assert.deepStrictEqual(r.malformedRows, [{ index: 5, date: '?' }, { index: 6, date: '2026-11-06' }]); // unreadable Date (row 5) is reported too, its ids stay held
   assert.strictEqual(r.blockAll, false);
 });
 
@@ -166,6 +167,10 @@ test('truncated value (length at the writer cap): blockAll, the run deletes noth
   assert.deepStrictEqual(sel.delete, []);
   assert.ok(sel.error);
   assert.strictEqual(sel.keep[0].reason, 'blocked');
+});
+
+test('numeric Source_File_ID cell loses its digits: blockAll', () => {
+  assert.strictEqual(RC.confirmationsFromBodyRows([{ Source: 'screenshot', Source_File_ID: 1.2345e19, Date: '2026-11-29' }]).blockAll, true);
 });
 
 test('shared id in two packages: the later confirmation wins; a malformed holder wins over a good date', () => {

@@ -105,7 +105,7 @@ var RetentionCore = (function () {
   }
 
   /**
-   * Confirmations from BodyMetrics rows (objects keyed by header): only Source = screenshot with a Source_File_ID count; every listed id is confirmed by that package;
+   * Confirmations from BodyMetrics rows (objects keyed by header): every row with a Source_File_ID counts (whatever its Source); every listed id is confirmed by that package;
    * the confirmation date is the row's `Date`. Superseded rows still count (the package was confirmed once). A malformed value is reported in `malformedRows`
    * (row index in `rows` and its Date) and ALL its id-like substrings are held (confirmedIso null, so selectExpired keeps them); `blockAll` when a value looks truncated.
    * @param {Array<Object<string, any>>} rows @returns {{confirmations:Confirmation[], malformedRows:Array<{index:number, date:string}>, blockAll:boolean}}
@@ -117,10 +117,11 @@ var RetentionCore = (function () {
     var bad = [];
     var blockAll = false;
     (Array.isArray(rows) ? rows : []).forEach(function (r, index) {
-      if (!r || String(r.Source).trim() !== 'screenshot') return;
-      var p = parseSourceFileIds(r.Source_File_ID);
+      if (!r) return;
+      var p = parseSourceFileIds(r.Source_File_ID); // any row with an id counts, whatever its Source says (the writer does not tie them together)
+      if (typeof r.Source_File_ID === 'number') blockAll = true; // a numeric cell lost its exact digits
       if (p.truncated) blockAll = true;
-      if (p.malformed) bad.push({ index: index, date: typeof r.Date === 'string' ? r.Date : '?' });
+      if (p.malformed || (p.ids.length && dayNumber(r.Date) === null)) bad.push({ index: index, date: typeof r.Date === 'string' ? r.Date : '?' }); // unreadable Date: files stay held, but the adapter logs why
       var date = !p.malformed && typeof r.Date === 'string' ? r.Date : null;
       (p.malformed ? p.held : p.ids).forEach(function (id) { out.push({ fileId: id, confirmedIso: date }); });
     });
