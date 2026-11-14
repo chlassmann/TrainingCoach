@@ -45,6 +45,8 @@ var PlanCore = (function () {
   var MAX_SETS = 5;
   /** @param {number} n @returns {number} */
   function r2(n) { return Math.round(n * 100) / 100; }
+  /** @param {number} n @returns {string} */
+  function d2(n) { return String(r2(n)).replace('.', ','); }
 
   /** @param {string} iso @returns {string} */
   function weekdayOf(iso) { return WEEKDAYS[new Date(Date.parse(iso.slice(0, 10) + 'T00:00:00Z')).getUTCDay()]; }
@@ -162,7 +164,7 @@ var PlanCore = (function () {
     var fail = function (/** @type {string} */ err) { return { ok: false, plan: null, proposals: [], estMin: 0, weekAfter: {}, validation: null, warnings: warnings, err: err }; };
     var rules = rulesOf(input);
     var date = String(input.date || '').slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail('date missing or not ISO');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail('Datum fehlt oder ist kein gültiges Datum (JJJJ-MM-TT erwartet)');
     var weekday = weekdayOf(date);
     var prefs = (input.prefs || []).map(normPref).filter(function (/** @type {any} */ p) { return p.Active; });
     var cat = catalogue(input, prefs);
@@ -180,12 +182,12 @@ var PlanCore = (function () {
     if (!sessionKey) {
       var logged = new Set(weekRows.map(function (/** @type {any} */ r) { return r.Session_Type ? stRot(stKey(r.Session_Type)) : ''; }));
       var next = ROTATION.filter(function (k) { return !logged.has(k); })[0];
-      if (!next) { next = ROTATION[0]; warnings.push({ code: 'rotation_complete', msg: 'all rotation sessions of this week are logged, starting again with Pull' }); }
+      if (!next) { next = ROTATION[0]; warnings.push({ code: 'rotation_complete', msg: 'Alle Einheiten der Rotation sind in dieser Woche geloggt, es geht wieder mit Pull los' }); }
       sessionKey = next;
     }
     var tpl = pickTemplate(input.templates || [], sessionKey, input.gymId);
-    if (!tpl) return fail('no template for session type ' + sessionKey);
-    if (tpl.gymFallback) warnings.push({ code: 'template_other_gym', msg: 'no template for this gym, using another gym\'s table (availability filtered)' });
+    if (!tpl) return fail('Keine Vorlage für den Einheitentyp ' + sessionKey);
+    if (tpl.gymFallback) warnings.push({ code: 'template_other_gym', msg: 'Keine Vorlage für dieses Gym, die Tabelle eines anderen Gyms wird verwendet (Verfügbarkeit gefiltert)' });
     var sessionType = String(tpl.rows[0].Session_Type || input.sessionType || sessionKey);
 
     // --- exercise map for the rules ---
@@ -207,7 +209,7 @@ var PlanCore = (function () {
     }
     var items = tpl.rows.map(itemOf);
     var unknown = items.filter(function (it) { return !it.e; });
-    if (unknown.length) return fail('exercise not in catalogue: ' + unknown.map(function (u) { return u.exerciseId; }).join(', '));
+    if (unknown.length) return fail('Übung nicht im Katalog: ' + unknown.map(function (u) { return u.exerciseId; }).join(', '));
 
     // --- Horizon (D103): build the items from the weekly targets instead of replaying the template ---
     var source = 'template';
@@ -257,7 +259,7 @@ var PlanCore = (function () {
         var room = Math.max(0, weekMax - (weekVol.byGroup[m] || 0) - (reserve[m] || 0));
         var lim = Math.min(sessCap, room);
         if (targets[m] > lim + 1e-9) {
-          warnings.push({ code: 'horizon_clamped', msg: m + ': Ziel ' + targets[m] + ' auf ' + r2(lim) + ' begrenzt (Woche ' + r2(weekVol.byGroup[m] || 0) + ' geloggt + ' + r2(reserve[m] || 0) + ' für die anderen Einheiten, Maximum ' + weekMax + ', Einheit ' + sessCap + ')' });
+          warnings.push({ code: 'horizon_clamped', msg: m + ': Ziel ' + targets[m] + ' auf ' + d2(lim) + ' begrenzt (Woche ' + d2(weekVol.byGroup[m] || 0) + ' geloggt + ' + d2(reserve[m] || 0) + ' für die anderen Einheiten, Maximum ' + weekMax + ', Einheit ' + sessCap + ')' });
           targets[m] = lim;
         }
       });
@@ -341,7 +343,7 @@ var PlanCore = (function () {
         var ok = moves[worst] > 14 ? false : (wd > 0 ? grow(worst, wd) : shrink(worst));
         if (!ok) {
           settled[worst] = true;
-          if (wd > 0) warnings.push({ code: 'horizon_unfillable', msg: worst + ': Ziel ' + r2(targets[worst]) + ' nicht erreichbar (' + r2(v[worst] || 0) + ' Sätze, keine weitere verfügbare Übung)' });
+          if (wd > 0) warnings.push({ code: 'horizon_unfillable', msg: worst + ': Ziel ' + d2(targets[worst]) + ' nicht erreichbar (' + d2(v[worst] || 0) + ' Sätze, keine weitere verfügbare Übung)' });
         }
       }
       return list.sort(function (a, b) { return a.pos - b.pos; });
@@ -523,12 +525,12 @@ var PlanCore = (function () {
       if (c.p.applied) c.apply(items);
     });
     var known = new Set(proposals.map(function (p) { return p.id; }));
-    (input.accepted || []).forEach(function (/** @type {string} */ id) { if (!known.has(id)) warnings.push({ code: 'unknown_proposal', msg: 'accepted id not in current proposals: ' + id }); });
+    (input.accepted || []).forEach(function (/** @type {string} */ id) { if (!known.has(id)) warnings.push({ code: 'unknown_proposal', msg: 'Übernommene ID ist nicht in den aktuellen Vorschlägen: ' + id }); });
     dissolveInvalid();
 
     // --- render ---
     var estMin = minutesOf(items);
-    if (estMin > limit) warnings.push({ code: 'over_time', msg: 'geschätzt ' + r2(estMin) + ' min > ' + limit + ' min (Vorschläge offen)' });
+    if (estMin > limit) warnings.push({ code: 'over_time', msg: 'geschätzt ' + d2(estMin) + ' min > ' + limit + ' min (Vorschläge offen)' });
     items.forEach(function (it) { if (it.unavailable) warnings.push({ code: 'unavailable', msg: it.e.name + ': ' + it.unavailableWhy }); });
 
     /** @param {any} it @returns {any} */
@@ -574,7 +576,7 @@ var PlanCore = (function () {
     // --- validate (volume of the applied plan on top of the logged week) ---
     var vp = rules.validatePlan({ plan: { sessions: [{ date: date, weekday: weekday, exercises: timed(items).map(function (e) { return Object.assign({}, e, { kind: e.kind, supersetGroup: e.supersetGroup }); }) }] },
       ctx: { exerciseMap: exerciseMap, coreGroups: coreGroups, weekVolume: weekVol.byGroup, preferences: prefs, dayBudgetMin: { [weekday]: budget } } }, params);
-    (vp.warnings || []).forEach(function (/** @type {any} */ w) { warnings.push(w); });
+    (vp.warnings || []).forEach(function (/** @type {any} */ w) { warnings.push({ code: w.code, msg: w.msg_de || w.msg }); }); // msg shown to the user = the German text; the raw English msg stays in vp.warnings
     var pv = planVol(items);
     /** @type {Record<string,number>} */ var weekAfter = {};
     Object.keys(weekVol.byGroup).concat(Object.keys(pv)).forEach(function (g) { weekAfter[g] = r2((weekVol.byGroup[g] || 0) + (pv[g] || 0)); });

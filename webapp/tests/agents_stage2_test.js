@@ -196,7 +196,7 @@ test('AG-03: the review lands in Validation_Json.review, the plan and Status sta
   assert.deepStrictEqual([v.review.state, v.review.verdict, v.review.offered], ['done', 'accept', true]);
   assert.deepStrictEqual(v.review.findings.map((/** @type {any} */ f) => !!f.rule_unverified), [false, true]);
   assert.ok(!('Payload_Json' in e.updates[0].patch) && !('Status' in e.updates[0].patch), 'only validation + summary change');
-  assert.ok(/Reviewer: ohne Einwand/.test(e.updates[0].patch.Summary_DE));
+  assert.ok(/Prüfung: ohne Einwand/.test(e.updates[0].patch.Summary_DE));
 });
 
 test('AG-03: a verdict never overrides code: accept on a failed validatePlan becomes revise (flagged)', () => {
@@ -253,7 +253,7 @@ test('horizon: a week-by-week violation reaches the inbox as a blocker (kind hor
   const p = /** @type {any} */ (r).proposal;
   assert.strictEqual(p.kind, 'horizon');
   assert.strictEqual(p.status, 'pending');
-  assert.ok(p.warnings.some((/** @type {any} */ w) => w.code === 'group_over_session_cap' && /Woche ab 2026-11-13/.test(w.text_de)), JSON.stringify(p.warnings.map((/** @type {any} */ w) => w.code)));
+  assert.ok(p.warnings.some((/** @type {any} */ w) => w.code === 'group_over_session_cap' && /Woche ab 13.11.2026/.test(w.text_de)), JSON.stringify(p.warnings.map((/** @type {any} */ w) => w.text_de)));
   assert.ok(p.warnings.some((/** @type {any} */ w) => w.code === 'week_below_corridor'), 'a full later week has a lower bound');
   assert.deepStrictEqual(p.payload.scope, 'horizon');
   assert.deepStrictEqual(LlmCore.validate(AgentsCore.HORIZON_SCHEMA, draft), []);
@@ -587,12 +587,12 @@ test('inboxView: revise shows the re-plan job (Job_ID rev2-<id>) state; a revisi
 
 test('inboxView: Kind report is read-only (never acceptable), carries the German report fields, drops the code tables; broken JSON does not throw', () => {
   const report = { week_start: '2026-11-06', week_end: '2026-11-12', highlights_de: ['Rücken im Korridor'], recommendations: [{ type: 'deload_ask', target: 'Gesamt', rationale: 'Readiness C an 3 Tagen', needs_user_decision: true }], nutrition_note: { gain_kg_per_week: 0.2, within_target: true } };
-  const row = { Proposal_ID: 'PR_W', Kind: 'report', Status: 'pending', Payload_Json: JSON.stringify({ scope: 'report', readOnly: true, report, tables: { big: [1, 2, 3] }, missing: ['BodyMetrics'] }), Validation_Json: JSON.stringify({ passed: true, warnings: [{ code: 'number_untraceable', severity: 'blocker', text_de: 'Zahl nicht belegt' }], review: { state: 'not_needed' } }), Summary_DE: 'Wochenreview' };
+  const row = { Proposal_ID: 'PR_W', Kind: 'report', Status: 'pending', Payload_Json: JSON.stringify({ scope: 'report', readOnly: true, report, tables: { big: [1, 2, 3] }, missing: ['BodyMetrics rows'] }), Validation_Json: JSON.stringify({ passed: true, warnings: [{ code: 'number_untraceable', severity: 'blocker', text_de: 'Zahl nicht belegt' }], review: { state: 'not_needed' } }), Summary_DE: 'Wochenreview' };
   const bad = { Proposal_ID: 'PR_X', Kind: 'daily_plan', Status: 'pending', Payload_Json: '{oops', Validation_Json: 'nope', Summary_DE: 's' };
   const v = ReviewCore.inboxView([row, bad], []);
   const w = /** @type {any} */ (v.items.find((i) => i.id === 'PR_W'));
   assert.deepStrictEqual([w.kind, w.readOnly, w.acceptable], ['report', true, false]);
-  assert.deepStrictEqual([w.report.weekStart, w.report.highlights, w.report.missing], ['2026-11-06', ['Rücken im Korridor'], ['BodyMetrics']]);
+  assert.deepStrictEqual([w.report.weekStart, w.report.highlights, w.report.missing], ['2026-11-06', ['Rücken im Korridor'], ['Körperdaten']]);
   assert.strictEqual(w.report.recommendations[0].needsUser, true); assert.strictEqual(w.report.nutrition.within, true);
   assert.strictEqual(w.warnings[0].text, 'Zahl nicht belegt'); assert.ok(!JSON.stringify(w).includes('"big"'));
   assert.strictEqual(v.items.length, 2);

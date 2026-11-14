@@ -201,12 +201,17 @@ var AgentsCore = (function () {
     pain_mode_progression: 'Progression im Schmerzmodus', anchor_changed: 'Ankerübung geändert', validation_error: 'Prüfung konnte nicht ausgeführt werden',
     est_min_mismatch: 'Geschätzte Dauer weicht von der Neuberechnung ab', no_vertical_pull: 'Kein vertikaler Zug', no_horizontal_pull: 'Kein horizontaler Zug', no_overhead_triceps: 'Keine Trizepsübung über Kopf'
   };
-  /** @param {string} code @param {string} msg @returns {string} */
-  function labelDe(code, msg) {
-    if (/^deload_/.test(code)) return 'Deload-Regel verletzt: ' + msg;
+  /** German text of an issue / warning. `detailDe` MUST already be German (validatePlan `msg_de`); the raw English `msg` is never shown. @param {string} code @param {string=} detailDe @returns {string} */
+  function labelDe(code, detailDe) {
+    var det = detailDe ? ' (' + detailDe + ')' : '';
+    if (/^deload_/.test(code)) return 'Deload-Regel verletzt' + det;
     var l = /** @type {Record<string,string>} */ (LABEL_DE)[code];
-    return (l || 'Regelverstoß') + ' (' + msg + ')';
+    return (l || 'Regelverstoß') + det;
   }
+  /** @param {number} n @returns {string} number with decimal comma for display */
+  function deNum(n) { return String(r2(n)).replace('.', ','); }
+  /** @param {string} iso YYYY-MM-DD @returns {string} TT.MM.JJJJ for display (storage stays ISO) */
+  function deDate(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso)); return m ? m[3] + '.' + m[2] + '.' + m[1] : String(iso); }
 
   /**
    * Runs validatePlan on the draft and turns the verdict into warnings. Never throws, never drops or edits the draft.
@@ -228,20 +233,20 @@ var AgentsCore = (function () {
         plan: { sessions: [Object.assign({}, s0, { exercises: timed })] },
         ctx: { exerciseMap: input.exerciseMap, coreGroups: input.coreGroups, weekVolume: input.weekVolume, preferences: input.preferences, dayBudgetMin: { [s0.weekday]: input.timeBudgetMin }, gateState: input.gate, flags: { deload: !!input.deload } }
       }, input.params);
-      vp.issues.forEach(function (/** @type {any} */ i) { issues.push(i); warnings.push({ code: i.code, severity: 'blocker', group: i.group, exercise: i.exercise, msg: i.msg, text_de: labelDe(i.code, i.msg) }); });
-      (vp.warnings || []).forEach(function (/** @type {any} */ w) { warnings.push({ code: w.code, severity: 'hint', msg: w.msg, text_de: labelDe(w.code, w.msg) }); });
+      vp.issues.forEach(function (/** @type {any} */ i) { issues.push(i); warnings.push({ code: i.code, severity: 'blocker', group: i.group, exercise: i.exercise, msg: i.msg, text_de: labelDe(i.code, i.msg_de) }); });
+      (vp.warnings || []).forEach(function (/** @type {any} */ w) { warnings.push({ code: w.code, severity: 'hint', msg: w.msg, text_de: labelDe(w.code, w.msg_de) }); });
       if (rules.estimateMinutes) {
         try {
           estMin = rules.estimateMinutes({ plan: { exercises: timed.filter(function (/** @type {any} */ e) { return typeof e.sets === 'number' && e.sets > 0; }) }, weekday: s0.weekday }, input.params).minutes;
         } catch { estMin = null; } // an unknown weekday is already an issue above
       }
       if (estMin !== null && typeof claimedMin === 'number' && Math.abs(estMin - claimedMin) > EST_MISMATCH_MIN) {
-        warnings.push({ code: 'est_min_mismatch', severity: 'hint', msg: 'claimed ' + claimedMin + ' min, recomputed ' + r2(estMin) + ' min', text_de: labelDe('est_min_mismatch', 'angegeben ' + claimedMin + ' Min, neu berechnet ' + r2(estMin) + ' Min') });
+        warnings.push({ code: 'est_min_mismatch', severity: 'hint', msg: 'claimed ' + claimedMin + ' min, recomputed ' + r2(estMin) + ' min', text_de: labelDe('est_min_mismatch', 'angegeben ' + deNum(claimedMin) + ' Min, neu berechnet ' + deNum(estMin) + ' Min') });
       }
     } catch (e) {
       var msg = String(e && /** @type {Error} */ (e).message || e).slice(0, 160);
       issues.push({ code: 'validation_error', msg: msg });
-      warnings.push({ code: 'validation_error', severity: 'blocker', msg: msg, text_de: labelDe('validation_error', msg) });
+      warnings.push({ code: 'validation_error', severity: 'blocker', msg: msg, text_de: labelDe('validation_error') }); // the raw (English) exception text stays in `msg` for logs
     }
     return { passed: issues.length === 0, issues: issues, warnings: warnings, estMin: estMin };
   }
@@ -250,7 +255,7 @@ var AgentsCore = (function () {
   function summaryDe(input, draft, v) {
     var s = draft.sessions[0];
     var sets = s.exercises.reduce(function (/** @type {number} */ n, /** @type {any} */ e) { return n + (typeof e.sets === 'number' ? e.sets : 0); }, 0);
-    var head = 'Tagesplan ' + s.date + (input.sessionType ? ' (' + input.sessionType + ')' : '') + (input.gymId ? ' @ ' + input.gymId : '') + ': ' + s.exercises.length + ' Übungen, ' + sets + ' Sätze' + (v.estMin !== null ? ', ca. ' + Math.round(v.estMin) + ' Min' : '') + '.';
+    var head = 'Tagesplan ' + deDate(s.date) + (input.sessionType ? ' (' + input.sessionType + ')' : '') + (input.gymId ? ' @ ' + input.gymId : '') + ': ' + s.exercises.length + ' Übungen, ' + sets + ' Sätze' + (v.estMin !== null ? ', ca. ' + Math.round(v.estMin) + ' Min' : '') + '.';
     var blockers = v.warnings.filter(function (/** @type {any} */ w) { return w.severity === 'blocker'; }).length;
     return head + (blockers ? ' ACHTUNG: ' + blockers + ' Regelverstoß(e), bitte Warnungen prüfen.' : v.warnings.length ? ' ' + v.warnings.length + ' Hinweis(e).' : '');
   }
@@ -303,13 +308,13 @@ var AgentsCore = (function () {
       });
       Object.keys(groups).sort().forEach(function (ws) {
         var vp = rules.validatePlan({ plan: { kind: ws > cur ? 'week' : 'sessions', sessions: groups[ws] }, ctx: { exerciseMap: input.exerciseMap, coreGroups: input.coreGroups, weekVolume: ws === cur ? input.weekVolume : {}, preferences: input.preferences, dayBudgetMin: budget, gateState: input.gate, flags: { deload: false } } }, input.params);
-        vp.issues.forEach(function (/** @type {any} */ i) { issues.push(Object.assign({ week: ws }, i)); warnings.push({ code: i.code, severity: 'blocker', group: i.group, exercise: i.exercise, week: ws, msg: i.msg, text_de: labelDe(i.code, i.msg) + ' [Woche ab ' + ws + ']' }); });
-        (vp.warnings || []).forEach(function (/** @type {any} */ w) { warnings.push({ code: w.code, severity: 'hint', week: ws, msg: w.msg, text_de: labelDe(w.code, w.msg) + ' [Woche ab ' + ws + ']' }); });
+        vp.issues.forEach(function (/** @type {any} */ i) { issues.push(Object.assign({ week: ws }, i)); warnings.push({ code: i.code, severity: 'blocker', group: i.group, exercise: i.exercise, week: ws, msg: i.msg, text_de: labelDe(i.code, i.msg_de) + ' [Woche ab ' + deDate(ws) + ']' }); });
+        (vp.warnings || []).forEach(function (/** @type {any} */ w) { warnings.push({ code: w.code, severity: 'hint', week: ws, msg: w.msg, text_de: labelDe(w.code, w.msg_de) + ' [Woche ab ' + deDate(ws) + ']' }); });
       });
     } catch (e) {
       var msg = String(e && /** @type {Error} */ (e).message || e).slice(0, 160);
       issues.push({ code: 'validation_error', msg: msg });
-      warnings.push({ code: 'validation_error', severity: 'blocker', msg: msg, text_de: labelDe('validation_error', msg) });
+      warnings.push({ code: 'validation_error', severity: 'blocker', msg: msg, text_de: labelDe('validation_error') });
     }
     return { passed: issues.length === 0, issues: issues, warnings: warnings, estMin: null };
   }
@@ -407,7 +412,7 @@ var AgentsCore = (function () {
   /** @returns {string[]} schema errors; uses LlmCore.validate (global in Apps Script, require under Node) */
   function validateSchema(/** @type {any} */ schema, /** @type {any} */ value) {
     var core = /** @type {any} */ (globalThis).LlmCore || (typeof require === 'function' ? require('./llm_core.js') : null); // Apps Script: shared global scope; Node: module
-    if (!core) return ['LlmCore missing'];
+    if (!core) return ['LlmCore missing']; // module-wiring diagnostic, never displayed
     return core.validate(schema, value);
   }
 
@@ -527,7 +532,7 @@ var AgentsCore = (function () {
 
   return {
     TASK_DAILY: TASK_DAILY, PROMPT_ID: PROMPT_ID, PROMPT_VERSION: PROMPT_VERSION, SCHEMA_V: SCHEMA_V, DAILY_SCHEMA: DAILY_SCHEMA, HORIZON_SCHEMA: HORIZON_SCHEMA, MAX_REPAIRS: MAX_REPAIRS, PERMANENT: PERMANENT, JOB_DEADLINE_MS: JOB_DEADLINE_MS, deadlineCall: deadlineCall,
-    buildExerciseMap: buildExerciseMap, assembleDailyInput: assembleDailyInput, buildDailyMessages: buildDailyMessages, toDraft: toDraft, validateDraft: validateDraft,
+    buildExerciseMap: buildExerciseMap, assembleDailyInput: assembleDailyInput, buildDailyMessages: buildDailyMessages, toDraft: toDraft, validateDraft: validateDraft, labelDe: labelDe,
     parseGate: parseGate, gateBlocked: gateBlocked, runDailyPlan: runDailyPlan, runPlanner: runPlanner, assembleHorizonInput: assembleHorizonInput, buildHorizonMessages: buildHorizonMessages, validateHorizon: validateHorizon, proposalIdFor: proposalIdFor, proposalRow: proposalRow, executeJob: executeJob, tick: tick
   };
 })();
