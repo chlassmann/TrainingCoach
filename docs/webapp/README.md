@@ -38,4 +38,4 @@ functions hand-written from CLAUDE.md and skills, user-reviewed.
 10. Keep `training_tools.py` as frozen oracle and archive it after the final phase of 08 (stays in git)? (08)
 11. Future-day gym confirmation: chip on the plan screen or question from the coach? (07)
 12. Photos: defaulted by D30 (out of scope, no upload), confirm. Separately: if no LiteLLM search, a Brave or Tavily key? (06)
-13. OCR model eval (D32): compare `ocr` (`mistral-medium-2505`) with `ocr-fb` (`mistral-small-2503`) on real screenshots (decimal comma, mixed units, 7-day week view, cropped screen); add a dedicated `mistral-ocr` model to the LiteLLM package? Is the 30-day screenshot retention in Drive `screens/` acceptable (unverified)? (04, 05)
+13. OCR model eval (D32): compare `ocr` (`mistral-medium-2505`) with `ocr-fb` (`mistral-small-2503`) on real screenshots (decimal comma, mixed units, 7-day week view, cropped screen); add a dedicated `mistral-ocr` model to the LiteLLM package? Screenshot retention in Drive `screens/` is 14 days (D108, confirmed). (04, 05)
