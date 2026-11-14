@@ -510,7 +510,7 @@ var AgentsCore = (function () {
   }
 
   /**
-   * One worker tick (processNextJob_). io: {lock(fn)->fn result | {busy:true}, readJobs()->rows, readJob(id)->row|null, writeJob(row), nowMs(), run(job)->executeJob result}.
+   * One worker tick (processNextJob_). io: {lock(fn)->fn result | {busy:true}, readJobs()->rows, readJob(id)->row|null, writeJob(row), nowMs(), run(job)->executeJob result, onExhausted?(job) (follow-up for a job written failed without running)}.
    *  1. claim ONE job under the script lock (JobsCore.claim; an exhausted job is written failed),
    *  2. run it OUTSIDE the lock (the gateway takes the script lock itself for its LlmUsage rows: no nested locking),
    *  3. under the lock re-read the stored row and write complete/fail ONLY if JobsCore.holdsLease(stored, claimed) (a worker past its lease must not overwrite the next claim).
@@ -526,7 +526,10 @@ var AgentsCore = (function () {
     });
     if (claimed && claimed.busy) return { ran: false, outcome: 'lock_busy' };
     if (!claimed) return { ran: false, outcome: 'idle' };
-    if (claimed.Status === 'failed') return { ran: false, jobId: String(claimed.Job_ID), outcome: 'exhausted' };
+    if (claimed.Status === 'failed') {
+      if (typeof io.onExhausted === 'function') { try { io.onExhausted(claimed); } catch { /* best effort: the next tick or a manual re-run covers it */ } }
+      return { ran: false, jobId: String(claimed.Job_ID), outcome: 'exhausted' };
+    }
     /** @type {any} */ var res;
     try { res = io.run(claimed); } catch (e) { res = { ok: false, error: 'ERROR: ' + String(e && /** @type {Error} */ (e).message || e).slice(0, 200), permanent: false }; }
     /** @type {any} */ var fin = io.lock(function () {

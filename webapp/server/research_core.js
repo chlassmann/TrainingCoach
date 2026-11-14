@@ -190,6 +190,9 @@ var ResearchCore = (function () {
     }).filter(function (/** @type {any} */ c) { return c.title && (c.pmid || c.doi); });
   }
 
+  /** @param {string} text Europe PMC JSON @returns {number} total hits of the query (0 when unknown) */
+  function europePmcHitCount(text) { var j = safeJson(text); return j ? Number(j.hitCount) || 0 : 0; }
+
   /**
    * Dedup over PMID, then DOI, then normalised title (RES-03). Merges fields (first non-empty wins, PubMed abstracts first because PubMed rows come first);
    * a paper is a preprint only if every source says so.
@@ -387,7 +390,7 @@ var ResearchCore = (function () {
    * RES-09 citation gate + RES-06/07 grade rules over a schema-valid synthesis answer. PURE; never throws.
    *  1. a finding with a source id outside the pool is deleted (dropped++); 2. a quoted number not in the cited abstracts demotes it to narrative (not evidence);
    *  3. grade rules; 4. the proposal keeps only pool sources, needs RES-07 conditions, else becomes `watch`.
-   * @param {any} parsed @param {any[]} pool included papers of this question @param {{watchCount?:number}=} opt
+   * @param {any} parsed @param {any[]} pool included papers of this question @param {{watchCount?:number, principleText?:string}=} opt
    * @returns {{findings:any[], claimsTotal:number, claimsDropped:number, droppedIds:string[], proposal:any|null, conclusion:string, notes:string[]}}
    */
   function gateSynthesis(parsed, pool, opt) {
@@ -419,6 +422,8 @@ var ResearchCore = (function () {
       var ids2 = unique((p.source_ids || []).map(normRef).filter(function (/** @type {string} */ r) { return r && byRef[r]; }).map(function (/** @type {string} */ r) { return canonRef(byRef[r]); }));
       if ((p.source_ids || []).length !== ids2.length && (p.source_ids || []).map(normRef).some(function (/** @type {string} */ r) { return !r || !byRef[r]; })) notes.push('proposal_sources_trimmed');
       var psrc = ids2.map(function (c) { return byRef[c]; });
+      var propAbs = psrc.map(function (x) { return x.abstract; }).concat([str(opt && opt.principleText)]).join(' ').replace(/(\d),(\d)/g, '$1.$2');
+      var unmatchedP = unique(checkableNumbers(str(p.proposed_text) + ' ' + str(p.rationale_de)).filter(function (n) { return propAbs.indexOf(n) < 0; })); // numbers of the new text must come from the cited abstracts or the current principle
       var nonPre2 = psrc.filter(function (x) { return !x.preprint; }).length;
       var evidence = findings.filter(function (f) { return !f.narrativeOnly && f.source_ids.some(function (/** @type {string} */ s) { return ids2.indexOf(s) >= 0; }); });
       var best = evidence.reduce(function (/** @type {string} */ g, f) { return GRADES.indexOf(f.grade) < GRADES.indexOf(g) ? f.grade : g; }, 'D');
@@ -428,7 +433,7 @@ var ResearchCore = (function () {
       var okB = nonPre2 >= 2 && (grade2 === 'A' || grade2 === 'B');
       var okC = grade2 === 'C' && contradicts && watchCount >= 1 && nonPre2 >= 1;
       if (!ids2.length) { notes.push('proposal_dropped_no_sources'); }
-      else if (okB || okC) { proposal = { kind: str(p.kind) === 'principle_logic' ? 'principle_logic' : 'principle_text', proposed_text: str(p.proposed_text), rationale_de: str(p.rationale_de), sources: ids2, grade: grade2, direction: contradicts ? 'contradicts' : evidence.length ? evidence[0].direction : 'neutral' }; }
+      else if (okB || okC) { proposal = { kind: str(p.kind) === 'principle_logic' ? 'principle_logic' : 'principle_text', proposed_text: str(p.proposed_text), rationale_de: str(p.rationale_de), sources: ids2, grade: grade2, unmatchedNumbers: unmatchedP, direction: contradicts ? 'contradicts' : evidence.length ? evidence[0].direction : 'neutral' }; }
       else { notes.push('proposal_downgraded_to_watch'); conclusion = 'watch'; }
     } else if (p) { notes.push('proposal_ignored_conclusion_' + conclusion); }
     if ((conclusion === 'reword' || conclusion === 'change') && !proposal) conclusion = 'watch'; // a proposal that did not survive the gates is a watch, never silently a change
@@ -468,13 +473,14 @@ var ResearchCore = (function () {
       return { id: r, pmid: p ? p.pmid : '', doi: p ? p.doi : '', title: p ? p.title : '', year: p ? p.year : 0, journal: p ? p.journal : '', authors: p ? p.authors : '', preprint: p ? !!p.preprint : false, doiVerified: p ? p.doiVerified === true : false };
     });
     /** @type {any[]} */ var warnings = auditSources(pr.sources, a.pool);
+    if (pr.unmatchedNumbers && pr.unmatchedNumbers.length) warnings.push({ code: 'proposal_numbers_unverified', severity: 'warn', msg: 'numbers not found in cited abstracts: ' + pr.unmatchedNumbers.join(', '), text_de: 'Zahl(en) im Vorschlagstext oder in der Begründung stehen nicht in den zitierten Abstracts: ' + pr.unmatchedNumbers.join(', ').replace(/\./g, ',') + '. Bitte vor dem Annehmen gegen die Quelle prüfen.' });
     if (human) warnings.push({ code: 'needs_human_review', severity: 'blocker', msg: 'principle ' + a.principle.Principle_ID + ' touches the safety gate or nutrition bounds', text_de: 'Betrifft Sicherheits-Gate oder Ernährungsgrenzen: nur per Code-Änderung, nicht per Tipp übernehmbar.' });
     if (pr.kind === 'principle_logic') warnings.push({ code: 'needs_release', severity: 'hint', msg: 'logic change', text_de: 'Regel-Logik betroffen: erst nach einer Code-Änderung wirksam („braucht Release“).' });
     warnings.push({ code: 'params_followup', severity: 'hint', msg: 'RuleParams not changed', text_de: 'Zahlenwerte in RuleParams werden nicht automatisch geändert; nach der Übernahme bitte prüfen.' });
     if (g.claimsTotal && g.claimsDropped * 100 / g.claimsTotal > LOW_QUALITY_PCT) warnings.push({ code: 'low_quality', severity: 'blocker', msg: g.claimsDropped + ' of ' + g.claimsTotal + ' claims dropped', text_de: 'Mehr als ' + LOW_QUALITY_PCT + ' % der Aussagen wurden verworfen (Quelle nicht belegt): Lauf mit Fallback-Modell wiederholen.' });
     var blockers = warnings.filter(function (w) { return w.severity === 'blocker'; });
     var payload = {
-      schemaV: SCHEMA_V, runId: a.runId, queryId: str(a.query.Query_ID), principleId: str(a.principle.Principle_ID), principleVersion: Number(a.principle.Version) || 0, principleHash: hashText(cur),
+      schemaV: SCHEMA_V, runId: a.runId, queryId: str(a.query.Query_ID), principleId: str(a.principle.Principle_ID), principleVersion: Number(a.principle.Version) || 0, principleHash: hashText(cur), unmatchedNumbers: pr.unmatchedNumbers || [],
       currentText: cur, proposedText: pr.proposed_text, rationaleDe: pr.rationale_de, grade: pr.grade, direction: pr.direction, sources: sources, needsHumanReview: human, since: a.since,
       findings: g.findings.map(function (/** @type {any} */ f) { return { claim_de: f.claim_de, source_ids: f.source_ids, grade: f.grade, direction: f.direction, narrativeOnly: f.narrativeOnly }; }),
       promptId: PROMPT_SYNTH, promptVersion: PROMPT_VERSION
@@ -488,8 +494,8 @@ var ResearchCore = (function () {
   /**
    * Builds every row of an accepted principle proposal. Refuses (never half-applies): not pending, wrong kind, human-review principle, open blocker, stale version/hash.
    * principle_logic only changes the proposal status (accepted_needs_release); nothing is written to Principles (the rule logic lives in code, D8).
-   * @param {any} proposalRow Proposals row (objects) @param {any[]} principleRows all Principles rows @param {{nowIso:string, today:string, changeId:string}} ctx @param {(v:any, max?:number)=>string} safeText ApiCore.safeText
-   * @returns {{ok:false, code:string, msg:string}|{ok:true, needsRelease:boolean, newPrinciple?:any, supersede?:any, change:any, proposalPatch:any}}
+   * @param {any} proposalRow Proposals row (objects) @param {any[]} principleRows all Principles rows @param {{nowIso:string, today:string, changeId:string, loggedChangeId?:string}} ctx loggedChangeId = Change_ID of an existing ChangeLog row of THIS proposal (repair: no second row) @param {(v:any, max?:number)=>string} safeText ApiCore.safeText
+   * @returns {{ok:false, code:string, msg:string}|{ok:true, needsRelease:boolean, repaired?:boolean, newPrinciple?:any, supersede?:any, change:any, proposalPatch:any}}
    */
   function acceptPrinciple(proposalRow, principleRows, ctx, safeText) {
     var no = function (/** @type {string} */ code, /** @type {string} */ msg) { return /** @type {{ok:false, code:string, msg:string}} */ ({ ok: false, code: code, msg: msg }); };
@@ -502,8 +508,17 @@ var ResearchCore = (function () {
     if (payload.needsHumanReview === true || HUMAN_REVIEW_IDS.indexOf(str(payload.principleId)) >= 0) return no('HUMAN_REVIEW', 'Betrifft Sicherheit oder Ernährungsgrenzen: nur per Code-Änderung übernehmbar.');
     var blockers = ((val && val.warnings) || []).filter(function (/** @type {any} */ w) { return w.severity === 'blocker'; });
     if (blockers.length) return no('BLOCKED', 'Offene Blocker-Warnungen (' + blockers.map(function (/** @type {any} */ w) { return w.code; }).join(', ') + '): nicht übernehmbar.');
-    var cur = principleRows.filter(function (r) { return str(r.Principle_ID) === str(payload.principleId) && str(r.Status) === 'current'; })[0];
+    var currents = principleRows.filter(function (r) { return str(r.Principle_ID) === str(payload.principleId) && str(r.Status) === 'current'; }).sort(function (a, b) { return Number(b.Version) - Number(a.Version); });
+    var cur = currents[currents.length - 1]; // the oldest current row (the only one in the normal case)
     if (!cur) return no('STALE', 'Prinzip nicht gefunden: veraltet, bitte neu prüfen.');
+    var newest = currents[0];
+    if (kind === 'principle_text' && Number(newest.Version) === Number(payload.principleVersion) + 1 && str(newest.Text_DE) === safeText(payload.proposedText, 3000) && currents.length <= 2 && (currents.length === 1 || (Number(cur.Version) === Number(payload.principleVersion) && hashText(str(cur.Text_DE)) === str(payload.principleHash)))) {
+      // an earlier accept of THIS proposal stopped half way (new version written, old one still current / log or status missing): finish it, never write a third version
+      var chR = { Change_ID: ctx.changeId, Ts: ctx.nowIso, Entity: 'principle', Entity_ID: str(payload.principleId), Action: 'accept', Before_Json: JSON.stringify({ version: Number(payload.principleVersion) }), After_Json: JSON.stringify({ version: Number(newest.Version), text: str(newest.Text_DE) }), Source: 'proposal', Proposal_ID: str(proposalRow.Proposal_ID), Reason: safeText('Evidenz-Review ' + str(payload.runId) + ', Grad ' + str(payload.grade) + ': ' + str(payload.rationaleDe) + ' (Annehmen nach Abbruch fortgesetzt)', 500) };
+      var logged = str(ctx.loggedChangeId);
+      return { ok: true, needsRelease: false, repaired: true, supersede: currents.length === 2 ? { Principle_ID: str(cur.Principle_ID), Version: Number(cur.Version) } : undefined, change: logged ? null : chR, proposalPatch: { Status: 'accepted', Decided_At: ctx.nowIso, Applied_Change_ID: logged || ctx.changeId } };
+    }
+    if (currents.length > 1) return no('STALE', 'Prinzip hat mehrere aktuelle Versionen (frühere Annahme abgebrochen): bitte Principles prüfen, kein zweites Annehmen.');
     if (Number(cur.Version) !== Number(payload.principleVersion) || hashText(str(cur.Text_DE)) !== str(payload.principleHash)) return no('STALE', 'Das Prinzip wurde seit dem Lauf geändert: veraltet, bitte neu prüfen.');
     var reason = safeText('Evidenz-Review ' + str(payload.runId) + ', Grad ' + str(payload.grade) + ': ' + str(payload.rationaleDe), 500);
     var refs = (payload.sources || []).map(function (/** @type {any} */ s) { return { id: s.id, doi: s.doi, title: safeText(s.title, 300), year: s.year, preprint: !!s.preprint }; });
@@ -523,8 +538,21 @@ var ResearchCore = (function () {
   /** @param {any} s @returns {any|null} */
   function decodeResult(s) { return safeJson(str(s)); }
 
+  /** EvidenceLog primary key: readable prefix plus a hash of the FULL ref (truncated refs of one publisher collide). @param {string} month @param {string} queryId @param {string} ref @returns {string} */
+  function evidenceId(month, queryId, ref) { return 'EV_' + month + '_' + queryId + '_' + ref.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 30) + '_' + hashText(ref); }
+
   /** @param {string} runId @param {string} queryId @returns {string} job id / Op_ID of a question job */
   function questionJobId(runId, queryId) { return 'res-' + runId + '-q-' + queryId; }
+  /**
+   * tick() hook for a job that was written failed in claim without running (Apps Script time-limit kill: executeJob never returned on the last attempt).
+   * The LAST question of a run enqueues the final report, so the run is never left without one. @param {any} job @param {(type:string, params:any, opId:string)=>any} enqueue
+   */
+  function exhaustedFollowUp(job, enqueue) {
+    if (str(job.Type) !== 'research_run') return;
+    var p = safeJson(job.Params_Json) || {};
+    if (p.final === true || !p.queryId || !p.runId || !p.n || p.n !== p.of) return;
+    enqueue('research_run', { runId: str(p.runId), final: true }, finalJobId(str(p.runId)));
+  }
   /** @param {string} runId @returns {string} */
   function finalJobId(runId) { return 'res-' + runId + '-done'; }
 
@@ -543,8 +571,10 @@ var ResearchCore = (function () {
     try {
       if (params.final === true) return finalStep(job, runId, env, fail);
       if (params.queryId) {
-        var qr = questionStep(job, runId, str(params.queryId), env, fail);
-        if (!qr.ok && qr.permanent && params.n && params.n === params.of) env.enqueueJob('research_run', { runId: runId, final: true }, finalJobId(runId)); // the report must exist even when the last question failed for good
+        /** @type {any} */ var qr;
+        try { qr = questionStep(job, runId, str(params.queryId), env, fail); } catch (e) { qr = fail('ERROR', String(e && /** @type {Error} */ (e).message || e).slice(0, 200)); }
+        var exhausted = Number(job.Max_Attempts) > 0 && Number(job.Attempts) >= Number(job.Max_Attempts); // last try failed for a transient reason: no further retry will come
+        if (!qr.ok && (qr.permanent || exhausted) && params.n && params.n === params.of) env.enqueueJob('research_run', { runId: runId, final: true }, finalJobId(runId)); // the report must exist even when the last question failed for good
         return qr;
       }
       return startStep(runId, env, fail);
@@ -578,13 +608,19 @@ var ResearchCore = (function () {
     var isLast = jobParams.n && jobParams.of && jobParams.n === jobParams.of;
     if (existing) { // retry after a lost lease: no second proposal, no second paid call
       if (isLast) env.enqueueJob('research_run', { runId: runId, final: true }, finalJobId(runId));
-      return { ok: true, resultRef: encodeResult({ q: queryId, p: str(existing.Proposal_ID), c: 'proposal', again: 1 }), proposalId: str(existing.Proposal_ID) };
+      var stored = (safeJson(existing.Payload_Json) || {}).runStats; // evidence rows were written BEFORE the proposal; the counts come back from the proposal
+      return { ok: true, resultRef: encodeResult(Object.assign({ q: queryId, p: str(existing.Proposal_ID), c: 'proposal' }, stored && typeof stored === 'object' ? stored : {}, { again: 1 })), proposalId: str(existing.Proposal_ID) };
     }
     var query = activeQueries(env.readQueries()).filter(function (q) { return str(q.Query_ID) === queryId; })[0];
     if (!query) return fail('BAD_INPUT', 'Frage ' + queryId + ' ist nicht (mehr) aktiv.');
     var since = sinceFor(env.readCycle('Last_Evidence_Review'));
     if (!since) return fail('BAD_INPUT', 'Cycle Last_Evidence_Review fehlt oder ist kein Datum: Suchfenster unbekannt.');
     var until = env.today();
+    var reuse = findReusableResult(env.listJobs(), runId, queryId, until.slice(0, 7), since); // force re-run: a question done this month for the same window is not paid twice
+    if (reuse) {
+      if (isLast) env.enqueueJob('research_run', { runId: runId, final: true }, finalJobId(runId));
+      return { ok: true, resultRef: encodeResult(Object.assign({}, reuse, { reused: 1 })) };
+    }
     var principle = env.readPrinciple(str(query.Principle_ID));
     if (!principle) return fail('BAD_INPUT', 'Prinzip ' + str(query.Principle_ID) + ' nicht in Principles gefunden.');
     var sp = splitSearchString(str(query.Search_String));
@@ -602,7 +638,7 @@ var ResearchCore = (function () {
     var ep = env.fetchText(europePmcUrl(sp.epmc, since, until));
     if (ep.status !== 200) throw new Error('Europe PMC Status ' + ep.status);
     raw = raw.concat(parseEuropePmc(str(ep.body)));
-    var truncated = ps.count > ps.ids.length;
+    var truncated = ps.count > ps.ids.length || europePmcHitCount(str(ep.body)) > RETMAX;
     var merged = mergeCandidates(raw);
     var known = env.knownRefs();
     var fresh = merged.filter(function (c) { return !refsOf(c).some(function (r) { return known[r]; }); }); // RES-03: already screened papers are not screened again
@@ -638,29 +674,37 @@ var ResearchCore = (function () {
       var syn = env.llmCall({ task: TASK_SYNTH, messages: buildSynthMessages(query, principle, included, watchPrev), schema: { name: 'research_synthesis', schema: SYNTH_SCHEMA }, jobId: str(job.Job_ID), opId: str(job.Op_ID), promptId: PROMPT_SYNTH, promptVersion: PROMPT_VERSION, sync: false, maxTotalMs: 90000 });
       if (!syn || !syn.ok) return fail(str(syn && syn.code || 'ERROR'), 'Synthese fehlgeschlagen.');
       if (env.validateSchema(SYNTH_SCHEMA, syn.parsed).length) return fail('SCHEMA_FAIL', 'Synthese-Antwort ungültig.');
-      gated = gateSynthesis(syn.parsed, included, { watchCount: watchPrev });
+      gated = gateSynthesis(syn.parsed, included, { watchCount: watchPrev, principleText: str(principle.Text_DE) });
       summaryDe = str(syn.parsed.summary_de);
     }
 
-    // 5. proposal + evidence rows
-    var proposalId = '';
+    // 5. evidence rows FIRST, then the proposal: a retry that finds the proposal can rely on the rows being there (EvidenceLog appends are idempotent by id)
     var nowIso = env.nowIso();
-    if (gated.proposal) {
-      var prop = buildPrincipleProposal({ runId: runId, query: query, principle: principle, gated: gated, pool: included, since: since });
-      var row = env.proposalRow(job, prop, nowIso);
-      var wrote = env.appendProposal(row);
-      proposalId = str(row.Proposal_ID);
-      if (wrote && wrote.appended === false) { /* another run wrote it first: same id */ }
-    }
     var month = until.slice(0, 7);
     var status = gated.conclusion === 'watch' ? 'watch' : gated.proposal ? 'proposed' : 'new';
+    var prop = gated.proposal ? buildPrincipleProposal({ runId: runId, query: query, principle: principle, gated: gated, pool: included, since: since }) : null;
+    var proposalId = prop ? str(env.proposalRow(job, prop, nowIso).Proposal_ID) : '';
     env.appendEvidence(included.map(function (/** @type {any} */ p) {
-      return { Review_Month: month, Principle_ID: str(query.Principle_ID), Query_ID: queryId, Source_Type: p.sources.indexOf('pubmed') >= 0 ? 'pubmed' : 'europepmc', Source_Ref: canonRef(p), Title: p.title, Year: p.year || 0, Grade: gradeFor(gated, canonRef(p)), Outcome: gated.proposal ? 'proposal' : 'no_change', Status: status, Watch_Count: status === 'watch' ? watchPrev + 1 : 0, Proposal_ID: proposalId };
+      return { Review_Month: month, Principle_ID: str(query.Principle_ID), Query_ID: queryId, Source_Type: p.sources.indexOf('pubmed') >= 0 ? 'pubmed' : 'europepmc', Source_Ref: canonRef(p), Title: p.title, Year: p.year || 0, Grade: gradeFor(gated, canonRef(p)), Outcome: gated.proposal ? 'proposal' : 'no_change', Status: status, Watch_Count: status === 'watch' ? watchPrev + 1 : 0, Proposal_ID: proposalId, _ownProposalId: 'PR_' + str(job.Job_ID) };
     }));
     var lowQuality = gated.claimsTotal > 0 && gated.claimsDropped * 100 / gated.claimsTotal > LOW_QUALITY_PCT;
-    var res = { q: queryId, c: gated.proposal ? 'proposal' : gated.conclusion, p: proposalId, n: merged.length, f: fresh.length, s: included.length, x: excluded, du: part.unverified.length, dr: part.retracted.length, ct: gated.claimsTotal, cd: gated.claimsDropped, lq: lowQuality ? 1 : 0, cap: capped ? 1 : 0, sum: summaryDe.slice(0, 160) };
+    var res = { q: queryId, c: gated.proposal ? 'proposal' : gated.conclusion, p: proposalId, w: since, n: merged.length, f: fresh.length, s: included.length, x: excluded, du: part.unverified.length, dr: part.retracted.length, ct: gated.claimsTotal, cd: gated.claimsDropped, lq: lowQuality ? 1 : 0, cap: capped ? 1 : 0, sum: summaryDe.slice(0, 160) };
+    if (prop) { prop.payload.runStats = res; env.appendProposal(env.proposalRow(job, prop, nowIso)); }
     if (isLast) env.enqueueJob('research_run', { runId: runId, final: true }, finalJobId(runId));
     return proposalId ? { ok: true, resultRef: encodeResult(res), proposalId: proposalId } : { ok: true, resultRef: encodeResult(res) };
+  }
+
+  /** @param {any[]} jobs @param {string} runId @param {string} queryId @param {string} month yyyy-mm @param {string} since @returns {any|null} decoded result of an earlier run's done question job (same month, same window) */
+  function findReusableResult(jobs, runId, queryId, month, since) {
+    var re = new RegExp('^res-RES-' + month + '-\\d{2}[A-Za-z0-9-]*-q-' + queryId.replace(/[^A-Za-z0-9_-]/g, '\\$&') + '$');
+    var own = questionJobId(runId, queryId);
+    for (var i = 0; i < jobs.length; i++) {
+      var j = jobs[i], op = str(j.Op_ID);
+      if (op === own || !re.test(op) || str(j.Status) !== 'done') continue;
+      var r = decodeResult(j.Result_Ref);
+      if (r && r.q === queryId && r.w === since && r.cap === 0 && r.lq === 0 && r.c !== 'unknown') return r; // only a clean, complete result is reusable: capped / low-quality / flag-less (older format) ones run again
+    }
+    return null;
   }
 
   /** @param {any} gated @param {string} ref @returns {string} best grade of the kept findings citing the paper ('' = none) */
@@ -699,7 +743,8 @@ var ResearchCore = (function () {
     /** @type {any[]} */ var warnings = [];
     if (!complete) warnings.push({ code: 'run_incomplete', severity: 'blocker', msg: open + ' of ' + total + ' question jobs not done', text_de: open + ' von ' + total + ' Fragen sind nicht abgeschlossen: Suchfenster bleibt unverändert, Lauf später wiederholen.' });
     if (results.some(function (r) { return r.lq; }) || (ct > 0 && cd * 100 / ct > LOW_QUALITY_PCT)) warnings.push({ code: 'low_quality', severity: 'blocker', msg: cd + ' of ' + ct + ' claims dropped', text_de: 'Viele Aussagen wurden verworfen (Quelle nicht belegt): Suchfenster bleibt unverändert, Lauf mit dem Fallback-Modell wiederholen.' });
-    if (results.some(function (r) { return r.cap; })) warnings.push({ code: 'capped', severity: 'hint', msg: 'cap reached', text_de: 'Obergrenze erreicht: nicht alle Treffer wurden gesichtet (Teilbericht); Suchfenster bleibt unverändert, Suche enger fassen.' });
+    var cappedQ = results.filter(function (r) { return r.cap; }).map(function (r) { return str(r.q); });
+    if (cappedQ.length) warnings.push({ code: 'capped', severity: 'hint', msg: 'cap reached: ' + cappedQ.join(', '), text_de: 'Obergrenze erreicht bei: ' + cappedQ.join(', ') + ' (mehr als ' + RETMAX + ' Treffer in PubMed oder Europe PMC bzw. mehr Studien als gesichtet werden). Nicht alle Treffer wurden gesichtet (Teilbericht); Suchfenster bleibt unverändert: Search_String dieser Frage enger fassen (zusätzliche Begriffe, Studientyp) und neu starten.' });
     if (sum('du') > 0) warnings.push({ code: 'dropped_unverified', severity: 'hint', msg: sum('du') + ' papers dropped', text_de: sum('du') + ' Studie(n) mit nicht bestätigter DOI wurden nicht verwendet.' });
     if (sum('dr') > 0) warnings.push({ code: 'dropped_retracted', severity: 'hint', msg: sum('dr') + ' retracted', text_de: sum('dr') + ' zurückgezogene Studie(n) wurden ausgeschlossen.' });
     var lines = results.map(function (r) {
@@ -708,7 +753,7 @@ var ResearchCore = (function () {
     });
     var head = proposals ? 'Evidenz-Review ' + runId + ': ' + proposals + ' Änderungsvorschlag/-vorschläge, bitte prüfen.' : 'Evidenz-Review ' + runId + ': keine Änderung nötig.';
     var summary = head + (watch ? ' ' + watch + ' Thema/Themen zur Beobachtung.' : '') + (complete ? '' : ' UNVOLLSTÄNDIG: ' + open + ' von ' + total + ' Fragen offen.');
-    return { complete: complete, payload: { schemaV: SCHEMA_V, reportType: 'research', runId: runId, lines_de: lines, counts: { questions: total, done: results.length, proposals: proposals, watch: watch, screened: sum('s') + sum('x'), included: sum('s'), claims: ct, claimsDropped: cd, droppedUnverified: sum('du'), droppedRetracted: sum('dr') } }, warnings: warnings, summary_de: summary };
+    return { complete: complete, payload: { schemaV: SCHEMA_V, reportType: 'research', runId: runId, lines_de: lines, counts: { questions: total, done: results.length, proposals: proposals, watch: watch, screened: sum('s') + sum('x'), included: sum('s'), claims: ct, claimsDropped: cd, droppedUnverified: sum('du'), droppedRetracted: sum('dr'), cappedQueries: cappedQ } }, warnings: warnings, summary_de: summary };
   }
 
   return {
@@ -717,7 +762,7 @@ var ResearchCore = (function () {
     europePmcUrl: europePmcUrl, crossrefUrl: crossrefUrl, splitSearchString: splitSearchString, parsePubmedSearch: parsePubmedSearch, parsePubmedXml: parsePubmedXml, parseEuropePmc: parseEuropePmc,
     mergeCandidates: mergeCandidates, refsOf: refsOf, canonRef: canonRef, normRef: normRef, crossrefOutcome: crossrefOutcome, verifyCandidate: verifyCandidate, partitionVerified: partitionVerified,
     buildScreenMessages: buildScreenMessages, applyScreen: applyScreen, buildSynthMessages: buildSynthMessages, gateSynthesis: gateSynthesis, auditSources: auditSources, buildPrincipleProposal: buildPrincipleProposal,
-    acceptPrinciple: acceptPrinciple, executeJob: executeJob, buildReport: buildReport, questionJobId: questionJobId, finalJobId: finalJobId, decodeResult: decodeResult
+    acceptPrinciple: acceptPrinciple, executeJob: executeJob, buildReport: buildReport, exhaustedFollowUp: exhaustedFollowUp, evidenceId: evidenceId, europePmcHitCount: europePmcHitCount, questionJobId: questionJobId, finalJobId: finalJobId, decodeResult: decodeResult
   };
 })();
 

@@ -31,11 +31,26 @@ Vorher: **alle** `webapp/dist/*.gs` zusammen hochladen (`npm run build` in `weba
 - Sperr-/Schreibpfade (Lock, `Api_append_`, Zellformat) im echten Sheet; Absturz mitten in „Annehmen" lässt den Vorschlag als „veraltet" zurück (kein zweites Version-Anlegen).
 - Noch nicht gebaut (bewusst zurückgestellt): Oberfläche zum Starten/Annehmen, `Watch_Count`-Übergang `adopted`, Drive-Notizen, `RuleParams`-Änderungen für `principle_param`, `ResearchQueries.Last_Run`, Bestätigungsformular für AG-08.
 
-## Bekannte Lücken aus dem Code-Review (bewusst nicht behoben)
-- Fällt ein Frage-Job nach 3 Versuchen wegen eines vorübergehenden Fehlers (Zeitlimit, Crossref 5xx) endgültig aus, entsteht ggf. kein Abschlussbericht und das Fenster bleibt unverändert: Lauf mit `force` neu starten. Läuft der Abschluss-Job parallel zu einem noch laufenden Frage-Job, meldet er „unvollständig" (Fenster bleibt unverändert).
-- Wiederholung nach verlorener Lease: war der Vorschlag schon geschrieben, die EvidenceLog-Zeilen aber nicht, fehlen diese Zeilen; der Bericht zeigt dann 0 Treffer.
-- `Watch_Count` zählt das Maximum je Prinzip und wird beim Annehmen nicht zurückgesetzt; ausgeschlossene Studien werden im Folgelauf erneut gesichtet.
-- Zahlen-/Quellenprüfung gilt für `claim_de`, nicht für `proposed_text` und `rationale_de`: Vorschlagstext vor dem Annehmen selbst lesen.
-- Annehmen ist nicht absturzsicher (zwei `current`-Zeilen möglich, wenn der Lauf zwischen Anhängen und „superseded" abbricht): nach einem Fehler `Principles` prüfen.
-- Ein zweiter Start am selben Tag erzeugt mit `force` eine neue runId und bezahlt alle Fragen erneut; EvidenceLog-IDs können bei sehr langen Referenzen kollidieren.
-- PubMed/Europe PMC liefern höchstens 50 Treffer je Frage; mehr Treffer setzen `capped` (Fenster bleibt unverändert, Suche enger fassen).
+## Nachbesserungen aus dem Code-Review (per Node-Test belegt, im Live-Sheet zu prüfen)
+Zusätzlich zu den Punkten oben, nach dem Hochladen aller `dist/*.gs`:
+15. **Abschlussbericht nach endgültigem Fehler**: Eine Frage-Zeile mit absichtlich kaputtem `Principle_ID` (nicht in `Principles`) als letzte aktive Zeile, Lauf starten. Erwartung: Frage-Job `failed`, trotzdem ein Abschluss-Job `res-…-done` mit `report`-Vorschlag, Blocker `run_incomplete`, `Last_Evidence_Review` unverändert. (Transiente Fehler nach 3 Versuchen laufen über denselben Pfad; nicht gezielt auslösbar.)
+16. **EvidenceLog vor Proposal**: Nach einem Lauf haben die neuen `EvidenceLog`-Zeilen `Proposal_ID` = ID des Vorschlags der Frage. `Evidence_ID` hat jetzt das Muster `EV_<Monat>_<Frage>_<Ref gekürzt>_<8 Hex>`. Zeilen früherer Läufe (altes Muster) bleiben; ein Wiederholungslauf im selben Monat kann sie einmalig doppelt anlegen.
+17. **Zahlenprüfung im Vorschlagstext**: Ein Vorschlag mit einer Zahl, die weder in den zitierten Abstracts noch im aktuellen Prinzip steht, trägt in `Validation_Json` die Warnung `proposal_numbers_unverified` (Stufe `warn`, **kein** Blocker: Annehmen bleibt möglich, Text vorher gegen die Quelle lesen).
+18. **Annehmen nach Abbruch**: Nicht gezielt auslösbar. Falls `Principles` nach einem Fehler zwei `current`-Zeilen derselben ID hat: `api_acceptPrincipleProposal` für **denselben** Vorschlag erneut aufrufen. Erwartung: nur die ältere Zeile wird `superseded`, kein Eintrag mit Version +2, `ChangeLog` ergänzt (Grund endet auf „fortgesetzt“), Vorschlag `accepted`. Bei zwei `current`-Zeilen ohne passenden Vorschlag lehnt das Annehmen mit „mehrere aktuelle Versionen“ ab.
+19. **`force`-Neustart im selben Monat**: Nach einem vollständigen Lauf Cycle `Last_Evidence_Review` auf das alte Datum zurücksetzen (gleiches Suchfenster), `api_startResearch({"force":true})`. Erwartung: Frage-Jobs `done` ohne neue `LlmUsage`-Zeilen und ohne neuen Vorschlag; `Result_Ref` enthält `"reused":1`. Ein anderes Fenster oder ein gedeckelter Lauf wird neu bezahlt.
+20. **Gedeckelter Lauf**: Bericht nennt die betroffenen Fragen (`counts.cappedQueries`), auch wenn nur Europe PMC (`hitCount` über 50) zu viele Treffer liefert.
+
+21. **Zeitlimit-Abbruch der letzten Frage**: Nicht gezielt auslösbar. Erwartung, falls der Frage-Job `failed` mit Attempts = Max_Attempts endet, ohne dass er zurückkehrte (Apps-Script-Zeitlimit): der nächste Worker-Tick legt trotzdem den Abschluss-Job `res-…-done` an (Hook `onExhausted`).
+22. **Abgebrochener Frage-Schritt vor dem Proposal**: Nicht gezielt auslösbar. Falls `EvidenceLog`-Zeilen eine `Proposal_ID` tragen, die in `Proposals` fehlt, schreibt ein erneuter Lauf derselben Frage sie um (leer oder die neue ID).
+23. **Annehmen nach Abbruch, ChangeLog**: Beim Fortsetzen (Check 18) entsteht keine zweite `ChangeLog`-Zeile für denselben Vorschlag; `Applied_Change_ID` zeigt auf die vorhandene.
+
+## Bekannte Lücken (bewusst nicht behoben)
+- Läuft der Abschluss-Job parallel zu einem noch laufenden Frage-Job (die letzte Frage endet vor einer anderen), meldet er „unvollständig“ (Fenster bleibt unverändert) und wird nicht aktualisiert: Lauf mit `force` wiederholen (fertige Fragen werden dank Wiederverwendung nicht neu bezahlt).
+- `Watch_Count` zählt das Maximum je Prinzip und wird beim Annehmen nicht zurückgesetzt; ausgeschlossene Studien werden im Folgelauf erneut gesichtet. Zurückgestellt: braucht den `adopted`-Übergang samt Oberfläche und einen Schreibpfad auf `EvidenceLog`, beides nur live prüfbar.
+- Die Zahlenprüfung des Vorschlagstexts warnt nur (`warn`), blockiert nicht; ausgeschriebene Zahlen („vierzehn“) werden nicht geprüft.
+- Ein Ergebnis mit `cap` wird bei `force` bewusst neu bezahlt (die Suche soll enger gefasst werden). Eine Frage, die der Code-Fix als wiederverwendbar erkennt, braucht denselben Suchfenster-Beginn (`w` in `Result_Ref`); Läufe vor diesem Fix haben keinen und werden neu bezahlt.
+- Ein Frage-Schritt, der nach dem Schreiben der EvidenceLog-Zeilen, aber vor dem Proposal abbricht, sichtet bei der Wiederholung erneut und bezahlt Screening und Synthese ein zweites Mal (begrenzt: ein Wiederholungsversuch, Fenster nur zwischen den beiden Schreibvorgängen). Verwaiste `Proposal_ID` werden umgeschrieben (Check 22), die Kosten nicht vermieden.
+- Alte `Evidence_ID`-Muster (vor MIG-42-Nachbesserung, ohne Hash) sind nicht mit den neuen identisch: ein `force`-Neustart im selben Monat legt für dieselben Studien einmalig zweite Zeilen an. Nicht bereinigt.
+- Europe PMC `hitCount` über 50 ohne `SRC`-Filter ist Rauschen (Preprints, Patente, Agrar usw.) und löst den Deckel (`cap`) aus, obwohl PubMed vollständig war. Suche mit `SRC:MED` im `EPMC:`-Text enger fassen.
+- `Result_Ref` wird auf 480 Zeichen gekürzt (`encodeResult`); lange `sum`-Texte werden abgeschnitten. Eine wiederverwendete Frage (`reused`) nennt die Proposal-ID des alten Laufs, nicht des neuen.
+- Die Zahlenprüfung vergleicht als Teilstring: „27“ gilt als belegt, wenn „127“ im Abstract steht. Nur Warnung, daher bewusst belassen.

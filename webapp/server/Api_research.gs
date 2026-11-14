@@ -77,11 +77,22 @@ function ApiResearch_appendEvidence_(ss, rows) {
     var sh = Api_sheet_(ss, 'EvidenceLog');
     var header = Api_header_(sh);
     var have = {};
-    ApiJobs_readTable_(sh, API_RESEARCH_EVIDENCE_ROWS).rows.forEach(function (r) { have[String(r.Evidence_ID)] = true; });
+    var evTable = ApiJobs_readTable_(sh, API_RESEARCH_EVIDENCE_ROWS);
+    var byId = {};
+    evTable.rows.forEach(function (r, i) { have[String(r.Evidence_ID)] = true; byId[String(r.Evidence_ID)] = i; });
     var fresh = [];
     rows.forEach(function (r) {
-      var id = 'EV_' + String(r.Review_Month) + '_' + String(r.Query_ID) + '_' + String(r.Source_Ref).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 40);
-      if (have[id]) return;
+      var id = ResearchCore.evidenceId(String(r.Review_Month), String(r.Query_ID), String(r.Source_Ref)); // hash of the full ref: long DOIs no longer collide
+      if (have[id]) {
+        // rows of an aborted earlier attempt of THIS job (own proposal id or none) are rewritten, so no Proposal_ID points to a proposal that was never written
+        var ix = byId[id], old = ix === undefined ? null : evTable.rows[ix];
+        if (old && String(old.Proposal_ID) !== String(r.Proposal_ID) && (!String(old.Proposal_ID) || String(old.Proposal_ID) === String(r._ownProposalId))) {
+          var oo = Object.assign({}, r, { Evidence_ID: id });
+          var rng = sh.getRange(evTable.firstRow + ix, 1, 1, header.length); rng.setNumberFormat('@');
+          rng.setValues([header.map(function (h) { var v = oo[h]; return v === undefined || v === null ? '' : (typeof v === 'number' ? v : ApiCore.safeText(String(v), 500)); })]);
+        }
+        return;
+      }
       have[id] = true;
       var o = Object.assign({}, r, { Evidence_ID: id });
       fresh.push(header.map(function (h) { var v = o[h]; return v === undefined || v === null ? '' : (typeof v === 'number' ? v : ApiCore.safeText(String(v), 500)); }));
@@ -162,11 +173,18 @@ function api_acceptPrincipleProposal(proposalId) {
       var psh = Api_sheet_(ss, 'Principles');
       var pt = ApiJobs_readTable_(psh, API_RESEARCH_WINDOW_ROWS);
       var now = new Date().toISOString();
-      var res = ResearchCore.acceptPrinciple(prop, pt.rows, { nowIso: now, today: ApiJobs_todayIso_(), changeId: 'CH_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1e6).toString(36) }, ApiCore.safeText);
+      var logged = '';
+      if (prop) { // repair of an aborted accept: the ChangeLog row of THIS proposal may already exist (never a second one)
+        var csh = Api_sheet_(ss, 'ChangeLog');
+        ApiJobs_readTable_(csh, API_RESEARCH_WINDOW_ROWS).rows.forEach(function (c) { if (String(c.Proposal_ID) === id && String(c.Action) === 'accept' && String(c.Entity) === 'principle') logged = String(c.Change_ID); });
+      }
+      var res = ResearchCore.acceptPrinciple(prop, pt.rows, { nowIso: now, today: ApiJobs_todayIso_(), loggedChangeId: logged, changeId: 'CH_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1e6).toString(36) }, ApiCore.safeText);
       if (!res.ok) return { err: { code: res.code, msg: res.msg } };
-      if (res.newPrinciple) { // order: Principles first (a crash then shows as "veraltet" on retry, never as a second version), proposal status last
-        var header = pt.header;
-        Api_append_(psh, [header.map(function (h) { var v = res.newPrinciple[h]; return v === undefined ? '' : v; })], 'Principles', header);
+      // order: new version first, then supersede the old one, ChangeLog, proposal status last. A crash in between leaves two `current` rows; the next tap on the SAME proposal
+      // finishes the job (ResearchCore.acceptPrinciple `repaired`: no third version) instead of writing again.
+      var header = pt.header;
+      if (res.newPrinciple) Api_append_(psh, [header.map(function (h) { var v = res.newPrinciple[h]; return v === undefined ? '' : v; })], 'Principles', header);
+      if (res.supersede) {
         for (var i = pt.rows.length - 1; i >= 0; i--) {
           if (String(pt.rows[i].Principle_ID) !== res.supersede.Principle_ID || Number(pt.rows[i].Version) !== res.supersede.Version) continue;
           var rowNo = pt.firstRow + i;
@@ -176,13 +194,13 @@ function api_acceptPrincipleProposal(proposalId) {
           break;
         }
       }
-      ApiJobs_appendRow_(ss, 'ChangeLog', res.change);
+      if (res.change) ApiJobs_appendRow_(ss, 'ChangeLog', res.change);
       var next = {};
       Object.keys(prop).forEach(function (k) { next[k] = prop[k]; });
       Object.keys(res.proposalPatch).forEach(function (k) { next[k] = res.proposalPatch[k]; });
       next.Rev = (Number(prop.Rev) || 0) + 1;
       ApiJobs_writeRow_(ss, 'Proposals', 'Proposal_ID', next, API_JOBS_PROPOSAL_WINDOW_ROWS);
-      return { data: { status: res.proposalPatch.Status, needsRelease: res.needsRelease, changeId: res.change.Change_ID } };
+      return { data: { status: res.proposalPatch.Status, needsRelease: res.needsRelease, changeId: res.change ? res.change.Change_ID : res.proposalPatch.Applied_Change_ID } };
     });
     if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };
     return out;

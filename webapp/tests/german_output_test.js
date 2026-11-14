@@ -59,6 +59,7 @@ const EXCEPTIONS = [
   ['server/research_core.js', 'not in the retrieved set', 'raw English `msg` of source_not_retrieved (machine text); `text_de` is German'],
   ['server/research_core.js', 'not verified by Crossref', 'raw English `msg` of doi_unverified (machine text); `text_de` is German'],
   ['server/research_core.js', 'touches the safety gate or nutrition bounds', 'raw English `msg` of needs_human_review (machine text); `text_de` is German'],
+  ['server/research_core.js', 'numbers not found in cited abstracts', 'raw English `msg` of proposal_numbers_unverified (machine text); `text_de` is German'],
   ['server/research_core.js', 'RuleParams not changed', 'raw English `msg` of params_followup (machine text); `text_de` is German'],
   ['server/research_core.js', 'question jobs not done', 'raw English `msg` of run_incomplete (machine text); `text_de` is German']
 ];
