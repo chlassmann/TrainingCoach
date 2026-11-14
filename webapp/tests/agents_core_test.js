@@ -86,7 +86,7 @@ test('valid draft: pending proposal, passed, no blocker, German summary, nothing
   assert.strictEqual(r.proposal.kind, 'daily_plan');
   assert.strictEqual(r.proposal.validation.passed, true, JSON.stringify(r.proposal.validation));
   assert.strictEqual(r.proposal.warnings.filter((/** @type {any} */ w) => w.severity === 'blocker').length, 0);
-  assert.ok(/^Tagesplan 2026-11-12/.test(r.proposal.summary_de));
+  assert.ok(/^Tagesplan 12\.11\.2026/.test(r.proposal.summary_de));
 });
 
 test('MIG-41 acceptance: corridor violation (week sum above corridor) reaches the inbox WITH a blocker warning, not dropped, not fixed', () => {

@@ -137,8 +137,8 @@ var ReviewCore = (function () {
 
   /** @param {{verdict:string, summary_de:string, findings:any[], downgraded:boolean}} r @param {string} base current Summary_DE @returns {string} */
   function reviewSummary(r, base) {
-    var head = r.verdict === 'reject' ? 'Plan konnte nicht geprüft werden (Reviewer: unbrauchbar). ' : r.verdict === 'revise' ? 'Reviewer: Nachbesserung empfohlen. ' : 'Reviewer: ohne Einwand. ';
-    return (head + (r.downgraded ? 'Kein Accept trotz Reviewer, weil die Regelprüfung fehlschlug. ' : '') + r.summary_de + ' | ' + base).slice(0, 600);
+    var head = r.verdict === 'reject' ? 'Plan konnte nicht geprüft werden (Prüfung: unbrauchbar). ' : r.verdict === 'revise' ? 'Prüfung: Nachbesserung empfohlen. ' : 'Prüfung: ohne Einwand. ';
+    return (head + (r.downgraded ? 'Keine Freigabe trotz Prüfung, weil die Regelprüfung fehlschlug. ' : '') + r.summary_de + ' | ' + base).slice(0, 600);
   }
 
   /**
@@ -422,6 +422,9 @@ var ReviewCore = (function () {
     return { ok: true, type: String(type), params: out };
   }
 
+  /** German display text of the machine keys in a report's `missing` list (the keys themselves stay English in the payload). */
+  var MISSING_DE = /** @type {Record<string,string>} */ ({ 'Is_Anchor exercises': 'Ankerübungen', 'anchor sets in the last 4 weeks': 'Ankersätze der letzten 4 Wochen', 'BodyMetrics rows': 'Körperdaten', 'Readiness rows': 'Readiness-Einträge' });
+
   /** Client view of a job (+ its proposal summary). No params, no payload text. @param {any} job @param {any} proposal row|null @returns {any} */
   function jobView(job, proposal) {
     var v = proposal ? parseProposal(proposal).validation : null;
@@ -459,7 +462,7 @@ var ReviewCore = (function () {
       var rep = pl.report && typeof pl.report === 'object' ? pl.report : null;
       return {
         id: id, kind: kind, summary: String(row.Summary_DE || ''), isRevision: !!pl.isRevision, readOnly: readOnly, acceptable: !readOnly && offered && v.passed !== false,
-        warnings: (v.warnings || []).slice(0, 8).map(function (/** @type {any} */ w) { return { text: String(w.text_de || w.msg || w.code || '') }; }),
+        warnings: (v.warnings || []).slice(0, 8).map(function (/** @type {any} */ w) { return { text: String(w.text_de || 'Hinweis ohne deutsche Beschreibung') }; }),
         review: {
           state: String(rv.state || 'not_needed'), verdict: verdict, offered: offered, downgraded: !!rv.downgraded, summary_de: String(rv.summary_de || ''),
           findings: (rv.findings || []).slice(0, 12).map(function (/** @type {any} */ f) { return { rule: String(f.rule || ''), severity: String(f.severity || ''), where: String(f.where || ''), fix: String(f.fix || '') }; })
@@ -469,7 +472,7 @@ var ReviewCore = (function () {
           weekStart: String(rep.week_start || ''), weekEnd: String(rep.week_end || ''), highlights: (rep.highlights_de || []).map(String),
           recommendations: (rep.recommendations || []).map(function (/** @type {any} */ x) { return { type: String(x.type || ''), target: String(x.target || ''), rationale: String(x.rationale || ''), needsUser: x.needs_user_decision === true }; }),
           nutrition: rep.nutrition_note ? { gain: numOrNull(rep.nutrition_note.gain_kg_per_week), within: rep.nutrition_note.within_target === true } : null,
-          missing: (pl.missing || []).map(String)
+          missing: (pl.missing || []).map(function (/** @type {any} */ k) { return Object.prototype.hasOwnProperty.call(MISSING_DE, String(k)) ? MISSING_DE[String(k)] : 'Weitere Daten'; })
         } : null
       };
     });
