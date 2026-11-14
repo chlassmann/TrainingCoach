@@ -101,19 +101,35 @@ test('prototype-like ids are plain ids', () => {
   assert.deepStrictEqual(r.delete, ['__proto__']);
 });
 
-test('parseSourceFileIds: drive: prefix, multi-id list, bare id, empty, malformed', () => {
+test('parseSourceFileIds: prefix (any case), multi-id list, bare id, empty, duplicates, whitespace', () => {
   const p = RC.parseSourceFileIds;
-  assert.deepStrictEqual(p('drive:1AbC_-x'), { ids: ['1AbC_-x'], malformed: false });
-  assert.deepStrictEqual(p('drive:A1,B2, C3'), { ids: ['A1', 'B2', 'C3'], malformed: false });
-  assert.deepStrictEqual(p('-leadingDash'), { ids: ['-leadingDash'], malformed: false });
-  assert.deepStrictEqual(p(''), { ids: [], malformed: false });
-  assert.deepStrictEqual(p(null), { ids: [], malformed: false });
-  assert.deepStrictEqual(p('drive:A1,,B2'), { ids: ['A1', 'B2'], malformed: true });
-  assert.deepStrictEqual(p('drive:A1;rm -rf'), { ids: [], malformed: true });
-  assert.strictEqual(p('x'.repeat(200)).malformed, true);
+  const ok = (/** @type {string[]} */ ids) => ({ ids, malformed: false });
+  const pick = (/** @type {any} */ v) => { const r = p(v); return { ids: r.ids, malformed: r.malformed }; };
+  assert.deepStrictEqual(pick('drive:1AbC_-x'), ok(['1AbC_-x']));
+  assert.deepStrictEqual(pick('Drive:A1'), ok(['A1']));
+  assert.deepStrictEqual(pick('drive:A1,B2, C3'), ok(['A1', 'B2', 'C3']));
+  assert.deepStrictEqual(pick('  drive:A1 , A1 '), ok(['A1']));
+  assert.deepStrictEqual(pick('-leadingDash'), ok(['-leadingDash']));
+  assert.deepStrictEqual(pick(''), ok([]));
+  assert.deepStrictEqual(pick('   '), ok([]));
+  assert.deepStrictEqual(pick(null), ok([]));
 });
 
-test('confirmationsFromBodyRows: only Source=screenshot, every listed id confirmed, malformed counted', () => {
+test('parseSourceFileIds: malformed values are flagged and hold every id-like substring', () => {
+  const p = RC.parseSourceFileIds;
+  for (const [v, held] of /** @type {Array<[string, string[]]>} */ ([
+    ['drive:A1,,B2', ['A1', 'B2']], ['drive:A1 B2', ['A1', 'B2']], ['drive:A1;B2', ['A1', 'B2']], ['drive:A,drive:B', ['A', 'B']],
+    ['drive:A1,bad id!', ['A1', 'bad', 'id']], ['https://drive.google.com/file/d/ABC123/view', ['https', 'google', 'com', 'file', 'd', 'ABC123', 'view']], ['drive:A1,', ['A1']]
+  ])) {
+    const r = p(v);
+    assert.strictEqual(r.malformed, true, v);
+    assert.deepStrictEqual(r.held, held, v);
+  }
+  assert.strictEqual(p('x'.repeat(130)).malformed, true);
+  assert.strictEqual(p('drive:' + 'a,'.repeat(100)).truncated, true);
+});
+
+test('confirmationsFromBodyRows: only Source=screenshot, every listed id confirmed, malformed rows reported', () => {
   const r = RC.confirmationsFromBodyRows([
     { Source: 'screenshot', Source_File_ID: 'drive:F1,F2', Date: '2026-11-06' },
     { Source: 'screenshot', Source_File_ID: ' F4 ', Date: '2026-11-07' },
@@ -125,16 +141,46 @@ test('confirmationsFromBodyRows: only Source=screenshot, every listed id confirm
   ]);
   assert.deepStrictEqual(r.confirmations, [
     { fileId: 'F1', confirmedIso: '2026-11-06' }, { fileId: 'F2', confirmedIso: '2026-11-06' }, { fileId: 'F4', confirmedIso: '2026-11-07' },
-    { fileId: 'F3', confirmedIso: null }, { fileId: 'F5', confirmedIso: null }]);
-  assert.strictEqual(r.malformed, 1);
+    { fileId: 'F3', confirmedIso: null }, { fileId: 'F5', confirmedIso: null }, { fileId: 'bad', confirmedIso: null }, { fileId: 'id', confirmedIso: null }]);
+  assert.deepStrictEqual(r.malformedRows, [{ index: 5, date: '2026-11-06' }]);
+  assert.strictEqual(r.blockAll, false);
 });
 
-test('end to end: multi-id package keeps all its images until confirmation + 14; orphan and malformed handled', () => {
-  const rows = [{ Source: 'screenshot', Source_File_ID: 'drive:I1,I2', Date: '2026-11-20' }, { Source: 'screenshot', Source_File_ID: 'drive:M1,bad id', Date: '2026-11-20' }];
+test('fail closed: files named in malformed values are KEPT although uploaded long ago', () => {
+  for (const v of ['drive:A1 B2', 'drive:A1;B2', 'drive:A,drive:B', 'https://drive.google.com/open?id=A&x=B', 'drive:A,B,']) {
+    const { confirmations } = RC.confirmationsFromBodyRows([{ Source: 'screenshot', Source_File_ID: v, Date: '2026-11-29' }]);
+    const named = confirmations.map((c) => c.fileId);
+    assert.ok(named.length >= 1, v);
+    const r = run(named.map((id) => f(id, '2020-01-01')).concat([f('orphan', '2020-01-01')]), confirmations);
+    assert.deepStrictEqual(r.delete, ['orphan'], v);
+  }
+  const ok = RC.confirmationsFromBodyRows([{ Source: 'screenshot', Source_File_ID: 'Drive:A1', Date: '2026-11-29' }]).confirmations;
+  assert.deepStrictEqual(run([f('A1', '2020-01-01')], ok).delete, []); // confirmed yesterday
+});
+
+test('truncated value (length at the writer cap): blockAll, the run deletes nothing', () => {
+  const v = 'drive:' + 'A'.repeat(33) + ',' + 'B'.repeat(33) + ',' + 'C'.repeat(33) + ',' + 'D'.repeat(100);
+  const r = RC.confirmationsFromBodyRows([{ Source: 'screenshot', Source_File_ID: v, Date: '2026-11-29' }]);
+  assert.strictEqual(r.blockAll, true);
+  const sel = RC.selectExpired({ files: [f('old', '2020-01-01')], screensFolderId: S, confirmations: r.confirmations, todayIso: '2026-11-30', blockAll: r.blockAll });
+  assert.deepStrictEqual(sel.delete, []);
+  assert.ok(sel.error);
+  assert.strictEqual(sel.keep[0].reason, 'blocked');
+});
+
+test('shared id in two packages: the later confirmation wins; a malformed holder wins over a good date', () => {
+  const rows = [{ Source: 'screenshot', Source_File_ID: 'drive:S1', Date: '2026-11-01' }, { Source: 'screenshot', Source_File_ID: 'drive:S1,S2', Date: '2026-11-25' }];
   const { confirmations } = RC.confirmationsFromBodyRows(rows);
-  const files = [f('I1', '2026-11-01'), f('I2', '2026-11-01'), f('orphan', '2026-11-01'), f('M1', '2026-11-01')];
-  const r = run(files, confirmations); // today 2026-11-30
-  assert.deepStrictEqual(r.delete, ['orphan']); // I1/I2 confirmed 10 days ago, M1 withheld (malformed), orphan = never-confirmed rule
+  assert.deepStrictEqual(run([f('S1', '2026-10-01'), f('S2', '2026-10-01')], confirmations).delete, []);
+  const mixed = RC.confirmationsFromBodyRows([{ Source: 'screenshot', Source_File_ID: 'drive:S1', Date: '2026-10-01' }, { Source: 'screenshot', Source_File_ID: 'drive:S1;x', Date: '2026-10-01' }]).confirmations;
+  assert.deepStrictEqual(run([f('S1', '2026-10-01')], mixed).delete, []);
+});
+
+test('end to end: multi-id package keeps all its images until confirmation + 14; orphan follows upload + 14', () => {
+  const rows = [{ Source: 'screenshot', Source_File_ID: 'drive:I1,I2', Date: '2026-11-20' }];
+  const { confirmations } = RC.confirmationsFromBodyRows(rows);
+  const files = [f('I1', '2026-11-01'), f('I2', '2026-11-01'), f('orphan', '2026-11-01')];
+  assert.deepStrictEqual(run(files, confirmations).delete, ['orphan']); // today 2026-11-30
   assert.strictEqual(run(files, confirmations, '2026-12-04').delete.sort().join(), 'I1,I2,orphan');
 });
 
@@ -171,6 +217,23 @@ test('adapter with a stub Drive: trashes only the due file of the folder, one fa
   const dry = ctx.ApiRetention_apply_(folder, [], '2026-11-30', true);
   assert.strictEqual(dry.due, 3);
   assert.deepStrictEqual(trashed, []);
+});
+
+test('adapter: blockAll reaches the core, nothing is trashed, error is surfaced', () => {
+  /** @type {string[]} */ const trashed = [];
+  let listed = false;
+  let parentGiven = false;
+  const file = {
+    getId: () => 'old', getDateCreated: () => new Date('2020-01-01T12:00:00Z'), setTrashed: () => { trashed.push('old'); },
+    getParents: () => ({ hasNext: () => !parentGiven, next: () => { parentGiven = true; return { getId: () => S }; } })
+  };
+  const ctx = vm.createContext({ RetentionCore: RC, console, Session: { getScriptTimeZone: () => 'UTC' },
+    Utilities: { formatDate: (/** @type {Date} */ d) => d.toISOString().slice(0, 10) }, DriveApp: { getFileById: () => file } });
+  vm.runInContext(src, ctx);
+  const folder = { getId: () => S, getName: () => 'screens', getFiles: () => ({ hasNext: () => !listed, next: () => { listed = true; return file; } }) };
+  const res = ctx.ApiRetention_apply_(folder, [], '2026-11-30', false, true);
+  assert.deepStrictEqual(trashed, []);
+  assert.ok(res.error);
 });
 
 test('RetentionCore ships as RetentionCore.gs in the build', () => {

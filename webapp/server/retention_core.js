@@ -7,7 +7,10 @@
  * Rule (02 section 5, retention period RETENTION_DAYS = 14 per D108):
  *   - file referenced by a confirmed package (BodyMetrics.Source = screenshot, Source_File_ID): expires RETENTION_DAYS after the confirmation,
  *     but never earlier than RETENTION_DAYS after the upload (anchor = later of confirmation date and upload date);
- *   - every other file (never confirmed, AG-09 result JSON, second/third image of a package): RETENTION_DAYS after the upload.
+ *   - every id listed in a confirmed package counts (MIG-44 writes `drive:<id>[,<id>]`); every other file (never confirmed, orphan of an upload race,
+ *     AG-09 result JSON): RETENTION_DAYS after the upload.
+ *   - fail closed: a package row whose Source_File_ID or Date cannot be read holds every id-like substring of that row; a value as long as the writer's
+ *     200-character cap may be cut mid-id, so the whole run deletes nothing (`blockAll`).
  * Safety: a missing/invalid/future date keeps the file; a file whose parent is not the screens folder is never selected.
  * Day granularity: dates are yyyy-mm-dd (a longer ISO timestamp is cut to its date). The file is due on day anchor + RETENTION_DAYS (boundary day included).
  */
@@ -29,7 +32,7 @@ var RetentionCore = (function () {
   /**
    * @typedef {{id:string, createdIso?:string|null, parentIds?:string[]}} ScreenFile
    * @typedef {{fileId:string, confirmedIso?:string|null}} Confirmation
-   * @param {{files:ScreenFile[], screensFolderId:string, confirmations?:Confirmation[], todayIso:string, days?:number}} input
+   * @param {{files:ScreenFile[], screensFolderId:string, confirmations?:Confirmation[], todayIso:string, days?:number, blockAll?:boolean}} input
    * @returns {{delete:string[], keep:Array<{id:string, reason:string}>, error?:string}}
    */
   function selectExpired(input) {
@@ -38,6 +41,11 @@ var RetentionCore = (function () {
     var days = input && input.days !== undefined ? input.days : RETENTION_DAYS;
     var todayN = dayNumber(input && input.todayIso);
     var files = input && Array.isArray(input.files) ? input.files : [];
+    if (input && input.blockAll) {
+      out.error = 'Gesperrt: ein Source_File_ID-Wert ist möglicherweise abgeschnitten.';
+      files.forEach(function (f) { out.keep.push({ id: String(f && f.id), reason: 'blocked' }); });
+      return out;
+    }
     if (todayN === null || !input.screensFolderId || typeof days !== 'number' || !isFinite(days) || days < 1 || Math.floor(days) !== days) {
       out.error = 'Eingabe ungültig (Datum, Ordner oder Frist).';
       files.forEach(function (f) { out.keep.push({ id: String(f && f.id), reason: 'input_invalid' }); });
@@ -70,41 +78,53 @@ var RetentionCore = (function () {
     return out;
   }
 
+  var ID_TOKEN = /^[A-Za-z0-9_-]{1,128}$/;
+  var VALUE_CAP = 200; // ApiCore.safeText cap of the writer (screens_core.js): a value this long may have lost the end of its last id
+
   /**
    * BodyMetrics.Source_File_ID of MIG-44: `drive:<id>[,<id>[,<id>]]` (all image ids of a package); a bare `<id>` is still accepted.
-   * @param {unknown} v @returns {{ids:string[], malformed:boolean}} ids = tokens that look like a Drive id; malformed = any token invalid (empty, odd characters, too long)
+   * Strict: ids separated by commas only, one optional `drive:` prefix (any case). Anything else is `malformed`; then `held` lists every id-like substring
+   * (maximal run of [A-Za-z0-9_-], without the word "drive") so a pasted URL or a mangled list still protects its files.
+   * @param {unknown} v @returns {{ids:string[], malformed:boolean, truncated:boolean, held:string[]}}
    */
   function parseSourceFileIds(v) {
-    var s = String(v === undefined || v === null ? '' : v).trim();
-    if (s.indexOf('drive:') === 0) s = s.slice(6);
-    if (!s) return { ids: [], malformed: false };
+    var raw = String(v === undefined || v === null ? '' : v);
+    var s = raw.trim();
+    var truncated = raw.length >= VALUE_CAP;
+    /** @type {string[]} */ var held = [];
+    (s.match(/[A-Za-z0-9_-]+/g) || []).forEach(function (t) { if (t.toLowerCase() !== 'drive' && held.indexOf(t) < 0) held.push(t); });
+    if (/^drive:/i.test(s)) s = s.slice(6);
+    if (!s) return { ids: [], malformed: false, truncated: false, held: [] };
     /** @type {string[]} */ var ids = [];
-    var malformed = false;
+    var malformed = truncated;
     s.split(',').forEach(function (t) {
       t = t.trim();
-      if (/^[A-Za-z0-9_-]{1,128}$/.test(t)) ids.push(t); else malformed = true;
+      if (ID_TOKEN.test(t) && t.toLowerCase() !== 'drive') { if (ids.indexOf(t) < 0) ids.push(t); } else malformed = true;
     });
-    return { ids: ids, malformed: malformed };
+    return { ids: ids, malformed: malformed, truncated: truncated, held: held };
   }
 
   /**
    * Confirmations from BodyMetrics rows (objects keyed by header): only Source = screenshot with a Source_File_ID count; every listed id is confirmed by that package;
-   * the confirmation date is the row's `Date`. Superseded rows still count (the package was confirmed once). A value with an invalid token is counted in `malformed`
-   * and its valid-looking ids are NOT released to the upload rule (their confirmation date is withheld, so selectExpired keeps them).
-   * @param {Array<Object<string, any>>} rows @returns {{confirmations:Confirmation[], malformed:number}}
+   * the confirmation date is the row's `Date`. Superseded rows still count (the package was confirmed once). A malformed value is reported in `malformedRows`
+   * (row index in `rows` and its Date) and ALL its id-like substrings are held (confirmedIso null, so selectExpired keeps them); `blockAll` when a value looks truncated.
+   * @param {Array<Object<string, any>>} rows @returns {{confirmations:Confirmation[], malformedRows:Array<{index:number, date:string}>, blockAll:boolean}}
    */
   function confirmationsFromBodyRows(rows) {
     /** @type {Confirmation[]} */
     var out = [];
-    var malformed = 0;
-    (Array.isArray(rows) ? rows : []).forEach(function (r) {
+    /** @type {Array<{index:number, date:string}>} */
+    var bad = [];
+    var blockAll = false;
+    (Array.isArray(rows) ? rows : []).forEach(function (r, index) {
       if (!r || String(r.Source).trim() !== 'screenshot') return;
       var p = parseSourceFileIds(r.Source_File_ID);
-      if (p.malformed) malformed++;
+      if (p.truncated) blockAll = true;
+      if (p.malformed) bad.push({ index: index, date: typeof r.Date === 'string' ? r.Date : '?' });
       var date = !p.malformed && typeof r.Date === 'string' ? r.Date : null;
-      p.ids.forEach(function (id) { out.push({ fileId: id, confirmedIso: date }); });
+      (p.malformed ? p.held : p.ids).forEach(function (id) { out.push({ fileId: id, confirmedIso: date }); });
     });
-    return { confirmations: out, malformed: malformed };
+    return { confirmations: out, malformedRows: bad, blockAll: blockAll };
   }
 
   return { RETENTION_DAYS: RETENTION_DAYS, dayNumber: dayNumber, selectExpired: selectExpired, parseSourceFileIds: parseSourceFileIds, confirmationsFromBodyRows: confirmationsFromBodyRows };
