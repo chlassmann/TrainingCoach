@@ -251,6 +251,21 @@ test('tick: thrown runner error is a transient failure; lock busy = no claim; em
   assert.strictEqual(e.state.jobs[0].Status, 'failed');
 });
 
+test('tick: an exhausted job calls io.onExhausted once (the follow-up must not break the tick when it throws)', () => {
+  const ex = Object.assign(queued('J4'), { Attempts: 3, Max_Attempts: 3 });
+  const seen = /** @type {string[]} */ ([]);
+  const f = fake([ex]);
+  /** @type {any} */ (f.io).onExhausted = (/** @type {any} */ j) => { seen.push(String(j.Job_ID)); };
+  assert.strictEqual(AgentsCore.tick(f.io).outcome, 'exhausted');
+  assert.deepStrictEqual(seen, ['J4']);
+  const g = fake([Object.assign(queued('J5'), { Attempts: 3, Max_Attempts: 3 })]);
+  /** @type {any} */ (g.io).onExhausted = () => { throw new Error('enqueue failed'); };
+  assert.strictEqual(AgentsCore.tick(g.io).outcome, 'exhausted');
+  const h = fake([queued('J6')]); let called = 0;
+  /** @type {any} */ (h.io).onExhausted = () => { called++; };
+  AgentsCore.tick(h.io); assert.strictEqual(called, 0, 'a normal run does not trigger it');
+});
+
 // ---------- executeJob ----------
 
 /** @param {any} over @returns {any} */

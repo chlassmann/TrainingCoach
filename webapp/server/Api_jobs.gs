@@ -241,7 +241,8 @@ function ApiJobs_io_(ss) {
     readJob: function (id) { var j = ApiJobs_readJobs_(ss).filter(function (x) { return String(x.Job_ID) === String(id); }); return j.length ? j[0] : null; },
     writeJob: function (row) { ApiJobs_writeJob_(ss, row); },
     nowMs: function () { return Date.now(); },
-    run: function (job) { return AgentsCore.executeJob(job, env); }
+    run: function (job) { return AgentsCore.executeJob(job, env); },
+    onExhausted: function (job) { ResearchCore.exhaustedFollowUp(job, env.enqueueJob); } // time-limit kill on the last attempt: the report must still be queued
   };
 }
 

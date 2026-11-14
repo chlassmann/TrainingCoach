@@ -390,7 +390,7 @@ test('gap 5: accept crash between "append new version" and "supersede old" is de
   const o = /** @type {any} */ (R.acceptPrinciple(row, other, ctx, safeText)); assert.ok(!o.ok && o.code === 'STALE' && /mehrere/i.test(o.msg));
 });
 test('gap 6a: force re-run reuses a question already done in the same month with the same window (no second paid run)', () => {
-  const prev = { Op_ID: 'res-RES-2026-11-02-q-Q_volume', Job_ID: 'res-RES-2026-11-02-q-Q_volume', Status: 'done', Result_Ref: JSON.stringify({ q: 'Q_volume', c: 'proposal', p: 'PR_x', w: '2026-10-06', f: 4, s: 2 }) };
+  const prev = { Op_ID: 'res-RES-2026-11-02-q-Q_volume', Job_ID: 'res-RES-2026-11-02-q-Q_volume', Status: 'done', Result_Ref: JSON.stringify({ q: 'Q_volume', c: 'proposal', p: 'PR_x', w: '2026-10-06', cap: 0, lq: 0, f: 4, s: 2 }) };
   const e = makeEnv({ listJobs: () => [prev] });
   const r = R.executeJob(job({ runId: 'RES-2026-11-14-ab1', queryId: 'Q_volume', n: 1, of: 1 }, 'res-RES-2026-11-14-ab1-q-Q_volume'), e.env, PERMANENT);
   assert.ok(r.ok); assert.strictEqual(e.t.llm.length, 0); assert.strictEqual(e.t.fetched.length, 0); assert.strictEqual(e.t.proposals.length, 0);
@@ -402,6 +402,35 @@ test('gap 6a: force re-run reuses a question already done in the same month with
   R.executeJob(job({ runId: 'RES-2026-11-14-ab1', queryId: 'Q_volume' }, 'res-RES-2026-11-14-ab1-q-Q_volume'), lastMonth.env, PERMANENT); assert.ok(lastMonth.t.llm.length > 0, 'other month: no reuse');
   const normal = makeEnv({ listJobs: () => [] }); const nr = R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1 }, 'res-RES-2026-11-14-q-Q_volume'), normal.env, PERMANENT);
   assert.strictEqual(JSON.parse(/** @type {any} */ (nr).resultRef).w, '2026-10-06'); // the window is stored for later reuse checks
+});
+test('review #1: a low-quality, capped, unknown or flag-less earlier result is NOT reused (the retry must clear the blocker)', () => {
+  const mk = (/** @type {any} */ extra) => ({ Op_ID: 'res-RES-2026-11-02-q-Q_volume', Job_ID: 'res-RES-2026-11-02-q-Q_volume', Status: 'done', Result_Ref: JSON.stringify(Object.assign({ q: 'Q_volume', c: 'no_change', w: '2026-10-06', cap: 0, lq: 0 }, extra)) });
+  for (const extra of [{ lq: 1 }, { cap: 1 }, { c: 'unknown' }, { cap: undefined }, { lq: undefined }]) {
+    const e = makeEnv({ listJobs: () => [mk(extra)] });
+    R.executeJob(job({ runId: 'RES-2026-11-14-ab1', queryId: 'Q_volume' }, 'res-RES-2026-11-14-ab1-q-Q_volume'), e.env, PERMANENT);
+    assert.ok(e.t.llm.length > 0, 'must re-run: ' + JSON.stringify(extra));
+  }
+  const ok = makeEnv({ listJobs: () => [mk({})] });
+  R.executeJob(job({ runId: 'RES-2026-11-14-ab1', queryId: 'Q_volume' }, 'res-RES-2026-11-14-ab1-q-Q_volume'), ok.env, PERMANENT); assert.strictEqual(ok.t.llm.length, 0);
+});
+test('review #2: an exhausted question job (killed by the Apps Script time limit, never returned) enqueues the final report via the tick hook', () => {
+  const enq = /** @type {any[]} */ ([]);
+  const e = (/** @type {any} */ p) => ({ Type: 'research_run', Job_ID: 'j', Params_Json: JSON.stringify(p) });
+  R.exhaustedFollowUp(e({ runId: 'RES-2026-11-14', queryId: 'Q1', n: 2, of: 2 }), (/** @type {string} */ t, /** @type {any} */ p, /** @type {string} */ o) => enq.push([t, p, o]));
+  assert.deepStrictEqual(enq, [['research_run', { runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done']]);
+  R.exhaustedFollowUp(e({ runId: 'RES-2026-11-14', queryId: 'Q1', n: 1, of: 2 }), () => { throw new Error('not the last question'); });
+  R.exhaustedFollowUp({ Type: 'daily_plan', Params_Json: '{}' }, () => { throw new Error('other job type'); });
+  R.exhaustedFollowUp(e({ runId: 'RES-2026-11-14', final: true }), () => { throw new Error('final job'); });
+});
+test('review #3: evidence rows carry the job-owned proposal id so the adapter can rewrite rows of an aborted earlier attempt', () => {
+  const a = makeEnv(); R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1 }, 'res-RES-2026-11-14-q-Q_volume'), a.env, PERMANENT);
+  assert.ok(a.t.evidence.length && a.t.evidence.every((/** @type {any} */ x) => x._ownProposalId === 'PR_res-RES-2026-11-14-q-Q_volume'));
+});
+test('review #5: repair does not write a second ChangeLog row when the first one already exists (ctx.loggedChangeId)', () => {
+  const row = rowOf(makeProposal(principle));
+  const first = /** @type {any} */ (R.acceptPrinciple(row, [principle], { nowIso: 'n', today: '2026-11-14', changeId: 'CH_1' }, safeText));
+  const r = /** @type {any} */ (R.acceptPrinciple(row, [Object.assign({}, principle, { Status: 'superseded' }), Object.assign({}, first.newPrinciple, { Version: '3' })], { nowIso: 'n', today: '2026-11-14', changeId: 'CH_2', loggedChangeId: 'CH_1' }, safeText));
+  assert.ok(r.ok && r.repaired && r.change === null && r.proposalPatch.Applied_Change_ID === 'CH_1' && r.proposalPatch.Status === 'accepted');
 });
 test('gap 6b: EvidenceLog ids differ for long refs that share a prefix, and stay stable', () => {
   const a = R.evidenceId('2026-11', 'Q_volume', 'DOI:10.1016/j.very-long-publisher-prefix/abcdefghijklmnop.1');

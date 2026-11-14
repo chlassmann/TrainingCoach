@@ -40,8 +40,17 @@ Zusätzlich zu den Punkten oben, nach dem Hochladen aller `dist/*.gs`:
 19. **`force`-Neustart im selben Monat**: Nach einem vollständigen Lauf Cycle `Last_Evidence_Review` auf das alte Datum zurücksetzen (gleiches Suchfenster), `api_startResearch({"force":true})`. Erwartung: Frage-Jobs `done` ohne neue `LlmUsage`-Zeilen und ohne neuen Vorschlag; `Result_Ref` enthält `"reused":1`. Ein anderes Fenster oder ein gedeckelter Lauf wird neu bezahlt.
 20. **Gedeckelter Lauf**: Bericht nennt die betroffenen Fragen (`counts.cappedQueries`), auch wenn nur Europe PMC (`hitCount` über 50) zu viele Treffer liefert.
 
+21. **Zeitlimit-Abbruch der letzten Frage**: Nicht gezielt auslösbar. Erwartung, falls der Frage-Job `failed` mit Attempts = Max_Attempts endet, ohne dass er zurückkehrte (Apps-Script-Zeitlimit): der nächste Worker-Tick legt trotzdem den Abschluss-Job `res-…-done` an (Hook `onExhausted`).
+22. **Abgebrochener Frage-Schritt vor dem Proposal**: Nicht gezielt auslösbar. Falls `EvidenceLog`-Zeilen eine `Proposal_ID` tragen, die in `Proposals` fehlt, schreibt ein erneuter Lauf derselben Frage sie um (leer oder die neue ID).
+23. **Annehmen nach Abbruch, ChangeLog**: Beim Fortsetzen (Check 18) entsteht keine zweite `ChangeLog`-Zeile für denselben Vorschlag; `Applied_Change_ID` zeigt auf die vorhandene.
+
 ## Bekannte Lücken (bewusst nicht behoben)
 - Läuft der Abschluss-Job parallel zu einem noch laufenden Frage-Job (die letzte Frage endet vor einer anderen), meldet er „unvollständig“ (Fenster bleibt unverändert) und wird nicht aktualisiert: Lauf mit `force` wiederholen (fertige Fragen werden dank Wiederverwendung nicht neu bezahlt).
 - `Watch_Count` zählt das Maximum je Prinzip und wird beim Annehmen nicht zurückgesetzt; ausgeschlossene Studien werden im Folgelauf erneut gesichtet. Zurückgestellt: braucht den `adopted`-Übergang samt Oberfläche und einen Schreibpfad auf `EvidenceLog`, beides nur live prüfbar.
 - Die Zahlenprüfung des Vorschlagstexts warnt nur (`warn`), blockiert nicht; ausgeschriebene Zahlen („vierzehn“) werden nicht geprüft.
 - Ein Ergebnis mit `cap` wird bei `force` bewusst neu bezahlt (die Suche soll enger gefasst werden). Eine Frage, die der Code-Fix als wiederverwendbar erkennt, braucht denselben Suchfenster-Beginn (`w` in `Result_Ref`); Läufe vor diesem Fix haben keinen und werden neu bezahlt.
+- Ein Frage-Schritt, der nach dem Schreiben der EvidenceLog-Zeilen, aber vor dem Proposal abbricht, sichtet bei der Wiederholung erneut und bezahlt Screening und Synthese ein zweites Mal (begrenzt: ein Wiederholungsversuch, Fenster nur zwischen den beiden Schreibvorgängen). Verwaiste `Proposal_ID` werden umgeschrieben (Check 22), die Kosten nicht vermieden.
+- Alte `Evidence_ID`-Muster (vor MIG-42-Nachbesserung, ohne Hash) sind nicht mit den neuen identisch: ein `force`-Neustart im selben Monat legt für dieselben Studien einmalig zweite Zeilen an. Nicht bereinigt.
+- Europe PMC `hitCount` über 50 ohne `SRC`-Filter ist Rauschen (Preprints, Patente, Agrar usw.) und löst den Deckel (`cap`) aus, obwohl PubMed vollständig war. Suche mit `SRC:MED` im `EPMC:`-Text enger fassen.
+- `Result_Ref` wird auf 480 Zeichen gekürzt (`encodeResult`); lange `sum`-Texte werden abgeschnitten. Eine wiederverwendete Frage (`reused`) nennt die Proposal-ID des alten Laufs, nicht des neuen.
+- Die Zahlenprüfung vergleicht als Teilstring: „27“ gilt als belegt, wenn „127“ im Abstract steht. Nur Warnung, daher bewusst belassen.
