@@ -80,7 +80,7 @@ function ApiResearch_appendEvidence_(ss, rows) {
     ApiJobs_readTable_(sh, API_RESEARCH_EVIDENCE_ROWS).rows.forEach(function (r) { have[String(r.Evidence_ID)] = true; });
     var fresh = [];
     rows.forEach(function (r) {
-      var id = 'EV_' + String(r.Review_Month) + '_' + String(r.Query_ID) + '_' + String(r.Source_Ref).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 40);
+      var id = ResearchCore.evidenceId(String(r.Review_Month), String(r.Query_ID), String(r.Source_Ref)); // hash of the full ref: long DOIs no longer collide
       if (have[id]) return;
       have[id] = true;
       var o = Object.assign({}, r, { Evidence_ID: id });
@@ -164,9 +164,11 @@ function api_acceptPrincipleProposal(proposalId) {
       var now = new Date().toISOString();
       var res = ResearchCore.acceptPrinciple(prop, pt.rows, { nowIso: now, today: ApiJobs_todayIso_(), changeId: 'CH_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1e6).toString(36) }, ApiCore.safeText);
       if (!res.ok) return { err: { code: res.code, msg: res.msg } };
-      if (res.newPrinciple) { // order: Principles first (a crash then shows as "veraltet" on retry, never as a second version), proposal status last
-        var header = pt.header;
-        Api_append_(psh, [header.map(function (h) { var v = res.newPrinciple[h]; return v === undefined ? '' : v; })], 'Principles', header);
+      // order: new version first, then supersede the old one, ChangeLog, proposal status last. A crash in between leaves two `current` rows; the next tap on the SAME proposal
+      // finishes the job (ResearchCore.acceptPrinciple `repaired`: no third version) instead of writing again.
+      var header = pt.header;
+      if (res.newPrinciple) Api_append_(psh, [header.map(function (h) { var v = res.newPrinciple[h]; return v === undefined ? '' : v; })], 'Principles', header);
+      if (res.supersede) {
         for (var i = pt.rows.length - 1; i >= 0; i--) {
           if (String(pt.rows[i].Principle_ID) !== res.supersede.Principle_ID || Number(pt.rows[i].Version) !== res.supersede.Version) continue;
           var rowNo = pt.firstRow + i;

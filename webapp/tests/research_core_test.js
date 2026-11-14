@@ -343,5 +343,81 @@ test('buildReport: low-quality warning when > 20 % of the claims were dropped', 
   assert.ok(rep.warnings.some((/** @type {any} */ w) => w.code === 'low_quality')); assert.ok(/beobachten|Beobachtung/.test(rep.payload.lines_de[0] + rep.summary_de));
 });
 
+// ---------- MIG-42 review gaps (fixes) ----------
+const downCrossref = () => ({ fetchCrossrefAll: (/** @type {string[]} */ urls) => urls.map(() => ({ status: 503, body: '' })) });
+test('gap 1: a question job that failed for good (transient, attempts used up) still enqueues the final report', () => {
+  const down = makeEnv(downCrossref());
+  const j = Object.assign(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1 }, 'res-RES-2026-11-14-q-Q_volume'), { Attempts: 3, Max_Attempts: 3 });
+  const r = R.executeJob(j, down.env, PERMANENT);
+  assert.ok(!r.ok && !r.permanent); assert.strictEqual(down.t.enq.length, 1); assert.strictEqual(down.t.enq[0].op, 'res-RES-2026-11-14-done');
+  const again = makeEnv(downCrossref());
+  R.executeJob(Object.assign({}, j, { Attempts: 1 }), again.env, PERMANENT);
+  assert.strictEqual(again.t.enq.length, 0, 'attempts left: no final yet');
+});
+test('gap 2: evidence is written BEFORE the proposal, so a retry that finds the proposal never misses rows; retry returns the stored counts', () => {
+  const order = /** @type {string[]} */ ([]);
+  /** @type {any} */ const a = makeEnv({ appendProposal: (/** @type {any} */ r) => { order.push('proposal'); a.t.proposals.push(r); return { appended: true }; }, appendEvidence: (/** @type {any[]} */ rows) => { order.push('evidence'); a.t.evidence = a.t.evidence.concat(rows); } });
+  const r = R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1 }, 'res-RES-2026-11-14-q-Q_volume'), a.env, PERMANENT);
+  assert.ok(r.ok); assert.deepStrictEqual(order, ['evidence', 'proposal']);
+  assert.ok(a.t.evidence.every((/** @type {any} */ e) => e.Proposal_ID === a.t.proposals[0].Proposal_ID));
+  const first = JSON.parse(/** @type {any} */ (r).resultRef);
+  const b = makeEnv({ findProposalByJob: () => a.t.proposals[0] });
+  const r2 = R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1 }, 'res-RES-2026-11-14-q-Q_volume'), b.env, PERMANENT);
+  const second = JSON.parse(/** @type {any} */ (r2).resultRef);
+  assert.strictEqual(second.s, first.s); assert.strictEqual(second.f, first.f); assert.strictEqual(second.du, first.du); assert.strictEqual(b.t.llm.length, 0);
+});
+test('gap 4: numbers in proposed_text / rationale_de must come from the cited abstracts or the current principle text (warning, never silent)', () => {
+  const body = (/** @type {string} */ text, /** @type {string} */ why) => ({ findings: [finding('Plus 0,5 cm Wachstum.', ['PMID:111', 'PMID:222'], 'B')], conclusion: 'change', proposal: { kind: 'principle_text', proposed_text: text, rationale_de: why, source_ids: ['PMID:111', 'PMID:222'], grade: 'B' } });
+  const bad = R.gateSynthesis(body('Mindestens 27 Sätze pro Woche.', 'Studie zeigt 9,9 cm.'), pool3([]), { principleText: principle.Text_DE }); assert.ok(bad.proposal);
+  assert.deepStrictEqual(bad.proposal.unmatchedNumbers.slice().sort(), ['27', '9.9']);
+  const good = R.gateSynthesis(body('Mindestens 0,5 cm mehr.', 'In 40 trainierten Männern über 12 Wochen.'), pool3([]), { principleText: principle.Text_DE }); assert.deepStrictEqual(good.proposal.unmatchedNumbers, []);
+  const fromPrinciple = R.gateSynthesis(body('Wie bisher 12 Sätze.', 'x'), pool3([]), { principleText: 'Bis 12 Sätze' }); assert.deepStrictEqual(fromPrinciple.proposal.unmatchedNumbers, []);
+  const p = R.buildPrincipleProposal({ runId: 'RES-2026-11-14', query, principle, gated: bad, pool: pool3([]), since: '2026-10-06' });
+  const w = p.warnings.find((/** @type {any} */ x) => x.code === 'proposal_numbers_unverified'); assert.ok(w && w.severity === 'warn' && /27/.test(w.text_de));
+  assert.ok(!makeProposal(principle).warnings.some((/** @type {any} */ x) => x.code === 'proposal_numbers_unverified'));
+});
+test('gap 5: accept crash between "append new version" and "supersede old" is detected and repaired, never a third version', () => {
+  const row = rowOf(makeProposal(principle));
+  const ctx = { nowIso: 'n', today: '2026-11-14', changeId: 'CH_9' };
+  const first = /** @type {any} */ (R.acceptPrinciple(row, [principle], ctx, safeText)); assert.ok(first.ok && first.newPrinciple);
+  const crashed = [principle, Object.assign({}, first.newPrinciple, { Version: '3' })]; // new row appended, old one still current
+  const r = /** @type {any} */ (R.acceptPrinciple(row, crashed, ctx, safeText));
+  assert.ok(r.ok && !r.newPrinciple && r.repaired === true); assert.deepStrictEqual(r.supersede, { Principle_ID: 'PRI_volume', Version: 2 });
+  assert.strictEqual(r.proposalPatch.Status, 'accepted');
+  const half = /** @type {any} */ (R.acceptPrinciple(row, [Object.assign({}, principle, { Status: 'superseded' }), Object.assign({}, first.newPrinciple, { Version: '3' })], ctx, safeText)); // crash after supersede, before ChangeLog/status
+  assert.ok(half.ok && half.repaired && !half.supersede && half.proposalPatch.Status === 'accepted');
+  const other = [principle, Object.assign({}, first.newPrinciple, { Version: '3', Text_DE: 'fremd' })];
+  const o = /** @type {any} */ (R.acceptPrinciple(row, other, ctx, safeText)); assert.ok(!o.ok && o.code === 'STALE' && /mehrere/i.test(o.msg));
+});
+test('gap 6a: force re-run reuses a question already done in the same month with the same window (no second paid run)', () => {
+  const prev = { Op_ID: 'res-RES-2026-11-02-q-Q_volume', Job_ID: 'res-RES-2026-11-02-q-Q_volume', Status: 'done', Result_Ref: JSON.stringify({ q: 'Q_volume', c: 'proposal', p: 'PR_x', w: '2026-10-06', f: 4, s: 2 }) };
+  const e = makeEnv({ listJobs: () => [prev] });
+  const r = R.executeJob(job({ runId: 'RES-2026-11-14-ab1', queryId: 'Q_volume', n: 1, of: 1 }, 'res-RES-2026-11-14-ab1-q-Q_volume'), e.env, PERMANENT);
+  assert.ok(r.ok); assert.strictEqual(e.t.llm.length, 0); assert.strictEqual(e.t.fetched.length, 0); assert.strictEqual(e.t.proposals.length, 0);
+  const res = JSON.parse(/** @type {any} */ (r).resultRef); assert.strictEqual(res.c, 'proposal'); assert.strictEqual(res.reused, 1); assert.strictEqual(res.p, 'PR_x');
+  assert.strictEqual(e.t.enq.length, 1); // last question: final still enqueued
+  const other = makeEnv({ listJobs: () => [Object.assign({}, prev, { Result_Ref: JSON.stringify({ q: 'Q_volume', c: 'proposal', w: '2026-09-01' }) })] });
+  R.executeJob(job({ runId: 'RES-2026-11-14-ab1', queryId: 'Q_volume' }, 'res-RES-2026-11-14-ab1-q-Q_volume'), other.env, PERMANENT); assert.ok(other.t.llm.length > 0, 'other window: no reuse');
+  const lastMonth = makeEnv({ listJobs: () => [Object.assign({}, prev, { Op_ID: 'res-RES-2026-10-30-q-Q_volume' })] });
+  R.executeJob(job({ runId: 'RES-2026-11-14-ab1', queryId: 'Q_volume' }, 'res-RES-2026-11-14-ab1-q-Q_volume'), lastMonth.env, PERMANENT); assert.ok(lastMonth.t.llm.length > 0, 'other month: no reuse');
+  const normal = makeEnv({ listJobs: () => [] }); const nr = R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1 }, 'res-RES-2026-11-14-q-Q_volume'), normal.env, PERMANENT);
+  assert.strictEqual(JSON.parse(/** @type {any} */ (nr).resultRef).w, '2026-10-06'); // the window is stored for later reuse checks
+});
+test('gap 6b: EvidenceLog ids differ for long refs that share a prefix, and stay stable', () => {
+  const a = R.evidenceId('2026-11', 'Q_volume', 'DOI:10.1016/j.very-long-publisher-prefix/abcdefghijklmnop.1');
+  const b = R.evidenceId('2026-11', 'Q_volume', 'DOI:10.1016/j.very-long-publisher-prefix/abcdefghijklmnop.2');
+  assert.notStrictEqual(a, b); assert.strictEqual(a, R.evidenceId('2026-11', 'Q_volume', 'DOI:10.1016/j.very-long-publisher-prefix/abcdefghijklmnop.1'));
+  assert.ok(/^EV_2026-11_Q_volume_[A-Za-z0-9._-]+$/.test(a) && a.length <= 80);
+});
+test('gap 7: Europe PMC cap detected too; the report names the capped questions', () => {
+  const big = JSON.stringify({ hitCount: 120, resultList: JSON.parse(epmc).resultList });
+  const e = makeEnv({ fetchText: (/** @type {string} */ u) => (u.includes('esearch') ? { status: 200, body: JSON.stringify({ esearchresult: { count: '4', idlist: ['111', '222', '333', '444'] } }) } : u.includes('efetch') ? { status: 200, body: xml } : { status: 200, body: big }) });
+  const r = R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1 }, 'res-RES-2026-11-14-q-Q_volume'), e.env, PERMANENT);
+  assert.strictEqual(JSON.parse(/** @type {any} */ (r).resultRef).cap, 1);
+  const rep = R.buildReport('RES-X1', [{ q: 'Q_a', c: 'no_change', cap: 1, f: 1, s: 1 }, { q: 'Q_b', c: 'no_change', f: 1, s: 1 }], 2, 0);
+  const w = rep.warnings.find((/** @type {any} */ x) => x.code === 'capped'); assert.ok(w && /Q_a/.test(w.text_de) && !/Q_b/.test(w.text_de) && /enger/.test(w.text_de));
+  assert.deepStrictEqual(rep.payload.counts.cappedQueries, ['Q_a']);
+});
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('research_core_test: all passed');
