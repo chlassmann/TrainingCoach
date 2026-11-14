@@ -251,7 +251,7 @@ test('tick: thrown runner error is a transient failure; lock busy = no claim; em
   assert.strictEqual(e.state.jobs[0].Status, 'failed');
 });
 
-test('tick: an exhausted job calls io.onExhausted once (the follow-up must not break the tick when it throws)', () => {
+test('tick: an exhausted job calls io.onExhausted once (the follow-up must not break the tick when it throws; one retry)', () => {
   const ex = Object.assign(queued('J4'), { Attempts: 3, Max_Attempts: 3 });
   const seen = /** @type {string[]} */ ([]);
   const f = fake([ex]);
@@ -261,6 +261,9 @@ test('tick: an exhausted job calls io.onExhausted once (the follow-up must not b
   const g = fake([Object.assign(queued('J5'), { Attempts: 3, Max_Attempts: 3 })]);
   /** @type {any} */ (g.io).onExhausted = () => { throw new Error('enqueue failed'); };
   assert.strictEqual(AgentsCore.tick(g.io).outcome, 'exhausted');
+  const t = fake([Object.assign(queued('J7'), { Attempts: 3, Max_Attempts: 3 })]); let tries = 0;
+  /** @type {any} */ (t.io).onExhausted = () => { tries++; if (tries === 1) throw new Error('LOCK_BUSY'); };
+  assert.strictEqual(AgentsCore.tick(t.io).outcome, 'exhausted'); assert.strictEqual(tries, 2, 'a transient follow-up failure is retried once: the failed job is never claimed again, so nobody else would queue the report');
   const h = fake([queued('J6')]); let called = 0;
   /** @type {any} */ (h.io).onExhausted = () => { called++; };
   AgentsCore.tick(h.io); assert.strictEqual(called, 0, 'a normal run does not trigger it');
