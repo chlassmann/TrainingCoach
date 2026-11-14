@@ -54,3 +54,9 @@ Zusätzlich zu den Punkten oben, nach dem Hochladen aller `dist/*.gs`:
 - Europe PMC `hitCount` über 50 ohne `SRC`-Filter ist Rauschen (Preprints, Patente, Agrar usw.) und löst den Deckel (`cap`) aus, obwohl PubMed vollständig war. Suche mit `SRC:MED` im `EPMC:`-Text enger fassen.
 - `Result_Ref` wird auf 480 Zeichen gekürzt (`encodeResult`); lange `sum`-Texte werden abgeschnitten. Eine wiederverwendete Frage (`reused`) nennt die Proposal-ID des alten Laufs, nicht des neuen.
 - Die Zahlenprüfung vergleicht als Teilstring: „27“ gilt als belegt, wenn „127“ im Abstract steht. Nur Warnung, daher bewusst belassen.
+
+## Review Runde 3 (clean-context Review von b1de161)
+- Behoben: `onExhausted` wird einmal wiederholt (der Job ist schon `failed` und wird nie wieder geclaimt; ein einmaliger LOCK_BUSY hätte den Abschlussbericht dauerhaft verhindert). Rest-Risiko: scheitert auch der zweite Versuch, fehlt `res-…-done`; Recovery: `api_enqueueJob('research_run', {runId:'<RunId>', final:true}, 'res-<RunId>-done')` oder `force`-Lauf.
+- Nur live prüfbar: Check 22 (Umschreiben verwaister `Proposal_ID`) und Check 23 (keine zweite `ChangeLog`-Zeile; `Proposal_ID`-Spalte von `ChangeLog` muss dabei gefüllt sein). Das Umschreiben passiert in `ApiResearch_appendEvidence_` (Apps Script, nicht offline getestet).
+- PLAUSIBEL, nicht behoben: Das Umschreiben greift auch bei leerer alter `Proposal_ID` eines ANDEREN Jobs desselben Monats und derselben Frage (zweiter Lauf, gleiche Studie): die `no_change`-Zeile bekommt dann die Proposal-ID des neuen Laufs. Folge gering (Evidenz zeigt auf den aktuellen Vorschlag).
+- PLAUSIBEL, nicht behoben: Die Bedingung `n === of` für „letzte Frage" steht dreimal (questionStep, executeJob, exhaustedFollowUp); bei Änderung alle angleichen.

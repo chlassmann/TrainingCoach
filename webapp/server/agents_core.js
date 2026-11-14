@@ -527,7 +527,9 @@ var AgentsCore = (function () {
     if (claimed && claimed.busy) return { ran: false, outcome: 'lock_busy' };
     if (!claimed) return { ran: false, outcome: 'idle' };
     if (claimed.Status === 'failed') {
-      if (typeof io.onExhausted === 'function') { try { io.onExhausted(claimed); } catch { /* best effort: the next tick or a manual re-run covers it */ } }
+      if (typeof io.onExhausted === 'function') { // the job is already written failed and is never claimed again: one retry for a transient failure (lock busy), then a manual re-run covers it
+        for (var ex = 0; ex < 2; ex++) { try { io.onExhausted(claimed); break; } catch { /* retry once */ } }
+      }
       return { ran: false, jobId: String(claimed.Job_ID), outcome: 'exhausted' };
     }
     /** @type {any} */ var res;
