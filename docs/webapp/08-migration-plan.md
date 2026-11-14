@@ -143,7 +143,7 @@ Acceptance: eval set passes the thresholds in 04; an unreadable image ends in th
 For every prompt (every agent in 04) and every UI string: assert in the eval run that LLM output shown to the user is German (schema field `notes`/`Summary_DE` etc.) and that UI copy, error and safety messages contain no English text; decimal comma and TT.MM.JJJJ in display, ISO in storage.
 Acceptance: a test run lists zero English user-facing strings; the prompt-guardrail check (04 guardrail 9) is green for each agent.
 ### MIG-46 Drive `screens/` retention (D32)
-Maintenance trigger per the retention rule in 02 section 5 (confirmed package + 30 days, never-confirmed uploads + 30 days after upload), after the user has confirmed the retention period.
+Maintenance trigger per the retention rule in 02 section 5 (confirmed package + 14 days, never-confirmed uploads + 14 days after upload; period confirmed by the user, D108).
 Acceptance: a test folder with dated files shows only the expired ones deleted; `BodyMetrics.Source_File_ID` may dangle, accepted.
 ### P5 Parallel run (3 training days, D24)
 Operating mode (D24): the web app is the **only logging path in the gym**; the repo stays alive read-only for comparison. A one-way export (`export_legacy_csv`) turns new `Sets` rows (non-superseded only) back into the legacy CSV shape (per-exercise rows, `;` lists, decimal comma quoted) so `training_tools.py volume/last` and the skills can run on the same data. The export writes to a **separate file** `data/export/app_export_<date>.csv`, never into `training_log.csv`; the comparison runs `training_tools.py` against the union (a copy of `training_log.csv` plus the export file) in a scratch folder. Double entry in the gym is rejected as unrealistic.

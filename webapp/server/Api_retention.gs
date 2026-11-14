@@ -1,0 +1,144 @@
+// MIG-46 Drive `screens/` retention (D32, D108), Apps Script adapter. I/O ONLY: the selection is RetentionCore (retention_core.js -> dist/RetentionCore.gs).
+// Reuses Api.gs helpers (Api_ss_, Api_sheet_, Api_readTail_, Api_log_). One shared global scope: all helpers start with ApiRetention_.
+// Files are moved to the Drive trash (recoverable for 30 days by Google), never deleted permanently. Nothing here is client-callable (no api_ function).
+// Trigger handler `screensRetentionTick` has no arguments; the editor entries (`screensRetention*Log`) use fixed arguments only.
+var API_RETENTION_TICK_FN = 'screensRetentionTick';
+var API_RETENTION_BODY_WINDOW_ROWS = 400; // BodyMetrics: ~1 row per week, so several years
+var API_RETENTION_MAX_FILES = 2000;       // safety cap per run (screens/ stays small); more files are left for the next run
+var API_RETENTION_ROOT_NAME = 'Trainingscoach';
+var API_RETENTION_FOLDER_NAME = 'screens';
+
+/** @returns {{folder: any}|{error: string}} screens/ folder: script property SCREENS_FOLDER_ID, else exactly one Trainingscoach/screens in My Drive. */
+function ApiRetention_findFolder_() {
+  var id = PropertiesService.getScriptProperties().getProperty('SCREENS_FOLDER_ID');
+  if (id) {
+    try {
+      var byId = DriveApp.getFolderById(id);
+      if (byId.getName() !== API_RETENTION_FOLDER_NAME) return { error: 'SCREENS_FOLDER_ID zeigt auf "' + byId.getName() + '", erwartet "' + API_RETENTION_FOLDER_NAME + '". Nichts gelöscht.' };
+      return { folder: byId };
+    } catch (e) { return { error: 'SCREENS_FOLDER_ID nicht lesbar.' }; }
+  }
+  var roots = DriveApp.getFoldersByName(API_RETENTION_ROOT_NAME);
+  var root = null, nRoot = 0;
+  while (roots.hasNext()) { root = roots.next(); nRoot++; }
+  if (nRoot !== 1) return { error: 'Ordner "' + API_RETENTION_ROOT_NAME + '" ' + (nRoot ? 'nicht eindeutig (' + nRoot + ' Treffer)' : 'nicht gefunden') + '; Script-Property SCREENS_FOLDER_ID setzen.' };
+  var subs = root.getFoldersByName(API_RETENTION_FOLDER_NAME);
+  var sub = null, nSub = 0;
+  while (subs.hasNext()) { sub = subs.next(); nSub++; }
+  if (nSub !== 1) return { error: 'Unterordner "' + API_RETENTION_FOLDER_NAME + '" ' + (nSub ? 'nicht eindeutig' : 'nicht gefunden') + '; Script-Property SCREENS_FOLDER_ID setzen.' };
+  return { folder: sub };
+}
+
+/** @returns {{confirmations:Array<{fileId:string, confirmedIso:string|null}>, malformedRows:any[], blockAll:boolean}} confirmations from BodyMetrics (throws when the tab is unreadable: never delete on a guess) */
+function ApiRetention_confirmations_() {
+  var ss = Api_ss_();
+  var tz = ss.getSpreadsheetTimeZone();
+  var t = Api_readTail_(Api_sheet_(ss, 'BodyMetrics'), API_RETENTION_BODY_WINDOW_ROWS);
+  ['Source', 'Source_File_ID', 'Date'].forEach(function (h) { if (t.header.indexOf(h) < 0) throw new Error('BodyMetrics: Spalte ' + h + ' fehlt, keine Löschung.'); });
+  var rows = t.rows.map(function (r) {
+    var o = {};
+    t.header.forEach(function (h, i) { o[h] = r[i] instanceof Date ? Utilities.formatDate(r[i], tz, 'yyyy-MM-dd') : r[i]; });
+    return o;
+  });
+  var res = RetentionCore.confirmationsFromBodyRows(rows);
+  if (res.malformedRows.length || res.blockAll) {
+    var detail = res.malformedRows.map(function (m) { return 'Zeile ' + m.index + ' (' + m.date + ')'; }).join(', ').slice(0, 300);
+    console.error('screensRetention: ungültige Source_File_ID-Werte: ' + detail + (res.blockAll ? ' (abgeschnitten, keine Löschung)' : ''));
+    Api_log_('WARN', 'screens_retention', 'Ungültige Source_File_ID-Werte, Dateien bleiben erhalten: ' + detail, {});
+  }
+  return res;
+}
+
+/**
+ * Applies the retention rule to one folder.
+ * @param {any} folder DriveApp folder @param {Array<{fileId:string, confirmedIso:string|null}>} confirmations @param {string} todayIso yyyy-mm-dd @param {boolean} dryRun @param {boolean=} blockAll
+ * @returns {{scanned:number, due:number, trashed:number, failed:number, error?:string, dueIds:string[], truncated:boolean}}
+ */
+function ApiRetention_apply_(folder, confirmations, todayIso, dryRun, blockAll) {
+  var tz = Session.getScriptTimeZone();
+  var folderId = folder.getId();
+  var files = [];
+  var it = folder.getFiles(); // trashed files are not listed
+  while (it.hasNext() && files.length < API_RETENTION_MAX_FILES) {
+    try {
+      var file = it.next();
+      var parents = [];
+      var pit = file.getParents();
+      while (pit.hasNext()) parents.push(pit.next().getId());
+      files.push({ id: file.getId(), createdIso: Utilities.formatDate(file.getDateCreated(), tz, 'yyyy-MM-dd'), parentIds: parents });
+    } catch (e) { console.error('screensRetention: Datei nicht lesbar: ' + String(e).slice(0, 200)); } // one bad file never aborts the batch
+  }
+  var sel = RetentionCore.selectExpired({ files: files, screensFolderId: folderId, confirmations: confirmations, todayIso: todayIso, blockAll: blockAll === true });
+  var res = { scanned: files.length, due: sel.delete.length, trashed: 0, failed: 0, dueIds: sel.delete, truncated: files.length >= API_RETENTION_MAX_FILES && it.hasNext() };
+  if (sel.error) { res.error = sel.error; return res; }
+  if (dryRun) return res;
+  sel.delete.forEach(function (id) {
+    try { DriveApp.getFileById(id).setTrashed(true); res.trashed++; } catch (e) { res.failed++; console.error('screensRetention: Papierkorb fehlgeschlagen: ' + String(e).slice(0, 200)); }
+  });
+  return res;
+}
+
+/** @param {boolean} dryRun @returns {object} summary (also logged) */
+function ApiRetention_run_(dryRun) {
+  var found = ApiRetention_findFolder_();
+  if (found.error) { Api_log_('WARN', 'screens_retention', found.error, {}); console.error('screensRetention: ' + found.error); return { error: found.error }; }
+  var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  var conf = ApiRetention_confirmations_();
+  var res = ApiRetention_apply_(found.folder, conf.confirmations, today, dryRun, conf.blockAll);
+  var msg = (dryRun ? 'Probelauf: ' : 'Aufbewahrung: ') + res.scanned + ' Dateien, ' + res.due + ' abgelaufen, ' + res.trashed + ' in den Papierkorb, ' + res.failed + ' Fehler.';
+  console.log('screensRetention: ' + msg);
+  if (res.truncated) msg += ' Hinweis: Dateilimit erreicht, Rest beim nächsten Lauf.';
+  if (!dryRun && (res.trashed || res.failed || res.error || res.truncated)) Api_log_(res.failed || res.error || res.truncated ? 'WARN' : 'INFO', 'screens_retention', msg + (res.error ? ' ' + res.error : ''), { scanned: res.scanned, trashed: res.trashed, failed: res.failed });
+  return res;
+}
+
+// ---------- trigger ----------
+
+/** Time-trigger handler (daily). Never throws into the trigger log without a trace. */
+function screensRetentionTick() {
+  try { ApiRetention_run_(false); } catch (e) { console.error('screensRetentionTick: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'screens_retention', String(e).slice(0, 200), {}); }
+}
+
+// ---------- editor entries (the user runs them; read the execution log) ----------
+
+/** Installs the daily trigger (03:00-04:00 script time) once; idempotent. */
+function screensRetentionInstallTrigger() {
+  screensRetentionRemoveTrigger();
+  ScriptApp.newTrigger(API_RETENTION_TICK_FN).timeBased().everyDays(1).atHour(3).create();
+  console.log('screensRetentionInstallTrigger: ' + API_RETENTION_TICK_FN + ' täglich installiert');
+}
+
+function screensRetentionRemoveTrigger() {
+  var n = 0;
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === API_RETENTION_TICK_FN) { ScriptApp.deleteTrigger(t); n++; } });
+  console.log('screensRetentionRemoveTrigger: ' + n + ' entfernt');
+}
+
+/** Dry run on the real screens/ folder: logs how many files are due, deletes nothing. */
+function screensRetentionDryRunLog() {
+  var res = ApiRetention_run_(true);
+  console.log(JSON.stringify({ scanned: res.scanned, due: res.due, error: res.error || null }));
+}
+
+/**
+ * Self test with a throw-away folder (My Drive root, deleted at the end): 3 files + a control file outside it. Drive cannot back-date files, so "today" is
+ * moved 20 days ahead: all 3 test files must be trashed, the control file must stay. Logs PASS or FAIL.
+ */
+function screensRetentionTestFolderLog() {
+  var tz = Session.getScriptTimeZone();
+  var folder = DriveApp.createFolder('screens-retention-test-' + Date.now());
+  var control = DriveApp.createFile('retention-control.txt', 'bleibt');
+  var ids = ['a', 'b', 'c'].map(function (n) { return folder.createFile('retention-test-' + n + '.txt', n).getId(); });
+  try {
+    var later = Utilities.formatDate(new Date(Date.now() + 20 * 86400000), tz, 'yyyy-MM-dd');
+    var early = Utilities.formatDate(new Date(Date.now() + 5 * 86400000), tz, 'yyyy-MM-dd');
+    var young = ApiRetention_apply_(folder, [], early, false); // 5 days: nothing due
+    var res = ApiRetention_apply_(folder, [{ fileId: ids[2], confirmedIso: later }], later, false); // c confirmed "today+20": not due yet; a, b due
+    var trashed = ids.map(function (id) { return DriveApp.getFileById(id).isTrashed(); });
+    var ok = young.due === 0 && res.trashed === 2 && trashed[0] && trashed[1] && !trashed[2] && !control.isTrashed();
+    console.log('screensRetentionTestFolderLog: ' + (ok ? 'PASS' : 'FAIL') + ' ' + JSON.stringify({ young: young, res: res, trashed: trashed, controlTrashed: control.isTrashed() }));
+  } finally {
+    folder.setTrashed(true);
+    control.setTrashed(true);
+  }
+}
