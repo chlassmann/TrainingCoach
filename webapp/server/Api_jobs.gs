@@ -230,7 +230,9 @@ function ApiJobs_io_(ss) {
       if (!res.ok) throw new Error('enqueue failed: ' + String(res.code || res.msg));
       return res;
     },
-    nowIso: function () { return new Date().toISOString(); }
+    nowIso: function () { return new Date().toISOString(); },
+    research: ApiResearch_env_(ss), // MIG-42 (Api_research.gs)
+    logparse: ApiResearch_logparseEnv_()
   };
   return {
     lock: ApiJobs_withLock_,

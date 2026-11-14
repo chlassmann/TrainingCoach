@@ -283,6 +283,8 @@ var AgentsCore = (function () {
 
   /** @returns {any} ReviewCore (global in Apps Script, module under Node) */
   function ReviewApi() { return /** @type {any} */ (globalThis).ReviewCore || (typeof require === 'function' ? require('./review_core.js') : null); }
+  /** Another core by global name (Apps Script) or module path (Node), resolved lazily like ReviewApi. @param {string} name @param {string} path @returns {any} */
+  function extApi(name, path) { return /** @type {any} */ (globalThis)[name] || (typeof require === 'function' ? require(path) : null); }
 
   /**
    * validatePlan over a horizon draft, week by week (Fri-Thu). The current week keeps the week-to-date volume and has no lower corridor bound (part of it is
@@ -452,6 +454,10 @@ var AgentsCore = (function () {
     var rc = ReviewApi();
     env = Object.assign({}, env, { llmCall: deadlineCall(env.llmCall, job, env.nowMs || Date.now) });
     if (job.Type === 'plan_review') return rc.executePlanReview(job, { getProposal: env.getProposal, updateProposal: env.updateProposal, enqueueJob: env.enqueueJob, llmCall: env.llmCall, validateSchema: validateSchema });
+    if (job.Type === 'research_run' && !env.research) return { ok: false, error: 'NOT_CONFIGURED: Recherche-Umgebung fehlt (env.research).', permanent: true };
+    if (job.Type === 'log_parse' && !env.logparse) return { ok: false, error: 'NOT_CONFIGURED: Log-Parser-Umgebung fehlt (env.logparse).', permanent: true };
+    if (job.Type === 'research_run') return /** @type {any} */ (extApi('ResearchCore', './research_core.js')).executeJob(job, Object.assign({}, env.research, { llmCall: env.llmCall, enqueueJob: env.enqueueJob, findProposalByJob: env.findProposalByJob, appendProposal: env.appendProposal, nowIso: env.nowIso, proposalRow: proposalRow, validateSchema: validateSchema }), PERMANENT); // MIG-42
+    if (job.Type === 'log_parse') return /** @type {any} */ (extApi('LogparseCore', './logparse_core.js')).executeJob(job, Object.assign({}, env.logparse, { llmCall: env.llmCall, findProposalByJob: env.findProposalByJob, appendProposal: env.appendProposal, nowIso: env.nowIso, proposalRow: proposalRow, validateSchema: validateSchema }), PERMANENT); // MIG-42 AG-08
     if (job.Type !== 'daily_plan' && job.Type !== 'horizon_update' && job.Type !== 'weekly_review') return fail('NOT_IMPLEMENTED', 'Job-Typ ' + job.Type + ' ist in MIG-41 nicht vorgesehen.');
     var existing = env.findProposalByJob(String(job.Job_ID));
     if (existing) { // retry after a lost lease: no second proposal, no second LLM call; a review enqueue that failed last time is re-attempted (idempotent by opId)
