@@ -20,7 +20,8 @@ After build: fresh-context review, then user home dry run and gym session (P3 ex
 | MIG-42 Research job + AG-08 log parser | session mig42-research | own worktree, branch mig42-research | started 14.11.2026 | report `reports/mig42-research.md` |
 | MIG-43 AG-09 direct Gemini key | orchestrator | llm_core.js (Provider), handoff MIG-43 | done, vision check PASSED (both Gemini rows) | — |
 | MIG-44 FN-18 + screenshot_extract + eval cases | session mig44-screenshot | own worktree, branch mig44-screenshot | started 14.11.2026 | report `reports/mig44-screenshot.md` |
-| MIG-45 German output check | separate session (already running) | — | running | its report |
+| MIG-45 German output check | worktree session | own worktree, branch claude/sharp-diffie-3bdb0f | committed f978efe on branch, reviewed, NOT merged, not run in Apps Script | merge on user's go; upload all dist/*.gs together |
+| P5 export_legacy_csv | worktree session | own worktree, branch claude/recursing-bose-585f30 | committed a0c47dd on branch, reviewed, NOT merged; new `drive` scope needs user decision | user decision on scope, then merge (package.json test chain conflicts with MIG-45) |
 | MIG-46 Drive `screens/` retention | session mig46-retention | own worktree, branch mig46-retention | started 14.11.2026 | report `reports/mig46-retention.md` |
 
 **P4 exit gate** (weekly review + horizon proposal + accept, one full cycle): marked done by the user 14.11.2026.
