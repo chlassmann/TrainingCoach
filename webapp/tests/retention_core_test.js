@@ -101,15 +101,41 @@ test('prototype-like ids are plain ids', () => {
   assert.deepStrictEqual(r.delete, ['__proto__']);
 });
 
-test('confirmationsFromBodyRows: only Source=screenshot with a file id', () => {
-  const c = RC.confirmationsFromBodyRows([
-    { Source: 'screenshot', Source_File_ID: ' F1 ', Date: '2026-11-06' },
-    { Source: 'manual', Source_File_ID: 'F2', Date: '2026-11-06' },
+test('parseSourceFileIds: drive: prefix, multi-id list, bare id, empty, malformed', () => {
+  const p = RC.parseSourceFileIds;
+  assert.deepStrictEqual(p('drive:1AbC_-x'), { ids: ['1AbC_-x'], malformed: false });
+  assert.deepStrictEqual(p('drive:A1,B2, C3'), { ids: ['A1', 'B2', 'C3'], malformed: false });
+  assert.deepStrictEqual(p('-leadingDash'), { ids: ['-leadingDash'], malformed: false });
+  assert.deepStrictEqual(p(''), { ids: [], malformed: false });
+  assert.deepStrictEqual(p(null), { ids: [], malformed: false });
+  assert.deepStrictEqual(p('drive:A1,,B2'), { ids: ['A1', 'B2'], malformed: true });
+  assert.deepStrictEqual(p('drive:A1;rm -rf'), { ids: [], malformed: true });
+  assert.strictEqual(p('x'.repeat(200)).malformed, true);
+});
+
+test('confirmationsFromBodyRows: only Source=screenshot, every listed id confirmed, malformed counted', () => {
+  const r = RC.confirmationsFromBodyRows([
+    { Source: 'screenshot', Source_File_ID: 'drive:F1,F2', Date: '2026-11-06' },
+    { Source: 'screenshot', Source_File_ID: ' F4 ', Date: '2026-11-07' },
+    { Source: 'manual', Source_File_ID: 'F9', Date: '2026-11-06' },
     { Source: 'screenshot', Source_File_ID: '', Date: '2026-11-06' },
-    { Source: 'screenshot', Source_File_ID: 'F3', Date: 12 },
+    { Source: 'screenshot', Source_File_ID: 'drive:F3', Date: 12 },
+    { Source: 'screenshot', Source_File_ID: 'drive:F5,bad id!', Date: '2026-11-06' },
     /** @type {any} */ (null)
   ]);
-  assert.deepStrictEqual(c, [{ fileId: 'F1', confirmedIso: '2026-11-06' }, { fileId: 'F3', confirmedIso: null }]);
+  assert.deepStrictEqual(r.confirmations, [
+    { fileId: 'F1', confirmedIso: '2026-11-06' }, { fileId: 'F2', confirmedIso: '2026-11-06' }, { fileId: 'F4', confirmedIso: '2026-11-07' },
+    { fileId: 'F3', confirmedIso: null }, { fileId: 'F5', confirmedIso: null }]);
+  assert.strictEqual(r.malformed, 1);
+});
+
+test('end to end: multi-id package keeps all its images until confirmation + 14; orphan and malformed handled', () => {
+  const rows = [{ Source: 'screenshot', Source_File_ID: 'drive:I1,I2', Date: '2026-11-20' }, { Source: 'screenshot', Source_File_ID: 'drive:M1,bad id', Date: '2026-11-20' }];
+  const { confirmations } = RC.confirmationsFromBodyRows(rows);
+  const files = [f('I1', '2026-11-01'), f('I2', '2026-11-01'), f('orphan', '2026-11-01'), f('M1', '2026-11-01')];
+  const r = run(files, confirmations); // today 2026-11-30
+  assert.deepStrictEqual(r.delete, ['orphan']); // I1/I2 confirmed 10 days ago, M1 withheld (malformed), orphan = never-confirmed rule
+  assert.strictEqual(run(files, confirmations, '2026-12-04').delete.sort().join(), 'I1,I2,orphan');
 });
 
 // ---- adapter wiring (stubbed Drive: proves the wiring only, not DriveApp behaviour -> user check MIG-46) ----

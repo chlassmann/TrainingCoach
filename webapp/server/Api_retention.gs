@@ -40,7 +40,9 @@ function ApiRetention_confirmations_() {
     t.header.forEach(function (h, i) { o[h] = r[i] instanceof Date ? Utilities.formatDate(r[i], tz, 'yyyy-MM-dd') : r[i]; });
     return o;
   });
-  return RetentionCore.confirmationsFromBodyRows(rows);
+  var res = RetentionCore.confirmationsFromBodyRows(rows);
+  if (res.malformed) { console.error('screensRetention: ' + res.malformed + ' Source_File_ID-Wert(e) ungültig, die Dateien bleiben erhalten.'); Api_log_('WARN', 'screens_retention', res.malformed + ' ungültige Source_File_ID-Werte', {}); }
+  return res.confirmations;
 }
 
 /**

@@ -71,21 +71,43 @@ var RetentionCore = (function () {
   }
 
   /**
-   * Confirmations from BodyMetrics rows (objects keyed by header): only Source = screenshot with a Source_File_ID count; the confirmation date is the row's `Date`.
-   * Superseded rows still count (the package was confirmed once). @param {Array<Object<string, any>>} rows @returns {Confirmation[]}
+   * BodyMetrics.Source_File_ID of MIG-44: `drive:<id>[,<id>[,<id>]]` (all image ids of a package); a bare `<id>` is still accepted.
+   * @param {unknown} v @returns {{ids:string[], malformed:boolean}} ids = tokens that look like a Drive id; malformed = any token invalid (empty, odd characters, too long)
+   */
+  function parseSourceFileIds(v) {
+    var s = String(v === undefined || v === null ? '' : v).trim();
+    if (s.indexOf('drive:') === 0) s = s.slice(6);
+    if (!s) return { ids: [], malformed: false };
+    /** @type {string[]} */ var ids = [];
+    var malformed = false;
+    s.split(',').forEach(function (t) {
+      t = t.trim();
+      if (/^[A-Za-z0-9_-]{1,128}$/.test(t)) ids.push(t); else malformed = true;
+    });
+    return { ids: ids, malformed: malformed };
+  }
+
+  /**
+   * Confirmations from BodyMetrics rows (objects keyed by header): only Source = screenshot with a Source_File_ID count; every listed id is confirmed by that package;
+   * the confirmation date is the row's `Date`. Superseded rows still count (the package was confirmed once). A value with an invalid token is counted in `malformed`
+   * and its valid-looking ids are NOT released to the upload rule (their confirmation date is withheld, so selectExpired keeps them).
+   * @param {Array<Object<string, any>>} rows @returns {{confirmations:Confirmation[], malformed:number}}
    */
   function confirmationsFromBodyRows(rows) {
     /** @type {Confirmation[]} */
     var out = [];
+    var malformed = 0;
     (Array.isArray(rows) ? rows : []).forEach(function (r) {
       if (!r || String(r.Source).trim() !== 'screenshot') return;
-      var id = String(r.Source_File_ID === undefined || r.Source_File_ID === null ? '' : r.Source_File_ID).trim();
-      if (id) out.push({ fileId: id, confirmedIso: typeof r.Date === 'string' ? r.Date : null });
+      var p = parseSourceFileIds(r.Source_File_ID);
+      if (p.malformed) malformed++;
+      var date = !p.malformed && typeof r.Date === 'string' ? r.Date : null;
+      p.ids.forEach(function (id) { out.push({ fileId: id, confirmedIso: date }); });
     });
-    return out;
+    return { confirmations: out, malformed: malformed };
   }
 
-  return { RETENTION_DAYS: RETENTION_DAYS, dayNumber: dayNumber, selectExpired: selectExpired, confirmationsFromBodyRows: confirmationsFromBodyRows };
+  return { RETENTION_DAYS: RETENTION_DAYS, dayNumber: dayNumber, selectExpired: selectExpired, parseSourceFileIds: parseSourceFileIds, confirmationsFromBodyRows: confirmationsFromBodyRows };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = RetentionCore; // Node tests only; inert in Apps Script
