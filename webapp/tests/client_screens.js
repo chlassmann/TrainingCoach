@@ -191,6 +191,23 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.ok(txt.includes('Wochenreview') && txt.includes('Rücken im Korridor') && txt.includes('Nur zur Ansicht'), 'report read-only');
     /** @param {any} n @param {any[]} out */ const btns = (n, out = []) => { if (n instanceof El) { if (n.tag === 'button') out.push(n.text); n.children.forEach((/** @type {any} */ c) => btns(c, out)); } return out; };
     assert.ok(!btns(root).some((/** @type {string} */ t) => /übernehmen|annehmen|ablehnen/i.test(t)), 'no accept/decline buttons for reject or report');
+    assert.ok(txt.includes('Handlungsbedarf') && txt.includes('nicht freigegeben'), 'action card in plain language');
+    assert.ok(txt.indexOf('Sätze je Muskelgruppe') < txt.indexOf('Handlungsbedarf') && txt.indexOf('Handlungsbedarf') < txt.indexOf('Vorschläge und Prüfungen'), 'week overview first, then action, then collapsed details');
+    /** @param {any} n @returns {boolean} */ const hasDetails = (n) => n instanceof El && (n.tag === 'details' || n.children.some(hasDetails));
+    assert.ok(hasDetails(root), 'inbox history collapsed in <details>');
+  });
+
+  await test('inboxActions: only newest plan/report count; reviewer paths never shown', () => {
+    const plan = (/** @type {any} */ o) => ({ kind: 'daily_plan', readOnly: false, replan: '', review: { state: 'not_needed' }, ...o });
+    assert.deepStrictEqual(T.inboxActions([plan({ review: { state: 'done', verdict: 'accept' } }), plan({ review: { state: 'done', verdict: 'reject' } })]), [], 'older rejected plan is history');
+    assert.strictEqual(T.inboxActions([plan({ review: { state: 'skipped_hard_fail' } })]).length, 1);
+    assert.ok(T.inboxActions([plan({ review: { state: 'done', verdict: 'revise' }, replan: 'running' })])[0].includes('noch nicht verwenden'));
+    assert.ok(T.inboxActions([plan({ review: { state: 'done', verdict: 'revise' }, replan: 'failed' })])[0].includes('am PC'), 'failed re-plan = not usable, with a concrete step');
+    assert.ok(T.inboxActions([plan({ review: { state: 'skipped_hard_fail' } })])[0].includes('am PC'), 'hard fail names a step');
+    const rep = { kind: 'report', readOnly: true, report: { recommendations: [{ type: 'deload_ask', rationale: 'Readiness C', needsUser: true }, { type: 'nutrition', rationale: 'x', needsUser: false }] } };
+    assert.deepStrictEqual(T.inboxActions([rep]), ['Entscheidung nötig: Readiness C']);
+    const f = T.inboxModel({ kind: 'daily_plan', review: { state: 'done', verdict: 'revise', findings: [{ severity: 'major', where: 'assumptions[2] vs sessions[0].rows[4]', rule: 'PR_lateral_raise', fix: 'Kurzhantel einsetzen' }] } }).findings[0];
+    assert.strictEqual(f, 'Wichtig: Kurzhantel einsetzen');
   });
 
   // ---------- fake-DOM smoke ----------

@@ -81,7 +81,9 @@ var TcScreens = (function () {
       else if (rv.state === 'done') reviewLine = rv.verdict === 'reject' ? 'Prüfung: Plan unbrauchbar.' : rv.verdict === 'revise' ? 'Prüfung: Nachbesserung empfohlen.' : rv.verdict === 'accept' ? 'Prüfung: ohne Einwand.' : 'Prüfung: kein eindeutiges Ergebnis.';
     }
     var findings = (rv.findings || []).map(function (/** @type {any} */ f) {
-      return (/** @type {Record<string,string>} */ (SEVERITY_DE)[f.severity] || 'Hinweis') + ': ' + (f.where ? f.where + ' ' : '') + (f.rule ? '(' + f.rule + ') ' : '') + '– ' + f.fix;
+      var plain = function (/** @type {any} */ s) { return s && !/[[\]_]|\w\.\w/.test(String(s)) ? String(s) : ''; }; // reviewer paths/IDs (sessions[0].rows[4], PR_x) are not for the user
+      var where = plain(f.where), rule = plain(f.rule);
+      return (/** @type {Record<string,string>} */ (SEVERITY_DE)[f.severity] || 'Hinweis') + ': ' + (where ? where + ' ' : '') + (rule ? '(' + rule + ') ' : '') + (where || rule ? '– ' : '') + f.fix;
     });
     var replanLine = '';
     if (it.replan) replanLine = it.replan === 'running' ? 'Neuer Plan wird erstellt …' : it.replan === 'done' ? 'Neuer Plan liegt bereit (siehe neuester Vorschlag).' : it.replan === 'failed' ? 'Neuer Plan konnte nicht erstellt werden.' : 'Neuer Plan wird eingeplant …';
@@ -97,6 +99,26 @@ var TcScreens = (function () {
     }
     return { title: title, summary: String(it.summary || ''), reviewLine: reviewLine, reviewNote: (rv.downgraded ? 'Kein Einverstanden, weil die Regelprüfung fehlschlug. ' : '') + (rv.summary_de || ''), findings: findings, replanLine: replanLine, acceptLine: acceptLine,
       warnings: (it.warnings || []).map(function (/** @type {any} */ w) { return w.text; }), reportLines: reportLines };
+  }
+
+  /**
+   * Plain-language "what do I have to do" lines for the Woche tab, from the inbox items (newest first). Empty = nothing to do.
+   * Only the newest daily plan and the newest report count; older items are history. @param {any[]} items @returns {string[]}
+   */
+  function inboxActions(items) {
+    var out = /** @type {string[]} */ ([]);
+    var plan = items.filter(function (it) { return it.kind === 'daily_plan' && !it.readOnly; })[0];
+    if (plan) {
+      var rv = plan.review || {};
+      var NOPLAN = 'Der neueste Tagesplan ist nicht freigegeben und wird nicht automatisch neu erstellt. Bitte nicht verwenden; am PC einen neuen Tagesplan anfordern.';
+      if (rv.state === 'skipped_hard_fail' || (rv.state === 'done' && rv.verdict === 'reject')) out.push(NOPLAN);
+      else if (rv.state === 'done' && rv.verdict === 'revise') out.push(plan.replan === 'failed' ? NOPLAN : plan.replan === 'done' ? 'Der Tagesplan wurde überarbeitet. Bitte den neuesten Plan verwenden.' : 'Der Tagesplan wird gerade überarbeitet. Bitte noch nicht verwenden.');
+    }
+    var rep = items.filter(function (it) { return it.kind === 'report' && it.report; })[0];
+    if (rep) (rep.report.recommendations || []).forEach(function (/** @type {any} */ x) {
+      if (x.needsUser) out.push('Entscheidung nötig: ' + (x.rationale || (/** @type {Record<string,string>} */ (REC_DE))[x.type] || 'siehe Wochenreview'));
+    });
+    return out;
   }
 
   /**
@@ -430,7 +452,7 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
+    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
     var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
@@ -628,8 +650,10 @@ var TcScreens = (function () {
       var kids = [];
       if (st.inboxErr) kids.push(note(st.inboxErr, '#a33'));
       var items = st.inbox || [];
-      if (!items.length) return kids;
-      kids.push(card('Vorschläge', items.map(function (/** @type {any} */ it) {
+      if (!items.length) { if (st.inboxErr) kids.push(card('Handlungsbedarf', [note('Unbekannt: Die Vorschläge konnten nicht geladen werden.')])); return kids; }
+      var acts = inboxActions(items);
+      kids.push(card('Handlungsbedarf', acts.length ? acts.map(function (a) { return h('p', { style: 'margin:4px 0;font-weight:600;color:#8a6100;' }, a); }) : [note('Nichts zu tun.')]));
+      var list = items.map(function (/** @type {any} */ it) {
         var m = inboxModel(it);
         return h('div', { style: 'border-top:1px solid #dde1e5;padding:8px 0;', role: 'group', 'aria-label': m.title }, [
           h('strong', null, m.title),
@@ -641,7 +665,9 @@ var TcScreens = (function () {
           [m.replanLine ? note(m.replanLine, '#1a4fa0') : null],
           m.reportLines.map(function (/** @type {string} */ l) { return h('p', { style: 'margin:4px 0;' }, l); }),
           [m.acceptLine ? note(m.acceptLine) : null]));
-      })));
+      });
+      // history of plans/checks is detail, not the week: collapsed by default
+      kids.push(h('details', { style: CARD, open: st.inboxOpen || null, ontoggle: function (/** @type {any} */ ev) { st.inboxOpen = !!(ev && ev.target && ev.target.open); } }, [h('summary', { style: 'min-height:44px;font-weight:700;cursor:pointer;' }, 'Vorschläge und Prüfungen (' + items.length + ') – Details')].concat(list)));
       return kids;
     }
     function renderWoche() {
@@ -653,13 +679,13 @@ var TcScreens = (function () {
       if (st.weekErr) kids.push(note(st.weekErr, '#a33'));
       var pend = ctx.queue && ctx.queue.pending ? ctx.queue.pending() : 0;
       if (pend > 0) kids.push(note(pend + ' Einträge sind noch nicht gesendet und fehlen in diesen Zahlen.', '#8a6100'));
-      inboxCards().forEach(function (n) { kids.push(n); });
-      if (!d) { kids.push(card('', [note('Keine Daten vorhanden. Mit Verbindung "Aktualisieren" tippen.')])); return kids; }
+      if (!d) { kids.push(card('', [note('Keine Daten vorhanden. Mit Verbindung "Aktualisieren" tippen.')])); inboxCards().forEach(function (n) { kids.push(n); }); return kids; }
       var hint = unmappedHint(d); if (hint) kids.push(hint);
       kids.push(card('Sätze je Muskelgruppe (Fr–Do)', (d.groups || []).map(groupRow).concat([
         note(d.fromBootstrap ? 'Stand: beim Start geladen (Zwischenspeicher).' : 'Stand ' + (st.weekAt || 'zuletzt geladen') + '. Fraktionale harte Sätze, indirekte Arbeit zählt halb; Aufwärmsätze und Sätze mit mehr als 4 RIR zählen nicht.'),
         d.partial ? note('Die Woche läuft noch: Werte unter dem Korridor sind noch kein Fehler.') : null,
       ])));
+      inboxCards().forEach(function (n) { kids.push(n); });
       kids.push(card('Vergangene Einheiten', renderVerlauf()));
       return kids;
     }
@@ -1149,6 +1175,6 @@ var TcScreens = (function () {
     /** @type {((tab:string)=>void)|undefined} */ showTab: undefined,
     /** @type {(()=>string)|undefined} */ bodyDue: undefined,
     checkBody: checkBody, // the one body check: TcShot gets it as ctx.validateBody (drift-tested against ScreensCore.validateBodyWeek)
-    __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
+    __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, inboxActions: inboxActions, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcScreens;
