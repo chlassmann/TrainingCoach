@@ -59,6 +59,7 @@ var TcScreens = (function () {
     return value < c.okMin ? 'below' : 'above';
   }
 
+  var LS_DONE = 'tc_done_decisions';
   var KIND_DE = { daily_plan: 'Tagesplan', horizon: 'Horizont', deload: 'Deload', report: 'Wochenreview' };
   var SEVERITY_DE = { blocker: 'Blocker', major: 'Wichtig', minor: 'Hinweis' };
   var REC_DE = { volume_add: 'Volumen erhöhen', rotate_isolation: 'Isolation wechseln', deload_ask: 'Deload erwägen', nutrition: 'Ernährung', ask_user: 'Rückfrage' };
@@ -81,9 +82,9 @@ var TcScreens = (function () {
       else if (rv.state === 'done') reviewLine = rv.verdict === 'reject' ? 'Prüfung: Plan unbrauchbar.' : rv.verdict === 'revise' ? 'Prüfung: Nachbesserung empfohlen.' : rv.verdict === 'accept' ? 'Prüfung: ohne Einwand.' : 'Prüfung: kein eindeutiges Ergebnis.';
     }
     var findings = (rv.findings || []).map(function (/** @type {any} */ f) {
-      var plain = function (/** @type {any} */ s) { return s && !/[[\]_]|\w\.\w/.test(String(s)) ? String(s) : ''; }; // reviewer paths/IDs (sessions[0].rows[4], PR_x) are not for the user
+      var plain = function (/** @type {any} */ s) { return s && !/[[\]_]/.test(String(s)) ? String(s) : ''; }; // reviewer paths/IDs (sessions[0].rows[4], PR_x) are not for the user
       var where = plain(f.where), rule = plain(f.rule);
-      return (/** @type {Record<string,string>} */ (SEVERITY_DE)[f.severity] || 'Hinweis') + ': ' + (where ? where + ' ' : '') + (rule ? '(' + rule + ') ' : '') + (where || rule ? '– ' : '') + f.fix;
+      return (/** @type {Record<string,string>} */ (SEVERITY_DE)[f.severity] || 'Hinweis') + ': ' + (where ? where + ' ' : '') + (rule ? '(' + rule + ') ' : '') + (where || rule ? '– ' : '') + (plain(f.fix) || 'Der Prüfer hat einen Widerspruch im Plan gefunden.');
     });
     var replanLine = '';
     if (it.replan) replanLine = it.replan === 'running' ? 'Neuer Plan wird erstellt …' : it.replan === 'done' ? 'Neuer Plan liegt bereit (siehe neuester Vorschlag).' : it.replan === 'failed' ? 'Neuer Plan konnte nicht erstellt werden.' : 'Neuer Plan wird eingeplant …';
@@ -97,26 +98,31 @@ var TcScreens = (function () {
       if (rep.nutrition) reportLines.push('Ernährung: ' + (rep.nutrition.gain == null ? 'Zunahme unbekannt' : (rep.nutrition.gain > 0 ? '+' : '') + fmtNum(rep.nutrition.gain) + ' kg pro Woche') + (rep.nutrition.within ? ', im Zielbereich.' : ', außerhalb des Zielbereichs.'));
       if ((rep.missing || []).length) reportLines.push('Fehlende Daten: ' + rep.missing.join(', ') + '.');
     }
-    return { title: title, summary: String(it.summary || ''), reviewLine: reviewLine, reviewNote: (rv.downgraded ? 'Kein Einverstanden, weil die Regelprüfung fehlschlug. ' : '') + (rv.summary_de || ''), findings: findings, replanLine: replanLine, acceptLine: acceptLine,
-      warnings: (it.warnings || []).map(function (/** @type {any} */ w) { return w.text; }), reportLines: reportLines };
+    var sum = String(it.summary || ''); sum = sum.slice(sum.lastIndexOf(' | ') + (sum.indexOf(' | ') < 0 ? 1 : 3)) || sum; // the reviewer's prose is prepended with " | ": only the generated plan line is shown
+    /** @type {Record<string,number>} */ var counts = Object.create(null); /** @type {string[]} */ var labels = /** @type {string[]} */ ([]);
+    (it.warnings || []).forEach(function (/** @type {any} */ w) { var raw = String(w.text).trim(); var t = raw.replace(/\s*\([^()]*\)(\s*\[[^\]]*\])?\s*$/, '$1').trim() || raw; if (!t) return; if (!counts[t]) labels.push(t); counts[t] = (counts[t] || 0) + 1; });
+    return { title: title, summary: sum, reviewLine: reviewLine, reviewNote: rv.downgraded ? 'Kein Einverstanden, weil die Regelprüfung fehlschlug.' : '', findings: findings, replanLine: replanLine, acceptLine: acceptLine,
+      warnings: labels.map(function (t) { return counts[t] > 1 ? t + ' (' + counts[t] + '×)' : t; }), reportLines: reportLines };
   }
 
   /**
    * Plain-language "what do I have to do" lines for the Woche tab, from the inbox items (newest first). Empty = nothing to do.
-   * Only the newest daily plan and the newest report count; older items are history. @param {any[]} items @returns {string[]}
+   * Only the newest daily plan and the newest report count; older items are history. Decisions (report needsUser) carry a `key` so the user can mark them done;
+   * keys in `done` are hidden. @param {any[]} items @param {string[]=} done keys already marked done @returns {Array<{text:string, key?:string}>}
    */
-  function inboxActions(items) {
-    var out = /** @type {string[]} */ ([]);
+  function inboxActions(items, done) {
+    var out = /** @type {Array<{text:string, key?:string}>} */ ([]);
     var plan = items.filter(function (it) { return it.kind === 'daily_plan' && !it.readOnly; })[0];
     if (plan) {
       var rv = plan.review || {};
       var NOPLAN = 'Der neueste Tagesplan ist nicht freigegeben und wird nicht automatisch neu erstellt. Bitte nicht verwenden; am PC einen neuen Tagesplan anfordern.';
-      if (rv.state === 'skipped_hard_fail' || (rv.state === 'done' && rv.verdict === 'reject')) out.push(NOPLAN);
-      else if (rv.state === 'done' && rv.verdict === 'revise') out.push(plan.replan === 'failed' ? NOPLAN : plan.replan === 'done' ? 'Der Tagesplan wurde überarbeitet. Bitte den neuesten Plan verwenden.' : 'Der Tagesplan wird gerade überarbeitet. Bitte noch nicht verwenden.');
+      if (rv.state === 'skipped_hard_fail' || (rv.state === 'done' && rv.verdict === 'reject')) out.push({ text: NOPLAN });
+      else if (rv.state === 'done' && rv.verdict === 'revise') out.push({ text: plan.replan === 'failed' ? NOPLAN : plan.replan === 'done' ? 'Der Tagesplan wurde überarbeitet. Bitte den neuesten Plan verwenden.' : 'Der Tagesplan wird gerade überarbeitet. Bitte noch nicht verwenden.' });
     }
     var rep = items.filter(function (it) { return it.kind === 'report' && it.report; })[0];
-    if (rep) (rep.report.recommendations || []).forEach(function (/** @type {any} */ x) {
-      if (x.needsUser) out.push('Entscheidung nötig: ' + (x.rationale || (/** @type {Record<string,string>} */ (REC_DE))[x.type] || 'siehe Wochenreview'));
+    if (rep) (rep.report.recommendations || []).forEach(function (/** @type {any} */ x, /** @type {number} */ ix) {
+      var key = [rep.id, x.type, x.target, ix].join('|');
+      if (x.needsUser && (done || []).indexOf(key) < 0) out.push({ text: 'Entscheidung nötig: ' + (x.rationale || (/** @type {Record<string,string>} */ (REC_DE))[x.type] || 'siehe Wochenreview'), key: key });
     });
     return out;
   }
@@ -651,8 +657,12 @@ var TcScreens = (function () {
       if (st.inboxErr) kids.push(note(st.inboxErr, '#a33'));
       var items = st.inbox || [];
       if (!items.length) { if (st.inboxErr) kids.push(card('Handlungsbedarf', [note('Unbekannt: Die Vorschläge konnten nicht geladen werden.')])); return kids; }
-      var acts = inboxActions(items);
-      kids.push(card('Handlungsbedarf', acts.length ? acts.map(function (a) { return h('p', { style: 'margin:4px 0;font-weight:600;color:#8a6100;' }, a); }) : [note('Nichts zu tun.')]));
+      var doneRaw = lsJson(LS_DONE); var done = /** @type {string[]} */ (Array.isArray(doneRaw) ? doneRaw : []);
+      var acts = inboxActions(items, done);
+      kids.push(card('Handlungsbedarf', acts.length ? acts.map(function (a) {
+        return h('div', { style: 'display:flex;gap:8px;align-items:center;justify-content:space-between;margin:4px 0;' }, [h('span', { style: 'font-weight:600;color:#8a6100;' }, a.text),
+          a.key ? h('button', { type: 'button', style: BTN, 'aria-label': 'Als erledigt markieren', onclick: function () { done.push(/** @type {string} */ (a.key)); ctx.lsSet(LS_DONE, JSON.stringify(done.slice(-50))); render(); } }, 'Erledigt') : null]);
+      }) : [note('Nichts zu tun.')]));
       var list = items.map(function (/** @type {any} */ it) {
         var m = inboxModel(it);
         return h('div', { style: 'border-top:1px solid #dde1e5;padding:8px 0;', role: 'group', 'aria-label': m.title }, [

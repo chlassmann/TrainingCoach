@@ -304,6 +304,20 @@ class TestImport(unittest.TestCase):
                 self.assertIn(r[k], allowed, k)
             self.assertTrue(r["Rule_ID"].startswith("PR_") and r["Text_DE"] and r["Stated_On"])
 
+    def test_catalogue_has_a_plain_dumbbell_lateral_raise(self):
+        """14.11.2026: the catalogue had no plain dumbbell lateral raise, so the planner invented ids (EX_lateral_raise_dumbbell) and planned the machine one solo.
+        The seed list migration/plan_exercises.csv must yield a mapped dumbbell Side-Delts exercise that the dumbbell-only rule does not scope."""
+        with open(ih.HERE / "plan_exercises.csv", encoding="utf-8-sig", newline="") as f:
+            names = [r["Name_Canonical"] for r in csv.DictReader(f) if r["Name_Canonical"].strip()]
+        with open(ih.HERE.parent / "data" / "exercise_map.csv", encoding="utf-8", newline="") as f:
+            real_map = list(csv.DictReader(f))  # the real keyword map: the stub MAP has no lateral-raise keyword
+        res = ih.build([tt.COLUMNS], [], real_map, extra_names=names)
+        ex = {r["Exercise_ID"]: r for r in res["tabs"]["Exercises"]}
+        self.assertIn("EX_dumbbell_lateral_raise", ex)
+        self.assertEqual((ex["EX_dumbbell_lateral_raise"]["Equipment_Type"], ex["EX_dumbbell_lateral_raise"]["Mapping_Status"]), ("dumbbell", "mapped"))
+        self.assertIn(("EX_dumbbell_lateral_raise", "Side Delts"), {(r["Exercise_ID"], r["Muscle"]) for r in res["tabs"]["ExerciseMuscle"]})
+        self.assertNotIn("EX_dumbbell_lateral_raise", {r["Scope_Value"] for r in res["tabs"]["Preferences"]})
+
     def test_preference_rules_follow_the_catalogue_not_hard_coded_ids(self):
         """MIG-35 review: hard-coded exercise ids would die silently on a rename/merge. Rules are derived from the built catalogue; none found = loud error."""
         ex = [{"Exercise_ID": "EX_a", "Name_Canonical": "Cable Lateral Raises", "Equipment_Type": "cable"},

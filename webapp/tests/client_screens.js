@@ -197,17 +197,29 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.ok(hasDetails(root), 'inbox history collapsed in <details>');
   });
 
-  await test('inboxActions: only newest plan/report count; reviewer paths never shown', () => {
+  await test('inboxActions: only newest plan/report count; decisions can be marked done; reviewer paths and raw texts never shown', () => {
     const plan = (/** @type {any} */ o) => ({ kind: 'daily_plan', readOnly: false, replan: '', review: { state: 'not_needed' }, ...o });
+    const txt = (/** @type {any} */ a) => a.map((/** @type {any} */ x) => x.text);
     assert.deepStrictEqual(T.inboxActions([plan({ review: { state: 'done', verdict: 'accept' } }), plan({ review: { state: 'done', verdict: 'reject' } })]), [], 'older rejected plan is history');
     assert.strictEqual(T.inboxActions([plan({ review: { state: 'skipped_hard_fail' } })]).length, 1);
-    assert.ok(T.inboxActions([plan({ review: { state: 'done', verdict: 'revise' }, replan: 'running' })])[0].includes('noch nicht verwenden'));
-    assert.ok(T.inboxActions([plan({ review: { state: 'done', verdict: 'revise' }, replan: 'failed' })])[0].includes('am PC'), 'failed re-plan = not usable, with a concrete step');
-    assert.ok(T.inboxActions([plan({ review: { state: 'skipped_hard_fail' } })])[0].includes('am PC'), 'hard fail names a step');
-    const rep = { kind: 'report', readOnly: true, report: { recommendations: [{ type: 'deload_ask', rationale: 'Readiness C', needsUser: true }, { type: 'nutrition', rationale: 'x', needsUser: false }] } };
-    assert.deepStrictEqual(T.inboxActions([rep]), ['Entscheidung nötig: Readiness C']);
-    const f = T.inboxModel({ kind: 'daily_plan', review: { state: 'done', verdict: 'revise', findings: [{ severity: 'major', where: 'assumptions[2] vs sessions[0].rows[4]', rule: 'PR_lateral_raise', fix: 'Kurzhantel einsetzen' }] } }).findings[0];
-    assert.strictEqual(f, 'Wichtig: Kurzhantel einsetzen');
+    assert.ok(T.inboxActions([plan({ review: { state: 'done', verdict: 'revise' }, replan: 'running' })])[0].text.includes('noch nicht verwenden'));
+    assert.ok(T.inboxActions([plan({ review: { state: 'done', verdict: 'revise' }, replan: 'failed' })])[0].text.includes('am PC'), 'failed re-plan = not usable, with a concrete step');
+    assert.ok(T.inboxActions([plan({ review: { state: 'skipped_hard_fail' } })])[0].text.includes('am PC'), 'hard fail names a step');
+    const rep = { id: 'PR_w', kind: 'report', readOnly: true, report: { recommendations: [{ type: 'deload_ask', target: 'Gesamt', rationale: 'Readiness C', needsUser: true }, { type: 'nutrition', rationale: 'x', needsUser: false }] } };
+    const acts = T.inboxActions([rep]);
+    assert.deepStrictEqual(txt(acts), ['Entscheidung nötig: Readiness C']);
+    assert.strictEqual(acts[0].key, 'PR_w|deload_ask|Gesamt|0');
+    assert.deepStrictEqual(T.inboxActions([rep], [acts[0].key]), [], 'marked done = hidden');
+    assert.strictEqual(T.inboxActions([{ ...rep, id: 'PR_w2' }], [acts[0].key]).length, 1, 'a newer report asks again');
+    const f = T.inboxModel({ kind: 'daily_plan', review: { state: 'done', verdict: 'revise', findings: [{ severity: 'major', where: 'assumptions[2] vs sessions[0].rows[4]', rule: 'PR_lateral_raise', fix: 'Annahme nennt EX_lateral_raise_db' }] } }).findings[0];
+    assert.strictEqual(f, 'Wichtig: Der Prüfer hat einen Widerspruch im Plan gefunden.');
+    const m = T.inboxModel({ kind: 'daily_plan', summary: 'Reviewer: validate_result ist bestanden. superset_with null | Tagesplan 2026-11-12: 6 Übungen, 17 Sätze, ca. 60 Min.', review: { state: 'done', verdict: 'accept', summary_de: 'validate_result' },
+      warnings: [{ text: 'Übung nicht im Katalog (EX_a: not in the exercise catalogue)' }, { text: 'Übung nicht im Katalog (EX_b: not in the exercise catalogue)' }, { text: 'Zeitbudget überschritten (geschätzt 61 min > 60 min)' }] });
+    assert.strictEqual(m.summary, 'Tagesplan 2026-11-12: 6 Übungen, 17 Sätze, ca. 60 Min.');
+    assert.deepStrictEqual(m.warnings, ['Übung nicht im Katalog (2×)', 'Zeitbudget überschritten']);
+    assert.ok(!/validate_result|EX_|catalogue/.test(JSON.stringify(m)), 'no internal terms');
+    assert.deepStrictEqual(T.inboxModel({ kind: 'daily_plan', warnings: [{ text: 'Quads zu niedrig (Soll 12) bei (Woche 2)' }, { text: '(nur Klammer)' }] }).warnings, ['Quads zu niedrig (Soll 12) bei', '(nur Klammer)'], 'only the last group is stripped; never an empty warning');
+    assert.ok(T.inboxModel({ kind: 'daily_plan', review: { state: 'done', verdict: 'revise', findings: [{ severity: 'major', fix: 'Last auf 62.5 kg senken' }] } }).findings[0].includes('62.5 kg'), 'decimal point is not a technical token');
   });
 
   // ---------- fake-DOM smoke ----------

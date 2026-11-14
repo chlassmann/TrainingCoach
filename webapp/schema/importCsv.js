@@ -4,6 +4,8 @@
  */
 var IMPORT_ORDER = ['Gyms', 'Exercises', 'ExerciseMuscle', 'ExerciseAlias', 'EquipmentCatalog', 'GymEquipment', 'Principles', 'RuleParams',
   'WeekOverride', 'Sessions', 'Readiness', 'Sets', 'BodyMetrics'];
+/** Catalogue tabs only (new exercises after the first import). Same rules: keys already in the Sheet are skipped, never updated. */
+var CATALOG_IMPORT_ORDER = ['Exercises', 'ExerciseMuscle', 'ExerciseAlias'];
 /** MIG-35 plan tabs (load with importPlanDryRun / importPlanApply). Same rules: keys already in the Sheet are skipped, never updated. */
 var PLAN_IMPORT_ORDER = ['Preferences', 'GymEquipment', 'PlanHorizon', 'PlanSessions', 'HorizonTargets'];
 
@@ -171,7 +173,9 @@ function importPlanApply() { return adminImportCsv_(IMPORT_FOLDER_ID, { order: P
 
 /** MIG-40 routing seed (ModelRouting.csv only). Upload it to the folder, run importRoutingDryRun, then importRoutingApply twice (second run: 0 new rows). */
 var ROUTING_IMPORT_ORDER = ['ModelRouting'];
+function importCatalogDryRun() { return adminImportCsv_(IMPORT_FOLDER_ID, { dryRun: true, order: CATALOG_IMPORT_ORDER }); }
+function importCatalogApply() { return adminImportCsv_(IMPORT_FOLDER_ID, { order: CATALOG_IMPORT_ORDER }); }
 function importRoutingDryRun() { return adminImportCsv_(IMPORT_FOLDER_ID, { dryRun: true, order: ROUTING_IMPORT_ORDER }); }
 function importRoutingApply() { return adminImportCsv_(IMPORT_FOLDER_ID, { order: ROUTING_IMPORT_ORDER }); }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { parseCsv: parseCsv, planImport: planImport, pickCsvFile_: pickCsvFile_, IMPORT_ORDER: IMPORT_ORDER, PLAN_IMPORT_ORDER: PLAN_IMPORT_ORDER, ROUTING_IMPORT_ORDER: ROUTING_IMPORT_ORDER };
+if (typeof module !== 'undefined' && module.exports) module.exports = { parseCsv: parseCsv, planImport: planImport, pickCsvFile_: pickCsvFile_, IMPORT_ORDER: IMPORT_ORDER, PLAN_IMPORT_ORDER: PLAN_IMPORT_ORDER, ROUTING_IMPORT_ORDER: ROUTING_IMPORT_ORDER, CATALOG_IMPORT_ORDER: CATALOG_IMPORT_ORDER };

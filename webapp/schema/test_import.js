@@ -153,6 +153,17 @@ assert.deepStrictEqual(JSON.parse(JSON.stringify(routingDry.report.errors)), [],
 assert.deepStrictEqual(Object.keys(JSON.parse(JSON.stringify(routingDry.report.tabs))), ['ModelRouting'], 'routing order runs only ModelRouting');
 console.log('routing import OK');
 
+// 14.11.2026: catalogue-only load (new exercises after the first import): own editor pair, same skip-existing rules, runs exactly Exercises/ExerciseMuscle/ExerciseAlias.
+const { CATALOG_IMPORT_ORDER } = require('./importCsv.js');
+assert.deepStrictEqual(CATALOG_IMPORT_ORDER, ['Exercises', 'ExerciseMuscle', 'ExerciseAlias'], 'catalogue order');
+assert.ok(CATALOG_IMPORT_ORDER.every((t) => IMPORT_ORDER.includes(t)), 'catalogue tabs are known to the general import');
+const catFiles = Object.fromEntries(CATALOG_IMPORT_ORDER.map((t) => [t + '.csv', [csvFile(fs.readFileSync(path.join(out, t + '.csv'), 'utf8'))]]));
+const catDry = runAdmin(importSrc, CATALOG_IMPORT_ORDER, catFiles, {}, true);
+assert.deepStrictEqual(JSON.parse(JSON.stringify(catDry.report.errors)), [], 'catalogue dry run has no errors');
+assert.deepStrictEqual(Object.keys(JSON.parse(JSON.stringify(catDry.report.tabs))), CATALOG_IMPORT_ORDER, 'catalogue order runs only these tabs');
+assert.ok(/function importCatalogDryRun\(\)/.test(importSrc) && /function importCatalogApply\(\)/.test(importSrc), 'editor entries exist');
+console.log('catalogue import OK');
+
 // P22: google.script.run can call every global function whose name does not end in "_". Admin functions that take arguments (folder id, options) must be private.
 {
   const dirs = [__dirname, path.join(__dirname, 'kit'), path.join(__dirname, '..', 'server')];
