@@ -21,7 +21,12 @@ class TestRuleParamsSeed(unittest.TestCase):
         self.assertEqual((p[("corridor.target.min", "global")], p[("corridor.target.max", "global")]), tt.TARGET)
         self.assertEqual((p[("corridor.ok.min", "global")], p[("corridor.ok.max", "global")]), tt.ACCEPT)
         self.assertEqual(p[("session.group_cap", "global")], tt.SESSION_CAP)
-        self.assertEqual(p[("bodycheck.stale_days", "global")], tt.BODY_STALE_DAYS)
+
+    def test_bodycheck_rule_diverges_from_python(self):
+        """Python bodycheck no longer uses a day count: the weekly package is due every Saturday (BODY_DUE_WEEKDAY, user 11.11.2026).
+        The web-app seed still has bodycheck.stale_days = 8 (no code reads it yet). Pinned so a change of either side is noticed."""
+        self.assertEqual(params()[("bodycheck.stale_days", "global")], 8)
+        self.assertEqual(tt.BODY_DUE_WEEKDAY, 5)
 
     def test_known_divergence_from_legacy_python(self):
         """The web-app spec (02 TAB-28, SCR mock-up) wants 4 weigh-ins for a mean, legacy bodycheck uses MIN_WEIGHTS = 3.

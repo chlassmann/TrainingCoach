@@ -661,7 +661,7 @@ var TcScreens = (function () {
       var acts = inboxActions(items, done);
       kids.push(card('Handlungsbedarf', acts.length ? acts.map(function (a) {
         return h('div', { style: 'display:flex;gap:8px;align-items:center;justify-content:space-between;margin:4px 0;' }, [h('span', { style: 'font-weight:600;color:#8a6100;' }, a.text),
-          a.key ? h('button', { type: 'button', style: BTN, 'aria-label': 'Als erledigt markieren', onclick: function () { done.push(/** @type {string} */ (a.key)); ctx.lsSet(LS_DONE, JSON.stringify(done.slice(-50))); render(); } }, 'Erledigt') : null]);
+          a.key ? h('button', { type: 'button', style: BTN, 'aria-label': 'Als erledigt markieren', onclick: function () { done.push(/** @type {string} */ (a.key)); try { ctx.lsSet(LS_DONE, JSON.stringify(done.slice(-50))); } catch { /* storage blocked: hidden until the next reload */ } render(); } }, 'Erledigt') : null]);
       }) : [note('Nichts zu tun.')]));
       var list = items.map(function (/** @type {any} */ it) {
         var m = inboxModel(it);
