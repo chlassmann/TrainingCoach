@@ -22,7 +22,7 @@ After build: fresh-context review, then user home dry run and gym session (P3 ex
 | MIG-44 FN-18 + screenshot_extract + eval cases | session mig44-screenshot | branch claude/mig44-screenshot-78c9f2 | merged into master 3cf7294 (14.11.2026); NOT run against real Drive/Gemini | user checks `docs/webapp/handoff/MIG-44-user-checks.md` |
 | MIG-45 German output check | worktree session | own worktree, branch claude/sharp-diffie-3bdb0f | committed f978efe on branch, reviewed, NOT merged, not run in Apps Script | merge on user's go; upload all dist/*.gs together |
 | P5 export_legacy_csv | worktree session | own worktree, branch claude/recursing-bose-585f30 | committed a0c47dd on branch, reviewed, NOT merged; new `drive` scope needs user decision | user decision on scope, then merge (package.json test chain conflicts with MIG-45) |
-| MIG-46 Drive `screens/` retention | session mig46-retention | branch claude/mig46-retention-521236 | D108 = 14 days; review of contract fix 3b3b2b6 found 2 MEDIUM (malformed Source_File_ID not fail-closed) → fix in progress, NOT merged | merge after the fix is reviewed |
+| MIG-46 Drive `screens/` retention | session mig46-retention | branch claude/mig46-retention-521236 | merged into master 56b358d (14.11.2026); D108 = 14 days, fail-closed on unreadable Source_File_ID; NOT run against real Drive | user checks `docs/webapp/handoff/MIG-46-user-checks.md` |
 
 **P4 exit gate** (weekly review + horizon proposal + accept, one full cycle): marked done by the user 14.11.2026.
 Merge rule: worktree branches are merged into master only on the user's go (overlap risk: `webapp/package.json`, `build.mjs`, `Api.gs`).
