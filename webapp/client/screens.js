@@ -1083,6 +1083,15 @@ var TcScreens = (function () {
         h('label', { style: 'display:flex;align-items:center;gap:10px;min-height:48px;' }, [
           h('input', { type: 'checkbox', checked: f.photo, style: 'width:28px;height:28px;', onchange: function (/** @type {any} */ ev) { f.photo = !!ev.target.checked; st.formDirty = true; } }), 'Foto gemacht (monatlich)']),
         field('Notiz', 'note', '')]));
+      var cur = st.body && st.body.current; // D120: values that only the screenshot import fills (the form above keeps the weekly package)
+      if (cur) {
+        var extra = [];
+        if (cur.bodyFat != null) extra.push('Ø Körperfett ' + String(cur.bodyFat).replace('.', ',') + ' %');
+        if (cur.carbs != null) extra.push('Ø Kohlenhydrate ' + cur.carbs + ' g');
+        if (cur.fat != null) extra.push('Ø Fett ' + cur.fat + ' g');
+        if (cur.chest != null) extra.push('Brust ' + String(cur.chest).replace('.', ',') + ' cm');
+        if (extra.length) kids.push(h('div', { style: MUTED }, 'Aus Screenshot-Import: ' + extra.join(' · ') + '.'));
+      }
       var prev = st.body && st.body.prev;
       var chk = checkBody({ weights: f.weights, waist: f.waist, arm: f.arm, thigh: f.thigh, kcal: f.kcal, protein: f.protein }, prev);
       var mean = meanOf(chk.weights);
