@@ -7,7 +7,7 @@ After each finished session a review runs: deviations from plan, notes, pain/saf
 
 ## User flow (mobile)
 1. Session ends (report card, D107). The server hook that already chains the follow-up plan job (`afterSessionId`, `runner.js:382`, `Api_jobs.gs:296`) also enqueues `post_review` (idempotent by sessionId).
-2. No waiting: the report card shows "Auswertung läuft" and later a badge on Heute: "2 Hinweise". Tap -> inbox card per finding (text, evidence = set rows, buttons "Übernehmen / Später / Verwerfen").
+2. No waiting: the report card shows "Auswertung läuft". User decision 15.11.2026 (D141): the result is **actively notified**, also "Keine Auffälligkeiten". Apps Script web apps cannot send web push, so: (a) in-app banner on next open + badge on Heute, (b) e-mail via `MailApp` to the script owner when the review is done (one mail per session, German, no personal data beyond findings; quota 100/day is ample). Config `post_review_notify` = banner|banner+mail (default banner+mail). Mail text built in code from findings; needs the `script.send_mail` OAuth scope (re-authorise once, user check). Tap -> inbox card per finding (text, evidence = set rows, buttons "Übernehmen / Später / Verwerfen").
 3. Pain/red-flag words in notes: shown first, as safety text from code (no LLM wording), pointing to the Prinzip-7 questions.
 4. No finding = one line "Keine Auffälligkeiten", no proposal row.
 

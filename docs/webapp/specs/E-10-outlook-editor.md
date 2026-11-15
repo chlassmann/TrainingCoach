@@ -9,7 +9,7 @@ For the next ~3 weeks the user sets per day: gym, training day yes/no, time budg
 1. New tab/card "Ausblick" (Woche screen, link on Heute): 21 days as a vertical list grouped by training week (Fr-Do). Row: weekday + date, split session type (from the template/horizon), gym chip, minutes chip, training switch, note icon.
 2. Tap row -> bottom sheet: Training Ja/Nein, Gym (list of active gyms), Minuten (steppers 15; limit shown: Mo-Fr 60, Sa/So 75 = hard cap, higher input rejected), Notiz.
 3. "Mehrere Tage" action: set the same gym/budget for a range (travel week).
-4. Saving shows a diff line ("2 Einheiten verschoben, Rücken 11 statt 14 Sätze") when the change affects capacity. If sessions lose their day or the week drops below 5 trainings, the app offers "Plan anpassen": enqueues `horizon_update` (existing job) and the result arrives as a proposal (D140); nothing is rewritten silently.
+4. Saving shows a diff line ("2 Einheiten verschoben, Rücken 11 statt 14 Sätze") when the change affects capacity. User decision 15.11.2026 (D143): every day set to "kein Training" **always** triggers the offer "Plan anpassen": enqueues `horizon_update` (existing job) and the result arrives as a proposal (D140); nothing is rewritten silently.
 5. Heute / the session start reads the day row: gym, minutes and "kein Training" prefilled; the user can still override in the runner (override is logged, row not changed).
 
 ## Data model changes
