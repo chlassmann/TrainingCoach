@@ -9,12 +9,12 @@ Paused 15.11.2026 by the user. Specs approved, implementation barely started.
 
 ## State
 - Specs: on master (merge 99a1576). User answers 15.11.: build order accepted; D141 E-7 notify banner + MailApp; D142 same-model device links share after one confirmation; D143 "kein Training" always offers re-plan; D144 routing editor (E-8b) deferred.
-- Wave 1 (step 0 `decideProposal` + Kinds, E-8 part 1, E-10 without runner prefill, E-7 without runner badge): local branch `claude/e-wave1-83082f`, paused; see `reports/e-wave1.md` for finished/WIP steps. If it has no commits beyond 99a1576, start at step 0.
+- Wave 1 (step 0 `decideProposal` + Kinds, E-8 part 1, E-10 without runner prefill, E-7 without runner badge): local branch `claude/e-wave1-83082f`, paused. Only step 0 exists, as WIP commit `33ab818` (`npm run check` green, review NOT passed). Review found 6 issues incl. 2 confirmed bugs (accept ignores the reviewer's reject verdict via direct `api_decideProposal`; one over-limit horizon week blocks every horizon proposal): `reports/e-wave1-review-step0.md`. First action: fix those, rerun `/code-review high` on step 0, commit. Steps 1-3 not started. D130-D144 still to copy into `decided_rules.md` (only D131, D145 done). Details: `reports/e-wave1.md`.
 - Wave 2 (E-2.2, E-6, E-9, runner parts of E-7/E-10): not started. Blocked until packages A/C/D are merged, because they rewrite `webapp/client/runner.js` and progression.
 
 ## Parallel work still running locally (do not duplicate)
 - `claude/runner-acd-cd3253` — packages A (progression bugs, pattern validator), C (runner UI), D (notes split, superset decoupling). Owns `runner.js`, `flow.js`, `webapp/rules/*`, `plan_core.js`, `validatePlan.js`, `migration/import_plan.py`.
-- `claude/body-import-a6453a` — package B (body screenshots per day, BodyMetrics extension). Owns `shot.js`, `shot_core.js`, `Api_shot.gs`, BodyMetrics schema, `tools/training_tools.py bodycheck`.
+- `claude/body-import-a6453a` — DONE offline (f203aff, reviewed), not merged; package B (body screenshots per day, BodyMetrics extension). Owns `shot.js`, `shot_core.js`, `Api_shot.gs`, BodyMetrics schema, `tools/training_tools.py bodycheck`.
 - Unmerged older branches MIG-45 (`claude/sharp-diffie-3bdb0f`) and P5 (`claude/recursing-bose-585f30`) overlap `package.json`, `build.mjs`, `Api.gs`; merge only on the user's go.
 
 ## Constraints
