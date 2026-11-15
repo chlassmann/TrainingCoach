@@ -752,6 +752,7 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
         items = sorted(weeks[ws], key=lambda x: x[0])
         wl, mx = [], {"Taille_cm": None, "Oberarm_cm": None, "Oberschenkel_cm": None}
         kc, pr, photo, notes = [], [], False, []
+        days, chest = {}, None  # D120: per-day values (Days_Json), chest = latest measurement
         for d, br, ln in items:
             kg = bnum(br.get("Gewicht_kg"), ln, "Gewicht_kg")
             if kg is not None:
@@ -761,6 +762,14 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
                 if v is not None:
                     mx[c] = v  # latest date wins
             k, p = bnum(br.get("kcal"), ln, "kcal"), bnum(br.get("Protein_g"), ln, "Protein_g")
+            day = days.setdefault(iso(d), {})
+            for key, val in (("weight", kg), ("kcal", k), ("protein", p), ("carbs", bnum(br.get("Kohlenhydrate_g"), ln, "Kohlenhydrate_g")),
+                             ("fat", bnum(br.get("Fett_g"), ln, "Fett_g")), ("bodyFat", bnum(br.get("KFA_pct"), ln, "KFA_pct"))):
+                if val is not None:
+                    day[key] = val
+            cv = bnum(br.get("Brust_cm"), ln, "Brust_cm")
+            if cv is not None:
+                chest = cv
             if k is not None:
                 kc.append(k)
             if p is not None:
@@ -771,6 +780,9 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
                 notes.append("%s: %s" % (iso(d), br["Notiz"].strip()))
         weighins_total += len(wl)
         avg = lambda xs: int(sum(xs) / len(xs) + 0.5) if xs else ""
+        days = {k: v for k, v in sorted(days.items()) if v}
+        mean_of = lambda key, nd: (round(sum(v[key] for v in days.values() if key in v) / sum(1 for v in days.values() if key in v), nd)
+                                   if any(key in v for v in days.values()) else "")
         bm_rows.append({
             "Metric_ID": "BM_" + ws.replace("-", ""), "Date": iso(items[-1][0]), "Week_Start": ws,
             "Weights_Json": json.dumps([{"d": x["d"], "kg": x["kg"]} for x in wl], separators=(",", ":")),
@@ -780,7 +792,9 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
             "Thigh_cm": mx["Oberschenkel_cm"] if mx["Oberschenkel_cm"] is not None else "",
             "Kcal_Avg": avg(kc), "Protein_g_Avg": avg(pr), "Photo": True if photo else "",
             "Note": " | ".join(notes), "Source": "manual", "Source_File_ID": "", "Supersedes_ID": "",
-            "Op_ID": "mig-bm-" + ws})
+            "Op_ID": "mig-bm-" + ws,
+            "Days_Json": json.dumps(days, separators=(",", ":")) if days else "", "Chest_cm": chest if chest is not None else "",
+            "Measure_Date": "", "Carbs_g_Avg": mean_of("carbs", 0), "Fat_g_Avg": mean_of("fat", 0), "Body_Fat_Pct_Avg": mean_of("bodyFat", 1)})
 
     tabs = {"Sets": set_rows, "Sessions": session_rows, "Readiness": readiness_rows, "BodyMetrics": bm_rows,
             "WeekOverride": ov_rows, "Exercises": ex_rows, "ExerciseMuscle": em_rows, "ExerciseAlias": alias_rows,
