@@ -3,7 +3,7 @@
 Status: spec, 15.11.2026. Decisions D135 (routing editable in-app, only existing aliases), D136 (display settings are per device, not in the Sheet). Not built.
 
 ## Scope change (15.11.2026)
-Question "free model switching?" was answered with "Where is the benefit?". Honest answer: for one user the routing editor mostly duplicates a Sheet edit; value is only (a) a retired/failing model can be swapped from the phone, (b) a cost-aware choice per function. **Recommendation: build Darstellung, Trigger, Anker now; defer the routing editor (8b) until a model actually needs swapping, and then offer only a 3-step choice per function (günstig/Standard/stark = rows already in ModelRouting) instead of free alias picking.** Pending user decision.
+Question "free model switching?" was answered with "Where is the benefit?". Honest answer: for one user the routing editor mostly duplicates a Sheet edit; value is only (a) a retired/failing model can be swapped from the phone, (b) a cost-aware choice per function. **Recommendation: build Darstellung, Trigger, Anker now; defer the routing editor (8b) until a model actually needs swapping, and then offer only a 3-step choice per function (günstig/Standard/stark = rows already in ModelRouting) instead of free alias picking.** **Decided 15.11.2026 (D144): routing editor deferred; build the rest.**
 
 ## Goal
 Replace the read-only Einstellungen screen (`screens.js` `renderEinst`, "Regeln (nur Anzeige)") with real settings: theme, font and button size, LLM model per function, triggers for research and plan check, anchor exercises.

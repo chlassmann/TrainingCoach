@@ -3,7 +3,7 @@
 Status: 15.11.2026, docs only. Specs: [E-2.2](E-2.2-nl-input.md), [E-6](E-6-load-check.md), [E-7](E-7-post-session-review.md), [E-8](E-8-settings.md), [E-9](E-9-shared-devices.md), [E-10](E-10-outlook-editor.md).
 
 ## Decision IDs used (D130-D149 block, to be copied to `decided_rules.md` when the user approves each spec)
-D130 text first, voice later (2.2) · D131 reuse Proposals with new Kinds (2.2) · D132 load check deterministic, LLM off by default (6) · D133 post-session review after every session, code facts first, cheapest route (7) · D134 findings are proposals only (7) · D135 routing editable in-app from existing aliases only (8) · D136 display settings per device (8) · D137 device entity supplements GymEquipment (9) · D138 load sharing only for identical model, opt-in per link (9) · D139 outlook = one row per day, defaults beat per-session entry (10) · D140 outlook edits re-plan via proposal (10). D141 notify actively, banner + mail (7) · D142 same-model links share after one confirmation (9) · D143 "kein Training" always offers re-plan (10). D144-D149 free.
+D130 text first, voice later (2.2) · D131 reuse Proposals with new Kinds (2.2) · D132 load check deterministic, LLM off by default (6) · D133 post-session review after every session, code facts first, cheapest route (7) · D134 findings are proposals only (7) · D135 routing editable in-app from existing aliases only (8) · D136 display settings per device (8) · D137 device entity supplements GymEquipment (9) · D138 load sharing only for identical model, opt-in per link (9) · D139 outlook = one row per day, defaults beat per-session entry (10) · D140 outlook edits re-plan via proposal (10). D141 notify actively, banner + mail (7) · D142 same-model links share after one confirmation (9) · D143 "kein Training" always offers re-plan (10). D144 routing editor (8b) deferred until a model needs swapping, then 3-step choice (8). D145-D149 free.
 
 ## Shared prerequisite (not one of the six): `decideProposal`
 `api_listProposals` is read-only today (`Api_jobs.gs:320`); FN-13 `decideProposal` (apply, `ChangeLog`, baseRev) is "later stage". E-2.2, E-7 and the re-plan path of E-10 all need it. Build it first (~25 tool calls, ~1.5 h, Sonnet), including the new Proposal Kinds `preference`, `session_edit`, `review_finding` in TAB-19.
@@ -54,8 +54,8 @@ Each step also writes its `handoff/E-<n>-user-checks.md`; every code step is ver
 1. Build order accepted as proposed.
 2. E-7: notify actively, also "Keine Auffälligkeiten" -> D141: in-app banner plus e-mail via `MailApp` (no web push in Apps Script); needs `send_mail` scope.
 3. E-9: same-model links share by default after the user confirms the link once -> D142.
-4. E-8 free model switching: user asked "Where is the benefit?"; recommendation is to defer step 8b and later offer a 3-step choice (see E-8). Still open.
+4. E-8 free model switching: user asked "Where is the benefit?"; recommendation is to defer step 8b and later offer a 3-step choice (see E-8). Decided: defer 8b (D144).
 5. E-10: "kein Training" always offers the re-plan -> D143.
 
 ## Open questions for the user
-1. E-8b: defer the routing editor as recommended (yes/no)?
+None. Step 7 (E-8 part 2, routing editor) is deferred (D144) and drops out of the build order until needed.
