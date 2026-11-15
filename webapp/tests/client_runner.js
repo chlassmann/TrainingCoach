@@ -929,5 +929,84 @@ test('P1: previous round table has a RIR column (blank when unknown); a single e
 });
 
 Promise.all(asyncTests).then(() => {
+// ---- D110/D111: progression of supersets, top-set rows only, rep target ----
+/** @type {any} */
+const PROGBOOT = { params: PARAMS, session: null, last: {
+  LAT: { gym100: [{ Weight_Kg: 10, Reps: 12, RIR: 1, Role: 'work' }, { Weight_Kg: 10, Reps: 12, RIR: 1, Role: 'work' }] },
+  FLY: { gym100: [{ Weight_Kg: 15, Reps: 10, RIR: 1, Role: 'work' }, { Weight_Kg: 15, Reps: 10, RIR: 1, Role: 'work' }] },
+  OLD: { gym100: [{ Weight_Kg: 60, Reps: 12, RIR: '', Role: 'work' }, { Weight_Kg: 60, Reps: 12, RIR: '', Role: 'work' }] },
+  BENCH: { gym100: [{ Weight_Kg: 65, Reps: 6, RIR: 1, Role: 'top' }, { Weight_Kg: 57.5, Reps: 4, RIR: 2, Role: 'backoff' }, { Weight_Kg: 57.5, Reps: 4, RIR: 2, Role: 'backoff' }] },
+} };
+const RR = { min: 8, max: 12 }, TR = { min: 1, max: 2 };
+/** @type {any} */
+const SSPLAN = { sessionType: 'Push', exercises: [{ kind: 'superset', plateStep: 2.5, targetRir: TR, parts: [{ exerciseId: 'LAT', name: 'Seitheben', repRange: RR, targetRir: TR }, { exerciseId: 'FLY', name: 'Fly', repRange: RR, targetRir: TR }],
+  rounds: [{ parts: [{ reps: 12 }, { reps: 12 }] }, { parts: [{ reps: 12 }, { reps: 12 }] }] }] };
+test('D111 superset parts progress on their own: part that reached the top gets +1 plate step and reps from the bottom, the other holds at the top of the range', () => {
+  const m = mkDeps(PROGBOOT); const st = L.buildState(SSPLAN, opts, m.deps);
+  const c0 = st.exercises[0].rows[0].cells;
+  assert.strictEqual(c0[0].weightRaw, '12,5'); assert.strictEqual(c0[0].reps, 8);
+  assert.strictEqual(c0[1].weightRaw, '15'); assert.strictEqual(c0[1].reps, 12);
+  assert.strictEqual(c0[0].tgtKg, '12,5');
+});
+test('D111 legacy history without RIR: a straight exercise at the top of its range progresses', () => {
+  const m = mkDeps(PROGBOOT);
+  const st = L.buildState({ sessionType: 'Push', exercises: [{ exerciseId: 'OLD', name: 'Alt', plateStep: 2.5, repRange: RR, targetRir: TR, sets: [{ reps: 12 }, { reps: 12 }] }] }, opts, m.deps);
+  assert.strictEqual(st.exercises[0].rows[0].cells[0].weightRaw, '62,5'); assert.strictEqual(st.exercises[0].rows[0].cells[0].reps, 8);
+});
+/** @type {any} */
+const TOPPLAN = { sessionType: 'Push', exercises: [{ exerciseId: 'BENCH', name: 'Bench', topSet: true, plateStep: 2.5, region: 'upper', repRange: { min: 4, max: 6 }, backoffRepRange: { min: 8, max: 10 }, targetRir: { min: 0, max: 1 },
+  sets: [{ role: 'top', reps: 4 }, { role: 'backoff', reps: 8 }, { role: 'backoff', reps: 8 }] }] };
+test('D111 top set progresses on top-set rows only (weak back-offs must not block it); back-off follows the NEXT top load x0.88', () => {
+  const m = mkDeps(PROGBOOT); const st = L.buildState(TOPPLAN, opts, m.deps); const rows = st.exercises[0].rows;
+  assert.strictEqual(rows[0].cells[0].weightRaw, '67,5'); assert.strictEqual(rows[0].cells[0].reps, 4);
+  assert.strictEqual(rows[1].cells[0].weightRaw, '60'); assert.strictEqual(rows[1].cells[0].reps, 8);
+});
+test('D111 history without Role on a top-set exercise: the first row is the top set', () => {
+  const boot = { params: PARAMS, session: null, last: { BENCH: { gym100: [{ Weight_Kg: 65, Reps: 6, RIR: 1 }, { Weight_Kg: 57.5, Reps: 4, RIR: 2 }] } } };
+  const m = mkDeps(boot); const st = L.buildState(TOPPLAN, opts, m.deps);
+  assert.strictEqual(st.exercises[0].rows[0].cells[0].weightRaw, '67,5');
+});
+test('D111 safety cap fires: the load is held AND the rep target is the hold target (top of range), not the restart at the bottom', () => {
+  const m = mkDeps(PROGBOOT); /** @type {any} */ (m.deps).safety = MOD_TOP;
+  const st = L.buildState(TOPPLAN, opts, m.deps);
+  assert.strictEqual(st.exercises[0].rows[0].cells[0].weightRaw, '65'); assert.strictEqual(st.exercises[0].rows[0].cells[0].reps, 6);
+});
+test('D111 a held top set (safety cap) holds its back-offs too: back-off = held top x0.88, not the progressed top', () => {
+  const m = mkDeps(PROGBOOT); /** @type {any} */ (m.deps).safety = MOD_TOP;
+  const st = L.buildState(TOPPLAN, opts, m.deps); const rows = st.exercises[0].rows;
+  assert.strictEqual(rows[0].cells[0].weightRaw, '65');
+  assert.strictEqual(rows[1].cells[0].weightRaw, '57,5', '65 x 0.88 = 57.2 -> 57.5, not 60 from the progressed 67.5');
+});
+test('D111 back-off Ziel line carries no top-set RIR', () => {
+  const m = mkDeps(PROGBOOT); const st = L.buildState(TOPPLAN, opts, m.deps);
+  const ex = st.exercises[0];
+  assert.ok(!/RIR/.test(L.targetText(ex, ex.rows[1], 0)), L.targetText(ex, ex.rows[1], 0));
+  assert.ok(/RIR/.test(L.targetText(ex, ex.rows[0], 0)));
+});
+test('D111 merging two singles into a superset keeps each part range/RIR and its prefilled progression', () => {
+  const m = mkDeps(PROGBOOT);
+  const st = L.buildState({ sessionType: 'Push', exercises: [
+    { exerciseId: 'LAT', name: 'Seitheben', plateStep: 2.5, repRange: RR, targetRir: TR, sets: [{ reps: 12 }, { reps: 12 }] },
+    { exerciseId: 'FLY', name: 'Fly', plateStep: 2.5, repRange: { min: 10, max: 15 }, targetRir: { min: 0, max: 1 }, sets: [{ reps: 15 }, { reps: 15 }] }] }, opts, m.deps);
+  const ss = L.makeSuperset(st, 0, 1, m.deps);
+  assert.ok(ss); assert.deepStrictEqual(ss.parts[0].repRange, RR); assert.deepStrictEqual(ss.parts[1].repRange, { min: 10, max: 15 }); assert.deepStrictEqual(ss.parts[1].targetRir, { min: 0, max: 1 });
+  assert.strictEqual(ss.rows[0].cells[0].weightRaw, '12,5');
+});
+test('D111 "Ziel" shows target weight, reps and RIR (single: header; superset: each part); back-off row uses the back-off range', () => {
+  const g = glue({ boot: Object.assign({}, PROGBOOT, { session: TOPPLAN }) }); g.start();
+  assert.ok(g.html().includes('Ziel 67,5 kg · 4–6 Wdh. @ RIR 0–1'), g.html().match(/Ziel[^<]*/g) + '');
+  const s = glue({ boot: Object.assign({}, PROGBOOT, { session: SSPLAN }) }); s.start();
+  assert.ok(s.html().includes('Ziel 12,5 kg · 8–12 Wdh. @ RIR 1–2') && s.html().includes('Ziel 15 kg · 8–12 Wdh. @ RIR 1–2'), s.html().match(/Ziel[^<]*/g) + '');
+});
+test('D111 a persisted state of the old shape (no part ranges, no tgtKg) still resumes and renders with the exercise-level target', () => {
+  const g0 = glue({ boot: Object.assign({}, PROGBOOT, { session: SSPLAN }) }); g0.start();
+  const st = savedState(g0.store);
+  st.exercises[0].repRange = RR; st.exercises[0].targetRir = TR;
+  st.exercises[0].parts.forEach((/** @type {any} */ p) => { delete p.repRange; delete p.targetRir; }); st.exercises[0].rows.forEach((/** @type {any} */ r) => r.cells.forEach((/** @type {any} */ c) => { delete c.tgtKg; }));
+  g0.store.set('tc.runner.v1', JSON.stringify(st));
+  const g = glue({ store: g0.store, boot: Object.assign({}, PROGBOOT, { session: SSPLAN }) });
+  assert.ok(g.html().includes('Ziel 8–12 Wdh. @ RIR 1–2'), g.html().match(/Ziel[^<]*/g) + '');
+});
+
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');
 });

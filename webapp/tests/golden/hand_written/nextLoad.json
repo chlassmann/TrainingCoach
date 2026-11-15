@@ -755,6 +755,134 @@
       "source": "docs/webapp/03-data-flows.md FL-04: \"`nextLoad` refuses increases while it is set\"; CLAUDE.md Prinzip 7: \"Ohne Warnzeichen → nur vollständig schmerzfreie Varianten, keine Progression.\"",
       "status": "reviewed",
       "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "nextLoad-D110-a",
+      "description": "Multi-joint 12/12/12, RIR missing in all sets (legacy rows), target 1-2 -> progress",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "Szms",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": null,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "Sgu1",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": null,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "Sicl",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": null,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 1,
+          "max": 2
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "weight": 62.5,
+        "basis": "double_progression"
+      },
+      "source": "D110 (15.11.2026, runner bug report): a set without a logged RIR (legacy history) is not evidence against progression; RIR below target still blocks.",
+      "status": "reviewed",
+      "reviewed": "agent-decided D110, user check pending"
+    },
+    {
+      "id": "nextLoad-D110-b",
+      "description": "Multi-joint 12/12/12, RIR missing in one set, RIR 0 in another -> hold (a known RIR below target still blocks)",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S37h",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": null,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2xy",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 0,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "Sapj",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 1,
+          "max": 2
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "weight": 60,
+        "basis": "hold"
+      },
+      "source": "D110 (15.11.2026, runner bug report): a set without a logged RIR (legacy history) is not evidence against progression; RIR below target still blocks.",
+      "status": "reviewed",
+      "reviewed": "agent-decided D110, user check pending"
     }
   ]
 }

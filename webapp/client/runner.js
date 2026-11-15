@@ -11,19 +11,19 @@
  * Plan shape expected in bootstrap().session (bootstrap returns `session: null` until the plan generator exists; then the runner
  * starts as an ad-hoc session with "+ Übung" only):
  * @typedef {{role?:'top'|'backoff'|'work', weightKg?:number|null, reps?:number}} PlanSet
- * @typedef {{exerciseId:string, name:string, slotId?:string, gymBound?:boolean, newDevice?:boolean, plateStep?:number}} PlanPart
+ * @typedef {{exerciseId:string, name:string, slotId?:string, gymBound?:boolean, newDevice?:boolean, plateStep?:number, repRange?:{min:number,max:number}|null, targetRir?:{min:number,max:number}|null}} PlanPart
  * @typedef {{solo?:boolean, parts?:Array<{weightKg?:number|null, reps?:number}>}} PlanRound
  * @typedef {{kind?:'single'|'superset', exerciseId?:string, name?:string, tab?:string, slotId?:string, gymBound?:boolean, newDevice?:boolean,
  *   assisted?:boolean, plateStep?:number, restSec?:number, repRange?:{min:number,max:number}, targetRir?:{min:number,max:number},
- *   region?:'upper'|'lower', topSet?:boolean, note?:string, unit?:string, sets?:PlanSet[], parts?:PlanPart[], rounds?:PlanRound[]}} PlanExercise
+ *   region?:'upper'|'lower', topSet?:boolean, backoffRepRange?:{min:number,max:number}, note?:string, unit?:string, sets?:PlanSet[], parts?:PlanPart[], rounds?:PlanRound[]}} PlanExercise
  * @typedef {{sessionType?:string, gymId?:string, blockWeek?:number|string, planItemId?:string, timeBudgetMin?:number, date?:string, exercises?:PlanExercise[]}} Plan
  *
- * @typedef {{weightRaw:string, reps:number, rir:number|null, opId:string}} Cell
+ * @typedef {{weightRaw:string, reps:number, rir:number|null, opId:string, tgtKg?:string}} Cell
  * @typedef {{no:number, role:string, status:'pending'|'done'|'skipped'|'deleted', unplanned:boolean, solo:boolean, editing:boolean, corrected:boolean, cells:Cell[]}} Row
- * @typedef {{exerciseId:string, name:string, slotId:string, gymBound:boolean, newDevice:boolean, plateStep:number, substitutionOf?:string}} Part
+ * @typedef {{exerciseId:string, name:string, slotId:string, gymBound:boolean, newDevice:boolean, plateStep:number, substitutionOf?:string, repRange?:{min:number,max:number}|null, targetRir?:{min:number,max:number}|null}} Part
  * @typedef {{kind:'single'|'superset', order?:number, name:string, tab:string, parts:Part[], unplanned:boolean, unmapped:boolean, assisted:boolean, region:string,
- *   restSec:number, repRange:{min:number,max:number}|null, targetRir:{min:number,max:number}|null, topSet:boolean, note:string, unit:string,
- *   src:string, group:string, knownDevice:boolean, backoff:{weight:number, hint:string}|null, rows:Row[]}} Exercise
+ *   restSec:number, repRange:{min:number,max:number}|null, targetRir:{min:number,max:number}|null, topSet:boolean, backoffRepRange?:{min:number,max:number}|null, note:string, unit:string,
+ *   src:string, group:string, knownDevice:boolean, backoff:{weight:number, hint:string, next?:string}|null, rows:Row[]}} Exercise
  * @typedef {{v:number, sessionId:string, date:string, gymId:string, sessionType:string, blockWeek:number|string, planItemId:string,
  *   timeBudgetMin:number, startedAt:number, exercises:Exercise[], cur:number, timerEnd:number, closed:boolean,
  *   finish:{shown:boolean, sent:boolean, min:number|null, rpe:number|null, aborted?:boolean, reopened?:boolean}}} State
@@ -64,16 +64,21 @@ var TcRunner = (function () {
     return 'zuletzt: ' + rows.map(function (r) { return (r.Weight_Raw ? String(r.Weight_Raw) : (r.Weight_Kg != null ? fmtNum(r.Weight_Kg) : '–')) + ' × ' + r.Reps + (r.RIR != null && r.RIR !== '' ? ' @ RIR ' + r.RIR : ''); }).join(' · ');
   }
   /**
-   * Prefill weight for set `i`: plan weight, else RM-03 nextLoad over the last-load rows, else the same set of last time. '' = nothing known.
+   * Prefill for set `i`: { kg, reps }. kg = plan weight, else RM-03 nextLoad over the last-load rows (top set: top rows only, D111; back-off: from the next top load via RM-04),
+   * else the same set of last time ('' = nothing known). reps = nextLoad's rep target when a progression/hold was computed (D111), else null (caller uses the plan reps).
    * @param {PlanExercise|PlanPart} p @param {PlanSet|undefined} ps @param {number} i @param {any[]} last @param {Deps} deps @param {any} meta
-   * @returns {string}
+   * @returns {{kg:string, reps:number|null}}
    */
-  function prefillWeight(p, ps, i, last, deps, meta) {
-    var raw = prefillRaw(p, ps, i, last, deps, meta);
+  function prefillSet(p, ps, i, last, deps, meta) {
+    var topCap = ps && ps.role === 'backoff' ? loadCap('top', 0, last, deps.safety) : null; // a held top set (Prinzip 7) holds its back-offs too
+    var raw = prefillRaw(p, ps, i, last, deps, meta, topCap);
     var cap = loadCap(ps && ps.role, i, last, deps.safety);
-    if (cap == null || raw === '') return raw;
-    var n = Number(String(raw).replace(',', '.'));
-    return Number.isFinite(n) && n > cap ? fmtNum(cap) : raw;
+    if (cap != null && raw.kg !== '') {
+      var n = Number(String(raw.kg).replace(',', '.'));
+      // a capped weight is a hold: the rep target is the hold target (top of the range), not the "restart at the bottom" of a progression
+      if (Number.isFinite(n) && n > cap) return { kg: fmtNum(cap), reps: meta && meta.repRange && raw.reps != null ? meta.repRange.max : raw.reps };
+    }
+    return raw;
   }
   /**
    * Prinzip 7: noTopSetIncrease = a top set is never suggested above the last load; pain mode and C3 (one set less, load held) hold every set at the last load.
@@ -90,21 +95,38 @@ var TcRunner = (function () {
     var kg = ref && ref.Weight_Kg;
     return typeof kg === 'number' && Number.isFinite(kg) ? kg : null;
   }
-  /** @param {PlanExercise|PlanPart} p @param {PlanSet|undefined} ps @param {number} i @param {any[]} last @param {Deps} deps @param {any} meta @returns {string} */
-  function prefillRaw(p, ps, i, last, deps, meta) {
-    if (ps && ps.weightKg != null) return fmtNum(ps.weightKg);
-    if (!last.length) return '';
+  /** @param {any[]} rows last-load rows @returns {any[]} rows as RM-03 LastSets */
+  function asLastSets(rows) {
+    return rows.map(function (x) { return { Weight_Kg: x.Weight_Kg == null ? null : x.Weight_Kg, Weight_Parse: x.Weight_Kg == null ? 'text' : (x.Weight_Kg < 0 ? 'negative' : 'ok'), Reps: Number(x.Reps), RIR: x.RIR === '' ? null : x.RIR, Role: x.Role, New_Device: !!x.New_Device }; });
+  }
+  /**
+   * @param {PlanExercise|PlanPart} _p @param {PlanSet|undefined} ps @param {number} i @param {any[]} last @param {Deps} deps @param {any} meta @param {number|null=} topCap
+   * @returns {{kg:string, reps:number|null}}
+   */
+  function prefillRaw(_p, ps, i, last, deps, meta, topCap) {
+    if (ps && ps.weightKg != null) return { kg: fmtNum(ps.weightKg), reps: null };
+    if (!last.length) return { kg: '', reps: null };
     var nl = deps.rules.nextLoad;
+    var role = ps && ps.role;
     if (nl && meta.repRange && meta.targetRir) {
       try {
-        var r = nl({
-          lastSets: last.map(function (x) { return { Weight_Kg: x.Weight_Kg == null ? null : x.Weight_Kg, Weight_Parse: x.Weight_Kg == null ? 'text' : (x.Weight_Kg < 0 ? 'negative' : 'ok'), Reps: Number(x.Reps), RIR: x.RIR === '' ? null : x.RIR, Role: x.Role, New_Device: !!x.New_Device }; }),
-          repRange: meta.repRange, targetRir: meta.targetRir, plateStep: meta.plateStep, flags: {} }, deps.params);
-        if (r && r.weight != null) return fmtNum(r.weight);
+        // D54/D78: the top set progresses on top-set rows only (history without Role: the first row, like loadCap); a back-off follows the NEXT top load
+        var judged = last;
+        if (meta.topSet) { var tops = last.filter(function (x) { return x.Role === 'top'; }); judged = tops.length ? tops : last.slice(0, 1); }
+        var r = nl({ lastSets: asLastSets(judged), repRange: meta.repRange, targetRir: meta.targetRir, plateStep: meta.plateStep, flags: {} }, deps.params);
+        if (meta.topSet && role === 'backoff') {
+          var tb = deps.rules.topSetBackoff;
+          var topW = r && r.weight != null ? r.weight : (typeof judged[0].Weight_Kg === 'number' ? judged[0].Weight_Kg : null);
+          if (topW != null && topCap != null && topW > topCap) topW = topCap;
+          if (tb && topW != null) {
+            var bo = tb({ topSet: { weight: topW, reps: Math.max(meta.repRange.min, deps.params['top.reps.min'] || 0), rir: Math.max(1, meta.targetRir.min) /* neutral: no deviation flag for a planned back-off */ }, anchorCfg: { plateStep: meta.plateStep, region: meta.region || 'upper' } }, deps.params);
+            return { kg: fmtNum(bo.backoff.weight), reps: null };
+          }
+        } else if (r && r.weight != null) return { kg: fmtNum(r.weight), reps: r.repTarget == null ? null : r.repTarget };
       } catch { /* fall through to last value */ }
     }
     var same = last[Math.min(i, last.length - 1)];
-    return same && same.Weight_Kg != null ? fmtNum(same.Weight_Kg) : '';
+    return { kg: same && same.Weight_Kg != null ? fmtNum(same.Weight_Kg) : '', reps: null };
   }
 
   /** @param {PlanExercise} pe @param {string} gymId @param {Deps} deps @param {string} slotBase @param {number} idx @returns {Exercise} */
@@ -117,11 +139,16 @@ var TcRunner = (function () {
     var parts = kind === 'superset'
       ? (pe.parts || []).map(function (pp, k) {
         var nd = typeof pp.newDevice === 'boolean' ? pp.newDevice : (!!pp.gymBound && !lastRows(deps.boot, pp.exerciseId, gymId).length);
-        return { exerciseId: pp.exerciseId || '', name: pp.name, slotId: pp.slotId || (slotBase + 'p' + (k + 1)), gymBound: !!pp.gymBound, newDevice: nd, plateStep: pp.plateStep || plateStep };
+        return { exerciseId: pp.exerciseId || '', name: pp.name, slotId: pp.slotId || (slotBase + 'p' + (k + 1)), gymBound: !!pp.gymBound, newDevice: nd, plateStep: pp.plateStep || plateStep,
+          repRange: pp.repRange || pe.repRange || null, targetRir: pp.targetRir || pe.targetRir || null }; // D111: each part progresses on its own range
       })
       : [{ exerciseId: pe.exerciseId || '', name: pe.name || '', slotId: pe.slotId || (slotBase + 'p1'), gymBound: !!pe.gymBound,
-        newDevice: typeof pe.newDevice === 'boolean' ? pe.newDevice : (!!pe.gymBound && !lastRows(deps.boot, pe.exerciseId || '', gymId).length), plateStep: plateStep }];
-    var meta = { repRange: pe.repRange || null, targetRir: pe.targetRir || null, plateStep: plateStep };
+        newDevice: typeof pe.newDevice === 'boolean' ? pe.newDevice : (!!pe.gymBound && !lastRows(deps.boot, pe.exerciseId || '', gymId).length), plateStep: plateStep,
+        repRange: pe.repRange || null, targetRir: pe.targetRir || null }];
+    /** @param {Part} pt @returns {any} */
+    var metaOf = function (pt) { return { repRange: pt.repRange || null, targetRir: pt.targetRir || null, plateStep: pt.plateStep || plateStep, topSet: kind === 'single' && !!pe.topSet, region: pe.region || 'upper' }; };
+    /** @param {PlanSet|undefined} ps @param {{kg:string, reps:number|null}} pr @param {Part} pt @returns {Cell} */
+    var cellOf = function (ps, pr, pt) { return { weightRaw: pr.kg, tgtKg: pr.kg, reps: pr.reps != null ? pr.reps : ((ps && ps.reps) || (pt.repRange ? pt.repRange.min : DEFAULT_REPS)), rir: null, opId: '' }; };
     /** @type {Row[]} */
     var rows;
     if (kind === 'superset') {
@@ -129,21 +156,21 @@ var TcRunner = (function () {
         return { no: i + 1, role: 'work', status: 'pending', unplanned: false, solo: !!rd.solo, editing: false, corrected: false,
           cells: parts.map(function (pt, k) {
             var ps = rd.parts && rd.parts[k];
-            return { weightRaw: prefillWeight(pt, ps, i, lastRows(deps.boot, pt.exerciseId, gymId), deps, meta), reps: (ps && ps.reps) || (pe.repRange ? pe.repRange.min : DEFAULT_REPS), rir: null, opId: '' };
+            return cellOf(ps, prefillSet(pt, ps, i, lastRows(deps.boot, pt.exerciseId, gymId), deps, metaOf(pt)), pt);
           }) };
       });
     } else {
       var last = lastRows(deps.boot, parts[0].exerciseId, gymId);
       rows = (pe.sets || []).map(function (ps, i) {
         return { no: i + 1, role: ps.role || 'work', status: 'pending', unplanned: false, solo: false, editing: false, corrected: false,
-          cells: [{ weightRaw: prefillWeight(parts[0], ps, i, last, deps, meta), reps: ps.reps || (pe.repRange ? pe.repRange.min : DEFAULT_REPS), rir: null, opId: '' }] };
+          cells: [cellOf(ps, prefillSet(parts[0], ps, i, last, deps, metaOf(parts[0])), parts[0])] };
       });
     }
     var sfm = deps.safety && deps.safety.modifier;
     if (sfm && sfm.dropSetPerExercise && rows.length > 1) rows.pop(); // C3: one set less per exercise
     var name = kind === 'superset' ? parts.map(function (p) { return p.name; }).join(' + ') : parts[0].name;
     return { kind: kind, name: name, tab: pe.tab || (kind === 'superset' ? 'Supersatz' : name), parts: parts, unplanned: false, unmapped: false, assisted: !!pe.assisted,
-      region: pe.region || 'upper', restSec: restSec, repRange: pe.repRange || null, targetRir: pe.targetRir || null, topSet: !!pe.topSet, note: pe.note || '', unit: pe.unit || 'kg',
+      region: pe.region || 'upper', restSec: restSec, repRange: pe.repRange || null, targetRir: pe.targetRir || null, topSet: !!pe.topSet, backoffRepRange: pe.backoffRepRange || null, note: pe.note || '', unit: pe.unit || 'kg',
       src: srcText(lastRows(deps.boot, parts[0].exerciseId, gymId)), group: 'SS' + (idx + 1), knownDevice: false, backoff: null, rows: rows };
   }
 
@@ -522,8 +549,9 @@ var TcRunner = (function () {
     try {
       var r = tb({ topSet: { weight: w.num, reps: c.reps, rir: c.rir }, anchorCfg: { plateStep: ex.parts[0].plateStep, region: ex.region } }, deps.params);
       var hint = r.flag === 'rir0' ? 'RIR 0: kleinerer Abschlag' : (r.flag === 'reps_low' ? 'wenige Wdh.: kleinerer Abschlag' : '');
-      ex.backoff = { weight: r.backoff.weight, hint: hint };
-      ex.rows.forEach(function (x) { if (x.status === 'pending' && x.role === 'backoff') x.cells[0].weightRaw = fmtNum(r.backoff.weight); });
+      var nx = r.nextTopHint ? (typeof r.nextTopHint === 'string' ? r.nextTopHint : 'Assistenz ' + fmtNum(r.nextTopHint.delta) + ' kg') : '';
+      ex.backoff = { weight: r.backoff.weight, hint: hint, next: nx };
+      ex.rows.forEach(function (x) { if (x.status === 'pending' && x.role === 'backoff') { x.cells[0].weightRaw = fmtNum(r.backoff.weight); x.cells[0].tgtKg = x.cells[0].weightRaw; } });
     } catch { ex.backoff = null; }
   }
 
@@ -568,7 +596,7 @@ var TcRunner = (function () {
     var cells;
     if (L) {
       var src = L.solo && ex.kind === 'superset' ? (ex.rows.filter(function (r) { return !r.solo; }).pop() || L) : L;
-      cells = ex.parts.map(function (_p, k) { var c = src.cells[k] || src.cells[0]; return { weightRaw: c.weightRaw, reps: c.reps, rir: null, opId: '' }; });
+      cells = ex.parts.map(function (_p, k) { var c = src.cells[k] || src.cells[0]; return { weightRaw: c.weightRaw, tgtKg: c.tgtKg, reps: c.reps, rir: null, opId: '' }; });
     } else cells = ex.parts.map(function () { return { weightRaw: '', reps: ex.repRange ? ex.repRange.min : DEFAULT_REPS, rir: null, opId: '' }; });
     ex.rows.push({ no: no, role: 'work', status: 'pending', unplanned: true, solo: false, editing: false, corrected: false, cells: cells });
     return true;
@@ -686,8 +714,8 @@ var TcRunner = (function () {
     ex.name = ex.kind === 'superset' ? ex.parts.map(function (x) { return x.name; }).join(' + ') : name;
     if (ex.kind === 'single') { ex.tab = name.length > 10 ? name.slice(0, 10) + '…' : name; ex.src = srcText(lastRows(deps.boot, id, st.gymId)); ex.knownDevice = false; ex.backoff = null; }
     var last = lastRows(deps.boot, id, st.gymId);
-    var meta = { repRange: ex.repRange, targetRir: ex.targetRir, plateStep: part.plateStep };
-    ex.rows.forEach(function (r, i) { if (r.status === 'pending' && r.cells[partIdx]) r.cells[partIdx].weightRaw = prefillWeight(part, { role: /** @type {any} */ (r.role) }, i, last, deps, meta); });
+    var meta = { repRange: part.repRange || ex.repRange, targetRir: part.targetRir || ex.targetRir, plateStep: part.plateStep, topSet: ex.kind === 'single' && ex.topSet, region: ex.region };
+    ex.rows.forEach(function (r, i) { if (r.status === 'pending' && r.cells[partIdx]) { var pr = prefillSet(part, { role: /** @type {any} */ (r.role) }, i, last, deps, meta); r.cells[partIdx].weightRaw = pr.kg; r.cells[partIdx].tgtKg = pr.kg; if (pr.reps != null) r.cells[partIdx].reps = pr.reps; } });
     return true;
   }
   /**
@@ -703,14 +731,16 @@ var TcRunner = (function () {
     var lead = a, other = b, rl = ra, ro = rb;
     if (rb.length > ra.length) { lead = b; other = a; rl = rb; ro = ra; }
     /** @param {Cell} c @returns {Cell} */
-    var fresh = function (c) { return { weightRaw: c.weightRaw, reps: c.reps, rir: null, opId: '' }; };
+    var fresh = function (c) { return { weightRaw: c.weightRaw, tgtKg: c.tgtKg, reps: c.reps, rir: null, opId: '' }; };
+    /** @param {Exercise} e @returns {Part} the part keeps the exercise's own range/RIR (D111) */
+    var partOf = function (e) { return Object.assign({}, e.parts[0], { repRange: e.parts[0].repRange || e.repRange, targetRir: e.parts[0].targetRir || e.targetRir }); };
     /** @type {Row[]} */
     var rows = rl.map(function (r, k) {
       var o = ro[k] || ro[ro.length - 1];
       return { no: k + 1, role: 'work', status: 'pending', unplanned: r.unplanned, solo: !ro[k], editing: false, corrected: false, cells: [fresh(r.cells[0]), fresh(o.cells[0])] };
     });
     /** @type {Exercise} */
-    var ss = { kind: 'superset', name: lead.name + ' + ' + other.name, tab: 'Supersatz', parts: [lead.parts[0], other.parts[0]], unplanned: lead.unplanned && other.unplanned,
+    var ss = { kind: 'superset', name: lead.name + ' + ' + other.name, tab: 'Supersatz', parts: [partOf(lead), partOf(other)], unplanned: lead.unplanned && other.unplanned,
       unmapped: lead.unmapped || other.unmapped, assisted: lead.assisted || other.assisted, region: lead.region, restSec: Math.max(lead.restSec, other.restSec), repRange: null, targetRir: null,
       topSet: false, note: [lead.note, other.note].filter(Boolean).join(' · '), unit: lead.unit, src: '', group: nextGroup(st), knownDevice: false, backoff: null, rows: rows };
     var keep = Math.min(i, j);
@@ -790,15 +820,30 @@ var TcRunner = (function () {
     for (var i = 0; i <= 4; i++) h += '<option value="' + i + '"' + (c.rir === i ? ' selected' : '') + '>' + i + (tg && i >= tg.min && i <= tg.max ? ' (Ziel)' : '') + '</option>';
     return h + '</select>';
   }
+  /**
+   * D111 "Ziel": target weight (the prefilled/progressed value), rep range and RIR of one cell. A back-off row uses the back-off range; a part its own range/RIR
+   * (old persisted states without part ranges fall back to the exercise's).
+   * @param {Exercise} ex @param {Row} row @param {number} pi @returns {string} '' when nothing is known
+   */
+  function targetText(ex, row, pi) {
+    var pt = ex.parts[pi] || ex.parts[0];
+    var c = row.cells[pi] || row.cells[0];
+    var rr = row.role === 'backoff' && ex.backoffRepRange ? ex.backoffRepRange : (pt.repRange || ex.repRange);
+    var rir = pt.targetRir || ex.targetRir;
+    var bits = [];
+    if (c && c.tgtKg) bits.push(esc(c.tgtKg) + ' kg');
+    if (rr) bits.push(rr.min + '–' + rr.max + ' Wdh.' + (rir && row.role !== 'backoff' ? ' @ RIR ' + rir.min + '–' + rir.max : '')); // the back-off RIR is rir.multi, not the top-set target
+    return bits.length ? 'Ziel ' + bits.join(' · ') : '';
+  }
   /** @param {Exercise} ex @param {Row} row @param {Deps} deps @returns {string} */
   function activeCard(ex, row, deps) {
     var superset = ex.kind === 'superset';
     var label = superset ? 'Runde ' + row.no : 'Satz ' + row.no + (row.role === 'top' ? ' · Top-Set' : row.role === 'backoff' ? ' · Back-off' : '');
     var h = '<div class="act"><div class="row"><b>' + esc(label) + '</b>' + (row.unplanned ? ' <span class="mu">ungeplant</span>' : '') + (row.editing ? ' <span class="badge">Korrektur</span>' : '') + '<span class="sp"></span>' +
-      (ex.repRange ? '<span class="mu">Ziel ' + ex.repRange.min + '–' + ex.repRange.max + ' Wdh.' + (ex.targetRir ? ' @ RIR ' + ex.targetRir.min + '–' + ex.targetRir.max : '') + '</span>' : '') + '</div>';
+      (!superset && targetText(ex, row, 0) ? '<span class="mu" id="tcr-ziel">' + targetText(ex, row, 0) + '</span>' : '') + '</div>';
     usedCells(ex, row).forEach(function (c, pi) {
       var inner = stepperW(superset ? 'kg' : 'Gewicht', pi, c, ex, deps) + stepperR(pi, c) + chipsRir(pi, c, ex);
-      h += superset ? '<div class="half"><b>A' + (pi + 1) + '</b> <span class="mu">' + esc(ex.parts[pi].name) + '</span>' + inner + '</div>' : inner;
+      h += superset ? '<div class="half"><b>A' + (pi + 1) + '</b> <span class="mu">' + esc(ex.parts[pi].name) + '</span>' + (targetText(ex, row, pi) ? ' <span class="mu">· ' + targetText(ex, row, pi) + '</span>' : '') + inner + '</div>' : inner;
     });
     h += '<button class="ok" data-act="ok"' + (canConfirm(ex, row) ? '' : ' disabled') + '>' + (row.editing ? 'Korrektur speichern' : (superset ? 'Runde OK' : 'Satz OK')) + '</button><div class="acts">' +
       (row.editing ? '<button data-act="canceledit" data-no="' + row.no + '">Abbrechen</button>' : '<button data-act="skipset">Überspringen</button>') + '<button data-act="delrow" data-no="' + row.no + '">' + (superset ? 'Runde' : 'Satz') + ' löschen</button></div></div>';
@@ -827,7 +872,7 @@ var TcRunner = (function () {
       if (row.status === 'skipped') h += '<div class="srow skipped"><span class="n">' + n + '</span><span class="val"><s>Satz ' + row.no + '</s></span><span class="mu">übersprungen</span><span class="sp"></span>' + dot + edit + '</div>';
       else if (row.status === 'done') h += '<div class="srow"><span class="n">' + n + '</span><span class="val">' + rowTxt(ex, row) + '</span>' + (row.corrected ? '<span class="badge">korrigiert</span>' : '') + (row.unplanned ? '<span class="mu">ungeplant</span>' : '') + '<span class="sp"></span>' + dot + edit + '</div>';
       else h += '<div class="srow"><span class="n">' + n + '</span><span class="val">' + rowTxt(ex, row) + '</span><span class="mu">' + esc(row.role === 'top' ? 'Top-Set' : row.role === 'backoff' ? 'Back-off' : '') + '</span><span class="sp"></span>' + edit + '</div>';
-      if (row.status === 'done' && row.role === 'top' && ex.backoff) h += '<div class="note"><b>Back-off-Vorschlag: ' + fmtNum(ex.backoff.weight) + ' kg</b>' + (ex.backoff.hint ? ' (' + esc(ex.backoff.hint) + ')' : '') + '</div>';
+      if (row.status === 'done' && row.role === 'top' && ex.backoff) h += '<div class="note"><b>Back-off-Vorschlag: ' + fmtNum(ex.backoff.weight) + ' kg</b>' + (ex.backoff.hint ? ' (' + esc(ex.backoff.hint) + ')' : '') + (ex.backoff.next ? '<br>Nächstes Mal Top-Set: ' + esc(ex.backoff.next) : '') + '</div>';
     });
     if (!ex.rows.length) h += '<div class="mu">Keine Sätze geplant. „Satz +“ fügt einen hinzu.</div>';
     else if (activeIdx(ex) < 0 && !ar) h += '<div class="note">Übung fertig. Weiter mit der nächsten Übung (Tab oben).</div>';
@@ -1329,7 +1374,7 @@ var TcRunner = (function () {
     /** @type {(()=>boolean)|undefined} */ isActive: undefined,
     /** @type {(()=>void)|undefined} */ rerender: undefined,
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string}, opts?:{replan?:boolean})=>void)|undefined} */ setPlanInput: undefined,
-    logic: { finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
+    logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
       planListHtml: planListHtml, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
       cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss }
   };
