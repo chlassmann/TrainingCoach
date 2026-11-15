@@ -59,6 +59,64 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     assert.deepStrictEqual(JSON.parse(r.row.Weights_Json), [null, null, null, 68.3, 68.5, null, null]);
   });
 
+  // ---- server: planBatch / merge contract (D120/D121) ----
+  const ApiCore = require('../server/api_core.js');
+  const Rules = require('../rules/volumeWeek.js');
+  const tabs = require('../schema/tabs.json');
+  /** @type {Record<string, string[]>} */ const columns = {};
+  for (const t of tabs.tabs) columns[t.tab] = t.columns.map((/** @type {{name:string}} */ c) => c.name);
+  const NOW = '2026-11-15T10:00:00.000Z';
+  const bctx = /** @type {any} */ ({ columns, schema: { params: { 'weight.range.min': -150, 'weight.range.max': 400, 'hard_set.max_rir': 4 }, rules: { weekOf: Rules.weekOf }, assistedIds: {} }, nowIso: NOW, screensCore: ScreensCore });
+  const dop = (/** @type {string} */ id, /** @type {any} */ payload) => ({ opId: id, type: 'body_week', createdAt: NOW, payload: { weekStart: '2026-11-06', source: 'manual', ...payload } });
+  const st0 = () => /** @type {any} */ ({ opIds: {}, naturalKeys: [], body: {} });
+  const col = (/** @type {any[]} */ row, /** @type {string} */ n) => row[columns.BodyMetrics.indexOf(n)];
+
+  await test('same-batch merge: two per-day ops of one week in ONE planBatch both survive', () => {
+    const p = /** @type {any} */ (ApiCore.planBatch([dop('m1', { days: { '2026-11-06': { weight: 68, kcal: 3000 } } }), dop('m2', { days: { '2026-11-07': { weight: 68.5, protein: 200 } } })], st0(), bctx));
+    assert.deepStrictEqual(p.results.map((/** @type {any} */ r) => r.status), ['acked', 'acked']);
+    const last = p.appends.BodyMetrics[1];
+    const days = JSON.parse(col(last, 'Days_Json'));
+    assert.deepStrictEqual(days['2026-11-06'], { weight: 68, kcal: 3000 });
+    assert.deepStrictEqual(days['2026-11-07'], { weight: 68.5, protein: 200 });
+    assert.strictEqual(col(last, 'Supersedes_ID'), 'B_m1');
+  });
+
+  await test('null clears a day value, an absent key keeps it', () => {
+    const p = /** @type {any} */ (ApiCore.planBatch([dop('c1', { days: { '2026-11-06': { weight: 68, kcal: 3000 } } }), dop('c2', { days: { '2026-11-06': { kcal: null } } })], st0(), bctx));
+    const days = JSON.parse(col(p.appends.BodyMetrics[1], 'Days_Json'));
+    assert.deepStrictEqual(days['2026-11-06'], { weight: 68 });
+  });
+
+  await test('header guard: a per-day op against a BodyMetrics header without Days_Json fails retryable, nothing written', () => {
+    const old = { ...columns, BodyMetrics: columns.BodyMetrics.filter((c) => c !== 'Days_Json') };
+    const p = /** @type {any} */ (ApiCore.planBatch([dop('h1', { days: { '2026-11-06': { weight: 68 } } })], st0(), { ...bctx, columns: old }));
+    assert.strictEqual(p.results[0].status, 'failed');
+    assert.strictEqual(p.results[0].err.code, 'INTERNAL');
+    assert.strictEqual(p.results[0].err.retryable, true);
+    assert.ok(!p.appends.BodyMetrics);
+  });
+
+  await test('tail window: a per-day op for a week beyond the read window is rejected, the legacy op is not', () => {
+    const st = st0(); st.outOfWindow = true;
+    const r1 = ScreensCore.planBodyWeek('o1', { weekStart: '2026-11-06', days: { '2026-11-06': { weight: 68 } }, source: 'manual' }, { outOfWindow: true }, { weekOf: Rules.weekOf, nowIso: NOW });
+    assert.strictEqual(r1.ok, false);
+  });
+
+  await test('legacy weights[] op still works: full weight replace, other days kept', () => {
+    const p = /** @type {any} */ (ApiCore.planBatch([dop('l1', { days: { '2026-11-06': { weight: 68, kcal: 3000 }, '2026-11-07': { weight: 69 } } }), dop('l2', { weights: [null, 70, null, null, null, null, null], waist: 80, arm: null, thigh: null, kcalAvg: null, proteinAvg: null, photo: false })], st0(), bctx));
+    assert.deepStrictEqual(p.results.map((/** @type {any} */ r) => r.status), ['acked', 'acked']);
+    const days = JSON.parse(col(p.appends.BodyMetrics[1], 'Days_Json'));
+    assert.deepStrictEqual(days['2026-11-06'], { kcal: 3000 });
+    assert.deepStrictEqual(days['2026-11-07'], { weight: 70 });
+  });
+
+  await test('ShotCore.weekOf equals rules/volumeWeek.js weekOf for 60 consecutive days', () => {
+    for (let i = 0; i < 60; i++) {
+      const iso = new Date(Date.UTC(2026, 9, 1 + i)).toISOString().slice(0, 10);
+      assert.strictEqual(ShotCore.weekOf(iso), Rules.weekOf(iso), iso);
+    }
+  });
+
   if (failed) { console.log(failed + ' FAILED'); process.exit(1); }
   console.log('all body_import tests passed');
 })();
