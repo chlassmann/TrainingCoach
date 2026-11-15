@@ -226,18 +226,18 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 
 ---
 ### AG-09 Screenshot-Extraktor (D32)
-- **Purpose:** reads body data and calorie/protein intake from screenshots (scale app, nutrition tracker) and returns structured candidates that **only prefill** the Körper form (FL-05). The user confirms before anything is written. No agent writes data.
+- **Purpose:** reads body data and calorie/protein intake from screenshots (scale app, nutrition tracker) and returns structured candidates; since D120 they go into a per-date review (conflicts, overwrite preview, D122), not into the weekly form. The user confirms before anything is written. No agent writes data.
 - **Trigger:** user taps "Screenshot hinzufügen" in Körper; FN-18 enqueues job `screenshot_extract`.
 - **Sync/job:** job, the client polls `getJob` (FN-11). `Max_Tokens` 1500, `Timeout_s` <= 50 per call; images are sent with at most 3 per call, more are split into several calls.
 - **Model (D109, replaces the Mistral plan below):** `ModelRouting.Provider = gemini`, primary `gemini-3.6-flash`, fallback `gemini-3.5-flash-lite` (D84); direct route, base64 `image_url` parts, job deadline 120 s, <= 50 s per call. Code rules on the answer: see D109 (`shot_core.js`). Historic Mistral plan: alias `ocr` = `mistral-medium-3` (vision), fallback `ocr-fb` = `mistral-small-3`. Images pass as OpenAI-style `image_url` content parts through the proxy (LIT-15, **verify**). A dedicated `mistral-ocr` model is not in the package (open point, README).
 - **Tools:** none (input only). No `propose_*`: the result goes back to the client as job `result`, not into `Proposals`.
-- **Input:** the downscaled JPEG(s) (1568 px long edge) plus the expected fields: dates (week `Week_Start` for context), morning weights, waist/arm/thigh circumference, kcal, protein. The week context is a hint for the model, never a value to copy.
+- **Input:** the downscaled JPEG(s) (1568 px long edge) plus the expected fields: dates (week `Week_Start` for context), morning weights, body fat %, waist/chest/arm/thigh circumference, kcal, protein, carbs, fat (per day, D120). The week context is a hint for the model, never a value to copy.
 - **Output schema (sketch):**
 ```json
 { "source_app": "string|null",
   "unit_weight": "kg|lb|null",
-  "values": [ { "field": "weight|waist_cm|arm_cm|thigh_cm|kcal|protein_g",
-                "date": "2026-11-06|null", "value": 68.4, "unit": "kg|cm|kcal|g|null",
+  "values": [ { "field": "weight|body_fat_pct|waist_cm|chest_cm|arm_cm|thigh_cm|kcal|protein_g|carbs_g|fat_g",
+                "date": "XXXX-11-06|null" (year resolved by the server, D123), "value": 68.4, "unit": "kg|cm|kcal|g|null",
                 "confidence": 0.95, "raw": "68,4 kg" } ],
   "notes": [ "short German hint, for example partially cropped" ] }
 ```

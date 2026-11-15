@@ -66,18 +66,18 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.strictEqual(TcShot.parseIntLoose('3.050'), 3050);
     assert.strictEqual(TcShot.parseIntLoose('3050'), 3050);
   });
-  await test('mapResult: dates to days, confidence per field, units, undated forced low', () => {
-    const m = TcShot.mapResult(FX.sampleResult(), WS, 0.8);
-    assert.strictEqual(m.fields.w0.value, '68,4');
-    assert.strictEqual(m.fields.w2.conf, 0.52);
-    assert.strictEqual(m.fields.w4, undefined);
-    assert.strictEqual(m.fields.kcal.value, '3050');
-    assert.strictEqual(m.fields.waist, undefined); // null value skipped
-    const lb = TcShot.mapResult({ unit_weight: 'lb', values: [{ field: 'weight', date: '2026-11-07', value: 150, unit: 'lb', confidence: 0.99 }, { field: 'weight', date: null, value: 68.4, unit: 'kg', confidence: 0.99 }, { field: 'arm_cm', date: null, value: 13.5, unit: 'in', confidence: 0.9 }] }, WS, 0.8);
-    assert.strictEqual(lb.fields.w1.value, '68,0');
-    assert.strictEqual(lb.fields.w0.value, '68,4');
-    assert.ok(lb.fields.w0.conf < 0.8, 'undated weight is always marked');
-    assert.strictEqual(lb.fields.arm.value, '34,3');
+  await test('mapResult (D120): per date and field candidates, units, undated = upload day and guessed, identical values merged', () => {
+    const m = TcShot.mapResult(FX.sampleResult(), '2026-11-12', 0.8);
+    assert.deepStrictEqual(Object.keys(m.days).sort(), ['2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09', '2026-11-11', '2026-11-12']);
+    assert.strictEqual(m.days['2026-11-06'].weight[0].value, 68.4);
+    assert.strictEqual(m.days['2026-11-08'].weight[0].conf, 0.52);
+    assert.strictEqual(m.days['2026-11-12'].kcal[0].value, 3050); assert.strictEqual(m.days['2026-11-12'].kcal[0].guessed, true); assert.ok(m.days['2026-11-12'].kcal[0].conf <= 0.4);
+    assert.deepStrictEqual(m.measure, {}, 'null value skipped');
+    const lb = TcShot.mapResult({ unit_weight: 'lb', values: [{ field: 'weight', date: '2026-11-07', value: 150, unit: 'lb', confidence: 0.99 }, { field: 'weight', date: '2026-11-07', value: 68.0, unit: 'kg', confidence: 0.7 }, { field: 'arm_cm', date: null, value: 13.5, unit: 'in', confidence: 0.9 }] }, '2026-11-12', 0.8);
+    assert.deepStrictEqual(lb.days['2026-11-07'].weight.map((x) => x.value), [68], 'lb -> kg, the same value of two screenshots is one candidate with the higher confidence');
+    assert.strictEqual(lb.days['2026-11-07'].weight[0].conf, 0.99);
+    assert.strictEqual(lb.measure.arm_cm[0].value, 34.3);
+    assert.strictEqual(m.count, 7);
   });
   await test('markedKeys: boundary 0,8 is not marked, cleared fields drop out', () => {
     assert.deepStrictEqual(TcShot.markedKeys({ a: 0.79, b: 0.8, c: 0.1 }, { c: true }, 0.8), ['a']);
@@ -106,45 +106,153 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.deepStrictEqual(p, { weekStart: WS, weights: [68.4, null, 68.5, null, null, null, null], waist: 82.5, arm: null, thigh: null, kcalAvg: 3050, proteinAvg: 142, photo: false, source: 'screenshot', confirm: true });
   });
 
-  await test('flow: upload+poll prefills, NOTHING queued, save blocked until marks cleared and outlier confirmed', async () => {
+  /** @param {any} c @returns {string[]} */
+  const needIds = (c) => c.importView().items.filter((/** @type {any} */ it) => it.needs && !c.importView().accepted[it.id]).map((/** @type {any} */ it) => it.id);
+  await test('flow (D120): upload+poll builds a review, NOTHING queued, save blocked until conflicts/guesses are confirmed, one merge op per week', async () => {
     const { c, enq, calls } = mk({ results: [ok({ status: 'running' }), ok({ status: 'done', result: FX.sampleResult() })] });
     await c.submitFiles(FILES, 'auto');
-    assert.deepStrictEqual(calls.map((x) => x[0]), ['api_uploadScreenshot', 'api_getJob', 'api_getJob']);
+    assert.deepStrictEqual(calls.map((x) => x[0]), ['api_uploadScreenshot', 'api_getJob', 'api_getJob', 'api_bodyState']);
     assert.deepStrictEqual(calls[0][2].context, { weekStart: WS, kind: 'auto' });
-    let v = c.view();
+    let v = c.view(); const iv = c.importView();
     assert.strictEqual(v.state.phase, 'prefilled');
-    assert.strictEqual(v.fields.w0, '68,4');
-    assert.deepStrictEqual(v.marked.sort(), ['kcal', 'w2']);
-    assert.strictEqual(v.gate.enabled, false);
-    assert.strictEqual(c.save(), null);
+    assert.strictEqual(iv.items.length, 7);
+    assert.strictEqual(v.fields.w0, '', 'the weekly form is not touched by an import');
+    assert.deepStrictEqual(needIds(c).sort(), ['2026-11-08|weight', '2026-11-12|kcal', '2026-11-12|protein_g']); // 70,1 (outlier, low confidence), two undated values (date guessed)
+    assert.strictEqual(iv.gate.enabled, false);
+    assert.strictEqual(c.importSave(), null);
     assert.strictEqual(enq.length, 0, 'no write before confirmation');
     c.applyAll();
-    v = c.view();
-    assert.deepStrictEqual(v.marked, []);
-    assert.strictEqual(v.gate.reason, 'plausibility');
-    assert.strictEqual(c.save(), null);
-    c.confirmPlaus(2, 70.1);
-    assert.strictEqual(c.view().gate.enabled, false);
-    c.confirmPlaus(3, 68.5);
-    assert.strictEqual(c.view().gate.enabled, true);
-    assert.strictEqual(enq.length, 0);
-    assert.ok(c.save());
+    assert.deepStrictEqual(needIds(c), []);
+    assert.strictEqual(c.importView().gate.enabled, true);
+    assert.ok(c.importSave());
     assert.strictEqual(enq.length, 1);
     assert.strictEqual(enq[0].t, 'body_week');
-    assert.strictEqual(enq[0].p.source, 'screenshot');
-    assert.strictEqual(enq[0].p.confirm, true);
-    assert.strictEqual(enq[0].p.kcalAvg, 3050);
+    const p = enq[0].p;
+    assert.strictEqual(p.weekStart, WS); assert.strictEqual(p.source, 'screenshot'); assert.strictEqual(p.confirm, true, 'a plausibility problem the user accepted');
+    assert.deepStrictEqual(p.days['2026-11-12'], { kcal: 3050, protein: 142 }); assert.deepStrictEqual(p.days['2026-11-06'], { weight: 68.4 });
+    assert.ok(!('weights' in p), 'a merge payload, never the legacy full replace');
     assert.strictEqual(c.view().state.phase, 'queued', 'not saved until acked');
-    assert.strictEqual(c.save(), null, 'second save without change does nothing');
+    assert.strictEqual(c.importSave(), null, 'second save while queued does nothing');
   });
-  await test('editing a marked field clears its mark', async () => {
+  await test('conflict (D120): both values shown, the plausible one preselected, the user must confirm, picking the other works', async () => {
+    const res = { source_app: 'X', unit_weight: 'kg', notes: [], values: [
+      { field: 'weight', date: '2026-11-07', value: 68.3, unit: 'kg', confidence: 0.95, raw: '68,3' },
+      { field: 'weight', date: '2026-11-08', value: 68.5, unit: 'kg', confidence: 0.85, raw: '68,5' },
+      { field: 'weight', date: '2026-11-08', value: 86.5, unit: 'kg', confidence: 0.95, raw: '86,5' } ] };
+    const { c, enq } = mk({ results: [ok({ status: 'done', result: res })] });
+    await c.submitFiles(FILES, 'auto');
+    const it = /** @type {any} */ (c.importView().items.find((/** @type {any} */ x) => x.id === '2026-11-08|weight'));
+    assert.strictEqual(it.cands.length, 2); assert.strictEqual(it.cands[it.pick].value, 68.5, 'plausible one preselected although the other has higher confidence'); assert.strictEqual(it.needs, true);
+    assert.strictEqual(c.importSave(), null, 'conflict not confirmed yet');
+    c.accept('2026-11-08|weight'); assert.ok(c.importSave());
+    assert.deepStrictEqual(enq[0].p.days['2026-11-08'], { weight: 68.5 });
+    const b = mk({ results: [ok({ status: 'done', result: res })] });
+    await b.c.submitFiles(FILES, 'auto');
+    b.c.choose('2026-11-08|weight', -1); b.c.choose('2026-11-07|weight', 0);
+    assert.ok(b.c.importSave()); assert.ok(!('2026-11-08' in b.enq[0].p.days), 'skipped value is not written');
+  });
+  await test('overwrite preview (D120): the stored value of that day is in the review, an unchanged value is not written again', async () => {
+    const res = { source_app: 'X', unit_weight: 'kg', notes: [], values: [
+      { field: 'weight', date: '2026-11-07', value: 68.3, unit: 'kg', confidence: 0.95, raw: '68,3' }, { field: 'weight', date: '2026-11-08', value: 68.9, unit: 'kg', confidence: 0.95, raw: '68,9' } ] };
+    /** @type {any[]} */ const enq = [];
+    const c = TcShot.createController({ call: async (/** @type {string} */ fn) => {
+      if (fn === 'api_uploadScreenshot') return ok({ jobId: 'job-12345678', created: true });
+      if (fn === 'api_bodyState') return ok({ current: { weekStart: WS, days: { '2026-11-07': { weight: 68.3 }, '2026-11-08': { weight: 68.4 } } } });
+      return ok({ job: { status: 'done', result: res } }); },
+    enqueue: (/** @type {string} */ t, /** @type {any} */ p) => { enq.push({ t, p }); return { opId: 'o' + enq.length }; }, newId: () => 'job-12345678', weekStart: WS, prevWeighIn: null, confMin: 0.8, pollMs: 0, maxPolls: 2, sleep: async () => {} });
+    await c.submitFiles(FILES, 'auto');
+    const items = c.importView().items;
+    assert.deepStrictEqual(items.map((/** @type {any} */ x) => [x.id, x.stored]), [['2026-11-07|weight', 68.3], ['2026-11-08|weight', 68.4]]);
+    assert.strictEqual(c.importView().gate.overwrite, 1, 'one value overwrites, the other is unchanged');
+    assert.ok(c.importSave()); assert.deepStrictEqual(enq[0].p.days, { '2026-11-08': { weight: 68.9 } });
+  });
+  await test('weeks (D120): values of two weeks give two ops, each in its own week', async () => {
+    const res = { source_app: 'X', unit_weight: 'kg', notes: [], values: [
+      { field: 'weight', date: '2026-11-12', value: 68.3, unit: 'kg', confidence: 0.95, raw: '' }, { field: 'weight', date: '2026-11-13', value: 68.6, unit: 'kg', confidence: 0.95, raw: '' } ] };
+    const { c, enq } = mk({ results: [ok({ status: 'done', result: res })] });
+    await c.submitFiles(FILES, 'auto');
+    assert.ok(c.importSave());
+    assert.deepStrictEqual(enq.map((x) => x.p.weekStart), ['2026-11-06', '2026-11-13']);
+    assert.deepStrictEqual(enq.map((x) => Object.keys(x.p.days)), [['2026-11-12'], ['2026-11-13']]);
+  });
+  await test('chunks (D120): a failing part is named by its image numbers, the other parts are still imported', async () => {
+    const res = { source_app: 'X', unit_weight: 'kg', notes: [], values: [{ field: 'weight', date: '2026-11-07', value: 68.3, unit: 'kg', confidence: 0.95, raw: '' }] };
+    let jobs = 0; const status = /** @type {string[]} */ ([]);
+    const c = TcShot.createController({ call: async (/** @type {string} */ fn, /** @type {any[]} */ ...a) => {
+      if (fn === 'api_uploadScreenshot') { jobs++; return ok({ jobId: a[0] + jobs, created: true }); }
+      if (fn === 'api_bodyState') return ok({ current: null });
+      return ok({ job: jobs === 2 ? { status: 'failed' } : { status: 'done', result: res } }); },
+    enqueue: () => ({ opId: 'x' }), newId: () => 'job-12345678', weekStart: WS, prevWeighIn: null, confMin: 0.8, pollMs: 0, maxPolls: 2, sleep: async () => {}, onChange: () => { status.push(c.view().state.msg); } });
+    const files = Array.from({ length: 8 }, (_, i) => ({ name: 'p' + i, mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 1, h: 1 }));
+    await c.submitFiles(files, 'auto');
+    assert.strictEqual(c.view().state.phase, 'prefilled');
+    assert.ok(/Nicht gelesen: Bilder 4–6/.test(c.view().state.msg), c.view().state.msg);
+    assert.ok(status.some((m) => /Teil 2 von 3 \(Bilder 4–6\)/.test(m)), 'progress is shown');
+    assert.strictEqual(c.importView().items.length, 1);
+  });
+  await test('sample screenshots (D120 fixture): 14 weigh-ins/nutrition values over two weeks, the 08.11. entry error is rejected, the plausible set preselected', () => {
+    const FXS = require('./body_import_fixture.js');
+    const m = TcShot.mapResult(FXS.result, '2026-11-15', 0.8);
+    const stored = {};
+    const items = TcShot.buildReview(m, stored, 0.8);
+    const find = (/** @type {string} */ id) => /** @type {any} */ (items.find((x) => x.id === id));
+    const kcal = find('2026-11-08|kcal'); assert.ok(kcal); assert.strictEqual(kcal.cands.length, 2); assert.strictEqual(kcal.cands[kcal.pick].value, 3303); assert.strictEqual(kcal.needs, true, 'a conflict needs the user');
+    const prot = find('2026-11-08|protein_g'); assert.strictEqual(prot.cands[prot.pick].value, 216);
+    const carbs = find('2026-11-08|carbs_g'); assert.strictEqual(carbs.cands[carbs.pick].value, 309, '651 g carbs does not fit 3303 kcal');
+    assert.ok(kcal.cands.find((/** @type {any} */ x) => x.value === 9050).problems.includes('range'));
+    assert.deepStrictEqual([...new Set(items.map((x) => x.weekStart))].sort(), ['2026-11-06', '2026-11-13']);
+    assert.strictEqual(find('2026-11-14|weight').cands[0].value, 69.85); assert.strictEqual(find('2026-11-14|weight').weekStart, '2026-11-13');
+    assert.strictEqual(find('measure|waist_cm').cands[0].value, 80); assert.strictEqual(find('measure|chest_cm').cands[0].value, 98);
+    const bfm = find('2026-11-14|body_fat_pct'); assert.strictEqual(bfm.cands[0].value, 7.7);
+  });
+  await test('ranges (D120): client RANGE and payload keys are the same table as ShotCore / ScreensCore', () => {
+    assert.deepStrictEqual(TcShot.RANGE, ShotCore.RANGE);
+    const Sc = require('../server/screens_core.js');
+    assert.deepStrictEqual(Object.values(TcShot.DAY_OF).sort(), [...Sc.DAY_KEYS].sort());
+    assert.deepStrictEqual(Object.values(TcShot.MEASURE_OF).sort(), [...Sc.MEASURE_KEYS].sort());
+    assert.strictEqual(TcShot.weekStartOf('2026-11-12'), ShotCore.weekOf('2026-11-12'));
+  });
+  await test('payload built by the import is accepted by the server validation (no drift client <-> ScreensCore.planBodyWeek)', () => {
+    const Sc = require('../server/screens_core.js');
+    const FXS = require('./body_import_fixture.js');
+    const items = TcShot.buildReview(TcShot.mapResult(FXS.result, '2026-11-15', 0.8), {}, 0.8);
+    const ops = TcShot.buildImportOps(items, {}, [], false);
+    assert.strictEqual(ops.length, 2);
+    for (const op of ops) {
+      const r = /** @type {any} */ (Sc.planBodyWeek('op' + op.weekStart, op, { current: null }, { weekOf: ShotCore.weekOf, nowIso: '2026-11-15T10:00:00Z' }));
+      assert.strictEqual(r.ok, true, op.weekStart + ' ' + JSON.stringify(r.err));
+    }
+    assert.ok(Object.keys(ops[0].days).length >= 6);
+  });
+  await test('mergeSourceIds (D120): at most 5 ids, valid ids only, deduplicated', () => {
+    const ids = ['A', 'B', 'C', 'D', 'E', 'F'].map((c) => c.repeat(20));
+    assert.strictEqual(TcShot.mergeSourceIds(['drive:' + ids[0] + ',' + ids[1], 'drive:' + ids.slice(1, 4).join(',') + ',' + ids[4] + ',' + ids[5]]).split(',').length, 5);
+    assert.strictEqual(TcShot.mergeSourceIds(['drive:x y', '', 'junk']), '');
+    assert.strictEqual(ShotCore.cleanSourceFileId(TcShot.mergeSourceIds(['drive:' + ids.join(',')])) !== '', true);
+  });
+  await test('hard range (D120): a candidate outside the range cannot be picked, a value only outside the range stays unselected', async () => {
+    const res = { source_app: 'X', unit_weight: 'kg', notes: [], values: [{ field: 'kcal', date: '2026-11-08', value: 9050, unit: 'kcal', confidence: 0.9, raw: '9050' }] };
+    const { c } = mk({ results: [ok({ status: 'done', result: res })] });
+    await c.submitFiles(FILES, 'auto');
+    const it = c.importView().items[0]; assert.strictEqual(it.pick, -1); c.choose(it.id, 0);
+    assert.strictEqual(c.importView().gate.enabled, false); assert.strictEqual(c.importSave(), null);
+  });
+  await test('rejected import op: server message shown, review stays, confirmable -> "Ja, stimmt" -> re-save carries confirm:true', async () => {
+    const res = { source_app: 'X', unit_weight: 'kg', notes: [], values: [{ field: 'weight', date: '2026-11-07', value: 68.3, unit: 'kg', confidence: 0.95, raw: '' }] };
+    const { c, enq, q } = mk({ results: [ok({ status: 'done', result: res })] });
+    await c.submitFiles(FILES, 'auto');
+    assert.ok(c.importSave()); q.pending.length = 0;
+    q.rejected.push({ op: { opId: 'op1' }, err: { code: 'VALIDATION', msg: 'Bitte prüfen: Gewicht weicht ab.', confirmable: true } });
+    c.poll(); assert.strictEqual(c.view().state.phase, 'rejected'); assert.strictEqual(c.view().state.needConfirm, true);
+    assert.strictEqual(c.importView().items.length, 1); assert.strictEqual(c.importSave(), null);
+    c.confirmServer(); assert.ok(c.importSave()); assert.strictEqual(enq[1].p.confirm, true);
+    q.pending.length = 0; c.poll(); assert.strictEqual(c.view().state.phase, 'saved'); assert.strictEqual(c.importView().items.length, 0);
+  });
+  await test('editing a form field still works next to the import (the form is untouched by it)', async () => {
     const { c } = mk();
     await c.submitFiles(FILES, 'auto');
-    c.setField('kcal', '3000');
-    assert.deepStrictEqual(c.view().marked, ['w2']);
     c.setField('w2', '68,6');
-    assert.deepStrictEqual(c.view().marked, []);
-    assert.strictEqual(c.view().gate.enabled, true);
+    assert.strictEqual(c.view().fields.w2, '68,6'); assert.strictEqual(c.view().gate.enabled, true);
   });
   await test('hard reject outside 30-200 kg blocks save', () => {
     const { c, enq } = mk();
@@ -157,12 +265,11 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.strictEqual(enq[0].p.source, 'manual');
     assert.strictEqual('confirm' in enq[0].p, false);
   });
-  await test('manually typed fields are not overwritten by the extraction', async () => {
+  await test('manually typed form fields are not touched by an extraction', async () => {
     const { c } = mk();
     c.setField('w0', '68,0');
     await c.submitFiles(FILES, 'auto');
     assert.strictEqual(c.view().fields.w0, '68,0');
-    assert.strictEqual(c.view().state.skipped, 1);
   });
   await test('failures: server error, failed job, timeout, thrown call -> German message, no prefill, no write', async () => {
     for (const results of [[{ ok: false, data: null, err: { code: 'BUDGET', msg: 'Budget erreicht.' } }], [ok({ status: 'failed' })], [ok({ status: 'running' })], [new Error('net')]]) {
@@ -222,11 +329,11 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.strictEqual(enq[0].p.waist, 82.5); assert.strictEqual(enq[0].p.kcalAvg, 3050); assert.strictEqual(enq[0].p.note, 'Morgens nüchtern'); assert.strictEqual(enq[0].p.photo, true);
     c.setField('w1', '72'); assert.strictEqual(c.view().gate.reason, 'plausibility', 'prev from loadState drives the X25 check');
   });
-  await test('B1 loadState never overwrites what the user typed or a screenshot prefill', async () => {
+  await test('B1 loadState never overwrites what the user typed; an import review is separate from the form (D120)', async () => {
     const a = mk(); a.c.setField('w0', '70'); a.c.loadState({ current: CUR, prevWeighIn: 68.3 });
     assert.strictEqual(a.c.view().fields.w0, '70'); assert.strictEqual(a.c.view().fields.waist, '');
     const b = mk(); await b.c.submitFiles(FILES, 'auto'); b.c.loadState({ current: CUR, prevWeighIn: 68.3 });
-    assert.strictEqual(b.c.view().fields.w1, '68,3'); assert.strictEqual(b.c.view().fields.waist, '');
+    assert.strictEqual(b.c.view().fields.w0, '68,4', 'the form shows the stored week'); assert.ok(b.c.importView().items.length > 0, 'the review stays (D120)');
   });
   await test('B3 emptied form cannot be saved (no rejected op after "saved"); clear message reason', () => {
     const { c, enq } = mk();
@@ -291,18 +398,19 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
 
   await test('AG-09 E3 scale app: 7 dated days kept, nothing dropped, no fallback', () => {
     const r = result(FX.MODEL.scaleApp); assert.strictEqual(r.values.length, 7); assert.strictEqual(r.unreadable, false); assert.strictEqual(r.fallback_msg, null);
-    assert.strictEqual(r.values[0].date, '2026-11-06'); assert.strictEqual(r.values[6].date, '2026-11-12'); assert.strictEqual(r.sourceFileId, 'drive:' + ID1); assert.strictEqual(r.schemaV, 1);
+    assert.strictEqual(r.values[0].date, '2026-11-06'); assert.strictEqual(r.values[6].date, '2026-11-12'); assert.strictEqual(r.sourceFileId, 'drive:' + ID1); assert.strictEqual(r.schemaV, 2); // D120
   });
   await test('AG-09 E1 nutrition tracker: kcal 3050 / protein 142.5, undated is fine for non-weights', () => {
     const r = result(FX.MODEL.nutrition); const k = r.values.find((/** @type {any} */ x) => x.field === 'kcal'); const p = r.values.find((/** @type {any} */ x) => x.field === 'protein_g');
-    assert.strictEqual(k.value, 3050); assert.strictEqual(p.value, 142.5); assert.strictEqual(k.date, null); assert.ok(!k.flags);
+    assert.strictEqual(k.value, 3050); assert.strictEqual(p.value, 142.5); assert.strictEqual(k.date, null); assert.deepStrictEqual(k.flags, ['undated']); // D120: undated day values are flagged, the client asks for a date
   });
   await test('AG-09 E6 unreadable / all-null: job done, German fallback, empty values', () => {
     for (const m of [FX.MODEL.unreadable, FX.MODEL.allNull, null, 'junk']) { const r = result(m); assert.strictEqual(r.unreadable, true); assert.deepStrictEqual(r.values, []); assert.strictEqual(r.fallback_msg, ShotCore.FALLBACK_MSG); assert.ok(r.notes.includes(ShotCore.FALLBACK_MSG)); }
   });
-  await test('AG-09 wrong week: all values dropped with a German note, nothing shifted into the week', () => {
-    const r = result(FX.MODEL.wrongWeek); assert.deepStrictEqual(r.values, []); assert.strictEqual(r.unreadable, true); assert.ok(r.notes.some((/** @type {string} */ n) => /nicht zur gewählten Woche/.test(n)));
-    const m = result(FX.MODEL.mixedWeek); assert.strictEqual(m.values.length, 1); assert.strictEqual(m.values[0].date, '2026-11-06'); assert.strictEqual(m.dropped, 1);
+  await test('AG-09 other week (D120): values of another week are kept and assigned to their own week, nothing dropped, nothing shifted', () => {
+    const r = result(FX.MODEL.wrongWeek); assert.strictEqual(r.values.length, 3); assert.strictEqual(r.unreadable, false);
+    assert.deepStrictEqual(r.values.map((/** @type {any} */ x) => x.weekStart), ['2026-10-30', '2026-10-30', '2026-10-30']); assert.deepStrictEqual(r.values.map((/** @type {any} */ x) => x.date), ['2026-10-30', '2026-11-02', '2026-11-05']);
+    const m = result(FX.MODEL.mixedWeek); assert.strictEqual(m.values.length, 2); assert.deepStrictEqual(m.values.map((/** @type {any} */ x) => x.weekStart), ['2026-10-30', '2026-11-06']); assert.strictEqual(m.dropped, 0);
   });
   await test('AG-09 decimal comma: 684 -> 68.4 and 3.05 -> 3050 from raw, confidence capped, flagged, noted', () => {
     const r = result(FX.MODEL.decimalComma); const w = r.values.find((/** @type {any} */ x) => x.value === 68.4); const k = r.values.find((/** @type {any} */ x) => x.field === 'kcal');
@@ -348,19 +456,19 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.strictEqual(AgentsCore.executeJob(job, env).ok, true); assert.ok(reqs[0].maxTotalMs <= 50000);
     now += 119000; const late = AgentsCore.executeJob(job, env); assert.strictEqual(late.ok, false); assert.strictEqual(reqs.length, 1);
   });
-  await test('review fixes: lenient schema accepts stray fields, PERMANENT pinned to AgentsCore, raw unit wins, dated non-weight outside the week dropped', () => {
+  await test('review fixes: lenient schema accepts stray fields, PERMANENT pinned to AgentsCore, raw unit wins, dated non-weight outside the week is kept and assigned (D120)', () => {
     const LlmCore = require('../server/llm_core.js');
     for (const m of [FX.MODEL.injection, FX.MODEL.scaleApp, FX.MODEL.outOfRange]) assert.deepStrictEqual(LlmCore.validate(ShotCore.SCHEMA, m), [] , JSON.stringify(LlmCore.validate(ShotCore.SCHEMA, m)));
     assert.deepStrictEqual([...ShotCore.PERMANENT].sort(), [...AgentsCore.PERMANENT].sort());
     const lb = result({ source_app: 'X', unit_weight: 'kg', notes: [], values: [{ field: 'weight', date: '2026-11-06', value: 68.3, unit: 'kg', confidence: 0.9, raw: '150,5 lb' }] });
     assert.strictEqual(lb.values[0].value, 150.5); assert.strictEqual(lb.values[0].unit, 'lb');
     const old = result({ source_app: 'X', unit_weight: null, notes: [], values: [{ field: 'kcal', date: '2026-10-20', value: 2500, unit: 'kcal', confidence: 0.9, raw: '2.500 kcal' }, { field: 'protein_g', date: '2026-11-08', value: 140, unit: 'g', confidence: 0.9, raw: '140 g' }] });
-    assert.deepStrictEqual(old.values.map((/** @type {any} */ x) => x.field), ['protein_g']); assert.ok(old.notes.some((/** @type {string} */ n) => /nicht zur gewählten Woche/.test(n)));
+    assert.deepStrictEqual(old.values.map((/** @type {any} */ x) => x.field), ['kcal', 'protein_g']); assert.deepStrictEqual(old.values.map((/** @type {any} */ x) => x.weekStart), ['2026-10-16', '2026-11-06']);
   });
   await test('ShotCore.cleanSourceFileId / sourceFileIdOf / routeAvailable', () => {
     assert.strictEqual(ShotCore.sourceFileIdOf([ID1, ID2]), 'drive:' + ID1 + ',' + ID2);
     assert.strictEqual(ShotCore.cleanSourceFileId('drive:' + ID1 + ',' + ID2), 'drive:' + ID1 + ',' + ID2);
-    for (const bad of ['=HYPERLINK("x")', ID1, 'drive:', 'drive:a b', 'drive:' + ID1 + ',' + ID1 + ',' + ID1 + ',' + ID1, null, 5, "drive:x'y"]) assert.strictEqual(ShotCore.cleanSourceFileId(/** @type {any} */ (bad)), '', String(bad));
+    for (const bad of ['=HYPERLINK("x")', ID1, 'drive:', 'drive:a b', 'drive:' + [1, 2, 3, 4, 5, 6].map(() => ID1).join(','), null, 5, "drive:x'y"]) assert.strictEqual(ShotCore.cleanSourceFileId(/** @type {any} */ (bad)), '', String(bad));
     assert.strictEqual(ShotCore.validFileId('-' + ID1), true); assert.strictEqual(ShotCore.validFileId('_' + ID1), true); assert.strictEqual(ShotCore.validFileId('=' + ID1), false); // Jobs.Result_Ref is written without safeText
     const rt = [{ Task_Key: 'AG-09', Active: 'TRUE', Provider: 'gemini' }];
     assert.strictEqual(ShotCore.routeAvailable(rt, { gemini: true, proxy: false }), true); assert.strictEqual(ShotCore.routeAvailable(rt, { gemini: false, proxy: true }), false);
@@ -378,13 +486,13 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
       /** @type {Record<string,any>} */ const files = {}; const jobs = /** @type {any[]} */ ([]); const enq = /** @type {any[]} */ ([]); let created = 0;
       const folder = { getFilesByName: (/** @type {string} */ n) => { const f = files[n]; return { hasNext: () => !!f, next: () => f }; },
         createFile: (/** @type {any} */ a, /** @type {string} */ b) => { const name = typeof a === 'string' ? a : a.name; const id = 'F' + (++created) + 'x'.repeat(18); files[name] = { getId: () => id, getName: () => name, getBlob: () => ({ getDataAsString: () => b, getBytes: () => [1] }) }; return files[name]; } };
-      const ctx = vm.createContext({ ShotCore, LlmCore: require('../server/llm_core.js'), MIN_CLIENT_SCHEMA_V: 1, API_LLM_ROUTING_ROWS: 50,
+      const ctx = vm.createContext({ Session: { getScriptTimeZone: () => 'UTC' }, ShotCore, LlmCore: require('../server/llm_core.js'), MIN_CLIENT_SCHEMA_V: 1, API_LLM_ROUTING_ROWS: 50,
         guard: (/** @type {Function} */ fn) => { const r = fn(); return r.err ? { ok: false, data: null, err: r.err, retryable: !!r.retryable } : { ok: true, data: r.data, err: null }; },
         Api_ss_: () => ({}), Api_sheet_: () => ({}), Api_readTail_: () => cfg.routing, Rules: { tableObjects: (/** @type {any} */ x) => x },
         ApiJobs_readJobs_: () => jobs, ApiJobs_enqueue_: (/** @type {string} */ t, /** @type {any} */ p, /** @type {string} */ op) => { enq.push({ t, p, op }); jobs.push({ Op_ID: op, Job_ID: op }); return { ok: true, jobId: op, created: true }; },
         PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => cfg.props[k] || null, setProperty: (/** @type {string} */ k, /** @type {string} */ v) => { cfg.props[k] = v; } }) },
         DriveApp: { getFolderById: () => folder, getFileById: (/** @type {string} */ id) => Object.values(files).find((f) => f.getId() === id) },
-        Utilities: { newBlob: (/** @type {any} */ b, /** @type {string} */ m, /** @type {string} */ name) => ({ name }), base64Decode: () => [1], base64Encode: () => 'AAAA' } });
+        Utilities: { formatDate: () => '2026-11-15', newBlob: (/** @type {any} */ b, /** @type {string} */ m, /** @type {string} */ name) => ({ name }), base64Decode: () => [1], base64Encode: () => 'AAAA' } });
       vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_shot.gs'), 'utf8'), ctx);
       return { ctx, files, enq, jobs };
     };
