@@ -117,6 +117,31 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     }
   });
 
+  // ---- code review findings (15.11.2026) ----
+  await test('review: a phone day ahead of the UTC server day is accepted (up to +1 day), two days ahead is not', () => {
+    const ctxNow = { weekOf: Rules.weekOf, nowIso: '2026-11-13T23:30:00.000Z' }; // 00:30 on Sat 14.11. in Berlin
+    const ok1 = /** @type {any} */ (ScreensCore.planBodyWeek('t1', { weekStart: '2026-11-13', days: { '2026-11-14': { kcal: 3000 } }, source: 'screenshot' }, {}, ctxNow));
+    assert.strictEqual(ok1.ok, true, JSON.stringify(ok1.err));
+    const bad1 = /** @type {any} */ (ScreensCore.planBodyWeek('t2', { weekStart: '2026-11-13', days: { '2026-11-15': { kcal: 3000 } }, source: 'screenshot' }, {}, ctxNow));
+    assert.strictEqual(bad1.ok, false);
+  });
+
+  await test('review: a legacy save can clear the photo flag', () => {
+    const cur = { metricId: 'B_old', weekStart: '2026-11-06', weights: [], mean: null, count: 0, days: {}, waist: null, chest: null, arm: null, thigh: null, measureDate: '', kcal: null, protein: null, carbs: null, fat: null, bodyFat: null, photo: true, note: '' };
+    const r = /** @type {any} */ (ScreensCore.planBodyWeek('p1', { weekStart: '2026-11-06', weights: [68, null, null, null, null, null, null], waist: null, arm: null, thigh: null, kcalAvg: null, proteinAvg: null, photo: false, source: 'manual' }, { current: cur, currentMetricId: 'B_old' }, { weekOf: Rules.weekOf, nowIso: NOW }));
+    assert.strictEqual(r.ok, true, JSON.stringify(r.err));
+    assert.ok(!r.row.Photo);
+  });
+
+  await test('review: client rounds kcal like the server; measurement date comes from the model date; XXXX-02-29 resolves', () => {
+    const m = /** @type {any} */ (TcShot.mapResult({ values: [
+      { field: 'kcal', date: '2026-11-07', value: 2150.4, unit: 'kcal', confidence: 0.9, raw: '2150,4' },
+      { field: 'waist_cm', date: '2026-11-06', value: 80, unit: 'cm', confidence: 0.9, raw: '80' }] }, '2026-11-14', 0.8));
+    assert.strictEqual(m.days['2026-11-07'].kcal[0].value, 2150);
+    assert.strictEqual(m.measureDate, '2026-11-06');
+    assert.strictEqual(ShotCore.resolveDate('XXXX-02-29', '2027-03-01'), '2024-02-29');
+  });
+
   if (failed) { console.log(failed + ' FAILED'); process.exit(1); }
   console.log('all body_import tests passed');
 })();

@@ -110,6 +110,7 @@ var TcShot = (function () {
     /** @type {Record<string,Cand[]>} */ var measure = {};
     var count = 0, mock = false, app = '';
     /** @type {string[]} */ var notes = [];
+    /** @type {string[]} */ var mdates = []; // dates the model read next to circumference values
     /** @param {Cand[]} arr @param {Cand} c */
     function add(arr, c) {
       for (var i = 0; i < arr.length; i++) if (arr[i].value === c.value) { if (c.conf > arr[i].conf) arr[i] = c; return; }
@@ -128,16 +129,17 @@ var TcShot = (function () {
         var unit = String(v.unit || '').toLowerCase();
         if (field === 'weight' && (unit === 'lb' || unit === 'lbs' || (!unit && res.unit_weight === 'lb'))) x = Math.round(x * LB_TO_KG * 10) / 10;
         if (MEASURE_OF[field] && (unit === 'in' || unit === 'inch')) x = Math.round(x * IN_TO_CM * 10) / 10;
+        if (DAY_INT[field]) x = Math.round(x); // the server stores whole numbers: compare like with like
         var dated = isIso(v.date);
         /** @type {Cand} */ var c = { value: x, conf: dated ? conf : Math.min(conf, confMin / 2), raw: String(v.raw || ''), guessed: !dated };
-        if (MEASURE_OF[field]) { if (!measure[field]) measure[field] = []; add(measure[field], c); return; }
+        if (MEASURE_OF[field]) { if (dated) mdates.push(String(v.date)); if (!measure[field]) measure[field] = []; add(measure[field], c); return; }
         var date = dated ? String(v.date) : ref;
         if (!days[date]) days[date] = {};
         if (!days[date][field]) days[date][field] = [];
         add(days[date][field], c);
       });
     });
-    return { days: days, measure: measure, measureDate: ref, mock: mock, sourceApp: app, notes: notes, count: count };
+    return { days: days, measure: measure, measureDate: mdates.length ? mdates.sort()[mdates.length - 1] : ref, mock: mock, sourceApp: app, notes: notes, count: count };
   }
 
   /** @param {number} x @param {string} field @returns {string} decimal comma (D33); whole numbers for kcal and the macros */
@@ -393,8 +395,8 @@ var TcShot = (function () {
     var prev = d.prevWeighIn;
     var note = '';
     var today = d.today || dayIso(d.weekStart, 6); // upload day: date of undated values (their week is shown and confirmed in the review)
-    /** @type {{items:ReviewItem[], choice:Record<string,number>, accepted:Record<string,boolean>, sids:string[], forceConfirm:boolean, ops:string[], stored:Record<string,any>, fails:string[]}} */
-    var imp = { items: [], choice: {}, accepted: {}, sids: [], forceConfirm: false, ops: [], stored: {}, fails: [] };
+    /** @type {{items:ReviewItem[], choice:Record<string,number>, accepted:Record<string,boolean>, sids:string[], forceConfirm:boolean, ops:string[], stored:Record<string,any>, fails:string[], sent:any, opWeek:Record<string,string>}} */
+    var imp = { items: [], choice: {}, accepted: {}, sids: [], forceConfirm: false, ops: [], stored: {}, fails: [], sent: /** @type {any} */ (null), opWeek: /** @type {Record<string,string>} */ ({}) };
     var st = { phase: /** @type {'idle'|'reading'|'prefilled'|'error'|'queued'|'rejected'|'saved'} */ ('idle'), msg: '', source: /** @type {'manual'|'screenshot'} */ ('manual'), photo: false,
       dirty: false, usedPlaus: false, applied: false, sourceApp: '', total: 0, skipped: 0, mock: false, opId: '', needConfirm: false, sourceFileId: '' };
     function changed() { if (d.onChange) d.onChange(); }
@@ -519,6 +521,9 @@ var TcShot = (function () {
       if (!payloads.length) return null;
       var ops = payloads.map(function (p) { return d.enqueue('body_week', p); });
       imp.ops = ops.map(function (o) { return o && o.opId ? String(o.opId) : ''; }).filter(Boolean);
+      imp.opWeek = {}; ops.forEach(function (o, i) { if (o && o.opId) imp.opWeek[String(o.opId)] = payloads[i].weekStart; });
+      imp.sent = { items: imp.items, choice: imp.choice, accepted: imp.accepted }; // kept: a rejected week returns to the review
+      imp.forceConfirm = false; // a confirmation covers one save, not every later one
       st.phase = 'queued'; st.dirty = false; st.opId = ''; st.msg = 'In der Warteschlange (' + payloads.length + ' Woche' + (payloads.length === 1 ? '' : 'n') + '), noch nicht vom Server bestätigt.';
       changed();
       var k = d.kick ? d.kick() : null;
@@ -568,8 +573,11 @@ var TcShot = (function () {
     }
     /** Import ops (one per week): any rejection reopens the review with the server text, all acked -> saved. @returns {string} phase */
     function pollImport() {
-      var rej = (d.rejected ? d.rejected() : []).filter(function (/** @type {any} */ e) { return e && e.op && imp.ops.indexOf(e.op.opId) >= 0; })[0];
+      var rejAll = (d.rejected ? d.rejected() : []).filter(function (/** @type {any} */ e) { return e && e.op && imp.ops.indexOf(e.op.opId) >= 0; });
+      var rej = rejAll[0];
       if (rej) {
+        var badWeeks = rejAll.map(function (/** @type {any} */ e) { return imp.opWeek[e.op.opId]; }); // weeks already acked stay out of the re-save
+        if (imp.sent) { imp.items = imp.sent.items.filter(function (/** @type {ReviewItem} */ it) { return badWeeks.indexOf(it.weekStart) >= 0; }); imp.choice = imp.sent.choice; imp.accepted = imp.sent.accepted; }
         var m = (rej.err && rej.err.msg) || 'Der Server hat den Import abgelehnt.';
         st.phase = 'rejected'; imp.ops = [];
         st.needConfirm = !!(rej.err && (rej.err.confirmable || /^Bitte prüfen/.test(m)));
@@ -577,7 +585,7 @@ var TcShot = (function () {
         changed(); return st.phase;
       }
       var pend = d.pendingIds ? d.pendingIds() : [];
-      if (!imp.ops.some(function (id) { return pend.indexOf(id) >= 0; })) { st.phase = 'saved'; imp.ops = []; imp.items = []; imp.choice = {}; imp.accepted = {}; st.msg = 'Import gespeichert.'; changed(); }
+      if (!imp.ops.some(function (id) { return pend.indexOf(id) >= 0; })) { st.phase = 'saved'; imp.ops = []; imp.items = []; imp.choice = {}; imp.accepted = {}; imp.sent = null; st.msg = 'Import gespeichert.'; changed(); }
       return st.phase;
     }
     /** "Ja, stimmt" after a confirmable server rejection: the next save carries confirm:true. */

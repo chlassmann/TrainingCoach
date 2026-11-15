@@ -56,7 +56,10 @@ function ApiScreens_bodyState_(ss, weekStart) {
   }) : [];
   var st = ScreensCore.bodyState(ScreensCore.latestBodyWeeks(rows), weekStart);
   // a full window with no row of this week: older rows may exist beyond it, a per-day merge onto "nothing" would hide them -> planBodyWeek rejects instead of guessing
-  if (!st.current && t.rows.length >= API_SCREENS_BODY_WINDOW_ROWS) st.outOfWindow = true;
+  if (!st.current && t.rows.length >= API_SCREENS_BODY_WINDOW_ROWS) { // only a week OLDER than everything read is unsafe; a new week (newer than the oldest read week) has no older row
+    var oldest = rows.reduce(function (m, r) { var w = String(r.Week_Start || ''); return w && (!m || w < m) ? w : m; }, '');
+    if (!oldest || weekStart < oldest) st.outOfWindow = true;
+  }
   return st;
 }
 

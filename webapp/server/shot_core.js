@@ -63,7 +63,7 @@ var ShotCore = (function () {
     var m = /^(?:(?:XXXX|xxxx|0000)-|--)(\d{2})-(\d{2})$/.exec(d.trim());
     if (!m) return '';
     var y = Number(ref.slice(0, 4));
-    for (var k = 0; k < 3; k++) {
+    for (var k = 0; k < 9; k++) { // 29.02. needs up to 8 years back
       var cand = (y - k) + '-' + m[1] + '-' + m[2];
       if (isIso(cand) && cand <= ref) return cand;
     }

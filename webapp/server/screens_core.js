@@ -101,7 +101,7 @@ var ScreensCore = (function () {
    * @typedef {{weekStart:string, weights:Array<number|null>, mean:number|null, count:number, waist:number|null, arm:number|null, thigh:number|null}} PrevBody
    * @param {any} pl op payload, either D121 `{weekStart, days:{iso:{weight,bodyFat,kcal,protein,carbs,fat}}, measure?:{date,waist,chest,arm,thigh}, photo?, note?, date?, supersedes?, source?, sourceFileId?, confirm?}`
    *   (absent key = keep, null = clear) or the legacy `{weekStart, weights[], waist, arm, thigh, kcalAvg, proteinAvg, ...}` (full replace)
-   * @param {{prev?:any, prevWeekLastWeight?:number|null, current?:any, weekOf:(iso:string)=>string, todayIso:string}} ctx prev = latest non-superseded week BEFORE weekStart, current = the stored week (merge base)
+   * @param {{prev?:any, prevWeekLastWeight?:number|null, current?:any, weekOf:(iso:string)=>string, todayIso:string, futureIso?:string}} ctx prev = latest non-superseded week BEFORE weekStart, current = the stored week (merge base)
    * @returns {{ok:true, p:Record<string,any>}|{ok:false, err:{code:string, msg:string, confirmable?:boolean, reasons?:string[]}}}
    */
   function validateBodyWeek(pl, ctx) {
@@ -232,7 +232,7 @@ var ScreensCore = (function () {
   /**
    * Validation of a per-day payload (ranges from ShotCore.RANGE, one table for the whole app) and the confirmable plausibility rules against the merged week
    * (neighbouring weigh-ins, macro consistency, jumps in the measurements).
-   * @param {any} pl @param {{prev?:any, prevWeekLastWeight?:number|null, current?:any, weekOf:(iso:string)=>string, todayIso:string}} ctx
+   * @param {any} pl @param {{prev?:any, prevWeekLastWeight?:number|null, current?:any, weekOf:(iso:string)=>string, todayIso:string, futureIso?:string}} ctx
    * @returns {{ok:true, p:Record<string,any>}|{ok:false, err:{code:string, msg:string, confirmable?:boolean, reasons?:string[]}}}
    */
   function validateBodyDays(pl, ctx) {
@@ -246,7 +246,7 @@ var ScreensCore = (function () {
     for (var i = 0; i < isos.length; i++) {
       var iso = isos[i], dv = days[iso];
       if (!isIso(iso) || iso < pl.weekStart || iso > we) return bad('Das Datum ' + String(iso).slice(0, 10) + ' liegt nicht in der Woche ab ' + pl.weekStart + '.');
-      if (iso > ctx.todayIso) return bad('Das Datum ' + iso + ' liegt in der Zukunft.');
+      if (iso > (ctx.futureIso || ctx.todayIso)) return bad('Das Datum ' + iso + ' liegt in der Zukunft.');
       if (!dv || typeof dv !== 'object' || Array.isArray(dv)) return bad('Tageswerte für ' + iso + ' ungültig.');
       /** @type {Record<string, number|null>} */ var o = {};
       var ks = Object.keys(dv);
@@ -270,7 +270,7 @@ var ScreensCore = (function () {
       if (typeof ms !== 'object' || Array.isArray(ms)) return bad('Umfänge ungültig.');
       var mdate = ms.date == null || ms.date === '' ? ctx.todayIso : ms.date;
       if (!isIso(mdate) || ctx.weekOf(mdate) !== pl.weekStart) return bad('Das Messdatum der Umfänge liegt nicht in der Woche ab ' + pl.weekStart + '.');
-      if (mdate > ctx.todayIso) return bad('Das Messdatum liegt in der Zukunft.');
+      if (mdate > (ctx.futureIso || ctx.todayIso)) return bad('Das Messdatum liegt in der Zukunft.');
       measure = { date: mdate };
       for (var q = 0; q < MEASURE_KEYS.length; q++) {
         var mk = MEASURE_KEYS[q];
@@ -356,7 +356,7 @@ var ScreensCore = (function () {
    */
   function planBodyWeek(opId, payload, state, ctx) {
     if (state && state.outOfWindow && payload && payload.days !== undefined) return bad('Diese Woche liegt zu weit zurück, um sie sicher zu ergänzen (sie wird nicht mehr eingelesen). Bitte direkt im Tabellenblatt BodyMetrics eintragen.');
-    var v = validateBodyWeek(payload, { prev: state.prev || null, prevWeekLastWeight: state.prevWeekLastWeight, current: state.current || null, weekOf: ctx.weekOf, todayIso: ctx.nowIso.slice(0, 10) });
+    var v = validateBodyWeek(payload, { prev: state.prev || null, prevWeekLastWeight: state.prevWeekLastWeight, current: state.current || null, weekOf: ctx.weekOf, todayIso: ctx.nowIso.slice(0, 10), futureIso: addDays(ctx.nowIso.slice(0, 10), 1) }); // futureIso: the phone's local day may be ahead of the UTC server day
     if (!v.ok) return v;
     var p = v.p;
     var cur = state.current || null;
@@ -393,7 +393,7 @@ var ScreensCore = (function () {
     /** @param {number|null|undefined} x */ var cell = function (x) { return x === null || x === undefined ? '' : x; };
     var row = { Metric_ID: id, Date: p.date, Week_Start: p.weekStart, Weights_Json: JSON.stringify(weights), Weight_Mean_Kg: cell(mean),
       Waist_cm: cell(measure.waist), Arm_cm: cell(measure.arm), Thigh_cm: cell(measure.thigh),
-      Kcal_Avg: cell(kcalAvg), Protein_g_Avg: cell(proteinAvg), Photo: p.photo || (cur ? !!cur.photo : false), Note: p.note || (cur && p.legacy !== true ? String(cur.note || '') : ''),
+      Kcal_Avg: cell(kcalAvg), Protein_g_Avg: cell(proteinAvg), Photo: p.legacy === true ? !!p.photo : (p.photo || (cur ? !!cur.photo : false)), Note: p.note || (cur && p.legacy !== true ? String(cur.note || '') : ''),
       Source: p.source, Source_File_ID: p.sourceFileId, Supersedes_ID: supersedes, Op_ID: opId,
       Days_Json: JSON.stringify(sortedDays), Chest_cm: cell(measure.chest), Measure_Date: measure.date, Carbs_g_Avg: cell(carbsAvg), Fat_g_Avg: cell(fatAvg), Body_Fat_Pct_Avg: cell(bfAvg) };
     var prevMean = state.prevMean != null ? state.prevMean : (state.prev ? state.prev.mean : null);
