@@ -367,7 +367,7 @@ test('init glue: start() enqueues session_start, click handler logs a set, state
   assert.strictEqual(/** @type {any} */ (TcRunner).start({ gymId: 'gym100', timeBudgetMin: 60 }), true);
   assert.strictEqual(q[0].type, 'session_start'); assert.ok(root.innerHTML.includes('Barbell Bench Press'));
   const click = (/** @type {string} */ act) => handlers.click({ target: { closest: () => ({ dataset: { act, v: '1', part: '0', d: '1' } }) } });
-  handlers.change({ target: { dataset: { act: 'rir', part: '0' }, value: '1' } }); click('ok');
+  click('rirstep'); click('ok');
   assert.strictEqual(q[1].type, 'set_log'); validateAll(q);
   const saved = JSON.parse(/** @type {string} */ (store.get('tc.runner.v1'))); assert.strictEqual(saved.exercises[0].rows[0].status, 'done');
   delete /** @type {any} */ (globalThis).Rules;
@@ -402,7 +402,19 @@ function glue(o) {
   /** @param {string} id @param {string} value */
   const type = (id, value) => handlers.input({ target: { id, value, dataset: {} } });
   /** @param {string} act @param {string} value */
-  const change = (act, value) => handlers.change({ target: { dataset: { act, part: '0' }, value } });
+  const change = (/** @type {string} */ act, /** @type {string} */ value) => {
+    if (act !== 'rir') return handlers.change({ target: { dataset: { act, part: '0' }, value } });
+    // the RIR control is a -/+ stepper: reach `value` through real rirstep taps
+    const want = Number(value);
+    for (let n = 0; n < 12; n++) {
+      const s = JSON.parse(store.get('tc.runner.v1')); const ex = s.exercises[s.cur]; const row = ex.rows.find((/** @type {any} */ r) => r.status === 'pending' || r.editing);
+      const cur = row.cells[0].rir; if (cur === want) return;
+      click('rirstep', { d: cur == null || cur < want ? '1' : '-1', part: '0' });
+      const s2 = JSON.parse(store.get('tc.runner.v1')); const r2 = s2.exercises[s2.cur].rows.find((/** @type {any} */ r) => r.status === 'pending' || r.editing);
+      if (!r2 || r2.cells[0].rir === cur) return; // blocked (stale session / gate): the tap is refused, like any other control
+    }
+    throw new Error('rir stepper did not reach ' + value);
+  };
   return { ctx, q, store, click, change, type, start, html: () => html, renders: () => renders, handlers, setPlanInput };
 }
 /** @type {Array<Promise<void>>} */
@@ -982,6 +994,55 @@ test('D111 back-off Ziel line carries no top-set RIR', () => {
   const ex = st.exercises[0];
   assert.ok(!/RIR/.test(L.targetText(ex, ex.rows[1], 0)), L.targetText(ex, ex.rows[1], 0));
   assert.ok(/RIR/.test(L.targetText(ex, ex.rows[0], 0)));
+});
+// ---- package C: runner UI ----
+test('C 2.4 RIR is a -/+ stepper (0-5), no dropdown; first tap starts at the target range; the target is marked', () => {
+  const g = glue({ boot: Object.assign({}, PROGBOOT, { session: TOPPLAN }) }); g.start();
+  assert.ok(!/<select[^>]*tcr-rir/.test(g.html()), 'no RIR dropdown');
+  assert.ok(g.html().includes('data-act="rirstep"'));
+  g.click('rirstep', { d: '1' }); assert.strictEqual(savedState(g.store).exercises[0].rows[0].cells[0].rir, 0, 'target RIR 0-1: + starts at its min');
+  for (let k = 0; k < 9; k++) g.click('rirstep', { d: '1' });
+  assert.strictEqual(savedState(g.store).exercises[0].rows[0].cells[0].rir, 5, 'capped at 5');
+  for (let k = 0; k < 9; k++) g.click('rirstep', { d: '-1' });
+  assert.strictEqual(savedState(g.store).exercises[0].rows[0].cells[0].rir, 0, 'floor 0');
+  const g2 = glue({ boot: Object.assign({}, PROGBOOT, { session: TOPPLAN }) }); g2.start(); g2.click('rirstep', { d: '-1' });
+  assert.strictEqual(savedState(g2.store).exercises[0].rows[0].cells[0].rir, 1, 'first tap on - starts at the target max');
+  assert.ok(/Ziel/.test(g.html().match(/class="stp[^"]*" id="tcr-rir0"[\s\S]*?<\/div>/)?.[0] || ''), 'target marker next to the RIR value');
+});
+test('C 2.3/3.3 "Ziel" has its own larger style; OK, Überspringen and löschen share one row', () => {
+  const g = glue({ boot: Object.assign({}, PROGBOOT, { session: SSPLAN }) }); g.start();
+  assert.ok(/<div class="ziel">Ziel [^<]*<\/div>/.test(g.html()), 'superset part target uses the ziel style');
+  assert.ok(g.html().includes('.tcr .ziel{'), 'ziel style defined');
+  assert.ok(g.html().includes('<div class="acts"><button class="ok" data-act="ok"'), 'OK inside the acts row');
+  assert.ok(!/<\/button><div class="acts"><button data-act="skipset"/.test(g.html()), 'no second row');
+  assert.ok(/data-act="skipset"[\s\S]*data-act="delrow"[^>]*>Runde löschen/.test(g.html()));
+});
+test('C 4 a finished exercise offers "Nächste Übung" next to "Satz +" and jumps to the next one', () => {
+  const g = glue(); g.start();
+  assert.ok(!g.html().includes('data-act="nextex"'), 'not while sets are open');
+  g.click('skipex'); // skips every open set (single tap: skip taps are double-tap guarded)
+  assert.ok(g.html().includes('data-act="nextex"'), 'button after the last set');
+  g.click('nextex'); assert.strictEqual(savedState(g.store).cur, 1);
+});
+test('C 5 "Neu" checkbox on a gym-bound single replaces the Gerät bekannt/neu buttons and maps to New_Device', () => {
+  const g = glue(); g.start(); g.click('tab', { i: '2' });
+  assert.ok(!g.html().includes('Gerät bekannt') && !g.html().includes('Gerät neu'));
+  assert.ok(/<input type="checkbox" data-act="devchk"[^>]*checked/.test(g.html()), 'no history -> Neu checked');
+  g.handlers.change({ target: { dataset: { act: 'devchk' }, checked: false, value: 'on', type: 'checkbox' } });
+  assert.strictEqual(savedState(g.store).exercises[2].parts[0].newDevice, false);
+  assert.ok(!/data-act="devchk"[^>]*checked/.test(g.html()));
+});
+test('C review: OK stays disabled until the first RIR tap; "Nächste Übung" wraps around to earlier open exercises', () => {
+  const g = glue({ boot: Object.assign({}, PROGBOOT, { session: TOPPLAN }) }); g.start();
+  assert.ok(/data-act="ok" disabled/.test(g.html()), 'no RIR yet -> OK disabled');
+  g.click('rirstep'); assert.ok(!/data-act="ok" disabled/.test(g.html()), 'RIR chosen -> OK enabled');
+  const realNow = Date.now; let clock = realNow(); Date.now = () => (clock += 1000); // skip taps are double-tap guarded (500 ms)
+  try {
+  const g2 = glue(); g2.start(); g2.click('tab', { i: '1' }); g2.click('skipex'); // the middle exercise is done, exercises 0 and 2 stay open
+  g2.click('tab', { i: '2' }); g2.click('skipex'); // last exercise done: only exercise 0 is open, before this one
+  assert.ok(g2.html().includes('data-act="nextex"')); g2.click('nextex'); assert.strictEqual(savedState(g2.store).cur, 0);
+  g2.click('skipex'); assert.ok(!g2.html().includes('data-act="nextex"'), 'nothing open anywhere -> no button');
+  } finally { Date.now = realNow; }
 });
 test('D111 merging two singles into a superset keeps each part range/RIR and its prefilled progression', () => {
   const m = mkDeps(PROGBOOT);

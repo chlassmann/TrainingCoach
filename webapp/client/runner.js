@@ -756,6 +756,12 @@ var TcRunner = (function () {
     ex.parts[0].newDevice = !known; ex.knownDevice = known;
     return true;
   }
+  /** @param {State} st @param {number} i @returns {number} index of the next exercise with open sets (after i, wrapping around), -1 = none */
+  function nextExIdx(st, i) {
+    var n = st.exercises.length;
+    for (var k = 1; k < n; k++) { var j = (i + k) % n; if (activeIdx(st.exercises[j]) >= 0) return j; } // wraps: open exercises before this one count too
+    return -1;
+  }
   /** @param {State} st @param {number} now @returns {number} seconds of rest left (rest timer runs from a stored end timestamp, so reloads keep it) */
   function restLeft(st, now) { return st.timerEnd > now ? Math.ceil((st.timerEnd - now) / 1000) : 0; }
   /** @param {State} st @param {number} now @param {number} sec @returns {void} +30 s, or starts a 30 s rest when none runs */
@@ -779,7 +785,7 @@ var TcRunner = (function () {
     '.tcr .wi,.tcr .fld{background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-radius:12px;font:inherit;height:48px;padding:0 8px}.tcr .wi{flex:1;min-width:0;text-align:center;font-size:20px;font-weight:700}.tcr .fld{width:100%;margin:6px 0}' +
     '.tcr .hint{font-size:11px;color:var(--am);margin:0 0 2px 60px;min-height:0}.tcr .chips{display:flex;gap:6px;flex-wrap:wrap}.tcr .chips button{flex:1;font-weight:700;padding:0}.tcr .chips button.on{background:var(--tx);color:#fff;border-color:var(--tx)}' +
     '.tcr .ok{width:100%;min-height:64px;font-size:20px;font-weight:800;background:var(--ac);color:#101418;border:2px solid #101418;border-radius:16px;margin-top:8px}' +
-    '.tcr .acts{display:flex;gap:8px;margin-top:8px}.tcr .acts button{flex:1;font-size:13px}.tcr .note{border-radius:12px;padding:10px;margin:8px 0;font-size:13px;background:#E6F2E6;border:1px solid #2E6B34}.tcr .note.cal{background:#FFF3CC;border-color:var(--am)}' +
+    '.tcr .acts{display:flex;gap:8px;margin-top:8px}.tcr .acts button,.tcr .acts .ok{flex:1 1 0;width:auto;min-width:0;font-size:15px;min-height:56px;margin-top:0;font-weight:700;border-width:1px;border-radius:12px}.tcr .acts .ok{background:var(--ac);border:2px solid #101418}.tcr .ziel{font-size:17px;font-weight:700;color:var(--tx)}.tcr .chk{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600}.tcr .chk input{width:22px;height:22px}.tcr .note{border-radius:12px;padding:10px;margin:8px 0;font-size:13px;background:#E6F2E6;border:1px solid #2E6B34}.tcr .note.cal{background:#FFF3CC;border-color:var(--am)}' +
     '.tcr .dw{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;flex:none}.tcr .dot{width:10px;height:10px;border-radius:50%;background:var(--am);display:inline-block}.tcr .dot.err{background:var(--rd)}' +
     '.tcr .seg{display:flex;gap:6px;margin:6px 0}.tcr .seg button{flex:1}.tcr .seg button.on{background:var(--tx);color:#fff;border-color:var(--tx)}' +
     '.tcr .sheet{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:9}.tcr .sheet .in{background:var(--card);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto}' +
@@ -813,12 +819,18 @@ var TcRunner = (function () {
   function stepperR(pi, c) {
     return '<div class="stp"><span class="lab">Wdh.</span><button data-act="rep" data-part="' + pi + '" data-d="-1" aria-label="weniger">−</button><span class="v">' + c.reps + '</span><button data-act="rep" data-part="' + pi + '" data-d="1" aria-label="mehr">+</button></div>';
   }
-  /** RIR dropdown (value tapped before OK; the planned target range is marked). @param {number} pi @param {Cell} c @param {Exercise} ex @returns {string} */
+  /** @param {number|null} cur current RIR (null = not chosen) @param {number} d step @param {{min:number,max:number}|null} tg target range @returns {number} RIR 0-5; the first tap starts at the target range (+ at its min, - at its max) */
+  function stepRir(cur, d, tg) {
+    if (cur == null) return tg ? (d > 0 ? tg.min : tg.max) : (d > 0 ? 1 : 2);
+    return Math.max(0, Math.min(5, cur + d));
+  }
+  /** RIR stepper (-/+, 0-5; value chosen before OK; the planned target range is marked). @param {number} pi @param {Cell} c @param {Exercise} ex @returns {string} */
   function chipsRir(pi, c, ex) {
-    var tg = ex.targetRir || null;
-    var h = '<label class="mu" style="display:block;margin:4px 0 2px" for="tcr-rir' + pi + '">RIR (Auswahl nötig)</label><select class="fld" id="tcr-rir' + pi + '" data-act="rir" data-part="' + pi + '" aria-label="RIR"><option value=""' + (c.rir === null ? ' selected' : '') + '>RIR wählen …</option>';
-    for (var i = 0; i <= 4; i++) h += '<option value="' + i + '"' + (c.rir === i ? ' selected' : '') + '>' + i + (tg && i >= tg.min && i <= tg.max ? ' (Ziel)' : '') + '</option>';
-    return h + '</select>';
+    var tg = ex.parts[pi] && ex.parts[pi].targetRir || ex.targetRir || null;
+    var inT = tg && c.rir != null && c.rir >= tg.min && c.rir <= tg.max;
+    return '<div class="stp" id="tcr-rir' + pi + '"><span class="lab">RIR</span><button data-act="rirstep" data-part="' + pi + '" data-d="-1" aria-label="RIR weniger">−</button>' +
+      '<span class="v">' + (c.rir == null ? '–' : c.rir) + (tg ? ' <small class="mu">' + (inT ? '✓ Ziel ' : 'Ziel ') + tg.min + '–' + tg.max + '</small>' : '') + '</span>' +
+      '<button data-act="rirstep" data-part="' + pi + '" data-d="1" aria-label="RIR mehr">+</button></div>';
   }
   /**
    * D111 "Ziel": target weight (the prefilled/progressed value), rep range and RIR of one cell. A back-off row uses the back-off range; a part its own range/RIR
@@ -840,19 +852,19 @@ var TcRunner = (function () {
     var superset = ex.kind === 'superset';
     var label = superset ? 'Runde ' + row.no : 'Satz ' + row.no + (row.role === 'top' ? ' · Top-Set' : row.role === 'backoff' ? ' · Back-off' : '');
     var h = '<div class="act"><div class="row"><b>' + esc(label) + '</b>' + (row.unplanned ? ' <span class="mu">ungeplant</span>' : '') + (row.editing ? ' <span class="badge">Korrektur</span>' : '') + '<span class="sp"></span>' +
-      (!superset && targetText(ex, row, 0) ? '<span class="mu" id="tcr-ziel">' + targetText(ex, row, 0) + '</span>' : '') + '</div>';
+      (!superset && targetText(ex, row, 0) ? '<span class="ziel" id="tcr-ziel">' + targetText(ex, row, 0) + '</span>' : '') + '</div>';
     usedCells(ex, row).forEach(function (c, pi) {
       var inner = stepperW(superset ? 'kg' : 'Gewicht', pi, c, ex, deps) + stepperR(pi, c) + chipsRir(pi, c, ex);
-      h += superset ? '<div class="half"><b>A' + (pi + 1) + '</b> <span class="mu">' + esc(ex.parts[pi].name) + '</span>' + (targetText(ex, row, pi) ? ' <span class="mu">· ' + targetText(ex, row, pi) + '</span>' : '') + inner + '</div>' : inner;
+      h += superset ? '<div class="half"><b>A' + (pi + 1) + '</b> <span class="mu">' + esc(ex.parts[pi].name) + '</span>' + (targetText(ex, row, pi) ? ' <div class="ziel">' + targetText(ex, row, pi) + '</div>' : '') + inner + '</div>' : inner;
     });
-    h += '<button class="ok" data-act="ok"' + (canConfirm(ex, row) ? '' : ' disabled') + '>' + (row.editing ? 'Korrektur speichern' : (superset ? 'Runde OK' : 'Satz OK')) + '</button><div class="acts">' +
+    h += '<div class="acts"><button class="ok" data-act="ok"' + (canConfirm(ex, row) ? '' : ' disabled') + '>' + (row.editing ? 'Korrektur speichern' : (superset ? 'Runde OK' : 'Satz OK')) + '</button>' +
       (row.editing ? '<button data-act="canceledit" data-no="' + row.no + '">Abbrechen</button>' : '<button data-act="skipset">Überspringen</button>') + '<button data-act="delrow" data-no="' + row.no + '">' + (superset ? 'Runde' : 'Satz') + ' löschen</button></div></div>';
     return h;
   }
   /** @param {Exercise} ex @param {number} exIdx @param {Deps} deps @param {{pending:Record<string,boolean>, rejected:Record<string,boolean>}} view @param {State} [st] the session (for the earlier/later buttons) @returns {string} */
   function exerciseHtml(ex, exIdx, deps, view, st) {
     var ar = activeRow(ex);
-    var h = '<div class="card"><div class="row"><h2>' + esc(ex.name) + '</h2><span class="sp"></span>' + (ex.unmapped ? '<span class="badge">neu – Zuordnung später</span>' : '') + '</div>';
+    var h = '<div class="card"><div class="row"><h2>' + esc(ex.name) + '</h2><span class="sp"></span>' + (ex.kind === 'single' && ex.parts[0].gymBound ? '<label class="chk"><input type="checkbox" data-act="devchk"' + (ex.parts[0].newDevice ? ' checked' : '') + '> Neu</label>' : '') + (ex.unmapped ? '<span class="badge">neu – Zuordnung später</span>' : '') + '</div>';
     if (ex.unplanned) h += '<div class="mu">ungeplante Übung</div>';
     if (ex.src && !(ex.kind === 'single' && st && ex.parts[0].exerciseId)) h += '<div class="mu">' + esc(ex.src) + '</div>'; // a single exercise shows the previous-round table (with RIR) instead
     if (ex.kind === 'single' && st && ex.parts[0].exerciseId) h += prevRoundHtml(lastRows(deps.boot, ex.parts[0].exerciseId, st.gymId));
@@ -860,7 +872,6 @@ var TcRunner = (function () {
     if (ex.unmapped) h += '<div class="mu" style="color:var(--am)">nicht zugeordnet: zählt noch nicht zum Wochenvolumen</div>';
     if (ex.kind === 'single' && ex.parts[0].gymBound) {
       var nd = ex.parts[0].newDevice;
-      h += '<div class="seg"><button data-act="devknown" class="' + (!nd ? 'on' : '') + '">Gerät bekannt</button><button data-act="devnew" class="' + (nd ? 'on' : '') + '">Gerät neu</button></div>';
       if (nd) h += '<div class="mu">Neues Gerät: Sätze zählen als Kalibrierung, nicht für Progression.</div>';
     }
     ex.rows.forEach(function (row) {
@@ -876,7 +887,8 @@ var TcRunner = (function () {
     });
     if (!ex.rows.length) h += '<div class="mu">Keine Sätze geplant. „Satz +“ fügt einen hinzu.</div>';
     else if (activeIdx(ex) < 0 && !ar) h += '<div class="note">Übung fertig. Weiter mit der nächsten Übung (Tab oben).</div>';
-    h += '<div class="acts"><button data-act="addset">Satz +</button>' + (activeIdx(ex) >= 0 ? '<button data-act="skipex">Übung überspringen</button>' : '') + '</div>';
+    var fin = ex.rows.length && activeIdx(ex) < 0 && !ar;
+    h += '<div class="acts"><button data-act="addset">Satz +</button>' + (fin && st && nextExIdx(st, exIdx) >= 0 ? '<button data-act="nextex">Nächste Übung</button>' : '') + (activeIdx(ex) >= 0 ? '<button data-act="skipex">Übung überspringen</button>' : '') + '</div>';
     if (st && unstarted(ex)) { // an exercise that has not started yet can move, be replaced by an alternative, or be combined into a superset
       var up = exIdx > 0, dn = exIdx < st.exercises.length - 1;
       if (up || dn) h += '<div class="acts"><button data-act="exup"' + (up ? '' : ' disabled') + '>↑ früher</button><button data-act="exdown"' + (dn ? '' : ' disabled') + '>↓ später</button></div>';
@@ -1241,14 +1253,13 @@ var TcRunner = (function () {
       var h = root.querySelector('#tcr-h' + pi); if (h) h.textContent = weightHint(t.value, deps());
       save();
     });
-    root.addEventListener('change', function (/** @type {any} */ ev) { // dropdowns: session type of "Andere Einheit" (start view) and RIR of the open set
+    root.addEventListener('change', function (/** @type {any} */ ev) { // dropdown: session type of "Andere Einheit" (start view); "Neu" checkbox of the open exercise
       var t = ev && ev.target; if (!t || !t.dataset) return;
       if (!st && t.dataset.act === 'settype') { var tf = ui.form || { gym: '', bud: '', type: '' }; tf.type = String(t.value || ''); ui.form = tf; return; } // in place (no render): the surrounding <details> stays open
-      if (st && t.dataset.act === 'rir') {
+      if (st && t.dataset.act === 'devchk') {
         if (blockReason()) { render(); return; }
-        var ex = st.exercises[st.cur]; var row = ex && activeRow(ex); var pi = Number(t.dataset.part);
-        if (!row || !row.cells[pi]) return;
-        row.cells[pi].rir = t.value === '' ? null : Number(t.value); save(); render();
+        if (setDeviceKnown(st, st.cur, !t.checked)) { save(); render(); }
+        return;
       }
     });
     root.addEventListener('click', function (/** @type {any} */ ev) {
@@ -1298,6 +1309,12 @@ var TcRunner = (function () {
         ui.sheet = 'delrow'; ui.del = { i: i, no: delNo }; render(); return;
       }
       if (act === 'delyes') { var dd = ui.del; ui.sheet = ''; ui.del = null; if (dd) { var r6 = deleteRow(st, dd.i, dd.no, d); sync(r6.ok && r6.openFinish); } else render(); return; }
+      if (act === 'nextex') { var ni = nextExIdx(st, i); if (ni >= 0) { st.cur = ni; ui.exView = true; save(); render(); } return; }
+      if (act === 'rirstep' && row && ex) {
+        var rc = row.cells[Number(t.dataset.part)]; if (!rc) return;
+        var rpt = ex.parts[Number(t.dataset.part)];
+        rc.rir = stepRir(rc.rir, Number(t.dataset.d), (rpt && rpt.targetRir) || ex.targetRir || null); save(); render(); return;
+      }
       if (act === 'addset') { if (addRow(st, i)) { save(); render(); } return; }
       if (act === 'edit') { if (startEdit(st, i, Number(t.dataset.no))) { save(); render(); } return; }
       if (act === 'canceledit') { cancelEdit(st, i, Number(t.dataset.no)); save(); render(); return; }
@@ -1310,7 +1327,6 @@ var TcRunner = (function () {
         if (base !== null) { cell.weightRaw = fmtNum(base + Number(t.dataset.d) * ex.parts[pi].plateStep); save(); render(); }
         return;
       }
-      if (act === 'devknown' || act === 'devnew') { if (setDeviceKnown(st, i, act === 'devknown')) { save(); render(); } return; }
       if (act === 'tadd') { addRest(st, Date.now(), 30); save(); tickTimer(); return; }
       if (act === 'tskip') { st.timerEnd = 0; save(); tickTimer(); return; }
       if (act === 'addex') { ui.sheet = 'add'; ui.addMsg = ''; ui.draft = { nn: '', ns: '', nt: '' }; ui.pickId = ''; ui.pickName = ''; render(); return; }

@@ -19,3 +19,11 @@ Everything here is only provable in the live sheet / Apps Script / on the phone.
 - Superset parts (e.g. Seated Row + Face Pull) show their own "Ziel kg · min–max Wdh. @ RIR a–b" and prefill their own next load/reps (a part at the top of its range gets +1 plate step, reps from the bottom; the other holds and keeps the top reps).
 - Top-set exercise: the top set prefills from the last **top** set only; the back-off sets prefill ~88 % of the next top load with 8 reps; after the top set the line "Nächstes Mal Top-Set: +x kg" appears when the top range was reached at RIR ≥ 1.
 - An exercise whose history has no RIR logged progresses (D110) instead of holding forever.
+
+## Package C (phone, runner UI; the browser test harness does not cover touch/DOM input)
+
+**C-1. RIR −/+:** open a set. RIR shows "–" until tapped; the first "+" sets the lower end of the target range, "−" the upper end; range 0–5; the target ("Ziel a–b") stays visible and is ticked when the value is inside it. No dropdown. "Satz OK" stays disabled until RIR is chosen.
+**C-2. Layout:** "Ziel kg · Wdh. @ RIR" is clearly larger than before (superset: one line per part). "Satz OK"/"Runde OK", "Überspringen" and "Satz/Runde löschen" sit in one row, same width, thumb-sized.
+**C-3. Nächste Übung:** finish the last set of an exercise: "Nächste Übung" appears next to "Satz +" and jumps to the next exercise (with open sets). It goes to the next exercise with open sets and wraps around to earlier open ones; not shown while sets are open or when no exercise has open sets left.
+**C-4. "Neu":** on a gym-bound machine the checkbox "Neu" sits in the exercise header (right of the name; supersets and non-gym-bound exercises have none) (no more "Gerät bekannt/neu"). Tick it, log a set: the row is saved with `New_Device` = TRUE and the note about calibration appears. Untick: later sets are FALSE.
+**C-5. Narrow screen (375 px):** the RIR line ("✓ Ziel 0–1" beside the value), the three-button row (also "Korrektur speichern" / "Abbrechen" / "löschen") and the other `.acts` rows ("Satz +", "↑ früher/↓ später") do not wrap or squeeze. The RIR range is now 0–5: a set logged with RIR 5 is accepted by the sheet.
