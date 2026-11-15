@@ -1326,6 +1326,36 @@
      "name": "Op_ID",
      "type": "text",
      "req": true
+    },
+    {
+     "name": "Days_Json",
+     "type": "json",
+     "req": false
+    },
+    {
+     "name": "Chest_cm",
+     "type": "num",
+     "req": false
+    },
+    {
+     "name": "Measure_Date",
+     "type": "date",
+     "req": false
+    },
+    {
+     "name": "Carbs_g_Avg",
+     "type": "num",
+     "req": false
+    },
+    {
+     "name": "Fat_g_Avg",
+     "type": "num",
+     "req": false
+    },
+    {
+     "name": "Body_Fat_Pct_Avg",
+     "type": "num",
+     "req": false
     }
    ]
   },

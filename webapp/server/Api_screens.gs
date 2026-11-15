@@ -1,6 +1,6 @@
 // MIG-32 Apps Script adapter for the Woche / Körper screens (read ops). Pure logic: ScreensCore (screens_core.js). All helpers start with ApiScreens_.
 // Reuses Api.gs helpers (guard, Api_ss_, Api_sheet_, Api_readTail_, ...; one shared Apps Script global scope). Client functions: api_weekVolume, api_bodyState.
-var API_SCREENS_BODY_WINDOW_ROWS = 60; // BodyMetrics: ~1 row per week plus corrections
+var API_SCREENS_BODY_WINDOW_ROWS = 400; // BodyMetrics: ~1 row per week plus one per save (D120: a save merges into the stored week, so the week must be readable; see outOfWindow)
 
 /**
  * Woche data (SCR-03, FN-14 subset). Same inputs and the same Rules.volumeWeek call as the MIG-23 cross check (Sets window, natural Fri-Thu week),
@@ -51,9 +51,13 @@ function ApiScreens_bodyState_(ss, weekStart) {
   var t = Api_readTail_(Api_sheet_(ss, 'BodyMetrics'), API_SCREENS_BODY_WINDOW_ROWS);
   var rows = t.header.length ? Rules.tableObjects(t).map(function (r) {
     r.Week_Start = Rules.isoDateCell(r.Week_Start, fmt);
+    if (r.Measure_Date) r.Measure_Date = Rules.isoDateCell(r.Measure_Date, fmt);
     return r;
   }) : [];
-  return ScreensCore.bodyState(ScreensCore.latestBodyWeeks(rows), weekStart);
+  var st = ScreensCore.bodyState(ScreensCore.latestBodyWeeks(rows), weekStart);
+  // a full window with no row of this week: older rows may exist beyond it, a per-day merge onto "nothing" would hide them -> planBodyWeek rejects instead of guessing
+  if (!st.current && t.rows.length >= API_SCREENS_BODY_WINDOW_ROWS) st.outOfWindow = true;
+  return st;
 }
 
 /** MuscleGroups rows ({Muscle, Name_DE, Core, Display_Order}); empty array -> ScreensCore falls back to its built-in German names. */

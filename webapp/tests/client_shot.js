@@ -291,18 +291,19 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
 
   await test('AG-09 E3 scale app: 7 dated days kept, nothing dropped, no fallback', () => {
     const r = result(FX.MODEL.scaleApp); assert.strictEqual(r.values.length, 7); assert.strictEqual(r.unreadable, false); assert.strictEqual(r.fallback_msg, null);
-    assert.strictEqual(r.values[0].date, '2026-11-06'); assert.strictEqual(r.values[6].date, '2026-11-12'); assert.strictEqual(r.sourceFileId, 'drive:' + ID1); assert.strictEqual(r.schemaV, 1);
+    assert.strictEqual(r.values[0].date, '2026-11-06'); assert.strictEqual(r.values[6].date, '2026-11-12'); assert.strictEqual(r.sourceFileId, 'drive:' + ID1); assert.strictEqual(r.schemaV, 2); // D120
   });
   await test('AG-09 E1 nutrition tracker: kcal 3050 / protein 142.5, undated is fine for non-weights', () => {
     const r = result(FX.MODEL.nutrition); const k = r.values.find((/** @type {any} */ x) => x.field === 'kcal'); const p = r.values.find((/** @type {any} */ x) => x.field === 'protein_g');
-    assert.strictEqual(k.value, 3050); assert.strictEqual(p.value, 142.5); assert.strictEqual(k.date, null); assert.ok(!k.flags);
+    assert.strictEqual(k.value, 3050); assert.strictEqual(p.value, 142.5); assert.strictEqual(k.date, null); assert.deepStrictEqual(k.flags, ['undated']); // D120: undated day values are flagged, the client asks for a date
   });
   await test('AG-09 E6 unreadable / all-null: job done, German fallback, empty values', () => {
     for (const m of [FX.MODEL.unreadable, FX.MODEL.allNull, null, 'junk']) { const r = result(m); assert.strictEqual(r.unreadable, true); assert.deepStrictEqual(r.values, []); assert.strictEqual(r.fallback_msg, ShotCore.FALLBACK_MSG); assert.ok(r.notes.includes(ShotCore.FALLBACK_MSG)); }
   });
-  await test('AG-09 wrong week: all values dropped with a German note, nothing shifted into the week', () => {
-    const r = result(FX.MODEL.wrongWeek); assert.deepStrictEqual(r.values, []); assert.strictEqual(r.unreadable, true); assert.ok(r.notes.some((/** @type {string} */ n) => /nicht zur gewählten Woche/.test(n)));
-    const m = result(FX.MODEL.mixedWeek); assert.strictEqual(m.values.length, 1); assert.strictEqual(m.values[0].date, '2026-11-06'); assert.strictEqual(m.dropped, 1);
+  await test('AG-09 other week (D120): values of another week are kept and assigned to their own week, nothing dropped, nothing shifted', () => {
+    const r = result(FX.MODEL.wrongWeek); assert.strictEqual(r.values.length, 3); assert.strictEqual(r.unreadable, false);
+    assert.deepStrictEqual(r.values.map((/** @type {any} */ x) => x.weekStart), ['2026-10-30', '2026-10-30', '2026-10-30']); assert.deepStrictEqual(r.values.map((/** @type {any} */ x) => x.date), ['2026-10-30', '2026-11-02', '2026-11-05']);
+    const m = result(FX.MODEL.mixedWeek); assert.strictEqual(m.values.length, 2); assert.deepStrictEqual(m.values.map((/** @type {any} */ x) => x.weekStart), ['2026-10-30', '2026-11-06']); assert.strictEqual(m.dropped, 0);
   });
   await test('AG-09 decimal comma: 684 -> 68.4 and 3.05 -> 3050 from raw, confidence capped, flagged, noted', () => {
     const r = result(FX.MODEL.decimalComma); const w = r.values.find((/** @type {any} */ x) => x.value === 68.4); const k = r.values.find((/** @type {any} */ x) => x.field === 'kcal');
@@ -348,19 +349,19 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.strictEqual(AgentsCore.executeJob(job, env).ok, true); assert.ok(reqs[0].maxTotalMs <= 50000);
     now += 119000; const late = AgentsCore.executeJob(job, env); assert.strictEqual(late.ok, false); assert.strictEqual(reqs.length, 1);
   });
-  await test('review fixes: lenient schema accepts stray fields, PERMANENT pinned to AgentsCore, raw unit wins, dated non-weight outside the week dropped', () => {
+  await test('review fixes: lenient schema accepts stray fields, PERMANENT pinned to AgentsCore, raw unit wins, dated non-weight outside the week is kept and assigned (D120)', () => {
     const LlmCore = require('../server/llm_core.js');
     for (const m of [FX.MODEL.injection, FX.MODEL.scaleApp, FX.MODEL.outOfRange]) assert.deepStrictEqual(LlmCore.validate(ShotCore.SCHEMA, m), [] , JSON.stringify(LlmCore.validate(ShotCore.SCHEMA, m)));
     assert.deepStrictEqual([...ShotCore.PERMANENT].sort(), [...AgentsCore.PERMANENT].sort());
     const lb = result({ source_app: 'X', unit_weight: 'kg', notes: [], values: [{ field: 'weight', date: '2026-11-06', value: 68.3, unit: 'kg', confidence: 0.9, raw: '150,5 lb' }] });
     assert.strictEqual(lb.values[0].value, 150.5); assert.strictEqual(lb.values[0].unit, 'lb');
     const old = result({ source_app: 'X', unit_weight: null, notes: [], values: [{ field: 'kcal', date: '2026-10-20', value: 2500, unit: 'kcal', confidence: 0.9, raw: '2.500 kcal' }, { field: 'protein_g', date: '2026-11-08', value: 140, unit: 'g', confidence: 0.9, raw: '140 g' }] });
-    assert.deepStrictEqual(old.values.map((/** @type {any} */ x) => x.field), ['protein_g']); assert.ok(old.notes.some((/** @type {string} */ n) => /nicht zur gewählten Woche/.test(n)));
+    assert.deepStrictEqual(old.values.map((/** @type {any} */ x) => x.field), ['kcal', 'protein_g']); assert.deepStrictEqual(old.values.map((/** @type {any} */ x) => x.weekStart), ['2026-10-16', '2026-11-06']);
   });
   await test('ShotCore.cleanSourceFileId / sourceFileIdOf / routeAvailable', () => {
     assert.strictEqual(ShotCore.sourceFileIdOf([ID1, ID2]), 'drive:' + ID1 + ',' + ID2);
     assert.strictEqual(ShotCore.cleanSourceFileId('drive:' + ID1 + ',' + ID2), 'drive:' + ID1 + ',' + ID2);
-    for (const bad of ['=HYPERLINK("x")', ID1, 'drive:', 'drive:a b', 'drive:' + ID1 + ',' + ID1 + ',' + ID1 + ',' + ID1, null, 5, "drive:x'y"]) assert.strictEqual(ShotCore.cleanSourceFileId(/** @type {any} */ (bad)), '', String(bad));
+    for (const bad of ['=HYPERLINK("x")', ID1, 'drive:', 'drive:a b', 'drive:' + [1, 2, 3, 4, 5, 6].map(() => ID1).join(','), null, 5, "drive:x'y"]) assert.strictEqual(ShotCore.cleanSourceFileId(/** @type {any} */ (bad)), '', String(bad));
     assert.strictEqual(ShotCore.validFileId('-' + ID1), true); assert.strictEqual(ShotCore.validFileId('_' + ID1), true); assert.strictEqual(ShotCore.validFileId('=' + ID1), false); // Jobs.Result_Ref is written without safeText
     const rt = [{ Task_Key: 'AG-09', Active: 'TRUE', Provider: 'gemini' }];
     assert.strictEqual(ShotCore.routeAvailable(rt, { gemini: true, proxy: false }), true); assert.strictEqual(ShotCore.routeAvailable(rt, { gemini: false, proxy: true }), false);
@@ -378,13 +379,13 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
       /** @type {Record<string,any>} */ const files = {}; const jobs = /** @type {any[]} */ ([]); const enq = /** @type {any[]} */ ([]); let created = 0;
       const folder = { getFilesByName: (/** @type {string} */ n) => { const f = files[n]; return { hasNext: () => !!f, next: () => f }; },
         createFile: (/** @type {any} */ a, /** @type {string} */ b) => { const name = typeof a === 'string' ? a : a.name; const id = 'F' + (++created) + 'x'.repeat(18); files[name] = { getId: () => id, getName: () => name, getBlob: () => ({ getDataAsString: () => b, getBytes: () => [1] }) }; return files[name]; } };
-      const ctx = vm.createContext({ ShotCore, LlmCore: require('../server/llm_core.js'), MIN_CLIENT_SCHEMA_V: 1, API_LLM_ROUTING_ROWS: 50,
+      const ctx = vm.createContext({ Session: { getScriptTimeZone: () => 'UTC' }, ShotCore, LlmCore: require('../server/llm_core.js'), MIN_CLIENT_SCHEMA_V: 1, API_LLM_ROUTING_ROWS: 50,
         guard: (/** @type {Function} */ fn) => { const r = fn(); return r.err ? { ok: false, data: null, err: r.err, retryable: !!r.retryable } : { ok: true, data: r.data, err: null }; },
         Api_ss_: () => ({}), Api_sheet_: () => ({}), Api_readTail_: () => cfg.routing, Rules: { tableObjects: (/** @type {any} */ x) => x },
         ApiJobs_readJobs_: () => jobs, ApiJobs_enqueue_: (/** @type {string} */ t, /** @type {any} */ p, /** @type {string} */ op) => { enq.push({ t, p, op }); jobs.push({ Op_ID: op, Job_ID: op }); return { ok: true, jobId: op, created: true }; },
         PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => cfg.props[k] || null, setProperty: (/** @type {string} */ k, /** @type {string} */ v) => { cfg.props[k] = v; } }) },
         DriveApp: { getFolderById: () => folder, getFileById: (/** @type {string} */ id) => Object.values(files).find((f) => f.getId() === id) },
-        Utilities: { newBlob: (/** @type {any} */ b, /** @type {string} */ m, /** @type {string} */ name) => ({ name }), base64Decode: () => [1], base64Encode: () => 'AAAA' } });
+        Utilities: { formatDate: () => '2026-11-15', newBlob: (/** @type {any} */ b, /** @type {string} */ m, /** @type {string} */ name) => ({ name }), base64Decode: () => [1], base64Encode: () => 'AAAA' } });
       vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_shot.gs'), 'utf8'), ctx);
       return { ctx, files, enq, jobs };
     };

@@ -26,7 +26,7 @@ var ApiCore = (function () {
     Sessions: ['Date', 'Week_Start', 'Block_Week', 'Started_At', 'Ended_At', 'Time_Budget_Min', 'Session_Min', 'Session_RPE', 'Summary_Json', 'Rev'],
     Sets: ['Date', 'Week_Start', 'Set_No', 'Sets_Count', 'Exercise_Order', 'Weight_Kg', 'RIR', 'Round', 'New_Device', 'Deviation', 'Hard_Set', 'Block_Week', 'Written_At'],
     Readiness: ['Date', 'Flag', 'Adjustment_Json'],
-    BodyMetrics: ['Date', 'Week_Start', 'Weights_Json', 'Weight_Mean_Kg', 'Waist_cm', 'Arm_cm', 'Thigh_cm', 'Kcal_Avg', 'Protein_g_Avg', 'Photo'],
+    BodyMetrics: ['Date', 'Week_Start', 'Weights_Json', 'Weight_Mean_Kg', 'Waist_cm', 'Arm_cm', 'Thigh_cm', 'Kcal_Avg', 'Protein_g_Avg', 'Photo', 'Days_Json', 'Chest_cm', 'Measure_Date', 'Carbs_g_Avg', 'Fat_g_Avg', 'Body_Fat_Pct_Avg'],
     OpsDedup: ['Result_Json', 'Processed_At'],
     LlmUsage: ['Ts', 'Fallback_Used', 'Prompt_Version', 'Tokens_In', 'Tokens_Out', 'Cost_EUR', 'Latency_ms', 'Cached_Tokens', 'Schema_Valid', 'Repair_Used'],
     AppLog: ['Ts', 'Context_Json', 'Schema_V'],
@@ -239,11 +239,15 @@ var ApiCore = (function () {
             return;
           }
           if (bst.currentMetricId === 'B_' + opId) { results.push(dupResult(opId, t, { duplicateOf: 'metric_id', rowRef: { tab: 'BodyMetrics', id: bst.currentMetricId } })); return; } // retry after a crash between the BodyMetrics and OpsDedup appends: the row exists, do not supersede it with itself
+          if (p.days !== undefined && (!ctx.columns.BodyMetrics || ctx.columns.BodyMetrics.indexOf('Days_Json') < 0)) { // D120: a per-day save into a sheet without the new columns would silently lose kcal/macros/body fat (toRow drops unknown columns) and the merge base of the next save
+            results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: 'Das Tabellenblatt BodyMetrics hat die neuen Spalten (Days_Json …) noch nicht. Bitte zuerst die Spalten ergänzen, dann wird neu versucht.', retryable: true } });
+            return;
+          }
           if (!ctx.screensCore) { results.push({ opId: opId, status: 'rejected', err: { code: 'NOT_IMPLEMENTED', msg: ERR_MSG.NOT_IMPLEMENTED, retryable: false } }); return; }
           var bw = ctx.screensCore.planBodyWeek(opId, p, bst, { weekOf: ctx.schema.rules.weekOf, nowIso: now });
           if (!bw.ok) { results.push({ opId: opId, status: 'rejected', err: { code: (bw.err && bw.err.code) || 'VALIDATION', msg: (bw.err && bw.err.msg) || 'Ungültige Eingabe.', retryable: false } }); return; }
           add('BodyMetrics', bw.row);
-          state.body[p.weekStart] = Object.assign({}, bst, { currentMetricId: bw.row.Metric_ID }); // a second op of the same week in this batch supersedes the first
+          state.body[p.weekStart] = Object.assign({}, bst, { currentMetricId: bw.row.Metric_ID, current: bw.merged || bst.current }); // a second op of the same week in this batch supersedes the first AND merges onto it (D121)
           known.set(opId, bw.stored);
           dedupRows.push(toRow({ Op_ID: opId, Op_Type: t, Result_Json: JSON.stringify(bw.stored), Processed_At: now }, ctx.columns.OpsDedup));
           results.push({ opId: opId, status: 'acked', stored: bw.stored });
