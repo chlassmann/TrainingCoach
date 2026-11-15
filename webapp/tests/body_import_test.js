@@ -45,13 +45,11 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
   });
 
   await test('R3 seven different kcal values of seven days stay seven values (per date, not one per field)', () => {
-    const vals = [];
-    for (let i = 0; i < 7; i++) vals.push({ field: 'kcal', date: '2026-11-0' + (7 + i % 3) , value: 2800 + i * 10, unit: 'kcal', confidence: 0.9 });
     const dates = ['2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12'];
     const values = dates.map((d, i) => ({ field: 'kcal', date: d, value: 2800 + i * 10, unit: 'kcal', confidence: 0.9, raw: String(2800 + i * 10) }));
     const m = /** @type {any} */ (TcShot.mapResult({ values: values }, WS, 0.8));
     assert.strictEqual(Object.keys(m.days || {}).length, 7);
-    assert.strictEqual(vals.length, 7);
+    assert.deepStrictEqual(Object.keys(m.days).map((d) => m.days[d].kcal[0].value), [2800, 2810, 2820, 2830, 2840, 2850, 2860]);
   });
 
   await test('R4 a save of ONE day merges into the stored week: the Monday weight survives (no full-week replace)', () => {
