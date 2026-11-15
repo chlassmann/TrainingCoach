@@ -122,6 +122,20 @@ class TestImport(unittest.TestCase):
         self.assertEqual(b[0]["Weight_Mean_Kg"], 69.44)
         self.assertEqual(len(json.loads(b[0]["Weights_Json"])), 5)
 
+    def test_body_metrics_per_day_columns(self):
+        """D120: Days_Json carries per-day weight/kcal/protein/carbs/fat/body fat, Chest_cm the latest chest value, every tabs.json column is present."""
+        body = [{"Datum": "06.11.2026", "Gewicht_kg": "67,6", "kcal": "3293", "Protein_g": "197", "Kohlenhydrate_g": "383", "Fett_g": "94", "KFA_pct": "6,7"},
+                {"Datum": "13.11.2026", "Gewicht_kg": "69,5", "Brust_cm": "98"},
+                {"Datum": "14.11.2026", "Gewicht_kg": "69,85", "KFA_pct": "7,7", "Brust_cm": "99"}]
+        b = build([row()], body)["tabs"]["BodyMetrics"]
+        self.assertEqual(len(b), 2)  # two Fri-Thu weeks
+        self.assertEqual(set(b[0]), set(ih.load_columns()["BodyMetrics"]))
+        d0 = json.loads(b[0]["Days_Json"])
+        self.assertEqual(d0["2026-11-06"], {"weight": 67.6, "kcal": 3293.0, "protein": 197.0, "carbs": 383.0, "fat": 94.0, "bodyFat": 6.7})
+        self.assertEqual(b[0]["Body_Fat_Pct_Avg"], 6.7)
+        self.assertEqual(b[1]["Chest_cm"], 99.0)
+        self.assertEqual(json.loads(b[1]["Days_Json"])["2026-11-14"]["bodyFat"], 7.7)
+
     def test_idempotent_and_exact_columns(self):
         rows = [row(), row(Exercise="Dips", Sets="1", Reps="8", Weight="-20", Intensity="RIR 1")]
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:

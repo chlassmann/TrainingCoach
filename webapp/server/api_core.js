@@ -4,6 +4,7 @@
  * MIG-30 server core (05 sections 0, FN-02): response envelope, op validation, PURE batch planning.
  * No Sheet, no clock, no Apps Script globals; Api.gs does the I/O. Single global `ApiCore` (Apps Script shares one global scope).
  * Rules are injected (ctx.rules = {parseWeight, applyReadiness, weekOf}) because Apps Script has no require(): Api.gs passes the `Rules` namespace.
+ * body_week (D120/D121): a payload with `days`/`measure` is a per-day MERGE into the stored week (screens_core.planBodyWeek), guarded by the Days_Json header check below; the legacy `weights[]` payload is a full weight replace.
  * Shipping note: build.mjs copies only server/*.gs, so this file must be copied to dist/ApiCore.gs by the build.
  */
 var ApiCore = (function () {
