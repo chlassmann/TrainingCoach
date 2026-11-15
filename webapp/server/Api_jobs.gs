@@ -316,13 +316,13 @@ function api_getJob(jobId) {
   }, 'getJob');
 }
 
-/** MIG-43 proposal inbox (read-only): pending proposals of the tail window with the AG-03 review (Validation_Json.review), the re-plan job state and read-only reports (Kind report). No payload, no params. */
+/** MIG-43 proposal inbox (read; decisions go through api_decideProposal, Api_proposals.gs): pending/deferred proposals of the tail window with the AG-03 review (Validation_Json.review), the re-plan job state and read-only reports (Kind report). No payload, no params. */
 function api_listProposals() {
   return guard(function () {
     var ss = Api_ss_();
     var proposals = ApiJobs_readTable_(Api_sheet_(ss, 'Proposals'), API_JOBS_PROPOSAL_WINDOW_ROWS).rows;
     var needJobs = proposals.some(function (p) { return String(p.Status) === 'pending' && String(p.Validation_Json).indexOf('revise') >= 0; }); // re-plan state only matters for a 'revise' verdict
-    return { data: ReviewCore.inboxView(proposals, needJobs ? ApiJobs_readJobs_(ss) : []) };
+    return { data: ReviewCore.inboxView(proposals, needJobs ? ApiJobs_readJobs_(ss) : [], ProposalCore.decisionsFor) };
   }, 'listProposals');
 }
 

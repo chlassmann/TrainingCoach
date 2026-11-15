@@ -60,13 +60,26 @@ var TcScreens = (function () {
   }
 
   var LS_DONE = 'tc_done_decisions';
-  var KIND_DE = { daily_plan: 'Tagesplan', horizon: 'Horizont', deload: 'Deload', report: 'Wochenreview' };
+  var KIND_DE = { daily_plan: 'Tagesplan', horizon: 'Horizont', deload: 'Deload', report: 'Wochenreview', preference: 'Regel-Vorschlag', session_edit: 'Änderung der Einheit', review_finding: 'Hinweis aus dem Review' };
+  var DECISION_DE = { accept: 'Übernehmen', defer: 'Später', decline: 'Verwerfen' };
+  var DECIDE_ERR_DE = { STALE_REV: 'Der Vorschlag wurde inzwischen geändert. Liste neu geladen, bitte erneut entscheiden.', APPLY_UNAVAILABLE: 'Dieser Vorschlag kann hier noch nicht übernommen werden. Du kannst ihn verwerfen oder später ansehen.', CONFLICT: 'Der Vorschlag ist schon entschieden.', VALIDATION: 'Der Vorschlag ist ungültig und wurde nicht übernommen.', LOCK_BUSY: 'Gerade beschäftigt, bitte gleich nochmal tippen.' };
+  /** FN-13: buttons of one inbox item (server item.decide drives it; the order is always accept, defer, decline). @param {any} it @returns {{decision:string,label:string}[]} */
+  function decisionButtons(it) {
+    var d = it && Array.isArray(it.decide) ? it.decide : [];
+    return ['accept', 'defer', 'decline'].filter(function (x) { return d.indexOf(x) >= 0; }).map(function (x) { return { decision: x, label: /** @type {Record<string,string>} */ (DECISION_DE)[x] }; });
+  }
+  /** @param {any} env decideProposal envelope @returns {string} German status line */
+  function decideMessage(env) {
+    if (env && env.ok && env.data) { var s = env.data.status; return s === 'accepted' || s === 'accepted_needs_release' ? 'Übernommen.' : s === 'deferred' ? 'Auf später verschoben.' : s === 'declined' ? 'Verworfen.' : 'Erledigt.'; }
+    var c = env && env.err && env.err.code;
+    return (c && /** @type {Record<string,string>} */ (DECIDE_ERR_DE)[c]) || 'Entscheidung konnte nicht gespeichert werden.';
+  }
   var SEVERITY_DE = { blocker: 'Blocker', major: 'Wichtig', minor: 'Hinweis' };
   var REC_DE = { volume_add: 'Volumen erhöhen', rotate_isolation: 'Isolation wechseln', deload_ask: 'Deload erwägen', nutrition: 'Ernährung', ask_user: 'Rückfrage' };
 
   /**
    * MIG-43: German view model of one inbox item (server ReviewCore.inboxView). Pure; raw enum values never reach the screen.
-   * Review (AG-03) states not_needed|queued|done|skipped_hard_fail, verdict accept|revise|reject; the inbox is read-only (no accept action);
+   * Review (AG-03) states not_needed|queued|done|skipped_hard_fail, verdict accept|revise|reject; the inbox shows decision buttons from item.decide (FN-13), never accept for a reject;
    * a report (Kind report, D82) is read-only. @param {any} it @returns {{title:string, summary:string, reviewLine:string, reviewNote:string, findings:string[], replanLine:string, acceptLine:string, warnings:string[], reportLines:string[]}}
    */
   function inboxModel(it) {
@@ -89,7 +102,7 @@ var TcScreens = (function () {
     });
     var replanLine = '';
     if (it.replan) replanLine = it.replan === 'running' ? 'Neuer Plan wird erstellt …' : it.replan === 'done' ? 'Neuer Plan liegt bereit (siehe neuester Vorschlag).' : it.replan === 'failed' ? 'Neuer Plan konnte nicht erstellt werden.' : 'Neuer Plan wird eingeplant …';
-    var acceptLine = it.readOnly ? 'Nur zur Ansicht – es gibt nichts zu übernehmen.' : ''; // the inbox is read-only: no accept action exists, so no accept wording
+    var acceptLine = it.readOnly ? 'Nur zur Ansicht – es gibt nichts zu übernehmen.' : ''; // report: nothing to accept
     var reportLines = [];
     if (rep) {
       (rep.highlights || []).forEach(function (/** @type {string} */ x) { reportLines.push(x); });
@@ -459,7 +472,7 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
+    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
     var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
@@ -508,7 +521,7 @@ var TcScreens = (function () {
         } else st.bodyErr = (env && env.err && env.err.msg) || 'Körperdaten konnten nicht geladen werden.';
       }, function () { if (seq === seqBody && ws === weekStart()) st.bodyErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'koerper' || st.tab === 'heute') render(); });
     }
-    /** MIG-43: pending proposals (read-only inbox) for the Woche tab. @returns {Promise<void>} */
+    /** MIG-43/FN-13: pending and deferred proposals for the Woche tab. @returns {Promise<void>} */
     function loadInbox() {
       st.inboxErr = '';
       var seq = ++seqInbox;
@@ -517,6 +530,16 @@ var TcScreens = (function () {
         if (env && env.ok && env.data) { st.inbox = env.data.items || []; st.inboxAt = new Date().toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); ctx.lsSet(LS_INBOX, JSON.stringify({ at: st.inboxAt, items: st.inbox })); }
         else st.inboxErr = (env && env.err && env.err.msg) || 'Vorschläge konnten nicht geladen werden.';
       }, function () { if (seq !== seqInbox) return; st.inboxErr = st.inbox ? 'Vorschläge: keine Verbindung, Zwischenspeicher' + (st.inboxAt ? ' von ' + st.inboxAt : '') + '.' : 'Vorschläge: keine Verbindung.'; }).then(function () { if (st.tab === 'woche') render(); });
+    }
+    /** FN-13: send one decision (online only: a decision needs the current Rev), then reload the list. @param {any} it @param {string} decision */
+    function decideItem(it, decision) {
+      if (st.decideBusy) return;
+      st.decideBusy = it.id; st.decideLast = ''; render();
+      var opId = 'dec-' + decision + '-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the proposal id (server accepts 8-64 chars)
+      ctx.call('api_decideProposal', opId, it.id, decision, it.rev).then(function (/** @type {any} */ env) {
+        st.decideLast = decideMessage(env);
+        return loadInbox();
+      }, function () { st.decideLast = 'Keine Verbindung: Entscheidung nicht gespeichert.'; }).then(function () { st.decideBusy = ''; render(); });
     }
     /** @returns {any|null} Woche data to show: server copy, else bootstrap fallback */
     var weekData = function () { return st.week || weekFromBootstrap(ctx.bootstrap(), weekStart()); };
@@ -652,14 +675,15 @@ var TcScreens = (function () {
 
     // ---- Woche ----
 
-    /** MIG-43: the proposal inbox card(s) of the Woche tab. Read-only: accepting/declining is not offered here (a reject and a report never are). @returns {Array<any>} */
+    /** MIG-43: the proposal inbox card(s) of the Woche tab. Buttons come from item.decide (server): reject/report never offer accept. @returns {Array<any>} */
     function inboxCards() {
       var kids = [];
       if (st.inboxErr) kids.push(note(st.inboxErr, '#a33'));
       var items = st.inbox || [];
-      if (!items.length) { if (st.inboxErr) kids.push(card('Handlungsbedarf', [note('Unbekannt: Die Vorschläge konnten nicht geladen werden.')])); return kids; }
+      if (!items.length) { if (st.decideLast) kids.push(h('p', { style: 'margin:6px 0;font-weight:600;color:#1a4fa0;', role: 'status' }, st.decideLast)); if (st.inboxErr) kids.push(card('Handlungsbedarf', [note('Unbekannt: Die Vorschläge konnten nicht geladen werden.')])); return kids; }
       var doneRaw = lsJson(LS_DONE); var done = /** @type {string[]} */ (Array.isArray(doneRaw) ? doneRaw : []);
       var acts = inboxActions(items, done);
+      if (st.decideLast) kids.push(h('p', { style: 'margin:6px 0;font-weight:600;color:#1a4fa0;', role: 'status' }, st.decideLast)); // the decided item has left the list: the answer is shown above it
       kids.push(card('Handlungsbedarf', acts.length ? acts.map(function (a) {
         return h('div', { style: 'display:flex;gap:8px;align-items:center;justify-content:space-between;margin:4px 0;' }, [h('span', { style: 'font-weight:600;color:#8a6100;' }, a.text),
           a.key ? h('button', { type: 'button', style: BTN, 'aria-label': 'Als erledigt markieren', onclick: function () { done.push(/** @type {string} */ (a.key)); try { ctx.lsSet(LS_DONE, JSON.stringify(done.slice(-50))); } catch { /* storage blocked: hidden until the next reload */ } render(); } }, 'Erledigt') : null]);
@@ -675,7 +699,11 @@ var TcScreens = (function () {
           m.warnings.map(function (/** @type {string} */ w) { return note(w, '#8a6100'); }),
           [m.replanLine ? note(m.replanLine, '#1a4fa0') : null],
           m.reportLines.map(function (/** @type {string} */ l) { return h('p', { style: 'margin:4px 0;' }, l); }),
-          [m.acceptLine ? note(m.acceptLine) : null]));
+          [m.acceptLine ? note(m.acceptLine) : null],
+          [it.deferred ? note('Auf später verschoben.') : null],
+          [decisionButtons(it).length ? h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;' }, decisionButtons(it).map(function (b) {
+            return h('button', { type: 'button', style: BTN, disabled: st.decideBusy ? true : null, 'aria-label': b.label + ': ' + m.title, onclick: function () { decideItem(it, b.decision); } }, b.label);
+          })) : null]));
       });
       // history of plans/checks is detail, not the week: collapsed by default
       kids.push(h('details', { style: CARD, open: st.inboxOpen || null, ontoggle: function (/** @type {any} */ ev) { st.inboxOpen = !!(ev && ev.target && ev.target.open); } }, [h('summary', { style: 'min-height:44px;font-weight:700;cursor:pointer;' }, 'Vorschläge und Prüfungen (' + items.length + ') – Details')].concat(list)));
@@ -1186,6 +1214,6 @@ var TcScreens = (function () {
     /** @type {((tab:string)=>void)|undefined} */ showTab: undefined,
     /** @type {(()=>string)|undefined} */ bodyDue: undefined,
     checkBody: checkBody, // the one body check: TcShot gets it as ctx.validateBody (drift-tested against ScreensCore.validateBodyWeek)
-    __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, inboxActions: inboxActions, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
+    __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, inboxActions: inboxActions, decisionButtons: decisionButtons, decideMessage: decideMessage, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcScreens;

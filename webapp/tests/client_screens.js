@@ -197,6 +197,17 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.ok(hasDetails(root), 'inbox history collapsed in <details>');
   });
 
+  await test('decisionButtons/decideMessage: buttons follow server item.decide; German messages for every error code', () => {
+    assert.deepStrictEqual(T.decisionButtons({ decide: ['decline', 'accept', 'defer'] }).map((/** @type {any} */ b) => b.label), ['Übernehmen', 'Später', 'Verwerfen']);
+    assert.deepStrictEqual(T.decisionButtons({ decide: ['decline'] }).map((/** @type {any} */ b) => b.decision), ['decline']);
+    assert.deepStrictEqual(T.decisionButtons({}), []);
+    assert.deepStrictEqual(T.decisionButtons({ decide: ['accept', 'bogus'] }).map((/** @type {any} */ b) => b.decision), ['accept']);
+    for (const c of ['STALE_REV', 'APPLY_UNAVAILABLE', 'CONFLICT', 'VALIDATION', 'LOCK_BUSY']) { const t = T.decideMessage({ ok: false, err: { code: c } }); assert.ok(/[a-zäöü]{3}/.test(t) && !/[A-Z]{3,}_/.test(t), c); }
+    assert.strictEqual(T.decideMessage({ ok: true, data: { status: 'accepted' } }), 'Übernommen.');
+    assert.strictEqual(T.decideMessage({ ok: true, data: { status: 'deferred' } }), 'Auf später verschoben.');
+    assert.ok(T.decideMessage(null).includes('nicht gespeichert'));
+    assert.strictEqual(T.inboxModel({ id: 'x', kind: 'preference', summary: '', review: null }).title, 'Regel-Vorschlag');
+  });
   await test('inboxActions: only newest plan/report count; decisions can be marked done; reviewer paths and raw texts never shown', () => {
     const plan = (/** @type {any} */ o) => ({ kind: 'daily_plan', readOnly: false, replan: '', review: { state: 'not_needed' }, ...o });
     const txt = (/** @type {any} */ a) => a.map((/** @type {any} */ x) => x.text);

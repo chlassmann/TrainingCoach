@@ -1,0 +1,138 @@
+// @ts-check
+'use strict';
+/**
+ * FN-13 Apps Script adapter round trip: the REAL Api.gs / Api_jobs.gs / Api_screens.gs / Api_proposals.gs run in a vm against in-memory sheets
+ * (headers from schema/tabs.json). Stubbed: SpreadsheetApp/LockService/CacheService/PropertiesService, Rules.tableObjects, Api_log_. NOT proven here: real
+ * Sheets semantics (getRangeList, number formats, quotas), real lock contention. -> docs/webapp/handoff/E-0-user-checks.md. Usage: node tests/api_proposals_test.js
+ */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ApiCore = require('../server/api_core.js');
+const ProposalCore = require('../server/proposal_core.js');
+
+let failed = 0;
+/** @param {string} name @param {() => void} fn */
+function test(name, fn) { try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n  ' + (e && /** @type {Error} */ (e).stack)); } }
+
+const TABS = JSON.parse(fs.readFileSync(path.join(__dirname, '../schema/tabs.json'), 'utf8')).tabs;
+/** @param {string} tab @returns {string[]} */
+const headerOf = (tab) => TABS.find((/** @type {any} */ t) => t.tab === tab).columns.map((/** @type {any} */ c) => c.name);
+
+/** Minimal in-memory sheet: just what Api.gs / Api_jobs.gs call. A1 notation is replaced by an encoded "r,c,nr,nc". @param {string[]} header */
+function fakeSheet(header) {
+  /** @type {any[][]} */ const data = [header.slice()];
+  const sh = {
+    data,
+    getLastRow: () => data.length, getLastColumn: () => header.length, getMaxRows: () => 1e6, getMaxColumns: () => 1e3, insertRowsAfter() {}, insertColumnsAfter() {},
+    getRange(/** @type {number} */ r, /** @type {number} */ c, /** @type {number=} */ nr, /** @type {number=} */ nc) {
+      const n = nr || 1, m = nc || 1;
+      return {
+        getA1Notation: () => [r, c, n, m].join(','),
+        getValues: () => Array.from({ length: n }, (_, i) => Array.from({ length: m }, (_, j) => { const v = (data[r - 1 + i] || [])[c - 1 + j]; return v === undefined ? '' : v; })),
+        setValues(/** @type {any[][]} */ vals) { vals.forEach((row, i) => row.forEach((v, j) => { (data[r - 1 + i] = data[r - 1 + i] || [])[c - 1 + j] = v; })); },
+        setNumberFormat() {}
+      };
+    },
+    getRangeList(/** @type {string[]} */ list) { return { getRanges: () => list.map((a) => { const [r, c, n, m] = a.split(',').map(Number); return sh.getRange(r, c, n, m); }), setNumberFormat() {} }; }
+  };
+  return sh;
+}
+
+/** @param {any[]=} proposals @param {any[]=} prefs @param {any[]=} horizon @returns {any} */
+function harness(proposals, prefs, horizon) {
+  /** @type {Record<string, any>} */ const sheets = {};
+  ['Proposals', 'Preferences', 'HorizonTargets', 'ChangeLog', 'MuscleGroups', 'RuleParams'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
+  /** @param {string} tab @param {any[]} rows */
+  const seed = (tab, rows) => rows.forEach((r) => sheets[tab].data.push(headerOf(tab).map((h) => (r[h] === undefined ? '' : r[h]))));
+  seed('Proposals', proposals || []); seed('Preferences', prefs || []); seed('HorizonTargets', horizon || []);
+  ['Back', 'Chest', 'Calves'].forEach((m) => seed('MuscleGroups', [{ Muscle: m, Name_DE: m }]));
+  const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null };
+  const state = { bumps: 0, locks: 0, busy: false };
+  const sandbox = {
+    console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, ApiCore, ProposalCore, SCHEMA_V: 1, BUILD_ID: 'b',
+    Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'OWNER_EMAIL' ? 'me@x' : null) }) },
+    CacheService: { getScriptCache: () => ({ get: () => null, put: () => { state.bumps++; } }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => { if (state.busy) return false; state.locks++; return true; }, releaseLock() {} }) },
+    Rules: { tableObjects: (/** @type {any} */ t) => t.rows.map((/** @type {any[]} */ r) => Object.fromEntries(t.header.map((/** @type {string} */ h, /** @type {number} */ i) => [h, r[i]]))) }
+  };
+  const c = vm.createContext(sandbox);
+  for (const f of ['Api.gs', 'Api_jobs.gs', 'Api_screens.gs', 'Api_proposals.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
+  Object.assign(c, { Api_ss_: () => ss, Api_log_() {}, Api_bumpVersion_: () => { state.bumps++; } });
+  /** @param {string} id @param {string} decision @param {any} rev @returns {any} */
+  const call = (id, decision, rev) => vm.runInContext('api_decideProposal("op-12345678","' + id + '","' + decision + '",' + JSON.stringify(rev) + ')', c);
+  /** @param {string} tab @returns {any[]} */
+  const rows = (tab) => sheets[tab].data.slice(1).map((/** @type {any[]} */ r) => Object.fromEntries(headerOf(tab).map((h, i) => [h, r[i]])));
+  return { call, rows, state, sheets };
+}
+
+const PREF_PAYLOAD = { rule: { Priority: 'soft', Scope_Type: 'exercise', Scope_Value: 'Seitheben', Rule_Type: 'note', Rule_Json: { x: 1 }, Text_DE: 'Test' } };
+/** @param {string} id @param {any} payload @param {any=} over @returns {any} */
+const prop = (id, payload, over) => Object.assign({ Proposal_ID: id, Kind: 'preference', Status: 'pending', Payload_Json: JSON.stringify(payload), Validation_Json: '{"passed":true}', Summary_DE: 'x', Rev: '1' }, over || {});
+
+test('accept a preference: Preferences row, ChangeLog row, Proposals row last (accepted, Rev+1), bootstrap bumped, one lock', () => {
+  const h = harness([prop('PR_X1', PREF_PAYLOAD)]);
+  const env = h.call('PR_X1', 'accept', 1);
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  assert.strictEqual(h.rows('Preferences').length, 1);
+  assert.deepStrictEqual([h.rows('Preferences')[0].Source, h.rows('Preferences')[0].Active], ['proposal', 'TRUE']);
+  assert.strictEqual(h.rows('ChangeLog').length, 1);
+  assert.deepStrictEqual([h.rows('Proposals')[0].Status, h.rows('Proposals')[0].Rev], ['accepted', '2']);
+  assert.strictEqual(h.state.bumps, 1); assert.strictEqual(h.state.locks, 1);
+});
+
+test('replay of the same decision: duplicate ack, nothing written twice, no second bump', () => {
+  const h = harness([prop('PR_X1', PREF_PAYLOAD)]);
+  h.call('PR_X1', 'accept', 1);
+  const again = h.call('PR_X1', 'accept', 1);
+  assert.strictEqual(again.ok, true); assert.strictEqual(again.data.duplicate, true);
+  assert.deepStrictEqual([h.rows('Preferences').length, h.rows('ChangeLog').length, h.state.bumps], [1, 1, 1]);
+});
+
+test('crash between apply and status (Proposals still pending): the repeat upserts the same ids, no duplicate Preferences/ChangeLog rows', () => {
+  const h = harness([prop('PR_X1', PREF_PAYLOAD)]);
+  h.call('PR_X1', 'accept', 1);
+  h.sheets.Proposals.data[1][headerOf('Proposals').indexOf('Status')] = 'pending'; h.sheets.Proposals.data[1][headerOf('Proposals').indexOf('Rev')] = '1'; // simulate the lost last write
+  assert.strictEqual(h.call('PR_X1', 'accept', 1).ok, true);
+  assert.deepStrictEqual([h.rows('Preferences').length, h.rows('ChangeLog').length], [1, 1]);
+});
+
+test('stale Rev: STALE_REV envelope, nothing written; unknown id NOT_FOUND; busy lock is retryable', () => {
+  const h = harness([prop('PR_X1', PREF_PAYLOAD, { Rev: '4' })]);
+  const env = h.call('PR_X1', 'accept', 1);
+  assert.deepStrictEqual([env.ok, env.err.code], [false, 'STALE_REV']);
+  assert.deepStrictEqual([h.rows('Preferences').length, h.rows('ChangeLog').length, h.rows('Proposals')[0].Status], [0, 0, 'pending']);
+  assert.strictEqual(h.call('NOPE_1', 'accept', 1).err.code, 'NOT_FOUND');
+  h.state.busy = true;
+  const busy = h.call('PR_X1', 'decline', 4);
+  assert.deepStrictEqual([busy.ok, busy.err.code, busy.retryable], [false, 'LOCK_BUSY', true]);
+});
+
+test('empty Rev cell (rows created by the agent jobs) = Rev 0: the Rev the inbox shows is accepted; decline and defer work, then accept after defer', () => {
+  const h = harness([prop('PR_E1', PREF_PAYLOAD, { Rev: '' }), prop('PR_E2', PREF_PAYLOAD, { Rev: '' })]);
+  assert.strictEqual(h.call('PR_E1', 'decline', 0).ok, true);
+  assert.strictEqual(h.call('PR_E2', 'defer', 0).ok, true);
+  const rev = Number(h.rows('Proposals')[1].Rev);
+  assert.strictEqual(h.call('PR_E2', 'accept', rev).ok, true);
+});
+
+test('horizon proposal: unknown muscle / over-cap are VALIDATION through the real context read (MuscleGroups + RuleParams), valid change updates HorizonTargets', () => {
+  const hz = { Week_Start: '2026-11-20', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: '8', Rev: '1' };
+  const h = harness([prop('PR_H1', { changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', target: 10 }] }, { Kind: 'horizon' }),
+    prop('PR_H2', { changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Quads', target: 6 }] }, { Kind: 'horizon' })], [], [hz]);
+  assert.strictEqual(h.call('PR_H2', 'accept', 1).err.code, 'VALIDATION');
+  assert.strictEqual(h.call('PR_H1', 'accept', 1).ok, true);
+  assert.deepStrictEqual([h.rows('HorizonTargets').length, h.rows('HorizonTargets')[0].Target_Sets, h.rows('HorizonTargets')[0].Rev], [1, '10', '2']);
+});
+
+test('public endpoint validates input before any sheet access', () => {
+  const h = harness([prop('PR_X1', PREF_PAYLOAD)]);
+  assert.strictEqual(h.call('PR_X1', 'explode', 1).err.code, 'VALIDATION');
+  assert.strictEqual(h.call('PR_X1', 'accept', 'abc').err.code, 'VALIDATION');
+  assert.strictEqual(h.rows('Proposals')[0].Status, 'pending');
+});
+
+if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
+console.log('api_proposals tests passed');

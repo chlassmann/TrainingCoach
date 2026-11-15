@@ -1,0 +1,90 @@
+// FN-13 decideProposal, Apps Script adapter (E-overview step 0). I/O ONLY: all rules are ProposalCore (proposal_core.js -> dist/ProposalCore.gs).
+// Reuses Api_jobs.gs helpers (ApiJobs_withLock_, ApiJobs_readTable_, ApiJobs_getProposal_, ApiJobs_writeRow_, ApiJobs_appendRow_) and Api.gs (Api_ss_, Api_sheet_, Api_params_).
+// All helpers start with ApiProp_ (one shared Apps Script global scope).
+//
+// LOCKING: validate + apply + ChangeLog + Proposal status are ONE script-lock section (no gateway call inside, none of the locks here nests another). Follow-up jobs
+// (e.g. the E-10 re-plan) are enqueued by the caller AFTER this returns (ApiJobs_enqueue_ takes the lock itself; locks are not reentrant).
+// REPLAY SAFETY: ids of created rows derive from the Proposal_ID (a retry after a crash between "apply" and "status" writes the same keys, appends are upserts), and the
+// Proposal row is written LAST, so an interrupted decide stays pending and can simply be repeated.
+var API_PROP_WINDOW_ROWS = 600;      // Preferences / HorizonTargets / ChangeLog tail windows (small tabs, never a full-sheet read)
+var API_PROP_CHANGELOG_ROWS = 400;
+
+/** Deterministic id source: prefix + proposal id (sanitised) + running number. @param {string} proposalId */
+function ApiProp_idFactory_(proposalId) {
+  var n = 0;
+  var base = String(proposalId).replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, 40);
+  return function (prefix) { n++; return prefix + '_' + base + '_' + n; };
+}
+
+/** Row object -> value of a composite key (HorizonTargets: Week_Start|Session_Type|Muscle). */
+function ApiProp_rowKey_(tab, r) { return tab === 'HorizonTargets' ? [r.Week_Start, r.Session_Type, r.Muscle].join('|') : String(r.Rule_ID !== undefined ? r.Rule_ID : r.Change_ID); }
+
+/** Finds the sheet row of `key` in the tail window and rewrites it (text cells). Returns true when found. Caller holds the lock. */
+function ApiProp_upsert_(ss, tab, row, windowRows) {
+  var sh = Api_sheet_(ss, tab);
+  var t = ApiJobs_readTable_(sh, windowRows);
+  var key = ApiProp_rowKey_(tab, row);
+  for (var i = t.rows.length - 1; i >= 0; i--) {
+    if (ApiProp_rowKey_(tab, t.rows[i]) !== key) continue;
+    var merged = {};
+    t.header.forEach(function (h) { merged[h] = row[h] !== undefined ? row[h] : t.rows[i][h]; });
+    var rng = sh.getRange(t.firstRow + i, 1, 1, t.header.length);
+    rng.setNumberFormat('@');
+    rng.setValues([t.header.map(function (h) { return ApiJobs_cell_(merged[h]); })]);
+    return true;
+  }
+  ApiJobs_appendRow_(ss, tab, row);
+  return false;
+}
+
+/** Context rows ProposalCore.decide needs (reads only). */
+function ApiProp_context_(ss, proposalId) {
+  var opt = function (name, n) { var sh = ss.getSheetByName(name); return sh ? ApiJobs_readTable_(sh, n).rows : []; };
+  var shRp = ss.getSheetByName('RuleParams');
+  var params = shRp ? Api_params_(Api_readTail_(shRp, 500)) : {};
+  var muscles = ApiScreens_muscleGroups_(ss).map(function (g) { return String(g.Muscle); });
+  var caps = {};
+  muscles.forEach(function (m) { var c = params['cap.week.' + m.toLowerCase()]; if (typeof c === 'number') caps[m] = c; });
+  return {
+    preferences: opt('Preferences', API_PROP_WINDOW_ROWS), horizonTargets: opt('HorizonTargets', API_PROP_WINDOW_ROWS),
+    validMuscles: muscles, caps: caps,
+    params: { session_cap: typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : undefined, week_max: typeof params['corridor.ok.max'] === 'number' ? params['corridor.ok.max'] : undefined },
+    newId: ApiProp_idFactory_(proposalId)
+  };
+}
+
+/**
+ * Decide (apply) a proposal under one lock. @param {string} proposalId @param {string} decision accept|decline|defer @param {any} baseRev
+ * @returns {{err?:{code:string,msg?:string}, retryable?:boolean, data?:object}}
+ */
+function ApiProp_decide_(proposalId, decision, baseRev) {
+  var ss = Api_ss_();
+  var out = ApiJobs_withLock_(function () {
+    var row = ApiJobs_getProposal_(ss, proposalId);
+    var res = ProposalCore.decide(row, { decision: decision, baseRev: baseRev, nowIso: new Date().toISOString() }, row ? ApiProp_context_(ss, proposalId) : { newId: ApiProp_idFactory_(proposalId) });
+    if (res.err) return { err: res.err };
+    if (res.duplicate) return { data: { status: res.status, duplicate: true } };
+    res.writes.forEach(function (w) { ApiProp_upsert_(ss, w.tab, w.row, API_PROP_WINDOW_ROWS); });
+    var seen = {};
+    ApiJobs_readTable_(Api_sheet_(ss, 'ChangeLog'), API_PROP_CHANGELOG_ROWS).rows.forEach(function (r) { seen[String(r.Change_ID)] = true; });
+    res.changes.forEach(function (c) { if (!seen[c.Change_ID]) ApiJobs_appendRow_(ss, 'ChangeLog', c); });
+    ApiJobs_writeRow_(ss, 'Proposals', 'Proposal_ID', res.next, API_JOBS_PROPOSAL_WINDOW_ROWS); // LAST: a crash before this line leaves the proposal pending and the repeat is idempotent
+    return { data: { status: res.next.Status, rev: res.next.Rev, clientApply: res.clientApply, changes: res.changes.length }, bump: res.bumpVersion };
+  });
+  if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };
+  if (out.bump) Api_bumpVersion_(); // preferences / horizon targets changed: the next bootstrap must not serve the cached payload
+  return out;
+}
+
+/** FN-13: decision accept|decline|defer; baseRev = the Rev the client saw in api_listProposals (stale -> STALE_REV, nothing written). opId = client idempotency key (8-64 chars), logged only. */
+function api_decideProposal(opId, proposalId, decision, baseRev) {
+  return guard(function () {
+    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(String(proposalId || ''))) return { err: { code: 'VALIDATION', msg: 'Vorschlags-ID ungültig.' } };
+    if (['accept', 'decline', 'defer'].indexOf(String(decision)) < 0) return { err: { code: 'VALIDATION', msg: 'Entscheidung ungültig.' } };
+    var r = ApiProp_decide_(String(proposalId), String(decision), baseRev);
+    if (r.err) { if (r.err.code === 'LOCK_BUSY') return { err: r.err, retryable: true }; return { err: r.err }; }
+    Api_log_('INFO', 'decideProposal', 'proposal ' + proposalId + ' -> ' + (r.data && r.data.status), { proposalId: String(proposalId), decision: String(decision) });
+    return { data: r.data };
+  }, 'decideProposal');
+}
