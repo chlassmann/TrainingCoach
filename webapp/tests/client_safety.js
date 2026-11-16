@@ -189,6 +189,24 @@ test('fix A(e): decisions are persisted to tc.safety.events.v1 (capped 200); tex
   assert.ok(S.TEXTS.okOverridden.includes('lokal')); assert.ok(S.TEXTS.ui.misclickConfirm.includes('Gerät'));
   assert.strictEqual(S.getEvents().length, 200);
 });
+test('incomplete answers: in-app hint, never alert() (blocked in the sandbox iframe)', () => {
+  /** @type {any} */ const g = globalThis;
+  let alerts = 0; g.alert = () => { alerts++; };
+  try {
+    const u = ui();
+    u.tap('B: 6 bis 7 Std.'); u.tap('2: normal'); u.tap(S.TEXTS.ui.flag); u.tap(S.TEXTS.ui.next);
+    assert.ok(!u.text().includes(S.TEXTS.ui.incomplete), 'no hint before the first try');
+    u.tap(S.TEXTS.ui.next);
+    assert.ok(u.text().includes(S.TEXTS.ui.incomplete), 'red-flag step shows the hint in the page');
+    for (let i = 0; i < 5; i++) u.tap(S.TEXTS.ui.no, i);
+    u.tap(S.TEXTS.ui.next);
+    assert.ok(!u.text().includes(S.TEXTS.ui.incomplete), 'hint gone once complete; msk step starts clean');
+    u.tap(S.TEXTS.ui.go);
+    assert.ok(u.text().includes(S.TEXTS.ui.incomplete), 'msk step shows the hint in the page');
+    assert.strictEqual(alerts, 0, 'alert() must not be called');
+  } finally { delete g.alert; }
+});
+
 test('fix A(c/f): getState exposes modifier; pain mode survives into the next day and the gate keeps carrying it', () => {
   const u0 = ui(); plainFlow(u0, 'C: unter 6 Std.', '2: normal');
   assert.deepStrictEqual(S.getState().modifier, { noTopSetIncrease: true, dropSetPerExercise: false });

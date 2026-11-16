@@ -239,6 +239,7 @@ var TcSafety = (function () {
     /** @type {Record<string, any>} */
     var mskA = {};
     var region = '';
+    var incompleteHint = false; // set when 'next' was pressed with unanswered questions; re-render shows TEXTS.ui.incomplete
     function show(/** @type {HTMLElement[]} */ nodes, /** @type {string} */ view) { viewName = view || viewName; root.textContent = ''; nodes.forEach(function (n) { root.appendChild(n); }); }
     /** Optional hooks of the flow shell (TcFlow): extra answers (gym, time) shown above the primary button, and a go/no-go for that button. */
     function extras() { return ctx.extraSelect ? ctx.extraSelect() : []; }
@@ -347,6 +348,7 @@ var TcSafety = (function () {
       var anyYes = RED_KEYS.some(function (k) { return redA[k] === true; });
       var nodes = [h('h3', { text: TEXTS.redQ.title })];
       RED_KEYS.forEach(function (k) { nodes.push(yesNo(/** @type {any} */ (TEXTS.redQ)[k], redA, k, stepRed)); });
+      if (incompleteHint && !complete) nodes.push(h('p', { class: 'hint', role: 'alert', text: TEXTS.ui.incomplete })); // in-app hint: alert() is blocked in the sandbox iframe
       nodes.push(h('button', { type: 'button', text: TEXTS.ui.back, onclick: stepSelect }));
       nodes.push(h('button', { type: 'button', class: 'primary', text: TEXTS.ui.next, onclick: function () {
         if (anyYes) { // a red flag stops the questionnaire: no further questions needed
@@ -354,7 +356,8 @@ var TcSafety = (function () {
           result(evaluate({ sleep: sel.sleep, energy: sel.energy, flag: true, answers: { red_flags: rf }, painMode: carriedPain(), keywords: keywords() }), { red_flags: rf }, '');
           return;
         }
-        if (!complete) { globalThis.alert && globalThis.alert(TEXTS.ui.incomplete); return; }
+        if (!complete) { incompleteHint = true; stepRed(); return; }
+        incompleteHint = false;
         stepMsk();
       } }));
       show(nodes, 'questions');
@@ -365,9 +368,11 @@ var TcSafety = (function () {
       var nodes = [h('h3', { text: TEXTS.mskQ.title }), h('p', { text: TEXTS.mskQ.region }),
         chips(REGIONS.reduce(function (/** @type {any} */ o, /** @type {string} */ r) { o[r] = r; return o; }, /** @type {any} */ ({})), function () { return region; }, function (v) { region = v; }, stepMsk)];
       MSK_KEYS.forEach(function (k) { nodes.push(yesNo(/** @type {any} */ (TEXTS.mskQ)[k], mskA, k, stepMsk)); });
+      if (incompleteHint && !complete) nodes.push(h('p', { class: 'hint', role: 'alert', text: TEXTS.ui.incomplete }));
       nodes.push(h('button', { type: 'button', text: TEXTS.ui.back, onclick: stepRed }));
       nodes.push(h('button', { type: 'button', class: 'primary', text: TEXTS.ui.go, onclick: function () {
-        if (!complete) { globalThis.alert && globalThis.alert(TEXTS.ui.incomplete); return; }
+        if (!complete) { incompleteHint = true; stepMsk(); return; }
+        incompleteHint = false;
         /** @type {any} */ var rf = {}; RED_KEYS.forEach(function (k) { rf[k] = false; });
         var answers = { red_flags: rf, msk: JSON.parse(JSON.stringify(mskA)), region: region };
         result(evaluate({ sleep: sel.sleep, energy: sel.energy, flag: true, answers: answers, painMode: carriedPain(), keywords: keywords() }), answers, '');

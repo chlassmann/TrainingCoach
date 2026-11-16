@@ -8,7 +8,9 @@ module.exports = [
   {
     files: ['**/*.js'],
     languageOptions: { ecmaVersion: 2022, sourceType: 'commonjs', globals: globals.node },
-    rules: { 'no-unused-vars': ['error', { argsIgnorePattern: '^_' }], eqeqeq: ['error', 'always', { null: 'ignore' }] },
+    rules: { 'no-unused-vars': ['error', { argsIgnorePattern: '^_' }], eqeqeq: ['error', 'always', { null: 'ignore' }],
+      // Pitfall: window.confirm/alert/prompt are blocked in the HtmlService sandbox iframe; use in-app UI (ui.alert on a Sheet UI object is not matched)
+      'no-alert': 'error' },
   },
   {
     // Apps Script server files: GAS globals, functions are called by the runtime / other .gs files.

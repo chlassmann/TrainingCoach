@@ -1,0 +1,43 @@
+// @ts-check
+'use strict';
+/**
+ * Pitfall "Schreibpfad ohne Formel-Guard" (32): every place that writes into a sheet is registered here. A NEW write site (or a new file with
+ * writes) fails this test until its author has routed free text through ApiCore.safeText (or documented why the values are machine-made)
+ * and bumped the count. List-driven on purpose: a fuzzy "is this value sanitised" check would be flaky.
+ * Usage: node tests/write_paths_test.js
+ */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const SERVER = path.join(__dirname, '..', 'server');
+const WRITE_RE = /\.setValues?\(|\bApi_append_\(|\bApiJobs_appendRow_\(|\bApiLlm_appendRows_\(/g;
+
+/** Registered write sites per file (count of matches of WRITE_RE incl. the helper definitions/calls) and the guard that covers them. */
+const REGISTERED = {
+  'Admin_menu.gs': { count: 4, guard: 'Config/ChangeLog values come from the admin menu (numbers validated by menu_core), not from client free text' },
+  'Api.gs': { count: 6, guard: 'Api_append_ helper; planned rows built by ApiCore (safeText), Api_log_ calls safeText', needs: 'safeText' },
+  'Api_jobs.gs': { count: 5, guard: 'machine-made Jobs/Proposals rows (ids, status, JSON) from jobs_core' },
+  'Api_llm.gs': { count: 3, guard: 'machine-made LlmUsage rows (model, tokens, cost)' },
+  'Api_research.gs': { count: 9, guard: 'ApiCore.safeText on text cells', needs: 'safeText' },
+};
+
+/** @param {string} src @returns {number} */
+const countWrites = (src) => (src.match(WRITE_RE) || []).length;
+
+const files = fs.readdirSync(SERVER).filter((f) => f.endsWith('.gs'));
+/** @type {string[]} */ const problems = [];
+for (const f of files) {
+  const n = countWrites(fs.readFileSync(path.join(SERVER, f), 'utf8'));
+  const reg = /** @type {Record<string, {count:number, guard:string, needs?:string}>} */ (REGISTERED)[f];
+  if (!reg) { if (n > 0) problems.push(f + ': ' + n + ' sheet write(s) in an unregistered file; route free text through ApiCore.safeText and register it here'); continue; }
+  if (n !== reg.count) problems.push(f + ': ' + n + ' write site(s), registered ' + reg.count + '; review the new/removed site for safeText, then update REGISTERED');
+  if (reg.needs && !fs.readFileSync(path.join(SERVER, f), 'utf8').includes(reg.needs)) problems.push(f + ' no longer references ' + reg.needs);
+}
+for (const f of Object.keys(REGISTERED)) if (!files.includes(f)) problems.push(f + ': registered but missing');
+assert.deepStrictEqual(problems, [], problems.join('\n'));
+
+// the detector itself: a planted write site is counted
+assert.strictEqual(countWrites('sh.getRange(1,1).setValue(x); Api_append_(sh, rows, "T");'), 2);
+assert.strictEqual(countWrites('var y = 1;'), 0);
+console.log('write_paths_test: ok (' + files.length + ' .gs files checked)');
