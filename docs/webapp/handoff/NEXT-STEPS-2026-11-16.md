@@ -35,6 +35,5 @@ Report each item as OK, or as "not OK: what you saw". Every failure becomes a re
 
 ## 7. Decisions only you can make
 - **`docs/webapp/08-migration-plan.md`** has uncommitted changes that are not from these sessions. Commit or discard them yourself.
-- **Older sessions:** 9 merged worktrees still belong to unarchived sessions (MIG-42/44/45/46, P5, single-source, reusable-masks). Archive those sessions in the sidebar and their worktrees are removed too.
 - **Locked folder:** `.claude/worktrees/pitfall-guards-f8035d` is a leftover folder that is already unregistered from git, and a running process still holds it. Delete it after closing that process (or after a reboot).
 - **Optional:** add a git post-commit hook that runs `python -I tools/handoff_state.py --bundle`, so the bundle stays current without the orchestrator.
