@@ -187,6 +187,19 @@ SESSION_RPE_RE = re.compile(r"Session-Anstrengung\s*(" + NUM_RE + r")\s*/\s*10",
 READINESS_RE = re.compile(r"^([ABC])([123])(!?)$")
 
 ASSISTED_RE = re.compile(r"\bdips?\b|assist", re.I)
+# A6: attributes for validatePlan's soft warnings (no vertical/horizontal pull, no overhead triceps in the week). Explicit ids, no keyword matching
+# (pitfall "Maschine"/"chin"); a new exercise stays without a pattern until it is listed here (test A6 in webapp/tests/server_plan_test.js).
+PULL_PATTERN = {
+    "EX_lat_pulldown": "vertical", "EX_unilateral_cable_lat_pulldowns": "vertical",
+    "EX_unilateral_lat_pulldown_maschine_gewicht_gesamt": "vertical", "EX_weighted_pull_ups_or_lat_pulldowns": "vertical",
+    "EX_barbell_rows": "horizontal", "EX_close_grip_dumbbell_rows": "horizontal", "EX_machine_rows_chest_supported_or_seated": "horizontal",
+    "EX_seated_cable_row": "horizontal", "EX_t_bar_rows": "horizontal",
+}
+OVERHEAD_TRICEPS = {
+    "EX_overhead_cable_triceps_extension", "EX_overhead_dumbbell_triceps_extension",
+    "EX_overhead_triceps_extension_einarmig_kh", "EX_overhead_triceps_extension_kh",
+}
+
 ANCHOR_RE = re.compile(r"^(barbell bench press|barbell overhead press|barbell rows?|lat pulldown|"
                        r"weighted pull-ups.*|romanian deadlift \(lh\)|back squat)$", re.I)
 UNILATERAL_RE = re.compile(r"unilateral|einarmig|einseitig|je seite|einbeinig", re.I)
@@ -454,7 +467,7 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
             "Gym_Bound": gb, "Assisted_OK": asst, "Is_Anchor": anchor,
             "Has_E1rm": anchor and not re.match(r"lat pulldown", e["canonical"], re.I),
             "Rep_Min": "", "Rep_Max": "", "Plate_Step_Kg": "", "Unilateral": bool(UNILATERAL_RE.search(e["canonical"])),
-            "Superset_Eligible": "", "Stretch_Variant": "", "Mapping_Status": status, "Mapping_Candidate": "",
+            "Superset_Eligible": "", "Stretch_Variant": "", "Pull_Pattern": PULL_PATTERN.get(eid, ""), "Overhead_Triceps": eid in OVERHEAD_TRICEPS or "", "Mapping_Status": status, "Mapping_Candidate": "",
             "Typed_As": "" if m else e["canonical"], "Created_At": import_ts, "Created_By": "migration", "Rev": 1})
         if m:
             for role, muscle_groups in (("direct", m[0]), ("indirect", m[1])):
@@ -884,6 +897,13 @@ def write_outputs(result, out):
         f.write("\n")
 
 
+def stale_pattern_ids(ex_rows):
+    """A6: an id merge/rename must not silently drop the pull-pattern / overhead-triceps attribute."""
+    stale = sorted((set(PULL_PATTERN) | OVERHEAD_TRICEPS) - {r["Exercise_ID"] for r in ex_rows})
+    if stale:
+        raise ValueError("PULL_PATTERN/OVERHEAD_TRICEPS: not a final Exercise_ID: %s" % ", ".join(stale))
+
+
 def run(root=ROOT, out=None):
     root = Path(root)
     log_rows = tt.read_log(root / "data" / "training_log.csv")
@@ -918,6 +938,7 @@ def run(root=ROOT, out=None):
             extra = [r["Name_Canonical"] for r in csv.DictReader(f) if (r.get("Name_Canonical") or "").strip()]
     result = build(log_rows, body, mp, merges=merges, equipment=equipment, principles_text=principles_text,
                    extra_names=extra)
+    stale_pattern_ids(result["tabs"]["Exercises"])  # A6: loud on real data only (small test fixtures legitimately lack these exercises)
     preference_rows(result["tabs"]["Exercises"], require=True)  # loud: an empty rule set would silently disable the planner rule
     write_outputs(result, out or (HERE / "out"))
     return result

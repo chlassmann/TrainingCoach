@@ -96,6 +96,8 @@ Purpose: catalog; the only place deciding gym-bound vs free (D10); replaces name
 | Mapping_Candidate | id | no | `EX_cable_fly` | embedding suggestion awaiting confirm; confirming writes a TAB-30 row (`Source=user`) |
 | Typed_As | text | no | `Seilzug Flys schräg` | first free-text entry (names are matched through TAB-30, never by substring) |
 | Created_At / Created_By | ts / enum(seed\|user\|migration) | yes | | |
+| Pull_Pattern | enum(vertical\|horizontal) | no | `vertical` | D112: pull direction for the week validator's soft warning; seeded from explicit ids, empty = none |
+| Overhead_Triceps | bool | no | TRUE | D112: overhead triceps exercise (week validator warning) |
 ### TAB-06 ExerciseMuscle
 Purpose: muscle mapping, one row per exercise and muscle (single volume source with the `muscle_map.md` counting rule). Kind S.
 | Column | Type | Req | Example | Note |
@@ -144,6 +146,7 @@ Purpose: planned slots and exercise lines per horizon; `Plan_Kind=daily` holds t
 | Est_Min | int | header | 58 | `estimateMinutes` |
 | Status | enum(planned\|done\|skipped\|moved) | yes | `planned` | |
 | Notes | text | no | | |
+| Cue | text | no | `volle Dehnung vorn` | D114: training cue shown in the runner; `Notes` is internal (collapsed). Split by `migration/classify_notes.py`. |
 ### TAB-12 Sessions
 Purpose: one actual session; state row written at start and finish.
 | Column | Type | Req | Example | Note |

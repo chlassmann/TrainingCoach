@@ -94,7 +94,8 @@ var PlanCore = (function () {
       cat[id] = { id: id, name: r.Name_DE || r.Name_Canonical || id, canon: r.Name_Canonical || id, eqType: String(r.Equipment_Type || '').toLowerCase(),
         unilateral: truthy(r.Unilateral), supersetEligible: !isNo(r.Superset_Eligible), gymBound: truthy(r.Gym_Bound), assisted: truthy(r.Assisted_OK), anchor: truthy(r.Is_Anchor),
         plateStep: Number(r.Plate_Step_Kg) || 0, direct: /** @type {string[]} */ ([]), indirect: /** @type {string[]} */ ([]),
-        mapped: r.Mapping_Status === undefined || r.Mapping_Status === 'mapped', Family: family };
+        mapped: r.Mapping_Status === undefined || r.Mapping_Status === 'mapped', Family: family,
+        pullPattern: r.Pull_Pattern ? String(r.Pull_Pattern) : '', overheadTriceps: truthy(r.Overhead_Triceps) };
     });
     (input.exerciseMuscle || []).forEach(function (/** @type {any} */ m) {
       var e = cat[String(m.Exercise_ID)];
@@ -194,7 +195,7 @@ var PlanCore = (function () {
     /** @type {Record<string, any>} */ var exerciseMap = {};
     Object.keys(cat).forEach(function (id) {
       var e = cat[id];
-      exerciseMap[id] = { direct: e.direct, indirect: e.indirect, Mapping_Status: e.mapped ? 'mapped' : 'unmapped', Equipment_Type: e.eqType, Family: e.Family, Category: 'strength' };
+      exerciseMap[id] = { direct: e.direct, indirect: e.indirect, Mapping_Status: e.mapped ? 'mapped' : 'unmapped', Equipment_Type: e.eqType, Family: e.Family, Category: 'strength', Pull_Pattern: e.pullPattern || undefined, Overhead_Triceps: e.overheadTriceps || undefined };
     });
     var weekStart = rules.weekOf(date);
     var weekVol = rules.volumeWeek({ rows: weekRows, aliasMap: {}, exerciseMap: exerciseMap, weekStart: weekStart }, vParams);
@@ -205,7 +206,7 @@ var PlanCore = (function () {
       var e = cat[String(r.Exercise_ID)];
       return { pos: Number(r.Pos), exerciseId: String(r.Exercise_ID), sets: Number(r.Sets), group: r.Superset_Group ? String(r.Superset_Group) : null,
         repMin: Number(r.Rep_Min) || null, repMax: Number(r.Rep_Max) || null, structure: r.Structure || 'straight', rir: parseRir(r.Target_RIR),
-        restSec: Number(r.Rest_s) || null, note: r.Notes || '', unavailable: false, unavailableWhy: '', e: e };
+        restSec: Number(r.Rest_s) || null, note: r.Notes || '', cue: r.Cue || '', unavailable: false, unavailableWhy: '', e: e };
     }
     var items = tpl.rows.map(itemOf);
     var unknown = items.filter(function (it) { return !it.e; });
@@ -291,11 +292,23 @@ var PlanCore = (function () {
           return !inList.has(c.id) && usable(c) && !c.anchor && groupSet({ e: c }) === groupSet(cand)
             && (!cand.group || list.filter(function (m) { return m.group === cand.group && m !== cand; }).every(function (m) { return pairOk({ e: c }, m); }));
         }).sort(function (/** @type {any} */ a, /** @type {any} */ b) { return a.id < b.id ? -1 : 1; });
-        var pickIdx = hash(vkey + '|variant') % (alts.length + 1);
-        var alt = alts.length && pickIdx > 0 ? alts[pickIdx - 1] : null;
+        // A6: the swap keeps the week's pull directions / overhead triceps (validatePlan warns about them): a variant must cover what the line alone covered,
+        // and a variant covering a pattern the week still lacks is preferred
+        /** @param {any} c @returns {string[]} */
+        function patternsOf(c) { return (c.pullPattern ? [c.pullPattern] : []).concat(c.overheadTriceps ? ['overhead'] : []); }
+        /** @type {Set<string>} */ var others = new Set();
+        list.forEach(function (m) { if (m !== cand) patternsOf(m.e).forEach(function (x) { others.add(x); }); });
+        weekIds.forEach(function (id) { if (cat[id]) patternsOf(cat[id]).forEach(function (x) { others.add(x); }); });
+        var lost = patternsOf(cand.e).filter(function (x) { return !others.has(x); });
+        if (lost.length) alts = alts.filter(function (/** @type {any} */ c) { return lost.every(function (x) { return patternsOf(c).indexOf(x) >= 0; }); });
+        var missing = ['vertical', 'horizontal', 'overhead'].filter(function (x) { return !others.has(x) && lost.indexOf(x) < 0; });
+        var fills = alts.filter(function (/** @type {any} */ c) { return !weekIds.has(c.id) && patternsOf(c).some(function (x) { return missing.indexOf(x) >= 0; }); });
+        var pickFrom = fills.length ? fills : alts;
+        var pickIdx = hash(vkey + '|variant') % (pickFrom.length + (fills.length ? 0 : 1));
+        var alt = pickFrom.length && (fills.length || pickIdx > 0) ? pickFrom[fills.length ? pickIdx : pickIdx - 1] : null;
         if (alt && !weekIds.has(alt.id)) { // an exercise already trained this week keeps the template line (the pick itself stays stable, so re-plans agree)
           var was = cand.e.name;
-          cand.exerciseId = alt.id; cand.e = alt; cand.note = (cand.note ? cand.note + ' | ' : '') + 'Variante statt ' + was;
+          cand.exerciseId = alt.id; cand.e = alt; cand.note = (cand.note ? cand.note + ' | ' : '') + 'Variante statt ' + was; cand.cue = ''; // the cue belongs to the template exercise
         }
       }
 
@@ -316,8 +329,8 @@ var PlanCore = (function () {
         if (!cands.length) return false;
         var c = cands[0], n = Math.min(3, Math.ceil(gap));
         var pos = list.reduce(function (mx, it) { return Math.max(mx, it.pos); }, 0) + 1;
-        var it2 = c.row ? itemOf(c.row) : { pos: 0, exerciseId: c.e.id, sets: 0, group: null, repMin: 8, repMax: 12, structure: 'straight', rir: parseRir('1-2'), restSec: 120, note: '', unavailable: false, unavailableWhy: '', e: c.e };
-        it2.pos = pos; it2.sets = n; it2.group = null; it2.note = '';
+        var it2 = c.row ? itemOf(c.row) : { pos: 0, exerciseId: c.e.id, sets: 0, group: null, repMin: 8, repMax: 12, structure: 'straight', rir: parseRir('1-2'), restSec: 120, note: '', cue: '', unavailable: false, unavailableWhy: '', e: c.e };
+        it2.pos = pos; it2.sets = n; it2.group = null; it2.note = ''; it2.cue = '';
         if (it2.structure === 'topset_backoff' && n < 2) it2.structure = 'straight';
         list.push(it2);
         return true;
@@ -535,12 +548,20 @@ var PlanCore = (function () {
 
     /** @param {any} it @returns {any} */
     function partOf(it) {
-      return { exerciseId: it.exerciseId, name: it.e.name, slotId: 'slot_' + it.pos, gymBound: it.e.gymBound, plateStep: it.e.plateStep || undefined };
+      return { exerciseId: it.exerciseId, name: it.e.name, slotId: 'slot_' + it.pos, gymBound: it.e.gymBound, plateStep: it.e.plateStep || undefined,
+        repRange: it.repMin && it.repMax ? { min: it.repMin, max: it.repMax } : undefined, targetRir: it.rir }; // D111: each part progresses on its own range/RIR
     }
     /** @param {any} it @param {number} idx @returns {string} */
     function roleOf(it, idx) { return it.structure === 'topset_backoff' ? (idx === 0 ? 'top' : 'backoff') : 'work'; }
     /** @param {any} it @param {number} idx @returns {number|undefined} */
-    function repsOf(it, idx) { return it.structure === 'topset_backoff' && idx === 0 ? (it.repMin || undefined) : (it.repMax || it.repMin || undefined); }
+    function repsOf(it, idx) {
+      if (it.structure === 'topset_backoff') { var bo = backoffRange(); return idx === 0 ? (it.repMin || undefined) : (bo ? bo.min : (it.repMin || undefined)); } // D111: back-offs at the bottom of the back-off range, not the top-set range
+      return it.repMax || it.repMin || undefined;
+    }
+    /** @returns {{min:number,max:number}|null} back-off rep range (params backoff.reps.*, D54), null when the params are absent */
+    function backoffRange() {
+      return typeof params['backoff.reps.min'] === 'number' && typeof params['backoff.reps.max'] === 'number' ? { min: params['backoff.reps.min'], max: params['backoff.reps.max'] } : null;
+    }
     /** @param {any} it @returns {string} */
     function regionOf(it) { return it.e.direct.some(function (/** @type {string} */ g) { return LOWER.indexOf(g) >= 0; }) ? 'lower' : 'upper'; }
 
@@ -554,8 +575,8 @@ var PlanCore = (function () {
         var sets = [];
         for (var s = 0; s < it.sets; s++) sets.push({ role: roleOf(it, s), reps: repsOf(it, s) });
         planEx.push({ kind: 'single', exerciseId: it.exerciseId, name: it.e.name, slotId: 'slot_' + it.pos, gymBound: it.e.gymBound, newDevice: false, assisted: it.e.assisted, plateStep: it.e.plateStep || undefined,
-          restSec: it.restSec || undefined, repRange: it.repMin && it.repMax ? { min: it.repMin, max: it.repMax } : undefined, targetRir: it.rir, region: regionOf(it), topSet: it.structure === 'topset_backoff',
-          note: it.unavailable ? ('nicht verfügbar: ' + it.unavailableWhy + (it.note ? ' | ' + it.note : '')) : it.note, unavailable: it.unavailable || undefined, sets: sets });
+          restSec: it.restSec || undefined, repRange: it.repMin && it.repMax ? { min: it.repMin, max: it.repMax } : undefined, targetRir: it.rir, region: regionOf(it), topSet: it.structure === 'topset_backoff', backoffRepRange: it.structure === 'topset_backoff' ? (backoffRange() || undefined) : undefined,
+          note: it.unavailable ? ('nicht verfügbar: ' + it.unavailableWhy + (it.note ? ' | ' + it.note : '')) : it.note, cue: it.cue || undefined, unavailable: it.unavailable || undefined, sets: sets });
         return;
       }
       // superset: the member with MORE sets starts the round; in later rounds it runs solo-free (PlanRound.solo)
@@ -568,7 +589,7 @@ var PlanCore = (function () {
         rounds.push({ solo: inRound.length === 1 ? true : undefined, parts: inRound.map(function (m) { return { reps: repsOf(m, r) }; }) });
       }
       planEx.push({ kind: 'superset', slotId: 'slot_' + ord[0].pos, parts: ord.map(partOf), rounds: rounds, restSec: ord[0].restSec || undefined,
-        targetRir: ord[0].rir, region: regionOf(ord[0]), note: ord.map(function (m) { return m.note; }).filter(Boolean).join(' | '),
+        targetRir: ord[0].rir, region: regionOf(ord[0]), note: ord.map(function (m) { return m.note; }).filter(Boolean).join(' | '), cue: ord.map(function (m) { return m.cue; }).filter(Boolean).join(' | ') || undefined,
         unavailable: ord.some(function (m) { return m.unavailable; }) || undefined });
     });
     var plan = { sessionType: sessionType, gymId: input.gymId, date: date, timeBudgetMin: input.timeBudgetMin, exercises: planEx };

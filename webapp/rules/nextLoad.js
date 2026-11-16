@@ -3,7 +3,7 @@
 /**
  * RM-03 nextLoad: double progression for the next session of one exercise (D53, D66, D67).
  * Upper end of the rep range in all usable sets at or easier than target RIR -> one plate step more (assisted: less
- * assistance by `inc.assisted`), reps restart at the bottom. No numeric constants: all numbers come from the input or `params`.
+ * assistance by `inc.assisted`), reps restart at the bottom. A set without a logged RIR (legacy history) does not block (D110); a known RIR below target does. No numeric constants: all numbers come from the input or `params`.
  */
 
 /**
@@ -40,7 +40,7 @@ function nextLoad(input, params) {
   const weights = usable.map((s) => /** @type {number} */ (s.Weight_Kg));
   const load = Math.max(...weights); // assisted: -17.5 > -20 = less assistance, so max is the heaviest effective load
   const assisted = usable.some((s) => s.Weight_Parse === 'negative' || (s.Weight_Kg != null && s.Weight_Kg < 0));
-  const atTop = usable.every((s) => s.Reps >= repRange.max && ((s.RIR == null ? 0 : s.RIR) >= targetRir.min));
+  const atTop = usable.every((s) => s.Reps >= repRange.max && (s.RIR == null || s.RIR >= targetRir.min));
   const hold = (/** @type {string} */ note) => ({ weight: load, repTarget: repRange.max, basis: 'hold', note });
 
   if (!atTop) return hold('upper end not reached at target RIR in all sets');

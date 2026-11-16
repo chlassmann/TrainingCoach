@@ -353,6 +353,20 @@
      ]
     },
     {
+     "name": "Pull_Pattern",
+     "type": "enum",
+     "req": false,
+     "enum": [
+      "vertical",
+      "horizontal"
+     ]
+    },
+    {
+     "name": "Overhead_Triceps",
+     "type": "bool",
+     "req": false
+    },
+    {
      "name": "Rev",
      "type": "int",
      "req": true
@@ -715,6 +729,11 @@
     },
     {
      "name": "Notes",
+     "type": "text",
+     "req": false
+    },
+    {
+     "name": "Cue",
      "type": "text",
      "req": false
     },
