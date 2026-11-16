@@ -27,5 +27,30 @@
         ]
       }
     ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(npm run check)",
+      "Bash(npm run typecheck)",
+      "Bash(npm run lint)",
+      "Bash(npm test)",
+      "Bash(npm run test:server)",
+      "Bash(npm run test:bundle)",
+      "Bash(python -I -m unittest discover -s tests)",
+      "Bash(python -I -m unittest discover -s migration/tests)",
+      "Bash(node tests/client_runner.js)",
+      "Bash(node tests/server_plan_test.js)",
+      "Bash(node tests/german_output_test.js)",
+      "Bash(node tests/history_test.js)",
+      "Bash(node tests/research_core_test.js)",
+      "Bash(node tests/server_core_test.js)",
+      "Bash(node tests/menu_test.js)",
+      "Bash(node tests/body_import_test.js)",
+      "Bash(python -I tools/handoff_state.py)",
+      "mcp__Claude_Browser__preview_console_logs",
+      "mcp__Claude_Browser__preview_screenshot",
+      "mcp__Claude_Browser__preview_list",
+      "mcp__ccd_session_mgmt__get_session"
+    ]
   }
 }
