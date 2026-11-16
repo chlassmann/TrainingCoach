@@ -14,7 +14,7 @@ Paused 15.11.2026 by the user. Specs approved, implementation barely started.
 
 ## Parallel work still running locally (do not duplicate)
 - `claude/runner-acd-cd3253` — packages A (progression bugs, pattern validator), C (runner UI), D (notes split, superset decoupling). Owns `runner.js`, `flow.js`, `webapp/rules/*`, `plan_core.js`, `validatePlan.js`, `migration/import_plan.py`.
-- `claude/body-import-a6453a` — DONE offline (f203aff, reviewed), not merged; package B (body screenshots per day, BodyMetrics extension). Owns `shot.js`, `shot_core.js`, `Api_shot.gs`, BodyMetrics schema, `tools/training_tools.py bodycheck`.
+- `claude/body-import-a6453a` — merged into master 16.11.2026; package B (body screenshots per day, BodyMetrics extension). Owns `shot.js`, `shot_core.js`, `Api_shot.gs`, BodyMetrics schema, `tools/training_tools.py bodycheck`.
 - Unmerged older branches MIG-45 (`claude/sharp-diffie-3bdb0f`) and P5 (`claude/recursing-bose-585f30`) overlap `package.json`, `build.mjs`, `Api.gs`; merge only on the user's go.
 
 ## Constraints

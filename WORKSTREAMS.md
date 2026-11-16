@@ -40,7 +40,7 @@ CLAUDE.md "Known pitfalls" are edited only by the orchestrator on master; stream
 | Stream | Owner | Files (exclusive) | Status | Next |
 |---|---|---|---|---|
 | A progression + pattern validator, then C runner quick wins, then D notes split + superset decoupling | session runner-acd | own worktree; runner.js, rules/*, plan_core.js, validatePlan.js, migration/import_plan.py, schema (Exercises/Notes cols) | starting | report reports/runner-acd.md |
-| B body import (multi-file, per-day, new fields, plausibility) | session body-import | own worktree; shot.js, shot_core.js, Api_shot.gs, screens_core.js (body), BodyMetrics schema, tools/training_tools.py bodycheck, data/body_metrics.csv header, weekly-review skill | done offline f203aff, reviewed, NOT merged (after A/C/D) | user checks docs/webapp/handoff/body-import-user-checks.md |
+| B body import (multi-file, per-day, new fields, plausibility) | session body-import | own worktree; shot.js, shot_core.js, Api_shot.gs, screens_core.js (body), BodyMetrics schema, tools/training_tools.py bodycheck, data/body_metrics.csv header, weekly-review skill | merged into master 16.11.2026 (user go), checks green; NOT run live | user checks docs/webapp/handoff/body-import-user-checks.md |
 | E specs (2.2, 6, 7, 8, 9, 10) + estimate | session e-specs | own worktree; docs/webapp/specs/E-*.md only | starting | report reports/e-specs.md, then user approval |
 Overlap: api_core.js / Api.gs / build.mjs / package.json may be touched by A and B; orchestrator merges A before B. MIG-45 and P5 branches stay unmerged (user go pending).
 | E specs | session e-specs | branch claude/e-specs-45fe49 | merged into master 15.11.2026 (docs only) | — |
