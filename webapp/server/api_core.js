@@ -184,7 +184,17 @@ var ApiCore = (function () {
   }
 
   /** @param {Record<string,any>} obj @param {string[]} cols */
-  var toRow = function (obj, cols) { return cols.map(function (c) { return obj[c] === undefined || obj[c] === null ? '' : obj[c]; }); };
+  var toRow = function (obj, cols) {
+    const dk = droppedKeys;
+    if (seenCols && seenCols.indexOf(cols) < 0) seenCols.push(cols);
+    if (dk) Object.keys(obj).forEach(function (k) { if (cols.indexOf(k) < 0) dk.push({ key: k, cols: cols }); });
+    return cols.map(function (c) { return obj[c] === undefined || obj[c] === null ? '' : obj[c]; });
+  };
+  /** Test hook (pitfall 'Neue Sheet-Spalten erreichen das Live-Sheet nicht'): while an array is set, toRow records every object key the header lacks (it is dropped silently otherwise). @type {Array<{key:string,cols:string[]}>|null} */
+  var droppedKeys = null;
+  /** @type {string[][]|null} */ var seenCols = null;
+  /** @param {Array<{key:string,cols:string[]}>|null} arr @param {string[][]} [seen] */
+  var trackDroppedKeys = function (arr, seen) { droppedKeys = arr; seenCols = seen || null; }; // seen (optional): every distinct header array toRow was called with, so a test can prove the scan covered real headers
 
   /** Natural key of set_log/set_add (05 section 0). @param {Record<string,any>} p */
   var naturalKey = function (p) { return p.sessionId + '|' + p.slotId + '|' + p.setNo; };
@@ -348,7 +358,7 @@ var ApiCore = (function () {
     return m;
   }
 
-  return { sessionStartDates: sessionStartDates, finishedSessionIds: finishedSessionIds, bodyWeekStarts: bodyWeekStarts, ERR_MSG: ERR_MSG, MAX_OPS: MAX_OPS, TYPED_COLUMNS: TYPED_COLUMNS, textColumns: textColumns, OP_TYPES: OP_TYPES, IMPLEMENTED: IMPLEMENTED, envelope: envelope, safeText: safeText, deepLink: deepLink, validateOp: validateOp, planBatch: planBatch, naturalKey: naturalKey, skipKey: skipKey, toRow: toRow };
+  return { trackDroppedKeys: trackDroppedKeys, sessionStartDates: sessionStartDates, finishedSessionIds: finishedSessionIds, bodyWeekStarts: bodyWeekStarts, ERR_MSG: ERR_MSG, MAX_OPS: MAX_OPS, TYPED_COLUMNS: TYPED_COLUMNS, textColumns: textColumns, OP_TYPES: OP_TYPES, IMPLEMENTED: IMPLEMENTED, envelope: envelope, safeText: safeText, deepLink: deepLink, validateOp: validateOp, planBatch: planBatch, naturalKey: naturalKey, skipKey: skipKey, toRow: toRow };
 })();
 
 if (typeof module !== 'undefined') module.exports = ApiCore;

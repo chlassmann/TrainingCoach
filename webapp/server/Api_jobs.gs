@@ -91,7 +91,7 @@ function ApiJobs_updateProposal_(ss, id, patch) {
 function ApiJobs_appendRow_(ss, tab, row) {
   var sh = Api_sheet_(ss, tab);
   var header = Api_header_(sh);
-  Api_append_(sh, [header.map(function (h) { return ApiJobs_cell_(row[h]); })], tab, header);
+  Api_append_(sh, [header.map(function (h) { return ApiCore.safeText(ApiJobs_cell_(row[h]), 50000); })], tab, header); // formula guard for every cell (Error / Params_Json / proposal text can carry model or exception text); 50000 = Sheets cell limit, so JSON is never cut
 }
 
 /** Once-only Proposals append: the Proposal_ID lookup and the append are ONE locked step (a second worker that finished the same job after the start lookup must not write a duplicate). Returns {appended:boolean}. */

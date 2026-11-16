@@ -84,7 +84,6 @@ function validatePlan(input, params) {
         continue;
       }
       if (m.Category === 'cardio' || m.Category === 'hyrox') issues.push({ code: 'cardio_or_hyrox', exercise: id, msg: `${id}: cardio/Hyrox exercises are not allowed`, msg_de: `${id}: Cardio-/Hyrox-Übungen sind nicht erlaubt` });
-      if (m.Is_Warmup) issues.push({ code: 'warmup_line', exercise: id, msg: `${id}: no dedicated warm-up lines in the plan`, msg_de: `${id}: keine eigenen Aufwärm-Zeilen im Plan` });
     }
   }
 

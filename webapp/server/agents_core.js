@@ -197,7 +197,7 @@ var AgentsCore = (function () {
 
   /** German labels of the validatePlan issue / warning codes (unknown codes keep their English message). */
   var LABEL_DE = {
-    sets_not_number: 'Satzzahl ist keine Zahl', unmapped_exercise: 'Übung nicht im Katalog', cardio_or_hyrox: 'Cardio/Hyrox-Übung nicht erlaubt', warmup_line: 'Warm-up-Zeile nicht erlaubt',
+    sets_not_number: 'Satzzahl ist keine Zahl', unmapped_exercise: 'Übung nicht im Katalog', cardio_or_hyrox: 'Cardio/Hyrox-Übung nicht erlaubt',
     group_over_session_cap: 'Session-Cap je Muskelgruppe überschritten', over_time: 'Zeitbudget überschritten', unknown_weekday: 'Wochentag unbekannt',
     preference_violation: 'Nutzerpräferenz verletzt', group_over_week_cap: 'Wochenkorridor/Cap überschritten', week_below_corridor: 'Wochenkorridor unterschritten',
     pain_mode_progression: 'Progression im Schmerzmodus', anchor_changed: 'Ankerübung geändert', validation_error: 'Prüfung konnte nicht ausgeführt werden',
@@ -271,7 +271,7 @@ var AgentsCore = (function () {
     /** @type {Record<string, any[]>} */ var byType = {};
     (raw.templates || []).filter(function (/** @type {any} */ r) { return Number(r.Pos) > 0 && r.Exercise_ID && r.Session_Type; }).sort(function (/** @type {any} */ a, /** @type {any} */ b) { return Number(a.Pos) - Number(b.Pos); }).forEach(function (/** @type {any} */ r) {
       var t = String(r.Session_Type); byType[t] = byType[t] || [];
-      if (!byType[t].some(function (/** @type {any} */ x) { return x.exercise_id === String(r.Exercise_ID); })) byType[t].push({ exercise_id: String(r.Exercise_ID), sets: Number(r.Sets) || undefined, reps: r.Reps || r.Rep_Range || undefined });
+      if (!byType[t].some(function (/** @type {any} */ x) { return x.exercise_id === String(r.Exercise_ID); })) byType[t].push({ exercise_id: String(r.Exercise_ID), sets: Number(r.Sets) || undefined, reps: r.Rep_Min && r.Rep_Max ? (String(r.Rep_Min) === String(r.Rep_Max) ? String(r.Rep_Min) : r.Rep_Min + "-" + r.Rep_Max) : undefined });
     });
     inp.days = raw.days || [];
     inp.rowsByType = byType;
