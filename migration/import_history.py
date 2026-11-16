@@ -187,6 +187,19 @@ SESSION_RPE_RE = re.compile(r"Session-Anstrengung\s*(" + NUM_RE + r")\s*/\s*10",
 READINESS_RE = re.compile(r"^([ABC])([123])(!?)$")
 
 ASSISTED_RE = re.compile(r"\bdips?\b|assist", re.I)
+# A6: attributes for validatePlan's soft warnings (no vertical/horizontal pull, no overhead triceps in the week). Explicit ids, no keyword matching
+# (pitfall "Maschine"/"chin"); a new exercise stays without a pattern until it is listed here (test A6 in webapp/tests/server_plan_test.js).
+PULL_PATTERN = {
+    "EX_lat_pulldown": "vertical", "EX_unilateral_cable_lat_pulldowns": "vertical",
+    "EX_unilateral_lat_pulldown_maschine_gewicht_gesamt": "vertical", "EX_weighted_pull_ups_or_lat_pulldowns": "vertical",
+    "EX_barbell_rows": "horizontal", "EX_close_grip_dumbbell_rows": "horizontal", "EX_machine_rows_chest_supported_or_seated": "horizontal",
+    "EX_seated_cable_row": "horizontal", "EX_t_bar_rows": "horizontal",
+}
+OVERHEAD_TRICEPS = {
+    "EX_overhead_cable_triceps_extension", "EX_overhead_dumbbell_triceps_extension",
+    "EX_overhead_triceps_extension_einarmig_kh", "EX_overhead_triceps_extension_kh",
+}
+
 ANCHOR_RE = re.compile(r"^(barbell bench press|barbell overhead press|barbell rows?|lat pulldown|"
                        r"weighted pull-ups.*|romanian deadlift \(lh\)|back squat)$", re.I)
 UNILATERAL_RE = re.compile(r"unilateral|einarmig|einseitig|je seite|einbeinig", re.I)
@@ -454,7 +467,7 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
             "Gym_Bound": gb, "Assisted_OK": asst, "Is_Anchor": anchor,
             "Has_E1rm": anchor and not re.match(r"lat pulldown", e["canonical"], re.I),
             "Rep_Min": "", "Rep_Max": "", "Plate_Step_Kg": "", "Unilateral": bool(UNILATERAL_RE.search(e["canonical"])),
-            "Superset_Eligible": "", "Stretch_Variant": "", "Mapping_Status": status, "Mapping_Candidate": "",
+            "Superset_Eligible": "", "Stretch_Variant": "", "Pull_Pattern": PULL_PATTERN.get(eid, ""), "Overhead_Triceps": eid in OVERHEAD_TRICEPS or "", "Mapping_Status": status, "Mapping_Candidate": "",
             "Typed_As": "" if m else e["canonical"], "Created_At": import_ts, "Created_By": "migration", "Rev": 1})
         if m:
             for role, muscle_groups in (("direct", m[0]), ("indirect", m[1])):
@@ -752,6 +765,7 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
         items = sorted(weeks[ws], key=lambda x: x[0])
         wl, mx = [], {"Taille_cm": None, "Oberarm_cm": None, "Oberschenkel_cm": None}
         kc, pr, photo, notes = [], [], False, []
+        days, chest = {}, None  # D120: per-day values (Days_Json), chest = latest measurement
         for d, br, ln in items:
             kg = bnum(br.get("Gewicht_kg"), ln, "Gewicht_kg")
             if kg is not None:
@@ -761,6 +775,14 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
                 if v is not None:
                     mx[c] = v  # latest date wins
             k, p = bnum(br.get("kcal"), ln, "kcal"), bnum(br.get("Protein_g"), ln, "Protein_g")
+            day = days.setdefault(iso(d), {})
+            for key, val in (("weight", kg), ("kcal", k), ("protein", p), ("carbs", bnum(br.get("Kohlenhydrate_g"), ln, "Kohlenhydrate_g")),
+                             ("fat", bnum(br.get("Fett_g"), ln, "Fett_g")), ("bodyFat", bnum(br.get("KFA_pct"), ln, "KFA_pct"))):
+                if val is not None:
+                    day[key] = val
+            cv = bnum(br.get("Brust_cm"), ln, "Brust_cm")
+            if cv is not None:
+                chest = cv
             if k is not None:
                 kc.append(k)
             if p is not None:
@@ -771,6 +793,9 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
                 notes.append("%s: %s" % (iso(d), br["Notiz"].strip()))
         weighins_total += len(wl)
         avg = lambda xs: int(sum(xs) / len(xs) + 0.5) if xs else ""
+        days = {k: v for k, v in sorted(days.items()) if v}
+        mean_of = lambda key, nd: (round(sum(v[key] for v in days.values() if key in v) / sum(1 for v in days.values() if key in v), nd)
+                                   if any(key in v for v in days.values()) else "")
         bm_rows.append({
             "Metric_ID": "BM_" + ws.replace("-", ""), "Date": iso(items[-1][0]), "Week_Start": ws,
             "Weights_Json": json.dumps([{"d": x["d"], "kg": x["kg"]} for x in wl], separators=(",", ":")),
@@ -780,7 +805,9 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
             "Thigh_cm": mx["Oberschenkel_cm"] if mx["Oberschenkel_cm"] is not None else "",
             "Kcal_Avg": avg(kc), "Protein_g_Avg": avg(pr), "Photo": True if photo else "",
             "Note": " | ".join(notes), "Source": "manual", "Source_File_ID": "", "Supersedes_ID": "",
-            "Op_ID": "mig-bm-" + ws})
+            "Op_ID": "mig-bm-" + ws,
+            "Days_Json": json.dumps(days, separators=(",", ":")) if days else "", "Chest_cm": chest if chest is not None else "",
+            "Measure_Date": "", "Carbs_g_Avg": mean_of("carbs", 0), "Fat_g_Avg": mean_of("fat", 0), "Body_Fat_Pct_Avg": mean_of("bodyFat", 1)})
 
     tabs = {"Sets": set_rows, "Sessions": session_rows, "Readiness": readiness_rows, "BodyMetrics": bm_rows,
             "WeekOverride": ov_rows, "Exercises": ex_rows, "ExerciseMuscle": em_rows, "ExerciseAlias": alias_rows,
@@ -870,6 +897,13 @@ def write_outputs(result, out):
         f.write("\n")
 
 
+def stale_pattern_ids(ex_rows):
+    """A6: an id merge/rename must not silently drop the pull-pattern / overhead-triceps attribute."""
+    stale = sorted((set(PULL_PATTERN) | OVERHEAD_TRICEPS) - {r["Exercise_ID"] for r in ex_rows})
+    if stale:
+        raise ValueError("PULL_PATTERN/OVERHEAD_TRICEPS: not a final Exercise_ID: %s" % ", ".join(stale))
+
+
 def run(root=ROOT, out=None):
     root = Path(root)
     log_rows = tt.read_log(root / "data" / "training_log.csv")
@@ -904,6 +938,7 @@ def run(root=ROOT, out=None):
             extra = [r["Name_Canonical"] for r in csv.DictReader(f) if (r.get("Name_Canonical") or "").strip()]
     result = build(log_rows, body, mp, merges=merges, equipment=equipment, principles_text=principles_text,
                    extra_names=extra)
+    stale_pattern_ids(result["tabs"]["Exercises"])  # A6: loud on real data only (small test fixtures legitimately lack these exercises)
     preference_rows(result["tabs"]["Exercises"], require=True)  # loud: an empty rule set would silently disable the planner rule
     write_outputs(result, out or (HERE / "out"))
     return result

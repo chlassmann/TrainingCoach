@@ -367,7 +367,7 @@ test('init glue: start() enqueues session_start, click handler logs a set, state
   assert.strictEqual(/** @type {any} */ (TcRunner).start({ gymId: 'gym100', timeBudgetMin: 60 }), true);
   assert.strictEqual(q[0].type, 'session_start'); assert.ok(root.innerHTML.includes('Barbell Bench Press'));
   const click = (/** @type {string} */ act) => handlers.click({ target: { closest: () => ({ dataset: { act, v: '1', part: '0', d: '1' } }) } });
-  handlers.change({ target: { dataset: { act: 'rir', part: '0' }, value: '1' } }); click('ok');
+  click('rirstep'); click('ok');
   assert.strictEqual(q[1].type, 'set_log'); validateAll(q);
   const saved = JSON.parse(/** @type {string} */ (store.get('tc.runner.v1'))); assert.strictEqual(saved.exercises[0].rows[0].status, 'done');
   delete /** @type {any} */ (globalThis).Rules;
@@ -402,7 +402,19 @@ function glue(o) {
   /** @param {string} id @param {string} value */
   const type = (id, value) => handlers.input({ target: { id, value, dataset: {} } });
   /** @param {string} act @param {string} value */
-  const change = (act, value) => handlers.change({ target: { dataset: { act, part: '0' }, value } });
+  const change = (/** @type {string} */ act, /** @type {string} */ value) => {
+    if (act !== 'rir') return handlers.change({ target: { dataset: { act, part: '0' }, value } });
+    // the RIR control is a -/+ stepper: reach `value` through real rirstep taps
+    const want = Number(value);
+    for (let n = 0; n < 12; n++) {
+      const s = JSON.parse(store.get('tc.runner.v1')); const ex = s.exercises[s.cur]; const row = ex.rows.find((/** @type {any} */ r) => r.status === 'pending' || r.editing);
+      const cur = row.cells[0].rir; if (cur === want) return;
+      click('rirstep', { d: cur == null || cur < want ? '1' : '-1', part: '0' });
+      const s2 = JSON.parse(store.get('tc.runner.v1')); const r2 = s2.exercises[s2.cur].rows.find((/** @type {any} */ r) => r.status === 'pending' || r.editing);
+      if (!r2 || r2.cells[0].rir === cur) return; // blocked (stale session / gate): the tap is refused, like any other control
+    }
+    throw new Error('rir stepper did not reach ' + value);
+  };
   return { ctx, q, store, click, change, type, start, html: () => html, renders: () => renders, handlers, setPlanInput };
 }
 /** @type {Array<Promise<void>>} */
@@ -929,5 +941,179 @@ test('P1: previous round table has a RIR column (blank when unknown); a single e
 });
 
 Promise.all(asyncTests).then(() => {
+// ---- D110/D111: progression of supersets, top-set rows only, rep target ----
+/** @type {any} */
+const PROGBOOT = { params: PARAMS, session: null, last: {
+  LAT: { gym100: [{ Weight_Kg: 10, Reps: 12, RIR: 1, Role: 'work' }, { Weight_Kg: 10, Reps: 12, RIR: 1, Role: 'work' }] },
+  FLY: { gym100: [{ Weight_Kg: 15, Reps: 10, RIR: 1, Role: 'work' }, { Weight_Kg: 15, Reps: 10, RIR: 1, Role: 'work' }] },
+  OLD: { gym100: [{ Weight_Kg: 60, Reps: 12, RIR: '', Role: 'work' }, { Weight_Kg: 60, Reps: 12, RIR: '', Role: 'work' }] },
+  BENCH: { gym100: [{ Weight_Kg: 65, Reps: 6, RIR: 1, Role: 'top' }, { Weight_Kg: 57.5, Reps: 4, RIR: 2, Role: 'backoff' }, { Weight_Kg: 57.5, Reps: 4, RIR: 2, Role: 'backoff' }] },
+} };
+const RR = { min: 8, max: 12 }, TR = { min: 1, max: 2 };
+/** @type {any} */
+const SSPLAN = { sessionType: 'Push', exercises: [{ kind: 'superset', plateStep: 2.5, targetRir: TR, parts: [{ exerciseId: 'LAT', name: 'Seitheben', repRange: RR, targetRir: TR }, { exerciseId: 'FLY', name: 'Fly', repRange: RR, targetRir: TR }],
+  rounds: [{ parts: [{ reps: 12 }, { reps: 12 }] }, { parts: [{ reps: 12 }, { reps: 12 }] }] }] };
+test('D111 superset parts progress on their own: part that reached the top gets +1 plate step and reps from the bottom, the other holds at the top of the range', () => {
+  const m = mkDeps(PROGBOOT); const st = L.buildState(SSPLAN, opts, m.deps);
+  const c0 = st.exercises[0].rows[0].cells;
+  assert.strictEqual(c0[0].weightRaw, '12,5'); assert.strictEqual(c0[0].reps, 8);
+  assert.strictEqual(c0[1].weightRaw, '15'); assert.strictEqual(c0[1].reps, 12);
+  assert.strictEqual(c0[0].tgtKg, '12,5');
+});
+test('D111 legacy history without RIR: a straight exercise at the top of its range progresses', () => {
+  const m = mkDeps(PROGBOOT);
+  const st = L.buildState({ sessionType: 'Push', exercises: [{ exerciseId: 'OLD', name: 'Alt', plateStep: 2.5, repRange: RR, targetRir: TR, sets: [{ reps: 12 }, { reps: 12 }] }] }, opts, m.deps);
+  assert.strictEqual(st.exercises[0].rows[0].cells[0].weightRaw, '62,5'); assert.strictEqual(st.exercises[0].rows[0].cells[0].reps, 8);
+});
+/** @type {any} */
+const TOPPLAN = { sessionType: 'Push', exercises: [{ exerciseId: 'BENCH', name: 'Bench', topSet: true, plateStep: 2.5, region: 'upper', repRange: { min: 4, max: 6 }, backoffRepRange: { min: 8, max: 10 }, targetRir: { min: 0, max: 1 },
+  sets: [{ role: 'top', reps: 4 }, { role: 'backoff', reps: 8 }, { role: 'backoff', reps: 8 }] }] };
+test('D111 top set progresses on top-set rows only (weak back-offs must not block it); back-off follows the NEXT top load x0.88', () => {
+  const m = mkDeps(PROGBOOT); const st = L.buildState(TOPPLAN, opts, m.deps); const rows = st.exercises[0].rows;
+  assert.strictEqual(rows[0].cells[0].weightRaw, '67,5'); assert.strictEqual(rows[0].cells[0].reps, 4);
+  assert.strictEqual(rows[1].cells[0].weightRaw, '60'); assert.strictEqual(rows[1].cells[0].reps, 8);
+});
+test('D111 history without Role on a top-set exercise: the first row is the top set', () => {
+  const boot = { params: PARAMS, session: null, last: { BENCH: { gym100: [{ Weight_Kg: 65, Reps: 6, RIR: 1 }, { Weight_Kg: 57.5, Reps: 4, RIR: 2 }] } } };
+  const m = mkDeps(boot); const st = L.buildState(TOPPLAN, opts, m.deps);
+  assert.strictEqual(st.exercises[0].rows[0].cells[0].weightRaw, '67,5');
+});
+test('D111 safety cap fires: the load is held AND the rep target is the hold target (top of range), not the restart at the bottom', () => {
+  const m = mkDeps(PROGBOOT); /** @type {any} */ (m.deps).safety = MOD_TOP;
+  const st = L.buildState(TOPPLAN, opts, m.deps);
+  assert.strictEqual(st.exercises[0].rows[0].cells[0].weightRaw, '65'); assert.strictEqual(st.exercises[0].rows[0].cells[0].reps, 6);
+});
+test('D111 a held top set (safety cap) holds its back-offs too: back-off = held top x0.88, not the progressed top', () => {
+  const m = mkDeps(PROGBOOT); /** @type {any} */ (m.deps).safety = MOD_TOP;
+  const st = L.buildState(TOPPLAN, opts, m.deps); const rows = st.exercises[0].rows;
+  assert.strictEqual(rows[0].cells[0].weightRaw, '65');
+  assert.strictEqual(rows[1].cells[0].weightRaw, '57,5', '65 x 0.88 = 57.2 -> 57.5, not 60 from the progressed 67.5');
+});
+test('D111 back-off Ziel line carries no top-set RIR', () => {
+  const m = mkDeps(PROGBOOT); const st = L.buildState(TOPPLAN, opts, m.deps);
+  const ex = st.exercises[0];
+  assert.ok(!/RIR/.test(L.targetText(ex, ex.rows[1], 0)), L.targetText(ex, ex.rows[1], 0));
+  assert.ok(/RIR/.test(L.targetText(ex, ex.rows[0], 0)));
+});
+// ---- package C: runner UI ----
+test('C 2.4 RIR is a -/+ stepper (0-5), no dropdown; first tap starts at the target range; the target is marked', () => {
+  const g = glue({ boot: Object.assign({}, PROGBOOT, { session: TOPPLAN }) }); g.start();
+  assert.ok(!/<select[^>]*tcr-rir/.test(g.html()), 'no RIR dropdown');
+  assert.ok(g.html().includes('data-act="rirstep"'));
+  g.click('rirstep', { d: '1' }); assert.strictEqual(savedState(g.store).exercises[0].rows[0].cells[0].rir, 0, 'target RIR 0-1: + starts at its min');
+  for (let k = 0; k < 9; k++) g.click('rirstep', { d: '1' });
+  assert.strictEqual(savedState(g.store).exercises[0].rows[0].cells[0].rir, 5, 'capped at 5');
+  for (let k = 0; k < 9; k++) g.click('rirstep', { d: '-1' });
+  assert.strictEqual(savedState(g.store).exercises[0].rows[0].cells[0].rir, 0, 'floor 0');
+  const g2 = glue({ boot: Object.assign({}, PROGBOOT, { session: TOPPLAN }) }); g2.start(); g2.click('rirstep', { d: '-1' });
+  assert.strictEqual(savedState(g2.store).exercises[0].rows[0].cells[0].rir, 1, 'first tap on - starts at the target max');
+  assert.ok(/Ziel/.test(g.html().match(/class="stp[^"]*" id="tcr-rir0"[\s\S]*?<\/div>/)?.[0] || ''), 'target marker next to the RIR value');
+});
+test('C 2.3/3.3 "Ziel" has its own larger style; OK, Überspringen and löschen share one row', () => {
+  const g = glue({ boot: Object.assign({}, PROGBOOT, { session: SSPLAN }) }); g.start();
+  assert.ok(/<div class="ziel">Ziel [^<]*<\/div>/.test(g.html()), 'superset part target uses the ziel style');
+  assert.ok(g.html().includes('.tcr .ziel{'), 'ziel style defined');
+  assert.ok(g.html().includes('<div class="acts"><button class="ok" data-act="ok"'), 'OK inside the acts row');
+  assert.ok(!/<\/button><div class="acts"><button data-act="skipset"/.test(g.html()), 'no second row');
+  assert.ok(/data-act="skipset"[\s\S]*data-act="delrow"[^>]*>Runde löschen/.test(g.html()));
+});
+test('C 4 a finished exercise offers "Nächste Übung" next to "Satz +" and jumps to the next one', () => {
+  const g = glue(); g.start();
+  assert.ok(!g.html().includes('data-act="nextex"'), 'not while sets are open');
+  g.click('skipex'); // skips every open set (single tap: skip taps are double-tap guarded)
+  assert.ok(g.html().includes('data-act="nextex"'), 'button after the last set');
+  g.click('nextex'); assert.strictEqual(savedState(g.store).cur, 1);
+});
+test('C 5 "Neu" checkbox on a gym-bound single replaces the Gerät bekannt/neu buttons and maps to New_Device', () => {
+  const g = glue(); g.start(); g.click('tab', { i: '2' });
+  assert.ok(!g.html().includes('Gerät bekannt') && !g.html().includes('Gerät neu'));
+  assert.ok(/<input type="checkbox" data-act="devchk"[^>]*checked/.test(g.html()), 'no history -> Neu checked');
+  g.handlers.change({ target: { dataset: { act: 'devchk' }, checked: false, value: 'on', type: 'checkbox' } });
+  assert.strictEqual(savedState(g.store).exercises[2].parts[0].newDevice, false);
+  assert.ok(!/data-act="devchk"[^>]*checked/.test(g.html()));
+});
+test('C review: OK stays disabled until the first RIR tap; "Nächste Übung" wraps around to earlier open exercises', () => {
+  const g = glue({ boot: Object.assign({}, PROGBOOT, { session: TOPPLAN }) }); g.start();
+  assert.ok(/data-act="ok" disabled/.test(g.html()), 'no RIR yet -> OK disabled');
+  g.click('rirstep'); assert.ok(!/data-act="ok" disabled/.test(g.html()), 'RIR chosen -> OK enabled');
+  const realNow = Date.now; let clock = realNow(); Date.now = () => (clock += 1000); // skip taps are double-tap guarded (500 ms)
+  try {
+  const g2 = glue(); g2.start(); g2.click('tab', { i: '1' }); g2.click('skipex'); // the middle exercise is done, exercises 0 and 2 stay open
+  g2.click('tab', { i: '2' }); g2.click('skipex'); // last exercise done: only exercise 0 is open, before this one
+  assert.ok(g2.html().includes('data-act="nextex"')); g2.click('nextex'); assert.strictEqual(savedState(g2.store).cur, 0);
+  g2.click('skipex'); assert.ok(!g2.html().includes('data-act="nextex"'), 'nothing open anywhere -> no button');
+  } finally { Date.now = realNow; }
+});
+// ---- package D ----
+test('D 3.1 a superset part can get an extra set on its own (either part); the other part is not logged', () => {
+  for (const part of [0, 1]) {
+    const m = mkDeps(PROGBOOT); const st = L.buildState(SSPLAN, { gymId: 'gym100', timeBudgetMin: 60, date: '2026-11-10' }, m.deps);
+    const ex = st.exercises[0]; const n0 = ex.rows.length;
+    assert.ok(L.addRow(st, 0, part)); const row = ex.rows[ex.rows.length - 1];
+    assert.strictEqual(ex.rows.length, n0 + 1); assert.strictEqual(row.solo, true); assert.strictEqual(row.soloPart, part);
+    assert.strictEqual(L.usedCells(ex, row).length, 1); assert.strictEqual(L.usedCells(ex, row)[0], row.cells[part]);
+    ex.rows.forEach((r) => { if (r !== row) r.status = 'skipped'; });
+    row.cells[part].rir = 2; assert.ok(L.canConfirm(ex, row), 'only the used part needs an RIR');
+    m.ops.length = 0; L.confirmRow(st, 0, m.deps);
+    const logs = m.ops.filter((x) => x.type === 'set_log' || x.type === 'set_add');
+    assert.strictEqual(logs.length, 1); assert.strictEqual(logs[0].payload.exerciseId, ex.parts[part].exerciseId);
+  }
+});
+test('D 3.1 UI: a superset offers "Satz + A1/A2" per part and the round card names the solo part', () => {
+  const g = glue({ boot: Object.assign({}, PROGBOOT, { session: SSPLAN }) }); g.start();
+  assert.ok(/data-act="addset" data-part="0"[^>]*>[^<]*A1/.test(g.html()) && /data-act="addset" data-part="1"[^>]*>[^<]*A2/.test(g.html()));
+  g.click('addset', { part: '1' }); const rows = savedState(g.store).exercises[0].rows; const last = rows[rows.length - 1];
+  assert.strictEqual(last.solo, true); assert.strictEqual(last.soloPart, 1);
+  assert.ok(g.html().includes('data-act="addset"'));
+});
+test('D 3.1 report counts a solo A2 set for A2 only', () => {
+  const m = mkDeps(PROGBOOT); const st = L.buildState(SSPLAN, { gymId: 'gym100', timeBudgetMin: 60, date: '2026-11-10' }, m.deps);
+  const ex = st.exercises[0]; ex.rows.forEach((r) => { r.status = 'skipped'; });
+  L.addRow(st, 0, 1); const row = ex.rows[ex.rows.length - 1]; row.cells[1].rir = 1; row.cells[1].weightRaw = '15'; L.confirmRow(st, 0, m.deps);
+  const rd = L.reportData(st, m.deps, Date.now()); const lat = rd.parts.find((p) => p.name === 'Seitheben'); const fly = rd.parts.find((p) => p.name === 'Fly');
+  assert.ok(lat && fly); assert.strictEqual(lat.sets.length, 0); assert.strictEqual(fly.sets.length, 1);
+});
+test('D 2.1 review: swapping an exercise drops its cue; merging two exercises into a superset keeps both cues', () => {
+  const m = fresh(null); const ex = /** @type {any} */ (m.st.exercises[2]); ex.cue = '2 s Pause unten';
+  assert.ok(L.swapExercise(m.st, 2, 0, { name: 'Alt Press', exerciseId: 'ALT' }, m.deps)); assert.strictEqual(ex.cue, '', 'the cue described the old exercise');
+  const k = fresh(null); L.addExercise(k.st, { name: 'Curl', sets: 3 }, k.deps);
+  const a = /** @type {any} */ (k.st.exercises[2]); const b = /** @type {any} */ (k.st.exercises[3]); a.cue = 'Dehnung unten'; b.cue = 'Ellbogen vorn';
+  const merged = /** @type {any} */ (L.makeSuperset(k.st, 2, 3, k.deps));
+  assert.ok(merged.cue.includes('Dehnung unten') && merged.cue.includes('Ellbogen vorn'));
+});
+test('D 2.1 the runner shows the cue; the internal note is collapsed, and a plan without cue falls back to a collapsed note only', () => {
+  const plan = { sessionType: 'Push', exercises: [{ exerciseId: 'BENCH', name: 'Bench', cue: 'volle Dehnung', note: 'Anker, Last je Gym', sets: [{ weightKg: 60, reps: 8 }] }, { exerciseId: 'INCL', name: 'Incline', note: 'nur intern', sets: [{ weightKg: 20, reps: 8 }] }] };
+  const g = glue({ boot: Object.assign({}, PROGBOOT, { session: plan }) }); g.start();
+  const h1 = g.html(); assert.ok(/<div class="cue">[^<]*volle Dehnung/.test(h1), 'cue visible');
+  assert.ok(!/<details class="inote">[^]*volle Dehnung/.test(h1.split('</details>')[0]), 'cue is not inside the note');
+  assert.ok(/<details class="inote"><summary>[^<]*<\/summary>[^<]*Anker, Last je Gym/.test(h1), 'internal note collapsed');
+  g.click('tab', { i: '1' }); const h2 = g.html();
+  assert.ok(!/class="cue"/.test(h2) && /<details class="inote">[^]*nur intern/.test(h2));
+});
+test('D111 merging two singles into a superset keeps each part range/RIR and its prefilled progression', () => {
+  const m = mkDeps(PROGBOOT);
+  const st = L.buildState({ sessionType: 'Push', exercises: [
+    { exerciseId: 'LAT', name: 'Seitheben', plateStep: 2.5, repRange: RR, targetRir: TR, sets: [{ reps: 12 }, { reps: 12 }] },
+    { exerciseId: 'FLY', name: 'Fly', plateStep: 2.5, repRange: { min: 10, max: 15 }, targetRir: { min: 0, max: 1 }, sets: [{ reps: 15 }, { reps: 15 }] }] }, opts, m.deps);
+  const ss = L.makeSuperset(st, 0, 1, m.deps);
+  assert.ok(ss); assert.deepStrictEqual(ss.parts[0].repRange, RR); assert.deepStrictEqual(ss.parts[1].repRange, { min: 10, max: 15 }); assert.deepStrictEqual(ss.parts[1].targetRir, { min: 0, max: 1 });
+  assert.strictEqual(ss.rows[0].cells[0].weightRaw, '12,5');
+});
+test('D111 "Ziel" shows target weight, reps and RIR (single: header; superset: each part); back-off row uses the back-off range', () => {
+  const g = glue({ boot: Object.assign({}, PROGBOOT, { session: TOPPLAN }) }); g.start();
+  assert.ok(g.html().includes('Ziel 67,5 kg · 4–6 Wdh. @ RIR 0–1'), g.html().match(/Ziel[^<]*/g) + '');
+  const s = glue({ boot: Object.assign({}, PROGBOOT, { session: SSPLAN }) }); s.start();
+  assert.ok(s.html().includes('Ziel 12,5 kg · 8–12 Wdh. @ RIR 1–2') && s.html().includes('Ziel 15 kg · 8–12 Wdh. @ RIR 1–2'), s.html().match(/Ziel[^<]*/g) + '');
+});
+test('D111 a persisted state of the old shape (no part ranges, no tgtKg) still resumes and renders with the exercise-level target', () => {
+  const g0 = glue({ boot: Object.assign({}, PROGBOOT, { session: SSPLAN }) }); g0.start();
+  const st = savedState(g0.store);
+  st.exercises[0].repRange = RR; st.exercises[0].targetRir = TR;
+  st.exercises[0].parts.forEach((/** @type {any} */ p) => { delete p.repRange; delete p.targetRir; }); st.exercises[0].rows.forEach((/** @type {any} */ r) => r.cells.forEach((/** @type {any} */ c) => { delete c.tgtKg; }));
+  g0.store.set('tc.runner.v1', JSON.stringify(st));
+  const g = glue({ store: g0.store, boot: Object.assign({}, PROGBOOT, { session: SSPLAN }) });
+  assert.ok(g.html().includes('Ziel 8–12 Wdh. @ RIR 1–2'), g.html().match(/Ziel[^<]*/g) + '');
+});
+
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');
 });

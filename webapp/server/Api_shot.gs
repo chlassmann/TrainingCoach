@@ -67,6 +67,7 @@ function ApiShot_saveFile_(folder, name, dataB64) {
 /** env.shot of the job runner (AgentsCore.executeJob -> ShotCore.execute): Drive reads/writes only, no lock held (the gateway takes its own short locks). */
 function ApiShot_env_() {
   return {
+    today: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'), // upload day: ShotCore infers the year of "07 NOV." and rejects later dates (D120)
     loadImages: function (ids) { return ids.map(function (id) { return Utilities.base64Encode(DriveApp.getFileById(id).getBlob().getBytes()); }); },
     findResult: function (jobId) {
       var it = ApiShot_folder_().getFilesByName(jobId + '_result.json');

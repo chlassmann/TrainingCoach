@@ -32,3 +32,17 @@ Merge rule: worktree branches are merged into master only on the user's go (over
 |---|---|---|---|---|
 | UI patterns P1-P22 (`docs/webapp/reference-ui-patterns.md`) | ui-patterns | step 1-2: webapp/server/api_core.js, Api.gs, tests; later: new chart module, runner.js/screens.js/flow.js/shot.js (blocked while foreign dirty changes), 07-frontend.md, decided_rules.md (blocked while dirty), CLAUDE.md pitfalls, docs/webapp/handoff/ui-patterns-user-checks.md | done 12.11.2026: steps 1-7 + gaps on master (D88-D97); not verified in browser/Apps Script | user runs docs/webapp/handoff/ui-patterns-user-checks.md | |
 | Forms D86/D87 dropdowns + exercise order | forms session (Formulare vereinfachen) | master, d626bd6 committed, not pushed | awaiting user live checks (`docs/webapp/handoff/forms-d87-user-check.md`), walkthrough at block A | webapp/client/{picker,screens,runner,flow}.js, tests/client_*.js, decided_rules.md (D87) |
+
+## Feedback 15.11.2026 (packages A-E, started 15.11.2026)
+Decisions (user, 15.11.): body data per day = extend BodyMetrics (no new tab); 2.2 text first; post-session agent review ok, cheapest route via existing LiteLLM routing (no new proxy alias, user has no proxy access); device entity supplements GymEquipment (does not replace).
+Decision IDs reserved per stream (avoid collisions): A/C/D = D110-D119, B = D120-D129, E = D130-D149.
+CLAUDE.md "Known pitfalls" are edited only by the orchestrator on master; streams list proposed pitfalls in their report.
+| Stream | Owner | Files (exclusive) | Status | Next |
+|---|---|---|---|---|
+| A progression + pattern validator, then C runner quick wins, then D notes split + superset decoupling | session runner-acd | branch claude/runner-acd-cd3253 | merged into master 30f8585 (16.11.2026, user go), checks green; D not run in browser | user checks docs/webapp/handoff/runner-acd-user-checks.md; open review items: superset cue per part, finishSummary counts |
+| B body import (multi-file, per-day, new fields, plausibility) | session body-import | own worktree; shot.js, shot_core.js, Api_shot.gs, screens_core.js (body), BodyMetrics schema, tools/training_tools.py bodycheck, data/body_metrics.csv header, weekly-review skill | merged into master 16.11.2026 (user go), checks green; NOT run live | user checks docs/webapp/handoff/body-import-user-checks.md |
+| E specs (2.2, 6, 7, 8, 9, 10) + estimate | session e-specs | own worktree; docs/webapp/specs/E-*.md only | starting | report reports/e-specs.md, then user approval |
+Overlap: api_core.js / Api.gs / build.mjs / package.json may be touched by A and B; orchestrator merges A before B. MIG-45 and P5 branches stay unmerged (user go pending).
+| E specs | session e-specs | branch claude/e-specs-45fe49 | merged into master 15.11.2026 (docs only) | — |
+| E wave 1: step 0 decideProposal, E-8 part 1, E-10 (no runner prefill), E-7 (no runner badge) | session e-wave1 | branch claude/e-wave1-83082f | PAUSED 15.11.2026, handed off (docs/webapp/handoff/E-implementation-handoff.md) | report reports/e-wave1.md |
+| E wave 2: E-2.2, E-6, E-9, runner parts of E-7/E-10 | not started | runner.js etc. | unblocked (A/C/D merged); E paused, handed off | separate environment |

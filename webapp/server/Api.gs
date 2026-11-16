@@ -307,7 +307,7 @@ function Api_buildBootstrap_(sessionDate) {
   var plateSteps = {}, exMap = {};
   if (ex.header.length) Rules.tableObjects(ex).forEach(function (r) {
     plateSteps[r.Exercise_ID] = r.Plate_Step_Kg === '' ? null : Number(r.Plate_Step_Kg);
-    exMap[r.Exercise_ID] = { Equipment_Type: r.Equipment_Type, Gym_Bound: Api_isTrue_(r.Gym_Bound) };
+    exMap[r.Exercise_ID] = { Equipment_Type: r.Equipment_Type, Gym_Bound: Api_isTrue_(r.Gym_Bound), Pull_Pattern: r.Pull_Pattern || undefined, Overhead_Triceps: Api_isTrue_(r.Overhead_Triceps) || undefined };
   });
 
   var weekVolume = null, unmapped = [];
