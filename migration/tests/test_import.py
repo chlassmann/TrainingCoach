@@ -341,5 +341,14 @@ class TestImport(unittest.TestCase):
         self.assertIn("Butterfly", [r["Generic_Name"] for r in ff])
 
 
+class TestPatternGuard(unittest.TestCase):
+    def test_guard_is_loud_for_stale_ids_but_build_works_on_small_fixtures(self):
+        """Package A regression: the guard sat inside build() and broke every small-fixture test (28 errors); it now runs on real data only (run())."""
+        self.assertEqual(len(build([row()])["tabs"]["Exercises"]), 1)
+        with self.assertRaises(ValueError):
+            ih.stale_pattern_ids([{"Exercise_ID": "EX_x"}])
+        ih.stale_pattern_ids([{"Exercise_ID": e} for e in set(ih.PULL_PATTERN) | ih.OVERHEAD_TRICEPS])
+
+
 if __name__ == "__main__":
     unittest.main()

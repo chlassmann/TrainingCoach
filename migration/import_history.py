@@ -485,9 +485,6 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
             flag("exercise_unmapped", "review", 0, "no keyword in exercise_map.csv matches", e["canonical"],
                  tab="Exercises", key=eid)
     ex_rows.sort(key=lambda r: r["Exercise_ID"])
-    stale = sorted((set(PULL_PATTERN) | OVERHEAD_TRICEPS) - {r["Exercise_ID"] for r in ex_rows})
-    if stale:  # A6: an id merge/rename must not silently drop the pattern attribute
-        raise ValueError("PULL_PATTERN/OVERHEAD_TRICEPS: not a final Exercise_ID: %s" % ", ".join(stale))
     em_rows.sort(key=lambda r: (r["Exercise_ID"], r["Role"] != "direct", r["Muscle"]))
     alias_rows.sort(key=lambda r: r["Alias_Norm"])
     review.sort(key=lambda r: (r["Confidence"] != "low", r["Exercise"].lower()))
@@ -886,6 +883,13 @@ def write_outputs(result, out):
         f.write("\n")
 
 
+def stale_pattern_ids(ex_rows):
+    """A6: an id merge/rename must not silently drop the pull-pattern / overhead-triceps attribute."""
+    stale = sorted((set(PULL_PATTERN) | OVERHEAD_TRICEPS) - {r["Exercise_ID"] for r in ex_rows})
+    if stale:
+        raise ValueError("PULL_PATTERN/OVERHEAD_TRICEPS: not a final Exercise_ID: %s" % ", ".join(stale))
+
+
 def run(root=ROOT, out=None):
     root = Path(root)
     log_rows = tt.read_log(root / "data" / "training_log.csv")
@@ -920,6 +924,7 @@ def run(root=ROOT, out=None):
             extra = [r["Name_Canonical"] for r in csv.DictReader(f) if (r.get("Name_Canonical") or "").strip()]
     result = build(log_rows, body, mp, merges=merges, equipment=equipment, principles_text=principles_text,
                    extra_names=extra)
+    stale_pattern_ids(result["tabs"]["Exercises"])  # A6: loud on real data only (small test fixtures legitimately lack these exercises)
     preference_rows(result["tabs"]["Exercises"], require=True)  # loud: an empty rule set would silently disable the planner rule
     write_outputs(result, out or (HERE / "out"))
     return result
