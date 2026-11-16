@@ -14,7 +14,7 @@ Run `python -I tools/handoff_state.py` — it prints master, every tracked branc
 - Specs on master. User answers 15.11.: build order accepted; D141 E-7 notify banner + MailApp; D142 same-model device links share after one confirmation; D143 "kein Training" always offers re-plan; D144 routing editor (E-8b) deferred.
 - Wave 1 (step 0 `decideProposal` + Kinds, E-8 part 1, E-10 without runner prefill, E-7 without runner badge) is on branch `claude/e-wave1-*`. Master (packages A/C/D and B) is already merged into it; checks green after that merge. Step 0 is a WIP commit; its review found 6 issues incl. 2 confirmed bugs (accept ignores the reviewer's reject verdict via direct `api_decideProposal`; one over-limit horizon week blocks every horizon proposal). Steps 1-3 not started. D130-D144 still to copy into `decided_rules.md` (only D131, D145 done).
 - Wave 2 (E-2.2, E-6, E-9, runner parts of E-7/E-10): not started, unblocked. Build on the new `runner.js` (per-part superset repRange/targetRir, `PlanSessions.Cue`, solo superset parts, D110-D114).
-- Packages A/C/D and B are merged into master. A follow-up fix of two D review items (superset cue per part, finishSummary counts) may still be running on `claude/runner-acd-*`; `handoff_state.py` shows whether it is merged.
+- Packages A/C/D and B, including the fix of the two D review items (superset cue per part, finishSummary counts), are merged into master. The E branch is behind master again by those fix commits: merge master into it first.
 
 ## Constraints
 - Decision IDs D130-D149 reserved for E; D115-D119 for runner-acd follow-ups (grep before adding).
