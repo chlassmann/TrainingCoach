@@ -207,6 +207,22 @@ test('incomplete answers: in-app hint, never alert() (blocked in the sandbox ifr
   } finally { delete g.alert; }
 });
 
+test('incomplete hint resets on Back: returning to an earlier step and advancing again starts without the stale hint', () => {
+  const u = ui();
+  u.tap('B: 6 bis 7 Std.'); u.tap('2: normal'); u.tap(S.TEXTS.ui.flag); u.tap(S.TEXTS.ui.next);
+  u.tap(S.TEXTS.ui.next);
+  assert.ok(u.text().includes(S.TEXTS.ui.incomplete), 'precondition: hint shown on the red-flag step');
+  u.tap(S.TEXTS.ui.back); // -> select step
+  u.tap(S.TEXTS.ui.next); // -> red-flag step again, nothing tried yet
+  assert.ok(!u.text().includes(S.TEXTS.ui.incomplete), 'red-flag step: no stale hint after Back');
+  for (let i = 0; i < 5; i++) u.tap(S.TEXTS.ui.no, i);
+  u.tap(S.TEXTS.ui.next); u.tap(S.TEXTS.ui.go);
+  assert.ok(u.text().includes(S.TEXTS.ui.incomplete), 'precondition: hint shown on the msk step');
+  u.tap(S.TEXTS.ui.back); // -> red-flag step (complete)
+  u.tap(S.TEXTS.ui.next); // -> msk step again
+  assert.ok(!u.text().includes(S.TEXTS.ui.incomplete), 'msk step: no stale hint after Back');
+});
+
 test('fix A(c/f): getState exposes modifier; pain mode survives into the next day and the gate keeps carrying it', () => {
   const u0 = ui(); plainFlow(u0, 'C: unter 6 Std.', '2: normal');
   assert.deepStrictEqual(S.getState().modifier, { noTopSetIncrease: true, dropSetPerExercise: false });

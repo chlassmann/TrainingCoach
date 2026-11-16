@@ -23,7 +23,8 @@ const schema = {
   assistedIds: /** @type {Record<string, boolean>} */ ({}),
 };
 /** @type {Array<{key:string,cols:string[]}>} */ const dropped = [];
-ApiCore.trackDroppedKeys(dropped); // pitfall 43: a key the tabs.json header lacks is dropped silently by toRow; checked at the end
+/** @type {string[][]} */ const seenCols = [];
+ApiCore.trackDroppedKeys(dropped, seenCols); // pitfall 43: a key the tabs.json header lacks is dropped silently by toRow; checked at the end
 const NOW = '2026-11-10T10:00:00.000Z';
 const ctx = { columns, schema, nowIso: NOW };
 const emptyState = () => ({ opIds: /** @type {Record<string, string>} */ ({}), naturalKeys: /** @type {string[]} */ ([]), sessionIds: /** @type {string[]|undefined} */ (undefined), readinessIds: /** @type {string[]|undefined} */ (undefined) });
@@ -404,12 +405,14 @@ test('FL-08: finishedSessionIds returns only sessions whose status=finished op w
 
 test('P43: every column a planned write fills exists in tabs.json (no silently dropped keys); the detector fires on a planted key', () => {
   const full = new Set(Object.values(columns));
+  const registered = seenCols.filter((c) => full.has(c));
+  assert.ok(registered.length > 0, 'the scan saw no toRow call with a registered tabs.json header: it tracked nothing (tracker unhooked or tests bypass toRow)');
   const real = dropped.filter((d) => full.has(d.cols)); // plans with a deliberately trimmed header (D120 fallback) are not the tabs.json contract
   assert.deepStrictEqual(real.map((d) => d.key), [], 'toRow dropped keys: add the column to tabs.json (+ seed, kit, Live-Sheet step) or stop writing it');
   const probe = /** @type {Array<{key:string,cols:string[]}>} */ ([]);
   ApiCore.trackDroppedKeys(probe);
   ApiCore.planBatch([setOp('probe1', { weightRaw: '50' })], emptyState(), { columns: { ...columns, Sets: columns.Sets.filter((c) => c !== 'Weight_Raw') }, schema, nowIso: NOW });
-  ApiCore.trackDroppedKeys(dropped);
+  ApiCore.trackDroppedKeys(dropped, seenCols);
   assert.ok(probe.some((d) => d.key === 'Weight_Raw'), 'a column missing from the header must be reported');
 });
 
