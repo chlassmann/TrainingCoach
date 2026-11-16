@@ -146,6 +146,7 @@ Purpose: planned slots and exercise lines per horizon; `Plan_Kind=daily` holds t
 | Est_Min | int | header | 58 | `estimateMinutes` |
 | Status | enum(planned\|done\|skipped\|moved) | yes | `planned` | |
 | Notes | text | no | | |
+| Cue | text | no | `volle Dehnung vorn` | D114: training cue shown in the runner; `Notes` is internal (collapsed). Split by `migration/classify_notes.py`. |
 ### TAB-12 Sessions
 Purpose: one actual session; state row written at start and finish.
 | Column | Type | Req | Example | Note |

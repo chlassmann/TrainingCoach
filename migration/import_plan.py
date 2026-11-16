@@ -21,6 +21,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(HERE))
 import import_history as ih  # noqa: E402
+from classify_notes import split_note  # noqa: E402
 
 IMPORT_TS = ih.IMPORT_TS
 HORIZON_ID = "HZ_tpl_20261110"
@@ -280,6 +281,7 @@ def build_plan(root, alias, exercise_ids, columns=None):
     if bad:
         raise UnmappedError(bad)
     items = []
+    originals = {}  # Plan_Item_ID -> raw (unsplit) notes, for the cue review list (migration/classify_notes.py); not a sheet column
     for s in SOURCES:
         rows = parsed[s["key"]]
         assign_prefix_groups(rows)
@@ -298,18 +300,19 @@ def build_plan(root, alias, exercise_ids, columns=None):
                     Notes="Vorlage %s; Quelle %s%s" % (s["label"], s["file"] or PLAN_MD, ("" if s["file"] else " (Prosa So 18.10./25.10.)")))
         items.append(head)
         for pos, r in enumerate(rows, start=1):
+            originals[pid(pos)] = r["notes"]
             items.append(dict(base, Plan_Item_ID=pid(pos), Horizon_ID=HORIZON_ID, Plan_Kind="horizon", Date=s["date"],
                               Session_Type=s["stype"], Gym_ID=s["gym"], Gym_Confirmed=s["confirmed"], Pos=pos,
                               Exercise_ID=r["eid"], Superset_Group=r["group"], Sets=r["sets"], Rep_Min=r["rmin"],
                               Rep_Max=r["rmax"], Structure=r["structure"], Target_RIR=r["rir"], Rest_s=r["rest"],
-                              Status="planned", Notes=r["notes"], Rev=1))
+                              Status="planned", Notes=split_note(r["notes"])[1], Cue=split_note(r["notes"])[0], Rev=1))
     horizon = [dict(dict.fromkeys(cols["PlanHorizon"], ""), Horizon_ID=HORIZON_ID, From_Date=HORIZON_FROM, To_Date=HORIZON_TO,
                     Status="accepted", Generated_By="user",
                     Validation_Json=json.dumps({"source": "markdown_import", "templates": [s["key"] for s in SOURCES]}),
                     Group_Sums_Json="{}",
                     Assumptions="Session-Vorlagen aus data/plan_horizon.md (MIG-35); Lasten stehen nicht im Plan",
                     Created_At=IMPORT_TS, Accepted_At=IMPORT_TS, Rev=1)]
-    return {"PlanHorizon": horizon, "PlanSessions": items, "unmapped": []}
+    return {"PlanHorizon": horizon, "PlanSessions": items, "unmapped": [], "NotesOriginal": originals}
 
 
 def run(root=ROOT, out=None, seed_dir=None):

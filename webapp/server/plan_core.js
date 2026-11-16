@@ -206,7 +206,7 @@ var PlanCore = (function () {
       var e = cat[String(r.Exercise_ID)];
       return { pos: Number(r.Pos), exerciseId: String(r.Exercise_ID), sets: Number(r.Sets), group: r.Superset_Group ? String(r.Superset_Group) : null,
         repMin: Number(r.Rep_Min) || null, repMax: Number(r.Rep_Max) || null, structure: r.Structure || 'straight', rir: parseRir(r.Target_RIR),
-        restSec: Number(r.Rest_s) || null, note: r.Notes || '', unavailable: false, unavailableWhy: '', e: e };
+        restSec: Number(r.Rest_s) || null, note: r.Notes || '', cue: r.Cue || '', unavailable: false, unavailableWhy: '', e: e };
     }
     var items = tpl.rows.map(itemOf);
     var unknown = items.filter(function (it) { return !it.e; });
@@ -308,7 +308,7 @@ var PlanCore = (function () {
         var alt = pickFrom.length && (fills.length || pickIdx > 0) ? pickFrom[fills.length ? pickIdx : pickIdx - 1] : null;
         if (alt && !weekIds.has(alt.id)) { // an exercise already trained this week keeps the template line (the pick itself stays stable, so re-plans agree)
           var was = cand.e.name;
-          cand.exerciseId = alt.id; cand.e = alt; cand.note = (cand.note ? cand.note + ' | ' : '') + 'Variante statt ' + was;
+          cand.exerciseId = alt.id; cand.e = alt; cand.note = (cand.note ? cand.note + ' | ' : '') + 'Variante statt ' + was; cand.cue = ''; // the cue belongs to the template exercise
         }
       }
 
@@ -329,8 +329,8 @@ var PlanCore = (function () {
         if (!cands.length) return false;
         var c = cands[0], n = Math.min(3, Math.ceil(gap));
         var pos = list.reduce(function (mx, it) { return Math.max(mx, it.pos); }, 0) + 1;
-        var it2 = c.row ? itemOf(c.row) : { pos: 0, exerciseId: c.e.id, sets: 0, group: null, repMin: 8, repMax: 12, structure: 'straight', rir: parseRir('1-2'), restSec: 120, note: '', unavailable: false, unavailableWhy: '', e: c.e };
-        it2.pos = pos; it2.sets = n; it2.group = null; it2.note = '';
+        var it2 = c.row ? itemOf(c.row) : { pos: 0, exerciseId: c.e.id, sets: 0, group: null, repMin: 8, repMax: 12, structure: 'straight', rir: parseRir('1-2'), restSec: 120, note: '', cue: '', unavailable: false, unavailableWhy: '', e: c.e };
+        it2.pos = pos; it2.sets = n; it2.group = null; it2.note = ''; it2.cue = '';
         if (it2.structure === 'topset_backoff' && n < 2) it2.structure = 'straight';
         list.push(it2);
         return true;
@@ -576,7 +576,7 @@ var PlanCore = (function () {
         for (var s = 0; s < it.sets; s++) sets.push({ role: roleOf(it, s), reps: repsOf(it, s) });
         planEx.push({ kind: 'single', exerciseId: it.exerciseId, name: it.e.name, slotId: 'slot_' + it.pos, gymBound: it.e.gymBound, newDevice: false, assisted: it.e.assisted, plateStep: it.e.plateStep || undefined,
           restSec: it.restSec || undefined, repRange: it.repMin && it.repMax ? { min: it.repMin, max: it.repMax } : undefined, targetRir: it.rir, region: regionOf(it), topSet: it.structure === 'topset_backoff', backoffRepRange: it.structure === 'topset_backoff' ? (backoffRange() || undefined) : undefined,
-          note: it.unavailable ? ('nicht verfügbar: ' + it.unavailableWhy + (it.note ? ' | ' + it.note : '')) : it.note, unavailable: it.unavailable || undefined, sets: sets });
+          note: it.unavailable ? ('nicht verfügbar: ' + it.unavailableWhy + (it.note ? ' | ' + it.note : '')) : it.note, cue: it.cue || undefined, unavailable: it.unavailable || undefined, sets: sets });
         return;
       }
       // superset: the member with MORE sets starts the round; in later rounds it runs solo-free (PlanRound.solo)
@@ -589,7 +589,7 @@ var PlanCore = (function () {
         rounds.push({ solo: inRound.length === 1 ? true : undefined, parts: inRound.map(function (m) { return { reps: repsOf(m, r) }; }) });
       }
       planEx.push({ kind: 'superset', slotId: 'slot_' + ord[0].pos, parts: ord.map(partOf), rounds: rounds, restSec: ord[0].restSec || undefined,
-        targetRir: ord[0].rir, region: regionOf(ord[0]), note: ord.map(function (m) { return m.note; }).filter(Boolean).join(' | '),
+        targetRir: ord[0].rir, region: regionOf(ord[0]), note: ord.map(function (m) { return m.note; }).filter(Boolean).join(' | '), cue: ord.map(function (m) { return m.cue; }).filter(Boolean).join(' | ') || undefined,
         unavailable: ord.some(function (m) { return m.unavailable; }) || undefined });
     });
     var plan = { sessionType: sessionType, gymId: input.gymId, date: date, timeBudgetMin: input.timeBudgetMin, exercises: planEx };

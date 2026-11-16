@@ -733,6 +733,11 @@
      "req": false
     },
     {
+     "name": "Cue",
+     "type": "text",
+     "req": false
+    },
+    {
      "name": "Rev",
      "type": "int",
      "req": true

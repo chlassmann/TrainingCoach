@@ -88,6 +88,13 @@ const gymOf = (/** @type {string} */ id) => gyms.filter((g) => g.Gym_ID === id)[
 const availableAt = (/** @type {string} */ ex, /** @type {string} */ gym) => PlanCore.availability({ id: ex, canon: byId[ex].Name_Canonical, name: byId[ex].Name_Canonical, eqType: byId[ex].Equipment_Type }, gymOf(gym), gymEquipment).ok;
 
 // ---- availability + swaps ----
+test('D 2.1 template Cue reaches the plan as `cue`; Notes stay the internal `note`', () => {
+  const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3], ['EX_seated_row', 3, 'A'], ['EX_biceps_curl', 3, 'A']]).map((r, i) => Object.assign(r, { Notes: 'intern ' + i, Cue: i === 0 ? 'volle Dehnung' : (i === 1 ? 'Rücken gerade' : '') }));
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t }), params);
+  const single = r.plan.exercises.find((/** @type {any} */ e) => e.kind === 'single'); const ss = r.plan.exercises.find((/** @type {any} */ e) => e.kind === 'superset');
+  assert.strictEqual(single.cue, 'volle Dehnung'); assert.strictEqual(single.note, 'intern 0');
+  assert.strictEqual(ss.cue, 'Rücken gerade'); assert.ok(ss.note.includes('intern 1'));
+});
 test('Sheraton Lower A: unavailable exercises are flagged, never dropped; swaps are derived proposals', () => {
   const r = PlanCore.planDay(input({}), params);
   assert.ok(r.plan, String(r.err));

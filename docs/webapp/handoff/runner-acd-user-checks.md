@@ -27,3 +27,18 @@ Everything here is only provable in the live sheet / Apps Script / on the phone.
 **C-3. Nächste Übung:** finish the last set of an exercise: "Nächste Übung" appears next to "Satz +" and jumps to the next exercise (with open sets). It goes to the next exercise with open sets and wraps around to earlier open ones; not shown while sets are open or when no exercise has open sets left.
 **C-4. "Neu":** on a gym-bound machine the checkbox "Neu" sits in the exercise header (right of the name; supersets and non-gym-bound exercises have none) (no more "Gerät bekannt/neu"). Tick it, log a set: the row is saved with `New_Device` = TRUE and the note about calibration appears. Untick: later sets are FALSE.
 **C-5. Narrow screen (375 px):** the RIR line ("✓ Ziel 0–1" beside the value), the three-button row (also "Korrektur speichern" / "Abbrechen" / "löschen") and the other `.acts` rows ("Satz +", "↑ früher/↓ später") do not wrap or squeeze. The RIR range is now 0–5: a set logged with RIR 5 is accepted by the sheet.
+
+## Package D
+
+**D-1. PlanSessions: new column `Cue` (D114) – live sheet is never updated by the import.**
+1. Open tab `PlanSessions`. Insert one column directly **before `Rev`**, header exactly `Cue`.
+2. For every row listed in `docs/webapp/handoff/runner-acd-cue-review.md` (generated from the seed, not typed by hand), matched by `Plan_Item_ID`: **only if the live `Notes` cell equals the column "Notes (original, seed)"**, paste `Cue` and replace `Notes` with "Notes (internal, new)" ("–" = empty). If the live note differs (edited since the import), leave it and note the ID: the cue is then entered by hand.
+3. Run `createSchema` once: expected = no `header_mismatch` for PlanSessions.
+4. Skim the rows with a cue first; a wrong split only changes what the runner shows.
+
+**D-2. Upload the complete `webapp/dist/*.gs` bundle** (never partial). `Api_plan.gs` hands PlanSessions rows to the planner as whole header-keyed objects (checked by reading, not run in Apps Script), so `Cue` needs no code change there; without D-1 the runner simply shows no cue.
+
+**D-3. Phone, runner:**
+- An exercise with a cue (e.g. Seated Cable Row) shows the cue line under the name; the internal note is only behind the collapsed "Interne Notiz".
+- Superset: log all rounds of A2 (fewer sets than A1), then A1 continues alone: the card says "Runde n · nur A1", logging saves only that part.
+- "Satz + A1" / "Satz + A2" add one extra set to that part only (row text "solo A2"); "Runde +" adds a full round. Reload mid-session: rows and solo state persist.

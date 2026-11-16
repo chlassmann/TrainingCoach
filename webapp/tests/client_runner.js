@@ -1044,6 +1044,52 @@ test('C review: OK stays disabled until the first RIR tap; "Nächste Übung" wra
   g2.click('skipex'); assert.ok(!g2.html().includes('data-act="nextex"'), 'nothing open anywhere -> no button');
   } finally { Date.now = realNow; }
 });
+// ---- package D ----
+test('D 3.1 a superset part can get an extra set on its own (either part); the other part is not logged', () => {
+  for (const part of [0, 1]) {
+    const m = mkDeps(PROGBOOT); const st = L.buildState(SSPLAN, { gymId: 'gym100', timeBudgetMin: 60, date: '2026-11-10' }, m.deps);
+    const ex = st.exercises[0]; const n0 = ex.rows.length;
+    assert.ok(L.addRow(st, 0, part)); const row = ex.rows[ex.rows.length - 1];
+    assert.strictEqual(ex.rows.length, n0 + 1); assert.strictEqual(row.solo, true); assert.strictEqual(row.soloPart, part);
+    assert.strictEqual(L.usedCells(ex, row).length, 1); assert.strictEqual(L.usedCells(ex, row)[0], row.cells[part]);
+    ex.rows.forEach((r) => { if (r !== row) r.status = 'skipped'; });
+    row.cells[part].rir = 2; assert.ok(L.canConfirm(ex, row), 'only the used part needs an RIR');
+    m.ops.length = 0; L.confirmRow(st, 0, m.deps);
+    const logs = m.ops.filter((x) => x.type === 'set_log' || x.type === 'set_add');
+    assert.strictEqual(logs.length, 1); assert.strictEqual(logs[0].payload.exerciseId, ex.parts[part].exerciseId);
+  }
+});
+test('D 3.1 UI: a superset offers "Satz + A1/A2" per part and the round card names the solo part', () => {
+  const g = glue({ boot: Object.assign({}, PROGBOOT, { session: SSPLAN }) }); g.start();
+  assert.ok(/data-act="addset" data-part="0"[^>]*>[^<]*A1/.test(g.html()) && /data-act="addset" data-part="1"[^>]*>[^<]*A2/.test(g.html()));
+  g.click('addset', { part: '1' }); const rows = savedState(g.store).exercises[0].rows; const last = rows[rows.length - 1];
+  assert.strictEqual(last.solo, true); assert.strictEqual(last.soloPart, 1);
+  assert.ok(g.html().includes('data-act="addset"'));
+});
+test('D 3.1 report counts a solo A2 set for A2 only', () => {
+  const m = mkDeps(PROGBOOT); const st = L.buildState(SSPLAN, { gymId: 'gym100', timeBudgetMin: 60, date: '2026-11-10' }, m.deps);
+  const ex = st.exercises[0]; ex.rows.forEach((r) => { r.status = 'skipped'; });
+  L.addRow(st, 0, 1); const row = ex.rows[ex.rows.length - 1]; row.cells[1].rir = 1; row.cells[1].weightRaw = '15'; L.confirmRow(st, 0, m.deps);
+  const rd = L.reportData(st, m.deps, Date.now()); const lat = rd.parts.find((p) => p.name === 'Seitheben'); const fly = rd.parts.find((p) => p.name === 'Fly');
+  assert.ok(lat && fly); assert.strictEqual(lat.sets.length, 0); assert.strictEqual(fly.sets.length, 1);
+});
+test('D 2.1 review: swapping an exercise drops its cue; merging two exercises into a superset keeps both cues', () => {
+  const m = fresh(null); const ex = /** @type {any} */ (m.st.exercises[2]); ex.cue = '2 s Pause unten';
+  assert.ok(L.swapExercise(m.st, 2, 0, { name: 'Alt Press', exerciseId: 'ALT' }, m.deps)); assert.strictEqual(ex.cue, '', 'the cue described the old exercise');
+  const k = fresh(null); L.addExercise(k.st, { name: 'Curl', sets: 3 }, k.deps);
+  const a = /** @type {any} */ (k.st.exercises[2]); const b = /** @type {any} */ (k.st.exercises[3]); a.cue = 'Dehnung unten'; b.cue = 'Ellbogen vorn';
+  const merged = /** @type {any} */ (L.makeSuperset(k.st, 2, 3, k.deps));
+  assert.ok(merged.cue.includes('Dehnung unten') && merged.cue.includes('Ellbogen vorn'));
+});
+test('D 2.1 the runner shows the cue; the internal note is collapsed, and a plan without cue falls back to a collapsed note only', () => {
+  const plan = { sessionType: 'Push', exercises: [{ exerciseId: 'BENCH', name: 'Bench', cue: 'volle Dehnung', note: 'Anker, Last je Gym', sets: [{ weightKg: 60, reps: 8 }] }, { exerciseId: 'INCL', name: 'Incline', note: 'nur intern', sets: [{ weightKg: 20, reps: 8 }] }] };
+  const g = glue({ boot: Object.assign({}, PROGBOOT, { session: plan }) }); g.start();
+  const h1 = g.html(); assert.ok(/<div class="cue">[^<]*volle Dehnung/.test(h1), 'cue visible');
+  assert.ok(!/<details class="inote">[^]*volle Dehnung/.test(h1.split('</details>')[0]), 'cue is not inside the note');
+  assert.ok(/<details class="inote"><summary>[^<]*<\/summary>[^<]*Anker, Last je Gym/.test(h1), 'internal note collapsed');
+  g.click('tab', { i: '1' }); const h2 = g.html();
+  assert.ok(!/class="cue"/.test(h2) && /<details class="inote">[^]*nur intern/.test(h2));
+});
 test('D111 merging two singles into a superset keeps each part range/RIR and its prefilled progression', () => {
   const m = mkDeps(PROGBOOT);
   const st = L.buildState({ sessionType: 'Push', exercises: [

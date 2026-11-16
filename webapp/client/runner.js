@@ -15,14 +15,14 @@
  * @typedef {{solo?:boolean, parts?:Array<{weightKg?:number|null, reps?:number}>}} PlanRound
  * @typedef {{kind?:'single'|'superset', exerciseId?:string, name?:string, tab?:string, slotId?:string, gymBound?:boolean, newDevice?:boolean,
  *   assisted?:boolean, plateStep?:number, restSec?:number, repRange?:{min:number,max:number}, targetRir?:{min:number,max:number},
- *   region?:'upper'|'lower', topSet?:boolean, backoffRepRange?:{min:number,max:number}, note?:string, unit?:string, sets?:PlanSet[], parts?:PlanPart[], rounds?:PlanRound[]}} PlanExercise
+ *   region?:'upper'|'lower', topSet?:boolean, backoffRepRange?:{min:number,max:number}, note?:string, cue?:string, unit?:string, sets?:PlanSet[], parts?:PlanPart[], rounds?:PlanRound[]}} PlanExercise
  * @typedef {{sessionType?:string, gymId?:string, blockWeek?:number|string, planItemId?:string, timeBudgetMin?:number, date?:string, exercises?:PlanExercise[]}} Plan
  *
  * @typedef {{weightRaw:string, reps:number, rir:number|null, opId:string, tgtKg?:string}} Cell
- * @typedef {{no:number, role:string, status:'pending'|'done'|'skipped'|'deleted', unplanned:boolean, solo:boolean, editing:boolean, corrected:boolean, cells:Cell[]}} Row
+ * @typedef {{no:number, role:string, status:'pending'|'done'|'skipped'|'deleted', unplanned:boolean, solo:boolean, soloPart?:number, editing:boolean, corrected:boolean, cells:Cell[]}} Row
  * @typedef {{exerciseId:string, name:string, slotId:string, gymBound:boolean, newDevice:boolean, plateStep:number, substitutionOf?:string, repRange?:{min:number,max:number}|null, targetRir?:{min:number,max:number}|null}} Part
  * @typedef {{kind:'single'|'superset', order?:number, name:string, tab:string, parts:Part[], unplanned:boolean, unmapped:boolean, assisted:boolean, region:string,
- *   restSec:number, repRange:{min:number,max:number}|null, targetRir:{min:number,max:number}|null, topSet:boolean, backoffRepRange?:{min:number,max:number}|null, note:string, unit:string,
+ *   restSec:number, repRange:{min:number,max:number}|null, targetRir:{min:number,max:number}|null, topSet:boolean, backoffRepRange?:{min:number,max:number}|null, note:string, cue?:string, unit:string,
  *   src:string, group:string, knownDevice:boolean, backoff:{weight:number, hint:string, next?:string}|null, rows:Row[]}} Exercise
  * @typedef {{v:number, sessionId:string, date:string, gymId:string, sessionType:string, blockWeek:number|string, planItemId:string,
  *   timeBudgetMin:number, startedAt:number, exercises:Exercise[], cur:number, timerEnd:number, closed:boolean,
@@ -170,7 +170,7 @@ var TcRunner = (function () {
     if (sfm && sfm.dropSetPerExercise && rows.length > 1) rows.pop(); // C3: one set less per exercise
     var name = kind === 'superset' ? parts.map(function (p) { return p.name; }).join(' + ') : parts[0].name;
     return { kind: kind, name: name, tab: pe.tab || (kind === 'superset' ? 'Supersatz' : name), parts: parts, unplanned: false, unmapped: false, assisted: !!pe.assisted,
-      region: pe.region || 'upper', restSec: restSec, repRange: pe.repRange || null, targetRir: pe.targetRir || null, topSet: !!pe.topSet, backoffRepRange: pe.backoffRepRange || null, note: pe.note || '', unit: pe.unit || 'kg',
+      region: pe.region || 'upper', restSec: restSec, repRange: pe.repRange || null, targetRir: pe.targetRir || null, topSet: !!pe.topSet, backoffRepRange: pe.backoffRepRange || null, note: pe.note || '', cue: pe.cue || '', unit: pe.unit || 'kg',
       src: srcText(lastRows(deps.boot, parts[0].exerciseId, gymId)), group: 'SS' + (idx + 1), knownDevice: false, backoff: null, rows: rows };
   }
 
@@ -206,8 +206,10 @@ var TcRunner = (function () {
     var a = activeIdx(ex);
     return a < 0 ? null : ex.rows[a];
   }
-  /** @param {Exercise} ex @param {Row} row @returns {Cell[]} cells that count (a solo round only has A1) */
-  function usedCells(ex, row) { return row.solo ? row.cells.slice(0, 1) : row.cells; }
+  /** @param {Row} row @param {number} k part index @returns {boolean} does this row log part k? (a solo row only logs one part: A1 for planned solo rounds, `soloPart` for added sets) */
+  function rowUses(row, k) { return !row.solo || (row.soloPart || 0) === k; }
+  /** @param {Exercise} ex @param {Row} row @returns {Cell[]} cells that count (a solo round only has one part) */
+  function usedCells(ex, row) { return row.solo ? [row.cells[row.soloPart || 0] || row.cells[0]] : row.cells; }
   /** @param {Exercise} ex @param {Row} row @returns {boolean} OK needs reps and a tapped RIR in every used cell (weight is never required, D15) */
   function canConfirm(ex, row) {
     return usedCells(ex, row).every(function (c) { return Number.isInteger(c.reps) && c.reps >= 0 && c.reps <= 50 && c.rir !== null && c.rir >= 0 && c.rir <= 5; });
@@ -215,7 +217,7 @@ var TcRunner = (function () {
   /** @param {Row} row @returns {boolean} an edit needs the Set_ID of the row it supersedes */
   function canEdit(row) { return (row.status === 'done' || row.status === 'skipped') && usedCellsOpIds(row); }
   /** @param {Row} row @returns {boolean} */
-  function usedCellsOpIds(row) { return (row.solo ? row.cells.slice(0, 1) : row.cells).every(function (c) { return !!c.opId; }); }
+  function usedCellsOpIds(row) { return (row.solo ? [row.cells[row.soloPart || 0] || row.cells[0]] : row.cells).every(function (c) { return !!c.opId; }); }
   /** @param {Exercise[]} exs @returns {boolean} */
   function anyLogged(exs) { return exs.some(function (e) { return e.rows.some(function (r) { return r.status !== 'pending'; }); }); }
   /** @param {Exercise[]} exs @returns {boolean} every set is done or skipped (at least one exists) */
@@ -330,7 +332,7 @@ var TcRunner = (function () {
     var parts = [];
     st.exercises.forEach(function (ex, ei) {
       ex.parts.forEach(function (pt, k) {
-        var rows = ex.rows.filter(function (r) { return r.status === 'done' && (k === 0 || !r.solo); });
+        var rows = ex.rows.filter(function (r) { return r.status === 'done' && rowUses(r, k); });
         var sets = rows.map(function (r) { var c = r.cells[k]; return { kg: c.weightRaw, reps: c.reps, rir: c.rir, role: r.role }; });
         var ton = 0, bestReps = 0;
         /** @type {number|null} */
@@ -586,8 +588,8 @@ var TcRunner = (function () {
     var open = checkFinish(st);
     return { ok: ops.length > 0, ops: ops, openFinish: open };
   }
-  /** "Satz +": appends a pending row flagged unplanned (written as set_add when confirmed). @param {State} st @param {number} exIdx @returns {boolean} */
-  function addRow(st, exIdx) {
+  /** "Satz +": appends a pending row flagged unplanned (written as set_add when confirmed). On a superset `part` adds an extra set for that part alone (a solo row), else a full round. @param {State} st @param {number} exIdx @param {number} [part] @returns {boolean} */
+  function addRow(st, exIdx, part) {
     var ex = st.exercises[exIdx];
     if (!ex) return false;
     var L = ex.rows[ex.rows.length - 1];
@@ -595,10 +597,15 @@ var TcRunner = (function () {
     /** @type {Cell[]} */
     var cells;
     if (L) {
-      var src = L.solo && ex.kind === 'superset' ? (ex.rows.filter(function (r) { return !r.solo; }).pop() || L) : L;
+      var solo = ex.kind === 'superset' && typeof part === 'number' && part >= 0 && part < ex.parts.length;
+      var src = solo ? (ex.rows.filter(function (r) { return rowUses(r, /** @type {number} */ (part)) && r.status !== 'deleted'; }).pop() || L)
+        : (L.solo && ex.kind === 'superset' ? (ex.rows.filter(function (r) { return !r.solo; }).pop() || L) : L);
       cells = ex.parts.map(function (_p, k) { var c = src.cells[k] || src.cells[0]; return { weightRaw: c.weightRaw, tgtKg: c.tgtKg, reps: c.reps, rir: null, opId: '' }; });
     } else cells = ex.parts.map(function () { return { weightRaw: '', reps: ex.repRange ? ex.repRange.min : DEFAULT_REPS, rir: null, opId: '' }; });
-    ex.rows.push({ no: no, role: 'work', status: 'pending', unplanned: true, solo: false, editing: false, corrected: false, cells: cells });
+    /** @type {Row} */
+    var nr = { no: no, role: 'work', status: 'pending', unplanned: true, solo: false, editing: false, corrected: false, cells: cells };
+    if (ex.kind === 'superset' && typeof part === 'number' && part >= 0 && part < ex.parts.length) { nr.solo = true; nr.soloPart = part; }
+    ex.rows.push(nr);
     return true;
   }
   /** Re-open a finished or skipped row for correction (D18); confirming writes set_edit. @param {State} st @param {number} exIdx @param {number} rowNo @returns {boolean} */
@@ -710,6 +717,7 @@ var TcRunner = (function () {
     part.exerciseId = id; part.name = name; part.gymBound = !!(pick && /** @type {any} */ (pick).gymBound);
     part.newDevice = part.gymBound && !lastRows(deps.boot, id, st.gymId).length; // calibration flag like buildExercise
     part.plateStep = (id && deps.boot && deps.boot.plateSteps && deps.boot.plateSteps[id]) || DEFAULT_PLATE_STEP;
+    ex.cue = ''; // the cue described the exercise that was replaced (a superset's cue is not attributable to one part)
     ex.unmapped = ex.parts.some(function (x) { return !x.exerciseId; });
     ex.name = ex.kind === 'superset' ? ex.parts.map(function (x) { return x.name; }).join(' + ') : name;
     if (ex.kind === 'single') { ex.tab = name.length > 10 ? name.slice(0, 10) + '…' : name; ex.src = srcText(lastRows(deps.boot, id, st.gymId)); ex.knownDevice = false; ex.backoff = null; }
@@ -742,7 +750,7 @@ var TcRunner = (function () {
     /** @type {Exercise} */
     var ss = { kind: 'superset', name: lead.name + ' + ' + other.name, tab: 'Supersatz', parts: [partOf(lead), partOf(other)], unplanned: lead.unplanned && other.unplanned,
       unmapped: lead.unmapped || other.unmapped, assisted: lead.assisted || other.assisted, region: lead.region, restSec: Math.max(lead.restSec, other.restSec), repRange: null, targetRir: null,
-      topSet: false, note: [lead.note, other.note].filter(Boolean).join(' · '), unit: lead.unit, src: '', group: nextGroup(st), knownDevice: false, backoff: null, rows: rows };
+      topSet: false, note: [lead.note, other.note].filter(Boolean).join(' · '), cue: [lead.cue, other.cue].filter(Boolean).join(' | '), unit: lead.unit, src: '', group: nextGroup(st), knownDevice: false, backoff: null, rows: rows };
     var keep = Math.min(i, j);
     st.exercises[keep] = ss; st.exercises.splice(Math.max(i, j), 1);
     st.cur = keep;
@@ -785,7 +793,7 @@ var TcRunner = (function () {
     '.tcr .wi,.tcr .fld{background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-radius:12px;font:inherit;height:48px;padding:0 8px}.tcr .wi{flex:1;min-width:0;text-align:center;font-size:20px;font-weight:700}.tcr .fld{width:100%;margin:6px 0}' +
     '.tcr .hint{font-size:11px;color:var(--am);margin:0 0 2px 60px;min-height:0}.tcr .chips{display:flex;gap:6px;flex-wrap:wrap}.tcr .chips button{flex:1;font-weight:700;padding:0}.tcr .chips button.on{background:var(--tx);color:#fff;border-color:var(--tx)}' +
     '.tcr .ok{width:100%;min-height:64px;font-size:20px;font-weight:800;background:var(--ac);color:#101418;border:2px solid #101418;border-radius:16px;margin-top:8px}' +
-    '.tcr .acts{display:flex;gap:8px;margin-top:8px}.tcr .acts button,.tcr .acts .ok{flex:1 1 0;width:auto;min-width:0;font-size:15px;min-height:56px;margin-top:0;font-weight:700;border-width:1px;border-radius:12px}.tcr .acts .ok{background:var(--ac);border:2px solid #101418}.tcr .ziel{font-size:17px;font-weight:700;color:var(--tx)}.tcr .chk{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600}.tcr .chk input{width:22px;height:22px}.tcr .note{border-radius:12px;padding:10px;margin:8px 0;font-size:13px;background:#E6F2E6;border:1px solid #2E6B34}.tcr .note.cal{background:#FFF3CC;border-color:var(--am)}' +
+    '.tcr .acts{display:flex;gap:8px;margin-top:8px}.tcr .acts button,.tcr .acts .ok{flex:1 1 0;width:auto;min-width:0;font-size:15px;min-height:56px;margin-top:0;font-weight:700;border-width:1px;border-radius:12px}.tcr .acts .ok{background:var(--ac);border:2px solid #101418}.tcr .ziel{font-size:17px;font-weight:700;color:var(--tx)}.tcr .cue{font-size:15px;font-weight:600;margin:4px 0}.tcr .inote{font-size:13px;color:var(--mu);margin:4px 0}.tcr .inote summary{cursor:pointer;min-height:32px}.tcr .chk{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600}.tcr .chk input{width:22px;height:22px}.tcr .note{border-radius:12px;padding:10px;margin:8px 0;font-size:13px;background:#E6F2E6;border:1px solid #2E6B34}.tcr .note.cal{background:#FFF3CC;border-color:var(--am)}' +
     '.tcr .dw{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;flex:none}.tcr .dot{width:10px;height:10px;border-radius:50%;background:var(--am);display:inline-block}.tcr .dot.err{background:var(--rd)}' +
     '.tcr .seg{display:flex;gap:6px;margin:6px 0}.tcr .seg button{flex:1}.tcr .seg button.on{background:var(--tx);color:#fff;border-color:var(--tx)}' +
     '.tcr .sheet{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:9}.tcr .sheet .in{background:var(--card);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto}' +
@@ -807,7 +815,7 @@ var TcRunner = (function () {
   /** @param {Cell} c @returns {string} */
   function cellTxt(c) { return (c.weightRaw === '' ? '–' : esc(c.weightRaw)) + ' kg × ' + c.reps + (c.rir != null ? ' @ RIR ' + c.rir : ''); }
   /** @param {Exercise} ex @param {Row} row @returns {string} */
-  function rowTxt(ex, row) { return usedCells(ex, row).map(cellTxt).join(' | ') + (row.solo ? ' <span class="mu">solo</span>' : ''); }
+  function rowTxt(ex, row) { return usedCells(ex, row).map(cellTxt).join(' | ') + (row.solo ? ' <span class="mu">solo' + (ex.kind === 'superset' && row.soloPart ? ' A' + (row.soloPart + 1) : '') + '</span>' : ''); }
   /** @param {string} lab @param {number} pi @param {Cell} c @param {Exercise} ex @param {Deps} deps @returns {string} */
   function stepperW(lab, pi, c, ex, deps) {
     var ht = weightHint(c.weightRaw, deps);
@@ -850,10 +858,11 @@ var TcRunner = (function () {
   /** @param {Exercise} ex @param {Row} row @param {Deps} deps @returns {string} */
   function activeCard(ex, row, deps) {
     var superset = ex.kind === 'superset';
-    var label = superset ? 'Runde ' + row.no : 'Satz ' + row.no + (row.role === 'top' ? ' · Top-Set' : row.role === 'backoff' ? ' · Back-off' : '');
+    var label = superset ? 'Runde ' + row.no + (row.solo ? ' · nur A' + ((row.soloPart || 0) + 1) : '') : 'Satz ' + row.no + (row.role === 'top' ? ' · Top-Set' : row.role === 'backoff' ? ' · Back-off' : '');
     var h = '<div class="act"><div class="row"><b>' + esc(label) + '</b>' + (row.unplanned ? ' <span class="mu">ungeplant</span>' : '') + (row.editing ? ' <span class="badge">Korrektur</span>' : '') + '<span class="sp"></span>' +
       (!superset && targetText(ex, row, 0) ? '<span class="ziel" id="tcr-ziel">' + targetText(ex, row, 0) + '</span>' : '') + '</div>';
-    usedCells(ex, row).forEach(function (c, pi) {
+    usedCells(ex, row).forEach(function (c) {
+      var pi = row.cells.indexOf(c);
       var inner = stepperW(superset ? 'kg' : 'Gewicht', pi, c, ex, deps) + stepperR(pi, c) + chipsRir(pi, c, ex);
       h += superset ? '<div class="half"><b>A' + (pi + 1) + '</b> <span class="mu">' + esc(ex.parts[pi].name) + '</span>' + (targetText(ex, row, pi) ? ' <div class="ziel">' + targetText(ex, row, pi) + '</div>' : '') + inner + '</div>' : inner;
     });
@@ -868,7 +877,8 @@ var TcRunner = (function () {
     if (ex.unplanned) h += '<div class="mu">ungeplante Übung</div>';
     if (ex.src && !(ex.kind === 'single' && st && ex.parts[0].exerciseId)) h += '<div class="mu">' + esc(ex.src) + '</div>'; // a single exercise shows the previous-round table (with RIR) instead
     if (ex.kind === 'single' && st && ex.parts[0].exerciseId) h += prevRoundHtml(lastRows(deps.boot, ex.parts[0].exerciseId, st.gymId));
-    if (ex.note) h += '<div class="mu">Notiz: ' + esc(ex.note) + '</div>';
+    if (ex.cue) h += '<div class="cue">' + esc(ex.cue) + '</div>'; // D114: the training cue is what the runner shows; the internal note stays collapsed
+    if (ex.note) h += '<details class="inote"><summary>Interne Notiz</summary>' + esc(ex.note) + '</details>';
     if (ex.unmapped) h += '<div class="mu" style="color:var(--am)">nicht zugeordnet: zählt noch nicht zum Wochenvolumen</div>';
     if (ex.kind === 'single' && ex.parts[0].gymBound) {
       var nd = ex.parts[0].newDevice;
@@ -888,7 +898,8 @@ var TcRunner = (function () {
     if (!ex.rows.length) h += '<div class="mu">Keine Sätze geplant. „Satz +“ fügt einen hinzu.</div>';
     else if (activeIdx(ex) < 0 && !ar) h += '<div class="note">Übung fertig. Weiter mit der nächsten Übung (Tab oben).</div>';
     var fin = ex.rows.length && activeIdx(ex) < 0 && !ar;
-    h += '<div class="acts"><button data-act="addset">Satz +</button>' + (fin && st && nextExIdx(st, exIdx) >= 0 ? '<button data-act="nextex">Nächste Übung</button>' : '') + (activeIdx(ex) >= 0 ? '<button data-act="skipex">Übung überspringen</button>' : '') + '</div>';
+    h += '<div class="acts"><button data-act="addset">' + (ex.kind === 'superset' ? 'Runde +' : 'Satz +') + '</button>' +
+      (ex.kind === 'superset' ? ex.parts.map(function (_pt, k) { return '<button data-act="addset" data-part="' + k + '">Satz + A' + (k + 1) + '</button>'; }).join('') : '') + (fin && st && nextExIdx(st, exIdx) >= 0 ? '<button data-act="nextex">Nächste Übung</button>' : '') + (activeIdx(ex) >= 0 ? '<button data-act="skipex">Übung überspringen</button>' : '') + '</div>';
     if (st && unstarted(ex)) { // an exercise that has not started yet can move, be replaced by an alternative, or be combined into a superset
       var up = exIdx > 0, dn = exIdx < st.exercises.length - 1;
       if (up || dn) h += '<div class="acts"><button data-act="exup"' + (up ? '' : ' disabled') + '>↑ früher</button><button data-act="exdown"' + (dn ? '' : ' disabled') + '>↓ später</button></div>';
@@ -1315,7 +1326,7 @@ var TcRunner = (function () {
         var rpt = ex.parts[Number(t.dataset.part)];
         rc.rir = stepRir(rc.rir, Number(t.dataset.d), (rpt && rpt.targetRir) || ex.targetRir || null); save(); render(); return;
       }
-      if (act === 'addset') { if (addRow(st, i)) { save(); render(); } return; }
+      if (act === 'addset') { if (addRow(st, i, t.dataset.part === undefined ? undefined : Number(t.dataset.part))) { save(); render(); } return; }
       if (act === 'edit') { if (startEdit(st, i, Number(t.dataset.no))) { save(); render(); } return; }
       if (act === 'canceledit') { cancelEdit(st, i, Number(t.dataset.no)); save(); render(); return; }
       if (act === 'exup' || act === 'exdown') { if (moveExercise(st, i, act === 'exup' ? -1 : 1)) { save(); render(); } return; }
@@ -1392,7 +1403,7 @@ var TcRunner = (function () {
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string}, opts?:{replan?:boolean})=>void)|undefined} */ setPlanInput: undefined,
     logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
       planListHtml: planListHtml, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
-      cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss }
+      cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss }
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcRunner;
