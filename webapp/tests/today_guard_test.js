@@ -18,10 +18,11 @@ const DIRS = ['client', 'server', 'rules'];
 const NOW_UTC_DAY_RE = /(?:new Date\(\s*(?:Date\.now\(\)[^)]*)?\)|Date\.now\(\))[^;\n]*\.toISOString\(\)\.slice\(0,\s*(?:7|10)\)/;
 
 /** file -> reason (a UTC month key that is only compared with itself is not a "today"). */
-/** @type {Record<string,string>} */
+/** file -> {n: exact number of UTC-now lines allowed, why}. Pinned by count so a SECOND UTC-now line in the same file fails. */
+/** @type {Record<string,{n:number, why:string}>} */
 const ALLOWED = {
-  'server/Api_llm.gs': 'LlmUsage budget month key: written and read with the same UTC month, never shown as a calendar day',
-  'server/Api_research.gs': 'same LlmUsage budget month key as Api_llm.gs (must match its UTC month), spend check only',
+  'server/Api_llm.gs': { n: 3, why: 'LlmUsage budget month key (UTC), only compared with the month LlmCore writes; never shown as a calendar day' },
+  'server/Api_research.gs': { n: 1, why: 'same LlmUsage budget month key as Api_llm.gs (monthSpend); Review_Month at line ~108 uses the sheet timezone via ApiJobs_todayIso_ (different key). Month-boundary skew <= 2 h, listed in reports/pitfall-guards.md' },
 };
 
 /** @param {string} src @returns {number[]} 1-based line numbers deriving a UTC day/month from now */
@@ -43,27 +44,30 @@ for (const d of DIRS) {
     const rel = d + '/' + f;
     const lines = utcNowLines(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
     if (!lines.length) continue;
-    if (ALLOWED[rel]) used.add(rel); else problems.push(rel + ': UTC day/month derived from now at line(s) ' + lines.join(',') + ' (use Utilities.formatDate with the sheet timezone, or local getters)');
+    if (ALLOWED[rel]) { used.add(rel); if (lines.length !== ALLOWED[rel].n) problems.push(rel + ': ' + lines.length + ' UTC-now line(s), allowlist pins ' + ALLOWED[rel].n); } else problems.push(rel + ': UTC day/month derived from now at line(s) ' + lines.join(',') + ' (use Utilities.formatDate with the sheet timezone, or local getters)');
   }
 }
 for (const k of Object.keys(ALLOWED)) if (!used.has(k)) problems.push('stale allowlist entry (no UTC-now line any more): ' + k);
 assert.deepStrictEqual(problems, []);
 
-// behaviour: client isoToday at 23:30Z in Berlin (UTC+1 in November) is the NEXT calendar day
+// behaviour: client isoToday at 23:30Z in Berlin (UTC+1 in November) is the NEXT calendar day. The fake keeps the real instant and shifts only
+// the LOCAL getters, so a UTC implementation (toISOString) returns the wrong day and fails the assertion (proven below with a planted version).
 const html = fs.readFileSync(path.join(ROOT, 'client', 'Index.html'), 'utf8');
 const m = /** @type {RegExpMatchArray} */ (html.match(/function isoToday\(\) \{[^\n]*\}/));
 assert.ok(m, 'isoToday not found in Index.html');
 const RealDate = Date;
-/** @param {string} isoUtc @param {number} offsetMin minutes to add to UTC for the simulated local zone */
-function isoTodayAt(isoUtc, offsetMin) {
+/** @param {string} fnSrc function isoToday source @param {string} isoUtc @param {number} offsetMin minutes local = UTC + offset */
+function isoTodayAt(fnSrc, isoUtc, offsetMin) {
   const base = RealDate.parse(isoUtc);
+  const local = () => new RealDate(base + offsetMin * 60000);
   class FakeDate extends RealDate {
-    constructor() { super(base + offsetMin * 60000); }
-    getFullYear() { return this.getUTCFullYear(); } getMonth() { return this.getUTCMonth(); } getDate() { return this.getUTCDate(); }
+    constructor() { super(base); }
+    getFullYear() { return local().getUTCFullYear(); } getMonth() { return local().getUTCMonth(); } getDate() { return local().getUTCDate(); }
   }
-  const ctx = { Date: FakeDate };
-  return vm.runInNewContext(m[0] + '; isoToday()', ctx);
+  return vm.runInNewContext(fnSrc + '; isoToday()', { Date: FakeDate });
 }
-assert.strictEqual(isoTodayAt('2026-11-13T23:30:00Z', 60), '2026-11-14', 'Berlin 00:30 on Sat 14.11.');
-assert.strictEqual(isoTodayAt('2026-11-13T23:30:00Z', 0), '2026-11-13', 'UTC reference');
+assert.strictEqual(isoTodayAt(m[0], '2026-11-13T23:30:00Z', 60), '2026-11-14', 'Berlin 00:30 on Sat 14.11.');
+assert.strictEqual(isoTodayAt(m[0], '2026-11-13T23:30:00Z', 0), '2026-11-13', 'UTC reference');
+const utcVersion = 'function isoToday() { return new Date().toISOString().slice(0, 10); }';
+assert.strictEqual(isoTodayAt(utcVersion, '2026-11-13T23:30:00Z', 60), '2026-11-13', 'planted UTC implementation returns the wrong (UTC) day -> the Berlin assertion above would fail for it');
 console.log('today_guard_test: ok');
