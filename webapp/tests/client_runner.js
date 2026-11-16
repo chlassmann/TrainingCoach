@@ -886,7 +886,8 @@ asyncTests.push(chain = chain.then(async () => {
     g.click('close', undefined, true); /* unchecked: markup after skipAll has no data-act="close"; handler driven directly (suspect, see reports/pitfall-guards.md) */ g.start(); const s2 = savedState(g.store).sessionId; assert.notStrictEqual(s1, s2); skipAll(g); await tick();
     const keys = calls.filter((c) => c[0] === 'api_enqueueJob').map((c) => c[2].afterSessionId);
     assert.deepStrictEqual(keys, [s1, s2]);
-    g.click('close', undefined, true); // unchecked, see line 881 assert.ok(g.html().includes('Plan J-fl08-' + s2), 'the start panel shows the status line of the newest session');
+    g.click('close', undefined, true); // unchecked, see line 881
+    assert.ok(g.html().includes('Plan J-fl08-' + s2), 'the start panel shows the status line of the newest session');
     console.log('ok   ' + name);
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 }));

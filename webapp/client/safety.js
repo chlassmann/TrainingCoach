@@ -349,7 +349,7 @@ var TcSafety = (function () {
       var nodes = [h('h3', { text: TEXTS.redQ.title })];
       RED_KEYS.forEach(function (k) { nodes.push(yesNo(/** @type {any} */ (TEXTS.redQ)[k], redA, k, stepRed)); });
       if (incompleteHint && !complete) nodes.push(h('p', { class: 'hint', role: 'alert', text: TEXTS.ui.incomplete })); // in-app hint: alert() is blocked in the sandbox iframe
-      nodes.push(h('button', { type: 'button', text: TEXTS.ui.back, onclick: stepSelect }));
+      nodes.push(h('button', { type: 'button', text: TEXTS.ui.back, onclick: function () { incompleteHint = false; stepSelect(); } }));
       nodes.push(h('button', { type: 'button', class: 'primary', text: TEXTS.ui.next, onclick: function () {
         if (anyYes) { // a red flag stops the questionnaire: no further questions needed
           /** @type {any} */ var rf = {}; RED_KEYS.forEach(function (k) { rf[k] = redA[k] === true; });
@@ -369,7 +369,7 @@ var TcSafety = (function () {
         chips(REGIONS.reduce(function (/** @type {any} */ o, /** @type {string} */ r) { o[r] = r; return o; }, /** @type {any} */ ({})), function () { return region; }, function (v) { region = v; }, stepMsk)];
       MSK_KEYS.forEach(function (k) { nodes.push(yesNo(/** @type {any} */ (TEXTS.mskQ)[k], mskA, k, stepMsk)); });
       if (incompleteHint && !complete) nodes.push(h('p', { class: 'hint', role: 'alert', text: TEXTS.ui.incomplete }));
-      nodes.push(h('button', { type: 'button', text: TEXTS.ui.back, onclick: stepRed }));
+      nodes.push(h('button', { type: 'button', text: TEXTS.ui.back, onclick: function () { incompleteHint = false; stepRed(); } }));
       nodes.push(h('button', { type: 'button', class: 'primary', text: TEXTS.ui.go, onclick: function () {
         if (!complete) { incompleteHint = true; stepMsk(); return; }
         incompleteHint = false;

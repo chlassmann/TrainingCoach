@@ -167,7 +167,7 @@
       var b = document.createElement('button');
       b.textContent = 'Neu laden';
       b.onclick = function () {
-        if (queue.pending() > 0) { b.textContent = 'Erst Warteschlange leeren (' + queue.pending() + ' offen)'; setTimeout(function () { b.textContent = 'Neu laden'; }, 4000); return; } // no browser dialog: blocked in the sandbox iframe
+        if (queue.pending() > 0) { b.textContent = 'Erst Warteschlange leeren (' + queue.pending() + ' offen)'; clearTimeout(b._t); b._t = setTimeout(function () { b.textContent = 'Neu laden'; }, 4000); return; } // no browser dialog: blocked in the sandbox iframe
         location.reload();
       };
       el.appendChild(b);
