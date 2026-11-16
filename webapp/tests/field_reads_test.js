@@ -19,8 +19,6 @@ const ALLOWED = {
   Gate_State: 'Cycle is key/value (Key, Value): the row map is keyed by the Cycle key names',
   Training_Days: 'Cycle key (see Gate_State)',
   RIR_Tag: 'legacy alias read as `r.RIR_Tag || r.Target_RIR` in agents_core (fallback only)',
-  Rep_Range: 'KNOWN GHOST: agents_core reads `r.Reps || r.Rep_Range` from PlanSessions rows, which have Rep_Min/Rep_Max only, so reps stay undefined on live data; decide: read Rep_Min/Rep_Max or drop',
-  Is_Warmup: 'KNOWN GHOST (D112 class): validatePlan reads m.Is_Warmup, no sheet column has it, so rule warmup_line can never fire on live data; decide: add the column or drop the rule',
 };
 
 const FIELD_RE = /\.([A-Z][A-Za-z0-9]*_[A-Za-z0-9_]+)\b|\[\s*'([A-Z][A-Za-z0-9]*_[A-Za-z0-9_]+)'\s*\]/g;

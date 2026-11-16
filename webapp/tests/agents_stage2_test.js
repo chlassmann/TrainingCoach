@@ -242,6 +242,13 @@ test('AG-03: the review prompt carries the validate result as data, allowlists r
   assert.ok(d.allowed_rules.includes('PR_001') && d.allowed_rules.includes('no_vertical_pull'));
 });
 
+test('assembleHorizonInput: template reps come from the PlanSessions columns Rep_Min/Rep_Max (no Reps/Rep_Range column exists)', () => {
+  const days = ReviewCore.horizonDays('2026-11-13', 14);
+  const templates = [{ Pos: 1, Exercise_ID: 'EX_bench_press', Session_Type: 'Push', Sets: 3, Rep_Min: 6, Rep_Max: 8 }, { Pos: 2, Exercise_ID: 'EX_cable_fly', Session_Type: 'Push', Sets: 2, Rep_Min: 12, Rep_Max: 12 }, { Pos: 3, Exercise_ID: 'EX_x', Session_Type: 'Push', Sets: 2 }];
+  const inp = AgentsCore.assembleHorizonInput({ date: '2026-11-12', params, prefs, exercises, muscles, coreGroups: CORE, weekVolume: {}, templates, days });
+  assert.deepStrictEqual(inp.rowsByType.Push.map((/** @type {any} */ r) => r.reps), ['6-8', '12', undefined]);
+});
+
 // ---------- horizon, deload, weekly ----------
 
 test('horizon: a week-by-week violation reaches the inbox as a blocker (kind horizon, pending); later weeks are checked as full weeks', () => {

@@ -364,12 +364,13 @@ var LlmCore = (function () {
   /** @param {any} v @returns {boolean} */
   function isNum(v) { return v !== '' && v !== null && v !== undefined && isFinite(Number(v)); }
 
-  /** Month-to-date spend from LlmUsage rows (computed on read, no rollup). @param {any[]} rows @param {string} monthPrefix 'YYYY-MM' @returns {number} */
-  function monthSpend(rows, monthPrefix) {
+  /** Month-to-date spend from LlmUsage rows (computed on read, no rollup). @param {any[]} rows @param {string} monthPrefix 'YYYY-MM' @param {(d: Date) => string} [monthOf] month key of an instant (Apps Script: sheet timezone); default = UTC prefix of the ISO Ts @returns {number} */
+  function monthSpend(rows, monthPrefix, monthOf) {
     var s = 0;
     rows.forEach(function (r) {
       var ts = r.Ts && typeof r.Ts.getTime === 'function' ? r.Ts.toISOString() : String(r.Ts); // Sheets may hand back a Date for a ts cell
-      if (ts.indexOf(monthPrefix) === 0) s += Number(r.Cost_EUR) || 0;
+      var inMonth = monthOf ? (isNaN(Date.parse(ts)) ? false : monthOf(new Date(Date.parse(ts))) === monthPrefix) : ts.indexOf(monthPrefix) === 0; // monthOf = sheet-timezone month of an instant
+      if (inMonth) s += Number(r.Cost_EUR) || 0;
     });
     return round6(s);
   }

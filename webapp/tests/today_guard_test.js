@@ -20,10 +20,7 @@ const NOW_UTC_DAY_RE = /(?:new Date\(\s*(?:Date\.now\(\)[^)]*)?\)|Date\.now\(\))
 /** file -> reason (a UTC month key that is only compared with itself is not a "today"). */
 /** file -> {n: exact number of UTC-now lines allowed, why}. Pinned by count so a SECOND UTC-now line in the same file fails. */
 /** @type {Record<string,{n:number, why:string}>} */
-const ALLOWED = {
-  'server/Api_llm.gs': { n: 3, why: 'LlmUsage budget month key (UTC), only compared with the month LlmCore writes; never shown as a calendar day' },
-  'server/Api_research.gs': { n: 1, why: 'same LlmUsage budget month key as Api_llm.gs (monthSpend); Review_Month at line ~108 uses the sheet timezone via ApiJobs_todayIso_ (different key). Month-boundary skew <= 2 h, listed in reports/pitfall-guards.md' },
-};
+const ALLOWED = {};
 
 /** @param {string} src @returns {number[]} 1-based line numbers deriving a UTC day/month from now */
 function utcNowLines(src) {

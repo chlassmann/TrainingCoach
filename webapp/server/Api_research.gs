@@ -153,7 +153,7 @@ function api_startResearch(params) {
   return guard(function () {
     var ss = Api_ss_();
     var cfg = ApiLlm_config_(ss);
-    var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), new Date().toISOString().slice(0, 7));
+    var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), ApiLlm_monthKey_(ss, new Date()), ApiLlm_monthOf_(ss));
     var chk = ResearchCore.sanitizeStart(params, { today: ApiJobs_todayIso_(), lastReview: ApiResearch_readCycle_(ss, 'Last_Evidence_Review'), budgetState: LlmCore.budgetState(spend, cfg.budgetEur, cfg.warnPct).state, nowMs: Date.now() });
     if (!chk.ok) return { err: { code: chk.code, msg: chk.msg } };
     var res = ApiJobs_enqueue_('research_run', chk.params, chk.runId);

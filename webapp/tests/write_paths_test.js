@@ -17,7 +17,7 @@ const WRITE_RE = /\.setValues?\(|\bApi_append_\(|\bApiJobs_appendRow_\(|\bApiLlm
 const REGISTERED = {
   'Admin_menu.gs': { count: 4, guard: 'Config/ChangeLog values come from the admin menu (numbers validated by menu_core), not from client free text' },
   'Api.gs': { count: 6, guard: 'Api_append_ helper; planned rows built by ApiCore (safeText), Api_log_ calls safeText', needs: 'safeText' },
-  'Api_jobs.gs': { count: 5, guard: 'machine-made Jobs/Proposals rows (ids, status, JSON) from jobs_core' },
+  'Api_jobs.gs': { count: 5, guard: 'ApiJobs_appendRow_ passes every cell through ApiCore.safeText (Error/Params_Json/proposal text)', needs: 'safeText' },
   'Api_llm.gs': { count: 3, guard: 'machine-made LlmUsage rows (model, tokens, cost)' },
   'Api_research.gs': { count: 9, guard: 'ApiCore.safeText on text cells', needs: 'safeText' },
 };
