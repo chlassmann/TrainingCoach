@@ -187,18 +187,73 @@ SESSION_RPE_RE = re.compile(r"Session-Anstrengung\s*(" + NUM_RE + r")\s*/\s*10",
 READINESS_RE = re.compile(r"^([ABC])([123])(!?)$")
 
 ASSISTED_RE = re.compile(r"\bdips?\b|assist", re.I)
-# A6: attributes for validatePlan's soft warnings (no vertical/horizontal pull, no overhead triceps in the week). Explicit ids, no keyword matching
-# (pitfall "Maschine"/"chin"); a new exercise stays without a pattern until it is listed here (test A6 in webapp/tests/server_plan_test.js).
-PULL_PATTERN = {
-    "EX_lat_pulldown": "vertical", "EX_unilateral_cable_lat_pulldowns": "vertical",
-    "EX_unilateral_lat_pulldown_maschine_gewicht_gesamt": "vertical", "EX_weighted_pull_ups_or_lat_pulldowns": "vertical",
-    "EX_barbell_rows": "horizontal", "EX_close_grip_dumbbell_rows": "horizontal", "EX_machine_rows_chest_supported_or_seated": "horizontal",
-    "EX_seated_cable_row": "horizontal", "EX_t_bar_rows": "horizontal",
-}
-OVERHEAD_TRICEPS = {
-    "EX_overhead_cable_triceps_extension", "EX_overhead_dumbbell_triceps_extension",
-    "EX_overhead_triceps_extension_einarmig_kh", "EX_overhead_triceps_extension_kh",
-}
+# D115 (replaces D112's Pull_Pattern/Overhead_Triceps): one Movement_Pattern per exercise, set from explicit ids (no keyword matching, pitfall "Maschine"/"chin");
+# a new exercise stays without a pattern until it is listed here. Ambiguous ones stay empty on purpose (face pulls, barbell curls). validatePlan only warns on vertical_pull / horizontal_pull / triceps_overhead, the rest are tags (test A6 in webapp/tests/server_plan_test.js).
+MOVEMENT_PATTERN = {}
+for _id in (
+    "EX_lat_pulldown",
+    "EX_unilateral_cable_lat_pulldowns",
+    "EX_unilateral_lat_pulldown_maschine_gewicht_gesamt",
+    "EX_weighted_pull_ups_or_lat_pulldowns",
+    "EX_lat_covers",
+):
+    MOVEMENT_PATTERN[_id] = "vertical_pull"
+for _id in (
+    "EX_barbell_rows",
+    "EX_close_grip_dumbbell_rows",
+    "EX_machine_rows_chest_supported_or_seated",
+    "EX_seated_cable_row",
+    "EX_t_bar_rows",
+    "EX_reverse_pec_deck",
+    "EX_cable_reverse_fly",
+):
+    MOVEMENT_PATTERN[_id] = "horizontal_pull"
+for _id in (
+    "EX_barbell_bench_press",
+    "EX_chest_press",
+    "EX_flat_db_press_chest_press",
+    "EX_negative_bench_press_machine",
+    "EX_triangle_push_ups",
+    "EX_incline_dumbbell_press",
+    "EX_unilateral_incline_press",
+):
+    MOVEMENT_PATTERN[_id] = "horizontal_push"
+for _id in (
+    "EX_barbell_overhead_press",
+    "EX_machine_overhead_press",
+    "EX_schulterdr_cken_kh",
+    "EX_schulterdr_cken_kh_5c59",
+    "EX_tricep_dips",
+):
+    MOVEMENT_PATTERN[_id] = "vertical_push"
+for _id in (
+    "EX_overhead_cable_triceps_extension",
+    "EX_overhead_dumbbell_triceps_extension",
+    "EX_overhead_triceps_extension_einarmig_kh",
+    "EX_overhead_triceps_extension_kh",
+):
+    MOVEMENT_PATTERN[_id] = "triceps_overhead"
+for _id in (
+    "EX_cable_triceps_pushdowns",
+    "EX_reverse_triceps_pushdown_kabel_untergriff",
+    "EX_unilateral_reverse_cable_pushdowns",
+):
+    MOVEMENT_PATTERN[_id] = "triceps_pushdown"
+for _id in (
+    "EX_incline_db_curl",
+    "EX_bayesian_cable_curl",
+):
+    MOVEMENT_PATTERN[_id] = "biceps_lengthened"
+for _id in (
+    "EX_hammer_strength_mts_bizepsmaschine",
+):
+    MOVEMENT_PATTERN[_id] = "biceps_shortened"
+for _id in (
+    "EX_hammer_curls_dumbbell",
+    "EX_hammer_cable_curls",
+    "EX_barbell_reverse_curls",
+):
+    MOVEMENT_PATTERN[_id] = "brachialis"
 
 ANCHOR_RE = re.compile(r"^(barbell bench press|barbell overhead press|barbell rows?|lat pulldown|"
                        r"weighted pull-ups.*|romanian deadlift \(lh\)|back squat)$", re.I)
@@ -467,7 +522,7 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
             "Gym_Bound": gb, "Assisted_OK": asst, "Is_Anchor": anchor,
             "Has_E1rm": anchor and not re.match(r"lat pulldown", e["canonical"], re.I),
             "Rep_Min": "", "Rep_Max": "", "Plate_Step_Kg": "", "Unilateral": bool(UNILATERAL_RE.search(e["canonical"])),
-            "Superset_Eligible": "", "Stretch_Variant": "", "Pull_Pattern": PULL_PATTERN.get(eid, ""), "Overhead_Triceps": eid in OVERHEAD_TRICEPS or "", "Mapping_Status": status, "Mapping_Candidate": "",
+            "Superset_Eligible": "", "Stretch_Variant": "", "Movement_Pattern": MOVEMENT_PATTERN.get(eid, ""), "Mapping_Status": status, "Mapping_Candidate": "",
             "Typed_As": "" if m else e["canonical"], "Created_At": import_ts, "Created_By": "migration", "Rev": 1})
         if m:
             for role, muscle_groups in (("direct", m[0]), ("indirect", m[1])):
@@ -898,10 +953,10 @@ def write_outputs(result, out):
 
 
 def stale_pattern_ids(ex_rows):
-    """A6: an id merge/rename must not silently drop the pull-pattern / overhead-triceps attribute."""
-    stale = sorted((set(PULL_PATTERN) | OVERHEAD_TRICEPS) - {r["Exercise_ID"] for r in ex_rows})
+    """A6/D115: an id merge/rename must not silently drop the Movement_Pattern attribute."""
+    stale = sorted(set(MOVEMENT_PATTERN) - {r["Exercise_ID"] for r in ex_rows})
     if stale:
-        raise ValueError("PULL_PATTERN/OVERHEAD_TRICEPS: not a final Exercise_ID: %s" % ", ".join(stale))
+        raise ValueError("MOVEMENT_PATTERN: not a final Exercise_ID: %s" % ", ".join(stale))
 
 
 def run(root=ROOT, out=None):

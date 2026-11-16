@@ -101,8 +101,7 @@ var AgentsCore = (function () {
       };
       if (r.Gym_Bound !== undefined && r.Gym_Bound !== '') map[String(r.Exercise_ID)].Gym_Bound = truthy(r.Gym_Bound); // D68: machine/cable loads are per gym
       if (Number(r.Plate_Step_Kg) > 0) map[String(r.Exercise_ID)].Plate_Step_Kg = Number(r.Plate_Step_Kg);
-      if (r.Pull_Pattern) map[String(r.Exercise_ID)].Pull_Pattern = String(r.Pull_Pattern); // A6: validatePlan's pull-direction warning
-      if (truthy(r.Overhead_Triceps)) map[String(r.Exercise_ID)].Overhead_Triceps = true;
+      if (r.Movement_Pattern) map[String(r.Exercise_ID)].Movement_Pattern = String(r.Movement_Pattern); // D115: validatePlan's pull-direction / overhead-triceps warnings
     });
     (muscles || []).forEach(function (m) {
       var e = map[String(m.Exercise_ID)];

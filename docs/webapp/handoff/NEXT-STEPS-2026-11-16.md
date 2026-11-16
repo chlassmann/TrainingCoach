@@ -4,9 +4,9 @@ Master contains packages A/C/D, B and the pitfall guards. None of it is live yet
 
 ## 1. Live sheet: new columns (before uploading code)
 The import never changes existing headers, so this is manual.
-1. **Exercises:** `runner-acd-user-checks.md` A-1, steps 1-3. Insert `Pull_Pattern` and `Overhead_Triceps` before `Rev`, then fill in the listed IDs.
-2. **PlanSessions:** `runner-acd-user-checks.md` D-1, steps 1-2. Insert `Cue` before `Rev`, then split the notes per row as listed in `runner-acd-cue-review.md`.
-3. **BodyMetrics:** `body-import-user-checks.md` section 1. Add headers Q1..V1 (`Days_Json` ... `Body_Fat_Pct_Avg`) and format column S as plain text.
+1. **Exercises:** `runner-acd-user-checks.md` A-1, steps 1-3. Insert the single column `Movement_Pattern` before `Rev` and fill it from `upload/exercises_movement_pattern.tsv` (D115, replaces the two D112 columns).
+2. **PlanSessions:** `runner-acd-user-checks.md` D-1, steps 1-2. Insert `Cue` before `Rev`, then fill `Cue` and `Notes` from `upload/plansessions_cue.tsv` with the formulas in the check file.
+3. **BodyMetrics:** `body-import-user-checks.md` section 1. Paste `upload/bodymetrics_headers_Q1.tsv` into `Q1` (headers `Days_Json` ... `Body_Fat_Pct_Avg`) and format column S as plain text.
 
 ## 2. Build and upload the whole bundle
 ```

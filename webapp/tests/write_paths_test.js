@@ -37,6 +37,13 @@ for (const f of files) {
 for (const f of Object.keys(REGISTERED)) if (!files.includes(f)) problems.push(f + ': registered but missing');
 assert.deepStrictEqual(problems, [], problems.join('\n'));
 
+// kit writer (schema/migrateLive.js, run by hand in the throwaway Apps Script project): seed-made values, formula characters refused by formulaUnsafe_
+{
+  const src = fs.readFileSync(path.join(__dirname, '..', 'schema', 'migrateLive.js'), 'utf8');
+  assert.strictEqual(countWrites(src), 3, 'schema/migrateLive.js: write sites changed; review formulaUnsafe_ coverage, then update this count');
+  assert.ok(src.includes('formulaUnsafe_'), 'schema/migrateLive.js must refuse formula characters');
+}
+
 // the detector itself: a planted write site is counted
 assert.strictEqual(countWrites('sh.getRange(1,1).setValue(x); Api_append_(sh, rows, "T");'), 2);
 assert.strictEqual(countWrites('var y = 1;'), 0);

@@ -96,8 +96,7 @@ Purpose: catalog; the only place deciding gym-bound vs free (D10); replaces name
 | Mapping_Candidate | id | no | `EX_cable_fly` | embedding suggestion awaiting confirm; confirming writes a TAB-30 row (`Source=user`) |
 | Typed_As | text | no | `Seilzug Flys schräg` | first free-text entry (names are matched through TAB-30, never by substring) |
 | Created_At / Created_By | ts / enum(seed\|user\|migration) | yes | | |
-| Pull_Pattern | enum(vertical\|horizontal) | no | `vertical` | D112: pull direction for the week validator's soft warning; seeded from explicit ids, empty = none |
-| Overhead_Triceps | bool | no | TRUE | D112: overhead triceps exercise (week validator warning) |
+| Movement_Pattern | enum(vertical_pull\|horizontal_pull\|vertical_push\|horizontal_push\|triceps_overhead\|triceps_pushdown\|biceps_lengthened\|biceps_shortened\|brachialis) | no | `vertical_pull` | D115 (replaces D112's Pull_Pattern/Overhead_Triceps): one movement pattern per exercise, seeded from explicit ids, empty = untagged (ambiguous). The week validator warns only about vertical_pull, horizontal_pull and triceps_overhead; the other values are tags |
 ### TAB-06 ExerciseMuscle
 Purpose: muscle mapping, one row per exercise and muscle (single volume source with the `muscle_map.md` counting rule). Kind S.
 | Column | Type | Req | Example | Note |
