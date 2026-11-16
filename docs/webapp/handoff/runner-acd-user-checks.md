@@ -39,6 +39,7 @@ Everything here is only provable in the live sheet / Apps Script / on the phone.
 **D-2. Upload the complete `webapp/dist/*.gs` bundle** (never partial). `Api_plan.gs` hands PlanSessions rows to the planner as whole header-keyed objects (checked by reading, not run in Apps Script), so `Cue` needs no code change there; without D-1 the runner simply shows no cue.
 
 **D-3. Phone, runner:**
-- An exercise with a cue (e.g. Seated Cable Row) shows the cue line under the name; the internal note is only behind the collapsed "Interne Notiz".
+- An exercise with a cue (e.g. Seated Cable Row) shows the cue line under the name; the internal note is only behind the collapsed "Interne Notiz". On a superset the cue line names its part ("Seated Row: Volle Dehnung vorn | Face Pull: …").
 - Superset: log all rounds of A2 (fewer sets than A1), then A1 continues alone: the card says "Runde n · nur A1", logging saves only that part.
 - "Satz + A1" / "Satz + A2" add one extra set to that part only (row text "solo A2"); "Runde +" adds a full round. Reload mid-session: rows and solo state persist.
+- "Training abschließen": "x von y geplanten Sätzen" counts sets per part (a full superset round = 2, a solo round = 1).

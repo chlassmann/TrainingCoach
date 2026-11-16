@@ -93,7 +93,15 @@ test('D 2.1 template Cue reaches the plan as `cue`; Notes stay the internal `not
   const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t }), params);
   const single = r.plan.exercises.find((/** @type {any} */ e) => e.kind === 'single'); const ss = r.plan.exercises.find((/** @type {any} */ e) => e.kind === 'superset');
   assert.strictEqual(single.cue, 'volle Dehnung'); assert.strictEqual(single.note, 'intern 0');
-  assert.strictEqual(ss.cue, 'Rücken gerade'); assert.ok(ss.note.includes('intern 1'));
+  assert.ok(ss.cue.endsWith('Rücken gerade') && ss.cue.length > 'Rücken gerade'.length, 'a superset cue names its part'); assert.ok(ss.note.includes('intern 1'));
+});
+test('D 2.1 review: a superset cue says which part it belongs to (two cued parts are not ambiguous)', () => {
+  const t = tpl('Pull', 'GYM_elz', [['EX_seated_row', 3, 'A'], ['EX_biceps_curl', 3, 'A']]).map((r, i) => Object.assign(r, { Cue: i === 0 ? 'Dehnung vorn' : 'Pause oben' }));
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t }), params);
+  const ss = r.plan.exercises.find((/** @type {any} */ e) => e.kind === 'superset');
+  const [p0, p1] = ss.parts.map((/** @type {any} */ p) => p.name);
+  const segs = ss.cue.split(' | ');
+  assert.strictEqual(segs.length, 2); assert.ok(segs.some((/** @type {string} */ x) => x === p0 + ': Dehnung vorn')); assert.ok(segs.some((/** @type {string} */ x) => x === p1 + ': Pause oben'));
 });
 test('Sheraton Lower A: unavailable exercises are flagged, never dropped; swaps are derived proposals', () => {
   const r = PlanCore.planDay(input({}), params);

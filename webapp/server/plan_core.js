@@ -589,7 +589,7 @@ var PlanCore = (function () {
         rounds.push({ solo: inRound.length === 1 ? true : undefined, parts: inRound.map(function (m) { return { reps: repsOf(m, r) }; }) });
       }
       planEx.push({ kind: 'superset', slotId: 'slot_' + ord[0].pos, parts: ord.map(partOf), rounds: rounds, restSec: ord[0].restSec || undefined,
-        targetRir: ord[0].rir, region: regionOf(ord[0]), note: ord.map(function (m) { return m.note; }).filter(Boolean).join(' | '), cue: ord.map(function (m) { return m.cue; }).filter(Boolean).join(' | ') || undefined,
+        targetRir: ord[0].rir, region: regionOf(ord[0]), note: ord.map(function (m) { return m.note; }).filter(Boolean).join(' | '), cue: ord.filter(function (m) { return m.cue; }).map(function (m) { return m.e.name + ': ' + m.cue; }).join(' | ') || undefined, // names the part: one cue line under the whole superset
         unavailable: ord.some(function (m) { return m.unavailable; }) || undefined });
     });
     var plan = { sessionType: sessionType, gymId: input.gymId, date: date, timeBudgetMin: input.timeBudgetMin, exercises: planEx };

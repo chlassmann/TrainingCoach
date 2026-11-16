@@ -911,7 +911,7 @@ test('P6: finishSummary counts exercises and sets, names skipped exercises', () 
   logAll(m, 0); L.skipExercise(m.st, 1, m.deps);
   const sm = L.finishSummary(m.st);
   assert.strictEqual(sm.exTotal, 3); assert.strictEqual(sm.exDone, 1);
-  assert.strictEqual(sm.setsDone, exs[0].rows.length); assert.strictEqual(sm.setsPlanned, exs.reduce((n, e) => n + e.rows.filter((r) => !r.unplanned).length, 0));
+  assert.strictEqual(sm.setsDone, exs[0].rows.reduce((c, r) => c + L.usedCells(exs[0], r).length, 0)); assert.strictEqual(sm.setsPlanned, exs.reduce((n, e) => n + e.rows.filter((r) => !r.unplanned).reduce((c, r) => c + L.usedCells(e, r).length, 0), 0));
   assert.ok(sm.omitted.length >= 1);
   assert.ok(L.finishSummaryHtml(sm).includes('1/3 Übungen')); assert.ok(L.finishSummaryHtml(sm).includes('ausgelassen'));
 });
@@ -1072,6 +1072,19 @@ test('D 3.1 report counts a solo A2 set for A2 only', () => {
   L.addRow(st, 0, 1); const row = ex.rows[ex.rows.length - 1]; row.cells[1].rir = 1; row.cells[1].weightRaw = '15'; L.confirmRow(st, 0, m.deps);
   const rd = L.reportData(st, m.deps, Date.now()); const lat = rd.parts.find((p) => p.name === 'Seitheben'); const fly = rd.parts.find((p) => p.name === 'Fly');
   assert.ok(lat && fly); assert.strictEqual(lat.sets.length, 0); assert.strictEqual(fly.sets.length, 1);
+});
+test('D review: finishSummary counts sets per part (a solo round is 1 set, a full superset round 2); makeSuperset cue names its parts', () => {
+  const m = mkDeps(PROGBOOT); const st = L.buildState(SSPLAN, { gymId: 'gym100', timeBudgetMin: 60, date: '2026-11-10' }, m.deps); const ex = st.exercises[0];
+  const n0 = ex.rows.length; ex.rows.forEach((r) => { r.unplanned = false; });
+  assert.ok(L.addRow(st, 0, 1)); ex.rows[ex.rows.length - 1].unplanned = false; // a planned solo round (A2 only)
+  const planned = ex.rows.reduce((n, r) => n + L.usedCells(ex, r).length, 0);
+  assert.strictEqual(planned, n0 * 2 + 1, 'full rounds = 2 sets, the solo round = 1 (rows would say ' + ex.rows.length + ')');
+  assert.strictEqual(L.finishSummary(st).setsPlanned, planned);
+  ex.rows.forEach((r) => { r.status = 'done'; }); assert.strictEqual(L.finishSummary(st).setsDone, planned);
+  const k = fresh(null); L.addExercise(k.st, { name: 'Curl', sets: 3 }, k.deps);
+  const a = /** @type {any} */ (k.st.exercises[2]); const b = /** @type {any} */ (k.st.exercises[3]); a.cue = 'Dehnung unten'; b.cue = 'Ellbogen vorn';
+  const merged = /** @type {any} */ (L.makeSuperset(k.st, 2, 3, k.deps));
+  assert.ok(merged.cue.includes(merged.parts[0].name + ': ') && merged.cue.includes(merged.parts[1].name + ': '));
 });
 test('D 2.1 review: swapping an exercise drops its cue; merging two exercises into a superset keeps both cues', () => {
   const m = fresh(null); const ex = /** @type {any} */ (m.st.exercises[2]); ex.cue = '2 s Pause unten';
