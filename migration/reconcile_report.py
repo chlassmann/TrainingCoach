@@ -12,7 +12,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")  # project pitfall: Windows console encoding
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "fixtures" / "legacy-snapshot" / "tools"))
 import training_tools as tt  # noqa: E402
 
 OUT = HERE / "out"
@@ -157,8 +157,8 @@ def signoff(log_rows, sets, ex, sessions, flags):
 
 def main(out=OUT):
     out = Path(out)
-    log_rows = tt.read_log(ROOT / "data" / "training_log.csv")
-    with open(ROOT / "data" / "exercise_map.csv", encoding="utf-8", newline="") as f:
+    log_rows = tt.read_log(ROOT / "fixtures" / "legacy-snapshot" / "data" / "training_log.csv")
+    with open(ROOT / "fixtures" / "legacy-snapshot" / "data" / "exercise_map.csv", encoding="utf-8", newline="") as f:
         mp = list(csv.DictReader(f))
     sys.path.insert(0, str(HERE))
     import import_history as ih

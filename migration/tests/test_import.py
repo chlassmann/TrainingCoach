@@ -323,7 +323,7 @@ class TestImport(unittest.TestCase):
         The seed list migration/plan_exercises.csv must yield a mapped dumbbell Side-Delts exercise that the dumbbell-only rule does not scope."""
         with open(ih.HERE / "plan_exercises.csv", encoding="utf-8-sig", newline="") as f:
             names = [r["Name_Canonical"] for r in csv.DictReader(f) if r["Name_Canonical"].strip()]
-        with open(ih.HERE.parent / "data" / "exercise_map.csv", encoding="utf-8", newline="") as f:
+        with open(ih.HERE.parent / "fixtures" / "legacy-snapshot" / "data" / "exercise_map.csv", encoding="utf-8", newline="") as f:
             real_map = list(csv.DictReader(f))  # the real keyword map: the stub MAP has no lateral-raise keyword
         res = ih.build([tt.COLUMNS], [], real_map, extra_names=names)
         ex = {r["Exercise_ID"]: r for r in res["tabs"]["Exercises"]}

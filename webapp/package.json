@@ -9,7 +9,7 @@
     "build": "node build.mjs",
     "test:server": "node tests/server_core_test.js && node tests/menu_test.js",
     "test:bundle": "node tests/test_bundle.js && node tests/client_build.js",
-    "check:py": "python -I -m unittest discover -s ../tests && python -I -m unittest discover -s ../migration/tests",
+    "check:py": "python -I -m unittest discover -s ../migration/tests",
     "check": "npm run typecheck && npm run lint && npm test && npm run test:bundle && npm run test:server && npm run check:py"
   },
   "devDependencies": {

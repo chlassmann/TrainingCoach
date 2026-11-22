@@ -45,9 +45,9 @@ class TestAbsenceNeedsConfirmation(unittest.TestCase):
 
 FACTS = [
     # (doc, phrase that documents the fact, description, check(seed_result) -> bool)
-    ("data/preferences.md", "gym100 Limburg: Rack vorhanden", "Gyms.Has_Rack gym100 = TRUE",
+    ("fixtures/legacy-snapshot/data/preferences.md", "gym100 Limburg: Rack vorhanden", "Gyms.Has_Rack gym100 = TRUE",
      lambda tabs: {g["Gym_ID"]: g for g in tabs["Gyms"]}["GYM_gym100"]["Has_Rack"] == "TRUE"),
-    ("data/preferences.md", "keine Langhanteln", "GymEquipment Sheraton Barbell = no",
+    ("fixtures/legacy-snapshot/data/preferences.md", "keine Langhanteln", "GymEquipment Sheraton Barbell = no",
      lambda tabs: any(r["Gym_ID"] == "GYM_sheraton" and r["Generic_Name"] == "Barbell" and r["Present"] == "no" for r in ih.gym_equipment_rows())),
 ]
 
@@ -72,9 +72,9 @@ class TestDocumentedFactsAreSeeded(unittest.TestCase):
         self.assertEqual(fact_problems(FACTS, tabs, self.loader), [])
 
     def test_guard_detects_doc_seed_drift(self):
-        planted = [("data/preferences.md", "gym100 Limburg: Rack vorhanden", "rack", lambda tabs: False)]
+        planted = [("fixtures/legacy-snapshot/data/preferences.md", "gym100 Limburg: Rack vorhanden", "rack", lambda tabs: False)]
         self.assertTrue(fact_problems(planted, {}, self.loader))
-        gone = [("data/preferences.md", "dieser Satz steht nicht in der Doku", "x", lambda tabs: True)]
+        gone = [("fixtures/legacy-snapshot/data/preferences.md", "dieser Satz steht nicht in der Doku", "x", lambda tabs: True)]
         self.assertTrue(fact_problems(gone, {}, self.loader))
 
 

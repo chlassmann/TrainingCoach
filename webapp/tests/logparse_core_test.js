@@ -59,7 +59,7 @@ test('isoDate: TT.MM.JJJJ and ISO, calendar-valid only', () => {
 
 // ---------- parity with the Python oracle on the real inbox files ----------
 test('parity: JS parser vs tools/training_tools.py parse_markdown_table on a real processed log', () => {
-  const root = path.join(__dirname, '..', '..');
+  const root = path.join(__dirname, '..', '..', 'fixtures', 'legacy-snapshot');
   const dir = path.join(root, 'data', 'inbox', 'processed');
   const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /_log\.md$/.test(f)).sort() : [];
   const py = cp.spawnSync('python', ['-I', '-c', 'import sys; sys.exit(0)']);

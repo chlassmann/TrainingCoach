@@ -35,13 +35,13 @@ class TestRuleParamsSeed(unittest.TestCase):
         self.assertEqual(tt.MIN_WEIGHTS, 3)
 
     def test_calves_cap_matches_preferences(self):
-        text = (ROOT / "data" / "preferences.md").read_text(encoding="utf-8")
+        text = (ROOT / "fixtures" / "legacy-snapshot" / "data" / "preferences.md").read_text(encoding="utf-8")
         m = re.search(r"Calves: max\. (\d+) direkte", text)
         self.assertIsNotNone(m)
         self.assertEqual(params()[("cap.week.calves", "Calves")], int(m.group(1)))
 
     def test_time_caps_and_backoff_match_claude_md(self):
-        text = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+        text = (ROOT / "fixtures" / "legacy-snapshot" / "CLAUDE.md").read_text(encoding="utf-8")
         self.assertIn("Mo–Fr 60 Min, Sa/So 75 Min", text)
         p = params()
         self.assertEqual((p[("time.cap.weekday", "global")], p[("time.cap.weekend", "global")]), (60, 75))
@@ -112,8 +112,8 @@ class TestReconcileReport(unittest.TestCase):
         import reconcile_report as rr, tempfile, csv
         out = Path(tempfile.mkdtemp())
         ih.run(out=out)
-        log = tt.read_log(ROOT / "data" / "training_log.csv")
-        with open(ROOT / "data" / "exercise_map.csv", encoding="utf-8", newline="") as f:
+        log = tt.read_log(ROOT / "fixtures" / "legacy-snapshot" / "data" / "training_log.csv")
+        with open(ROOT / "fixtures" / "legacy-snapshot" / "data" / "exercise_map.csv", encoding="utf-8", newline="") as f:
             mapping = ih.mapping_from_rows(list(csv.DictReader(f)))
         sets, em, ses = rr.read("Sets", out), rr.read("ExerciseMuscle", out), rr.read("Sessions", out)
         self.assertEqual(rr.volume_check(log, sets, em, mapping)[1], [])

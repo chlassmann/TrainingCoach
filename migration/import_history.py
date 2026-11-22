@@ -20,7 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 # `python -I` drops the script directory and PYTHONPATH from sys.path: add tools/ explicitly.
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "fixtures" / "legacy-snapshot" / "tools"))
 sys.path.insert(0, str(HERE))
 import training_tools as tt  # noqa: E402  (legacy matcher, not modified)
 import seed_rules  # noqa: E402
@@ -961,10 +961,10 @@ def stale_pattern_ids(ex_rows):
 
 def run(root=ROOT, out=None):
     root = Path(root)
-    log_rows = tt.read_log(root / "data" / "training_log.csv")
-    with open(root / "data" / "body_metrics.csv", encoding="utf-8", newline="") as f:
+    log_rows = tt.read_log(root / "fixtures" / "legacy-snapshot" / "data" / "training_log.csv")
+    with open(root / "fixtures" / "legacy-snapshot" / "data" / "body_metrics.csv", encoding="utf-8", newline="") as f:
         body = list(csv.DictReader(f))
-    with open(root / "data" / "exercise_map.csv", encoding="utf-8", newline="") as f:
+    with open(root / "fixtures" / "legacy-snapshot" / "data" / "exercise_map.csv", encoding="utf-8", newline="") as f:
         mp = list(csv.DictReader(f))
     mpath = root / "migration" / "merges.csv"
     merges = []

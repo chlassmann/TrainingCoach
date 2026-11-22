@@ -18,7 +18,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "fixtures" / "legacy-snapshot" / "tools"))
 sys.path.insert(0, str(HERE))
 import import_history as ih  # noqa: E402
 from classify_notes import split_note  # noqa: E402
@@ -26,7 +26,7 @@ from classify_notes import split_note  # noqa: E402
 IMPORT_TS = ih.IMPORT_TS
 HORIZON_ID = "HZ_tpl_20261110"
 HORIZON_FROM, HORIZON_TO = "2026-11-10", "2026-11-19"
-PLAN_MD = "data/plan_horizon.md"
+PLAN_MD = "fixtures/legacy-snapshot/data/plan_horizon.md"
 
 # key -> template definition. Date/Gym_Confirmed follow the Block-Woche 5/6 tables of plan_horizon.md (Nutzerangaben 08.11.);
 # a template whose gym is not the planned gym of that date is Gym_Confirmed FALSE. est: fallback if the text has no "geschätzt ~N Min".

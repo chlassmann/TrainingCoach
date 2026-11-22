@@ -179,7 +179,7 @@ class TestPlanImport(unittest.TestCase):
         # None = template embedded in import_plan.py (Elz Legs A exists only as prose); every file source must be plan_horizon.md
         self.assertLessEqual({s["file"] for s in ip.SOURCES}, {ip.PLAN_MD, None})
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as out:
-            (Path(root) / "data").mkdir()
+            (Path(root) / ip.PLAN_MD).parent.mkdir(parents=True)
             shutil.copy(ROOT / ip.PLAN_MD, Path(root) / ip.PLAN_MD)
             res = ip.run(root=root, out=out, seed_dir=self.b["out"])
             self.assertEqual(len(res["PlanSessions"]), len(self.items))
@@ -209,7 +209,7 @@ class TestSheratonEquipmentSeed(unittest.TestCase):
         return [r for r in ih.gym_equipment_rows() if r["Gym_ID"] == "GYM_sheraton"]
 
     def test_sheraton_absent_facts_match_preferences(self):
-        text = (ROOT / "data" / "preferences.md").read_text(encoding="utf-8")
+        text = (ROOT / "fixtures" / "legacy-snapshot" / "data" / "preferences.md").read_text(encoding="utf-8")
         self.assertRegex(text, r"Sheraton Frankfurt \(Hotel\): keine Langhanteln, keine Beinbeugermaschine, keine Beinstrecker-Maschine, kein Hip-Thrust-Ger")
         absent = {r["Generic_Name"] for r in self.rows() if r["Present"] == "no"}
         self.assertEqual(absent, {"Barbell", "Leg Curl", "Leg Extension", "Hip Thrust", "EX_nordic_curl_assistiert", "EX_hamstring_slider_handtuch"})

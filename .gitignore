@@ -1,19 +1,8 @@
-# Einmalige Quelldateien der Migration - bereits nach data/archive bzw. data/profile.md übernommen
-/Trainingsplan 2.xlsx
-/handoff-metabolism.md
-
 # Lokale, sessionspezifische Berechtigungen
 .claude/settings.local.json
 
-# Laufzeitdateien des Log-Watchers (tools/watch_copilot_logs.ps1)
-data/inbox/watch.log
-data/inbox/watch.log.old
-data/inbox/.watch.lock
-# Log des ereignisgesteuerten Starters (tools/watch_copilot_logs_events.ps1)
-data/inbox/watcher.log
-data/inbox/watcher.log.old
-
-# Python-Bytecode der Helfer/Tests
+# Python-Bytecode, Abhängigkeiten, Seeds (per import_history.py erzeugt)
 __pycache__/
+node_modules/
 migration/out/
 webapp/.clasp.json
