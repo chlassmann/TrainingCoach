@@ -1406,7 +1406,8 @@
       "nightly_explain",
       "backup_export",
       "eval_run",
-      "screenshot_extract"
+      "screenshot_extract",
+      "post_review"
      ]
     },
     {

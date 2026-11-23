@@ -490,8 +490,15 @@ var ReviewCore = (function () {
     return /^[A-Za-z0-9_.:-]{1,50}$/.test(id) ? 'fl08-' + id : '';
   }
 
+  /** E-7: one post_review job per finished session (idempotent), same key pattern as fl08Key. */
+  /** @param {any} sessionId @returns {string} */
+  function postReviewKey(sessionId) {
+    var id = String(sessionId || '');
+    return /^[A-Za-z0-9_.:-]{1,50}$/.test(id) ? 'postrev-' + id : '';
+  }
+
   return {
-    SPLIT: SPLIT, fl08Key: fl08Key, TASK_REVIEW: TASK_REVIEW, TASK_WEEKLY: TASK_WEEKLY, REVIEW_SCHEMA: REVIEW_SCHEMA, WEEKLY_SCHEMA: WEEKLY_SCHEMA, CLIENT_JOB_TYPES: CLIENT_JOB_TYPES,
+    SPLIT: SPLIT, fl08Key: fl08Key, postReviewKey: postReviewKey, TASK_REVIEW: TASK_REVIEW, TASK_WEEKLY: TASK_WEEKLY, REVIEW_SCHEMA: REVIEW_SCHEMA, WEEKLY_SCHEMA: WEEKLY_SCHEMA, CLIENT_JOB_TYPES: CLIENT_JOB_TYPES,
     nextTrainingDay: nextTrainingDay, horizonDays: horizonDays, weekStartOf: weekStartOf, reviewState: reviewState, parseProposal: parseProposal, buildReviewMessages: buildReviewMessages,
     checkReview: checkReview, executePlanReview: executePlanReview, buildDeloadProposal: buildDeloadProposal, deloadSignals: deloadSignals, buildWeeklyMessages: buildWeeklyMessages,
     untraceableNumbers: untraceableNumbers, buildWeeklyTables: buildWeeklyTables, buildWeeklyReport: buildWeeklyReport, pickLastLoads: pickLastLoads, resolveOpId: resolveOpId, sanitizeEnqueue: sanitizeEnqueue, jobView: jobView, inboxView: inboxView

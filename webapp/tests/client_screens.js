@@ -492,7 +492,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     const cfgData = { config: {
       research_enabled: { value: 'FALSE', rev: 3 }, research_day: { value: '1', rev: 1 },
       plan_check_scopes: { value: '["consistency","sense","rule_conformity"]', rev: 2 },
-      post_review_enabled: null, loadcheck_llm: null, review_reminder: { value: 'TRUE', rev: 1 } } };
+      post_review_enabled: null, post_review_notify: null, loadcheck_llm: null, review_reminder: { value: 'TRUE', rev: 1 } } };
     const root = new El('div');
     const ctx = {
       root, queue: { enqueue: () => ({ opId: 'x' }), pending: () => 0, rejected: () => [] }, kick: () => Promise.resolve(),

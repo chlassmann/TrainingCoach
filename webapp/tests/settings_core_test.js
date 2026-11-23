@@ -20,10 +20,10 @@ const HEADER = ['Key', 'Value', 'Type', 'Description', 'Updated_At', 'Rev'];
 /** @param {string} k @param {string} v @param {string=} rev @returns {any[]} */
 const cfgRow = (k, v, rev) => [k, v, 'bool', '', '', rev || '1'];
 
-test('TRIGGER_KEYS: exactly the six E-8 keys with their Config.Type enum values (int|num|text|bool|json from TAB-01)', () => {
+test('TRIGGER_KEYS: exactly the seven E-8/E-7 keys with their Config.Type enum values (int|num|text|bool|json from TAB-01)', () => {
   const tabs = /** @type {any} */ (require('../schema/tabs.json')).tabs.find((/** @type {any} */ t) => t.tab === 'Config');
   const typeEnum = /** @type {any} */ (tabs.columns.find((/** @type {any} */ c) => c.name === 'Type')).enum;
-  assert.deepStrictEqual(Object.keys(SettingsCore.TRIGGER_KEYS).sort(), ['loadcheck_llm', 'plan_check_scopes', 'post_review_enabled', 'research_day', 'research_enabled', 'review_reminder']);
+  assert.deepStrictEqual(Object.keys(SettingsCore.TRIGGER_KEYS).sort(), ['loadcheck_llm', 'plan_check_scopes', 'post_review_enabled', 'post_review_notify', 'research_day', 'research_enabled', 'review_reminder']);
   for (const k of Object.keys(SettingsCore.TRIGGER_KEYS)) assert.ok(typeEnum.includes(SettingsCore.TRIGGER_KEYS[k].type), k + ': Type ' + SettingsCore.TRIGGER_KEYS[k].type + ' not in TAB-01 enum');
 });
 

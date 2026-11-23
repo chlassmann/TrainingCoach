@@ -1253,6 +1253,11 @@ var TcScreens = (function () {
           // set the current value on the select after build (fake DOM has no selectedIndex logic)
           var sel = trig[trig.length - 1].children[1];
           sel.value = String(val);
+        } else if (t.kind === 'enum') {
+          var curE = curVal(t.key, t.def);
+          trig.push(h('div', { style: 'margin:0 0 8px;' }, [h('div', { style: MUTED + 'margin:0 0 4px;' }, t.label),
+            h('select', { style: 'min-height:44px;', disabled: !!E.saveBusy[t.key], onchange: function (/** @type {any} */ ev) { var v = ev.target.value; E.draft[t.key] = v; render(); saveConfigKey(t.key, v); } },
+              t.values.map(function (/** @type {any} */ o) { return h('option', { value: o.id, selected: curE === o.id ? '' : null }, o.de); }))]));
         } else if (t.kind === 'scopes') {
           var cur = TS.scopesOf(val);
           trig.push(h('div', { style: 'margin:0 0 8px;' }, [h('div', { style: MUTED + 'margin:0 0 4px;' }, t.label)].concat(t.scopes.map(function (/** @type {any} */ s) {

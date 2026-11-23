@@ -14,7 +14,7 @@ var SettingsCore = (function () {
 
   /**
    * Trigger keys of the Einstellungen card (E-8 part 1). type = the Config.Type enum value written into the row.
-   * @typedef {{type:string, label:string, def:string, min?:number, max?:number, scopes?:string[]}} TriggerKey
+   * @typedef {{type:string, label:string, def:string, min?:number, max?:number, scopes?:string[], values?:string[]}} TriggerKey
    * @type {Record<string, TriggerKey>}
    */
   var TRIGGER_KEYS = {
@@ -22,6 +22,7 @@ var SettingsCore = (function () {
     research_day: { type: 'int', label: 'Recherche am Monatstag', min: 1, max: 31, def: '1' },
     plan_check_scopes: { type: 'json', label: 'Plan-Prüfung (Umfang)', scopes: ['consistency', 'sense', 'rule_conformity'], def: '["consistency","sense","rule_conformity"]' },
     post_review_enabled: { type: 'bool', label: 'Nach-Einheit-Review', def: 'FALSE' },
+    post_review_notify: { type: 'text', label: 'Review-Benachrichtigung', values: ['banner', 'banner+mail'], def: 'banner+mail' }, // E-7 D141 (cell stores text, validated against values)
     loadcheck_llm: { type: 'bool', label: 'Last-Check mit Erklärung', def: 'FALSE' },
     review_reminder: { type: 'bool', label: 'Wochenreview-Erinnerung', def: 'TRUE' }
   };
@@ -70,6 +71,11 @@ var SettingsCore = (function () {
       var n = Number(s);
       if (!Number.isInteger(n) || n < lo || n > hi) return { ok: false, msg: spec.label + ': Wert muss zwischen ' + lo + ' und ' + hi + ' liegen.' };
       return { ok: true, value: String(n) };
+    }
+    if (spec.values) { // whitelist enum stored as text (TAB-01 Type stays 'text')
+      var ev = String(raw == null ? '' : raw).trim();
+      if ((spec.values || []).indexOf(ev) < 0) return { ok: false, msg: spec.label + ': unbekannter Wert "' + ev + '" (erlaubt: ' + (spec.values || []).join(', ') + ').' };
+      return { ok: true, value: ev };
     }
     // json list of scopes
     var arr = raw;

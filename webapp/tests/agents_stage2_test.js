@@ -541,7 +541,7 @@ test('FL-08 adapter: one fl08-<id> daily_plan job per finished session, date fro
   assert.strictEqual(logs.length, 3, 'garbage date, stale date and unknown session are logged, not thrown');
   calls.length = 0; reads = 0;
   ctx.ApiJobs_afterFinish_(['SES_X'], { SES_X: '2026-11-13' });
-  assert.strictEqual(reads, 0, 'date known from the batch: no extra Sessions read');
+  assert.strictEqual(reads, 1, 'date known from the batch: no Sessions read — only the single post_review_enabled Config read (E-7)');
   assert.strictEqual(calls.length, 1);
   assert.doesNotThrow(() => { ctx.Api_readTail_ = () => { throw new Error('boom'); }; ctx.ApiJobs_afterFinish_(['SES_A']); });
   assert.doesNotThrow(() => ctx.ApiJobs_afterFinish_([]));
