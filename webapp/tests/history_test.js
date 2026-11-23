@@ -246,7 +246,7 @@ const asObjects = (plan, tab) => (plan.appends[tab] || []).map((/** @type {any[]
     assert.strictEqual(findAll(root, (e) => e.tag === 'button' && /ändern/.test(e.attrs['aria-label'] || '') && e.attrs['aria-label'].includes('Squat')).length, 0, 'legacy has no edit button');
     click(root, 'Vorherige Woche'); await new Promise((r) => setTimeout(r, 5));
     assert.ok(calls.includes('api_weekHistory:2026-10-30'), 'week navigation reads the earlier week');
-    const small = findAll(root, (e) => e.tag === 'button' && !/min-height:(4[4-9]|[5-9]\d)px/.test(e.attrs.style || ''));
+    const small = findAll(root, (e) => e.tag === 'button' && !/min-height:(4[4-9]|[5-9]\d)px|min-height:var\(--tc-btn-min\)/.test(e.attrs.style || ''));
     assert.strictEqual(small.length, 0, 'all buttons >= 44 px');
   });
 
@@ -369,7 +369,7 @@ const asObjects = (plan, tab) => (plan.appends[tab] || []).map((/** @type {any[]
     D.click(root, 'kg'); assert.strictEqual(th('kg').attrs['aria-sort'], 'ascending'); assert.deepStrictEqual(kgs(), ['60', '62,5', '100']);
     D.click(root, 'kg'); assert.strictEqual(th('kg').attrs['aria-sort'], 'descending'); assert.deepStrictEqual(kgs(), ['100', '62,5', '60']);
     assert.ok(/[▲▼]/.test(th('kg').text), 'arrow in the header');
-    assert.strictEqual(findAll(root, (e) => e.tag === 'button' && !/min-height:(4[4-9]|[5-9]\d)px/.test(e.attrs.style || '')).length, 0, 'all buttons >= 44 px');
+    assert.strictEqual(findAll(root, (e) => e.tag === 'button' && !/min-height:(4[4-9]|[5-9]\d)px|min-height:var\(--tc-btn-min\)/.test(e.attrs.style || '')).length, 0, 'all buttons >= 44 px');
     const r2 = await boot({ view: 'tabelle' });
     assert.ok(findAll(r2, (e) => e.tag === 'th').length > 3, 'deep link view=tabelle opens the table');
   });

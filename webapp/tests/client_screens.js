@@ -290,7 +290,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.ok(root.text.includes('A2') && root.text.includes('Training starten'));
     click(root, 'Einstellungen'); assert.ok(root.text.includes('Offene Einträge') && root.text.includes('b1'));
     // targets: every button has min-height 44+ (builder style), tab bar present
-    const small = findAll(root, (e) => e.tag === 'button' && !/min-height:(4[4-9]|[5-9]\d)px/.test(e.attrs.style || ''));
+    const small = findAll(root, (e) => e.tag === 'button' && !/min-height:(4[4-9]|[5-9]\d)px|min-height:var\(--tc-btn-min\)/.test(e.attrs.style || ''));
     assert.strictEqual(small.length, 0, 'all buttons >= 44 px');
     // B1: with ctx.shotOwnsBody the Koerper tab is only a note (TcShot is the single writer), no form, no body_week op
     const root2 = new El('div'); const before = enq.length;
@@ -311,7 +311,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     /** @type {any} */ (TcScreens).showTab('koerper'); await new Promise((r) => setTimeout(r, 0));
     assert.strictEqual(findAll(root3, (e) => e.tag === 'input').length, 0, "the form is TcShot's, not drawn here");
     assert.ok(!/Abschnitt/.test(root3.text), 'no pointer note: the Körper tab itself holds the form');
-    assert.strictEqual(findAll(root3, (e) => e.tag === 'button' && !/min-height:(4[4-9]|[5-9]\d)px/.test(e.attrs.style || '')).length, 0, 'buttons >= 44 px');
+    assert.strictEqual(findAll(root3, (e) => e.tag === 'button' && !/min-height:(4[4-9]|[5-9]\d)px|min-height:var\(--tc-btn-min\)/.test(e.attrs.style || '')).length, 0, 'buttons >= 44 px');
     assert.strictEqual(enq.length, before3);
   });
 

@@ -21,7 +21,7 @@ var TcScreens = (function () {
   var MS_PER_DAY = 86400000;
   var BODY_DUE_DAYS = 8; // CLAUDE.md: "bodycheck meldet, wenn das Paket > 8 Tage fehlt"
   var STATUS_TEXT = { in_target: 'im Ziel', acceptable: 'akzeptabel', below: 'unter dem Korridor', above: 'über dem Korridor', ok: 'ok', over_cap: 'Obergrenze überschritten' };
-  var STATUS_COLOR = { in_target: '#1f7a3a', acceptable: '#8a6100', below: '#a33', above: '#a33', ok: '#1f7a3a', over_cap: '#a33' };
+  var STATUS_COLOR = { in_target: 'var(--ok)', acceptable: 'var(--warn)', below: 'var(--bad)', above: 'var(--bad)', ok: 'var(--ok)', over_cap: 'var(--bad)' };
   var GROUP_NAMES = { Chest: 'Brust', Back: 'Rücken', 'Side Delts': 'Seitliche Schulter', 'Rear Delts': 'Hintere Schulter', Biceps: 'Bizeps', Triceps: 'Trizeps',
     Quads: 'Quadrizeps', Hamstrings: 'Beinbeuger', Glutes: 'Gesäß', Calves: 'Waden' };
 
@@ -477,10 +477,11 @@ var TcScreens = (function () {
     list.forEach(function (/** @type {any} */ c) { if (c == null || c === false) return; el.appendChild(typeof c === 'string' || typeof c === 'number' ? doc.createTextNode(String(c)) : c); });
     return el;
   }
-  var BTN = 'min-height:48px;min-width:48px;font-size:17px;padding:10px 14px;border-radius:10px;border:1px solid #6c757d;background:#fff;color:#101418;';
-  var BTN_ON = 'min-height:48px;min-width:48px;font-size:17px;padding:10px 14px;border-radius:10px;border:2px solid #101418;background:#101418;color:#fff;font-weight:700;';
-  var CARD = 'background:#fff;border:1px solid #B9C0C6;border-radius:12px;padding:12px;margin:0 0 10px;';
-  var MUTED = 'color:#47515A;font-size:14px;';
+  /* E-8 Darstellung (D136): shared inline styles read the theme/size CSS vars — hardcoded colors here would override them */
+  var BTN = 'min-height:var(--tc-btn-min);min-width:48px;font-size:var(--tc-font);padding:10px 14px;border-radius:10px;border:1px solid var(--ln);background:var(--card);color:var(--ink);';
+  var BTN_ON = 'min-height:var(--tc-btn-min);min-width:48px;font-size:var(--tc-font);padding:10px 14px;border-radius:10px;border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:700;';
+  var CARD = 'background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:12px;margin:0 0 10px;';
+  var MUTED = 'color:var(--mu);font-size:14px;';
 
   // ---------------- module ----------------
   /** @param {any} ctx */
@@ -570,18 +571,18 @@ var TcScreens = (function () {
       var scaleMax = Math.max(24, g.frac + 2, g.cap != null ? g.cap + 2 : 0);
       var pct = function (/** @type {number} */ v) { return Math.min(100, Math.max(0, (v / scaleMax) * 100)).toFixed(1) + '%'; };
       var c = g.corridor;
-      var track = h('div', { style: 'position:relative;height:14px;background:#eceff4;border-radius:7px;overflow:hidden;', 'aria-hidden': 'true' }, [
+      var track = h('div', { style: 'position:relative;height:14px;background:var(--card2);border-radius:7px;overflow:hidden;', 'aria-hidden': 'true' }, [
         c ? h('div', { style: 'position:absolute;top:0;bottom:0;left:' + pct(c[0]) + ';width:calc(' + pct(c[3]) + ' - ' + pct(c[0]) + ');background:#f3e4b5;' }) : null,
         c ? h('div', { style: 'position:absolute;top:0;bottom:0;left:' + pct(c[1]) + ';width:calc(' + pct(c[2]) + ' - ' + pct(c[1]) + ');background:#bfe3c8;' }) : null,
-        g.cap != null ? h('div', { style: 'position:absolute;top:0;bottom:0;left:' + pct(g.cap) + ';width:2px;background:#a33;' }) : null,
-        h('div', { style: 'position:absolute;top:3px;bottom:3px;left:0;width:' + pct(g.frac) + ';background:' + (/** @type {Record<string,string>} */ (STATUS_COLOR)[g.status] || '#1a4fa0') + ';border-radius:4px;' }),
+        g.cap != null ? h('div', { style: 'position:absolute;top:0;bottom:0;left:' + pct(g.cap) + ';width:2px;background:var(--bad);' }) : null,
+        h('div', { style: 'position:absolute;top:3px;bottom:3px;left:0;width:' + pct(g.frac) + ';background:' + (/** @type {Record<string,string>} */ (STATUS_COLOR)[g.status] || 'var(--info)') + ';border-radius:4px;' }),
       ]);
       var target = g.cap != null ? 'Obergrenze ' + fmtNum(g.cap) : (c ? 'Ziel ' + c[1] + '–' + c[2] + ', akzeptabel ' + c[0] + '–' + c[3] : '');
       var statusTxt = /** @type {Record<string,string>} */ (STATUS_TEXT)[g.status] || g.status;
       return h('div', { style: 'margin:0 0 12px;', role: 'group', 'aria-label': g.name + ' ' + fmtNum(g.frac) + ' Sätze, ' + statusTxt }, [
         h('div', { style: 'display:flex;justify-content:space-between;align-items:baseline;gap:8px;' }, [
           h('strong', null, g.name),
-          h('span', { style: 'font-weight:600;color:' + (/** @type {Record<string,string>} */ (STATUS_COLOR)[g.status] || '#111') + ';' }, fmtNum(g.frac) + ' · ' + statusTxt),
+          h('span', { style: 'font-weight:600;color:' + (/** @type {Record<string,string>} */ (STATUS_COLOR)[g.status] || 'var(--ink)') + ';' }, fmtNum(g.frac) + ' · ' + statusTxt),
         ]),
         track,
         target ? h('div', { style: MUTED }, target + (g.sessionMax ? ' · max. ' + fmtNum(g.sessionMax) + ' pro Einheit' : '')) : null,
@@ -593,7 +594,7 @@ var TcScreens = (function () {
       if (!d || !d.unmappedCount) return null;
       var n = d.unmappedCount;
       var names = (d.unmapped || []).slice(0, 5).map(function (/** @type {any} */ u) { return typeof u === 'string' ? u : (u && (u.text || u.exerciseRef)) || ''; }).filter(Boolean).join(', ');
-      return h('div', { style: 'background:#fff1d6;border-radius:8px;padding:10px 12px;margin:0 0 10px;', role: 'status' }, [
+      return h('div', { style: 'background:var(--amber-bg);border-radius:8px;padding:10px 12px;margin:0 0 10px;', role: 'status' }, [
         n + (n === 1 ? ' Übung ist nicht zugeordnet und zählt noch nicht.' : ' Übungen sind nicht zugeordnet und zählen noch nicht.'),
         names ? h('div', { style: MUTED }, names) : null,
       ]);
@@ -636,7 +637,7 @@ var TcScreens = (function () {
       }
       // body package due
       var due = bodyDue();
-      if (due) kids.push(h('div', { style: 'background:#e8eef8;border-radius:8px;padding:10px 12px;margin:0 0 10px;' }, [due + ' ', h('button', { type: 'button', style: BTN, onclick: function () { setTab('koerper'); } }, 'Zum Körperpaket')]));
+      if (due) kids.push(h('div', { style: 'background:var(--info-bg);border-radius:8px;padding:10px 12px;margin:0 0 10px;' }, [due + ' ', h('button', { type: 'button', style: BTN, onclick: function () { setTab('koerper'); } }, 'Zum Körperpaket')]));
       return kids;
     }
     /** @returns {string} text if the body package is overdue, else '' */
@@ -660,7 +661,7 @@ var TcScreens = (function () {
         var eff = readinessEffect({ sleep: r.sleep, energy: r.energy });
         return card('Bereitschaft', [h('p', { style: 'margin:0 0 6px;font-size:20px;font-weight:700;' }, r.sleep + r.energy + (r.flag ? '!' : '')),
           eff ? note(eff) : null,
-          r.flag ? note('Du hast "!" gemeldet: Es folgen die Sicherheitsfragen. Bis dahin keine Progression, nur schmerzfreie Übungen.', '#a33') : null,
+          r.flag ? note('Du hast "!" gemeldet: Es folgen die Sicherheitsfragen. Bis dahin keine Progression, nur schmerzfreie Übungen.', 'var(--bad)') : null,
           note('Gespeichert' + (ctx.queue && ctx.queue.pending() > 0 ? ' (noch in der Warteschlange)' : '') + '.'),
           h('button', { type: 'button', style: r.flag ? BTN : BTN_ON, disabled: !!r.flag, onclick: startSession }, 'Training starten')]);
       }
@@ -701,26 +702,26 @@ var TcScreens = (function () {
     /** MIG-43: the proposal inbox card(s) of the Woche tab. Buttons come from item.decide (server): reject/report never offer accept. @returns {Array<any>} */
     function inboxCards() {
       var kids = [];
-      if (st.inboxErr) kids.push(note(st.inboxErr, '#a33'));
+      if (st.inboxErr) kids.push(note(st.inboxErr, 'var(--bad)'));
       var items = st.inbox || [];
       if (!items.length) { if (st.decideLast) kids.push(h('p', { style: 'margin:6px 0;font-weight:600;color:#1a4fa0;', role: 'status' }, st.decideLast)); if (st.inboxErr) kids.push(card('Handlungsbedarf', [note('Unbekannt: Die Vorschläge konnten nicht geladen werden.')])); return kids; }
       var doneRaw = lsJson(LS_DONE); var done = /** @type {string[]} */ (Array.isArray(doneRaw) ? doneRaw : []);
       var acts = inboxActions(items, done);
       if (st.decideLast) kids.push(h('p', { style: 'margin:6px 0;font-weight:600;color:#1a4fa0;', role: 'status' }, st.decideLast)); // the decided item has left the list: the answer is shown above it
       kids.push(card('Handlungsbedarf', acts.length ? acts.map(function (a) {
-        return h('div', { style: 'display:flex;gap:8px;align-items:center;justify-content:space-between;margin:4px 0;' }, [h('span', { style: 'font-weight:600;color:#8a6100;' }, a.text),
+        return h('div', { style: 'display:flex;gap:8px;align-items:center;justify-content:space-between;margin:4px 0;' }, [h('span', { style: 'font-weight:600;color:var(--warn);' }, a.text),
           a.key ? h('button', { type: 'button', style: BTN, 'aria-label': 'Als erledigt markieren', onclick: function () { done.push(/** @type {string} */ (a.key)); try { ctx.lsSet(LS_DONE, JSON.stringify(done.slice(-50))); } catch { /* storage blocked: hidden until the next reload */ } render(); } }, 'Erledigt') : null]);
       }) : [note('Nichts zu tun.')]));
       var list = items.map(function (/** @type {any} */ it) {
         var m = inboxModel(it);
-        return h('div', { style: 'border-top:1px solid #dde1e5;padding:8px 0;', role: 'group', 'aria-label': m.title }, [
+        return h('div', { style: 'border-top:1px solid var(--ln);padding:8px 0;', role: 'group', 'aria-label': m.title }, [
           h('strong', null, m.title),
           m.summary ? note(m.summary) : null,
           m.reviewLine ? h('p', { style: 'margin:6px 0;font-weight:600;' }, m.reviewLine) : null,
           m.reviewNote ? note(m.reviewNote) : null
         ].concat(m.findings.map(function (/** @type {string} */ f) { return h('p', { style: 'margin:4px 0;' }, f); }),
-          m.warnings.map(function (/** @type {string} */ w) { return note(w, '#8a6100'); }),
-          [m.replanLine ? note(m.replanLine, '#1a4fa0') : null],
+          m.warnings.map(function (/** @type {string} */ w) { return note(w, 'var(--warn)'); }),
+          [m.replanLine ? note(m.replanLine, 'var(--info)') : null],
           m.reportLines.map(function (/** @type {string} */ l) { return h('p', { style: 'margin:4px 0;' }, l); }),
           [m.acceptLine ? note(m.acceptLine) : null],
           [it.deferred ? note('Auf später verschoben.') : null],
@@ -738,9 +739,9 @@ var TcScreens = (function () {
       var head = d ? 'Woche ' + deDate(d.weekStart) + ' – ' + deDate(d.weekEnd) : 'Woche';
       kids.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px;' }, [
         h('strong', null, head), h('button', { type: 'button', style: BTN, onclick: function () { loadWeek(); } }, 'Aktualisieren')]));
-      if (st.weekErr) kids.push(note(st.weekErr, '#a33'));
+      if (st.weekErr) kids.push(note(st.weekErr, 'var(--bad)'));
       var pend = ctx.queue && ctx.queue.pending ? ctx.queue.pending() : 0;
-      if (pend > 0) kids.push(note(pend + ' Einträge sind noch nicht gesendet und fehlen in diesen Zahlen.', '#8a6100'));
+      if (pend > 0) kids.push(note(pend + ' Einträge sind noch nicht gesendet und fehlen in diesen Zahlen.', 'var(--warn)'));
       if (!d) { kids.push(card('', [note('Keine Daten vorhanden. Mit Verbindung "Aktualisieren" tippen.')])); inboxCards().forEach(function (n) { kids.push(n); }); return kids; }
       var hint = unmappedHint(d); if (hint) kids.push(hint);
       kids.push(card('Sätze je Muskelgruppe (Fr–Do)', (d.groups || []).map(groupRow).concat([
@@ -780,10 +781,10 @@ var TcScreens = (function () {
     function trendKids() {
       var t = st.trend, kids = /** @type {any[]} */ ([]);
       if (t.state === '') loadTrend(t.ex);
-      if (t.err) kids.push(note(t.err, '#a33'), h('button', { type: 'button', style: BTN, onclick: function () { loadTrend(t.ex); render(); } }, 'Erneut laden'));
+      if (t.err) kids.push(note(t.err, 'var(--bad)'), h('button', { type: 'button', style: BTN, onclick: function () { loadTrend(t.ex); render(); } }, 'Erneut laden'));
       if (!t.data) { if (!t.err) kids.push(note('Lade …')); return kids; }
       var d = t.data, C = /** @type {any} */ (globalThis).TcChart, doc = /** @type {any} */ (globalThis).document;
-      kids.push(h('select', { 'aria-label': 'Übung', style: 'min-height:44px;font-size:17px;padding:4px 8px;width:100%;margin:0 0 8px;', onchange: function (/** @type {any} */ ev) { t.ex = String(ev.target.value); t.data = null; loadTrend(t.ex); render(); } },
+      kids.push(h('select', { 'aria-label': 'Übung', style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;width:100%;margin:0 0 8px;', onchange: function (/** @type {any} */ ev) { t.ex = String(ev.target.value); t.data = null; loadTrend(t.ex); render(); } },
         (d.exercises || []).map(function (/** @type {any} */ e) { return h('option', { value: e.id, selected: e.id === d.exerciseId }, e.name + ' (' + e.n + ' Sätze)'); })));
       kids.push(h('div', { style: 'display:flex;gap:8px;margin:0 0 6px;' }, [[28, '4 Wochen'], [0, 'Alles']].map(function (/** @type {any} */ z) {
         var on = (st.chartDays || 0) === z[0];
@@ -812,12 +813,12 @@ var TcScreens = (function () {
       var e = st.hist.editing;
       var inp = function (/** @type {string} */ key, /** @type {string} */ label, /** @type {string} */ mode) {
         return h('label', { style: 'display:flex;flex-direction:column;font-size:14px;gap:2px;' }, [label,
-          h('input', { type: 'text', inputmode: mode, value: e.vals[key], 'aria-label': label + ' ' + ex.name, style: 'min-height:44px;font-size:17px;width:84px;padding:4px 8px;',
+          h('input', { type: 'text', inputmode: mode, value: e.vals[key], 'aria-label': label + ' ' + ex.name, style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);width:84px;padding:4px 8px;',
             oninput: function (/** @type {any} */ ev) { e.vals[key] = ev.target.value; } })]);
       };
-      return h('div', { style: 'margin:4px 0 8px;padding:8px;background:#f4f6fa;border-radius:8px;' }, [
+      return h('div', { style: 'margin:4px 0 8px;padding:8px;background:var(--card2);border-radius:8px;' }, [
         h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;' }, [inp('weight', 'Gewicht', 'decimal'), inp('reps', 'Wdh.', 'numeric'), inp('rir', 'RIR', 'decimal')]),
-        e.err ? note(e.err, '#a33') : null,
+        e.err ? note(e.err, 'var(--bad)') : null,
         h('div', { style: 'display:flex;gap:8px;margin-top:8px;' }, [
           h('button', { type: 'button', style: BTN_ON, onclick: function () { histSave(set); } }, 'Speichern'),
           h('button', { type: 'button', style: BTN, onclick: function () { st.hist.editing = null; render(); } }, 'Abbrechen')]),
@@ -913,17 +914,17 @@ var TcScreens = (function () {
       var bounds = retroDateBounds(today());
       var box = function (/** @type {string} */ label, /** @type {string} */ key, /** @type {string} */ mode, /** @type {number} */ w) {
         return h('label', { style: 'display:flex;flex-direction:column;font-size:14px;gap:2px;' }, [label,
-          h('input', { type: 'text', inputmode: mode, value: f[key], 'aria-label': label, style: 'min-height:44px;font-size:17px;width:' + w + 'px;padding:4px 8px;', oninput: function (/** @type {any} */ ev) { f[key] = ev.target.value; } })]);
+          h('input', { type: 'text', inputmode: mode, value: f[key], 'aria-label': label, style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);width:' + w + 'px;padding:4px 8px;', oninput: function (/** @type {any} */ ev) { f[key] = ev.target.value; } })]);
       };
       /** Dropdown: opts = [value,label]; onchange gets the chosen value. */
       var dd = function (/** @type {string} */ label, /** @type {Array<[string,string]>} */ opts0, /** @type {string} */ cur, /** @type {(v:string)=>void} */ fn) {
         var opts = ddOptions(opts0, cur);
         return h('label', { style: 'display:flex;flex-direction:column;font-size:14px;gap:2px;flex:1;min-width:140px;' }, [label,
-          h('select', { 'aria-label': label, style: 'min-height:44px;font-size:17px;padding:4px 8px;', onchange: function (/** @type {any} */ ev) { fn(String(ev && ev.target ? ev.target.value : '')); } },
+          h('select', { 'aria-label': label, style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;', onchange: function (/** @type {any} */ ev) { fn(String(ev && ev.target ? ev.target.value : '')); } },
             opts.map(function (/** @type {[string,string]} */ o) { return h('option', { value: o[0], selected: o[0] === cur }, o[1]); }))]);
       };
       var dateBox = h('label', { style: 'display:flex;flex-direction:column;font-size:14px;gap:2px;' }, ['Datum',
-        h('input', { type: 'date', min: bounds.min, max: bounds.max, value: f.date, 'aria-label': 'Datum', style: 'min-height:44px;font-size:17px;padding:4px 8px;', onchange: function (/** @type {any} */ ev) {
+        h('input', { type: 'date', min: bounds.min, max: bounds.max, value: f.date, 'aria-label': 'Datum', style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;', onchange: function (/** @type {any} */ ev) {
           var v = String(ev && ev.target ? ev.target.value : '');
           if (!parseDateInput(v)) return; // cleared or half-typed: keep the last good date
           var pend = applyRetroDate(f, v); // Fr Pull, Sa Push, So Legs A, Mo Upper, Mi Full Body, Di/Do none
@@ -933,7 +934,7 @@ var TcScreens = (function () {
         } })]);
       var gyms = gymChoices();
       if (f.gym && f.gym !== '__other' && !gyms.some(function (g) { return g.id === f.gym; })) gyms.unshift({ id: f.gym, label: gymName(f.gym) });
-      var askBox = f.ask ? h('div', { role: 'alertdialog', 'aria-label': f.ask.msg, style: 'margin:8px 0;padding:10px;border:2px solid #101418;border-radius:10px;background:#fff7e0;' }, [
+      var askBox = f.ask ? h('div', { role: 'alertdialog', 'aria-label': f.ask.msg, style: 'margin:8px 0;padding:10px;border:2px solid var(--ink);border-radius:10px;background:var(--amber-bg);' }, [
         h('p', { style: 'margin:0 0 8px;font-weight:600;' }, f.ask.msg),
         h('div', { style: 'display:flex;gap:8px;' }, [
           h('button', { type: 'button', style: BTN_ON, onclick: function () { var a = f.ask; f.ask = null; a.onYes(); render(); } }, f.ask.yes),
@@ -948,7 +949,7 @@ var TcScreens = (function () {
         var alias = /** @type {any} */ (ctx.bootstrap()) && /** @type {any} */ (ctx.bootstrap()).exerciseAlias;
         var nm = String(ex.name || '').trim();
         var known = !!ex.exerciseId || (!!nm && alias && Object.prototype.hasOwnProperty.call(alias, nm.toLowerCase()));
-        kids.push(h('div', { style: 'margin:10px 0 4px;padding:8px;background:#f4f6fa;border-radius:8px;' }, [
+        kids.push(h('div', { style: 'margin:10px 0 4px;padding:8px;background:var(--card2);border-radius:8px;' }, [
           h('div', { style: 'display:flex;align-items:center;gap:8px;' }, [h('strong', { style: 'flex:1;' }, 'Übung ' + (xi + 1) + ': ' + nm),
             h('button', { type: 'button', style: BTN, disabled: xi === 0, 'aria-label': 'Übung ' + (xi + 1) + ' nach oben', onclick: function () { if (moveRetroExercise(f, xi, -1)) render(); } }, '↑'),
             h('button', { type: 'button', style: BTN, disabled: xi === f.exs.length - 1, 'aria-label': 'Übung ' + (xi + 1) + ' nach unten', onclick: function () { if (moveRetroExercise(f, xi, 1)) render(); } }, '↓'),
@@ -956,10 +957,10 @@ var TcScreens = (function () {
           nm && !known ? note('Neu – Zuordnung später: wird so gespeichert, wie du es schreibst, und zählt erst nach der Zuordnung zum Wochenvolumen.') : null,
         ].concat(ex.sets.map(function (/** @type {any} */ s, /** @type {number} */ si) {
           var cell = function (/** @type {string} */ label, /** @type {string} */ key, /** @type {string} */ mode) {
-            return h('input', { type: 'text', inputmode: mode, value: s[key], placeholder: label, 'aria-label': label + ' Satz ' + (si + 1) + ' Übung ' + (xi + 1), style: 'min-height:44px;font-size:17px;width:78px;padding:4px 8px;', oninput: function (/** @type {any} */ ev) { s[key] = ev.target.value; f.dirty = true; ex.touched = true; } });
+            return h('input', { type: 'text', inputmode: mode, value: s[key], placeholder: label, 'aria-label': label + ' Satz ' + (si + 1) + ' Übung ' + (xi + 1), style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);width:78px;padding:4px 8px;', oninput: function (/** @type {any} */ ev) { s[key] = ev.target.value; f.dirty = true; ex.touched = true; } });
           };
           var freeRir = s.iFree || (s.i !== '' && RIR_CHIPS.indexOf(s.i) < 0);
-          var rirSel = h('select', { 'aria-label': 'RIR Satz ' + (si + 1) + ' Übung ' + (xi + 1), style: 'min-height:44px;font-size:17px;padding:4px 8px;min-width:84px;', onchange: function (/** @type {any} */ ev) {
+          var rirSel = h('select', { 'aria-label': 'RIR Satz ' + (si + 1) + ' Übung ' + (xi + 1), style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;min-width:84px;', onchange: function (/** @type {any} */ ev) {
             var v = String(ev && ev.target ? ev.target.value : '');
             if (v === '__free') { s.iFree = true; s.i = ''; } else { s.iFree = false; s.i = v; }
             f.dirty = true; ex.touched = true; render(); } },
@@ -974,18 +975,18 @@ var TcScreens = (function () {
           ex.planned && !ex.touched ? h('button', { type: 'button', style: BTN, 'aria-label': 'Übung ' + (xi + 1) + ' wie geplant bestätigen', onclick: function () { ex.touched = true; render(); } }, '✓ wie geplant') : null])])));
       });
       if (f.picking || !f.exs.length) {
-        var box2 = h('div', { style: 'margin:8px 0;padding:8px;border:1px dashed #6c757d;border-radius:8px;' }, [h('div', { style: MUTED }, f.exs.length ? 'Übung hinzufügen' : 'Übung wählen')]);
+        var box2 = h('div', { style: 'margin:8px 0;padding:8px;border:1px dashed var(--ln);border-radius:8px;' }, [h('div', { style: MUTED }, f.exs.length ? 'Übung hinzufügen' : 'Übung wählen')]);
         picker().mount(box2, { catalog: catalog, type: function () { return f.type; }, gym: function () { return retroGym(f); }, onPick: function (/** @type {any} */ sel) {
           var lw = sel.exerciseId ? picker().lastWeights(ctx.bootstrap(), sel.exerciseId, retroGym(f)) : [];
           f.exs.push({ name: sel.name, exerciseId: sel.exerciseId, sets: [{ w: lw.length ? lw[0] : '', r: '', i: '' }] }); f.dirty = true; f.picking = false; render();
         } });
         kids.push(box2);
       } else kids.push(h('button', { type: 'button', style: BTN + 'margin:6px 0;', onclick: function () { f.picking = true; render(); } }, 'Übung +'));
-      if (f.err) kids.push(note(f.err, '#a33'));
+      if (f.err) kids.push(note(f.err, 'var(--bad)'));
       kids.push(h('div', { style: 'display:flex;gap:8px;margin-top:8px;' }, [
         h('button', { type: 'button', style: BTN_ON, onclick: retroSave }, 'Nachtrag speichern'),
         h('button', { type: 'button', style: BTN, onclick: function () { st.hist.add = null; render(); } }, 'Abbrechen')]));
-      return h('div', { style: 'margin:0 0 12px;padding:10px;border:1px solid #B9C0C6;border-radius:10px;' }, kids);
+      return h('div', { style: 'margin:0 0 12px;padding:10px;border:1px solid var(--ln);border-radius:10px;' }, kids);
     }
 
     function renderVerlauf() {
@@ -997,7 +998,7 @@ var TcScreens = (function () {
         h('button', { type: 'button', style: BTN, disabled: !canFwd, 'aria-label': 'Nächste Woche', onclick: function () { histShift(1); } }, '›')]));
       if (hs.add) kids.push(renderRetro());
       else kids.push(h('button', { type: 'button', style: BTN + 'width:100%;margin:0 0 8px;', onclick: function () { hs.add = blankRetro(); hs.msg = ''; render(); } }, 'Einheit nachtragen'));
-      if (hs.err) kids.push(note(hs.err, '#a33'));
+      if (hs.err) kids.push(note(hs.err, 'var(--bad)'));
       if (hs.msg) kids.push(note(hs.msg));
       if (!hs.data) { if (!hs.err) kids.push(note('Lade …')); return kids; }
       if (hs.data.fallbackWeekStart) kids.push(note('Keine Einheiten in der Woche ab ' + deDate(ws) + ' – angezeigt wird die neueste Woche mit Daten (ab ' + deDate(hs.data.fallbackWeekStart) + ').')); // D126
@@ -1012,12 +1013,12 @@ var TcScreens = (function () {
       if (hf.type && opt.types.indexOf(hf.type) < 0) hf.type = ''; if (hf.ex && opt.exercises.indexOf(hf.ex) < 0) hf.ex = ''; // a kept choice that this week does not have
       if (hs.data.sessions.length) {
         var sel = function (/** @type {string} */ label, /** @type {string[]} */ vals, /** @type {string} */ key) {
-          return h('select', { 'aria-label': label, style: 'min-height:44px;font-size:17px;padding:4px 8px;flex:1;min-width:120px;', onchange: function (/** @type {any} */ ev) { hf[key] = String(ev.target.value); hs.editing = null; render(); } },
+          return h('select', { 'aria-label': label, style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;flex:1;min-width:120px;', onchange: function (/** @type {any} */ ev) { hf[key] = String(ev.target.value); hs.editing = null; render(); } },
             [h('option', { value: '', selected: !hf[key] }, label + ': alle')].concat(vals.map(function (v) { return h('option', { value: v, selected: hf[key] === v }, v); })));
         };
         // per keystroke only the box below is rebuilt: the input keeps focus and caret (a full render() would replace it)
         kids.push(h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:0 0 6px;' }, [sel('Einheit', opt.types, 'type'), sel('Übung', opt.exercises, 'ex'),
-          h('input', { type: 'search', 'aria-label': 'Suche', placeholder: 'Suche', value: hf.q, style: 'min-height:44px;font-size:17px;padding:4px 8px;flex:1;min-width:120px;', oninput: function (/** @type {any} */ ev) { hf.q = String(ev.target.value); hs.editing = null; fill(); } })]));
+          h('input', { type: 'search', 'aria-label': 'Suche', placeholder: 'Suche', value: hf.q, style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;flex:1;min-width:120px;', oninput: function (/** @type {any} */ ev) { hf.q = String(ev.target.value); hs.editing = null; fill(); } })]));
       }
       var dyn = h('div', null, []);
       var fill = function () {
@@ -1036,7 +1037,7 @@ var TcScreens = (function () {
         var sort = hs.sort || (hs.sort = { key: 'date', dir: 'asc' });
         var cols = [['date', 'Datum'], ['type', 'Einheit'], ['ex', 'Übung'], ['setNo', 'Satz'], ['kg', 'kg'], ['reps', 'Wdh'], ['rir', 'RIR']];
         var rows = sortRows(histRows(sessions), sort.key, sort.dir);
-        var TH = 'position:sticky;top:0;background:#eef1f4;text-align:left;padding:0;';
+        var TH = 'position:sticky;top:0;background:var(--card2);text-align:left;padding:0;';
         var head = h('tr', null, cols.map(function (c) {
           var on = sort.key === c[0];
           return h('th', { scope: 'col', 'data-key': c[0], 'aria-sort': on ? (sort.dir === 'desc' ? 'descending' : 'ascending') : 'none', style: TH },
@@ -1045,7 +1046,7 @@ var TcScreens = (function () {
         var body = rows.map(function (r) {
           return h('tr', null, cols.map(function (c) {
             var v = r[c[0]];
-            return h('td', { 'data-key': c[0], style: 'padding:6px 8px;border-top:1px solid #dde;white-space:nowrap;' }, c[0] === 'date' ? deDate(String(v)).slice(0, 5) : c[0] === 'kg' ? (r.weightRaw || '–') : (v == null || v === '' ? '–' : String(v)));
+            return h('td', { 'data-key': c[0], style: 'padding:6px 8px;border-top:1px solid var(--ln);white-space:nowrap;' }, c[0] === 'date' ? deDate(String(v)).slice(0, 5) : c[0] === 'kg' ? (r.weightRaw || '–') : (v == null || v === '' ? '–' : String(v)));
           }));
         });
         return h('div', { style: 'max-height:60vh;overflow:auto;margin:0 0 8px;' }, [h('table', { style: 'border-collapse:collapse;width:100%;font-size:15px;' }, [h('thead', null, [head]), h('tbody', null, body)])]);
@@ -1118,7 +1119,7 @@ var TcScreens = (function () {
       var kids = [];
       var ws = weekStart();
       kids.push(h('p', { style: 'margin:0 0 8px;font-weight:600;' }, 'Körperpaket der Woche ' + deDate(ws) + ' – ' + deDate(addDays(ws, 6))));
-      if (st.bodyErr) kids.push(note(st.bodyErr, '#a33'));
+      if (st.bodyErr) kids.push(note(st.bodyErr, 'var(--bad)'));
       if (!st.body) kids.push(note('Noch keine gespeicherten Körperdaten geladen. Du kannst trotzdem eintragen, der Eintrag wird später gesendet.'));
       if (st.body && st.body.current) kids.push(note('Für diese Woche gibt es schon ein Paket. Speichern ersetzt es (die alte Zeile bleibt als Korrektur-Historie).'));
       /** @param {string} label @param {string} key @param {string} unit @param {number=} idx */
@@ -1126,7 +1127,7 @@ var TcScreens = (function () {
         var val = idx == null ? f[/** @type {'waist'} */ (key)] : f.weights[idx];
         return h('label', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 6px;min-height:48px;' }, [
           h('span', { style: 'min-width:110px;' }, label),
-          h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: val, 'aria-label': label + ' (' + unit + ')', style: 'flex:1;min-height:44px;font-size:17px;padding:6px 10px;border:1px solid #889;border-radius:8px;',
+          h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: val, 'aria-label': label + ' (' + unit + ')', style: 'flex:1;min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:6px 10px;border:1px solid var(--ln);border-radius:8px;',
             oninput: function (/** @type {any} */ ev) { if (idx == null) /** @type {any} */ (f)[key] = ev.target.value; else f.weights[idx] = ev.target.value; st.confirm = null; st.msg = ''; st.formDirty = true; } }),
           h('span', { style: MUTED + 'min-width:32px;' }, unit)]);
       };
@@ -1149,11 +1150,11 @@ var TcScreens = (function () {
       var mean = meanOf(chk.weights);
       var meanTxt = mean === null ? 'Wochenmittel: kein Urteil (mindestens 4 Wiegungen nötig).' : 'Wochenmittel ' + fmtNum(mean) + ' kg' + (prev && prev.mean ? ' (Vorwoche ' + fmtNum(prev.mean) + ' kg, ' + (mean - prev.mean >= 0 ? '+' : '') + fmtNum(((mean - prev.mean) / prev.mean) * 100).replace('0,0', '0') + ' %)' : '') + '.';
       kids.push(note(meanTxt));
-      chk.errors.forEach(function (e) { kids.push(note(e, '#a33')); });
-      if (st.confirm && st.confirm.length) kids.push(h('div', { style: 'background:#fff1d6;border-radius:8px;padding:10px 12px;margin:0 0 10px;', role: 'alert' }, [
+      chk.errors.forEach(function (e) { kids.push(note(e, 'var(--bad)')); });
+      if (st.confirm && st.confirm.length) kids.push(h('div', { style: 'background:var(--amber-bg);border-radius:8px;padding:10px 12px;margin:0 0 10px;', role: 'alert' }, [
         'Bitte prüfen:', h('ul', { style: 'margin:4px 0;padding-left:20px;' }, st.confirm.map(function (r) { return h('li', null, r); })),
         h('button', { type: 'button', style: BTN_ON, onclick: function () { doSave(true); } }, 'Ja, stimmt'), h('button', { type: 'button', style: BTN, onclick: function () { st.confirm = null; render(); } }, 'Korrigieren')]));
-      if (st.msg) kids.push(note(st.msg, '#1f7a3a'));
+      if (st.msg) kids.push(note(st.msg, 'var(--ok)'));
       kids.push(h('button', { type: 'button', style: chk.errors.length || chk.empty ? BTN : BTN_ON, disabled: chk.errors.length > 0 || chk.empty, onclick: function () { doSave(false); } }, 'Paket speichern'));
       var hist = (st.body && st.body.history) || [];
       if (hist.length) kids.push(card('Verlauf (Wochenmittel)', verlaufKids(hist)));
@@ -1545,10 +1546,10 @@ var TcScreens = (function () {
       while (root.firstChild) root.removeChild(root.firstChild);
       var body = st.tab === 'woche' ? renderWoche() : st.tab === 'ausblick' ? renderAusblick() : st.tab === 'koerper' ? renderKoerper() : st.tab === 'einst' ? renderEinst() : external ? [] : renderHeute();
       if (external) { body.forEach(function (n) { root.appendChild(n); }); refocusDevSearch(); return; }
-      var bar = h('nav', { 'aria-label': 'Bereiche', style: 'position:fixed;left:0;right:0;bottom:0;display:flex;background:#fff;border-top:1px solid #ccd;z-index:50;' },
+      var bar = h('nav', { 'aria-label': 'Bereiche', style: 'position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--ln);z-index:50;' },
         TABS.map(function (t) {
           var on = t[0] === st.tab;
-          return h('button', { type: 'button', 'aria-current': on ? 'page' : null, style: 'flex:1;min-height:56px;font-size:15px;border:0;background:' + (on ? '#e8eef8' : '#fff') + ';color:' + (on ? '#1a4fa0' : '#223') + ';font-weight:' + (on ? '700' : '400') + ';',
+          return h('button', { type: 'button', 'aria-current': on ? 'page' : null, style: 'flex:1;min-height:56px;font-size:15px;border:0;background:' + (on ? 'var(--ink)' : 'var(--card)') + ';color:' + (on ? 'var(--bg)' : 'var(--ink)') + ';font-weight:' + (on ? '700' : '400') + ';',
             onclick: function () { setTab(t[0]); } }, t[1]);
         }));
       root.appendChild(h('div', { style: 'padding-bottom:72px;' }, body));

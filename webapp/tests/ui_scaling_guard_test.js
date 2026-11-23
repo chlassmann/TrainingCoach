@@ -33,4 +33,17 @@ for (const line of html.split(/\r?\n/)) {
 }
 assert.ok(/body\.running #flow-nav/.test(html), 'nav-stays-hidden rule still present (asserted above)');
 
+// the theme must be the single source of truth: client modules must not hardcode the light palette inline
+// (that is what made text unreadable in dark mode and blocked the font/button switches), runner must not inject its own :root
+for (const f of ['screens.js', 'runner.js', 'picker.js', 'flow.js', 'safety.js', 'shot.js']) {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'client', f), 'utf8');
+  for (const line of src.split(/\r?\n/)) {
+    assert.ok(!/background:#fff\b|background:#FFFFFF\b|color:#101418|color:#47515A|:root\{/.test(line), f + ': hardcoded palette/own :root would override the theme vars: ' + line.trim());
+  }
+}
+for (const f of ['screens.js', 'runner.js', 'picker.js']) {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'client', f), 'utf8');
+  assert.ok(!/min-height:48px;min-width:48px;font-size:17px/.test(src), f + ': buttons must read --tc-btn-min/--tc-font, not fixed px');
+}
+
 console.log('ui_scaling_guard_test: ok');

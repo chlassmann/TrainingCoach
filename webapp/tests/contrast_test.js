@@ -49,7 +49,8 @@ function contrast(a, b) {
 // selected/pressed controls (ink bg, bg text), banner (ink on banner-bg), status chip (amber on amber-bg)
 const PAIRS = [
   ['--ink', '--card'], ['--mu', '--card'], ['--ink', '--bg'], ['--mu', '--bg'],
-  ['--plate-ink', '--plate'], ['--bg', '--ink'], ['--ink', '--banner-bg'], ['--amber', '--amber-bg'], ['--red', '--banner-bg']
+  ['--plate-ink', '--plate'], ['--bg', '--ink'], ['--ink', '--banner-bg'], ['--amber', '--amber-bg'], ['--red', '--banner-bg'],
+  ['--ok', '--card'], ['--warn', '--card'], ['--bad', '--card'], ['--info', '--card'], ['--info', '--info-bg'], ['--warn', '--amber-bg'], ['--ok', '--card2'], ['--ink', '--card2']
 ];
 
 // CSS cascading: a theme block only overrides some vars, the rest come from :root — model that with a fallback to the light palette
