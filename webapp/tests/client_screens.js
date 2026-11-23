@@ -446,6 +446,113 @@ const ctxPlan = { weekOf, nowIso: NOW };
     } finally { delete /** @type {any} */ (globalThis).TcChart; }
   });
 
+
+  // ---------- E-8 part 1 (D146): Darstellung + Trigger in Einstellungen ----------
+  await test('E-8: display applies at once + persists via lsSet and survives re-render; Trigger saves one Config key per api_saveConfig call with baseRev; drafts survive re-render; routing editor noted as deferred', async () => {
+    const TcSettings = require('../client/settings.js');
+    const SettingsCore = require('../server/settings_core.js');
+    // drift: the client trigger model must match the server validator keys + defaults
+    assert.deepStrictEqual(TcSettings.TRIGGER_UI.map((t) => t.key), Object.keys(SettingsCore.TRIGGER_KEYS));
+    for (const t of TcSettings.TRIGGER_UI) assert.strictEqual(t.def, SettingsCore.TRIGGER_KEYS[t.key].def, 'default drift on ' + t.key);
+    // pure display helpers
+    /** @type {Record<string,string>} */ const dstore2 = {};
+    const dls = { get: (/** @type {string} */ k) => (k in dstore2 ? dstore2[k] : null), set: (/** @type {string} */ k, /** @type {string} */ v) => { dstore2[k] = v; return true; } };
+    assert.deepStrictEqual(TcSettings.loadDisplay(dls.get), { theme: 'system', size: 'm', buttons: 'normal' });
+    dstore2['tc.display.v1'] = '{corrupt';
+    assert.deepStrictEqual(TcSettings.loadDisplay(dls.get), { theme: 'system', size: 'm', buttons: 'normal' }, 'corrupt cache -> defaults');
+    const docEl = { dataset: /** @type {Record<string,string>} */ ({}) };
+    Object.assign(globalThis, { document: { createElement: null, createTextNode: null, documentElement: docEl } }); // replaced below
+    assert.ok(TcSettings.applyDisplay({ lsSet: dls.set }, { theme: 'dark', size: 'xl', buttons: 'big' }));
+    assert.strictEqual(docEl.dataset.theme, 'dark'); assert.strictEqual(docEl.dataset.size, 'xl'); assert.strictEqual(docEl.dataset.buttons, 'big');
+    assert.strictEqual(JSON.parse(dstore2['tc.display.v1']).theme, 'dark', 'persisted via lsSet');
+    assert.ok(!TcSettings.applyDisplay({ lsSet: dls.set }, { theme: 'blue', size: 'm', buttons: 'normal' }), 'invalid theme rejected');
+
+    class El {
+      /** @type {any[]} */ children = [];
+      /** @type {Record<string,any>} */ attrs = {};
+      /** @type {Record<string,any[]>} */ l = {};
+      className = ''; disabled = false; value = ''; checked = false; nodeType = 1;
+      /** @param {string} tag */ constructor(tag) { this.tag = tag; }
+      get firstChild() { return this.children[0] || null; }
+      /** @param {any} c */ appendChild(c) { this.children.push(c); return c; }
+      /** @param {any} c */ removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; }
+      /** @param {string} k @param {any} v */ setAttribute(k, v) { this.attrs[k] = v; }
+      /** @param {string} t @param {any} f */ addEventListener(t, f) { (this.l[t] = this.l[t] || []).push(f); }
+      scrollIntoView() {}
+      /** @returns {string} */ get text() { return this.children.map((/** @type {any} */ c) => (typeof c === 'string' ? c : c.text !== undefined ? c.text : c.t)).join(' '); }
+    }
+    class Txt { t = ""; text = ""; constructor(/** @type {string} */ t) { this.t = t; this.text = t; } }
+    /** @param {any} n @param {(e:any)=>boolean} pred @param {any[]} [out] @returns {any[]} */
+    const findAll = (n, pred, out = []) => { if (n instanceof El) { if (pred(n)) out.push(n); n.children.forEach((/** @type {any} */ c) => findAll(c, pred, out)); } return out; };
+    /** @param {any} n @param {string} s */ const click = (n, s) => { const b = findAll(n, (e) => e.tag === 'button' && e.text.includes(s))[0]; assert.ok(b, 'button ' + s); b.l.click.forEach((/** @type {any} */ f) => f({})); };
+    Object.assign(globalThis, { document: { createElement: (/** @type {string} */ t) => new El(t), createTextNode: (/** @type {string} */ t) => new Txt(t), documentElement: docEl } });
+    /** @type {Record<string,string>} */ const store = {};
+    /** @type {any[]} */ const calls = [];
+    /** @type {any} */ /** @type {any} */ let saveResolve = null;
+    const cfgData = { config: {
+      research_enabled: { value: 'FALSE', rev: 3 }, research_day: { value: '1', rev: 1 },
+      plan_check_scopes: { value: '["consistency","sense","rule_conformity"]', rev: 2 },
+      post_review_enabled: null, loadcheck_llm: null, review_reminder: { value: 'TRUE', rev: 1 } } };
+    const root = new El('div');
+    const ctx = {
+      root, queue: { enqueue: () => ({ opId: 'x' }), pending: () => 0, rejected: () => [] }, kick: () => Promise.resolve(),
+      lsGet: (/** @type {string} */ k) => (k in store ? store[k] : null), lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store[k] = v; return true; }, isoToday: () => '2026-11-10', banner: () => {}, $: () => null,
+      call: (/** @type {string} */ fn, /** @type {any[]} */ ...args) => {
+        calls.push([fn, ...args]);
+        if (fn === 'api_getSettings') return Promise.resolve({ ok: true, data: cfgData });
+        if (fn === 'api_saveConfig') return new Promise((res) => { saveResolve = () => res({ ok: true, data: { key: args[1], value: String(args[2] === true ? 'TRUE' : args[2]), rev: 9, duplicate: false } }); });
+        return Promise.reject(new Error('offline'));
+      },
+      bootstrap: () => ({ weekVolume: {}, params: PARAMS, unmapped: [], session: null, serverBuildId: 'b1', rulesHash: 'h1', schemaV: 1 }),
+    };
+    const realSI = globalThis.setInterval;
+    /** @type {any} */ (globalThis).setInterval = () => 0;
+    try { TcScreens.init(ctx); } finally { /** @type {any} */ (globalThis).setInterval = realSI; }
+    await new Promise((r) => setTimeout(r, 0));
+    click(root, 'Einstellungen'); await new Promise((r) => setTimeout(r, 0));
+    assert.ok(root.text.includes('Darstellung') && root.text.includes('Trigger'), 'the two new cards render');
+    assert.ok(root.text.includes('Verbindung') && root.text.includes('Version'), 'existing cards stay below');
+    assert.ok(/später|dreistufig/.test(root.text), 'routing editor documented as deferred in the screen');
+    // display: tap Dunkel + XL -> applied on <html> and persisted at once
+    click(root, 'Dunkel'); click(root, 'XL');
+    assert.strictEqual(docEl.dataset.theme, 'dark'); assert.strictEqual(docEl.dataset.size, 'xl');
+    assert.strictEqual(JSON.parse(store['tc.display.v1']).theme, 'dark');
+    assert.ok(findAll(root, (e) => e.tag === 'button' && e.text.trim() === 'Dunkel' && e.attrs['aria-pressed'] === 'true').length === 1, 'Dunkel is the pressed chip');
+    // re-render (tab switch) keeps the choice
+    click(root, 'Heute'); click(root, 'Einstellungen'); await new Promise((r) => setTimeout(r, 0));
+    assert.ok(findAll(root, (e) => e.tag === 'button' && e.text.trim() === 'Dunkel' && e.attrs['aria-pressed'] === 'true').length === 1, 'display survives re-render');
+    // trigger: toggle research_enabled (server FALSE rev 3) -> one api_saveConfig call with baseRev 3, draft visible while pending
+    const tog = findAll(root, (e) => e.tag === 'button' && e.attrs['aria-label'] === 'Recherche (monatlich) umschalten')[0];
+    assert.ok(tog, 'bool toggle rendered'); assert.strictEqual(tog.text, 'Aus');
+    tog.l.click.forEach((/** @type {any} */ f) => f({}));
+    assert.strictEqual(findAll(root, (e) => e.tag === 'button' && e.attrs['aria-label'] === 'Recherche (monatlich) umschalten')[0].text, 'An', 'draft shown at once');
+    const saveCall = calls.find((c) => c[0] === 'api_saveConfig');
+    assert.deepStrictEqual(saveCall.slice(2), ['research_enabled', true, 3], 'one key per call, caller value + baseRev');
+    // draft survives a re-render while the save is still pending
+    click(root, 'Heute'); click(root, 'Einstellungen'); await new Promise((r) => setTimeout(r, 0));
+    assert.strictEqual(findAll(root, (e) => e.tag === 'button' && e.attrs['aria-label'] === 'Recherche (monatlich) umschalten')[0].text, 'An', 'draft survives re-render while saving');
+    if (saveResolve) saveResolve(); await new Promise((r) => setTimeout(r, 0));
+    assert.ok(root.text.includes('Gespeichert'), 'saved message after the server ack');
+    // research_day via select
+    const sel = findAll(root, (e) => e.tag === 'select' && e.attrs['aria-label'] === 'Recherche am Monatstag')[0];
+    assert.ok(sel, 'day select rendered'); assert.strictEqual(sel.children.length, 31);
+    sel.value = '15'; sel.l.change.forEach((/** @type {any} */ f) => f({ target: { value: '15' } }));
+    const dayCall = calls.filter((c) => c[0] === 'api_saveConfig').pop();
+    assert.deepStrictEqual(dayCall.slice(2), ['research_day', '15', 1]);
+    // plan_check_scopes: uncheck "Sinn" -> json without sense
+    const cb = findAll(root, (e) => e.tag === 'input' && e.attrs['data-scope'] === 'sense')[0];
+    assert.ok(cb && cb.attrs.checked !== undefined, 'scope checkbox rendered checked');
+    cb.checked = false; cb.l.change.forEach((/** @type {any} */ f) => f({ target: cb }));
+    const scCall = calls.filter((c) => c[0] === 'api_saveConfig').pop();
+    assert.deepStrictEqual(scCall.slice(2), ['plan_check_scopes', '["consistency","rule_conformity"]', 2]);
+    // a missing key (post_review_enabled = null) renders with its default and saves with baseRev 0
+    const tog2 = findAll(root, (e) => e.tag === 'button' && e.attrs['aria-label'] === 'Nach-Einheit-Review umschalten')[0];
+    assert.strictEqual(tog2.text, 'Aus', 'default FALSE for a missing key');
+    tog2.l.click.forEach((/** @type {any} */ f) => f({}));
+    const missCall = calls.filter((c) => c[0] === 'api_saveConfig').pop();
+    assert.deepStrictEqual(missCall.slice(2), ['post_review_enabled', true, 0], 'missing key saves with baseRev 0');
+  });
+
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
   console.log('client_screens: all passed');
 })();

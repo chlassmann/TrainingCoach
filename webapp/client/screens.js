@@ -320,6 +320,7 @@ var TcScreens = (function () {
   function gymKey() { var g = /** @type {any} */ (globalThis); return String((g.TcRunner || require('./runner.js')).GYM_KEY); }
   /** @returns {any} the shared picker/catalogue module (global in the browser, require under Node) */
   function picker() { var g = /** @type {any} */ (globalThis); return g.TcPicker || require('./picker.js'); }
+  function settingsRef() { var g = /** @type {any} */ (globalThis); return g.TcSettings || require('./settings.js'); }
   /** Catalogue type key (pull, push, legsa, upper, fullbody, other) -> the RETRO_TYPES value the session_start carries, '' when none. @param {string} key @returns {string} */
   function retroTypeOf(key) {
     var k = picker().typeKey(key);
@@ -472,8 +473,8 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
-    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
+    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string, einst:any, einstSeq:number}} */
+    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '', einst: null, einstSeq: 0 };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
     /** @param {string} k @returns {any} */
@@ -1160,7 +1161,41 @@ var TcScreens = (function () {
       render();
     }
 
-    // ---- Einstellungen (minimal) ----
+    // ---- Einstellungen (E-8 part 1, D146: Darstellung + Trigger; routing editor E-8b deferred per D144) ----
+    /** Read the trigger Config keys (seq-guarded like the other reads). */
+    function loadSettings() {
+      var seq = ++st.einstSeq;
+      if (!st.einst) st.einst = { display: settingsRef().loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {} };
+      return ctx.call('api_getSettings').then(function (/** @type {any} */ env) {
+        if (seq !== st.einstSeq || !st.einst) return;
+        if (env && env.ok && env.data) { st.einst.cfg = env.data.config || {}; st.einst.cfgErr = ''; }
+        else st.einst.cfgErr = (env && env.err && env.err.msg) || 'Einstellungen konnten nicht geladen werden.';
+      }, function () { if (seq === st.einstSeq && st.einst) st.einst.cfgErr = 'Keine Verbindung.'; }).then(function () { if (st.tab === 'einst') render(); });
+    }
+    /** One Config key per call (server: one write per call); opId makes it idempotent; stale Rev reloads the list instead of overwriting. @param {string} key @param {any} value */
+    function saveConfigKey(key, value) {
+      var E = st.einst;
+      var cur = E.cfg && E.cfg[key];
+      var baseRev = cur && typeof cur.rev === 'number' ? cur.rev : 0;
+      E.saveBusy[key] = true; E.msg = ''; render();
+      var opId = 'cfg-' + key + '-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+      ctx.call('api_saveConfig', opId, key, value, baseRev).then(function (/** @type {any} */ env) {
+        if (env && env.ok && env.data) {
+          E.cfg = E.cfg || {};
+          var old = E.cfg[key] || {};
+          E.cfg[key] = { value: String(env.data.value), rev: env.data.rev, type: old.type || '', description: old.description || '' };
+          delete E.draft[key];
+          E.msg = 'Gespeichert.';
+        } else if (env && env.err && env.err.code === 'STALE_REV') {
+          E.msg = 'Der Wert wurde inzwischen geändert — neu geladen.';
+          delete E.draft[key];
+          loadSettings();
+        } else {
+          E.msg = (env && env.err && env.err.msg) || 'Speichern fehlgeschlagen.';
+          delete E.draft[key]; // hard error: fall back to the server value
+        }
+      }, function () { E.msg = 'Keine Verbindung: nicht gespeichert.'; }).then(function () { delete E.saveBusy[key]; render(); });
+    }
     function renderEinst() {
       var boot = /** @type {any} */ (ctx.bootstrap());
       var rejected = ctx.queue && ctx.queue.rejected ? ctx.queue.rejected() : [];
@@ -1168,7 +1203,74 @@ var TcScreens = (function () {
       /** @param {string} k @param {any} v */
       var row = function (k, v) { return h('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:8px;min-height:32px;' }, [h('span', { style: MUTED }, k), h('span', { class: 'tc-version-value', style: 'text-align:right;' }, v == null || v === '' ? '–' : String(v))]); }; // D126: scoped class instead of word-break:break-all
       var p = (boot && boot.params) || {};
+      var TS = settingsRef();
+      if (!st.einst) st.einst = { display: TS.loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {} };
+      var E = st.einst;
+      /** draft wins over the server value (drafts survive re-render, pitfall "Eingabe geht beim Neuzeichnen verloren") @param {string} key @param {string} def @returns {string} */
+      var curVal = function (key, def) {
+        if (E.draft && key in E.draft) return E.draft[key];
+        var c = E.cfg && E.cfg[key];
+        return c && c.value !== undefined && c.value !== null && c.value !== '' ? c.value : def;
+      };
+      /** @param {string} label @param {string[]} vals @param {string} cur @param {Record<string,string>} de @param {(v:string)=>void} onPick */
+      var chipRow = function (label, vals, cur, de, onPick) {
+        return h('div', { style: 'margin:0 0 10px;' }, [
+          h('div', { style: MUTED + 'margin:0 0 4px;' }, label),
+          h('div', { class: 'chips' }, vals.map(function (v) {
+            return h('button', { type: 'button', 'aria-pressed': v === cur ? 'true' : null, style: BTN, onclick: function () { onPick(v); } }, de[v] || v);
+          }))
+        ]);
+      };
       var kids = [];
+      // Card 1: Darstellung (per device, localStorage only — D136, no server call)
+      kids.push(card('Darstellung', [
+        chipRow('Design', TS.THEMES, E.display.theme, TS.THEME_DE, function (v) { E.display = Object.assign({}, E.display, { theme: v }); TS.applyDisplay(ctx, E.display); render(); }),
+        chipRow('Schriftgröße', TS.SIZES, E.display.size, TS.SIZE_DE, function (v) { E.display = Object.assign({}, E.display, { size: v }); TS.applyDisplay(ctx, E.display); render(); }),
+        chipRow('Schaltflächen', TS.BUTTONS, E.display.buttons, TS.BUTTONS_DE, function (v) { E.display = Object.assign({}, E.display, { buttons: v }); TS.applyDisplay(ctx, E.display); render(); }),
+        note('Gilt nur für dieses Gerät (lokal gespeichert, ohne Server-Aufruf).')
+      ]));
+      // Card 2: Trigger (Config keys, one server write per change)
+      /** @type {any[]} */ var trig = [];
+      if (!E.cfg && !E.cfgErr) trig.push(note('Lade …'));
+      else if (E.cfgErr) trig.push(note(E.cfgErr, '#a33'));
+      else TS.TRIGGER_UI.forEach(function (/** @type {any} */ t) {
+        var val = curVal(t.key, t.def);
+        if (t.kind === 'bool') {
+          var on = TS.boolOf(val);
+          trig.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:48px;' }, [
+            h('span', null, t.label),
+            h('button', { type: 'button', style: BTN, 'aria-pressed': on ? 'true' : null, 'aria-label': t.label + ' umschalten', disabled: !!E.saveBusy[t.key],
+              onclick: function () { var nv = !on; E.draft[t.key] = nv ? 'TRUE' : 'FALSE'; render(); saveConfigKey(t.key, nv); } }, TS.boolDe(on))
+          ]));
+        } else if (t.kind === 'int') {
+          var opts = [];
+          for (var d = t.min; d <= t.max; d++) opts.push(h('option', { value: String(d) }, String(d)));
+          trig.push(h('label', { style: 'display:block;margin:0 0 8px;' }, [
+            h('span', { style: MUTED + 'display:block;margin:0 0 4px;' }, t.label),
+            h('select', { class: 'fld', 'aria-label': t.label, disabled: !!E.saveBusy[t.key], onchange: function (/** @type {any} */ ev) { var v = String(ev.target.value); E.draft[t.key] = v; render(); saveConfigKey(t.key, v); } }, opts)
+          ]));
+          // set the current value on the select after build (fake DOM has no selectedIndex logic)
+          var sel = trig[trig.length - 1].children[1];
+          sel.value = String(val);
+        } else if (t.kind === 'scopes') {
+          var cur = TS.scopesOf(val);
+          trig.push(h('div', { style: 'margin:0 0 8px;' }, [h('div', { style: MUTED + 'margin:0 0 4px;' }, t.label)].concat(t.scopes.map(function (/** @type {any} */ s) {
+            var on = cur.indexOf(s.id) >= 0;
+            return h('label', { style: 'display:flex;align-items:center;gap:10px;min-height:48px;' }, [
+              h('input', { type: 'checkbox', checked: on, 'data-scope': s.id, style: 'width:28px;height:28px;', disabled: !!E.saveBusy[t.key],
+                onchange: function (/** @type {any} */ ev) {
+                  var list = TS.scopesOf(curVal(t.key, t.def)).filter(function (/** @type {string} */ x) { return x !== s.id; });
+                  if (ev.target.checked) list.push(s.id);
+                  list.sort(function (/** @type {string} */ a, /** @type {string} */ b) { return t.scopes.findIndex(function (/** @type {any} */ x) { return x.id === a; }) - t.scopes.findIndex(function (/** @type {any} */ x) { return x.id === b; }); });
+                  var v = JSON.stringify(list);
+                  E.draft[t.key] = v; render(); saveConfigKey(t.key, v);
+                } }), s.de]);
+          }))));
+        }
+      });
+      if (E.msg) trig.push(note(E.msg, /geändert|fehlgeschlagen|Verbindung/.test(E.msg) ? '#a33' : '#1f7a3a'));
+      trig.push(note('KI-Modelle pro Funktion kommen später als dreistufige Wahl (günstig / Standard / stark), sobald ein Modell getauscht werden muss. Ankerübungen folgen in einem späteren Schritt.'));
+      kids.push(card('Trigger', trig));
       kids.push(card('Verbindung und Daten', [row('Offene Einträge', pend), row('Abgelehnte Einträge', rejected.length),
         h('div', null, [h('button', { type: 'button', style: BTN, onclick: function () { ctx.kick(); render(); } }, 'Jetzt senden'),
           h('button', { type: 'button', style: BTN, onclick: function () { loadWeek(); loadBody(); } }, 'Daten neu laden')])]));
@@ -1188,6 +1290,7 @@ var TcScreens = (function () {
       st.tab = tab; if (!external) ctx.lsSet(LS_TAB, tab); st.msg = '';
       if (tab === 'woche') { loadWeek(); loadHist(); }
       if (tab === 'koerper') loadBody();
+      if (tab === 'einst') loadSettings();
       render();
       if (!external) { try { root.scrollIntoView && root.scrollIntoView(); } catch { /* ignore */ } }
     }

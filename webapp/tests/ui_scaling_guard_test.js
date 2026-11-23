@@ -21,4 +21,16 @@ assert.ok(!screens.includes('text-align:right;word-break:break-all'), 'destructi
 assert.ok(/body\.running #flow-nav \{ display: none; \}/.test(html), 'runner must own the screen: bottom nav stays hidden while running');
 assert.ok(screens.includes('Für die Visualisierung sind noch keine auswertbaren Satzdaten verfügbar.'), 'trend empty-state note missing in screens.js');
 
+
+// E-8 part 1 (D146): display settings via CSS custom properties on <html data-*> - theme, font size, button size
+assert.ok(fs.existsSync(path.join(__dirname, '..', 'client', 'settings.js')), 'client/settings.js (TcSettings) missing');
+assert.ok(html.includes("include('js/settings')"), 'Index.html must include js/settings before screens');
+assert.ok(/html\[data-theme="dark"\]/.test(html), 'dark palette block missing');
+assert.ok(/html\[data-size="s"\]/.test(html) && /html\[data-size="xl"\]/.test(html), 'font-size scale (data-size s..xl) missing');
+assert.ok(/html\[data-buttons="big"\]/.test(html), 'button-size rule (data-buttons) missing');
+for (const line of html.split(/\r?\n/)) {
+  if (/data-theme|data-size|data-buttons/.test(line)) assert.ok(!/!important/.test(line), 'no !important in the display rules (E-8 guardrail): ' + line.trim());
+}
+assert.ok(/body\.running #flow-nav/.test(html), 'nav-stays-hidden rule still present (asserted above)');
+
 console.log('ui_scaling_guard_test: ok');
