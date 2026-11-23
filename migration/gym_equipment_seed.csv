@@ -1,32 +1,32 @@
-Gym_ID,Generic_Name,Equipment_ID,Present,Notes,Source,Updated_At
-GYM_ff,Butterfly,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09
-GYM_ff,Butterfly reverse,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09
-GYM_ff,Beinbeuger sitzend,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09
-GYM_ff,Beinbeuger liegend,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09
-GYM_ff,Beinstrecker,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09
-GYM_ff,Adduktor,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09
-GYM_ff,Abduktor,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09
-GYM_ff,Enges Rudergerät,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09
-GYM_ff,Schulterpresse,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09
-GYM_ff,Brustpresse,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09
-GYM_ff,Beinpresse,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09
-GYM_ff,Supported Dips,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09
-GYM_ff,Crunches,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09
-GYM_ff,Lower Back,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09
-GYM_ff,Bizepscurls,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09
-GYM_ff,Trizepsdips,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09
-GYM_sheraton,Barbell,,no,Sheraton: keine Langhanteln (Nutzer 08.11.2026),user,2026-11-08
-GYM_sheraton,Leg Curl,,no,Sheraton: keine Beinbeugermaschine (Nutzer 08.11.2026; Life-Fitness-Liste 10.11.2026 ohne Beinbeuger),user,2026-11-10
-GYM_sheraton,Hip Thrust,,no,Sheraton: kein Hip-Thrust-Gerät (Nutzer 08.11.2026),user,2026-11-08
-GYM_sheraton,Leg Extension,,no,nicht auf der Life-Fitness-Liste 10.11.2026; vom Nutzer 10.11.2026 bestätigt: keine Beinstrecker-Maschine,user,2026-11-10
-GYM_sheraton,EX_nordic_curl_assistiert,,no,Nutzer 10.11.2026: Nordic Curl geht im Sheraton nicht (Name = Exercise_ID: Koerpergewichtsuebungen blockt nur die ID),user,2026-11-10
-GYM_sheraton,EX_hamstring_slider_handtuch,,no,Nutzer 10.11.2026: Hamstring Slider geht im Sheraton nicht (Name = Exercise_ID: Koerpergewichtsuebungen blockt nur die ID),user,2026-11-10
-GYM_sheraton,Kurzhanteln bis 25 kg,,yes,Life-Fitness-Liste 10.11.2026 (Kurzhanteln bis 25 kg; keine schwereren KH genannt),user,2026-11-10
-GYM_sheraton,Kettlebell,,yes,Life-Fitness-Liste 10.11.2026,user,2026-11-10
-GYM_sheraton,BOSU,,yes,Life-Fitness-Liste 10.11.2026,user,2026-11-10
-GYM_sheraton,Ruderzugmaschine,,yes,Life Fitness Row (Liste 10.11.2026; Seated Row laut Log 07.10.2026),user,2026-11-10
-GYM_sheraton,Brustpresse,,yes,Life Fitness Chest Press (Liste 10.11.2026),user,2026-11-10
-GYM_sheraton,Latzug,,yes,Life Fitness Pulldown / Latzug (Liste 10.11.2026),user,2026-11-10
-GYM_sheraton,Beinpresse,,yes,Life Fitness Leg Press / Beinpresse (Liste 10.11.2026),user,2026-11-10
-GYM_sheraton,Butterfly / Butterfly reverse,,yes,Life Fitness Kombimaschine (Liste 10.11.2026; Reverse Pec Deck laut Log 07.10.2026),user,2026-11-10
-GYM_sheraton,Kabelzug (Dual Cable),,yes,Life Fitness Dual Cable / Functional Trainer inkl. hoher/niedriger Zug und Klimmzuggriffe (Liste 10.11.2026; Kabelzug laut Log 07.10.2026),user,2026-11-10
+Gym_ID,Generic_Name,Equipment_ID,Present,Notes,Source,Updated_At,Load_Share
+GYM_ff,Butterfly,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09,own
+GYM_ff,Butterfly reverse,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09,own
+GYM_ff,Beinbeuger sitzend,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09,own
+GYM_ff,Beinbeuger liegend,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09,own
+GYM_ff,Beinstrecker,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09,own
+GYM_ff,Adduktor,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09,own
+GYM_ff,Abduktor,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09,own
+GYM_ff,Enges Rudergerät,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09,own
+GYM_ff,Schulterpresse,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09,own
+GYM_ff,Brustpresse,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09,own
+GYM_ff,Beinpresse,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09,own
+GYM_ff,Supported Dips,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09,own
+GYM_ff,Crunches,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09,own
+GYM_ff,Lower Back,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09,own
+GYM_ff,Bizepscurls,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09,own
+GYM_ff,Trizepsdips,,yes,Technogym (Nutzer 09.11.2026),user,2026-11-09,own
+GYM_sheraton,Barbell,,no,Sheraton: keine Langhanteln (Nutzer 08.11.2026),user,2026-11-08,own
+GYM_sheraton,Leg Curl,,no,Sheraton: keine Beinbeugermaschine (Nutzer 08.11.2026; Life-Fitness-Liste 10.11.2026 ohne Beinbeuger),user,2026-11-10,own
+GYM_sheraton,Hip Thrust,,no,Sheraton: kein Hip-Thrust-Gerät (Nutzer 08.11.2026),user,2026-11-08,own
+GYM_sheraton,Leg Extension,,no,nicht auf der Life-Fitness-Liste 10.11.2026; vom Nutzer 10.11.2026 bestätigt: keine Beinstrecker-Maschine,user,2026-11-10,own
+GYM_sheraton,EX_nordic_curl_assistiert,,no,Nutzer 10.11.2026: Nordic Curl geht im Sheraton nicht (Name = Exercise_ID: Koerpergewichtsuebungen blockt nur die ID),user,2026-11-10,own
+GYM_sheraton,EX_hamstring_slider_handtuch,,no,Nutzer 10.11.2026: Hamstring Slider geht im Sheraton nicht (Name = Exercise_ID: Koerpergewichtsuebungen blockt nur die ID),user,2026-11-10,own
+GYM_sheraton,Kurzhanteln bis 25 kg,,yes,Life-Fitness-Liste 10.11.2026 (Kurzhanteln bis 25 kg; keine schwereren KH genannt),user,2026-11-10,own
+GYM_sheraton,Kettlebell,,yes,Life-Fitness-Liste 10.11.2026,user,2026-11-10,own
+GYM_sheraton,BOSU,,yes,Life-Fitness-Liste 10.11.2026,user,2026-11-10,own
+GYM_sheraton,Ruderzugmaschine,,yes,Life Fitness Row (Liste 10.11.2026; Seated Row laut Log 07.10.2026),user,2026-11-10,own
+GYM_sheraton,Brustpresse,,yes,Life Fitness Chest Press (Liste 10.11.2026),user,2026-11-10,own
+GYM_sheraton,Latzug,,yes,Life Fitness Pulldown / Latzug (Liste 10.11.2026),user,2026-11-10,own
+GYM_sheraton,Beinpresse,,yes,Life Fitness Leg Press / Beinpresse (Liste 10.11.2026),user,2026-11-10,own
+GYM_sheraton,Butterfly / Butterfly reverse,,yes,Life Fitness Kombimaschine (Liste 10.11.2026; Reverse Pec Deck laut Log 07.10.2026),user,2026-11-10,own
+GYM_sheraton,Kabelzug (Dual Cable),,yes,Life Fitness Dual Cable / Functional Trainer inkl. hoher/niedriger Zug und Klimmzuggriffe (Liste 10.11.2026; Kabelzug laut Log 07.10.2026),user,2026-11-10,own

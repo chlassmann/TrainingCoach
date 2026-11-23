@@ -388,10 +388,15 @@ def gym_equipment_rows():
     with open(GYM_EQUIPMENT_SEED, encoding="utf-8-sig", newline="") as f:
         for r in csv.DictReader(f):
             slug = re.sub(r"[^a-z0-9]+", "_", r["Generic_Name"].lower()).strip("_")
+            load_share = (r.get("Load_Share") or "own").strip().lower()
+            if load_share not in ("own", "shared"):
+                raise ValueError("gym_equipment_seed.csv %s/%s: Load_Share=%r (own|shared)" % (r["Gym_ID"], r["Generic_Name"], load_share))
+            if load_share == "shared" and not (r.get("Equipment_ID") or "").strip():
+                raise ValueError("gym_equipment_seed.csv %s/%s: Load_Share=shared needs an Equipment_ID (never inferred, D142)" % (r["Gym_ID"], r["Generic_Name"]))
             rows.append({"Gym_Item_ID": "GI_%s_%s" % (r["Gym_ID"][4:], slug), "Gym_ID": r["Gym_ID"],
-                         "Equipment_ID": r.get("Equipment_ID", ""), "Generic_Name": r["Generic_Name"],
+                         "Equipment_ID": (r.get("Equipment_ID") or "").strip(), "Generic_Name": r["Generic_Name"],
                          "Present": r["Present"], "Notes": r.get("Notes", ""), "Source": r["Source"],
-                         "Updated_At": r["Updated_At"], "Rev": 1})
+                         "Updated_At": r["Updated_At"], "Load_Share": load_share, "Rev": 1})
     return rows
 
 

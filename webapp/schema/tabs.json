@@ -1092,6 +1092,11 @@
      "name": "Written_At",
      "type": "ts",
      "req": true
+    },
+    {
+     "name": "Equipment_ID",
+     "type": "id",
+     "req": false
     }
    ]
   },
@@ -2529,6 +2534,16 @@
      "type": "ts",
      "req": true
     },
+    {
+     "name": "Load_Share",
+     "type": "enum",
+     "req": true,
+     "enum": [
+      "own",
+      "shared"
+     ]
+    }
+,
     {
      "name": "Rev",
      "type": "int",
