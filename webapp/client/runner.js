@@ -684,6 +684,96 @@ var TcRunner = (function () {
     return true;
   }
 
+  // ---------- E-2.2 client: "Anweisung" bottom sheet (D130/D131, docs/webapp/specs/E-2.2-nl-input.md) ----------
+
+  var NL_BUDGET_MS = 6000; // sync budget ~6 s (spec E-2.2 step 2; the server AG-10 call has maxTotalMs 6 s)
+  var NL_UNAVAILABLE = 'Gerade nicht verfügbar, später erneut';
+  /** class -> German chip label (spec E-2.2 step 3: Plan / Kombination / Regel / Frage). */
+  var NL_CLASS_DE = { rule_preference: 'Regel', session_edit: 'Plan', combination: 'Kombination', question: 'Frage', safety: 'Sicherheit' };
+  /** @param {string} cls @returns {string} */
+  function nlClassDe(cls) { return /** @type {Record<string,string>} */ (NL_CLASS_DE)[cls] || String(cls || ''); }
+  /** @param {State} st @returns {{sessionId:string, exerciseId:string, gymId:string, date:string}} context of api_nlInput (current exercise = first part of the open tab) */
+  function nlContextOf(st) {
+
+    var ex = st && st.exercises[st.cur];
+    var pid = ex && ex.parts[0] && ex.parts[0].exerciseId ? String(ex.parts[0].exerciseId) : '';
+    return { sessionId: String(st.sessionId || ''), exerciseId: pid, gymId: String(st.gymId || ''), date: String(st.date || '') };
+  }
+  /** @param {string} sessionId @param {number} n @param {()=>number} random @returns {string} opId, 8-64 chars, generated once per attempt (server idempotency key) */
+  function nlOpId(sessionId, n, random) { return 'nl-' + String(sessionId) + '-' + n + '-' + rid(random, 6); }
+  /**
+   * Maps the api_nlInput envelope to a sheet state (pure). TIMEOUT/SCHEMA_FAIL/LOCK_BUSY/network -> the "later again"
+   * message, the typed text is kept (no local guess, D29); RULE_CONFLICT -> the conflict text; safety -> the safety
+   * message (the caller never issues a further call on safety).
+   * @param {any} env @returns {{kind:'ok', res:{class:string, diff:string[], proposalId:string, question:string, duplicate:boolean, opId?:string}}|{kind:'err', code:string, msg:string}|{kind:'safety', msg:string}}
+   */
+  function nlHandleEnv(env) {
+
+    if (!env) return { kind: 'err', code: 'TIMEOUT', msg: NL_UNAVAILABLE };
+    if (env.ok && env.data) {
+      var d = env.data;
+      if (d.safety) return { kind: 'safety', msg: String(d.msg || 'Achtung: Schmerzen oder Beschwerden gemeldet.') };
+      return { kind: 'ok', res: { class: String(d.class || ''), diff: Array.isArray(d.diff) ? d.diff.map(function (/** @type {any} */ x) { return String(x); }) : [],
+        proposalId: String(d.proposalId || ''), question: d.question ? String(d.question) : '', duplicate: !!d.duplicate } };
+    }
+    var code = env.err && env.err.code ? String(env.err.code) : '';
+    var msg = env.err && env.err.msg ? String(env.err.msg) : '';
+    if (code === 'RULE_CONFLICT') return { kind: 'err', code: code, msg: msg || 'Regel-Konflikt: die Anweisung kollidiert mit einer aktiven Regel.' };
+    if (code === 'VALIDATION') return { kind: 'err', code: code, msg: msg || 'Eingabe ungültig.' };
+    return { kind: 'err', code: code || 'TIMEOUT', msg: NL_UNAVAILABLE };
+  }
+  /**
+   * Result area of the Anweisung sheet (pure). Safety and errors get a message only; a success gets the class chip + the
+   * German diff lines; a clarifying question replaces the buttons (spec E-2.2 step 5).
+   * @param {{busy:boolean, res:any, err:string, safety:string}|null} nl @returns {string}
+   */
+  function nlResultHtml(nl) {
+
+    if (!nl) return '';
+    if (nl.safety) return '<div class="note" id="tcr-nlres" style="border-color:var(--rd)">' + esc(nl.safety) + '</div><div class="acts"><button data-act="nldiscard">Verwerfen</button></div>';
+    if (nl.err) return '<div class="note" id="tcr-nlres" style="border-color:var(--rd)">' + esc(nl.err) + '</div>';
+    var r = nl.res;
+    if (!r) return '';
+    var h = '<div id="tcr-nlres"><div class="nlrow"><span class="badge" id="tcr-nlchip">' + esc(nlClassDe(r.class)) + '</span></div>' +
+      '<ol class="plist">' + (r.diff || []).map(function (/** @type {any} */ l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ol>';
+    if (r.question) return h + '<div class="note cal" id="tcr-nlquestion">' + esc(r.question) + '</div></div>';
+    return h + '<div class="acts"><button class="ok" data-act="nlaccept">Übernehmen</button><button data-act="nledit">Ändern</button><button data-act="nldiscard">Verwerfen</button></div></div>';
+  }
+  /**
+   * Session-local classes (combination / session_edit) are applied with the EXISTING runner session ops (D105), the same path
+   * the manual buttons use: combination -> makeSuperset of the two named unstarted singles; session_edit "Heute: X → Y" ->
+   * alternative swap of the current unstarted exercise. Both refuse started exercises, so no logged set is touched and no
+   * Deviation op is due (the existing code logs Deviation only via set_edit superseding a logged set, see acceptLoadCheck).
+   * @param {State} st @param {{class:string, diff:string[]}} res @param {Deps} deps @returns {{ok:boolean, msg:string}}
+   */
+  function applyNlLocal(st, res, deps) {
+
+    var text = (res.diff || []).join(' ');
+    /** @param {Exercise} e @returns {boolean} combinable/swappable: single, no top set, nothing logged yet */
+    var free = function (e) { return !!e && e.kind === 'single' && !e.topSet && unstarted(e); };
+    if (res.class === 'combination') {
+      /** @type {number[]} */
+      var matches = [];
+      st.exercises.forEach(function (e, i) { if (free(e) && e.name && text.indexOf(e.name) >= 0) matches.push(i); });
+      var a = -1, b = -1;
+      var cur = st.exercises[st.cur];
+      if (cur && free(cur) && matches.indexOf(st.cur) >= 0) { a = st.cur; b = matches.filter(function (i) { return i !== st.cur; })[0]; }
+      if (a < 0 && matches.length >= 2) { a = matches[0]; b = matches[1]; }
+      if (a < 0 || b == null || b < 0) return { ok: false, msg: 'Keine passende Kombination gefunden — bitte „Supersatz bilden“ verwenden.' };
+      var made = makeSuperset(st, a, b, deps);
+      return made ? { ok: true, msg: '' } : { ok: false, msg: 'Kombination nicht möglich (Top-Set oder bereits gestartet).' };
+    }
+    if (res.class === 'session_edit') {
+      var ex = st.exercises[st.cur];
+      if (!ex || !unstarted(ex)) return { ok: false, msg: 'Änderung nur vor dem ersten Satz der aktuellen Übung möglich.' };
+      var arrow = text.split('→');
+      var name = String(arrow.length > 1 ? arrow[arrow.length - 1] : '').trim();
+      if (!name || st.exercises.some(function (e) { return e.name === name; })) return { ok: false, msg: 'Kein eindeutiges Ziel in der Anweisung — bitte „Alternative wählen“ verwenden.' };
+      return swapExercise(st, st.cur, 0, { name: name }, deps) ? { ok: true, msg: '' } : { ok: false, msg: 'Änderung nicht möglich.' };
+    }
+    return { ok: false, msg: 'Für diese Klasse gibt es keine lokale Übernahme.' };
+  }
+
   /** Skip the active set/round: one set_skip per used cell. @param {State} st @param {number} exIdx @param {Deps} deps @returns {{ok:boolean, ops:Array<{opId:string}>, openFinish:boolean}} */
   function skipRow(st, exIdx, deps) {
     var ex = st.exercises[exIdx];
@@ -930,7 +1020,8 @@ var TcRunner = (function () {
     '.tcr .schips{display:flex;flex-wrap:wrap;gap:6px}.tcr .sc{background:var(--bg);border:1px solid var(--ln);border-radius:10px;padding:4px 8px;font-size:14px;font-weight:600}.tcr .sc.top{border-color:var(--ac);border-width:2px}.tcr .sc small{font-weight:400;opacity:.7}' +
     '.tcr .dlt{font-size:13px;font-weight:700;border-radius:8px;padding:2px 8px}.tcr .dlt.up{background:#E6F2E6;color:#2E6B34}.tcr .dlt.dn{background:#FFF3CC;color:#8A5A00}.tcr .dlt.eq{background:var(--bg)}' +
     
-    '.tcr textarea{width:100%;background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-radius:12px;padding:10px;font:inherit;min-height:64px}.tcr .sug{display:block;width:100%;text-align:left;margin:6px 0}.tcr .plist{margin:8px 0;padding-left:22px}.tcr .plist li{padding:4px 0;font-weight:600}.tcr .alt{margin-top:10px}.tcr .alt summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:600}';
+    '.tcr textarea{width:100%;background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-radius:12px;padding:10px;font:inherit;min-height:64px}.tcr .sug{display:block;width:100%;text-align:left;margin:6px 0}.tcr .plist{margin:8px 0;padding-left:22px}.tcr .plist li{padding:4px 0;font-weight:600}.tcr .alt{margin-top:10px}.tcr .alt summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:600}' +
+    '.tcr .nlrow{display:flex;align-items:center;gap:8px;margin:8px 0}.tcr .nlrow .badge{font-size:13px}';
 
   /** @param {Row} row @param {{pending:Record<string,boolean>, rejected:Record<string,boolean>}} view @returns {string} D17: a per-set dot only while something is unsaved or rejected, nothing otherwise */
   function dotHtml(row, view) {
@@ -1128,6 +1219,15 @@ var TcRunner = (function () {
         '<div class="mu" style="margin:6px 0 2px">Session-RPE (1–10)</div><div class="chips">' + chips + '</div><div class="mu" id="tcr-fmsg" style="color:var(--rd)">' + esc(v.ui.finMsg || '') + '</div>' +
         '<button class="ok" data-act="finsave">Speichern</button><div class="acts"><button data-act="finlater">Später</button></div></div></div>';
     }
+    if (sheet === 'nl') { // E-2.2: the draft lives in ui.nlDraft, so a re-render writes it back into the field (pitfall "Eingabe geht beim Neuzeichnen verloren")
+      var nl = v.ui.nl || { busy: false, res: null, err: '', safety: '' };
+      var draft = v.ui.nlDraft || '';
+      return '<div class="sheet"><div class="in"><div class="row"><h2>Anweisung</h2><span class="sp"></span><button data-act="closesheet">Schließen</button></div>' +
+        (nl.busy ? '<div class="mu" id="tcr-nlbusy">Wird verarbeitet …</div>' : '') +
+        '<label class="mu" for="tcr-nltext">Anweisung (ein Satz, deutsch)</label><textarea id="tcr-nltext" placeholder="z. B. Kombiniere Bizeps mit Waden">' + esc(draft) + '</textarea>' +
+        '<div class="acts"><button class="ok" data-act="nlsend"' + (nl.busy ? ' disabled' : '') + '>Senden</button></div>' +
+        nlResultHtml(nl) + '</div></div>';
+    }
     return '';
   }
   /**
@@ -1187,7 +1287,7 @@ var TcRunner = (function () {
         '</div><div class="acts"><button data-act="abort">Einheit beenden</button></div></div></main>' + sheetHtml(view.ui.sheet || '', st, view, deps) + '</div>';
     }
     var done = allDone(st.exercises);
-    var h = head + '<div class="tcr"><header><div class="row"><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1></div></header>' +
+    var h = head + '<div class="tcr"><header><div class="row"><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1><span class="sp"></span><button data-act="nlopen">Anweisung</button></div></header>' +
       '<div class="timer" id="tcr-timer"><span class="mu">Pause</span><b id="tcr-tt"></b><span class="sp"></span><button data-act="tadd">+30 s</button><button data-act="tskip">Überspringen</button></div>' +
       '<div class="tabs">' + st.exercises.map(function (x, i) { return '<button data-act="tab" data-i="' + i + '" class="' + (i === st.cur ? 'on' : '') + (x.rows.length && x.rows.every(function (r) { return r.status === 'skipped'; }) ? ' sk' : '') + '">' + (i + 1) + ' ' + esc(x.tab) + '</button>'; }).join('') +
       '<button data-act="addex" class="add">+ Übung</button></div><main>';
@@ -1209,8 +1309,8 @@ var TcRunner = (function () {
     var g = /** @type {any} */ (globalThis);
     /** @type {State|null} */
     var st = null;
-    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, ssFrom:number|null, rpe:number|null, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string}} */
-    var ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '' };
+    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, ssFrom:number|null, rpe:number|null, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, nlDraft:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null}} */
+    var ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', nl: null };
 
     function boot() {
       var b = ctx.bootstrap && ctx.bootstrap();
@@ -1295,6 +1395,62 @@ var TcRunner = (function () {
     /** @returns {{gym:string,bud:string,type:string}} the plan inputs: gym and budget were set by the step before, the type override is typed on the preview */
     function formNow() { var f = ui.form || {}; return { gym: String(f.gym == null ? '' : f.gym).trim(), bud: String(f.bud == null ? '' : f.bud).trim(), type: String(f.type == null ? '' : f.type).trim() }; }
     var rpSeq = 0;
+    var nlSeq = 0; // E-2.2: one opId per send attempt
+    /**
+     * E-2.2 step 2: send the draft to api_nlInput with a ~6 s budget (the server AG-10 call has the same 6 s). On
+     * TIMEOUT/SCHEMA_FAIL/network the sheet shows "Gerade nicht verfügbar, später erneut" and KEEPS the typed text
+     * (ui.nlDraft is untouched; no local guess, D29). Safety shows the safety message and no further call is made.
+     */
+    function nlSend() {
+
+      if (!st || typeof ctx.call !== 'function') return;
+      var text = String(ui.nlDraft || '').trim();
+      if (!text) { ui.nl = { busy: false, res: null, err: 'Bitte eine Anweisung eingeben.', safety: '' }; render(); return; }
+      var d = deps();
+      var opId = nlOpId(st.sessionId, ++nlSeq, d.random);
+      ui.nl = { busy: true, opId: opId, res: null, err: '', safety: '' };
+      render();
+      var timedOut = false;
+      var budget = new Promise(function (res) { var t = setTimeout(function () { timedOut = true; res(null); }, NL_BUDGET_MS); if (t && /** @type {any} */ (t).unref) /** @type {any} */ (t).unref(); });
+      Promise.race([Promise.resolve(ctx.call('api_nlInput', opId, text, nlContextOf(st))).catch(function () { return null; }), budget]).then(function (env) {
+        var h = nlHandleEnv(timedOut ? null : env);
+        var cur = ui.nl || { busy: false, res: null, err: '', safety: '' };
+        if (h.kind === 'ok') h.res.opId = cur.opId || opId;
+        ui.nl = { busy: false, opId: cur.opId || opId, res: h.kind === 'ok' ? h.res : null, err: h.kind === 'err' ? h.msg : '', safety: h.kind === 'safety' ? h.msg : '' };
+        render();
+      });
+    }
+    /**
+     * E-2.2 step 4: "Übernehmen". Server-appliable classes (rule_preference, Kind preference) go through
+     * api_decideProposal (FN-13); baseRev = the Rev of the fresh PR_NL_ row, which Api_nl.gs creates with Rev 1.
+     * Session-local classes (combination/session_edit) are applied with the runner session ops (D105, applyNlLocal) —
+     * the server refuses session_edit accepts (APPLY_UNAVAILABLE).
+     */
+    function nlAccept() {
+
+      if (!st || !ui.nl || ui.nl.busy) return;
+      var r = ui.nl.res;
+      if (!r) return;
+      if (r.class === 'combination' || r.class === 'session_edit') {
+        var ap = applyNlLocal(st, r, deps());
+        if (ap.ok) { ui.sheet = ''; ui.nl = null; ui.nlDraft = ''; save(); render(); }
+        else { ui.nl = Object.assign({}, ui.nl, { busy: false, err: ap.msg }); render(); }
+        return;
+      }
+      if (!r.proposalId || typeof ctx.call !== 'function') return;
+      var d = deps();
+      var dopId = nlOpId(st.sessionId, ++nlSeq, d.random).replace(/^nl-/, 'nld-'); // decideProposal needs its own idempotency key
+      ui.nl = Object.assign({}, ui.nl, { busy: true, err: '' });
+      render();
+      Promise.resolve(ctx.call('api_decideProposal', dopId, r.proposalId, 'accept', r.baseRev != null ? r.baseRev : 1)).then(function (env) {
+        if (env && env.ok) { ui.sheet = ''; ui.nl = null; ui.nlDraft = ''; render(); return; }
+        ui.nl = { busy: false, opId: (ui.nl && ui.nl.opId) || undefined, res: r, err: (env && env.err && env.err.msg) || NL_UNAVAILABLE, safety: '' };
+        render();
+      }, function () {
+        ui.nl = { busy: false, opId: (ui.nl && ui.nl.opId) || undefined, res: r, err: NL_UNAVAILABLE, safety: '' };
+        render();
+      });
+    }
     /** Ask the server planner; `accepted` = proposal ids the user approved. Form values live in ui.rp.in, so a re-render never loses them. @param {string[]} accepted @param {{gym:string,bud:string,type:string}} [planned] */
     function replan(accepted, planned) {
       var inp = planned || formNow(); // a proposal toggle re-plans with the inputs it was shown for
@@ -1390,7 +1546,7 @@ var TcRunner = (function () {
       if (!(budget >= 10 && budget <= 240)) { ui.startMsg = 'Zeitbudget 10–240 Minuten.'; render(); return false; }
       ctx.lsSet(GYM_KEY, gymId);
       st = buildState(plan, { gymId: gymId, timeBudgetMin: Math.round(budget), date: ctx.isoToday() }, d);
-      ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '' };
+      ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', nl: null };
       enqueueStart(st, d);
       sync(false);
       return true;
@@ -1408,6 +1564,7 @@ var TcRunner = (function () {
     root.addEventListener('input', function (/** @type {any} */ ev) {
       var t = ev.target; if (!t) return;
       if (t.id === 'tcr-fmin') { ui.finMin = t.value; return; }
+      if (t.id === 'tcr-nltext') { ui.nlDraft = String(t.value == null ? '' : t.value); return; } // E-2.2: draft in ui state, re-render writes it back (never persisted in st)
       if (!st && t.id === 'tcr-type') { var f = ui.form || { gym: '', bud: '', type: '' }; f.type = t.value; ui.form = f; return; }
       if (t.id === 'tcr-nn') { if (ui.pickName !== t.value) ui.pickId = ''; var s = root.querySelector('#tcr-sugs'); if (s) s.innerHTML = sugsHtml(t.value, boot()); return; }
       if (!st || t.dataset.wi === undefined) return;
@@ -1495,6 +1652,11 @@ var TcRunner = (function () {
       if (act === 'tadd') { addRest(st, Date.now(), 30); save(); tickTimer(); return; }
       if (act === 'tskip') { st.timerEnd = 0; save(); tickTimer(); return; }
       if (act === 'addex') { ui.sheet = 'add'; ui.addMsg = ''; ui.draft = { nn: '', ns: '', nt: '' }; ui.pickId = ''; ui.pickName = ''; render(); return; }
+      if (act === 'nlopen') { ui.sheet = 'nl'; render(); return; } // E-2.2: Anweisung bottom sheet (the draft survives closesheet)
+      if (act === 'nlsend') { nlSend(); return; }
+      if (act === 'nlaccept') { nlAccept(); return; }
+      if (act === 'nledit') { if (ui.nl) ui.nl = { busy: false, opId: ui.nl.opId, res: null, err: '', safety: '' }; render(); return; } // keep the text in the field; Senden resends
+      if (act === 'nldiscard') { ui.sheet = ''; ui.nl = null; ui.nlDraft = ''; render(); return; } // Verwerfen: close AND clear
       if (act === 'closesheet') { ui.sheet = ''; render(); return; }
       if (act === 'sug') { var nn = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-nn')); if (nn) { nn.value = t.dataset.name; var sg = root.querySelector('#tcr-sugs'); if (sg) sg.innerHTML = sugsHtml(nn.value, d.boot); } return; }
       if (act === 'nsets') { var ns = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-ns')); if (ns) ns.value = String(Math.max(1, Math.min(10, (Number(ns.value) || 3) + Number(t.dataset.d)))); return; }
@@ -1558,7 +1720,8 @@ var TcRunner = (function () {
     logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, reviewLineOf: reviewLineOf, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
       planListHtml: planListHtml, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
       cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss,
-      runLoadCheck: runLoadCheck, loadCheckHtml: loadCheckHtml, acceptLoadCheck: acceptLoadCheck, dismissLoadCheck: dismissLoadCheck }
+      runLoadCheck: runLoadCheck, loadCheckHtml: loadCheckHtml, acceptLoadCheck: acceptLoadCheck, dismissLoadCheck: dismissLoadCheck,
+      nlContextOf: nlContextOf, nlOpId: nlOpId, nlClassDe: nlClassDe, nlHandleEnv: nlHandleEnv, nlResultHtml: nlResultHtml, applyNlLocal: applyNlLocal, NL_UNAVAILABLE: NL_UNAVAILABLE }
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcRunner;
