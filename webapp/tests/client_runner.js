@@ -8,13 +8,16 @@ const { parseWeight } = require('../rules/parseWeight.js');
 const { nextLoad } = require('../rules/nextLoad.js');
 const { topSetBackoff } = require('../rules/topSetBackoff.js');
 
+const { loadCheck } = require('../rules/loadCheck.js');
+
 const L = TcRunner.logic;
 let failed = 0;
 /** @param {string} name @param {() => void} fn */
 function test(name, fn) { try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); } }
 
 const PARAMS = { 'weight.range.min': -100, 'weight.range.max': 500, 'backoff.pct.default': 0.88, 'backoff.pct.deviation': 0.85, 'top.reps.min': 4, 'top.reps.max': 6,
-  'backoff.reps.min': 8, 'backoff.reps.max': 10, 'backoff.sets': 2, 'rir.multi.min': 1, 'rir.multi.max': 2 };
+  'backoff.reps.min': 8, 'backoff.reps.max': 10, 'backoff.sets': 2, 'rir.multi.min': 1, 'rir.multi.max': 2,
+  'loadcheck.rir_margin': 1, 'loadcheck.max_changes': 1, 'inc.assisted': 2.5, 'plate.step.default': 2.5 };
 const SCHEMA = { params: PARAMS, rules: { parseWeight }, assistedIds: { ASSIST: true } };
 
 /** @param {any} boot */
@@ -23,7 +26,7 @@ function mkDeps(boot) {
   const ops = [];
   let n = 0, t = 1000000;
   return { ops, deps: { enqueue: (/** @type {string} */ type, /** @type {any} */ payload) => { const op = { opId: 'op' + (++n), type, payload }; ops.push(op); return op; },
-    now: () => t, random: () => 0.5, rules: { parseWeight, nextLoad, topSetBackoff }, params: PARAMS, boot: boot || null }, tick: (/** @type {number} */ ms) => { t += ms; } };
+    now: () => t, random: () => 0.5, rules: { parseWeight, nextLoad, topSetBackoff, loadCheck }, params: PARAMS, boot: boot || null }, tick: (/** @type {number} */ ms) => { t += ms; } };
 }
 /** Every enqueued op must pass the server validator. @param {any[]} ops */
 function validateAll(ops) {
@@ -366,7 +369,7 @@ test('init glue: start() enqueues session_start, click handler logs a set, state
   const q = [];
   /** @type {any} */ const ctx = { root, queue: { enqueue: (/** @type {string} */ type, /** @type {any} */ payload) => { const op = { opId: 'q' + (q.length + 1), type, payload }; q.push(op); return op; }, peek: () => q.slice(), rejected: () => [] },
     kick: () => Promise.resolve(), lsGet: (/** @type {string} */ k) => store.get(k) || null, lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store.set(k, v); }, isoToday: () => '2026-11-10', bootstrap: () => ({ params: PARAMS, session: PLAN }) };
-  /** @type {any} */ (globalThis).Rules = { parseWeight, nextLoad, topSetBackoff };
+  /** @type {any} */ (globalThis).Rules = { parseWeight, nextLoad, topSetBackoff, loadCheck };
   TcRunner.init(ctx);
   assert.ok(root.innerHTML.includes('Training starten'));
   // D7: the start gate lives inside start() and fails closed (no canStart, or canStart refusing, never enqueues anything)
@@ -406,7 +409,7 @@ function glue(o) {
   if (op.call) ctx.call = op.call;
   if (op.checkText) ctx.checkText = op.checkText;
   if (op.safety) ctx.safetyState = () => op.safety;
-  /** @type {any} */ (globalThis).Rules = { parseWeight, nextLoad, topSetBackoff };
+  /** @type {any} */ (globalThis).Rules = { parseWeight, nextLoad, topSetBackoff, loadCheck };
   TcRunner.init(ctx);
   /** @param {string} act @param {any} [extra] */
   /** @param {string} act @param {any} [extra] @param {boolean} [unchecked] deliberate dispatch on a control that is NOT rendered (a blocked state must ignore it) */
@@ -1149,6 +1152,168 @@ test('D111 a persisted state of the old shape (no part ranges, no tgtKg) still r
   g0.store.set('tc.runner.v1', JSON.stringify(st));
   const g = glue({ store: g0.store, boot: Object.assign({}, PROGBOOT, { session: SSPLAN }) });
   assert.ok(g.html().includes('Ziel 8–12 Wdh. @ RIR 1–2'), g.html().match(/Ziel[^<]*/g) + '');
+});
+
+// ---- E-6 load-check banner (D132): rule after logSet, banner under the chip, Übernehmen/Bleibt ----
+/** E-6 plan: one plain exercise, 3 work sets 62.5 kg, Ziel 8-10 Wdh. @ RIR 1-2. @type {any} */
+const LCPLAN = { sessionType: 'Push', exercises: [{ exerciseId: 'BP', name: 'Bankdrücken', plateStep: 2.5, repRange: { min: 8, max: 10 }, targetRir: { min: 1, max: 2 },
+  sets: [{ weightKg: 62.5, reps: 8 }, { weightKg: 62.5, reps: 8 }, { weightKg: 62.5, reps: 8 }] }] };
+/** @param {any} [boot] */
+function lcState(boot) { const m = mkDeps(boot || null); return { m, st: L.buildState(LCPLAN, opts, m.deps) }; }
+/** @param {any} m */
+function lcView(m) { return { now: m.deps.now(), ui: { sheet: '' }, pending: /** @type {Record<string,boolean>} */ ({}), rejected: /** @type {Record<string,boolean>} */ ({}) }; }
+
+test('E-6: a too-heavy working set shows a one-line banner under the set chip with Übernehmen/Bleibt (writes nothing itself)', () => {
+  const { m, st } = lcState();
+  cell(st, 0).reps = 6; tapRir(st, 0, 0); // 62,5 kg x 6 @ RIR 0, Ziel 8-10 @ RIR 1-2
+  assert.ok(L.confirmRow(st, 0, m.deps).ok);
+  const html = L.renderHtml(st, lcView(m), m.deps);
+  assertRendered(html, 'lcaccept'); assertRendered(html, 'lckeep');
+  assert.ok(html.includes('id="tcr-lc"'), 'banner missing');
+  assert.ok(html.includes('Zu schwer (RIR 0, Ziel 1-2). Vorschlag Satz 2-3: 60 kg.'), (html.match(/id="tcr-lc"[\s\S]{0,300}/) || ['?'])[0]);
+  assert.ok(html.indexOf('id="tcr-lc"') > html.indexOf('class="srow"'), 'banner must sit under the logged set chip');
+  assert.strictEqual(m.ops.length, 1); assert.strictEqual(m.ops[0].type, 'set_log'); // the banner itself enqueues nothing
+  validateAll(m.ops);
+});
+
+test('E-6: the banner survives re-render and a JSON round trip (state, not a transient DOM node), and disappears with the next logged set', () => {
+  const { m, st } = lcState();
+  cell(st, 0).reps = 6; tapRir(st, 0, 0); L.confirmRow(st, 0, m.deps);
+  const st2 = JSON.parse(JSON.stringify(st)); // persisted + resumed
+  assert.ok(L.renderHtml(st2, lcView(m), m.deps).includes('id="tcr-lc"'), 'banner lost on re-render/resume');
+  assert.ok(L.renderHtml(st, lcView(m), m.deps).includes('id="tcr-lc"'), 'banner lost on plain re-render');
+  cell(st, 0).reps = 9; tapRir(st, 0, 2); // in range -> no new suggestion
+  assert.ok(L.confirmRow(st, 0, m.deps).ok, 'the banner never blocks logging the next set');
+  assert.ok(!L.renderHtml(st, lcView(m), m.deps).includes('id="tcr-lc"'), 'banner must disappear with the next logged set');
+});
+
+test('E-6: Übernehmen rewrites the planned weight of the remaining sets in client state and writes the Lastanpassung note with Deviation=true via set_edit', () => {
+  const { m, st } = lcState();
+  cell(st, 0).reps = 6; tapRir(st, 0, 0); L.confirmRow(st, 0, m.deps);
+  const logOp = m.ops[0];
+  const r = L.acceptLoadCheck(st, 0, m.deps);
+  assert.ok(r.ok);
+  assert.strictEqual(st.exercises[0].rows[1].cells[0].weightRaw, '60');
+  assert.strictEqual(st.exercises[0].rows[1].cells[0].tgtKg, '60');
+  assert.strictEqual(st.exercises[0].rows[2].cells[0].weightRaw, '60');
+  const ed = m.ops[m.ops.length - 1];
+  assert.strictEqual(ed.type, 'set_edit');
+  assert.strictEqual(ed.payload.supersedesId, 'S_' + logOp.opId);
+  assert.strictEqual(ed.payload.deviation, true);
+  assert.ok(ed.payload.notes.includes('Lastanpassung: 62.5 -> 60 (RIR 0)'), ed.payload.notes);
+  assert.strictEqual(st.exercises[0].loadChanges, 1, 'changesSoFar comes from the state');
+  assert.ok(!L.renderHtml(st, lcView(m), m.deps).includes('id="tcr-lc"'), 'banner closed after Übernehmen');
+  validateAll(m.ops);
+});
+
+test('E-6: Bleibt stores nothing (no op, no note, no change) and just closes the banner', () => {
+  const { m, st } = lcState();
+  cell(st, 0).reps = 6; tapRir(st, 0, 0); L.confirmRow(st, 0, m.deps);
+  assert.ok(L.dismissLoadCheck(st, 0));
+  assert.strictEqual(m.ops.length, 1, 'Bleibt enqueues no op');
+  assert.strictEqual(st.exercises[0].rows[1].cells[0].weightRaw, '62,5', 'planned weight untouched');
+  assert.ok(!st.exercises[0].loadChanges, 'no change counted');
+  assert.ok(!L.renderHtml(st, lcView(m), m.deps).includes('id="tcr-lc"'));
+  validateAll(m.ops);
+});
+
+test('E-6: a too-light set suggests one plate step up; readiness C3 and the top-set rule suppress the raise', () => {
+  const { m, st } = lcState();
+  cell(st, 0).reps = 10; tapRir(st, 0, 4); // 10 >= 10 and RIR 4 > 2+1 -> up
+  L.confirmRow(st, 0, m.deps);
+  const html = L.renderHtml(st, lcView(m), m.deps);
+  assert.ok(html.includes('Zu leicht (RIR 4, Ziel 1-2). Vorschlag Satz 2-3: 65 kg.'), (html.match(/id="tcr-lc"[\s\S]{0,300}/) || ['?'])[0]);
+  // readiness C3: no raise
+  const m2 = mkDeps(null); /** @type {any} */ (m2.deps).safety = { code: 'C3', modifier: { noTopSetIncrease: true, dropSetPerExercise: true }, noProgression: true, painMode: null };
+  const st2 = L.buildState(LCPLAN, opts, m2.deps);
+  cell(st2, 0).reps = 10; tapRir(st2, 0, 4); L.confirmRow(st2, 0, m2.deps);
+  assert.ok(!L.renderHtml(st2, lcView(m2), m2.deps).includes('id="tcr-lc"'), 'C3: raise suppressed');
+  // top-set rule forbids a raise (D53/D66)
+  const m3 = mkDeps(null); /** @type {any} */ (m3.deps).safety = { code: 'B2', modifier: { noTopSetIncrease: true, dropSetPerExercise: false }, noProgression: true, painMode: null };
+  const topPlan = JSON.parse(JSON.stringify(LCPLAN)); topPlan.exercises[0].topSet = true; topPlan.exercises[0].sets[0].role = 'top';
+  const st3 = L.buildState(topPlan, opts, m3.deps);
+  cell(st3, 0).reps = 10; tapRir(st3, 0, 4); L.confirmRow(st3, 0, m3.deps);
+  assert.ok(!L.renderHtml(st3, lcView(m3), m3.deps).includes('id="tcr-lc"'), 'top set with noTopSetIncrease: no raise');
+});
+
+test('E-6: no banner for warm-up, back-off, new-device calibration, pain mode, or an in-range set', () => {
+  // warm-up role
+  const wp = JSON.parse(JSON.stringify(LCPLAN)); wp.exercises[0].sets[0].role = 'warmup';
+  let m = mkDeps(null); let st = L.buildState(wp, opts, m.deps);
+  cell(st, 0).reps = 6; tapRir(st, 0, 0); L.confirmRow(st, 0, m.deps);
+  assert.ok(!L.renderHtml(st, lcView(m), m.deps).includes('id="tcr-lc"'), 'warm-up: no banner');
+  // back-off role
+  const bp = JSON.parse(JSON.stringify(LCPLAN)); bp.exercises[0].sets[0].role = 'backoff';
+  m = mkDeps(null); st = L.buildState(bp, opts, m.deps);
+  cell(st, 0).reps = 6; tapRir(st, 0, 0); L.confirmRow(st, 0, m.deps);
+  assert.ok(!L.renderHtml(st, lcView(m), m.deps).includes('id="tcr-lc"'), 'back-off: no banner');
+  // new device (gym-bound, no history)
+  const np = JSON.parse(JSON.stringify(LCPLAN)); np.exercises[0].gymBound = true;
+  m = mkDeps(null); st = L.buildState(np, opts, m.deps);
+  assert.strictEqual(st.exercises[0].parts[0].newDevice, true);
+  cell(st, 0).reps = 6; tapRir(st, 0, 0); L.confirmRow(st, 0, m.deps);
+  assert.ok(!L.renderHtml(st, lcView(m), m.deps).includes('id="tcr-lc"'), 'new device: no banner');
+  // pain mode
+  m = mkDeps(null); /** @type {any} */ (m.deps).safety = { code: 'B2', modifier: { noTopSetIncrease: false, dropSetPerExercise: false }, noProgression: true, painMode: { region: 'Knie' } };
+  st = L.buildState(LCPLAN, opts, m.deps);
+  cell(st, 0).reps = 6; tapRir(st, 0, 0); L.confirmRow(st, 0, m.deps);
+  assert.ok(!L.renderHtml(st, lcView(m), m.deps).includes('id="tcr-lc"'), 'pain mode: no banner');
+  // in range
+  const { m: m4, st: st4 } = lcState();
+  cell(st4, 0).reps = 9; tapRir(st4, 0, 1); L.confirmRow(st4, 0, m4.deps);
+  assert.ok(!L.renderHtml(st4, lcView(m4), m4.deps).includes('id="tcr-lc"'), 'in range: no banner');
+});
+
+test('E-6: at most one accepted change per exercise+session (changesSoFar from st) — a second too-heavy set stays silent after Übernehmen', () => {
+  const { m, st } = lcState();
+  cell(st, 0).reps = 6; tapRir(st, 0, 0); L.confirmRow(st, 0, m.deps);
+  assert.ok(L.acceptLoadCheck(st, 0, m.deps).ok);
+  cell(st, 0).reps = 6; tapRir(st, 0, 0); L.confirmRow(st, 0, m.deps); // too heavy again
+  assert.ok(!L.renderHtml(st, lcView(m), m.deps).includes('id="tcr-lc"'), 'second change blocked');
+  assert.strictEqual(st.exercises[0].loadChanges, 1);
+  // after Bleibt the change was NOT counted: the next set may still suggest
+  const k = lcState();
+  cell(k.st, 0).reps = 6; tapRir(k.st, 0, 0); L.confirmRow(k.st, 0, k.m.deps);
+  L.dismissLoadCheck(k.st, 0);
+  cell(k.st, 0).reps = 6; tapRir(k.st, 0, 0); L.confirmRow(k.st, 0, k.m.deps);
+  assert.ok(L.renderHtml(k.st, lcView(k.m), k.m.deps).includes('id="tcr-lc"'), 'Bleibt does not count as a change');
+});
+
+test('E-6 glue: banner after Satz OK, Übernehmen rewrites the remaining sets + set_edit with Deviation, Bleibt enqueues nothing', () => {
+  const g = glue({ boot: { params: PARAMS, session: LCPLAN } });
+  g.start();
+  g.click('rep', { d: '-1' }); g.click('rep', { d: '-1' }); // 8 -> 6 Wdh.
+  g.change('rir', '0'); g.click('ok');
+  assert.ok(g.html().includes('id="tcr-lc"'), 'banner not rendered after Satz OK');
+  assertRendered(g.html(), 'lcaccept'); assertRendered(g.html(), 'lckeep');
+  g.click('lcaccept');
+  const st = savedState(g.store);
+  assert.strictEqual(st.exercises[0].rows[1].cells[0].weightRaw, '60');
+  assert.strictEqual(st.exercises[0].rows[2].cells[0].tgtKg, '60');
+  const ed = g.q[g.q.length - 1];
+  assert.strictEqual(ed.type, 'set_edit'); assert.strictEqual(ed.payload.deviation, true);
+  assert.ok(ed.payload.notes.includes('Lastanpassung: 62.5 -> 60 (RIR 0)'), ed.payload.notes);
+  assert.strictEqual(ed.payload.supersedesId, 'S_' + g.q[1].opId);
+  validateAll(g.q);
+  assert.ok(!g.html().includes('id="tcr-lc"'), 'banner closed after Übernehmen');
+  // Bleibt
+  const g2 = glue({ boot: { params: PARAMS, session: LCPLAN } });
+  g2.start();
+  g2.click('rep', { d: '-1' }); g2.click('rep', { d: '-1' });
+  g2.change('rir', '0'); g2.click('ok');
+  assert.ok(g2.html().includes('id="tcr-lc"'));
+  const n0 = g2.q.length;
+  g2.click('lckeep');
+  assert.strictEqual(g2.q.length, n0, 'Bleibt enqueues nothing');
+  assert.ok(!g2.html().includes('id="tcr-lc"'));
+  assert.strictEqual(savedState(g2.store).exercises[0].rows[1].cells[0].weightRaw, '62,5');
+  // banner survives a re-render triggered by the next RIR tap
+  const g3 = glue({ boot: { params: PARAMS, session: LCPLAN } });
+  g3.start();
+  g3.click('rep', { d: '-1' }); g3.click('rep', { d: '-1' });
+  g3.change('rir', '0'); g3.click('ok');
+  g3.click('rirstep', { d: '1' }); // re-render of the next set's card
+  assert.ok(g3.html().includes('id="tcr-lc"'), 'banner lost on re-render');
 });
 
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');

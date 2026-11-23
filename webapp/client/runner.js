@@ -23,13 +23,15 @@
  * @typedef {{exerciseId:string, name:string, slotId:string, gymBound:boolean, newDevice:boolean, plateStep:number, substitutionOf?:string, repRange?:{min:number,max:number}|null, targetRir?:{min:number,max:number}|null}} Part
  * @typedef {{kind:'single'|'superset', order?:number, name:string, tab:string, parts:Part[], unplanned:boolean, unmapped:boolean, assisted:boolean, region:string,
  *   restSec:number, repRange:{min:number,max:number}|null, targetRir:{min:number,max:number}|null, topSet:boolean, backoffRepRange?:{min:number,max:number}|null, note:string, cue?:string, unit:string,
- *   src:string, group:string, knownDevice:boolean, backoff:{weight:number, hint:string, next?:string}|null, rows:Row[]}} Exercise
+ *   src:string, group:string, knownDevice:boolean, backoff:{weight:number, hint:string, next?:string}|null, rows:Row[],
+ *   loadCheck?:LoadCheckBanner|null, loadChanges?:number}} Exercise
+ * @typedef {{rowNo:number, part:number, suggest:number, direction:'up'|'down'|null, fromKg:number, rir:number, targetRir:{min:number,max:number}, remaining:number[]}} LoadCheckBanner
  * @typedef {{v:number, sessionId:string, date:string, gymId:string, sessionType:string, blockWeek:number|string, planItemId:string,
  *   timeBudgetMin:number, startedAt:number, exercises:Exercise[], cur:number, timerEnd:number, closed:boolean,
  *   finish:{shown:boolean, sent:boolean, min:number|null, rpe:number|null, aborted?:boolean, reopened?:boolean}}} State
  * @typedef {{enqueue:(type:string, payload:any)=>{opId:string}, now:()=>number, random:()=>number,
- *   rules:{parseWeight?:Function, nextLoad?:Function, topSetBackoff?:Function}, params:Record<string,number>, boot:any,
- *   safety?:{modifier?:{noTopSetIncrease?:boolean, dropSetPerExercise?:boolean}, noProgression?:boolean, painMode?:any}|null}} Deps
+ *   rules:{parseWeight?:Function, nextLoad?:Function, topSetBackoff?:Function, loadCheck?:Function}, params:Record<string,number>, boot:any,
+ *   safety?:{code?:string, modifier?:{noTopSetIncrease?:boolean, dropSetPerExercise?:boolean}, noProgression?:boolean, painMode?:any}|null}} Deps
  */
 var TcRunner = (function () {
   'use strict';
@@ -556,6 +558,7 @@ var TcRunner = (function () {
     else {
       st.timerEnd = deps.now() + ex.restSec * 1000;
       if (ex.topSet && ex.kind === 'single' && row.role === 'top') applyBackoff(ex, row, deps);
+      runLoadCheck(st, exIdx, ex, rw, deps); // E-6: clears the old banner, maybe sets a new one (never blocks logging)
     }
     var open = checkFinish(st);
     return { ok: true, ops: ops, openFinish: open };
@@ -575,6 +578,110 @@ var TcRunner = (function () {
       ex.backoff = { weight: r.backoff.weight, hint: hint, next: nx };
       ex.rows.forEach(function (x) { if (x.status === 'pending' && x.role === 'backoff') { x.cells[0].weightRaw = fmtNum(r.backoff.weight); x.cells[0].tgtKg = x.cells[0].weightRaw; } });
     } catch { ex.backoff = null; }
+  }
+
+  // ---------- E-6 load check (D132): banner after a logged working set ----------
+
+  /** Plain decimal point (the Lastanpassung note is a structured prefix, not display text). @param {number} n @returns {string} */
+  function plainNum(n) { return String(Math.round(n * 100) / 100); }
+  /**
+   * E-6: after a freshly logged set, ask Rules.loadCheck for a weight suggestion for the REMAINING sets of this exercise.
+   * Clears any previous banner first (the banner disappears with the next logged set), then stores the new one on the exercise
+   * (state, so it survives re-render and reload). Pain mode, missing ranges and unparsable weights simply yield no banner.
+   * @param {State} st @param {number} exIdx @param {Exercise} ex @param {Row} row @param {Deps} deps
+   */
+  function runLoadCheck(st, exIdx, ex, row, deps) {
+
+    void st; void exIdx;
+    ex.loadCheck = null;
+    var sf = deps.safety;
+    if (sf && sf.painMode) return; // pain mode: no load check at all
+    /** @type {Row[]} */
+    var remaining = ex.rows.filter(function (r) { return r.status === 'pending'; });
+    usedCells(ex, row).forEach(function (cell) {
+      if (ex.loadCheck) return; // one banner per logged set: the first off-target part wins
+      var lcFn = deps.rules && deps.rules.loadCheck;
+      if (!lcFn) return;
+      var pi = row.cells.indexOf(cell);
+      var pt = ex.parts[pi] || ex.parts[0];
+      var repRange = pt.repRange || ex.repRange;
+      var targetRir = pt.targetRir || ex.targetRir;
+      if (!repRange || !targetRir) return;
+      var rir = cell.rir;
+      if (rir == null) return;
+      var wf = weightFields(cell.weightRaw, deps);
+      if (typeof wf.weightKg !== 'number') return;
+      // this gym's plate step for this exercise (the plan carries it per exercise/gym)
+      var params = Object.assign({}, deps.params, { 'plate.step.default': pt.plateStep || DEFAULT_PLATE_STEP });
+      var input = { set: { weight: wf.weightKg, reps: cell.reps, rir: rir, role: row.role, newDevice: pt.newDevice },
+        repRange: repRange, targetRir: targetRir, remainingSets: remaining.length, changesThisSession: ex.loadChanges || 0,
+        flags: { warmup: row.role === 'warmup', backoff: row.role === 'backoff', newDevice: pt.newDevice,
+          topSetForbidsRaise: row.role === 'top' && !!(sf && (sf.noProgression || sf.painMode || (sf.modifier && sf.modifier.noTopSetIncrease))) },
+        readiness: sf && sf.code ? String(sf.code) : '' };
+      /** @type {{suggest:number|null, direction:'up'|'down'|null, reason_de:string}} */
+      var r;
+      try { r = lcFn(input, params); } catch { return; }
+      if (!r || r.suggest == null) return;
+      ex.loadCheck = { rowNo: row.no, part: pi, suggest: r.suggest, direction: r.direction, fromKg: wf.weightKg, rir: rir,
+        targetRir: targetRir, remaining: remaining.map(function (x) { return x.no; }) };
+    });
+  }
+  /**
+   * E-6 banner line: "Zu schwer (RIR 0, Ziel 1-2). Vorschlag Satz 2-3: 60 kg." with Übernehmen/Bleibt.
+   * @param {Exercise} ex @returns {string} '' when no banner is open
+   */
+  function loadCheckHtml(ex) {
+
+    var lc = ex.loadCheck;
+    if (!lc) return '';
+    var verb = lc.direction === 'down' ? 'Zu schwer' : 'Zu leicht';
+    var sets = lc.remaining.length ? (lc.remaining.length === 1 ? 'Satz ' + lc.remaining[0] : 'Satz ' + lc.remaining[0] + '-' + lc.remaining[lc.remaining.length - 1]) : '';
+    var txt = verb + ' (RIR ' + lc.rir + ', Ziel ' + lc.targetRir.min + '-' + lc.targetRir.max + ').' + (sets ? ' Vorschlag ' + sets + ': ' : ' Vorschlag: ') + fmtNum(lc.suggest) + ' kg.';
+    return '<div class="note lc" id="tcr-lc"><span>' + esc(txt) + '</span><div class="acts"><button data-act="lcaccept">Übernehmen</button><button data-act="lckeep">Bleibt</button></div></div>';
+  }
+  /**
+   * E-6 "Übernehmen": rewrite the planned weight of the remaining (pending) sets in the client state and mark the logged set as a
+   * deviation: one set_edit superseding the just-logged op, same values + the note `Lastanpassung: 62.5 -> 60 (RIR 0)` + Deviation=true.
+   * Counts as the (at most one) change of this exercise+session. @param {State} st @param {number} exIdx @param {Deps} deps @returns {{ok:boolean, ops:Array<{opId:string}>}}
+   */
+  function acceptLoadCheck(st, exIdx, deps) {
+
+    var ex = st.exercises[exIdx];
+    var lc = ex && ex.loadCheck;
+    if (!ex || !lc) return { ok: false, ops: [] };
+    var pi = lc.part, suggest = lc.suggest, rowNo = lc.rowNo, fromKg = lc.fromKg, rir = lc.rir; // locals: stay narrowed inside closures
+    for (var ri = 0; ri < ex.rows.length; ri++) {
+      var pr = ex.rows[ri];
+      if (pr.status === 'pending' && pr.cells[pi]) { pr.cells[pi].weightRaw = fmtNum(suggest); pr.cells[pi].tgtKg = pr.cells[pi].weightRaw; }
+    }
+    /** @type {Array<{opId:string}>} */
+    var ops = [];
+    var row = null;
+    for (var rj = 0; rj < ex.rows.length; rj++) if (ex.rows[rj].no === rowNo) { row = ex.rows[rj]; break; }
+    var cell = row && row.cells[pi];
+    if (row && cell && cell.opId) {
+      var p = payloadFor(st, ex, pi, row, cell, exIdx, deps);
+      var wf = weightFields(cell.weightRaw, deps);
+      p.weightRaw = wf.weightRaw; p.weightKg = wf.weightKg; p.weightParse = wf.weightParse;
+      p.reps = cell.reps; p.rir = cell.rir;
+      p.supersedesId = 'S_' + cell.opId;
+      p.deviation = true;
+      p.notes = (p.notes ? p.notes + '; ' : '') + 'Lastanpassung: ' + plainNum(fromKg) + ' -> ' + plainNum(suggest) + ' (RIR ' + rir + ')';
+      var op = deps.enqueue('set_edit', p);
+      cell.opId = op.opId;
+      ops.push(op);
+    }
+    ex.loadChanges = (ex.loadChanges || 0) + 1;
+    ex.loadCheck = null;
+    return { ok: true, ops: ops };
+  }
+  /** E-6 "Bleibt": close the banner, store nothing (no op, no note, the change is not counted). @param {State} st @param {number} exIdx @returns {boolean} */
+  function dismissLoadCheck(st, exIdx) {
+
+    var ex = st.exercises[exIdx];
+    if (!ex || !ex.loadCheck) return false;
+    ex.loadCheck = null;
+    return true;
   }
 
   /** Skip the active set/round: one set_skip per used cell. @param {State} st @param {number} exIdx @param {Deps} deps @returns {{ok:boolean, ops:Array<{opId:string}>, openFinish:boolean}} */
@@ -814,6 +921,7 @@ var TcRunner = (function () {
     '.tcr .hint{font-size:11px;color:var(--am);margin:0 0 2px 60px;min-height:0}.tcr .chips{display:flex;gap:6px;flex-wrap:wrap}.tcr .chips button{flex:1;font-weight:700;padding:0}.tcr .chips button.on{background:var(--tx);color:#fff;border-color:var(--tx)}' +
     '.tcr .ok{width:100%;min-height:64px;font-size:20px;font-weight:800;background:var(--ac);color:#101418;border:2px solid #101418;border-radius:16px;margin-top:8px}' +
     '.tcr .acts{display:flex;gap:8px;margin-top:8px}.tcr .acts button,.tcr .acts .ok{flex:1 1 0;width:auto;min-width:0;font-size:15px;min-height:56px;margin-top:0;font-weight:700;border-width:1px;border-radius:12px}.tcr .acts .ok{background:var(--ac);border:2px solid #101418}.tcr .ziel{font-size:17px;font-weight:700;color:var(--tx)}.tcr .cue{font-size:15px;font-weight:600;margin:4px 0}.tcr .inote{font-size:13px;color:var(--mu);margin:4px 0}.tcr .inote summary{cursor:pointer;min-height:32px}.tcr .chk{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600}.tcr .chk input{width:22px;height:22px}.tcr .note{border-radius:12px;padding:10px;margin:8px 0;font-size:13px;background:#E6F2E6;border:1px solid #2E6B34}.tcr .note.cal{background:#FFF3CC;border-color:var(--am)}' +
+    '.tcr .note.lc{background:#FFF3CC;border-color:var(--am)}.tcr .note.lc .acts{margin-top:6px}.tcr .note.lc .acts button{flex:1;min-height:44px}' +
     '.tcr .dw{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;flex:none}.tcr .dot{width:10px;height:10px;border-radius:50%;background:var(--am);display:inline-block}.tcr .dot.err{background:var(--rd)}' +
     '.tcr .seg{display:flex;gap:6px;margin:6px 0}.tcr .seg button{flex:1}.tcr .seg button.on{background:var(--tx);color:#fff;border-color:var(--tx)}' +
     '.tcr .sheet{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:9}.tcr .sheet .in{background:var(--card);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto}' +
@@ -913,6 +1021,7 @@ var TcRunner = (function () {
       if (row.status === 'skipped') h += '<div class="srow skipped"><span class="n">' + n + '</span><span class="val"><s>Satz ' + row.no + '</s></span><span class="mu">übersprungen</span><span class="sp"></span>' + dot + edit + '</div>';
       else if (row.status === 'done') h += '<div class="srow"><span class="n">' + n + '</span><span class="val">' + rowTxt(ex, row) + '</span>' + (row.corrected ? '<span class="badge">korrigiert</span>' : '') + (row.unplanned ? '<span class="mu">ungeplant</span>' : '') + '<span class="sp"></span>' + dot + edit + '</div>';
       else h += '<div class="srow"><span class="n">' + n + '</span><span class="val">' + rowTxt(ex, row) + '</span><span class="mu">' + esc(row.role === 'top' ? 'Top-Set' : row.role === 'backoff' ? 'Back-off' : '') + '</span><span class="sp"></span>' + edit + '</div>';
+      if (row.status === 'done' && ex.loadCheck && ex.loadCheck.rowNo === row.no) h += loadCheckHtml(ex); // E-6: banner directly under the logged set chip
       if (row.status === 'done' && row.role === 'top' && ex.backoff) h += '<div class="note"><b>Back-off-Vorschlag: ' + fmtNum(ex.backoff.weight) + ' kg</b>' + (ex.backoff.hint ? ' (' + esc(ex.backoff.hint) + ')' : '') + (ex.backoff.next ? '<br>Nächstes Mal Top-Set: ' + esc(ex.backoff.next) : '') + '</div>';
     });
     if (!ex.rows.length) h += '<div class="mu">Keine Sätze geplant. „Satz +“ fügt einen hinzu.</div>';
@@ -1113,7 +1222,7 @@ var TcRunner = (function () {
       var b = boot();
       var R = g.Rules || {};
       return { enqueue: function (t, p) { return ctx.queue.enqueue(t, p); }, now: Date.now, random: Math.random,
-        rules: { parseWeight: R.parseWeight, nextLoad: R.nextLoad, topSetBackoff: R.topSetBackoff }, params: (b && b.params) || {}, boot: b, safety: safetyNow() };
+        rules: { parseWeight: R.parseWeight, nextLoad: R.nextLoad, topSetBackoff: R.topSetBackoff, loadCheck: R.loadCheck }, params: (b && b.params) || {}, boot: b, safety: safetyNow() };
     }
     /** Prinzip 7 state for planning. A modifier from an earlier day is ignored; pain mode carries until the user ends it. @returns {Deps['safety']} */
     function safetyNow() {
@@ -1121,7 +1230,7 @@ var TcRunner = (function () {
       try {
         var s = ctx.safetyState(); if (!s) return null;
         var fresh = !s.date || s.date === ctx.isoToday();
-        return { modifier: fresh && s.modifier ? s.modifier : { noTopSetIncrease: false, dropSetPerExercise: false }, noProgression: fresh ? !!s.noProgression : !!s.painMode, painMode: s.painMode || null };
+        return { code: fresh && s.code ? String(s.code) : '', modifier: fresh && s.modifier ? s.modifier : { noTopSetIncrease: false, dropSetPerExercise: false }, noProgression: fresh ? !!s.noProgression : !!s.painMode, painMode: s.painMode || null };
       } catch { return null; }
     }
     /** Today's readiness result for the start panel (code + modifier); a result from an earlier day does not count. @returns {any} */
@@ -1349,6 +1458,8 @@ var TcRunner = (function () {
       if (act === 'toreport') { ui.exView = false; render(); return; }
       if (act === 'tab') { st.cur = Number(t.dataset.i); ui.exView = true; save(); render(); return; }
       if (act === 'ok') { var r = confirmRow(st, i, d); if (r.ok) sync(r.openFinish); return; }
+      if (act === 'lcaccept') { var ra = acceptLoadCheck(st, i, d); if (ra.ok) { save(); sync(false); } else render(); return; } // E-6 "Übernehmen": remaining sets + Lastanpassung note with Deviation
+      if (act === 'lckeep') { if (dismissLoadCheck(st, i)) { save(); } render(); return; } // E-6 "Bleibt": stores nothing
       if ((act === 'skipset' || act === 'skipex') && Date.now() - lastSkipAt < 500) return; // double tap guard
       if (act === 'skipset' || act === 'skipex') lastSkipAt = Date.now();
       if (act === 'skipset') { var r2 = skipRow(st, i, d); if (r2.ok) sync(r2.openFinish); return; }
@@ -1446,7 +1557,8 @@ var TcRunner = (function () {
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string}, opts?:{replan?:boolean})=>void)|undefined} */ setPlanInput: undefined,
     logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, reviewLineOf: reviewLineOf, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
       planListHtml: planListHtml, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
-      cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss }
+      cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss,
+      runLoadCheck: runLoadCheck, loadCheckHtml: loadCheckHtml, acceptLoadCheck: acceptLoadCheck, dismissLoadCheck: dismissLoadCheck }
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcRunner;
