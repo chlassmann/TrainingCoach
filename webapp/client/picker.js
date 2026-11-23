@@ -134,13 +134,13 @@ var TcPicker = (function () {
       (typeof kids === 'string' ? [kids] : (kids || [])).forEach(function (/** @type {any} */ c) { if (c == null || c === false) return; n.appendChild(typeof c === 'string' ? doc.createTextNode(c) : c); });
       return n;
     }
-    var BTN = 'min-height:44px;font-size:16px;padding:6px 12px;border-radius:10px;border:1px solid #6c757d;background:#fff;color:#101418;margin:0 6px 6px 0;';
-    var SEL = 'min-height:44px;font-size:17px;padding:4px 8px;width:100%;box-sizing:border-box;margin:4px 0;';
+    var BTN = 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:6px 12px;border-radius:10px;border:1px solid var(--ln);background:var(--card);color:var(--ink);margin:0 6px 6px 0;';
+    var SEL = 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;width:100%;box-sizing:border-box;margin:4px 0;';
     var selBox = h('div', { class: 'tcp-list', style: 'margin:6px 0;' });
     var otherBox = h('div', { class: 'tcp-other', style: 'margin:6px 0;' });
     var allChk = h('input', { type: 'checkbox', class: 'tcp-all', 'aria-label': 'alle Übungen anzeigen', onchange: function (/** @type {any} */ ev) { st.all = !!(ev && ev.target && ev.target.checked); refreshList(); } });
     var otherChk = h('input', { type: 'checkbox', class: 'tcp-other-btn', 'aria-label': 'Andere Übung (Freitext)', onchange: function (/** @type {any} */ ev) { st.other = !!(ev && ev.target && ev.target.checked); refresh(); } });
-    var freeInp = h('input', { type: 'text', class: 'tcp-free', autocomplete: 'off', placeholder: 'Name der Übung (Freitext)', 'aria-label': 'Name der Übung (Freitext)', style: 'min-height:44px;font-size:17px;padding:4px 8px;width:100%;box-sizing:border-box;margin:4px 0;',
+    var freeInp = h('input', { type: 'text', class: 'tcp-free', autocomplete: 'off', placeholder: 'Name der Übung (Freitext)', 'aria-label': 'Name der Übung (Freitext)', style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;width:100%;box-sizing:border-box;margin:4px 0;',
       oninput: function (/** @type {any} */ ev) { st.free = String(ev && ev.target ? ev.target.value : ''); } });
     var freeBtn = h('button', { type: 'button', class: 'tcp-free-ok', style: BTN, onclick: function () { var v = st.free.trim(); if (v) o.onPick({ name: v, exerciseId: '', free: true }); } }, 'Name übernehmen');
     el.appendChild(selBox);
@@ -153,7 +153,7 @@ var TcPicker = (function () {
     function refreshList() {
       clear(selBox);
       var c = o.catalog();
-      if (!c) { var er = error(); selBox.appendChild(h('p', { style: 'color:' + (er ? '#a33' : '#47515A') + ';font-size:14px;margin:4px 0;' }, er ? 'Übungsliste nicht geladen: ' + er + '. „Andere …“ für Freitext.' : 'Übungsliste wird geladen … „Andere …“ geht auch ohne.')); return; }
+      if (!c) { var er = error(); selBox.appendChild(h('p', { style: 'color:' + (er ? 'var(--bad)' : 'var(--mu)') + ';font-size:14px;margin:4px 0;' }, er ? 'Übungsliste nicht geladen: ' + er + '. „Andere …“ für Freitext.' : 'Übungsliste wird geladen … „Andere …“ geht auch ohne.')); return; }
       var m = selectModel(c, { type: o.type(), gym: o.gym(), all: st.all });
       var sel = h('select', { class: 'tcp-select', 'aria-label': 'Übung wählen', style: SEL, onchange: function (/** @type {any} */ ev) {
         var id = String(ev && ev.target ? ev.target.value : ''); if (!id) return;
@@ -162,12 +162,12 @@ var TcPicker = (function () {
         if (ev && ev.target) ev.target.value = ''; // back to the placeholder: picking the same exercise again fires change again
       } }, m.options.map(function (x) { return h('option', { value: x.value }, x.label); }));
       selBox.appendChild(sel);
-      if (m.options.length < 2) selBox.appendChild(h('p', { style: 'color:#47515A;font-size:14px;margin:4px 0;' }, st.all ? 'Keine Übungen im Katalog. „Andere …“ nimmt einen freien Namen.' : 'Keine Treffer für diese Einheit und dieses Gym. „alle Übungen“ zeigt den ganzen Katalog.'));
+      if (m.options.length < 2) selBox.appendChild(h('p', { style: 'color:var(--mu);font-size:14px;margin:4px 0;' }, st.all ? 'Keine Übungen im Katalog. „Andere …“ nimmt einen freien Namen.' : 'Keine Treffer für diese Einheit und dieses Gym. „alle Übungen“ zeigt den ganzen Katalog.'));
     }
     function refresh() {
       allChk.checked = st.all; otherChk.checked = st.other;
       clear(otherBox);
-      if (st.other || !o.catalog()) { otherBox.appendChild(freeInp); otherBox.appendChild(freeBtn); otherBox.appendChild(h('p', { style: 'color:#47515A;font-size:14px;margin:4px 0;' }, 'Neu – Zuordnung später: wird so gespeichert, wie du es schreibst; zählt erst nach der Zuordnung zum Wochenvolumen.')); }
+      if (st.other || !o.catalog()) { otherBox.appendChild(freeInp); otherBox.appendChild(freeBtn); otherBox.appendChild(h('p', { style: 'color:var(--mu);font-size:14px;margin:4px 0;' }, 'Neu – Zuordnung später: wird so gespeichert, wie du es schreibst; zählt erst nach der Zuordnung zum Wochenvolumen.')); }
       refreshList();
     }
     refresh();

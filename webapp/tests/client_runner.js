@@ -309,14 +309,14 @@ test('prefill: plan weight wins; otherwise nextLoad from last rows; weight hints
   assert.match(L.weightHint('-20', m.deps), /Unterstützung/); assert.match(L.weightHint('Stufe 7', m.deps), /kein Zahlenwert/); assert.strictEqual(L.weightHint('62,5', m.deps), '');
 });
 
-test('render: escapes free text, no connectivity header, per-set dot only when unsaved, 64px OK, 48px targets', () => {
+test('render: escapes free text, no connectivity header, per-set dot only when unsaved, OK/Buttons read the size vars (E-8 D136)', () => {
   const m = fresh(null);
   L.addExercise(m.st, { name: '<img src=x onerror=alert(1)>', sets: 1 }, m.deps);
   const view = { now: m.deps.now(), ui: { sheet: '' }, pending: /** @type {Record<string,boolean>} */ ({}), rejected: /** @type {Record<string,boolean>} */ ({}) };
   let html = L.renderHtml(m.st, view, m.deps);
   assert.ok(!html.includes('<img src=x'), 'unescaped'); assert.ok(html.includes('&lt;img'));
   assert.ok(!/offen|online|offline|Verbindung/i.test(html), 'D17: no connectivity header'); assert.ok(!html.includes('class="dw"'), 'no dot when saved');
-  assert.match(html, /\.ok\{[^}]*min-height:64px/); assert.match(html, /button\{[^}]*min-height:48px/);
+  assert.match(html, /\.ok\{[^}]*min-height:var\(--tc-btn-primary\)/); assert.match(html, /button\{[^}]*min-height:var\(--tc-btn-min\)/);
   m.st.cur = 0; tapRir(m.st, 0, 1); L.confirmRow(m.st, 0, m.deps);
   view.pending[m.ops[0].opId] = true; html = L.renderHtml(m.st, view, m.deps); assert.ok(html.includes('class="dw"'));
   view.pending = {}; view.rejected[m.ops[0].opId] = true; assert.ok(L.renderHtml(m.st, view, m.deps).includes('dot err'));

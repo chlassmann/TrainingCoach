@@ -386,7 +386,7 @@ var TcRunner = (function () {
         x.sets.map(function (c) { return '<span class="sc' + (c.role === 'top' ? ' top' : '') + '">' + (c.kg === '' ? '–' : esc(c.kg)) + ' × ' + c.reps + (c.rir != null ? '<small> RIR ' + c.rir + '</small>' : '') + '</span>'; }).join('') + '</div>' +
         (x.tonnage ? '<div class="mu">' + fmtTon(Math.round(x.tonnage)) + (x.bestKg != null ? ' · bestes Gewicht ' + fmtNum(x.bestKg) + ' kg' : '') + '</div>' : '') + '</div>';
     });
-    h += nRej ? '<div class="note" style="border-color:var(--rd)">' + nRej + ' Einträge wurden abgelehnt, bitte prüfen (Punkt neben dem Satz).</div>'
+    h += nRej ? '<div class="note" style="border-color:var(--red)">' + nRej + ' Einträge wurden abgelehnt, bitte prüfen (Punkt neben dem Satz).</div>'
       : (nPend ? '<div class="mu" id="tcr-sync">' + nPend + ' Einträge noch nicht gesichert, wird automatisch nachgeholt.</div>' : '<div class="mu" id="tcr-sync">Alles gesichert ✓</div>');
     h += '<details class="alt"><summary>Details</summary><div class="mu">' + (view.fuLine ? esc(view.fuLine) : 'Kein Folgeplan angefordert.') + '</div><div class="mu">Einträge: ' + allIds.length + ' · offen ' + nPend + ' · abgelehnt ' + nRej + '</div></details>';
     return h + '</div>';
@@ -780,31 +780,31 @@ var TcRunner = (function () {
   function mmss(s) { return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
 
   // ---------- render (pure state -> HTML string) ----------
-  var CSS = ':root{--bg:#EDEEEF;--card:#FFFFFF;--card2:#F3F4F5;--tx:#101418;--mu:#47515A;--ac:#F5C400;--am:#8A5A00;--rd:#B3261E;--bl:#101418;--ln:#B9C0C6}' +
-    '.tcr{background:var(--bg);color:var(--tx);font:15px/1.35 system-ui,Segoe UI,Roboto,sans-serif;min-height:100vh;position:relative;padding-bottom:24px}' +
-    '.tcr *{box-sizing:border-box}.tcr button{font:inherit;color:inherit;background:var(--card2);border:1px solid var(--ln);border-radius:12px;min-height:48px;min-width:48px;padding:0 12px;cursor:pointer}' +
+  var CSS = '' +
+    '.tcr{background:var(--bg);color:var(--ink);font:var(--tc-font)/1.35 system-ui,Segoe UI,Roboto,sans-serif;min-height:100vh;position:relative;padding-bottom:24px}' +
+    '.tcr *{box-sizing:border-box}.tcr button{font:inherit;color:inherit;background:var(--card2);border:1px solid var(--ln);border-radius:12px;min-height:var(--tc-btn-min);min-width:48px;padding:0 12px;cursor:pointer}' +
     '.tcr button:disabled{opacity:.4;cursor:not-allowed}.tcr .row{display:flex;align-items:center;gap:8px}.tcr .sp{flex:1}.tcr h1{font-size:16px;margin:0}.tcr h2{font-size:17px;margin:0}' +
-    '.tcr header{padding:10px 12px;background:var(--card);border-bottom:2px solid var(--tx)}.tcr h1{font-family:Bahnschrift,Roboto Condensed,Arial Narrow,system-ui,sans-serif;letter-spacing:.02em;text-transform:uppercase}.tcr .mu{color:var(--mu);font-size:13px}' +
-    '.tcr .timer{display:none;background:#F5C400;color:#101418;border-bottom:1px solid #101418;padding:6px 12px;align-items:center;gap:8px}.tcr .timer b{font-size:20px;font-variant-numeric:tabular-nums}' +
-    '.tcr .tabs{display:flex;gap:6px;padding:6px 12px;overflow-x:auto}.tcr .tabs button{flex:none;font-size:13px}.tcr .tabs button.on{background:var(--tx);color:#fff;border-color:var(--tx);font-weight:700}' +
-    '.tcr .tabs button.sk{text-decoration:line-through;opacity:.6}.tcr .tabs button.add{border-style:dashed;color:var(--bl)}.tcr main{padding:0 12px}' +
-    '.tcr .card{background:var(--card);border:1px solid var(--ln);border-radius:16px;padding:12px;margin-bottom:10px}.tcr .badge{font-size:11px;border-radius:6px;padding:2px 7px;background:#FFF3CC;color:var(--am);border:1px solid var(--am)}' +
+    '.tcr header{padding:10px 12px;background:var(--card);border-bottom:2px solid var(--ink)}.tcr h1{font-family:Bahnschrift,Roboto Condensed,Arial Narrow,system-ui,sans-serif;letter-spacing:.02em;text-transform:uppercase}.tcr .mu{color:var(--mu);font-size:13px}' +
+    '.tcr .timer{display:none;background:var(--plate);color:var(--plate-ink);border-bottom:1px solid var(--ink);padding:6px 12px;align-items:center;gap:8px}.tcr .timer b{font-size:20px;font-variant-numeric:tabular-nums}' +
+    '.tcr .tabs{display:flex;gap:6px;padding:6px 12px;overflow-x:auto}.tcr .tabs button{flex:none;font-size:13px}.tcr .tabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:700}' +
+    '.tcr .tabs button.sk{text-decoration:line-through;opacity:.6}.tcr .tabs button.add{border-style:dashed;color:var(--ink)}.tcr main{padding:0 12px}' +
+    '.tcr .card{background:var(--card);border:1px solid var(--ln);border-radius:16px;padding:12px;margin-bottom:10px}.tcr .badge{font-size:11px;border-radius:6px;padding:2px 7px;background:var(--amber-bg);color:var(--amber);border:1px solid var(--amber)}' +
     '.tcr .srow{display:flex;align-items:center;gap:8px;min-height:48px;border-top:1px solid var(--ln)}.tcr .srow.skipped{opacity:.55}.tcr .srow .n{width:28px;font-weight:700;color:var(--mu)}.tcr .val{font-variant-numeric:tabular-nums;font-weight:600}' +
-    '.tcr .act{background:var(--card2);border-radius:14px;padding:10px;margin-top:8px;border:2px solid var(--tx)}.tcr .stp{display:flex;align-items:center;gap:6px;margin:4px 0}.tcr .stp .lab{width:54px;font-size:12px;color:var(--mu)}' +
+    '.tcr .act{background:var(--card2);border-radius:14px;padding:10px;margin-top:8px;border:2px solid var(--ink)}.tcr .stp{display:flex;align-items:center;gap:6px;margin:4px 0}.tcr .stp .lab{width:54px;font-size:12px;color:var(--mu)}' +
     '.tcr .stp .v{flex:1;text-align:center;font-size:22px;font-weight:700}.tcr .stp button{width:48px;font-size:22px;padding:0}.tcr .half{background:var(--bg);border-radius:12px;padding:8px;margin-top:8px}' +
-    '.tcr .wi,.tcr .fld{background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-radius:12px;font:inherit;height:48px;padding:0 8px}.tcr .wi{flex:1;min-width:0;text-align:center;font-size:20px;font-weight:700}.tcr .fld{width:100%;margin:6px 0}' +
-    '.tcr .hint{font-size:11px;color:var(--am);margin:0 0 2px 60px;min-height:0}.tcr .chips{display:flex;gap:6px;flex-wrap:wrap}.tcr .chips button{flex:1;font-weight:700;padding:0}.tcr .chips button.on{background:var(--tx);color:#fff;border-color:var(--tx)}' +
-    '.tcr .ok{width:100%;min-height:64px;font-size:20px;font-weight:800;background:var(--ac);color:#101418;border:2px solid #101418;border-radius:16px;margin-top:8px}' +
-    '.tcr .acts{display:flex;gap:8px;margin-top:8px}.tcr .acts button,.tcr .acts .ok{flex:1 1 0;width:auto;min-width:0;font-size:15px;min-height:56px;margin-top:0;font-weight:700;border-width:1px;border-radius:12px}.tcr .acts .ok{background:var(--ac);border:2px solid #101418}.tcr .ziel{font-size:17px;font-weight:700;color:var(--tx)}.tcr .cue{font-size:15px;font-weight:600;margin:4px 0}.tcr .inote{font-size:13px;color:var(--mu);margin:4px 0}.tcr .inote summary{cursor:pointer;min-height:32px}.tcr .chk{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600}.tcr .chk input{width:22px;height:22px}.tcr .note{border-radius:12px;padding:10px;margin:8px 0;font-size:13px;background:#E6F2E6;border:1px solid #2E6B34}.tcr .note.cal{background:#FFF3CC;border-color:var(--am)}' +
-    '.tcr .dw{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;flex:none}.tcr .dot{width:10px;height:10px;border-radius:50%;background:var(--am);display:inline-block}.tcr .dot.err{background:var(--rd)}' +
-    '.tcr .seg{display:flex;gap:6px;margin:6px 0}.tcr .seg button{flex:1}.tcr .seg button.on{background:var(--tx);color:#fff;border-color:var(--tx)}' +
+    '.tcr .wi,.tcr .fld{background:var(--bg);color:var(--ink);border:1px solid var(--ln);border-radius:12px;font:inherit;height:var(--tc-btn-min);padding:0 8px}.tcr .wi{flex:1;min-width:0;text-align:center;font-size:20px;font-weight:700}.tcr .fld{width:100%;margin:6px 0}' +
+    '.tcr .hint{font-size:11px;color:var(--amber);margin:0 0 2px 60px;min-height:0}.tcr .chips{display:flex;gap:6px;flex-wrap:wrap}.tcr .chips button{flex:1;font-weight:700;padding:0}.tcr .chips button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}' +
+    '.tcr .ok{width:100%;min-height:var(--tc-btn-primary);font-size:20px;font-weight:800;background:var(--plate);color:var(--plate-ink);border:2px solid var(--ink);border-radius:16px;margin-top:8px}' +
+    '.tcr .acts{display:flex;gap:8px;margin-top:8px}.tcr .acts button,.tcr .acts .ok{flex:1 1 0;width:auto;min-width:0;font-size:15px;min-height:var(--tc-btn-min);margin-top:0;font-weight:700;border-width:1px;border-radius:12px}.tcr .acts .ok{background:var(--plate);border:2px solid var(--ink)}.tcr .ziel{font-size:17px;font-weight:700;color:var(--ink)}.tcr .cue{font-size:15px;font-weight:600;margin:4px 0}.tcr .inote{font-size:13px;color:var(--mu);margin:4px 0}.tcr .inote summary{cursor:pointer;min-height:32px}.tcr .chk{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600}.tcr .chk input{width:22px;height:22px}.tcr .note{border-radius:12px;padding:10px;margin:8px 0;font-size:13px;background:var(--card2);border:1px solid var(--ok);color:var(--ink)}.tcr .note.cal{background:var(--amber-bg);border-color:var(--amber)}' +
+    '.tcr .dw{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;flex:none}.tcr .dot{width:10px;height:10px;border-radius:50%;background:var(--amber);display:inline-block}.tcr .dot.err{background:var(--red)}' +
+    '.tcr .seg{display:flex;gap:6px;margin:6px 0}.tcr .seg button{flex:1}.tcr .seg button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}' +
     '.tcr .sheet{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:9}.tcr .sheet .in{background:var(--card);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto}' +
     '.tcr .kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:10px 0}.tcr .kpi{background:var(--bg);border:1px solid var(--ln);border-radius:14px;padding:10px;display:flex;flex-direction:column}.tcr .kpi b{font-size:24px}.tcr .kpi span{font-size:13px;font-weight:600}.tcr .kpi i{font-size:12px;font-style:normal;opacity:.7}' +
-    '.tcr .rx{border-top:1px solid var(--ln);padding:10px 0}.tcr .rx.om{opacity:.55}.tcr .bar{height:8px;background:var(--bg);border-radius:6px;margin:8px 0;overflow:hidden}.tcr .bar i{display:block;height:100%;background:var(--ac);border-radius:6px}' +
-    '.tcr .schips{display:flex;flex-wrap:wrap;gap:6px}.tcr .sc{background:var(--bg);border:1px solid var(--ln);border-radius:10px;padding:4px 8px;font-size:14px;font-weight:600}.tcr .sc.top{border-color:var(--ac);border-width:2px}.tcr .sc small{font-weight:400;opacity:.7}' +
-    '.tcr .dlt{font-size:13px;font-weight:700;border-radius:8px;padding:2px 8px}.tcr .dlt.up{background:#E6F2E6;color:#2E6B34}.tcr .dlt.dn{background:#FFF3CC;color:#8A5A00}.tcr .dlt.eq{background:var(--bg)}' +
+    '.tcr .rx{border-top:1px solid var(--ln);padding:10px 0}.tcr .rx.om{opacity:.55}.tcr .bar{height:8px;background:var(--bg);border-radius:6px;margin:8px 0;overflow:hidden}.tcr .bar i{display:block;height:100%;background:var(--plate);border-radius:6px}' +
+    '.tcr .schips{display:flex;flex-wrap:wrap;gap:6px}.tcr .sc{background:var(--bg);border:1px solid var(--ln);border-radius:10px;padding:4px 8px;font-size:14px;font-weight:600}.tcr .sc.top{border-color:var(--plate);border-width:2px}.tcr .sc small{font-weight:400;opacity:.7}' +
+    '.tcr .dlt{font-size:13px;font-weight:700;border-radius:8px;padding:2px 8px}.tcr .dlt.up{background:var(--card2);color:var(--ok)}.tcr .dlt.dn{background:var(--amber-bg);color:var(--warn)}.tcr .dlt.eq{background:var(--bg)}' +
     
-    '.tcr textarea{width:100%;background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-radius:12px;padding:10px;font:inherit;min-height:64px}.tcr .sug{display:block;width:100%;text-align:left;margin:6px 0}.tcr .plist{margin:8px 0;padding-left:22px}.tcr .plist li{padding:4px 0;font-weight:600}.tcr .alt{margin-top:10px}.tcr .alt summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:600}';
+    '.tcr textarea{width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--ln);border-radius:12px;padding:10px;font:inherit;min-height:64px}.tcr .sug{display:block;width:100%;text-align:left;margin:6px 0}.tcr .plist{margin:8px 0;padding-left:22px}.tcr .plist li{padding:4px 0;font-weight:600}.tcr .alt{margin-top:10px}.tcr .alt summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:600}';
 
   /** @param {Row} row @param {{pending:Record<string,boolean>, rejected:Record<string,boolean>}} view @returns {string} D17: a per-set dot only while something is unsaved or rejected, nothing otherwise */
   function dotHtml(row, view) {
@@ -881,7 +881,7 @@ var TcRunner = (function () {
     if (ex.kind === 'single' && st && ex.parts[0].exerciseId) h += prevRoundHtml(lastRows(deps.boot, ex.parts[0].exerciseId, st.gymId));
     if (ex.cue) h += '<div class="cue">' + esc(ex.cue) + '</div>'; // D114: the training cue is what the runner shows; the internal note stays collapsed
     if (ex.note) h += '<details class="inote"><summary>Interne Notiz</summary>' + esc(ex.note) + '</details>';
-    if (ex.unmapped) h += '<div class="mu" style="color:var(--am)">nicht zugeordnet: zählt noch nicht zum Wochenvolumen</div>';
+    if (ex.unmapped) h += '<div class="mu" style="color:var(--amber)">nicht zugeordnet: zählt noch nicht zum Wochenvolumen</div>';
     if (ex.kind === 'single' && ex.parts[0].gymBound) {
       var nd = ex.parts[0].newDevice;
       if (nd) h += '<div class="mu">Neues Gerät: Sätze zählen als Kalibrierung, nicht für Progression.</div>';
@@ -965,7 +965,7 @@ var TcRunner = (function () {
       return '<div class="sheet"><div class="in"><div class="row"><h2>+ Übung</h2><span class="sp"></span><button data-act="closesheet">Schließen</button></div>' +
         '<div class="mu">Übung wählen (passend zu Einheit und Gym)</div><div id="tcr-picker"></div>' +
         '<label class="mu" for="tcr-nn">Gewählte Übung oder Name (Freitext)</label><input class="fld" id="tcr-nn" type="text" autocomplete="off" placeholder="z. B. Triceps Kickback" value="' + esc(dr.nn) + '">' +
-        (v.ui.addMsg ? '<div class="note" id="tcr-amsg" style="border-color:var(--rd)">' + esc(v.ui.addMsg) + '</div>' : '') + '<div id="tcr-sugs"></div><div class="row" style="margin-top:6px"><span>Sätze</span><span class="sp"></span><button data-act="nsets" data-d="-1">−</button><input class="wi" id="tcr-ns" type="text" inputmode="numeric" value="' + esc(dr.ns || '3') + '" style="flex:none;width:64px"><button data-act="nsets" data-d="1">+</button></div>' +
+        (v.ui.addMsg ? '<div class="note" id="tcr-amsg" style="border-color:var(--red)">' + esc(v.ui.addMsg) + '</div>' : '') + '<div id="tcr-sugs"></div><div class="row" style="margin-top:6px"><span>Sätze</span><span class="sp"></span><button data-act="nsets" data-d="-1">−</button><input class="wi" id="tcr-ns" type="text" inputmode="numeric" value="' + esc(dr.ns || '3') + '" style="flex:none;width:64px"><button data-act="nsets" data-d="1">+</button></div>' +
         '<label class="mu" for="tcr-nt">Notiz (optional)</label><textarea id="tcr-nt" placeholder="z. B. Gerät frei geworden">' + esc(dr.nt) + '</textarea><button class="ok" data-act="doadd">Hinzufügen</button></div></div>';
     }
     if (sheet === 'swap') {
@@ -984,11 +984,11 @@ var TcRunner = (function () {
       var what = dx && dx.kind === 'superset' ? 'Runde' : 'Satz';
       return '<div class="sheet"><div class="in" role="alertdialog"><h2>' + what + ' löschen?</h2><div class="note" id="tcr-delq">' + esc(dx ? dx.name : '') + ' · ' + what + ' ' + (dro ? dro.no : '') +
         ' wird aus der Einheit entfernt und zählt nicht mehr (Wochenvolumen, letzte Last).</div>' +
-        '<button class="danger" data-act="delyes" style="background:var(--rd);color:#fff">' + what + ' löschen</button><div class="acts"><button data-act="closesheet">Zurück</button></div></div></div>';
+        '<button class="danger" data-act="delyes" style="background:var(--red);color:#fff">' + what + ' löschen</button><div class="acts"><button data-act="closesheet">Zurück</button></div></div></div>';
     }
     if (sheet === 'abort') {
       return '<div class="sheet"><div class="in" role="alertdialog"><h2>Einheit beenden?</h2><div class="note" id="tcr-abortq">' + esc(abortConfirmText(st)) + '</div>' +
-        '<button class="danger" data-act="abortyes" style="background:var(--rd);color:#fff">Einheit beenden</button><div class="acts"><button data-act="closesheet">Zurück</button></div></div></div>';
+        '<button class="danger" data-act="abortyes" style="background:var(--red);color:#fff">Einheit beenden</button><div class="acts"><button data-act="closesheet">Zurück</button></div></div></div>';
     }
     if (sheet === 'finish') {
       var el = Math.max(0, Math.round((v.now - st.startedAt) / 60000));
@@ -998,7 +998,7 @@ var TcRunner = (function () {
       for (var i = 1; i <= 10; i++) chips += '<button data-act="rpe" data-v="' + i + '" class="' + (rpe === i ? 'on' : '') + '" style="flex:0 0 calc(20% - 5px)">' + i + '</button>';
       return '<div class="sheet"><div class="in"><h2>Training abschließen</h2>' + finishSummaryHtml(finishSummary(st)) + '<div class="mu">Beides optional, geht in die Einheit (session_finish).</div>' +
         '<label class="mu" for="tcr-fmin">Dauer (Min)</label><input class="fld" id="tcr-fmin" type="text" inputmode="numeric" autocomplete="off" placeholder="z. B. 62" value="' + esc(def) + '">' +
-        '<div class="mu" style="margin:6px 0 2px">Session-RPE (1–10)</div><div class="chips">' + chips + '</div><div class="mu" id="tcr-fmsg" style="color:var(--rd)">' + esc(v.ui.finMsg || '') + '</div>' +
+        '<div class="mu" style="margin:6px 0 2px">Session-RPE (1–10)</div><div class="chips">' + chips + '</div><div class="mu" id="tcr-fmsg" style="color:var(--red)">' + esc(v.ui.finMsg || '') + '</div>' +
         '<button class="ok" data-act="finsave">Speichern</button><div class="acts"><button data-act="finlater">Später</button></div></div></div>';
     }
     return '';
@@ -1010,12 +1010,12 @@ var TcRunner = (function () {
   function replanHtml(rp, readiness) {
     if (!rp) return '';
     if (rp.busy) return '<div class="mu" id="tcr-rp">Plane ...</div>';
-    if (rp.err) return '<div class="mu" id="tcr-rp" style="color:var(--rd)">' + esc(rp.err) + ' Der Plan konnte nicht geladen werden.</div>';
+    if (rp.err) return '<div class="mu" id="tcr-rp" style="color:var(--red)">' + esc(rp.err) + ' Der Plan konnte nicht geladen werden.</div>';
     var r = rp.res; if (!r || !r.plan) return '';
     var acc = rp.accepted || [];
-    var h = '<div id="tcr-rp">' + (rp.note ? '<div class="mu" style="color:var(--rd)">' + esc(rp.note) + ' Der letzte Plan bleibt gültig.</div>' : '') + '<div class="mu">' + esc(r.plan.sessionType) + ' · ' + (r.plan.exercises || []).length + ' Übungen · ca. ' + Math.round(r.estMin) + ' Min (Budget ' + Math.round(r.timeBudgetMin) + ')' +
+    var h = '<div id="tcr-rp">' + (rp.note ? '<div class="mu" style="color:var(--red)">' + esc(rp.note) + ' Der letzte Plan bleibt gültig.</div>' : '') + '<div class="mu">' + esc(r.plan.sessionType) + ' · ' + (r.plan.exercises || []).length + ' Übungen · ca. ' + Math.round(r.estMin) + ' Min (Budget ' + Math.round(r.timeBudgetMin) + ')' +
       (r.ok === false ? ' · Regelprüfung: nicht ok' : '') + '</div>';
-    (r.warnings || []).forEach(function (/** @type {any} */ w) { h += '<div class="mu" style="color:var(--am)">' + esc(w.msg || w.code) + '</div>'; });
+    (r.warnings || []).forEach(function (/** @type {any} */ w) { h += '<div class="mu" style="color:var(--amber)">' + esc(w.msg || w.code) + '</div>'; });
     (r.proposals || []).forEach(function (/** @type {any} */ p) {
       var on = acc.indexOf(p.id) >= 0;
       var imp = Object.keys(p.weekImpact || {}).map(function (k) { return k + ' ' + (p.weekImpact[k] > 0 ? '+' : '') + String(p.weekImpact[k]).replace('.', ','); }).join(', ');
@@ -1051,12 +1051,12 @@ var TcRunner = (function () {
         replanHtml(rp, view.readiness) + list +
         '<details class="alt"><summary>Andere Einheit wählen</summary>' + typeHtml(view.types, rin && rin.type != null ? String(rin.type) : '') +
         '<div class="acts"><button data-act="replan">Neu planen</button></div></details>' +
-        '<div class="mu" id="tcr-smsg" style="color:var(--rd)">' + esc(view.ui.startMsg || '') + '</div>' +
+        '<div class="mu" id="tcr-smsg" style="color:var(--red)">' + esc(view.ui.startMsg || '') + '</div>' +
         (unseen ? '<button data-act="replan">Plan neu laden</button>' : '') +
         '<button class="ok" data-act="start"' + (unseen || (rp && rp.busy) ? ' disabled' : '') + '>Training starten</button></div></main></div>';
     }
     if (view.blocked) {
-      return head + '<div class="tcr"><header><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1></header><main><div class="card"><h2>Einheit gesperrt</h2><div class="mu" id="tcr-blk" style="color:var(--am)">' + esc(view.blocked) +
+      return head + '<div class="tcr"><header><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1></header><main><div class="card"><h2>Einheit gesperrt</h2><div class="mu" id="tcr-blk" style="color:var(--amber)">' + esc(view.blocked) +
         '</div><div class="acts"><button data-act="abort">Einheit beenden</button></div></div></main>' + sheetHtml(view.ui.sheet || '', st, view, deps) + '</div>';
     }
     var done = allDone(st.exercises);
