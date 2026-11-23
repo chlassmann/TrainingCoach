@@ -307,6 +307,8 @@ var TcScreens = (function () {
   function gymKey() { var g = /** @type {any} */ (globalThis); return String((g.TcRunner || require('./runner.js')).GYM_KEY); }
   /** @returns {any} the shared picker/catalogue module (global in the browser, require under Node) */
   function picker() { var g = /** @type {any} */ (globalThis); return g.TcPicker || require('./picker.js'); }
+  /** @returns {any} the display settings module (global in the browser, require under Node) */
+  function settingsRef() { var g = /** @type {any} */ (globalThis); return g.TcSettings || require('./settings.js'); }
   /** Catalogue type key (pull, push, legsa, upper, fullbody, other) -> the RETRO_TYPES value the session_start carries, '' when none. @param {string} key @returns {string} */
   function retroTypeOf(key) {
     var k = picker().typeKey(key);
@@ -1132,7 +1134,7 @@ var TcScreens = (function () {
       render();
     }
 
-    // ---- Einstellungen (minimal) ----
+    // ---- Einstellungen (minimal + E-8 Darstellung, D136: display slice of the E-branch settings screen) ----
     function renderEinst() {
       var boot = /** @type {any} */ (ctx.bootstrap());
       var rejected = ctx.queue && ctx.queue.rejected ? ctx.queue.rejected() : [];
@@ -1140,7 +1142,25 @@ var TcScreens = (function () {
       /** @param {string} k @param {any} v */
       var row = function (k, v) { return h('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:8px;min-height:32px;' }, [h('span', { style: MUTED }, k), h('span', { class: 'tc-version-value', style: 'text-align:right;' }, v == null || v === '' ? '–' : String(v))]); }; // D126: scoped class instead of word-break:break-all
       var p = (boot && boot.params) || {};
+      var TS = settingsRef();
+      var disp = TS.loadDisplay(ctx.lsGet); // display settings are persisted on every pick, so a fresh read always reflects the current choice
+      /** @param {string} label @param {string[]} vals @param {string} cur @param {Record<string,string>} de @param {(v:string)=>void} onPick */
+      var chipRow = function (label, vals, cur, de, onPick) {
+        return h('div', { style: 'margin:0 0 10px;' }, [
+          h('div', { style: MUTED + 'margin:0 0 4px;' }, label),
+          h('div', { class: 'chips' }, vals.map(function (v) {
+            return h('button', { type: 'button', 'aria-pressed': v === cur ? 'true' : null, style: BTN, onclick: function () { onPick(v); } }, de[v] || v);
+          }))
+        ]);
+      };
       var kids = [];
+      // Card 1: Darstellung (per device, localStorage only — D136, no server call)
+      kids.push(card('Darstellung', [
+        chipRow('Design', TS.THEMES, disp.theme, TS.THEME_DE, function (v) { TS.applyDisplay(ctx, Object.assign({}, disp, { theme: v })); render(); }),
+        chipRow('Schriftgröße', TS.SIZES, disp.size, TS.SIZE_DE, function (v) { TS.applyDisplay(ctx, Object.assign({}, disp, { size: v })); render(); }),
+        chipRow('Schaltflächen', TS.BUTTONS, disp.buttons, TS.BUTTONS_DE, function (v) { TS.applyDisplay(ctx, Object.assign({}, disp, { buttons: v })); render(); }),
+        note('Gilt nur für dieses Gerät (lokal gespeichert, ohne Server-Aufruf).')
+      ]));
       kids.push(card('Verbindung und Daten', [row('Offene Einträge', pend), row('Abgelehnte Einträge', rejected.length),
         h('div', null, [h('button', { type: 'button', style: BTN, onclick: function () { ctx.kick(); render(); } }, 'Jetzt senden'),
           h('button', { type: 'button', style: BTN, onclick: function () { loadWeek(); loadBody(); } }, 'Daten neu laden')])]));
