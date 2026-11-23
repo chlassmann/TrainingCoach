@@ -11,7 +11,7 @@ Pitfall "Live-Sheet-Import aktualisiert nie": new columns reach the live Sheet o
 1. Upload **all** `webapp/dist/*.gs` together (new files: `DevicesCore.gs`, `Api_devices.gs`; dist rebuilt via `npm run build`). Partial upload breaks the bundle (pitfall "Apps-Script-Bundle nur teilweise hochgeladen").
 2. Live Sheet, tab **Sets**: cell `AN1` = `Equipment_ID`. (Sets currently has 39 columns A–AM; `AN` = column 40. No validation; existing rows stay empty — historic rows are never backfilled.)
 3. Live Sheet, tab **GymEquipment**: cell `J1` = `Load_Share` (GymEquipment currently has 9 columns A–I with `Rev` in I; append at `J`). Data -> validation on `J2:J1000`: list `own,shared`. Then set `own` in `J2:J<last row>` for all existing link rows (empty would behave as `own` in code, but the column is req — fill it).
-4. Sanity: `toRow` maps by header name, so the appended columns work immediately; `adminImportCsv_` skips existing keys and will not touch them. Verify with one `api_linkDevice` call (below) that the new row has `Load_Share=own` in column J and the ChangeLog row appears.
+4. Note: the live Sheet keeps `Load_Share` at column J (after `Rev` in I), while `tabs.json` orders it before `Rev` — intentional; all reads/writes are header-name-based, so both orders work. Sanity: `toRow` maps by header name, so the appended columns work immediately; `adminImportCsv_` skips existing keys and will not touch them. Verify with one `api_linkDevice` call (below) that the new row has `Load_Share=own` in column J and the ChangeLog row appears.
 
 ## 1. Server endpoints (Apps Script editor, functions take args -> run via a temporary `..._`-suffixed wrapper or the web app once screens exist)
 

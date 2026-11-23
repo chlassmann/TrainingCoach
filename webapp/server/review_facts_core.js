@@ -57,17 +57,19 @@ var ReviewFactsCore = (function () {
       var typed = String(s.Exercise_Typed || '');
       var status = String(s.Status || '').toLowerCase();
       var note = String(s.Notes || '');
-      if (note) notes.push(note);
       var hay = (note + ' ' + typed).toLowerCase(); // safety scan runs for EVERY set, including skipped ones
-      keywords.forEach(function (k) { if (k && hay.indexOf(k) >= 0) safetyHits.push({ keyword: k, note: note }); });
-      if (status === 'skipped') { skipped.push({ exerciseId: ex, slotId: String(s.Slot_ID || ''), note: note }); return; }
+      var hit = false;
+      keywords.forEach(function (k) { if (k && hay.indexOf(k) >= 0) { hit = true; safetyHits.push({ keyword: k, note: note }); } });
+      var safeNote = hit ? '' : note; // REVIEW F1: keyword notes are code-only (safetyHits), never in factsJson -> never reach the gateway
+      if (safeNote) notes.push(safeNote);
+      if (status === 'skipped') { skipped.push({ exerciseId: ex, slotId: String(s.Slot_ID || ''), note: safeNote }); return; }
       if (s.Substitution_Of) substituted.push({ exerciseId: ex || typed, of: String(s.Substitution_Of) });
       else if (status === 'unplanned' || (ex && !plannedIds[ex] && status !== 'skipped')) unplanned.push({ exerciseId: ex, typed: typed }); // a substitution replaces a planned exercise: not "unplanned" too
       var rir = s.RIR === '' || s.RIR == null ? 0 : num(s.RIR); // missing RIR counts as hard (0), per K1 pitfall
       var target = targetByExercise[ex] !== undefined ? targetByExercise[ex] : DEFAULT_TARGET_RIR;
       if (isFinite(rir) && Math.abs(rir - target) > RIR_TOLERANCE) rirOutliers.push({ exerciseId: ex || typed, setNo: String(s.Set_No || ''), rir: rir, target: target });
       if (String(s.New_Device).toUpperCase() === 'TRUE') newDevices.push({ exerciseId: ex || typed, gymId: String(session.Gym_ID || '') });
-      if (String(s.Deviation).toUpperCase() === 'TRUE') deviations.push({ exerciseId: ex || typed, note: note });
+      if (String(s.Deviation).toUpperCase() === 'TRUE') deviations.push({ exerciseId: ex || typed, note: safeNote });
     });
 
     // dedupe safety hits per keyword
@@ -95,7 +97,7 @@ var ReviewFactsCore = (function () {
       gymId: String(session.Gym_ID || ''),
       sessionType: String(session.Session_Type || ''),
       skipped: skipped, substituted: substituted, unplanned: unplanned, rirOutliers: rirOutliers,
-      newDevices: newDevices, deviations: deviations, safetyHits: safetyHits.map(function (h) { return h.keyword; }),
+      newDevices: newDevices, deviations: deviations, safetyHitCount: safetyHits.length, // REVIEW F1: keyword strings stay code-only, only the count goes to the gateway
       overTime: overTime ? minutesOver : 0,
       weekVolume: wv && isFinite(num(wv.total)) ? { total: num(wv.total), min: isFinite(num(wv.min)) ? num(wv.min) : null, max: isFinite(num(wv.max)) ? num(wv.max) : null } : null,
       notes: notes.slice(0, 10)

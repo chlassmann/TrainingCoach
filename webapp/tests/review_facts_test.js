@@ -113,5 +113,24 @@ test('facts JSON is compact and stable (sorted keys, no undefined) — feeds the
   assert.ok(!/undefined/.test(j));
 });
 
+test('REVIEW F1: factsJson (the AG-11 LLM payload) never contains a safety keyword — keyword notes redacted in notes/skipped/deviations', () => {
+  const r = ReviewFactsCore.collectFacts({
+    session: SESSION,
+    sets: [
+      setRow({ Exercise_ID: 'EX_bench', Notes: ' leichter Schmerz in der Schulter' }),
+      setRow({ Exercise_ID: 'EX_row', Status: 'skipped', Notes: 'Schmerz im Knie, Satz abgebrochen' }),
+      setRow({ Exercise_ID: 'EX_row', Set_No: '2', Deviation: 'TRUE', Notes: 'leichter schmerz, pausiert' }),
+      setRow({ Exercise_ID: 'EX_bench', Set_No: '2', Notes: 'Technik unsauber' })
+    ],
+    planItems: PLAN, params: PARAMS, safetyKeywords: ['schmerz'], weekVolume: { total: 14, min: 12, max: 16 }
+  });
+  const j = JSON.stringify(r.factsJson).toLowerCase();
+  assert.ok(j.indexOf('schmerz') === -1, 'keyword must not reach the gateway payload: ' + j);
+  assert.ok(j.indexOf('technik unsauber') !== -1, 'harmless note stays');
+  assert.strictEqual(r.safetyHits.length, 1, 'code-only safety hit still recorded');
+  assert.strictEqual(r.skipped.length, 1);
+  assert.strictEqual(r.deviations.length, 1);
+});
+
 if (failed) { console.log('review_facts_test: ' + failed + ' FAILED'); process.exit(1); }
 console.log('review_facts_test: all ok');
