@@ -1,7 +1,6 @@
-# runner-acd report
-Status: A 7d82177, C a03499c, A-fix 820da3f (migration guard moved to run(); A was committed without migration/tests), D = last commit on claude/runner-acd-cd3253. Not merged/pushed. Code review (/code-review high, Sonnet) run for A, C, D (D findings 1-4 fixed; 5 superset cue not per part, 6 finishSummary counts: open).
-Files: webapp/client/runner.js, server/plan_core.js, rules, schema/tabs.json+kit, tests, migration/{classify_notes,import_plan,import_history}.py, docs/webapp/{decided_rules D110-D114,02-data-model,handoff/runner-acd-*}.
-Tests: npm run check (webapp), python -I -m unittest discover -s tests and -s migration/tests: all green at commit time. Browser: only a headless-Chrome look for C; D not run in a browser.
-User checks: docs/webapp/handoff/runner-acd-user-checks.md (A-1..3, C-1..5, D-1..3; D-1 live-sheet Cue column + notes by Plan_Item_ID, review list runner-acd-cue-review.md).
-Open (A): nextTopHint uses global top.reps.max; fixed "+2.5" string; swapExercise resets pending-row reps; D110 changes all nextLoad callers. Back-off range from params, no new column. C: RIR 0-5 acceptance by sheet unverified.
-Proposed Known pitfalls: swap/generator changes tested on the real path; tabs.json column insert = doc table + seed + kit + live-sheet step; hand-typed ID lists need a stale-ID guard that runs on real data only, not in build(); commit gate = npm run check + both Python suites (check runs neither); replacing a UI control leaves tests on a dead handler; never sed-edit with regex-special chars; split/classify steps need a no-loss test against the original.
+# runner-acd follow-up (D review items 5, 6)
+Status: done, merged master first (4080fbb), fix = f9cf55c on claude/runner-acd-cd3253; not merged into master. Earlier: A 7d82177, C a03499c, A-fix 820da3f, D d229ab1 (merged as 30f8585).
+Fix: superset cue is now "<part name>: <cue> | ..." (plan_core.js planDay + runner.js makeSuperset); finishSummary and abortConfirmText count sets per part (full superset round 2, solo round 1). No new decision, tabs.json/screens.js/decided_rules.md untouched.
+Tests: regression tests failed first, then passed; npm run check exit 0 (after regenerating stale migration/out seeds for master's BodyMetrics), python -I -m unittest discover -s tests OK (67), -s migration/tests OK (97).
+Review: /code-review high (Sonnet subagent) run; one finding (abort text counted rows) fixed. User checks: D-3 in docs/webapp/handoff/runner-acd-user-checks.md extended (cue names part, summary counts per part).
+Open: not run in a browser/on the phone; no server-side safeText/length cap on cue (Cue only enters via seed import).

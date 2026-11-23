@@ -256,7 +256,9 @@ var TcRunner = (function () {
     st.exercises.forEach(function (e) {
       var d = e.rows.filter(function (r) { return r.status === 'done'; }).length;
       var pl = e.rows.filter(function (r) { return !r.unplanned && r.status !== 'deleted'; });
-      sm.setsDone += pl.filter(function (r) { return r.status === 'done'; }).length; sm.setsPlanned += pl.length;
+      /** @param {Row[]} rs @returns {number} sets = used cells: a full superset round is one set per part, a solo round one */
+      var cnt = function (rs) { return rs.reduce(function (n, r) { return n + usedCells(e, r).length; }, 0); };
+      sm.setsDone += cnt(pl.filter(function (r) { return r.status === 'done'; })); sm.setsPlanned += cnt(pl);
       if (e.unplanned) { if (d) { sm.exTotal++; sm.exDone++; } return; } // ad-hoc exercises count only when something was logged
       sm.exTotal++; if (d) sm.exDone++; else sm.omitted.push(e.name);
     });
@@ -269,7 +271,7 @@ var TcRunner = (function () {
   }
   /** P17: confirm text of the destructive "Einheit beenden"; names what is kept. @param {State} st @returns {string} */
   function abortConfirmText(st) {
-    var n = st.exercises.reduce(function (a, e) { return a + e.rows.filter(function (r) { return r.status === 'done'; }).length; }, 0);
+    var n = st.exercises.reduce(function (a, e) { return a + e.rows.filter(function (r) { return r.status === 'done'; }).reduce(function (c, r) { return c + usedCells(e, r).length; }, 0); }, 0); // sets (cells), like finishSummary
     var kept = n === 0 ? 'Es sind noch keine Sätze gespeichert' : (n === 1 ? '1 Satz bleibt' : n + ' Sätze bleiben') + ' gespeichert';
     return 'Einheit beenden? ' + kept + ', nichts wird gelöscht.' + (st.finish.sent ? '' : ' Die Einheit wird als abgebrochen markiert.');
   }
@@ -750,7 +752,7 @@ var TcRunner = (function () {
     /** @type {Exercise} */
     var ss = { kind: 'superset', name: lead.name + ' + ' + other.name, tab: 'Supersatz', parts: [partOf(lead), partOf(other)], unplanned: lead.unplanned && other.unplanned,
       unmapped: lead.unmapped || other.unmapped, assisted: lead.assisted || other.assisted, region: lead.region, restSec: Math.max(lead.restSec, other.restSec), repRange: null, targetRir: null,
-      topSet: false, note: [lead.note, other.note].filter(Boolean).join(' · '), cue: [lead.cue, other.cue].filter(Boolean).join(' | '), unit: lead.unit, src: '', group: nextGroup(st), knownDevice: false, backoff: null, rows: rows };
+      topSet: false, note: [lead.note, other.note].filter(Boolean).join(' · '), cue: [lead, other].filter(function (e) { return e.cue; }).map(function (e) { return e.name + ': ' + e.cue; }).join(' | '), unit: lead.unit, src: '', group: nextGroup(st), knownDevice: false, backoff: null, rows: rows };
     var keep = Math.min(i, j);
     st.exercises[keep] = ss; st.exercises.splice(Math.max(i, j), 1);
     st.cur = keep;

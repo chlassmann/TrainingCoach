@@ -323,7 +323,7 @@ class TestImport(unittest.TestCase):
         The seed list migration/plan_exercises.csv must yield a mapped dumbbell Side-Delts exercise that the dumbbell-only rule does not scope."""
         with open(ih.HERE / "plan_exercises.csv", encoding="utf-8-sig", newline="") as f:
             names = [r["Name_Canonical"] for r in csv.DictReader(f) if r["Name_Canonical"].strip()]
-        with open(ih.HERE.parent / "data" / "exercise_map.csv", encoding="utf-8", newline="") as f:
+        with open(ih.HERE.parent / "fixtures" / "legacy-snapshot" / "data" / "exercise_map.csv", encoding="utf-8", newline="") as f:
             real_map = list(csv.DictReader(f))  # the real keyword map: the stub MAP has no lateral-raise keyword
         res = ih.build([tt.COLUMNS], [], real_map, extra_names=names)
         ex = {r["Exercise_ID"]: r for r in res["tabs"]["Exercises"]}
@@ -361,7 +361,15 @@ class TestPatternGuard(unittest.TestCase):
         self.assertEqual(len(build([row()])["tabs"]["Exercises"]), 1)
         with self.assertRaises(ValueError):
             ih.stale_pattern_ids([{"Exercise_ID": "EX_x"}])
-        ih.stale_pattern_ids([{"Exercise_ID": e} for e in set(ih.PULL_PATTERN) | ih.OVERHEAD_TRICEPS])
+        ih.stale_pattern_ids([{"Exercise_ID": e} for e in set(ih.MOVEMENT_PATTERN)])
+
+    def test_upload_files_are_fresh(self):
+        """D114/D115: the live-sheet upload files must equal what the generator derives from the seed (stale file = silently wrong live sheet)."""
+        import make_upload_files as mu
+        for name, fn in mu.FILES.items():
+            self.assertEqual((mu.UPLOAD / name).read_text(encoding="utf-8"), fn(), name + " is stale: python -I migration/make_upload_files.py")
+        pairs = dict(l.split("	") for l in mu.exercises_movement_pattern().splitlines()[1:])
+        self.assertEqual(pairs, ih.MOVEMENT_PATTERN)
 
 
 if __name__ == "__main__":

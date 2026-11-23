@@ -30,7 +30,7 @@ function ApiProp_upsert_(ss, tab, row, windowRows) {
     t.header.forEach(function (h) { merged[h] = row[h] !== undefined ? row[h] : t.rows[i][h]; });
     var rng = sh.getRange(t.firstRow + i, 1, 1, t.header.length);
     rng.setNumberFormat('@');
-    rng.setValues([t.header.map(function (h) { return ApiJobs_cell_(merged[h]); })]);
+    rng.setValues([t.header.map(function (h) { return ApiCore.safeText(ApiJobs_cell_(merged[h]), 50000); })]); // formula guard for every rewritten cell (proposal/review free text), same as ApiJobs_appendRow_
     return true;
   }
   ApiJobs_appendRow_(ss, tab, row);

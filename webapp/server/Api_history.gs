@@ -26,7 +26,8 @@ function api_weekHistory(weekStart) {
     };
     var sets = norm(Api_readTail_(Api_sheet_(ss, 'Sets'), API_HISTORY_SETS_WINDOW_ROWS));
     var sessions = norm(Api_readTail_(Api_sheet_(ss, 'Sessions'), API_SESSIONS_WINDOW_ROWS));
-    return { data: HistoryCore.weekHistory(sets, sessions, ws) };
+    var fb = HistoryCore.weekHistoryFallback(sets, sessions, ws, Rules.weekOf); // D126: empty asked week -> newest week with sets, flagged on data
+    return { data: fb.data };
   }, 'weekHistory');
 }
 

@@ -353,18 +353,20 @@
      ]
     },
     {
-     "name": "Pull_Pattern",
+     "name": "Movement_Pattern",
      "type": "enum",
      "req": false,
      "enum": [
-      "vertical",
-      "horizontal"
+      "vertical_pull",
+      "horizontal_pull",
+      "vertical_push",
+      "horizontal_push",
+      "triceps_overhead",
+      "triceps_pushdown",
+      "biceps_lengthened",
+      "biceps_shortened",
+      "brachialis"
      ]
-    },
-    {
-     "name": "Overhead_Triceps",
-     "type": "bool",
-     "req": false
     },
     {
      "name": "Rev",

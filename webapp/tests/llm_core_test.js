@@ -155,6 +155,12 @@ test('budget guard: month-to-date >= budget returns BUDGET without any fetch; wa
   assert.strictEqual(LlmCore.budgetState(23.9, 30, 80).state, 'ok');
   assert.strictEqual(LlmCore.monthSpend([{ Ts: '2026-11-03T10:00:00Z', Cost_EUR: 1.5 }, { Ts: '2026-10-30T10:00:00Z', Cost_EUR: 9 }, { Ts: '2026-11-04T10:00:00Z', Cost_EUR: '0.25' }], '2026-11'), 1.75);
   assert.strictEqual(LlmCore.monthSpend([{ Ts: new Date('2026-11-05T08:00:00Z'), Cost_EUR: 2 }], '2026-11'), 2, 'Ts as a Date cell');
+  // month in the sheet timezone: 23:30Z on 30.11. is already 1.12. in Berlin (UTC+1); the UTC prefix would book it to November
+  const berlin = (/** @type {Date} */ d) => new Date(d.getTime() + 3600000).toISOString().slice(0, 7);
+  const edge = [{ Ts: '2026-11-30T23:30:00.000Z', Cost_EUR: 3 }, { Ts: '2026-11-15T10:00:00.000Z', Cost_EUR: 1 }];
+  assert.strictEqual(LlmCore.monthSpend(edge, '2026-12', berlin), 3, 'sheet-timezone December');
+  assert.strictEqual(LlmCore.monthSpend(edge, '2026-11', berlin), 1);
+  assert.strictEqual(LlmCore.monthSpend(edge, '2026-11'), 4, 'default stays the UTC prefix');
 });
 
 test('4xx other than 429 is not retried and does not fall back', () => {

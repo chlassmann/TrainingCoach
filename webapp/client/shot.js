@@ -838,7 +838,7 @@ var TcShot = (function () {
         plaus.style.display = 'block';
         plaus.append('Ein Wert (' + fmt(a.x, 1) + ' kg) weicht mehr als 1,5 kg von der vorherigen Wägung ab. Stimmt das? ');
         var ok = el('button', TXT.confirmPlaus, { id: 'shot-plaus-ok', type: 'button' });
-        ok.addEventListener('click', function () { c.confirmPlaus(a.i, a.x); });
+        ok.addEventListener('click', function () { c.confirmPlaus(a.i, a.x); c.save(); }); // D126: confirming the outlier saves immediately (one tap less), op carries confirm:true
         plaus.appendChild(ok);
       } else if (v.gate.reason === 'marked') {
         plaus.style.display = 'block';

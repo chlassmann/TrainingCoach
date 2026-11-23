@@ -6,6 +6,11 @@
 var API_LLM_ROUTING_ROWS = 300;
 var API_LLM_USAGE_WINDOW_ROWS = 3000; // month-to-date window (~22 sessions/month x a few calls)
 
+/** Budget month 'yyyy-MM' of an instant in the SHEET timezone (same calendar as Review_Month / ApiJobs_todayIso_; no UTC month key). */
+function ApiLlm_monthKey_(ss, d) { return Utilities.formatDate(d, ss.getSpreadsheetTimeZone(), 'yyyy-MM'); }
+/** Month-of-instant function for LlmCore.monthSpend (usage rows carry UTC ISO timestamps). */
+function ApiLlm_monthOf_(ss) { return function (d) { return ApiLlm_monthKey_(ss, d); }; }
+
 /**
  * Gateway entry for server code. @param {{task:string, messages:Array, tools?:Array, schema?:{name:string, schema:object}, jobId?:string, opId?:string, promptId?:string, promptVersion?:number, sync?:boolean, maxTotalMs?:number}} req
  * @returns {{ok:boolean, content?:string, parsed?:*, toolCalls?:Array, usage?:object, costEur?:number, modelUsed?:string, fallbackUsed?:boolean, latencyMs?:number, repairUsed?:boolean, code?:string}}
@@ -18,8 +23,8 @@ function ApiLlm_call_(req) {
   var ss = Api_ss_();
   var cfg = ApiLlm_config_(ss);
   var routing = Rules.tableObjects(Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS));
-  var month = new Date().toISOString().slice(0, 7);
-  var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), month);
+  var month = ApiLlm_monthKey_(ss, new Date());
+  var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), month, ApiLlm_monthOf_(ss));
   var out = ApiLlm_run_(cfg, routing, spend, req);
   try { ApiLlm_writeUsage_(ss, out.usageRows); } catch (e) { Api_log_('ERROR', 'llm_usage_write', 'usage rows not written: ' + String(e).slice(0, 120), { task: req.task, rows: out.usageRows.length }); } // the call is already billed: never throw it away
   var rejected = out.usageRows.filter(function (u) { return u.Cost_Source === 'price_table_header_rejected'; }).length;
@@ -133,7 +138,7 @@ function llmGeminiProbe() {
   var props = PropertiesService.getScriptProperties();
   console.log(JSON.stringify({ baseUrlUsed: ApiLlm_geminiBase_(props), fromProperty: !!props.getProperty('GEMINI_BASE_URL'), keySet: !!String(props.getProperty('GEMINI_KEY') || '').trim() }));
   var routing = Rules.tableObjects(Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS));
-  var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), new Date().toISOString().slice(0, 7)); // same budget gate as ApiLlm_call_: an exhausted month refuses the probe too
+  var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), ApiLlm_monthKey_(ss, new Date()), ApiLlm_monthOf_(ss)); // same budget gate as ApiLlm_call_: an exhausted month refuses the probe too
   routing.forEach(function (r) {
     if (String(r.Provider).toLowerCase() !== 'gemini' || !Api_isTrue_(r.Active)) return;
     var seen = [];
@@ -153,6 +158,6 @@ function llmGeminiProbe() {
 function llmBudgetLog() {
   var ss = Api_ss_();
   var cfg = ApiLlm_config_(ss);
-  var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), new Date().toISOString().slice(0, 7));
+  var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), ApiLlm_monthKey_(ss, new Date()), ApiLlm_monthOf_(ss));
   console.log(JSON.stringify({ spendEur: spend, budget: LlmCore.budgetState(spend, cfg.budgetEur, cfg.warnPct), usdEurConfigured: cfg.usdEur !== undefined }));
 }

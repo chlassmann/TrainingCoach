@@ -84,7 +84,6 @@ function validatePlan(input, params) {
         continue;
       }
       if (m.Category === 'cardio' || m.Category === 'hyrox') issues.push({ code: 'cardio_or_hyrox', exercise: id, msg: `${id}: cardio/Hyrox exercises are not allowed`, msg_de: `${id}: Cardio-/Hyrox-Übungen sind nicht erlaubt` });
-      if (m.Is_Warmup) issues.push({ code: 'warmup_line', exercise: id, msg: `${id}: no dedicated warm-up lines in the plan`, msg_de: `${id}: keine eigenen Aufwärm-Zeilen im Plan` });
     }
   }
 
@@ -185,9 +184,9 @@ function validatePlan(input, params) {
   // Soft warnings (full week only): pull directions and overhead triceps.
   if (isWeek) {
     const meta = plan.sessions.flatMap((s) => s.exercises).map((e) => map[e.exerciseId] || {});
-    if (!meta.some((m) => m.Pull_Pattern === 'vertical')) warnings.push({ code: 'no_vertical_pull', msg: 'no vertical pull in the week', msg_de: 'Kein vertikaler Zug in der Woche' });
-    if (!meta.some((m) => m.Pull_Pattern === 'horizontal')) warnings.push({ code: 'no_horizontal_pull', msg: 'no horizontal pull in the week', msg_de: 'Kein horizontaler Zug in der Woche' });
-    if (!meta.some((m) => m.Overhead_Triceps)) warnings.push({ code: 'no_overhead_triceps', msg: 'no overhead triceps exercise in the week', msg_de: 'Keine Trizepsübung über Kopf in der Woche' });
+    if (!meta.some((m) => m.Movement_Pattern === 'vertical_pull')) warnings.push({ code: 'no_vertical_pull', msg: 'no vertical pull in the week', msg_de: 'Kein vertikaler Zug in der Woche' });
+    if (!meta.some((m) => m.Movement_Pattern === 'horizontal_pull')) warnings.push({ code: 'no_horizontal_pull', msg: 'no horizontal pull in the week', msg_de: 'Kein horizontaler Zug in der Woche' });
+    if (!meta.some((m) => m.Movement_Pattern === 'triceps_overhead')) warnings.push({ code: 'no_overhead_triceps', msg: 'no overhead triceps exercise in the week', msg_de: 'Keine Trizepsübung über Kopf in der Woche' });
   }
 
   return { ok: issues.length === 0, issues, warnings };

@@ -14,7 +14,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const LegacyExportCore = require('../server/legacy_export_core.js');
 
-const ROOT = path.join(__dirname, '..', '..');
+const ROOT = path.join(__dirname, '..', '..', 'fixtures', 'legacy-snapshot');
 const LOG = path.join(ROOT, 'data', 'training_log.csv');
 const LEGACY_COLUMNS = ['Week', 'Day', 'Training_Phase', 'Session_Type', 'Exercise', 'Sets', 'Reps', 'Weight', 'Intensity', 'Rest_Period', 'Notes', 'RPE', 'Datum', 'Gym', 'New_Device', 'Session_Min', 'Readiness'];
 

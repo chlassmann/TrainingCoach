@@ -114,7 +114,28 @@ var HistoryCore = (function () {
       .map(function (e) { return str(e.Exercise_ID); }).filter(Boolean);
   }
 
-  return { weekHistory: weekHistory, editBase: editBase, e1rmTrend: e1rmTrend, anchorIds: anchorIds };
+  /**
+   * weekHistory with a fallback (D126, side-track port): when the asked week yields no sessions but the window contains sets, return the newest
+   * week that has sets instead, flagged with requestedWeekStart/fallbackWeekStart so the client can say which week is actually shown.
+   * @param {Array<Record<string,any>>} setRows Sets rows (Date/Week_Start already ISO strings)
+   * @param {Array<Record<string,any>>} sessionRows Sessions rows
+   * @param {string} weekStart ISO Friday of the asked week
+   * @param {(iso:string)=>string} weekOf Friday-of-week of an ISO date; supplied by the caller (Rules.weekOf server-side) so the Fr-Do calendar rule lives in exactly one place
+   * @returns {{data: {weekStart:string, sessions:Array<Record<string,any>>, requestedWeekStart?:string, fallbackWeekStart?:string}}}
+   */
+  function weekHistoryFallback(setRows, sessionRows, weekStart, weekOf) {
+    var data = weekHistory(setRows, sessionRows, weekStart);
+    if ((data.sessions || []).length || !(setRows || []).length) return { data: data };
+    /** @type {Record<string,boolean>} */ var weeks = {};
+    (setRows || []).forEach(function (r) { var w = str(r.Week_Start) || (weekOf ? weekOf(str(r.Date)) : ''); if (w) weeks[w] = true; });
+    var latest = Object.keys(weeks).sort().pop();
+    if (!latest || latest === weekStart) return { data: data };
+    var fb = /** @type {any} */ (weekHistory(setRows, sessionRows, latest));
+    fb.requestedWeekStart = weekStart; fb.fallbackWeekStart = latest;
+    return { data: fb };
+  }
+
+  return { weekHistory: weekHistory, weekHistoryFallback: weekHistoryFallback, editBase: editBase, e1rmTrend: e1rmTrend, anchorIds: anchorIds };
 })();
 
 if (typeof module !== 'undefined') module.exports = HistoryCore;

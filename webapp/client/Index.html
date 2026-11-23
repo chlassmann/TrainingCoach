@@ -36,6 +36,7 @@
   button[aria-pressed="true"]::before { content: "\2713\00a0"; }
   button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid #1565C0; outline-offset: 2px; }
   .muted, .hint { color: var(--mu); font-size: 14px; }
+  .tc-version-value { flex: 0 1 62%; max-width: 62%; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .78rem; line-height: 1.25; overflow-wrap: anywhere; }
   .hint { margin: 10px 0 0; }
   .link { background: none; border: 0; padding: 0 4px; text-decoration: underline; min-height: 44px; font-size: 16px; }
   .panel > section, #safety-root, #shot-root, #screens-root { max-width: 640px; margin-left: auto; margin-right: auto; }
@@ -167,7 +168,7 @@
       var b = document.createElement('button');
       b.textContent = 'Neu laden';
       b.onclick = function () {
-        if (queue.pending() > 0) { alert('Erst die Warteschlange leeren (' + queue.pending() + ' offen), sonst gehen keine Daten verloren, aber die neue Version wird erst danach geladen.'); return; }
+        if (queue.pending() > 0) { b.textContent = 'Erst Warteschlange leeren (' + queue.pending() + ' offen)'; clearTimeout(b._t); b._t = setTimeout(function () { b.textContent = 'Neu laden'; }, 4000); return; } // no browser dialog: blocked in the sandbox iframe
         location.reload();
       };
       el.appendChild(b);

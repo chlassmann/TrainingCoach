@@ -14,7 +14,7 @@ const ReviewCore = require('../server/review_core.js');
 const { validatePlan } = require('../rules/validatePlan.js');
 const { estimateMinutes } = require('../rules/estimateMinutes.js');
 
-const DATA = path.join(__dirname, '../../data');
+const DATA = path.join(__dirname, '../../fixtures/legacy-snapshot/data');
 const read = (/** @type {string} */ f) => { const t = fs.readFileSync(path.join(DATA, f), 'utf8'); return t.charCodeAt(0) === 0xFEFF ? t.slice(1) : t; };
 
 /** @param {string} text @returns {string[][]} RFC-4180-ish CSV (quotes, embedded newlines) */

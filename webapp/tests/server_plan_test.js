@@ -93,7 +93,15 @@ test('D 2.1 template Cue reaches the plan as `cue`; Notes stay the internal `not
   const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t }), params);
   const single = r.plan.exercises.find((/** @type {any} */ e) => e.kind === 'single'); const ss = r.plan.exercises.find((/** @type {any} */ e) => e.kind === 'superset');
   assert.strictEqual(single.cue, 'volle Dehnung'); assert.strictEqual(single.note, 'intern 0');
-  assert.strictEqual(ss.cue, 'Rücken gerade'); assert.ok(ss.note.includes('intern 1'));
+  assert.ok(ss.cue.endsWith('Rücken gerade') && ss.cue.length > 'Rücken gerade'.length, 'a superset cue names its part'); assert.ok(ss.note.includes('intern 1'));
+});
+test('D 2.1 review: a superset cue says which part it belongs to (two cued parts are not ambiguous)', () => {
+  const t = tpl('Pull', 'GYM_elz', [['EX_seated_row', 3, 'A'], ['EX_biceps_curl', 3, 'A']]).map((r, i) => Object.assign(r, { Cue: i === 0 ? 'Dehnung vorn' : 'Pause oben' }));
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t }), params);
+  const ss = r.plan.exercises.find((/** @type {any} */ e) => e.kind === 'superset');
+  const [p0, p1] = ss.parts.map((/** @type {any} */ p) => p.name);
+  const segs = ss.cue.split(' | ');
+  assert.strictEqual(segs.length, 2); assert.ok(segs.some((/** @type {string} */ x) => x === p0 + ': Dehnung vorn')); assert.ok(segs.some((/** @type {string} */ x) => x === p1 + ': Pause oben'));
 });
 test('Sheraton Lower A: unavailable exercises are flagged, never dropped; swaps are derived proposals', () => {
   const r = PlanCore.planDay(input({}), params);
@@ -702,28 +710,34 @@ test('D111 top-set exercise: back-off sets use the back-off range (params backof
   assert.deepStrictEqual(lat.sets.map((/** @type {any} */ s) => s.reps), [4, 8, 8], 'top at the bottom of 4-6, back-offs at the bottom of 8-10');
 });
 // ---- A6: pattern attributes for validatePlan's soft warnings (real seed) ----
-test('A6 real seed: Exercises carry Pull_Pattern / Overhead_Triceps, both exercise maps pass them on, validatePlan stops warning', () => {
+test('A6/D115 real seed: Exercises carry Movement_Pattern, both exercise maps pass it on, validatePlan stops warning', () => {
   const AgentsCore = require('../server/agents_core.js');
   const exRows = outRows('Exercises');
   const byId = Object.fromEntries(exRows.map((r) => [r.Exercise_ID, r]));
-  assert.strictEqual(byId.EX_lat_pulldown.Pull_Pattern, 'vertical');
-  assert.strictEqual(byId.EX_seated_cable_row.Pull_Pattern, 'horizontal');
-  assert.strictEqual(byId.EX_overhead_cable_triceps_extension.Overhead_Triceps, 'TRUE');
-  assert.ok(!byId.EX_cable_triceps_pushdowns.Overhead_Triceps, 'pushdown is not overhead');
-  assert.ok(exRows.every((r) => !r.Pull_Pattern || r.Pull_Pattern === 'vertical' || r.Pull_Pattern === 'horizontal'));
+  assert.strictEqual(byId.EX_lat_pulldown.Movement_Pattern, 'vertical_pull');
+  assert.strictEqual(byId.EX_seated_cable_row.Movement_Pattern, 'horizontal_pull');
+  assert.strictEqual(byId.EX_barbell_bench_press.Movement_Pattern, 'horizontal_push');
+  assert.strictEqual(byId.EX_barbell_overhead_press.Movement_Pattern, 'vertical_push');
+  assert.strictEqual(byId.EX_overhead_cable_triceps_extension.Movement_Pattern, 'triceps_overhead');
+  assert.strictEqual(byId.EX_cable_triceps_pushdowns.Movement_Pattern, 'triceps_pushdown', 'pushdown is not overhead');
+  assert.strictEqual(byId.EX_incline_db_curl.Movement_Pattern, 'biceps_lengthened');
+  assert.strictEqual(byId.EX_hammer_curls_dumbbell.Movement_Pattern, 'brachialis');
+  assert.strictEqual(byId.EX_face_pulls.Movement_Pattern, '', 'ambiguous exercises stay untagged');
+  const allowed = ['vertical_pull', 'horizontal_pull', 'vertical_push', 'horizontal_push', 'triceps_overhead', 'triceps_pushdown', 'biceps_lengthened', 'biceps_shortened', 'brachialis'];
+  assert.ok(exRows.every((r) => !r.Movement_Pattern || allowed.includes(r.Movement_Pattern)));
   const map = AgentsCore.buildExerciseMap(exRows, outRows('ExerciseMuscle'));
-  assert.strictEqual(map.EX_lat_pulldown.Pull_Pattern, 'vertical');
-  assert.strictEqual(map.EX_overhead_cable_triceps_extension.Overhead_Triceps, true);
+  assert.strictEqual(map.EX_lat_pulldown.Movement_Pattern, 'vertical_pull');
+  assert.strictEqual(map.EX_overhead_cable_triceps_extension.Movement_Pattern, 'triceps_overhead');
   const wk = { kind: 'week', sessions: [{ weekday: 'Fri', exercises: ['EX_lat_pulldown', 'EX_seated_cable_row', 'EX_overhead_cable_triceps_extension'].map((id) => ({ exerciseId: id, sets: 3 })) }] };
   const v = require('../rules/validatePlan.js').validatePlan({ plan: wk, ctx: { exerciseMap: map, coreGroups: CORE, weekVolume: {}, preferences: [], dayBudgetMin: {} } }, {});
   assert.deepStrictEqual(v.warnings.map((/** @type {any} */ w) => w.code).filter((/** @type {string} */ c) => /pull|triceps/.test(c)), []);
 });
 test('A6 accessory swap never drops the pull direction a session covers (a covering variant is preferred, a non-covering one never replaces the sole cover)', () => {
-  const extra = [['EX_a_pullover', 'Pullover', ''], ['EX_b_cable_row', 'Cable Row Alt', 'horizontal'], ['EX_c_vert_alt', 'Vertical Alt', 'vertical']];
-  const pat = /** @type {Record<string,string>} */ ({ EX_seated_row: 'horizontal', EX_lat_pulldown: 'vertical' });
+  const extra = [['EX_a_pullover', 'Pullover', ''], ['EX_b_cable_row', 'Cable Row Alt', 'horizontal_pull'], ['EX_c_vert_alt', 'Vertical Alt', 'vertical_pull']];
+  const pat = /** @type {Record<string,string>} */ ({ EX_seated_row: 'horizontal_pull', EX_lat_pulldown: 'vertical_pull' });
   extra.forEach(([id, , p]) => { pat[id] = p; });
   const exs = exercises.concat(extra.map(([id, name]) => ({ Exercise_ID: id, Name_Canonical: name, Name_DE: '', Equipment_Type: 'cable', Gym_Bound: true, Mapping_Status: 'mapped' })))
-    .map((r) => Object.assign({}, r, { Pull_Pattern: pat[r.Exercise_ID] || '' }));
+    .map((r) => Object.assign({}, r, { Movement_Pattern: pat[r.Exercise_ID] || '' }));
   const exm = exerciseMuscle.concat(extra.flatMap(([id]) => [{ Exercise_ID: id, Muscle: 'Back', Role: 'direct' }, { Exercise_ID: id, Muscle: 'Biceps', Role: 'indirect' }]));
   const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3], ['EX_seated_row', 3], ['EX_biceps_curl', 3]])
     .concat(tpl('Pull', 'GYM_elz', extra.map(([id]) => [id, 3]), '2026-10-30').map((x) => Object.assign(x, { Plan_Item_ID: 'old' + x.Plan_Item_ID })));
@@ -734,9 +748,24 @@ test('A6 accessory swap never drops the pull direction a session covers (a cover
     const ids = flat(r.plan).map((x) => x.exerciseId);
     if (ids.includes('EX_a_pullover') || ids.includes('EX_b_cable_row') || ids.includes('EX_c_vert_alt')) swapped++;
     const pats = new Set(ids.map((id) => pat[id]).filter(Boolean));
-    assert.ok(pats.has('vertical') && pats.has('horizontal'), date + ': pull direction lost: ' + ids.join());
+    assert.ok(pats.has('vertical_pull') && pats.has('horizontal_pull'), date + ': pull direction lost: ' + ids.join());
   }
   assert.ok(swapped > 0, 'a covering variant is still used sometimes (variety stays)');
+});
+test('D115 tag values (e.g. brachialis) are not swap-protected: an untagged variant may still replace the tagged line', () => {
+  const alt = 'EX_f_curl_alt';
+  const exs = exercises.concat([{ Exercise_ID: alt, Name_Canonical: 'Curl Alt', Name_DE: '', Equipment_Type: 'dumbbell', Gym_Bound: false, Mapping_Status: 'mapped' }])
+    .map((r) => Object.assign({}, r, { Movement_Pattern: r.Exercise_ID === 'EX_biceps_curl' ? 'brachialis' : (r.Exercise_ID === 'EX_lat_pulldown' ? 'vertical_pull' : (r.Exercise_ID === 'EX_seated_row' ? 'horizontal_pull' : '')) }));
+  const exm = exerciseMuscle.concat([{ Exercise_ID: alt, Muscle: 'Biceps', Role: 'direct' }]);
+  const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3], ['EX_seated_row', 3], ['EX_biceps_curl', 3]])
+    .concat(tpl('Pull', 'GYM_elz', [[alt, 3]], '2026-10-30').map((x) => Object.assign(x, { Plan_Item_ID: 'old' + x.Plan_Item_ID })));
+  let swapped = 0;
+  for (let d = 0; d < 40; d++) {
+    const date = new Date(Date.UTC(2026, 10, 6 + 7 * d)).toISOString().slice(0, 10);
+    const r = PlanCore.planDay(input({ date, gymId: 'GYM_elz', sessionType: 'Pull', templates: t, exercises: exs, exerciseMuscle: exm, timeBudgetMin: 90, horizon: hz({ Back: 6, Biceps: 6 }, date, 'Pull') }), params);
+    if (flat(r.plan).some((x) => x.exerciseId === alt)) swapped++;
+  }
+  assert.ok(swapped > 0, 'a tag-only pattern must not restrict the variant pool');
 });
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('all server_plan tests passed');

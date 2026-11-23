@@ -14,7 +14,7 @@ BodyMetrics gets six new columns after `Op_ID` (P). Type these headers into row 
 | U | Fat_g_Avg |
 | V | Body_Fat_Pct_Avg |
 
-Existing rows stay as they are (columns A-P unchanged). Without Q1 `Days_Json` the app refuses per-day saves (retryable, German text) instead of losing data. Format column S as plain text. Then upload **all** `webapp/dist/*.gs` plus `appsscript.json` together (`npm run build`). The live `import` never changes existing headers.
+To paste instead of typing: `docs/webapp/handoff/upload/bodymetrics_headers_Q1.tsv` (one row, tab-separated) into `Q1`. Existing rows stay as they are (columns A-P unchanged). Without Q1 `Days_Json` the app refuses per-day saves (retryable, German text) instead of losing data. Format column S as plain text. Then upload **all** `webapp/dist/*.gs` plus `appsscript.json` together (`npm run build`). The live `import` never changes existing headers.
 
 ## 2. Live run on the sample screenshots
 | # | Do | Expected |
