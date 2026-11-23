@@ -17,6 +17,9 @@ DESIGN = [
     ("AG-01", 2, "azure_ai/gpt-5.4-mini", 6, 400, 0.3, 0.3, 1.2, True),
     ("AG-01", 3, "mistral-small-3", 6, 400, 0.3, None, None, False),
     ("AG-01", 4, "mistral-large-3", 6, 400, 0.3, 0.5, 1.5, False),
+    # E-2.2 D130/D131: AG-10 NL input = copy of the AG-01 rows (mistral-medium-3, fallback azure_ai/gpt-5.4-mini), 6 s sync, no new proxy alias
+    ("AG-10", 1, "mistral-medium-3", 6, 400, 0.3, 0.4, 2, True),
+    ("AG-10", 2, "azure_ai/gpt-5.4-mini", 6, 400, 0.3, 0.3, 1.2, True),
     ("AG-02", 1, "mistral-large-3", 50, 4000, 0.2, 0.5, 1.5, True),
     ("AG-02", 2, "gpt-5.4", 50, 4000, 0.2, None, None, True),
     ("AG-03", 1, "claude-sonnet-5-5", 50, 1200, 0, 3, 15, True),
