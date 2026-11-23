@@ -21,6 +21,8 @@ const REGISTERED = {
   'Api_proposals.gs': { count: 3, guard: 'ApiProp_upsert_ rewrites every cell via ApiCore.safeText(ApiJobs_cell_(...)); both appends go through ApiJobs_appendRow_ (safeText inside)', needs: 'safeText' },
   'Api_settings.gs': { count: 3, guard: 'ApiSet_upsert_ rewrites every Config cell via ApiCore.safeText(ApiJobs_cell_(...), 50000); Config/ChangeLog appends go through ApiJobs_appendRow_ (safeText inside)', needs: 'safeText' },
   'Api_outlook.gs': { count: 3, guard: 'ApiOut_upsert_ rewrites every OutlookDays cell via ApiCore.safeText(ApiJobs_cell_(...), 50000) (Note free text); OutlookDays/ChangeLog appends go through ApiJobs_appendRow_ (safeText inside)', needs: 'safeText' },
+
+  'Api_devices.gs': { count: 3, guard: 'ApiDev_upsert_ rewrites every GymEquipment cell via ApiCore.safeText(ApiJobs_cell_(...), 50000); ChangeLog/GymEquipment appends go through ApiJobs_appendRow_ (safeText inside); ids/enums validated by DevicesCore (idOk/whitelist) before any write', needs: 'safeText' },
   'Api_llm.gs': { count: 3, guard: 'machine-made LlmUsage rows (model, tokens, cost)' },
   'Api_nl.gs': { count: 3, guard: 'ChatLog/OpsDedup appends go through ApiJobs_appendRow_ (ApiCore.safeText on every cell: user input, diff, class); the proposal goes through ApiJobs_appendProposalOnce_ (same guard)', needs: 'safeText' },
   'Api_research.gs': { count: 9, guard: 'ApiCore.safeText on text cells', needs: 'safeText' },
