@@ -134,5 +134,47 @@ test('public endpoint validates input before any sheet access', () => {
   assert.strictEqual(h.rows('Proposals')[0].Status, 'pending');
 });
 
+test('crash replay of a horizon delta edit: the repeat neither double-applies the delta nor bumps Rev twice, no duplicate rows', () => {
+  const hz = { Week_Start: '2026-11-20', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: '8', Rev: '1' };
+  const h = harness([prop('PR_H9', { changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', delta: 2 }] }, { Kind: 'horizon' })], [], [hz]);
+  assert.strictEqual(h.call('PR_H9', 'accept', 1).ok, true);
+  h.sheets.Proposals.data[1][headerOf('Proposals').indexOf('Status')] = 'pending'; // simulate the lost last write
+  h.sheets.Proposals.data[1][headerOf('Proposals').indexOf('Rev')] = '1';
+  const again = h.call('PR_H9', 'accept', 1);
+  assert.strictEqual(again.ok, true, JSON.stringify(again));
+  const rows = h.rows('HorizonTargets');
+  assert.strictEqual(rows.length, 1, 'no duplicate HorizonTargets row');
+  assert.deepStrictEqual([rows[0].Target_Sets, rows[0].Rev], ['10', '2'], 'delta applied once, Rev bumped once');
+  assert.strictEqual(h.rows('ChangeLog').length, 1, 'no duplicate ChangeLog row');
+});
+
+test('HorizonTargets is read as the FULL tab, not a 600-row tail: a row older than the window is updated in place (delta works), never refused or re-appended', () => {
+  const old = { Week_Start: '2026-10-02', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: '8', Rev: '1' };
+  /** @type {any[]} */ const filler = [];
+  for (let i = 0; i < 601; i++) filler.push({ Week_Start: '2026-11-20', Session_Type: 'Upper', Muscle: 'Chest', Target_Sets: '1', Rev: '1' });
+  const h = harness([prop('PR_H8', { changes: [{ weekStart: '2026-10-02', sessionType: 'Pull', muscle: 'Back', delta: 2 }] }, { Kind: 'horizon' })], [], [old].concat(filler));
+  const env = h.call('PR_H8', 'accept', 1);
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  const rows = h.rows('HorizonTargets');
+  assert.strictEqual(rows.length, 602, 'no duplicate append of the old row');
+  assert.deepStrictEqual([rows[0].Target_Sets, rows[0].Rev], ['10', '2'], 'the old row (outside the former tail window) was updated in place');
+});
+
+test('session_edit: a direct accept is refused server-side (no full server apply path in step 0), nothing written; decline works', () => {
+  const h = harness([prop('PR_S1', { op: 'swap' }, { Kind: 'session_edit' })]);
+  const env = h.call('PR_S1', 'accept', 1);
+  assert.strictEqual(env.err && env.err.code, 'APPLY_UNAVAILABLE');
+  assert.deepStrictEqual([h.rows('Proposals')[0].Status, h.rows('ChangeLog').length, h.rows('Preferences').length], ['pending', 0, 0]);
+  assert.strictEqual(h.call('PR_S1', 'decline', 1).ok, true);
+});
+
+test('reviewer reject stored in Validation_Json: a direct api_decideProposal accept is refused server-side, nothing is written', () => {
+  const h = harness([prop('PR_R1', PREF_PAYLOAD, { Validation_Json: '{"passed":true,"review":{"state":"done","verdict":"reject","offered":false}}' })]);
+  const env = h.call('PR_R1', 'accept', 1);
+  assert.strictEqual(env.err && env.err.code, 'VALIDATION');
+  assert.deepStrictEqual([h.rows('Preferences').length, h.rows('ChangeLog').length, h.rows('Proposals')[0].Status], [0, 0, 'pending']);
+  assert.strictEqual(h.call('PR_R1', 'decline', 1).ok, true, 'decline still works');
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('api_proposals tests passed');

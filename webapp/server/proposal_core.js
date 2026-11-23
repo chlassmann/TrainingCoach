@@ -63,6 +63,8 @@ var ProposalCore = (function () {
     if (supersedes) {
       (ctx.preferences || []).forEach(function (/** @type {any} */ p) { if (String(p.Rule_ID) === supersedes) old = p; });
       if (!old) return err('VALIDATION', 'Regel: die zu ersetzende Regel ' + safeText(supersedes, 40) + ' existiert nicht.');
+      // review step 0 finding 6: only an ACTIVE row may be superseded (an inactive/already superseded rule must not be superseded again)
+      if (String(old.Active) !== 'TRUE') return err('VALIDATION', 'Regel: die zu ersetzende Regel ' + safeText(supersedes, 40) + ' ist nicht aktiv (Active=' + safeText(old.Active, 10) + ').');
     }
     var id = newId(ctx, 'PR');
     /** @type {any} */ var created = { Rule_ID: id, Priority: String(rule.Priority), Scope_Type: String(rule.Scope_Type), Scope_Value: scopeValue, Rule_Type: String(rule.Rule_Type), Rule_Json: ruleJson, Text_DE: text, Stated_On: req.nowIso.slice(0, 10), Source: 'proposal', Active: 'TRUE', Supersedes: supersedes, Rev: 1 };
@@ -110,13 +112,16 @@ var ProposalCore = (function () {
       if (edits[k]) return err('VALIDATION', 'Änderung ' + (i + 1) + ': dieselbe Zeile doppelt.');
       edits[k] = { before: cur ? cur.row : null, after: null, isNew: !cur, base: { Week_Start: c.weekStart, Session_Type: c.sessionType, Muscle: c.muscle, target: target } };
     }
-    /** @type {Record<string, number>} */ var weekSum = {};
-    Object.keys(table).forEach(function (k2) { var r = table[k2].row; var wk = r.Week_Start + '|' + r.Muscle; weekSum[wk] = (weekSum[wk] || 0) + (edits[k2] ? edits[k2].base.target : table[k2].target); });
-    Object.keys(edits).forEach(function (k2) { if (!table[k2]) { var b = edits[k2].base; var wk = b.Week_Start + '|' + b.Muscle; weekSum[wk] = (weekSum[wk] || 0) + b.target; } });
-    for (var wk in weekSum) {
+    // Week-sum check ONLY over the (week, muscle) pairs this proposal touches (review step 0 finding 2: one over-limit week must not block unrelated proposals).
+    /** @type {Record<string, boolean>} */ var touched = {};
+    Object.keys(edits).forEach(function (k2) { var b = edits[k2].base; touched[b.Week_Start + '|' + b.Muscle] = true; });
+    for (var wk in touched) {
       var muscle = wk.split('|')[1];
+      var sum = 0;
+      Object.keys(table).forEach(function (k2) { var r = table[k2].row; if (r.Week_Start + '|' + r.Muscle === wk) sum += (edits[k2] ? edits[k2].base.target : Number(r.Target_Sets)); });
+      Object.keys(edits).forEach(function (k2) { var b = edits[k2].base; if (!table[k2] && b.Week_Start + '|' + b.Muscle === wk) sum += b.target; });
       var limit = typeof caps[muscle] === 'number' ? caps[muscle] : weekMax;
-      if (weekSum[wk] > limit) return err('VALIDATION', 'Die Woche ' + wk.split('|')[0] + ' hätte ' + weekSum[wk] + ' Sätze für ' + muscle + ' (Grenze ' + limit + ').');
+      if (sum > limit) return err('VALIDATION', 'Die Woche ' + wk.split('|')[0] + ' hätte ' + sum + ' Sätze für ' + muscle + ' (Grenze ' + limit + ').');
     }
     /** @type {Write[]} */ var writes = [];
     /** @type {any[]} */ var changes = [];
@@ -129,7 +134,7 @@ var ProposalCore = (function () {
     return { writes: writes, changes: changes };
   }
 
-  /** @param {any} payload @param {any} ctx @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[], clientApply?:boolean}|{err:{code:string,msg:string}}} */
+  /** @param {any} payload @param {any} ctx @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}} */
   function applyFinding(payload, ctx, req, proposalId) {
     var sc = payload && payload.suggested_change;
     var t = sc && typeof sc === 'object' ? String(sc.type) : 'none';
@@ -140,10 +145,26 @@ var ProposalCore = (function () {
   }
 
   /**
+   * Crash replay: rebuild the write steps from the ChangeLog rows this proposal already produced (After_Json = the exact after-state the first
+   * attempt computed). The payload is NOT applied again: a delta edit would double-apply and a Rev bump would bump twice (review step 0 finding 3).
+   * @param {any[]} prior ChangeLog rows with Source 'proposal' and this Proposal_ID @returns {Write[]}
+   */
+  function replayWrites(prior) {
+    /** @type {Write[]} */ var out = [];
+    prior.forEach(function (/** @type {any} */ c) {
+      /** @type {any} */ var r; try { r = JSON.parse(String(c.After_Json || '')); } catch { return; }
+      if (!r || typeof r !== 'object') return;
+      if (c.Entity === 'horizon') out.push({ tab: 'HorizonTargets', mode: String(c.Action) === 'create' ? 'append' : 'update', keyCol: 'Week_Start|Session_Type|Muscle', row: r });
+      else if (c.Entity === 'preference') out.push({ tab: 'Preferences', mode: String(c.Action) === 'create' ? 'append' : 'update', keyCol: 'Rule_ID', row: r });
+    });
+    return out;
+  }
+
+  /**
    * @param {any} row Proposals row (object, strings) or null
    * @param {{decision:string, baseRev:any, nowIso:string}} req
-   * @param {{preferences?:any[], horizonTargets?:any[], validMuscles?:string[], caps?:Record<string,number>, params?:any, newId:(prefix:string)=>string}} ctx
-   * @returns {{err:{code:string,msg:string}}|{duplicate:true, status:string}|{ok:true, next:any, writes:Write[], changes:any[], bumpVersion:boolean, clientApply:boolean}}
+   * @param {{preferences?:any[], horizonTargets?:any[], changeLog?:any[], validMuscles?:string[], caps?:Record<string,number>, params?:any, newId:(prefix:string)=>string}} ctx
+   * @returns {{err:{code:string,msg:string}}|{duplicate:true, status:string}|{ok:true, next:any, writes:Write[], changes:any[], bumpVersion:boolean}}
    */
   function decide(row, req, ctx) {
     if (!row) return err('NOT_FOUND', 'Vorschlag nicht gefunden.');
@@ -160,25 +181,30 @@ var ProposalCore = (function () {
     if (baseRev !== revOf(row.Rev)) return err('STALE_REV', 'Der Vorschlag wurde inzwischen geändert. Bitte neu laden.');
     /** @type {Write[]} */ var writes = [];
     /** @type {any[]} */ var changes = [];
-    var clientApply = false;
+    /** @type {any[]} */ var prior = []; // ChangeLog rows this proposal already produced (crash replay, finding 3)
     if (req.decision === 'accept') {
       /** @type {any} */ var v; try { v = JSON.parse(String(row.Validation_Json || '{}')); } catch { v = null; }
       if (v && v.passed === false) return err('VALIDATION', 'Der Vorschlag hat die Prüfung nicht bestanden und lässt sich nicht übernehmen.');
+      // review step 0 finding 1: a reviewer reject / offered=false must be enforced HERE, not only by hiding the inbox button
+      var rv = v && typeof v === 'object' ? v.review : null;
+      if (rv && (String(rv.verdict) === 'reject' || rv.offered === false)) return err('VALIDATION', 'Die Prüfung hat den Vorschlag abgelehnt und nicht zur Übernahme freigegeben.');
       /** @type {any} */ var payload;
       try { payload = JSON.parse(String(row.Payload_Json || '{}')); } catch { return err('VALIDATION', 'Vorschlagsdaten sind kein gültiges JSON.'); }
       var id = String(row.Proposal_ID);
+      prior = (ctx.changeLog || []).filter(function (/** @type {any} */ r) { return String(r.Proposal_ID) === id && String(r.Source) === 'proposal'; });
       /** @type {any} */ var plan;
-      if (kind === 'preference') plan = applyPreference(payload.rule, ctx, req, id);
+      if (prior.length) plan = { writes: replayWrites(prior), changes: [] }; // crash replay: ChangeLog rows exist, the apply already ran once
+      else if (kind === 'preference') plan = applyPreference(payload.rule, ctx, req, id);
       else if (kind === 'review_finding') plan = applyFinding(payload, ctx, req, id);
       else if (kind === 'horizon' && payload && Array.isArray(payload.changes)) plan = applyHorizon(payload.changes, ctx, req, id);
-      else if (kind === 'session_edit') { plan = { writes: [], changes: [] }; clientApply = true; } // runner ops live in the client; the server records the decision
+      else if (kind === 'session_edit') return err('APPLY_UNAVAILABLE', 'Sitzungsänderungen werden direkt vom Client übernommen; eine serverseitige Übernahme ist noch nicht angebunden.'); // review step 0 finding 5: refuse, never a bare status write
       else if (kind === 'principle_logic') plan = { writes: [], changes: [] };
       else return err('APPLY_UNAVAILABLE', 'Dieser Vorschlagstyp lässt sich noch nicht in der App übernehmen.');
       if (plan.err) return plan;
       writes = plan.writes; changes = plan.changes;
     }
-    var next = Object.assign({}, row, { Status: want, Decided_At: req.nowIso, Rev: revOf(row.Rev) + 1, Applied_Change_ID: changes.length ? changes[0].Change_ID : String(row.Applied_Change_ID || '') });
-    return { ok: true, next: next, writes: writes, changes: changes, bumpVersion: writes.length > 0, clientApply: clientApply };
+    var next = Object.assign({}, row, { Status: want, Decided_At: req.nowIso, Rev: revOf(row.Rev) + 1, Applied_Change_ID: changes.length ? changes[0].Change_ID : (prior.length ? prior[0].Change_ID : String(row.Applied_Change_ID || '')) });
+    return { ok: true, next: next, writes: writes, changes: changes, bumpVersion: writes.length > 0 };
   }
 
   /**
@@ -193,7 +219,8 @@ var ProposalCore = (function () {
     try { payload = JSON.parse(String(row.Payload_Json || '{}')) || {}; } catch { payload = {}; }
     /** @type {any} */ var v; try { v = JSON.parse(String(row.Validation_Json || '{}')); } catch { v = null; }
     var applicable = kind === 'preference' || kind === 'review_finding' || (kind === 'horizon' && Array.isArray(payload.changes));
-    if (applicable) return v && v.passed === false ? ['defer', 'decline'] : ['accept', 'defer', 'decline'];
+    var offered = !(v && v.review && (String(v.review.verdict) === 'reject' || v.review.offered === false)); // mirrors decide(): a reviewer reject never offers accept
+    if (applicable) return (v && v.passed === false) || !offered ? ['defer', 'decline'] : ['accept', 'defer', 'decline'];
     if (kind === 'session_edit') return ['defer', 'decline'];
     return ['decline'];
   }

@@ -19,10 +19,10 @@ function ApiProp_idFactory_(proposalId) {
 /** Row object -> value of a composite key (HorizonTargets: Week_Start|Session_Type|Muscle). */
 function ApiProp_rowKey_(tab, r) { return tab === 'HorizonTargets' ? [r.Week_Start, r.Session_Type, r.Muscle].join('|') : String(r.Rule_ID !== undefined ? r.Rule_ID : r.Change_ID); }
 
-/** Finds the sheet row of `key` in the tail window and rewrites it (text cells). Returns true when found. Caller holds the lock. */
+/** Finds the sheet row of `key` and rewrites it (text cells). Returns true when found. Caller holds the lock. HorizonTargets is always searched as the FULL tab (small), never a tail window. */
 function ApiProp_upsert_(ss, tab, row, windowRows) {
   var sh = Api_sheet_(ss, tab);
-  var t = ApiJobs_readTable_(sh, windowRows);
+  var t = ApiJobs_readTable_(sh, tab === 'HorizonTargets' ? Math.max(sh.getLastRow(), 1) : windowRows);
   var key = ApiProp_rowKey_(tab, row);
   for (var i = t.rows.length - 1; i >= 0; i--) {
     if (ApiProp_rowKey_(tab, t.rows[i]) !== key) continue;
@@ -45,8 +45,11 @@ function ApiProp_context_(ss, proposalId) {
   var muscles = ApiScreens_muscleGroups_(ss).map(function (g) { return String(g.Muscle); });
   var caps = {};
   muscles.forEach(function (m) { var c = params['cap.week.' + m.toLowerCase()]; if (typeof c === 'number') caps[m] = c; });
+  var shHz = ss.getSheetByName('HorizonTargets');
   return {
-    preferences: opt('Preferences', API_PROP_WINDOW_ROWS), horizonTargets: opt('HorizonTargets', API_PROP_WINDOW_ROWS),
+    preferences: opt('Preferences', API_PROP_WINDOW_ROWS),
+    // FULL tab read (small, coach-maintained), never a tail window: older rows outside a tail window would look "new" (duplicate append / refused delta / incomplete week sum)
+    horizonTargets: shHz ? ApiJobs_readTable_(shHz, Math.max(shHz.getLastRow(), 1)).rows : [],
     validMuscles: muscles, caps: caps,
     params: { session_cap: typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : undefined, week_max: typeof params['corridor.ok.max'] === 'number' ? params['corridor.ok.max'] : undefined },
     newId: ApiProp_idFactory_(proposalId)
@@ -61,15 +64,17 @@ function ApiProp_decide_(proposalId, decision, baseRev) {
   var ss = Api_ss_();
   var out = ApiJobs_withLock_(function () {
     var row = ApiJobs_getProposal_(ss, proposalId);
-    var res = ProposalCore.decide(row, { decision: decision, baseRev: baseRev, nowIso: new Date().toISOString() }, row ? ApiProp_context_(ss, proposalId) : { newId: ApiProp_idFactory_(proposalId) });
+    var ctx = row ? ApiProp_context_(ss, proposalId) : { newId: ApiProp_idFactory_(proposalId) };
+    ctx.changeLog = ApiJobs_readTable_(Api_sheet_(ss, 'ChangeLog'), API_PROP_CHANGELOG_ROWS).rows; // crash-replay source: decide() rebuilds the writes from these rows when they already exist
+    var res = ProposalCore.decide(row, { decision: decision, baseRev: baseRev, nowIso: new Date().toISOString() }, ctx);
     if (res.err) return { err: res.err };
     if (res.duplicate) return { data: { status: res.status, duplicate: true } };
-    res.writes.forEach(function (w) { ApiProp_upsert_(ss, w.tab, w.row, API_PROP_WINDOW_ROWS); });
     var seen = {};
-    ApiJobs_readTable_(Api_sheet_(ss, 'ChangeLog'), API_PROP_CHANGELOG_ROWS).rows.forEach(function (r) { seen[String(r.Change_ID)] = true; });
-    res.changes.forEach(function (c) { if (!seen[c.Change_ID]) ApiJobs_appendRow_(ss, 'ChangeLog', c); });
+    ctx.changeLog.forEach(function (r) { seen[String(r.Change_ID)] = true; });
+    res.changes.forEach(function (c) { if (!seen[c.Change_ID]) ApiJobs_appendRow_(ss, 'ChangeLog', c); }); // ChangeLog FIRST: a crash after this line replays from it, never re-applies the payload
+    res.writes.forEach(function (w) { ApiProp_upsert_(ss, w.tab, w.row, API_PROP_WINDOW_ROWS); }); // upserts by key: re-writing the same after-state is idempotent
     ApiJobs_writeRow_(ss, 'Proposals', 'Proposal_ID', res.next, API_JOBS_PROPOSAL_WINDOW_ROWS); // LAST: a crash before this line leaves the proposal pending and the repeat is idempotent
-    return { data: { status: res.next.Status, rev: res.next.Rev, clientApply: res.clientApply, changes: res.changes.length }, bump: res.bumpVersion };
+    return { data: { status: res.next.Status, rev: res.next.Rev, changes: res.changes.length }, bump: res.bumpVersion };
   });
   if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };
   if (out.bump) Api_bumpVersion_(); // preferences / horizon targets changed: the next bootstrap must not serve the cached payload
