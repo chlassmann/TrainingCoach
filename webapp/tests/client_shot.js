@@ -519,6 +519,50 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.strictEqual(env.findResult('job-12345678'), ref);
   });
 
+  await test('plausibility confirm auto-saves (D126): one tap on "Ja, stimmt" enqueues body_week with confirm:true', async () => {
+    class D {
+      /** @param {string} tag */ constructor(tag) { this.tag = tag; this.children = /** @type {any[]} */ ([]); this.attrs = /** @type {Record<string,any>} */ ({}); this.l = /** @type {Record<string,any[]>} */ ({}); this.style = /** @type {Record<string,string>} */ ({}); this.className = ''; this.disabled = false; this.value = ''; this.textContent = ''; this.nodeType = 1; }
+      get firstChild() { return this.children[0] || null; }
+      /** @param {any} c */ appendChild(c) { this.children.push(c); return c; }
+      /** @param {any[]} cs */ append(...cs) { cs.forEach((c) => this.children.push(c)); }
+      /** @param {any} n @param {any} ref */ insertBefore(n, ref) { const i = this.children.indexOf(ref); if (i < 0) this.children.push(n); else this.children.splice(i, 0, n); return n; }
+      /** @param {any} c */ removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; }
+      remove() { /* noop */ }
+      /** @param {string} k @param {any} v */ setAttribute(k, v) { this.attrs[k] = v; }
+      /** @param {string} k */ removeAttribute(k) { delete this.attrs[k]; }
+      /** @param {string} t @param {any} f */ addEventListener(t, f) { (this.l[t] = this.l[t] || []).push(f); }
+      querySelector() { return null; }
+      get text() { return String(this.textContent) + ' ' + this.children.map((c) => (typeof c === 'string' ? c : c.text)).join(' '); }
+    }
+    Object.assign(globalThis, { document: { createElement: (/** @type {string} */ t) => new D(t), createTextNode: (/** @type {string} */ t) => ({ text: t }) } });
+    const enq = /** @type {any[]} */ ([]);
+    /** @type {Record<string,string>} */ const store = {};
+    const root = new D('div');
+    /** @type {any} */ const shotCtx = {
+      root, isoToday: () => '2026-11-12',
+      bootstrap: () => ({ params: { 'screenshot.conf_min': 0.8 }, prevWeighIn: 68.3 }),
+      queue: { enqueue: (/** @type {string} */ t, /** @type {any} */ p) => { const op = { opId: 'op' + (enq.length + 1) }; enq.push({ t, p, opId: op.opId }); return op; }, peek: () => enq.map((e) => ({ opId: e.opId })), rejected: () => [] },
+      kick: () => Promise.resolve(), kickJobs: () => {},
+      call: async () => ({ ok: true, data: null }),
+      lsGet: (/** @type {string} */ k) => (k in store ? store[k] : null), lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store[k] = v; return true; },
+    };
+    const realSI = globalThis.setInterval; /** @type {any} */ (globalThis).setInterval = () => 0;
+    try { TcShot.init(shotCtx); } finally { /** @type {any} */ (globalThis).setInterval = realSI; }
+    /** @param {any} n @param {(e:any)=>boolean} pred @param {any[]} [out] @returns {any[]} */
+    const findAll = (n, pred, out = []) => { if (n instanceof D) { if (pred(n)) out.push(n); n.children.forEach((/** @type {any} */ c) => findAll(c, pred, out)); } return out; };
+    const w0 = findAll(root, (e) => e.attrs.id === 'shot-f-w0')[0];
+    assert.ok(w0, 'weight input w0 rendered');
+    w0.value = '72'; w0.l.input.forEach((/** @type {any} */ f) => f({})); // outlier vs prev 68,3 -> plausibility ask
+    const okBtn = findAll(root, (e) => e.attrs.id === 'shot-plaus-ok')[0];
+    assert.ok(okBtn, 'plausibility confirm button rendered');
+    assert.strictEqual(enq.length, 0, 'nothing queued before the confirm');
+    okBtn.l.click.forEach((/** @type {any} */ f) => f({}));
+    assert.strictEqual(enq.length, 1, 'confirming the outlier saves immediately (one tap less)');
+    assert.strictEqual(enq[0].t, 'body_week');
+    assert.strictEqual(enq[0].p.confirm, true, 'confirmed plausibility carried as confirm:true');
+    assert.strictEqual(enq[0].p.weights[0], 72);
+  });
+
   if (failed) { console.log(failed + ' FAILED'); process.exit(1); }
   console.log('all client_shot tests passed');
 })();

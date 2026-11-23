@@ -53,6 +53,26 @@ const asObjects = (plan, tab) => (plan.appends[tab] || []).map((/** @type {any[]
     assert.deepStrictEqual(s.exercises[0].sets.map((/** @type {any} */ x) => x.setId), ['a', 'c']);
   });
 
+  await test('weekHistoryFallback (D126): asked week has no sessions but the window has sets -> newest week with sets, flagged', () => {
+    /** Friday-of-week, same arithmetic as Rules.weekOf (Fr-Do), supplied by the caller in production. @param {string} iso */
+    const weekOf = (iso) => { const ms = Date.parse(iso.slice(0, 10) + 'T00:00:00Z'); const dow = new Date(ms).getUTCDay(); return new Date(ms - ((dow - 5 + 7) % 7) * 86400000).toISOString().slice(0, 10); };
+    const sets = [row({ Set_ID: 'a', Set_No: 1, Weight_Raw: '60', Reps: 8, RIR: 2, Date: '2026-10-31', Week_Start: '2026-10-30', Session_ID: 'SES-0' })];
+    const r = HistoryCore.weekHistoryFallback(sets, [], '2026-11-06', weekOf);
+    assert.strictEqual(r.data.weekStart, '2026-10-30', 'newest week with sets is returned');
+    assert.strictEqual(r.data.requestedWeekStart, '2026-11-06');
+    assert.strictEqual(r.data.fallbackWeekStart, '2026-10-30');
+    assert.strictEqual(r.data.sessions.length, 1);
+    const same = HistoryCore.weekHistoryFallback(sets, [], '2026-10-30', weekOf);
+    assert.strictEqual(same.data.weekStart, '2026-10-30');
+    assert.strictEqual(same.data.fallbackWeekStart, undefined, 'no fallback when the asked week itself has sets');
+    const none = HistoryCore.weekHistoryFallback([], [], '2026-11-06', weekOf);
+    assert.strictEqual(none.data.fallbackWeekStart, undefined, 'no fallback without any sets in the window');
+    const noStart = [{ Set_ID: 'x', Session_ID: 'SES-8', Date: '2026-11-07', Week_Start: '', Exercise_Typed: 'Kniebeuge', Status: 'done', Role: 'work', Weight_Raw: '100', Reps: 5, RIR: 2 }];
+    const r2 = HistoryCore.weekHistoryFallback(noStart, [], '2026-11-13', weekOf);
+    assert.strictEqual(r2.data.weekStart, '2026-11-06', 'rows without Week_Start are bucketed via the supplied weekOf (Fr-Do)');
+    assert.strictEqual(r2.data.fallbackWeekStart, '2026-11-06');
+  });
+
   await test('e1RM trend: best live work set per week, one series per gym, warmups/skipped/superseded/unusable ignored, exercise list sorted by use', () => {
     const { e1rm } = require('../rules/e1rm.js');
     const P = { 'e1rm.max_reps_rir': 12 };
@@ -228,6 +248,25 @@ const asObjects = (plan, tab) => (plan.appends[tab] || []).map((/** @type {any[]
     assert.ok(calls.includes('api_weekHistory:2026-10-30'), 'week navigation reads the earlier week');
     const small = findAll(root, (e) => e.tag === 'button' && !/min-height:(4[4-9]|[5-9]\d)px/.test(e.attrs.style || ''));
     assert.strictEqual(small.length, 0, 'all buttons >= 44 px');
+  });
+
+  await test('Woche > Verlauf (D126): a server fallback week (fallbackWeekStart) is announced with a hint', async () => {
+    const dom = require('./fake_dom.js');
+    dom.install();
+    const enq = /** @type {any[]} */ ([]);
+    /** @type {Record<string,string>} */ const store = {};
+    const root = new dom.El('div');
+    /** @type {any} */ const c = {
+      root, externalNav: true, shotOwnsBody: true, queue: { enqueue: (/** @type {string} */ t, /** @type {any} */ p) => { const op = { opId: 'op' + (enq.length + 1) }; enq.push({ t, p, opId: op.opId }); return op; }, pending: () => enq.length, rejected: () => [] },
+      kick: () => Promise.resolve(), lsGet: (/** @type {string} */ k) => (k in store ? store[k] : null), lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store[k] = v; return true; },
+      isoToday: () => '2026-11-12', banner: () => {}, $: () => null, bootstrap: () => ({ weekVolume: {}, params: {}, unmapped: [], session: null }),
+      call: (/** @type {string} */ fn, /** @type {any} */ arg) => Promise.resolve(fn === 'api_weekHistory' ? { ok: true, data: { weekStart: arg, sessions: [], requestedWeekStart: arg, fallbackWeekStart: '2026-10-30' } } : { ok: false, err: { code: 'X', msg: 'n' } }),
+    };
+    const realSI = globalThis.setInterval; /** @type {any} */ (globalThis).setInterval = () => 0;
+    try { TcScreens.init(c); } finally { /** @type {any} */ (globalThis).setInterval = realSI; }
+    /** @type {any} */ (TcScreens).showTab('woche'); await new Promise((r) => setTimeout(r, 5));
+    assert.ok(root.text.includes('neueste Woche mit Daten'), 'fallback hint visible, got: ' + root.text.slice(0, 500));
+    assert.ok(root.text.includes('30.10.2026'), 'the fallback week start is named');
   });
 
   await test('retro: buildRetroOps -> ordered ops; alias hit maps, unknown stays unmapped; validation errors; date limits', () => {

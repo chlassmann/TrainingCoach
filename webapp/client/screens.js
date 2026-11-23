@@ -949,12 +949,13 @@ var TcScreens = (function () {
       if (hs.err) kids.push(note(hs.err, '#a33'));
       if (hs.msg) kids.push(note(hs.msg));
       if (!hs.data) { if (!hs.err) kids.push(note('Lade …')); return kids; }
+      if (hs.data.fallbackWeekStart) kids.push(note('Keine Einheiten in der Woche ab ' + deDate(ws) + ' – angezeigt wird die neueste Woche mit Daten (ab ' + deDate(hs.data.fallbackWeekStart) + ').')); // D126
       var view = hs.view === 'tabelle' || hs.view === 'trend' ? hs.view : 'liste';
       kids.push(h('div', { role: 'tablist', 'aria-label': 'Ansicht', style: 'display:flex;gap:8px;margin:0 0 8px;' }, [['liste', 'Einheiten'], ['tabelle', 'Tabelle'], ['trend', 'Trend']].map(function (t) {
         var on = view === t[0];
         return h('button', { type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false', style: on ? BTN_ON : BTN, onclick: function () { hs.view = t[0]; hs.editing = null; render(); } }, t[1]);
       })));
-      if (view === 'trend') return kids.concat(trendKids());
+      if (view === 'trend') { var tv = trendKids(); if (!tv.length) tv = [note('Für die Visualisierung sind noch keine auswertbaren Satzdaten verfügbar.')]; return kids.concat(tv); } // D126
       if (!hs.data.sessions.length) kids.push(note('In dieser Woche sind keine Einheiten gespeichert.'));
       var hf = /** @type {any} */ (hs.f || (hs.f = { type: '', ex: '', q: '' })), opt = histOptions(hs.data);
       if (hf.type && opt.types.indexOf(hf.type) < 0) hf.type = ''; if (hf.ex && opt.exercises.indexOf(hf.ex) < 0) hf.ex = ''; // a kept choice that this week does not have
@@ -1137,7 +1138,7 @@ var TcScreens = (function () {
       var rejected = ctx.queue && ctx.queue.rejected ? ctx.queue.rejected() : [];
       var pend = ctx.queue && ctx.queue.pending ? ctx.queue.pending() : 0;
       /** @param {string} k @param {any} v */
-      var row = function (k, v) { return h('div', { style: 'display:flex;justify-content:space-between;gap:8px;min-height:32px;' }, [h('span', { style: MUTED }, k), h('span', { style: 'text-align:right;word-break:break-all;' }, v == null || v === '' ? '–' : String(v))]); };
+      var row = function (k, v) { return h('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:8px;min-height:32px;' }, [h('span', { style: MUTED }, k), h('span', { class: 'tc-version-value', style: 'text-align:right;' }, v == null || v === '' ? '–' : String(v))]); }; // D126: scoped class instead of word-break:break-all
       var p = (boot && boot.params) || {};
       var kids = [];
       kids.push(card('Verbindung und Daten', [row('Offene Einträge', pend), row('Abgelehnte Einträge', rejected.length),
