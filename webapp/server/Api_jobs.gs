@@ -177,7 +177,20 @@ function ApiJobs_loadRaw_(ss, p) {
 /** AgentsCore input for daily_plan / horizon_update (the job type decides the scope). */
 function ApiJobs_loadInput_(ss, p, type) {
   var r = ApiJobs_loadRaw_(ss, p);
-  if (type === 'horizon_update') { r.raw.days = ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 14); return AgentsCore.assembleHorizonInput(r.raw); }
+  if (type === 'horizon_update') {
+    // E-10 (D139/D140): the outlook sets availability per day — a "kein Training" day drops out of the horizon, gym/minutes/type override the split default
+    var days = ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 14);
+    var shOut = ss.getSheetByName('OutlookDays');
+    if (shOut) {
+      var outRows = ApiJobs_readTable_(shOut, Math.max(shOut.getLastRow(), 1)).rows;
+      var tz = ss.getSpreadsheetTimeZone();
+      var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
+      outRows.forEach(function (row) { try { row.Date = Rules.isoDateCell(row.Date, fmt); } catch (e) { row.Date = ''; } });
+      days = OutlookCore.applyToDays(days, outRows).days;
+    }
+    r.raw.days = days;
+    return AgentsCore.assembleHorizonInput(r.raw);
+  }
   return AgentsCore.assembleDailyInput(r.raw);
 }
 

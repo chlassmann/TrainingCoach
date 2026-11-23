@@ -69,8 +69,24 @@ function ApiPlan_run_(ss, p) {
     weekRows.push(r);
   });
 
-  // gym: explicit param, else the gym of today's session, else the planned gym of the template dated today, else the last session's gym
-  var gymId = String(p.gymId || gymToday || '');
+  // E-10 (D139): the outlook day row is the default for gym/minutes/session type; an explicit client param (per-session override) wins.
+  // Training=no -> no session that day (the plan comes back empty with the noTraining flag, not as an error).
+  var outRow = null;
+  var shOut = ss.getSheetByName('OutlookDays');
+  if (shOut) {
+    ApiJobs_readTable_(shOut, Math.max(shOut.getLastRow(), 1)).rows.forEach(function (r) {
+      try { if (Rules.isoDateCell(r.Date, fmt) === p.date) outRow = r; } catch (e) { /* unparseable date row: skipped, never aborts the plan */ }
+    });
+  }
+  if (outRow && String(outRow.Training).toLowerCase() === 'no') {
+    return { plan: { date: p.date, sessionType: '', exercises: [], noTraining: true }, ok: true, proposals: [], estMin: 0, warnings: [{ code: 'outlook_no_training', msg: 'Ausblick: kein Training am ' + p.date + '.' }], gymId: '', timeBudgetMin: 0 };
+  }
+  var outGym = outRow ? String(outRow.Gym_ID || '') : '';
+  var outMin = outRow && outRow.Time_Budget_Min !== '' && outRow.Time_Budget_Min != null ? Number(outRow.Time_Budget_Min) : null;
+  var outType = outRow ? String(outRow.Session_Type_Override || '') : '';
+
+  // gym: explicit param, else the outlook row, else the gym of today's session, else the planned gym of the template dated today, else the last session's gym
+  var gymId = String(p.gymId || outGym || gymToday || '');
   if (!gymId) {
     tpl.forEach(function (r) { if (r.Date === p.date && Number(r.Pos) === 0 && r.Gym_ID) gymId = String(r.Gym_ID); });
   }
@@ -78,12 +94,13 @@ function ApiPlan_run_(ss, p) {
     var ids = Object.keys(gymOfSession);
     if (ids.length) gymId = gymOfSession[ids[ids.length - 1]];
   }
-  // time budget: explicit param, else the weekday/weekend cap from RuleParams (CLAUDE.md: Mo-Fr 60, Sa/So 75)
+  // time budget: explicit param, else the outlook row, else the weekday/weekend cap from RuleParams (CLAUDE.md: Mo-Fr 60, Sa/So 75)
   var dow = new Date(Date.parse(p.date + 'T00:00:00Z')).getUTCDay();
-  var budget = Number(p.timeBudgetMin) || (dow === 0 || dow === 6 ? params['time.cap.weekend'] : params['time.cap.weekday']) || 60;
+  var cap = (dow === 0 || dow === 6 ? params['time.cap.weekend'] : params['time.cap.weekday']) || 60;
+  var budget = Number(p.timeBudgetMin) || (outMin != null && isFinite(outMin) ? Math.min(outMin, cap) : cap);
 
   var input = {
-    date: p.date, sessionType: p.sessionType || undefined, gymId: gymId, timeBudgetMin: budget, templates: tpl, horizon: pin.horizon,
+    date: p.date, sessionType: p.sessionType || (outType || undefined), gymId: gymId, timeBudgetMin: budget, templates: tpl, horizon: pin.horizon,
     exercises: pin.exercises, exerciseMuscle: pin.exerciseMuscle,
     gymEquipment: pin.gymEquipment, gyms: pin.gyms, prefs: objs(opt('Preferences', 200)),
     coreGroups: ApiScreens_muscleGroups_(ss).filter(function (g) { return g.Core === true || String(g.Core).toUpperCase() === 'TRUE'; }).map(function (g) { return g.Muscle; }),

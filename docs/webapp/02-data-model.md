@@ -53,6 +53,7 @@ No code in this round (D4). Language English; sheet column names are ASCII `Snak
 | TAB-32 | EquipmentCatalog | S | Equipment_ID | Equipment models by manufacturer (descriptive; seeds in `docs/webapp/equipment/`) |
 | TAB-33 | GymEquipment | S | Gym_Item_ID | Equipment declared per gym (present or known absent); gym-to-brand link via `Manufacturer` |
 | TAB-34 | HorizonTargets | S | Week_Start+Session_Type+Muscle | Planned sets per muscle group and session for the coming weeks (the outlook; the plan generator builds each day from it, D103) |
+| TAB-35 | OutlookDays | S | Date | Per-day outlook (gym, training yes/no/auto, time budget, note) for the next weeks; history days read-only (E-10, D139) |
 
 ## 3. Tab definitions
 ### TAB-01 Config
@@ -211,7 +212,7 @@ Purpose: weekly package with per-day data (D120), one row per week. Kind E. Colu
 ### TAB-17 Jobs
 Purpose: background jobs, started right after enqueue, safety-net trigger (>= 2 min, P0) as safety net, client polls. Kind S. Columns: `Job_ID` id, req; `Type` enum(daily_plan|horizon_update|plan_review|weekly_review|research_run|exercise_mapping|log_parse|nightly_explain|backup_export|eval_run|screenshot_extract), req (the one job enum, 05 refers here); `Status` enum(queued|running|done|failed|cancelled), req; `Params_Json` json; `Result_Ref` text (Proposal_ID or Drive file ID); `Attempts`/`Max_Attempts` int, req, 1/3; `Created_At` ts, req; `Started_At`/`Finished_At` ts; `Lease_Until` ts (prevents double pickup); `Error` text; `Op_ID` text, req (enqueue is idempotent).
 ### TAB-18 ChangeLog
-Kind E. Columns: `Change_ID` id, req; `Ts` ts, req; `Entity` enum(config|preference|principle|horizon|exercise|exercise_alias|gym|cycle|rule_param|research_query|model_routing|prompt), req; `Entity_ID` text, req, `PRI_rest`; `Action` enum(create|update|deactivate|accept|reject), req; `Before_Json`/`After_Json` json; `Source` enum(user|proposal|migration|system), req; `Proposal_ID` id; `Reason` text (source, date, rationale; required for principle changes per CLAUDE.md).
+Kind E. Columns: `Change_ID` id, req; `Ts` ts, req; `Entity` enum(config|preference|principle|horizon|exercise|exercise_alias|gym|cycle|rule_param|research_query|model_routing|prompt|outlook), req; `Entity_ID` text, req, `PRI_rest`; `Action` enum(create|update|deactivate|accept|reject), req; `Before_Json`/`After_Json` json; `Source` enum(user|proposal|migration|system), req; `Proposal_ID` id; `Reason` text (source, date, rationale; required for principle changes per CLAUDE.md).
 ### TAB-19 Proposals
 Purpose: schema-validated LLM output; only a user tap applies it. Kind S. Columns: `Proposal_ID` id, req; `Kind` enum(daily_plan|horizon|deload|principle_param|principle_text|principle_logic|exercise_alias|report|preference|session_edit|review_finding), req (`preference` = a `Preferences` row on accept, D131; `session_edit` = a session change the client applies as a runner op, the server only records the decision; `review_finding` = E-7 finding whose `suggested_change` is applied like a `horizon` delta or `preference`, D134; `horizon` with a `changes` list = `HorizonTargets` edits, a plan draft without it has no apply path yet; `principle_param` writes a TAB-28 row, `principle_text` a TAB-20 version, `principle_logic` needs a code release; `report` = read-only weekly review text, nothing to apply, D82); `Status` enum(pending|accepted|declined|deferred|accepted_needs_release), req (`watch` is an EvidenceLog status, not a proposal status; a draft that fails the validator after the one auto-retry stays `pending` with the warning in `Validation_Json`); `Payload_Json`/`Validation_Json` json, req; `Summary_DE` text, req (Coach inbox text); `Job_ID`/`Llm_Usage_ID` id; `Created_At` ts, req; `Decided_At` ts; `Applied_Change_ID` id (link to TAB-18).
 ### TAB-20 Principles
@@ -258,6 +259,19 @@ Purpose: the outlook the plan generator works from (D103). One row per training 
 | Muscle | text | yes | `Back` | FK TAB-07; an unknown name is reported as a plan warning and ignored |
 | Target_Sets | num | yes | `6` | fractional sets (direct 1.0, indirect 0.5), 0-30 |
 | Notes | text | no | | |
+
+### TAB-35 OutlookDays
+Purpose: per-day outlook for the next ~3 weeks (E-10, D139/D140/D143): gym, training yes/no/auto, time budget and note per calendar day. One row per day, key `Date`; rows older than today are kept as read-only history. The daily plan reads the day row for gym/minutes/"kein Training" defaults; the horizon generator (`assembleHorizonInput`) reads it to know how many sessions and minutes each week really has. `WeekOverride` (TAB-09) stays separate: it moves a session into another block week, the outlook only sets availability. Kind S, key `Date`.
+| Column | Type | Req | Example | Note |
+|---|---|---|---|---|
+| Date | date | yes | `2026-11-24` | calendar day; < today = history, read-only |
+| Training | enum(yes\|no\|auto) | yes | `yes` | `auto` = split default (weekday rule) |
+| Gym_ID | id | no | `GYM_sheraton` | empty = default gym of the weekday |
+| Time_Budget_Min | int | no | `45` | 15..weekday cap (Mo-Fr 60, Sa-So 75, RuleParams `time.cap.*`); over cap rejected |
+| Session_Type_Override | enum(Pull\|Push\|LegsA\|Upper\|FullBody\|Other) | no | `Pull` | empty = template/horizon split |
+| Note | text | no | `Schulter gereizt` | free text, formula-guarded |
+| Source | enum(user\|proposal) | yes | `user` | |
+| Updated_At | ts | yes | | |
 
 ## 4. Entity relationships
 ```mermaid

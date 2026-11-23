@@ -16,7 +16,7 @@ var TcScreens = (function () {
   var LS_BODY = 'tc.screens.body.v1';
   var LS_READY = 'tc.screens.readiness.v1';
   var LS_TAB = 'tc.screens.tab.v1';
-  var TABS = [['heute', 'Heute'], ['woche', 'Woche'], ['koerper', 'Körper'], ['einst', 'Einstellungen']];
+  var TABS = [['heute', 'Heute'], ['woche', 'Woche'], ['ausblick', 'Ausblick'], ['koerper', 'Körper'], ['einst', 'Einstellungen']];
   var DAY_LABELS = ['Fr', 'Sa', 'So', 'Mo', 'Di', 'Mi', 'Do'];
   var MS_PER_DAY = 86400000;
   var BODY_DUE_DAYS = 8; // CLAUDE.md: "bodycheck meldet, wenn das Paket > 8 Tage fehlt"
@@ -321,6 +321,7 @@ var TcScreens = (function () {
   /** @returns {any} the shared picker/catalogue module (global in the browser, require under Node) */
   function picker() { var g = /** @type {any} */ (globalThis); return g.TcPicker || require('./picker.js'); }
   function settingsRef() { var g = /** @type {any} */ (globalThis); return g.TcSettings || require('./settings.js'); }
+  function outlookRef() { var g = /** @type {any} */ (globalThis); return g.TcOutlook || require('./outlook.js'); }
   /** Catalogue type key (pull, push, legsa, upper, fullbody, other) -> the RETRO_TYPES value the session_start carries, '' when none. @param {string} key @returns {string} */
   function retroTypeOf(key) {
     var k = picker().typeKey(key);
@@ -1284,6 +1285,12 @@ var TcScreens = (function () {
       return kids;
     }
 
+    function renderAusblick() {
+      var box = h('div', null, []);
+      try { outlookRef().renderInto(ctx, box, render); } catch (e) { box.appendChild(h('div', { style: 'color:#a33;' }, 'Ausblick nicht verfügbar: ' + String(e))); }
+      return [box];
+    }
+
     // ---- shell ----
     /** @param {string} tab */
     function setTab(tab) {
@@ -1296,7 +1303,7 @@ var TcScreens = (function () {
     }
     function render() {
       while (root.firstChild) root.removeChild(root.firstChild);
-      var body = st.tab === 'woche' ? renderWoche() : st.tab === 'koerper' ? renderKoerper() : st.tab === 'einst' ? renderEinst() : external ? [] : renderHeute();
+      var body = st.tab === 'woche' ? renderWoche() : st.tab === 'ausblick' ? renderAusblick() : st.tab === 'koerper' ? renderKoerper() : st.tab === 'einst' ? renderEinst() : external ? [] : renderHeute();
       if (external) { body.forEach(function (n) { root.appendChild(n); }); return; }
       var bar = h('nav', { 'aria-label': 'Bereiche', style: 'position:fixed;left:0;right:0;bottom:0;display:flex;background:#fff;border-top:1px solid #ccd;z-index:50;' },
         TABS.map(function (t) {

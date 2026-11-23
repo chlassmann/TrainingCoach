@@ -1510,7 +1510,8 @@
       "rule_param",
       "research_query",
       "model_routing",
-      "prompt"
+      "prompt",
+      "outlook"
      ]
     },
     {
@@ -2572,6 +2573,76 @@
      "name": "Notes",
      "type": "text",
      "req": false
+    },
+    {
+     "name": "Rev",
+     "type": "int",
+     "req": true
+    }
+   ]
+  },
+  {
+   "id": "TAB-35",
+   "tab": "OutlookDays",
+   "kind": "S",
+   "key": "Date",
+   "columns": [
+    {
+     "name": "Date",
+     "type": "date",
+     "req": true
+    },
+    {
+     "name": "Training",
+     "type": "enum",
+     "req": true,
+     "enum": [
+      "yes",
+      "no",
+      "auto"
+     ]
+    },
+    {
+     "name": "Gym_ID",
+     "type": "id",
+     "req": false
+    },
+    {
+     "name": "Time_Budget_Min",
+     "type": "int",
+     "req": false
+    },
+    {
+     "name": "Session_Type_Override",
+     "type": "enum",
+     "req": false,
+     "enum": [
+      "Pull",
+      "Push",
+      "LegsA",
+      "Upper",
+      "FullBody",
+      "Other"
+     ]
+    },
+    {
+     "name": "Note",
+     "type": "text",
+     "req": false
+    },
+    {
+     "name": "Source",
+     "type": "enum",
+     "req": true,
+     "enum": [
+      "user",
+      "proposal"
+     ]
+    },
+    {
+     "name": "Updated_At",
+     "type": "ts",
+     "req": true
     },
     {
      "name": "Rev",
