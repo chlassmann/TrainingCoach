@@ -68,10 +68,23 @@ function choose(root, label, optText) {
 }
 /** @param {any} root @param {string} text */
 function tap(root, text) { const b = buttons(root).find((x) => textOf(x) === text); assert.ok(b, 'button not found: ' + text); (b.listeners.click[0])(); }
+/** @param {any} n @param {string} id @returns {any} descendant with this id attribute */
+function findId(n, id) { if (n.attrs && n.attrs.id === id) return n; return n.children.map((/** @type {any} */ c) => findId(c, id)).find(Boolean) || null; }
+/** @param {any} n @param {string} tag @returns {any} first descendant with this tag */
+function findTag(n, tag) { if (n.tag === tag) return n; return n.children.map((/** @type {any} */ c) => findTag(c, tag)).find(Boolean) || null; }
+// ---- E-2.2 part 2 (flow.js): NL "Anweisung" entry outside the runner ----
+const NL_TXT = 'Seitheben künftig immer mit Kabel';
+const NL_OK = { ok: true, data: { class: 'rule_preference', diff: ['Neue Regel: Seitheben nur mit Kabel'], proposalId: 'PR_NL_op1' } };
+/** @param {any} w @returns {any} the NL bottom sheet element (lives in doc.body) */
+function nlSheet(w) { return w.doc.body.children.find((/** @type {any} */ c) => c.className === 'flownl-sheet') || null; }
+/** @param {any} w @param {string} hostId @returns {any} the Anweisung bar inside this host panel */
+function nlBar(w, hostId) { return findId(w.doc.getElementById(hostId), 'flow-nl'); }
+/** Types into the sheet's textarea (input event -> ui draft state). @param {any} w @param {string} text */
+function typeNl(w, text) { const ta = findTag(nlSheet(w), 'textarea'); assert.ok(ta, 'nl textarea missing'); ta.value = text; ta.listeners.input[0]({ target: ta }); }
 
 /**
  * The real modules wired like Index.html does, minus the browser: TcFlow hooks into TcSafety and TcRunner; canStart = readiness AND flow gate.
- * @param {{store?:Map<string,string>, boot?:any, planFails?:boolean, safetyLate?:{ready:boolean}}} [o]
+ * @param {{store?:Map<string,string>, boot?:any, planFails?:boolean, safetyLate?:{ready:boolean}, nlEnv?:any}} [o] nlEnv: envelope (or (fn,args)=>envelope) the stubbed call returns for api_nlInput/api_decideProposal
  */
 function wire(o) {
   const op = o || {};
@@ -88,7 +101,7 @@ function wire(o) {
   /** @type {any} */ const runnerApi = {};
   const base = { queue: { enqueue: (/** @type {string} */ type, /** @type {any} */ payload) => { const x = { opId: 'q' + (q.length + 1), type, payload }; q.push(x); return x; }, peek: () => q.slice(), rejected: () => [] },
     kick: () => Promise.resolve(), lsGet, lsSet, isoToday: () => TODAY, bootstrap: () => boot, banner: () => {}, $: (/** @type {string} */ id) => doc.getElementById(id),
-    call: (/** @type {string} */ fn, /** @type {any} */ p) => { calls.push({ fn, p }); return Promise.resolve({ ok: true, data: { ok: true, plan: Object.assign({}, PLAN, { gymId: p.gymId, timeBudgetMin: p.timeBudgetMin }), gymId: p.gymId, timeBudgetMin: p.timeBudgetMin, estMin: 50, warnings: [], proposals: [], weekAfter: {} } }); } };
+    call: (/** @type {string} */ fn, /** @type {any[]} */ ...a) => { const p = a.length > 1 ? a : a[0]; calls.push({ fn, p }); if (op.nlEnv) return Promise.resolve(typeof op.nlEnv === 'function' ? op.nlEnv(fn, a) : op.nlEnv); return Promise.resolve({ ok: true, data: { ok: true, plan: Object.assign({}, PLAN, { gymId: p.gymId, timeBudgetMin: p.timeBudgetMin }), gymId: p.gymId, timeBudgetMin: p.timeBudgetMin, estMin: 50, warnings: [], proposals: [], weekAfter: {} } }); } };
   const safetyState = () => (op.safetyLate && !op.safetyLate.ready ? null : TcSafety.getState()); // safetyLate: the page's safety state is not readable while the runner renders first
   // same rule as canStart() in Index.html: readiness answered today, no block, gym and time answered
   const canStart = (/** @type {any} */ o = null) => {
@@ -98,7 +111,8 @@ function wire(o) {
     const fg = o && o.active ? { ok: true, msg: '' } : flow.gate(); if (!fg.ok) return fg;
     return { ok: true, msg: '' };
   };
-  flow = TcFlow.init({ doc, $: base.$, lsGet, lsSet, isoToday: base.isoToday, bootstrap: base.bootstrap, runner: () => runnerApi, safety: () => TcSafety, screens: () => null });
+  // call is passed only when an nlEnv stub is given: without it flow must behave as before (no api_getOutlook preload, calls stay planDay-only)
+  flow = TcFlow.init({ doc, $: base.$, lsGet, lsSet, isoToday: base.isoToday, bootstrap: base.bootstrap, runner: () => runnerApi, safety: () => TcSafety, screens: () => null, call: op.nlEnv ? base.call : undefined });
   /** @type {Record<string,Function>} */ const handlers = {};
   const root = /** @type {any} */ ({ addEventListener: (/** @type {string} */ n, /** @type {Function} */ f) => { handlers[n] = f; }, querySelector: () => null, innerHTML: '' });
   TcRunner.init(Object.assign({}, base, { root, canStart, safetyOwnsReadiness: true, safetyState, checkText: () => ({ blocked: false, lines: [] }) }, flow.hooks.runner));
@@ -326,6 +340,32 @@ test('flow hook shot.validateBody uses TcScreens.checkBody (the shared check), e
   assert.deepStrictEqual(h2({ weights: [250] }), { errors: [] });
 });
 
+// ---------- E-2.2 part 2 (flow.js): NL "Anweisung" entry on Heute/Woche outside the runner ----------
+test('E-2.2 flow: nlContext keeps gymId+date and omits empty sessionId/exerciseId, keeps them when present', () => {
+  assert.deepStrictEqual(L.nlContext({ sessionId: '', exerciseId: '', gymId: 'GYM_a', date: '2026-11-10' }), { gymId: 'GYM_a', date: '2026-11-10' });
+  assert.deepStrictEqual(L.nlContext({ sessionId: 'SES-2026-11-10-x', exerciseId: 'BENCH', gymId: 'GYM_a', date: '2026-11-10' }),
+    { sessionId: 'SES-2026-11-10-x', exerciseId: 'BENCH', gymId: 'GYM_a', date: '2026-11-10' });
+});
+test('E-2.2 flow: envelope mapping is the runner\'s (TIMEOUT/network -> unavailable, safety short-circuit, RULE_CONFLICT text kept)', () => {
+  assert.ok(L.nlHandleEnv(null).msg.includes('Gerade nicht verfügbar'), 'network/null');
+  assert.ok(L.nlHandleEnv({ ok: false, err: { code: 'TIMEOUT' } }).msg.includes('Gerade nicht verfügbar, später erneut'));
+  assert.ok(L.nlHandleEnv({ ok: false, err: { code: 'LOCK_BUSY' } }).msg.includes('Gerade nicht verfügbar'));
+  assert.strictEqual(L.nlHandleEnv({ ok: true, data: { safety: true, msg: 'Achtung: Schmerzen' } }).kind, 'safety');
+  assert.strictEqual(L.nlHandleEnv({ ok: false, err: { code: 'RULE_CONFLICT', msg: 'Konflikt X' } }).msg, 'Konflikt X');
+  const ok = L.nlHandleEnv(NL_OK); assert.strictEqual(ok.kind, 'ok'); assert.strictEqual(ok.res.proposalId, 'PR_NL_op1');
+});
+test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px min tap target via the base button style)', () => {
+  const w = wire(); w.flow.start();
+  const bh = nlBar(w, 'tab-heute'); assert.ok(bh && !bh.hidden, 'bar on Heute');
+  assert.ok(buttons(bh).some((b) => textOf(b) === 'Anweisung'), 'button label on Heute');
+  assert.ok(nlBar(w, 'slot-woche') && nlBar(w, 'slot-woche').hidden, 'Woche bar hidden while the Heute tab is active');
+  w.flow.go('woche');
+  assert.ok(!nlBar(w, 'slot-woche').hidden && nlBar(w, 'tab-heute').hidden, 'bars follow the active tab');
+  assert.ok(buttons(nlBar(w, 'slot-woche')).some((b) => textOf(b) === 'Anweisung'), 'button label on Woche');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'client', 'Index.html'), 'utf8');
+  assert.ok(/button\s*\{[^}]*min-height:\s*var\(--tc-btn-min\)/.test(html) && /--tc-btn-min:\s*44px/.test(html), 'base button style gives the 44px min tap target');
+});
+
 (async () => {
   queue.push(['E-10 prefill (D139): outlook row is the default, explicit answers win, Training=no is a display hint', () => {
     const apply = TcFlow.logic.applyOutlookDefaults;
@@ -342,6 +382,109 @@ test('flow hook shot.validateBody uses TcScreens.checkBody (the shared check), e
     assert.strictEqual(r.bud, 60, 'cap fallback when the row has no minutes');
     r = apply({ gym: null, bud: null }, null, { lastGym: 'GYM_gym100', bootGym: '', cap: 75 });
     assert.deepStrictEqual([r.gym, r.bud], ['GYM_gym100', 75]);
+  }]);
+  queue.push(['E-2.2 flow glue: "Anweisung" opens the bottom sheet; the draft survives re-renders and is never persisted', async () => {
+    const w = wire({ nlEnv: NL_OK }); w.flow.start();
+    tap(w.doc.getElementById('tab-heute'), 'Anweisung');
+    let s = nlSheet(w); assert.ok(s && !s.hidden, 'sheet open');
+    assert.ok(findId(s, 'flow-nltext'), 'text field in the sheet');
+    assert.ok(buttons(s).some((b) => textOf(b) === 'Senden'), 'Senden button');
+    typeNl(w, NL_TXT);
+    w.flow.go('woche'); w.flow.go('heute'); // full re-renders with the sheet open
+    s = nlSheet(w); assert.ok(s && !s.hidden, 'sheet survives the re-render');
+    assert.strictEqual(findTag(s, 'textarea').value, NL_TXT, 'draft kept across re-render');
+    assert.ok(![...w.store.keys()].some((k) => /nldraft/i.test(k)), 'draft must not be persisted: ' + [...w.store.keys()].join(','));
+  }]);
+  queue.push(['E-2.2 flow glue: Senden calls api_nlInput once with opId nl-<session>-<seq>-<rand>, the text and the context (no session open -> sessionId omitted)', async () => {
+    const w = wire({ nlEnv: NL_OK }); w.flow.start(); w.flow.setGym('GYM_b');
+    tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Senden'); await tick();
+    const c = w.calls.filter((x) => x.fn === 'api_nlInput');
+    assert.strictEqual(c.length, 1, 'exactly one api_nlInput call');
+    assert.ok(/^nl-.+-\d+-[a-z0-9]{6}$/.test(c[0].p[0]), 'opId shape: ' + c[0].p[0]);
+    assert.strictEqual(c[0].p[1], NL_TXT);
+    assert.deepStrictEqual(c[0].p[2], { exerciseId: 'BENCH', gymId: 'GYM_b', date: TODAY }, 'context: planned exercise obvious, gym answered, no sessionId without a session');
+  }]);
+  queue.push(['E-2.2 flow glue: with an open session of today the context carries sessionId; a stale session of another day does not', async () => {
+    const store = new Map(); store.set('tc.runner.v1', JSON.stringify({ v: 1, sessionId: 'SES-2026-11-10-abcde', date: TODAY, gymId: 'GYM_a' }));
+    const w = wire({ store, nlEnv: NL_OK }); w.flow.start();
+    tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Senden'); await tick();
+    const c = w.calls.filter((x) => x.fn === 'api_nlInput');
+    assert.strictEqual(c[0].p[2].sessionId, 'SES-2026-11-10-abcde', JSON.stringify(c[0].p[2]));
+    assert.ok(/^nl-SES-2026-11-10-abcde-\d+-[a-z0-9]{6}$/.test(c[0].p[0]), 'opId carries the sessionId: ' + c[0].p[0]);
+    const store2 = new Map(); store2.set('tc.runner.v1', JSON.stringify({ v: 1, sessionId: 'SES-old', date: '2026-11-09', gymId: 'GYM_a' }));
+    const w2 = wire({ store: store2, nlEnv: NL_OK }); w2.flow.start();
+    tap(w2.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w2, NL_TXT); tap(nlSheet(w2), 'Senden'); await tick();
+    const c2 = w2.calls.filter((x) => x.fn === 'api_nlInput');
+    assert.ok(!('sessionId' in c2[0].p[2]), 'stale session not referenced: ' + JSON.stringify(c2[0].p[2]));
+  }]);
+  queue.push(['E-2.2 flow glue: success shows class chip + German diff + Übernehmen/Ändern/Verwerfen; Übernehmen calls api_decideProposal(opId, proposalId, accept, baseRev=1) and closes', async () => {
+    const w = wire({ nlEnv: (/** @type {string} */ fn) => fn === 'api_nlInput' ? NL_OK : { ok: true, data: { status: 'accepted', rev: 2, changes: 1 } } });
+    w.flow.start();
+    tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Senden'); await tick();
+    let s = nlSheet(w);
+    const chip = findId(s, 'flow-nlchip'); assert.ok(chip && textOf(chip) === 'Regel', 'class chip: ' + (chip && textOf(chip)));
+    assert.ok(textOf(s).includes('Neue Regel: Seitheben nur mit Kabel'), 'German diff line');
+    tap(s, 'Übernehmen'); await tick();
+    const d = w.calls.filter((x) => x.fn === 'api_decideProposal');
+    assert.strictEqual(d.length, 1, 'one decideProposal call');
+    assert.ok(/^[A-Za-z0-9_.:-]{8,64}$/.test(d[0].p[0]) && d[0].p[0].startsWith('nld-'), 'decide opId shape: ' + d[0].p[0]);
+    assert.deepStrictEqual([d[0].p[1], d[0].p[2], d[0].p[3]], ['PR_NL_op1', 'accept', 1]);
+    s = nlSheet(w); assert.ok(s.hidden, 'sheet closed after accept');
+    tap(w.doc.getElementById('tab-heute'), 'Anweisung');
+    assert.strictEqual(findTag(nlSheet(w), 'textarea').value, '', 'draft cleared after accept');
+  }]);
+  queue.push(['E-2.2 flow glue: TIMEOUT/SCHEMA_FAIL/LOCK_BUSY/network show "Gerade nicht verfügbar, später erneut" and keep the typed text', async () => {
+    const envs = [{ ok: false, err: { code: 'TIMEOUT' } }, { ok: false, err: { code: 'SCHEMA_FAIL' } }, { ok: false, err: { code: 'LOCK_BUSY' } }, () => Promise.reject(new Error('network'))];
+    for (const env of envs) {
+      const w = wire({ nlEnv: env }); w.flow.start();
+      tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Senden'); await tick();
+      const s = nlSheet(w);
+      assert.ok(textOf(s).includes('Gerade nicht verfügbar, später erneut'), JSON.stringify(env) + ': message missing');
+      assert.strictEqual(findTag(s, 'textarea').value, NL_TXT, JSON.stringify(env) + ': typed text lost');
+      assert.ok(!s.hidden, 'sheet stays open for a retry');
+    }
+  }]);
+  queue.push(['E-2.2 flow glue: safety short-circuits — safety message only, no accept button, Verwerfen closes, never a decideProposal call', async () => {
+    const w = wire({ nlEnv: { ok: true, data: { safety: true, class: 'safety', msg: 'Achtung: Schmerzen gemeldet.', diff: [], proposalId: '' } } });
+    w.flow.start();
+    tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, 'Brustschmerzen beim Bankdrücken'); tap(nlSheet(w), 'Senden'); await tick();
+    const s = nlSheet(w);
+    assert.ok(textOf(s).includes('Achtung: Schmerzen gemeldet'), 'safety message missing');
+    assert.ok(!buttons(s).some((b) => textOf(b) === 'Übernehmen'), 'safety: no accept button');
+    tap(s, 'Verwerfen');
+    assert.ok(nlSheet(w).hidden, 'Verwerfen closes the sheet');
+    assert.strictEqual(w.calls.filter((x) => x.fn === 'api_nlInput').length, 1);
+    assert.strictEqual(w.calls.filter((x) => x.fn === 'api_decideProposal').length, 0, 'never decide after safety');
+  }]);
+  queue.push(['E-2.2 flow glue: RULE_CONFLICT shows the conflict text; a clarifying question replaces the buttons', async () => {
+    const w = wire({ nlEnv: { ok: false, err: { code: 'RULE_CONFLICT', msg: 'Verletzt harte Regel PR_003' } } });
+    w.flow.start(); tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Senden'); await tick();
+    assert.ok(textOf(nlSheet(w)).includes('Verletzt harte Regel PR_003'), 'conflict text missing');
+    const w2 = wire({ nlEnv: { ok: true, data: { class: 'question', diff: ['Rückfrage'], question: 'Meintest du heute oder morgen?', proposalId: '' } } });
+    w2.flow.start(); tap(w2.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w2, 'Bizeps und Waden?'); tap(nlSheet(w2), 'Senden'); await tick();
+    const s2 = nlSheet(w2);
+    assert.ok(textOf(s2).includes('Meintest du heute oder morgen?'), 'question missing');
+    assert.ok(!buttons(s2).some((b) => textOf(b) === 'Übernehmen'), 'question replaces the buttons');
+  }]);
+  queue.push(['E-2.2 flow glue: without proposalId Übernehmen shows the Plan-Refresh note and never calls decideProposal; Ändern keeps the text; Verwerfen clears it', async () => {
+    const w = wire({ nlEnv: { ok: true, data: { class: 'session_edit', diff: ['Heute: Bankdrücken → Schrägbank'], proposalId: '' } } });
+    w.flow.start();
+    tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Senden'); await tick();
+    tap(nlSheet(w), 'Übernehmen'); await tick();
+    let s = nlSheet(w);
+    assert.ok(textOf(s).includes('Wird mit dem nächsten Plan-Refresh übernommen'), 'note missing: ' + textOf(s));
+    assert.strictEqual(w.calls.filter((x) => x.fn === 'api_decideProposal').length, 0, 'no decideProposal without a proposalId');
+    assert.ok(!s.hidden, 'sheet stays open');
+    tap(s, 'Ändern'); // keeps the text, clears the result, Senden resends
+    s = nlSheet(w);
+    assert.strictEqual(findTag(s, 'textarea').value, NL_TXT, 'text kept after Ändern');
+    assert.ok(!findId(s, 'flow-nlchip'), 'result cleared after Ändern');
+    assert.ok(buttons(s).some((b) => textOf(b) === 'Senden'), 'Senden offered again');
+    tap(s, 'Senden'); await tick(); // resend -> result with buttons is back
+    tap(nlSheet(w), 'Verwerfen');
+    assert.ok(nlSheet(w).hidden, 'Verwerfen closes the sheet');
+    tap(w.doc.getElementById('tab-heute'), 'Anweisung');
+    assert.strictEqual(findTag(nlSheet(w), 'textarea').value, '', 'draft cleared by Verwerfen');
   }]);
   for (const [name, fn] of queue) { try { await fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); } }
   delete /** @type {any} */ (globalThis).Rules; delete /** @type {any} */ (globalThis).document;
