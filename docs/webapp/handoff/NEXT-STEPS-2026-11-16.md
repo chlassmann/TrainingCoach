@@ -2,6 +2,8 @@
 
 Master contains packages A/C/D, B and the pitfall guards. None of it is live yet. The detail for every step is in the check files linked below; this list only gives the order.
 
+Update 23.11.2026: commit `3b892b7` (D126, cherry-picks from the quarantined Copilot side track: plausibility auto-save in the body form, weekHistory fallback week + hint, scoped `.tc-version-value` in Einstellungen, Trend empty-state) is also in the bundle. Upload unchanged: all `webapp/dist/*.gs` + `dist/js/*.html` + `dist/Index.html` + `appsscript.json` in one go, never partial. Current build: BUILD_ID `8191a3ff8836`, RULES_HASH `01fe81ab…`.
+
 ## 1. Live sheet: new columns (before uploading code)
 The import never changes existing headers, so this is manual.
 1. **Exercises:** `runner-acd-user-checks.md` A-1, steps 1-3. Insert the single column `Movement_Pattern` before `Rev` and fill it from `upload/exercises_movement_pattern.tsv` (D115, replaces the two D112 columns).
