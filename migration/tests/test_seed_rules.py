@@ -48,6 +48,13 @@ class TestRuleParamsSeed(unittest.TestCase):
         self.assertIn("85–90 %", text)
         self.assertTrue(0.85 <= p[("backoff.pct.default", "global")] <= 0.90)
 
+    def test_loadcheck_params_match_e6_spec(self):
+        """E-6 load check (D132): the rule reads its numbers only from RuleParams (spec E-6, webapp/rules/loadCheck.js)."""
+        p = params()
+        self.assertEqual(p[("loadcheck.rir_margin", "global")], 1)
+        self.assertEqual(p[("loadcheck.max_changes", "global")], 1)
+        self.assertEqual(p[("inc.assisted", "global")], 2.5)
+
     def test_keys_unique_and_principle_fk(self):
         rows = sr.rule_param_rows()
         self.assertEqual(len({(r["Param_ID"], r["Scope"]) for r in rows}), len(rows))

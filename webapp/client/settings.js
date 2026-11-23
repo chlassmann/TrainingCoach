@@ -1,9 +1,9 @@
 // @ts-check
 /**
- * TcSettings (E-8 part 1 display slice, D136; full E-8 card incl. Trigger lives on claude/e-wave1-83082f):
- * per-device DISPLAY settings (theme, font size, button size) live in localStorage only —
+ * TcSettings (E-8 part 1, D136/D146): per-device DISPLAY settings (theme, font size, button size) live in localStorage only —
  * no server call, applied immediately via data-* attributes on <html> (CSS custom properties in Index.html, no !important).
- * Contract: global TcSettings; pure parts exported for Node tests.
+ * The Trigger card (Config keys) is rendered by screens.js and saved through api_saveConfig; this module holds the display
+ * state + the pure helpers both the card and the tests use. Contract: global TcSettings; pure parts exported for Node tests.
  */
 var TcSettings = (function () {
   'use strict';
@@ -53,9 +53,30 @@ var TcSettings = (function () {
     return true;
   }
 
+  // ---- Trigger card model (Config keys, edited via api_saveConfig; the pure validation mirrors server SettingsCore) ----
+  var TRIGGER_UI = [
+    { key: 'research_enabled', kind: 'bool', label: 'Recherche (monatlich)', def: 'FALSE' },
+    { key: 'research_day', kind: 'int', label: 'Recherche am Monatstag', min: 1, max: 31, def: '1' },
+    { key: 'plan_check_scopes', kind: 'scopes', label: 'Plan-Prüfung (Umfang)', def: '["consistency","sense","rule_conformity"]', scopes: [{ id: 'consistency', de: 'Konsistenz' }, { id: 'sense', de: 'Sinn' }, { id: 'rule_conformity', de: 'Regelkonformität' }] },
+    { key: 'post_review_enabled', kind: 'bool', label: 'Nach-Einheit-Review', def: 'FALSE' },
+    { key: 'post_review_notify', kind: 'enum', label: 'Review-Benachrichtigung', def: 'banner+mail', values: [{ id: 'banner', de: 'Nur App-Banner' }, { id: 'banner+mail', de: 'Banner + E-Mail' }] }, // E-7 D141
+    { key: 'loadcheck_llm', kind: 'bool', label: 'Last-Check mit Erklärung', def: 'FALSE' },
+    { key: 'review_reminder', kind: 'bool', label: 'Wochenreview-Erinnerung', def: 'TRUE' }
+  ];
+
+  /** Server bool cell ('TRUE'/'FALSE') -> client bool. @param {any} v @returns {boolean} */
+  function boolOf(v) { return v === true || String(v == null ? '' : v).trim().toUpperCase() === 'TRUE'; }
+  /** @param {any} v @returns {string} 'An'/'Aus' */
+  function boolDe(v) { return boolOf(v) ? 'An' : 'Aus'; }
+  /** @param {any} json @returns {string[]} parsed scope list (invalid -> []) */
+  function scopesOf(json) {
+    try { var a = JSON.parse(String(json == null ? '' : json)); return Array.isArray(a) ? a.map(String) : []; } catch { return []; }
+  }
+
   return {
     LS_DISPLAY: LS_DISPLAY, THEMES: THEMES, SIZES: SIZES, BUTTONS: BUTTONS, THEME_DE: THEME_DE, SIZE_DE: SIZE_DE, BUTTONS_DE: BUTTONS_DE,
-    defaults: defaults, valid: valid, loadDisplay: loadDisplay, applyDisplay: applyDisplay, applyStored: applyStored
+    TRIGGER_UI: TRIGGER_UI, defaults: defaults, valid: valid, loadDisplay: loadDisplay, applyDisplay: applyDisplay, applyStored: applyStored,
+    boolOf: boolOf, boolDe: boolDe, scopesOf: scopesOf
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcSettings;

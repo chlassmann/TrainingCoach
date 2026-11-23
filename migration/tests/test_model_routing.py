@@ -30,6 +30,14 @@ class TestModelRoutingSeed(unittest.TestCase):
         for t in {r["Task_Key"] for r in rows if r["Active"] == "TRUE"}:
             self.assertIn((t, 1), keys)
 
+    def test_ag10_nl_input_is_a_copy_of_the_ag01_rows(self):
+        # E-2.2 D130/D131: AG-10 = same models as AG-01 (mistral-medium-3, fallback azure_ai/gpt-5.4-mini), 6 s sync
+        rows, _ = mr.split()
+        ag01 = sorted((r["Order"], r["Model"], r["Timeout_s"], r["Max_Tokens"], r["Temperature"], r["Price_In_per_1M"], r["Price_Out_per_1M"], r["Active"]) for r in rows if r["Task_Key"] == "AG-01" and r["Active"] == "TRUE")
+        ag10 = sorted((r["Order"], r["Model"], r["Timeout_s"], r["Max_Tokens"], r["Temperature"], r["Price_In_per_1M"], r["Price_Out_per_1M"], r["Active"]) for r in rows if r["Task_Key"] == "AG-10" and r["Active"] == "TRUE")
+        self.assertEqual(ag10, ag01)
+        self.assertEqual([r["Model"] for r in rows if r["Task_Key"] == "AG-10"], ["mistral-medium-3", "azure_ai/gpt-5.4-mini"])
+
     def test_direct_gemini_rows_carry_provider_and_proxy_rows_stay_blank(self):
         design = [("AG-09", 1, "gemini-3.6-flash", 50, 1500, 0, 0.5, 3, True), ("AG-01", 1, "mistral-medium-3", 6, 400, 0.3, 0.4, 2, True)]
         rows, pending = mr.split(design)

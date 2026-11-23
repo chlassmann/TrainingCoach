@@ -23,13 +23,15 @@
  * @typedef {{exerciseId:string, name:string, slotId:string, gymBound:boolean, newDevice:boolean, plateStep:number, substitutionOf?:string, repRange?:{min:number,max:number}|null, targetRir?:{min:number,max:number}|null}} Part
  * @typedef {{kind:'single'|'superset', order?:number, name:string, tab:string, parts:Part[], unplanned:boolean, unmapped:boolean, assisted:boolean, region:string,
  *   restSec:number, repRange:{min:number,max:number}|null, targetRir:{min:number,max:number}|null, topSet:boolean, backoffRepRange?:{min:number,max:number}|null, note:string, cue?:string, unit:string,
- *   src:string, group:string, knownDevice:boolean, backoff:{weight:number, hint:string, next?:string}|null, rows:Row[]}} Exercise
+ *   src:string, group:string, knownDevice:boolean, backoff:{weight:number, hint:string, next?:string}|null, rows:Row[],
+ *   loadCheck?:LoadCheckBanner|null, loadChanges?:number}} Exercise
+ * @typedef {{rowNo:number, part:number, suggest:number, direction:'up'|'down'|null, fromKg:number, rir:number, targetRir:{min:number,max:number}, remaining:number[]}} LoadCheckBanner
  * @typedef {{v:number, sessionId:string, date:string, gymId:string, sessionType:string, blockWeek:number|string, planItemId:string,
  *   timeBudgetMin:number, startedAt:number, exercises:Exercise[], cur:number, timerEnd:number, closed:boolean,
  *   finish:{shown:boolean, sent:boolean, min:number|null, rpe:number|null, aborted?:boolean, reopened?:boolean}}} State
  * @typedef {{enqueue:(type:string, payload:any)=>{opId:string}, now:()=>number, random:()=>number,
- *   rules:{parseWeight?:Function, nextLoad?:Function, topSetBackoff?:Function}, params:Record<string,number>, boot:any,
- *   safety?:{modifier?:{noTopSetIncrease?:boolean, dropSetPerExercise?:boolean}, noProgression?:boolean, painMode?:any}|null}} Deps
+ *   rules:{parseWeight?:Function, nextLoad?:Function, topSetBackoff?:Function, loadCheck?:Function}, params:Record<string,number>, boot:any,
+ *   safety?:{code?:string, modifier?:{noTopSetIncrease?:boolean, dropSetPerExercise?:boolean}, noProgression?:boolean, painMode?:any}|null}} Deps
  */
 var TcRunner = (function () {
   'use strict';
@@ -57,6 +59,47 @@ var TcRunner = (function () {
   function lastRows(boot, exId, gymId) {
     var l = boot && boot.last && boot.last[exId];
     return (l && l[gymId]) || [];
+  }
+  /** TcPicker (deviceLabel) when loaded, else the module (tests); the label rule lives in ONE place (picker.js). */
+  function pickerRef() { var g = /** @type {any} */ (globalThis); return g.TcPicker || require('./picker.js'); }
+
+  /**
+   * E-9 Wave 2 (D137/D138/D142): the device of this exercise at this gym when the link is confirmed `shared` — read from
+   * boot.deviceCtx (api_deviceContext: links + exerciseDevices + catalog + deviceLast). Null when the exercise has no
+   * device, no link at this gym, or the link is `own` (never inferred). @param {any} boot @param {string} exId @param {string} gymId
+   * @returns {{equipmentId:string, label:string, otherSharedGyms:string[], last:any}|null}
+   */
+  function sharedDeviceAt(boot, exId, gymId) {
+    var dc = boot && boot.deviceCtx;
+    if (!dc || !exId || !gymId) return null;
+    var eq = String((dc.exerciseDevices || {})[exId] || '');
+    if (!eq) return null;
+    /** @type {any|null} */ var mine = null;
+    /** @type {string[]} */ var others = [];
+    (dc.links || []).forEach(function (/** @type {any} */ l) {
+      if (String(l.equipmentId || '') !== eq) return;
+      if (String(l.gymId || '') === gymId) mine = l;
+      else if (String(l.loadShare || '') === 'shared' && others.indexOf(String(l.gymId)) < 0) others.push(String(l.gymId));
+    });
+    if (!mine || String(mine.loadShare || '') !== 'shared') return null;
+    var cat = (dc.catalog || []).filter(function (/** @type {any} */ c) { return String(c.equipmentId || '') === eq; })[0] || null;
+    return { equipmentId: eq, label: pickerRef().deviceLabel(cat) || eq, otherSharedGyms: others, last: (dc.deviceLast || {})[exId] || null };
+  }
+
+  /**
+   * E-9 Wave 2 hint (spec step 5): "Zuletzt (gym80 3001, auch Elz): 52,5 kg" — only when the exercise's device is linked
+   * `shared` at the session gym AND in other shared gyms, and a last load on the device key is known. '' = no hint.
+   * @param {any} boot @param {string} exId @param {string} gymId @returns {string}
+   */
+  function sharedDeviceHint(boot, exId, gymId) {
+    var sd = sharedDeviceAt(boot, exId, gymId);
+    if (!sd || !sd.otherSharedGyms.length || !sd.last || !sd.last.found || !Array.isArray(sd.last.rows) || !sd.last.rows.length) return '';
+    /** @type {number|null} */ var kg = null;
+    sd.last.rows.forEach(function (/** @type {any} */ r) { if (r && r.weightKg != null && (kg == null || r.weightKg > kg)) kg = r.weightKg; });
+    var who = sd.otherSharedGyms.map(gymLabel).join(', ');
+    if (kg != null) return 'Zuletzt (' + sd.label + ', auch ' + who + '): ' + fmtNum(kg) + ' kg';
+    var raw = sd.last.rows.map(function (/** @type {any} */ r) { return r && r.weightRaw ? String(r.weightRaw) : ''; }).filter(Boolean)[0] || '';
+    return raw ? 'Zuletzt (' + sd.label + ', auch ' + who + '): ' + raw + ' kg' : '';
   }
   /** @param {any[]} rows @returns {string} */
   function srcText(rows) {
@@ -138,12 +181,12 @@ var TcRunner = (function () {
     /** @type {Part[]} */
     var parts = kind === 'superset'
       ? (pe.parts || []).map(function (pp, k) {
-        var nd = typeof pp.newDevice === 'boolean' ? pp.newDevice : (!!pp.gymBound && !lastRows(deps.boot, pp.exerciseId, gymId).length);
+        var nd = typeof pp.newDevice === 'boolean' ? pp.newDevice : (!!pp.gymBound && !lastRows(deps.boot, pp.exerciseId, gymId).length && !sharedDeviceAt(deps.boot, pp.exerciseId || '', gymId)); // E-9: shared link = no calibration at this gym
         return { exerciseId: pp.exerciseId || '', name: pp.name, slotId: pp.slotId || (slotBase + 'p' + (k + 1)), gymBound: !!pp.gymBound, newDevice: nd, plateStep: pp.plateStep || plateStep,
           repRange: pp.repRange || pe.repRange || null, targetRir: pp.targetRir || pe.targetRir || null }; // D111: each part progresses on its own range
       })
       : [{ exerciseId: pe.exerciseId || '', name: pe.name || '', slotId: pe.slotId || (slotBase + 'p1'), gymBound: !!pe.gymBound,
-        newDevice: typeof pe.newDevice === 'boolean' ? pe.newDevice : (!!pe.gymBound && !lastRows(deps.boot, pe.exerciseId || '', gymId).length), plateStep: plateStep,
+        newDevice: typeof pe.newDevice === 'boolean' ? pe.newDevice : (!!pe.gymBound && !lastRows(deps.boot, pe.exerciseId || '', gymId).length && !sharedDeviceAt(deps.boot, pe.exerciseId || '', gymId)), plateStep: plateStep,
         repRange: pe.repRange || null, targetRir: pe.targetRir || null }];
     /** @param {Part} pt @returns {any} */
     var metaOf = function (pt) { return { repRange: pt.repRange || null, targetRir: pt.targetRir || null, plateStep: pt.plateStep || plateStep, topSet: kind === 'single' && !!pe.topSet, region: pe.region || 'upper' }; };
@@ -363,7 +406,7 @@ var TcRunner = (function () {
   function fmtTon(n) { return n >= 1000 ? fmtNum(n / 1000) + ' t' : n + ' kg'; }
   /**
    * Visual closing report. Technical state (sync queue, follow-up job) is folded into "Details"; only what needs attention stays visible
-   * (unsaved sets, rejected entries). @param {State} st @param {{now:number, pending:Record<string,boolean>, rejected:Record<string,boolean>, fuLine?:string}} view @param {Deps} deps @returns {string}
+   * (unsaved sets, rejected entries). @param {State} st @param {{now:number, pending:Record<string,boolean>, rejected:Record<string,boolean>, fuLine?:string, reviewLine?:string}} view @param {Deps} deps @returns {string}
    */
   function reportHtml(st, view, deps) {
     var r = reportData(st, deps, view.now);
@@ -388,7 +431,9 @@ var TcRunner = (function () {
     });
     h += nRej ? '<div class="note" style="border-color:var(--red)">' + nRej + ' Einträge wurden abgelehnt, bitte prüfen (Punkt neben dem Satz).</div>'
       : (nPend ? '<div class="mu" id="tcr-sync">' + nPend + ' Einträge noch nicht gesichert, wird automatisch nachgeholt.</div>' : '<div class="mu" id="tcr-sync">Alles gesichert ✓</div>');
-    h += '<details class="alt"><summary>Details</summary><div class="mu">' + (view.fuLine ? esc(view.fuLine) : 'Kein Folgeplan angefordert.') + '</div><div class="mu">Einträge: ' + allIds.length + ' · offen ' + nPend + ' · abgelehnt ' + nRej + '</div></details>';
+    h += '<details class="alt"><summary>Details</summary><div class="mu">' + (view.fuLine ? esc(view.fuLine) : 'Kein Folgeplan angefordert.') + '</div>' +
+      (view.reviewLine ? '<div class="mu" id="tcr-review">' + esc(view.reviewLine) + '</div>' : '') +
+      '<div class="mu">Einträge: ' + allIds.length + ' · offen ' + nPend + ' · abgelehnt ' + nRej + '</div></details>';
     return h + '</div>';
   }
 
@@ -445,6 +490,22 @@ var TcRunner = (function () {
     } catch { /* network down: stays resumable */ }
     return fu;
   }
+  /**
+   * E-7 wave 2 (D133/D141): German line for the report card about the post_review job (deterministic id postrev-<sessionId>).
+   * Pure: job view in, text out. NOT_FOUND = review disabled -> empty line (no noise).
+   * @param {any} jobEnv api_getJob envelope or null @returns {string}
+   */
+  function reviewLineOf(jobEnv) {
+    if (!jobEnv) return '';
+    if (jobEnv.err && jobEnv.err.code === 'NOT_FOUND') return '';
+    if (!jobEnv.ok || !jobEnv.data || !jobEnv.data.job) return '';
+    var st = String(jobEnv.data.job.status || '');
+    if (st === 'queued' || st === 'running') return 'Nach-Einheit-Auswertung läuft …';
+    if (st === 'done') return 'Nach-Einheit-Auswertung fertig — Details in der Woche (Inbox).';
+    if (st === 'failed') return 'Nach-Einheit-Auswertung fehlgeschlagen — Details in der Woche.';
+    return '';
+  }
+
   /** German status line for Heute / the finished card. @param {FollowUp|null} fu @returns {string} */
   function fuLine(fu) {
     if (!fu || fu.status === 'blocked') return '';
@@ -538,6 +599,7 @@ var TcRunner = (function () {
     else {
       st.timerEnd = deps.now() + ex.restSec * 1000;
       if (ex.topSet && ex.kind === 'single' && row.role === 'top') applyBackoff(ex, row, deps);
+      runLoadCheck(st, exIdx, ex, rw, deps); // E-6: clears the old banner, maybe sets a new one (never blocks logging)
     }
     var open = checkFinish(st);
     return { ok: true, ops: ops, openFinish: open };
@@ -557,6 +619,200 @@ var TcRunner = (function () {
       ex.backoff = { weight: r.backoff.weight, hint: hint, next: nx };
       ex.rows.forEach(function (x) { if (x.status === 'pending' && x.role === 'backoff') { x.cells[0].weightRaw = fmtNum(r.backoff.weight); x.cells[0].tgtKg = x.cells[0].weightRaw; } });
     } catch { ex.backoff = null; }
+  }
+
+  // ---------- E-6 load check (D132): banner after a logged working set ----------
+
+  /** Plain decimal point (the Lastanpassung note is a structured prefix, not display text). @param {number} n @returns {string} */
+  function plainNum(n) { return String(Math.round(n * 100) / 100); }
+  /**
+   * E-6: after a freshly logged set, ask Rules.loadCheck for a weight suggestion for the REMAINING sets of this exercise.
+   * Clears any previous banner first (the banner disappears with the next logged set), then stores the new one on the exercise
+   * (state, so it survives re-render and reload). Pain mode, missing ranges and unparsable weights simply yield no banner.
+   * @param {State} st @param {number} exIdx @param {Exercise} ex @param {Row} row @param {Deps} deps
+   */
+  function runLoadCheck(st, exIdx, ex, row, deps) {
+
+    void st; void exIdx;
+    ex.loadCheck = null;
+    var sf = deps.safety;
+    if (sf && sf.painMode) return; // pain mode: no load check at all
+    /** @type {Row[]} */
+    var remaining = ex.rows.filter(function (r) { return r.status === 'pending'; });
+    usedCells(ex, row).forEach(function (cell) {
+      if (ex.loadCheck) return; // one banner per logged set: the first off-target part wins
+      var lcFn = deps.rules && deps.rules.loadCheck;
+      if (!lcFn) return;
+      var pi = row.cells.indexOf(cell);
+      var pt = ex.parts[pi] || ex.parts[0];
+      var repRange = pt.repRange || ex.repRange;
+      var targetRir = pt.targetRir || ex.targetRir;
+      if (!repRange || !targetRir) return;
+      var rir = cell.rir;
+      if (rir == null) return;
+      var wf = weightFields(cell.weightRaw, deps);
+      if (typeof wf.weightKg !== 'number') return;
+      // this gym's plate step for this exercise (the plan carries it per exercise/gym)
+      var params = Object.assign({}, deps.params, { 'plate.step.default': pt.plateStep || DEFAULT_PLATE_STEP });
+      var input = { set: { weight: wf.weightKg, reps: cell.reps, rir: rir, role: row.role, newDevice: pt.newDevice },
+        repRange: repRange, targetRir: targetRir, remainingSets: remaining.length, changesThisSession: ex.loadChanges || 0,
+        flags: { warmup: row.role === 'warmup', backoff: row.role === 'backoff', newDevice: pt.newDevice,
+          topSetForbidsRaise: row.role === 'top' && !!(sf && (sf.noProgression || sf.painMode || (sf.modifier && sf.modifier.noTopSetIncrease))) },
+        readiness: sf && sf.code ? String(sf.code) : '' };
+      /** @type {{suggest:number|null, direction:'up'|'down'|null, reason_de:string}} */
+      var r;
+      try { r = lcFn(input, params); } catch { return; }
+      if (!r || r.suggest == null) return;
+      ex.loadCheck = { rowNo: row.no, part: pi, suggest: r.suggest, direction: r.direction, fromKg: wf.weightKg, rir: rir,
+        targetRir: targetRir, remaining: remaining.map(function (x) { return x.no; }) };
+    });
+  }
+  /**
+   * E-6 banner line: "Zu schwer (RIR 0, Ziel 1-2). Vorschlag Satz 2-3: 60 kg." with Übernehmen/Bleibt.
+   * @param {Exercise} ex @returns {string} '' when no banner is open
+   */
+  function loadCheckHtml(ex) {
+
+    var lc = ex.loadCheck;
+    if (!lc) return '';
+    var verb = lc.direction === 'down' ? 'Zu schwer' : 'Zu leicht';
+    var sets = lc.remaining.length ? (lc.remaining.length === 1 ? 'Satz ' + lc.remaining[0] : 'Satz ' + lc.remaining[0] + '-' + lc.remaining[lc.remaining.length - 1]) : '';
+    var txt = verb + ' (RIR ' + lc.rir + ', Ziel ' + lc.targetRir.min + '-' + lc.targetRir.max + ').' + (sets ? ' Vorschlag ' + sets + ': ' : ' Vorschlag: ') + fmtNum(lc.suggest) + ' kg.';
+    return '<div class="note lc" id="tcr-lc"><span>' + esc(txt) + '</span><div class="acts"><button data-act="lcaccept">Übernehmen</button><button data-act="lckeep">Bleibt</button></div></div>';
+  }
+  /**
+   * E-6 "Übernehmen": rewrite the planned weight of the remaining (pending) sets in the client state and mark the logged set as a
+   * deviation: one set_edit superseding the just-logged op, same values + the note `Lastanpassung: 62.5 -> 60 (RIR 0)` + Deviation=true.
+   * Counts as the (at most one) change of this exercise+session. @param {State} st @param {number} exIdx @param {Deps} deps @returns {{ok:boolean, ops:Array<{opId:string}>}}
+   */
+  function acceptLoadCheck(st, exIdx, deps) {
+
+    var ex = st.exercises[exIdx];
+    var lc = ex && ex.loadCheck;
+    if (!ex || !lc) return { ok: false, ops: [] };
+    var pi = lc.part, suggest = lc.suggest, rowNo = lc.rowNo, fromKg = lc.fromKg, rir = lc.rir; // locals: stay narrowed inside closures
+    for (var ri = 0; ri < ex.rows.length; ri++) {
+      var pr = ex.rows[ri];
+      if (pr.status === 'pending' && pr.cells[pi]) { pr.cells[pi].weightRaw = fmtNum(suggest); pr.cells[pi].tgtKg = pr.cells[pi].weightRaw; }
+    }
+    /** @type {Array<{opId:string}>} */
+    var ops = [];
+    var row = null;
+    for (var rj = 0; rj < ex.rows.length; rj++) if (ex.rows[rj].no === rowNo) { row = ex.rows[rj]; break; }
+    var cell = row && row.cells[pi];
+    if (row && cell && cell.opId) {
+      var p = payloadFor(st, ex, pi, row, cell, exIdx, deps);
+      var wf = weightFields(cell.weightRaw, deps);
+      p.weightRaw = wf.weightRaw; p.weightKg = wf.weightKg; p.weightParse = wf.weightParse;
+      p.reps = cell.reps; p.rir = cell.rir;
+      p.supersedesId = 'S_' + cell.opId;
+      p.deviation = true;
+      p.notes = (p.notes ? p.notes + '; ' : '') + 'Lastanpassung: ' + plainNum(fromKg) + ' -> ' + plainNum(suggest) + ' (RIR ' + rir + ')';
+      var op = deps.enqueue('set_edit', p);
+      cell.opId = op.opId;
+      ops.push(op);
+    }
+    ex.loadChanges = (ex.loadChanges || 0) + 1;
+    ex.loadCheck = null;
+    return { ok: true, ops: ops };
+  }
+  /** E-6 "Bleibt": close the banner, store nothing (no op, no note, the change is not counted). @param {State} st @param {number} exIdx @returns {boolean} */
+  function dismissLoadCheck(st, exIdx) {
+
+    var ex = st.exercises[exIdx];
+    if (!ex || !ex.loadCheck) return false;
+    ex.loadCheck = null;
+    return true;
+  }
+
+  // ---------- E-2.2 client: "Anweisung" bottom sheet (D130/D131, docs/webapp/specs/E-2.2-nl-input.md) ----------
+
+  var NL_BUDGET_MS = 6000; // sync budget ~6 s (spec E-2.2 step 2; the server AG-10 call has maxTotalMs 6 s)
+  var NL_UNAVAILABLE = 'Gerade nicht verfügbar, später erneut';
+  /** class -> German chip label (spec E-2.2 step 3: Plan / Kombination / Regel / Frage). */
+  var NL_CLASS_DE = { rule_preference: 'Regel', session_edit: 'Plan', combination: 'Kombination', question: 'Frage', safety: 'Sicherheit' };
+  /** @param {string} cls @returns {string} */
+  function nlClassDe(cls) { return /** @type {Record<string,string>} */ (NL_CLASS_DE)[cls] || String(cls || ''); }
+  /** @param {State} st @returns {{sessionId:string, exerciseId:string, gymId:string, date:string}} context of api_nlInput (current exercise = first part of the open tab) */
+  function nlContextOf(st) {
+
+    var ex = st && st.exercises[st.cur];
+    var pid = ex && ex.parts[0] && ex.parts[0].exerciseId ? String(ex.parts[0].exerciseId) : '';
+    return { sessionId: String(st.sessionId || ''), exerciseId: pid, gymId: String(st.gymId || ''), date: String(st.date || '') };
+  }
+  /** @param {string} sessionId @param {number} n @param {()=>number} random @returns {string} opId, 8-64 chars, generated once per attempt (server idempotency key) */
+  function nlOpId(sessionId, n, random) { return 'nl-' + String(sessionId) + '-' + n + '-' + rid(random, 6); }
+  /**
+   * Maps the api_nlInput envelope to a sheet state (pure). TIMEOUT/SCHEMA_FAIL/LOCK_BUSY/network -> the "later again"
+   * message, the typed text is kept (no local guess, D29); RULE_CONFLICT -> the conflict text; safety -> the safety
+   * message (the caller never issues a further call on safety).
+   * @param {any} env @returns {{kind:'ok', res:{class:string, diff:string[], proposalId:string, question:string, duplicate:boolean, opId?:string}}|{kind:'err', code:string, msg:string}|{kind:'safety', msg:string}}
+   */
+  function nlHandleEnv(env) {
+
+    if (!env) return { kind: 'err', code: 'TIMEOUT', msg: NL_UNAVAILABLE };
+    if (env.ok && env.data) {
+      var d = env.data;
+      if (d.safety) return { kind: 'safety', msg: String(d.msg || 'Achtung: Schmerzen oder Beschwerden gemeldet.') };
+      return { kind: 'ok', res: { class: String(d.class || ''), diff: Array.isArray(d.diff) ? d.diff.map(function (/** @type {any} */ x) { return String(x); }) : [],
+        proposalId: String(d.proposalId || ''), question: d.question ? String(d.question) : '', duplicate: !!d.duplicate } };
+    }
+    var code = env.err && env.err.code ? String(env.err.code) : '';
+    var msg = env.err && env.err.msg ? String(env.err.msg) : '';
+    if (code === 'RULE_CONFLICT') return { kind: 'err', code: code, msg: msg || 'Regel-Konflikt: die Anweisung kollidiert mit einer aktiven Regel.' };
+    if (code === 'VALIDATION') return { kind: 'err', code: code, msg: msg || 'Eingabe ungültig.' };
+    return { kind: 'err', code: code || 'TIMEOUT', msg: NL_UNAVAILABLE };
+  }
+  /**
+   * Result area of the Anweisung sheet (pure). Safety and errors get a message only; a success gets the class chip + the
+   * German diff lines; a clarifying question replaces the buttons (spec E-2.2 step 5).
+   * @param {{busy:boolean, res:any, err:string, safety:string}|null} nl @returns {string}
+   */
+  function nlResultHtml(nl) {
+
+    if (!nl) return '';
+    if (nl.safety) return '<div class="note" id="tcr-nlres" style="border-color:var(--rd)">' + esc(nl.safety) + '</div><div class="acts"><button data-act="nldiscard">Verwerfen</button></div>';
+    if (nl.err) return '<div class="note" id="tcr-nlres" style="border-color:var(--rd)">' + esc(nl.err) + '</div>';
+    var r = nl.res;
+    if (!r) return '';
+    var h = '<div id="tcr-nlres"><div class="nlrow"><span class="badge" id="tcr-nlchip">' + esc(nlClassDe(r.class)) + '</span></div>' +
+      '<ol class="plist">' + (r.diff || []).map(function (/** @type {any} */ l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ol>';
+    if (r.question) return h + '<div class="note cal" id="tcr-nlquestion">' + esc(r.question) + '</div></div>';
+    return h + '<div class="acts"><button class="ok" data-act="nlaccept">Übernehmen</button><button data-act="nledit">Ändern</button><button data-act="nldiscard">Verwerfen</button></div></div>';
+  }
+  /**
+   * Session-local classes (combination / session_edit) are applied with the EXISTING runner session ops (D105), the same path
+   * the manual buttons use: combination -> makeSuperset of the two named unstarted singles; session_edit "Heute: X → Y" ->
+   * alternative swap of the current unstarted exercise. Both refuse started exercises, so no logged set is touched and no
+   * Deviation op is due (the existing code logs Deviation only via set_edit superseding a logged set, see acceptLoadCheck).
+   * @param {State} st @param {{class:string, diff:string[]}} res @param {Deps} deps @returns {{ok:boolean, msg:string}}
+   */
+  function applyNlLocal(st, res, deps) {
+
+    var text = (res.diff || []).join(' ');
+    /** @param {Exercise} e @returns {boolean} combinable/swappable: single, no top set, nothing logged yet */
+    var free = function (e) { return !!e && e.kind === 'single' && !e.topSet && unstarted(e); };
+    if (res.class === 'combination') {
+      /** @type {number[]} */
+      var matches = [];
+      st.exercises.forEach(function (e, i) { if (free(e) && e.name && text.indexOf(e.name) >= 0) matches.push(i); });
+      var a = -1, b = -1;
+      var cur = st.exercises[st.cur];
+      if (cur && free(cur) && matches.indexOf(st.cur) >= 0) { a = st.cur; b = matches.filter(function (i) { return i !== st.cur; })[0]; }
+      if (a < 0 && matches.length >= 2) { a = matches[0]; b = matches[1]; }
+      if (a < 0 || b == null || b < 0) return { ok: false, msg: 'Keine passende Kombination gefunden — bitte „Supersatz bilden“ verwenden.' };
+      var made = makeSuperset(st, a, b, deps);
+      return made ? { ok: true, msg: '' } : { ok: false, msg: 'Kombination nicht möglich (Top-Set oder bereits gestartet).' };
+    }
+    if (res.class === 'session_edit') {
+      var ex = st.exercises[st.cur];
+      if (!ex || !unstarted(ex)) return { ok: false, msg: 'Änderung nur vor dem ersten Satz der aktuellen Übung möglich.' };
+      var arrow = text.split('→');
+      var name = String(arrow.length > 1 ? arrow[arrow.length - 1] : '').trim();
+      if (!name || st.exercises.some(function (e) { return e.name === name; })) return { ok: false, msg: 'Kein eindeutiges Ziel in der Anweisung — bitte „Alternative wählen“ verwenden.' };
+      return swapExercise(st, st.cur, 0, { name: name }, deps) ? { ok: true, msg: '' } : { ok: false, msg: 'Änderung nicht möglich.' };
+    }
+    return { ok: false, msg: 'Für diese Klasse gibt es keine lokale Übernahme.' };
   }
 
   /** Skip the active set/round: one set_skip per used cell. @param {State} st @param {number} exIdx @param {Deps} deps @returns {{ok:boolean, ops:Array<{opId:string}>, openFinish:boolean}} */
@@ -717,7 +973,7 @@ var TcRunner = (function () {
     if (!ex || !part || !name || !unstarted(ex) || (id && id === part.exerciseId)) return false;
     part.substitutionOf = part.substitutionOf || part.exerciseId || part.name;
     part.exerciseId = id; part.name = name; part.gymBound = !!(pick && /** @type {any} */ (pick).gymBound);
-    part.newDevice = part.gymBound && !lastRows(deps.boot, id, st.gymId).length; // calibration flag like buildExercise
+    part.newDevice = part.gymBound && !lastRows(deps.boot, id, st.gymId).length && !sharedDeviceAt(deps.boot, id, st.gymId); // calibration flag like buildExercise; E-9: not for a shared link
     part.plateStep = (id && deps.boot && deps.boot.plateSteps && deps.boot.plateSteps[id]) || DEFAULT_PLATE_STEP;
     ex.cue = ''; // the cue described the exercise that was replaced (a superset's cue is not attributable to one part)
     ex.unmapped = ex.parts.some(function (x) { return !x.exerciseId; });
@@ -796,6 +1052,7 @@ var TcRunner = (function () {
     '.tcr .hint{font-size:11px;color:var(--amber);margin:0 0 2px 60px;min-height:0}.tcr .chips{display:flex;gap:6px;flex-wrap:wrap}.tcr .chips button{flex:1;font-weight:700;padding:0}.tcr .chips button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}' +
     '.tcr .ok{width:100%;min-height:var(--tc-btn-primary);font-size:20px;font-weight:800;background:var(--plate);color:var(--plate-ink);border:2px solid var(--ink);border-radius:16px;margin-top:8px}' +
     '.tcr .acts{display:flex;gap:8px;margin-top:8px}.tcr .acts button,.tcr .acts .ok{flex:1 1 0;width:auto;min-width:0;font-size:15px;min-height:var(--tc-btn-min);margin-top:0;font-weight:700;border-width:1px;border-radius:12px}.tcr .acts .ok{background:var(--plate);border:2px solid var(--ink)}.tcr .ziel{font-size:17px;font-weight:700;color:var(--ink)}.tcr .cue{font-size:15px;font-weight:600;margin:4px 0}.tcr .inote{font-size:13px;color:var(--mu);margin:4px 0}.tcr .inote summary{cursor:pointer;min-height:32px}.tcr .chk{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600}.tcr .chk input{width:22px;height:22px}.tcr .note{border-radius:12px;padding:10px;margin:8px 0;font-size:13px;background:var(--card2);border:1px solid var(--ok);color:var(--ink)}.tcr .note.cal{background:var(--amber-bg);border-color:var(--amber)}' +
+    '.tcr .note.lc{background:var(--amber-bg);border-color:var(--amber)}.tcr .note.lc .acts{margin-top:6px}.tcr .note.lc .acts button{flex:1;min-height:44px}' +
     '.tcr .dw{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;flex:none}.tcr .dot{width:10px;height:10px;border-radius:50%;background:var(--amber);display:inline-block}.tcr .dot.err{background:var(--red)}' +
     '.tcr .seg{display:flex;gap:6px;margin:6px 0}.tcr .seg button{flex:1}.tcr .seg button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}' +
     '.tcr .sheet{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:9}.tcr .sheet .in{background:var(--card);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto}' +
@@ -804,7 +1061,8 @@ var TcRunner = (function () {
     '.tcr .schips{display:flex;flex-wrap:wrap;gap:6px}.tcr .sc{background:var(--bg);border:1px solid var(--ln);border-radius:10px;padding:4px 8px;font-size:14px;font-weight:600}.tcr .sc.top{border-color:var(--plate);border-width:2px}.tcr .sc small{font-weight:400;opacity:.7}' +
     '.tcr .dlt{font-size:13px;font-weight:700;border-radius:8px;padding:2px 8px}.tcr .dlt.up{background:var(--card2);color:var(--ok)}.tcr .dlt.dn{background:var(--amber-bg);color:var(--warn)}.tcr .dlt.eq{background:var(--bg)}' +
     
-    '.tcr textarea{width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--ln);border-radius:12px;padding:10px;font:inherit;min-height:64px}.tcr .sug{display:block;width:100%;text-align:left;margin:6px 0}.tcr .plist{margin:8px 0;padding-left:22px}.tcr .plist li{padding:4px 0;font-weight:600}.tcr .alt{margin-top:10px}.tcr .alt summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:600}';
+    '.tcr textarea{width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--ln);border-radius:12px;padding:10px;font:inherit;min-height:64px}.tcr .sug{display:block;width:100%;text-align:left;margin:6px 0}.tcr .plist{margin:8px 0;padding-left:22px}.tcr .plist li{padding:4px 0;font-weight:600}.tcr .alt{margin-top:10px}.tcr .alt summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:600}' +
+    '.tcr .nlrow{display:flex;align-items:center;gap:8px;margin:8px 0}.tcr .nlrow .badge{font-size:13px}';
 
   /** @param {Row} row @param {{pending:Record<string,boolean>, rejected:Record<string,boolean>}} view @returns {string} D17: a per-set dot only while something is unsaved or rejected, nothing otherwise */
   function dotHtml(row, view) {
@@ -875,10 +1133,12 @@ var TcRunner = (function () {
   /** @param {Exercise} ex @param {number} exIdx @param {Deps} deps @param {{pending:Record<string,boolean>, rejected:Record<string,boolean>}} view @param {State} [st] the session (for the earlier/later buttons) @returns {string} */
   function exerciseHtml(ex, exIdx, deps, view, st) {
     var ar = activeRow(ex);
-    var h = '<div class="card"><div class="row"><h2>' + esc(ex.name) + '</h2><span class="sp"></span>' + (ex.kind === 'single' && ex.parts[0].gymBound ? '<label class="chk"><input type="checkbox" data-act="devchk"' + (ex.parts[0].newDevice ? ' checked' : '') + '> Neu</label>' : '') + (ex.unmapped ? '<span class="badge">neu – Zuordnung später</span>' : '') + '</div>';
+    var shDev = st && ex.kind === 'single' ? sharedDeviceAt(deps.boot, ex.parts[0].exerciseId, st.gymId) : null; // E-9: shared link at this gym
+    var h = '<div class="card"><div class="row"><h2>' + esc(ex.name) + '</h2><span class="sp"></span>' + (ex.kind === 'single' && ex.parts[0].gymBound && !shDev ? '<label class="chk"><input type="checkbox" data-act="devchk"' + (ex.parts[0].newDevice ? ' checked' : '') + '> Neu</label>' : '') + (ex.unmapped ? '<span class="badge">neu – Zuordnung später</span>' : '') + '</div>';
     if (ex.unplanned) h += '<div class="mu">ungeplante Übung</div>';
     if (ex.src && !(ex.kind === 'single' && st && ex.parts[0].exerciseId)) h += '<div class="mu">' + esc(ex.src) + '</div>'; // a single exercise shows the previous-round table (with RIR) instead
     if (ex.kind === 'single' && st && ex.parts[0].exerciseId) h += prevRoundHtml(lastRows(deps.boot, ex.parts[0].exerciseId, st.gymId));
+    if (shDev && st) { var shHint = sharedDeviceHint(deps.boot, ex.parts[0].exerciseId, st.gymId); if (shHint) h += '<div class="mu">' + esc(shHint) + '</div>'; } // E-9 spec step 5
     if (ex.cue) h += '<div class="cue">' + esc(ex.cue) + '</div>'; // D114: the training cue is what the runner shows; the internal note stays collapsed
     if (ex.note) h += '<details class="inote"><summary>Interne Notiz</summary>' + esc(ex.note) + '</details>';
     if (ex.unmapped) h += '<div class="mu" style="color:var(--amber)">nicht zugeordnet: zählt noch nicht zum Wochenvolumen</div>';
@@ -895,6 +1155,7 @@ var TcRunner = (function () {
       if (row.status === 'skipped') h += '<div class="srow skipped"><span class="n">' + n + '</span><span class="val"><s>Satz ' + row.no + '</s></span><span class="mu">übersprungen</span><span class="sp"></span>' + dot + edit + '</div>';
       else if (row.status === 'done') h += '<div class="srow"><span class="n">' + n + '</span><span class="val">' + rowTxt(ex, row) + '</span>' + (row.corrected ? '<span class="badge">korrigiert</span>' : '') + (row.unplanned ? '<span class="mu">ungeplant</span>' : '') + '<span class="sp"></span>' + dot + edit + '</div>';
       else h += '<div class="srow"><span class="n">' + n + '</span><span class="val">' + rowTxt(ex, row) + '</span><span class="mu">' + esc(row.role === 'top' ? 'Top-Set' : row.role === 'backoff' ? 'Back-off' : '') + '</span><span class="sp"></span>' + edit + '</div>';
+      if (row.status === 'done' && ex.loadCheck && ex.loadCheck.rowNo === row.no) h += loadCheckHtml(ex); // E-6: banner directly under the logged set chip
       if (row.status === 'done' && row.role === 'top' && ex.backoff) h += '<div class="note"><b>Back-off-Vorschlag: ' + fmtNum(ex.backoff.weight) + ' kg</b>' + (ex.backoff.hint ? ' (' + esc(ex.backoff.hint) + ')' : '') + (ex.backoff.next ? '<br>Nächstes Mal Top-Set: ' + esc(ex.backoff.next) : '') + '</div>';
     });
     if (!ex.rows.length) h += '<div class="mu">Keine Sätze geplant. „Satz +“ fügt einen hinzu.</div>';
@@ -1001,6 +1262,15 @@ var TcRunner = (function () {
         '<div class="mu" style="margin:6px 0 2px">Session-RPE (1–10)</div><div class="chips">' + chips + '</div><div class="mu" id="tcr-fmsg" style="color:var(--red)">' + esc(v.ui.finMsg || '') + '</div>' +
         '<button class="ok" data-act="finsave">Speichern</button><div class="acts"><button data-act="finlater">Später</button></div></div></div>';
     }
+    if (sheet === 'nl') { // E-2.2: the draft lives in ui.nlDraft, so a re-render writes it back into the field (pitfall "Eingabe geht beim Neuzeichnen verloren")
+      var nl = v.ui.nl || { busy: false, res: null, err: '', safety: '' };
+      var draft = v.ui.nlDraft || '';
+      return '<div class="sheet"><div class="in"><div class="row"><h2>Anweisung</h2><span class="sp"></span><button data-act="closesheet">Schließen</button></div>' +
+        (nl.busy ? '<div class="mu" id="tcr-nlbusy">Wird verarbeitet …</div>' : '') +
+        '<label class="mu" for="tcr-nltext">Anweisung (ein Satz, deutsch)</label><textarea id="tcr-nltext" placeholder="z. B. Kombiniere Bizeps mit Waden">' + esc(draft) + '</textarea>' +
+        '<div class="acts"><button class="ok" data-act="nlsend"' + (nl.busy ? ' disabled' : '') + '>Senden</button></div>' +
+        nlResultHtml(nl) + '</div></div>';
+    }
     return '';
   }
   /**
@@ -1060,7 +1330,7 @@ var TcRunner = (function () {
         '</div><div class="acts"><button data-act="abort">Einheit beenden</button></div></div></main>' + sheetHtml(view.ui.sheet || '', st, view, deps) + '</div>';
     }
     var done = allDone(st.exercises);
-    var h = head + '<div class="tcr"><header><div class="row"><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1></div></header>' +
+    var h = head + '<div class="tcr"><header><div class="row"><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1><span class="sp"></span><button data-act="nlopen">Anweisung</button></div></header>' +
       '<div class="timer" id="tcr-timer"><span class="mu">Pause</span><b id="tcr-tt"></b><span class="sp"></span><button data-act="tadd">+30 s</button><button data-act="tskip">Überspringen</button></div>' +
       '<div class="tabs">' + st.exercises.map(function (x, i) { return '<button data-act="tab" data-i="' + i + '" class="' + (i === st.cur ? 'on' : '') + (x.rows.length && x.rows.every(function (r) { return r.status === 'skipped'; }) ? ' sk' : '') + '">' + (i + 1) + ' ' + esc(x.tab) + '</button>'; }).join('') +
       '<button data-act="addex" class="add">+ Übung</button></div><main>';
@@ -1082,20 +1352,36 @@ var TcRunner = (function () {
     var g = /** @type {any} */ (globalThis);
     /** @type {State|null} */
     var st = null;
-    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, ssFrom:number|null, rpe:number|null, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string}} */
-    var ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '' };
+    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, ssFrom:number|null, rpe:number|null, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, nlDraft:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null}} */
+    var ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', nl: null };
 
     function boot() {
       var b = ctx.bootstrap && ctx.bootstrap();
       if (b) return b;
       try { var raw = ctx.lsGet(BOOT_KEY); var e = raw && JSON.parse(raw); return e && e.data ? e.data : null; } catch { return null; }
     }
+    /** E-9 Wave 2: deviceCtx of the session gym (links + exerciseDevices + deviceLast), fetched once per gym per page. */
+    /** @type {any} */ var devCtx = null;
+    var devCtxGym = '';
+    /** @param {string} gymId */
+    function loadDeviceCtx(gymId) {
+      if (!gymId || typeof ctx.call !== 'function' || devCtxGym === gymId) return;
+      devCtxGym = gymId;
+      Promise.resolve(ctx.call('api_deviceContext', gymId)).then(function (env) {
+        if (env && env.ok && env.data) {
+          devCtx = env.data;
+          var b = boot(); if (b) { try { b.deviceCtx = devCtx; } catch { /* read-only boot copy */ } }
+          if (st) render();
+        } else devCtxGym = ''; // failed: retry on the next start/resume
+      }, function () { devCtxGym = ''; });
+    }
     /** @returns {Deps} read lazily: bootstrap and Rules arrive after init */
     function deps() {
       var b = boot();
+      if (b && devCtx && !b.deviceCtx) { try { b.deviceCtx = devCtx; } catch { /* ignore */ } }
       var R = g.Rules || {};
       return { enqueue: function (t, p) { return ctx.queue.enqueue(t, p); }, now: Date.now, random: Math.random,
-        rules: { parseWeight: R.parseWeight, nextLoad: R.nextLoad, topSetBackoff: R.topSetBackoff }, params: (b && b.params) || {}, boot: b, safety: safetyNow() };
+        rules: { parseWeight: R.parseWeight, nextLoad: R.nextLoad, topSetBackoff: R.topSetBackoff, loadCheck: R.loadCheck }, params: (b && b.params) || {}, boot: b, safety: safetyNow() };
     }
     /** Prinzip 7 state for planning. A modifier from an earlier day is ignored; pain mode carries until the user ends it. @returns {Deps['safety']} */
     function safetyNow() {
@@ -1103,7 +1389,7 @@ var TcRunner = (function () {
       try {
         var s = ctx.safetyState(); if (!s) return null;
         var fresh = !s.date || s.date === ctx.isoToday();
-        return { modifier: fresh && s.modifier ? s.modifier : { noTopSetIncrease: false, dropSetPerExercise: false }, noProgression: fresh ? !!s.noProgression : !!s.painMode, painMode: s.painMode || null };
+        return { code: fresh && s.code ? String(s.code) : '', modifier: fresh && s.modifier ? s.modifier : { noTopSetIncrease: false, dropSetPerExercise: false }, noProgression: fresh ? !!s.noProgression : !!s.painMode, painMode: s.painMode || null };
       } catch { return null; }
     }
     /** Today's readiness result for the start panel (code + modifier); a result from an earlier day does not count. @returns {any} */
@@ -1122,6 +1408,28 @@ var TcRunner = (function () {
     try { var fraw = ctx.lsGet(FU_KEY); var fp = fraw && JSON.parse(fraw); if (fp && fp.sessionId && fp.date && !fuTerminal(fp)) { fu = fp; fp.tries = 0; fp.msg = ''; } } catch { fu = null; } // restored: poll afresh (a timed-out follow-up resumes); finished ones are never persisted
     var fuBusy = false;
     function fuSave() { try { ctx.lsSet(FU_KEY, fu && !fuTerminal(fu) ? JSON.stringify(fu) : ''); } catch { /* ignore */ } }
+    // ---------- E-7 wave 2: post_review status line on the report card ----------
+    /** @type {string} */ var revLine = '';
+    var revBusy = false;
+    /** Polls the deterministic postrev-<sessionId> job a few times and re-renders the report line. Never throws. */
+    function revTick() {
+      if (!st || !st.finish || !st.finish.sent || st.finish.aborted || revBusy || typeof ctx.call !== 'function') return;
+      var jobId = 'postrev-' + String(st.sessionId || '');
+      if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(jobId)) return;
+      revBusy = true;
+      var polls = 0;
+      var step = function () {
+        ctx.call('api_getJob', jobId).then(function (/** @type {any} */ env) {
+          var line = reviewLineOf(env);
+          if (line !== revLine) { revLine = line; refresh(); }
+          var status = env && env.ok && env.data && env.data.job ? String(env.data.job.status) : '';
+          if ((status === 'done' || status === 'failed') || ++polls >= 20) { revBusy = false; return; }
+          setTimeout(step, 4000);
+        }).catch(function () { revBusy = false; });
+      };
+      step();
+    }
+
     /** Advances the follow-up: arm after the finish went out, wait for the ack, then run (one at a time). */
     function fuTick() {
       var next = st ? fuArm(st) : null; // a newer finished session replaces an old (also finished or stuck) follow-up: its own plan job is requested
@@ -1146,6 +1454,62 @@ var TcRunner = (function () {
     /** @returns {{gym:string,bud:string,type:string}} the plan inputs: gym and budget were set by the step before, the type override is typed on the preview */
     function formNow() { var f = ui.form || {}; return { gym: String(f.gym == null ? '' : f.gym).trim(), bud: String(f.bud == null ? '' : f.bud).trim(), type: String(f.type == null ? '' : f.type).trim() }; }
     var rpSeq = 0;
+    var nlSeq = 0; // E-2.2: one opId per send attempt
+    /**
+     * E-2.2 step 2: send the draft to api_nlInput with a ~6 s budget (the server AG-10 call has the same 6 s). On
+     * TIMEOUT/SCHEMA_FAIL/network the sheet shows "Gerade nicht verfügbar, später erneut" and KEEPS the typed text
+     * (ui.nlDraft is untouched; no local guess, D29). Safety shows the safety message and no further call is made.
+     */
+    function nlSend() {
+
+      if (!st || typeof ctx.call !== 'function') return;
+      var text = String(ui.nlDraft || '').trim();
+      if (!text) { ui.nl = { busy: false, res: null, err: 'Bitte eine Anweisung eingeben.', safety: '' }; render(); return; }
+      var d = deps();
+      var opId = nlOpId(st.sessionId, ++nlSeq, d.random);
+      ui.nl = { busy: true, opId: opId, res: null, err: '', safety: '' };
+      render();
+      var timedOut = false;
+      var budget = new Promise(function (res) { var t = setTimeout(function () { timedOut = true; res(null); }, NL_BUDGET_MS); if (t && /** @type {any} */ (t).unref) /** @type {any} */ (t).unref(); });
+      Promise.race([Promise.resolve(ctx.call('api_nlInput', opId, text, nlContextOf(st))).catch(function () { return null; }), budget]).then(function (env) {
+        var h = nlHandleEnv(timedOut ? null : env);
+        var cur = ui.nl || { busy: false, res: null, err: '', safety: '' };
+        if (h.kind === 'ok') h.res.opId = cur.opId || opId;
+        ui.nl = { busy: false, opId: cur.opId || opId, res: h.kind === 'ok' ? h.res : null, err: h.kind === 'err' ? h.msg : '', safety: h.kind === 'safety' ? h.msg : '' };
+        render();
+      });
+    }
+    /**
+     * E-2.2 step 4: "Übernehmen". Server-appliable classes (rule_preference, Kind preference) go through
+     * api_decideProposal (FN-13); baseRev = the Rev of the fresh PR_NL_ row, which Api_nl.gs creates with Rev 1.
+     * Session-local classes (combination/session_edit) are applied with the runner session ops (D105, applyNlLocal) —
+     * the server refuses session_edit accepts (APPLY_UNAVAILABLE).
+     */
+    function nlAccept() {
+
+      if (!st || !ui.nl || ui.nl.busy) return;
+      var r = ui.nl.res;
+      if (!r) return;
+      if (r.class === 'combination' || r.class === 'session_edit') {
+        var ap = applyNlLocal(st, r, deps());
+        if (ap.ok) { ui.sheet = ''; ui.nl = null; ui.nlDraft = ''; save(); render(); }
+        else { ui.nl = Object.assign({}, ui.nl, { busy: false, err: ap.msg }); render(); }
+        return;
+      }
+      if (!r.proposalId || typeof ctx.call !== 'function') return;
+      var d = deps();
+      var dopId = nlOpId(st.sessionId, ++nlSeq, d.random).replace(/^nl-/, 'nld-'); // decideProposal needs its own idempotency key
+      ui.nl = Object.assign({}, ui.nl, { busy: true, err: '' });
+      render();
+      Promise.resolve(ctx.call('api_decideProposal', dopId, r.proposalId, 'accept', r.baseRev != null ? r.baseRev : 1)).then(function (env) {
+        if (env && env.ok) { ui.sheet = ''; ui.nl = null; ui.nlDraft = ''; render(); return; }
+        ui.nl = { busy: false, opId: (ui.nl && ui.nl.opId) || undefined, res: r, err: (env && env.err && env.err.msg) || NL_UNAVAILABLE, safety: '' };
+        render();
+      }, function () {
+        ui.nl = { busy: false, opId: (ui.nl && ui.nl.opId) || undefined, res: r, err: NL_UNAVAILABLE, safety: '' };
+        render();
+      });
+    }
     /** Ask the server planner; `accepted` = proposal ids the user approved. Form values live in ui.rp.in, so a re-render never loses them. @param {string[]} accepted @param {{gym:string,bud:string,type:string}} [planned] */
     function replan(accepted, planned) {
       var inp = planned || formNow(); // a proposal toggle re-plans with the inputs it was shown for
@@ -1209,7 +1573,7 @@ var TcRunner = (function () {
       var nowDone = !!st && allDone(st.exercises);
       if (nowDone && !ui.wasDone) ui.exView = false; // the report shows again each time the last set is finished
       ui.wasDone = nowDone;
-      root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { canPlan: typeof ctx.call === 'function', fuLine: fuLine(fu), startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()), types: st ? null : formTypes() }), deps());
+      root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { canPlan: typeof ctx.call === 'function', fuLine: fuLine(fu), reviewLine: revLine, startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()), types: st ? null : formTypes() }), deps());
       if (st && (ui.sheet === 'add' || ui.sheet === 'swap')) mountPicker();
       tickTimer();
       if (typeof ctx.onRender === 'function') { try { ctx.onRender(!!st); } catch { /* shell hook must never break the runner */ } }
@@ -1218,6 +1582,7 @@ var TcRunner = (function () {
       if (open) ui.sheet = 'finish';
       save(); render();
       fuTick();
+      revTick();
       Promise.resolve(ctx.kick()).then(function () { fuTick(); refresh(); }, refresh); // dots follow the real queue state once the flush attempt settled
     }
     /** Post-kick refresh must not wipe what the user is typing: skip while a sheet is open or an input has focus. */
@@ -1240,8 +1605,9 @@ var TcRunner = (function () {
       if (!(budget >= 10 && budget <= 240)) { ui.startMsg = 'Zeitbudget 10–240 Minuten.'; render(); return false; }
       ctx.lsSet(GYM_KEY, gymId);
       st = buildState(plan, { gymId: gymId, timeBudgetMin: Math.round(budget), date: ctx.isoToday() }, d);
-      ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '' };
+      ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', nl: null };
       enqueueStart(st, d);
+      loadDeviceCtx(gymId); // E-9: shared-device hint needs the gym's links + device last loads
       sync(false);
       return true;
     }
@@ -1258,6 +1624,7 @@ var TcRunner = (function () {
     root.addEventListener('input', function (/** @type {any} */ ev) {
       var t = ev.target; if (!t) return;
       if (t.id === 'tcr-fmin') { ui.finMin = t.value; return; }
+      if (t.id === 'tcr-nltext') { ui.nlDraft = String(t.value == null ? '' : t.value); return; } // E-2.2: draft in ui state, re-render writes it back (never persisted in st)
       if (!st && t.id === 'tcr-type') { var f = ui.form || { gym: '', bud: '', type: '' }; f.type = t.value; ui.form = f; return; }
       if (t.id === 'tcr-nn') { if (ui.pickName !== t.value) ui.pickId = ''; var s = root.querySelector('#tcr-sugs'); if (s) s.innerHTML = sugsHtml(t.value, boot()); return; }
       if (!st || t.dataset.wi === undefined) return;
@@ -1308,6 +1675,8 @@ var TcRunner = (function () {
       if (act === 'toreport') { ui.exView = false; render(); return; }
       if (act === 'tab') { st.cur = Number(t.dataset.i); ui.exView = true; save(); render(); return; }
       if (act === 'ok') { var r = confirmRow(st, i, d); if (r.ok) sync(r.openFinish); return; }
+      if (act === 'lcaccept') { var ra = acceptLoadCheck(st, i, d); if (ra.ok) { save(); sync(false); } else render(); return; } // E-6 "Übernehmen": remaining sets + Lastanpassung note with Deviation
+      if (act === 'lckeep') { if (dismissLoadCheck(st, i)) { save(); } render(); return; } // E-6 "Bleibt": stores nothing
       if ((act === 'skipset' || act === 'skipex') && Date.now() - lastSkipAt < 500) return; // double tap guard
       if (act === 'skipset' || act === 'skipex') lastSkipAt = Date.now();
       if (act === 'skipset') { var r2 = skipRow(st, i, d); if (r2.ok) sync(r2.openFinish); return; }
@@ -1343,6 +1712,11 @@ var TcRunner = (function () {
       if (act === 'tadd') { addRest(st, Date.now(), 30); save(); tickTimer(); return; }
       if (act === 'tskip') { st.timerEnd = 0; save(); tickTimer(); return; }
       if (act === 'addex') { ui.sheet = 'add'; ui.addMsg = ''; ui.draft = { nn: '', ns: '', nt: '' }; ui.pickId = ''; ui.pickName = ''; render(); return; }
+      if (act === 'nlopen') { ui.sheet = 'nl'; render(); return; } // E-2.2: Anweisung bottom sheet (the draft survives closesheet)
+      if (act === 'nlsend') { nlSend(); return; }
+      if (act === 'nlaccept') { nlAccept(); return; }
+      if (act === 'nledit') { if (ui.nl) ui.nl = { busy: false, opId: ui.nl.opId, res: null, err: '', safety: '' }; render(); return; } // keep the text in the field; Senden resends
+      if (act === 'nldiscard') { ui.sheet = ''; ui.nl = null; ui.nlDraft = ''; render(); return; } // Verwerfen: close AND clear
       if (act === 'closesheet') { ui.sheet = ''; render(); return; }
       if (act === 'sug') { var nn = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-nn')); if (nn) { nn.value = t.dataset.name; var sg = root.querySelector('#tcr-sugs'); if (sg) sg.innerHTML = sugsHtml(nn.value, d.boot); } return; }
       if (act === 'nsets') { var ns = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-ns')); if (ns) ns.value = String(Math.max(1, Math.min(10, (Number(ns.value) || 3) + Number(t.dataset.d)))); return; }
@@ -1367,6 +1741,7 @@ var TcRunner = (function () {
     });
 
     resume();
+    if (st) loadDeviceCtx(String(/** @type {State} */ (st).gymId)); // E-9: a resumed session gets its deviceCtx too
     render();
     // the form catalogue (once per page, memoised in TcPicker) brings the session-type chips of "Andere Einheit"; the start view redraws once, untouched
     if (g.TcPicker && typeof ctx.call === 'function') Promise.resolve(g.TcPicker.load(ctx)).then(function () { var ae = /** @type {any} */ (g).document && /** @type {any} */ (g).document.activeElement; if (!st && !ui.sheet && !(ae && /^(INPUT|TEXTAREA)$/i.test(String(ae.tagName || '')))) render(); }, function () { /* offline: free-text type field stays */ });
@@ -1403,9 +1778,12 @@ var TcRunner = (function () {
     /** @type {(()=>boolean)|undefined} */ isActive: undefined,
     /** @type {(()=>void)|undefined} */ rerender: undefined,
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string}, opts?:{replan?:boolean})=>void)|undefined} */ setPlanInput: undefined,
-    logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
+    logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, reviewLineOf: reviewLineOf, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
       planListHtml: planListHtml, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
-      cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss }
+      cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss,
+      runLoadCheck: runLoadCheck, loadCheckHtml: loadCheckHtml, acceptLoadCheck: acceptLoadCheck, dismissLoadCheck: dismissLoadCheck,
+      sharedDeviceAt: sharedDeviceAt, sharedDeviceHint: sharedDeviceHint,
+      nlContextOf: nlContextOf, nlOpId: nlOpId, nlClassDe: nlClassDe, nlHandleEnv: nlHandleEnv, nlResultHtml: nlResultHtml, applyNlLocal: applyNlLocal, NL_UNAVAILABLE: NL_UNAVAILABLE }
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcRunner;

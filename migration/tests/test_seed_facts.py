@@ -78,5 +78,35 @@ class TestDocumentedFactsAreSeeded(unittest.TestCase):
         self.assertTrue(fact_problems(gone, {}, self.loader))
 
 
+def load_share_problems(rows):
+    """D142: Load_Share must be own|shared; shared only with an Equipment_ID (never inferred, never set without the confirmation tap)."""
+    out = []
+    for r in rows:
+        ls = (r.get("Load_Share") or "own").strip().lower()
+        if ls not in ("own", "shared"):
+            out.append("%s/%s: Load_Share=%r" % (r.get("Gym_ID"), r.get("Generic_Name"), ls))
+        elif ls == "shared" and not (r.get("Equipment_ID") or "").strip():
+            out.append("%s/%s: Load_Share=shared without Equipment_ID" % (r.get("Gym_ID"), r.get("Generic_Name")))
+    return out
+
+
+class TestLoadShareSeed(unittest.TestCase):
+    """E-9 (D142): shared links are a USER decision, never seeded. Seed rows default to own; `shared` requires an Equipment_ID."""
+
+    def test_no_shared_link_is_seeded_and_all_rows_carry_own(self):
+        rows = ih.gym_equipment_rows()
+        self.assertTrue(rows, "no GymEquipment rows read - guard would be vacuous")
+        self.assertEqual(load_share_problems(rows), [])
+        self.assertFalse(any(r["Load_Share"] == "shared" for r in rows), "a seeded shared link would pre-empt the user decision (D142)")
+
+    def test_guard_detects_inferred_shared(self):
+        bad = [{"Gym_ID": "GYM_x", "Generic_Name": "Butterfly", "Equipment_ID": "", "Load_Share": "shared"},
+               {"Gym_ID": "GYM_x", "Generic_Name": "Rack", "Equipment_ID": "EQ_gym80_1", "Load_Share": "gemeinsam"}]
+        self.assertEqual(len(load_share_problems(bad)), 2)
+        ok = [{"Gym_ID": "GYM_x", "Generic_Name": "Butterfly", "Equipment_ID": "", "Load_Share": "own"}]
+        self.assertEqual(load_share_problems(ok), [])
+
+
+
 if __name__ == "__main__":
     unittest.main()

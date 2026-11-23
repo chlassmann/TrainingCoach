@@ -458,6 +458,110 @@ var AgentsCore = (function () {
    * appendProposal(row), getProposal(id), updateProposal(id, patch), enqueueJob(type, params, opId)->{ok}, nowIso()}.
    * @param {any} job @param {any} env @returns {{ok:true, resultRef:string, proposalId?:string}|{ok:false, error:string, permanent:boolean}}
    */
+  /** E-7 D133: AG-11 post-session review schema. Findings are proposals only (D134) — never direct writes. */
+  var POST_REVIEW_SCHEMA = {
+    type: 'object',
+    required: ['findings'],
+    properties: {
+      findings: {
+        type: 'array', maxItems: 3, // spec: max 3 findings per session (noise guard)
+        items: {
+          type: 'object',
+          required: ['type', 'severity', 'text_de'],
+          properties: {
+            type: { type: 'string', enum: ['skip', 'substitution', 'rir_outlier', 'new_device', 'deviation', 'over_time', 'volume', 'safety', 'other'] },
+            severity: { type: 'string', enum: ['info', 'hint', 'warning'] },
+            text_de: { type: 'string', maxLength: 400 },
+            suggested_change: {
+              type: 'object',
+              properties: {
+                kind: { type: 'string', enum: ['horizon_adjust', 'preference', 'calibration_note', 'none'] },
+                detail: { type: 'string', maxLength: 300 }
+              }
+            }
+          }
+        }
+      }
+    }
+  };
+  var TASK_POST_REVIEW = 'AG-11';
+
+  /** @param {any} factsJson compact code facts (ReviewFactsCore) @returns {{role:string, content:string}[]} */
+  function buildPostReviewMessages(factsJson) {
+    return [
+      { role: 'system', content: 'Du bist der Nach-Einheit-Reviewer des Trainingscoach. Bewerte AUSSCHLIESSLICH die übergebenen Code-Fakten einer beendeten Trainingseinheit. Antworte nur mit JSON nach Schema (max 3 findings). Keine medizinische Beratung; bei safety-Fakten nur den Code-Hinweis bestätigen. suggested_change nur, wenn eine konkrete, konservative Änderung sinnvoll ist (horizon_adjust = andere Satzzahl/Woche, preference = Regel, calibration_note = Kalibrierung), sonst kind none.' },
+      { role: 'user', content: 'Fakten der Einheit (JSON):\n' + JSON.stringify(factsJson) }
+    ];
+  }
+
+  /**
+   * E-7 post_review executor: code facts first (ReviewFactsCore); empty facts -> short-circuit (no LLM call, 0 EUR, one
+   * read-only report proposal "Keine Auffälligkeiten" so D141 notify still fires). Otherwise one AG-11 call over the compact
+   * facts JSON; findings become review_finding proposals (D134: proposals only, applied via decideProposal). Safety keyword
+   * hits are prepended as CODE-ONLY text (never LLM-worded). Dedupe against open review_finding proposals (same type + detail).
+   * @param {any} job @param {any} env @returns {any}
+   */
+  function executePostReview(job, env) {
+    var fail = function (/** @type {string} */ code, /** @type {string} */ msg) { return { ok: /** @type {false} */ (false), error: code + ': ' + msg, permanent: PERMANENT.indexOf(code) >= 0 }; };
+    var rf = extApi('ReviewFactsCore', './review_facts_core.js');
+    if (!rf) return fail('NOT_CONFIGURED', 'ReviewFactsCore fehlt.');
+    /** @type {any} */ var params;
+    try { params = JSON.parse(String(job.Params_Json || '{}')); } catch { return fail('BAD_INPUT', 'Params_Json ist kein JSON'); }
+    var sessionId = String(params.sessionId || '');
+    if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(sessionId)) return fail('BAD_INPUT', 'sessionId ungültig.');
+    var input;
+    try { input = env.loadPostReviewInput(params); } catch (e) { return fail('ERROR', 'Review-Daten konnten nicht gelesen werden: ' + String(e && /** @type {Error} */ (e).message || e).slice(0, 120)); }
+    var facts = rf.collectFacts(input);
+    var nowIso = env.nowIso();
+    if (!facts.hasFindings) {
+      // D141: "Keine Auffälligkeiten" is notified too — read-only report proposal (banner/inbox), mail via the tick hook
+      var row = proposalRow(job, { kind: 'report', payload: { sessionId: sessionId, facts: facts.factsJson, findings: [] }, validation: { review: { state: 'done' }, facts: facts.factsJson }, summary_de: 'Auswertung ' + facts.date + ' (' + facts.sessionId + '): Keine Auffälligkeiten.' }, nowIso);
+      env.appendProposal(row);
+      return { ok: true, resultRef: row.Proposal_ID, proposalId: row.Proposal_ID, findings: 0, llm: false };
+    }
+    var call = env.llmCall({
+      task: TASK_POST_REVIEW, messages: buildPostReviewMessages(facts.factsJson),
+      schema: { name: 'post_review', schema: POST_REVIEW_SCHEMA }, jobId: String(job.Job_ID), opId: String(job.Op_ID), sync: false, maxTotalMs: 45000
+    });
+    if (!call || !call.ok) return fail('LLM_FAIL', 'Review-Call fehlgeschlagen: ' + String(call && call.code || 'ERROR'));
+    // cap at 3 BEFORE schema validation (maxItems), then validate the capped answer
+    if (call.parsed && Array.isArray(call.parsed.findings)) call.parsed.findings = call.parsed.findings.slice(0, 3);
+    var errs = validateSchema(POST_REVIEW_SCHEMA, call.parsed);
+    if (errs.length) return fail('SCHEMA_FAIL', 'Review-Antwort ungültig: ' + errs.slice(0, 3).join('; '));
+    /** @type {any[]} */ var findings = (call.parsed && Array.isArray(call.parsed.findings)) ? call.parsed.findings : [];
+    // dedupe against open review_finding proposals (same type + detail)
+    var open = typeof env.listPendingReviewFindings === 'function' ? env.listPendingReviewFindings() : [];
+    /** @type {Record<string, boolean>} */ var openKeys = {};
+    open.forEach(function (/** @type {any} */ p) {
+      try { var pl = JSON.parse(String(p.Payload_Json || '{}')); openKeys[String(pl.finding && pl.finding.type || '') + '|' + String(pl.finding && pl.finding.detail || '')] = true; } catch { /* unreadable row: not a dedupe key */ }
+    });
+    findings = findings.filter(function (f) {
+      var key = String(f.type || '') + '|' + String(f.suggested_change && f.suggested_change.detail || '');
+      return !openKeys[key];
+    }).slice(0, 3);
+    var safety = rf.safetyText(facts.safetyHits);
+    /** @type {string[]} */ var proposals = [];
+    findings.forEach(function (f, i) {
+      var sc = f.suggested_change && ['horizon_adjust', 'preference', 'calibration_note'].indexOf(String(f.suggested_change.kind)) >= 0 ? { kind: String(f.suggested_change.kind), detail: String(f.suggested_change.detail || '') } : { kind: 'none' };
+      var row = proposalRow(job, {
+        kind: 'review_finding',
+        payload: { sessionId: sessionId, finding: { type: String(f.type || 'other'), severity: String(f.severity || 'info'), text_de: String(f.text_de || '').slice(0, 400), detail: sc.detail }, suggested_change: sc, safety_text: i === 0 ? safety : '', evidence: facts.factsJson },
+        validation: { review: { state: 'done' }, applyable: sc.kind !== 'none' },
+        summary_de: (safety && i === 0 ? safety + ' ' : '') + String(f.text_de || '').slice(0, 200)
+      }, nowIso);
+      row.Proposal_ID = proposalIdFor(String(job.Job_ID)) + '_' + (i + 1); // deterministic per finding: retry after lost lease finds the row
+      env.appendProposal(row);
+      proposals.push(row.Proposal_ID);
+    });
+    if (!proposals.length) { // all findings deduped away: still one report line so the session shows as reviewed (D141)
+      var rrow = proposalRow(job, { kind: 'report', payload: { sessionId: sessionId, facts: facts.factsJson, findings: findings }, validation: { review: { state: 'done' } }, summary_de: 'Auswertung ' + facts.date + ' (' + facts.sessionId + '): ' + (safety || 'Keine neuen Auffälligkeiten.') }, nowIso);
+      env.appendProposal(rrow);
+      return { ok: true, resultRef: rrow.Proposal_ID, proposalId: rrow.Proposal_ID, findings: 0, llm: true };
+    }
+    return { ok: true, resultRef: proposals[0], proposalIds: proposals, findings: proposals.length, llm: true };
+  }
+
+  /** @param {any} job @param {any} env @returns {any} */
   function executeJob(job, env) {
     var fail = function (/** @type {string} */ code, /** @type {string} */ msg) { return { ok: /** @type {false} */ (false), error: code + ': ' + msg, permanent: PERMANENT.indexOf(code) >= 0 }; };
     var rc = ReviewApi();
@@ -469,6 +573,7 @@ var AgentsCore = (function () {
     if (job.Type === 'log_parse' && !env.logparse) return { ok: false, error: 'NOT_CONFIGURED: Log-Parser-Umgebung fehlt (env.logparse).', permanent: true };
     if (job.Type === 'research_run') return /** @type {any} */ (extApi('ResearchCore', './research_core.js')).executeJob(job, Object.assign({}, env.research, { llmCall: env.llmCall, enqueueJob: env.enqueueJob, findProposalByJob: env.findProposalByJob, appendProposal: env.appendProposal, nowIso: env.nowIso, proposalRow: proposalRow, validateSchema: validateSchema }), PERMANENT); // MIG-42
     if (job.Type === 'log_parse') return /** @type {any} */ (extApi('LogparseCore', './logparse_core.js')).executeJob(job, Object.assign({}, env.logparse, { llmCall: env.llmCall, findProposalByJob: env.findProposalByJob, appendProposal: env.appendProposal, nowIso: env.nowIso, proposalRow: proposalRow, validateSchema: validateSchema }), PERMANENT); // MIG-42 AG-08
+    if (job.Type === 'post_review') return executePostReview(job, env); // E-7 D133/D134
     if (job.Type !== 'daily_plan' && job.Type !== 'horizon_update' && job.Type !== 'weekly_review') return fail('NOT_IMPLEMENTED', 'Job-Typ ' + job.Type + ' ist in MIG-41 nicht vorgesehen.');
     var existing = env.findProposalByJob(String(job.Job_ID));
     if (existing) { // retry after a lost lease: no second proposal, no second LLM call; a review enqueue that failed last time is re-attempted (idempotent by opId)
@@ -550,7 +655,7 @@ var AgentsCore = (function () {
   return {
     TASK_DAILY: TASK_DAILY, PROMPT_ID: PROMPT_ID, PROMPT_VERSION: PROMPT_VERSION, SCHEMA_V: SCHEMA_V, DAILY_SCHEMA: DAILY_SCHEMA, HORIZON_SCHEMA: HORIZON_SCHEMA, MAX_REPAIRS: MAX_REPAIRS, PERMANENT: PERMANENT, JOB_DEADLINE_MS: JOB_DEADLINE_MS, deadlineCall: deadlineCall,
     buildExerciseMap: buildExerciseMap, assembleDailyInput: assembleDailyInput, buildDailyMessages: buildDailyMessages, toDraft: toDraft, validateDraft: validateDraft, labelDe: labelDe,
-    parseGate: parseGate, gateBlocked: gateBlocked, runDailyPlan: runDailyPlan, runPlanner: runPlanner, assembleHorizonInput: assembleHorizonInput, buildHorizonMessages: buildHorizonMessages, validateHorizon: validateHorizon, proposalIdFor: proposalIdFor, proposalRow: proposalRow, executeJob: executeJob, tick: tick
+    parseGate: parseGate, POST_REVIEW_SCHEMA: POST_REVIEW_SCHEMA, buildPostReviewMessages: buildPostReviewMessages, executePostReview: executePostReview, gateBlocked: gateBlocked, runDailyPlan: runDailyPlan, runPlanner: runPlanner, assembleHorizonInput: assembleHorizonInput, buildHorizonMessages: buildHorizonMessages, validateHorizon: validateHorizon, proposalIdFor: proposalIdFor, proposalRow: proposalRow, executeJob: executeJob, tick: tick
   };
 })();
 

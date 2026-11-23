@@ -16,7 +16,7 @@ var TcScreens = (function () {
   var LS_BODY = 'tc.screens.body.v1';
   var LS_READY = 'tc.screens.readiness.v1';
   var LS_TAB = 'tc.screens.tab.v1';
-  var TABS = [['heute', 'Heute'], ['woche', 'Woche'], ['koerper', 'Körper'], ['einst', 'Einstellungen']];
+  var TABS = [['heute', 'Heute'], ['woche', 'Woche'], ['ausblick', 'Ausblick'], ['koerper', 'Körper'], ['einst', 'Einstellungen']];
   var DAY_LABELS = ['Fr', 'Sa', 'So', 'Mo', 'Di', 'Mi', 'Do'];
   var MS_PER_DAY = 86400000;
   var BODY_DUE_DAYS = 8; // CLAUDE.md: "bodycheck meldet, wenn das Paket > 8 Tage fehlt"
@@ -60,13 +60,39 @@ var TcScreens = (function () {
   }
 
   var LS_DONE = 'tc_done_decisions';
-  var KIND_DE = { daily_plan: 'Tagesplan', horizon: 'Horizont', deload: 'Deload', report: 'Wochenreview' };
+  // E-9 Wave 2: gym device pages (GymEquipment link rows as views from api_listGymDevices/api_deviceContext)
+  var PRESENT_DE = /** @type {Record<string,string>} */ ({ yes: 'Ja', no: 'Nein', unknown: 'Unbekannt' });
+  /** @param {string} p @returns {string} German Present chip */
+  function presentDe(p) { return PRESENT_DE[p] || 'Unbekannt'; }
+  /** @param {any[]} links link views @param {string} gymId @returns {any[]} the link rows of one gym */
+  function gymLinkRows(links, gymId) { return (links || []).filter(function (l) { return String(l.gymId) === gymId; }); }
+  /** @param {any[]} links link views @param {string} equipmentId @returns {number} distinct gyms with this device linked (Present=yes) — >= 2 drives the share confirmation (spec step 4) */
+  function linkCountFor(links, equipmentId) {
+    if (!equipmentId) return 0; // generic rows (no Equipment_ID) never trigger sharing (D142)
+    /** @type {Record<string, boolean>} */ var s = {};
+    (links || []).forEach(function (l) { if (l && l.equipmentId === equipmentId && l.present === 'yes' && l.gymId) s[l.gymId] = true; });
+    return Object.keys(s).length;
+  }
+  var KIND_DE = { daily_plan: 'Tagesplan', horizon: 'Horizont', deload: 'Deload', report: 'Wochenreview', preference: 'Regel-Vorschlag', session_edit: 'Änderung der Einheit', review_finding: 'Hinweis aus dem Review' };
+  var DECISION_DE = { accept: 'Übernehmen', defer: 'Später', decline: 'Verwerfen' };
+  var DECIDE_ERR_DE = { STALE_REV: 'Der Vorschlag wurde inzwischen geändert. Liste neu geladen, bitte erneut entscheiden.', APPLY_UNAVAILABLE: 'Dieser Vorschlag kann hier noch nicht übernommen werden. Du kannst ihn verwerfen oder später ansehen.', CONFLICT: 'Der Vorschlag ist schon entschieden.', VALIDATION: 'Der Vorschlag ist ungültig und wurde nicht übernommen.', LOCK_BUSY: 'Gerade beschäftigt, bitte gleich nochmal tippen.' };
+  /** FN-13: buttons of one inbox item (server item.decide drives it; the order is always accept, defer, decline). @param {any} it @returns {{decision:string,label:string}[]} */
+  function decisionButtons(it) {
+    var d = it && Array.isArray(it.decide) ? it.decide : [];
+    return ['accept', 'defer', 'decline'].filter(function (x) { return d.indexOf(x) >= 0; }).map(function (x) { return { decision: x, label: /** @type {Record<string,string>} */ (DECISION_DE)[x] }; });
+  }
+  /** @param {any} env decideProposal envelope @returns {string} German status line */
+  function decideMessage(env) {
+    if (env && env.ok && env.data) { var s = env.data.status; return s === 'accepted' || s === 'accepted_needs_release' ? 'Übernommen.' : s === 'deferred' ? 'Auf später verschoben.' : s === 'declined' ? 'Verworfen.' : 'Erledigt.'; }
+    var c = env && env.err && env.err.code;
+    return (c && /** @type {Record<string,string>} */ (DECIDE_ERR_DE)[c]) || 'Entscheidung konnte nicht gespeichert werden.';
+  }
   var SEVERITY_DE = { blocker: 'Blocker', major: 'Wichtig', minor: 'Hinweis' };
   var REC_DE = { volume_add: 'Volumen erhöhen', rotate_isolation: 'Isolation wechseln', deload_ask: 'Deload erwägen', nutrition: 'Ernährung', ask_user: 'Rückfrage' };
 
   /**
    * MIG-43: German view model of one inbox item (server ReviewCore.inboxView). Pure; raw enum values never reach the screen.
-   * Review (AG-03) states not_needed|queued|done|skipped_hard_fail, verdict accept|revise|reject; the inbox is read-only (no accept action);
+   * Review (AG-03) states not_needed|queued|done|skipped_hard_fail, verdict accept|revise|reject; the inbox shows decision buttons from item.decide (FN-13), never accept for a reject;
    * a report (Kind report, D82) is read-only. @param {any} it @returns {{title:string, summary:string, reviewLine:string, reviewNote:string, findings:string[], replanLine:string, acceptLine:string, warnings:string[], reportLines:string[]}}
    */
   function inboxModel(it) {
@@ -89,7 +115,7 @@ var TcScreens = (function () {
     });
     var replanLine = '';
     if (it.replan) replanLine = it.replan === 'running' ? 'Neuer Plan wird erstellt …' : it.replan === 'done' ? 'Neuer Plan liegt bereit (siehe neuester Vorschlag).' : it.replan === 'failed' ? 'Neuer Plan konnte nicht erstellt werden.' : 'Neuer Plan wird eingeplant …';
-    var acceptLine = it.readOnly ? 'Nur zur Ansicht – es gibt nichts zu übernehmen.' : ''; // the inbox is read-only: no accept action exists, so no accept wording
+    var acceptLine = it.readOnly ? 'Nur zur Ansicht – es gibt nichts zu übernehmen.' : ''; // report: nothing to accept
     var reportLines = [];
     if (rep) {
       (rep.highlights || []).forEach(function (/** @type {string} */ x) { reportLines.push(x); });
@@ -307,8 +333,8 @@ var TcScreens = (function () {
   function gymKey() { var g = /** @type {any} */ (globalThis); return String((g.TcRunner || require('./runner.js')).GYM_KEY); }
   /** @returns {any} the shared picker/catalogue module (global in the browser, require under Node) */
   function picker() { var g = /** @type {any} */ (globalThis); return g.TcPicker || require('./picker.js'); }
-  /** @returns {any} the display settings module (global in the browser, require under Node) */
   function settingsRef() { var g = /** @type {any} */ (globalThis); return g.TcSettings || require('./settings.js'); }
+  function outlookRef() { var g = /** @type {any} */ (globalThis); return g.TcOutlook || require('./outlook.js'); }
   /** Catalogue type key (pull, push, legsa, upper, fullbody, other) -> the RETRO_TYPES value the session_start carries, '' when none. @param {string} key @returns {string} */
   function retroTypeOf(key) {
     var k = picker().typeKey(key);
@@ -462,8 +488,8 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string}} */
-    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '' };
+    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string, einst:any, einstSeq:number}} */
+    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '', einst: null, einstSeq: 0 };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
     /** @param {string} k @returns {any} */
@@ -511,7 +537,7 @@ var TcScreens = (function () {
         } else st.bodyErr = (env && env.err && env.err.msg) || 'Körperdaten konnten nicht geladen werden.';
       }, function () { if (seq === seqBody && ws === weekStart()) st.bodyErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'koerper' || st.tab === 'heute') render(); });
     }
-    /** MIG-43: pending proposals (read-only inbox) for the Woche tab. @returns {Promise<void>} */
+    /** MIG-43/FN-13: pending and deferred proposals for the Woche tab. @returns {Promise<void>} */
     function loadInbox() {
       st.inboxErr = '';
       var seq = ++seqInbox;
@@ -519,7 +545,17 @@ var TcScreens = (function () {
         if (seq !== seqInbox) return; // P5: an older answer never replaces a newer one
         if (env && env.ok && env.data) { st.inbox = env.data.items || []; st.inboxAt = new Date().toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); ctx.lsSet(LS_INBOX, JSON.stringify({ at: st.inboxAt, items: st.inbox })); }
         else st.inboxErr = (env && env.err && env.err.msg) || 'Vorschläge konnten nicht geladen werden.';
-      }, function () { if (seq !== seqInbox) return; st.inboxErr = st.inbox ? 'Vorschläge: keine Verbindung, Zwischenspeicher' + (st.inboxAt ? ' von ' + st.inboxAt : '') + '.' : 'Vorschläge: keine Verbindung.'; }).then(function () { if (st.tab === 'woche') render(); });
+      }, function () { if (seq !== seqInbox) return; st.inboxErr = st.inbox ? 'Vorschläge: keine Verbindung, Zwischenspeicher' + (st.inboxAt ? ' von ' + st.inboxAt : '') + '.' : 'Vorschläge: keine Verbindung.'; }).then(function () { if (st.tab === 'woche' || st.tab === 'heute') render(); });
+    }
+    /** FN-13: send one decision (online only: a decision needs the current Rev), then reload the list. @param {any} it @param {string} decision */
+    function decideItem(it, decision) {
+      if (st.decideBusy) return;
+      st.decideBusy = it.id; st.decideLast = ''; render();
+      var opId = 'dec-' + decision + '-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the proposal id (server accepts 8-64 chars)
+      ctx.call('api_decideProposal', opId, it.id, decision, it.rev).then(function (/** @type {any} */ env) {
+        st.decideLast = decideMessage(env);
+        return loadInbox();
+      }, function () { st.decideLast = 'Keine Verbindung: Entscheidung nicht gespeichert.'; }).then(function () { st.decideBusy = ''; render(); });
     }
     /** @returns {any|null} Woche data to show: server copy, else bootstrap fallback */
     var weekData = function () { return st.week || weekFromBootstrap(ctx.bootstrap(), weekStart()); };
@@ -570,6 +606,14 @@ var TcScreens = (function () {
       var sess = boot && boot.session;
       var kids = [];
       kids.push(h('p', { style: 'margin:0 0 8px;font-weight:600;' }, 'Heute, ' + deDate(today())));
+      // E-7 D141 badge: open post-review findings get a banner on Heute; a clean report gets a one-liner
+      var revItems = (st.inbox || []).filter(function (/** @type {any} */ it) {
+        return it.kind === 'review_finding' && !it.readOnly && String(it.status || 'pending') === 'pending';
+      });
+      var reports = (st.inbox || []).filter(function (/** @type {any} */ it) { return it.kind === 'report' && it.report; });
+      if (revItems.length) kids.push(h('div', { role: 'status', style: 'background:#e8f0e8;border:1px solid var(--ok);border-radius:8px;padding:8px 10px;margin:0 0 8px;' },
+        [h('span', null, 'Auswertung der letzten Einheit: ' + revItems.length + ' offener Befund' + (revItems.length > 1 ? 'e' : '') + '. '), h('button', { type: 'button', style: BTN, onclick: function () { setTab('woche'); } }, 'Ansehen')]));
+      else if (reports.length) kids.push(note('Auswertung der letzten Einheit: keine Auffälligkeiten. Details in der Woche.'));
       // plan of the day
       if (sess && (sess.exercises || sess.sessionType || sess.name)) {
         var ex = Array.isArray(sess.exercises) ? sess.exercises : [];
@@ -655,14 +699,15 @@ var TcScreens = (function () {
 
     // ---- Woche ----
 
-    /** MIG-43: the proposal inbox card(s) of the Woche tab. Read-only: accepting/declining is not offered here (a reject and a report never are). @returns {Array<any>} */
+    /** MIG-43: the proposal inbox card(s) of the Woche tab. Buttons come from item.decide (server): reject/report never offer accept. @returns {Array<any>} */
     function inboxCards() {
       var kids = [];
       if (st.inboxErr) kids.push(note(st.inboxErr, 'var(--bad)'));
       var items = st.inbox || [];
-      if (!items.length) { if (st.inboxErr) kids.push(card('Handlungsbedarf', [note('Unbekannt: Die Vorschläge konnten nicht geladen werden.')])); return kids; }
+      if (!items.length) { if (st.decideLast) kids.push(h('p', { style: 'margin:6px 0;font-weight:600;color:#1a4fa0;', role: 'status' }, st.decideLast)); if (st.inboxErr) kids.push(card('Handlungsbedarf', [note('Unbekannt: Die Vorschläge konnten nicht geladen werden.')])); return kids; }
       var doneRaw = lsJson(LS_DONE); var done = /** @type {string[]} */ (Array.isArray(doneRaw) ? doneRaw : []);
       var acts = inboxActions(items, done);
+      if (st.decideLast) kids.push(h('p', { style: 'margin:6px 0;font-weight:600;color:#1a4fa0;', role: 'status' }, st.decideLast)); // the decided item has left the list: the answer is shown above it
       kids.push(card('Handlungsbedarf', acts.length ? acts.map(function (a) {
         return h('div', { style: 'display:flex;gap:8px;align-items:center;justify-content:space-between;margin:4px 0;' }, [h('span', { style: 'font-weight:600;color:var(--warn);' }, a.text),
           a.key ? h('button', { type: 'button', style: BTN, 'aria-label': 'Als erledigt markieren', onclick: function () { done.push(/** @type {string} */ (a.key)); try { ctx.lsSet(LS_DONE, JSON.stringify(done.slice(-50))); } catch { /* storage blocked: hidden until the next reload */ } render(); } }, 'Erledigt') : null]);
@@ -678,7 +723,11 @@ var TcScreens = (function () {
           m.warnings.map(function (/** @type {string} */ w) { return note(w, 'var(--warn)'); }),
           [m.replanLine ? note(m.replanLine, 'var(--info)') : null],
           m.reportLines.map(function (/** @type {string} */ l) { return h('p', { style: 'margin:4px 0;' }, l); }),
-          [m.acceptLine ? note(m.acceptLine) : null]));
+          [m.acceptLine ? note(m.acceptLine) : null],
+          [it.deferred ? note('Auf später verschoben.') : null],
+          [decisionButtons(it).length ? h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;' }, decisionButtons(it).map(function (b) {
+            return h('button', { type: 'button', style: BTN, disabled: st.decideBusy ? true : null, 'aria-label': b.label + ': ' + m.title, onclick: function () { decideItem(it, b.decision); } }, b.label);
+          })) : null]));
       });
       // history of plans/checks is detail, not the week: collapsed by default
       kids.push(h('details', { style: CARD, open: st.inboxOpen || null, ontoggle: function (/** @type {any} */ ev) { st.inboxOpen = !!(ev && ev.target && ev.target.open); } }, [h('summary', { style: 'min-height:44px;font-weight:700;cursor:pointer;' }, 'Vorschläge und Prüfungen (' + items.length + ') – Details')].concat(list)));
@@ -894,7 +943,7 @@ var TcScreens = (function () {
         h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:6px 0;' }, [dateBox, box('Dauer (Min., optional)', 'min', 'numeric', 90)]),
         h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin:6px 0;' }, [
           dd('Einheitstyp', RETRO_TYPES.map(function (t) { return /** @type {[string,string]} */ ([t[0], t[1]]); }), f.type, function (v) { f.type = v; f.typeTouched = true; autoPrefill(f); render(); }),
-          dd('Gym', gyms.map(function (g) { return /** @type {[string,string]} */ ([g.id, g.label]); }).concat([/** @type {[string,string]} */ (['__other', 'Anderes Gym'])]), f.gym, function (v) { f.gym = v; if (v !== '__other') autoPrefill(f); render(); })]),
+          dd('Gym', gyms.map(function (/** @type {any} */ g) { return /** @type {[string,string]} */ ([g.id, g.label]); }).concat([/** @type {[string,string]} */ (['__other', 'Anderes Gym'])]), f.gym, function (v) { f.gym = v; if (v !== '__other') autoPrefill(f); render(); })]),
         f.gym === '__other' ? h('div', { style: 'margin:0 0 8px;' }, [box('Gym-ID', 'gymOther', 'text', 200)]) : null];
       f.exs.forEach(function (/** @type {any} */ ex, /** @type {number} */ xi) {
         var alias = /** @type {any} */ (ctx.bootstrap()) && /** @type {any} */ (ctx.bootstrap()).exerciseAlias;
@@ -1135,7 +1184,41 @@ var TcScreens = (function () {
       render();
     }
 
-    // ---- Einstellungen (minimal + E-8 Darstellung, D136: display slice of the E-branch settings screen) ----
+    // ---- Einstellungen (E-8 part 1, D146: Darstellung + Trigger; routing editor E-8b deferred per D144) ----
+    /** Read the trigger Config keys (seq-guarded like the other reads). */
+    function loadSettings() {
+      var seq = ++st.einstSeq;
+      if (!st.einst) st.einst = { display: settingsRef().loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null };
+      return ctx.call('api_getSettings').then(function (/** @type {any} */ env) {
+        if (seq !== st.einstSeq || !st.einst) return;
+        if (env && env.ok && env.data) { st.einst.cfg = env.data.config || {}; st.einst.cfgErr = ''; }
+        else st.einst.cfgErr = (env && env.err && env.err.msg) || 'Einstellungen konnten nicht geladen werden.';
+      }, function () { if (seq === st.einstSeq && st.einst) st.einst.cfgErr = 'Keine Verbindung.'; }).then(function () { if (st.tab === 'einst') render(); });
+    }
+    /** One Config key per call (server: one write per call); opId makes it idempotent; stale Rev reloads the list instead of overwriting. @param {string} key @param {any} value */
+    function saveConfigKey(key, value) {
+      var E = st.einst;
+      var cur = E.cfg && E.cfg[key];
+      var baseRev = cur && typeof cur.rev === 'number' ? cur.rev : 0;
+      E.saveBusy[key] = true; E.msg = ''; render();
+      var opId = 'cfg-' + key + '-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+      ctx.call('api_saveConfig', opId, key, value, baseRev).then(function (/** @type {any} */ env) {
+        if (env && env.ok && env.data) {
+          E.cfg = E.cfg || {};
+          var old = E.cfg[key] || {};
+          E.cfg[key] = { value: String(env.data.value), rev: env.data.rev, type: old.type || '', description: old.description || '' };
+          delete E.draft[key];
+          E.msg = 'Gespeichert.';
+        } else if (env && env.err && env.err.code === 'STALE_REV') {
+          E.msg = 'Der Wert wurde inzwischen geändert — neu geladen.';
+          delete E.draft[key];
+          loadSettings();
+        } else {
+          E.msg = (env && env.err && env.err.msg) || 'Speichern fehlgeschlagen.';
+          delete E.draft[key]; // hard error: fall back to the server value
+        }
+      }, function () { E.msg = 'Keine Verbindung: nicht gespeichert.'; }).then(function () { delete E.saveBusy[key]; render(); });
+    }
     function renderEinst() {
       var boot = /** @type {any} */ (ctx.bootstrap());
       var rejected = ctx.queue && ctx.queue.rejected ? ctx.queue.rejected() : [];
@@ -1144,7 +1227,15 @@ var TcScreens = (function () {
       var row = function (k, v) { return h('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:8px;min-height:32px;' }, [h('span', { style: MUTED }, k), h('span', { class: 'tc-version-value', style: 'text-align:right;' }, v == null || v === '' ? '–' : String(v))]); }; // D126: scoped class instead of word-break:break-all
       var p = (boot && boot.params) || {};
       var TS = settingsRef();
-      var disp = TS.loadDisplay(ctx.lsGet); // display settings are persisted on every pick, so a fresh read always reflects the current choice
+      if (!st.einst) st.einst = { display: TS.loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null };
+      var E = st.einst;
+      if (E.gyms && E.gyms.view) return renderGyms(); // E-9 Wave 2: a gym sub-page (list/gym/picker/add) replaces the Einstellungen cards
+      /** draft wins over the server value (drafts survive re-render, pitfall "Eingabe geht beim Neuzeichnen verloren") @param {string} key @param {string} def @returns {string} */
+      var curVal = function (key, def) {
+        if (E.draft && key in E.draft) return E.draft[key];
+        var c = E.cfg && E.cfg[key];
+        return c && c.value !== undefined && c.value !== null && c.value !== '' ? c.value : def;
+      };
       /** @param {string} label @param {string[]} vals @param {string} cur @param {Record<string,string>} de @param {(v:string)=>void} onPick */
       var chipRow = function (label, vals, cur, de, onPick) {
         return h('div', { style: 'margin:0 0 10px;' }, [
@@ -1157,10 +1248,63 @@ var TcScreens = (function () {
       var kids = [];
       // Card 1: Darstellung (per device, localStorage only — D136, no server call)
       kids.push(card('Darstellung', [
-        chipRow('Design', TS.THEMES, disp.theme, TS.THEME_DE, function (v) { TS.applyDisplay(ctx, Object.assign({}, disp, { theme: v })); render(); }),
-        chipRow('Schriftgröße', TS.SIZES, disp.size, TS.SIZE_DE, function (v) { TS.applyDisplay(ctx, Object.assign({}, disp, { size: v })); render(); }),
-        chipRow('Schaltflächen', TS.BUTTONS, disp.buttons, TS.BUTTONS_DE, function (v) { TS.applyDisplay(ctx, Object.assign({}, disp, { buttons: v })); render(); }),
+        chipRow('Design', TS.THEMES, E.display.theme, TS.THEME_DE, function (v) { E.display = Object.assign({}, E.display, { theme: v }); TS.applyDisplay(ctx, E.display); render(); }),
+        chipRow('Schriftgröße', TS.SIZES, E.display.size, TS.SIZE_DE, function (v) { E.display = Object.assign({}, E.display, { size: v }); TS.applyDisplay(ctx, E.display); render(); }),
+        chipRow('Schaltflächen', TS.BUTTONS, E.display.buttons, TS.BUTTONS_DE, function (v) { E.display = Object.assign({}, E.display, { buttons: v }); TS.applyDisplay(ctx, E.display); render(); }),
         note('Gilt nur für dieses Gerät (lokal gespeichert, ohne Server-Aufruf).')
+      ]));
+      // Card 2: Trigger (Config keys, one server write per change)
+      /** @type {any[]} */ var trig = [];
+      if (!E.cfg && !E.cfgErr) trig.push(note('Lade …'));
+      else if (E.cfgErr) trig.push(note(E.cfgErr, 'var(--bad)'));
+      else TS.TRIGGER_UI.forEach(function (/** @type {any} */ t) {
+        var val = curVal(t.key, t.def);
+        if (t.kind === 'bool') {
+          var on = TS.boolOf(val);
+          trig.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:48px;' }, [
+            h('span', null, t.label),
+            h('button', { type: 'button', style: BTN, 'aria-pressed': on ? 'true' : null, 'aria-label': t.label + ' umschalten', disabled: !!E.saveBusy[t.key],
+              onclick: function () { var nv = !on; E.draft[t.key] = nv ? 'TRUE' : 'FALSE'; render(); saveConfigKey(t.key, nv); } }, TS.boolDe(on))
+          ]));
+        } else if (t.kind === 'int') {
+          var opts = [];
+          for (var d = t.min; d <= t.max; d++) opts.push(h('option', { value: String(d) }, String(d)));
+          trig.push(h('label', { style: 'display:block;margin:0 0 8px;' }, [
+            h('span', { style: MUTED + 'display:block;margin:0 0 4px;' }, t.label),
+            h('select', { class: 'fld', 'aria-label': t.label, disabled: !!E.saveBusy[t.key], onchange: function (/** @type {any} */ ev) { var v = String(ev.target.value); E.draft[t.key] = v; render(); saveConfigKey(t.key, v); } }, opts)
+          ]));
+          // set the current value on the select after build (fake DOM has no selectedIndex logic)
+          var sel = trig[trig.length - 1].children[1];
+          sel.value = String(val);
+        } else if (t.kind === 'enum') {
+          var curE = curVal(t.key, t.def);
+          trig.push(h('div', { style: 'margin:0 0 8px;' }, [h('div', { style: MUTED + 'margin:0 0 4px;' }, t.label),
+            h('select', { style: 'min-height:44px;', disabled: !!E.saveBusy[t.key], onchange: function (/** @type {any} */ ev) { var v = ev.target.value; E.draft[t.key] = v; render(); saveConfigKey(t.key, v); } },
+              t.values.map(function (/** @type {any} */ o) { return h('option', { value: o.id, selected: curE === o.id ? '' : null }, o.de); }))]));
+        } else if (t.kind === 'scopes') {
+          var cur = TS.scopesOf(val);
+          trig.push(h('div', { style: 'margin:0 0 8px;' }, [h('div', { style: MUTED + 'margin:0 0 4px;' }, t.label)].concat(t.scopes.map(function (/** @type {any} */ s) {
+            var on = cur.indexOf(s.id) >= 0;
+            return h('label', { style: 'display:flex;align-items:center;gap:10px;min-height:48px;' }, [
+              h('input', { type: 'checkbox', checked: on, 'data-scope': s.id, style: 'width:28px;height:28px;', disabled: !!E.saveBusy[t.key],
+                onchange: function (/** @type {any} */ ev) {
+                  var list = TS.scopesOf(curVal(t.key, t.def)).filter(function (/** @type {string} */ x) { return x !== s.id; });
+                  if (ev.target.checked) list.push(s.id);
+                  list.sort(function (/** @type {string} */ a, /** @type {string} */ b) { return t.scopes.findIndex(function (/** @type {any} */ x) { return x.id === a; }) - t.scopes.findIndex(function (/** @type {any} */ x) { return x.id === b; }); });
+                  var v = JSON.stringify(list);
+                  E.draft[t.key] = v; render(); saveConfigKey(t.key, v);
+                } }), s.de]);
+          }))));
+        }
+      });
+      if (E.msg) trig.push(note(E.msg, /geändert|fehlgeschlagen|Verbindung/.test(E.msg) ? 'var(--bad)' : '#1f7a3a'));
+      trig.push(note('KI-Modelle pro Funktion kommen später als dreistufige Wahl (günstig / Standard / stark), sobald ein Modell getauscht werden muss. Ankerübungen folgen in einem späteren Schritt.'));
+      kids.push(card('Trigger', trig));
+
+      // Card: Gyms und Geräte (E-9 Wave 2: linked devices per gym, share confirmation)
+      kids.push(card('Gyms und Geräte', [
+        h('button', { type: 'button', style: BTN, onclick: function () { openGymList(); } }, 'Gyms verwalten'),
+        note('Geräte pro Gym verknüpfen; gleiches Modell in mehreren Gyms kann Lasten teilen (nach deiner Bestätigung).')
       ]));
       kids.push(card('Verbindung und Daten', [row('Offene Einträge', pend), row('Abgelehnte Einträge', rejected.length),
         h('div', null, [h('button', { type: 'button', style: BTN, onclick: function () { ctx.kick(); render(); } }, 'Jetzt senden'),
@@ -1175,19 +1319,233 @@ var TcScreens = (function () {
       return kids;
     }
 
+    // ---- E-9 Wave 2: Einstellungen -> Gyms -> Geräte (gym device pages, picker, share confirmation; D137/D138/D142) ----
+    /** The gyms sub-state lives in st.einst.gyms — drafts (q, man, addGyms, shareAsk) survive re-renders (pitfall "Eingabe geht beim Neuzeichnen verloren"). @returns {any} */
+    function gymsState() {
+      if (!st.einst) st.einst = { display: settingsRef().loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null };
+      if (!st.einst.gyms) st.einst.gyms = { view: '', gymId: '', list: null, listErr: '', ctx: null, ctxErr: '', cat: null, catErr: '', mans: [], q: '', man: '', picked: '', addGyms: {}, shareAsk: {}, msg: '', busy: '' };
+      return st.einst.gyms;
+    }
+    /** Load the gym list + all link rows (api_listGymDevices ''). @returns {Promise<void>} */
+    function loadGymList() {
+      var G = gymsState();
+      return ctx.call('api_listGymDevices', '').then(function (/** @type {any} */ env) {
+        if (env && env.ok && env.data) { G.list = env.data; G.listErr = ''; }
+        else G.listErr = (env && env.err && env.err.msg) || 'Gyms konnten nicht geladen werden.';
+      }, function () { G.listErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'einst') render(); });
+    }
+    /** Load the device context of one gym (links of ALL gyms, catalog, deviceGymLoads for the confirmation). @param {string} gymId @returns {Promise<void>} */
+    function loadGymCtx(gymId) {
+      var G = gymsState();
+      return ctx.call('api_deviceContext', gymId).then(function (/** @type {any} */ env) {
+        if (env && env.ok && env.data) { G.ctx = env.data; G.ctxErr = ''; if (!G.cat) { G.cat = env.data.catalog || []; G.mans = env.data.manufacturers || []; } }
+        else G.ctxErr = (env && env.err && env.err.msg) || 'Geräte konnten nicht geladen werden.';
+      }, function () { G.ctxErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'einst') render(); });
+    }
+    function openGymList() { var G = gymsState(); G.view = 'list'; G.msg = ''; loadGymList(); render(); }
+    /** @param {string} gymId */
+    function openGym(gymId) { var G = gymsState(); G.view = 'gym'; G.gymId = gymId; G.msg = ''; G.shareAsk = {}; loadGymCtx(gymId); render(); }
+    function openPicker() {
+      var G = gymsState(); G.view = 'picker'; G.msg = '';
+      if (!G.cat) ctx.call('api_catalogSearch', '', '').then(function (/** @type {any} */ env) {
+        if (env && env.ok && env.data) { G.cat = env.data.devices || []; G.mans = env.data.manufacturers || []; G.catErr = ''; }
+        else G.catErr = (env && env.err && env.err.msg) || 'Katalog konnte nicht geladen werden.';
+        if (st.tab === 'einst') render();
+      }, function () { G.catErr = 'Keine Verbindung.'; if (st.tab === 'einst') render(); });
+      render();
+    }
+    /** Tap on a catalogue device: link it to the current gym (api_linkDevice), then ask for the other gyms. @param {string} eq */
+    function pickDevice(eq) {
+      var G = gymsState();
+      if (!G.gymId || !eq || G.busy) return;
+      G.busy = 'link'; G.msg = ''; render();
+      ctx.call('api_linkDevice', G.gymId, eq, 'yes').then(function (/** @type {any} */ env) {
+        G.busy = '';
+        if (env && env.ok) { G.picked = eq; G.addGyms = {}; G.view = 'add'; G.msg = 'Gerät verknüpft.'; loadGymCtx(G.gymId); }
+        else { G.msg = (env && env.err && env.err.msg) || 'Verknüpfen fehlgeschlagen.'; G.view = 'picker'; render(); }
+      }, function () { G.busy = ''; G.msg = 'Keine Verbindung: nicht verknüpft.'; render(); });
+    }
+    /** "Verknüpfen": every ticked gym gets a link row via api_linkDevice (spec step 3). */
+    function confirmAdd() {
+      var G = gymsState(); var eq = G.picked;
+      var ticked = Object.keys(G.addGyms).filter(function (g) { return G.addGyms[g]; });
+      if (!eq || G.busy) return;
+      G.busy = 'add'; G.msg = ''; render();
+      Promise.all(ticked.map(function (g) { return Promise.resolve(ctx.call('api_linkDevice', g, eq, 'yes')).then(function () {}, function () {}); })).then(function () {
+        G.busy = ''; G.view = 'gym';
+        G.msg = ticked.length ? 'Auch in ' + ticked.length + ' weiteren Gym(s) verknüpft.' : 'Nur in diesem Gym verknüpft.';
+        loadGymCtx(G.gymId); render();
+      });
+    }
+    function skipAdd() { var G = gymsState(); G.view = 'gym'; G.msg = 'Nur in diesem Gym verknüpft.'; render(); }
+    /** The share confirmation (spec step 4, D142): Ja = api_setLoadShare 'shared', the toggle back = 'own'. @param {string} gymId @param {string} eq @param {string} share */
+    function setShare(gymId, eq, share) {
+      var G = gymsState();
+      if (G.busy) return;
+      G.busy = gymId + '|' + eq; G.msg = ''; render();
+      ctx.call('api_setLoadShare', gymId, eq, share).then(function (/** @type {any} */ env) {
+        G.busy = '';
+        if (env && env.ok) {
+          if (share === 'shared') G.shareAsk[gymId + '|' + eq] = 'done'; // asked once while shared: no re-ask
+          else delete G.shareAsk[gymId + '|' + eq]; // back on own: the confirmation may be asked again
+          G.msg = share === 'shared' ? 'Lasten teilen bestätigt — ab jetzt gemeinsam.' : 'Zurück auf eigene Lasten.';
+          loadGymCtx(gymId);
+        } else { G.msg = (env && env.err && env.err.msg) || 'Speichern fehlgeschlagen.'; render(); }
+      }, function () { G.busy = ''; G.msg = 'Keine Verbindung: nicht gespeichert.'; render(); });
+    }
+    /** One linked-device row of the gym page: label, Present chip, share chip/confirmation (spec steps 1 + 4). @param {any} link @returns {any} */
+    function gymLinkRow(link) {
+      var G = gymsState();
+      var ctxd = G.ctx || {};
+      var allLinks = ctxd.links || (G.list && G.list.links) || [];
+      var cat = ctxd.catalog || G.cat || [];
+      var catRow = link.equipmentId ? cat.filter(function (/** @type {any} */ c) { return c.equipmentId === link.equipmentId; })[0] : null;
+      var label = link.equipmentId ? (picker().deviceLabel(catRow) || link.equipmentId) : (link.genericName || '—');
+      /** @param {string} txt @param {boolean} on */
+      var chip = function (txt, on) { return h('span', { style: 'font-size:12px;border-radius:6px;padding:2px 8px;margin-left:6px;border:1px solid ' + (on ? '#1a4fa0' : '#6c757d') + ';color:' + (on ? '#1a4fa0' : '#47515A') + ';font-weight:' + (on ? '700' : '400') + ';', class: 'chip' }, txt); };
+      var kids = [h('div', { style: 'display:flex;align-items:center;flex-wrap:wrap;min-height:44px;' }, [
+        h('strong', null, label),
+        chip(presentDe(link.present), link.present === 'yes'),
+        link.equipmentId ? chip(link.loadShare === 'shared' ? 'geteilt' : 'eigen', link.loadShare === 'shared') : null
+      ])];
+      if (link.equipmentId) {
+        var model = catRow && catRow.model ? h('div', { style: MUTED }, String(catRow.model)) : null;
+        if (model) kids.push(model);
+      }
+      if (link.equipmentId && linkCountFor(allLinks, link.equipmentId) >= 2) {
+        var key = G.gymId + '|' + link.equipmentId;
+        if (link.loadShare === 'shared') {
+          // sanity check: most recent load per gym for the key exercise (spec step 4)
+          var gl = (ctxd.deviceGymLoads || {})[link.equipmentId];
+          if (gl && gl.perGym) {
+            var lines = Object.keys(gl.perGym).map(function (/** @type {string} */ g) {
+              var rows = (gl.perGym[g] && gl.perGym[g].rows) || [];
+              /** @type {number|null} */ var kg = null;
+              rows.forEach(function (/** @type {any} */ r) { if (r && r.weightKg != null && (kg == null || r.weightKg > kg)) kg = r.weightKg; });
+              return gymName(g) + ': ' + (kg != null ? fmtNum(kg) + ' kg' : '—');
+            });
+            kids.push(h('div', { style: MUTED + 'margin:4px 0;' }, 'Zuletzt (' + (gl.exerciseId || '') + '): ' + lines.join(' · ')));
+          }
+          kids.push(h('div', null, [h('button', { type: 'button', style: BTN, disabled: !!G.busy, onclick: function () { setShare(G.gymId, link.equipmentId, 'own'); } }, 'Auf eigene Lasten zurücksetzen')]));
+        } else if (!G.shareAsk[key]) {
+          kids.push(h('div', { style: 'margin:6px 0 0;' }, [
+            h('div', { style: 'font-weight:600;' }, 'Dasselbe Modell, Lasten teilen?'),
+            h('div', { style: MUTED }, 'Nur bei identischem Modell.'),
+            h('div', { style: 'margin-top:4px;' }, [
+              h('button', { type: 'button', style: BTN, disabled: !!G.busy, onclick: function () { setShare(G.gymId, link.equipmentId, 'shared'); } }, 'Ja'),
+              h('button', { type: 'button', style: BTN, disabled: !!G.busy, onclick: function () { G.shareAsk[key] = 'no'; G.msg = 'Nicht geteilt — eigene Lasten.'; render(); } }, 'Nein')
+            ])
+          ]));
+        }
+      }
+      return h('div', { class: 'gym-link', style: 'border-top:1px solid var(--ln);padding:8px 0;' }, kids);
+    }
+    /** The E-9 gym sub-pages (list / gym / picker / add); renderEinst delegates here while a view is open. @returns {any[]} */
+    function renderGyms() {
+      var G = gymsState();
+      var kids = [];
+      if (G.msg) kids.push(note(G.msg, /fehlgeschlagen|Keine Verbindung|nicht verknüpft|nicht gespeichert/.test(G.msg) ? 'var(--bad)' : '#1f7a3a'));
+      if (G.view === 'list') {
+        var gyms = (G.list && G.list.gyms) || [];
+        var listKids = /** @type {any[]} */ ([
+          gyms.length ? null : note('Lade …'),
+          h('div', null, gyms.map(function (/** @type {any} */ g) {
+            return h('button', { type: 'button', style: BTN, 'data-gym': g.gymId, onclick: function () { openGym(g.gymId); } }, g.name || g.gymId);
+          })),
+          h('div', { style: 'margin-top:8px;' }, [h('button', { type: 'button', style: BTN, onclick: function () { G.view = ''; render(); } }, 'Zurück')])
+        ]);
+        kids.push(card('Gyms', (G.listErr ? [note(G.listErr, 'var(--bad)')] : []).concat(listKids)));
+        return kids;
+      }
+      if (G.view === 'gym') {
+        var ctxd = G.ctx || {};
+        var allLinks = ctxd.links || (G.list && G.list.links) || [];
+        var rows = gymLinkRows(allLinks, G.gymId);
+        var gymsAll = ctxd.gyms || (G.list && G.list.gyms) || [];
+        var gName = (gymsAll.filter(function (/** @type {any} */ g) { return g.gymId === G.gymId; })[0] || {}).name || gymName(G.gymId);
+        var gymKids = /** @type {any[]} */ ([
+          rows.length ? null : note('Noch keine Geräte verknüpft.'),
+          h('div', null, rows.map(gymLinkRow)),
+          h('div', { style: 'margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;' }, [
+            h('button', { type: 'button', style: BTN, onclick: openPicker }, 'Gerät hinzufügen'),
+            h('button', { type: 'button', style: BTN, onclick: function () { G.view = 'list'; render(); } }, 'Zurück')
+          ])
+        ]);
+        kids.push(card('Geräte · ' + gName, (G.ctxErr ? [note(G.ctxErr, 'var(--bad)')] : []).concat(gymKids)));
+        return kids;
+      }
+      if (G.view === 'picker') {
+        var P = picker();
+        var devs = P.filterDevices(G.cat || [], { q: G.q, manufacturer: G.man });
+        var mans = [''].concat(G.mans || []);
+        var pickKids = /** @type {any[]} */ ([
+          h('div', { class: 'chips', style: 'margin:0 0 8px;' }, mans.map(function (/** @type {string} */ m) {
+            return h('button', { type: 'button', style: BTN, 'aria-pressed': (G.man || '') === m ? 'true' : null, onclick: function () { G.man = G.man === m ? '' : m; render(); } }, m === '' ? 'Alle' : m);
+          })),
+          h('input', { type: 'text', class: 'tc-devq', value: G.q, placeholder: 'Name, Bewegung, Muskel …', 'aria-label': 'Geräte durchsuchen', autocomplete: 'off',
+            style: 'min-height:44px;font-size:17px;padding:4px 8px;width:100%;box-sizing:border-box;margin:4px 0;',
+            oninput: function (/** @type {any} */ ev) { G.q = String(ev && ev.target ? ev.target.value : ''); render(); } }),
+          devs.length ? null : note('Keine Treffer. anderer Suchbegriff oder Hersteller.'),
+          h('div', null, devs.map(function (/** @type {any} */ d) {
+            return h('button', { type: 'button', class: 'tc-dev', 'data-eq': d.equipmentId, style: BTN + 'display:block;width:100%;text-align:left;margin:0 0 6px;',
+              onclick: function () { pickDevice(d.equipmentId); } }, [
+              h('div', { style: 'font-weight:700;' }, P.deviceLabel(d) + (d.model ? ' — ' + String(d.model) : '')),
+              h('div', { style: MUTED }, [String(d.movement || ''), P.deviceMusclesText(d)].filter(Boolean).join(' · '))
+            ]);
+          })),
+          h('div', { style: 'margin-top:8px;' }, [h('button', { type: 'button', style: BTN, onclick: function () { G.view = 'gym'; render(); } }, 'Zurück')])
+        ]);
+        kids.push(card('Gerät hinzufügen', (G.catErr ? [note(G.catErr, 'var(--bad)')] : []).concat(pickKids)));
+        return kids;
+      }
+      if (G.view === 'add') {
+        var ctxd2 = G.ctx || {};
+        var cat2 = ctxd2.catalog || G.cat || [];
+        var pickedRow = cat2.filter(function (/** @type {any} */ c) { return c.equipmentId === G.picked; })[0] || null;
+        var gyms2 = ctxd2.gyms || (G.list && G.list.gyms) || [];
+        var addKids = /** @type {any[]} */ ([
+          h('div', { style: 'font-weight:600;margin:0 0 6px;' }, 'Auch in anderen Gyms vorhanden?'),
+          h('div', null, gyms2.filter(function (/** @type {any} */ g) { return g.gymId !== G.gymId; }).map(function (/** @type {any} */ g) {
+            return h('label', { style: 'display:flex;align-items:center;gap:10px;min-height:48px;' }, [
+              h('input', { type: 'checkbox', 'data-gym': g.gymId, checked: G.addGyms[g.gymId] ? 'checked' : null,
+                style: 'width:28px;height:28px;',
+                onchange: function (/** @type {any} */ ev) { G.addGyms[g.gymId] = !!(ev && ev.target && ev.target.checked); render(); } }),
+              g.name || g.gymId
+            ]);
+          })),
+          h('div', { style: 'margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;' }, [
+            h('button', { type: 'button', style: BTN, disabled: !!G.busy, onclick: confirmAdd }, 'Verknüpfen'),
+            h('button', { type: 'button', style: BTN, onclick: skipAdd }, 'Nur dieses Gym')
+          ])
+        ]);
+        kids.push(card('Gerät verknüpft: ' + (picker().deviceLabel(pickedRow) || G.picked), addKids));
+        return kids;
+      }
+      return kids;
+    }
+
+
+    function renderAusblick() {
+      var box = h('div', null, []);
+      try { outlookRef().renderInto(ctx, box, render); } catch (e) { box.appendChild(h('div', { style: 'color:var(--bad);' }, 'Ausblick nicht verfügbar: ' + String(e))); }
+      return [box];
+    }
+
     // ---- shell ----
     /** @param {string} tab */
     function setTab(tab) {
       st.tab = tab; if (!external) ctx.lsSet(LS_TAB, tab); st.msg = '';
       if (tab === 'woche') { loadWeek(); loadHist(); }
+      if (tab === 'heute' || tab === 'woche') loadInbox();
       if (tab === 'koerper') loadBody();
+      if (tab === 'einst') loadSettings();
       render();
       if (!external) { try { root.scrollIntoView && root.scrollIntoView(); } catch { /* ignore */ } }
     }
     function render() {
       while (root.firstChild) root.removeChild(root.firstChild);
-      var body = st.tab === 'woche' ? renderWoche() : st.tab === 'koerper' ? renderKoerper() : st.tab === 'einst' ? renderEinst() : external ? [] : renderHeute();
-      if (external) { body.forEach(function (n) { root.appendChild(n); }); return; }
+      var body = st.tab === 'woche' ? renderWoche() : st.tab === 'ausblick' ? renderAusblick() : st.tab === 'koerper' ? renderKoerper() : st.tab === 'einst' ? renderEinst() : external ? [] : renderHeute();
+      if (external) { body.forEach(function (n) { root.appendChild(n); }); refocusDevSearch(); return; }
       var bar = h('nav', { 'aria-label': 'Bereiche', style: 'position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--ln);z-index:50;' },
         TABS.map(function (t) {
           var on = t[0] === st.tab;
@@ -1196,6 +1554,14 @@ var TcScreens = (function () {
         }));
       root.appendChild(h('div', { style: 'padding-bottom:72px;' }, body));
       root.appendChild(bar);
+      refocusDevSearch();
+    }
+    /** E-9: the device-picker search keeps its focus across the re-render its own oninput triggers. */
+    function refocusDevSearch() {
+      if (st.einst && st.einst.gyms && st.einst.gyms.view === 'picker' && typeof root.querySelector === 'function') {
+        var q = /** @type {any} */ (root.querySelector('input.tc-devq'));
+        if (q && typeof q.focus === 'function') q.focus();
+      }
     }
     TcScreens.showTab = setTab; // shell hook: TcFlow shows the tab it owns
     TcScreens.bodyDue = bodyDue; // shell hook: text for the Heute nudge ('' = nothing due)
@@ -1203,6 +1569,7 @@ var TcScreens = (function () {
     render();
     if (!st.week) loadWeek(); else if (st.tab === 'woche') loadWeek();
     if (st.tab === 'woche') loadHist();
+    if (st.tab === 'heute' || st.tab === 'woche') loadInbox();
     loadBody();
     // refresh Woche once the queue drained (numbers right after logging), at most every 5 s while the tab is visible
     var lastPend = ctx.queue && ctx.queue.pending ? ctx.queue.pending() : 0;
@@ -1217,6 +1584,7 @@ var TcScreens = (function () {
     /** @type {((tab:string)=>void)|undefined} */ showTab: undefined,
     /** @type {(()=>string)|undefined} */ bodyDue: undefined,
     checkBody: checkBody, // the one body check: TcShot gets it as ctx.validateBody (drift-tested against ScreensCore.validateBodyWeek)
-    __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, inboxActions: inboxActions, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
+    __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, inboxActions: inboxActions, decisionButtons: decisionButtons, decideMessage: decideMessage, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT,
+      presentDe: presentDe, gymLinkRows: gymLinkRows, linkCountFor: linkCountFor } };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcScreens;

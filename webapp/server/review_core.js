@@ -439,10 +439,12 @@ var ReviewCore = (function () {
    * `review` mirrors Validation_Json.review (state not_needed|queued|done|skipped_hard_fail, verdict accept|revise|reject, offered=false on reject);
    * `replan` = state of the re-plan job (Job_ID rev2-<id>, -rN retries) for a 'revise' verdict: '' (n/a) | none | queued | running | done | failed;
    * `acceptable` = may the client offer it for accepting (never a report, never a reject). Kind report (D82) = read-only German report.
-   * @param {any[]} proposals Proposals rows (objects) @param {any[]} jobs Jobs rows (objects) @returns {{items:any[]}}
+   * @param {any[]} proposals Proposals rows (objects) @param {any[]} jobs Jobs rows (objects)
+   * @param {((row:any)=>string[])=} decisionsFor ProposalCore.decisionsFor (injected: cores do not import each other); absent = nothing decidable (read-only view)
+   * @returns {{items:any[]}}
    */
-  function inboxView(proposals, jobs) {
-    var pending = (proposals || []).filter(function (/** @type {any} */ r) { return String(r.Status) === 'pending'; }).reverse();
+  function inboxView(proposals, jobs, decisionsFor) {
+    var pending = (proposals || []).filter(function (/** @type {any} */ r) { var st = String(r.Status); return st === 'pending' || st === 'deferred'; }).reverse(); // deferred ("Später") stays visible
     var seenReport = false; // reports stay pending forever and are read-only: only the newest one is listed, so it cannot crowd out proposals that need a decision
     pending = pending.filter(function (/** @type {any} */ r) { if (String(r.Kind) !== 'report') return true; if (seenReport) return false; seenReport = true; return true; }).slice(0, 15);
     var items = pending.map(function (/** @type {any} */ row) {
@@ -460,8 +462,11 @@ var ReviewCore = (function () {
         (jobs || []).forEach(function (/** @type {any} */ j) { var jid = String(j.Job_ID); var oid = String(j.Op_ID || jid); if (jid === key || oid === key || jid.indexOf(key + '-r') === 0 || oid.indexOf(key + '-r') === 0) replan = String(j.Status); }); // later rows (retries) win
       }
       var rep = pl.report && typeof pl.report === 'object' ? pl.report : null;
+      var rawDecide = !readOnly && typeof decisionsFor === 'function' ? decisionsFor(row) : [];
+      var decide = rawDecide.filter(function (/** @type {string} */ d) { return d !== 'accept' || (offered && v.passed !== false); }); // a reviewer reject never offers accept
       return {
-        id: id, kind: kind, summary: String(row.Summary_DE || ''), isRevision: !!pl.isRevision, readOnly: readOnly, acceptable: !readOnly && offered && v.passed !== false,
+        id: id, kind: kind, rev: Number(row.Rev) || 0, deferred: String(row.Status) === 'deferred', decide: decide,
+        summary: String(row.Summary_DE || ''), isRevision: !!pl.isRevision, readOnly: readOnly, acceptable: !readOnly && offered && v.passed !== false,
         warnings: (v.warnings || []).slice(0, 8).map(function (/** @type {any} */ w) { return { text: String(w.text_de || 'Hinweis ohne deutsche Beschreibung') }; }),
         review: {
           state: String(rv.state || 'not_needed'), verdict: verdict, offered: offered, downgraded: !!rv.downgraded, summary_de: String(rv.summary_de || ''),
@@ -485,8 +490,15 @@ var ReviewCore = (function () {
     return /^[A-Za-z0-9_.:-]{1,50}$/.test(id) ? 'fl08-' + id : '';
   }
 
+  /** E-7: one post_review job per finished session (idempotent), same key pattern as fl08Key. */
+  /** @param {any} sessionId @returns {string} */
+  function postReviewKey(sessionId) {
+    var id = String(sessionId || '');
+    return /^[A-Za-z0-9_.:-]{1,50}$/.test(id) ? 'postrev-' + id : '';
+  }
+
   return {
-    SPLIT: SPLIT, fl08Key: fl08Key, TASK_REVIEW: TASK_REVIEW, TASK_WEEKLY: TASK_WEEKLY, REVIEW_SCHEMA: REVIEW_SCHEMA, WEEKLY_SCHEMA: WEEKLY_SCHEMA, CLIENT_JOB_TYPES: CLIENT_JOB_TYPES,
+    SPLIT: SPLIT, fl08Key: fl08Key, postReviewKey: postReviewKey, TASK_REVIEW: TASK_REVIEW, TASK_WEEKLY: TASK_WEEKLY, REVIEW_SCHEMA: REVIEW_SCHEMA, WEEKLY_SCHEMA: WEEKLY_SCHEMA, CLIENT_JOB_TYPES: CLIENT_JOB_TYPES,
     nextTrainingDay: nextTrainingDay, horizonDays: horizonDays, weekStartOf: weekStartOf, reviewState: reviewState, parseProposal: parseProposal, buildReviewMessages: buildReviewMessages,
     checkReview: checkReview, executePlanReview: executePlanReview, buildDeloadProposal: buildDeloadProposal, deloadSignals: deloadSignals, buildWeeklyMessages: buildWeeklyMessages,
     untraceableNumbers: untraceableNumbers, buildWeeklyTables: buildWeeklyTables, buildWeeklyReport: buildWeeklyReport, pickLastLoads: pickLastLoads, resolveOpId: resolveOpId, sanitizeEnqueue: sanitizeEnqueue, jobView: jobView, inboxView: inboxView

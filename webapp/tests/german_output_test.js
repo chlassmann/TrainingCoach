@@ -56,6 +56,7 @@ const EXCEPTIONS = [
   ['server/review_core.js', 'no parsed answer', 'validator diagnostic list for the review repair loop, never displayed'],
   ['server/review_core.js', 'numbers not in the code tables', 'raw English `msg` of number_untraceable (machine text); `text_de` is German'],
   ['server/Api_research.gs', 'Proposals', 'name of the Proposals sheet tab (machine identifier, schema TAB), not UI text'],
+  ['server/Api_proposals.gs', 'Proposals', 'name of the Proposals sheet tab (machine identifier, schema TAB), not UI text'],
   ['server/research_core.js', 'not in the retrieved set', 'raw English `msg` of source_not_retrieved (machine text); `text_de` is German'],
   ['server/research_core.js', 'not verified by Crossref', 'raw English `msg` of doi_unverified (machine text); `text_de` is German'],
   ['server/research_core.js', 'touches the safety gate or nutrition bounds', 'raw English `msg` of needs_human_review (machine text); `text_de` is German'],

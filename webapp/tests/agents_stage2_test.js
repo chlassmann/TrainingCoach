@@ -541,7 +541,7 @@ test('FL-08 adapter: one fl08-<id> daily_plan job per finished session, date fro
   assert.strictEqual(logs.length, 3, 'garbage date, stale date and unknown session are logged, not thrown');
   calls.length = 0; reads = 0;
   ctx.ApiJobs_afterFinish_(['SES_X'], { SES_X: '2026-11-13' });
-  assert.strictEqual(reads, 0, 'date known from the batch: no extra Sessions read');
+  assert.strictEqual(reads, 1, 'date known from the batch: no Sessions read — only the single post_review_enabled Config read (E-7)');
   assert.strictEqual(calls.length, 1);
   assert.doesNotThrow(() => { ctx.Api_readTail_ = () => { throw new Error('boom'); }; ctx.ApiJobs_afterFinish_(['SES_A']); });
   assert.doesNotThrow(() => ctx.ApiJobs_afterFinish_([]));
@@ -578,6 +578,25 @@ test('inboxView: pending proposals only, newest first; review state/verdict/find
   assert.ok(!/Payload|Params_Json|"params"|"plan"/.test(JSON.stringify(v)), 'payload/params stay on the server');
 });
 
+test('inboxView (FN-13): pending AND deferred rows, rev + decide[] from the injected decisionsFor; reject never offers accept; no decisionsFor = none', () => {
+  const rejRev = { state: 'done', verdict: 'reject', findings: [], summary_de: 'x', offered: false };
+  const a = Object.assign(proposalRow({ validation: { review: rejRev } }), { Proposal_ID: 'PR_A', Rev: '3' });
+  const b = Object.assign(proposalRow({}), { Proposal_ID: 'PR_B', Status: 'deferred', Rev: '2' });
+  const c = Object.assign(proposalRow({}), { Proposal_ID: 'PR_C', Status: 'declined' });
+  const v = ReviewCore.inboxView([a, b, c], [], () => ['accept', 'defer', 'decline']);
+  assert.deepStrictEqual(v.items.map((i) => i.id), ['PR_B', 'PR_A']);
+  const [ib, ia] = /** @type {any[]} */ (v.items);
+  assert.deepStrictEqual([ib.rev, ib.deferred, ib.decide], [2, true, ['accept', 'defer', 'decline']]);
+  assert.deepStrictEqual([ia.rev, ia.deferred, ia.decide], [3, false, ['defer', 'decline']]);
+  assert.ok(/** @type {any[]} */ (ReviewCore.inboxView([a, b], []).items).every((i) => Array.isArray(i.decide) && i.decide.length === 0));
+});
+
+test('inboxView (FN-13): new kinds without a review key are offered accept; empty Rev = 0', () => {
+  const row = { Proposal_ID: 'PR_P', Kind: 'preference', Status: 'pending', Rev: '', Payload_Json: '{}', Validation_Json: '{"passed":true}', Summary_DE: 'x' };
+  const it = /** @type {any} */ (ReviewCore.inboxView([row], [], () => ['accept', 'defer', 'decline']).items[0]);
+  assert.deepStrictEqual([it.rev, it.decide], [0, ['accept', 'defer', 'decline']]);
+});
+
 test('inboxView: revise shows the re-plan job (Job_ID rev2-<id>) state; a revision itself has none; queued review has no verdict', () => {
   const rev = { state: 'done', verdict: 'revise', findings: [], summary_de: 'Nachbessern', offered: true };
   const r = Object.assign(proposalRow({ validation: { review: rev } }), { Proposal_ID: 'PR_R' });
@@ -608,7 +627,7 @@ test('inboxView: Kind report is read-only (never acceptable), carries the German
 test('Api_jobs.gs: api_listProposals exists, guard envelope, read-only (no write helper), uses ReviewCore.inboxView', () => {
   const src = fs.readFileSync(path.join(__dirname, '../server/Api_jobs.gs'), 'utf8');
   const fn = src.slice(src.indexOf('function api_listProposals'), src.indexOf('function api_processJobs'));
-  assert.ok(fn.length > 40 && /guard\(function/.test(fn) && /ReviewCore\.inboxView\(/.test(fn));
+  assert.ok(fn.length > 40 && /guard\(function/.test(fn) && /ReviewCore\.inboxView\(/.test(fn) && /ProposalCore\.decisionsFor/.test(fn));
   assert.ok(!/Api_append_|ApiJobs_appendRow_|ApiJobs_writeRow_|setValues|ApiJobs_withLock_/.test(fn), 'read endpoint never writes');
 });
 

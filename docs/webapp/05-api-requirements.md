@@ -150,6 +150,7 @@ Purpose: skip/add sets, skip/reorder/add exercises.
 - `decide` `decision` in `accept|decline|defer`. `accept` re-runs validators (`RM-09 validatePlan`, gate state) inside the lock and applies atomically: plan horizon rows, `Principles` new version + hash,
   `RuleParams` row, or alias row; writes the change log; invalidates caches. Failing validation returns `VALIDATION` with issues and does not apply. Principle approval queues follow-up job (plan recalculation).
 - Lock: ScriptLock on decide. Max latency 2 s (apply of large horizon: 4 s).
+- **Built so far (E wave 1 step 0, D145):** `api_decideProposal` applies `preference`, `horizon` with `payload.changes` and `review_finding`, acknowledges `session_edit` and `principle_logic`; all other kinds (plan drafts, `principle_param/text`, `exercise_alias`) return `APPLY_UNAVAILABLE` (decline/defer work). The inbox (`api_listProposals`) carries `rev` and `decide[]` per item. The apply list above is the target, the D145 row in `decided_rules.md` is the current scope.
 
 ### FN-14 `getWeekStatus(date)`
 - Response `data`: `{ weekStart, weekEnd (Fri-Thu), groups:[{group, frac, corridor:[10,12,16,20] or null for capped groups, cap?, status, sessionMax}] (groups with a `RuleParams` row `cap.week.<group>` carry only `cap`, status is `ok` when `frac <= cap`, never amber below 10, X1), calves:{frac, cap:8}, unmapped:[{exerciseRef, text}], sessionsDone/planned,

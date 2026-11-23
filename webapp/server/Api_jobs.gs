@@ -177,7 +177,20 @@ function ApiJobs_loadRaw_(ss, p) {
 /** AgentsCore input for daily_plan / horizon_update (the job type decides the scope). */
 function ApiJobs_loadInput_(ss, p, type) {
   var r = ApiJobs_loadRaw_(ss, p);
-  if (type === 'horizon_update') { r.raw.days = ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 14); return AgentsCore.assembleHorizonInput(r.raw); }
+  if (type === 'horizon_update') {
+    // E-10 (D139/D140): the outlook sets availability per day — a "kein Training" day drops out of the horizon, gym/minutes/type override the split default
+    var days = ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 14);
+    var shOut = ss.getSheetByName('OutlookDays');
+    if (shOut) {
+      var outRows = ApiJobs_readTable_(shOut, Math.max(shOut.getLastRow(), 1)).rows;
+      var tz = ss.getSpreadsheetTimeZone();
+      var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
+      outRows.forEach(function (row) { try { row.Date = Rules.isoDateCell(row.Date, fmt); } catch (e) { row.Date = ''; } });
+      days = OutlookCore.applyToDays(days, outRows).days;
+    }
+    r.raw.days = days;
+    return AgentsCore.assembleHorizonInput(r.raw);
+  }
   return AgentsCore.assembleDailyInput(r.raw);
 }
 
@@ -232,6 +245,12 @@ function ApiJobs_io_(ss) {
       return res;
     },
     nowIso: function () { return new Date().toISOString(); },
+    loadPostReviewInput: function (params) { return ApiJobs_loadPostReviewInput_(ss, params); }, // E-7
+    listPendingReviewFindings: function () {
+      return ApiJobs_readTable_(Api_sheet_(ss, 'Proposals'), API_JOBS_PROPOSAL_WINDOW_ROWS).rows.filter(function (r) {
+        return String(r.Kind) === 'review_finding' && (String(r.Status) === 'pending' || String(r.Status) === 'deferred');
+      });
+    }, // E-7 dedupe
     research: ApiResearch_env_(ss), // MIG-42 (Api_research.gs)
     logparse: ApiResearch_logparseEnv_()
   };
@@ -248,8 +267,13 @@ function ApiJobs_io_(ss) {
 
 /** One worker tick: claim one job, run it, finish it (see the locking contract above). Also called right after an enqueue (05 FN-10 processNextJob_). */
 function ApiJobs_processNext_() {
-  var res = AgentsCore.tick(ApiJobs_io_(Api_ss_()));
+  var ss = Api_ss_();
+  var res = AgentsCore.tick(ApiJobs_io_(ss));
   if (res.ran || res.outcome === 'exhausted') Api_log_(res.outcome === 'done' ? 'INFO' : 'WARN', 'jobs_tick', 'job ' + res.jobId + ' -> ' + res.outcome, { jobId: res.jobId || '', outcome: res.outcome }); // metadata only, no prompt/answer text
+  if (res.outcome === 'done' && res.jobId) { // E-7 D141: actively notify after a finished post_review
+    var j = ApiJobs_readJobs_(ss).filter(function (x) { return String(x.Job_ID) === String(res.jobId); })[0];
+    if (j && String(j.Type) === 'post_review') ApiJobs_notifyPostReview_(ss, String(res.jobId));
+  }
   return res;
 }
 
@@ -268,6 +292,8 @@ function ApiJobs_afterFinish_(sessionIds, knownDates) {
     var dates = knownDates || {};
     var t = null;
     var today = ApiJobs_todayIso_();
+    var ss = Api_ss_();
+    var reviewEnabled = ApiJobs_configValue_(ss, 'post_review_enabled') === 'TRUE'; // one Config read for the whole batch, not per session
     sessionIds.forEach(function (id) {
       var date = dates[id] || '';
       if (!date) {
@@ -282,8 +308,88 @@ function ApiJobs_afterFinish_(sessionIds, knownDates) {
       if (chk.params.date < today) { Api_log_('WARN', 'fl08', 'plan day already past, no plan job', { sessionId: id, planDate: chk.params.date }); return; }
       var res = ApiJobs_enqueue_(chk.type, chk.params, key, false);
       if (!res.ok) Api_log_('WARN', 'fl08', 'enqueue failed ' + res.code, { sessionId: id });
+      // E-7 (D133): one post_review job per finished session, idempotent by postrev-<sessionId>, only when enabled
+      if (reviewEnabled) {
+        var prKey = ReviewCore.postReviewKey(id);
+        if (prKey) {
+          var pr = ApiJobs_enqueue_('post_review', { sessionId: id }, prKey, false);
+          if (!pr.ok) Api_log_('WARN', 'post_review', 'enqueue failed ' + pr.code, { sessionId: id });
+        }
+      }
     });
   } catch (e) { Api_log_('ERROR', 'fl08', 'afterFinish failed: ' + String(e).slice(0, 120), {}); }
+}
+
+/** Config value by key (tail window; missing -> ''). @param {any} ss @param {string} key @returns {string} */
+function ApiJobs_configValue_(ss, key) {
+  var t = Api_readTail_(Api_sheet_(ss, 'Config'), 200);
+  var ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value');
+  var out = '';
+  t.rows.forEach(function (r) { if (String(r[ki]).trim() === key) out = String(r[vi]).trim().toUpperCase(); });
+  return out;
+}
+
+/**
+ * E-7 input for the post_review job: the session row, its Sets, the plan items of the same date+type, RuleParams,
+ * safety keywords (Config safety_keywords, JSON array) and the week volume vs corridor. Read-only.
+ * @param {any} ss @param {{sessionId:string}} p @returns {{session:any, sets:any[], planItems:any[], params:Record<string,any>, safetyKeywords:string[], weekVolume:{total:number,min:number,max:number}|null}}
+ */
+function ApiJobs_loadPostReviewInput_(ss, p) {
+  var sessionId = String(p.sessionId || '');
+  var fmt = function (d) { return Utilities.formatDate(d, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'); };
+  var objs = function (t) { return t.header.length ? Rules.tableObjects(t) : []; };
+  var opt = function (name, n) { var sh = ss.getSheetByName(name); return sh ? Api_readTail_(sh, n) : { header: [], rows: [] }; };
+  var sess = objs(opt('Sessions', API_SESSIONS_WINDOW_ROWS));
+  var session = null;
+  sess.forEach(function (r) { if (String(r.Session_ID) === sessionId) session = r; });
+  if (!session) throw new Error('Session nicht gefunden: ' + sessionId);
+  var date = '';
+  try { date = Rules.isoDateCell(session.Date, fmt); } catch (e) { throw new Error('Session-Datum unlesbar.'); }
+  var sets = objs(opt('Sets', API_SETS_WINDOW_ROWS)).filter(function (r) { return String(r.Session_ID) === sessionId; });
+  // plan tabs only via Api_readPlanInputs_ (guard test in server_plan_test.js)
+  var planItems = Api_readPlanInputs_(ss, fmt, ['templates']).templates.filter(function (r) {
+    try { return Rules.isoDateCell(r.Date, fmt) === date && String(r.Session_Type) === String(session.Session_Type); } catch (e) { return false; }
+  });
+  var params = Api_params_(opt('RuleParams', 500));
+  var kwRaw = ApiJobs_configValue_(ss, 'safety_keywords');
+  /** @type {string[]} */ var safetyKeywords = [];
+  if (kwRaw) { try { var arr = JSON.parse(kwRaw.toLowerCase()); if (Array.isArray(arr)) safetyKeywords = arr.map(function (k) { return String(k); }); } catch (e) { /* bad JSON: no keywords */ } }
+  // week volume vs corridor (Fr-Do week of the session)
+  var weekStart = Rules.weekOf(date);
+  var vi = Rules.buildVolumeInput({ Sets: opt('Sets', API_SETS_WINDOW_ROWS), ExerciseAlias: { header: [], rows: [] }, ExerciseMuscle: { header: [], rows: [] }, RuleParams: { header: [], rows: [] } }, { formatDate: fmt });
+  var setObjs = objs(opt('Sets', API_SETS_WINDOW_ROWS));
+  var weekRows = [];
+  vi.rows.forEach(function (r, i) { if (Rules.weekOf(r.Date) === weekStart) weekRows.push(Object.assign({}, r, { Session_Type: '' })); });
+  var wv = Rules.volumeWeek({ rows: weekRows, aliasMap: {}, exerciseMap: {}, weekStart: weekStart }, params);
+  var total = 0; Object.keys(wv.byGroup || {}).forEach(function (g) { total += Number(wv.byGroup[g]) || 0; });
+  return {
+    session: session, sets: sets, planItems: planItems, params: params, safetyKeywords: safetyKeywords,
+    weekVolume: { total: total, min: Number(params['corridor.ok.min']) || 0, max: Number(params['corridor.ok.max']) || 0 }
+  };
+}
+
+/**
+ * E-7 D141: after a post_review job finishes, actively notify — in-app via the report/review_finding proposals (inbox) plus,
+ * when Config post_review_notify includes mail, one German MailApp mail to the script owner (needs the script.send_mail scope).
+ * Never throws; quota 100/day is ample for one mail per session. @param {any} ss @param {string} jobId
+ */
+function ApiJobs_notifyPostReview_(ss, jobId) {
+  try {
+    var notify = ApiJobs_configValue_(ss, 'post_review_notify');
+    if (notify !== 'BANNER+MAIL') return;
+    var owner = PropertiesService.getScriptProperties().getProperty('OWNER_EMAIL');
+    if (!owner) { Api_log_('WARN', 'post_review', 'notify: OWNER_EMAIL fehlt, keine Mail', { jobId: jobId }); return; }
+    var job = ApiJobs_readJobs_(ss).filter(function (j) { return String(j.Job_ID) === jobId; })[0];
+    if (!job) return;
+    var props = ApiJobs_readTable_(Api_sheet_(ss, 'Proposals'), API_JOBS_PROPOSAL_WINDOW_ROWS).rows.filter(function (r) { return String(r.Job_ID) === jobId; });
+    var lines = props.map(function (r) { return String(r.Summary_DE || r.Kind); });
+    var body = 'Nach-Einheit-Review fuer Job ' + jobId + ' (Params: ' + String(job.Params_Json || '') + '):\n' +
+      (lines.length ? lines.join('\n') : 'Keine Auffälligkeiten.');
+    MailApp.sendMail(owner, 'Trainingscoach: Auswertung ' + String(job.Params_Json || jobId), body);
+    Api_log_('INFO', 'post_review', 'notify mail sent', { jobId: jobId, findings: lines.length });
+  } catch (e) {
+    Api_log_('WARN', 'post_review', 'notify failed: ' + String(e).slice(0, 120), { jobId: jobId }); // mail failure must not fail the job
+  }
 }
 
 // ---------- client API (FN-10; guard() = owner check + envelope; Jobs are NOT offline-queue ops, api_core OP_TYPES stay untouched) ----------
@@ -316,13 +422,13 @@ function api_getJob(jobId) {
   }, 'getJob');
 }
 
-/** MIG-43 proposal inbox (read-only): pending proposals of the tail window with the AG-03 review (Validation_Json.review), the re-plan job state and read-only reports (Kind report). No payload, no params. */
+/** MIG-43 proposal inbox (read; decisions go through api_decideProposal, Api_proposals.gs): pending/deferred proposals of the tail window with the AG-03 review (Validation_Json.review), the re-plan job state and read-only reports (Kind report). No payload, no params. */
 function api_listProposals() {
   return guard(function () {
     var ss = Api_ss_();
     var proposals = ApiJobs_readTable_(Api_sheet_(ss, 'Proposals'), API_JOBS_PROPOSAL_WINDOW_ROWS).rows;
     var needJobs = proposals.some(function (p) { return String(p.Status) === 'pending' && String(p.Validation_Json).indexOf('revise') >= 0; }); // re-plan state only matters for a 'revise' verdict
-    return { data: ReviewCore.inboxView(proposals, needJobs ? ApiJobs_readJobs_(ss) : []) };
+    return { data: ReviewCore.inboxView(proposals, needJobs ? ApiJobs_readJobs_(ss) : [], ProposalCore.decisionsFor) };
   }, 'listProposals');
 }
 

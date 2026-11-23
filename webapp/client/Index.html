@@ -10,10 +10,10 @@
      Selected = ink fill + white text + check mark (never colour alone). Condensed display face only for step titles and numerals. */
   :root { --bg: #EDEEEF; --card: #FFFFFF; --card2: #F3F4F5; --ink: #101418; --mu: #47515A; --ln: #B9C0C6; --plate: #F5C400; --red: #B3261E; --amber: #8A5A00; --amber-bg: #FFF3CC;
     --banner-bg: #FBE4E2; --field-bg: #FFFFFF; --plate-ink: #101418;
-    --ok: #1f7a3a; --warn: #8a6100; --bad: #a33; --info: #1a4fa0; --info-bg: #E8EEF8;
+    --ok: #1f7a3a; --warn: #8a6100; --bad: #aa3333; --info: #1a4fa0; --info-bg: #E8EEF8;
     --tc-font: 17px; --tc-btn-min: 44px; --tc-btn-primary: 60px;
     --disp: Bahnschrift, "Roboto Condensed", "Arial Narrow", system-ui, sans-serif; }
-  /* E-8 Darstellung (D136, per device in localStorage tc.display.v1): theme + font size + button size as CSS custom
+  /* E-8 Darstellung (D136/D146, per device in localStorage tc.display.v1): theme + font size + button size as CSS custom
      properties on <html data-theme/data-size/data-buttons>. No blanket overrides — components read the vars.
      The dark palette is contrast-checked >= 4.5:1 by tests/contrast_test.js. */
   html[data-theme="dark"] { --bg:#10161c; --card:#1b242d; --card2:#232f3a; --ink:#f4f7fa; --mu:#c4ced7; --ln:#52606d; --plate:#ffd740; --red:#ff8a80; --amber:#ffd180; --amber-bg:#3d3217; --banner-bg:#4a1f1c; --field-bg:#1b242d; --plate-ink:#10161c;
@@ -163,6 +163,7 @@
 <?!= include('js/screens') ?>
 <?!= include('js/safety') ?>
 <?!= include('js/shot') ?>
+<?!= include('js/outlook') ?>
 <?!= include('js/flow') ?>
 <script>
 (function () {
