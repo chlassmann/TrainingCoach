@@ -103,8 +103,8 @@ var TcOutlook = (function () {
     return el;
   }
 
-  var BTN = 'min-height:44px;padding:8px 12px;border:1px solid #9ab;border-radius:8px;background:#fff;font-size:15px;';
-  var BTN_ON = 'min-height:44px;padding:8px 12px;border:1px solid #1a4fa0;border-radius:8px;background:#1a4fa0;color:#fff;font-size:15px;';
+  var BTN = 'min-height:44px;padding:8px 12px;border:1px solid var(--ln);border-radius:8px;background:var(--card);color:var(--ink);font-size:15px;';
+  var BTN_ON = 'min-height:44px;padding:8px 12px;border:1px solid var(--ink);border-radius:8px;background:var(--ink);color:var(--bg);font-size:15px;';
 
   // ---- module state (survives re-render: draft pitfall) ----
   /** @type {St} */ var st = { days: [], baseRev: 0, today: '', enabled: true, loading: false, err: '', msg: '', sheet: null, gyms: null, saving: false, offerReplan: false, replanOpId: '' };
@@ -117,12 +117,12 @@ var TcOutlook = (function () {
       h('strong', null, 'Ausblick (3 Wochen)'),
       h('button', { type: 'button', style: BTN, onclick: function () { load(ctx); } }, 'Aktualisieren')
     ]));
-    if (st.err) kids.push(h('div', { style: 'color:#a33;margin:6px 0;' }, st.err));
-    if (st.msg) kids.push(h('div', { style: 'color:#274;margin:6px 0;' }, st.msg));
-    if (!st.enabled) kids.push(h('div', { style: 'color:#a33;margin:6px 0;' }, 'Ausblick ist in den Einstellungen deaktiviert.'));
+    if (st.err) kids.push(h('div', { style: 'color:var(--bad);margin:6px 0;' }, st.err));
+    if (st.msg) kids.push(h('div', { style: 'color:var(--ok);margin:6px 0;' }, st.msg));
+    if (!st.enabled) kids.push(h('div', { style: 'color:var(--bad);margin:6px 0;' }, 'Ausblick ist in den Einstellungen deaktiviert.'));
     if (st.loading && !st.days.length) kids.push(h('div', null, 'Laden …'));
     groupByWeek(st.days).forEach(function (w) {
-      kids.push(h('div', { style: 'margin:10px 0 4px;font-weight:700;color:#456;' }, 'Woche ab ' + fmtDay(w.weekStart)));
+      kids.push(h('div', { style: 'margin:10px 0 4px;font-weight:700;color:var(--mu);' }, 'Woche ab ' + fmtDay(w.weekStart)));
       w.rows.forEach(function (d) { kids.push(rowEl(ctx, d, rerender)); });
     });
     if (!st.loading && st.days.length === 0 && !st.err) kids.push(h('div', null, 'Noch keine Einträge — tippe auf einen Tag, um ihn zu setzen.'));
@@ -141,15 +141,15 @@ var TcOutlook = (function () {
     var type = String(d.Session_Type_Override || '');
     return h('button', {
       type: 'button', disabled: past ? true : null, 'aria-label': 'Tag ' + fmtDay(date) + ' bearbeiten',
-      style: 'display:flex;gap:8px;align-items:center;width:100%;text-align:left;padding:10px;border:1px solid #ccd;border-radius:8px;background:' + (past ? '#f4f4f4' : '#fff') + ';margin:4px 0;',
+      style: 'display:flex;gap:8px;align-items:center;width:100%;text-align:left;padding:10px;border:1px solid var(--ln);border-radius:8px;background:' + (past ? 'var(--bg)' : 'var(--card)') + ';margin:4px 0;',
       onclick: function () { if (past) return; openSheet(ctx, d, rerender); }
     }, [
       h('span', { style: 'min-width:86px;font-weight:600;' }, fmtDay(date)),
-      h('span', { style: 'padding:2px 8px;border-radius:10px;background:' + (training === 'no' ? '#f8e8e8' : '#e8f0e8') + ';' }, label),
-      type ? h('span', { style: 'color:#456;' }, type) : null,
-      gym ? h('span', { style: 'color:#456;' }, gym.replace(/^GYM_/, '')) : null,
-      mins ? h('span', { style: 'color:#456;' }, mins) : null,
-      String(d.Note || '') ? h('span', { style: 'color:#a80;' }, 'Notiz') : null
+      h('span', { style: 'padding:2px 8px;border-radius:10px;background:var(--card2);color:var(--ink);' }, label),
+      type ? h('span', { style: 'color:var(--mu);' }, type) : null,
+      gym ? h('span', { style: 'color:var(--mu);' }, gym.replace(/^GYM_/, '')) : null,
+      mins ? h('span', { style: 'color:var(--mu);' }, mins) : null,
+      String(d.Note || '') ? h('span', { style: 'color:var(--amber);' }, 'Notiz') : null
     ]);
   }
 
@@ -172,7 +172,7 @@ var TcOutlook = (function () {
     var cap = capOf(s.Date);
     var mins = typeof s.Time_Budget_Min === 'number' ? s.Time_Budget_Min : '';
     var kids = [];
-    kids.push(h('div', { style: 'position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:2px solid #1a4fa0;padding:12px;z-index:60;max-height:70vh;overflow:auto;' }, [
+    kids.push(h('div', { style: 'position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:2px solid var(--ln);padding:12px;z-index:60;max-height:70vh;overflow:auto;' }, [
       h('strong', null, (s.range ? 'Mehrere Tage: ' : 'Tag: ') + fmtDay(s.Date)),
       h('div', { style: 'margin:8px 0;' }, [
         h('label', null, [h('input', { type: 'checkbox', checked: s.range ? '' : null, onchange: function (/** @type {any} */ e) { s.range = !!e.target.checked; rerender(); } }), ' Mehrere Tage'])

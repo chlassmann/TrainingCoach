@@ -611,7 +611,7 @@ var TcScreens = (function () {
         return it.kind === 'review_finding' && !it.readOnly && String(it.status || 'pending') === 'pending';
       });
       var reports = (st.inbox || []).filter(function (/** @type {any} */ it) { return it.kind === 'report' && it.report; });
-      if (revItems.length) kids.push(h('div', { role: 'status', style: 'background:#e8f0e8;border:1px solid #9c9;border-radius:8px;padding:8px 10px;margin:0 0 8px;' },
+      if (revItems.length) kids.push(h('div', { role: 'status', style: 'background:#e8f0e8;border:1px solid var(--ok);border-radius:8px;padding:8px 10px;margin:0 0 8px;' },
         [h('span', null, 'Auswertung der letzten Einheit: ' + revItems.length + ' offener Befund' + (revItems.length > 1 ? 'e' : '') + '. '), h('button', { type: 'button', style: BTN, onclick: function () { setTab('woche'); } }, 'Ansehen')]));
       else if (reports.length) kids.push(note('Auswertung der letzten Einheit: keine Auffälligkeiten. Details in der Woche.'));
       // plan of the day
@@ -1256,7 +1256,7 @@ var TcScreens = (function () {
       // Card 2: Trigger (Config keys, one server write per change)
       /** @type {any[]} */ var trig = [];
       if (!E.cfg && !E.cfgErr) trig.push(note('Lade …'));
-      else if (E.cfgErr) trig.push(note(E.cfgErr, '#a33'));
+      else if (E.cfgErr) trig.push(note(E.cfgErr, 'var(--bad)'));
       else TS.TRIGGER_UI.forEach(function (/** @type {any} */ t) {
         var val = curVal(t.key, t.def);
         if (t.kind === 'bool') {
@@ -1297,7 +1297,7 @@ var TcScreens = (function () {
           }))));
         }
       });
-      if (E.msg) trig.push(note(E.msg, /geändert|fehlgeschlagen|Verbindung/.test(E.msg) ? '#a33' : '#1f7a3a'));
+      if (E.msg) trig.push(note(E.msg, /geändert|fehlgeschlagen|Verbindung/.test(E.msg) ? 'var(--bad)' : '#1f7a3a'));
       trig.push(note('KI-Modelle pro Funktion kommen später als dreistufige Wahl (günstig / Standard / stark), sobald ein Modell getauscht werden muss. Ankerübungen folgen in einem späteren Schritt.'));
       kids.push(card('Trigger', trig));
 
@@ -1438,13 +1438,13 @@ var TcScreens = (function () {
           ]));
         }
       }
-      return h('div', { class: 'gym-link', style: 'border-top:1px solid #ccd;padding:8px 0;' }, kids);
+      return h('div', { class: 'gym-link', style: 'border-top:1px solid var(--ln);padding:8px 0;' }, kids);
     }
     /** The E-9 gym sub-pages (list / gym / picker / add); renderEinst delegates here while a view is open. @returns {any[]} */
     function renderGyms() {
       var G = gymsState();
       var kids = [];
-      if (G.msg) kids.push(note(G.msg, /fehlgeschlagen|Keine Verbindung|nicht verknüpft|nicht gespeichert/.test(G.msg) ? '#a33' : '#1f7a3a'));
+      if (G.msg) kids.push(note(G.msg, /fehlgeschlagen|Keine Verbindung|nicht verknüpft|nicht gespeichert/.test(G.msg) ? 'var(--bad)' : '#1f7a3a'));
       if (G.view === 'list') {
         var gyms = (G.list && G.list.gyms) || [];
         var listKids = /** @type {any[]} */ ([
@@ -1454,7 +1454,7 @@ var TcScreens = (function () {
           })),
           h('div', { style: 'margin-top:8px;' }, [h('button', { type: 'button', style: BTN, onclick: function () { G.view = ''; render(); } }, 'Zurück')])
         ]);
-        kids.push(card('Gyms', (G.listErr ? [note(G.listErr, '#a33')] : []).concat(listKids)));
+        kids.push(card('Gyms', (G.listErr ? [note(G.listErr, 'var(--bad)')] : []).concat(listKids)));
         return kids;
       }
       if (G.view === 'gym') {
@@ -1471,7 +1471,7 @@ var TcScreens = (function () {
             h('button', { type: 'button', style: BTN, onclick: function () { G.view = 'list'; render(); } }, 'Zurück')
           ])
         ]);
-        kids.push(card('Geräte · ' + gName, (G.ctxErr ? [note(G.ctxErr, '#a33')] : []).concat(gymKids)));
+        kids.push(card('Geräte · ' + gName, (G.ctxErr ? [note(G.ctxErr, 'var(--bad)')] : []).concat(gymKids)));
         return kids;
       }
       if (G.view === 'picker') {
@@ -1495,7 +1495,7 @@ var TcScreens = (function () {
           })),
           h('div', { style: 'margin-top:8px;' }, [h('button', { type: 'button', style: BTN, onclick: function () { G.view = 'gym'; render(); } }, 'Zurück')])
         ]);
-        kids.push(card('Gerät hinzufügen', (G.catErr ? [note(G.catErr, '#a33')] : []).concat(pickKids)));
+        kids.push(card('Gerät hinzufügen', (G.catErr ? [note(G.catErr, 'var(--bad)')] : []).concat(pickKids)));
         return kids;
       }
       if (G.view === 'add') {
@@ -1527,7 +1527,7 @@ var TcScreens = (function () {
 
     function renderAusblick() {
       var box = h('div', null, []);
-      try { outlookRef().renderInto(ctx, box, render); } catch (e) { box.appendChild(h('div', { style: 'color:#a33;' }, 'Ausblick nicht verfügbar: ' + String(e))); }
+      try { outlookRef().renderInto(ctx, box, render); } catch (e) { box.appendChild(h('div', { style: 'color:var(--bad);' }, 'Ausblick nicht verfügbar: ' + String(e))); }
       return [box];
     }
 
