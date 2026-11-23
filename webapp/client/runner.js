@@ -363,7 +363,7 @@ var TcRunner = (function () {
   function fmtTon(n) { return n >= 1000 ? fmtNum(n / 1000) + ' t' : n + ' kg'; }
   /**
    * Visual closing report. Technical state (sync queue, follow-up job) is folded into "Details"; only what needs attention stays visible
-   * (unsaved sets, rejected entries). @param {State} st @param {{now:number, pending:Record<string,boolean>, rejected:Record<string,boolean>, fuLine?:string}} view @param {Deps} deps @returns {string}
+   * (unsaved sets, rejected entries). @param {State} st @param {{now:number, pending:Record<string,boolean>, rejected:Record<string,boolean>, fuLine?:string, reviewLine?:string}} view @param {Deps} deps @returns {string}
    */
   function reportHtml(st, view, deps) {
     var r = reportData(st, deps, view.now);
@@ -388,7 +388,9 @@ var TcRunner = (function () {
     });
     h += nRej ? '<div class="note" style="border-color:var(--rd)">' + nRej + ' Einträge wurden abgelehnt, bitte prüfen (Punkt neben dem Satz).</div>'
       : (nPend ? '<div class="mu" id="tcr-sync">' + nPend + ' Einträge noch nicht gesichert, wird automatisch nachgeholt.</div>' : '<div class="mu" id="tcr-sync">Alles gesichert ✓</div>');
-    h += '<details class="alt"><summary>Details</summary><div class="mu">' + (view.fuLine ? esc(view.fuLine) : 'Kein Folgeplan angefordert.') + '</div><div class="mu">Einträge: ' + allIds.length + ' · offen ' + nPend + ' · abgelehnt ' + nRej + '</div></details>';
+    h += '<details class="alt"><summary>Details</summary><div class="mu">' + (view.fuLine ? esc(view.fuLine) : 'Kein Folgeplan angefordert.') + '</div>' +
+      (view.reviewLine ? '<div class="mu" id="tcr-review">' + esc(view.reviewLine) + '</div>' : '') +
+      '<div class="mu">Einträge: ' + allIds.length + ' · offen ' + nPend + ' · abgelehnt ' + nRej + '</div></details>';
     return h + '</div>';
   }
 
@@ -445,6 +447,22 @@ var TcRunner = (function () {
     } catch { /* network down: stays resumable */ }
     return fu;
   }
+  /**
+   * E-7 wave 2 (D133/D141): German line for the report card about the post_review job (deterministic id postrev-<sessionId>).
+   * Pure: job view in, text out. NOT_FOUND = review disabled -> empty line (no noise).
+   * @param {any} jobEnv api_getJob envelope or null @returns {string}
+   */
+  function reviewLineOf(jobEnv) {
+    if (!jobEnv) return '';
+    if (jobEnv.err && jobEnv.err.code === 'NOT_FOUND') return '';
+    if (!jobEnv.ok || !jobEnv.data || !jobEnv.data.job) return '';
+    var st = String(jobEnv.data.job.status || '');
+    if (st === 'queued' || st === 'running') return 'Nach-Einheit-Auswertung läuft …';
+    if (st === 'done') return 'Nach-Einheit-Auswertung fertig — Details in der Woche (Inbox).';
+    if (st === 'failed') return 'Nach-Einheit-Auswertung fehlgeschlagen — Details in der Woche.';
+    return '';
+  }
+
   /** German status line for Heute / the finished card. @param {FollowUp|null} fu @returns {string} */
   function fuLine(fu) {
     if (!fu || fu.status === 'blocked') return '';
@@ -1122,6 +1140,28 @@ var TcRunner = (function () {
     try { var fraw = ctx.lsGet(FU_KEY); var fp = fraw && JSON.parse(fraw); if (fp && fp.sessionId && fp.date && !fuTerminal(fp)) { fu = fp; fp.tries = 0; fp.msg = ''; } } catch { fu = null; } // restored: poll afresh (a timed-out follow-up resumes); finished ones are never persisted
     var fuBusy = false;
     function fuSave() { try { ctx.lsSet(FU_KEY, fu && !fuTerminal(fu) ? JSON.stringify(fu) : ''); } catch { /* ignore */ } }
+    // ---------- E-7 wave 2: post_review status line on the report card ----------
+    /** @type {string} */ var revLine = '';
+    var revBusy = false;
+    /** Polls the deterministic postrev-<sessionId> job a few times and re-renders the report line. Never throws. */
+    function revTick() {
+      if (!st || !st.finish || !st.finish.sent || st.finish.aborted || revBusy || typeof ctx.call !== 'function') return;
+      var jobId = 'postrev-' + String(st.sessionId || '');
+      if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(jobId)) return;
+      revBusy = true;
+      var polls = 0;
+      var step = function () {
+        ctx.call('api_getJob', jobId).then(function (/** @type {any} */ env) {
+          var line = reviewLineOf(env);
+          if (line !== revLine) { revLine = line; refresh(); }
+          var status = env && env.ok && env.data && env.data.job ? String(env.data.job.status) : '';
+          if ((status === 'done' || status === 'failed') || ++polls >= 20) { revBusy = false; return; }
+          setTimeout(step, 4000);
+        }).catch(function () { revBusy = false; });
+      };
+      step();
+    }
+
     /** Advances the follow-up: arm after the finish went out, wait for the ack, then run (one at a time). */
     function fuTick() {
       var next = st ? fuArm(st) : null; // a newer finished session replaces an old (also finished or stuck) follow-up: its own plan job is requested
@@ -1209,7 +1249,7 @@ var TcRunner = (function () {
       var nowDone = !!st && allDone(st.exercises);
       if (nowDone && !ui.wasDone) ui.exView = false; // the report shows again each time the last set is finished
       ui.wasDone = nowDone;
-      root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { canPlan: typeof ctx.call === 'function', fuLine: fuLine(fu), startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()), types: st ? null : formTypes() }), deps());
+      root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { canPlan: typeof ctx.call === 'function', fuLine: fuLine(fu), reviewLine: revLine, startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()), types: st ? null : formTypes() }), deps());
       if (st && (ui.sheet === 'add' || ui.sheet === 'swap')) mountPicker();
       tickTimer();
       if (typeof ctx.onRender === 'function') { try { ctx.onRender(!!st); } catch { /* shell hook must never break the runner */ } }
@@ -1218,6 +1258,7 @@ var TcRunner = (function () {
       if (open) ui.sheet = 'finish';
       save(); render();
       fuTick();
+      revTick();
       Promise.resolve(ctx.kick()).then(function () { fuTick(); refresh(); }, refresh); // dots follow the real queue state once the flush attempt settled
     }
     /** Post-kick refresh must not wipe what the user is typing: skip while a sheet is open or an input has focus. */
@@ -1403,7 +1444,7 @@ var TcRunner = (function () {
     /** @type {(()=>boolean)|undefined} */ isActive: undefined,
     /** @type {(()=>void)|undefined} */ rerender: undefined,
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string}, opts?:{replan?:boolean})=>void)|undefined} */ setPlanInput: undefined,
-    logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
+    logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, reviewLineOf: reviewLineOf, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
       planListHtml: planListHtml, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
       cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss }
   };

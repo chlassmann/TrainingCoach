@@ -72,6 +72,24 @@ var TcFlow = (function () {
   /** @param {{gym:string|null, bud:number|null}} a @returns {string[]} labels of the answers still open */
   function missingOf(a) { return (a && a.gym ? [] : ['Gym']).concat(a && a.bud ? [] : ['Zeit']); }
 
+  /**
+   * E-10 prefill (D139): the OutlookDays row of the day is the DEFAULT for gym/minutes at session start; an explicit user
+   * answer always wins (the row is never written back). Training=no is a display-only hint. Pure.
+   * @param {{gym:string|null, bud:number|null}} ans explicit answers (null = not answered yet)
+   * @param {any} dayRow OutlookDays row of today or null
+   * @param {{lastGym:string, bootGym:string, cap:number}} fb fallbacks
+   * @returns {{gym:string|null, bud:number|null, noTraining:boolean, hint:string}}
+   */
+  function applyOutlookDefaults(ans, dayRow, fb) {
+    var row = dayRow || null;
+    var gym = ans.gym || (row && row.Gym_ID ? String(row.Gym_ID) : '') || fb.lastGym || fb.bootGym || '';
+    var rowMin = row && row.Time_Budget_Min !== '' && row.Time_Budget_Min != null ? Number(row.Time_Budget_Min) : 0;
+    var bud = ans.bud || (rowMin >= 10 && rowMin <= 240 ? rowMin : 0) || fb.cap;
+    var noTraining = !!(row && String(row.Training).toLowerCase() === 'no');
+    var hint = noTraining ? 'Ausblick: heute kein Training — im Ausblick-Tab anpassen.' : (row && (row.Gym_ID || rowMin) ? 'Ausblick übernommen: ' + [row.Gym_ID ? gymLabel(String(row.Gym_ID)) : '', rowMin ? rowMin + ' Min' : ''].filter(Boolean).join(' · ') : '');
+    return { gym: gym || null, bud: bud, noTraining: noTraining, hint: hint };
+  }
+
   /** @param {any} ctx */
   function init(ctx) {
     var g = /** @type {any} */ (globalThis);
@@ -90,6 +108,19 @@ var TcFlow = (function () {
     /** @type {any} */ var otherMsg = null;
 
     var boot = function () { return ctx.bootstrap ? ctx.bootstrap() : null; };
+    /** @type {any} E-10: today's OutlookDays row (null until loaded / when disabled) */
+    var outlookDay = null, outlookLoaded = false;
+    /** Loads today's outlook row once; prefill applies it as DEFAULT (explicit answers win). */
+    function loadOutlook() {
+      if (outlookLoaded || typeof ctx.call !== 'function') return;
+      outlookLoaded = true;
+      try {
+        ctx.call('api_getOutlook', today(), today()).then(function (/** @type {any} */ env) {
+          if (env && env.ok && env.data && Array.isArray(env.data.days) && env.data.days.length) outlookDay = env.data.days[0];
+          else if (env && env.ok) outlookDay = null;
+        }).catch(function () { /* offline: no prefill */ });
+      } catch { /* no call: no prefill */ }
+    }
     function save() { try { ctx.lsSet(LS_ANS, JSON.stringify(ans)); } catch { /* storage blocked: answers live in memory only */ } }
     function answers() { if (ans.date !== today()) ans = { date: today(), gym: null, bud: null }; return ans; }
     /** @returns {string[]} */
@@ -107,9 +138,10 @@ var TcFlow = (function () {
     function preload() {
       var r = ctx.runner && ctx.runner(); if (!r || !r.setPlanInput || (r.isActive && r.isActive())) return;
       var a = answers(); var b = boot();
-      var gym = a.gym || lastGym() || (b && b.session && b.session.gymId) || '';
+      var pre = applyOutlookDefaults({ gym: a.gym, bud: a.bud }, outlookDay, { lastGym: lastGym(), bootGym: b && b.session && b.session.gymId ? String(b.session.gymId) : '', cap: dayCap(b, today()) });
+      var gym = pre.gym || '';
       if (!gymRe().test(String(gym))) return;
-      r.setPlanInput({ gymId: String(gym), timeBudgetMin: a.bud || dayCap(b, today()) });
+      r.setPlanInput({ gymId: String(gym), timeBudgetMin: Number(pre.bud) || dayCap(b, today()) });
     }
 
     // ---------------- DOM ----------------
@@ -245,9 +277,10 @@ var TcFlow = (function () {
     /** A fresher bootstrap arrived: gym options and the plan inputs may have changed. */
     function onBootstrap() { preload(); refreshSafety(); }
 
+    loadOutlook();
     return { hooks: hooks, start: start, gate: gate, missing: missing, answers: function () { return Object.assign({}, answers()); }, go: go, onBootstrap: onBootstrap, setGym: setGym, setBud: setBud, getStage: function () { return stage; }, getTab: function () { return tab; } };
   }
 
-  return { init: init, LAYOUT: LAYOUT, TABS: TABS, logic: { gymLabel: gymLabel, gymOptions: gymOptions, dayCap: dayCap, budgetOptions: budgetOptions, missingOf: missingOf } };
+  return { init: init, LAYOUT: LAYOUT, TABS: TABS, logic: { gymLabel: gymLabel, gymOptions: gymOptions, dayCap: dayCap, budgetOptions: budgetOptions, missingOf: missingOf, applyOutlookDefaults: applyOutlookDefaults } };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcFlow;

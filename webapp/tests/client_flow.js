@@ -327,6 +327,22 @@ test('flow hook shot.validateBody uses TcScreens.checkBody (the shared check), e
 });
 
 (async () => {
+  queue.push(['E-10 prefill (D139): outlook row is the default, explicit answers win, Training=no is a display hint', () => {
+    const apply = TcFlow.logic.applyOutlookDefaults;
+    const fb = { lastGym: '', bootGym: '', cap: 60 };
+    const row = { Gym_ID: 'GYM_sheraton', Time_Budget_Min: '45', Training: 'yes' };
+    let r = apply({ gym: null, bud: null }, row, fb);
+    assert.deepStrictEqual([r.gym, r.bud, r.noTraining], ['GYM_sheraton', 45, false]);
+    assert.ok(/Ausblick übernommen/.test(r.hint));
+    r = apply({ gym: 'GYM_gym100', bud: 75 }, row, fb);
+    assert.deepStrictEqual([r.gym, r.bud], ['GYM_gym100', 75]);
+    r = apply({ gym: null, bud: null }, { Training: 'no', Gym_ID: '', Time_Budget_Min: '' }, fb);
+    assert.strictEqual(r.noTraining, true);
+    assert.ok(/kein Training/.test(r.hint));
+    assert.strictEqual(r.bud, 60, 'cap fallback when the row has no minutes');
+    r = apply({ gym: null, bud: null }, null, { lastGym: 'GYM_gym100', bootGym: '', cap: 75 });
+    assert.deepStrictEqual([r.gym, r.bud], ['GYM_gym100', 75]);
+  }]);
   for (const [name, fn] of queue) { try { await fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); } }
   delete /** @type {any} */ (globalThis).Rules; delete /** @type {any} */ (globalThis).document;
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

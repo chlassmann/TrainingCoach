@@ -531,7 +531,7 @@ var TcScreens = (function () {
         if (seq !== seqInbox) return; // P5: an older answer never replaces a newer one
         if (env && env.ok && env.data) { st.inbox = env.data.items || []; st.inboxAt = new Date().toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); ctx.lsSet(LS_INBOX, JSON.stringify({ at: st.inboxAt, items: st.inbox })); }
         else st.inboxErr = (env && env.err && env.err.msg) || 'Vorschläge konnten nicht geladen werden.';
-      }, function () { if (seq !== seqInbox) return; st.inboxErr = st.inbox ? 'Vorschläge: keine Verbindung, Zwischenspeicher' + (st.inboxAt ? ' von ' + st.inboxAt : '') + '.' : 'Vorschläge: keine Verbindung.'; }).then(function () { if (st.tab === 'woche') render(); });
+      }, function () { if (seq !== seqInbox) return; st.inboxErr = st.inbox ? 'Vorschläge: keine Verbindung, Zwischenspeicher' + (st.inboxAt ? ' von ' + st.inboxAt : '') + '.' : 'Vorschläge: keine Verbindung.'; }).then(function () { if (st.tab === 'woche' || st.tab === 'heute') render(); });
     }
     /** FN-13: send one decision (online only: a decision needs the current Rev), then reload the list. @param {any} it @param {string} decision */
     function decideItem(it, decision) {
@@ -592,6 +592,14 @@ var TcScreens = (function () {
       var sess = boot && boot.session;
       var kids = [];
       kids.push(h('p', { style: 'margin:0 0 8px;font-weight:600;' }, 'Heute, ' + deDate(today())));
+      // E-7 D141 badge: open post-review findings get a banner on Heute; a clean report gets a one-liner
+      var revItems = (st.inbox || []).filter(function (/** @type {any} */ it) {
+        return it.kind === 'review_finding' && !it.readOnly && String(it.status || 'pending') === 'pending';
+      });
+      var reports = (st.inbox || []).filter(function (/** @type {any} */ it) { return it.kind === 'report' && it.report; });
+      if (revItems.length) kids.push(h('div', { role: 'status', style: 'background:#e8f0e8;border:1px solid #9c9;border-radius:8px;padding:8px 10px;margin:0 0 8px;' },
+        [h('span', null, 'Auswertung der letzten Einheit: ' + revItems.length + ' offener Befund' + (revItems.length > 1 ? 'e' : '') + '. '), h('button', { type: 'button', style: BTN, onclick: function () { setTab('woche'); } }, 'Ansehen')]));
+      else if (reports.length) kids.push(note('Auswertung der letzten Einheit: keine Auffälligkeiten. Details in der Woche.'));
       // plan of the day
       if (sess && (sess.exercises || sess.sessionType || sess.name)) {
         var ex = Array.isArray(sess.exercises) ? sess.exercises : [];
@@ -1301,6 +1309,7 @@ var TcScreens = (function () {
     function setTab(tab) {
       st.tab = tab; if (!external) ctx.lsSet(LS_TAB, tab); st.msg = '';
       if (tab === 'woche') { loadWeek(); loadHist(); }
+      if (tab === 'heute' || tab === 'woche') loadInbox();
       if (tab === 'koerper') loadBody();
       if (tab === 'einst') loadSettings();
       render();
@@ -1325,6 +1334,7 @@ var TcScreens = (function () {
     render();
     if (!st.week) loadWeek(); else if (st.tab === 'woche') loadWeek();
     if (st.tab === 'woche') loadHist();
+    if (st.tab === 'heute' || st.tab === 'woche') loadInbox();
     loadBody();
     // refresh Woche once the queue drained (numbers right after logging), at most every 5 s while the tab is visible
     var lastPend = ctx.queue && ctx.queue.pending ? ctx.queue.pending() : 0;

@@ -804,6 +804,14 @@ asyncTests.push((async () => {
     const fu4 = /** @type {any} */ (L.fuArm(mkSt('S4')));
     await L.fuRun(fu4, (/** @type {string} */ fn) => Promise.resolve(fn === 'api_enqueueJob' ? { ok: true, data: { jobId: 'J4' } } : fn === 'api_getJob' ? { ok: true, data: { job: { status: 'queued' } } } : { ok: true }), { sleep, maxPolls: 3 });
     assert.strictEqual(fu4.jobId, 'J4'); assert.strictEqual(L.fuTerminal(fu4), false); assert.ok(L.fuLine(fu4).includes('länger'));
+    // E-7 wave 2 (D141): reviewLineOf maps the postrev-<sessionId> job view to the report-card line
+    assert.ok(L.reviewLineOf({ ok: true, data: { job: { status: 'running' } } }).includes('läuft'));
+    assert.ok(L.reviewLineOf({ ok: true, data: { job: { status: 'queued' } } }).includes('läuft'));
+    assert.ok(L.reviewLineOf({ ok: true, data: { job: { status: 'done' } } }).includes('fertig'));
+    assert.ok(L.reviewLineOf({ ok: true, data: { job: { status: 'failed' } } }).includes('fehlgeschlagen'));
+    assert.strictEqual(L.reviewLineOf({ err: { code: 'NOT_FOUND' } }), '', 'review disabled -> no line');
+    assert.strictEqual(L.reviewLineOf(null), '');
+    assert.strictEqual(L.reviewLineOf({ ok: false }), '');
     console.log('ok   ' + name);
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 })());
