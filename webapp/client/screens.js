@@ -60,6 +60,19 @@ var TcScreens = (function () {
   }
 
   var LS_DONE = 'tc_done_decisions';
+  // E-9 Wave 2: gym device pages (GymEquipment link rows as views from api_listGymDevices/api_deviceContext)
+  var PRESENT_DE = /** @type {Record<string,string>} */ ({ yes: 'Ja', no: 'Nein', unknown: 'Unbekannt' });
+  /** @param {string} p @returns {string} German Present chip */
+  function presentDe(p) { return PRESENT_DE[p] || 'Unbekannt'; }
+  /** @param {any[]} links link views @param {string} gymId @returns {any[]} the link rows of one gym */
+  function gymLinkRows(links, gymId) { return (links || []).filter(function (l) { return String(l.gymId) === gymId; }); }
+  /** @param {any[]} links link views @param {string} equipmentId @returns {number} distinct gyms with this device linked (Present=yes) — >= 2 drives the share confirmation (spec step 4) */
+  function linkCountFor(links, equipmentId) {
+    if (!equipmentId) return 0; // generic rows (no Equipment_ID) never trigger sharing (D142)
+    /** @type {Record<string, boolean>} */ var s = {};
+    (links || []).forEach(function (l) { if (l && l.equipmentId === equipmentId && l.present === 'yes' && l.gymId) s[l.gymId] = true; });
+    return Object.keys(s).length;
+  }
   var KIND_DE = { daily_plan: 'Tagesplan', horizon: 'Horizont', deload: 'Deload', report: 'Wochenreview', preference: 'Regel-Vorschlag', session_edit: 'Änderung der Einheit', review_finding: 'Hinweis aus dem Review' };
   var DECISION_DE = { accept: 'Übernehmen', defer: 'Später', decline: 'Verwerfen' };
   var DECIDE_ERR_DE = { STALE_REV: 'Der Vorschlag wurde inzwischen geändert. Liste neu geladen, bitte erneut entscheiden.', APPLY_UNAVAILABLE: 'Dieser Vorschlag kann hier noch nicht übernommen werden. Du kannst ihn verwerfen oder später ansehen.', CONFLICT: 'Der Vorschlag ist schon entschieden.', VALIDATION: 'Der Vorschlag ist ungültig und wurde nicht übernommen.', LOCK_BUSY: 'Gerade beschäftigt, bitte gleich nochmal tippen.' };
@@ -929,7 +942,7 @@ var TcScreens = (function () {
         h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:6px 0;' }, [dateBox, box('Dauer (Min., optional)', 'min', 'numeric', 90)]),
         h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin:6px 0;' }, [
           dd('Einheitstyp', RETRO_TYPES.map(function (t) { return /** @type {[string,string]} */ ([t[0], t[1]]); }), f.type, function (v) { f.type = v; f.typeTouched = true; autoPrefill(f); render(); }),
-          dd('Gym', gyms.map(function (g) { return /** @type {[string,string]} */ ([g.id, g.label]); }).concat([/** @type {[string,string]} */ (['__other', 'Anderes Gym'])]), f.gym, function (v) { f.gym = v; if (v !== '__other') autoPrefill(f); render(); })]),
+          dd('Gym', gyms.map(function (/** @type {any} */ g) { return /** @type {[string,string]} */ ([g.id, g.label]); }).concat([/** @type {[string,string]} */ (['__other', 'Anderes Gym'])]), f.gym, function (v) { f.gym = v; if (v !== '__other') autoPrefill(f); render(); })]),
         f.gym === '__other' ? h('div', { style: 'margin:0 0 8px;' }, [box('Gym-ID', 'gymOther', 'text', 200)]) : null];
       f.exs.forEach(function (/** @type {any} */ ex, /** @type {number} */ xi) {
         var alias = /** @type {any} */ (ctx.bootstrap()) && /** @type {any} */ (ctx.bootstrap()).exerciseAlias;
@@ -1174,7 +1187,7 @@ var TcScreens = (function () {
     /** Read the trigger Config keys (seq-guarded like the other reads). */
     function loadSettings() {
       var seq = ++st.einstSeq;
-      if (!st.einst) st.einst = { display: settingsRef().loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {} };
+      if (!st.einst) st.einst = { display: settingsRef().loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null };
       return ctx.call('api_getSettings').then(function (/** @type {any} */ env) {
         if (seq !== st.einstSeq || !st.einst) return;
         if (env && env.ok && env.data) { st.einst.cfg = env.data.config || {}; st.einst.cfgErr = ''; }
@@ -1213,8 +1226,9 @@ var TcScreens = (function () {
       var row = function (k, v) { return h('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:8px;min-height:32px;' }, [h('span', { style: MUTED }, k), h('span', { class: 'tc-version-value', style: 'text-align:right;' }, v == null || v === '' ? '–' : String(v))]); }; // D126: scoped class instead of word-break:break-all
       var p = (boot && boot.params) || {};
       var TS = settingsRef();
-      if (!st.einst) st.einst = { display: TS.loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {} };
+      if (!st.einst) st.einst = { display: TS.loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null };
       var E = st.einst;
+      if (E.gyms && E.gyms.view) return renderGyms(); // E-9 Wave 2: a gym sub-page (list/gym/picker/add) replaces the Einstellungen cards
       /** draft wins over the server value (drafts survive re-render, pitfall "Eingabe geht beim Neuzeichnen verloren") @param {string} key @param {string} def @returns {string} */
       var curVal = function (key, def) {
         if (E.draft && key in E.draft) return E.draft[key];
@@ -1285,6 +1299,12 @@ var TcScreens = (function () {
       if (E.msg) trig.push(note(E.msg, /geändert|fehlgeschlagen|Verbindung/.test(E.msg) ? '#a33' : '#1f7a3a'));
       trig.push(note('KI-Modelle pro Funktion kommen später als dreistufige Wahl (günstig / Standard / stark), sobald ein Modell getauscht werden muss. Ankerübungen folgen in einem späteren Schritt.'));
       kids.push(card('Trigger', trig));
+
+      // Card: Gyms und Geräte (E-9 Wave 2: linked devices per gym, share confirmation)
+      kids.push(card('Gyms und Geräte', [
+        h('button', { type: 'button', style: BTN, onclick: function () { openGymList(); } }, 'Gyms verwalten'),
+        note('Geräte pro Gym verknüpfen; gleiches Modell in mehreren Gyms kann Lasten teilen (nach deiner Bestätigung).')
+      ]));
       kids.push(card('Verbindung und Daten', [row('Offene Einträge', pend), row('Abgelehnte Einträge', rejected.length),
         h('div', null, [h('button', { type: 'button', style: BTN, onclick: function () { ctx.kick(); render(); } }, 'Jetzt senden'),
           h('button', { type: 'button', style: BTN, onclick: function () { loadWeek(); loadBody(); } }, 'Daten neu laden')])]));
@@ -1297,6 +1317,212 @@ var TcScreens = (function () {
       kids.push(card('Version', [row('Server-Build', boot && boot.serverBuildId), row('Regeln', boot && boot.rulesHash), row('Schema', boot && boot.schemaV)]));
       return kids;
     }
+
+    // ---- E-9 Wave 2: Einstellungen -> Gyms -> Geräte (gym device pages, picker, share confirmation; D137/D138/D142) ----
+    /** The gyms sub-state lives in st.einst.gyms — drafts (q, man, addGyms, shareAsk) survive re-renders (pitfall "Eingabe geht beim Neuzeichnen verloren"). @returns {any} */
+    function gymsState() {
+      if (!st.einst) st.einst = { display: settingsRef().loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null };
+      if (!st.einst.gyms) st.einst.gyms = { view: '', gymId: '', list: null, listErr: '', ctx: null, ctxErr: '', cat: null, catErr: '', mans: [], q: '', man: '', picked: '', addGyms: {}, shareAsk: {}, msg: '', busy: '' };
+      return st.einst.gyms;
+    }
+    /** Load the gym list + all link rows (api_listGymDevices ''). @returns {Promise<void>} */
+    function loadGymList() {
+      var G = gymsState();
+      return ctx.call('api_listGymDevices', '').then(function (/** @type {any} */ env) {
+        if (env && env.ok && env.data) { G.list = env.data; G.listErr = ''; }
+        else G.listErr = (env && env.err && env.err.msg) || 'Gyms konnten nicht geladen werden.';
+      }, function () { G.listErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'einst') render(); });
+    }
+    /** Load the device context of one gym (links of ALL gyms, catalog, deviceGymLoads for the confirmation). @param {string} gymId @returns {Promise<void>} */
+    function loadGymCtx(gymId) {
+      var G = gymsState();
+      return ctx.call('api_deviceContext', gymId).then(function (/** @type {any} */ env) {
+        if (env && env.ok && env.data) { G.ctx = env.data; G.ctxErr = ''; if (!G.cat) { G.cat = env.data.catalog || []; G.mans = env.data.manufacturers || []; } }
+        else G.ctxErr = (env && env.err && env.err.msg) || 'Geräte konnten nicht geladen werden.';
+      }, function () { G.ctxErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'einst') render(); });
+    }
+    function openGymList() { var G = gymsState(); G.view = 'list'; G.msg = ''; loadGymList(); render(); }
+    /** @param {string} gymId */
+    function openGym(gymId) { var G = gymsState(); G.view = 'gym'; G.gymId = gymId; G.msg = ''; G.shareAsk = {}; loadGymCtx(gymId); render(); }
+    function openPicker() {
+      var G = gymsState(); G.view = 'picker'; G.msg = '';
+      if (!G.cat) ctx.call('api_catalogSearch', '', '').then(function (/** @type {any} */ env) {
+        if (env && env.ok && env.data) { G.cat = env.data.devices || []; G.mans = env.data.manufacturers || []; G.catErr = ''; }
+        else G.catErr = (env && env.err && env.err.msg) || 'Katalog konnte nicht geladen werden.';
+        if (st.tab === 'einst') render();
+      }, function () { G.catErr = 'Keine Verbindung.'; if (st.tab === 'einst') render(); });
+      render();
+    }
+    /** Tap on a catalogue device: link it to the current gym (api_linkDevice), then ask for the other gyms. @param {string} eq */
+    function pickDevice(eq) {
+      var G = gymsState();
+      if (!G.gymId || !eq || G.busy) return;
+      G.busy = 'link'; G.msg = ''; render();
+      ctx.call('api_linkDevice', G.gymId, eq, 'yes').then(function (/** @type {any} */ env) {
+        G.busy = '';
+        if (env && env.ok) { G.picked = eq; G.addGyms = {}; G.view = 'add'; G.msg = 'Gerät verknüpft.'; loadGymCtx(G.gymId); }
+        else { G.msg = (env && env.err && env.err.msg) || 'Verknüpfen fehlgeschlagen.'; G.view = 'picker'; render(); }
+      }, function () { G.busy = ''; G.msg = 'Keine Verbindung: nicht verknüpft.'; render(); });
+    }
+    /** "Verknüpfen": every ticked gym gets a link row via api_linkDevice (spec step 3). */
+    function confirmAdd() {
+      var G = gymsState(); var eq = G.picked;
+      var ticked = Object.keys(G.addGyms).filter(function (g) { return G.addGyms[g]; });
+      if (!eq || G.busy) return;
+      G.busy = 'add'; G.msg = ''; render();
+      Promise.all(ticked.map(function (g) { return Promise.resolve(ctx.call('api_linkDevice', g, eq, 'yes')).then(function () {}, function () {}); })).then(function () {
+        G.busy = ''; G.view = 'gym';
+        G.msg = ticked.length ? 'Auch in ' + ticked.length + ' weiteren Gym(s) verknüpft.' : 'Nur in diesem Gym verknüpft.';
+        loadGymCtx(G.gymId); render();
+      });
+    }
+    function skipAdd() { var G = gymsState(); G.view = 'gym'; G.msg = 'Nur in diesem Gym verknüpft.'; render(); }
+    /** The share confirmation (spec step 4, D142): Ja = api_setLoadShare 'shared', the toggle back = 'own'. @param {string} gymId @param {string} eq @param {string} share */
+    function setShare(gymId, eq, share) {
+      var G = gymsState();
+      if (G.busy) return;
+      G.busy = gymId + '|' + eq; G.msg = ''; render();
+      ctx.call('api_setLoadShare', gymId, eq, share).then(function (/** @type {any} */ env) {
+        G.busy = '';
+        if (env && env.ok) {
+          if (share === 'shared') G.shareAsk[gymId + '|' + eq] = 'done'; // asked once while shared: no re-ask
+          else delete G.shareAsk[gymId + '|' + eq]; // back on own: the confirmation may be asked again
+          G.msg = share === 'shared' ? 'Lasten teilen bestätigt — ab jetzt gemeinsam.' : 'Zurück auf eigene Lasten.';
+          loadGymCtx(gymId);
+        } else { G.msg = (env && env.err && env.err.msg) || 'Speichern fehlgeschlagen.'; render(); }
+      }, function () { G.busy = ''; G.msg = 'Keine Verbindung: nicht gespeichert.'; render(); });
+    }
+    /** One linked-device row of the gym page: label, Present chip, share chip/confirmation (spec steps 1 + 4). @param {any} link @returns {any} */
+    function gymLinkRow(link) {
+      var G = gymsState();
+      var ctxd = G.ctx || {};
+      var allLinks = ctxd.links || (G.list && G.list.links) || [];
+      var cat = ctxd.catalog || G.cat || [];
+      var catRow = link.equipmentId ? cat.filter(function (/** @type {any} */ c) { return c.equipmentId === link.equipmentId; })[0] : null;
+      var label = link.equipmentId ? (picker().deviceLabel(catRow) || link.equipmentId) : (link.genericName || '—');
+      /** @param {string} txt @param {boolean} on */
+      var chip = function (txt, on) { return h('span', { style: 'font-size:12px;border-radius:6px;padding:2px 8px;margin-left:6px;border:1px solid ' + (on ? '#1a4fa0' : '#6c757d') + ';color:' + (on ? '#1a4fa0' : '#47515A') + ';font-weight:' + (on ? '700' : '400') + ';', class: 'chip' }, txt); };
+      var kids = [h('div', { style: 'display:flex;align-items:center;flex-wrap:wrap;min-height:44px;' }, [
+        h('strong', null, label),
+        chip(presentDe(link.present), link.present === 'yes'),
+        link.equipmentId ? chip(link.loadShare === 'shared' ? 'geteilt' : 'eigen', link.loadShare === 'shared') : null
+      ])];
+      if (link.equipmentId) {
+        var model = catRow && catRow.model ? h('div', { style: MUTED }, String(catRow.model)) : null;
+        if (model) kids.push(model);
+      }
+      if (link.equipmentId && linkCountFor(allLinks, link.equipmentId) >= 2) {
+        var key = G.gymId + '|' + link.equipmentId;
+        if (link.loadShare === 'shared') {
+          // sanity check: most recent load per gym for the key exercise (spec step 4)
+          var gl = (ctxd.deviceGymLoads || {})[link.equipmentId];
+          if (gl && gl.perGym) {
+            var lines = Object.keys(gl.perGym).map(function (/** @type {string} */ g) {
+              var rows = (gl.perGym[g] && gl.perGym[g].rows) || [];
+              /** @type {number|null} */ var kg = null;
+              rows.forEach(function (/** @type {any} */ r) { if (r && r.weightKg != null && (kg == null || r.weightKg > kg)) kg = r.weightKg; });
+              return gymName(g) + ': ' + (kg != null ? fmtNum(kg) + ' kg' : '—');
+            });
+            kids.push(h('div', { style: MUTED + 'margin:4px 0;' }, 'Zuletzt (' + (gl.exerciseId || '') + '): ' + lines.join(' · ')));
+          }
+          kids.push(h('div', null, [h('button', { type: 'button', style: BTN, disabled: !!G.busy, onclick: function () { setShare(G.gymId, link.equipmentId, 'own'); } }, 'Auf eigene Lasten zurücksetzen')]));
+        } else if (!G.shareAsk[key]) {
+          kids.push(h('div', { style: 'margin:6px 0 0;' }, [
+            h('div', { style: 'font-weight:600;' }, 'Dasselbe Modell, Lasten teilen?'),
+            h('div', { style: MUTED }, 'Nur bei identischem Modell.'),
+            h('div', { style: 'margin-top:4px;' }, [
+              h('button', { type: 'button', style: BTN, disabled: !!G.busy, onclick: function () { setShare(G.gymId, link.equipmentId, 'shared'); } }, 'Ja'),
+              h('button', { type: 'button', style: BTN, disabled: !!G.busy, onclick: function () { G.shareAsk[key] = 'no'; G.msg = 'Nicht geteilt — eigene Lasten.'; render(); } }, 'Nein')
+            ])
+          ]));
+        }
+      }
+      return h('div', { class: 'gym-link', style: 'border-top:1px solid #ccd;padding:8px 0;' }, kids);
+    }
+    /** The E-9 gym sub-pages (list / gym / picker / add); renderEinst delegates here while a view is open. @returns {any[]} */
+    function renderGyms() {
+      var G = gymsState();
+      var kids = [];
+      if (G.msg) kids.push(note(G.msg, /fehlgeschlagen|Keine Verbindung|nicht verknüpft|nicht gespeichert/.test(G.msg) ? '#a33' : '#1f7a3a'));
+      if (G.view === 'list') {
+        var gyms = (G.list && G.list.gyms) || [];
+        var listKids = /** @type {any[]} */ ([
+          gyms.length ? null : note('Lade …'),
+          h('div', null, gyms.map(function (/** @type {any} */ g) {
+            return h('button', { type: 'button', style: BTN, 'data-gym': g.gymId, onclick: function () { openGym(g.gymId); } }, g.name || g.gymId);
+          })),
+          h('div', { style: 'margin-top:8px;' }, [h('button', { type: 'button', style: BTN, onclick: function () { G.view = ''; render(); } }, 'Zurück')])
+        ]);
+        kids.push(card('Gyms', (G.listErr ? [note(G.listErr, '#a33')] : []).concat(listKids)));
+        return kids;
+      }
+      if (G.view === 'gym') {
+        var ctxd = G.ctx || {};
+        var allLinks = ctxd.links || (G.list && G.list.links) || [];
+        var rows = gymLinkRows(allLinks, G.gymId);
+        var gymsAll = ctxd.gyms || (G.list && G.list.gyms) || [];
+        var gName = (gymsAll.filter(function (/** @type {any} */ g) { return g.gymId === G.gymId; })[0] || {}).name || gymName(G.gymId);
+        var gymKids = /** @type {any[]} */ ([
+          rows.length ? null : note('Noch keine Geräte verknüpft.'),
+          h('div', null, rows.map(gymLinkRow)),
+          h('div', { style: 'margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;' }, [
+            h('button', { type: 'button', style: BTN, onclick: openPicker }, 'Gerät hinzufügen'),
+            h('button', { type: 'button', style: BTN, onclick: function () { G.view = 'list'; render(); } }, 'Zurück')
+          ])
+        ]);
+        kids.push(card('Geräte · ' + gName, (G.ctxErr ? [note(G.ctxErr, '#a33')] : []).concat(gymKids)));
+        return kids;
+      }
+      if (G.view === 'picker') {
+        var P = picker();
+        var devs = P.filterDevices(G.cat || [], { q: G.q, manufacturer: G.man });
+        var mans = [''].concat(G.mans || []);
+        var pickKids = /** @type {any[]} */ ([
+          h('div', { class: 'chips', style: 'margin:0 0 8px;' }, mans.map(function (/** @type {string} */ m) {
+            return h('button', { type: 'button', style: BTN, 'aria-pressed': (G.man || '') === m ? 'true' : null, onclick: function () { G.man = G.man === m ? '' : m; render(); } }, m === '' ? 'Alle' : m);
+          })),
+          h('input', { type: 'text', class: 'tc-devq', value: G.q, placeholder: 'Name, Bewegung, Muskel …', 'aria-label': 'Geräte durchsuchen', autocomplete: 'off',
+            style: 'min-height:44px;font-size:17px;padding:4px 8px;width:100%;box-sizing:border-box;margin:4px 0;',
+            oninput: function (/** @type {any} */ ev) { G.q = String(ev && ev.target ? ev.target.value : ''); render(); } }),
+          devs.length ? null : note('Keine Treffer. anderer Suchbegriff oder Hersteller.'),
+          h('div', null, devs.map(function (/** @type {any} */ d) {
+            return h('button', { type: 'button', class: 'tc-dev', 'data-eq': d.equipmentId, style: BTN + 'display:block;width:100%;text-align:left;margin:0 0 6px;',
+              onclick: function () { pickDevice(d.equipmentId); } }, [
+              h('div', { style: 'font-weight:700;' }, P.deviceLabel(d) + (d.model ? ' — ' + String(d.model) : '')),
+              h('div', { style: MUTED }, [String(d.movement || ''), P.deviceMusclesText(d)].filter(Boolean).join(' · '))
+            ]);
+          })),
+          h('div', { style: 'margin-top:8px;' }, [h('button', { type: 'button', style: BTN, onclick: function () { G.view = 'gym'; render(); } }, 'Zurück')])
+        ]);
+        kids.push(card('Gerät hinzufügen', (G.catErr ? [note(G.catErr, '#a33')] : []).concat(pickKids)));
+        return kids;
+      }
+      if (G.view === 'add') {
+        var ctxd2 = G.ctx || {};
+        var cat2 = ctxd2.catalog || G.cat || [];
+        var pickedRow = cat2.filter(function (/** @type {any} */ c) { return c.equipmentId === G.picked; })[0] || null;
+        var gyms2 = ctxd2.gyms || (G.list && G.list.gyms) || [];
+        var addKids = /** @type {any[]} */ ([
+          h('div', { style: 'font-weight:600;margin:0 0 6px;' }, 'Auch in anderen Gyms vorhanden?'),
+          h('div', null, gyms2.filter(function (/** @type {any} */ g) { return g.gymId !== G.gymId; }).map(function (/** @type {any} */ g) {
+            return h('label', { style: 'display:flex;align-items:center;gap:10px;min-height:48px;' }, [
+              h('input', { type: 'checkbox', 'data-gym': g.gymId, checked: G.addGyms[g.gymId] ? 'checked' : null,
+                style: 'width:28px;height:28px;',
+                onchange: function (/** @type {any} */ ev) { G.addGyms[g.gymId] = !!(ev && ev.target && ev.target.checked); render(); } }),
+              g.name || g.gymId
+            ]);
+          })),
+          h('div', { style: 'margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;' }, [
+            h('button', { type: 'button', style: BTN, disabled: !!G.busy, onclick: confirmAdd }, 'Verknüpfen'),
+            h('button', { type: 'button', style: BTN, onclick: skipAdd }, 'Nur dieses Gym')
+          ])
+        ]);
+        kids.push(card('Gerät verknüpft: ' + (picker().deviceLabel(pickedRow) || G.picked), addKids));
+        return kids;
+      }
+      return kids;
+    }
+
 
     function renderAusblick() {
       var box = h('div', null, []);
@@ -1318,7 +1544,7 @@ var TcScreens = (function () {
     function render() {
       while (root.firstChild) root.removeChild(root.firstChild);
       var body = st.tab === 'woche' ? renderWoche() : st.tab === 'ausblick' ? renderAusblick() : st.tab === 'koerper' ? renderKoerper() : st.tab === 'einst' ? renderEinst() : external ? [] : renderHeute();
-      if (external) { body.forEach(function (n) { root.appendChild(n); }); return; }
+      if (external) { body.forEach(function (n) { root.appendChild(n); }); refocusDevSearch(); return; }
       var bar = h('nav', { 'aria-label': 'Bereiche', style: 'position:fixed;left:0;right:0;bottom:0;display:flex;background:#fff;border-top:1px solid #ccd;z-index:50;' },
         TABS.map(function (t) {
           var on = t[0] === st.tab;
@@ -1327,6 +1553,14 @@ var TcScreens = (function () {
         }));
       root.appendChild(h('div', { style: 'padding-bottom:72px;' }, body));
       root.appendChild(bar);
+      refocusDevSearch();
+    }
+    /** E-9: the device-picker search keeps its focus across the re-render its own oninput triggers. */
+    function refocusDevSearch() {
+      if (st.einst && st.einst.gyms && st.einst.gyms.view === 'picker' && typeof root.querySelector === 'function') {
+        var q = /** @type {any} */ (root.querySelector('input.tc-devq'));
+        if (q && typeof q.focus === 'function') q.focus();
+      }
     }
     TcScreens.showTab = setTab; // shell hook: TcFlow shows the tab it owns
     TcScreens.bodyDue = bodyDue; // shell hook: text for the Heute nudge ('' = nothing due)
@@ -1349,6 +1583,7 @@ var TcScreens = (function () {
     /** @type {((tab:string)=>void)|undefined} */ showTab: undefined,
     /** @type {(()=>string)|undefined} */ bodyDue: undefined,
     checkBody: checkBody, // the one body check: TcShot gets it as ctx.validateBody (drift-tested against ScreensCore.validateBodyWeek)
-    __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, inboxActions: inboxActions, decisionButtons: decisionButtons, decideMessage: decideMessage, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT } };
+    __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, inboxActions: inboxActions, decisionButtons: decisionButtons, decideMessage: decideMessage, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT,
+      presentDe: presentDe, gymLinkRows: gymLinkRows, linkCountFor: linkCountFor } };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcScreens;

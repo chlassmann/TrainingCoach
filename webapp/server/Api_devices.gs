@@ -130,3 +130,146 @@ function api_setLoadShare(gymId, equipmentId, share) {
     return { data: { gymItemId: String(row.Gym_Item_ID), duplicate: out.data.duplicate, loadShare: String(row.Load_Share), rev: DevicesCore.revOf(row.Rev) } };
   }, 'setLoadShare');
 }
+
+// ---------- Wave 2 read path (E-9 UI: gym device pages, picker, runner hint) ----------
+// Pure reads: no lock, no writes (write_paths_test stays untouched); every value passes through DevicesCore views.
+// api_listGymDevices(gymId?)  -> { gyms, links }            (gym list + per-gym link rows incl. Load_Share)
+// api_catalogSearch(q?, man?) -> { manufacturers, devices } (seeded EquipmentCatalog, Active only, never hardcoded client-side)
+// api_deviceContext(gymId)    -> { gymId, gyms, links, catalog, manufacturers, exerciseDevices, deviceExercises,
+//                                  deviceLast, deviceGymLoads } (runner hint + share-confirmation sanity loads)
+
+var API_DEV_CATALOG_ROWS = 2000;
+var API_DEV_GYMS_ROWS = 50;
+var API_DEV_EXERCISES_ROWS = 1000;
+var API_DEV_SETS_ROWS = 800;      // same window as the bootstrap Sets read (Api.gs API_SETS_WINDOW_ROWS)
+var API_DEV_SESSIONS_ROWS = 200;
+
+/** Gym view rows for the client. @param {any} ss */
+function ApiDev_gymViews_(ss) {
+  return ApiJobs_readTable_(Api_sheet_(ss, 'Gyms'), API_DEV_GYMS_ROWS).rows.map(function (g) {
+    return { gymId: String(g.Gym_ID || ''), name: String(g.Name || ''), active: Api_isTrue_(g.Active) };
+  });
+}
+
+/**
+ * FN (read): the gyms and the GymEquipment link rows as client views. gymId '' = all gyms (the "Auch in anderen Gyms
+ * vorhanden?" checklist needs the other gyms' rows too). @param {string} gymId
+ */
+function api_listGymDevices(gymId) {
+  return guard(function () {
+    gymId = String(gymId || '').trim();
+    if (gymId && !DevicesCore.idOk(gymId)) return { err: { code: 'VALIDATION', msg: 'Gym_ID ist ungültig.' } };
+    var ss = Api_ss_();
+    var gyms = ApiDev_gymViews_(ss);
+    if (gymId && !gyms.some(function (g) { return g.gymId === gymId; })) return { err: { code: 'VALIDATION', msg: 'Unbekanntes Gym: ' + gymId } };
+    var links = ApiJobs_readTable_(Api_sheet_(ss, 'GymEquipment'), API_DEV_LINK_ROWS).rows.map(DevicesCore.linkView);
+    if (gymId) links = links.filter(function (l) { return l.gymId === gymId; });
+    return { data: { gyms: gyms, links: links } };
+  }, 'listGymDevices');
+}
+
+/**
+ * FN (read): the seeded EquipmentCatalog for the device picker — Active rows only, as views. q is matched token-wise over
+ * model + movement + primaryMuscles; manufacturer is a case-insensitive exact chip ('' = all). Both are read filters only
+ * (never written), but still length-capped / formula-leading-char-refused like any free text. @param {string} q @param {string} manufacturer
+ */
+function api_catalogSearch(q, manufacturer) {
+  return guard(function () {
+    q = String(q || '').trim().slice(0, 100);
+    manufacturer = String(manufacturer || '').trim().slice(0, 40);
+    if (q && /^[=+\-@]/.test(q)) return { err: { code: 'VALIDATION', msg: 'Suchbegriff beginnt mit einem ungültigen Zeichen.' } };
+    if (manufacturer && !/^[A-Za-z0-9 ._-]+$/.test(manufacturer)) return { err: { code: 'VALIDATION', msg: 'Hersteller ist ungültig.' } };
+    var ss = Api_ss_();
+    var cat = ApiJobs_readTable_(Api_sheet_(ss, 'EquipmentCatalog'), API_DEV_CATALOG_ROWS).rows;
+    return { data: { manufacturers: DevicesCore.manufacturersOf(cat), devices: DevicesCore.catalogFilter(cat, q, manufacturer) } };
+  }, 'catalogSearch');
+}
+
+/** One Sets-window row shaped for Rules.lastLoad (same mapping as the Api.gs bootstrap). @param {any} r @param {Record<string,string>} gymOf @param {(d:any)=>string} fmt */
+function ApiDev_setRow_(r, gymOf, fmt) {
+  return {
+    Set_ID: String(r.Set_ID || ''), Granularity: String(r.Granularity || ''), Date: Rules.isoDateCell(r.Date, fmt),
+    Gym: gymOf[String(r.Session_ID || '')] || '', Exercise_ID: String(r.Exercise_ID || ''), Set_No: Number(r.Set_No) || 0,
+    Equipment_ID: String(r.Equipment_ID || ''), New_Device: Api_isTrue_(r.New_Device),
+    Supersedes_ID: r.Supersedes_ID === '' || r.Supersedes_ID == null ? undefined : String(r.Supersedes_ID),
+    Status: String(r.Status || ''), Role: String(r.Role || ''), Weight_Raw: String(r.Weight_Raw || ''),
+    Weight_Kg: r.Weight_Kg === '' || r.Weight_Kg == null ? null : Number(r.Weight_Kg), Reps: r.Reps, RIR: r.RIR === '' || r.RIR == null ? null : Number(r.RIR)
+  };
+}
+
+/** Client view of one lastLoad output row (runner hint + confirmation sanity loads). @param {any} r */
+function ApiDev_lastRow_(r) {
+  return {
+    setId: String(r.Set_ID || ''), date: String(r.Date || ''), gym: String(r.Gym || ''), exerciseId: String(r.Exercise_ID || ''),
+    equipmentId: String(r.Equipment_ID || ''), weightKg: r.Weight_Kg == null ? null : Number(r.Weight_Kg), weightRaw: String(r.Weight_Raw || ''),
+    reps: r.Reps, rir: r.RIR == null ? null : Number(r.RIR), role: String(r.Role || ''), newDevice: !!r.New_Device, calibration: r.calibration === true
+  };
+}
+
+/**
+ * FN (read): everything the runner hint and the share confirmation need for one session gym. deviceLast runs Rules.lastLoad
+ * with the device key (Exercise_ID, Equipment_ID over the shared links, D138) per exercise that has a device in the Sets
+ * history; deviceGymLoads gives the most recent load per linked gym of each multi-linked device for the key exercise
+ * (spec step 4 sanity check). @param {string} gymId
+ */
+function api_deviceContext(gymId) {
+  return guard(function () {
+    gymId = String(gymId || '').trim();
+    if (!DevicesCore.idOk(gymId)) return { err: { code: 'VALIDATION', msg: 'Gym_ID fehlt oder ist ungültig.' } };
+    var ss = Api_ss_();
+    var tz = ss.getSpreadsheetTimeZone();
+    var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
+    var gyms = ApiDev_gymViews_(ss);
+    if (!gyms.some(function (g) { return g.gymId === gymId; })) return { err: { code: 'VALIDATION', msg: 'Unbekanntes Gym: ' + gymId } };
+    var linksRaw = ApiJobs_readTable_(Api_sheet_(ss, 'GymEquipment'), API_DEV_LINK_ROWS).rows;
+    var links = linksRaw.map(DevicesCore.linkView);
+    var cat = ApiJobs_readTable_(Api_sheet_(ss, 'EquipmentCatalog'), API_DEV_CATALOG_ROWS).rows;
+    var catalog = cat.filter(function (r) { return DevicesCore.truthy(r.Active); }).map(DevicesCore.catalogView);
+    var exRows = ApiJobs_readTable_(Api_sheet_(ss, 'Exercises'), API_DEV_EXERCISES_ROWS).rows;
+    /** @type {Record<string, any>} */ var exMap = {};
+    /** @type {Record<string, any>} */ var anchors = {};
+    exRows.forEach(function (e) {
+      exMap[String(e.Exercise_ID)] = { Equipment_Type: String(e.Equipment_Type || ''), Gym_Bound: Api_isTrue_(e.Gym_Bound) };
+      anchors[String(e.Exercise_ID)] = { Is_Anchor: e.Is_Anchor };
+    });
+    var gymOf = {};
+    ApiJobs_readTable_(Api_sheet_(ss, 'Sessions'), API_DEV_SESSIONS_ROWS).rows.forEach(function (s) { gymOf[String(s.Session_ID)] = String(s.Gym_ID || ''); });
+    var rows = ApiJobs_readTable_(Api_sheet_(ss, 'Sets'), API_DEV_SETS_ROWS).rows.map(function (r) { return ApiDev_setRow_(r, gymOf, fmt); });
+    var exerciseDevices = DevicesCore.exerciseDevicesFromSets(rows);
+    var deviceExercises = DevicesCore.deviceExercises(exerciseDevices, anchors);
+    // deviceLast: lastLoad with the device key for every exercise that has a device in the history
+    /** @type {Record<string, any>} */ var deviceLast = {};
+    Object.keys(exerciseDevices).forEach(function (exId) {
+      var eq = exerciseDevices[exId];
+      var l = Rules.lastLoad({ rows: rows, exerciseKey: exId, gym: gymId, exerciseMap: exMap, equipmentId: eq, deviceLinks: linksRaw });
+      if (!l.found) return;
+      var info = DevicesCore.sharedLinkInfo(links, gymId, eq);
+      /** @type {string[]} */ var sharedGyms = [];
+      if (info.sharedHere) links.forEach(function (l) { if (l.equipmentId === eq && l.loadShare === 'shared' && sharedGyms.indexOf(l.gymId) < 0) sharedGyms.push(l.gymId); });
+      deviceLast[exId] = {
+        equipmentId: eq, found: true, crossGym: l.crossGym, sharedGyms: sharedGyms,
+        rows: l.rows.map(ApiDev_lastRow_)
+      };
+    });
+    // deviceGymLoads: per multi-linked device, the key exercise's GYM-ONLY last load per linked gym (spec step 4: the
+    // confirmation shows the most recent load per gym BEFORE sharing merges them — so no device key here, just (Exercise, Gym))
+    /** @type {Record<string, any>} */ var deviceGymLoads = {};
+    /** @type {Record<string, string[]>} */ var byEq = {};
+    links.forEach(function (l) { if (l.equipmentId) (byEq[l.equipmentId] = byEq[l.equipmentId] || []).push(l.gymId); });
+    Object.keys(byEq).forEach(function (eq) {
+      var gymsLinked = DevicesCore.linkedGyms(links, eq);
+      if (gymsLinked.length < 2) return; // the confirmation only exists for devices linked in >= 2 gyms (spec step 4)
+      var exId = deviceExercises[eq] || '';
+      /** @type {Record<string, any>} */ var perGym = {};
+      gymsLinked.forEach(function (g) {
+        var l = Rules.lastLoad({ rows: rows, exerciseKey: exId, gym: g, exerciseMap: exMap });
+        perGym[g] = { found: l.found, crossGym: l.crossGym, rows: l.rows.map(ApiDev_lastRow_) };
+      });
+      deviceGymLoads[eq] = { exerciseId: exId, perGym: perGym };
+    });
+    return { data: {
+      gymId: gymId, gyms: gyms, links: links, catalog: catalog, manufacturers: DevicesCore.manufacturersOf(cat),
+      exerciseDevices: exerciseDevices, deviceExercises: deviceExercises, deviceLast: deviceLast, deviceGymLoads: deviceGymLoads
+    } };
+  }, 'deviceContext');
+}

@@ -97,10 +97,136 @@ var DevicesCore = (function () {
     return ('CHG_' + kind + '_' + gymId + '_' + equipmentId + '_' + value).replace(/[^A-Za-z0-9_.:-]/g, '');
   }
 
+  // ---------- Wave 2 read helpers (pure; the gym/device pages and the runner hint read through these views) ----------
+
+  /** @param {any} v @returns {boolean} same truthy rule as Api.gs Api_isTrue_ */
+  function truthy(v) { return v === true || String(v == null ? '' : v).toUpperCase() === 'TRUE'; }
+
+  /**
+   * Client view of one GymEquipment row (E-9 Wave 2 gym pages + runner deviceCtx). Present/Load_Share fall back to the
+   * safe defaults (unknown/own) when a legacy row predates the columns. @param {any} row @returns {any} */
+  function linkView(row) {
+    var present = PRESENT_VALUES.indexOf(String(row.Present || '')) >= 0 ? String(row.Present) : 'unknown';
+    var share = LOAD_SHARE_VALUES.indexOf(String(row.Load_Share || '')) >= 0 ? String(row.Load_Share) : 'own';
+    return {
+      gymItemId: String(row.Gym_Item_ID || ''), gymId: String(row.Gym_ID || ''), equipmentId: String(row.Equipment_ID || ''),
+      genericName: String(row.Generic_Name || ''), present: present, loadShare: share,
+      notes: String(row.Notes || ''), rev: revOf(row.Rev), updatedAt: String(row.Updated_At || '')
+    };
+  }
+
+  /**
+   * Client view of one EquipmentCatalog row (device picker). @param {any} row @returns {any} */
+  function catalogView(row) {
+    return {
+      equipmentId: String(row.Equipment_ID || ''), manufacturer: String(row.Manufacturer || ''), productLine: String(row.Product_Line || ''),
+      model: String(row.Model || ''), equipmentType: String(row.Equipment_Type || ''), loading: String(row.Loading || ''),
+      primaryMuscles: String(row.Primary_Muscles || ''), movement: String(row.Movement || ''),
+      musclesVerified: truthy(row.Muscles_Verified), active: truthy(row.Active)
+    };
+  }
+
+  /** Distinct manufacturers of ACTIVE catalogue rows, sorted (the picker's chips come from the data, never hardcoded). @param {any[]} catalogRows @returns {string[]} */
+  function manufacturersOf(catalogRows) {
+    /** @type {Record<string, boolean>} */ var seen = {};
+    (catalogRows || []).forEach(function (r) {
+      if (!truthy(r.Active)) return;
+      var m = String(r.Manufacturer || '').trim();
+      if (m) seen[m] = true;
+    });
+    return Object.keys(seen).sort(function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : 1; });
+  }
+
+  /**
+   * Filter ACTIVE catalogue rows by manufacturer ('' = all, case-insensitive) and free text q: every lowercase token of q
+   * must hit model + movement + primaryMuscles (name, movement, muscle). @param {any[]} catalogRows @param {string} q @param {string} manufacturer
+   * @returns {any[]} catalog views */
+  function catalogFilter(catalogRows, q, manufacturer) {
+    var man = String(manufacturer || '').trim().toLowerCase();
+    var toks = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+    return (catalogRows || []).filter(function (r) {
+      if (!truthy(r.Active)) return false;
+      if (man && String(r.Manufacturer || '').trim().toLowerCase() !== man) return false;
+      var hay = (String(r.Model || '') + ' ' + String(r.Movement || '') + ' ' + String(r.Primary_Muscles || '')).toLowerCase();
+      return toks.every(function (t) { return hay.indexOf(t) >= 0; });
+    }).map(catalogView);
+  }
+
+  /**
+   * Exercise_ID -> Equipment_ID: the device actually used, taken from the NEWEST set row (Date, then Set_No) per exercise that
+   * carries an Equipment_ID. Skipped rows never win; no guessing for exercises without a device row. @param {any[]} setRows rows with Exercise_ID/Equipment_ID/Date/Set_No/Status
+   * @returns {Record<string, string>} */
+  function exerciseDevicesFromSets(setRows) {
+    /** @type {Record<string, {eq:string, date:string, no:number}>} */ var best = {};
+    (setRows || []).forEach(function (r) {
+      var eq = String(r.Equipment_ID || '');
+      var ex = String(r.Exercise_ID || '');
+      if (!eq || !ex || String(r.Status || '') === 'skipped') return;
+      var d = String(r.Date || ''), no = Number(r.Set_No) || 0;
+      var cur = best[ex];
+      if (!cur || d > cur.date || (d === cur.date && no >= cur.no)) best[ex] = { eq: eq, date: d, no: no };
+    });
+    /** @type {Record<string, string>} */ var out = {};
+    Object.keys(best).forEach(function (ex) { out[ex] = best[ex].eq; });
+    return out;
+  }
+
+  /**
+   * Reverse map equipmentId -> key exercise (anchor exercises win, else the first seen). Used for the "most recent load per
+   * gym" sanity check on the share confirmation. @param {Record<string, string>} exerciseDevices @param {Record<string, any>} anchorMap Exercise_ID -> row (or Is_Anchor value)
+   * @returns {Record<string, string>} */
+  function deviceExercises(exerciseDevices, anchorMap) {
+    /** @type {Record<string, {ex:string, anchor:boolean}>} */ var pick = {};
+    Object.keys(exerciseDevices || {}).forEach(function (ex) {
+      var eq = exerciseDevices[ex];
+      var a = anchorMap ? anchorMap[ex] : null;
+      var anchor = !!(a && truthy(a.Is_Anchor !== undefined ? a.Is_Anchor : a));
+      var cur = pick[eq];
+      if (!cur || (anchor && !cur.anchor)) pick[eq] = { ex: ex, anchor: anchor };
+    });
+    /** @type {Record<string, string>} */ var out = {};
+    Object.keys(pick).forEach(function (eq) { out[eq] = pick[eq].ex; });
+    return out;
+  }
+
+  /**
+   * Distinct gyms with this device linked (Present=yes rows with the Equipment_ID) — the >= 2 rule of the share
+   * confirmation (spec step 4). @param {any[]} links link views (or raw rows) @param {string} equipmentId @returns {string[]} */
+  function linkedGyms(links, equipmentId) {
+    /** @type {Record<string, boolean>} */ var gyms = {};
+    (links || []).forEach(function (l) {
+      var eq = String(l.equipmentId !== undefined ? l.equipmentId : l.Equipment_ID);
+      var g = String(l.gymId !== undefined ? l.gymId : l.Gym_ID);
+      var p = String(l.present !== undefined ? l.present : l.Present);
+      if (eq === equipmentId && p === 'yes' && g) gyms[g] = true;
+    });
+    return Object.keys(gyms);
+  }
+
+  /**
+   * Shared-link info for one (gymId, equipmentId) over link views (or raw rows): the current gym's link plus the other gyms
+   * whose link is confirmed `shared` (D138/D142). @param {any[]} links @param {string} gymId @param {string} equipmentId
+   * @returns {{mine:any|null, otherSharedGyms:string[], sharedHere:boolean}} */
+  function sharedLinkInfo(links, gymId, equipmentId) {
+    /** @type {any|null} */ var mine = null;
+    /** @type {string[]} */ var others = [];
+    (links || []).forEach(function (l) {
+      var eq = String(l.equipmentId !== undefined ? l.equipmentId : l.Equipment_ID);
+      if (eq !== equipmentId) return;
+      var g = String(l.gymId !== undefined ? l.gymId : l.Gym_ID);
+      var share = String(l.loadShare !== undefined ? l.loadShare : l.Load_Share);
+      if (g === gymId) mine = l;
+      else if (share === 'shared' && others.indexOf(g) < 0) others.push(g);
+    });
+    return { mine: mine, otherSharedGyms: others, sharedHere: !!(mine && String(mine.loadShare !== undefined ? mine.loadShare : mine.Load_Share) === 'shared') };
+  }
+
   return {
     PRESENT_VALUES: PRESENT_VALUES, LOAD_SHARE_VALUES: LOAD_SHARE_VALUES,
     revOf: revOf, idOk: idOk, slug: slug, gymItemId: gymItemId, findLink: findLink,
-    validateLink: validateLink, validateLoadShare: validateLoadShare, changeId: changeId
+    validateLink: validateLink, validateLoadShare: validateLoadShare, changeId: changeId,
+    truthy: truthy, linkView: linkView, catalogView: catalogView, manufacturersOf: manufacturersOf, catalogFilter: catalogFilter,
+    exerciseDevicesFromSets: exerciseDevicesFromSets, deviceExercises: deviceExercises, linkedGyms: linkedGyms, sharedLinkInfo: sharedLinkInfo
   };
 })();
 

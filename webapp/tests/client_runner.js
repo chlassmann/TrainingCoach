@@ -1499,5 +1499,57 @@ test('E-6 glue: banner after Satz OK, Übernehmen rewrites the remaining sets + 
   assert.ok(g3.html().includes('id="tcr-lc"'), 'banner lost on re-render');
 });
 
+// ---------- E-9 Wave 2: shared-device hint + New_Device suppression (D137/D138/D142) ----------
+
+/** boot with a deviceCtx: EQ_gym80_3001 linked+shared at gym100 (session gym) and GYM_elz; INCL uses the device. */
+const devBoot = (/** @type {string} */ shareAtGym100) => ({
+  last: {}, params: PARAMS,
+  deviceCtx: {
+    links: [
+      { gymItemId: 'GI_gym100_eq', gymId: 'gym100', equipmentId: 'EQ_gym80_3001', present: 'yes', loadShare: shareAtGym100 },
+      { gymItemId: 'GI_elz_eq', gymId: 'GYM_elz', equipmentId: 'EQ_gym80_3001', present: 'yes', loadShare: 'shared' },
+    ],
+    catalog: [{ equipmentId: 'EQ_gym80_3001', manufacturer: 'gym80', model: '3001 Beinstrecker (leg extension)' }],
+    exerciseDevices: { INCL: 'EQ_gym80_3001' },
+    deviceLast: { INCL: { equipmentId: 'EQ_gym80_3001', found: true, crossGym: true, sharedGyms: ['gym100', 'GYM_elz'],
+      rows: [{ setId: 'S2', date: '2026-11-23', gym: 'GYM_elz', weightKg: 52.5, weightRaw: '52,5', reps: 12, rir: 1, role: 'work', equipmentId: 'EQ_gym80_3001' }] } },
+  },
+});
+
+test('E-9 sharedDeviceAt/sharedDeviceHint (pure): shared link + other shared gyms + last load -> "Zuletzt (gym80 3001, auch Elz): 52,5 kg"', () => {
+  const sd = L.sharedDeviceAt(devBoot('shared'), 'INCL', 'gym100');
+  assert.ok(sd); assert.strictEqual(sd.equipmentId, 'EQ_gym80_3001'); assert.strictEqual(sd.label, 'gym80 3001');
+  assert.deepStrictEqual(sd.otherSharedGyms, ['GYM_elz']);
+  assert.strictEqual(L.sharedDeviceHint(devBoot('shared'), 'INCL', 'gym100'), 'Zuletzt (gym80 3001, auch Elz): 52,5 kg');
+  assert.strictEqual(L.sharedDeviceHint(devBoot('shared'), 'BENCH', 'gym100'), '', 'no device for this exercise');
+  assert.strictEqual(L.sharedDeviceHint(devBoot('shared'), 'INCL', 'GYM_other'), '', 'no link at this gym');
+  assert.strictEqual(L.sharedDeviceHint(devBoot('own'), 'INCL', 'gym100'), '', 'own link -> no hint (D138)');
+  assert.strictEqual(L.sharedDeviceAt(devBoot('own'), 'INCL', 'gym100'), null, 'own link -> not shared here');
+  assert.strictEqual(L.sharedDeviceHint(null, 'INCL', 'gym100'), '', 'no deviceCtx -> no hint');
+});
+
+test('E-9 runner: shared link at the session gym -> hint shown, New_Device suppressed, no "Neu" checkbox', () => {
+  const m = fresh(devBoot('shared'));
+  const ex = m.st.exercises[2]; // INCL, gymBound
+  assert.strictEqual(ex.parts[0].newDevice, false, 'shared link: calibration is NOT asked again at this gym');
+  m.st.cur = 2; // renderHtml draws the card of st.cur
+  const view = { now: m.deps.now(), ui: { sheet: '' }, pending: {}, rejected: {} };
+  const html = L.renderHtml(m.st, view, m.deps);
+  assert.ok(html.includes('Zuletzt (gym80 3001, auch Elz): 52,5 kg'), 'hint on the exercise card');
+  assert.ok(!html.includes('data-act="devchk"'), 'the Neu checkbox is suppressed for a shared link');
+});
+
+test('E-9 runner: own link -> no hint, New_Device asked as before (checkbox + flag)', () => {
+  const m = fresh(devBoot('own'));
+  const ex = m.st.exercises[2];
+  assert.strictEqual(ex.parts[0].newDevice, true, 'own link, no last rows at this gym -> calibration asked');
+  m.st.cur = 2;
+  const view = { now: m.deps.now(), ui: { sheet: '' }, pending: {}, rejected: {} };
+  const html = L.renderHtml(m.st, view, m.deps);
+  assert.ok(!html.includes('Zuletzt (gym80 3001'), 'no hint for own link');
+  assert.ok(html.includes('data-act="devchk"'), 'Neu checkbox still there for own link');
+  assert.strictEqual(L.sharedDeviceHint(devBoot('shared'), 'BENCH', 'gym100'), '', 'free-weight exercise: no device, no hint');
+});
+
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');
 });

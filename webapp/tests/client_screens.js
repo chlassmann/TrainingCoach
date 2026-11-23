@@ -553,6 +553,146 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.deepStrictEqual(missCall.slice(2), ['post_review_enabled', true, 0], 'missing key saves with baseRev 0');
   });
 
+  // ---------- E-9 Wave 2: Einstellungen -> Gyms -> Geräte (picker, checklist, share confirmation, toggle, drafts) ----------
+  await test('E-9 gym device pages: list -> gym (Present chips) -> picker filter + draft survives re-render -> link -> checklist -> share Ja/Nein -> toggle back to own', async () => {
+    class El {
+      /** @type {any[]} */ children = [];
+      /** @type {Record<string,any>} */ attrs = {};
+      /** @type {Record<string,any[]>} */ l = {};
+      className = ''; disabled = false; value = ''; checked = false; nodeType = 1;
+      /** @param {string} tag */ constructor(tag) { this.tag = tag; }
+      get firstChild() { return this.children[0] || null; }
+      /** @param {any} c */ appendChild(c) { this.children.push(c); return c; }
+      /** @param {any} c */ removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; }
+      /** @param {string} k @param {any} v */ setAttribute(k, v) { this.attrs[k] = v; }
+      /** @param {string} t @param {any} f */ addEventListener(t, f) { (this.l[t] = this.l[t] || []).push(f); }
+      scrollIntoView() {}
+      /** @returns {string} */ get text() { return this.children.map((c) => (typeof c === 'string' ? c : c.text !== undefined ? c.text : c.t)).join(' '); }
+    }
+    class Txt { t = ''; text = ''; constructor(/** @type {string} */ t) { this.t = t; this.text = t; } }
+    /** @param {any} n @param {(e:any)=>boolean} pred @param {any[]} [out] @returns {any[]} */
+    const findAll = (n, pred, out = []) => { if (n instanceof El) { if (pred(n)) out.push(n); n.children.forEach((/** @type {any} */ c) => findAll(c, pred, out)); } return out; };
+    /** @param {any} n @param {string} s */ const click = (n, s) => { const b = findAll(n, (e) => e.tag === 'button' && e.text.includes(s))[0]; assert.ok(b, 'button "' + s + '" in: ' + n.text.slice(0, 300)); b.l.click.forEach((/** @type {any} */ f) => f({})); };
+    Object.assign(globalThis, { document: { createElement: (/** @type {string} */ t) => new El(t), createTextNode: (/** @type {string} */ t) => new Txt(t) } });
+    // mutable server state for the device endpoints
+    const GYMS_D = [{ gymId: 'GYM_elz', name: 'Sportpark Elz', active: true }, { gymId: 'GYM_gym100', name: 'Fitness First Limburg', active: true }];
+    /** @type {any[]} */ const linksState = [
+      { gymItemId: 'GI_elz_butterfly', gymId: 'GYM_elz', equipmentId: '', genericName: 'Butterfly', present: 'yes', loadShare: 'own', notes: '', rev: 1, updatedAt: '2026-11-09' },
+    ];
+    const CAT_D = [
+      { equipmentId: 'EQ_gym80_3001', manufacturer: 'gym80', productLine: 'Sygnum', model: '3001 Beinstrecker (leg extension)', equipmentType: 'machine', loading: 'selectorised', movement: 'leg extension (unverified)', primaryMuscles: 'quads (unverified)', musclesVerified: false, active: true },
+      { equipmentId: 'EQ_gym80_3002', manufacturer: 'gym80', productLine: 'Sygnum', model: '3002 Beinbeuger liegend', equipmentType: 'machine', loading: 'selectorised', movement: 'lying leg curl (unverified)', primaryMuscles: 'hamstrings (unverified)', musclesVerified: false, active: true },
+      { equipmentId: 'EQ_tg_chest', manufacturer: 'Technogym', productLine: 'Pure Strength', model: 'Chest Press', equipmentType: 'machine', loading: 'selectorised', movement: 'chest press', primaryMuscles: 'chest', musclesVerified: true, active: true },
+    ];
+    /** @type {any[]} */ const calls = [];
+    const ctxOf = (/** @type {string} */ gymId) => ({
+      gymId, gyms: GYMS_D, links: linksState.slice(), catalog: CAT_D, manufacturers: ['gym80', 'Technogym'],
+      exerciseDevices: { EX_beinstrecker: 'EQ_gym80_3001' }, deviceExercises: { EQ_gym80_3001: 'EX_beinstrecker' },
+      deviceLast: {},
+      deviceGymLoads: { EQ_gym80_3001: { exerciseId: 'EX_beinstrecker', perGym: {
+        GYM_elz: { found: true, rows: [{ setId: 'S2', gym: 'GYM_elz', weightKg: 52.5, weightRaw: '52,5' }] },
+        GYM_gym100: { found: true, rows: [{ setId: 'S1', gym: 'GYM_gym100', weightKg: 60, weightRaw: '60' }] } } } },
+    });
+    /** @type {Record<string,string>} */ const store = {};
+    const root = new El('div');
+    const ctx = {
+      root, externalNav: true, queue: { enqueue: () => ({ opId: 'x' }), pending: () => 0, rejected: () => [] }, kick: () => Promise.resolve(),
+      lsGet: (/** @type {string} */ k) => (k in store ? store[k] : null), lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store[k] = v; return true; },
+      isoToday: () => '2026-11-10', banner: () => {}, $: () => null,
+      call: (/** @type {string} */ fn, /** @type {any[]} */ ...args) => {
+        calls.push([fn, ...args]);
+        if (fn === 'api_getSettings') return Promise.resolve({ ok: true, data: { config: {} } });
+        if (fn === 'api_listGymDevices') return Promise.resolve({ ok: true, data: { gyms: GYMS_D, links: linksState.slice() } });
+        if (fn === 'api_deviceContext') return Promise.resolve({ ok: true, data: ctxOf(args[0]) });
+        if (fn === 'api_catalogSearch') return Promise.resolve({ ok: true, data: { manufacturers: ['gym80', 'Technogym'], devices: CAT_D } });
+        if (fn === 'api_linkDevice') {
+          const [g, e] = args;
+          if (!linksState.some((l) => l.gymId === g && l.equipmentId === e)) linksState.push({ gymItemId: 'GI_' + g + '_' + e, gymId: g, equipmentId: e, genericName: '', present: 'yes', loadShare: 'own', notes: '', rev: 1, updatedAt: '2026-11-24' });
+          return Promise.resolve({ ok: true, data: { gymItemId: 'GI_' + g + '_' + e, action: 'create', duplicate: false, present: 'yes', loadShare: 'own', rev: 1 } });
+        }
+        if (fn === 'api_setLoadShare') {
+          const [g, e, s] = args;
+          const l = linksState.find((x) => x.gymId === g && x.equipmentId === e);
+          if (l) l.loadShare = s;
+          return Promise.resolve({ ok: true, data: { gymItemId: l ? l.gymItemId : '', duplicate: false, loadShare: s, rev: 2 } });
+        }
+        return Promise.reject(new Error('offline'));
+      },
+      bootstrap: () => ({ weekVolume: {}, params: PARAMS, unmapped: [], session: null, serverBuildId: 'b1', rulesHash: 'h1', schemaV: 1 }),
+    };
+    const realSI = globalThis.setInterval; /** @type {any} */ (globalThis).setInterval = () => 0;
+    try { TcScreens.init(ctx); } finally { /** @type {any} */ (globalThis).setInterval = realSI; }
+    await new Promise((r) => setTimeout(r, 0));
+    /** @type {any} */ (TcScreens).showTab('einst'); await new Promise((r) => setTimeout(r, 0));
+    assert.ok(root.text.includes('Gyms und Geräte'), 'the Gyms card is on Einstellungen');
+    // -> list
+    click(root, 'Gyms verwalten'); await new Promise((r) => setTimeout(r, 0));
+    assert.ok(root.text.includes('Sportpark Elz') && root.text.includes('Fitness First Limburg'), 'gym list from api_listGymDevices');
+    // -> gym page of Elz: linked devices with Present chips + "Gerät hinzufügen"
+    click(root, 'Sportpark Elz'); await new Promise((r) => setTimeout(r, 0));
+    assert.ok(root.text.includes('Butterfly') && root.text.includes('Ja'), 'generic link row with Present chip Ja');
+    assert.ok(root.text.includes('Gerät hinzufügen'), 'add button');
+    // -> picker: manufacturer chips + search
+    click(root, 'Gerät hinzufügen'); await new Promise((r) => setTimeout(r, 0));
+    assert.ok(root.text.includes('Alle') && root.text.includes('gym80') && root.text.includes('Technogym'), 'manufacturer chips from the catalogue data');
+    const q0 = findAll(root, (e) => e.tag === 'input' && String(e.className).includes('tc-devq'))[0];
+    assert.ok(q0, 'search field rendered');
+    q0.value = 'beinstrecker'; q0.l.input.forEach((/** @type {any} */ f) => f({ target: q0 }));
+    await new Promise((r) => setTimeout(r, 0));
+    const devBtns = findAll(root, (e) => e.tag === 'button' && e.attrs['data-eq']);
+    assert.deepStrictEqual(devBtns.map((b) => b.attrs['data-eq']), ['EQ_gym80_3001'], 'picker filter: only the matching model');
+    assert.ok(root.text.includes('(ungeprüft)'), 'unverified muscles marked (ungeprüft)');
+    assert.ok(!root.text.includes('3002'), 'non-matching device filtered out');
+    // draft survives a re-render (chip tap re-renders): the search field keeps the typed text
+    click(root, 'Alle');
+    const q1 = findAll(root, (e) => e.tag === 'input' && String(e.className).includes('tc-devq'))[0];
+    assert.strictEqual(q1.value, 'beinstrecker', 'search draft survives re-render (kept in ui state)');
+    // manufacturer chip filters together with the draft q: q=beinstrecker + Technogym -> no hit
+    click(root, 'Technogym');
+    assert.deepStrictEqual(findAll(root, (e) => e.tag === 'button' && e.attrs['data-eq']), [], 'manufacturer chip AND draft q apply together');
+    const q2 = findAll(root, (e) => e.tag === 'input' && String(e.className).includes('tc-devq'))[0];
+    q2.value = ''; q2.l.input.forEach((/** @type {any} */ f) => f({ target: q2 })); // clear the search, chip stays
+    assert.deepStrictEqual(findAll(root, (e) => e.tag === 'button' && e.attrs['data-eq']).map((b) => b.attrs['data-eq']), ['EQ_tg_chest'], 'chip alone: only Technogym devices');
+    click(root, 'Alle'); // reset chip
+    const q3 = findAll(root, (e) => e.tag === 'input' && String(e.className).includes('tc-devq'))[0];
+    q3.value = 'beinstrecker'; q3.l.input.forEach((/** @type {any} */ f) => f({ target: q3 })); // search again for the pick below
+    // tap the device -> api_linkDevice for the current gym -> "Auch in anderen Gyms vorhanden?" checklist
+    click(root, 'gym80 3001');
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepStrictEqual(calls.filter((c) => c[0] === 'api_linkDevice').map((c) => c.slice(1)), [['GYM_elz', 'EQ_gym80_3001', 'yes']], 'link for the current gym');
+    assert.ok(root.text.includes('Auch in anderen Gyms vorhanden?'), 'checklist after adding');
+    const cb = findAll(root, (e) => e.tag === 'input' && e.attrs['data-gym'] === 'GYM_gym100')[0];
+    assert.ok(cb, 'other gym offered as checkbox'); assert.ok(!cb.checked && cb.attrs.checked === undefined, 'default: none ticked');
+    cb.checked = true; cb.l.change.forEach((/** @type {any} */ f) => f({ target: cb }));
+    click(root, 'Verknüpfen'); await new Promise((r) => setTimeout(r, 0));
+    assert.deepStrictEqual(calls.filter((c) => c[0] === 'api_linkDevice').map((c) => c.slice(1)), [['GYM_elz', 'EQ_gym80_3001', 'yes'], ['GYM_gym100', 'EQ_gym80_3001', 'yes']], 'each ticked gym gets a link row');
+    // back on the gym page: linked in 2 gyms -> per-row confirmation
+    assert.ok(root.text.includes('Dasselbe Modell, Lasten teilen?'), 'confirmation for a device linked in >= 2 gyms');
+    assert.ok(root.text.includes('Nur bei identischem Modell'), 'the identical-model note');
+    click(root, 'Ja'); await new Promise((r) => setTimeout(r, 0));
+    assert.deepStrictEqual(calls.filter((c) => c[0] === 'api_setLoadShare').map((c) => c.slice(1)), [['GYM_elz', 'EQ_gym80_3001', 'shared']], 'Ja = api_setLoadShare shared (D142)');
+    assert.ok(root.text.includes('geteilt'), 'row shows the shared chip after the confirmation');
+    assert.ok(root.text.includes('52,5 kg') && root.text.includes('60 kg'), 'most recent load per gym shown to sanity check');
+    // toggle back to own
+    click(root, 'Auf eigene Lasten zurücksetzen'); await new Promise((r) => setTimeout(r, 0));
+    assert.deepStrictEqual(calls.filter((c) => c[0] === 'api_setLoadShare').map((c) => c.slice(1))[1], ['GYM_elz', 'EQ_gym80_3001', 'own'], 'toggle back to own (D142)');
+    assert.ok(root.text.includes('eigen'), 'row shows own again');
+    // Nein dismisses without a write
+    click(root, 'Nein'); await new Promise((r) => setTimeout(r, 0));
+    assert.strictEqual(calls.filter((c) => c[0] === 'api_setLoadShare').length, 2, 'Nein writes nothing');
+    assert.ok(!root.text.includes('Dasselbe Modell, Lasten teilen?'), 'confirmation dismissed after Nein');
+  });
+
+  await test('E-9 pure helpers in TcScreens.__test: presentDe, gymLinkRows, linkCountFor', () => {
+    assert.strictEqual(T.presentDe('yes'), 'Ja'); assert.strictEqual(T.presentDe('no'), 'Nein'); assert.strictEqual(T.presentDe('vielleicht'), 'Unbekannt');
+    const links = [
+      { gymId: 'GYM_elz', equipmentId: 'EQ_a', present: 'yes' }, { gymId: 'GYM_gym100', equipmentId: 'EQ_a', present: 'yes' },
+      { gymId: 'GYM_ff', equipmentId: 'EQ_a', present: 'no' }, { gymId: 'GYM_elz', equipmentId: '', present: 'yes' }];
+    assert.deepStrictEqual(T.gymLinkRows(links, 'GYM_elz').length, 2);
+    assert.strictEqual(T.linkCountFor(links, 'EQ_a'), 2, 'present=no does not count; >= 2 drives the confirmation');
+    assert.strictEqual(T.linkCountFor(links, ''), 0, 'generic rows never trigger sharing');
+  });
+
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
   console.log('client_screens: all passed');
 })();
