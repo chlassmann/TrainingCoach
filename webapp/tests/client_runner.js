@@ -966,6 +966,189 @@ test('P1: previous round table has a RIR column (blank when unknown); a single e
   assert.ok(html.includes('tcr-prev'), 'table shown'); assert.ok(!html.includes('zuletzt:'), 'no duplicate text line for a single exercise');
 });
 
+// ---- E-2.2 client: "Anweisung" bottom sheet (D130/D131, docs/webapp/specs/E-2.2-nl-input.md) ----
+const NL_TXT = 'Kombiniere Bizeps mit Waden';
+const NL_OK_RULE = { ok: true, data: { class: 'rule_preference', diff: ['Neue Regel: Seitheben nur mit Kabel'], proposalId: 'PR_NL_op1' } };
+/** @param {any} envFor envelope or (fn, args) => envelope @param {any} [boot] */
+function nlGlue(envFor, boot) {
+  /** @type {any[]} */ const calls = [];
+  const g = glue({ boot: boot || { params: PARAMS, session: PLAN }, call: (/** @type {string} */ fn, /** @type {any[]} */ ...a) => { calls.push([fn, ...a]); return Promise.resolve(typeof envFor === 'function' ? envFor(/** @type {string} */ (fn), /** @type {any[]} */ (a)) : envFor); } });
+  g.start();
+  return Object.assign(g, { calls });
+}
+const nlTick = () => new Promise((r) => setTimeout(r, 10));
+test('E-2.2: nlContextOf carries sessionId, current exerciseId, gymId, date (ISO)', () => {
+  const m = fresh(null);
+  assert.deepStrictEqual(L.nlContextOf(m.st), { sessionId: m.st.sessionId, exerciseId: 'BENCH', gymId: 'gym100', date: '2026-11-10' });
+  m.st.cur = 1; assert.strictEqual(L.nlContextOf(m.st).exerciseId, 'LAT', 'superset: first part');
+});
+test('E-2.2: nlOpId is 8-64 chars, id-shaped, unique per attempt', () => {
+  const a = L.nlOpId('SES-2026-11-10-abcde', 1, () => 0.5);
+  const b = L.nlOpId('SES-2026-11-10-abcde', 2, () => 0.5);
+  assert.ok(/^[A-Za-z0-9_.:-]{8,64}$/.test(a), a); assert.ok(a.startsWith('nl-')); assert.notStrictEqual(a, b);
+});
+test('E-2.2: nlClassDe maps the classes to the German chips', () => {
+  assert.strictEqual(L.nlClassDe('rule_preference'), 'Regel'); assert.strictEqual(L.nlClassDe('session_edit'), 'Plan');
+  assert.strictEqual(L.nlClassDe('combination'), 'Kombination'); assert.strictEqual(L.nlClassDe('question'), 'Frage');
+});
+test('E-2.2: nlHandleEnv maps the envelopes (ok / safety / TIMEOUT / SCHEMA_FAIL / RULE_CONFLICT / network)', () => {
+  const ok = L.nlHandleEnv({ ok: true, data: { class: 'rule_preference', diff: ['Neue Regel: x'], proposalId: 'PR_NL_1' } });
+  assert.strictEqual(ok.kind, 'ok'); assert.strictEqual(ok.res.proposalId, 'PR_NL_1'); assert.deepStrictEqual(ok.res.diff, ['Neue Regel: x']);
+  const saf = /** @type {any} */ (L.nlHandleEnv({ ok: true, data: { safety: true, msg: 'Achtung: Schmerzen', diff: [], proposalId: '' } }));
+  assert.strictEqual(saf.kind, 'safety'); assert.ok(saf.msg.includes('Achtung'));
+  const to = /** @type {any} */ (L.nlHandleEnv({ ok: false, err: { code: 'TIMEOUT' } }));
+  assert.strictEqual(to.kind, 'err'); assert.ok(to.msg.includes('Gerade nicht verfügbar, später erneut'), to.msg);
+  const sf = /** @type {any} */ (L.nlHandleEnv({ ok: false, err: { code: 'SCHEMA_FAIL', msg: 'Antwort ungültig.' } }));
+  assert.ok(sf.msg.includes('Gerade nicht verfügbar'), sf.msg);
+  const rc = /** @type {any} */ (L.nlHandleEnv({ ok: false, err: { code: 'RULE_CONFLICT', msg: 'Verletzt harte Regel PR_003' } }));
+  assert.strictEqual(rc.msg, 'Verletzt harte Regel PR_003', 'the conflict text is shown');
+  const net = /** @type {any} */ (L.nlHandleEnv(null)); assert.strictEqual(net.kind, 'err'); assert.ok(net.msg.includes('Gerade nicht verfügbar'));
+});
+test('E-2.2: applyNlLocal combination -> makeSuperset of the two named unstarted singles (D105 path)', () => {
+  const plan = { sessionType: 'Push', exercises: [
+    { exerciseId: 'CURL', name: 'Bizeps-Curl', sets: [{ weightKg: 10, reps: 10 }] },
+    { exerciseId: 'CALF', name: 'Wadenheben', sets: [{ weightKg: 20, reps: 12 }] },
+    { exerciseId: 'BENCH', name: 'Bankdrücken', topSet: true, sets: [{ weightKg: 60, reps: 5 }] }] };
+  const m = mkDeps(null); const st = L.buildState(plan, opts, m.deps);
+  const r = L.applyNlLocal(st, { class: 'combination', diff: ['Heute: Bizeps-Curl + Wadenheben als Supersatz'] }, m.deps);
+  assert.ok(r.ok, r.msg); assert.strictEqual(st.exercises.length, 2); assert.strictEqual(st.exercises[0].kind, 'superset');
+  const m2 = mkDeps(null); const st2 = L.buildState(plan, opts, m2.deps);
+  const r2 = L.applyNlLocal(st2, { class: 'combination', diff: ['Heute: Klimmzug + Dips als Supersatz'] }, m2.deps);
+  assert.strictEqual(r2.ok, false); assert.strictEqual(st2.exercises.length, 3, 'no match: nothing applied');
+});
+test('E-2.2: applyNlLocal session_edit "Heute: X → Y" swaps the current unstarted exercise to Y (alternative path)', () => {
+  const m = fresh(null); m.st.cur = 2; // INCL, unstarted
+  const r = L.applyNlLocal(m.st, { class: 'session_edit', diff: ['Heute: Unilateral Incline Press → Alt Press'] }, m.deps);
+  assert.ok(r.ok, r.msg);
+  assert.strictEqual(m.st.exercises[2].name, 'Alt Press'); assert.strictEqual(m.st.exercises[2].parts[0].substitutionOf, 'INCL');
+  const m2 = fresh(null); logAll(m2, 2); m2.st.cur = 2; // INCL started: no local apply
+  assert.strictEqual(L.applyNlLocal(m2.st, { class: 'session_edit', diff: ['Heute: Unilateral Incline Press → Alt Press'] }, m2.deps).ok, false);
+});
+asyncTests.push((async () => {
+  const name = 'E-2.2 glue: "Anweisung" opens the bottom sheet; the draft survives a re-render and is NOT persisted in st';
+  try {
+    const g = glue(); g.start();
+    assertRendered(g.html(), 'nlopen');
+    g.click('nlopen');
+    assertRendered(g.html(), 'nlsend'); assert.ok(g.html().includes('id="tcr-nltext"'), 'sheet with text field');
+    g.type('tcr-nltext', NL_TXT);
+    g.click('tab', { i: '0' }); // re-render while the sheet is open
+    const h = g.html();
+    assert.ok(h.includes('id="tcr-nltext"'), 'sheet lost on re-render');
+    assert.ok(h.includes('>' + NL_TXT + '</textarea>'), 'draft lost on re-render: ' + (h.match(/id="tcr-nltext"[\s\S]{0,120}/) || ['?'])[0]);
+    assert.ok(!('nlDraft' in savedState(g.store)), 'draft must live in ui state, not the persisted st');
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+asyncTests.push((async () => {
+  const name = 'E-2.2 glue: Senden calls api_nlInput once with opId, text and context {sessionId, exerciseId, gymId, date}';
+  try {
+    const g = nlGlue(NL_OK_RULE);
+    g.click('nlopen'); g.type('tcr-nltext', NL_TXT); g.click('nlsend'); await nlTick();
+    const c = g.calls.filter((x) => x[0] === 'api_nlInput');
+    assert.strictEqual(c.length, 1, 'exactly one call');
+    assert.ok(/^[A-Za-z0-9_.:-]{8,64}$/.test(c[0][1]), 'opId shape: ' + c[0][1]);
+    assert.strictEqual(c[0][2], NL_TXT);
+    assert.deepStrictEqual(c[0][3], { sessionId: savedState(g.store).sessionId, exerciseId: 'BENCH', gymId: 'gym100', date: '2026-11-10' });
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+asyncTests.push((async () => {
+  const name = 'E-2.2 glue: success renders class chip + German diff + Übernehmen/Ändern/Verwerfen; a question replaces the buttons';
+  try {
+    const g = nlGlue(NL_OK_RULE);
+    g.click('nlopen'); g.type('tcr-nltext', NL_TXT); g.click('nlsend'); await nlTick();
+    const h = g.html();
+    assert.ok(h.includes('id="tcr-nlchip"') && h.includes('Regel'), 'chip missing');
+    assert.ok(h.includes('Neue Regel: Seitheben nur mit Kabel'), 'diff line missing');
+    assertRendered(h, 'nlaccept'); assertRendered(h, 'nledit'); assertRendered(h, 'nldiscard');
+    const g2 = nlGlue({ ok: true, data: { class: 'question', diff: ['Rückfrage'], question: 'Meintest du heute oder morgen?' } });
+    g2.click('nlopen'); g2.type('tcr-nltext', 'Bizeps und Waden?'); g2.click('nlsend'); await nlTick();
+    assert.ok(g2.html().includes('Meintest du heute oder morgen?'), 'question missing');
+    assert.ok(!g2.html().includes('data-act="nlaccept"'), 'question replaces the buttons');
+    // "Ändern" keeps the text in the field for editing and offers Senden again
+    const g3 = nlGlue(NL_OK_RULE);
+    g3.click('nlopen'); g3.type('tcr-nltext', NL_TXT); g3.click('nlsend'); await nlTick();
+    g3.click('nledit');
+    const h3 = g3.html();
+    assert.ok(!h3.includes('id="tcr-nlres"'), 'result cleared for editing');
+    assert.ok(h3.includes('>' + NL_TXT + '</textarea>'), 'text kept in the field');
+    assertRendered(h3, 'nlsend');
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+asyncTests.push((async () => {
+  const name = 'E-2.2 glue: TIMEOUT/SCHEMA_FAIL keeps the typed text and shows "Gerade nicht verfügbar, später erneut"';
+  try {
+    for (const code of ['TIMEOUT', 'SCHEMA_FAIL']) {
+      const g = nlGlue({ ok: false, err: { code, msg: 'x' } });
+      g.click('nlopen'); g.type('tcr-nltext', NL_TXT); g.click('nlsend'); await nlTick();
+      const h = g.html();
+      assert.ok(h.includes('Gerade nicht verfügbar, später erneut'), code + ': message missing');
+      assert.ok(h.includes('>' + NL_TXT + '</textarea>'), code + ': typed text lost');
+    }
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+asyncTests.push((async () => {
+  const name = 'E-2.2 glue: safety result shows the safety message and short-circuits (no accept, no further call)';
+  try {
+    const g = nlGlue({ ok: true, data: { safety: true, class: 'safety', msg: 'Achtung: Schmerzen gemeldet.', diff: [], proposalId: '' } });
+    g.click('nlopen'); g.type('tcr-nltext', 'Brustschmerzen beim Bankdrücken'); g.click('nlsend'); await nlTick();
+    assert.ok(g.html().includes('Achtung: Schmerzen gemeldet'), 'safety message missing');
+    assert.ok(!g.html().includes('data-act="nlaccept"'), 'safety: no accept button');
+    g.click('nldiscard');
+    assert.strictEqual(g.calls.filter((c) => c[0] === 'api_nlInput').length, 1, 'one input call only');
+    assert.strictEqual(g.calls.filter((c) => c[0] === 'api_decideProposal').length, 0, 'never call further after safety');
+    assert.ok(!g.html().includes('id="tcr-nltext"'), 'discard closes the sheet');
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+asyncTests.push((async () => {
+  const name = 'E-2.2 glue: Übernehmen calls api_decideProposal(opId, proposalId, accept, baseRev) and closes on ok';
+  try {
+    const g = nlGlue((/** @type {string} */ fn) => fn === 'api_nlInput' ? NL_OK_RULE : { ok: true, data: { status: 'accepted', rev: 2, changes: 1 } });
+    g.click('nlopen'); g.type('tcr-nltext', NL_TXT); g.click('nlsend'); await nlTick();
+    g.click('nlaccept'); await nlTick();
+    const d = g.calls.filter((c) => c[0] === 'api_decideProposal');
+    assert.strictEqual(d.length, 1);
+    assert.ok(/^[A-Za-z0-9_.:-]{8,64}$/.test(d[0][1]), 'decide opId shape');
+    assert.strictEqual(d[0][2], 'PR_NL_op1'); assert.strictEqual(d[0][3], 'accept'); assert.strictEqual(d[0][4], 1, 'baseRev of the fresh proposal');
+    assert.ok(!g.html().includes('id="tcr-nltext"'), 'sheet closed after accept');
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+asyncTests.push((async () => {
+  const name = 'E-2.2 glue: combination accept applies locally via the runner session ops (makeSuperset), no decideProposal call';
+  try {
+    const plan2 = { sessionType: 'Push', exercises: [
+      { exerciseId: 'CURL', name: 'Bizeps-Curl', sets: [{ weightKg: 10, reps: 10 }] },
+      { exerciseId: 'CALF', name: 'Wadenheben', sets: [{ weightKg: 20, reps: 12 }] }] };
+    const g = nlGlue({ ok: true, data: { class: 'combination', diff: ['Heute: Bizeps-Curl + Wadenheben als Supersatz'], proposalId: 'PR_NL_c1' } }, { params: PARAMS, session: plan2 });
+    g.click('nlopen'); g.type('tcr-nltext', NL_TXT); g.click('nlsend'); await nlTick();
+    assertRendered(g.html(), 'nlaccept');
+    g.click('nlaccept'); await nlTick();
+    assert.strictEqual(g.calls.filter((c) => c[0] === 'api_decideProposal').length, 0, 'session-local: applied in the runner, not via decideProposal');
+    const st = savedState(g.store);
+    assert.strictEqual(st.exercises.length, 1); assert.strictEqual(st.exercises[0].kind, 'superset');
+    assert.ok(!g.html().includes('id="tcr-nltext"'), 'sheet closed after local apply');
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+asyncTests.push((async () => {
+  const name = 'E-2.2 glue: Verwerfen closes the sheet and clears the draft';
+  try {
+    const g = nlGlue(NL_OK_RULE);
+    g.click('nlopen'); g.type('tcr-nltext', NL_TXT); g.click('nlsend'); await nlTick();
+    g.click('nldiscard');
+    assert.ok(!g.html().includes('id="tcr-nltext"'), 'sheet not closed');
+    g.click('nlopen');
+    assert.ok(!g.html().includes('>' + NL_TXT + '</textarea>'), 'draft not cleared');
+    assertRendered(g.html(), 'nlsend');
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+
 Promise.all(asyncTests).then(() => {
 // ---- D110/D111: progression of supersets, top-set rows only, rep target ----
 /** @type {any} */
