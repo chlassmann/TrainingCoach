@@ -165,6 +165,24 @@ test('supersedes requires the existing row Active=TRUE: an inactive / already su
   assert.strictEqual(decide(row('preference', { rule: Object.assign({ Supersedes: 'PR_404' }, prefRule) })).err.code, 'VALIDATION', 'missing row still refused');
 });
 
+test('supersedes accepts a live-sheet boolean Active=true (Apps Script reads bool cells back as boolean, not the string "TRUE")', () => {
+  const ctx = ctxBase();
+  ctx.preferences = /** @type {any[]} */ ([{ Rule_ID: 'PR_003', Active: true, Rev: '2', Text_DE: 'alt' }]);
+  const r = decide(row('preference', { rule: Object.assign({ Supersedes: 'PR_003' }, prefRule) }), {}, ctx);
+  assert.ok(r.ok, 'boolean Active=true must count as active: ' + JSON.stringify(r.err || {}));
+  const upd = r.writes.find((/** @type {any} */ x) => x.mode === 'update');
+  assert.strictEqual(upd.row.Rule_ID, 'PR_003'); assert.strictEqual(upd.row.Active, 'FALSE');
+  // and the other truthy spellings stay accepted, falsy ones refused
+  for (const v of /** @type {any[]} */ ([true, 'true', 'TRUE', 'Yes', '1'])) {
+    const c2 = ctxBase(); c2.preferences = /** @type {any} */ ([{ Rule_ID: 'PR_003', Active: v, Rev: '2', Text_DE: 'alt' }]);
+    assert.ok(decide(row('preference', { rule: Object.assign({ Supersedes: 'PR_003' }, prefRule) }), {}, c2).ok, 'Active=' + JSON.stringify(v) + ' must be accepted');
+  }
+  for (const v of /** @type {any[]} */ ([false, 'FALSE', '', '0', null])) {
+    const c3 = ctxBase(); c3.preferences = /** @type {any} */ ([{ Rule_ID: 'PR_003', Active: v, Rev: '2', Text_DE: 'alt' }]);
+    assert.strictEqual(decide(row('preference', { rule: Object.assign({ Supersedes: 'PR_003' }, prefRule) }), {}, c3).err.code, 'VALIDATION', 'Active=' + JSON.stringify(v) + ' must be refused');
+  }
+});
+
 test('crash replay (ChangeLog rows for this proposal already exist): writes are rebuilt from After_Json, the payload is NOT re-applied (delta must not double-apply, Rev must not bump twice)', () => {
   const ctx = ctxBase();
   ctx.horizonTargets = [{ Week_Start: '2026-11-20', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: '10', Notes: '', Rev: '2' }]; // the crashed attempt already wrote this row

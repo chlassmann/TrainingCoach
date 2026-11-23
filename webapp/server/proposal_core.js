@@ -24,6 +24,8 @@ var ProposalCore = (function () {
   function safeText(v, max) { var g = /** @type {any} */ (globalThis); var core = g.ApiCore || /** @type {any} */ (require)('./api_core.js'); return core.safeText(v, max); }
   /** @param {string} code @param {string} msg */
   function err(code, msg) { return { err: { code: code, msg: msg } }; }
+  /** Same truthy rule as the rest of the codebase (plan_core/agents_core/llm_core/Api_isTrue_): bool cells arrive as boolean, CSV seeds as 'TRUE'. @param {any} v */
+  function isTrue_(v) { return v === true || /^(true|yes|ja|1)$/i.test(String(v == null ? '' : v).trim()); }
   /** @param {any} v @returns {boolean} */
   function isIsoDate(v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v + 'T00:00:00Z')); }
   /** @param {string} iso @returns {boolean} */
@@ -64,7 +66,8 @@ var ProposalCore = (function () {
       (ctx.preferences || []).forEach(function (/** @type {any} */ p) { if (String(p.Rule_ID) === supersedes) old = p; });
       if (!old) return err('VALIDATION', 'Regel: die zu ersetzende Regel ' + safeText(supersedes, 40) + ' existiert nicht.');
       // review step 0 finding 6: only an ACTIVE row may be superseded (an inactive/already superseded rule must not be superseded again)
-      if (String(old.Active) !== 'TRUE') return err('VALIDATION', 'Regel: die zu ersetzende Regel ' + safeText(supersedes, 40) + ' ist nicht aktiv (Active=' + safeText(old.Active, 10) + ').');
+      // bool cells read back as boolean true from the live sheet, so use the codebase-wide truthy rule (same as plan_core/agents_core/llm_core/Api_isTrue_)
+      if (!isTrue_(old.Active)) return err('VALIDATION', 'Regel: die zu ersetzende Regel ' + safeText(supersedes, 40) + ' ist nicht aktiv (Active=' + safeText(old.Active, 10) + ').');
     }
     var id = newId(ctx, 'PR');
     /** @type {any} */ var created = { Rule_ID: id, Priority: String(rule.Priority), Scope_Type: String(rule.Scope_Type), Scope_Value: scopeValue, Rule_Type: String(rule.Rule_Type), Rule_Json: ruleJson, Text_DE: text, Stated_On: req.nowIso.slice(0, 10), Source: 'proposal', Active: 'TRUE', Supersedes: supersedes, Rev: 1 };
