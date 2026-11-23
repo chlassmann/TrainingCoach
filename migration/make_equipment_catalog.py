@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SEED_DIR = ROOT / "docs" / "webapp" / "equipment"
-SEED_FILES = ["catalog_gym80.csv", "catalog_technogym.csv"]
+SEED_FILES = ["catalog_gym80.csv", "catalog_technogym.csv", "catalog_matrix.csv"]
 OUT_FILE = ROOT / "migration" / "out" / "EquipmentCatalog.csv"
 SCHEMA_FILE = ROOT / "webapp" / "schema" / "tabs.json"
 
@@ -34,6 +34,38 @@ LOADING_MAP = {
     "unknown (digital resistance line; unverified)": "unknown",
 }
 UNILATERAL_MAP = {"yes": "yes", "no": "no", "unknown": "unknown", "true": "yes", "false": "no"}
+
+# Malformed seed tokens (unbalanced parens) -> clean token. Explicit map, no pattern guessing.
+MUSCLE_FIX = {
+    "general (chest": "general",
+    "bench support (chest": "bench support",
+    "shoulders)": "shoulders",
+    "arms)": "arms",
+}
+
+# Known Primary_Muscles vocabulary (lowercase, descriptive free text). Canonical TAB-07 groups in CamelCase live in
+# ExerciseMuscle (see test_muscle_mapping); this catalog vocabulary maps onto them (coverage test in test_equipment_catalog.py).
+KNOWN_MUSCLES = {
+    "chest", "upper chest", "lower chest", "back", "lats", "upper back", "delts", "shoulders", "side delts", "rear delts",
+    "front delts", "triceps", "biceps", "arms", "forearms", "abs", "obliques", "quads", "hamstrings", "glutes", "calves",
+    "adductors", "hip abductors", "legs", "hips", "lower back", "general", "bench support", "tibialis anterior", "unknown",
+}
+
+
+def norm_muscles(raw, errors, where):
+    """Split a Primary_Muscles cell into normalised tokens; unknown tokens or unbalanced parens are errors (fail loudly)."""
+    tokens = []
+    for tok in raw.split(","):
+        t = tok.strip().lower()
+        t = MUSCLE_FIX.get(t, t)
+        if t.count("(") != t.count(")"):
+            errors.append(f"{where}: unbalanced parens in muscle token {tok!r}")
+            continue
+        if t not in KNOWN_MUSCLES:
+            errors.append(f"{where}: unknown Primary_Muscles token {tok!r} (add to KNOWN_MUSCLES or fix the seed)")
+            continue
+        tokens.append(t)
+    return tokens
 
 UNVERIFIED_SUFFIX = re.compile(r"\s*\(unverified\)$")
 
@@ -96,6 +128,8 @@ def build_rows(spec):
                     continue
 
                 muscles, m_marker = strip_unverified(s["Primary_Muscles"], "Primary_Muscles", errors, where)
+                muscle_tokens = norm_muscles(muscles, errors, where)  # normalized tokens are stored (malformed seeds are fixed, not passed through)
+                muscles = ", ".join(muscle_tokens)
                 movement, mv_marker = strip_unverified(s["Movement"], "Movement", errors, where)
 
                 eq_id = "EQ_" + slug("-".join([s["Manufacturer"], s["Product_Line"], s["Model"]]))
