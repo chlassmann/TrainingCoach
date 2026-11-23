@@ -174,6 +174,47 @@ var TcPicker = (function () {
     return { refresh: refresh };
   }
 
-  return { selectModel: selectModel, moveItem: moveItem, load: load, get: get, reset: reset, error: error, mount: mount, stKey: stKey, typeKey: typeKey, weekdayType: weekdayType, FALLBACK: FALLBACK, filterExercises: filterExercises, templateFor: templateFor, lastWeights: lastWeights };
+  // ---------- E-9 Wave 2: device picker (catalogue devices from the server, never hardcoded) ----------
+
+  /**
+   * Short device label for lists and the runner hint: manufacturer + the model's leading number ("gym80 3001").
+   * Falls back to the Equipment_ID when the catalogue row is missing. @param {any} dev catalog view @returns {string}
+   */
+  function deviceLabel(dev) {
+    if (!dev) return '';
+    var man = String(dev.manufacturer || '').trim();
+    var model = String(dev.model || '').trim();
+    var first = model ? model.split(/\s+/)[0] : '';
+    var label = (man + ' ' + first).trim();
+    return label || String(dev.equipmentId || '');
+  }
+
+  /**
+   * Device picker filter (spec step 2): manufacturer chip ('' = all, case-insensitive exact) + free text q, every lowercase
+   * token of q must hit model + movement + primaryMuscles. Input = catalog views (api_deviceContext.catalog / api_catalogSearch.devices).
+   * @param {any[]} devices @param {{q?:string, manufacturer?:string}} o @returns {any[]}
+   */
+  function filterDevices(devices, o) {
+    var man = String((o && o.manufacturer) || '').trim().toLowerCase();
+    var toks = String((o && o.q) || '').toLowerCase().split(/\s+/).filter(Boolean);
+    return (devices || []).filter(function (d) {
+      if (man && String(d.manufacturer || '').trim().toLowerCase() !== man) return false;
+      var hay = (String(d.model || '') + ' ' + String(d.movement || '') + ' ' + String(d.primaryMuscles || '')).toLowerCase();
+      return toks.every(function (t) { return hay.indexOf(t) >= 0; });
+    });
+  }
+
+  /**
+   * Muscle text for the picker list: the seed's "(unverified)" marker is replaced by the German "(ungeprüft)" while
+   * Muscles_Verified=FALSE (spec step 2); verified rows show the plain list. @param {any} dev @returns {string}
+   */
+  function deviceMusclesText(dev) {
+    var raw = String((dev && dev.primaryMuscles) || '').replace(/\(unverified\)/gi, '').replace(/\s+/g, ' ').trim();
+    if (!raw) return '';
+    return raw + ((dev && dev.musclesVerified) ? '' : ' (ungeprüft)');
+  }
+
+  return { selectModel: selectModel, moveItem: moveItem, load: load, get: get, reset: reset, error: error, mount: mount, stKey: stKey, typeKey: typeKey, weekdayType: weekdayType, FALLBACK: FALLBACK, filterExercises: filterExercises, templateFor: templateFor, lastWeights: lastWeights,
+    deviceLabel: deviceLabel, filterDevices: filterDevices, deviceMusclesText: deviceMusclesText };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcPicker;

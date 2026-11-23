@@ -18,6 +18,10 @@ const ApiCore = require('../server/api_core.js');
 
 const DevicesCore = require('../server/devices_core.js');
 
+const { isoDateCell } = require('../rules/volumeAdapter.js');
+
+const { lastLoad } = require('../rules/lastLoad.js');
+
 let failed = 0;
 /** @param {string} name @param {() => void} fn */
 function test(name, fn) { try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n  ' + (e && /** @type {Error} */ (e).stack)); } }
@@ -50,21 +54,44 @@ const GYMS = [
   { Gym_ID: 'GYM_gym100', Name: 'Fitness First Limburg', Equipment_Class: 'full', Active: 'TRUE', Rev: '1' },
   { Gym_ID: 'GYM_elz', Name: 'Sportpark Elz', Equipment_Class: 'full', Active: 'TRUE', Rev: '2' },
 ];
+/** @type {any[]} */
 const CATALOG = [
   { Equipment_ID: 'EQ_gym80_sygnum_3001', Manufacturer: 'gym80', Model: '3001 Beinstrecker', Equipment_Type: 'machine', Active: 'TRUE', Rev: '1' },
   { Equipment_ID: 'EQ_gym80_sygnum_3002', Manufacturer: 'gym80', Model: '3002 Beinbeuger', Equipment_Type: 'machine', Active: 'TRUE', Rev: '1' },
 ];
+/** @type {any[]} */
 const LINKS = [
   { Gym_Item_ID: 'GI_ff_butterfly', Gym_ID: 'GYM_gym100', Equipment_ID: '', Generic_Name: 'Butterfly', Present: 'yes', Notes: 'Technogym', Source: 'user', Updated_At: '2026-11-09', Load_Share: 'own', Rev: '1' },
 ];
+const CATALOG_FULL = CATALOG.concat([
+  { Equipment_ID: 'EQ_technogym_chest_press', Manufacturer: 'Technogym', Product_Line: 'Pure Strength', Model: 'Chest Press', Equipment_Type: 'machine', Loading: 'selectorised', Primary_Muscles: 'chest (unverified)', Movement: 'chest press (unverified)', Muscles_Verified: 'FALSE', Active: 'TRUE', Rev: '1' },
+  { Equipment_ID: 'EQ_matrix_vs_s01', Manufacturer: 'Matrix', Product_Line: 'Versa', Model: 'VS-S01 Leg Extension', Equipment_Type: 'machine', Loading: 'selectorised', Primary_Muscles: 'quads (unverified)', Movement: 'leg extension (unverified)', Muscles_Verified: 'FALSE', Active: 'TRUE', Rev: '1' },
+  { Equipment_ID: 'EQ_gym80_retired', Manufacturer: 'gym80', Model: '0000 Altgerät', Equipment_Type: 'machine', Active: 'FALSE', Rev: '1' },
+]);
+const EXERCISES = [
+  { Exercise_ID: 'EX_beinstrecker', Name_DE: 'Beinstrecker', Equipment_Type: 'machine', Gym_Bound: 'TRUE', Is_Anchor: 'TRUE', Rev: '1' },
+  { Exercise_ID: 'EX_chest_press', Name_DE: 'Chest Press', Equipment_Type: 'machine', Gym_Bound: 'TRUE', Is_Anchor: '', Rev: '1' },
+  { Exercise_ID: 'EX_db_press', Name_DE: 'KH Drücken', Equipment_Type: 'dumbbell', Gym_Bound: 'FALSE', Is_Anchor: '', Rev: '1' },
+];
+const SESSIONS = [
+  { Session_ID: 'SES_a', Date: '2026-11-20', Gym_ID: 'GYM_gym100', Status: 'done' },
+  { Session_ID: 'SES_b', Date: '2026-11-23', Gym_ID: 'GYM_elz', Status: 'done' },
+];
+const SETS = [
+  { Set_ID: 'S1', Session_ID: 'SES_a', Granularity: 'set', Date: '2026-11-20', Exercise_ID: 'EX_beinstrecker', Set_No: '1', Role: 'work', Status: 'done', Weight_Kg: '60', Reps: '10', RIR: '2', New_Device: 'FALSE', Equipment_ID: 'EQ_gym80_sygnum_3001' },
+  { Set_ID: 'S2', Session_ID: 'SES_b', Granularity: 'set', Date: '2026-11-23', Exercise_ID: 'EX_beinstrecker', Set_No: '1', Role: 'work', Status: 'done', Weight_Kg: '52.5', Reps: '12', RIR: '1', New_Device: 'FALSE', Equipment_ID: 'EQ_gym80_sygnum_3001' },
+  { Set_ID: 'S3', Session_ID: 'SES_b', Granularity: 'set', Date: '2026-11-23', Exercise_ID: 'EX_beinstrecker', Set_No: '2', Role: 'work', Status: 'skipped', Weight_Kg: '', Reps: '', RIR: '', Equipment_ID: 'EQ_other' },
+];
 
-/** @param {any[]=} links @param {any[]=} changelog @returns {any} */
-function harness(links, changelog) {
+/** @param {any[]=} links @param {any[]=} changelog @param {{catalog?:any[], sets?:any[], sessions?:any[], exercises?:any[]}=} extra @returns {any} */
+function harness(links, changelog, extra) {
+  const ex = extra || {};
   /** @type {Record<string, any>} */ const sheets = {};
-  ['Gyms', 'EquipmentCatalog', 'GymEquipment', 'ChangeLog'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
+  ['Gyms', 'EquipmentCatalog', 'GymEquipment', 'ChangeLog', 'Exercises', 'Sets', 'Sessions'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
   const seed = (/** @type {string} */ tab, /** @type {any[]} */ rows) => rows.forEach((r) => sheets[tab].data.push(headerOf(tab).map((h) => (r[h] === undefined ? '' : r[h]))));
-  seed('Gyms', GYMS); seed('EquipmentCatalog', CATALOG); seed('GymEquipment', links || LINKS); seed('ChangeLog', changelog || []);
-  const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null };
+  seed('Gyms', GYMS); seed('EquipmentCatalog', ex.catalog || CATALOG_FULL); seed('GymEquipment', links || LINKS); seed('ChangeLog', changelog || []);
+  seed('Exercises', ex.exercises || EXERCISES); seed('Sets', ex.sets || SETS); seed('Sessions', ex.sessions || SESSIONS);
+  const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'Europe/Berlin' };
   const state = { bumps: 0, locks: 0, busy: false };
   const sandbox = {
     console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, ApiCore, DevicesCore, SCHEMA_V: 1, BUILD_ID: 'b',
@@ -72,7 +99,11 @@ function harness(links, changelog) {
     PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'OWNER_EMAIL' ? 'me@x' : null) }) },
     CacheService: { getScriptCache: () => ({ get: () => null, put: () => { state.bumps++; } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => { if (state.busy) return false; state.locks++; return true; }, releaseLock() {} }) },
-    Rules: { tableObjects: (/** @type {any} */ t) => t.rows.map((/** @type {any[]} */ r) => Object.fromEntries(t.header.map((/** @type {string} */ h, /** @type {number} */ i) => [h, r[i]]))) }
+    Utilities: { formatDate: (/** @type {any} */ d) => (d instanceof Date ? d.toISOString() : String(d)).slice(0, 10) },
+    Rules: {
+      tableObjects: (/** @type {any} */ t) => t.rows.map((/** @type {any[]} */ r) => Object.fromEntries(t.header.map((/** @type {string} */ h, /** @type {number} */ i) => [h, r[i]]))),
+      isoDateCell, lastLoad
+    }
   };
   const c = vm.createContext(sandbox);
   for (const f of ['Api.gs', 'Api_jobs.gs', 'Api_devices.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
@@ -209,6 +240,122 @@ test('DevicesCore pure validators: gymItemId slug, idOk refuses formula chars, v
   assert.strictEqual(v.ok, true);
   assert.strictEqual(v.row.Load_Share, 'shared');
   assert.strictEqual(v.row.Rev, 2);
+});
+
+// ---------- Wave 2 read path: pure helpers + read endpoints (gym device pages, picker, runner hint) ----------
+
+test('DevicesCore read helpers: linkView defaults (legacy row without the new columns -> unknown/own), catalogView bool flags', () => {
+  const lv = DevicesCore.linkView({ Gym_Item_ID: 'GI_x', Gym_ID: 'GYM_elz', Equipment_ID: 'EQ_a', Present: 'vielleicht', Load_Share: '', Rev: '3' });
+  assert.deepStrictEqual([lv.present, lv.loadShare, lv.rev, lv.equipmentId], ['unknown', 'own', 3, 'EQ_a']);
+  const cv = DevicesCore.catalogView({ Equipment_ID: 'EQ_a', Manufacturer: 'gym80', Model: '3001 Beinstrecker', Muscles_Verified: 'FALSE', Active: 'TRUE' });
+  assert.strictEqual(cv.musclesVerified, false); assert.strictEqual(cv.active, true); assert.strictEqual(cv.model, '3001 Beinstrecker');
+});
+
+test('DevicesCore.catalogFilter: active only, manufacturer chip, multi-token q over model+movement+muscles; manufacturersOf distinct+sorted', () => {
+  const mans = DevicesCore.manufacturersOf(CATALOG_FULL);
+  assert.deepStrictEqual(mans, ['gym80', 'Matrix', 'Technogym']);
+  assert.strictEqual(DevicesCore.catalogFilter(CATALOG_FULL, '', '').length, 4, 'the retired row (Active=FALSE) is excluded');
+  assert.deepStrictEqual(DevicesCore.catalogFilter(CATALOG_FULL, '', 'gym80').map((d) => d.equipmentId), ['EQ_gym80_sygnum_3001', 'EQ_gym80_sygnum_3002']);
+  assert.deepStrictEqual(DevicesCore.catalogFilter(CATALOG_FULL, 'beinstrecker', '').map((d) => d.equipmentId), ['EQ_gym80_sygnum_3001'], 'q hits the model');
+  assert.deepStrictEqual(DevicesCore.catalogFilter(CATALOG_FULL, 'leg extension', '').map((d) => d.equipmentId), ['EQ_matrix_vs_s01'], 'two tokens both in the movement');
+  assert.deepStrictEqual(DevicesCore.catalogFilter(CATALOG_FULL, 'quads', 'matrix').map((d) => d.equipmentId), ['EQ_matrix_vs_s01'], 'q hits the muscles AND the manufacturer matches');
+  assert.deepStrictEqual(DevicesCore.catalogFilter(CATALOG_FULL, 'quads', 'technogym'), [], 'muscles hit but other manufacturer');
+});
+
+test('DevicesCore.exerciseDevicesFromSets: newest row per exercise wins, skipped never wins, no Equipment_ID -> absent; deviceExercises prefers the anchor', () => {
+  const m = DevicesCore.exerciseDevicesFromSets(SETS);
+  assert.strictEqual(m['EX_beinstrecker'], 'EQ_gym80_sygnum_3001', 'S2 (newest) wins over S1; the skipped S3 with EQ_other never counts');
+  assert.strictEqual(m['EX_db_press'], undefined);
+  const de = DevicesCore.deviceExercises({ EX_beinstrecker: 'EQ_a', EX_chest_press: 'EQ_a', EX_db_press: 'EQ_b' }, { EX_beinstrecker: { Is_Anchor: 'TRUE' }, EX_chest_press: { Is_Anchor: '' } });
+  assert.strictEqual(de['EQ_a'], 'EX_beinstrecker', 'anchor wins');
+  assert.strictEqual(de['EQ_b'], 'EX_db_press');
+});
+
+test('DevicesCore.linkedGyms + sharedLinkInfo: present=yes distinct gyms; sharedHere only when the current gym is shared; otherSharedGyms excludes own', () => {
+  const links = [
+    DevicesCore.linkView({ Gym_Item_ID: 'GI_a', Gym_ID: 'GYM_elz', Equipment_ID: 'EQ_a', Present: 'yes', Load_Share: 'shared' }),
+    DevicesCore.linkView({ Gym_Item_ID: 'GI_b', Gym_ID: 'GYM_gym100', Equipment_ID: 'EQ_a', Present: 'yes', Load_Share: 'shared' }),
+    DevicesCore.linkView({ Gym_Item_ID: 'GI_c', Gym_ID: 'GYM_ff', Equipment_ID: 'EQ_a', Present: 'yes', Load_Share: 'own' }),
+    DevicesCore.linkView({ Gym_Item_ID: 'GI_d', Gym_ID: 'GYM_ff2', Equipment_ID: 'EQ_a', Present: 'no', Load_Share: 'shared' }),
+  ];
+  assert.deepStrictEqual(DevicesCore.linkedGyms(links, 'EQ_a').sort(), ['GYM_elz', 'GYM_ff', 'GYM_gym100'], 'present=no does not count as linked');
+  const info = DevicesCore.sharedLinkInfo(links, 'GYM_elz', 'EQ_a');
+  assert.strictEqual(info.sharedHere, true);
+  assert.deepStrictEqual(info.otherSharedGyms.sort(), ['GYM_ff2', 'GYM_gym100'], 'Load_Share=shared counts regardless of Present (same rule as lastLoad); the own GYM_ff row is not shared');
+  assert.strictEqual(DevicesCore.sharedLinkInfo(links, 'GYM_ff', 'EQ_a').sharedHere, false, 'own link at the current gym -> not shared here');
+});
+
+test('api_listGymDevices: all gyms + link views (empty arg = all gyms), gymId filter, unknown gym / bad id -> VALIDATION, read-only (no ChangeLog, no lock)', () => {
+  const h = harness(LINKS.concat([{ Gym_Item_ID: 'GI_elz_eq', Gym_ID: 'GYM_elz', Equipment_ID: 'EQ_gym80_sygnum_3001', Present: 'yes', Source: 'user', Updated_At: '2026-11-24', Load_Share: '', Rev: '1' }]));
+  const all = h.run('api_listGymDevices("")');
+  assert.strictEqual(all.ok, true, JSON.stringify(all));
+  assert.strictEqual(all.data.gyms.length, 2);
+  assert.strictEqual(all.data.links.length, 2);
+  const elz = all.data.links.find((/** @type {any} */ l) => l.gymId === 'GYM_elz');
+  assert.deepStrictEqual([elz.equipmentId, elz.present, elz.loadShare], ['EQ_gym80_sygnum_3001', 'yes', 'own'], 'empty Load_Share cell reads as own (legacy row)');
+  const one = h.run('api_listGymDevices("GYM_elz")');
+  assert.strictEqual(one.ok, true); assert.strictEqual(one.data.links.length, 1); assert.strictEqual(one.data.links[0].gymId, 'GYM_elz');
+  assert.strictEqual(h.run('api_listGymDevices("GYM_xxx")').err.code, 'VALIDATION');
+  assert.strictEqual(h.run('api_listGymDevices("-GYM_elz")').err.code, 'VALIDATION', 'formula char refused (P21)');
+  assert.deepStrictEqual([h.rows('ChangeLog').length, h.state.locks], [0, 0], 'pure read: nothing written, no lock');
+});
+
+test('api_catalogSearch: manufacturers + active devices, q and manufacturer filters, Muscles_Verified FALSE surfaced, validation', () => {
+  const h = harness();
+  const env = h.run('api_catalogSearch("", "")');
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  assert.deepStrictEqual(env.data.manufacturers, ['gym80', 'Matrix', 'Technogym']);
+  assert.strictEqual(env.data.devices.length, 4, 'retired row excluded');
+  const tg = env.data.devices.find((/** @type {any} */ d) => d.equipmentId === 'EQ_technogym_chest_press');
+  assert.strictEqual(tg.musclesVerified, false, 'Muscles_Verified=FALSE reaches the client (the picker shows "(ungeprüft)")');
+  const q = h.run('api_catalogSearch("leg extension", "matrix")');
+  assert.deepStrictEqual(q.data.devices.map((/** @type {any} */ d) => d.equipmentId), ['EQ_matrix_vs_s01']);
+  assert.strictEqual(h.run('api_catalogSearch("", "bogus!")').err.code, 'VALIDATION', 'manufacturer is whitelisted by pattern');
+  assert.strictEqual(h.run('api_catalogSearch("=1+1", "")').err.code, 'VALIDATION', 'formula-leading q refused');
+  assert.strictEqual(h.run('api_catalogSearch("' + 'x'.repeat(200) + '", "")').ok, true, 'long q is capped, not an error');
+});
+
+test('api_deviceContext: links + catalog + exerciseDevices from Sets history + deviceLast via the lastLoad device key (shared -> other gym row, crossGym) + deviceGymLoads for the confirmation', () => {
+  const links = LINKS.concat([
+    { Gym_Item_ID: 'GI_elz_eq', Gym_ID: 'GYM_elz', Equipment_ID: 'EQ_gym80_sygnum_3001', Present: 'yes', Source: 'user', Updated_At: '2026-11-24', Load_Share: 'shared', Rev: '1' },
+    { Gym_Item_ID: 'GI_gym100_eq', Gym_ID: 'GYM_gym100', Equipment_ID: 'EQ_gym80_sygnum_3001', Present: 'yes', Source: 'user', Updated_At: '2026-11-24', Load_Share: 'shared', Rev: '1' },
+  ]);
+  const h = harness(links);
+  /** vm-realm data needs a JSON round trip before deepStrictEqual (prototype check) */
+  const j = (/** @type {any} */ x) => JSON.parse(JSON.stringify(x));
+  const env = j(h.run('api_deviceContext("GYM_gym100")'));
+  assert.strictEqual(env.ok, true);
+  assert.strictEqual(env.data.gymId, 'GYM_gym100');
+  assert.strictEqual(env.data.links.length, 3);
+  assert.strictEqual(env.data.catalog.length, 4, 'active catalogue views for the labels');
+  assert.strictEqual(env.data.exerciseDevices['EX_beinstrecker'], 'EQ_gym80_sygnum_3001', 'from the newest Sets row with Equipment_ID');
+  assert.strictEqual(env.data.deviceExercises['EQ_gym80_sygnum_3001'], 'EX_beinstrecker', 'anchor exercise is the key exercise');
+  const dl = env.data.deviceLast['EX_beinstrecker'];
+  assert.strictEqual(dl.equipmentId, 'EQ_gym80_sygnum_3001');
+  assert.strictEqual(dl.found, true); assert.strictEqual(dl.crossGym, true, 'both links shared -> the Elz set is the last load at gym100');
+  assert.deepStrictEqual(dl.rows.map((/** @type {any} */ r) => r.setId), ['S2']);
+  assert.deepStrictEqual(dl.sharedGyms.slice().sort(), ['GYM_elz', 'GYM_gym100']);
+  const gl = env.data.deviceGymLoads['EQ_gym80_sygnum_3001'];
+  assert.strictEqual(gl.exerciseId, 'EX_beinstrecker');
+  assert.deepStrictEqual(Object.keys(gl.perGym).sort(), ['GYM_elz', 'GYM_gym100'], 'per-gym last loads for the sanity check on the confirmation');
+  assert.strictEqual(gl.perGym['GYM_elz'].rows[0].weightKg, 52.5);
+  assert.strictEqual(gl.perGym['GYM_gym100'].rows[0].weightKg, 60);
+  assert.strictEqual(h.run('api_deviceContext("GYM_xxx")').err.code, 'VALIDATION');
+  assert.strictEqual(h.run('api_deviceContext("")').err.code, 'VALIDATION');
+});
+
+test('api_deviceContext: own link at the session gym -> deviceLast is gym-only (no cross-gym leak, D138)', () => {
+  const links = LINKS.concat([
+    { Gym_Item_ID: 'GI_elz_eq', Gym_ID: 'GYM_elz', Equipment_ID: 'EQ_gym80_sygnum_3001', Present: 'yes', Source: 'user', Updated_At: '2026-11-24', Load_Share: 'shared', Rev: '1' },
+    { Gym_Item_ID: 'GI_gym100_eq', Gym_ID: 'GYM_gym100', Equipment_ID: 'EQ_gym80_sygnum_3001', Present: 'yes', Source: 'user', Updated_At: '2026-11-24', Load_Share: 'own', Rev: '1' },
+  ]);
+  const h = harness(links);
+  const env = JSON.parse(JSON.stringify(h.run('api_deviceContext("GYM_gym100")')));
+  assert.strictEqual(env.ok, true);
+  const dl = env.data.deviceLast['EX_beinstrecker'];
+  assert.strictEqual(dl.crossGym, false, 'current gym own -> gym-only');
+  assert.deepStrictEqual(dl.rows.map((/** @type {any} */ r) => r.setId), ['S1']);
+  assert.deepStrictEqual(dl.sharedGyms, [], 'no shared gyms reported');
 });
 
 if (failed) { console.error(failed + ' test(s) failed'); process.exit(1); }

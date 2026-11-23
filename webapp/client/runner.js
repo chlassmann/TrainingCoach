@@ -60,6 +60,47 @@ var TcRunner = (function () {
     var l = boot && boot.last && boot.last[exId];
     return (l && l[gymId]) || [];
   }
+  /** TcPicker (deviceLabel) when loaded, else the module (tests); the label rule lives in ONE place (picker.js). */
+  function pickerRef() { var g = /** @type {any} */ (globalThis); return g.TcPicker || require('./picker.js'); }
+
+  /**
+   * E-9 Wave 2 (D137/D138/D142): the device of this exercise at this gym when the link is confirmed `shared` — read from
+   * boot.deviceCtx (api_deviceContext: links + exerciseDevices + catalog + deviceLast). Null when the exercise has no
+   * device, no link at this gym, or the link is `own` (never inferred). @param {any} boot @param {string} exId @param {string} gymId
+   * @returns {{equipmentId:string, label:string, otherSharedGyms:string[], last:any}|null}
+   */
+  function sharedDeviceAt(boot, exId, gymId) {
+    var dc = boot && boot.deviceCtx;
+    if (!dc || !exId || !gymId) return null;
+    var eq = String((dc.exerciseDevices || {})[exId] || '');
+    if (!eq) return null;
+    /** @type {any|null} */ var mine = null;
+    /** @type {string[]} */ var others = [];
+    (dc.links || []).forEach(function (/** @type {any} */ l) {
+      if (String(l.equipmentId || '') !== eq) return;
+      if (String(l.gymId || '') === gymId) mine = l;
+      else if (String(l.loadShare || '') === 'shared' && others.indexOf(String(l.gymId)) < 0) others.push(String(l.gymId));
+    });
+    if (!mine || String(mine.loadShare || '') !== 'shared') return null;
+    var cat = (dc.catalog || []).filter(function (/** @type {any} */ c) { return String(c.equipmentId || '') === eq; })[0] || null;
+    return { equipmentId: eq, label: pickerRef().deviceLabel(cat) || eq, otherSharedGyms: others, last: (dc.deviceLast || {})[exId] || null };
+  }
+
+  /**
+   * E-9 Wave 2 hint (spec step 5): "Zuletzt (gym80 3001, auch Elz): 52,5 kg" — only when the exercise's device is linked
+   * `shared` at the session gym AND in other shared gyms, and a last load on the device key is known. '' = no hint.
+   * @param {any} boot @param {string} exId @param {string} gymId @returns {string}
+   */
+  function sharedDeviceHint(boot, exId, gymId) {
+    var sd = sharedDeviceAt(boot, exId, gymId);
+    if (!sd || !sd.otherSharedGyms.length || !sd.last || !sd.last.found || !Array.isArray(sd.last.rows) || !sd.last.rows.length) return '';
+    /** @type {number|null} */ var kg = null;
+    sd.last.rows.forEach(function (/** @type {any} */ r) { if (r && r.weightKg != null && (kg == null || r.weightKg > kg)) kg = r.weightKg; });
+    var who = sd.otherSharedGyms.map(gymLabel).join(', ');
+    if (kg != null) return 'Zuletzt (' + sd.label + ', auch ' + who + '): ' + fmtNum(kg) + ' kg';
+    var raw = sd.last.rows.map(function (/** @type {any} */ r) { return r && r.weightRaw ? String(r.weightRaw) : ''; }).filter(Boolean)[0] || '';
+    return raw ? 'Zuletzt (' + sd.label + ', auch ' + who + '): ' + raw + ' kg' : '';
+  }
   /** @param {any[]} rows @returns {string} */
   function srcText(rows) {
     if (!rows.length) return '';
@@ -140,12 +181,12 @@ var TcRunner = (function () {
     /** @type {Part[]} */
     var parts = kind === 'superset'
       ? (pe.parts || []).map(function (pp, k) {
-        var nd = typeof pp.newDevice === 'boolean' ? pp.newDevice : (!!pp.gymBound && !lastRows(deps.boot, pp.exerciseId, gymId).length);
+        var nd = typeof pp.newDevice === 'boolean' ? pp.newDevice : (!!pp.gymBound && !lastRows(deps.boot, pp.exerciseId, gymId).length && !sharedDeviceAt(deps.boot, pp.exerciseId || '', gymId)); // E-9: shared link = no calibration at this gym
         return { exerciseId: pp.exerciseId || '', name: pp.name, slotId: pp.slotId || (slotBase + 'p' + (k + 1)), gymBound: !!pp.gymBound, newDevice: nd, plateStep: pp.plateStep || plateStep,
           repRange: pp.repRange || pe.repRange || null, targetRir: pp.targetRir || pe.targetRir || null }; // D111: each part progresses on its own range
       })
       : [{ exerciseId: pe.exerciseId || '', name: pe.name || '', slotId: pe.slotId || (slotBase + 'p1'), gymBound: !!pe.gymBound,
-        newDevice: typeof pe.newDevice === 'boolean' ? pe.newDevice : (!!pe.gymBound && !lastRows(deps.boot, pe.exerciseId || '', gymId).length), plateStep: plateStep,
+        newDevice: typeof pe.newDevice === 'boolean' ? pe.newDevice : (!!pe.gymBound && !lastRows(deps.boot, pe.exerciseId || '', gymId).length && !sharedDeviceAt(deps.boot, pe.exerciseId || '', gymId)), plateStep: plateStep,
         repRange: pe.repRange || null, targetRir: pe.targetRir || null }];
     /** @param {Part} pt @returns {any} */
     var metaOf = function (pt) { return { repRange: pt.repRange || null, targetRir: pt.targetRir || null, plateStep: pt.plateStep || plateStep, topSet: kind === 'single' && !!pe.topSet, region: pe.region || 'upper' }; };
@@ -932,7 +973,7 @@ var TcRunner = (function () {
     if (!ex || !part || !name || !unstarted(ex) || (id && id === part.exerciseId)) return false;
     part.substitutionOf = part.substitutionOf || part.exerciseId || part.name;
     part.exerciseId = id; part.name = name; part.gymBound = !!(pick && /** @type {any} */ (pick).gymBound);
-    part.newDevice = part.gymBound && !lastRows(deps.boot, id, st.gymId).length; // calibration flag like buildExercise
+    part.newDevice = part.gymBound && !lastRows(deps.boot, id, st.gymId).length && !sharedDeviceAt(deps.boot, id, st.gymId); // calibration flag like buildExercise; E-9: not for a shared link
     part.plateStep = (id && deps.boot && deps.boot.plateSteps && deps.boot.plateSteps[id]) || DEFAULT_PLATE_STEP;
     ex.cue = ''; // the cue described the exercise that was replaced (a superset's cue is not attributable to one part)
     ex.unmapped = ex.parts.some(function (x) { return !x.exerciseId; });
@@ -1092,10 +1133,12 @@ var TcRunner = (function () {
   /** @param {Exercise} ex @param {number} exIdx @param {Deps} deps @param {{pending:Record<string,boolean>, rejected:Record<string,boolean>}} view @param {State} [st] the session (for the earlier/later buttons) @returns {string} */
   function exerciseHtml(ex, exIdx, deps, view, st) {
     var ar = activeRow(ex);
-    var h = '<div class="card"><div class="row"><h2>' + esc(ex.name) + '</h2><span class="sp"></span>' + (ex.kind === 'single' && ex.parts[0].gymBound ? '<label class="chk"><input type="checkbox" data-act="devchk"' + (ex.parts[0].newDevice ? ' checked' : '') + '> Neu</label>' : '') + (ex.unmapped ? '<span class="badge">neu – Zuordnung später</span>' : '') + '</div>';
+    var shDev = st && ex.kind === 'single' ? sharedDeviceAt(deps.boot, ex.parts[0].exerciseId, st.gymId) : null; // E-9: shared link at this gym
+    var h = '<div class="card"><div class="row"><h2>' + esc(ex.name) + '</h2><span class="sp"></span>' + (ex.kind === 'single' && ex.parts[0].gymBound && !shDev ? '<label class="chk"><input type="checkbox" data-act="devchk"' + (ex.parts[0].newDevice ? ' checked' : '') + '> Neu</label>' : '') + (ex.unmapped ? '<span class="badge">neu – Zuordnung später</span>' : '') + '</div>';
     if (ex.unplanned) h += '<div class="mu">ungeplante Übung</div>';
     if (ex.src && !(ex.kind === 'single' && st && ex.parts[0].exerciseId)) h += '<div class="mu">' + esc(ex.src) + '</div>'; // a single exercise shows the previous-round table (with RIR) instead
     if (ex.kind === 'single' && st && ex.parts[0].exerciseId) h += prevRoundHtml(lastRows(deps.boot, ex.parts[0].exerciseId, st.gymId));
+    if (shDev && st) { var shHint = sharedDeviceHint(deps.boot, ex.parts[0].exerciseId, st.gymId); if (shHint) h += '<div class="mu">' + esc(shHint) + '</div>'; } // E-9 spec step 5
     if (ex.cue) h += '<div class="cue">' + esc(ex.cue) + '</div>'; // D114: the training cue is what the runner shows; the internal note stays collapsed
     if (ex.note) h += '<details class="inote"><summary>Interne Notiz</summary>' + esc(ex.note) + '</details>';
     if (ex.unmapped) h += '<div class="mu" style="color:var(--am)">nicht zugeordnet: zählt noch nicht zum Wochenvolumen</div>';
@@ -1317,9 +1360,25 @@ var TcRunner = (function () {
       if (b) return b;
       try { var raw = ctx.lsGet(BOOT_KEY); var e = raw && JSON.parse(raw); return e && e.data ? e.data : null; } catch { return null; }
     }
+    /** E-9 Wave 2: deviceCtx of the session gym (links + exerciseDevices + deviceLast), fetched once per gym per page. */
+    /** @type {any} */ var devCtx = null;
+    var devCtxGym = '';
+    /** @param {string} gymId */
+    function loadDeviceCtx(gymId) {
+      if (!gymId || typeof ctx.call !== 'function' || devCtxGym === gymId) return;
+      devCtxGym = gymId;
+      Promise.resolve(ctx.call('api_deviceContext', gymId)).then(function (env) {
+        if (env && env.ok && env.data) {
+          devCtx = env.data;
+          var b = boot(); if (b) { try { b.deviceCtx = devCtx; } catch { /* read-only boot copy */ } }
+          if (st) render();
+        } else devCtxGym = ''; // failed: retry on the next start/resume
+      }, function () { devCtxGym = ''; });
+    }
     /** @returns {Deps} read lazily: bootstrap and Rules arrive after init */
     function deps() {
       var b = boot();
+      if (b && devCtx && !b.deviceCtx) { try { b.deviceCtx = devCtx; } catch { /* ignore */ } }
       var R = g.Rules || {};
       return { enqueue: function (t, p) { return ctx.queue.enqueue(t, p); }, now: Date.now, random: Math.random,
         rules: { parseWeight: R.parseWeight, nextLoad: R.nextLoad, topSetBackoff: R.topSetBackoff, loadCheck: R.loadCheck }, params: (b && b.params) || {}, boot: b, safety: safetyNow() };
@@ -1548,6 +1607,7 @@ var TcRunner = (function () {
       st = buildState(plan, { gymId: gymId, timeBudgetMin: Math.round(budget), date: ctx.isoToday() }, d);
       ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', nl: null };
       enqueueStart(st, d);
+      loadDeviceCtx(gymId); // E-9: shared-device hint needs the gym's links + device last loads
       sync(false);
       return true;
     }
@@ -1681,6 +1741,7 @@ var TcRunner = (function () {
     });
 
     resume();
+    if (st) loadDeviceCtx(String(/** @type {State} */ (st).gymId)); // E-9: a resumed session gets its deviceCtx too
     render();
     // the form catalogue (once per page, memoised in TcPicker) brings the session-type chips of "Andere Einheit"; the start view redraws once, untouched
     if (g.TcPicker && typeof ctx.call === 'function') Promise.resolve(g.TcPicker.load(ctx)).then(function () { var ae = /** @type {any} */ (g).document && /** @type {any} */ (g).document.activeElement; if (!st && !ui.sheet && !(ae && /^(INPUT|TEXTAREA)$/i.test(String(ae.tagName || '')))) render(); }, function () { /* offline: free-text type field stays */ });
@@ -1721,6 +1782,7 @@ var TcRunner = (function () {
       planListHtml: planListHtml, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
       cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss,
       runLoadCheck: runLoadCheck, loadCheckHtml: loadCheckHtml, acceptLoadCheck: acceptLoadCheck, dismissLoadCheck: dismissLoadCheck,
+      sharedDeviceAt: sharedDeviceAt, sharedDeviceHint: sharedDeviceHint,
       nlContextOf: nlContextOf, nlOpId: nlOpId, nlClassDe: nlClassDe, nlHandleEnv: nlHandleEnv, nlResultHtml: nlResultHtml, applyNlLocal: applyNlLocal, NL_UNAVAILABLE: NL_UNAVAILABLE }
   };
 })();

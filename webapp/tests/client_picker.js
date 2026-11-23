@@ -30,6 +30,35 @@ const cat = {
 /** @param {any} o */
 const ids = (o) => P.filterExercises(cat, o).map((x) => x.exerciseId);
 
+// ---------- E-9 Wave 2: device picker helpers (gym device pages in screens.js reuse these) ----------
+
+const DEVS = [
+  { equipmentId: 'EQ_gym80_3001', manufacturer: 'gym80', model: '3001 Beinstrecker (leg extension)', movement: 'leg extension (unverified)', primaryMuscles: 'quads (unverified)', musclesVerified: false },
+  { equipmentId: 'EQ_gym80_3002', manufacturer: 'gym80', model: '3002 Beinbeuger liegend', movement: 'lying leg curl (unverified)', primaryMuscles: 'hamstrings (unverified)', musclesVerified: false },
+  { equipmentId: 'EQ_tg_chest', manufacturer: 'Technogym', model: 'Chest Press', movement: 'chest press', primaryMuscles: 'chest', musclesVerified: true },
+  { equipmentId: 'EQ_matrix_leg', manufacturer: 'Matrix', model: 'VS-S01 Leg Extension', movement: 'leg extension', primaryMuscles: 'quads', musclesVerified: false },
+];
+
+test('E-9 deviceLabel: manufacturer + leading model number ("gym80 3001"), fallback to the id', () => {
+  assert.strictEqual(P.deviceLabel(DEVS[0]), 'gym80 3001');
+  assert.strictEqual(P.deviceLabel(DEVS[2]), 'Technogym Chest');
+  assert.strictEqual(P.deviceLabel({ equipmentId: 'EQ_x', manufacturer: '', model: '' }), 'EQ_x');
+});
+
+test('E-9 filterDevices: manufacturer chip (case-insensitive) + token search over model/movement/muscles', () => {
+  assert.strictEqual(P.filterDevices(DEVS, { q: '', manufacturer: '' }).length, 4);
+  assert.deepStrictEqual(P.filterDevices(DEVS, { q: '', manufacturer: 'gym80' }).map((d) => d.equipmentId), ['EQ_gym80_3001', 'EQ_gym80_3002']);
+  assert.deepStrictEqual(P.filterDevices(DEVS, { q: 'leg extension', manufacturer: '' }).map((d) => d.equipmentId).sort(), ['EQ_gym80_3001', 'EQ_matrix_leg'], 'movement hit, both tokens');
+  assert.deepStrictEqual(P.filterDevices(DEVS, { q: 'quads', manufacturer: 'matrix' }).map((d) => d.equipmentId), ['EQ_matrix_leg'], 'muscle hit + manufacturer');
+  assert.deepStrictEqual(P.filterDevices(DEVS, { q: 'beinbeuger', manufacturer: 'TECHNOGYM' }), [], 'manufacturer match is exact, case-insensitive');
+  assert.deepStrictEqual(P.filterDevices(DEVS, { q: 'chest press', manufacturer: 'technogym' }).map((d) => d.equipmentId), ['EQ_tg_chest']);
+});
+
+test('E-9 deviceMusclesText: "(ungeprüft)" only while Muscles_Verified=FALSE (the raw "(unverified)" seed suffix is replaced)', () => {
+  assert.strictEqual(P.deviceMusclesText(DEVS[0]), 'quads (ungeprüft)');
+  assert.strictEqual(P.deviceMusclesText(DEVS[2]), 'chest');
+});
+
 test('picker filter: type AND gym, unknown equipment stays visible', () => {
   assert.deepStrictEqual(ids({ type: 'Pull', gym: 'GYM_a' }), ['EX_row', 'EX_new']);
   assert.deepStrictEqual(ids({ type: 'pull', gym: 'GYM_b' }), ['EX_row', 'EX_lat', 'EX_new']);
