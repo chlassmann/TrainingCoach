@@ -8,6 +8,11 @@
  * the plan is PRE-LOADED in the background (TcRunner.setPlanInput -> api_planDay) from app open on, with the last used gym and the day's
  * time cap, and re-asked on every gym/time tap. The answers only gate the display of the plan and the start.
  *
+ * E-2.2 part 2 (D130/D131, docs/webapp/specs/E-2.2-nl-input.md): an "Anweisung" button on the Heute and Woche panels opens the same
+ * bottom sheet the runner has — text field + Senden -> api_nlInput -> class chip + German diff + Übernehmen/Ändern/Verwerfen.
+ * The envelope mapping and opId shape are the runner's (TcRunner.logic); "Übernehmen" with a proposalId goes through
+ * api_decideProposal, without one the change is picked up at the next plan refresh. The draft lives in ui state, never persisted.
+ *
  * Contract: init(ctx) -> hooks {safety, runner, screens, shot} that Index merges into those modules' ctx; start() after all modules ran init.
  * ctx = { call?(fnName, ...args) (loads the form catalogue for the gym chips), $(id), lsGet, lsSet, isoToday(), bootstrap(), runner() -> TcRunner, safety() -> TcSafety, screens() -> TcScreens, doc?: Document }
  * DOM is touched only through ctx.doc / globalThis.document and only for ids that exist, so the logic runs under Node.
@@ -71,6 +76,21 @@ var TcFlow = (function () {
   }
   /** @param {{gym:string|null, bud:number|null}} a @returns {string[]} labels of the answers still open */
   function missingOf(a) { return (a && a.gym ? [] : ['Gym']).concat(a && a.bud ? [] : ['Zeit']); }
+
+  var NL_BUDGET_MS = 6000; // same sync budget as the runner sheet (spec E-2.2 step 2; the server AG-10 call has maxTotalMs 6 s)
+  var NL_NO_PROPOSAL_NOTE = 'Wird mit dem nächsten Plan-Refresh übernommen.'; // session-local answer without a proposal row: the next plan picks it up
+  /**
+   * E-2.2: context of api_nlInput from the flow's point of view. sessionId/exerciseId are omitted (not sent as '') when unknown.
+   * @param {{sessionId?:string, exerciseId?:string, gymId:string, date:string}} o
+   * @returns {{gymId:string, date:string, sessionId?:string, exerciseId?:string}}
+   */
+  function nlContext(o) {
+    o = o || {};
+    /** @type {{gymId:string, date:string, sessionId?:string, exerciseId?:string}} */ var c = { gymId: String(o.gymId || ''), date: String(o.date || '') };
+    var sid = String(o.sessionId || '').trim(); if (sid) c.sessionId = sid;
+    var eid = String(o.exerciseId || '').trim(); if (eid) c.exerciseId = eid;
+    return c;
+  }
 
   /**
    * E-10 prefill (D139): the OutlookDays row of the day is the DEFAULT for gym/minutes at session start; an explicit user
@@ -239,6 +259,10 @@ var TcFlow = (function () {
       var sc = $('screens-root'); var slot = $('slot-' + tab);
       if (sc && slot && sc.parentNode !== slot) slot.appendChild(sc);
       var s = ctx.screens && ctx.screens(); if (s && s.showTab && tab !== 'heute') s.showTab(tab);
+      // E-2.2: the Anweisung entry lives on Heute (hidden while the runner owns the screen) and on Woche
+      var bH = ensureNlBar('tab-heute'); if (bH) bH.hidden = !(tab === 'heute' && !running);
+      var bW = ensureNlBar('slot-woche'); if (bW) bW.hidden = tab !== 'woche';
+      renderNl();
     }
     /** @param {string} t */
     function go(t) { if (!TABS.some(function (x) { return x[0] === t; })) return; tab = t; apply(); try { var w = g.window || g; if (w.scrollTo) w.scrollTo(0, 0); } catch { /* no window */ } }
@@ -249,6 +273,173 @@ var TcFlow = (function () {
       var was = running; running = !!active;
       if (running) stage = 'run'; else if (was) stage = 'before';
       if (was !== running) apply();
+    }
+
+    // ---------------- E-2.2 part 2: NL "Anweisung" entry outside the runner (Heute/Woche) ----------------
+    // Same sheet UX as the runner: button -> bottom sheet -> api_nlInput -> chip + diff + Übernehmen/Ändern/Verwerfen.
+    // Envelope mapping, class chips and the opId shape come from the runner (TcRunner.logic), so both entries behave identically.
+    var RUNNER_STATE_KEY = 'tc.runner.v1'; // owned by runner.js; read-only here
+    /** @type {{open:boolean, draft:string, seq:number, note:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null}} */
+    var uiNl = { open: false, draft: '', seq: 0, note: '', nl: null };
+    /** @type {any} */ var nlSheetEl = null;
+    /** @type {any} */ var nlText = null;
+    /** @type {any} */ var nlSendBtn = null;
+    /** @type {any} */ var nlBusy = null;
+    /** @type {any} */ var nlRes = null;
+    /** @type {Record<string,any>} */ var nlBars = {};
+    var nlCssDone = false;
+    var NL_CSS = '.flownl-sheet{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:9}' +
+      '.flownl-sheet .in{background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto}' +
+      '.flownl-sheet .row{display:flex;align-items:center;gap:8px}.flownl-sheet .sp{flex:1}.flownl-sheet h2{margin:0}' +
+      '.flownl-sheet textarea{width:100%;min-height:96px;font:inherit;padding:8px 10px;border:1.5px solid #6c757d;border-radius:10px;background:var(--field-bg);color:var(--ink);margin:8px 0}' +
+      '.flownl-sheet .acts{display:flex;gap:8px;margin-top:8px}.flownl-sheet .acts button{flex:1;min-height:var(--tc-btn-min)}' +
+      '.flownl-sheet .ok{background:var(--plate);color:var(--plate-ink);border:2px solid var(--ink);font-weight:700}' +
+      '.flownl-sheet .badge{font-size:12px;font-weight:700;border-radius:6px;padding:2px 8px;background:var(--amber-bg);color:var(--amber);border:1px solid var(--amber)}' +
+      '.flownl-sheet .nlrow{margin:8px 0 4px}.flownl-sheet ol.plist{margin:8px 0;padding-left:22px}' +
+      '.flownl-sheet .note{border-radius:12px;padding:10px;margin:8px 0;font-size:14px;background:var(--amber-bg);border:1px solid var(--amber)}' +
+      '.flownl-sheet .note.err{background:var(--banner-bg);border-color:var(--red)}';
+    /** @returns {any} the runner's pure NL logic (envelope mapping, class chips, opId) */
+    function nlLogic() { return runnerMod().logic; }
+    /** @returns {string} sessionId of today's open runner session (read from the runner's persisted state), '' when none */
+    function nlSessionId() {
+      try {
+        var raw = ctx.lsGet(RUNNER_STATE_KEY); var s = raw && JSON.parse(raw);
+        if (s && s.sessionId && s.date === today()) return String(s.sessionId);
+      } catch { /* no readable session state */ }
+      return '';
+    }
+    /** @returns {string} opId base: the open session, else a flow marker for the day (opId shape nl-<sessionId>-<seq>-<rand>) */
+    function nlOpBase() { return nlSessionId() || ('flow' + today().replace(/-/g, '')); }
+    /** @returns {{gymId:string, date:string, sessionId?:string, exerciseId?:string}} context of api_nlInput: sessionId when a session of today is open, exerciseId when the plan makes one obvious */
+    function nlContextNow() {
+      var b = boot(); var a = answers();
+      var gym = a.gym || (b && b.session && b.session.gymId ? String(b.session.gymId) : '') || lastGym();
+      var exs = b && b.session && b.session.exercises;
+      var ex = exs && exs[0] && exs[0].exerciseId ? String(exs[0].exerciseId) : '';
+      return nlContext({ sessionId: nlSessionId(), exerciseId: ex, gymId: gym, date: today() });
+    }
+    /** Creates the sheet DOM once (the textarea node persists, so a re-render never loses typed text or focus). */
+    function ensureNlDom() {
+      if (!doc || !doc.body) return;
+      if (!nlCssDone) { nlCssDone = true; doc.body.appendChild(h('style', { id: 'flow-nl-css' }, NL_CSS)); }
+      if (nlSheetEl) return;
+      nlText = h('textarea', { id: 'flow-nltext', rows: '3', placeholder: 'z. B. Kombiniere Bizeps mit Waden', 'aria-label': 'Anweisung (ein Satz, deutsch)' });
+      nlText.addEventListener('input', function (/** @type {any} */ ev) { uiNl.draft = String(ev && ev.target && ev.target.value != null ? ev.target.value : (nlText ? nlText.value : '')); });
+      nlSendBtn = h('button', { type: 'button', class: 'ok' }, 'Senden');
+      nlSendBtn.addEventListener('click', function () { nlSend(); });
+      nlBusy = h('p', { class: 'muted', id: 'flow-nlbusy' }, 'Wird verarbeitet …'); nlBusy.hidden = true;
+      nlRes = h('div', { id: 'flow-nlres' });
+      var closeBtn = h('button', { type: 'button' }, 'Schließen');
+      closeBtn.addEventListener('click', function () { nlClose(); });
+      nlSheetEl = h('div', { class: 'flownl-sheet', id: 'flow-nl-sheet', role: 'dialog', 'aria-label': 'Anweisung' },
+        [h('div', { class: 'in', role: 'alertdialog' }, [
+          h('div', { class: 'row' }, [h('h2', null, 'Anweisung'), h('span', { class: 'sp' }), closeBtn]),
+          nlBusy,
+          h('label', { class: 'muted', for: 'flow-nltext' }, 'Anweisung (ein Satz, deutsch)'),
+          nlText,
+          h('div', { class: 'acts' }, [nlSendBtn]),
+          nlRes
+        ])]);
+      nlSheetEl.hidden = true;
+      doc.body.appendChild(nlSheetEl);
+    }
+    /** Redraws the sheet content from uiNl (draft written back into the persistent textarea; never persisted). */
+    function renderNl() {
+      if (!doc) return;
+      ensureNlDom();
+      if (!nlSheetEl) return;
+      nlSheetEl.hidden = !uiNl.open;
+      if (!uiNl.open) return;
+      if (nlText.value !== uiNl.draft) nlText.value = uiNl.draft;
+      var busy = !!(uiNl.nl && uiNl.nl.busy);
+      nlBusy.hidden = !busy;
+      if (busy) nlSendBtn.setAttribute('disabled', ''); else nlSendBtn.removeAttribute('disabled');
+      nlRes.textContent = '';
+      var nl = uiNl.nl;
+      if (!nl) return;
+      if (nl.safety) { // safety short-circuit: message only, the only action is Verwerfen (the runner behaves the same)
+        nlRes.appendChild(h('div', { class: 'note err', id: 'flow-nlmsg' }, nl.safety));
+        nlRes.appendChild(h('div', { class: 'acts' }, [h('button', { type: 'button', onclick: function () { nlDiscard(); } }, 'Verwerfen')]));
+        return;
+      }
+      if (nl.err) { nlRes.appendChild(h('div', { class: 'note err', id: 'flow-nlmsg' }, nl.err)); return; } // TIMEOUT etc.: the text stays in the field
+      var r = nl.res; if (!r) return;
+      nlRes.appendChild(h('div', null, [h('div', { class: 'nlrow' }, [h('span', { class: 'badge', id: 'flow-nlchip' }, nlLogic().nlClassDe(r.class))]),
+        h('ol', { class: 'plist' }, (r.diff || []).map(function (/** @type {any} */ l) { return h('li', null, String(l)); }))]));
+      if (uiNl.note) nlRes.appendChild(h('div', { class: 'note', id: 'flow-nlnote' }, uiNl.note));
+      if (r.question) { nlRes.appendChild(h('div', { class: 'note', id: 'flow-nlquestion' }, r.question)); return; } // one clarifying question replaces the buttons
+      nlRes.appendChild(h('div', { class: 'acts' }, [
+        h('button', { type: 'button', class: 'ok', onclick: function () { nlAccept(); } }, 'Übernehmen'),
+        h('button', { type: 'button', onclick: function () { nlEdit(); } }, 'Ändern'),
+        h('button', { type: 'button', onclick: function () { nlDiscard(); } }, 'Verwerfen')
+      ]));
+    }
+    /**
+     * E-2.2 step 2: send the draft to api_nlInput with a ~6 s budget. On TIMEOUT/SCHEMA_FAIL/LOCK_BUSY/network the sheet shows
+     * "Gerade nicht verfügbar, später erneut" and KEEPS the text (uiNl.draft untouched; no local guess, D29). Safety shows the
+     * safety message; the caller never issues a further call on safety.
+     */
+    function nlSend() {
+      if (typeof ctx.call !== 'function') return;
+      var text = String(uiNl.draft || '').trim();
+      if (!text) { uiNl.nl = { busy: false, res: null, err: 'Bitte eine Anweisung eingeben.', safety: '' }; renderNl(); return; }
+      var L = nlLogic();
+      var opId = L.nlOpId(nlOpBase(), ++uiNl.seq, Math.random);
+      uiNl.nl = { busy: true, opId: opId, res: null, err: '', safety: '' };
+      uiNl.note = '';
+      renderNl();
+      var timedOut = false;
+      var budget = new Promise(function (res) { var t = setTimeout(function () { timedOut = true; res(null); }, NL_BUDGET_MS); if (t && /** @type {any} */ (t).unref) /** @type {any} */ (t).unref(); });
+      Promise.race([Promise.resolve(ctx.call('api_nlInput', opId, text, nlContextNow())).catch(function () { return null; }), budget]).then(function (/** @type {any} */ env) {
+        var hh = L.nlHandleEnv(timedOut ? null : env);
+        var cur = uiNl.nl || { opId: opId };
+        if (hh.kind === 'ok') hh.res.opId = cur.opId || opId;
+        uiNl.nl = { busy: false, opId: cur.opId || opId, res: hh.kind === 'ok' ? hh.res : null, err: hh.kind === 'err' ? hh.msg : '', safety: hh.kind === 'safety' ? hh.msg : '' };
+        renderNl();
+      });
+    }
+    /**
+     * E-2.2 step 4: "Übernehmen". With a proposalId -> api_decideProposal (FN-13), baseRev = 1 (the fresh PR_NL_ row). Without a
+     * proposalId (session-local) there is no flow-side plan-edit op, so nothing is applied here: the note says the next plan
+     * refresh picks it up (no new server endpoint invented).
+     */
+    function nlAccept() {
+      var nl = uiNl.nl;
+      if (!nl || nl.busy) return;
+      var r = nl.res; if (!r) return;
+      var L = nlLogic();
+      if (!r.proposalId) { uiNl.note = NL_NO_PROPOSAL_NOTE; renderNl(); return; }
+      if (typeof ctx.call !== 'function') return;
+      var dopId = L.nlOpId(nlOpBase(), ++uiNl.seq, Math.random).replace(/^nl-/, 'nld-'); // decideProposal needs its own idempotency key
+      var opId0 = nl.opId;
+      uiNl.nl = Object.assign({}, nl, { busy: true, err: '' });
+      uiNl.note = '';
+      renderNl();
+      Promise.resolve(ctx.call('api_decideProposal', dopId, r.proposalId, 'accept', r.baseRev != null ? r.baseRev : 1)).then(function (/** @type {any} */ env) {
+        if (env && env.ok) { uiNl.open = false; uiNl.nl = null; uiNl.draft = ''; uiNl.note = ''; renderNl(); return; }
+        uiNl.nl = { busy: false, opId: opId0, res: r, err: (env && env.err && env.err.msg) || L.NL_UNAVAILABLE, safety: '' };
+        renderNl();
+      }, function () {
+        uiNl.nl = { busy: false, opId: opId0, res: r, err: L.NL_UNAVAILABLE, safety: '' };
+        renderNl();
+      });
+    }
+    /** "Ändern": clear the result, keep the text in the field — Senden resends. */
+    function nlEdit() { var nl = uiNl.nl; uiNl.nl = nl ? { busy: false, opId: nl.opId, res: null, err: '', safety: '' } : null; uiNl.note = ''; renderNl(); }
+    /** "Verwerfen": close the sheet AND clear the draft. */
+    function nlDiscard() { uiNl.open = false; uiNl.nl = null; uiNl.draft = ''; uiNl.note = ''; renderNl(); }
+    /** "Schließen": close the sheet, keep the draft for the next open. */
+    function nlClose() { uiNl.open = false; renderNl(); }
+    function nlOpen() { uiNl.open = true; renderNl(); }
+    /** @param {string} hostId @returns {any} the "Anweisung" bar inside the host panel (created once, moved by apply via hidden) */
+    function ensureNlBar(hostId) {
+      if (!doc) return null;
+      if (nlBars[hostId]) return nlBars[hostId];
+      var host = $(hostId); if (!host) return null;
+      var bar = h('div', { id: 'flow-nl', class: 'flow-nl' }, [h('button', { type: 'button', id: 'flow-nlbtn-' + hostId, onclick: function () { nlOpen(); } }, 'Anweisung')]);
+      if (host.insertBefore && host.firstChild) host.insertBefore(bar, host.firstChild); else host.appendChild(bar);
+      nlBars[hostId] = bar;
+      return bar;
     }
 
     var hooks = {
@@ -281,6 +472,11 @@ var TcFlow = (function () {
     return { hooks: hooks, start: start, gate: gate, missing: missing, answers: function () { return Object.assign({}, answers()); }, go: go, onBootstrap: onBootstrap, setGym: setGym, setBud: setBud, getStage: function () { return stage; }, getTab: function () { return tab; } };
   }
 
-  return { init: init, LAYOUT: LAYOUT, TABS: TABS, logic: { gymLabel: gymLabel, gymOptions: gymOptions, dayCap: dayCap, budgetOptions: budgetOptions, missingOf: missingOf, applyOutlookDefaults: applyOutlookDefaults } };
+  return { init: init, LAYOUT: LAYOUT, TABS: TABS, logic: { gymLabel: gymLabel, gymOptions: gymOptions, dayCap: dayCap, budgetOptions: budgetOptions, missingOf: missingOf, applyOutlookDefaults: applyOutlookDefaults,
+    nlContext: nlContext, NL_NO_PROPOSAL_NOTE: NL_NO_PROPOSAL_NOTE,
+    // the envelope mapping / chip labels / opId shape are the runner's, so the flow entry and the runner sheet behave identically
+    nlHandleEnv: function (/** @type {any} */ env) { return runnerMod().logic.nlHandleEnv(env); },
+    nlClassDe: function (/** @type {string} */ cls) { return runnerMod().logic.nlClassDe(cls); },
+    nlOpId: function (/** @type {string} */ sessionId, /** @type {number} */ n, /** @type {()=>number} */ random) { return runnerMod().logic.nlOpId(sessionId, n, random); } } };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcFlow;
