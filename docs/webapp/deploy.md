@@ -8,7 +8,7 @@ Steps marked **[USER]** can only be done by the owner (Google login, phone). Not
 `BUILD_ID` (12 hex chars, SHA-256 over all dist files) replaces `__BUILD_ID__` in server and client files after `RULES_HASH` is computed; `RULES_HASH` never changes because of it.
 
 ## One-time setup
-1. **[USER]** Enable the Apps Script API (https://script.google.com/home/usersettings), then `npx @google/clasp login`.
+1. **[USER]** Enable the Apps Script API (https://script.google.com/home/usersettings), then `npx @google/clasp login`. **Project setting (23.11.2026): the clasp login is the Google account of user Christian (c.lassmann — the same account as `OWNER_EMAIL` and the Sheet owner).** The credentials live only locally in `~/.clasprc.json` — never commit them; every environment uses Christian's login, a different account would fail the owner check (D2) and Sheet access.
 2. **[USER]** The Apps Script project of the rules bundle already exists. In `webapp/` create `.clasp.json` (git-ignored) with `{"scriptId":"<id>","rootDir":"dist"}` (or `npx @google/clasp clone <id> --rootDir dist`). Only `dist/` is uploaded; `.claspignore` just guards against stray `*.md`/`*.map` files.
 3. **[USER]** Script properties (project settings): `OWNER_EMAIL` (your Google account, D2 owner check in `guard()`; set it BEFORE first use: without it every call except `api_ping` is refused with FORBIDDEN, fail closed) and `TEST_SS_ID` (id of the test spreadsheet). Never commit them.
 4. **[USER]** `npx @google/clasp push -f`, open the editor once, run `api_ping` and grant the scopes (Sheets, userinfo.email). The ping result shows `ownerConfigured` (must be `true`) and `buildId`.
