@@ -158,7 +158,7 @@ function ApiJobs_loadRaw_(ss, p) {
   var ki = ct.header.indexOf('Key'), vi2 = ct.header.indexOf('Value');
   if (ki >= 0 && vi2 >= 0) ct.rows.forEach(function (r) { cycle[String(r[ki])] = r[vi2]; });
   var gate = AgentsCore.parseGate(cycle.Gate_State); // fails CLOSED: a missing/garbled Gate_State is mode 'unknown' and blocks the planner (D7)
-  var pin = Api_readPlanInputs_(ss, fmt, ['templates', 'exercises', 'exerciseMuscle', 'gyms']); // exactly the tabs this loader read before (no GymEquipment)
+  var pin = ApiPlan_readPlanInputs_(ss, fmt, ['templates', 'exercises', 'exerciseMuscle', 'gyms']); // exactly the tabs this loader read before (no GymEquipment)
   var gyms = pin.gyms;
   var gym = null;
   gyms.forEach(function (g) { if (String(g.Gym_ID) === String(p.gymId || '')) gym = g; });
@@ -346,8 +346,8 @@ function ApiJobs_loadPostReviewInput_(ss, p) {
   var date = '';
   try { date = Rules.isoDateCell(session.Date, fmt); } catch (e) { throw new Error('Session-Datum unlesbar.'); }
   var sets = objs(opt('Sets', API_SETS_WINDOW_ROWS)).filter(function (r) { return String(r.Session_ID) === sessionId; });
-  // plan tabs only via Api_readPlanInputs_ (guard test in server_plan_test.js)
-  var planItems = Api_readPlanInputs_(ss, fmt, ['templates']).templates.filter(function (r) {
+  // plan tabs only via ApiPlan_readPlanInputs_ (guard test in server_plan_test.js)
+  var planItems = ApiPlan_readPlanInputs_(ss, fmt, ['templates']).templates.filter(function (r) {
     try { return Rules.isoDateCell(r.Date, fmt) === date && String(r.Session_Type) === String(session.Session_Type); } catch (e) { return false; }
   });
   var params = Api_params_(opt('RuleParams', 500));

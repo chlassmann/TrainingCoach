@@ -37,7 +37,16 @@ var TcRunner = (function () {
   'use strict';
   var STATE_KEY = 'tc.runner.v1';
   var BOOT_KEY = 'tc.bootstrap.v1';
-  var GYM_KEY = 'tc.runner.gym';
+  var GYM_KEY = 'tc.runner.gym.v1';
+  var GYM_KEY_LEGACY = 'tc.runner.gym'; // pre-v1 key: migrated on first read (see lsGetMigrated)
+  /** Reads a versioned key, falling back to the legacy unversioned key and migrating the value (copied to the new key, legacy cleared). @param {any} ctx @param {string} key @param {string} legacyKey @returns {string|null} */
+  function lsGetMigrated(ctx, key, legacyKey) {
+    var v = ctx.lsGet(key);
+    if (v) return v;
+    var old = ctx.lsGet(legacyKey);
+    if (old) { try { ctx.lsSet(key, old); ctx.lsSet(legacyKey, ''); } catch { /* ignore */ } return old; }
+    return v;
+  }
   /** @param {string} id @returns {string} readable gym name ("GYM_sheraton" -> "Sheraton"): the chips of step 1 and the plan panel say the same */
   function gymLabel(id) { var s = String(id || '').replace(/^GYM[_-]/i, ''); return s ? s.charAt(0).toUpperCase() + s.slice(1) : String(id || ''); }
   var GYM_RE = /^[A-Za-z0-9_\-:.]{1,64}$/; // the one gym-id pattern (exported; TcFlow uses it)
@@ -441,7 +450,8 @@ var TcRunner = (function () {
   }
 
   // ---------- FL-08 client side: follow-up plan job after session_finish ----------
-  var FU_KEY = 'tc.runner.fu';
+  var FU_KEY = 'tc.runner.fu.v1';
+  var FU_KEY_LEGACY = 'tc.runner.fu'; // pre-v1 key: migrated on first read (see lsGetMigrated)
   /** @typedef {{sessionId:string, date:string, jobId:string, status:'waiting'|'queued'|'running'|'done'|'failed'|'blocked', summary:string, msg:string, tries:number}} FollowUp */
   /** Armed when the finish op of a finished (not aborted) session went out. @param {State} st @returns {FollowUp|null} */
   function fuArm(st) {
@@ -1408,7 +1418,7 @@ var TcRunner = (function () {
     }
     /** @type {FollowUp|null} */
     var fu = null;
-    try { var fraw = ctx.lsGet(FU_KEY); var fp = fraw && JSON.parse(fraw); if (fp && fp.sessionId && fp.date && !fuTerminal(fp)) { fu = fp; fp.tries = 0; fp.msg = ''; } } catch { fu = null; } // restored: poll afresh (a timed-out follow-up resumes); finished ones are never persisted
+    try { var fraw = lsGetMigrated(ctx, FU_KEY, FU_KEY_LEGACY); var fp = fraw && JSON.parse(fraw); if (fp && fp.sessionId && fp.date && !fuTerminal(fp)) { fu = fp; fp.tries = 0; fp.msg = ''; } } catch { fu = null; } // restored: poll afresh (a timed-out follow-up resumes); finished ones are never persisted
     var fuBusy = false;
     function fuSave() { try { ctx.lsSet(FU_KEY, fu && !fuTerminal(fu) ? JSON.stringify(fu) : ''); } catch { /* ignore */ } }
     // ---------- E-7 wave 2: post_review status line on the report card ----------
@@ -1544,7 +1554,7 @@ var TcRunner = (function () {
       var params = (b && b.params) || {};
       var cap = (dow === 0 || dow === 6) ? (params['time.cap.weekend'] || 75) : (params['time.cap.weekday'] || 60);
       return { hasPlan: !!(plan && plan.exercises && plan.exercises.length), count: plan && plan.exercises ? plan.exercises.length : 0, title: plan && plan.sessionType,
-        gymId: (plan && plan.gymId) || ctx.lsGet(GYM_KEY) || '', budget: (plan && plan.timeBudgetMin) || cap };
+        gymId: (plan && plan.gymId) || lsGetMigrated(ctx, GYM_KEY, GYM_KEY_LEGACY) || '', budget: (plan && plan.timeBudgetMin) || cap };
     }
     function tickTimer() {
       var t = root.querySelector('#tcr-timer'); var tt = root.querySelector('#tcr-tt');

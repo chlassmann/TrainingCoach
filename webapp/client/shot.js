@@ -2,7 +2,7 @@
 /**
  * MIG-34 Körper screenshot import (D32, D33, FL-05, X25). Global TcShot with init(ctx) (contract: see WORKSTREAMS.md / Index.html).
  * Mounts a self-contained weekly-package section in ctx.root: "Screenshot hinzufügen" -> client downscale (1568 px long edge, JPEG)
- * -> api_shotSubmit -> poll api_shotResult -> prefill with per-field confidence -> "Bitte prüfen" marks -> "Paket speichern".
+ * -> api_uploadScreenshot -> poll api_getJob -> prefill with per-field confidence -> "Bitte prüfen" marks -> "Paket speichern".
  * NOTHING is written before the user confirms: the only write is ONE queue op `body_week` created by save().
  * Pure logic (exported on TcShot for Node tests) is separated from the DOM layer; extracted and user text is rendered via textContent only.
  * Payload of the op: see buildPayload().

@@ -535,18 +535,18 @@ test('Api_forms.gs: BUNDLE_STALE when PlanCore has no ALIAS/WEEKDAY_SPLIT (PlanC
   const r = c.api_formCatalog({ buildId: 'x', schemaV: 99 });
   assert.strictEqual(r.ok, false); assert.strictEqual(r.err.code, 'BUNDLE_STALE');
 });
-test('Api_forms.gs: current bundle reads Api_readPlanInputs_, returns the catalogue, second call served from cache', () => {
+test('Api_forms.gs: current bundle reads ApiPlan_readPlanInputs_, returns the catalogue, second call served from cache', () => {
   let reads = 0;
   const c = formsCtx(PlanCore, { FormCore, Utilities: { formatDate: () => '2026-11-12' },
     Api_ss_: () => ({ getSpreadsheetTimeZone: () => 'UTC' }),
-    Api_readPlanInputs_: () => { reads++; return { templates: [], exercises: [], exerciseMuscle: [], gymEquipment: [], gyms: [{ Gym_ID: 'GYM_a', Name: 'Alpha' }] }; } });
+    ApiPlan_readPlanInputs_: () => { reads++; return { templates: [], exercises: [], exerciseMuscle: [], gymEquipment: [], gyms: [{ Gym_ID: 'GYM_a', Name: 'Alpha' }] }; } });
   const r1 = c.api_formCatalog({ buildId: 'x', schemaV: 99 }), r2 = c.api_formCatalog({ buildId: 'x', schemaV: 99 });
   assert.strictEqual(r1.ok, true); assert.strictEqual(r1.data.gyms[0].gymId, 'GYM_a'); assert.strictEqual(JSON.stringify(r2.data), JSON.stringify(r1.data)); assert.strictEqual(reads, 1);
 });
-test('Api_readPlanInputs_ is the only reader of the plan tabs (Api_plan, Api_forms, Api_jobs use it)', () => {
+test('ApiPlan_readPlanInputs_ is the only reader of the plan tabs (Api_plan, Api_forms, Api_jobs use it)', () => {
   const fs = require('fs'), path = require('path');
   for (const f of ['Api_forms.gs', 'Api_jobs.gs']) assert.ok(!/opt\('(PlanSessions|Exercises|GymEquipment)'/.test(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8')), f);
-  for (const f of ['Api_forms.gs', 'Api_jobs.gs', 'Api_plan.gs']) assert.ok(/Api_readPlanInputs_\(/.test(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8')), f);
+  for (const f of ['Api_forms.gs', 'Api_jobs.gs', 'Api_plan.gs']) assert.ok(/ApiPlan_readPlanInputs_\(/.test(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8')), f);
 });
 
 test('formCatalog: template lines carry the target RIR (lower end of a range) for the prefill, null when absent', () => {
