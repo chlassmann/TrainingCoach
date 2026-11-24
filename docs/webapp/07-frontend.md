@@ -6,12 +6,13 @@ appear, not only in SCR-04). Mock-ups: `mockups/scr-session-runner.html` (SCR-04
 UI copy is German with decimal comma; this document is English.
 
 ## 1. Navigation
-- Bottom tab bar, four tabs: **Heute · Woche · Körper · Coach**. Gear icon in the header opens **Einstellungen**
-  (no fifth tab, rarely used). Default tab: Heute.
+- Bottom tab bar, four tabs: **Heute · Körper · Woche · Einstellungen** (order and ids in `client/flow.js` `TABS`:
+  `heute`, `koerper`, `woche`, `einst`). Einstellungen is its own tab (gear icon); there is no Coach tab.
+  Default tab: Heute.
 - SCR-04 (Session runner) takes over the full viewport; leaving it returns to Heute, which then shows "Weiter: Satz n".
 - Sheets (Readiness, Duration/RPE, Swap, + Übung) are bottom sheets with a Close button; no deep stacks.
 - Banner "Körperpaket fehlt seit n Tagen" (> 8 days) shows on Heute and Körper; it replaces `bodycheck`.
-- Hash routes for testing: `scr-app.html#heute|woche|koerper|coach|settings|readiness`.
+- Hash routes for testing: `scr-app.html#heute|koerper|woche|einst|readiness`.
 
 ## 2. Screen inventory
 | ID | Screen | Entry |
@@ -21,8 +22,8 @@ UI copy is German with decimal comma; this document is English.
 | SCR-03 | Woche (volume vs corridor, horizon, past sessions) | tab |
 | SCR-04 | Session runner incl. duration/RPE sheet, Swap, + Übung | SCR-01 "Training starten" |
 | SCR-05 | Körper (weekly package, trend) | tab |
-| SCR-06 | Coach (proposals inbox, chat) | tab |
-| SCR-07 | Einstellungen (rules, gyms, time budget, days, model routing) | gear |
+| SCR-06 | Coach (proposals inbox, chat) | no dedicated tab (NL "Anweisung" entry on SCR-01/SCR-03) |
+| SCR-07 | Einstellungen (rules, gyms, time budget, days, model routing) | tab |
 | SCR-08 | Zuordnung unmapped exercises (list, confirm suggested match) | link from SCR-03 |
 | SCR-09 | Session correction (edit a past session, read-only until "Korrigieren") | SCR-03 |
 

@@ -10,7 +10,15 @@
 
 # Handoff web app (10.11.2026, on master, nothing pushed)
 
-## CURRENT STATE (11.11.2026, plan-load close-out)
+## CURRENT STATE (23.11.2026, Phase E merged + Split vom Legacy-Projekt)
+
+- **Phase E merged into master** (77b7f7b, Merge von `claude/e-wave1-83082f`): E-2.2 NL input, E-6 load check, E-7 post-session review, E-9 shared devices, E-10 outlook editor, equipment catalog incl. Matrix, **D136 fix** (theme vars as single source of truth, 761e7fe + 86f50d3), review F1 fixed (116e8c3).
+- **Deploy @51, BUILD_ID 926a24b44747**; live-sheet steps prepared (TC-migrateLive-E-2026-11-23) — siehe Addendum in Commit dba3f47.
+- **Split vom Legacy-Projekt "Training Coach" am 17.11.2026** (gefilterte Historie): Legacy-Daten nur noch als schreibgeschützter Snapshot in `fixtures/legacy-snapshot/`; alte Pfade (`tools/`, `data/`, `.claude/hooks/`) existieren in diesem Repo nicht mehr (dokumentiert in CLAUDE.md und WORKSTREAMS.md).
+- P3 exit gate: user-confirmed 10.11.2026 (see "Earlier state" below).
+
+<details>
+<summary>Earlier state (11.11.2026, plan-load close-out)</summary>
 
 **Committed b1c3e78** (webapp/schema only): plan-tab CSV load (`PLAN_IMPORT_ORDER`, `importPlanDryRun`/`importPlanApply`), kit manifest scopes (spreadsheets, drive.readonly).
 **Fixed test-first in that commit**:
@@ -22,6 +30,8 @@
 **Tests**: `node schema/test_import.js` (incl. adminImportCsv_ wiring via vm stubs), `node schema/test_schema.js`, eslint on touched files, `node schema/build_kit.js` (kit/Code.gs regenerated). Mutation check: wiring test red against the old `= true` storage. Red runs seen: F1 (pickCsvFile_ missing), ts/Rev, F3. F2 and F1-wiring red only via mutation/ordering, not as separate red runs.
 **Not verified**: Apps Script runtime, real Sheet. The user still has to load the plan CSVs and run importPlanDryRun/importPlanApply in the editor.
 **Next**: (1) optional fresh-context re-review of b1c3e78 follow-ups; (2) MIG-35 sign-off items (Elz Legs A pairing, Sheraton Lower A duration) stay with the user; (3) re-review the un-reviewed fix rounds MIG-31..34 and the MIG-35 replan UI last round (see the older notes below).
+
+</details>
 
 ### Earlier state (10.11.2026, before the plan-load close-out; still valid except where it says uncommitted or open review items 1-2)
 
