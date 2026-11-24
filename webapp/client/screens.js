@@ -572,8 +572,8 @@ var TcScreens = (function () {
       var pct = function (/** @type {number} */ v) { return Math.min(100, Math.max(0, (v / scaleMax) * 100)).toFixed(1) + '%'; };
       var c = g.corridor;
       var track = h('div', { style: 'position:relative;height:14px;background:var(--card2);border-radius:7px;overflow:hidden;', 'aria-hidden': 'true' }, [
-        c ? h('div', { style: 'position:absolute;top:0;bottom:0;left:' + pct(c[0]) + ';width:calc(' + pct(c[3]) + ' - ' + pct(c[0]) + ');background:#f3e4b5;' }) : null,
-        c ? h('div', { style: 'position:absolute;top:0;bottom:0;left:' + pct(c[1]) + ';width:calc(' + pct(c[2]) + ' - ' + pct(c[1]) + ');background:#bfe3c8;' }) : null,
+        c ? h('div', { style: 'position:absolute;top:0;bottom:0;left:' + pct(c[0]) + ';width:calc(' + pct(c[3]) + ' - ' + pct(c[0]) + ');background:var(--chart-seg-a);' }) : null,
+        c ? h('div', { style: 'position:absolute;top:0;bottom:0;left:' + pct(c[1]) + ';width:calc(' + pct(c[2]) + ' - ' + pct(c[1]) + ');background:var(--chart-seg-b);' }) : null,
         g.cap != null ? h('div', { style: 'position:absolute;top:0;bottom:0;left:' + pct(g.cap) + ';width:2px;background:var(--bad);' }) : null,
         h('div', { style: 'position:absolute;top:3px;bottom:3px;left:0;width:' + pct(g.frac) + ';background:' + (/** @type {Record<string,string>} */ (STATUS_COLOR)[g.status] || 'var(--info)') + ';border-radius:4px;' }),
       ]);
@@ -611,7 +611,7 @@ var TcScreens = (function () {
         return it.kind === 'review_finding' && !it.readOnly && String(it.status || 'pending') === 'pending';
       });
       var reports = (st.inbox || []).filter(function (/** @type {any} */ it) { return it.kind === 'report' && it.report; });
-      if (revItems.length) kids.push(h('div', { role: 'status', style: 'background:#e8f0e8;border:1px solid var(--ok);border-radius:8px;padding:8px 10px;margin:0 0 8px;' },
+      if (revItems.length) kids.push(h('div', { role: 'status', style: 'background:var(--ok-bg);border:1px solid var(--ok);border-radius:8px;padding:8px 10px;margin:0 0 8px;' },
         [h('span', null, 'Auswertung der letzten Einheit: ' + revItems.length + ' offener Befund' + (revItems.length > 1 ? 'e' : '') + '. '), h('button', { type: 'button', style: BTN, onclick: function () { setTab('woche'); } }, 'Ansehen')]));
       else if (reports.length) kids.push(note('Auswertung der letzten Einheit: keine Auffälligkeiten. Details in der Woche.'));
       // plan of the day
@@ -704,10 +704,10 @@ var TcScreens = (function () {
       var kids = [];
       if (st.inboxErr) kids.push(note(st.inboxErr, 'var(--bad)'));
       var items = st.inbox || [];
-      if (!items.length) { if (st.decideLast) kids.push(h('p', { style: 'margin:6px 0;font-weight:600;color:#1a4fa0;', role: 'status' }, st.decideLast)); if (st.inboxErr) kids.push(card('Handlungsbedarf', [note('Unbekannt: Die Vorschläge konnten nicht geladen werden.')])); return kids; }
+      if (!items.length) { if (st.decideLast) kids.push(h('p', { style: 'margin:6px 0;font-weight:600;color:var(--info);', role: 'status' }, st.decideLast)); if (st.inboxErr) kids.push(card('Handlungsbedarf', [note('Unbekannt: Die Vorschläge konnten nicht geladen werden.')])); return kids; }
       var doneRaw = lsJson(LS_DONE); var done = /** @type {string[]} */ (Array.isArray(doneRaw) ? doneRaw : []);
       var acts = inboxActions(items, done);
-      if (st.decideLast) kids.push(h('p', { style: 'margin:6px 0;font-weight:600;color:#1a4fa0;', role: 'status' }, st.decideLast)); // the decided item has left the list: the answer is shown above it
+      if (st.decideLast) kids.push(h('p', { style: 'margin:6px 0;font-weight:600;color:var(--info);', role: 'status' }, st.decideLast)); // the decided item has left the list: the answer is shown above it
       kids.push(card('Handlungsbedarf', acts.length ? acts.map(function (a) {
         return h('div', { style: 'display:flex;gap:8px;align-items:center;justify-content:space-between;margin:4px 0;' }, [h('span', { style: 'font-weight:600;color:var(--warn);' }, a.text),
           a.key ? h('button', { type: 'button', style: BTN, 'aria-label': 'Als erledigt markieren', onclick: function () { done.push(/** @type {string} */ (a.key)); try { ctx.lsSet(LS_DONE, JSON.stringify(done.slice(-50))); } catch { /* storage blocked: hidden until the next reload */ } render(); } }, 'Erledigt') : null]);
@@ -1297,7 +1297,7 @@ var TcScreens = (function () {
           }))));
         }
       });
-      if (E.msg) trig.push(note(E.msg, /geändert|fehlgeschlagen|Verbindung/.test(E.msg) ? 'var(--bad)' : '#1f7a3a'));
+      if (E.msg) trig.push(note(E.msg, /geändert|fehlgeschlagen|Verbindung/.test(E.msg) ? 'var(--bad)' : 'var(--ok)'));
       trig.push(note('KI-Modelle pro Funktion kommen später als dreistufige Wahl (günstig / Standard / stark), sobald ein Modell getauscht werden muss. Ankerübungen folgen in einem späteren Schritt.'));
       kids.push(card('Trigger', trig));
 
@@ -1402,7 +1402,7 @@ var TcScreens = (function () {
       var catRow = link.equipmentId ? cat.filter(function (/** @type {any} */ c) { return c.equipmentId === link.equipmentId; })[0] : null;
       var label = link.equipmentId ? (picker().deviceLabel(catRow) || link.equipmentId) : (link.genericName || '—');
       /** @param {string} txt @param {boolean} on */
-      var chip = function (txt, on) { return h('span', { style: 'font-size:12px;border-radius:6px;padding:2px 8px;margin-left:6px;border:1px solid ' + (on ? '#1a4fa0' : '#6c757d') + ';color:' + (on ? '#1a4fa0' : '#47515A') + ';font-weight:' + (on ? '700' : '400') + ';', class: 'chip' }, txt); };
+      var chip = function (txt, on) { return h('span', { style: 'font-size:12px;border-radius:6px;padding:2px 8px;margin-left:6px;border:1px solid ' + (on ? 'var(--info)' : 'var(--ctl-border)') + ';color:' + (on ? 'var(--info)' : 'var(--mu)') + ';font-weight:' + (on ? '700' : '400') + ';', class: 'chip' }, txt); };
       var kids = [h('div', { style: 'display:flex;align-items:center;flex-wrap:wrap;min-height:44px;' }, [
         h('strong', null, label),
         chip(presentDe(link.present), link.present === 'yes'),
@@ -1444,7 +1444,7 @@ var TcScreens = (function () {
     function renderGyms() {
       var G = gymsState();
       var kids = [];
-      if (G.msg) kids.push(note(G.msg, /fehlgeschlagen|Keine Verbindung|nicht verknüpft|nicht gespeichert/.test(G.msg) ? 'var(--bad)' : '#1f7a3a'));
+      if (G.msg) kids.push(note(G.msg, /fehlgeschlagen|Keine Verbindung|nicht verknüpft|nicht gespeichert/.test(G.msg) ? 'var(--bad)' : 'var(--ok)'));
       if (G.view === 'list') {
         var gyms = (G.list && G.list.gyms) || [];
         var listKids = /** @type {any[]} */ ([

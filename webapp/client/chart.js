@@ -75,15 +75,15 @@ var TcChart = (function () {
     var dec = o.decimals == null ? 1 : o.decimals;
     var svg = el(doc, 'svg', { viewBox: '0 0 ' + m.width + ' ' + m.height, width: '100%', role: 'img', 'aria-label': (o.label || 'Verlauf') + ', letzter Wert ' + fmt(/** @type {number} */ (/** @type {Pt} */ (m.latest).y), dec) + (o.unit ? ' ' + o.unit : '') });
     m.yTicks.forEach(function (t) {
-      svg.appendChild(el(doc, 'line', { x1: 40, x2: m.width - 10, y1: t.y, y2: t.y, stroke: 'var(--tc-grid, #ddd)', 'stroke-width': 1 }));
-      var tx = el(doc, 'text', { x: 36, y: t.y + 4, 'text-anchor': 'end', 'font-size': 11, fill: 'var(--tc-muted, #666)' }); tx.textContent = t.label; svg.appendChild(tx);
+      svg.appendChild(el(doc, 'line', { x1: 40, x2: m.width - 10, y1: t.y, y2: t.y, stroke: 'var(--tc-grid)', 'stroke-width': 1 }));
+      var tx = el(doc, 'text', { x: 36, y: t.y + 4, 'text-anchor': 'end', 'font-size': 11, fill: 'var(--tc-muted)' }); tx.textContent = t.label; svg.appendChild(tx);
     });
     m.xLabels.forEach(function (l, i) {
-      var tx = el(doc, 'text', { x: l.cx, y: m.height - 6, 'text-anchor': i === 0 ? 'start' : 'end', 'font-size': 11, fill: 'var(--tc-muted, #666)' }); tx.textContent = l.label; svg.appendChild(tx);
+      var tx = el(doc, 'text', { x: l.cx, y: m.height - 6, 'text-anchor': i === 0 ? 'start' : 'end', 'font-size': 11, fill: 'var(--tc-muted)' }); tx.textContent = l.label; svg.appendChild(tx);
     });
-    if (m.targetPath) svg.appendChild(el(doc, 'path', { d: m.targetPath, fill: 'none', stroke: 'var(--tc-target, #888)', 'stroke-width': 1.5, 'stroke-dasharray': '5 4' }));
-    if (m.dots.length > 1) svg.appendChild(el(doc, 'path', { d: m.path, fill: 'none', stroke: 'var(--tc-accent, #0a6cd1)', 'stroke-width': 2 }));
-    m.dots.forEach(function (d) { svg.appendChild(el(doc, 'circle', { cx: d.cx, cy: d.cy, r: 3, fill: 'var(--tc-accent, #0a6cd1)' })); });
+    if (m.targetPath) svg.appendChild(el(doc, 'path', { d: m.targetPath, fill: 'none', stroke: 'var(--tc-target)', 'stroke-width': 1.5, 'stroke-dasharray': '5 4' }));
+    if (m.dots.length > 1) svg.appendChild(el(doc, 'path', { d: m.path, fill: 'none', stroke: 'var(--tc-accent)', 'stroke-width': 2 }));
+    m.dots.forEach(function (d) { svg.appendChild(el(doc, 'circle', { cx: d.cx, cy: d.cy, r: 3, fill: 'var(--tc-accent)' })); });
     return svg;
   }
 
