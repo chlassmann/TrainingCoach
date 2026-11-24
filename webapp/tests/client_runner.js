@@ -966,7 +966,7 @@ test('P1: previous round table has a RIR column (blank when unknown); a single e
   assert.ok(html.includes('tcr-prev'), 'table shown'); assert.ok(!html.includes('zuletzt:'), 'no duplicate text line for a single exercise');
 });
 
-// ---- E-2.2 client: "Anweisung" bottom sheet (D130/D131, docs/webapp/specs/E-2.2-nl-input.md) ----
+// ---- E-2.2 client: "Anweisung" bottom sheet (D130/D147, docs/webapp/specs/E-2.2-nl-input.md) ----
 const NL_TXT = 'Kombiniere Bizeps mit Waden';
 const NL_OK_RULE = { ok: true, data: { class: 'rule_preference', diff: ['Neue Regel: Seitheben nur mit Kabel'], proposalId: 'PR_NL_op1' } };
 /** @param {any} envFor envelope or (fn, args) => envelope @param {any} [boot] */

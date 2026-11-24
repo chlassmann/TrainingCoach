@@ -23,7 +23,7 @@ const deps = { ...require('./estimateMinutes'), ...require('./deloadSets'), ...r
 
 /**
  * @typedef {{code:string, group?:string, exercise?:string, msg:string, msg_de:string}} Issue
- * @typedef {{exerciseId:string, kind?:'multi'|'iso', sets:any, supersetGroup?:string|null, weight?:number, reps?:number, repRange?:{min:number,max:number}, plateStep?:number}} Ex
+ * @typedef {{exerciseId:string, kind?:'multi'|'iso', sets:any, supersetGroup?:string|null, weight?:number, reps?:number, repRange?:{min:number,max:number}, plateStep?:number, newDevice?:boolean, notes?:string}} Ex
  * @typedef {{date?:string, weekday:string, exercises:Ex[], anchors?:string[]}} Session
  * @typedef {{kind?:string, sessions:Session[]}} Plan
  */
@@ -84,6 +84,11 @@ function validatePlan(input, params) {
         continue;
       }
       if (m.Category === 'cardio' || m.Category === 'hyrox') issues.push({ code: 'cardio_or_hyrox', exercise: id, msg: `${id}: cardio/Hyrox exercises are not allowed`, msg_de: `${id}: Cardio-/Hyrox-Übungen sind nicht erlaubt` });
+
+      // Pitfall guard: New_Device = ja without a calibration/progression-basis hint in Notes (Kalibrierung/Abweichung nicht markiert).
+      if (ex.newDevice === true && !/kalibrier|progressionsbasis|abweichung/i.test(String(ex.notes || ''))) {
+        warnings.push({ code: 'new_device_without_note', msg: `${id}: New_Device = ja but Notes carry no calibration/progression-basis hint`, msg_de: `${id}: neues Gerät, aber in den Notizen fehlt der Hinweis auf Kalibrierung/Progressionsbasis` });
+      }
     }
   }
 

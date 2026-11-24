@@ -273,9 +273,13 @@ test('P21: id-like fields never start with a formula character (CSV/Excel export
   for (const s of ['=1+1', '+1', '-2', '@x', '	=1', ' =1', 'Bank', '', null]) assert.strictEqual(SC.safeText(s, 200), ApiCore.safeText(s, 200), String(s));
 });
 
-test('safeText: one shared guard (screens_core has no copy of the formula regex), Api_log_ guards every free-text cell', () => {
+test('safeText: one shared guard (screens_core and nl_core have no copy of the formula regex), Api_log_ guards every free-text cell', () => {
   const fs = require('fs'), path = require('path'), vm = require('vm');
   assert.ok(!fs.readFileSync(path.join(__dirname, '../server/screens_core.js'), 'utf8').includes('[=+' + String.fromCharCode(92) + '-@'), 'screens_core must reuse ApiCore.safeText, not copy the regex');
+  assert.ok(!fs.readFileSync(path.join(__dirname, '../server/nl_core.js'), 'utf8').includes('[=+' + String.fromCharCode(92) + '-@'), 'nl_core must reuse ApiCore.safeText, not copy the regex');
+  const NL = require('../server/nl_core.js');
+  for (const s of ['=1+1', '+1', '-2', '@x', '\t=1', ' =1', 'Bank', '', null]) assert.strictEqual(NL.safeText(s, 200), ApiCore.safeText(s, 200), String(s));
+  assert.strictEqual(NL.safeText('=x'), ApiCore.safeText('=x', 200), 'default cap stays CAP_TEXT=200 like the old local copy');
   const sandbox = { Date, String, Math, JSON, ApiCore, SCHEMA_V: 1, BUILD_ID: 'b' };
   const c = vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api.gs'), 'utf8'), c, { filename: 'Api.gs' });

@@ -725,7 +725,7 @@ var TcRunner = (function () {
     return true;
   }
 
-  // ---------- E-2.2 client: "Anweisung" bottom sheet (D130/D131, docs/webapp/specs/E-2.2-nl-input.md) ----------
+  // ---------- E-2.2 client: "Anweisung" bottom sheet (D130/D147, docs/webapp/specs/E-2.2-nl-input.md) ----------
 
   var NL_BUDGET_MS = 6000; // sync budget ~6 s (spec E-2.2 step 2; the server AG-10 call has maxTotalMs 6 s)
   var NL_UNAVAILABLE = 'Gerade nicht verfügbar, später erneut';
