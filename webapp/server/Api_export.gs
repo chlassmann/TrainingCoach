@@ -1,5 +1,5 @@
 // P5 one-way export to the legacy CSV shape (docs/webapp/08-migration-plan.md P5, MIG-50/51). Pure logic: LegacyExportCore (legacy_export_core.js).
-// Editor entry (fixed arguments, no admin* name: P22): run export_legacy_csv from the Apps Script editor. It WRITES A NEW FILE app_export_<yyyy-MM-dd>.csv into
+// Editor entry, deliberately NOT named api_*/no trailing underscore: per P22 every public web endpoint is either an api_* client function or a fixed-argument editor entry; export_legacy_csv is the latter (run it from the Apps Script editor). It WRITES A NEW FILE app_export_<yyyy-MM-dd>.csv into
 // Drive folder exports/ (script property EXPORT_FOLDER_ID, else the folder `exports` next to the Sheet's `db/` folder) and never touches training_log.csv.
 // The user copies the file to data/export/ in the repo; the comparison runs tools/training_tools.py on a scratch union (docs/webapp/handoff/p5-legacy-export-user-checks.md).
 // UNVERIFIED in Apps Script (needs a real Sheet + Drive, scope https://www.googleapis.com/auth/drive in appsscript.json).

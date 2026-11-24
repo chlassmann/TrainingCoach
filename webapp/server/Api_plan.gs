@@ -28,7 +28,7 @@ function api_planDay(params, clientVersion) {
  * api_planDay, api_formCatalog and the jobs loader, so a changed row limit or date normalisation cannot drift between them.
  * @param {any} ss @param {(d: Date) => string} fmt @param {string[]=} only keys to read (default all); the others come back as [] and their tabs are not read @returns {{templates:object[], exercises:object[], exerciseMuscle:object[], gymEquipment:object[], gyms:object[], horizon:object[]}}
  */
-function Api_readPlanInputs_(ss, fmt, only) {
+function ApiPlan_readPlanInputs_(ss, fmt, only) {
   var want = function (k) { return !only || only.indexOf(k) >= 0; };
   var opt = function (name, n) { var sh = ss.getSheetByName(name); return sh ? Api_readTail_(sh, n) : { header: [], rows: [] }; };
   var objs = function (t) { return t.header.length ? Rules.tableObjects(t) : []; };
@@ -47,7 +47,7 @@ function ApiPlan_run_(ss, p) {
   var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
   var opt = function (name, n) { var sh = ss.getSheetByName(name); return sh ? Api_readTail_(sh, n) : { header: [], rows: [] }; };
   var objs = function (t) { return t.header.length ? Rules.tableObjects(t) : []; };
-  var pin = Api_readPlanInputs_(ss, fmt);
+  var pin = ApiPlan_readPlanInputs_(ss, fmt);
   var tpl = pin.templates;
   var sets = opt('Sets', API_SETS_WINDOW_ROWS), sess = opt('Sessions', API_SESSIONS_WINDOW_ROWS);
   var params = Api_params_(opt('RuleParams', 500));

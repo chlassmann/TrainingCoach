@@ -63,7 +63,7 @@ RULE_PARAMS = [
 ]
 
 
-def rule_param_rows(import_ts_unused=None):
+def rule_param_rows():
     ids = set(PRINCIPLE_IDS.values()) | {NUTRITION_ID}
     seen = set()
     rows = []

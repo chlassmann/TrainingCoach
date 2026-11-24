@@ -922,7 +922,7 @@ asyncTests.push(chain.then(async () => {
   const name = 'fl08 glue: a poll change never re-renders while an input has focus (typing on the start panel is not wiped)';
   const g0 = /** @type {any} */ (globalThis);
   try {
-    const store = new Map([['tc.runner.fu', JSON.stringify({ sessionId: 'S7', date: '2026-11-09', jobId: 'J7', status: 'queued', summary: '', msg: '', tries: 0 })]]);
+    const store = new Map([['tc.runner.fu.v1', JSON.stringify({ sessionId: 'S7', date: '2026-11-09', jobId: 'J7', status: 'queued', summary: '', msg: '', tries: 0 })]]);
     g0.document = { activeElement: { tagName: 'INPUT' } };
     const g = glue({ store, call: fuCall([]) });
     g.ctx.root.contains = () => true;
