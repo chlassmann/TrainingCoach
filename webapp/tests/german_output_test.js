@@ -55,7 +55,6 @@ const EXCEPTIONS = [
   ['server/review_core.js', 'anchor sets in the last 4 weeks', 'machine key of the report `missing` list; inboxView maps it through MISSING_DE (DYNAMIC test)'],
   ['server/review_core.js', 'no parsed answer', 'validator diagnostic list for the review repair loop, never displayed'],
   ['server/review_core.js', 'numbers not in the code tables', 'raw English `msg` of number_untraceable (machine text); `text_de` is German'],
-  ['server/Api_research.gs', 'Proposals', 'name of the Proposals sheet tab (machine identifier, schema TAB), not UI text'],
   ['server/Api_proposals.gs', 'Proposals', 'name of the Proposals sheet tab (machine identifier, schema TAB), not UI text'],
   ['server/research_core.js', 'not in the retrieved set', 'raw English `msg` of source_not_retrieved (machine text); `text_de` is German'],
   ['server/research_core.js', 'not verified by Crossref', 'raw English `msg` of doi_unverified (machine text); `text_de` is German'],

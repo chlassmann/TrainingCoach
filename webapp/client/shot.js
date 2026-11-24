@@ -76,13 +76,10 @@ var TcShot = (function () {
   /** @param {number} n @param {number} d @returns {string} decimal comma (D33) */
   function fmt(n, d) { return n.toFixed(d).replace('.', ','); }
 
-  /** Friday on or before the ISO date (training week Fr-Do). @param {string} iso @returns {string} */
+  /** Friday on or before the ISO date (training week Fr-Do). ONE implementation: rules/volumeWeek.js (Rules.weekOf in the bundle, require fallback in Node tests). @param {string} iso @returns {string} */
   function weekStartOf(iso) {
-    var p = iso.split('-');
-    var t = Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
-    var dow = new Date(t).getUTCDay(); // 0 So .. 5 Fr
-    var back = (dow + 2) % 7;
-    return new Date(t - back * 86400000).toISOString().slice(0, 10);
+    var R = /** @type {any} */ (globalThis).Rules || require('../rules/volumeWeek.js');
+    return R.weekOf(iso);
   }
   /** @param {string} weekStart @param {number} i @returns {string} */
   function dayIso(weekStart, i) {

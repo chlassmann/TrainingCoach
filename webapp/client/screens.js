@@ -28,19 +28,20 @@ var TcScreens = (function () {
   // ---------------- pure helpers (exported for tests) ----------------
   /** @param {string} iso @returns {number} */
   function toMs(iso) { return Date.parse(iso.slice(0, 10) + 'T00:00:00Z'); }
-  /** Friday on or before iso. Uses the shared Rules module when loaded, else the same calendar arithmetic. @param {string} iso @returns {string} */
+  /** Friday on or before iso. ONE implementation: rules/volumeWeek.js (Rules.weekOf in the bundle, require fallback in Node tests). @param {string} iso @returns {string} */
   function weekOfIso(iso) {
-    var R = /** @type {any} */ (globalThis).Rules;
-    if (R && typeof R.weekOf === 'function') return R.weekOf(iso);
-    var ms = toMs(iso), dow = new Date(ms).getUTCDay();
-    return new Date(ms - ((dow - 5 + 7) % 7) * MS_PER_DAY).toISOString().slice(0, 10);
+    var R = /** @type {any} */ (globalThis).Rules || require('../rules/volumeWeek.js');
+    return R.weekOf(iso);
   }
   /** @param {string} iso @param {number} n @returns {string} */
   function addDays(iso, n) { return new Date(toMs(iso) + n * MS_PER_DAY).toISOString().slice(0, 10); }
   /** @param {string} iso ISO yyyy-mm-dd @returns {string} dd.mm.yyyy */
   function deDate(iso) { return iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4); }
-  /** @param {number} n @returns {string} German decimal comma, max 1 decimal */
-  function fmtNum(n) { return String(Math.round(n * 10) / 10).replace('.', ','); }
+  /** German decimal comma, max 2 decimals. ONE implementation: rules/format.js (Rules.fmtNum in the bundle, require fallback in Node tests) — same as runner.js (D2). @param {number} n @returns {string} */
+  function fmtNum(n) {
+    var R = /** @type {any} */ (globalThis).Rules || require('../rules/format.js');
+    return (R.fmtNum || require('../rules/format.js').fmtNum)(n);
+  }
 
   /** German number parse: "82,4" / 82.4 / '' -> number|null, garbage -> NaN. @param {any} v @returns {number|null} */
   function num(v) {

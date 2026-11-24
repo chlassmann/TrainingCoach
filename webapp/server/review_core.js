@@ -75,8 +75,11 @@ var ReviewCore = (function () {
     for (var i = 0; i < (n || 14); i++) { var t = ms(startIso) + i * DAY_MS; var ty = /** @type {any} */ (SPLIT)[new Date(t).getUTCDay()]; if (ty) out.push({ date: iso(t), type: ty }); }
     return out;
   }
-  /** Training week = Friday..Thursday. @param {string} d @returns {string} the Friday of d's week */
-  function weekStartOf(d) { var t = ms(d); return iso(t - ((new Date(t).getUTCDay() + 2) % 7) * DAY_MS); }
+  /** Training week = Friday..Thursday. ONE implementation: rules/volumeWeek.js (Rules.weekOf in the shared bundle scope, require fallback in Node tests). @param {string} d @returns {string} the Friday of d's week */
+  function weekStartOf(d) {
+    var R = /** @type {any} */ (globalThis).Rules || require('../rules/volumeWeek.js');
+    return R.weekOf(d);
+  }
 
   // ---------- AG-03 plan reviewer ----------
 

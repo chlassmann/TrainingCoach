@@ -148,13 +148,13 @@ var MenuCore = (function () {
     return { status: dev <= tolPct ? 'warn' : 'off', deviationPct: actual < lo ? -dev : dev };
   }
 
-  /** Last COMPLETE training week (Fri-Thu) before `todayIso`, and the week before it. Today is never part of it. @param {string} todayIso JJJJ-MM-TT @returns {{weekStart:string, prevWeekStart:string}} */
+  /** Last COMPLETE training week (Fri-Do) before `todayIso`, and the week before it. Today is never part of it. The Friday comes from rules/volumeWeek.js (Rules.weekOf). @param {string} todayIso JJJJ-MM-TT @returns {{weekStart:string, prevWeekStart:string}} */
   function lastFullWeek(todayIso) {
-    var p = todayIso.split('-').map(Number), d = Date.UTC(p[0], p[1] - 1, p[2]), dow = new Date(d).getUTCDay(); // 0=Sun .. 5=Fri
-    var sinceFri = (dow - 5 + 7) % 7, DAY = 86400000;
+    var DAY = 86400000;
     /** @param {number} ms */
     var iso = function (ms) { return new Date(ms).toISOString().slice(0, 10); };
-    var thisFri = d - sinceFri * DAY;
+    var R = /** @type {any} */ (globalThis).Rules || require('../rules/volumeWeek.js');
+    var thisFri = Date.parse(R.weekOf(todayIso).slice(0, 10) + 'T00:00:00Z');
     return { weekStart: iso(thisFri - 7 * DAY), prevWeekStart: iso(thisFri - 14 * DAY) };
   }
 

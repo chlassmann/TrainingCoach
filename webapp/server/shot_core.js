@@ -45,11 +45,10 @@ var ShotCore = (function () {
     return new Date(t).toISOString().slice(0, 10);
   }
 
-  /** Training week start (Friday) of a date; pinned to Rules.weekOf by webapp/tests/body_import_test.js (the core modules share one scope in the bundle and cannot import rules). @param {string} iso @returns {string} */
+  /** Training week start (Friday) of a date. ONE implementation: rules/volumeWeek.js (Rules.weekOf in the shared bundle scope, require fallback in Node tests); pinned by webapp/tests/body_import_test.js. @param {string} iso @returns {string} */
   function weekOf(iso) {
-    var p = iso.split('-');
-    var dow = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]))).getUTCDay();
-    return addDays(iso, -((dow - 5 + 7) % 7));
+    var R = /** @type {any} */ (globalThis).Rules || require('../rules/volumeWeek.js');
+    return R.weekOf(iso);
   }
 
   /**

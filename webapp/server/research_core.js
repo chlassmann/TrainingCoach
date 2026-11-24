@@ -87,7 +87,7 @@ var ResearchCore = (function () {
   function sinceFor(lastReview) { var s = str(lastReview).trim().slice(0, 10); return isIso(s) ? addDays(s, -LOOKBACK_DAYS) : null; }
 
   /**
-   * Start request of the client (api_startResearch): run id, 14-day gap, budget second tap. Never starts by itself (RES-01).
+   * Start request of the evidence review (the public api_startResearch endpoint was removed, X1): run id, 14-day gap, budget second tap. Never starts by itself (RES-01).
    * @param {any} params {force?:boolean, confirmBudget?:boolean} @param {{today:string, lastReview:any, budgetState?:string, nowMs:number}} ctx
    * @returns {{ok:true, runId:string, params:any}|{ok:false, code:string, msg:string}}
    */

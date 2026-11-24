@@ -13,8 +13,6 @@
 var TcOutlook = (function () {
   'use strict';
   var MS_PER_DAY = 86400000;
-  var DAYS_PER_WEEK = 7;
-  var FRIDAY = 5;
   var LIST_DAYS = 21;
   var MIN_MINUTES = 15;
   var STEP = 15;
@@ -24,11 +22,10 @@ var TcOutlook = (function () {
 
   // ---- pure helpers (exported for tests) ----
 
-  /** @param {string} iso @returns {string} Friday on or before iso (Fr-Do week) */
+  /** Friday on or before iso (Fr-Do week). ONE implementation: rules/volumeWeek.js (Rules.weekOf in the bundle, require fallback in Node tests). @param {string} iso @returns {string} */
   function weekOf(iso) {
-    var ms = Date.parse(iso.slice(0, 10) + 'T00:00:00Z');
-    var dow = new Date(ms).getUTCDay();
-    return new Date(ms - ((dow - FRIDAY + DAYS_PER_WEEK) % DAYS_PER_WEEK) * MS_PER_DAY).toISOString().slice(0, 10);
+    var R = /** @type {any} */ (globalThis).Rules || require('../rules/volumeWeek.js');
+    return R.weekOf(iso);
   }
 
   /** @param {string} iso @returns {string} e.g. "Di 24. Nov" */
