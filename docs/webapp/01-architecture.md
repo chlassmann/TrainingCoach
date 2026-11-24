@@ -75,21 +75,23 @@ Depends on: ADR-01, ADR-10. Open points: Q-A1 whether the safety-net trigger (>=
 
 ```
 webapp/
-  src/
-    server/        api.gs (FN-xx entry points, guard), jobs.gs, llm_gateway.gs, research.gs,
-                   store.gs (schema, toCell, appendEvents, upsert), migrate.gs, maint.gs, config.gs
-    client/        index.html (template), css/app.html, js/{core,api,queue,format}.html,
-                   js/screens/{today,session,body,prefs,coach}.html
-    shared/rules/  volume.js lastLoad.js progression.js readiness.js estimate.js deload.js
-                   e1rm.js validatePlan.js safetyGate.js parseWeight.js index.js  (pure JS, no GAS globals)
-  tests/
-    unit/          node:test for shared/rules (golden files from corrected training_tools.py, K1)
-    harness/       vm-loaded server .gs with mocks (SpreadsheetApp, LockService, CacheService, ...)
-    e2e/           Playwright with stubbed google.script.run, network-kill queue replay
-    golden/        rule goldens (CSV in, numbers out), LLM golden cases, pitfall cases
-  build/           build.mjs (assembles dist/), appsscript.json template, version stamp
-  dist/            generated, git-ignored; what `clasp push` uploads (rootDir)
-  .clasp.json.example
+  server/        Api.gs + Api_*.gs (FN-xx entry points, guard), *_core.js (api, jobs, llm, plan,
+                 screens, runner, safety, agents, review, shot, nl, outlook, settings, devices,
+                 history, proposals, research, retention, export, menu, form, logparse, devices),
+                 Config.gs, Admin_menu.gs, Crosscheck.gs
+  client/        Index.html (template), *.js modules (flow, runner, screens, safety, shot, queue,
+                 picker, chart, settings, outlook) bundled to dist/js/*.html
+  rules/         pure JS rule modules (volumeWeek, volumeAdapter, nextLoad, lastLoad, loadCheck,
+                 topSetBackoff, e1rm, estimateMinutes, deloadSets, applyReadiness, safetyGate,
+                 validatePlan, parseWeight; no GAS globals)
+  schema/        tabs.json, createSchema.js, importCsv.js, build_kit.js, kit_runner.js, kit/,
+                 test_import.js, test_schema.js
+  tests/         node:test suites (server_*, client_*, agents_*, golden/, harness helpers:
+                 dispatch.js, fake_dom.js, client_build.js, run_goldens.js, ...)
+  spikes/        spike scripts (not shipped)
+  build.mjs      assembles dist/ (rootDir for `clasp push`), embeds BUILD_ID/SCHEMA_V
+  dist/          generated, git-ignored; what `clasp push` uploads
+  appsscript.json, package.json, tsconfig.json, eslint.config.js
 ```
 Conventions: ES2017 only; client JS as IIFE namespaces (no `import` in HtmlService); `include()` uses
 `getContent()` only, never `evaluate()` on data; no versioned function suffixes (git + `BUILD_ID` instead).
