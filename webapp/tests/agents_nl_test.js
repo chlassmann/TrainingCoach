@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * E-2.2 server side (D130/D131): Apps Script adapter round trip for Api_nl.gs — the REAL Api.gs / Api_jobs.gs / Api_nl.gs run in a vm
+ * E-2.2 server side (D130/D147): Apps Script adapter round trip for Api_nl.gs — the REAL Api.gs / Api_jobs.gs / Api_nl.gs run in a vm
  * against in-memory sheets (headers from schema/tabs.json), with the pure NlCore loaded as a module. Stubbed: SpreadsheetApp/LockService/
  * PropertiesService/CacheService, Rules.tableObjects, Api_log_, and the gateway (ApiNl_llmCall_ replaced per test, so the call counter
  * proves safety-first: a pain word never reaches the LLM). One test drives the REAL LlmCore.call with a fake fetch to prove the
@@ -116,7 +116,7 @@ function fakeLlm(answers) {
 
 const CTX = { sessionId: 'S_1', exerciseId: 'EX_lat', gymId: 'GYM_elz', date: '2026-11-15' };
 
-test('the 3 example sentences -> class + German diff + ChatLog entry + proposal row (D131 Kind mapping)', () => {
+test('the 3 example sentences -> class + German diff + ChatLog entry + proposal row (D147 Kind mapping)', () => {
   const h = harness(fakeLlm(ANSWERS));
   const r1 = h.nl('op-aaaaaaaaaa', 'Seitheben künftig immer mit Kabel', CTX);
   assert.strictEqual(r1.ok, true, JSON.stringify(r1));
@@ -149,7 +149,7 @@ test('the 3 example sentences -> class + German diff + ChatLog entry + proposal 
   const props = h.rows('Proposals');
   assert.strictEqual(props.length, 3);
   assert.deepStrictEqual([props[0].Kind, props[0].Status, props[0].Proposal_ID], ['preference', 'pending', 'PR_NL_op-aaaaaaaaaa']);
-  assert.strictEqual(props[1].Kind, 'session_edit', 'combination -> session_edit (D131)');
+  assert.strictEqual(props[1].Kind, 'session_edit', 'combination -> session_edit (D147)');
   assert.ok(/Neue Regel: Seitheben nur mit Kabel/.test(props[0].Summary_DE));
   const payload = JSON.parse(props[0].Payload_Json);
   assert.strictEqual(payload.class, 'rule_preference');

@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * E-2.2 natural-language input core (docs/webapp/specs/E-2.2-nl-input.md, D130/D131): schema, classification validation,
+ * E-2.2 natural-language input core (docs/webapp/specs/E-2.2-nl-input.md, D130/D147): schema, classification validation,
  * German diff builder, Rule_Json validator, supersede plan, safety-first routing. PURE: no Sheet, no clock, no Apps Script
  * globals — Api_nl.gs (later) does the I/O and injects the gateway. Single global `NlCore` (build.mjs ships
  * server/nl_core.js as NlCore.gs; Node tests require the file directly).
@@ -42,14 +42,11 @@ var NlCore = (function () {
   var NOTE_FLAG = 'wirkt nicht automatisch';
 
   /**
-   * Formula-injection guard (same rule as ApiCore.safeText): cell text starting with = + - @ (or tab/CR) gets a leading
-   * apostrophe; capped. @param {any} v @param {number} [max]
+   * Formula-injection guard: the single copy lives in ApiCore.safeText (global in Apps Script, required in Node) —
+   * never copy the regex here (two copies drift; server_core_test.js proves this file has no copy).
+   * @param {any} v @param {number} [max]
    */
-  function safeText(v, max) {
-    var s = v == null ? '' : String(v).trim();
-    if (s.length > (max || CAP_TEXT)) s = s.slice(0, max || CAP_TEXT);
-    return /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
-  }
+  function safeText(v, max) { var g = /** @type {any} */ (globalThis); var core = g.ApiCore || /** @type {any} */ (require)('./api_core.js'); return core.safeText(v, max == null ? CAP_TEXT : max); }
 
   /**
    * Code-only pain-keyword routing (NEVER LLM). Same keyword semantics as rules/safetyGate.js keywordHit:

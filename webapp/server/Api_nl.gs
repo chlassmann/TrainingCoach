@@ -1,4 +1,4 @@
-// E-2.2 server side (D130/D131, docs/webapp/specs/E-2.2-nl-input.md): api_nlInput — one German sentence in-session -> AG-10 classifies,
+// E-2.2 server side (D130/D147, docs/webapp/specs/E-2.2-nl-input.md): api_nlInput — one German sentence in-session -> AG-10 classifies,
 // a pending Proposal carries the German diff, ChatLog (TAB-31) keeps raw input + class. I/O ONLY: all rules are NlCore (nl_core.js -> dist/NlCore.gs).
 // Reuses Api.gs (guard, Api_ss_, Api_sheet_, Api_readTail_, Api_log_) and Api_jobs.gs (ApiJobs_withLock_, ApiJobs_readTable_, ApiJobs_cell_,
 // ApiJobs_appendRow_, ApiJobs_appendProposalOnce_, ApiJobs_configValue_) and Api_llm.gs (ApiLlm_call_). All helpers start with ApiNl_.
@@ -94,7 +94,7 @@ function ApiNl_gateway_(text, ctx, opId) {
 /** Overridable gateway wrapper (tests replace ApiNl_llmCall_; production wires ApiLlm_call_). */
 function ApiNl_llmCall_(req) { return ApiLlm_call_(req); }
 
-/** D131: classification class -> Proposals.Kind (question gets no proposal, only the clarifying question). @param {string} cls @returns {string} */
+/** D147: classification class -> Proposals.Kind (question gets no proposal, only the clarifying question). @param {string} cls @returns {string} */
 function ApiNl_kindFor_(cls) {
   if (cls === 'rule_preference') return 'preference';
   if (cls === 'combination' || cls === 'session_edit') return 'session_edit';
@@ -136,7 +136,7 @@ function ApiNl_store_(ss, opId, sessionId, userText, assistantText, resultData, 
 /**
  * FN (E-2.2): one natural-language input. opId 8-64 chars (idempotency key), text max 500 chars, context {sessionId?, exerciseId?, gymId?, date}.
  * Safety-first: pain keyword -> safety answer without LLM. Otherwise one AG-10 call (sync, 6 s) -> NlCore classification -> German diff +
- * pending Proposal (Kind per D131) + ChatLog. Result {class, diff, proposalId, question?}; a replay adds duplicate:true.
+ * pending Proposal (Kind per D147) + ChatLog. Result {class, diff, proposalId, question?}; a replay adds duplicate:true.
  * @param {string} opId @param {string} text @param {any} context
  */
 function api_nlInput(opId, text, context) {

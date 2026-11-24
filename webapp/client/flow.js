@@ -8,7 +8,7 @@
  * the plan is PRE-LOADED in the background (TcRunner.setPlanInput -> api_planDay) from app open on, with the last used gym and the day's
  * time cap, and re-asked on every gym/time tap. The answers only gate the display of the plan and the start.
  *
- * E-2.2 part 2 (D130/D131, docs/webapp/specs/E-2.2-nl-input.md): an "Anweisung" button on the Heute and Woche panels opens the same
+ * E-2.2 part 2 (D130/D147, docs/webapp/specs/E-2.2-nl-input.md): an "Anweisung" button on the Heute and Woche panels opens the same
  * bottom sheet the runner has — text field + Senden -> api_nlInput -> class chip + German diff + Übernehmen/Ändern/Verwerfen.
  * The envelope mapping and opId shape are the runner's (TcRunner.logic); "Übernehmen" with a proposalId goes through
  * api_decideProposal, without one the change is picked up at the next plan refresh. The draft lives in ui state, never persisted.
