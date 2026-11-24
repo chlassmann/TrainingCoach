@@ -1245,11 +1245,11 @@ var TcRunner = (function () {
       var what = dx && dx.kind === 'superset' ? 'Runde' : 'Satz';
       return '<div class="sheet"><div class="in" role="alertdialog"><h2>' + what + ' löschen?</h2><div class="note" id="tcr-delq">' + esc(dx ? dx.name : '') + ' · ' + what + ' ' + (dro ? dro.no : '') +
         ' wird aus der Einheit entfernt und zählt nicht mehr (Wochenvolumen, letzte Last).</div>' +
-        '<button class="danger" data-act="delyes" style="background:var(--red);color:#fff">' + what + ' löschen</button><div class="acts"><button data-act="closesheet">Zurück</button></div></div></div>';
+        '<button class="danger" data-act="delyes" style="background:var(--red);color:var(--danger-ink)">' + what + ' löschen</button><div class="acts"><button data-act="closesheet">Zurück</button></div></div></div>';
     }
     if (sheet === 'abort') {
       return '<div class="sheet"><div class="in" role="alertdialog"><h2>Einheit beenden?</h2><div class="note" id="tcr-abortq">' + esc(abortConfirmText(st)) + '</div>' +
-        '<button class="danger" data-act="abortyes" style="background:var(--red);color:#fff">Einheit beenden</button><div class="acts"><button data-act="closesheet">Zurück</button></div></div></div>';
+        '<button class="danger" data-act="abortyes" style="background:var(--red);color:var(--danger-ink)">Einheit beenden</button><div class="acts"><button data-act="closesheet">Zurück</button></div></div></div>';
     }
     if (sheet === 'finish') {
       var el = Math.max(0, Math.round((v.now - st.startedAt) / 60000));

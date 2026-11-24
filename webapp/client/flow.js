@@ -291,7 +291,7 @@ var TcFlow = (function () {
     var NL_CSS = '.flownl-sheet{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:9}' +
       '.flownl-sheet .in{background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto}' +
       '.flownl-sheet .row{display:flex;align-items:center;gap:8px}.flownl-sheet .sp{flex:1}.flownl-sheet h2{margin:0}' +
-      '.flownl-sheet textarea{width:100%;min-height:96px;font:inherit;padding:8px 10px;border:1.5px solid #6c757d;border-radius:10px;background:var(--field-bg);color:var(--ink);margin:8px 0}' +
+      '.flownl-sheet textarea{width:100%;min-height:96px;font:inherit;padding:8px 10px;border:1.5px solid var(--ctl-border);border-radius:10px;background:var(--field-bg);color:var(--ink);margin:8px 0}' +
       '.flownl-sheet .acts{display:flex;gap:8px;margin-top:8px}.flownl-sheet .acts button{flex:1;min-height:var(--tc-btn-min)}' +
       '.flownl-sheet .ok{background:var(--plate);color:var(--plate-ink);border:2px solid var(--ink);font-weight:700}' +
       '.flownl-sheet .badge{font-size:12px;font-weight:700;border-radius:6px;padding:2px 8px;background:var(--amber-bg);color:var(--amber);border:1px solid var(--amber)}' +
