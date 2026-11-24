@@ -26,17 +26,6 @@ function include(name) {
 
 // ---------- public API (callable via google.script.run) ----------
 
-function api_ping() {
-  return guard(function () {
-    return { data: { pong: true, buildId: BUILD_ID, ownerConfigured: !!PropertiesService.getScriptProperties().getProperty('OWNER_EMAIL') } };
-  }, 'ping');
-}
-
-/** Editor entry (the editor shows no return values): select pingLog, Run, read the execution log. */
-function pingLog() {
-  Logger.log(JSON.stringify(api_ping()));
-}
-
 /** @param {string} sessionDate ISO yyyy-mm-dd @param {{buildId:string, schemaV:number}} clientVersion */
 function api_bootstrap(sessionDate, clientVersion) {
   return guard(function () {

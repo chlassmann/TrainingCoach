@@ -48,8 +48,11 @@ var TcRunner = (function () {
 
   /** @param {any} t @returns {string} */
   function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return /** @type {Record<string,string>} */ ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
-  /** German decimal comma. @param {number} n @returns {string} */
-  function fmtNum(n) { return String(Math.round(n * 100) / 100).replace('.', ','); }
+  /** German decimal comma, max 2 decimals. ONE implementation: rules/format.js (Rules.fmtNum in the bundle, require fallback in Node tests). @param {number} n @returns {string} */
+  function fmtNum(n) {
+    var R = /** @type {any} */ (globalThis).Rules || require('../rules/format.js');
+    return (R.fmtNum || require('../rules/format.js').fmtNum)(n);
+  }
   /** @param {()=>number} random @param {number} n @returns {string} */
   function rid(random, n) { var s = ''; var a = 'abcdefghijklmnopqrstuvwxyz0123456789'; for (var i = 0; i < n; i++) s += a.charAt(Math.floor(random() * a.length)); return s; }
 

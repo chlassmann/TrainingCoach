@@ -171,7 +171,7 @@ function harness(data, noUiSelection) {
   /** @type {any[]} */ const trig = [];
   const ctx = loadGs({
     SpreadsheetApp: { getUi: () => ui, getActive: () => (noUiSelection ? null : ss), openById: () => ss }, PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'WEBAPP_URL' ? 'https://script.google.com/macros/s/X/exec' : null) }) },
-    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) }, Utilities: { formatDate: () => '2026-11-12', getUuid: () => 'u1' }, Rules: { isoDateCell: (/** @type {any} */ v) => { if (!/^\d{4}-\d\d-\d\d$/.test(String(v))) throw new Error('not an ISO date'); return String(v); }, weekOf: (/** @type {any} */ v) => String(v) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) }, Utilities: { formatDate: () => '2026-11-12', getUuid: () => 'u1' }, Rules: { isoDateCell: (/** @type {any} */ v) => { if (!/^\d{4}-\d\d-\d\d$/.test(String(v))) throw new Error('not an ISO date'); return String(v); }, weekOf: (/** @type {any} */ v) => require('../rules/volumeWeek.js').weekOf(String(v)) },
     ScriptApp: { getProjectTriggers: () => trig, newTrigger: (/** @type {string} */ fn) => ({ forSpreadsheet: () => ({ onOpen: () => ({ create: () => { trig.push({ getHandlerFunction: () => fn }); state.triggers.push(fn); } }) }) }) },
     Api_ss_: () => ss, Api_header_: (/** @type {any} */ sh) => sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], Api_sheet_: (/** @type {any} */ _ss, /** @type {string} */ n) => mkSheet(n),
     Api_append_: (/** @type {any} */ _sh, /** @type {any[][]} */ rows, /** @type {string} */ tab) => { state.appended.push(...rows); data[tab].push(...rows); }, console });

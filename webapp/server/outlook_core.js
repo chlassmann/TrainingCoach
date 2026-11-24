@@ -7,8 +7,7 @@
  * Data model: TAB-35 OutlookDays, one row per calendar day (D139), key Date. Training yes|no|auto (auto = split default),
  * Gym_ID, Time_Budget_Min (int 15..weekday cap, hard cap Mo-Fr 60 / Sa-So 75 from RuleParams time.cap.*), Session_Type_Override,
  * Note (free text, formula-guarded by the writer via ApiCore.safeText; rejected here when it starts with = + - @), Source user|proposal.
- * Rows older than today are history: read-only. Weeks are Fr-Do (same calendar fact as rules/volumeWeek.js weekOf; the rules bundle
- * is a separate scope, so this module carries its own copy — keep both in sync via tests).
+ * Rows older than today are history: read-only. Weeks are Fr-Do (rules/volumeWeek.js weekOf, delegated via the global Rules namespace).
  *
  * @typedef {{todayIso:string, params:Record<string,any>, knownGyms:string[], sessionTypes:string[], maxDays:number}} Ctx
  * @typedef {{Date:string, Training:string, Gym_ID:string, Time_Budget_Min:any, Session_Type_Override:string, Note:string, Source:string}} Day
@@ -18,8 +17,6 @@
 var OutlookCore = (function () {
 
   var MS_PER_DAY = 86400000;
-  var DAYS_PER_WEEK = 7;
-  var FRIDAY = 5; // Date#getUTCDay() of the training-week start (CLAUDE.md "Fr-Do")
   var MIN_MINUTES = 15;
   var MAX_NOTE = 500;
   var TRAINING_VALUES = ['yes', 'no', 'auto'];
@@ -30,11 +27,10 @@ var OutlookCore = (function () {
   /** @param {number} ms @returns {string} yyyy-mm-dd */
   function toIso(ms) { return new Date(ms).toISOString().slice(0, 10); }
 
-  /** Friday on or before the given ISO date (Fr-Do week). @param {string} iso @returns {string} */
+  /** Friday on or before the given ISO date (Fr-Do week). ONE implementation: rules/volumeWeek.js (Rules.weekOf in the shared bundle scope, require fallback in Node tests). @param {string} iso @returns {string} */
   function weekOf(iso) {
-    var ms = toMs(iso);
-    var dow = new Date(ms).getUTCDay();
-    return toIso(ms - ((dow - FRIDAY + DAYS_PER_WEEK) % DAYS_PER_WEEK) * MS_PER_DAY);
+    var R = /** @type {any} */ (globalThis).Rules || require('../rules/volumeWeek.js');
+    return R.weekOf(iso);
   }
 
   /**
