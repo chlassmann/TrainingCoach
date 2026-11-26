@@ -137,6 +137,42 @@ var ProposalCore = (function () {
     return { writes: writes, changes: changes };
   }
 
+  /**
+   * D151 exercise mapping confirm: the unmapped Exercises row becomes Mapping_Status 'mapped' with the candidate as Mapping_Candidate,
+   * plus one ExerciseAlias row (dedup by normalized Alias_Norm). All-or-nothing; re-validated at accept time (never trusts the stored draft).
+   * @param {any} payload {exerciseId, candidateId, alias}
+   * @param {any} ctx needs exercises (full tab read) and aliases (ExerciseAlias rows)
+   * @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}}
+   */
+  function applyExerciseAlias(payload, ctx, req, proposalId) {
+    var exerciseId = String(payload && payload.exerciseId || '').trim();
+    var candidateId = String(payload && payload.candidateId || '').trim();
+    if (!exerciseId || !candidateId) return err('APPLY_UNAVAILABLE', 'Dieser Vorschlag enthält keine Zuordnung (Übung/Ziel fehlen).');
+    if (exerciseId === candidateId) return err('VALIDATION', 'Zuordnung: Übung und Ziel sind identisch.');
+    var alias = safeText(payload && payload.alias, 100) || exerciseId;
+    if (/^[=+\-@]/.test(alias)) return err('VALIDATION', 'Zuordnung: Alias enthält ein unzulässiges Zeichen am Anfang.');
+    /** @type {Record<string, any>} */ var exById = {};
+    (ctx.exercises || []).forEach(function (/** @type {any} */ r) { exById[String(r.Exercise_ID)] = r; });
+    var ex = exById[exerciseId];
+    if (!ex) return err('VALIDATION', 'Zuordnung: Übung ' + exerciseId + ' existiert nicht im Katalog.');
+    var cand = exById[candidateId];
+    if (!cand) return err('VALIDATION', 'Zuordnung: Ziel ' + candidateId + ' existiert nicht im Katalog.');
+    var mapped = function (/** @type {any} */ r) { var s = String(r.Mapping_Status == null ? '' : r.Mapping_Status); return s === '' || s === 'mapped'; };
+    if (!mapped(cand)) return err('VALIDATION', 'Zuordnung: Ziel ' + candidateId + ' ist selbst nicht freigegeben (Mapping_Status=' + safeText(cand.Mapping_Status, 20) + ').');
+    if (mapped(ex)) return err('VALIDATION', 'Zuordnung: Übung ' + exerciseId + ' ist bereits zugeordnet.');
+    var norm = alias.toLowerCase().replace(/\s+/g, ' ').trim();
+    var haveAlias = (ctx.aliases || []).some(function (/** @type {any} */ a) { return String(a.Alias_Norm || '').toLowerCase().replace(/\s+/g, ' ').trim() === norm; });
+    var after = Object.assign({}, ex, { Mapping_Status: 'mapped', Mapping_Candidate: candidateId, Rev: revOf(ex.Rev) + 1 });
+    /** @type {Write[]} */ var writes = [{ tab: 'Exercises', mode: 'update', keyCol: 'Exercise_ID', row: after }];
+    /** @type {any[]} */ var changes = [change(ctx, req, proposalId, 'exercise', exerciseId, 'map', ex, after)];
+    if (!haveAlias) {
+      var arow = { Alias_Norm: safeText(alias, 100), Exercise_ID: candidateId, Source: 'user', Created_At: req.nowIso, Rev: 1 };
+      writes.push({ tab: 'ExerciseAlias', mode: 'append', row: arow });
+      changes.push(change(ctx, req, proposalId, 'exercise_alias', norm, 'create', null, arow));
+    }
+    return { writes: writes, changes: changes };
+  }
+
   /** @param {any} payload @param {any} ctx @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}} */
   function applyFinding(payload, ctx, req, proposalId) {
     var sc = payload && payload.suggested_change;
@@ -159,6 +195,8 @@ var ProposalCore = (function () {
       if (!r || typeof r !== 'object') return;
       if (c.Entity === 'horizon') out.push({ tab: 'HorizonTargets', mode: String(c.Action) === 'create' ? 'append' : 'update', keyCol: 'Week_Start|Session_Type|Muscle', row: r });
       else if (c.Entity === 'preference') out.push({ tab: 'Preferences', mode: String(c.Action) === 'create' ? 'append' : 'update', keyCol: 'Rule_ID', row: r });
+      else if (c.Entity === 'exercise') out.push({ tab: 'Exercises', mode: 'update', keyCol: 'Exercise_ID', row: r });
+      else if (c.Entity === 'exercise_alias') out.push({ tab: 'ExerciseAlias', mode: 'append', row: r });
     });
     return out;
   }
@@ -201,6 +239,7 @@ var ProposalCore = (function () {
       else if (kind === 'review_finding') plan = applyFinding(payload, ctx, req, id);
       else if (kind === 'horizon' && payload && Array.isArray(payload.changes)) plan = applyHorizon(payload.changes, ctx, req, id);
       else if (kind === 'session_edit') return err('APPLY_UNAVAILABLE', 'Sitzungsänderungen werden direkt vom Client übernommen; eine serverseitige Übernahme ist noch nicht angebunden.'); // review step 0 finding 5: refuse, never a bare status write
+      else if (kind === 'exercise_alias') plan = applyExerciseAlias(payload, ctx, req, id); // D151
       else if (kind === 'principle_logic') plan = { writes: [], changes: [] };
       else return err('APPLY_UNAVAILABLE', 'Dieser Vorschlagstyp lässt sich noch nicht in der App übernehmen.');
       if (plan.err) return plan;
@@ -221,7 +260,8 @@ var ProposalCore = (function () {
     /** @type {any} */ var payload;
     try { payload = JSON.parse(String(row.Payload_Json || '{}')) || {}; } catch { payload = {}; }
     /** @type {any} */ var v; try { v = JSON.parse(String(row.Validation_Json || '{}')); } catch { v = null; }
-    var applicable = kind === 'preference' || kind === 'review_finding' || (kind === 'horizon' && Array.isArray(payload.changes));
+    var applicable = kind === 'preference' || kind === 'review_finding' || (kind === 'horizon' && Array.isArray(payload.changes)) ||
+      (kind === 'exercise_alias' && !!payload && typeof payload.exerciseId === 'string' && !!payload.exerciseId.trim() && typeof payload.candidateId === 'string' && !!payload.candidateId.trim() && payload.candidateId !== payload.exerciseId); // D151
     var offered = !(v && v.review && (String(v.review.verdict) === 'reject' || v.review.offered === false)); // mirrors decide(): a reviewer reject never offers accept
     if (applicable) return (v && v.passed === false) || !offered ? ['defer', 'decline'] : ['accept', 'defer', 'decline'];
     if (kind === 'session_edit') return ['defer', 'decline'];

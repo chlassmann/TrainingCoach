@@ -188,7 +188,7 @@ const seed = () => ({
 test('P18 wiring: onOpen builds the menu with existing handler functions; installMenuTrigger is idempotent (the live project is standalone)', () => {
   const h = harness(seed());
   vm.runInContext('onOpen()', h.ctx);
-  ['menuStart', 'menuDashboard', 'menuSetTarget', 'menuCheckRow'].forEach((f) => assert.ok(h.state.items.some((i) => i[1] === f), f));
+  ['menuStart', 'menuDashboard', 'menuSetTarget', 'menuCheckRow', 'menuClearCache'].forEach((f) => assert.ok(h.state.items.some((i) => i[1] === f), f));
   h.state.items.forEach((i) => assert.strictEqual(vm.runInContext('typeof ' + i[1], h.ctx), 'function', i[1]));
   assert.ok(/installiert für das Sheet "Live" \(SID\)/.test(vm.runInContext('installMenuTrigger()', h.ctx)), 'names the target sheet (TEST_SS_ID could point elsewhere)');
   assert.ok(/schon installiert/.test(vm.runInContext('installMenuTrigger()', h.ctx)));
@@ -260,6 +260,18 @@ test('P18 wiring: menuCheckRow lists the marked row; header row, several rows or
   g.state.answers.push('Sessions', '3');
   assert.ok(vm.runInContext('menuCheckRow_()', g.ctx).includes('Session_ID: b'));
   g.state.answers.push(null); assert.strictEqual(vm.runInContext('menuCheckRow_()', g.ctx), '');
+});
+
+test('D150 wiring: menu "Bootstrap-Cache leeren" bumps dataVersion via Api_bumpVersion_ (direct Sheet edits become visible)', () => {
+  const h = harness(seed());
+  let bumps = 0;
+  vm.runInContext('var Api_bumpVersion_ = () => { bumpsHook(); };', Object.assign(h.ctx, { bumpsHook: () => { bumps++; } }));
+  vm.runInContext('onOpen()', h.ctx);
+  assert.ok(h.state.items.some((i) => i[1] === 'menuClearCache'), 'menu item registered');
+  assert.strictEqual(vm.runInContext('typeof menuClearCache', h.ctx), 'function');
+  const msg = vm.runInContext('menuClearCache_()', h.ctx);
+  assert.strictEqual(bumps, 1, 'exactly one dataVersion bump');
+  assert.ok(/Cache geleert/.test(msg), msg);
 });
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }

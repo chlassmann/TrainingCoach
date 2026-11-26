@@ -245,5 +245,37 @@ test('RetentionCore ships as RetentionCore.gs in the build', () => {
   assert.ok(/_core\.js/.test(fs.readFileSync(path.join(__dirname, '../build.mjs'), 'utf8')));
 });
 
+// ---------- sheet-row retention (AppLog / OpsDedup), Gemini feedback 26.11.2026 ----------
+
+test('sheet retention periods: AppLog 14 days, OpsDedup 60 days (60 d > Sets window 800 rows ~ 6-7 weeks, replay-safe)', () => {
+  assert.strictEqual(RC.LOG_RETENTION_DAYS, 14);
+  assert.strictEqual(RC.OPS_RETENTION_DAYS, 60);
+});
+
+test('selectExpiredRows: due rows are deleted (boundary inclusive), younger/future/unreadable dates are kept (fail closed)', () => {
+  const rows = [
+    { Ts: '2026-11-16T10:00:00Z' }, // exactly 14 days before 2026-11-30 -> due
+    { Ts: '2026-11-17' }, // 13 days -> keep
+    { Ts: '2026-12-05' }, // future -> keep
+    { Ts: 'kaputt' }, // unreadable -> keep
+    { Ts: '' }, // missing -> keep
+    { Other: '2026-01-01' }, // date column absent on this row -> keep
+  ];
+  const r = RC.selectExpiredRows({ rows, dateHeader: 'Ts', todayIso: '2026-11-30', days: 14 });
+  assert.deepStrictEqual(r.deleteIdx, [0]);
+  assert.strictEqual(r.keepCount, 5);
+  assert.ok(!r.error);
+});
+
+test('selectExpiredRows: invalid input (bad today, missing header, bad days) keeps everything and reports an error', () => {
+  assert.ok(RC.selectExpiredRows({ rows: [{ Ts: '2020-01-01' }], dateHeader: 'Ts', todayIso: 'kaputt', days: 14 }).error);
+  assert.deepStrictEqual(RC.selectExpiredRows({ rows: [{ Ts: '2020-01-01' }], dateHeader: 'Ts', todayIso: '2026-11-30', days: 0 }).deleteIdx, []);
+  // rows without the date column are kept (fail closed, no error): the adapter checks the header before calling
+  const r2 = RC.selectExpiredRows({ rows: [{ X: '2020-01-01' }], dateHeader: 'Ts', todayIso: '2026-11-30', days: 14 });
+  assert.deepStrictEqual(r2.deleteIdx, []);
+  assert.strictEqual(r2.keepCount, 1);
+  assert.ok(RC.selectExpiredRows({ rows: [{ Ts: '2020-01-01' }], dateHeader: '', todayIso: '2026-11-30', days: 14 }).error);
+});
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

@@ -22,12 +22,21 @@ function onOpen() {
     .addSeparator()
     .addItem('Zielwert setzen …', 'menuSetTarget')
     .addItem('Markierte Zeile prüfen', 'menuCheckRow')
+    .addSeparator()
+    .addItem('Bootstrap-Cache leeren', 'menuClearCache')
     .addToUi();
 }
 function menuStart() { Menu_run_('Start-Tab', menuStart_); }
 function menuDashboard() { Menu_run_('Wochenstatus', menuDashboard_); }
 function menuSetTarget() { Menu_run_('Zielwert setzen', menuSetTarget_); }
 function menuCheckRow() { Menu_run_('Markierte Zeile', menuCheckRow_); }
+function menuClearCache() { Menu_run_('Cache leeren', menuClearCache_); }
+
+/** D150: bumps dataVersion so the next api_bootstrap reads every tab fresh — for direct Sheet edits that no batchWrite saw (the 6 h cache otherwise hides them). */
+function menuClearCache_() {
+  Api_bumpVersion_();
+  return 'Bootstrap-Cache geleert (dataVersion neu). Der nächste App-Start liest alle Tabs frisch.';
+}
 
 /** The UI adapter MenuCore expects ({prompt, alert}); a thrown action error ends up as one alert plus an AppLog-style console line. */
 function Menu_ui_() {

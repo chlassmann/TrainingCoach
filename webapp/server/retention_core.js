@@ -16,6 +16,8 @@
  */
 var RetentionCore = (function () {
   var RETENTION_DAYS = 14;
+  var LOG_RETENTION_DAYS = 14;  // AppLog: pure debug log (Gemini feedback 26.11.2026)
+  var OPS_RETENTION_DAYS = 60;  // OpsDedup: replay protection; 60 d > Sets window (800 rows ~ 6-7 weeks), so a deleted op is always outside the replay window
   var DAY_MS = 86400000;
 
   /** @param {unknown} v @returns {number|null} UTC day number of a yyyy-mm-dd prefix, null if not a real calendar date */
@@ -128,7 +130,34 @@ var RetentionCore = (function () {
     return { confirmations: out, malformedRows: bad, blockAll: blockAll };
   }
 
-  return { RETENTION_DAYS: RETENTION_DAYS, dayNumber: dayNumber, selectExpired: selectExpired, parseSourceFileIds: parseSourceFileIds, confirmationsFromBodyRows: confirmationsFromBodyRows };
+  /**
+   * Sheet-row retention (AppLog Ts, OpsDedup Processed_At): a row is due when its date is >= days before today (boundary day included).
+   * Fail closed: unreadable, missing or future dates are kept; invalid input keeps every row and reports an error.
+   * @param {{rows:Array<Record<string, any>>, dateHeader:string, todayIso:string, days:number}} input
+   * @returns {{deleteIdx:number[], keepCount:number, error?:string}} deleteIdx = 0-based indexes into `rows` (the caller maps them to sheet rows: +2 for header + 1-based)
+   */
+  function selectExpiredRows(input) {
+    /** @type {{deleteIdx:number[], keepCount:number, error?:string}} */
+    var out = { deleteIdx: [], keepCount: 0 };
+    var rows = input && Array.isArray(input.rows) ? input.rows : [];
+    var todayN = dayNumber(input && input.todayIso);
+    var days = input && input.days;
+    if (todayN === null || typeof input.dateHeader !== 'string' || !input.dateHeader || typeof days !== 'number' || !isFinite(days) || days < 1 || Math.floor(days) !== days) {
+      out.error = 'Eingabe ungültig (Datum, Spalte oder Frist).';
+      out.keepCount = rows.length;
+      return out;
+    }
+    var today = /** @type {number} */ (todayN);
+    rows.forEach(function (r, i) {
+      var d = r ? dayNumber(r[/** @type {string} */ (input.dateHeader)]) : null;
+      if (d === null || d > today) { out.keepCount++; return; } // fail closed: never delete on an unreadable or future date
+      if (today - d >= /** @type {number} */ (days)) out.deleteIdx.push(i);
+      else out.keepCount++;
+    });
+    return out;
+  }
+
+  return { RETENTION_DAYS: RETENTION_DAYS, LOG_RETENTION_DAYS: LOG_RETENTION_DAYS, OPS_RETENTION_DAYS: OPS_RETENTION_DAYS, dayNumber: dayNumber, selectExpired: selectExpired, selectExpiredRows: selectExpiredRows, parseSourceFileIds: parseSourceFileIds, confirmationsFromBodyRows: confirmationsFromBodyRows };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = RetentionCore; // Node tests only; inert in Apps Script

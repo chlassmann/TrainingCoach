@@ -16,6 +16,11 @@ let seq = 0;
 const ctxBase = () => ({
   preferences: [{ Rule_ID: 'PR_003', Active: 'TRUE', Rev: '2', Text_DE: 'alt' }],
   horizonTargets: [{ Week_Start: '2026-11-20', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: '8', Notes: '', Rev: '1' }],
+  exercises: [
+    { Exercise_ID: 'EX_lat_raise_cable', Name_DE: 'Seitheben Kabel', Mapping_Status: 'mapped', Rev: '1' },
+    { Exercise_ID: 'EX_seitheben_typed', Name_DE: '', Typed_As: 'Seitheben Maschine', Mapping_Status: 'pending_confirm', Mapping_Candidate: 'EX_lat_raise_cable', Rev: '2' }
+  ],
+  aliases: /** @type {any[]} */ ([]),
   validMuscles: ['Back', 'Chest', 'Calves', 'Biceps'],
   caps: { Calves: 8 },
   params: { session_cap: 11, week_max: 20 },
@@ -78,6 +83,53 @@ test('accept of a kind without apply target is refused explicitly (never a silen
 test('principle_logic ends as accepted_needs_release without writes', () => {
   const r = decide(row('principle_logic', {}));
   assert.strictEqual(r.next.Status, 'accepted_needs_release'); assert.deepStrictEqual(r.writes, []);
+});
+
+test('D149 exercise_alias accept: Exercises row -> mapped with candidate (Rev+1) + ExerciseAlias append + ChangeLog map/create', () => {
+  const r = decide(row('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable', alias: 'Seitheben Maschine' }));
+  assert.strictEqual(r.next.Status, 'accepted');
+  const upd = r.writes.find((/** @type {any} */ w) => w.tab === 'Exercises');
+  assert.strictEqual(upd.mode, 'update'); assert.strictEqual(upd.keyCol, 'Exercise_ID');
+  assert.strictEqual(upd.row.Exercise_ID, 'EX_seitheben_typed'); assert.strictEqual(upd.row.Mapping_Status, 'mapped');
+  assert.strictEqual(upd.row.Mapping_Candidate, 'EX_lat_raise_cable'); assert.strictEqual(upd.row.Rev, 3);
+  const app = r.writes.find((/** @type {any} */ w) => w.tab === 'ExerciseAlias');
+  assert.strictEqual(app.mode, 'append'); assert.strictEqual(app.row.Alias_Norm, 'Seitheben Maschine');
+  assert.strictEqual(app.row.Exercise_ID, 'EX_lat_raise_cable'); assert.strictEqual(app.row.Source, 'user'); assert.strictEqual(app.row.Rev, 1);
+  assert.deepStrictEqual(r.changes.map((/** @type {any} */ c) => c.Entity).sort(), ['exercise', 'exercise_alias']);
+  assert.ok(r.changes.every((/** @type {any} */ c) => c.Source === 'proposal' && c.Proposal_ID === 'P1'));
+  assert.strictEqual(r.bumpVersion, true);
+});
+
+test('D149 exercise_alias: existing alias row is not duplicated (Exercises still mapped); invalid payloads refused', () => {
+  const ctx = ctxBase();
+  ctx.aliases.push({ Alias_Norm: 'seitheben maschine', Exercise_ID: 'EX_lat_raise_cable', Source: 'import', Rev: '1' });
+  const r = decide(row('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable', alias: 'Seitheben  Maschine' }), {}, ctx);
+  assert.strictEqual(r.writes.filter((/** @type {any} */ w) => w.tab === 'ExerciseAlias').length, 0, 'alias normalized equal -> no second row');
+  assert.strictEqual(r.writes.filter((/** @type {any} */ w) => w.tab === 'Exercises').length, 1);
+  assert.strictEqual(decide(row('exercise_alias', { exerciseId: 'X', candidateId: 'X' })).err.code, 'VALIDATION', 'identical ids: refused at apply time');
+  assert.strictEqual(decide(row('exercise_alias', { exerciseId: 'EX_nope', candidateId: 'EX_lat_raise_cable' })).err.code, 'VALIDATION');
+  assert.strictEqual(decide(row('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_nope' })).err.code, 'VALIDATION');
+  const ctx2 = ctxBase();
+  ctx2.exercises[0].Mapping_Status = 'pending_confirm'; // candidate itself not mapped
+  assert.strictEqual(decide(row('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable' }), {}, ctx2).err.code, 'VALIDATION');
+  const ctx3 = ctxBase();
+  ctx3.exercises[1].Mapping_Status = 'mapped'; // already mapped
+  assert.strictEqual(decide(row('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable' }), {}, ctx3).err.code, 'VALIDATION');
+  assert.strictEqual(decide(row('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable' }), { decision: 'decline' }).next.Status, 'declined', 'decline always works');
+});
+
+test('D149 crash replay: ChangeLog rows with Entity exercise / exercise_alias rebuild the writes without re-applying the payload', () => {
+  const ctx = ctxBase();
+  const after = { Exercise_ID: 'EX_seitheben_typed', Mapping_Status: 'mapped', Mapping_Candidate: 'EX_lat_raise_cable', Rev: 3 };
+  ctx.changeLog.push(
+    { Change_ID: 'CH_1', Proposal_ID: 'P1', Source: 'proposal', Entity: 'exercise', Action: 'map', After_Json: JSON.stringify(after) },
+    { Change_ID: 'CH_2', Proposal_ID: 'P1', Source: 'proposal', Entity: 'exercise_alias', Action: 'create', After_Json: JSON.stringify({ Alias_Norm: 'Seitheben Maschine', Exercise_ID: 'EX_lat_raise_cable' }) }
+  );
+  const r = decide(row('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable' }), {}, ctx);
+  assert.strictEqual(r.next.Status, 'accepted');
+  assert.strictEqual(r.writes.length, 2, 'replayed from ChangeLog, payload not re-applied');
+  assert.strictEqual(r.writes.find((/** @type {any} */ w) => w.tab === 'Exercises').row.Mapping_Status, 'mapped');
+  assert.strictEqual(r.writes.find((/** @type {any} */ w) => w.tab === 'ExerciseAlias').mode, 'append');
 });
 
 test('failed validation (Validation_Json.passed === false) blocks accept, decline stays possible', () => {
@@ -211,10 +263,13 @@ test('decisionsFor: what the inbox may offer (report none; applicable kinds all 
   assert.deepStrictEqual(d('horizon', { scope: 'horizon' }), ['decline']);
   assert.deepStrictEqual(d('daily_plan', {}), ['decline']);
   assert.deepStrictEqual(d('session_edit', {}), ['defer', 'decline']);
+  assert.deepStrictEqual(d('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable', alias: 'Seitheben Maschine' }), ['accept', 'defer', 'decline'], 'D149: a mapping with both ids is acceptable');
+  assert.deepStrictEqual(d('exercise_alias', {}), ['decline'], 'D149: without ids there is nothing to accept');
+  assert.deepStrictEqual(d('exercise_alias', { exerciseId: 'X', candidateId: 'X' }), ['decline'], 'D149: identical ids are not a mapping');
   assert.deepStrictEqual(ProposalCore.decisionsFor(row('review_finding', {}, { Payload_Json: '{bad' })), ['accept', 'defer', 'decline']);
   // every kind offered 'accept' really can be accepted (no button that ends in APPLY_UNAVAILABLE)
   for (const k of ProposalCore.KINDS) {
-    const pl = k === 'horizon' ? { changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', target: 6 }] } : k === 'preference' ? { rule: prefRule } : k === 'review_finding' ? { suggested_change: { type: 'none' } } : {};
+    const pl = k === 'horizon' ? { changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', target: 6 }] } : k === 'preference' ? { rule: prefRule } : k === 'review_finding' ? { suggested_change: { type: 'none' } } : k === 'exercise_alias' ? { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable', alias: 'Seitheben Maschine' } : {};
     if (d(k, pl).includes('accept')) assert.ok(decide(row(k, pl)).ok, k);
   }
 });

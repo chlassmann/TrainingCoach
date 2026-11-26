@@ -97,7 +97,8 @@ var AgentsCore = (function () {
     (exercises || []).forEach(function (r) {
       map[String(r.Exercise_ID)] = {
         direct: [], indirect: [], Mapping_Status: r.Mapping_Status === undefined || r.Mapping_Status === '' || r.Mapping_Status === 'mapped' ? 'mapped' : String(r.Mapping_Status),
-        Equipment_Type: String(r.Equipment_Type || '').toLowerCase(), Family: r.Family || undefined, Category: r.Category || 'strength', Name: r.Name_DE || r.Name_Canonical || r.Exercise_ID
+        Equipment_Type: String(r.Equipment_Type || '').toLowerCase(), Family: r.Family || undefined, Category: r.Category || 'strength', Name: r.Name_DE || r.Name_Canonical || r.Exercise_ID,
+        Mapping_Candidate: r.Mapping_Candidate ? String(r.Mapping_Candidate) : undefined, Typed_As: r.Typed_As ? String(r.Typed_As) : undefined // D151: candidate of an unmapped row
       };
       if (r.Gym_Bound !== undefined && r.Gym_Bound !== '') map[String(r.Exercise_ID)].Gym_Bound = truthy(r.Gym_Bound); // D68: machine/cable loads are per gym
       if (Number(r.Plate_Step_Kg) > 0) map[String(r.Exercise_ID)].Plate_Step_Kg = Number(r.Plate_Step_Kg);
@@ -426,6 +427,38 @@ var AgentsCore = (function () {
   function proposalIdFor(jobId) { return 'PR_' + String(jobId); }
 
   /**
+   * D151: one actionable exercise_alias proposal per unmapped_exercise warning of a stored plan proposal. Deterministic id
+   * '<planProposalId>_alias_<exerciseId>', so a retry after a lost lease finds the row (appendProposal is once-only by id).
+   * Only when the unmapped row has a MAPPED candidate: without one there is nothing to accept and the warning stays on the plan.
+   * @param {any} job @param {any} planProposal stored Proposals row of the plan job
+   * @param {(id:string)=>({candidate?:string, typedAs?:string, name?:string, candidateMapped?:boolean}|null)} getExercise exerciseMap lookup
+   * @param {string} nowIso @returns {any[]} proposal rows to append
+   */
+  function aliasProposalsFromWarnings(job, planProposal, getExercise, nowIso) {
+    /** @type {any} */ var v;
+    try { v = JSON.parse(String(planProposal && planProposal.Validation_Json || '{}')); } catch { return []; }
+    var warnings = v && Array.isArray(v.warnings) ? v.warnings : [];
+    /** @type {any[]} */ var out = [];
+    warnings.forEach(function (/** @type {any} */ w) {
+      if (!w || String(w.code) !== 'unmapped_exercise') return;
+      var id = String(w.exercise || '');
+      if (!/^[A-Za-z0-9_.:-]{1,60}$/.test(id)) return; // ids never carry formula chars; the warning text is model-free code output
+      var info = getExercise(id);
+      if (!info || !info.candidate || info.candidate === id || !info.candidateMapped) return;
+      var cand = getExercise(info.candidate) || {};
+      var row = proposalRow(job, {
+        kind: 'exercise_alias',
+        payload: { schemaV: SCHEMA_V, exerciseId: id, candidateId: info.candidate, alias: info.typedAs || info.name || id, sourceProposal: proposalIdFor(String(job.Job_ID)) },
+        validation: { review: { state: 'not_needed' }, applyable: true },
+        summary_de: 'Übungs-Zuordnung: ' + (info.typedAs || info.name || id) + ' -> ' + (cand.name || info.candidate) + ' übernehmen?'
+      }, nowIso);
+      row.Proposal_ID = proposalIdFor(String(job.Job_ID)) + '_alias_' + id;
+      out.push(row);
+    });
+    return out;
+  }
+
+  /**
    * Proposals tab row (columns of tabs.json TAB Proposals). Payload/validation stored as JSON text.
    * @param {any} job @param {any} proposal @param {string} nowIso @returns {Record<string, any>}
    */
@@ -576,10 +609,21 @@ var AgentsCore = (function () {
     if (job.Type === 'log_parse') return /** @type {any} */ (extApi('LogparseCore', './logparse_core.js')).executeJob(job, Object.assign({}, env.logparse, { llmCall: env.llmCall, findProposalByJob: env.findProposalByJob, appendProposal: env.appendProposal, nowIso: env.nowIso, proposalRow: proposalRow, validateSchema: validateSchema }), PERMANENT); // MIG-42 AG-08
     if (job.Type === 'post_review') return executePostReview(job, env); // E-7 D133/D134
     if (job.Type !== 'daily_plan' && job.Type !== 'horizon_update' && job.Type !== 'weekly_review') return fail('NOT_IMPLEMENTED', 'Job-Typ ' + job.Type + ' ist in MIG-41 nicht vorgesehen.');
+    /** D151: alias proposals are once-only by Proposal_ID, so (re-)appending them here is idempotent on every retry. */
+    var ensureAliases = function (/** @type {any} */ planRow, /** @type {any} */ map) {
+      if (!map) return;
+      aliasProposalsFromWarnings(job, planRow, function (/** @type {string} */ id) {
+        var m = map[id];
+        if (!m) return null;
+        var cand = m.Mapping_Candidate ? map[m.Mapping_Candidate] : null;
+        return { candidate: m.Mapping_Candidate || '', typedAs: m.Typed_As || '', name: m.Name || id, candidateMapped: !!(cand && cand.Mapping_Status === 'mapped') };
+      }, env.nowIso()).forEach(function (/** @type {any} */ ar) { try { env.appendProposal(ar); } catch { /* next job retry appends them */ } });
+    };
     var existing = env.findProposalByJob(String(job.Job_ID));
     if (existing) { // retry after a lost lease: no second proposal, no second LLM call; a review enqueue that failed last time is re-attempted (idempotent by opId)
       var ev = rc.parseProposal(existing).validation;
       if (ev.review && ev.review.state === 'queued') { try { env.enqueueJob('plan_review', { proposalId: String(existing.Proposal_ID) }, 'rev-' + String(existing.Proposal_ID)); } catch { /* next retry */ } }
+      if (typeof env.loadExerciseMap === 'function') { try { ensureAliases(existing, env.loadExerciseMap()); } catch { /* alias proposals wait for the next retry */ } }
       return { ok: true, resultRef: String(existing.Proposal_ID), proposalId: String(existing.Proposal_ID) };
     }
     /** @type {any} */ var params;
@@ -610,6 +654,7 @@ var AgentsCore = (function () {
     if (size > cellMax) return fail('PAYLOAD_TOO_LARGE', 'Vorschlag zu groß für eine Tabellenzelle (' + size + ' von ' + cellMax + ' Zeichen). Bitte einen kleineren Planungsumfang wählen.');
     var wrote = env.appendProposal(row); // once-only append (re-check under the append lock); {appended:false} = another run wrote it first
     if (wrote && wrote.appended === false) return { ok: true, resultRef: row.Proposal_ID, proposalId: row.Proposal_ID };
+    ensureAliases(row, input.exerciseMap); // D151: unmapped exercises with a mapped candidate become their own actionable proposals
     if (proposal.validation.review.state === 'queued') {
       try { env.enqueueJob('plan_review', { proposalId: row.Proposal_ID }, 'rev-' + row.Proposal_ID); } catch { /* the proposal exists and is usable; the idempotent retry path re-enqueues */ }
     }
@@ -623,7 +668,7 @@ var AgentsCore = (function () {
    *  3. under the lock re-read the stored row and write complete/fail ONLY if JobsCore.holdsLease(stored, claimed) (a worker past its lease must not overwrite the next claim).
    * @param {any} io @returns {{ran:boolean, jobId?:string, outcome?:string}}
    */
-  function tick(io) {
+  function tickOnce(io) {
     var jobs = /** @type {any} */ (globalThis).JobsCore || (typeof require === 'function' ? require('./jobs_core.js') : null);
     if (!jobs) throw new Error('JobsCore missing');
     /** @type {any} */ var claimed = io.lock(function () {
@@ -653,10 +698,36 @@ var AgentsCore = (function () {
     return { ran: true, jobId: String(claimed.Job_ID), outcome: fin.outcome };
   }
 
+  /**
+   * Worker tick with optional chaining (D148): without opts exactly one job per tick (previous behaviour); with {maxJobs, budgetMs}
+   * up to maxJobs queued jobs run in ONE tick as long as the tick budget (from tick start) lasts. The chain stops on idle,
+   * lock_busy or an exhausted budget; a per-job outcome never stops the chain (a failed job must not block the queue behind it).
+   * @param {any} io @param {{maxJobs?:number, budgetMs?:number}=} opts
+   * @returns {{ran:boolean, outcome:string, jobId?:string, ranJobs:number, results:Array<{jobId?:string, outcome:string, ran:boolean}>}}
+   */
+  function tick(io, opts) {
+    var o = opts || {};
+    var maxJobs = Math.max(1, Math.floor(typeof o.maxJobs === 'number' && isFinite(o.maxJobs) ? o.maxJobs : 1));
+    var budgetMs = typeof o.budgetMs === 'number' && isFinite(o.budgetMs) && o.budgetMs > 0 ? o.budgetMs : (maxJobs > 1 ? JOB_DEADLINE_MS : 0);
+    var start = io.nowMs();
+    /** @type {Array<{jobId?:string, outcome:string, ran:boolean}>} */
+    var results = [];
+    /** @type {any} */ var last = null;
+    for (var i = 0; i < maxJobs; i++) {
+      if (i > 0) {
+        if (budgetMs > 0 && io.nowMs() - start >= budgetMs) break;
+        if (!last || last.outcome === 'idle' || last.outcome === 'lock_busy') break;
+      }
+      last = tickOnce(io);
+      results.push({ jobId: last.jobId, outcome: last.outcome, ran: !!last.ran });
+    }
+    return { ran: results.some(function (r) { return r.ran; }), outcome: last ? last.outcome : 'idle', jobId: last ? last.jobId : undefined, ranJobs: results.length, results: results };
+  }
+
   return {
     TASK_DAILY: TASK_DAILY, PROMPT_ID: PROMPT_ID, PROMPT_VERSION: PROMPT_VERSION, SCHEMA_V: SCHEMA_V, DAILY_SCHEMA: DAILY_SCHEMA, HORIZON_SCHEMA: HORIZON_SCHEMA, MAX_REPAIRS: MAX_REPAIRS, PERMANENT: PERMANENT, JOB_DEADLINE_MS: JOB_DEADLINE_MS, deadlineCall: deadlineCall,
     buildExerciseMap: buildExerciseMap, assembleDailyInput: assembleDailyInput, buildDailyMessages: buildDailyMessages, toDraft: toDraft, validateDraft: validateDraft, labelDe: labelDe,
-    parseGate: parseGate, POST_REVIEW_SCHEMA: POST_REVIEW_SCHEMA, buildPostReviewMessages: buildPostReviewMessages, executePostReview: executePostReview, gateBlocked: gateBlocked, runDailyPlan: runDailyPlan, runPlanner: runPlanner, assembleHorizonInput: assembleHorizonInput, buildHorizonMessages: buildHorizonMessages, validateHorizon: validateHorizon, proposalIdFor: proposalIdFor, proposalRow: proposalRow, executeJob: executeJob, tick: tick
+    parseGate: parseGate, POST_REVIEW_SCHEMA: POST_REVIEW_SCHEMA, buildPostReviewMessages: buildPostReviewMessages, executePostReview: executePostReview, gateBlocked: gateBlocked, runDailyPlan: runDailyPlan, runPlanner: runPlanner, assembleHorizonInput: assembleHorizonInput, buildHorizonMessages: buildHorizonMessages, validateHorizon: validateHorizon, proposalIdFor: proposalIdFor, proposalRow: proposalRow, aliasProposalsFromWarnings: aliasProposalsFromWarnings, executeJob: executeJob, tick: tick
   };
 })();
 

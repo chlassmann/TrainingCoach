@@ -17,6 +17,8 @@ var API_JOBS_LOCK_WAIT_MS = 8000;
 var API_JOBS_CELL_MAX = 49000;           // Sheets cell limit is 50 000 characters
 var API_JOBS_TICK_FN = 'jobsTick';
 var API_JOBS_TICK_MINUTES = 5;           // spikes.md MIG-03: >= 2 min (billed 2,67 s per tick); ClockTriggerBuilder.everyMinutes only accepts 1, 5, 10, 15, 30
+var API_JOBS_TICK_MAX_JOBS = 5;          // D148 chaining: queued follow-up jobs (plan_review after daily_plan, post_review) run in the same tick ...
+var API_JOBS_TICK_BUDGET_MS = 240000;    // ... while the tick budget lasts (< 270 s per-job deadline, buffer to the 360 s Apps Script limit)
 
 /** Runs fn under the script lock; returns {busy:true} when the lock is not obtained. Never nested. */
 function ApiJobs_withLock_(fn) {
@@ -234,6 +236,11 @@ function ApiJobs_io_(ss) {
     llmCall: ApiLlm_call_,   // takes the script lock for its usage rows: tick() calls run() outside any lock
     rules: { validatePlan: Rules.validatePlan, estimateMinutes: Rules.estimateMinutes, deloadSets: Rules.deloadSets, checkDeload: Rules.checkDeload },
     findProposalByJob: function (jobId) { return ApiJobs_findProposalByJob_(ss, jobId); },
+    loadExerciseMap: function () { // D149: alias proposals on the retry path (the main path uses input.exerciseMap)
+      var ex = ApiJobs_readTable_(Api_sheet_(ss, 'Exercises'), 3000).rows;
+      var mu = ApiJobs_readTable_(Api_sheet_(ss, 'ExerciseMuscle'), 3000).rows;
+      return AgentsCore.buildExerciseMap(ex, mu);
+    },
     cellMax: API_JOBS_CELL_MAX,
     shot: ApiShot_env_(), // MIG-44 screenshot_extract: Drive I/O (Api_shot.gs)
     appendProposal: function (row) { return ApiJobs_appendProposalOnce_(ss, row); },
@@ -265,15 +272,18 @@ function ApiJobs_io_(ss) {
   };
 }
 
-/** One worker tick: claim one job, run it, finish it (see the locking contract above). Also called right after an enqueue (05 FN-10 processNextJob_). */
+/** One worker tick (D148 chaining): claims, runs and finishes up to API_JOBS_TICK_MAX_JOBS queued jobs while API_JOBS_TICK_BUDGET_MS lasts (see the locking contract above). Also called right after an enqueue (05 FN-10 processNextJob_). */
 function ApiJobs_processNext_() {
   var ss = Api_ss_();
-  var res = AgentsCore.tick(ApiJobs_io_(ss));
-  if (res.ran || res.outcome === 'exhausted') Api_log_(res.outcome === 'done' ? 'INFO' : 'WARN', 'jobs_tick', 'job ' + res.jobId + ' -> ' + res.outcome, { jobId: res.jobId || '', outcome: res.outcome }); // metadata only, no prompt/answer text
-  if (res.outcome === 'done' && res.jobId) { // E-7 D141: actively notify after a finished post_review
-    var j = ApiJobs_readJobs_(ss).filter(function (x) { return String(x.Job_ID) === String(res.jobId); })[0];
-    if (j && String(j.Type) === 'post_review') ApiJobs_notifyPostReview_(ss, String(res.jobId));
-  }
+  var res = AgentsCore.tick(ApiJobs_io_(ss), { maxJobs: API_JOBS_TICK_MAX_JOBS, budgetMs: API_JOBS_TICK_BUDGET_MS });
+  var results = res.results && res.results.length ? res.results : [{ jobId: res.jobId, outcome: res.outcome }];
+  results.forEach(function (r) {
+    if (r.ran || r.outcome === 'exhausted') Api_log_(r.outcome === 'done' ? 'INFO' : 'WARN', 'jobs_tick', 'job ' + (r.jobId || '') + ' -> ' + r.outcome, { jobId: r.jobId || '', outcome: r.outcome }); // metadata only, no prompt/answer text
+    if (r.outcome === 'done' && r.jobId) { // E-7 D141: actively notify after a finished post_review
+      var j = ApiJobs_readJobs_(ss).filter(function (x) { return String(x.Job_ID) === String(r.jobId); })[0];
+      if (j && String(j.Type) === 'post_review') ApiJobs_notifyPostReview_(ss, String(r.jobId));
+    }
+  });
   return res;
 }
 

@@ -6,3 +6,12 @@ __pycache__/
 node_modules/
 migration/out/
 webapp/.clasp.json
+
+# Session-/Tool-spezifische Übergabedateien (kein Projektcode)
+gemini-handoff/
+
+# Android-Build-Artefakte
+android/build/
+android/.gradle/
+android/local.properties
+android/.idea/

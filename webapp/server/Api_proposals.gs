@@ -17,12 +17,17 @@ function ApiProp_idFactory_(proposalId) {
 }
 
 /** Row object -> value of a composite key (HorizonTargets: Week_Start|Session_Type|Muscle). */
-function ApiProp_rowKey_(tab, r) { return tab === 'HorizonTargets' ? [r.Week_Start, r.Session_Type, r.Muscle].join('|') : String(r.Rule_ID !== undefined ? r.Rule_ID : r.Change_ID); }
+function ApiProp_rowKey_(tab, r) {
+  if (tab === 'HorizonTargets') return [r.Week_Start, r.Session_Type, r.Muscle].join('|');
+  if (tab === 'Exercises') return String(r.Exercise_ID); // D149
+  if (tab === 'ExerciseAlias') return String(r.Alias_Norm); // D149
+  return String(r.Rule_ID !== undefined ? r.Rule_ID : r.Change_ID);
+}
 
-/** Finds the sheet row of `key` and rewrites it (text cells). Returns true when found. Caller holds the lock. HorizonTargets is always searched as the FULL tab (small), never a tail window. */
+/** Finds the sheet row of `key` and rewrites it (text cells). Returns true when found. Caller holds the lock. HorizonTargets and Exercises are always searched as the FULL tab (small, coach-maintained), never a tail window. */
 function ApiProp_upsert_(ss, tab, row, windowRows) {
   var sh = Api_sheet_(ss, tab);
-  var t = ApiJobs_readTable_(sh, tab === 'HorizonTargets' ? Math.max(sh.getLastRow(), 1) : windowRows);
+  var t = ApiJobs_readTable_(sh, (tab === 'HorizonTargets' || tab === 'Exercises') ? Math.max(sh.getLastRow(), 1) : windowRows);
   var key = ApiProp_rowKey_(tab, row);
   for (var i = t.rows.length - 1; i >= 0; i--) {
     if (ApiProp_rowKey_(tab, t.rows[i]) !== key) continue;
@@ -50,6 +55,9 @@ function ApiProp_context_(ss, proposalId) {
     preferences: opt('Preferences', API_PROP_WINDOW_ROWS),
     // FULL tab read (small, coach-maintained), never a tail window: older rows outside a tail window would look "new" (duplicate append / refused delta / incomplete week sum)
     horizonTargets: shHz ? ApiJobs_readTable_(shHz, Math.max(shHz.getLastRow(), 1)).rows : [],
+    // FULL tab read (small, coach-maintained), like horizonTargets: a candidate outside a tail window must still be found (D149)
+    exercises: (function () { var sh = ss.getSheetByName('Exercises'); return sh ? ApiJobs_readTable_(sh, Math.max(sh.getLastRow(), 1)).rows : []; })(),
+    aliases: opt('ExerciseAlias', API_PROP_WINDOW_ROWS),
     validMuscles: muscles, caps: caps,
     params: { session_cap: typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : undefined, week_max: typeof params['corridor.ok.max'] === 'number' ? params['corridor.ok.max'] : undefined },
     newId: ApiProp_idFactory_(proposalId)

@@ -10,6 +10,17 @@
 
 # Handoff web app (10.11.2026, on master, nothing pushed)
 
+## Update 26.11.2026 (Gemini-feedback round, uncommitted; parallel session touches proposal_core/Api_proposals/Api.gs/screens.js — do not clobber)
+
+Built from the Gemini performance review (see `gemini-handoff/`), decisions D148-D150:
+
+- **Job-Chaining (D148)**: `AgentsCore.tick(io, {maxJobs, budgetMs})` runs up to 5 queued jobs per tick within a 240 s tick budget; `ApiJobs_processNext_` wires it. Tests in `tests/agents_core_test.js`.
+- **Log retention (D149)**: nightly `logRetentionTick` deletes AppLog > 14 d and OpsDedup > 60 d (60 d > Sets window 800 rows, replay-safe); fail-closed. Pure: `RetentionCore.selectExpiredRows`; adapter `ApiRetention_logRun_` in `Api_retention.gs` + editor entries `logRetentionInstallTrigger`/`logRetentionDryRunLog`.
+- **Cache invalidation (D150)**: Admin menu "Bootstrap-Cache leeren" bumps dataVersion for direct Sheet edits the 6 h cache would hide.
+- **C (post_review NO_ROUTE) is a user check, not code**: AG-11 is seeded (`make_model_routing.py:37-39`); load the AG-11 rows into the live ModelRouting tab — step 3 of `docs/webapp/handoff/E-7-user-checks.md`.
+
+Verified: `npm run check` exit 0 (26.11., incl. typecheck/lint/all tests/bundle/py). Not verified: Apps Script runtime, live Sheet — user checks. Note: `stash@{0}` ("tmp") still holds a pre-restore snapshot of the combined worktree; safe to drop once committed.
+
 ## CURRENT STATE (23.11.2026, Phase E merged + Split vom Legacy-Projekt)
 
 - **Phase E merged into master** (77b7f7b, Merge von `claude/e-wave1-83082f`): E-2.2 NL input, E-6 load check, E-7 post-session review, E-9 shared devices, E-10 outlook editor, equipment catalog incl. Matrix, **D136 fix** (theme vars as single source of truth, 761e7fe + 86f50d3), review F1 fixed (116e8c3).

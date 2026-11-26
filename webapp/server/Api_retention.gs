@@ -120,6 +120,85 @@ function screensRetentionDryRunLog() {
   console.log(JSON.stringify({ scanned: res.scanned, due: res.due, error: res.error || null }));
 }
 
+// ---------- Sheet log retention (AppLog / OpsDedup), Gemini feedback 26.11.2026, D149 ----------
+// Rows are deleted permanently (no trash for Sheet rows): AppLog is a pure debug log (14 d), OpsDedup is replay protection (60 d, longer
+// than the Sets tail window, so a deleted op is always outside the replay window). Fail closed: an unreadable date keeps its row.
+
+var API_LOG_RETENTION_TICK_FN = 'logRetentionTick';
+var API_RETENTION_MAX_ROWS_PER_TAB = 500; // safety cap per tab per run; the rest is due on the next run
+
+/**
+ * @param {boolean} dryRun @returns {object} per-tab summary (also logged)
+ */
+function ApiRetention_logRun_(dryRun) {
+  var ss = Api_ss_();
+  var tz = Session.getScriptTimeZone();
+  var today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  /** @type {Record<string, any>} */
+  var out = { today: today, tabs: {} };
+  /** @type {Array<[string, string, number]>} tab, date column, days */
+  var specs = [['AppLog', 'Ts', RetentionCore.LOG_RETENTION_DAYS], ['OpsDedup', 'Processed_At', RetentionCore.OPS_RETENTION_DAYS]];
+  specs.forEach(function (spec) {
+    var name = spec[0], dateCol = spec[1], days = spec[2];
+    var sh = ss.getSheetByName(name);
+    if (!sh) { out.tabs[name] = { error: 'Tab fehlt, nichts gelöscht.' }; return; }
+    var lr = sh.getLastRow(), lc = sh.getLastColumn();
+    if (lr < 2) { out.tabs[name] = { scanned: 0, due: 0, deleted: 0 }; return; }
+    var header = sh.getRange(1, 1, 1, lc).getValues()[0].map(function (h) { return String(h).trim(); });
+    if (header.indexOf(dateCol) < 0) {
+      out.tabs[name] = { error: 'Spalte ' + dateCol + ' fehlt, nichts gelöscht.' };
+      Api_log_('WARN', 'log_retention', name + ': Spalte ' + dateCol + ' fehlt, nichts gelöscht.', {});
+      return;
+    }
+    var vals = sh.getRange(2, 1, lr - 1, lc).getValues();
+    var rows = vals.map(function (r) {
+      var o = {};
+      header.forEach(function (h, i) { o[h] = r[i] instanceof Date ? Utilities.formatDate(r[i], tz, 'yyyy-MM-dd') : r[i]; });
+      return o;
+    });
+    var sel = RetentionCore.selectExpiredRows({ rows: rows, dateHeader: dateCol, todayIso: today, days: days });
+    var res = { scanned: rows.length, due: sel.deleteIdx.length, deleted: 0 };
+    out.tabs[name] = sel.error ? Object.assign(res, { error: sel.error }) : res;
+    if (sel.error) { Api_log_('WARN', 'log_retention', name + ': ' + sel.error + ' Nichts gelöscht.', {}); return; }
+    if (!dryRun && sel.deleteIdx.length) {
+      // delete from the bottom up so earlier indexes stay valid; cap per run
+      sel.deleteIdx.slice().sort(function (a, b) { return b - a; }).slice(0, API_RETENTION_MAX_ROWS_PER_TAB).forEach(function (i) {
+        try { sh.deleteRow(i + 2); res.deleted++; } catch (e) { console.error('logRetention: ' + name + ' Zeile ' + (i + 2) + ' löschen fehlgeschlagen: ' + String(e).slice(0, 120)); }
+      });
+    }
+  });
+  var msg = (dryRun ? 'Probelauf' : 'Log-Retention') + ' ' + today + ': ' + specs.map(function (s) {
+    var t = out.tabs[s[0]];
+    return s[0] + ' ' + (t.scanned || 0) + ' Zeilen, ' + (t.due || 0) + ' abgelaufen, ' + (t.deleted || 0) + ' gelöscht' + (t.error ? ' (' + t.error + ')' : '');
+  }).join('; ');
+  console.log('logRetention: ' + msg);
+  if (!dryRun) Api_log_('INFO', 'log_retention', msg, out.tabs);
+  return out;
+}
+
+/** Time-trigger handler (daily). Never throws into the trigger log without a trace. */
+function logRetentionTick() {
+  try { ApiRetention_logRun_(false); } catch (e) { console.error('logRetentionTick: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'log_retention', String(e).slice(0, 200), {}); }
+}
+
+/** Installs the daily trigger (04:00-05:00 script time) once; idempotent. */
+function logRetentionInstallTrigger() {
+  logRetentionRemoveTrigger();
+  ScriptApp.newTrigger(API_LOG_RETENTION_TICK_FN).timeBased().everyDays(1).atHour(4).create();
+  console.log('logRetentionInstallTrigger: ' + API_LOG_RETENTION_TICK_FN + ' täglich installiert');
+}
+
+function logRetentionRemoveTrigger() {
+  var n = 0;
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === API_LOG_RETENTION_TICK_FN) { ScriptApp.deleteTrigger(t); n++; } });
+  console.log('logRetentionRemoveTrigger: ' + n + ' entfernt');
+}
+
+/** Dry run on the live AppLog/OpsDedup tabs: logs how many rows are due, deletes nothing. */
+function logRetentionDryRunLog() {
+  console.log(JSON.stringify(ApiRetention_logRun_(true)));
+}
+
 /**
  * Self test with a throw-away folder (My Drive root, deleted at the end): 3 files + a control file outside it. Drive cannot back-date files, so "today" is
  * moved 20 days ahead: all 3 test files must be trashed, the control file must stay. Logs PASS or FAIL.

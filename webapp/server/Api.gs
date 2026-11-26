@@ -48,6 +48,12 @@ function api_bootstrap(sessionDate, clientVersion) {
 /** @param {Array<{opId:string,type:string,payload:object,createdAt?:string,baseRev?:number}>} ops max 20 @param {{buildId:string, schemaV:number}=} clientVersion optional; too old -> CLIENT_STALE, nothing is written */
 function api_batchWrite(ops, clientVersion) {
   return guard(function () {
+    return Api_batchWriteImpl_(ops, clientVersion);
+  }, 'batchWrite');
+}
+
+/** Batch-write core, shared by api_batchWrite (owner session via guard) and doPost in Api_health.gs (Bearer secret). */
+function Api_batchWriteImpl_(ops, clientVersion) {
     if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
     if (!Array.isArray(ops) || ops.length === 0) return { err: { code: 'VALIDATION', msg: 'Keine Operationen übergeben.' } };
     if (ops.length > ApiCore.MAX_OPS) return { err: { code: 'VALIDATION', msg: 'Maximal ' + ApiCore.MAX_OPS + ' Operationen pro Aufruf.' } };
@@ -90,7 +96,6 @@ function api_batchWrite(ops, clientVersion) {
     }
     ApiJobs_afterFinish_(finished, startDates); // FL-08: after the lock is released (enqueue takes it); idempotent by opId fl08-<sessionId>, never throws
     return out;
-  }, 'batchWrite');
 }
 
 // ---------- guard / envelope ----------

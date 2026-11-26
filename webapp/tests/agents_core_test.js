@@ -336,5 +336,61 @@ test('Api_jobs.gs: compiles, installs the trigger at >= 2 min, and only calls Ag
   assert.deepStrictEqual(calls, [], 'the gateway is only wired into the job env (run outside the lock), never called elsewhere');
 });
 
+test('tick chaining (D148): with {maxJobs, budgetMs} several queued jobs run in ONE tick; without opts it stays one job per tick', () => {
+  const f = fake([queued('C1'), queued('C2'), queued('C3')]);
+  const r = AgentsCore.tick(f.io, { maxJobs: 3, budgetMs: 240000 });
+  assert.strictEqual(r.ranJobs, 3);
+  assert.deepStrictEqual(f.state.jobs.map((j) => j.Status), ['done', 'done', 'done']);
+  assert.strictEqual(AgentsCore.tick(f.io, { maxJobs: 3, budgetMs: 240000 }).outcome, 'idle', 'all done: chain ends idle');
+  const one = fake([queued('C4'), queued('C5')]);
+  const r1 = AgentsCore.tick(one.io); // no opts: backwards compatible, exactly one job
+  assert.strictEqual(r1.ranJobs, 1);
+  assert.strictEqual(one.state.jobs[0].Status, 'done');
+  assert.strictEqual(one.state.jobs[1].Status, 'queued');
+});
+
+test('tick chaining (D148): stops when the tick budget is exhausted; lock_busy stops the chain', () => {
+  const f = fake([queued('B1'), queued('B2')], { onRun: (job, st) => { st.now += 200000; } }); // each run consumes 200 s of a 100 s budget
+  const r = AgentsCore.tick(f.io, { maxJobs: 5, budgetMs: 100000 });
+  assert.strictEqual(r.ranJobs, 1);
+  assert.strictEqual(f.state.jobs[1].Status, 'queued', 'second job waits for the next tick');
+  const busy = fake([queued('B3'), queued('B4')], { busy: true });
+  assert.strictEqual(AgentsCore.tick(busy.io, { maxJobs: 5, budgetMs: 240000 }).outcome, 'lock_busy');
+  assert.strictEqual(busy.state.jobs[0].Status, 'queued', 'nothing claimed, nothing run');
+});
+
+test('D149 aliasProposalsFromWarnings: one actionable exercise_alias row per unmapped_exercise warning with a mapped candidate; deterministic ids; skips without candidate', () => {
+  const map = AgentsCore.buildExerciseMap([
+    { Exercise_ID: 'EX_cable', Name_DE: 'Seitheben Kabel', Mapping_Status: 'mapped' },
+    { Exercise_ID: 'EX_typed', Typed_As: 'Seitheben Maschine', Mapping_Status: 'pending_confirm', Mapping_Candidate: 'EX_cable' },
+    { Exercise_ID: 'EX_nocand', Typed_As: 'Irgendwas', Mapping_Status: 'unmapped' },
+    { Exercise_ID: 'EX_badcand', Typed_As: 'Falsch', Mapping_Status: 'unmapped', Mapping_Candidate: 'EX_nocand' }
+  ], []);
+  const planRow = {
+    Proposal_ID: 'PR_J1', Job_ID: 'J1',
+    Validation_Json: JSON.stringify({ passed: false, warnings: [
+      { code: 'unmapped_exercise', exercise: 'EX_typed' },
+      { code: 'unmapped_exercise', exercise: 'EX_nocand' },
+      { code: 'unmapped_exercise', exercise: 'EX_badcand' },
+      { code: 'unmapped_exercise', exercise: '=EVIL()' },
+      { code: 'over_time' }
+    ] })
+  };
+  const rows = AgentsCore.aliasProposalsFromWarnings({ Job_ID: 'J1' }, planRow, (id) => {
+    const m = map[id];
+    if (!m) return null;
+    const cand = m.Mapping_Candidate ? map[m.Mapping_Candidate] : null;
+    return { candidate: m.Mapping_Candidate || '', typedAs: m.Typed_As || '', name: m.Name || id, candidateMapped: !!(cand && cand.Mapping_Status === 'mapped') };
+  }, '2026-11-27T10:00:00.000Z');
+  assert.strictEqual(rows.length, 1, 'only the warning with a mapped candidate becomes a proposal');
+  assert.strictEqual(rows[0].Proposal_ID, 'PR_J1_alias_EX_typed');
+  assert.strictEqual(rows[0].Kind, 'exercise_alias');
+  const pl = JSON.parse(rows[0].Payload_Json);
+  assert.strictEqual(pl.exerciseId, 'EX_typed'); assert.strictEqual(pl.candidateId, 'EX_cable'); assert.strictEqual(pl.alias, 'Seitheben Maschine');
+  assert.strictEqual(JSON.parse(rows[0].Validation_Json).applyable, true);
+  assert.ok(/Seitheben Maschine/.test(rows[0].Summary_DE) && /Seitheben Kabel/.test(rows[0].Summary_DE));
+  assert.deepStrictEqual(AgentsCore.aliasProposalsFromWarnings({ Job_ID: 'J1' }, { Validation_Json: '{bad' }, () => null, 'x'), [], 'broken Validation_Json -> no proposals, never throws');
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('all agents_core tests passed');
