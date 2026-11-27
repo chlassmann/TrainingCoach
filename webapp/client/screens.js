@@ -747,8 +747,10 @@ var TcScreens = (function () {
           m.reviewNote ? note(m.reviewNote) : null
         ].concat(m.findings.map(function (/** @type {string} */ f) { return h('p', { style: 'margin:4px 0;' }, f); }),
           (m.rawWarnings && m.rawWarnings.length ? m.rawWarnings : m.warnings.map(function (/** @type {string} */ w) { return { text: w }; })).map(function (/** @type {any} */ w) {
-            if (w && w.code === 'unmapped_exercise' && w.exercise) {
-              var exId = String(w.exercise);
+            if (w && w.code === 'unmapped_exercise') {
+              var exId = String(w.exercise || '').trim();
+              if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(exId)) { var mm = String(w.text || '').match(/EX_[A-Za-z0-9_.:-]+/); exId = mm ? mm[0] : ''; } // fallback: parse the id from the warning text
+              if (!exId) return note(String(w.text || w), 'var(--warn)'); // no usable id: plain warning, no assign UI
               var sel = (st.assignSel || (st.assignSel = {}))[exId] || ''; // kept in state: a re-render must not lose the chosen candidate
               var nw = (st.assignNew || (st.assignNew = {}))[exId] || (st.assignNew[exId] = { open: false, name: '', muscle: '' });
               var newForm = nw.open ? h('div', { style: 'margin:4px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;', role: 'group', 'aria-label': 'Neue Übung anlegen für ' + exId }, [
