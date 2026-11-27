@@ -172,6 +172,34 @@ var DevicesCore = (function () {
   }
 
   /**
+   * Exercise_ID -> Equipment_ID derived from the LINKS (no Sets history needed, so the very first set on a device already
+   * carries it): for each exercise with an Equipment_Type, the devices linked Present=yes at the gym whose catalogue row has
+   * the same Equipment_Type; exactly one candidate wins, ambiguous or none -> '' (never guessed). Links to unknown catalogue
+   * rows are ignored. @param {Record<string, {Equipment_Type?:string, Gym_Bound?:boolean}>} exMap @param {any[]} links linkView rows @param {any[]} catalog catalogView rows @param {string} gymId
+   * @returns {Record<string, string>} */
+  function exerciseDevicesAtGym(exMap, links, catalog, gymId) {
+    /** @type {Record<string, string>} */ var typeOfEq = {};
+    (catalog || []).forEach(function (c) { if (c && c.equipmentId) typeOfEq[String(c.equipmentId)] = String(c.equipmentType || ''); });
+    /** @type {Record<string, string[]>} */ var byType = {}; // Equipment_Type -> candidate Equipment_IDs at this gym, present=yes, known in catalogue
+    (links || []).forEach(function (l) {
+      if (!l || String(l.gymId || '') !== String(gymId)) return;
+      if (String(l.present || '') !== 'yes') return;
+      var eq = String(l.equipmentId || '');
+      var t = typeOfEq[eq];
+      if (!eq || t === undefined || t === '') return;
+      (byType[t] = byType[t] || []).push(eq);
+    });
+    /** @type {Record<string, string>} */ var out = {};
+    Object.keys(exMap || {}).forEach(function (ex) {
+      var t = String((exMap[ex] && exMap[ex].Equipment_Type) || '');
+      if (!t) return;
+      var cands = byType[t] || [];
+      if (cands.length === 1) out[ex] = cands[0]; // ambiguous (two cable stations) or none: no entry, no guessing
+    });
+    return out;
+  }
+
+  /**
    * Reverse map equipmentId -> key exercise (anchor exercises win, else the first seen). Used for the "most recent load per
    * gym" sanity check on the share confirmation. @param {Record<string, string>} exerciseDevices @param {Record<string, any>} anchorMap Exercise_ID -> row (or Is_Anchor value)
    * @returns {Record<string, string>} */
@@ -226,7 +254,7 @@ var DevicesCore = (function () {
     revOf: revOf, idOk: idOk, slug: slug, gymItemId: gymItemId, findLink: findLink,
     validateLink: validateLink, validateLoadShare: validateLoadShare, changeId: changeId,
     truthy: truthy, linkView: linkView, catalogView: catalogView, manufacturersOf: manufacturersOf, catalogFilter: catalogFilter,
-    exerciseDevicesFromSets: exerciseDevicesFromSets, deviceExercises: deviceExercises, linkedGyms: linkedGyms, sharedLinkInfo: sharedLinkInfo
+    exerciseDevicesFromSets: exerciseDevicesFromSets, exerciseDevicesAtGym: exerciseDevicesAtGym, deviceExercises: deviceExercises, linkedGyms: linkedGyms, sharedLinkInfo: sharedLinkInfo
   };
 })();
 

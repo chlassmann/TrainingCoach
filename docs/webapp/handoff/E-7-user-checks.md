@@ -1,6 +1,6 @@
 # E-7 user checks — Post-Session-Review (post_review job)
 
-Branch `claude/e-wave1-83082f`, not live. After `clasp push -f` (all `dist/*.gs` together) + new version/deploy:
+Merged into master (77b7f7b) and deployed (@51, BUILD_ID 926a24b44747; current dist rebuilt since). Remaining steps are live checks only: after the next `clasp push -f` + new version/deploy, run:
 
 1. **OAuth**: the new `script.send_mail` scope needs one re-authorisation of the TrainingsApp script (consent screen); without it the review still works, only the mail is skipped (logged as WARN in AppLog).
 2. **Config**: set `post_review_enabled = TRUE` (Einstellungen → Trigger card or the Config tab); `post_review_notify` = `banner+mail` (default) or `banner`. Seed `safety_keywords` as a JSON array, e.g. `["schmerz"," Ziehen","stechend"]`.

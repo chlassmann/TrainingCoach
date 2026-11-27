@@ -36,6 +36,6 @@ Report each item as OK, or as "not OK: what you saw". Every failure becomes a re
 3. Open `docs/webapp/handoff/E-implementation-handoff.md` and follow "Next action": merge master into `claude/e-wave1-*`, fix the 2 step-0 bugs, then continue.
 
 ## 7. Decisions only you can make
-- **`docs/webapp/08-migration-plan.md`** has uncommitted changes that are not from these sessions. Commit or discard them yourself.
+- ~~`docs/webapp/08-migration-plan.md` had uncommitted changes~~ resolved — working tree clean (27.11.2026).
 - **Leftover folders:** `.claude/worktrees/pitfall-guards-f8035d` (locked by a running process) and `.claude/worktrees/mig42-review3-fbbbc2` are empty remains, already unregistered from git, of merged worktrees. Delete both by hand (after a reboot if still locked). Only `e-wave1-83082f` must stay.
 - **Optional:** add a git post-commit hook that runs `python -I tools/handoff_state.py --bundle`, so the bundle stays current without the orchestrator.

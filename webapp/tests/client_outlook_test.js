@@ -56,5 +56,27 @@ test('newOpId: unique, 8+ chars, charset-safe', () => {
   assert.ok(/^[A-Za-z0-9_.:-]{8,64}$/.test(a), a);
 });
 
+test('E-10 (D152) save(): enqueues queue op outlook_save (offline-capable, no direct call), op passes the server validator; D143 replan offer on Training=no', () => {
+  const ApiCore = require('../server/api_core.js');
+  /** @type {Array<{opId:string, type:string, payload:any, createdAt:string}>} */
+  const ops = [];
+  const ctx = {
+    queue: { enqueue: (/** @type {string} */ t, /** @type {any} */ p) => { const op = { opId: 'opq' + (ops.length + 1), type: t, payload: p, createdAt: '2026-11-27T10:00:00Z' }; ops.push(op); return op; } },
+    call: () => Promise.resolve({ ok: true, data: { days: [], baseRev: 0, today: '2026-11-27', enabled: true } }),
+    isoToday: () => '2026-11-27',
+  };
+  const st = T._st;
+  st.sheet = { Date: '2026-11-28', Training: 'no', Gym_ID: '', Time_Budget_Min: 45, Session_Type_Override: '', Note: '', range: false, from: '', to: '' };
+  st.today = '2026-11-27'; st.baseRev = 0; st.saving = false; st.msg = ''; st.err = ''; st.offerReplan = false;
+  TcOutlook.save(ctx, () => {});
+  assert.strictEqual(ops.length, 1, 'one queued op, no direct api_saveOutlook call needed');
+  assert.strictEqual(ops[0].type, 'outlook_save');
+  const v = ApiCore.validateOp({ opId: ops[0].opId, type: ops[0].type, payload: ops[0].payload }, { params: {}, rules: { parseWeight: () => ({ parse: 'ok', num: 0 }) } });
+  assert.ok(v.ok, 'queue op must pass the server validator: ' + JSON.stringify(v));
+  assert.strictEqual(st.offerReplan, true, 'D143: Training=no -> replan offer');
+  assert.ok(st.msg.includes('Plan anpassen'));
+  assert.strictEqual(st.sheet, null, 'sheet closed after enqueue');
+});
+
 if (failed) { console.log('client_outlook: ' + failed + ' FAILED'); process.exit(1); }
 console.log('client_outlook: all ok');

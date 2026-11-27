@@ -47,8 +47,8 @@ var ApiCore = (function () {
     return { tab: pick(p && p.tab, DEEP_TABS), view: pick(p && p.view, DEEP_VIEWS), period: pick(p && p.period, DEEP_PERIODS) };
   }
   var OP_TYPES = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'exercise_reorder', 'session_start',
-    'session_finish', 'session_reopen', 'readiness', 'body_week', 'note', 'new_device_baseline', 'pref_save', 'proposal_decide', 'exercise_free_text'];
-  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week'];
+    'session_finish', 'session_reopen', 'readiness', 'body_week', 'note', 'new_device_baseline', 'pref_save', 'proposal_decide', 'exercise_free_text', 'outlook_save'];
+  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week', 'outlook_save'];
   var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
   var ROLES = ['top', 'backoff', 'work', 'warmup'];
   var CAP_ID = 64, CAP_TEXT = 200, CAP_NOTES = 500;
@@ -134,6 +134,20 @@ var ApiCore = (function () {
       return { ok: true, type: t, p: { sleep: pl.sleep, energy: en === null ? '' : en, flag: pl.flag === true, date: pl.date, sessionId: pl.sessionId || '',
         supersedesId: pl.supersedesId ? safeText(pl.supersedesId, CAP_ID) : '' } };
     }
+    if (t === 'outlook_save') {
+      // E-10 (D139/D152): offline queue op for the outlook editor (like body_week). Shape + formula guard here; the full
+      // day validation (history read-only, weekday caps, known gyms) runs in planBatch via OutlookCore with the live ctx.
+      if (!Array.isArray(pl.days) || pl.days.length < 1 || pl.days.length > 31) return bad('VALIDATION', 'days fehlt oder ist ungültig (1..31 Tage).'); // same cap as OutlookCore maxDays (Api.gs passes 31)
+      /** @type {any[]} */ var days = [];
+      for (var i = 0; i < pl.days.length; i++) {
+        var d = pl.days[i];
+        if (!d || typeof d !== 'object' || typeof d.Date !== 'string') return bad('VALIDATION', 'Tag ' + (i + 1) + ' ungültig.');
+        days.push({ Date: d.Date, Training: d.Training, Gym_ID: d.Gym_ID == null ? '' : String(d.Gym_ID),
+          Time_Budget_Min: d.Time_Budget_Min, Session_Type_Override: d.Session_Type_Override == null ? '' : String(d.Session_Type_Override),
+          Note: safeText(d.Note, 500), Source: d.Source === 'proposal' ? 'proposal' : 'user' });
+      }
+      return { ok: true, type: t, p: { days: days } };
+    }
     // set_log | set_edit | set_skip | set_add
     if (!idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId fehlt.');
     if (!idOk(pl.slotId)) return bad('VALIDATION', 'slotId fehlt.');
@@ -146,7 +160,9 @@ var ApiCore = (function () {
     if (exId === '' && typed === '') return bad('VALIDATION', 'Übung fehlt.');
     var role = pl.role == null ? 'work' : pl.role;
     if (ROLES.indexOf(role) < 0) return bad('VALIDATION', 'Rolle ungültig.');
-    /** @type {Record<string, any>} */ var p = { sessionId: pl.sessionId, slotId: pl.slotId, date: pl.date, setNo: setNo, exerciseId: exId, exerciseTyped: typed || exId, role: role,
+    var eqId = pl.equipmentId == null ? '' : String(pl.equipmentId).trim(); // E-9 (D137): Sets.Equipment_ID, nullable, never inferred server-side
+    if (eqId !== '' && !idOk(eqId)) return bad('VALIDATION', 'equipmentId ungültig.');
+    /** @type {Record<string, any>} */ var p = { sessionId: pl.sessionId, slotId: pl.slotId, date: pl.date, setNo: setNo, exerciseId: exId, exerciseTyped: typed || exId, role: role, equipmentId: eqId,
       exerciseOrder: pl.exerciseOrder == null || pl.exerciseOrder === '' ? '' : intIn(pl.exerciseOrder, 0, 99),
       supersetGroup: safeText(pl.supersetGroup, CAP_ID), round: pl.round == null || pl.round === '' ? '' : intIn(pl.round, 1, 50),
       newDevice: pl.newDevice === true, deviation: pl.deviation === true, notes: safeText(pl.notes, CAP_NOTES),
@@ -207,7 +223,7 @@ var ApiCore = (function () {
    * Replay protection only covers the tail windows Api.gs reads (OpsDedup, Sets, Sessions, Readiness); replays older than those windows are
    * unsupported (queue ops are minutes/days old, not weeks). sessionIds/readinessIds undefined = check skipped (unit tests / legacy callers).
    * @typedef {{opIds: Record<string,string|object>|Map<string,string|object>, naturalKeys?: Iterable<string>, sessionIds?: Iterable<string>, readinessIds?: Iterable<string>, body?: Record<string,any>, bodyFailed?: Record<string,boolean>}} PlanState
-   * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any}} PlanCtx
+   * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any, outlookCore?: any, outlook?: {ctx: {todayIso:string, params:Record<string,any>, knownGyms:string[], sessionTypes:string[], maxDays:number}, rows: any[]}|null}} PlanCtx
    * @typedef {{opId:string, status:'acked'|'duplicate'|'rejected'|'failed', err?:{code:string,msg:string,retryable?:boolean}, stored?:any}} OpResult
    * @param {any[]} ops @param {PlanState} state @param {PlanCtx} ctx
    * @returns {{results:OpResult[], appends:Record<string,any[][]>, updates:Array<{tab:string,keyCol:string,key:string,values:Record<string,any>}>, dedupRows:any[][]}}
@@ -284,7 +300,7 @@ var ApiCore = (function () {
             Set_No: p.setNo, Exercise_Order: p.exerciseOrder, Role: p.role, Status: p.status, Weight_Raw: p.weightRaw, Weight_Kg: p.weightKg,
             Weight_Parse: p.weightParse, Reps: p.reps, RIR: p.rir, RPE: p.rpe, Superset_Group: p.supersetGroup, Round: p.round,
             New_Device: p.newDevice, Deviation: p.deviation, Substitution_Of: p.substitutionOf, Hard_Set: hard, Supersedes_ID: p.supersedesId,
-            Block_Week: p.blockWeek, Notes: p.notes, Import_Flag: p.weightFlag, Written_At: now,
+            Block_Week: p.blockWeek, Notes: p.notes, Import_Flag: p.weightFlag, Written_At: now, Equipment_ID: p.equipmentId || '',
           });
           stored = { rowRef: { tab: 'Sets', id: setId }, computed: { weightParse: p.weightParse, weightKg: p.weightKg === '' ? null : p.weightKg, weightFlag: p.weightFlag || null, hardSet: hard } };
         } else if (t === 'session_start') {
@@ -302,6 +318,34 @@ var ApiCore = (function () {
           }
           updates.push({ tab: 'Sessions', keyCol: 'Session_ID', key: p.sessionId, values: t === 'session_reopen' ? { Status: 'open', Ended_At: '' } : { Status: p.status, Ended_At: now, Session_Min: p.sessionMin, Session_RPE: p.sessionRpe } });
           stored = { rowRef: { tab: 'Sessions', id: p.sessionId } };
+        } else if (t === 'outlook_save') {
+          // E-10 (D139/D152): upsert OutlookDays by Date (update existing, append new, Rev+1 via OutlookCore.applyToRows) + one
+          // ChangeLog audit row. Idempotent by opId (OpsDedup); a retry after a crash finds the Date row and updates instead of appending.
+          var OC = ctx.outlookCore || (/** @type {any} */ (globalThis).OutlookCore) || null; // bundle global OutlookCore.gs
+          var octx = ctx.outlook || null; // {ctx:{todayIso,params,knownGyms,sessionTypes,maxDays}, rows:any[]}
+          if (!OC || !octx || !octx.ctx) { results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: ERR_MSG.INTERNAL, retryable: true } }); return; }
+          var oHeader = ctx.columns.OutlookDays;
+          if (!oHeader || oHeader.indexOf('Date') < 0) { results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: 'OutlookDays-Tab fehlt oder hat keine Spalte Date. Bitte Schema anlegen, dann erneut versuchen.', retryable: true } }); return; }
+          var ov = OC.validateBatch(p.days, octx.ctx);
+          if (!ov.ok) { results.push({ opId: opId, status: 'rejected', err: { code: ov.err.code, msg: ov.err.msg, retryable: false } }); return; }
+          var oplan = OC.applyToRows(oHeader, octx.rows || [], ov.days, now);
+          if (!oplan.ok) { results.push({ opId: opId, status: 'rejected', err: { code: oplan.err.code, msg: oplan.err.msg, retryable: false } }); return; }
+          /** @type {any[]} */ var afterRows = [];
+          oplan.writes.forEach(function (/** @type {{rowIndex:number|null, row:any[]}} */ w) {
+            /** @type {Record<string,any>} */ var obj = {};
+            oHeader.forEach(function (h, j) { obj[h] = w.row[j]; });
+            afterRows.push(obj);
+            if (w.rowIndex === null) add('OutlookDays', obj);
+            else updates.push({ tab: 'OutlookDays', keyCol: 'Date', key: String(obj.Date).slice(0, 10), values: obj });
+          });
+          var replanOffered = ov.days.some(function (/** @type {any} */ d) { return String(d.Training).toLowerCase() === 'no'; }); // D143
+          if (ctx.columns.ChangeLog) add('ChangeLog', {
+            Change_ID: 'CHG_' + String(opId).replace(/[^A-Za-z0-9_.:-]/g, ''), Ts: now, Entity: 'outlook',
+            Entity_ID: ov.days.map(function (/** @type {any} */ d) { return d.Date; }).join(','), Action: 'update',
+            Before_Json: '', After_Json: JSON.stringify({ rows: afterRows, replanOffered: replanOffered }),
+            Source: 'user', Proposal_ID: '', Reason: 'Ausblick gespeichert (Queue, ' + ov.days.length + ' Tage)'
+          });
+          stored = { rowRef: { tab: 'OutlookDays', ids: ov.days.map(function (/** @type {any} */ d) { return d.Date; }) }, replanOffered: replanOffered };
         } else { // readiness
           var code = p.sleep + p.energy + (p.flag ? '!' : '');
           var modifier = { noTopSetIncrease: p.sleep === 'C' || p.energy === 3, dropSetPerExercise: p.sleep === 'C' && p.energy === 3 };
@@ -360,7 +404,7 @@ var ApiCore = (function () {
     return m;
   }
 
-  return { trackDroppedKeys: trackDroppedKeys, sessionStartDates: sessionStartDates, finishedSessionIds: finishedSessionIds, bodyWeekStarts: bodyWeekStarts, ERR_MSG: ERR_MSG, MAX_OPS: MAX_OPS, TYPED_COLUMNS: TYPED_COLUMNS, textColumns: textColumns, OP_TYPES: OP_TYPES, IMPLEMENTED: IMPLEMENTED, envelope: envelope, safeText: safeText, deepLink: deepLink, validateOp: validateOp, planBatch: planBatch, naturalKey: naturalKey, skipKey: skipKey, toRow: toRow };
+  return { trackDroppedKeys: trackDroppedKeys, sessionStartDates: sessionStartDates, finishedSessionIds: finishedSessionIds, bodyWeekStarts: bodyWeekStarts, ERR_MSG: ERR_MSG, MAX_OPS: MAX_OPS, TYPED_COLUMNS: TYPED_COLUMNS, textColumns: textColumns, OP_TYPES: OP_TYPES, IMPLEMENTED: IMPLEMENTED, SESSION_TYPES: SESSION_TYPES, envelope: envelope, safeText: safeText, deepLink: deepLink, validateOp: validateOp, planBatch: planBatch, naturalKey: naturalKey, skipKey: skipKey, toRow: toRow };
 })();
 
 if (typeof module !== 'undefined') module.exports = ApiCore;

@@ -407,6 +407,59 @@ test('FL-08: finishedSessionIds returns only sessions whose status=finished op w
   assert.deepStrictEqual(ApiCore.sessionStartDates([{ opId: 's', type: 'session_start', payload: { sessionId: 'SES1', date: '2026-11-13' } }, { opId: 'x', type: 'session_start', payload: { sessionId: 'B', date: 'bad' } }, null]), { SES1: '2026-11-13' });
 });
 
+test('E-9 (D137): set_log/set_add/set_skip carry equipmentId into Sets.Equipment_ID; invalid id rejected; empty stays empty', () => {
+  const iEq = columns.Sets.indexOf('Equipment_ID');
+  assert.ok(iEq >= 0, 'Sets.Equipment_ID must exist in tabs.json');
+  const a = ApiCore.planBatch([setOp('e1', { equipmentId: 'EQ_gym80_3001' })], emptyState(), ctx);
+  assert.strictEqual(a.results[0].status, 'acked');
+  assert.strictEqual(String(a.appends.Sets[0][iEq]), 'EQ_gym80_3001');
+  const b = ApiCore.planBatch([setOp('e2')], emptyState(), ctx);
+  assert.strictEqual(String(b.appends.Sets[0][iEq]), '', 'no device -> empty cell, never guessed');
+  const c = ApiCore.planBatch([setOp('e5', { equipmentId: 'EQ_x' }, 'set_skip')], emptyState(), ctx);
+  assert.strictEqual(String(c.appends.Sets[0][iEq]), 'EQ_x', 'set_skip carries it too');
+  assert.ok(!ApiCore.validateOp(setOp('e3', { equipmentId: '=EVIL' }), schema).ok, 'formula-like id rejected');
+  assert.ok(!ApiCore.validateOp(setOp('e4', { equipmentId: 'has space' }), schema).ok, 'space rejected');
+  assert.ok(ApiCore.validateOp(setOp('e6', { equipmentId: '' }), schema).ok, 'empty ok');
+});
+
+test('E-10 (D152): queue op outlook_save validates days, appends/updates OutlookDays by Date + ChangeLog row, replanOffered on Training=no, opId-dedup', () => {
+  const OutlookCore = require('../server/outlook_core.js');
+  const day = { Date: '2026-11-28', Training: 'yes', Gym_ID: 'GYM_a', Time_Budget_Min: 45, Session_Type_Override: '', Note: 'x', Source: 'user' };
+  const octx = { ctx: { todayIso: '2026-11-27', params: {}, knownGyms: ['GYM_a'], sessionTypes: ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'], maxDays: 31 }, rows: [] };
+  const ctxO = { columns, schema, nowIso: NOW, outlookCore: OutlookCore, outlook: octx };
+  const iDate = columns.OutlookDays.indexOf('Date');
+  /** @param {string} id @param {any[]} days */
+  const op = (id, days) => ({ opId: id, type: 'outlook_save', createdAt: NOW, payload: { days } });
+  const a = ApiCore.planBatch([op('o1', [day])], emptyState(), ctxO);
+  assert.strictEqual(a.results[0].status, 'acked');
+  assert.strictEqual(a.appends.OutlookDays.length, 1, 'new date -> append');
+  assert.strictEqual(String(a.appends.OutlookDays[0][iDate]), '2026-11-28');
+  assert.strictEqual((a.appends.ChangeLog || []).length, 1, 'audit row');
+  assert.strictEqual(a.results[0].stored.replanOffered, false);
+  // existing date -> update, no append; Training=no -> replanOffered (D143)
+  const ctx2 = { ...ctxO, outlook: { ctx: octx.ctx, rows: [{ Date: '2026-11-28', Training: 'auto', Rev: 3 }] } };
+  const b = ApiCore.planBatch([op('o2', [{ ...day, Training: 'no' }])], emptyState(), ctx2);
+  assert.strictEqual(b.results[0].status, 'acked');
+  assert.ok(!b.appends.OutlookDays || b.appends.OutlookDays.length === 0, 'existing date -> update only');
+  assert.strictEqual(b.updates.length, 1); assert.strictEqual(b.updates[0].tab, 'OutlookDays'); assert.strictEqual(b.updates[0].key, '2026-11-28');
+  assert.strictEqual(b.results[0].stored.replanOffered, true, 'D143: Training=no always offers re-plan');
+  // past day -> rejected (history read-only, D139)
+  const c = ApiCore.planBatch([op('o3', [{ ...day, Date: '2026-11-20' }])], emptyState(), ctxO);
+  assert.strictEqual(c.results[0].status, 'rejected');
+  assert.ok(!c.appends.OutlookDays && !c.updates.length, 'rejected writes nothing');
+  // duplicate opId -> duplicate, no rows
+  const st = emptyState(); st.opIds['o1'] = JSON.stringify({ rowRef: { tab: 'OutlookDays' } });
+  const d = ApiCore.planBatch([op('o1', [day])], st, ctxO);
+  assert.strictEqual(d.results[0].status, 'duplicate');
+  assert.ok(!d.appends.OutlookDays && !d.appends.ChangeLog, 'duplicate writes nothing');
+  // shape validation
+  assert.ok(!ApiCore.validateOp({ opId: 'x1', type: 'outlook_save', payload: {} }, schema).ok);
+  assert.ok(!ApiCore.validateOp({ opId: 'x2', type: 'outlook_save', payload: { days: [] } }, schema).ok);
+  assert.ok(!ApiCore.validateOp({ opId: 'x3', type: 'outlook_save', payload: { days: [{ Date: 5 }] } }, schema).ok);
+  const v = ApiCore.validateOp(op('x4', [{ ...day, Note: '=EVIL' }]), schema);
+  assert.ok(v.ok); assert.strictEqual(v.p.days[0].Note, "'=EVIL", 'note formula-guarded');
+});
+
 test('P43: every column a planned write fills exists in tabs.json (no silently dropped keys); the detector fires on a planted key', () => {
   const full = new Set(Object.values(columns));
   const registered = seenCols.filter((c) => full.has(c));

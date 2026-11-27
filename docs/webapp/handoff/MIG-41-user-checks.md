@@ -47,7 +47,7 @@ User checks (editor, after `node build.mjs`, `clasp push -f`)
 ## Weekly review = Proposals.Kind `report` (D82, user-confirmed 11.11.2026)
 - Open decision 1 above is closed: `weekly_review` writes ONE read-only Proposals row `Kind=report` (Payload = German review + code tables, nothing to apply, no review chain; a number not found in the tables is kept with a blocker warning). Open item 4 is closed for the sources that exist: e1RM per anchor/gym/week (Sets + `Rules.e1rm`), BodyMetrics (last 4 weekly packages), Readiness codes (deload signals). A source without rows is listed in `payload.missing`.
 - LIVE SHEET (import never updates existing tabs, so this is manual): open the live `Proposals` tab -> select column `Kind` (column B, rows 2 to end) -> Data -> Data validation -> edit the list rule -> add `report` to the list (daily_plan, horizon, deload, principle_param, principle_text, principle_logic, exercise_alias, report) -> Save. Without it the append of a report row is rejected or flagged by the sheet.
-- `webapp/schema/kit/Code.gs` embeds tabs.json (SCHEMA_JSON): regenerate with `node schema/build_kit.js` once the other session's uncommitted kit/importCsv changes are committed (not touched here).
+- `webapp/schema/kit/Code.gs` embeds tabs.json (SCHEMA_JSON): regenerate with `node schema/build_kit.js` (the kit/importCsv changes are committed on master since; tree clean 27.11.2026).
 - USER CHECK: enqueue a weekly_review job, run a tick, confirm the Proposals row (Kind report), `Gate_State=none`, and that the Sets/BodyMetrics/Readiness column names read correctly (UNVERIFIED in Apps Script).
 
 ## Decisions 12.11.2026 (user)

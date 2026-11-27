@@ -1551,5 +1551,30 @@ test('E-9 runner: own link -> no hint, New_Device asked as before (checkbox + fl
   assert.strictEqual(L.sharedDeviceHint(devBoot('shared'), 'BENCH', 'gym100'), '', 'free-weight exercise: no device, no hint');
 });
 
+test('E-9 (D137): set_log payload carries equipmentId — history (exerciseDevices) first, then unique gym link (exerciseDevicesAtGym); none -> empty', () => {
+  // INCL has a device in the history (devBoot exerciseDevices) -> that id wins
+  const m = fresh(devBoot('shared'));
+  cell(m.st, 2).weightRaw = '22,5'; tapRir(m.st, 2, 1); assert.ok(L.confirmRow(m.st, 2, m.deps).ok);
+  assert.strictEqual(m.ops[m.ops.length - 1].type, 'set_log');
+  assert.strictEqual(m.ops[m.ops.length - 1].payload.equipmentId, 'EQ_gym80_3001');
+  validateAll(m.ops);
+  // BENCH (free weight, no device anywhere) -> empty string, op still validates
+  const m3 = fresh(devBoot('shared'));
+  cell(m3.st, 0).weightRaw = '65'; tapRir(m3.st, 0, 1); assert.ok(L.confirmRow(m3.st, 0, m3.deps).ok);
+  assert.strictEqual(m3.ops[m3.ops.length - 1].payload.equipmentId, '');
+  validateAll(m3.ops);
+  // no deviceCtx at all -> empty
+  const m4 = fresh(null);
+  cell(m4.st, 2).weightRaw = '22,5'; tapRir(m4.st, 2, 1); assert.ok(L.confirmRow(m4.st, 2, m4.deps).ok);
+  assert.strictEqual(m4.ops[m4.ops.length - 1].payload.equipmentId, '');
+  validateAll(m4.ops);
+  // exerciseDevicesAtGym fallback: no history, but a unique present link at the gym
+  const bootLink = { last: {}, params: PARAMS, deviceCtx: { links: [], catalog: [], exerciseDevices: {}, exerciseDevicesAtGym: { INCL: 'EQ_link_only' }, deviceLast: {} } };
+  const m5 = fresh(bootLink);
+  cell(m5.st, 2).weightRaw = '22,5'; tapRir(m5.st, 2, 1); assert.ok(L.confirmRow(m5.st, 2, m5.deps).ok);
+  assert.strictEqual(m5.ops[m5.ops.length - 1].payload.equipmentId, 'EQ_link_only');
+  validateAll(m5.ops);
+});
+
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');
 });

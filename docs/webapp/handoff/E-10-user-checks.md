@@ -1,6 +1,6 @@
 # E-10 user checks — Outlook editor (Ausblick)
 
-Branch `claude/e-wave1-83082f`, not live. After `clasp push -f` (all `dist/*.gs` together) + new version/deploy:
+Merged into master (77b7f7b) and deployed (@51, BUILD_ID 926a24b44747; current dist rebuilt since). Note: saves now go through the offline queue op `outlook_save` (D152) — the direct `api_saveOutlook` FN below stays for editor checks. Remaining steps are live checks only:
 
 1. **Live-Sheet**: run `createSchema` in the TrainingsApp project — TAB-35 `OutlookDays` must be created with headers
    `Date, Training, Gym_ID, Time_Budget_Min, Session_Type_Override, Note, Source, Updated_At, Rev` (column letters A–I).

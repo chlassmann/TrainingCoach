@@ -269,7 +269,8 @@ function api_deviceContext(gymId) {
     });
     return { data: {
       gymId: gymId, gyms: gyms, links: links, catalog: catalog, manufacturers: DevicesCore.manufacturersOf(cat),
-      exerciseDevices: exerciseDevices, deviceExercises: deviceExercises, deviceLast: deviceLast, deviceGymLoads: deviceGymLoads
+      exerciseDevices: exerciseDevices, exerciseDevicesAtGym: DevicesCore.exerciseDevicesAtGym(exMap, links, catalog, gymId),
+      deviceExercises: deviceExercises, deviceLast: deviceLast, deviceGymLoads: deviceGymLoads
     } };
   }, 'deviceContext');
 }

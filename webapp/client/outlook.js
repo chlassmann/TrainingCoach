@@ -2,8 +2,9 @@
 /**
  * TcOutlook (E-10, D139/D140/D143): per-day outlook editor (TAB-35 OutlookDays) — 21 days as a vertical list grouped by
  * training week (Fr-Do), tap a row -> bottom sheet (Training Ja/Nein/Auto, Gym, Minuten stepper with the weekday hard cap,
- * Notiz), "Mehrere Tage" range mode, save via api_saveOutlook (opId-idempotent, STALE_REV -> reload). A saved "kein Training"
- * day always offers "Plan anpassen" (D143: api_enqueueJob horizon_update). Drafts live in module state, so a re-render keeps them
+ * Notiz), "Mehrere Tage" range mode, save via the offline queue op `outlook_save` (D152; the direct FN api_saveOutlook with
+ * baseRev/STALE_REV stays for user checks). A saved "kein Training" day always offers "Plan anpassen" (D143: api_enqueueJob
+ * horizon_update). Drafts live in module state, so a re-render keeps them
  * (pitfall "Eingabe geht beim Neuzeichnen verloren"). No window.confirm/alert (no-alert eslint). Contract: global TcOutlook.
  */
 /**
@@ -208,39 +209,31 @@ var TcOutlook = (function () {
     return kids[0];
   }
 
-  /** @param {any} ctx @param {() => void} rerender */
+  /**
+   * Save via the offline queue (D152): one `outlook_save` op (opId-idempotent server-side, like body_week), no baseRev on this
+   * path — the queue is last-write-wins per opId. The direct `api_saveOutlook` FN stays for user checks; the app always queues.
+   * D143: a saved "kein Training" day always offers "Plan anpassen" (decided locally from the payload, works offline too).
+   * @param {any} ctx @param {() => void} rerender
+   */
   function save(ctx, rerender) {
     /** @type {Sheet} */ var s = /** @type {any} */ (st.sheet);
     if (!s || st.saving) return;
     var payload = buildSavePayload(s, { range: !!s.range, from: s.from, to: s.to });
     if (!payload.ok) { st.msg = payload.msg; rerender(); return; }
-    st.saving = true; st.msg = ''; rerender();
-    var opId = newOpId();
-    ctx.call('api_saveOutlook', opId, payload.days, st.baseRev).then(function (/** @type {any} */ env) {
-      st.saving = false;
-      if (!env || env.err) {
-        st.sheet = null;
-        if (env && env.err && env.err.code === 'STALE_REV') { st.msg = 'Der Ausblick wurde inzwischen geändert — neu geladen.'; load(ctx); }
-        else st.err = (env && env.err && env.err.msg) || 'Speichern fehlgeschlagen.';
-        rerender();
-        return;
-      }
-      st.baseRev = env.data.baseRev;
-      st.sheet = null;
-      st.err = '';
-      st.msg = 'Gespeichert (' + env.data.saved + ' Tag' + (env.data.saved === 1 ? '' : 'e') + ').';
-      if (env.data.capacity && env.data.capacity.changed) {
-        var w = (env.data.capacity.weeks || []).filter(function (/** @type {any} */ x) { return x.sessionsBefore !== x.sessionsAfter || x.minutesBefore !== x.minutesAfter; })[0];
-        if (w) st.msg += ' Woche ab ' + w.weekStart + ': ' + w.sessionsAfter + ' statt ' + w.sessionsBefore + ' Einheiten, ' + w.minutesAfter + ' statt ' + w.minutesBefore + ' Min.';
-      }
-      if (env.data.replanOffered) {
-        st.msg += ' „Plan anpassen“ möglich.';
-        st.offerReplan = true;
-        st.replanOpId = 'replan_' + Date.now().toString(36);
-      } else st.offerReplan = false;
-      load(ctx, true);
-      rerender();
-    }).catch(function () { st.saving = false; st.err = 'Keine Verbindung — Entwurf bleibt erhalten.'; rerender(); });
+    if (!ctx.queue || typeof ctx.queue.enqueue !== 'function') { st.err = 'Warteschlange nicht verfügbar.'; rerender(); return; }
+    var op = ctx.queue.enqueue('outlook_save', { days: payload.days });
+    st.saving = false;
+    st.sheet = null;
+    st.err = '';
+    st.msg = 'Gespeichert (' + payload.days.length + ' Tag' + (payload.days.length === 1 ? '' : 'e') + ') — wird übertragen.';
+    if (payload.days.some(function (d) { return String(d.Training).toLowerCase() === 'no'; })) { // D143
+      st.msg += ' „Plan anpassen“ möglich.';
+      st.offerReplan = true;
+      st.replanOpId = 'replan_' + Date.now().toString(36);
+    } else st.offerReplan = false;
+    load(ctx, true); // refresh baseRev/list; queued op syncs in the background
+    rerender();
+    return op;
   }
 
   /** @param {any} ctx @param {boolean=} keepMsg */

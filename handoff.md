@@ -10,7 +10,7 @@
 
 # Handoff web app (10.11.2026, on master, nothing pushed)
 
-## Update 26.11.2026 (Gemini-feedback round, uncommitted; parallel session touches proposal_core/Api_proposals/Api.gs/screens.js — do not clobber)
+## Update 26.11.2026 (Gemini-feedback round; committed since — working tree clean, D148-D150 on master)
 
 Built from the Gemini performance review (see `gemini-handoff/`), decisions D148-D150:
 

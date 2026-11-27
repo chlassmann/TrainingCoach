@@ -1,6 +1,6 @@
 # Handoff: E implementation (features 2.2, 6, 7, 8, 9, 10) — takeover in a separate environment
 
-Paused 15.11.2026 by the user. Specs approved, wave 1 step 0 built (not reviewed clean), everything else open.
+Paused 15.11.2026 by the user. **HISTORICAL since 23.11.2026: everything below is merged into master (merge 77b7f7b, Deploy @51; follow-ups D148-D153 since) — kept for context only.**
 
 ## Live state (never copy hashes into this file)
 Run `python -I tools/handoff_state.py` — it prints master, every tracked branch (merged yes/no, ahead/behind, last commit) and uncommitted files. Branch heads, merge status and the bundle come from git, not from this text. Test `TestHandoffStaysCurrent` fails if this file carries commit hashes.

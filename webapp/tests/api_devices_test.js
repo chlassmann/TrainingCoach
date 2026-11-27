@@ -271,6 +271,37 @@ test('DevicesCore.exerciseDevicesFromSets: newest row per exercise wins, skipped
   assert.strictEqual(de['EQ_b'], 'EX_db_press');
 });
 
+test('DevicesCore.exerciseDevicesAtGym: unique present link whose catalogue Equipment_Type matches the exercise wins; ambiguous/absent -> empty (no guessing)', () => {
+  const exMap = {
+    EX_cable: { Equipment_Type: 'cable', Gym_Bound: true },
+    EX_db: { Equipment_Type: 'dumbbell', Gym_Bound: false },
+    EX_unknown_type: { Equipment_Type: '', Gym_Bound: true },
+  };
+  const catalog = [
+    { equipmentId: 'EQ_cable1', equipmentType: 'cable' },
+    { equipmentId: 'EQ_db1', equipmentType: 'dumbbell' },
+    { equipmentId: 'EQ_cable2', equipmentType: 'cable' },
+    { equipmentId: 'EQ_off', equipmentType: 'cable' },
+  ];
+  const links = [
+    DevicesCore.linkView({ Gym_Item_ID: 'GI_1', Gym_ID: 'GYM_a', Equipment_ID: 'EQ_cable1', Present: 'yes', Load_Share: 'own' }),
+    DevicesCore.linkView({ Gym_Item_ID: 'GI_2', Gym_ID: 'GYM_a', Equipment_ID: 'EQ_db1', Present: 'yes', Load_Share: 'shared' }),
+    DevicesCore.linkView({ Gym_Item_ID: 'GI_3', Gym_ID: 'GYM_a', Equipment_ID: 'EQ_cable2', Present: 'no', Load_Share: 'own' }), // not present -> ignored
+    DevicesCore.linkView({ Gym_Item_ID: 'GI_4', Gym_ID: 'GYM_b', Equipment_ID: 'EQ_cable1', Present: 'yes', Load_Share: 'shared' }), // other gym -> ignored here
+  ];
+  const m = DevicesCore.exerciseDevicesAtGym(exMap, links, catalog, 'GYM_a');
+  assert.strictEqual(m['EX_cable'], 'EQ_cable1', 'exactly one present cable at GYM_a (EQ_cable2 is Present=no)');
+  assert.strictEqual(m['EX_db'], 'EQ_db1', 'dumbbell link matches too (id is written, sharing stays always-shared in lastLoad)');
+  assert.strictEqual(m['EX_unknown_type'], undefined, 'exercise without Equipment_Type never gets a device');
+  assert.deepStrictEqual(DevicesCore.exerciseDevicesAtGym(exMap, links, catalog, 'GYM_c'), {}, 'gym without links -> empty map');
+  // ambiguous: two present cables -> no guess
+  const links2 = links.concat([DevicesCore.linkView({ Gym_Item_ID: 'GI_5', Gym_ID: 'GYM_a', Equipment_ID: 'EQ_cable2', Present: 'yes', Load_Share: 'own' })]);
+  assert.strictEqual(DevicesCore.exerciseDevicesAtGym(exMap, links2, catalog, 'GYM_a')['EX_cable'], undefined, 'two present cables -> ambiguous -> no entry');
+  // link to a catalogue row that is missing -> ignored
+  const links3 = [DevicesCore.linkView({ Gym_Item_ID: 'GI_6', Gym_ID: 'GYM_a', Equipment_ID: 'EQ_missing', Present: 'yes', Load_Share: 'own' })];
+  assert.strictEqual(DevicesCore.exerciseDevicesAtGym(exMap, links3, catalog, 'GYM_a')['EX_cable'], undefined, 'unknown catalogue entry -> no guess');
+});
+
 test('DevicesCore.linkedGyms + sharedLinkInfo: present=yes distinct gyms; sharedHere only when the current gym is shared; otherSharedGyms excludes own', () => {
   const links = [
     DevicesCore.linkView({ Gym_Item_ID: 'GI_a', Gym_ID: 'GYM_elz', Equipment_ID: 'EQ_a', Present: 'yes', Load_Share: 'shared' }),

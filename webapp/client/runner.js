@@ -545,16 +545,20 @@ var TcRunner = (function () {
     return { blocked: false, lines: [] };
   }
 
-  /** @param {State} st @param {Exercise} ex @param {number} pi @param {Row} row @param {Cell} _cell @param {number} _exIdx @param {Deps} _deps @returns {Record<string,any>} common payload for the set ops */
-  function payloadFor(st, ex, pi, row, _cell, _exIdx, _deps) {
+  /** @param {State} st @param {Exercise} ex @param {number} pi @param {Row} row @param {Cell} _cell @param {number} _exIdx @param {Deps} deps @returns {Record<string,any>} common payload for the set ops */
+  function payloadFor(st, ex, pi, row, _cell, _exIdx, deps) {
     var part = ex.parts[pi];
     var noteBits = [];
     if (!part.exerciseId) noteBits.push('unmapped');
     if (ex.note) noteBits.push(ex.note);
+    // E-9 (D137): the device actually used — newest Sets row for this exercise wins, else the unique present link at the session gym; never guessed
+    var dc = deps && deps.boot && deps.boot.deviceCtx;
+    var eq = '';
+    if (dc && part.exerciseId) eq = String((dc.exerciseDevices || {})[part.exerciseId] || (dc.exerciseDevicesAtGym || {})[part.exerciseId] || '');
     /** @type {Record<string,any>} */
     var p = { sessionId: st.sessionId, slotId: part.slotId, date: st.date, setNo: row.no, exerciseId: part.exerciseId, exerciseTyped: part.name, role: row.role,
       exerciseOrder: orderOf(st, ex), supersetGroup: ex.kind === 'superset' ? ex.group : '', round: ex.kind === 'superset' ? row.no : '',
-      newDevice: part.newDevice, deviation: false, notes: noteBits.join('; '), substitutionOf: part.substitutionOf || '', blockWeek: st.blockWeek };
+      newDevice: part.newDevice, deviation: false, notes: noteBits.join('; '), substitutionOf: part.substitutionOf || '', blockWeek: st.blockWeek, equipmentId: eq };
     return p;
   }
   /** Raw string + client-parsed value (the server parses again and is authoritative). @param {string} raw @param {Deps} deps @returns {{weightRaw:string, weightKg:number|string, weightParse:string}} */

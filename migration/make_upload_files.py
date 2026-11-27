@@ -35,8 +35,26 @@ def bodymetrics_headers():
     return "\t".join(cols[cols.index("Op_ID") + 1:]) + "\n"
 
 
+def config_phase_e():
+    """Phase E Config keys (E-7/E-8/E-10) + safety_keywords: Key, Value, Type, Description — paste as new rows into the Config
+    tab (the import never updates existing rows, so already-set keys are untouched). Defaults mirror settings_core TRIGGER_KEYS;
+    safety_keywords is the Config shape {stems_substring, stems_boundary, phrases} (rules/safetyGate.js keywordHit)."""
+    rows = [
+        ("research_enabled", "FALSE", "bool", "Recherche-Job monatlich (E-8 Trigger)"),
+        ("research_day", "1", "int", "Recherche am Monatstag 1-31"),
+        ("plan_check_scopes", '["consistency","sense","rule_conformity"]', "json", "Umfang der Plan-Pruefung (AG-03)"),
+        ("post_review_enabled", "FALSE", "bool", "Nach-Einheit-Review (E-7/D133); TRUE setzt den post_review-Job nach jeder Einheit frei"),
+        ("post_review_notify", "banner+mail", "text", "Review-Benachrichtigung (E-7/D141); mail braucht den script.send_mail-Scope"),
+        ("loadcheck_llm", "FALSE", "bool", "Last-Check mit LLM-Erklaerung (E-6/D132); FALSE = nur deterministische Regel, 0 EUR"),
+        ("review_reminder", "TRUE", "bool", "Wochenreview-Erinnerung"),
+        ("outlook_enabled", "TRUE", "bool", "Ausblick-Editor speichern erlaubt (E-10/D139)"),
+        ("safety_keywords", '{"stems_substring":["schmerz","stechend"],"stems_boundary":["zieh","brenn","kribbel","taub"],"phrases":["schmerzen in der brust"]}', "json", "Safety-Gate Keywords (JSON); Ausgangsliste, vom User pruefen/ergaenzen"),
+    ]
+    return "Key\tValue\tType\tDescription\n" + "".join("\t".join(r) + "\n" for r in rows)
+
+
 FILES = {"exercises_movement_pattern.tsv": exercises_movement_pattern, "plansessions_cue.tsv": plansessions_cue,
-         "bodymetrics_headers_Q1.tsv": bodymetrics_headers}
+         "bodymetrics_headers_Q1.tsv": bodymetrics_headers, "config_phase_e.tsv": config_phase_e}
 
 if __name__ == "__main__":
     UPLOAD.mkdir(parents=True, exist_ok=True)

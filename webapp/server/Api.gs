@@ -66,6 +66,7 @@ function Api_batchWriteImpl_(ops, clientVersion) {
     var finished = [], startDates = {}, out;
     try {
       var tabs = ['Sets', 'Sessions', 'Readiness', 'OpsDedup', 'BodyMetrics'];
+      if (ops.some(function (op) { return op && op.type === 'outlook_save'; })) tabs.push('OutlookDays', 'ChangeLog'); // E-10 queue op: read only when needed (test sheets may lack the tabs)
       var columns = {};
       tabs.forEach(function (n) { columns[n] = Api_header_(Api_sheet_(ss, n)); });
       var state = {
@@ -74,12 +75,17 @@ function Api_batchWriteImpl_(ops, clientVersion) {
         sessionIds: Api_columnTail_(Api_sheet_(ss, 'Sessions'), columns.Sessions, 'Session_ID', API_SESSIONS_WINDOW_ROWS),
         readinessIds: Api_columnTail_(Api_sheet_(ss, 'Readiness'), columns.Readiness, 'Readiness_ID', API_READINESS_DEDUP_ROWS)
       };
+      if (ops.some(function (op) { return op && op.type === 'outlook_save'; })) { // E-10 queue op: existing rows for the by-Date upsert (read inside the lock, like the body weeks)
+        state.outlook = { rows: ApiJobs_readTable_(Api_sheet_(ss, 'OutlookDays'), 800).rows };
+      }
       state.body = {};
       state.bodyFailed = {};
       ApiCore.bodyWeekStarts(ops, Rules.weekOf).forEach(function (ws) { // body_week needs the current/previous week rows; a failed read leaves the week unset and only that op is rejected
         try { state.body[ws] = ApiScreens_bodyState_(ss, ws); } catch (e) { state.bodyFailed[ws] = true; Api_log_('WARN', 'batchWrite', 'bodyState read failed: ' + String(e), { weekStart: ws }); }
       });
-      var plan = ApiCore.planBatch(ops, state, { columns: columns, schema: schema, nowIso: new Date().toISOString(), screensCore: ScreensCore });
+      var plan = ApiCore.planBatch(ops, state, { columns: columns, schema: schema, nowIso: new Date().toISOString(), screensCore: ScreensCore,
+        outlookCore: typeof OutlookCore !== 'undefined' ? OutlookCore : null, // E-10 queue op outlook_save (D152)
+        outlook: state.outlook ? { ctx: { todayIso: ApiJobs_todayIso_(), params: schema.params, knownGyms: ApiOut_gyms_(ss), sessionTypes: ApiCore.SESSION_TYPES, maxDays: 31 }, rows: state.outlook.rows } : null });
       var wrote = false;
       Object.keys(plan.appends).forEach(function (tab) { // data first, then OpsDedup: a crash in between is healed by natural key / opId retry
         var rows = plan.appends[tab];
@@ -219,7 +225,8 @@ function Api_applyUpdate_(sh, header, u) {
   var kc = header.indexOf(u.keyCol) + 1;
   var col = sh.getRange(2, kc, lr - 1, 1).getValues();
   for (var i = 0; i < col.length; i++) {
-    if (String(col[i][0]) === u.key) {
+    var cellVal = String(ApiJobs_cell_(col[i][0])); // cell_: Date cells arrive as Date objects -> full ISO timestamp, keys are date-only (OutlookDays.Date)
+    if (cellVal === u.key || (/^\d{4}-\d{2}-\d{2}T/.test(cellVal) && cellVal.slice(0, 10) === String(u.key).slice(0, 10))) {
       Object.keys(u.values).forEach(function (k) {
         var c = header.indexOf(k) + 1;
         if (c > 0) sh.getRange(i + 2, c).setValue(u.values[k]);
