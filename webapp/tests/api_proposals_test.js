@@ -65,7 +65,7 @@ function harness(proposals, prefs, horizon) {
   const call = (id, decision, rev) => vm.runInContext('api_decideProposal("op-12345678","' + id + '","' + decision + '",' + JSON.stringify(rev) + ')', c);
   /** @param {string} tab @returns {any[]} */
   const rows = (tab) => sheets[tab].data.slice(1).map((/** @type {any[]} */ r) => Object.fromEntries(headerOf(tab).map((h, i) => [h, r[i]])));
-  return { call, rows, state, sheets };
+  return { call, rows, state, sheets, c };
 }
 
 const PREF_PAYLOAD = { rule: { Priority: 'soft', Scope_Type: 'exercise', Scope_Value: 'Seitheben', Rule_Type: 'note', Rule_Json: { x: 1 }, Text_DE: 'Test' } };
@@ -174,6 +174,62 @@ test('reviewer reject stored in Validation_Json: a direct api_decideProposal acc
   assert.strictEqual(env.err && env.err.code, 'VALIDATION');
   assert.deepStrictEqual([h.rows('Preferences').length, h.rows('ChangeLog').length, h.rows('Proposals')[0].Status], [0, 0, 'pending']);
   assert.strictEqual(h.call('PR_R1', 'decline', 1).ok, true, 'decline still works');
+});
+
+test('api_createExercise with aliasFor: new mapped exercise + ExerciseMuscle row + the unmapped row gets mapped to it (regression: ctx.exercises must see the new row before applyExerciseAlias re-validates)', () => {
+  const h = harness([]);
+  h.sheets['Exercises'] = fakeSheet(headerOf('Exercises'));
+  h.sheets['ExerciseAlias'] = fakeSheet(headerOf('ExerciseAlias'));
+  h.sheets['ExerciseMuscle'] = fakeSheet(headerOf('ExerciseMuscle'));
+  /** @param {string} tab @param {any[]} rs */
+  const seed2 = (tab, rs) => rs.forEach((r) => h.sheets[tab].data.push(headerOf(tab).map((hh) => (r[hh] === undefined ? '' : r[hh]))));
+  seed2('Exercises', [
+    { Exercise_ID: 'EX_cat', Name_DE: 'Katalogübung', Mapping_Status: 'mapped' },
+    { Exercise_ID: 'EX_unm', Typed_As: 'Seitheben Maschine', Mapping_Status: 'unmapped', Mapping_Candidate: 'EX_cat', Rev: '1' }
+  ]);
+  const env = vm.runInContext('api_createExercise("op-12345678","Kabel-Seitheben stehend","Back","EX_unm")', h.c);
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  const exId = env.data.exerciseId;
+  assert.ok(/^EX/.test(exId), 'new id from the factory');
+  const exs = h.rows('Exercises');
+  assert.strictEqual(exs.length, 3, 'catalogue + unmapped + new');
+  const created = exs.find((/** @type {any} */ r) => r.Exercise_ID === exId);
+  assert.deepStrictEqual([created.Mapping_Status, created.Created_By, created.Name_DE], ['mapped', 'user', 'Kabel-Seitheben stehend']);
+  assert.strictEqual(h.rows('ExerciseMuscle').length, 1);
+  assert.strictEqual(h.rows('ExerciseMuscle')[0].Muscle, 'Back');
+  const mapped = exs.find((/** @type {any} */ r) => r.Exercise_ID === 'EX_unm');
+  assert.strictEqual(mapped.Mapping_Status, 'mapped', 'unmapped row is mapped to the new exercise');
+  assert.strictEqual(mapped.Mapping_Candidate, exId);
+  assert.strictEqual(h.rows('ExerciseAlias').length, 1, 'alias row appended');
+  assert.strictEqual(env.data.aliased, 'EX_unm');
+});
+
+test('api_assignExercise: plan-side unmapped id is mapped onto the unmapped Exercises row (regression e8299b5)', () => {
+  const h = harness([]);
+  h.sheets['Exercises'] = fakeSheet(headerOf('Exercises'));
+  h.sheets['ExerciseAlias'] = fakeSheet(headerOf('ExerciseAlias'));
+  /** @param {string} tab @param {any[]} rs */
+  const seed2 = (tab, rs) => rs.forEach((r) => h.sheets[tab].data.push(headerOf(tab).map((hh) => (r[hh] === undefined ? '' : r[hh]))));
+  seed2('Exercises', [
+    { Exercise_ID: 'EX_cat', Name_DE: 'Katalogübung', Mapping_Status: 'mapped' },
+    { Exercise_ID: 'EX_unm', Typed_As: 'EX_plan_side_id', Mapping_Status: 'unmapped', Mapping_Candidate: 'EX_cat', Rev: '1' }
+  ]);
+  const env = vm.runInContext('api_assignExercise("op-12345678","EX_plan_side_id","EX_cat")', h.c);
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  const mapped = h.rows('Exercises').find((/** @type {any} */ r) => r.Exercise_ID === 'EX_unm');
+  assert.strictEqual(mapped.Mapping_Status, 'mapped');
+  assert.strictEqual(mapped.Mapping_Candidate, 'EX_cat');
+});
+
+test('api_exerciseOptions: only mapped exercises, plus muscle groups', () => {
+  const h = harness([]);
+  h.sheets['Exercises'] = fakeSheet(headerOf('Exercises'));
+  h.sheets['Exercises'].data.push(headerOf('Exercises').map((hh) => ({ Exercise_ID: 'EX_cat', Name_DE: 'Katalogübung', Mapping_Status: 'mapped' }[hh] === undefined ? '' : { Exercise_ID: 'EX_cat', Name_DE: 'Katalogübung', Mapping_Status: 'mapped' }[hh])));
+  h.sheets['Exercises'].data.push(headerOf('Exercises').map((hh) => ({ Exercise_ID: 'EX_unm', Mapping_Status: 'unmapped' }[hh] === undefined ? '' : { Exercise_ID: 'EX_unm', Mapping_Status: 'unmapped' }[hh])));
+  const env = vm.runInContext('api_exerciseOptions()', h.c);
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  assert.deepStrictEqual(env.data.options.map((/** @type {any} */ o) => o.id), ['EX_cat'], 'unmapped rows are not assignable');
+  assert.deepStrictEqual(env.data.muscles.map((/** @type {any} */ m) => m.id), ['Back', 'Chest', 'Calves']);
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

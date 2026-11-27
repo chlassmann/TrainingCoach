@@ -45,10 +45,10 @@ class HealthRepository(context: Context) {
      */
     suspend fun readDays(since: Instant, until: Instant): List<DayData> {
         val firstDay = since.atZone(zone).toLocalDate()
-        val lastDay = until.atZone(zone).toLocalDate()
         val out = mutableListOf<DayData>()
         var day = firstDay
-        while (!day.isAfter(lastDay)) {
+        // include every local day that has already started before `until` (until = midnight excludes that new day)
+        while (day.atStartOfDay(zone).toInstant().isBefore(until)) {
             val dayStart = day.atStartOfDay(zone).toInstant()
             val dayEnd = day.plusDays(1).atStartOfDay(zone).toInstant()
             // sleep window: previous day 18:00 -> this day 15:00 (clipped to the requested window)

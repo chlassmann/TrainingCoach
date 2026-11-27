@@ -214,7 +214,7 @@ var ProposalCore = (function () {
         Date: String(s.date), Session_Type: String(s.type), Gym_ID: safeText(s.gym || '', 64), Horizon_ID: '',
         Pos: i + 1, Exercise_ID: exId, Sets: sets,
         Superset_Group: safeText(r.superset_with || '', 24), Rep_Min: repParts[0] ? safeText(repParts[0], 12) : '', Rep_Max: repParts[1] ? safeText(repParts[1], 12) : (repParts[0] ? safeText(repParts[0], 12) : ''),
-        Structure: 'straight', Target_RIR: safeText(r.target_rir || '', 8), Rest_s: Number(r.rest_s) || 0,
+        Structure: 'straight', Target_RIR: safeText(r.target_rir || '', 8), Rest_s: Math.min(600, Math.max(0, Number(r.rest_s) || 0)),
         Notes: safeText((r.role ? r.role + ': ' : '') + (r.note || ''), 160), Cue: ''
       };
       writes.push({ tab: 'PlanSessions', mode: 'append', row: row });
@@ -302,7 +302,8 @@ var ProposalCore = (function () {
     /** @type {any} */ var payload;
     try { payload = JSON.parse(String(row.Payload_Json || '{}')) || {}; } catch { payload = {}; }
     /** @type {any} */ var v; try { v = JSON.parse(String(row.Validation_Json || '{}')); } catch { v = null; }
-    var applicable = kind === 'preference' || kind === 'review_finding' || kind === 'daily_plan' || (kind === 'horizon' && Array.isArray(payload.changes)) ||
+    var planOk = Array.isArray(payload.sessions) && !!payload.sessions[0] && isIsoDate(payload.sessions[0].date) && Array.isArray(payload.sessions[0].rows) && !!payload.sessions[0].rows.length;
+    var applicable = kind === 'preference' || kind === 'review_finding' || (kind === 'daily_plan' && planOk) || (kind === 'horizon' && Array.isArray(payload.changes)) ||
       (kind === 'exercise_alias' && !!payload && typeof payload.exerciseId === 'string' && !!payload.exerciseId.trim() && typeof payload.candidateId === 'string' && !!payload.candidateId.trim() && payload.candidateId !== payload.exerciseId); // D151 + D-plan accept
     var offered = !(v && v.review && (String(v.review.verdict) === 'reject' || v.review.offered === false)); // mirrors decide(): a reviewer reject never offers accept
     if (applicable) return (v && v.passed === false) || !offered ? ['defer', 'decline'] : ['accept', 'defer', 'decline'];

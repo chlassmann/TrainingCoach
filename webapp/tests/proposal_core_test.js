@@ -266,6 +266,7 @@ test('decisionsFor: what the inbox may offer (report none; applicable kinds all 
   assert.deepStrictEqual(d('horizon', { changes: [] }), ['accept', 'defer', 'decline']);
   assert.deepStrictEqual(d('horizon', { scope: 'horizon' }), ['decline']);
   assert.deepStrictEqual(d('daily_plan', planPayload), ['accept', 'defer', 'decline'], 'D-plan: a plan draft is acceptable');
+  assert.deepStrictEqual(d('daily_plan', {}), ['decline'], 'D-plan: no session payload = nothing to accept (consistent with decide, never a button that ends in VALIDATION)');
   assert.deepStrictEqual(d('daily_plan', planPayload, { Validation_Json: '{"passed":false}' }), ['defer', 'decline'], 'D-plan: failed validation never offers accept');
   assert.deepStrictEqual(d('session_edit', {}), ['defer', 'decline']);
   assert.deepStrictEqual(d('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable', alias: 'Seitheben Maschine' }), ['accept', 'defer', 'decline'], 'D149: a mapping with both ids is acceptable');

@@ -148,6 +148,8 @@ function api_createExercise(opId, name, muscle, aliasFor) {
       ];
       var aliased = '';
       if (aliasFor) {
+        // the new exercise must be visible to applyExerciseAlias's re-validation: ctx.exercises was read BEFORE the append
+        ctx.exercises = (ctx.exercises || []).concat([{ Exercise_ID: exId, Name_DE: nm, Mapping_Status: 'mapped', Rev: 1 }]);
         var res = ProposalCore.applyExerciseAlias({ exerciseId: String(aliasFor), candidateId: exId }, ctx, { nowIso: nowIso }, 'create-' + String(opId));
         if (res.err) return { err: res.err };
         res.writes.forEach(function (/** @type {any} */ w) { writes.push(w); });
@@ -161,7 +163,7 @@ function api_createExercise(opId, name, muscle, aliasFor) {
     if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };
     if (out.err) return { err: out.err };
     if (out.bump) Api_bumpVersion_(); // exercise map changed: the next bootstrap must not serve the cached payload
-    Api_log_('INFO', 'createExercise', nm + ' [' + String(muscle) + ']' + (aliasFor ? ' -> alias ' + String(aliasFor) : ''), { exerciseId: String(name) });
+    Api_log_('INFO', 'createExercise', nm + ' [' + String(muscle) + ']' + (aliasFor ? ' -> alias ' + String(aliasFor) : ''), { exerciseId: String(out.data && out.data.exerciseId || '') });
     return { data: out.data };
   }, 'createExercise');
 }
