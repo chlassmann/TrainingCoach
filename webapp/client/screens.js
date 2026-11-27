@@ -762,7 +762,7 @@ var TcScreens = (function () {
                   note(String(w.text || ''), 'var(--warn)'),
                   h('select', { 'aria-label': 'Katalogübung für ' + exId, style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;max-width:260px;', onchange: function (/** @type {any} */ ev) { (st.assignSel || (st.assignSel = {}))[exId] = String(ev && ev.target ? ev.target.value : ''); } },
                     [h('option', { value: '', selected: sel === '' ? true : null }, '– Katalog wählen –')].concat((st.exerciseOptions || []).map(function (/** @type {any} */ o) { return h('option', { value: String(o.id), selected: sel === String(o.id) ? true : null }, String(o.name) + ' (' + String(o.id) + ')'); }))),
-                  h('button', { type: 'button', style: BTN, disabled: st.assignBusy ? true : null, 'aria-label': 'Zuordnen: ' + exId, onclick: function () { assignExercise(exId, sel || ''); } }, 'Zuordnen'),
+                  h('button', { type: 'button', style: BTN, disabled: st.assignBusy ? true : null, 'aria-label': 'Zuordnen: ' + exId, onclick: function () { assignExercise(exId, (st.assignSel || {})[exId] || ''); } }, 'Zuordnen'),
                   h('button', { type: 'button', style: BTN, 'aria-label': 'Neue Übung anlegen: ' + exId, onclick: function () { nw.open = !nw.open; render(); } }, nw.open ? 'Abbrechen' : 'Neu anlegen …')
                 ]),
                 newForm
@@ -1596,7 +1596,7 @@ var TcScreens = (function () {
       var sy = w && typeof w.scrollY === 'number' ? w.scrollY : 0; // keep the scroll position across the full re-render (no jump to top)
       while (root.firstChild) root.removeChild(root.firstChild);
       var body = st.tab === 'woche' ? renderWoche() : st.tab === 'ausblick' ? renderAusblick() : st.tab === 'koerper' ? renderKoerper() : st.tab === 'einst' ? renderEinst() : external ? [] : renderHeute();
-      if (external) { body.forEach(function (n) { root.appendChild(n); }); refocusDevSearch(); return; }
+      if (external) { body.forEach(function (n) { root.appendChild(n); }); refocusDevSearch(); if (w && w.scrollTo) { try { w.scrollTo(0, sy); } catch { /* fake DOM */ } } return; }
       var bar = h('nav', { 'aria-label': 'Bereiche', style: 'position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--ln);z-index:50;' },
         TABS.map(function (t) {
           var on = t[0] === st.tab;
@@ -1606,8 +1606,8 @@ var TcScreens = (function () {
       root.appendChild(h('div', { style: 'padding-bottom:72px;' }, body));
       root.appendChild(bar);
       if (st.decideLast) root.appendChild(h('div', { role: 'status', id: 'tc-toast', style: 'position:fixed;left:8px;right:8px;bottom:64px;z-index:60;background:var(--card);color:var(--ink);border:1.5px solid var(--info);border-radius:10px;padding:10px 12px;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.35);' }, st.decideLast));
-      if (w && w.scrollTo) { try { w.scrollTo(0, sy); } catch { /* fake DOM in tests */ } }
       refocusDevSearch();
+      if (w && w.scrollTo) { try { w.scrollTo(0, sy); } catch { /* fake DOM in tests */ } } // AFTER refocus: a focus() call would scroll again
     }
     /** E-9: the device-picker search keeps its focus across the re-render its own oninput triggers. */
     function refocusDevSearch() {
