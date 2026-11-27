@@ -36,7 +36,7 @@ data class DayData(
  * only drops that field, never the whole sync.
  */
 class HealthRepository(context: Context) {
-    private val client = HealthConnectClient.getOrCreate(context)
+    private val client by lazy { HealthConnectClient.getOrCreate(context) }
     private val zone: ZoneId = ZoneId.systemDefault()
 
     /**

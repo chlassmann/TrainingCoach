@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,73 +22,75 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.trainingcoach.healthsync.SyncPrefs.lastStatus
-import com.trainingcoach.healthsync.SyncPrefs.lastSyncIso
-import com.trainingcoach.healthsync.SyncPrefs.saveConfig
-import com.trainingcoach.healthsync.SyncPrefs.secret
-import com.trainingcoach.healthsync.SyncPrefs.serverUrl
-import com.trainingcoach.healthsync.SyncPrefs.setStatus
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+
+    private val viewModel: MainViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SyncScheduler.scheduleDaily(applicationContext)
-        setContent { SyncApp() }
+        setContent { SyncApp(viewModel) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.checkPermissions()
     }
 
     @Composable
-    private fun SyncApp() {
-        val scope = rememberCoroutineScope()
-        var url by remember { mutableStateOf("") }
-        var secret by remember { mutableStateOf("") }
-        var loaded by remember { mutableStateOf(false) }
-        var permissionsGranted by remember { mutableStateOf<Boolean?>(null) }
-        val status by applicationContext.lastStatus.collectAsStateWithLifecycle("")
-        val lastSync by applicationContext.lastSyncIso.collectAsStateWithLifecycle("")
+    private fun SyncApp(viewModel: MainViewModel) {
+        val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+        val permissionsGranted by viewModel.permissionsGranted.collectAsStateWithLifecycle()
+
+        var urlInput by remember(uiState.serverUrl) { mutableStateOf(uiState.serverUrl) }
+        var secretInput by remember(uiState.secret) { mutableStateOf(uiState.secret) }
 
         LaunchedEffect(Unit) {
-            url = applicationContext.serverUrl.first()
-            secret = applicationContext.secret.first()
-            permissionsGranted = checkPermissions()
-            loaded = true
+            viewModel.checkPermissions()
         }
 
         // Health-Connect-Permissions laufen über den PermissionController (eigene Berechtigungsseite in der
         // Health-Connect-App); das generische RequestMultiplePermissions kann diese Permissions nicht erteilen.
         val permissionLauncher = rememberLauncherForActivityResult(
             PermissionController.createRequestPermissionResultContract()
-        ) { granted -> permissionsGranted = SyncWorker.REQUIRED_PERMISSIONS.all { it in granted } }
+        ) { granted -> viewModel.onPermissionsResult(granted) }
 
         MaterialTheme {
             Column(
-                modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp)
+                    .verticalScroll(rememberScrollState())
             ) {
                 Text("Training Coach — Health Sync", style = MaterialTheme.typography.headlineSmall)
                 Spacer(Modifier.height(12.dp))
 
                 OutlinedTextField(
-                    value = url, onValueChange = { url = it }, enabled = loaded,
-                    label = { Text("Server-URL (…/exec)") }, modifier = Modifier.fillMaxWidth()
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    enabled = uiState.isLoaded,
+                    label = { Text("Server-URL (…/exec)") },
+                    modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
-                    value = secret, onValueChange = { secret = it }, enabled = loaded,
-                    label = { Text("HEALTH_SYNC_SECRET") }, modifier = Modifier.fillMaxWidth()
+                    value = secretInput,
+                    onValueChange = { secretInput = it },
+                    enabled = uiState.isLoaded,
+                    label = { Text("HEALTH_SYNC_SECRET") },
+                    modifier = Modifier.fillMaxWidth()
                 )
-                Button(onClick = {
-                    scope.launch {
-                        applicationContext.saveConfig(url, secret)
-                        applicationContext.setStatus("Konfiguration gespeichert.")
-                    }
-                }) { Text("Speichern") }
+                Button(
+                    onClick = { viewModel.saveConfig(urlInput, secretInput) },
+                    enabled = uiState.isLoaded
+                ) {
+                    Text("Speichern")
+                }
                 Spacer(Modifier.height(12.dp))
 
                 Button(onClick = { permissionLauncher.launch(SyncWorker.REQUIRED_PERMISSIONS) }) {
@@ -106,17 +109,10 @@ class MainActivity : ComponentActivity() {
                 }
                 Spacer(Modifier.height(12.dp))
 
-                Text("Letzter Sync: ${if (lastSync.isBlank()) "—" else lastSync}")
+                Text("Letzter Sync: ${if (uiState.lastSyncIso.isBlank()) "—" else uiState.lastSyncIso}")
                 Spacer(Modifier.height(4.dp))
-                Text(status)
+                Text(uiState.status)
             }
         }
-    }
-
-    private suspend fun checkPermissions(): Boolean {
-        if (HealthConnectClient.getSdkStatus(applicationContext, "com.google.android.apps.healthdata") != HealthConnectClient.SDK_AVAILABLE) return false
-        val client = HealthConnectClient.getOrCreate(applicationContext)
-        val granted = client.permissionController.getGrantedPermissions()
-        return SyncWorker.REQUIRED_PERMISSIONS.all { it in granted }
     }
 }

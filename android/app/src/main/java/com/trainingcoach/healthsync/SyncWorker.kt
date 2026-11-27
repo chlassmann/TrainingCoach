@@ -42,58 +42,67 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
 
     override suspend fun doWork(): Result {
         val ctx = applicationContext
-        val url = ctx.serverUrl.first()
-        val secret = ctx.secret.first()
-        if (url.isBlank() || secret.isBlank()) {
-            ctx.setStatus("Nicht konfiguriert: Server-URL und Secret in der App eintragen.")
-            return Result.failure()
-        }
-        if (HealthConnectClient.getSdkStatus(ctx, "com.google.android.apps.healthdata") != HealthConnectClient.SDK_AVAILABLE) {
-            ctx.setStatus("Health Connect ist nicht verfügbar (App fehlt oder nicht aktualisiert).")
-            return Result.failure()
-        }
-
-        val now = Instant.now()
-        val lastSync = ctx.lastSyncIso.first().ifBlank { null }?.let {
-            runCatching { Instant.parse(it) }.getOrNull()
-        }
-        val since = listOfNotNull(lastSync, now.minusSeconds(14L * 24 * 3600)).min()
-        val today = LocalDate.now(ZoneId.systemDefault())
-
-        val days = try {
-            HealthRepository(ctx).readDays(since, now)
-        } catch (e: Exception) {
-            ctx.setStatus("Fehler beim Lesen aus Health Connect: ${e.message}")
-            return Result.retry()
-        }
-
-        val ops = OpsMapper.toOps(days, today)
-        ctx.addPendingOps(ops)
-
-        val pending = ctx.pendingOps()
         return try {
-            val acked = ApiClient().sendOps(url, secret, pending)
-            ctx.removePendingOps(acked)
-            ctx.setLastSync(now.toString())
-            val summary = days.joinToString(", ") { d ->
-                listOfNotNull(
-                    d.weightKg?.let { "${it}kg" },
-                    d.bodyFatPct?.let { "KF ${it}%" },
-                    d.kcal?.let { "$it kcal" },
-                    d.sleepMinutes?.let { "Schlaf ${it / 60}h${String.format("%02d", it % 60)}" },
-                    d.steps?.let { "$it Schritte" }
-                ).joinToString(" ")
+            val url = ctx.serverUrl.first()
+            val secret = ctx.secret.first()
+            if (url.isBlank() || secret.isBlank()) {
+                ctx.setStatus("Nicht konfiguriert: Server-URL und Secret in der App eintragen.")
+                return Result.failure()
             }
-            ctx.setStatus("Sync OK: $acked Op(s) gesendet. ${days.size} Tag(e): $summary")
-            // re-arm tomorrow's alarms (the daily workers are one-shot and reschedule themselves)
+            if (HealthConnectClient.getSdkStatus(ctx, "com.google.android.apps.healthdata") != HealthConnectClient.SDK_AVAILABLE) {
+                ctx.setStatus("Health Connect ist nicht verfügbar (App fehlt oder nicht aktualisiert).")
+                return Result.failure()
+            }
+
+            val now = Instant.now()
+            val lastSync = ctx.lastSyncIso.first().ifBlank { null }?.let {
+                runCatching { Instant.parse(it) }.getOrNull()
+            }
+            val since = listOfNotNull(lastSync, now.minusSeconds(14L * 24 * 3600)).min()
+            val today = LocalDate.now(ZoneId.systemDefault())
+
+            val days = try {
+                HealthRepository(ctx).readDays(since, now)
+            } catch (e: Exception) {
+                ctx.setStatus("Fehler beim Lesen aus Health Connect: ${e.message}")
+                return Result.retry()
+            }
+
+            val ops = OpsMapper.toOps(days, today)
+            ctx.addPendingOps(ops)
+
+            val pending = ctx.pendingOps()
+            var totalAcked = 0
+            val apiClient = ApiClient()
+
+            try {
+                for (chunk in pending.chunked(ApiClient.MAX_OPS)) {
+                    val acked = apiClient.sendOpsChunk(url, secret, chunk)
+                    ctx.removePendingOps(acked)
+                    totalAcked += acked
+                }
+                ctx.setLastSync(now.toString())
+                val summary = days.joinToString(", ") { d ->
+                    listOfNotNull(
+                        d.weightKg?.let { "${it}kg" },
+                        d.bodyFatPct?.let { "KF ${it}%" },
+                        d.kcal?.let { "$it kcal" },
+                        d.sleepMinutes?.let { "Schlaf ${it / 60}h${(it % 60).toString().padStart(2, '0')}" },
+                        d.steps?.let { "$it Schritte" }
+                    ).joinToString(" ")
+                }
+                ctx.setStatus("Sync OK: $totalAcked Op(s) gesendet. ${days.size} Tag(e): $summary")
+                Result.success(workDataOf("acked" to totalAcked, "days" to days.size))
+            } catch (e: ApiClient.ForbiddenException) {
+                ctx.setStatus("FORBIDDEN: Secret falsch? (${e.message})")
+                Result.failure() // no retry: the secret will not fix itself
+            } catch (e: Exception) {
+                ctx.setStatus("Sync fehlgeschlagen (bleibt in Warteschlange): ${e.message}")
+                Result.retry()
+            }
+        } finally {
+            // Re-arm tomorrow's alarms regardless of work outcome
             SyncScheduler.scheduleDaily(ctx)
-            Result.success(workDataOf("acked" to acked, "days" to days.size))
-        } catch (e: ApiClient.ForbiddenException) {
-            ctx.setStatus("FORBIDDEN: Secret falsch? (${e.message})")
-            Result.failure() // no retry: the secret will not fix itself
-        } catch (e: Exception) {
-            ctx.setStatus("Sync fehlgeschlagen (bleibt in Warteschlange): ${e.message}")
-            Result.retry()
         }
     }
 
