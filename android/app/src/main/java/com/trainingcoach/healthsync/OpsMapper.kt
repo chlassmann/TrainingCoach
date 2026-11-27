@@ -24,13 +24,32 @@ object OpsMapper {
         MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }.take(10)
 
+    /** Sleep letter for the readiness code: A >= 7 h, B >= 6 h, else C (minutes). */
+    fun sleepCategory(minutes: Long): String = when {
+        minutes >= 420 -> "A"
+        minutes >= 360 -> "B"
+        else -> "C"
+    }
+
     /**
      * @param days aggregated days (ascending) @param today local today (payload `date`)
-     * @return one JSON op string per touched week, ready for the pending queue
+     * @return one body_week op per touched week plus one readiness op per day with sleep data, ready for the pending queue
      */
     fun toOps(days: List<DayData>, today: LocalDate): List<String> {
+        val ops = mutableListOf<String>()
+        // readiness: sleep letter only (healthSync) — Energy stays empty until rated manually in the web app
+        for (d in days) {
+            if (d.sleepMinutes == null) continue
+            val payload = JSONObject()
+                .put("date", d.date.toString())
+                .put("sleep", sleepCategory(d.sleepMinutes))
+                .put("flag", false)
+                .put("healthSync", true)
+            val opId = "hc-r-${d.date}-${sha10(payload.toString())}"
+            ops.add(JSONObject().put("opId", opId).put("type", "readiness").put("payload", payload).toString())
+        }
         val byWeek = days.groupBy { weekOf(it.date) }
-        return byWeek.entries.sortedBy { it.key }.map { (weekStart, weekDays) ->
+        val weekOps = byWeek.entries.sortedBy { it.key }.map { (weekStart, weekDays) ->
             val daysJson = JSONObject()
             for (d in weekDays) {
                 val day = JSONObject()
@@ -58,5 +77,7 @@ object OpsMapper {
                 .put("payload", payload)
                 .toString()
         }.filterNotNull()
+        ops.addAll(weekOps)
+        return ops
     }
 }

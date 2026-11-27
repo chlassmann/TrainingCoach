@@ -136,5 +136,31 @@ test('doPost with a malformed body returns VALIDATION, not an exception (secret 
   assert.strictEqual(env.err.code, 'VALIDATION');
 });
 
+test('doPost healthSync readiness op: sleep letter only, Energy empty, Code letter-only (neutral), row written', () => {
+  const h = harness({});
+  const op = { opId: 'hc-r-2026-11-20-a1b2c3d4e5', type: 'readiness', payload: { date: '2026-11-20', sleep: 'B', flag: false, healthSync: true } };
+  const env = h.post({ secret: 's3cret', ops: [op] });
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  assert.strictEqual(env.data.results[0].status, 'acked');
+  const rd = h.rows('Readiness');
+  assert.strictEqual(rd.length, 1);
+  assert.deepStrictEqual([rd[0].Sleep, rd[0].Energy, rd[0].Code, rd[0].Flag], ['B', '', 'B', false]);
+});
+
+test('readiness op without energy and without healthSync is still rejected (manual flow stays strict)', () => {
+  const h = harness({});
+  const env = h.post({ secret: 's3cret', ops: [{ opId: 'hc-r-x1', type: 'readiness', payload: { date: '2026-11-20', sleep: 'B' } }] });
+  assert.strictEqual(env.ok, true, 'batch envelope ok (op-level rejection)');
+  assert.strictEqual(env.data.results[0].status, 'rejected');
+  assert.strictEqual(h.rows('Readiness').length, 0);
+});
+
+test('Rules.applyReadiness accepts a letter-only code as neutral (energy defaults to 2)', () => {
+  const r = applyReadiness({ code: 'B', plan: { exercises: [] } }, {});
+  assert.deepStrictEqual(r.modifier, { noTopSetIncrease: false, dropSetPerExercise: false });
+  const c = applyReadiness({ code: 'C', plan: { exercises: [] } }, {});
+  assert.deepStrictEqual(c.modifier, { noTopSetIncrease: true, dropSetPerExercise: false }); // C alone still lowers the top set
+});
+
 if (failed) { console.error(failed + ' test(s) failed'); process.exit(1); }
 console.log('all api_health tests passed');

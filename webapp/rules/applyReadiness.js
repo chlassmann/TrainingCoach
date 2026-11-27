@@ -36,9 +36,11 @@ function dropOneSet(ex) {
  * @returns {{plan:{exercises:Exercise[]}, modifier:Modifier, gateRequired:boolean}}
  */
 function applyReadiness(input, _params) {
-  const m = /^([ABC])([123])(!?)$/.exec(String(input.code).trim().toUpperCase());
+  // the energy digit is optional since the Health Connect sync (android/): a letter-only code (e.g. "B") means
+  // "sleep measured, energy not rated yet" and counts as neutral ("2"): it never lowers the plan on its own
+  const m = /^([ABC])([123]?)(!?)$/.exec(String(input.code).trim().toUpperCase());
   if (!m) throw new Error('invalid readiness code: ' + input.code);
-  const sleep = m[1], energy = m[2], gate = m[3] === '!';
+  const sleep = m[1], energy = m[2] || '2', gate = m[3] === '!';
   const exercises = input.plan.exercises;
   if (gate) {
     return {

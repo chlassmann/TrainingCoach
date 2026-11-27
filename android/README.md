@@ -10,6 +10,9 @@ Schlanke, private Android-App (Kotlin) für dein Pixel: liest Health-Connect-Dat
 - Mappt auf `body_week`-Ops (ein Op pro Freitag-Woche, `Rules.weekOf`): `days[<iso>] = {weight, bodyFat, kcal, protein, carbs, fat, sleep, steps}`
   (`sleep` in Minuten, `steps` als Anzahl) — landet alles in `BodyMetrics.Days_Json`; serverseitig validiert über
   `DAY_KEYS`/`ShotCore.RANGE` (`screens_core.js`/`shot_core.js`: sleep 0–1440 min, steps 0–100000).
+- **Readiness automatisch:** pro Tag mit Schlafdaten ein `readiness`-Op mit `healthSync:true` und Sleep-Letter
+  (A ≥ 7 h, B ≥ 6 h, sonst C) — landet in `Readiness.Sleep`/`Code` (letter-only, Energy bleibt leer bis zur manuellen
+  Bewertung in der WebApp; `applyReadiness` wertet letter-only als neutral).
 - Sendet ops gebündelt (max 20 = `ApiCore.MAX_OPS` pro Request) als `POST {"secret": …, "ops": […]}` an die `/exec`-URL,
   zusätzlich mit Header `Authorization: Bearer <secret>` (Apps Script liest keine Request-Header, deshalb das Body-Feld).
 - **Offline-Queue:** Ops werden vor dem Senden in DataStore persistiert und erst nach Server-Ack entfernt; Replays sind
