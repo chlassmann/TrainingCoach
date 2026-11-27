@@ -202,7 +202,7 @@ var ProposalCore = (function () {
     for (var i = 0; i < s.rows.length; i++) {
       var r = s.rows[i];
       var exId = String(r.exercise_id || '').trim();
-      if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(exId)) return err('VALIDATION', 'Tagesplan: ungültige Übungs-ID in Zeile ' + (i + 1) + '.');
+      if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(exId)) return err('VALIDATION', 'Tagesplan: ungültige Übungs-ID in Zeile ' + (i + 1) + '.'); // P21: kein führendes Formelzeichen; plan-seitige IDs dürfen Umlaute tragen (EX_...körper)
       var ex = cat[exId];
       if (!ex) return err('VALIDATION', 'Tagesplan: Übung ' + exId + ' ist nicht im Katalog.');
       if (String(ex.Mapping_Status || '') !== 'mapped') return err('VALIDATION', 'Tagesplan: Übung ' + (ex.Name_DE || ex.Name_Canonical || exId) + ' ist noch nicht zugeordnet — bitte zuerst zuordnen.');

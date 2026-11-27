@@ -694,6 +694,72 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.strictEqual(T.linkCountFor(links, ''), 0, 'generic rows never trigger sharing');
   });
 
+  await test('D151 assign: an umlaut exercise id (EX_...körper) is NOT truncated; the rendered dropdown + Zuordnen send the full id to api_assignExercise', async () => {
+    class El {
+      /** @type {any[]} */ children = [];
+      /** @type {Record<string,any>} */ attrs = {};
+      /** @type {Record<string,any[]>} */ l = {};
+      className = ''; disabled = false; value = ''; nodeType = 1;
+      /** @param {string} tag */ constructor(tag) { this.tag = tag; }
+      get firstChild() { return this.children[0] || null; }
+      /** @param {any} c */ appendChild(c) { this.children.push(c); return c; }
+      /** @param {any} c */ removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; }
+      /** @param {string} k @param {any} v */ setAttribute(k, v) { this.attrs[k] = v; }
+      /** @param {string} t @param {any} f */ addEventListener(t, f) { (this.l[t] = this.l[t] || []).push(f); }
+      scrollIntoView() {}
+      /** @returns {string} */ get text() { return this.children.map((c) => (typeof c === 'string' ? c : c.text !== undefined ? c.text : c.t)).join(' '); }
+    }
+    class Txt { t = ''; text = ''; constructor(/** @type {string} */ t) { this.t = t; this.text = t; } }
+    /** @param {any} n @param {(e:any)=>boolean} pred @param {any[]} [out] @returns {any[]} */
+    const findAll = (n, pred, out = []) => { if (n instanceof El) { if (pred(n)) out.push(n); n.children.forEach((/** @type {any} */ c) => findAll(c, pred, out)); } return out; };
+    Object.assign(globalThis, { document: { createElement: (/** @type {string} */ t) => new El(t), createTextNode: (/** @type {string} */ t) => new Txt(t) } });
+    const EX = 'EX_kurzhantel_seitheben_hinter_dem_körper'; // umlaut id as it comes from the plan warning
+    const item = { id: 'PR_1', kind: 'daily_plan', summary: 'Tagesplan 22.11.2026: 7 Übungen', passed: true, isRevision: false, readOnly: false, acceptable: true, replan: '', report: null,
+      review: { state: 'done', verdict: 'revise', offered: true, findings: [] },
+      warnings: [{ code: 'unmapped_exercise', exercise: EX, text: 'Übung nicht im Katalog (' + EX + ': nicht im Übungskatalog)' }] };
+    /** @type {any[]} */ const calls = [];
+    /** @type {Record<string,string>} */ const store = {};
+    const root = new El('div');
+    const ctx = {
+      root, externalNav: true, queue: { enqueue: () => ({ opId: 'x' }), pending: () => 0, rejected: () => [] }, kick: () => Promise.resolve(),
+      lsGet: (/** @type {string} */ k) => (k in store ? store[k] : null), lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store[k] = v; return true; },
+      isoToday: () => '2026-11-22', banner: () => {}, $: () => null,
+      bootstrap: () => ({ weekVolume: {}, params: PARAMS, unmapped: [EX], session: null }),
+      call: (/** @type {string} */ fn, /** @type {any[]} */ ...args) => {
+        calls.push([fn, ...args]);
+        if (fn === 'api_listProposals') return Promise.resolve({ ok: true, data: { items: [item] } });
+        if (fn === 'api_exerciseOptions') return Promise.resolve({ ok: true, data: { options: [{ id: 'EX_cable_lateral_raise', name: 'Cable Lateral Raise' }], muscles: [{ id: 'Side Delts', name: 'Seitliche Schulter' }] } });
+        if (fn === 'api_weekVolume') return Promise.resolve({ ok: true, data: { weekStart: '2026-11-16', weekEnd: '2026-11-22', groups: [], partial: true, unmappedCount: 1 } });
+        if (fn === 'api_assignExercise') return Promise.resolve({ ok: true, data: { ok: true } });
+        return Promise.resolve({ ok: false, err: { code: 'X', msg: 'n' } });
+      },
+    };
+    const realSI = globalThis.setInterval; /** @type {any} */ (globalThis).setInterval = () => 0;
+    try { TcScreens.init(ctx); } finally { /** @type {any} */ (globalThis).setInterval = realSI; }
+    /** @type {any} */ (TcScreens).showTab('woche'); await new Promise((r) => setTimeout(r, 5));
+    // the rendered select must carry the FULL id (regression: ASCII regex truncated it at the umlaut)
+    const sel = findAll(root, (e) => e.tag === 'select' && String(e.attrs['aria-label'] || '').includes(EX))[0];
+    assert.ok(sel, 'assign select with the full umlaut id in aria-label; got: ' + findAll(root, (e) => e.tag === 'select').map((s) => s.attrs['aria-label']).join('|'));
+    assert.ok(sel.children.some((/** @type {any} */ o) => String(o.text).includes('Cable Lateral Raise')), 'catalogue option rendered in the dropdown');
+    // guard first: Zuordnen without a selection must not call the server
+    const btn0 = findAll(root, (e) => e.tag === 'button' && e.text === 'Zuordnen')[0];
+    assert.ok(btn0, 'Zuordnen button rendered'); btn0.l.click.forEach((/** @type {any} */ f) => f({}));
+    await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(calls.filter((c) => c[0] === 'api_assignExercise').length, 0, 'no call without a chosen candidate');
+    assert.ok(root.text.includes('Bitte zuerst eine Übung aus dem Katalog wählen.'), 'guard message shown');
+    // choose a candidate (change event) and click the rendered Zuordnen button
+    sel.value = 'EX_cable_lateral_raise'; sel.l.change.forEach((/** @type {any} */ f) => f({ target: sel }));
+    const btn = findAll(root, (e) => e.tag === 'button' && e.text === 'Zuordnen')[0];
+    btn.l.click.forEach((/** @type {any} */ f) => f({}));
+    await new Promise((r) => setTimeout(r, 5));
+    const asg = calls.filter((c) => c[0] === 'api_assignExercise');
+    assert.strictEqual(asg.length, 1, 'exactly one api_assignExercise call');
+    assert.strictEqual(asg[0][2], EX, 'full umlaut id sent (not truncated): ' + asg[0][2]);
+    assert.strictEqual(asg[0][3], 'EX_cable_lateral_raise', 'selected candidate sent');
+    assert.ok(/^[\p{L}\p{N}_.:-]{8,64}$/u.test(asg[0][1]), 'opId shape');
+    assert.ok(root.text.includes('Übung zugeordnet'), 'status message shown after assign');
+  });
+
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
   console.log('client_screens: all passed');
 })();

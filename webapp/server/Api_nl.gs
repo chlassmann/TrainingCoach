@@ -30,8 +30,9 @@ function ApiNl_context_(context) {
   var c = context && typeof context === 'object' ? context : {};
   var out = { sessionId: '', exerciseId: '', gymId: '', date: '' };
   var idOk = function (/** @type {any} */ v) { return typeof v === 'string' && /^[A-Za-z0-9_:.][A-Za-z0-9_:.-]{0,63}$/.test(v); };
+  var exIdOk = function (/** @type {any} */ v) { return typeof v === 'string' && /^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(v); }; // P21: kein führendes Formelzeichen; Umlaute erlaubt (EX_...körper)
   if (c.sessionId != null && c.sessionId !== '') { if (!idOk(c.sessionId)) return { ok: false, msg: 'sessionId ungültig.' }; out.sessionId = String(c.sessionId); }
-  if (c.exerciseId != null && c.exerciseId !== '') { if (!idOk(c.exerciseId)) return { ok: false, msg: 'exerciseId ungültig.' }; out.exerciseId = String(c.exerciseId); }
+  if (c.exerciseId != null && c.exerciseId !== '') { if (!exIdOk(c.exerciseId)) return { ok: false, msg: 'exerciseId ungültig.' }; out.exerciseId = String(c.exerciseId); }
   if (c.gymId != null && c.gymId !== '') { if (!idOk(c.gymId)) return { ok: false, msg: 'gymId ungültig.' }; out.gymId = String(c.gymId); }
   if (c.date != null && c.date !== '') {
     var d = String(c.date);

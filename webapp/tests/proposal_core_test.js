@@ -307,6 +307,18 @@ test('D-plan accept refuses an unmapped exercise (assign first) and a bad date /
   assert.strictEqual(decide(row('daily_plan', { sessions: [] })).err.code, 'VALIDATION');
 });
 
+test('D-plan accept accepts an umlaut exercise id (EX_...körper) when it is a mapped catalogue row; formula ids still refused', () => {
+  const UML = 'EX_kurzhantel_seitheben_hinter_dem_körper';
+  const ctx = ctxBase();
+  ctx.exercises.push({ Exercise_ID: UML, Name_DE: 'Kurzhantel Seitheben hinter dem Körper', Mapping_Status: 'mapped', Rev: '1' });
+  const withUmlaut = JSON.parse(JSON.stringify(planPayload)); withUmlaut.sessions[0].rows[0].exercise_id = UML;
+  const r = decide(row('daily_plan', withUmlaut), undefined, ctx);
+  assert.ok(r.ok, JSON.stringify(r.err));
+  assert.strictEqual(r.writes[0].row.Exercise_ID, UML, 'full umlaut id written to PlanSessions, not truncated');
+  const formula = JSON.parse(JSON.stringify(planPayload)); formula.sessions[0].rows[0].exercise_id = '=EVIL()';
+  assert.strictEqual(decide(row('daily_plan', formula), undefined, ctx).err.code, 'VALIDATION', 'formula id refused');
+});
+
 test('D-plan crash replay: ChangeLog rows of the proposal rebuild the PlanSessions writes without re-applying the payload', () => {
   const first = decide(row('daily_plan', planPayload));
   const replayCtx = ctxBase(); replayCtx.changeLog = first.changes;

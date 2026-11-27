@@ -442,7 +442,7 @@ var AgentsCore = (function () {
     warnings.forEach(function (/** @type {any} */ w) {
       if (!w || String(w.code) !== 'unmapped_exercise') return;
       var id = String(w.exercise || '');
-      if (!/^[A-Za-z0-9_.:-]{1,60}$/.test(id)) return; // ids never carry formula chars; the warning text is model-free code output
+      if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,59}$/u.test(id)) return; // P21: no leading formula char; ids may carry umlauts (EX_...körper); the warning text is model-free code output
       var info = getExercise(id);
       if (!info || !info.candidate || info.candidate === id || !info.candidateMapped) return;
       var cand = getExercise(info.candidate) || {};
@@ -452,7 +452,8 @@ var AgentsCore = (function () {
         validation: { review: { state: 'not_needed' }, applyable: true },
         summary_de: 'Übungs-Zuordnung: ' + (info.typedAs || info.name || id) + ' -> ' + (cand.name || info.candidate) + ' übernehmen?'
       }, nowIso);
-      row.Proposal_ID = proposalIdFor(String(job.Job_ID)) + '_alias_' + id;
+      // Proposal_ID stays inside the ASCII whitelist (api_decideProposal): umlauts in the exercise id are slugged; the full id stays in the payload
+      row.Proposal_ID = proposalIdFor(String(job.Job_ID)) + '_alias_' + id.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 40);
       out.push(row);
     });
     return out;

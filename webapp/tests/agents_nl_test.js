@@ -172,6 +172,18 @@ test('garbage / empty / over-length input and bad opId/context -> VALIDATION, ga
   assert.strictEqual(h.rows('ChatLog').length, 0);
 });
 
+test('nl context: an umlaut exerciseId (EX_...körper) is accepted; formula chars in exerciseId still rejected', () => {
+  const h = harness(fakeLlm(ANSWERS));
+  const UML = 'EX_kurzhantel_seitheben_hinter_dem_körper';
+  const r = h.nl('op-ffffffffff', 'Seitheben künftig immer mit Kabel', Object.assign({}, CTX, { exerciseId: UML }));
+  assert.strictEqual(r.ok, true, 'umlaut exerciseId passes context validation: ' + JSON.stringify(r));
+  assert.strictEqual(h.calls.length, 1, 'gateway called');
+  const bad = h.nl('op-gggggggggg', 'Seitheben künftig immer mit Kabel', Object.assign({}, CTX, { exerciseId: '=EVIL()' }));
+  assert.strictEqual(bad.ok, false);
+  assert.strictEqual(bad.err.code, 'VALIDATION', 'formula exerciseId rejected');
+  assert.strictEqual(h.calls.length, 1, 'no further LLM call');
+});
+
 test('pain word -> safety gate code-only: safety answer, Gateway-Call-Counter = 0, ChatLog written, no proposal', () => {
   const h = harness(fakeLlm(ANSWERS));
   const r = h.nl('op-ffffffffff', 'Schmerzen im Knie beim Beugen', CTX);

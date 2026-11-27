@@ -221,6 +221,40 @@ test('api_assignExercise: plan-side unmapped id is mapped onto the unmapped Exer
   assert.strictEqual(mapped.Mapping_Candidate, 'EX_cat');
 });
 
+test('api_assignExercise: umlaut exercise id (EX_...körper) passes validation and maps by row id; formula chars still rejected', () => {
+  const h = harness([]);
+  h.sheets['Exercises'] = fakeSheet(headerOf('Exercises'));
+  h.sheets['ExerciseAlias'] = fakeSheet(headerOf('ExerciseAlias'));
+  /** @param {string} tab @param {any[]} rs */
+  const seed2 = (tab, rs) => rs.forEach((r) => h.sheets[tab].data.push(headerOf(tab).map((hh) => (r[hh] === undefined ? '' : r[hh]))));
+  const UML = 'EX_kurzhantel_seitheben_hinter_dem_körper';
+  seed2('Exercises', [
+    { Exercise_ID: 'EX_cat', Name_DE: 'Kabel-Seitheben', Mapping_Status: 'mapped' },
+    { Exercise_ID: UML, Typed_As: 'Kurzhantel Seitheben hinter dem Körper', Mapping_Status: 'unmapped', Rev: '1' }
+  ]);
+  const ok = vm.runInContext('api_assignExercise("op-12345678",' + JSON.stringify(UML) + ',"EX_cat")', h.c);
+  assert.strictEqual(ok.ok, true, JSON.stringify(ok));
+  const mapped = h.rows('Exercises').find((/** @type {any} */ r) => r.Exercise_ID === UML);
+  assert.strictEqual(mapped.Mapping_Status, 'mapped', 'umlaut row mapped');
+  assert.strictEqual(mapped.Mapping_Candidate, 'EX_cat');
+  assert.strictEqual(ok.data.exerciseId, UML, 'full id echoed, not truncated');
+  const bad = vm.runInContext('api_assignExercise("op-12345678","=EVIL()","EX_cat")', h.c);
+  assert.strictEqual(bad.err && bad.err.code, 'VALIDATION', 'formula chars still rejected');
+  const bad2 = vm.runInContext('api_assignExercise("op-12345678",' + JSON.stringify(UML) + ',"=EVIL()")', h.c);
+  assert.strictEqual(bad2.err && bad2.err.code, 'VALIDATION', 'formula candidate still rejected');
+  // api_createExercise aliasFor with an umlaut id (fresh harness: the row above is already mapped)
+  const h2 = harness([]);
+  h2.sheets['Exercises'] = fakeSheet(headerOf('Exercises'));
+  h2.sheets['ExerciseAlias'] = fakeSheet(headerOf('ExerciseAlias'));
+  h2.sheets['ExerciseMuscle'] = fakeSheet(headerOf('ExerciseMuscle'));
+  /** @param {string} tab @param {any[]} rs */
+  const seed3 = (tab, rs) => rs.forEach((r) => h2.sheets[tab].data.push(headerOf(tab).map((hh) => (r[hh] === undefined ? '' : r[hh]))));
+  seed3('Exercises', [{ Exercise_ID: UML, Typed_As: 'Kurzhantel Seitheben hinter dem Körper', Mapping_Status: 'unmapped', Rev: '1' }]);
+  const env = vm.runInContext('api_createExercise("op-87654321","Seitheben stehend","Back",' + JSON.stringify(UML) + ')', h2.c);
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  assert.strictEqual(env.data.aliased, UML, 'aliasFor umlaut id accepted');
+});
+
 test('api_exerciseOptions: only mapped exercises, plus muscle groups', () => {
   const h = harness([]);
   h.sheets['Exercises'] = fakeSheet(headerOf('Exercises'));

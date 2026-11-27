@@ -749,7 +749,7 @@ var TcScreens = (function () {
           (m.rawWarnings && m.rawWarnings.length ? m.rawWarnings : m.warnings.map(function (/** @type {string} */ w) { return { text: w }; })).map(function (/** @type {any} */ w) {
             if (w && w.code === 'unmapped_exercise') {
               var exId = String(w.exercise || '').trim();
-              if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(exId)) { var mm = String(w.text || '').match(/EX_[A-Za-z0-9_.:-]+/); exId = mm ? mm[0] : ''; } // fallback: parse the id from the warning text
+              if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(exId)) { var mm = String(w.text || '').match(/EX_[\p{L}\p{N}_.:-]+/u); exId = mm ? mm[0] : ''; } // fallback: parse the id from the warning text; ids may carry umlauts (EX_...körper); formula chars (= + - @) and a leading dash stay out (P21)
               if (!exId) return note(String(w.text || w), 'var(--warn)'); // no usable id: plain warning, no assign UI
               var sel = (st.assignSel || (st.assignSel = {}))[exId] || ''; // kept in state: a re-render must not lose the chosen candidate
               var nw = (st.assignNew || (st.assignNew = {}))[exId] || (st.assignNew[exId] = { open: false, name: '', muscle: '' });

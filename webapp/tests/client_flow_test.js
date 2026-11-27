@@ -486,6 +486,28 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     tap(w.doc.getElementById('tab-heute'), 'Anweisung');
     assert.strictEqual(findTag(nlSheet(w), 'textarea').value, '', 'draft cleared by Verwerfen');
   }]);
+  queue.push(['E-2.2 flow glue: the sheet has a persistent status field (role=status) next to Absenden — idle hint while typing, received after Absenden, error text on failure', async () => {
+    const w = wire({ nlEnv: NL_OK }); w.flow.start();
+    tap(w.doc.getElementById('tab-heute'), 'Anweisung');
+    let s = nlSheet(w);
+    const st0 = findId(s, 'flow-nlstatus');
+    assert.ok(st0, 'persistent status field rendered in the sheet');
+    assert.strictEqual(st0.attrs.role, 'status', 'status role for screen readers');
+    assert.strictEqual(textOf(st0), '', 'empty while the field is empty');
+    assert.ok(buttons(s).some((b) => textOf(b) === 'Absenden'), 'Absenden rendered next to the field');
+    typeNl(w, NL_TXT); // typing updates the status without waiting for a re-render
+    assert.strictEqual(textOf(findId(nlSheet(w), 'flow-nlstatus')), 'Bereit zum Senden.', 'idle hint while typing');
+    tap(nlSheet(w), 'Absenden'); await tick();
+    s = nlSheet(w);
+    assert.strictEqual(textOf(findId(s, 'flow-nlstatus')), 'Anweisung empfangen – Vorschlag unten prüfen.', 'received status after Absenden');
+    assert.ok(findId(s, 'flow-nlchip'), 'result chip still rendered');
+    // failure path: the status line carries the error text
+    const w2 = wire({ nlEnv: { ok: false, err: { code: 'TIMEOUT' } } }); w2.flow.start();
+    tap(w2.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w2, NL_TXT); tap(nlSheet(w2), 'Absenden'); await tick();
+    const st2 = findId(nlSheet(w2), 'flow-nlstatus');
+    assert.ok(textOf(st2).includes('Gerade nicht verfügbar, später erneut'), 'error in the status field: ' + textOf(st2));
+    assert.ok(String(st2.className).includes('err'), 'error styled in the status field');
+  }]);
   for (const [name, fn] of queue) { try { await fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); } }
   delete /** @type {any} */ (globalThis).Rules; delete /** @type {any} */ (globalThis).document;
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

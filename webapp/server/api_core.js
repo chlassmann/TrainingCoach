@@ -141,7 +141,7 @@ var ApiCore = (function () {
     var setNo = intIn(pl.setNo, 1, 50);
     if (setNo === null) return bad('VALIDATION', 'Satznummer muss zwischen 1 und 50 liegen.');
     var exId = pl.exerciseId == null ? '' : pl.exerciseId;
-    if (exId !== '' && !idOk(exId)) return bad('VALIDATION', 'exerciseId ungültig.');
+    if (exId !== '' && !/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(exId)) return bad('VALIDATION', 'exerciseId ungültig.'); // P21: kein führendes Formelzeichen; Umlaute erlaubt (EX_...körper)
     var typed = safeText(pl.exerciseTyped, CAP_TEXT);
     if (exId === '' && typed === '') return bad('VALIDATION', 'Übung fehlt.');
     var role = pl.role == null ? 'work' : pl.role;

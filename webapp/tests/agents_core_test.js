@@ -392,5 +392,32 @@ test('D149 aliasProposalsFromWarnings: one actionable exercise_alias row per unm
   assert.deepStrictEqual(AgentsCore.aliasProposalsFromWarnings({ Job_ID: 'J1' }, { Validation_Json: '{bad' }, () => null, 'x'), [], 'broken Validation_Json -> no proposals, never throws');
 });
 
+test('D149 aliasProposalsFromWarnings: an umlaut exercise id (EX_...körper) yields a proposal — ASCII-safe Proposal_ID, full id in the payload; formula ids still skipped', () => {
+  const UML = 'EX_kurzhantel_seitheben_hinter_dem_körper';
+  const map = AgentsCore.buildExerciseMap([
+    { Exercise_ID: 'EX_cable', Name_DE: 'Seitheben Kabel', Mapping_Status: 'mapped' },
+    { Exercise_ID: UML, Typed_As: 'Kurzhantel Seitheben hinter dem Körper', Mapping_Status: 'pending_confirm', Mapping_Candidate: 'EX_cable' }
+  ], []);
+  const planRow = {
+    Proposal_ID: 'PR_J1', Job_ID: 'J1',
+    Validation_Json: JSON.stringify({ passed: false, warnings: [
+      { code: 'unmapped_exercise', exercise: UML },
+      { code: 'unmapped_exercise', exercise: '=EVIL()' }
+    ] })
+  };
+  const rows = AgentsCore.aliasProposalsFromWarnings({ Job_ID: 'J1' }, planRow, (id) => {
+    const m = map[id];
+    if (!m) return null;
+    const cand = m.Mapping_Candidate ? map[m.Mapping_Candidate] : null;
+    return { candidate: m.Mapping_Candidate || '', typedAs: m.Typed_As || '', name: m.Name || id, candidateMapped: !!(cand && cand.Mapping_Status === 'mapped') };
+  }, '2026-11-27T10:00:00.000Z');
+  assert.strictEqual(rows.length, 1, 'umlaut id becomes a proposal, formula id does not');
+  assert.ok(/^[A-Za-z0-9_.:-]{1,64}$/.test(rows[0].Proposal_ID), 'Proposal_ID stays inside the ASCII whitelist (api_decideProposal): ' + rows[0].Proposal_ID);
+  assert.ok(rows[0].Proposal_ID.startsWith('PR_J1_alias_'), 'deterministic prefix kept');
+  const pl = JSON.parse(rows[0].Payload_Json);
+  assert.strictEqual(pl.exerciseId, UML, 'payload keeps the FULL umlaut id (not truncated)');
+  assert.strictEqual(pl.candidateId, 'EX_cable');
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('all agents_core tests passed');

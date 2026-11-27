@@ -284,15 +284,16 @@ var TcFlow = (function () {
     /** @type {any} */ var nlSheetEl = null;
     /** @type {any} */ var nlText = null;
     /** @type {any} */ var nlSendBtn = null;
-    /** @type {any} */ var nlBusy = null;
+    /** @type {any} */ var nlStatus = null;
     /** @type {any} */ var nlRes = null;
     /** @type {Record<string,any>} */ var nlBars = {};
     var nlCssDone = false;
     var NL_CSS = '.flownl-sheet{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:9}' +
-      '.flownl-sheet .in{background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto}' +
+      '.flownl-sheet .in{background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto;display:flex;flex-direction:column}' +
       '.flownl-sheet .row{display:flex;align-items:center;gap:8px}.flownl-sheet .sp{flex:1}.flownl-sheet h2{margin:0}' +
-      '.flownl-sheet textarea{width:100%;min-height:96px;font:inherit;padding:8px 10px;border:1.5px solid var(--ctl-border);border-radius:10px;background:var(--field-bg);color:var(--ink);margin:8px 0}' +
-      '.flownl-sheet .acts{display:flex;gap:8px;margin-top:8px}.flownl-sheet .acts button{flex:1;min-height:var(--tc-btn-min)}' +
+      '.flownl-sheet textarea{width:100%;min-height:72px;max-height:34vh;font:inherit;padding:8px 10px;border:1.5px solid var(--ctl-border);border-radius:10px;background:var(--field-bg);color:var(--ink);margin:8px 0;flex:0 1 auto;resize:vertical}' +
+      '.flownl-sheet .nlstatus{margin:2px 0 0;min-height:1.2em}.flownl-sheet .nlstatus.err{color:var(--red);font-weight:600}' +
+      '.flownl-sheet .acts{display:flex;gap:8px;margin-top:8px;position:sticky;bottom:-14px;background:var(--card);padding:8px 0 14px}.flownl-sheet .acts button{flex:1;min-height:var(--tc-btn-min)}' +
       '.flownl-sheet .ok{background:var(--plate);color:var(--plate-ink);border:2px solid var(--ink);font-weight:700}' +
       '.flownl-sheet .badge{font-size:12px;font-weight:700;border-radius:6px;padding:2px 8px;background:var(--amber-bg);color:var(--amber);border:1px solid var(--amber)}' +
       '.flownl-sheet .nlrow{margin:8px 0 4px}.flownl-sheet ol.plist{margin:8px 0;padding-left:22px}' +
@@ -324,24 +325,33 @@ var TcFlow = (function () {
       if (!nlCssDone) { nlCssDone = true; doc.body.appendChild(h('style', { id: 'flow-nl-css' }, NL_CSS)); }
       if (nlSheetEl) return;
       nlText = h('textarea', { id: 'flow-nltext', rows: '3', placeholder: 'z. B. Kombiniere Bizeps mit Waden', 'aria-label': 'Anweisung (ein Satz, deutsch)' });
-      nlText.addEventListener('input', function (/** @type {any} */ ev) { uiNl.draft = String(ev && ev.target && ev.target.value != null ? ev.target.value : (nlText ? nlText.value : '')); });
+      nlText.addEventListener('input', function (/** @type {any} */ ev) { uiNl.draft = String(ev && ev.target && ev.target.value != null ? ev.target.value : (nlText ? nlText.value : '')); if (nlStatus) { nlStatus.textContent = nlStatusText(); nlStatus.className = 'muted nlstatus' + (uiNl.nl && (uiNl.nl.err || uiNl.nl.safety) ? ' err' : ''); } });
       nlSendBtn = h('button', { type: 'button', class: 'ok', id: 'flow-nlsend' }, 'Absenden');
       nlSendBtn.addEventListener('click', function () { nlSend(); });
-      nlBusy = h('p', { class: 'muted', id: 'flow-nlbusy', role: 'status' }, 'Wird gesendet und verarbeitet …'); nlBusy.hidden = true;
+      nlStatus = h('p', { class: 'muted nlstatus', id: 'flow-nlstatus', role: 'status' }, ''); // persistent status line: idle hint, busy, error/safety, received
       nlRes = h('div', { id: 'flow-nlres' });
       var closeBtn = h('button', { type: 'button' }, 'Schließen');
       closeBtn.addEventListener('click', function () { nlClose(); });
       nlSheetEl = h('div', { class: 'flownl-sheet', id: 'flow-nl-sheet', role: 'dialog', 'aria-label': 'Anweisung' },
         [h('div', { class: 'in', role: 'alertdialog' }, [
           h('div', { class: 'row' }, [h('h2', null, 'Anweisung'), h('span', { class: 'sp' }), closeBtn]),
-          nlBusy,
           h('label', { class: 'muted', for: 'flow-nltext' }, 'Anweisung (ein Satz, deutsch)'),
           nlText,
+          nlStatus,
           h('div', { class: 'acts' }, [nlSendBtn]),
           nlRes
         ])]);
       nlSheetEl.hidden = true;
       doc.body.appendChild(nlSheetEl);
+    }
+    /** Text of the persistent status line under the textarea: idle hint -> busy -> error/safety -> received. */
+    function nlStatusText() {
+      var nl = uiNl.nl;
+      if (nl && nl.busy) return 'Wird gesendet und verarbeitet …';
+      if (nl && nl.err) return nl.err;
+      if (nl && nl.safety) return nl.safety;
+      if (nl && nl.res) return 'Anweisung empfangen – Vorschlag unten prüfen.';
+      return String(uiNl.draft || '').trim() ? 'Bereit zum Senden.' : '';
     }
     /** Redraws the sheet content from uiNl (draft written back into the persistent textarea; never persisted). */
     function renderNl() {
@@ -351,20 +361,21 @@ var TcFlow = (function () {
       nlSheetEl.hidden = !uiNl.open;
       if (!uiNl.open) return;
       if (nlText.value !== uiNl.draft) nlText.value = uiNl.draft;
-      var busy = !!(uiNl.nl && uiNl.nl.busy);
-      nlBusy.hidden = !busy;
-      if (busy) nlSendBtn.setAttribute('disabled', ''); else nlSendBtn.removeAttribute('disabled');
-      nlRes.textContent = '';
       var nl = uiNl.nl;
+      var busy = !!(nl && nl.busy);
+      if (busy) nlSendBtn.setAttribute('disabled', ''); else nlSendBtn.removeAttribute('disabled');
+      // one persistent status line under the field (role=status): idle hint -> busy -> error/safety -> received
+      nlStatus.textContent = nlStatusText();
+      nlStatus.className = 'muted nlstatus' + ((nl && (nl.err || nl.safety)) ? ' err' : '');
+      nlRes.textContent = '';
       if (!nl) return;
       if (nl.safety) { // safety short-circuit: message only, the only action is Verwerfen (the runner behaves the same)
         nlRes.appendChild(h('div', { class: 'note err', id: 'flow-nlmsg' }, nl.safety));
         nlRes.appendChild(h('div', { class: 'acts' }, [h('button', { type: 'button', onclick: function () { nlDiscard(); } }, 'Verwerfen')]));
         return;
       }
-      if (nl.err) { nlRes.appendChild(h('div', { class: 'note err', id: 'flow-nlmsg' }, nl.err)); return; } // TIMEOUT etc.: the text stays in the field
+      if (nl.err) return; // TIMEOUT etc.: the status line above carries the message, the text stays in the field
       var r = nl.res; if (!r) return;
-      nlRes.appendChild(h('p', { class: 'muted', id: 'flow-nlstatus', role: 'status' }, 'Anweisung empfangen – Vorschlag unten prüfen.'));
       nlRes.appendChild(h('div', null, [h('div', { class: 'nlrow' }, [h('span', { class: 'badge', id: 'flow-nlchip' }, nlLogic().nlClassDe(r.class))]),
         h('ol', { class: 'plist' }, (r.diff || []).map(function (/** @type {any} */ l) { return h('li', null, String(l)); }))]));
       if (uiNl.note) nlRes.appendChild(h('div', { class: 'note', id: 'flow-nlnote' }, uiNl.note));

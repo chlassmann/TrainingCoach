@@ -133,7 +133,7 @@ function api_createExercise(opId, name, muscle, aliasFor) {
     var ss = Api_ss_();
     var muscles = ApiScreens_muscleGroups_(ss).map(function (/** @type {any} */ g) { return String(g.Muscle); });
     if (muscles.indexOf(String(muscle || '')) < 0) return { err: { code: 'VALIDATION', msg: 'Muskelgruppe unbekannt.' } };
-    if (aliasFor != null && String(aliasFor) !== '' && !/^[A-Za-z0-9_.:-]{1,64}$/.test(String(aliasFor))) return { err: { code: 'VALIDATION', msg: 'Übungs-ID zum Zuordnen ungültig.' } };
+    if (aliasFor != null && String(aliasFor) !== '' && !/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(String(aliasFor))) return { err: { code: 'VALIDATION', msg: 'Übungs-ID zum Zuordnen ungültig.' } }; // P21: kein führendes Formelzeichen; Umlaute erlaubt (EX_...körper)
     var out = ApiJobs_withLock_(function () {
       var now = new Date();
       var nowIso = now.toISOString();
@@ -177,8 +177,8 @@ function api_createExercise(opId, name, muscle, aliasFor) {
 function api_assignExercise(opId, exerciseId, candidateId) {
   return guard(function () {
     if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
-    if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(String(exerciseId || ''))) return { err: { code: 'VALIDATION', msg: 'Übungs-ID ungültig.' } };
-    if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(String(candidateId || ''))) return { err: { code: 'VALIDATION', msg: 'Kandidaten-ID ungültig.' } };
+    if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(String(exerciseId || ''))) return { err: { code: 'VALIDATION', msg: 'Übungs-ID ungültig.' } }; // P21: kein führendes Formelzeichen; plan-seitige IDs dürfen Umlaute tragen (EX_...körper)
+    if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(String(candidateId || ''))) return { err: { code: 'VALIDATION', msg: 'Kandidaten-ID ungültig.' } };
     var ss = Api_ss_();
     var out = ApiJobs_withLock_(function () {
       var ctx = ApiProp_context_(ss, 'assign-' + String(opId));
