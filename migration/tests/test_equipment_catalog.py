@@ -39,7 +39,7 @@ class TestEquipmentCatalog(unittest.TestCase):
         seeds = seed_rows()
         n_plate = sum(1 for s in seeds if s["Loading"] == "plate" or s["Loading"].startswith("plate-loaded"))
         self.assertEqual(sum(1 for r in self.rows if r["Loading"] == "plate"), n_plate)
-        n_true = sum(1 for s in seeds if s["Unilateral"] == "true")
+        n_true = sum(1 for s in seeds if s["Unilateral"] in ("true", "yes"))
         self.assertEqual(sum(1 for r in self.rows if r["Unilateral"] == "yes"), n_true)
         self.assertEqual(sum(1 for r in self.rows if r["Unilateral"] == "no"), 0)
 
@@ -140,7 +140,7 @@ class TestMuscleMapping(unittest.TestCase):
 
     def test_matrix_seed_present(self):
         manufacturers = {r["Manufacturer"] for r in self.rows}
-        self.assertEqual(manufacturers, {"gym80", "Technogym", "Matrix"})
+        self.assertEqual(manufacturers, {"gym80", "Technogym", "Matrix", "generic"})
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ assert.ok(screens.includes('Für die Visualisierung sind noch keine auswertbaren
 
 // E-8 part 1 (D146): display settings via CSS custom properties on <html data-*> - theme, font size, button size
 assert.ok(fs.existsSync(path.join(__dirname, '..', 'client', 'settings.js')), 'client/settings.js (TcSettings) missing');
-assert.ok(html.includes("include('js/settings')"), 'Index.html must include js/settings before screens');
+assert.ok(html.includes("include_('js/settings')"), 'Index.html must include js/settings before screens');
 assert.ok(/html\[data-theme="dark"\]/.test(html), 'dark palette block missing');
 assert.ok(/html\[data-size="s"\]/.test(html) && /html\[data-size="xl"\]/.test(html), 'font-size scale (data-size s..xl) missing');
 assert.ok(/html\[data-buttons="big"\]/.test(html), 'button-size rule (data-buttons) missing');

@@ -19,8 +19,8 @@ function doGet(e) {
   return t.evaluate().setTitle('Training Coach').addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
 }
 
-/** Template helper: <?!= include('js/rules') ?> */
-function include(name) {
+/** Template helper: <?!= include_('js/rules') ?> — trailing underscore keeps it off the public google.script.run surface (P22). */
+function include_(name) {
   return HtmlService.createHtmlOutputFromFile(name).getContent();
 }
 

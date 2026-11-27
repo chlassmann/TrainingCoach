@@ -58,7 +58,7 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
   });
   await test('Index.html uses the include scriptlets for rules and queue', () => {
     const idx = fs.readFileSync(path.join(ROOT, 'client', 'Index.html'), 'utf8');
-    assert.ok(idx.includes("<?!= include('js/rules') ?>") && idx.includes("<?!= include('js/queue') ?>"));
+    assert.ok(idx.includes("<?!= include_('js/rules') ?>") && idx.includes("<?!= include_('js/queue') ?>"));
     assert.ok(/name="viewport"/.test(idx));
   });
   await test('doGet adds the viewport meta server-side (Apps Script ignores the template one: phones render a desktop-width layout)', () => {
@@ -70,7 +70,7 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
     /** @type {Record<string,string>} */ const globalsOf = { queue: 'TcQueue', runner: 'TcRunner', screens: 'TcScreens', safety: 'TcSafety', shot: 'TcShot', flow: 'TcFlow', chart: 'TcChart' };
     for (const f of fs.readdirSync(path.join(DIST, 'js')).sort()) {
       const name = f.replace(/\.html$/, '');
-      assert.ok(idx.includes("<?!= include('js/" + name + "') ?>"), f + ' is built but not included by Index.html');
+      assert.ok(idx.includes("<?!= include_('js/" + name + "') ?>"), f + ' is built but not included by Index.html');
       vm.runInContext(read('js/' + f).replace(/^<script>\r?\n/, '').replace(/<\/script>\r?\n$/, ''), ctx, { filename: f });
     }
     for (const [name, g] of Object.entries(globalsOf)) {

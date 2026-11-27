@@ -97,6 +97,30 @@ function catalogReviewLoad() {
   });
   log.push('ExerciseAlias: +' + addA + ' uebergehen ' + skipA);
 
+  // EquipmentCatalog: upsert by Equipment_ID (header row of the CSV is data.equipment[0]); existing ids are skipped, new appended with Active/Rev defaults
+  var eqRows = data.equipment || [];
+  var eqHdr = eqRows[0] || [];
+  var shE = ss.getSheetByName('EquipmentCatalog');
+  if (!shE) shE = ss.insertSheet('EquipmentCatalog');
+  var hdrE = shE.getRange(1, 1, 1, shE.getLastColumn()).getValues()[0].map(String);
+  var iE = {}; hdrE.forEach(function (h, i) { iE[h] = i; });
+  var col = {}; eqHdr.forEach(function (h, i) { col[h] = i; });
+  var existE = {};
+  if (shE.getLastRow() > 1) shE.getRange(2, 1, shE.getLastRow() - 1, hdrE.length).getValues().forEach(function (r) { if (r[iE['Equipment_ID']]) existE[String(r[iE['Equipment_ID']])] = true; });
+  var addE = 0, skipE = 0;
+  eqRows.slice(1).forEach(function (r) {
+    var id = String(r[col['Equipment_ID']] || '');
+    if (!id || existE[id]) { skipE++; return; }
+    var out = hdrE.map(function (h) {
+      var v = col[h] !== undefined ? r[col[h]] : '';
+      if (h === 'Active' && (v === '' || v == null)) return 'TRUE';
+      if (h === 'Rev' && (v === '' || v == null)) return 1;
+      return v === undefined || v === null ? '' : v;
+    });
+    shE.appendRow(out); addE++;
+  });
+  log.push('EquipmentCatalog: +' + addE + ' uebergehen ' + skipE);
+
   var msg = 'catalogReviewLoad: ' + log.join(' | ');
   Logger.log(msg);
   try { Api_log_('INFO', 'catalogReviewLoad', msg, {}); } catch (e) {}
@@ -104,7 +128,3 @@ function catalogReviewLoad() {
   return msg;
 }
 
-/** Owner-only wrapper so the load can be triggered once from the logged-in web app when `clasp run` is unavailable. Idempotent. */
-function api_catalogReviewLoad() {
-  return guard(function () { return { data: { result: catalogReviewLoad() } }; }, 'catalogReviewLoad');
-}

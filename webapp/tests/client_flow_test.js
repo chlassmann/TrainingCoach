@@ -299,7 +299,7 @@ test('Index.html: shot-root sits inside the Körper panel, the runner and safety
   assert.ok(panel('tab-koerper').includes('id="shot-root"')); assert.ok(!panel('tab-heute').includes('id="shot-root"'));
   assert.ok(panel('tab-heute').includes('id="safety-root"') && panel('tab-heute').includes('id="runner-root"'));
   ['heute', 'koerper', 'woche', 'einst'].forEach((t) => assert.ok(html.includes('data-tab="' + t + '"'), t));
-  assert.ok(html.includes("include('js/flow')"), 'flow bundle included');
+  assert.ok(html.includes("include_('js/flow')"), 'flow bundle included');
 });
 test('flow.go switches the visible panel (Körper shows, Heute hides)', () => {
   const w = wire(); w.flow.start(); w.flow.go('koerper');
