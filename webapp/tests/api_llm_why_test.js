@@ -1,0 +1,126 @@
+// @ts-check
+'use strict';
+/**
+ * E-6 (D154): api_loadCheckWhy in Api_llm.gs — the REAL Api.gs / Api_jobs.gs / Api_llm.gs run in a vm against in-memory sheets
+ * (headers from schema/tabs.json); ApiLlm_call_ is stubbed (no real proxy). Covers: config gate loadcheck_llm, opId/payload
+ * validation, AG-01 call shape, fallback to reason_de on gateway failure, OpsDedup replay (no second call).
+ * NOT proven here: real proxy call, real LlmUsage write. -> docs/webapp/handoff/E-6-user-checks.md.
+ * Usage: node tests/api_llm_why_test.js
+ */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ApiCore = require('../server/api_core.js');
+
+let failed = 0;
+/** @param {string} name @param {() => void} fn */
+function test(name, fn) { try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n  ' + (e && /** @type {Error} */ (e).stack)); } }
+
+const TABS = JSON.parse(fs.readFileSync(path.join(__dirname, '../schema/tabs.json'), 'utf8')).tabs;
+/** @param {string} tab @returns {string[]} */
+const headerOf = (tab) => TABS.find((/** @type {any} */ t) => t.tab === tab).columns.map((/** @type {any} */ c) => c.name);
+
+/** Minimal in-memory sheet. @param {string[]} header */
+function fakeSheet(header) {
+  /** @type {any[][]} */ const data = [header.slice()];
+  const sh = {
+    data,
+    getLastRow: () => data.length, getLastColumn: () => header.length, getMaxRows: () => 1e6, getMaxColumns: () => 1e3, insertRowsAfter() {}, insertColumnsAfter() {},
+    getRange(/** @type {number} */ r, /** @type {number} */ c, /** @type {number=} */ nr, /** @type {number=} */ nc) {
+      const n = nr || 1, m = nc || 1;
+      return {
+        getA1Notation: () => [r, c, n, m].join(','),
+        getValues: () => Array.from({ length: n }, (_, i) => Array.from({ length: m }, (_, j) => { const v = (data[r - 1 + i] || [])[c - 1 + j]; return v === undefined ? '' : v; })),
+        setValues(/** @type {any[][]} */ vals) { vals.forEach((row, i) => row.forEach((v, j) => { (data[r - 1 + i] = data[r - 1 + i] || [])[c - 1 + j] = v; })); },
+        setNumberFormat() {}
+      };
+    },
+    getRangeList(/** @type {string[]} */ list) { return { getRanges: () => list.map((a) => { const [r, c, n, m] = a.split(',').map(Number); return sh.getRange(r, c, n, m); }), setNumberFormat() {} }; }
+  };
+  return sh;
+}
+
+/** @param {any} opts @returns {any} */
+function harness(opts) {
+  opts = opts || {};
+  /** @type {Record<string, any>} */ const sheets = {};
+  ['Config', 'OpsDedup', 'LlmUsage', 'ModelRouting'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
+  const seed = (/** @type {string} */ tab, /** @type {any[]} */ rows) => rows.forEach((r) => sheets[tab].data.push(headerOf(tab).map((h) => (r[h] === undefined ? '' : r[h]))));
+  seed('Config', opts.config || []);
+  const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'Europe/Berlin' };
+  /** @type {any[]} */ const llmCalls = [];
+  const sandbox = {
+    console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, ApiCore, SCHEMA_V: 1, BUILD_ID: 'b',
+    Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'OWNER_EMAIL' ? 'me@x' : null) }) },
+    CacheService: { getScriptCache: () => ({ get: () => null, put: () => {} }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    Utilities: { formatDate: (/** @type {Date} */ d) => d.toISOString().slice(0, 10) },
+    Rules: { RULES_HASH: 'h', tableObjects: (/** @type {any} */ t) => t.rows.map((/** @type {any[]} */ r) => Object.fromEntries(t.header.map((/** @type {string} */ h, /** @type {number} */ i) => [h, r[i]]))) }
+  };
+  const c = vm.createContext(sandbox);
+  for (const f of ['Api.gs', 'Api_jobs.gs', 'Api_llm.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
+  Object.assign(c, {
+    Api_ss_: () => ss,
+    Api_log_() {},
+    Api_bumpVersion_: () => {},
+    // stub the gateway: records the request, returns opts.llmRes
+    ApiLlm_call_: (/** @type {any} */ req) => { llmCalls.push(req); return opts.llmRes !== undefined ? opts.llmRes : { ok: true, content: 'RIR 0 unter Ziel 1-2, eine Stufe runter.' }; }
+  });
+  const run = (/** @type {string} */ code) => vm.runInContext(code, c);
+  /** @param {string} op @param {any} payload */
+  const why = (op, payload) => run('api_loadCheckWhy(' + JSON.stringify(op) + ',' + JSON.stringify(payload) + ')');
+  /** @param {string} tab @returns {any[]} */
+  const rows = (tab) => sheets[tab].data.slice(1).map((/** @type {any[]} */ r) => Object.fromEntries(headerOf(tab).map((h, i) => [h, r[i]])));
+  return { run, why, rows, llmCalls, sheets };
+}
+
+const PAYLOAD = { exercise: 'Bankdrücken', weightKg: 62.5, reps: 6, rir: 0, targetRepMin: 8, targetRepMax: 10, targetRirMin: 1, targetRirMax: 2, suggestKg: 60, direction: 'down', reason_de: 'RIR 0 < Ziel 1-2 (Regel).' };
+
+test('api_loadCheckWhy: refused when loadcheck_llm is not TRUE (default FALSE), no LLM call, no OpsDedup row', () => {
+  const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'FALSE' }] });
+  const env = h.why('why-op-0001', PAYLOAD);
+  assert.ok(!env.ok); assert.strictEqual(env.err.code, 'VALIDATION');
+  assert.strictEqual(h.llmCalls.length, 0);
+  assert.strictEqual(h.rows('OpsDedup').length, 0);
+});
+
+test('api_loadCheckWhy: loadcheck_llm=TRUE -> one AG-01 sync call (6 s), German answer returned, OpsDedup row written; replay returns duplicate without a second call', () => {
+  const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'TRUE' }] });
+  const env = h.why('why-op-0002', PAYLOAD);
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  assert.strictEqual(env.data.why, 'RIR 0 unter Ziel 1-2, eine Stufe runter.');
+  assert.strictEqual(env.data.llm, true);
+  assert.strictEqual(h.llmCalls.length, 1);
+  assert.strictEqual(h.llmCalls[0].task, 'AG-01');
+  assert.strictEqual(h.llmCalls[0].sync, true);
+  assert.strictEqual(h.llmCalls[0].maxTotalMs, 6000);
+  assert.strictEqual(h.llmCalls[0].opId, 'why-op-0002');
+  assert.ok(JSON.stringify(h.llmCalls[0].messages).includes('Bankdrücken'));
+  assert.strictEqual(h.rows('OpsDedup').length, 1);
+  assert.strictEqual(h.rows('OpsDedup')[0].Op_Type, 'loadcheck_why');
+  const again = h.why('why-op-0002', PAYLOAD);
+  assert.strictEqual(again.ok, true); assert.strictEqual(again.data.duplicate, true);
+  assert.strictEqual(h.llmCalls.length, 1, 'replay must not call the LLM again');
+});
+
+test('api_loadCheckWhy: gateway failure -> fallback reason_de with llm:false, still acked (user never sees an error)', () => {
+  const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'TRUE' }], llmRes: { ok: false, code: 'NO_ROUTE' } });
+  const env = h.why('why-op-0003', PAYLOAD);
+  assert.strictEqual(env.ok, true);
+  assert.strictEqual(env.data.why, PAYLOAD.reason_de);
+  assert.strictEqual(env.data.llm, false);
+});
+
+test('api_loadCheckWhy: opId validation; formula-like exercise text is guarded in the prompt facts', () => {
+  const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'TRUE' }] });
+  assert.ok(!h.why('=bad', PAYLOAD).ok);
+  assert.ok(!h.why('short', PAYLOAD).ok);
+  const env = h.why('why-op-0004', Object.assign({}, PAYLOAD, { exercise: '=HYPERLINK("x")' }));
+  assert.strictEqual(env.ok, true);
+  assert.ok(JSON.stringify(h.llmCalls[0].messages).includes("'=HYPERLINK"), 'formula char escaped in facts');
+});
+
+if (failed) { console.error(failed + ' test(s) failed'); process.exit(1); }
+console.log('api_llm_why_test: ok');
