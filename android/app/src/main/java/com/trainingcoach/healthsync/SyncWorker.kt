@@ -2,8 +2,15 @@ package com.trainingcoach.healthsync
 
 import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
-import androidx.health.connect.client.HealthConnectAvailability
 import androidx.health.connect.client.permission.HealthPermission
+import com.trainingcoach.healthsync.SyncPrefs.addPendingOps
+import com.trainingcoach.healthsync.SyncPrefs.lastSyncIso
+import com.trainingcoach.healthsync.SyncPrefs.pendingOps
+import com.trainingcoach.healthsync.SyncPrefs.removePendingOps
+import com.trainingcoach.healthsync.SyncPrefs.secret
+import com.trainingcoach.healthsync.SyncPrefs.serverUrl
+import com.trainingcoach.healthsync.SyncPrefs.setLastSync
+import com.trainingcoach.healthsync.SyncPrefs.setStatus
 import androidx.health.connect.client.records.BodyFatRecord
 import androidx.health.connect.client.records.NutritionRecord
 import androidx.health.connect.client.records.SleepSessionRecord
@@ -41,7 +48,7 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
             ctx.setStatus("Nicht konfiguriert: Server-URL und Secret in der App eintragen.")
             return Result.failure()
         }
-        if (HealthConnectClient.getOrCreate(ctx).availability() != HealthConnectAvailability.SDK_AVAILABLE) {
+        if (HealthConnectClient.getSdkStatus(ctx, "com.google.android.apps.healthdata") != HealthConnectClient.SDK_AVAILABLE) {
             ctx.setStatus("Health Connect ist nicht verfügbar (App fehlt oder nicht aktualisiert).")
             return Result.failure()
         }

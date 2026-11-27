@@ -86,7 +86,7 @@ class HealthRepository(context: Context) {
 
     private suspend fun readLatestBodyFat(start: Instant, end: Instant): Double? = try {
         client.readRecords(ReadRecordsRequest(BodyFatRecord::class, TimeRangeFilter.between(start, end)))
-            .records.maxByOrNull { it.time }?.percentage?.inPercent
+            .records.maxByOrNull { it.time }?.percentage?.value?.times(100) // Percentage.value is a fraction 0..1
     } catch (e: Exception) { null }
 
     /** @return (kcal, proteinG, carbsG, fatG) sums of the day, or null when there is no nutrition record */
@@ -96,7 +96,7 @@ class HealthRepository(context: Context) {
         else {
             var kcal = 0.0; var protein = 0.0; var carbs = 0.0; var fat = 0.0
             for (r in records) {
-                kcal += r.totalEnergy?.inKilocalories ?: 0.0
+                kcal += r.energy?.inKilocalories ?: 0.0
                 protein += r.protein?.inGrams ?: 0.0
                 carbs += r.totalCarbohydrate?.inGrams ?: 0.0
                 fat += r.totalFat?.inGrams ?: 0.0

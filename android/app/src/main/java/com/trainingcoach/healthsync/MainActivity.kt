@@ -28,6 +28,12 @@ import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.trainingcoach.healthsync.SyncPrefs.lastStatus
+import com.trainingcoach.healthsync.SyncPrefs.lastSyncIso
+import com.trainingcoach.healthsync.SyncPrefs.saveConfig
+import com.trainingcoach.healthsync.SyncPrefs.secret
+import com.trainingcoach.healthsync.SyncPrefs.serverUrl
+import com.trainingcoach.healthsync.SyncPrefs.setStatus
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -108,8 +114,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun checkPermissions(): Boolean {
+        if (HealthConnectClient.getSdkStatus(applicationContext, "com.google.android.apps.healthdata") != HealthConnectClient.SDK_AVAILABLE) return false
         val client = HealthConnectClient.getOrCreate(applicationContext)
-        if (client.availability() != androidx.health.connect.client.HealthConnectAvailability.SDK_AVAILABLE) return false
         val granted = client.permissionController.getGrantedPermissions()
         return SyncWorker.REQUIRED_PERMISSIONS.all { it in granted }
     }

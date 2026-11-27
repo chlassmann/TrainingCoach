@@ -12,6 +12,8 @@ gemini-handoff/
 
 # Android-Build-Artefakte
 android/build/
+android/app/build/
 android/.gradle/
+android/gradle/
 android/local.properties
 android/.idea/
