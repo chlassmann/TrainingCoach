@@ -388,16 +388,16 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     tap(w.doc.getElementById('tab-heute'), 'Anweisung');
     let s = nlSheet(w); assert.ok(s && !s.hidden, 'sheet open');
     assert.ok(findId(s, 'flow-nltext'), 'text field in the sheet');
-    assert.ok(buttons(s).some((b) => textOf(b) === 'Senden'), 'Senden button');
+    assert.ok(buttons(s).some((b) => textOf(b) === 'Absenden'), 'Absenden button');
     typeNl(w, NL_TXT);
     w.flow.go('woche'); w.flow.go('heute'); // full re-renders with the sheet open
     s = nlSheet(w); assert.ok(s && !s.hidden, 'sheet survives the re-render');
     assert.strictEqual(findTag(s, 'textarea').value, NL_TXT, 'draft kept across re-render');
     assert.ok(![...w.store.keys()].some((k) => /nldraft/i.test(k)), 'draft must not be persisted: ' + [...w.store.keys()].join(','));
   }]);
-  queue.push(['E-2.2 flow glue: Senden calls api_nlInput once with opId nl-<session>-<seq>-<rand>, the text and the context (no session open -> sessionId omitted)', async () => {
+  queue.push(['E-2.2 flow glue: Absenden calls api_nlInput once with opId nl-<session>-<seq>-<rand>, the text and the context (no session open -> sessionId omitted)', async () => {
     const w = wire({ nlEnv: NL_OK }); w.flow.start(); w.flow.setGym('GYM_b');
-    tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Senden'); await tick();
+    tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Absenden'); await tick();
     const c = w.calls.filter((x) => x.fn === 'api_nlInput');
     assert.strictEqual(c.length, 1, 'exactly one api_nlInput call');
     assert.ok(/^nl-.+-\d+-[a-z0-9]{6}$/.test(c[0].p[0]), 'opId shape: ' + c[0].p[0]);
@@ -407,20 +407,20 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
   queue.push(['E-2.2 flow glue: with an open session of today the context carries sessionId; a stale session of another day does not', async () => {
     const store = new Map(); store.set('tc.runner.v1', JSON.stringify({ v: 1, sessionId: 'SES-2026-11-10-abcde', date: TODAY, gymId: 'GYM_a' }));
     const w = wire({ store, nlEnv: NL_OK }); w.flow.start();
-    tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Senden'); await tick();
+    tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Absenden'); await tick();
     const c = w.calls.filter((x) => x.fn === 'api_nlInput');
     assert.strictEqual(c[0].p[2].sessionId, 'SES-2026-11-10-abcde', JSON.stringify(c[0].p[2]));
     assert.ok(/^nl-SES-2026-11-10-abcde-\d+-[a-z0-9]{6}$/.test(c[0].p[0]), 'opId carries the sessionId: ' + c[0].p[0]);
     const store2 = new Map(); store2.set('tc.runner.v1', JSON.stringify({ v: 1, sessionId: 'SES-old', date: '2026-11-09', gymId: 'GYM_a' }));
     const w2 = wire({ store: store2, nlEnv: NL_OK }); w2.flow.start();
-    tap(w2.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w2, NL_TXT); tap(nlSheet(w2), 'Senden'); await tick();
+    tap(w2.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w2, NL_TXT); tap(nlSheet(w2), 'Absenden'); await tick();
     const c2 = w2.calls.filter((x) => x.fn === 'api_nlInput');
     assert.ok(!('sessionId' in c2[0].p[2]), 'stale session not referenced: ' + JSON.stringify(c2[0].p[2]));
   }]);
   queue.push(['E-2.2 flow glue: success shows class chip + German diff + Übernehmen/Ändern/Verwerfen; Übernehmen calls api_decideProposal(opId, proposalId, accept, baseRev=1) and closes', async () => {
     const w = wire({ nlEnv: (/** @type {string} */ fn) => fn === 'api_nlInput' ? NL_OK : { ok: true, data: { status: 'accepted', rev: 2, changes: 1 } } });
     w.flow.start();
-    tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Senden'); await tick();
+    tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Absenden'); await tick();
     let s = nlSheet(w);
     const chip = findId(s, 'flow-nlchip'); assert.ok(chip && textOf(chip) === 'Regel', 'class chip: ' + (chip && textOf(chip)));
     assert.ok(textOf(s).includes('Neue Regel: Seitheben nur mit Kabel'), 'German diff line');
@@ -437,7 +437,7 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     const envs = [{ ok: false, err: { code: 'TIMEOUT' } }, { ok: false, err: { code: 'SCHEMA_FAIL' } }, { ok: false, err: { code: 'LOCK_BUSY' } }, () => Promise.reject(new Error('network'))];
     for (const env of envs) {
       const w = wire({ nlEnv: env }); w.flow.start();
-      tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Senden'); await tick();
+      tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Absenden'); await tick();
       const s = nlSheet(w);
       assert.ok(textOf(s).includes('Gerade nicht verfügbar, später erneut'), JSON.stringify(env) + ': message missing');
       assert.strictEqual(findTag(s, 'textarea').value, NL_TXT, JSON.stringify(env) + ': typed text lost');
@@ -447,7 +447,7 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
   queue.push(['E-2.2 flow glue: safety short-circuits — safety message only, no accept button, Verwerfen closes, never a decideProposal call', async () => {
     const w = wire({ nlEnv: { ok: true, data: { safety: true, class: 'safety', msg: 'Achtung: Schmerzen gemeldet.', diff: [], proposalId: '' } } });
     w.flow.start();
-    tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, 'Brustschmerzen beim Bankdrücken'); tap(nlSheet(w), 'Senden'); await tick();
+    tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, 'Brustschmerzen beim Bankdrücken'); tap(nlSheet(w), 'Absenden'); await tick();
     const s = nlSheet(w);
     assert.ok(textOf(s).includes('Achtung: Schmerzen gemeldet'), 'safety message missing');
     assert.ok(!buttons(s).some((b) => textOf(b) === 'Übernehmen'), 'safety: no accept button');
@@ -458,10 +458,10 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
   }]);
   queue.push(['E-2.2 flow glue: RULE_CONFLICT shows the conflict text; a clarifying question replaces the buttons', async () => {
     const w = wire({ nlEnv: { ok: false, err: { code: 'RULE_CONFLICT', msg: 'Verletzt harte Regel PR_003' } } });
-    w.flow.start(); tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Senden'); await tick();
+    w.flow.start(); tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Absenden'); await tick();
     assert.ok(textOf(nlSheet(w)).includes('Verletzt harte Regel PR_003'), 'conflict text missing');
     const w2 = wire({ nlEnv: { ok: true, data: { class: 'question', diff: ['Rückfrage'], question: 'Meintest du heute oder morgen?', proposalId: '' } } });
-    w2.flow.start(); tap(w2.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w2, 'Bizeps und Waden?'); tap(nlSheet(w2), 'Senden'); await tick();
+    w2.flow.start(); tap(w2.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w2, 'Bizeps und Waden?'); tap(nlSheet(w2), 'Absenden'); await tick();
     const s2 = nlSheet(w2);
     assert.ok(textOf(s2).includes('Meintest du heute oder morgen?'), 'question missing');
     assert.ok(!buttons(s2).some((b) => textOf(b) === 'Übernehmen'), 'question replaces the buttons');
@@ -469,18 +469,18 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
   queue.push(['E-2.2 flow glue: without proposalId Übernehmen shows the Plan-Refresh note and never calls decideProposal; Ändern keeps the text; Verwerfen clears it', async () => {
     const w = wire({ nlEnv: { ok: true, data: { class: 'session_edit', diff: ['Heute: Bankdrücken → Schrägbank'], proposalId: '' } } });
     w.flow.start();
-    tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Senden'); await tick();
+    tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Absenden'); await tick();
     tap(nlSheet(w), 'Übernehmen'); await tick();
     let s = nlSheet(w);
     assert.ok(textOf(s).includes('Wird mit dem nächsten Plan-Refresh übernommen'), 'note missing: ' + textOf(s));
     assert.strictEqual(w.calls.filter((x) => x.fn === 'api_decideProposal').length, 0, 'no decideProposal without a proposalId');
     assert.ok(!s.hidden, 'sheet stays open');
-    tap(s, 'Ändern'); // keeps the text, clears the result, Senden resends
+    tap(s, 'Ändern'); // keeps the text, clears the result, Absenden resends
     s = nlSheet(w);
     assert.strictEqual(findTag(s, 'textarea').value, NL_TXT, 'text kept after Ändern');
     assert.ok(!findId(s, 'flow-nlchip'), 'result cleared after Ändern');
-    assert.ok(buttons(s).some((b) => textOf(b) === 'Senden'), 'Senden offered again');
-    tap(s, 'Senden'); await tick(); // resend -> result with buttons is back
+    assert.ok(buttons(s).some((b) => textOf(b) === 'Absenden'), 'Absenden offered again');
+    tap(s, 'Absenden'); await tick(); // resend -> result with buttons is back
     tap(nlSheet(w), 'Verwerfen');
     assert.ok(nlSheet(w).hidden, 'Verwerfen closes the sheet');
     tap(w.doc.getElementById('tab-heute'), 'Anweisung');

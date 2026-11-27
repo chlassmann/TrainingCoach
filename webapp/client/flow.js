@@ -325,9 +325,9 @@ var TcFlow = (function () {
       if (nlSheetEl) return;
       nlText = h('textarea', { id: 'flow-nltext', rows: '3', placeholder: 'z. B. Kombiniere Bizeps mit Waden', 'aria-label': 'Anweisung (ein Satz, deutsch)' });
       nlText.addEventListener('input', function (/** @type {any} */ ev) { uiNl.draft = String(ev && ev.target && ev.target.value != null ? ev.target.value : (nlText ? nlText.value : '')); });
-      nlSendBtn = h('button', { type: 'button', class: 'ok' }, 'Senden');
+      nlSendBtn = h('button', { type: 'button', class: 'ok', id: 'flow-nlsend' }, 'Absenden');
       nlSendBtn.addEventListener('click', function () { nlSend(); });
-      nlBusy = h('p', { class: 'muted', id: 'flow-nlbusy' }, 'Wird verarbeitet …'); nlBusy.hidden = true;
+      nlBusy = h('p', { class: 'muted', id: 'flow-nlbusy', role: 'status' }, 'Wird gesendet und verarbeitet …'); nlBusy.hidden = true;
       nlRes = h('div', { id: 'flow-nlres' });
       var closeBtn = h('button', { type: 'button' }, 'Schließen');
       closeBtn.addEventListener('click', function () { nlClose(); });
@@ -364,6 +364,7 @@ var TcFlow = (function () {
       }
       if (nl.err) { nlRes.appendChild(h('div', { class: 'note err', id: 'flow-nlmsg' }, nl.err)); return; } // TIMEOUT etc.: the text stays in the field
       var r = nl.res; if (!r) return;
+      nlRes.appendChild(h('p', { class: 'muted', id: 'flow-nlstatus', role: 'status' }, 'Anweisung empfangen – Vorschlag unten prüfen.'));
       nlRes.appendChild(h('div', null, [h('div', { class: 'nlrow' }, [h('span', { class: 'badge', id: 'flow-nlchip' }, nlLogic().nlClassDe(r.class))]),
         h('ol', { class: 'plist' }, (r.diff || []).map(function (/** @type {any} */ l) { return h('li', null, String(l)); }))]));
       if (uiNl.note) nlRes.appendChild(h('div', { class: 'note', id: 'flow-nlnote' }, uiNl.note));
