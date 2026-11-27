@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SEED_DIR = ROOT / "docs" / "webapp" / "equipment"
-SEED_FILES = ["catalog_gym80.csv", "catalog_technogym.csv", "catalog_matrix.csv"]
+SEED_FILES = ["catalog_gym80.csv", "catalog_technogym.csv", "catalog_matrix.csv", "catalog_generic.csv"]
 OUT_FILE = ROOT / "migration" / "out" / "EquipmentCatalog.csv"
 SCHEMA_FILE = ROOT / "webapp" / "schema" / "tabs.json"
 

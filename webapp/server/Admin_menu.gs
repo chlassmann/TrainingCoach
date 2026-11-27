@@ -17,7 +17,6 @@ function installMenuTrigger() {
 /** Runs when the Sheet is opened (installable trigger, see installMenuTrigger). Only adds the menu, never writes. */
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Training Coach')
-    .addItem('Start-Tab aktualisieren', 'menuStart')
     .addItem('Wochenstatus aktualisieren', 'menuDashboard')
     .addSeparator()
     .addItem('Zielwert setzen …', 'menuSetTarget')
@@ -26,7 +25,6 @@ function onOpen() {
     .addItem('Bootstrap-Cache leeren', 'menuClearCache')
     .addToUi();
 }
-function menuStart() { Menu_run_('Start-Tab', menuStart_); }
 function menuDashboard() { Menu_run_('Wochenstatus', menuDashboard_); }
 function menuSetTarget() { Menu_run_('Zielwert setzen', menuSetTarget_); }
 function menuCheckRow() { Menu_run_('Markierte Zeile', menuCheckRow_); }

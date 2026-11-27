@@ -188,7 +188,7 @@ const seed = () => ({
 test('P18 wiring: onOpen builds the menu with existing handler functions; installMenuTrigger is idempotent (the live project is standalone)', () => {
   const h = harness(seed());
   vm.runInContext('onOpen()', h.ctx);
-  ['menuStart', 'menuDashboard', 'menuSetTarget', 'menuCheckRow', 'menuClearCache'].forEach((f) => assert.ok(h.state.items.some((i) => i[1] === f), f));
+  ['menuDashboard', 'menuSetTarget', 'menuCheckRow', 'menuClearCache'].forEach((f) => assert.ok(h.state.items.some((i) => i[1] === f), f));
   h.state.items.forEach((i) => assert.strictEqual(vm.runInContext('typeof ' + i[1], h.ctx), 'function', i[1]));
   assert.ok(/installiert für das Sheet "Live" \(SID\)/.test(vm.runInContext('installMenuTrigger()', h.ctx)), 'names the target sheet (TEST_SS_ID could point elsewhere)');
   assert.ok(/schon installiert/.test(vm.runInContext('installMenuTrigger()', h.ctx)));
