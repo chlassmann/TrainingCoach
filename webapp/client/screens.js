@@ -1239,7 +1239,7 @@ var TcScreens = (function () {
     /** Read the trigger Config keys (seq-guarded like the other reads). */
     function loadSettings() {
       var seq = ++st.einstSeq;
-      if (!st.einst) st.einst = { display: settingsRef().loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null };
+      if (!st.einst) st.einst = { display: settingsRef().loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null, researchBusy: false };
       return ctx.call('api_getSettings').then(function (/** @type {any} */ env) {
         if (seq !== st.einstSeq || !st.einst) return;
         if (env && env.ok && env.data) { st.einst.cfg = env.data.config || {}; st.einst.cfgErr = ''; }
@@ -1247,6 +1247,19 @@ var TcScreens = (function () {
       }, function () { if (seq === st.einstSeq && st.einst) st.einst.cfgErr = 'Keine Verbindung.'; }).then(function () { if (st.tab === 'einst') render(); });
     }
     /** One Config key per call (server: one write per call); opId makes it idempotent; stale Rev reloads the list instead of overwriting. @param {string} key @param {any} value */
+    /** D155: manual research trigger — enqueues one research_run job (the tick also runs it monthly per research_enabled/research_day). */
+    function startResearch() {
+      var E = st.einst;
+      if (E.researchBusy || typeof ctx.call !== 'function') return;
+      E.researchBusy = true; E.msg = ''; render();
+      var opId = 'res-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+      ctx.call('api_enqueueJob', 'research_run', {}, opId).then(function (/** @type {any} */ env) {
+        E.researchBusy = false;
+        E.msg = env && env.ok ? 'Recherche gestartet (Job ' + String(env.data.jobId) + ') — das Ergebnis erscheint als Vorschlag in der Woche.' : ((env && env.err && env.err.msg) || 'Recherche konnte nicht gestartet werden.');
+        render();
+      }, function () { E.researchBusy = false; E.msg = 'Keine Verbindung — später erneut.'; render(); });
+    }
+    /** @param {string} key @param {any} value */
     function saveConfigKey(key, value) {
       var E = st.einst;
       var cur = E.cfg && E.cfg[key];
@@ -1278,7 +1291,7 @@ var TcScreens = (function () {
       var row = function (k, v) { return h('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:8px;min-height:32px;' }, [h('span', { style: MUTED }, k), h('span', { class: 'tc-version-value', style: 'text-align:right;' }, v == null || v === '' ? '–' : String(v))]); }; // D126: scoped class instead of word-break:break-all
       var p = (boot && boot.params) || {};
       var TS = settingsRef();
-      if (!st.einst) st.einst = { display: TS.loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null };
+      if (!st.einst) st.einst = { display: TS.loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null, researchBusy: false };
       var E = st.einst;
       if (E.gyms && E.gyms.view) return renderGyms(); // E-9 Wave 2: a gym sub-page (list/gym/picker/add) replaces the Einstellungen cards
       /** draft wins over the server value (drafts survive re-render, pitfall "Eingabe geht beim Neuzeichnen verloren") @param {string} key @param {string} def @returns {string} */
@@ -1348,6 +1361,11 @@ var TcScreens = (function () {
           }))));
         }
       });
+      // D155: manual research trigger button (research_run job via api_enqueueJob)
+      trig.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:48px;margin-top:8px;' }, [
+        h('span', null, 'Recherche jetzt starten'),
+        h('button', { type: 'button', id: 'btn-research-now', style: BTN, disabled: !!E.researchBusy, onclick: function () { startResearch(); } }, E.researchBusy ? 'Läuft …' : 'Jetzt starten')
+      ]));
       if (E.msg) trig.push(note(E.msg, /geändert|fehlgeschlagen|Verbindung/.test(E.msg) ? 'var(--bad)' : 'var(--ok)'));
       trig.push(note('KI-Modelle pro Funktion kommen später als dreistufige Wahl (günstig / Standard / stark), sobald ein Modell getauscht werden muss. Ankerübungen folgen in einem späteren Schritt.'));
       kids.push(card('Trigger', trig));
@@ -1373,7 +1391,7 @@ var TcScreens = (function () {
     // ---- E-9 Wave 2: Einstellungen -> Gyms -> Geräte (gym device pages, picker, share confirmation; D137/D138/D142) ----
     /** The gyms sub-state lives in st.einst.gyms — drafts (q, man, addGyms, shareAsk) survive re-renders (pitfall "Eingabe geht beim Neuzeichnen verloren"). @returns {any} */
     function gymsState() {
-      if (!st.einst) st.einst = { display: settingsRef().loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null };
+      if (!st.einst) st.einst = { display: settingsRef().loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null, researchBusy: false };
       if (!st.einst.gyms) st.einst.gyms = { view: '', gymId: '', list: null, listErr: '', ctx: null, ctxErr: '', cat: null, catErr: '', mans: [], q: '', man: '', picked: '', addGyms: {}, shareAsk: {}, msg: '', busy: '' };
       return st.einst.gyms;
     }
@@ -1538,9 +1556,11 @@ var TcScreens = (function () {
             oninput: function (/** @type {any} */ ev) { G.q = String(ev && ev.target ? ev.target.value : ''); render(); } }),
           devs.length ? null : note('Keine Treffer. anderer Suchbegriff oder Hersteller.'),
           h('div', null, devs.map(function (/** @type {any} */ d) {
+            // whole catalogue is listed (all manufacturers, chip "Alle"); mark devices already linked at THIS gym
+            var linkedHere = ((G.ctx && G.ctx.links) || []).some(function (/** @type {any} */ l) { return l.equipmentId === d.equipmentId && l.gymId === G.gymId && l.present === 'yes'; });
             return h('button', { type: 'button', class: 'tc-dev', 'data-eq': d.equipmentId, style: BTN + 'display:block;width:100%;text-align:left;margin:0 0 6px;',
               onclick: function () { pickDevice(d.equipmentId); } }, [
-              h('div', { style: 'font-weight:700;' }, P.deviceLabel(d) + (d.model ? ' — ' + String(d.model) : '')),
+              h('div', { style: 'font-weight:700;' }, P.deviceLabel(d) + (d.model ? ' — ' + String(d.model) : '') + (linkedHere ? ' · ✓ verknüpft' : '')),
               h('div', { style: MUTED }, [String(d.movement || ''), P.deviceMusclesText(d)].filter(Boolean).join(' · '))
             ]);
           })),

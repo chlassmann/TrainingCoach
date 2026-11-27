@@ -977,6 +977,38 @@ function nlGlue(envFor, boot) {
   return Object.assign(g, { calls });
 }
 const nlTick = () => new Promise((r) => setTimeout(r, 10));
+asyncTests.push((async () => {
+  const name = 'E-2.2 glue (start view, no session yet): "Anweisung" button renders, opens the sheet, Senden calls api_nlInput with a session-less context';
+  try {
+    /** @type {any[]} */ const calls = [];
+    const g = glue({ boot: { params: PARAMS, session: PLAN }, call: (/** @type {string} */ fn, /** @type {any[]} */ ...a) => { calls.push([fn, ...a]); return Promise.resolve(fn === 'api_nlInput' ? NL_OK_RULE : { ok: true, data: {} }); } });
+    // start view (st === null): the button must exist and open the sheet
+    assertRendered(g.html(), 'nlopen');
+    g.click('nlopen');
+    assertRendered(g.html(), 'nlsend');
+    assert.ok(g.html().includes('id="tcr-nltext"'), 'sheet with text field must render on the start view');
+    g.type('tcr-nltext', NL_TXT);
+    g.click('nlsend'); await nlTick();
+    const c = calls.filter((x) => x[0] === 'api_nlInput');
+    assert.strictEqual(c.length, 1, 'exactly one api_nlInput call even without a session');
+    assert.ok(/^[A-Za-z0-9_.:-]{8,64}$/.test(c[0][1]), 'opId shape: ' + c[0][1]);
+    assert.strictEqual(c[0][2], NL_TXT);
+    assert.strictEqual(c[0][3].sessionId, '', 'no session yet -> empty sessionId (server treats it as plan-level)');
+    assert.strictEqual(c[0][3].date, '2026-11-10', 'date from isoToday');
+    assert.ok(g.html().includes('Neue Regel: Seitheben nur mit Kabel'), 'diff text shown in the sheet result');
+    assertRendered(g.html(), 'nlaccept');
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+test('E-9: lastRows falls back to a case-insensitive gym key (spelling differs only in case)', () => {
+  const boot = { last: { EX_a: { 'GYM100': [{ Weight_Kg: 52.5 }] } } };
+  assert.strictEqual(L.lastRows(boot, 'EX_a', 'gym100').length, 1, 'gym100 matches GYM100');
+  assert.strictEqual(L.lastRows(boot, 'EX_a', 'GYM100').length, 1, 'exact still wins');
+  assert.deepStrictEqual(L.lastRows(boot, 'EX_a', 'GYM_other'), [], 'other gym stays empty');
+  assert.deepStrictEqual(L.lastRows(null, 'EX_a', 'gym100'), []);
+  assert.deepStrictEqual(L.lastRows({ last: {} }, 'EX_a', 'gym100'), []);
+});
+
 test('E-2.2: nlContextOf carries sessionId, current exerciseId, gymId, date (ISO)', () => {
   const m = fresh(null);
   assert.deepStrictEqual(L.nlContextOf(m.st), { sessionId: m.st.sessionId, exerciseId: 'BENCH', gymId: 'gym100', date: '2026-11-10' });
@@ -1004,6 +1036,33 @@ test('E-2.2: nlHandleEnv maps the envelopes (ok / safety / TIMEOUT / SCHEMA_FAIL
   assert.strictEqual(rc.msg, 'Verletzt harte Regel PR_003', 'the conflict text is shown');
   const net = /** @type {any} */ (L.nlHandleEnv(null)); assert.strictEqual(net.kind, 'err'); assert.ok(net.msg.includes('Gerade nicht verfügbar'));
 });
+test('D156: splitSuperset — unstarted superset becomes two singles (A keeps all rounds, B only non-solo, renumbered, rir cleared); refuses once a row is logged', () => {
+  const plan = /** @type {any} */ ({ sessionType: 'Push', exercises: [
+    { kind: 'superset', parts: [{ exerciseId: 'CURL', name: 'Bizeps-Curl' }, { exerciseId: 'CALF', name: 'Wadenheben' }],
+      rounds: [{ parts: [{ weightKg: 10, reps: 10 }, { weightKg: 20, reps: 12 }] }, { solo: true, parts: [{ weightKg: 10, reps: 10 }] }] }] });
+  const m = mkDeps(null); const st = L.buildState(plan, opts, m.deps);
+  const ss = st.exercises[0];
+  assert.strictEqual(ss.kind, 'superset');
+  const out = L.splitSuperset(st, 0);
+  assert.ok(out, 'split works');
+  assert.strictEqual(st.exercises.length, 2);
+  const [a, b] = out;
+  assert.strictEqual(a.kind, 'single'); assert.strictEqual(a.name, 'Bizeps-Curl'); assert.strictEqual(a.parts[0].exerciseId, 'CURL');
+  assert.strictEqual(b.name, 'Wadenheben');
+  assert.strictEqual(a.rows.length, 2, 'A keeps both rounds (incl. solo)');
+  assert.strictEqual(b.rows.length, 1, 'B only the non-solo round');
+  assert.deepStrictEqual(a.rows.map((r) => r.no), [1, 2]);
+  assert.deepStrictEqual(b.rows.map((r) => r.no), [1]);
+  assert.strictEqual(b.rows[0].cells[0].weightRaw, '20', 'B gets its own cell (part 1)');
+  assert.strictEqual(a.rows[0].cells[0].rir, null, 'rir cleared (nothing logged)');
+  assert.strictEqual(a.rows[0].cells.length, 1, 'single exercise: one cell per row');
+  // started superset: refuse, nothing changes
+  const m2 = mkDeps(null); const st2 = L.buildState(JSON.parse(JSON.stringify(plan)), opts, m2.deps);
+  cell(st2, 0).weightRaw = '10'; tapRir(st2, 0, 1); assert.ok(L.confirmRow(st2, 0, m2.deps).ok); // logs round 1
+  assert.strictEqual(L.splitSuperset(st2, 0), null, 'started superset cannot be split');
+  assert.strictEqual(st2.exercises.length, 1);
+});
+
 test('E-2.2: applyNlLocal combination -> makeSuperset of the two named unstarted singles (D105 path)', () => {
   const plan = { sessionType: 'Push', exercises: [
     { exerciseId: 'CURL', name: 'Bizeps-Curl', sets: [{ weightKg: 10, reps: 10 }] },
@@ -1355,9 +1414,45 @@ test('E-6: a too-heavy working set shows a one-line banner under the set chip wi
   assert.ok(html.includes('id="tcr-lc"'), 'banner missing');
   assert.ok(html.includes('Zu schwer (RIR 0, Ziel 1-2). Vorschlag Satz 2-3: 60 kg.'), (html.match(/id="tcr-lc"[\s\S]{0,300}/) || ['?'])[0]);
   assert.ok(html.indexOf('id="tcr-lc"') > html.indexOf('class="srow"'), 'banner must sit under the logged set chip');
+  assertRendered(html, 'lcwhy'); // D154: the "Warum?" tap is part of the banner
   assert.strictEqual(m.ops.length, 1); assert.strictEqual(m.ops[0].type, 'set_log'); // the banner itself enqueues nothing
   validateAll(m.ops);
 });
+
+asyncTests.push((async () => {
+  const name = 'E-6 (D154) glue: "Warum?" tap calls api_loadCheckWhy once; LLM answer shown; on error the rule reason_de is the fallback';
+  try {
+    /** @type {any[]} */ const calls = [];
+    let env = /** @type {any} */ ({ ok: true, data: { why: 'RIR 0 liegt unter dem Ziel, deshalb eine Plattenstufe runter.', llm: true } });
+    const g = glue({ boot: { params: PARAMS, session: PLAN }, call: (/** @type {string} */ fn, /** @type {any[]} */ ...args) => { calls.push([fn, ...args]); return Promise.resolve(fn === 'api_loadCheckWhy' ? env : { ok: true, data: {} }); } });
+    g.start();
+    // log a too-heavy set on BENCH (repRange 4-6, targetRir 0-1): reps 5 -> 3, RIR 0
+    g.click('rep', { d: '-2' });
+    g.change('rir', '0');
+    g.click('ok'); // logs the set -> load-check banner
+    assertRendered(g.html(), 'lcwhy');
+    g.click('lcwhy'); await nlTick();
+    const c = calls.filter((x) => x[0] === 'api_loadCheckWhy');
+    assert.strictEqual(c.length, 1, 'exactly one why-call');
+    assert.ok(/^[A-Za-z0-9_.:-]{8,64}$/.test(c[0][1]), 'opId shape: ' + c[0][1]);
+    assert.strictEqual(c[0][2].exercise, 'Barbell Bench Press');
+    assert.strictEqual(c[0][2].suggestKg, 62.5); assert.strictEqual(c[0][2].direction, 'down');
+    assert.ok(g.html().includes('RIR 0 liegt unter dem Ziel'), 'LLM answer shown in the banner');
+    // error path: fallback = the rule's reason_de
+    env = { ok: false, err: { code: 'VALIDATION', msg: 'deaktiviert' } };
+    const g2 = glue({ boot: { params: PARAMS, session: PLAN }, call: (/** @type {string} */ fn, /** @type {any[]} */ ..._args) => Promise.resolve(fn === 'api_loadCheckWhy' ? env : { ok: true, data: {} }) });
+    g2.start();
+    g2.click('rep', { d: '-2' });
+    g2.change('rir', '0');
+    g2.click('ok');
+    assertRendered(g2.html(), 'lcwhy');
+    const reason = JSON.parse(g2.store.get('tc.runner.v1')).exercises[0].loadCheck.reason;
+    assert.ok(reason, 'rule reason stored on the banner state');
+    g2.click('lcwhy'); await nlTick();
+    assert.ok(g2.html().includes('tcr-lcwhy'), 'why line rendered after error');
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
 
 test('E-6: the banner survives re-render and a JSON round trip (state, not a transient DOM node), and disappears with the next logged set', () => {
   const { m, st } = lcState();

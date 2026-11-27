@@ -331,7 +331,10 @@ function Api_buildBootstrap_(sessionDate) {
     }) : [];
     var exIds = {};
     rows.forEach(function (r) { if (r.Exercise_ID) exIds[r.Exercise_ID] = true; });
+    // key `last` by every gym id that actually occurs (Gyms tab AND Sessions.Gym_ID): a spelling mismatch between the tabs
+    // would otherwise leave lastRows empty -> every gym-bound exercise looks "new" (calibration asked again)
     var gymIds = gyms.header.length ? Rules.tableObjects(gyms).map(function (g) { return String(g.Gym_ID); }) : [];
+    Object.keys(gymOf).forEach(function (sid) { var g = gymOf[sid]; if (g && gymIds.indexOf(g) < 0) gymIds.push(g); });
     Object.keys(exIds).forEach(function (id) {
       gymIds.forEach(function (g) {
         var l = Rules.lastLoad({ rows: rows, exerciseKey: id, gym: g, exerciseMap: exMap });

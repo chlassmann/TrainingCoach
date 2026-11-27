@@ -12,7 +12,8 @@ Merged into master (77b7f7b), deployed @51 BUILD_ID 926a24b44747; runner banner 
 ## Sheet
 6. Accepted change: the `Sets` row of the following set shows lower `Weight_Kg`, `Deviation` TRUE, `Notes` contains `Lastanpassung:`; `nextLoad` for the next session ignores it (no progression jump).
 
-## Config
-7. Einstellungen -> Trigger: `loadcheck_llm` default FALSE (0 EUR); toggling TRUE only enables the optional explanation route — the deterministic banner works either way.
+## Config + "Warum?"-Tap (D154)
+7. Einstellungen -> Trigger: `loadcheck_llm` default **TRUE** (D154, seeded via `config_phase_e.tsv`); FALSE = nur deterministische Regel, 0 EUR.
+8. Im Runner nach einem abweichenden Satz: Banner mit "Übernehmen"/"Bleibt"/"Warum?". "Warum?" tippen -> 1-2 deutsche Sätze (AG-01, ~0,0005 EUR/Tap, sync 6 s) erscheinen im Banner; bei Gateway-Fehler erscheint stattdessen die Regel-Begruendung (`reason_de`). Doppelt tippen -> eine Antwort (opId-idempotent, OpsDedup).
 
 NOT verified by the agent: real phone rendering of the banner, real Sheet write under lock contention — covered by the checks above.

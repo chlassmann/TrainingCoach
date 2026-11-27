@@ -60,7 +60,7 @@ var TcSettings = (function () {
     { key: 'plan_check_scopes', kind: 'scopes', label: 'Plan-Prüfung (Umfang)', def: '["consistency","sense","rule_conformity"]', scopes: [{ id: 'consistency', de: 'Konsistenz' }, { id: 'sense', de: 'Sinn' }, { id: 'rule_conformity', de: 'Regelkonformität' }] },
     { key: 'post_review_enabled', kind: 'bool', label: 'Nach-Einheit-Review', def: 'FALSE' },
     { key: 'post_review_notify', kind: 'enum', label: 'Review-Benachrichtigung', def: 'banner+mail', values: [{ id: 'banner', de: 'Nur App-Banner' }, { id: 'banner+mail', de: 'Banner + E-Mail' }] }, // E-7 D141
-    { key: 'loadcheck_llm', kind: 'bool', label: 'Last-Check mit Erklärung', def: 'FALSE' },
+    { key: 'loadcheck_llm', kind: 'bool', label: 'Last-Check mit Erklärung (Warum?-Tap)', def: 'TRUE' }, // D154
     { key: 'review_reminder', kind: 'bool', label: 'Wochenreview-Erinnerung', def: 'TRUE' }
   ];
 

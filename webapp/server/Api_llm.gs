@@ -161,3 +161,52 @@ function llmBudgetLog() {
   var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), ApiLlm_monthKey_(ss, new Date()), ApiLlm_monthOf_(ss));
   console.log(JSON.stringify({ spendEur: spend, budget: LlmCore.budgetState(spend, cfg.budgetEur, cfg.warnPct), usdEurConfigured: cfg.usdEur !== undefined }));
 }
+
+// ---------- E-6 optional "Warum?" explanation (D132, enabled per D154): one sync AG-01 call, fallback = the rule's reason_de ----------
+
+var API_LC_WHY_MAX_TOTAL_MS = 6000; // sync budget 6 s (spec E-6; the client gives up at 8 s)
+
+/**
+ * FN (E-6, D154): explain a load-check suggestion in 1-2 German sentences. Only when Config `loadcheck_llm=TRUE`.
+ * payload = {exercise, weightKg, reps, rir, targetRepMin, targetRepMax, targetRirMin, targetRirMax, suggestKg, direction, reason_de}.
+ * opId = idempotency key (OpsDedup, one row). Any gateway failure -> fallback {why: reason_de, llm:false}; the user never sees an error.
+ * @param {string} opId @param {any} payload
+ */
+function api_loadCheckWhy(opId, payload) {
+  return guard(function () {
+    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    opId = String(opId);
+    var ss = Api_ss_();
+    var enabled = ApiJobs_configValue_(ss, 'loadcheck_llm');
+    if (String(enabled || '').trim().toUpperCase() !== 'TRUE') return { err: { code: 'VALIDATION', msg: 'LLM-Erklärung ist deaktiviert (loadcheck_llm nicht TRUE).' } };
+    var p = payload || {};
+    var num = function (v) { var n = Number(v); return isFinite(n) ? n : null; };
+    var facts = {
+      exercise: ApiCore.safeText(String(p.exercise || ''), 100),
+      weightKg: num(p.weightKg), reps: num(p.reps), rir: num(p.rir),
+      targetReps: [num(p.targetRepMin), num(p.targetRepMax)], targetRir: [num(p.targetRirMin), num(p.targetRirMax)],
+      suggestKg: num(p.suggestKg), direction: String(p.direction || ''), reason_de: ApiCore.safeText(String(p.reason_de || ''), 200)
+    };
+    // replay: known opId -> stored answer, no second LLM call
+    var t = Api_readTail_(Api_sheet_(ss, 'OpsDedup'), API_LLM_USAGE_WINDOW_ROWS);
+    var oi = t.header.indexOf('Op_ID'), ri = t.header.indexOf('Result_Json');
+    for (var i = t.rows.length - 1; i >= 0; i--) {
+      if (oi >= 0 && String(t.rows[i][oi]) === opId) {
+        try { return { data: Object.assign(JSON.parse(String(t.rows[i][ri])), { duplicate: true }) }; } catch { break; }
+      }
+    }
+    var res = ApiLlm_call_({
+      task: 'AG-01', opId: opId, promptId: 'loadcheck_why', promptVersion: 1, sync: true, maxTotalMs: API_LC_WHY_MAX_TOTAL_MS,
+      messages: [
+        { role: 'system', content: 'Du bist ein knapper, deutschsprachiger Krafttrainings-Coach. Erklaere in 1-2 Saetzen, warum die vorgeschlagene Gewichtsaenderung sinnvoll ist. Nutze nur die gegebenen Fakten, erfinde keine neuen Zahlen. Antworte nur mit dem erklaerenden Text.' },
+        { role: 'user', content: 'Fakten: ' + JSON.stringify(facts) }
+      ]
+    });
+    var usedLlm = !!(res && res.ok && typeof res.content === 'string' && res.content.trim());
+    var data = { why: usedLlm ? ApiCore.safeText(res.content.trim(), 400) : facts.reason_de, llm: usedLlm };
+    try { // best effort: a failed dedup write must not lose the (billed) answer
+      Api_append_(Api_sheet_(ss, 'OpsDedup'), [ApiCore.toRow({ Op_ID: opId, Op_Type: 'loadcheck_why', Result_Json: JSON.stringify(data), Processed_At: new Date().toISOString() }, Api_header_(Api_sheet_(ss, 'OpsDedup')))], 'OpsDedup', Api_header_(Api_sheet_(ss, 'OpsDedup')));
+    } catch (e) { Api_log_('WARN', 'loadcheckWhy', 'dedup write failed: ' + String(e).slice(0, 80), {}); }
+    return { data: data };
+  }, 'loadCheckWhy');
+}

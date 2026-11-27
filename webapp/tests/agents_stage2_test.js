@@ -307,6 +307,9 @@ test('client API: allow-listed types and params only; FL-08 afterDate -> next sp
   assert.strictEqual(ReviewCore.sanitizeEnqueue('daily_plan', { date: 'morgen' }).ok, false);
   assert.strictEqual(ReviewCore.sanitizeEnqueue('daily_plan', {}).ok, false);
   assert.strictEqual(ReviewCore.sanitizeEnqueue('weekly_review', {}).ok, true);
+  // D155: manual research trigger — allowed from the client, no date required
+  assert.deepStrictEqual(ReviewCore.sanitizeEnqueue('research_run', {}), { ok: true, type: 'research_run', params: {} });
+  assert.strictEqual(ReviewCore.sanitizeEnqueue('research_run', { date: '2026-11-27' }).ok, true, 'optional date accepted');
   assert.strictEqual(/** @type {any} */ (ReviewCore.sanitizeEnqueue('horizon_update', { date: '2026-11-12', deload: true })).params.deload, true);
   const v = ReviewCore.jobView({ Job_ID: 'J1', Type: 'daily_plan', Status: 'done', Attempts: 1, Error: '', Params_Json: '{"secret":1}' }, proposalRow({ validation: { review: { state: 'done', verdict: 'accept' } } }));
   assert.ok(!JSON.stringify(v).includes('secret') && !/Payload/.test(JSON.stringify(v)));

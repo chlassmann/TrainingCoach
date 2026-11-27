@@ -502,6 +502,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
         calls.push([fn, ...args]);
         if (fn === 'api_getSettings') return Promise.resolve({ ok: true, data: cfgData });
         if (fn === 'api_saveConfig') return new Promise((res) => { saveResolve = () => res({ ok: true, data: { key: args[1], value: String(args[2] === true ? 'TRUE' : args[2]), rev: 9, duplicate: false } }); });
+        if (fn === 'api_enqueueJob') return Promise.resolve({ ok: true, data: { jobId: 'J_research_1', created: true, status: 'queued' } });
         return Promise.reject(new Error('offline'));
       },
       bootstrap: () => ({ weekVolume: {}, params: PARAMS, unmapped: [], session: null, serverBuildId: 'b1', rulesHash: 'h1', schemaV: 1 }),
@@ -552,6 +553,16 @@ const ctxPlan = { weekOf, nowIso: NOW };
     tog2.l.click.forEach((/** @type {any} */ f) => f({}));
     const missCall = calls.filter((c) => c[0] === 'api_saveConfig').pop();
     assert.deepStrictEqual(missCall.slice(2), ['post_review_enabled', true, 0], 'missing key saves with baseRev 0');
+    // D155: manual research trigger button enqueues one research_run job
+    const rbtn = findAll(root, (e) => e.tag === 'button' && e.attrs.id === 'btn-research-now')[0];
+    assert.ok(rbtn, 'Recherche-jetzt-starten button rendered in the Trigger card');
+    rbtn.l.click.forEach((/** @type {any} */ f) => f({}));
+    const rCall = calls.filter((c) => c[0] === 'api_enqueueJob').pop();
+    assert.ok(rCall, 'api_enqueueJob called');
+    assert.strictEqual(rCall[1], 'research_run');
+    assert.ok(/^[A-Za-z0-9_.:-]{8,64}$/.test(String(rCall[3])), 'opId shape: ' + rCall[3]);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.ok(root.text.includes('Recherche gestartet'), 'confirmation message after ack, got: ' + root.text.slice(0, 200));
   });
 
   // ---------- E-9 Wave 2: Einstellungen -> Gyms -> Geräte (picker, checklist, share confirmation, toggle, drafts) ----------

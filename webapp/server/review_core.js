@@ -18,7 +18,7 @@ var ReviewCore = (function () {
   var PROMPT_ID = 'ag03_review';
   var PROMPT_VERSION = 1;
   var SPLIT = { 5: 'Pull', 6: 'Push', 0: 'LegsA', 1: 'Upper', 3: 'FullBody' }; // getUTCDay -> session type (CLAUDE.md split)
-  var CLIENT_JOB_TYPES = ['daily_plan', 'horizon_update', 'weekly_review'];
+  var CLIENT_JOB_TYPES = ['daily_plan', 'horizon_update', 'weekly_review', 'research_run']; // D155: manual research trigger from Einstellungen
   var DAY_MS = 86400000;
 
   var REVIEW_SCHEMA = {
@@ -421,7 +421,7 @@ var ReviewCore = (function () {
     if (out.__bad) return { ok: false, msg: 'Parameter ungültig.' };
     if (p.timeBudgetMin !== undefined && p.timeBudgetMin !== '') { var n = Number(p.timeBudgetMin); if (!(n >= 10 && n <= 240)) return { ok: false, msg: 'Zeitbudget ungültig.' }; out.timeBudgetMin = n; }
     if (p.deload === true) out.deload = true;
-    if (String(type) !== 'weekly_review' && !out.date) return { ok: false, msg: 'Datum fehlt.' };
+    if (String(type) !== 'weekly_review' && String(type) !== 'research_run' && !out.date) return { ok: false, msg: 'Datum fehlt.' }; // research_run takes no date (D155)
     return { ok: true, type: String(type), params: out };
   }
 
