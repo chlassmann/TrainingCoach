@@ -184,6 +184,46 @@ var ProposalCore = (function () {
   }
 
   /**
+   * D-plan apply: "Tagesplan übernehmen" writes the proposed session as a dated PlanSessions template (same Date), so the next planDay/bootstrap for
+   * that date picks exactly this plan (pickTemplate prefers the newest Date). Rows are re-validated against the catalogue: an unmapped exercise is
+   * refused here (the user must assign it first — see applyExerciseAlias).
+   * @param {any} payload daily_plan payload {sessions:[{date,type,gym,rows:[{exercise_id,sets,reps,target_rir,rest_s,superset_with,role,note}]}]}
+   * @param {any} ctx needs exercises (full tab) and newId @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}}
+   */
+  function applyDailyPlan(payload, ctx, req, proposalId) {
+    var s = payload && Array.isArray(payload.sessions) ? payload.sessions[0] : null;
+    if (!s) return err('VALIDATION', 'Tagesplan: keine Sitzung im Vorschlag.');
+    if (!isIsoDate(s.date)) return err('VALIDATION', 'Tagesplan: ungültiges Datum.');
+    if (SESSION_TYPES.map(function (/** @type {string} */ t) { return t.toLowerCase(); }).indexOf(String(s.type || '').toLowerCase()) < 0) return err('VALIDATION', 'Tagesplan: unbekannter Einheitentyp.');
+    if (!Array.isArray(s.rows) || !s.rows.length || s.rows.length > 14) return err('VALIDATION', 'Tagesplan: 1-14 Übungen erwartet.');
+    /** @type {Record<string, any>} */ var cat = {};
+    (ctx.exercises || []).forEach(function (/** @type {any} */ e) { cat[String(e.Exercise_ID)] = e; });
+    /** @type {Write[]} */ var writes = [];
+    for (var i = 0; i < s.rows.length; i++) {
+      var r = s.rows[i];
+      var exId = String(r.exercise_id || '').trim();
+      if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(exId)) return err('VALIDATION', 'Tagesplan: ungültige Übungs-ID in Zeile ' + (i + 1) + '.');
+      var ex = cat[exId];
+      if (!ex) return err('VALIDATION', 'Tagesplan: Übung ' + exId + ' ist nicht im Katalog.');
+      if (String(ex.Mapping_Status || '') !== 'mapped') return err('VALIDATION', 'Tagesplan: Übung ' + (ex.Name_DE || ex.Name_Canonical || exId) + ' ist noch nicht zugeordnet — bitte zuerst zuordnen.');
+      var sets = Number(r.sets);
+      if (!Number.isInteger(sets) || sets < 1 || sets > 8) return err('VALIDATION', 'Tagesplan: Satzzahl in Zeile ' + (i + 1) + ' ist ungültig.');
+      var reps = String(r.reps || '').trim();
+      var repParts = reps.split('-');
+      var row = {
+        Date: String(s.date), Session_Type: String(s.type), Gym_ID: safeText(s.gym || '', 64), Horizon_ID: '',
+        Pos: i + 1, Exercise_ID: exId, Sets: sets,
+        Superset_Group: safeText(r.superset_with || '', 24), Rep_Min: repParts[0] ? safeText(repParts[0], 12) : '', Rep_Max: repParts[1] ? safeText(repParts[1], 12) : (repParts[0] ? safeText(repParts[0], 12) : ''),
+        Structure: 'straight', Target_RIR: safeText(r.target_rir || '', 8), Rest_s: Number(r.rest_s) || 0,
+        Notes: safeText((r.role ? r.role + ': ' : '') + (r.note || ''), 160), Cue: ''
+      };
+      writes.push({ tab: 'PlanSessions', mode: 'append', row: row });
+    }
+    var changes = [change(ctx, req, proposalId, 'plan', String(s.date), 'create', null, { date: String(s.date), type: String(s.type), rows: writes.map(function (/** @type {any} */ w) { return w.row; }) })];
+    return { writes: writes, changes: changes };
+  }
+
+  /**
    * Crash replay: rebuild the write steps from the ChangeLog rows this proposal already produced (After_Json = the exact after-state the first
    * attempt computed). The payload is NOT applied again: a delta edit would double-apply and a Rev bump would bump twice (review step 0 finding 3).
    * @param {any[]} prior ChangeLog rows with Source 'proposal' and this Proposal_ID @returns {Write[]}
@@ -197,6 +237,7 @@ var ProposalCore = (function () {
       else if (c.Entity === 'preference') out.push({ tab: 'Preferences', mode: String(c.Action) === 'create' ? 'append' : 'update', keyCol: 'Rule_ID', row: r });
       else if (c.Entity === 'exercise') out.push({ tab: 'Exercises', mode: 'update', keyCol: 'Exercise_ID', row: r });
       else if (c.Entity === 'exercise_alias') out.push({ tab: 'ExerciseAlias', mode: 'append', row: r });
+      else if (c.Entity === 'plan' && r && Array.isArray(r.rows)) r.rows.forEach(function (/** @type {any} */ pr) { out.push({ tab: 'PlanSessions', mode: 'append', row: pr }); });
     });
     return out;
   }
@@ -240,6 +281,7 @@ var ProposalCore = (function () {
       else if (kind === 'horizon' && payload && Array.isArray(payload.changes)) plan = applyHorizon(payload.changes, ctx, req, id);
       else if (kind === 'session_edit') return err('APPLY_UNAVAILABLE', 'Sitzungsänderungen werden direkt vom Client übernommen; eine serverseitige Übernahme ist noch nicht angebunden.'); // review step 0 finding 5: refuse, never a bare status write
       else if (kind === 'exercise_alias') plan = applyExerciseAlias(payload, ctx, req, id); // D151
+      else if (kind === 'daily_plan') plan = applyDailyPlan(payload, ctx, req, id); // D-plan: write the session as a dated PlanSessions template
       else if (kind === 'principle_logic') plan = { writes: [], changes: [] };
       else return err('APPLY_UNAVAILABLE', 'Dieser Vorschlagstyp lässt sich noch nicht in der App übernehmen.');
       if (plan.err) return plan;
@@ -260,15 +302,15 @@ var ProposalCore = (function () {
     /** @type {any} */ var payload;
     try { payload = JSON.parse(String(row.Payload_Json || '{}')) || {}; } catch { payload = {}; }
     /** @type {any} */ var v; try { v = JSON.parse(String(row.Validation_Json || '{}')); } catch { v = null; }
-    var applicable = kind === 'preference' || kind === 'review_finding' || (kind === 'horizon' && Array.isArray(payload.changes)) ||
-      (kind === 'exercise_alias' && !!payload && typeof payload.exerciseId === 'string' && !!payload.exerciseId.trim() && typeof payload.candidateId === 'string' && !!payload.candidateId.trim() && payload.candidateId !== payload.exerciseId); // D151
+    var applicable = kind === 'preference' || kind === 'review_finding' || kind === 'daily_plan' || (kind === 'horizon' && Array.isArray(payload.changes)) ||
+      (kind === 'exercise_alias' && !!payload && typeof payload.exerciseId === 'string' && !!payload.exerciseId.trim() && typeof payload.candidateId === 'string' && !!payload.candidateId.trim() && payload.candidateId !== payload.exerciseId); // D151 + D-plan accept
     var offered = !(v && v.review && (String(v.review.verdict) === 'reject' || v.review.offered === false)); // mirrors decide(): a reviewer reject never offers accept
     if (applicable) return (v && v.passed === false) || !offered ? ['defer', 'decline'] : ['accept', 'defer', 'decline'];
     if (kind === 'session_edit') return ['defer', 'decline'];
     return ['decline'];
   }
 
-  return { KINDS: KINDS, STATUSES: STATUSES, SESSION_TYPES: SESSION_TYPES, PREF_ENUMS: PREF_ENUMS, decide: decide, decisionsFor: decisionsFor };
+  return { KINDS: KINDS, STATUSES: STATUSES, SESSION_TYPES: SESSION_TYPES, PREF_ENUMS: PREF_ENUMS, decide: decide, decisionsFor: decisionsFor, applyExerciseAlias: applyExerciseAlias };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = ProposalCore;

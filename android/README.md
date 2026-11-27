@@ -7,9 +7,9 @@ Schlanke, private Android-App (Kotlin) für dein Pixel: liest Health-Connect-Dat
 
 - Liest über `HealthConnectClient`: `SleepSessionRecord`, `NutritionRecord`, `StepsRecord`, `WeightRecord`, `BodyFatRecord` (plus `READ_HEALTH_DATA_IN_BACKGROUND` für die WorkManager-Läufe im Hintergrund, Android 14+).
 - Aggregiert pro lokalem Tag: Gewicht und KFA (je letzter Wert des Tages), kcal/Protein/KH/Fett (Summen), Schritte (Aggregat), Schlaf (Summe, Fenster Vortag 18:00 → Tag 15:00, überlappende Sessions mehrerer Apps werden vor dem Summieren gemerged).
-- Mappt auf `body_week`-Ops (ein Op pro Freitag-Woche, `Rules.weekOf`): `days[<iso>] = {weight, bodyFat, kcal, protein, carbs, fat}`.
-  **Schlaf und Schritte werden nur lokal im Status angezeigt** — das BodyMetrics-Schema (`DAY_KEYS` in `screens_core.js`) hat
-  dafür keine Spalte; der Server würde das Op ablehnen.
+- Mappt auf `body_week`-Ops (ein Op pro Freitag-Woche, `Rules.weekOf`): `days[<iso>] = {weight, bodyFat, kcal, protein, carbs, fat, sleep, steps}`
+  (`sleep` in Minuten, `steps` als Anzahl) — landet alles in `BodyMetrics.Days_Json`; serverseitig validiert über
+  `DAY_KEYS`/`ShotCore.RANGE` (`screens_core.js`/`shot_core.js`: sleep 0–1440 min, steps 0–100000).
 - Sendet ops gebündelt (max 20 = `ApiCore.MAX_OPS` pro Request) als `POST {"secret": …, "ops": […]}` an die `/exec`-URL,
   zusätzlich mit Header `Authorization: Bearer <secret>` (Apps Script liest keine Request-Header, deshalb das Body-Feld).
 - **Offline-Queue:** Ops werden vor dem Senden in DataStore persistiert und erst nach Server-Ack entfernt; Replays sind

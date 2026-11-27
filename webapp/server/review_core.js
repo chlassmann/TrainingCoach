@@ -470,7 +470,7 @@ var ReviewCore = (function () {
       return {
         id: id, kind: kind, rev: Number(row.Rev) || 0, deferred: String(row.Status) === 'deferred', decide: decide,
         summary: String(row.Summary_DE || ''), isRevision: !!pl.isRevision, readOnly: readOnly, acceptable: !readOnly && offered && v.passed !== false,
-        warnings: (v.warnings || []).slice(0, 8).map(function (/** @type {any} */ w) { return { text: String(w.text_de || 'Hinweis ohne deutsche Beschreibung') }; }),
+        warnings: (v.warnings || []).slice(0, 8).map(function (/** @type {any} */ w) { return { code: String(w.code || ''), exercise: w.exercise ? String(w.exercise) : '', text: String(w.text_de || 'Hinweis ohne deutsche Beschreibung') }; }),
         review: {
           state: String(rv.state || 'not_needed'), verdict: verdict, offered: offered, downgraded: !!rv.downgraded, summary_de: String(rv.summary_de || ''),
           findings: (rv.findings || []).slice(0, 12).map(function (/** @type {any} */ f) { return { rule: String(f.rule || ''), severity: String(f.severity || ''), where: String(f.where || ''), fix: String(f.fix || '') }; })

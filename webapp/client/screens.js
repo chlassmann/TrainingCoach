@@ -94,7 +94,7 @@ var TcScreens = (function () {
   /**
    * MIG-43: German view model of one inbox item (server ReviewCore.inboxView). Pure; raw enum values never reach the screen.
    * Review (AG-03) states not_needed|queued|done|skipped_hard_fail, verdict accept|revise|reject; the inbox shows decision buttons from item.decide (FN-13), never accept for a reject;
-   * a report (Kind report, D82) is read-only. @param {any} it @returns {{title:string, summary:string, reviewLine:string, reviewNote:string, findings:string[], replanLine:string, acceptLine:string, warnings:string[], reportLines:string[]}}
+   * a report (Kind report, D82) is read-only. @param {any} it @returns {{title:string, summary:string, reviewLine:string, reviewNote:string, findings:string[], replanLine:string, acceptLine:string, warnings:string[], rawWarnings:any[], reportLines:string[]}}
    */
   function inboxModel(it) {
     var rv = it.review || { state: 'not_needed' };
@@ -130,7 +130,7 @@ var TcScreens = (function () {
     /** @type {Record<string,number>} */ var counts = Object.create(null); /** @type {string[]} */ var labels = /** @type {string[]} */ ([]);
     (it.warnings || []).forEach(function (/** @type {any} */ w) { var raw = String(w.text).trim(); var t = raw.replace(/\s*\([^()]*\)(\s*\[[^\]]*\])?\s*$/, '$1').trim() || raw; if (!t) return; if (!counts[t]) labels.push(t); counts[t] = (counts[t] || 0) + 1; });
     return { title: title, summary: sum, reviewLine: reviewLine, reviewNote: rv.downgraded ? 'Kein Einverstanden, weil die Regelprüfung fehlschlug.' : '', findings: findings, replanLine: replanLine, acceptLine: acceptLine,
-      warnings: labels.map(function (t) { return counts[t] > 1 ? t + ' (' + counts[t] + '×)' : t; }), reportLines: reportLines };
+      warnings: labels.map(function (t) { return counts[t] > 1 ? t + ' (' + counts[t] + '×)' : t; }), rawWarnings: (it.warnings || []).slice(0, 8), reportLines: reportLines };
   }
 
   /**
@@ -489,8 +489,8 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string, einst:any, einstSeq:number}} */
-    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '', einst: null, einstSeq: 0 };
+    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, exerciseOptions?:any[], assignBusy?:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string, einst:any, einstSeq:number}} */
+    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', exerciseOptions: [], assignBusy: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '', einst: null, einstSeq: 0 };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
     /** @param {string} k @returns {any} */
@@ -546,7 +546,9 @@ var TcScreens = (function () {
         if (seq !== seqInbox) return; // P5: an older answer never replaces a newer one
         if (env && env.ok && env.data) { st.inbox = env.data.items || []; st.inboxAt = new Date().toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); ctx.lsSet(LS_INBOX, JSON.stringify({ at: st.inboxAt, items: st.inbox })); }
         else st.inboxErr = (env && env.err && env.err.msg) || 'Vorschläge konnten nicht geladen werden.';
-      }, function () { if (seq !== seqInbox) return; st.inboxErr = st.inbox ? 'Vorschläge: keine Verbindung, Zwischenspeicher' + (st.inboxAt ? ' von ' + st.inboxAt : '') + '.' : 'Vorschläge: keine Verbindung.'; }).then(function () { if (st.tab === 'woche' || st.tab === 'heute') render(); });
+      }, function () { if (seq !== seqInbox) return; st.inboxErr = st.inbox ? 'Vorschläge: keine Verbindung, Zwischenspeicher' + (st.inboxAt ? ' von ' + st.inboxAt : '') + '.' : 'Vorschläge: keine Verbindung.'; }).then(function () {
+        return ctx.call('api_exerciseOptions').then(function (/** @type {any} */ env) { if (env && env.ok && env.data) st.exerciseOptions = env.data.options || []; }, function () { /* offline: dropdown stays empty */ });
+      }).then(function () { if (st.tab === 'woche' || st.tab === 'heute') render(); });
     }
     /** FN-13: send one decision (online only: a decision needs the current Rev), then reload the list. @param {any} it @param {string} decision */
     function decideItem(it, decision) {
@@ -557,6 +559,17 @@ var TcScreens = (function () {
         st.decideLast = decideMessage(env);
         return loadInbox();
       }, function () { st.decideLast = 'Keine Verbindung: Entscheidung nicht gespeichert.'; }).then(function () { st.decideBusy = ''; render(); });
+    }
+    /** D151 inline assign: assign an unmapped exercise to a catalogue candidate directly from the plan card, then reload inbox + week. @param {string} exerciseId @param {string} candidateId */
+    function assignExercise(exerciseId, candidateId) {
+      if (st.assignBusy) return;
+      if (!candidateId) { st.decideLast = 'Bitte zuerst eine Übung aus dem Katalog wählen.'; render(); return; }
+      st.assignBusy = exerciseId; st.decideLast = ''; render();
+      var opId = 'asg-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the exercise id (server accepts 8-64 chars)
+      ctx.call('api_assignExercise', opId, exerciseId, candidateId).then(function (/** @type {any} */ env) {
+        st.decideLast = env && env.ok ? 'Übung zugeordnet: ' + exerciseId + ' → ' + candidateId + '.' : (env && env.err && env.err.msg) || 'Zuordnung fehlgeschlagen.';
+        return loadInbox();
+      }, function () { st.decideLast = 'Keine Verbindung: Zuordnung nicht gespeichert.'; }).then(function () { st.assignBusy = ''; if (st.tab === 'woche') loadWeek(); render(); });
     }
     /** @returns {any|null} Woche data to show: server copy, else bootstrap fallback */
     var weekData = function () { return st.week || weekFromBootstrap(ctx.bootstrap(), weekStart()); };
@@ -721,7 +734,19 @@ var TcScreens = (function () {
           m.reviewLine ? h('p', { style: 'margin:6px 0;font-weight:600;' }, m.reviewLine) : null,
           m.reviewNote ? note(m.reviewNote) : null
         ].concat(m.findings.map(function (/** @type {string} */ f) { return h('p', { style: 'margin:4px 0;' }, f); }),
-          m.warnings.map(function (/** @type {string} */ w) { return note(w, 'var(--warn)'); }),
+          (m.rawWarnings && m.rawWarnings.length ? m.rawWarnings : m.warnings.map(function (/** @type {string} */ w) { return { text: w }; })).map(function (/** @type {any} */ w) {
+            if (w && w.code === 'unmapped_exercise' && w.exercise) {
+              var exId = String(w.exercise);
+              var sel = /** @type {any} */ (null);
+              return h('div', { style: 'margin:4px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;', role: 'group', 'aria-label': 'Übung zuordnen: ' + exId }, [
+                note(String(w.text || ''), 'var(--warn)'),
+                h('select', { 'aria-label': 'Katalogübung für ' + exId, style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;max-width:260px;', onchange: function (/** @type {any} */ ev) { sel = String(ev && ev.target ? ev.target.value : ''); } },
+                  [h('option', { value: '' }, '– Katalog wählen –')].concat((st.exerciseOptions || []).map(function (/** @type {any} */ o) { return h('option', { value: String(o.id) }, String(o.name) + ' (' + String(o.id) + ')'); }))),
+                h('button', { type: 'button', style: BTN, disabled: st.assignBusy ? true : null, 'aria-label': 'Zuordnen: ' + exId, onclick: function () { assignExercise(exId, sel || ''); } }, 'Zuordnen')
+              ]);
+            }
+            return note(String(w.text || w), 'var(--warn)');
+          }),
           [m.replanLine ? note(m.replanLine, 'var(--info)') : null],
           m.reportLines.map(function (/** @type {string} */ l) { return h('p', { style: 'margin:4px 0;' }, l); }),
           [m.acceptLine ? note(m.acceptLine) : null],

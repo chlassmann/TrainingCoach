@@ -142,6 +142,26 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     assert.strictEqual(ShotCore.resolveDate('XXXX-02-29', '2027-03-01'), '2024-02-29');
   });
 
+  // ---- Health Connect sync (android/): sleep + steps as day keys ----
+  await test('HC sync: sleep (min) and steps in days validate and land in Days_Json', () => {
+    const r = /** @type {any} */ (ScreensCore.planBodyWeek('hc1', { weekStart: '2026-11-13', days: { '2026-11-14': { sleep: 465, steps: 8234 } }, source: 'manual', note: 'via Health Connect' }, {}, { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' }));
+    assert.strictEqual(r.ok, true, JSON.stringify(r.err));
+    const days = JSON.parse(r.row.Days_Json);
+    assert.deepStrictEqual(days['2026-11-14'], { sleep: 465, steps: 8234 });
+  });
+
+  await test('HC sync: out-of-range sleep/steps are rejected, unknown day key still rejected', () => {
+    const ctx = { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' };
+    const badSleep = /** @type {any} */ (ScreensCore.planBodyWeek('hc2', { weekStart: '2026-11-13', days: { '2026-11-14': { sleep: 2000 } }, source: 'manual' }, {}, ctx));
+    assert.strictEqual(badSleep.ok, false);
+    assert.ok(/Schlaf/.test(badSleep.err.msg), badSleep.err.msg);
+    const badSteps = /** @type {any} */ (ScreensCore.planBodyWeek('hc3', { weekStart: '2026-11-13', days: { '2026-11-14': { steps: -5 } }, source: 'manual' }, {}, ctx));
+    assert.strictEqual(badSteps.ok, false);
+    const unknown = /** @type {any} */ (ScreensCore.planBodyWeek('hc4', { weekStart: '2026-11-13', days: { '2026-11-14': { heartRate: 60 } }, source: 'manual' }, {}, ctx));
+    assert.strictEqual(unknown.ok, false);
+    assert.ok(/Unbekanntes Feld/.test(unknown.err.msg), unknown.err.msg);
+  });
+
   if (failed) { console.log(failed + ' FAILED'); process.exit(1); }
   console.log('all body_import tests passed');
 })();

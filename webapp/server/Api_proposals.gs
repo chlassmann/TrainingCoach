@@ -101,3 +101,47 @@ function api_decideProposal(opId, proposalId, decision, baseRev) {
     return { data: r.data };
   }, 'decideProposal');
 }
+
+/**
+ * D151 inline assign: catalogue options for the "Übung nicht im Katalog" dropdown (only MAPPED exercises are assignable).
+ * Response data: {options:[{id, name}]} sorted by name. Read-only, no lock.
+ */
+function api_exerciseOptions() {
+  return guard(function () {
+    var ss = Api_ss_();
+    var sh = ss.getSheetByName('Exercises');
+    var rows = sh ? ApiJobs_readTable_(sh, Math.max(sh.getLastRow(), 1)).rows : [];
+    var opts = rows.filter(function (/** @type {any} */ r) { return String(r.Mapping_Status || '') === 'mapped' && r.Exercise_ID; })
+      .map(function (/** @type {any} */ r) { return { id: String(r.Exercise_ID), name: String(r.Name_DE || r.Name_Canonical || r.Exercise_ID) }; });
+    opts.sort(function (a, b) { return a.name.localeCompare(b.name, 'de', { numeric: true }); });
+    return { data: { options: opts.slice(0, 500) } };
+  }, 'exerciseOptions');
+}
+
+/**
+ * D151 inline assign: assign an unmapped exercise to a catalogue candidate right from the plan card (no proposal round-trip).
+ * Applies ProposalCore.applyExerciseAlias directly under one lock: sets Exercises.Mapping_Status='mapped' + Mapping_Candidate (Rev+1) and appends
+ * one ExerciseAlias row (dedup by Alias_Norm). opId = client idempotency key, logged only.
+ * Response data: {ok, exerciseId, candidateId, rev}.
+ */
+function api_assignExercise(opId, exerciseId, candidateId) {
+  return guard(function () {
+    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(String(exerciseId || ''))) return { err: { code: 'VALIDATION', msg: 'Übungs-ID ungültig.' } };
+    if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(String(candidateId || ''))) return { err: { code: 'VALIDATION', msg: 'Kandidaten-ID ungültig.' } };
+    var ss = Api_ss_();
+    var out = ApiJobs_withLock_(function () {
+      var ctx = ApiProp_context_(ss, 'assign-' + String(opId));
+      var res = ProposalCore.applyExerciseAlias({ exerciseId: String(exerciseId), candidateId: String(candidateId) }, ctx, { nowIso: new Date().toISOString() }, 'assign-' + String(opId));
+      if (res.err) return { err: res.err };
+      res.changes.forEach(function (c) { ApiJobs_appendRow_(ss, 'ChangeLog', c); }); // ChangeLog FIRST: crash replay is idempotent
+      res.writes.forEach(function (w) { ApiProp_upsert_(ss, w.tab, w.row, API_PROP_WINDOW_ROWS); });
+      return { data: { ok: true, exerciseId: String(exerciseId), candidateId: String(candidateId) }, bump: res.writes.length > 0 };
+    });
+    if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };
+    if (out.err) return { err: out.err };
+    if (out.bump) Api_bumpVersion_(); // exercise map changed: the next bootstrap must not serve the cached payload
+    Api_log_('INFO', 'assignExercise', String(exerciseId) + ' -> ' + String(candidateId), { exerciseId: String(exerciseId), candidateId: String(candidateId) });
+    return { data: out.data };
+  }, 'assignExercise');
+}

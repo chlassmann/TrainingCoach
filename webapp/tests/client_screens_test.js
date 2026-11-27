@@ -230,7 +230,8 @@ const ctxPlan = { weekOf, nowIso: NOW };
       warnings: [{ text: 'Übung nicht im Katalog (EX_a: not in the exercise catalogue)' }, { text: 'Übung nicht im Katalog (EX_b: not in the exercise catalogue)' }, { text: 'Zeitbudget überschritten (geschätzt 61 min > 60 min)' }] });
     assert.strictEqual(m.summary, 'Tagesplan 2026-11-12: 6 Übungen, 17 Sätze, ca. 60 Min.');
     assert.deepStrictEqual(m.warnings, ['Übung nicht im Katalog (2×)', 'Zeitbudget überschritten']);
-    assert.ok(!/validate_result|EX_|catalogue/.test(JSON.stringify(m)), 'no internal terms');
+    const mPub = Object.assign({}, m); delete mPub.rawWarnings; // rawWarnings carries the internal exercise id for the assign call, never shown as text
+    assert.ok(!/validate_result|EX_|catalogue/.test(JSON.stringify(mPub)), 'no internal terms');
     assert.deepStrictEqual(T.inboxModel({ kind: 'daily_plan', warnings: [{ text: 'Quads zu niedrig (Soll 12) bei (Woche 2)' }, { text: '(nur Klammer)' }] }).warnings, ['Quads zu niedrig (Soll 12) bei', '(nur Klammer)'], 'only the last group is stripped; never an empty warning');
     assert.ok(T.inboxModel({ kind: 'daily_plan', review: { state: 'done', verdict: 'revise', findings: [{ severity: 'major', fix: 'Last auf 62.5 kg senken' }] } }).findings[0].includes('62.5 kg'), 'decimal point is not a technical token');
   });

@@ -34,6 +34,9 @@ const decide = (r, req, ctx) => ProposalCore.decide(r, Object.assign({ decision:
 
 const prefRule = { Priority: 'hard', Scope_Type: 'exercise', Scope_Value: 'seitheben', Rule_Type: 'exclude', Rule_Json: { x: 1 }, Text_DE: 'Seitheben nur am Kabel' };
 
+/** D-plan: a daily_plan payload as the planner stores it (one session with rows). */
+const planPayload = { scope: 'daily', schemaV: 1, sessions: [{ date: '2026-11-27', type: 'Pull', gym: 'GYM1', est_min: 58, rows: [{ exercise_id: 'EX_lat_raise_cable', sets: 3, reps: '10-12', target_rir: '2', rest_s: 90, superset_with: null, role: 'main', note: '' }] }] };
+
 test('Kinds and enums equal the TAB-19 / TAB-18 / TAB-03 definitions (no drift between code and schema)', () => {
   const tabs = JSON.parse(fs.readFileSync(path.join(__dirname, '../schema/tabs.json'), 'utf8')).tabs;
   const en = (/** @type {string} */ t, /** @type {string} */ c) => tabs.find((/** @type {any} */ x) => x.tab === t).columns.find((/** @type {any} */ x) => x.name === c).enum;
@@ -73,10 +76,11 @@ test('a deferred proposal can still be accepted or declined; a decided one canno
 });
 
 test('accept of a kind without apply target is refused explicitly (never a silent accepted)', () => {
-  for (const kind of ['daily_plan', 'deload', 'principle_param', 'principle_text', 'exercise_alias', 'report']) {
+  for (const kind of ['deload', 'principle_param', 'principle_text', 'report']) {
     const r = decide(row(kind, {}));
     assert.strictEqual(r.err && r.err.code, 'APPLY_UNAVAILABLE', kind);
   }
+  assert.strictEqual(decide(row('daily_plan', {})).err.code, 'VALIDATION', 'D-plan: an empty plan payload is refused, never silently accepted');
   assert.strictEqual(decide(row('horizon', { scope: 'horizon', days: [] })).err.code, 'APPLY_UNAVAILABLE', 'a plan draft (no targets list) has no apply path yet');
 });
 
@@ -261,7 +265,8 @@ test('decisionsFor: what the inbox may offer (report none; applicable kinds all 
   assert.deepStrictEqual(d('preference', {}, { Validation_Json: '{"passed":false}' }), ['defer', 'decline']);
   assert.deepStrictEqual(d('horizon', { changes: [] }), ['accept', 'defer', 'decline']);
   assert.deepStrictEqual(d('horizon', { scope: 'horizon' }), ['decline']);
-  assert.deepStrictEqual(d('daily_plan', {}), ['decline']);
+  assert.deepStrictEqual(d('daily_plan', planPayload), ['accept', 'defer', 'decline'], 'D-plan: a plan draft is acceptable');
+  assert.deepStrictEqual(d('daily_plan', planPayload, { Validation_Json: '{"passed":false}' }), ['defer', 'decline'], 'D-plan: failed validation never offers accept');
   assert.deepStrictEqual(d('session_edit', {}), ['defer', 'decline']);
   assert.deepStrictEqual(d('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable', alias: 'Seitheben Maschine' }), ['accept', 'defer', 'decline'], 'D149: a mapping with both ids is acceptable');
   assert.deepStrictEqual(d('exercise_alias', {}), ['decline'], 'D149: without ids there is nothing to accept');
@@ -269,9 +274,43 @@ test('decisionsFor: what the inbox may offer (report none; applicable kinds all 
   assert.deepStrictEqual(ProposalCore.decisionsFor(row('review_finding', {}, { Payload_Json: '{bad' })), ['accept', 'defer', 'decline']);
   // every kind offered 'accept' really can be accepted (no button that ends in APPLY_UNAVAILABLE)
   for (const k of ProposalCore.KINDS) {
-    const pl = k === 'horizon' ? { changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', target: 6 }] } : k === 'preference' ? { rule: prefRule } : k === 'review_finding' ? { suggested_change: { type: 'none' } } : k === 'exercise_alias' ? { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable', alias: 'Seitheben Maschine' } : {};
+    const pl = k === 'horizon' ? { changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', target: 6 }] } : k === 'preference' ? { rule: prefRule } : k === 'review_finding' ? { suggested_change: { type: 'none' } } : k === 'exercise_alias' ? { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable', alias: 'Seitheben Maschine' } : k === 'daily_plan' ? planPayload : {};
     if (d(k, pl).includes('accept')) assert.ok(decide(row(k, pl)).ok, k);
   }
+});
+
+test('D-plan accept: writes the session as dated PlanSessions template rows (pickTemplate prefers newest Date) + one ChangeLog row', () => {
+  const r = decide(row('daily_plan', planPayload));
+  assert.ok(r.ok, JSON.stringify(r.err));
+  assert.strictEqual(r.writes.length, 1);
+  assert.strictEqual(r.writes[0].tab, 'PlanSessions');
+  assert.strictEqual(r.writes[0].mode, 'append');
+  assert.strictEqual(r.writes[0].row.Date, '2026-11-27');
+  assert.strictEqual(r.writes[0].row.Session_Type, 'Pull');
+  assert.strictEqual(r.writes[0].row.Exercise_ID, 'EX_lat_raise_cable');
+  assert.strictEqual(r.writes[0].row.Sets, 3);
+  assert.strictEqual(r.writes[0].row.Rep_Min, '10');
+  assert.strictEqual(r.writes[0].row.Rep_Max, '12');
+  assert.strictEqual(r.changes.length, 1);
+  assert.strictEqual(r.changes[0].Entity, 'plan');
+  assert.strictEqual(r.next.Status, 'accepted');
+});
+
+test('D-plan accept refuses an unmapped exercise (assign first) and a bad date / sets count', () => {
+  const unmapped = JSON.parse(JSON.stringify(planPayload)); unmapped.sessions[0].rows[0].exercise_id = 'EX_seitheben_typed';
+  assert.strictEqual(decide(row('daily_plan', unmapped)).err.code, 'VALIDATION');
+  const badDate = JSON.parse(JSON.stringify(planPayload)); badDate.sessions[0].date = '27.11.2026';
+  assert.strictEqual(decide(row('daily_plan', badDate)).err.code, 'VALIDATION');
+  const badSets = JSON.parse(JSON.stringify(planPayload)); badSets.sessions[0].rows[0].sets = 99;
+  assert.strictEqual(decide(row('daily_plan', badSets)).err.code, 'VALIDATION');
+  assert.strictEqual(decide(row('daily_plan', { sessions: [] })).err.code, 'VALIDATION');
+});
+
+test('D-plan crash replay: ChangeLog rows of the proposal rebuild the PlanSessions writes without re-applying the payload', () => {
+  const first = decide(row('daily_plan', planPayload));
+  const replayCtx = ctxBase(); replayCtx.changeLog = first.changes;
+  const again = decide(row('daily_plan', planPayload, { Rev: '4' }), { baseRev: 4 }, replayCtx);
+  assert.ok(again.ok && again.writes.length === 1 && again.writes[0].tab === 'PlanSessions', 'replay rebuilds the write from ChangeLog');
 });
 
 test('reviewer verdict reject / offered=false: accept is refused server-side in decide() (not only hidden in the inbox); decline/defer stay possible', () => {
@@ -312,7 +351,7 @@ test('Api_proposals.gs: guarded public endpoint, validates input, one lock, Prop
   assert.ok(dec.indexOf("ApiJobs_writeRow_(ss, 'Proposals'") > dec.indexOf('ApiProp_upsert_(') && dec.indexOf("ApiJobs_writeRow_(ss, 'Proposals'") > dec.indexOf("ApiJobs_appendRow_(ss, 'ChangeLog'"), 'status last');
   assert.ok(dec.indexOf('Api_bumpVersion_()') > dec.indexOf('});'), 'bump outside the lock');
   assert.ok(!/ApiJobs_enqueue_|LlmCore|UrlFetch/.test(src.replace(/^\s*\/\/.*$/gm, '')), 'no gateway/enqueue inside the decide path');
-  assert.strictEqual((src.match(/^function (?!ApiProp_|api_decideProposal)/gm) || []).length, 0, 'only ApiProp_ helpers + the public endpoint (shared global scope)');
+  assert.strictEqual((src.match(/^function (?!ApiProp_|api_decideProposal|api_assignExercise|api_exerciseOptions)/gm) || []).length, 0, 'only ApiProp_ helpers + the public endpoints (shared global scope)');
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
