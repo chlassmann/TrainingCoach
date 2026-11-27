@@ -1,0 +1,19 @@
+# Lokale, sessionspezifische Berechtigungen
+.claude/settings.local.json
+
+# Python-Bytecode, Abhängigkeiten, Seeds (per import_history.py erzeugt)
+__pycache__/
+node_modules/
+migration/out/
+webapp/.clasp.json
+
+# Session-/Tool-spezifische Übergabedateien (kein Projektcode)
+gemini-handoff/
+
+# Android-Build-Artefakte
+android/build/
+android/app/build/
+android/.gradle/
+android/gradle/
+android/local.properties
+android/.idea/
