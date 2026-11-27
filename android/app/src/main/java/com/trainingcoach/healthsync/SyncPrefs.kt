@@ -23,11 +23,30 @@ object SyncPrefs {
     private val KEY_LAST_SYNC = stringPreferencesKey("last_sync_iso")
     private val KEY_PENDING = stringPreferencesKey("pending_ops_json")
     private val KEY_STATUS = stringPreferencesKey("last_status")
+    private val KEY_MEASURES = stringPreferencesKey("measures_json")
 
     val Context.serverUrl: Flow<String> get() = dataStore.data.map { it[KEY_URL] ?: "" }
     val Context.secret: Flow<String> get() = dataStore.data.map { it[KEY_SECRET] ?: "" }
     val Context.lastSyncIso: Flow<String> get() = dataStore.data.map { it[KEY_LAST_SYNC] ?: "" }
     val Context.lastStatus: Flow<String> get() = dataStore.data.map { it[KEY_STATUS] ?: "Noch kein Sync." }
+    val Context.measuresJson: Flow<String> get() = dataStore.data.map { it[KEY_MEASURES] ?: "" }
+
+    /** Manually entered circumferences (cm) as JSON {"waist":..,"chest":..,"arm":..,"thigh":..}; empty = none. */
+    suspend fun Context.saveMeasures(measures: Map<String, Double>) {
+        dataStore.edit { it[KEY_MEASURES] = org.json.JSONObject(measures).toString() }
+    }
+
+    /** @return the stored manual circumferences, or null when none/empty */
+    suspend fun Context.measures(): Map<String, Double>? {
+        val raw = dataStore.data.first()[KEY_MEASURES] ?: ""
+        if (raw.isBlank()) return null
+        return try {
+            val o = org.json.JSONObject(raw)
+            listOf("waist", "chest", "arm", "thigh").mapNotNull { k ->
+                if (o.has(k) && !o.isNull(k)) k to o.getDouble(k) else null
+            }.toMap().ifEmpty { null }
+        } catch (e: Exception) { null }
+    }
 
     suspend fun Context.saveConfig(url: String, secret: String) {
         dataStore.edit { it[KEY_URL] = url.trim().trimEnd('/'); it[KEY_SECRET] = secret.trim() }

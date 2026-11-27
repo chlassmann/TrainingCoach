@@ -8,7 +8,8 @@ import java.time.ZoneOffset
 /**
  * Maps aggregated Health Connect days to `body_week` ops of the Training Coach batchWrite API (webapp/server/api_core.js,
  * ScreensCore.validateBodyDays): one op per Friday-start week (Rules.weekOf), `days` keyed by ISO date with the fields
- * weight / bodyFat / kcal / protein / carbs / fat / sleep (minutes) / steps (count) — all stored in BodyMetrics.Days_Json.
+ * weight / bodyFat / kcal / protein / carbs / fat / sleep / sleepDeep / sleepRem / sleepLight / sleepAwake / sleepQuality /
+ * steps / waist / chest / arm / thigh — all stored in BodyMetrics.Days_Json.
  * The opId carries a hash of the payload so a changed payload syncs again while an unchanged one is deduped server-side
  * by opId (OpsDedup replay protection).
  */
@@ -33,9 +34,10 @@ object OpsMapper {
 
     /**
      * @param days aggregated days (ascending) @param today local today (payload `date`)
+     * @param measures manually entered circumferences (cm) for today, or null — Health Connect has no circumference data
      * @return one body_week op per touched week plus one readiness op per day with sleep data, ready for the pending queue
      */
-    fun toOps(days: List<DayData>, today: LocalDate): List<String> {
+    fun toOps(days: List<DayData>, today: LocalDate, measures: Map<String, Double>? = null): List<String> {
         val ops = mutableListOf<String>()
         // readiness: sleep letter only (healthSync) — Energy stays empty until rated manually in the web app
         for (d in days) {
@@ -48,7 +50,10 @@ object OpsMapper {
             val opId = "hc-r-${d.date}-${sha10(payload.toString())}"
             ops.add(JSONObject().put("opId", opId).put("type", "readiness").put("payload", payload).toString())
         }
-        val byWeek = days.groupBy { weekOf(it.date) }
+        // manual circumferences belong to today even when Health Connect has no data for it
+        val allDays = if (measures != null && measures.isNotEmpty() && days.none { it.date == today })
+            days + DayData(date = today) else days
+        val byWeek = allDays.groupBy { weekOf(it.date) }
         val weekOps = byWeek.entries.sortedBy { it.key }.map { (weekStart, weekDays) ->
             val daysJson = JSONObject()
             for (d in weekDays) {
@@ -59,8 +64,14 @@ object OpsMapper {
                 d.proteinG?.let { day.put("protein", it) }
                 d.carbsG?.let { day.put("carbs", it) }
                 d.fatG?.let { day.put("fat", it) }
-                d.sleepMinutes?.let { day.put("sleep", it) } // minutes; server range 0-1440 (ShotCore.RANGE.sleep_min)
-                d.steps?.let { day.put("steps", it) }       // count; server range 0-100000 (ShotCore.RANGE.steps)
+                d.sleepMinutes?.let { day.put("sleep", it) }         // minutes; server range 0-1440 (ShotCore.RANGE.sleep_min)
+                d.sleepDeepMin?.let { day.put("sleepDeep", it) }
+                d.sleepRemMin?.let { day.put("sleepRem", it) }
+                d.sleepLightMin?.let { day.put("sleepLight", it) }
+                d.sleepAwakeMin?.let { day.put("sleepAwake", it) }
+                d.sleepQuality?.let { day.put("sleepQuality", it) }   // 0-100 heuristic; server range 0-100 (ShotCore.RANGE.sleep_quality)
+                d.steps?.let { day.put("steps", it) }                 // count; server range 0-100000 (ShotCore.RANGE.steps)
+                if (d.date == today && measures != null) measures.forEach { (k, v) -> day.put(k, v) } // manual circumferences for today
                 if (day.length() > 0) daysJson.put(d.date.toString(), day)
             }
             if (daysJson.length() == 0) return@map null // week without any syncable field (e.g. only steps/sleep)

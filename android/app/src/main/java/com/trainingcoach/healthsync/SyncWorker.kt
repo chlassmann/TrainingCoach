@@ -5,6 +5,7 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
 import com.trainingcoach.healthsync.SyncPrefs.addPendingOps
 import com.trainingcoach.healthsync.SyncPrefs.lastSyncIso
+import com.trainingcoach.healthsync.SyncPrefs.measures
 import com.trainingcoach.healthsync.SyncPrefs.pendingOps
 import com.trainingcoach.healthsync.SyncPrefs.removePendingOps
 import com.trainingcoach.healthsync.SyncPrefs.secret
@@ -68,7 +69,7 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
                 return Result.retry()
             }
 
-            val ops = OpsMapper.toOps(days, today)
+            val ops = OpsMapper.toOps(days, today, ctx.measures())
             ctx.addPendingOps(ops)
 
             val pending = ctx.pendingOps()

@@ -7,9 +7,9 @@ Schlanke, private Android-App (Kotlin) für dein Pixel: liest Health-Connect-Dat
 
 - Liest über `HealthConnectClient`: `SleepSessionRecord`, `NutritionRecord`, `StepsRecord`, `WeightRecord`, `BodyFatRecord` (plus `READ_HEALTH_DATA_IN_BACKGROUND` für die WorkManager-Läufe im Hintergrund, Android 14+).
 - Aggregiert pro lokalem Tag: Gewicht und KFA (je letzter Wert des Tages), kcal/Protein/KH/Fett (Summen), Schritte (Aggregat), Schlaf (Summe, Fenster Vortag 18:00 → Tag 15:00, überlappende Sessions mehrerer Apps werden vor dem Summieren gemerged).
-- Mappt auf `body_week`-Ops (ein Op pro Freitag-Woche, `Rules.weekOf`): `days[<iso>] = {weight, bodyFat, kcal, protein, carbs, fat, sleep, steps}`
-  (`sleep` in Minuten, `steps` als Anzahl) — landet alles in `BodyMetrics.Days_Json`; serverseitig validiert über
-  `DAY_KEYS`/`ShotCore.RANGE` (`screens_core.js`/`shot_core.js`: sleep 0–1440 min, steps 0–100000).
+- Mappt auf `body_week`-Ops (ein Op pro Freitag-Woche, `Rules.weekOf`): `days[<iso>] = {weight, bodyFat, kcal, protein, carbs, fat, sleep, sleepDeep, sleepRem, sleepLight, sleepAwake, sleepQuality, steps, waist, chest, arm, thigh}`
+  (Schlaf = Minuten gesamt + Stages aus `SleepSessionRecord.stages`, `sleepQuality` = 0–100 Heuristik (Tief+REM-Anteil der Schlafzeit), `steps` als Anzahl; Umfänge (cm) sind manuelle Eingabe in der App — Health Connect liefert keine).
+  Landet alles in `BodyMetrics.Days_Json`; serverseitig validiert über `DAY_KEYS`/`ShotCore.RANGE` (`screens_core.js`/`shot_core.js`).
 - **Readiness automatisch:** pro Tag mit Schlafdaten ein `readiness`-Op mit `healthSync:true` und Sleep-Letter
   (A ≥ 7 h, B ≥ 6 h, sonst C) — landet in `Readiness.Sleep`/`Code` (letter-only, Energy bleibt leer bis zur manuellen
   Bewertung in der WebApp; `applyReadiness` wertet letter-only als neutral).

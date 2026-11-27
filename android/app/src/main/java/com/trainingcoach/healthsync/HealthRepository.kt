@@ -27,6 +27,11 @@ data class DayData(
     val fatG: Double? = null,
     val steps: Long? = null,
     val sleepMinutes: Long? = null,
+    val sleepDeepMin: Long? = null,
+    val sleepRemMin: Long? = null,
+    val sleepLightMin: Long? = null,
+    val sleepAwakeMin: Long? = null,
+    val sleepQuality: Long? = null, // 0-100, heuristic: deep+REM share of asleep time
 )
 
 /**
@@ -59,7 +64,7 @@ class HealthRepository(context: Context) {
             val bodyFat = readLatestBodyFat(dayStart, dayEnd)
             val nutrition = readNutrition(dayStart, dayEnd)
             val steps = readSteps(dayStart, dayEnd)
-            val sleep = if (sleepEnd.isAfter(sleepStart)) readSleepMinutes(sleepStart, sleepEnd) else null
+            val sleep = if (sleepEnd.isAfter(sleepStart)) readSleep(sleepStart, sleepEnd) else null
 
             if (weight != null || bodyFat != null || nutrition != null || steps != null || sleep != null) {
                 out.add(DayData(
@@ -71,7 +76,12 @@ class HealthRepository(context: Context) {
                     carbsG = nutrition?.third,
                     fatG = nutrition?.fourth,
                     steps = steps,
-                    sleepMinutes = sleep,
+                    sleepMinutes = sleep?.totalMin,
+                    sleepDeepMin = sleep?.deepMin,
+                    sleepRemMin = sleep?.remMin,
+                    sleepLightMin = sleep?.lightMin,
+                    sleepAwakeMin = sleep?.awakeMin,
+                    sleepQuality = sleep?.quality,
                 ))
             }
             day = day.plusDays(1)
@@ -110,8 +120,12 @@ class HealthRepository(context: Context) {
             .let { it[StepsRecord.COUNT_TOTAL] }
     } catch (e: Exception) { null }
 
-    /** Merges overlapping sleep intervals across apps, then sums the merged total. */
-    private suspend fun readSleepMinutes(start: Instant, end: Instant): Long? = try {
+    /**
+     * Merges overlapping sleep intervals across apps, sums the merged total, and sums the stage samples
+     * (deep / REM / light / awake incl. out-of-bed; unknown stages ignored) clipped to the window.
+     * `quality` is a 0-100 heuristic: the deep+REM share of the asleep time.
+     */
+    private suspend fun readSleep(start: Instant, end: Instant): SleepAgg? = try {
         val records = client.readRecords(ReadRecordsRequest(SleepSessionRecord::class, TimeRangeFilter.between(start, end))).records
         val intervals = records
             .map { maxOf(it.startTime, start) to minOf(it.endTime, end) }
@@ -128,9 +142,37 @@ class HealthRepository(context: Context) {
                 else { total += Duration.between(curStart, curEnd).toMinutes(); curStart = s; curEnd = e }
             }
             total += Duration.between(curStart, curEnd).toMinutes()
-            total
+
+            var deep = 0L; var rem = 0L; var light = 0L; var awake = 0L
+            for (r in records) {
+                for (st in r.stages) {
+                    val s = maxOf(st.startTime, start)
+                    val e = minOf(st.endTime, end)
+                    if (!e.isAfter(s)) continue
+                    val m = Duration.between(s, e).toMinutes()
+                    when (st.stage) {
+                        SleepSessionRecord.STAGE_TYPE_DEEP -> deep += m
+                        SleepSessionRecord.STAGE_TYPE_REM -> rem += m
+                        SleepSessionRecord.STAGE_TYPE_LIGHT -> light += m
+                        SleepSessionRecord.STAGE_TYPE_AWAKE, SleepSessionRecord.STAGE_TYPE_OUT_OF_BED, SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED -> awake += m
+                        else -> {}
+                    }
+                }
+            }
+            val asleep = deep + rem + light
+            val quality = if (asleep > 0) ((deep + rem) * 100.0 / asleep).roundToLong() else null
+            SleepAgg(total, deep, rem, light, awake, quality)
         }
     } catch (e: Exception) { null }
 }
+
+private data class SleepAgg(
+    val totalMin: Long,
+    val deepMin: Long,
+    val remMin: Long,
+    val lightMin: Long,
+    val awakeMin: Long,
+    val quality: Long?,
+)
 
 private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)

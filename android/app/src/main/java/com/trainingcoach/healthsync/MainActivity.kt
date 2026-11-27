@@ -50,6 +50,10 @@ class MainActivity : ComponentActivity() {
 
         var urlInput by remember(uiState.serverUrl) { mutableStateOf(uiState.serverUrl) }
         var secretInput by remember(uiState.secret) { mutableStateOf(uiState.secret) }
+        var waistInput by remember(uiState.measuresJson) { mutableStateOf(parseMeasure(uiState.measuresJson, "waist")) }
+        var chestInput by remember(uiState.measuresJson) { mutableStateOf(parseMeasure(uiState.measuresJson, "chest")) }
+        var armInput by remember(uiState.measuresJson) { mutableStateOf(parseMeasure(uiState.measuresJson, "arm")) }
+        var thighInput by remember(uiState.measuresJson) { mutableStateOf(parseMeasure(uiState.measuresJson, "thigh")) }
 
         LaunchedEffect(Unit) {
             viewModel.checkPermissions()
@@ -92,6 +96,15 @@ class MainActivity : ComponentActivity() {
                     Text("Speichern")
                 }
                 Spacer(Modifier.height(12.dp))
+                Text("Körpermaße (cm, manuell — Health Connect liefert keine Umfänge):", style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(value = waistInput, onValueChange = { waistInput = it }, enabled = uiState.isLoaded, label = { Text("Bauch / Taille") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = chestInput, onValueChange = { chestInput = it }, enabled = uiState.isLoaded, label = { Text("Brust") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = armInput, onValueChange = { armInput = it }, enabled = uiState.isLoaded, label = { Text("Oberarm") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = thighInput, onValueChange = { thighInput = it }, enabled = uiState.isLoaded, label = { Text("Oberschenkel") }, modifier = Modifier.fillMaxWidth())
+                Button(onClick = { viewModel.saveMeasures(waistInput, chestInput, armInput, thighInput) }, enabled = uiState.isLoaded) {
+                    Text("Maße speichern")
+                }
+                Spacer(Modifier.height(12.dp))
 
                 Button(onClick = { permissionLauncher.launch(SyncWorker.REQUIRED_PERMISSIONS) }) {
                     Text("Health-Connect-Berechtigungen erteilen")
@@ -115,4 +128,8 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private fun parseMeasure(json: String, key: String): String = try {
+        if (json.isBlank()) "" else org.json.JSONObject(json).optDouble(key).takeIf { !it.isNaN() }?.toString() ?: ""
+    } catch (e: Exception) { "" }
 }

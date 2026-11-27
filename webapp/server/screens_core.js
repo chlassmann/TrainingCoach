@@ -161,11 +161,12 @@ var ScreensCore = (function () {
 
 
   // ---------------- per-day body data (D120/D121) ----------------
-  // sleep (minutes, Health Connect window) and steps (count) come from the Android sync app (android/); they live in Days_Json only, no own columns/averages
-  var DAY_KEYS = ['weight', 'bodyFat', 'kcal', 'protein', 'carbs', 'fat', 'sleep', 'steps'];
-  var DAY_RANGE_KEY = { weight: 'weight', bodyFat: 'body_fat_pct', kcal: 'kcal', protein: 'protein_g', carbs: 'carbs_g', fat: 'fat_g', sleep: 'sleep_min', steps: 'steps' };
-  var DAY_LABEL = { weight: 'Gewicht', bodyFat: 'Körperfett', kcal: 'kcal', protein: 'Protein', carbs: 'Kohlenhydrate', fat: 'Fett', sleep: 'Schlaf', steps: 'Schritte' };
-  var DAY_DEC = { weight: 2, bodyFat: 1, kcal: 0, protein: 0, carbs: 0, fat: 0, sleep: 0, steps: 0 };
+  // sleep (minutes + stages + quality, Health Connect window), steps (count) and the circumferences (manual entry in the Android app)
+  // come from the Android sync app (android/); they live in Days_Json only, no own columns/averages
+  var DAY_KEYS = ['weight', 'bodyFat', 'kcal', 'protein', 'carbs', 'fat', 'sleep', 'sleepDeep', 'sleepRem', 'sleepLight', 'sleepAwake', 'sleepQuality', 'steps', 'waist', 'chest', 'arm', 'thigh'];
+  var DAY_RANGE_KEY = { weight: 'weight', bodyFat: 'body_fat_pct', kcal: 'kcal', protein: 'protein_g', carbs: 'carbs_g', fat: 'fat_g', sleep: 'sleep_min', sleepDeep: 'sleep_deep_min', sleepRem: 'sleep_rem_min', sleepLight: 'sleep_light_min', sleepAwake: 'sleep_awake_min', sleepQuality: 'sleep_quality', steps: 'steps', waist: 'waist_cm', chest: 'chest_cm', arm: 'arm_cm', thigh: 'thigh_cm' };
+  var DAY_LABEL = { weight: 'Gewicht', bodyFat: 'Körperfett', kcal: 'kcal', protein: 'Protein', carbs: 'Kohlenhydrate', fat: 'Fett', sleep: 'Schlaf', sleepDeep: 'Tiefschlaf', sleepRem: 'REM-Schlaf', sleepLight: 'leichter Schlaf', sleepAwake: 'Wach', sleepQuality: 'Schlafqualität', steps: 'Schritte', waist: 'Taille', chest: 'Brust', arm: 'Oberarm', thigh: 'Oberschenkel' };
+  var DAY_DEC = { weight: 2, bodyFat: 1, kcal: 0, protein: 0, carbs: 0, fat: 0, sleep: 0, sleepDeep: 0, sleepRem: 0, sleepLight: 0, sleepAwake: 0, sleepQuality: 0, steps: 0, waist: 1, chest: 1, arm: 1, thigh: 1 };
   var MEASURE_KEYS = ['waist', 'chest', 'arm', 'thigh'];
   /** @type {Record<string, string>} */ var MEASURE_RANGE_KEY = { waist: 'waist_cm', chest: 'chest_cm', arm: 'arm_cm', thigh: 'thigh_cm' };
   /** @type {Record<string, string>} */ var MEASURE_LABEL = { waist: 'Taille', chest: 'Brust', arm: 'Oberarm', thigh: 'Oberschenkel' };

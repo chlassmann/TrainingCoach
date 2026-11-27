@@ -162,6 +162,24 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     assert.ok(/Unbekanntes Feld/.test(unknown.err.msg), unknown.err.msg);
   });
 
+  // ---- Health Connect sync (android/): sleep stages + quality + circumferences as day keys ----
+  await test('HC sync: sleep stages, quality and circumferences in days validate and land in Days_Json', () => {
+    const r = /** @type {any} */ (ScreensCore.planBodyWeek('hc5', { weekStart: '2026-11-13', days: { '2026-11-14': { sleep: 465, sleepDeep: 90, sleepRem: 110, sleepLight: 240, sleepAwake: 25, sleepQuality: 43, steps: 8234, waist: 80.5, chest: 98, arm: 31.5, thigh: 47.5 } }, source: 'manual', note: 'via Health Connect' }, {}, { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' }));
+    assert.strictEqual(r.ok, true, JSON.stringify(r.err));
+    const days = JSON.parse(r.row.Days_Json);
+    assert.deepStrictEqual(days['2026-11-14'], { sleep: 465, sleepDeep: 90, sleepRem: 110, sleepLight: 240, sleepAwake: 25, sleepQuality: 43, steps: 8234, waist: 80.5, chest: 98, arm: 31.5, thigh: 47.5 });
+  });
+
+  await test('HC sync: out-of-range stage/quality/circumference are rejected', () => {
+    const ctx = { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' };
+    const badQ = /** @type {any} */ (ScreensCore.planBodyWeek('hc6', { weekStart: '2026-11-13', days: { '2026-11-14': { sleepQuality: 120 } }, source: 'manual' }, {}, ctx));
+    assert.strictEqual(badQ.ok, false);
+    assert.ok(/Schlafqualität/.test(badQ.err.msg), badQ.err.msg);
+    const badWaist = /** @type {any} */ (ScreensCore.planBodyWeek('hc7', { weekStart: '2026-11-13', days: { '2026-11-14': { waist: 10 } }, source: 'manual' }, {}, ctx));
+    assert.strictEqual(badWaist.ok, false);
+    assert.ok(/Taille/.test(badWaist.err.msg), badWaist.err.msg);
+  });
+
   if (failed) { console.log(failed + ' FAILED'); process.exit(1); }
   console.log('all body_import tests passed');
 })();
