@@ -114,8 +114,56 @@ function api_exerciseOptions() {
     var opts = rows.filter(function (/** @type {any} */ r) { return String(r.Mapping_Status || '') === 'mapped' && r.Exercise_ID; })
       .map(function (/** @type {any} */ r) { return { id: String(r.Exercise_ID), name: String(r.Name_DE || r.Name_Canonical || r.Exercise_ID) }; });
     opts.sort(function (a, b) { return a.name.localeCompare(b.name, 'de', { numeric: true }); });
-    return { data: { options: opts.slice(0, 500) } };
+    var muscles = ApiScreens_muscleGroups_(ss).map(function (/** @type {any} */ g) { return { id: String(g.Muscle), name: String(g.Name_DE || g.Muscle) }; });
+    return { data: { options: opts.slice(0, 500), muscles: muscles } };
   }, 'exerciseOptions');
+}
+
+/**
+ * D151b create-and-assign: "Neue Übung anlegen" from the plan card. Creates a catalogue exercise (Exercises row, Mapping_Status='mapped',
+ * Created_By='user') plus one ExerciseMuscle row (primary role), and when `aliasFor` is given, immediately assigns the unmapped exercise to it
+ * via ProposalCore.applyExerciseAlias. All under one lock, ChangeLog FIRST, idempotent by construction (new ids). opId logged only.
+ * Response data: {ok, exerciseId, aliased}.
+ */
+function api_createExercise(opId, name, muscle, aliasFor) {
+  return guard(function () {
+    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    var nm = ApiCore.safeText(String(name || '').trim(), 64);
+    if (!nm) return { err: { code: 'VALIDATION', msg: 'Name der Übung fehlt.' } };
+    var ss = Api_ss_();
+    var muscles = ApiScreens_muscleGroups_(ss).map(function (/** @type {any} */ g) { return String(g.Muscle); });
+    if (muscles.indexOf(String(muscle || '')) < 0) return { err: { code: 'VALIDATION', msg: 'Muskelgruppe unbekannt.' } };
+    if (aliasFor != null && String(aliasFor) !== '' && !/^[A-Za-z0-9_.:-]{1,64}$/.test(String(aliasFor))) return { err: { code: 'VALIDATION', msg: 'Übungs-ID zum Zuordnen ungültig.' } };
+    var out = ApiJobs_withLock_(function () {
+      var now = new Date();
+      var nowIso = now.toISOString();
+      var ctx = ApiProp_context_(ss, 'create-' + String(opId));
+      var exId = ctx.newId('EX');
+      /** @type {any[]} */ var writes = [
+        { tab: 'Exercises', mode: 'append', row: { Exercise_ID: exId, Name_Canonical: nm, Name_DE: nm, Equipment_Type: '', Gym_Bound: '', Assisted_OK: '', Is_Anchor: '', Has_E1rm: '', Rep_Min: '', Rep_Max: '', Plate_Step_Kg: '', Unilateral: '', Superset_Eligible: '', Stretch_Variant: '', Mapping_Status: 'mapped', Mapping_Candidate: '', Typed_As: '', Created_At: nowIso.slice(0, 10), Created_By: 'user', Movement_Pattern: '', Rev: 1 } },
+        { tab: 'ExerciseMuscle', mode: 'append', row: { Exercise_ID: exId, Muscle: String(muscle), Role: 'primary', Confirmed_At: nowIso, Rev: 1 } }
+      ];
+      /** @type {any[]} */ var changes = [
+        { Change_ID: ctx.newId('CH'), Ts: nowIso, Entity: 'exercise', Entity_ID: exId, Action: 'create', Before_Json: '', After_Json: JSON.stringify({ Exercise_ID: exId, Name_DE: nm, Mapping_Status: 'mapped' }), Source: 'user', Proposal_ID: '', Reason: 'Neue Übung angelegt: ' + nm }
+      ];
+      var aliased = '';
+      if (aliasFor) {
+        var res = ProposalCore.applyExerciseAlias({ exerciseId: String(aliasFor), candidateId: exId }, ctx, { nowIso: nowIso }, 'create-' + String(opId));
+        if (res.err) return { err: res.err };
+        res.writes.forEach(function (/** @type {any} */ w) { writes.push(w); });
+        res.changes.forEach(function (/** @type {any} */ c) { changes.push(c); });
+        aliased = String(aliasFor);
+      }
+      changes.forEach(function (c) { ApiJobs_appendRow_(ss, 'ChangeLog', c); }); // ChangeLog FIRST: crash replay is idempotent
+      writes.forEach(function (w) { ApiProp_upsert_(ss, w.tab, w.row, API_PROP_WINDOW_ROWS); });
+      return { data: { ok: true, exerciseId: exId, aliased: aliased }, bump: true };
+    });
+    if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };
+    if (out.err) return { err: out.err };
+    if (out.bump) Api_bumpVersion_(); // exercise map changed: the next bootstrap must not serve the cached payload
+    Api_log_('INFO', 'createExercise', nm + ' [' + String(muscle) + ']' + (aliasFor ? ' -> alias ' + String(aliasFor) : ''), { exerciseId: String(name) });
+    return { data: out.data };
+  }, 'createExercise');
 }
 
 /**

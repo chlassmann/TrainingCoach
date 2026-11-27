@@ -489,7 +489,7 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, exerciseOptions?:any[], assignBusy?:string, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string, einst:any, einstSeq:number}} */
+    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, exerciseOptions?:any[], muscles?:any[], assignBusy?:string, assignNew?:Record<string,{open:boolean,name:string,muscle:string}>, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string, einst:any, einstSeq:number}} */
     var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', exerciseOptions: [], assignBusy: '', week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '', einst: null, einstSeq: 0 };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
@@ -547,7 +547,7 @@ var TcScreens = (function () {
         if (env && env.ok && env.data) { st.inbox = env.data.items || []; st.inboxAt = new Date().toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); ctx.lsSet(LS_INBOX, JSON.stringify({ at: st.inboxAt, items: st.inbox })); }
         else st.inboxErr = (env && env.err && env.err.msg) || 'Vorschläge konnten nicht geladen werden.';
       }, function () { if (seq !== seqInbox) return; st.inboxErr = st.inbox ? 'Vorschläge: keine Verbindung, Zwischenspeicher' + (st.inboxAt ? ' von ' + st.inboxAt : '') + '.' : 'Vorschläge: keine Verbindung.'; }).then(function () {
-        return ctx.call('api_exerciseOptions').then(function (/** @type {any} */ env) { if (env && env.ok && env.data) st.exerciseOptions = env.data.options || []; }, function () { /* offline: dropdown stays empty */ });
+        return ctx.call('api_exerciseOptions').then(function (/** @type {any} */ env) { if (env && env.ok && env.data) { st.exerciseOptions = env.data.options || []; st.muscles = env.data.muscles || []; } }, function () { /* offline: dropdown stays empty */ });
       }).then(function () { if (st.tab === 'woche' || st.tab === 'heute') render(); });
     }
     /** FN-13: send one decision (online only: a decision needs the current Rev), then reload the list. @param {any} it @param {string} decision */
@@ -570,6 +570,18 @@ var TcScreens = (function () {
         st.decideLast = env && env.ok ? 'Übung zugeordnet: ' + exerciseId + ' → ' + candidateId + '.' : (env && env.err && env.err.msg) || 'Zuordnung fehlgeschlagen.';
         return loadInbox();
       }, function () { st.decideLast = 'Keine Verbindung: Zuordnung nicht gespeichert.'; }).then(function () { st.assignBusy = ''; if (st.tab === 'woche') loadWeek(); render(); });
+    }
+    /** D151b: create a new catalogue exercise (name + muscle) and assign it to the unmapped exercise in one call, then reload. @param {string} aliasFor @param {string} name @param {string} muscle */
+    function createExercise(aliasFor, name, muscle) {
+      if (st.assignBusy) return;
+      if (!String(name || '').trim()) { st.decideLast = 'Bitte zuerst einen Namen für die neue Übung eingeben.'; render(); return; }
+      if (!muscle) { st.decideLast = 'Bitte eine Muskelgruppe wählen.'; render(); return; }
+      st.assignBusy = aliasFor; st.decideLast = ''; render();
+      var opId = 'new-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the exercise id (server accepts 8-64 chars)
+      ctx.call('api_createExercise', opId, String(name).trim(), muscle, aliasFor).then(function (/** @type {any} */ env) {
+        st.decideLast = env && env.ok ? 'Neue Übung angelegt und zugeordnet: ' + String(name).trim() + ' → ' + aliasFor + '.' : (env && env.err && env.err.msg) || 'Anlegen fehlgeschlagen.';
+        return loadInbox();
+      }, function () { st.decideLast = 'Keine Verbindung: Übung nicht angelegt.'; }).then(function () { st.assignBusy = ''; if (st.tab === 'woche') loadWeek(); render(); });
     }
     /** @returns {any|null} Woche data to show: server copy, else bootstrap fallback */
     var weekData = function () { return st.week || weekFromBootstrap(ctx.bootstrap(), weekStart()); };
@@ -738,11 +750,22 @@ var TcScreens = (function () {
             if (w && w.code === 'unmapped_exercise' && w.exercise) {
               var exId = String(w.exercise);
               var sel = /** @type {any} */ (null);
-              return h('div', { style: 'margin:4px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;', role: 'group', 'aria-label': 'Übung zuordnen: ' + exId }, [
-                note(String(w.text || ''), 'var(--warn)'),
-                h('select', { 'aria-label': 'Katalogübung für ' + exId, style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;max-width:260px;', onchange: function (/** @type {any} */ ev) { sel = String(ev && ev.target ? ev.target.value : ''); } },
-                  [h('option', { value: '' }, '– Katalog wählen –')].concat((st.exerciseOptions || []).map(function (/** @type {any} */ o) { return h('option', { value: String(o.id) }, String(o.name) + ' (' + String(o.id) + ')'); }))),
-                h('button', { type: 'button', style: BTN, disabled: st.assignBusy ? true : null, 'aria-label': 'Zuordnen: ' + exId, onclick: function () { assignExercise(exId, sel || ''); } }, 'Zuordnen')
+              var nw = (st.assignNew || (st.assignNew = {}))[exId] || (st.assignNew[exId] = { open: false, name: '', muscle: '' });
+              var newForm = nw.open ? h('div', { style: 'margin:4px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;', role: 'group', 'aria-label': 'Neue Übung anlegen für ' + exId }, [
+                h('input', { type: 'text', value: nw.name, placeholder: 'Name der neuen Übung', 'aria-label': 'Name der neuen Übung', style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;min-width:180px;', oninput: function (/** @type {any} */ ev) { nw.name = String(ev && ev.target ? ev.target.value : ''); } }),
+                h('select', { 'aria-label': 'Muskelgruppe für neue Übung', style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;', onchange: function (/** @type {any} */ ev) { nw.muscle = String(ev && ev.target ? ev.target.value : ''); } },
+                  [h('option', { value: '' }, '– Muskel wählen –')].concat((st.muscles || []).map(function (/** @type {any} */ m) { return h('option', { value: String(m.id) }, String(m.name)); }))),
+                h('button', { type: 'button', style: BTN, disabled: st.assignBusy ? true : null, 'aria-label': 'Neue Übung anlegen und zuordnen: ' + exId, onclick: function () { createExercise(exId, nw.name, nw.muscle); } }, 'Anlegen & zuordnen')
+              ]) : null;
+              return h('div', { style: 'margin:4px 0;', role: 'group', 'aria-label': 'Übung zuordnen: ' + exId }, [
+                h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;' }, [
+                  note(String(w.text || ''), 'var(--warn)'),
+                  h('select', { 'aria-label': 'Katalogübung für ' + exId, style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;max-width:260px;', onchange: function (/** @type {any} */ ev) { sel = String(ev && ev.target ? ev.target.value : ''); } },
+                    [h('option', { value: '' }, '– Katalog wählen –')].concat((st.exerciseOptions || []).map(function (/** @type {any} */ o) { return h('option', { value: String(o.id) }, String(o.name) + ' (' + String(o.id) + ')'); }))),
+                  h('button', { type: 'button', style: BTN, disabled: st.assignBusy ? true : null, 'aria-label': 'Zuordnen: ' + exId, onclick: function () { assignExercise(exId, sel || ''); } }, 'Zuordnen'),
+                  h('button', { type: 'button', style: BTN, 'aria-label': 'Neue Übung anlegen: ' + exId, onclick: function () { nw.open = !nw.open; render(); } }, nw.open ? 'Abbrechen' : 'Neu anlegen …')
+                ]),
+                newForm
               ]);
             }
             return note(String(w.text || w), 'var(--warn)');
