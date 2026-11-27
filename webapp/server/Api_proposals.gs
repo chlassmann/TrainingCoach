@@ -180,7 +180,18 @@ function api_assignExercise(opId, exerciseId, candidateId) {
     var ss = Api_ss_();
     var out = ApiJobs_withLock_(function () {
       var ctx = ApiProp_context_(ss, 'assign-' + String(opId));
-      var res = ProposalCore.applyExerciseAlias({ exerciseId: String(exerciseId), candidateId: String(candidateId) }, ctx, { nowIso: new Date().toISOString() }, 'assign-' + String(opId));
+      // the client sends the plan-side id of the unmapped exercise; map it to the unmapped Exercises row (by row id, else by candidate/typed-as)
+      var exRow = null;
+      (ctx.exercises || []).forEach(function (/** @type {any} */ r) { if (String(r.Exercise_ID) === String(exerciseId)) exRow = r; });
+      if (!exRow) (ctx.exercises || []).forEach(function (/** @type {any} */ r) {
+        if (exRow) return;
+        if (String(r.Mapping_Status || '') === 'unmapped' && (String(r.Mapping_Candidate || '') === String(exerciseId) || String(r.Typed_As || '').toLowerCase() === String(exerciseId).toLowerCase())) exRow = r;
+      });
+      if (!exRow) return { err: { code: 'VALIDATION', msg: 'Zuordnung: Übung ' + String(exerciseId) + ' existiert nicht im Katalog (' + (ctx.exercises || []).length + ' geladen).' } };
+      exerciseId = String(exRow.Exercise_ID);
+      var known = {}; (ctx.exercises || []).forEach(function (/** @type {any} */ r) { known[String(r.Exercise_ID)] = true; });
+      if (!known[String(candidateId)]) return { err: { code: 'VALIDATION', msg: 'Zuordnung: Ziel ' + String(candidateId) + ' existiert nicht im Katalog (' + Object.keys(known).length + ' geladen).' } };
+      var res = ProposalCore.applyExerciseAlias({ exerciseId: exerciseId, candidateId: String(candidateId) }, ctx, { nowIso: new Date().toISOString() }, 'assign-' + String(opId));
       if (res.err) return { err: res.err };
       res.changes.forEach(function (c) { ApiJobs_appendRow_(ss, 'ChangeLog', c); }); // ChangeLog FIRST: crash replay is idempotent
       res.writes.forEach(function (w) { ApiProp_upsert_(ss, w.tab, w.row, API_PROP_WINDOW_ROWS); });
