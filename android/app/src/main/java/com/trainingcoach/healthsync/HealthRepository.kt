@@ -46,19 +46,20 @@ class HealthRepository(context: Context) {
 
     /**
      * @param since read window start (inclusive), until end (exclusive)
-     * @return days sorted ascending; only days with at least one value are included
+     * @return days sorted ascending; includes all days in range for a contiguous timeline
      */
     suspend fun readDays(since: Instant, until: Instant): List<DayData> {
         val firstDay = since.atZone(zone).toLocalDate()
         val out = mutableListOf<DayData>()
         var day = firstDay
-        // include every local day that has already started before `until` (until = midnight excludes that new day)
-        while (day.atStartOfDay(zone).toInstant().isBefore(until)) {
+        val lastDay = until.atZone(zone).toLocalDate()
+        // include every local day up to lastDay / until
+        while (!day.isAfter(lastDay)) {
             val dayStart = day.atStartOfDay(zone).toInstant()
             val dayEnd = day.plusDays(1).atStartOfDay(zone).toInstant()
-            // sleep window: previous day 18:00 -> this day 15:00 (clipped to the requested window)
-            val sleepStart = day.minusDays(1).atTime(18, 0).atZone(zone).toInstant().let { maxOf(it, since) }
-            val sleepEnd = day.atTime(15, 0).atZone(zone).toInstant().let { minOf(it, until) }
+            // sleep window: previous day 18:00 -> this day 15:00
+            val sleepStart = day.minusDays(1).atTime(18, 0).atZone(zone).toInstant()
+            val sleepEnd = day.atTime(15, 0).atZone(zone).toInstant()
 
             val weight = readLatestWeight(dayStart, dayEnd)
             val bodyFat = readLatestBodyFat(dayStart, dayEnd)
@@ -66,24 +67,22 @@ class HealthRepository(context: Context) {
             val steps = readSteps(dayStart, dayEnd)
             val sleep = if (sleepEnd.isAfter(sleepStart)) readSleep(sleepStart, sleepEnd) else null
 
-            if (weight != null || bodyFat != null || nutrition != null || steps != null || sleep != null) {
-                out.add(DayData(
-                    date = day,
-                    weightKg = weight,
-                    bodyFatPct = bodyFat,
-                    kcal = nutrition?.first,
-                    proteinG = nutrition?.second,
-                    carbsG = nutrition?.third,
-                    fatG = nutrition?.fourth,
-                    steps = steps,
-                    sleepMinutes = sleep?.totalMin,
-                    sleepDeepMin = sleep?.deepMin,
-                    sleepRemMin = sleep?.remMin,
-                    sleepLightMin = sleep?.lightMin,
-                    sleepAwakeMin = sleep?.awakeMin,
-                    sleepQuality = sleep?.quality,
-                ))
-            }
+            out.add(DayData(
+                date = day,
+                weightKg = weight,
+                bodyFatPct = bodyFat,
+                kcal = nutrition?.first,
+                proteinG = nutrition?.second,
+                carbsG = nutrition?.third,
+                fatG = nutrition?.fourth,
+                steps = steps,
+                sleepMinutes = sleep?.totalMin,
+                sleepDeepMin = sleep?.deepMin,
+                sleepRemMin = sleep?.remMin,
+                sleepLightMin = sleep?.lightMin,
+                sleepAwakeMin = sleep?.awakeMin,
+                sleepQuality = sleep?.quality,
+            ))
             day = day.plusDays(1)
         }
         return out
@@ -96,22 +95,44 @@ class HealthRepository(context: Context) {
 
     private suspend fun readLatestBodyFat(start: Instant, end: Instant): Double? = try {
         client.readRecords(ReadRecordsRequest(BodyFatRecord::class, TimeRangeFilter.between(start, end)))
-            .records.maxByOrNull { it.time }?.percentage?.value?.times(100) // Percentage.value is a fraction 0..1
+            .records.maxByOrNull { it.time }?.percentage?.value?.let { sanitizeBodyFat(it) }
     } catch (e: Exception) { null }
 
-    /** @return (kcal, proteinG, carbsG, fatG) sums of the day, or null when there is no nutrition record */
+    private fun sanitizeBodyFat(raw: Double): Double = when {
+        raw <= 1.0 -> raw * 100.0
+        raw >= 100.0 -> raw / 100.0
+        else -> raw
+    }
+
+    /** @return (kcal, proteinG, carbsG, fatG) sums of the day, grouped by app package to prevent multi-app duplication */
     private suspend fun readNutrition(start: Instant, end: Instant): Quadruple<Long, Double, Double, Double>? = try {
         val records = client.readRecords(ReadRecordsRequest(NutritionRecord::class, TimeRangeFilter.between(start, end))).records
         if (records.isEmpty()) null
         else {
-            var kcal = 0.0; var protein = 0.0; var carbs = 0.0; var fat = 0.0
-            for (r in records) {
-                kcal += r.energy?.inKilocalories ?: 0.0
-                protein += r.protein?.inGrams ?: 0.0
-                carbs += r.totalCarbohydrate?.inGrams ?: 0.0
-                fat += r.totalFat?.inGrams ?: 0.0
+            // Deduplicate exact duplicate records
+            val uniqueRecords = records.distinctBy {
+                listOf(it.startTime, it.endTime, it.energy?.inKilocalories ?: 0.0)
             }
-            Quadruple(kcal.roundToLong(), protein, carbs, fat)
+
+            // Group records by writing app package to prevent duplicate counting across apps (e.g. Yazio + Samsung Health + Google Fit)
+            val byPackage = uniqueRecords.groupBy { it.metadata.dataOrigin.packageName }
+
+            val packageTotals = byPackage.map { (_, pkgRecords) ->
+                var kcal = 0.0; var protein = 0.0; var carbs = 0.0; var fat = 0.0
+                for (r in pkgRecords) {
+                    kcal += r.energy?.inKilocalories ?: 0.0
+                    protein += r.protein?.inGrams ?: 0.0
+                    carbs += r.totalCarbohydrate?.inGrams ?: 0.0
+                    fat += r.totalFat?.inGrams ?: 0.0
+                }
+                Quadruple(kcal, protein, carbs, fat)
+            }
+
+            // Select the primary package with the most complete nutrition total for the day
+            val best = packageTotals.maxByOrNull { it.first }
+            if (best != null && best.first > 0) {
+                Quadruple(best.first.roundToLong(), best.second, best.third, best.fourth)
+            } else null
         }
     } catch (e: Exception) { null }
 

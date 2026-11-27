@@ -17,8 +17,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.Instant
 
 data class MainUiState(
     val serverUrl: String = "",
@@ -27,6 +29,16 @@ data class MainUiState(
     val lastSyncIso: String = "",
     val status: String = "Noch kein Sync.",
     val isLoaded: Boolean = false,
+    val previewDays: List<DayData> = emptyList(),
+    val isPreviewLoading: Boolean = false,
+)
+
+private data class ConfigState(
+    val url: String,
+    val secret: String,
+    val measures: String,
+    val lastSync: String,
+    val status: String
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -35,20 +47,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _permissionsGranted = MutableStateFlow<Boolean?>(null)
     val permissionsGranted: StateFlow<Boolean?> = _permissionsGranted.asStateFlow()
 
-    val uiState: StateFlow<MainUiState> = combine(
+    private val _previewDays = MutableStateFlow<List<DayData>>(emptyList())
+    private val _isPreviewLoading = MutableStateFlow(false)
+
+    private val configFlow = combine(
         ctx.serverUrl,
         ctx.secret,
         ctx.measuresJson,
         ctx.lastSyncIso,
         ctx.lastStatus
     ) { url, secret, measures, lastSync, status ->
+        ConfigState(url, secret, measures, lastSync, status)
+    }
+
+    val uiState: StateFlow<MainUiState> = combine(
+        configFlow,
+        _previewDays,
+        _isPreviewLoading
+    ) { config, previewDays, isPreviewLoading ->
         MainUiState(
-            serverUrl = url,
-            secret = secret,
-            measuresJson = measures,
-            lastSyncIso = lastSync,
-            status = status,
-            isLoaded = true
+            serverUrl = config.url,
+            secret = config.secret,
+            measuresJson = config.measures,
+            lastSyncIso = config.lastSync,
+            status = config.status,
+            isLoaded = true,
+            previewDays = previewDays,
+            isPreviewLoading = isPreviewLoading
         )
     }.stateIn(
         scope = viewModelScope,
@@ -65,7 +90,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val client = HealthConnectClient.getOrCreate(ctx)
                 val granted = client.permissionController.getGrantedPermissions()
-                _permissionsGranted.value = SyncWorker.REQUIRED_PERMISSIONS.all { it in granted }
+                val isGranted = SyncWorker.REQUIRED_PERMISSIONS.all { it in granted }
+                _permissionsGranted.value = isGranted
+                if (isGranted) {
+                    loadPreview()
+                }
             } catch (e: Exception) {
                 _permissionsGranted.value = false
             }
@@ -73,7 +102,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onPermissionsResult(grantedPermissions: Set<String>) {
-        _permissionsGranted.value = SyncWorker.REQUIRED_PERMISSIONS.all { it in grantedPermissions }
+        val isGranted = SyncWorker.REQUIRED_PERMISSIONS.all { it in grantedPermissions }
+        _permissionsGranted.value = isGranted
+        if (isGranted) {
+            loadPreview()
+        }
+    }
+
+    fun loadPreview() {
+        viewModelScope.launch {
+            _isPreviewLoading.value = true
+            try {
+                val now = Instant.now()
+                val lastSync = ctx.lastSyncIso.first().ifBlank { null }?.let {
+                    runCatching { Instant.parse(it) }.getOrNull()
+                }
+                val since = listOfNotNull(lastSync, now.minusSeconds(14L * 24 * 3600)).min()
+                val days = HealthRepository(ctx).readDays(since, now)
+                _previewDays.value = days
+            } catch (e: Exception) {
+                _previewDays.value = emptyList()
+            } finally {
+                _isPreviewLoading.value = false
+            }
+        }
     }
 
     fun saveConfig(url: String, secret: String) {
@@ -91,6 +143,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .toMap()
             ctx.saveMeasures(m)
             ctx.setStatus(if (m.isEmpty()) "Maße geleert." else "Maße gespeichert (werden heute gesendet).")
+            loadPreview()
         }
     }
 }
