@@ -41,7 +41,8 @@ class TestEquipmentCatalog(unittest.TestCase):
         self.assertEqual(sum(1 for r in self.rows if r["Loading"] == "plate"), n_plate)
         n_true = sum(1 for s in seeds if s["Unilateral"] in ("true", "yes"))
         self.assertEqual(sum(1 for r in self.rows if r["Unilateral"] == "yes"), n_true)
-        self.assertEqual(sum(1 for r in self.rows if r["Unilateral"] == "no"), 0)
+        n_no = sum(1 for s in seeds if s["Unilateral"] in ("false", "no"))
+        self.assertEqual(sum(1 for r in self.rows if r["Unilateral"] == "no"), n_no)
 
     def test_unique_ids(self):
         ids = [r["Equipment_ID"] for r in self.rows]
