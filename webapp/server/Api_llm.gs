@@ -1,0 +1,212 @@
+// MIG-40 Apps Script adapter of the LLM gateway (05 section 3). I/O ONLY: all logic is LlmCore (llm_core.js -> dist/LlmCore.gs).
+// Reuses Api.gs helpers (Api_ss_, Api_sheet_, Api_readTail_, Api_append_, Api_log_; one shared Apps Script global scope). All helpers start with ApiLlm_.
+// Secrets: Script properties LITELLM_BASE_URL and LITELLM_KEY (+ optional GEMINI_KEY, GEMINI_BASE_URL for ModelRouting.Provider = gemini) only. Neither the key nor any prompt/answer text goes to AppLog or LlmUsage.
+// Server-internal: no client-callable function here (agents arrive with MIG-41). Editor entries: llmLog (real proxy check), llmGeminiProbe (real Gemini check, books usage rows), llmBudgetLog.
+// Config keys read: llm_budget_eur (30), llm_warn_pct (80), usd_eur (USD->EUR rate; without it the proxy cost header is ignored and the price table is used).
+var API_LLM_ROUTING_ROWS = 300;
+var API_LLM_USAGE_WINDOW_ROWS = 3000; // month-to-date window (~22 sessions/month x a few calls)
+
+/** Budget month 'yyyy-MM' of an instant in the SHEET timezone (same calendar as Review_Month / ApiJobs_todayIso_; no UTC month key). */
+function ApiLlm_monthKey_(ss, d) { return Utilities.formatDate(d, ss.getSpreadsheetTimeZone(), 'yyyy-MM'); }
+/** Month-of-instant function for LlmCore.monthSpend (usage rows carry UTC ISO timestamps). */
+function ApiLlm_monthOf_(ss) { return function (d) { return ApiLlm_monthKey_(ss, d); }; }
+
+/**
+ * Gateway entry for server code. @param {{task:string, messages:Array, tools?:Array, schema?:{name:string, schema:object}, jobId?:string, opId?:string, promptId?:string, promptVersion?:number, sync?:boolean, maxTotalMs?:number}} req
+ * @returns {{ok:boolean, content?:string, parsed?:*, toolCalls?:Array, usage?:object, costEur?:number, modelUsed?:string, fallbackUsed?:boolean, latencyMs?:number, repairUsed?:boolean, code?:string}}
+ * Writes one LlmUsage row per HTTP attempt (also failed ones); a BUDGET refusal makes no call and writes no row.
+ */
+function ApiLlm_call_(req) {
+  var props = PropertiesService.getScriptProperties();
+  var baseUrl = props.getProperty('LITELLM_BASE_URL'), key = props.getProperty('LITELLM_KEY');
+  if ((!baseUrl || !key) && !props.getProperty('GEMINI_KEY')) return { ok: false, code: 'NOT_CONFIGURED' }; // proxy rows need LITELLM_*, Gemini rows GEMINI_KEY: LlmCore skips unconfigured rows
+  var ss = Api_ss_();
+  var cfg = ApiLlm_config_(ss);
+  var routing = Rules.tableObjects(Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS));
+  var month = ApiLlm_monthKey_(ss, new Date());
+  var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), month, ApiLlm_monthOf_(ss));
+  var out = ApiLlm_run_(cfg, routing, spend, req);
+  try { ApiLlm_writeUsage_(ss, out.usageRows); } catch (e) { Api_log_('ERROR', 'llm_usage_write', 'usage rows not written: ' + String(e).slice(0, 120), { task: req.task, rows: out.usageRows.length }); } // the call is already billed: never throw it away
+  var rejected = out.usageRows.filter(function (u) { return u.Cost_Source === 'price_table_header_rejected'; }).length;
+  if (rejected) Api_log_('WARN', 'llm_cost_header', 'proxy cost header rejected, token estimate used', { task: req.task, rows: rejected }); // metadata only
+  if (!out.result.ok && out.result.code !== 'NO_ROUTE') Api_log_('WARN', 'llm_' + req.task, 'call failed ' + out.result.code, { task: req.task, rows: out.usageRows.length, status: out.result.status, reason: out.result.reason }); // metadata only
+  return out.result;
+}
+
+/** Native Gemini base URL: GEMINI_BASE_URL or the default; an old value ending in /openai (OpenAI-compatible path, 404 on generateContent) is stripped. */
+function ApiLlm_geminiBase_(props) {
+  return String(props.getProperty('GEMINI_BASE_URL') || 'https://generativelanguage.googleapis.com/v1beta').trim().replace(/\/+$/, '').replace(/\/openai$/, '');
+}
+
+/** One LlmCore.call with the real fetch/clock. Routing rows (and optionally the fetch) are passed in so probes can substitute them. @returns {{result:Object, usageRows:Array}} */
+function ApiLlm_run_(cfg, routing, spend, req, fetchFn) {
+  var props = PropertiesService.getScriptProperties();
+  var hasProvider = routing.some(function (r) { return String(r.Provider || '').trim() !== ''; });
+  if (hasProvider && !LlmCore.PROVIDERS) return { result: { ok: false, code: 'BUNDLE_STALE', msg: 'LlmCore.gs im Apps-Script-Projekt ist älter als Api_llm.gs: alle dist/*.gs zusammen hochladen' }, usageRows: [] }; // an old LlmCore would send Provider rows to the LiteLLM proxy
+  var providers = {}; // ModelRouting.Provider = 'gemini' -> direct Gemini (native generateContent, GEMINI_BASE_URL must end in /v1beta); without GEMINI_KEY those rows are skipped
+  var gemKey = String(props.getProperty('GEMINI_KEY') || '').trim();
+  if (gemKey) providers.gemini = { baseUrl: ApiLlm_geminiBase_(props), key: gemKey };
+  return LlmCore.call(
+    { fetch: fetchFn || ApiLlm_fetch_, now: function () { return Date.now(); }, sleep: function (ms) { Utilities.sleep(ms); }, random: Math.random },
+    { baseUrl: props.getProperty('LITELLM_BASE_URL'), key: props.getProperty('LITELLM_KEY'), providers: providers, usdEur: cfg.usdEur, routing: routing, budgetEur: cfg.budgetEur, spendEur: spend, warnPct: cfg.warnPct },
+    req
+  );
+}
+
+/** UrlFetch has no timeout option: the proxy enforces payload.timeout (spikes.md MIG-02); a direct Gemini call has NO enforced timeout (UrlFetch's own limit applies), the job deadline D83 still bounds the next call. @returns {{status:number, headers?:Object, body?:string, error?:string}} */
+function ApiLlm_fetch_(url, f) {
+  try {
+    var r = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', headers: f.headers, payload: JSON.stringify(f.payload), muteHttpExceptions: true });
+    return { status: r.getResponseCode(), headers: r.getAllHeaders(), body: r.getContentText() };
+  } catch (e) {
+    return { status: 0, error: /timed? ?out|timeout/i.test(String(e)) ? 'timeout' : 'network' }; // message text only; never logged with the request
+  }
+}
+
+/** @returns {{budgetEur:number, warnPct:number, usdEur:(number|undefined)}} Config tab (Key, Value) */
+function ApiLlm_config_(ss) {
+  var m = {};
+  var t = Api_readTail_(Api_sheet_(ss, 'Config'), 200);
+  var ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value');
+  t.rows.forEach(function (r) { if (ki >= 0 && vi >= 0) m[String(r[ki])] = r[vi]; });
+  // decimal comma (de locale) is normalised before Number()
+  var num = function (k, d) { var n = Number(String(m[k]).replace(',', '.')); return m[k] !== undefined && m[k] !== '' && isFinite(n) ? n : d; };
+  return { budgetEur: num('llm_budget_eur', 30), warnPct: num('llm_warn_pct', 80), usdEur: num('usd_eur', undefined) };
+}
+
+function ApiLlm_usageRows_(ss) {
+  var sh = ss.getSheetByName('LlmUsage');
+  if (!sh) return [];
+  var t = Api_readTail_(sh, API_LLM_USAGE_WINDOW_ROWS);
+  return t.header.length ? Rules.tableObjects(t) : [];
+}
+
+/** Appends usage rows in the sheet's own column order (missing columns stay empty). */
+function ApiLlm_writeUsage_(ss, rows) {
+  if (!rows.length) return;
+  var sh = Api_sheet_(ss, 'LlmUsage');
+  var header = Api_header_(sh);
+  var lock = LockService.getScriptLock(); // Api_append_ reads getLastRow()+1 then writes: a parallel job/sync call must not hit the same row (spend would be undercounted)
+  if (!lock.tryLock(8000)) throw new Error('LlmUsage lock busy');
+  try {
+    ApiLlm_appendRows_(sh, header, rows);
+  } finally { lock.releaseLock(); }
+}
+
+function ApiLlm_appendRows_(sh, header, rows) {
+  Api_append_(sh, rows.map(function (r) { return header.map(function (h) { return r[h] === undefined ? '' : r[h]; }); }), 'LlmUsage', header);
+}
+
+// ---------- editor entries (the user runs them; they spend a few cents) ----------
+
+/** One tiny call per distinct active alias (primary AND fallback rows), each forced as the only route. Check: every ok, Cost_EUR > 0 (0 = unpriced model), no AppLog error. */
+function llmLog() {
+  var ss = Api_ss_();
+  var cfg = ApiLlm_config_(ss);
+  var routing = Rules.tableObjects(Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS));
+  var seen = {};
+  routing.forEach(function (r) {
+    if (!Api_isTrue_(r.Active) || seen[r.Alias] || String(r.Alias).indexOf('embed') >= 0) return; // embeddings use another endpoint (MIG-41+)
+    seen[r.Alias] = true;
+    var t0 = Date.now();
+    var only = [Object.assign({}, r, { Order: 1, Active: true })];
+    var out = ApiLlm_run_(cfg, only, 0, { task: String(r.Task_Key), messages: [{ role: 'user', content: 'Antworte nur mit dem Wort: ok' }], sync: false, maxTotalMs: 50000, opId: 'llmlog-' + t0 });
+    ApiLlm_writeUsage_(ss, out.usageRows);
+    console.log(JSON.stringify({ task: r.Task_Key, alias: r.Alias, ok: out.result.ok, code: out.result.code, model: out.result.modelUsed, costEur: out.result.costEur, ms: Date.now() - t0 }));
+  });
+  llmBudgetLog();
+}
+
+/** Forced primary outage: the fetch is wrapped so every call to the AG-01 primary alias returns a simulated 503 (an unknown alias would give a 4xx = REJECTED, no fallback); the fallback goes to the real proxy. */
+function llmFallbackLog() {
+  var ss = Api_ss_();
+  var cfg = ApiLlm_config_(ss);
+  var routing = Rules.tableObjects(Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS));
+  var rows = LlmCore.routesFor(routing, 'AG-01');
+  if (rows.length < 2) { console.log('llmFallbackLog: AG-01 has no active fallback row'); return; }
+  var primary = String(rows[0].Alias);
+  var outage = function (url, f) { return f.payload.model === primary ? { status: 503, body: 'simulated outage' } : ApiLlm_fetch_(url, f); };
+  var out = ApiLlm_run_(cfg, routing, 0, { task: 'AG-01', messages: [{ role: 'user', content: 'Antworte nur mit dem Wort: ok' }], sync: false, maxTotalMs: 50000, opId: 'llmfb-' + Date.now() }, outage);
+  ApiLlm_writeUsage_(ss, out.usageRows);
+  console.log(JSON.stringify({ ok: out.result.ok, code: out.result.code, fallbackUsed: out.result.fallbackUsed, model: out.result.modelUsed, rows: out.usageRows.map(function (u) { return [u.Model, u.Status, u.Fallback_Used]; }) }));
+}
+
+/** Diagnosis for REJECTED on Gemini rows: runs the REAL gateway path (LlmCore, same payload as production) once per active Provider=gemini row with a tiny text prompt, and logs the raw HTTP status, finishReason and the first 400 chars of Google's answer/error (no own prompt content beyond the fixed word prompt). */
+function llmGeminiProbe() {
+  var ss = Api_ss_();
+  var cfg = ApiLlm_config_(ss);
+  var props = PropertiesService.getScriptProperties();
+  console.log(JSON.stringify({ baseUrlUsed: ApiLlm_geminiBase_(props), fromProperty: !!props.getProperty('GEMINI_BASE_URL'), keySet: !!String(props.getProperty('GEMINI_KEY') || '').trim() }));
+  var routing = Rules.tableObjects(Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS));
+  var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), ApiLlm_monthKey_(ss, new Date()), ApiLlm_monthOf_(ss)); // same budget gate as ApiLlm_call_: an exhausted month refuses the probe too
+  routing.forEach(function (r) {
+    if (String(r.Provider).toLowerCase() !== 'gemini' || !Api_isTrue_(r.Active)) return;
+    var seen = [];
+    var spy = function (url, f) {
+      var res = ApiLlm_fetch_(url, f);
+      var fr = ''; try { fr = (JSON.parse(res.body).candidates || [{}])[0].finishReason || ''; } catch (e) { /* not JSON */ }
+      seen.push({ status: res.status, finishReason: fr, sent: Object.keys(f.payload), gen: f.payload.generationConfig, body: String(res.body || res.error || '').slice(0, 400) });
+      return res;
+    };
+    var only = [Object.assign({}, r, { Order: 1, Active: true })];
+    var out = ApiLlm_run_(cfg, only, spend, { task: String(r.Task_Key), messages: [{ role: 'user', content: 'Antworte nur mit dem Wort: ok' }], sync: false, maxTotalMs: 50000, opId: 'gemprobe-' + Date.now() }, spy);
+    ApiLlm_writeUsage_(ss, out.usageRows);
+    console.log(JSON.stringify({ alias: r.Alias, ok: out.result.ok, code: out.result.code, attempts: seen }));
+  });
+}
+
+function llmBudgetLog() {
+  var ss = Api_ss_();
+  var cfg = ApiLlm_config_(ss);
+  var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), ApiLlm_monthKey_(ss, new Date()), ApiLlm_monthOf_(ss));
+  console.log(JSON.stringify({ spendEur: spend, budget: LlmCore.budgetState(spend, cfg.budgetEur, cfg.warnPct), usdEurConfigured: cfg.usdEur !== undefined }));
+}
+
+// ---------- E-6 optional "Warum?" explanation (D132, enabled per D154): one sync AG-01 call, fallback = the rule's reason_de ----------
+
+var API_LC_WHY_MAX_TOTAL_MS = 6000; // sync budget 6 s (spec E-6; the client gives up at 8 s)
+
+/**
+ * FN (E-6, D154): explain a load-check suggestion in 1-2 German sentences. Only when Config `loadcheck_llm=TRUE`.
+ * payload = {exercise, weightKg, reps, rir, targetRepMin, targetRepMax, targetRirMin, targetRirMax, suggestKg, direction, reason_de}.
+ * opId = idempotency key (OpsDedup, one row). Any gateway failure -> fallback {why: reason_de, llm:false}; the user never sees an error.
+ * @param {string} opId @param {any} payload
+ */
+function api_loadCheckWhy(opId, payload) {
+  return guard(function () {
+    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    opId = String(opId);
+    var ss = Api_ss_();
+    var enabled = ApiJobs_configValue_(ss, 'loadcheck_llm');
+    if (String(enabled || '').trim().toUpperCase() !== 'TRUE') return { err: { code: 'VALIDATION', msg: 'LLM-Erklärung ist deaktiviert (loadcheck_llm nicht TRUE).' } };
+    var p = payload || {};
+    var num = function (v) { var n = Number(v); return isFinite(n) ? n : null; };
+    var facts = {
+      exercise: ApiCore.safeText(String(p.exercise || ''), 100),
+      weightKg: num(p.weightKg), reps: num(p.reps), rir: num(p.rir),
+      targetReps: [num(p.targetRepMin), num(p.targetRepMax)], targetRir: [num(p.targetRirMin), num(p.targetRirMax)],
+      suggestKg: num(p.suggestKg), direction: String(p.direction || ''), reason_de: ApiCore.safeText(String(p.reason_de || ''), 200)
+    };
+    // replay: known opId -> stored answer, no second LLM call
+    var t = Api_readTail_(Api_sheet_(ss, 'OpsDedup'), API_LLM_USAGE_WINDOW_ROWS);
+    var oi = t.header.indexOf('Op_ID'), ri = t.header.indexOf('Result_Json');
+    for (var i = t.rows.length - 1; i >= 0; i--) {
+      if (oi >= 0 && String(t.rows[i][oi]) === opId) {
+        try { return { data: Object.assign(JSON.parse(String(t.rows[i][ri])), { duplicate: true }) }; } catch { break; }
+      }
+    }
+    var res = ApiLlm_call_({
+      task: 'AG-01', opId: opId, promptId: 'loadcheck_why', promptVersion: 1, sync: true, maxTotalMs: API_LC_WHY_MAX_TOTAL_MS,
+      messages: [
+        { role: 'system', content: 'Du bist ein knapper, deutschsprachiger Krafttrainings-Coach. Erklaere in 1-2 Saetzen, warum die vorgeschlagene Gewichtsaenderung sinnvoll ist. Nutze nur die gegebenen Fakten, erfinde keine neuen Zahlen. Antworte nur mit dem erklaerenden Text.' },
+        { role: 'user', content: 'Fakten: ' + JSON.stringify(facts) }
+      ]
+    });
+    var usedLlm = !!(res && res.ok && typeof res.content === 'string' && res.content.trim());
+    var data = { why: usedLlm ? ApiCore.safeText(res.content.trim(), 400) : facts.reason_de, llm: usedLlm };
+    try { // best effort: a failed dedup write must not lose the (billed) answer
+      Api_append_(Api_sheet_(ss, 'OpsDedup'), [ApiCore.toRow({ Op_ID: opId, Op_Type: 'loadcheck_why', Result_Json: JSON.stringify(data), Processed_At: new Date().toISOString() }, Api_header_(Api_sheet_(ss, 'OpsDedup')))], 'OpsDedup', Api_header_(Api_sheet_(ss, 'OpsDedup')));
+    } catch (e) { Api_log_('WARN', 'loadcheckWhy', 'dedup write failed: ' + String(e).slice(0, 80), {}); }
+    return { data: data };
+  }, 'loadCheckWhy');
+}
