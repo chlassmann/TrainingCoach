@@ -189,8 +189,8 @@ function api_assignExercise(opId, exerciseId, candidateId) {
         if (exRow) return;
         if (String(r.Mapping_Status || '') === 'unmapped' && (String(r.Mapping_Candidate || '') === String(exerciseId) || String(r.Typed_As || '').toLowerCase() === String(exerciseId).toLowerCase())) exRow = r;
       });
-      if (!exRow) return { err: { code: 'VALIDATION', msg: 'Zuordnung: Übung ' + String(exerciseId) + ' existiert nicht im Katalog (' + (ctx.exercises || []).length + ' geladen).' } };
-      exerciseId = String(exRow.Exercise_ID);
+      // D160: without an Exercises row the plan invented the id (unmapped_exercise warning) — ProposalCore.applyExerciseAlias creates the row (directly mapped).
+      if (exRow) exerciseId = String(exRow.Exercise_ID);
       var known = {}; (ctx.exercises || []).forEach(function (/** @type {any} */ r) { known[String(r.Exercise_ID)] = true; });
       if (!known[String(candidateId)]) return { err: { code: 'VALIDATION', msg: 'Zuordnung: Ziel ' + String(candidateId) + ' existiert nicht im Katalog (' + Object.keys(known).length + ' geladen).' } };
       var res = ProposalCore.applyExerciseAlias({ exerciseId: exerciseId, candidateId: String(candidateId) }, ctx, { nowIso: new Date().toISOString() }, 'assign-' + String(opId));

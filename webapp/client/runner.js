@@ -1046,33 +1046,70 @@ var TcRunner = (function () {
     return true;
   }
   /**
-   * Combines two single exercises that have not started into one superset at the position of the first (the longer one leads: extra rounds are solo for it).
+   * Combines two single exercises into one superset at the position of the first (the longer one leads: extra rounds are solo for it).
    * Top-set exercises cannot be combined (their top/back-off roles need their own structure).
+   * D163: ONE of the two may have logged/skipped rows — it leads and keeps its rows (done/skipped rounds stay solo A1 rounds,
+   * never renumbered, opIds untouched); its pending rows and the other's rows become shared rounds. Both started or both unstarted-0-rows: refuse.
    * @param {State} st @param {number} i @param {number} j @param {Deps} deps @returns {Exercise|null}
    */
   function makeSuperset(st, i, j, deps) {
     var a = st.exercises[i], b = st.exercises[j];
-    if (!a || !b || i === j || a.kind !== 'single' || b.kind !== 'single' || !unstarted(a) || !unstarted(b) || a.topSet || b.topSet) return null;
+    if (!a || !b || i === j || a.kind !== 'single' || b.kind !== 'single' || a.topSet || b.topSet) return null;
     var ra = a.rows.filter(function (r) { return r.status !== 'deleted'; }), rb = b.rows.filter(function (r) { return r.status !== 'deleted'; });
     if (!ra.length || !rb.length) return null;
-    var lead = a, other = b, rl = ra, ro = rb;
-    if (rb.length > ra.length) { lead = b; other = a; rl = rb; ro = ra; }
+    var ua = unstarted(a), ub = unstarted(b);
     /** @param {Cell} c @returns {Cell} */
     var fresh = function (c) { return { weightRaw: c.weightRaw, tgtKg: c.tgtKg, reps: c.reps, rir: null, opId: '' }; };
+    /** @returns {Cell} */
+    var empty = function () { return { weightRaw: '', tgtKg: '', reps: 0, rir: null, opId: '' }; };
     /** @param {Exercise} e @returns {Part} the part keeps the exercise's own range/RIR (D111) */
     var partOf = function (e) { return Object.assign({}, e.parts[0], { repRange: e.parts[0].repRange || e.repRange, targetRir: e.parts[0].targetRir || e.targetRir }); };
-    /** @type {Row[]} */
-    var rows = rl.map(function (r, k) {
-      var o = ro[k] || ro[ro.length - 1];
-      return { no: k + 1, role: 'work', status: 'pending', unplanned: r.unplanned, solo: !ro[k], editing: false, corrected: false, cells: [fresh(r.cells[0]), fresh(o.cells[0])] };
+    /** @type {Exercise} */ var ss;
+    /** @type {Row[]} */ var rows = [];
+    if (ua === ub) { // both unstarted (the classic path) or both started (refused below)
+      if (ua) { // both unstarted
+        var lead = a, other = b, rl = ra, ro = rb;
+        if (rb.length > ra.length) { lead = b; other = a; rl = rb; ro = ra; }
+        rows = rl.map(function (r, k) {
+          var o = ro[k] || ro[ro.length - 1];
+          return { no: k + 1, role: 'work', status: 'pending', unplanned: r.unplanned, solo: !ro[k], editing: false, corrected: false, cells: [fresh(r.cells[0]), fresh(o.cells[0])] };
+        });
+        ss = /** @type {any} */ ({ kind: 'superset', name: lead.name + ' + ' + other.name, parts: [partOf(lead), partOf(other)] });
+        ss = Object.assign(ss, { tab: 'Supersatz', unplanned: lead.unplanned && other.unplanned, unmapped: lead.unmapped || other.unmapped, assisted: lead.assisted || other.assisted,
+          region: lead.region, restSec: Math.max(lead.restSec, other.restSec), repRange: null, targetRir: null, topSet: false,
+          note: [lead.note, other.note].filter(Boolean).join(' · '), cue: [lead, other].filter(function (e) { return e.cue; }).map(function (e) { return e.name + ': ' + e.cue; }).join(' | '),
+          unit: lead.unit, src: '', group: nextGroup(st), knownDevice: false, backoff: null, rows: rows });
+        var keep = Math.min(i, j);
+        st.exercises[keep] = ss; st.exercises.splice(Math.max(i, j), 1);
+        st.cur = keep;
+        void deps;
+        return ss;
+      }
+      return null; // both started: logged data of two exercises cannot be merged without destroying it
+    }
+    // D163: exactly one started — it leads, keeps its logged rows as solo A1 rounds (same numbers, same opIds)
+    var started = ua ? b : a, other2 = ua ? a : b;
+    var sr = started.rows.filter(function (r) { return r.status !== 'deleted'; });
+    var orr = other2.rows.filter(function (r) { return r.status !== 'deleted'; });
+    var maxNo = 0; sr.forEach(function (r) { if (r.no > maxNo) maxNo = r.no; });
+    var fi = 0;
+    sr.forEach(function (r) {
+      if (r.status === 'pending') {
+        var o = orr[fi++] || orr[orr.length - 1];
+        rows.push({ no: r.no, role: r.role === 'top' ? 'work' : (r.role || 'work'), status: 'pending', unplanned: !!r.unplanned, solo: false, editing: false, corrected: false, cells: [fresh(r.cells[0]), fresh(o.cells[0])] });
+      } else {
+        rows.push({ no: r.no, role: r.role || 'work', status: r.status, unplanned: !!r.unplanned, solo: true, soloPart: 0, editing: false, corrected: !!r.corrected, cells: [Object.assign({}, r.cells[0]), empty()] });
+      }
     });
-    /** @type {Exercise} */
-    var ss = { kind: 'superset', name: lead.name + ' + ' + other.name, tab: 'Supersatz', parts: [partOf(lead), partOf(other)], unplanned: lead.unplanned && other.unplanned,
-      unmapped: lead.unmapped || other.unmapped, assisted: lead.assisted || other.assisted, region: lead.region, restSec: Math.max(lead.restSec, other.restSec), repRange: null, targetRir: null,
-      topSet: false, note: [lead.note, other.note].filter(Boolean).join(' · '), cue: [lead, other].filter(function (e) { return e.cue; }).map(function (e) { return e.name + ': ' + e.cue; }).join(' | '), unit: lead.unit, src: '', group: nextGroup(st), knownDevice: false, backoff: null, rows: rows };
-    var keep = Math.min(i, j);
-    st.exercises[keep] = ss; st.exercises.splice(Math.max(i, j), 1);
-    st.cur = keep;
+    for (; fi < orr.length; fi++) rows.push({ no: ++maxNo, role: 'work', status: 'pending', unplanned: !!orr[fi].unplanned, solo: true, soloPart: 1, editing: false, corrected: false, cells: [empty(), fresh(orr[fi].cells[0])] });
+    ss = /** @type {any} */ ({ kind: 'superset', name: started.name + ' + ' + other2.name, tab: 'Supersatz', parts: [partOf(started), partOf(other2)],
+      unplanned: started.unplanned && other2.unplanned, unmapped: started.unmapped || other2.unmapped, assisted: started.assisted || other2.assisted, region: started.region,
+      restSec: Math.max(started.restSec, other2.restSec), repRange: null, targetRir: null, topSet: false,
+      note: [started.note, other2.note].filter(Boolean).join(' · '), cue: [started, other2].filter(function (e) { return e.cue; }).map(function (e) { return e.name + ': ' + e.cue; }).join(' | '),
+      unit: started.unit, src: '', group: nextGroup(st), knownDevice: false, backoff: null, rows: rows });
+    var keepIdx = ua ? j : i, dropIdx = ua ? i : j;
+    st.exercises[keepIdx] = ss; st.exercises.splice(dropIdx, 1);
+    if (st.cur === dropIdx) st.cur = keepIdx; else if (st.cur > dropIdx) st.cur--;
     void deps;
     return ss;
   }
@@ -1197,10 +1234,15 @@ var TcRunner = (function () {
     var shDev = st && ex.kind === 'single' ? sharedDeviceAt(deps.boot, ex.parts[0].exerciseId, st.gymId) : null; // E-9: shared link at this gym
     var h = '<div class="card"><div class="row"><h2>' + esc(ex.name) + '</h2><span class="sp"></span>' + (ex.kind === 'single' && ex.parts[0].gymBound && !shDev ? '<label class="chk"><input type="checkbox" data-act="devchk"' + (ex.parts[0].newDevice ? ' checked' : '') + '> Neu</label>' : '') + (ex.unmapped ? '<span class="badge">neu – Zuordnung später</span>' : '') + '</div>';
     if (ex.unplanned) h += '<div class="mu">ungeplante Übung</div>';
-    if (ex.src && !(ex.kind === 'single' && st && ex.parts[0].exerciseId)) h += '<div class="mu">' + esc(ex.src) + '</div>'; // a single exercise shows the previous-round table (with RIR) instead
+    if (ex.src && ex.kind === 'single' && !(st && ex.parts[0].exerciseId)) h += '<div class="mu">' + esc(ex.src) + '</div>'; // a single exercise shows the previous-round table (with RIR) instead; a superset shows one line per part (D162)
     if (ex.kind === 'single' && st && ex.parts[0].exerciseId) h += prevRoundHtml(lastRows(deps.boot, ex.parts[0].exerciseId, st.gymId));
+    if (ex.kind === 'superset' && st) ex.parts.forEach(function (pt, k) { // D162: history and cue per part (user report 28.11.2026: only A1 was shown)
+      var rows = pt.exerciseId ? lastRows(deps.boot, pt.exerciseId, st.gymId) : [];
+      var cue = (ex.cue || '').split(' | ').filter(function (/** @type {string} */ c) { return c.indexOf(pt.name + ':') === 0; })[0];
+      h += '<div class="mu"><b>A' + (k + 1) + ' ' + esc(pt.name) + '</b>' + (cue ? ' · <span class="cue" style="font-weight:600">' + esc(cue.slice(pt.name.length + 2)) + '</span>' : '') + (rows.length ? '<br>' + esc(srcText(rows)) : '') + '</div>';
+    });
     if (shDev && st) { var shHint = sharedDeviceHint(deps.boot, ex.parts[0].exerciseId, st.gymId); if (shHint) h += '<div class="mu">' + esc(shHint) + '</div>'; } // E-9 spec step 5
-    if (ex.cue) h += '<div class="cue">' + esc(ex.cue) + '</div>'; // D114: the training cue is what the runner shows; the internal note stays collapsed
+    if (ex.cue && ex.kind !== 'superset') h += '<div class="cue">' + esc(ex.cue) + '</div>'; // D114: the training cue is what the runner shows; the internal note stays collapsed; a superset's cue is per part (D162)
     if (ex.note) h += '<details class="inote"><summary>Interne Notiz</summary>' + esc(ex.note) + '</details>';
     if (ex.unmapped) h += '<div class="mu" style="color:var(--amber)">nicht zugeordnet: zählt noch nicht zum Wochenvolumen</div>';
     if (ex.kind === 'single' && ex.parts[0].gymBound) {
@@ -1229,10 +1271,10 @@ var TcRunner = (function () {
       if (up || dn) h += '<div class="acts"><button data-act="exup"' + (up ? '' : ' disabled') + '>↑ früher</button><button data-act="exdown"' + (dn ? '' : ' disabled') + '>↓ später</button></div>';
       h += '<div class="acts">' + ex.parts.map(function (pt, k) {
         return '<button data-act="swapex" data-part="' + k + '">' + (ex.kind === 'superset' ? 'Alternative: ' + esc(pt.name) : 'Alternative wählen') + '</button>'; }).join('');
-      if (ex.kind === 'single' && !ex.topSet && st.exercises.some(function (o, k) { return k !== exIdx && o.kind === 'single' && !o.topSet && unstarted(o); })) h += '<button data-act="ssopen">Supersatz bilden</button>';
       if (ex.kind === 'superset') h += '<button data-act="sssplit">Supersatz trennen</button>'; // D156
       h += '</div>';
     }
+    if (st && ex.kind === 'single' && !ex.topSet && st.exercises.some(function (o, k) { return k !== exIdx && o.kind === 'single' && !o.topSet && unstarted(o); })) h += '<div class="acts"><button data-act="ssopen">Supersatz bilden</button></div>'; // D163: also with rows already logged — makeSuperset keeps them as solo A1 rounds
     return h + '</div>';
   }
   /** @param {string} q @param {any} boot @returns {string[]} up to 3 alias names containing a token of the query */

@@ -120,9 +120,12 @@ test('New_Device calibration set -> no suggestion', () => {
   assert.strictEqual(r2.suggest, null);
 });
 
-test('back-off set is not re-flagged -> no suggestion', () => {
+test('D161: a too-heavy back-off set gets a DOWN suggestion; a too-light back-off never gets a raise', () => {
   const r = loadCheck(base({ set: { weight: 100, reps: 6, rir: 0, role: 'backoff' }, flags: { backoff: true } }), PARAMS);
-  assert.strictEqual(r.suggest, null);
+  assert.strictEqual(r.direction, 'down', 'user report 28.11.2026: Satz 2 (Back-off) zu schwer -> Reduktionsvorschlag');
+  assert.strictEqual(r.suggest, 97.5);
+  const up = loadCheck(base({ set: { weight: 100, reps: 11, rir: 4, role: 'backoff' }, flags: { backoff: true } }), PARAMS);
+  assert.strictEqual(up.suggest, null, 'a back-off is never raised');
 });
 
 test('readiness C or 3 suppresses the raise (too light), not the drop', () => {

@@ -111,7 +111,7 @@ test('D149 exercise_alias: existing alias row is not duplicated (Exercises still
   assert.strictEqual(r.writes.filter((/** @type {any} */ w) => w.tab === 'ExerciseAlias').length, 0, 'alias normalized equal -> no second row');
   assert.strictEqual(r.writes.filter((/** @type {any} */ w) => w.tab === 'Exercises').length, 1);
   assert.strictEqual(decide(row('exercise_alias', { exerciseId: 'X', candidateId: 'X' })).err.code, 'VALIDATION', 'identical ids: refused at apply time');
-  assert.strictEqual(decide(row('exercise_alias', { exerciseId: 'EX_nope', candidateId: 'EX_lat_raise_cable' })).err.code, 'VALIDATION');
+  assert.ok(decide(row('exercise_alias', { exerciseId: 'EX_nope', candidateId: 'EX_lat_raise_cable' })).ok, 'D160: a missing Exercises row is created, directly mapped');
   assert.strictEqual(decide(row('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_nope' })).err.code, 'VALIDATION');
   const ctx2 = ctxBase();
   ctx2.exercises[0].Mapping_Status = 'pending_confirm'; // candidate itself not mapped
@@ -365,6 +365,35 @@ test('Api_proposals.gs: guarded public endpoint, validates input, one lock, Prop
   assert.ok(dec.indexOf('Api_bumpVersion_()') > dec.indexOf('});'), 'bump outside the lock');
   assert.ok(!/ApiJobs_enqueue_|LlmCore|UrlFetch/.test(src.replace(/^\s*\/\/.*$/gm, '')), 'no gateway/enqueue inside the decide path');
   assert.strictEqual((src.match(/^function (?!ApiProp_|api_decideProposal|api_assignExercise|api_exerciseOptions|api_createExercise)/gm) || []).length, 0, 'only ApiProp_ helpers + the public endpoints (shared global scope)');
+});
+
+test('D159: the planner payload shape ({plan:{sessions:[...]}}) is accepted and offers accept (user report 28.11.2026: plan OK but only Verwerfen)', () => {
+  const plannerPayload = { scope: 'daily', schemaV: 1, plan: JSON.parse(JSON.stringify(planPayload.sessions ? { sessions: planPayload.sessions } : { sessions: [] })), params: { date: '2026-11-27' } };
+  plannerPayload.plan = { schemaV: 1, scope: 'daily', sessions: planPayload.sessions, assumptions: [] };
+  assert.deepStrictEqual(ProposalCore.decisionsFor(row('daily_plan', plannerPayload)), ['accept', 'defer', 'decline'], 'planner shape offers accept');
+  const r = decide(row('daily_plan', plannerPayload));
+  assert.ok(r.ok, JSON.stringify(r.err));
+  assert.strictEqual(r.writes.length, 1);
+  assert.strictEqual(r.writes[0].tab, 'PlanSessions');
+  assert.strictEqual(r.writes[0].row.Exercise_ID, 'EX_lat_raise_cable');
+  assert.strictEqual(r.next.Status, 'accepted');
+});
+
+test('D160: exercise_alias accept creates the missing Exercises row (plan-invented id, user report 28.11.2026: "existiert nicht im Katalog") directly mapped', () => {
+  const r = decide(row('exercise_alias', { exerciseId: 'EX_kurzhantel_seitheben_hinter_dem_koerper', candidateId: 'EX_lat_raise_cable', alias: 'Kurzhantel-Seitheben' }));
+  assert.ok(r.ok, JSON.stringify(r.err));
+  const app = r.writes.find((/** @type {any} */ w) => w.tab === 'Exercises');
+  assert.strictEqual(app.mode, 'append');
+  assert.strictEqual(app.row.Exercise_ID, 'EX_kurzhantel_seitheben_hinter_dem_koerper');
+  assert.strictEqual(app.row.Mapping_Status, 'mapped');
+  assert.strictEqual(app.row.Mapping_Candidate, 'EX_lat_raise_cable');
+  assert.strictEqual(app.row.Name_DE, 'kurzhantel seitheben hinter dem koerper');
+  assert.strictEqual(app.row.Typed_As, 'EX_kurzhantel_seitheben_hinter_dem_koerper');
+  const al = r.writes.find((/** @type {any} */ w) => w.tab === 'ExerciseAlias');
+  assert.strictEqual(al.row.Alias_Norm, 'Kurzhantel-Seitheben');
+  assert.strictEqual(al.row.Exercise_ID, 'EX_lat_raise_cable');
+  assert.ok(r.changes.some(function (/** @type {any} */ c) { return c.Entity === 'exercise' && c.Action === 'create'; }), 'ChangeLog create row');
+  assert.strictEqual(r.next.Status, 'accepted');
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

@@ -303,7 +303,11 @@ test('client API: allow-listed types and params only; FL-08 afterDate -> next sp
   assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-18'), '2026-11-20'); // Wed -> Fri
   const ok = ReviewCore.sanitizeEnqueue('daily_plan', { afterDate: '2026-11-18', gymId: 'GYM_elz', evil: 'x', findings: [1] });
   assert.deepStrictEqual(ok, { ok: true, type: 'daily_plan', params: { date: '2026-11-20', gymId: 'GYM_elz' } });
-  assert.strictEqual(ReviewCore.sanitizeEnqueue('plan_review', { date: '2026-11-12' }).ok, false, 'plan_review is chained by the server only');
+  assert.deepStrictEqual(ReviewCore.sanitizeEnqueue('plan_review', { proposalId: 'PR_J1' }), { ok: true, type: 'plan_review', params: { proposalId: 'PR_J1' } }, 'D165: manual plan review of a stored proposal');
+  assert.strictEqual(ReviewCore.sanitizeEnqueue('plan_review', { date: '2026-11-12' }).ok, false, 'plan_review needs a proposalId, not a date');
+  assert.deepStrictEqual(/** @type {any} */ (ReviewCore.sanitizeEnqueue('daily_plan', { date: '2026-11-12', revisionOf: 'PR_J1', instruction: ' weniger Volumen für Beine' })).params.findings, [{ rule: 'Nutzer-Anweisung', fix: 'weniger Volumen für Beine' }], 'D164: prompt adjust becomes one revision finding');
+  assert.strictEqual(ReviewCore.sanitizeEnqueue('daily_plan', { date: '2026-11-12', instruction: 'x' }).ok, false, 'D164: an instruction without revisionOf is refused');
+  assert.strictEqual(/** @type {any} */ (ReviewCore.sanitizeEnqueue('daily_plan', { date: '2026-11-12', revisionOf: 'PR_J1', instruction: 'a\nb' })).params.findings[0].fix, 'a b', 'D164: line breaks are flattened');
   assert.strictEqual(ReviewCore.sanitizeEnqueue('daily_plan', { date: 'morgen' }).ok, false);
   assert.strictEqual(ReviewCore.sanitizeEnqueue('daily_plan', {}).ok, false);
   assert.strictEqual(ReviewCore.sanitizeEnqueue('weekly_review', {}).ok, true);
@@ -592,6 +596,18 @@ test('inboxView (FN-13): pending AND deferred rows, rev + decide[] from the inje
   assert.deepStrictEqual([ib.rev, ib.deferred, ib.decide], [2, true, ['accept', 'defer', 'decline']]);
   assert.deepStrictEqual([ia.rev, ia.deferred, ia.decide], [3, false, ['defer', 'decline']]);
   assert.ok(/** @type {any[]} */ (ReviewCore.inboxView([a, b], []).items).every((i) => Array.isArray(i.decide) && i.decide.length === 0));
+});
+
+test('D164: inboxView adds German content lines + planDate for a planner-shaped daily_plan (payload.plan.sessions, D159), reports stay without content', () => {
+  const row = Object.assign(proposalRow({}), { Proposal_ID: 'PR_D' });
+  const v = ReviewCore.inboxView([row], []);
+  const it = /** @type {any} */ (v.items[0]);
+  assert.ok(it.content.length >= 2, 'one line per session row + estMin');
+  assert.ok(it.content.some((/** @type {string} */ l) => l.includes('EX_bench_press')) && it.content.some((/** @type {string} */ l) => l.includes('Wdh.')), 'rows in German copy');
+  assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(it.planDate), 'planDate for the D164 adjust button');
+  const rep = { Proposal_ID: 'PR_R', Kind: 'report', Status: 'pending', Payload_Json: JSON.stringify({ schemaV: 1, scope: 'report', report: { week_start: '2026-11-06' } }), Validation_Json: '{"passed":true}', Summary_DE: 'Wochenreview' };
+  assert.deepStrictEqual(/** @type {any} */ (ReviewCore.inboxView([rep], []).items[0]).content, [], 'report: no content lines');
+  assert.ok(!/Payload|Params_Json|"plan"/.test(JSON.stringify(v)), 'still no payload leak');
 });
 
 test('inboxView (FN-13): new kinds without a review key are offered accept; empty Rev = 0', () => {
