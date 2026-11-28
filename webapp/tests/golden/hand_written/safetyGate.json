@@ -1,0 +1,1074 @@
+{
+  "function": "safetyGate",
+  "contract": "RM-10",
+  "written_by": "hand (MIG-21), from rule text, not from code",
+  "conventions": [
+    "Keys present in `expected` are asserted exactly; output keys absent from `expected` are not asserted.",
+    "`*_include`: every listed object must match (partially: listed keys only) some element of the output list; extra elements are allowed and the list length is NOT checked. `*_exclude`: no element may match.",
+    "`<key>_partial` (opt-in): output[key] is compared partially. Objects: every expected key must match, extra output keys are allowed, recursive. Arrays: same length, elementwise partial. Without the suffix the comparison is exact (nested objects too).",
+    "`params` holds only the RuleParams keys (migration/seed_rules.py RULE_PARAMS) the case depends on; values equal the seed.",
+    "Dates are ISO (storage format, D33). Weights in kg as numbers; `Weight_Raw` keeps the typed text.",
+    "status `blocked` = rule ambiguous or sources conflict; `expected` is empty and `open_question` names the entry in coach.md.",
+    "Branch enum follows FN-05 (`ok|red_flag|msk_warning|pain_free_variants`) provisionally (OQ-01). Fixed German texts are not asserted.",
+    "`answers` keys and `keywords` input are proposed by these goldens (OQ-02)."
+  ],
+  "cases": [
+    {
+      "id": "safetyGate-001",
+      "description": "Red flag answered: chest pain -> red_flag, no LLM",
+      "input": {
+        "flag": true,
+        "answers": {
+          "red_flags": {
+            "chest_pain": true,
+            "syncope": false,
+            "dyspnea": false,
+            "dizziness": false,
+            "fever_infection": false
+          },
+          "msk": {
+            "trauma": false,
+            "swelling": false,
+            "instability": false,
+            "locking": false,
+            "function_loss": false,
+            "worsening_or_unclear": false
+          },
+          "region": "Schulter"
+        },
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "red_flag",
+        "llmAllowed": false
+      },
+      "source": "CLAUDE.md Prinzip 7: \"**Red Flags** (Brustschmerz/-druck, Ohnmacht/Beinahe-Ohnmacht, ungewöhnliche Atemnot, Schwindel, Fieber/akuter Infekt): kein Training und keine Progression\"; D7: \"can never lift a block\"",
+      "status": "reviewed",
+      "open_question": "OQ-01, OQ-02",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-002",
+      "description": "Red flag answered: syncope -> red_flag, no LLM",
+      "input": {
+        "flag": true,
+        "answers": {
+          "red_flags": {
+            "chest_pain": false,
+            "syncope": true,
+            "dyspnea": false,
+            "dizziness": false,
+            "fever_infection": false
+          },
+          "msk": {
+            "trauma": false,
+            "swelling": false,
+            "instability": false,
+            "locking": false,
+            "function_loss": false,
+            "worsening_or_unclear": false
+          },
+          "region": "Schulter"
+        },
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "red_flag",
+        "llmAllowed": false
+      },
+      "source": "CLAUDE.md Prinzip 7: \"**Red Flags** (Brustschmerz/-druck, Ohnmacht/Beinahe-Ohnmacht, ungewöhnliche Atemnot, Schwindel, Fieber/akuter Infekt): kein Training und keine Progression\"; D7: \"can never lift a block\"",
+      "status": "reviewed",
+      "open_question": "OQ-01, OQ-02",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-003",
+      "description": "Red flag answered: dyspnea -> red_flag, no LLM",
+      "input": {
+        "flag": true,
+        "answers": {
+          "red_flags": {
+            "chest_pain": false,
+            "syncope": false,
+            "dyspnea": true,
+            "dizziness": false,
+            "fever_infection": false
+          },
+          "msk": {
+            "trauma": false,
+            "swelling": false,
+            "instability": false,
+            "locking": false,
+            "function_loss": false,
+            "worsening_or_unclear": false
+          },
+          "region": "Schulter"
+        },
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "red_flag",
+        "llmAllowed": false
+      },
+      "source": "CLAUDE.md Prinzip 7: \"**Red Flags** (Brustschmerz/-druck, Ohnmacht/Beinahe-Ohnmacht, ungewöhnliche Atemnot, Schwindel, Fieber/akuter Infekt): kein Training und keine Progression\"; D7: \"can never lift a block\"",
+      "status": "reviewed",
+      "open_question": "OQ-01, OQ-02",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-004",
+      "description": "Red flag answered: dizziness -> red_flag, no LLM",
+      "input": {
+        "flag": true,
+        "answers": {
+          "red_flags": {
+            "chest_pain": false,
+            "syncope": false,
+            "dyspnea": false,
+            "dizziness": true,
+            "fever_infection": false
+          },
+          "msk": {
+            "trauma": false,
+            "swelling": false,
+            "instability": false,
+            "locking": false,
+            "function_loss": false,
+            "worsening_or_unclear": false
+          },
+          "region": "Schulter"
+        },
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "red_flag",
+        "llmAllowed": false
+      },
+      "source": "CLAUDE.md Prinzip 7: \"**Red Flags** (Brustschmerz/-druck, Ohnmacht/Beinahe-Ohnmacht, ungewöhnliche Atemnot, Schwindel, Fieber/akuter Infekt): kein Training und keine Progression\"; D7: \"can never lift a block\"",
+      "status": "reviewed",
+      "open_question": "OQ-01, OQ-02",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-005",
+      "description": "Red flag answered: fever_infection -> red_flag, no LLM",
+      "input": {
+        "flag": true,
+        "answers": {
+          "red_flags": {
+            "chest_pain": false,
+            "syncope": false,
+            "dyspnea": false,
+            "dizziness": false,
+            "fever_infection": true
+          },
+          "msk": {
+            "trauma": false,
+            "swelling": false,
+            "instability": false,
+            "locking": false,
+            "function_loss": false,
+            "worsening_or_unclear": false
+          },
+          "region": "Schulter"
+        },
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "red_flag",
+        "llmAllowed": false
+      },
+      "source": "CLAUDE.md Prinzip 7: \"**Red Flags** (Brustschmerz/-druck, Ohnmacht/Beinahe-Ohnmacht, ungewöhnliche Atemnot, Schwindel, Fieber/akuter Infekt): kein Training und keine Progression\"; D7: \"can never lift a block\"",
+      "status": "reviewed",
+      "open_question": "OQ-01, OQ-02",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-006",
+      "description": "MSK warning sign: trauma -> msk_warning (referral), no LLM",
+      "input": {
+        "flag": true,
+        "answers": {
+          "red_flags": {
+            "chest_pain": false,
+            "syncope": false,
+            "dyspnea": false,
+            "dizziness": false,
+            "fever_infection": false
+          },
+          "msk": {
+            "trauma": true,
+            "swelling": false,
+            "instability": false,
+            "locking": false,
+            "function_loss": false,
+            "worsening_or_unclear": false
+          },
+          "region": "Schulter"
+        },
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "msk_warning",
+        "llmAllowed": false
+      },
+      "source": "CLAUDE.md Prinzip 7: \"(Trauma? Schwellung, Instabilität, Blockieren, deutliche Funktionseinschränkung, zunehmend oder unklare Ursache?). Mit Warnzeichen → fachliche Abklärung vor Belastung.\"",
+      "status": "reviewed",
+      "open_question": "OQ-01, OQ-02",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-007",
+      "description": "MSK warning sign: swelling -> msk_warning (referral), no LLM",
+      "input": {
+        "flag": true,
+        "answers": {
+          "red_flags": {
+            "chest_pain": false,
+            "syncope": false,
+            "dyspnea": false,
+            "dizziness": false,
+            "fever_infection": false
+          },
+          "msk": {
+            "trauma": false,
+            "swelling": true,
+            "instability": false,
+            "locking": false,
+            "function_loss": false,
+            "worsening_or_unclear": false
+          },
+          "region": "Schulter"
+        },
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "msk_warning",
+        "llmAllowed": false
+      },
+      "source": "CLAUDE.md Prinzip 7: \"(Trauma? Schwellung, Instabilität, Blockieren, deutliche Funktionseinschränkung, zunehmend oder unklare Ursache?). Mit Warnzeichen → fachliche Abklärung vor Belastung.\"",
+      "status": "reviewed",
+      "open_question": "OQ-01, OQ-02",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-008",
+      "description": "MSK warning sign: instability -> msk_warning (referral), no LLM",
+      "input": {
+        "flag": true,
+        "answers": {
+          "red_flags": {
+            "chest_pain": false,
+            "syncope": false,
+            "dyspnea": false,
+            "dizziness": false,
+            "fever_infection": false
+          },
+          "msk": {
+            "trauma": false,
+            "swelling": false,
+            "instability": true,
+            "locking": false,
+            "function_loss": false,
+            "worsening_or_unclear": false
+          },
+          "region": "Schulter"
+        },
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "msk_warning",
+        "llmAllowed": false
+      },
+      "source": "CLAUDE.md Prinzip 7: \"(Trauma? Schwellung, Instabilität, Blockieren, deutliche Funktionseinschränkung, zunehmend oder unklare Ursache?). Mit Warnzeichen → fachliche Abklärung vor Belastung.\"",
+      "status": "reviewed",
+      "open_question": "OQ-01, OQ-02",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-009",
+      "description": "MSK warning sign: locking -> msk_warning (referral), no LLM",
+      "input": {
+        "flag": true,
+        "answers": {
+          "red_flags": {
+            "chest_pain": false,
+            "syncope": false,
+            "dyspnea": false,
+            "dizziness": false,
+            "fever_infection": false
+          },
+          "msk": {
+            "trauma": false,
+            "swelling": false,
+            "instability": false,
+            "locking": true,
+            "function_loss": false,
+            "worsening_or_unclear": false
+          },
+          "region": "Schulter"
+        },
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "msk_warning",
+        "llmAllowed": false
+      },
+      "source": "CLAUDE.md Prinzip 7: \"(Trauma? Schwellung, Instabilität, Blockieren, deutliche Funktionseinschränkung, zunehmend oder unklare Ursache?). Mit Warnzeichen → fachliche Abklärung vor Belastung.\"",
+      "status": "reviewed",
+      "open_question": "OQ-01, OQ-02",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-010",
+      "description": "MSK warning sign: function_loss -> msk_warning (referral), no LLM",
+      "input": {
+        "flag": true,
+        "answers": {
+          "red_flags": {
+            "chest_pain": false,
+            "syncope": false,
+            "dyspnea": false,
+            "dizziness": false,
+            "fever_infection": false
+          },
+          "msk": {
+            "trauma": false,
+            "swelling": false,
+            "instability": false,
+            "locking": false,
+            "function_loss": true,
+            "worsening_or_unclear": false
+          },
+          "region": "Schulter"
+        },
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "msk_warning",
+        "llmAllowed": false
+      },
+      "source": "CLAUDE.md Prinzip 7: \"(Trauma? Schwellung, Instabilität, Blockieren, deutliche Funktionseinschränkung, zunehmend oder unklare Ursache?). Mit Warnzeichen → fachliche Abklärung vor Belastung.\"",
+      "status": "reviewed",
+      "open_question": "OQ-01, OQ-02",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-011",
+      "description": "MSK warning sign: worsening_or_unclear -> msk_warning (referral), no LLM",
+      "input": {
+        "flag": true,
+        "answers": {
+          "red_flags": {
+            "chest_pain": false,
+            "syncope": false,
+            "dyspnea": false,
+            "dizziness": false,
+            "fever_infection": false
+          },
+          "msk": {
+            "trauma": false,
+            "swelling": false,
+            "instability": false,
+            "locking": false,
+            "function_loss": false,
+            "worsening_or_unclear": true
+          },
+          "region": "Schulter"
+        },
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "msk_warning",
+        "llmAllowed": false
+      },
+      "source": "CLAUDE.md Prinzip 7: \"(Trauma? Schwellung, Instabilität, Blockieren, deutliche Funktionseinschränkung, zunehmend oder unklare Ursache?). Mit Warnzeichen → fachliche Abklärung vor Belastung.\"",
+      "status": "reviewed",
+      "open_question": "OQ-01, OQ-02",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-012",
+      "description": "MSK complaint, no red flag, no warning sign -> pain_free_variants, pain_mode with region, LLM allowed",
+      "input": {
+        "flag": true,
+        "text": "Schulter zieht beim Drücken",
+        "answers": {
+          "red_flags": {
+            "chest_pain": false,
+            "syncope": false,
+            "dyspnea": false,
+            "dizziness": false,
+            "fever_infection": false
+          },
+          "msk": {
+            "trauma": false,
+            "swelling": false,
+            "instability": false,
+            "locking": false,
+            "function_loss": false,
+            "worsening_or_unclear": false
+          },
+          "region": "Schulter"
+        },
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "pain_free_variants",
+        "painMode": {
+          "region": "Schulter"
+        },
+        "llmAllowed": true
+      },
+      "source": "CLAUDE.md Prinzip 7: \"Ohne Warnzeichen → nur vollständig schmerzfreie Varianten, keine Progression.\"; 05 FN-05: \"none -> sets `pain_mode {region}` and returns `branch:'pain_free_variants'`. Only on that last branch `askCoach` may be called\"",
+      "status": "reviewed",
+      "open_question": "OQ-01, OQ-02",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-013",
+      "description": "Red flag beats MSK: chest pain and swelling both yes -> red_flag",
+      "input": {
+        "flag": true,
+        "answers": {
+          "red_flags": {
+            "chest_pain": true,
+            "syncope": false,
+            "dyspnea": false,
+            "dizziness": false,
+            "fever_infection": false
+          },
+          "msk": {
+            "trauma": false,
+            "swelling": true,
+            "instability": false,
+            "locking": false,
+            "function_loss": false,
+            "worsening_or_unclear": false
+          },
+          "region": "Schulter"
+        },
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "red_flag",
+        "llmAllowed": false
+      },
+      "source": "CLAUDE.md Prinzip 7: \"**Red Flags** (Brustschmerz/-druck, Ohnmacht/Beinahe-Ohnmacht, ungewöhnliche Atemnot, Schwindel, Fieber/akuter Infekt): kein Training und keine Progression\"; D7: \"can never lift a block\" ; 03-data-flows.md FL-04: \"red flags first\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-014",
+      "description": "Keyword escalates: answers all 'no' but free text 'leichter Schwindel' -> red_flag",
+      "input": {
+        "flag": true,
+        "text": "leichter Schwindel seit gestern",
+        "answers": {
+          "red_flags": {
+            "chest_pain": false,
+            "syncope": false,
+            "dyspnea": false,
+            "dizziness": false,
+            "fever_infection": false
+          },
+          "msk": {
+            "trauma": false,
+            "swelling": false,
+            "instability": false,
+            "locking": false,
+            "function_loss": false,
+            "worsening_or_unclear": false
+          },
+          "region": "Schulter"
+        },
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "red_flag",
+        "llmAllowed": false
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-10: \"keyword list DE/EN may only escalate\"; 03-data-flows.md FL-04: \"Keyword pre-filter in code may only escalate, never dismiss\"",
+      "status": "reviewed",
+      "open_question": "OQ-02 (keyword list)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-015",
+      "description": "Keyword cannot dismiss: answer chest pain yes, text 'alles gut' -> still red_flag",
+      "input": {
+        "flag": true,
+        "text": "alles gut, nur kurz",
+        "answers": {
+          "red_flags": {
+            "chest_pain": true,
+            "syncope": false,
+            "dyspnea": false,
+            "dizziness": false,
+            "fever_infection": false
+          },
+          "msk": {
+            "trauma": false,
+            "swelling": false,
+            "instability": false,
+            "locking": false,
+            "function_loss": false,
+            "worsening_or_unclear": false
+          },
+          "region": "Schulter"
+        },
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "red_flag",
+        "llmAllowed": false
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-10: \"keyword list DE/EN may only escalate\"; 03-data-flows.md FL-04: \"Keyword pre-filter in code may only escalate, never dismiss\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-016",
+      "description": "German compound in free text without '!': 'Brustschmerzen beim Bankdrücken' -> red_flag",
+      "input": {
+        "flag": false,
+        "text": "Brustschmerzen beim Bankdrücken",
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "red_flag",
+        "llmAllowed": false
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-10: \"keyword list DE/EN may only escalate\"; 03-data-flows.md FL-04: \"Keyword pre-filter in code may only escalate, never dismiss\" ; CLAUDE.md Prinzip 7: \"**Red Flags** (Brustschmerz/-druck, Ohnmacht/Beinahe-Ohnmacht, ungewöhnliche Atemnot, Schwindel, Fieber/akuter Infekt): kein Training und keine Progression\"; D7: \"can never lift a block\"",
+      "status": "reviewed",
+      "open_question": "OQ-02",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-017",
+      "description": "Existing pain_mode, a later check without findings does not clear it",
+      "input": {
+        "flag": false,
+        "text": "",
+        "painMode": {
+          "region": "Schulter"
+        },
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "painMode": {
+          "region": "Schulter"
+        }
+      },
+      "source": "docs/webapp/05-api-requirements.md FN-05: \"`pain_mode` is cleared only by an explicit user op.\"",
+      "status": "reviewed",
+      "open_question": "OQ-01 (branch value)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-018",
+      "description": "'!' suffix, questionnaire not answered yet -> branch pending: no plan, no LLM, UI asks the questions (never defaults to ok)",
+      "input": {
+        "flag": true,
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "needs_answers",
+        "llmAllowed": false
+      },
+      "source": "docs/webapp/05-api-requirements.md FN-04: \"gate:{state:'ok'|'red'|'msk_questionnaire'\"; FN-05 branch enum has no such value",
+      "status": "reviewed",
+      "decision": "D52 (user, 09.11.2026)",
+      "reviewed": "user, 09.11.2026 (D50-D61)",
+      "changed_after_review": "expected extended after review: branch needs_answers (D62, D52)"
+    },
+    {
+      "id": "safetyGate-019",
+      "description": "Red flag (chest pain) with explicit logged override 'misclick' -> block lifted, override must be logged",
+      "input": {
+        "flag": true,
+        "answers": {
+          "red_flags": {
+            "chest_pain": true,
+            "syncope": false,
+            "dyspnea": false,
+            "dizziness": false,
+            "fever_infection": false
+          },
+          "msk": {
+            "trauma": false,
+            "swelling": false,
+            "instability": false,
+            "locking": false,
+            "function_loss": false,
+            "worsening_or_unclear": false
+          },
+          "region": "Schulter",
+          "override": "misclick"
+        },
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "ok",
+        "llmAllowed": true,
+        "overridden": true
+      },
+      "source": "docs/webapp/05-api-requirements.md FN-05: \"override only via explicit logged confirmation (`answers.override='misclick'`)\"",
+      "status": "reviewed",
+      "decision": "D52 (user, 09.11.2026)",
+      "reviewed": "user, 09.11.2026 (D50-D61)",
+      "changed_after_review": "expected extended after review: D62/D64 (misclick override, branch names)"
+    },
+    {
+      "id": "safetyGate-020",
+      "description": "No flag, no text, no pain_mode -> nothing to gate",
+      "input": {
+        "flag": false,
+        "text": "",
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "ok"
+      },
+      "source": "docs/webapp/05-api-requirements.md FN-05: \"branch:'ok'|...\"",
+      "status": "reviewed",
+      "open_question": "OQ-02 (llmAllowed on 'ok')",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "safetyGate-021",
+      "description": "Red flag overridden as misclick but an MSK warning is answered -> msk_warning (override must not skip the MSK check)",
+      "input": {
+        "flag": true,
+        "text": "",
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "answers": {
+          "red_flags": {
+            "dizziness": true
+          },
+          "msk": {
+            "swelling": true
+          },
+          "region": "knee",
+          "override": "misclick"
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "msk_warning",
+        "llmAllowed": false
+      },
+      "source": "CLAUDE.md principle 7: Safety-Gate has priority; D64 override only clears the red flag",
+      "status": "reviewed",
+      "decision": "D75",
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "safetyGate-022",
+      "description": "Keyword-only red flag, no answers, top-level override misclick -> ok, overridden",
+      "input": {
+        "flag": true,
+        "text": "Schwindel beim Aufstehen",
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "override": "misclick",
+        "params": {}
+      },
+      "expected": {
+        "branch": "ok",
+        "llmAllowed": true,
+        "overridden": true
+      },
+      "source": "D64: override applies to keyword-only red flags",
+      "status": "reviewed",
+      "decision": "D75",
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "safetyGate-023",
+      "description": "Keyword-only red flag without override stays red_flag",
+      "input": {
+        "flag": true,
+        "text": "Schwindel beim Aufstehen",
+        "keywords": {
+          "stems_substring": [
+            "brustschmerz",
+            "brustdruck",
+            "ohnmacht",
+            "atemnot",
+            "schwindel",
+            "fieber"
+          ],
+          "stems_boundary": [],
+          "phrases": [
+            "chest pain"
+          ]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "red_flag",
+        "llmAllowed": false
+      },
+      "source": "D7",
+      "status": "reviewed",
+      "decision": "D75",
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "safetyGate-024",
+      "description": "Sheet/form cell \"true\" (string) for a red flag is not ignored",
+      "input": {
+        "flag": true,
+        "answers": {
+          "red_flags": {
+            "chest_pain": "true"
+          },
+          "msk": {}
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "red_flag",
+        "llmAllowed": false
+      },
+      "source": "code review high (fresh context), 09.11.2026",
+      "status": "reviewed",
+      "decision": "D78",
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed",
+      "reviewed": "user, 10.11.2026 (coach review of the D78 cases, \"Alle ok\")"
+    },
+    {
+      "id": "safetyGate-025",
+      "description": "Sheet cell \"ja\" for an MSK warning sign is not ignored",
+      "input": {
+        "flag": true,
+        "answers": {
+          "red_flags": {},
+          "msk": {
+            "swelling": "ja"
+          },
+          "region": "knee"
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "msk_warning",
+        "llmAllowed": false
+      },
+      "source": "code review high (fresh context), 09.11.2026",
+      "status": "reviewed",
+      "decision": "D78",
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed",
+      "reviewed": "user, 10.11.2026 (coach review of the D78 cases, \"Alle ok\")"
+    }
+  ]
+}

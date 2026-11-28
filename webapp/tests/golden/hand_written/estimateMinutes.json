@@ -1,0 +1,645 @@
+{
+  "function": "estimateMinutes",
+  "contract": "RM-06",
+  "written_by": "hand (MIG-21), from rule text, not from code",
+  "conventions": [
+    "Keys present in `expected` are asserted exactly; output keys absent from `expected` are not asserted.",
+    "`*_include`: every listed object must match (partially: listed keys only) some element of the output list; extra elements are allowed and the list length is NOT checked. `*_exclude`: no element may match.",
+    "`<key>_partial` (opt-in): output[key] is compared partially. Objects: every expected key must match, extra output keys are allowed, recursive. Arrays: same length, elementwise partial. Without the suffix the comparison is exact (nested objects too).",
+    "`params` holds only the RuleParams keys (migration/seed_rules.py RULE_PARAMS) the case depends on; values equal the seed.",
+    "Dates are ISO (storage format, D33). Weights in kg as numbers; `Weight_Raw` keeps the typed text.",
+    "status `blocked` = rule ambiguous or sources conflict; `expected` is empty and `open_question` names the entry in coach.md.",
+    "`minutes` is never asserted (rule-text constants are ranges without RuleParams keys, OQ-04/OQ-14); `over` is asserted only where it holds for every value inside the ranges.",
+    "`suggestions_first_partial`: partial match on the first suggestion object (listed keys only)."
+  ],
+  "cases": [
+    {
+      "id": "estimateMinutes-001",
+      "description": "Monday, 4 multi + 4 iso sets (~30-34 min by the rule) -> cap 60, not over",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_bench_press",
+              "kind": "multi",
+              "sets": 4
+            },
+            {
+              "exerciseId": "EX_cable_fly",
+              "kind": "iso",
+              "sets": 4
+            }
+          ]
+        },
+        "weekday": "Mon",
+        "calibration": null,
+        "params": {
+          "time.cap.weekday": 60,
+          "time.cap.weekend": 75,
+          "est.multi.min": 3.75,
+          "est.iso.min": 2,
+          "est.superset_round.min": 3.75,
+          "est.overhead.min": 8
+        }
+      },
+      "expected": {
+        "cap": 60,
+        "over": false
+      },
+      "source": "CLAUDE.md: \"**Maximaldauer pro Einheit, harte Grenze: Mo–Fr 60 Min, Sa/So 75 Min (seit 10.10.2026).**\"; RM-06: \"caps Mo-Fr 60, Sa-So 75\" ; CLAUDE.md: \"Schätzregel: Mehrgelenkssatz inkl. Pause ~3,5–4 Min, Isolationssatz ~2 Min, Supersatz-Runde ~3–4,5 Min, + ~8–10 Min für Aufwärmsätze/Wechsel\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "estimateMinutes-002",
+      "description": "Friday counts as Mo-Fr -> cap 60",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_bench_press",
+              "kind": "multi",
+              "sets": 4
+            },
+            {
+              "exerciseId": "EX_cable_fly",
+              "kind": "iso",
+              "sets": 4
+            }
+          ]
+        },
+        "weekday": "Fri",
+        "calibration": null,
+        "params": {
+          "time.cap.weekday": 60,
+          "time.cap.weekend": 75,
+          "est.multi.min": 3.75,
+          "est.iso.min": 2,
+          "est.superset_round.min": 3.75,
+          "est.overhead.min": 8
+        }
+      },
+      "expected": {
+        "cap": 60,
+        "over": false
+      },
+      "source": "CLAUDE.md: \"**Maximaldauer pro Einheit, harte Grenze: Mo–Fr 60 Min, Sa/So 75 Min (seit 10.10.2026).**\"; RM-06: \"caps Mo-Fr 60, Sa-So 75\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "estimateMinutes-003",
+      "description": "Saturday -> cap 75",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_bench_press",
+              "kind": "multi",
+              "sets": 4
+            },
+            {
+              "exerciseId": "EX_cable_fly",
+              "kind": "iso",
+              "sets": 4
+            }
+          ]
+        },
+        "weekday": "Sat",
+        "calibration": null,
+        "params": {
+          "time.cap.weekday": 60,
+          "time.cap.weekend": 75,
+          "est.multi.min": 3.75,
+          "est.iso.min": 2,
+          "est.superset_round.min": 3.75,
+          "est.overhead.min": 8
+        }
+      },
+      "expected": {
+        "cap": 75,
+        "over": false
+      },
+      "source": "CLAUDE.md: \"**Maximaldauer pro Einheit, harte Grenze: Mo–Fr 60 Min, Sa/So 75 Min (seit 10.10.2026).**\"; RM-06: \"caps Mo-Fr 60, Sa-So 75\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "estimateMinutes-004",
+      "description": "Sunday -> cap 75",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_bench_press",
+              "kind": "multi",
+              "sets": 4
+            },
+            {
+              "exerciseId": "EX_cable_fly",
+              "kind": "iso",
+              "sets": 4
+            }
+          ]
+        },
+        "weekday": "Sun",
+        "calibration": null,
+        "params": {
+          "time.cap.weekday": 60,
+          "time.cap.weekend": 75,
+          "est.multi.min": 3.75,
+          "est.iso.min": 2,
+          "est.superset_round.min": 3.75,
+          "est.overhead.min": 8
+        }
+      },
+      "expected": {
+        "cap": 75,
+        "over": false
+      },
+      "source": "CLAUDE.md: \"**Maximaldauer pro Einheit, harte Grenze: Mo–Fr 60 Min, Sa/So 75 Min (seit 10.10.2026).**\"; RM-06: \"caps Mo-Fr 60, Sa-So 75\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "estimateMinutes-005",
+      "description": "Saturday, 12 multi + 6 iso sets (~62-70 min by the rule) -> under 75",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_bench_press",
+              "kind": "multi",
+              "sets": 4
+            },
+            {
+              "exerciseId": "EX_incline_db_press",
+              "kind": "multi",
+              "sets": 4
+            },
+            {
+              "exerciseId": "EX_ohp",
+              "kind": "multi",
+              "sets": 4
+            },
+            {
+              "exerciseId": "EX_cable_fly",
+              "kind": "iso",
+              "sets": 3
+            },
+            {
+              "exerciseId": "EX_triceps_pushdown",
+              "kind": "iso",
+              "sets": 3
+            }
+          ]
+        },
+        "weekday": "Sat",
+        "calibration": null,
+        "params": {
+          "time.cap.weekday": 60,
+          "time.cap.weekend": 75,
+          "est.multi.min": 3.75,
+          "est.iso.min": 2,
+          "est.superset_round.min": 3.75,
+          "est.overhead.min": 8
+        }
+      },
+      "expected": {
+        "cap": 75,
+        "over": false
+      },
+      "source": "CLAUDE.md: \"**Maximaldauer pro Einheit, harte Grenze: Mo–Fr 60 Min, Sa/So 75 Min (seit 10.10.2026).**\"; RM-06: \"caps Mo-Fr 60, Sa-So 75\" ; CLAUDE.md: \"Schätzregel: Mehrgelenkssatz inkl. Pause ~3,5–4 Min, Isolationssatz ~2 Min, Supersatz-Runde ~3–4,5 Min, + ~8–10 Min für Aufwärmsätze/Wechsel\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "estimateMinutes-006",
+      "description": "Same plan on Monday (~62-70 min) -> over 60",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_bench_press",
+              "kind": "multi",
+              "sets": 4
+            },
+            {
+              "exerciseId": "EX_incline_db_press",
+              "kind": "multi",
+              "sets": 4
+            },
+            {
+              "exerciseId": "EX_ohp",
+              "kind": "multi",
+              "sets": 4
+            },
+            {
+              "exerciseId": "EX_cable_fly",
+              "kind": "iso",
+              "sets": 3
+            },
+            {
+              "exerciseId": "EX_triceps_pushdown",
+              "kind": "iso",
+              "sets": 3
+            }
+          ]
+        },
+        "weekday": "Mon",
+        "calibration": null,
+        "params": {
+          "time.cap.weekday": 60,
+          "time.cap.weekend": 75,
+          "est.multi.min": 3.75,
+          "est.iso.min": 2,
+          "est.superset_round.min": 3.75,
+          "est.overhead.min": 8
+        }
+      },
+      "expected": {
+        "cap": 60,
+        "over": true
+      },
+      "source": "CLAUDE.md: \"**Maximaldauer pro Einheit, harte Grenze: Mo–Fr 60 Min, Sa/So 75 Min (seit 10.10.2026).**\"; RM-06: \"caps Mo-Fr 60, Sa-So 75\" ; CLAUDE.md: \"Schätzregel: Mehrgelenkssatz inkl. Pause ~3,5–4 Min, Isolationssatz ~2 Min, Supersatz-Runde ~3–4,5 Min, + ~8–10 Min für Aufwärmsätze/Wechsel\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "estimateMinutes-007",
+      "description": "Monday, 20 multi + 4 unpaired iso sets (>= 86 min) -> over; first suggestion is pairing isolation into a superset",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_bench_press",
+              "kind": "multi",
+              "sets": 4,
+              "anchorTopSet": true
+            },
+            {
+              "exerciseId": "EX_incline_db_press",
+              "kind": "multi",
+              "sets": 4
+            },
+            {
+              "exerciseId": "EX_ohp",
+              "kind": "multi",
+              "sets": 4
+            },
+            {
+              "exerciseId": "EX_dips",
+              "kind": "multi",
+              "sets": 4
+            },
+            {
+              "exerciseId": "EX_machine_press",
+              "kind": "multi",
+              "sets": 4
+            },
+            {
+              "exerciseId": "EX_cable_fly",
+              "kind": "iso",
+              "sets": 2
+            },
+            {
+              "exerciseId": "EX_triceps_pushdown",
+              "kind": "iso",
+              "sets": 2
+            }
+          ]
+        },
+        "weekday": "Mon",
+        "calibration": null,
+        "params": {
+          "time.cap.weekday": 60,
+          "time.cap.weekend": 75,
+          "est.multi.min": 3.75,
+          "est.iso.min": 2,
+          "est.superset_round.min": 3.75,
+          "est.overhead.min": 8
+        }
+      },
+      "expected": {
+        "cap": 60,
+        "over": true,
+        "suggestions_first_partial": {
+          "type": "pair_isolation"
+        }
+      },
+      "source": "CLAUDE.md: \"Passt es nicht, zuerst Isolation in Supersätze legen, dann Sätze der Gruppe mit dem größten Wochenpuffer streichen.\"; 03-data-flows.md FL-03: \"never anchor top sets\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "estimateMinutes-008",
+      "description": "Monday, over cap with isolation already paired -> only drop_set suggestions, never the anchor top set",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_bench_press",
+              "kind": "multi",
+              "sets": 4,
+              "anchorTopSet": true
+            },
+            {
+              "exerciseId": "EX_incline_db_press",
+              "kind": "multi",
+              "sets": 6
+            },
+            {
+              "exerciseId": "EX_ohp",
+              "kind": "multi",
+              "sets": 6
+            },
+            {
+              "exerciseId": "EX_dips",
+              "kind": "multi",
+              "sets": 6
+            },
+            {
+              "exerciseId": "EX_cable_fly",
+              "kind": "iso",
+              "sets": 3,
+              "supersetGroup": "A"
+            },
+            {
+              "exerciseId": "EX_triceps_pushdown",
+              "kind": "iso",
+              "sets": 3,
+              "supersetGroup": "A"
+            }
+          ]
+        },
+        "weekday": "Mon",
+        "calibration": null,
+        "params": {
+          "time.cap.weekday": 60,
+          "time.cap.weekend": 75,
+          "est.multi.min": 3.75,
+          "est.iso.min": 2,
+          "est.superset_round.min": 3.75,
+          "est.overhead.min": 8
+        }
+      },
+      "expected": {
+        "cap": 60,
+        "over": true,
+        "suggestions_include": [
+          {
+            "type": "drop_set"
+          }
+        ],
+        "suggestions_exclude": [
+          {
+            "type": "pair_isolation"
+          },
+          {
+            "type": "drop_set",
+            "target": "EX_bench_press:top"
+          }
+        ]
+      },
+      "source": "CLAUDE.md: \"Passt es nicht, zuerst Isolation in Supersätze legen, dann Sätze der Gruppe mit dem größten Wochenpuffer streichen.\"; 03-data-flows.md FL-03: \"never anchor top sets\"",
+      "status": "reviewed",
+      "open_question": "OQ-14 (drop target needs weekVolume, not in RM-06 signature)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "estimateMinutes-009",
+      "description": "Exact minutes: 4 multi x 3.75 + 4 iso x 2 + overhead 8 = 31 (Monday, cap 60)",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_bench_press",
+              "kind": "multi",
+              "sets": 4
+            },
+            {
+              "exerciseId": "EX_cable_fly",
+              "kind": "iso",
+              "sets": 4
+            }
+          ]
+        },
+        "weekday": "Mon",
+        "calibration": null,
+        "params": {
+          "time.cap.weekday": 60,
+          "time.cap.weekend": 75,
+          "est.multi.min": 3.75,
+          "est.iso.min": 2,
+          "est.superset_round.min": 3.75,
+          "est.overhead.min": 8
+        }
+      },
+      "expected": {
+        "minutes": 31,
+        "cap": 60,
+        "over": false
+      },
+      "source": "CLAUDE.md: \"Schätzregel: Mehrgelenkssatz inkl. Pause ~3,5–4 Min, Isolationssatz ~2 Min, Supersatz-Runde ~3–4,5 Min, + ~8–10 Min für Aufwärmsätze/Wechsel\"",
+      "status": "reviewed",
+      "decision": "D55 (user, 09.11.2026)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "estimateMinutes-010",
+      "description": "Calibration factor from logged Session_Min (deferred to v2: no formula yet)",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_bench_press",
+              "kind": "multi",
+              "sets": 4
+            },
+            {
+              "exerciseId": "EX_cable_fly",
+              "kind": "iso",
+              "sets": 4
+            }
+          ]
+        },
+        "weekday": "Mon",
+        "calibration": null,
+        "params": {
+          "time.cap.weekday": 60,
+          "time.cap.weekend": 75,
+          "est.multi.min": 3.75,
+          "est.iso.min": 2,
+          "est.superset_round.min": 3.75,
+          "est.overhead.min": 8
+        }
+      },
+      "expected": {},
+      "source": "decided_rules.md D10: \"time estimate calibrated from logged `Session_Min`\"",
+      "status": "deferred_v2",
+      "open_question": "OQ-14",
+      "decision": "D55 (user, 09.11.2026)"
+    },
+    {
+      "id": "estimateMinutes-011",
+      "description": "Superset 4 + 2 sets: 2 paired rounds (2 x 3.75) + 2 surplus solo iso sets (2 x 2) + overhead 8 = 19.5",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_db_lateral_raise",
+              "kind": "iso",
+              "sets": 4,
+              "supersetGroup": "A"
+            },
+            {
+              "exerciseId": "EX_cable_fly",
+              "kind": "iso",
+              "sets": 2,
+              "supersetGroup": "A"
+            }
+          ]
+        },
+        "weekday": "Mon",
+        "calibration": null,
+        "params": {
+          "time.cap.weekday": 60,
+          "time.cap.weekend": 75,
+          "est.multi.min": 3.75,
+          "est.iso.min": 2,
+          "est.superset_round.min": 3.75,
+          "est.overhead.min": 8
+        }
+      },
+      "expected": {
+        "minutes": 19.5,
+        "cap": 60,
+        "over": false
+      },
+      "source": "data/preferences.md: \"die Übung mit weniger Sätzen entfällt in den letzten Runden.\"",
+      "status": "reviewed",
+      "decision": "D55 (user, 09.11.2026)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "estimateMinutes-012",
+      "description": "German weekday Samstag uses the weekend cap (75)",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_db_lateral_raise",
+              "kind": "iso",
+              "sets": 4,
+              "supersetGroup": "A"
+            },
+            {
+              "exerciseId": "EX_cable_fly",
+              "kind": "iso",
+              "sets": 2,
+              "supersetGroup": "A"
+            }
+          ]
+        },
+        "weekday": "Samstag",
+        "calibration": null,
+        "params": {
+          "time.cap.weekday": 60,
+          "time.cap.weekend": 75,
+          "est.multi.min": 3.75,
+          "est.iso.min": 2,
+          "est.superset_round.min": 3.75,
+          "est.overhead.min": 8
+        }
+      },
+      "expected": {
+        "cap": 75
+      },
+      "source": "CLAUDE.md: Sa/So 75 min",
+      "status": "reviewed",
+      "decision": "D75",
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "estimateMinutes-013",
+      "description": "Two-letter weekday So uses the weekend cap (75)",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_db_lateral_raise",
+              "kind": "iso",
+              "sets": 4,
+              "supersetGroup": "A"
+            },
+            {
+              "exerciseId": "EX_cable_fly",
+              "kind": "iso",
+              "sets": 2,
+              "supersetGroup": "A"
+            }
+          ]
+        },
+        "weekday": "So",
+        "calibration": null,
+        "params": {
+          "time.cap.weekday": 60,
+          "time.cap.weekend": 75,
+          "est.multi.min": 3.75,
+          "est.iso.min": 2,
+          "est.superset_round.min": 3.75,
+          "est.overhead.min": 8
+        }
+      },
+      "expected": {
+        "cap": 75
+      },
+      "source": "CLAUDE.md: Sa/So 75 min",
+      "status": "reviewed",
+      "decision": "D75",
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "estimateMinutes-014",
+      "description": "German weekday Mittwoch uses the weekday cap (60)",
+      "input": {
+        "plan": {
+          "exercises": [
+            {
+              "exerciseId": "EX_db_lateral_raise",
+              "kind": "iso",
+              "sets": 4,
+              "supersetGroup": "A"
+            },
+            {
+              "exerciseId": "EX_cable_fly",
+              "kind": "iso",
+              "sets": 2,
+              "supersetGroup": "A"
+            }
+          ]
+        },
+        "weekday": "Mittwoch",
+        "calibration": null,
+        "params": {
+          "time.cap.weekday": 60,
+          "time.cap.weekend": 75,
+          "est.multi.min": 3.75,
+          "est.iso.min": 2,
+          "est.superset_round.min": 3.75,
+          "est.overhead.min": 8
+        }
+      },
+      "expected": {
+        "cap": 60
+      },
+      "source": "CLAUDE.md: Mo-Fr 60 min",
+      "status": "reviewed",
+      "decision": "D75",
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    }
+  ]
+}

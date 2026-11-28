@@ -1,0 +1,888 @@
+{
+  "function": "nextLoad",
+  "contract": "RM-03",
+  "written_by": "hand (MIG-21), from rule text, not from code",
+  "conventions": [
+    "Keys present in `expected` are asserted exactly; output keys absent from `expected` are not asserted.",
+    "`*_include`: every listed object must match (partially: listed keys only) some element of the output list; extra elements are allowed and the list length is NOT checked. `*_exclude`: no element may match.",
+    "`<key>_partial` (opt-in): output[key] is compared partially. Objects: every expected key must match, extra output keys are allowed, recursive. Arrays: same length, elementwise partial. Without the suffix the comparison is exact (nested objects too).",
+    "`params` holds only the RuleParams keys (migration/seed_rules.py RULE_PARAMS) the case depends on; values equal the seed.",
+    "Dates are ISO (storage format, D33). Weights in kg as numbers; `Weight_Raw` keeps the typed text.",
+    "status `blocked` = rule ambiguous or sources conflict; `expected` is empty and `open_question` names the entry in coach.md.",
+    "RM-03 has no params argument; `params` carries the keys the rule needs (inc.assisted, rir.*) so no number is a literal (OQ-10)."
+  ],
+  "cases": [
+    {
+      "id": "nextLoad-001",
+      "description": "Isolation 3x15 at range 10-15, RIR 1/1/0 (target 0-1) -> +1 plate step, reps from bottom",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S1",
+            "Weight_Raw": "40",
+            "Weight_Kg": 40,
+            "Weight_Parse": "ok",
+            "Reps": 15,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2",
+            "Weight_Raw": "40",
+            "Weight_Kg": 40,
+            "Weight_Parse": "ok",
+            "Reps": 15,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S3",
+            "Weight_Raw": "40",
+            "Weight_Kg": 40,
+            "Weight_Parse": "ok",
+            "Reps": 15,
+            "RIR": 0,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 10,
+          "max": 15
+        },
+        "targetRir": {
+          "min": 0,
+          "max": 1
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "rir.iso.min": 0,
+          "rir.iso.max": 1
+        }
+      },
+      "expected": {
+        "weight": 42.5,
+        "repTarget": 10,
+        "basis": "double_progression"
+      },
+      "source": "docs/coaching_rules.md Prinzip 5: \"Double Progression — Wdh.-Spanne definieren; oberes Ende bei Ziel-RIR in allen Sätzen sauber erreicht → kleinste sinnvolle Laststeigerung, dann Wdh. von unten aufbauen.\" ; docs/webapp/05-api-requirements.md RM-03: \"upper end in all sets at target RIR -> +1 plate step, reps from bottom; excludes `New_Device` and `deviation` rows\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "nextLoad-002",
+      "description": "Multi-joint 12/12/11 at range 8-12 -> upper end not reached in all sets -> hold",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S1",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S3",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 11,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 1,
+          "max": 2
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "weight": 60,
+        "basis": "hold"
+      },
+      "source": "docs/coaching_rules.md Prinzip 5: \"Double Progression — Wdh.-Spanne definieren; oberes Ende bei Ziel-RIR in allen Sätzen sauber erreicht → kleinste sinnvolle Laststeigerung, dann Wdh. von unten aufbauen.\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "nextLoad-003",
+      "description": "Multi-joint 12/12/12 but last set at RIR 0 (below target 1-2) -> not 'at target RIR' -> hold",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S1",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S3",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 0,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 1,
+          "max": 2
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "weight": 60,
+        "basis": "hold"
+      },
+      "source": "docs/coaching_rules.md Prinzip 5: \"Double Progression — Wdh.-Spanne definieren; oberes Ende bei Ziel-RIR in allen Sätzen sauber erreicht → kleinste sinnvolle Laststeigerung, dann Wdh. von unten aufbauen.\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "nextLoad-004",
+      "description": "Multi-joint 12/12/12 at RIR 3 (easier than target 1-2) at top of range -> progress one plate step",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S1",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 3,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 3,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S3",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 3,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 1,
+          "max": 2
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "weight": 62.5,
+        "repTarget": 8,
+        "basis": "double_progression"
+      },
+      "source": "docs/coaching_rules.md Prinzip 5: \"Double Progression — Wdh.-Spanne definieren; oberes Ende bei Ziel-RIR in allen Sätzen sauber erreicht → kleinste sinnvolle Laststeigerung, dann Wdh. von unten aufbauen.\"",
+      "status": "reviewed",
+      "decision": "D53 (user, 09.11.2026)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "nextLoad-005",
+      "description": "Decimal load 17,5 kg dumbbell at upper end -> 20 kg (step 2.5)",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S1",
+            "Weight_Raw": "17,5",
+            "Weight_Kg": 17.5,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2",
+            "Weight_Raw": "17,5",
+            "Weight_Kg": 17.5,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 1,
+          "max": 2
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "weight": 20,
+        "repTarget": 8,
+        "basis": "double_progression"
+      },
+      "source": "docs/coaching_rules.md Prinzip 5: \"Double Progression — Wdh.-Spanne definieren; oberes Ende bei Ziel-RIR in allen Sätzen sauber erreicht → kleinste sinnvolle Laststeigerung, dann Wdh. von unten aufbauen.\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "nextLoad-006",
+      "description": "Deviation row is excluded: sets 1-2 at upper end on target, set 3 flagged deviation -> progression from sets 1-2",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S1",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S3",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 9,
+            "RIR": 0,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": true
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 1,
+          "max": 2
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "weight": 62.5,
+        "repTarget": 8,
+        "basis": "double_progression"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-03: \"upper end in all sets at target RIR -> +1 plate step, reps from bottom; excludes `New_Device` and `deviation` rows\"",
+      "status": "reviewed",
+      "open_question": "OQ-09 (literal reading, coach to confirm)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "nextLoad-007",
+      "description": "All last sets are New_Device (calibration) -> hold the load, basis calibration; no progression until a clean session",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S1",
+            "Weight_Raw": "45",
+            "Weight_Kg": 45,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "Role": "work",
+            "New_Device": true,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2",
+            "Weight_Raw": "45",
+            "Weight_Kg": 45,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "Role": "work",
+            "New_Device": true,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 1,
+          "max": 2
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "weight": 45,
+        "basis": "calibration"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-03: \"upper end in all sets at target RIR -> +1 plate step, reps from bottom; excludes `New_Device` and `deviation` rows\" ; docs/coaching_rules.md: \"Erste Einheit an neuem Gerät (`New_Device = ja`) = Kalibrierung, fließt nicht in Progressions- oder Ermüdungsurteile ein.\"",
+      "status": "reviewed",
+      "decision": "D53 (user, 09.11.2026)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "nextLoad-008",
+      "description": "Weight 'Stufe 7' (text) -> unparsed, no suggestion",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S1",
+            "Weight_Raw": "Stufe 7",
+            "Weight_Kg": null,
+            "Weight_Parse": "text",
+            "Reps": 12,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2",
+            "Weight_Raw": "Stufe 7",
+            "Weight_Kg": null,
+            "Weight_Parse": "text",
+            "Reps": 12,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 1,
+          "max": 2
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "weight": null,
+        "basis": "unparsed"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-03: \"`Weight_Parse` text/multi/empty -> `basis:'unparsed'`, no progression\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "nextLoad-009",
+      "description": "Weight '2x20' (multi) -> unparsed",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S1",
+            "Weight_Raw": "2x20",
+            "Weight_Kg": null,
+            "Weight_Parse": "multi",
+            "Reps": 12,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 1,
+          "max": 2
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "weight": null,
+        "basis": "unparsed"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-03: \"`Weight_Parse` text/multi/empty -> `basis:'unparsed'`, no progression\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "nextLoad-010",
+      "description": "Bare '-' weight (empty) -> unparsed, no progression",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S1",
+            "Weight_Raw": "-",
+            "Weight_Kg": null,
+            "Weight_Parse": "empty",
+            "Reps": 12,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 1,
+          "max": 2
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "weight": null,
+        "basis": "unparsed"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-03: \"`Weight_Parse` text/multi/empty -> `basis:'unparsed'`, no progression\" ; docs/webapp/05-api-requirements.md RM-11: \"decimal comma accepted; optional trailing `kg`; leading minus -> `negative` ...; `2x20` and other multi-value forms -> `multi` (num null); free words (\\\"Stufe 7\\\", \\\"KG\\\") -> `text`; empty, bare `-` or `–` -> `empty`.\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "nextLoad-011",
+      "description": "Assisted dip -20 kg (assistance) at upper end on target -> assistance reduced by inc.assisted to -17,5 (not by plate step 5)",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S1",
+            "Weight_Raw": "-20",
+            "Weight_Kg": -20,
+            "Weight_Parse": "negative",
+            "Reps": 12,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2",
+            "Weight_Raw": "-20",
+            "Weight_Kg": -20,
+            "Weight_Parse": "negative",
+            "Reps": 12,
+            "RIR": 2,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 1,
+          "max": 2
+        },
+        "plateStep": 5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "inc.assisted": 2.5,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "weight": -17.5,
+        "basis": "assisted"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-03: \"progression = reduce assistance by the smallest step (2,5 kg), `basis:'assisted'`\"; 02-data-model.md: \"progression lowers the assistance by `inc.assisted`\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "nextLoad-012",
+      "description": "Assisted dip -20 kg not at upper end -> assistance held at -20",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S1",
+            "Weight_Raw": "-20",
+            "Weight_Kg": -20,
+            "Weight_Parse": "negative",
+            "Reps": 10,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2",
+            "Weight_Raw": "-20",
+            "Weight_Kg": -20,
+            "Weight_Parse": "negative",
+            "Reps": 9,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 1,
+          "max": 2
+        },
+        "plateStep": 5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "inc.assisted": 2.5,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "weight": -20,
+        "basis": "hold"
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-03: \"progression = reduce assistance by the smallest step (2,5 kg), `basis:'assisted'`\"; 02-data-model.md: \"progression lowers the assistance by `inc.assisted`\" ; docs/coaching_rules.md Prinzip 5: \"Double Progression — Wdh.-Spanne definieren; oberes Ende bei Ziel-RIR in allen Sätzen sauber erreicht → kleinste sinnvolle Laststeigerung, dann Wdh. von unten aufbauen.\"",
+      "status": "reviewed",
+      "open_question": "OQ-07 (basis value when assisted and held)",
+      "reviewed": "user, 09.11.2026 (D50-D61)",
+      "changed_after_review": "expected extended: basis hold for an assisted held exercise (D66)"
+    },
+    {
+      "id": "nextLoad-013",
+      "description": "pain_mode active: upper end reached, but no increase",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S1",
+            "Weight_Raw": "40",
+            "Weight_Kg": 40,
+            "Weight_Parse": "ok",
+            "Reps": 15,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2",
+            "Weight_Raw": "40",
+            "Weight_Kg": 40,
+            "Weight_Parse": "ok",
+            "Reps": 15,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 10,
+          "max": 15
+        },
+        "targetRir": {
+          "min": 0,
+          "max": 1
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": true
+        },
+        "params": {
+          "rir.iso.min": 0,
+          "rir.iso.max": 1
+        }
+      },
+      "expected": {
+        "weight": 40,
+        "basis": "hold"
+      },
+      "source": "docs/webapp/03-data-flows.md FL-04: \"`nextLoad` refuses increases while it is set\"; CLAUDE.md Prinzip 7: \"Ohne Warnzeichen → nur vollständig schmerzfreie Varianten, keine Progression.\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "nextLoad-D110-a",
+      "description": "Multi-joint 12/12/12, RIR missing in all sets (legacy rows), target 1-2 -> progress",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "Szms",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": null,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "Sgu1",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": null,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "Sicl",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": null,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 1,
+          "max": 2
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "weight": 62.5,
+        "basis": "double_progression"
+      },
+      "source": "D110 (15.11.2026, runner bug report): a set without a logged RIR (legacy history) is not evidence against progression; RIR below target still blocks.",
+      "status": "reviewed",
+      "reviewed": "agent-decided D110, user check pending"
+    },
+    {
+      "id": "nextLoad-D110-b",
+      "description": "Multi-joint 12/12/12, RIR missing in one set, RIR 0 in another -> hold (a known RIR below target still blocks)",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S37h",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": null,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2xy",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 0,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "Sapj",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 1,
+          "max": 2
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "weight": 60,
+        "basis": "hold"
+      },
+      "source": "D110 (15.11.2026, runner bug report): a set without a logged RIR (legacy history) is not evidence against progression; RIR below target still blocks.",
+      "status": "reviewed",
+      "reviewed": "agent-decided D110, user check pending"
+    }
+  ]
+}
