@@ -1,0 +1,495 @@
+// MIG-41 stage 1 Apps Script adapter of the job runner (05 FN-10, 3.5; spikes.md MIG-03). I/O ONLY: all logic is AgentsCore (agents_core.js -> dist/AgentsCore.gs)
+// and JobsCore (jobs_core.js). Reuses Api.gs helpers (Api_ss_, Api_sheet_, Api_readTail_, Api_append_, Api_params_, Api_log_) and Api_llm.gs (ApiLlm_call_).
+// One shared Apps Script global scope: all helpers start with ApiJobs_. Client-callable (guard envelope, owner check): api_enqueueJob, api_getJob, api_processJobs (stage 2).
+//
+// LOCKING CONTRACT (do not break; this resolves the open question of MIG-40):
+//   * ApiLlm_writeUsage_ takes LockService.getScriptLock() itself (Api_append_ reads getLastRow()+1). Locks are NOT reentrant: the worker therefore NEVER
+//     calls the gateway while holding the script lock. AgentsCore.tick does: (1) claim under the lock, write the row, release; (2) run the job OUTSIDE the
+//     lock (gateway call, LlmUsage write under its own short lock, Proposals append under its own short lock); (3) re-read the row under the lock and write
+//     complete/fail ONLY if JobsCore.holdsLease(stored, claimed) (a worker that outlived its 5 min lease must not overwrite the second claim).
+//   * Every lock use here is short (one sheet read + one write) and never nests another lock.
+//
+// Jobs/Proposals rows are stored as plain TEXT (no entry in ApiCore.TYPED_COLUMNS => Api_append_ formats every column '@'): ISO timestamps and Lease_Until must
+// round-trip as exact strings (holdsLease compares them), the sheet must not turn them into Date cells. Updates also write strings into '@' cells.
+var API_JOBS_WINDOW_ROWS = 300;          // Jobs tail window (never a full-sheet read, MIG-03); the queue is short, finished rows age out of the window
+var API_JOBS_PROPOSAL_WINDOW_ROWS = 300; // Proposals tail window for the per-job idempotency lookup
+var API_JOBS_LOCK_WAIT_MS = 8000;
+var API_JOBS_CELL_MAX = 49000;           // Sheets cell limit is 50 000 characters
+var API_JOBS_TICK_FN = 'jobsTick';
+var API_JOBS_TICK_MINUTES = 5;           // spikes.md MIG-03: >= 2 min (billed 2,67 s per tick); ClockTriggerBuilder.everyMinutes only accepts 1, 5, 10, 15, 30
+var API_JOBS_TICK_MAX_JOBS = 5;          // D148 chaining: queued follow-up jobs (plan_review after daily_plan, post_review) run in the same tick ...
+var API_JOBS_TICK_BUDGET_MS = 240000;    // ... while the tick budget lasts (< 270 s per-job deadline, buffer to the 360 s Apps Script limit)
+
+/** Runs fn under the script lock; returns {busy:true} when the lock is not obtained. Never nested. */
+function ApiJobs_withLock_(fn) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(API_JOBS_LOCK_WAIT_MS)) return { busy: true };
+  try {
+    return fn();
+  } finally { lock.releaseLock(); }
+}
+
+/** Sheet cell -> string (a Date cell, if someone formatted the column, becomes its ISO instant). */
+function ApiJobs_cell_(v) { return v instanceof Date ? v.toISOString() : v === undefined || v === null ? '' : String(v); }
+
+/** @returns {{header:string[], rows:object[], firstRow:number}} the tail window as objects; firstRow = sheet row number of rows[0] (rows are in sheet order). */
+function ApiJobs_readTable_(sh, maxRows) {
+  var t = Api_readTail_(sh, maxRows);
+  if (!t.header.length) return { header: [], rows: [], firstRow: 2 };
+  var rows = t.rows.map(function (r) {
+    var o = {};
+    t.header.forEach(function (h, i) { o[h] = ApiJobs_cell_(r[i]); });
+    return o;
+  });
+  return { header: t.header, rows: rows, firstRow: sh.getLastRow() - rows.length + 1 };
+}
+
+function ApiJobs_readJobs_(ss) { return ApiJobs_readTable_(Api_sheet_(ss, 'Jobs'), API_JOBS_WINDOW_ROWS).rows; }
+
+/** Rewrites the row with row[keyCol] in `tab` in place (all header columns, as text). Caller holds the lock. Throws when the row is outside the tail window. */
+function ApiJobs_writeRow_(ss, tab, keyCol, row, windowRows) {
+  var sh = Api_sheet_(ss, tab);
+  var t = ApiJobs_readTable_(sh, windowRows);
+  for (var i = t.rows.length - 1; i >= 0; i--) {
+    if (String(t.rows[i][keyCol]) !== String(row[keyCol])) continue;
+    var vals = [t.header.map(function (h) { return ApiJobs_cell_(row[h]); })];
+    var rng = sh.getRange(t.firstRow + i, 1, 1, t.header.length);
+    rng.setNumberFormat('@');
+    rng.setValues(vals);
+    return;
+  }
+  throw new Error(tab + ' row not found in the tail window: ' + row[keyCol]);
+}
+
+function ApiJobs_writeJob_(ss, job) { ApiJobs_writeRow_(ss, 'Jobs', 'Job_ID', job, API_JOBS_WINDOW_ROWS); }
+
+/** Proposal row by id (tail window) or null. */
+function ApiJobs_getProposal_(ss, id) {
+  var sh = ss.getSheetByName('Proposals');
+  if (!sh) return null;
+  var rows = ApiJobs_readTable_(sh, API_JOBS_PROPOSAL_WINDOW_ROWS).rows;
+  for (var i = rows.length - 1; i >= 0; i--) if (String(rows[i].Proposal_ID) === String(id)) return rows[i];
+  return null;
+}
+
+/** Review result into a still-pending proposal (Validation_Json, Summary_DE, Rev+1) under one short lock. Never touches Payload_Json or Status. Returns true when written. */
+function ApiJobs_updateProposal_(ss, id, patch) {
+  if (String(patch.Validation_Json || '').length > API_JOBS_CELL_MAX) throw new Error('validation exceeds the cell limit');
+  var out = ApiJobs_withLock_(function () {
+    var cur = ApiJobs_getProposal_(ss, id);
+    if (!cur || String(cur.Status) !== 'pending') return { ok: false };
+    var next = {};
+    Object.keys(cur).forEach(function (k) { next[k] = cur[k]; });
+    next.Validation_Json = patch.Validation_Json;
+    if (patch.Summary_DE !== undefined) next.Summary_DE = patch.Summary_DE;
+    next.Rev = (Number(cur.Rev) || 0) + 1;
+    ApiJobs_writeRow_(ss, 'Proposals', 'Proposal_ID', next, API_JOBS_PROPOSAL_WINDOW_ROWS);
+    return { ok: true };
+  });
+  if (out.busy) throw new Error('Proposals lock busy'); // transient: the review job is retried
+  return out.ok;
+}
+
+function ApiJobs_appendRow_(ss, tab, row) {
+  var sh = Api_sheet_(ss, tab);
+  var header = Api_header_(sh);
+  Api_append_(sh, [header.map(function (h) { return ApiCore.safeText(ApiJobs_cell_(row[h]), 50000); })], tab, header); // formula guard for every cell (Error / Params_Json / proposal text can carry model or exception text); 50000 = Sheets cell limit, so JSON is never cut
+}
+
+/** Once-only Proposals append: the Proposal_ID lookup and the append are ONE locked step (a second worker that finished the same job after the start lookup must not write a duplicate). Returns {appended:boolean}. */
+function ApiJobs_appendProposalOnce_(ss, row) {
+  var out = ApiJobs_withLock_(function () {
+    if (ApiJobs_getProposal_(ss, row.Proposal_ID)) return { appended: false };
+    ApiJobs_appendRow_(ss, 'Proposals', row);
+    return { appended: true };
+  });
+  if (out.busy) throw new Error('Proposals lock busy'); // transient: the job is retried, the once-only append prevents a duplicate row
+  return out;
+}
+
+/**
+ * Idempotent enqueue (05 FN-10: job_id = opId; a second enqueue with the same Op_ID returns the existing job). The existence check and the append are
+ * ONE locked step. @param {string} type Jobs.Type @param {object} params small values/ids only @param {string} opId
+ * @returns {{ok:boolean, jobId?:string, created?:boolean, status?:string, code?:string, msg?:string}}
+ */
+function ApiJobs_enqueue_(type, params, opId, retryFailed) {
+  var ss = Api_ss_();
+  var out = ApiJobs_withLock_(function () {
+    var jobs = ApiJobs_readJobs_(ss);
+    var key = retryFailed ? ReviewCore.resolveOpId(jobs, opId) : opId; // FL-08: a FAILED job may be requested again under a new key; the lookup and the append stay one locked step
+    var res = JobsCore.enqueue(jobs, { type: type, params: params, opId: key, nowIso: new Date().toISOString(), jobId: key });
+    if (res.error) return { ok: false, code: 'VALIDATION', msg: res.error };
+    if (res.created) ApiJobs_appendRow_(ss, 'Jobs', res.job);
+    return { ok: true, jobId: String(res.job.Job_ID), created: res.created, status: String(res.job.Status) };
+  });
+  return out.busy ? { ok: false, code: 'LOCK_BUSY' } : out;
+}
+
+/** Proposal rows of one job (idempotency: a retry after a lost lease must not write a second proposal). */
+function ApiJobs_findProposalByJob_(ss, jobId) {
+  var sh = ss.getSheetByName('Proposals');
+  if (!sh) return null;
+  var rows = ApiJobs_readTable_(sh, API_JOBS_PROPOSAL_WINDOW_ROWS).rows;
+  for (var i = rows.length - 1; i >= 0; i--) if (String(rows[i].Job_ID) === String(jobId)) return rows[i];
+  return null;
+}
+
+/** yyyy-mm-dd + 1 day (UTC arithmetic on the date string). */
+function ApiJobs_nextDay_(iso) { return new Date(Date.parse(iso + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10); }
+
+/**
+ * Raw table rows for AgentsCore.assembleDailyInput / assembleHorizonInput (reads only; same inputs as api_planDay / the volume cross check).
+ * p: {date, sessionType?, gymId?, readiness?, timeBudgetMin?, deload?, findings?:[{rule,fix}]}. objs/opt are returned for the deload loader.
+ */
+function ApiJobs_loadRaw_(ss, p) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) throw new Error('params.date must be yyyy-mm-dd');
+  var tz = ss.getSpreadsheetTimeZone();
+  var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
+  var opt = function (name, n) { var sh = ss.getSheetByName(name); return sh ? Api_readTail_(sh, n) : { header: [], rows: [] }; };
+  var objs = function (t) { return t.header.length ? Rules.tableObjects(t) : []; };
+  var ruleParams = Api_params_(opt('RuleParams', 500));
+  var tables = { Sets: opt('Sets', API_SETS_WINDOW_ROWS), ExerciseAlias: opt('ExerciseAlias', 2000), ExerciseMuscle: opt('ExerciseMuscle', 3000), RuleParams: opt('RuleParams', 500) };
+  var vi = Rules.buildVolumeInput(tables, { formatDate: fmt });
+  var coreGroups = ApiScreens_muscleGroups_(ss).filter(function (g) { return g.Core === true || String(g.Core).toUpperCase() === 'TRUE'; }).map(function (g) { return g.Muscle; });
+  var vparams = {};
+  Object.keys(vi.params).forEach(function (k) { vparams[k] = vi.params[k]; });
+  vparams.core_groups = coreGroups;
+  var weekVolume = Rules.volumeWeek({ rows: vi.rows, aliasMap: vi.aliasMap, exerciseMap: vi.exerciseMap, weekStart: Rules.weekOf(p.date) }, vparams).byGroup;
+  var cycle = {};
+  var ct = opt('Cycle', 200);
+  var ki = ct.header.indexOf('Key'), vi2 = ct.header.indexOf('Value');
+  if (ki >= 0 && vi2 >= 0) ct.rows.forEach(function (r) { cycle[String(r[ki])] = r[vi2]; });
+  var gate = AgentsCore.parseGate(cycle.Gate_State); // fails CLOSED: a missing/garbled Gate_State is mode 'unknown' and blocks the planner (D7)
+  var pin = ApiPlan_readPlanInputs_(ss, fmt, ['templates', 'exercises', 'exerciseMuscle', 'gyms']); // exactly the tabs this loader read before (no GymEquipment)
+  var gyms = pin.gyms;
+  var gym = null;
+  gyms.forEach(function (g) { if (String(g.Gym_ID) === String(p.gymId || '')) gym = g; });
+  var templates = pin.templates;
+  var findings = (Array.isArray(p.findings) ? p.findings : []).slice(0, 8).map(function (f) { return { rule: String(f.rule || '').slice(0, 40), fix: String(f.fix || '').slice(0, 160) }; });
+  return {
+    raw: {
+      date: p.date, params: ruleParams, prefs: objs(opt('Preferences', 200)), exercises: pin.exercises, muscles: pin.exerciseMuscle,
+      gym: gym, gymId: p.gymId, sessionType: p.sessionType, templates: templates, weekVolume: weekVolume, coreGroups: coreGroups, readiness: p.readiness,
+      timeBudgetMin: p.timeBudgetMin, gate: gate, deload: p.deload === true, revisionFindings: findings
+    },
+    objs: objs, opt: opt
+  };
+}
+
+/** AgentsCore input for daily_plan / horizon_update (the job type decides the scope). */
+function ApiJobs_loadInput_(ss, p, type) {
+  var r = ApiJobs_loadRaw_(ss, p);
+  if (type === 'horizon_update') {
+    // E-10 (D139/D140): the outlook sets availability per day — a "kein Training" day drops out of the horizon, gym/minutes/type override the split default
+    var days = ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 14);
+    var shOut = ss.getSheetByName('OutlookDays');
+    if (shOut) {
+      var outRows = ApiJobs_readTable_(shOut, Math.max(shOut.getLastRow(), 1)).rows;
+      var tz = ss.getSpreadsheetTimeZone();
+      var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
+      outRows.forEach(function (row) { try { row.Date = Rules.isoDateCell(row.Date, fmt); } catch (e) { row.Date = ''; } });
+      days = OutlookCore.applyToDays(days, outRows).days;
+    }
+    r.raw.days = days;
+    return AgentsCore.assembleHorizonInput(r.raw);
+  }
+  return AgentsCore.assembleDailyInput(r.raw);
+}
+
+/**
+ * Input of the deterministic deload proposal: the next 5 split days, template rows per session type, the last top load per exercise (Rules.lastLoad over the
+ * Sets window). A load that cannot be read stays missing (the proposal then carries a hint instead of a guessed number). UNVERIFIED in Apps Script (user check).
+ */
+function ApiJobs_loadDeloadInput_(ss, p) {
+  var r = ApiJobs_loadRaw_(ss, p);
+  var inp = AgentsCore.assembleHorizonInput(Object.assign({}, r.raw, { days: ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 7).slice(0, 5) }));
+  var setRows = r.objs(r.opt('Sets', API_SETS_WINDOW_ROWS));
+  // D68: machine/cable loads count only at the asked gym (Gym_Bound/Plate_Step_Kg come from the Exercises rows); undeterminable = missing load + hint
+  var lastLoads = ReviewCore.pickLastLoads(inp.rowsByType, inp.exerciseMap, setRows, String(p.gymId || ''), Rules.lastLoad);
+  return { days: inp.days, rowsByType: inp.rowsByType, lastLoads: lastLoads, exerciseMap: inp.exerciseMap, params: r.raw.params, gate: r.raw.gate };
+}
+
+/**
+ * Input of the weekly review (AG-04): code tables for the Fri-Thu week (params.weekStart, else the week of params.date, else last week): week volume, e1RM per anchor
+ * exercise/gym/week (Rules.e1rm over Sets), BodyMetrics rows, Readiness codes -> deload signals. UNVERIFIED in Apps Script (user check): the Sets column names
+ * Weight_Kg/Reps/RIR/Role/Status and the BodyMetrics/Readiness tail reads.
+ */
+function ApiJobs_loadWeeklyInput_(ss, p) {
+  var lastWeek = Utilities.formatDate(new Date(Date.now() - 7 * 86400000), ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd');
+  var weekStart = p.weekStart ? String(p.weekStart) : ReviewCore.weekStartOf(String(p.date || lastWeek));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) throw new Error('weekStart must be yyyy-mm-dd');
+  var r = ApiJobs_loadRaw_(ss, { date: weekStart });
+  var w = ReviewCore.buildWeeklyTables({
+    weekStart: weekStart, sets: r.objs(r.opt('Sets', API_SETS_WINDOW_ROWS)), exercises: r.raw.exercises, body: r.objs(r.opt('BodyMetrics', 200)),
+    readiness: r.objs(r.opt('Readiness', 300)), e1rmFn: Rules.e1rm, params: r.raw.params, volume: r.raw.weekVolume
+  });
+  var weekEnd = new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
+  return { weekStart: weekStart, weekEnd: weekEnd, tables: w.tables, signals: w.signals, missing: w.missing, ctx: {}, gate: r.raw.gate };
+}
+
+/** The io object of AgentsCore.tick / the env of AgentsCore.executeJob, wired to the sheet. */
+function ApiJobs_io_(ss) {
+  var env = {
+    loadInput: function (params, type) { return ApiJobs_loadInput_(ss, params, type); },
+    loadDeloadInput: function (params) { return ApiJobs_loadDeloadInput_(ss, params); },
+    loadWeeklyInput: function (params) { return ApiJobs_loadWeeklyInput_(ss, params); },
+    llmCall: ApiLlm_call_,   // takes the script lock for its usage rows: tick() calls run() outside any lock
+    rules: { validatePlan: Rules.validatePlan, estimateMinutes: Rules.estimateMinutes, deloadSets: Rules.deloadSets, checkDeload: Rules.checkDeload },
+    findProposalByJob: function (jobId) { return ApiJobs_findProposalByJob_(ss, jobId); },
+    loadExerciseMap: function () { // D149: alias proposals on the retry path (the main path uses input.exerciseMap)
+      var ex = ApiJobs_readTable_(Api_sheet_(ss, 'Exercises'), 3000).rows;
+      var mu = ApiJobs_readTable_(Api_sheet_(ss, 'ExerciseMuscle'), 3000).rows;
+      return AgentsCore.buildExerciseMap(ex, mu);
+    },
+    cellMax: API_JOBS_CELL_MAX,
+    shot: ApiShot_env_(), // MIG-44 screenshot_extract: Drive I/O (Api_shot.gs)
+    appendProposal: function (row) { return ApiJobs_appendProposalOnce_(ss, row); },
+    getProposal: function (id) { return ApiJobs_getProposal_(ss, id); },
+    updateProposal: function (id, patch) { return ApiJobs_updateProposal_(ss, id, patch); },
+    enqueueJob: function (type, params, opId) { // chained jobs (plan_review, revision re-plan): own short lock, idempotent by opId; a failed enqueue throws so the caller leaves the state 'queued'
+      var res = ApiJobs_enqueue_(type, params, opId);
+      if (!res.ok) throw new Error('enqueue failed: ' + String(res.code || res.msg));
+      return res;
+    },
+    nowIso: function () { return new Date().toISOString(); },
+    loadPostReviewInput: function (params) { return ApiJobs_loadPostReviewInput_(ss, params); }, // E-7
+    listPendingReviewFindings: function () {
+      return ApiJobs_readTable_(Api_sheet_(ss, 'Proposals'), API_JOBS_PROPOSAL_WINDOW_ROWS).rows.filter(function (r) {
+        return String(r.Kind) === 'review_finding' && (String(r.Status) === 'pending' || String(r.Status) === 'deferred');
+      });
+    }, // E-7 dedupe
+    research: ApiResearch_env_(ss), // MIG-42 (Api_research.gs)
+    logparse: ApiResearch_logparseEnv_()
+  };
+  return {
+    lock: ApiJobs_withLock_,
+    readJobs: function () { return ApiJobs_readJobs_(ss); },
+    readJob: function (id) { var j = ApiJobs_readJobs_(ss).filter(function (x) { return String(x.Job_ID) === String(id); }); return j.length ? j[0] : null; },
+    writeJob: function (row) { ApiJobs_writeJob_(ss, row); },
+    nowMs: function () { return Date.now(); },
+    run: function (job) { return AgentsCore.executeJob(job, env); },
+    onExhausted: function (job) { ResearchCore.exhaustedFollowUp(job, env.enqueueJob); } // time-limit kill on the last attempt: the report must still be queued
+  };
+}
+
+/** One worker tick (D148 chaining): claims, runs and finishes up to API_JOBS_TICK_MAX_JOBS queued jobs while API_JOBS_TICK_BUDGET_MS lasts (see the locking contract above). Also called right after an enqueue (05 FN-10 processNextJob_). */
+function ApiJobs_processNext_() {
+  var ss = Api_ss_();
+  var res = AgentsCore.tick(ApiJobs_io_(ss), { maxJobs: API_JOBS_TICK_MAX_JOBS, budgetMs: API_JOBS_TICK_BUDGET_MS });
+  var results = res.results && res.results.length ? res.results : [{ jobId: res.jobId, outcome: res.outcome }];
+  results.forEach(function (r) {
+    if (r.ran || r.outcome === 'exhausted') Api_log_(r.outcome === 'done' ? 'INFO' : 'WARN', 'jobs_tick', 'job ' + (r.jobId || '') + ' -> ' + r.outcome, { jobId: r.jobId || '', outcome: r.outcome }); // metadata only, no prompt/answer text
+    if (r.outcome === 'done' && r.jobId) { // E-7 D141: actively notify after a finished post_review
+      var j = ApiJobs_readJobs_(ss).filter(function (x) { return String(x.Job_ID) === String(r.jobId); })[0];
+      if (j && String(j.Type) === 'post_review') ApiJobs_notifyPostReview_(ss, String(r.jobId));
+    }
+  });
+  return res;
+}
+
+/** Today as yyyy-mm-dd in the spreadsheet's time zone. */
+function ApiJobs_todayIso_() { return Utilities.formatDate(new Date(), Api_ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd'); }
+
+/**
+ * FL-08, server side: called by api_batchWrite AFTER it released the script lock (ApiJobs_enqueue_ takes it again). One daily_plan job per finished session,
+ * key ReviewCore.fl08Key (idempotent). NO retryFailed here: a replayed finish must never re-create a failed (possibly paid) job; the user asks again via api_enqueueJob.
+ * Date: from the batch's session_start ops (knownDates), else the Sessions row; a plan day already in the past (late replay/backfill) is skipped.
+ * Never throws: the finish is already stored. @param {string[]} sessionIds @param {Record<string,string>=} knownDates
+ */
+function ApiJobs_afterFinish_(sessionIds, knownDates) {
+  try {
+    if (!sessionIds || !sessionIds.length) return;
+    var dates = knownDates || {};
+    var t = null;
+    var today = ApiJobs_todayIso_();
+    var ss = Api_ss_();
+    var reviewEnabled = ApiJobs_configValue_(ss, 'post_review_enabled') === 'TRUE'; // one Config read for the whole batch, not per session
+    sessionIds.forEach(function (id) {
+      var date = dates[id] || '';
+      if (!date) {
+        if (!t) t = Api_readTail_(Api_sheet_(Api_ss_(), 'Sessions'), 200);
+        var ii = t.header.indexOf('Session_ID'), di = t.header.indexOf('Date');
+        for (var i = t.rows.length - 1; ii >= 0 && di >= 0 && i >= 0; i--) if (String(t.rows[i][ii]) === id) { var v = t.rows[i][di]; date = v instanceof Date ? Utilities.formatDate(v, Api_ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd') : String(v); break; }
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { Api_log_('WARN', 'fl08', 'session date not found, no plan job', { sessionId: id }); return; }
+      var chk = ReviewCore.sanitizeEnqueue('daily_plan', { afterDate: date });
+      var key = ReviewCore.fl08Key(id);
+      if (!chk.ok || !key) { Api_log_('WARN', 'fl08', 'enqueue skipped: bad params', { sessionId: id }); return; }
+      if (chk.params.date < today) { Api_log_('WARN', 'fl08', 'plan day already past, no plan job', { sessionId: id, planDate: chk.params.date }); return; }
+      var res = ApiJobs_enqueue_(chk.type, chk.params, key, false);
+      if (!res.ok) Api_log_('WARN', 'fl08', 'enqueue failed ' + res.code, { sessionId: id });
+      // E-7 (D133): one post_review job per finished session, idempotent by postrev-<sessionId>, only when enabled
+      if (reviewEnabled) {
+        var prKey = ReviewCore.postReviewKey(id);
+        if (prKey) {
+          var pr = ApiJobs_enqueue_('post_review', { sessionId: id }, prKey, false);
+          if (!pr.ok) Api_log_('WARN', 'post_review', 'enqueue failed ' + pr.code, { sessionId: id });
+        }
+      }
+    });
+  } catch (e) { Api_log_('ERROR', 'fl08', 'afterFinish failed: ' + String(e).slice(0, 120), {}); }
+}
+
+/** Config value by key (tail window; missing -> ''). @param {any} ss @param {string} key @returns {string} */
+function ApiJobs_configValue_(ss, key) {
+  var t = Api_readTail_(Api_sheet_(ss, 'Config'), 200);
+  var ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value');
+  var out = '';
+  t.rows.forEach(function (r) { if (String(r[ki]).trim() === key) out = String(r[vi]).trim().toUpperCase(); });
+  return out;
+}
+
+/**
+ * E-7 input for the post_review job: the session row, its Sets, the plan items of the same date+type, RuleParams,
+ * safety keywords (Config safety_keywords, JSON array) and the week volume vs corridor. Read-only.
+ * @param {any} ss @param {{sessionId:string}} p @returns {{session:any, sets:any[], planItems:any[], params:Record<string,any>, safetyKeywords:string[], weekVolume:{total:number,min:number,max:number}|null}}
+ */
+function ApiJobs_loadPostReviewInput_(ss, p) {
+  var sessionId = String(p.sessionId || '');
+  var fmt = function (d) { return Utilities.formatDate(d, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'); };
+  var objs = function (t) { return t.header.length ? Rules.tableObjects(t) : []; };
+  var opt = function (name, n) { var sh = ss.getSheetByName(name); return sh ? Api_readTail_(sh, n) : { header: [], rows: [] }; };
+  var sess = objs(opt('Sessions', API_SESSIONS_WINDOW_ROWS));
+  var session = null;
+  sess.forEach(function (r) { if (String(r.Session_ID) === sessionId) session = r; });
+  if (!session) throw new Error('Session nicht gefunden: ' + sessionId);
+  var date = '';
+  try { date = Rules.isoDateCell(session.Date, fmt); } catch (e) { throw new Error('Session-Datum unlesbar.'); }
+  var sets = objs(opt('Sets', API_SETS_WINDOW_ROWS)).filter(function (r) { return String(r.Session_ID) === sessionId; });
+  // plan tabs only via ApiPlan_readPlanInputs_ (guard test in server_plan_test.js)
+  var planItems = ApiPlan_readPlanInputs_(ss, fmt, ['templates']).templates.filter(function (r) {
+    try { return Rules.isoDateCell(r.Date, fmt) === date && String(r.Session_Type) === String(session.Session_Type); } catch (e) { return false; }
+  });
+  var params = Api_params_(opt('RuleParams', 500));
+  var kwRaw = ApiJobs_configValue_(ss, 'safety_keywords');
+  /** @type {string[]} */ var safetyKeywords = [];
+  if (kwRaw) { try { var arr = JSON.parse(kwRaw.toLowerCase()); if (Array.isArray(arr)) safetyKeywords = arr.map(function (k) { return String(k); }); } catch (e) { /* bad JSON: no keywords */ } }
+  // week volume vs corridor (Fr-Do week of the session)
+  var weekStart = Rules.weekOf(date);
+  var vi = Rules.buildVolumeInput({ Sets: opt('Sets', API_SETS_WINDOW_ROWS), ExerciseAlias: { header: [], rows: [] }, ExerciseMuscle: { header: [], rows: [] }, RuleParams: { header: [], rows: [] } }, { formatDate: fmt });
+  var setObjs = objs(opt('Sets', API_SETS_WINDOW_ROWS));
+  var weekRows = [];
+  vi.rows.forEach(function (r, i) { if (Rules.weekOf(r.Date) === weekStart) weekRows.push(Object.assign({}, r, { Session_Type: '' })); });
+  var wv = Rules.volumeWeek({ rows: weekRows, aliasMap: {}, exerciseMap: {}, weekStart: weekStart }, params);
+  var total = 0; Object.keys(wv.byGroup || {}).forEach(function (g) { total += Number(wv.byGroup[g]) || 0; });
+  return {
+    session: session, sets: sets, planItems: planItems, params: params, safetyKeywords: safetyKeywords,
+    weekVolume: { total: total, min: Number(params['corridor.ok.min']) || 0, max: Number(params['corridor.ok.max']) || 0 }
+  };
+}
+
+/**
+ * E-7 D141: after a post_review job finishes, actively notify — in-app via the report/review_finding proposals (inbox) plus,
+ * when Config post_review_notify includes mail, one German MailApp mail to the script owner (needs the script.send_mail scope).
+ * Never throws; quota 100/day is ample for one mail per session. @param {any} ss @param {string} jobId
+ */
+function ApiJobs_notifyPostReview_(ss, jobId) {
+  try {
+    var notify = ApiJobs_configValue_(ss, 'post_review_notify');
+    if (notify !== 'BANNER+MAIL') return;
+    var owner = PropertiesService.getScriptProperties().getProperty('OWNER_EMAIL');
+    if (!owner) { Api_log_('WARN', 'post_review', 'notify: OWNER_EMAIL fehlt, keine Mail', { jobId: jobId }); return; }
+    var job = ApiJobs_readJobs_(ss).filter(function (j) { return String(j.Job_ID) === jobId; })[0];
+    if (!job) return;
+    var props = ApiJobs_readTable_(Api_sheet_(ss, 'Proposals'), API_JOBS_PROPOSAL_WINDOW_ROWS).rows.filter(function (r) { return String(r.Job_ID) === jobId; });
+    var lines = props.map(function (r) { return String(r.Summary_DE || r.Kind); });
+    var body = 'Nach-Einheit-Review fuer Job ' + jobId + ' (Params: ' + String(job.Params_Json || '') + '):\n' +
+      (lines.length ? lines.join('\n') : 'Keine Auffälligkeiten.');
+    MailApp.sendMail(owner, 'Trainingscoach: Auswertung ' + String(job.Params_Json || jobId), body);
+    Api_log_('INFO', 'post_review', 'notify mail sent', { jobId: jobId, findings: lines.length });
+  } catch (e) {
+    Api_log_('WARN', 'post_review', 'notify failed: ' + String(e).slice(0, 120), { jobId: jobId }); // mail failure must not fail the job
+  }
+}
+
+// ---------- client API (FN-10; guard() = owner check + envelope; Jobs are NOT offline-queue ops, api_core OP_TYPES stay untouched) ----------
+
+/** type daily_plan|horizon_update|weekly_review; params {date|afterDate, gymId?, sessionType?, readiness?, timeBudgetMin?, deload?, afterSessionId?}; opId = client idempotency key (8-64 chars). */
+function api_enqueueJob(type, params, opId) {
+  return guard(function () {
+    var chk = ReviewCore.sanitizeEnqueue(type, params);
+    if (!chk.ok) return { err: { code: 'VALIDATION', msg: chk.msg } };
+    var after = params && params.afterSessionId ? String(params.afterSessionId) : '';
+    if (after && !ReviewCore.fl08Key(after)) return { err: { code: 'VALIDATION', msg: 'Einheiten-ID ungültig.' } };
+    var key = after ? ReviewCore.fl08Key(after) : String(opId || ''); // FL-08: one follow-up plan per finished session, however often the client retries
+    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(key)) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    var res = ApiJobs_enqueue_(chk.type, chk.params, key, !!after);
+    if (!res.ok) return res.code === 'LOCK_BUSY' ? { err: { code: 'LOCK_BUSY' }, retryable: true } : { err: { code: res.code || 'INTERNAL', msg: res.msg } };
+    return { data: { jobId: res.jobId, created: res.created, status: res.status } };
+  }, 'enqueueJob');
+}
+
+/** Job state + the summary of its proposal (no params, no payload). Polled by the client. */
+function api_getJob(jobId) {
+  return guard(function () {
+    var id = String(jobId || '');
+    if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(id)) return { err: { code: 'VALIDATION', msg: 'Job-ID ungültig.' } };
+    var ss = Api_ss_();
+    var rows = ApiJobs_readJobs_(ss).filter(function (j) { return String(j.Job_ID) === id; });
+    if (!rows.length) return { err: { code: 'NOT_FOUND', msg: 'Job nicht gefunden.' } };
+    var view = ReviewCore.jobView(rows[0], rows[0].Type === 'screenshot_extract' ? null : ApiJobs_findProposalByJob_(ss, id));
+    return { data: { job: ApiShot_attachResult_(view, rows[0]) } }; // screenshot_extract: + result (MIG-44)
+  }, 'getJob');
+}
+
+/** MIG-43 proposal inbox (read; decisions go through api_decideProposal, Api_proposals.gs): pending/deferred proposals of the tail window with the AG-03 review (Validation_Json.review), the re-plan job state and read-only reports (Kind report). No payload, no params. */
+function api_listProposals() {
+  return guard(function () {
+    var ss = Api_ss_();
+    var proposals = ApiJobs_readTable_(Api_sheet_(ss, 'Proposals'), API_JOBS_PROPOSAL_WINDOW_ROWS).rows;
+    var needJobs = proposals.some(function (p) { return String(p.Status) === 'pending' && String(p.Validation_Json).indexOf('revise') >= 0; }); // re-plan state only matters for a 'revise' verdict
+    return { data: ReviewCore.inboxView(proposals, needJobs ? ApiJobs_readJobs_(ss) : [], ProposalCore.decisionsFor) };
+  }, 'listProposals');
+}
+
+/** One worker tick on demand: the client fires it (fire-and-forget, the LLM call can take minutes) after api_enqueueJob and polls api_getJob; the time trigger is the safety net. */
+function api_processJobs() {
+  return guard(function () {
+    var res = ApiJobs_processNext_();
+    return { data: { ran: !!res.ran, outcome: res.outcome || '' } };
+  }, 'processJobs');
+}
+
+// ---------- trigger (safety net, spikes.md MIG-03) ----------
+
+/** Time-trigger handler. Never throws into the trigger log without a trace. */
+function jobsTick() {
+  try { ApiJobs_processNext_(); } catch (e) { console.error('jobsTick: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'jobs_tick', String(e).slice(0, 200), {}); }
+}
+
+// ---------- editor entries (the user runs them; the editor shows no return values, read the execution log) ----------
+
+/** Installs the safety-net trigger once (idempotent: removes an existing jobsTick trigger first). */
+function jobsInstallTrigger() {
+  jobsRemoveTrigger();
+  ScriptApp.newTrigger(API_JOBS_TICK_FN).timeBased().everyMinutes(API_JOBS_TICK_MINUTES).create();
+  console.log('jobsInstallTrigger: ' + API_JOBS_TICK_FN + ' every ' + API_JOBS_TICK_MINUTES + ' min installed');
+}
+
+function jobsRemoveTrigger() {
+  var n = 0;
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === API_JOBS_TICK_FN) { ScriptApp.deleteTrigger(t); n++; } });
+  console.log('jobsRemoveTrigger: removed ' + n);
+}
+
+/** Jobs queue summary (counts per status, newest 5 rows without params). */
+function jobsStatusLog() {
+  var rows = ApiJobs_readJobs_(Api_ss_());
+  var by = {};
+  rows.forEach(function (r) { by[r.Status] = (by[r.Status] || 0) + 1; });
+  console.log(JSON.stringify({ window: rows.length, byStatus: by, triggers: ScriptApp.getProjectTriggers().filter(function (t) { return t.getHandlerFunction() === API_JOBS_TICK_FN; }).length }));
+  rows.slice(-5).forEach(function (r) { console.log(JSON.stringify({ id: r.Job_ID, type: r.Type, status: r.Status, attempts: r.Attempts, err: r.Error, ref: r.Result_Ref })); });
+}
+
+/** Enqueues ONE daily_plan job for today (unique Op_ID per run, so every run is a new job and a new proposal), runs one tick (a real planner call, a few cents) and logs the result. */
+function jobsDailyPlanLog() {
+  var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  var enq = ApiJobs_enqueue_('daily_plan', { date: today }, 'jobs-log-daily-' + Date.now());
+  console.log('enqueue: ' + JSON.stringify(enq));
+  if (!enq.ok) return;
+  var res = ApiJobs_processNext_();
+  console.log('tick: ' + JSON.stringify(res));
+  ApiJobs_readJobs_(Api_ss_()).forEach(function (r) { if (r.Job_ID === enq.jobId) console.log('job: ' + JSON.stringify({ status: r.Status, attempts: r.Attempts, err: r.Error })); });
+  var p = ApiJobs_findProposalByJob_(Api_ss_(), enq.jobId);
+  console.log('proposal: ' + (p ? JSON.stringify({ id: p.Proposal_ID, status: p.Status, summary: p.Summary_DE, validation: JSON.parse(p.Validation_Json).passed }) : 'none (see the job Error column)'));
+}
