@@ -1514,17 +1514,24 @@ test('E-6: a too-light set suggests one plate step up; readiness C3 and the top-
   assert.ok(!L.renderHtml(st3, lcView(m3), m3.deps).includes('id="tcr-lc"'), 'top set with noTopSetIncrease: no raise');
 });
 
-test('E-6: no banner for warm-up, back-off, new-device calibration, pain mode, or an in-range set', () => {
+test('E-6: no banner for warm-up, new-device calibration, pain mode, or an in-range set; a too-heavy BACK-OFF gets a down suggestion (D161)', () => {
   // warm-up role
   const wp = JSON.parse(JSON.stringify(LCPLAN)); wp.exercises[0].sets[0].role = 'warmup';
   let m = mkDeps(null); let st = L.buildState(wp, opts, m.deps);
   cell(st, 0).reps = 6; tapRir(st, 0, 0); L.confirmRow(st, 0, m.deps);
   assert.ok(!L.renderHtml(st, lcView(m), m.deps).includes('id="tcr-lc"'), 'warm-up: no banner');
-  // back-off role
+  // back-off role, too heavy (D161): down suggestion, not silence
   const bp = JSON.parse(JSON.stringify(LCPLAN)); bp.exercises[0].sets[0].role = 'backoff';
   m = mkDeps(null); st = L.buildState(bp, opts, m.deps);
   cell(st, 0).reps = 6; tapRir(st, 0, 0); L.confirmRow(st, 0, m.deps);
-  assert.ok(!L.renderHtml(st, lcView(m), m.deps).includes('id="tcr-lc"'), 'back-off: no banner');
+  const bh = L.renderHtml(st, lcView(m), m.deps);
+  assert.ok(bh.includes('id="tcr-lc"'), 'back-off too heavy: banner (user report 28.11.2026: Satz 2 zu schwer)');
+  assert.ok(bh.includes('Zu schwer'), 'back-off too heavy: down suggestion');
+  // back-off role, too light (D161): a back-off is never raised
+  const blp = JSON.parse(JSON.stringify(LCPLAN)); blp.exercises[0].sets[0].role = 'backoff';
+  m = mkDeps(null); st = L.buildState(blp, opts, m.deps);
+  cell(st, 0).reps = 12; tapRir(st, 0, 4); L.confirmRow(st, 0, m.deps);
+  assert.ok(!L.renderHtml(st, lcView(m), m.deps).includes('id="tcr-lc"'), 'back-off too light: no raise banner');
   // new device (gym-bound, no history)
   const np = JSON.parse(JSON.stringify(LCPLAN)); np.exercises[0].gymBound = true;
   m = mkDeps(null); st = L.buildState(np, opts, m.deps);
@@ -1669,6 +1676,50 @@ test('E-9 (D137): set_log payload carries equipmentId — history (exerciseDevic
   cell(m5.st, 2).weightRaw = '22,5'; tapRir(m5.st, 2, 1); assert.ok(L.confirmRow(m5.st, 2, m5.deps).ok);
   assert.strictEqual(m5.ops[m5.ops.length - 1].payload.equipmentId, 'EQ_link_only');
   validateAll(m5.ops);
+});
+
+test('D162: a superset card shows history per part (A1 AND A2), the cue line per part (user report 28.11.2026: only A1)', () => {
+  const boot = { params: PARAMS, session: null, last: {
+    LAT: { gym100: [{ Weight_Kg: 8, Reps: 12, RIR: 1, Role: 'work' }, { Weight_Kg: 8, Reps: 12, RIR: 1, Role: 'work' }] },
+    FLY: { gym100: [{ Weight_Kg: 15, Reps: 12, RIR: 1, Role: 'work' }, { Weight_Kg: 15, Reps: 11, RIR: 1, Role: 'work' }] } } };
+  const m = mkDeps(boot); const st = L.buildState(PLAN, opts, m.deps);
+  st.exercises[1].cue = 'KH-Seitheben: hinter dem Koerper | Cable Fly: tiefe Dehnung';
+  st.cur = 1;
+  const h = L.renderHtml(st, { now: m.deps.now(), ui: { sheet: '' }, pending: {}, rejected: {} }, m.deps);
+  assert.ok(h.includes('A1 KH-Seitheben') && h.includes('A2 Cable Fly'), 'both parts named');
+  const hits = h.split('zuletzt:').length - 1;
+  assert.strictEqual(hits, 2, 'one history line per part');
+  assert.ok(h.includes('hinter dem Koerper') && h.includes('tiefe Dehnung'), 'cue per part');
+});
+
+test('D163: a STARTED single can be combined with an unstarted one — logged rows stay solo A1 rounds (opIds kept), both started refused', () => {
+  const m = fresh(null);
+  tapRir(m.st, 2, 1); assert.ok(L.confirmRow(m.st, 2, m.deps).ok); // INCL set 1 logged
+  L.addExercise(m.st, { name: 'Curl', sets: 2 }, m.deps);
+  m.st.cur = 2;
+  assertRendered(L.renderHtml(m.st, { now: m.deps.now(), ui: { sheet: '' }, pending: {}, rejected: {} }, m.deps), 'ssopen');
+  const before = m.st.exercises[2].rows[0].cells[0].opId;
+  const ss = /** @type {any} */ (L.makeSuperset(m.st, 2, 3, m.deps));
+  assert.ok(ss && ss.kind === 'superset');
+  assert.strictEqual(ss.parts[0].name, 'Unilateral Incline Press'); assert.strictEqual(ss.parts[1].name, 'Curl');
+  assert.strictEqual(ss.rows[0].status, 'done'); assert.strictEqual(ss.rows[0].solo, true); assert.strictEqual(ss.rows[0].soloPart, 0);
+  assert.strictEqual(ss.rows[0].cells[0].opId, before, 'logged opId untouched');
+  assert.strictEqual(ss.rows[1].status, 'pending'); assert.strictEqual(ss.rows[1].solo, false); // INCL set 2 + Curl set 1
+  assert.strictEqual(ss.rows[2].solo, true); assert.strictEqual(ss.rows[2].soloPart, 1); // Curl set 2 alone
+  assert.strictEqual(m.st.exercises.length, 3);
+  tapRir(m.st, 2, 1); assert.ok(L.confirmRow(m.st, 2, m.deps).ok); validateAll(m.ops); // the new shared round logs A1+A2
+  assert.strictEqual(L.makeSuperset(m.st, 2, 0, m.deps), null, 'top-set exercise still refused');
+  const k = fresh(null); logAll(k, 2); L.addExercise(k.st, { name: 'Curl', sets: 2 }, k.deps); logAll(k, 3);
+  assert.strictEqual(L.makeSuperset(k.st, 2, 3, k.deps), null, 'both started: refused');
+});
+
+test('D163: the ssmerge sheet lists unstarted single candidates (the started exercise itself is not a candidate)', () => {
+  const m = fresh(null);
+  tapRir(m.st, 2, 1); assert.ok(L.confirmRow(m.st, 2, m.deps).ok);
+  L.addExercise(m.st, { name: 'Curl', sets: 2 }, m.deps);
+  const h = L.renderHtml(m.st, { now: m.deps.now(), ui: { sheet: 'ssmerge', ssFrom: 2 }, pending: {}, rejected: {} }, m.deps);
+  assert.ok(h.includes('data-act="ssdo"') && h.includes('Curl'), 'unstarted candidate listed');
+  assert.ok(!h.includes('>Barbell Bench Press<'), 'top-set exercise not a candidate');
 });
 
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');

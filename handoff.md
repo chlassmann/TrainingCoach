@@ -1,5 +1,7 @@
 # Handoff index
 
+- **Session-Feedback 28.11.2026 (D159-D166, implemented, NOT live)**: 8 Punkte aus der Gym-Session umgesetzt (Plan-Accept-Payload-Unwrap, Alias-Create fehlender Übungen, Back-off-Reduktionsvorschlag, Supersatz-Historie je Teil, Supersatz mit laufender Übung, Vorschlags-Inhalt + Prompt-Anpassung, manueller KI-Prüf-Trigger, Schlaf-Prefill im Gate). Nutzer-Checks + Deploy-Schritt: `docs/webapp/handoff/session-feedback-2026-11-28-user-checks.md`.
+
 
 
 - **Web app (10.11.2026)**: block below. History: `docs/webapp/handoff/MIG-P1.md` (migration), `docs/webapp/handoff/P1.md` (design package), `docs/webapp/handoff/P0.md` (spikes).

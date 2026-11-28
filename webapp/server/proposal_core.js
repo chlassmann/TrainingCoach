@@ -32,6 +32,10 @@ var ProposalCore = (function () {
   function isFriday(iso) { return new Date(iso + 'T00:00:00Z').getUTCDay() === 5; }
   /** @param {any} v @returns {number} */
   function revOf(v) { var n = Number(v); return isFinite(n) ? n : 0; }
+  /** D159: the planner stores its LLM answer under `payload.plan` ({plan:{sessions:[...]}}); older/other rows carry it at the top level. @param {any} payload @returns {any} the part with `sessions` */
+  function planOf(payload) { return payload && payload.plan && typeof payload.plan === 'object' && Array.isArray(payload.plan.sessions) ? payload.plan : payload; }
+  /** D160: readable name from a plan-side id: EX_kurzhantel_seitheben_hinter_dem_koerper -> "kurzhantel seitheben hinter dem koerper". @param {string} id @returns {string} */
+  function idToName(id) { return String(id || '').replace(/^EX_/, '').replace(/_/g, ' ').trim() || String(id || ''); }
 
   /**
    * One write step: mode 'append' (new row) or 'update' (row with row[keyCol] rewritten, caller holds the lock). Row cells are plain strings/numbers.
@@ -154,17 +158,29 @@ var ProposalCore = (function () {
     /** @type {Record<string, any>} */ var exById = {};
     (ctx.exercises || []).forEach(function (/** @type {any} */ r) { exById[String(r.Exercise_ID)] = r; });
     var ex = exById[exerciseId];
-    if (!ex) return err('VALIDATION', 'Zuordnung: Übung ' + exerciseId + ' existiert nicht im Katalog.');
     var cand = exById[candidateId];
     if (!cand) return err('VALIDATION', 'Zuordnung: Ziel ' + candidateId + ' existiert nicht im Katalog.');
     var mapped = function (/** @type {any} */ r) { var s = String(r.Mapping_Status == null ? '' : r.Mapping_Status); return s === '' || s === 'mapped'; };
     if (!mapped(cand)) return err('VALIDATION', 'Zuordnung: Ziel ' + candidateId + ' ist selbst nicht freigegeben (Mapping_Status=' + safeText(cand.Mapping_Status, 20) + ').');
-    if (mapped(ex)) return err('VALIDATION', 'Zuordnung: Übung ' + exerciseId + ' ist bereits zugeordnet.');
+    /** @type {Write[]} */ var writes = [];
+    /** @type {any[]} */ var changes = [];
+    /** @type {any} */ var after;
+    if (!ex) {
+      if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(exerciseId)) return err('VALIDATION', 'Zuordnung: Übungs-ID ungültig (kein führendes Formelzeichen, max. 64 Zeichen).'); // P21, same rule as applyDailyPlan
+      // D160: the plan invented an id that never got an Exercises row (unmapped_exercise warning) — create it now, directly mapped.
+      // The id itself stays the readable name (EX_kurzhantel_... -> "kurzhantel ..."), Typed_As keeps the plan-side id for later lookups.
+      after = { Exercise_ID: exerciseId, Name_Canonical: safeText(idToName(exerciseId), 64), Name_DE: safeText(idToName(exerciseId), 64), Typed_As: safeText(exerciseId, 64),
+        Mapping_Status: 'mapped', Mapping_Candidate: candidateId, Created_At: String(req.nowIso || '').slice(0, 10), Created_By: 'user', Rev: 1 };
+      writes.push({ tab: 'Exercises', mode: 'append', row: after });
+      changes.push(change(ctx, req, proposalId, 'exercise', exerciseId, 'create', null, after));
+    } else {
+      if (mapped(ex)) return err('VALIDATION', 'Zuordnung: Übung ' + exerciseId + ' ist bereits zugeordnet.');
+      after = Object.assign({}, ex, { Mapping_Status: 'mapped', Mapping_Candidate: candidateId, Rev: revOf(ex.Rev) + 1 });
+      writes.push({ tab: 'Exercises', mode: 'update', keyCol: 'Exercise_ID', row: after });
+      changes.push(change(ctx, req, proposalId, 'exercise', exerciseId, 'map', ex, after));
+    }
     var norm = alias.toLowerCase().replace(/\s+/g, ' ').trim();
     var haveAlias = (ctx.aliases || []).some(function (/** @type {any} */ a) { return String(a.Alias_Norm || '').toLowerCase().replace(/\s+/g, ' ').trim() === norm; });
-    var after = Object.assign({}, ex, { Mapping_Status: 'mapped', Mapping_Candidate: candidateId, Rev: revOf(ex.Rev) + 1 });
-    /** @type {Write[]} */ var writes = [{ tab: 'Exercises', mode: 'update', keyCol: 'Exercise_ID', row: after }];
-    /** @type {any[]} */ var changes = [change(ctx, req, proposalId, 'exercise', exerciseId, 'map', ex, after)];
     if (!haveAlias) {
       var arow = { Alias_Norm: safeText(alias, 100), Exercise_ID: candidateId, Source: 'user', Created_At: req.nowIso, Rev: 1 };
       writes.push({ tab: 'ExerciseAlias', mode: 'append', row: arow });
@@ -281,7 +297,7 @@ var ProposalCore = (function () {
       else if (kind === 'horizon' && payload && Array.isArray(payload.changes)) plan = applyHorizon(payload.changes, ctx, req, id);
       else if (kind === 'session_edit') return err('APPLY_UNAVAILABLE', 'Sitzungsänderungen werden direkt vom Client übernommen; eine serverseitige Übernahme ist noch nicht angebunden.'); // review step 0 finding 5: refuse, never a bare status write
       else if (kind === 'exercise_alias') plan = applyExerciseAlias(payload, ctx, req, id); // D151
-      else if (kind === 'daily_plan') plan = applyDailyPlan(payload, ctx, req, id); // D-plan: write the session as a dated PlanSessions template
+      else if (kind === 'daily_plan') plan = applyDailyPlan(planOf(payload), ctx, req, id); // D-plan (D159: sessions live under payload.plan); write the session as a dated PlanSessions template
       else if (kind === 'principle_logic') plan = { writes: [], changes: [] };
       else return err('APPLY_UNAVAILABLE', 'Dieser Vorschlagstyp lässt sich noch nicht in der App übernehmen.');
       if (plan.err) return plan;
@@ -302,7 +318,8 @@ var ProposalCore = (function () {
     /** @type {any} */ var payload;
     try { payload = JSON.parse(String(row.Payload_Json || '{}')) || {}; } catch { payload = {}; }
     /** @type {any} */ var v; try { v = JSON.parse(String(row.Validation_Json || '{}')); } catch { v = null; }
-    var planOk = Array.isArray(payload.sessions) && !!payload.sessions[0] && isIsoDate(payload.sessions[0].date) && Array.isArray(payload.sessions[0].rows) && !!payload.sessions[0].rows.length;
+    var pl = planOf(payload);
+    var planOk = Array.isArray(pl.sessions) && !!pl.sessions[0] && isIsoDate(pl.sessions[0].date) && Array.isArray(pl.sessions[0].rows) && !!pl.sessions[0].rows.length;
     var applicable = kind === 'preference' || kind === 'review_finding' || (kind === 'daily_plan' && planOk) || (kind === 'horizon' && Array.isArray(payload.changes)) ||
       (kind === 'exercise_alias' && !!payload && typeof payload.exerciseId === 'string' && !!payload.exerciseId.trim() && typeof payload.candidateId === 'string' && !!payload.candidateId.trim() && payload.candidateId !== payload.exerciseId); // D151 + D-plan accept
     var offered = !(v && v.review && (String(v.review.verdict) === 'reject' || v.review.offered === false)); // mirrors decide(): a reviewer reject never offers accept

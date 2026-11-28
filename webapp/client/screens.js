@@ -489,8 +489,8 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, exerciseOptions?:any[], muscles?:any[], assignBusy?:string, assignNew?:Record<string,{open:boolean,name:string,muscle:string}>, assignSel?:Record<string,string>, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string, einst:any, einstSeq:number}} */
-    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', exerciseOptions: [], muscles: [], assignBusy: '', assignNew: {}, assignSel: {}, week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '', einst: null, einstSeq: 0 };
+    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, exerciseOptions?:any[], muscles?:any[], assignBusy?:string, assignNew?:Record<string,{open:boolean,name:string,muscle:string}>, assignSel?:Record<string,string>, adjustOpen?:Record<string,boolean>, adjustText?:Record<string,string>, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string, einst:any, einstSeq:number}} */
+    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', exerciseOptions: [], muscles: [], assignBusy: '', assignNew: {}, assignSel: {}, adjustOpen: {}, adjustText: {}, week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '', einst: null, einstSeq: 0 };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
     /** @param {string} k @returns {any} */
@@ -582,6 +582,34 @@ var TcScreens = (function () {
         st.decideLast = env && env.ok ? 'Neue Übung angelegt und zugeordnet: ' + String(name).trim() + ' → ' + aliasFor + '.' : (env && env.err && env.err.msg) || 'Anlegen fehlgeschlagen.';
         return loadInbox();
       }, function () { st.decideLast = 'Keine Verbindung: Übung nicht angelegt.'; }).then(function () { st.assignBusy = ''; if (st.tab === 'woche') loadWeek(); render(); });
+    }
+    /** D165: ask for ONE AG-03 KI review of a stored plan proposal (async job; the verdict lands in the item's Prüfung line). @param {any} it */
+    function reviewItem(it) {
+      if (st.decideBusy) return;
+      st.decideLast = '';
+      var opId = 'rvw-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+      ctx.call('api_enqueueJob', opId, 'plan_review', { proposalId: it.id }).then(function (/** @type {any} */ env) {
+        if (env && env.ok) {
+          st.decideLast = 'KI-Prüfung angefordert. Das Ergebnis erscheint gleich unter dem Vorschlag (Aktualisieren).';
+          ctx.call('api_processJobs').then(function () { loadInbox(); }, function () { /* the time trigger is the safety net */ });
+          setTimeout(function () { loadInbox(); }, 20000);
+        } else st.decideLast = (env && env.err && env.err.msg) || 'KI-Prüfung konnte nicht angefordert werden.';
+      }, function () { st.decideLast = 'Keine Verbindung: KI-Prüfung nicht angefordert.'; }).then(function () { render(); });
+    }
+    /** D164: prompt-based adjust of a pending daily-plan proposal: one revision planner run with the user instruction + the current draft as findings. @param {any} it */
+    function adjustItem(it) {
+      var txt = String(((st.adjustText || {})[it.id]) || '').trim();
+      if (!txt) { st.decideLast = 'Bitte zuerst beschreiben, was angepasst werden soll.'; render(); return; }
+      if (!it.planDate) { st.decideLast = 'Dieser Vorschlag hat kein Datum zum Anpassen.'; render(); return; }
+      st.decideLast = '';
+      var opId = 'adj-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+      ctx.call('api_enqueueJob', opId, 'daily_plan', { date: it.planDate, revisionOf: it.id, instruction: txt.slice(0, 300) }).then(function (/** @type {any} */ env) {
+        if (env && env.ok) {
+          st.decideLast = 'Anpassung läuft: ein überarbeiteter Vorschlag erscheint gleich (Aktualisieren).';
+          (st.adjustOpen || (st.adjustOpen = {}))[it.id] = false;
+          ctx.call('api_processJobs').then(function () { loadInbox(); }, function () { /* the time trigger is the safety net */ });
+        } else st.decideLast = (env && env.err && env.err.msg) || 'Anpassung konnte nicht angefordert werden.';
+      }, function () { st.decideLast = 'Keine Verbindung: Anpassung nicht angefordert.'; }).then(function () { render(); });
     }
     /** @returns {any|null} Woche data to show: server copy, else bootstrap fallback */
     var weekData = function () { return st.week || weekFromBootstrap(ctx.bootstrap(), weekStart()); };
@@ -743,6 +771,8 @@ var TcScreens = (function () {
         return h('div', { style: 'border-top:1px solid var(--ln);padding:8px 0;', role: 'group', 'aria-label': m.title }, [
           h('strong', null, m.title),
           m.summary ? note(m.summary) : null,
+          (it.content || []).length ? h('details', { style: 'margin:2px 0;' }, [h('summary', { style: 'min-height:32px;cursor:pointer;font-weight:600;' }, 'Inhalt (' + (/** @type {any[]} */ (it.content)).length + ')')]
+            .concat((/** @type {any[]} */ (it.content)).map(function (/** @type {string} */ c) { return h('p', { style: 'margin:2px 0;' }, c); }))) : null, // D164: what the proposal CONTAINS, decide before accepting
           m.reviewLine ? h('p', { style: 'margin:6px 0;font-weight:600;' }, m.reviewLine) : null,
           m.reviewNote ? note(m.reviewNote) : null
         ].concat(m.findings.map(function (/** @type {string} */ f) { return h('p', { style: 'margin:4px 0;' }, f); }),
@@ -776,6 +806,12 @@ var TcScreens = (function () {
           m.reportLines.map(function (/** @type {string} */ l) { return h('p', { style: 'margin:4px 0;' }, l); }),
           [m.acceptLine ? note(m.acceptLine) : null],
           [it.deferred ? note('Auf später verschoben.') : null],
+          [(it.kind === 'daily_plan' || it.kind === 'horizon') && it.review && it.review.state !== 'done' && it.review.state !== 'queued' && it.decide && it.decide.length ? h('button', { type: 'button', style: BTN, disabled: st.decideBusy ? true : null, 'aria-label': 'KI-Prüfung anfordern: ' + m.title, onclick: function () { reviewItem(it); } }, 'KI-Prüfung') : null], // D165: manual AG-03 review of the stored plan
+          [it.kind === 'daily_plan' && it.planDate && it.decide && it.decide.indexOf('accept') >= 0 ? ((st.adjustOpen || (st.adjustOpen = {}))[it.id] ? h('div', { style: 'margin:6px 0;', role: 'group', 'aria-label': 'Vorschlag anpassen: ' + m.title }, [
+            h('input', { type: 'text', value: ((st.adjustText || (st.adjustText = {}))[it.id]) || '', placeholder: 'z. B. Übung X streichen, dafür Y 3 Sätze', 'aria-label': 'Anpassung beschreiben: ' + m.title, style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;width:100%;', oninput: function (/** @type {any} */ ev) { (st.adjustText || (st.adjustText = {}))[it.id] = String(ev && ev.target ? ev.target.value : ''); } }),
+            h('div', { style: 'display:flex;gap:8px;margin-top:6px;' }, [
+              h('button', { type: 'button', style: BTN, 'aria-label': 'Anpassung senden: ' + m.title, onclick: function () { adjustItem(it); } }, 'Anpassen senden'),
+              h('button', { type: 'button', style: BTN, onclick: function () { (st.adjustOpen || (st.adjustOpen = {}))[it.id] = false; render(); } }, 'Abbrechen')])]) : h('button', { type: 'button', style: BTN, 'aria-label': 'Vorschlag per Anweisung anpassen: ' + m.title, onclick: function () { (st.adjustOpen || (st.adjustOpen = {}))[it.id] = true; render(); } }, 'Anpassen …')) : null], // D164
           [decisionButtons(it).length ? h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;' }, decisionButtons(it).map(function (b) {
             return h('button', { type: 'button', style: BTN, disabled: st.decideBusy ? true : null, 'aria-label': b.label + ': ' + m.title, onclick: function () { decideItem(it, b.decision); } }, b.label);
           })) : null]));
