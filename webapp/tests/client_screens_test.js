@@ -197,6 +197,32 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.ok(hasDetails(root), 'inbox history collapsed in <details>');
   });
 
+  await test('D164/D165: a pending plan shows its Inhalt plus KI-Prüfung and Anpassen … (accept present)', async () => {
+    const R = /** @type {any} */ (globalThis);
+    class El { constructor(/** @type {string} */ tag) { this.tag = tag; this.children = /** @type {any[]} */ ([]); this.attrs = /** @type {any} */ ({}); this.className = ''; this.nodeType = 1; }
+      get firstChild() { return this.children[0] || null; } appendChild(/** @type {any} */ c) { this.children.push(c); return c; } removeChild(/** @type {any} */ c) { this.children.splice(this.children.indexOf(c), 1); return c; }
+      setAttribute(/** @type {string} */ k, /** @type {any} */ v) { this.attrs[k] = v; } addEventListener() { /* noop */ } get text() { return this.children.map((/** @type {any} */ c) => (typeof c === 'string' ? c : c.text)).join(' '); } }
+    class Txt { constructor(/** @type {string} */ t) { this.text = t; } }
+    R.document = { createElement: (/** @type {string} */ t) => new El(t), createTextNode: (/** @type {string} */ t) => new Txt(t) };
+    const items = [{ id: 'PR_plan', kind: 'daily_plan', summary: 'Tagesplan 2026-11-12', passed: true, warnings: [], isRevision: false, readOnly: false, acceptable: true, replan: '', report: null,
+      review: { state: 'not_needed', verdict: '', findings: [] }, decide: ['accept', 'defer', 'decline'], rev: 1, deferred: false,
+      content: ['3× EX_curl · 10-12 Wdh. @ RIR 2', 'geschätzt 58 Min.'], planDate: '2026-11-12' }];
+    const root = new El('div'); /** @type {Record<string,string>} */ const store = /** @type {any} */ ({});
+    const calls = /** @type {any[]} */ ([]);
+    const ctx = { root, externalNav: true, queue: { pending: () => 0, enqueue: () => ({ opId: 'x' }), rejected: () => [] }, kick: () => Promise.resolve(), lsGet: (/** @type {string} */ k) => (k in store ? store[k] : null), lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store[k] = v; return true; },
+      isoToday: () => '2026-11-10', banner: () => {}, $: () => null, bootstrap: () => ({ weekVolume: {}, params: PARAMS, unmapped: [], session: null }),
+      call: (/** @type {string} */ fn) => { calls.push(fn); return Promise.resolve(fn === 'api_listProposals' ? { ok: true, data: { items } } : { ok: false, err: { code: 'X', msg: 'n' } }); } };
+    const realSI = globalThis.setInterval; R.setInterval = () => 0; const realST = globalThis.setTimeout; R.setTimeout = (/** @type {any} */ _f) => 0;
+    try { TcScreens.init(ctx); } finally { globalThis.setInterval = realSI; globalThis.setTimeout = realST; }
+    /** @type {any} */ (TcScreens).showTab('woche'); await new Promise((r) => setTimeout(r, 5));
+    const txt = root.text;
+    assert.ok(txt.includes('Inhalt (2)') && txt.includes('EX_curl') && txt.includes('58 Min.'), 'D164: the proposal content is visible before deciding');
+    /** @param {any} n @param {any[]} out */ const btns = (n, out = []) => { if (n instanceof El) { if (n.tag === 'button') out.push(n.text); n.children.forEach((/** @type {any} */ c) => btns(c, out)); } return out; };
+    assert.ok(btns(root).includes('KI-Prüfung'), 'D165: manual review trigger');
+    assert.ok(btns(root).includes('Anpassen …'), 'D164: prompt adjust entry');
+    assert.ok(btns(root).includes('Übernehmen'), 'D159: the plan draft can be accepted (user report: only Verwerfen)');
+  });
+
   await test('decisionButtons/decideMessage: buttons follow server item.decide; German messages for every error code', () => {
     assert.deepStrictEqual(T.decisionButtons({ decide: ['decline', 'accept', 'defer'] }).map((/** @type {any} */ b) => b.label), ['Übernehmen', 'Später', 'Verwerfen']);
     assert.deepStrictEqual(T.decisionButtons({ decide: ['decline'] }).map((/** @type {any} */ b) => b.decision), ['decline']);
