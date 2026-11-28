@@ -165,7 +165,7 @@ function ApiJobs_loadRaw_(ss, p) {
   var gym = null;
   gyms.forEach(function (g) { if (String(g.Gym_ID) === String(p.gymId || '')) gym = g; });
   var templates = pin.templates;
-  var findings = (Array.isArray(p.findings) ? p.findings : []).slice(0, 8).map(function (f) { return { rule: String(f.rule || '').slice(0, 40), fix: String(f.fix || '').slice(0, 160) }; });
+  var findings = (Array.isArray(p.findings) ? p.findings : []).slice(0, 8).map(function (f) { return { rule: String(f.rule || '').slice(0, 40), fix: String(f.fix || '').slice(0, 600) }; }); // D164: 600 — a prompt adjust carries the current draft as one finding
   return {
     raw: {
       date: p.date, params: ruleParams, prefs: objs(opt('Preferences', 200)), exercises: pin.exercises, muscles: pin.exerciseMuscle,
@@ -192,6 +192,17 @@ function ApiJobs_loadInput_(ss, p, type) {
     }
     r.raw.days = days;
     return AgentsCore.assembleHorizonInput(r.raw);
+  }
+  if (p.revisionOf) { // D164 prompt adjust: the planner gets the draft it revises as an explicit finding (otherwise it re-plans from the horizon)
+    var src = null;
+    try { src = ApiJobs_getProposal_(ss, String(p.revisionOf)); } catch (e) { src = null; }
+    var srcPl = null; try { srcPl = src ? JSON.parse(String(src.Payload_Json || '{}')) : null; } catch (e) { srcPl = null; }
+    var sp = srcPl && srcPl.plan && Array.isArray(srcPl.plan.sessions) ? srcPl.plan : srcPl;
+    var sess = sp && Array.isArray(sp.sessions) ? sp.sessions[0] : null;
+    if (sess && Array.isArray(sess.rows) && sess.rows.length) {
+      var draft = sess.rows.slice(0, 14).map(function (r) { return String(r.sets || '?') + 'x ' + String(r.exercise_id || '?') + (r.reps ? ' ' + String(r.reps) + ' Wdh.' : ''); }).join('; ');
+      r.raw.revisionFindings = (r.raw.revisionFindings || []).concat([{ rule: 'Aktueller-Entwurf', fix: ('Beibehalten, soweit die Anweisung nichts anderes verlangt: ' + draft).slice(0, 600) }]);
+    }
   }
   return AgentsCore.assembleDailyInput(r.raw);
 }
