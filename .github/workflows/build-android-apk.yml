@@ -1,10 +1,14 @@
-# Builds the Health-Sync APK (android/) on every push to master that touches android/,
+# Builds the Health-Sync APK (android/) on every PR and every push to master that touches android/,
 # or manually via Actions -> "Android APK" -> "Run workflow" (workflow_dispatch).
 # Result: artifact "app-debug-apk" (debug-signed, fine for a personal Pixel install).
 name: Android APK
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/build-android-apk.yml'
   push:
     branches: [master]
     paths:
