@@ -1,0 +1,84 @@
+keyword,direct,indirect,note
+calf,Calves,,vor "leg press" (z. B. "Toe/Calf Press auf Beinpresse")
+wade,Calves,,
+bauch,Abs,,nicht im Korridor
+ab crunch,Abs,,nicht im Korridor
+leg raise,Abs,,"""Unilateral Seated Leg raises"" = Beinheben, nicht im Korridor"
+around the world,,Glutes;Hamstrings,KB-Varianten
+swing,,Glutes;Hamstrings,KB-Swings
+hyperextension,,Glutes;Hamstrings,Rückenstrecker
+back extension,,Glutes;Hamstrings,
+romanian deadlift,Hamstrings,Glutes,
+rdl,Hamstrings,Glutes,
+stiff-leg,Hamstrings,Glutes,
+deadlift,Hamstrings;Glutes,Back;Quads,Conventional
+leg curl,Hamstrings,,
+beincurler,Hamstrings,,
+beinbeuger,Hamstrings,,
+nordic,Hamstrings,,
+leg extension,Quads,,
+beinstrecker,Quads,,
+sissy,Quads,,
+leg press,Quads,Glutes;Adductors,
+beinpresse,Quads,Glutes;Adductors,
+hack,Quads,Glutes;Adductors,"Hack Squat/Hackenschmidt-Maschine: Glutes nur Synergist 0,5 (Nutzerentscheidung 10.10.2026); vor ""squat"""
+squat,Quads;Glutes,Adductors,tiefe Kniebeuge/Split Squat: Glutes direkt (Kubo 2019; Plotkin 2023)
+kniebeuge,Quads;Glutes,Adductors,
+lunge,Quads;Glutes,Adductors,
+ausfallschritt,Quads;Glutes,Adductors,
+hip thrust,Glutes,,
+glute,Glutes,,Glute Builder/Bridge
+abduct,Abductors,,"Abductors machine (nur Info, nicht Glutes; 22.10.2026)"
+abdukt,Abductors,,Abduktoren-Maschine
+adduct,Adductors,,
+addukt,Adductors,,
+face pull,Rear Delts,,
+reverse fly,Rear Delts,,
+reverse flies,Rear Delts,,Copilot-Schreibweise (vor "flies")
+reverse pec,Rear Delts,,
+butterfly reverse,Rear Delts,,
+rear delt,Rear Delts,,
+lateral raise,Side Delts,,
+seitheben,Side Delts,,
+overhead press,Front Delts,Side Delts;Triceps,
+military,Front Delts,Side Delts;Triceps,
+shoulder press,Front Delts,Side Delts;Triceps,
+schulterdrücken,Front Delts,Side Delts;Triceps,
+schulterdruecken,Front Delts,Side Delts;Triceps,ae/ue-Variante
+dip,Chest,Triceps;Front Delts,
+pushdown,Triceps,,
+tricep,Triceps,,"Overhead/Kabel-Varianten; nach ""dip"""
+skull,Triceps,,
+french press,Triceps,,
+pulldown,Back,Biceps,
+pull-up,Back,Biceps,
+pull up,Back,Biceps,
+chin-up,Back,Biceps,
+chin up,Back,Biceps,
+chinup,Back,Biceps,
+klimmzug,Back,Biceps,
+latzug,Back,Biceps,
+lat cover,Back,Biceps,"Altlog ""Lat Covers"" (vermutlich Latzug)"
+row,Back,Rear Delts;Biceps,
+ruder,Back,Rear Delts;Biceps,Rudermaschine
+curl,Biceps,,"nach ""leg curl"""
+bench,Chest,Triceps;Front Delts,
+bankdrücken,Chest,Triceps;Front Delts,
+bankdruecken,Chest,Triceps;Front Delts,ae/ue-Variante
+incline,Chest,Triceps;Front Delts,
+chest press,Chest,Triceps;Front Delts,
+pectoral press,Chest,Triceps;Front Delts,
+brustpresse,Chest,Triceps;Front Delts,
+push-up,Chest,Triceps;Front Delts,
+push up,Chest,Triceps;Front Delts,
+liegestütz,Chest,Triceps;Front Delts,
+liegestuetz,Chest,Triceps;Front Delts,ae/ue-Variante
+db press,Chest,Triceps;Front Delts,"Flat/Floor DB Press; Schulter-Varianten greifen vorher über ""shoulder press"""
+dumbbell press,Chest,Triceps;Front Delts,
+floor press,Chest,Triceps;Front Delts,
+fly,Chest,,"nach ""reverse fly"""
+flies,Chest,,
+pec deck,Chest,,
+butterfly,Chest,,"nach ""butterfly reverse"""
+bizepsmaschine,Biceps,,Hammer Strength MTS Bizepsmaschine (05.11.2026)
+hamstring slider,Hamstrings,,Handtuch/Slider-Beinbeuger (kein "curl" im Namen: Kollision mit Biceps)

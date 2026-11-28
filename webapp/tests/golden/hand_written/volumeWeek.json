@@ -1,0 +1,4573 @@
+{
+  "function": "volumeWeek",
+  "contract": "RM-01",
+  "written_by": "hand (MIG-21), from rule text, not from code",
+  "conventions": [
+    "Keys present in `expected` are asserted exactly; output keys absent from `expected` are not asserted.",
+    "`*_include`: every listed object must match (partially: listed keys only) some element of the output list; extra elements are allowed and the list length is NOT checked. `*_exclude`: no element may match.",
+    "`<key>_partial` (opt-in): output[key] is compared partially. Objects: every expected key must match, extra output keys are allowed, recursive. Arrays: same length, elementwise partial. Without the suffix the comparison is exact (nested objects too).",
+    "`params` holds only the RuleParams keys (migration/seed_rules.py RULE_PARAMS) the case depends on; values equal the seed.",
+    "Dates are ISO (storage format, D33). Weights in kg as numbers; `Weight_Raw` keeps the typed text.",
+    "status `blocked` = rule ambiguous or sources conflict; `expected` is empty and `open_question` names the entry in coach.md.",
+    "Extra cases only; the real-log golden is ../volume_real_log.json (generated).",
+    "Rows resolve via `aliasMap` on the normalised `Exercise_Typed` (lower-case, trimmed, single spaces, FN-06).",
+    "A row without `Week_Start` is bucketed by `Date` (Fri-Thu); an overridden row carries `Week_Override_ID` and the overridden `Week_Start` (OQ-12).",
+    "`byGroup`/`bySession`: groups with value 0 are not listed and not asserted (absent == 0)."
+  ],
+  "cases": [
+    {
+      "id": "volumeWeek-001",
+      "description": "Week boundary: Thursday 05.11. belongs to the week starting Fri 30.10.; Friday 06.11. does not",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "A1",
+            "Granularity": "set",
+            "Date": "2026-11-05",
+            "Session_ID": "SE_20261105",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "A2",
+            "Granularity": "set",
+            "Date": "2026-11-05",
+            "Session_ID": "SE_20261105",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "A3",
+            "Granularity": "set",
+            "Date": "2026-11-05",
+            "Session_ID": "SE_20261105",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "B1",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "B2",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-10-30",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup": {
+          "Chest": 3,
+          "Triceps": 1.5,
+          "Front Delts": 1.5
+        }
+      },
+      "source": "CLAUDE.md: \"**Trainingswoche = Freitag bis Donnerstag** (eine vollständige Split-Rotation). Alle Wochensummen beziehen sich auf dieses Fenster, nicht auf Mo–So.\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "volumeWeek-002",
+      "description": "Week boundary: Friday 06.11. opens a new week; Thursday 05.11. is not in it",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "A1",
+            "Granularity": "set",
+            "Date": "2026-11-05",
+            "Session_ID": "SE_20261105",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "A2",
+            "Granularity": "set",
+            "Date": "2026-11-05",
+            "Session_ID": "SE_20261105",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "A3",
+            "Granularity": "set",
+            "Date": "2026-11-05",
+            "Session_ID": "SE_20261105",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "B1",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "B2",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup": {
+          "Chest": 2,
+          "Triceps": 1,
+          "Front Delts": 1
+        }
+      },
+      "source": "CLAUDE.md: \"**Trainingswoche = Freitag bis Donnerstag** (eine vollständige Split-Rotation). Alle Wochensummen beziehen sich auf dieses Fenster, nicht auf Mo–So.\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "volumeWeek-003",
+      "description": "RIR exactly 4 is a hard set, RIR 5 is not (per-set rows RIR 4,4,5)",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "S1",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 4
+          },
+          {
+            "Set_ID": "S2",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 4
+          },
+          {
+            "Set_ID": "S3",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 5
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup": {
+          "Chest": 2,
+          "Triceps": 1,
+          "Front Delts": 1
+        }
+      },
+      "source": "data/muscle_map.md: \"Harter Satz = Arbeitssatz mit ≤ 4 RIR. Aufwärmsätze zählen nicht.\" ; params hard_set.max_rir",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "volumeWeek-004",
+      "description": "Per-set rows with null RIR count as hard",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "S1",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": null
+          },
+          {
+            "Set_ID": "S2",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": null
+          },
+          {
+            "Set_ID": "S3",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": null
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup": {
+          "Chest": 3,
+          "Triceps": 1.5,
+          "Front Delts": 1.5
+        }
+      },
+      "source": "docs/webapp/02-data-model.md TAB-13 Hard_Set: \"derived: not warmup, not skipped, and (RIR empty or RIR <= 4). **A null RIR counts as hard** (legacy rows, fixes K1)\"",
+      "status": "reviewed",
+      "open_question": "OQ-12 (RM-01 says 'null RIR in legacy rows'; TAB-13 Hard_Set says any empty RIR)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "volumeWeek-005",
+      "description": "legacy_exercise row: Sets_Raw '3-4' -> Sets_Count 3 (lower bound), no RIR -> hard by assumption",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "L1",
+            "Granularity": "legacy_exercise",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Sets_Count": 3,
+            "Sets_Raw": "3-4",
+            "Role": "work",
+            "Status": "done",
+            "RIR": null
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup": {
+          "Chest": 3,
+          "Triceps": 1.5,
+          "Front Delts": 1.5
+        }
+      },
+      "source": "docs/webapp/08-migration-plan.md MIG-22: \"`legacy_exercise` rows both feed `volumeWeek` (legacy: `Sets_Count` lower bound, hard by assumption)\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "volumeWeek-006",
+      "description": "Warm-ups never count (even with RIR 2 or null RIR); a skipped set does not count",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "W1",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 1,
+            "Role": "warmup",
+            "Status": "done",
+            "RIR": null
+          },
+          {
+            "Set_ID": "W2",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 2,
+            "Role": "warmup",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S1",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S2",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 4,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S3",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 5,
+            "Role": "work",
+            "Status": "skipped",
+            "RIR": null
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup": {
+          "Chest": 2,
+          "Triceps": 1,
+          "Front Delts": 1
+        }
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-01: \"warm-ups and RIR > 4 excluded (null RIR in legacy rows counts as hard)\" ; docs/webapp/decided_rules.md D18: \"skipped items are logged as skipped (not as missing)\"; 02-data-model.md Hard_Set: \"not warmup, not skipped\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "volumeWeek-007",
+      "description": "Week_Override: Pull on Tue 27.10. rebooked into the week of Fri 30.10. (WO_001) counts there",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "P1",
+            "Granularity": "set",
+            "Date": "2026-10-27",
+            "Session_ID": "SE_20261027",
+            "Exercise_Typed": "Seated Cable Row",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Week_Override_ID": "WO_001",
+            "Week_Start": "2026-10-30"
+          },
+          {
+            "Set_ID": "P2",
+            "Granularity": "set",
+            "Date": "2026-10-27",
+            "Session_ID": "SE_20261027",
+            "Exercise_Typed": "Seated Cable Row",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Week_Override_ID": "WO_001",
+            "Week_Start": "2026-10-30"
+          },
+          {
+            "Set_ID": "P3",
+            "Granularity": "set",
+            "Date": "2026-10-27",
+            "Session_ID": "SE_20261027",
+            "Exercise_Typed": "Seated Cable Row",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Week_Override_ID": "WO_001",
+            "Week_Start": "2026-10-30"
+          },
+          {
+            "Set_ID": "F1",
+            "Granularity": "set",
+            "Date": "2026-10-30",
+            "Session_ID": "SE_20261030",
+            "Exercise_Typed": "Kurzhantel-Seitheben hinter dem Körper",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "F2",
+            "Granularity": "set",
+            "Date": "2026-10-30",
+            "Session_ID": "SE_20261030",
+            "Exercise_Typed": "Kurzhantel-Seitheben hinter dem Körper",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-10-30",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup": {
+          "Back": 3,
+          "Rear Delts": 1.5,
+          "Biceps": 1.5,
+          "Side Delts": 2
+        }
+      },
+      "source": "docs/webapp/02-data-model.md TAB-09: \"`volumeWeek` applies the override before date math\"; decided_rules.md D42: \"WO_001 (Pull 27.10.2026) and WO_002 (Pull 28.10.2026) -> week start 2026-10-30\"",
+      "status": "reviewed",
+      "open_question": "OQ-12 (row carries Week_Start + Week_Override_ID; TAB-09 table is not an RM-01 input)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "volumeWeek-008",
+      "description": "Week_Override: the rebooked Pull of 27.10. is NOT counted in its calendar week (Fri 23.10.-Thu 29.10.)",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "P1",
+            "Granularity": "set",
+            "Date": "2026-10-27",
+            "Session_ID": "SE_20261027",
+            "Exercise_Typed": "Seated Cable Row",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Week_Override_ID": "WO_001",
+            "Week_Start": "2026-10-30"
+          },
+          {
+            "Set_ID": "P2",
+            "Granularity": "set",
+            "Date": "2026-10-27",
+            "Session_ID": "SE_20261027",
+            "Exercise_Typed": "Seated Cable Row",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Week_Override_ID": "WO_001",
+            "Week_Start": "2026-10-30"
+          },
+          {
+            "Set_ID": "P3",
+            "Granularity": "set",
+            "Date": "2026-10-27",
+            "Session_ID": "SE_20261027",
+            "Exercise_Typed": "Seated Cable Row",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Week_Override_ID": "WO_001",
+            "Week_Start": "2026-10-30"
+          },
+          {
+            "Set_ID": "F1",
+            "Granularity": "set",
+            "Date": "2026-10-30",
+            "Session_ID": "SE_20261030",
+            "Exercise_Typed": "Kurzhantel-Seitheben hinter dem Körper",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "F2",
+            "Granularity": "set",
+            "Date": "2026-10-30",
+            "Session_ID": "SE_20261030",
+            "Exercise_Typed": "Kurzhantel-Seitheben hinter dem Körper",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-10-23",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup": {}
+      },
+      "source": "docs/webapp/02-data-model.md TAB-09: \"`volumeWeek` applies the override before date math\"; decided_rules.md D42: \"WO_001 (Pull 27.10.2026) and WO_002 (Pull 28.10.2026) -> week start 2026-10-30\"",
+      "status": "reviewed",
+      "open_question": "OQ-12",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "volumeWeek-009",
+      "description": "set_edit: set 3 corrected from RIR 2 to RIR 6 (S4 supersedes S3) -> only 2 hard sets",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "S1",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S2",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S3",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S4",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 6,
+            "Supersedes_ID": "S3"
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup": {
+          "Chest": 2,
+          "Triceps": 1,
+          "Front Delts": 1
+        }
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-01: \"rows superseded by a later `Supersedes_ID` row are ignored\"; 02-data-model.md: \"superseded rows are ignored by every reader\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "volumeWeek-010",
+      "description": "set_edit of the weight only: the corrected set is counted once, not twice (3 sets, not 4)",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "S1",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S2",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S3",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S4",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Supersedes_ID": "S3",
+            "Weight_Kg": 62.5
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup": {
+          "Chest": 3,
+          "Triceps": 1.5,
+          "Front Delts": 1.5
+        }
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-01: \"rows superseded by a later `Supersedes_ID` row are ignored\"; 02-data-model.md: \"superseded rows are ignored by every reader\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "volumeWeek-011",
+      "description": "Name without exact alias ('Maschine' contains 'chin') is listed as unmapped, never counted as Back/Biceps",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "U1",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Brustpresse (Chest Press Maschine)",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "U2",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Brustpresse (Chest Press Maschine)",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "U3",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Brustpresse (Chest Press Maschine)",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S1",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup": {
+          "Chest": 1,
+          "Triceps": 0.5,
+          "Front Delts": 0.5
+        },
+        "unmapped": [
+          "Brustpresse (Chest Press Maschine)"
+        ]
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-01: \"exact alias lookup only (no substring/first-keyword matching at runtime)\" ... \"unmapped -> listed (D19), never silent 0\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "volumeWeek-012",
+      "description": "Calves 9 sets in the week > cap.week.calves -> over-cap flag for Calves",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "A1",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "A2",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "A3",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "B1",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "B2",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "B3",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "C1",
+            "Granularity": "set",
+            "Date": "2026-11-11",
+            "Session_ID": "SE_20261111",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "C2",
+            "Granularity": "set",
+            "Date": "2026-11-11",
+            "Session_ID": "SE_20261111",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "C3",
+            "Granularity": "set",
+            "Date": "2026-11-11",
+            "Session_ID": "SE_20261111",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup": {
+          "Calves": 9
+        },
+        "flags_include": [
+          {
+            "type": "group_over_week_cap",
+            "group": "Calves",
+            "value": 9
+          }
+        ]
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-01: \"groups with a user cap (`RuleParams` row `cap.week.<group>`, calves = 8) are checked only `value <= cap`, no lower bound and no amber below 10\"; data/preferences.md: \"**Calves: max. 8 direkte Sätze/Woche** (Ausnahme vom Korridor 10–20; Unterschreitung von 10 ist gewollt, nicht auffüllen).\"",
+      "status": "reviewed",
+      "open_question": "OQ-12 (flag type name)",
+      "reviewed": "user, 09.11.2026 (D50-D61)",
+      "changed_after_review": "expected extended: flag type group_over_week_cap (D69c)"
+    },
+    {
+      "id": "volumeWeek-013",
+      "description": "Calves 4 sets: no lower bound -> no corridor flag and no cap flag for Calves",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "A1",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "A2",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "B1",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "B2",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup": {
+          "Calves": 4
+        },
+        "flags_exclude": [
+          {
+            "group": "Calves"
+          }
+        ]
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-01: \"groups with a user cap (`RuleParams` row `cap.week.<group>`, calves = 8) are checked only `value <= cap`, no lower bound and no amber below 10\"; data/preferences.md: \"**Calves: max. 8 direkte Sätze/Woche** (Ausnahme vom Korridor 10–20; Unterschreitung von 10 ist gewollt, nicht auffüllen).\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "volumeWeek-014",
+      "description": "Calves exactly 8 (= cap) -> no flag for Calves",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "A1",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "A2",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "A3",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "B1",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "B2",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "B3",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "C1",
+            "Granularity": "set",
+            "Date": "2026-11-11",
+            "Session_ID": "SE_20261111",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          },
+          {
+            "Set_ID": "C2",
+            "Granularity": "set",
+            "Date": "2026-11-11",
+            "Session_ID": "SE_20261111",
+            "Exercise_Typed": "Calf Raise",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 1
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup": {
+          "Calves": 8
+        },
+        "flags_exclude": [
+          {
+            "group": "Calves"
+          }
+        ]
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-01: \"groups with a user cap (`RuleParams` row `cap.week.<group>`, calves = 8) are checked only `value <= cap`, no lower bound and no amber below 10\"; data/preferences.md: \"**Calves: max. 8 direkte Sätze/Woche** (Ausnahme vom Korridor 10–20; Unterschreitung von 10 ist gewollt, nicht auffüllen).\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "volumeWeek-015",
+      "description": "Session cap: 12 hard Chest sets in one session > session.group_cap -> session flag",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "S1",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S2",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S3",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S4",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 4,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S5",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 5,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S6",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 6,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S7",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 7,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S8",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 8,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S9",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 9,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S10",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 10,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S11",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 11,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S12",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 12,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "bySession": {
+          "2026-11-07": {
+            "Chest": 12,
+            "Triceps": 6,
+            "Front Delts": 6
+          }
+        },
+        "flags_include": [
+          {
+            "type": "group_over_session_cap",
+            "group": "Chest",
+            "value": 12
+          }
+        ]
+      },
+      "source": "docs/coaching_rules.md Prinzip 2: \"max. **~11 fraktionale Sätze pro Muskelgruppe und Einheit**\" ; params session.group_cap",
+      "status": "reviewed",
+      "open_question": "OQ-12 (flag type name)",
+      "reviewed": "user, 09.11.2026 (D50-D61)",
+      "changed_after_review": "expected extended: flag type group_over_session_cap (D69c)"
+    },
+    {
+      "id": "volumeWeek-016",
+      "description": "Session cap boundary: exactly 11 Chest sets in one session -> no session flag",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "S1",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S2",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S3",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S4",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 4,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S5",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 5,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S6",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 6,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S7",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 7,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S8",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 8,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S9",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 9,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S10",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 10,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          },
+          {
+            "Set_ID": "S11",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Exercise_Typed": "Barbell Bench Press",
+            "Set_No": 11,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "bySession": {
+          "2026-11-07": {
+            "Chest": 11,
+            "Triceps": 5.5,
+            "Front Delts": 5.5
+          }
+        },
+        "flags_exclude": [
+          {
+            "type": "group_over_session_cap",
+            "group": "Chest"
+          }
+        ]
+      },
+      "source": "docs/coaching_rules.md Prinzip 2: \"max. **~11 fraktionale Sätze pro Muskelgruppe und Einheit**\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)",
+      "changed_after_review": "expected extended: session-cap flag exclusion (D69c)"
+    },
+    {
+      "id": "volumeWeek-017",
+      "description": "Completed week (asOf Fri 13.11.): Chest 9 < 10 -> week_out_of_corridor below; Back 21 > 20 -> above; Calves 4 (user cap) -> no corridor flag",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "Sben_0",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_1",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_2",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_3",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_4",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_5",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_6",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_7",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_8",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Ssea_0",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_1",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_2",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_3",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_4",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_5",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_6",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_7",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_8",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_9",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_10",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_11",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_12",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_13",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_14",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_15",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_16",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_17",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_18",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_19",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Ssea_20",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "Scal_0",
+            "Granularity": "set",
+            "Date": "2026-11-09",
+            "Session_ID": "SE_20261109",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_calf_raise"
+          },
+          {
+            "Set_ID": "Scal_1",
+            "Granularity": "set",
+            "Date": "2026-11-09",
+            "Session_ID": "SE_20261109",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_calf_raise"
+          },
+          {
+            "Set_ID": "Scal_2",
+            "Granularity": "set",
+            "Date": "2026-11-09",
+            "Session_ID": "SE_20261109",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_calf_raise"
+          },
+          {
+            "Set_ID": "Scal_3",
+            "Granularity": "set",
+            "Date": "2026-11-09",
+            "Session_ID": "SE_20261109",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_calf_raise"
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        },
+        "asOf": "2026-11-13"
+      },
+      "expected": {
+        "partial": false,
+        "flags_include": [
+          {
+            "type": "week_out_of_corridor",
+            "group": "Chest",
+            "bound": "below"
+          },
+          {
+            "type": "week_out_of_corridor",
+            "group": "Back",
+            "bound": "above"
+          }
+        ],
+        "flags_exclude": [
+          {
+            "type": "week_out_of_corridor",
+            "group": "Calves"
+          }
+        ]
+      },
+      "source": "docs/webapp/decided_rules.md D69: (d) corridor check uses 10-20 (12-16 target only), raised only for a completed week, running week gets `partial:true`; RM-01: calves are exempt from the corridor (upper cap only)",
+      "status": "reviewed",
+      "note": "written by Claude from D69, not yet coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "volumeWeek-018",
+      "description": "Boundaries of a completed week: Chest exactly 10 and Back exactly 20 -> no corridor flag for them",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "Sben_0",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_1",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_2",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_3",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_4",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_5",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_6",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_7",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_8",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_9",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "B0",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B1",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B2",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B3",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B4",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B5",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B6",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B7",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B8",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B9",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B10",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B11",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B12",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B13",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B14",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B15",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B16",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B17",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B18",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          },
+          {
+            "Set_ID": "B19",
+            "Granularity": "set",
+            "Date": "2026-11-08",
+            "Session_ID": "SE_20261108",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_seated_cable_row"
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        },
+        "asOf": "2026-11-13"
+      },
+      "expected": {
+        "partial": false,
+        "flags_exclude": [
+          {
+            "type": "week_out_of_corridor",
+            "group": "Chest"
+          },
+          {
+            "type": "week_out_of_corridor",
+            "group": "Back"
+          }
+        ]
+      },
+      "source": "docs/webapp/decided_rules.md D69: (d) corridor check uses 10-20 (12-16 target only), raised only for a completed week, running week gets `partial:true`",
+      "status": "reviewed",
+      "note": "written by Claude from D69, not yet coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "volumeWeek-019",
+      "description": "Running week (asOf Wed 11.11.): partial:true and no week_out_of_corridor flag although Chest is only 3",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "Sben_0",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_1",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_2",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        },
+        "asOf": "2026-11-11"
+      },
+      "expected": {
+        "partial": true,
+        "flags_exclude": [
+          {
+            "type": "week_out_of_corridor"
+          }
+        ]
+      },
+      "source": "docs/webapp/decided_rules.md D69: (d) corridor check uses 10-20 (12-16 target only), raised only for a completed week, running week gets `partial:true`",
+      "status": "reviewed",
+      "note": "written by Claude from D69, not yet coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "volumeWeek-020",
+      "description": "No asOf: week counts as running -> partial:true, no corridor flag",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "Sben_0",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_1",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_2",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "partial": true,
+        "flags_exclude": [
+          {
+            "type": "week_out_of_corridor"
+          }
+        ]
+      },
+      "source": "docs/webapp/decided_rules.md D69: (d) corridor check uses 10-20 (12-16 target only), raised only for a completed week, running week gets `partial:true`",
+      "status": "reviewed",
+      "note": "written by Claude from D69, not yet coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "volumeWeek-021",
+      "description": "asOf on the last day (Thu 12.11.): week not yet completed -> partial:true, no corridor flag",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "Sben_0",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_1",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "Sben_2",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        },
+        "asOf": "2026-11-12"
+      },
+      "expected": {
+        "partial": true,
+        "flags_exclude": [
+          {
+            "type": "week_out_of_corridor"
+          }
+        ]
+      },
+      "source": "docs/webapp/decided_rules.md D69: (d) corridor check uses 10-20 (12-16 target only), raised only for a completed week, running week gets `partial:true`",
+      "status": "reviewed",
+      "note": "written by Claude from D69, not yet coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "volumeWeek-022",
+      "description": "Resolution: Exercise_ID wins over the typed name; typed name resolved via aliasMap; unknown typed name is unmapped and not counted",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "S1",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_Typed": "Something Else",
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "S2",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_Typed": "  Seated  CABLE row "
+          },
+          {
+            "Set_ID": "S3",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_Typed": "Mystery Press"
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup_partial": {
+          "Chest": 1,
+          "Back": 1
+        },
+        "unmapped": [
+          "Mystery Press"
+        ]
+      },
+      "source": "docs/webapp/decided_rules.md D69: (b) resolve by `Exercise_ID`, `aliasMap` fallback for typed names",
+      "status": "reviewed",
+      "note": "written by Claude from D69, not yet coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "volumeWeek-023",
+      "description": "Supersedes chain: S1 superseded by S2 superseded by S3 -> only S3 counts (1 Chest set)",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "S1",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press"
+          },
+          {
+            "Set_ID": "S2",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press",
+            "Supersedes_ID": "S1"
+          },
+          {
+            "Set_ID": "S3",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_bench_press",
+            "Supersedes_ID": "S2"
+          }
+        ],
+        "aliasMap": {
+          "barbell bench press": "EX_bench_press",
+          "seated cable row": "EX_seated_cable_row",
+          "kurzhantel-seitheben hinter dem körper": "EX_db_lateral_raise",
+          "calf raise": "EX_calf_raise",
+          "chin-up": "EX_chin_up"
+        },
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup_partial": {
+          "Chest": 1
+        }
+      },
+      "source": "docs/webapp/decided_rules.md D69: (f) volumeWeek also ignores superseded rows",
+      "status": "reviewed",
+      "note": "written by Claude from D69, not yet coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "volumeWeek-024",
+      "description": "Session cap applies to core groups only (oracle): 12 Front Delts sets in one session -> no group_over_session_cap flag",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "O0",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O1",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O2",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O3",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 4,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O4",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 5,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O5",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 6,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O6",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 7,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O7",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 8,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O8",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 9,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O9",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 10,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O10",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 11,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O11",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 12,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          }
+        ],
+        "aliasMap": {},
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          },
+          "EX_ohp": {
+            "direct": [
+              "Front Delts"
+            ],
+            "indirect": [
+              "Side Delts",
+              "Triceps"
+            ],
+            "Equipment_Type": "barbell"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "core_groups": [
+            "Chest",
+            "Side Delts"
+          ]
+        }
+      },
+      "expected": {
+        "flags_exclude": [
+          {
+            "type": "group_over_session_cap"
+          }
+        ]
+      },
+      "source": "tools/training_tools.py volume(): g in CORE and v > SESSION_CAP; muscle_map.md: Front Delts kein eigenes Ziel",
+      "status": "reviewed",
+      "decision": "D75",
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "volumeWeek-025",
+      "description": "Without core_groups every group is checked (12 Front Delts sets -> flag)",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "O0",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O1",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 2,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O2",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 3,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O3",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 4,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O4",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 5,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O5",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 6,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O6",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 7,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O7",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 8,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O8",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 9,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O9",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 10,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O10",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 11,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          },
+          {
+            "Set_ID": "O11",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Session_ID": "SE_20261107",
+            "Set_No": 12,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 2,
+            "Exercise_ID": "EX_ohp"
+          }
+        ],
+        "aliasMap": {},
+        "exerciseMap": {
+          "EX_bench_press": {
+            "direct": [
+              "Chest"
+            ],
+            "indirect": [
+              "Triceps",
+              "Front Delts"
+            ],
+            "Equipment_Type": "barbell"
+          },
+          "EX_seated_cable_row": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Rear Delts",
+              "Biceps"
+            ],
+            "Equipment_Type": "cable"
+          },
+          "EX_db_lateral_raise": {
+            "direct": [
+              "Side Delts"
+            ],
+            "indirect": [],
+            "Equipment_Type": "dumbbell"
+          },
+          "EX_calf_raise": {
+            "direct": [
+              "Calves"
+            ],
+            "indirect": [],
+            "Equipment_Type": "machine"
+          },
+          "EX_chin_up": {
+            "direct": [
+              "Back"
+            ],
+            "indirect": [
+              "Biceps"
+            ],
+            "Equipment_Type": "bodyweight"
+          },
+          "EX_ohp": {
+            "direct": [
+              "Front Delts"
+            ],
+            "indirect": [
+              "Side Delts",
+              "Triceps"
+            ],
+            "Equipment_Type": "barbell"
+          }
+        },
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11
+        }
+      },
+      "expected": {
+        "flags_include": [
+          {
+            "type": "group_over_session_cap",
+            "group": "Front Delts",
+            "value": 12
+          }
+        ]
+      },
+      "source": "D69 default when the adapter passes no core list",
+      "status": "reviewed",
+      "decision": "D75",
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "volumeWeek-026",
+      "description": "Unmapped exercise is listed even when all its sets are soft (RIR > 4); matches Python volume()",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "U9",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Session_ID": "SE_20261106",
+            "Exercise_Typed": "Unbekannte Übung",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "RIR": 6
+          }
+        ],
+        "aliasMap": {},
+        "exerciseMap": {},
+        "weekStart": "2026-11-06",
+        "params": {
+          "hard_set.max_rir": 4,
+          "indirect.weight": 0.5,
+          "session.group_cap": 11,
+          "cap.week.calves": 8,
+          "corridor.target.min": 12,
+          "corridor.target.max": 16,
+          "corridor.ok.min": 10,
+          "corridor.ok.max": 20,
+          "core_groups": [
+            "Chest",
+            "Back",
+            "Side Delts",
+            "Rear Delts",
+            "Biceps",
+            "Triceps",
+            "Quads",
+            "Hamstrings",
+            "Glutes",
+            "Calves"
+          ]
+        }
+      },
+      "expected": {
+        "byGroup": {},
+        "unmapped": [
+          "Unbekannte Übung"
+        ]
+      },
+      "source": "code review high (fresh context), 09.11.2026",
+      "status": "reviewed",
+      "decision": "D78",
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed",
+      "reviewed": "user, 10.11.2026 (coach review of the D78 cases, \"Alle ok\")"
+    }
+  ]
+}

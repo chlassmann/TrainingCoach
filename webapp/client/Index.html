@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trainingscoach</title>
+<style>
+  /* "Plates": concrete grey, white cards, ink text, one IWF-plate yellow for the single primary action per step.
+     Selected = ink fill + white text + check mark (never colour alone). Condensed display face only for step titles and numerals. */
+  :root { --bg: #EDEEEF; --card: #FFFFFF; --card2: #F3F4F5; --ink: #101418; --mu: #47515A; --ln: #B9C0C6; --plate: #F5C400; --red: #B3261E; --amber: #8A5A00; --amber-bg: #FFF3CC;
+    --banner-bg: #FBE4E2; --field-bg: #FFFFFF; --plate-ink: #101418;
+    --ok: #1f7a3a; --warn: #8a6100; --bad: #aa3333; --info: #1a4fa0; --info-bg: #E8EEF8; --ok-bg: #E8F0E8;
+    --ctl-border: #6C757D; --focus: #1565C0; --danger-ink: #FFFFFF;
+    --btn-off-bg: #DADDE0; --btn-off-ink: #5C656D; --btn-off-border: #9AA3AB;
+    --chart-seg-a: #F3E4B5; --chart-seg-b: #BFE3C8;
+    --tc-grid: #DDDDDD; --tc-muted: #666666; --tc-target: #888888; --tc-accent: #0A6CD1;
+    --tc-font: 17px; --tc-btn-min: 44px; --tc-btn-primary: 60px;
+    --disp: Bahnschrift, "Roboto Condensed", "Arial Narrow", system-ui, sans-serif; }
+  /* E-8 Darstellung (D136/D146, per device in localStorage tc.display.v1): theme + font size + button size as CSS custom
+     properties on <html data-theme/data-size/data-buttons>. No blanket overrides — components read the vars.
+     The dark palette is contrast-checked >= 4.5:1 by tests/contrast_test.js. */
+  html[data-theme="dark"] { --bg:#10161c; --card:#1b242d; --card2:#232f3a; --ink:#f4f7fa; --mu:#c4ced7; --ln:#52606d; --plate:#ffd740; --red:#ff8a80; --amber:#ffd180; --amber-bg:#3d3217; --banner-bg:#4a1f1c; --field-bg:#1b242d; --plate-ink:#10161c;
+    --ok:#7ed491; --warn:#ffd180; --bad:#ff8a80; --info:#9ec3ff; --info-bg:#1c2b44; --ok-bg:#1d3226;
+    --ctl-border:#52606d; --focus:#9ec3ff; --danger-ink:#10161c;
+    --btn-off-bg:#2a3540; --btn-off-ink:#8b96a1; --btn-off-border:#52606d;
+    --chart-seg-a:#5a4a26; --chart-seg-b:#2e5238;
+    --tc-grid:#3a4652; --tc-muted:#c4ced7; --tc-target:#8b96a1; --tc-accent:#9ec3ff; color-scheme: dark; }
+  @media (prefers-color-scheme: dark) { html[data-theme="system"] { --bg:#10161c; --card:#1b242d; --card2:#232f3a; --ink:#f4f7fa; --mu:#c4ced7; --ln:#52606d; --plate:#ffd740; --red:#ff8a80; --amber:#ffd180; --amber-bg:#3d3217; --banner-bg:#4a1f1c; --field-bg:#1b242d; --plate-ink:#10161c;
+    --ok:#7ed491; --warn:#ffd180; --bad:#ff8a80; --info:#9ec3ff; --info-bg:#1c2b44; --ok-bg:#1d3226;
+    --ctl-border:#52606d; --focus:#9ec3ff; --danger-ink:#10161c;
+    --btn-off-bg:#2a3540; --btn-off-ink:#8b96a1; --btn-off-border:#52606d;
+    --chart-seg-a:#5a4a26; --chart-seg-b:#2e5238;
+    --tc-grid:#3a4652; --tc-muted:#c4ced7; --tc-target:#8b96a1; --tc-accent:#9ec3ff; color-scheme: dark; } }
+  html[data-size="s"] { --tc-font: 14px; }
+  html[data-size="m"] { --tc-font: 17px; }
+  html[data-size="l"] { --tc-font: 20px; }
+  html[data-size="xl"] { --tc-font: 23px; }
+  html[data-buttons="normal"] { --tc-btn-min: 44px; --tc-btn-primary: 60px; }
+  html[data-buttons="big"] { --tc-btn-min: 56px; --tc-btn-primary: 68px; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { font-family: system-ui, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 0 0 84px; font-size: var(--tc-font); line-height: 1.35; color: var(--ink); background: var(--bg); }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background: var(--card); border-bottom: 2px solid var(--ink); }
+  .brand { font-family: var(--disp); font-weight: 700; font-size: 18px; letter-spacing: .06em; text-transform: uppercase; }
+  #status { font-size: 14px; font-weight: 700; padding: 6px 10px; border-radius: 8px; background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber); }
+  #banners { padding: 0 12px; }
+  .banner { padding: 10px 12px; border-radius: 8px; margin: 8px 0 0; background: var(--banner-bg); border-left: 6px solid var(--red); }
+  .banner button { margin-left: 8px; }
+  main { padding: 12px; }
+  h1, h2, h3 { font-family: var(--disp); text-transform: uppercase; letter-spacing: .03em; margin: 0 0 8px; }
+  h3 { font-size: 22px; }
+  p { margin: 0 0 8px; }
+  button { font: inherit; font-size: var(--tc-font); padding: 10px 14px; margin: 4px 6px 4px 0; border-radius: 10px; border: 1.5px solid var(--ctl-border); background: var(--card); color: var(--ink); min-height: var(--tc-btn-min); cursor: pointer; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  /* one primary button per step: plate yellow, ink border, full width */
+  button.primary { display: block; width: 100%; min-height: var(--tc-btn-primary); margin: 14px 0 4px; font-family: var(--disp); font-size: 22px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+    background: var(--plate); color: var(--plate-ink); border: 2px solid var(--ink); border-radius: 14px; }
+  button.primary:disabled { background: var(--btn-off-bg); color: var(--btn-off-ink); border-color: var(--btn-off-border); opacity: 1; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chips button { flex: 1 1 auto; font-weight: 600; margin: 0; min-width: 56px; }
+  /* Selected state of toggle buttons (aria-pressed), used by safety.js and flow.js: ink fill, white text, check mark */
+  button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border: 2px solid var(--ink); font-weight: 700; }
+  button[aria-pressed="true"]::before { content: "\2713\00a0"; }
+  button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .muted, .hint { color: var(--mu); font-size: 14px; }
+  .tc-version-value { flex: 0 1 62%; max-width: 62%; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .78rem; line-height: 1.25; overflow-wrap: anywhere; }
+  .hint { margin: 10px 0 0; }
+  .link { background: none; border: 0; padding: 0 4px; text-decoration: underline; min-height: 44px; font-size: 16px; }
+  .panel > section, #safety-root, #shot-root, #screens-root { max-width: 640px; margin-left: auto; margin-right: auto; }
+  #safety-root { background: var(--card); border: 1px solid var(--ln); border-radius: 14px; padding: 14px; }
+  .ask { margin: 14px 0 0; } .ask-l { font-weight: 700; margin: 0 0 6px; }
+  .fld { width: 100%; min-height: 48px; font: inherit; padding: 0 10px; border: 1.5px solid var(--ctl-border); border-radius: 10px; background: var(--field-bg); color: var(--ink); margin: 8px 0 0; }
+  /* every form control follows the theme, also the ones styled inline by the client modules */
+  input, select, textarea { background: var(--field-bg); color: var(--ink); }
+  .nudge { background: var(--amber-bg); border-left: 6px solid var(--plate); border-radius: 8px; padding: 10px 12px; margin: 0 0 10px; }
+  /* signature: the step rail is a barbell, the plates fill as the steps are done */
+  .rail { list-style: none; display: flex; justify-content: space-between; margin: 0 4px 14px; padding: 0; position: relative; }
+  .rail::before { content: ""; position: absolute; left: 6%; right: 6%; top: 21px; height: 6px; background: var(--ink); border-radius: 3px; }
+  .rail li { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+  .rail .plate { width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-family: var(--disp); font-weight: 700; font-size: 22px; background: var(--bg); color: var(--ink); border: 3px solid var(--ink); }
+  .rail .done .plate { background: var(--plate); }
+  .rail .now .plate { background: var(--ink); color: var(--bg); box-shadow: 0 0 0 3px var(--plate); }
+  .rail .next .plate { color: var(--mu); border-color: var(--ctl-border); }
+  .rail .rl { font-size: 13px; font-weight: 700; }
+  .rail .next .rl { color: var(--mu); font-weight: 400; }
+  /* bottom tab bar */
+  #flow-nav { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--card); border-top: 2px solid var(--ink); z-index: 50; }
+  #flow-nav button { overflow: hidden; text-overflow: ellipsis; padding: 0 2px; margin: 0; min-height: 60px; border: 0; border-radius: 0; font-size: 15px; font-weight: 600; background: var(--card); border-top: 5px solid transparent; }
+  #flow-nav button[aria-current="page"] { background: var(--ink); color: var(--bg); border-top-color: var(--plate); font-weight: 700; }
+  body.running #flow-nav { display: none; } /* the runner owns the screen (its bottom sheet and Save/Finish must stay tappable) */
+  body.running { padding-bottom: 0; }
+  body.running #status { display: none; } /* D17: no connectivity header while training */
+  /* Körper form (TcShot DOM) */
+  .shot { background: var(--card); border: 1px solid var(--ln); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+  .shot h2 { font-size: 22px; }
+  .shot-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin: 10px 0; }
+  .shot-grid .grp { grid-column: 1 / -1; font-size: 17px; margin: 10px 0 0; padding-top: 8px; border-top: 1px solid var(--ln); }
+  .shot-grid label { display: block; font-size: 14px; color: var(--mu); margin-bottom: 3px; }
+  .shot-grid input { width: 100%; min-height: 52px; font: inherit; font-size: 20px; font-variant-numeric: tabular-nums; padding: 0 10px; border: 1.5px solid var(--ctl-border); border-radius: 10px; background: var(--field-bg); color: var(--ink); }
+  .shot-grid input.bad { border: 3px solid var(--red); }
+  .shot-grid input.flag { border: 3px solid var(--amber); }
+  #safety-root .chips + .chips { margin-top: 8px; }
+  .ferr { color: var(--red); font-weight: 700; font-size: 14px; margin-top: 3px; }
+  .shot .pruef { color: var(--amber); font-weight: 700; }
+  .shot-review { margin: 10px 0; }
+  .shot-date { font-weight: 700; margin: 10px 0 4px; }
+  .shot-item { border: 1.5px solid var(--ln); border-radius: 10px; padding: 8px 10px; margin: 6px 0; }
+  .shot-item.flag { border: 3px solid var(--amber); }
+  .shot-cand { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 16px; }
+  .shot-cand input { width: 24px; height: 24px; }
+  .shot-over { color: var(--amber); font-weight: 700; }
+  .shot-same { color: var(--mu); }
+  .shot-ok { min-height: 44px; font: inherit; margin-top: 4px; }
+  .shot-sub { color: var(--mu); font-size: 14px; margin: 8px 0; }
+  .shot-warn { background: var(--amber-bg); border-left: 6px solid var(--amber); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+  .shot-chip { display: inline-block; font-size: 14px; font-weight: 700; border: 1.5px solid var(--ink); border-radius: 999px; padding: 2px 10px; margin-bottom: 8px; }
+  .shot label:has(#shot-photo) { display: flex; align-items: center; gap: 10px; min-height: 48px; }
+  #shot-photo { width: 28px; height: 28px; }
+  #shot-msg { margin-top: 8px; }
+  pre { white-space: pre-wrap; font-size: 13px; background: var(--field-bg); border: 1px solid var(--ln); padding: 8px; border-radius: 6px; max-height: 40vh; overflow: auto; }
+  @media (max-width: 380px) { button.primary { font-size: 19px; } .shot-grid { grid-template-columns: 1fr; } #flow-nav button { font-size: 13px; } }
+  @media (prefers-reduced-motion: no-preference) { button { transition: background-color .12s; } }
+</style>
+</head>
+<body>
+<header class="top"><span class="brand">Trainingscoach</span><div id="status" role="status" hidden></div></header>
+<div id="banners"></div>
+
+<main>
+  <section id="tab-heute" class="panel" aria-label="Heute">
+    <div id="flow-rail"></div>
+    <div id="flow-nudge" class="nudge" hidden></div>
+    <button id="flow-back" class="link" type="button" hidden>&lsaquo; Vor dem Training ändern</button>
+    <div id="safety-root"></div>
+    <div id="runner-root" hidden></div>
+    <div id="bootstrapInfo" class="muted">Lade Plan ...</div>
+  </section>
+  <section id="tab-koerper" class="panel" aria-label="Körper" hidden>
+    <div id="shot-root"></div>
+    <div id="slot-koerper"></div>
+  </section>
+  <section id="tab-woche" class="panel" aria-label="Woche" hidden>
+    <div id="slot-woche"><div id="screens-root"></div></div>
+  </section>
+  <section id="tab-einst" class="panel" aria-label="Einstellungen" hidden>
+    <div id="slot-einst"></div>
+    <p><a id="devToggle" href="#dev" class="muted">Dev-Panel</a></p>
+    <div id="devPanel" hidden>
+      <h2>Testsätze (Entwickler)</h2>
+      <div class="muted">Counter: <span id="devCounter">0</span> · Session <span id="devSession"></span></div>
+      <button id="btnOne">Testsatz erfassen</button>
+      <button id="btnTwenty">Alle 20 Testsätze</button>
+      <button id="btnFlush">Jetzt senden</button>
+      <button id="btnReplay">Gleiche Op-IDs erneut senden (Replay)</button>
+      <button id="btnReset">Counter zurücksetzen</button>
+      <pre id="devLog"></pre>
+    </div>
+  </section>
+</main>
+
+<nav id="flow-nav" aria-label="Bereiche">
+  <button type="button" data-tab="heute" aria-current="page">Heute</button>
+  <button type="button" data-tab="koerper">Körper</button>
+  <button type="button" data-tab="woche">Woche</button>
+  <button type="button" data-tab="einst">Einstellungen</button>
+</nav>
+
+<?!= include_('js/rules') ?>
+<?!= include_('js/queue') ?>
+<?!= include_('js/picker') ?>
+<?!= include_('js/chart') ?>
+<?!= include_('js/settings') ?>
+<?!= include_('js/runner') ?>
+<?!= include_('js/screens') ?>
+<?!= include_('js/safety') ?>
+<?!= include_('js/shot') ?>
+<?!= include_('js/outlook') ?>
+<?!= include_('js/flow') ?>
+<script>
+(function () {
+  'use strict';
+  var BUILD_ID = '__BUILD_ID__';
+  var MIN_SCHEMA_V = 1; // lowest envelope schemaV this client understands (else CLIENT_STALE)
+  var CLIENT_SCHEMA_V = 1; // reported to the server in api_bootstrap
+  function isoToday() { var t = new Date(); return t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2); }
+  var TIMEOUT_MS = 25000;
+  var BOOT_KEY = 'tc.bootstrap.v1';
+  var DEV_COUNTER_KEY = 'tc.dev.counter';
+  var DEV_SENT_KEY = 'tc.dev.sent.v1';
+  var $ = function (id) { return document.getElementById(id); };
+  var flow = null; // TcFlow instance (screen flow), set below; canStart() asks it for gym and time
+  var lastBoot = null; // declared before the cached showBootstrap runs (an assignment further down once reset it to null)
+
+  function banner(id, text, withReload) {
+    var el = $('banner-' + id);
+    if (!el) { el = document.createElement('div'); el.id = 'banner-' + id; el.className = 'banner'; $('banners').appendChild(el); }
+    el.textContent = text;
+    if (withReload) {
+      var b = document.createElement('button');
+      b.textContent = 'Neu laden';
+      b.onclick = function () {
+        if (queue.pending() > 0) { b.textContent = 'Erst Warteschlange leeren (' + queue.pending() + ' offen)'; clearTimeout(b._t); b._t = setTimeout(function () { b.textContent = 'Neu laden'; }, 4000); return; } // no browser dialog: blocked in the sandbox iframe
+        location.reload();
+      };
+      el.appendChild(b);
+    }
+  }
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+  if (window.TcSettings && TcSettings.applyStored) TcSettings.applyStored(lsGet); // E-8 Darstellung (D136): apply the stored theme/size before first paint
+  function logDev(msg) { var p = $('devLog'); p.textContent = new Date().toLocaleTimeString('de-DE') + ' ' + msg + '\n' + p.textContent; }
+
+  var queue = TcQueue.create({
+    buildId: BUILD_ID,
+    minSchemaV: MIN_SCHEMA_V,
+    rulesHash: (Rules && Rules.RULES_HASH) || '',
+    onChange: renderStatus,
+    onStorageError: function () { banner('storage', 'Speicher voll oder gesperrt: Offline-Warteschlange nur im Arbeitsspeicher, nicht neu laden.', false); },
+    onClientStale: function () { banner('stale', 'Neue Version verfügbar. Offene Einträge bleiben erhalten.', true); },
+    onBuildMismatch: function () { banner('build', 'Der Server hat eine neuere Version. Bitte neu laden, sobald die Warteschlange leer ist.', true); },
+    onRulesHashChanged: function () { logDev('Regeln geändert, lade Bootstrap neu'); bootstrap(); },
+    onRejected: function (e) { banner('rej', 'Ein Eintrag wurde vom Server abgelehnt: ' + ((e.err && e.err.msg) || 'unbekannt') + ' (' + queue.rejected().length + ' insgesamt)', false); },
+    onError: function (e) { var s = $('status'); s.hidden = false; s.title = e.code + ': ' + e.msg; if (queue.pending() === 0) s.textContent = 'Senden fehlgeschlagen: ' + (e.msg || e.code); }
+  });
+
+  function renderStatus() {
+    var n = queue.pending();
+    $('status').hidden = n === 0; // a badge only while something is unsent (D17: no permanent connectivity header)
+    $('status').textContent = n === 1 ? '1 Eintrag noch nicht gesendet' : n + ' Einträge noch nicht gesendet';
+  }
+
+  /** Thin transport: google.script.run.api_batchWrite with a hard 25 s client timeout (FN-02). */
+  function transport(ops) {
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var timer = setTimeout(function () { if (!done) { done = true; reject(new Error('Zeitüberschreitung')); } }, TIMEOUT_MS);
+      google.script.run
+        .withSuccessHandler(function (env) { if (!done) { done = true; clearTimeout(timer); resolve(env); } })
+        .withFailureHandler(function (err) { if (!done) { done = true; clearTimeout(timer); reject(new Error((err && err.message) || 'Keine Verbindung')); } })
+        .api_batchWrite(ops, { buildId: BUILD_ID, schemaV: CLIENT_SCHEMA_V });
+    });
+  }
+  var auto = queue.startAutoFlush(transport);
+  window.addEventListener('online', function () { auto.kick(); });
+  setInterval(function () { if (queue.pending() > 0) auto.kick(); }, 30000);
+
+  function showBootstrap(env, cached) {
+    var d = env && env.data;
+    if (d) lastBoot = d;
+    if (!cached && d && d.serverBuildId && d.serverBuildId !== BUILD_ID) banner('build', 'Der Server hat eine neuere Version. Bitte neu laden, sobald die Warteschlange leer ist.', true);
+    $('bootstrapInfo').textContent = d ? ('Plan geladen' + (cached ? ' (Zwischenspeicher, wird geprüft)' : '') + ' · Stand ' + (env.serverTs || '?')) : 'Kein Plan verfügbar';
+    if (d && flow) flow.onBootstrap(); // fresher gym list and plan inputs
+  }
+  function bootstrap() {
+    google.script.run
+      .withSuccessHandler(function (env) {
+        if (env && env.ok) { lsSet(BOOT_KEY, JSON.stringify(env)); showBootstrap(env, false); }
+        else if (env && env.err && env.err.code === 'CLIENT_STALE') { // never reload automatically: a non-empty queue must survive; the banner button reloads on demand
+          banner('stale', 'Neue Version verfügbar. Offene Einträge bleiben erhalten.', true);
+          $('bootstrapInfo').textContent = 'App veraltet, bitte neu laden.';
+        } else $('bootstrapInfo').textContent = 'Plan konnte nicht geladen werden: ' + ((env && env.err && env.err.msg) || 'Fehler');
+      })
+      .withFailureHandler(function () { $('bootstrapInfo').textContent += ' · offline, Zwischenspeicher aktiv'; })
+      .api_bootstrap(isoToday(), { buildId: BUILD_ID, schemaV: CLIENT_SCHEMA_V });
+  }
+  var cachedRaw = lsGet(BOOT_KEY);
+  if (cachedRaw) { try { showBootstrap(JSON.parse(cachedRaw), true); } catch (e) { /* ignore corrupt cache */ } }
+  function call(fn) {
+    var args = Array.prototype.slice.call(arguments, 1).concat([{ buildId: BUILD_ID, schemaV: CLIENT_SCHEMA_V }]);
+    return new Promise(function (resolve, reject) {
+      var r = google.script.run.withSuccessHandler(resolve).withFailureHandler(function (e) { reject(new Error((e && e.message) || 'Keine Verbindung')); });
+      r[fn].apply(r, args);
+    });
+  }
+  bootstrap();
+  renderStatus();
+  /** Single start gate (D7), fails closed: needs today's readiness/safety result and no red flag / warning sign. Consulted by runner.start() itself, so no entry path bypasses it. */
+  /** @param {{active?:boolean}} [o] active = a session is running: only readiness/safety apply, gym and time gate STARTING only */
+  function canStart(o) {
+    var g = window.TcSafety && TcSafety.getState && TcSafety.getState();
+    if (!g || g.date !== isoToday()) return { ok: false, msg: 'Bitte zuerst unter „Vor dem Training“ Schlaf und Frische angeben.' };
+    if (g.blocked) return { ok: false, msg: 'Training gesperrt: Sicherheitsfragen abschließen bzw. ärztlich abklären lassen.' };
+    if (flow && !(o && o.active)) { var fg = flow.gate(); if (!fg.ok) return fg; } // gym and time are answered before the plan shows or starts
+    return { ok: true, msg: '' };
+  }
+  var deep = JSON.parse('<?!= typeof deep === "undefined" ? "{}" : deep ?>'); window.TC_DEEP = deep; // ?tab=woche&view=tabelle&period=4w (validated server-side)
+  try { // the flow first: it hands the other modules their hooks (tab bar, gym/time chips, validation, step changes)
+    flow = TcFlow.init({ call: call, $: $, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, bootstrap: function () { return lastBoot; },
+      runner: function () { return window.TcRunner; }, safety: function () { return window.TcSafety; }, screens: function () { return window.TcScreens; } });
+  } catch (e) { flow = null; banner('init-flow', 'Navigation konnte nicht starten: ' + e.message, false); }
+  [['TcRunner', 'runner'], ['TcScreens', 'screens'], ['TcSafety', 'safety'], ['TcShot', 'shot']].forEach(function (m) {
+    try {
+      var mod = window[m[0]];
+      var ctx = { queue: queue, kick: function () { return auto.kick(); }, $: $, banner: banner, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, call: call, deep: window.TC_DEEP, canStart: canStart, safetyOwnsReadiness: true, shotOwnsBody: true, safetyState: function () { return window.TcSafety && TcSafety.getState ? TcSafety.getState() : null; }, checkText: function (t) { return window.TcSafety && TcSafety.checkText ? TcSafety.checkText(t) : { blocked: false, lines: [] }; }, bootstrap: function () { return lastBoot; }, root: $(m[1] + '-root') };
+      if (flow && flow.hooks[m[1]]) Object.assign(ctx, flow.hooks[m[1]]);
+      if (mod && mod.init) mod.init(ctx);
+    } catch (e) { banner('init-' + m[1], 'Modul ' + m[1] + ' konnte nicht starten: ' + e.message, false); }
+  });
+  if (flow) flow.start(); // nav, background plan preload, first screen
+  if (flow && deep.tab) flow.go(deep.tab);
+  if (queue.pending() > 0) auto.kick();
+
+  // ---- dev panel (?page=dev; the server passes `page` to the template, the hash #dev also works) ----
+  var page = '<?!= typeof page === "undefined" ? "" : String(page).replace(/[^a-z]/g, "") ?>';
+  function initDev() {
+    $('devPanel').hidden = false;
+    var iso = isoToday();
+    var sessionId = 'DEV-' + iso;
+    $('devToggle').hidden = true;
+    $('devSession').textContent = sessionId;
+    var counter = function () { return parseInt(lsGet(DEV_COUNTER_KEY) || '0', 10) || 0; };
+    var sent = function () { try { return JSON.parse(lsGet(DEV_SENT_KEY) || '[]'); } catch (e) { return []; } };
+    var showCounter = function () { $('devCounter').textContent = String(counter()); };
+    var addOne = function () {
+      var n = counter() + 1;
+      var op = queue.enqueue('set_log', { sessionId: sessionId, slotId: 'DEV-SLOT', date: iso, setNo: n, exerciseId: 'DEV-EX', exerciseOrder: 1, role: 'work', weightRaw: String(50 + (n % 5) * 2.5).replace('.', ','), reps: 8 + (n % 3), rir: 2 });
+      lsSet(DEV_COUNTER_KEY, String(n));
+      var list = sent(); list.push(op); lsSet(DEV_SENT_KEY, JSON.stringify(list));
+      showCounter(); logDev('Satz ' + n + ' eingereiht, op ' + op.opId.slice(0, 8));
+    };
+    $('btnOne').onclick = function () { addOne(); auto.kick(); };
+    $('btnTwenty').onclick = function () { for (var i = 0; i < 20; i++) addOne(); logDev('20 Sätze eingereiht (nicht gesendet, falls offline)'); auto.kick(); };
+    $('btnFlush').onclick = function () { auto.kick().then(function (r) { logDev('Senden: ' + JSON.stringify(r)); }); };
+    $('btnReplay').onclick = function () {
+      var list = sent(); var added = queue.replay(list);
+      logDev('Replay: ' + list.length + ' Op-IDs, ' + added + ' neu eingereiht'); auto.kick().then(function (r) { logDev('Senden: ' + JSON.stringify(r)); });
+    };
+    $('btnReset').onclick = function () { lsSet(DEV_COUNTER_KEY, '0'); lsSet(DEV_SENT_KEY, '[]'); showCounter(); };
+    showCounter();
+  }
+  $('devToggle').onclick = function (ev) { ev.preventDefault(); initDev(); };
+  if (page === 'dev' || location.hash === '#dev' || /[?&]page=dev/.test(location.search)) initDev();
+})();
+</script>
+</body>
+</html>
