@@ -12,8 +12,8 @@ android {
         applicationId = "com.trainingcoach.healthsync"
         minSdk = 29 // Health Connect requires Android 10+
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 1
+        versionName = "1.0"
     }
 
     buildTypes {
@@ -58,8 +58,4 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
-
-    // Local unit tests (src/test): JUnit + a JVM org.json so OpsMapper (org.json.JSONObject) runs off-device
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")
 }

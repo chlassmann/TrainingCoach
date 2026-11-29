@@ -4,22 +4,14 @@ import android.app.Application
 import androidx.health.connect.client.HealthConnectClient
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.trainingcoach.healthsync.SyncPrefs.clearOverrides
-import com.trainingcoach.healthsync.SyncPrefs.historyDays
 import com.trainingcoach.healthsync.SyncPrefs.lastStatus
 import com.trainingcoach.healthsync.SyncPrefs.lastSyncIso
 import com.trainingcoach.healthsync.SyncPrefs.measuresJson
-import com.trainingcoach.healthsync.SyncPrefs.overrides
-import com.trainingcoach.healthsync.SyncPrefs.periodDays
 import com.trainingcoach.healthsync.SyncPrefs.saveConfig
 import com.trainingcoach.healthsync.SyncPrefs.saveMeasures
-import com.trainingcoach.healthsync.SyncPrefs.saveSyncConfig
 import com.trainingcoach.healthsync.SyncPrefs.secret
 import com.trainingcoach.healthsync.SyncPrefs.serverUrl
 import com.trainingcoach.healthsync.SyncPrefs.setStatus
-import com.trainingcoach.healthsync.SyncPrefs.setOverride
-import com.trainingcoach.healthsync.SyncPrefs.syncTime
-import com.trainingcoach.healthsync.SyncPrefs.autoSyncEnabled
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -29,8 +21,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
 
 data class MainUiState(
     val serverUrl: String = "",
@@ -41,10 +31,6 @@ data class MainUiState(
     val isLoaded: Boolean = false,
     val previewDays: List<DayData> = emptyList(),
     val isPreviewLoading: Boolean = false,
-    val syncTime: String = SyncPrefs.DEFAULT_SYNC_TIME,
-    val autoSyncEnabled: Boolean = true,
-    val periodDays: Int = SyncPrefs.DEFAULT_PERIOD_DAYS,
-    val historyDays: Int = SyncPrefs.HISTORY_UNLIMITED,
 )
 
 private data class ConfigState(
@@ -52,16 +38,11 @@ private data class ConfigState(
     val secret: String,
     val measures: String,
     val lastSync: String,
-    val status: String,
-    val syncTime: String,
-    val autoSync: Boolean,
-    val periodDays: Int,
-    val historyDays: Int,
+    val status: String
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val ctx = application.applicationContext
-    private val zone: ZoneId = ZoneId.systemDefault()
 
     private val _permissionsGranted = MutableStateFlow<Boolean?>(null)
     val permissionsGranted: StateFlow<Boolean?> = _permissionsGranted.asStateFlow()
@@ -74,24 +55,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ctx.secret,
         ctx.measuresJson,
         ctx.lastSyncIso,
-        ctx.lastStatus,
-        ctx.syncTime,
-        ctx.autoSyncEnabled,
-        ctx.periodDays,
-        ctx.historyDays
-    ) { values ->
-        @Suppress("UNCHECKED_CAST")
-        ConfigState(
-            url = values[0] as String,
-            secret = values[1] as String,
-            measures = values[2] as String,
-            lastSync = values[3] as String,
-            status = values[4] as String,
-            syncTime = values[5] as String,
-            autoSync = values[6] as Boolean,
-            periodDays = values[7] as Int,
-            historyDays = values[8] as Int
-        )
+        ctx.lastStatus
+    ) { url, secret, measures, lastSync, status ->
+        ConfigState(url, secret, measures, lastSync, status)
     }
 
     val uiState: StateFlow<MainUiState> = combine(
@@ -107,11 +73,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             status = config.status,
             isLoaded = true,
             previewDays = previewDays,
-            isPreviewLoading = isPreviewLoading,
-            syncTime = config.syncTime,
-            autoSyncEnabled = config.autoSync,
-            periodDays = config.periodDays,
-            historyDays = config.historyDays
+            isPreviewLoading = isPreviewLoading
         )
     }.stateIn(
         scope = viewModelScope,
@@ -130,6 +92,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val granted = client.permissionController.getGrantedPermissions()
                 val isGranted = SyncWorker.REQUIRED_PERMISSIONS.all { it in granted }
                 _permissionsGranted.value = isGranted
+                if (isGranted) {
+                    loadPreview()
+                }
             } catch (e: Exception) {
                 _permissionsGranted.value = false
             }
@@ -139,26 +104,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onPermissionsResult(grantedPermissions: Set<String>) {
         val isGranted = SyncWorker.REQUIRED_PERMISSIONS.all { it in grantedPermissions }
         _permissionsGranted.value = isGranted
+        if (isGranted) {
+            loadPreview()
+        }
     }
 
-    /**
-     * Loads the table history from Health Connect (historyDays, 0 = unlimited) and merges the manual edits on top.
-     * Button-driven: with an unlimited history the read can take a while, so it must not run on every app start.
-     * Days without any Health Connect value are dropped (no empty table columns); today stays for the measures.
-     */
     fun loadPreview() {
         viewModelScope.launch {
             _isPreviewLoading.value = true
             try {
-                val hist = ctx.historyDays.first()
-                // Health Connect standard history read limit is 30 days without PERMISSION_READ_HEALTH_DATA_HISTORY
-                val daysBack = if (hist > 0) hist.coerceAtMost(30).toLong() else 14L
-                val since = LocalDate.now(zone).minusDays(daysBack).atStartOfDay(zone).toInstant()
-                val today = LocalDate.now(zone)
-                val overrides = ctx.overrides()
-                val days = HealthRepository(ctx).readDays(since, Instant.now())
-                    .filter { it.hasData() || overrides.containsKey(it.date) || it.date == today }
-                _previewDays.value = OpsMapper.applyOverrides(days, overrides)
+                val now = Instant.now()
+                val lastSync = ctx.lastSyncIso.first().ifBlank { null }?.let {
+                    runCatching { Instant.parse(it) }.getOrNull()
+                }
+                val since = listOfNotNull(lastSync, now.minusSeconds(14L * 24 * 3600)).min()
+                val days = HealthRepository(ctx).readDays(since, now)
+                _previewDays.value = days
             } catch (e: Exception) {
                 _previewDays.value = emptyList()
             } finally {
@@ -170,51 +131,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveConfig(url: String, secret: String) {
         viewModelScope.launch {
             ctx.saveConfig(url, secret)
-            TrainingCoachWidgetProvider.updateAllWidgets(ctx)
             ctx.setStatus("Konfiguration gespeichert.")
         }
     }
 
-    /** Settings: automatism, transfer period, table history; re-arms the daily alarm with the new time. */
-    fun saveSyncConfig(syncTime: String, autoSyncEnabled: Boolean, periodDays: Int, historyDays: Int) {
-        viewModelScope.launch {
-            ctx.saveSyncConfig(syncTime, autoSyncEnabled, periodDays, historyDays)
-            SyncScheduler.scheduleSync(ctx)
-            ctx.setStatus(
-                if (autoSyncEnabled) "Auto-Sync täglich um $syncTime, Zeitraum: ${periodText(periodDays)}."
-                else "Auto-Sync aus; Übertragung nur per „Jetzt syncen“ (Zeitraum: ${periodText(periodDays)})."
-            )
-        }
-    }
-
-    private fun periodText(periodDays: Int): String =
-        if (periodDays == 1) "gestern + heute" else if (periodDays == 0) "unbegrenzt" else "letzte $periodDays Tag(e)"
-
-    /** Manual circumferences (cm), committed only by the OK button of the main screen; empty strings are dropped. */
+    /** Manual circumferences (cm), empty strings are dropped; saved as JSON and sent with today's day on the next sync. */
     fun saveMeasures(waist: String, chest: String, arm: String, thigh: String) {
         viewModelScope.launch {
             val m = listOf("waist" to waist, "chest" to chest, "arm" to arm, "thigh" to thigh)
                 .mapNotNull { (k, v) -> v.trim().toDoubleOrNull()?.let { k to it } }
                 .toMap()
             ctx.saveMeasures(m)
-            ctx.setStatus(if (m.isEmpty()) "Maße geleert." else "Maße mit OK übernommen (werden heute gesendet).")
-        }
-    }
-
-    /** One manual table edit: sets (value) or clears (null) the override and refreshes the preview without re-reading Health Connect. */
-    fun setOverride(date: LocalDate, field: String, value: Double?) {
-        viewModelScope.launch {
-            ctx.setOverride(date, field, value)
-            _previewDays.value = OpsMapper.applyOverrides(_previewDays.value, ctx.overrides())
-        }
-    }
-
-    /** Resets all manual table overrides and reloads raw Health Connect values. */
-    fun clearOverrides() {
-        viewModelScope.launch {
-            ctx.clearOverrides()
+            ctx.setStatus(if (m.isEmpty()) "Maße geleert." else "Maße gespeichert (werden heute gesendet).")
             loadPreview()
-            ctx.setStatus("Alle manuellen Tabellen-Anpassungen zurückgesetzt.")
         }
     }
 }
