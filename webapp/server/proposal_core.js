@@ -69,8 +69,6 @@ var ProposalCore = (function () {
     if (supersedes) {
       (ctx.preferences || []).forEach(function (/** @type {any} */ p) { if (String(p.Rule_ID) === supersedes) old = p; });
       if (!old) return err('VALIDATION', 'Regel: die zu ersetzende Regel ' + safeText(supersedes, 40) + ' existiert nicht.');
-      // review step 0 finding 6: only an ACTIVE row may be superseded (an inactive/already superseded rule must not be superseded again)
-      // bool cells read back as boolean true from the live sheet, so use the codebase-wide truthy rule (same as plan_core/agents_core/llm_core/Api_isTrue_)
       if (!isTrue_(old.Active)) return err('VALIDATION', 'Regel: die zu ersetzende Regel ' + safeText(supersedes, 40) + ' ist nicht aktiv (Active=' + safeText(old.Active, 10) + ').');
     }
     var id = newId(ctx, 'PR');
@@ -119,7 +117,6 @@ var ProposalCore = (function () {
       if (edits[k]) return err('VALIDATION', 'Änderung ' + (i + 1) + ': dieselbe Zeile doppelt.');
       edits[k] = { before: cur ? cur.row : null, after: null, isNew: !cur, base: { Week_Start: c.weekStart, Session_Type: c.sessionType, Muscle: c.muscle, target: target } };
     }
-    // Week-sum check ONLY over the (week, muscle) pairs this proposal touches (review step 0 finding 2: one over-limit week must not block unrelated proposals).
     /** @type {Record<string, boolean>} */ var touched = {};
     Object.keys(edits).forEach(function (k2) { var b = edits[k2].base; touched[b.Week_Start + '|' + b.Muscle] = true; });
     for (var wk in touched) {
@@ -141,11 +138,21 @@ var ProposalCore = (function () {
     return { writes: writes, changes: changes };
   }
 
+  /** @param {any} payload @param {any} ctx @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}} */
+  function applyFinding(payload, ctx, req, proposalId) {
+    var sc = payload && payload.suggested_change;
+    var t = sc && typeof sc === 'object' ? String(sc.type) : 'none';
+    if (t === 'none' || t === 'calibration_note') return { writes: [], changes: [] };
+    if (t === 'horizon_adjust') return applyHorizon(sc.changes, ctx, req, proposalId);
+    if (t === 'preference') return applyPreference(sc.rule, ctx, req, proposalId);
+    return err('VALIDATION', 'Unbekannte Änderungsart im Befund.');
+  }
+
   /**
-   * D151 exercise mapping confirm: the unmapped Exercises row becomes Mapping_Status 'mapped' with the candidate as Mapping_Candidate,
-   * plus one ExerciseAlias row (dedup by normalized Alias_Norm). All-or-nothing; re-validated at accept time (never trusts the stored draft).
+   * D151 / D160 exercise alias apply: the unmapped Exercises row becomes Mapping_Status 'mapped' with the candidate as Mapping_Candidate,
+   * or if the exercise does not exist yet (plan-invented id), creates it directly mapped. Plus one ExerciseAlias row (dedup by normalized Alias_Norm).
    * @param {any} payload {exerciseId, candidateId, alias}
-   * @param {any} ctx needs exercises (full tab read) and aliases (ExerciseAlias rows)
+   * @param {any} ctx needs exercises and aliases
    * @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}}
    */
   function applyExerciseAlias(payload, ctx, req, proposalId) {
@@ -154,7 +161,7 @@ var ProposalCore = (function () {
     if (!exerciseId || !candidateId) return err('APPLY_UNAVAILABLE', 'Dieser Vorschlag enthält keine Zuordnung (Übung/Ziel fehlen).');
     if (exerciseId === candidateId) return err('VALIDATION', 'Zuordnung: Übung und Ziel sind identisch.');
     var alias = safeText(payload && payload.alias, 100) || exerciseId;
-    if (/^[=+\-@]/.test(alias)) return err('VALIDATION', 'Zuordnung: Alias enthält ein unzulässiges Zeichen am Anfang.');
+    if (/^[=+@-]/.test(alias)) return err('VALIDATION', 'Zuordnung: Alias enthält ein unzulässiges Zeichen am Anfang.');
     /** @type {Record<string, any>} */ var exById = {};
     (ctx.exercises || []).forEach(function (/** @type {any} */ r) { exById[String(r.Exercise_ID)] = r; });
     var ex = exById[exerciseId];
@@ -166,9 +173,7 @@ var ProposalCore = (function () {
     /** @type {any[]} */ var changes = [];
     /** @type {any} */ var after;
     if (!ex) {
-      if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(exerciseId)) return err('VALIDATION', 'Zuordnung: Übungs-ID ungültig (kein führendes Formelzeichen, max. 64 Zeichen).'); // P21, same rule as applyDailyPlan
-      // D160: the plan invented an id that never got an Exercises row (unmapped_exercise warning) — create it now, directly mapped.
-      // The id itself stays the readable name (EX_kurzhantel_... -> "kurzhantel ..."), Typed_As keeps the plan-side id for later lookups.
+      if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(exerciseId)) return err('VALIDATION', 'Zuordnung: Übungs-ID ungültig (kein führendes Formelzeichen, max. 64 Zeichen).');
       after = { Exercise_ID: exerciseId, Name_Canonical: safeText(idToName(exerciseId), 64), Name_DE: safeText(idToName(exerciseId), 64), Typed_As: safeText(exerciseId, 64),
         Mapping_Status: 'mapped', Mapping_Candidate: candidateId, Created_At: String(req.nowIso || '').slice(0, 10), Created_By: 'user', Rev: 1 };
       writes.push({ tab: 'Exercises', mode: 'append', row: after });
@@ -189,22 +194,10 @@ var ProposalCore = (function () {
     return { writes: writes, changes: changes };
   }
 
-  /** @param {any} payload @param {any} ctx @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}} */
-  function applyFinding(payload, ctx, req, proposalId) {
-    var sc = payload && payload.suggested_change;
-    var t = sc && typeof sc === 'object' ? String(sc.type) : 'none';
-    if (t === 'none' || t === 'calibration_note') return { writes: [], changes: [] }; // acknowledged, nothing to write (calibration is information, never progression input)
-    if (t === 'horizon_adjust') return applyHorizon(sc.changes, ctx, req, proposalId);
-    if (t === 'preference') return applyPreference(sc.rule, ctx, req, proposalId);
-    return err('VALIDATION', 'Unbekannte Änderungsart im Befund.');
-  }
-
   /**
-   * D-plan apply: "Tagesplan übernehmen" writes the proposed session as a dated PlanSessions template (same Date), so the next planDay/bootstrap for
-   * that date picks exactly this plan (pickTemplate prefers the newest Date). Rows are re-validated against the catalogue: an unmapped exercise is
-   * refused here (the user must assign it first — see applyExerciseAlias).
-   * @param {any} payload daily_plan payload {sessions:[{date,type,gym,rows:[{exercise_id,sets,reps,target_rir,rest_s,superset_with,role,note}]}]}
-   * @param {any} ctx needs exercises (full tab) and newId @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}}
+   * D-plan apply: "Tagesplan übernehmen" writes the proposed session as a dated PlanSessions template (same Date).
+   * @param {any} payload daily_plan payload
+   * @param {any} ctx @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}}
    */
   function applyDailyPlan(payload, ctx, req, proposalId) {
     var s = payload && Array.isArray(payload.sessions) ? payload.sessions[0] : null;
@@ -218,7 +211,7 @@ var ProposalCore = (function () {
     for (var i = 0; i < s.rows.length; i++) {
       var r = s.rows[i];
       var exId = String(r.exercise_id || '').trim();
-      if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(exId)) return err('VALIDATION', 'Tagesplan: ungültige Übungs-ID in Zeile ' + (i + 1) + '.'); // P21: kein führendes Formelzeichen; plan-seitige IDs dürfen Umlaute tragen (EX_...körper)
+      if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(exId)) return err('VALIDATION', 'Tagesplan: ungültige Übungs-ID in Zeile ' + (i + 1) + '.');
       var ex = cat[exId];
       if (!ex) return err('VALIDATION', 'Tagesplan: Übung ' + exId + ' ist nicht im Katalog.');
       if (String(ex.Mapping_Status || '') !== 'mapped') return err('VALIDATION', 'Tagesplan: Übung ' + (ex.Name_DE || ex.Name_Canonical || exId) + ' ist noch nicht zugeordnet — bitte zuerst zuordnen.');
@@ -240,8 +233,7 @@ var ProposalCore = (function () {
   }
 
   /**
-   * Crash replay: rebuild the write steps from the ChangeLog rows this proposal already produced (After_Json = the exact after-state the first
-   * attempt computed). The payload is NOT applied again: a delta edit would double-apply and a Rev bump would bump twice (review step 0 finding 3).
+   * Crash replay: rebuild the write steps from the ChangeLog rows this proposal already produced.
    * @param {any[]} prior ChangeLog rows with Source 'proposal' and this Proposal_ID @returns {Write[]}
    */
   function replayWrites(prior) {
@@ -251,7 +243,7 @@ var ProposalCore = (function () {
       if (!r || typeof r !== 'object') return;
       if (c.Entity === 'horizon') out.push({ tab: 'HorizonTargets', mode: String(c.Action) === 'create' ? 'append' : 'update', keyCol: 'Week_Start|Session_Type|Muscle', row: r });
       else if (c.Entity === 'preference') out.push({ tab: 'Preferences', mode: String(c.Action) === 'create' ? 'append' : 'update', keyCol: 'Rule_ID', row: r });
-      else if (c.Entity === 'exercise') out.push({ tab: 'Exercises', mode: 'update', keyCol: 'Exercise_ID', row: r });
+      else if (c.Entity === 'exercise') out.push({ tab: 'Exercises', mode: String(c.Action) === 'create' ? 'append' : 'update', keyCol: 'Exercise_ID', row: r });
       else if (c.Entity === 'exercise_alias') out.push({ tab: 'ExerciseAlias', mode: 'append', row: r });
       else if (c.Entity === 'plan' && r && Array.isArray(r.rows)) r.rows.forEach(function (/** @type {any} */ pr) { out.push({ tab: 'PlanSessions', mode: 'append', row: pr }); });
     });
@@ -261,7 +253,7 @@ var ProposalCore = (function () {
   /**
    * @param {any} row Proposals row (object, strings) or null
    * @param {{decision:string, baseRev:any, nowIso:string}} req
-   * @param {{preferences?:any[], horizonTargets?:any[], changeLog?:any[], validMuscles?:string[], caps?:Record<string,number>, params?:any, newId:(prefix:string)=>string}} ctx
+   * @param {any} ctx
    * @returns {{err:{code:string,msg:string}}|{duplicate:true, status:string}|{ok:true, next:any, writes:Write[], changes:any[], bumpVersion:boolean}}
    */
   function decide(row, req, ctx) {
@@ -272,18 +264,17 @@ var ProposalCore = (function () {
     var cur = String(row.Status);
     var want = status;
     if (kind === 'principle_logic' && req.decision === 'accept') want = 'accepted_needs_release';
-    if (cur === want || (cur === 'accepted_needs_release' && req.decision === 'accept')) return { duplicate: true, status: cur }; // replay of the same decision (lost response): acked, no second apply
+    if (cur === want || (cur === 'accepted_needs_release' && req.decision === 'accept')) return { duplicate: true, status: cur };
     if (cur !== 'pending' && cur !== 'deferred') return err('CONFLICT', 'Dieser Vorschlag wurde bereits entschieden (' + cur + ').');
     var baseRev = typeof req.baseRev === 'number' ? req.baseRev : (typeof req.baseRev === 'string' && /^\d+$/.test(req.baseRev) ? Number(req.baseRev) : NaN);
     if (!Number.isInteger(baseRev)) return err('VALIDATION', 'baseRev fehlt oder ist ungültig.');
     if (baseRev !== revOf(row.Rev)) return err('STALE_REV', 'Der Vorschlag wurde inzwischen geändert. Bitte neu laden.');
     /** @type {Write[]} */ var writes = [];
     /** @type {any[]} */ var changes = [];
-    /** @type {any[]} */ var prior = []; // ChangeLog rows this proposal already produced (crash replay, finding 3)
+    /** @type {any[]} */ var prior = [];
     if (req.decision === 'accept') {
       /** @type {any} */ var v; try { v = JSON.parse(String(row.Validation_Json || '{}')); } catch { v = null; }
       if (v && v.passed === false) return err('VALIDATION', 'Der Vorschlag hat die Prüfung nicht bestanden und lässt sich nicht übernehmen.');
-      // review step 0 finding 1: a reviewer reject / offered=false must be enforced HERE, not only by hiding the inbox button
       var rv = v && typeof v === 'object' ? v.review : null;
       if (rv && (String(rv.verdict) === 'reject' || rv.offered === false)) return err('VALIDATION', 'Die Prüfung hat den Vorschlag abgelehnt und nicht zur Übernahme freigegeben.');
       /** @type {any} */ var payload;
@@ -291,13 +282,13 @@ var ProposalCore = (function () {
       var id = String(row.Proposal_ID);
       prior = (ctx.changeLog || []).filter(function (/** @type {any} */ r) { return String(r.Proposal_ID) === id && String(r.Source) === 'proposal'; });
       /** @type {any} */ var plan;
-      if (prior.length) plan = { writes: replayWrites(prior), changes: [] }; // crash replay: ChangeLog rows exist, the apply already ran once
+      if (prior.length) plan = { writes: replayWrites(prior), changes: [] };
       else if (kind === 'preference') plan = applyPreference(payload.rule, ctx, req, id);
       else if (kind === 'review_finding') plan = applyFinding(payload, ctx, req, id);
       else if (kind === 'horizon' && payload && Array.isArray(payload.changes)) plan = applyHorizon(payload.changes, ctx, req, id);
-      else if (kind === 'session_edit') return err('APPLY_UNAVAILABLE', 'Sitzungsänderungen werden direkt vom Client übernommen; eine serverseitige Übernahme ist noch nicht angebunden.'); // review step 0 finding 5: refuse, never a bare status write
-      else if (kind === 'exercise_alias') plan = applyExerciseAlias(payload, ctx, req, id); // D151
-      else if (kind === 'daily_plan') plan = applyDailyPlan(planOf(payload), ctx, req, id); // D-plan (D159: sessions live under payload.plan); write the session as a dated PlanSessions template
+      else if (kind === 'exercise_alias') plan = applyExerciseAlias(payload, ctx, req, id);
+      else if (kind === 'daily_plan') plan = applyDailyPlan(planOf(payload), ctx, req, id);
+      else if (kind === 'session_edit') return err('APPLY_UNAVAILABLE', 'Sitzungsänderungen werden direkt vom Client übernommen; eine serverseitige Übernahme ist noch nicht angebunden.');
       else if (kind === 'principle_logic') plan = { writes: [], changes: [] };
       else return err('APPLY_UNAVAILABLE', 'Dieser Vorschlagstyp lässt sich noch nicht in der App übernehmen.');
       if (plan.err) return plan;
@@ -308,8 +299,7 @@ var ProposalCore = (function () {
   }
 
   /**
-   * Decisions the inbox may offer for a proposal row (UI source of truth, so a button never leads to APPLY_UNAVAILABLE): report = none (read-only);
-   * kinds `decide` can apply = accept/defer/decline; everything else = decline only. A failed validation never offers accept. `session_edit` waits for the client applier (E-2.2).
+   * Decisions the inbox may offer for a proposal row.
    * @param {any} row Proposals row @returns {string[]}
    */
   function decisionsFor(row) {
@@ -321,8 +311,8 @@ var ProposalCore = (function () {
     var pl = planOf(payload);
     var planOk = Array.isArray(pl.sessions) && !!pl.sessions[0] && isIsoDate(pl.sessions[0].date) && Array.isArray(pl.sessions[0].rows) && !!pl.sessions[0].rows.length;
     var applicable = kind === 'preference' || kind === 'review_finding' || (kind === 'daily_plan' && planOk) || (kind === 'horizon' && Array.isArray(payload.changes)) ||
-      (kind === 'exercise_alias' && !!payload && typeof payload.exerciseId === 'string' && !!payload.exerciseId.trim() && typeof payload.candidateId === 'string' && !!payload.candidateId.trim() && payload.candidateId !== payload.exerciseId); // D151 + D-plan accept
-    var offered = !(v && v.review && (String(v.review.verdict) === 'reject' || v.review.offered === false)); // mirrors decide(): a reviewer reject never offers accept
+      (kind === 'exercise_alias' && !!payload && typeof payload.exerciseId === 'string' && !!payload.exerciseId.trim() && typeof payload.candidateId === 'string' && !!payload.candidateId.trim() && payload.candidateId !== payload.exerciseId);
+    var offered = !(v && v.review && (String(v.review.verdict) === 'reject' || v.review.offered === false));
     if (applicable) return (v && v.passed === false) || !offered ? ['defer', 'decline'] : ['accept', 'defer', 'decline'];
     if (kind === 'session_edit') return ['defer', 'decline'];
     return ['decline'];

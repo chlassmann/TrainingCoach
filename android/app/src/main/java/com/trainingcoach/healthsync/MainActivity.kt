@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -44,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -212,9 +214,7 @@ private fun MainScreen(viewModel: MainViewModel, onOpenSettings: () -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
 
-            Text("Letzter Sync: ${if (uiState.lastSyncIso.isBlank()) "—" else uiState.lastSyncIso}")
-            Spacer(Modifier.height(4.dp))
-            Text(uiState.status)
+            StatusCard(status = uiState.status, lastSync = uiState.lastSyncIso)
         }
     }
 }
@@ -252,6 +252,7 @@ private fun MeasureStepper(label: String, stepCm: Double, value: String, onValue
             onValueChange = { onValueChange(it.filter { c -> c.isDigit() || c == ',' || c == '.' }) },
             label = { Text(label) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 6.dp)
@@ -500,12 +501,53 @@ private fun EditValueDialog(
                 value = text,
                 onValueChange = { text = it.filter { c -> c.isDigit() || c == ',' || c == '.' } },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 label = { Text("Wert (freie Eingabe)") }
             )
         },
         confirmButton = { TextButton(onClick = { onSave(text) }) { Text("Speichern") } },
         dismissButton = { TextButton(onClick = onClear) { Text("Löschen") } }
     )
+}
+
+@Composable
+private fun StatusCard(status: String, lastSync: String, modifier: Modifier = Modifier) {
+    val isOk = status.startsWith("Sync OK") || status.contains("gespeichert") || status.contains("übernommen")
+    val isError = status.contains("Fehler") || status.contains("FORBIDDEN") || status.contains("fehlgeschlagen")
+
+    val containerColor = when {
+        isOk -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+        isError -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+    }
+
+    val contentColor = when {
+        isOk -> MaterialTheme.colorScheme.onPrimaryContainer
+        isError -> MaterialTheme.colorScheme.onErrorContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(8.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.2f))
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                "Letzter Sync: ${if (lastSync.isBlank()) "—" else lastSync}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = contentColor
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                status,
+                style = MaterialTheme.typography.bodySmall,
+                color = contentColor
+            )
+        }
+    }
 }
 
 // ---------------- Settings screen ----------------

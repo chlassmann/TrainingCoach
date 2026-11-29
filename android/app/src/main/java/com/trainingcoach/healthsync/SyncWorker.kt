@@ -71,7 +71,10 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
                 return Result.retry()
             }
 
-            val days = OpsMapper.applyOverrides(rawDays.filter { it.hasData() }, ctx.overrides()) // manual table edits win over Health Connect
+            val overrides = ctx.overrides()
+            // Keep days that have Health Connect data OR manual table overrides
+            val activeDays = rawDays.filter { it.hasData() || overrides.containsKey(it.date) }
+            val days = OpsMapper.applyOverrides(activeDays, overrides)
             val ops = OpsMapper.toOps(days, today, ctx.measures())
             ctx.addPendingOps(ops)
 

@@ -74,7 +74,7 @@ var TcScreens = (function () {
     (links || []).forEach(function (l) { if (l && l.equipmentId === equipmentId && l.present === 'yes' && l.gymId) s[l.gymId] = true; });
     return Object.keys(s).length;
   }
-  var KIND_DE = { daily_plan: 'Tagesplan', horizon: 'Horizont', deload: 'Deload', report: 'Wochenreview', preference: 'Regel-Vorschlag', session_edit: 'Änderung der Einheit', review_finding: 'Hinweis aus dem Review', exercise_alias: 'Übungs-Zuordnung' }; // D151
+  var KIND_DE = { daily_plan: 'Tagesplan', horizon: 'Horizont', deload: 'Deload', report: 'Wochenreview', preference: 'Regel-Vorschlag', session_edit: 'Änderung der Einheit', review_finding: 'Hinweis aus dem Review', exercise_alias: 'Übungs-Zuordnung' };
   var DECISION_DE = { accept: 'Übernehmen', defer: 'Später', decline: 'Verwerfen' };
   var DECIDE_ERR_DE = { STALE_REV: 'Der Vorschlag wurde inzwischen geändert. Liste neu geladen, bitte erneut entscheiden.', APPLY_UNAVAILABLE: 'Dieser Vorschlag kann hier noch nicht übernommen werden. Du kannst ihn verwerfen oder später ansehen.', CONFLICT: 'Der Vorschlag ist schon entschieden.', VALIDATION: 'Der Vorschlag ist ungültig und wurde nicht übernommen.', LOCK_BUSY: 'Gerade beschäftigt, bitte gleich nochmal tippen.' };
   /** FN-13: buttons of one inbox item (server item.decide drives it; the order is always accept, defer, decline). @param {any} it @returns {{decision:string,label:string}[]} */

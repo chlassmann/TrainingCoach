@@ -153,9 +153,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val daysBack = if (hist > 0) hist.toLong() else 10L * 365
                 val since = LocalDate.now(zone).minusDays(daysBack).atStartOfDay(zone).toInstant()
                 val today = LocalDate.now(zone)
+                val overrides = ctx.overrides()
                 val days = HealthRepository(ctx).readDays(since, Instant.now())
-                    .filter { it.hasData() || it.date == today }
-                _previewDays.value = OpsMapper.applyOverrides(days, ctx.overrides())
+                    .filter { it.hasData() || overrides.containsKey(it.date) || it.date == today }
+                _previewDays.value = OpsMapper.applyOverrides(days, overrides)
             } catch (e: Exception) {
                 _previewDays.value = emptyList()
             } finally {
@@ -167,6 +168,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveConfig(url: String, secret: String) {
         viewModelScope.launch {
             ctx.saveConfig(url, secret)
+            TrainingCoachWidgetProvider.updateAllWidgets(ctx)
             ctx.setStatus("Konfiguration gespeichert.")
         }
     }

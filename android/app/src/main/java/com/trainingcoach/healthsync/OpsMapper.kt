@@ -71,7 +71,7 @@ object OpsMapper {
         val ops = mutableListOf<String>()
         // readiness: sleep letter only (healthSync) — Energy stays empty until rated manually in the web app
         for (d in days) {
-            if (d.sleepMinutes == null) continue
+            if (d.sleepMinutes == null || d.sleepMinutes <= 0) continue
             val payload = JSONObject()
                 .put("date", d.date.toString())
                 .put("sleep", sleepCategory(d.sleepMinutes))
