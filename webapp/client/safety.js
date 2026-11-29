@@ -234,6 +234,16 @@ var TcSafety = (function () {
     var root = ctx.root;
     root.textContent = '';
     /** @type {any} */ var sel = { sleep: '', energy: 0, flag: false };
+    // D166: prefill today's sleep/energy from the bootstrap readiness (health sync wrote it server-side; user report 28.11.2026:
+    // "trotz vorherigem Sync nicht vorbelegt"). Only when no local result of today exists (that path fills sel from its code below)
+    // and the row has no session yet; the flag stays untouched (a red flag is never preselected).
+    try {
+      var rs = ctx.bootstrap && ctx.bootstrap() ? ctx.bootstrap().readinessState : null;
+      if (rs && rs.code && /^[A-C][1-3]/.test(String(rs.code)) && !String(rs.sessionId || '') && !(current && current.date === ctx.isoToday())) {
+        sel.sleep = String(rs.code).charAt(0);
+        sel.energy = Number(String(rs.code).charAt(1));
+      }
+    } catch { /* bootstrap not wired (tests): plain empty chips */ }
     /** @type {Record<string, any>} */
     var redA = {};
     /** @type {Record<string, any>} */

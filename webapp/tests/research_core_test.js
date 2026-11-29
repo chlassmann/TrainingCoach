@@ -36,7 +36,7 @@ const crossref = (/** @type {string} */ doi) => {
   if (doi === '10.1000/ret4') return { status: 200, body: JSON.stringify({ message: { title: ['Retracted volume trial'], 'updated-by': [{ type: 'retraction', DOI: '10.1000/notice' }], issued: { 'date-parts': [[2025]] } } }) };
   return { status: 404, body: '' }; // 10.1000/bad3 does not exist
 };
-const principle = { Principle_ID: 'PRI_volume', Version: '2', Title: 'Volumen', Text_DE: 'ZwÃ¶lf bis sechzehn SÃ¤tze pro Muskelgruppe und Woche.', Status: 'current', Rev: '1' };
+const principle = { Principle_ID: 'PRI_volume', Version: '2', Title: 'Volumen', Text_DE: 'Zwölf bis sechzehn Sätze pro Muskelgruppe und Woche.', Status: 'current', Rev: '1' };
 const query = { Query_ID: 'Q_volume', Principle_ID: 'PRI_volume', Question: 'Mehr Wochenvolumen?', Search_String: 'resistance training volume hypertrophy\nEPMC: "resistance training" AND volume', Active: 'TRUE' };
 
 // ---------- RES-01 window / start ----------
@@ -165,7 +165,7 @@ test('RES-07: grade C proposal only if it contradicts AND a previous watch exist
   const body = { findings: [finding('Ein RCT widerspricht.', ['PMID:111'], 'C')], conclusion: 'change', proposal: { kind: 'principle_text', proposed_text: 'Neu', rationale_de: 'x', source_ids: ['PMID:111'], grade: 'A' } };
   assert.strictEqual(R.gateSynthesis(body, pool3([]), { watchCount: 0 }).proposal, null);
   const ok = R.gateSynthesis(body, pool3([]), { watchCount: 1 }); assert.ok(ok.proposal); assert.strictEqual(ok.proposal.grade, 'C');
-  const supports = R.gateSynthesis({ findings: [finding('BestÃ¤tigt.', ['PMID:111'], 'C', 'supports')], conclusion: 'change', proposal: body.proposal }, pool3([]), { watchCount: 3 });
+  const supports = R.gateSynthesis({ findings: [finding('Bestätigt.', ['PMID:111'], 'C', 'supports')], conclusion: 'change', proposal: body.proposal }, pool3([]), { watchCount: 3 });
   assert.strictEqual(supports.proposal, null);
 });
 test('proposal on no_change / add_source is ignored', () => {
@@ -176,7 +176,7 @@ test('proposal on no_change / add_source is ignored', () => {
 // ---------- proposal + accept ----------
 /** @param {any} pr principle row @param {any=} over */
 function makeProposal(pr, over) {
-  const gated = R.gateSynthesis({ findings: [finding('Plus 0,5 cm Wachstum.', ['PMID:111', 'PMID:222'], 'B')], conclusion: 'change', proposal: Object.assign({ kind: 'principle_text', proposed_text: '=Vierzehn bis achtzehn SÃ¤tze.', rationale_de: 'Mehr Volumen hilft.', source_ids: ['PMID:111', 'PMID:222'], grade: 'B' }, over || {}) }, pool3([]));
+  const gated = R.gateSynthesis({ findings: [finding('Plus 0,5 cm Wachstum.', ['PMID:111', 'PMID:222'], 'B')], conclusion: 'change', proposal: Object.assign({ kind: 'principle_text', proposed_text: '=Vierzehn bis achtzehn Sätze.', rationale_de: 'Mehr Volumen hilft.', source_ids: ['PMID:111', 'PMID:222'], grade: 'B' }, over || {}) }, pool3([]));
   assert.ok(gated.proposal);
   return R.buildPrincipleProposal({ runId: 'RES-2026-11-14', query, principle: pr, gated, pool: pool3([]), since: '2026-10-06' });
 }
@@ -206,7 +206,7 @@ test('accept: new Principles version, old superseded, ChangeLog row, proposal ac
   const r = R.acceptPrinciple(row, [principle], { nowIso: '2026-11-14T11:00:00.000Z', today: '2026-11-14', changeId: 'CH_1' }, safeText);
   assert.ok(r.ok && !r.needsRelease);
   assert.strictEqual(r.newPrinciple.Version, 3); assert.strictEqual(r.newPrinciple.Status, 'current'); assert.strictEqual(r.newPrinciple.Valid_From, '2026-11-14');
-  assert.strictEqual(r.newPrinciple.Text_DE, "'=Vierzehn bis achtzehn SÃ¤tze."); // formula guard
+  assert.strictEqual(r.newPrinciple.Text_DE, "'=Vierzehn bis achtzehn Sätze."); // formula guard
   assert.deepStrictEqual(r.supersede, { Principle_ID: 'PRI_volume', Version: 2 });
   assert.strictEqual(r.change.Entity, 'principle'); assert.strictEqual(r.change.Action, 'accept'); assert.strictEqual(r.change.Source, 'proposal'); assert.strictEqual(r.change.Proposal_ID, row.Proposal_ID);
   assert.strictEqual(JSON.parse(r.change.Before_Json).version, 2); assert.strictEqual(JSON.parse(r.change.After_Json).version, 3);
@@ -218,7 +218,7 @@ test('accept refuses: stale version, edited text, not pending, human review, blo
   const row = rowOf(makeProposal(principle));
   const code = (/** @type {any} */ r) => (r.ok ? 'OK' : r.code);
   assert.strictEqual(code(R.acceptPrinciple(row, [Object.assign({}, principle, { Version: '3' })], ctx, safeText)), 'STALE');
-  assert.strictEqual(code(R.acceptPrinciple(row, [Object.assign({}, principle, { Text_DE: 'von Hand geÃ¤ndert' })], ctx, safeText)), 'STALE');
+  assert.strictEqual(code(R.acceptPrinciple(row, [Object.assign({}, principle, { Text_DE: 'von Hand geändert' })], ctx, safeText)), 'STALE');
   assert.strictEqual(code(R.acceptPrinciple(row, [Object.assign({}, principle, { Status: 'superseded' })], ctx, safeText)), 'STALE');
   assert.strictEqual(code(R.acceptPrinciple(Object.assign({}, row, { Status: 'accepted' }), [principle], ctx, safeText)), 'NOT_PENDING');
   assert.strictEqual(code(R.acceptPrinciple(Object.assign({}, row, { Kind: 'report' }), [principle], ctx, safeText)), 'WRONG_KIND');
@@ -246,7 +246,7 @@ function makeEnv(over) {
     llmCall: (/** @type {any} */ req) => {
       t.llm.push(req);
       if (req.task === 'AG-05-screen') { const d = JSON.parse(req.messages[1].content.slice(req.messages[1].content.indexOf('{'))); return { ok: true, parsed: { results: d.papers.map((/** @type {any} */ p) => ({ id: p.id, include: true, reason: 'ok', design: 'RCT', population_trained: 'yes', outcome_type: 'CSA' })) } }; }
-      return { ok: true, parsed: { summary_de: 'Mehr Volumen wirkt.', findings: [finding('Plus 0,5 cm Wachstum.', ['PMID:111', 'PMID:222'], 'B')], conclusion: 'change', proposal: { kind: 'principle_text', proposed_text: 'Vierzehn bis achtzehn SÃ¤tze.', rationale_de: 'x', source_ids: ['PMID:111', 'PMID:222'], grade: 'B' } } };
+      return { ok: true, parsed: { summary_de: 'Mehr Volumen wirkt.', findings: [finding('Plus 0,5 cm Wachstum.', ['PMID:111', 'PMID:222'], 'B')], conclusion: 'change', proposal: { kind: 'principle_text', proposed_text: 'Vierzehn bis achtzehn Sätze.', rationale_de: 'x', source_ids: ['PMID:111', 'PMID:222'], grade: 'B' } } };
     },
     validateSchema: LlmCore.validate, findProposalByJob: () => null,
     appendProposal: (/** @type {any} */ r) => { t.proposals.push(r); return { appended: true }; }, appendEvidence: (/** @type {any[]} */ rows) => { t.evidence = t.evidence.concat(rows); },
@@ -316,11 +316,11 @@ test('final step: report, Cycle date moves ONLY when every question job is done'
   const r = R.executeJob(job({ runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done'), ok.env, PERMANENT);
   assert.ok(r.ok); assert.deepStrictEqual(ok.t.cycle, [['Last_Evidence_Review', '2026-11-14']]);
   assert.strictEqual(ok.t.proposals[0].Kind, 'report'); const pl = JSON.parse(ok.t.proposals[0].Payload_Json); assert.strictEqual(pl.reportType, 'research'); assert.strictEqual(pl.counts.droppedUnverified, 1); assert.strictEqual(pl.counts.droppedRetracted, 1);
-  assert.ok(/Ãnderungsvorschlag/.test(ok.t.proposals[0].Summary_DE));
+  assert.ok(/Änderungsvorschlag/.test(ok.t.proposals[0].Summary_DE));
   const part = makeEnv({ listJobs: () => [done, { Op_ID: 'res-RES-2026-11-14-q-Q_freq', Status: 'failed', Result_Ref: '' }] });
   R.executeJob(job({ runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done'), part.env, PERMANENT);
   assert.deepStrictEqual(part.t.cycle, []); assert.ok(JSON.parse(part.t.proposals[0].Validation_Json).warnings.some((/** @type {any} */ w) => w.code === 'run_incomplete' && w.severity === 'blocker'));
-  assert.ok(/UNVOLLSTÃNDIG/.test(part.t.proposals[0].Summary_DE));
+  assert.ok(/UNVOLLSTÄNDIG/.test(part.t.proposals[0].Summary_DE));
   const none = makeEnv({ listJobs: () => [] }); R.executeJob(job({ runId: 'RES-2026-11-14', final: true }), none.env, PERMANENT); assert.deepStrictEqual(none.t.cycle, []); // no question job seen = no "complete" run
 });
 test('review fixes: capped or low-quality runs keep the window; duplicate Query_IDs are rejected; a permanently failed last question still enqueues the report', () => {
@@ -368,10 +368,10 @@ test('gap 2: evidence is written BEFORE the proposal, so a retry that finds the 
 });
 test('gap 4: numbers in proposed_text / rationale_de must come from the cited abstracts or the current principle text (warning, never silent)', () => {
   const body = (/** @type {string} */ text, /** @type {string} */ why) => ({ findings: [finding('Plus 0,5 cm Wachstum.', ['PMID:111', 'PMID:222'], 'B')], conclusion: 'change', proposal: { kind: 'principle_text', proposed_text: text, rationale_de: why, source_ids: ['PMID:111', 'PMID:222'], grade: 'B' } });
-  const bad = R.gateSynthesis(body('Mindestens 27 SÃ¤tze pro Woche.', 'Studie zeigt 9,9 cm.'), pool3([]), { principleText: principle.Text_DE }); assert.ok(bad.proposal);
+  const bad = R.gateSynthesis(body('Mindestens 27 Sätze pro Woche.', 'Studie zeigt 9,9 cm.'), pool3([]), { principleText: principle.Text_DE }); assert.ok(bad.proposal);
   assert.deepStrictEqual(bad.proposal.unmatchedNumbers.slice().sort(), ['27', '9.9']);
-  const good = R.gateSynthesis(body('Mindestens 0,5 cm mehr.', 'In 40 trainierten MÃ¤nnern Ã¼ber 12 Wochen.'), pool3([]), { principleText: principle.Text_DE }); assert.deepStrictEqual(good.proposal.unmatchedNumbers, []);
-  const fromPrinciple = R.gateSynthesis(body('Wie bisher 12 SÃ¤tze.', 'x'), pool3([]), { principleText: 'Bis 12 SÃ¤tze' }); assert.deepStrictEqual(fromPrinciple.proposal.unmatchedNumbers, []);
+  const good = R.gateSynthesis(body('Mindestens 0,5 cm mehr.', 'In 40 trainierten Männern über 12 Wochen.'), pool3([]), { principleText: principle.Text_DE }); assert.deepStrictEqual(good.proposal.unmatchedNumbers, []);
+  const fromPrinciple = R.gateSynthesis(body('Wie bisher 12 Sätze.', 'x'), pool3([]), { principleText: 'Bis 12 Sätze' }); assert.deepStrictEqual(fromPrinciple.proposal.unmatchedNumbers, []);
   const p = R.buildPrincipleProposal({ runId: 'RES-2026-11-14', query, principle, gated: bad, pool: pool3([]), since: '2026-10-06' });
   const w = p.warnings.find((/** @type {any} */ x) => x.code === 'proposal_numbers_unverified'); assert.ok(w && w.severity === 'warn' && /27/.test(w.text_de));
   assert.ok(!makeProposal(principle).warnings.some((/** @type {any} */ x) => x.code === 'proposal_numbers_unverified'));

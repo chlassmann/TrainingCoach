@@ -5,8 +5,9 @@
  * for the REMAINING sets of this exercise. Pure rule: no clock, no I/O, every number comes from the input or `params`.
  *
  * Too heavy: reps < range.min OR RIR < targetRir.min - loadcheck.rir_margin -> one plate step down
- * (assisted: more assistance by `inc.assisted`). Too light: reps >= range.max AND RIR > targetRir.max + margin
- * -> one plate step up (assisted: less assistance), suppressed for readiness C/3 and when the top-set rule
+ * (assisted: more assistance by `inc.assisted`) — also on back-off sets (D161: a back-off that misses the range is reduced too,
+ * it just never gets a raise). Too light: reps >= range.max AND RIR > targetRir.max + margin
+ * -> one plate step up (assisted: less assistance), suppressed for back-off sets, readiness C/3 and when the top-set rule
  * (D53/D66, flags.topSetForbidsRaise) forbids a raise. At most `loadcheck.max_changes` change per exercise+session,
  * at most one plate step, never negative. Missing RIR or unknown plate step -> no suggestion.
  */
@@ -32,7 +33,6 @@ function loadCheck(input, params) {
 
   const role = String(set.role || '');
   if (role === 'warmup' || flags.warmup) return noSuggest('Aufwärmsatz: keine Lastanpassung');
-  if (role === 'backoff' || flags.backoff) return noSuggest('Back-off-Satz: wird nicht erneut angepasst');
   if (set.newDevice || flags.newDevice) return noSuggest('Kalibrierung am neuen Gerät: keine Lastanpassung');
   if (set.rir == null) return noSuggest('RIR fehlt: keine Empfehlung');
 
@@ -58,6 +58,7 @@ function loadCheck(input, params) {
     return { suggest, direction: 'down', reason_de: `Zu schwer (${set.reps} Wdh., RIR ${rir}, Ziel ${repRange.min}-${repRange.max} @ RIR ${targetRir.min}-${targetRir.max}): ${suggest} kg vorschlagen` };
   }
   if (tooLight) {
+    if (role === 'backoff' || flags.backoff) return noSuggest('Back-off-Satz: wird nicht erhöht (D161)');
     const readiness = String(input.readiness || '').trim().toUpperCase(); // same normalisation as applyReadiness
     const tired = readiness[0] === 'C' || readiness[1] === '3';
     if (tired) return noSuggest('Readiness C/3: heute keine Hochstufung');

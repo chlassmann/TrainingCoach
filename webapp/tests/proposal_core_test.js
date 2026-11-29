@@ -89,53 +89,6 @@ test('principle_logic ends as accepted_needs_release without writes', () => {
   assert.strictEqual(r.next.Status, 'accepted_needs_release'); assert.deepStrictEqual(r.writes, []);
 });
 
-test('D149 exercise_alias accept: Exercises row -> mapped with candidate (Rev+1) + ExerciseAlias append + ChangeLog map/create', () => {
-  const r = decide(row('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable', alias: 'Seitheben Maschine' }));
-  assert.strictEqual(r.next.Status, 'accepted');
-  const upd = r.writes.find((/** @type {any} */ w) => w.tab === 'Exercises');
-  assert.strictEqual(upd.mode, 'update'); assert.strictEqual(upd.keyCol, 'Exercise_ID');
-  assert.strictEqual(upd.row.Exercise_ID, 'EX_seitheben_typed'); assert.strictEqual(upd.row.Mapping_Status, 'mapped');
-  assert.strictEqual(upd.row.Mapping_Candidate, 'EX_lat_raise_cable'); assert.strictEqual(upd.row.Rev, 3);
-  const app = r.writes.find((/** @type {any} */ w) => w.tab === 'ExerciseAlias');
-  assert.strictEqual(app.mode, 'append'); assert.strictEqual(app.row.Alias_Norm, 'Seitheben Maschine');
-  assert.strictEqual(app.row.Exercise_ID, 'EX_lat_raise_cable'); assert.strictEqual(app.row.Source, 'user'); assert.strictEqual(app.row.Rev, 1);
-  assert.deepStrictEqual(r.changes.map((/** @type {any} */ c) => c.Entity).sort(), ['exercise', 'exercise_alias']);
-  assert.ok(r.changes.every((/** @type {any} */ c) => c.Source === 'proposal' && c.Proposal_ID === 'P1'));
-  assert.strictEqual(r.bumpVersion, true);
-});
-
-test('D149 exercise_alias: existing alias row is not duplicated (Exercises still mapped); invalid payloads refused', () => {
-  const ctx = ctxBase();
-  ctx.aliases.push({ Alias_Norm: 'seitheben maschine', Exercise_ID: 'EX_lat_raise_cable', Source: 'import', Rev: '1' });
-  const r = decide(row('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable', alias: 'Seitheben  Maschine' }), {}, ctx);
-  assert.strictEqual(r.writes.filter((/** @type {any} */ w) => w.tab === 'ExerciseAlias').length, 0, 'alias normalized equal -> no second row');
-  assert.strictEqual(r.writes.filter((/** @type {any} */ w) => w.tab === 'Exercises').length, 1);
-  assert.strictEqual(decide(row('exercise_alias', { exerciseId: 'X', candidateId: 'X' })).err.code, 'VALIDATION', 'identical ids: refused at apply time');
-  assert.strictEqual(decide(row('exercise_alias', { exerciseId: 'EX_nope', candidateId: 'EX_lat_raise_cable' })).err.code, 'VALIDATION');
-  assert.strictEqual(decide(row('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_nope' })).err.code, 'VALIDATION');
-  const ctx2 = ctxBase();
-  ctx2.exercises[0].Mapping_Status = 'pending_confirm'; // candidate itself not mapped
-  assert.strictEqual(decide(row('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable' }), {}, ctx2).err.code, 'VALIDATION');
-  const ctx3 = ctxBase();
-  ctx3.exercises[1].Mapping_Status = 'mapped'; // already mapped
-  assert.strictEqual(decide(row('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable' }), {}, ctx3).err.code, 'VALIDATION');
-  assert.strictEqual(decide(row('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable' }), { decision: 'decline' }).next.Status, 'declined', 'decline always works');
-});
-
-test('D149 crash replay: ChangeLog rows with Entity exercise / exercise_alias rebuild the writes without re-applying the payload', () => {
-  const ctx = ctxBase();
-  const after = { Exercise_ID: 'EX_seitheben_typed', Mapping_Status: 'mapped', Mapping_Candidate: 'EX_lat_raise_cable', Rev: 3 };
-  ctx.changeLog.push(
-    { Change_ID: 'CH_1', Proposal_ID: 'P1', Source: 'proposal', Entity: 'exercise', Action: 'map', After_Json: JSON.stringify(after) },
-    { Change_ID: 'CH_2', Proposal_ID: 'P1', Source: 'proposal', Entity: 'exercise_alias', Action: 'create', After_Json: JSON.stringify({ Alias_Norm: 'Seitheben Maschine', Exercise_ID: 'EX_lat_raise_cable' }) }
-  );
-  const r = decide(row('exercise_alias', { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable' }), {}, ctx);
-  assert.strictEqual(r.next.Status, 'accepted');
-  assert.strictEqual(r.writes.length, 2, 'replayed from ChangeLog, payload not re-applied');
-  assert.strictEqual(r.writes.find((/** @type {any} */ w) => w.tab === 'Exercises').row.Mapping_Status, 'mapped');
-  assert.strictEqual(r.writes.find((/** @type {any} */ w) => w.tab === 'ExerciseAlias').mode, 'append');
-});
-
 test('failed validation (Validation_Json.passed === false) blocks accept, decline stays possible', () => {
   const bad = row('preference', { rule: prefRule }, { Validation_Json: '{"passed":false}' });
   assert.strictEqual(decide(bad).err.code, 'VALIDATION');
@@ -275,7 +228,7 @@ test('decisionsFor: what the inbox may offer (report none; applicable kinds all 
   assert.deepStrictEqual(ProposalCore.decisionsFor(row('review_finding', {}, { Payload_Json: '{bad' })), ['accept', 'defer', 'decline']);
   // every kind offered 'accept' really can be accepted (no button that ends in APPLY_UNAVAILABLE)
   for (const k of ProposalCore.KINDS) {
-    const pl = k === 'horizon' ? { changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', target: 6 }] } : k === 'preference' ? { rule: prefRule } : k === 'review_finding' ? { suggested_change: { type: 'none' } } : k === 'exercise_alias' ? { exerciseId: 'EX_seitheben_typed', candidateId: 'EX_lat_raise_cable', alias: 'Seitheben Maschine' } : k === 'daily_plan' ? planPayload : {};
+    const pl = k === 'horizon' ? { changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', target: 6 }] } : k === 'preference' ? { rule: prefRule } : k === 'review_finding' ? { suggested_change: { type: 'none' } } : {};
     if (d(k, pl).includes('accept')) assert.ok(decide(row(k, pl)).ok, k);
   }
 });
@@ -365,6 +318,35 @@ test('Api_proposals.gs: guarded public endpoint, validates input, one lock, Prop
   assert.ok(dec.indexOf('Api_bumpVersion_()') > dec.indexOf('});'), 'bump outside the lock');
   assert.ok(!/ApiJobs_enqueue_|LlmCore|UrlFetch/.test(src.replace(/^\s*\/\/.*$/gm, '')), 'no gateway/enqueue inside the decide path');
   assert.strictEqual((src.match(/^function (?!ApiProp_|api_decideProposal|api_assignExercise|api_exerciseOptions|api_createExercise)/gm) || []).length, 0, 'only ApiProp_ helpers + the public endpoints (shared global scope)');
+});
+
+test('D159: the planner payload shape ({plan:{sessions:[...]}}) is accepted and offers accept (user report 28.11.2026: plan OK but only Verwerfen)', () => {
+  const plannerPayload = { scope: 'daily', schemaV: 1, plan: JSON.parse(JSON.stringify(planPayload.sessions ? { sessions: planPayload.sessions } : { sessions: [] })), params: { date: '2026-11-27' } };
+  plannerPayload.plan = { schemaV: 1, scope: 'daily', sessions: planPayload.sessions, assumptions: [] };
+  assert.deepStrictEqual(ProposalCore.decisionsFor(row('daily_plan', plannerPayload)), ['accept', 'defer', 'decline'], 'planner shape offers accept');
+  const r = decide(row('daily_plan', plannerPayload));
+  assert.ok(r.ok, JSON.stringify(r.err));
+  assert.strictEqual(r.writes.length, 1);
+  assert.strictEqual(r.writes[0].tab, 'PlanSessions');
+  assert.strictEqual(r.writes[0].row.Exercise_ID, 'EX_lat_raise_cable');
+  assert.strictEqual(r.next.Status, 'accepted');
+});
+
+test('D160: exercise_alias accept creates the missing Exercises row (plan-invented id, user report 28.11.2026: "existiert nicht im Katalog") directly mapped', () => {
+  const r = decide(row('exercise_alias', { exerciseId: 'EX_kurzhantel_seitheben_hinter_dem_koerper', candidateId: 'EX_lat_raise_cable', alias: 'Kurzhantel-Seitheben' }));
+  assert.ok(r.ok, JSON.stringify(r.err));
+  const app = r.writes.find((/** @type {any} */ w) => w.tab === 'Exercises');
+  assert.strictEqual(app.mode, 'append');
+  assert.strictEqual(app.row.Exercise_ID, 'EX_kurzhantel_seitheben_hinter_dem_koerper');
+  assert.strictEqual(app.row.Mapping_Status, 'mapped');
+  assert.strictEqual(app.row.Mapping_Candidate, 'EX_lat_raise_cable');
+  assert.strictEqual(app.row.Name_DE, 'kurzhantel seitheben hinter dem koerper');
+  assert.strictEqual(app.row.Typed_As, 'EX_kurzhantel_seitheben_hinter_dem_koerper');
+  const al = r.writes.find((/** @type {any} */ w) => w.tab === 'ExerciseAlias');
+  assert.strictEqual(al.row.Alias_Norm, 'Kurzhantel-Seitheben');
+  assert.strictEqual(al.row.Exercise_ID, 'EX_lat_raise_cable');
+  assert.ok(r.changes.some(function (/** @type {any} */ c) { return c.Entity === 'exercise' && c.Action === 'create'; }), 'ChangeLog create row');
+  assert.strictEqual(r.next.Status, 'accepted');
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

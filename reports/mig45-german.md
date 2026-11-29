@@ -1,0 +1,7 @@
+# MIG-45 German output check — branch claude/sharp-diffie-3bdb0f (worktree, NOT committed)
+Status: done. New tests/german_output_test.js (in `npm test` chain) was red on real findings first (English `[msg]` appended to text_de, "Reviewer", English missing-keys, weekday/group names, ISO dates), now green. `npm run check` exit 0 (typecheck, lint, all suites).
+Fixed: additive German `msg_de` on every validatePlan issue/warning (raw `msg` kept); labelDe/inboxView/plan_core/jobs_core show German only; decimal comma + TT.MM.JJJJ + German weekdays/groups in user text; Tagesplan summary date now TT.MM.JJJJ (agents_core_test updated).
+Files: webapp/{rules/validatePlan.js, server/{agents_core,review_core,jobs_core,plan_core}.js, tests/{german_output_test,german_scan,agents_stage2_test,agents_core_test}.js, package.json}.
+Review: Sonnet fresh-context review done; fixed weekday-only deload text, empty-substring exception for validatePlan (now scans msg_de), silent catch in golden loop, MISSING_DE prototype lookup.
+Open: AG-09 vision prompt not built yet; spec's runtime German schema check not implemented; static scan is literal-based (no Index.html, no dynamic strings; llm_core.js validator diagnostics exempt); plan_core still falls back to raw `msg` if msg_de missing (no PlanCore test); GROUP_DE/DAY_DE duplicated in validatePlan (equality test vs ScreensCore only).
+Not verified: no browser/running-app check, no Apps Script run. Code review done by subagent; nothing committed.

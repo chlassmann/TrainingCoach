@@ -1,0 +1,5 @@
+# mig44-screenshot: status done (committed on claude/mig44-screenshot-78c9f2, not pushed). OPEN CONFLICT with MIG-46: Source_File_ID is `drive:<id>[,<id>]` (all image ids) here, MIG-46 assumes ONE bare id; MIG-46 must parse the `drive:` list (note in shared notes folder) or tell me to change.
+- Files: webapp/server/{shot_core.js,Api_shot.gs,Api_jobs.gs,agents_core.js,screens_core.js}, client/shot.js, tests/{client_shot.js,shot_fixtures.js}, appsscript.json (+Drive scope, merge: keep one line), migration/make_model_routing.py (AG-09 Max_Tokens 3000), docs (D109, 04/05, handoff/MIG-44-user-checks.md).
+- Tests: `npm run check` in webapp/ green; python unittest green. Evals = offline model-response fixtures (scale, nutrition, unreadable, wrong week, decimal comma, range, units, injection).
+- Code review: fresh Sonnet subagent; 7 findings fixed; not fixed: upload race/orphans, Source_File_ID not tied to a job.
+- Open: user checks (real scale + nutrition screenshot, Drive scope re-auth, ModelRouting AG-09 rows WITH prices, GEMINI_KEY); D109 vs MIG-46's D108 at merge.

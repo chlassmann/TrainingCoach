@@ -54,7 +54,7 @@ Details:
   it creates a row in `Proposals` (ADR-06). Admin functions end with `_` and are unreachable from `google.script.run`.
 Depends on: ADR-01, ADR-03, ADR-06. Open points: none.
 
-Screenshot intake (D32): the client sends downscaled JPEGs to `api_uploadScreenshot` (FN-18), the job runner stores them in Drive `screens/` and calls AG-09 through `LlmGateway` (alias `ocr`); results only prefill the KÃ¶rper form. The UI and all LLM output are German (D33, ADR-14).
+Screenshot intake (D32): the client sends downscaled JPEGs to `api_uploadScreenshot` (FN-18), the job runner stores them in Drive `screens/` and calls AG-09 through `LlmGateway` (alias `ocr`); results only prefill the Körper form. The UI and all LLM output are German (D33, ADR-14).
 
 ## ARCH-02 Deployment
 
@@ -122,7 +122,7 @@ Depends on: ADR-03, ADR-09. Open points: tsc over IIFE-style client files needs 
 | Secrets | LiteLLM key, optional Brave/Tavily key, owner e-mail, Sheet ID only in Script Properties; never in cells, client bundle, logs or envelopes. Rotate on suspicion and about every 6 months. |
 | Proxy | LiteLLM: TLS, no exposed admin UI, rate limits, virtual key with monthly budget (D12) and model allowlist; request/response logging off or redacted. |
 | Injection | `safeText` in central `toCell` (prefix on `= + - @`, tab, CR); client renders user text with `textContent` only; tool arguments validated against schemas; fetched or pasted text is data, never instructions (research agents have no write tools). |
-| Validation | Server validates every field (types, ranges reps 0-50, weight -100â¦500 kg where numeric with negatives only for `Assisted_OK` exercises, RIR 0-5, enums from config, length caps). Out-of-range or unparsed weights (D15) are flagged, not rejected. |
+| Validation | Server validates every field (types, ranges reps 0-50, weight -100…500 kg where numeric with negatives only for `Assisted_OK` exercises, RIR 0-5, enums from config, length caps). Out-of-range or unparsed weights (D15) are flagged, not rejected. |
 | Privacy | D5: free text may go to LiteLLM, no pseudonymisation layer (overrides the health perspective's alias table). Photos are out of scope (D6, D30). Prompt bodies are not logged in Apps Script, only metadata. |
 | Sharing | Sheet and Drive private; no link sharing; Apps Script project not shared; periodic sharing check in `maint`. |
 | Safety | Gate is code (ADR-07); write tools for plans reject when gate state forbids them. |
@@ -271,7 +271,7 @@ Consequence: `RULES_HASH` covers logic only; a golden test fixes the initial `pa
 
 ### ADR-14 Screenshot intake (D32) and German app (D33)
 Context: body and nutrition data often exist only as screenshots of scale and tracker apps, and the user wants the app in German.
-Decision: screenshots (not physique photos, D6/D30) are downscaled on the phone to a 1568 px long edge, uploaded via FN-18 into Drive `screens/` and read by the vision agent AG-09 (alias `ocr` = `mistral-medium-3`, fallback `ocr-fb`) as a `screenshot_extract` job. The result only prefills the KÃ¶rper form with per-field confidence, the user confirms, then the normal `saveBodyWeek` write follows (`Source = screenshot`). All UI text, error and safety messages and LLM output are German (decimal comma, TT.MM.JJJJ); storage stays ISO, enums and IDs stay English, design docs stay English. Every prompt demands German output and the schema validator checks it (04 guardrail 9).
+Decision: screenshots (not physique photos, D6/D30) are downscaled on the phone to a 1568 px long edge, uploaded via FN-18 into Drive `screens/` and read by the vision agent AG-09 (alias `ocr` = `mistral-medium-3`, fallback `ocr-fb`) as a `screenshot_extract` job. The result only prefills the Körper form with per-field confidence, the user confirms, then the normal `saveBodyWeek` write follows (`Source = screenshot`). All UI text, error and safety messages and LLM output are German (decimal comma, TT.MM.JJJJ); storage stays ISO, enums and IDs stay English, design docs stay English. Every prompt demands German output and the schema validator checks it (04 guardrail 9).
 Consequence: one more job type, two more LiteLLM aliases, a Drive retention rule (unverified, 02 section 5); a German check can reject valid English-looking output (repair, then fallback); no screenshot content is ever written without a tap.
 
 ## Pitfall mapping (summary, full table in `08-migration-plan.md`)
