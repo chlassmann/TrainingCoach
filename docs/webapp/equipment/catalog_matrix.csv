@@ -1,0 +1,32 @@
+Manufacturer,Product_Line,Model,Category,Primary_Muscles,Movement,Loading,Unilateral,Source_URL
+Matrix,Versa,Versa Converging Chest Press VS-S13,machine,"chest, front delts (unverified)",converging chest press (unverified),selectorised,unknown,https://us.matrixfitness.com/eng/strength/catalog?series=versa
+Matrix,Versa,Versa Pec Fly / Rear Delt VS-S22,machine,"chest, rear delts (unverified)",pec fly / rear delt (unverified),selectorised,unknown,https://us.matrixfitness.com/eng/strength/catalog?series=versa
+Matrix,Versa,Versa Converging Shoulder Press VS-S23,machine,"shoulders, triceps (unverified)",converging shoulder press (unverified),selectorised,unknown,https://us.matrixfitness.com/eng/strength/catalog?series=versa
+Matrix,Versa,Versa Diverging Lat Pulldown VS-S33,machine,"lats, biceps (unverified)",diverging lat pulldown (unverified),selectorised,unknown,https://us.matrixfitness.com/eng/strength/catalog?series=versa
+Matrix,Versa,Versa Diverging Seated Row VS-S34,machine,"back, rear delts (unverified)",diverging seated row (unverified),selectorised,unknown,https://us.matrixfitness.com/eng/strength/catalog?series=versa
+Matrix,Versa,Versa Bicep Curl VS-S40,machine,biceps (unverified),bicep curl (unverified),selectorised,unknown,https://us.matrixfitness.com/eng/strength/catalog?series=versa
+Matrix,Versa,Versa Triceps Press VS-S42,machine,triceps (unverified),triceps press (unverified),selectorised,unknown,https://us.matrixfitness.com/eng/strength/catalog?series=versa
+Matrix,Versa,Versa Back Extension VS-S52,machine,"lower back, glutes (unverified)",back extension (unverified),selectorised,unknown,https://us.matrixfitness.com/eng/strength/catalog?series=versa
+Matrix,Versa,Versa Abdominal VS-S53,machine,abs (unverified),abdominal crunch (unverified),selectorised,unknown,https://us.matrixfitness.com/eng/strength/catalog?series=versa
+Matrix,Versa,Versa Leg Press / Calf Press VS-S70,machine,"quads, glutes, calves (unverified)",leg press / calf press (unverified),selectorised,unknown,https://us.matrixfitness.com/eng/strength/catalog?series=versa
+Matrix,Magnum,Magnum Lat Pulldown MG-PL33,machine,"lats, biceps (unverified)",lat pulldown (unverified),plate,unknown,https://my.matrixfitness.com/eng/strength/catalog?modalities=plate-loaded
+Matrix,Magnum,Magnum Seated Row MG-PL34,machine,"back, rear delts (unverified)",seated row (unverified),plate,unknown,https://my.matrixfitness.com/eng/strength/catalog?modalities=plate-loaded
+Matrix,Magnum,Magnum T-bar Row MG-PL35,machine,"back, lats (unverified)",t-bar row (unverified),plate,unknown,https://my.matrixfitness.com/eng/strength/catalog?modalities=plate-loaded
+Matrix,Magnum,Magnum Incline Lever Row MG-PL36,machine,"back, lats (unverified)",incline lever row (unverified),plate,unknown,https://my.matrixfitness.com/eng/strength/catalog?modalities=plate-loaded
+Matrix,Magnum,Magnum High Row MG-PL37,machine,"back, rear delts (unverified)",high row (unverified),plate,unknown,https://my.matrixfitness.com/eng/strength/catalog?modalities=plate-loaded
+Matrix,Magnum,Magnum Low Row MG-PL38,machine,"back, lats (unverified)",low row (unverified),plate,unknown,https://my.matrixfitness.com/eng/strength/catalog?modalities=plate-loaded
+Matrix,Magnum,Magnum Elevated Biceps Curl MG-PL41,machine,biceps (unverified),elevated biceps curl (unverified),plate,unknown,https://my.matrixfitness.com/eng/strength/catalog?modalities=plate-loaded
+Matrix,Magnum,Magnum Ab Crunch Bench MG-PL50,machine,abs (unverified),ab crunch (unverified),plate,unknown,https://my.matrixfitness.com/eng/strength/catalog?modalities=plate-loaded
+Matrix,Magnum,Magnum Smith Machine MG-PL62,machine,"general, chest, quads, glutes (unverified)",smith machine (unverified),plate,unknown,https://my.matrixfitness.com/eng/strength/catalog?modalities=plate-loaded
+Matrix,Magnum,Magnum 45-degree Leg Press MG-PL70,machine,"quads, glutes (unverified)",45-degree leg press (unverified),plate,unknown,https://my.matrixfitness.com/eng/strength/catalog?modalities=plate-loaded
+Matrix,Magnum,Magnum Hack Squat MG-PL71,machine,"quads, glutes (unverified)",hack squat (unverified),plate,unknown,https://my.matrixfitness.com/eng/strength/catalog?modalities=plate-loaded
+Matrix,G3,G3-PL33 Lat Pulldown,machine,"lats, biceps (unverified)",lat pulldown (unverified),plate,unknown,https://us.matrixfitness.com/eng/strength/catalog
+Matrix,G3,G3-PL34 Seated Row,machine,"back, rear delts (unverified)",seated row (unverified),plate,unknown,https://us.matrixfitness.com/eng/strength/catalog
+Matrix,G3,G3-PL23 Shoulder Press,machine,"shoulders, triceps (unverified)",shoulder press (unverified),plate,unknown,https://us.matrixfitness.com/eng/strength/catalog
+Matrix,G3,G3-PL14 Incline Bench Press,machine,"chest, front delts, triceps (unverified)",incline bench press (unverified),plate,unknown,https://us.matrixfitness.com/eng/strength/catalog
+Matrix,G3,G3-PL13 Supine Bench Press,machine,"chest, triceps (unverified)",supine bench press (unverified),plate,unknown,https://us.matrixfitness.com/eng/strength/catalog
+Matrix,G3,G3-PL70 45 Degree Leg Press,machine,"quads, glutes (unverified)",45-degree leg press (unverified),plate,unknown,https://us.matrixfitness.com/eng/strength/catalog
+Matrix,G3,G3-PL77 Seated Calf,machine,calves (unverified),seated calf raise (unverified),plate,unknown,https://us.matrixfitness.com/eng/strength/catalog
+Matrix,G3,G3-PL62 Smith Machine,machine,"general, chest, quads, glutes (unverified)",smith machine (unverified),plate,unknown,https://us.matrixfitness.com/eng/strength/catalog
+Matrix,G3,G3-PL50 Ab Crunch Bench,machine,abs (unverified),ab crunch (unverified),plate,unknown,https://us.matrixfitness.com/eng/strength/catalog
+Matrix,G3,G3-PL79 Squat Lunge,machine,"quads, glutes (unverified)",squat lunge (unverified),plate,unknown,https://us.matrixfitness.com/eng/strength/catalog
