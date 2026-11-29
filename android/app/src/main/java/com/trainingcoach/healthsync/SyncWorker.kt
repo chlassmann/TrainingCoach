@@ -4,9 +4,10 @@ import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
 import com.trainingcoach.healthsync.SyncPrefs.addPendingOps
-import com.trainingcoach.healthsync.SyncPrefs.lastSyncIso
 import com.trainingcoach.healthsync.SyncPrefs.measures
+import com.trainingcoach.healthsync.SyncPrefs.overrides
 import com.trainingcoach.healthsync.SyncPrefs.pendingOps
+import com.trainingcoach.healthsync.SyncPrefs.periodDays
 import com.trainingcoach.healthsync.SyncPrefs.removePendingOps
 import com.trainingcoach.healthsync.SyncPrefs.secret
 import com.trainingcoach.healthsync.SyncPrefs.serverUrl
@@ -55,20 +56,22 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
                 return Result.failure()
             }
 
+            val zone = ZoneId.systemDefault()
+            val today = LocalDate.now(zone)
+            val periodDays = ctx.periodDays.first()
+            // transfer period from the Settings screen; 0 = unlimited (capped at 10 years for Health Connect)
+            val daysBack = if (periodDays > 0) periodDays.toLong() else 10L * 365
+            val since = today.minusDays(daysBack).atStartOfDay(zone).toInstant()
             val now = Instant.now()
-            val lastSync = ctx.lastSyncIso.first().ifBlank { null }?.let {
-                runCatching { Instant.parse(it) }.getOrNull()
-            }
-            val since = listOfNotNull(lastSync, now.minusSeconds(14L * 24 * 3600)).min()
-            val today = LocalDate.now(ZoneId.systemDefault())
 
-            val days = try {
+            val rawDays = try {
                 HealthRepository(ctx).readDays(since, now)
             } catch (e: Exception) {
                 ctx.setStatus("Fehler beim Lesen aus Health Connect: ${e.message}")
                 return Result.retry()
             }
 
+            val days = OpsMapper.applyOverrides(rawDays.filter { it.hasData() }, ctx.overrides()) // manual table edits win over Health Connect
             val ops = OpsMapper.toOps(days, today, ctx.measures())
             ctx.addPendingOps(ops)
 
@@ -102,14 +105,13 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
                 Result.retry()
             }
         } finally {
-            // Re-arm tomorrow's alarms regardless of work outcome
-            SyncScheduler.scheduleDaily(ctx)
+            // Re-arm the daily alarm regardless of work outcome
+            SyncScheduler.scheduleSync(ctx)
         }
     }
 
     companion object {
-        const val MORNING = "sync_morning"
-        const val EVENING = "sync_evening"
+        const val DAILY = "sync_daily"
         const val NOW = "sync_now"
 
         val REQUIRED_PERMISSIONS = setOf(
