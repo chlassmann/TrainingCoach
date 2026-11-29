@@ -1,0 +1,2007 @@
+{
+  "function": "lastLoad",
+  "contract": "RM-02",
+  "written_by": "hand (MIG-21), from rule text, not from code",
+  "conventions": [
+    "Keys present in `expected` are asserted exactly; output keys absent from `expected` are not asserted.",
+    "`*_include`: every listed object must match (partially: listed keys only) some element of the output list; extra elements are allowed and the list length is NOT checked. `*_exclude`: no element may match.",
+    "`<key>_partial` (opt-in): output[key] is compared partially. Objects: every expected key must match, extra output keys are allowed, recursive. Arrays: same length, elementwise partial. Without the suffix the comparison is exact (nested objects too).",
+    "`params` holds only the RuleParams keys (migration/seed_rules.py RULE_PARAMS) the case depends on; values equal the seed.",
+    "Dates are ISO (storage format, D33). Weights in kg as numbers; `Weight_Raw` keeps the typed text.",
+    "status `blocked` = rule ambiguous or sources conflict; `expected` is empty and `open_question` names the entry in coach.md.",
+    "`rowIds` = Set_IDs of the returned `rows`, in Set_No order; `rows` = all non-superseded sets of the most recent qualifying session (OQ-11).",
+    "RM-02 has no params argument; `params` is empty."
+  ],
+  "cases": [
+    {
+      "id": "lastLoad-001",
+      "description": "Dumbbell lateral raise: newest row is from Elz, asked for Fitness First -> Elz row is the last load (shared)",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "E1",
+            "Granularity": "set",
+            "Date": "2026-10-26",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "7,5",
+            "Weight_Kg": 7.5,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "E2",
+            "Granularity": "set",
+            "Date": "2026-10-26",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "7,5",
+            "Weight_Kg": 7.5,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "E3",
+            "Granularity": "set",
+            "Date": "2026-10-26",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 3,
+            "Role": "work",
+            "Weight_Raw": "7,5",
+            "Weight_Kg": 7.5,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "F1",
+            "Granularity": "set",
+            "Date": "2026-10-20",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "7",
+            "Weight_Kg": 7,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "F2",
+            "Granularity": "set",
+            "Date": "2026-10-20",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "7",
+            "Weight_Kg": 7,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "F3",
+            "Granularity": "set",
+            "Date": "2026-10-20",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 3,
+            "Role": "work",
+            "Weight_Raw": "6",
+            "Weight_Kg": 6,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_db_lateral_raise",
+        "gym": "Fitness First Frankfurt",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          },
+          "EX_cable_lateral_raise": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_leg_extension": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_barbell_row": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_barbell_row_machine": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_lat_pulldown": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_bench_press": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_pull_up": {
+            "Equipment_Type": "bodyweight",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": true,
+        "crossGym": true,
+        "rowIds": [
+          "E1",
+          "E2",
+          "E3"
+        ]
+      },
+      "source": "data/preferences.md: \"**Kurzhanteln und Langhantel sind gymübergreifend gleich** (Gewichte direkt vergleichbar, Progression über Gyms hinweg;\" ; docs/webapp/05-api-requirements.md RM-02: \"`Equipment_Type` free -> any gym, machine/cable -> that gym only\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "lastLoad-002",
+      "description": "Cable lateral raise logged only at Elz, asked for Fitness First -> not found (gym-bound)",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "E1",
+            "Granularity": "set",
+            "Date": "2026-10-21",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_cable_lateral_raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "5",
+            "Weight_Kg": 5,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "E2",
+            "Granularity": "set",
+            "Date": "2026-10-21",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_cable_lateral_raise",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "5",
+            "Weight_Kg": 5,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "E3",
+            "Granularity": "set",
+            "Date": "2026-10-21",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_cable_lateral_raise",
+            "Set_No": 3,
+            "Role": "work",
+            "Weight_Raw": "5",
+            "Weight_Kg": 5,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_cable_lateral_raise",
+        "gym": "Fitness First Frankfurt",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          },
+          "EX_cable_lateral_raise": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_leg_extension": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_barbell_row": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_barbell_row_machine": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_lat_pulldown": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_bench_press": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_pull_up": {
+            "Equipment_Type": "bodyweight",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": false,
+        "rowIds": []
+      },
+      "source": "data/preferences.md: \"Gilt **nur für Freihanteln** — Maschinen und Kabel bleiben gymspezifisch (auch Maschinen-Varianten wie \\\"Machine Row\\\", \\\"Barbell Row (Maschine)\\\").\" ; docs/webapp/05-api-requirements.md RM-02: \"`Equipment_Type` free -> any gym, machine/cable -> that gym only\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "lastLoad-003",
+      "description": "Leg extension logged at Elz (25.10.) and later at Fitness First (28.10.), asked for Elz -> Elz row",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "E1",
+            "Granularity": "set",
+            "Date": "2026-10-25",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_leg_extension",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "50",
+            "Weight_Kg": 50,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "E2",
+            "Granularity": "set",
+            "Date": "2026-10-25",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_leg_extension",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "50",
+            "Weight_Kg": 50,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "E3",
+            "Granularity": "set",
+            "Date": "2026-10-25",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_leg_extension",
+            "Set_No": 3,
+            "Role": "work",
+            "Weight_Raw": "50",
+            "Weight_Kg": 50,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "F1",
+            "Granularity": "set",
+            "Date": "2026-10-28",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_leg_extension",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "40",
+            "Weight_Kg": 40,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "F2",
+            "Granularity": "set",
+            "Date": "2026-10-28",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_leg_extension",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "40",
+            "Weight_Kg": 40,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "F3",
+            "Granularity": "set",
+            "Date": "2026-10-28",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_leg_extension",
+            "Set_No": 3,
+            "Role": "work",
+            "Weight_Raw": "40",
+            "Weight_Kg": 40,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_leg_extension",
+        "gym": "Sportpark Elz",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          },
+          "EX_cable_lateral_raise": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_leg_extension": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_barbell_row": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_barbell_row_machine": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_lat_pulldown": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_bench_press": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_pull_up": {
+            "Equipment_Type": "bodyweight",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": true,
+        "crossGym": false,
+        "rowIds": [
+          "E1",
+          "E2",
+          "E3"
+        ]
+      },
+      "source": "data/preferences.md: \"Gilt **nur für Freihanteln** — Maschinen und Kabel bleiben gymspezifisch (auch Maschinen-Varianten wie \\\"Machine Row\\\", \\\"Barbell Row (Maschine)\\\").\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "lastLoad-004",
+      "description": "Barbell row logged only at Fitness First, asked for Elz -> found, cross-gym",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "F1",
+            "Granularity": "set",
+            "Date": "2026-10-16",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_barbell_row",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "70",
+            "Weight_Kg": 70,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "F2",
+            "Granularity": "set",
+            "Date": "2026-10-16",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_barbell_row",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "70",
+            "Weight_Kg": 70,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "F3",
+            "Granularity": "set",
+            "Date": "2026-10-16",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_barbell_row",
+            "Set_No": 3,
+            "Role": "work",
+            "Weight_Raw": "70",
+            "Weight_Kg": 70,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_barbell_row",
+        "gym": "Sportpark Elz",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          },
+          "EX_cable_lateral_raise": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_leg_extension": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_barbell_row": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_barbell_row_machine": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_lat_pulldown": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_bench_press": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_pull_up": {
+            "Equipment_Type": "bodyweight",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": true,
+        "crossGym": true,
+        "rowIds": [
+          "F1",
+          "F2",
+          "F3"
+        ]
+      },
+      "source": "data/preferences.md: \"**Kurzhanteln und Langhantel sind gymübergreifend gleich** (Gewichte direkt vergleichbar, Progression über Gyms hinweg;\" ; 'Langhantel bestätigt 28.10.2026'",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "lastLoad-005",
+      "description": "'Barbell Row (Maschine)' logged only at Fitness First, asked for Elz -> not found (machine variant stays gym-bound)",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "F1",
+            "Granularity": "set",
+            "Date": "2026-10-19",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_barbell_row_machine",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "40",
+            "Weight_Kg": 40,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "F2",
+            "Granularity": "set",
+            "Date": "2026-10-19",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_barbell_row_machine",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "40",
+            "Weight_Kg": 40,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "F3",
+            "Granularity": "set",
+            "Date": "2026-10-19",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_barbell_row_machine",
+            "Set_No": 3,
+            "Role": "work",
+            "Weight_Raw": "40",
+            "Weight_Kg": 40,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "E1",
+            "Granularity": "set",
+            "Date": "2026-10-12",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_barbell_row",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "65",
+            "Weight_Kg": 65,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "E2",
+            "Granularity": "set",
+            "Date": "2026-10-12",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_barbell_row",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "65",
+            "Weight_Kg": 65,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "E3",
+            "Granularity": "set",
+            "Date": "2026-10-12",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_barbell_row",
+            "Set_No": 3,
+            "Role": "work",
+            "Weight_Raw": "65",
+            "Weight_Kg": 65,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_barbell_row_machine",
+        "gym": "Sportpark Elz",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          },
+          "EX_cable_lateral_raise": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_leg_extension": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_barbell_row": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_barbell_row_machine": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_lat_pulldown": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_bench_press": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_pull_up": {
+            "Equipment_Type": "bodyweight",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": false,
+        "rowIds": []
+      },
+      "source": "data/preferences.md: \"Gilt **nur für Freihanteln** — Maschinen und Kabel bleiben gymspezifisch (auch Maschinen-Varianten wie \\\"Machine Row\\\", \\\"Barbell Row (Maschine)\\\").\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "lastLoad-006",
+      "description": "Barbell row asked for Fitness First: returns the barbell row from Elz, never the newer machine variant",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "F1",
+            "Granularity": "set",
+            "Date": "2026-10-19",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_barbell_row_machine",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "40",
+            "Weight_Kg": 40,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "F2",
+            "Granularity": "set",
+            "Date": "2026-10-19",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_barbell_row_machine",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "40",
+            "Weight_Kg": 40,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "F3",
+            "Granularity": "set",
+            "Date": "2026-10-19",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_barbell_row_machine",
+            "Set_No": 3,
+            "Role": "work",
+            "Weight_Raw": "40",
+            "Weight_Kg": 40,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "E1",
+            "Granularity": "set",
+            "Date": "2026-10-12",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_barbell_row",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "65",
+            "Weight_Kg": 65,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "E2",
+            "Granularity": "set",
+            "Date": "2026-10-12",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_barbell_row",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "65",
+            "Weight_Kg": 65,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "E3",
+            "Granularity": "set",
+            "Date": "2026-10-12",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_barbell_row",
+            "Set_No": 3,
+            "Role": "work",
+            "Weight_Raw": "65",
+            "Weight_Kg": 65,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_barbell_row",
+        "gym": "Fitness First Frankfurt",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          },
+          "EX_cable_lateral_raise": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_leg_extension": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_barbell_row": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_barbell_row_machine": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_lat_pulldown": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_bench_press": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_pull_up": {
+            "Equipment_Type": "bodyweight",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": true,
+        "crossGym": true,
+        "rowIds": [
+          "E1",
+          "E2",
+          "E3"
+        ]
+      },
+      "source": "data/preferences.md: \"Gilt **nur für Freihanteln** — Maschinen und Kabel bleiben gymspezifisch (auch Maschinen-Varianten wie \\\"Machine Row\\\", \\\"Barbell Row (Maschine)\\\").\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "lastLoad-007",
+      "description": "X6: gym-less dumbbell row (10.10.) is newer than the Elz row (01.10.) -> gym-less row is the last load for Elz",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "N1",
+            "Granularity": "set",
+            "Date": "2026-10-10",
+            "Gym": "",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "7,5",
+            "Weight_Kg": 7.5,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "N2",
+            "Granularity": "set",
+            "Date": "2026-10-10",
+            "Gym": "",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "7,5",
+            "Weight_Kg": 7.5,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "E1",
+            "Granularity": "set",
+            "Date": "2026-10-01",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "7",
+            "Weight_Kg": 7,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "E2",
+            "Granularity": "set",
+            "Date": "2026-10-01",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "7",
+            "Weight_Kg": 7,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_db_lateral_raise",
+        "gym": "Sportpark Elz",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          },
+          "EX_cable_lateral_raise": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_leg_extension": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_barbell_row": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_barbell_row_machine": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_lat_pulldown": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_bench_press": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_pull_up": {
+            "Equipment_Type": "bodyweight",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": true,
+        "rowIds": [
+          "N1",
+          "N2"
+        ]
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-02: \"barbell/dumbbell/bodyweight rows without Gym always count, golden test: a gym-less DB row is the last load for any gym\"; decided_rules.md D25",
+      "status": "reviewed",
+      "open_question": "OQ-11 (crossGym value for gym-less rows)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "lastLoad-008",
+      "description": "X6: only a gym-less dumbbell row exists -> it is the last load for any gym (gym100 Limburg)",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "N1",
+            "Granularity": "set",
+            "Date": "2026-10-10",
+            "Gym": "",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "7,5",
+            "Weight_Kg": 7.5,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "N2",
+            "Granularity": "set",
+            "Date": "2026-10-10",
+            "Gym": "",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "7,5",
+            "Weight_Kg": 7.5,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_db_lateral_raise",
+        "gym": "gym100 Limburg",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          },
+          "EX_cable_lateral_raise": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_leg_extension": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_barbell_row": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_barbell_row_machine": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_lat_pulldown": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_bench_press": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_pull_up": {
+            "Equipment_Type": "bodyweight",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": true,
+        "rowIds": [
+          "N1",
+          "N2"
+        ]
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-02: \"barbell/dumbbell/bodyweight rows without Gym always count, golden test: a gym-less DB row is the last load for any gym\"; decided_rules.md D25",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "lastLoad-009",
+      "description": "X6: gym-less bodyweight pull-up row counts for any gym",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "N1",
+            "Granularity": "set",
+            "Date": "2026-10-10",
+            "Gym": "",
+            "Exercise_ID": "EX_pull_up",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "0",
+            "Weight_Kg": 0,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "N2",
+            "Granularity": "set",
+            "Date": "2026-10-10",
+            "Gym": "",
+            "Exercise_ID": "EX_pull_up",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "0",
+            "Weight_Kg": 0,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "N3",
+            "Granularity": "set",
+            "Date": "2026-10-10",
+            "Gym": "",
+            "Exercise_ID": "EX_pull_up",
+            "Set_No": 3,
+            "Role": "work",
+            "Weight_Raw": "0",
+            "Weight_Kg": 0,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_pull_up",
+        "gym": "Fitness First Frankfurt",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          },
+          "EX_cable_lateral_raise": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_leg_extension": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_barbell_row": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_barbell_row_machine": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_lat_pulldown": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_bench_press": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_pull_up": {
+            "Equipment_Type": "bodyweight",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": true,
+        "rowIds": [
+          "N1",
+          "N2",
+          "N3"
+        ]
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-02: \"barbell/dumbbell/bodyweight rows without Gym always count, golden test: a gym-less DB row is the last load for any gym\"; decided_rules.md D25",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "lastLoad-010",
+      "description": "X6: gym-less machine row (10.10.) is ignored; older Elz row (01.10.) is the last load for Elz",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "N1",
+            "Granularity": "set",
+            "Date": "2026-10-10",
+            "Gym": "",
+            "Exercise_ID": "EX_leg_extension",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "55",
+            "Weight_Kg": 55,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "N2",
+            "Granularity": "set",
+            "Date": "2026-10-10",
+            "Gym": "",
+            "Exercise_ID": "EX_leg_extension",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "55",
+            "Weight_Kg": 55,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "E1",
+            "Granularity": "set",
+            "Date": "2026-10-01",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_leg_extension",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "50",
+            "Weight_Kg": 50,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "E2",
+            "Granularity": "set",
+            "Date": "2026-10-01",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_leg_extension",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "50",
+            "Weight_Kg": 50,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_leg_extension",
+        "gym": "Sportpark Elz",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          },
+          "EX_cable_lateral_raise": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_leg_extension": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_barbell_row": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_barbell_row_machine": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_lat_pulldown": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_bench_press": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_pull_up": {
+            "Equipment_Type": "bodyweight",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": true,
+        "crossGym": false,
+        "rowIds": [
+          "E1",
+          "E2"
+        ]
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-02: \"gym-less machine rows are not a load anchor\"; decided_rules.md D25: \"The exclusion applies only to gym-bound exercises (machine/cable).\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "lastLoad-011",
+      "description": "X6: only a gym-less machine row exists -> not found (no load anchor)",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "N1",
+            "Granularity": "set",
+            "Date": "2026-10-10",
+            "Gym": "",
+            "Exercise_ID": "EX_leg_extension",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "55",
+            "Weight_Kg": 55,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "N2",
+            "Granularity": "set",
+            "Date": "2026-10-10",
+            "Gym": "",
+            "Exercise_ID": "EX_leg_extension",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "55",
+            "Weight_Kg": 55,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_leg_extension",
+        "gym": "Sportpark Elz",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          },
+          "EX_cable_lateral_raise": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_leg_extension": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_barbell_row": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_barbell_row_machine": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_lat_pulldown": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_bench_press": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_pull_up": {
+            "Equipment_Type": "bodyweight",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": false,
+        "rowIds": []
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-02: \"gym-less machine rows are not a load anchor\"; decided_rules.md D25: \"The exclusion applies only to gym-bound exercises (machine/cable).\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "lastLoad-012",
+      "description": "set_edit: set 3 corrected 55 -> 57,5 kg (S3b supersedes S3) -> returned rows are S1, S2, S3b",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "S1",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_lat_pulldown",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "S2",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_lat_pulldown",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "S3",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_lat_pulldown",
+            "Set_No": 3,
+            "Role": "work",
+            "Weight_Raw": "55",
+            "Weight_Kg": 55,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "S3b",
+            "Granularity": "set",
+            "Date": "2026-11-06",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_lat_pulldown",
+            "Set_No": 3,
+            "Role": "work",
+            "Weight_Raw": "57,5",
+            "Weight_Kg": 57.5,
+            "Weight_Parse": "ok",
+            "Reps": 10,
+            "RIR": 2,
+            "New_Device": false,
+            "Supersedes_ID": "S3"
+          }
+        ],
+        "exerciseKey": "EX_lat_pulldown",
+        "gym": "Sportpark Elz",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          },
+          "EX_cable_lateral_raise": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_leg_extension": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_barbell_row": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_barbell_row_machine": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_lat_pulldown": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_bench_press": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_pull_up": {
+            "Equipment_Type": "bodyweight",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": true,
+        "rowIds": [
+          "S1",
+          "S2",
+          "S3b"
+        ]
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-01: \"rows superseded by a later `Supersedes_ID` row are ignored\"; 02-data-model.md: \"superseded rows are ignored by every reader\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "lastLoad-013",
+      "description": "All sets of the last session are returned, never truncated (5 sets incl. top and back-offs); older session not mixed in",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "T1",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_bench_press",
+            "Set_No": 1,
+            "Role": "top",
+            "Weight_Raw": "80",
+            "Weight_Kg": 80,
+            "Weight_Parse": "ok",
+            "Reps": 5,
+            "RIR": 1,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "T2",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_bench_press",
+            "Set_No": 2,
+            "Role": "backoff",
+            "Weight_Raw": "70",
+            "Weight_Kg": 70,
+            "Weight_Parse": "ok",
+            "Reps": 9,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "T3",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_bench_press",
+            "Set_No": 3,
+            "Role": "backoff",
+            "Weight_Raw": "70",
+            "Weight_Kg": 70,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "T4",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_bench_press",
+            "Set_No": 4,
+            "Role": "work",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "T5",
+            "Granularity": "set",
+            "Date": "2026-11-07",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_bench_press",
+            "Set_No": 5,
+            "Role": "work",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 11,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "O1",
+            "Granularity": "set",
+            "Date": "2026-10-31",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_bench_press",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "77,5",
+            "Weight_Kg": 77.5,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "O2",
+            "Granularity": "set",
+            "Date": "2026-10-31",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_bench_press",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "67,5",
+            "Weight_Kg": 67.5,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "O3",
+            "Granularity": "set",
+            "Date": "2026-10-31",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_bench_press",
+            "Set_No": 3,
+            "Role": "work",
+            "Weight_Raw": "67,5",
+            "Weight_Kg": 67.5,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_bench_press",
+        "gym": "Fitness First Frankfurt",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          },
+          "EX_cable_lateral_raise": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_leg_extension": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_barbell_row": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_barbell_row_machine": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_lat_pulldown": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_bench_press": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_pull_up": {
+            "Equipment_Type": "bodyweight",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": true,
+        "rowIds": [
+          "T1",
+          "T2",
+          "T3",
+          "T4",
+          "T5"
+        ]
+      },
+      "source": "docs/webapp/08-migration-plan.md section 6: \"output test dropped (no stdout) but \\\"returns all sets, never truncated\\\" asserted\"; 05 FN-03: \"(all sets, complete)\"",
+      "status": "reviewed",
+      "open_question": "OQ-11 (last session vs. history)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "lastLoad-014",
+      "description": "Gym column decides, not Notes: Limburg row mentioning Elz in Notes is not an Elz load",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "L1",
+            "Granularity": "set",
+            "Date": "2026-10-20",
+            "Gym": "gym100 Limburg",
+            "Exercise_ID": "EX_lat_pulldown",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "70",
+            "Weight_Kg": 70,
+            "Weight_Parse": "ok",
+            "Reps": 10,
+            "RIR": 2,
+            "New_Device": false,
+            "Notes": "wie in Elz eingestellt"
+          },
+          {
+            "Set_ID": "E1",
+            "Granularity": "set",
+            "Date": "2026-10-15",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_lat_pulldown",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "E2",
+            "Granularity": "set",
+            "Date": "2026-10-15",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_lat_pulldown",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_lat_pulldown",
+        "gym": "Sportpark Elz",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          },
+          "EX_cable_lateral_raise": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_leg_extension": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_barbell_row": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_barbell_row_machine": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_lat_pulldown": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_bench_press": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_pull_up": {
+            "Equipment_Type": "bodyweight",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": true,
+        "crossGym": false,
+        "rowIds": [
+          "E1",
+          "E2"
+        ]
+      },
+      "source": "tests/test_training_tools.py TestLast: \"test_gym_filter_prefers_gym_column_over_notes\" (\"Limburg-Zeile erwähnt Elz nur in Notes\")",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "lastLoad-015",
+      "description": "No history for the exercise -> found false, empty rows (not an error)",
+      "input": {
+        "rows": [],
+        "exerciseKey": "EX_lat_pulldown",
+        "gym": "Sportpark Elz",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          },
+          "EX_cable_lateral_raise": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_leg_extension": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_barbell_row": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_barbell_row_machine": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_lat_pulldown": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_bench_press": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_pull_up": {
+            "Equipment_Type": "bodyweight",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": false,
+        "rowIds": []
+      },
+      "source": "docs/webapp/05-api-requirements.md FN-03: \"`found:false` is not an error\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "lastLoad-016",
+      "description": "X6: gym-less barbell row (10.10.) is newer than the Fitness First row (02.10.) -> gym-less row is the last load for Fitness First",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "N1",
+            "Granularity": "set",
+            "Date": "2026-10-10",
+            "Gym": "",
+            "Exercise_ID": "EX_barbell_row",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "70",
+            "Weight_Kg": 70,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "N2",
+            "Granularity": "set",
+            "Date": "2026-10-10",
+            "Gym": "",
+            "Exercise_ID": "EX_barbell_row",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "70",
+            "Weight_Kg": 70,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "F1",
+            "Granularity": "set",
+            "Date": "2026-10-02",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_barbell_row",
+            "Set_No": 1,
+            "Role": "work",
+            "Weight_Raw": "67,5",
+            "Weight_Kg": 67.5,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "F2",
+            "Granularity": "set",
+            "Date": "2026-10-02",
+            "Gym": "Fitness First Frankfurt",
+            "Exercise_ID": "EX_barbell_row",
+            "Set_No": 2,
+            "Role": "work",
+            "Weight_Raw": "67,5",
+            "Weight_Kg": 67.5,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_barbell_row",
+        "gym": "Fitness First Frankfurt",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          },
+          "EX_cable_lateral_raise": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_leg_extension": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_barbell_row": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_barbell_row_machine": {
+            "Equipment_Type": "machine",
+            "Gym_Bound": true
+          },
+          "EX_lat_pulldown": {
+            "Equipment_Type": "cable",
+            "Gym_Bound": true
+          },
+          "EX_bench_press": {
+            "Equipment_Type": "barbell",
+            "Gym_Bound": false
+          },
+          "EX_pull_up": {
+            "Equipment_Type": "bodyweight",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": true,
+        "rowIds": [
+          "N1",
+          "N2"
+        ]
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-02: \"barbell/dumbbell/bodyweight rows without Gym always count, golden test: a gym-less DB row is the last load for any gym\"; decided_rules.md D25",
+      "status": "reviewed",
+      "open_question": "OQ-11 (crossGym value for gym-less rows)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "lastLoad-017",
+      "description": "Exercise missing from exerciseMap is treated as gym-bound: a row from another gym is no anchor",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "U1",
+            "Granularity": "set",
+            "Date": "2026-10-10",
+            "Gym": "Other Gym",
+            "Exercise_ID": "EX_new_machine",
+            "Set_No": 1,
+            "Weight_Kg": 50,
+            "Reps": 10,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_new_machine",
+        "gym": "Fitness First Frankfurt",
+        "exerciseMap": {},
+        "params": {}
+      },
+      "expected": {
+        "found": false,
+        "crossGym": false
+      },
+      "source": "CLAUDE.md pitfall: Gym-uebergreifende Lasten; D68",
+      "status": "reviewed",
+      "decision": "D75",
+      "changed_after_review": "code review high, 09.11.2026; written test-first, not coach-reviewed",
+      "reviewed": "user, 09.11.2026 (confirmed all drafts incl. D74-D76 deload numbers)"
+    },
+    {
+      "id": "lastLoad-018",
+      "description": "Skipped and warm-up rows on newer dates never become the last session",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "A1",
+            "Granularity": "set",
+            "Date": "2026-10-01",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "done",
+            "Weight_Kg": 7.5,
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "A2",
+            "Granularity": "set",
+            "Date": "2026-10-05",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "skipped",
+            "Weight_Kg": 7.5,
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          },
+          {
+            "Set_ID": "A3",
+            "Granularity": "set",
+            "Date": "2026-10-06",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 1,
+            "Role": "warmup",
+            "Status": "done",
+            "Weight_Kg": 7.5,
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_db_lateral_raise",
+        "gym": "Sportpark Elz",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": true,
+        "rowIds": [
+          "A1"
+        ]
+      },
+      "source": "code review high (fresh context), 09.11.2026",
+      "status": "reviewed",
+      "decision": "D78",
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed",
+      "reviewed": "user, 10.11.2026 (coach review of the D78 cases, \"Alle ok\")"
+    },
+    {
+      "id": "lastLoad-019",
+      "description": "Only skipped rows -> found false",
+      "input": {
+        "rows": [
+          {
+            "Set_ID": "A2",
+            "Granularity": "set",
+            "Date": "2026-10-05",
+            "Gym": "Sportpark Elz",
+            "Exercise_ID": "EX_db_lateral_raise",
+            "Set_No": 1,
+            "Role": "work",
+            "Status": "skipped",
+            "Weight_Kg": 7.5,
+            "Reps": 12,
+            "RIR": 2,
+            "New_Device": false
+          }
+        ],
+        "exerciseKey": "EX_db_lateral_raise",
+        "gym": "Sportpark Elz",
+        "exerciseMap": {
+          "EX_db_lateral_raise": {
+            "Equipment_Type": "dumbbell",
+            "Gym_Bound": false
+          }
+        },
+        "params": {}
+      },
+      "expected": {
+        "found": false,
+        "rowIds": []
+      },
+      "source": "code review high (fresh context), 09.11.2026",
+      "status": "reviewed",
+      "decision": "D78",
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed",
+      "reviewed": "user, 10.11.2026 (coach review of the D78 cases, \"Alle ok\")"
+    }
+  ]
+}

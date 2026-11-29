@@ -1,0 +1,585 @@
+{
+  "function": "topSetBackoff",
+  "contract": "RM-04",
+  "written_by": "hand (MIG-21), from rule text, not from code",
+  "conventions": [
+    "Keys present in `expected` are asserted exactly; output keys absent from `expected` are not asserted.",
+    "`*_include`: every listed object must match (partially: listed keys only) some element of the output list; extra elements are allowed and the list length is NOT checked. `*_exclude`: no element may match.",
+    "`<key>_partial` (opt-in): output[key] is compared partially. Objects: every expected key must match, extra output keys are allowed, recursive. Arrays: same length, elementwise partial. Without the suffix the comparison is exact (nested objects too).",
+    "`params` holds only the RuleParams keys (migration/seed_rules.py RULE_PARAMS) the case depends on; values equal the seed.",
+    "Dates are ISO (storage format, D33). Weights in kg as numbers; `Weight_Raw` keeps the typed text.",
+    "status `blocked` = rule ambiguous or sources conflict; `expected` is empty and `open_question` names the entry in coach.md.",
+    "`backoff` is asserted exactly ({weight, reps, sets, rir}) where listed; `backoff_partial` where only the weight matters. Back-off reps/sets/RIR come from RuleParams `backoff.*`/`rir.multi.*` (D54)."
+  ],
+  "cases": [
+    {
+      "id": "topSetBackoff-001",
+      "description": "Bench top set 100 kg x6 @RIR 1 (upper end at RIR >= 1) -> back-off 87,5 (100x0.88=88, plate step 2.5), hint +2.5 kg",
+      "input": {
+        "topSet": {
+          "weight": 100,
+          "reps": 6,
+          "rir": 1
+        },
+        "anchorCfg": {
+          "plateStep": 2.5,
+          "region": "upper"
+        },
+        "readiness": "B2",
+        "params": {
+          "backoff.pct.default": 0.88,
+          "backoff.pct.deviation": 0.85,
+          "inc.top.upper": 2.5,
+          "inc.top.lower.min": 2.5,
+          "inc.top.lower.max": 5,
+          "top.reps.min": 4,
+          "top.reps.max": 6,
+          "backoff.sets": 2,
+          "backoff.reps.min": 8,
+          "backoff.reps.max": 10,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "nextTopHint": "+2.5 kg",
+        "flag": null,
+        "backoff_partial": {
+          "weight": 87.5
+        }
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-04: \"back-off = **actual** top load x RuleParams `backoff.pct.default` (0.88), rounded to plate step\" ; docs/coaching_rules.md Prinzip 5: \"Top-Set: wird das obere Ende (6) bei RIR ≥ 1 erreicht → +2,5 kg (Oberkörper) bzw. +2,5–5 kg (Unterkörper).\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "topSetBackoff-002",
+      "description": "Top set 62,5 kg x5 @RIR 2 -> back-off 55 (exact), no hint (upper end 6 not reached)",
+      "input": {
+        "topSet": {
+          "weight": 62.5,
+          "reps": 5,
+          "rir": 2
+        },
+        "anchorCfg": {
+          "plateStep": 2.5,
+          "region": "upper"
+        },
+        "readiness": "A1",
+        "params": {
+          "backoff.pct.default": 0.88,
+          "backoff.pct.deviation": 0.85,
+          "inc.top.upper": 2.5,
+          "inc.top.lower.min": 2.5,
+          "inc.top.lower.max": 5,
+          "top.reps.min": 4,
+          "top.reps.max": 6,
+          "backoff.sets": 2,
+          "backoff.reps.min": 8,
+          "backoff.reps.max": 10,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "nextTopHint": null,
+        "flag": null,
+        "backoff_partial": {
+          "weight": 55
+        }
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-04: \"back-off = **actual** top load x RuleParams `backoff.pct.default` (0.88), rounded to plate step\" ; docs/coaching_rules.md Prinzip 5: \"Top-Set: wird das obere Ende (6) bei RIR ≥ 1 erreicht → +2,5 kg (Oberkörper) bzw. +2,5–5 kg (Unterkörper).\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "topSetBackoff-003",
+      "description": "Top set 100 x6 @RIR 0 -> deviation pct 0.85 -> back-off 85, flag rir0, no hint (RIR >= 1 not met)",
+      "input": {
+        "topSet": {
+          "weight": 100,
+          "reps": 6,
+          "rir": 0
+        },
+        "anchorCfg": {
+          "plateStep": 2.5,
+          "region": "upper"
+        },
+        "readiness": "B2",
+        "params": {
+          "backoff.pct.default": 0.88,
+          "backoff.pct.deviation": 0.85,
+          "inc.top.upper": 2.5,
+          "inc.top.lower.min": 2.5,
+          "inc.top.lower.max": 5,
+          "top.reps.min": 4,
+          "top.reps.max": 6,
+          "backoff.sets": 2,
+          "backoff.reps.min": 8,
+          "backoff.reps.max": 10,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "nextTopHint": null,
+        "flag": "rir0",
+        "backoff_partial": {
+          "weight": 85
+        }
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-04: \"when the top-set RIR is 0 or its reps are below 4, `backoff.pct.deviation` (0.85) is used and `flag` is `rir0`/`reps_low`\" ; docs/coaching_rules.md Prinzip 5: \"Top-Set: wird das obere Ende (6) bei RIR ≥ 1 erreicht → +2,5 kg (Oberkörper) bzw. +2,5–5 kg (Unterkörper).\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "topSetBackoff-004",
+      "description": "Top set 100 x3 @RIR 2 (reps below 4) -> back-off 85, flag reps_low",
+      "input": {
+        "topSet": {
+          "weight": 100,
+          "reps": 3,
+          "rir": 2
+        },
+        "anchorCfg": {
+          "plateStep": 2.5,
+          "region": "upper"
+        },
+        "readiness": "B2",
+        "params": {
+          "backoff.pct.default": 0.88,
+          "backoff.pct.deviation": 0.85,
+          "inc.top.upper": 2.5,
+          "inc.top.lower.min": 2.5,
+          "inc.top.lower.max": 5,
+          "top.reps.min": 4,
+          "top.reps.max": 6,
+          "backoff.sets": 2,
+          "backoff.reps.min": 8,
+          "backoff.reps.max": 10,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "nextTopHint": null,
+        "flag": "reps_low",
+        "backoff_partial": {
+          "weight": 85
+        }
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-04: \"when the top-set RIR is 0 or its reps are below 4, `backoff.pct.deviation` (0.85) is used and `flag` is `rir0`/`reps_low`\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "topSetBackoff-005",
+      "description": "Boundary: top set 100 x4 @RIR 2 (exactly 4 reps) -> default pct, back-off 87,5, no flag",
+      "input": {
+        "topSet": {
+          "weight": 100,
+          "reps": 4,
+          "rir": 2
+        },
+        "anchorCfg": {
+          "plateStep": 2.5,
+          "region": "upper"
+        },
+        "readiness": "B2",
+        "params": {
+          "backoff.pct.default": 0.88,
+          "backoff.pct.deviation": 0.85,
+          "inc.top.upper": 2.5,
+          "inc.top.lower.min": 2.5,
+          "inc.top.lower.max": 5,
+          "top.reps.min": 4,
+          "top.reps.max": 6,
+          "backoff.sets": 2,
+          "backoff.reps.min": 8,
+          "backoff.reps.max": 10,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "nextTopHint": null,
+        "flag": null,
+        "backoff_partial": {
+          "weight": 87.5
+        }
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-04: \"when the top-set RIR is 0 or its reps are below 4, `backoff.pct.deviation` (0.85) is used and `flag` is `rir0`/`reps_low`\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "topSetBackoff-006",
+      "description": "Top set 100 x3 @RIR 0 (both deviation conditions) -> back-off 85, flag rir0 (rir0 wins over reps_low)",
+      "input": {
+        "topSet": {
+          "weight": 100,
+          "reps": 3,
+          "rir": 0
+        },
+        "anchorCfg": {
+          "plateStep": 2.5,
+          "region": "upper"
+        },
+        "readiness": "B2",
+        "params": {
+          "backoff.pct.default": 0.88,
+          "backoff.pct.deviation": 0.85,
+          "inc.top.upper": 2.5,
+          "inc.top.lower.min": 2.5,
+          "inc.top.lower.max": 5,
+          "top.reps.min": 4,
+          "top.reps.max": 6,
+          "backoff.sets": 2,
+          "backoff.reps.min": 8,
+          "backoff.reps.max": 10,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "nextTopHint": null,
+        "flag": "rir0",
+        "backoff_partial": {
+          "weight": 85
+        }
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-04: \"when the top-set RIR is 0 or its reps are below 4, `backoff.pct.deviation` (0.85) is used and `flag` is `rir0`/`reps_low`\"",
+      "status": "reviewed",
+      "decision": "D54 (user, 09.11.2026)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "topSetBackoff-007",
+      "description": "Readiness C2: top set 100 x6 @RIR 1 -> back-off as usual, but no increase hint",
+      "input": {
+        "topSet": {
+          "weight": 100,
+          "reps": 6,
+          "rir": 1
+        },
+        "anchorCfg": {
+          "plateStep": 2.5,
+          "region": "upper"
+        },
+        "readiness": "C2",
+        "params": {
+          "backoff.pct.default": 0.88,
+          "backoff.pct.deviation": 0.85,
+          "inc.top.upper": 2.5,
+          "inc.top.lower.min": 2.5,
+          "inc.top.lower.max": 5,
+          "top.reps.min": 4,
+          "top.reps.max": 6,
+          "backoff.sets": 2,
+          "backoff.reps.min": 8,
+          "backoff.reps.max": 10,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "nextTopHint": null,
+        "flag": null,
+        "backoff_partial": {
+          "weight": 87.5
+        }
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-04: \"readiness C/3 -> no increase hint\"; CLAUDE.md Prinzip 7: \"C *oder* 3 → Plan wie geplant, aber Top-Set nicht über letzten Wert steigern.\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "topSetBackoff-008",
+      "description": "Readiness A3: same top set -> no increase hint",
+      "input": {
+        "topSet": {
+          "weight": 100,
+          "reps": 6,
+          "rir": 1
+        },
+        "anchorCfg": {
+          "plateStep": 2.5,
+          "region": "upper"
+        },
+        "readiness": "A3",
+        "params": {
+          "backoff.pct.default": 0.88,
+          "backoff.pct.deviation": 0.85,
+          "inc.top.upper": 2.5,
+          "inc.top.lower.min": 2.5,
+          "inc.top.lower.max": 5,
+          "top.reps.min": 4,
+          "top.reps.max": 6,
+          "backoff.sets": 2,
+          "backoff.reps.min": 8,
+          "backoff.reps.max": 10,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "nextTopHint": null,
+        "flag": null,
+        "backoff_partial": {
+          "weight": 87.5
+        }
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-04: \"readiness C/3 -> no increase hint\"; CLAUDE.md Prinzip 7: \"C *oder* 3 → Plan wie geplant, aber Top-Set nicht über letzten Wert steigern.\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "topSetBackoff-009",
+      "description": "Lower-body anchor (RDL) 120 x6 @RIR 2 -> back-off 105 (120x0.88=105,6), hint +2.5-5 kg",
+      "input": {
+        "topSet": {
+          "weight": 120,
+          "reps": 6,
+          "rir": 2
+        },
+        "anchorCfg": {
+          "plateStep": 2.5,
+          "region": "lower"
+        },
+        "readiness": "B1",
+        "params": {
+          "backoff.pct.default": 0.88,
+          "backoff.pct.deviation": 0.85,
+          "inc.top.upper": 2.5,
+          "inc.top.lower.min": 2.5,
+          "inc.top.lower.max": 5,
+          "top.reps.min": 4,
+          "top.reps.max": 6,
+          "backoff.sets": 2,
+          "backoff.reps.min": 8,
+          "backoff.reps.max": 10,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "nextTopHint": "+2.5-5 kg",
+        "flag": null,
+        "backoff_partial": {
+          "weight": 105
+        }
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-04: \"back-off = **actual** top load x RuleParams `backoff.pct.default` (0.88), rounded to plate step\" ; docs/coaching_rules.md Prinzip 5: \"Top-Set: wird das obere Ende (6) bei RIR ≥ 1 erreicht → +2,5 kg (Oberkörper) bzw. +2,5–5 kg (Unterkörper).\"",
+      "status": "reviewed",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "topSetBackoff-010",
+      "description": "Rounding: 70 x0.88 = 61.6 -> nearest plate step 62.5 (89.3 % of top load, inside the 85-90 % band)",
+      "input": {
+        "topSet": {
+          "weight": 70,
+          "reps": 5,
+          "rir": 2
+        },
+        "anchorCfg": {
+          "plateStep": 2.5,
+          "region": "upper"
+        },
+        "readiness": "B2",
+        "params": {
+          "backoff.pct.default": 0.88,
+          "backoff.pct.deviation": 0.85,
+          "inc.top.upper": 2.5,
+          "inc.top.lower.min": 2.5,
+          "inc.top.lower.max": 5,
+          "top.reps.min": 4,
+          "top.reps.max": 6,
+          "backoff.sets": 2,
+          "backoff.reps.min": 8,
+          "backoff.reps.max": 10,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "nextTopHint": null,
+        "flag": null,
+        "backoff_partial": {
+          "weight": 62.5
+        }
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-04: \"back-off = **actual** top load x RuleParams `backoff.pct.default` (0.88), rounded to plate step\"",
+      "status": "reviewed",
+      "decision": "D54 (user, 09.11.2026)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "topSetBackoff-011",
+      "description": "Assisted top set -20 kg (assistance) x6 @RIR 1 -> back-offs keep -20 (never less assistance)",
+      "input": {
+        "topSet": {
+          "weight": -20,
+          "reps": 6,
+          "rir": 1
+        },
+        "anchorCfg": {
+          "plateStep": 2.5,
+          "region": "upper"
+        },
+        "readiness": "B2",
+        "params": {
+          "backoff.pct.default": 0.88,
+          "backoff.pct.deviation": 0.85,
+          "inc.top.upper": 2.5,
+          "inc.top.lower.min": 2.5,
+          "inc.top.lower.max": 5,
+          "top.reps.min": 4,
+          "top.reps.max": 6,
+          "inc.assisted": 2.5,
+          "backoff.sets": 2,
+          "backoff.reps.min": 8,
+          "backoff.reps.max": 10,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "flag": null,
+        "nextTopHint": {
+          "kind": "assist_delta",
+          "delta": -2.5
+        },
+        "backoff_partial": {
+          "weight": -20
+        }
+      },
+      "source": "docs/webapp/05-api-requirements.md RM-04: \"back-off keeps the top-set assistance (never less assistance on back-offs)\"; decided_rules.md D28",
+      "status": "reviewed",
+      "open_question": "OQ-07 (nextTopHint format for assisted)",
+      "reviewed": "user, 09.11.2026 (D50-D61)",
+      "changed_after_review": "expected renamed/extended: nextTopHint {kind:assist_delta, delta:-2.5} (D66)"
+    },
+    {
+      "id": "topSetBackoff-012",
+      "description": "Back-off scheme comes from params: 2 sets, 8-10 reps, RIR 1-2 (backoff.sets, backoff.reps.min/max, rir.multi.min/max)",
+      "input": {
+        "topSet": {
+          "weight": 100,
+          "reps": 6,
+          "rir": 1
+        },
+        "anchorCfg": {
+          "plateStep": 2.5,
+          "region": "upper"
+        },
+        "readiness": "B2",
+        "params": {
+          "backoff.pct.default": 0.88,
+          "backoff.pct.deviation": 0.85,
+          "inc.top.upper": 2.5,
+          "inc.top.lower.min": 2.5,
+          "inc.top.lower.max": 5,
+          "backoff.sets": 2,
+          "backoff.reps.min": 8,
+          "backoff.reps.max": 10,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2,
+          "top.reps.min": 4,
+          "top.reps.max": 6
+        }
+      },
+      "expected": {
+        "backoff": {
+          "weight": 87.5,
+          "sets": 2,
+          "reps": "8-10",
+          "rir": "1-2"
+        },
+        "flag": null
+      },
+      "source": "docs/coaching_rules.md Prinzip 4: \"danach 2 Back-off-Sätze 8–10 Wdh. mit ~85–90 % der Top-Set-Last @ RIR 1–2\"",
+      "status": "reviewed",
+      "decision": "D54 (user, 09.11.2026)",
+      "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "topSetBackoff-013",
+      "description": "Lower-case readiness code c2 counts as tired like applyReadiness: no increase hint",
+      "input": {
+        "topSet": {
+          "weight": 100,
+          "reps": 6,
+          "rir": 1
+        },
+        "anchorCfg": {
+          "plateStep": 2.5,
+          "region": "upper"
+        },
+        "readiness": "c2",
+        "params": {
+          "backoff.pct.default": 0.88,
+          "backoff.pct.deviation": 0.85,
+          "inc.top.upper": 2.5,
+          "inc.top.lower.min": 2.5,
+          "inc.top.lower.max": 5,
+          "top.reps.min": 4,
+          "top.reps.max": 6,
+          "backoff.sets": 2,
+          "backoff.reps.min": 8,
+          "backoff.reps.max": 10,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "nextTopHint": null,
+        "flag": null
+      },
+      "source": "code review high (fresh context), 09.11.2026",
+      "status": "reviewed",
+      "decision": "D78",
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed",
+      "reviewed": "user, 10.11.2026 (coach review of the D78 cases, \"Alle ok\")"
+    },
+    {
+      "id": "topSetBackoff-014",
+      "description": "Readiness code with spaces: B3 is tired (3)",
+      "input": {
+        "topSet": {
+          "weight": 100,
+          "reps": 6,
+          "rir": 1
+        },
+        "anchorCfg": {
+          "plateStep": 2.5,
+          "region": "upper"
+        },
+        "readiness": " B3 ",
+        "params": {
+          "backoff.pct.default": 0.88,
+          "backoff.pct.deviation": 0.85,
+          "inc.top.upper": 2.5,
+          "inc.top.lower.min": 2.5,
+          "inc.top.lower.max": 5,
+          "top.reps.min": 4,
+          "top.reps.max": 6,
+          "backoff.sets": 2,
+          "backoff.reps.min": 8,
+          "backoff.reps.max": 10,
+          "rir.multi.min": 1,
+          "rir.multi.max": 2
+        }
+      },
+      "expected": {
+        "nextTopHint": null,
+        "flag": null
+      },
+      "source": "code review high (fresh context), 09.11.2026",
+      "status": "reviewed",
+      "decision": "D78",
+      "changed_after_review": "written test-first after fresh-context review; not coach-reviewed",
+      "reviewed": "user, 10.11.2026 (coach review of the D78 cases, \"Alle ok\")"
+    }
+  ]
+}
