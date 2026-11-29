@@ -113,23 +113,43 @@ class HealthRepository(context: Context) {
         val records = client.readRecords(ReadRecordsRequest(NutritionRecord::class, TimeRangeFilter.between(since, until))).records
         if (records.isEmpty()) emptyMap()
         else {
-            val uniqueRecords = records.distinctBy {
-                listOf(it.startTime, it.endTime, it.energy?.inKilocalories ?: 0.0)
-            }
-            val byDay = uniqueRecords.groupBy { it.startTime.atZone(zone).toLocalDate() }
+            val byDay = records.groupBy { it.startTime.atZone(zone).toLocalDate() }
 
             byDay.mapValues { (_, dayRecords) ->
-                val byPackage = dayRecords.groupBy { it.metadata.dataOrigin.packageName }
-                val packageTotals = byPackage.map { (_, pkgRecords) ->
-                    var kcal = 0.0; var protein = 0.0; var carbs = 0.0; var fat = 0.0
-                    for (r in pkgRecords) {
-                        kcal += r.energy?.inKilocalories ?: 0.0
-                        protein += r.protein?.inGrams ?: 0.0
-                        carbs += r.totalCarbohydrate?.inGrams ?: 0.0
-                        fat += r.totalFat?.inGrams ?: 0.0
-                    }
-                    Quadruple(kcal, protein, carbs, fat)
+                val uniqueRecords = dayRecords.distinctBy {
+                    listOf(it.startTime, it.endTime, it.energy?.inKilocalories ?: 0.0, it.metadata.id)
                 }
+
+                val byPackage = uniqueRecords.groupBy { it.metadata.dataOrigin.packageName }
+
+                val packageTotals = byPackage.map { (_, pkgRecords) ->
+                    // Separate individual meals (duration <= 6h) from daily summary records (duration >= 6h)
+                    val (summaries, meals) = pkgRecords.partition { r ->
+                        Duration.between(r.startTime, r.endTime).toHours() >= 6
+                    }
+
+                    if (meals.isNotEmpty()) {
+                        var kcal = 0.0; var protein = 0.0; var carbs = 0.0; var fat = 0.0
+                        for (r in meals) {
+                            kcal += r.energy?.inKilocalories ?: 0.0
+                            protein += r.protein?.inGrams ?: 0.0
+                            carbs += r.totalCarbohydrate?.inGrams ?: 0.0
+                            fat += r.totalFat?.inGrams ?: 0.0
+                        }
+                        Quadruple(kcal, protein, carbs, fat)
+                    } else if (summaries.isNotEmpty()) {
+                        val maxSummary = summaries.maxByOrNull { it.energy?.inKilocalories ?: 0.0 }
+                        Quadruple(
+                            maxSummary?.energy?.inKilocalories ?: 0.0,
+                            maxSummary?.protein?.inGrams ?: 0.0,
+                            maxSummary?.totalCarbohydrate?.inGrams ?: 0.0,
+                            maxSummary?.totalFat?.inGrams ?: 0.0
+                        )
+                    } else {
+                        Quadruple(0.0, 0.0, 0.0, 0.0)
+                    }
+                }
+
                 val best = packageTotals.maxByOrNull { it.first }
                 if (best != null && best.first > 0) {
                     Quadruple(best.first.roundToLong(), best.second, best.third, best.fourth)
