@@ -33,6 +33,36 @@ object OpsMapper {
     }
 
     /**
+     * Applies the manual per-day edits (SyncPrefs overrides) on top of the Health Connect values; an override
+     * always wins, so an edited table cell is what gets synced.
+     * @param days aggregated days @param overrides manual edits keyed by ISO date and field name
+     */
+    fun applyOverrides(days: List<DayData>, overrides: Map<LocalDate, Map<String, Double>>): List<DayData> =
+        days.map { d ->
+            val o = overrides[d.date] ?: return@map d
+            var nd = d
+            o.forEach { (k, v) ->
+                nd = when (k) {
+                    "weight" -> nd.copy(weightKg = v)
+                    "bodyFat" -> nd.copy(bodyFatPct = v)
+                    "kcal" -> nd.copy(kcal = v.toLong())
+                    "protein" -> nd.copy(proteinG = v)
+                    "carbs" -> nd.copy(carbsG = v)
+                    "fat" -> nd.copy(fatG = v)
+                    "steps" -> nd.copy(steps = v.toLong())
+                    "sleep" -> nd.copy(sleepMinutes = v.toLong())
+                    "sleepDeep" -> nd.copy(sleepDeepMin = v.toLong())
+                    "sleepRem" -> nd.copy(sleepRemMin = v.toLong())
+                    "sleepLight" -> nd.copy(sleepLightMin = v.toLong())
+                    "sleepAwake" -> nd.copy(sleepAwakeMin = v.toLong())
+                    "sleepQuality" -> nd.copy(sleepQuality = v.toLong())
+                    else -> nd
+                }
+            }
+            nd
+        }
+
+    /**
      * @param days aggregated days (ascending) @param today local today (payload `date`)
      * @param measures manually entered circumferences (cm) for today, or null — Health Connect has no circumference data
      * @return one body_week op per touched week plus one readiness op per day with sleep data, ready for the pending queue
@@ -41,7 +71,7 @@ object OpsMapper {
         val ops = mutableListOf<String>()
         // readiness: sleep letter only (healthSync) — Energy stays empty until rated manually in the web app
         for (d in days) {
-            if (d.sleepMinutes == null) continue
+            if (d.sleepMinutes == null || d.sleepMinutes <= 0) continue
             val payload = JSONObject()
                 .put("date", d.date.toString())
                 .put("sleep", sleepCategory(d.sleepMinutes))
