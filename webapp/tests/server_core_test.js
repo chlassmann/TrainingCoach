@@ -32,7 +32,7 @@ const emptyState = () => ({ opIds: /** @type {Record<string, string>} */ ({}), n
 /** @param {string} opId @param {Record<string, any>} [over] @param {string} [type] */
 const setOp = (opId, over, type) => ({
   opId, type: type || 'set_log', createdAt: NOW,
-  payload: { sessionId: 'SES1', slotId: 'SL1', date: '2026-11-10', setNo: 1, exerciseId: 'EX_bench', exerciseTyped: 'BankdrÃ¼cken', role: 'top', weightRaw: '62,5', reps: 8, rir: 2, ...(over || {}) },
+  payload: { sessionId: 'SES1', slotId: 'SL1', date: '2026-11-10', setNo: 1, exerciseId: 'EX_bench', exerciseTyped: 'Bankdrücken', role: 'top', weightRaw: '62,5', reps: 8, rir: 2, ...(over || {}) },
 });
 
 /** Applies a plan to a state the way Api.gs would (OpsDedup rows -> opIds, set rows -> naturalKeys). @param {ReturnType<typeof ApiCore.planBatch>} plan @param {ReturnType<typeof emptyState>} st */
@@ -49,7 +49,7 @@ test('envelope shape for ok and error, German msg default', () => {
   assert.deepStrictEqual(ApiCore.envelope(true, { a: 1 }, null, false, c), { ok: true, data: { a: 1 }, err: null, retryable: false, schemaV: 1, rulesHash: 'h', serverTs: NOW });
   const e = ApiCore.envelope(false, null, { code: 'LOCK_BUSY' }, true, c);
   assert.deepStrictEqual(Object.keys(e), ['ok', 'data', 'err', 'retryable', 'schemaV', 'rulesHash', 'serverTs']);
-  assert.strictEqual(e.err && e.err.msg, 'Gerade beschÃ¤ftigt, ich versuche es nochmal.');
+  assert.strictEqual(e.err && e.err.msg, 'Gerade beschäftigt, ich versuche es nochmal.');
   assert.strictEqual(e.retryable, true);
   for (const code of ['FORBIDDEN', 'VALIDATION', 'LOCK_BUSY', 'TIMEOUT', 'CLIENT_STALE', 'STALE_REV', 'NOT_FOUND', 'INTERNAL']) assert.ok(ApiCore.ERR_MSG[code], code);
 });
@@ -78,7 +78,7 @@ test('validateOp: weight via parseWeight, raw kept, never rejected', () => {
 
 test('safeText: formula injection guard and caps', () => {
   for (const s of ['=1+1', '+SUM(A1)', '-2+3', '@cmd']) assert.strictEqual(ApiCore.safeText(s), "'" + s);
-  assert.strictEqual(ApiCore.safeText('BankdrÃ¼cken'), 'BankdrÃ¼cken');
+  assert.strictEqual(ApiCore.safeText('Bankdrücken'), 'Bankdrücken');
   assert.strictEqual(ApiCore.safeText('x'.repeat(300)).length, 200);
   assert.strictEqual(ApiCore.safeText(null), '');
   const p = ApiCore.planBatch([setOp('o1', { notes: '=HYPERLINK("x")', exerciseTyped: '+evil' })], emptyState(), ctx);

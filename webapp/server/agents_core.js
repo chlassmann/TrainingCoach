@@ -97,8 +97,7 @@ var AgentsCore = (function () {
     (exercises || []).forEach(function (r) {
       map[String(r.Exercise_ID)] = {
         direct: [], indirect: [], Mapping_Status: r.Mapping_Status === undefined || r.Mapping_Status === '' || r.Mapping_Status === 'mapped' ? 'mapped' : String(r.Mapping_Status),
-        Equipment_Type: String(r.Equipment_Type || '').toLowerCase(), Family: r.Family || undefined, Category: r.Category || 'strength', Name: r.Name_DE || r.Name_Canonical || r.Exercise_ID,
-        Mapping_Candidate: r.Mapping_Candidate ? String(r.Mapping_Candidate) : undefined, Typed_As: r.Typed_As ? String(r.Typed_As) : undefined // D151: candidate of an unmapped row
+        Equipment_Type: String(r.Equipment_Type || '').toLowerCase(), Family: r.Family || undefined, Category: r.Category || 'strength', Name: r.Name_DE || r.Name_Canonical || r.Exercise_ID
       };
       if (r.Gym_Bound !== undefined && r.Gym_Bound !== '') map[String(r.Exercise_ID)].Gym_Bound = truthy(r.Gym_Bound); // D68: machine/cable loads are per gym
       if (Number(r.Plate_Step_Kg) > 0) map[String(r.Exercise_ID)].Plate_Step_Kg = Number(r.Plate_Step_Kg);
@@ -427,7 +426,7 @@ var AgentsCore = (function () {
   function proposalIdFor(jobId) { return 'PR_' + String(jobId); }
 
   /**
-   * D151: one actionable exercise_alias proposal per unmapped_exercise warning of a stored plan proposal. Deterministic id
+   * D149 / D160: one actionable exercise_alias proposal per unmapped_exercise warning of a stored plan proposal. Deterministic id
    * '<planProposalId>_alias_<exerciseId>', so a retry after a lost lease finds the row (appendProposal is once-only by id).
    * Only when the unmapped row has a MAPPED candidate: without one there is nothing to accept and the warning stays on the plan.
    * @param {any} job @param {any} planProposal stored Proposals row of the plan job
@@ -442,7 +441,7 @@ var AgentsCore = (function () {
     warnings.forEach(function (/** @type {any} */ w) {
       if (!w || String(w.code) !== 'unmapped_exercise') return;
       var id = String(w.exercise || '');
-      if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,59}$/u.test(id)) return; // P21: no leading formula char; ids may carry umlauts (EX_...körper); the warning text is model-free code output
+      if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,59}$/u.test(id)) return; // P21: no leading formula char; ids may carry umlauts (EX_...körper)
       var info = getExercise(id);
       if (!info || !info.candidate || info.candidate === id || !info.candidateMapped) return;
       var cand = getExercise(info.candidate) || {};
@@ -450,9 +449,8 @@ var AgentsCore = (function () {
         kind: 'exercise_alias',
         payload: { schemaV: SCHEMA_V, exerciseId: id, candidateId: info.candidate, alias: info.typedAs || info.name || id, sourceProposal: proposalIdFor(String(job.Job_ID)) },
         validation: { review: { state: 'not_needed' }, applyable: true },
-        summary_de: 'Übungs-Zuordnung: ' + (info.typedAs || info.name || id) + ' -> ' + (cand.name || info.candidate) + ' übernehmen?'
+        summary_de: 'Übungs-Zuordnung: ' + (info.typedAs || info.name || id) + ' -> ' + (cand.Name || info.candidate) + ' übernehmen?'
       }, nowIso);
-      // Proposal_ID stays inside the ASCII whitelist (api_decideProposal): umlauts in the exercise id are slugged; the full id stays in the payload
       row.Proposal_ID = proposalIdFor(String(job.Job_ID)) + '_alias_' + id.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 40);
       out.push(row);
     });
@@ -610,16 +608,6 @@ var AgentsCore = (function () {
     if (job.Type === 'log_parse') return /** @type {any} */ (extApi('LogparseCore', './logparse_core.js')).executeJob(job, Object.assign({}, env.logparse, { llmCall: env.llmCall, findProposalByJob: env.findProposalByJob, appendProposal: env.appendProposal, nowIso: env.nowIso, proposalRow: proposalRow, validateSchema: validateSchema }), PERMANENT); // MIG-42 AG-08
     if (job.Type === 'post_review') return executePostReview(job, env); // E-7 D133/D134
     if (job.Type !== 'daily_plan' && job.Type !== 'horizon_update' && job.Type !== 'weekly_review') return fail('NOT_IMPLEMENTED', 'Job-Typ ' + job.Type + ' ist in MIG-41 nicht vorgesehen.');
-    /** D151: alias proposals are once-only by Proposal_ID, so (re-)appending them here is idempotent on every retry. */
-    var ensureAliases = function (/** @type {any} */ planRow, /** @type {any} */ map) {
-      if (!map) return;
-      aliasProposalsFromWarnings(job, planRow, function (/** @type {string} */ id) {
-        var m = map[id];
-        if (!m) return null;
-        var cand = m.Mapping_Candidate ? map[m.Mapping_Candidate] : null;
-        return { candidate: m.Mapping_Candidate || '', typedAs: m.Typed_As || '', name: m.Name || id, candidateMapped: !!(cand && cand.Mapping_Status === 'mapped') };
-      }, env.nowIso()).forEach(function (/** @type {any} */ ar) { try { env.appendProposal(ar); } catch { /* next job retry appends them */ } });
-    };
     var existing = env.findProposalByJob(String(job.Job_ID));
     if (existing) { // retry after a lost lease: no second proposal, no second LLM call; a review enqueue that failed last time is re-attempted (idempotent by opId)
       var ev = rc.parseProposal(existing).validation;
@@ -655,7 +643,6 @@ var AgentsCore = (function () {
     if (size > cellMax) return fail('PAYLOAD_TOO_LARGE', 'Vorschlag zu groß für eine Tabellenzelle (' + size + ' von ' + cellMax + ' Zeichen). Bitte einen kleineren Planungsumfang wählen.');
     var wrote = env.appendProposal(row); // once-only append (re-check under the append lock); {appended:false} = another run wrote it first
     if (wrote && wrote.appended === false) return { ok: true, resultRef: row.Proposal_ID, proposalId: row.Proposal_ID };
-    ensureAliases(row, input.exerciseMap); // D151: unmapped exercises with a mapped candidate become their own actionable proposals
     if (proposal.validation.review.state === 'queued') {
       try { env.enqueueJob('plan_review', { proposalId: row.Proposal_ID }, 'rev-' + row.Proposal_ID); } catch { /* the proposal exists and is usable; the idempotent retry path re-enqueues */ }
     }

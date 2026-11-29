@@ -18,7 +18,7 @@ var ReviewCore = (function () {
   var PROMPT_ID = 'ag03_review';
   var PROMPT_VERSION = 1;
   var SPLIT = { 5: 'Pull', 6: 'Push', 0: 'LegsA', 1: 'Upper', 3: 'FullBody' }; // getUTCDay -> session type (CLAUDE.md split)
-  var CLIENT_JOB_TYPES = ['daily_plan', 'horizon_update', 'weekly_review', 'research_run']; // D155: manual research trigger from Einstellungen
+  var CLIENT_JOB_TYPES = ['daily_plan', 'horizon_update', 'weekly_review', 'research_run', 'plan_review']; // D155 manual research trigger; D165 manual plan review of a stored proposal
   var DAY_MS = 86400000;
 
   var REVIEW_SCHEMA = {
@@ -421,6 +421,18 @@ var ReviewCore = (function () {
     if (out.__bad) return { ok: false, msg: 'Parameter ungültig.' };
     if (p.timeBudgetMin !== undefined && p.timeBudgetMin !== '') { var n = Number(p.timeBudgetMin); if (!(n >= 10 && n <= 240)) return { ok: false, msg: 'Zeitbudget ungültig.' }; out.timeBudgetMin = n; }
     if (p.deload === true) out.deload = true;
+    if (String(type) === 'plan_review') { // D165: manual AG-03 review of ONE stored proposal
+      if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(String(p.proposalId || ''))) return { ok: false, msg: 'Vorschlags-ID fehlt oder ist ungültig.' };
+      return { ok: true, type: 'plan_review', params: { proposalId: String(p.proposalId) } };
+    }
+    if (p.instruction !== undefined && p.instruction !== null && String(p.instruction).trim() !== '') { // D164: prompt-based adjust of a pending plan proposal
+      var ins = String(p.instruction).replace(/[\r\n\t]+/g, ' ').trim().slice(0, 300);
+      if (!ins) return { ok: false, msg: 'Anweisung ist leer.' };
+      if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(String(p.revisionOf || ''))) return { ok: false, msg: 'Vorschlags-ID zum Anpassen fehlt oder ist ungültig.' };
+      if (!out.date) return { ok: false, msg: 'Datum fehlt.' };
+      out.revisionOf = String(p.revisionOf);
+      out.findings = [{ rule: 'Nutzer-Anweisung', fix: ins }];
+    }
     if (String(type) !== 'weekly_review' && String(type) !== 'research_run' && !out.date) return { ok: false, msg: 'Datum fehlt.' }; // research_run takes no date (D155)
     return { ok: true, type: String(type), params: out };
   }
@@ -435,6 +447,25 @@ var ReviewCore = (function () {
       jobId: String(job.Job_ID), type: String(job.Type), status: String(job.Status), attempts: Number(job.Attempts) || 0, error: String(job.Error || ''),
       proposal: proposal ? { id: String(proposal.Proposal_ID), kind: String(proposal.Kind), status: String(proposal.Status), summary: String(proposal.Summary_DE || ''), passed: v && v.passed, warnings: (v && v.warnings || []).length, review: v && v.review ? v.review.state + (v.review.verdict ? ':' + v.review.verdict : '') : '' } : null
     };
+  }
+
+  /**
+   * D164: German content lines of a proposal (what it CONTAINS, so the user can decide accept/adjust/decline without opening the Sheet).
+   * daily_plan/deload show the session rows, an exercise_alias the mapping. Everything else has no content lines (summary already says it).
+   * @param {string} kind @param {any} payload @returns {{lines:string[], planDate:string}}
+   */
+  function contentOf(kind, payload) {
+    var pl = payload && payload.plan && typeof payload.plan === 'object' && Array.isArray(payload.plan.sessions) ? payload.plan : payload; // D159 planner shape
+    var s = pl && Array.isArray(pl.sessions) ? pl.sessions[0] : null;
+    if (!s) return { lines: [], planDate: '' };
+    var lines = (Array.isArray(s.rows) ? s.rows : []).slice(0, 14).map(function (/** @type {any} */ r) {
+      return String(r.sets || '?') + '\u00d7 ' + String(r.exercise_id || '?') +
+        (r.reps ? ' \u00b7 ' + String(r.reps) + ' Wdh.' : '') + (r.target_rir ? ' @ RIR ' + String(r.target_rir) : '') +
+        (r.superset_with ? ' \u00b7 Supersatz mit ' + String(r.superset_with) : '');
+    });
+    if (s.est_min) lines.push('gesch\u00e4tzt ' + String(s.est_min) + ' Min.');
+    if (payload && payload.assumptions && Array.isArray(payload.assumptions) && payload.assumptions.length) lines.push('Annahmen: ' + payload.assumptions.slice(0, 3).map(String).join(' \u00b7 '));
+    return { lines: lines, planDate: /^\d{4}-\d{2}-\d{2}$/.test(String(s.date || '')) ? String(s.date) : '' };
   }
 
   /**
@@ -467,9 +498,11 @@ var ReviewCore = (function () {
       var rep = pl.report && typeof pl.report === 'object' ? pl.report : null;
       var rawDecide = !readOnly && typeof decisionsFor === 'function' ? decisionsFor(row) : [];
       var decide = rawDecide.filter(function (/** @type {string} */ d) { return d !== 'accept' || (offered && v.passed !== false); }); // a reviewer reject never offers accept
+      var ct = readOnly || kind === 'report' ? { lines: [], planDate: '' } : contentOf(kind, pl);
       return {
         id: id, kind: kind, rev: Number(row.Rev) || 0, deferred: String(row.Status) === 'deferred', decide: decide,
         summary: String(row.Summary_DE || ''), isRevision: !!pl.isRevision, readOnly: readOnly, acceptable: !readOnly && offered && v.passed !== false,
+        content: ct.lines, planDate: ct.planDate,
         warnings: (v.warnings || []).slice(0, 8).map(function (/** @type {any} */ w) { return { code: String(w.code || ''), exercise: w.exercise ? String(w.exercise) : '', text: String(w.text_de || 'Hinweis ohne deutsche Beschreibung') }; }),
         review: {
           state: String(rv.state || 'not_needed'), verdict: verdict, offered: offered, downgraded: !!rv.downgraded, summary_de: String(rv.summary_de || ''),

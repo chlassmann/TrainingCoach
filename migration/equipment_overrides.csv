@@ -1,0 +1,17 @@
+Exercise_ID,Equipment_Type,Gym_Bound,Assisted_OK,Name_Canonical,Reason
+EX_bauchtraining_gym80_3024,machine,TRUE,FALSE,,gym80 machine (user ok 09.11.2026)
+EX_bulgarian_split_squat_tief_maschine_kh,machine,TRUE,FALSE,,uses a machine (user ok 09.11.2026)
+EX_calf_raise_einseitig_2_s_pause_unten_zusatzgewicht,dumbbell,FALSE,FALSE,,"added weight is a dumbbell, same everywhere (user 09.11.2026)"
+EX_db_kb_romanian_deadlift_tempo_ab_satz_2,dumbbell,FALSE,FALSE,,"free weight, not gym-bound (user ok 09.11.2026)"
+EX_flat_db_press_chest_press,dumbbell,FALSE,FALSE,Flat DB Press,"renamed to Flat DB Press, dumbbells are the same everywhere (user 09.11.2026)"
+EX_hip_thrust_lh_maschine,machine,TRUE,FALSE,,only done at gym100 (user ok 09.11.2026)
+EX_unilateral_incline_press,machine,TRUE,FALSE,,machine (user ok 09.11.2026)
+EX_unilateral_lat_pulldown_maschine_gewicht_gesamt,machine,TRUE,FALSE,,name says machine (user ok 09.11.2026)
+EX_walking_lunges,dumbbell,FALSE,FALSE,,"legacy free lunges, dumbbell, not gym-bound (user 09.11.2026)"
+EX_weighted_pull_ups_or_lat_pulldowns,cable,TRUE,FALSE,,"legacy plan name, conservative (user ok 09.11.2026)"
+EX_romanian_deadlift_einbeinig_leichte_kh,dumbbell,FALSE,FALSE,,plan-only exercise (data/next_session_plan.md; MIG-35 seed)
+EX_nordic_curl_assistiert,bodyweight,FALSE,TRUE,,plan-only exercise (data/next_session_plan.md; MIG-35 seed)
+EX_sissy_squat,bodyweight,FALSE,FALSE,,plan-only exercise (data/next_session_plan.md; MIG-35 seed)
+EX_glute_bridge_einbeinig_fu_erh_ht_kh,dumbbell,FALSE,FALSE,,plan-only exercise (data/next_session_plan.md; MIG-35 seed)
+EX_hamstring_slider_handtuch,bodyweight,FALSE,FALSE,,plan-only exercise (data/next_session_plan.md; MIG-35 seed)
+EX_cable_leg_curl,cable,TRUE,FALSE,,"Kabel-Leg-Curl mit Fussmanschette am Dual Cable, nicht die Beinbeugermaschine (user 10.11.2026)"

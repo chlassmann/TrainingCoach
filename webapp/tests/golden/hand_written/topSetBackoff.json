@@ -48,7 +48,7 @@
           "weight": 87.5
         }
       },
-      "source": "docs/webapp/05-api-requirements.md RM-04: \"back-off = **actual** top load x RuleParams `backoff.pct.default` (0.88), rounded to plate step\" ; docs/coaching_rules.md Prinzip 5: \"Top-Set: wird das obere Ende (6) bei RIR â¥ 1 erreicht â +2,5 kg (OberkÃ¶rper) bzw. +2,5â5 kg (UnterkÃ¶rper).\"",
+      "source": "docs/webapp/05-api-requirements.md RM-04: \"back-off = **actual** top load x RuleParams `backoff.pct.default` (0.88), rounded to plate step\" ; docs/coaching_rules.md Prinzip 5: \"Top-Set: wird das obere Ende (6) bei RIR ≥ 1 erreicht → +2,5 kg (Oberkörper) bzw. +2,5–5 kg (Unterkörper).\"",
       "status": "reviewed",
       "reviewed": "user, 09.11.2026 (D50-D61)"
     },
@@ -88,7 +88,7 @@
           "weight": 55
         }
       },
-      "source": "docs/webapp/05-api-requirements.md RM-04: \"back-off = **actual** top load x RuleParams `backoff.pct.default` (0.88), rounded to plate step\" ; docs/coaching_rules.md Prinzip 5: \"Top-Set: wird das obere Ende (6) bei RIR â¥ 1 erreicht â +2,5 kg (OberkÃ¶rper) bzw. +2,5â5 kg (UnterkÃ¶rper).\"",
+      "source": "docs/webapp/05-api-requirements.md RM-04: \"back-off = **actual** top load x RuleParams `backoff.pct.default` (0.88), rounded to plate step\" ; docs/coaching_rules.md Prinzip 5: \"Top-Set: wird das obere Ende (6) bei RIR ≥ 1 erreicht → +2,5 kg (Oberkörper) bzw. +2,5–5 kg (Unterkörper).\"",
       "status": "reviewed",
       "reviewed": "user, 09.11.2026 (D50-D61)"
     },
@@ -128,7 +128,7 @@
           "weight": 85
         }
       },
-      "source": "docs/webapp/05-api-requirements.md RM-04: \"when the top-set RIR is 0 or its reps are below 4, `backoff.pct.deviation` (0.85) is used and `flag` is `rir0`/`reps_low`\" ; docs/coaching_rules.md Prinzip 5: \"Top-Set: wird das obere Ende (6) bei RIR â¥ 1 erreicht â +2,5 kg (OberkÃ¶rper) bzw. +2,5â5 kg (UnterkÃ¶rper).\"",
+      "source": "docs/webapp/05-api-requirements.md RM-04: \"when the top-set RIR is 0 or its reps are below 4, `backoff.pct.deviation` (0.85) is used and `flag` is `rir0`/`reps_low`\" ; docs/coaching_rules.md Prinzip 5: \"Top-Set: wird das obere Ende (6) bei RIR ≥ 1 erreicht → +2,5 kg (Oberkörper) bzw. +2,5–5 kg (Unterkörper).\"",
       "status": "reviewed",
       "reviewed": "user, 09.11.2026 (D50-D61)"
     },
@@ -289,7 +289,7 @@
           "weight": 87.5
         }
       },
-      "source": "docs/webapp/05-api-requirements.md RM-04: \"readiness C/3 -> no increase hint\"; CLAUDE.md Prinzip 7: \"C *oder* 3 â Plan wie geplant, aber Top-Set nicht Ã¼ber letzten Wert steigern.\"",
+      "source": "docs/webapp/05-api-requirements.md RM-04: \"readiness C/3 -> no increase hint\"; CLAUDE.md Prinzip 7: \"C *oder* 3 → Plan wie geplant, aber Top-Set nicht über letzten Wert steigern.\"",
       "status": "reviewed",
       "reviewed": "user, 09.11.2026 (D50-D61)"
     },
@@ -329,7 +329,7 @@
           "weight": 87.5
         }
       },
-      "source": "docs/webapp/05-api-requirements.md RM-04: \"readiness C/3 -> no increase hint\"; CLAUDE.md Prinzip 7: \"C *oder* 3 â Plan wie geplant, aber Top-Set nicht Ã¼ber letzten Wert steigern.\"",
+      "source": "docs/webapp/05-api-requirements.md RM-04: \"readiness C/3 -> no increase hint\"; CLAUDE.md Prinzip 7: \"C *oder* 3 → Plan wie geplant, aber Top-Set nicht über letzten Wert steigern.\"",
       "status": "reviewed",
       "reviewed": "user, 09.11.2026 (D50-D61)"
     },
@@ -369,7 +369,7 @@
           "weight": 105
         }
       },
-      "source": "docs/webapp/05-api-requirements.md RM-04: \"back-off = **actual** top load x RuleParams `backoff.pct.default` (0.88), rounded to plate step\" ; docs/coaching_rules.md Prinzip 5: \"Top-Set: wird das obere Ende (6) bei RIR â¥ 1 erreicht â +2,5 kg (OberkÃ¶rper) bzw. +2,5â5 kg (UnterkÃ¶rper).\"",
+      "source": "docs/webapp/05-api-requirements.md RM-04: \"back-off = **actual** top load x RuleParams `backoff.pct.default` (0.88), rounded to plate step\" ; docs/coaching_rules.md Prinzip 5: \"Top-Set: wird das obere Ende (6) bei RIR ≥ 1 erreicht → +2,5 kg (Oberkörper) bzw. +2,5–5 kg (Unterkörper).\"",
       "status": "reviewed",
       "reviewed": "user, 09.11.2026 (D50-D61)"
     },
@@ -498,7 +498,7 @@
         },
         "flag": null
       },
-      "source": "docs/coaching_rules.md Prinzip 4: \"danach 2 Back-off-SÃ¤tze 8â10 Wdh. mit ~85â90 % der Top-Set-Last @ RIR 1â2\"",
+      "source": "docs/coaching_rules.md Prinzip 4: \"danach 2 Back-off-Sätze 8–10 Wdh. mit ~85–90 % der Top-Set-Last @ RIR 1–2\"",
       "status": "reviewed",
       "decision": "D54 (user, 09.11.2026)",
       "reviewed": "user, 09.11.2026 (D50-D61)"

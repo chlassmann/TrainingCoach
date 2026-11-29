@@ -4,11 +4,11 @@ Date: 08.11.2026. Read this first; every design section builds on it.
 
 ## Goal
 One mobile-first web app for a single user (the owner) to: track body data (weekly package: morning
-weights, circumferences, Ã kcal/protein), maintain training preferences (training days, gym/equipment,
-time budget, readiness, exercise preferences â everything in `data/preferences.md`, `data/profile.md`),
-and **execute the gym-floor session** (plan â set-by-set logging â weight adjustment / baseline on new
+weights, circumferences, Ø kcal/protein), maintain training preferences (training days, gym/equipment,
+time budget, readiness, exercise preferences — everything in `data/preferences.md`, `data/profile.md`),
+and **execute the gym-floor session** (plan → set-by-set logging → weight adjustment / baseline on new
 device). The AI coach replaces the PC part: consolidation, validation, weekly review, research, plan
-horizon update, recommendations â running fully from the phone.
+horizon update, recommendations — running fully from the phone.
 
 ## Fixed constraints (user decisions)
 1. LLM access via a **self-hosted LiteLLM proxy with public HTTPS URL** (OpenAI-compatible
@@ -35,23 +35,23 @@ horizon update, recommendations â running fully from the phone.
 - OpenAI: gpt-5.1-codex-mini, gpt-6-astra, gpt-5.4, gpt-5.4-mini, gpt-5.4-nano, text-embedding-3-small,
   o4-mini, gpt-6.1-sol, gpt-4o-mini, gpt-5.1-codex-max, gpt-5.4-pro, text-embedding-3-large,
   gpt-5.3-codex, gpt-audio-1.5, gpt-4.1-nano, gpt-6-luna, gpt-5.6-luna, gpt-5-nano
-- No native web-search model listed â research needs LiteLLM web-search integration or a search API
+- No native web-search model listed → research needs LiteLLM web-search integration or a search API
   (Brave/Tavily) as a tool. Open decision.
 
 ## Domain rules (source of truth today; must be carried over)
-- `CLAUDE.md` (coaching principles 1â7, split Fr/Sa/So/Mo/Mi, week FriâThu, time caps MoâFr 60 / SaâSo 75
-  min, fractional volume 12â16 (10â20), session cap ~11, top-set structure on anchors, double
-  progression, readiness code A/B/C Ã 1/2/3 + `!` safety gate, deload decided by user, gym-specific
+- `CLAUDE.md` (coaching principles 1–7, split Fr/Sa/So/Mo/Mi, week Fri–Thu, time caps Mo–Fr 60 / Sa–So 75
+  min, fractional volume 12–16 (10–20), session cap ~11, top-set structure on anchors, double
+  progression, readiness code A/B/C × 1/2/3 + `!` safety gate, deload decided by user, gym-specific
   machine loads but dumbbell/barbell loads gym-independent, no cardio/warm-up/Hyrox).
 - `data/muscle_map.md`, `data/exercise_map.csv` (volume counting), `data/preferences.md` (user rules,
   highest priority), `data/plan_horizon.md`, `data/current_cycle.md`, `data/profile.md`.
-- `tools/training_tools.py` (validate, append+dedup, volume, last --gym, bodycheck, unmapped) â the
+- `tools/training_tools.py` (validate, append+dedup, volume, last --gym, bodycheck, unmapped) — the
   deterministic logic that must be ported to Apps Script (deterministic, not LLM).
-- `.claude/skills/*` (daily-plan, log-workout, weekly-review, deload-check, sync-inbox) â current workflows.
-- `docs/gym-floor-chat-addendum.md` â current mobile chat behaviour.
-- "Known pitfalls" in CLAUDE.md â every one must be addressed by the new design.
+- `.claude/skills/*` (daily-plan, log-workout, weekly-review, deload-check, sync-inbox) — current workflows.
+- `docs/gym-floor-chat-addendum.md` — current mobile chat behaviour.
+- "Known pitfalls" in CLAUDE.md — every one must be addressed by the new design.
 
 ## Apps Script realities to design around
-Web app server calls ~1â3 s each; UrlFetchApp to LLM adds seconds; 6-min execution cap; 30 simultaneous
+Web app server calls ~1–3 s each; UrlFetchApp to LLM adds seconds; 6-min execution cap; 30 simultaneous
 executions; LockService for sheet writes; triggers (time-driven) for background jobs; daily UrlFetch
-quotas; HtmlService iframe sandbox (no service worker â no real PWA offline; localStorage works).
+quotas; HtmlService iframe sandbox (no service worker → no real PWA offline; localStorage works).

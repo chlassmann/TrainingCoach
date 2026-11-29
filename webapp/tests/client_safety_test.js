@@ -242,7 +242,8 @@ test('fix A(c/f): getState exposes modifier; pain mode survives into the next da
 
 // ---------- flow hooks (TcFlow step 1): extraSelect / missing / onDone ----------
 /** @param {{open:string[]}} o shared state: `open` = answers still missing (gym/time) */
-function flowUi(o) {
+/** @param {{open:string[]}} o @param {{readinessState?:any}=} boot shared state: `open` = answers still missing (gym/time); `boot` = extra bootstrap payload (D166 prefill) */
+function flowUi(o, boot) {
   const store = new Map();
   /** @type {any} */ const g = globalThis;
   g.document = { createElement: fakeEl };
@@ -250,7 +251,8 @@ function flowUi(o) {
   /** @type {any[]} */ const q = [];
   /** @type {any[]} */ const done = [];
   /** @type {any} */ const ctx = { root, queue: { enqueue: (/** @type {string} */ t, /** @type {any} */ p) => { q.push({ t, p }); return { opId: 'o' + q.length }; } }, kick: () => {},
-    lsGet: (/** @type {string} */ k) => store.get(k) || null, lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store.set(k, v); }, isoToday: () => '2026-11-10', bootstrap: () => ({ config: { safety_keywords: KW } }),
+    lsGet: (/** @type {string} */ k) => store.get(k) || null, lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store.set(k, v); }, isoToday: () => '2026-11-10',
+    bootstrap: () => Object.assign({ config: { safety_keywords: KW } }, boot || {}),
     extraSelect: () => { const b = fakeEl('button'); b._text = 'Gym X'; b.listeners.click = () => { o.open = o.open.filter((x) => x !== 'Gym'); S.refresh(); }; return [b]; },
     missing: () => o.open, onDone: (/** @type {any} */ c) => { done.push(c); } };
   S.init(ctx);
@@ -289,6 +291,16 @@ test('review(2): refresh() from the plain-ok result view redraws (saved screen),
   assert.strictEqual(S.getView(), 'result'); S.refresh();
   assert.strictEqual(S.getView(), 'saved', 'redrawn from the stored result');
   assert.ok(buttons(u.root, S.TEXTS.ui.change).length === 1, 'the change button is there');
+});
+
+test('D166: today\'s synced readiness prefills the sleep/energy chips (user report 28.11.2026: "trotz Sync nicht vorbelegt")', () => {
+  const u = flowUi({ open: [] }, { readinessState: { code: 'B2', sleep: 'B', energy: 2, flag: false, sessionId: '' } });
+  assert.strictEqual(buttons(u.root, 'B: 6 bis 7 Std.')[0].attrs['aria-pressed'], 'true', 'sleep chip prefilled from the bootstrap readiness');
+  assert.strictEqual(buttons(u.root, 'C: unter 6 Std.')[0].attrs['aria-pressed'], 'false');
+  const v = flowUi({ open: [] }, { readinessState: { code: 'B2', sleep: 'B', energy: 2, flag: false, sessionId: 'S_123' } });
+  assert.strictEqual(buttons(v.root, 'B: 6 bis 7 Std.')[0].attrs['aria-pressed'], 'false', 'a readiness already bound to a session does not prefill');
+  const w = flowUi({ open: [] }, {});
+  assert.strictEqual(buttons(w.root, 'B: 6 bis 7 Std.')[0].attrs['aria-pressed'], 'false', 'no bootstrap readiness: empty chips as before');
 });
 
 if (failed) { console.log(failed + ' FAILED'); process.exit(1); }
