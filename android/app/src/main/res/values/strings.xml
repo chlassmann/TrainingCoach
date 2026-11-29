@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">TC Health Sync</string>
-    <string name="widget_description">Öffnet die Training Coach WebApp im Browser</string>
-    <string name="widget_title_text">WebApp</string>
 </resources>

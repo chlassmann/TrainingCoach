@@ -7,9 +7,6 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
-import com.trainingcoach.healthsync.SyncPrefs.autoSyncEnabled
-import com.trainingcoach.healthsync.SyncPrefs.syncTime
-import kotlinx.coroutines.flow.first
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -17,19 +14,12 @@ import java.time.LocalTime
 import java.util.concurrent.TimeUnit
 
 /**
- * The automatism: one daily one-shot work at the configured time (Settings, default 07:30), computed as the delay
- * to the next occurrence, with a network constraint and exponential backoff. SyncWorker re-arms it after every run,
- * BootReceiver re-arms it after a reboot. When the automatism is switched off in the Settings, the pending alarm
- * is cancelled. WorkManager persists the alarm across reboots, so this is only a safety net.
+ * Daily sync alarms: one-shot work at 07:30 (after waking up) and 21:00 (evening), each computed as the delay to the
+ * next occurrence. SyncWorker re-arms both after every run, BootReceiver re-arms them after a reboot.
  */
 object SyncScheduler {
-
-    fun parseTime(s: String): LocalTime? {
-        val m = Regex("^([01]?\\d|2[0-3]):([0-5]\\d)$").find(s.trim()) ?: return null
-        val h = m.groupValues[1].toInt()
-        val min = m.groupValues[2].toInt()
-        return LocalTime.of(h, min)
-    }
+    private val MORNING_AT = LocalTime.of(7, 30)
+    private val EVENING_AT = LocalTime.of(21, 0)
 
     private fun nextDelayMillis(at: LocalTime, now: LocalDateTime = LocalDateTime.now()): Long {
         var next = LocalDateTime.of(LocalDate.now(), at)
@@ -37,21 +27,17 @@ object SyncScheduler {
         return Duration.between(now, next).toMillis().coerceAtLeast(60_000)
     }
 
-    private fun dailyRequest(at: LocalTime) = OneTimeWorkRequestBuilder<SyncWorker>()
+    private fun dailyRequest(tag: String, at: LocalTime) = OneTimeWorkRequestBuilder<SyncWorker>()
         .setInitialDelay(nextDelayMillis(at), TimeUnit.MILLISECONDS)
         .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
         .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.MINUTES)
-        .addTag(SyncWorker.DAILY)
+        .addTag(tag)
         .build()
 
-    /** (Re-)arms the daily sync at the configured time, or cancels it when the automatism is off. */
-    suspend fun scheduleSync(context: Context) {
+    /** (Re-)arms both daily one-shot syncs. Unique names, so calling it again just replaces the pending alarms. */
+    fun scheduleDaily(context: Context) {
         val wm = WorkManager.getInstance(context)
-        if (!context.autoSyncEnabled.first()) {
-            wm.cancelUniqueWork(SyncWorker.DAILY)
-            return
-        }
-        val at = parseTime(context.syncTime.first()) ?: LocalTime.of(7, 30)
-        wm.enqueueUniqueWork(SyncWorker.DAILY, ExistingWorkPolicy.REPLACE, dailyRequest(at))
+        wm.enqueueUniqueWork(SyncWorker.MORNING, ExistingWorkPolicy.REPLACE, dailyRequest(SyncWorker.MORNING, MORNING_AT))
+        wm.enqueueUniqueWork(SyncWorker.EVENING, ExistingWorkPolicy.REPLACE, dailyRequest(SyncWorker.EVENING, EVENING_AT))
     }
 }
