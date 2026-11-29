@@ -113,23 +113,39 @@ class HealthRepository(context: Context) {
         val records = client.readRecords(ReadRecordsRequest(NutritionRecord::class, TimeRangeFilter.between(since, until))).records
         if (records.isEmpty()) emptyMap()
         else {
-            val uniqueRecords = records.distinctBy {
-                listOf(it.startTime, it.endTime, it.energy?.inKilocalories ?: 0.0)
-            }
-            val byDay = uniqueRecords.groupBy { it.startTime.atZone(zone).toLocalDate() }
+            val byDay = records.groupBy { it.startTime.atZone(zone).toLocalDate() }
 
             byDay.mapValues { (_, dayRecords) ->
                 val byPackage = dayRecords.groupBy { it.metadata.dataOrigin.packageName }
                 val packageTotals = byPackage.map { (_, pkgRecords) ->
-                    var kcal = 0.0; var protein = 0.0; var carbs = 0.0; var fat = 0.0
-                    for (r in pkgRecords) {
-                        kcal += r.energy?.inKilocalories ?: 0.0
-                        protein += r.protein?.inGrams ?: 0.0
-                        carbs += r.totalCarbohydrate?.inGrams ?: 0.0
-                        fat += r.totalFat?.inGrams ?: 0.0
+                    // 0 = MEAL_TYPE_UNKNOWN (daily summary records), 1..5 = explicit meals (Breakfast, Lunch, Dinner, Snack)
+                    val explicitMeals = pkgRecords.filter { it.mealType != 0 }
+
+                    if (explicitMeals.isNotEmpty()) {
+                        // Deduplicate explicit meals by mealType + kcal to prevent double counting duplicated meal syncs
+                        val uniqueMeals = explicitMeals.distinctBy {
+                            Pair(it.mealType, it.energy?.inKilocalories ?: 0.0)
+                        }
+                        var kcal = 0.0; var protein = 0.0; var carbs = 0.0; var fat = 0.0
+                        for (r in uniqueMeals) {
+                            kcal += r.energy?.inKilocalories ?: 0.0
+                            protein += r.protein?.inGrams ?: 0.0
+                            carbs += r.totalCarbohydrate?.inGrams ?: 0.0
+                            fat += r.totalFat?.inGrams ?: 0.0
+                        }
+                        Quadruple(kcal, protein, carbs, fat)
+                    } else {
+                        // No explicit meal types: take the single record with max calories for the day (e.g. daily summary)
+                        val maxRecord = pkgRecords.maxByOrNull { it.energy?.inKilocalories ?: 0.0 }
+                        Quadruple(
+                            maxRecord?.energy?.inKilocalories ?: 0.0,
+                            maxRecord?.protein?.inGrams ?: 0.0,
+                            maxRecord?.totalCarbohydrate?.inGrams ?: 0.0,
+                            maxRecord?.totalFat?.inGrams ?: 0.0
+                        )
                     }
-                    Quadruple(kcal, protein, carbs, fat)
                 }
+
                 val best = packageTotals.maxByOrNull { it.first }
                 if (best != null && best.first > 0) {
                     Quadruple(best.first.roundToLong(), best.second, best.third, best.fourth)
