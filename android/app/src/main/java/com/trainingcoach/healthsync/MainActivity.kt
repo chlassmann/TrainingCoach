@@ -192,7 +192,7 @@ private fun MainScreen(viewModel: MainViewModel, onOpenSettings: () -> Unit) {
             } else if (permissionsGranted != true) {
                 Text("Bitte erteile erst die Health-Connect-Berechtigungen, um die Historie zu laden.")
             } else if (uiState.previewDays.isEmpty()) {
-                Text("Keine Daten gefunden.")
+                Text("Noch keine Historie geladen — „🔄 Historie neu aus Health Connect laden“ antippen.")
             } else {
                 SyncPreviewTable(
                     days = uiState.previewDays,
@@ -349,7 +349,7 @@ private fun SyncPreviewTable(
             initial = current?.let { trimNum(it) } ?: "",
             onSave = { text ->
                 val v = text.replace(',', '.').toDoubleOrNull()
-                if (v != null) onEdit(date, field, v)
+                onEdit(date, field, v) // blank input clears the override and falls back to Health Connect
                 editTarget = null
             },
             onClear = {

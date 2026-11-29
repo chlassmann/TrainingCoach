@@ -129,9 +129,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val granted = client.permissionController.getGrantedPermissions()
                 val isGranted = SyncWorker.REQUIRED_PERMISSIONS.all { it in granted }
                 _permissionsGranted.value = isGranted
-                if (isGranted && _previewDays.value.isEmpty()) {
-                    loadPreview()
-                }
             } catch (e: Exception) {
                 _permissionsGranted.value = false
             }
@@ -141,13 +138,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onPermissionsResult(grantedPermissions: Set<String>) {
         val isGranted = SyncWorker.REQUIRED_PERMISSIONS.all { it in grantedPermissions }
         _permissionsGranted.value = isGranted
-        if (isGranted && _previewDays.value.isEmpty()) {
-            loadPreview()
-        }
     }
 
     /**
      * Loads the table history from Health Connect (historyDays, 0 = unlimited) and merges the manual edits on top.
+     * Button-driven: with an unlimited history the read can take a while, so it must not run on every app start.
+     * Days without any Health Connect value are dropped (no empty table columns); today stays for the measures.
      */
     fun loadPreview() {
         viewModelScope.launch {
@@ -156,7 +152,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val hist = ctx.historyDays.first()
                 val daysBack = if (hist > 0) hist.toLong() else 10L * 365
                 val since = LocalDate.now(zone).minusDays(daysBack).atStartOfDay(zone).toInstant()
+                val today = LocalDate.now(zone)
                 val days = HealthRepository(ctx).readDays(since, Instant.now())
+                    .filter { it.hasData() || it.date == today }
                 _previewDays.value = OpsMapper.applyOverrides(days, ctx.overrides())
             } catch (e: Exception) {
                 _previewDays.value = emptyList()
