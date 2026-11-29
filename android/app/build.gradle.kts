@@ -58,4 +58,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    // Local unit tests (src/test): JUnit + a JVM org.json so OpsMapper (org.json.JSONObject) runs off-device
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
