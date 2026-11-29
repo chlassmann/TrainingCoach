@@ -12,8 +12,8 @@ android {
         applicationId = "com.trainingcoach.healthsync"
         minSdk = 29 // Health Connect requires Android 10+
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     buildTypes {
