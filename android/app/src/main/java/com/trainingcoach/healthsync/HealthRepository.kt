@@ -2,7 +2,6 @@ package com.trainingcoach.healthsync
 
 import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
-import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.health.connect.client.records.BodyFatRecord
@@ -40,37 +39,36 @@ data class DayData(
 }
 
 /**
- * Reads the Health Connect records the app has permission for and aggregates them per local day.
- * Sleep is attributed to the morning it ends: window = previous day 18:00 → day 15:00 local, overlapping sessions
- * from multiple apps are merged before summing. Each record type is read independently: a missing permission or type
- * only drops that field, never the whole sync.
+ * Reads the Health Connect records the app has permission for and aggregates them per local day using batch queries.
+ * Sleep is attributed to the morning it ends: window = previous day 18:00 → day 15:00 local.
  */
 class HealthRepository(context: Context) {
     private val client by lazy { HealthConnectClient.getOrCreate(context) }
     private val zone: ZoneId = ZoneId.systemDefault()
 
     /**
-     * @param since read window start (inclusive), until end (exclusive)
-     * @return days sorted ascending; includes all days in range for a contiguous timeline
+     * Reads all Health Connect records across the [since]..[until] window in 5 batch queries
+     * instead of day-by-day looping, returning days sorted ascending.
      */
     suspend fun readDays(since: Instant, until: Instant): List<DayData> {
         val firstDay = since.atZone(zone).toLocalDate()
+        val lastDay = until.atZone(zone).toLocalDate()
+
+        // Batch read all records across the full time window
+        val weightMap = readAllWeights(since, until)
+        val bodyFatMap = readAllBodyFat(since, until)
+        val nutritionMap = readAllNutrition(since, until)
+        val stepsMap = readAllSteps(since, until)
+        val sleepMap = readAllSleep(since.minus(Duration.ofHours(12)), until)
+
         val out = mutableListOf<DayData>()
         var day = firstDay
-        val lastDay = until.atZone(zone).toLocalDate()
-        // include every local day up to lastDay / until
         while (!day.isAfter(lastDay)) {
-            val dayStart = day.atStartOfDay(zone).toInstant()
-            val dayEnd = day.plusDays(1).atStartOfDay(zone).toInstant()
-            // sleep window: previous day 18:00 -> this day 15:00
-            val sleepStart = day.minusDays(1).atTime(18, 0).atZone(zone).toInstant()
-            val sleepEnd = day.atTime(15, 0).atZone(zone).toInstant()
-
-            val weight = readLatestWeight(dayStart, dayEnd)
-            val bodyFat = readLatestBodyFat(dayStart, dayEnd)
-            val nutrition = readNutrition(dayStart, dayEnd)
-            val steps = readSteps(dayStart, dayEnd)
-            val sleep = if (sleepEnd.isAfter(sleepStart)) readSleep(sleepStart, sleepEnd) else null
+            val weight = weightMap[day]
+            val bodyFat = bodyFatMap[day]
+            val nutrition = nutritionMap[day]
+            val steps = stepsMap[day]
+            val sleep = sleepMap[day]
 
             out.add(DayData(
                 date = day,
@@ -93,15 +91,17 @@ class HealthRepository(context: Context) {
         return out
     }
 
-    private suspend fun readLatestWeight(start: Instant, end: Instant): Double? = try {
-        client.readRecords(ReadRecordsRequest(WeightRecord::class, TimeRangeFilter.between(start, end)))
-            .records.maxByOrNull { it.time }?.weight?.inKilograms
-    } catch (e: Exception) { null }
+    private suspend fun readAllWeights(since: Instant, until: Instant): Map<LocalDate, Double> = try {
+        val records = client.readRecords(ReadRecordsRequest(WeightRecord::class, TimeRangeFilter.between(since, until))).records
+        records.groupBy { it.time.atZone(zone).toLocalDate() }
+            .mapValues { (_, dayRecords) -> dayRecords.maxByOrNull { it.time }!!.weight.inKilograms }
+    } catch (e: Exception) { emptyMap() }
 
-    private suspend fun readLatestBodyFat(start: Instant, end: Instant): Double? = try {
-        client.readRecords(ReadRecordsRequest(BodyFatRecord::class, TimeRangeFilter.between(start, end)))
-            .records.maxByOrNull { it.time }?.percentage?.value?.let { sanitizeBodyFat(it) }
-    } catch (e: Exception) { null }
+    private suspend fun readAllBodyFat(since: Instant, until: Instant): Map<LocalDate, Double> = try {
+        val records = client.readRecords(ReadRecordsRequest(BodyFatRecord::class, TimeRangeFilter.between(since, until))).records
+        records.groupBy { it.time.atZone(zone).toLocalDate() }
+            .mapValues { (_, dayRecords) -> sanitizeBodyFat(dayRecords.maxByOrNull { it.time }!!.percentage.value) }
+    } catch (e: Exception) { emptyMap() }
 
     private fun sanitizeBodyFat(raw: Double): Double = when {
         raw <= 1.0 -> raw * 100.0
@@ -109,87 +109,95 @@ class HealthRepository(context: Context) {
         else -> raw
     }
 
-    /** @return (kcal, proteinG, carbsG, fatG) sums of the day, grouped by app package to prevent multi-app duplication */
-    private suspend fun readNutrition(start: Instant, end: Instant): Quadruple<Long, Double, Double, Double>? = try {
-        val records = client.readRecords(ReadRecordsRequest(NutritionRecord::class, TimeRangeFilter.between(start, end))).records
-        if (records.isEmpty()) null
+    private suspend fun readAllNutrition(since: Instant, until: Instant): Map<LocalDate, Quadruple<Long, Double, Double, Double>> = try {
+        val records = client.readRecords(ReadRecordsRequest(NutritionRecord::class, TimeRangeFilter.between(since, until))).records
+        if (records.isEmpty()) emptyMap()
         else {
-            // Deduplicate exact duplicate records
             val uniqueRecords = records.distinctBy {
                 listOf(it.startTime, it.endTime, it.energy?.inKilocalories ?: 0.0)
             }
+            val byDay = uniqueRecords.groupBy { it.startTime.atZone(zone).toLocalDate() }
 
-            // Group records by writing app package to prevent duplicate counting across apps (e.g. Yazio + Samsung Health + Google Fit)
-            val byPackage = uniqueRecords.groupBy { it.metadata.dataOrigin.packageName }
-
-            val packageTotals = byPackage.map { (_, pkgRecords) ->
-                var kcal = 0.0; var protein = 0.0; var carbs = 0.0; var fat = 0.0
-                for (r in pkgRecords) {
-                    kcal += r.energy?.inKilocalories ?: 0.0
-                    protein += r.protein?.inGrams ?: 0.0
-                    carbs += r.totalCarbohydrate?.inGrams ?: 0.0
-                    fat += r.totalFat?.inGrams ?: 0.0
+            byDay.mapValues { (_, dayRecords) ->
+                val byPackage = dayRecords.groupBy { it.metadata.dataOrigin.packageName }
+                val packageTotals = byPackage.map { (_, pkgRecords) ->
+                    var kcal = 0.0; var protein = 0.0; var carbs = 0.0; var fat = 0.0
+                    for (r in pkgRecords) {
+                        kcal += r.energy?.inKilocalories ?: 0.0
+                        protein += r.protein?.inGrams ?: 0.0
+                        carbs += r.totalCarbohydrate?.inGrams ?: 0.0
+                        fat += r.totalFat?.inGrams ?: 0.0
+                    }
+                    Quadruple(kcal, protein, carbs, fat)
                 }
-                Quadruple(kcal, protein, carbs, fat)
-            }
-
-            // Select the primary package with the most complete nutrition total for the day
-            val best = packageTotals.maxByOrNull { it.first }
-            if (best != null && best.first > 0) {
-                Quadruple(best.first.roundToLong(), best.second, best.third, best.fourth)
-            } else null
+                val best = packageTotals.maxByOrNull { it.first }
+                if (best != null && best.first > 0) {
+                    Quadruple(best.first.roundToLong(), best.second, best.third, best.fourth)
+                } else {
+                    Quadruple(0L, 0.0, 0.0, 0.0)
+                }
+            }.filterValues { it.first > 0 }
         }
-    } catch (e: Exception) { null }
+    } catch (e: Exception) { emptyMap() }
 
-    private suspend fun readSteps(start: Instant, end: Instant): Long? = try {
-        client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(start, end)))
-            .let { it[StepsRecord.COUNT_TOTAL] }
-    } catch (e: Exception) { null }
+    private suspend fun readAllSteps(since: Instant, until: Instant): Map<LocalDate, Long> = try {
+        val records = client.readRecords(ReadRecordsRequest(StepsRecord::class, TimeRangeFilter.between(since, until))).records
+        records.groupBy { it.startTime.atZone(zone).toLocalDate() }
+            .mapValues { (_, dayRecords) -> dayRecords.sumOf { it.count } }
+    } catch (e: Exception) { emptyMap() }
 
-    /**
-     * Merges overlapping sleep intervals across apps, sums the merged total, and sums the stage samples
-     * (deep / REM / light / awake incl. out-of-bed; unknown stages ignored) clipped to the window.
-     * `quality` is a 0-100 heuristic: the deep+REM share of the asleep time.
-     */
-    private suspend fun readSleep(start: Instant, end: Instant): SleepAgg? = try {
-        val records = client.readRecords(ReadRecordsRequest(SleepSessionRecord::class, TimeRangeFilter.between(start, end))).records
-        val intervals = records
-            .map { maxOf(it.startTime, start) to minOf(it.endTime, end) }
-            .filter { it.second.isAfter(it.first) }
-            .sortedBy { it.first }
-        if (intervals.isEmpty()) null
+    private suspend fun readAllSleep(since: Instant, until: Instant): Map<LocalDate, SleepAgg> = try {
+        val records = client.readRecords(ReadRecordsRequest(SleepSessionRecord::class, TimeRangeFilter.between(since, until))).records
+        if (records.isEmpty()) emptyMap()
         else {
-            var total = 0L
-            var curStart = intervals[0].first
-            var curEnd = intervals[0].second
-            for (i in 1 until intervals.size) {
-                val (s, e) = intervals[i]
-                if (!s.isAfter(curEnd)) { if (e.isAfter(curEnd)) curEnd = e }
-                else { total += Duration.between(curStart, curEnd).toMinutes(); curStart = s; curEnd = e }
+            val byDay = records.groupBy { session ->
+                val endZdt = session.endTime.atZone(zone)
+                if (endZdt.hour < 15) endZdt.toLocalDate() else endZdt.toLocalDate().plusDays(1)
             }
-            total += Duration.between(curStart, curEnd).toMinutes()
 
-            var deep = 0L; var rem = 0L; var light = 0L; var awake = 0L
-            for (r in records) {
-                for (st in r.stages) {
-                    val s = maxOf(st.startTime, start)
-                    val e = minOf(st.endTime, end)
-                    if (!e.isAfter(s)) continue
-                    val m = Duration.between(s, e).toMinutes()
-                    when (st.stage) {
-                        SleepSessionRecord.STAGE_TYPE_DEEP -> deep += m
-                        SleepSessionRecord.STAGE_TYPE_REM -> rem += m
-                        SleepSessionRecord.STAGE_TYPE_LIGHT -> light += m
-                        SleepSessionRecord.STAGE_TYPE_AWAKE, SleepSessionRecord.STAGE_TYPE_OUT_OF_BED, SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED -> awake += m
-                        else -> {}
+            byDay.mapValues { (day, dayRecords) ->
+                val dayStart = day.minusDays(1).atTime(18, 0).atZone(zone).toInstant()
+                val dayEnd = day.atTime(15, 0).atZone(zone).toInstant()
+
+                val intervals = dayRecords
+                    .map { maxOf(it.startTime, dayStart) to minOf(it.endTime, dayEnd) }
+                    .filter { it.second.isAfter(it.first) }
+                    .sortedBy { it.first }
+
+                if (intervals.isEmpty()) return@mapValues SleepAgg(0, 0, 0, 0, 0, null)
+
+                var total = 0L
+                var curStart = intervals[0].first
+                var curEnd = intervals[0].second
+                for (i in 1 until intervals.size) {
+                    val (s, e) = intervals[i]
+                    if (!s.isAfter(curEnd)) { if (e.isAfter(curEnd)) curEnd = e }
+                    else { total += Duration.between(curStart, curEnd).toMinutes(); curStart = s; curEnd = e }
+                }
+                total += Duration.between(curStart, curEnd).toMinutes()
+
+                var deep = 0L; var rem = 0L; var light = 0L; var awake = 0L
+                for (r in dayRecords) {
+                    for (st in r.stages) {
+                        val s = maxOf(st.startTime, dayStart)
+                        val e = minOf(st.endTime, dayEnd)
+                        if (!e.isAfter(s)) continue
+                        val m = Duration.between(s, e).toMinutes()
+                        when (st.stage) {
+                            SleepSessionRecord.STAGE_TYPE_DEEP -> deep += m
+                            SleepSessionRecord.STAGE_TYPE_REM -> rem += m
+                            SleepSessionRecord.STAGE_TYPE_LIGHT -> light += m
+                            SleepSessionRecord.STAGE_TYPE_AWAKE, SleepSessionRecord.STAGE_TYPE_OUT_OF_BED, SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED -> awake += m
+                            else -> {}
+                        }
                     }
                 }
+                val asleep = deep + rem + light
+                val quality = if (asleep > 0) ((deep + rem) * 100.0 / asleep).roundToLong() else null
+                SleepAgg(total, deep, rem, light, awake, quality)
             }
-            val asleep = deep + rem + light
-            val quality = if (asleep > 0) ((deep + rem) * 100.0 / asleep).roundToLong() else null
-            SleepAgg(total, deep, rem, light, awake, quality)
         }
-    } catch (e: Exception) { null }
+    } catch (e: Exception) { emptyMap() }
 }
 
 private data class SleepAgg(

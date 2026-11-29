@@ -150,7 +150,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isPreviewLoading.value = true
             try {
                 val hist = ctx.historyDays.first()
-                val daysBack = if (hist > 0) hist.toLong() else 10L * 365
+                // Health Connect standard history read limit is 30 days without PERMISSION_READ_HEALTH_DATA_HISTORY
+                val daysBack = if (hist > 0) hist.coerceAtMost(30).toLong() else 14L
                 val since = LocalDate.now(zone).minusDays(daysBack).atStartOfDay(zone).toInstant()
                 val today = LocalDate.now(zone)
                 val overrides = ctx.overrides()
