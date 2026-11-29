@@ -173,12 +173,21 @@ private fun MainScreen(viewModel: MainViewModel, onOpenSettings: () -> Unit) {
             )
             Spacer(Modifier.height(6.dp))
 
-            OutlinedButton(
-                onClick = { viewModel.loadPreview() },
-                enabled = permissionsGranted == true && !uiState.isPreviewLoading,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("🔄 Historie neu aus Health Connect laden")
+            Row(modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { viewModel.loadPreview() },
+                    enabled = permissionsGranted == true && !uiState.isPreviewLoading,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("🔄 Neu laden")
+                }
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = { viewModel.clearOverrides() },
+                    enabled = permissionsGranted == true && !uiState.isPreviewLoading
+                ) {
+                    Text("↺ Reset")
+                }
             }
             Spacer(Modifier.height(8.dp))
 

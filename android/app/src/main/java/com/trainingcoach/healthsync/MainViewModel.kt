@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.health.connect.client.HealthConnectClient
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.trainingcoach.healthsync.SyncPrefs.clearOverrides
 import com.trainingcoach.healthsync.SyncPrefs.historyDays
 import com.trainingcoach.healthsync.SyncPrefs.lastStatus
 import com.trainingcoach.healthsync.SyncPrefs.lastSyncIso
@@ -205,6 +206,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             ctx.setOverride(date, field, value)
             _previewDays.value = OpsMapper.applyOverrides(_previewDays.value, ctx.overrides())
+        }
+    }
+
+    /** Resets all manual table overrides and reloads raw Health Connect values. */
+    fun clearOverrides() {
+        viewModelScope.launch {
+            ctx.clearOverrides()
+            loadPreview()
+            ctx.setStatus("Alle manuellen Tabellen-Anpassungen zurückgesetzt.")
         }
     }
 }

@@ -125,6 +125,11 @@ object SyncPrefs {
         }
     }
 
+    /** Clears all manual per-day table edits. */
+    suspend fun Context.clearOverrides() {
+        dataStore.edit { it.remove(KEY_OVERRIDES) }
+    }
+
     /** Pending ops as raw JSON strings, oldest first. */
     suspend fun Context.pendingOps(): List<String> {
         val raw = dataStore.data.first()[KEY_PENDING] ?: "[]"
