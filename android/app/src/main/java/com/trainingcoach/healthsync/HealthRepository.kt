@@ -32,7 +32,12 @@ data class DayData(
     val sleepLightMin: Long? = null,
     val sleepAwakeMin: Long? = null,
     val sleepQuality: Long? = null, // 0-100, heuristic: deep+REM share of asleep time
-)
+) {
+    /** True when the day carries at least one Health Connect value. */
+    fun hasData(): Boolean = weightKg != null || bodyFatPct != null || kcal != null || proteinG != null ||
+        carbsG != null || fatG != null || steps != null || sleepMinutes != null || sleepDeepMin != null ||
+        sleepRemMin != null || sleepLightMin != null || sleepAwakeMin != null || sleepQuality != null
+}
 
 /**
  * Reads the Health Connect records the app has permission for and aggregates them per local day.

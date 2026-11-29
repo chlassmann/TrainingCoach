@@ -108,6 +108,7 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
     }
 
     companion object {
+        const val DAILY = "sync_daily"
         const val MORNING = "sync_morning"
         const val EVENING = "sync_evening"
         const val NOW = "sync_now"
