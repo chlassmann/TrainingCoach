@@ -349,5 +349,36 @@ test('D160: exercise_alias accept creates the missing Exercises row (plan-invent
   assert.strictEqual(r.next.Status, 'accepted');
 });
 
+test('exercise_alias edge cases: symbol-only id refused, 64-char id accepted / 65 refused, formula-leading alias stored escaped', () => {
+  const base = { candidateId: 'EX_lat_raise_cable', alias: 'Alias' };
+  assert.strictEqual(decide(row('exercise_alias', Object.assign({ exerciseId: '§' }, base))).err.code, 'VALIDATION', 'symbol-only id refused');
+  assert.strictEqual(decide(row('exercise_alias', Object.assign({ exerciseId: '=EVIL()' }, base))).err.code, 'VALIDATION', 'formula id refused');
+  const id64 = 'EX_' + 'a'.repeat(61); // 64 chars total: at the limit
+  assert.strictEqual(id64.length, 64);
+  const ok64 = decide(row('exercise_alias', { exerciseId: id64, candidateId: 'EX_lat_raise_cable', alias: 'x' }));
+  assert.ok(ok64.ok, '64-char id accepted: ' + JSON.stringify(ok64.err || {}));
+  const id65 = 'EX_' + 'a'.repeat(62);
+  assert.strictEqual(decide(row('exercise_alias', { exerciseId: id65, candidateId: 'EX_lat_raise_cable', alias: 'x' })).err.code, 'VALIDATION', '65-char id refused');
+  const inj = decide(row('exercise_alias', { exerciseId: 'EX_neu_1', candidateId: 'EX_lat_raise_cable', alias: '=SUM(A1)' }));
+  assert.ok(inj.ok, 'safeText escapes instead of refusing');
+  assert.strictEqual(inj.writes.find((/** @type {any} */ w) => w.tab === 'ExerciseAlias').row.Alias_Norm, "'=SUM(A1)", 'formula-leading alias stored escaped with a leading apostrophe');
+});
+
+test('workflow: accept exercise_alias for an unmapped plan-invented id, then the daily_plan referencing it is accepted (shared ctx)', () => {
+  const ctx = ctxBase();
+  const UML = 'EX_kurzhantel_seitheben_hinter_dem_körper';
+  const aliasRes = decide(row('exercise_alias', { exerciseId: UML, candidateId: 'EX_lat_raise_cable', alias: 'Kurzhantel-Seitheben hinter dem Körper' }), undefined, ctx);
+  assert.ok(aliasRes.ok, JSON.stringify(aliasRes.err));
+  // the adapter applied the writes; mirror them into the ctx the next decide sees
+  for (const w of aliasRes.writes) {
+    if (w.tab === 'Exercises' && w.mode === 'append') ctx.exercises.push(w.row);
+    if (w.tab === 'ExerciseAlias') ctx.aliases.push(w.row);
+  }
+  const withNew = JSON.parse(JSON.stringify(planPayload)); withNew.sessions[0].rows[0].exercise_id = UML;
+  const planRes = decide(row('daily_plan', withNew), undefined, ctx);
+  assert.ok(planRes.ok, 'daily_plan accepted after the alias mapped the umlaut id: ' + JSON.stringify(planRes.err || {}));
+  assert.strictEqual(planRes.writes[0].row.Exercise_ID, UML, 'full unicode id written, not slugged');
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('proposal_core tests passed');

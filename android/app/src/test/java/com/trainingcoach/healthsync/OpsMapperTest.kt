@@ -63,7 +63,7 @@ class OpsMapperTest {
         val days = listOf(DayData(date = d, weightKg = 80.0, steps = 5000))
         val out = OpsMapper.applyOverrides(days, mapOf(d to mapOf("weight" to 82.5, "bogus" to 1.0)))
         assertEquals(82.5, out[0].weightKg)
-        assertEquals(5000, out[0].steps) // untouched field survives
+        assertEquals(5000L, out[0].steps) // untouched field survives
         assertEquals(80.0, OpsMapper.applyOverrides(days, emptyMap())[0].weightKg) // no override -> original
     }
 
@@ -95,7 +95,7 @@ class OpsMapperTest {
         val today = LocalDate.parse("2026-11-27") // Friday
         val days = listOf(
             DayData(date = today, weightKg = 80.1, sleepMinutes = 430, sleepDeepMin = 90, steps = 8000),
-            DayData(date = today.minusDays(1), kcal = 2500, proteinG = 120.0) // 2026-11-26, same week
+            DayData(date = today.plusDays(1), kcal = 2500, proteinG = 120.0) // 2026-11-28 Sat, same Friday-week
         )
         val ops = OpsMapper.toOps(days, today).map { JSONObject(it) }
         val weeks = ops.filter { it.getString("type") == "body_week" }
@@ -107,14 +107,14 @@ class OpsMapperTest {
         val daysJson = p.getJSONObject("days")
         assertEquals(2, daysJson.length())
         val d27 = daysJson.getJSONObject("2026-11-27")
-        assertEquals(80.1, d27.getDouble("weight"))
+        assertEquals(80.1, d27.getDouble("weight"), 1e-9)
         assertEquals(430, d27.getLong("sleep"))
         assertEquals(90, d27.getLong("sleepDeep"))
         assertEquals(8000, d27.getLong("steps"))
-        val d26 = daysJson.getJSONObject("2026-11-26")
-        assertEquals(2500, d26.getLong("kcal"))
-        assertEquals(120.0, d26.getDouble("protein"))
-        assertFalse(d26.has("weight"))
+        val d28 = daysJson.getJSONObject("2026-11-28")
+        assertEquals(2500L, d28.getLong("kcal"))
+        assertEquals(120.0, d28.getDouble("protein"), 1e-9)
+        assertFalse(d28.has("weight"))
         assertTrue(weeks[0].getString("opId").startsWith("hc-2026-11-27-"))
     }
 
@@ -141,13 +141,13 @@ class OpsMapperTest {
     @Test
     fun `toOps - manual measures land on today even without Health Connect data for it`() {
         val today = LocalDate.parse("2026-11-27")
-        val days = listOf(DayData(date = today.minusDays(1), weightKg = 80.0))
+        val days = listOf(DayData(date = today.plusDays(1), weightKg = 80.0)) // same Friday-week as today
         val ops = OpsMapper.toOps(days, today, mapOf("waist" to 82.0, "chest" to 100.0)).map { JSONObject(it) }
         val weeks = ops.filter { it.getString("type") == "body_week" }
         assertEquals(1, weeks.size)
         val todayJson = weeks[0].getJSONObject("payload").getJSONObject("days").getJSONObject("2026-11-27")
-        assertEquals(82.0, todayJson.getDouble("waist"))
-        assertEquals(100.0, todayJson.getDouble("chest"))
+        assertEquals(82.0, todayJson.getDouble("waist"), 1e-9)
+        assertEquals(100.0, todayJson.getDouble("chest"), 1e-9)
     }
 
     // ---------- opId dedup: same payload -> same opId, changed payload -> new opId ----------
