@@ -158,7 +158,7 @@ test('the real training_log.csv is never touched', () => {
 
 /** @param {Record<string, any>} o */
 const S = (o) => ({ Granularity: 'set', Session_ID: 'SES-1', Slot_ID: 'SL1', Date: '2026-11-13', Week_Start: '2026-11-13', Exercise_ID: 'EX_bench', Exercise_Typed: 'Barbell Bench Press', Role: 'work', Status: 'done', Weight_Parse: 'ok', Block_Week: 5, ...o });
-const EX = [{ Exercise_ID: 'EX_bench', Name_Canonical: 'Barbell Bench Press', Name_DE: 'Bankdrücken' }];
+const EX = [{ Exercise_ID: 'EX_bench', Name_Canonical: 'Barbell Bench Press', Name_DE: 'BankdrÃ¼cken' }];
 const SES = [{ Session_ID: 'SES-1', Date: '2026-11-13', Session_Type: 'Pull', Gym_ID: 'GYM_a', Block_Week: 5, Status: 'finished', Session_Min: 48, Readiness_ID: 'RD1' }];
 const GYM = [{ Gym_ID: 'GYM_a', Name: 'Sportpark Elz' }];
 const RD = [{ Readiness_ID: 'RD1', Session_ID: 'SES-1', Code: 'B2' }];
@@ -191,7 +191,7 @@ test('superseded rows are replaced by their correction, deleted sets (skip row w
     S({ Set_ID: 'a', Set_No: 1, Weight_Raw: '60', Weight_Kg: 60, Reps: 8, RIR: 2 }),
     S({ Set_ID: 'a2', Set_No: 1, Weight_Raw: '62,5', Weight_Kg: 62.5, Reps: 8, RIR: 2, Supersedes_ID: 'a' }),
     S({ Set_ID: 'b', Set_No: 2, Weight_Raw: '60', Weight_Kg: 60, Reps: 7, RIR: 1 }),
-    S({ Set_ID: 'b2', Set_No: 2, Status: 'skipped', Weight_Raw: '', Reps: '', RIR: '', Supersedes_ID: 'b', Notes: 'gelöscht' }),
+    S({ Set_ID: 'b2', Set_No: 2, Status: 'skipped', Weight_Raw: '', Reps: '', RIR: '', Supersedes_ID: 'b', Notes: 'gelÃ¶scht' }),
     S({ Set_ID: 'c', Set_No: 3, Status: 'skipped', Weight_Raw: '', Reps: '', RIR: '' }),
     S({ Set_ID: 'w', Set_No: 0, Role: 'warmup', Weight_Raw: '20', Weight_Kg: 20, Reps: 10, RIR: '' }),
     S({ Set_ID: 'd', Set_No: 4, Weight_Raw: '60', Weight_Kg: 60, Reps: 6, RIR: 1 }),
@@ -226,11 +226,11 @@ test('unknown RIR is exported as "-" per set (counts as hard in tools/training_t
 test('exercise name: Typed name if the legacy map knows it, else canonical, else DE; nothing mapped -> warning, row kept with the typed name', () => {
   /** @param {string} t @param {any=} ex */
   const typed = (t, ex) => base([S({ Set_ID: 'a', Set_No: 1, Weight_Raw: '60', Reps: 8, RIR: 2, Exercise_Typed: t })], ex ? { exercises: ex } : undefined);
-  assert.strictEqual(dataRows(typed('Schulterdrücken KH'))[0].Exercise, 'Schulterdrücken KH');
+  assert.strictEqual(dataRows(typed('SchulterdrÃ¼cken KH'))[0].Exercise, 'SchulterdrÃ¼cken KH');
   const r2 = typed('qqq zzz');
   assert.strictEqual(dataRows(r2)[0].Exercise, 'Barbell Bench Press');
-  const r3 = typed('qqq zzz', [{ Exercise_ID: 'EX_bench', Name_Canonical: 'xyzzy', Name_DE: 'Bankdrücken' }]);
-  assert.strictEqual(dataRows(r3)[0].Exercise, 'Bankdrücken');
+  const r3 = typed('qqq zzz', [{ Exercise_ID: 'EX_bench', Name_Canonical: 'xyzzy', Name_DE: 'BankdrÃ¼cken' }]);
+  assert.strictEqual(dataRows(r3)[0].Exercise, 'BankdrÃ¼cken');
   const r4 = typed('qqq zzz', [{ Exercise_ID: 'EX_bench', Name_Canonical: 'xyzzy', Name_DE: '' }]);
   assert.strictEqual(dataRows(r4)[0].Exercise, 'qqq zzz');
   assert.ok(r4.warnings.some((/** @type {string} */ w) => /qqq zzz/.test(w)), r4.warnings.join('|'));

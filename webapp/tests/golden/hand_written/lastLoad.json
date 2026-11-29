@@ -156,7 +156,7 @@
           "E3"
         ]
       },
-      "source": "data/preferences.md: \"**Kurzhanteln und Langhantel sind gymübergreifend gleich** (Gewichte direkt vergleichbar, Progression über Gyms hinweg;\" ; docs/webapp/05-api-requirements.md RM-02: \"`Equipment_Type` free -> any gym, machine/cable -> that gym only\"",
+      "source": "data/preferences.md: \"**Kurzhanteln und Langhantel sind gymÃ¼bergreifend gleich** (Gewichte direkt vergleichbar, Progression Ã¼ber Gyms hinweg;\" ; docs/webapp/05-api-requirements.md RM-02: \"`Equipment_Type` free -> any gym, machine/cable -> that gym only\"",
       "status": "reviewed",
       "reviewed": "user, 09.11.2026 (D50-D61)"
     },
@@ -253,7 +253,7 @@
         "found": false,
         "rowIds": []
       },
-      "source": "data/preferences.md: \"Gilt **nur für Freihanteln** — Maschinen und Kabel bleiben gymspezifisch (auch Maschinen-Varianten wie \\\"Machine Row\\\", \\\"Barbell Row (Maschine)\\\").\" ; docs/webapp/05-api-requirements.md RM-02: \"`Equipment_Type` free -> any gym, machine/cable -> that gym only\"",
+      "source": "data/preferences.md: \"Gilt **nur fÃ¼r Freihanteln** â Maschinen und Kabel bleiben gymspezifisch (auch Maschinen-Varianten wie \\\"Machine Row\\\", \\\"Barbell Row (Maschine)\\\").\" ; docs/webapp/05-api-requirements.md RM-02: \"`Equipment_Type` free -> any gym, machine/cable -> that gym only\"",
       "status": "reviewed",
       "reviewed": "user, 09.11.2026 (D50-D61)"
     },
@@ -400,7 +400,7 @@
           "E3"
         ]
       },
-      "source": "data/preferences.md: \"Gilt **nur für Freihanteln** — Maschinen und Kabel bleiben gymspezifisch (auch Maschinen-Varianten wie \\\"Machine Row\\\", \\\"Barbell Row (Maschine)\\\").\"",
+      "source": "data/preferences.md: \"Gilt **nur fÃ¼r Freihanteln** â Maschinen und Kabel bleiben gymspezifisch (auch Maschinen-Varianten wie \\\"Machine Row\\\", \\\"Barbell Row (Maschine)\\\").\"",
       "status": "reviewed",
       "reviewed": "user, 09.11.2026 (D50-D61)"
     },
@@ -502,7 +502,7 @@
           "F3"
         ]
       },
-      "source": "data/preferences.md: \"**Kurzhanteln und Langhantel sind gymübergreifend gleich** (Gewichte direkt vergleichbar, Progression über Gyms hinweg;\" ; 'Langhantel bestätigt 28.10.2026'",
+      "source": "data/preferences.md: \"**Kurzhanteln und Langhantel sind gymÃ¼bergreifend gleich** (Gewichte direkt vergleichbar, Progression Ã¼ber Gyms hinweg;\" ; 'Langhantel bestÃ¤tigt 28.10.2026'",
       "status": "reviewed",
       "reviewed": "user, 09.11.2026 (D50-D61)"
     },
@@ -644,7 +644,7 @@
         "found": false,
         "rowIds": []
       },
-      "source": "data/preferences.md: \"Gilt **nur für Freihanteln** — Maschinen und Kabel bleiben gymspezifisch (auch Maschinen-Varianten wie \\\"Machine Row\\\", \\\"Barbell Row (Maschine)\\\").\"",
+      "source": "data/preferences.md: \"Gilt **nur fÃ¼r Freihanteln** â Maschinen und Kabel bleiben gymspezifisch (auch Maschinen-Varianten wie \\\"Machine Row\\\", \\\"Barbell Row (Maschine)\\\").\"",
       "status": "reviewed",
       "reviewed": "user, 09.11.2026 (D50-D61)"
     },
@@ -791,7 +791,7 @@
           "E3"
         ]
       },
-      "source": "data/preferences.md: \"Gilt **nur für Freihanteln** — Maschinen und Kabel bleiben gymspezifisch (auch Maschinen-Varianten wie \\\"Machine Row\\\", \\\"Barbell Row (Maschine)\\\").\"",
+      "source": "data/preferences.md: \"Gilt **nur fÃ¼r Freihanteln** â Maschinen und Kabel bleiben gymspezifisch (auch Maschinen-Varianten wie \\\"Machine Row\\\", \\\"Barbell Row (Maschine)\\\").\"",
       "status": "reviewed",
       "reviewed": "user, 09.11.2026 (D50-D61)"
     },
@@ -1689,7 +1689,7 @@
           "E2"
         ]
       },
-      "source": "tests/test_training_tools.py TestLast: \"test_gym_filter_prefers_gym_column_over_notes\" (\"Limburg-Zeile erwähnt Elz nur in Notes\")",
+      "source": "tests/test_training_tools.py TestLast: \"test_gym_filter_prefers_gym_column_over_notes\" (\"Limburg-Zeile erwÃ¤hnt Elz nur in Notes\")",
       "status": "reviewed",
       "reviewed": "user, 09.11.2026 (D50-D61)"
     },

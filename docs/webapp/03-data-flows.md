@@ -72,7 +72,7 @@ sequenceDiagram
 4. Edits of a saved set are `set_edit` ops that append a new Sets row with `Supersedes_ID` = `Set_ID` of the corrected row (append-only; readers use only rows not superseded, `Op_ID` kept for audit). `set_edit` is not natural-key deduplicated.
 5. `Granularity=set` for new rows; legacy per-exercise rows stay readable (D9).
 6. Op types in the same batch path (as in 05 FN-02): `set_log`, `set_edit`, `set_skip`, `set_add`, `exercise_skip`, `exercise_add`, `exercise_reorder`, `session_start`, `session_finish`, `readiness`; session start and finish are ops like sets, not separate endpoints.
-**Failure/retry.** Partial batch failure returns per-op results, only failed ops stay queued. `failed-permanent` shows a red dot and an entry in the queue screen; export-to-clipboard as last resort. `beforeunload` hint if queue non-empty. Finish sheet says "Alles gesichert" or "N Sätze offen, App nicht schließen".
+**Failure/retry.** Partial batch failure returns per-op results, only failed ops stay queued. `failed-permanent` shows a red dot and an entry in the queue screen; export-to-clipboard as last resort. `beforeunload` hint if queue non-empty. Finish sheet says "Alles gesichert" or "N SÃ¤tze offen, App nicht schlieÃen".
 **Latency.** Local commit under 50 ms; server ack under 3 s, never blocking.
 **Tabs touched.** Sets (append), OpsDedup (append), AppLog (errors), Sessions (upsert on first set).
 
@@ -101,7 +101,7 @@ sequenceDiagram
 **Steps.**
 1. Back-off recomputed from the actual top-set load with RuleParams `backoff.pct.default` (0.88); top set RIR 0 or reps below 4 uses `backoff.pct.deviation` (0.85) and a `deviation` flag.
 2. RIR off target: too easy gives +1 plate step within the rep range, too hard holds or -1 step. Row marked `deviation` so progression discounts it.
-3. New device = `Equipment_Type` machine/cable and no log at this gym; free weights never trigger (rule applied silently, D16). Legacy rows without Gym are excluded from `lastLoad` only for `Gym_Bound` exercises (D25); barbell, dumbbell and bodyweight rows without Gym always count. The first app session at a machine that has only gym-less rows is `New_Device=ja` by default, and the runner offers "Gerät bekannt" which sets `New_Device=nein`. Conservative start from the other gym or analogue, editable.
+3. New device = `Equipment_Type` machine/cable and no log at this gym; free weights never trigger (rule applied silently, D16). Legacy rows without Gym are excluded from `lastLoad` only for `Gym_Bound` exercises (D25); barbell, dumbbell and bodyweight rows without Gym always count. The first app session at a machine that has only gym-less rows is `New_Device=ja` by default, and the runner offers "GerÃ¤t bekannt" which sets `New_Device=nein`. Conservative start from the other gym or analogue, editable.
 4. Baseline confirmation recomputes sets 2-3 locally; rows 2-3 keep `New_Device=ja` for the exercise at this gym once.
 5. Time running out (instant rule): `estimateMinutes` on remaining sets; offers pairing isolation into supersets, then dropping sets from the group with largest weekly buffer, never anchor top sets. No timing bar is shown (D17); the hint appears only when the cap would be exceeded.
 6. Unparsed weights (FL-11) disable adaptation for that exercise and show no suggestion rather than a wrong one.
@@ -152,7 +152,7 @@ sequenceDiagram
 **Tabs touched.** Readiness (append), SafetyEvents (append, a clearing writes a new row `Type = resolved`), Cycle (`Gate_State`), Config (keywords, texts, read), OpsDedup, LlmUsage (only on PAIN_MODE branch).
 
 ### FL-05 Weekly body data
-**Purpose.** Replace `bodycheck` and the CSV hand-off with one weekly package form (Körper).
+**Purpose.** Replace `bodycheck` and the CSV hand-off with one weekly package form (KÃ¶rper).
 **Trigger.** User submits the form; banner "Paket fehlt seit N Tagen" appears when last package is over 8 days old.
 ```mermaid
 sequenceDiagram
@@ -179,7 +179,7 @@ sequenceDiagram
   participant D as Drive screens
   participant J as Jobs runner
   participant L as LlmGateway AG-09
-  U->>C: Körper, Screenshot hinzufügen, pick 1 or more images
+  U->>C: KÃ¶rper, Screenshot hinzufÃ¼gen, pick 1 or more images
   C->>C: downscale to 1568 px long edge, JPEG
   C->>A: api_uploadScreenshot opId and base64 JPEGs (FN-18)
   A->>D: store files in screens
@@ -190,10 +190,10 @@ sequenceDiagram
   C->>A: poll getJob (FN-11)
   A-->>C: extraction result
   C->>C: prefill form, check X25 plausibility, highlight low confidence
-  U->>C: confirm or edit, Übernehmen
+  U->>C: confirm or edit, Ãbernehmen
   C->>A: normal saveBodyWeek with Source screenshot and Source_File_ID
 ```
-1. In Körper the user taps "Screenshot hinzufügen" and picks one or more screenshots. 2. The client downscales each to a 1568 px long edge (JPEG) and uploads them (FN-18). 3. The server stores the files in Drive `screens/` and enqueues a `screenshot_extract` job. 4. AG-09 returns schema JSON (04), the client polls it and prefills the form with a per-field confidence. 5. The user confirms or edits, then the normal body-package write follows (queue, `Source = screenshot`, `Source_File_ID`). 6. **Nothing is written without that confirmation.** Fields with low confidence (below 0,8, a RuleParams value) or values that fail the X25 plausibility rule (weight more than 1,5 kg off the previous weigh-in, outside 30-200 kg, kcal and protein bounds) are highlighted with "Bitte prüfen" and must be touched or confirmed. Dates come from the image: a value whose date falls outside the displayed week is shown as a mismatch, never moved silently. While the job runs or when it fails ("Screenshot konnte nicht gelesen werden, bitte manuell eintragen") the manual form stays fully usable. Screenshots are an exception to D6/D30, which still apply to physique photos.
+1. In KÃ¶rper the user taps "Screenshot hinzufÃ¼gen" and picks one or more screenshots. 2. The client downscales each to a 1568 px long edge (JPEG) and uploads them (FN-18). 3. The server stores the files in Drive `screens/` and enqueues a `screenshot_extract` job. 4. AG-09 returns schema JSON (04), the client polls it and prefills the form with a per-field confidence. 5. The user confirms or edits, then the normal body-package write follows (queue, `Source = screenshot`, `Source_File_ID`). 6. **Nothing is written without that confirmation.** Fields with low confidence (below 0,8, a RuleParams value) or values that fail the X25 plausibility rule (weight more than 1,5 kg off the previous weigh-in, outside 30-200 kg, kcal and protein bounds) are highlighted with "Bitte prÃ¼fen" and must be touched or confirmed. Dates come from the image: a value whose date falls outside the displayed week is shown as a mismatch, never moved silently. While the job runs or when it fails ("Screenshot konnte nicht gelesen werden, bitte manuell eintragen") the manual form stays fully usable. Screenshots are an exception to D6/D30, which still apply to physique photos.
 
 **Steps.** Decimal comma parsed locally; one plausibility rule: a morning weight differing more than 1,5 kg from the previous weigh-in asks a confirm tap, outside 30-200 kg is rejected; server repeats the check. Saving an existing week appends a new row with `Supersedes_ID`; readers take the latest non-superseded row per `Week_Start`. Photos are out of scope (D30). The weekly mean is shown only with at least 4 weigh-ins; trend needs 4 weigh-ins per week and 2 weeks for TDEE back-calculation, otherwise "zu wenig Daten". Calorie advice is a suggestion with numbers only; changes of targets are Proposals (FL-06).
 **Failure/retry.** Normal queue.
@@ -234,7 +234,7 @@ sequenceDiagram
 2. Validator failure: one repair retry to the same model, then the fallback model, then the proposal is shown with a visible warning and cannot be accepted until fixed or manually edited.
 3. Accept uses `baseRev` on PlanHorizon; a stale revision shows a diff before merge. Deload is never proposed automatically, only flagged; "Deload" starts only after user choice (CLAUDE.md principle 3).
 4. Acceptance may trigger FL-08 for the next session.
-**Failure/retry.** Job states queued/running/done/failed; runner claims under lock, one job per execution; safety-net trigger (>= 2 min, P0) is the safety net, attempts capped at 3. Poll timeout shows "läuft noch, du kannst die App schließen".
+**Failure/retry.** Job states queued/running/done/failed; runner claims under lock, one job per execution; safety-net trigger (>= 2 min, P0) is the safety net, attempts capped at 3. Poll timeout shows "lÃ¤uft noch, du kannst die App schlieÃen".
 **Latency.** Whole job under about 3 min; enqueue ack under 3 s; poll result under 5 s after done.
 **Tabs touched.** Jobs, Proposals, PlanHorizon (on accept), ChangeLog, LlmUsage, ModelRouting/Config (read), Sets/BodyMetrics/Readiness (read).
 
@@ -323,7 +323,7 @@ sequenceDiagram
 
 ### FL-10 Add or skip set or exercise, free-text new exercise and later mapping
 **Purpose.** Plans are suggestions: skip, reorder and add are first-class and logged correctly (D18, D19).
-**Trigger.** In the runner: "Satz überspringen", "Übung überspringen", "Satz hinzufügen", "Übung hinzufügen", reorder; free-text name field on "Übung hinzufügen".
+**Trigger.** In the runner: "Satz Ã¼berspringen", "Ãbung Ã¼berspringen", "Satz hinzufÃ¼gen", "Ãbung hinzufÃ¼gen", reorder; free-text name field on "Ãbung hinzufÃ¼gen".
 ```mermaid
 sequenceDiagram
   actor U as User
@@ -355,7 +355,7 @@ sequenceDiagram
 **Steps.**
 1. **Skip** is a logged row with `Status=skipped` (no weight/reps), never a missing row; skipped sets do not count towards volume, progression ignores them. Skipping an anchor's top set shows the effect on the weekly group sum (rules module), no block.
 2. **Add set/exercise** is logged with `Status=unplanned`; added sets count to volume once mapped; `validatePlan` runs as warning only (session cap about 11 per group, time cap) because the user's action wins. Reorder (`exercise_reorder` op) changes `Exercise_Order` and superset grouping, nothing else.
-3. **Free text** keeps the typed name verbatim (through `safeText`); the Exercises row carries `Mapping_Status=unmapped`. Unmapped exercises are excluded from volume and Woche shows a visible hint "1 Übung nicht zugeordnet" with a tap to resolve (D19).
+3. **Free text** keeps the typed name verbatim (through `safeText`); the Exercises row carries `Mapping_Status=unmapped`. Unmapped exercises are excluded from volume and Woche shows a visible hint "1 Ãbung nicht zugeordnet" with a tap to resolve (D19).
 4. Mapping job: exact alias match first (deterministic, TAB-30 `ExerciseAlias`), else embedding similarity; the user always confirms (proposal `Kind = exercise_alias`), nothing maps automatically. Confirmation writes an `ExerciseAlias` row and re-links earlier rows with the same text. Catalogue entry needs `Equipment_Type`; if unknown the proposal asks one chip question.
 5. The first-keyword-wins collision pitfall ("Maschine" contains "chin") is avoided because runtime matching is exact alias only, never substring (`exercise_map.csv` keywords are used once at import).
 **Failure/retry.** Skip/add ops use the standard queue; mapping job failure leaves the exercise unmapped (safe default), retried by trigger, visible in Woche. Offline: add/skip works fully, mapping waits.
@@ -388,10 +388,10 @@ sequenceDiagram
 | `62,5`, `62.5`, `62,5 kg`, `62,5kg` | 62.5 kg | decimal comma and point; unit suffix accepted |
 | `2x20`, `20+20` | `Weight_Parse = multi`, value null | ambiguous (per side vs total); stays raw, flagged |
 | `-20`, `-17,5 kg` | negative value, `Weight_Parse = negative` | assisted load (assistance in kg), valid only for `Assisted_OK` exercises, else flagged (D28) |
-| `-`, `–` | `Weight_Parse = empty` | a bare dash is empty |
-| `Stufe 7`, `KG`, `Körpergewicht`, `BW` | null, raw kept | no number invented; `KG` is text, not kilogram |
+| `-`, `â` | `Weight_Parse = empty` | a bare dash is empty |
+| `Stufe 7`, `KG`, `KÃ¶rpergewicht`, `BW` | null, raw kept | no number invented; `KG` is text, not kilogram |
 | empty | null | allowed, set still loggable |
-| plausible range | -100…500 kg when parsed | negatives only for `Assisted_OK` exercises; outside range or a negative on a non-assisted exercise: flag plus confirm chip, never reject |
+| plausible range | -100â¦500 kg when parsed | negatives only for `Assisted_OK` exercises; outside range or a negative on a non-assisted exercise: flag plus confirm chip, never reject |
 **Steps.** Stored value is always a number or empty, never a comma string (CSV decimal-comma pitfall); raw text stored verbatim and passed through `safeText`. Unparsed values are flagged: excluded from `nextLoad`, `topSetBackoff`, e1RM, and volume counting continues (set count is independent of weight). Next row shows last raw text as hint without a suggestion. Weekly review lists exercises with unparsed weights as a data-quality note.
 **Failure/retry.** Parsing never fails the write; the only retry path is the normal queue. Client and server share `parseWeight` (D8), so a divergence is a regression test case.
 **Latency.** Under 50 ms local.

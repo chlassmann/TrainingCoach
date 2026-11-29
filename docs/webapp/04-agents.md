@@ -131,7 +131,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
   "findings": [ { "rule": "P2|PREF-14|...", "severity": "blocker|major|minor", "where": "2026-11-09/row3", "fix": "<=160 chars" } ],
   "summary_de": "<=240 chars" }
 ```
-  `revise` returns findings to AG-02 once; `reject` shows the draft as unusable ("Plan konnte nicht geprüft werden", draft not offered). A verdict never overrides code: `validatePlan` fail = no accept regardless of verdict.
+  `revise` returns findings to AG-02 once; `reject` shows the draft as unusable ("Plan konnte nicht geprÃ¼ft werden", draft not offered). A verdict never overrides code: `validatePlan` fail = no accept regardless of verdict.
 - **Guardrails:** shared block; may not edit the plan, only comment; must cite rule ids from the input, no new rules; "no findings" is valid.
 - **Eval cases:** seeded-defect set (take a good replayed plan, inject one defect each: 22 sets chest, cardio line, Sets="3x"), expected: findings name the rule; false-positive rate on 10 clean plans < 10 %; Sonnet vs Mistral-judge disagreement logged.
 
@@ -146,7 +146,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 - **Output schema (sketch):**
 ```json
 { "week_start": "2026-10-30", "week_end": "2026-11-05", "tables_ref": "code",
-  "highlights_de": ["Back 13,5 Sätze, im Korridor"],
+  "highlights_de": ["Back 13,5 SÃ¤tze, im Korridor"],
   "recommendations": [ { "type": "volume_add|rotate_isolation|deload_ask|nutrition|ask_user",
       "target": "Rear Delts", "rationale": "<=240 chars", "needs_user_decision": true } ],
   "nutrition_note": { "gain_kg_per_week": 0.28, "within_target": true },
@@ -188,7 +188,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 - **Purpose:** free-text exercise typed in the runner (stored as typed, flagged `unmapped`, excluded from volume with a hint in Woche) is matched to the exercise map afterwards: embeddings propose, **user confirms** (never auto-map).
 - **Trigger:** (a) at save of a session containing unmapped names (job); (b) "Zuordnen" button in Woche/Einstellungen (sync, shows top 3). Embeddings of catalogue names (German + English names and TAB-30 `ExerciseAlias` rows) are cached in the Drive file `Trainingscoach/cache/exercise_embeddings.json` (not a sheet tab; the file stores the embedding model name), recomputed on catalogue change and on any embedding-model change.
 - **Sync/job:** sync for lookup (one embedding call, < 2 s); job `exercise_mapping` for batch re-embedding.
-- **Model:** `embed` (`text-embedding-3-small`), **no fallback** (if the embedding call fails the user maps manually via the "neue Übung anlegen" form). An LLM is used only when the top-1 and top-2 cosine scores are within 0.03: `gym-floor` (`mistral-medium-3`) -> `gym-floor-fb` (`azure_ai/gpt-5.4-mini`) picks/explains among top-5 (no new mapping invented).
+- **Model:** `embed` (`text-embedding-3-small`), **no fallback** (if the embedding call fails the user maps manually via the "neue Ãbung anlegen" form). An LLM is used only when the top-1 and top-2 cosine scores are within 0.03: `gym-floor` (`mistral-medium-3`) -> `gym-floor-fb` (`azure_ai/gpt-5.4-mini`) picks/explains among top-5 (no new mapping invented).
 - **Tools:** `embed(text)` (gateway), `get_exercise_map()`, `propose_mapping(raw_name, exercise_id | new_entry)` -> `Proposals`.
 - **Input context:** raw name, optional session context (muscle hints from preceding exercises, equipment), top-5 candidates with scores.
 - **Output schema (sketch):**
@@ -199,7 +199,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
   "suggest_new_entry": false, "needs_user_confirm": true }
 ```
   Fractional muscle split always comes from `exercise_map`, never from the model. A confirmed mapping is stored as a proposal (`Kind = exercise_alias`) and, on the user's accept, as one TAB-30 `ExerciseAlias` row (`Alias_Norm`, `Exercise_ID`, `Source = mapper`); runtime lookup is exact-alias only, so substring collisions ("Maschine" contains "chin") cannot occur (FN-17).
-- **Guardrails:** no auto-confirm even at score 0.99; below a minimum score (0.6) -> "neue Übung anlegen" with muscle chosen by the user (form); unmapped stays excluded from volume until confirmed (visible hint).
+- **Guardrails:** no auto-confirm even at score 0.99; below a minimum score (0.6) -> "neue Ãbung anlegen" with muscle chosen by the user (form); unmapped stays excluded from volume until confirmed (visible hint).
 - **Eval cases:** replay all distinct historic exercise names plus synthetic variants (typos, English names, brand names) vs the imported alias table: top-1 correct >= 90 %, top-3 >= 98 %; collision tests ("Maschine", "chin" must stay unmapped, no substring match); a never-seen exercise produces `suggest_new_entry`.
 
 ---
@@ -216,7 +216,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 ---
 ### AG-08 Log intake parser
 - **Purpose:** scoped to (a) the one-time legacy backfill (old `*_log.md` / CSV text in the migration, `08-migration-plan.md` MIG) and (b) the paste fallback for pasted mobile tables or free text ("Bench 3x5 80, RIR 2"). After cut-over the app logs directly through the runner form, which is the only normal path; AG-08 is not part of daily operation. Output rows are candidates; code runs `validate`, user confirms in a form before append.
-- **Trigger:** user pastes text in Coach/Heute ("Log einfügen"); legacy backfill runs as a one-time operator-started job during migration.
+- **Trigger:** user pastes text in Coach/Heute ("Log einfÃ¼gen"); legacy backfill runs as a one-time operator-started job during migration.
 - **Sync/job:** sync, `Max_Tokens` 1200, `Timeout_s` 6 per attempt (8 s total); long tables go to job `log_parse` (`Timeout_s` <= 50 per call, table chunked).
 - **Model:** `gym-floor` (`mistral-medium-3`) -> `gym-floor-fb` (`azure_ai/gpt-5.4-mini`) (D13, log parsing). No Haiku.
 - **Tools:** `parse_candidates` is the output itself; read-only `search_exercise_map`, `get_gym_list()`.
@@ -227,7 +227,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 ---
 ### AG-09 Screenshot-Extraktor (D32)
 - **Purpose:** reads body data and calorie/protein intake from screenshots (scale app, nutrition tracker) and returns structured candidates; since D120 they go into a per-date review (conflicts, overwrite preview, D122), not into the weekly form. The user confirms before anything is written. No agent writes data.
-- **Trigger:** user taps "Screenshot hinzufügen" in Körper; FN-18 enqueues job `screenshot_extract`.
+- **Trigger:** user taps "Screenshot hinzufÃ¼gen" in KÃ¶rper; FN-18 enqueues job `screenshot_extract`.
 - **Sync/job:** job, the client polls `getJob` (FN-11). `Max_Tokens` 1500, `Timeout_s` <= 50 per call; images are sent with at most 3 per call, more are split into several calls.
 - **Model (D109, replaces the Mistral plan below):** `ModelRouting.Provider = gemini`, primary `gemini-3.6-flash`, fallback `gemini-3.5-flash-lite` (D84); direct route, base64 `image_url` parts, job deadline 120 s, <= 50 s per call. Code rules on the answer: see D109 (`shot_core.js`). Historic Mistral plan: alias `ocr` = `mistral-medium-3` (vision), fallback `ocr-fb` = `mistral-small-3`. Images pass as OpenAI-style `image_url` content parts through the proxy (LIT-15, **verify**). A dedicated `mistral-ocr` model is not in the package (open point, README).
 - **Tools:** none (input only). No `propose_*`: the result goes back to the client as job `result`, not into `Proposals`.

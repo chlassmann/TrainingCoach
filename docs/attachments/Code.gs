@@ -35,14 +35,14 @@ const HEADERS_V5 = Object.freeze({
 const DAILY_MEASURE_FORM_V711=Object.freeze([
   {title:'Taille (cm)',key:'Taille_cm',min:20,max:250},
   {title:'Brust (cm)',key:'Brust_cm',min:20,max:250},
-  {title:'Hüfte (cm)',key:'Huefte_cm',min:20,max:250},
+  {title:'HÃ¼fte (cm)',key:'Huefte_cm',min:20,max:250},
   {title:'Oberarm (cm)',key:'Oberarm_cm',min:10,max:100},
   {title:'Oberschenkel (cm)',key:'Oberschenkel_cm',min:15,max:150}
 ]);
 
 const SESSION_HEADERS_V51 = ['Session_ID','Woche','Einheit','Beginn','Ende','Status','Dauer_min','Anstrengung','Energie','Zufriedenheit','Feedback','Aktualisiert'];
 
-const HISTORY_HEADERS_V52=['Woche','Trainingsplan','Übung','Übungs-ID','Position','Satz #','Gewicht (kg)','Wiederholungen','RIR','Datum','Session-ID','Quelle','Volumen (kg)','Tendenz','Δ Volumen (%)'];
+const HISTORY_HEADERS_V52=['Woche','Trainingsplan','Ãbung','Ãbungs-ID','Position','Satz #','Gewicht (kg)','Wiederholungen','RIR','Datum','Session-ID','Quelle','Volumen (kg)','Tendenz','Î Volumen (%)'];
 
 /** LAST_ROW (V7.20.1): einzige Quelle fuer die letzte vom Layout genutzte Zeile
  * (STARTS[6]=340, Position 13 = Zeile 364, zweite Gewichtszeile = 365). */
@@ -73,17 +73,17 @@ const TEXT_FIELDS_V7201=Object.freeze(['Notiz','Notizen','Bewertung','Feedback',
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Trainingstagebuch')
     .addItem('Coach-Passphrase einrichten', 'COACH_SET_PASSPHRASE_V64')
-    .addItem('Planverwaltung öffnen', 'UI_PLAN_OPEN_V63')
-    .addItem('Neue Übung hinzufügen', 'UI_PLAN_ADD_V63')
+    .addItem('Planverwaltung Ã¶ffnen', 'UI_PLAN_OPEN_V63')
+    .addItem('Neue Ãbung hinzufÃ¼gen', 'UI_PLAN_ADD_V63')
     .addItem('Neue Einheit anlegen', 'UI_UNIT_ADD_V63')
     .addItem('Trainingswoche kopieren', 'UI_WEEK_COPY_V63')
-    .addItem('Ausgewählte Übung deaktivieren', 'UI_PLAN_DISABLE_V63')
-    .addItem('Planzeilen prüfen und IDs ergänzen', 'UI_PLAN_CHECK_V63')
-    .addItem('Nächste Trainingswoche prüfen', 'CHECK_NEXT_WEEK_V76')
+    .addItem('AusgewÃ¤hlte Ãbung deaktivieren', 'UI_PLAN_DISABLE_V63')
+    .addItem('Planzeilen prÃ¼fen und IDs ergÃ¤nzen', 'UI_PLAN_CHECK_V63')
+    .addItem('NÃ¤chste Trainingswoche prÃ¼fen', 'CHECK_NEXT_WEEK_V76')
     .addSeparator()
-    .addItem('Sessions öffnen', 'UI_SESSION_OPEN_V63')
-    .addItem('Ausgewählte Session wieder öffnen', 'UI_SESSION_REOPEN_V63')
-    .addItem('Ausgewählte Session verschieben', 'UI_SESSION_MOVE_V63')
+    .addItem('Sessions Ã¶ffnen', 'UI_SESSION_OPEN_V63')
+    .addItem('AusgewÃ¤hlte Session wieder Ã¶ffnen', 'UI_SESSION_REOPEN_V63')
+    .addItem('AusgewÃ¤hlte Session verschieben', 'UI_SESSION_MOVE_V63')
     .addSeparator()
     .addItem('Berichte jetzt aktualisieren', 'REFRESH_REPORTS_NOW_V54')
     .addItem('Betriebsdiagnose', 'AUDIT_RUNTIME_V6')
@@ -94,20 +94,20 @@ function onOpen() {
     .addItem('Trainerdatei verbinden (Originalformat)', 'SYNC_ORIGINAL_SETUP_V77')
     .addItem('Originalvorlage jetzt abgleichen', 'SYNC_ORIGINAL_NOW_V77')
     .addItem('Originalvorlage komplett neu synchronisieren', 'SYNC_ORIGINAL_FORCE_V79')
-    .addItem('Originalvorlage: Status prüfen', 'SYNC_ORIGINAL_STATUS_V77')
+    .addItem('Originalvorlage: Status prÃ¼fen', 'SYNC_ORIGINAL_STATUS_V77')
     .addItem('Trainerdatei trennen', 'SYNC_ORIGINAL_STOP_UI_V7201')
-    .addItem('Traineränderungen rücksynchronisieren aktivieren', 'ENABLE_TRAINER_BACKSYNC_V714')
-    .addItem('Traineränderungen jetzt einlesen', 'TRAINER_PLAN_BACKSYNC_NOW_V714')
+    .addItem('TrainerÃ¤nderungen rÃ¼cksynchronisieren aktivieren', 'ENABLE_TRAINER_BACKSYNC_V714')
+    .addItem('TrainerÃ¤nderungen jetzt einlesen', 'TRAINER_PLAN_BACKSYNC_NOW_V714')
     .addItem('Trainer-Istwerte jetzt einlesen (Woche)', 'TRAINER_ISTWERTE_JETZT_EINLESEN_V719')
     .addItem('Trainer-Istwerte: Konflikte und Status', 'CHECK_TRAINER_ISTWERTE_V719')
-    .addItem('Rücksynchronisierung prüfen', 'CHECK_TRAINER_BACKSYNC_V714')
-    .addItem('Trainerdatei: Blätter und Pläne prüfen', 'VERIFY_TRAINER_LAYOUT_V715')
-    .addItem('Wiederholungen als Text prüfen und reparieren', 'REPARIERE_WIEDERHOLUNGEN_TEXT_V717')
-    .addItem('Aktualisierung bei neuen Einträgen aktivieren', 'ENABLE_EVENT_UPDATES_V713')
-    .addItem('Ausstehende Änderungen jetzt verarbeiten', 'PROCESS_CHANGE_EVENTS_V713')
-    .addItem('Ereignis-Synchronisierung prüfen', 'CHECK_EVENT_UPDATES_V713')
-    .addItem('Tages-Check-in um Körpermaße erweitern', 'UPDATE_DAILY_CHECKIN_V711')
-    .addItem('Formular-Verbindung prüfen', 'CHECK_FORM_CONNECTIONS_V7121')
+    .addItem('RÃ¼cksynchronisierung prÃ¼fen', 'CHECK_TRAINER_BACKSYNC_V714')
+    .addItem('Trainerdatei: BlÃ¤tter und PlÃ¤ne prÃ¼fen', 'VERIFY_TRAINER_LAYOUT_V715')
+    .addItem('Wiederholungen als Text prÃ¼fen und reparieren', 'REPARIERE_WIEDERHOLUNGEN_TEXT_V717')
+    .addItem('Aktualisierung bei neuen EintrÃ¤gen aktivieren', 'ENABLE_EVENT_UPDATES_V713')
+    .addItem('Ausstehende Ãnderungen jetzt verarbeiten', 'PROCESS_CHANGE_EVENTS_V713')
+    .addItem('Ereignis-Synchronisierung prÃ¼fen', 'CHECK_EVENT_UPDATES_V713')
+    .addItem('Tages-Check-in um KÃ¶rpermaÃe erweitern', 'UPDATE_DAILY_CHECKIN_V711')
+    .addItem('Formular-Verbindung prÃ¼fen', 'CHECK_FORM_CONNECTIONS_V7121')
     .addItem('Tages-Check-in-Formular verbinden', 'CONNECT_DAILY_FORM_V7121')
     .addItem('Trainingsfeedback-Formular verbinden', 'CONNECT_FEEDBACK_FORM_V7121')
     .addItem('Formular-Einheiten synchronisieren', 'SYNC_FORM_UNITS_V65')
@@ -123,7 +123,7 @@ function onOpen() {
  * Aus der Web-App (google.script.run) steht kein Spreadsheet-UI zur Verfuegung. */
 function requireMenuContextV7201_() {
   try { SpreadsheetApp.getUi(); }
-  catch (e) { throw new Error('Diese Funktion ist nur aus dem Tabellenmenü ausführbar.'); }
+  catch (e) { throw new Error('Diese Funktion ist nur aus dem TabellenmenÃ¼ ausfÃ¼hrbar.'); }
 }
 
 /** V7.20.1 (H4): Formelinjektion verhindern. Fuehrendes = + - @ wird neutralisiert. */
@@ -138,7 +138,7 @@ function REGISTER_WEBAPP_V5() {
   return withLockV5_(function(){
     const ss = installedSpreadsheetV5_();
     const url = ScriptApp.getService().getUrl();
-    if (!url) throw new Error('Die Web-App ist noch nicht bereitgestellt. Zuerst Bereitstellen > Neue Bereitstellung > Web-App ausführen.');
+    if (!url) throw new Error('Die Web-App ist noch nicht bereitgestellt. Zuerst Bereitstellen > Neue Bereitstellung > Web-App ausfÃ¼hren.');
     setConfigV5_(ss,'WebApp_URL',url);
     UPDATE_START_LINKS_V70_INTERNAL_(ss);
     buildLinksV5_(ss);
@@ -158,7 +158,7 @@ function doGet(e) {
   const openCharts=isHistory && e.parameter.tab==='charts';
   const routedHtml=openCharts ? html.replace('</body>','<script>window.addEventListener("load",function(){var b=document.getElementById("tab-charts");if(b)b.click();});</script></body>') : html;
   return HtmlService.createHtmlOutput(routedHtml)
-    .setTitle(isCoach ? 'Coach · Trainingsplanung' : (isHistory ? 'Trainingshistorie & Visualisierung' : 'Training erfassen'))
+    .setTitle(isCoach ? 'Coach Â· Trainingsplanung' : (isHistory ? 'Trainingshistorie & Visualisierung' : 'Training erfassen'))
     .addMetaTag('viewport','width=device-width,initial-scale=1');
 }
 
@@ -180,7 +180,7 @@ function UPDATE_DAILY_CHECKIN_V711(){
   const ss=installedSpreadsheetV5_();
   const addedColumns=ensureDailyColumnsV711_(ss);
   const connected=resolveExistingFormV7121_(ss,formSpecsV7121_()[0]);
-  if(!connected.form)throw new Error('Das bestehende Tages-Check-in-Formular ist nicht erreichbar. Bitte im Menü „Tages-Check-in-Formular verbinden“ den Bearbeitungslink hinterlegen.');
+  if(!connected.form)throw new Error('Das bestehende Tages-Check-in-Formular ist nicht erreichbar. Bitte im MenÃ¼ âTages-Check-in-Formular verbindenâ den Bearbeitungslink hinterlegen.');
   const formId=connected.id,form=connected.form;
   const existing=new Set(form.getItems().map(x=>x.getTitle()));
   const fields=[{title:'Kalorien (kcal)',min:0,max:15000}].concat(DAILY_MEASURE_FORM_V711);
@@ -256,9 +256,9 @@ function weeklyReportV5_(daily,sets,goals,startDate,maxWeeks) {
 function buildDatentrackerV5_(ss,daily,weekly,status,planIn) {
   const startDate=getConfigV5_(ss,'Startdatum');
   const sh=requireSheetV5_(ss,'Datentracker');resetSheetV5_(sh,140,16);const week=activeWeekV5_(ss,planIn||readObjectsV5_(ss,'Trainingsplan_Coach')),cur=weekly.find(function(x){return Number(x.Woche)===week;})||{},cs=status.filter(function(x){return Number(x.Woche)===week;}),done=[...new Set(cs.map(function(x){return x.Einheit;}))].filter(function(u){const r=cs.filter(function(x){return x.Einheit===u;});return r.length&&r.every(function(x){return x.Status_Uebung==='ABGESCHLOSSEN';});}).length;
-  sh.getRange('A1').setValue('Datentracker | Coach').setFontSize(18).setFontWeight('bold').setFontColor(V5.COLORS.navy);sh.getRange('A2').setValue('Aktualisiert: '+Utilities.formatDate(new Date(),V5.TZ,'dd.MM.yyyy HH:mm')+' · Woche '+week).setFontColor('#666666');
+  sh.getRange('A1').setValue('Datentracker | Coach').setFontSize(18).setFontWeight('bold').setFontColor(V5.COLORS.navy);sh.getRange('A2').setValue('Aktualisiert: '+Utilities.formatDate(new Date(),V5.TZ,'dd.MM.yyyy HH:mm')+' Â· Woche '+week).setFontColor('#666666');
   const h=['Kennzahl','SOLL','IST','Abweichung','Einheit','Datenbasis','Status'];sh.getRange(4,1,1,h.length).setValues([h]);styleHeaderV5_(sh.getRange(4,1,1,h.length));function diff(a,t){a=v5Number_(a);t=v5Number_(t);return a==null||t==null?null:v5Round_(a-t,2);}function st(a,t,tol){a=v5Number_(a);t=v5Number_(t);if(a==null)return'FEHLT';if(t==null)return'INFO';return Math.abs(a-t)<=tol?'OK':'PRUEFEN';}
-  const rows=[['Gewicht',cur.Gewicht_SOLL_kg,cur.Gewicht_IST_kg,diff(cur.Gewicht_IST_kg,cur.Gewicht_SOLL_kg),'kg',(cur.Gewichtstage||0)+' Messtage',st(cur.Gewicht_IST_kg,cur.Gewicht_SOLL_kg,.5)],['Kalorien',cur.Kalorien_SOLL,cur.Kalorien_IST,diff(cur.Kalorien_IST,cur.Kalorien_SOLL),'kcal/Tag',(cur.Makrotage||0)+' Makrotage',st(cur.Kalorien_IST,cur.Kalorien_SOLL,150)],['Protein',cur.Protein_SOLL_g,cur.Protein_IST_g,diff(cur.Protein_IST_g,cur.Protein_SOLL_g),'g/Tag',(cur.Makrotage||0)+' Makrotage',st(cur.Protein_IST_g,cur.Protein_SOLL_g,10)],['Kohlenhydrate',cur.Kohlenhydrate_SOLL_g,cur.Kohlenhydrate_IST_g,diff(cur.Kohlenhydrate_IST_g,cur.Kohlenhydrate_SOLL_g),'g/Tag',(cur.Makrotage||0)+' Makrotage',st(cur.Kohlenhydrate_IST_g,cur.Kohlenhydrate_SOLL_g,25)],['Fett',cur.Fett_SOLL_g,cur.Fett_IST_g,diff(cur.Fett_IST_g,cur.Fett_SOLL_g),'g/Tag',(cur.Makrotage||0)+' Makrotage',st(cur.Fett_IST_g,cur.Fett_SOLL_g,10)],['Schritte',cur.Schritte_SOLL,cur.Schritte_IST,diff(cur.Schritte_IST,cur.Schritte_SOLL),'pro Tag',cur.Checkins+' Check-ins',st(cur.Schritte_IST,cur.Schritte_SOLL,1500)],['Schlaf','',cur.Schlaf_IST_h,'','h/Tag',cur.Checkins+' Check-ins',cur.Schlaf_IST_h==null?'FEHLT':'INFO'],['Cardio',cur.Cardio_SOLL_min,cur.Cardio_IST_min,diff(cur.Cardio_IST_min,cur.Cardio_SOLL_min),'min/Woche',cur.Checkins+' Check-ins',st(cur.Cardio_IST_min,cur.Cardio_SOLL_min,15)],['Check-ins',7,cur.Checkins,(cur.Checkins||0)-7,'Tage','Kalenderwoche',(cur.Checkins||0)>=5?'OK':'PRUEFEN'],['Trainingsplaene',4,done,done-4,'Einheiten','A-D',done===4?'OK':'OFFEN'],['Trainingsvolumen','',cur.Trainingsvolumen_kg,'','kg',cur.Trainingssaetze_IST+' Sätze',cur.Trainingsvolumen_kg==null?'FEHLT':'INFO']];sh.getRange(5,1,rows.length,h.length).setValues(rows.map(function(r){return r.map(blankV5_);}));sh.getRange(5,2,rows.length,3).setNumberFormat('0.0');rows.forEach(function(r,i){sh.getRange(5+i,7).setBackground(r[6]==='OK'?V5.COLORS.green:(r[6]==='INFO'||r[6]==='OFFEN'?V5.COLORS.orange:V5.COLORS.red)).setFontWeight('bold');});
+  const rows=[['Gewicht',cur.Gewicht_SOLL_kg,cur.Gewicht_IST_kg,diff(cur.Gewicht_IST_kg,cur.Gewicht_SOLL_kg),'kg',(cur.Gewichtstage||0)+' Messtage',st(cur.Gewicht_IST_kg,cur.Gewicht_SOLL_kg,.5)],['Kalorien',cur.Kalorien_SOLL,cur.Kalorien_IST,diff(cur.Kalorien_IST,cur.Kalorien_SOLL),'kcal/Tag',(cur.Makrotage||0)+' Makrotage',st(cur.Kalorien_IST,cur.Kalorien_SOLL,150)],['Protein',cur.Protein_SOLL_g,cur.Protein_IST_g,diff(cur.Protein_IST_g,cur.Protein_SOLL_g),'g/Tag',(cur.Makrotage||0)+' Makrotage',st(cur.Protein_IST_g,cur.Protein_SOLL_g,10)],['Kohlenhydrate',cur.Kohlenhydrate_SOLL_g,cur.Kohlenhydrate_IST_g,diff(cur.Kohlenhydrate_IST_g,cur.Kohlenhydrate_SOLL_g),'g/Tag',(cur.Makrotage||0)+' Makrotage',st(cur.Kohlenhydrate_IST_g,cur.Kohlenhydrate_SOLL_g,25)],['Fett',cur.Fett_SOLL_g,cur.Fett_IST_g,diff(cur.Fett_IST_g,cur.Fett_SOLL_g),'g/Tag',(cur.Makrotage||0)+' Makrotage',st(cur.Fett_IST_g,cur.Fett_SOLL_g,10)],['Schritte',cur.Schritte_SOLL,cur.Schritte_IST,diff(cur.Schritte_IST,cur.Schritte_SOLL),'pro Tag',cur.Checkins+' Check-ins',st(cur.Schritte_IST,cur.Schritte_SOLL,1500)],['Schlaf','',cur.Schlaf_IST_h,'','h/Tag',cur.Checkins+' Check-ins',cur.Schlaf_IST_h==null?'FEHLT':'INFO'],['Cardio',cur.Cardio_SOLL_min,cur.Cardio_IST_min,diff(cur.Cardio_IST_min,cur.Cardio_SOLL_min),'min/Woche',cur.Checkins+' Check-ins',st(cur.Cardio_IST_min,cur.Cardio_SOLL_min,15)],['Check-ins',7,cur.Checkins,(cur.Checkins||0)-7,'Tage','Kalenderwoche',(cur.Checkins||0)>=5?'OK':'PRUEFEN'],['Trainingsplaene',4,done,done-4,'Einheiten','A-D',done===4?'OK':'OFFEN'],['Trainingsvolumen','',cur.Trainingsvolumen_kg,'','kg',cur.Trainingssaetze_IST+' SÃ¤tze',cur.Trainingsvolumen_kg==null?'FEHLT':'INFO']];sh.getRange(5,1,rows.length,h.length).setValues(rows.map(function(r){return r.map(blankV5_);}));sh.getRange(5,2,rows.length,3).setNumberFormat('0.0');rows.forEach(function(r,i){sh.getRange(5+i,7).setBackground(r[6]==='OK'?V5.COLORS.green:(r[6]==='INFO'||r[6]==='OFFEN'?V5.COLORS.orange:V5.COLORS.red)).setFontWeight('bold');});
   const dh=['Datum','Woche','Gewicht kg','Kalorien kcal','Protein g','Kohlenhydrate g','Fett g','Ballaststoffe g','Feedings','Saettigung','Schritte','Schlaf h','Cardio min','Einheit','Energie','Qualitaet'],sr=22;sh.getRange(sr,1,1,dh.length).setValues([dh]);styleHeaderV5_(sh.getRange(sr,1,1,dh.length));const dr=daily.slice().sort(function(a,b){return v5Date_(b.Datum)-v5Date_(a.Datum);}).map(function(d){return [v5Date_(d.Datum),weekForDateV5_(d.Datum,startDate),d.Gewicht_kg,d.Kalorien_kcal,d.Protein_g,d.Kohlenhydrate_g,d.Fett_g,d.Ballaststoffe_g,d.Protein_Feedings,d.Saettigung,d.Schritte,d.Schlaf_h,d.Cardio_min,d.Einheit,d.Energie,d.Qualitaetsflags].map(blankV5_);});if(dr.length)sh.getRange(sr+1,1,dr.length,dh.length).setValues(dr);sh.getRange(sr+1,1,Math.max(1,dr.length),1).setNumberFormat('dd.MM.yyyy');sh.getRange(sr+1,3,Math.max(1,dr.length),1).setNumberFormat('0.00');sh.getRange(sr+1,4,Math.max(1,dr.length),1).setNumberFormat('0');sh.getRange(sr+1,5,Math.max(1,dr.length),6).setNumberFormat('0.0');sh.getRange(sr+1,11,Math.max(1,dr.length),1).setNumberFormat('0');sh.getRange(sr+1,12,Math.max(1,dr.length),2).setNumberFormat('0.0');sh.setFrozenRows(sr);sh.setColumnWidths(1,dh.length,105);sh.setColumnWidth(16,260);if(dr.length)sh.getRange(sr,1,dr.length+1,dh.length).createFilter();
 }
 
@@ -268,17 +268,17 @@ function buildVisualsV5_(ss,weekly,dailyIn) {
   if(data.isSheetHidden())data.showSheet();
   resetSheetV5_(data,Math.max(80,daily.length+5,weekly.length+5),110);resetSheetV5_(sh,250,18);
   sh.getRange('A1').setValue('Datenvisualisierung | Coach').setFontSize(18).setFontWeight('bold').setFontColor(V5.COLORS.navy);
-  sh.getRange('A2').setValue('Diagramme zeigen nur tatsächlich erfasste Zeiträume. Gewichte: 0,00 kg.').setFontColor('#666666');
+  sh.getRange('A2').setValue('Diagramme zeigen nur tatsÃ¤chlich erfasste ZeitrÃ¤ume. Gewichte: 0,00 kg.').setFontColor('#666666');
   const originals=[
-    ['Gewichtsveränderung pro Woche','Gewicht_Delta_kg',null,Charts.ChartType.COLUMN,'kg','0.00'],
+    ['GewichtsverÃ¤nderung pro Woche','Gewicht_Delta_kg',null,Charts.ChartType.COLUMN,'kg','0.00'],
     ['Schritte im Wochenschnitt','Schritte_IST','Schritte_SOLL',Charts.ChartType.COLUMN,'Schritte','0'],
     ['Kalorienaufnahme','Kalorien_IST','Kalorien_SOLL',Charts.ChartType.LINE,'kcal','0'],
     ['Proteinaufnahme','Protein_IST_g','Protein_SOLL_g',Charts.ChartType.LINE,'g','0.0'],
     ['Kohlenhydrataufnahme','Kohlenhydrate_IST_g','Kohlenhydrate_SOLL_g',Charts.ChartType.LINE,'g','0.0'],
     ['Fettaufnahme','Fett_IST_g','Fett_SOLL_g',Charts.ChartType.LINE,'g','0.0'],
     ['Protein-Feedings','Feedings_IST','Feedings_SOLL',Charts.ChartType.COLUMN,'Anzahl','0.0'],
-    ['Sättigung im Wochenschnitt','Saettigung_IST','Saettigung_SOLL',Charts.ChartType.COLUMN,'Skala','0.0'],
-    ['Körpergewicht','Gewicht_IST_kg','Gewicht_SOLL_kg',Charts.ChartType.LINE,'kg','0.00'],
+    ['SÃ¤ttigung im Wochenschnitt','Saettigung_IST','Saettigung_SOLL',Charts.ChartType.COLUMN,'Skala','0.0'],
+    ['KÃ¶rpergewicht','Gewicht_IST_kg','Gewicht_SOLL_kg',Charts.ChartType.LINE,'kg','0.00'],
     ['Schlaf im Wochenschnitt','Schlaf_IST_h',null,Charts.ChartType.LINE,'h','0.0'],
     ['Trainingsvolumen','Trainingsvolumen_kg',null,Charts.ChartType.COLUMN,'kg','0.0'],
     ['Ballaststoffe','Ballaststoffe_IST_g','Ballaststoffe_SOLL_g',Charts.ChartType.LINE,'g','0.0'],
@@ -304,7 +304,7 @@ function buildVisualsV5_(ss,weekly,dailyIn) {
     sh.insertChart(builder.build());
     col+=n+1;chartNumber++;
   });
-  const extras=[['Gewicht täglich','Gewicht_kg','kg','0.00'],['Kalorien täglich','Kalorien_kcal','kcal','0'],['Protein täglich','Protein_g','g','0.0'],['Kohlenhydrate täglich','Kohlenhydrate_g','g','0.0'],['Fett täglich','Fett_g','g','0.0'],['Schritte täglich','Schritte','Schritte','0'],['Schlaf täglich','Schlaf_h','h','0.0'],['Ballaststoffe täglich','Ballaststoffe_g','g','0.0'],['Protein-Feedings täglich','Protein_Feedings','Anzahl','0.0'],['Sättigung täglich','Saettigung','Skala','0.0'],['Cardio täglich','Cardio_min','Min.','0']];
+  const extras=[['Gewicht tÃ¤glich','Gewicht_kg','kg','0.00'],['Kalorien tÃ¤glich','Kalorien_kcal','kcal','0'],['Protein tÃ¤glich','Protein_g','g','0.0'],['Kohlenhydrate tÃ¤glich','Kohlenhydrate_g','g','0.0'],['Fett tÃ¤glich','Fett_g','g','0.0'],['Schritte tÃ¤glich','Schritte','Schritte','0'],['Schlaf tÃ¤glich','Schlaf_h','h','0.0'],['Ballaststoffe tÃ¤glich','Ballaststoffe_g','g','0.0'],['Protein-Feedings tÃ¤glich','Protein_Feedings','Anzahl','0.0'],['SÃ¤ttigung tÃ¤glich','Saettigung','Skala','0.0'],['Cardio tÃ¤glich','Cardio_min','Min.','0']];
   extras.forEach(function(spec){
     const observed=daily.map(function(r){return {date:v5Date_(r.Datum),value:spec[1]==='Kalorien_kcal'?(v5Number_(r.Kalorien_kcal)!=null?v5Number_(r.Kalorien_kcal):caloriesV5_(r.Protein_g,r.Kohlenhydrate_g,r.Fett_g)):v5Number_(r[spec[1]])};})
       .filter(function(x){return x.date && x.value!==null && isFinite(x.value);}).sort(function(a,b){return a.date-b.date;});
@@ -355,7 +355,7 @@ function UPDATE_START_LINKS_V70_INTERNAL_(ss) {
     ['Datentracker (Coach)',sheetLink('Datentracker')],
     ['Datenvisualisierung (Sheets)',sheetLink('Datenvisualisierung')],
     ['Trainingsplan bearbeiten (Sheets)',sheetLink('Trainingsplan_Coach')],
-    ['Ernährungsziele (Sheets)',sheetLink('Zielvorgaben')],
+    ['ErnÃ¤hrungsziele (Sheets)',sheetLink('Zielvorgaben')],
     ['Wochenreport',sheetLink('Wochenreport')],
     ['Trainingshistorie (Sheets)',sheetLink('Trainingshistorie')],
     ['Systemtest',sheetLink('QA_Systemtest')]
@@ -372,12 +372,12 @@ function UPDATE_START_LINKS_V70_INTERNAL_(ss) {
     if(label.getValue()!==item[0])label.setValue(item[0]);
     if(item[1]){
       const old=cell.getRichTextValue();
-      if(!old || old.getText()!=='Öffnen' || old.getLinkUrl()!==item[1]){
-        cell.setRichTextValue(SpreadsheetApp.newRichTextValue().setText('Öffnen').setLinkUrl(item[1]).build());
+      if(!old || old.getText()!=='Ãffnen' || old.getLinkUrl()!==item[1]){
+        cell.setRichTextValue(SpreadsheetApp.newRichTextValue().setText('Ãffnen').setLinkUrl(item[1]).build());
       }
       cell.setFontColor('#1155cc').setFontWeight('bold');
-    }else if(cell.getDisplayValue()!=='Noch nicht verfügbar'){
-      cell.setValue('Noch nicht verfügbar').setFontWeight('normal').setFontColor('#7b8794');
+    }else if(cell.getDisplayValue()!=='Noch nicht verfÃ¼gbar'){
+      cell.setValue('Noch nicht verfÃ¼gbar').setFontWeight('normal').setFontColor('#7b8794');
     }
   });
   if(sh.getColumnWidth(1)<260)sh.setColumnWidth(1,290);
@@ -398,7 +398,7 @@ function buildLinksV5_(ss) {
   writeObjectsV5_(ss,'Linkpruefung',['Objekt','URL','Status'],items.map(function(x){return {Objekt:x[0],URL:x[1],Status:x[1]?'PASS':'OFFEN'};}),[]);
 }
 
-function createFormsV5_(ss) { const daily=FormApp.create('Trainingstagebuch | Tages-Check-in',true);daily.setDescription('Mobile Erfassung. Leere optionale Felder bleiben leer.').setConfirmationMessage('Check-in gespeichert.');daily.addDateItem().setTitle('Datum').setRequired(true);addNumberV5_(daily,'Gewicht (kg)',30,300,false);daily.addTextItem().setTitle('Uhrzeit der Einwaage (HH:MM)').setRequired(false).setValidation(FormApp.createTextValidation().setHelpText('Format HH:MM').requireTextMatchesPattern('^([01]?[0-9]|2[0-3]):[0-5][0-9]$').build());addNumberV5_(daily,'Protein (g)',0,500,false);addNumberV5_(daily,'Kohlenhydrate (g)',0,1000,false);addNumberV5_(daily,'Fett (g)',0,500,false);addNumberV5_(daily,'Ballaststoffe (g)',0,200,false);addNumberV5_(daily,'Protein-Feedings',0,10,false);daily.addScaleItem().setTitle('Sättigung (1-5)').setBounds(1,5).setLabels('niedrig','hoch').setRequired(false);addNumberV5_(daily,'Schritte',0,100000,false);addNumberV5_(daily,'Schlaf (Stunden)',0,24,false);daily.addMultipleChoiceItem().setTitle('Energie').setChoiceValues(['1 - sehr niedrig','2 - niedrig','3 - normal','4 - gut','5 - sehr gut']).setRequired(false);addNumberV5_(daily,'Cardio (Minuten)',0,600,false);daily.addTextItem().setTitle('Cardio-Art').setRequired(false);daily.addListItem().setTitle('Trainingseinheit').setChoiceValues(['Kein Training']).setRequired(false);daily.addParagraphTextItem().setTitle('Notizen').setRequired(false);addNumberV5_(daily,'Kalorien (kcal)',0,15000,false);DAILY_MEASURE_FORM_V711.forEach(function(f){addNumberV5_(daily,f.title,f.min,f.max,false);});
+function createFormsV5_(ss) { const daily=FormApp.create('Trainingstagebuch | Tages-Check-in',true);daily.setDescription('Mobile Erfassung. Leere optionale Felder bleiben leer.').setConfirmationMessage('Check-in gespeichert.');daily.addDateItem().setTitle('Datum').setRequired(true);addNumberV5_(daily,'Gewicht (kg)',30,300,false);daily.addTextItem().setTitle('Uhrzeit der Einwaage (HH:MM)').setRequired(false).setValidation(FormApp.createTextValidation().setHelpText('Format HH:MM').requireTextMatchesPattern('^([01]?[0-9]|2[0-3]):[0-5][0-9]$').build());addNumberV5_(daily,'Protein (g)',0,500,false);addNumberV5_(daily,'Kohlenhydrate (g)',0,1000,false);addNumberV5_(daily,'Fett (g)',0,500,false);addNumberV5_(daily,'Ballaststoffe (g)',0,200,false);addNumberV5_(daily,'Protein-Feedings',0,10,false);daily.addScaleItem().setTitle('SÃ¤ttigung (1-5)').setBounds(1,5).setLabels('niedrig','hoch').setRequired(false);addNumberV5_(daily,'Schritte',0,100000,false);addNumberV5_(daily,'Schlaf (Stunden)',0,24,false);daily.addMultipleChoiceItem().setTitle('Energie').setChoiceValues(['1 - sehr niedrig','2 - niedrig','3 - normal','4 - gut','5 - sehr gut']).setRequired(false);addNumberV5_(daily,'Cardio (Minuten)',0,600,false);daily.addTextItem().setTitle('Cardio-Art').setRequired(false);daily.addListItem().setTitle('Trainingseinheit').setChoiceValues(['Kein Training']).setRequired(false);daily.addParagraphTextItem().setTitle('Notizen').setRequired(false);addNumberV5_(daily,'Kalorien (kcal)',0,15000,false);DAILY_MEASURE_FORM_V711.forEach(function(f){addNumberV5_(daily,f.title,f.min,f.max,false);});
   const feedback=FormApp.create('Trainingstagebuch | Trainingsfeedback',true);feedback.setDescription('Kurzes Feedback nach einer Einheit.').setConfirmationMessage('Feedback gespeichert.');feedback.addDateItem().setTitle('Datum').setRequired(true);feedback.addListItem().setTitle('Einheit').setChoiceValues(['Bitte zuerst Trainingsplan anlegen']).setRequired(false);addNumberV5_(feedback,'Schlaf (Stunden)',0,24,false);feedback.addScaleItem().setTitle('Stress (1-5)').setBounds(1,5).setLabels('niedrig','hoch').setRequired(false);feedback.addScaleItem().setTitle('Trainingslust (1-5)').setBounds(1,5).setLabels('niedrig','hoch').setRequired(false);addNumberV5_(feedback,'Session RIR',0,10,false);feedback.addMultipleChoiceItem().setTitle('Regeneration (-2 bis 2)').setChoiceValues(['-2','-1','0','1','2']).setRequired(false);feedback.addParagraphTextItem().setTitle('Bewertung / Notizen').setRequired(false);
   const props=PropertiesService.getScriptProperties();props.setProperties({V5_DAILY_FORM_ID:daily.getId(),V5_FEEDBACK_FORM_ID:feedback.getId()},false);setConfigV5_(ss,'Daily_Form_ID',daily.getId());setConfigV5_(ss,'Feedback_Form_ID',feedback.getId()); }
 
@@ -462,7 +462,7 @@ function getConfigV5_(ss,key) { const sh=requireSheetV5_(ss,'Konfiguration'),row
 
 function activeWeekV5_(ss,plan) { let w=v5Number_(getConfigV5_(ss,'Aktive_Woche_Override'));if(w==null)w=weekForDateV5_(new Date(),getConfigV5_(ss,'Startdatum'));const max=Math.max(1,...plan.map(function(p){return Number(p.Woche)||0;}));return Math.max(1,Math.min(max,Math.floor(w||1))); }
 
-function installedSpreadsheetV5_() { const p=PropertiesService.getScriptProperties(),id=p.getProperty('V5_SPREADSHEET_ID');if(!p.getProperty('V5_INSTALLATION_ID'))throw new Error('Keine Installation vorhanden. Für eine neue Person SETUP_NEW_PERSON_V6 in einer leeren Tabelle verwenden.');return SpreadsheetApp.openById(id); }
+function installedSpreadsheetV5_() { const p=PropertiesService.getScriptProperties(),id=p.getProperty('V5_SPREADSHEET_ID');if(!p.getProperty('V5_INSTALLATION_ID'))throw new Error('Keine Installation vorhanden. FÃ¼r eine neue Person SETUP_NEW_PERSON_V6 in einer leeren Tabelle verwenden.');return SpreadsheetApp.openById(id); }
 
 /** Short lock ONLY for source mutations, not for analytics or coach-file replication. */
 function withLockV5_(fn) {
@@ -589,7 +589,7 @@ function PROCESS_PENDING_REPORTS_V54(){
 
 function REFRESH_REPORTS_NOW_V54(){
   const lease=acquireMaintenanceLeaseV718_('MANUAL_REPORTS');
-  if(!lease)throw new Error('Synchronisierung oder Berichtserstellung läuft bereits. Bitte später erneut versuchen.');
+  if(!lease)throw new Error('Synchronisierung oder Berichtserstellung lÃ¤uft bereits. Bitte spÃ¤ter erneut versuchen.');
   try{
     const ss=installedSpreadsheetV5_(),props=PropertiesService.getScriptProperties();
     const marker=props.getProperty('V54_DIRTY_AT');
@@ -645,7 +645,7 @@ function SETUP_NEW_PERSON_V6() {
   return withLockV5_(function(){
     const props=PropertiesService.getScriptProperties(),ss=SpreadsheetApp.getActiveSpreadsheet();
     if(props.getProperty('V5_INSTALLATION_ID'))throw new Error('Dieses Projekt ist bereits installiert.');
-    if(ss.getSheets().some(function(s){return s.getLastRow()>1||String(s.getRange('A1').getValue()||'')!=='';}))throw new Error('Nur in einer neuen, vollständig leeren Tabelle ausführen.');
+    if(ss.getSheets().some(function(s){return s.getLastRow()>1||String(s.getRange('A1').getValue()||'')!=='';}))throw new Error('Nur in einer neuen, vollstÃ¤ndig leeren Tabelle ausfÃ¼hren.');
     const names=V5.VISIBLE_SHEETS.concat(V5.SYSTEM_SHEETS).concat(['Trainingssessions','Trainingshistorie']);
     names.forEach(function(n){if(!ss.getSheetByName(n))ss.insertSheet(n);});
     const emptyMap={Tagesdaten:HEADERS_V5.Tagesdaten,Trainingsplan_Coach:HEADERS_V5.Trainingsplan_Coach,Trainingssaetze:HEADERS_V5.Trainingssaetze,
@@ -661,7 +661,7 @@ function SETUP_NEW_PERSON_V6() {
     createFormsV5_(ss);
     props.setProperties({V5_INSTALLATION_ID:Utilities.getUuid(),V5_SPREADSHEET_ID:ss.getId(),V5_VERSION:V5.VERSION},false);
     createTriggersV5_();enableEventUpdatesV713_();buildStartV5_(ss);buildLinksV5_(ss);
-    return {status:'CREATED',spreadsheet:ss.getUrl(),next:'Coach erstellt Pläne im Tab Trainingsplan_Coach und Ziele in Zielvorgaben; dann REFRESH_REPORTS_NOW_V54, Web-App bereitstellen, REGISTER_WEBAPP_V5.'};
+    return {status:'CREATED',spreadsheet:ss.getUrl(),next:'Coach erstellt PlÃ¤ne im Tab Trainingsplan_Coach und Ziele in Zielvorgaben; dann REFRESH_REPORTS_NOW_V54, Web-App bereitstellen, REGISTER_WEBAPP_V5.'};
   });
 }
 
@@ -712,22 +712,22 @@ function wellnessSpecsV61_(){return [
   {title:'Proteinaufnahme',key:'Protein_IST_g',goal:'Protein_SOLL_g',unit:'g / Tag (Wochenschnitt)',period:'week',digits:1},
   {title:'Kohlenhydrataufnahme',key:'Kohlenhydrate_IST_g',goal:'Kohlenhydrate_SOLL_g',unit:'g / Tag (Wochenschnitt)',period:'week',digits:1},
   {title:'Fettaufnahme',key:'Fett_IST_g',goal:'Fett_SOLL_g',unit:'g / Tag (Wochenschnitt)',period:'week',digits:1},
-  {title:'Körpergewicht',key:'Gewicht_IST_kg',goal:'Gewicht_SOLL_kg',unit:'kg',period:'week',digits:2},
+  {title:'KÃ¶rpergewicht',key:'Gewicht_IST_kg',goal:'Gewicht_SOLL_kg',unit:'kg',period:'week',digits:2},
   {title:'Schritte',key:'Schritte_IST',goal:'Schritte_SOLL',unit:'Schritte / Tag (Wochenschnitt)',period:'week',digits:0},
   {title:'Schlaf',key:'Schlaf_IST_h',unit:'Stunden / Tag (Wochenschnitt)',period:'week',digits:1},
   {title:'Ballaststoffe',key:'Ballaststoffe_IST_g',goal:'Ballaststoffe_SOLL_g',unit:'g / Tag (Wochenschnitt)',period:'week',digits:1},
   {title:'Protein-Feedings',key:'Feedings_IST',goal:'Feedings_SOLL',unit:'Anzahl / Tag (Wochenschnitt)',period:'week',digits:1},
-  {title:'Sättigung',key:'Saettigung_IST',goal:'Saettigung_SOLL',unit:'Skala 1–5',period:'week',digits:1},
+  {title:'SÃ¤ttigung',key:'Saettigung_IST',goal:'Saettigung_SOLL',unit:'Skala 1â5',period:'week',digits:1},
   {title:'Cardio',key:'Cardio_IST_min',goal:'Cardio_SOLL_min',unit:'Minuten / Woche',period:'week',digits:0},
-  {title:'Kalorien täglich',key:'Kalorien_kcal',goal:'Kalorien_SOLL',unit:'kcal',period:'day',digits:0},
-  {title:'Körpergewicht täglich',key:'Gewicht_kg',unit:'kg',period:'day',digits:2},
-  {title:'Protein täglich',key:'Protein_g',goal:'Protein_SOLL_g',unit:'g',period:'day',digits:1},
-  {title:'Kohlenhydrate täglich',key:'Kohlenhydrate_g',goal:'Kohlenhydrate_SOLL_g',unit:'g',period:'day',digits:1},
-  {title:'Fett täglich',key:'Fett_g',goal:'Fett_SOLL_g',unit:'g',period:'day',digits:1},
-  {title:'Schritte täglich',key:'Schritte',unit:'Schritte',period:'day',digits:0},
-  {title:'Schlaf täglich',key:'Schlaf_h',unit:'Stunden',period:'day',digits:1},
-  {title:'Ballaststoffe täglich',key:'Ballaststoffe_g',unit:'g',period:'day',digits:1},
-  {title:'Cardio täglich',key:'Cardio_min',unit:'Minuten',period:'day',digits:0}
+  {title:'Kalorien tÃ¤glich',key:'Kalorien_kcal',goal:'Kalorien_SOLL',unit:'kcal',period:'day',digits:0},
+  {title:'KÃ¶rpergewicht tÃ¤glich',key:'Gewicht_kg',unit:'kg',period:'day',digits:2},
+  {title:'Protein tÃ¤glich',key:'Protein_g',goal:'Protein_SOLL_g',unit:'g',period:'day',digits:1},
+  {title:'Kohlenhydrate tÃ¤glich',key:'Kohlenhydrate_g',goal:'Kohlenhydrate_SOLL_g',unit:'g',period:'day',digits:1},
+  {title:'Fett tÃ¤glich',key:'Fett_g',goal:'Fett_SOLL_g',unit:'g',period:'day',digits:1},
+  {title:'Schritte tÃ¤glich',key:'Schritte',unit:'Schritte',period:'day',digits:0},
+  {title:'Schlaf tÃ¤glich',key:'Schlaf_h',unit:'Stunden',period:'day',digits:1},
+  {title:'Ballaststoffe tÃ¤glich',key:'Ballaststoffe_g',unit:'g',period:'day',digits:1},
+  {title:'Cardio tÃ¤glich',key:'Cardio_min',unit:'Minuten',period:'day',digits:0}
 ]}
 
 function CHECK_NEXT_WEEK_V76(){const ss=installedSpreadsheetV5_(),w=recommendedWeekV76_(ss);const status=trainingStateV5_(ss,w);const result={recommendedWeek:w,units:status.units.map(u=>({unit:u.code,status:u.status}))};Logger.log(JSON.stringify(result));return result;}
@@ -738,10 +738,10 @@ function CHECK_NEXT_WEEK_V76(){const ss=installedSpreadsheetV5_(),w=recommendedW
 function upsertDailyByDateV711_(ss,rec){
   const sh=requireSheetV5_(ss,'Tagesdaten');
   const h=headersV5_(sh),dateCol=h.indexOf('Datum'),idCol=h.indexOf('Record_ID');
-  if(dateCol<0||idCol<0)throw new Error('Tagesdaten benötigt Datum und Record_ID.');
+  if(dateCol<0||idCol<0)throw new Error('Tagesdaten benÃ¶tigt Datum und Record_ID.');
   const n=Math.max(0,sh.getLastRow()-1),dates=n?sh.getRange(2,dateCol+1,n,1).getValues():[];
   const matching=[];dates.forEach(function(row,i){if(v5Iso_(row[0])===v5Iso_(rec.Datum))matching.push(i+2);});
-  if(matching.length>1)throw new Error('Mehrfache Tagesdaten am '+v5Iso_(rec.Datum)+'. Bitte vorhandene Einträge zunächst prüfen.');
+  if(matching.length>1)throw new Error('Mehrfache Tagesdaten am '+v5Iso_(rec.Datum)+'. Bitte vorhandene EintrÃ¤ge zunÃ¤chst prÃ¼fen.');
   if(!matching.length)return upsertV5_(ss,'Tagesdaten','Record_ID',rec.Record_ID,rec);
   const rowNumber=matching[0],values=sh.getRange(rowNumber,1,1,h.length).getValues()[0];
   h.forEach(function(key,i){
@@ -761,17 +761,17 @@ function handleDailySubmitV5(e){
     const numeric={
       'Gewicht (kg)':'Gewicht_kg','Protein (g)':'Protein_g','Kohlenhydrate (g)':'Kohlenhydrate_g',
       'Fett (g)':'Fett_g','Ballaststoffe (g)':'Ballaststoffe_g','Protein-Feedings':'Protein_Feedings',
-      'Sättigung (1-5)':'Saettigung','Schritte':'Schritte','Schlaf (Stunden)':'Schlaf_h',
+      'SÃ¤ttigung (1-5)':'Saettigung','Schritte':'Schritte','Schlaf (Stunden)':'Schlaf_h',
       'Cardio (Minuten)':'Cardio_min','Kalorien (kcal)':'Kalorien_kcal'
     };
     DAILY_MEASURE_FORM_V711.forEach(function(f){numeric[f.title]=f.key;});
     Object.keys(numeric).forEach(function(title){
       const raw=m[title];if(raw==null||String(raw).trim()==='')return;
       const value=v5Number_(raw);
-      if(value==null)throw new Error('Ungültiger Zahlenwert: '+title);
-      if(title==='Kalorien (kcal)'&&(value<0||value>15000))throw new Error('Kalorien außerhalb des gültigen Bereichs.');
+      if(value==null)throw new Error('UngÃ¼ltiger Zahlenwert: '+title);
+      if(title==='Kalorien (kcal)'&&(value<0||value>15000))throw new Error('Kalorien auÃerhalb des gÃ¼ltigen Bereichs.');
       const measure=DAILY_MEASURE_FORM_V711.find(x=>x.title===title);
-      if(measure&&(value<measure.min||value>measure.max))throw new Error('Körpermaß außerhalb des zulässigen Bereichs: '+title);
+      if(measure&&(value<measure.min||value>measure.max))throw new Error('KÃ¶rpermaÃ auÃerhalb des zulÃ¤ssigen Bereichs: '+title);
       rec[numeric[title]]=value;
     });
     const text={'Uhrzeit der Einwaage (HH:MM)':'Uhrzeit','Energie':'Energie',
@@ -918,7 +918,7 @@ function ensureSessionStructureV51_(ss) {
 
 function sessionsV51_(ss){return readObjectsV5_(ss,'Trainingssessions');}
 
-function getSessionV51_(ss,id) { const s=sessionsV51_(ss).find(function(x){return String(x.Session_ID)===String(id);});if(!s)throw new Error('Session nicht gefunden. Bitte neu öffnen.');return s; }
+function getSessionV51_(ss,id) { const s=sessionsV51_(ss).find(function(x){return String(x.Session_ID)===String(id);});if(!s)throw new Error('Session nicht gefunden. Bitte neu Ã¶ffnen.');return s; }
 
 function openSessionV51(unit,selectedWeek) {
   const ss=installedSpreadsheetV5_();
@@ -952,27 +952,27 @@ function sessionSummaryV51_(ss,id,snap){
  * requestId is stable for repeated identical browser requests, preventing duplicates.
  * H4: Notiz wird vor dem Vergleich bereinigt, damit Wiederholungen idempotent bleiben. */
 function saveExerciseV51(payload){
-  if(!payload||!payload.sessionId||!payload.planId)throw new Error('Session oder Übung fehlt. Bitte Trainingsansicht neu laden.');
+  if(!payload||!payload.sessionId||!payload.planId)throw new Error('Session oder Ãbung fehlt. Bitte Trainingsansicht neu laden.');
   const requestId=String(payload.requestId||'');
-  if(requestId&&!/^[A-Za-z0-9_-]{10,100}$/.test(requestId))throw new Error('Ungültige Speicherkennung. Bitte Seite neu öffnen.');
+  if(requestId&&!/^[A-Za-z0-9_-]{10,100}$/.test(requestId))throw new Error('UngÃ¼ltige Speicherkennung. Bitte Seite neu Ã¶ffnen.');
   const keyPrefix=requestId?'SV718-'+requestId+'-':'';
   const saved=withLockV5_(function(){
     const ss=installedSpreadsheetV5_(),session=getSessionV51_(ss,payload.sessionId);
-    if(String(session.Status)!=='IN_BEARBEITUNG')throw new Error('Abgeschlossene Session erst wieder öffnen, bevor du sie bearbeitest.');
+    if(String(session.Status)!=='IN_BEARBEITUNG')throw new Error('Abgeschlossene Session erst wieder Ã¶ffnen, bevor du sie bearbeitest.');
     const plan=readObjectsV5_(ss,'Trainingsplan_Coach').find(function(p){return String(p.Plan_ID)===String(payload.planId)&&Number(p.Woche)===Number(session.Woche)&&String(p.Einheit)===String(session.Einheit)&&v5Bool_(p.Aktiv);});
     if(!plan){
       Logger.log('V7.18 PLAN_MISMATCH session='+String(session.Session_ID)+' week='+session.Woche+' unit='+session.Einheit+' plan='+String(payload.planId));
-      throw new Error('Trainingsplan wurde geändert oder die Auswahl ist veraltet. Bitte Trainingsansicht neu laden.');
+      throw new Error('Trainingsplan wurde geÃ¤ndert oder die Auswahl ist veraltet. Bitte Trainingsansicht neu laden.');
     }
-    if(!Array.isArray(payload.sets)||payload.sets.length<1||payload.sets.length>20)throw new Error('Zwischen 1 und 20 Sätze eingeben.');
+    if(!Array.isArray(payload.sets)||payload.sets.length<1||payload.sets.length>20)throw new Error('Zwischen 1 und 20 SÃ¤tze eingeben.');
     const rawRir=payload.rir==null?'':String(payload.rir).trim(),rir=rawRir?v5Number_(rawRir):null;
     if(rawRir&&(rir==null||rir<0||rir>10))throw new Error('RIR muss zwischen 0 und 10 liegen.');
     const noteText=safeTextV5_(String(payload.note||'').slice(0,2000));
     const now=new Date(),rows=payload.sets.map(function(item,i){
       const rawWeight=item.weight==null?'':String(item.weight).trim(),kg=rawWeight?v5Number_(rawWeight):null,reps=v5Number_(item.reps);
-      if(rawWeight&&kg==null)throw new Error('Satz '+(i+1)+': Ungültiges Gewicht.');
-      if(reps==null||reps<1||reps>100||Math.floor(reps)!==reps)throw new Error('Satz '+(i+1)+': Wiederholungen müssen ganze Zahlen von 1 bis 100 sein.');
-      if(kg!=null&&(kg<0||kg>1000))throw new Error('Satz '+(i+1)+': Gewicht außerhalb 0 bis 1000 kg.');
+      if(rawWeight&&kg==null)throw new Error('Satz '+(i+1)+': UngÃ¼ltiges Gewicht.');
+      if(reps==null||reps<1||reps>100||Math.floor(reps)!==reps)throw new Error('Satz '+(i+1)+': Wiederholungen mÃ¼ssen ganze Zahlen von 1 bis 100 sein.');
+      if(kg!=null&&(kg<0||kg>1000))throw new Error('Satz '+(i+1)+': Gewicht auÃerhalb 0 bis 1000 kg.');
       return {Record_ID:keyPrefix?keyPrefix+(i+1):Utilities.getUuid(),Datum:now,Woche:Number(plan.Woche),Einheit:String(plan.Einheit),Uebung_ID:String(plan.Uebung_ID),Uebung:String(plan.Uebung),Muskelgruppe:String(plan.Muskelgruppe||''),Satz_Nr:i+1,Gewicht_kg:kg,Wiederholungen:reps,RIR:rir,Notiz:noteText,Quelle:'WEBAPP_V718',Datumstyp:'TATSAECHLICH_ERFASST',Qualitaetsflags:kg==null?'GEWICHT_LEER_ODER_KOERPERGEWICHT':'',Aktiv:true,Volumen_kg:kg==null?null:v5Round_(kg*reps,2),Position:Number(plan.Position),Session_ID:String(session.Session_ID),Planposition_ID:String(plan.Planposition_ID||'')};
     });
     const sheet=requireSheetV5_(ss,'Trainingssaetze'),headers=headersV5_(sheet),map=headerMapV5_(headers);
@@ -986,7 +986,7 @@ function saveExerciseV51(payload){
         if(String(r[map.Session_ID])!==String(session.Session_ID)||Number(r[map.Woche])!==Number(plan.Woche)||
            String(r[map.Einheit])!==String(plan.Einheit)||String(r[map.Uebung_ID])!==String(plan.Uebung_ID)||
            !samePlanPositionV76_({Position:r[map.Position],Uebung_ID:r[map.Uebung_ID],Planposition_ID:r[map.Planposition_ID]},plan))
-           throw new Error('Speicherkennung gehört bereits zu einer anderen Übung. Bitte Seite neu laden.');
+           throw new Error('Speicherkennung gehÃ¶rt bereits zu einer anderen Ãbung. Bitte Seite neu laden.');
         const setNumber=Number(r[map.Satz_Nr]),expected=rows[setNumber-1];
         if(!expected||v5Number_(r[map.Gewicht_kg])!==expected.Gewicht_kg||
            v5Number_(r[map.Wiederholungen])!==expected.Wiederholungen||
@@ -1001,12 +1001,12 @@ function saveExerciseV51(payload){
       const legacy=String(r[map.Quelle])==='WEBAPP'&&!r[map.Session_ID];
       if((matchingSession||legacy)&&(!keyPrefix||id.indexOf(keyPrefix)!==0))candidates.push({index:i+2,flag:String(r[map.Qualitaetsflags]||'')});
     });
-    if(own.length&&own.length!==rows.length)throw new Error('Unvollständige frühere Speicherung erkannt. Bitte Datensätze prüfen, bevor die Übung erneut gespeichert wird.');
+    if(own.length&&own.length!==rows.length)throw new Error('UnvollstÃ¤ndige frÃ¼here Speicherung erkannt. Bitte DatensÃ¤tze prÃ¼fen, bevor die Ãbung erneut gespeichert wird.');
     if(own.length&&own.every(function(x){return !x.active;})){
       return {sessionId:String(session.Session_ID),week:Number(session.Woche)};
     }
     if(own.length&&own.some(function(x){return !x.active;}))
-      throw new Error('Widersprüchlicher Status einer früheren Speicherung. Bitte vorhandene Sätze prüfen.');
+      throw new Error('WidersprÃ¼chlicher Status einer frÃ¼heren Speicherung. Bitte vorhandene SÃ¤tze prÃ¼fen.');
     if(!own.length)appendObjectsV5_(ss,'Trainingssaetze',rows);
     if(candidates.length){
       sheet.getRangeList(candidates.map(function(c){return sheet.getRange(c.index,map.Aktiv+1).getA1Notation();})).setValue(false);
@@ -1025,7 +1025,7 @@ function finishSessionV51(payload){
   const ss=installedSpreadsheetV5_(),session=getSessionV51_(ss,payload.sessionId);
   if(String(session.Status)!=='IN_BEARBEITUNG')throw new Error('Training wurde bereits abgeschlossen.');
   const summary=sessionSummaryV51_(ss,session.Session_ID);
-  if(!summary.actualSets)throw new Error('Ohne gespeicherte Sätze kann das Training nicht abgeschlossen werden.');
+  if(!summary.actualSets)throw new Error('Ohne gespeicherte SÃ¤tze kann das Training nicht abgeschlossen werden.');
   const checks=['effort','energy','satisfaction'].map(function(key){return v5Number_(payload[key]);});
   if(checks.some(function(n){return n==null||n<1||n>5||Math.floor(n)!==n}))throw new Error('Anstrengung, Energie und Zufriedenheit von 1 bis 5 angeben.');
   const end=new Date(),beg=session.Beginn instanceof Date?session.Beginn:v5Date_(session.Beginn),duration=beg?Math.max(0,Math.round((end-beg)/60000)):null;
@@ -1079,9 +1079,9 @@ function ensurePlanWeekV62_(ss, requestedWeek) {
   const existingWeeks=[...new Set(plan.map(p=>Number(p.Woche)).filter(w=>Number.isInteger(w)&&w>=1))].sort((a,b)=>a-b);
   let lastWeek=existingWeeks[existingWeeks.length-1];
   if(target<=lastWeek)return {created:0,week:target,reason:'EXISTING_OR_PAST'};
-  if(target-lastWeek>104)throw new Error('Maximal 104 neue Wochen je Vorgang. Bitte zuerst einen näheren Zeitraum wählen.');
+  if(target-lastWeek>104)throw new Error('Maximal 104 neue Wochen je Vorgang. Bitte zuerst einen nÃ¤heren Zeitraum wÃ¤hlen.');
   const template=plan.filter(p=>Number(p.Woche)===lastWeek);
-  if(!template.length)throw new Error('Keine gültige Vorlage für die folgende Woche.');
+  if(!template.length)throw new Error('Keine gÃ¼ltige Vorlage fÃ¼r die folgende Woche.');
   const newRows=[];
   for(let w=lastWeek+1;w<=target;w++) {
     template.forEach(function(old){
@@ -1142,13 +1142,13 @@ function historyDataV52_(ss,setsIn) {
  const byExercise={};Object.keys(grouped).forEach(function(k){const g=grouped[k],key=g.unit+'|'+g.exercise;(byExercise[key]||(byExercise[key]=[])).push(g);});
  const trend={};Object.keys(byExercise).forEach(function(key){
   const arr=byExercise[key].sort(function(a,b){return a.week-b.week;});
-  arr.forEach(function(g,i){const prev=i>0?arr[i-1]:null;let pct=null,label='—';
-   if(prev&&g.hasVolume&&prev.hasVolume&&prev.volume>0){pct=Math.round((g.volume/prev.volume-1)*1000)/10;label=pct>2?'↑':pct< -2?'↓':'→';}
+  arr.forEach(function(g,i){const prev=i>0?arr[i-1]:null;let pct=null,label='â';
+   if(prev&&g.hasVolume&&prev.hasVolume&&prev.volume>0){pct=Math.round((g.volume/prev.volume-1)*1000)/10;label=pct>2?'â':pct< -2?'â':'â';}
    trend[key+'|'+g.week]={label:label,pct:pct};
   });
  });
  return sets.sort(function(a,b){return Number(a.Woche)-Number(b.Woche)||String(a.Einheit).localeCompare(String(b.Einheit))||Number(a.Position)-Number(b.Position)||Number(a.Satz_Nr)-Number(b.Satz_Nr);}).map(function(s){
-  const tr=trend[String(s.Einheit)+'|'+String(s.Uebung_ID)+'|'+Number(s.Woche)]||{label:'—',pct:null};
+  const tr=trend[String(s.Einheit)+'|'+String(s.Uebung_ID)+'|'+Number(s.Woche)]||{label:'â',pct:null};
   return {week:Number(s.Woche),unit:String(s.Einheit),exercise:String(s.Uebung),exerciseId:String(s.Uebung_ID),position:Number(s.Position),set:Number(s.Satz_Nr),weight:v5Number_(s.Gewicht_kg),reps:v5Number_(s.Wiederholungen),rir:v5Number_(s.RIR),date:v5Iso_(s.Datum),sessionId:String(s.Session_ID||''),source:String(s.Quelle||''),volume:v5Number_(s.Volumen_kg),trend:tr.label,trendPct:tr.pct};
  });
 }
@@ -1172,7 +1172,7 @@ function getSessionExerciseRowsV74(sessionId,planId) {
   });
   if(!plan){
     Logger.log('V7.18 EXERCISE_MISMATCH session='+String(sessionId)+' week='+session.Woche+' unit='+session.Einheit+' plan='+String(planId));
-    throw new Error('Die Übung passt nicht mehr zur geöffneten Session. Bitte Trainingsansicht neu laden.');
+    throw new Error('Die Ãbung passt nicht mehr zur geÃ¶ffneten Session. Bitte Trainingsansicht neu laden.');
   }
   const matching=readObjectsV5_(ss,'Trainingssaetze').filter(function(s){
     return v5Bool_(s.Aktiv)&&String(s.Session_ID||'')===String(sessionId)&&
@@ -1222,7 +1222,7 @@ function recommendedWeekV76_(ss,snap){
  * oder ueber token-geschuetzte COACH_*-Funktionen. */
 function savePlanExerciseV6_(planId,updates) {
   return withLockV5_(function(){
-    if(!updates||typeof updates!=='object')throw new Error('Keine Änderungen.');
+    if(!updates||typeof updates!=='object')throw new Error('Keine Ãnderungen.');
     const allowed=['Uebung','Muskelgruppe','Saetze_SOLL','Wdh_SOLL','Gewicht_SOLL_kg','RIR_SOLL','Technik','Plan_Notiz','Aktiv'];
     const sh=requireSheetV5_(installedSpreadsheetV5_(),'Trainingsplan_Coach');
     const headers=headersV5_(sh),h=headerMapV5_(headers),rows=sh.getLastRow()>1?sh.getRange(2,1,sh.getLastRow()-1,headers.length).getValues():[];
@@ -1234,7 +1234,7 @@ function savePlanExerciseV6_(planId,updates) {
       if(h[key]===undefined)throw new Error('Spalte fehlt: '+key);
       row[h[key]]=cellV7201_(key,updates[key]);
     });
-    if(v5Bool_(row[h.Aktiv])&&(!v5Number_(row[h.Saetze_SOLL])||!String(row[h.Wdh_SOLL]||'').trim()))throw new Error('Aktive Übung benötigt Satzanzahl und Wiederholungsziel.');
+    if(v5Bool_(row[h.Aktiv])&&(!v5Number_(row[h.Saetze_SOLL])||!String(row[h.Wdh_SOLL]||'').trim()))throw new Error('Aktive Ãbung benÃ¶tigt Satzanzahl und Wiederholungsziel.');
     sh.getRange(index+2,1,1,headers.length).setValues([row]);
     markReportsDirtyV54_();syncFormUnitChoicesSafeV712_();
     return {planId:String(planId),status:'SAVED'};
@@ -1243,12 +1243,12 @@ function savePlanExerciseV6_(planId,updates) {
 
 function addPlanExerciseV6_(info) {
   return withLockV5_(function(){
-    if(!info||!Number.isInteger(Number(info.Woche))||Number(info.Woche)<1||!validUnitV65_(info.Einheit))throw new Error('Woche oder Einheit ungültig.');
-    if(!String(info.Uebung||'').trim()||!v5Number_(info.Saetze_SOLL)||!String(info.Wdh_SOLL||'').trim())throw new Error('Übung, Sätze und Wiederholungsziel erforderlich.');
+    if(!info||!Number.isInteger(Number(info.Woche))||Number(info.Woche)<1||!validUnitV65_(info.Einheit))throw new Error('Woche oder Einheit ungÃ¼ltig.');
+    if(!String(info.Uebung||'').trim()||!v5Number_(info.Saetze_SOLL)||!String(info.Wdh_SOLL||'').trim())throw new Error('Ãbung, SÃ¤tze und Wiederholungsziel erforderlich.');
     const ss=installedSpreadsheetV5_(),plan=readObjectsV5_(ss,'Trainingsplan_Coach');
     const own=plan.filter(function(p){return Number(p.Woche)===Number(info.Woche)&&String(p.Einheit)===String(info.Einheit);});
     const position=info.Position!=null?Number(info.Position):1+Math.max(0,...own.map(function(p){return Number(p.Position)||0;}));
-    if(own.some(function(p){return Number(p.Position)===position}))throw new Error('Übungsposition bereits vergeben.');
+    if(own.some(function(p){return Number(p.Position)===position}))throw new Error('Ãbungsposition bereits vergeben.');
     const data=Object.assign({},info,{Plan_ID:'P-'+Utilities.getUuid(),Uebung_ID:'E-'+Utilities.getUuid(),Planposition_ID:'PP-'+Utilities.getUuid(),Position:position,Aktiv:true});
     appendObjectsV5_(ss,'Trainingsplan_Coach',[data]);markReportsDirtyV54_();syncFormUnitChoicesSafeV712_();
     return {planId:data.Plan_ID,status:'ADDED'};
@@ -1258,12 +1258,12 @@ function addPlanExerciseV6_(info) {
 function copyPlanWeekV6_(fromWeek,toWeek,overwrite) {
   return withLockV5_(function(){
     fromWeek=Number(fromWeek);toWeek=Number(toWeek);
-    if(!Number.isInteger(fromWeek)||!Number.isInteger(toWeek)||fromWeek<1||toWeek<1||fromWeek===toWeek)throw new Error('Wochen ungültig.');
+    if(!Number.isInteger(fromWeek)||!Number.isInteger(toWeek)||fromWeek<1||toWeek<1||fromWeek===toWeek)throw new Error('Wochen ungÃ¼ltig.');
     const ss=installedSpreadsheetV5_(),rows=readObjectsV5_(ss,'Trainingsplan_Coach');
     const source=rows.filter(function(p){return Number(p.Woche)===fromWeek;});
     const destination=rows.filter(function(p){return Number(p.Woche)===toWeek;});
-    if(!source.length)throw new Error('Quellwoche ohne Übungsplan.');
-    if(destination.length)throw new Error('Zielwoche enthält bereits Übungen. Bitte zuerst gezielt bearbeiten oder eine leere Woche auswählen. Kein automatisches Überschreiben.');
+    if(!source.length)throw new Error('Quellwoche ohne Ãbungsplan.');
+    if(destination.length)throw new Error('Zielwoche enthÃ¤lt bereits Ãbungen. Bitte zuerst gezielt bearbeiten oder eine leere Woche auswÃ¤hlen. Kein automatisches Ãberschreiben.');
     const newRows=source.map(function(p){const o=Object.assign({},p);o.Woche=toWeek;o.Plan_ID='P-'+Utilities.getUuid();return o;});
     appendObjectsV5_(ss,'Trainingsplan_Coach',newRows);markReportsDirtyV54_();syncFormUnitChoicesSafeV712_();
     return {week:toWeek,copied:newRows.length};
@@ -1276,16 +1276,16 @@ function updateSessionMetadataV6_(sessionId, changes) {
   return withLockV5_(function() {
     const ss=installedSpreadsheetV5_(), sh=requireSheetV5_(ss,'Trainingssessions');
     const headers=headersV5_(sh), h=headerMapV5_(headers);
-    if(!changes||typeof changes!=='object')throw new Error('Keine Änderungen übergeben.');
+    if(!changes||typeof changes!=='object')throw new Error('Keine Ãnderungen Ã¼bergeben.');
     const allowed=['Feedback','Anstrengung','Energie','Zufriedenheit','Dauer_min'];
     const rows=sh.getLastRow()>1?sh.getRange(2,1,sh.getLastRow()-1,headers.length).getValues():[];
     const i=rows.findIndex(function(r){return String(r[h.Session_ID])===String(sessionId);});
     if(i<0)throw new Error('Session nicht gefunden.');
     const row=rows[i];
     Object.keys(changes).forEach(function(k){
-      if(allowed.indexOf(k)<0)throw new Error('Feld nicht veränderbar: '+k);
+      if(allowed.indexOf(k)<0)throw new Error('Feld nicht verÃ¤nderbar: '+k);
       if(h[k]===undefined)throw new Error('Spalte fehlt: '+k);
-      if(k!=='Feedback'&&(v5Number_(changes[k])==null||v5Number_(changes[k])<0))throw new Error('Ungültiger numerischer Wert: '+k);
+      if(k!=='Feedback'&&(v5Number_(changes[k])==null||v5Number_(changes[k])<0))throw new Error('UngÃ¼ltiger numerischer Wert: '+k);
       row[h[k]]=k==='Feedback'?safeTextV5_(changes[k]):changes[k];
     });
     if(h.Aktualisiert!==undefined)row[h.Aktualisiert]=new Date();
@@ -1299,7 +1299,7 @@ function moveSessionV6_(sessionId,targetWeek,targetUnit) {
   return withLockV5_(function(){
     const ss=installedSpreadsheetV5_(), sh=requireSheetV5_(ss,'Trainingssessions');
     targetWeek=Number(targetWeek);targetUnit=String(targetUnit);
-    if(!Number.isInteger(targetWeek)||targetWeek<1||!validUnitV65_(targetUnit))throw new Error('Zielwoche oder Einheit ungültig.');
+    if(!Number.isInteger(targetWeek)||targetWeek<1||!validUnitV65_(targetUnit))throw new Error('Zielwoche oder Einheit ungÃ¼ltig.');
     const plan=readObjectsV5_(ss,'Trainingsplan_Coach').filter(function(p){return Number(p.Woche)===targetWeek&&String(p.Einheit)===targetUnit&&v5Bool_(p.Aktiv);});
     if(!plan.length)throw new Error('Ziel hat keinen aktiven Trainingsplan.');
     const headers=headersV5_(sh),h=headerMapV5_(headers),rows=sh.getLastRow()>1?sh.getRange(2,1,sh.getLastRow()-1,headers.length).getValues():[];
@@ -1308,14 +1308,14 @@ function moveSessionV6_(sessionId,targetWeek,targetUnit) {
     const original=rows[idx];
     if(Number(original[h.Woche])===targetWeek&&String(original[h.Einheit])===targetUnit)return {status:'UNCHANGED'};
     const existing=rows.find(function(r){return String(r[h.Session_ID])!==String(sessionId)&&Number(r[h.Woche])===targetWeek&&String(r[h.Einheit])===targetUnit&&String(r[h.Status])==='IN_BEARBEITUNG';});
-    if(existing)throw new Error('Ziel enthält eine andere offene Session.');
+    if(existing)throw new Error('Ziel enthÃ¤lt eine andere offene Session.');
     const sets= requireSheetV5_(ss,'Trainingssaetze'),hs=headersV5_(sets),ms=headerMapV5_(hs);
     const setsRows=sets.getLastRow()>1?sets.getRange(2,1,sets.getLastRow()-1,hs.length).getValues():[];
     const selected=[];
     setsRows.forEach(function(r,i){if(String(r[ms.Session_ID])===String(sessionId))selected.push({row:i+2,data:r});});
     const targetIds=new Set(plan.map(function(p){return String(p.Planposition_ID||p.Uebung_ID);}));
     if(selected.some(function(x){return !targetIds.has(String(ms.Planposition_ID!==undefined&&x.data[ms.Planposition_ID]||x.data[ms.Uebung_ID]));})){
-      throw new Error('Eine oder mehrere Übungen fehlen im Zielplan. Zuerst den Zielplan angleichen.');
+      throw new Error('Eine oder mehrere Ãbungen fehlen im Zielplan. Zuerst den Zielplan angleichen.');
     }
     selected.forEach(function(x){
       const match=plan.find(function(p){return String(p.Planposition_ID||p.Uebung_ID)===String(ms.Planposition_ID!==undefined&&x.data[ms.Planposition_ID]||x.data[ms.Uebung_ID]);});
@@ -1341,60 +1341,60 @@ function uiPromptV63_(label,example){
 function uiNumV63_(label,minimum){
   const s=uiPromptV63_(label,'Ganze Zahl ab '+minimum);
   const n=Number(s);
-  if(!Number.isInteger(n)||n<minimum)throw new Error('Ungültige Zahl: '+label);
+  if(!Number.isInteger(n)||n<minimum)throw new Error('UngÃ¼ltige Zahl: '+label);
   return n;
 }
 
 function uiRunV63_(fn){
   const ui=SpreadsheetApp.getUi();
   try{const result=fn();ui.alert('Erledigt',typeof result==='string'?result:JSON.stringify(result),ui.ButtonSet.OK);return result;}
-  catch(e){ui.alert('Nicht ausgeführt',String(e.message||e),ui.ButtonSet.OK);return null;}
+  catch(e){ui.alert('Nicht ausgefÃ¼hrt',String(e.message||e),ui.ButtonSet.OK);return null;}
 }
 
 function uiSelectedV63_(name,idColumn){
   const sh=SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
   if(sh.getName()!==name)throw new Error('Bitte zuerst in den Tab '+name+' wechseln.');
   const r=sh.getActiveRange().getRow();
-  if(r<2)throw new Error('Eine Datenzeile ab Zeile 2 auswählen.');
+  if(r<2)throw new Error('Eine Datenzeile ab Zeile 2 auswÃ¤hlen.');
   const h=headerMapV5_(headersV5_(sh));
   if(h[idColumn]===undefined)throw new Error('Spalte fehlt: '+idColumn);
   const id=String(sh.getRange(r,h[idColumn]+1).getValue()||'');
-  if(!id)throw new Error('Die ausgewählte Zeile hat noch keine '+idColumn+'.');
+  if(!id)throw new Error('Die ausgewÃ¤hlte Zeile hat noch keine '+idColumn+'.');
   return id;
 }
 
-function UI_PLAN_OPEN_V63(){return uiRunV63_(function(){const sh=requireSheetV5_(installedSpreadsheetV5_(),'Trainingsplan_Coach');sh.showSheet();SpreadsheetApp.getActiveSpreadsheet().setActiveSheet(sh);return 'Plan direkt in den Zeilen bearbeiten. Für neue Übungen: Menü → Neue Übung hinzufügen.';});}
+function UI_PLAN_OPEN_V63(){return uiRunV63_(function(){const sh=requireSheetV5_(installedSpreadsheetV5_(),'Trainingsplan_Coach');sh.showSheet();SpreadsheetApp.getActiveSpreadsheet().setActiveSheet(sh);return 'Plan direkt in den Zeilen bearbeiten. FÃ¼r neue Ãbungen: MenÃ¼ â Neue Ãbung hinzufÃ¼gen.';});}
 
-function UI_SESSION_OPEN_V63(){return uiRunV63_(function(){const sh=requireSheetV5_(installedSpreadsheetV5_(),'Trainingssessions');sh.showSheet();SpreadsheetApp.getActiveSpreadsheet().setActiveSheet(sh);return 'Für Korrekturen eine Sessionzeile auswählen und die Menüaktionen verwenden.';});}
+function UI_SESSION_OPEN_V63(){return uiRunV63_(function(){const sh=requireSheetV5_(installedSpreadsheetV5_(),'Trainingssessions');sh.showSheet();SpreadsheetApp.getActiveSpreadsheet().setActiveSheet(sh);return 'FÃ¼r Korrekturen eine Sessionzeile auswÃ¤hlen und die MenÃ¼aktionen verwenden.';});}
 
 function UI_PLAN_ADD_V63(){return uiRunV63_(function(){
-  const week=uiNumV63_('Trainingswoche',1),unit=uiPromptV63_('Einheit','Beliebiger Name, z. B. Oberkörper').trim();
-  if(!validUnitV65_(unit))throw new Error('Einheitsname muss 1–80 Zeichen lang sein.');
-  const name=uiPromptV63_('Name der Übung','Beispiel: Bankdrücken');
-  if(!name)throw new Error('Übungsname fehlt.');
-  const sets=uiNumV63_('Anzahl geplanter Sätze',1),reps=uiPromptV63_('Wiederholungen','Beispiel: 8-12');
+  const week=uiNumV63_('Trainingswoche',1),unit=uiPromptV63_('Einheit','Beliebiger Name, z. B. OberkÃ¶rper').trim();
+  if(!validUnitV65_(unit))throw new Error('Einheitsname muss 1â80 Zeichen lang sein.');
+  const name=uiPromptV63_('Name der Ãbung','Beispiel: BankdrÃ¼cken');
+  if(!name)throw new Error('Ãbungsname fehlt.');
+  const sets=uiNumV63_('Anzahl geplanter SÃ¤tze',1),reps=uiPromptV63_('Wiederholungen','Beispiel: 8-12');
   if(!reps)throw new Error('Wiederholungsziel fehlt.');
   const rows=readObjectsV5_(installedSpreadsheetV5_(),'Trainingsplan_Coach');
   const own=rows.filter(p=>Number(p.Woche)===week&&String(p.Einheit)===unit);
   const info={Woche:week,Einheit:unit,Uebung:name,Saetze_SOLL:sets,Wdh_SOLL:reps,
     Einheitsname:own.length?own[0].Einheitsname:'Einheit '+unit};
   const result=addPlanExerciseV6_(info);
-  return 'Übung angelegt: '+name+' (Woche '+week+', '+unit+'). ID '+result.planId;
+  return 'Ãbung angelegt: '+name+' (Woche '+week+', '+unit+'). ID '+result.planId;
 });}
 
 function UI_UNIT_ADD_V63(){return uiRunV63_(function(){
   const week=uiNumV63_('Neue Einheit: Trainingswoche',1);
-  const unit=uiPromptV63_('Einheit','Beliebiger Name, z. B. Oberkörper').trim();
-  if(!validUnitV65_(unit))throw new Error('Einheitsname muss 1–80 Zeichen lang sein.');
+  const unit=uiPromptV63_('Einheit','Beliebiger Name, z. B. OberkÃ¶rper').trim();
+  if(!validUnitV65_(unit))throw new Error('Einheitsname muss 1â80 Zeichen lang sein.');
   const rows=readObjectsV5_(installedSpreadsheetV5_(),'Trainingsplan_Coach');
-  if(rows.some(p=>Number(p.Woche)===week&&String(p.Einheit)===unit))throw new Error('Die Einheit existiert bereits. Zum Erweitern „Neue Übung hinzufügen“ verwenden.');
-  const title=uiPromptV63_('Bezeichnung der Einheit','Beispiel: Oberkörper');
-  const exercise=uiPromptV63_('Erste Übung','Beispiel: Rudern');
-  const sets=uiNumV63_('Anzahl Sätze für erste Übung',1);
-  const reps=uiPromptV63_('Wiederholungsziel für erste Übung','Beispiel: 8-12');
-  if(!exercise||!reps)throw new Error('Übung und Wiederholungsziel erforderlich.');
+  if(rows.some(p=>Number(p.Woche)===week&&String(p.Einheit)===unit))throw new Error('Die Einheit existiert bereits. Zum Erweitern âNeue Ãbung hinzufÃ¼genâ verwenden.');
+  const title=uiPromptV63_('Bezeichnung der Einheit','Beispiel: OberkÃ¶rper');
+  const exercise=uiPromptV63_('Erste Ãbung','Beispiel: Rudern');
+  const sets=uiNumV63_('Anzahl SÃ¤tze fÃ¼r erste Ãbung',1);
+  const reps=uiPromptV63_('Wiederholungsziel fÃ¼r erste Ãbung','Beispiel: 8-12');
+  if(!exercise||!reps)throw new Error('Ãbung und Wiederholungsziel erforderlich.');
   const result=addPlanExerciseV6_({Woche:week,Einheit:unit,Einheitsname:title||'Einheit '+unit,Uebung:exercise,Saetze_SOLL:sets,Wdh_SOLL:reps});
-  return 'Einheit '+unit+' für Woche '+week+' angelegt. Weitere Übungen über das Menü hinzufügen. '+result.planId;
+  return 'Einheit '+unit+' fÃ¼r Woche '+week+' angelegt. Weitere Ãbungen Ã¼ber das MenÃ¼ hinzufÃ¼gen. '+result.planId;
 });}
 
 function UI_WEEK_COPY_V63(){return uiRunV63_(function(){
@@ -1419,7 +1419,7 @@ function UI_PLAN_CHECK_V63(){return uiRunV63_(function(){
     if(h.Planposition_ID!==undefined&&!data[h.Planposition_ID]){sh.getRange(r,h.Planposition_ID+1).setValue('PP-'+Utilities.getUuid());assigned++;}
   }
   const check=AUDIT_RUNTIME_V6();
-  return 'IDs ergänzt: '+assigned+'; Planprüfung: '+check.status+'; ungültige aktive Übungen: '+check.invalidActivePlans.length+'; doppelte IDs: '+check.duplicatePlanIds.length;
+  return 'IDs ergÃ¤nzt: '+assigned+'; PlanprÃ¼fung: '+check.status+'; ungÃ¼ltige aktive Ãbungen: '+check.invalidActivePlans.length+'; doppelte IDs: '+check.duplicatePlanIds.length;
 });}
 
 function UI_SESSION_REOPEN_V63(){return uiRunV63_(function(){
@@ -1446,7 +1446,7 @@ function COACH_SET_PASSPHRASE_V64(){
  * Der Zaehler ist global, da es genau eine Coach-Passphrase gibt. */
 function COACH_LOGIN_V64(pass){
   const p=PropertiesService.getScriptProperties(),salt=p.getProperty('COACH_SALT_V64'),hash=p.getProperty('COACH_HASH_V64');
-  if(!salt||!hash)throw new Error('Passphrase noch nicht im Sheets-Menü eingerichtet.');
+  if(!salt||!hash)throw new Error('Passphrase noch nicht im Sheets-MenÃ¼ eingerichtet.');
   const cache=CacheService.getScriptCache(),failKey='coach64_fails',fails=Number(cache.get(failKey)||0);
   if(fails>=5)throw new Error('Zu viele Fehlversuche. Bitte in 15 Minuten erneut versuchen.');
   if(coachDigestV64_(salt,String(pass||''))!==hash){
@@ -1464,7 +1464,7 @@ function coachRequireV64_(token){if(!token||!CacheService.getScriptCache().get('
 function COACH_GET_PLAN_V64(token){
  coachRequireV64_(token);
  const ss=installedSpreadsheetV5_(),sh=ss.getSheetByName('Trainingsplan_Coach');
- if(!sh)throw new Error('Tabellenblatt Trainingsplan_Coach fehlt. Bitte bestehende Tabellenstruktur prüfen.');
+ if(!sh)throw new Error('Tabellenblatt Trainingsplan_Coach fehlt. Bitte bestehende Tabellenstruktur prÃ¼fen.');
  const heads=sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(s=>String(s).trim());
  const needed=['Woche','Einheit','Plan_ID','Uebung','Position'];
  const missing=needed.filter(h=>!heads.includes(h));
@@ -1483,13 +1483,13 @@ function COACH_GET_PLAN_V64(token){
 
 /** H1: erwartet die echte Sheet-Zeilennummer (ab 2), nicht den Array-Index. */
 function coachWriteRowV64_(sh,rowNumber,changes){
-  if(!Number.isInteger(rowNumber)||rowNumber<2)throw new Error('Ungültige Zeilennummer.');
+  if(!Number.isInteger(rowNumber)||rowNumber<2)throw new Error('UngÃ¼ltige Zeilennummer.');
   const h=headersV5_(sh),map=headerMapV5_(h),range=sh.getRange(rowNumber,1,1,h.length),row=range.getValues()[0];
   Object.keys(changes).forEach(k=>{if(map[k]===undefined)throw new Error('Spalte nicht gefunden: '+k);row[map[k]]=cellV7201_(k,changes[k])});
   range.setValues([row]);
 }
 
-function coachValidateV64_(d){if(!d||!String(d.Uebung||'').trim()||!String(d.Wdh_SOLL||'').trim()||!Number.isInteger(Number(d.Saetze_SOLL))||Number(d.Saetze_SOLL)<1||Number(d.Saetze_SOLL)>20||!Number.isInteger(Number(d.Position))||Number(d.Position)<1)throw new Error('Ungültiger Übungsdatensatz.');}
+function coachValidateV64_(d){if(!d||!String(d.Uebung||'').trim()||!String(d.Wdh_SOLL||'').trim()||!Number.isInteger(Number(d.Saetze_SOLL))||Number(d.Saetze_SOLL)<1||Number(d.Saetze_SOLL)>20||!Number.isInteger(Number(d.Position))||Number(d.Position)<1)throw new Error('UngÃ¼ltiger Ãbungsdatensatz.');}
 
 /** H3 (V7.20.1): Nur diese Felder duerfen ueber die Coach-API geschrieben werden. */
 const COACH_EDITABLE_V64=Object.freeze(['Uebung','Muskelgruppe','Saetze_SOLL','Wdh_SOLL','Gewicht_SOLL_kg','RIR_SOLL','Position','Technik','Plan_Notiz','Aktiv']);
@@ -1505,10 +1505,10 @@ function pickEditableV64_(d){
 
 function COACH_SAVE_EXERCISE_V64(token,arg){coachRequireV64_(token);return withLockV5_(function(){
   const ss=installedSpreadsheetV5_(),sh=requireSheetV5_(ss,'Trainingsplan_Coach'),all=readObjectsV5_(ss,'Trainingsplan_Coach',true);const d=pickEditableV64_(arg&&arg.data);coachValidateV64_(d);
-  const week=Number(arg.week),unit=String(arg.unit||'');if(!Number.isInteger(week)||week<1||!validUnitV65_(unit))throw new Error('Ungültige Woche/Einheit.');
+  const week=Number(arg.week),unit=String(arg.unit||'');if(!Number.isInteger(week)||week<1||!validUnitV65_(unit))throw new Error('UngÃ¼ltige Woche/Einheit.');
   const other=all.filter(r=>Number(r.Woche)===week&&String(r.Einheit)===unit&&String(r.Plan_ID)!==String(arg.planId||''));
   if(other.some(r=>Number(r.Position)===Number(d.Position)))throw new Error('Position ist in dieser Einheit bereits belegt.');
-  if(arg.planId){const cur=all.find(r=>String(r.Plan_ID)===String(arg.planId));if(!cur)throw new Error('Übung nicht gefunden.');if(Number(cur.Woche)!==week||String(cur.Einheit)!==unit)throw new Error('Einheit darf nicht per Übungseditor gewechselt werden.');
+  if(arg.planId){const cur=all.find(r=>String(r.Plan_ID)===String(arg.planId));if(!cur)throw new Error('Ãbung nicht gefunden.');if(Number(cur.Woche)!==week||String(cur.Einheit)!==unit)throw new Error('Einheit darf nicht per Ãbungseditor gewechselt werden.');
     coachWriteRowV64_(sh,cur.__row,d);markReportsDirtyV54_();syncFormUnitChoicesSafeV712_();return {status:'SAVED',planId:arg.planId};}
   const name=other.length?String(other[0].Einheitsname||''):unit;
   const obj=Object.assign({},d,{Plan_ID:'P-'+Utilities.getUuid(),Uebung_ID:'E-'+Utilities.getUuid(),Planposition_ID:'PP-'+Utilities.getUuid(),Woche:week,Einheit:unit,Einheitsname:name});
@@ -1518,8 +1518,8 @@ function COACH_SAVE_EXERCISE_V64(token,arg){coachRequireV64_(token);return withL
 function COACH_COPY_WEEK_V64(token,from,to){coachRequireV64_(token);return copyPlanWeekV6_(from,to,false);}
 
 function COACH_NEW_UNIT_V64(token,arg){coachRequireV64_(token);return withLockV5_(function(){
-  const week=Number(arg.week),unit=String(arg.unit||''),name=String(arg.name||'').trim().slice(0,200),exercise=String(arg.exercise||'').trim().slice(0,200);if(!Number.isInteger(week)||week<1||!validUnitV65_(unit)||!exercise)throw new Error('Angaben ungültig.');
-  const ss=installedSpreadsheetV5_(),all=readObjectsV5_(ss,'Trainingsplan_Coach');if(all.some(r=>Number(r.Woche)===week&&String(r.Einheit)===unit))throw new Error('Einheit existiert bereits; bitte dort Übungen ergänzen.');
+  const week=Number(arg.week),unit=String(arg.unit||''),name=String(arg.name||'').trim().slice(0,200),exercise=String(arg.exercise||'').trim().slice(0,200);if(!Number.isInteger(week)||week<1||!validUnitV65_(unit)||!exercise)throw new Error('Angaben ungÃ¼ltig.');
+  const ss=installedSpreadsheetV5_(),all=readObjectsV5_(ss,'Trainingsplan_Coach');if(all.some(r=>Number(r.Woche)===week&&String(r.Einheit)===unit))throw new Error('Einheit existiert bereits; bitte dort Ãbungen ergÃ¤nzen.');
   appendObjectsV5_(ss,'Trainingsplan_Coach',[{Plan_ID:'P-'+Utilities.getUuid(),Uebung_ID:'E-'+Utilities.getUuid(),Planposition_ID:'PP-'+Utilities.getUuid(),Woche:week,Einheit:unit,Einheitsname:name||unit,Position:1,Uebung:exercise,Saetze_SOLL:3,Wdh_SOLL:'8-12',Aktiv:true}]);markReportsDirtyV54_();syncFormUnitChoicesSafeV712_();return {status:'CREATED'};
 });}
 
@@ -1562,7 +1562,7 @@ function resolveExistingFormV7121_(ss,spec){
   for(let i=0;i<entries.length;i++){
     const e=entries[i];
     const id=formIdFromInputV7121_(e.raw);
-    if(!id){if(String(e.raw||'').trim())errors.push(e.source+': keine gültige Bearbeitungs-ID');continue;}
+    if(!id){if(String(e.raw||'').trim())errors.push(e.source+': keine gÃ¼ltige Bearbeitungs-ID');continue;}
     if(tested.has(id))continue;
     tested.add(id);
     try{
@@ -1570,7 +1570,7 @@ function resolveExistingFormV7121_(ss,spec){
       const items=form.getItems();
       const question=items.find(function(x){return x.getTitle()===spec.title;});
       if(!question||question.getType()!==FormApp.ItemType.LIST){
-        errors.push(e.source+': Auswahlfrage „'+spec.title+'“ nicht gefunden');
+        errors.push(e.source+': Auswahlfrage â'+spec.title+'â nicht gefunden');
         continue;
       }
       return {form:form,id:id,question:question,source:e.source,errors:errors};
@@ -1587,7 +1587,7 @@ function SYNC_FORM_UNITS_V65(){
   formSpecsV7121_().forEach(function(spec){
     const found=resolveExistingFormV7121_(ss,spec);
     if(!found.form){
-      results.push({formular:spec.label,status:'NICHT_VERBUNDEN',hinweis:'Bestehenden Formular-Bearbeitungslink über das Menü erneut verbinden.',details:found.errors.join(' | ')});
+      results.push({formular:spec.label,status:'NICHT_VERBUNDEN',hinweis:'Bestehenden Formular-Bearbeitungslink Ã¼ber das MenÃ¼ erneut verbinden.',details:found.errors.join(' | ')});
       return;
     }
     try{
@@ -1619,19 +1619,19 @@ function CHECK_FORM_CONNECTIONS_V7121(){
 function connectExistingFormDialogV7121_(daily){
   const spec=formSpecsV7121_()[daily?0:1],ui=SpreadsheetApp.getUi();
   const reply=ui.prompt(spec.label+' verbinden',
-    'Bitte den Bearbeitungslink aus Google Forms einfügen (endet auf /edit). Es wird KEIN neues Formular angelegt.',ui.ButtonSet.OK_CANCEL);
+    'Bitte den Bearbeitungslink aus Google Forms einfÃ¼gen (endet auf /edit). Es wird KEIN neues Formular angelegt.',ui.ButtonSet.OK_CANCEL);
   if(reply.getSelectedButton()!==ui.Button.OK)return {status:'ABGEBROCHEN'};
   const raw=String(reply.getResponseText()||'').trim();
   if(!/^https:\/\/docs\.google\.com\/forms\/d\/[A-Za-z0-9_-]+\/edit(?:[?#/]|$)/.test(raw)){
-    ui.alert('Ungültiger Link. Öffne das bestehende Formular im Bearbeitungsmodus und kopiere die Adresse mit /edit.');
+    ui.alert('UngÃ¼ltiger Link. Ãffne das bestehende Formular im Bearbeitungsmodus und kopiere die Adresse mit /edit.');
     return {status:'LINK_UNGUELTIG'};
   }
   const id=formIdFromInputV7121_(raw);
   let form,items;
   try{form=FormApp.openById(id);items=form.getItems();}
-  catch(err){throw new Error('Das bestehende Formular ist mit diesem Google-Konto nicht bearbeitbar oder wurde gelöscht. Bitte Bearbeitungsrechte und Link prüfen. Details: '+String(err&&err.message||err));}
+  catch(err){throw new Error('Das bestehende Formular ist mit diesem Google-Konto nicht bearbeitbar oder wurde gelÃ¶scht. Bitte Bearbeitungsrechte und Link prÃ¼fen. Details: '+String(err&&err.message||err));}
   const item=items.find(function(x){return x.getTitle()===spec.title;});
-  if(!item||item.getType()!==FormApp.ItemType.LIST)throw new Error('Das Formular hat keine Listenfrage „'+spec.title+'“. Keine Einstellung geändert.');
+  if(!item||item.getType()!==FormApp.ItemType.LIST)throw new Error('Das Formular hat keine Listenfrage â'+spec.title+'â. Keine Einstellung geÃ¤ndert.');
   const existing=ScriptApp.getProjectTriggers().filter(function(t){return t.getHandlerFunction()===spec.handler;});
   const alreadyConnected=existing.some(function(t){return typeof t.getTriggerSourceId==='function'&&t.getTriggerSourceId()===id;});
   if(!alreadyConnected)ScriptApp.newTrigger(spec.handler).forForm(form).onFormSubmit().create();
@@ -1643,7 +1643,7 @@ function connectExistingFormDialogV7121_(daily){
     if(!other)ScriptApp.deleteTrigger(t);
   });
   const sync=SYNC_FORM_UNITS_V65();
-  ui.alert(spec.label+' verbunden. Formularauswahl: '+sync.status+'. Bestehende Antworten wurden nicht verändert.');
+  ui.alert(spec.label+' verbunden. Formularauswahl: '+sync.status+'. Bestehende Antworten wurden nicht verÃ¤ndert.');
   return {status:'VERBUNDEN',formular:spec.label,abgleich:sync.status};
 }
 function CONNECT_DAILY_FORM_V7121(){return connectExistingFormDialogV7121_(true);}
@@ -1661,14 +1661,14 @@ function COACH_SAVE_NUTRITION_GOALS_V68(token,payload) {
   return withLockV5_(function(){
     if(!payload)throw new Error('Zieldaten fehlen.');
     const week=Number(payload.week);
-    if(!Number.isSafeInteger(week)||week<1||week>10000)throw new Error('Ungültige Woche.');
+    if(!Number.isSafeInteger(week)||week<1||week>10000)throw new Error('UngÃ¼ltige Woche.');
     const defs=[['calories','Kalorien_SOLL',1000,10000],['protein','Protein_SOLL_g',0,1000],['carbs','Kohlenhydrate_SOLL_g',0,1500],['fat','Fett_SOLL_g',0,500]];
     const vals={};
     defs.forEach(function(d){
       const raw=payload[d[0]];
-      if(raw===null||raw===undefined||String(raw).trim()==='')throw new Error('Alle vier Ernährungsziele müssen angegeben werden: '+d[0]);
+      if(raw===null||raw===undefined||String(raw).trim()==='')throw new Error('Alle vier ErnÃ¤hrungsziele mÃ¼ssen angegeben werden: '+d[0]);
       const n=Number(String(raw).replace(',','.'));
-      if(!Number.isFinite(n)||n<d[2]||n>d[3])throw new Error('Ungültiger Wert: '+d[0]);
+      if(!Number.isFinite(n)||n<d[2]||n>d[3])throw new Error('UngÃ¼ltiger Wert: '+d[0]);
       vals[d[1]]=n;
     });
     const sh=requireSheetV5_(installedSpreadsheetV5_(),'Zielvorgaben'),h=headersV5_(sh),map=headerMapV5_(h);
@@ -1732,7 +1732,7 @@ function parseVideoFolderInputV710_(input) {
     var resourceKey = /[?&]resourcekey=([A-Za-z0-9_-]+)/i.exec(value);
     if (resourceKey) key = resourceKey[1];
   }
-  if (!id) throw new Error('Bitte einen gültigen Google-Drive-Ordnerlink oder eine Ordner-ID eingeben.');
+  if (!id) throw new Error('Bitte einen gÃ¼ltigen Google-Drive-Ordnerlink oder eine Ordner-ID eingeben.');
   return {id:id, resourceKey:key};
 }
 
@@ -1740,14 +1740,14 @@ function getVideoFolderV710_() {
   var props = PropertiesService.getScriptProperties();
   var id = props.getProperty(VIDEO_FOLDER_PROPERTY_V710);
   if (props.getProperty(VIDEO_FOLDER_SELECTED_V710) !== '1' || !id)
-    return {configured:false,name:'Noch kein Ordner gewählt',url:''};
+    return {configured:false,name:'Noch kein Ordner gewÃ¤hlt',url:''};
   var key=props.getProperty(VIDEO_FOLDER_RESOURCEKEY_V710);
   var info={configured:true,name:'Ordner',url:'https://drive.google.com/drive/folders/'+encodeURIComponent(id)};
   try {
     var folder=key ? DriveApp.getFolderByIdAndResourceKey(id,key) : DriveApp.getFolderById(id);
     info.name=folder.getName();info.url=folder.getUrl();
   } catch(e) {
-    info.warning='Der gewählte Ordner ist nicht mehr erreichbar. Bitte erneut auswählen oder die Freigabe prüfen.';
+    info.warning='Der gewÃ¤hlte Ordner ist nicht mehr erreichbar. Bitte erneut auswÃ¤hlen oder die Freigabe prÃ¼fen.';
   }
   return info;
 }
@@ -1764,22 +1764,22 @@ function setVideoFolderV710_(input) {
       : DriveApp.getFolderById(parsed.id);
     folder.getName();
   } catch(e) {
-    throw new Error('Ordner nicht erreichbar. Bitte den Link prüfen. Der Trainer muss den Ordner für das Konto mit Schreibzugriff freigeben, unter dem die Web-App läuft.');
+    throw new Error('Ordner nicht erreichbar. Bitte den Link prÃ¼fen. Der Trainer muss den Ordner fÃ¼r das Konto mit Schreibzugriff freigeben, unter dem die Web-App lÃ¤uft.');
   }
   var probe;
   try {
     probe=folder.createFile('.__trainingstagebuch_test_'+Utilities.getUuid()+'.txt','Temporary permission test');
   } catch(e) {
-    throw new Error('Keine Schreibberechtigung für diesen Ordner. Der Trainer muss für das ausführende Web-App-Konto die Rolle Bearbeiter vergeben.');
+    throw new Error('Keine Schreibberechtigung fÃ¼r diesen Ordner. Der Trainer muss fÃ¼r das ausfÃ¼hrende Web-App-Konto die Rolle Bearbeiter vergeben.');
   }
   try { probe.setTrashed(true); }
-  catch(e) { throw new Error('Testdatei konnte nicht entfernt werden. Speicherort unverändert.'); }
+  catch(e) { throw new Error('Testdatei konnte nicht entfernt werden. Speicherort unverÃ¤ndert.'); }
   var props=PropertiesService.getScriptProperties();
   var settings={};settings[VIDEO_FOLDER_PROPERTY_V710]=parsed.id;
   settings[VIDEO_FOLDER_SELECTED_V710]='1';
   settings[VIDEO_FOLDER_RESOURCEKEY_V710]=parsed.resourceKey||'';
   props.setProperties(settings,false);
-  return {configured:true,name:folder.getName(),url:folder.getUrl(),message:'Gespeichert. Alle künftigen Aufnahmen werden in diesem Ordner abgelegt. Bisherige Videos bleiben unverändert.'};
+  return {configured:true,name:folder.getName(),url:folder.getUrl(),message:'Gespeichert. Alle kÃ¼nftigen Aufnahmen werden in diesem Ordner abgelegt. Bisherige Videos bleiben unverÃ¤ndert.'};
 }
 
 function SET_VIDEO_FOLDER_V710(folderLink) {
@@ -1800,7 +1800,7 @@ function videoMimeV78_(mime, name) {
   var supplied = String(mime || '').toLowerCase().split(';')[0].trim();
   var extension = String(name || '').toLowerCase().split('.').pop();
   var accepted = types[supplied] ? supplied : endings[extension];
-  if (!accepted || !types[accepted]) throw new Error('Nur MP4, MOV, WebM, M4V und 3GP werden unterstützt.');
+  if (!accepted || !types[accepted]) throw new Error('Nur MP4, MOV, WebM, M4V und 3GP werden unterstÃ¼tzt.');
   return {mime:accepted,ext:types[accepted]};
 }
 
@@ -1813,12 +1813,12 @@ function uploadHeaderV78_(response, key) {
 }
 
 function uploadInfoV78_(uploadId) {
-  if (!/^[a-f0-9-]{36}$/i.test(String(uploadId || ''))) throw new Error('Ungültige Uploadkennung.');
+  if (!/^[a-f0-9-]{36}$/i.test(String(uploadId || ''))) throw new Error('UngÃ¼ltige Uploadkennung.');
   var props=PropertiesService.getScriptProperties();
   var raw=props.getProperty(VIDEO_UPLOAD_KEY_V78+uploadId);
-  if (!raw) throw new Error('Upload nicht gefunden. Bitte Video erneut auswählen.');
+  if (!raw) throw new Error('Upload nicht gefunden. Bitte Video erneut auswÃ¤hlen.');
   var info=JSON.parse(raw);
-  if (!/^https:\/\/www\.googleapis\.com\//.test(info.url)) throw new Error('Ungültige Drive-Upload-Adresse.');
+  if (!/^https:\/\/www\.googleapis\.com\//.test(info.url)) throw new Error('UngÃ¼ltige Drive-Upload-Adresse.');
   return {info:info,props:props,key:VIDEO_UPLOAD_KEY_V78+uploadId};
 }
 
@@ -1833,10 +1833,10 @@ function cleanupStaleUploadsV7201_(props) {
 }
 
 function BEGIN_VIDEO_UPLOAD_V78(meta) {
-  if (!meta || !meta.sessionId || !meta.planId) throw new Error('Session und Übung sind erforderlich.');
+  if (!meta || !meta.sessionId || !meta.planId) throw new Error('Session und Ãbung sind erforderlich.');
   var size=Number(meta.size);
   if (!Number.isSafeInteger(size) || size<100 || size>VIDEO_MAX_BYTES_V78)
-    throw new Error('Das Video muss zwischen 100 Byte und 40 MB groß sein.');
+    throw new Error('Das Video muss zwischen 100 Byte und 40 MB groÃ sein.');
   var format=videoMimeV78_(meta.mime,meta.filename);
   var ss=installedSpreadsheetV5_();
   var session=getSessionV51_(ss,meta.sessionId);
@@ -1845,11 +1845,11 @@ function BEGIN_VIDEO_UPLOAD_V78(meta) {
       && String(p.Einheit)===String(session.Einheit);
   });
   if (!plan || !String(plan.Planposition_ID || ''))
-    throw new Error('Übung nicht eindeutig zugeordnet. V7.6-ID-Upgrade zuerst ausführen.');
+    throw new Error('Ãbung nicht eindeutig zugeordnet. V7.6-ID-Upgrade zuerst ausfÃ¼hren.');
   var props=PropertiesService.getScriptProperties();
   cleanupStaleUploadsV7201_(props);
   if (props.getProperty(VIDEO_FOLDER_SELECTED_V710)!=='1')
-    throw new Error('Video-Speicherort noch nicht gewählt. Bitte in der Trainings-App unter Video-Speicherort den freigegebenen Ordner festlegen.');
+    throw new Error('Video-Speicherort noch nicht gewÃ¤hlt. Bitte in der Trainings-App unter Video-Speicherort den freigegebenen Ordner festlegen.');
   var folderId=props.getProperty(VIDEO_FOLDER_PROPERTY_V710);
   if (!folderId) throw new Error('Kein Videoordner hinterlegt. Bitte den Speicherort in der Trainings-App festlegen.');
   var folderKey=props.getProperty(VIDEO_FOLDER_RESOURCEKEY_V710);
@@ -1869,7 +1869,7 @@ function BEGIN_VIDEO_UPLOAD_V78(meta) {
   if (response.getResponseCode()!==200) throw new Error('Drive hat den Upload nicht gestartet (HTTP '+response.getResponseCode()+').');
   var location=uploadHeaderV78_(response,'Location');
   if (!/^https:\/\/www\.googleapis\.com\//.test(location))
-    throw new Error('Drive hat keine gültige Upload-Sitzung zurückgegeben.');
+    throw new Error('Drive hat keine gÃ¼ltige Upload-Sitzung zurÃ¼ckgegeben.');
   var info={url:location,total:size,offset:0,mime:format.mime,filename:filename,
     sessionId:String(session.Session_ID),planId:String(plan.Plan_ID),
     positionId:String(plan.Planposition_ID),week:Number(session.Woche),unit:String(session.Einheit),
@@ -1911,7 +1911,7 @@ function videoResponseV78_(uploadId,bundle,response) {
     var match=/bytes=0-(\d+)/.exec(range);
     var next=match?Number(match[1])+1:0;
     if (!Number.isSafeInteger(next) || next<0 || next>info.total)
-      throw new Error('Drive meldet eine ungültige Uploadposition.');
+      throw new Error('Drive meldet eine ungÃ¼ltige Uploadposition.');
     info.offset=next;
     bundle.props.setProperty(bundle.key,JSON.stringify(info));
     return {ok:true,complete:false,offset:next,total:info.total};
@@ -1929,16 +1929,16 @@ function SEND_VIDEO_CHUNK_V78(uploadId,offset,base64) {
   if (info.fileId) return videoRecordV78_(uploadId,bundle);
   offset=Number(offset);
   if (!Number.isSafeInteger(offset) || offset!==info.offset)
-    throw new Error('Uploadposition stimmt nicht überein. Uploadstatus neu abfragen.');
+    throw new Error('Uploadposition stimmt nicht Ã¼berein. Uploadstatus neu abfragen.');
   var encoded=String(base64||'');
   if (encoded.length<4 || encoded.length>Math.ceil(VIDEO_CHUNK_BYTES_V78/3)*4+4 ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))
-    throw new Error('Videoblock beschädigt oder zu groß.');
+    throw new Error('Videoblock beschÃ¤digt oder zu groÃ.');
   var bytes=Utilities.base64Decode(encoded);
   if (!bytes.length || bytes.length>VIDEO_CHUNK_BYTES_V78 || offset+bytes.length>info.total)
-    throw new Error('Ungültige Videoblockgröße.');
+    throw new Error('UngÃ¼ltige VideoblockgrÃ¶Ãe.');
   if (offset+bytes.length<info.total && bytes.length%(256*1024)!==0)
-    throw new Error('Zwischenblöcke müssen ein Vielfaches von 256 KB enthalten.');
+    throw new Error('ZwischenblÃ¶cke mÃ¼ssen ein Vielfaches von 256 KB enthalten.');
   var response=UrlFetchApp.fetch(info.url,{
     method:'put',contentType:info.mime,
     headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken(),
@@ -1970,13 +1970,13 @@ function listVideosV76_(ss,plan,sessionId,all){
 function GET_EXERCISE_VIDEOS_V76(sessionId,planId){
  const ss=installedSpreadsheetV5_(),session=getSessionV51_(ss,sessionId);
  const plan=readObjectsV5_(ss,'Trainingsplan_Coach').find(p=>String(p.Plan_ID)===String(planId)&&Number(p.Woche)===Number(session.Woche)&&String(p.Einheit)===String(session.Einheit));
- if(!plan)throw new Error('Übung gehört nicht zur Session.');
+ if(!plan)throw new Error('Ãbung gehÃ¶rt nicht zur Session.');
  return listVideosV76_(ss,plan,sessionId,false);
 }
 
 function COACH_LIST_VIDEOS_V76(token,planId){
  coachRequireV64_(token);const ss=installedSpreadsheetV5_(),plan=readObjectsV5_(ss,'Trainingsplan_Coach').find(p=>String(p.Plan_ID)===String(planId));
- if(!plan)throw new Error('Übung nicht gefunden.');return listVideosV76_(ss,plan,null,true);
+ if(!plan)throw new Error('Ãbung nicht gefunden.');return listVideosV76_(ss,plan,null,true);
 }
 
 function COACH_LIST_SESSION_VIDEOS_V76(token,week,unit){
@@ -1989,9 +1989,9 @@ function COACH_LIST_SESSION_VIDEOS_V76(token,week,unit){
 
 function CHECK_VIDEO_UPLOAD_V78() {
   var props=PropertiesService.getScriptProperties();
-  if (props.getProperty(VIDEO_FOLDER_SELECTED_V710)!=='1') throw new Error('Bitte zuerst den Video-Speicherort in der Trainings-App auswählen.');
+  if (props.getProperty(VIDEO_FOLDER_SELECTED_V710)!=='1') throw new Error('Bitte zuerst den Video-Speicherort in der Trainings-App auswÃ¤hlen.');
   var folderId=props.getProperty(VIDEO_FOLDER_PROPERTY_V710);
-  if (!folderId) throw new Error('Videoordner fehlt. Bitte Speicherort in der Trainings-App auswählen.');
+  if (!folderId) throw new Error('Videoordner fehlt. Bitte Speicherort in der Trainings-App auswÃ¤hlen.');
   var key=props.getProperty(VIDEO_FOLDER_RESOURCEKEY_V710);
   var folderName=(key ? DriveApp.getFolderByIdAndResourceKey(folderId,key) : DriveApp.getFolderById(folderId)).getName();
   var response=UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/about?fields=user',{
@@ -2010,20 +2010,20 @@ function CHECK_VIDEO_UPLOAD_V78() {
 
 function SYNC_ORIGINAL_SETUP_V77(){
   const ui=SpreadsheetApp.getUi();
-  const r=ui.prompt('Trainerdatei verbinden','Link zur KOPIE der ursprünglichen, als Google Sheets gespeicherten Trainerdatei einfügen. Originaldatei und Trainings-App müssen unterschiedliche Dateien sein.',ui.ButtonSet.OK_CANCEL);
+  const r=ui.prompt('Trainerdatei verbinden','Link zur KOPIE der ursprÃ¼nglichen, als Google Sheets gespeicherten Trainerdatei einfÃ¼gen. Originaldatei und Trainings-App mÃ¼ssen unterschiedliche Dateien sein.',ui.ButtonSet.OK_CANCEL);
   if(r.getSelectedButton()!==ui.Button.OK)return;
-  try {const x=syncOriginalConnectV77_(r.getResponseText());ui.alert('Verbunden: '+x.name+'\n'+x.message+'\nDer Abgleich läuft nach neuen oder geänderten Einträgen.');}
+  try {const x=syncOriginalConnectV77_(r.getResponseText());ui.alert('Verbunden: '+x.name+'\n'+x.message+'\nDer Abgleich lÃ¤uft nach neuen oder geÃ¤nderten EintrÃ¤gen.');}
   catch(e){ui.alert('Einrichtung fehlgeschlagen: '+e.message);throw e;}
 }
 
 function originalSyncExtractIdV77_(value){
   const s=String(value||'').trim();const m=s.match(/\/spreadsheets\/d\/([\w-]+)/);const id=m?m[1]:s;
-  if(!/^[\w-]{20,}$/.test(id))throw new Error('Ungültiger Google-Sheets-Link.');return id;
+  if(!/^[\w-]{20,}$/.test(id))throw new Error('UngÃ¼ltiger Google-Sheets-Link.');return id;
 }
 
 function originalSyncOriginalSheetV79_(target){
   const sh=target.getSheets().find(s=>/^Trainingsplan Template/i.test(s.getName())&&!/\bWoche\s+\d+\s*-\s*\d+/i.test(s.getName()));
-  if(!sh)throw new Error('Das originale Blatt „Trainingsplan Template ...“ fehlt.');return sh;
+  if(!sh)throw new Error('Das originale Blatt âTrainingsplan Template ...â fehlt.');return sh;
 }
 
 /** M1 (V7.20.1): Zeilenpruefung aus der zentralen Layoutkonstante. */
@@ -2058,7 +2058,7 @@ function syncOriginalConnectV77_(input){
   props.setProperty(ORIGINAL_SYNC_V77.PROP,id);
   try{
     const result=syncOriginalRunV7201_(false);
-    if(result.ok===false)throw new Error('Erstabgleich unvollständig: '+result.message+' Bitte manuell prüfen.');
+    if(result.ok===false)throw new Error('Erstabgleich unvollstÃ¤ndig: '+result.message+' Bitte manuell prÃ¼fen.');
     props.setProperty(TRAINER_BACKSYNC_V714.enabled,'true');
     const backsync=trainerBacksyncEnsureTriggerV714_();
     return {name:target.getName(),message:result.message,trainerBacksync:backsync};
@@ -2091,12 +2091,12 @@ function syncOriginalStopV77_(){
   p.deleteProperty(ORIGINAL_SYNC_V77.PROP);
   p.deleteProperty(TRAINER_BACKSYNC_V714.enabled);
   syncPurgeStateV7201_();
-  return 'Sync gestoppt. Keine Zieldaten gelöscht.';
+  return 'Sync gestoppt. Keine Zieldaten gelÃ¶scht.';
 }
 
 function SYNC_ORIGINAL_STOP_UI_V7201(){
   const ui=SpreadsheetApp.getUi();
-  const a=ui.alert('Trainerdatei trennen','Verbindung, Trigger und alle Abgleich-Referenzen entfernen? Daten in beiden Dateien bleiben unverändert.',ui.ButtonSet.OK_CANCEL);
+  const a=ui.alert('Trainerdatei trennen','Verbindung, Trigger und alle Abgleich-Referenzen entfernen? Daten in beiden Dateien bleiben unverÃ¤ndert.',ui.ButtonSet.OK_CANCEL);
   if(a!==ui.Button.OK)return 'Abgebrochen.';
   const msg=syncOriginalStopV77_();ui.alert(msg);return msg;
 }
@@ -2217,7 +2217,7 @@ function originalSyncEnsureChartsV715_(base,sheet,warnings){
   for(let i=0;i<src.length;i++){
     try{
       const ranges=src[i].getRanges();
-      if(!ranges.length){warnings.push('Diagramm '+(i+1)+': Vorlage liefert keine auswertbare Datenreihe. Manuelle Prüfung nötig.');continue;}
+      if(!ranges.length){warnings.push('Diagramm '+(i+1)+': Vorlage liefert keine auswertbare Datenreihe. Manuelle PrÃ¼fung nÃ¶tig.');continue;}
       if(dst[i]&&dst[i].getRanges().length&&dst[i].getRanges().every(function(r){return r.getSheet().getSheetId()!==base.getSheetId();}))continue;
       const builder=src[i].modify().clearRanges();
       ranges.forEach(function(r){
@@ -2274,7 +2274,7 @@ function originalSyncMatchingPlanV715_(records,plan,slots,week){
 /** Never delete a coach sheet automatically. After a MANUAL deletion/recreation,
  * reset the per-week hashes so a brand-new blank template is not misidentified as a trainer edit. */
 function originalSyncResetRecreatedBlockV716_(first){
-  if(!Number.isInteger(first)||first<=1||(first-1)%10!==0)throw new Error('Ungültiger Blattblock zum Zurücksetzen: '+first);
+  if(!Number.isInteger(first)||first<=1||(first-1)%10!==0)throw new Error('UngÃ¼ltiger Blattblock zum ZurÃ¼cksetzen: '+first);
   const p=PropertiesService.getScriptProperties();
   const keys=['SYNC_V79_BLOCK_'+first,'SYNC_V715_FORMULA_CHECK_'+first];
   for(let week=first;week<first+10;week++)keys.push(
@@ -2348,7 +2348,7 @@ function originalSyncFillSetsV79_(ops,sheet,plans,sets,slots,week,first,editable
   const active=plans.filter(p=>Number(p.Woche)===week&&originalSyncActiveV79_(p.Aktiv));
   active.forEach(p=>{
     const row=originalSyncPlanRowV79_(p,slots);if(!row)return;
-    if(allowedRows&&!allowedRows.has(row)){warnings.push('W'+week+': Original-Übungsname passt nicht zu Planposition: '+p.Uebung);return;}
+    if(allowedRows&&!allowedRows.has(row)){warnings.push('W'+week+': Original-Ãbungsname passt nicht zu Planposition: '+p.Uebung);return;}
     const actual=originalSyncSetsForV79_(sets,p,week,String(p.Einheit));
     if(!actual.length)return;
     const weightGroups=new Map();
@@ -2365,11 +2365,11 @@ function originalSyncFillSetsV79_(ops,sheet,plans,sets,slots,week,first,editable
     if(groupsToRender.length>2||uniqueSequence.length>2){
       const maxWeight=Math.max(...groupsToRender.map(g=>Number(g[0])));
       groupsToRender=[[String(maxWeight),weightGroups.get(String(maxWeight))]];
-      warnings.push('W'+week+' '+p.Einheit+' '+p.Uebung+': mehr als zwei Gewichte, nur das höchste ('+maxWeight+' kg) im Trainerlayout; alle Sätze im Trainingstagebuch.');
+      warnings.push('W'+week+' '+p.Einheit+' '+p.Uebung+': mehr als zwei Gewichte, nur das hÃ¶chste ('+maxWeight+' kg) im Trainerlayout; alle SÃ¤tze im Trainingstagebuch.');
     }
 
     if(groupsToRender.some(v=>v[1].length>10)){
-      warnings.push('W'+week+' '+p.Einheit+' '+p.Uebung+': mehr als zehn Wiederholungsfelder; bitte manuell prüfen.');return;
+      warnings.push('W'+week+' '+p.Einheit+' '+p.Uebung+': mehr als zehn Wiederholungsfelder; bitte manuell prÃ¼fen.');return;
     }
 
     for(let i=0;i<2;i++){originalSyncSetV79_(ops,sheet,row+i,40+offset,'');for(let j=0;j<10;j++)originalSyncSetV79_(ops,sheet,row+i,43+offset+j,'');}
@@ -2405,7 +2405,7 @@ function originalSyncDedupeDailyV711_(daily,warnings){
   const byDate=new Map();
   (daily||[]).forEach(function(row){
     const date=v5Iso_(row.Datum);
-    if(!date){warnings.push('Check-in ohne gültiges Datum übersprungen.');return;}
+    if(!date){warnings.push('Check-in ohne gÃ¼ltiges Datum Ã¼bersprungen.');return;}
     let merged=byDate.get(date)||{Datum:v5Date_(row.Datum)};
     CHECKIN_ARCHIVE_HEADERS_V711.forEach(function(key){
       if(key==='Datum'||key==='Quelle_Datei_ID')return;
@@ -2441,7 +2441,7 @@ function originalSyncArchiveDailyV711_(target,sourceId,daily){
     const date=v5Iso_(r[positions.get('Datum')]);
     if(!src||!date)return;
     const key=src+'|'+date;
-    if(index.has(key))throw new Error('Doppelte Check-in-Archivzeile '+key+'; bitte vor weiterer Synchronisierung prüfen.');
+    if(index.has(key))throw new Error('Doppelte Check-in-Archivzeile '+key+'; bitte vor weiterer Synchronisierung prÃ¼fen.');
     index.set(key,i+2);
   });
   const toAppend=[];let updated=0;
@@ -2481,8 +2481,8 @@ function originalSyncDailyV79_(target,daily,warnings){
   const ops=new Map();
   daily.forEach(item=>{
     const date=iso(item.Datum);const row=dates.get(date);
-    if(!date){warnings.push('Tagesdatum ungültig: '+String(item.Datum));return;}
-    if(!row){warnings.push('Datentracker enthält noch keine Tageszeile für '+date+'; Daten bleiben im Haupt-Trainingstagebuch erhalten.');return;}
+    if(!date){warnings.push('Tagesdatum ungÃ¼ltig: '+String(item.Datum));return;}
+    if(!row){warnings.push('Datentracker enthÃ¤lt noch keine Tageszeile fÃ¼r '+date+'; Daten bleiben im Haupt-Trainingstagebuch erhalten.');return;}
     fields.forEach(([key,col])=>{const val=item[key];if(val!==''&&val!==null&&val!==undefined)originalSyncSetV79_(ops,table,row,col,val);});
   });
   return ops;
@@ -2497,7 +2497,7 @@ function originalSyncExecuteV77_(automatic,force){
   if(automatic&&properties.getProperty('SYNC_V79_ACTIVATED')!=='true')return {skipped:true,reason:'Trainerformat noch nicht manuell aktiviert.'};
   if(!id)throw new Error('Originaldatei noch nicht verbunden.');
   const lease=acquireMaintenanceLeaseV718_('FORWARD_SYNC');
-  if(!lease){if(automatic)return {skipped:true,reason:'MAINTENANCE_BUSY'};throw new Error('Synchronisierung läuft bereits. Bitte später erneut versuchen.');}
+  if(!lease){if(automatic)return {skipped:true,reason:'MAINTENANCE_BUSY'};throw new Error('Synchronisierung lÃ¤uft bereits. Bitte spÃ¤ter erneut versuchen.');}
   try{
     const source=installedSpreadsheetV5_(),target=SpreadsheetApp.openById(id);
     if(source.getId()===target.getId())throw new Error('Quelle und Ziel identisch.');
@@ -2510,7 +2510,7 @@ function originalSyncExecuteV77_(automatic,force){
     const base=originalSyncOriginalSheetV79_(target),warn=[],changed=[];
     repsTextEnsureTrainerOnceV717_(target,base);
     const max=Math.max(...weekly);
-    if(max>10000)throw new Error('Ungültige Wochenzahl: '+max);
+    if(max>10000)throw new Error('UngÃ¼ltige Wochenzahl: '+max);
     for(let first=1;first<=max;first+=10){
       const needed=[...weekly].some(w=>w>=first&&w<first+10);if(!needed)continue;
       const slots=originalSyncUnitSlotsV79_(plan,first,first+9);
@@ -2564,18 +2564,18 @@ function originalSyncExecuteV77_(automatic,force){
               properties.setProperty(originalSyncTrainerKeyV715_(week),trainerHash);
               properties.setProperty(originalSyncSourceKeyV715_(week),sourceHash);
             }else{
-              warn.push('W'+week+': offener Änderungskonflikt. Trainerwerte prüfen und widersprüchliche Änderungen zurücknehmen.');
+              warn.push('W'+week+': offener Ãnderungskonflikt. Trainerwerte prÃ¼fen und widersprÃ¼chliche Ãnderungen zurÃ¼cknehmen.');
               conflicted.push(week);continue;
             }
           }
           if(ready){
             if(previousTrainer&&trainerHash!==previousTrainer){
               trainerBacksyncStoreDirtyWeeksV714_([week]);
-              warn.push('W'+week+': Traineränderung erkannt, Vorwärtsabgleich ausgesetzt. Zuerst rücksynchronisieren.');
+              warn.push('W'+week+': TrainerÃ¤nderung erkannt, VorwÃ¤rtsabgleich ausgesetzt. Zuerst rÃ¼cksynchronisieren.');
               conflicted.push(week);continue;
             }
           }else if(!result.created&&existing.length&&!originalSyncMatchingPlanV715_(records,plan,slots,week)){
-            warn.push('W'+week+': vorhandene Trainer-Planwerte weichen ab. Keine automatische Überschreibung; manuelle Prüfung erforderlich.');
+            warn.push('W'+week+': vorhandene Trainer-Planwerte weichen ab. Keine automatische Ãberschreibung; manuelle PrÃ¼fung erforderlich.');
             conflicted.push(week);continue;
           }
         }
@@ -2609,7 +2609,7 @@ function originalSyncExecuteV77_(automatic,force){
         if(first>1){
           const records=originalSyncReadPlanWeekV715_(target,plan,week);
           if(!originalSyncMatchingPlanV715_(records,plan,slots,week)){
-            warn.push('W'+week+': Planverifikation fehlgeschlagen. Rücksynchronisierung bleibt gesperrt.');
+            warn.push('W'+week+': Planverifikation fehlgeschlagen. RÃ¼cksynchronisierung bleibt gesperrt.');
             return;
           }
           properties.setProperty(originalSyncReadyKeyV715_(week),'true');
@@ -2642,7 +2642,7 @@ function originalSyncExecuteV77_(automatic,force){
     const status={date:new Date().toISOString(),mode:automatic?'event':'manual',ok:reviewWeeks.length===0,reviewRequired:reviewWeeks.length>0,blockedWeeks:reviewWeeks,worksheets:changed,warnings:warn.slice(0,40),warningCount:warn.length};
     properties.setProperty('SYNC_ORIGINAL_V79_LAST',JSON.stringify(status));
     if(!automatic&&status.ok)properties.setProperty('SYNC_V79_ACTIVATED','true');
-    return {ok:status.ok,message:(status.ok?'Trainerformat und Tages-Check-ins synchronisiert: ':'Teilweise synchronisiert, gesperrte Wochen prüfen: ')+changed.reduce((sum,x)=>sum+(x.cells||0),0)+' Zellen in '+changed.length+' Trainingsplan-Blättern. Hinweise: '+warn.length,details:status};
+    return {ok:status.ok,message:(status.ok?'Trainerformat und Tages-Check-ins synchronisiert: ':'Teilweise synchronisiert, gesperrte Wochen prÃ¼fen: ')+changed.reduce((sum,x)=>sum+(x.cells||0),0)+' Zellen in '+changed.length+' Trainingsplan-BlÃ¤ttern. Hinweise: '+warn.length,details:status};
   }catch(e){properties.setProperty('SYNC_ORIGINAL_V79_LAST',JSON.stringify({ok:false,date:new Date().toISOString(),error:String(e.message||e)}));throw e;}
   finally{releaseMaintenanceLeaseV718_(lease);}
 }
@@ -2689,7 +2689,7 @@ const TRAINER_BACKSYNC_V714 = Object.freeze({
   maxWeeksPerRun: 30,
   auditHeaders: Object.freeze([
     'Zeitpunkt','Trainerdatei_ID','Trainerblatt','Woche','Einheit','Position',
-    'Aktion','Plan_ID','Geänderte_Felder','Vorher','Nachher','Status','Hinweis'
+    'Aktion','Plan_ID','GeÃ¤nderte_Felder','Vorher','Nachher','Status','Hinweis'
   ])
 });
 
@@ -2758,8 +2758,8 @@ function trainerBacksyncWeeksFromEditV714_(target, sheet, range) {
   const weeks = [];
   const spans = [
     [0, 3],   // Muskelgruppe K:N
-    [4, 11],  // Übung O:V
-    [12, 13], // Sätze W:X
+    [4, 11],  // Ãbung O:V
+    [12, 13], // SÃ¤tze W:X
     [15, 18], // Wiederholungen Z:AC
     [19, 19], // RIR AD
     [21, 25], // Technik AF:AJ
@@ -2843,9 +2843,9 @@ function trainerBacksyncNameKeyV714_(value) {
 
 function trainerBacksyncReadWeekV714_(target, sourcePlan, week) {
   const info = trainerBacksyncSheetForWeekV714_(target, week);
-  if (!info.sheet) throw new Error('Trainerblatt für Woche ' + week + ' fehlt. Zuerst den Vorwärtsabgleich ausführen.');
+  if (!info.sheet) throw new Error('Trainerblatt fÃ¼r Woche ' + week + ' fehlt. Zuerst den VorwÃ¤rtsabgleich ausfÃ¼hren.');
   const off = (Number(week) - info.first) * ORIGINAL_SYNC_V77.WEEK_STRIDE;
-  if (off < 0 || off > 9 * ORIGINAL_SYNC_V77.WEEK_STRIDE) throw new Error('Ungültiger Wochenoffset: ' + week);
+  if (off < 0 || off > 9 * ORIGINAL_SYNC_V77.WEEK_STRIDE) throw new Error('UngÃ¼ltiger Wochenoffset: ' + week);
 
   const slots = originalSyncUnitSlotsV79_(sourcePlan, info.first, info.first + 9);
   const rowMin = ORIGINAL_SYNC_V77.STARTS[0];
@@ -2931,7 +2931,7 @@ function trainerBacksyncMergeWeekV714_(planRows, setRows, records, week, uuidFac
     nonblank.forEach(function(record) {
       const validSets = Number.isInteger(Number(record.sets)) && Number(record.sets) >= 1 && Number(record.sets) <= 20;
       if (!validSets || !record.reps) {
-        warnings.push('W' + week + ' ' + unit + ' Position ' + record.position + ': Übung nicht übernommen; Sätze oder Wiederholungsziel fehlen.');
+        warnings.push('W' + week + ' ' + unit + ' Position ' + record.position + ': Ãbung nicht Ã¼bernommen; SÃ¤tze oder Wiederholungsziel fehlen.');
         return;
       }
       const exact = source.find(function(row) { return Number(row.Position) === Number(record.position) && !matched.has(String(row.Plan_ID)); });
@@ -2977,7 +2977,7 @@ function trainerBacksyncMergeWeekV714_(planRows, setRows, records, week, uuidFac
       const fields = trainerBacksyncDiffFieldsV714_(before, comparableAfter);
       if (!fields.length) return;
       if (trainerBacksyncHasRecordedSetsV714_(setRows, match)) {
-        warnings.push('W' + week + ' ' + unit + ' Position ' + match.Position + ': Änderung blockiert, da bereits Trainingssätze vorhanden sind. Bitte eine spätere Woche ändern.');
+        warnings.push('W' + week + ' ' + unit + ' Position ' + match.Position + ': Ãnderung blockiert, da bereits TrainingssÃ¤tze vorhanden sind. Bitte eine spÃ¤tere Woche Ã¤ndern.');
         changes.push({ action: 'BLOCKED', planId: match.Plan_ID, before: before, after: comparableAfter, fields: fields, record: record, status: 'BLOCKED_RECORDED_SETS' });
         return;
       }
@@ -3009,7 +3009,7 @@ function trainerBacksyncWriteAuditV714_(ss, targetId, changes) {
     return [new Date(), targetId, record.sheetName || '', Number(record.week || 0), String(record.unit || ''), Number(record.position || 0),
       change.action, String(change.planId || ''), (change.fields || []).join(', '),
       change.before ? JSON.stringify(change.before) : '', change.after ? JSON.stringify(change.after) : '',
-      change.status || 'APPLIED', change.status === 'BLOCKED_RECORDED_SETS' ? 'Historische bzw. bereits erfasste Sätze schützen die Planposition.' : ''];
+      change.status || 'APPLIED', change.status === 'BLOCKED_RECORDED_SETS' ? 'Historische bzw. bereits erfasste SÃ¤tze schÃ¼tzen die Planposition.' : ''];
   });
   sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, TRAINER_BACKSYNC_V714.auditHeaders.length).setValues(rows);
   sheet.getRange(2, 1, Math.max(1, sheet.getLastRow() - 1), 1).setNumberFormat('dd.MM.yyyy HH:mm:ss');
@@ -3026,10 +3026,10 @@ function trainerBacksyncExecuteV714_(weeks, automatic) {
   if (!targetId) throw new Error('Trainerdatei noch nicht verbunden.');
   const uniqueWeeks = [...new Set((weeks || []).map(Number).filter(function(week) { return Number.isInteger(week) && week > 0; }))].sort(function(a, b) { return a - b; });
   if (!uniqueWeeks.length) return { status: 'SKIPPED', reason: 'NO_WEEKS' };
-  if (uniqueWeeks.length > TRAINER_BACKSYNC_V714.maxWeeksPerRun) throw new Error('Zu viele Wochen in einem Rücksynchronisierungslauf: ' + uniqueWeeks.length);
+  if (uniqueWeeks.length > TRAINER_BACKSYNC_V714.maxWeeksPerRun) throw new Error('Zu viele Wochen in einem RÃ¼cksynchronisierungslauf: ' + uniqueWeeks.length);
 
   const lease=acquireMaintenanceLeaseV718_('REVERSE_SYNC');
-  if(!lease)throw new Error('Rücksynchronisierung wird verschoben: Wartung oder Synchronisierung läuft bereits.');
+  if(!lease)throw new Error('RÃ¼cksynchronisierung wird verschoben: Wartung oder Synchronisierung lÃ¤uft bereits.');
   try {
     const source = installedSpreadsheetV5_(), target = SpreadsheetApp.openById(targetId);
     originalSyncValidateTargetV77_(target);
@@ -3041,7 +3041,7 @@ function trainerBacksyncExecuteV714_(weeks, automatic) {
 
     uniqueWeeks.forEach(function(week) {
       if(week>10&&props.getProperty(originalSyncReadyKeyV715_(week))!=='true'){
-        throw new Error('W'+week+': Vorwärtsabgleich und Planprüfung fehlen. Rücksynchronisierung aus Sicherheitsgründen gesperrt.');
+        throw new Error('W'+week+': VorwÃ¤rtsabgleich und PlanprÃ¼fung fehlen. RÃ¼cksynchronisierung aus SicherheitsgrÃ¼nden gesperrt.');
       }
       const records = trainerBacksyncReadWeekV714_(target, current, week);
       if(week>10){
@@ -3050,10 +3050,10 @@ function trainerBacksyncExecuteV714_(weeks, automatic) {
         const nowSource=originalSyncPlanHashV715_(current,week);
         const nowTrainer=originalSyncTrainerHashV715_(records);
         if(!oldSource||!oldTrainer){
-          throw new Error('W'+week+': Sicherheitsreferenz fehlt. Zuerst Vorwärtsabgleich/Planprüfung ausführen.');
+          throw new Error('W'+week+': Sicherheitsreferenz fehlt. Zuerst VorwÃ¤rtsabgleich/PlanprÃ¼fung ausfÃ¼hren.');
         }
         if(trainerBacksyncConcurrentEditV716_(oldSource,oldTrainer,nowSource,nowTrainer)){
-          const message='W'+week+': Trainer und App haben denselben Wochenplan unabhängig geändert. Keine Seite wurde überschrieben; Änderungen manuell abgleichen.';
+          const message='W'+week+': Trainer und App haben denselben Wochenplan unabhÃ¤ngig geÃ¤ndert. Keine Seite wurde Ã¼berschrieben; Ãnderungen manuell abgleichen.';
           props.setProperty('SYNC_V715_CONFLICT_'+week,message);
           throw new Error(message);
         }
@@ -3068,7 +3068,7 @@ function trainerBacksyncExecuteV714_(weeks, automatic) {
       const live=originalSyncIndexV79_(planSheet);
       uniqueWeeks.forEach(function(week){
         if(originalSyncPlanHashV715_(live,week)!==originalSyncPlanHashV715_(planRows,week)){
-          const message='W'+week+': Trainingsplan wurde während der Rücksynchronisierung geändert. Keine automatische Überschreibung.';
+          const message='W'+week+': Trainingsplan wurde wÃ¤hrend der RÃ¼cksynchronisierung geÃ¤ndert. Keine automatische Ãberschreibung.';
           props.setProperty('SYNC_V715_CONFLICT_'+week,message);
           throw new Error(message);
         }
@@ -3096,7 +3096,7 @@ function trainerBacksyncExecuteV714_(weeks, automatic) {
     uniqueWeeks.forEach(function(week){
       const blocked=allChanges.some(function(change){return change.action==='BLOCKED'&&Number(change.record&&change.record.week)===week;});
       if(blocked){
-        props.setProperty('SYNC_V715_CONFLICT_'+week,'Traineränderung betrifft bereits trainierte Planposition; bitte im Audit prüfen.');
+        props.setProperty('SYNC_V715_CONFLICT_'+week,'TrainerÃ¤nderung betrifft bereits trainierte Planposition; bitte im Audit prÃ¼fen.');
         return;
       }
       if(week<=10||props.getProperty(originalSyncReadyKeyV715_(week))==='true'){
@@ -3124,7 +3124,7 @@ function trainerBacksyncParseWeeksV714_(text) {
   const match = raw.match(/^(\d+)\s*(?:-|bis)\s*(\d+)$/i);
   if (match) {
     const first = Number(match[1]), last = Number(match[2]);
-    if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last < first || last - first + 1 > TRAINER_BACKSYNC_V714.maxWeeksPerRun) throw new Error('Ungültiger Wochenbereich.');
+    if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last < first || last - first + 1 > TRAINER_BACKSYNC_V714.maxWeeksPerRun) throw new Error('UngÃ¼ltiger Wochenbereich.');
     const values = []; for (let week = first; week <= last; week++) values.push(week); return values;
   }
   const values = raw.split(/[;,\s]+/).map(Number).filter(function(week) { return Number.isInteger(week) && week > 0; });
@@ -3136,11 +3136,11 @@ function TRAINER_PLAN_BACKSYNC_NOW_V714() {
   let weeks = dirty;
   if (!weeks.length) {
     const ui = SpreadsheetApp.getUi();
-    const answer = ui.prompt('Traineränderungen einlesen', 'Woche oder Bereich eingeben, z. B. 11 oder 11-12. Dieser Menüpunkt liest nur Planfelder. Für Trainingssätze den Menüpunkt Trainer-Istwerte verwenden.', ui.ButtonSet.OK_CANCEL);
+    const answer = ui.prompt('TrainerÃ¤nderungen einlesen', 'Woche oder Bereich eingeben, z. B. 11 oder 11-12. Dieser MenÃ¼punkt liest nur Planfelder. FÃ¼r TrainingssÃ¤tze den MenÃ¼punkt Trainer-Istwerte verwenden.', ui.ButtonSet.OK_CANCEL);
     if (answer.getSelectedButton() !== ui.Button.OK) return { status: 'CANCELLED' };
     weeks = trainerBacksyncParseWeeksV714_(answer.getResponseText());
   }
-  if (!weeks.length) throw new Error('Keine gültige Woche angegeben.');
+  if (!weeks.length) throw new Error('Keine gÃ¼ltige Woche angegeben.');
   const marker = PropertiesService.getScriptProperties().getProperty(TRAINER_BACKSYNC_V714.dirtyWeeks);
   const result = trainerBacksyncExecuteV714_(weeks, false);
   if (marker && PropertiesService.getScriptProperties().getProperty(TRAINER_BACKSYNC_V714.dirtyWeeks) === marker) PropertiesService.getScriptProperties().deleteProperty(TRAINER_BACKSYNC_V714.dirtyWeeks);
@@ -3155,7 +3155,7 @@ function ENABLE_TRAINER_BACKSYNC_V714() {
   props.setProperty(TRAINER_BACKSYNC_V714.enabled, 'true');
   if (props.getProperty(EVENT_SYNC_V713.enabled) !== 'true') props.setProperty(EVENT_SYNC_V713.enabled, 'true');
   const trigger = trainerBacksyncEnsureTriggerV714_();
-  const result = { status: 'ACTIVATED', trigger: trigger, rule: 'Änderungen gelten für die im Trainerblatt bearbeitete Woche. Bereits trainierte Planpositionen werden nicht überschrieben.' };
+  const result = { status: 'ACTIVATED', trigger: trigger, rule: 'Ãnderungen gelten fÃ¼r die im Trainerblatt bearbeitete Woche. Bereits trainierte Planpositionen werden nicht Ã¼berschrieben.' };
   Logger.log(JSON.stringify(result)); return result;
 }
 
@@ -3255,7 +3255,7 @@ function PROCESS_CHANGE_EVENTS_V713(){
     try{
       const weeks=trainerBacksyncReadDirtyWeeksV714_();
       const result=trainerBacksyncExecuteV714_(weeks,true);
-      if(result.status==='SKIPPED'&&result.reason!=='NO_WEEKS')throw new Error('Traineränderungen noch nicht verarbeitet: '+result.reason);
+      if(result.status==='SKIPPED'&&result.reason!=='NO_WEEKS')throw new Error('TrainerÃ¤nderungen noch nicht verarbeitet: '+result.reason);
       out.trainerPlan=result.status==='SKIPPED'?result.reason:'OK';
       if(p.getProperty(TRAINER_BACKSYNC_V714.dirtyWeeks)===trainerMark)p.deleteProperty(TRAINER_BACKSYNC_V714.dirtyWeeks);
     }catch(error){out.trainerPlan='ERROR';out.errors.push('Trainerplan: '+String(error&&error.message||error));}
@@ -3287,7 +3287,7 @@ function PROCESS_CHANGE_EVENTS_V713(){
       try{
         const result=originalSyncExecuteV77_(true,false);
         if(result&&result.skipped)throw new Error('Trainerdatei ist belegt: '+String(result.reason||'LOCKED'));
-        if(result&&result.ok===false)throw new Error('Trainerdatei benötigt manuelle Prüfung: Wochen '+(result.details&&result.details.blockedWeeks||[]).join(', '));
+        if(result&&result.ok===false)throw new Error('Trainerdatei benÃ¶tigt manuelle PrÃ¼fung: Wochen '+(result.details&&result.details.blockedWeeks||[]).join(', '));
         out.sync='OK';
         if(p.getProperty(EVENT_SYNC_V713.syncDirty)===syncMark)p.deleteProperty(EVENT_SYNC_V713.syncDirty);
       }catch(error){out.sync='ERROR';out.errors.push('Trainerdatei: '+String(error&&error.message||error));}
@@ -3360,7 +3360,7 @@ function repsTextCanonicalV717_(value, timezone, display) {
       String(Math.min(day,month))+'-'+String(Math.max(day,month)):null;
   };
   if(value instanceof Date){
-    if(isNaN(value.getTime()))throw new Error('Ungültiges Datum in Wiederholungsziel.');
+    if(isNaN(value.getTime()))throw new Error('UngÃ¼ltiges Datum in Wiederholungsziel.');
     const shown=String(display||'').trim().match(/^(\d{1,2})\s*[-./]\s*(\d{1,2})$/);
     if(shown){const v=fromDM(shown[1],shown[2]);if(v)return v;}
     const day=Utilities.formatDate(value,timezone||V5.TZ,'d');

@@ -1,7 +1,7 @@
 // @ts-check
 'use strict';
 /**
- * E-10 outlook editor (D139/D140/D143): pure core tests for outlook_core.js — Fr-Do week mapping, weekday caps,
+ * E-10 outlook editor (D139/D140/D143): pure core tests for outlook_core.js â Fr-Do week mapping, weekday caps,
  * auto/yes/no, capacity diff, range set, rejected values (over cap, date-as-number, formula note), read-only history.
  * Usage: node tests/outlook_core_test.js
  */
