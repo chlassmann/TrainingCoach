@@ -1,15 +1,19 @@
 // @ts-check
 /**
  * TcOutlook (E-10, D139/D140/D143): per-day outlook editor (TAB-35 OutlookDays) — 21 days as a vertical list grouped by
- * training week (Fr-Do), tap a row -> bottom sheet (Training Ja/Nein/Auto, Gym, Minuten stepper with the weekday hard cap,
- * Notiz), "Mehrere Tage" range mode, save via the offline queue op `outlook_save` (D152; the direct FN api_saveOutlook with
- * baseRev/STALE_REV stays for user checks). A saved "kein Training" day always offers "Plan anpassen" (D143: api_enqueueJob
- * horizon_update). Drafts live in module state, so a re-render keeps them
+ * training week (Fr-Do). Two editing paths (user request 30.11.2026): (a) inline segmented control Ja/Nein/Auto directly
+ * on every row, (b) "Mehrfachauswahl" bulk mode: checkboxes + one Ja/Nein/Auto action for all selected days. All edits
+ * (inline, bulk AND the bottom sheet with Gym/Minuten/Einheit/Notiz, "Mehrere Tage" range mode) stage into the module
+ * state `st.pend` ("offene Änderungen"); ONE "Übertragen" sends everything as ONE offline queue op `outlook_save` with
+ * the consolidated days array (server accepts up to 31 days per op — no per-row round trips; D152; the direct FN
+ * api_saveOutlook with baseRev/STALE_REV stays for user checks). A transferred "kein Training" day always offers
+ * "Plan anpassen" (D143: api_enqueueJob horizon_update). Drafts live in module state, so a re-render keeps them
  * (pitfall "Eingabe geht beim Neuzeichnen verloren"). No window.confirm/alert (no-alert eslint). Contract: global TcOutlook.
  */
 /**
  * @typedef {{Date:string, Training:string, Gym_ID:string, Time_Budget_Min:any, Session_Type_Override:string, Note:string, range:boolean, from:string, to:string}} Sheet
- * @typedef {{days:any[], baseRev:number, today:string, enabled:boolean, loading:boolean, err:string, msg:string, sheet:Sheet|null, gyms:any[]|null, saving:boolean, offerReplan:boolean, replanOpId:string}} St
+ * @typedef {Record<string, {Training?:string, Gym_ID?:string, Time_Budget_Min?:any, Session_Type_Override?:string, Note?:string}>} Pend
+ * @typedef {{days:any[], baseRev:number, today:string, enabled:boolean, loading:boolean, err:string, msg:string, sheet:Sheet|null, gyms:any[]|null, saving:boolean, offerReplan:boolean, replanOpId:string, pend:Pend, bulk:boolean, sel:Record<string, boolean>}} St
  */
 var TcOutlook = (function () {
   'use strict';
@@ -90,9 +94,9 @@ var TcOutlook = (function () {
     var el = doc.createElement(tag);
     if (attrs) Object.keys(attrs).forEach(function (k) {
       if (k === 'style') el.setAttribute('style', String(attrs[k]));
-      else if (k === 'onclick') el.addEventListener('click', attrs[k]);
+      else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), attrs[k]); /* every on* is a listener (pitfall: onchange/oninput as string attrs never fire in the real DOM — the sheet fields looked fine but were dead) */
       else if (k === 'disabled') { if (attrs[k]) el.setAttribute('disabled', ''); }
-      else el.setAttribute(k, String(attrs[k]));
+      else if (attrs[k] != null && attrs[k] !== false) el.setAttribute(k, String(attrs[k])); /* null/false = attr weg (pitfall: setAttribute('checked','null') knipst eine Checkbox im echten DOM an) */
     });
     (Array.isArray(kids) ? kids : kids == null ? [] : [kids]).forEach(function (k) {
       if (k == null) return;
@@ -103,9 +107,11 @@ var TcOutlook = (function () {
 
   var BTN = 'min-height:44px;padding:8px 12px;border:1px solid var(--ln);border-radius:8px;background:var(--card);color:var(--ink);font-size:15px;';
   var BTN_ON = 'min-height:44px;padding:8px 12px;border:1px solid var(--ink);border-radius:8px;background:var(--ink);color:var(--bg);font-size:15px;';
+  var SEG = 'min-height:36px;padding:4px 9px;border:1px solid var(--ln);border-radius:6px;background:var(--card);color:var(--ink);font-size:13px;';
+  var SEG_ON = 'min-height:36px;padding:4px 9px;border:1px solid var(--ink);border-radius:6px;background:var(--ink);color:var(--bg);font-size:13px;font-weight:700;';
 
   // ---- module state (survives re-render: draft pitfall) ----
-  /** @type {St} */ var st = { days: [], baseRev: 0, today: '', enabled: true, loading: false, err: '', msg: '', sheet: null, gyms: null, saving: false, offerReplan: false, replanOpId: '' };
+  /** @type {St} */ var st = { days: [], baseRev: 0, today: '', enabled: true, loading: false, err: '', msg: '', sheet: null, gyms: null, saving: false, offerReplan: false, replanOpId: '', pend: {}, bulk: false, sel: {} };
 
   /** The list always shows the whole range (spec E-10: 21 days, grouped Fr-Do). api_getOutlook returns only STORED rows, so
    *  the grid is generated from today and the stored rows overlay their date — without this an empty OutlookDays tab shows
@@ -123,48 +129,164 @@ var TcOutlook = (function () {
     return out;
   }
 
+  /**
+   * Effective (display) day: stored/generated row overlaid with the pending edit. Pure.
+   * @param {any} d stored or generated row @param {Pend[keyof Pend]|undefined} p pending edit @returns {any}
+   */
+  function effDay(d, p) {
+    if (!p) return d;
+    var pp = /** @type {any} */ (p), dd = /** @type {any} */ (d);
+    /** @type {any} */ var c = {};
+    ['Date', 'Training', 'Gym_ID', 'Time_Budget_Min', 'Session_Type_Override', 'Note'].forEach(function (k) {
+      c[k] = pp[k] !== undefined ? pp[k] : (dd ? dd[k] : undefined);
+    });
+    return c;
+  }
+
+  /**
+   * The consolidated transfer payload: one full day object per pending date (stored values merged with the pending
+   * overrides, defaults for unstored days), sorted by date, past dates dropped (server-side history is read-only and a
+   * single bad date would reject the whole batch). Pure.
+   * @param {string} todayIso @param {any[]} stored @param {Pend} pend @returns {any[]}
+   */
+  function pendDays(todayIso, stored, pend) {
+    /** @type {Record<string, any>} */ var by = {};
+    (stored || []).forEach(function (d) { if (d && d.Date) by[String(d.Date).slice(0, 10)] = d; });
+    /** @type {any[]} */ var out = [];
+    Object.keys(pend || {}).sort().forEach(function (iso) {
+      if (todayIso && iso < todayIso) return; // read-only history
+      var b = by[iso] || { Date: iso, Training: 'auto', Gym_ID: '', Time_Budget_Min: '', Session_Type_Override: '', Note: '' };
+      var p = pend[iso] || {};
+      out.push({
+        Date: iso,
+        Training: p.Training !== undefined ? String(p.Training) : String(b.Training || 'auto'),
+        Gym_ID: p.Gym_ID !== undefined ? String(p.Gym_ID) : String(b.Gym_ID == null ? '' : b.Gym_ID),
+        Time_Budget_Min: p.Time_Budget_Min !== undefined ? p.Time_Budget_Min : (b.Time_Budget_Min == null ? '' : b.Time_Budget_Min),
+        Session_Type_Override: p.Session_Type_Override !== undefined ? String(p.Session_Type_Override) : String(b.Session_Type_Override == null ? '' : b.Session_Type_Override),
+        Note: p.Note !== undefined ? String(p.Note) : String(b.Note == null ? '' : b.Note)
+      });
+    });
+    return out;
+  }
+
+  /** @returns {Record<string, any>} stored rows by ISO date */
+  function byDateMap() {
+    /** @type {Record<string, any>} */ var m = {};
+    (st.days || []).forEach(function (d) { if (d && d.Date) m[String(d.Date).slice(0, 10)] = d; });
+    return m;
+  }
+
+  /**
+   * Stage a patch for one day into st.pend. Fields equal to the stored/generated value are dropped (toggling back to the
+   * original value removes the pending entry again — no phantom "Änderung offen" after A/B/A clicking). Mutates module
+   * state only; the caller re-renders.
+   * @param {string} iso @param {{Training?:string, Gym_ID?:string, Time_Budget_Min?:any, Session_Type_Override?:string, Note?:string}} patch
+   */
+  function stage(iso, patch) {
+    iso = String(iso).slice(0, 10);
+    var by = byDateMap();
+    var b = by[iso] || { Date: iso, Training: 'auto', Gym_ID: '', Time_Budget_Min: '', Session_Type_Override: '', Note: '' };
+    /** @type {any} */ var e = st.pend[iso] ? JSON.parse(JSON.stringify(st.pend[iso])) : {};
+    ['Training', 'Gym_ID', 'Time_Budget_Min', 'Session_Type_Override', 'Note'].forEach(function (k) {
+      if (!(k in patch)) return;
+      var pa = /** @type {any} */ (patch);
+      var orig = b[k] == null ? (k === 'Training' ? 'auto' : '') : b[k];
+      if (String(pa[k]) === String(orig)) delete e[k]; else e[k] = pa[k];
+    });
+    if (Object.keys(e).length) st.pend[iso] = e; else delete st.pend[iso];
+  }
+
   /** @param {any} ctx screens ctx (call, isoToday, ...) @param {HTMLElement} root @param {() => void} rerender screens re-render */
   function renderInto(ctx, root, rerender) {
     if (!st.today) { st.today = ctx.isoToday(); load(ctx, false, rerender); }
     var kids = [];
-    kids.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:baseline;' }, [
+    kids.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;' }, [
       h('strong', null, 'Ausblick (3 Wochen)'),
-      h('button', { type: 'button', style: BTN, onclick: function () { load(ctx, false, rerender); } }, 'Aktualisieren')
+      h('span', { style: 'display:flex;gap:6px;' }, [
+        h('button', { type: 'button', style: st.bulk ? BTN_ON : BTN, onclick: function () { st.bulk = !st.bulk; if (!st.bulk) st.sel = {}; rerender(); } }, st.bulk ? 'Mehrfachauswahl an' : 'Mehrfachauswahl'),
+        h('button', { type: 'button', style: BTN, onclick: function () { load(ctx, false, rerender); } }, 'Aktualisieren')
+      ])
     ]));
     if (st.err) kids.push(h('div', { style: 'color:var(--bad);margin:6px 0;' }, st.err));
     if (st.msg) kids.push(h('div', { style: 'color:var(--ok);margin:6px 0;' }, st.msg));
     if (!st.enabled) kids.push(h('div', { style: 'color:var(--bad);margin:6px 0;' }, 'Ausblick ist in den Einstellungen deaktiviert.'));
+    if (st.bulk) kids.push(bulkBarEl(rerender));
     if (st.loading && !st.days.length) kids.push(h('div', null, 'Laden …'));
-    groupByWeek(expandRange(st.today, st.days)).forEach(function (w) {
+    var grid = expandRange(st.today, st.days).map(function (d) { return effDay(d, st.pend[String(d.Date).slice(0, 10)]); });
+    groupByWeek(grid).forEach(function (w) {
       kids.push(h('div', { style: 'margin:10px 0 4px;font-weight:700;color:var(--mu);' }, 'Woche ab ' + fmtDay(w.weekStart)));
       w.rows.forEach(function (d) { kids.push(rowEl(ctx, d, rerender)); });
     });
     if (!st.loading && st.days.length === 0 && !st.err) kids.push(h('div', null, 'Noch keine Einträge — tippe auf einen Tag, um ihn zu setzen.'));
+    kids.push(transferBarEl(ctx, rerender));
     kids.push(sheetEl(ctx, rerender));
-    kids.forEach(function (k) { root.appendChild(k); });
+    kids.forEach(function (k) { if (k) root.appendChild(k); });
   }
 
-  /** @param {any} ctx @param {any} d @param {() => void} rerender */
+  /** Bulk action bar (only in bulk mode): select all, count, one Ja/Nein/Auto action for all selected days. @param {() => void} rerender */
+  function bulkBarEl(rerender) {
+    var selectable = expandRange(st.today, st.days).map(function (d) { return String(d.Date).slice(0, 10); }).filter(function (iso) { return !st.today || iso >= st.today; });
+    var selCount = selectable.filter(function (iso) { return st.sel[iso]; }).length;
+    var applyBtns = ['yes', 'no', 'auto'].map(function (v) {
+      return h('button', { type: 'button', disabled: selCount ? null : true, 'aria-label': 'Training für die Auswahl: ' + (v === 'yes' ? 'Ja' : v === 'no' ? 'Nein' : 'Auto'), style: BTN, onclick: function () {
+        selectable.forEach(function (iso) { if (st.sel[iso]) stage(iso, { Training: v }); });
+        st.sel = {}; rerender();
+      } }, v === 'yes' ? 'Ja' : v === 'no' ? 'Nein' : 'Auto');
+    });
+    return h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;padding:8px;border:1px dashed var(--ln);border-radius:8px;' }, [
+      h('label', null, [h('input', { type: 'checkbox', checked: selCount === selectable.length && selectable.length > 0 ? '' : null, onchange: function (/** @type {any} */ e) {
+        st.sel = {};
+        if (e.target.checked) selectable.forEach(function (iso) { st.sel[iso] = true; });
+        rerender();
+      } }), ' Alle']),
+      h('span', { style: 'color:var(--mu);' }, selCount + ' gewählt — Training setzen:'),
+      applyBtns[0], applyBtns[1], applyBtns[2]
+    ]);
+  }
+
+  /** Sticky transfer bar whenever changes are pending: one button, one consolidated queue op for ALL open edits. @param {any} ctx @param {() => void} rerender */
+  function transferBarEl(ctx, rerender) {
+    var n = Object.keys(st.pend).length;
+    if (!n) return null;
+    return h('div', { style: 'position:fixed;left:12px;right:12px;bottom:66px;z-index:50;display:flex;gap:8px;align-items:center;padding:10px;border:1px solid var(--amber);border-radius:10px;background:var(--card);' }, [
+      h('span', { style: 'flex:1;font-weight:700;' }, n + ' Änderung' + (n === 1 ? '' : 'en') + ' offen'),
+      h('button', { type: 'button', style: BTN_ON, onclick: function () { transfer(ctx, rerender); } }, 'Übertragen'),
+      h('button', { type: 'button', style: BTN, onclick: function () { st.pend = {}; st.sel = {}; rerender(); } }, 'Verwerfen')
+    ]);
+  }
+
+  /** @param {any} ctx @param {any} d effective day (stored/generated overlaid with the pending edit) @param {() => void} rerender */
   function rowEl(ctx, d, rerender) {
     var date = String(d.Date).slice(0, 10);
-    var past = st.today && date < st.today;
-    var training = String(d.Training || 'auto');
-    var label = training === 'no' ? 'kein Training' : training === 'yes' ? 'Training' : 'auto';
+    var past = !!(st.today && date < st.today);
+    var changed = !!st.pend[date];
+    var type = String(d.Session_Type_Override || '');
     var gym = String(d.Gym_ID || '');
     var mins = d.Time_Budget_Min === '' || d.Time_Budget_Min == null ? '' : String(d.Time_Budget_Min) + ' Min';
-    var type = String(d.Session_Type_Override || '');
-    return h('button', {
+    var openBtn = h('button', {
       type: 'button', disabled: past ? true : null, 'aria-label': 'Tag ' + fmtDay(date) + ' bearbeiten',
-      style: 'display:flex;gap:8px;align-items:center;width:100%;text-align:left;padding:10px;border:1px solid var(--ln);border-radius:8px;background:' + (past ? 'var(--bg)' : 'var(--card)') + ';margin:4px 0;',
+      style: 'flex:1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;text-align:left;padding:10px;border:1px solid ' + (changed ? 'var(--amber)' : 'var(--ln)') + ';border-radius:8px;background:' + (past ? 'var(--bg)' : 'var(--card)') + ';',
       onclick: function () { if (past) return; openSheet(ctx, d, rerender); }
     }, [
       h('span', { style: 'min-width:86px;font-weight:600;' }, fmtDay(date)),
-      h('span', { style: 'padding:2px 8px;border-radius:10px;background:var(--card2);color:var(--ink);' }, label),
       type ? h('span', { style: 'color:var(--mu);' }, type) : null,
       gym ? h('span', { style: 'color:var(--mu);' }, gym.replace(/^GYM_/, '')) : null,
       mins ? h('span', { style: 'color:var(--mu);' }, mins) : null,
-      String(d.Note || '') ? h('span', { style: 'color:var(--amber);' }, 'Notiz') : null
+      String(d.Note || '') ? h('span', { style: 'color:var(--amber);' }, 'Notiz') : null,
+      changed ? h('span', { style: 'color:var(--amber);font-weight:700;' }, 'geändert') : null
     ]);
+    return h('div', { style: 'display:flex;gap:6px;align-items:center;margin:4px 0;' }, [
+      st.bulk ? h('input', { type: 'checkbox', checked: st.sel[date] ? '' : null, 'aria-label': 'Tag ' + fmtDay(date) + ' auswählen', onchange: function (/** @type {any} */ e) { if (e.target.checked) st.sel[date] = true; else delete st.sel[date]; rerender(); } }) : null,
+      openBtn,
+      st.bulk ? null : segEl(date, String(d.Training || 'auto'), past, rerender)
+    ]);
+  }
+
+  /** Inline segmented control Training Ja/Nein/Auto — direct selection without opening the sheet. @param {string} date @param {string} cur @param {boolean} past @param {() => void} rerender */
+  function segEl(date, cur, past, rerender) {
+    return h('span', { role: 'group', 'aria-label': 'Training ' + fmtDay(date), style: 'display:flex;gap:2px;flex-shrink:0;' }, ['yes', 'no', 'auto'].map(function (v) {
+      return h('button', { type: 'button', disabled: past ? true : null, 'aria-pressed': String(cur === v), style: cur === v ? SEG_ON : SEG, onclick: function () { if (past) return; stage(date, { Training: v }); rerender(); } }, v === 'yes' ? 'Ja' : v === 'no' ? 'Nein' : 'Auto');
+    }));
   }
 
   /** @param {any} ctx @param {any} d @param {() => void} rerender */
@@ -218,7 +340,7 @@ var TcOutlook = (function () {
         h('input', { type: 'text', value: s.Note, placeholder: 'Notiz', style: 'width:100%;min-height:40px;', oninput: function (/** @type {any} */ e) { s.Note = e.target.value; } })
       ]),
       h('div', { style: 'display:flex;gap:8px;margin-top:10px;' }, [
-        h('button', { type: 'button', style: BTN_ON, disabled: st.saving ? '' : null, onclick: function () { save(ctx, rerender); } }, st.saving ? 'Speichern …' : 'Speichern'),
+        h('button', { type: 'button', style: BTN_ON, onclick: function () { save(ctx, rerender); } }, 'Übernehmen'),
         h('button', { type: 'button', style: BTN, onclick: function () { st.sheet = null; rerender(); } }, 'Abbrechen')
       ])
     ]));
@@ -226,23 +348,46 @@ var TcOutlook = (function () {
   }
 
   /**
-   * Save via the offline queue (D152): one `outlook_save` op (opId-idempotent server-side, like body_week), no baseRev on this
-   * path — the queue is last-write-wins per opId. The direct `api_saveOutlook` FN stays for user checks; the app always queues.
-   * D143: a saved "kein Training" day always offers "Plan anpassen" (decided locally from the payload, works offline too).
+   * Sheet "Übernehmen" (D152 staging): stage the sheet edit (single day or expanded "Mehrere Tage" range) into st.pend —
+   * NOT sent yet. All open edits (inline segmented, bulk, sheet) leave the client together via transfer() as ONE queue op.
+   * D143: a "kein Training" edit keeps the "Plan anpassen" offer ready for the transfer.
    * @param {any} ctx @param {() => void} rerender
    */
   function save(ctx, rerender) {
     /** @type {Sheet} */ var s = /** @type {any} */ (st.sheet);
-    if (!s || st.saving) return;
+    if (!s) return;
     var payload = buildSavePayload(s, { range: !!s.range, from: s.from, to: s.to });
     if (!payload.ok) { st.msg = payload.msg; rerender(); return; }
-    if (!ctx.queue || typeof ctx.queue.enqueue !== 'function') { st.err = 'Warteschlange nicht verfügbar.'; rerender(); return; }
-    var op = ctx.queue.enqueue('outlook_save', { days: payload.days });
-    st.saving = false;
+    payload.days.forEach(function (d) { stage(d.Date, d); });
     st.sheet = null;
     st.err = '';
-    st.msg = 'Gespeichert (' + payload.days.length + ' Tag' + (payload.days.length === 1 ? '' : 'e') + ') — wird übertragen.';
+    var n = Object.keys(st.pend).length;
+    st.msg = n + ' Änderung' + (n === 1 ? '' : 'en') + ' offen — „Übertragen“ sendet alles auf einmal.';
     if (payload.days.some(function (d) { return String(d.Training).toLowerCase() === 'no'; })) { // D143
+      st.offerReplan = true;
+      st.replanOpId = 'replan_' + Date.now().toString(36);
+    }
+    rerender();
+  }
+
+  /**
+   * Transfer ALL open edits (inline segmented, bulk selection, sheet drafts) as ONE offline queue op `outlook_save`
+   * (opId-idempotent server-side, like body_week). This is the consolidated path — no per-row round trips.
+   * D143: a transferred "kein Training" day offers "Plan anpassen" (decided locally from the payload, works offline too).
+   * @param {any} ctx @param {() => void} rerender
+   */
+  function transfer(ctx, rerender) {
+    if (st.saving) return null;
+    var days = pendDays(st.today, st.days, st.pend);
+    if (!days.length) { st.pend = {}; rerender(); return null; }
+    if (!ctx.queue || typeof ctx.queue.enqueue !== 'function') { st.err = 'Warteschlange nicht verfügbar.'; rerender(); return null; }
+    var op = ctx.queue.enqueue('outlook_save', { days: days });
+    st.pend = {};
+    st.sel = {};
+    st.bulk = false;
+    st.err = '';
+    st.msg = 'Gespeichert (' + days.length + ' Tag' + (days.length === 1 ? '' : 'e') + ') — wird übertragen.';
+    if (days.some(function (d) { return String(d.Training).toLowerCase() === 'no'; })) { // D143
       st.msg += ' „Plan anpassen“ möglich.';
       st.offerReplan = true;
       st.replanOpId = 'replan_' + Date.now().toString(36);
@@ -278,8 +423,8 @@ var TcOutlook = (function () {
   }
 
   return {
-    renderInto: renderInto, load: load, save: save, offerReplan: offerReplan,
-    __test: { weekOf: weekOf, fmtDay: fmtDay, capOf: capOf, groupByWeek: groupByWeek, expandRange: expandRange, buildSavePayload: buildSavePayload, newOpId: newOpId, _st: st }
+    renderInto: renderInto, load: load, save: save, transfer: transfer, offerReplan: offerReplan,
+    __test: { weekOf: weekOf, fmtDay: fmtDay, capOf: capOf, groupByWeek: groupByWeek, expandRange: expandRange, buildSavePayload: buildSavePayload, newOpId: newOpId, effDay: effDay, pendDays: pendDays, _st: st }
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcOutlook;
