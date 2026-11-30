@@ -282,7 +282,7 @@ test('review(C): the plan panel names the gym like the chips (label, not the raw
 });
 test('review(D,E): tab bar columns are minmax(0,1fr); the "tut weh" row has a gap to the chips above', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'client', 'Index.html'), 'utf8');
-  assert.ok(/#flow-nav\s*\{[^}]*repeat\(4,\s*minmax\(0,\s*1fr\)\)/.test(html), 'equal columns');
+  assert.ok(/#flow-nav\s*\{[^}]*repeat\(5,\s*minmax\(0,\s*1fr\)\)/.test(html), 'equal columns');
   assert.ok(/#safety-root \.chips \+ \.chips\s*\{[^}]*margin-top:\s*8px/.test(html), '8px gap');
   assert.ok(/\.ferr\s*\{/.test(html), 'field error style');
 });
@@ -290,15 +290,16 @@ test('review(D,E): tab bar columns are minmax(0,1fr); the "tut weh" row has a ga
 // ---------- body form in its own tab ----------
 test('LAYOUT: the body form (shot-root) belongs to Körper only, never to Heute', () => {
   assert.ok(TcFlow.LAYOUT.koerper.includes('shot-root')); assert.ok(!TcFlow.LAYOUT.heute.includes('shot-root'));
-  assert.deepStrictEqual(TcFlow.TABS.map((t) => t[1]), ['Heute', 'Körper', 'Woche', 'Einstellungen']);
+  assert.deepStrictEqual(TcFlow.TABS.map((t) => t[1]), ['Heute', 'Körper', 'Woche', 'Ausblick', 'Einstellungen']);
 });
-test('Index.html: shot-root sits inside the Körper panel, the runner and safety roots inside Heute; the tab bar has the four tabs', () => {
+test('Index.html: shot-root sits inside the Körper panel, the runner and safety roots inside Heute; the tab bar has the five tabs', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'client', 'Index.html'), 'utf8');
   /** @param {string} id @returns {string} inner markup of the panel section */
   const panel = (id) => { const a = html.indexOf('id="' + id + '"'); assert.ok(a >= 0, id); const b = html.indexOf('</section>', a); return html.slice(a, b); };
   assert.ok(panel('tab-koerper').includes('id="shot-root"')); assert.ok(!panel('tab-heute').includes('id="shot-root"'));
   assert.ok(panel('tab-heute').includes('id="safety-root"') && panel('tab-heute').includes('id="runner-root"'));
-  ['heute', 'koerper', 'woche', 'einst'].forEach((t) => assert.ok(html.includes('data-tab="' + t + '"'), t));
+  ['heute', 'koerper', 'woche', 'ausblick', 'einst'].forEach((t) => assert.ok(html.includes('data-tab="' + t + '"'), t));
+  assert.ok(html.includes('id="slot-ausblick"'), 'Ausblick panel + slot exist next to the Woche panel');
   assert.ok(html.includes("include_('js/flow')"), 'flow bundle included');
 });
 test('flow.go switches the visible panel (Körper shows, Heute hides)', () => {

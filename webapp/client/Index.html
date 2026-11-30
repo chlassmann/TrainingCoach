@@ -85,7 +85,7 @@
   .rail .rl { font-size: 13px; font-weight: 700; }
   .rail .next .rl { color: var(--mu); font-weight: 400; }
   /* bottom tab bar */
-  #flow-nav { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--card); border-top: 2px solid var(--ink); z-index: 50; }
+  #flow-nav { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); background: var(--card); border-top: 2px solid var(--ink); z-index: 50; }
   #flow-nav button { overflow: hidden; text-overflow: ellipsis; padding: 0 2px; margin: 0; min-height: 60px; border: 0; border-radius: 0; font-size: 15px; font-weight: 600; background: var(--card); border-top: 5px solid transparent; }
   #flow-nav button[aria-current="page"] { background: var(--ink); color: var(--bg); border-top-color: var(--plate); font-weight: 700; }
   body.running #flow-nav { display: none; } /* the runner owns the screen (its bottom sheet and Save/Finish must stay tappable) */
@@ -143,6 +143,9 @@
   <section id="tab-woche" class="panel" aria-label="Woche" hidden>
     <div id="slot-woche"><div id="screens-root"></div></div>
   </section>
+  <section id="tab-ausblick" class="panel" aria-label="Ausblick" hidden>
+    <div id="slot-ausblick"></div>
+  </section>
   <section id="tab-einst" class="panel" aria-label="Einstellungen" hidden>
     <div id="slot-einst"></div>
     <p><a id="devToggle" href="#dev" class="muted">Dev-Panel</a></p>
@@ -163,6 +166,7 @@
   <button type="button" data-tab="heute" aria-current="page">Heute</button>
   <button type="button" data-tab="koerper">Körper</button>
   <button type="button" data-tab="woche">Woche</button>
+  <button type="button" data-tab="ausblick">Ausblick</button>
   <button type="button" data-tab="einst">Einstellungen</button>
 </nav>
 

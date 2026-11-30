@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * TcFlow: the screen flow of the app. Owns the bottom tab bar (Heute / Körper / Woche / Einstellungen) and the three steps of Heute:
+ * TcFlow: the screen flow of the app. Owns the bottom tab bar (Heute / Körper / Woche / Ausblick / Einstellungen) and the three steps of Heute:
  * 1 "Vor dem Training" (readiness via TcSafety + gym + time budget) -> 2 plan preview (TcRunner start card) -> 3 runner.
  *
  * Rules stay where they are: the safety gate (D7) is TcSafety + the single canStart() of Index.html, which now also asks gate() below;
@@ -24,12 +24,13 @@ var TcFlow = (function () {
   /** @returns {any} */
   function runnerMod() { var t = /** @type {any} */ (globalThis).TcRunner; return t || require('./runner.js'); }
   function gymRe() { return /** @type {RegExp} */ (runnerMod().GYM_RE); }
-  var TABS = [['heute', 'Heute'], ['koerper', 'Körper'], ['woche', 'Woche'], ['einst', 'Einstellungen']];
+  var TABS = [['heute', 'Heute'], ['koerper', 'Körper'], ['woche', 'Woche'], ['ausblick', 'Ausblick'], ['einst', 'Einstellungen']];
   /** Which static mount points belong to which tab (Index.html nests them accordingly; tests check both). */
   var LAYOUT = {
     heute: ['flow-rail', 'flow-nudge', 'safety-root', 'runner-root'],
     koerper: ['shot-root', 'screens-root'],
     woche: ['screens-root'],
+    ausblick: ['screens-root'],
     einst: ['screens-root']
   };
   var STEPS = [['before', 'Vor dem Training'], ['plan', 'Plan'], ['run', 'Training']];
