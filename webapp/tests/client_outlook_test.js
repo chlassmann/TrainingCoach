@@ -78,5 +78,45 @@ test('E-10 (D152) save(): enqueues queue op outlook_save (offline-capable, no di
   assert.strictEqual(st.sheet, null, 'sheet closed after enqueue');
 });
 
-if (failed) { console.log('client_outlook: ' + failed + ' FAILED'); process.exit(1); }
-console.log('client_outlook: all ok');
+// ---- DOM glue: the async load answer must re-render (regression 30.11.2026: the tab stayed at "Laden …" forever) ----
+
+/** @returns {any} minimal element for the module's h() (same shape as tests/client_flow_test.js) */
+function fakeEl() {
+  /** @type {any} */ const n = { tag: 'div', children: [], attrs: {}, hidden: false, className: '', value: '', _text: '', listeners: {}, parentNode: null,
+    classList: { toggle() {}, add() {}, remove() {}, contains: () => false } };
+  Object.defineProperty(n, 'textContent', { get() { return n._text + n.children.map((/** @type {any} */ c) => c.textContent).join(''); }, set(v) { n._text = String(v); n.children = []; } });
+  n.setAttribute = (/** @type {string} */ k, /** @type {string} */ v) => { n.attrs[k] = String(v); };
+  n.getAttribute = (/** @type {string} */ k) => (k in n.attrs ? n.attrs[k] : null);
+  n.appendChild = (/** @type {any} */ c) => { c.parentNode = n; n.children.push(c); return c; };
+  n.addEventListener = (/** @type {string} */ t, /** @type {Function} */ f) => { (n.listeners[t] = n.listeners[t] || []).push(f); };
+  n.querySelectorAll = () => [];
+  return n;
+}
+
+(async () => {
+  try {
+    const g = /** @type {any} */ (globalThis);
+    const prevDoc = g.document;
+    g.document = { createElement: () => fakeEl(), createTextNode: (/** @type {string} */ s) => { const t = fakeEl(); t._text = s; return t; }, getElementById: () => null, body: fakeEl() };
+    T._st.today = ''; T._st.days = []; T._st.loading = false; T._st.err = ''; T._st.msg = ''; T._st.sheet = null; T._st.gyms = null; T._st.enabled = true; T._st.baseRev = 0; // the earlier save test left the module state populated
+    let rerenders = 0;
+    const ctx = { isoToday: () => '2026-11-30', call: () => Promise.resolve({ data: { days: [{ Date: '2026-11-30', Training: 'auto', Time_Budget_Min: '', Gym_ID: '', Note: '', Session_Type_Override: '' }], baseRev: 7, today: '2026-11-30', enabled: true } }) };
+    const root1 = fakeEl();
+    TcOutlook.renderInto(ctx, root1, () => { rerenders++; });
+    assert.ok(root1.textContent.includes('Laden …'), 'the first paint shows the loading hint (synchronous)');
+    await new Promise((r) => setImmediate(r)); // let load's .then run
+    assert.strictEqual(rerenders, 1, 'the arrived answer re-renders exactly once — before the fix nothing ever re-rendered');
+    assert.strictEqual(T._st.days.length, 1, 'the day row arrived in the module state');
+    const root2 = fakeEl();
+    TcOutlook.renderInto(ctx, root2, () => { rerenders++; });
+    assert.ok(!root2.textContent.includes('Laden …'), 'the next paint shows the data, not the loading hint');
+    assert.ok(root2.textContent.includes('Mo 30. Nov'), 'the day row is painted: ' + root2.textContent.slice(0, 120));
+    console.log('ok   renderInto: a finished load re-renders (regression 30.11.2026: "Laden …" never cleared)');
+    g.document = prevDoc;
+  } catch (e) {
+    failed++;
+    console.log('FAIL renderInto: a finished load re-renders\n  ' + (/** @type {Error} */ (e).stack));
+  }
+  if (failed) { console.log('client_outlook: ' + failed + ' FAILED'); process.exit(1); }
+  console.log('client_outlook: all ok');
+})();
