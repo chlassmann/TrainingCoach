@@ -201,7 +201,7 @@
       b.textContent = 'Neu laden';
       b.onclick = function () {
         if (queue.pending() > 0) { b.textContent = 'Erst Warteschlange leeren (' + queue.pending() + ' offen)'; clearTimeout(b._t); b._t = setTimeout(function () { b.textContent = 'Neu laden'; }, 4000); return; } /*  no browser dialog: blocked in the sandbox iframe */
-        location.reload();
+        location.replace(location.pathname + '?v=' + Date.now()); /*  cache-buster: reload() must not be served the old page from the WebView/browser HTTP cache again (D20: localStorage survives, same origin) */
       };
       el.appendChild(b);
     }
