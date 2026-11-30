@@ -8,6 +8,9 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.trainingcoach.healthsync.SyncPrefs.autoSyncEnabled
+import com.trainingcoach.healthsync.SyncPrefs.reminderDay
+import com.trainingcoach.healthsync.SyncPrefs.reminderEnabled
+import com.trainingcoach.healthsync.SyncPrefs.reminderTime
 import com.trainingcoach.healthsync.SyncPrefs.syncTime
 import kotlinx.coroutines.flow.first
 import java.time.Duration
@@ -53,5 +56,35 @@ object SyncScheduler {
         }
         val at = parseTime(context.syncTime.first()) ?: LocalTime.of(7, 30)
         wm.enqueueUniqueWork(SyncWorker.DAILY, ExistingWorkPolicy.REPLACE, dailyRequest(at))
+    }
+
+    private fun nextWeeklyDelayMillis(targetDayOfWeek: Int, at: LocalTime, now: LocalDateTime = LocalDateTime.now()): Long {
+        var next = LocalDateTime.of(LocalDate.now(), at)
+        val currentDayOfWeek = next.dayOfWeek.value
+        var daysToAdd = (targetDayOfWeek - currentDayOfWeek + 7) % 7
+        if (daysToAdd == 0 && !next.isAfter(now.plusMinutes(1))) {
+            daysToAdd = 7
+        }
+        next = next.plusDays(daysToAdd.toLong())
+        return Duration.between(now, next).toMillis().coerceAtLeast(60_000)
+    }
+
+    /** Schedules the weekly reminder to enter body measurements. */
+    suspend fun scheduleMeasuresReminder(context: Context) {
+        val wm = WorkManager.getInstance(context)
+        if (!context.reminderEnabled.first()) {
+            wm.cancelUniqueWork(MeasuresReminderWorker.REMINDER_WORK_TAG)
+            return
+        }
+        val targetDay = context.reminderDay.first()
+        val at = parseTime(context.reminderTime.first()) ?: LocalTime.of(9, 0)
+        val delay = nextWeeklyDelayMillis(targetDay, at)
+
+        val request = OneTimeWorkRequestBuilder<MeasuresReminderWorker>()
+            .setInitialDelay(delay, TimeUnit.MILLISECONDS)
+            .addTag(MeasuresReminderWorker.REMINDER_WORK_TAG)
+            .build()
+
+        wm.enqueueUniqueWork(MeasuresReminderWorker.REMINDER_WORK_TAG, ExistingWorkPolicy.REPLACE, request)
     }
 }
