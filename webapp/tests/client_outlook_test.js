@@ -2,8 +2,8 @@
 'use strict';
 /**
  * E-10 client: pure helpers of client/outlook.js (week grouping Fr-Do, day formatting, weekday caps, save payload incl.
- * range mode, opId shape). DOM rendering is NOT covered here (stub context) -> user checks in docs/webapp/handoff/E-10-user-checks.md.
- * Usage: node tests/client_outlook.js
+ * range mode, pendDays/effDay staging merge) + DOM glue: async load re-render, inline segmented control, bulk mode,
+ * consolidated transfer (ONE outlook_save op for all open edits). Usage: node tests/client_outlook_test.js
  */
 const assert = require('assert');
 const TcOutlook = require('../client/outlook.js');
@@ -70,7 +70,7 @@ test('newOpId: unique, 8+ chars, charset-safe', () => {
   assert.ok(/^[A-Za-z0-9_.:-]{8,64}$/.test(a), a);
 });
 
-test('E-10 (D152) save(): enqueues queue op outlook_save (offline-capable, no direct call), op passes the server validator; D143 replan offer on Training=no', () => {
+test('E-10 save(): stages the sheet edit into st.pend (no transfer yet); transfer() sends ALL open edits as ONE consolidated queue op (server validator passes)', () => {
   const ApiCore = require('../server/api_core.js');
   /** @type {Array<{opId:string, type:string, payload:any, createdAt:string}>} */
   const ops = [];
@@ -80,16 +80,46 @@ test('E-10 (D152) save(): enqueues queue op outlook_save (offline-capable, no di
     isoToday: () => '2026-11-27',
   };
   const st = T._st;
-  st.sheet = { Date: '2026-11-28', Training: 'no', Gym_ID: '', Time_Budget_Min: 45, Session_Type_Override: '', Note: '', range: false, from: '', to: '' };
   st.today = '2026-11-27'; st.baseRev = 0; st.saving = false; st.msg = ''; st.err = ''; st.offerReplan = false;
+  st.sheet = null; st.days = []; st.pend = {}; st.sel = {}; st.bulk = false;
+  st.sheet = { Date: '2026-11-28', Training: 'no', Gym_ID: '', Time_Budget_Min: 45, Session_Type_Override: '', Note: '', range: false, from: '', to: '' };
+  st.pend = { '2026-11-29': { Training: 'yes' } }; // an inline toggle from earlier must ride along
   TcOutlook.save(ctx, () => {});
-  assert.strictEqual(ops.length, 1, 'one queued op, no direct api_saveOutlook call needed');
+  assert.strictEqual(ops.length, 0, 'save() only stages — nothing is sent yet');
+  assert.strictEqual(Object.keys(st.pend).length, 2, 'sheet day + earlier inline toggle are both pending');
+  assert.strictEqual(st.pend['2026-11-28'].Training, 'no');
+  assert.strictEqual(st.sheet, null, 'sheet closed after staging');
+  TcOutlook.transfer(ctx, () => {});
+  assert.strictEqual(ops.length, 1, 'ONE consolidated queue op for all open edits');
   assert.strictEqual(ops[0].type, 'outlook_save');
+  assert.deepStrictEqual(ops[0].payload.days.map((/** @type {any} */ d) => d.Date), ['2026-11-28', '2026-11-29'], 'sorted by date');
   const v = ApiCore.validateOp({ opId: ops[0].opId, type: ops[0].type, payload: ops[0].payload }, { params: {}, rules: { parseWeight: () => ({ parse: 'ok', num: 0 }) } });
   assert.ok(v.ok, 'queue op must pass the server validator: ' + JSON.stringify(v));
-  assert.strictEqual(st.offerReplan, true, 'D143: Training=no -> replan offer');
+  assert.strictEqual(st.offerReplan, true, 'D143: a Training=no in the batch -> replan offer');
   assert.ok(st.msg.includes('Plan anpassen'));
-  assert.strictEqual(st.sheet, null, 'sheet closed after enqueue');
+  assert.deepStrictEqual(st.pend, {}, 'pend cleared after transfer');
+});
+
+test('pendDays: stored values merged with pending overrides, unstored days get defaults, past dates dropped', () => {
+  const stored = [{ Date: '2026-11-28', Training: 'yes', Gym_ID: 'GYM_sheraton', Time_Budget_Min: 45, Session_Type_Override: '', Note: 'alt' }];
+  const pend = {
+    '2026-11-26': { Training: 'no' }, // past -> dropped (server history is read-only, one bad date would reject the batch)
+    '2026-11-28': { Training: 'no', Note: '' }, // override on a stored row; empty Note clears it
+    '2026-12-05': { Training: 'yes' } // unstored day -> generated defaults for the other fields
+  };
+  const days = T.pendDays('2026-11-27', stored, pend);
+  assert.deepStrictEqual(days.map((/** @type {any} */ d) => d.Date), ['2026-11-28', '2026-12-05'], 'sorted, past dropped');
+  assert.strictEqual(days[0].Training, 'no');
+  assert.strictEqual(days[0].Gym_ID, 'GYM_sheraton', 'unchanged stored fields ride along');
+  assert.strictEqual(days[0].Note, '', 'explicit empty string survives (clears the note)');
+  assert.strictEqual(days[1].Time_Budget_Min, '', 'unstored day defaults');
+  assert.deepStrictEqual(T.pendDays('2026-11-27', stored, {}), [], 'nothing pending -> empty payload');
+});
+
+test('effDay: pending edit overlays the stored row for display', () => {
+  const d = { Date: '2026-11-28', Training: 'yes', Gym_ID: 'GYM_x', Time_Budget_Min: 45, Session_Type_Override: '', Note: 'n' };
+  assert.strictEqual(T.effDay(d, undefined), d, 'no pending edit -> row as stored');
+  assert.deepStrictEqual(T.effDay(d, { Training: 'no' }), { Date: '2026-11-28', Training: 'no', Gym_ID: 'GYM_x', Time_Budget_Min: 45, Session_Type_Override: '', Note: 'n' });
 });
 
 // ---- DOM glue: the async load answer must re-render (regression 30.11.2026: the tab stayed at "Laden …" forever) ----
@@ -127,6 +157,62 @@ function fakeEl() {
     assert.ok(root2.textContent.includes('Mo 30. Nov'), 'the day row is painted: ' + root2.textContent.slice(0, 120));
     assert.ok(root2.textContent.includes('Di 1. Dez'), 'the generated grid shows unstored days too — an empty OutlookDays tab is not a dead end');
     console.log('ok   renderInto: a finished load re-renders (regression 30.11.2026: "Laden …" never cleared)');
+
+    // ---- inline segmented + bulk mode + consolidated transfer (user request 30.11.2026) ----
+    /** @param {any} n @param {(el:any)=>void} fn */
+    const walk = (n, fn) => { fn(n); (n.children || []).forEach((/** @type {any} */ c) => walk(c, fn)); };
+    /** @param {any} root @param {string} label @returns {any} */
+    const byAria = (root, label) => { let f = /** @type {any} */ (null); walk(root, (n) => { if (!f && n.attrs && n.attrs['aria-label'] === label) f = n; }); return f; };
+    /** @param {any} root @param {string} txt @returns {any} (fake DOM: every element has tag 'div' — match by text + click listener) */
+    const btnText = (root, txt) => { let f = /** @type {any} */ (null); walk(root, (n) => { if (!f && n.textContent === txt && n.listeners && n.listeners.click) f = n; }); return f; };
+    /** @type {Array<{opId:string, type:string, payload:any}>} */ const domOps = [];
+    const ctx2 = {
+      isoToday: () => '2026-11-30',
+      call: () => Promise.resolve({ data: { days: T._st.days, baseRev: 7, today: '2026-11-30', enabled: true } }),
+      queue: { enqueue: (/** @type {string} */ t, /** @type {any} */ p) => { const op = { opId: 'dom' + (domOps.length + 1), type: t, payload: p }; domOps.push(op); return op; } }
+    };
+    T._st.pend = {}; T._st.sel = {}; T._st.bulk = false; T._st.msg = ''; T._st.err = '';
+
+    // inline: tap "Nein" directly on the Di 1. Dez row -> pending edit, transfer bar shows 1 open change
+    const root3 = fakeEl();
+    TcOutlook.renderInto(ctx2, root3, () => { rerenders++; });
+    const seg = byAria(root3, 'Training Di 1. Dez');
+    assert.ok(seg && seg.children.length === 3, 'every row carries the inline segmented control');
+    seg.children[1].listeners.click[0]();
+    assert.strictEqual(T._st.pend['2026-12-01'].Training, 'no', 'inline tap stages the edit locally');
+    const root4 = fakeEl();
+    TcOutlook.renderInto(ctx2, root4, () => { rerenders++; });
+    assert.ok(root4.textContent.includes('1 Änderung offen'), 'transfer bar counts the open change');
+    btnText(root4, 'Übertragen').listeners.click[0]();
+    assert.strictEqual(domOps.length, 1, 'one consolidated queue op for the inline change');
+    assert.strictEqual(domOps[0].payload.days.length, 1);
+    assert.strictEqual(domOps[0].payload.days[0].Date, '2026-12-01');
+    assert.strictEqual(domOps[0].payload.days[0].Training, 'no');
+    assert.deepStrictEqual(T._st.pend, {}, 'pend cleared after transfer');
+
+    // bulk: select all 21 days, one "Nein" action for all, ONE transfer op with 21 days
+    btnText(root4, 'Mehrfachauswahl').listeners.click[0]();
+    assert.strictEqual(T._st.bulk, true, 'bulk mode toggles on');
+    const root5 = fakeEl();
+    TcOutlook.renderInto(ctx2, root5, () => { rerenders++; });
+    let allBox = /** @type {any} */ (null);
+    walk(root5, (n) => { if (!allBox && n.textContent.trim() === 'Alle' && n.children && n.children[0] && n.children[0].listeners && n.children[0].listeners.change) allBox = n; });
+    assert.ok(allBox, 'bulk bar with select-all exists');
+    allBox.children[0].listeners.change[0]({ target: { checked: true } });
+    assert.strictEqual(Object.keys(T._st.sel).length, 21, 'select-all marks all 21 days');
+    const applyNo = byAria(root5, 'Training für die Auswahl: Nein');
+    assert.ok(applyNo, 'bulk apply button for Nein exists');
+    applyNo.listeners.click[0]();
+    assert.strictEqual(Object.keys(T._st.pend).length, 21, 'one bulk action stages all selected days');
+    const root6 = fakeEl();
+    TcOutlook.renderInto(ctx2, root6, () => { rerenders++; });
+    assert.ok(root6.textContent.includes('21 Änderungen offen'), 'the count reflects the bulk edit');
+    btnText(root6, 'Übertragen').listeners.click[0]();
+    assert.strictEqual(domOps.length, 2, 'the bulk edit leaves as ONE op too');
+    assert.strictEqual(domOps[1].payload.days.length, 21);
+    assert.ok(domOps[1].payload.days.every((/** @type {any} */ d) => d.Training === 'no'));
+    assert.strictEqual(T._st.bulk, false, 'bulk mode ends after transfer');
+    console.log('ok   inline segmented + bulk mode: all edits leave the client as ONE consolidated outlook_save op');
     g.document = prevDoc;
   } catch (e) {
     failed++;
