@@ -449,7 +449,7 @@ var AgentsCore = (function () {
         kind: 'exercise_alias',
         payload: { schemaV: SCHEMA_V, exerciseId: id, candidateId: info.candidate, alias: info.typedAs || info.name || id, sourceProposal: proposalIdFor(String(job.Job_ID)) },
         validation: { review: { state: 'not_needed' }, applyable: true },
-        summary_de: 'Übungs-Zuordnung: ' + (info.typedAs || info.name || id) + ' -> ' + (cand.Name || info.candidate) + ' übernehmen?'
+        summary_de: 'Übungs-Zuordnung: ' + (info.typedAs || info.name || id) + ' -> ' + (cand.name || info.candidate) + ' übernehmen?'
       }, nowIso);
       row.Proposal_ID = proposalIdFor(String(job.Job_ID)) + '_alias_' + id.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 40);
       out.push(row);
@@ -608,6 +608,16 @@ var AgentsCore = (function () {
     if (job.Type === 'log_parse') return /** @type {any} */ (extApi('LogparseCore', './logparse_core.js')).executeJob(job, Object.assign({}, env.logparse, { llmCall: env.llmCall, findProposalByJob: env.findProposalByJob, appendProposal: env.appendProposal, nowIso: env.nowIso, proposalRow: proposalRow, validateSchema: validateSchema }), PERMANENT); // MIG-42 AG-08
     if (job.Type === 'post_review') return executePostReview(job, env); // E-7 D133/D134
     if (job.Type !== 'daily_plan' && job.Type !== 'horizon_update' && job.Type !== 'weekly_review') return fail('NOT_IMPLEMENTED', 'Job-Typ ' + job.Type + ' ist in MIG-41 nicht vorgesehen.');
+    /** D151: alias proposals are once-only by Proposal_ID, so (re-)appending them here is idempotent on every retry. */
+    var ensureAliases = function (/** @type {any} */ planRow, /** @type {any} */ map) {
+      if (!map) return;
+      aliasProposalsFromWarnings(job, planRow, function (/** @type {string} */ id) {
+        var m = map[id];
+        if (!m) return null;
+        var cand = m.Mapping_Candidate ? map[m.Mapping_Candidate] : null;
+        return { candidate: m.Mapping_Candidate || '', typedAs: m.Typed_As || '', name: m.Name || id, candidateMapped: !!(cand && cand.Mapping_Status === 'mapped') };
+      }, env.nowIso()).forEach(function (/** @type {any} */ ar) { try { env.appendProposal(ar); } catch { /* next job retry appends them */ } });
+    };
     var existing = env.findProposalByJob(String(job.Job_ID));
     if (existing) { // retry after a lost lease: no second proposal, no second LLM call; a review enqueue that failed last time is re-attempted (idempotent by opId)
       var ev = rc.parseProposal(existing).validation;
@@ -643,6 +653,7 @@ var AgentsCore = (function () {
     if (size > cellMax) return fail('PAYLOAD_TOO_LARGE', 'Vorschlag zu groß für eine Tabellenzelle (' + size + ' von ' + cellMax + ' Zeichen). Bitte einen kleineren Planungsumfang wählen.');
     var wrote = env.appendProposal(row); // once-only append (re-check under the append lock); {appended:false} = another run wrote it first
     if (wrote && wrote.appended === false) return { ok: true, resultRef: row.Proposal_ID, proposalId: row.Proposal_ID };
+    ensureAliases(row, input.exerciseMap); // D151: unmapped exercises with a mapped candidate become their own actionable proposals
     if (proposal.validation.review.state === 'queued') {
       try { env.enqueueJob('plan_review', { proposalId: row.Proposal_ID }, 'rev-' + row.Proposal_ID); } catch { /* the proposal exists and is usable; the idempotent retry path re-enqueues */ }
     }
