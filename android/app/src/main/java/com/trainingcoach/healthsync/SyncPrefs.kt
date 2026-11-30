@@ -33,10 +33,15 @@ object SyncPrefs {
     private val KEY_PERIOD_DAYS = stringPreferencesKey("period_days")
     private val KEY_HISTORY_DAYS = stringPreferencesKey("history_days")
     private val KEY_OVERRIDES = stringPreferencesKey("overrides_json")
+    private val KEY_REMINDER_ENABLED = stringPreferencesKey("reminder_enabled")
+    private val KEY_REMINDER_DAY = stringPreferencesKey("reminder_day")
+    private val KEY_REMINDER_TIME = stringPreferencesKey("reminder_time")
 
     const val DEFAULT_SYNC_TIME = "07:30"
     const val DEFAULT_PERIOD_DAYS = 1 // gestern + heute
     const val HISTORY_UNLIMITED = 0 // table shows the full stored history
+    const val DEFAULT_REMINDER_TIME = "09:00"
+    const val DEFAULT_REMINDER_DAY = 7 // Sunday
 
     /** Fields a table cell can edit (OpsMapper.applyOverrides consumes the same keys). */
     val EDITABLE_FIELDS = listOf(
@@ -53,6 +58,9 @@ object SyncPrefs {
     val Context.autoSyncEnabled: Flow<Boolean> get() = dataStore.data.map { (it[KEY_AUTO_SYNC] ?: "true") == "true" }
     val Context.periodDays: Flow<Int> get() = dataStore.data.map { it[KEY_PERIOD_DAYS]?.toIntOrNull() ?: DEFAULT_PERIOD_DAYS }
     val Context.historyDays: Flow<Int> get() = dataStore.data.map { it[KEY_HISTORY_DAYS]?.toIntOrNull() ?: HISTORY_UNLIMITED }
+    val Context.reminderEnabled: Flow<Boolean> get() = dataStore.data.map { (it[KEY_REMINDER_ENABLED] ?: "true") == "true" }
+    val Context.reminderDay: Flow<Int> get() = dataStore.data.map { it[KEY_REMINDER_DAY]?.toIntOrNull() ?: DEFAULT_REMINDER_DAY }
+    val Context.reminderTime: Flow<String> get() = dataStore.data.map { it[KEY_REMINDER_TIME] ?: DEFAULT_REMINDER_TIME }
 
     /** Manually entered circumferences (cm) as JSON {"waist":..,"chest":..,"arm":..,"thigh":..}; empty = none. */
     suspend fun Context.saveMeasures(measures: Map<String, Double>) {
@@ -82,6 +90,15 @@ object SyncPrefs {
             it[KEY_AUTO_SYNC] = if (autoSyncEnabled) "true" else "false"
             it[KEY_PERIOD_DAYS] = periodDays.coerceAtLeast(0).toString()
             it[KEY_HISTORY_DAYS] = historyDays.coerceAtLeast(0).toString()
+        }
+    }
+
+    /** Weekly body measures reminder configuration. */
+    suspend fun Context.saveReminderConfig(enabled: Boolean, dayOfWeek: Int, time: String) {
+        dataStore.edit {
+            it[KEY_REMINDER_ENABLED] = if (enabled) "true" else "false"
+            it[KEY_REMINDER_DAY] = dayOfWeek.coerceIn(1, 7).toString()
+            it[KEY_REMINDER_TIME] = time.trim()
         }
     }
 

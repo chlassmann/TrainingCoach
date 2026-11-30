@@ -11,8 +11,12 @@ import com.trainingcoach.healthsync.SyncPrefs.lastSyncIso
 import com.trainingcoach.healthsync.SyncPrefs.measuresJson
 import com.trainingcoach.healthsync.SyncPrefs.overrides
 import com.trainingcoach.healthsync.SyncPrefs.periodDays
+import com.trainingcoach.healthsync.SyncPrefs.reminderDay
+import com.trainingcoach.healthsync.SyncPrefs.reminderEnabled
+import com.trainingcoach.healthsync.SyncPrefs.reminderTime
 import com.trainingcoach.healthsync.SyncPrefs.saveConfig
 import com.trainingcoach.healthsync.SyncPrefs.saveMeasures
+import com.trainingcoach.healthsync.SyncPrefs.saveReminderConfig
 import com.trainingcoach.healthsync.SyncPrefs.saveSyncConfig
 import com.trainingcoach.healthsync.SyncPrefs.secret
 import com.trainingcoach.healthsync.SyncPrefs.serverUrl
@@ -45,6 +49,9 @@ data class MainUiState(
     val autoSyncEnabled: Boolean = true,
     val periodDays: Int = SyncPrefs.DEFAULT_PERIOD_DAYS,
     val historyDays: Int = SyncPrefs.HISTORY_UNLIMITED,
+    val reminderEnabled: Boolean = true,
+    val reminderDay: Int = SyncPrefs.DEFAULT_REMINDER_DAY,
+    val reminderTime: String = SyncPrefs.DEFAULT_REMINDER_TIME,
 )
 
 private data class ConfigState(
@@ -57,6 +64,9 @@ private data class ConfigState(
     val autoSync: Boolean,
     val periodDays: Int,
     val historyDays: Int,
+    val reminderEnabled: Boolean,
+    val reminderDay: Int,
+    val reminderTime: String,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -81,37 +91,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ctx.historyDays
     ) { values ->
         @Suppress("UNCHECKED_CAST")
-        ConfigState(
-            url = values[0] as String,
-            secret = values[1] as String,
-            measures = values[2] as String,
-            lastSync = values[3] as String,
-            status = values[4] as String,
-            syncTime = values[5] as String,
-            autoSync = values[6] as Boolean,
-            periodDays = values[7] as Int,
-            historyDays = values[8] as Int
+        Tuple5(
+            values[0] as String, values[1] as String, values[2] as String,
+            values[3] as String, values[4] as String, values[5] as String,
+            values[6] as Boolean, values[7] as Int, values[8] as Int
         )
+    }
+
+    private val reminderFlow = combine(
+        ctx.reminderEnabled,
+        ctx.reminderDay,
+        ctx.reminderTime
+    ) { enabled, day, time ->
+        Triple(enabled, day, time)
     }
 
     val uiState: StateFlow<MainUiState> = combine(
         configFlow,
+        reminderFlow,
         _previewDays,
         _isPreviewLoading
-    ) { config, previewDays, isPreviewLoading ->
+    ) { config, reminder, previewDays, isPreviewLoading ->
         MainUiState(
-            serverUrl = config.url,
-            secret = config.secret,
-            measuresJson = config.measures,
-            lastSyncIso = config.lastSync,
-            status = config.status,
+            serverUrl = config.v1,
+            secret = config.v2,
+            measuresJson = config.v3,
+            lastSyncIso = config.v4,
+            status = config.v5,
             isLoaded = true,
             previewDays = previewDays,
             isPreviewLoading = isPreviewLoading,
-            syncTime = config.syncTime,
-            autoSyncEnabled = config.autoSync,
-            periodDays = config.periodDays,
-            historyDays = config.historyDays
+            syncTime = config.v6,
+            autoSyncEnabled = config.v7,
+            periodDays = config.v8,
+            historyDays = config.v9,
+            reminderEnabled = reminder.first,
+            reminderDay = reminder.second,
+            reminderTime = reminder.third
         )
     }.stateIn(
         scope = viewModelScope,
@@ -187,6 +203,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Settings: weekly body measures reminder. */
+    fun saveReminderConfig(enabled: Boolean, dayOfWeek: Int, time: String) {
+        viewModelScope.launch {
+            ctx.saveReminderConfig(enabled, dayOfWeek, time)
+            SyncScheduler.scheduleMeasuresReminder(ctx)
+            val dayNames = arrayOf("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
+            val dayText = dayNames.getOrElse(dayOfWeek - 1) { "Sonntag" }
+            ctx.setStatus(
+                if (enabled) "Erinnerung aktiv: Jeden $dayText um $time Uhr."
+                else "Wöchentliche Maße-Erinnerung ausgeschaltet."
+            )
+        }
+    }
+
     private fun periodText(periodDays: Int): String =
         if (periodDays == 1) "gestern + heute" else if (periodDays == 0) "unbegrenzt" else "letzte $periodDays Tag(e)"
 
@@ -218,3 +248,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 }
+
+private data class Tuple5<A, B, C, D, E, F, G, H, I>(
+    val v1: A, val v2: B, val v3: C, val v4: D, val v5: E, val v6: F, val v7: G, val v8: H, val v9: I
+)

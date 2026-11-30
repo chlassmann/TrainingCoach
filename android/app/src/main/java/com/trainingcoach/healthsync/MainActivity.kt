@@ -65,7 +65,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        lifecycleScope.launch { SyncScheduler.scheduleSync(applicationContext) }
+        NotificationHelper.createNotificationChannel(applicationContext)
+        lifecycleScope.launch {
+            SyncScheduler.scheduleSync(applicationContext)
+            SyncScheduler.scheduleMeasuresReminder(applicationContext)
+        }
         setContent { SyncApp(viewModel) }
     }
 
@@ -671,6 +675,45 @@ private fun SettingsScreen(viewModel: MainViewModel, onBack: () -> Unit) {
             Text(
                 "Der Auto-Sync sendet zur eingestellten Uhrzeit die kompletten Daten des Zeitraums " +
                     "(manuelle Tabellen-Korrekturen eingeschlossen).",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(Modifier.height(20.dp))
+
+            // Weekly body measures reminder section
+            var reminderAutoInput by remember(uiState.reminderEnabled) { mutableStateOf(uiState.reminderEnabled) }
+            var reminderTimeInput by remember(uiState.reminderTime) { mutableStateOf(uiState.reminderTime) }
+            val reminderTimeValid = SyncScheduler.parseTime(reminderTimeInput) != null
+
+            Text("Wöchentliche Maße-Erinnerung 📏", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(checked = reminderAutoInput, onCheckedChange = { reminderAutoInput = it })
+                Spacer(Modifier.width(8.dp))
+                Text(if (reminderAutoInput) "Erinnerung aktiv (Jeden Sonntag)" else "Erinnerung aus")
+            }
+            OutlinedTextField(
+                value = reminderTimeInput,
+                onValueChange = { reminderTimeInput = it },
+                enabled = uiState.isLoaded && reminderAutoInput,
+                label = { Text("Uhrzeit am Sonntag (HH:mm, z. B. 09:00)") },
+                isError = !reminderTimeValid,
+                supportingText = { if (!reminderTimeValid) Text("Format HH:mm erwartet.") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                onClick = {
+                    viewModel.saveReminderConfig(
+                        reminderAutoInput,
+                        7, // Sunday
+                        reminderTimeInput
+                    )
+                },
+                enabled = uiState.isLoaded && reminderTimeValid
+            ) { Text("Erinnerung speichern") }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Sendet jeden Sonntag um die angegebene Uhrzeit eine Benachrichtigung, um deine aktuellen Körperumfänge einzutragen.",
                 style = MaterialTheme.typography.bodySmall
             )
         }
