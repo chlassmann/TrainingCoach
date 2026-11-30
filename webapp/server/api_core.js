@@ -39,7 +39,7 @@ var ApiCore = (function () {
     for (var i = 0; i < header.length; i++) if (header[i] && typed.indexOf(header[i]) < 0) out.push(i + 1);
     return out;
   }
-  var DEEP_TABS = ['heute', 'koerper', 'woche', 'einst'], DEEP_VIEWS = ['liste', 'tabelle', 'trend'], DEEP_PERIODS = ['4w', 'all'];
+  var DEEP_TABS = ['heute', 'koerper', 'woche', 'ausblick', 'einst'], DEEP_VIEWS = ['liste', 'tabelle', 'trend'], DEEP_PERIODS = ['4w', 'all'];
   /** P11 deep link (?tab=woche&view=tabelle&period=4w): only values from fixed lists survive, so the JSON is safe inside the page template. @param {any} p @returns {{tab:string, view:string, period:string}} */
   function deepLink(p) {
     /** @param {any} v @param {string[]} list */
