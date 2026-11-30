@@ -97,7 +97,8 @@ var AgentsCore = (function () {
     (exercises || []).forEach(function (r) {
       map[String(r.Exercise_ID)] = {
         direct: [], indirect: [], Mapping_Status: r.Mapping_Status === undefined || r.Mapping_Status === '' || r.Mapping_Status === 'mapped' ? 'mapped' : String(r.Mapping_Status),
-        Equipment_Type: String(r.Equipment_Type || '').toLowerCase(), Family: r.Family || undefined, Category: r.Category || 'strength', Name: r.Name_DE || r.Name_Canonical || r.Exercise_ID
+        Equipment_Type: String(r.Equipment_Type || '').toLowerCase(), Family: r.Family || undefined, Category: r.Category || 'strength', Name: r.Name_DE || r.Name_Canonical || r.Exercise_ID,
+        Mapping_Candidate: r.Mapping_Candidate ? String(r.Mapping_Candidate) : undefined, Typed_As: r.Typed_As ? String(r.Typed_As) : undefined // D151: candidate of an unmapped row (lost in a merge, restored)
       };
       if (r.Gym_Bound !== undefined && r.Gym_Bound !== '') map[String(r.Exercise_ID)].Gym_Bound = truthy(r.Gym_Bound); // D68: machine/cable loads are per gym
       if (Number(r.Plate_Step_Kg) > 0) map[String(r.Exercise_ID)].Plate_Step_Kg = Number(r.Plate_Step_Kg);
