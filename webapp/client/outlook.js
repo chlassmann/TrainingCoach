@@ -109,11 +109,11 @@ var TcOutlook = (function () {
 
   /** @param {any} ctx screens ctx (call, isoToday, ...) @param {HTMLElement} root @param {() => void} rerender screens re-render */
   function renderInto(ctx, root, rerender) {
-    if (!st.today) { st.today = ctx.isoToday(); load(ctx); }
+    if (!st.today) { st.today = ctx.isoToday(); load(ctx, false, rerender); }
     var kids = [];
     kids.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:baseline;' }, [
       h('strong', null, 'Ausblick (3 Wochen)'),
-      h('button', { type: 'button', style: BTN, onclick: function () { load(ctx); } }, 'Aktualisieren')
+      h('button', { type: 'button', style: BTN, onclick: function () { load(ctx, false, rerender); } }, 'Aktualisieren')
     ]));
     if (st.err) kids.push(h('div', { style: 'color:var(--bad);margin:6px 0;' }, st.err));
     if (st.msg) kids.push(h('div', { style: 'color:var(--ok);margin:6px 0;' }, st.msg));
@@ -231,23 +231,24 @@ var TcOutlook = (function () {
       st.offerReplan = true;
       st.replanOpId = 'replan_' + Date.now().toString(36);
     } else st.offerReplan = false;
-    load(ctx, true); // refresh baseRev/list; queued op syncs in the background
+    load(ctx, true, rerender); // refresh baseRev/list; queued op syncs in the background
     rerender();
     return op;
   }
 
-  /** @param {any} ctx @param {boolean=} keepMsg */
-  function load(ctx, keepMsg) {
+  /** @param {any} ctx @param {boolean=} keepMsg @param {(() => void)=} rerender paints the answer (the caller paints 'Laden …' synchronously) */
+  function load(ctx, keepMsg, rerender) {
     st.loading = true; if (!keepMsg) { st.err = ''; st.msg = ''; }
     var from = st.today, to = new Date(Date.parse(st.today + 'T00:00:00Z') + (LIST_DAYS - 1) * MS_PER_DAY).toISOString().slice(0, 10);
     ctx.call('api_getOutlook', from, to).then(function (/** @type {any} */ env) {
       st.loading = false;
-      if (!env || env.err) { st.err = (env && env.err && env.err.msg) || 'Laden fehlgeschlagen.'; return; }
+      if (!env || env.err) { st.err = (env && env.err && env.err.msg) || 'Laden fehlgeschlagen.'; if (rerender) rerender(); return; }
       st.days = env.data.days || [];
       st.baseRev = env.data.baseRev;
       st.today = env.data.today || st.today;
       st.enabled = env.data.enabled !== false;
-    }).catch(function () { st.loading = false; st.err = 'Keine Verbindung.'; });
+      if (rerender) rerender(); // the caller painted 'Laden …' synchronously; only this re-render shows the answer (regression 30.11.2026: without it the tab stayed empty)
+    }).catch(function () { st.loading = false; st.err = 'Keine Verbindung.'; if (rerender) rerender(); });
   }
 
   /** D143: enqueue the horizon re-plan job after a "kein Training" save. @param {any} ctx @param {() => void} rerender */
