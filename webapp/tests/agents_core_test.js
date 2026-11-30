@@ -290,6 +290,42 @@ test('executeJob: daily_plan writes one pending proposal; a retry with an existi
   assert.strictEqual(again.llmCall.calls.length, 0);
 });
 
+test('D151 regression: an unmapped_exercise warning with a mapped candidate becomes its own exercise_alias proposal (deterministic id, candidate NAME in the summary)', () => {
+  const unmapped = exercises.concat([/** @type {any} */ ({ Exercise_ID: 'EX_new_move', Name_DE: 'Seitheben Maschine', Equipment_Type: 'machine', Mapping_Status: 'unmapped', Mapping_Candidate: 'EX_lateral_raise_db', Typed_As: 'Seitheben Maschine' })]);
+  const e = env({
+    loadInput: () => input({ exercises: unmapped }),
+    llmCall: gateway(answer([
+      { exercise_id: 'EX_new_move', sets: 3, reps: '12-15', target_rir: '1' },
+      { exercise_id: 'EX_bench_press', sets: 3, reps: '6-8', target_rir: '1-2', role: 'anchor_topset' }
+    ]))
+  });
+  const r = AgentsCore.executeJob(Object.assign(queued('J1'), { Params_Json: '{"date":"2026-11-12"}' }), e);
+  assert.strictEqual(r.ok, true);
+  const plan = e.appended.find((/** @type {any} */ row) => row.Kind === 'daily_plan');
+  assert.ok(plan, 'plan row appended');
+  assert.ok(JSON.parse(plan.Validation_Json).warnings.some((/** @type {any} */ w) => w.code === 'unmapped_exercise' && w.exercise === 'EX_new_move'), 'warning stored in Validation_Json');
+  const alias = e.appended.find((/** @type {any} */ row) => row.Kind === 'exercise_alias');
+  assert.ok(alias, 'alias proposal appended next to the plan');
+  assert.strictEqual(alias.Proposal_ID, 'PR_J1_alias_EX_new_move', 'deterministic id: a retry after a lost lease finds the row');
+  assert.deepStrictEqual(JSON.parse(alias.Payload_Json).exerciseId, 'EX_new_move');
+  assert.deepStrictEqual(JSON.parse(alias.Payload_Json).candidateId, 'EX_lateral_raise_db');
+  assert.ok(/Seitheben KH/.test(alias.Summary_DE), 'the summary names the candidate, not its id: ' + alias.Summary_DE);
+});
+
+test('D151 retry path: an existing proposal re-appends its missing alias proposals from env.loadExerciseMap, without an LLM call', () => {
+  const map = AgentsCore.buildExerciseMap(exercises.concat([/** @type {any} */ ({ Exercise_ID: 'EX_new_move', Name_DE: 'Seitheben Maschine', Equipment_Type: 'machine', Mapping_Status: 'unmapped', Mapping_Candidate: 'EX_lateral_raise_db', Typed_As: 'Seitheben Maschine' })]), muscles);
+  const again = env({
+    findProposalByJob: () => ({ Proposal_ID: 'PR_J1', Validation_Json: JSON.stringify({ warnings: [{ code: 'unmapped_exercise', exercise: 'EX_new_move' }] }) }),
+    loadExerciseMap: () => map
+  });
+  const r2 = AgentsCore.executeJob(queued('J1'), again);
+  assert.strictEqual(r2.ok, true);
+  assert.strictEqual(again.appended.length, 1, 'only the alias row, no second plan row');
+  assert.strictEqual(again.appended[0].Kind, 'exercise_alias');
+  assert.strictEqual(again.appended[0].Proposal_ID, 'PR_J1_alias_EX_new_move');
+  assert.strictEqual(again.llmCall.calls.length, 0);
+});
+
 test('executeJob MIG-42: research_run and log_parse reach their cores through env.research / env.logparse; a missing env is a permanent NOT_CONFIGURED, not a throw', () => {
   const rr = Object.assign(queued('J1'), { Type: 'research_run', Params_Json: '{"runId":"RUN-2026-11"}' });
   const noEnv = AgentsCore.executeJob(rr, env({}));
