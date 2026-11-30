@@ -27,14 +27,28 @@ test('fmtDay + capOf: German label, Mo-Fr 60 / Sa-So 75', () => {
   assert.strictEqual(T.capOf('2026-11-29'), 75); // So
 });
 
-test('groupByWeek: rows grouped and sorted by Fr-Do week then date', () => {
-  const g = T.groupByWeek([
+test('groupByWeek: rows grouped and sorted by Fr-Do week then date', () => {  const g = T.groupByWeek([
     { Date: '2026-11-26', Training: 'auto' },
     { Date: '2026-11-24', Training: 'yes' },
     { Date: '2026-11-27', Training: 'no' }
   ]);
   assert.deepStrictEqual(g.map((w) => w.weekStart), ['2026-11-20', '2026-11-27']);
   assert.deepStrictEqual(g[0].rows.map((r) => r.Date), ['2026-11-24', '2026-11-26']);
+});
+
+test('expandRange: 21 days from today, stored rows overlay their date, nothing stored -> all "auto" (no dead-end list)', () => {
+  const empty = T.expandRange('2026-11-30', [], 21);
+  assert.strictEqual(empty.length, 21);
+  assert.strictEqual(empty[0].Date, '2026-11-30');
+  assert.strictEqual(empty[20].Date, '2026-12-20');
+  assert.strictEqual(empty[0].Training, 'auto');
+  const stored = [{ Date: '2026-12-01', Training: 'no', Time_Budget_Min: 45 }, { Date: '2025-01-01', Training: 'no' }]; // second row outside the range
+  const merged = T.expandRange('2026-11-30', stored, 21);
+  const dec1 = merged.find((d) => d.Date === '2026-12-01');
+  assert.strictEqual(dec1.Training, 'no');
+  assert.strictEqual(dec1.Time_Budget_Min, 45, 'stored row wins');
+  assert.ok(!merged.some((d) => d.Date === '2025-01-01'), 'rows outside the range are not generated');
+  assert.strictEqual(merged.find((d) => d.Date === '2026-12-02').Training, 'auto');
 });
 
 test('buildSavePayload: single day passes through; range expands and validates', () => {
@@ -111,6 +125,7 @@ function fakeEl() {
     TcOutlook.renderInto(ctx, root2, () => { rerenders++; });
     assert.ok(!root2.textContent.includes('Laden …'), 'the next paint shows the data, not the loading hint');
     assert.ok(root2.textContent.includes('Mo 30. Nov'), 'the day row is painted: ' + root2.textContent.slice(0, 120));
+    assert.ok(root2.textContent.includes('Di 1. Dez'), 'the generated grid shows unstored days too — an empty OutlookDays tab is not a dead end');
     console.log('ok   renderInto: a finished load re-renders (regression 30.11.2026: "Laden …" never cleared)');
     g.document = prevDoc;
   } catch (e) {

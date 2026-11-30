@@ -107,6 +107,22 @@ var TcOutlook = (function () {
   // ---- module state (survives re-render: draft pitfall) ----
   /** @type {St} */ var st = { days: [], baseRev: 0, today: '', enabled: true, loading: false, err: '', msg: '', sheet: null, gyms: null, saving: false, offerReplan: false, replanOpId: '' };
 
+  /** The list always shows the whole range (spec E-10: 21 days, grouped Fr-Do). api_getOutlook returns only STORED rows, so
+   *  the grid is generated from today and the stored rows overlay their date — without this an empty OutlookDays tab shows
+   *  "Noch keine Einträge" with nothing to tap (dead end, user report 30.11.2026).
+   * @param {string} todayIso @param {any[]} stored @param {number=} listDays @returns {any[]} */
+  function expandRange(todayIso, stored, listDays) {
+    var n = listDays || LIST_DAYS;
+    /** @type {Record<string, any>} */ var byDate = {};
+    (stored || []).forEach(function (d) { if (d && d.Date) byDate[String(d.Date).slice(0, 10)] = d; });
+    /** @type {any[]} */ var out = [];
+    for (var i = 0; i < n; i++) {
+      var iso = new Date(Date.parse(todayIso + 'T00:00:00Z') + i * MS_PER_DAY).toISOString().slice(0, 10);
+      out.push(byDate[iso] || { Date: iso, Training: 'auto' });
+    }
+    return out;
+  }
+
   /** @param {any} ctx screens ctx (call, isoToday, ...) @param {HTMLElement} root @param {() => void} rerender screens re-render */
   function renderInto(ctx, root, rerender) {
     if (!st.today) { st.today = ctx.isoToday(); load(ctx, false, rerender); }
@@ -119,7 +135,7 @@ var TcOutlook = (function () {
     if (st.msg) kids.push(h('div', { style: 'color:var(--ok);margin:6px 0;' }, st.msg));
     if (!st.enabled) kids.push(h('div', { style: 'color:var(--bad);margin:6px 0;' }, 'Ausblick ist in den Einstellungen deaktiviert.'));
     if (st.loading && !st.days.length) kids.push(h('div', null, 'Laden …'));
-    groupByWeek(st.days).forEach(function (w) {
+    groupByWeek(expandRange(st.today, st.days)).forEach(function (w) {
       kids.push(h('div', { style: 'margin:10px 0 4px;font-weight:700;color:var(--mu);' }, 'Woche ab ' + fmtDay(w.weekStart)));
       w.rows.forEach(function (d) { kids.push(rowEl(ctx, d, rerender)); });
     });
@@ -263,7 +279,7 @@ var TcOutlook = (function () {
 
   return {
     renderInto: renderInto, load: load, save: save, offerReplan: offerReplan,
-    __test: { weekOf: weekOf, fmtDay: fmtDay, capOf: capOf, groupByWeek: groupByWeek, buildSavePayload: buildSavePayload, newOpId: newOpId, _st: st }
+    __test: { weekOf: weekOf, fmtDay: fmtDay, capOf: capOf, groupByWeek: groupByWeek, expandRange: expandRange, buildSavePayload: buildSavePayload, newOpId: newOpId, _st: st }
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcOutlook;
