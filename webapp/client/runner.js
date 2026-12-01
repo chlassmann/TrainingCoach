@@ -1325,7 +1325,7 @@ var TcRunner = (function () {
     if (shown) {
       var fresh = rp.day === o.today && rp.in && rp.in.gym === gi && rp.in.bud === String(fm.bud == null ? '' : fm.bud).trim() && rp.in.type === String(fm.type == null ? '' : fm.type).trim();
       if (fresh) return { start: true, plan: shown, msg: '', replan: false };
-      return { start: false, plan: null, msg: 'Gym, Zeit oder Einheit ge\u00e4ndert \u2014 bitte \u201eNeu planen\u201c tippen.', replan: true };
+      return { start: false, plan: null, msg: 'Form passt nicht mehr zum geladenen Plan (Gym/Zeit/Einheit/Tag) \u2014 bitte \u201eNeu planen\u201c tippen.', replan: true };
     }
     var bp = o.bootPlan;
     if (bp && bp.gymId && String(bp.gymId) !== gi) return { start: false, plan: null, msg: 'Der geladene Plan ist f\u00fcr ' + gymLabel(String(bp.gymId)) + ', nicht f\u00fcr ' + gymLabel(gi) + '. Bitte \u201eNeu planen\u201c tippen.', replan: !!o.canPlan };
@@ -1753,10 +1753,10 @@ var TcRunner = (function () {
       if (!gate.ok) { ui.startMsg = gate.msg || 'Bitte zuerst „Vor dem Training“ ausfüllen.'; render(); return false; }
       var plan = o.plan || (b && b.session) || null;
       var gymId = String(o.gymId || (plan && plan.gymId) || '').trim();
-      if (plan && plan.gymId && String(plan.gymId) !== gymId) { ui.startMsg = 'Der Plan gehört zu ' + gymLabel(String(plan.gymId)) + ', nicht zu ' + gymLabel(gymId) + ' — bitte zuerst für dieses Gym neu planen.'; render(); return false; } // D168
       var budget = Number(o.timeBudgetMin || (plan && plan.timeBudgetMin));
       if (!GYM_RE.test(gymId)) { ui.startMsg = 'Bitte ein Gym angeben (Buchstaben, Ziffern, - _).'; render(); return false; }
       if (!(budget >= 10 && budget <= 240)) { ui.startMsg = 'Zeitbudget 10–240 Minuten.'; render(); return false; }
+      if (plan && plan.gymId && String(plan.gymId) !== gymId) { ui.startMsg = 'Der Plan gehört zu ' + gymLabel(String(plan.gymId)) + ', nicht zu ' + gymLabel(gymId) + ' — bitte zuerst für dieses Gym neu planen.'; render(); return false; } // D168: never start a plan of another gym
       ctx.lsSet(GYM_KEY, gymId);
       st = buildState(plan, { gymId: gymId, timeBudgetMin: Math.round(budget), date: ctx.isoToday() }, d);
       ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', nl: null };
