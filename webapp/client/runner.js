@@ -1308,6 +1308,30 @@ var TcRunner = (function () {
       types.map(function (t) { return '<option value="' + esc(t.key) + '"' + (k === t.key ? ' selected' : '') + '>' + esc(t.label) + '</option>'; }).join('') + '</select>';
   }
   /**
+   * D168: which plan may be started for the form's gym. The shown plan (ui.rp) starts only while the form still matches
+   * what was planned (gym/budget/type/day); changed inputs re-plan instead of starting a stale plan. The bootstrap plan
+   * is a fallback only when no plan was requested (offline) AND its gym matches the chosen one (or is unknown) - a plan
+   * of another gym is never started silently.
+   * @param {{form:{gym:string,bud:string,type:string}, rp:any, bootPlan:any, today:string, canPlan:boolean}} o
+   * @returns {{start:boolean, plan:any, msg:string, replan:boolean}}
+   */
+  function startPlanGate(o) {
+    var fm = o.form || { gym: '', bud: '', type: '' };
+    var gi = String(fm.gym || '').trim();
+    var rp = o.rp;
+    if (rp && rp.busy) return { start: false, plan: null, msg: 'Plan wird berechnet, einen Moment.', replan: false };
+    var shown = rp && rp.res && rp.res.plan ? rp.res.plan : null;
+    if (o.canPlan && !shown) return { start: false, plan: null, msg: 'Der Plan ist noch nicht geladen. Bitte \u201ePlan neu laden\u201c tippen.', replan: true };
+    if (shown) {
+      var fresh = rp.day === o.today && rp.in && rp.in.gym === gi && rp.in.bud === String(fm.bud == null ? '' : fm.bud).trim() && rp.in.type === String(fm.type == null ? '' : fm.type).trim();
+      if (fresh) return { start: true, plan: shown, msg: '', replan: false };
+      return { start: false, plan: null, msg: 'Gym, Zeit oder Einheit ge\u00e4ndert \u2014 bitte \u201eNeu planen\u201c tippen.', replan: true };
+    }
+    var bp = o.bootPlan;
+    if (bp && bp.gymId && String(bp.gymId) !== gi) return { start: false, plan: null, msg: 'Der geladene Plan ist f\u00fcr ' + gymLabel(String(bp.gymId)) + ', nicht f\u00fcr ' + gymLabel(gi) + '. Bitte \u201eNeu planen\u201c tippen.', replan: !!o.canPlan };
+    return { start: true, plan: bp || undefined, msg: '', replan: false };
+  }
+  /**
    * Overview list of the plan before start: a superset has no `name`/`sets` of its own (it carries `parts` + `rounds`), so it is spelled out from its parts.
    * @param {any[]} exs @returns {string}
    */
@@ -1729,6 +1753,7 @@ var TcRunner = (function () {
       if (!gate.ok) { ui.startMsg = gate.msg || 'Bitte zuerst „Vor dem Training“ ausfüllen.'; render(); return false; }
       var plan = o.plan || (b && b.session) || null;
       var gymId = String(o.gymId || (plan && plan.gymId) || '').trim();
+      if (plan && plan.gymId && String(plan.gymId) !== gymId) { ui.startMsg = 'Der Plan gehört zu ' + gymLabel(String(plan.gymId)) + ', nicht zu ' + gymLabel(gymId) + ' — bitte zuerst für dieses Gym neu planen.'; render(); return false; } // D168
       var budget = Number(o.timeBudgetMin || (plan && plan.timeBudgetMin));
       if (!GYM_RE.test(gymId)) { ui.startMsg = 'Bitte ein Gym angeben (Buchstaben, Ziffern, - _).'; render(); return false; }
       if (!(budget >= 10 && budget <= 240)) { ui.startMsg = 'Zeitbudget 10–240 Minuten.'; render(); return false; }
@@ -1788,12 +1813,11 @@ var TcRunner = (function () {
         replan(next, ui.rp.in); return;
       }
       if (act === 'start') {
-        var fm = formNow(); var gi = fm.gym, bi = fm.bud, ti = fm.type; var rp = ui.rp;
-        if (rp && rp.busy) { ui.startMsg = 'Plan wird berechnet, einen Moment.'; render(); return; }
-        if (typeof ctx.call === 'function' && !(rp && rp.res && rp.res.plan)) { ui.startMsg = 'Der Plan ist noch nicht geladen. Bitte „Plan neu laden“ tippen.'; render(); return; }
-        // the approved plan is used only while the form still matches what was planned; otherwise the bootstrap plan applies
-        var fresh = rp && rp.res && rp.res.plan && rp.day === ctx.isoToday() && rp.in.gym === gi && rp.in.bud === bi && rp.in.type === ti;
-        start({ gymId: gi, timeBudgetMin: Number(bi), plan: fresh ? rp.res.plan : undefined }); return;
+        // D168: never start a plan of another gym - a mismatched bootstrap plan is refused, the shown plan must match the form
+        var fm = formNow();
+        var g = startPlanGate({ form: fm, rp: ui.rp, bootPlan: boot() && boot().session, today: ctx.isoToday(), canPlan: typeof ctx.call === 'function' });
+        if (!g.start) { ui.startMsg = g.msg; if (g.replan) replan([]); render(); return; }
+        start({ gymId: fm.gym, timeBudgetMin: Number(fm.bud), plan: g.plan }); return;
       }
       // E-2.2: the Anweisung sheet also works on the start view (no session yet) — handle its acts before the !st guard
       if (act === 'nlopen') { ui.sheet = 'nl'; render(); return; }
@@ -1910,7 +1934,7 @@ var TcRunner = (function () {
     /** @type {(()=>void)|undefined} */ rerender: undefined,
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string}, opts?:{replan?:boolean})=>void)|undefined} */ setPlanInput: undefined,
     logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, reviewLineOf: reviewLineOf, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
-      planListHtml: planListHtml, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
+      planListHtml: planListHtml, startPlanGate: startPlanGate, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
       cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss,
       runLoadCheck: runLoadCheck, loadCheckHtml: loadCheckHtml, acceptLoadCheck: acceptLoadCheck, dismissLoadCheck: dismissLoadCheck,
       sharedDeviceAt: sharedDeviceAt, sharedDeviceHint: sharedDeviceHint, lastRows: lastRows, splitSuperset: splitSuperset,

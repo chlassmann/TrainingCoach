@@ -264,6 +264,39 @@ test('swapExercise (Alternative): unstarted only; sets stay, weights re-suggeste
   assert.strictEqual(L.swapExercise(f.st, 1, 0, { name: '  ' }, f.deps), false);
 });
 
+test('D168 startPlanGate: shown plan starts only when gym/budget/type/day match; a foreign-gym bootstrap plan is never started; offline fallback needs a matching gym', () => {
+  const plan = { gymId: 'GYM_sheraton', exercises: [{ exerciseId: 'A' }] };
+  const rp = { in: { gym: 'GYM_sheraton', bud: '45', type: 'Pull' }, day: '2026-11-30', res: { plan } };
+  const form = { gym: 'GYM_sheraton', bud: '45', type: 'Pull' };
+  let g = L.startPlanGate({ form, rp, bootPlan: null, today: '2026-11-30', canPlan: true });
+  assert.deepStrictEqual([g.start, g.plan], [true, plan], 'fresh shown plan starts');
+  g = L.startPlanGate({ form: { gym: 'GYM_gym100', bud: '45', type: 'Pull' }, rp, bootPlan: { gymId: 'GYM_sheraton', exercises: [] }, today: '2026-11-30', canPlan: true });
+  assert.strictEqual(g.start, false, 'gym switched after planning: stale plan must not start');
+  assert.ok(g.replan && g.msg.includes('Neu planen'));
+  g = L.startPlanGate({ form: { gym: 'GYM_gym100', bud: '45', type: 'Pull' }, rp: null, bootPlan: { gymId: 'GYM_sheraton', exercises: [{ exerciseId: 'X' }] }, today: '2026-11-30', canPlan: false });
+  assert.strictEqual(g.start, false, 'offline bootstrap plan of ANOTHER gym must not start (the "x-beliebiger Plan" bug)');
+  assert.ok(g.msg.includes('Sheraton'));
+  g = L.startPlanGate({ form: { gym: 'GYM_sheraton', bud: '45', type: '' }, rp: null, bootPlan: { gymId: 'GYM_sheraton', exercises: [{ exerciseId: 'X' }] }, today: '2026-11-30', canPlan: false });
+  assert.strictEqual(g.start, true, 'offline bootstrap plan of the chosen gym starts');
+  g = L.startPlanGate({ form: form, rp: null, bootPlan: null, today: '2026-11-30', canPlan: true });
+  assert.strictEqual(g.start, false, 'online without any plan: refuse + replan');
+  assert.ok(g.replan);
+});
+
+test('D169 swapExercise keeps the training concept: repRange/targetRir/reps/sets survive the alternative, only the weight is re-suggested', () => {
+  const plan = { sessionType: 'Upper', exercises: [{ exerciseId: 'INCL', name: 'Unilateral Incline Press', gymBound: true, plateStep: 2.5, repRange: { min: 8, max: 12 }, targetRir: { min: 2, max: 3 }, sets: [{ reps: 12 }, { reps: 12 }, { reps: 12 }] }] };
+  const m = mkDeps({ last: { ALT: { gym100: [{ Weight_Kg: 40, Reps: 8, RIR: 1 }] } } });
+  const st = L.buildState(plan, opts, m.deps);
+  const ex = st.exercises[0];
+  assert.ok(L.swapExercise(st, 0, 0, { name: 'Alt Press', exerciseId: 'ALT' }, m.deps));
+  assert.deepStrictEqual(ex.parts[0].repRange, { min: 8, max: 12 }); assert.deepStrictEqual(ex.parts[0].targetRir, { min: 2, max: 3 });
+  assert.deepStrictEqual(ex.repRange, { min: 8, max: 12 }); assert.deepStrictEqual(ex.targetRir, { min: 2, max: 3 });
+  assert.strictEqual(ex.rows.length, 3, 'sets stay');
+  assert.ok(ex.rows.every((/** @type {any} */ r) => r.cells[0].reps === 12), 'reps unchanged');
+  assert.strictEqual(ex.rows[0].cells[0].weightRaw, '40', 'weight re-suggested from the new exercise history');
+  assert.ok(L.targetText(ex, ex.rows[0], 0).includes('8–12 Wdh. @ RIR 2–3'), 'target line still shows the concept');
+});
+
 test('makeSuperset: two unstarted singles -> one superset (longer leads, extra rounds solo), unique group, ops validate; top-set/started refused', () => {
   const m = fresh(null);
   assert.strictEqual(L.makeSuperset(m.st, 0, 2, m.deps), null, 'bench is a top-set exercise');
@@ -612,8 +645,10 @@ asyncTests.push((async () => {
     g.click('prop', { id: 'cut:INCL:1' }); await new Promise((r) => setTimeout(r, 5));
     g.click('prop', { id: 'cut:INCL:1' }); await new Promise((r) => setTimeout(r, 5));
     assert.deepStrictEqual(g.calls[2].p.accepted, []);
-    g.fields['tcr-bud'] = '30'; g.click('start'); // budget changed after planning: plan must not be reused silently
-    assert.strictEqual(savedState(g.store).timeBudgetMin, 30); assert.strictEqual(savedState(g.store).exercises.length, 0, 'stale plan reused');
+    g.fields['tcr-bud'] = '30'; g.click('start'); await new Promise((r) => setTimeout(r, 5)); // budget changed after planning: D168 refuses the stale plan and replans
+    assert.strictEqual(g.q.filter((/** @type {any} */ x) => x.type === 'session_start').length, 0, 'stale plan started');
+    assert.strictEqual(g.calls[g.calls.length - 1].p.timeBudgetMin, 30, 'no replan with the new budget');
+    assert.ok(g.html().includes('Neu planen'), 'start message asks to replan');
     const e = replanGlue(); e.ctx.call = () => Promise.resolve({ ok: false, err: { code: 'PLAN_FAILED', msg: 'Kein Template' } });
     e.click('replan'); await new Promise((r) => setTimeout(r, 5));
     assert.ok(e.html().includes('Kein Template')); assert.ok(e.html().includes('data-act="start"'));
@@ -647,8 +682,9 @@ asyncTests.push((async () => {
     r2(); await tick(); r1(); await tick(); // newest answer first, stale one later
     assert.strictEqual(g.calls.length, 2); assert.ok(g.html().includes('Budget 50') && !g.html().includes('Budget 45'), 'stale answer must not overwrite');
     g.fields['tcr-bud'] = '50';
-    g.hold = false; g.ctx.isoToday = () => '2026-11-11'; g.click('start'); // planned on 10.11., app open on 11.11.
-    assert.strictEqual(savedState(g.store).exercises.length, 0, 'old-day plan reused');
+    g.hold = false; g.ctx.isoToday = () => '2026-11-11'; g.click('start'); await tick(); // planned on 10.11., app open on 11.11.: D168 refuses, replans for the new day
+    assert.strictEqual(g.q.filter((/** @type {any} */ x) => x.type === 'session_start').length, 0, 'old-day plan started');
+    assert.strictEqual(g.calls[g.calls.length - 1].p.date, '2026-11-11', 'replan for the new day');
     console.log('ok   ' + name);
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 })());

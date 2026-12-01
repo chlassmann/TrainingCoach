@@ -465,6 +465,32 @@ test('formCatalog: Present=no hides an exercise at that gym only; equipment neve
   assert.strictEqual(at('EX_back_squat').GYM_sheraton, false, 'barbell = no (and no rack)');
 });
 
+test('formCatalog D170: devices = linked Present=yes Equipment_ID rows of ACTIVE catalogue rows; deviceAt labels only fitting exercises (unique cable station fits all cable)', () => {
+  const equipmentCatalog = [
+    { Equipment_ID: 'EQ_lf_lat', Manufacturer: 'Life Fitness', Product_Line: '', Model: 'Lat Pulldown (Latzug)', Equipment_Type: 'machine', Movement: 'lat pulldown', Loading: 'selectorised', Unilateral: 'unknown', Primary_Muscles: 'lats', Muscles_Verified: 'FALSE', Active: 'TRUE' },
+    { Equipment_ID: 'EQ_lf_cable', Manufacturer: 'Life Fitness', Product_Line: '', Model: 'Dual Cable', Equipment_Type: 'cable', Movement: 'cable station', Loading: 'selectorised', Unilateral: 'yes', Primary_Muscles: 'general', Muscles_Verified: 'FALSE', Active: 'TRUE' },
+    { Equipment_ID: 'EQ_lf_off', Manufacturer: 'Life Fitness', Product_Line: '', Model: 'Old Lat', Equipment_Type: 'machine', Movement: 'lat pulldown', Loading: 'selectorised', Unilateral: 'unknown', Primary_Muscles: 'lats', Muscles_Verified: 'FALSE', Active: 'FALSE' },
+  ];
+  const links = [...gymEquipment,
+    { Gym_ID: 'GYM_sheraton', Generic_Name: 'Latzug', Equipment_ID: 'EQ_lf_lat', Present: 'yes' },
+    { Gym_ID: 'GYM_sheraton', Generic_Name: 'Kabelzug', Equipment_ID: 'EQ_lf_cable', Present: 'yes' },
+    { Gym_ID: 'GYM_sheraton', Generic_Name: 'Alt', Equipment_ID: 'EQ_lf_off', Present: 'yes' },       // inactive catalogue row: no device
+    { Gym_ID: 'GYM_sheraton', Generic_Name: 'Unbekannt', Equipment_ID: 'EQ_nope', Present: 'yes' },    // unknown catalogue row: no device
+    { Gym_ID: 'GYM_sheraton', Generic_Name: 'Weg', Equipment_ID: 'EQ_lf_lat', Present: 'no' },         // Present=no: no device
+  ];
+  const c = FormCore.formCatalog(formIn({ gymEquipment: links, equipmentCatalog }));
+  assert.deepStrictEqual((c.devices['GYM_sheraton'] || []).map((/** @type {any} */ d) => d.equipmentId).sort(), ['EQ_lf_cable', 'EQ_lf_lat']);
+  assert.strictEqual(c.devices['GYM_elz'], undefined, 'gym without links has no devices');
+  const at = (/** @type {string} */ id) => (c.exercises.find((e) => e.exerciseId === id) || { deviceAt: {} }).deviceAt;
+  assert.ok(String(at('EX_lat_pulldown')['GYM_sheraton'] || '').includes('Life Fitness Dual Cable'), 'the unique cable station fits the cable lat pulldown');
+  assert.strictEqual(at('EX_seated_row')['GYM_sheraton'], undefined, 'machine device must not label every machine (only phrase/word hits)');
+  assert.strictEqual(at('EX_leg_press')['GYM_sheraton'], undefined, 'lat pulldown device does not fit leg press');
+  // no equipmentCatalog in the input -> no device data (old callers unchanged)
+  const c0 = FormCore.formCatalog(formIn({}));
+  assert.deepStrictEqual(c0.devices, {});
+  assert.ok(c0.exercises.every((e) => JSON.stringify(e.deviceAt) === '{}'));
+});
+
 test('formCatalog: availableAt equals PlanCore.availability (no second copy of the rule)', () => {
   const c = FormCore.formCatalog(formIn({}));
   const cat = PlanCore.catalogue({ exercises, exerciseMuscle }, []);

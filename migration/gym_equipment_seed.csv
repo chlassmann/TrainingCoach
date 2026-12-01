@@ -24,9 +24,9 @@ GYM_sheraton,EX_hamstring_slider_handtuch,,no,Nutzer 10.11.2026: Hamstring Slide
 GYM_sheraton,Kurzhanteln bis 25 kg,,yes,Life-Fitness-Liste 10.11.2026 (Kurzhanteln bis 25 kg; keine schwereren KH genannt),user,2026-11-10,own
 GYM_sheraton,Kettlebell,,yes,Life-Fitness-Liste 10.11.2026,user,2026-11-10,own
 GYM_sheraton,BOSU,,yes,Life-Fitness-Liste 10.11.2026,user,2026-11-10,own
-GYM_sheraton,Ruderzugmaschine,,yes,Life Fitness Row (Liste 10.11.2026; Seated Row laut Log 07.10.2026),user,2026-11-10,own
-GYM_sheraton,Brustpresse,,yes,Life Fitness Chest Press (Liste 10.11.2026),user,2026-11-10,own
-GYM_sheraton,Latzug,,yes,Life Fitness Pulldown / Latzug (Liste 10.11.2026),user,2026-11-10,own
-GYM_sheraton,Beinpresse,,yes,Life Fitness Leg Press / Beinpresse (Liste 10.11.2026),user,2026-11-10,own
-GYM_sheraton,Butterfly / Butterfly reverse,,yes,Life Fitness Kombimaschine (Liste 10.11.2026; Reverse Pec Deck laut Log 07.10.2026),user,2026-11-10,own
-GYM_sheraton,Kabelzug (Dual Cable),,yes,Life Fitness Dual Cable / Functional Trainer inkl. hoher/niedriger Zug und Klimmzuggriffe (Liste 10.11.2026; Kabelzug laut Log 07.10.2026),user,2026-11-10,own
+GYM_sheraton,Ruderzugmaschine,EQ_life_fitness_seated_row_ruderzugmaschine,yes,Life Fitness Row (Liste 10.11.2026; Seated Row laut Log 07.10.2026),user,2026-11-10,own
+GYM_sheraton,Brustpresse,EQ_life_fitness_chest_press_brustpresse,yes,Life Fitness Chest Press (Liste 10.11.2026),user,2026-11-10,own
+GYM_sheraton,Latzug,EQ_life_fitness_lat_pulldown_latzug,yes,Life Fitness Pulldown / Latzug (Liste 10.11.2026),user,2026-11-10,own
+GYM_sheraton,Beinpresse,EQ_life_fitness_leg_press_beinpresse,yes,Life Fitness Leg Press / Beinpresse (Liste 10.11.2026),user,2026-11-10,own
+GYM_sheraton,Butterfly / Butterfly reverse,EQ_life_fitness_pec_fly_rear_delt_combo_butterfly,yes,Life Fitness Kombimaschine (Liste 10.11.2026; Reverse Pec Deck laut Log 07.10.2026),user,2026-11-10,own
+GYM_sheraton,Kabelzug (Dual Cable),EQ_life_fitness_dual_cable_functional_trainer,yes,Life Fitness Dual Cable / Functional Trainer inkl. hoher/niedriger Zug und Klimmzuggriffe (Liste 10.11.2026; Kabelzug laut Log 07.10.2026),user,2026-11-10,own

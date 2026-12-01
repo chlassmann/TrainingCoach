@@ -362,6 +362,23 @@ var TcScreens = (function () {
     });
   }
   /**
+   * D169: one picked exercise of the Nachtrag picker as a form row. Weight = the first set of the last session at that gym
+   * (as before); reps and RIR are inherited from the template line of type + gym (the session's concept), so changing/adding
+   * an exercise in the form does not reset Wdh/RIR to empty. Free text (no exerciseId) keeps empty reps/RIR.
+   * @param {any} cat catalogue @param {any} boot bootstrap data @param {string} type RETRO_TYPES value @param {string} gym gym id @param {{name:string, exerciseId?:string}} sel picker pick
+   * @returns {{name:string, exerciseId:string, sets:Array<{w:string,r:string,i:string}>}}
+   */
+  function pickedRetroRow(cat, boot, type, gym, sel) {
+    var P = picker();
+    var lw = sel.exerciseId ? P.lastWeights(boot, sel.exerciseId, gym) : [];
+    var lines = P.templateFor(cat, type, gym) || [];
+    /** @type {any} */ var line = null;
+    if (sel.exerciseId) lines.forEach(function (/** @type {any} */ l) { if (!line && l.exerciseId === sel.exerciseId) line = l; });
+    var reps = line && line.reps != null && line.reps !== '' ? String(line.reps) : '';
+    var rir = line && line.rir != null && line.rir >= 0 && line.rir <= 5 ? String(line.rir) : '';
+    return { name: sel.name, exerciseId: String(sel.exerciseId || ''), sets: [{ w: lw.length ? (lw[0] != null ? lw[0] : '') : '', r: reps, i: rir }] };
+  }
+  /**
    * Save gate: validate FIRST (a missing RIR is reported with the exercise name), and only a fully valid form asks about untouched plan values.
    * @param {any} f form (date, type, gym, min, exs) @param {string} today @param {Record<string,string>|null} alias @param {() => number} random
    * @returns {{ok:boolean, err:string, sessionId:string, date:string, ops:Array<{type:string, payload:any}>, confirm:string[]}}
@@ -1064,8 +1081,7 @@ var TcScreens = (function () {
       if (f.picking || !f.exs.length) {
         var box2 = h('div', { style: 'margin:8px 0;padding:8px;border:1px dashed var(--ln);border-radius:8px;' }, [h('div', { style: MUTED }, f.exs.length ? 'Übung hinzufügen' : 'Übung wählen')]);
         picker().mount(box2, { catalog: catalog, type: function () { return f.type; }, gym: function () { return retroGym(f); }, onPick: function (/** @type {any} */ sel) {
-          var lw = sel.exerciseId ? picker().lastWeights(ctx.bootstrap(), sel.exerciseId, retroGym(f)) : [];
-          f.exs.push({ name: sel.name, exerciseId: sel.exerciseId, sets: [{ w: lw.length ? lw[0] : '', r: '', i: '' }] }); f.dirty = true; f.picking = false; render();
+          f.exs.push(pickedRetroRow(catalog(), ctx.bootstrap(), f.type, retroGym(f), sel)); f.dirty = true; f.picking = false; render(); // D169: Wdh/RIR come from the template, not empty
         } });
         kids.push(box2);
       } else kids.push(h('button', { type: 'button', style: BTN + 'margin:6px 0;', onclick: function () { f.picking = true; render(); } }, 'Übung +'));
@@ -1695,7 +1711,7 @@ var TcScreens = (function () {
     /** @type {((tab:string)=>void)|undefined} */ showTab: undefined,
     /** @type {(()=>string)|undefined} */ bodyDue: undefined,
     checkBody: checkBody, // the one body check: TcShot gets it as ctx.validateBody (drift-tested against ScreensCore.validateBodyWeek)
-    __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, inboxActions: inboxActions, decisionButtons: decisionButtons, decideMessage: decideMessage, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT,
+    __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, pickedRetroRow: pickedRetroRow, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, inboxActions: inboxActions, decisionButtons: decisionButtons, decideMessage: decideMessage, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT,
       presentDe: presentDe, gymLinkRows: gymLinkRows, linkCountFor: linkCountFor } };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcScreens;

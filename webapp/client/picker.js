@@ -38,7 +38,7 @@ var TcPicker = (function () {
   }
   /**
    * @param {any} c catalogue @param {{type?:string, gym?:string, all?:boolean, q?:string}} o
-   * @returns {Array<{exerciseId:string, name:string, missing:boolean}>} exercises to show (missing = not available at the gym, only listed under "alle")
+   * @returns {Array<{exerciseId:string, name:string, missing:boolean, device:string}>} exercises to show (missing = not available at the gym, only listed under "alle"; device = D170 label of the gym's fitting manufacturer device, '' when none)
    */
   function filterExercises(c, o) {
     if (!c || !Array.isArray(c.exercises)) return [];
@@ -54,7 +54,7 @@ var TcPicker = (function () {
       }
       var hay = (String(e.name) + ' ' + String(e.exerciseId).replace(/^EX_/, '').replace(/_/g, ' ')).toLowerCase();
       return toks.every(function (t) { return hay.indexOf(t) >= 0; });
-    }).map(function (/** @type {any} */ e) { return { exerciseId: String(e.exerciseId), name: String(e.name), missing: !!(gym && e.availableAt && e.availableAt[gym] === false) }; });
+    }).map(function (/** @type {any} */ e) { return { exerciseId: String(e.exerciseId), name: String(e.name), missing: !!(gym && e.availableAt && e.availableAt[gym] === false), device: (gym && e.deviceAt && e.deviceAt[gym]) || '' }; });
   }
   /**
    * Dropdown model of the exercise picker: a placeholder, then the filtered exercises (value = exerciseId, label marks a missing gym).
@@ -62,7 +62,7 @@ var TcPicker = (function () {
    */
   function selectModel(c, o) {
     var opts = [{ value: '', label: 'Übung wählen …' }];
-    filterExercises(c, o).forEach(function (x) { opts.push({ value: x.exerciseId, label: x.name + (x.missing ? ' (nicht in diesem Gym)' : '') }); });
+    filterExercises(c, o).forEach(function (x) { opts.push({ value: x.exerciseId, label: x.name + (x.missing ? ' (nicht in diesem Gym)' : '') + (x.device ? ' \u00b7 ' + x.device : '') }); }); // D170: show the gym's manufacturer device next to the exercise
     return { options: opts };
   }
   /** Swaps item i with its neighbour (d = -1 up, +1 down) in place. @param {any[]} a @param {number} i @param {number} d @returns {boolean} true when it moved */
