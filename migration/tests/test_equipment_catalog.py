@@ -141,7 +141,7 @@ class TestMuscleMapping(unittest.TestCase):
 
     def test_matrix_seed_present(self):
         manufacturers = {r["Manufacturer"] for r in self.rows}
-        self.assertEqual(manufacturers, {"gym80", "Technogym", "Matrix", "generic"})
+        self.assertEqual(manufacturers, {"gym80", "Technogym", "Matrix", "Life Fitness", "generic"})
 
 
 if __name__ == "__main__":

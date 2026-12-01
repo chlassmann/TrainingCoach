@@ -26,7 +26,7 @@ function api_planDay(params, clientVersion) {
 /**
  * The plan-shaped sheet inputs (PlanSessions with ISO dates, Exercises, ExerciseMuscle, GymEquipment, Gyms) as header-keyed objects. One reader for
  * api_planDay, api_formCatalog and the jobs loader, so a changed row limit or date normalisation cannot drift between them.
- * @param {any} ss @param {(d: Date) => string} fmt @param {string[]=} only keys to read (default all); the others come back as [] and their tabs are not read @returns {{templates:object[], exercises:object[], exerciseMuscle:object[], gymEquipment:object[], gyms:object[], horizon:object[]}}
+ * @param {any} ss @param {(d: Date) => string} fmt @param {string[]=} only keys to read (default all); the others come back as [] and their tabs are not read @returns {{templates:object[], exercises:object[], exerciseMuscle:object[], gymEquipment:object[], gyms:object[], horizon:object[], equipmentCatalog:object[]}}
  */
 function ApiPlan_readPlanInputs_(ss, fmt, only) {
   var want = function (k) { return !only || only.indexOf(k) >= 0; };
@@ -36,6 +36,7 @@ function ApiPlan_readPlanInputs_(ss, fmt, only) {
     templates: want('templates') ? objs(opt('PlanSessions', API_PLAN_TEMPLATE_ROWS)).map(function (r) { r.Date = Rules.isoDateCell(r.Date, fmt); return r; }) : [],
     exercises: want('exercises') ? objs(opt('Exercises', API_PLAN_CATALOGUE_ROWS)) : [], exerciseMuscle: want('exerciseMuscle') ? objs(opt('ExerciseMuscle', API_PLAN_MUSCLE_ROWS)) : [],
     gymEquipment: want('gymEquipment') ? objs(opt('GymEquipment', 500)) : [], gyms: want('gyms') ? objs(opt('Gyms', 50)) : [],
+    equipmentCatalog: want('equipmentCatalog') ? objs(opt('EquipmentCatalog', 2000)) : [], // D170: device labels for the form catalogue (api_formCatalog)
     // HorizonTargets (D103): Week_Start as ISO text; a missing tab means no horizon (PlanCore falls back to the template and warns)
     horizon: want('horizon') ? objs(opt('HorizonTargets', API_PLAN_HORIZON_ROWS)).filter(function (r) { try { r.Week_Start = Rules.isoDateCell(r.Week_Start, fmt); return true; } catch (e) { return false; } }) : [] // a row with a blank/text date is skipped, never aborts the read
   };

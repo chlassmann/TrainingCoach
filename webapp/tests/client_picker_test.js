@@ -39,6 +39,18 @@ const DEVS = [
   { equipmentId: 'EQ_matrix_leg', manufacturer: 'Matrix', model: 'VS-S01 Leg Extension', movement: 'leg extension', primaryMuscles: 'quads', musclesVerified: false },
 ];
 
+test('D170 selectModel/filterExercises: the gym\u2019s manufacturer device label is appended to the option (mapped pick, not free text)', () => {
+  const c = { sessionTypes: [{ key: 'pull' }], exercises: [
+    { exerciseId: 'EX_lat_covers', name: 'Lat Covers', sessionTypes: ['pull'], availableAt: { GYM_sheraton: true }, deviceAt: { GYM_sheraton: 'Life Fitness Lat Pulldown (Latzug)' } },
+    { exerciseId: 'EX_row', name: 'Rudern', sessionTypes: ['pull'], availableAt: { GYM_sheraton: true }, deviceAt: {} },
+  ] };
+  const m = P.selectModel(c, { type: 'Pull', gym: 'GYM_sheraton' });
+  assert.strictEqual(m.options[1].label, 'Lat Covers \u00b7 Life Fitness Lat Pulldown (Latzug)');
+  assert.strictEqual(m.options[2].label, 'Rudern', 'no device -> plain label');
+  assert.strictEqual(P.filterExercises(c, { type: 'Pull', gym: 'GYM_sheraton' })[0].device, 'Life Fitness Lat Pulldown (Latzug)');
+  assert.strictEqual(P.filterExercises(c, { type: 'Pull', gym: 'GYM_other' })[0].device, '', 'other gym: no label');
+});
+
 test('E-9 deviceLabel: manufacturer + leading model number ("gym80 3001"), fallback to the id', () => {
   assert.strictEqual(P.deviceLabel(DEVS[0]), 'gym80 3001');
   assert.strictEqual(P.deviceLabel(DEVS[2]), 'Technogym Chest');
@@ -125,6 +137,12 @@ test('lastWeights and prefillRetro: sets from template, reps prefilled, weight f
   const gen = S.__test.prefillRetro(cat, boot, 'Pull', 'GYM_b');
   assert.deepStrictEqual(gen?.[0].sets.map((/** @type {any} */ s) => s.w), ['', '']);
   assert.strictEqual(S.__test.prefillRetro(cat, boot, 'Push', 'GYM_a'), null);
+});
+test('D169 pickedRetroRow: a picked exercise inherits reps/RIR from the template line (concept is not reset); free text stays empty', () => {
+  const cat2 = Object.assign({}, cat, { templates: { 'pull|GYM_a': [{ exerciseId: 'EX_row', name: 'Rudern', sets: 3, reps: 8, rir: 2 }], 'pull|': [{ exerciseId: 'EX_lat', name: 'Latzug', sets: 2, reps: 10 }] } });
+  assert.deepStrictEqual(S.__test.pickedRetroRow(cat2, boot, 'Pull', 'GYM_a', { name: 'Rudern', exerciseId: 'EX_row' }).sets[0], { w: '62,5', r: '8', i: '2' }, 'weight from last session, reps+RIR from the template');
+  assert.deepStrictEqual(S.__test.pickedRetroRow(cat2, boot, 'Pull', 'GYM_b', { name: 'Latzug', exerciseId: 'EX_lat' }).sets[0], { w: '', r: '10', i: '' }, 'generic table: reps from template, no history weight');
+  assert.deepStrictEqual(S.__test.pickedRetroRow(cat2, boot, 'Pull', 'GYM_a', { name: 'Eigenes Ding', exerciseId: '' }).sets[0], { w: '', r: '', i: '' }, 'free text: nothing invented');
 });
 test('Satz +: copies weight, reps and RIR; empty start when none', () => {
   assert.deepStrictEqual(S.__test.nextRetroSet({ w: '60', r: '8', i: '2' }), { w: '60', r: '8', i: '2' });

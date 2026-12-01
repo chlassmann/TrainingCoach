@@ -143,7 +143,7 @@
     },
     {
       "id": "nextLoad-003",
-      "description": "Multi-joint 12/12/12 but last set at RIR 0 (below target 1-2) -> not 'at target RIR' -> hold",
+      "description": "Multi-joint 12/12/12 but last set at RIR 0 (below target 1-2) -> not 'at target RIR' -> hold (seeded loadcheck.rir_margin=1: RIR 0 is within the margin, still hold)",
       "input": {
         "lastSets": [
           {
@@ -194,7 +194,8 @@
         },
         "params": {
           "rir.multi.min": 1,
-          "rir.multi.max": 2
+          "rir.multi.max": 2,
+          "loadcheck.rir_margin": 1
         }
       },
       "expected": {
@@ -822,7 +823,7 @@
     },
     {
       "id": "nextLoad-D110-b",
-      "description": "Multi-joint 12/12/12, RIR missing in one set, RIR 0 in another -> hold (a known RIR below target still blocks)",
+      "description": "Multi-joint 12/12/12, RIR missing in one set, RIR 0 in another -> hold (a known RIR below target still blocks) (seeded loadcheck.rir_margin=1: RIR 0 is within the margin, still hold)",
       "input": {
         "lastSets": [
           {
@@ -873,7 +874,8 @@
         },
         "params": {
           "rir.multi.min": 1,
-          "rir.multi.max": 2
+          "rir.multi.max": 2,
+          "loadcheck.rir_margin": 1
         }
       },
       "expected": {
@@ -883,6 +885,244 @@
       "source": "D110 (15.11.2026, runner bug report): a set without a logged RIR (legacy history) is not evidence against progression; RIR below target still blocks.",
       "status": "reviewed",
       "reviewed": "agent-decided D110, user check pending"
+    },
+    {
+      "id": "nextLoad-D167-a",
+      "description": "D167 learning: KH lateral raise 8/8/7 reps at range 10-15 (below the lower bound), RIR 0 -> one plate step DOWN, reps from bottom (not the same load again)",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S1",
+            "Weight_Raw": "10",
+            "Weight_Kg": 10,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 0,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2",
+            "Weight_Raw": "10",
+            "Weight_Kg": 10,
+            "Weight_Parse": "ok",
+            "Reps": 8,
+            "RIR": 0,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S3",
+            "Weight_Raw": "10",
+            "Weight_Kg": 10,
+            "Weight_Parse": "ok",
+            "Reps": 7,
+            "RIR": 0,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 10,
+          "max": 15
+        },
+        "targetRir": {
+          "min": 2,
+          "max": 3
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "loadcheck.rir_margin": 1,
+          "inc.assisted": 2.5
+        }
+      },
+      "expected": {
+        "weight": 7.5,
+        "repTarget": 10,
+        "basis": "too_heavy"
+      },
+      "source": "user report (D167): weight too high last week was suggested again unchanged; a clear miss must reduce the load",
+      "status": "reviewed",
+      "reviewed": "user request 28.11.2026 (D167)"
+    },
+    {
+      "id": "nextLoad-D167-b",
+      "description": "D167 learning: reps at the top but RIR 0 against target 2-3 (below min - margin 1) -> one plate step down",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S1",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 2,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S3",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 0,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 2,
+          "max": 3
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "loadcheck.rir_margin": 1,
+          "inc.assisted": 2.5
+        }
+      },
+      "expected": {
+        "weight": 57.5,
+        "repTarget": 8,
+        "basis": "too_heavy"
+      },
+      "source": "user report (D167); threshold mirrors loadCheck too-heavy (D132) with the same margin param",
+      "status": "reviewed",
+      "reviewed": "user request 28.11.2026 (D167)"
+    },
+    {
+      "id": "nextLoad-D167-c",
+      "description": "D167 learning, assisted: -20 kg with reps 6 below range min 8 -> MORE assistance (-22.5), not a plate step",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S1",
+            "Weight_Raw": "-20",
+            "Weight_Kg": -20,
+            "Weight_Parse": "negative",
+            "Reps": 6,
+            "RIR": 0,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2",
+            "Weight_Raw": "-20",
+            "Weight_Kg": -20,
+            "Weight_Parse": "negative",
+            "Reps": 6,
+            "RIR": 0,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 1,
+          "max": 2
+        },
+        "plateStep": 5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "loadcheck.rir_margin": 1,
+          "inc.assisted": 2.5
+        }
+      },
+      "expected": {
+        "weight": -22.5,
+        "repTarget": 8,
+        "basis": "too_heavy"
+      },
+      "source": "user report (D167) + D66 (assisted exercises move by inc.assisted, never by plate step)",
+      "status": "reviewed",
+      "reviewed": "user request 28.11.2026 (D167)"
+    },
+    {
+      "id": "nextLoad-D167-d",
+      "description": "D167 guard: RIR 0 at target min 1 with margin 1 is within the margin and reps in range -> hold (no reduction for a borderline set)",
+      "input": {
+        "lastSets": [
+          {
+            "Set_ID": "S1",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 1,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          },
+          {
+            "Set_ID": "S2",
+            "Weight_Raw": "60",
+            "Weight_Kg": 60,
+            "Weight_Parse": "ok",
+            "Reps": 12,
+            "RIR": 0,
+            "Role": "work",
+            "New_Device": false,
+            "Deviation": false
+          }
+        ],
+        "repRange": {
+          "min": 8,
+          "max": 12
+        },
+        "targetRir": {
+          "min": 1,
+          "max": 2
+        },
+        "plateStep": 2.5,
+        "flags": {
+          "painMode": false
+        },
+        "params": {
+          "loadcheck.rir_margin": 1,
+          "inc.assisted": 2.5
+        }
+      },
+      "expected": {
+        "weight": 60,
+        "repTarget": 12,
+        "basis": "hold"
+      },
+      "source": "D110/D132 margin semantics: only a clear miss reduces",
+      "status": "reviewed",
+      "reviewed": "user request 28.11.2026 (D167)"
     }
   ]
 }

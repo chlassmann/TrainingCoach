@@ -16,9 +16,24 @@
  *    unknown equipment stays available.
  *  - templates: PlanCore.pickTemplate per type and gym (gym-specific, else generic, else another gym's table), lines with availableAt[gym]===false
  *    dropped, a repeated exerciseId kept once (sets summed). Key "<type>|" = generic table only (omitted when none exists). reps = Rep_Min.
+ *  - D170 devices: `devices` = per gym the linked Present=yes devices (GymEquipment.Equipment_ID joined to ACTIVE EquipmentCatalog rows),
+ *    label = "Manufacturer Model". Each exercise also carries `deviceAt[gymId]` = the labels of the gym's devices that fit it
+ *    (same Equipment_Type AND a model/movement word hits the exercise id/name), so the picker can show e.g. "Lat Pulldown (covers) · Life Fitness Lat Pulldown (Latzug)".
+ *    Without `equipmentCatalog` in the input no device data is emitted (old callers/tests unchanged).
  */
 var FormCore = (function () {
   var LABELS = { pull: 'Pull', push: 'Push', legsa: 'Legs A', upper: 'Upper', fullbody: 'Full Body', other: 'Andere' };
+
+  /** @returns {any} same pattern as plan(): the global DevicesCore in Apps Script, the module under Node */
+  function devices() {
+    // @ts-ignore DevicesCore is a global of another .gs file
+    // eslint-disable-next-line no-undef
+    if (typeof DevicesCore !== 'undefined') return DevicesCore;
+    var g = /** @type {any} */ (globalThis).DevicesCore;
+    if (g) return g;
+    if (typeof require === 'function') return require('./devices_core.js');
+    throw new Error('FormCore: DevicesCore missing');
+  }
 
   /** @returns {any} */
   function plan() {
@@ -33,8 +48,8 @@ var FormCore = (function () {
   }
 
   /**
-   * @param {{exercises:any[], exerciseMuscle:any[], gymEquipment:any[], gyms:any[], templates:any[]}} input sheet rows as objects by header
-   * @returns {{gyms:Array<{gymId:string,name:string}>, sessionTypes:Array<{key:string,label:string}>, exercises:any[], templates:Record<string,any[]>, typeAliases:Record<string,string>, weekdaySplit:Record<string,string>}}
+   * @param {{exercises:any[], exerciseMuscle:any[], gymEquipment:any[], gyms:any[], templates:any[], equipmentCatalog?:any[]}} input sheet rows as objects by header
+   * @returns {{gyms:Array<{gymId:string,name:string}>, sessionTypes:Array<{key:string,label:string}>, exercises:any[], templates:Record<string,any[]>, typeAliases:Record<string,string>, weekdaySplit:Record<string,string>, devices:Record<string,any[]>}}
    */
   function formCatalog(input) {
     var P = plan();
@@ -63,12 +78,57 @@ var FormCore = (function () {
       if (e) e.direct.forEach(function (/** @type {string} */ m) { muscles[k][m] = true; });
     });
 
+    // --- D170: gym devices (linked Present=yes, known ACTIVE catalogue rows) and the per-exercise device labels ---
+    /** @type {any} */ var D = null;
+    try { D = devices(); } catch { D = null; }
+    /** @type {Record<string, any>} */ var catById = {};
+    (input.equipmentCatalog || []).forEach(function (/** @type {any} */ r) {
+      if (r && r.Equipment_ID && D && D.truthy(r.Active)) catById[String(r.Equipment_ID)] = D.catalogView(r);
+    });
+    /** @type {Record<string, any[]>} */ var devicesByGym = {};
+    gymEq.forEach(function (/** @type {any} */ r) {
+      var eq = String(r.Equipment_ID || '');
+      if (!eq || !D || String(r.Present || '').toLowerCase() !== 'yes') return;
+      if (!String(r.Gym_ID || '') || !catById[eq]) return;
+      var c = catById[eq];
+      var label = (String(c.manufacturer || '') + ' ' + String(c.model || '')).trim();
+      (devicesByGym[String(r.Gym_ID)] = devicesByGym[String(r.Gym_ID)] || []).push({ equipmentId: eq, label: label, equipmentType: String(c.equipmentType || '').toLowerCase(), movement: String(c.movement || ''), model: String(c.model || '') });
+    });
+    /** wrapped, normalized word hay of an exercise: id + canonical + DE name, words len>3 plural-s stripped. @param {any} e @returns {string} */
+    function exHayOf(e) {
+      return ' ' + String(e.id + ' ' + e.canon + ' ' + e.name).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').map(function (/** @type {string} */ x) { return x.length > 3 ? x.replace(/s$/, '') : x; }).join(' ') + ' ';
+    }
+    /** A device fits an exercise when its movement phrase (or a long model word) hits the exercise id/name. @param {any} e @param {any} d @returns {boolean} */
+    function devHitsEx(e, d) {
+      var exHay = exHayOf(e);
+      var mv = String(d.movement || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      if (mv) {
+        var phrase = ' ' + mv.split(' ').filter(function (/** @type {string} */ w) { return w.length > 2; }).map(function (/** @type {string} */ w) { return w.replace(/s$/, ''); }).join(' ') + ' ';
+        if (exHay.indexOf(phrase) >= 0) return true;
+      }
+      return String(d.model || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ')
+        .some(function (/** @type {string} */ w) { return w.length > 5 && exHay.indexOf(' ' + w.replace(/s$/, '') + ' ') >= 0; });
+    }
+    /** @param {any} e @returns {Record<string,string>} gymId -> joined device labels (a unique device of the exercise's type at the gym fits every exercise of that type) */
+    function deviceAtOf(e) {
+      /** @type {Record<string, string>} */ var out = {};
+      var t = String(e.eqType || '').toLowerCase();
+      Object.keys(devicesByGym).forEach(function (g) {
+        var sameType = devicesByGym[g].filter(function (/** @type {any} */ d) { return d.equipmentType === t; });
+        if (!sameType.length) return;
+        var hits = sameType.filter(function (/** @type {any} */ d) { return devHitsEx(e, d); });
+        if (!hits.length && sameType.length === 1 && t === 'cable') hits = sameType; // the only cable station at the gym serves every cable exercise (machines are specific)
+        if (hits.length) out[g] = hits.map(function (/** @type {any} */ d) { return d.label; }).join(' · ');
+      });
+      return out;
+    }
+
     var exercises = Object.keys(cat).map(function (id) {
       var e = cat[id];
       var types = keys.filter(function (k) { return inTpl[k][id] || e.direct.some(function (/** @type {string} */ m) { return muscles[k][m]; }); });
       /** @type {Record<string, boolean>} */ var at = {};
       gyms.forEach(function (/** @type {any} */ g) { at[String(g.Gym_ID)] = P.availability(e, g, gymEq).ok; });
-      return { exerciseId: id, name: String(e.name || e.canon || id), sessionTypes: types, availableAt: at };
+      return { exerciseId: id, name: String(e.name || e.canon || id), sessionTypes: types, availableAt: at, deviceAt: deviceAtOf(e) };
     }).sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0; });
     /** @type {Record<string, any>} */ var byId = {};
     exercises.forEach(function (x) { byId[x.exerciseId] = x; });
@@ -101,7 +161,7 @@ var FormCore = (function () {
 
     // copies, so a client can never mutate PlanCore's tables; no `|| {}`: an older PlanCore must fail loudly (Api_forms.gs reports BUNDLE_STALE before)
     var typeAliases = Object.assign({}, P.ALIAS), weekdaySplit = Object.assign({}, P.WEEKDAY_SPLIT);
-    return { gyms: gyms.map(function (/** @type {any} */ g) { return { gymId: String(g.Gym_ID), name: String(g.Name || g.Gym_ID) }; }), sessionTypes: sessionTypes, exercises: exercises, templates: templates, typeAliases: typeAliases, weekdaySplit: weekdaySplit };
+    return { gyms: gyms.map(function (/** @type {any} */ g) { return { gymId: String(g.Gym_ID), name: String(g.Name || g.Gym_ID) }; }), sessionTypes: sessionTypes, exercises: exercises, templates: templates, typeAliases: typeAliases, weekdaySplit: weekdaySplit, devices: devicesByGym };
   }
 
   return { formCatalog: formCatalog };

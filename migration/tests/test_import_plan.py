@@ -232,7 +232,18 @@ class TestSheratonEquipmentSeed(unittest.TestCase):
         # one row per machine (finding 7): the old log-sourced twins (Seated-Row-Maschine, Reverse Pec Deck, Kabelzug) are folded into the Life Fitness rows
         for twin in ("Seated-Row-Maschine", "Reverse Pec Deck", "Kabelzug", "Dual Cable", "Chest Press", "Pulldown", "Leg Press"):
             self.assertNotIn(twin, by, twin)
-        self.assertTrue(all(r["Source"] in ("user", "log") and r["Equipment_ID"] == "" for r in self.rows()))
+        self.assertTrue(all(r["Source"] in ("user", "log") for r in self.rows()))
+        # D170: the six Life Fitness machines of the Sheraton carry their Equipment_ID (catalog_lifefitness.csv), everything else stays generic
+        linked = {r["Generic_Name"]: r["Equipment_ID"] for r in self.rows() if r["Equipment_ID"]}
+        self.assertEqual(set(linked), {"Ruderzugmaschine", "Brustpresse", "Latzug", "Beinpresse", "Butterfly / Butterfly reverse", "Kabelzug (Dual Cable)"})
+        self.assertTrue(all(v.startswith("EQ_life_fitness_") for v in linked.values()), linked)
+        cat_file = ROOT / "migration" / "out" / "EquipmentCatalog.csv"
+        cat_ids = set()
+        if cat_file.exists():
+            with cat_file.open(encoding="utf-8", newline="") as fh:
+                cat_ids = {r["Equipment_ID"] for r in csv.DictReader(fh)}
+        if cat_ids:
+            self.assertTrue(set(linked.values()) <= cat_ids, "every linked Equipment_ID must exist in the EquipmentCatalog")
         ids = [r["Gym_Item_ID"] for r in ih.gym_equipment_rows()]
         self.assertEqual(len(ids), len(set(ids)))
 
