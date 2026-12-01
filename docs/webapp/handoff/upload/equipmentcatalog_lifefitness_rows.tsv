@@ -1,0 +1,7 @@
+Equipment_ID	Manufacturer	Product_Line	Model	Equipment_Type	Loading	Unilateral	Primary_Muscles	Movement	Muscles_Verified	Source_URL	Seed_Source	Active	Rev
+EQ_life_fitness_lat_pulldown_latzug	Life Fitness		Lat Pulldown (Latzug)	machine	selectorised	unknown	lats	lat pulldown	FALSE		catalog_lifefitness.csv	TRUE	1
+EQ_life_fitness_seated_row_ruderzugmaschine	Life Fitness		Seated Row (Ruderzugmaschine)	machine	selectorised	unknown	back	seated row	FALSE		catalog_lifefitness.csv	TRUE	1
+EQ_life_fitness_chest_press_brustpresse	Life Fitness		Chest Press (Brustpresse)	machine	selectorised	unknown	chest	chest press	FALSE		catalog_lifefitness.csv	TRUE	1
+EQ_life_fitness_leg_press_beinpresse	Life Fitness		Leg Press (Beinpresse)	machine	selectorised	unknown	quads, glutes	leg press	FALSE		catalog_lifefitness.csv	TRUE	1
+EQ_life_fitness_pec_fly_rear_delt_combo_butterfly	Life Fitness		Pec Fly / Rear Delt Combo (Butterfly)	machine	selectorised	unknown	chest, rear delts	fly	FALSE		catalog_lifefitness.csv	TRUE	1
+EQ_life_fitness_dual_cable_functional_trainer	Life Fitness		Dual Cable / Functional Trainer	cable	selectorised	yes	general	cable station	FALSE		catalog_lifefitness.csv	TRUE	1

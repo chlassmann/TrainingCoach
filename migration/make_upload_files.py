@@ -53,8 +53,31 @@ def config_phase_e():
     return "Key\tValue\tType\tDescription\n" + "".join("\t".join(r) + "\n" for r in rows)
 
 
+def equipmentcatalog_lifefitness_rows():
+    """D170: the six Life Fitness rows of the EquipmentCatalog tab, full column set A-N in tabs.json header order (Equipment_ID,
+    Manufacturer, ..., Active, Rev), derived from out/EquipmentCatalog.csv — paste as NEW rows at the END of the EquipmentCatalog
+    tab (the import never creates or extends the live sheet)."""
+    rows = list(csv.reader(open(OUT / "EquipmentCatalog.csv", encoding="utf-8", newline="")))
+    header, data = rows[0], [r for r in rows[1:] if r and r[0].startswith("EQ_life_fitness_")]
+    if len(data) != 6:
+        raise ValueError("expected 6 EQ_life_fitness_ rows in out/EquipmentCatalog.csv, got %d" % len(data))
+    return "".join("\t".join(r) + "\n" for r in [header] + data)
+
+
+def gymequipment_equipment_id_links():
+    """D170: Gym_Item_ID -> Equipment_ID for every linked GymEquipment row (the six Sheraton Life Fitness rows) — set column C
+    (Equipment_ID) of the existing GymEquipment rows per Gym_Item_ID; the import never updates existing rows."""
+    rows = list(csv.DictReader(open(OUT / "GymEquipment.csv", encoding="utf-8", newline="")))
+    linked = [r for r in rows if r["Equipment_ID"]]
+    if not linked or not all(r["Gym_ID"] == "GYM_sheraton" and r["Equipment_ID"].startswith("EQ_life_fitness_") for r in linked):
+        raise ValueError("linked GymEquipment rows must be exactly the Sheraton Life Fitness links")
+    return "Gym_Item_ID\tEquipment_ID\n" + "".join("%s\t%s\n" % (r["Gym_Item_ID"], r["Equipment_ID"]) for r in linked)
+
+
 FILES = {"exercises_movement_pattern.tsv": exercises_movement_pattern, "plansessions_cue.tsv": plansessions_cue,
-         "bodymetrics_headers_Q1.tsv": bodymetrics_headers, "config_phase_e.tsv": config_phase_e}
+         "bodymetrics_headers_Q1.tsv": bodymetrics_headers, "config_phase_e.tsv": config_phase_e,
+         "equipmentcatalog_lifefitness_rows.tsv": equipmentcatalog_lifefitness_rows,
+         "gymequipment_equipment_id_links.tsv": gymequipment_equipment_id_links}
 
 if __name__ == "__main__":
     UPLOAD.mkdir(parents=True, exist_ok=True)
