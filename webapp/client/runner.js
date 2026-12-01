@@ -1244,7 +1244,7 @@ var TcRunner = (function () {
     if (shDev && st) { var shHint = sharedDeviceHint(deps.boot, ex.parts[0].exerciseId, st.gymId); if (shHint) h += '<div class="mu">' + esc(shHint) + '</div>'; } // E-9 spec step 5
     if (ex.cue && ex.kind !== 'superset') h += '<div class="cue">' + esc(ex.cue) + '</div>'; // D114: the training cue is what the runner shows; the internal note stays collapsed; a superset's cue is per part (D162)
     if (ex.note) h += '<details class="inote"><summary>Interne Notiz</summary>' + esc(ex.note) + '</details>';
-    if (ex.unmapped) h += '<div class="mu" style="color:var(--amber)">nicht zugeordnet: zählt noch nicht zum Wochenvolumen</div>';
+    if (ex.unmapped) h += '<div class="mu" style="color:var(--amber)">nicht zugeordnet: zählt noch nicht zum Wochenvolumen <button data-act="map" data-ex="' + exIdx + '">Zuordnen</button></div>'; // D171: reopen the mapping sheet after "Später"
     if (ex.kind === 'single' && ex.parts[0].gymBound) {
       var nd = ex.parts[0].newDevice;
       if (nd) h += '<div class="mu">Neues Gerät: Sätze zählen als Kalibrierung, nicht für Progression.</div>';
@@ -1487,6 +1487,28 @@ var TcRunner = (function () {
       var b = ctx.bootstrap && ctx.bootstrap();
       if (b) return b;
       try { var raw = ctx.lsGet(BOOT_KEY); var e = raw && JSON.parse(raw); return e && e.data ? e.data : null; } catch { return null; }
+    }
+    /** D171: the "Übung zuordnen" sheet, one instance per page (TcExMap). @type {any} */
+    var exMapUi = null;
+    /** @returns {any} the sheet, or null when the module is missing (old bundle) */
+    function mapSheet() {
+      if (exMapUi) return exMapUi;
+      var t = /** @type {any} */ (g).TcExMap;
+      if (!t || typeof t.create !== 'function') return null;
+      exMapUi = t.create({ doc: g.document, call: ctx.call });
+      return exMapUi;
+    }
+    /** Opens the mapping sheet for an exercise the catalogue does not know. Nothing is persisted here: the alias row on the server is the
+     *  truth, so a dismissed popup stays fixable (this card and the Woche hint reopen it). @param {Exercise} ex @param {Deps} d */
+    function openMap(ex, d) {
+      var sheet = mapSheet();
+      if (!sheet || !ex) return;
+      sheet.open(ex.name, { onDone: function (/** @type {string} */ msg, /** @type {string} */ targetId) {
+        ex.unmapped = false; // the logged names keep their typed text; the alias row makes them count from now on
+        var alias = d && d.boot && d.boot.exerciseAlias;
+        if (alias && targetId) { try { alias[String(ex.name || '').toLowerCase()] = targetId; } catch { /* frozen bootstrap: the next one carries the alias */ } }
+        render();
+      } });
     }
     /** E-9 Wave 2: deviceCtx of the session gym (links + exerciseDevices + deviceLast), fetched once per gym per page. */
     /** @type {any} */ var devCtx = null;
@@ -1873,6 +1895,7 @@ var TcRunner = (function () {
       if (act === 'tadd') { addRest(st, Date.now(), 30); save(); tickTimer(); return; }
       if (act === 'tskip') { st.timerEnd = 0; save(); tickTimer(); return; }
       if (act === 'addex') { ui.sheet = 'add'; ui.addMsg = ''; ui.draft = { nn: '', ns: '', nt: '' }; ui.pickId = ''; ui.pickName = ''; render(); return; }
+      if (act === 'map') { var me = st && st.exercises[Number(t.dataset.ex)]; if (me) openMap(me, d); return; }
       if (act === 'sug') { var nn = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-nn')); if (nn) { nn.value = t.dataset.name; var sg = root.querySelector('#tcr-sugs'); if (sg) sg.innerHTML = sugsHtml(nn.value, d.boot); } return; }
       if (act === 'nsets') { var ns = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-ns')); if (ns) ns.value = String(Math.max(1, Math.min(10, (Number(ns.value) || 3) + Number(t.dataset.d)))); return; }
       if (act === 'doadd') {
@@ -1880,7 +1903,7 @@ var TcRunner = (function () {
         var gt = gateTexts([dn, dt], ctx.checkText);
         if (gt.blocked) { ui.sheet = 'add'; ui.addMsg = gt.lines.join(' '); ui.draft = { nn: dn, ns: ds, nt: dt }; render(); return; }
         var made = addExercise(st, { name: dn, sets: Number(ds), note: dt, exerciseId: ui.pickName === dn.trim() ? ui.pickId : '' }, d);
-        if (made) { ui.sheet = ''; ui.addMsg = ''; save(); render(); }
+        if (made) { ui.sheet = ''; ui.addMsg = ''; save(); render(); if (made.unmapped) openMap(made, d); } // D171: a name the catalogue does not know gets its mapping popup right away
         return;
       }
       if (act === 'rpe') { ui.rpe = Number(t.dataset.v); render(); return; }

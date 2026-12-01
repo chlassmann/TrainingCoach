@@ -317,7 +317,7 @@ test('Api_proposals.gs: guarded public endpoint, validates input, one lock, Prop
   assert.ok(dec.indexOf("ApiJobs_writeRow_(ss, 'Proposals'") > dec.indexOf('ApiProp_upsert_(') && dec.indexOf("ApiJobs_writeRow_(ss, 'Proposals'") > dec.indexOf("ApiJobs_appendRow_(ss, 'ChangeLog'"), 'status last');
   assert.ok(dec.indexOf('Api_bumpVersion_()') > dec.indexOf('});'), 'bump outside the lock');
   assert.ok(!/ApiJobs_enqueue_|LlmCore|UrlFetch/.test(src.replace(/^\s*\/\/.*$/gm, '')), 'no gateway/enqueue inside the decide path');
-  assert.strictEqual((src.match(/^function (?!ApiProp_|api_decideProposal|api_assignExercise|api_exerciseOptions|api_createExercise)/gm) || []).length, 0, 'only ApiProp_ helpers + the public endpoints (shared global scope)');
+  assert.strictEqual((src.match(/^function (?!ApiProp_|api_decideProposal|api_assignExercise|api_exerciseOptions|api_createExercise|api_aliasExercise)/gm) || []).length, 0, 'only ApiProp_ helpers + the public endpoints (shared global scope)');
 });
 
 test('D159: the planner payload shape ({plan:{sessions:[...]}}) is accepted and offers accept (user report 28.11.2026: plan OK but only Verwerfen)', () => {

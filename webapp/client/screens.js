@@ -660,15 +660,29 @@ var TcScreens = (function () {
       ]);
     }
 
-    /** @param {any} d Woche data @returns {HTMLElement|null} D19 hint */
+    /** @param {any} d Woche data @returns {HTMLElement|null} D19 hint, D171: each name opens the mapping sheet */
     function unmappedHint(d) {
       if (!d || !d.unmappedCount) return null;
       var n = d.unmappedCount;
-      var names = (d.unmapped || []).slice(0, 5).map(function (/** @type {any} */ u) { return typeof u === 'string' ? u : (u && (u.text || u.exerciseRef)) || ''; }).filter(Boolean).join(', ');
+      var list = (d.unmapped || []).slice(0, 5).map(function (/** @type {any} */ u) { return typeof u === 'string' ? u : (u && (u.text || u.exerciseRef)) || ''; }).filter(Boolean);
       return h('div', { style: 'background:var(--amber-bg);border-radius:8px;padding:10px 12px;margin:0 0 10px;', role: 'status' }, [
         n + (n === 1 ? ' Übung ist nicht zugeordnet und zählt noch nicht.' : ' Übungen sind nicht zugeordnet und zählen noch nicht.'),
-        names ? h('div', { style: MUTED }, names) : null,
+        list.length ? h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px;' }, list.map(function (/** @type {string} */ nm) {
+          return h('button', { type: 'button', style: BTN, 'aria-label': 'Zuordnen: ' + nm, onclick: function () { openMapName(nm); } }, nm);
+        })) : null,
+        list.length ? h('div', { style: MUTED }, 'Tippen öffnet die Zuordnung: Katalogübung wählen oder neu anlegen mit Muskelgruppen.') : null,
+        n > list.length ? h('div', { style: MUTED }, '… und ' + (n - list.length) + ' weitere') : null,
       ]);
+    }
+
+    /** D171: the mapping sheet for a name that was logged earlier (TcExMap owns the DOM and the two server calls). One instance per page. @type {any} */
+    var exMapUi = null;
+    /** @param {string} name */
+    function openMapName(name) {
+      var t = /** @type {any} */ (globalThis).TcExMap;
+      if (!t || typeof t.create !== 'function') { st.decideLast = 'Zuordnen ist in dieser Version nicht verfügbar.'; render(); return; }
+      if (!exMapUi) exMapUi = t.create({ doc: /** @type {any} */ (globalThis).document, call: ctx.call });
+      exMapUi.open(name, { onDone: function (/** @type {string} */ msg) { st.decideLast = msg; loadWeek(); render(); } });
     }
 
     // ---- Heute ----

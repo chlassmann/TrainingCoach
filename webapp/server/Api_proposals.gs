@@ -21,13 +21,14 @@ function ApiProp_rowKey_(tab, r) {
   if (tab === 'HorizonTargets') return [r.Week_Start, r.Session_Type, r.Muscle].join('|');
   if (tab === 'Exercises') return String(r.Exercise_ID); // D149
   if (tab === 'ExerciseAlias') return String(r.Alias_Norm); // D149
+  if (tab === 'ExerciseMuscle') return String(r.Exercise_ID) + '|' + String(r.Muscle); // D171: the schema key — without it every row shares the fallback key and an upsert overwrote the previous muscle
   return String(r.Rule_ID !== undefined ? r.Rule_ID : r.Change_ID);
 }
 
 /** Finds the sheet row of `key` and rewrites it (text cells). Returns true when found. Caller holds the lock. HorizonTargets and Exercises are always searched as the FULL tab (small, coach-maintained), never a tail window. */
 function ApiProp_upsert_(ss, tab, row, windowRows) {
   var sh = Api_sheet_(ss, tab);
-  var t = ApiJobs_readTable_(sh, (tab === 'HorizonTargets' || tab === 'Exercises') ? Math.max(sh.getLastRow(), 1) : windowRows);
+  var t = ApiJobs_readTable_(sh, (tab === 'HorizonTargets' || tab === 'Exercises' || tab === 'ExerciseMuscle') ? Math.max(sh.getLastRow(), 1) : windowRows); // D171: ExerciseMuscle is matched by Exercise_ID+Muscle, a tail window could miss the row
   var key = ApiProp_rowKey_(tab, row);
   for (var i = t.rows.length - 1; i >= 0; i--) {
     if (ApiProp_rowKey_(tab, t.rows[i]) !== key) continue;
@@ -120,12 +121,13 @@ function api_exerciseOptions() {
 }
 
 /**
- * D151b create-and-assign: "Neue Übung anlegen" from the plan card. Creates a catalogue exercise (Exercises row, Mapping_Status='mapped',
- * Created_By='user') plus one ExerciseMuscle row (primary role), and when `aliasFor` is given, immediately assigns the unmapped exercise to it
- * via ProposalCore.applyExerciseAlias. All under one lock, ChangeLog FIRST, idempotent by construction (new ids). opId logged only.
+ * D151b create-and-assign: "Neue Übung anlegen" from the plan card and the D171 mapping sheet. Creates a catalogue exercise (Exercises row,
+ * Mapping_Status='mapped', Created_By='user') plus its ExerciseMuscle rows — `muscle` counts direct, every entry of the optional
+ * `muscleRoles` ([{muscle, role:'direct'|'indirect'}], D171) adds one row — and maps the caller's exercise onto it: `aliasFor` is a plan-side
+ * exercise id (ProposalCore.applyExerciseAlias), `aliasName` a LOGGED free-text name (one ExerciseAlias row, D171). All under one lock, ChangeLog FIRST, idempotent by construction (new ids). opId logged only.
  * Response data: {ok, exerciseId, aliased}.
  */
-function api_createExercise(opId, name, muscle, aliasFor) {
+function api_createExercise(opId, name, muscle, aliasFor, muscleRoles, aliasName) {
   return guard(function () {
     if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     var nm = ApiCore.safeText(String(name || '').trim(), 64);
@@ -134,18 +136,48 @@ function api_createExercise(opId, name, muscle, aliasFor) {
     var muscles = ApiScreens_muscleGroups_(ss).map(function (/** @type {any} */ g) { return String(g.Muscle); });
     if (muscles.indexOf(String(muscle || '')) < 0) return { err: { code: 'VALIDATION', msg: 'Muskelgruppe unbekannt.' } };
     if (aliasFor != null && String(aliasFor) !== '' && !/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(String(aliasFor))) return { err: { code: 'VALIDATION', msg: 'Übungs-ID zum Zuordnen ungültig.' } }; // P21: kein führendes Formelzeichen; Umlaute erlaubt (EX_...körper)
+    // D171: the muscle rows of the new exercise. The picked group counts direct; the sheet picker adds indirect ones. ExerciseMuscle is
+    // keyed by Exercise_ID+Muscle, so a repeated group keeps its first role instead of producing an ambiguous second row.
+    var aliasNorm = '';
+    if (aliasName != null && String(aliasName) !== '') {
+      var an = ApiProp_typedName_(aliasName);
+      if (an.err) return { err: an.err };
+      aliasNorm = String(an.norm);
+    }
+    var extra = Array.isArray(muscleRoles) ? muscleRoles : [];
+    if (extra.length > 8) return { err: { code: 'VALIDATION', msg: 'Zu viele Muskelgruppen (max. 8).' } };
+    /** @type {Array<{Muscle:string, Role:string}>} */ var muscleRows = [{ Muscle: String(muscle), Role: 'direct' }];
+    for (var mi = 0; mi < extra.length; mi++) {
+      var em = String((extra[mi] && extra[mi].muscle) || '');
+      var er = String((extra[mi] && extra[mi].role) || 'direct');
+      if (muscles.indexOf(em) < 0) return { err: { code: 'VALIDATION', msg: 'Muskelgruppe unbekannt: ' + em + '.' } };
+      if (er !== 'direct' && er !== 'indirect') return { err: { code: 'VALIDATION', msg: 'Rolle muss direct oder indirect sein: ' + er + '.' } };
+      if (muscleRows.some(function (/** @type {any} */ x) { return x.Muscle === em; })) continue;
+      muscleRows.push({ Muscle: em, Role: er });
+    }
     var out = ApiJobs_withLock_(function () {
       var now = new Date();
       var nowIso = now.toISOString();
       var ctx = ApiProp_context_(ss, 'create-' + String(opId));
       var exId = ctx.newId('EX');
       /** @type {any[]} */ var writes = [
-        { tab: 'Exercises', mode: 'append', row: { Exercise_ID: exId, Name_Canonical: nm, Name_DE: nm, Equipment_Type: '', Gym_Bound: '', Assisted_OK: '', Is_Anchor: '', Has_E1rm: '', Rep_Min: '', Rep_Max: '', Plate_Step_Kg: '', Unilateral: '', Superset_Eligible: '', Stretch_Variant: '', Mapping_Status: 'mapped', Mapping_Candidate: '', Typed_As: '', Created_At: nowIso.slice(0, 10), Created_By: 'user', Movement_Pattern: '', Rev: 1 } },
-        { tab: 'ExerciseMuscle', mode: 'append', row: { Exercise_ID: exId, Muscle: String(muscle), Role: 'primary', Confirmed_At: nowIso, Rev: 1 } }
+        { tab: 'Exercises', mode: 'append', row: { Exercise_ID: exId, Name_Canonical: nm, Name_DE: nm, Equipment_Type: '', Gym_Bound: '', Assisted_OK: '', Is_Anchor: '', Has_E1rm: '', Rep_Min: '', Rep_Max: '', Plate_Step_Kg: '', Unilateral: '', Superset_Eligible: '', Stretch_Variant: '', Mapping_Status: 'mapped', Mapping_Candidate: '', Typed_As: '', Created_At: nowIso.slice(0, 10), Created_By: 'user', Movement_Pattern: '', Rev: 1 } }
       ];
+      // one row per muscle group: Role is the schema enum (direct|indirect), never a free word — volume counting reads it
+      muscleRows.forEach(function (/** @type {any} */ mr) { writes.push({ tab: 'ExerciseMuscle', mode: 'append', row: { Exercise_ID: exId, Muscle: String(mr.Muscle), Role: String(mr.Role), Confirmed_At: nowIso, Rev: 1 } }); });
       /** @type {any[]} */ var changes = [
         { Change_ID: ctx.newId('CH'), Ts: nowIso, Entity: 'exercise', Entity_ID: exId, Action: 'create', Before_Json: '', After_Json: JSON.stringify({ Exercise_ID: exId, Name_DE: nm, Mapping_Status: 'mapped' }), Source: 'user', Proposal_ID: '', Reason: 'Neue Übung angelegt: ' + nm }
       ];
+      var aliasedName = '';
+      if (aliasNorm) {
+        var builtA = ApiProp_aliasRow_(ctx.aliases, aliasNorm, exId, nowIso);
+        if (builtA.err) return { err: builtA.err };
+        if (builtA.row) {
+          writes.push({ tab: 'ExerciseAlias', mode: 'append', row: builtA.row });
+          changes.push({ Change_ID: ctx.newId('CH'), Ts: nowIso, Entity: 'exercise_alias', Entity_ID: aliasNorm, Action: 'create', Before_Json: '', After_Json: JSON.stringify(builtA.row), Source: 'user', Proposal_ID: '', Reason: 'Übungsname zugeordnet: ' + aliasNorm + ' -> ' + exId });
+        }
+        aliasedName = aliasNorm;
+      }
       var aliased = '';
       if (aliasFor) {
         // the new exercise must be visible to applyExerciseAlias's re-validation: ctx.exercises was read BEFORE the append
@@ -158,12 +190,12 @@ function api_createExercise(opId, name, muscle, aliasFor) {
       }
       changes.forEach(function (c) { ApiJobs_appendRow_(ss, 'ChangeLog', c); }); // ChangeLog FIRST: crash replay is idempotent
       writes.forEach(function (w) { ApiProp_upsert_(ss, w.tab, w.row, API_PROP_WINDOW_ROWS); });
-      return { data: { ok: true, exerciseId: exId, aliased: aliased }, bump: true };
+      return { data: { ok: true, exerciseId: exId, aliased: aliased, aliasedName: aliasedName }, bump: true };
     });
     if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };
     if (out.err) return { err: out.err };
     if (out.bump) Api_bumpVersion_(); // exercise map changed: the next bootstrap must not serve the cached payload
-    Api_log_('INFO', 'createExercise', nm + ' [' + String(muscle) + ']' + (aliasFor ? ' -> alias ' + String(aliasFor) : ''), { exerciseId: String(out.data && out.data.exerciseId || '') });
+    Api_log_('INFO', 'createExercise', nm + ' [' + muscleRows.map(function (/** @type {any} */ mr) { return mr.Muscle + '/' + mr.Role; }).join(',') + ']' + ((aliasFor ? ' -> alias ' + String(aliasFor) : '') + (aliasNorm ? ' -> name ' + aliasNorm : '')), { exerciseId: String(out.data && out.data.exerciseId || '') });
     return { data: out.data };
   }, 'createExercise');
 }
@@ -205,4 +237,72 @@ function api_assignExercise(opId, exerciseId, candidateId) {
     Api_log_('INFO', 'assignExercise', String(exerciseId) + ' -> ' + String(candidateId), { exerciseId: String(exerciseId), candidateId: String(candidateId) });
     return { data: out.data };
   }, 'assignExercise');
+}
+
+/** D171: the Alias_Norm of a typed exercise name — the sheet column Rules.volumeWeek compares against (lower-case, trimmed, single spaces). */
+function ApiProp_aliasNorm_(name) { return ApiCore.safeText(String(name || '').replace(/\s+/g, ' ').trim().toLowerCase(), 100); }
+
+/**
+ * D171: validates a typed (logged) exercise name for a mapping. An id may not carry spaces, so the name never becomes an Exercise_ID —
+ * it only ever lands in ExerciseAlias.Alias_Norm, and ApiCore.safeText neutralises a leading formula character (P21) on the way in.
+ * @param {any} typed @returns {{err?:{code:string,msg:string}, norm?:string}}
+ */
+function ApiProp_typedName_(typed) {
+  var norm = ApiProp_aliasNorm_(typed);
+  if (!norm) return { err: { code: 'VALIDATION', msg: 'Übungsname fehlt.' } };
+  return { norm: norm };
+}
+
+/**
+ * D171: the one ExerciseAlias row that maps a typed name onto a catalogue exercise. An existing row for the same target is idempotent
+ * (null row = nothing to write), a different target is refused instead of silently re-pointing a name that already counts.
+ * @param {any[]} aliases ctx.aliases @param {string} aliasNorm @param {string} candidateId @param {string} nowIso
+ * @returns {{err?:{code:string,msg:string}, row?:any}}
+ */
+function ApiProp_aliasRow_(aliases, aliasNorm, candidateId, nowIso) {
+  var have = null;
+  (aliases || []).forEach(function (/** @type {any} */ a) { if (String(a.Alias_Norm || '').toLowerCase().replace(/\s+/g, ' ').trim() === aliasNorm) have = a; });
+  if (have) {
+    if (String(have.Exercise_ID) === String(candidateId)) return { row: null };
+    return { err: { code: 'VALIDATION', msg: 'Der Name ist schon ' + String(have.Exercise_ID) + ' zugeordnet.' } };
+  }
+  return { row: { Alias_Norm: aliasNorm, Exercise_ID: String(candidateId), Source: 'user', Created_At: nowIso, Rev: 1 } };
+}
+
+/**
+ * D171 inline map of a LOGGED exercise name (the Woche hint / the runner sheet). `api_assignExercise` works on plan-side exercise ids
+ * (an Exercises row key, no spaces); a typed name like "LifeFitness Pulldown" has no row and cannot get one. So the mapping is exactly one
+ * ExerciseAlias row: Rules.volumeWeek resolves a set by `Exercise_ID || aliasMap[norm(Exercise_Typed)]` and then reads the muscles of the
+ * candidate — the logged rows keep their typed text and start counting in the week volume.
+ * opId = client idempotency key, logged only. Response data: {ok, typedName, candidateId, aliasNorm, created}.
+ */
+function api_aliasExercise(opId, typedName, candidateId) {
+  return guard(function () {
+    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    var tn = ApiProp_typedName_(typedName);
+    if (tn.err) return { err: tn.err };
+    var norm = String(tn.norm);
+    if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(String(candidateId || ''))) return { err: { code: 'VALIDATION', msg: 'Kandidaten-ID ungültig.' } };
+    var ss = Api_ss_();
+    var out = ApiJobs_withLock_(function () {
+      var ctx = ApiProp_context_(ss, 'alias-' + String(opId));
+      var cand = /** @type {any} */ (null);
+      (ctx.exercises || []).forEach(function (/** @type {any} */ r) { if (String(r.Exercise_ID) === String(candidateId)) cand = r; });
+      if (!cand) return { err: { code: 'VALIDATION', msg: 'Zuordnung: Ziel ' + String(candidateId) + ' existiert nicht im Katalog.' } };
+      var ms = String(cand.Mapping_Status == null ? '' : cand.Mapping_Status);
+      if (!(ms === '' || ms === 'mapped')) return { err: { code: 'VALIDATION', msg: 'Zuordnung: Ziel ' + String(candidateId) + ' ist selbst nicht freigegeben (' + ms + ').' } };
+      var nowIso = new Date().toISOString();
+      var built = ApiProp_aliasRow_(ctx.aliases, norm, String(candidateId), nowIso);
+      if (built.err) return { err: built.err };
+      if (!built.row) return { data: { ok: true, typedName: norm, candidateId: String(candidateId), aliasNorm: norm, created: false }, bump: false };
+      ApiJobs_appendRow_(ss, 'ChangeLog', { Change_ID: ctx.newId('CH'), Ts: nowIso, Entity: 'exercise_alias', Entity_ID: norm, Action: 'create', Before_Json: '', After_Json: JSON.stringify(built.row), Source: 'user', Proposal_ID: '', Reason: 'Übungsname zugeordnet: ' + norm + ' -> ' + String(candidateId) });
+      ApiProp_upsert_(ss, 'ExerciseAlias', built.row, API_PROP_WINDOW_ROWS);
+      return { data: { ok: true, typedName: norm, candidateId: String(candidateId), aliasNorm: norm, created: true }, bump: true };
+    });
+    if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };
+    if (out.err) return { err: out.err };
+    if (out.bump) Api_bumpVersion_(); // the alias map changed: the next bootstrap and the live week volume must not serve the old payload
+    Api_log_('INFO', 'aliasExercise', norm + ' -> ' + String(candidateId), { aliasNorm: norm });
+    return { data: out.data };
+  }, 'aliasExercise');
 }

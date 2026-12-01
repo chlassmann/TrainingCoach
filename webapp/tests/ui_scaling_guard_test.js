@@ -25,6 +25,7 @@ assert.ok(screens.includes('Für die Visualisierung sind noch keine auswertbaren
 // E-8 part 1 (D146): display settings via CSS custom properties on <html data-*> - theme, font size, button size
 assert.ok(fs.existsSync(path.join(__dirname, '..', 'client', 'settings.js')), 'client/settings.js (TcSettings) missing');
 assert.ok(html.includes("include_('js/settings')"), 'Index.html must include js/settings before screens');
+assert.ok(html.includes("include_('js/exmap')"), 'Index.html must include the D171 mapping sheet (js/exmap) before runner/screens use it');
 assert.ok(/html\[data-theme="dark"\]/.test(html), 'dark palette block missing');
 assert.ok(/html\[data-size="s"\]/.test(html) && /html\[data-size="xl"\]/.test(html), 'font-size scale (data-size s..xl) missing');
 assert.ok(/html\[data-buttons="big"\]/.test(html), 'button-size rule (data-buttons) missing');
@@ -35,13 +36,13 @@ assert.ok(/body\.running #flow-nav/.test(html), 'nav-stays-hidden rule still pre
 
 // the theme must be the single source of truth: client modules must not hardcode the light palette inline
 // (that is what made text unreadable in dark mode and blocked the font/button switches), runner must not inject its own :root
-for (const f of ['screens.js', 'runner.js', 'picker.js', 'flow.js', 'safety.js', 'shot.js']) {
+for (const f of ['screens.js', 'runner.js', 'picker.js', 'flow.js', 'safety.js', 'shot.js', 'exmap.js']) {
   const src = fs.readFileSync(path.join(__dirname, '..', 'client', f), 'utf8');
   for (const line of src.split(/\r?\n/)) {
     assert.ok(!/background:#fff\b|background:#FFFFFF\b|color:#101418|color:#47515A|:root\{/.test(line), f + ': hardcoded palette/own :root would override the theme vars: ' + line.trim());
   }
 }
-for (const f of ['screens.js', 'runner.js', 'picker.js']) {
+for (const f of ['screens.js', 'runner.js', 'picker.js', 'exmap.js']) {
   const src = fs.readFileSync(path.join(__dirname, '..', 'client', f), 'utf8');
   assert.ok(!/min-height:48px;min-width:48px;font-size:17px/.test(src), f + ': buttons must read --tc-btn-min/--tc-font, not fixed px');
 }

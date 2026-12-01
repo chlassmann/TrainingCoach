@@ -266,5 +266,100 @@ test('api_exerciseOptions: only mapped exercises, plus muscle groups', () => {
   assert.deepStrictEqual(env.data.muscles.map((/** @type {any} */ m) => m.id), ['Back', 'Chest', 'Calves']);
 });
 
+
+test('api_createExercise with muscleRoles (D171): one ExerciseMuscle row per muscle, Role is the schema enum direct|indirect', () => {
+  const h = harness([]);
+  h.sheets['Exercises'] = fakeSheet(headerOf('Exercises'));
+  h.sheets['ExerciseAlias'] = fakeSheet(headerOf('ExerciseAlias'));
+  h.sheets['ExerciseMuscle'] = fakeSheet(headerOf('ExerciseMuscle'));
+  /** @param {string} tab @param {any[]} rs */
+  const seed2 = (tab, rs) => rs.forEach((r) => h.sheets[tab].data.push(headerOf(tab).map((hh) => (r[hh] === undefined ? '' : r[hh]))));
+  seed2('MuscleGroups', [{ Muscle: 'Biceps', Name_DE: 'Bizeps' }]);
+  const env = vm.runInContext('api_createExercise("op-12345678","Latzug Maschine","Back","",[{"muscle":"Biceps","role":"indirect"}],"LifeFitness Pulldown")', h.c);
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  const mus = h.rows('ExerciseMuscle');
+  assert.deepStrictEqual(mus.map((/** @type {any} */ m) => m.Muscle + '/' + m.Role).sort(), ['Back/direct', 'Biceps/indirect']);
+  assert.strictEqual(mus.filter((/** @type {any} */ m) => String(m.Role) === 'primary').length, 0, 'Role must stay in the schema enum: "primary" is not counted by the volume map');
+  assert.strictEqual(mus[0].Exercise_ID, env.data.exerciseId, 'both rows belong to the new exercise');
+  assert.strictEqual(h.rows('ExerciseAlias')[0].Alias_Norm, 'lifefitness pulldown', 'the typed name becomes the alias, normalised');
+  assert.strictEqual(h.rows('ExerciseAlias')[0].Exercise_ID, env.data.exerciseId, 'the alias points at the new exercise');
+  assert.strictEqual(env.data.aliasedName, 'lifefitness pulldown');
+});
+
+test('api_createExercise muscleRoles: unknown group and a foreign role are refused, a repeated muscle is deduped (nothing half-written)', () => {
+  const h = harness([]);
+  h.sheets['Exercises'] = fakeSheet(headerOf('Exercises'));
+  h.sheets['ExerciseAlias'] = fakeSheet(headerOf('ExerciseAlias'));
+  h.sheets['ExerciseMuscle'] = fakeSheet(headerOf('ExerciseMuscle'));
+  const badGroup = vm.runInContext('api_createExercise("op-12345678","X","Back","",[{"muscle":"Beine","role":"direct"}])', h.c);
+  assert.strictEqual(badGroup.err && badGroup.err.code, 'VALIDATION', JSON.stringify(badGroup));
+  assert.match(String(badGroup.err.msg), /Muskelgruppe unbekannt: Beine/, 'the refused group is named');
+  const badRole = vm.runInContext('api_createExercise("op-12345678","X","Back","",[{"muscle":"Back","role":"primary"}])', h.c);
+  assert.strictEqual(badRole.err && badRole.err.code, 'VALIDATION', JSON.stringify(badRole));
+  assert.match(String(badRole.err.msg), /direct oder indirect/);
+  const tooMany = vm.runInContext('api_createExercise("op-12345678","X","Back","",' + JSON.stringify(Array.from({ length: 9 }, () => ({ muscle: 'Back', role: 'direct' }))) + ')', h.c);
+  assert.strictEqual(tooMany.err && tooMany.err.code, 'VALIDATION');
+  assert.deepStrictEqual([h.rows('Exercises').length, h.rows('ExerciseMuscle').length, h.rows('ChangeLog').length], [0, 0, 0], 'refusals write nothing');
+  const dup = vm.runInContext('api_createExercise("op-12345678","X","Back","",[{"muscle":"Back","role":"indirect"}])', h.c);
+  assert.strictEqual(dup.ok, true, JSON.stringify(dup));
+  const mus = h.rows('ExerciseMuscle');
+  assert.strictEqual(mus.length, 1, 'ExerciseMuscle is keyed by Exercise_ID+Muscle: one row per group');
+  assert.strictEqual(mus[0].Role, 'direct', 'the direct pick wins over a repeated indirect entry');
+});
+
+
+test('api_aliasExercise (D171): a logged free-text name becomes one ExerciseAlias row, logged rows keep their typed text', () => {
+  const h = harness([]);
+  h.sheets['Exercises'] = fakeSheet(headerOf('Exercises'));
+  h.sheets['ExerciseAlias'] = fakeSheet(headerOf('ExerciseAlias'));
+  h.sheets['ExerciseMuscle'] = fakeSheet(headerOf('ExerciseMuscle'));
+  /** @param {string} tab @param {any[]} rs */
+  const seed2 = (tab, rs) => rs.forEach((r) => h.sheets[tab].data.push(headerOf(tab).map((hh) => (r[hh] === undefined ? '' : r[hh]))));
+  seed2('Exercises', [
+    { Exercise_ID: 'EX_lat_pulldown', Name_DE: 'Latzug', Mapping_Status: 'mapped' },
+    { Exercise_ID: 'EX_cat', Name_DE: 'Andere', Mapping_Status: 'mapped' },
+    { Exercise_ID: 'EX_unm', Name_DE: 'Unmapped', Mapping_Status: 'unmapped' }
+  ]);
+  const ok = vm.runInContext('api_aliasExercise("op-12345678","LifeFitness Pulldown","EX_lat_pulldown")', h.c);
+  assert.strictEqual(ok.ok, true, JSON.stringify(ok));
+  assert.strictEqual(ok.data.created, true);
+  const al = h.rows('ExerciseAlias');
+  assert.strictEqual(al.length, 1, 'exactly one alias row, no Exercises row is invented');
+  assert.deepStrictEqual([al[0].Alias_Norm, al[0].Exercise_ID, al[0].Source], ['lifefitness pulldown', 'EX_lat_pulldown', 'user']);
+  assert.strictEqual(h.rows('Exercises').length, 3, 'the catalogue is untouched');
+  assert.strictEqual(h.rows('ChangeLog').length, 1, 'ChangeLog row for the mapping');
+  assert.strictEqual(h.state.bumps, 1, 'bootstrap bumped: the next payload must not serve the old alias map');
+  // idempotent on replay (same name, same target) and refused for a different target
+  const again = vm.runInContext('api_aliasExercise("op-12345678","LifeFitness   PULLDOWN","EX_lat_pulldown")', h.c);
+  assert.strictEqual(again.ok, true, JSON.stringify(again));
+  assert.strictEqual(again.data.created, false, 'replay writes nothing');
+  assert.strictEqual(h.rows('ExerciseAlias').length, 1);
+  const other = vm.runInContext('api_aliasExercise("op-87654321","LifeFitness Pulldown","EX_cat")', h.c);
+  assert.strictEqual(other.err && other.err.code, 'VALIDATION', 'a name is not silently re-pointed: ' + JSON.stringify(other));
+  assert.match(String(other.err.msg), /schon EX_lat_pulldown/);
+});
+
+test('api_aliasExercise: unknown/unmapped target and a formula-leading name are refused, nothing is written', () => {
+  const h = harness([]);
+  h.sheets['Exercises'] = fakeSheet(headerOf('Exercises'));
+  h.sheets['ExerciseAlias'] = fakeSheet(headerOf('ExerciseAlias'));
+  /** @param {string} tab @param {any[]} rs */
+  const seed2 = (tab, rs) => rs.forEach((r) => h.sheets[tab].data.push(headerOf(tab).map((hh) => (r[hh] === undefined ? '' : r[hh]))));
+  seed2('Exercises', [
+    { Exercise_ID: 'EX_lat_pulldown', Name_DE: 'Latzug', Mapping_Status: 'mapped' },
+    { Exercise_ID: 'EX_unm', Name_DE: 'Unmapped', Mapping_Status: 'unmapped' }
+  ]);
+  const unknown = vm.runInContext('api_aliasExercise("op-12345678","LifeFitness Pulldown","EX_gibtsnicht")', h.c);
+  assert.strictEqual(unknown.err && unknown.err.code, 'VALIDATION', JSON.stringify(unknown));
+  const unmapped = vm.runInContext('api_aliasExercise("op-12345678","LifeFitness Pulldown","EX_unm")', h.c);
+  assert.strictEqual(unmapped.err && unmapped.err.code, 'VALIDATION', 'an unmapped target cannot be assigned');
+  const formula = vm.runInContext('api_aliasExercise("op-12345678","=EVIL()","EX_lat_pulldown")', h.c);
+  assert.strictEqual(formula.ok, true, 'a formula-leading name is accepted but neutralised, never written raw: ' + JSON.stringify(formula));
+  assert.ok(!/^[=+@-]/.test(String(h.rows('ExerciseAlias').slice(-1)[0].Alias_Norm)), 'P21: the stored Alias_Norm carries the safeText prefix');
+  const empty = vm.runInContext('api_aliasExercise("op-12345678","   ","EX_lat_pulldown")', h.c);
+  assert.strictEqual(empty.err && empty.err.code, 'VALIDATION');
+  assert.deepStrictEqual([h.rows('ExerciseAlias').length, h.rows('ChangeLog').length], [1, 1], 'only the neutralised alias was written; the refusals wrote nothing');
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('api_proposals tests passed');
