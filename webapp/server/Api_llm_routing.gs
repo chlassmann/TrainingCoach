@@ -57,7 +57,7 @@ function api_listProviders() {
   return guard(function () {
     var props = PropertiesService.getScriptProperties().getProperties();
     /** @type {Record<string, boolean>} */ var names = {};
-    Object.keys(props).forEach(function (k) { var m = /_KEY$/.exec(k); if (m && props[k]) names[m[1].toLowerCase()] = true; });
+    Object.keys(props).forEach(function (k) { var m = /^(.+)_KEY$/.exec(k); if (m && props[k]) names[m[1].toLowerCase()] = true; });
     var out = Object.keys(names).sort().map(function (n) {
       var pp = ApiLlmR_providerProps_(n);
       return { name: n, keySet: true, baseUrl: pp && props[pp.baseProp] ? String(props[pp.baseProp]) : '' };

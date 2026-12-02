@@ -1,0 +1,121 @@
+// @ts-check
+'use strict';
+/**
+ * E-8b: Apps Script adapter round trip for Api_llm_routing.gs — the REAL Api.gs / Api_jobs.gs / Api_llm.gs / Api_llm_routing.gs
+ * run in a vm against in-memory sheets. Stubbed: SpreadsheetApp/LockService/CacheService/PropertiesService/UrlFetchApp, Rules.tableObjects.
+ * Usage: node tests/api_llm_routing_test.js
+ */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ApiCore = require('../server/api_core.js');
+const SettingsCore = require('../server/settings_core.js');
+const LlmCore = require('../server/llm_core.js');
+
+let failed = 0;
+function test(name, fn) { try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n  ' + (e && e.stack)); } }
+
+const TABS = JSON.parse(fs.readFileSync(path.join(__dirname, '../schema/tabs.json'), 'utf8')).tabs;
+const headerOf = (tab) => TABS.find((t) => t.tab === tab).columns.map((c) => c.name);
+
+function fakeSheet(header) {
+  const data = [header.slice()];
+  const sh = {
+    data,
+    getLastRow: () => data.length, getLastColumn: () => header.length, getMaxRows: () => 1e6, getMaxColumns: () => 1e3,
+    insertRowsAfter() {}, insertColumnsAfter() {}, deleteRow(r) { data.splice(r - 1, 1); },
+    getRange(r, c, nr, nc) {
+      const n = nr || 1, m = nc || 1;
+      return {
+        getA1Notation: () => [r, c, n, m].join(','),
+        getValues: () => Array.from({ length: n }, (_, i) => Array.from({ length: m }, (_, j) => { const v = (data[r - 1 + i] || [])[c - 1 + j]; return v === undefined ? '' : v; })),
+        setValues(vals) { vals.forEach((row, i) => row.forEach((v, j) => { (data[r - 1 + i] = data[r - 1 + i] || [])[c - 1 + j] = v; })); },
+        setNumberFormat() {}
+      };
+    },
+    getRangeList(list) { return { getRanges: () => list.map((a) => { const x = a.split(',').map(Number); return sh.getRange(x[0], x[1], x[2], x[3]); }), setNumberFormat() {} }; }
+  };
+  return sh;
+}
+
+function harness() {
+  const sheets = {};
+  ['ModelRouting', 'ChangeLog', 'Jobs', 'Config', 'AppLog', 'LlmUsage'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
+  sheets.ModelRouting.data.push(headerOf('ModelRouting').map((h) => ({ Task_Key: 'AG-02', Order: '1', Alias: 'planner', Model: 'planner', Active: 'TRUE', Price_In_per_1M: '1', Price_Out_per_1M: '2', Timeout_s: '50', Provider: '' }[h] || '')));
+  const ss = { getSheetByName: (n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'Europe/Berlin' };
+  const props = { OWNER_EMAIL: 'me@x', LITELLM_BASE_URL: 'https://proxy.example.com/v1', LITELLM_KEY: 'sk-test1234567890' };
+  const sandbox = {
+    console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, isNaN, encodeURIComponent, ApiCore, SettingsCore, LlmCore,
+    SCHEMA_V: 1, BUILD_ID: 'b', MIN_CLIENT_SCHEMA_V: 1,
+    Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] || null, getProperties: () => props, setProperty: (k, v) => { props[k] = v; }, deleteProperty: (k) => { delete props[k]; } }) },
+    CacheService: { getScriptCache: () => ({ get: () => null, put: () => {}, remove: () => {} }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    UrlFetchApp: { fetch: () => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ data: [{ id: 'planner' }, { id: 'reviewer' }] }), getAllHeaders: () => ({}) }) },
+    Utilities: { sleep() {}, formatDate: () => '2026-12' },
+    Rules: { RULES_HASH: 'x', tableObjects: (t) => t.rows.map((r) => Object.fromEntries(t.header.map((h, i) => [h, r[i]]))) }
+  };
+  const c = vm.createContext(sandbox);
+  for (const f of ['Api.gs', 'Api_jobs.gs', 'Api_llm.gs', 'Api_llm_routing.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
+  Object.assign(c, { Api_ss_: () => ss, Api_log_() {}, Api_bumpVersion_() {} });
+  const run = (code) => vm.runInContext(code, c);
+  return { run, sheets, props };
+}
+
+test('api_listProviders: providers from *_KEY script properties, names+baseUrl only, never the key', () => {
+  const h = harness();
+  const env = h.run('api_listProviders()');
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  assert.strictEqual(JSON.stringify(env.data.providers), JSON.stringify([{ name: 'litellm', keySet: true, baseUrl: 'https://proxy.example.com/v1' }]));
+  assert.ok(JSON.stringify(env).indexOf('sk-test') < 0, 'key value must never appear');
+});
+
+test('api_listModels: proxy /models parsed via LlmCore.parseModelList, cached flag on hit path', () => {
+  const h = harness();
+  const env = h.run('api_listModels("litellm", true)');
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  assert.strictEqual(JSON.stringify(env.data.models.map((m) => m.id)), JSON.stringify(['planner', 'reviewer']));
+  assert.strictEqual(h.run('api_listModels("bad name!")').err.code, 'VALIDATION');
+  assert.strictEqual(h.run('api_listModels("gemini")').err.code, 'NOT_CONFIGURED', 'no GEMINI_KEY set');
+  assert.strictEqual(h.run('api_listModels("nope")').err.code, 'NOT_CONFIGURED', 'valid slug without key');
+});
+
+test('api_setProviderConfig: stores <NAME>_KEY/_BASE_URL, empty key removes, key never logged/returned', () => {
+  const h = harness();
+  let env = h.run('api_setProviderConfig("gemini", "g-key-12345678", "https://generativelanguage.googleapis.com/v1beta")');
+  assert.strictEqual(env.ok, true);
+  assert.strictEqual(h.props.GEMINI_KEY, 'g-key-12345678');
+  assert.ok(JSON.stringify(env).indexOf('g-key') < 0, 'key value must not be in the envelope');
+  env = h.run('api_listModels("gemini", true)');
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  env = h.run('api_setProviderConfig("gemini", "", "")');
+  assert.strictEqual(env.ok, true);
+  assert.ok(!('GEMINI_KEY' in h.props));
+  assert.strictEqual(h.run('api_setProviderConfig("bad name!", "x")').err.code, 'VALIDATION');
+});
+
+test('api_getRouting: groups ModelRouting by Task_Key sorted by Order', () => {
+  const h = harness();
+  const env = h.run('api_getRouting()');
+  assert.strictEqual(env.ok, true);
+  assert.strictEqual(env.data.tasks.length, 1);
+  assert.strictEqual(env.data.tasks[0].task, 'AG-02');
+  assert.strictEqual(JSON.stringify([env.data.tasks[0].rows[0].alias, env.data.tasks[0].rows[0].active, env.data.tasks[0].rows[0].priceIn]), JSON.stringify(["planner", true, "1"]));
+});
+
+test('api_saveRouting: replaces the task rows in place, ChangeLog written; rejects unknown alias / missing price / no active row', () => {
+  const h = harness();
+  let env = h.run('api_saveRouting("op-test12345", "AG-02", [{order:1, alias:"reviewer", model:"reviewer", provider:"", active:true, priceIn:"1", priceOut:"2"}])');
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  const rows = h.sheets.ModelRouting.data.slice(1);
+  assert.strictEqual(rows.length, 1, 'old row deleted, new appended');
+  assert.strictEqual(rows[0][2], 'reviewer');
+  assert.strictEqual(h.sheets.ChangeLog.data.length, 2, 'header + one ChangeLog row');
+  assert.strictEqual(h.run('api_saveRouting("op-test12346", "AG-02", [{order:1, alias:"ghost-model", active:true, priceIn:"1", priceOut:"2"}])').err.code, 'VALIDATION', 'alias must be known (sheet or live list)');
+  assert.strictEqual(h.run('api_saveRouting("op-test12347", "AG-02", [{order:1, alias:"reviewer", active:true, priceIn:"", priceOut:""}])').err.code, 'VALIDATION', 'active row needs prices');
+  assert.strictEqual(h.run('api_saveRouting("op-test12348", "AG-02", [{order:1, alias:"reviewer", active:false, priceIn:"1", priceOut:"2"}])').err.code, 'VALIDATION', 'at least one active row (D29)');
+});
+
+if (failed) { console.log(failed + ' failed'); process.exit(1); }
+console.log('all passed');
