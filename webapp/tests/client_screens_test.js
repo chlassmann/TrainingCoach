@@ -540,7 +540,8 @@ const ctxPlan = { weekOf, nowIso: NOW };
     click(root, 'Einstellungen'); await new Promise((r) => setTimeout(r, 0));
     assert.ok(root.text.includes('Darstellung') && root.text.includes('Trigger'), 'the two new cards render');
     assert.ok(root.text.includes('Verbindung') && root.text.includes('Version'), 'existing cards stay below');
-    assert.ok(/später|dreistufig/.test(root.text), 'routing editor documented as deferred in the screen');
+    assert.ok(root.text.includes('LLM: Anbieter & Modell-Routing'), 'the routing editor card renders (E-8b, no longer deferred)');
+    assert.ok(!/dreistufig/.test(root.text), 'the outdated "comes later" note is gone');
     // display: tap Dunkel + XL -> applied on <html> and persisted at once
     click(root, 'Dunkel'); click(root, 'XL');
     assert.strictEqual(docEl.dataset.theme, 'dark'); assert.strictEqual(docEl.dataset.size, 'xl');

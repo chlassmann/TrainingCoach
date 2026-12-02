@@ -420,7 +420,7 @@ function ApiJobs_llmForJob_(ss, jobId) {
 function ApiJobs_notifyPostReview_(ss, jobId) {
   try {
     var notify = ApiJobs_configValue_(ss, 'post_review_notify');
-    if (notify !== 'BANNER+MAIL') return;
+    if (notify.indexOf('MAIL') < 0) return; // 'banner+mail' (Config-Werte sind case-insensitive, configValue_ uppercases) — 'banner' alone = no mail
     var owner = PropertiesService.getScriptProperties().getProperty('OWNER_EMAIL');
     if (!owner) { Api_log_('WARN', 'post_review', 'notify: OWNER_EMAIL fehlt, keine Mail', { jobId: jobId }); return; }
     var job = ApiJobs_readJobs_(ss).filter(function (j) { return String(j.Job_ID) === jobId; })[0];

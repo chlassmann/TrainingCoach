@@ -1610,7 +1610,7 @@ var TcScreens = (function () {
         h('button', { type: 'button', id: 'btn-research-now', style: BTN, disabled: !!E.researchBusy, onclick: function () { startResearch(); } }, E.researchBusy ? 'Läuft …' : 'Jetzt starten')
       ]));
       if (E.msg) trig.push(note(E.msg, /geändert|fehlgeschlagen|Verbindung/.test(E.msg) ? 'var(--bad)' : 'var(--ok)'));
-      trig.push(note('KI-Modelle pro Funktion kommen später als dreistufige Wahl (günstig / Standard / stark), sobald ein Modell getauscht werden muss. Ankerübungen folgen in einem späteren Schritt.'));
+      trig.push(note('KI-Modelle pro Funktion, API-Schlüssel und Preise verwaltest du in der Karte „LLM: Anbieter & Modell-Routing“ darunter.'));
       kids.push(card('Trigger', trig));
       kids.push(renderLlmCard()); // E-8b: Anbieter-Schlüssel + ModelRouting-Editor
 
