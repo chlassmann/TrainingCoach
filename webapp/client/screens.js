@@ -1362,6 +1362,143 @@ var TcScreens = (function () {
         render();
       })().catch(function () { E.researchBusy = false; E.msg = 'Keine Verbindung — später erneut.'; render(); });
     }
+
+    // ---- E-8b: LLM Anbieter + Modell-Routing (api_listProviders / api_setProviderConfig / api_listModels / api_getRouting / api_saveRouting) ----
+    function llmState() {
+      if (!st.einst) st.einst = { display: settingsRef().loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null, researchBusy: false };
+      if (!st.einst.llm) st.einst.llm = { providers: null, provErr: '', routing: null, routingErr: '', busy: '', msg: '', models: {}, modelsErr: {}, provForm: { open: false, name: '', key: '', baseUrl: '' }, edit: {}, loaded: false };
+      return st.einst.llm;
+    }
+    function loadLlm() {
+      var L = llmState();
+      if (L.loaded || L.busy) return;
+      L.loaded = true; L.busy = 'lädt';
+      ctx.call('api_listProviders').then(function (env) {
+        var L2 = llmState();
+        if (env && env.ok && env.data) { L2.providers = env.data.providers || []; L2.provErr = ''; } else L2.provErr = (env && env.err && env.err.msg) || 'Anbieter konnten nicht geladen werden.';
+        L2.busy = '';
+        if (st.tab === 'einst') render();
+      }, function () { var L2 = llmState(); L2.provErr = 'Keine Verbindung.'; L2.busy = ''; if (st.tab === 'einst') render(); });
+      ctx.call('api_getRouting').then(function (env) {
+        var L2 = llmState();
+        if (env && env.ok && env.data) { L2.routing = env.data; L2.routingErr = ''; } else L2.routingErr = (env && env.err && env.err.msg) || 'Routing konnte nicht geladen werden.';
+        if (st.tab === 'einst') render();
+      }, function () { var L2 = llmState(); L2.routingErr = 'Keine Verbindung.'; if (st.tab === 'einst') render(); });
+    }
+    function loadModels(provider, refresh) {
+      var L = llmState();
+      L.modelsErr[provider] = 'lädt …';
+      if (st.tab === 'einst') render();
+      ctx.call('api_listModels', provider, !!refresh).then(function (env) {
+        var L2 = llmState();
+        if (env && env.ok && env.data) { L2.models[provider] = (env.data.models || []).map(function (m) { return m.id; }); L2.modelsErr[provider] = ''; }
+        else L2.modelsErr[provider] = (env && env.err && env.err.msg) || 'Modell-Liste fehlgeschlagen.';
+        if (st.tab === 'einst') render();
+      }, function () { var L2 = llmState(); L2.modelsErr[provider] = 'Keine Verbindung.'; if (st.tab === 'einst') render(); });
+    }
+    function saveProviderCfg() {
+      var L = llmState();
+      var f = L.provForm;
+      if (!f.name.trim()) { L.msg = 'Anbietername fehlt.'; render(); return; }
+      L.busy = 'speichert';
+      ctx.call('api_setProviderConfig', f.name.trim(), f.key, f.baseUrl).then(function (env) {
+        var L2 = llmState();
+        L2.busy = '';
+        L2.msg = env && env.ok ? 'Gespeichert — der Schlüssel wird nie angezeigt.' : ((env && env.err && env.err.msg) || 'Konnte nicht gespeichert werden.');
+        if (env && env.ok) {
+          L2.provForm = { open: false, name: '', key: '', baseUrl: '' };
+          L2.providers = null; L2.loaded = false; loadLlm();
+        }
+        if (st.tab === 'einst') render();
+      }, function () { var L2 = llmState(); L2.busy = ''; L2.msg = 'Keine Verbindung.'; render(); });
+    }
+    function routingDraft(task) {
+      var L = llmState();
+      if (!L.edit[task]) {
+        var t = (L.routing && L.routing.tasks || []).filter(function (x) { return x.task === task; })[0];
+        L.edit[task] = t ? t.rows.map(function (r) { return Object.assign({}, r); }) : [];
+      }
+      return L.edit[task];
+    }
+    function saveRoutingTask(task) {
+      var L = llmState();
+      var rows = (L.edit[task] || []).map(function (r) {
+        return { order: Number(r.order) || 0, alias: String(r.alias || ''), model: String(r.model || ''), provider: String(r.provider || ''), active: !!r.active, timeoutS: String(r.timeoutS || ''), maxTokens: String(r.maxTokens || ''), temperature: String(r.temperature || ''), priceIn: String(r.priceIn || ''), priceOut: String(r.priceOut || '') };
+      });
+      var opId = 'rt-' + task.replace(/[^A-Za-z0-9_.:-]/g, '') + '-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+      L.busy = 'speichert ' + task;
+      ctx.call('api_saveRouting', opId, task, rows).then(function (env) {
+        var L2 = llmState();
+        L2.busy = '';
+        L2.msg = env && env.ok ? 'Routing für ' + task + ' gespeichert.' : ((env && env.err && env.err.msg) || 'Speichern fehlgeschlagen.');
+        if (env && env.ok) { delete L2.edit[task]; L2.routing = null; L2.loaded = false; loadLlm(); }
+        if (st.tab === 'einst') render();
+      }, function () { var L2 = llmState(); L2.busy = ''; L2.msg = 'Keine Verbindung.'; render(); });
+    }
+    function renderLlmCard() {
+      var L = llmState();
+      loadLlm();
+      /** @type {any[]} */ var kids = [];
+      kids.push(note('API-Schlüssel werden als Script-Property gespeichert und nie angezeigt. „litellm“ = LiteLLM-Proxy (alle dort angebundenen APIs), „gemini“ = direkt. Modell-Liste: live vom Anbieter (10 min Cache).'));
+      if (L.provErr) kids.push(note(L.provErr, 'var(--bad)'));
+      (L.providers || []).forEach(function (p) {
+        kids.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:40px;' }, [
+          h('span', null, p.name + (p.keySet ? ' (Schlüssel gesetzt)' : ' (kein Schlüssel)') + (p.baseUrl ? ' · ' + p.baseUrl : '')),
+          h('span', { style: 'display:flex;gap:6px;' }, [
+            h('button', { type: 'button', style: BTN, 'aria-label': 'Modelle laden: ' + p.name, onclick: function () { loadModels(p.name, true); } }, 'Modelle laden'),
+            h('button', { type: 'button', style: BTN, 'aria-label': 'Schlüssel ändern: ' + p.name, onclick: function () { L.provForm = { open: true, name: p.name, key: '', baseUrl: p.baseUrl || '' }; render(); } }, 'Schlüssel …')
+          ])
+        ]));
+        if (L.modelsErr[p.name]) kids.push(note(p.name + ': ' + L.modelsErr[p.name], 'var(--bad)'));
+        else if (L.models[p.name]) kids.push(note(p.name + ': ' + L.models[p.name].length + ' Modelle geladen'));
+      });
+      kids.push(h('button', { type: 'button', style: BTN, onclick: function () { L.provForm = { open: true, name: '', key: '', baseUrl: '' }; render(); } }, 'Anbieter hinzufügen …'));
+      if (L.provForm.open) {
+        var f = L.provForm;
+        kids.push(h('div', { style: 'border:1px solid var(--ln);border-radius:8px;padding:8px;margin:6px 0;', role: 'group', 'aria-label': 'API anbinden' }, [
+          h('div', { style: MUTED + 'margin-bottom:4px;' }, 'API anbinden / Schlüssel ändern (Schlüssel leer = entfernen)'),
+          h('input', { type: 'text', value: f.name, placeholder: 'Anbieter (z. B. litellm, gemini)', 'aria-label': 'Anbieter', style: 'width:100%;min-height:36px;margin-bottom:4px;', oninput: function (ev) { f.name = String(ev && ev.target ? ev.target.value : ''); } }),
+          h('input', { type: 'password', value: f.key, placeholder: 'API-Schlüssel', 'aria-label': 'API-Schlüssel', style: 'width:100%;min-height:36px;margin-bottom:4px;', oninput: function (ev) { f.key = String(ev && ev.target ? ev.target.value : ''); } }),
+          h('input', { type: 'text', value: f.baseUrl, placeholder: 'Basis-URL https://… (optional)', 'aria-label': 'Basis-URL', style: 'width:100%;min-height:36px;margin-bottom:6px;', oninput: function (ev) { f.baseUrl = String(ev && ev.target ? ev.target.value : ''); } }),
+          h('div', { style: 'display:flex;gap:8px;' }, [
+            h('button', { type: 'button', style: BTN, disabled: !!L.busy, onclick: function () { saveProviderCfg(); } }, 'Speichern'),
+            h('button', { type: 'button', style: BTN, onclick: function () { f.open = false; render(); } }, 'Abbrechen')
+          ])
+        ]));
+      }
+      if (L.routingErr) kids.push(note(L.routingErr, 'var(--bad)'));
+      if (L.routing) {
+        /** @type {Record<string, boolean>} */ var aliasOpts = {};
+        L.routing.tasks.forEach(function (t) { t.rows.forEach(function (r) { if (r.alias) aliasOpts[r.alias] = true; }); });
+        Object.keys(L.models).forEach(function (p) { (L.models[p] || []).forEach(function (id) { aliasOpts[id] = true; }); });
+        var opts = Object.keys(aliasOpts).sort();
+        L.routing.tasks.forEach(function (t) {
+          var rows = routingDraft(t.task);
+          var rowKids = rows.map(function (r, ix) {
+            return h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0;' }, [
+              h('select', { 'aria-label': 'Modell ' + t.task, style: 'min-height:36px;max-width:230px;', onchange: function (ev) { r.alias = String(ev.target.value); r.model = r.alias; render(); } },
+                opts.map(function (o) { return h('option', { value: o, selected: r.alias === o ? true : null }, o); })),
+              h('input', { type: 'text', value: String(r.order), style: 'width:44px;min-height:36px;', 'aria-label': 'Reihenfolge ' + t.task, oninput: function (ev) { r.order = ev.target.value; } }),
+              h('label', { style: 'display:flex;align-items:center;gap:4px;' }, [h('input', { type: 'checkbox', checked: !!r.active, onchange: function (ev) { r.active = ev.target.checked; render(); } }), ' aktiv']),
+              h('input', { type: 'text', value: String(r.priceIn), placeholder: 'In €/1M', style: 'width:72px;min-height:36px;', 'aria-label': 'Preis In ' + t.task, oninput: function (ev) { r.priceIn = ev.target.value; } }),
+              h('input', { type: 'text', value: String(r.priceOut), placeholder: 'Out €/1M', style: 'width:72px;min-height:36px;', 'aria-label': 'Preis Out ' + t.task, oninput: function (ev) { r.priceOut = ev.target.value; } }),
+              h('input', { type: 'text', value: String(r.provider), placeholder: 'Provider', style: 'width:80px;min-height:36px;', 'aria-label': 'Provider (leer = Proxy) ' + t.task, oninput: function (ev) { r.provider = ev.target.value; } }),
+              h('button', { type: 'button', style: BTN, 'aria-label': 'Zeile entfernen ' + t.task, onclick: function () { rows.splice(ix, 1); render(); } }, '–')
+            ]);
+          });
+          kids.push(h('details', { style: 'margin:6px 0;' }, [
+            h('summary', { style: 'cursor:pointer;font-weight:600;min-height:32px;' }, t.task + ' (' + rows.length + ' Zeilen)'),
+            h('div', null, rowKids),
+            h('div', { style: 'display:flex;gap:8px;margin-top:4px;' }, [
+              h('button', { type: 'button', style: BTN, onclick: function () { rows.push({ order: rows.length + 1, alias: opts[0] || '', model: opts[0] || '', provider: '', active: true, priceIn: '', priceOut: '', timeoutS: '', maxTokens: '', temperature: '' }); render(); } }, 'Zeile +'),
+              h('button', { type: 'button', style: BTN, disabled: !!L.busy, onclick: function () { saveRoutingTask(t.task); } }, 'Speichern')
+            ])
+          ]));
+        });
+      }
+      if (L.msg) kids.push(note(L.msg, /gespeichert/.test(L.msg) ? 'var(--ok)' : 'var(--bad)'));
+      return card('LLM: Anbieter & Modell-Routing', kids);
+    }
     /** @param {string} key @param {any} value */
     function saveConfigKey(key, value) {
       var E = st.einst;
@@ -1472,6 +1609,7 @@ var TcScreens = (function () {
       if (E.msg) trig.push(note(E.msg, /geändert|fehlgeschlagen|Verbindung/.test(E.msg) ? 'var(--bad)' : 'var(--ok)'));
       trig.push(note('KI-Modelle pro Funktion kommen später als dreistufige Wahl (günstig / Standard / stark), sobald ein Modell getauscht werden muss. Ankerübungen folgen in einem späteren Schritt.'));
       kids.push(card('Trigger', trig));
+      kids.push(renderLlmCard()); // E-8b: Anbieter-Schlüssel + ModelRouting-Editor
 
       // Card: Gyms und Geräte (E-9 Wave 2: linked devices per gym, share confirmation)
       kids.push(card('Gyms und Geräte', [

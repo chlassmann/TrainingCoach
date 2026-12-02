@@ -375,7 +375,27 @@ var LlmCore = (function () {
     return round6(s);
   }
 
-  return { PROVIDERS: true, validate: validate, routesFor: routesFor, invalidPriceAliases: invalidPriceAliases, cost: cost, budgetState: budgetState, classify: classify, call: call, monthSpend: monthSpend, parseJson: parseJson };
+  /**
+   * Parse a provider model-list response. LiteLLM/OpenAI-compatible: {data:[{id, owned_by}]}; Gemini: {models:[{name:'models/x', ...}]}.
+   * Pure; never returns anything but id/ownedBy — no keys, no raw body. @param {string} provider @param {string} body @returns {{ok:boolean, models:Array<{id:string, ownedBy:string}>}}
+   */
+  function parseModelList(provider, body) {
+    var j;
+    try { j = JSON.parse(body); } catch { return { ok: false, models: [] }; }
+    var arr = Array.isArray(j) ? j : (Array.isArray(j.data) ? j.data : (Array.isArray(j.models) ? j.models : null));
+    if (!arr) return { ok: false, models: [] };
+    /** @type {Record<string, boolean>} */ var seen = {};
+    /** @type {Array<{id:string, ownedBy:string}>} */ var out = [];
+    arr.forEach(function (m) {
+      var id = String((m && (m.id || m.name)) || '').replace(/^models\//, '').trim();
+      if (!id || seen[id]) return;
+      seen[id] = true;
+      out.push({ id: id.slice(0, 128), ownedBy: String((m && (m.owned_by || m.owner || '')) || '').slice(0, 64) });
+    });
+    return { ok: true, models: out.slice(0, 200) };
+  }
+
+  return { PROVIDERS: true, validate: validate, routesFor: routesFor, invalidPriceAliases: invalidPriceAliases, cost: cost, budgetState: budgetState, classify: classify, call: call, monthSpend: monthSpend, parseJson: parseJson, parseModelList: parseModelList };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = LlmCore;

@@ -1,0 +1,185 @@
+// E-8b Apps Script adapter: model discovery + provider keys + ModelRouting editor (client-callable, owner-only via guard).
+// Secrets stay in Script Properties (<PROVIDER>_KEY / <PROVIDER>_BASE_URL); this API never returns a key, only names/ids.
+// Shares the Apps Script global scope with Api.gs / Api_llm.gs / Api_jobs.gs / Api_settings.gs. All helpers start with ApiLlmR_.
+
+var API_LLMR_MODEL_CACHE_S = 600; // 10 min
+var API_LLMR_KNOWN_TASKS = ['AG-01', 'AG-02', 'AG-03', 'AG-04', 'AG-05-screen', 'AG-05-synth', 'AG-06', 'AG-08', 'AG-09', 'AG-11'];
+
+/** provider slug -> script-property names. @param {string} provider @returns {{name:string, keyProp:string, baseProp:string}|null} */
+function ApiLlmR_providerProps_(provider) {
+  var p = String(provider || '').trim().toLowerCase();
+  if (!/^[a-z][a-z0-9_]{0,15}$/.test(p)) return null;
+  var up = p.toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+  return { name: p, keyProp: up + '_KEY', baseProp: up + '_BASE_URL' };
+}
+
+/** Live model list of one provider, no cache. @param {string} provider @returns {{ok:boolean, models?:any[], code?:string, msg?:string}} */
+function ApiLlmR_fetchModels_(provider) {
+  var pp = ApiLlmR_providerProps_(provider);
+  if (!pp) return { ok: false, code: 'VALIDATION', msg: 'Anbieter unbekannt.' };
+  var props = PropertiesService.getScriptProperties();
+  var key = String(props.getProperty(pp.keyProp) || '').trim();
+  if (!key) return { ok: false, code: 'NOT_CONFIGURED', msg: 'Kein Schlüssel für ' + pp.name + ' hinterlegt.' };
+  var base = String(props.getProperty(pp.baseProp) || '').trim() || (pp.name === 'gemini' ? ApiLlm_geminiBase_(props) : '');
+  if (!base) return { ok: false, code: 'NOT_CONFIGURED', msg: 'Keine Basis-URL für ' + pp.name + ' hinterlegt.' };
+  var url = base.replace(/\/+$/, '') + '/models';
+  var headers = pp.name === 'gemini' ? { 'x-goog-api-key': key } : { Authorization: 'Bearer ' + key };
+  var r;
+  try { r = UrlFetchApp.fetch(url, { method: 'get', headers: headers, muteHttpExceptions: true }); }
+  catch (e) { return { ok: false, code: 'NETWORK', msg: 'Abruf fehlgeschlagen (Netzwerk/Timeout).' }; }
+  if (r.getResponseCode() !== 200) return { ok: false, code: 'UPSTREAM', msg: pp.name + ' antwortet http ' + r.getResponseCode() + '.' };
+  var parsed = LlmCore.parseModelList(pp.name, r.getContentText());
+  if (!parsed.ok) return { ok: false, code: 'UPSTREAM', msg: 'Antwort von ' + pp.name + ' nicht lesbar.' };
+  return { ok: true, models: parsed.models };
+}
+
+/** FN: live model ids of one provider ('litellm' = the proxy incl. every API it fronts, 'gemini' = direct, or any custom <NAME>_KEY). Cached 10 min; refresh=TRUE bypasses. Models only — never keys. */
+function api_listModels(provider, refresh) {
+  return guard(function () {
+    var pp = ApiLlmR_providerProps_(provider);
+    if (!pp) return { err: { code: 'VALIDATION', msg: 'Anbietername ungültig (a-z, 0-9, _, max 16 Zeichen).' } };
+    var cache = CacheService.getScriptCache();
+    var ck = 'models:' + pp.name;
+    if (!refresh) {
+      var hit = cache.get(ck);
+      if (hit) { try { var d = JSON.parse(hit); d.cached = true; return { data: d }; } catch { /* refetch */ } }
+    }
+    var out = ApiLlmR_fetchModels_(pp.name);
+    if (!out.ok) return { err: { code: out.code, msg: out.msg }, retryable: out.code === 'NETWORK' || out.code === 'UPSTREAM' };
+    var data = { provider: pp.name, models: out.models, fetchedAt: new Date().toISOString(), cached: false };
+    try { cache.put(ck, JSON.stringify(data), API_LLMR_MODEL_CACHE_S); } catch (e) { /* cache is best effort */ }
+    return { data: data };
+  }, 'listModels');
+}
+
+/** FN: which providers have a key/base URL configured (names and base URLs only, never key values). */
+function api_listProviders() {
+  return guard(function () {
+    var props = PropertiesService.getScriptProperties().getProperties();
+    /** @type {Record<string, boolean>} */ var names = {};
+    Object.keys(props).forEach(function (k) { var m = /_KEY$/.exec(k); if (m && props[k]) names[m[1].toLowerCase()] = true; });
+    var out = Object.keys(names).sort().map(function (n) {
+      var pp = ApiLlmR_providerProps_(n);
+      return { name: n, keySet: true, baseUrl: pp && props[pp.baseProp] ? String(props[pp.baseProp]) : '' };
+    });
+    return { data: { providers: out } };
+  }, 'listProviders');
+}
+
+/** FN: bind/rotate/remove one API key (+ optional base URL) as Script Property <NAME>_KEY / <NAME>_BASE_URL. Empty key removes it. The key itself is never logged or returned. */
+function api_setProviderConfig(provider, key, baseUrl) {
+  return guard(function () {
+    var pp = ApiLlmR_providerProps_(provider);
+    if (!pp) return { err: { code: 'VALIDATION', msg: 'Anbietername ungültig (a-z, 0-9, _, max 16 Zeichen).' } };
+    var k = String(key || '').trim(), b = String(baseUrl || '').trim();
+    if (k && !/^[A-Za-z0-9_.:+=\/-]{8,256}$/.test(k)) return { err: { code: 'VALIDATION', msg: 'Schlüssel enthält unzulässige Zeichen oder ist zu kurz.' } };
+    if (b && !/^https:\/\/[A-Za-z0-9_.:-]+(\/[A-Za-z0-9_.:\/-]*)?$/.test(b)) return { err: { code: 'VALIDATION', msg: 'Basis-URL muss https://… sein.' } };
+    var props = PropertiesService.getScriptProperties();
+    if (k) props.setProperty(pp.keyProp, k); else props.deleteProperty(pp.keyProp);
+    if (b) props.setProperty(pp.baseProp, b); else props.deleteProperty(pp.baseProp);
+    CacheService.getScriptCache().remove('models:' + pp.name); // a new key/base invalidates the cached model list
+    Api_log_('INFO', 'setProviderConfig', 'provider=' + pp.name + ' key=' + (k ? 'set' : 'removed') + ' baseUrl=' + (b ? 'set' : 'removed'), {});
+    return { data: { provider: pp.name, keySet: !!k, baseUrl: b } };
+  }, 'setProviderConfig');
+}
+
+/** FN: current ModelRouting grouped by Task_Key (client view; the tab has no secrets). */
+function api_getRouting() {
+  return guard(function () {
+    var ss = Api_ss_();
+    var t = Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS);
+    var rows = Rules.tableObjects(t);
+    /** @type {Record<string, any[]>} */ var byTask = {};
+    rows.forEach(function (r) {
+      var k = String(r.Task_Key || '').trim();
+      if (!k) return;
+      (byTask[k] = byTask[k] || []).push({
+        order: Number(r.Order) || 0, alias: String(r.Alias || ''), model: String(r.Model || ''), provider: String(r.Provider || ''),
+        active: String(r.Active).toUpperCase() === 'TRUE' || r.Active === true, timeoutS: String(r.Timeout_s || ''), maxTokens: String(r.Max_Tokens || ''),
+        temperature: String(r.Temperature || ''), priceIn: String(r.Price_In_per_1M || ''), priceOut: String(r.Price_Out_per_1M || '')
+      });
+    });
+    var tasks = Object.keys(byTask).sort().map(function (k) {
+      byTask[k].sort(function (a, b) { return a.order - b.order; });
+      return { task: k, rows: byTask[k] };
+    });
+    return { data: { tasks: tasks, knownTasks: API_LLMR_KNOWN_TASKS } };
+  }, 'getRouting');
+}
+
+/**
+ * FN: replace ALL rows of one Task_Key (one task per call, D144). rows = [{order, alias, model?, provider?, active, timeoutS?, maxTokens?, temperature?, priceIn?, priceOut?}].
+ * Aliases must exist in ModelRouting already OR in the live model list (best effort). At least one active row with both prices (D29). opId = idempotency key.
+ */
+function api_saveRouting(opId, task, rows) {
+  return guard(function () {
+    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    task = String(task || '').trim();
+    var lock = LockService.getScriptLock();
+    if (!lock.tryLock(8000)) return { err: { code: 'LOCK_BUSY' }, retryable: true };
+    try {
+      var ss = Api_ss_();
+      var sh = Api_sheet_(ss, 'ModelRouting');
+      var t = Api_readTail_(sh, API_LLM_ROUTING_ROWS);
+      var sheetRows = Rules.tableObjects(t);
+      /** @type {Record<string, boolean>} */ var allowedTasks = {};
+      sheetRows.forEach(function (r) { var k = String(r.Task_Key || '').trim(); if (k) allowedTasks[k] = true; });
+      API_LLMR_KNOWN_TASKS.forEach(function (k) { allowedTasks[k] = true; });
+      /** @type {Record<string, boolean>} */ var known = {};
+      sheetRows.forEach(function (r) { var a = String(r.Alias || '').trim(); if (a) known[a] = true; });
+      ['litellm', 'gemini'].forEach(function (p) { // live aliases: the proxy list is the source of truth for "aktuell gültig"
+        var m = ApiLlmR_fetchModels_(p);
+        if (m.ok) m.models.forEach(function (x) { known[x.id] = true; });
+      });
+      var inRows = Array.isArray(rows) ? rows : [];
+      var edit = { task: task, rows: inRows.map(function (r) {
+        r = r || {};
+        var active = r.active === true || String(r.active).toUpperCase() === 'TRUE';
+        return { alias: String(r.alias || ''), order: Number(r.order), active: active, price: r.priceIn !== undefined && r.priceIn !== '' ? Number(r.priceIn) : (r.price !== undefined ? r.price : '') };
+      }) };
+      var chk = SettingsCore.validateRoutingEdit(edit, { allowedTasks: Object.keys(allowedTasks), knownAliases: Object.keys(known) });
+      if (!chk.ok) return { err: chk.err };
+      var numOrNull = function (v) { var s = String(v === undefined || v === null ? '' : v).trim().replace(',', '.'); if (s === '') return null; var n = Number(s); return isFinite(n) && n >= 0 ? n : NaN; };
+      for (var i = 0; i < inRows.length; i++) { // active rows need both prices (direct provider rows bill via the price table, llm_core pricesOk)
+        var r = inRows[i] || {};
+        var active = r.active === true || String(r.active).toUpperCase() === 'TRUE';
+        var pin = numOrNull(r.priceIn), pout = numOrNull(r.priceOut);
+        if (isNaN(pin) || isNaN(pout)) return { err: { code: 'VALIDATION', msg: 'Preis ungültig bei "' + String(r.alias || '') + '".' } };
+        if (active && (pin === null || pout === null)) return { err: { code: 'VALIDATION', msg: 'Aktives Modell "' + String(r.alias || '') + '" braucht Ein- und Ausgabepreis (pro 1 Mio. Token).' } };
+      }
+      var header = t.header;
+      var num = function (v) { var n = numOrNull(v); return n === null ? '' : String(n); };
+      var newRows = inRows.map(function (r) {
+        r = r || {};
+        var o = {};
+        o.Task_Key = task;
+        o.Order = String(Number(r.order));
+        o.Alias = ApiCore.safeText(String(r.alias || '').trim(), 128);
+        o.Model = ApiCore.safeText(String(r.model || r.alias || '').trim(), 128);
+        o.Provider = ApiCore.safeText(String(r.provider || '').trim().toLowerCase(), 16);
+        o.Timeout_s = num(r.timeoutS);
+        o.Max_Tokens = num(r.maxTokens);
+        o.Temperature = num(r.temperature);
+        o.Price_In_per_1M = num(r.priceIn);
+        o.Price_Out_per_1M = num(r.priceOut);
+        o.Active = (r.active === true || String(r.active).toUpperCase() === 'TRUE') ? 'TRUE' : 'FALSE';
+        return o;
+      });
+      var firstRow = sh.getLastRow() - t.rows.length + 1;
+      /** @type {number[]} */ var delIdx = [];
+      var tkCol = header.indexOf('Task_Key');
+      t.rows.forEach(function (r, i) { if (tkCol >= 0 && String(r[tkCol]) === task) delIdx.push(i); });
+      delIdx.sort(function (a, b) { return b - a; }).forEach(function (i) { sh.deleteRow(firstRow + i); });
+      if (newRows.length) Api_append_(sh, newRows.map(function (o) { return ApiCore.toRow(o, header); }), 'ModelRouting', header);
+      ApiJobs_appendRow_(ss, 'ChangeLog', {
+        Change_ID: 'CHG_' + String(opId).replace(/[^A-Za-z0-9_.:-]/g, ''), Ts: new Date().toISOString(), Entity: 'modelrouting', Entity_ID: task, Action: 'update',
+        Before_Json: JSON.stringify(sheetRows.filter(function (r) { return String(r.Task_Key) === task; })), After_Json: JSON.stringify(newRows),
+        Source: 'user', Proposal_ID: '', Reason: 'Einstellungen: Modell-Routing ' + task
+      });
+      Api_log_('INFO', 'saveRouting', task + ' -> ' + newRows.length + ' Zeilen', { task: task });
+      return { data: { task: task, rows: newRows.length } };
+    } finally {
+      try { lock.releaseLock(); } catch (e) { /* not held */ }
+    }
+  }, 'saveRouting');
+}

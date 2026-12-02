@@ -551,5 +551,15 @@ test('review2: llmGeminiProbe enforces the month spend (no hard-coded 0 spend)',
   assert.ok(probe.indexOf('ApiLlm_run_(cfg, only, 0,') < 0, 'probe must not pass spend 0');
 });
 
+test('parseModelList: LiteLLM data[] dedupes, Gemini models[] strips prefix, junk fails', function () {
+  const L = require('../server/llm_core.js');
+  const lit = L.parseModelList('litellm', JSON.stringify({ data: [{ id: 'gpt-x', owned_by: 'openai' }, { id: 'claude-y' }, { id: 'gpt-x' }] }));
+  assert.deepStrictEqual(lit.models, [{ id: 'gpt-x', ownedBy: 'openai' }, { id: 'claude-y', ownedBy: '' }]);
+  const gem = L.parseModelList('gemini', JSON.stringify({ models: [{ name: 'models/gemini-2.5-pro' }] }));
+  assert.deepStrictEqual(gem.models, [{ id: 'gemini-2.5-pro', ownedBy: '' }]);
+  assert.strictEqual(L.parseModelList('x', 'not json').ok, false);
+  assert.strictEqual(L.parseModelList('x', '{"other":1}').ok, false);
+});
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');
