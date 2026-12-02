@@ -1483,6 +1483,9 @@ var TcScreens = (function () {
               h('input', { type: 'text', value: String(r.priceIn), placeholder: 'In €/1M', style: 'width:72px;min-height:36px;', 'aria-label': 'Preis In ' + t.task, oninput: function (ev) { r.priceIn = ev.target.value; } }),
               h('input', { type: 'text', value: String(r.priceOut), placeholder: 'Out €/1M', style: 'width:72px;min-height:36px;', 'aria-label': 'Preis Out ' + t.task, oninput: function (ev) { r.priceOut = ev.target.value; } }),
               h('input', { type: 'text', value: String(r.provider), placeholder: 'Provider', style: 'width:80px;min-height:36px;', 'aria-label': 'Provider (leer = Proxy) ' + t.task, oninput: function (ev) { r.provider = ev.target.value; } }),
+              h('input', { type: 'text', value: String(r.timeoutS), placeholder: 'Timeout s', style: 'width:76px;min-height:36px;', 'aria-label': 'Timeout Sekunden ' + t.task, oninput: function (ev) { r.timeoutS = ev.target.value; } }),
+              h('input', { type: 'text', value: String(r.maxTokens), placeholder: 'Max Tokens', style: 'width:88px;min-height:36px;', 'aria-label': 'Max Tokens ' + t.task, oninput: function (ev) { r.maxTokens = ev.target.value; } }),
+              h('input', { type: 'text', value: String(r.temperature), placeholder: 'Temp.', style: 'width:60px;min-height:36px;', 'aria-label': 'Temperatur ' + t.task, oninput: function (ev) { r.temperature = ev.target.value; } }),
               h('button', { type: 'button', style: BTN, 'aria-label': 'Zeile entfernen ' + t.task, onclick: function () { rows.splice(ix, 1); render(); } }, '–')
             ]);
           });
