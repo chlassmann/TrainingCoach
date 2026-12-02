@@ -496,13 +496,15 @@ var ReviewCore = (function () {
         (jobs || []).forEach(function (/** @type {any} */ j) { var jid = String(j.Job_ID); var oid = String(j.Op_ID || jid); if (jid === key || oid === key || jid.indexOf(key + '-r') === 0 || oid.indexOf(key + '-r') === 0) replan = String(j.Status); }); // later rows (retries) win
       }
       var rep = pl.report && typeof pl.report === 'object' ? pl.report : null;
+      var rationale = String(pl.rationaleDe || ''); // D21 evidence proposals: the reviewer's reasoning
+      if (!rationale && pl.finding && typeof pl.finding === 'object') rationale = [String(pl.finding.text_de || ''), String(pl.finding.detail || '')].filter(Boolean).join(' — '); // E-7 review_finding: finding text + suggested change
       var rawDecide = !readOnly && typeof decisionsFor === 'function' ? decisionsFor(row) : [];
       var decide = rawDecide.filter(function (/** @type {string} */ d) { return d !== 'accept' || (offered && v.passed !== false); }); // a reviewer reject never offers accept
       var ct = readOnly || kind === 'report' ? { lines: [], planDate: '' } : contentOf(kind, pl);
       return {
         id: id, kind: kind, rev: Number(row.Rev) || 0, deferred: String(row.Status) === 'deferred', decide: decide,
         summary: String(row.Summary_DE || ''), isRevision: !!pl.isRevision, readOnly: readOnly, acceptable: !readOnly && offered && v.passed !== false,
-        content: ct.lines, planDate: ct.planDate,
+        rationale: rationale, content: ct.lines, planDate: ct.planDate,
         warnings: (v.warnings || []).slice(0, 8).map(function (/** @type {any} */ w) { return { code: String(w.code || ''), exercise: w.exercise ? String(w.exercise) : '', text: String(w.text_de || 'Hinweis ohne deutsche Beschreibung') }; }),
         review: {
           state: String(rv.state || 'not_needed'), verdict: verdict, offered: offered, downgraded: !!rv.downgraded, summary_de: String(rv.summary_de || ''),

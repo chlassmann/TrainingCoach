@@ -126,10 +126,11 @@ var TcScreens = (function () {
       if (rep.nutrition) reportLines.push('Ernährung: ' + (rep.nutrition.gain == null ? 'Zunahme unbekannt' : (rep.nutrition.gain > 0 ? '+' : '') + fmtNum(rep.nutrition.gain) + ' kg pro Woche') + (rep.nutrition.within ? ', im Zielbereich.' : ', außerhalb des Zielbereichs.'));
       if ((rep.missing || []).length) reportLines.push('Fehlende Daten: ' + rep.missing.join(', ') + '.');
     }
+    var rationaleLine = String(it.rationale || '').trim(); // why this improvement is proposed (evidence review / post-session finding)
     var sum = String(it.summary || ''); sum = sum.slice(sum.lastIndexOf(' | ') + (sum.indexOf(' | ') < 0 ? 1 : 3)) || sum; // the reviewer's prose is prepended with " | ": only the generated plan line is shown
     /** @type {Record<string,number>} */ var counts = Object.create(null); /** @type {string[]} */ var labels = /** @type {string[]} */ ([]);
     (it.warnings || []).forEach(function (/** @type {any} */ w) { var raw = String(w.text).trim(); var t = raw.replace(/\s*\([^()]*\)(\s*\[[^\]]*\])?\s*$/, '$1').trim() || raw; if (!t) return; if (!counts[t]) labels.push(t); counts[t] = (counts[t] || 0) + 1; });
-    return { title: title, summary: sum, reviewLine: reviewLine, reviewNote: rv.downgraded ? 'Kein Einverstanden, weil die Regelprüfung fehlschlug.' : '', findings: findings, replanLine: replanLine, acceptLine: acceptLine,
+    return { title: title, summary: sum, rationaleLine: rationaleLine, reviewLine: reviewLine, reviewNote: rv.downgraded ? 'Kein Einverstanden, weil die Regelprüfung fehlschlug.' : '', findings: findings, replanLine: replanLine, acceptLine: acceptLine,
       warnings: labels.map(function (t) { return counts[t] > 1 ? t + ' (' + counts[t] + '×)' : t; }), rawWarnings: (it.warnings || []).slice(0, 8), reportLines: reportLines };
   }
 
@@ -802,6 +803,7 @@ var TcScreens = (function () {
         return h('div', { style: 'border-top:1px solid var(--ln);padding:8px 0;', role: 'group', 'aria-label': m.title }, [
           h('strong', null, m.title),
           m.summary ? note(m.summary) : null,
+          m.rationaleLine ? h('p', { style: 'margin:4px 0;font-style:italic;color:var(--info);' }, 'Begründung: ' + m.rationaleLine) : null, // why the improvement is proposed
           (it.content || []).length ? h('details', { style: 'margin:2px 0;' }, [h('summary', { style: 'min-height:32px;cursor:pointer;font-weight:600;' }, 'Inhalt (' + (/** @type {any[]} */ (it.content)).length + ')')]
             .concat((/** @type {any[]} */ (it.content)).map(function (/** @type {string} */ c) { return h('p', { style: 'margin:2px 0;' }, c); }))) : null, // D164: what the proposal CONTAINS, decide before accepting
           m.reviewLine ? h('p', { style: 'margin:6px 0;font-weight:600;' }, m.reviewLine) : null,
@@ -1313,17 +1315,52 @@ var TcScreens = (function () {
       }, function () { if (seq === st.einstSeq && st.einst) st.einst.cfgErr = 'Keine Verbindung.'; }).then(function () { if (st.tab === 'einst') render(); });
     }
     /** One Config key per call (server: one write per call); opId makes it idempotent; stale Rev reloads the list instead of overwriting. @param {string} key @param {any} value */
-    /** D155: manual research trigger — enqueues one research_run job (the tick also runs it monthly per research_enabled/research_day). */
+    /** Short feedback suffix from the job's LlmUsage rows (api_getJob -> job.llm): task, model, cost, latency, status of the newest call. */
+    function llmLine(llm) {
+      if (!Array.isArray(llm) || !llm.length) return '';
+      var c = llm[0];
+      var eur = (Number(c.costEur) || 0).toFixed(4).replace('.', ',');
+      return ' (LLM: ' + (c.task || '?') + ' · ' + (c.model || '?') + ' · ' + eur + ' € · ' + Math.round(Number(c.latencyMs) || 0) + ' ms · ' + (c.status || '?') + (c.fallback ? ' · Fallback' : '') + ')';
+    }
+    /** D155: manual research trigger — enqueues one research_run job with a fresh runId (the tick also runs it monthly per research_enabled/research_day), then polls the job and reports success/failure incl. the LLM call. */
     function startResearch() {
       var E = st.einst;
       if (E.researchBusy || typeof ctx.call !== 'function') return;
       E.researchBusy = true; E.msg = ''; render();
       var opId = 'res-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
-      ctx.call('api_enqueueJob', 'research_run', {}, opId).then(function (/** @type {any} */ env) {
+      var runId = 'RES-' + new Date().toISOString().slice(0, 10) + '-' + Date.now().toString(36); // research_core.js expects params.runId (/^[A-Za-z0-9_.-]{4,40}$/)
+      (async function () {
+        var env = await ctx.call('api_enqueueJob', 'research_run', { runId: runId }, opId);
+        if (!env || !env.ok || !env.data || !env.data.jobId) {
+          E.researchBusy = false;
+          E.msg = (env && env.err && env.err.msg) || 'Recherche konnte nicht gestartet werden.';
+          render(); return;
+        }
+        var jobId = String(env.data.jobId);
+        E.msg = 'Recherche gestartet (Job ' + jobId + ') …'; render();
+        try { Promise.resolve(ctx.call('api_processJobs')).catch(function () { /* the time trigger is the safety net */ }); } catch { /* ditto */ }
+        var tries = 0;
+        while (tries++ < 40) {
+          await new Promise(function (r) { setTimeout(r, 3000); });
+          var r = await ctx.call('api_getJob', jobId);
+          var job = r && r.ok && r.data && r.data.job;
+          if (!job) continue;
+          if (job.status === 'done') {
+            E.researchBusy = false;
+            E.msg = 'Recherche fertig — das Ergebnis erscheint als Vorschlag in der Woche.' + llmLine(job.llm);
+            render(); return;
+          }
+          if (job.status === 'failed') {
+            E.researchBusy = false;
+            E.msg = 'Recherche fehlgeschlagen: ' + (job.error || 'unbekannter Fehler') + llmLine(job.llm);
+            render(); return;
+          }
+          E.msg = 'Recherche läuft … (Job ' + jobId + ', Versuch ' + (job.attempts || 0) + ' von 3)'; render();
+        }
         E.researchBusy = false;
-        E.msg = env && env.ok ? 'Recherche gestartet (Job ' + String(env.data.jobId) + ') — das Ergebnis erscheint als Vorschlag in der Woche.' : ((env && env.err && env.err.msg) || 'Recherche konnte nicht gestartet werden.');
+        E.msg = 'Recherche läuft noch — das Ergebnis erscheint als Vorschlag in der Woche.';
         render();
-      }, function () { E.researchBusy = false; E.msg = 'Keine Verbindung — später erneut.'; render(); });
+      })().catch(function () { E.researchBusy = false; E.msg = 'Keine Verbindung — später erneut.'; render(); });
     }
     /** @param {string} key @param {any} value */
     function saveConfigKey(key, value) {

@@ -394,6 +394,29 @@ function ApiJobs_loadPostReviewInput_(ss, p) {
  * when Config post_review_notify includes mail, one German MailApp mail to the script owner (needs the script.send_mail scope).
  * Never throws; quota 100/day is ample for one mail per session. @param {any} ss @param {string} jobId
  */
+/**
+ * LlmUsage rows of one job (Job_ID or Op_ID match), newest first, capped — client job feedback (model/cost/latency/status).
+ * Never throws. @param {any} ss @param {string} jobId @returns {any[]}
+ */
+function ApiJobs_llmForJob_(ss, jobId) {
+  try {
+    var t = Api_readTail_(Api_sheet_(ss, 'LlmUsage'), API_LLM_USAGE_WINDOW_ROWS);
+    var h = t.header, ji = h.indexOf('Job_ID'), oi = h.indexOf('Op_ID');
+    if (ji < 0 && oi < 0) return [];
+    var col = function (r, name) { var i = h.indexOf(name); return i < 0 ? '' : r[i]; };
+    var out = [];
+    for (var i = t.rows.length - 1; i >= 0 && out.length < 8; i--) {
+      var r = t.rows[i];
+      if (String(r[ji]) === jobId || String(r[oi]) === jobId) out.push({
+        task: String(col(r, 'Task_Key') || ''), model: String(col(r, 'Model') || ''),
+        costEur: Number(col(r, 'Cost_EUR')) || 0, latencyMs: Number(col(r, 'Latency_ms')) || 0,
+        status: String(col(r, 'Status') || ''), fallback: /^(true|TRUE|1)$/.test(String(col(r, 'Fallback_Used') || ''))
+      });
+    }
+    return out;
+  } catch { return []; }
+}
+
 function ApiJobs_notifyPostReview_(ss, jobId) {
   try {
     var notify = ApiJobs_configValue_(ss, 'post_review_notify');
@@ -439,6 +462,7 @@ function api_getJob(jobId) {
     var rows = ApiJobs_readJobs_(ss).filter(function (j) { return String(j.Job_ID) === id; });
     if (!rows.length) return { err: { code: 'NOT_FOUND', msg: 'Job nicht gefunden.' } };
     var view = ReviewCore.jobView(rows[0], rows[0].Type === 'screenshot_extract' ? null : ApiJobs_findProposalByJob_(ss, id));
+    view.llm = ApiJobs_llmForJob_(ss, id); // job feedback: the job's LLM calls (model, cost, latency, status) from LlmUsage
     return { data: { job: ApiShot_attachResult_(view, rows[0]) } }; // screenshot_extract: + result (MIG-44)
   }, 'getJob');
 }
