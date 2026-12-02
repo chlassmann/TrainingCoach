@@ -441,6 +441,10 @@ function ApiJobs_notifyPostReview_(ss, jobId) {
 /** type daily_plan|horizon_update|weekly_review; params {date|afterDate, gymId?, sessionType?, readiness?, timeBudgetMin?, deload?, afterSessionId?}; opId = client idempotency key (8-64 chars). */
 function api_enqueueJob(type, params, opId) {
   return guard(function () {
+    if (String(type) === 'research_run' && params && typeof params === 'object' && !params.runId) {
+      // D155 fallback: older cached clients send no runId — derive it from the opId (deterministic, idempotent per click) so the job never dies with BAD_INPUT
+      params = Object.assign({}, params, { runId: String(opId || '').replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 40) });
+    }
     var chk = ReviewCore.sanitizeEnqueue(type, params);
     if (!chk.ok) return { err: { code: 'VALIDATION', msg: chk.msg } };
     var after = params && params.afterSessionId ? String(params.afterSessionId) : '';
