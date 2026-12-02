@@ -1366,7 +1366,7 @@ var TcScreens = (function () {
     // ---- E-8b: LLM Anbieter + Modell-Routing (api_listProviders / api_setProviderConfig / api_listModels / api_getRouting / api_saveRouting) ----
     function llmState() {
       if (!st.einst) st.einst = { display: settingsRef().loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null, researchBusy: false };
-      if (!st.einst.llm) st.einst.llm = { providers: null, provErr: '', routing: null, routingErr: '', busy: '', msg: '', models: {}, modelsErr: {}, provForm: { open: false, name: '', key: '', baseUrl: '' }, edit: {}, loaded: false };
+      if (!st.einst.llm) st.einst.llm = { providers: null, provErr: '', routing: null, routingErr: '', busy: '', msg: '', models: {}, modelsErr: {}, modelProvider: {}, provForm: { open: false, name: '', key: '', baseUrl: '' }, edit: {}, loaded: false };
       return st.einst.llm;
     }
     function loadLlm() {
@@ -1391,7 +1391,11 @@ var TcScreens = (function () {
       if (st.tab === 'einst') render();
       ctx.call('api_listModels', provider, !!refresh).then(function (env) {
         var L2 = llmState();
-        if (env && env.ok && env.data) { L2.models[provider] = (env.data.models || []).map(function (m) { return m.id; }); L2.modelsErr[provider] = ''; }
+        if (env && env.ok && env.data) {
+          L2.models[provider] = (env.data.models || []).map(function (m) { return m.id; });
+          (env.data.models || []).forEach(function (m) { L2.modelProvider[m.id] = provider === 'litellm' ? '' : provider; }); // litellm = Proxy -> Provider leer
+          L2.modelsErr[provider] = '';
+        }
         else L2.modelsErr[provider] = (env && env.err && env.err.msg) || 'Modell-Liste fehlgeschlagen.';
         if (st.tab === 'einst') render();
       }, function () { var L2 = llmState(); L2.modelsErr[provider] = 'Keine Verbindung.'; if (st.tab === 'einst') render(); });
@@ -1472,11 +1476,16 @@ var TcScreens = (function () {
         L.routing.tasks.forEach(function (t) { t.rows.forEach(function (r) { if (r.alias) aliasOpts[r.alias] = true; }); });
         Object.keys(L.models).forEach(function (p) { (L.models[p] || []).forEach(function (id) { aliasOpts[id] = true; }); });
         var opts = Object.keys(aliasOpts).sort();
+        // Provider automatisch aus der Modellliste belegen (litellm -> leer = Proxy, gemini -> 'gemini'); Sheet-Zeilen behalten ihren Provider
+        var aliasProvider = function (alias, fallback) {
+          if (Object.prototype.hasOwnProperty.call(L.modelProvider, alias)) return L.modelProvider[alias];
+          return fallback;
+        };
         L.routing.tasks.forEach(function (t) {
           var rows = routingDraft(t.task);
           var rowKids = rows.map(function (r, ix) {
             return h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0;' }, [
-              h('select', { 'aria-label': 'Modell ' + t.task, style: 'min-height:36px;max-width:230px;', onchange: function (ev) { r.alias = String(ev.target.value); r.model = r.alias; render(); } },
+              h('select', { 'aria-label': 'Modell ' + t.task, style: 'min-height:36px;max-width:230px;', onchange: function (ev) { r.alias = String(ev.target.value); r.model = r.alias; r.provider = aliasProvider(r.alias, r.provider || ''); render(); } },
                 opts.map(function (o) { return h('option', { value: o, selected: r.alias === o ? true : null }, o); })),
               h('input', { type: 'text', value: String(r.order), style: 'width:44px;min-height:36px;', 'aria-label': 'Reihenfolge ' + t.task, oninput: function (ev) { r.order = ev.target.value; } }),
               h('label', { style: 'display:flex;align-items:center;gap:4px;' }, [h('input', { type: 'checkbox', checked: !!r.active, onchange: function (ev) { r.active = ev.target.checked; render(); } }), ' aktiv']),
@@ -1493,7 +1502,7 @@ var TcScreens = (function () {
             h('summary', { style: 'cursor:pointer;font-weight:600;min-height:32px;' }, t.task + ' (' + rows.length + ' Zeilen)'),
             h('div', null, rowKids),
             h('div', { style: 'display:flex;gap:8px;margin-top:4px;' }, [
-              h('button', { type: 'button', style: BTN, onclick: function () { rows.push({ order: rows.length + 1, alias: opts[0] || '', model: opts[0] || '', provider: '', active: true, priceIn: '', priceOut: '', timeoutS: '', maxTokens: '', temperature: '' }); render(); } }, 'Zeile +'),
+              h('button', { type: 'button', style: BTN, onclick: function () { var a = opts[0] || ''; rows.push({ order: rows.length + 1, alias: a, model: a, provider: aliasProvider(a, ''), active: true, priceIn: '', priceOut: '', timeoutS: '', maxTokens: '', temperature: '' }); render(); } }, 'Zeile +'),
               h('button', { type: 'button', style: BTN, disabled: !!L.busy, onclick: function () { saveRoutingTask(t.task); } }, 'Speichern')
             ])
           ]));
