@@ -433,7 +433,13 @@ var ReviewCore = (function () {
       out.revisionOf = String(p.revisionOf);
       out.findings = [{ rule: 'Nutzer-Anweisung', fix: ins }];
     }
-    if (String(type) !== 'weekly_review' && String(type) !== 'research_run' && !out.date) return { ok: false, msg: 'Datum fehlt.' }; // research_run takes no date (D155)
+    if (String(type) === 'research_run') { // D155: runId is required (research_core start step); old clients without it fail fast here, not as a failed job
+      var rid = String(p.runId || '').replace(/:/g, '-').slice(0, 40);
+      if (!/^[A-Za-z0-9_.-]{4,40}$/.test(rid)) return { ok: false, msg: 'runId fehlt oder ist ungültig.' };
+      out.runId = rid;
+      return { ok: true, type: 'research_run', params: out };
+    }
+    if (String(type) !== 'weekly_review' && !out.date) return { ok: false, msg: 'Datum fehlt.' }; // weekly_review takes no date
     return { ok: true, type: String(type), params: out };
   }
 
