@@ -21,6 +21,7 @@ function api_weekVolume(sessionDate) {
     };
     var vi = Rules.buildVolumeInput(tables, { formatDate: fmt });
     var groups = ApiScreens_muscleGroups_(ss);
+    if (!groups.length) return { err: { code: 'CONFIG_MISSING', msg: 'MuscleGroups-Tab fehlt oder ist leer – bitte migration/out/MuscleGroups.csv importieren.' } };
     var params = {};
     Object.keys(vi.params).forEach(function (k) { params[k] = vi.params[k]; });
     params.core_groups = groups.filter(function (g) { return g.Core === true || String(g.Core).toUpperCase() === 'TRUE'; }).map(function (g) { return g.Muscle; });
@@ -63,7 +64,7 @@ function ApiScreens_bodyState_(ss, weekStart) {
   return st;
 }
 
-/** MuscleGroups rows ({Muscle, Name_DE, Core, Display_Order}); empty array -> ScreensCore falls back to its built-in German names. */
+/** MuscleGroups rows ({Muscle, Name_DE, Core, Display_Order}) — the only source of the group names; empty array = CONFIG_MISSING in api_weekVolume (no code fallback). */
 function ApiScreens_muscleGroups_(ss) {
   var sh = ss.getSheetByName('MuscleGroups');
   if (!sh) return [];

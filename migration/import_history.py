@@ -31,6 +31,38 @@ IMPORT_TS = "2026-11-08T00:00:00+01:00"  # fixed: output must not depend on the 
 OUT_TABS = ["Sets", "Sessions", "Readiness", "BodyMetrics", "WeekOverride", "GymEquipment",
             "Exercises", "ExerciseMuscle", "ExerciseAlias", "Gyms", "Principles", "RuleParams", "Preferences"]
 
+# Static seed tabs (no legacy source file): their initial rows ARE the former code fallbacks/defaults, so the
+# Sheet becomes the single source of truth and the code reads strictly (missing key = CONFIG_MISSING, no fallback).
+# TAB-07 MuscleGroups (was ScreensCore.FALLBACK_GROUPS), TAB-01 Config (code defaults), TAB-08 Cycle (initial state).
+MUSCLE_GROUPS_SEED = [
+    ("Chest", "Brust"), ("Back", "Rücken"), ("Side Delts", "Seitliche Schulter"), ("Rear Delts", "Hintere Schulter"),
+    ("Biceps", "Bizeps"), ("Triceps", "Trizeps"), ("Quads", "Quadrizeps"), ("Hamstrings", "Beinbeuger"),
+    ("Glutes", "Gesäß"), ("Calves", "Waden"),
+]
+
+CONFIG_SEED = [
+    ("outlook_enabled", "TRUE", "bool", "Ausblick-Editor speichern erlaubt (E-10/D139); fehlender Key = CONFIG_MISSING"),
+    ("llm_budget_eur", "30", "int", "LLM-Monatsbudget in EUR (D12); fehlender Key = CONFIG_MISSING"),
+    ("llm_warn_pct", "80", "int", "Warnschwelle in % des LLM-Budgets; fehlender Key = CONFIG_MISSING"),
+    ("SCHEMA_V", "1", "int", "Schema-Version des Sheets (= webapp/schema/tabs.json schema_v)"),
+    ("safety_keywords", '{"stems_substring":["schmerz","stechend"],"stems_boundary":["zieh","brenn","kribbel","taub"],"phrases":["schmerzen in der brust"]}',
+     "json", "Safety-Gate Keywords (JSON; rules/safetyGate.js keywordHit); Ausgangsliste, vom User pruefen/ergaenzen"),
+    ("time_estimate_calibration", "{}", "json", "Zeit-Kalibrierung (D70: derzeit ignoriert)"),
+]
+
+CYCLE_SEED = [
+    ("split_json", '{"Fri":"Pull","Sat":"Push","Sun":"LegsA","Mon":"Upper","Wed":"FullBody"}'),
+    ("block_no", "1"),
+    ("block_week", "1"),
+    ("deload_active", "FALSE"),
+    ("Gate_State", '{"mode":"none"}'),
+    ("Training_Days", '["Fri","Sat","Sun","Mon","Wed"]'),
+    ("Day_Budget_Min", '{"Mon":60,"Tue":60,"Wed":60,"Thu":60,"Fri":60,"Sat":75,"Sun":75}'),
+    ("Last_Evidence_Review", "2026-11-08"),
+]
+
+SEED_TABS = ["MuscleGroups", "Config", "Cycle"]
+
 # Rebooking source: data/preferences.md "Wochenzaehlung" (decision 26.10.2026). Needs user confirmation (MIG-09).
 WEEK_OVERRIDES = [
     {"date": "2026-10-27", "session_type": "Pull", "week_start_override": "2026-10-30",
@@ -946,11 +978,27 @@ def write_csv(path, cols, rows):
             w.writerow([cell(r.get(c, "")) for c in cols])
 
 
+def seed_tab_rows(columns):
+    """Initial rows of the static seed tabs (MuscleGroups/Config/Cycle) in tabs.json column order."""
+    out = {}
+    mg = [{"Muscle": m, "Name_DE": n, "Core": "TRUE", "Display_Order": str(i), "Rev": "1"}
+          for i, (m, n) in enumerate(MUSCLE_GROUPS_SEED, start=1)]
+    out["MuscleGroups"] = (columns["MuscleGroups"], mg)
+    cfg = [{"Key": k, "Value": v, "Type": t, "Description": d, "Updated_At": IMPORT_TS, "Rev": "1"}
+           for k, v, t, d in CONFIG_SEED]
+    out["Config"] = (columns["Config"], cfg)
+    cy = [{"Key": k, "Value": v, "Updated_At": IMPORT_TS, "Rev": "1"} for k, v in CYCLE_SEED]
+    out["Cycle"] = (columns["Cycle"], cy)
+    return out
+
+
 def write_outputs(result, out):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     for t in OUT_TABS:
         write_csv(out / (t + ".csv"), result["columns"][t], result["tabs"][t])
+    for name, (cols, rows) in seed_tab_rows(result["columns"]).items():
+        write_csv(out / (name + ".csv"), cols, rows)
     write_csv(out / "review_equipment.csv", REVIEW_COLS, result["review_equipment"])
     with open(out / "reconcile.json", "w", encoding="utf-8", newline="") as f:
         json.dump(result["reconcile"], f, indent=1, ensure_ascii=False)

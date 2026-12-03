@@ -47,7 +47,7 @@ function harness(opts) {
   /** @type {Record<string, any>} */ const sheets = {};
   ['Config', 'ChangeLog', 'OutlookDays', 'RuleParams', 'Gyms'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
   const seed = (/** @type {string} */ tab, /** @type {any[]} */ rows) => rows.forEach((r) => sheets[tab].data.push(headerOf(tab).map((h) => (r[h] === undefined ? '' : r[h]))));
-  seed('Config', opts.config || []);
+  seed('Config', opts.config || [{ Key: 'outlook_enabled', Value: 'TRUE', Type: 'bool', Description: '', Updated_At: '', Rev: '1' }]); // strict read: every harness needs the key
   seed('RuleParams', opts.params || [
     { Param_ID: 'time.cap.weekday', Scope: 'global', Value: '60', Unit: 'minutes', Status: 'active', Rev: '1' },
     { Param_ID: 'time.cap.weekend', Scope: 'global', Value: '75', Unit: 'minutes', Status: 'active', Rev: '1' }
@@ -177,6 +177,18 @@ test('api_saveOutlook: outlook_enabled=FALSE in Config refuses saves; LOCK_BUSY 
   const busy = h2.save('opid-0009', [{ Date: '2026-11-24', Training: 'yes' }], 0);
   assert.strictEqual(busy.err.code, 'LOCK_BUSY');
   assert.strictEqual(busy.retryable, true);
+});
+
+test('api_getOutlook/api_saveOutlook: Config ohne outlook_enabled -> err.code CONFIG_MISSING (kein Default TRUE mehr)', () => {
+  const h = harness({ config: [] }); // no outlook_enabled key at all
+  const got = h.get('2026-11-21', '2026-11-30');
+  assert.strictEqual(got.ok, false);
+  assert.strictEqual(got.err.code, 'CONFIG_MISSING');
+  assert.ok(/outlook_enabled/.test(got.err.msg));
+  const saved = h.save('opid-0010', [{ Date: '2026-11-24', Training: 'yes' }], 0);
+  assert.strictEqual(saved.ok, false);
+  assert.strictEqual(saved.err.code, 'CONFIG_MISSING');
+  assert.strictEqual(h.rows('OutlookDays').length, 0, 'nothing written');
 });
 
 if (failed) { console.log('api_outlook_test: ' + failed + ' FAILED'); process.exit(1); }

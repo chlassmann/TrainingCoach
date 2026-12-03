@@ -127,8 +127,13 @@ function guard(fn, name) {
     }
   } catch (e) {
     console.error(name + ': ' + String(e && e.stack ? e.stack : e)); // Executions view works even when AppLog is unreachable (bad TEST_SS_ID, no access)
-    Api_log_('ERROR', name, String(e && e.stack ? e.stack : e), {});
-    env = Api_env_(false, null, { code: 'INTERNAL' }, true);
+    if (e && e.code === 'CONFIG_MISSING') { // strict Config read failed: pass the code + German message through instead of INTERNAL
+      Api_log_('WARN', name, 'error CONFIG_MISSING: ' + String(e && e.message ? e.message : e), { key: e.key });
+      env = Api_env_(false, null, { code: 'CONFIG_MISSING', msg: String(e && e.message ? e.message : e) }, false);
+    } else {
+      Api_log_('ERROR', name, String(e && e.stack ? e.stack : e), {});
+      env = Api_env_(false, null, { code: 'INTERNAL' }, true);
+    }
   }
   var ms = Date.now() - t0;
   if (ms > 2000) Api_log_('INFO', name, 'slow call', { ms: ms });
@@ -198,6 +203,27 @@ function Api_columnTail_(sh, header, colName, maxRows) {
   if (i < 0) return [];
   return t.rows.map(function (r) { return String(r[i]); }).filter(function (v) { return v !== ''; });
 }
+/**
+ * Strict Config read (MIG part 2/4): reads the Config tab (Key, Value) like ApiJobs_configValue_, but a MISSING key is an error,
+ * never a default. Throws an Error with e.code = "CONFIG_MISSING", e.key = key and a German message; guard() passes the code through.
+ * @param {any} ss @param {string} key @returns {string} the trimmed raw value
+ */
+function Api_configRequired_(ss, key) {
+  var t = Api_readTail_(Api_sheet_(ss, 'Config'), 200);
+  var ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value');
+  var found = false, out = '';
+  t.rows.forEach(function (r) {
+    if (ki >= 0 && String(r[ki]).trim() === key) { found = true; out = String(r[vi]).trim(); }
+  });
+  if (!found || out === '') {
+    var e = new Error('Config-Key "' + key + '" fehlt im Config-Tab (kein Default im Code). Bitte in den Config-Einstellungen eintragen.');
+    e.code = 'CONFIG_MISSING';
+    e.key = key;
+    throw e;
+  }
+  return out;
+}
+
 function Api_knownOps_(sh) {
   var t = Api_readTail_(sh, API_OPS_WINDOW_ROWS);
   var m = {};

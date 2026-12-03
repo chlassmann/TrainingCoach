@@ -5,10 +5,20 @@
  * Usage: node tests/client_screens.js
  */
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 const ScreensCore = require('../server/screens_core.js');
 const TcScreens = require('../client/screens.js');
 const { weekOf } = require('../rules/volumeWeek.js');
 const { volumeAllWeeks } = require('../rules/volumeAdapter.js');
+const { parseCsv } = require('./crosscheck_csv.js');
+
+/** MuscleGroups sheet content (migration/out/MuscleGroups.csv) — the only source of the groups, no code fallback. @returns {Array<{Muscle:string, Name_DE:string, Core:string, Display_Order:string}>} */
+function muscleGroupsCsv() {
+  const rows = parseCsv(fs.readFileSync(path.join(__dirname, '../../migration/out/MuscleGroups.csv'), 'utf8'));
+  const header = rows[0];
+  return rows.slice(1).filter((r) => r[0]).map((r) => ({ Muscle: r[header.indexOf('Muscle')], Name_DE: r[header.indexOf('Name_DE')], Core: r[header.indexOf('Core')], Display_Order: r[header.indexOf('Display_Order')] }));
+}
 
 let failed = 0;
 /** @param {string} name @param {() => Promise<void>|void} fn */
@@ -25,7 +35,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
   await test('weekVolumeView: corridor bands, calves cap without lower bound, sessionMax, partial flag', () => {
     const v = ScreensCore.weekVolumeView({
       volume: { byGroup: { Chest: 14, Back: 9, Side_X: 0, Triceps: 21, Calves: 0, Quads: 4.5 }, bySession: { '2026-11-06': { Chest: 6, Quads: 4.5 }, '2026-11-07': { Chest: 8 } }, unmapped: ['Foo'] },
-      params: PARAMS, weekStart: '2026-11-06', asOf: '2026-11-10' });
+      params: PARAMS, groups: muscleGroupsCsv(), weekStart: '2026-11-06', asOf: '2026-11-10' });
     const g = (/** @type {string} */ n) => /** @type {any} */ (v.groups.find((x) => x.group === n));
     assert.strictEqual(g('Chest').status, 'in_target'); assert.deepStrictEqual(g('Chest').corridor, [10, 12, 16, 20]); assert.strictEqual(g('Chest').sessionMax, 8);
     assert.strictEqual(g('Back').status, 'below'); assert.strictEqual(g('Triceps').status, 'above');
@@ -51,7 +61,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     const { volumeWeek } = require('../rules/volumeWeek.js');
     const vi = buildVolumeInput(tables);
     const vw = volumeWeek({ rows: vi.rows, aliasMap: vi.aliasMap, exerciseMap: vi.exerciseMap, weekStart: '2026-11-06' }, vi.params);
-    const view = ScreensCore.weekVolumeView({ volume: vw, params: PARAMS, weekStart: '2026-11-06', asOf: '2026-11-10' });
+    const view = ScreensCore.weekVolumeView({ volume: vw, params: PARAMS, groups: muscleGroupsCsv(), weekStart: '2026-11-06', asOf: '2026-11-10' });
     for (const [grp, val] of Object.entries(all.weeks['2026-11-06'])) assert.strictEqual(view.groups.find((x) => x.group === grp)?.frac, Math.round(val * 10) / 10, grp);
     assert.strictEqual(view.groups.find((x) => x.group === 'Chest')?.frac, 2); // a + b2 (b superseded, c RIR 5 excluded)
     assert.strictEqual(view.groups.find((x) => x.group === 'Triceps')?.frac, 1);
@@ -133,9 +143,9 @@ const ctxPlan = { weekOf, nowIso: NOW };
       else assert.ok(sv.ok, JSON.stringify(c) + JSON.stringify(sv));
     }
   });
-  await test('drift: weekOfIso fallback == rules weekOf; GROUP_NAMES == ScreensCore.FALLBACK_GROUPS; readiness effect text', () => {
+  await test('drift: weekOfIso fallback == rules weekOf; GROUP_NAMES == migration/out/MuscleGroups.csv; readiness effect text', () => {
     for (const d of ['2026-11-05', '2026-11-06', '2026-11-07', '2026-11-12', '2026-11-13', '2026-01-01', '2024-02-29']) assert.strictEqual(T.weekOfIso(d), weekOf(d), d);
-    assert.deepStrictEqual(T.GROUP_NAMES, Object.fromEntries(ScreensCore.FALLBACK_GROUPS.map((g) => [g.Muscle, g.Name_DE])));
+    assert.deepStrictEqual(T.GROUP_NAMES, Object.fromEntries(muscleGroupsCsv().map((g) => [g.Muscle, g.Name_DE])));
     assert.match(T.readinessEffect({ sleep: 'C', energy: 3 }), /1 Satz/); assert.match(T.readinessEffect({ sleep: 'B', energy: 2 }), /wie geplant/); assert.match(T.readinessEffect({ sleep: 'A', energy: 3 }), /nicht über/);
   });
   await test('weekFromBootstrap: offline fallback from bootstrap weekVolume, calves capped, D19 count', () => {

@@ -7,14 +7,6 @@
  *  - validateBodyWeek / planBodyWeek: FN-08 body_week op (validation, plausibility, BodyMetrics row, result). Wiring: see the MIG-32 report.
  */
 var ScreensCore = (function () {
-  /** German group names used when the MuscleGroups tab is unavailable (data/muscle_map.md). */
-  var FALLBACK_GROUPS = [
-    { Muscle: 'Chest', Name_DE: 'Brust', Core: true }, { Muscle: 'Back', Name_DE: 'Rücken', Core: true },
-    { Muscle: 'Side Delts', Name_DE: 'Seitliche Schulter', Core: true }, { Muscle: 'Rear Delts', Name_DE: 'Hintere Schulter', Core: true },
-    { Muscle: 'Biceps', Name_DE: 'Bizeps', Core: true }, { Muscle: 'Triceps', Name_DE: 'Trizeps', Core: true },
-    { Muscle: 'Quads', Name_DE: 'Quadrizeps', Core: true }, { Muscle: 'Hamstrings', Name_DE: 'Beinbeuger', Core: true },
-    { Muscle: 'Glutes', Name_DE: 'Gesäß', Core: true }, { Muscle: 'Calves', Name_DE: 'Waden', Core: true },
-  ];
   var MS_PER_DAY = 86400000;
 
   /** @param {string} iso @param {number} days @returns {string} */
@@ -51,7 +43,7 @@ var ScreensCore = (function () {
     var byGroup = (input.volume && input.volume.byGroup) || {};
     var bySession = (input.volume && input.volume.bySession) || {};
     var weekEnd = addDays(input.weekStart, 6);
-    /** @type {Array<any>} */ var defs = input.groups && input.groups.length ? input.groups : FALLBACK_GROUPS;
+    /** @type {Array<any>} */ var defs = input.groups || [];
     /** @param {any} v */ var isCore = function (v) { return v === true || String(v).toUpperCase() === 'TRUE'; };
     var order = defs.slice().sort(function (a, b) { return (Number(a.Display_Order) || 0) - (Number(b.Display_Order) || 0); });
     var known = {};
@@ -464,7 +456,7 @@ var ScreensCore = (function () {
       history: weeks.slice(0, 8).map(function (w) { return { weekStart: w.weekStart, mean: w.mean, count: w.count, waist: w.waist, chest: w.chest, arm: w.arm, thigh: w.thigh, kcal: w.kcal, protein: w.protein, carbs: w.carbs, fat: w.fat, bodyFat: w.bodyFat }; }) };
   }
 
-  return { safeText: safeText, FALLBACK_GROUPS: FALLBACK_GROUPS, groupStatus: groupStatus, weekVolumeView: weekVolumeView, validateBodyWeek: validateBodyWeek, planBodyWeek: planBodyWeek,
+  return { safeText: safeText, groupStatus: groupStatus, weekVolumeView: weekVolumeView, validateBodyWeek: validateBodyWeek, planBodyWeek: planBodyWeek,
     weeklyMean: weeklyMean, latestBodyWeeks: latestBodyWeeks, bodyState: bodyState, num: num, mergeBody: mergeBody, daysOf: daysOf, DAY_KEYS: DAY_KEYS, MEASURE_KEYS: MEASURE_KEYS };
 })();
 

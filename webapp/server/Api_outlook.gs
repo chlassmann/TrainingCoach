@@ -17,15 +17,9 @@ function ApiOut_obj_(header, row) {
   return o;
 }
 
-/** Config flag outlook_enabled (default TRUE when the key is missing); FALSE disables saving. @param {any} ss @returns {boolean} */
+/** Config flag outlook_enabled — STRICT: a missing key throws CONFIG_MISSING (no default TRUE); only the value FALSE disables saving. @param {any} ss @returns {boolean} */
 function ApiOut_enabled_(ss) {
-  var t = Api_readTail_(Api_sheet_(ss, 'Config'), 200);
-  var ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value');
-  var out = true;
-  t.rows.forEach(function (r) {
-    if (String(r[ki]).trim() === 'outlook_enabled') out = String(r[vi]).trim().toUpperCase() !== 'FALSE';
-  });
-  return out;
+  return Api_configRequired_(ss, 'outlook_enabled').toUpperCase() !== 'FALSE';
 }
 
 /** Active gym ids from the Gyms tab (TAB-04). @param {any} ss @returns {string[]} */

@@ -2,7 +2,8 @@
 // Reuses Api.gs helpers (Api_ss_, Api_sheet_, Api_readTail_, Api_append_, Api_log_; one shared Apps Script global scope). All helpers start with ApiLlm_.
 // Secrets: Script properties LITELLM_BASE_URL and LITELLM_KEY (+ optional GEMINI_KEY, GEMINI_BASE_URL for ModelRouting.Provider = gemini) only. Neither the key nor any prompt/answer text goes to AppLog or LlmUsage.
 // Server-internal: no client-callable function here (agents arrive with MIG-41). Editor entries: llmLog (real proxy check), llmGeminiProbe (real Gemini check, books usage rows), llmBudgetLog.
-// Config keys read: llm_budget_eur (30), llm_warn_pct (80), usd_eur (USD->EUR rate; without it the proxy cost header is ignored and the price table is used).
+// Config keys read (STRICT, no code defaults — a missing key throws CONFIG_MISSING via Api_configRequired_): llm_budget_eur, llm_warn_pct;
+// usd_eur (USD->EUR rate) stays optional (undefined allowed; without it the proxy cost header is ignored and the price table is used).
 var API_LLM_ROUTING_ROWS = 300;
 var API_LLM_USAGE_WINDOW_ROWS = 3000; // month-to-date window (~22 sessions/month x a few calls)
 
@@ -63,15 +64,30 @@ function ApiLlm_fetch_(url, f) {
   }
 }
 
-/** @returns {{budgetEur:number, warnPct:number, usdEur:(number|undefined)}} Config tab (Key, Value) */
+/**
+ * @returns {{budgetEur:number, warnPct:number, usdEur:(number|undefined)}} Config tab (Key, Value).
+ * STRICT (MIG part 2/4): llm_budget_eur and llm_warn_pct are read via Api_configRequired_ — a missing key OR a non-numeric value
+ * throws CONFIG_MISSING (no more default 30/80). usd_eur stays optional: absent/empty/non-numeric -> undefined.
+ */
 function ApiLlm_config_(ss) {
   var m = {};
   var t = Api_readTail_(Api_sheet_(ss, 'Config'), 200);
   var ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value');
   t.rows.forEach(function (r) { if (ki >= 0 && vi >= 0) m[String(r[ki])] = r[vi]; });
   // decimal comma (de locale) is normalised before Number()
-  var num = function (k, d) { var n = Number(String(m[k]).replace(',', '.')); return m[k] !== undefined && m[k] !== '' && isFinite(n) ? n : d; };
-  return { budgetEur: num('llm_budget_eur', 30), warnPct: num('llm_warn_pct', 80), usdEur: num('usd_eur', undefined) };
+  var reqNum = function (k) {
+    var raw = Api_configRequired_(ss, k); // missing key -> CONFIG_MISSING
+    var n = Number(raw.replace(',', '.'));
+    if (!isFinite(n)) {
+      var e = new Error('Config-Key "' + k + '" ist keine Zahl: "' + raw + '" (kein Default im Code). Bitte in den Config-Einstellungen korrigieren.');
+      e.code = 'CONFIG_MISSING';
+      e.key = k;
+      throw e;
+    }
+    return n;
+  };
+  var optNum = function (k) { var n = Number(String(m[k]).replace(',', '.')); return m[k] !== undefined && m[k] !== '' && isFinite(n) ? n : undefined; };
+  return { budgetEur: reqNum('llm_budget_eur'), warnPct: reqNum('llm_warn_pct'), usdEur: optNum('usd_eur') };
 }
 
 function ApiLlm_usageRows_(ss) {

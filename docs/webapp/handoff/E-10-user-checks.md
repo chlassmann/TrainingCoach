@@ -20,5 +20,10 @@ Merged into master (77b7f7b) and deployed (@51, BUILD_ID 926a24b44747; current d
 10. `api_planDay` for a day with `Training=no` in OutlookDays → plan with `noTraining:true`, no exercises, warning `outlook_no_training`;
     a day with Gym_ID/minutes in the row prefills the plan's gym/budget (visible in `planLog` output).
 
+**Klarstellung zum Tab-Zustand:** „Abgeschlossen" heißt Code + Deploy fertig — das `OutlookDays`-Tab bleibt **by design leer**, bis der Nutzer
+selbst Outlook-Daten eingibt (es gibt keinen Seed für OutlookDays; `migration/out/OutlookDays.csv` wird nicht generiert). Eine leere
+OutlookDays-Tabelle ist der Normalzustand nach dem Schema-Import und kein Fehler: `api_getOutlook` liefert dann einfach 21 leere Tage,
+`api_planDay` fällt auf Gym/Zeit der Einheit bzw. die RuleParams-Caps zurück.
+
 NOT verified by the agent (harness only): real Sheets writes, real lock contention, real script timezone, the browser rendering
 of the list/sheet (Node-tested pure helpers only), offline behaviour (no queue op yet — save is a direct call with opId).

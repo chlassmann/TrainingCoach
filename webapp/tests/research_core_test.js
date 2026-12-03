@@ -448,5 +448,52 @@ test('gap 7: Europe PMC cap detected too; the report names the capped questions'
   assert.deepStrictEqual(rep.payload.counts.cappedQueries, ['Q_a']);
 });
 
+// ---------- adapter: strict Cycle read (no ''-when-missing fallback; seed = migration/out/Cycle.csv) ----------
+test('adapter ApiResearch_readCycle_: empty Cycle sheet or missing key -> CONFIG_MISSING; seeded key -> value', () => {
+  const fs = require('fs'); const path = require('path'); const vm = require('vm');
+  const TABS = JSON.parse(fs.readFileSync(path.join(__dirname, '../schema/tabs.json'), 'utf8')).tabs;
+  const headerOf = (/** @type {string} */ tab) => TABS.find((/** @type {any} */ t) => t.tab === tab).columns.map((/** @type {any} */ c) => c.name);
+  const fakeSheet = (/** @type {string[]} */ header) => {
+    const data = [header.slice()];
+    const sh = {
+      data,
+      getLastRow: () => data.length, getLastColumn: () => header.length,
+      getRange: (/** @type {number} */ r, /** @type {number} */ c, /** @type {number=} */ nr, /** @type {number=} */ nc) => {
+        const n = nr || 1, m = nc || 1;
+        return { getA1Notation: () => [r, c, n, m].join(','), getValues: () => Array.from({ length: n }, (_, i) => Array.from({ length: m }, (_, j) => { const v = (data[r - 1 + i] || [])[c - 1 + j]; return v === undefined ? '' : v; })) };
+      },
+      getRangeList: (/** @type {string[]} */ list) => ({ getRanges: () => list.map((a) => { const p = a.split(',').map(Number); return sh.getRange(p[0], p[1], p[2], p[3]); }) })
+    };
+    return sh;
+  };
+  const load = (/** @type {any} */ cycleSheet) => {
+    /** @type {Record<string, any>} */ const sheets = { Cycle: cycleSheet };
+    const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'Europe/Berlin' };
+    const sandbox = { console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, RegExp, Boolean,
+      PropertiesService: { getScriptProperties: () => ({ getProperty: () => null, getProperties: () => ({}) }) },
+      LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+      Session: { getActiveUser: () => ({ getEmail: () => '' }), getScriptTimeZone: () => 'Europe/Berlin' },
+      Utilities: { formatDate: (/** @type {Date} */ d) => d.toISOString().slice(0, 10) },
+      CacheService: { getScriptCache: () => ({ get: () => null, put: () => {} }) },
+      SpreadsheetApp: { getActiveSpreadsheet: () => ss, getActive: () => ss },
+      Api_ss_: () => ss, Api_log_: () => {}, ApiCore: { safeText: (/** @type {any} */ v) => String(v == null ? '' : v), envelope: (/** @type {any} */ ok, /** @type {any} */ data, /** @type {any} */ err) => ({ ok, data: data || null, err: err || null }) } };
+    const c = vm.createContext(sandbox);
+    for (const f of ['Api.gs', 'Api_jobs.gs', 'Api_research.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
+    return c;
+  };
+  // empty sheet (header only) -> missing key -> CONFIG_MISSING
+  const cEmpty = load(fakeSheet(headerOf('Cycle')));
+  assert.throws(() => cEmpty.ApiResearch_readCycle_(cEmpty.Api_ss_(), 'Last_Evidence_Review'), (/** @type {any} */ e) => e.code === 'CONFIG_MISSING' && /Cycle\.csv/.test(e.message));
+  // no sheet at all -> CONFIG_MISSING
+  const cNone = load(null);
+  assert.throws(() => cNone.ApiResearch_readCycle_(cNone.Api_ss_(), 'Last_Evidence_Review'), (/** @type {any} */ e) => e.code === 'CONFIG_MISSING');
+  // seeded row (as in migration/out/Cycle.csv) -> value
+  const sh = fakeSheet(headerOf('Cycle'));
+  /** @type {Record<string,string>} */ const seedRow = { Key: 'Last_Evidence_Review', Value: '2026-11-08', Updated_At: '2026-11-08T00:00:00+01:00', Rev: '1' };
+  sh.data.push(headerOf('Cycle').map((/** @type {string} */ h) => seedRow[h]));
+  const cSeed = load(sh);
+  assert.strictEqual(cSeed.ApiResearch_readCycle_(cSeed.Api_ss_(), 'Last_Evidence_Review'), '2026-11-08');
+});
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('research_core_test: all passed');

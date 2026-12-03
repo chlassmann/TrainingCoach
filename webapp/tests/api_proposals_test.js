@@ -11,6 +11,9 @@ const path = require('path');
 const vm = require('vm');
 const ApiCore = require('../server/api_core.js');
 const ProposalCore = require('../server/proposal_core.js');
+const ScreensCore = require('../server/screens_core.js');
+const { volumeWeek, weekOf } = require('../rules/volumeWeek.js');
+const { buildVolumeInput } = require('../rules/volumeAdapter.js');
 
 let failed = 0;
 /** @param {string} name @param {() => void} fn */
@@ -43,20 +46,22 @@ function fakeSheet(header) {
 /** @param {any[]=} proposals @param {any[]=} prefs @param {any[]=} horizon @returns {any} */
 function harness(proposals, prefs, horizon) {
   /** @type {Record<string, any>} */ const sheets = {};
-  ['Proposals', 'Preferences', 'HorizonTargets', 'ChangeLog', 'MuscleGroups', 'RuleParams'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
+  ['Proposals', 'Preferences', 'HorizonTargets', 'ChangeLog', 'MuscleGroups', 'RuleParams', 'Sets', 'ExerciseAlias', 'ExerciseMuscle'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
   /** @param {string} tab @param {any[]} rows */
   const seed = (tab, rows) => rows.forEach((r) => sheets[tab].data.push(headerOf(tab).map((h) => (r[h] === undefined ? '' : r[h]))));
   seed('Proposals', proposals || []); seed('Preferences', prefs || []); seed('HorizonTargets', horizon || []);
   ['Back', 'Chest', 'Calves'].forEach((m) => seed('MuscleGroups', [{ Muscle: m, Name_DE: m }]));
-  const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null };
+  const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'UTC' };
   const state = { bumps: 0, locks: 0, busy: false };
   const sandbox = {
     console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, ApiCore, ProposalCore, SCHEMA_V: 1, BUILD_ID: 'b',
     Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }) },
+    Utilities: { formatDate: (/** @type {any} */ d, /** @type {string} */ _tz, /** @type {string} */ _f) => new Date(d.getTime ? d.getTime() : d).toISOString().slice(0, 10) },
+    ScreensCore, volumeWeek, weekOf, buildVolumeInput,
     PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'OWNER_EMAIL' ? 'me@x' : null) }) },
     CacheService: { getScriptCache: () => ({ get: () => null, put: () => { state.bumps++; } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => { if (state.busy) return false; state.locks++; return true; }, releaseLock() {} }) },
-    Rules: { tableObjects: (/** @type {any} */ t) => t.rows.map((/** @type {any[]} */ r) => Object.fromEntries(t.header.map((/** @type {string} */ h, /** @type {number} */ i) => [h, r[i]]))) }
+    Rules: { tableObjects: (/** @type {any} */ t) => t.rows.map((/** @type {any[]} */ r) => Object.fromEntries(t.header.map((/** @type {string} */ h, /** @type {number} */ i) => [h, r[i]]))), buildVolumeInput, weekOf, volumeWeek, RULES_HASH: 'test' }
   };
   const c = vm.createContext(sandbox);
   for (const f of ['Api.gs', 'Api_jobs.gs', 'Api_screens.gs', 'Api_proposals.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
@@ -359,6 +364,23 @@ test('api_aliasExercise: unknown/unmapped target and a formula-leading name are 
   const empty = vm.runInContext('api_aliasExercise("op-12345678","   ","EX_lat_pulldown")', h.c);
   assert.strictEqual(empty.err && empty.err.code, 'VALIDATION');
   assert.deepStrictEqual([h.rows('ExerciseAlias').length, h.rows('ChangeLog').length], [1, 1], 'only the neutralised alias was written; the refusals wrote nothing');
+});
+
+test('api_weekVolume: empty MuscleGroups sheet -> CONFIG_MISSING; filled sheet -> the group names come from the sheet (no code fallback)', () => {
+  const h = harness([]);
+  const callWeek = () => vm.runInContext('api_weekVolume("2026-11-10")', h.c);
+  // empty MuscleGroups tab (header only) -> CONFIG_MISSING instead of a weekVolumeView with a built-in fallback
+  h.sheets.MuscleGroups.data.length = 1;
+  const empty = callWeek();
+  assert.strictEqual(empty.ok, false, JSON.stringify(empty));
+  assert.strictEqual(empty.err && empty.err.code, 'CONFIG_MISSING');
+  assert.match(String(empty.err && empty.err.msg), /MuscleGroups/);
+  // filled MuscleGroups tab -> the view uses the sheet's Name_DE values
+  const seed2 = (/** @type {any[]} */ rs) => rs.forEach((r) => h.sheets.MuscleGroups.data.push(headerOf('MuscleGroups').map((hh) => (r[hh] === undefined ? '' : r[hh]))));
+  seed2([{ Muscle: 'Chest', Name_DE: 'Brust', Core: 'TRUE', Display_Order: 1 }, { Muscle: 'Back', Name_DE: 'Rücken', Core: 'TRUE', Display_Order: 2 }]);
+  const filled = callWeek();
+  assert.strictEqual(filled.ok, true, JSON.stringify(filled));
+  assert.deepStrictEqual(filled.data.groups.map((/** @type {any} */ g) => [g.group, g.name]), [['Chest', 'Brust'], ['Back', 'Rücken']]);
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

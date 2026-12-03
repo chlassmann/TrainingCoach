@@ -122,5 +122,24 @@ test('api_loadCheckWhy: opId validation; formula-like exercise text is guarded i
   assert.ok(JSON.stringify(h.llmCalls[0].messages).includes("'=HYPERLINK"), 'formula char escaped in facts');
 });
 
+test('ApiLlm_config_: Config ohne llm_budget_eur -> Error code CONFIG_MISSING (kein num(...,30)-Fallback mehr); llm_warn_pct ebenso Pflicht, usd_eur optional', () => {
+  const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'TRUE' }] }); // no llm_budget_eur / llm_warn_pct
+  const cfgCall = (/** @type {string} */ code) => { try { return { val: h.run(code) }; } catch (e) { return { err: /** @type {any} */ (e) }; } };
+  const missing = cfgCall('ApiLlm_config_(Api_ss_())');
+  assert.ok(missing.err, 'must throw');
+  assert.strictEqual(missing.err.code, 'CONFIG_MISSING');
+  assert.strictEqual(missing.err.key, 'llm_budget_eur');
+  // both keys present, usd_eur absent -> ok, usdEur undefined
+  const h2 = harness({ config: [{ Key: 'llm_budget_eur', Value: '30' }, { Key: 'llm_warn_pct', Value: '80' }] });
+  const cfg = h2.run('ApiLlm_config_(Api_ss_())');
+  assert.strictEqual(cfg.budgetEur, 30);
+  assert.strictEqual(cfg.warnPct, 80);
+  assert.strictEqual(cfg.usdEur, undefined);
+  // non-numeric value -> CONFIG_MISSING too
+  const h3 = harness({ config: [{ Key: 'llm_budget_eur', Value: 'viel' }, { Key: 'llm_warn_pct', Value: '80' }] });
+  const bad = (() => { try { h3.run('ApiLlm_config_(Api_ss_())'); return null; } catch (e) { return /** @type {any} */ (e); } })();
+  assert.ok(bad && bad.code === 'CONFIG_MISSING' && bad.key === 'llm_budget_eur');
+});
+
 if (failed) { console.error(failed + ' test(s) failed'); process.exit(1); }
 console.log('api_llm_why_test: ok');
