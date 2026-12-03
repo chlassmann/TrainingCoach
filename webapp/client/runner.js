@@ -752,7 +752,7 @@ var TcRunner = (function () {
 
   // ---------- E-2.2 client: "Anweisung" bottom sheet (D130/D147, docs/webapp/specs/E-2.2-nl-input.md) ----------
 
-  var NL_BUDGET_MS = 6000; // sync budget ~6 s (spec E-2.2 step 2; the server AG-10 call has maxTotalMs 6 s)
+  var NL_BUDGET_MS = 8000; // client gives up at 8 s (05 3.5 / SYNC_TOTAL_MS; the server AG-10 call has maxTotalMs 6 s plus Apps-Script overhead — a 6 s client race timed out first)
   var NL_UNAVAILABLE = 'Gerade nicht verfügbar, später erneut';
   /** class -> German chip label (spec E-2.2 step 3: Plan / Kombination / Regel / Frage). */
   var NL_CLASS_DE = { rule_preference: 'Regel', session_edit: 'Plan', combination: 'Kombination', question: 'Frage', safety: 'Sicherheit' };
@@ -1606,7 +1606,7 @@ var TcRunner = (function () {
     var rpSeq = 0;
     var nlSeq = 0; // E-2.2: one opId per send attempt
     /**
-     * E-2.2 step 2: send the draft to api_nlInput with a ~6 s budget (the server AG-10 call has the same 6 s). On
+     * E-2.2 step 2: send the draft to api_nlInput with an 8 s client budget (the server AG-10 call has maxTotalMs 6 s). On
      * TIMEOUT/SCHEMA_FAIL/network the sheet shows "Gerade nicht verfügbar, später erneut" and KEEPS the typed text
      * (ui.nlDraft is untouched; no local guess, D29). Safety shows the safety message and no further call is made.
      */

@@ -179,20 +179,7 @@ var PlanCore = (function () {
     var vParams = Object.assign({}, params, { core_groups: coreGroups });
     var indW = typeof params['indirect.weight'] === 'number' ? params['indirect.weight'] : 0.5;
 
-    // --- session type (shifted day: next not yet logged of the rotation) ---
-    var sessionKey = stKey(input.sessionType);
-    if (!sessionKey) {
-      var logged = new Set(weekRows.map(function (/** @type {any} */ r) { return r.Session_Type ? stRot(stKey(r.Session_Type)) : ''; }));
-      var next = ROTATION.filter(function (k) { return !logged.has(k); })[0];
-      if (!next) { next = ROTATION[0]; warnings.push({ code: 'rotation_complete', msg: 'Alle Einheiten der Rotation sind in dieser Woche geloggt, es geht wieder mit Pull los' }); }
-      sessionKey = next;
-    }
-    var tpl = pickTemplate(input.templates || [], sessionKey, input.gymId);
-    if (!tpl) return fail('Keine Vorlage für den Einheitentyp ' + sessionKey);
-    if (tpl.gymFallback) warnings.push({ code: 'template_other_gym', msg: 'Keine Vorlage für dieses Gym, die Tabelle eines anderen Gyms wird verwendet (Verfügbarkeit gefiltert)' });
-    var sessionType = String(tpl.rows[0].Session_Type || input.sessionType || sessionKey);
-
-    // --- exercise map for the rules ---
+    // --- exercise map for the rules + week volume (needed before the session pick: the rotation-complete gap pick reads them) ---
     /** @type {Record<string, any>} */ var exerciseMap = {};
     Object.keys(cat).forEach(function (id) {
       var e = cat[id];
@@ -200,6 +187,57 @@ var PlanCore = (function () {
     });
     var weekStart = rules.weekOf(date);
     var weekVol = rules.volumeWeek({ rows: weekRows, aliasMap: {}, exerciseMap: exerciseMap, weekStart: weekStart }, vParams);
+
+    /**
+     * Rotation complete: pick the rotation unit whose template covers the most of the week's open muscle-coverage gaps
+     * (logged volume below the corridor target) instead of restarting blindly with the first unit. All rotation units are
+     * already logged here, so the horizon targets are consumed — score the template pool by direct muscles, capped per
+     * muscle at the open need. @returns {{key:string, gaps:string[]}|null} null = no gaps or nothing covers them
+     */
+    function gapPick() {
+      var targetMin = typeof params['corridor.target.min'] === 'number' ? params['corridor.target.min'] : (typeof params['corridor.ok.min'] === 'number' ? params['corridor.ok.min'] : 0);
+      if (!(targetMin > 0)) return null;
+      /** @type {Record<string, boolean>} */ var known = {};
+      Object.keys(cat).forEach(function (id) { cat[id].direct.concat(cat[id].indirect).forEach(function (/** @type {string} */ m) { known[m] = true; }); });
+      var groups = (coreGroups && coreGroups.length ? coreGroups : Object.keys(known)).filter(function (/** @type {string} */ g) { return known[g]; });
+      /** @type {Record<string, number>} */ var need = {};
+      groups.forEach(function (/** @type {string} */ g) { var gap = targetMin - (weekVol.byGroup[g] || 0); if (gap > 1e-9) need[g] = gap; });
+      var gaps = Object.keys(need);
+      if (!gaps.length) return null;
+      var best = null, bestScore = 0;
+      ROTATION.forEach(function (k) {
+        var rk = stRot(k);
+        /** @type {Record<string, number>} */ var covered = {};
+        (input.templates || []).forEach(function (/** @type {any} */ r) {
+          if (!(Number(r.Pos) > 0 && r.Exercise_ID && cat[String(r.Exercise_ID)])) return;
+          if (stRot(stKey(r.Session_Type)) !== rk) return;
+          var e = cat[String(r.Exercise_ID)];
+          var s = Number(r.Sets) || 0;
+          e.direct.forEach(function (/** @type {string} */ m) { covered[m] = (covered[m] || 0) + s; });
+        });
+        var score = 0;
+        gaps.forEach(function (/** @type {string} */ m) { score += Math.min(covered[m] || 0, need[m]); });
+        if (score > bestScore) { bestScore = score; best = k; }
+      });
+      return best ? { key: best, gaps: gaps } : null;
+    }
+
+    // --- session type (shifted day: next not yet logged of the rotation) ---
+    var sessionKey = stKey(input.sessionType);
+    if (!sessionKey) {
+      var logged = new Set(weekRows.map(function (/** @type {any} */ r) { return r.Session_Type ? stRot(stKey(r.Session_Type)) : ''; }));
+      var next = ROTATION.filter(function (k) { return !logged.has(k); })[0];
+      if (!next) {
+        var gp = gapPick();
+        if (gp) { next = gp.key; warnings.push({ code: 'rotation_complete', msg: 'Alle Einheiten der Rotation sind in dieser Woche geloggt — offene Lücken (' + gp.gaps.join(', ') + ') werden mit ' + next + ' geschlossen' }); }
+        else { next = ROTATION[0]; warnings.push({ code: 'rotation_complete', msg: 'Alle Einheiten der Rotation sind in dieser Woche geloggt, es geht wieder mit Pull los' }); }
+      }
+      sessionKey = next;
+    }
+    var tpl = pickTemplate(input.templates || [], sessionKey, input.gymId);
+    if (!tpl) return fail('Keine Vorlage für den Einheitentyp ' + sessionKey);
+    if (tpl.gymFallback) warnings.push({ code: 'template_other_gym', msg: 'Keine Vorlage für dieses Gym, die Tabelle eines anderen Gyms wird verwendet (Verfügbarkeit gefiltert)' });
+    var sessionType = String(tpl.rows[0].Session_Type || input.sessionType || sessionKey);
 
     // --- internal item list ---
     /** @param {any} r template row @returns {any} */

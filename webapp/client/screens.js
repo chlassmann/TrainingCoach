@@ -507,8 +507,8 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, exerciseOptions?:any[], muscles?:any[], assignBusy?:string, assignNew?:Record<string,{open:boolean,name:string,muscle:string}>, assignSel?:Record<string,string>, adjustOpen?:Record<string,boolean>, adjustText?:Record<string,string>, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string, einst:any, einstSeq:number}} */
-    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', exerciseOptions: [], muscles: [], assignBusy: '', assignNew: {}, assignSel: {}, adjustOpen: {}, adjustText: {}, week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '', einst: null, einstSeq: 0 };
+    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, exerciseOptions?:any[], muscles?:any[], assignBusy?:string, assignNew?:Record<string,{open:boolean,name:string,muscle:string}>, assignSel?:Record<string,string>, adjustOpen?:Record<string,boolean>, adjustText?:Record<string,string>, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string, einst:any, einstSeq:number, _seen:Record<string,string>}} */
+    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', exerciseOptions: [], muscles: [], assignBusy: '', assignNew: {}, assignSel: {}, adjustOpen: {}, adjustText: {}, week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '', einst: null, einstSeq: 0, _seen: {} };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
     /** @param {string} k @returns {any} */
@@ -1366,7 +1366,7 @@ var TcScreens = (function () {
     // ---- E-8b: LLM Anbieter + Modell-Routing (api_listProviders / api_setProviderConfig / api_listModels / api_getRouting / api_saveRouting) ----
     function llmState() {
       if (!st.einst) st.einst = { display: settingsRef().loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null, researchBusy: false };
-      if (!st.einst.llm) st.einst.llm = { providers: null, provErr: '', routing: null, routingErr: '', busy: '', msg: '', models: {}, modelsErr: {}, modelProvider: {}, provForm: { open: false, name: '', key: '', baseUrl: '' }, edit: {}, loaded: false };
+      if (!st.einst.llm) st.einst.llm = { providers: null, provErr: '', routing: null, routingErr: '', busy: '', msg: '', models: {}, modelsErr: {}, modelProvider: {}, provForm: { open: false, name: '', key: '', baseUrl: '' }, edit: {}, open: {}, labels: {}, loaded: false };
       return st.einst.llm;
     }
     function loadLlm() {
@@ -1381,7 +1381,7 @@ var TcScreens = (function () {
       }, function () { var L2 = llmState(); L2.provErr = 'Keine Verbindung.'; L2.busy = ''; if (st.tab === 'einst') render(); });
       ctx.call('api_getRouting').then(function (env) {
         var L2 = llmState();
-        if (env && env.ok && env.data) { L2.routing = env.data; L2.routingErr = ''; } else L2.routingErr = (env && env.err && env.err.msg) || 'Routing konnte nicht geladen werden.';
+        if (env && env.ok && env.data) { L2.routing = env.data; L2.labels = env.data.taskLabels || {}; L2.routingErr = ''; } else L2.routingErr = (env && env.err && env.err.msg) || 'Routing konnte nicht geladen werden.';
         if (st.tab === 'einst') render();
       }, function () { var L2 = llmState(); L2.routingErr = 'Keine Verbindung.'; if (st.tab === 'einst') render(); });
     }
@@ -1483,6 +1483,7 @@ var TcScreens = (function () {
         };
         L.routing.tasks.forEach(function (t) {
           var rows = routingDraft(t.task);
+          var label = L.labels[t.task] || t.task; // E-8b: show the function name, the tech id stays in brackets
           var rowKids = rows.map(function (r, ix) {
             return h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0;' }, [
               h('select', { 'aria-label': 'Modell ' + t.task, style: 'min-height:36px;max-width:230px;', onchange: function (ev) { r.alias = String(ev.target.value); r.model = r.alias; r.provider = aliasProvider(r.alias, r.provider || ''); render(); } },
@@ -1498,8 +1499,8 @@ var TcScreens = (function () {
               h('button', { type: 'button', style: BTN, 'aria-label': 'Zeile entfernen ' + t.task, onclick: function () { rows.splice(ix, 1); render(); } }, '–')
             ]);
           });
-          kids.push(h('details', { style: 'margin:6px 0;' }, [
-            h('summary', { style: 'cursor:pointer;font-weight:600;min-height:32px;' }, t.task + ' (' + rows.length + ' Zeilen)'),
+          kids.push(h('details', { style: 'margin:6px 0;', open: L.open[t.task] ? true : null, ontoggle: function (/** @type {any} */ ev) { L.open[t.task] = Boolean(ev && ev.target && ev.target.open); } }, [
+            h('summary', { style: 'cursor:pointer;font-weight:600;min-height:32px;' }, label + ' (' + t.task + ', ' + rows.length + ' Zeilen)'),
             h('div', null, rowKids),
             h('div', { style: 'display:flex;gap:8px;margin-top:4px;' }, [
               h('button', { type: 'button', style: BTN, onclick: function () { var a = opts[0] || ''; rows.push({ order: rows.length + 1, alias: a, model: a, provider: aliasProvider(a, ''), active: true, priceIn: '', priceOut: '', timeoutS: '', maxTokens: '', temperature: '' }); render(); } }, 'Zeile +'),
@@ -1866,9 +1867,32 @@ var TcScreens = (function () {
       render();
       if (!external) { try { root.scrollIntoView && root.scrollIntoView(); } catch { /* ignore */ } }
     }
+    /**
+     * Pop-up notification for transient messages (decideLast, save results, LLM card): fires once per new text, not on
+     * every re-render. The inline note stays as context; the pop-up is the app-wide notification channel (ctx.notify).
+     * @param {string} key @param {string|undefined} text @param {string} kind
+     */
+    function flash(key, text, kind) {
+      if (typeof ctx.notify !== 'function') return;
+      var t = String(text || '');
+      if (!t || st._seen[key] === t) return;
+      st._seen[key] = t;
+      ctx.notify(t, kind);
+    }
+    /** Fires pop-ups for every changed transient message field before the re-render. */
+    function flashAll() {
+      flash('msg', st.msg, /fehl|nicht|Fehler/i.test(st.msg || '') ? 'err' : 'ok');
+      flash('decideLast', st.decideLast, /fehl|nicht|Keine Verbindung/i.test(st.decideLast || '') ? 'err' : '');
+      flash('hist.msg', st.hist.msg, /fehl|nicht/i.test(st.hist.msg || '') ? 'err' : 'ok');
+      if (st.einst) {
+        flash('einst.msg', st.einst.msg, /fehl|nicht|Keine Verbindung/i.test(st.einst.msg || '') ? 'err' : 'ok');
+        if (st.einst.llm) flash('llm.msg', st.einst.llm.msg, /fehl|nicht|Keine Verbindung/i.test(st.einst.llm.msg || '') ? 'err' : 'ok');
+      }
+    }
     function render() {
       var w = /** @type {any} */ (typeof globalThis !== 'undefined' ? globalThis : null);
       var sy = w && typeof w.scrollY === 'number' ? w.scrollY : 0; // keep the scroll position across the full re-render (no jump to top)
+      flashAll();
       while (root.firstChild) root.removeChild(root.firstChild);
       var body = st.tab === 'woche' ? renderWoche() : st.tab === 'ausblick' ? renderAusblick() : st.tab === 'koerper' ? renderKoerper() : st.tab === 'einst' ? renderEinst() : external ? [] : renderHeute();
       if (external) { body.forEach(function (n) { root.appendChild(n); }); refocusDevSearch(); if (w && w.scrollTo) { try { w.scrollTo(0, sy); } catch { /* fake DOM */ } } return; }
@@ -1880,7 +1904,6 @@ var TcScreens = (function () {
         }));
       root.appendChild(h('div', { style: 'padding-bottom:72px;' }, body));
       root.appendChild(bar);
-      if (st.decideLast) root.appendChild(h('div', { role: 'status', id: 'tc-toast', style: 'position:fixed;left:8px;right:8px;bottom:64px;z-index:60;background:var(--card);color:var(--ink);border:1.5px solid var(--info);border-radius:10px;padding:10px 12px;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.35);' }, st.decideLast));
       refocusDevSearch();
       if (w && w.scrollTo) { try { w.scrollTo(0, sy); } catch { /* fake DOM in tests */ } } // AFTER refocus: a focus() call would scroll again
     }

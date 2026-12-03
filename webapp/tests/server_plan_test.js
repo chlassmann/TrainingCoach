@@ -297,6 +297,25 @@ test('shifted day: sets logged TODAY do not advance the rotation nor double-coun
   assert.strictEqual(r2.plan.sessionType, 'Push', 'an earlier day still counts');
 });
 
+test('rotation complete with open muscle gaps: the gap-closing unit is picked, not blindly the first of the rotation', () => {
+  const allTypes = ['Pull', 'Push', 'Legs A', 'Upper', 'Full Body'];
+  // whole rotation logged this week, but only Back is covered (12 sets) -> legs etc. are open gaps; Lower A covers the most of them
+  const weekRows = Array.from({ length: 12 }, (_, i) => ({ Date: '2026-11-0' + (6 + (i % 4)), Exercise_ID: 'EX_lat_pulldown', Session_Type: allTypes[i % 5], Role: 'work' }));
+  const allTemplates = [...templates, ...tpl('Push', 'GYM_elz', [['EX_bench_press', 3], ['EX_cable_fly', 3]])];
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: undefined, templates: allTemplates, weekRows }), params);
+  assert.strictEqual(r.plan.sessionType, 'Lower A', 'Lower A closes the most open gaps; Pull (blind restart) would not; warnings: ' + JSON.stringify(r.warnings));
+  assert.ok(r.warnings.some((w) => w.code === 'rotation_complete' && /Lücken/.test(w.msg) && /Quads/.test(w.msg)), 'warning names the gaps: ' + JSON.stringify(r.warnings));
+});
+
+test('rotation complete without gaps: falls back to the first rotation unit as before', () => {
+  const allTypes = ['Pull', 'Push', 'Legs A', 'Upper', 'Full Body'];
+  // every core group at/above the corridor target -> no gaps
+  const weekRows = CORE.flatMap((g, gi) => Array.from({ length: 12 }, (_, i) => ({ Date: '2026-11-0' + (6 + (i % 4)), Exercise_ID: /** @type {any} */ (CATALOGUE.find((c) => c[3][0] === g))[0], Session_Type: allTypes[(gi + i) % 5], Role: 'work' })));
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: undefined, weekRows }), params);
+  assert.strictEqual(r.plan.sessionType, 'Pull', 'no gaps -> rotation restarts with Pull');
+  assert.ok(r.warnings.some((w) => w.code === 'rotation_complete' && !/Lücken/.test(w.msg)), 'plain rotation_complete warning');
+});
+
 test('time fit: never proposes a cut or superset that saves 0 minutes (multi-joint + isolation superset with equal sets: the surplus solo set costs as much as the dropped round)', () => {
   const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3, 'A'], ['EX_face_pull', 3, 'A'], ['EX_seated_row', 3], ['EX_biceps_curl', 3]]);
   for (const budget of [20, 25, 30, 35, 40]) {

@@ -78,7 +78,7 @@ var TcFlow = (function () {
   /** @param {{gym:string|null, bud:number|null}} a @returns {string[]} labels of the answers still open */
   function missingOf(a) { return (a && a.gym ? [] : ['Gym']).concat(a && a.bud ? [] : ['Zeit']); }
 
-  var NL_BUDGET_MS = 6000; // same sync budget as the runner sheet (spec E-2.2 step 2; the server AG-10 call has maxTotalMs 6 s)
+  var NL_BUDGET_MS = 8000; // client gives up at 8 s (05 3.5 / SYNC_TOTAL_MS; the server AG-10 call has maxTotalMs 6 s plus Apps-Script overhead — a 6 s client race timed out first)
   var NL_NO_PROPOSAL_NOTE = 'Wird mit dem nächsten Plan-Refresh übernommen.'; // session-local answer without a proposal row: the next plan picks it up
   /**
    * E-2.2: context of api_nlInput from the flow's point of view. sessionId/exerciseId are omitted (not sent as '') when unknown.
@@ -289,7 +289,7 @@ var TcFlow = (function () {
     /** @type {any} */ var nlRes = null;
     /** @type {Record<string,any>} */ var nlBars = {};
     var nlCssDone = false;
-    var NL_CSS = '.flownl-sheet{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:9}' +
+    var NL_CSS = '.flownl-sheet{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:60}' + /* z-index above the tab bar (50): the Absenden row must stay tappable, not hide behind the nav */
       '.flownl-sheet .in{background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto;display:flex;flex-direction:column}' +
       '.flownl-sheet .row{display:flex;align-items:center;gap:8px}.flownl-sheet .sp{flex:1}.flownl-sheet h2{margin:0}' +
       '.flownl-sheet textarea{width:100%;min-height:72px;max-height:34vh;font:inherit;padding:8px 10px;border:1.5px solid var(--ctl-border);border-radius:10px;background:var(--field-bg);color:var(--ink);margin:8px 0;flex:0 1 auto;resize:vertical}' +
@@ -408,6 +408,8 @@ var TcFlow = (function () {
         var cur = uiNl.nl || { opId: opId };
         if (hh.kind === 'ok') hh.res.opId = cur.opId || opId;
         uiNl.nl = { busy: false, opId: cur.opId || opId, res: hh.kind === 'ok' ? hh.res : null, err: hh.kind === 'err' ? hh.msg : '', safety: hh.kind === 'safety' ? hh.msg : '' };
+        if (hh.kind === 'err' && typeof ctx.notify === 'function') ctx.notify(hh.msg, 'err'); // pop-up notification app-wide
+        if (hh.kind === 'safety' && typeof ctx.notify === 'function') ctx.notify(hh.msg, 'err');
         renderNl();
       });
     }

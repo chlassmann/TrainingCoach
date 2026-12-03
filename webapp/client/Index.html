@@ -44,9 +44,14 @@
   .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background: var(--card); border-bottom: 2px solid var(--ink); }
   .brand { font-family: var(--disp); font-weight: 700; font-size: 18px; letter-spacing: .06em; text-transform: uppercase; }
   #status { font-size: 14px; font-weight: 700; padding: 6px 10px; border-radius: 8px; background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber); }
-  #banners { padding: 0 12px; }
-  .banner { padding: 10px 12px; border-radius: 8px; margin: 8px 0 0; background: var(--banner-bg); border-left: 6px solid var(--red); }
+  /* notifications are pop-ups app-wide: system banners float as cards under the header, transient toasts stack on top (both above the tab bar) */
+  #banners { position: fixed; top: 52px; left: 8px; right: 8px; z-index: 200; display: flex; flex-direction: column; gap: 8px; }
+  .banner { padding: 10px 12px; border-radius: 10px; background: var(--banner-bg); border: 1.5px solid var(--red); border-left: 6px solid var(--red); box-shadow: 0 4px 16px rgba(0,0,0,.35); font-weight: 600; }
   .banner button { margin-left: 8px; }
+  #tc-toasts { position: fixed; top: 52px; left: 8px; right: 8px; z-index: 210; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+  .tc-toast { pointer-events: auto; padding: 10px 12px; border-radius: 10px; background: var(--card); color: var(--ink); border: 1.5px solid var(--info); border-left: 6px solid var(--info); box-shadow: 0 4px 16px rgba(0,0,0,.35); font-weight: 600; }
+  .tc-toast.ok { border-color: var(--ok); border-left-color: var(--ok); }
+  .tc-toast.err { border-color: var(--bad); border-left-color: var(--bad); background: var(--banner-bg); }
   main { padding: 12px; }
   h1, h2, h3 { font-family: var(--disp); text-transform: uppercase; letter-spacing: .03em; margin: 0 0 8px; }
   h3 { font-size: 22px; }
@@ -126,6 +131,7 @@
 <body>
 <header class="top"><span class="brand">Trainingscoach</span><div id="status" role="status" hidden></div></header>
 <div id="banners"></div>
+<div id="tc-toasts" aria-live="polite"></div>
 
 <main>
   <section id="tab-heute" class="panel" aria-label="Heute">
@@ -211,6 +217,20 @@
       el.appendChild(b);
     }
   }
+  /** App-wide pop-up notification: transient toast, auto-dismissed, stacked above everything (incl. the tab bar). kind: '' | 'ok' | 'err'. */
+  function notify(text, kind) {
+    var box = $('tc-toasts');
+    var t = String(text || '');
+    if (!box || !t) return;
+    var el = document.createElement('div');
+    el.className = 'tc-toast' + (kind === 'ok' ? ' ok' : kind === 'err' ? ' err' : '');
+    el.setAttribute('role', 'status');
+    el.textContent = t;
+    box.appendChild(el);
+    while (box.children.length > 4) box.removeChild(box.firstChild);
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 5000);
+  }
+  window.TcNotify = notify;
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
   if (window.TcSettings && TcSettings.applyStored) TcSettings.applyStored(lsGet); /*  E-8 Darstellung (D136): apply the stored theme/size before first paint */
@@ -291,13 +311,13 @@
   }
   var deep = JSON.parse('<?!= typeof deep === "undefined" ? "{}" : deep ?>'); window.TC_DEEP = deep; /*  ?tab=woche&view=tabelle&period=4w (validated server-side) */
   try { /*  the flow first: it hands the other modules their hooks (tab bar, gym/time chips, validation, step changes) */
-    flow = TcFlow.init({ call: call, $: $, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, bootstrap: function () { return lastBoot; },
+    flow = TcFlow.init({ call: call, $: $, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, notify: notify, bootstrap: function () { return lastBoot; },
       runner: function () { return window.TcRunner; }, safety: function () { return window.TcSafety; }, screens: function () { return window.TcScreens; } });
   } catch (e) { flow = null; banner('init-flow', 'Navigation konnte nicht starten: ' + e.message, false); }
   [['TcRunner', 'runner'], ['TcScreens', 'screens'], ['TcSafety', 'safety'], ['TcShot', 'shot']].forEach(function (m) {
     try {
       var mod = window[m[0]];
-      var ctx = { queue: queue, kick: function () { return auto.kick(); }, $: $, banner: banner, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, call: call, deep: window.TC_DEEP, canStart: canStart, safetyOwnsReadiness: true, shotOwnsBody: true, safetyState: function () { return window.TcSafety && TcSafety.getState ? TcSafety.getState() : null; }, checkText: function (t) { return window.TcSafety && TcSafety.checkText ? TcSafety.checkText(t) : { blocked: false, lines: [] }; }, bootstrap: function () { return lastBoot; }, root: $(m[1] + '-root') };
+      var ctx = { queue: queue, kick: function () { return auto.kick(); }, $: $, banner: banner, notify: notify, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, call: call, deep: window.TC_DEEP, canStart: canStart, safetyOwnsReadiness: true, shotOwnsBody: true, safetyState: function () { return window.TcSafety && TcSafety.getState ? TcSafety.getState() : null; }, checkText: function (t) { return window.TcSafety && TcSafety.checkText ? TcSafety.checkText(t) : { blocked: false, lines: [] }; }, bootstrap: function () { return lastBoot; }, root: $(m[1] + '-root') };
       if (flow && flow.hooks[m[1]]) Object.assign(ctx, flow.hooks[m[1]]);
       if (mod && mod.init) mod.init(ctx);
     } catch (e) { banner('init-' + m[1], 'Modul ' + m[1] + ' konnte nicht starten: ' + e.message, false); }
