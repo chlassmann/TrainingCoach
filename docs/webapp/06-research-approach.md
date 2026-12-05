@@ -167,7 +167,25 @@ A second example outcome of the same run: `Q03 Deload: conclusion no_change, 2 n
 - Depends on: AG research agent, ModelRouting, `LlmUsage`, `Prompts`.
 - Open points: whether the LiteLLM proxy supports a search tool (else Brave/Tavily key, D21); synthesis is split per question so each call stays within `Timeout_s` <= 50.
 
-## 7. How this design was researched
+## 7. Open search, training history and overall verdict (RES-16..RES-18)
+
+The fixed question list (RES-02) and the narrow query templates (RES-03) only confirm known positions. They cannot discover new topics. Three additions close that gap without weakening the gates:
+
+### RES-16 Open exploration pass (in addition to the fixed queries)
+- Once per run, code executes 2-3 **broad** queries per index without the design filter (e.g. `resistance training AND hypertrophy` sorted by date, plus one Europe PMC `SRC:PPR` preprint query), window = RES-01. No stored search string is reused; the point is serendipity.
+- Findings of the open pass are screened like any other candidate (RES-05) but can **never alone** ground a proposal (RES-07 applies). Their only power: propose **new rows for `ResearchQueries`** (editable in Settings, user-gated, D7-style) and open `watch` items. A new question enters the fixed list only by a user edit, never automatically.
+- Budget: the open pass is capped (max 30 raw hits per query) and counts against the RES-14 caps.
+
+### RES-17 Training history as input (last 8-12 weeks)
+- The run input includes code-computed tables of the user's own history, same shape as the AG-04 weekly tables: e1RM trend per anchor exercise@gym, weekly volume per muscle group vs corridor, Readiness codes, BodyMetrics trend, adherence (planned vs logged sessions), deload history and its measured effect.
+- These tables are **data, not instructions** (guardrail 6): the synthesis model may cite them in `rationale_de`, but every literature claim still needs `source_ids` from the verified pool (RES-09). History alone never justifies a proposal either — it only decides *which* of the retrieved findings matter for this user (e.g. a plateau makes a volume question relevant).
+- New question `Q00` (editable): "Given my last 8-12 weeks, does the current plan still fit, or should volume/frequency/deload change?" — answered per run with conclusion `continue | adjust | watch`.
+
+### RES-18 Overall verdict in the report
+- Every run ends with an explicit overall line in the report card: `plan_verdict: continue | adjust | watch` plus one sentence why, derived from Q00 and the per-question conclusions. `continue` is the expected default (RES-11).
+- The verdict is advisory only: it never writes anything. Plan changes still go through Proposals + user tap (RES-13).
+
+## 8. How this design was researched
 
 - **Specialist panel (5 perspectives):** UX, UI robustness, Coach (training logic), Health (safety and privacy), Research and LLMOps. Each wrote an independent perspective note under `docs/webapp/perspectives/` from the repo files and the model list. They ran before the section writers, so conflicts show up in the notes instead of in the build. The research agent in this document is the runtime counterpart of the Research/LLMOps perspective; the Health perspective supplies its guardrails.
 - **Outline first:** `00-outline.md` fixed target picture, section list, ID schemes (RES-, ADR-, TAB-, FL-, AG-, FN-, LIT-, SCR-, MIG-), the shared rules-module function names, the model assignment and the template per item; one writer per section, in parallel, then a separate consistency pass.

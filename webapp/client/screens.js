@@ -80,7 +80,13 @@ var TcScreens = (function () {
   /** FN-13: buttons of one inbox item (server item.decide drives it; the order is always accept, defer, decline). @param {any} it @returns {{decision:string,label:string}[]} */
   function decisionButtons(it) {
     var d = it && Array.isArray(it.decide) ? it.decide : [];
-    return ['accept', 'defer', 'decline'].filter(function (x) { return d.indexOf(x) >= 0; }).map(function (x) { return { decision: x, label: /** @type {Record<string,string>} */ (DECISION_DE)[x] }; });
+    /* a pure review note has nothing to apply: accept only acknowledges it, so label it accordingly */
+    var noteOnly = !!(it && it.kind === 'review_finding' && it.noteOnly);
+    return ['accept', 'defer', 'decline'].filter(function (x) { return d.indexOf(x) >= 0; }).map(function (x) {
+      var label = /** @type {Record<string,string>} */ (DECISION_DE)[x];
+      if (x === 'accept' && noteOnly) label = 'Gelesen';
+      return { decision: x, label: label };
+    });
   }
   /** @param {any} env decideProposal envelope @returns {string} German status line */
   function decideMessage(env) {
@@ -568,13 +574,14 @@ var TcScreens = (function () {
         return ctx.call('api_exerciseOptions').then(function (/** @type {any} */ env) { if (env && env.ok && env.data) { st.exerciseOptions = env.data.options || []; st.muscles = env.data.muscles || []; } }, function () { /* offline: dropdown stays empty */ });
       }).then(function () { if (st.tab === 'woche' || st.tab === 'heute') render(); });
     }
-    /** FN-13: send one decision (online only: a decision needs the current Rev), then reload the list. @param {any} it @param {string} decision */
-    function decideItem(it, decision) {
+    /** FN-13: send one decision (online only: a decision needs the current Rev), then reload the list. @param {any} it @param {string} decision @param {(env:any)=>void=} onDone optional hook after the answer (used by the research dialog to advance) */
+    function decideItem(it, decision, onDone) {
       if (st.decideBusy) return;
       st.decideBusy = it.id; st.decideLast = ''; render();
       var opId = 'dec-' + decision + '-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the proposal id (server accepts 8-64 chars)
       ctx.call('api_decideProposal', opId, it.id, decision, it.rev).then(function (/** @type {any} */ env) {
         st.decideLast = decideMessage(env);
+        if (typeof onDone === 'function') { try { onDone(env); } catch { /* dialog hook must never break the decide flow */ } }
         return loadInbox();
       }, function () { st.decideLast = 'Keine Verbindung: Entscheidung nicht gespeichert.'; }).then(function () { st.decideBusy = ''; render(); });
     }
@@ -785,9 +792,45 @@ var TcScreens = (function () {
 
     // ---- Woche ----
 
+    /* Research Dialog: sequential walk-through of the open research recommendations (principle_* proposals) instead of the flat inbox list. Pure UX layer over decideItem. */
+    var RDLG_KINDS = ['principle_param', 'principle_text', 'principle_logic'];
+    /** @returns {any[]} open research recommendations in inbox order */
+    function researchItems() {
+      return (st.inbox || []).filter(function (it) { return !it.readOnly && RDLG_KINDS.indexOf(String(it.kind)) >= 0 && Array.isArray(it.decide) && it.decide.length; });
+    }
+    function startResearchDialog() {
+      var items = researchItems();
+      if (!items.length) { st.decideLast = 'Keine offenen Research-Empfehlungen.'; render(); return; }
+      st.rdlg = { open: true, idx: 0, ids: items.map(function (it) { return it.id; }) };
+      render();
+    }
+    /** @returns {any|null} the dialog card, or null when closed/finished (never calls render() itself: safe inside the render pass) */
+    function researchDialogCard() {
+      var rd = st.rdlg;
+      if (!rd || !rd.open) return null;
+      var byId = {}; (st.inbox || []).forEach(function (it) { byId[it.id] = it; });
+      while (rd.idx < rd.ids.length && !byId[rd.ids[rd.idx]]) rd.idx++; /* skip items decided meanwhile (e.g. after a reload) */
+      if (rd.idx >= rd.ids.length) { st.rdlg = null; st.decideLast = 'Research Dialog abgeschlossen.'; return null; }
+      var it = byId[rd.ids[rd.idx]];
+      var m = inboxModel(it);
+      var kids = [
+        h('strong', null, 'Research Dialog – Schritt ' + (rd.idx + 1) + ' von ' + rd.ids.length),
+        h('strong', { style: 'display:block;margin-top:4px;' }, m.title),
+        m.summary ? note(m.summary) : null,
+        m.rationaleLine ? h('p', { style: 'margin:4px 0;font-style:italic;color:var(--info);' }, 'Begründung: ' + m.rationaleLine) : null,
+        m.reviewLine ? h('p', { style: 'margin:6px 0;font-weight:600;' }, m.reviewLine) : null
+      ].concat(m.findings.map(function (/** @type {string} */ f) { return h('p', { style: 'margin:4px 0;' }, f); }),
+        [(it.content || []).length ? h('details', { style: 'margin:2px 0;' }, [h('summary', { style: 'min-height:32px;cursor:pointer;font-weight:600;' }, 'Inhalt (' + (it.content || []).length + ')')].concat((it.content || []).map(function (/** @type {string} */ c) { return h('p', { style: 'margin:2px 0;' }, c); }))) : null],
+        [h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;' }, decisionButtons(it).map(function (b) {
+          return h('button', { type: 'button', style: BTN, disabled: st.decideBusy ? true : null, 'aria-label': b.label + ': ' + m.title, onclick: function () { decideItem(it, b.decision, function (env) { if (env && env.ok && env.data) rd.idx++; }); } }, b.label);
+        }).concat([h('button', { type: 'button', style: BTN, 'aria-label': 'Research Dialog beenden', onclick: function () { st.rdlg = null; render(); } }, 'Dialog beenden')]))]);
+      return card('Research Dialog', kids);
+    }
+
     /** MIG-43: the proposal inbox card(s) of the Woche tab. Buttons come from item.decide (server): reject/report never offer accept. @returns {Array<any>} */
     function inboxCards() {
       var kids = [];
+      var rdlgCard = researchDialogCard(); if (rdlgCard) kids.push(rdlgCard); /* research dialog sits on top while open */
       if (st.inboxErr) kids.push(note(st.inboxErr, 'var(--bad)'));
       var items = st.inbox || [];
       if (!items.length) { if (st.decideLast) kids.push(h('p', { style: 'margin:6px 0;font-weight:600;color:var(--info);', role: 'status' }, st.decideLast)); if (st.inboxErr) kids.push(card('Handlungsbedarf', [note('Unbekannt: Die Vorschläge konnten nicht geladen werden.')])); return kids; }
@@ -798,6 +841,9 @@ var TcScreens = (function () {
         return h('div', { style: 'display:flex;gap:8px;align-items:center;justify-content:space-between;margin:4px 0;' }, [h('span', { style: 'font-weight:600;color:var(--warn);' }, a.text),
           a.key ? h('button', { type: 'button', style: BTN, 'aria-label': 'Als erledigt markieren', onclick: function () { done.push(/** @type {string} */ (a.key)); try { ctx.lsSet(LS_DONE, JSON.stringify(done.slice(-50))); } catch { /* storage blocked: hidden until the next reload */ } render(); } }, 'Erledigt') : null]);
       }) : [note('Nichts zu tun.')]));
+      var hasReport = items.some(function (/** @type {any} */ it) { return it.kind === 'report' && it.report; });
+      var rItems = researchItems();
+      if (hasReport && !(st.rdlg && st.rdlg.open) && rItems.length) kids.push(h('button', { type: 'button', style: BTN, 'aria-label': 'Research Dialog starten', onclick: function () { startResearchDialog(); } }, 'Research Dialog starten (' + rItems.length + ' Empfehlungen)'));
       var list = items.map(function (/** @type {any} */ it) {
         var m = inboxModel(it);
         return h('div', { style: 'border-top:1px solid var(--ln);padding:8px 0;', role: 'group', 'aria-label': m.title }, [

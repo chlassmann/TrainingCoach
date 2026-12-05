@@ -235,7 +235,14 @@ function ApiJobs_loadWeeklyInput_(ss, p) {
     readiness: r.objs(r.opt('Readiness', 300)), e1rmFn: Rules.e1rm, params: r.raw.params, volume: r.raw.weekVolume
   });
   var weekEnd = new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
-  return { weekStart: weekStart, weekEnd: weekEnd, tables: w.tables, signals: w.signals, missing: w.missing, ctx: {}, gate: r.raw.gate };
+  // E-10: future outlook days (incl. free-text note) are context for the weekly review, not an instruction (the prompt marks the data block as information)
+  var outDays = [];
+  try {
+    outDays = ApiJobs_readTable_(Api_sheet_(ss, 'OutlookDays'), 800).rows.map(function (row) {
+      return { date: String(row.Date || '').slice(0, 10), training: String(row.Training || ''), gym: String(row.Gym_ID || ''), minutes: row.Time_Budget_Min, type: String(row.Session_Type_Override || ''), note: String(row.Note || '') };
+    }).filter(function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(d.date) && d.date >= weekStart; }).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).slice(0, 14);
+  } catch (e) { outDays = []; }
+  return { weekStart: weekStart, weekEnd: weekEnd, tables: w.tables, signals: w.signals, missing: w.missing, ctx: { outlook_days: outDays }, gate: r.raw.gate };
 }
 
 /** The io object of AgentsCore.tick / the env of AgentsCore.executeJob, wired to the sheet. */

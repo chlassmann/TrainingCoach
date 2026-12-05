@@ -141,7 +141,8 @@ var ProposalCore = (function () {
   /** @param {any} payload @param {any} ctx @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}} */
   function applyFinding(payload, ctx, req, proposalId) {
     var sc = payload && payload.suggested_change;
-    var t = sc && typeof sc === 'object' ? String(sc.type) : 'none';
+    /* producer (AG-11) writes suggested_change.kind, older rows used .type: accept both; a pure note (none/calibration_note) applies nothing and just closes the finding */
+    var t = sc && typeof sc === 'object' ? String(sc.type || sc.kind || 'none') : 'none';
     if (t === 'none' || t === 'calibration_note') return { writes: [], changes: [] };
     if (t === 'horizon_adjust') return applyHorizon(sc.changes, ctx, req, proposalId);
     if (t === 'preference') return applyPreference(sc.rule, ctx, req, proposalId);
