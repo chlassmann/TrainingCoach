@@ -579,7 +579,7 @@ var TcScreens = (function () {
       if (st.decideBusy) return;
       st.decideBusy = it.id; st.decideLast = ''; render();
       var opId = 'dec-' + decision + '-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the proposal id (server accepts 8-64 chars)
-      ctx.call('api_decideProposal', opId, it.id, decision, it.rev).then(function (/** @type {any} */ env) {
+      ctx.call('api_decideProposal', opId, it.id, decision, it.rev != null ? Number(it.rev) : 0).then(function (/** @type {any} */ env) { /* rev fehlt -> 0 loest serverseitig STALE_REV aus (Liste neu laden) statt VALIDATION */
         st.decideLast = decideMessage(env);
         if (typeof onDone === 'function') { try { onDone(env); } catch { /* dialog hook must never break the decide flow */ } }
         return loadInbox();

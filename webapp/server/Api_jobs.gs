@@ -436,7 +436,7 @@ function ApiJobs_notifyPostReview_(ss, jobId) {
     var lines = props.map(function (r) { return String(r.Summary_DE || r.Kind); });
     var body = 'Nach-Einheit-Review fuer Job ' + jobId + ' (Params: ' + String(job.Params_Json || '') + '):\n' +
       (lines.length ? lines.join('\n') : 'Keine Auffälligkeiten.');
-    MailApp.sendMail(owner, 'Trainingscoach: Auswertung ' + String(job.Params_Json || jobId), body);
+    MailApp.sendEmail(owner, 'Trainingscoach: Auswertung ' + String(job.Params_Json || jobId), body);
     Api_log_('INFO', 'post_review', 'notify mail sent', { jobId: jobId, findings: lines.length });
   } catch (e) {
     Api_log_('WARN', 'post_review', 'notify failed: ' + String(e).slice(0, 120), { jobId: jobId }); // mail failure must not fail the job
@@ -471,7 +471,7 @@ function api_getJob(jobId) {
     if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(id)) return { err: { code: 'VALIDATION', msg: 'Job-ID ungültig.' } };
     var ss = Api_ss_();
     var rows = ApiJobs_readJobs_(ss).filter(function (j) { return String(j.Job_ID) === id; });
-    if (!rows.length) return { err: { code: 'NOT_FOUND', msg: 'Job nicht gefunden.' } };
+    if (!rows.length) return { err: { code: 'NOT_FOUND', msg: 'Job nicht gefunden (Retention).' }, quiet: true }; /* expected after retention cleanup: the client treats NOT_FOUND as done, no WARN spam */
     var view = ReviewCore.jobView(rows[0], rows[0].Type === 'screenshot_extract' ? null : ApiJobs_findProposalByJob_(ss, id));
     view.llm = ApiJobs_llmForJob_(ss, id); // job feedback: the job's LLM calls (model, cost, latency, status) from LlmUsage
     return { data: { job: ApiShot_attachResult_(view, rows[0]) } }; // screenshot_extract: + result (MIG-44)

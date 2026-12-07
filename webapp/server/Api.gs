@@ -123,7 +123,7 @@ function guard(fn, name) {
     } else {
       var r = fn() || {};
       env = r.err ? Api_env_(false, null, r.err, !!r.retryable) : Api_env_(true, r.data, null, false);
-      if (r.err && r.err.code !== 'LOCK_BUSY') Api_log_('WARN', name, 'error ' + r.err.code, {});
+      if (r.err && r.err.code !== 'LOCK_BUSY' && !r.quiet) Api_log_('WARN', name, 'error ' + r.err.code + (r.err.msg ? ' — ' + String(r.err.msg).slice(0, 300) : ''), {});
     }
   } catch (e) {
     console.error(name + ': ' + String(e && e.stack ? e.stack : e)); // Executions view works even when AppLog is unreachable (bad TEST_SS_ID, no access)
