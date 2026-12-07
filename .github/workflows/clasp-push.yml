@@ -1,0 +1,113 @@
+name: Clasp Push (Google Apps Script)
+
+# Referenz: MonasTrainingsApp (.github/workflows/clasp-push.yml), angepasst auf
+# dieses Repo. Push auf main ODER manueller Start ueber den Actions-Tab.
+#
+# Ablauf: webapp bauen (dist/ ist gitignored) -> clasp push ins Apps-Script-Projekt.
+# Anders als in MonasTrainingsApp ist webapp/.clasp.json gitignored, deshalb wird
+# zur Laufzeit eine CI-Config clasp-ci.json im Repo-Root erzeugt (scriptId unten,
+# rootDir=webapp/dist als striktes Unterverzeichnis wegen clasp 3.4 rootDir-Security).
+#
+# Voraussetzung: Repository-Secrets unter GitHub -> Settings -> Secrets and variables
+# -> Actions: CLASPRC_JSON_B64 (empfohlen, base64 von ~/.clasprc.json) oder
+# CLASPRC_JSON (rohes JSON); bei Multi-Account-Datei zusaetzlich CLASPRC_ACCOUNT.
+# Das Secret wird nur als Umgebungsvariable verwendet und nie geloggt.
+#
+# Hinweis: clasp push aktualisiert nur den Script-Code. Die Web-App-Bereitstellung
+# muss danach einmal manuell auf die neue Version gestellt werden (URL bleibt gleich).
+
+on:
+  push:
+    branches: [main]
+    paths: ["webapp/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  clasp-push:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webapp
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node einrichten
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Dependencies + Checks (npm ci, npm run check)
+        run: |
+          npm ci
+          npm run check
+
+      - name: Build (dist/ erzeugen)
+        run: node build.mjs
+
+      - name: Clasp-Authentifizierung aus Secret wiederherstellen
+        env:
+          CLASPRC_B64: ${{ secrets.CLASPRC_JSON_B64 }}
+          CLASPRC_RAW: ${{ secrets.CLASPRC_JSON }}
+          CLASPRC_ACCOUNT: ${{ secrets.CLASPRC_ACCOUNT }}
+        run: |
+          # Empfohlen: CLASPRC_JSON_B64 (base64 von ~/.clasprc.json) — ASCII-sicher gegen
+          # Kodierungsverluste durch PowerShell-Pipes. Fallback: CLASPRC_JSON (rohes JSON).
+          # Multi-Account-Datei (Top-Level-Keys wie "mona"/"christian" mit verschachtelten
+          # Token-Feldern): Account wird per CLASPRC_ACCOUNT gewaehlt oder bei eindeutigem
+          # Treffer automatisch genommen und flach als ~/.clasprc.json geschrieben.
+          node -e "
+            const fs=require('fs'),home=process.env.HOME;
+            let raw='';
+            if(process.env.CLASPRC_B64){raw=Buffer.from(process.env.CLASPRC_B64,'base64').toString('utf8');}
+            else if(process.env.CLASPRC_RAW){raw=process.env.CLASPRC_RAW;}
+            else{console.error('::error::Kein Secret gesetzt. Empfohlen: CLASPRC_JSON_B64 (base64 von ~/.clasprc.json) als Repository-Secret anlegen.');process.exit(1);}
+            console.log('Secret-Laenge: '+Buffer.byteLength(raw,'utf8')+' Bytes (Wert wird nicht geloggt).');
+            if(raw.charCodeAt(0)===0xFEFF)raw=raw.slice(1);
+            let c;
+            try{c=JSON.parse(raw.trim());}
+            catch(e){console.error('::error::Secret ist kein gueltiges JSON: '+e.message);process.exit(1);}
+            if(!c||typeof c!=='object'||Array.isArray(c)){console.error('::error::Secret muss ein JSON-Objekt sein.');process.exit(1);}
+            const hasToken=o=>o&&typeof o==='object'&&!Array.isArray(o)&&['access_token','refresh_token','id_token'].some(k=>!!o[k]);
+            // Rekursive Suche nach Token-Objekten (beliebige Verschachtelungstiefe).
+            const found=[];
+            (function walk(o,path){
+              if(!o||typeof o!=='object')return;
+              if(hasToken(o)){found.push({path:path||'(root)',obj:o});return;}
+              for(const k of Object.keys(o)){if(o[k]&&typeof o[k]==='object')walk(o[k],path?path+'/'+k:k);}
+            })(c,'');
+            let out=c,account='';
+            if(!hasToken(c)){
+              const want=(process.env.CLASPRC_ACCOUNT||'').trim();
+              let pick=null;
+              if(want)pick=found.find(f=>f.path.split('/').indexOf(want)>=0)||null;
+              if(!pick&&!want&&found.length===1)pick=found[0];
+              if(!pick){console.error('::error::Kein Token-Objekt gefunden. Gefundene Pfade (Namen only): '+(found.map(f=>f.path).join(', ')||'(keine)')+'. Bitte CLASPRC_ACCOUNT-Secret auf einen Pfad-Namen setzen (nur Name, kein Wert).');process.exit(1);}
+              out=pick.obj;account=pick.path;
+            }
+            fs.writeFileSync(home+'/.clasprc.json',JSON.stringify(out,null,2));
+            console.log('CLASPRC ok'+(account?' — Token-Objekt "'+account+'" ausgewaehlt':'')+' — ~/.clasprc.json geschrieben, Schluessel (Namen only): '+Object.keys(out).join(', '));
+          "
+          chmod 600 "$HOME/.clasprc.json"
+
+      - name: clasp installieren
+        run: npm install -g @google/clasp
+
+      - name: clasp push
+        # webapp/.clasp.json ist gitignored; CI-Config im Repo-Root erzeugen mit
+        # rootDir als striktem Unterverzeichnis (clasp 3.4 lehnt rootDir ""/"." ab
+        # und pusht dann silently 0 Dateien).
+        working-directory: ${{ github.workspace }}
+        run: |
+          node -e "
+            const fs=require('fs');
+            fs.writeFileSync('clasp-ci.json', JSON.stringify({
+              scriptId: '1ltAFRm-m5l3fRbOE1YYuDaXrI81-Tljsv3PoXGLmzLxGV6b2T67Zt1bh',
+              rootDir: 'webapp/dist'
+            }, null, 2));
+            console.log('CI-Config clasp-ci.json erzeugt (rootDir=webapp/dist)');
+          "
+          clasp push --force --project "$GITHUB_WORKSPACE/clasp-ci.json"
