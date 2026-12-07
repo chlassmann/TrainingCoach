@@ -82,7 +82,7 @@ var TcScreens = (function () {
     var d = it && Array.isArray(it.decide) ? it.decide : [];
     /* a pure review note has nothing to apply: accept only acknowledges it, so label it accordingly */
     var noteOnly = !!(it && it.kind === 'review_finding' && it.noteOnly);
-    return ['accept', 'defer', 'decline'].filter(function (x) { return d.indexOf(x) >= 0; }).map(function (x) {
+    return ['accept', 'defer', 'decline'].filter(function (/** @type {any} */ x) { return d.indexOf(x) >= 0; }).map(function (x) {
       var label = /** @type {Record<string,string>} */ (DECISION_DE)[x];
       if (x === 'accept' && noteOnly) label = 'Gelesen';
       return { decision: x, label: label };
@@ -100,7 +100,7 @@ var TcScreens = (function () {
   /**
    * MIG-43: German view model of one inbox item (server ReviewCore.inboxView). Pure; raw enum values never reach the screen.
    * Review (AG-03) states not_needed|queued|done|skipped_hard_fail, verdict accept|revise|reject; the inbox shows decision buttons from item.decide (FN-13), never accept for a reject;
-   * a report (Kind report, D82) is read-only. @param {any} it @returns {{title:string, summary:string, reviewLine:string, reviewNote:string, findings:string[], replanLine:string, acceptLine:string, warnings:string[], rawWarnings:any[], reportLines:string[]}}
+   * a report (Kind report, D82) is read-only. @param {any} it @returns {{title:string, summary:string, rationaleLine:string, reviewLine:string, reviewNote:string, findings:string[], replanLine:string, acceptLine:string, warnings:string[], rawWarnings:any[], reportLines:string[]}}
    */
   function inboxModel(it) {
     var rv = it.review || { state: 'not_needed' };
@@ -207,7 +207,7 @@ var TcScreens = (function () {
     var kcal = num(f.kcal), protein = num(f.protein);
     if (kcal !== null && (Number.isNaN(kcal) || !Number.isInteger(kcal) || kcal < 0 || kcal > 20000)) errors.push('Ø kcal muss eine ganze Zahl zwischen 0 und 20000 sein.');
     if (protein !== null && (Number.isNaN(protein) || !Number.isInteger(protein) || protein < 0 || protein > 1000)) errors.push('Ø Protein muss eine ganze Zahl zwischen 0 und 1000 g sein.');
-    var present = weights.filter(function (x) { return x !== null; });
+    var present = weights.filter(function (/** @type {any} */ x) { return x !== null; });
     var empty = !present.length && cv.waist === null && cv.arm === null && cv.thigh === null && kcal === null && protein === null;
     if (!errors.length) {
       /** @type {number|null} */ var last = null;
@@ -226,8 +226,8 @@ var TcScreens = (function () {
 
   /** Mean only with >= 4 weigh-ins. @param {Array<number|null>} ws @returns {number|null} */
   function meanOf(ws) {
-    var v = ws.filter(function (x) { return x != null; });
-    return v.length < 4 ? null : v.reduce(function (a, b) { return a + Number(b); }, 0) / v.length;
+    var v = (ws || []).filter(function (/** @type {any} */ x) { return x != null; });
+    return v.length < 4 ? null : v.reduce(function (/** @type {number} */ a, /** @type {any} */ b) { return a + Number(b); }, 0) / v.length;
   }
 
   /** @param {{sleep:string|null, energy:number|null}} s @returns {string} plain-language effect of the readiness code (CLAUDE.md Prinzip 7) */
@@ -513,7 +513,7 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, exerciseOptions?:any[], muscles?:any[], assignBusy?:string, assignNew?:Record<string,{open:boolean,name:string,muscle:string}>, assignSel?:Record<string,string>, adjustOpen?:Record<string,boolean>, adjustText?:Record<string,string>, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string, einst:any, einstSeq:number, _seen:Record<string,string>}} */
+    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, exerciseOptions?:any[], muscles?:any[], assignBusy?:string, assignNew?:Record<string,{open:boolean,name:string,muscle:string}>, assignSel?:Record<string,string>, adjustOpen?:Record<string,boolean>, adjustText?:Record<string,string>, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string, einst:any, einstSeq:number, rdlg?:{open:boolean, idx:number, ids:string[]}|null, _seen:Record<string,string>}} */
     var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', exerciseOptions: [], muscles: [], assignBusy: '', assignNew: {}, assignSel: {}, adjustOpen: {}, adjustText: {}, week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '', einst: null, einstSeq: 0, _seen: {} };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
@@ -801,14 +801,14 @@ var TcScreens = (function () {
     function startResearchDialog() {
       var items = researchItems();
       if (!items.length) { st.decideLast = 'Keine offenen Research-Empfehlungen.'; render(); return; }
-      st.rdlg = { open: true, idx: 0, ids: items.map(function (it) { return it.id; }) };
+      st.rdlg = { open: true, idx: 0, ids: items.map(function (/** @type {any} */ it) { return it.id; }) };
       render();
     }
     /** @returns {any|null} the dialog card, or null when closed/finished (never calls render() itself: safe inside the render pass) */
     function researchDialogCard() {
-      var rd = st.rdlg;
+      const rd = st.rdlg;
       if (!rd || !rd.open) return null;
-      var byId = {}; (st.inbox || []).forEach(function (it) { byId[it.id] = it; });
+      /** @type {Record<string,any>} */ var byId = {}; (st.inbox || []).forEach(function (/** @type {any} */ it) { byId[it.id] = it; });
       while (rd.idx < rd.ids.length && !byId[rd.ids[rd.idx]]) rd.idx++; /* skip items decided meanwhile (e.g. after a reload) */
       if (rd.idx >= rd.ids.length) { st.rdlg = null; st.decideLast = 'Research Dialog abgeschlossen.'; return null; }
       var it = byId[rd.ids[rd.idx]];
@@ -821,8 +821,8 @@ var TcScreens = (function () {
         m.reviewLine ? h('p', { style: 'margin:6px 0;font-weight:600;' }, m.reviewLine) : null
       ].concat(m.findings.map(function (/** @type {string} */ f) { return h('p', { style: 'margin:4px 0;' }, f); }),
         [(it.content || []).length ? h('details', { style: 'margin:2px 0;' }, [h('summary', { style: 'min-height:32px;cursor:pointer;font-weight:600;' }, 'Inhalt (' + (it.content || []).length + ')')].concat((it.content || []).map(function (/** @type {string} */ c) { return h('p', { style: 'margin:2px 0;' }, c); }))) : null],
-        [h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;' }, decisionButtons(it).map(function (b) {
-          return h('button', { type: 'button', style: BTN, disabled: st.decideBusy ? true : null, 'aria-label': b.label + ': ' + m.title, onclick: function () { decideItem(it, b.decision, function (env) { if (env && env.ok && env.data) rd.idx++; }); } }, b.label);
+        [h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;' }, decisionButtons(it).map(function (/** @type {any} */ b) {
+          return h('button', { type: 'button', style: BTN, disabled: st.decideBusy ? true : null, 'aria-label': b.label + ': ' + m.title, onclick: function () { decideItem(it, b.decision, function (/** @type {any} */ env) { if (env && env.ok && env.data) rd.idx++; }); } }, b.label);
         }).concat([h('button', { type: 'button', style: BTN, 'aria-label': 'Research Dialog beenden', onclick: function () { st.rdlg = null; render(); } }, 'Dialog beenden')]))]);
       return card('Research Dialog', kids);
     }
@@ -891,7 +891,7 @@ var TcScreens = (function () {
             h('div', { style: 'display:flex;gap:8px;margin-top:6px;' }, [
               h('button', { type: 'button', style: BTN, 'aria-label': 'Anpassung senden: ' + m.title, onclick: function () { adjustItem(it); } }, 'Anpassen senden'),
               h('button', { type: 'button', style: BTN, onclick: function () { (st.adjustOpen || (st.adjustOpen = {}))[it.id] = false; render(); } }, 'Abbrechen')])]) : h('button', { type: 'button', style: BTN, 'aria-label': 'Vorschlag per Anweisung anpassen: ' + m.title, onclick: function () { (st.adjustOpen || (st.adjustOpen = {}))[it.id] = true; render(); } }, 'Anpassen …')) : null], // D164
-          [decisionButtons(it).length ? h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;' }, decisionButtons(it).map(function (b) {
+          [decisionButtons(it).length ? h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;' }, decisionButtons(it).map(function (/** @type {any} */ b) {
             return h('button', { type: 'button', style: BTN, disabled: st.decideBusy ? true : null, 'aria-label': b.label + ': ' + m.title, onclick: function () { decideItem(it, b.decision); } }, b.label);
           })) : null]));
       });
@@ -1208,7 +1208,7 @@ var TcScreens = (function () {
           return h('th', { scope: 'col', 'data-key': c[0], 'aria-sort': on ? (sort.dir === 'desc' ? 'descending' : 'ascending') : 'none', style: TH },
             [h('button', { type: 'button', style: BTN + 'border:0;background:transparent;font-size:15px;padding:6px 8px;width:100%;text-align:left;', onclick: function () { hs.sort = { key: c[0], dir: on && sort.dir === 'asc' ? 'desc' : 'asc' }; fill(); var nb = /** @type {any} */ (dyn.querySelector ? dyn.querySelector('th[data-key="' + c[0] + '"] button') : null); if (nb && nb.focus) nb.focus(); } }, c[1] + (on ? (sort.dir === 'desc' ? ' ▼' : ' ▲') : ''))]);
         }));
-        var body = rows.map(function (r) {
+        var body = rows.map(function (/** @type {any} */ r) {
           return h('tr', null, cols.map(function (c) {
             var v = r[c[0]];
             return h('td', { 'data-key': c[0], style: 'padding:6px 8px;border-top:1px solid var(--ln);white-space:nowrap;' }, c[0] === 'date' ? deDate(String(v)).slice(0, 5) : c[0] === 'kg' ? (r.weightRaw || '–') : (v == null || v === '' ? '–' : String(v)));
@@ -1317,7 +1317,7 @@ var TcScreens = (function () {
       kids.push(note(meanTxt));
       chk.errors.forEach(function (e) { kids.push(note(e, 'var(--bad)')); });
       if (st.confirm && st.confirm.length) kids.push(h('div', { style: 'background:var(--amber-bg);border-radius:8px;padding:10px 12px;margin:0 0 10px;', role: 'alert' }, [
-        'Bitte prüfen:', h('ul', { style: 'margin:4px 0;padding-left:20px;' }, st.confirm.map(function (r) { return h('li', null, r); })),
+        'Bitte prüfen:', h('ul', { style: 'margin:4px 0;padding-left:20px;' }, st.confirm.map(function (/** @type {any} */ r) { return h('li', null, r); })),
         h('button', { type: 'button', style: BTN_ON, onclick: function () { doSave(true); } }, 'Ja, stimmt'), h('button', { type: 'button', style: BTN, onclick: function () { st.confirm = null; render(); } }, 'Korrigieren')]));
       if (st.msg) kids.push(note(st.msg, 'var(--ok)'));
       kids.push(h('button', { type: 'button', style: chk.errors.length || chk.empty ? BTN : BTN_ON, disabled: chk.errors.length > 0 || chk.empty, onclick: function () { doSave(false); } }, 'Paket speichern'));
@@ -1338,7 +1338,7 @@ var TcScreens = (function () {
       ctx.queue.enqueue('body_week', payload);
       // optimistic local copy so the form, Verlauf and "due" banner reflect the save immediately (the server answer replaces it on the next load)
       var mean = meanOf(chk.weights);
-      var cur = { metricId: '', weekStart: weekStart(), weights: chk.weights, mean: mean, count: chk.weights.filter(function (x) { return x !== null; }).length, waist: payload.waist, arm: payload.arm, thigh: payload.thigh,
+      var cur = { metricId: '', weekStart: weekStart(), weights: chk.weights, mean: mean, count: chk.weights.filter(function (/** @type {any} */ x) { return x !== null; }).length, waist: payload.waist, arm: payload.arm, thigh: payload.thigh,
         kcal: payload.kcalAvg, protein: payload.proteinAvg, photo: payload.photo, note: payload.note };
       var body = st.body || { current: null, prev: null, history: [] };
       body = Object.assign({}, body, { current: cur, history: [cur].concat((body.history || []).filter(function (/** @type {any} */ w) { return w.weekStart !== cur.weekStart; })).slice(0, 8) });
@@ -1362,7 +1362,7 @@ var TcScreens = (function () {
     }
     /** One Config key per call (server: one write per call); opId makes it idempotent; stale Rev reloads the list instead of overwriting. @param {string} key @param {any} value */
     /** Short feedback suffix from the job's LlmUsage rows (api_getJob -> job.llm): task, model, cost, latency, status of the newest call. */
-    function llmLine(llm) {
+    function llmLine(/** @type {any[]} */ llm) {
       if (!Array.isArray(llm) || !llm.length) return '';
       var c = llm[0];
       var eur = (Number(c.costEur) || 0).toFixed(4).replace('.', ',');
@@ -1374,7 +1374,8 @@ var TcScreens = (function () {
       if (E.researchBusy || typeof ctx.call !== 'function') return;
       E.researchBusy = true; E.msg = ''; render();
       var opId = 'res-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
-      var runId = 'RES-' + new Date().toISOString().slice(0, 10) + '-' + Date.now().toString(36); // research_core.js expects params.runId (/^[A-Za-z0-9_.-]{4,40}$/)
+      var nowD = new Date(); var dStr = nowD.getFullYear() + '-' + String(nowD.getMonth() + 1).padStart(2, '0') + '-' + String(nowD.getDate()).padStart(2, '0'); // local getters, not UTC (today_guard)
+      var runId = 'RES-' + dStr + '-' + Date.now().toString(36); // research_core.js expects params.runId (/^[A-Za-z0-9_.-]{4,40}$/)
       (async function () {
         var env = await ctx.call('api_enqueueJob', 'research_run', { runId: runId }, opId);
         if (!env || !env.ok || !env.data || !env.data.jobId) {
@@ -1419,27 +1420,27 @@ var TcScreens = (function () {
       var L = llmState();
       if (L.loaded || L.busy) return;
       L.loaded = true; L.busy = 'lädt';
-      ctx.call('api_listProviders').then(function (env) {
+      ctx.call('api_listProviders').then(function (/** @type {any} */ env) {
         var L2 = llmState();
         if (env && env.ok && env.data) { L2.providers = env.data.providers || []; L2.provErr = ''; } else L2.provErr = (env && env.err && env.err.msg) || 'Anbieter konnten nicht geladen werden.';
         L2.busy = '';
         if (st.tab === 'einst') render();
       }, function () { var L2 = llmState(); L2.provErr = 'Keine Verbindung.'; L2.busy = ''; if (st.tab === 'einst') render(); });
-      ctx.call('api_getRouting').then(function (env) {
+      ctx.call('api_getRouting').then(function (/** @type {any} */ env) {
         var L2 = llmState();
         if (env && env.ok && env.data) { L2.routing = env.data; L2.labels = env.data.taskLabels || {}; L2.routingErr = ''; } else L2.routingErr = (env && env.err && env.err.msg) || 'Routing konnte nicht geladen werden.';
         if (st.tab === 'einst') render();
       }, function () { var L2 = llmState(); L2.routingErr = 'Keine Verbindung.'; if (st.tab === 'einst') render(); });
     }
-    function loadModels(provider, refresh) {
+    function loadModels(/** @type {string} */ provider, /** @type {boolean} */ refresh) {
       var L = llmState();
       L.modelsErr[provider] = 'lädt …';
       if (st.tab === 'einst') render();
-      ctx.call('api_listModels', provider, !!refresh).then(function (env) {
+      ctx.call('api_listModels', provider, !!refresh).then(function (/** @type {any} */ env) {
         var L2 = llmState();
         if (env && env.ok && env.data) {
-          L2.models[provider] = (env.data.models || []).map(function (m) { return m.id; });
-          (env.data.models || []).forEach(function (m) { L2.modelProvider[m.id] = provider === 'litellm' ? '' : provider; }); // litellm = Proxy -> Provider leer
+          L2.models[provider] = (env.data.models || []).map(function (/** @type {any} */ m) { return m.id; });
+          (env.data.models || []).forEach(function (/** @type {any} */ m) { L2.modelProvider[m.id] = provider === 'litellm' ? '' : provider; }); // litellm = Proxy -> Provider leer
           L2.modelsErr[provider] = '';
         }
         else L2.modelsErr[provider] = (env && env.err && env.err.msg) || 'Modell-Liste fehlgeschlagen.';
@@ -1451,7 +1452,7 @@ var TcScreens = (function () {
       var f = L.provForm;
       if (!f.name.trim()) { L.msg = 'Anbietername fehlt.'; render(); return; }
       L.busy = 'speichert';
-      ctx.call('api_setProviderConfig', f.name.trim(), f.key, f.baseUrl).then(function (env) {
+      ctx.call('api_setProviderConfig', f.name.trim(), f.key, f.baseUrl).then(function (/** @type {any} */ env) {
         var L2 = llmState();
         L2.busy = '';
         L2.msg = env && env.ok ? 'Gespeichert — der Schlüssel wird nie angezeigt.' : ((env && env.err && env.err.msg) || 'Konnte nicht gespeichert werden.');
@@ -1462,22 +1463,22 @@ var TcScreens = (function () {
         if (st.tab === 'einst') render();
       }, function () { var L2 = llmState(); L2.busy = ''; L2.msg = 'Keine Verbindung.'; render(); });
     }
-    function routingDraft(task) {
+    function routingDraft(/** @type {string} */ task) {
       var L = llmState();
       if (!L.edit[task]) {
-        var t = (L.routing && L.routing.tasks || []).filter(function (x) { return x.task === task; })[0];
-        L.edit[task] = t ? t.rows.map(function (r) { return Object.assign({}, r); }) : [];
+        var t = (L.routing && L.routing.tasks || []).filter(function (/** @type {any} */ x) { return x.task === task; })[0];
+        L.edit[task] = t ? t.rows.map(function (/** @type {any} */ r) { return Object.assign({}, r); }) : [];
       }
       return L.edit[task];
     }
-    function saveRoutingTask(task) {
+    function saveRoutingTask(/** @type {string} */ task) {
       var L = llmState();
-      var rows = (L.edit[task] || []).map(function (r) {
+      var rows = (L.edit[task] || []).map(function (/** @type {any} */ r) {
         return { order: Number(r.order) || 0, alias: String(r.alias || ''), model: String(r.model || ''), provider: String(r.provider || ''), active: !!r.active, timeoutS: String(r.timeoutS || ''), maxTokens: String(r.maxTokens || ''), temperature: String(r.temperature || ''), priceIn: String(r.priceIn || ''), priceOut: String(r.priceOut || '') };
       });
       var opId = 'rt-' + task.replace(/[^A-Za-z0-9_.:-]/g, '') + '-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
       L.busy = 'speichert ' + task;
-      ctx.call('api_saveRouting', opId, task, rows).then(function (env) {
+      ctx.call('api_saveRouting', opId, task, rows).then(function (/** @type {any} */ env) {
         var L2 = llmState();
         L2.busy = '';
         L2.msg = env && env.ok ? 'Routing für ' + task + ' gespeichert.' : ((env && env.err && env.err.msg) || 'Speichern fehlgeschlagen.');
@@ -1491,7 +1492,7 @@ var TcScreens = (function () {
       /** @type {any[]} */ var kids = [];
       kids.push(note('API-Schlüssel werden als Script-Property gespeichert und nie angezeigt. „litellm“ = LiteLLM-Proxy (alle dort angebundenen APIs), „gemini“ = direkt. Modell-Liste: live vom Anbieter (10 min Cache).'));
       if (L.provErr) kids.push(note(L.provErr, 'var(--bad)'));
-      (L.providers || []).forEach(function (p) {
+      (L.providers || []).forEach(function (/** @type {any} */ p) {
         kids.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:40px;' }, [
           h('span', null, p.name + (p.keySet ? ' (Schlüssel gesetzt)' : ' (kein Schlüssel)') + (p.baseUrl ? ' · ' + p.baseUrl : '')),
           h('span', { style: 'display:flex;gap:6px;' }, [
@@ -1507,9 +1508,9 @@ var TcScreens = (function () {
         var f = L.provForm;
         kids.push(h('div', { style: 'border:1px solid var(--ln);border-radius:8px;padding:8px;margin:6px 0;', role: 'group', 'aria-label': 'API anbinden' }, [
           h('div', { style: MUTED + 'margin-bottom:4px;' }, 'API anbinden / Schlüssel ändern (Schlüssel leer = entfernen)'),
-          h('input', { type: 'text', value: f.name, placeholder: 'Anbieter (z. B. litellm, gemini)', 'aria-label': 'Anbieter', style: 'width:100%;min-height:36px;margin-bottom:4px;', oninput: function (ev) { f.name = String(ev && ev.target ? ev.target.value : ''); } }),
-          h('input', { type: 'password', value: f.key, placeholder: 'API-Schlüssel', 'aria-label': 'API-Schlüssel', style: 'width:100%;min-height:36px;margin-bottom:4px;', oninput: function (ev) { f.key = String(ev && ev.target ? ev.target.value : ''); } }),
-          h('input', { type: 'text', value: f.baseUrl, placeholder: 'Basis-URL https://… (optional)', 'aria-label': 'Basis-URL', style: 'width:100%;min-height:36px;margin-bottom:6px;', oninput: function (ev) { f.baseUrl = String(ev && ev.target ? ev.target.value : ''); } }),
+          h('input', { type: 'text', value: f.name, placeholder: 'Anbieter (z. B. litellm, gemini)', 'aria-label': 'Anbieter', style: 'width:100%;min-height:36px;margin-bottom:4px;', oninput: function (/** @type {any} */ ev) { f.name = String(ev && ev.target ? ev.target.value : ''); } }),
+          h('input', { type: 'password', value: f.key, placeholder: 'API-Schlüssel', 'aria-label': 'API-Schlüssel', style: 'width:100%;min-height:36px;margin-bottom:4px;', oninput: function (/** @type {any} */ ev) { f.key = String(ev && ev.target ? ev.target.value : ''); } }),
+          h('input', { type: 'text', value: f.baseUrl, placeholder: 'Basis-URL https://… (optional)', 'aria-label': 'Basis-URL', style: 'width:100%;min-height:36px;margin-bottom:6px;', oninput: function (/** @type {any} */ ev) { f.baseUrl = String(ev && ev.target ? ev.target.value : ''); } }),
           h('div', { style: 'display:flex;gap:8px;' }, [
             h('button', { type: 'button', style: BTN, disabled: !!L.busy, onclick: function () { saveProviderCfg(); } }, 'Speichern'),
             h('button', { type: 'button', style: BTN, onclick: function () { f.open = false; render(); } }, 'Abbrechen')
@@ -1519,29 +1520,29 @@ var TcScreens = (function () {
       if (L.routingErr) kids.push(note(L.routingErr, 'var(--bad)'));
       if (L.routing) {
         /** @type {Record<string, boolean>} */ var aliasOpts = {};
-        L.routing.tasks.forEach(function (t) { t.rows.forEach(function (r) { if (r.alias) aliasOpts[r.alias] = true; }); });
-        Object.keys(L.models).forEach(function (p) { (L.models[p] || []).forEach(function (id) { aliasOpts[id] = true; }); });
+        L.routing.tasks.forEach(function (/** @type {any} */ t) { t.rows.forEach(function (/** @type {any} */ r) { if (r.alias) aliasOpts[r.alias] = true; }); });
+        Object.keys(L.models).forEach(function (/** @type {any} */ p) { (L.models[p] || []).forEach(function (/** @type {any} */ id) { aliasOpts[id] = true; }); });
         var opts = Object.keys(aliasOpts).sort();
         // Provider automatisch aus der Modellliste belegen (litellm -> leer = Proxy, gemini -> 'gemini'); Sheet-Zeilen behalten ihren Provider
-        var aliasProvider = function (alias, fallback) {
+        var aliasProvider = function (/** @type {string} */ alias, /** @type {string} */ fallback) {
           if (Object.prototype.hasOwnProperty.call(L.modelProvider, alias)) return L.modelProvider[alias];
           return fallback;
         };
-        L.routing.tasks.forEach(function (t) {
+        L.routing.tasks.forEach(function (/** @type {any} */ t) {
           var rows = routingDraft(t.task);
           var label = L.labels[t.task] || t.task; // E-8b: show the function name, the tech id stays in brackets
-          var rowKids = rows.map(function (r, ix) {
+          var rowKids = rows.map(function (/** @type {any} */ r, /** @type {number} */ ix) {
             return h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0;' }, [
-              h('select', { 'aria-label': 'Modell ' + t.task, style: 'min-height:36px;max-width:230px;', onchange: function (ev) { r.alias = String(ev.target.value); r.model = r.alias; r.provider = aliasProvider(r.alias, r.provider || ''); render(); } },
+              h('select', { 'aria-label': 'Modell ' + t.task, style: 'min-height:36px;max-width:230px;', onchange: function (/** @type {any} */ ev) { r.alias = String(ev.target.value); r.model = r.alias; r.provider = aliasProvider(r.alias, r.provider || ''); render(); } },
                 opts.map(function (o) { return h('option', { value: o, selected: r.alias === o ? true : null }, o); })),
-              h('input', { type: 'text', value: String(r.order), style: 'width:44px;min-height:36px;', 'aria-label': 'Reihenfolge ' + t.task, oninput: function (ev) { r.order = ev.target.value; } }),
-              h('label', { style: 'display:flex;align-items:center;gap:4px;' }, [h('input', { type: 'checkbox', checked: !!r.active, onchange: function (ev) { r.active = ev.target.checked; render(); } }), ' aktiv']),
-              h('input', { type: 'text', value: String(r.priceIn), placeholder: 'In €/1M', style: 'width:72px;min-height:36px;', 'aria-label': 'Preis In ' + t.task, oninput: function (ev) { r.priceIn = ev.target.value; } }),
-              h('input', { type: 'text', value: String(r.priceOut), placeholder: 'Out €/1M', style: 'width:72px;min-height:36px;', 'aria-label': 'Preis Out ' + t.task, oninput: function (ev) { r.priceOut = ev.target.value; } }),
-              h('input', { type: 'text', value: String(r.provider), placeholder: 'Provider', style: 'width:80px;min-height:36px;', 'aria-label': 'Provider (leer = Proxy) ' + t.task, oninput: function (ev) { r.provider = ev.target.value; } }),
-              h('input', { type: 'text', value: String(r.timeoutS), placeholder: 'Timeout s', style: 'width:76px;min-height:36px;', 'aria-label': 'Timeout Sekunden ' + t.task, oninput: function (ev) { r.timeoutS = ev.target.value; } }),
-              h('input', { type: 'text', value: String(r.maxTokens), placeholder: 'Max Tokens', style: 'width:88px;min-height:36px;', 'aria-label': 'Max Tokens ' + t.task, oninput: function (ev) { r.maxTokens = ev.target.value; } }),
-              h('input', { type: 'text', value: String(r.temperature), placeholder: 'Temp.', style: 'width:60px;min-height:36px;', 'aria-label': 'Temperatur ' + t.task, oninput: function (ev) { r.temperature = ev.target.value; } }),
+              h('input', { type: 'text', value: String(r.order), style: 'width:44px;min-height:36px;', 'aria-label': 'Reihenfolge ' + t.task, oninput: function (/** @type {any} */ ev) { r.order = ev.target.value; } }),
+              h('label', { style: 'display:flex;align-items:center;gap:4px;' }, [h('input', { type: 'checkbox', checked: !!r.active, onchange: function (/** @type {any} */ ev) { r.active = ev.target.checked; render(); } }), ' aktiv']),
+              h('input', { type: 'text', value: String(r.priceIn), placeholder: 'In €/1M', style: 'width:72px;min-height:36px;', 'aria-label': 'Preis In ' + t.task, oninput: function (/** @type {any} */ ev) { r.priceIn = ev.target.value; } }),
+              h('input', { type: 'text', value: String(r.priceOut), placeholder: 'Out €/1M', style: 'width:72px;min-height:36px;', 'aria-label': 'Preis Out ' + t.task, oninput: function (/** @type {any} */ ev) { r.priceOut = ev.target.value; } }),
+              h('input', { type: 'text', value: String(r.provider), placeholder: 'Provider', style: 'width:80px;min-height:36px;', 'aria-label': 'Provider (leer = Proxy) ' + t.task, oninput: function (/** @type {any} */ ev) { r.provider = ev.target.value; } }),
+              h('input', { type: 'text', value: String(r.timeoutS), placeholder: 'Timeout s', style: 'width:76px;min-height:36px;', 'aria-label': 'Timeout Sekunden ' + t.task, oninput: function (/** @type {any} */ ev) { r.timeoutS = ev.target.value; } }),
+              h('input', { type: 'text', value: String(r.maxTokens), placeholder: 'Max Tokens', style: 'width:88px;min-height:36px;', 'aria-label': 'Max Tokens ' + t.task, oninput: function (/** @type {any} */ ev) { r.maxTokens = ev.target.value; } }),
+              h('input', { type: 'text', value: String(r.temperature), placeholder: 'Temp.', style: 'width:60px;min-height:36px;', 'aria-label': 'Temperatur ' + t.task, oninput: function (/** @type {any} */ ev) { r.temperature = ev.target.value; } }),
               h('button', { type: 'button', style: BTN, 'aria-label': 'Zeile entfernen ' + t.task, onclick: function () { rows.splice(ix, 1); render(); } }, '–')
             ]);
           });

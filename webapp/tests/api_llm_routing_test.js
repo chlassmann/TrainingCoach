@@ -14,52 +14,52 @@ const SettingsCore = require('../server/settings_core.js');
 const LlmCore = require('../server/llm_core.js');
 
 let failed = 0;
-function test(name, fn) { try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n  ' + (e && e.stack)); } }
+function test(/** @type {string} */ name, /** @type {Function} */ fn) { try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n  ' + (e && /** @type {any} */ (e).stack)); } }
 
 const TABS = JSON.parse(fs.readFileSync(path.join(__dirname, '../schema/tabs.json'), 'utf8')).tabs;
-const headerOf = (tab) => TABS.find((t) => t.tab === tab).columns.map((c) => c.name);
+const headerOf = (/** @type {string} */ tab) => TABS.find((/** @type {any} */ t) => t.tab === tab).columns.map((/** @type {any} */ c) => c.name);
 
-function fakeSheet(header) {
+function fakeSheet(/** @type {string[]} */ header) {
   const data = [header.slice()];
   const sh = {
     data,
     getLastRow: () => data.length, getLastColumn: () => header.length, getMaxRows: () => 1e6, getMaxColumns: () => 1e3,
-    insertRowsAfter() {}, insertColumnsAfter() {}, deleteRow(r) { data.splice(r - 1, 1); },
-    getRange(r, c, nr, nc) {
+    insertRowsAfter() {}, insertColumnsAfter() {}, deleteRow(/** @type {number} */ r) { data.splice(r - 1, 1); },
+    getRange(/** @type {number} */ r, /** @type {number} */ c, /** @type {number} */ nr, /** @type {number} */ nc) {
       const n = nr || 1, m = nc || 1;
       return {
         getA1Notation: () => [r, c, n, m].join(','),
         getValues: () => Array.from({ length: n }, (_, i) => Array.from({ length: m }, (_, j) => { const v = (data[r - 1 + i] || [])[c - 1 + j]; return v === undefined ? '' : v; })),
-        setValues(vals) { vals.forEach((row, i) => row.forEach((v, j) => { (data[r - 1 + i] = data[r - 1 + i] || [])[c - 1 + j] = v; })); },
+        setValues(/** @type {any[]} */ vals) { vals.forEach((/** @type {any} */ row, /** @type {number} */ i) => row.forEach((/** @type {any} */ v, /** @type {number} */ j) => { (data[r - 1 + i] = data[r - 1 + i] || [])[c - 1 + j] = v; })); },
         setNumberFormat() {}
       };
     },
-    getRangeList(list) { return { getRanges: () => list.map((a) => { const x = a.split(',').map(Number); return sh.getRange(x[0], x[1], x[2], x[3]); }), setNumberFormat() {} }; }
+    getRangeList(/** @type {string[]} */ list) { return { getRanges: () => list.map((/** @type {string} */ a) => { const x = a.split(',').map(Number); return sh.getRange(x[0], x[1], x[2], x[3]); }), setNumberFormat() {} }; }
   };
   return sh;
 }
 
 function harness() {
-  const sheets = {};
-  ['ModelRouting', 'ChangeLog', 'Jobs', 'Config', 'AppLog', 'LlmUsage'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
-  sheets.ModelRouting.data.push(headerOf('ModelRouting').map((h) => ({ Task_Key: 'AG-02', Order: '1', Alias: 'planner', Model: 'planner', Active: 'TRUE', Price_In_per_1M: '1', Price_Out_per_1M: '2', Timeout_s: '50', Provider: '' }[h] || '')));
-  const ss = { getSheetByName: (n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'Europe/Berlin' };
-  const props = { OWNER_EMAIL: 'me@x', LITELLM_BASE_URL: 'https://proxy.example.com/v1', LITELLM_KEY: 'sk-test1234567890' };
+  /** @type {Record<string, any>} */ const sheets = {};
+  ['ModelRouting', 'ChangeLog', 'Jobs', 'Config', 'AppLog', 'LlmUsage'].forEach((/** @type {string} */ t) => { sheets[t] = fakeSheet(headerOf(t)); });
+  sheets.ModelRouting.data.push(headerOf('ModelRouting').map((/** @type {string} */ h) => (/** @type {Record<string,string>} */ ({ Task_Key: 'AG-02', Order: '1', Alias: 'planner', Model: 'planner', Active: 'TRUE', Price_In_per_1M: '1', Price_Out_per_1M: '2', Timeout_s: '50', Provider: '' }))[h] || ''));
+  const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'Europe/Berlin' };
+  /** @type {Record<string,string>} */ const props = { OWNER_EMAIL: 'me@x', LITELLM_BASE_URL: 'https://proxy.example.com/v1', LITELLM_KEY: 'sk-test1234567890' };
   const sandbox = {
     console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, isNaN, encodeURIComponent, ApiCore, SettingsCore, LlmCore,
     SCHEMA_V: 1, BUILD_ID: 'b', MIN_CLIENT_SCHEMA_V: 1,
     Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }) },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] || null, getProperties: () => props, setProperty: (k, v) => { props[k] = v; }, deleteProperty: (k) => { delete props[k]; } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => props[k] || null, getProperties: () => props, setProperty: (/** @type {string} */ k, /** @type {string} */ v) => { props[k] = v; }, deleteProperty: (/** @type {string} */ k) => { delete props[k]; } }) },
     CacheService: { getScriptCache: () => ({ get: () => null, put: () => {}, remove: () => {} }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     UrlFetchApp: { fetch: () => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ data: [{ id: 'planner' }, { id: 'reviewer' }] }), getAllHeaders: () => ({}) }) },
     Utilities: { sleep() {}, formatDate: () => '2026-12' },
-    Rules: { RULES_HASH: 'x', tableObjects: (t) => t.rows.map((r) => Object.fromEntries(t.header.map((h, i) => [h, r[i]]))) }
+    Rules: { RULES_HASH: 'x', tableObjects: (/** @type {any} */ t) => t.rows.map((/** @type {any} */ r) => Object.fromEntries(t.header.map((/** @type {any} */ h, /** @type {number} */ i) => [h, r[i]]))) }
   };
   const c = vm.createContext(sandbox);
   for (const f of ['Api.gs', 'Api_jobs.gs', 'Api_llm.gs', 'Api_llm_routing.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
   Object.assign(c, { Api_ss_: () => ss, Api_log_() {}, Api_bumpVersion_() {} });
-  const run = (code) => vm.runInContext(code, c);
+  const run = (/** @type {string} */ code) => vm.runInContext(code, c);
   return { run, sheets, props };
 }
 
@@ -75,7 +75,7 @@ test('api_listModels: proxy /models parsed via LlmCore.parseModelList, cached fl
   const h = harness();
   const env = h.run('api_listModels("litellm", true)');
   assert.strictEqual(env.ok, true, JSON.stringify(env));
-  assert.strictEqual(JSON.stringify(env.data.models.map((m) => m.id)), JSON.stringify(['planner', 'reviewer']));
+  assert.strictEqual(JSON.stringify(env.data.models.map((/** @type {any} */ m) => m.id)), JSON.stringify(['planner', 'reviewer']));
   assert.strictEqual(h.run('api_listModels("bad name!")').err.code, 'VALIDATION');
   assert.strictEqual(h.run('api_listModels("gemini")').err.code, 'NOT_CONFIGURED', 'no GEMINI_KEY set');
   assert.strictEqual(h.run('api_listModels("nope")').err.code, 'NOT_CONFIGURED', 'valid slug without key');

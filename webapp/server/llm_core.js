@@ -386,7 +386,7 @@ var LlmCore = (function () {
     if (!arr) return { ok: false, models: [] };
     /** @type {Record<string, boolean>} */ var seen = {};
     /** @type {Array<{id:string, ownedBy:string}>} */ var out = [];
-    arr.forEach(function (m) {
+    arr.forEach(function (/** @type {any} */ m) {
       var id = String((m && (m.id || m.name)) || '').replace(/^models\//, '').trim();
       if (!id || seen[id]) return;
       seen[id] = true;

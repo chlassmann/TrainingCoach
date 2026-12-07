@@ -26,6 +26,7 @@ const REGISTERED = {
   'Api_llm.gs': { count: 4, guard: 'machine-made LlmUsage rows (model, tokens, cost); the D154 api_loadCheckWhy OpsDedup dedup row goes through ApiCore.toRow with safeText-guarded answer text' },
   'Api_nl.gs': { count: 3, guard: 'ChatLog/OpsDedup appends go through ApiJobs_appendRow_ (ApiCore.safeText on every cell: user input, diff, class); the proposal goes through ApiJobs_appendProposalOnce_ (same guard)', needs: 'safeText' },
   'Api_research.gs': { count: 5, guard: 'ApiCore.safeText on text cells', needs: 'safeText' },
+  'Api_llm_routing.gs': { count: 2, guard: 'ModelRouting rows are machine-made via ApiCore.toRow(o, header); the ChangeLog append goes through ApiJobs_appendRow_ (safeText inside); free text (task/opId) is id-validated before use' },
 };
 
 /** @param {string} src @returns {number} */
