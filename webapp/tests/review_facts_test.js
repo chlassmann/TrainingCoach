@@ -47,6 +47,25 @@ test('skipped / substituted / unplanned exercises are collected with ids', () =>
   assert.deepStrictEqual(r.unplanned, [{ exerciseId: '', typed: 'Extra Bizeps' }]);
 });
 
+test('no plan rows (session not persisted in PlanSessions): only the explicit unplanned status counts, logged sets are NOT all "unplanned"', () => {
+  const r = ReviewFactsCore.collectFacts({
+    session: SESSION,
+    sets: [
+      setRow({ Exercise_ID: 'EX_bench' }),
+      setRow({ Exercise_ID: 'EX_row', Set_No: '2' }),
+      setRow({ Exercise_ID: '', Exercise_Typed: 'Extra Bizeps', Status: 'unplanned' })
+    ],
+    planItems: [], params: PARAMS, safetyKeywords: [], weekVolume: { total: 14, min: 12, max: 16 }
+  });
+  assert.deepStrictEqual(r.unplanned, [{ exerciseId: '', typed: 'Extra Bizeps' }], JSON.stringify(r.unplanned));
+  /* with plan rows the same logged sets of unknown exercises stay unplanned */
+  const r2 = ReviewFactsCore.collectFacts({
+    session: SESSION, sets: [setRow({ Exercise_ID: 'EX_other' })],
+    planItems: PLAN, params: PARAMS, safetyKeywords: [], weekVolume: { total: 14, min: 12, max: 16 }
+  });
+  assert.deepStrictEqual(r2.unplanned, [{ exerciseId: 'EX_other', typed: '' }]);
+});
+
 test('RIR outliers: |RIR - Target_RIR| > 2 flagged; missing target defaults to 2; missing RIR counts as hard (0)', () => {
   const r = ReviewFactsCore.collectFacts({
     session: SESSION,

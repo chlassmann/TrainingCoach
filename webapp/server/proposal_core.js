@@ -144,6 +144,9 @@ var ProposalCore = (function () {
     /* producer (AG-11) writes suggested_change.kind, older rows used .type: accept both; a pure note (none/calibration_note) applies nothing and just closes the finding */
     var t = sc && typeof sc === 'object' ? String(sc.type || sc.kind || 'none') : 'none';
     if (t === 'none' || t === 'calibration_note') return { writes: [], changes: [] };
+    /* parity with the inbox noteOnly flag (review_core.js): a preference/horizon_adjust without rule/changes is offered as "Gelesen" — accept must acknowledge it, not fail VALIDATION */
+    if (t === 'preference' && !(sc.rule && typeof sc.rule === 'object')) return { writes: [], changes: [] };
+    if (t === 'horizon_adjust' && !(Array.isArray(sc.changes) && sc.changes.length > 0)) return { writes: [], changes: [] };
     if (t === 'horizon_adjust') return applyHorizon(sc.changes, ctx, req, proposalId);
     if (t === 'preference') return applyPreference(sc.rule, ctx, req, proposalId);
     return err('VALIDATION', 'Unbekannte Änderungsart im Befund.');

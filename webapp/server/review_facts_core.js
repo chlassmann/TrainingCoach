@@ -64,7 +64,8 @@ var ReviewFactsCore = (function () {
       if (safeNote) notes.push(safeNote);
       if (status === 'skipped') { skipped.push({ exerciseId: ex, slotId: String(s.Slot_ID || ''), note: safeNote }); return; }
       if (s.Substitution_Of) substituted.push({ exerciseId: ex || typed, of: String(s.Substitution_Of) });
-      else if (status === 'unplanned' || (ex && !plannedIds[ex] && status !== 'skipped')) unplanned.push({ exerciseId: ex, typed: typed }); // a substitution replaces a planned exercise: not "unplanned" too
+      /* a substitution replaces a planned exercise: not "unplanned" too. Without plan rows (session not persisted as a dated PlanSessions row) only the explicit unplanned status counts — otherwise every logged set would be flagged */
+      else if (status === 'unplanned' || (planItems.length > 0 && ex && !plannedIds[ex] && status !== 'skipped')) unplanned.push({ exerciseId: ex, typed: typed });
       var rir = s.RIR === '' || s.RIR == null ? 0 : num(s.RIR); // missing RIR counts as hard (0), per K1 pitfall
       var target = targetByExercise[ex] !== undefined ? targetByExercise[ex] : DEFAULT_TARGET_RIR;
       if (isFinite(rir) && Math.abs(rir - target) > RIR_TOLERANCE) rirOutliers.push({ exerciseId: ex || typed, setNo: String(s.Set_No || ''), rir: rir, target: target });

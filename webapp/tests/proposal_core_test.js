@@ -153,6 +153,11 @@ test('review_finding: horizon_adjust applies as horizon targets; preference reus
     const r = decide(row('review_finding', { sessionId: 'S1', suggested_change: { type: t } }));
     assert.strictEqual(r.next.Status, 'accepted'); assert.deepStrictEqual(r.writes, []); assert.deepStrictEqual(r.changes, []);
   }
+  /* noteOnly parity (review_core.js offers "Gelesen" for these): preference without rule / horizon_adjust without changes must acknowledge, not VALIDATION-fail */
+  for (const sc of [{ type: 'preference', detail: 'als Präferenz hinterlegen' }, { kind: 'horizon_adjust', detail: 'x' }, { kind: 'horizon_adjust', changes: [] }]) {
+    const r = decide(row('review_finding', { sessionId: 'S1', suggested_change: sc }));
+    assert.strictEqual(r.next.Status, 'accepted', JSON.stringify(sc)); assert.deepStrictEqual(r.writes, []); assert.deepStrictEqual(r.changes, []);
+  }
   assert.strictEqual(decide(row('review_finding', { sessionId: 'S1', suggested_change: { type: 'delete_everything' } })).err.code, 'VALIDATION');
 });
 
