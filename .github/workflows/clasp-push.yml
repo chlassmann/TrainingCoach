@@ -40,6 +40,15 @@ jobs:
         with:
           node-version: 20
 
+      - name: Migrations-Seeddaten erzeugen (migration/out ist gitignored; Tests lesen daraus)
+        working-directory: ${{ github.workspace }}
+        run: |
+          python3 -I migration/import_history.py
+          python3 -I migration/import_plan.py
+          python3 -I migration/make_equipment_catalog.py
+          python3 -I migration/make_horizon_seed.py
+          python3 -I migration/make_model_routing.py
+
       - name: Dependencies + Checks (npm ci, npm run check)
         run: |
           npm ci
