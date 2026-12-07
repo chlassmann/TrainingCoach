@@ -363,6 +363,7 @@ class TestPatternGuard(unittest.TestCase):
             ih.stale_pattern_ids([{"Exercise_ID": "EX_x"}])
         ih.stale_pattern_ids([{"Exercise_ID": e} for e in set(ih.MOVEMENT_PATTERN)])
 
+    @unittest.skipUnless((ROOT / "migration" / "out").exists(), "migration/out missing (local data not generated)")
     def test_upload_files_are_fresh(self):
         """D114/D115: the live-sheet upload files must equal what the generator derives from the seed (stale file = silently wrong live sheet)."""
         import make_upload_files as mu
