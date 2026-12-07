@@ -15,7 +15,7 @@ var API_JOBS_WINDOW_ROWS = 300;          // Jobs tail window (never a full-sheet
 var API_JOBS_PROPOSAL_WINDOW_ROWS = 300; // Proposals tail window for the per-job idempotency lookup
 var API_JOBS_LOCK_WAIT_MS = 8000;
 var API_JOBS_CELL_MAX = 49000;           // Sheets cell limit is 50 000 characters
-var API_JOBS_TICK_FN = 'jobsTick';
+var API_JOBS_TICK_FN = 'jobsTick_'; /* trailing _ keeps the handler off the google.script.run surface (CLAUDE.md P22); the time trigger calls it directly */
 var API_JOBS_TICK_MINUTES = 5;           // spikes.md MIG-03: >= 2 min (billed 2,67 s per tick); ClockTriggerBuilder.everyMinutes only accepts 1, 5, 10, 15, 30
 var API_JOBS_TICK_MAX_JOBS = 5;          // D148 chaining: queued follow-up jobs (plan_review after daily_plan, post_review) run in the same tick ...
 var API_JOBS_TICK_BUDGET_MS = 240000;    // ... while the tick budget lasts (< 270 s per-job deadline, buffer to the 360 s Apps Script limit)
@@ -499,36 +499,36 @@ function api_processJobs() {
 // ---------- trigger (safety net, spikes.md MIG-03) ----------
 
 /** Time-trigger handler. Never throws into the trigger log without a trace. */
-function jobsTick() {
-  try { ApiJobs_processNext_(); } catch (e) { console.error('jobsTick: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'jobs_tick', String(e).slice(0, 200), {}); }
+function jobsTick_() {
+  try { ApiJobs_processNext_(); } catch (e) { console.error('jobsTick_: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'jobs_tick', String(e).slice(0, 200), {}); }
 }
 
 // ---------- editor entries (the user runs them; the editor shows no return values, read the execution log) ----------
 
 /** Installs the safety-net trigger once (idempotent: removes an existing jobsTick trigger first). */
-function jobsInstallTrigger() {
-  jobsRemoveTrigger();
+function jobsInstallTrigger_() {
+  jobsRemoveTrigger_();
   ScriptApp.newTrigger(API_JOBS_TICK_FN).timeBased().everyMinutes(API_JOBS_TICK_MINUTES).create();
-  console.log('jobsInstallTrigger: ' + API_JOBS_TICK_FN + ' every ' + API_JOBS_TICK_MINUTES + ' min installed');
+  console.log('jobsInstallTrigger_: ' + API_JOBS_TICK_FN + ' every ' + API_JOBS_TICK_MINUTES + ' min installed');
 }
 
-function jobsRemoveTrigger() {
+function jobsRemoveTrigger_() {
   var n = 0;
-  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === API_JOBS_TICK_FN) { ScriptApp.deleteTrigger(t); n++; } });
-  console.log('jobsRemoveTrigger: removed ' + n);
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === API_JOBS_TICK_FN || t.getHandlerFunction() === 'jobsTick') { ScriptApp.deleteTrigger(t); n++; } /* also cleans pre-rename 'jobsTick' triggers */ });
+  console.log('jobsRemoveTrigger_: removed ' + n);
 }
 
 /** Jobs queue summary (counts per status, newest 5 rows without params). */
-function jobsStatusLog() {
+function jobsStatusLog_() {
   var rows = ApiJobs_readJobs_(Api_ss_());
   var by = {};
   rows.forEach(function (r) { by[r.Status] = (by[r.Status] || 0) + 1; });
-  console.log(JSON.stringify({ window: rows.length, byStatus: by, triggers: ScriptApp.getProjectTriggers().filter(function (t) { return t.getHandlerFunction() === API_JOBS_TICK_FN; }).length }));
+  console.log(JSON.stringify({ window: rows.length, byStatus: by, triggers: ScriptApp.getProjectTriggers().filter(function (t) { return t.getHandlerFunction() === API_JOBS_TICK_FN || t.getHandlerFunction() === 'jobsTick'; }).length }));
   rows.slice(-5).forEach(function (r) { console.log(JSON.stringify({ id: r.Job_ID, type: r.Type, status: r.Status, attempts: r.Attempts, err: r.Error, ref: r.Result_Ref })); });
 }
 
 /** Enqueues ONE daily_plan job for today (unique Op_ID per run, so every run is a new job and a new proposal), runs one tick (a real planner call, a few cents) and logs the result. */
-function jobsDailyPlanLog() {
+function jobsDailyPlanLog_() {
   var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
   var enq = ApiJobs_enqueue_('daily_plan', { date: today }, 'jobs-log-daily-' + Date.now());
   console.log('enqueue: ' + JSON.stringify(enq));
