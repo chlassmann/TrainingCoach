@@ -19,15 +19,29 @@ function tableObjects(t) {
     .map((r) => Object.fromEntries(header.map((h, i) => [h, r[i] === undefined ? '' : r[i]])));
 }
 
-/** @param {any} v @param {(d: any) => string=} formatDate @returns {string} ISO yyyy-mm-dd */
+/**
+ * Normalizes any sheet date cell to ISO yyyy-mm-dd. Accepts Date objects (need formatDate for the time zone),
+ * ISO text (with or without time part) and German text dates dd.mm.yyyy — a hand-typed "04.12.2026" must not
+ * silently drop the row (that is how a whole HorizonTargets week disappeared once). Throws only when the
+ * value is no date at all, so callers can skip exactly those rows.
+ * @param {any} v @param {(d: any) => string=} formatDate @returns {string} ISO yyyy-mm-dd
+ */
 function isoDateCell(v, formatDate) {
   if (v != null && typeof v === 'object' && typeof v.getTime === 'function') {
     if (!formatDate) throw new Error('Date cell without formatDate (time zone needed)');
     return formatDate(v);
   }
   const s = String(v).trim();
-  if (!/^\d{4}-\d{2}-\d{2}/.test(s)) throw new Error('not an ISO date: ' + JSON.stringify(s));
-  return s.slice(0, 10);
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
+  if (m) return m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0');
+  m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(s);
+  if (m) {
+    const iso = m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0');
+    const d = new Date(Date.parse(iso + 'T00:00:00Z'));
+    if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== iso) throw new Error('not a real date: ' + JSON.stringify(s));
+    return iso;
+  }
+  throw new Error('not an ISO date: ' + JSON.stringify(s));
 }
 
 /** @param {any} v @returns {number|null} */

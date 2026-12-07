@@ -674,6 +674,15 @@ test('horizon: no row for the week/session falls back to the template with a war
   assert.strictEqual(none.source, 'template'); assert.ok(none.plan);
 });
 
+test('horizon: Week_Start as German text date or Date object still matches the week (no silent drop)', () => {
+  const de = PlanCore.planDay(hzIn({ horizon: hz({ Quads: 9 }, '06.11.2026') }), params);
+  assert.strictEqual(de.source, 'horizon');
+  assert.ok(!de.warnings.some((/** @type {any} */ w) => w.code === 'no_horizon'), 'German dd.mm.yyyy Week_Start must match');
+  const dt = PlanCore.planDay(hzIn({ horizon: hz({ Quads: 9 }, /** @type {any} */ (new Date('2026-11-06T00:00:00Z'))) }), params);
+  assert.strictEqual(dt.source, 'horizon');
+  assert.ok(!dt.warnings.some((/** @type {any} */ w) => w.code === 'no_horizon'), 'Date-object Week_Start must match');
+});
+
 test('horizon: an unknown muscle name is reported, not counted as zero', () => {
   const r = PlanCore.planDay(hzIn({ horizon: hz({ Quads: 5, Quadzeps: 4 }) }), params);
   assert.ok(r.warnings.some((/** @type {any} */ w) => w.code === 'horizon_unknown_muscle' && /Quadzeps/.test(w.msg)));

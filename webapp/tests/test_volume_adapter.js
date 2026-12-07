@@ -30,11 +30,16 @@ test('tableObjects: header keys, blank rows dropped, {header, rows} form', () =>
   assert.deepStrictEqual(tableObjects([['a', 'b'], [1, 2], ['', '']]), [{ a: 1, b: 2 }]);
   assert.deepStrictEqual(tableObjects({ header: ['a'], rows: [[3]] }), [{ a: 3 }]);
 });
-test('isoDateCell: string, Date object via formatDate, error without formatter', () => {
+test('isoDateCell: ISO string, Date object via formatDate, German text dates, error cases', () => {
   assert.strictEqual(isoDateCell('2026-06-19T00:00:00'), '2026-06-19');
+  assert.strictEqual(isoDateCell('2026-6-9'), '2026-06-09');
   assert.strictEqual(isoDateCell(new Date(0), () => '1970-01-01'), '1970-01-01');
+  assert.strictEqual(isoDateCell('19.06.2026'), '2026-06-19');
+  assert.strictEqual(isoDateCell('4.12.2026'), '2026-12-04');
   assert.throws(() => isoDateCell(new Date(0)), /time zone/);
-  assert.throws(() => isoDateCell('19.06.2026'), /not an ISO date/);
+  assert.throws(() => isoDateCell('31.02.2026'), /not a real date/);
+  assert.throws(() => isoDateCell('hello'), /not an ISO date/);
+  assert.throws(() => isoDateCell(''), /not an ISO date/);
 });
 test('buildVolumeInput: params only active, empty RIR null, Week_Start ignored by default', () => {
   const b = buildVolumeInput(tables);

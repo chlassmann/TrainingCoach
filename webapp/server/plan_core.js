@@ -29,6 +29,25 @@ var PlanCore = (function () {
   var WARNED_PATTERNS = ['vertical_pull', 'horizontal_pull', 'triceps_overhead']; // D115: Movement_Pattern values validatePlan warns about when a week lacks them
   var MAX_STEPS = 60;
 
+  /**
+   * Normalizes any date-ish cell (ISO text, German dd.mm.yyyy text, Date object) to yyyy-mm-dd; '' when unparseable.
+   * Horizon/plan rows may arrive raw (Date objects from Sheets, hand-typed German dates) — comparing them with a
+   * plain String().slice(0,10) silently dropped whole weeks, so every date comparison here goes through this.
+   * @param {any} v @returns {string}
+   */
+  function isoDay(v) {
+    if (v != null && typeof v === 'object' && typeof v.getTime === 'function') {
+      var d = new Date(v.getTime());
+      var p = function (/** @type {number} */ n) { return (n < 10 ? '0' : '') + n; };
+      return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+    }
+    var s = String(v == null ? '' : v).trim();
+    var m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
+    if (m) return m[1] + '-' + (m[2].length < 2 ? '0' : '') + m[2] + '-' + (m[3].length < 2 ? '0' : '') + m[3];
+    m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(s);
+    if (m) return m[3] + '-' + (m[2].length < 2 ? '0' : '') + m[2] + '-' + (m[1].length < 2 ? '0' : '') + m[1];
+    return '';
+  }
   /** @param {any} s @returns {string} */
   function stKey(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
   /** @param {string} k @returns {string} */
@@ -165,7 +184,7 @@ var PlanCore = (function () {
     /** @type {Array<{code:string,msg:string}>} */ var warnings = [];
     var fail = function (/** @type {string} */ err) { return { ok: false, plan: null, proposals: [], estMin: 0, weekAfter: {}, validation: null, warnings: warnings, err: err }; };
     var rules = rulesOf(input);
-    var date = String(input.date || '').slice(0, 10);
+    var date = isoDay(input.date);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail('Datum fehlt oder ist kein gültiges Datum (JJJJ-MM-TT erwartet)');
     var weekday = weekdayOf(date);
     var prefs = (input.prefs || []).map(normPref).filter(function (/** @type {any} */ p) { return p.Active; });
@@ -173,7 +192,7 @@ var PlanCore = (function () {
     var gym = (input.gyms || []).filter(function (/** @type {any} */ g) { return String(g.Gym_ID) === String(input.gymId); })[0] || null;
     var gymEq = input.gymEquipment || [];
     // rows of the planned date are the session being planned (re-plan mid-workout): they neither advance the rotation nor count twice in weekAfter
-    var weekRows = (input.weekRows || []).filter(function (/** @type {any} */ r) { return String(r.Date == null ? '' : r.Date).slice(0, 10) !== date; });
+    var weekRows = (input.weekRows || []).filter(function (/** @type {any} */ r) { return isoDay(r.Date) !== date; });
     var accepted = new Set(input.accepted || []);
     var coreGroups = input.coreGroups || params.core_groups || [];
     var vParams = Object.assign({}, params, { core_groups: coreGroups });
@@ -255,7 +274,7 @@ var PlanCore = (function () {
     var source = 'template';
     var hzAll = Array.isArray(input.horizon) ? input.horizon : [];
     var skKey = stRot(sessionKey);
-    var hzRows = hzAll.filter(function (/** @type {any} */ r) { return String(r.Week_Start == null ? '' : r.Week_Start).slice(0, 10) === weekStart && stRot(stKey(r.Session_Type)) === skKey; });
+    var hzRows = hzAll.filter(function (/** @type {any} */ r) { return isoDay(r.Week_Start) === weekStart && stRot(stKey(r.Session_Type)) === skKey; });
     var hzUsed = false; // true once at least one row carried a usable target
     if (hzRows.length) { items = fromHorizon(items, hzRows, hzAll); source = hzUsed ? 'horizon' : 'template'; }
     if (source !== 'horizon') warnings.push({ code: 'no_horizon', msg: 'kein HorizonTargets-Eintrag für Woche ' + weekStart + ' / ' + sessionKey + ', Vorlage wird verwendet' });
@@ -287,7 +306,7 @@ var PlanCore = (function () {
       var loggedKeys = new Set(weekRows.map(function (/** @type {any} */ r) { return r.Session_Type ? stRot(stKey(r.Session_Type)) : ''; }));
       /** @type {Record<string,number>} */ var reserve = {};
       allRows.forEach(function (/** @type {any} */ r) {
-        if (String(r.Week_Start == null ? '' : r.Week_Start).slice(0, 10) !== weekStart) return;
+        if (isoDay(r.Week_Start) !== weekStart) return;
         var k = stRot(stKey(r.Session_Type)); var n = targetOf(r.Target_Sets); var m = String(r.Muscle == null ? '' : r.Muscle).trim();
         if (k === skKey || loggedKeys.has(k) || n == null || !known[m]) return;
         reserve[m] = (reserve[m] || 0) + Math.min(n, typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11); // one typo'd target must not starve this session
