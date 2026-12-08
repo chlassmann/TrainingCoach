@@ -17,6 +17,7 @@ const params = {
   'est.multi.min': 3.75, 'est.iso.min': 2, 'est.superset_round.min': 3.75, 'est.overhead.min': 8,
 };
 const CORE = ['Chest', 'Back', 'Side Delts', 'Rear Delts', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Glutes', 'Calves'];
+const LOWER_SHEET = ['Quads', 'Hamstrings', 'Glutes', 'Calves', 'Adductors', 'Abductors']; // = Config plan.lower_muscles value from the sheet (test fixture, not code)
 
 /** @type {Array<[string,string,string,string[],string[],string?]>} id, name, equipment, direct, indirect, extra (Superset_Eligible=FALSE) */
 const CATALOGUE = [
@@ -71,7 +72,7 @@ const templates = [...lowerA, ...elzPull];
 
 /** @param {Record<string, any>} over */
 function input(over) {
-  return { date: '2026-11-10', gymId: 'GYM_sheraton', sessionType: 'Lower A', timeBudgetMin: 60, templates, exercises, exerciseMuscle, gymEquipment, gyms, prefs, weekRows: [], accepted: [], coreGroups: CORE, ...over };
+  return { date: '2026-11-10', gymId: 'GYM_sheraton', sessionType: 'Lower A', timeBudgetMin: 60, templates, exercises, exerciseMuscle, gymEquipment, gyms, prefs, weekRows: [], accepted: [], coreGroups: CORE, lowerMuscles: LOWER_SHEET, ...over };
 }
 /** @param {any} plan @returns {Array<{exerciseId:string, sets:number, superset:boolean}>} flat view */
 function flat(plan) {
@@ -372,6 +373,17 @@ test('weekAfter = logged week + plan; plan shape matches the runner typedef', ()
   assert.strictEqual(r.plan.date, '2026-11-10');
   for (const e of r.plan.exercises) { assert.ok(['single', 'superset'].includes(e.kind)); assert.ok(e.slotId); assert.ok(e.region === 'upper' || e.region === 'lower'); }
 });
+test('guard: lower-body muscle list is sheet-only (Config plan.lower_muscles) - no hard-coded LOWER in plan_core.js; region comes from input.lowerMuscles', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../server/plan_core.js'), 'utf8');
+  assert.ok(!/var LOWER\s*=/.test(src), 'plan_core.js must not hard-code the lower-body muscle list');
+  const t = [{ Pos: 1, Exercise_ID: 'EX_squat_like', Session_Type: 'LegsA', Sets: 3, Rep_Min: 8, Rep_Max: 10 }];
+  const exs = [{ Exercise_ID: 'EX_squat_like', Name_Canonical: 'Squat', Equipment_Type: 'barbell', Movement_Pattern: 'squat' }];
+  const mus = [{ Exercise_ID: 'EX_squat_like', Muscle: 'Quads', Role: 'direct' }];
+  const a = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'LegsA', templates: t, exercises: exs, exerciseMuscle: mus, lowerMuscles: LOWER_SHEET }), params);
+  assert.strictEqual(a.plan.exercises[0].region, 'lower', 'Quads is in input.lowerMuscles');
+  const b = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'LegsA', templates: t, exercises: exs, exerciseMuscle: mus, lowerMuscles: ['Chest'] }), params);
+  assert.strictEqual(b.plan.exercises[0].region, 'upper', 'Quads not in input.lowerMuscles -> upper');
+});
 
 test('missing template fails loudly', () => {
   const r = PlanCore.planDay(input({ sessionType: 'Upper' }), params);
@@ -425,7 +437,7 @@ test('Sheraton on REAL importer output: both templates have no unavailable line 
   /** @type {Record<string, number>} */ const p = {};
   outRows('RuleParams').forEach((r) => { p[r.Param_ID] = Number(r.Value); });
   const base = { gymId: 'GYM_sheraton', timeBudgetMin: 240, templates: outRows('PlanSessions'), exercises: outRows('Exercises'), exerciseMuscle: outRows('ExerciseMuscle'),
-    gymEquipment: outRows('GymEquipment'), gyms: outRows('Gyms'), prefs: outRows('Preferences'), weekRows: [], accepted: [], coreGroups: CORE };
+    gymEquipment: outRows('GymEquipment'), gyms: outRows('Gyms'), prefs: outRows('Preferences'), weekRows: [], accepted: [], coreGroups: CORE, lowerMuscles: LOWER_SHEET };
   for (const [sessionType, date] of [['LegsA', '2026-11-10'], ['Other', '2026-11-11']]) {
     const r = PlanCore.planDay({ ...base, date, sessionType }, p);
     assert.ok(r.ok, sessionType + ': ' + (r.err || ''));
@@ -443,7 +455,7 @@ test('Sheraton FullBody day falls back to a foreign gym template (warning, avail
   /** @type {Record<string, number>} */ const p = {};
   outRows('RuleParams').forEach((r) => { p[r.Param_ID] = Number(r.Value); });
   const base = { timeBudgetMin: 240, templates: outRows('PlanSessions'), exercises: outRows('Exercises'), exerciseMuscle: outRows('ExerciseMuscle'),
-    gymEquipment: outRows('GymEquipment'), gyms: outRows('Gyms'), prefs: outRows('Preferences'), weekRows: [], accepted: [], coreGroups: CORE };
+    gymEquipment: outRows('GymEquipment'), gyms: outRows('Gyms'), prefs: outRows('Preferences'), weekRows: [], accepted: [], coreGroups: CORE, lowerMuscles: LOWER_SHEET };
   const r = PlanCore.planDay({ ...base, gymId: 'GYM_sheraton', date: '2026-11-18', sessionType: 'FullBody' }, p);
   assert.ok(r.ok, r.err || '');
   assert.ok(r.warnings.some((w) => w.code === 'template_other_gym'), 'fallback must be announced');
@@ -723,7 +735,7 @@ test('REAL seed: every session type of the seeded weeks plans from HorizonTarget
   const hzRows = outRows('HorizonTargets'); assert.ok(hzRows.length > 0, 'seed has rows');
   const gyms = outRows('Gyms').map((g) => g.Gym_ID);
   const base = { timeBudgetMin: 240, templates: outRows('PlanSessions'), exercises: outRows('Exercises'), exerciseMuscle: outRows('ExerciseMuscle'), gymEquipment: outRows('GymEquipment'),
-    gyms: outRows('Gyms'), prefs: outRows('Preferences'), weekRows: [], accepted: [], coreGroups: CORE, horizon: hzRows };
+    gyms: outRows('Gyms'), prefs: outRows('Preferences'), weekRows: [], accepted: [], coreGroups: CORE, horizon: hzRows, lowerMuscles: LOWER_SHEET };
   const weeks = [...new Set(hzRows.map((r) => r.Week_Start))];
   for (const wk of weeks) {
     /** @type {Record<string, number>} */ const tot = {};

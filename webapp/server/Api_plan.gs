@@ -100,8 +100,18 @@ function ApiPlan_run_(ss, p) {
   var cap = (dow === 0 || dow === 6 ? params['time.cap.weekend'] : params['time.cap.weekday']) || 60;
   var budget = Number(p.timeBudgetMin) || (outMin != null && isFinite(outMin) ? Math.min(outMin, cap) : cap);
 
+  // lower-body muscle groups for the region label: Config plan.lower_muscles (sheet), strict - missing/invalid = CONFIG_MISSING, no code default
+  var lowerMuscles = [];
+  try {
+    lowerMuscles = JSON.parse(Api_configRequired_(ss, 'plan.lower_muscles'));
+    if (!Array.isArray(lowerMuscles) || !lowerMuscles.length) throw new Error('not an array');
+  } catch (e) {
+    var ce = new Error('Config-Key "plan.lower_muscles" fehlt oder ist kein JSON-Array (kein Default im Code).');
+    ce.code = 'CONFIG_MISSING'; ce.key = 'plan.lower_muscles'; throw ce;
+  }
+
   var input = {
-    date: p.date, sessionType: p.sessionType || (outType || undefined), gymId: gymId, timeBudgetMin: budget, templates: tpl, horizon: pin.horizon,
+    date: p.date, sessionType: p.sessionType || (outType || undefined), gymId: gymId, timeBudgetMin: budget, templates: tpl, horizon: pin.horizon, lowerMuscles: lowerMuscles,
     exercises: pin.exercises, exerciseMuscle: pin.exerciseMuscle,
     gymEquipment: pin.gymEquipment, gyms: pin.gyms, prefs: objs(opt('Preferences', 200)),
     coreGroups: ApiScreens_muscleGroups_(ss).filter(function (g) { return g.Core === true || String(g.Core).toUpperCase() === 'TRUE'; }).map(function (g) { return g.Muscle; }),
