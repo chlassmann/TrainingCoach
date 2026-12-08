@@ -200,7 +200,7 @@ function Api_readTail_(sh, maxRows) {
   return { header: rl[0].getValues()[0].map(function (h) { return String(h).trim(); }), rows: rl[1].getValues() };
 }
 /**
- * Appends rows after the last data row. Grows the grid first (setValues beyond getMaxRows() throws; same approach as ensureGrid_ in schema/importCsv.js)
+ * Appends rows after the last data row. Grows the grid first (setValues beyond getMaxRows() throws)
  * and formats the string-like columns (ApiCore.textColumns, from tabs.json types) as plain text BEFORE setValues, so "52,5", "1/2" or "007" are stored raw.
  * @param {string=} tab tab name (selects the text columns; omitted = no formatting) @param {string[]=} header header row (read from the sheet when omitted)
  */
