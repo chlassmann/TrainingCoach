@@ -14,7 +14,7 @@ module.exports = [
   },
   {
     // Apps Script server files: GAS globals, functions are called by the runtime / other .gs files.
-    files: ['schema/createSchema.js', 'schema/kit_runner.js', 'schema/importCsv.js', 'schema/migrateLive.js'],
+    files: ['schema/createSchema.js', 'schema/kit_runner.js', 'schema/migrateLive.js'],
     languageOptions: { globals: { LIVE_MIGRATION_JSON: 'readonly', SpreadsheetApp: 'readonly', PropertiesService: 'readonly', Logger: 'readonly', SCHEMA_JSON: 'readonly', ensureSchema: 'readonly', ensureGrid_: 'readonly', DriveApp: 'readonly', LockService: 'readonly' } },
     rules: { 'no-unused-vars': 'off' },
   },
