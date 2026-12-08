@@ -1,12 +1,12 @@
 // MIG-23 cross check, Apps Script entry. Ships next to rules.gs (build.mjs copies this file to dist/Crosscheck.gs).
 // Run `crosscheckVolume` in the editor (no arguments), copy the ONE log line starting with {"kind":"volume_crosscheck" into a file.
-// Sheet: script property TEST_SS_ID of THIS project, or set CROSSCHECK_SS_ID below.
-var CROSSCHECK_SS_ID = '';
+// Sheet: script properties CROSSCHECK_SS_ID or TEST_SS_ID of THIS project (no code edit needed).
 
 function crosscheckVolume() {
   var t0 = Date.now();
-  var id = CROSSCHECK_SS_ID || PropertiesService.getScriptProperties().getProperty('TEST_SS_ID');
-  if (!id) throw new Error('No sheet id: set script property TEST_SS_ID or CROSSCHECK_SS_ID in Crosscheck.gs');
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('CROSSCHECK_SS_ID') || props.getProperty('TEST_SS_ID');
+  if (!id) throw new Error('No sheet id: set script property CROSSCHECK_SS_ID oder TEST_SS_ID');
   var ss = SpreadsheetApp.openById(id);
   var tz = ss.getSpreadsheetTimeZone();
   var tables = {};
