@@ -1093,7 +1093,7 @@ var TcScreens = (function () {
         h('input', { type: 'date', min: bounds.min, max: bounds.max, value: f.date, 'aria-label': 'Datum', style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;', onchange: function (/** @type {any} */ ev) {
           var v = String(ev && ev.target ? ev.target.value : '');
           if (!parseDateInput(v)) return; // cleared or half-typed: keep the last good date
-          var pend = applyRetroDate(f, v); // Fr Pull, Sa Push, So Legs A, Mo Upper, Mi Full Body, Di/Do none
+          var pend = applyRetroDate(f, v); // Fr Pull, Sa Push, So Legs A, Di Upper, Mi Full Body, Mo/Do none
           if (pend) f.ask = { msg: 'Einheitstyp für diesen Wochentag auf „' + pend + '“ wechseln? Deine Eingaben werden ersetzt.', yes: 'Wechseln', no: 'Behalten', onYes: function () { f.type = pend; f.exs = []; f.dirty = false; autoPrefill(f); } };
           else autoPrefill(f);
           render();

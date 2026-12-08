@@ -338,6 +338,19 @@ function Api_cacheGet_(key) {
 
 function Api_isTrue_(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
 
+/**
+ * Cycle.split_json -> {Date#getUTCDay: Session_Type} via PlanCore.weekdaySplitFromCycle. The Sheet is the only source of the weekly split;
+ * null when the tab/key is missing or unparsable (callers decide: CONFIG_MISSING, never a code fallback).
+ */
+function Api_cycleSplit_(ss) {
+  var cy = Api_readTail_(Api_sheet_(ss, 'Cycle'), 100);
+  if (!cy.header.length) return null;
+  var v = '';
+  Rules.tableObjects(cy).forEach(function (r) { if (String(r.Key) === 'split_json') v = String(r.Value); });
+  if (!v) return null;
+  try { return PlanCore.weekdaySplitFromCycle(JSON.parse(v)); } catch (e) { return null; }
+}
+
 function Api_buildBootstrap_(sessionDate) {
   var ss = Api_ss_();
   var tz = ss.getSpreadsheetTimeZone();
