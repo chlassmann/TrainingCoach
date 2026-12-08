@@ -85,29 +85,38 @@ test('picker "alle" widens and marks missing; search is token based', () => {
   assert.deepStrictEqual(ids({ type: 'pull', gym: 'GYM_b', q: 'lat xyz' }), []);
   assert.deepStrictEqual(P.filterExercises(null, {}), []);
 });
-test('weekdayType: Fr Pull, Sa Push, So Legs A, Di Upper, Mi Full Body, Mo/Do none', () => {
+test("weekdayType: only from the loaded catalogue (Cycle.split_json via server); empty without one - never hard-coded", () => {
   const m = { '2026-11-06': 'pull', '2026-11-07': 'push', '2026-11-08': 'legsa', '2026-11-09': '', '2026-11-10': 'upper', '2026-11-11': 'fullbody', '2026-11-12': '' };
-  for (const [d, t] of Object.entries(m)) assert.strictEqual(P.weekdayType(d), t, d);
+  try {
+    P.reset({ weekdaySplit: { 5: 'pull', 6: 'push', 0: 'legsa', 2: 'upper', 3: 'fullbody' } }); // = Cycle.split_json value from the sheet
+    for (const [d, t] of Object.entries(m)) assert.strictEqual(P.weekdayType(d), t, d);
+  } finally { P.reset(null); }
+  for (const d of Object.keys(m)) assert.strictEqual(P.weekdayType(d), '', 'no catalogue -> no split: ' + d);
   assert.strictEqual(P.weekdayType('bad'), '');
 });
 test('typeKey normalises spellings', () => {
   assert.deepStrictEqual(['Legs A', 'LegsA', 'Lower A', 'Full Body', 'Lower B'].map(P.typeKey), ['legsa', 'legsa', 'legsa', 'fullbody', 'fullbody']);
 });
-test('drift guard: client fallback aliases/weekday split equal the server values (FormCore.formCatalog)', () => {
+test('drift guard: client fallback aliases equal the server values; the weekday split is NOT in the fallback (sheet-only)', () => {
   const FormCore = require('../server/form_core.js');
-  const sc = FormCore.formCatalog({ exercises: [], exerciseMuscle: [], gymEquipment: [], gyms: [], templates: [] });
+  const sc = FormCore.formCatalog({ exercises: [], exerciseMuscle: [], gymEquipment: [], gyms: [], templates: [], weekdaySplit: { 5: 'Pull' } });
   assert.deepStrictEqual(P.FALLBACK.typeAliases, sc.typeAliases);
-  assert.deepStrictEqual(P.FALLBACK.weekdaySplit, sc.weekdaySplit);
+  assert.strictEqual(/** @type {any} */ (P.FALLBACK).weekdaySplit, undefined, 'no hard-coded split in the client fallback');
+  assert.deepStrictEqual(sc.weekdaySplit, { 5: 'pull' }, 'formCatalog normalises the sheet split to session keys');
 });
 test('drift guard: every Nachtrag chip value maps (typeKey) to a server session key or "other"', () => {
   const FormCore = require('../server/form_core.js'), PlanCore = require('../server/plan_core.js');
   const keys = PlanCore.ROTATION.concat(['other']);
   for (const [v] of S.__test.RETRO_TYPES) assert.ok(keys.includes(P.typeKey(v)), v);
-  assert.deepStrictEqual(Object.values(FormCore.formCatalog({ exercises: [], exerciseMuscle: [], gymEquipment: [], gyms: [], templates: [] }).weekdaySplit).sort(), PlanCore.ROTATION.slice().sort());
+  const SPLIT_SHEET = { 5: 'Pull', 6: 'Push', 0: 'LegsA', 2: 'Upper', 3: 'FullBody' }; // Cycle.split_json value
+  assert.deepStrictEqual(Object.values(FormCore.formCatalog({ exercises: [], exerciseMuscle: [], gymEquipment: [], gyms: [], templates: [], weekdaySplit: SPLIT_SHEET }).weekdaySplit).sort(), PlanCore.ROTATION.slice().sort());
 });
-test('drift guard: ReviewCore.SPLIT (weekday -> type) equals PlanCore.WEEKDAY_SPLIT; stRot ignores prototype keys', () => {
+test('guard: no hard-coded weekly split anywhere in code; PlanCore.weekdaySplitFromCycle maps Cycle.split_json; stRot ignores prototype keys', () => {
   const PlanCore = require('../server/plan_core.js'), RC = require('../server/review_core.js');
-  assert.deepStrictEqual(Object.fromEntries(Object.entries(RC.SPLIT).map(([d, t]) => [d, String(t).toLowerCase()])), { ...PlanCore.WEEKDAY_SPLIT });
+  assert.strictEqual(/** @type {any} */ (PlanCore).WEEKDAY_SPLIT, undefined, 'PlanCore must not hard-code the split');
+  assert.strictEqual(/** @type {any} */ (RC).SPLIT, undefined, 'ReviewCore must not hard-code the split');
+  assert.deepStrictEqual(PlanCore.weekdaySplitFromCycle({ Fri: 'Pull', Sat: 'Push', Sun: 'LegsA', Tue: 'Upper', Wed: 'FullBody' }), { 5: 'Pull', 6: 'Push', 0: 'LegsA', 2: 'Upper', 3: 'FullBody' });
+  assert.deepStrictEqual(PlanCore.weekdaySplitFromCycle('garbage'), {});
   assert.strictEqual(PlanCore.stRot('constructor'), 'constructor');
 });
 test('catalogue typeAliases/weekdaySplit override the fallback (one place to change)', () => {
@@ -119,7 +128,7 @@ test('catalogue typeAliases/weekdaySplit override the fallback (one place to cha
     assert.strictEqual(P.weekdayType('2026-11-06'), ''); // Fr no longer in the split
     assert.strictEqual(P.filterExercises({ sessionTypes: [{ key: 'legsa' }], exercises: [{ exerciseId: 'EX_q', name: 'Q', sessionTypes: ['legsa'] }] }, { type: 'Lower A' }).length, 1); // catalogue without maps -> fallback aliases
   } finally { P.reset(null); }
-  assert.strictEqual(P.weekdayType('2026-11-06'), 'pull');
+  assert.strictEqual(P.weekdayType('2026-11-06'), '', 'without a catalogue there is no split (sheet-only, no fallback)');
 });
 test('templateFor: gym table, else generic, else null', () => {
   assert.strictEqual(P.templateFor(cat, 'Pull', 'GYM_a')?.[0].exerciseId, 'EX_row');
@@ -200,6 +209,8 @@ test('RIR chips offer 0 to 5 and no empty chip (an empty RIR is rejected by vali
   assert.strictEqual(S.__test.validateHistEdit({ weight: '60', reps: '8', rir: '0,5' }).ok, true);
 });
 test('date change to Mo/Do: untouched prefill is cleared with the type; touched rows keep the previous type', () => {
+  P.reset({ weekdaySplit: { 5: 'pull', 6: 'push', 0: 'legsa', 2: 'upper', 3: 'fullbody' } }); // split from the sheet via catalogue
+  try {
   const mk = (/** @type {boolean} */ touched) => { const exs = S.__test.prefillRetro(cat, boot, 'Pull', 'GYM_a') || []; exs[0].touched = touched; return { date: '2026-11-06', type: 'Pull', typeTouched: false, dirty: touched, exs }; };
   const a = mk(false); S.__test.applyRetroDate(a, '2026-11-09');
   assert.deepStrictEqual([a.date, a.type, a.exs.length], ['2026-11-09', '', 0]);
@@ -209,6 +220,7 @@ test('date change to Mo/Do: untouched prefill is cleared with the type; touched 
   assert.strictEqual(c.type, 'Push');
   const d = mk(false); d.typeTouched = true; S.__test.applyRetroDate(d, '2026-11-09');
   assert.strictEqual(d.type, 'Pull', 'a chosen type is never overwritten by the weekday');
+  } finally { P.reset(null); }
 });
 
 test('prefillRetro takes the RIR from the template line; none stays empty', () => {
@@ -242,11 +254,14 @@ test('clearUntouchedPlanned: a type/gym without template clears untouched planne
   S.__test.clearUntouchedPlanned(b); assert.strictEqual(b.exs.length, 1);
 });
 test('applyRetroDate with touched rows: the new type is only proposed (returned), the old type and rows stay until confirmed', () => {
+  P.reset({ weekdaySplit: { 5: 'pull', 6: 'push', 0: 'legsa', 2: 'upper', 3: 'fullbody' } }); // split from the sheet via catalogue
+  try {
   const exs = S.__test.prefillRetro(cat, boot, 'Pull', 'GYM_a') || []; exs[0].touched = true;
   const f = { date: '2026-11-06', type: 'Pull', typeTouched: false, dirty: true, exs };
   assert.strictEqual(S.__test.applyRetroDate(f, '2026-11-07'), 'Push');
   assert.deepStrictEqual([f.date, f.type, f.exs.length], ['2026-11-07', 'Pull', 1]);
   assert.strictEqual(S.__test.applyRetroDate(f, '2026-11-13'), '', 'same type: nothing to confirm');
+  } finally { P.reset(null); }
 });
 test('catalogue load failure: cached for 60 s (no refetch), error exposed for the form, retry afterwards, success clears it', async () => {
   P.reset(null);

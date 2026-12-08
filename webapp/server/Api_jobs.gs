@@ -181,7 +181,7 @@ function ApiJobs_loadInput_(ss, p, type) {
   var r = ApiJobs_loadRaw_(ss, p);
   if (type === 'horizon_update') {
     // E-10 (D139/D140): the outlook sets availability per day — a "kein Training" day drops out of the horizon, gym/minutes/type override the split default
-    var days = ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 14);
+    var days = ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 14, Api_cycleSplit_(ss) || {}); // split only from Cycle.split_json in the sheet
     var shOut = ss.getSheetByName('OutlookDays');
     if (shOut) {
       var outRows = ApiJobs_readTable_(shOut, Math.max(shOut.getLastRow(), 1)).rows;
@@ -213,7 +213,7 @@ function ApiJobs_loadInput_(ss, p, type) {
  */
 function ApiJobs_loadDeloadInput_(ss, p) {
   var r = ApiJobs_loadRaw_(ss, p);
-  var inp = AgentsCore.assembleHorizonInput(Object.assign({}, r.raw, { days: ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 7).slice(0, 5) }));
+  var inp = AgentsCore.assembleHorizonInput(Object.assign({}, r.raw, { days: ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 7, Api_cycleSplit_(ss) || {}).slice(0, 5) }));
   var setRows = r.objs(r.opt('Sets', API_SETS_WINDOW_ROWS));
   // D68: machine/cable loads count only at the asked gym (Gym_Bound/Plate_Step_Kg come from the Exercises rows); undeterminable = missing load + hint
   var lastLoads = ReviewCore.pickLastLoads(inp.rowsByType, inp.exerciseMap, setRows, String(p.gymId || ''), Rules.lastLoad);
@@ -330,7 +330,7 @@ function ApiJobs_afterFinish_(sessionIds, knownDates) {
         for (var i = t.rows.length - 1; ii >= 0 && di >= 0 && i >= 0; i--) if (String(t.rows[i][ii]) === id) { var v = t.rows[i][di]; date = v instanceof Date ? Utilities.formatDate(v, Api_ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd') : String(v); break; }
       }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { Api_log_('WARN', 'fl08', 'session date not found, no plan job', { sessionId: id }); return; }
-      var chk = ReviewCore.sanitizeEnqueue('daily_plan', { afterDate: date });
+      var chk = ReviewCore.sanitizeEnqueue('daily_plan', { afterDate: date }, Api_cycleSplit_(Api_ss_()));
       var key = ReviewCore.fl08Key(id);
       if (!chk.ok || !key) { Api_log_('WARN', 'fl08', 'enqueue skipped: bad params', { sessionId: id }); return; }
       if (chk.params.date < today) { Api_log_('WARN', 'fl08', 'plan day already past, no plan job', { sessionId: id, planDate: chk.params.date }); return; }
@@ -452,7 +452,7 @@ function api_enqueueJob(type, params, opId) {
       // D155 fallback: older cached clients send no runId — derive it from the opId (deterministic, idempotent per click) so the job never dies with BAD_INPUT
       params = Object.assign({}, params, { runId: String(opId || '').replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 40) });
     }
-    var chk = ReviewCore.sanitizeEnqueue(type, params);
+    var chk = ReviewCore.sanitizeEnqueue(type, params, Api_cycleSplit_(Api_ss_()));
     if (!chk.ok) return { err: { code: 'VALIDATION', msg: chk.msg } };
     var after = params && params.afterSessionId ? String(params.afterSessionId) : '';
     if (after && !ReviewCore.fl08Key(after)) return { err: { code: 'VALIDATION', msg: 'Einheiten-ID ungültig.' } };

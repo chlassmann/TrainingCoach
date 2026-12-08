@@ -7,7 +7,7 @@
  *
  * formCatalog(input) -> { gyms:[{gymId,name}], sessionTypes:[{key,label}], exercises:[{exerciseId,name,sessionTypes:[key],availableAt:{gymId:bool}}],
  *   templates:{"<key>|<gymId or ''>":[{exerciseId,name,sets,reps,repMin,repMax}]},
- *   typeAliases:{stKey:key} (PlanCore.ALIAS, e.g. lowera -> legsa), weekdaySplit:{getUTCDay:key} (PlanCore.WEEKDAY_SPLIT) } — the client normalises with these (its hard-coded TcPicker.FALLBACK is used only while no catalogue is loaded; tests/client_picker.js guards equality).
+ *   typeAliases:{stKey:key} (PlanCore.ALIAS, e.g. lowera -> legsa), weekdaySplit:{getUTCDay:key} from input.weekdaySplit (Cycle.split_json via Api_forms.gs — the sheet is the only source, never hard-coded) } — the client normalises with these once the catalogue is loaded.
  *  - sessionTypes: the types that have a PlanSessions template (key = PlanCore.stRot(stKey(Session_Type)): pull, push, legsa, upper, fullbody, other).
  *  - exercise.sessionTypes RULE: an exercise belongs to a type when it stands in any template line of that type (any gym, any date) OR one of
  *    its direct muscles is a direct muscle of some exercise in that type's templates. An exercise with neither stays out of every type and shows
@@ -48,7 +48,7 @@ var FormCore = (function () {
   }
 
   /**
-   * @param {{exercises:any[], exerciseMuscle:any[], gymEquipment:any[], gyms:any[], templates:any[], equipmentCatalog?:any[]}} input sheet rows as objects by header
+   * @param {{exercises:any[], exerciseMuscle:any[], gymEquipment:any[], gyms:any[], templates:any[], equipmentCatalog?:any[], weekdaySplit?:Record<string,string>}} input sheet rows as objects by header; weekdaySplit = {getUTCDay: Session_Type} from Cycle.split_json
    * @returns {{gyms:Array<{gymId:string,name:string}>, sessionTypes:Array<{key:string,label:string}>, exercises:any[], templates:Record<string,any[]>, typeAliases:Record<string,string>, weekdaySplit:Record<string,string>, devices:Record<string,any[]>}}
    */
   function formCatalog(input) {
@@ -160,7 +160,10 @@ var FormCore = (function () {
     });
 
     // copies, so a client can never mutate PlanCore's tables; no `|| {}`: an older PlanCore must fail loudly (Api_forms.gs reports BUNDLE_STALE before)
-    var typeAliases = Object.assign({}, P.ALIAS), weekdaySplit = Object.assign({}, P.WEEKDAY_SPLIT);
+    var typeAliases = Object.assign({}, P.ALIAS);
+    /** @type {Record<string,string>} */ var weekdaySplit = {};
+    var ws = input.weekdaySplit || {};
+    Object.keys(ws).forEach(function (d) { weekdaySplit[d] = P.stRot(P.stKey(ws[d])); }); // Cycle.split_json values -> session keys
     return { gyms: gyms.map(function (/** @type {any} */ g) { return { gymId: String(g.Gym_ID), name: String(g.Name || g.Gym_ID) }; }), sessionTypes: sessionTypes, exercises: exercises, templates: templates, typeAliases: typeAliases, weekdaySplit: weekdaySplit, devices: devicesByGym };
   }
 

@@ -19,22 +19,23 @@ var TcPicker = (function () {
   /** @param {any} s @returns {string} same as PlanCore.stKey */
   function stKey(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
   /**
-   * Single source = the server (PlanCore.ALIAS / WEEKDAY_SPLIT via api_formCatalog: typeAliases, weekdaySplit). FALLBACK is used only while the catalogue
-   * is not loaded (offline first start) or lacks the maps (old cached copy); tests/client_picker.js asserts it equals the server values (drift guard).
-   * @type {{typeAliases:Record<string,string>, weekdaySplit:Record<string,string>}}
+   * Single source = the server via api_formCatalog (typeAliases from PlanCore.ALIAS; weekdaySplit from Cycle.split_json in the sheet - the split is
+   * NEVER hard-coded here, so without a loaded catalogue weekdayType() returns ''). FALLBACK carries only the legacy type aliases and is used while
+   * the catalogue is not loaded (offline first start) or lacks the map (old cached copy).
+   * @type {{typeAliases:Record<string,string>}}
    */
-  var FALLBACK = Object.freeze({ typeAliases: Object.freeze({ lowera: 'legsa', lowerb: 'fullbody' }), weekdaySplit: Object.freeze({ 0: 'legsa', 2: 'upper', 3: 'fullbody', 5: 'pull', 6: 'push' }) });
-  /** @param {any} c catalogue or undefined (= the loaded one) @param {'typeAliases'|'weekdaySplit'} name @returns {Record<string,string>} */
-  function mapOf(c, name) { var src = c === undefined ? cat : c; var m = src && src[name]; return m && typeof m === 'object' ? m : FALLBACK[name]; }
+  var FALLBACK = Object.freeze({ typeAliases: Object.freeze({ lowera: 'legsa', lowerb: 'fullbody' }) });
+  /** @param {any} c catalogue or undefined (= the loaded one) @param {'typeAliases'|'weekdaySplit'} name @returns {Record<string,string>|undefined} */
+  function mapOf(c, name) { var src = c === undefined ? cat : c; var m = src && src[name]; return m && typeof m === 'object' ? m : /** @type {any} */ (FALLBACK)[name]; }
   /** @param {any} s @param {any} c catalogue or undefined (= the loaded one) @returns {string} */
-  function typeKeyIn(s, c) { var k = stKey(s); var a = mapOf(c, 'typeAliases'); return Object.prototype.hasOwnProperty.call(a, k) ? a[k] : k; }
+  function typeKeyIn(s, c) { var k = stKey(s); var a = mapOf(c, 'typeAliases') || {}; return Object.prototype.hasOwnProperty.call(a, k) ? a[k] : k; }
   /** Catalogue type key of any spelling ("Legs A", "LegsA", "Lower A", "Full Body"), aliases from the loaded catalogue. Single argument on purpose (safe for .map). @param {any} s @returns {string} */
   function typeKey(s) { return typeKeyIn(s, undefined); }
-  /** CLAUDE.md split (Fr Pull, Sa Push, So Legs A, Di Upper, Mi Full Body; Mo/Do none) from the catalogue's weekdaySplit. @param {string} iso @returns {string} type key or '' */
+  /** Weekday -> type key from the catalogue's weekdaySplit (Cycle.split_json in the sheet; no hard-coded split). '' while no catalogue is loaded. @param {string} iso @returns {string} type key or '' */
   function weekdayType(iso) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso))) return '';
     var d = new Date(Date.parse(iso + 'T00:00:00Z')).getUTCDay();
-    return mapOf(undefined, 'weekdaySplit')[d] || '';
+    return (mapOf(undefined, 'weekdaySplit') || {})[d] || '';
   }
   /**
    * @param {any} c catalogue @param {{type?:string, gym?:string, all?:boolean, q?:string}} o

@@ -22,7 +22,6 @@
 var PlanCore = (function () {
   var ROTATION = ['pull', 'push', 'legsa', 'upper', 'fullbody'];
   var ALIAS = { lowera: 'legsa', lowerb: 'fullbody' };
-  var WEEKDAY_SPLIT = { 0: 'legsa', 2: 'upper', 3: 'fullbody', 5: 'pull', 6: 'push' }; // Date#getUTCDay -> session key (CLAUDE.md split: Fr Pull, Sa Push, So Legs A, Di Upper, Mi Full Body; Mo/Do none)
   var WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var LOWER = ['Quads', 'Hamstrings', 'Glutes', 'Calves', 'Adductors', 'Abductors'];
   var MAX_ALTERNATIVES = 3;
@@ -52,6 +51,21 @@ var PlanCore = (function () {
   function stKey(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
   /** @param {string} k @returns {string} */
   function stRot(k) { return Object.prototype.hasOwnProperty.call(ALIAS, k) ? /** @type {Record<string,string>} */ (ALIAS)[k] : k; }
+  /**
+   * Cycle.split_json ({"Fri":"Pull",...}) -> {Date#getUTCDay: Session_Type as written in the sheet}. The Sheet is the ONLY source of the weekly split - never hard-coded.
+   * @param {any} splitJson parsed split_json value @returns {Record<string,string>}
+   */
+  function weekdaySplitFromCycle(splitJson) {
+    /** @type {Record<string,string>} */ var out = {};
+    if (splitJson && typeof splitJson === 'object') {
+      Object.keys(splitJson).forEach(function (d) {
+        var dow = WEEKDAYS.indexOf(String(d).slice(0, 3));
+        var ty = String(splitJson[d] == null ? '' : splitJson[d]).trim();
+        if (dow >= 0 && ty) out[dow] = ty;
+      });
+    }
+    return out;
+  }
   /** @param {any} v @returns {boolean} */
   function truthy(v) { return v === true || /^(true|yes|ja|1)$/i.test(String(v == null ? '' : v).trim()); }
   /** @param {any} v @returns {boolean} */
@@ -662,7 +676,7 @@ var PlanCore = (function () {
     return { ok: vp.ok, source: source, plan: plan, proposals: proposals, estMin: r2(estMin), weekAfter: weekAfter, validation: vp, warnings: warnings };
   }
 
-  return { planDay: planDay, availability: availability, ROTATION: ROTATION, ALIAS: ALIAS, WEEKDAY_SPLIT: WEEKDAY_SPLIT, catalogue: catalogue, pickTemplate: pickTemplate, stKey: stKey, stRot: stRot, parseRir: parseRir };
+  return { planDay: planDay, availability: availability, ROTATION: ROTATION, ALIAS: ALIAS, weekdaySplitFromCycle: weekdaySplitFromCycle, catalogue: catalogue, pickTemplate: pickTemplate, stKey: stKey, stRot: stRot, parseRir: parseRir };
 })();
 
 if (typeof module !== 'undefined') module.exports = PlanCore;

@@ -456,7 +456,7 @@ test('Sheraton FullBody day falls back to a foreign gym template (warning, avail
 // ---- D86 form catalogue (server/form_core.js) ----
 const FormCore = require('../server/form_core.js');
 /** @param {any} over */
-const formIn = (over) => ({ exercises, exerciseMuscle, gymEquipment, gyms, templates, ...over });
+const formIn = (over) => ({ exercises, exerciseMuscle, gymEquipment, gyms, templates, weekdaySplit: { 5: 'Pull', 6: 'Push', 0: 'LegsA', 2: 'Upper', 3: 'FullBody' }, ...over }); // weekdaySplit = Cycle.split_json from the sheet
 
 test('formCatalog: gyms, session types with templates (rotation order), exercises sorted by name', () => {
   const c = FormCore.formCatalog(formIn({}));
@@ -574,19 +574,29 @@ test('Api_forms.gs: BUNDLE_STALE when PlanCore lacks catalogue/pickTemplate/stKe
   const r = c.api_formCatalog({ buildId: 'x', schemaV: 99 });
   assert.strictEqual(r.ok, false); assert.strictEqual(r.err.code, 'BUNDLE_STALE');
 });
-test('Api_forms.gs: BUNDLE_STALE when PlanCore has no ALIAS/WEEKDAY_SPLIT (PlanCore.gs older than the typeAliases/weekdaySplit FormCore)', () => {
+test('Api_forms.gs: BUNDLE_STALE when PlanCore lacks ALIAS/weekdaySplitFromCycle (PlanCore.gs older than the sheet-sourced-split FormCore)', () => {
   const old = { catalogue() { /* */ }, pickTemplate() { /* */ }, stKey() { /* */ } };
   const c = formsCtx(old, { Api_ss_() { throw new Error('must not read the sheet'); }, FormCore: {} });
   const r = c.api_formCatalog({ buildId: 'x', schemaV: 99 });
   assert.strictEqual(r.ok, false); assert.strictEqual(r.err.code, 'BUNDLE_STALE');
 });
-test('Api_forms.gs: current bundle reads ApiPlan_readPlanInputs_, returns the catalogue, second call served from cache', () => {
+test('Api_forms.gs: current bundle reads ApiPlan_readPlanInputs_ and Cycle.split_json, returns the catalogue, second call served from cache', () => {
   let reads = 0;
+  const SPLIT = { 5: 'Pull', 6: 'Push', 0: 'LegsA', 2: 'Upper', 3: 'FullBody' };
   const c = formsCtx(PlanCore, { FormCore, Utilities: { formatDate: () => '2026-11-12' },
     Api_ss_: () => ({ getSpreadsheetTimeZone: () => 'UTC' }),
+    Api_cycleSplit_: () => SPLIT,
     ApiPlan_readPlanInputs_: () => { reads++; return { templates: [], exercises: [], exerciseMuscle: [], gymEquipment: [], gyms: [{ Gym_ID: 'GYM_a', Name: 'Alpha' }] }; } });
   const r1 = c.api_formCatalog({ buildId: 'x', schemaV: 99 }), r2 = c.api_formCatalog({ buildId: 'x', schemaV: 99 });
-  assert.strictEqual(r1.ok, true); assert.strictEqual(r1.data.gyms[0].gymId, 'GYM_a'); assert.strictEqual(JSON.stringify(r2.data), JSON.stringify(r1.data)); assert.strictEqual(reads, 1);
+  assert.strictEqual(r1.ok, true); assert.strictEqual(r1.data.gyms[0].gymId, 'GYM_a'); assert.deepStrictEqual(r1.data.weekdaySplit, { 5: 'pull', 6: 'push', 0: 'legsa', 2: 'upper', 3: 'fullbody' }); assert.strictEqual(JSON.stringify(r2.data), JSON.stringify(r1.data)); assert.strictEqual(reads, 1);
+});
+test('Api_forms.gs: CONFIG_MISSING when Cycle.split_json is absent - the split is never hard-coded', () => {
+  const c = formsCtx(PlanCore, { FormCore, Utilities: { formatDate: () => '2026-11-12' },
+    Api_ss_: () => ({ getSpreadsheetTimeZone: () => 'UTC' }),
+    Api_cycleSplit_: () => null,
+    ApiPlan_readPlanInputs_: () => { throw new Error('must not even read the plan tabs'); } });
+  const r = c.api_formCatalog({ buildId: 'x', schemaV: 99 });
+  assert.strictEqual(r.ok, false); assert.strictEqual(r.err.code, 'CONFIG_MISSING');
 });
 test('ApiPlan_readPlanInputs_ is the only reader of the plan tabs (Api_plan, Api_forms, Api_jobs use it)', () => {
   const fs = require('fs'), path = require('path');

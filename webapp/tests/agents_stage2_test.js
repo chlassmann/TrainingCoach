@@ -26,6 +26,7 @@ const params = {
   'deload.load.pct': 0.2, 'deload.reps.add.min': 3, 'deload.reps.add.max': 5, 'deload.reps.cap': 15, 'plate.step.default': 2.5
 };
 const CORE = ['Chest', 'Back', 'Side Delts', 'Rear Delts', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Glutes', 'Calves'];
+const SPLIT = { 5: 'Pull', 6: 'Push', 0: 'LegsA', 2: 'Upper', 3: 'FullBody' }; // = Cycle.split_json value from the sheet (test fixture, not code)
 const exercises = [
   { Exercise_ID: 'EX_bench_press', Name_DE: 'Bankdrücken', Equipment_Type: 'barbell' },
   { Exercise_ID: 'EX_cable_fly', Name_DE: 'Kabelfliegende', Equipment_Type: 'cable' },
@@ -243,7 +244,7 @@ test('AG-03: the review prompt carries the validate result as data, allowlists r
 });
 
 test('assembleHorizonInput: template reps come from the PlanSessions columns Rep_Min/Rep_Max (no Reps/Rep_Range column exists)', () => {
-  const days = ReviewCore.horizonDays('2026-11-13', 14);
+  const days = ReviewCore.horizonDays('2026-11-13', 14, SPLIT);
   const templates = [{ Pos: 1, Exercise_ID: 'EX_bench_press', Session_Type: 'Push', Sets: 3, Rep_Min: 6, Rep_Max: 8 }, { Pos: 2, Exercise_ID: 'EX_cable_fly', Session_Type: 'Push', Sets: 2, Rep_Min: 12, Rep_Max: 12 }, { Pos: 3, Exercise_ID: 'EX_x', Session_Type: 'Push', Sets: 2 }];
   const inp = AgentsCore.assembleHorizonInput({ date: '2026-11-12', params, prefs, exercises, muscles, coreGroups: CORE, weekVolume: {}, templates, days });
   assert.deepStrictEqual(inp.rowsByType.Push.map((/** @type {any} */ r) => r.reps), ['6-8', '12', undefined]);
@@ -252,7 +253,7 @@ test('assembleHorizonInput: template reps come from the PlanSessions columns Rep
 // ---------- horizon, deload, weekly ----------
 
 test('horizon: a week-by-week violation reaches the inbox as a blocker (kind horizon, pending); later weeks are checked as full weeks', () => {
-  const days = ReviewCore.horizonDays('2026-11-13', 14);
+  const days = ReviewCore.horizonDays('2026-11-13', 14, SPLIT);
   assert.deepStrictEqual(days.slice(0, 3).map((d) => d.type), ['Pull', 'Push', 'LegsA']);
   const inp = AgentsCore.assembleHorizonInput({ date: '2026-11-12', params, prefs, exercises, muscles, coreGroups: CORE, weekVolume: {}, templates: [], days });
   const draft = { scope: 'horizon', schemaV: 1, sessions: [{ date: '2026-11-14', type: 'Push', rows: [{ exercise_id: 'EX_bench_press', sets: 8 }, { exercise_id: 'EX_cable_fly', sets: 8 }] }] };
@@ -297,11 +298,12 @@ test('weekly review: the pure pieces work (deload signals, untraceable numbers, 
 // ---------- client job API helpers ----------
 
 test('client API: allow-listed types and params only; FL-08 afterDate -> next split day; jobView hides params and payload', () => {
-  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-12'), '2026-11-13'); // Thu -> Fri
-  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-15'), '2026-11-17'); // Sun -> Tue
-  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-16'), '2026-11-17'); // Mon -> Tue (Mo is a rest day)
-  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-18'), '2026-11-20'); // Wed -> Fri
-  const ok = ReviewCore.sanitizeEnqueue('daily_plan', { afterDate: '2026-11-18', gymId: 'GYM_elz', evil: 'x', findings: [1] });
+  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-12', SPLIT), '2026-11-13'); // Thu -> Fri
+  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-15', SPLIT), '2026-11-17'); // Sun -> Tue
+  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-16', SPLIT), '2026-11-17'); // Mon -> Tue (Mo is a rest day)
+  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-18', SPLIT), '2026-11-20'); // Wed -> Fri
+  assert.strictEqual(ReviewCore.sanitizeEnqueue('daily_plan', { afterDate: '2026-11-18' }).ok, false, 'afterDate without split (sheet missing) fails closed');
+  const ok = ReviewCore.sanitizeEnqueue('daily_plan', { afterDate: '2026-11-18', gymId: 'GYM_elz', evil: 'x', findings: [1] }, SPLIT);
   assert.deepStrictEqual(ok, { ok: true, type: 'daily_plan', params: { date: '2026-11-20', gymId: 'GYM_elz' } });
   assert.deepStrictEqual(ReviewCore.sanitizeEnqueue('plan_review', { proposalId: 'PR_J1' }), { ok: true, type: 'plan_review', params: { proposalId: 'PR_J1' } }, 'D165: manual plan review of a stored proposal');
   assert.strictEqual(ReviewCore.sanitizeEnqueue('plan_review', { date: '2026-11-12' }).ok, false, 'plan_review needs a proposalId, not a date');
@@ -442,7 +444,7 @@ test('F5: updateProposal failing after the paid call is retried in place (one LL
 });
 
 test('F6: an over-limit proposal (big horizon) is a PERMANENT German failure, never retried; the plan is stored once', () => {
-  const days = ReviewCore.horizonDays('2026-11-13', 14);
+  const days = ReviewCore.horizonDays('2026-11-13', 14, SPLIT);
   const inp = AgentsCore.assembleHorizonInput({ date: '2026-11-12', params, prefs, exercises, muscles, coreGroups: CORE, weekVolume: {}, templates: [], days });
   const rowsOf = () => Array.from({ length: 10 }, () => ({ exercise_id: 'EX_bench_press', sets: 3, reps: '6-8' }));
   const big = { scope: 'horizon', schemaV: 1, sessions: days.slice(0, 10).map((d) => ({ date: d.date, type: d.type, rows: rowsOf() })) };
@@ -538,13 +540,14 @@ test('FL-08 adapter: one fl08-<id> daily_plan job per finished session, date fro
   const rows = [['SES_A', '2026-11-13'], ['SES_B', new Date('2026-11-14T00:00:00Z')], ['SES_C', 'garbage'], ['SES_OLD', '2026-10-01']];
   const ctx = /** @type {any} */ (loadGs('Api_jobs.gs', {
     Api_ss_: () => ({ getSpreadsheetTimeZone: () => 'UTC' }), Api_sheet_: () => ({}), Api_readTail_: () => { reads++; return { header: ['Session_ID', 'Date'], rows }; },
+    Api_cycleSplit_: () => SPLIT, // Cycle.split_json from the sheet
     Utilities: { formatDate: (/** @type {Date} */ d) => d.toISOString().slice(0, 10) }, ReviewCore, Api_log_: (/** @type {any[]} */ ...a) => logs.push(a),
   }));
   ctx.ApiJobs_enqueue_ = (/** @type {any[]} */ ...a) => { calls.push(a); return { ok: true }; }; // the file defines its own: override after load
   ctx.ApiJobs_todayIso_ = () => '2026-11-12';
   ctx.ApiJobs_afterFinish_(['SES_A', 'SES_B', 'SES_C', 'SES_OLD', 'SES_MISSING']);
   assert.deepStrictEqual(calls.map((c) => [c[0], c[2], c[3]]), [['daily_plan', 'fl08-SES_A', false], ['daily_plan', 'fl08-SES_B', false]], 'retryFailed is false: a failed job is never re-created by a replayed finish');
-  assert.strictEqual(calls[0][1].date, ReviewCore.nextTrainingDay('2026-11-13'));
+  assert.strictEqual(calls[0][1].date, ReviewCore.nextTrainingDay('2026-11-13', SPLIT));
   assert.strictEqual(logs.length, 3, 'garbage date, stale date and unknown session are logged, not thrown');
   calls.length = 0; reads = 0;
   ctx.ApiJobs_afterFinish_(['SES_X'], { SES_X: '2026-11-13' });

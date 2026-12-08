@@ -17,7 +17,6 @@ var ReviewCore = (function () {
   var TASK_WEEKLY = 'AG-04';
   var PROMPT_ID = 'ag03_review';
   var PROMPT_VERSION = 1;
-  var SPLIT = { 5: 'Pull', 6: 'Push', 0: 'LegsA', 2: 'Upper', 3: 'FullBody' }; // getUTCDay -> session type (CLAUDE.md split)
   var CLIENT_JOB_TYPES = ['daily_plan', 'horizon_update', 'weekly_review', 'research_run', 'plan_review']; // D155 manual research trigger; D165 manual plan review of a stored proposal
   var DAY_MS = 86400000;
 
@@ -63,16 +62,16 @@ var ReviewCore = (function () {
   function ms(iso) { return Date.parse(String(iso).slice(0, 10) + 'T00:00:00Z'); }
   /** @param {number} t @returns {string} */
   function iso(t) { return new Date(t).toISOString().slice(0, 10); }
-  /** @param {string} fromIso @returns {string} the next split day strictly after fromIso (FL-08: plan for the NEXT session) */
-  function nextTrainingDay(fromIso) {
+  /** @param {string} fromIso @param {Record<string,string>} split {getUTCDay: Session_Type} from Cycle.split_json (the only source - never hard-coded) @returns {string} the next split day strictly after fromIso (FL-08: plan for the NEXT session) */
+  function nextTrainingDay(fromIso, split) {
     var t = ms(fromIso);
-    for (var i = 1; i <= 7; i++) if (/** @type {any} */ (SPLIT)[new Date(t + i * DAY_MS).getUTCDay()]) return iso(t + i * DAY_MS);
+    for (var i = 1; i <= 7; i++) if (/** @type {any} */ (split || {})[new Date(t + i * DAY_MS).getUTCDay()]) return iso(t + i * DAY_MS);
     return iso(t + DAY_MS);
   }
-  /** @param {string} startIso first day (included) @param {number=} n days @returns {{date:string, type:string}[]} split days in [start, start+n) */
-  function horizonDays(startIso, n) {
+  /** @param {string} startIso first day (included) @param {number=} n days @param {Record<string,string>=} split {getUTCDay: Session_Type} from Cycle.split_json @returns {{date:string, type:string}[]} split days in [start, start+n) */
+  function horizonDays(startIso, n, split) {
     /** @type {{date:string, type:string}[]} */ var out = [];
-    for (var i = 0; i < (n || 14); i++) { var t = ms(startIso) + i * DAY_MS; var ty = /** @type {any} */ (SPLIT)[new Date(t).getUTCDay()]; if (ty) out.push({ date: iso(t), type: ty }); }
+    for (var i = 0; i < (n || 14); i++) { var t = ms(startIso) + i * DAY_MS; var ty = /** @type {any} */ (split || {})[new Date(t).getUTCDay()]; if (ty) out.push({ date: iso(t), type: ty }); }
     return out;
   }
   /** Training week = Friday..Thursday. ONE implementation: rules/volumeWeek.js (Rules.weekOf in the shared bundle scope, require fallback in Node tests). @param {string} d @returns {string} the Friday of d's week */
@@ -410,14 +409,15 @@ var ReviewCore = (function () {
 
   /**
    * Validates a client enqueue request. Only allow-listed types and keys pass; everything else is rejected (the client never sets findings, proposal ids or loads).
-   * @param {any} type @param {any} params @returns {{ok:true, type:string, params:Record<string,any>}|{ok:false, msg:string}}
+   * @param {any} type @param {any} params @param {Record<string,string>=} split {getUTCDay: Session_Type} from Cycle.split_json; afterDate needs it (fail-closed without it)
+   * @returns {{ok:true, type:string, params:Record<string,any>}|{ok:false, msg:string}}
    */
-  function sanitizeEnqueue(type, params) {
+  function sanitizeEnqueue(type, params, split) {
     if (CLIENT_JOB_TYPES.indexOf(String(type)) < 0) return { ok: false, msg: 'Job-Typ nicht erlaubt.' };
     var p = params && typeof params === 'object' ? params : {};
     /** @type {Record<string, any>} */ var out = {};
     if (p.date !== undefined && p.date !== null && p.date !== '') { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) return { ok: false, msg: 'Datum ungültig.' }; out.date = String(p.date); }
-    if (p.afterDate !== undefined && p.afterDate !== '') { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(p.afterDate))) return { ok: false, msg: 'Datum ungültig.' }; out.date = nextTrainingDay(String(p.afterDate)); } // FL-08: plan for the session AFTER the one just finished
+    if (p.afterDate !== undefined && p.afterDate !== '') { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(p.afterDate))) return { ok: false, msg: 'Datum ungültig.' }; if (!split || !Object.keys(split).length) return { ok: false, msg: 'Cycle.split_json fehlt im Sheet.' }; out.date = nextTrainingDay(String(p.afterDate), split); } // FL-08: plan for the session AFTER the one just finished
     ['sessionType', 'gymId', 'readiness'].forEach(function (k) { if (p[k] !== undefined && p[k] !== '') { var s = String(p[k]); if (s.length > 64 || /[\r\n]/.test(s)) out.__bad = true; out[k] = s; } });
     if (out.__bad) return { ok: false, msg: 'Parameter ungültig.' };
     if (p.timeBudgetMin !== undefined && p.timeBudgetMin !== '') { var n = Number(p.timeBudgetMin); if (!(n >= 10 && n <= 240)) return { ok: false, msg: 'Zeitbudget ungültig.' }; out.timeBudgetMin = n; }
@@ -550,7 +550,7 @@ var ReviewCore = (function () {
   }
 
   return {
-    SPLIT: SPLIT, fl08Key: fl08Key, postReviewKey: postReviewKey, TASK_REVIEW: TASK_REVIEW, TASK_WEEKLY: TASK_WEEKLY, REVIEW_SCHEMA: REVIEW_SCHEMA, WEEKLY_SCHEMA: WEEKLY_SCHEMA, CLIENT_JOB_TYPES: CLIENT_JOB_TYPES,
+    fl08Key: fl08Key, postReviewKey: postReviewKey, TASK_REVIEW: TASK_REVIEW, TASK_WEEKLY: TASK_WEEKLY, REVIEW_SCHEMA: REVIEW_SCHEMA, WEEKLY_SCHEMA: WEEKLY_SCHEMA, CLIENT_JOB_TYPES: CLIENT_JOB_TYPES,
     nextTrainingDay: nextTrainingDay, horizonDays: horizonDays, weekStartOf: weekStartOf, reviewState: reviewState, parseProposal: parseProposal, buildReviewMessages: buildReviewMessages,
     checkReview: checkReview, executePlanReview: executePlanReview, buildDeloadProposal: buildDeloadProposal, deloadSignals: deloadSignals, buildWeeklyMessages: buildWeeklyMessages,
     untraceableNumbers: untraceableNumbers, buildWeeklyTables: buildWeeklyTables, buildWeeklyReport: buildWeeklyReport, pickLastLoads: pickLastLoads, resolveOpId: resolveOpId, sanitizeEnqueue: sanitizeEnqueue, jobView: jobView, inboxView: inboxView
