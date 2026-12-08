@@ -28,12 +28,12 @@ test('weekOf: Friday is the week start (Fr-Do), Thursday belongs to the previous
   assert.strictEqual(OutlookCore.weekOf('2026-11-23'), '2026-11-20'); // Monday
 });
 
-test('capFor: Mo-Fr 60, Sa/So 75 from RuleParams, fallback when params missing', () => {
+test('capFor: Mo-Fr 60, Sa/So 75 from RuleParams only - no hard-coded fallback when params are missing (0 = CONFIG_MISSING at the caller)', () => {
   assert.strictEqual(OutlookCore.capFor('2026-11-23', PARAMS), 60); // Mon
   assert.strictEqual(OutlookCore.capFor('2026-11-28', PARAMS), 75); // Sat
   assert.strictEqual(OutlookCore.capFor('2026-11-29', PARAMS), 75); // Sun
-  assert.strictEqual(OutlookCore.capFor('2026-11-23', {}), 60);
-  assert.strictEqual(OutlookCore.capFor('2026-11-28', {}), 75);
+  assert.strictEqual(OutlookCore.capFor('2026-11-23', {}), 0);
+  assert.strictEqual(OutlookCore.capFor('2026-11-28', {}), 0);
 });
 
 test('parseIsoDay: strict yyyy-mm-dd; date-like input ("1.2", serial numbers, datetime strings) rejected (pitfall Zahlenfeld wird Datum)', () => {

@@ -60,11 +60,13 @@ test('P18 configUpsert: only whitelisted keys inside their range; update bumps R
   assert.strictEqual(rows[1][1], 3000, 'input rows are not mutated');
 });
 
-test('P18 pairCheck: min may not exceed max (config or default) and vice versa', () => {
-  assert.match(MenuCore.pairCheck('target.protein_min_g', 160, {}), /Untergrenze/);
-  assert.strictEqual(MenuCore.pairCheck('target.protein_min_g', 120, {}), '');
-  assert.match(MenuCore.pairCheck('dash.gain_max_pct', 0.1, {}), /Obergrenze/);
+test('P18 pairCheck: min may not exceed max (Config values only - no code default)', () => {
+  const cfg = { 'target.protein_max_g': '152', 'dash.gain_min_pct': '0.25' };
+  assert.match(MenuCore.pairCheck('target.protein_min_g', 160, cfg), /Untergrenze/);
+  assert.strictEqual(MenuCore.pairCheck('target.protein_min_g', 120, cfg), '');
+  assert.match(MenuCore.pairCheck('dash.gain_max_pct', 0.1, cfg), /Obergrenze/);
   assert.strictEqual(MenuCore.pairCheck('target.kcal', 3000, {}), '');
+  assert.strictEqual(MenuCore.pairCheck('target.protein_min_g', 160, {}), '', 'no Config value -> no pair check, never a code default');
   const H = ['Key', 'Value', 'Type', 'Description', 'Updated_At', 'Rev'];
   assert.strictEqual(/** @type {any} */ (MenuCore.configUpsert(H, [], 'dash.sessions_target', 4, 'n')).row[2], 'int');
   assert.strictEqual(/** @type {any} */ (MenuCore.configUpsert(H, [], 'dash.gain_min_pct', 0.12345, 'n')).row[1], 0.12, 'two decimals');
@@ -103,8 +105,9 @@ test('P20 lastFullWeek: Fri-Thu windows (Thursday is still the previous week, Fr
   assert.deepStrictEqual(MenuCore.lastFullWeek('2026-11-16'), { weekStart: '2026-11-06', prevWeekStart: '2026-10-30' }, 'Monday');
 });
 
-test('P20 dashboardRows: defaults from the profile, missing kcal target is grey "Noch nicht verfügbar", a date in a number cell falls back to the default', () => {
-  const rows = MenuCore.dashboardRows({ sessionsDone: 5, weightMean: 70.3, prevWeightMean: 70, kcal: 3100, protein: 160, cfg: {} });
+test('P20 dashboardRows: targets from Config (cfg), missing kcal target is grey "Noch nicht verfügbar", a date in a number cell = no target (no code default)', () => {
+  const CFG = { 'dash.sessions_target': '5', 'dash.gain_min_pct': '0.25', 'dash.gain_max_pct': '0.5', 'dash.tolerance_pct': '10', 'target.protein_min_g': '110', 'target.protein_max_g': '152' };
+  const rows = MenuCore.dashboardRows({ sessionsDone: 5, weightMean: 70.3, prevWeightMean: 70, kcal: 3100, protein: 160, cfg: CFG });
   const by = (/** @type {string} */ m) => /** @type {any} */ (rows.find((r) => r.metric === m));
   assert.strictEqual(by('Einheiten').status, 'ok');
   assert.strictEqual(by('Gewichtstrend pro Woche').status, 'ok', '+0,43 % lies in 0,25-0,5');
@@ -113,8 +116,8 @@ test('P20 dashboardRows: defaults from the profile, missing kcal target is grey 
   assert.strictEqual(by('Protein Ø pro Tag').status, 'warn', '160 g vs 152 g = +5,3 %');
   const r2 = MenuCore.dashboardRows({ sessionsDone: 4, weightMean: null, prevWeightMean: 70, kcal: 2700, protein: null, cfg: { 'target.kcal': '3.000', 'dash.sessions_target': '2026-01-31T23:00:00.000Z', 'dash.tolerance_pct': '15' } });
   const by2 = (/** @type {string} */ m) => /** @type {any} */ (r2.find((r) => r.metric === m));
-  assert.strictEqual(by2('Einheiten').target, '5', 'date-shaped cell ignored, default used');
-  assert.strictEqual(by2('Einheiten').status, 'off', '4 of 5 = -20 %, tolerance 15');
+  assert.strictEqual(by2('Einheiten').target, 'Ziel fehlt', 'date-shaped cell ignored, no code default');
+  assert.strictEqual(by2('Einheiten').status, 'none', 'no target -> none, never a guessed default');
   assert.strictEqual(by2('Gewichtstrend pro Woche').actual, 'Keine Daten'); assert.strictEqual(by2('Gewichtstrend pro Woche').status, 'none');
   assert.strictEqual(by2('Kalorien Ø pro Tag').target, 'Ziel fehlt', '"3.000" is not a plain number: no target rather than a wrong one');
   rows.forEach((r) => assert.ok(r.statusText && r.basis, 'status is also text (not colour only) and every row names its data basis'));
@@ -181,7 +184,7 @@ function harness(data, noUiSelection) {
 const seed = () => ({
   Sessions: [['Session_ID', 'Date', 'Week_Start', 'Status'], ['a', '2026-10-30', '2026-10-30', 'finished'], ['b', '2026-10-31', '2026-10-30', 'finished'], ['c', '2026-11-01', '2026-10-30', 'open'], ['d', '2026-11-06', '2026-11-06', 'finished']],
   BodyMetrics: [['Metric_ID', 'Date', 'Week_Start', 'Weight_Mean_Kg', 'Kcal_Avg', 'Protein_g_Avg', 'Supersedes_ID'], ['m1', '2026-10-22', '2026-10-23', 70, 3000, 140, ''], ['m2', '2026-10-29', '2026-10-30', 70.2, 3000, 150, ''], ['m3', '2026-10-29', '2026-10-30', 70.35, 2950, 151, 'm2']],
-  Config: [['Key', 'Value', 'Type', 'Description', 'Updated_At', 'Rev'], ['llm_budget_eur', 30, 'num', '', '', 1], ['target.kcal', 3000, 'num', 'x', '2026-11-01', 4]],
+  Config: [['Key', 'Value', 'Type', 'Description', 'Updated_At', 'Rev'], ['llm_budget_eur', 30, 'num', '', '', 1], ['target.kcal', 3000, 'num', 'x', '2026-11-01', 4], ['dash.sessions_target', 5, 'int', '', '', 1], ['dash.gain_min_pct', 0.25, 'num', '', '', 1], ['dash.gain_max_pct', 0.5, 'num', '', '', 1], ['dash.tolerance_pct', 10, 'num', '', '', 1], ['target.protein_min_g', 110, 'int', '', '', 1], ['target.protein_max_g', 152, 'int', '', '', 1]],
   ChangeLog: [['Change_ID', 'Ts', 'Entity', 'Entity_ID', 'Action', 'Before_Json', 'After_Json', 'Source', 'Proposal_ID', 'Reason']],
 });
 
@@ -232,10 +235,11 @@ test('P18 wiring: menuSetTarget updates an existing Config row (row mapped back,
   assert.strictEqual(h.data.Config[1][1], 30, 'the row above is untouched');
   const cl = h.data.ChangeLog[1]; assert.deepStrictEqual([cl[2], cl[3], cl[4], cl[7]], ['config', 'target.kcal', 'update', 'user'], 'audit row like every other state change');
   assert.ok(cl[5].includes('3000') && cl[6].includes('3300'));
+  const n0 = h.data.Config.length;
   h.state.answers.push('2', '120,5');
   vm.runInContext('menuSetTarget_()', h.ctx);
-  assert.strictEqual(h.data.Config.length, 4); assert.deepStrictEqual(h.data.Config[3].slice(0, 3), ['target.protein_min_g', 120.5, 'num'], 'schema enum type');
-  assert.strictEqual(h.data.ChangeLog[2][4], 'create');
+  assert.strictEqual(h.data.Config.length, n0, 'key already in the seed Config -> update in place, no append'); const pRow = /** @type {any[]} */ (h.data.Config.find((r) => r[0] === 'target.protein_min_g')); assert.deepStrictEqual(pRow.slice(0, 2), ['target.protein_min_g', 120.5], 'updated in place');
+  assert.strictEqual(h.data.ChangeLog[2][4], 'update', 'key was already seeded in Config -> update, not create');
   const before = JSON.stringify(h.data.Config);
   h.state.answers.push('1', 'abc'); vm.runInContext('menuSetTarget_()', h.ctx);
   h.state.answers.push('99'); vm.runInContext('menuSetTarget_()', h.ctx);
@@ -274,21 +278,10 @@ test('D150 wiring: menu "Bootstrap-Cache leeren" bumps dataVersion via Api_bumpV
   assert.ok(/Cache geleert/.test(msg), msg);
 });
 
-test('D97 pin: dashboard defaults in MenuCore.DEFAULTS match the numbers in decided_rules.md (drift on either side fails)', () => {
-  const row = fs.readFileSync(path.join(__dirname, '..', '..', 'docs', 'webapp', 'decided_rules.md'), 'utf8')
-    .split(/\r?\n/).find((l) => /^\| D97 \|/.test(l)) || '';
-  assert.ok(row, 'D97 row exists in decided_rules.md');
-  const sess = row.match(/(\d+) sessions/), gain = row.match(/\+(\d+),(\d+)-(\d+),(\d+) %\/week/),
-    prot = row.match(/protein (\d+)-(\d+) g/), tol = row.match(/tolerance (\d+) %/);
-  assert.ok(sess && gain && prot && tol, 'D97 numbers parseable');
-  assert.deepStrictEqual(MenuCore.DEFAULTS, {
-    'dash.sessions_target': Number(sess[1]),
-    'dash.gain_min_pct': Number(gain[1] + '.' + gain[2]),
-    'dash.gain_max_pct': Number(gain[3] + '.' + gain[4]),
-    'dash.tolerance_pct': Number(tol[1]),
-    'target.protein_min_g': Number(prot[1]),
-    'target.protein_max_g': Number(prot[2])
-  });
+test('guard: dashboard targets are Config-only - MenuCore has no DEFAULTS, cfgNum returns null for a missing key (no restore from code)', () => {
+  assert.strictEqual(/** @type {any} */ (MenuCore).DEFAULTS, undefined, 'no hard-coded dashboard defaults in code');
+  assert.strictEqual(MenuCore.cfgNum({}, 'target.protein_min_g'), null, 'missing Config key -> null, never a code default');
+  assert.strictEqual(MenuCore.cfgNum({ 'target.protein_min_g': '120' }, 'target.protein_min_g'), 120);
 });
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }

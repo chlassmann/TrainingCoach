@@ -40,10 +40,11 @@ var TcOutlook = (function () {
     return DOW_DE[d.getUTCDay()] + ' ' + d.getUTCDate() + '. ' + MONTH_DE[d.getUTCMonth()];
   }
 
-  /** @param {string} iso @returns {number} weekday cap (Mo-Fr 60, Sa-So 75) */
-  function capOf(iso) {
+  /** @param {string} iso @param {Record<string, any>} params RuleParams (params time.cap.* from the sheet; no hard-coded 60/75) @returns {number} day cap, 0 = missing */
+  function capOf(iso, params) {
     var dow = new Date(Date.parse(iso.slice(0, 10) + 'T00:00:00Z')).getUTCDay();
-    return (dow === 0 || dow === 6) ? 75 : 60;
+    var n = Number((dow === 0 || dow === 6) ? (params || {})['time.cap.weekend'] : (params || {})['time.cap.weekday']);
+    return isFinite(n) && n > 0 ? n : 0;
   }
 
   /**
@@ -305,7 +306,7 @@ var TcOutlook = (function () {
   function sheetEl(ctx, rerender) {
     /** @type {Sheet} */ var s = /** @type {any} */ (st.sheet);
     if (!s) return h('div', null, null);
-    var cap = capOf(s.Date);
+    var cap = capOf(s.Date, (ctx.bootstrap && ctx.bootstrap() && ctx.bootstrap().params) || {});
     var mins = typeof s.Time_Budget_Min === 'number' ? s.Time_Budget_Min : '';
     var kids = [];
     kids.push(h('div', { style: 'position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:2px solid var(--ln);padding:12px;z-index:60;max-height:70vh;overflow:auto;' }, [

@@ -14,17 +14,17 @@ var SettingsCore = (function () {
 
   /**
    * Trigger keys of the Einstellungen card (E-8 part 1). type = the Config.Type enum value written into the row.
-   * @typedef {{type:string, label:string, def:string, min?:number, max?:number, scopes?:string[], values?:string[]}} TriggerKey
+   * @typedef {{type:string, label:string, min?:number, max?:number, scopes?:string[], values?:string[]}} TriggerKey // NO def: defaults live only in the Config tab, never in code
    * @type {Record<string, TriggerKey>}
    */
   var TRIGGER_KEYS = {
-    research_enabled: { type: 'bool', label: 'Recherche (monatlich)', def: 'FALSE' },
-    research_day: { type: 'int', label: 'Recherche am Monatstag', min: 1, max: 31, def: '1' },
-    plan_check_scopes: { type: 'json', label: 'Plan-Prüfung (Umfang)', scopes: ['consistency', 'sense', 'rule_conformity'], def: '["consistency","sense","rule_conformity"]' },
-    post_review_enabled: { type: 'bool', label: 'Nach-Einheit-Review', def: 'FALSE' },
-    post_review_notify: { type: 'text', label: 'Review-Benachrichtigung', values: ['banner', 'banner+mail'], def: 'banner+mail' }, // E-7 D141 (cell stores text, validated against values)
-    loadcheck_llm: { type: 'bool', label: 'Last-Check mit Erklärung (Warum?-Tap, AG-01)', def: 'TRUE' }, // D154: user enabled the optional LLM explanation 27.11.2026
-    review_reminder: { type: 'bool', label: 'Wochenreview-Erinnerung', def: 'TRUE' }
+    research_enabled: { type: 'bool', label: 'Recherche (monatlich)' },
+    research_day: { type: 'int', label: 'Recherche am Monatstag', min: 1, max: 31 },
+    plan_check_scopes: { type: 'json', label: 'Plan-Prüfung (Umfang)', scopes: ['consistency', 'sense', 'rule_conformity'] },
+    post_review_enabled: { type: 'bool', label: 'Nach-Einheit-Review' },
+    post_review_notify: { type: 'text', label: 'Review-Benachrichtigung', values: ['banner', 'banner+mail'] }, // E-7 D141 (cell stores text, validated against values)
+    loadcheck_llm: { type: 'bool', label: 'Last-Check mit Erklärung (Warum?-Tap, AG-01)' }, // D154: user enabled the optional LLM explanation 27.11.2026
+    review_reminder: { type: 'bool', label: 'Wochenreview-Erinnerung' }
   };
 
   /** @param {any} v @returns {number} */

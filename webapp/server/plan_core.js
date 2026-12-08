@@ -211,7 +211,8 @@ var PlanCore = (function () {
     var coreGroups = input.coreGroups || params.core_groups || [];
     var lowerMuscles = Array.isArray(input.lowerMuscles) ? input.lowerMuscles.map(String) : []; // Config plan.lower_muscles aus dem Sheet (Api_plan.gs, CONFIG_MISSING wenn fehlt)
     var vParams = Object.assign({}, params, { core_groups: coreGroups });
-    var indW = typeof params['indirect.weight'] === 'number' ? params['indirect.weight'] : 0.5;
+    if (typeof params['indirect.weight'] !== 'number') return fail('RuleParams "indirect.weight" fehlt im Sheet (kein Default im Code).');
+    var indW = params['indirect.weight']; // RuleParams only, never hard-coded
 
     // --- exercise map for the rules + week volume (needed before the session pick: the rotation-complete gap pick reads them) ---
     /** @type {Record<string, any>} */ var exerciseMap = {};
