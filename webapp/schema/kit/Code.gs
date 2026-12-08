@@ -440,20 +440,24 @@ function adminImportCsv_(folderId, opts) {
   } finally { lock.releaseLock(); }
 }
 
-/** Editor entry points (the editor cannot pass arguments): set IMPORT_FOLDER_ID, then run importDryRun, then importApply, then importApply again (must report 0 new rows). */
-var IMPORT_FOLDER_ID = 'PASTE_FOLDER_ID_HERE';
-function importDryRun() { return adminImportCsv_(IMPORT_FOLDER_ID, { dryRun: true }); }
-function importApply() { return adminImportCsv_(IMPORT_FOLDER_ID); }
+/** Editor entry points (the editor cannot pass arguments): set the script property IMPORT_FOLDER_ID (Drive folder id), then run importDryRun, then importApply, then importApply again (must report 0 new rows). */
+function importFolderId_() {
+  var id = PropertiesService.getScriptProperties().getProperty('IMPORT_FOLDER_ID');
+  if (!id) throw new Error('No folder: set the script property IMPORT_FOLDER_ID to the Drive folder id, then run again.');
+  return id;
+}
+function importDryRun() { return adminImportCsv_(importFolderId_(), { dryRun: true }); }
+function importApply() { return adminImportCsv_(importFolderId_()); }
 /** Plan tabs only (Preferences, GymEquipment, PlanHorizon, PlanSessions, HorizonTargets). Run importPlanDryRun first; importPlanApply twice must report 0 new rows. */
-function importPlanDryRun() { return adminImportCsv_(IMPORT_FOLDER_ID, { dryRun: true, order: PLAN_IMPORT_ORDER }); }
-function importPlanApply() { return adminImportCsv_(IMPORT_FOLDER_ID, { order: PLAN_IMPORT_ORDER }); }
+function importPlanDryRun() { return adminImportCsv_(importFolderId_(), { dryRun: true, order: PLAN_IMPORT_ORDER }); }
+function importPlanApply() { return adminImportCsv_(importFolderId_(), { order: PLAN_IMPORT_ORDER }); }
 
 /** MIG-40 routing seed (ModelRouting.csv only). Upload it to the folder, run importRoutingDryRun, then importRoutingApply twice (second run: 0 new rows). */
 var ROUTING_IMPORT_ORDER = ['ModelRouting'];
-function importCatalogDryRun() { return adminImportCsv_(IMPORT_FOLDER_ID, { dryRun: true, order: CATALOG_IMPORT_ORDER }); }
-function importCatalogApply() { return adminImportCsv_(IMPORT_FOLDER_ID, { order: CATALOG_IMPORT_ORDER }); }
-function importRoutingDryRun() { return adminImportCsv_(IMPORT_FOLDER_ID, { dryRun: true, order: ROUTING_IMPORT_ORDER }); }
-function importRoutingApply() { return adminImportCsv_(IMPORT_FOLDER_ID, { order: ROUTING_IMPORT_ORDER }); }
+function importCatalogDryRun() { return adminImportCsv_(importFolderId_(), { dryRun: true, order: CATALOG_IMPORT_ORDER }); }
+function importCatalogApply() { return adminImportCsv_(importFolderId_(), { order: CATALOG_IMPORT_ORDER }); }
+function importRoutingDryRun() { return adminImportCsv_(importFolderId_(), { dryRun: true, order: ROUTING_IMPORT_ORDER }); }
+function importRoutingApply() { return adminImportCsv_(importFolderId_(), { order: ROUTING_IMPORT_ORDER }); }
 
 if (typeof module !== 'undefined' && module.exports) module.exports = { parseCsv: parseCsv, planImport: planImport, pickCsvFile_: pickCsvFile_, IMPORT_ORDER: IMPORT_ORDER, PLAN_IMPORT_ORDER: PLAN_IMPORT_ORDER, ROUTING_IMPORT_ORDER: ROUTING_IMPORT_ORDER, CATALOG_IMPORT_ORDER: CATALOG_IMPORT_ORDER };
 

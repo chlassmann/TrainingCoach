@@ -15,7 +15,7 @@ var MenuCore = (function () {
     { key: 'dash.gain_max_pct', label: 'Gewichtszunahme pro Woche, Obergrenze (%)', min: -2, max: 3 },
     { key: 'dash.tolerance_pct', label: 'Toleranz für "knapp daneben" (%)', min: 0, max: 100 },
   ];
-  /** Defaults straight from data/profile.md (0.25-0.5 %/week gain, 1.6-2.2 g/kg protein = 110-152 g) and CLAUDE.md (5 sessions). kcal has NO default: the profile gives no fixed target. */
+  /** Defaults per D97 (docs/webapp/decided_rules.md: 5 sessions, +0.25-0.5 %/week gain, protein 110-152 g, tolerance 10 %); the menu_test pin test fails when either side drifts. kcal has NO default: no source states a fixed target. */
   /** @type {Record<string, number>} */
   var DEFAULTS = { 'dash.sessions_target': 5, 'dash.gain_min_pct': 0.25, 'dash.gain_max_pct': 0.5, 'dash.tolerance_pct': 10, 'target.protein_min_g': 110, 'target.protein_max_g': 152 };
 

@@ -274,6 +274,23 @@ test('D150 wiring: menu "Bootstrap-Cache leeren" bumps dataVersion via Api_bumpV
   assert.ok(/Cache geleert/.test(msg), msg);
 });
 
+test('D97 pin: dashboard defaults in MenuCore.DEFAULTS match the numbers in decided_rules.md (drift on either side fails)', () => {
+  const row = fs.readFileSync(path.join(__dirname, '..', '..', 'docs', 'webapp', 'decided_rules.md'), 'utf8')
+    .split(/\r?\n/).find((l) => /^\| D97 \|/.test(l)) || '';
+  assert.ok(row, 'D97 row exists in decided_rules.md');
+  const sess = row.match(/(\d+) sessions/), gain = row.match(/\+(\d+),(\d+)-(\d+),(\d+) %\/week/),
+    prot = row.match(/protein (\d+)-(\d+) g/), tol = row.match(/tolerance (\d+) %/);
+  assert.ok(sess && gain && prot && tol, 'D97 numbers parseable');
+  assert.deepStrictEqual(MenuCore.DEFAULTS, {
+    'dash.sessions_target': Number(sess[1]),
+    'dash.gain_min_pct': Number(gain[1] + '.' + gain[2]),
+    'dash.gain_max_pct': Number(gain[3] + '.' + gain[4]),
+    'dash.tolerance_pct': Number(tol[1]),
+    'target.protein_min_g': Number(prot[1]),
+    'target.protein_max_g': Number(prot[2])
+  });
+});
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('menu tests passed');
 
