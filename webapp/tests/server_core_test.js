@@ -212,6 +212,35 @@ const START = { opId: 's1', type: 'session_start', payload: { sessionId: 'SES1',
 const READY = { opId: 'r1', type: 'readiness', payload: { sleep: 'A', energy: 1, flag: false, date: '2026-11-10', sessionId: 'SES1' } };
 const stateWithIds = () => ({ ...emptyState(), sessionIds: /** @type {string[]} */ ([]), readinessIds: /** @type {string[]} */ ([]) });
 
+test('D174 readiness: Supersedes_ID chains per day; session_start backfills Session_ID; explicit supersedesId wins; no state.readiness = unchanged', () => {
+  const sup = (/** @type {any} */ r) => r[columns.Readiness.indexOf('Supersedes_ID')];
+  const ses = (/** @type {any} */ r) => r[columns.Readiness.indexOf('Session_ID')];
+  const st = () => ({ ...stateWithIds(), readiness: [{ id: 'R_s0', date: '2026-11-10', sessionId: 'SESold', sup: '' }] });
+  let p = ApiCore.planBatch([{ opId: 'r1', type: 'readiness', payload: { sleep: 'B', energy: 2, flag: false, date: '2026-11-10' } }], st(), ctx);
+  assert.strictEqual(sup(p.appends.Readiness[0]), 'R_s0', 'same day: supersedes the newest existing row');
+  assert.strictEqual(ses(p.appends.Readiness[0]), '', 'Session_ID stays empty until the session starts');
+  p = ApiCore.planBatch([{ opId: 'r2', type: 'readiness', payload: { sleep: 'B', energy: 2, flag: false, date: '2026-11-11' } }], st(), ctx);
+  assert.strictEqual(sup(p.appends.Readiness[0]), '', 'another day: no supersede');
+  p = ApiCore.planBatch([
+    { opId: 'r3', type: 'readiness', payload: { sleep: 'B', energy: 2, flag: false, date: '2026-11-12' } },
+    { opId: 'r4', type: 'readiness', payload: { sleep: 'A', energy: 1, flag: false, date: '2026-11-12' } },
+    { opId: 's3', type: 'session_start', payload: { sessionId: 'SES3', date: '2026-11-12', sessionType: 'Pull', gymId: 'gym80', timeBudgetMin: 60 } },
+  ], st(), ctx);
+  assert.strictEqual(sup(p.appends.Readiness[1]), 'R_r3', 'second answer in the same batch supersedes the first');
+  assert.deepStrictEqual(p.updates.filter((u) => u.tab === 'Readiness'), [
+    { tab: 'Readiness', keyCol: 'Readiness_ID', key: 'R_r3', values: { Session_ID: 'SES3' } },
+    { tab: 'Readiness', keyCol: 'Readiness_ID', key: 'R_r4', values: { Session_ID: 'SES3' } },
+  ], 'session_start backfills every empty Session_ID of its day');
+  const st4 = { ...stateWithIds(), readiness: [{ id: 'R_x', date: '2026-11-13', sessionId: 'SES9', sup: '' }, { id: 'R_y', date: '2026-11-13', sessionId: '', sup: '' }] };
+  p = ApiCore.planBatch([{ opId: 's5', type: 'session_start', payload: { sessionId: 'SES5', date: '2026-11-13', sessionType: 'Pull', gymId: 'gym80', timeBudgetMin: 60 } }], st4, ctx);
+  assert.deepStrictEqual(p.updates.filter((u) => u.tab === 'Readiness'), [{ tab: 'Readiness', keyCol: 'Readiness_ID', key: 'R_y', values: { Session_ID: 'SES5' } }], 'filled rows stay untouched');
+  p = ApiCore.planBatch([{ opId: 'r6', type: 'readiness', payload: { sleep: 'B', energy: 2, flag: false, date: '2026-11-10', supersedesId: 'R_manual' } }], st(), ctx);
+  assert.strictEqual(sup(p.appends.Readiness[0]), 'R_manual', 'an explicit supersedesId wins over the auto chain');
+  p = ApiCore.planBatch([{ opId: 'r7', type: 'readiness', payload: { sleep: 'B', energy: 2, flag: false, date: '2026-11-10' } }, START], emptyState(), ctx);
+  assert.strictEqual(sup(p.appends.Readiness[0]), '', 'legacy caller without state.readiness: unchanged');
+  assert.deepStrictEqual(p.updates.filter((u) => u.tab === 'Readiness'), []);
+});
+
 test('replay with NEW opIds after OpsDedup tail is empty: session_start/readiness/set_skip add no row', () => {
   const st = stateWithIds();
   const ops = [START, READY, setOp('k1', { setNo: 4 }, 'set_skip')];
