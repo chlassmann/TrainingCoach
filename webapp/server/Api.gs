@@ -73,7 +73,8 @@ function Api_batchWriteImpl_(ops, clientVersion) {
         opIds: Api_knownOps_(Api_sheet_(ss, 'OpsDedup')),
         naturalKeys: Api_naturalKeys_(Api_sheet_(ss, 'Sets'), columns.Sets, ops),
         sessionIds: Api_columnTail_(Api_sheet_(ss, 'Sessions'), columns.Sessions, 'Session_ID', API_SESSIONS_WINDOW_ROWS),
-        readinessIds: Api_columnTail_(Api_sheet_(ss, 'Readiness'), columns.Readiness, 'Readiness_ID', API_READINESS_DEDUP_ROWS)
+        readinessIds: Api_columnTail_(Api_sheet_(ss, 'Readiness'), columns.Readiness, 'Readiness_ID', API_READINESS_DEDUP_ROWS),
+        readiness: Api_readinessTail_(ss) // D174: Supersedes_ID chain + Session_ID backfill of the day's readiness rows
       };
       if (ops.some(function (op) { return op && op.type === 'outlook_save'; })) { // E-10 queue op: existing rows for the by-Date upsert (read inside the lock, like the body weeks)
         state.outlook = { rows: ApiJobs_readTable_(Api_sheet_(ss, 'OutlookDays'), 800).rows };
@@ -172,6 +173,24 @@ function Api_header_(sh) {
   return sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function (h) { return String(h).trim(); });
 }
 /** Header row + the last maxRows data rows in one getRangeList call. Returns {header, rows}. */
+/** Tail of the Readiness tab as planBatch state: {id, date ISO, sessionId, sup}. A row with an unreadable date keeps date '' (never matches, never aborts the batch). */
+function Api_readinessTail_(ss) {
+  var out = [];
+  try {
+    var tz = ss.getSpreadsheetTimeZone();
+    var fmtD = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
+    var rows = ApiJobs_readTable_(Api_sheet_(ss, 'Readiness'), API_READINESS_DEDUP_ROWS).rows;
+    rows.forEach(function (r) {
+      var d = '';
+      try { d = Rules.isoDateCell(r.Date, fmtD); } catch (e) { d = ''; }
+      out.push({ id: String(r.Readiness_ID || ''), date: d, sessionId: String(r.Session_ID || ''), sup: String(r.Supersedes_ID || '') });
+    });
+  } catch (e) {
+    Api_log_('WARN', 'batchWrite', 'readiness tail unreadable: ' + e, {});
+  }
+  return out;
+}
+
 function Api_readTail_(sh, maxRows) {
   var lr = sh.getLastRow(), lc = sh.getLastColumn();
   if (lr < 1 || lc < 1) return { header: [], rows: [] };

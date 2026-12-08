@@ -222,7 +222,8 @@ var ApiCore = (function () {
   /**
    * Replay protection only covers the tail windows Api.gs reads (OpsDedup, Sets, Sessions, Readiness); replays older than those windows are
    * unsupported (queue ops are minutes/days old, not weeks). sessionIds/readinessIds undefined = check skipped (unit tests / legacy callers).
-   * @typedef {{opIds: Record<string,string|object>|Map<string,string|object>, naturalKeys?: Iterable<string>, sessionIds?: Iterable<string>, readinessIds?: Iterable<string>, body?: Record<string,any>, bodyFailed?: Record<string,boolean>}} PlanState
+   * readiness = tail of existing Readiness rows (id, date ISO, sessionId, sup); undefined = no Supersedes_ID chain and no Session_ID backfill (unit tests / legacy callers).
+   * @typedef {{opIds: Record<string,string|object>|Map<string,string|object>, naturalKeys?: Iterable<string>, sessionIds?: Iterable<string>, readinessIds?: Iterable<string>, readiness?: Array<{id:string,date:string,sessionId:string,sup:string}>, body?: Record<string,any>, bodyFailed?: Record<string,boolean>}} PlanState
    * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any, outlookCore?: any, outlook?: {ctx: {todayIso:string, params:Record<string,any>, knownGyms:string[], sessionTypes:string[], maxDays:number}, rows: any[]}|null}} PlanCtx
    * @typedef {{opId:string, status:'acked'|'duplicate'|'rejected'|'failed', err?:{code:string,msg:string,retryable?:boolean}, stored?:any}} OpResult
    * @param {any[]} ops @param {PlanState} state @param {PlanCtx} ctx
@@ -237,6 +238,9 @@ var ApiCore = (function () {
     var keys = new Set(state.naturalKeys || []);
     var sessionIds = state.sessionIds ? new Set(state.sessionIds) : null;
     var readinessIds = new Set(state.readinessIds || []);
+    var readinessRows = state.readiness ? state.readiness.map(function (r) { return { id: String(r.id || ''), date: String(r.date || ''), sessionId: String(r.sessionId || ''), sup: String(r.sup || '') }; }) : null;
+    /** Newest existing Readiness row of a date (sheet tail + rows appended earlier in this batch). @param {string} date @returns {{id:string}|null} */
+    var latestReadinessOf = function (date) { var hit = null; if (readinessRows) readinessRows.forEach(function (r) { if (r.date === date) hit = r; }); return hit; };
     /** Remembers the op as duplicate (so a later retry hits the opId path) and returns the result. @param {string} opId @param {string} t @param {any} stored */
     var dupResult = function (opId, t, stored) {
       known.set(opId, stored);
@@ -310,6 +314,14 @@ var ApiCore = (function () {
             Session_ID: p.sessionId, Date: p.date, Week_Start: ctx.schema.rules.weekOf ? ctx.schema.rules.weekOf(p.date) : '', Session_Type: p.sessionType,
             Plan_Item_ID: p.planItemId, Gym_ID: p.gymId, Block_Week: p.blockWeek, Status: 'open', Started_At: now, Time_Budget_Min: p.timeBudgetMin, Op_ID: opId, Rev: 1,
           });
+          if (readinessRows) { // the readiness op is queued before the start, so its row cannot carry the Session_ID yet: backfill it here (D174)
+            readinessRows.forEach(function (r) {
+              if (r.date === p.date && !r.sessionId) {
+                updates.push({ tab: 'Readiness', keyCol: 'Readiness_ID', key: r.id, values: { Session_ID: p.sessionId } });
+                r.sessionId = p.sessionId;
+              }
+            });
+          }
           stored = { rowRef: { tab: 'Sessions', id: p.sessionId } };
         } else if (t === 'session_finish' || t === 'session_reopen') {
           if (sessionIds && !sessionIds.has(p.sessionId)) { // unknown session: retryable, never acked, no OpsDedup row (the start may still be queued/in flight)
@@ -353,8 +365,11 @@ var ApiCore = (function () {
           var rid = 'R_' + opId;
           if (readinessIds.has(rid)) { results.push(dupResult(opId, t, { duplicateOf: 'readiness_id', readinessId: rid })); return; }
           readinessIds.add(rid);
+          var prev = latestReadinessOf(p.date); // D174: only the last answer of a day counts, earlier rows stay for history but readers filter superseded
+          var supId = p.supersedesId || (prev ? prev.id : '');
           add('Readiness', { Readiness_ID: rid, Date: p.date, Session_ID: p.sessionId, Sleep: p.sleep, Energy: p.energy, Flag: p.flag, Code: code,
-            Adjustment_Json: JSON.stringify(modifier), Supersedes_ID: p.supersedesId, Op_ID: opId });
+            Adjustment_Json: JSON.stringify(modifier), Supersedes_ID: supId, Op_ID: opId });
+          if (readinessRows) readinessRows.push({ id: rid, date: p.date, sessionId: p.sessionId, sup: supId });
           stored = { rowRef: { tab: 'Readiness', id: rid }, computed: { readinessCode: code, modifier: modifier, gateRequired: p.flag } };
         }
         known.set(opId, stored);
