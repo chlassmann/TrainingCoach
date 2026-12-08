@@ -3,7 +3,7 @@
 Agent-side "done" = Node tests only (`npm run check`, `python -I -m unittest discover -s migration/tests`). Nothing ran in Apps Script, no real proxy call was made by the agent.
 The proxy exists and was reachable on 08.11.2026 (spikes.md MIG-02); budget, timeout and Claude/large models were never tested against it.
 
-1. `python -I migration/make_model_routing.py` -> `migration/out/ModelRouting.csv` (the script prints the row count and the list of pending rows). Upload it to a Drive folder as `ModelRouting.csv`, set the script property `IMPORT_FOLDER_ID` (Drive folder id), run `importRoutingDryRun`, then `importRoutingApply` twice (second run must report 0 new rows). ModelRouting is not in the general import order, so only the routing functions load it. Import never updates existing keys.
+1. `python -I migration/make_model_routing.py` -> `migration/out/ModelRouting.csv` (the script prints the row count and the list of pending rows). Upload it to a Drive folder as `ModelRouting.csv`, set `IMPORT_FOLDER_ID` in `webapp/schema/importCsv.js` (kit: `Code.gs`), run `importRoutingDryRun`, then `importRoutingApply` twice (second run must report 0 new rows). ModelRouting is not in the general import order, so only the routing functions load it. Import never updates existing keys.
 2. Sheet `Config`: add the row `usd_eur` (USD to EUR rate, e.g. 0,92). Without it the proxy cost header is ignored and the price table is used.
 3. Script properties: `LITELLM_BASE_URL` (no trailing path) and `LITELLM_KEY` (the dedicated virtual key). Never in a Sheet or file.
 4. `node build.mjs`, `npx @google/clasp push -f` from `webapp/`.

@@ -6,11 +6,25 @@
  */
 const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
-// loaded as text, not required: schema/*.js are Apps Script sources outside the typecheck scope (same parseCsv the kit imports with)
-const kit = /** @type {{parseCsv: (text: string) => string[][]}} */ (vm.runInNewContext(
-  fs.readFileSync(path.join(__dirname, '..', 'schema', 'importCsv.js'), 'utf8') + '\n({ parseCsv: parseCsv })', {}));
-const { parseCsv } = kit;
+// RFC-4180 CSV parser (the removed kit importer owned the only copy; this is the remaining copy for the offline crosscheck fixtures)
+/** @param {string} text @returns {string[][]} */
+function parseCsv(text) {
+  if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charAt(i);
+    if (q) {
+      if (c === '"') { if (text.charAt(i + 1) === '"') { f += '"'; i++; } else q = false; } else f += c;
+    } else if (c === '"') q = true;
+    else if (c === ',') { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text.charAt(i + 1) === '\n') i++;
+      row.push(f); f = ''; rows.push(row); row = [];
+    } else f += c;
+  }
+  if (f !== '' || row.length) { row.push(f); rows.push(row); }
+  return rows;
+}
 const { volumeAllWeeks } = require('../rules/volumeAdapter.js');
 
 /** @param {string=} dir */
