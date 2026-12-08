@@ -16,6 +16,7 @@ const WRITE_RE = /\.setValues?\(|\bApi_append_\(|\bApiJobs_appendRow_\(|\bApiLlm
 /** Registered write sites per file (count of matches of WRITE_RE incl. the helper definitions/calls) and the guard that covers them. */
 const REGISTERED = {
   'Admin_menu.gs': { count: 4, guard: 'Config/ChangeLog values come from the admin menu (numbers validated by menu_core), not from client free text' },
+  'Repair_readiness.gs': { count: 2, guard: 'one-shot D174 repair: Supersedes_ID/Session_ID are ids read from the same sheet (machine-made), never free text' },
   'Api.gs': { count: 6, guard: 'Api_append_ helper; planned rows built by ApiCore (safeText), Api_log_ calls safeText', needs: 'safeText' },
   'Api_jobs.gs': { count: 5, guard: 'ApiJobs_appendRow_ passes every cell through ApiCore.safeText (Error/Params_Json/proposal text)', needs: 'safeText' },
   'Api_proposals.gs': { count: 6, guard: 'ApiProp_upsert_ rewrites every cell via ApiCore.safeText(ApiJobs_cell_(...)); all appends go through ApiJobs_appendRow_ (safeText inside); api_assignExercise/api_createExercise/api_aliasExercise add append+upsert pairs on the same guarded paths (the typed name is normalised and safeText-neutralised by ApiProp_aliasNorm_)', needs: 'safeText' },
