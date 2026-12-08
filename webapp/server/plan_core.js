@@ -16,6 +16,7 @@
  *  from them: the templates only supply the exercise pool and structure, sets are adjusted to the targets (raised or lowered), clamped by the week corridor
  *  (logged sets + targets of the not yet trained sessions), cap.week.* and the session cap; one accessory varies deterministically (hash of week/session/gym).
  *  Without rows the latest template is used as before (`source: 'template'`, warning `no_horizon`).
+ * `input.lowerMuscles` = muscle groups counted as lower body (region label of plan rows); comes from Config `plan.lower_muscles` in the sheet, never hard-coded.
  * Preference rules read from `prefs` (Rule_Json): `in_superset:'dumbbell_only'`, `no_superset:true`; Calf Raise <-> Leg Press and
  * Leg Extension/Curl quirks (Gyms.Quirks 'not in superset' / 'nicht im Supersatz') are code rules from data/preferences.md.
  */
@@ -23,7 +24,6 @@ var PlanCore = (function () {
   var ROTATION = ['pull', 'push', 'legsa', 'upper', 'fullbody'];
   var ALIAS = { lowera: 'legsa', lowerb: 'fullbody' };
   var WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  var LOWER = ['Quads', 'Hamstrings', 'Glutes', 'Calves', 'Adductors', 'Abductors'];
   var MAX_ALTERNATIVES = 3;
   var WARNED_PATTERNS = ['vertical_pull', 'horizontal_pull', 'triceps_overhead']; // D115: Movement_Pattern values validatePlan warns about when a week lacks them
   var MAX_STEPS = 60;
@@ -209,6 +209,7 @@ var PlanCore = (function () {
     var weekRows = (input.weekRows || []).filter(function (/** @type {any} */ r) { return isoDay(r.Date) !== date; });
     var accepted = new Set(input.accepted || []);
     var coreGroups = input.coreGroups || params.core_groups || [];
+    var lowerMuscles = Array.isArray(input.lowerMuscles) ? input.lowerMuscles.map(String) : []; // Config plan.lower_muscles aus dem Sheet (Api_plan.gs, CONFIG_MISSING wenn fehlt)
     var vParams = Object.assign({}, params, { core_groups: coreGroups });
     var indW = typeof params['indirect.weight'] === 'number' ? params['indirect.weight'] : 0.5;
 
@@ -635,7 +636,7 @@ var PlanCore = (function () {
       return typeof params['backoff.reps.min'] === 'number' && typeof params['backoff.reps.max'] === 'number' ? { min: params['backoff.reps.min'], max: params['backoff.reps.max'] } : null;
     }
     /** @param {any} it @returns {string} */
-    function regionOf(it) { return it.e.direct.some(function (/** @type {string} */ g) { return LOWER.indexOf(g) >= 0; }) ? 'lower' : 'upper'; }
+    function regionOf(it) { return it.e.direct.some(function (/** @type {string} */ g) { return lowerMuscles.indexOf(g) >= 0; }) ? 'lower' : 'upper'; } // lowerMuscles = input.lowerMuscles (Config plan.lower_muscles im Sheet, nie hartkodiert)
 
     /** @type {any[]} */ var planEx = [];
     /** @type {Set<string>} */ var done = new Set();
