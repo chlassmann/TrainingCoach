@@ -298,8 +298,8 @@ test('weekly review: the pure pieces work (deload signals, untraceable numbers, 
 
 test('client API: allow-listed types and params only; FL-08 afterDate -> next split day; jobView hides params and payload', () => {
   assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-12'), '2026-11-13'); // Thu -> Fri
-  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-15'), '2026-11-16'); // Sun -> Mon
-  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-16'), '2026-11-18'); // Mon -> Wed (no Tue)
+  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-15'), '2026-11-17'); // Sun -> Tue
+  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-16'), '2026-11-17'); // Mon -> Tue (Mo is a rest day)
   assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-18'), '2026-11-20'); // Wed -> Fri
   const ok = ReviewCore.sanitizeEnqueue('daily_plan', { afterDate: '2026-11-18', gymId: 'GYM_elz', evil: 'x', findings: [1] });
   assert.deepStrictEqual(ok, { ok: true, type: 'daily_plan', params: { date: '2026-11-20', gymId: 'GYM_elz' } });

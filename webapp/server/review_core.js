@@ -17,7 +17,7 @@ var ReviewCore = (function () {
   var TASK_WEEKLY = 'AG-04';
   var PROMPT_ID = 'ag03_review';
   var PROMPT_VERSION = 1;
-  var SPLIT = { 5: 'Pull', 6: 'Push', 0: 'LegsA', 1: 'Upper', 3: 'FullBody' }; // getUTCDay -> session type (CLAUDE.md split)
+  var SPLIT = { 5: 'Pull', 6: 'Push', 0: 'LegsA', 2: 'Upper', 3: 'FullBody' }; // getUTCDay -> session type (CLAUDE.md split)
   var CLIENT_JOB_TYPES = ['daily_plan', 'horizon_update', 'weekly_review', 'research_run', 'plan_review']; // D155 manual research trigger; D165 manual plan review of a stored proposal
   var DAY_MS = 86400000;
 

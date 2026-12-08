@@ -85,8 +85,8 @@ test('picker "alle" widens and marks missing; search is token based', () => {
   assert.deepStrictEqual(ids({ type: 'pull', gym: 'GYM_b', q: 'lat xyz' }), []);
   assert.deepStrictEqual(P.filterExercises(null, {}), []);
 });
-test('weekdayType: Fr Pull, Sa Push, So Legs A, Mo Upper, Mi Full Body, Di/Do none', () => {
-  const m = { '2026-11-06': 'pull', '2026-11-07': 'push', '2026-11-08': 'legsa', '2026-11-09': 'upper', '2026-11-10': '', '2026-11-11': 'fullbody', '2026-11-12': '' };
+test('weekdayType: Fr Pull, Sa Push, So Legs A, Di Upper, Mi Full Body, Mo/Do none', () => {
+  const m = { '2026-11-06': 'pull', '2026-11-07': 'push', '2026-11-08': 'legsa', '2026-11-09': '', '2026-11-10': 'upper', '2026-11-11': 'fullbody', '2026-11-12': '' };
   for (const [d, t] of Object.entries(m)) assert.strictEqual(P.weekdayType(d), t, d);
   assert.strictEqual(P.weekdayType('bad'), '');
 });
@@ -199,15 +199,15 @@ test('RIR chips offer 0 to 5 and no empty chip (an empty RIR is rejected by vali
   assert.strictEqual(S.__test.validateHistEdit({ weight: '60', reps: '8', rir: '' }).ok, false);
   assert.strictEqual(S.__test.validateHistEdit({ weight: '60', reps: '8', rir: '0,5' }).ok, true);
 });
-test('date change to Di/Do: untouched prefill is cleared with the type; touched rows keep the previous type', () => {
+test('date change to Mo/Do: untouched prefill is cleared with the type; touched rows keep the previous type', () => {
   const mk = (/** @type {boolean} */ touched) => { const exs = S.__test.prefillRetro(cat, boot, 'Pull', 'GYM_a') || []; exs[0].touched = touched; return { date: '2026-11-06', type: 'Pull', typeTouched: false, dirty: touched, exs }; };
-  const a = mk(false); S.__test.applyRetroDate(a, '2026-11-10');
-  assert.deepStrictEqual([a.date, a.type, a.exs.length], ['2026-11-10', '', 0]);
-  const b = mk(true); S.__test.applyRetroDate(b, '2026-11-10');
-  assert.deepStrictEqual([b.date, b.type, b.exs.length], ['2026-11-10', 'Pull', 1]);
+  const a = mk(false); S.__test.applyRetroDate(a, '2026-11-09');
+  assert.deepStrictEqual([a.date, a.type, a.exs.length], ['2026-11-09', '', 0]);
+  const b = mk(true); S.__test.applyRetroDate(b, '2026-11-09');
+  assert.deepStrictEqual([b.date, b.type, b.exs.length], ['2026-11-09', 'Pull', 1]);
   const c = mk(false); S.__test.applyRetroDate(c, '2026-11-07');
   assert.strictEqual(c.type, 'Push');
-  const d = mk(false); d.typeTouched = true; S.__test.applyRetroDate(d, '2026-11-10');
+  const d = mk(false); d.typeTouched = true; S.__test.applyRetroDate(d, '2026-11-09');
   assert.strictEqual(d.type, 'Pull', 'a chosen type is never overwritten by the weekday');
 });
 

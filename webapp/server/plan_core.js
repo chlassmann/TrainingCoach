@@ -22,7 +22,7 @@
 var PlanCore = (function () {
   var ROTATION = ['pull', 'push', 'legsa', 'upper', 'fullbody'];
   var ALIAS = { lowera: 'legsa', lowerb: 'fullbody' };
-  var WEEKDAY_SPLIT = { 0: 'legsa', 1: 'upper', 3: 'fullbody', 5: 'pull', 6: 'push' }; // Date#getUTCDay -> session key (CLAUDE.md split: Fr Pull, Sa Push, So Legs A, Mo Upper, Mi Full Body; Di/Do none)
+  var WEEKDAY_SPLIT = { 0: 'legsa', 2: 'upper', 3: 'fullbody', 5: 'pull', 6: 'push' }; // Date#getUTCDay -> session key (CLAUDE.md split: Fr Pull, Sa Push, So Legs A, Di Upper, Mi Full Body; Mo/Do none)
   var WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var LOWER = ['Quads', 'Hamstrings', 'Glutes', 'Calves', 'Adductors', 'Abductors'];
   var MAX_ALTERNATIVES = 3;

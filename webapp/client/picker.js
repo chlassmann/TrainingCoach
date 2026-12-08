@@ -23,14 +23,14 @@ var TcPicker = (function () {
    * is not loaded (offline first start) or lacks the maps (old cached copy); tests/client_picker.js asserts it equals the server values (drift guard).
    * @type {{typeAliases:Record<string,string>, weekdaySplit:Record<string,string>}}
    */
-  var FALLBACK = Object.freeze({ typeAliases: Object.freeze({ lowera: 'legsa', lowerb: 'fullbody' }), weekdaySplit: Object.freeze({ 0: 'legsa', 1: 'upper', 3: 'fullbody', 5: 'pull', 6: 'push' }) });
+  var FALLBACK = Object.freeze({ typeAliases: Object.freeze({ lowera: 'legsa', lowerb: 'fullbody' }), weekdaySplit: Object.freeze({ 0: 'legsa', 2: 'upper', 3: 'fullbody', 5: 'pull', 6: 'push' }) });
   /** @param {any} c catalogue or undefined (= the loaded one) @param {'typeAliases'|'weekdaySplit'} name @returns {Record<string,string>} */
   function mapOf(c, name) { var src = c === undefined ? cat : c; var m = src && src[name]; return m && typeof m === 'object' ? m : FALLBACK[name]; }
   /** @param {any} s @param {any} c catalogue or undefined (= the loaded one) @returns {string} */
   function typeKeyIn(s, c) { var k = stKey(s); var a = mapOf(c, 'typeAliases'); return Object.prototype.hasOwnProperty.call(a, k) ? a[k] : k; }
   /** Catalogue type key of any spelling ("Legs A", "LegsA", "Lower A", "Full Body"), aliases from the loaded catalogue. Single argument on purpose (safe for .map). @param {any} s @returns {string} */
   function typeKey(s) { return typeKeyIn(s, undefined); }
-  /** CLAUDE.md split (Fr Pull, Sa Push, So Legs A, Mo Upper, Mi Full Body; Di/Do none) from the catalogue's weekdaySplit. @param {string} iso @returns {string} type key or '' */
+  /** CLAUDE.md split (Fr Pull, Sa Push, So Legs A, Di Upper, Mi Full Body; Mo/Do none) from the catalogue's weekdaySplit. @param {string} iso @returns {string} type key or '' */
   function weekdayType(iso) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso))) return '';
     var d = new Date(Date.parse(iso + 'T00:00:00Z')).getUTCDay();

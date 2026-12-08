@@ -51,12 +51,12 @@ CONFIG_SEED = [
 ]
 
 CYCLE_SEED = [
-    ("split_json", '{"Fri":"Pull","Sat":"Push","Sun":"LegsA","Mon":"Upper","Wed":"FullBody"}'),
+    ("split_json", '{"Fri":"Pull","Sat":"Push","Sun":"LegsA","Tue":"Upper","Wed":"FullBody"}'),
     ("block_no", "1"),
     ("block_week", "1"),
     ("deload_active", "FALSE"),
     ("Gate_State", '{"mode":"none"}'),
-    ("Training_Days", '["Fri","Sat","Sun","Mon","Wed"]'),
+    ("Training_Days", '["Fri","Sat","Sun","Tue","Wed"]'),
     ("Day_Budget_Min", '{"Mon":60,"Tue":60,"Wed":60,"Thu":60,"Fri":60,"Sat":75,"Sun":75}'),
     ("Last_Evidence_Review", "2026-11-08"),
 ]
