@@ -17,6 +17,13 @@
  *  (logged sets + targets of the not yet trained sessions), cap.week.* and the session cap; one accessory varies deterministically (hash of week/session/gym).
  *  Without rows the latest template is used as before (`source: 'template'`, warning `no_horizon`).
  * `input.lowerMuscles` = muscle groups counted as lower body (region label of plan rows); comes from Config `plan.lower_muscles` in the sheet, never hard-coded.
+ *
+ * Week gap closing (D175): the app plans so that every core muscle group reaches the corridor target by the end of the week,
+ * the LAST planned session of the week (HorizonTargets rows of the week vs logged sessions) closes the remaining gaps:
+ * (a) without a given session type the gap-covering rotation unit is picked (warning `week_gap_close`); (b) with a fixed
+ * type (split/outlook) a `session:<key>` proposal offers the switch when another unit covers the gaps better; (c) the plan
+ * content is raised to the residual week gaps (`source:'gapfill'` when the session has no HorizonTargets rows, warning
+ * `week_gap_fill`) - all clamped by the week corridor, the session cap and the time budget (time cuts stay proposals).
  * Preference rules read from `prefs` (Rule_Json): `in_superset:'dumbbell_only'`, `no_superset:true`; Calf Raise <-> Leg Press and
  * Leg Extension/Curl quirks (Gyms.Quirks 'not in superset' / 'nicht im Supersatz') are code rules from data/preferences.md.
  */
@@ -223,22 +230,32 @@ var PlanCore = (function () {
     var weekStart = rules.weekOf(date);
     var weekVol = rules.volumeWeek({ rows: weekRows, aliasMap: {}, exerciseMap: exerciseMap, weekStart: weekStart }, vParams);
 
+    // --- week gap analysis (D175): open coverage gaps of the running week + is the planned session the last one? ---
+    var hzAll = Array.isArray(input.horizon) ? input.horizon : [];
+    var hzWeekRows = hzAll.filter(function (/** @type {any} */ r) { return isoDay(r.Week_Start) === weekStart; });
+    // planned session types of the week: the HorizonTargets rows when present, else the full rotation (D175)
+    var plannedTypes = hzWeekRows.length
+      ? Array.from(new Set(hzWeekRows.map(function (/** @type {any} */ r) { return stRot(stKey(r.Session_Type)); }).filter(Boolean)))
+      : ROTATION.slice();
+    var loggedTypes = new Set(weekRows.map(function (/** @type {any} */ r) { return r.Session_Type ? stRot(stKey(r.Session_Type)) : ''; }));
+    var isLastSession = plannedTypes.filter(function (/** @type {string} */ t) { return !loggedTypes.has(t); }).length <= 1;
+
+    /** @type {any} */ var gapCache = null;
     /**
-     * Rotation complete: pick the rotation unit whose template covers the most of the week's open muscle-coverage gaps
-     * (logged volume below the corridor target) instead of restarting blindly with the first unit. All rotation units are
-     * already logged here, so the horizon targets are consumed — score the template pool by direct muscles, capped per
-     * muscle at the open need. @returns {{key:string, gaps:string[]}|null} null = no gaps or nothing covers them
+     * Open week gaps per muscle group (logged volume below the corridor target) and a coverage score per rotation unit:
+     * the unit's template pool scored by direct muscles, capped per muscle at the open need.
+     * @returns {{need:Record<string,number>, gaps:string[], scores:Record<string,number>, best:string|null, bestScore:number, targetMin:number}}
      */
-    function gapPick() {
+    function gapScores() {
+      if (gapCache) return gapCache;
       var targetMin = typeof params['corridor.target.min'] === 'number' ? params['corridor.target.min'] : (typeof params['corridor.ok.min'] === 'number' ? params['corridor.ok.min'] : 0);
-      if (!(targetMin > 0)) return null;
       /** @type {Record<string, boolean>} */ var known = {};
       Object.keys(cat).forEach(function (id) { cat[id].direct.concat(cat[id].indirect).forEach(function (/** @type {string} */ m) { known[m] = true; }); });
       var groups = (coreGroups && coreGroups.length ? coreGroups : Object.keys(known)).filter(function (/** @type {string} */ g) { return known[g]; });
       /** @type {Record<string, number>} */ var need = {};
       groups.forEach(function (/** @type {string} */ g) { var gap = targetMin - (weekVol.byGroup[g] || 0); if (gap > 1e-9) need[g] = gap; });
       var gaps = Object.keys(need);
-      if (!gaps.length) return null;
+      /** @type {Record<string, number>} */ var scores = {};
       var best = null, bestScore = 0;
       ROTATION.forEach(function (k) {
         var rk = stRot(k);
@@ -252,22 +269,92 @@ var PlanCore = (function () {
         });
         var score = 0;
         gaps.forEach(function (/** @type {string} */ m) { score += Math.min(covered[m] || 0, need[m]); });
-        if (score > bestScore) { bestScore = score; best = k; }
+        scores[rk] = score;
+        if (score > bestScore) { bestScore = score; best = rk; }
       });
-      return best ? { key: best, gaps: gaps } : null;
+      gapCache = { need: need, gaps: gaps, scores: scores, best: bestScore > 0 ? best : null, bestScore: bestScore, targetMin: targetMin };
+      return gapCache;
     }
 
-    // --- session type (shifted day: next not yet logged of the rotation) ---
+    /**
+     * Pick the rotation unit whose template covers the most of the week's open muscle-coverage gaps (rotation complete
+     * or last session of the week, D175). @returns {{key:string, gaps:string[], score:number}|null} null = no gaps or nothing covers them
+     */
+    function gapPick() {
+      var gs = gapScores();
+      return gs.best ? { key: gs.best, gaps: gs.gaps, score: gs.bestScore } : null;
+    }
+
+    /**
+     * Sets the not yet trained sessions of this week still reserve (their horizon targets), so an early session does
+     * not eat the week budget. @returns {Record<string,number>}
+     */
+    function reserveMap() {
+      /** @type {Record<string,boolean>} */ var known = {};
+      Object.keys(cat).forEach(function (id) { cat[id].direct.concat(cat[id].indirect).forEach(function (/** @type {string} */ m) { known[m] = true; }); });
+      /** @type {Record<string,number>} */ var reserve = {};
+      hzAll.forEach(function (/** @type {any} */ r) {
+        if (isoDay(r.Week_Start) !== weekStart) return;
+        var k = stRot(stKey(r.Session_Type)); var n = targetOf(r.Target_Sets); var m = String(r.Muscle == null ? '' : r.Muscle).trim();
+        if (k === stRot(sessionKey) || loggedTypes.has(k) || n == null || !known[m]) return;
+        reserve[m] = (reserve[m] || 0) + Math.min(n, typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11); // one typo'd target must not starve this session
+      });
+      return reserve;
+    }
+
+    /**
+     * D175: residual week gaps the LAST planned session of the week must still close: corridor target minus logged
+     * volume minus the targets of the other not-yet-logged sessions minus this session's own horizon target.
+     * @param {any[]} hzRows this session's HorizonTargets rows @returns {Record<string,number>}
+     */
+    function lastSessionGapFill(hzRows) {
+      /** @type {Record<string,number>} */ var out = {};
+      if (!isLastSession) return out;
+      var gs = gapScores();
+      if (!(gs.targetMin > 0) || !gs.gaps.length) return out;
+      var reserve = reserveMap();
+      Object.keys(gs.need).forEach(function (/** @type {string} */ m) {
+        var own = 0;
+        (hzRows || []).forEach(function (/** @type {any} */ r) { if (String(r.Muscle == null ? '' : r.Muscle).trim() === m) { var n = targetOf(r.Target_Sets); if (n != null) own = n; } });
+        var res = gs.targetMin - (weekVol.byGroup[m] || 0) - (reserve[m] || 0) - own;
+        if (res > 1e-9) out[m] = res;
+      });
+      return out;
+    }
+
+    // --- session type (shifted day: next not yet logged of the rotation; D175: the LAST planned session of the week closes the open gaps) ---
     var sessionKey = stKey(input.sessionType);
+    /** @type {any} */ var sessionProposal = null; // D175: fixed type + last session + better gap cover elsewhere -> switch proposal
     if (!sessionKey) {
-      var logged = new Set(weekRows.map(function (/** @type {any} */ r) { return r.Session_Type ? stRot(stKey(r.Session_Type)) : ''; }));
-      var next = ROTATION.filter(function (k) { return !logged.has(k); })[0];
+      var next = ROTATION.filter(function (k) { return !loggedTypes.has(k); })[0];
       if (!next) {
         var gp = gapPick();
         if (gp) { next = gp.key; warnings.push({ code: 'rotation_complete', msg: 'Alle Einheiten der Rotation sind in dieser Woche geloggt — offene Lücken (' + gp.gaps.join(', ') + ') werden mit ' + next + ' geschlossen' }); }
         else { next = ROTATION[0]; warnings.push({ code: 'rotation_complete', msg: 'Alle Einheiten der Rotation sind in dieser Woche geloggt, es geht wieder mit Pull los' }); }
+      } else if (isLastSession && gapScores().gaps.length) {
+        // D175: last planned session of the week -> the gap-covering unit wins over the blind rotation order
+        var gpLast = gapPick();
+        if (gpLast && gpLast.key !== stRot(next)) {
+          next = gpLast.key;
+          warnings.push({ code: 'week_gap_close', msg: 'Letzte geplante Einheit der Woche — offene Lücken (' + gpLast.gaps.join(', ') + ') werden mit ' + next + ' geschlossen' });
+        }
       }
       sessionKey = next;
+    } else if (isLastSession && gapScores().gaps.length) {
+      // D175: the split/outlook type is fixed, but on the last session another unit may close the week's gaps much better -> proposal, the user approves
+      var gsF = gapScores();
+      var gpFixed = gapPick();
+      var curKey = stRot(sessionKey);
+      if (gpFixed && gpFixed.key !== curKey && gpFixed.score > (gsF.scores[curKey] || 0)) {
+        var sid = 'session:' + gpFixed.key;
+        sessionProposal = { id: sid, kind: 'session', sessionKey: gpFixed.key,
+          label: 'Einheit wechseln zu ' + gpFixed.key + ' — schließt die offenen Wochenlücken (' + gpFixed.gaps.join(', ') + ')',
+          minSaved: 0, weekImpact: {}, reason: 'Letzte Einheit der Woche: ' + sessionKey + ' deckt die Lücken schlechter (' + d2(gsF.scores[curKey] || 0) + ' vs ' + d2(gpFixed.score) + ')', applied: accepted.has(sid) };
+        if (accepted.has(sid)) {
+          sessionKey = gpFixed.key;
+          warnings.push({ code: 'week_gap_close', msg: 'Letzte geplante Einheit der Woche — offene Lücken (' + gpFixed.gaps.join(', ') + ') werden mit ' + sessionKey + ' geschlossen' });
+        }
+      }
     }
     var tpl = pickTemplate(input.templates || [], sessionKey, input.gymId);
     if (!tpl) return fail('Keine Vorlage für den Einheitentyp ' + sessionKey);
@@ -287,13 +374,24 @@ var PlanCore = (function () {
     if (unknown.length) return fail('Übung nicht im Katalog: ' + unknown.map(function (u) { return u.exerciseId; }).join(', '));
 
     // --- Horizon (D103): build the items from the weekly targets instead of replaying the template ---
+    // D175: on the LAST planned session of the week the targets are raised to the residual week gaps, so the week ends with every core group inside the corridor
     var source = 'template';
-    var hzAll = Array.isArray(input.horizon) ? input.horizon : [];
     var skKey = stRot(sessionKey);
     var hzRows = hzAll.filter(function (/** @type {any} */ r) { return isoDay(r.Week_Start) === weekStart && stRot(stKey(r.Session_Type)) === skKey; });
+    var gapFill = lastSessionGapFill(hzRows);
     var hzUsed = false; // true once at least one row carried a usable target
-    if (hzRows.length) { items = fromHorizon(items, hzRows, hzAll); source = hzUsed ? 'horizon' : 'template'; }
-    if (source !== 'horizon') warnings.push({ code: 'no_horizon', msg: 'kein HorizonTargets-Eintrag für Woche ' + weekStart + ' / ' + sessionKey + ', Vorlage wird verwendet' });
+    if (hzRows.length) {
+      items = fromHorizon(items, hzRows, reserveMap(), gapFill);
+      source = hzUsed ? 'horizon' : 'template';
+      if (source === 'horizon' && Object.keys(gapFill).length) warnings.push({ code: 'week_gap_fill', msg: 'Letzte Einheit der Woche: Ziele angehoben auf die offenen Lücken (' + Object.keys(gapFill).join(', ') + ')' });
+    } else if (Object.keys(gapFill).length) {
+      // no HorizonTargets rows for this session, but it is the last of the week: synthesize the targets from the open gaps
+      var synthRows = Object.keys(gapFill).map(function (/** @type {string} */ m) { return { Week_Start: weekStart, Session_Type: sessionType, Muscle: m, Target_Sets: gapFill[m] }; });
+      items = fromHorizon(items, synthRows, reserveMap(), {});
+      source = 'gapfill';
+      warnings.push({ code: 'week_gap_fill', msg: 'Letzte Einheit der Woche: Plan auf die offenen Lücken erweitert (' + Object.keys(gapFill).join(', ') + ')' });
+    }
+    if (source === 'template') warnings.push({ code: 'no_horizon', msg: 'kein HorizonTargets-Eintrag für Woche ' + weekStart + ' / ' + sessionKey + ', Vorlage wird verwendet' });
 
     /** @param {any} v @returns {number|null} a valid target (number or numeric text 0-30), else null; a date-typed cell never passes */
     function targetOf(v) {
@@ -303,10 +401,12 @@ var PlanCore = (function () {
       return n <= 30 ? n : null;
     }
     /**
-     * @param {any[]} skel template items (structure/exercise order) @param {any[]} rows this session's HorizonTargets rows @param {any[]} allRows all rows (for the sets reserved for the other sessions)
+     * @param {any[]} skel template items (structure/exercise order) @param {any[]} rows this session's HorizonTargets rows
+     * @param {Record<string,number>} reserve sets the other not-yet-logged sessions of the week still need
+     * @param {Record<string,number>} gapFill D175: residual week gaps to raise the targets to (last session of the week)
      * @returns {any[]}
      */
-    function fromHorizon(skel, rows, allRows) {
+    function fromHorizon(skel, rows, reserve, gapFill) {
       /** @type {Record<string,number>} */ var targets = {};
       /** @type {Record<string,number>} */ var known = {};
       Object.keys(cat).forEach(function (id) { cat[id].direct.concat(cat[id].indirect).forEach(function (/** @type {string} */ m) { known[m] = 1; }); });
@@ -318,15 +418,8 @@ var PlanCore = (function () {
         if (n == null) { warnings.push({ code: 'horizon_bad_target', msg: 'HorizonTargets: ' + m + ' hat keine gültige Satzzahl (0-30), ignoriert' }); return; }
         targets[m] = n; hzUsed = true;
       });
-      // sets the not yet trained sessions of this week still need (their targets), so early sessions do not eat the week budget
-      var loggedKeys = new Set(weekRows.map(function (/** @type {any} */ r) { return r.Session_Type ? stRot(stKey(r.Session_Type)) : ''; }));
-      /** @type {Record<string,number>} */ var reserve = {};
-      allRows.forEach(function (/** @type {any} */ r) {
-        if (isoDay(r.Week_Start) !== weekStart) return;
-        var k = stRot(stKey(r.Session_Type)); var n = targetOf(r.Target_Sets); var m = String(r.Muscle == null ? '' : r.Muscle).trim();
-        if (k === skKey || loggedKeys.has(k) || n == null || !known[m]) return;
-        reserve[m] = (reserve[m] || 0) + Math.min(n, typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11); // one typo'd target must not starve this session
-      });
+      // D175: last session of the week -> raise the targets to the residual week gaps (clamped below like any target)
+      Object.keys(gapFill || {}).forEach(function (/** @type {string} */ m) { if (known[m]) targets[m] = Math.max(targets[m] || 0, gapFill[m]); });
       var sessCap = typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11;
       Object.keys(targets).forEach(function (m) {
         var capKey = 'cap.week.' + m.toLowerCase().replace(/ /g, '_');
@@ -480,6 +573,7 @@ var PlanCore = (function () {
 
     // --- availability + swap proposals ---
     /** @type {any[]} */ var proposals = [];
+    if (sessionProposal) proposals.unshift(sessionProposal); // D175: a session switch comes first in the chain
     /** @param {any} it */
     function groupSet(it) { return it.e.direct.slice().sort().join('|'); }
     items.forEach(function (it) {

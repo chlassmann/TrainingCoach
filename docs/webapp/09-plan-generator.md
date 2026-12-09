@@ -34,6 +34,14 @@ plan = runner Plan typedef (client/runner.js lines 11-19), load-free
 - Swap proposals, `dissolveInvalid`, calf/leg-press pairing, time fit and `validatePlan` are unchanged and run after the build.
 - Seed: `python -I migration/make_horizon_seed.py` -> `migration/out/HorizonTargets.csv`.
 
+## Week gap closing (D175)
+
+The app plans the week so that every core muscle group reaches `corridor.target.min` by week end; the LAST planned session of the week closes the remaining gaps instead of following the hard-wired split blindly. "Last session" = at most one planned session type of the Fr-Do week not yet logged (planned types = the week's HorizonTargets rows, fallback the full rotation; logged = `weekRows`).
+
+- No session type given: the rotation unit whose templates cover the most open gaps (direct muscles, capped at the open need) is picked over the blind rotation order; warning `week_gap_close` when the pick changes the unit. The rotation-complete gap pick is unchanged.
+- Fixed type (split/outlook) on the last session: a `session:<key>` proposal offers the switch when another unit covers the gaps strictly better; applied only when its id is in `accepted`.
+- Content: on the last session the horizon targets are raised to the residual week gaps (targetMin - logged - reserve of the other not-yet-logged sessions - own target). No HorizonTargets rows for the session -> targets synthesized from the gaps (`source:'gapfill'`, warning `week_gap_fill`). Fills run through the existing clamps (week cap / corridor, session cap, max 5 sets, top-set floor 2) and the time-fit proposals; nothing is cut silently.
+
 ## Server adapter (`server/Api_plan.gs`, untestable I/O)
 `api_planDay(params)` reads tabs through `Api_ss_`, calls `PlanCore.planDay`; `api_bootstrap` fills `session` with the base plan for today (no proposals applied). Owner guard like the other endpoints. Failure -> envelope `retryable`.
 
