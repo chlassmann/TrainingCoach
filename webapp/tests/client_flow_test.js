@@ -135,7 +135,8 @@ test('gymOptions: last used first, then planned gym, then history gyms; no dupli
 });
 test('dayCap/budgetOptions: Mo-Fr 60, Sa/So 75 from params; chips never exceed the cap', () => {
   assert.strictEqual(L.dayCap(BOOT, '2026-11-10'), 60); assert.strictEqual(L.dayCap(BOOT, '2026-11-14'), 75); assert.strictEqual(L.dayCap(BOOT, '2026-11-15'), 75);
-  assert.strictEqual(L.dayCap(null, '2026-11-10'), 60); assert.strictEqual(L.dayCap(null, '2026-11-14'), 75);
+  assert.strictEqual(L.dayCap(null, '2026-11-10'), 0); assert.strictEqual(L.dayCap(null, '2026-11-14'), 0); // no params -> 0, no hard-coded 60/75
+  assert.deepStrictEqual(L.budgetOptions(null, '2026-11-10'), []); // fail-closed: no chips without RuleParams
   assert.deepStrictEqual(L.budgetOptions(BOOT, '2026-11-10'), [30, 45, 60]);
   assert.deepStrictEqual(L.budgetOptions(BOOT, '2026-11-14'), [30, 45, 60, 75]);
   assert.deepStrictEqual(L.budgetOptions({ params: { 'time.cap.weekday': 50 } }, '2026-11-10'), [30, 45, 50]);

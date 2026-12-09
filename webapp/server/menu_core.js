@@ -15,9 +15,6 @@ var MenuCore = (function () {
     { key: 'dash.gain_max_pct', label: 'Gewichtszunahme pro Woche, Obergrenze (%)', min: -2, max: 3 },
     { key: 'dash.tolerance_pct', label: 'Toleranz für "knapp daneben" (%)', min: 0, max: 100 },
   ];
-  /** Defaults per D97 (docs/webapp/decided_rules.md: 5 sessions, +0.25-0.5 %/week gain, protein 110-152 g, tolerance 10 %); the menu_test pin test fails when either side drifts. kcal has NO default: no source states a fixed target. */
-  /** @type {Record<string, number>} */
-  var DEFAULTS = { 'dash.sessions_target': 5, 'dash.gain_min_pct': 0.25, 'dash.gain_max_pct': 0.5, 'dash.tolerance_pct': 10, 'target.protein_min_g': 110, 'target.protein_max_g': 152 };
 
   /** Plain German or English decimal -> number; blank, text, date-like or thousands-dotted ("3.000") -> null. @param {any} v @returns {number|null} */
   function parseNum(v) {
@@ -120,12 +117,8 @@ var MenuCore = (function () {
     return '';
   }
 
-  /** Numeric Config value for a key; a date, text or blank cell (German sheet locale turns "1.2" into a date) falls back to the default, or null when there is none. @param {Record<string, any>} cfg @param {string} key @returns {number|null} */
-  function cfgNum(cfg, key) {
-    var n = parseNum(cfg ? cfg[key] : undefined);
-    if (n !== null) return n;
-    return Object.prototype.hasOwnProperty.call(DEFAULTS, key) ? DEFAULTS[key] : null;
-  }
+  /** Numeric Config value for a key; blank/unparseable (German sheet locale turns "1.2" into a date) = null. NO code default: targets live only in the Config tab. @param {Record<string, any>} cfg @param {string} key @returns {number|null} */
+  function cfgNum(cfg, key) { return parseNum(cfg ? cfg[key] : undefined); }
 
   /**
    * Target/actual judgement. Inside [min,max] = ok; outside: relative distance to the NEAREST edge <= tol % = warn ("knapp daneben"), else off.
@@ -240,7 +233,7 @@ var MenuCore = (function () {
     return false;
   }
 
-  return { TARGET_KEYS: TARGET_KEYS, DEFAULTS: DEFAULTS, parseNum: parseNum, uiPrompt: uiPrompt, uiNum: uiNum, uiRun: uiRun, uiSelected: uiSelected, configUpsert: configUpsert, pairCheck: pairCheck, cfgNum: cfgNum, judge: judge,
+  return { TARGET_KEYS: TARGET_KEYS, parseNum: parseNum, uiPrompt: uiPrompt, uiNum: uiNum, uiRun: uiRun, uiSelected: uiSelected, configUpsert: configUpsert, pairCheck: pairCheck, cfgNum: cfgNum, judge: judge,
     lastFullWeek: lastFullWeek, dashboardRows: dashboardRows, startRows: startRows, startCell: startCell, startChanged: startChanged, startOwned: startOwned };
 })();
 

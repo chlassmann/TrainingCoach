@@ -1594,11 +1594,11 @@ var TcScreens = (function () {
       if (!st.einst) st.einst = { display: TS.loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null, researchBusy: false };
       var E = st.einst;
       if (E.gyms && E.gyms.view) return renderGyms(); // E-9 Wave 2: a gym sub-page (list/gym/picker/add) replaces the Einstellungen cards
-      /** draft wins over the server value (drafts survive re-render, pitfall "Eingabe geht beim Neuzeichnen verloren") @param {string} key @param {string} def @returns {string} */
-      var curVal = function (key, def) {
+      /** draft wins over the server value (drafts survive re-render, pitfall "Eingabe geht beim Neuzeichnen verloren"). No code default: unset Config key stays ''. @param {string} key @returns {string} */
+      var curVal = function (key) { // no code default: an unset Config key stays '' (never restored from a hard-coded def)
         if (E.draft && key in E.draft) return E.draft[key];
         var c = E.cfg && E.cfg[key];
-        return c && c.value !== undefined && c.value !== null && c.value !== '' ? c.value : def;
+        return c && c.value !== undefined && c.value !== null && c.value !== '' ? c.value : '';
       };
       /** @param {string} label @param {string[]} vals @param {string} cur @param {Record<string,string>} de @param {(v:string)=>void} onPick */
       var chipRow = function (label, vals, cur, de, onPick) {
@@ -1622,7 +1622,7 @@ var TcScreens = (function () {
       if (!E.cfg && !E.cfgErr) trig.push(note('Lade …'));
       else if (E.cfgErr) trig.push(note(E.cfgErr, 'var(--bad)'));
       else TS.TRIGGER_UI.forEach(function (/** @type {any} */ t) {
-        var val = curVal(t.key, t.def);
+        var val = curVal(t.key);
         if (t.kind === 'bool') {
           var on = TS.boolOf(val);
           trig.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:48px;' }, [
@@ -1639,9 +1639,9 @@ var TcScreens = (function () {
           ]));
           // set the current value on the select after build (fake DOM has no selectedIndex logic)
           var sel = trig[trig.length - 1].children[1];
-          sel.value = String(val);
+          if (val !== '') sel.value = String(val); // unset key: nothing is written until the user picks
         } else if (t.kind === 'enum') {
-          var curE = curVal(t.key, t.def);
+          var curE = curVal(t.key);
           trig.push(h('div', { style: 'margin:0 0 8px;' }, [h('div', { style: MUTED + 'margin:0 0 4px;' }, t.label),
             h('select', { style: 'min-height:44px;', disabled: !!E.saveBusy[t.key], onchange: function (/** @type {any} */ ev) { var v = ev.target.value; E.draft[t.key] = v; render(); saveConfigKey(t.key, v); } },
               t.values.map(function (/** @type {any} */ o) { return h('option', { value: o.id, selected: curE === o.id ? '' : null }, o.de); }))]));
@@ -1652,7 +1652,7 @@ var TcScreens = (function () {
             return h('label', { style: 'display:flex;align-items:center;gap:10px;min-height:48px;' }, [
               h('input', { type: 'checkbox', checked: on, 'data-scope': s.id, style: 'width:28px;height:28px;', disabled: !!E.saveBusy[t.key],
                 onchange: function (/** @type {any} */ ev) {
-                  var list = TS.scopesOf(curVal(t.key, t.def)).filter(function (/** @type {string} */ x) { return x !== s.id; });
+                  var list = TS.scopesOf(curVal(t.key)).filter(function (/** @type {string} */ x) { return x !== s.id; });
                   if (ev.target.checked) list.push(s.id);
                   list.sort(function (/** @type {string} */ a, /** @type {string} */ b) { return t.scopes.findIndex(function (/** @type {any} */ x) { return x.id === a; }) - t.scopes.findIndex(function (/** @type {any} */ x) { return x.id === b; }); });
                   var v = JSON.stringify(list);

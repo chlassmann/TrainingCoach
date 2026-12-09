@@ -20,11 +20,13 @@ test('weekOf: Fr-Do grouping boundary (Thu vs Fri)', () => {
   assert.strictEqual(T.weekOf('2026-11-27'), '2026-11-27'); // next Fr
 });
 
-test('fmtDay + capOf: German label, Mo-Fr 60 / Sa-So 75', () => {
+test('fmtDay + capOf: German label; cap from RuleParams only (no hard-coded 60/75)', () => {
   assert.strictEqual(T.fmtDay('2026-11-24'), 'Di 24. Nov');
-  assert.strictEqual(T.capOf('2026-11-23'), 60); // Mo
-  assert.strictEqual(T.capOf('2026-11-28'), 75); // Sa
-  assert.strictEqual(T.capOf('2026-11-29'), 75); // So
+  const P = { 'time.cap.weekday': 60, 'time.cap.weekend': 75 };
+  assert.strictEqual(T.capOf('2026-11-23', P), 60); // Mo
+  assert.strictEqual(T.capOf('2026-11-28', P), 75); // Sa
+  assert.strictEqual(T.capOf('2026-11-29', P), 75); // So
+  assert.strictEqual(T.capOf('2026-11-23', {}), 0); // missing params -> 0, never a fallback
 });
 
 test('groupByWeek: rows grouped and sorted by Fr-Do week then date', () => {  const g = T.groupByWeek([

@@ -488,9 +488,9 @@ const ctxPlan = { weekOf, nowIso: NOW };
   await test('E-8: display applies at once + persists via lsSet and survives re-render; Trigger saves one Config key per api_saveConfig call with baseRev; drafts survive re-render; routing editor noted as deferred', async () => {
     const TcSettings = require('../client/settings.js');
     const SettingsCore = require('../server/settings_core.js');
-    // drift: the client trigger model must match the server validator keys + defaults
+    // drift: the client trigger model must match the server validator keys; NO defaults in code (sheet-only, fail-closed)
     assert.deepStrictEqual(TcSettings.TRIGGER_UI.map((t) => t.key), Object.keys(SettingsCore.TRIGGER_KEYS));
-    for (const t of TcSettings.TRIGGER_UI) assert.strictEqual(t.def, SettingsCore.TRIGGER_KEYS[t.key].def, 'default drift on ' + t.key);
+    for (const t of TcSettings.TRIGGER_UI) { assert.ok(!('def' in t), 'no hard-coded default on ' + t.key); assert.ok(!('def' in SettingsCore.TRIGGER_KEYS[t.key]), 'no hard-coded default server-side on ' + t.key); }
     // pure display helpers
     /** @type {Record<string,string>} */ const dstore2 = {};
     const dls = { get: (/** @type {string} */ k) => (k in dstore2 ? dstore2[k] : null), set: (/** @type {string} */ k, /** @type {string} */ v) => { dstore2[k] = v; return true; } };

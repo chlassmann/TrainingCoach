@@ -454,7 +454,7 @@ test('E-9 (D137): set_log/set_add/set_skip carry equipmentId into Sets.Equipment
 test('E-10 (D152): queue op outlook_save validates days, appends/updates OutlookDays by Date + ChangeLog row, replanOffered on Training=no, opId-dedup', () => {
   const OutlookCore = require('../server/outlook_core.js');
   const day = { Date: '2026-11-28', Training: 'yes', Gym_ID: 'GYM_a', Time_Budget_Min: 45, Session_Type_Override: '', Note: 'x', Source: 'user' };
-  const octx = { ctx: { todayIso: '2026-11-27', params: {}, knownGyms: ['GYM_a'], sessionTypes: ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'], maxDays: 31 }, rows: [] };
+  const octx = { ctx: { todayIso: '2026-11-27', params: { 'time.cap.weekday': 60, 'time.cap.weekend': 75 }, knownGyms: ['GYM_a'], sessionTypes: ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'], maxDays: 31 }, rows: [] }; // params = RuleParams from the sheet
   const ctxO = { columns, schema, nowIso: NOW, outlookCore: OutlookCore, outlook: octx };
   const iDate = columns.OutlookDays.indexOf('Date');
   /** @param {string} id @param {any[]} days */

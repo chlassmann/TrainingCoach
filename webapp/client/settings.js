@@ -55,13 +55,13 @@ var TcSettings = (function () {
 
   // ---- Trigger card model (Config keys, edited via api_saveConfig; the pure validation mirrors server SettingsCore) ----
   var TRIGGER_UI = [
-    { key: 'research_enabled', kind: 'bool', label: 'Recherche (monatlich)', def: 'FALSE' },
-    { key: 'research_day', kind: 'int', label: 'Recherche am Monatstag', min: 1, max: 31, def: '1' },
-    { key: 'plan_check_scopes', kind: 'scopes', label: 'Plan-Prüfung (Umfang)', def: '["consistency","sense","rule_conformity"]', scopes: [{ id: 'consistency', de: 'Konsistenz' }, { id: 'sense', de: 'Sinn' }, { id: 'rule_conformity', de: 'Regelkonformität' }] },
-    { key: 'post_review_enabled', kind: 'bool', label: 'Nach-Einheit-Review', def: 'FALSE' },
-    { key: 'post_review_notify', kind: 'enum', label: 'Review-Benachrichtigung', def: 'banner+mail', values: [{ id: 'banner', de: 'Nur App-Banner' }, { id: 'banner+mail', de: 'Banner + E-Mail' }] }, // E-7 D141
-    { key: 'loadcheck_llm', kind: 'bool', label: 'Last-Check mit Erklärung (Warum?-Tap)', def: 'TRUE' }, // D154
-    { key: 'review_reminder', kind: 'bool', label: 'Wochenreview-Erinnerung', def: 'TRUE' }
+    { key: 'research_enabled', kind: 'bool', label: 'Recherche (monatlich)' },
+    { key: 'research_day', kind: 'int', label: 'Recherche am Monatstag', min: 1, max: 31 },
+    { key: 'plan_check_scopes', kind: 'scopes', label: 'Plan-Prüfung (Umfang)', scopes: [{ id: 'consistency', de: 'Konsistenz' }, { id: 'sense', de: 'Sinn' }, { id: 'rule_conformity', de: 'Regelkonformität' }] },
+    { key: 'post_review_enabled', kind: 'bool', label: 'Nach-Einheit-Review' },
+    { key: 'post_review_notify', kind: 'enum', label: 'Review-Benachrichtigung', values: [{ id: 'banner', de: 'Nur App-Banner' }, { id: 'banner+mail', de: 'Banner + E-Mail' }] }, // E-7 D141
+    { key: 'loadcheck_llm', kind: 'bool', label: 'Last-Check mit Erklärung (Warum?-Tap)' }, // D154
+    { key: 'review_reminder', kind: 'bool', label: 'Wochenreview-Erinnerung' }
   ];
 
   /** Server bool cell ('TRUE'/'FALSE') -> client bool. @param {any} v @returns {boolean} */

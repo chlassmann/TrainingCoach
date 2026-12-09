@@ -59,9 +59,8 @@ var OutlookCore = (function () {
     var dow = new Date(toMs(dateIso)).getUTCDay(); // 0 Sun .. 6 Sat
     var weekend = dow === 0 || dow === 6;
     var key = weekend ? 'time.cap.weekend' : 'time.cap.weekday';
-    var v = params ? params[key] : undefined;
-    var n = Number(v);
-    return isFinite(n) && n > 0 ? n : (weekend ? 75 : 60);
+    var n = Number(params ? params[key] : undefined);
+    return isFinite(n) && n > 0 ? n : 0; // RuleParams only - no hard-coded 60/75 fallback; 0 = missing
   }
 
   /** @param {any} v @returns {number} */
@@ -94,6 +93,7 @@ var OutlookCore = (function () {
       if (!/^\d+$/.test(ms)) return fail('VALIDATION', 'Minuten: nur ganze Zahlen (15 bis Cap).');
       var n = Number(ms);
       var cap = capFor(date, ctx.params);
+      if (!(cap > 0)) return fail('CONFIG_MISSING', 'RuleParams time.cap.weekday/weekend fehlt im Sheet (kein Default im Code).');
       if (n < MIN_MINUTES) return fail('VALIDATION', 'Minuten: mindestens ' + MIN_MINUTES + '.');
       if (n > cap) return fail('VALIDATION', 'Minuten: an diesem Tag maximal ' + cap + ' (harte Grenze).');
       minutes = n;

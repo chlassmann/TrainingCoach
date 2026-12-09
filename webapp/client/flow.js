@@ -61,16 +61,17 @@ var TcFlow = (function () {
     });
     return ids.map(function (id) { return { id: id, label: gymLabel(id), recent: id === String(lastGym || '').trim() }; });
   }
-  /** @param {any} boot @param {string} iso yyyy-mm-dd @returns {number} the day's hard cap in minutes (CLAUDE.md: Mo-Fr 60, Sa/So 75; params time.cap.*) */
+  /** @param {any} boot @param {string} iso yyyy-mm-dd @returns {number} the day's hard cap in minutes (params time.cap.* from the sheet; 0 = missing, no hard-coded 60/75) */
   function dayCap(boot, iso) {
     var p = (boot && boot.params) || {};
     var dow = new Date(iso + 'T12:00:00Z').getUTCDay();
     var cap = Number((dow === 0 || dow === 6) ? p['time.cap.weekend'] : p['time.cap.weekday']);
-    return cap >= 10 && cap <= 240 ? cap : ((dow === 0 || dow === 6) ? 75 : 60);
+    return cap >= 10 && cap <= 240 ? cap : 0;
   }
   /** Time chips run up to the day's cap and never above (a plan above the cap is not a valid answer). @param {any} boot @param {string} iso @returns {number[]} */
   function budgetOptions(boot, iso) {
     var cap = dayCap(boot, iso);
+    if (!(cap > 0)) return []; // no params -> no chips (fail-closed, no fallback cap)
     var out = [30, 45, 60, 75, 90].filter(function (m) { return m <= cap; });
     if (out.indexOf(cap) < 0) out.push(cap);
     return out.sort(function (a, b) { return a - b; });

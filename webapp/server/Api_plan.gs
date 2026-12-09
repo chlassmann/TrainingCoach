@@ -97,7 +97,9 @@ function ApiPlan_run_(ss, p) {
   }
   // time budget: explicit param, else the outlook row, else the weekday/weekend cap from RuleParams (CLAUDE.md: Mo-Fr 60, Sa/So 75)
   var dow = new Date(Date.parse(p.date + 'T00:00:00Z')).getUTCDay();
-  var cap = (dow === 0 || dow === 6 ? params['time.cap.weekend'] : params['time.cap.weekday']) || 60;
+  var capKey = (dow === 0 || dow === 6) ? 'time.cap.weekend' : 'time.cap.weekday';
+  var cap = Number(params[capKey]);
+  if (!(isFinite(cap) && cap > 0)) { var ce2 = new Error('RuleParams "' + capKey + '" fehlt oder ist ungültig (kein Default im Code).'); ce2.code = 'CONFIG_MISSING'; ce2.key = capKey; throw ce2; }
   var budget = Number(p.timeBudgetMin) || (outMin != null && isFinite(outMin) ? Math.min(outMin, cap) : cap);
 
   // lower-body muscle groups for the region label: Config plan.lower_muscles (sheet), strict - missing/invalid = CONFIG_MISSING, no code default
