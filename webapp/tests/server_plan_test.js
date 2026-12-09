@@ -631,8 +631,11 @@ const hzTemplates = [...elzLegs, ...oldLegs];
 /** @param {Record<string, number>} t @param {string} [week] @param {string} [type] */
 const hz = (t, week = '2026-11-06', type = 'LegsA') => Object.keys(t).map((m) => ({ Week_Start: week, Session_Type: type, Muscle: m, Target_Sets: t[m], Notes: '' }));
 const anchorEx = exercises.map((e) => ({ ...e, Is_Anchor: e.Exercise_ID === 'EX_back_squat' || e.Exercise_ID === 'EX_barbell_rdl' }));
-// D175: the default horizon also plans a Pull session of the same week, so the LegsA session under test is NOT the last of the week
-const hzIn = (/** @type {Record<string, any>} */ over) => input({ date: '2026-11-08', gymId: 'GYM_elz', sessionType: 'LegsA', templates: hzTemplates, exercises: anchorEx, horizon: [...hz({ Quads: 5, Hamstrings: 4, Calves: 2, 'Side Delts': 2 }), ...hz({ Back: 12 }, '2026-11-06', 'Pull')], ...over });
+// D175/D176: the default horizon plans the whole week (LegsA today + Pull + FullBody), so every core group is covered by the
+// week's plan and the LegsA session under test is NOT the last of the week and needs no gap fill
+const hzIn = (/** @type {Record<string, any>} */ over) => input({ date: '2026-11-08', gymId: 'GYM_elz', sessionType: 'LegsA', templates: hzTemplates, exercises: anchorEx,
+  horizon: [...hz({ Quads: 5, Hamstrings: 4, Calves: 2, 'Side Delts': 2 }), ...hz({ Back: 12 }, '2026-11-06', 'Pull'),
+    ...hz({ Chest: 12, Biceps: 12, Triceps: 12, 'Rear Delts': 12, Glutes: 12, Quads: 7, Hamstrings: 8, Calves: 6, 'Side Delts': 10 }, '2026-11-06', 'FullBody')], ...over });
 const vol = (/** @type {any} */ r) => r.weekAfter;
 
 test('horizon: sets follow the weekly targets (raised and lowered), source is horizon', () => {
@@ -671,8 +674,9 @@ test('horizon: variety changes at most one accessory per session and week to wee
   for (let w = 0; w < 10; w++) {
     const week = new Date(Date.UTC(2026, 10, 6) + w * 7 * 864e5).toISOString().slice(0, 10);
     const date = new Date(Date.UTC(2026, 10, 8) + w * 7 * 864e5).toISOString().slice(0, 10);
-    // D175: a Pull session of the same week is planned too, so the LegsA session under test is not the last of the week
-    const r = PlanCore.planDay(hzIn({ date, horizon: [...hz({ Quads: 3, Hamstrings: 6, Glutes: 6, Calves: 3, 'Side Delts': 3 }, week), ...hz({ Back: 12 }, week, 'Pull')] }), params);
+    // D175/D176: Pull + FullBody of the same week are planned too and cover the rest, so the LegsA session under test is not last and needs no gap fill
+    const r = PlanCore.planDay(hzIn({ date, horizon: [...hz({ Quads: 3, Hamstrings: 6, Glutes: 6, Calves: 3, 'Side Delts': 3 }, week), ...hz({ Back: 12 }, week, 'Pull'),
+      ...hz({ Chest: 12, Biceps: 12, Triceps: 12, 'Rear Delts': 12, Quads: 9, Hamstrings: 6, Glutes: 6, Calves: 5, 'Side Delts': 9 }, week, 'FullBody')] }), params);
     assert.strictEqual(r.source, 'horizon');
     const ids = flat(r.plan).map((x) => x.exerciseId);
     assert.ok(ids.includes('EX_back_squat') && ids.includes('EX_barbell_rdl'), 'anchors stay: ' + ids);
@@ -889,11 +893,12 @@ test('D175 last session without horizon rows: the plan itself is extended to the
   assert.ok(r.warnings.some((w) => w.code === 'horizon_unfillable'), 'muscles the session pool cannot cover are reported, not silently dropped: ' + JSON.stringify(r.warnings));
 });
 
-test('D175 gap fill respects the weekly caps (calves cap 8: logged 6 + fill clamped to 2)', () => {
+test('D176 gap fill respects the weekly caps (calves cap 8: logged 6, fill may add at most 2, an oversized horizon target is clamped)', () => {
   const weekRows = [...d175WeekRows, ...['Push', 'Upper', 'FullBody'].flatMap((t) => Array.from({ length: 4 }, (_, i) => ({ Date: '2026-11-08', Exercise_ID: 'EX_bench_press', Session_Type: t, Role: 'work', Set_No: i }))),
     ...Array.from({ length: 6 }, (_, i) => ({ Date: '2026-11-09', Exercise_ID: 'EX_calf_raise', Session_Type: 'Pull', Role: 'work', Set_No: i }))];
-  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'LegsA', templates: D175_TEMPLATES, weekRows, horizon: undefined }), params);
-  assert.strictEqual(r.source, 'gapfill');
+  const horizon = hz({ Calves: 9 }, '2026-11-06', 'LegsA'); // own target 9 > room (cap 8 - logged 6) -> clamped to 2
+  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'LegsA', templates: D175_TEMPLATES, weekRows, horizon }), params);
+  assert.strictEqual(r.source, 'horizon');
   assert.ok(r.weekAfter.Calves <= 8 + 1e-9, 'Calves ' + r.weekAfter.Calves + ' within the weekly cap 8');
   assert.ok(r.warnings.some((w) => w.code === 'horizon_clamped' && /Calves/.test(w.msg)), 'clamp is reported: ' + JSON.stringify(r.warnings));
 });
@@ -904,4 +909,39 @@ test('D175 gap fill is deterministic (bootstrap, preload and re-plan agree)', ()
   const b = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'LegsA', templates: D175_TEMPLATES, weekRows, horizon: undefined }), params);
   assert.strictEqual(JSON.stringify(a), JSON.stringify(b));
 });
+// ---- D176: before EVERY session the outlook plan of the remaining week is checked (input.weekPlan) ----
+
+test('D176 outlook: later planned sessions whose horizon targets cover a gap prevent the fill', () => {
+  const weekPlan = [{ date: '2026-11-10', type: 'LegsA' }, { date: '2026-11-11', type: 'LegsA' }, { date: '2026-11-12', type: 'FullBody' }];
+  // the two later days reserve 11 + 11 Quads sets (reserve is capped per session at the session cap), so today must not fill Quads
+  const horizon = [...hz({ Quads: 11 }, '2026-11-06', 'LegsA'), ...hz({ Quads: 11 }, '2026-11-06', 'FullBody')];
+  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'LegsA', templates: D175_TEMPLATES, weekRows: [], horizon, weekPlan }), params);
+  assert.ok(r.weekAfter.Quads <= 6, 'Quads stays at template level (later days cover it); weekAfter: ' + JSON.stringify(r.weekAfter));
+  assert.ok(!r.warnings.some((w) => w.code === 'week_gap_fill' && /Quads/.test(w.msg)), 'no Quads fill: ' + JSON.stringify(r.warnings));
+});
+
+test('D176 outlook: a later planned session without horizon rows still counts via its template coverage', () => {
+  const withLater = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'LegsA', templates: D175_TEMPLATES, weekRows: [], horizon: undefined,
+    weekPlan: [{ date: '2026-11-10', type: 'LegsA' }, { date: '2026-11-12', type: 'LegsA' }] }), params);
+  const lastOnly = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'LegsA', templates: D175_TEMPLATES, weekRows: [], horizon: undefined,
+    weekPlan: [{ date: '2026-11-10', type: 'LegsA' }] }), params);
+  assert.ok(withLater.weekAfter.Quads <= 6, 'later LegsA template covers Quads 6 -> today fills only the rest; ' + JSON.stringify(withLater.weekAfter));
+  assert.ok(lastOnly.weekAfter.Quads > withLater.weekAfter.Quads, 'without the later day today fills more: ' + JSON.stringify(lastOnly.weekAfter));
+  assert.ok(lastOnly.warnings.some((w) => w.code === 'week_gap_fill'), 'last-only fills: ' + JSON.stringify(lastOnly.warnings));
+});
+
+test('D176 outlook: no later training day in the outlook -> today IS the last session (gap-closing pick fires)', () => {
+  // horizon still plans more types of the week, but the outlook says nothing after today
+  const horizon = [...hz({ Quads: 12 }, '2026-11-06', 'LegsA'), ...hz({ Chest: 12 }, '2026-11-06', 'Push')];
+  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: undefined, templates: D175_TEMPLATES, weekRows: [], horizon,
+    weekPlan: [{ date: '2026-11-10', type: 'LegsA' }] }), params);
+  assert.ok(r.warnings.some((w) => w.code === 'week_gap_close'), 'outlook decides last session: ' + JSON.stringify(r.warnings));
+  assert.strictEqual(r.plan.sessionType, 'Lower A');
+});
+
+test('Api_plan.gs passes the week outlook plan to PlanCore (weekPlan = split days overlaid with OutlookDays)', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../server/Api_plan.gs'), 'utf8');
+  assert.ok(/weekPlan: weekPlan/.test(src) && /horizonDays\(/.test(src) && /applyToDays\(/.test(src) && /Api_cycleSplit_\(/.test(src), 'weekPlan built from Cycle.split_json + OutlookDays');
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
