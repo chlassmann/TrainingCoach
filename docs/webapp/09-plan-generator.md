@@ -42,6 +42,14 @@ The app plans the week so that every core muscle group reaches `corridor.target.
 - Fixed type (split/outlook) on the last session: a `session:<key>` proposal offers the switch when another unit covers the gaps strictly better; applied only when its id is in `accepted`.
 - Content: on the last session the horizon targets are raised to the residual week gaps (targetMin - logged - reserve of the other not-yet-logged sessions - own target). No HorizonTargets rows for the session -> targets synthesized from the gaps (`source:'gapfill'`, warning `week_gap_fill`). Fills run through the existing clamps (week cap / corridor, session cap, max 5 sets, top-set floor 2) and the time-fit proposals; nothing is cut silently.
 
+### Outlook-aware rest-of-week check (D176)
+
+`input.weekPlan` = the week's outlook plan (`[{date,type,...}]`, split days overlaid with OutlookDays, built in `Api_plan.gs`); before EVERY session the remaining week is checked:
+
+- The outlook decides whether today is the last session of the week (no planned training day after today).
+- A gap is filled by the current session only when the later planned sessions cannot cover it: open gap (corridor target capped at the group's week cap, minus logged) - reserve (horizon targets of the other not-yet-logged sessions) - template coverage of later planned sessions without horizon rows - own horizon target. On the last session reserve/cover are zero, so the D175 behavior is unchanged; fill runs only when the rest of the week is known or today is last.
+- Same clamps and time-fit proposals as above; warning `week_gap_fill` says whether it is the last session or the rest of the week does not cover the gap.
+
 ## Server adapter (`server/Api_plan.gs`, untestable I/O)
 `api_planDay(params)` reads tabs through `Api_ss_`, calls `PlanCore.planDay`; `api_bootstrap` fills `session` with the base plan for today (no proposals applied). Owner guard like the other endpoints. Failure -> envelope `retryable`.
 

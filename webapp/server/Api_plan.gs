@@ -73,12 +73,26 @@ function ApiPlan_run_(ss, p) {
   // E-10 (D139): the outlook day row is the default for gym/minutes/session type; an explicit client param (per-session override) wins.
   // Training=no -> no session that day (the plan comes back empty with the noTraining flag, not as an error).
   var outRow = null;
+  var outRows = [];
   var shOut = ss.getSheetByName('OutlookDays');
   if (shOut) {
-    ApiJobs_readTable_(shOut, Math.max(shOut.getLastRow(), 1)).rows.forEach(function (r) {
+    outRows = ApiJobs_readTable_(shOut, Math.max(shOut.getLastRow(), 1)).rows;
+    outRows.forEach(function (r) {
       try { if (Rules.isoDateCell(r.Date, fmt) === p.date) outRow = r; } catch (e) { /* unparseable date row: skipped, never aborts the plan */ }
     });
   }
+  // D176: the whole outlook plan of the current week (split days overlaid with OutlookDays, like the horizon_update job),
+  // so PlanCore checks before every session what the remaining week still covers; fail-soft, the planner falls back without it
+  var weekPlan = null;
+  try {
+    var split = Api_cycleSplit_(ss) || {};
+    var days = ReviewCore.horizonDays(weekStart, 7, split);
+    if (outRows.length) {
+      outRows.forEach(function (r) { try { r.Date = Rules.isoDateCell(r.Date, fmt); } catch (e) { r.Date = ''; } });
+      days = OutlookCore.applyToDays(days, outRows).days;
+    }
+    weekPlan = days.map(function (d) { return { date: d.date, type: d.type, gymId: d.gymId || '', minutes: d.minutes }; });
+  } catch (e) { weekPlan = null; }
   if (outRow && String(outRow.Training).toLowerCase() === 'no') {
     return { plan: { date: p.date, sessionType: '', exercises: [], noTraining: true }, ok: true, proposals: [], estMin: 0, warnings: [{ code: 'outlook_no_training', msg: 'Ausblick: kein Training am ' + p.date + '.' }], gymId: '', timeBudgetMin: 0 };
   }
@@ -117,7 +131,7 @@ function ApiPlan_run_(ss, p) {
     exercises: pin.exercises, exerciseMuscle: pin.exerciseMuscle,
     gymEquipment: pin.gymEquipment, gyms: pin.gyms, prefs: objs(opt('Preferences', 200)),
     coreGroups: ApiScreens_muscleGroups_(ss).filter(function (g) { return g.Core === true || String(g.Core).toUpperCase() === 'TRUE'; }).map(function (g) { return g.Muscle; }),
-    weekRows: weekRows, accepted: Array.isArray(p.accepted) ? p.accepted : [],
+    weekRows: weekRows, accepted: Array.isArray(p.accepted) ? p.accepted : [], weekPlan: weekPlan,
     rules: { estimateMinutes: Rules.estimateMinutes, volumeWeek: Rules.volumeWeek, validatePlan: Rules.validatePlan, weekOf: Rules.weekOf }
   };
   var res = PlanCore.planDay(input, params);
