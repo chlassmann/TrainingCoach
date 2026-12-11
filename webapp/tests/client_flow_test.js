@@ -458,7 +458,7 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     assert.strictEqual(w.calls.filter((x) => x.fn === 'api_nlInput').length, 1);
     assert.strictEqual(w.calls.filter((x) => x.fn === 'api_decideProposal').length, 0, 'never decide after safety');
   }]);
-  queue.push(['E-2.2 flow glue: RULE_CONFLICT shows the conflict text; a clarifying question replaces the buttons', async () => {
+  queue.push(['E-2.2 flow glue: RULE_CONFLICT shows the conflict text; a clarifying question keeps Ändern/Verwerfen (closable)', async () => {
     const w = wire({ nlEnv: { ok: false, err: { code: 'RULE_CONFLICT', msg: 'Verletzt harte Regel PR_003' } } });
     w.flow.start(); tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Absenden'); await tick();
     assert.ok(textOf(nlSheet(w)).includes('Verletzt harte Regel PR_003'), 'conflict text missing');
@@ -466,7 +466,9 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     w2.flow.start(); tap(w2.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w2, 'Bizeps und Waden?'); tap(nlSheet(w2), 'Absenden'); await tick();
     const s2 = nlSheet(w2);
     assert.ok(textOf(s2).includes('Meintest du heute oder morgen?'), 'question missing');
-    assert.ok(!buttons(s2).some((b) => textOf(b) === 'Übernehmen'), 'question replaces the buttons');
+    assert.ok(!buttons(s2).some((b) => textOf(b) === 'Übernehmen'), 'question replaces Übernehmen');
+    assert.ok(buttons(s2).some((b) => textOf(b) === 'Verwerfen') && buttons(s2).some((b) => textOf(b) === 'Ändern'), 'question keeps Ändern/Verwerfen so the sheet stays closable');
+    assert.strictEqual(findTag(s2, 'ol'), null, 'question renders no diff list (the list line IS the question: no duplicate)');
   }]);
   queue.push(['E-2.2 flow glue: without proposalId Übernehmen shows the Plan-Refresh note and never calls decideProposal; Ändern keeps the text; Verwerfen clears it', async () => {
     const w = wire({ nlEnv: { ok: true, data: { class: 'session_edit', diff: ['Heute: Bankdrücken → Schrägbank'], proposalId: '' } } });
