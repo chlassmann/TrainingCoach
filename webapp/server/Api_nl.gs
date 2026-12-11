@@ -205,7 +205,7 @@ function api_nlInput(opId, text, context) {
         Payload_Json: JSON.stringify({
           class: cls.class, before: cls.before || '', after: cls.after || '',
           scope: cls.class === 'rule_preference' ? 'preference' : 'session',
-          rule: cls.rule !== undefined ? cls.rule : null,
+          rule: res.rule !== undefined ? res.rule : (cls.rule !== undefined ? cls.rule : null), // validated rule (NlCore.handleInput), never the raw gateway object: applyPreference re-validates at accept time
           supersedes: res.supersede ? res.supersede.supersedes : [],
           downgraded: !!res.downgraded, flag: res.flag || ''
         }),
