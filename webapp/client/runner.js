@@ -803,7 +803,7 @@ var TcRunner = (function () {
   }
   /**
    * Result area of the Anweisung sheet (pure). Safety and errors get a message only; a success gets the class chip + the
-   * German diff lines; a clarifying question replaces the buttons (spec E-2.2 step 5).
+   * German diff lines; a clarifying question replaces Übernehmen, but Ändern/Verwerfen stay (the sheet must always be closable).
    * @param {{busy:boolean, res:any, err:string, safety:string}|null} nl @returns {string}
    */
   function nlResultHtml(nl) {
@@ -815,7 +815,7 @@ var TcRunner = (function () {
     if (!r) return '';
     var h = '<div id="tcr-nlres"><div class="nlrow"><span class="badge" id="tcr-nlchip">' + esc(nlClassDe(r.class)) + '</span></div>' +
       '<ol class="plist">' + (r.diff || []).map(function (/** @type {any} */ l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ol>';
-    if (r.question) return h + '<div class="note cal" id="tcr-nlquestion">' + esc(r.question) + '</div></div>';
+    if (r.question) return h + '<div class="note cal" id="tcr-nlquestion">' + esc(r.question) + '</div><div class="acts"><button data-act="nledit">Ändern</button><button data-act="nldiscard">Verwerfen</button></div></div>'; // question replaces Übernehmen only: Ändern/Verwerfen keep the sheet closable
     return h + '<div class="acts"><button class="ok" data-act="nlaccept">Übernehmen</button><button data-act="nledit">Ändern</button><button data-act="nldiscard">Verwerfen</button></div></div>';
   }
   /**

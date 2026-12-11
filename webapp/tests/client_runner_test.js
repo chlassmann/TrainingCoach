@@ -1158,7 +1158,7 @@ asyncTests.push((async () => {
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 })());
 asyncTests.push((async () => {
-  const name = 'E-2.2 glue: success renders class chip + German diff + Übernehmen/Ändern/Verwerfen; a question replaces the buttons';
+  const name = 'E-2.2 glue: success renders class chip + German diff + Übernehmen/Ändern/Verwerfen; a question keeps Ändern/Verwerfen (closable)';
   try {
     const g = nlGlue(NL_OK_RULE);
     g.click('nlopen'); g.type('tcr-nltext', NL_TXT); g.click('nlsend'); await nlTick();
@@ -1169,7 +1169,8 @@ asyncTests.push((async () => {
     const g2 = nlGlue({ ok: true, data: { class: 'question', diff: ['Rückfrage'], question: 'Meintest du heute oder morgen?' } });
     g2.click('nlopen'); g2.type('tcr-nltext', 'Bizeps und Waden?'); g2.click('nlsend'); await nlTick();
     assert.ok(g2.html().includes('Meintest du heute oder morgen?'), 'question missing');
-    assert.ok(!g2.html().includes('data-act="nlaccept"'), 'question replaces the buttons');
+    assert.ok(!g2.html().includes('data-act="nlaccept"'), 'question replaces Übernehmen');
+    assert.ok(g2.html().includes('data-act="nldiscard"') && g2.html().includes('data-act="nledit"'), 'question keeps Ändern/Verwerfen so the sheet stays closable');
     // "Ändern" keeps the text in the field for editing and offers Senden again
     const g3 = nlGlue(NL_OK_RULE);
     g3.click('nlopen'); g3.type('tcr-nltext', NL_TXT); g3.click('nlsend'); await nlTick();

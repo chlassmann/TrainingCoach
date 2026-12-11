@@ -380,7 +380,11 @@ var TcFlow = (function () {
       nlRes.appendChild(h('div', null, [h('div', { class: 'nlrow' }, [h('span', { class: 'badge', id: 'flow-nlchip' }, nlLogic().nlClassDe(r.class))]),
         h('ol', { class: 'plist' }, (r.diff || []).map(function (/** @type {any} */ l) { return h('li', null, String(l)); }))]));
       if (uiNl.note) nlRes.appendChild(h('div', { class: 'note', id: 'flow-nlnote' }, uiNl.note));
-      if (r.question) { nlRes.appendChild(h('div', { class: 'note', id: 'flow-nlquestion' }, r.question)); return; } // one clarifying question replaces the buttons
+      if (r.question) { // one clarifying question replaces Übernehmen; Ändern/Verwerfen keep the sheet closable
+        nlRes.appendChild(h('div', { class: 'note', id: 'flow-nlquestion' }, r.question));
+        nlRes.appendChild(h('div', { class: 'acts' }, [h('button', { type: 'button', onclick: function () { nlEdit(); } }, 'Ändern'), h('button', { type: 'button', onclick: function () { nlDiscard(); } }, 'Verwerfen')]));
+        return;
+      }
       nlRes.appendChild(h('div', { class: 'acts' }, [
         h('button', { type: 'button', class: 'ok', onclick: function () { nlAccept(); } }, 'Übernehmen'),
         h('button', { type: 'button', onclick: function () { nlEdit(); } }, 'Ändern'),
