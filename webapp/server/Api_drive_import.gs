@@ -79,6 +79,12 @@ function ApiDriveImport_run_(daysBack) {
 
 // ---------- editor entries (the user runs them; the editor shows no return values, read the execution log) ----------
 
+/** Historical backfill, runnable from the editor dropdown (functions WITH parameters are not listed there): imports the last 40 days once. */
+function ApiDriveImport_backfill_() {
+  var s = ApiDriveImport_run_(40);
+  console.log('ApiDriveImport_backfill_: ' + JSON.stringify({ files: s.files, ops: s.ops, error: s.error || '' }));
+}
+
 /** Installs the daily trigger once (idempotent: removes an existing ApiDriveImport_run_ trigger first). 06:00 local, after the Health Sync morning export. */
 function ApiDriveImport_installTrigger_() {
   ApiDriveImport_removeTrigger_();
