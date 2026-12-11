@@ -244,9 +244,13 @@ var NlCore = (function () {
       if (!vr.ok) { result.ok = false; result.err = vr.err; result.conflicts = vr.conflicts; return result; }
       var newRule = Object.assign({}, vr.rule, cls.rule && cls.rule.Rule_ID ? { Rule_ID: cls.rule.Rule_ID } : {});
       var sp = supersedePlan(oldRules, newRule);
+      /* the stored rule must satisfy ProposalCore.applyPreference at accept time: Text_DE never empty (fall back to the German
+         diff line) and Supersedes from the supersede plan, so accept really deactivates the replaced rule */
+      if (!newRule.Text_DE) newRule.Text_DE = safeText(cls.after || (cls.diff && cls.diff[0]) || '', 300);
+      newRule.Supersedes = sp.supersedes[0] || '';
       /** @type {any} */ var oldMatch = null;
       oldRules.forEach(function (/** @type {any} */ r) { if (r && sp.supersedes.indexOf(String(r.Rule_ID || '')) >= 0 && !oldMatch) oldMatch = r; });
-      result.rule = vr.rule;
+      result.rule = newRule;
       if (vr.downgraded) { result.downgraded = true; result.flag = vr.flag; }
       result.supersede = sp;
       result.diff = buildDiffDe(cls, { after: cls.after || '', supersedesId: sp.supersedes[0] || '', supersedesText: oldMatch ? String(oldMatch.Text_DE || '') : '' });

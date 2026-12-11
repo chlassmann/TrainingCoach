@@ -6,6 +6,7 @@
 const assert = require('assert');
 
 const NlCore = require('../server/nl_core.js');
+const ProposalCore = require('../server/proposal_core.js');
 
 let failed = 0;
 /** @param {string} name @param {() => void} fn */
@@ -172,6 +173,24 @@ test('validateClassification: Schema-Check gegen das Gateway-Output', () => {
   assert.strictEqual(NlCore.validateClassification({ class: 'session_edit', confidence: 2, diff: ['x'] }).ok, false);
   assert.strictEqual(NlCore.validateClassification({ class: 'session_edit', confidence: 0.5, diff: [] }).ok, false);
   assert.strictEqual(NlCore.validateClassification('kein json').ok, false);
+});
+
+test('Regression (user report): rule_preference with out-of-enum Scope_Type / empty Text_DE is stored VALIDATED, so decideProposal accept works', () => {
+  // gateway answer like the live AG-10 for "Erste dauerhaft Bizepsmaschine ... fuer gym 100": Scope_Type 'gym' is not in the TAB-03 enum, Text_DE empty
+  const raw = { class: 'rule_preference', confidence: 0.9, diff: ['Neue Regel: Erste dauerhaft Bizepsmaschine mit gym80 Bizepsmaschine f\u00fcr gym 100'], after: 'Erste dauerhaft Bizepsmaschine mit gym80 Bizepsmaschine f\u00fcr gym 100',
+    rule: { Priority: 'soft', Scope_Type: 'gym', Scope_Value: 'GYM_gym100', Rule_Type: 'require', Rule_Json: { requires: 'gym80 Bizepsmaschine' }, Text_DE: '' } };
+  const g = fakeGateway({ 'bizepsmaschine gym': raw });
+  const r = NlCore.handleInput({ text: 'bizepsmaschine gym', keywords: KW, oldRules: OLD_RULES }, { gateway: g.gw });
+  assert.strictEqual(r.ok, true);
+  assert.ok(r.rule, 'validated rule present');
+  assert.ok(NlCore.SCOPE_TYPES.indexOf(r.rule.Scope_Type) >= 0, 'stored Scope_Type is in the enum (downgraded to note/global)');
+  assert.ok(r.rule.Text_DE, 'stored Text_DE falls back to the German diff line, never empty');
+  // Api_nl.gs stores res.rule (not the raw gateway object) -> ProposalCore.decide accept must succeed
+  const row = { Proposal_ID: 'PR_NL_op1', Kind: 'preference', Status: 'pending', Rev: 1, Payload_Json: JSON.stringify({ rule: r.rule }), Validation_Json: '{"passed":true}' };
+  const ctx = { changeLog: [], preferences: OLD_RULES.map((x) => Object.assign({ Active: 'TRUE', Source: 'user', Supersedes: '', Rule_Json: JSON.stringify(x.Rule_Json) }, x)), newId: (pfx) => pfx + '_1' };
+  const d = ProposalCore.decide(row, { decision: 'accept', baseRev: 1, nowIso: '2026-12-11T22:08:00.000Z' }, ctx);
+  assert.ok(d.ok, 'accept works on the stored rule: ' + JSON.stringify(d.err || {}));
+  assert.strictEqual(d.writes.length, 1);
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
