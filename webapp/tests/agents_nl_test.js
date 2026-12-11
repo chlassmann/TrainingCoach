@@ -265,6 +265,14 @@ test('idempotent by opId: a second identical call returns the same proposalId, n
   assert.strictEqual(h.rows('OpsDedup').length, 1);
 });
 
+test('live AG-10 tolerance: class question WITHOUT a question field falls back to diff[0] as the Rückfrage (no SCHEMA_FAIL)', () => {
+  const h = harness(fakeLlm({ 'Etwas unklar': { class: 'question', confidence: 0.6, diff: ['Meintest du heute oder morgen?'] } }));
+  const r = h.nl('op-mmmmmmmmmm', 'Etwas unklar', CTX);
+  assert.strictEqual(r.ok, true, JSON.stringify(r));
+  assert.strictEqual(r.data.class, 'question');
+  assert.strictEqual(r.data.question, 'Meintest du heute oder morgen?', 'diff[0] becomes the Rückfrage');
+  assert.strictEqual(r.data.proposalId, '', 'a question stores no proposal');
+});
 test('max 1 clarifying question: class question returns the question and stores no proposal; a question on another class is rejected', () => {
   const h = harness(fakeLlm({
     'Was genau meinst du?': { class: 'question', confidence: 0.4, diff: ['Rückfrage'], question: 'Meintest du heute oder morgen?' },
