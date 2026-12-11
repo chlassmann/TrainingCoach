@@ -90,7 +90,9 @@ var NlCore = (function () {
 
   /**
    * Schema check of the gateway output against NL_SCHEMA (prompt-injection guard: anything the model writes outside
-   * the schema is rejected; diff/question are additionally passed through safeText). Optional pass-through extras
+   * the schema is rejected, except one tolerated case: class question without a question field falls back to the first
+   * diff line (the live model regularly puts its Rückfrage there; D29 stays intact — only the model's own text is shown).
+   * diff/question are additionally passed through safeText). Optional pass-through extras
    * `rule` / `before` / `after` (object/string, sanitized) carry the structured payload the caller validates next.
    * @param {any} raw (JSON string or object) @returns {{ok:true, value:{class:string, confidence:number, question:string, diff:string[], rule?:any, before?:string, after?:string}}|{ok:false, err:{code:string, msg:string}}}
    */
@@ -105,7 +107,7 @@ var NlCore = (function () {
     /** @type {string[]} */ var diff = [];
     for (var i = 0; i < o.diff.length; i++) { if (typeof o.diff[i] !== 'string' || !o.diff[i].trim()) return { ok: false, err: { code: 'SCHEMA', msg: 'diff-Eintrag ungültig.' } }; diff.push(safeText(o.diff[i])); }
     var question = o.question == null ? '' : safeText(o.question);
-    if (o.class === 'question' && !question) return { ok: false, err: { code: 'SCHEMA', msg: 'Klasse question braucht eine Rückfrage.' } };
+    if (o.class === 'question' && !question) question = diff[0]; // live AG-10 often puts the Rückfrage into diff instead of question: fall back to the model's own first line (still no guessing, D29)
     if (o.class !== 'question' && question) return { ok: false, err: { code: 'SCHEMA', msg: 'Rückfrage nur bei Klasse question.' } };
     /** @type {any} */ var value = { class: o.class, confidence: c, question: question, diff: diff };
     if (o.rule !== undefined) { if (!o.rule || typeof o.rule !== 'object') return { ok: false, err: { code: 'SCHEMA', msg: 'rule ungültig.' } }; value.rule = o.rule; }
