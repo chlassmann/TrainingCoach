@@ -187,8 +187,8 @@ test('Regression (user report): rule_preference with out-of-enum Scope_Type / em
   assert.ok(r.rule.Text_DE, 'stored Text_DE falls back to the German diff line, never empty');
   // Api_nl.gs stores res.rule (not the raw gateway object) -> ProposalCore.decide accept must succeed
   const row = { Proposal_ID: 'PR_NL_op1', Kind: 'preference', Status: 'pending', Rev: 1, Payload_Json: JSON.stringify({ rule: r.rule }), Validation_Json: '{"passed":true}' };
-  const ctx = { changeLog: [], preferences: OLD_RULES.map((x) => Object.assign({ Active: 'TRUE', Source: 'user', Supersedes: '', Rule_Json: JSON.stringify(x.Rule_Json) }, x)), newId: (pfx) => pfx + '_1' };
-  const d = ProposalCore.decide(row, { decision: 'accept', baseRev: 1, nowIso: '2026-12-11T22:08:00.000Z' }, ctx);
+  const ctx = { changeLog: [], preferences: OLD_RULES.map((x) => Object.assign({ Active: 'TRUE', Source: 'user', Supersedes: '', Rule_Json: JSON.stringify(x.Rule_Json) }, x)), newId: (/** @type {string} */ pfx) => pfx + '_1' };
+  const d = /** @type {any} */ (ProposalCore.decide(row, { decision: 'accept', baseRev: 1, nowIso: '2026-12-11T22:08:00.000Z' }, ctx));
   assert.ok(d.ok, 'accept works on the stored rule: ' + JSON.stringify(d.err || {}));
   assert.strictEqual(d.writes.length, 1);
 });
