@@ -752,8 +752,17 @@ var TcRunner = (function () {
 
   // ---------- E-2.2 client: "Anweisung" bottom sheet (D130/D147, docs/webapp/specs/E-2.2-nl-input.md) ----------
 
-  var NL_BUDGET_MS = 8000; // client gives up at 8 s (05 3.5 / SYNC_TOTAL_MS; the server AG-10 call has maxTotalMs 6 s plus Apps-Script overhead — a 6 s client race timed out first)
+  var NL_BUDGET_MS_DEFAULT = 8000; // fallback (05 3.5 / SYNC_TOTAL_MS); the live budget comes from bootstrap.nlBudgetMs = Config nl_budget_ms + 2 s overhead
   var NL_UNAVAILABLE = 'Gerade nicht verfügbar, später erneut';
+  /**
+   * Client budget for one api_nlInput call (pure): bootstrap.nlBudgetMs (Config nl_budget_ms + Apps-Script overhead, served by
+   * api_bootstrap) when plausible, else the 8 s fallback. Configurable so a slow proxy needs no client redeploy.
+   * @param {any} boot bootstrap data or null @returns {number}
+   */
+  function nlBudgetMs(boot) {
+    var v = boot && Number(boot.nlBudgetMs);
+    return isFinite(v) && v >= 1000 && v <= 60000 ? v : NL_BUDGET_MS_DEFAULT;
+  }
   /** class -> German chip label (spec E-2.2 step 3: Plan / Kombination / Regel / Frage). */
   var NL_CLASS_DE = { rule_preference: 'Regel', session_edit: 'Plan', combination: 'Kombination', question: 'Frage', safety: 'Sicherheit' };
   /** @param {string} cls @returns {string} */
@@ -768,9 +777,10 @@ var TcRunner = (function () {
   /** @param {string} sessionId @param {number} n @param {()=>number} random @returns {string} opId, 8-64 chars, generated once per attempt (server idempotency key) */
   function nlOpId(sessionId, n, random) { return 'nl-' + String(sessionId) + '-' + n + '-' + rid(random, 6); }
   /**
-   * Maps the api_nlInput envelope to a sheet state (pure). TIMEOUT/SCHEMA_FAIL/LOCK_BUSY/network -> the "later again"
-   * message, the typed text is kept (no local guess, D29); RULE_CONFLICT -> the conflict text; safety -> the safety
-   * message (the caller never issues a further call on safety).
+   * Maps the api_nlInput envelope to a sheet state (pure). TIMEOUT/network -> the generic "later again" message; every
+   * other code is shown with its code so NO_ROUTE/REJECTED/SCHEMA_FAIL/LOCK_BUSY are diagnosable in the UI. The typed
+   * text is kept either way (no local guess, D29); RULE_CONFLICT -> the conflict text; safety -> the safety message
+   * (the caller never issues a further call on safety).
    * @param {any} env @returns {{kind:'ok', res:{class:string, diff:string[], proposalId:string, question:string, duplicate:boolean, opId?:string}}|{kind:'err', code:string, msg:string}|{kind:'safety', msg:string}}
    */
   function nlHandleEnv(env) {
@@ -786,7 +796,10 @@ var TcRunner = (function () {
     var msg = env.err && env.err.msg ? String(env.err.msg) : '';
     if (code === 'RULE_CONFLICT') return { kind: 'err', code: code, msg: msg || 'Regel-Konflikt: die Anweisung kollidiert mit einer aktiven Regel.' };
     if (code === 'VALIDATION') return { kind: 'err', code: code, msg: msg || 'Eingabe ungültig.' };
-    return { kind: 'err', code: code || 'TIMEOUT', msg: NL_UNAVAILABLE };
+    if (!code || code === 'TIMEOUT') return { kind: 'err', code: code || 'TIMEOUT', msg: NL_UNAVAILABLE }; // real timeouts stay generic (retry later)
+    var m = msg || NL_UNAVAILABLE; // every other code is shown as-is so NO_ROUTE/REJECTED/LOCK_BUSY are diagnosable in the UI
+    if (m.indexOf(code) < 0) m += ' [' + code + ']';
+    return { kind: 'err', code: code, msg: m };
   }
   /**
    * Result area of the Anweisung sheet (pure). Safety and errors get a message only; a success gets the class chip + the
@@ -1622,7 +1635,7 @@ var TcRunner = (function () {
       ui.nl = { busy: true, opId: opId, res: null, err: '', safety: '' };
       render();
       var timedOut = false;
-      var budget = new Promise(function (res) { var t = setTimeout(function () { timedOut = true; res(null); }, NL_BUDGET_MS); if (t && /** @type {any} */ (t).unref) /** @type {any} */ (t).unref(); });
+      var budget = new Promise(function (res) { var t = setTimeout(function () { timedOut = true; res(null); }, nlBudgetMs(ctx.bootstrap && ctx.bootstrap())); if (t && /** @type {any} */ (t).unref) /** @type {any} */ (t).unref(); });
       Promise.race([Promise.resolve(ctx.call('api_nlInput', opId, text, context)).catch(function () { return null; }), budget]).then(function (env) {
         var h = nlHandleEnv(timedOut ? null : env);
         var cur = ui.nl || { busy: false, res: null, err: '', safety: '' };
@@ -1961,7 +1974,7 @@ var TcRunner = (function () {
       cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss,
       runLoadCheck: runLoadCheck, loadCheckHtml: loadCheckHtml, acceptLoadCheck: acceptLoadCheck, dismissLoadCheck: dismissLoadCheck,
       sharedDeviceAt: sharedDeviceAt, sharedDeviceHint: sharedDeviceHint, lastRows: lastRows, splitSuperset: splitSuperset,
-      nlContextOf: nlContextOf, nlOpId: nlOpId, nlClassDe: nlClassDe, nlHandleEnv: nlHandleEnv, nlResultHtml: nlResultHtml, applyNlLocal: applyNlLocal, NL_UNAVAILABLE: NL_UNAVAILABLE }
+      nlContextOf: nlContextOf, nlOpId: nlOpId, nlClassDe: nlClassDe, nlHandleEnv: nlHandleEnv, nlBudgetMs: nlBudgetMs, nlResultHtml: nlResultHtml, applyNlLocal: applyNlLocal, NL_UNAVAILABLE: NL_UNAVAILABLE }
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcRunner;

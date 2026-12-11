@@ -432,6 +432,7 @@ function Api_buildBootstrap_(sessionDate) {
     swapCandidates: null,   // MIG-31/32
     unmapped: unmapped,
     proposalsOpen: null,    // MIG-31/32
-    budget: null            // MIG-31/32
+    budget: null,           // MIG-31/32
+    nlBudgetMs: ApiNl_budgetMs_(ss) + API_NL_BUDGET_OVERHEAD_MS // client budget for one api_nlInput call: Config nl_budget_ms + Apps-Script overhead (E-2.2)
   };
 }

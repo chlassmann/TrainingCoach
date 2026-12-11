@@ -79,7 +79,6 @@ var TcFlow = (function () {
   /** @param {{gym:string|null, bud:number|null}} a @returns {string[]} labels of the answers still open */
   function missingOf(a) { return (a && a.gym ? [] : ['Gym']).concat(a && a.bud ? [] : ['Zeit']); }
 
-  var NL_BUDGET_MS = 8000; // client gives up at 8 s (05 3.5 / SYNC_TOTAL_MS; the server AG-10 call has maxTotalMs 6 s plus Apps-Script overhead — a 6 s client race timed out first)
   var NL_NO_PROPOSAL_NOTE = 'Wird mit dem nächsten Plan-Refresh übernommen.'; // session-local answer without a proposal row: the next plan picks it up
   /**
    * E-2.2: context of api_nlInput from the flow's point of view. sessionId/exerciseId are omitted (not sent as '') when unknown.
@@ -389,8 +388,9 @@ var TcFlow = (function () {
       ]));
     }
     /**
-     * E-2.2 step 2: send the draft to api_nlInput with a ~6 s budget. On TIMEOUT/SCHEMA_FAIL/LOCK_BUSY/network the sheet shows
-     * "Gerade nicht verfügbar, später erneut" and KEEPS the text (uiNl.draft untouched; no local guess, D29). Safety shows the
+     * E-2.2 step 2: send the draft to api_nlInput with the configured budget (Config nl_budget_ms + overhead via bootstrap.nlBudgetMs).
+     * TIMEOUT/network shows "Gerade nicht verfügbar, später erneut", other codes show their code; the text is kept either way
+     * (uiNl.draft untouched; no local guess, D29). Safety shows the
      * safety message; the caller never issues a further call on safety.
      */
     function nlSend() {
@@ -403,7 +403,8 @@ var TcFlow = (function () {
       uiNl.note = '';
       renderNl();
       var timedOut = false;
-      var budget = new Promise(function (res) { var t = setTimeout(function () { timedOut = true; res(null); }, NL_BUDGET_MS); if (t && /** @type {any} */ (t).unref) /** @type {any} */ (t).unref(); });
+      var L0 = nlLogic();
+      var budget = new Promise(function (res) { var t = setTimeout(function () { timedOut = true; res(null); }, L0.nlBudgetMs(ctx.bootstrap && ctx.bootstrap())); if (t && /** @type {any} */ (t).unref) /** @type {any} */ (t).unref(); });
       Promise.race([Promise.resolve(ctx.call('api_nlInput', opId, text, nlContextNow())).catch(function () { return null; }), budget]).then(function (/** @type {any} */ env) {
         var hh = L.nlHandleEnv(timedOut ? null : env);
         var cur = uiNl.nl || { opId: opId };

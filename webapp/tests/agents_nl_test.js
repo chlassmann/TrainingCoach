@@ -73,13 +73,13 @@ const ANSWERS = {
 
 /**
  * Harness: real Api.gs/Api_jobs.gs/Api_nl.gs in a vm over fake sheets. `llm` replaces ApiNl_llmCall_ (the gateway); it records every req.
- * @param {(req:any)=>any} llm
+ * @param {(req:any)=>any} llm @param {any[]} [cfgRows] extra Config rows (e.g. nl_budget_ms)
  */
-function harness(llm) {
+function harness(llm, cfgRows) {
   /** @type {Record<string, any>} */ const sheets = {};
   ['Config', 'Preferences', 'OpsDedup', 'ChatLog', 'Proposals'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
   const seed = (/** @type {string} */ tab, /** @type {any[]} */ rows) => rows.forEach((r) => sheets[tab].data.push(headerOf(tab).map((h) => (r[h] === undefined ? '' : r[h]))));
-  seed('Config', [{ Key: 'safety_keywords', Value: JSON.stringify(KW) }]);
+  seed('Config', [{ Key: 'safety_keywords', Value: JSON.stringify(KW) }].concat(cfgRows || []));
   seed('Preferences', OLD_RULES.map((r) => Object.assign({ Active: 'TRUE', Source: 'user', Supersedes: '' }, r, { Rule_Json: typeof r.Rule_Json === 'string' ? r.Rule_Json : JSON.stringify(r.Rule_Json) })));
   const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'Europe/Berlin' };
   const state = { locks: 0, busy: false };
@@ -228,6 +228,17 @@ test('invalid answer schema -> exactly one repair at the gateway, then SCHEMA_FA
   assert.strictEqual(h.rows('ChatLog').length, 0, 'a failed classification is not logged as a result');
 });
 
+test('Config nl_budget_ms overrides the AG-10 sync budget (range-checked, default 6000)', () => {
+  const h0 = harness(fakeLlm(ANSWERS));
+  h0.nl('op-cccccccccc', 'Seitheben künftig immer mit Kabel', CTX);
+  assert.strictEqual(h0.calls[0].maxTotalMs, 6000, 'missing key: default budget');
+  const h1 = harness(fakeLlm(ANSWERS), [{ Key: 'nl_budget_ms', Value: '15000' }]);
+  h1.nl('op-dddddddddd', 'Seitheben künftig immer mit Kabel', CTX);
+  assert.strictEqual(h1.calls[0].maxTotalMs, 15000, 'configured budget wins');
+  const h2 = harness(fakeLlm(ANSWERS), [{ Key: 'nl_budget_ms', Value: '200' }]);
+  h2.nl('op-eeeeeeeeee', 'Seitheben künftig immer mit Kabel', CTX);
+  assert.strictEqual(h2.calls[0].maxTotalMs, 6000, 'below the 1 s floor: default budget');
+});
 test('gateway TIMEOUT -> "Gerade nicht verfügbar" envelope, retryable, nothing stored', () => {
   const h = harness(() => ({ ok: false, code: 'TIMEOUT' }));
   const r = h.nl('op-iiiiiiiiii', 'Seitheben künftig immer mit Kabel', CTX);
