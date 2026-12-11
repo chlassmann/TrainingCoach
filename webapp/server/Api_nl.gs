@@ -16,7 +16,8 @@
 var API_NL_TASK = 'AG-10';            // ModelRouting.Task_Key of the NL classifier (spec E-2.2 LLM route)
 var API_NL_PROMPT_ID = 'ag10_nl';
 var API_NL_PROMPT_VERSION = 1;
-var API_NL_MAX_TOTAL_MS = 6000;       // sync budget 6 s (spec E-2.2; the client gives up at 8 s)
+var API_NL_MAX_TOTAL_MS_DEFAULT = 6000; // sync budget fallback (spec E-2.2); the live value comes from Config key nl_budget_ms
+var API_NL_BUDGET_OVERHEAD_MS = 2000;   // client budget = server budget + Apps-Script overhead (served via bootstrap.nlBudgetMs)
 var API_NL_OPS_WINDOW_ROWS = 2000;    // OpsDedup tail window (same as Api.gs API_OPS_WINDOW_ROWS)
 var API_NL_PREFS_WINDOW_ROWS = 600;   // Preferences tail window (same as Api_proposals.gs)
 var API_NL_SAFETY_MSG = 'Achtung: Schmerzen oder Beschwerden gemeldet. Bitte trainiere die betroffene Region heute nicht und kläre das vor dem nächsten Training ab. Diese Eingabe wurde nicht an das Modell weitergegeben.';
@@ -76,13 +77,13 @@ function ApiNl_llmSchema_() {
 /**
  * The gateway entry (injectable for tests). Throws {nlCode} on failure so api_nlInput can map TIMEOUT etc.; returns the parsed answer
  * (or raw content) for NlCore.handleInput.
- * @param {string} text @param {{sessionId:string, exerciseId:string, gymId:string, date:string}} ctx @param {string} opId
+ * @param {string} text @param {{sessionId:string, exerciseId:string, gymId:string, date:string}} ctx @param {string} opId @param {number} [budgetMs]
  * @returns {any}
  */
-function ApiNl_gateway_(text, ctx, opId) {
+function ApiNl_gateway_(text, ctx, opId, budgetMs) {
   var res = ApiNl_llmCall_({
     task: API_NL_TASK, messages: ApiNl_messages_(text, ctx), schema: ApiNl_llmSchema_(),
-    opId: opId, promptId: API_NL_PROMPT_ID, promptVersion: API_NL_PROMPT_VERSION, sync: true, maxTotalMs: API_NL_MAX_TOTAL_MS
+    opId: opId, promptId: API_NL_PROMPT_ID, promptVersion: API_NL_PROMPT_VERSION, sync: true, maxTotalMs: budgetMs || API_NL_MAX_TOTAL_MS_DEFAULT
   });
   if (!res || !res.ok) {
     var e = new Error(String(res && res.code || 'ERROR'));
@@ -94,6 +95,16 @@ function ApiNl_gateway_(text, ctx, opId) {
 
 /** Overridable gateway wrapper (tests replace ApiNl_llmCall_; production wires ApiLlm_call_). */
 function ApiNl_llmCall_(req) { return ApiLlm_call_(req); }
+
+/**
+ * Config nl_budget_ms (1000..30000 ms, default 6000): the sync budget for one AG-10 call. Configurable so a slow proxy
+ * needs a Config edit, not a redeploy; an invalid or missing value falls back to the spec default.
+ * @param {any} ss @returns {number}
+ */
+function ApiNl_budgetMs_(ss) {
+  var n = parseInt(ApiJobs_configValue_(ss, 'nl_budget_ms'), 10);
+  return isFinite(n) && n >= 1000 && n <= 30000 ? n : API_NL_MAX_TOTAL_MS_DEFAULT;
+}
 
 /** D147: classification class -> Proposals.Kind (question gets no proposal, only the clarifying question). @param {string} cls @returns {string} */
 function ApiNl_kindFor_(cls) {
@@ -165,7 +176,7 @@ function api_nlInput(opId, text, context) {
     try {
       // NlCore.handleInput: pain keyword in CODE first (never reaches the gateway), input gate, one gateway call, schema validation,
       // Rule_Json validator + supersede plan (rule_preference), German diff. The gateway wrapper throws {nlCode} on call failure.
-      res = NlCore.handleInput({ text: vin.text, keywords: keywords, oldRules: oldRules }, { gateway: function (t) { return ApiNl_gateway_(t, cc.value, opId); } });
+      res = NlCore.handleInput({ text: vin.text, keywords: keywords, oldRules: oldRules }, { gateway: function (t) { return ApiNl_gateway_(t, cc.value, opId, ApiNl_budgetMs_(ss)); } });
     } catch (e) {
       var code = e && /** @type {any} */ (e).nlCode ? String(/** @type {any} */ (e).nlCode) : '';
       if (code === 'TIMEOUT') return { err: { code: 'TIMEOUT', msg: 'Gerade nicht verfügbar, bitte später erneut versuchen.' }, retryable: true };

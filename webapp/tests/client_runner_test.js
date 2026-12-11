@@ -1059,6 +1059,13 @@ test('E-2.2: nlClassDe maps the classes to the German chips', () => {
   assert.strictEqual(L.nlClassDe('rule_preference'), 'Regel'); assert.strictEqual(L.nlClassDe('session_edit'), 'Plan');
   assert.strictEqual(L.nlClassDe('combination'), 'Kombination'); assert.strictEqual(L.nlClassDe('question'), 'Frage');
 });
+test('E-2.2: nlBudgetMs maps bootstrap.nlBudgetMs (Config nl_budget_ms + overhead) with an 8 s fallback', () => {
+  assert.strictEqual(L.nlBudgetMs(null), 8000, 'no bootstrap: fallback');
+  assert.strictEqual(L.nlBudgetMs({}), 8000, 'no nlBudgetMs: fallback');
+  assert.strictEqual(L.nlBudgetMs({ nlBudgetMs: 15000 }), 15000, 'configured budget wins');
+  assert.strictEqual(L.nlBudgetMs({ nlBudgetMs: '15000' }), 15000, 'string value is accepted');
+  assert.strictEqual(L.nlBudgetMs({ nlBudgetMs: 100 }), 8000, 'below 1 s is implausible: fallback');
+});
 test('E-2.2: nlHandleEnv maps the envelopes (ok / safety / TIMEOUT / SCHEMA_FAIL / RULE_CONFLICT / network)', () => {
   const ok = L.nlHandleEnv({ ok: true, data: { class: 'rule_preference', diff: ['Neue Regel: x'], proposalId: 'PR_NL_1' } });
   assert.strictEqual(ok.kind, 'ok'); assert.strictEqual(ok.res.proposalId, 'PR_NL_1'); assert.deepStrictEqual(ok.res.diff, ['Neue Regel: x']);
@@ -1067,7 +1074,9 @@ test('E-2.2: nlHandleEnv maps the envelopes (ok / safety / TIMEOUT / SCHEMA_FAIL
   const to = /** @type {any} */ (L.nlHandleEnv({ ok: false, err: { code: 'TIMEOUT' } }));
   assert.strictEqual(to.kind, 'err'); assert.ok(to.msg.includes('Gerade nicht verfügbar, später erneut'), to.msg);
   const sf = /** @type {any} */ (L.nlHandleEnv({ ok: false, err: { code: 'SCHEMA_FAIL', msg: 'Antwort ungültig.' } }));
-  assert.ok(sf.msg.includes('Gerade nicht verfügbar'), sf.msg);
+  assert.ok(sf.msg.includes('SCHEMA_FAIL'), sf.msg + ': the real code must be visible');
+  const lb = /** @type {any} */ (L.nlHandleEnv({ ok: false, err: { code: 'LOCK_BUSY' } }));
+  assert.ok(lb.msg.includes('LOCK_BUSY') && lb.msg.includes('Gerade nicht verfügbar'), lb.msg + ': code appended to the generic text');
   const rc = /** @type {any} */ (L.nlHandleEnv({ ok: false, err: { code: 'RULE_CONFLICT', msg: 'Verletzt harte Regel PR_003' } }));
   assert.strictEqual(rc.msg, 'Verletzt harte Regel PR_003', 'the conflict text is shown');
   const net = /** @type {any} */ (L.nlHandleEnv(null)); assert.strictEqual(net.kind, 'err'); assert.ok(net.msg.includes('Gerade nicht verfügbar'));
@@ -1173,13 +1182,18 @@ asyncTests.push((async () => {
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 })());
 asyncTests.push((async () => {
-  const name = 'E-2.2 glue: TIMEOUT/SCHEMA_FAIL keeps the typed text and shows "Gerade nicht verfügbar, später erneut"';
+  const name = 'E-2.2 glue: TIMEOUT shows the generic message, SCHEMA_FAIL shows its code; both keep the typed text';
   try {
-    for (const code of ['TIMEOUT', 'SCHEMA_FAIL']) {
+    const g1 = nlGlue({ ok: false, err: { code: 'TIMEOUT', msg: 'x' } });
+    g1.click('nlopen'); g1.type('tcr-nltext', NL_TXT); g1.click('nlsend'); await nlTick();
+    const h1 = g1.html();
+    assert.ok(h1.includes('Gerade nicht verfügbar, später erneut'), 'TIMEOUT: generic message missing');
+    assert.ok(h1.includes('>' + NL_TXT + '</textarea>'), 'TIMEOUT: typed text lost');
+    for (const code of ['SCHEMA_FAIL', 'REJECTED']) {
       const g = nlGlue({ ok: false, err: { code, msg: 'x' } });
       g.click('nlopen'); g.type('tcr-nltext', NL_TXT); g.click('nlsend'); await nlTick();
       const h = g.html();
-      assert.ok(h.includes('Gerade nicht verfügbar, später erneut'), code + ': message missing');
+      assert.ok(h.includes('[' + code + ']'), code + ': code missing');
       assert.ok(h.includes('>' + NL_TXT + '</textarea>'), code + ': typed text lost');
     }
     console.log('ok   ' + name);
