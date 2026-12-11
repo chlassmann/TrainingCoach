@@ -468,6 +468,7 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     assert.ok(textOf(s2).includes('Meintest du heute oder morgen?'), 'question missing');
     assert.ok(!buttons(s2).some((b) => textOf(b) === 'Übernehmen'), 'question replaces Übernehmen');
     assert.ok(buttons(s2).some((b) => textOf(b) === 'Verwerfen') && buttons(s2).some((b) => textOf(b) === 'Ändern'), 'question keeps Ändern/Verwerfen so the sheet stays closable');
+    assert.strictEqual(findTag(s2, 'ol'), null, 'question renders no diff list (the list line IS the question: no duplicate)');
   }]);
   queue.push(['E-2.2 flow glue: without proposalId Übernehmen shows the Plan-Refresh note and never calls decideProposal; Ändern keeps the text; Verwerfen clears it', async () => {
     const w = wire({ nlEnv: { ok: true, data: { class: 'session_edit', diff: ['Heute: Bankdrücken → Schrägbank'], proposalId: '' } } });

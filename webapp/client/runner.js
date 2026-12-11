@@ -803,7 +803,8 @@ var TcRunner = (function () {
   }
   /**
    * Result area of the Anweisung sheet (pure). Safety and errors get a message only; a success gets the class chip + the
-   * German diff lines; a clarifying question replaces Übernehmen, but Ändern/Verwerfen stay (the sheet must always be closable).
+   * German diff lines; a clarifying question replaces Übernehmen and the list (the diff line IS the question there),
+   * but Ändern/Verwerfen stay (the sheet must always be closable).
    * @param {{busy:boolean, res:any, err:string, safety:string}|null} nl @returns {string}
    */
   function nlResultHtml(nl) {
@@ -813,10 +814,10 @@ var TcRunner = (function () {
     if (nl.err) return '<div class="note" id="tcr-nlres" style="border-color:var(--rd)">' + esc(nl.err) + '</div>';
     var r = nl.res;
     if (!r) return '';
-    var h = '<div id="tcr-nlres"><div class="nlrow"><span class="badge" id="tcr-nlchip">' + esc(nlClassDe(r.class)) + '</span></div>' +
-      '<ol class="plist">' + (r.diff || []).map(function (/** @type {any} */ l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ol>';
-    if (r.question) return h + '<div class="note cal" id="tcr-nlquestion">' + esc(r.question) + '</div><div class="acts"><button data-act="nledit">Ändern</button><button data-act="nldiscard">Verwerfen</button></div></div>'; // question replaces Übernehmen only: Ändern/Verwerfen keep the sheet closable
-    return h + '<div class="acts"><button class="ok" data-act="nlaccept">Übernehmen</button><button data-act="nledit">Ändern</button><button data-act="nldiscard">Verwerfen</button></div></div>';
+    var h = '<div id="tcr-nlres"><div class="nlrow"><span class="badge" id="tcr-nlchip">' + esc(nlClassDe(r.class)) + '</span></div>';
+    if (r.question) return h + '<div class="note cal" id="tcr-nlquestion">' + esc(r.question) + '</div><div class="acts"><button data-act="nledit">Ändern</button><button data-act="nldiscard">Verwerfen</button></div></div>'; // question replaces Übernehmen and the diff list (it would only duplicate the question); Ändern/Verwerfen keep the sheet closable
+    return h + '<ol class="plist">' + (r.diff || []).map(function (/** @type {any} */ l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ol>' +
+      '<div class="acts"><button class="ok" data-act="nlaccept">Übernehmen</button><button data-act="nledit">Ändern</button><button data-act="nldiscard">Verwerfen</button></div></div>';
   }
   /**
    * Session-local classes (combination / session_edit) are applied with the EXISTING runner session ops (D105), the same path

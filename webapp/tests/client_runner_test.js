@@ -1171,6 +1171,7 @@ asyncTests.push((async () => {
     assert.ok(g2.html().includes('Meintest du heute oder morgen?'), 'question missing');
     assert.ok(!g2.html().includes('data-act="nlaccept"'), 'question replaces Übernehmen');
     assert.ok(g2.html().includes('data-act="nldiscard"') && g2.html().includes('data-act="nledit"'), 'question keeps Ändern/Verwerfen so the sheet stays closable');
+    assert.ok(!g2.html().includes('<ol'), 'question renders no diff list (the list line IS the question: no duplicate)');
     // "Ändern" keeps the text in the field for editing and offers Senden again
     const g3 = nlGlue(NL_OK_RULE);
     g3.click('nlopen'); g3.type('tcr-nltext', NL_TXT); g3.click('nlsend'); await nlTick();

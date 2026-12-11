@@ -166,7 +166,7 @@ test('validateClassification: Schema-Check gegen das Gateway-Output', () => {
   assert.strictEqual(NlCore.validateClassification('{"class":"session_edit","confidence":0.8,"diff":["Heute: Oberkörper"]}').ok, true);
   assert.strictEqual(NlCore.validateClassification({ class: 'question', confidence: 0.5, diff: ['x'] }).ok, true); // question ohne question-Feld: diff[0] wird die Rueckfrage (live AG-10)
   const q = /** @type {any} */ (NlCore.validateClassification({ class: 'question', confidence: 0.5, diff: ['Meintest du heute?'] }));
-  assert.strictEqual(q.value.question, 'Meintest du heute?', 'Rueckfrage-Fallback auf diff[0]')
+  assert.strictEqual(q.value.question, 'Meintest du heute?', 'Rueckfrage-Fallback auf diff[0]');
   assert.strictEqual(NlCore.validateClassification({ class: 'question', confidence: 0.5, diff: ['x'], question: 'Meintest du heute oder morgen?' }).ok, true);
   assert.strictEqual(NlCore.validateClassification({ class: 'banana', confidence: 0.5, diff: ['x'] }).ok, false);
   assert.strictEqual(NlCore.validateClassification({ class: 'session_edit', confidence: 2, diff: ['x'] }).ok, false);
