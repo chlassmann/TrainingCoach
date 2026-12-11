@@ -1335,7 +1335,8 @@
      "req": true,
      "enum": [
       "manual",
-      "screenshot"
+      "screenshot",
+      "healthsync"
      ]
     },
     {
@@ -2542,8 +2543,7 @@
       "own",
       "shared"
      ]
-    }
-,
+    },
     {
      "name": "Rev",
      "type": "int",

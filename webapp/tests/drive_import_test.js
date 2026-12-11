@@ -1,0 +1,121 @@
+// @ts-check
+'use strict';
+/**
+ * D177 Drive-CSV import (Health Sync exports -> BodyMetrics.Days_Json via body_week ops). Tests for the pure
+ * DriveImportCore (parse, category mapping, week grouping, opId content hash) and the source enum extension in
+ * ScreensCore.validateBodyWeek. Usage: node tests/drive_import_test.js
+ */
+const assert = require('assert');
+const DriveImportCore = require('../server/drive_import_core.js');
+const ScreensCore = require('../server/screens_core.js');
+const { weekOf } = require('../rules/volumeWeek.js');
+
+let failed = 0;
+/** @param {string} name @param {() => void} fn */
+function test(name, fn) {
+  try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+}
+const ID = (/** @type {string} */ s) => s + '-'.repeat(Math.max(0, 33 - s.length)); // validFileId needs Drive-id length
+
+// real samples from the Drive folder (Health Sync / Health Connect exports)
+const GEWICHT_CSV = 'Datum,Zeit,Gewicht,Körperfettanteil,Körperfettmasse,Fettfreier Prozentsatz,Fettfreie Masse,Skelettmuskelanteil,Skelettmuskelmasse,Muskelmasse-Prozentsatz,Muskelmasse,Knochenmasse,Gesamtkörperwasser,Grundumsatz\n2026.12.10 05:54:50,05:54:50,"69.65","7.8","0.0","0.0","0.0","0.0","0.0","0.0","0.0","3.38","46.47","1792"\n';
+const ERNAEHRUNG_CSV = 'Datum,Zeit,Mahlzeit,Name,Beschreibung,kcal,Kohlenhydrate (Gramm),Cholesterin (mg),Fett (Gramm),Ballaststoffe (Gramm),Zucker (Gramm),Protein (g),Vitamin A (mcg),Vitamin C (mg),Vitamin D (mcg)\n'
+  + '2026.12.09 07:03:00,07:03:00,1,Schokolade 70%,null,63.8,4.95,0.0,4.51,0.253,3.52,0.781,0.0,0.0,0.0\n'
+  + '2026.12.09 12:07:00,12:07:00,2,Mittagessen ,null,323.72,32.88718,0.0,7.0625,23.4656,11.4065,31.00833,0.0,0.0,0.0\n'
+  + '2026.12.09 20:35:09,20:35:09,2,Mittagessen ,null,323.72,32.88718,0.0,7.0625,23.4656,11.4065,31.00833,0.0,0.0,0.0\n'; // duplicated re-sync row
+const SCHLAF_CSV = 'Datum,Zeit,Durée en secondes,Schlafstadium\n'
+  + '2026.12.08 23:07:00,23:07:00,420,awake\n2026.12.08 23:14:00,23:14:00,600,light\n2026.12.08 23:24:00,23:24:00,1680,deep\n2026.12.08 23:52:00,23:52:00,720,rem\n';
+const SCHRITTE_HC = 'Datum,Zeit,Schritte\n2026.12.10 06:15:00,06:15:00,124\n2026.12.10 06:16:00,06:16:00,118\n';
+const SCHRITTE_HUAWEI = 'Datum,Zeit,Schritte\n2026.12.10 06:15:00,06:15:00,124\n2026.12.10 06:16:00,06:16:00,118\n';
+
+test('parseCsv: quotes, embedded commas, CRLF, BOM', () => {
+  assert.deepStrictEqual(DriveImportCore.parseCsv('a,b\r\n"1,5",x\n'), [['a', 'b'], ['1,5', 'x']]);
+  assert.deepStrictEqual(DriveImportCore.parseCsv('﻿a\n"say ""hi"""\n'), [['a'], ['say "hi"']]);
+});
+
+test('dateIso/num: Health Sync formats', () => {
+  assert.strictEqual(DriveImportCore.dateIso('2026.12.10 05:54:50'), '2026-12-10');
+  assert.strictEqual(DriveImportCore.dateIso('2026.12.10 00.00'), '2026-12-10');
+  assert.strictEqual(DriveImportCore.dateIso('kein datum'), '');
+  assert.strictEqual(DriveImportCore.num('"69.65"'.replace(/"/g, '')), 69.65);
+  assert.strictEqual(DriveImportCore.num('293.2799987792969'), 293.2799987792969);
+  assert.strictEqual(DriveImportCore.num('7,8'), 7.8);
+  assert.strictEqual(DriveImportCore.num('null'), null);
+  assert.strictEqual(DriveImportCore.num(''), null);
+});
+
+test('categoryOfFolder: importable categories mapped, Puls/SpO2/verbrannte Energie skipped', () => {
+  assert.strictEqual(DriveImportCore.categoryOfFolder('Health Sync Gewicht'), 'gewicht');
+  assert.strictEqual(DriveImportCore.categoryOfFolder('Health Sync Ernährung'), 'ernaehrung');
+  assert.strictEqual(DriveImportCore.categoryOfFolder('Health Sync Schlaf'), 'schlaf');
+  assert.strictEqual(DriveImportCore.categoryOfFolder('Health Sync Schritte'), 'schritte');
+  assert.strictEqual(DriveImportCore.categoryOfFolder('Health Sync Puls'), null);
+  assert.strictEqual(DriveImportCore.categoryOfFolder('Health Sync Sauerstoffsättigung'), null);
+  assert.strictEqual(DriveImportCore.categoryOfFolder('Health Sync Verbrannte Energie'), null);
+});
+
+test('Gewicht CSV -> weight + bodyFat per day (bodyFat 0.0 = no reading, skipped)', () => {
+  const r = DriveImportCore.parseCategory('gewicht', [{ fileId: ID('g1'), text: GEWICHT_CSV + '2026.12.11 06:00:00,06:00:00,"69.9","0.0","0.0","0.0","0.0","0.0","0.0","0.0","0.0","3.4","46.5","1795"\n' }]);
+  assert.deepStrictEqual(r.days, { '2026-12-10': { weight: 69.65, bodyFat: 7.8 }, '2026-12-11': { weight: 69.9 } });
+  assert.deepStrictEqual(r.fileIds, [ID('g1')]);
+});
+
+test('Ernährung CSV: re-synced rows (same meal, new Zeit) are dropped, macros summed per day', () => {
+  const r = DriveImportCore.parseCategory('ernaehrung', [{ fileId: ID('e1'), text: ERNAEHRUNG_CSV }]);
+  assert.deepStrictEqual(r.days['2026-12-09'], { kcal: 388, protein: 32, carbs: 38, fat: 12 }); // 63.8+323.72=387.52 -> 388; 0.781+31.00833 -> 32; 4.95+32.88718 -> 38; 4.51+7.0625 -> 12
+});
+
+test('Schlaf CSV -> minutes per stage, total sleep and quality (deep+REM share of asleep)', () => {
+  const r = DriveImportCore.parseCategory('schlaf', [{ fileId: ID('s1'), text: SCHLAF_CSV }]);
+  assert.deepStrictEqual(r.days['2026-12-08'], { sleep: 57, sleepDeep: 28, sleepRem: 12, sleepLight: 10, sleepAwake: 7, sleepQuality: 80 }); // 3420 s total; (28+12)/(28+12+10) = 80
+});
+
+test('collect: Schritte Health Connect copy wins over the identical Huawei copy (no double counting)', () => {
+  const col = DriveImportCore.collect([
+    { folder: 'Health Sync Schritte', fileId: ID('shc'), fileName: 'Schritte 2026.12.10 Health Connect.csv', text: SCHRITTE_HC },
+    { folder: 'Health Sync Schritte', fileId: ID('shw'), fileName: 'Schritte 2026.12.10 Huawei Health.csv', text: SCHRITTE_HUAWEI },
+    { folder: 'Health Sync Puls', fileId: ID('p1'), fileName: 'Puls 2026.12.10 Health Connect.csv', text: 'Datum,Zeit,Puls,Datenquelle\n2026.12.10 02:29:00,02:29:00,53,x\n' },
+  ]);
+  assert.deepStrictEqual(col.days, { '2026-12-10': { steps: 242 } });
+  assert.deepStrictEqual(col.skippedFolders, ['Health Sync Puls']);
+  assert.deepStrictEqual(col.fileIdsByIso['2026-12-10'], [ID('shc')]);
+});
+
+test('buildOps: days grouped into Friday weeks, future days dropped, opId is a stable content hash, source=healthsync', () => {
+  const days = { '2026-12-04': { steps: 100 }, '2026-12-10': { steps: 242, weight: 69.7 }, '2026-12-20': { steps: 1 } }; // 2026-12-20 is in the future vs today
+  const fileIds = { '2026-12-04': [ID('a')], '2026-12-10': [ID('b')], '2026-12-20': [ID('c')] };
+  const ops = DriveImportCore.buildOps(days, fileIds, weekOf, '2026-12-15');
+  assert.strictEqual(ops.length, 1); // 04.12. and 10.12. both in the week of Fr 2026-12-04; 2026-12-20 is future -> dropped
+  assert.strictEqual(ops[0].type, 'body_week');
+  assert.strictEqual(ops[0].payload.weekStart, '2026-12-04');
+  assert.deepStrictEqual(Object.keys(ops[0].payload.days).sort(), ['2026-12-04', '2026-12-10']);
+  assert.strictEqual(ops[0].payload.source, 'healthsync');
+  assert.strictEqual(ops[0].payload.sourceFileId, 'drive:' + ID('a') + ',' + ID('b')); // ids sorted by iso day
+  assert.ok(/^drivehs-2026-12-04-[0-9a-f]{8}$/.test(ops[0].opId), ops[0].opId);
+  const ops2 = DriveImportCore.buildOps(days, fileIds, weekOf, '2026-12-15');
+  assert.strictEqual(ops2[0].opId, ops[0].opId); // unchanged input -> same opId -> OpsDedup duplicate on re-run
+  const ops3 = DriveImportCore.buildOps({ '2026-12-10': { steps: 999 } }, { '2026-12-10': [ID('a')] }, weekOf, '2026-12-15');
+  assert.notStrictEqual(ops3[0].opId, ops[0].opId); // changed CSV -> new op -> D121 merge
+});
+
+test('buildOps: at most 5 Drive ids per op (ShotCore.MAX_SOURCE_IDS)', () => {
+  /** @type {Record<string, string[]>} */ const ids = {}; const days = { '2026-12-10': { steps: 1 } };
+  for (let i = 0; i < 8; i++) ids['2026-12-10'] = (ids['2026-12-10'] || []).concat(ID('f' + i));
+  const ops = DriveImportCore.buildOps(days, ids, weekOf, '2026-12-15');
+  assert.strictEqual(ops[0].payload.sourceFileId.split(',').length, 5);
+});
+
+test('ScreensCore.validateBodyWeek accepts source=healthsync and cleans the drive: Source_File_ID', () => {
+  const ok = ScreensCore.validateBodyWeek({ weekStart: '2026-12-04', days: { '2026-12-10': { steps: 242 } }, source: 'healthsync', sourceFileId: 'drive:' + ID('a') + ',' + ID('b') }, { weekOf, todayIso: '2026-12-15' });
+  assert.strictEqual(ok.ok, true, JSON.stringify(ok.ok ? null : ok.err));
+  assert.strictEqual(ok.p.source, 'healthsync');
+  assert.strictEqual(ok.p.sourceFileId, 'drive:' + ID('a') + ',' + ID('b'));
+  const evil = ScreensCore.validateBodyWeek({ weekStart: '2026-12-04', days: { '2026-12-10': { steps: 1 } }, source: 'healthsync', sourceFileId: 'drive:abc;DROP' }, { weekOf, todayIso: '2026-12-15' });
+  assert.strictEqual(evil.ok, true);
+  assert.strictEqual(evil.p.sourceFileId, ''); // not a valid drive: id list -> dropped, never free text
+  const bad = ScreensCore.validateBodyWeek({ weekStart: '2026-12-04', days: { '2026-12-10': { steps: 1 } }, source: 'evil' }, { weekOf, todayIso: '2026-12-15' });
+  assert.strictEqual(bad.ok, false);
+});
+
+if (failed) { console.error(failed + ' drive_import tests FAILED'); process.exit(1); }
+console.log('all drive_import tests passed');
