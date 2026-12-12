@@ -13,7 +13,7 @@ var ProposalCore = (function () {
   var PREF_ENUMS = {
     Priority: ['hard', 'soft'],
     Scope_Type: ['global', 'exercise', 'superset', 'muscle', 'week_count', 'session_type'],
-    Rule_Type: ['exclude', 'require', 'pairing', 'order', 'cap', 'ui', 'note']
+    Rule_Type: ['exclude', 'require', 'pairing', 'order', 'cap', 'ui', 'note', 'rest_min_hours']
   };
   var DECISIONS = { accept: 'accepted', decline: 'declined', defer: 'deferred' };
   var DEFAULT_SESSION_CAP = 11; // Prinzip 1: <= ~11 fractional sets per group and session
