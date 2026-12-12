@@ -164,7 +164,8 @@ var NlCore = (function () {
     var scopeType = typeof o.Scope_Type === 'string' ? o.Scope_Type : '';
     var priority = typeof o.Priority === 'string' ? o.Priority : 'soft';
     if (ruleTypes.indexOf(ruleType) < 0 || scopeTypes.indexOf(scopeType) < 0 || priorities.indexOf(priority) < 0) return downgrade(o);
-    if (ruleType === 'rest_min_hours' && scopeType !== 'muscle') return downgrade(o); // rest_min_hours is muscle-scoped only
+    if (ruleType === 'rest_min_hours' && scopeType !== 'muscle' && scopeType !== 'global') return downgrade(o); // rest_min_hours: one muscle group (Scope_Value) or global = all muscle groups
+    if (ruleType === 'rest_min_hours' && scopeType === 'muscle' && !String(o.Scope_Value == null ? '' : o.Scope_Value).trim()) return downgrade(o); // muscle scope needs the group
     var payload = o.Rule_Json;
     if (typeof payload === 'string') { try { payload = JSON.parse(payload); } catch { payload = null; } }
     var rule = {

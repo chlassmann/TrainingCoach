@@ -163,15 +163,20 @@ test('Unparseable/invalide Rule_Json -> note-Regel mit Flag "wirkt nicht automat
   assert.deepStrictEqual(okRule.rule.Rule_Json, { requires: 'Kabel' });
 });
 
-test('rest_min_hours-Regel: valid (muscle + rest_h 1..168), invalid wird zu note downgraded', () => {
+test('rest_min_hours-Regel: valid (muscle + rest_h 1..168, oder global = alle Muskelgruppen), invalid wird zu note downgraded', () => {
   const okRule = NlCore.validateRuleJson({ Rule_Type: 'rest_min_hours', Priority: 'hard', Scope_Type: 'muscle', Scope_Value: 'Back', Rule_Json: '{"rest_h": 38}' });
   assert.strictEqual(okRule.ok, true);
   assert.strictEqual(okRule.downgraded, undefined, 'a valid rest rule is not downgraded');
   assert.deepStrictEqual(okRule.rule.Rule_Json, { rest_h: 38 });
+  const globalRule = NlCore.validateRuleJson({ Rule_Type: 'rest_min_hours', Priority: 'hard', Scope_Type: 'global', Scope_Value: '', Rule_Json: '{"rest_h": 48}' });
+  assert.strictEqual(globalRule.ok, true);
+  assert.strictEqual(globalRule.downgraded, undefined, 'global = every muscle group is a valid rest rule');
+  assert.deepStrictEqual(globalRule.rule.Rule_Json, { rest_h: 48 });
   for (const bad of [
     { Rule_Type: 'rest_min_hours', Scope_Type: 'muscle', Scope_Value: 'Back', Rule_Json: '{"rest_h": 500}' }, // > 168 h
     { Rule_Type: 'rest_min_hours', Scope_Type: 'muscle', Scope_Value: 'Back' }, // no Rule_Json
-    { Rule_Type: 'rest_min_hours', Scope_Type: 'global', Scope_Value: '', Rule_Json: '{"rest_h": 38}' }, // rest_min_hours is muscle-scoped only
+    { Rule_Type: 'rest_min_hours', Scope_Type: 'muscle', Scope_Value: '', Rule_Json: '{"rest_h": 38}' }, // muscle scope without the group
+    { Rule_Type: 'rest_min_hours', Scope_Type: 'exercise', Scope_Value: 'EX_curl', Rule_Json: '{"rest_h": 38}' }, // only muscle or global
   ]) {
     const v = NlCore.validateRuleJson(bad);
     assert.strictEqual(v.ok, true);
