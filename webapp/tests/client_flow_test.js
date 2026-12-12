@@ -512,6 +512,47 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     assert.ok(textOf(st2).includes('Gerade nicht verfügbar, später erneut'), 'error in the status field: ' + textOf(st2));
     assert.ok(String(st2.className).includes('err'), 'error styled in the status field');
   }]);
+  queue.push(['D178: Heute/Tag shows the Health-Sync card (14 day checkboxes, last 3 preselected); Synchronisieren sends api_healthSyncDays with exactly the selected days and shows the result; the card hides on other tabs', async () => {
+    /** @param {string} fn @param {any[]} a */ const syncEnv = (fn, a) => fn === 'api_healthSyncDays'
+      ? { ok: true, data: { requested: a[0].length, found: 2, files: 3, ops: 1, results: [{ opId: 'o1', status: 'ok' }], skippedFolders: [] } }
+      : { ok: true, data: { ok: true, plan: Object.assign({}, PLAN, { gymId: 'GYM_a', timeBudgetMin: 60 }), gymId: 'GYM_a', timeBudgetMin: 60, estMin: 50, warnings: [], proposals: [], weekAfter: {} } };
+    const w = wire({ nlEnv: syncEnv }); w.flow.start(); await tick();
+    const syncRoot = () => w.doc.getElementById('sync-root');
+    assert.strictEqual(syncRoot().hidden, false, 'sync card visible on Heute');
+    assert.ok(textOf(syncRoot()).includes('Health-Sync'), 'card title rendered');
+    const boxes = () => buttons(syncRoot()).length >= 0 ? findAllSync(syncRoot()) : [];
+    /** @param {any} n @param {any[]} [out] */ function findAllSync(n, out = []) { if (n.attrs && n.attrs.type === 'checkbox') out.push(n); (n.children || []).forEach((/** @type {any} */ c) => findAllSync(c, out)); return out; }
+    const cbs = boxes();
+    assert.strictEqual(cbs.length, 14, '14 selectable days');
+    assert.strictEqual(cbs.filter((c) => 'checked' in c.attrs).length, 3, 'last 3 days preselected');
+    assert.ok(cbs.some((c) => c.attrs['aria-label'] === 'Tag 10.11. synchronisieren'), 'today selectable');
+    const runBtn = () => buttons(syncRoot()).find((b) => textOf(b).includes('Synchronisieren'));
+    assert.ok(textOf(runBtn()).includes('(3 Tage)'), 'button shows the selection count: ' + textOf(runBtn()));
+    runBtn().listeners.click[0](); await tick();
+    const syncCall = w.calls.find((c) => c.fn === 'api_healthSyncDays');
+    assert.ok(syncCall, 'api_healthSyncDays called');
+    assert.deepStrictEqual(syncCall.p, ['2026-11-08', '2026-11-09', '2026-11-10'], 'exactly the preselected days, oldest first');
+    assert.ok(textOf(syncRoot()).includes('2 von 3 Tagen mit Daten synchronisiert'), 'result message shown: ' + textOf(syncRoot()));
+    // deselect today -> button count drops, next sync sends only the remaining days
+    const cb = cbs.find((c) => c.attrs['aria-label'] === 'Tag 10.11. synchronisieren');
+    cb.listeners.change[0]({ target: { checked: false } });
+    assert.ok(textOf(runBtn()).includes('(2 Tage)'), 'deselection reflected');
+    runBtn().listeners.click[0](); await tick();
+    assert.deepStrictEqual(w.calls.filter((c) => c.fn === 'api_healthSyncDays').pop().p, ['2026-11-08', '2026-11-09']);
+    // selection persists in localStorage
+    assert.ok(JSON.parse(w.store.get('tc.flow.syncdays.v1')).sel['2026-11-08'], 'selection persisted');
+    // hidden on other tabs
+    w.flow.go('woche'); await tick();
+    assert.strictEqual(syncRoot().hidden, true, 'sync card hidden outside Heute');
+    w.flow.go('heute'); await tick();
+    assert.strictEqual(syncRoot().hidden, false, 'visible again on Heute');
+    // error path: server error is shown inline, no throw
+    const w2 = wire({ nlEnv: (/** @type {string} */ fn, /** @type {any[]} */ a) => fn === 'api_healthSyncDays' ? { ok: false, err: { code: 'VALIDATION', msg: 'Keine gültigen Tage ausgewählt (JJJJ-MM-TT).' } } : syncEnv(fn, a) });
+    w2.flow.start(); await tick();
+    const b2 = buttons(w2.doc.getElementById('sync-root')).find((b) => textOf(b).includes('Synchronisieren'));
+    b2.listeners.click[0](); await tick();
+    assert.ok(textOf(w2.doc.getElementById('sync-root')).includes('Keine gültigen Tage'), 'server error shown inline');
+  }]);
   for (const [name, fn] of queue) { try { await fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); } }
   delete /** @type {any} */ (globalThis).Rules; delete /** @type {any} */ (globalThis).document;
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

@@ -11,3 +11,11 @@ Not yet verified in the live project — run these steps once in the Apps Script
 6. **Daily check:** after the first automatic run, AppLog shows the `driveImport` INFO line; a re-run over unchanged CSVs produces only `duplicate` results (no new rows).
 
 Expected mapping: Gewicht CSV → `weight`/`bodyFat`; Ernährung CSV → daily sums `kcal`/`protein`/`carbs`/`fat`; Schlaf CSV → `sleep` + stage minutes + `sleepQuality`; Schritte CSV → `steps`. Puls, Sauerstoffsättigung, Verbrannte Energie are skipped (no `Days_Json` field).
+
+
+# User check: manueller Health-Sync mit Tagesauswahl + Körper-Verlauf (D178)
+
+1. **Alle `webapp/dist/*.gs` hochladen** (wie oben, Schritt 2) — ohne neues Bundle existiert `api_healthSyncDays` nicht im Live-Projekt.
+2. **Manueller Sync im Tag (Heute):** Tab „Heute“ → Karte „Health-Sync“: Checkboxen der letzten 14 Tage (Default letzte 3 Tage) → „Synchronisieren“. Erwartung: Meldung „X von Y Tagen mit Daten synchronisiert“, danach sind die Werte im Körper-Tab sichtbar; im AppLog eine `healthSyncDays` INFO-Zeile. Gegenprobe: einen Tag abwählen, der im Drive CSVs hat → landet nicht in BodyMetrics; danach wieder anhaken → landet (D121-Merge, `Source = healthsync`).
+3. **Körper-Tab Verlauf:** unter „Verlauf (Wochenmittel)“ erscheint die Karte „Verlauf (einzelne Tage)“ mit Linien für Gewicht, Körperfett, Muskelmasse, kcal/Protein/Kohlenhydrate/Fett, Schlaf, Schlafqualität, Schritte (pro Tag) sowie Taille/Brust/Oberarm/Oberschenkel (pro Woche); Zoom „4 Wochen“/„Alles“ wirkt auf alle Linien. Muskelmasse kommt aus der Spalte `Muskelmasse` der Gewicht-CSVs.
+4. **Bekannte Einschränkung:** der tägliche Trigger-Lauf bleibt Lookback 2 Tage; der manuelle Sync ist der Nachhol-Weg für verpasste Tage (bis 62 Tage zurück, keine Zukunft).

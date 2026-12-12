@@ -484,6 +484,61 @@ const ctxPlan = { weekOf, nowIso: NOW };
   });
 
 
+  await test('D178 Körper Verlauf: per-day series (Gewicht, Körperfett, Muskelmasse, kcal/Protein/KH/Fett, Schlaf, Qualität, Schritte, Maße) become TcChart calls from history days', async () => {
+    class El {
+      /** @type {any[]} */ children = [];
+      /** @type {Record<string,any>} */ attrs = {};
+      /** @type {Record<string,any[]>} */ l = {};
+      className = ''; disabled = false; value = ''; nodeType = 1;
+      /** @param {string} tag */ constructor(tag) { this.tag = tag; }
+      get firstChild() { return this.children[0] || null; }
+      /** @param {any} c */ appendChild(c) { this.children.push(c); return c; }
+      /** @param {any} c */ removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; }
+      /** @param {string} k @param {any} v */ setAttribute(k, v) { this.attrs[k] = v; }
+      /** @param {string} t @param {any} f */ addEventListener(t, f) { (this.l[t] = this.l[t] || []).push(f); }
+      scrollIntoView() {}
+      get text() { return this.children.map((/** @type {any} */ c) => (typeof c === 'string' ? c : c.text !== undefined ? c.text : c.t)).join(' '); }
+    }
+    class Txt {
+      /** @param {string} t */
+      constructor(t) { this.t = t; this.text = t; } t = ''; text = ''; }
+    /** @param {any} n @param {(e:any)=>boolean} pred @param {any[]} [out] @returns {any[]} */
+    const findAll = (n, pred, out = []) => { if (n instanceof El) { if (pred(n)) out.push(n); n.children.forEach((/** @type {any} */ c) => findAll(c, pred, out)); } return out; };
+    /** @param {any} n @param {string} s */ const click = (n, s) => { const b = findAll(n, (/** @type {any} */ e) => e.tag === 'button' && e.text.includes(s))[0]; assert.ok(b, 'button ' + s); b.l.click.forEach((/** @type {any} */ f) => f({})); };
+    Object.assign(globalThis, { document: { createElement: (/** @type {string} */ t) => new El(t), createTextNode: (/** @type {string} */ t) => new Txt(t) } });
+    /** @type {any[]} */ const calls = [];
+    /** @type {any} */ (globalThis).TcChart = { render: (/** @type {any} */ _d, /** @type {any} */ o) => { calls.push(o); return new El('svg'); } };
+    const hist = [
+      { weekStart: '2026-11-06', mean: 82.4, count: 5, waist: 88.5, chest: 102, arm: 34, thigh: 58, days: { '2026-11-06': { weight: 82.4, bodyFat: 12.1, muscleMass: 33.0, kcal: 2500, protein: 150, carbs: 260, fat: 80, sleep: 450, sleepQuality: 75, steps: 8200 } } },
+      { weekStart: '2026-10-30', mean: 82.9, count: 5, days: { '2026-10-31': { weight: 82.9, steps: 5100, sleep: 400, sleepQuality: 60 } } },
+    ];
+    const root = new El('div');
+    /** @type {any} */ const ctx = {
+      root, queue: { enqueue: () => ({ opId: 'x' }), pending: () => 0, rejected: () => [] }, kick: () => Promise.resolve(),
+      lsGet: () => null, lsSet: () => true, isoToday: () => '2026-11-10', banner: () => {}, $: () => null,
+      call: (/** @type {string} */ fn) => (fn === 'api_bodyState' ? Promise.resolve({ ok: true, data: { weekStart: '2026-11-06', current: null, prev: null, history: hist } }) : Promise.reject(new Error('offline'))),
+      bootstrap: () => ({ weekVolume: {}, params: {}, unmapped: [], session: null }),
+    };
+    const realSetInterval = globalThis.setInterval;
+    /** @type {any} */ (globalThis).setInterval = () => 0;
+    try { TcScreens.init(ctx); } finally { globalThis.setInterval = realSetInterval; }
+    try {
+      await new Promise((r) => setTimeout(r, 0));
+      click(root, 'K\u00f6rper'); await new Promise((r) => setTimeout(r, 0));
+      const labels = calls.map((c) => c.label);
+      ['Wochenmittel K\u00f6rpergewicht', 'Gewicht (kg)', 'K\u00f6rperfett (%)', 'Muskelmasse (kg)', 'kcal pro Tag', 'Protein (g)', 'Kohlenhydrate (g)', 'Fett (g)', 'Schlaf (min)', 'Schlafqualit\u00e4t (%)', 'Schritte', 'Taille (cm)', 'Brust (cm)', 'Oberarm (cm)', 'Oberschenkel (cm)'].forEach((l) => assert.ok(labels.includes(l), 'chart missing: ' + l));
+      const gew = calls.find((c) => c.label === 'Gewicht (kg)');
+      assert.deepStrictEqual(gew.points, [{ x: '2026-10-31', y: 82.9 }, { x: '2026-11-06', y: 82.4 }], 'per-day points sorted across weeks');
+      const schritte = calls.find((c) => c.label === 'Schritte');
+      assert.deepStrictEqual(schritte.points, [{ x: '2026-10-31', y: 5100 }, { x: '2026-11-06', y: 8200 }]);
+      const taille = calls.find((c) => c.label === 'Taille (cm)');
+      assert.deepStrictEqual(taille.points, [{ x: '2026-10-30', y: null }, { x: '2026-11-06', y: 88.5 }].filter((p) => p.y !== null), 'weekly measures only where present');
+      const muskel = calls.find((c) => c.label === 'Muskelmasse (kg)');
+      assert.deepStrictEqual(muskel.points, [{ x: '2026-11-06', y: 33 }], 'muscleMass chart from the synced day');
+      assert.ok(root.text.includes('Verlauf (einzelne Tage)'), 'per-day card rendered');
+    } finally { delete /** @type {any} */ (globalThis).TcChart; }
+  });
+
   // ---------- E-8 part 1 (D146): Darstellung + Trigger in Einstellungen ----------
   await test('E-8: display applies at once + persists via lsSet and survives re-render; Trigger saves one Config key per api_saveConfig call with baseRev; drafts survive re-render; routing editor noted as deferred', async () => {
     const TcSettings = require('../client/settings.js');
