@@ -247,13 +247,20 @@ var PlanCore = (function () {
         if (!(k in lastTrainedMs) || ms > lastTrainedMs[k]) lastTrainedMs[k] = ms;
       });
     });
+    // Sheet-driven alias map: German Name_DE -> catalogue Muscle key (AG-10 may store a German Scope_Value like "Rücken"; the engine keys are English)
+    /** @type {Record<string,string>} */ var muscleAlias = {};
+    (Array.isArray(input.muscleGroups) ? input.muscleGroups : []).forEach(function (/** @type {any} */ m) {
+      if (!m || m.Muscle == null) return;
+      var de = String(m.Name_DE == null ? '' : m.Name_DE).trim().toLowerCase();
+      if (de) muscleAlias[de] = String(m.Muscle).trim().toLowerCase();
+    });
     /** @type {Record<string,{group:string, restH:number, hours:number, ruleId:string}>} */ var restBlocked = {}; // hard rules only: the muscle groups off-limits today
     prefs.forEach(function (/** @type {any} */ p) {
       if (p.Rule_Type !== 'rest_min_hours' || !p.Rule_Json) return;
       var restH = Number(p.Rule_Json.rest_h);
       var g = String(p.Scope_Value == null ? '' : p.Scope_Value).trim();
       if (!(isFinite(restH) && restH >= 1 && restH <= 168 && g)) return;
-      var k = g.toLowerCase();
+      var k = muscleAlias[g.toLowerCase()] || g.toLowerCase(); // German Scope_Value resolves to the catalogue key
       var last = lastTrainedMs[k];
       if (last == null) return;
       var hours = (dayMs - last) / 3600000;

@@ -549,6 +549,25 @@ test('rest_min_hours (hard): a muscle group inside its rest window is flagged un
   rested.plan.exercises.forEach((/** @type {any} */ e) => assert.ok(!e.unavailable, '96h rest is enough (38h rule): nothing blocked'));
 });
 
+test('rest_min_hours: a German Scope_Value (AG-10 writes "Rücken") resolves via the MuscleGroups Name_DE alias and blocks Back', () => {
+  const muscleGroups = [
+    { Muscle: 'Back', Name_DE: 'Rücken' }, { Muscle: 'Chest', Name_DE: 'Brust' }, { Muscle: 'Biceps', Name_DE: 'Bizeps' },
+    { Muscle: 'Side Delts', Name_DE: 'Seitliche Schulter' }, { Muscle: 'Rear Delts', Name_DE: 'Hintere Schulter' },
+  ];
+  const restPref = { Rule_ID: 'PR_REST_DE', Priority: 'hard', Scope_Type: 'muscle', Scope_Value: 'Rücken', Rule_Type: 'rest_min_hours', Rule_Json: '{"rest_h": 38}', Text_DE: 'Rücken mindestens 38h Pause', Active: 'TRUE' };
+  const rows = Array.from({ length: 6 }, (_, i) => ({ Date: '2026-11-09', Exercise_ID: 'EX_seated_row', Session_Type: 'Pull', Role: 'work', Set_No: i + 1 }));
+  const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3], ['EX_seated_row', 3], ['EX_biceps_curl', 3]]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 75, prefs: [restPref], muscleGroups, weekRows: rows, recentRows: rows }), params);
+  assert.strictEqual(r.ok, true);
+  const back = r.plan.exercises.filter((/** @type {any} */ e) => ['EX_lat_pulldown', 'EX_seated_row'].includes(e.exerciseId));
+  back.forEach((/** @type {any} */ e) => assert.ok(e.unavailable, 'German "Rücken" rule flags the Back exercise: ' + JSON.stringify(e)));
+  assert.ok(r.warnings.some((w) => w.code === 'rest_block'), 'rest_block warning via the alias: ' + JSON.stringify(r.warnings));
+  r.plan.exercises.filter((/** @type {any} */ e) => e.exerciseId === 'EX_biceps_curl').forEach((/** @type {any} */ e) => assert.ok(!e.unavailable, 'Biceps stays available'));
+
+  const unknown = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 75, prefs: [Object.assign({}, restPref, { Scope_Value: 'NichtVorhanden' })], muscleGroups, weekRows: rows, recentRows: rows }), params);
+  unknown.plan.exercises.forEach((/** @type {any} */ e) => assert.ok(!e.unavailable, 'an unknown Scope_Value matches nothing (no false block)'));
+});
+
 test('formCatalog: availableAt equals PlanCore.availability (no second copy of the rule)', () => {
   const c = FormCore.formCatalog(formIn({}));
   const cat = PlanCore.catalogue({ exercises, exerciseMuscle }, []);
