@@ -234,6 +234,44 @@ var PlanCore = (function () {
     var weekStart = rules.weekOf(date);
     var weekVol = rules.volumeWeek({ rows: weekRows, aliasMap: {}, exerciseMap: exerciseMap, weekStart: weekStart }, vParams);
 
+    // --- rest_min_hours rules (TAB-03): minimum rest per muscle group before it is trained again ---
+    // lastTrained: newest Sets date per direct muscle group over the recent rows (Api_plan passes the whole Sets window, so yesterday counts even across the week boundary)
+    var dayMs = Date.parse(date + 'T00:00:00Z');
+    /** @type {Record<string,number>} */ var lastTrainedMs = {};
+    (Array.isArray(input.recentRows) ? input.recentRows : []).forEach(function (/** @type {any} */ r) {
+      var ms = Date.parse(isoDay(r.Date) + 'T00:00:00Z');
+      if (!isFinite(ms)) return;
+      var em = exerciseMap[String(r.Exercise_ID)];
+      ((em && em.direct) || []).forEach(function (/** @type {string} */ g) {
+        var k = String(g).toLowerCase();
+        if (!(k in lastTrainedMs) || ms > lastTrainedMs[k]) lastTrainedMs[k] = ms;
+      });
+    });
+    /** @type {Record<string,{group:string, restH:number, hours:number, ruleId:string}>} */ var restBlocked = {}; // hard rules only: the muscle groups off-limits today
+    prefs.forEach(function (/** @type {any} */ p) {
+      if (p.Rule_Type !== 'rest_min_hours' || !p.Rule_Json) return;
+      var restH = Number(p.Rule_Json.rest_h);
+      var g = String(p.Scope_Value == null ? '' : p.Scope_Value).trim();
+      if (!(isFinite(restH) && restH >= 1 && restH <= 168 && g)) return;
+      var k = g.toLowerCase();
+      var last = lastTrainedMs[k];
+      if (last == null) return;
+      var hours = (dayMs - last) / 3600000;
+      if (hours < 0 || hours >= restH) return;
+      if (p.Priority !== 'hard') { warnings.push({ code: 'rest_soft', msg: g + ': Ruhezeit ' + d2(hours) + 'h < ' + d2(restH) + 'h, aber Regel ' + (p.Rule_ID || 'ohne ID') + ' ist soft — nur Hinweis, kein Ausschluss' }); return; }
+      if (restBlocked[k]) return;
+      restBlocked[k] = { group: g, restH: restH, hours: r2(hours), ruleId: p.Rule_ID || '' };
+      warnings.push({ code: 'rest_block', msg: g + ': Ruhezeit ' + d2(hours) + 'h < ' + d2(restH) + 'h (Regel ' + (p.Rule_ID || 'ohne ID') + ') — Übungen dieser Muskelgruppe sind heute nicht verfügbar' });
+    });
+    /** A rest rule reason for this catalogue entry, '' when every direct group is rested. @param {any} e @returns {string} */
+    function restWhyOf(e) {
+      for (var i = 0; i < (e.direct || []).length; i++) {
+        var blk = restBlocked[String(e.direct[i]).toLowerCase()];
+        if (blk) return 'Ruhezeit ' + blk.group + ' ' + d2(blk.hours) + 'h < ' + d2(blk.restH) + 'h (Regel ' + (blk.ruleId || 'ohne ID') + ')';
+      }
+      return '';
+    }
+
     // --- week gap analysis (D175): open coverage gaps of the running week + is the planned session the last one? ---
     var hzAll = Array.isArray(input.horizon) ? input.horizon : [];
     var hzWeekRows = hzAll.filter(function (/** @type {any} */ r) { return isoDay(r.Week_Start) === weekStart; });
@@ -614,12 +652,19 @@ var PlanCore = (function () {
     /** @param {any} it */
     function groupSet(it) { return it.e.direct.slice().sort().join('|'); }
     items.forEach(function (it) {
+      var restWhy = restWhyOf(it.e);
+      if (restWhy) { // hard rest rule: stays in the plan, flagged; no swap (the same muscle would be blocked too)
+        it.unavailable = true; it.unavailableWhy = restWhy;
+        warnings.push({ code: 'rest_block_item', msg: it.e.name + ': ' + restWhy });
+        return;
+      }
       var av = availability(it.e, gym, gymEq);
       if (av.ok) return;
       it.unavailable = true; it.unavailableWhy = av.why;
       var inPlan = new Set(items.map(function (x) { return x.exerciseId; }));
       var cands = Object.keys(cat).map(function (id) { return cat[id]; }).filter(function (c) {
         if (c.id === it.exerciseId || inPlan.has(c.id) || !c.mapped || !c.direct.length || groupSet({ e: c }) !== groupSet(it)) return false;
+        if (restWhyOf(c)) return false; // never propose an alternative of a muscle group that is resting
         if (!availability(c, gym, gymEq).ok) return false;
         if (it.group) return items.filter(function (m) { return m.group === it.group && m !== it; }).every(function (m) { return pairOk({ e: c }, m); });
         return true;
@@ -663,7 +708,7 @@ var PlanCore = (function () {
     /** @param {any[]} list */
     function timed(list) {
       return list.map(function (it) {
-        return { exerciseId: it.exerciseId, kind: it.e.indirect.length ? 'multi' : 'iso', sets: it.sets, supersetGroup: it.group, group: it.e.direct[0] };
+        return { exerciseId: it.exerciseId, kind: it.e.indirect.length ? 'multi' : 'iso', sets: it.sets, supersetGroup: it.group, group: it.e.direct[0], unavailable: it.unavailable || undefined };
       });
     }
     /** @param {any[]} list @returns {number} */
@@ -801,7 +846,7 @@ var PlanCore = (function () {
 
     // --- validate (volume of the applied plan on top of the logged week) ---
     var vp = rules.validatePlan({ plan: { sessions: [{ date: date, weekday: weekday, exercises: timed(items).map(function (e) { return Object.assign({}, e, { kind: e.kind, supersetGroup: e.supersetGroup }); }) }] },
-      ctx: { exerciseMap: exerciseMap, coreGroups: coreGroups, weekVolume: weekVol.byGroup, preferences: prefs, dayBudgetMin: { [weekday]: budget } } }, params);
+      ctx: { exerciseMap: exerciseMap, coreGroups: coreGroups, weekVolume: weekVol.byGroup, preferences: prefs, restBlocked: restBlocked, dayBudgetMin: { [weekday]: budget } } }, params);
     (vp.warnings || []).forEach(function (/** @type {any} */ w) { warnings.push({ code: w.code, msg: w.msg_de || w.msg }); }); // msg shown to the user = the German text; the raw English msg stays in vp.warnings
     var pv = planVol(items);
     /** @type {Record<string,number>} */ var weekAfter = {};

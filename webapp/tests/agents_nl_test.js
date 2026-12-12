@@ -228,16 +228,19 @@ test('invalid answer schema -> exactly one repair at the gateway, then SCHEMA_FA
   assert.strictEqual(h.rows('ChatLog').length, 0, 'a failed classification is not logged as a result');
 });
 
-test('Config nl_budget_ms overrides the AG-10 sync budget (range-checked, default 6000)', () => {
+test('Config nl_budget_ms overrides the AG-10 sync budget (clamped to 1000..30000, default 6000)', () => {
   const h0 = harness(fakeLlm(ANSWERS));
   h0.nl('op-cccccccccc', 'Seitheben künftig immer mit Kabel', CTX);
   assert.strictEqual(h0.calls[0].maxTotalMs, 6000, 'missing key: default budget');
   const h1 = harness(fakeLlm(ANSWERS), [{ Key: 'nl_budget_ms', Value: '15000' }]);
   h1.nl('op-dddddddddd', 'Seitheben künftig immer mit Kabel', CTX);
   assert.strictEqual(h1.calls[0].maxTotalMs, 15000, 'configured budget wins');
-  const h2 = harness(fakeLlm(ANSWERS), [{ Key: 'nl_budget_ms', Value: '200' }]);
+  const h2 = harness(fakeLlm(ANSWERS), [{ Key: 'nl_budget_ms', Value: '120000' }]);
   h2.nl('op-eeeeeeeeee', 'Seitheben künftig immer mit Kabel', CTX);
-  assert.strictEqual(h2.calls[0].maxTotalMs, 6000, 'below the 1 s floor: default budget');
+  assert.strictEqual(h2.calls[0].maxTotalMs, 30000, 'above the 30 s ceiling: clamped, never silently back to the default');
+  const h3 = harness(fakeLlm(ANSWERS), [{ Key: 'nl_budget_ms', Value: '200' }]);
+  h3.nl('op-nnnnnnnnnn', 'Seitheben künftig immer mit Kabel', CTX);
+  assert.strictEqual(h3.calls[0].maxTotalMs, 1000, 'below the 1 s floor: clamped up');
 });
 test('gateway TIMEOUT -> "Gerade nicht verfügbar" envelope, retryable, nothing stored', () => {
   const h = harness(() => ({ ok: false, code: 'TIMEOUT' }));

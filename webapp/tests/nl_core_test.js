@@ -163,6 +163,22 @@ test('Unparseable/invalide Rule_Json -> note-Regel mit Flag "wirkt nicht automat
   assert.deepStrictEqual(okRule.rule.Rule_Json, { requires: 'Kabel' });
 });
 
+test('rest_min_hours-Regel: valid (muscle + rest_h 1..168), invalid wird zu note downgraded', () => {
+  const okRule = NlCore.validateRuleJson({ Rule_Type: 'rest_min_hours', Priority: 'hard', Scope_Type: 'muscle', Scope_Value: 'Back', Rule_Json: '{"rest_h": 38}' });
+  assert.strictEqual(okRule.ok, true);
+  assert.strictEqual(okRule.downgraded, undefined, 'a valid rest rule is not downgraded');
+  assert.deepStrictEqual(okRule.rule.Rule_Json, { rest_h: 38 });
+  for (const bad of [
+    { Rule_Type: 'rest_min_hours', Scope_Type: 'muscle', Scope_Value: 'Back', Rule_Json: '{"rest_h": 500}' }, // > 168 h
+    { Rule_Type: 'rest_min_hours', Scope_Type: 'muscle', Scope_Value: 'Back' }, // no Rule_Json
+    { Rule_Type: 'rest_min_hours', Scope_Type: 'global', Scope_Value: '', Rule_Json: '{"rest_h": 38}' }, // rest_min_hours is muscle-scoped only
+  ]) {
+    const v = NlCore.validateRuleJson(bad);
+    assert.strictEqual(v.ok, true);
+    assert.strictEqual(v.downgraded, true, JSON.stringify(bad));
+    assert.strictEqual(v.rule.Rule_Type, 'note', JSON.stringify(bad));
+  }
+});
 test('validateClassification: Schema-Check gegen das Gateway-Output', () => {
   assert.strictEqual(NlCore.validateClassification('{"class":"session_edit","confidence":0.8,"diff":["Heute: Oberkörper"]}').ok, true);
   assert.strictEqual(NlCore.validateClassification({ class: 'question', confidence: 0.5, diff: ['x'] }).ok, true); // question ohne question-Feld: diff[0] wird die Rueckfrage (live AG-10)

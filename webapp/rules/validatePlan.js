@@ -23,7 +23,7 @@ const deps = { ...require('./estimateMinutes'), ...require('./deloadSets'), ...r
 
 /**
  * @typedef {{code:string, group?:string, exercise?:string, msg:string, msg_de:string}} Issue
- * @typedef {{exerciseId:string, kind?:'multi'|'iso', sets:any, supersetGroup?:string|null, weight?:number, reps?:number, repRange?:{min:number,max:number}, plateStep?:number, newDevice?:boolean, notes?:string}} Ex
+ * @typedef {{exerciseId:string, kind?:'multi'|'iso', sets:any, supersetGroup?:string|null, weight?:number, reps?:number, repRange?:{min:number,max:number}, plateStep?:number, newDevice?:boolean, notes?:string, unavailable?:boolean}} Ex
  * @typedef {{date?:string, weekday:string, exercises:Ex[], anchors?:string[]}} Session
  * @typedef {{kind?:string, sessions:Session[]}} Plan
  */
@@ -84,6 +84,16 @@ function validatePlan(input, params) {
         continue;
       }
       if (m.Category === 'cardio' || m.Category === 'hyrox') issues.push({ code: 'cardio_or_hyrox', exercise: id, msg: `${id}: cardio/Hyrox exercises are not allowed`, msg_de: `${id}: Cardio-/Hyrox-Übungen sind nicht erlaubt` });
+
+      // rest_min_hours (hard): a planned exercise of a muscle group still inside its rest window violates the rule;
+      // exercises the planner already flagged `unavailable` carry the reason instead and do not count as violations.
+      const restBlocked = ctx.restBlocked || {};
+      if (!ex.unavailable && Array.isArray(m.direct)) {
+        for (const g of m.direct) {
+          const blk = restBlocked[String(g).toLowerCase()];
+          if (blk) issues.push({ code: 'rest_violation', group: g, exercise: id, msg: `${id}: ${blk.group} rest ${blk.hours}h < ${blk.restH}h (rule ${blk.ruleId})`, msg_de: `${id}: Ruhezeit ${blk.group} ${blk.hours}h < ${blk.restH}h (Regel ${blk.ruleId})` });
+        }
+      }
 
       // Pitfall guard: New_Device = ja without a calibration/progression-basis hint in Notes (Kalibrierung/Abweichung nicht markiert).
       if (ex.newDevice === true && !/kalibrier|progressionsbasis|abweichung/i.test(String(ex.notes || ''))) {
