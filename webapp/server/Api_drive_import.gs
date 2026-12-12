@@ -7,7 +7,7 @@
  * Api_batchWriteImpl_ path — so D121 per-day merge, ShotCore.RANGE validation, plausibility, the script lock and OpsDedup replay
  * all apply unchanged. Source of the rows is the new enum value `healthsync` (TAB-16 Source), Source_File_ID = `drive:<id>...`.
  * The Drive folder id is a script property (like D172(3)): HEALTHSYNC_DRIVE_FOLDER_ID — fail closed with an instruction when unset.
- * Setup (user check, see docs/webapp/handoff/drive-import-user-check.md): set the property, run ApiDriveImport_installTrigger_ once,
+ * Setup (user check, see docs/webapp/handoff/drive-import-user-check.md): set the property, run ApiDriveImport_installTrigger once,
  * run ApiDriveImport_run_(40) once for the historical backfill.
  */
 var API_DRIVE_IMPORT_PROP = 'HEALTHSYNC_DRIVE_FOLDER_ID';
@@ -133,17 +133,20 @@ function api_healthSyncDays(days) {
 
 // ---------- editor entries (the user runs them; the editor shows no return values, read the execution log) ----------
 
-/** Historical backfill, runnable from the editor dropdown (functions WITH parameters are not listed there): imports the last 40 days once. */
-function ApiDriveImport_backfill_() {
+/** Historical backfill, runnable from the editor dropdown: parameterless AND no trailing underscore (Apps Script lists only
+ * such functions; `ApiDriveImport_run_(40)` is NOT selectable there). Imports the last 40 days once. Public on purpose (P22):
+ * the deployment is owner-only, and the opIds dedup, so re-running is harmless. */
+function ApiDriveImport_backfill() {
   var s = ApiDriveImport_run_(40);
-  console.log('ApiDriveImport_backfill_: ' + JSON.stringify({ files: s.files, ops: s.ops, error: s.error || '' }));
+  console.log('ApiDriveImport_backfill: ' + JSON.stringify({ files: s.files, ops: s.ops, error: s.error || '' }));
 }
 
-/** Installs the daily trigger once (idempotent: removes an existing ApiDriveImport_run_ trigger first). 06:00 local, after the Health Sync morning export. */
-function ApiDriveImport_installTrigger_() {
+/** Installs the daily trigger once (idempotent: removes an existing ApiDriveImport_run_ trigger first). 06:00 local, after the
+ * Health Sync morning export. Editor entry: parameterless, no trailing underscore, so it appears in the dropdown. */
+function ApiDriveImport_installTrigger() {
   ApiDriveImport_removeTrigger_();
   ScriptApp.newTrigger(API_DRIVE_IMPORT_FN).timeBased().everyDays(1).atHour(6).create();
-  console.log('ApiDriveImport_installTrigger_: ' + API_DRIVE_IMPORT_FN + ' daily at 06:00 installed');
+  console.log('ApiDriveImport_installTrigger: ' + API_DRIVE_IMPORT_FN + ' daily at 06:00 installed');
 }
 
 function ApiDriveImport_removeTrigger_() {

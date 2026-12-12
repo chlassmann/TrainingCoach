@@ -193,5 +193,15 @@ test('api_healthSyncDays (vm, stubs): validates the day list, filters to the sel
   assert.strictEqual(run(['2027-01-01']).err.code, 'VALIDATION', 'future day rejected');
 });
 
+
+test('editor entries (P22): backfill + installTrigger are parameterless WITHOUT trailing underscore (Apps Script dropdown rule); trigger handler keeps ApiDriveImport_run_', () => {
+  const fs = require('fs'); const path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, '../server/Api_drive_import.gs'), 'utf8');
+  assert.ok(/^function ApiDriveImport_backfill\(\)/m.test(src), 'backfill editor entry: no underscore, no params');
+  assert.ok(/^function ApiDriveImport_installTrigger\(\)/m.test(src), 'installTrigger editor entry: no underscore, no params');
+  assert.ok(!/function ApiDriveImport_(backfill|installTrigger)_\(/.test(src), 'no underscore editor entries left');
+  assert.ok(src.includes("API_DRIVE_IMPORT_FN = 'ApiDriveImport_run_'"), 'trigger handler name unchanged (triggers may call underscore functions)');
+});
+
 if (failed) { console.error(failed + ' drive_import tests FAILED'); process.exit(1); }
 console.log('all drive_import tests passed');
