@@ -676,9 +676,29 @@ var PlanCore = (function () {
     function groupSet(it) { return it.e.direct.slice().sort().join('|'); }
     items.forEach(function (it) {
       var restWhy = restWhyOf(it.e);
-      if (restWhy) { // hard rest rule: stays in the plan, flagged; no swap (the same muscle would be blocked too)
+      if (restWhy) { // hard rest rule: stays in the plan, flagged; the plan creation offers alternatives of OTHER (non-resting) muscles as individually selectable swap proposals
         it.unavailable = true; it.unavailableWhy = restWhy;
         warnings.push({ code: 'rest_block_item', msg: it.e.name + ': ' + restWhy });
+        var restInPlan = new Set(items.map(function (/** @type {any} */ x) { return x.exerciseId; }));
+        var restCands = Object.keys(cat).map(function (/** @type {string} */ id) { return cat[id]; }).filter(function (/** @type {any} */ c) {
+          if (c.id === it.exerciseId || restInPlan.has(c.id) || !c.mapped || !c.direct.length) return false;
+          if (restWhyOf(c)) return false; // alternatives of a resting muscle group are blocked too
+          if (!availability(c, gym, gymEq).ok) return false;
+          if (it.group) return items.filter(function (/** @type {any} */ m) { return m.group === it.group && m !== it; }).every(function (/** @type {any} */ m) { return pairOk({ e: c }, m); });
+          return true;
+        }).sort(function (/** @type {any} */ a, /** @type {any} */ b) {
+          var ka = [a.eqType === it.e.eqType ? 0 : 1, a.unilateral === it.e.unilateral ? 0 : 1, (a.indirect.length > 0) === (it.e.indirect.length > 0) ? 0 : 1];
+          var kb = [b.eqType === it.e.eqType ? 0 : 1, b.unilateral === it.e.unilateral ? 0 : 1, (b.indirect.length > 0) === (it.e.indirect.length > 0) ? 0 : 1];
+          for (var i = 0; i < 3; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
+          return a.id < b.id ? -1 : 1;
+        }).slice(0, MAX_ALTERNATIVES);
+        restCands.forEach(function (/** @type {any} */ c) {
+          /** @type {Record<string,number>} */ var imp = {};
+          contributions(c, it.sets, imp, 1); contributions(it.e, it.sets, imp, -1);
+          proposals.push({ id: 'swap:' + it.exerciseId + ':' + c.id, kind: 'swap', exerciseId: it.exerciseId, to: c.id,
+            label: it.e.name + ' -> ' + c.name + ' (' + restWhy + ')', minSaved: 0, weekImpact: cleanImpact(imp), reason: restWhy, applied: false });
+        });
+        if (!restCands.length) warnings.push({ code: 'rest_no_alternative', msg: it.e.name + ': ' + restWhy + ', keine Alternative einer anderen Muskelgruppe gefunden (bleibt im Plan, markiert)' });
         return;
       }
       var av = availability(it.e, gym, gymEq);
