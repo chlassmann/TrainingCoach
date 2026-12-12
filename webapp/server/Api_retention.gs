@@ -94,6 +94,19 @@ function ApiRetention_run_(dryRun) {
 
 // ---------- trigger ----------
 
+/**
+ * AppLog retention days from Config key applog_retention_days (1..365), clamped like nl_budget_ms — never a silent
+ * fallback to the default while the user set a value. Default: RetentionCore.LOG_RETENTION_DAYS (14).
+ * @param {any} ss @returns {number}
+ */
+function ApiRetention_appLogDays_(ss) {
+  var n = parseInt(ApiJobs_configValue_(ss, 'applog_retention_days'), 10);
+  if (!isFinite(n)) return RetentionCore.LOG_RETENTION_DAYS;
+  var clamped = Math.max(1, Math.min(365, n));
+  if (clamped !== n) Api_log_('WARN', 'log_retention', 'Config applog_retention_days=' + n + ' ausserhalb 1..365, geklemmt auf ' + clamped, {});
+  return clamped;
+}
+
 /** Time-trigger handler (daily). Never throws into the trigger log without a trace. */
 function screensRetentionTick() {
   try { ApiRetention_run_(false); } catch (e) { console.error('screensRetentionTick: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'screens_retention', String(e).slice(0, 200), {}); }
@@ -121,7 +134,8 @@ function screensRetentionDryRunLog() {
 }
 
 // ---------- Sheet log retention (AppLog / OpsDedup), Gemini feedback 26.11.2026, D149 ----------
-// Rows are deleted permanently (no trash for Sheet rows): AppLog is a pure debug log (14 d), OpsDedup is replay protection (60 d, longer
+// Rows are deleted permanently (no trash for Sheet rows): AppLog is a pure debug log, its retention is configurable via Config key
+// applog_retention_days (1..365 d, clamped, default 14). OpsDedup is replay protection (60 d, longer
 // than the Sets tail window, so a deleted op is always outside the replay window). Fail closed: an unreadable date keeps its row.
 
 var API_LOG_RETENTION_TICK_FN = 'logRetentionTick';
@@ -136,8 +150,9 @@ function ApiRetention_logRun_(dryRun) {
   var today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
   /** @type {Record<string, any>} */
   var out = { today: today, tabs: {} };
+  var appLogDays = ApiRetention_appLogDays_(ss);
   /** @type {Array<[string, string, number]>} tab, date column, days */
-  var specs = [['AppLog', 'Ts', RetentionCore.LOG_RETENTION_DAYS], ['OpsDedup', 'Processed_At', RetentionCore.OPS_RETENTION_DAYS]];
+  var specs = [['AppLog', 'Ts', appLogDays], ['OpsDedup', 'Processed_At', RetentionCore.OPS_RETENTION_DAYS]];
   specs.forEach(function (spec) {
     var name = spec[0], dateCol = spec[1], days = spec[2];
     var sh = ss.getSheetByName(name);
