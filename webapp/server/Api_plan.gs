@@ -131,7 +131,7 @@ function ApiPlan_run_(ss, p) {
     exercises: pin.exercises, exerciseMuscle: pin.exerciseMuscle,
     gymEquipment: pin.gymEquipment, gyms: pin.gyms, prefs: objs(opt('Preferences', 200)),
     coreGroups: ApiScreens_muscleGroups_(ss).filter(function (g) { return g.Core === true || String(g.Core).toUpperCase() === 'TRUE'; }).map(function (g) { return g.Muscle; }),
-    weekRows: weekRows, accepted: Array.isArray(p.accepted) ? p.accepted : [], weekPlan: weekPlan,
+    weekRows: weekRows, recentRows: vi.rows, accepted: Array.isArray(p.accepted) ? p.accepted : [], weekPlan: weekPlan, // recentRows: whole Sets window (rest_min_hours needs yesterday even across the week boundary)
     rules: { estimateMinutes: Rules.estimateMinutes, volumeWeek: Rules.volumeWeek, validatePlan: Rules.validatePlan, weekOf: Rules.weekOf }
   };
   var res = PlanCore.planDay(input, params);
