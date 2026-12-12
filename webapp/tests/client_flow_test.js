@@ -520,7 +520,7 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     const syncRoot = () => w.doc.getElementById('sync-root');
     assert.strictEqual(syncRoot().hidden, false, 'sync card visible on Heute');
     assert.ok(textOf(syncRoot()).includes('Health-Sync'), 'card title rendered');
-    const boxes = () => buttons(syncRoot()).length >= 0 ? findAllSync(syncRoot()) : [];
+    const boxes = () => findAllSync(syncRoot());
     /** @param {any} n @param {any[]} [out] */ function findAllSync(n, out = []) { if (n.attrs && n.attrs.type === 'checkbox') out.push(n); (n.children || []).forEach((/** @type {any} */ c) => findAllSync(c, out)); return out; }
     const cbs = boxes();
     assert.strictEqual(cbs.length, 14, '14 selectable days');
