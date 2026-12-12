@@ -24,6 +24,7 @@ function ApiDriveImport_folderId_() {
 /**
  * Scans the folder: every subfolder is mapped to a category by name (DriveImportCore.categoryOfFolder; Puls/Sauerstoff/
  * Verbrannte Energie have no Days_Json field and are skipped), every CSV modified within the lookback is read.
+ * CSVs directly in the root folder are read too (folder = root name), so a flattened export is not silently lost.
  * @param {string} rootId @param {number} daysBack @param {number} nowMs @returns {{files:Array<{folder:string,fileId:string,fileName:string,text:string}>, folders:number}}
  */
 function ApiDriveImport_collectFiles_(rootId, daysBack, nowMs) {
@@ -31,18 +32,23 @@ function ApiDriveImport_collectFiles_(rootId, daysBack, nowMs) {
   var since = nowMs - daysBack * 86400000;
   /** @type {Array<{folder:string,fileId:string,fileName:string,text:string}>} */ var files = [];
   var folders = 0;
-  var it = root.getFolders();
-  while (it.hasNext()) {
-    var sub = it.next();
-    folders++;
-    var fit = sub.getFiles();
+  /** @param {any} folder @param {string} folderName */
+  var scan = function (folder, folderName) {
+    var fit = folder.getFiles();
     while (fit.hasNext()) {
       var f = fit.next();
       var name = f.getName();
       if (!/\.csv$/i.test(name)) continue; // .fit exports are binary and redundant next to the CSV
       if (f.getLastUpdated().getTime() < since) continue;
-      files.push({ folder: sub.getName(), fileId: f.getId(), fileName: name, text: f.getBlob().getDataAsString() });
+      files.push({ folder: folderName, fileId: f.getId(), fileName: name, text: f.getBlob().getDataAsString() });
     }
+  };
+  scan(root, root.getName());
+  var it = root.getFolders();
+  while (it.hasNext()) {
+    var sub = it.next();
+    folders++;
+    scan(sub, sub.getName());
   }
   return { files: files, folders: folders };
 }
@@ -75,6 +81,54 @@ function ApiDriveImport_run_(daysBack) {
     Api_log_('ERROR', 'driveImport', String(e).slice(0, 300), {});
     return { files: 0, folders: 0, ops: 0, results: [], skippedFolders: [], error: String(e).slice(0, 200) };
   }
+}
+
+/**
+ * D178 manual sync from the web app (Heute/Tag view): imports ONLY the selected days, regardless of the daily lookback window —
+ * the escape hatch when the 06:00 trigger run missed or failed on a day. Public client function (google.script.run).
+ * @param {string|string[]} days ISO days (array or comma-separated), max 62, no future days beyond tomorrow
+ * @returns {{data:{requested:number, found:number, files:number, ops:number, results:Array<{opId:string, status:string}>, skippedFolders:string[]}}|{err:object}}
+ */
+function api_healthSyncDays(days) {
+  return guard(function () {
+    /** @type {string[]} */ var isos = [];
+    (Array.isArray(days) ? days : String(days || '').split(',')).forEach(function (d) {
+      var s = String(d || '').trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z')) && isos.indexOf(s) < 0) isos.push(s);
+    });
+    if (!isos.length) return { err: { code: 'VALIDATION', msg: 'Keine gültigen Tage ausgewählt (JJJJ-MM-TT).' } };
+    if (isos.length > 62) return { err: { code: 'VALIDATION', msg: 'Höchstens 62 Tage auf einmal synchronisieren.' } };
+    var t0 = Date.now();
+    var todayIso = ApiJobs_todayIso_();
+    var tomorrowMs = Date.parse(todayIso + 'T00:00:00Z') + 86400000;
+    isos.sort();
+    if (Date.parse(isos[isos.length - 1] + 'T00:00:00Z') > tomorrowMs) return { err: { code: 'VALIDATION', msg: 'Es können keine zukünftigen Tage synchronisiert werden.' } };
+    var oldestMs = Date.parse(isos[0] + 'T00:00:00Z');
+    var daysBack = Math.max(API_DRIVE_IMPORT_LOOKBACK_DAYS, Math.ceil((t0 - oldestMs) / 86400000) + 2); // the lookback must cover the oldest selected day
+    var scanned = ApiDriveImport_collectFiles_(ApiDriveImport_folderId_(), daysBack, t0);
+    var col = DriveImportCore.collect(scanned.files);
+    /** @type {Record<string, boolean>} */ var sel = {};
+    isos.forEach(function (iso) { sel[iso] = true; });
+    /** @type {Record<string, Record<string, number>>} */ var daysSel = {};
+    /** @type {Record<string, string[]>} */ var idsSel = {};
+    var found = 0;
+    Object.keys(col.days).forEach(function (iso) {
+      if (!sel[iso]) return;
+      daysSel[iso] = col.days[iso];
+      idsSel[iso] = col.fileIdsByIso[iso] || [];
+      found++;
+    });
+    var ops = DriveImportCore.buildOps(daysSel, idsSel, Rules.weekOf, todayIso, isos);
+    var results = [];
+    if (ops.length) {
+      var env = Api_batchWriteImpl_(ops); // no clientVersion: server-side, never CLIENT_STALE
+      var rs = (env && env.data && env.data.results) || [];
+      results = rs.map(function (r) { return { opId: String(r.opId || ''), status: String(r.status || (r.err ? 'error' : '?')) }; });
+      if (env && env.err) Api_log_('WARN', 'healthSyncDays', 'batchWrite error ' + env.err.code, { ops: ops.length });
+    }
+    Api_log_('INFO', 'healthSyncDays', 'manual sync: ' + isos.length + ' Tage angefragt, ' + found + ' mit Daten, ' + ops.length + ' ops (' + results.map(function (r) { return r.status; }).join(',') + ')', { ms: Date.now() - t0, skippedFolders: col.skippedFolders });
+    return { data: { requested: isos.length, found: found, files: scanned.files.length, ops: ops.length, results: results, skippedFolders: col.skippedFolders } };
+  }, 'healthSyncDays');
 }
 
 // ---------- editor entries (the user runs them; the editor shows no return values, read the execution log) ----------

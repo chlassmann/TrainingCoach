@@ -155,10 +155,10 @@ var ScreensCore = (function () {
   // ---------------- per-day body data (D120/D121) ----------------
   // sleep (minutes + stages + quality, Health Connect window), steps (count) and the circumferences (manual entry in the Android app)
   // come from the Android sync app (android/); they live in Days_Json only, no own columns/averages
-  var DAY_KEYS = ['weight', 'bodyFat', 'kcal', 'protein', 'carbs', 'fat', 'sleep', 'sleepDeep', 'sleepRem', 'sleepLight', 'sleepAwake', 'sleepQuality', 'steps', 'waist', 'chest', 'arm', 'thigh'];
-  var DAY_RANGE_KEY = { weight: 'weight', bodyFat: 'body_fat_pct', kcal: 'kcal', protein: 'protein_g', carbs: 'carbs_g', fat: 'fat_g', sleep: 'sleep_min', sleepDeep: 'sleep_deep_min', sleepRem: 'sleep_rem_min', sleepLight: 'sleep_light_min', sleepAwake: 'sleep_awake_min', sleepQuality: 'sleep_quality', steps: 'steps', waist: 'waist_cm', chest: 'chest_cm', arm: 'arm_cm', thigh: 'thigh_cm' };
-  var DAY_LABEL = { weight: 'Gewicht', bodyFat: 'Körperfett', kcal: 'kcal', protein: 'Protein', carbs: 'Kohlenhydrate', fat: 'Fett', sleep: 'Schlaf', sleepDeep: 'Tiefschlaf', sleepRem: 'REM-Schlaf', sleepLight: 'leichter Schlaf', sleepAwake: 'Wach', sleepQuality: 'Schlafqualität', steps: 'Schritte', waist: 'Taille', chest: 'Brust', arm: 'Oberarm', thigh: 'Oberschenkel' };
-  var DAY_DEC = { weight: 2, bodyFat: 1, kcal: 0, protein: 0, carbs: 0, fat: 0, sleep: 0, sleepDeep: 0, sleepRem: 0, sleepLight: 0, sleepAwake: 0, sleepQuality: 0, steps: 0, waist: 1, chest: 1, arm: 1, thigh: 1 };
+  var DAY_KEYS = ['weight', 'bodyFat', 'muscleMass', 'kcal', 'protein', 'carbs', 'fat', 'sleep', 'sleepDeep', 'sleepRem', 'sleepLight', 'sleepAwake', 'sleepQuality', 'steps', 'waist', 'chest', 'arm', 'thigh'];
+  var DAY_RANGE_KEY = { weight: 'weight', bodyFat: 'body_fat_pct', muscleMass: 'muscle_mass_kg', kcal: 'kcal', protein: 'protein_g', carbs: 'carbs_g', fat: 'fat_g', sleep: 'sleep_min', sleepDeep: 'sleep_deep_min', sleepRem: 'sleep_rem_min', sleepLight: 'sleep_light_min', sleepAwake: 'sleep_awake_min', sleepQuality: 'sleep_quality', steps: 'steps', waist: 'waist_cm', chest: 'chest_cm', arm: 'arm_cm', thigh: 'thigh_cm' };
+  var DAY_LABEL = { weight: 'Gewicht', bodyFat: 'Körperfett', muscleMass: 'Muskelmasse', kcal: 'kcal', protein: 'Protein', carbs: 'Kohlenhydrate', fat: 'Fett', sleep: 'Schlaf', sleepDeep: 'Tiefschlaf', sleepRem: 'REM-Schlaf', sleepLight: 'leichter Schlaf', sleepAwake: 'Wach', sleepQuality: 'Schlafqualität', steps: 'Schritte', waist: 'Taille', chest: 'Brust', arm: 'Oberarm', thigh: 'Oberschenkel' };
+  var DAY_DEC = { weight: 2, bodyFat: 1, muscleMass: 1, kcal: 0, protein: 0, carbs: 0, fat: 0, sleep: 0, sleepDeep: 0, sleepRem: 0, sleepLight: 0, sleepAwake: 0, sleepQuality: 0, steps: 0, waist: 1, chest: 1, arm: 1, thigh: 1 };
   var MEASURE_KEYS = ['waist', 'chest', 'arm', 'thigh'];
   /** @type {Record<string, string>} */ var MEASURE_RANGE_KEY = { waist: 'waist_cm', chest: 'chest_cm', arm: 'arm_cm', thigh: 'thigh_cm' };
   /** @type {Record<string, string>} */ var MEASURE_LABEL = { waist: 'Taille', chest: 'Brust', arm: 'Oberarm', thigh: 'Oberschenkel' };
@@ -453,7 +453,7 @@ var ScreensCore = (function () {
     var prev = weeks.filter(function (w) { return w.weekStart < weekStart; })[0] || null;
     return { current: current, prev: prev, currentMetricId: current ? current.metricId : null,
       prevWeekLastWeight: prev ? lastOf(prev.weights) : null, prevWeighIn: prev ? lastOf(prev.weights) : null, prevMean: prev ? prev.mean : null,
-      history: weeks.slice(0, 8).map(function (w) { return { weekStart: w.weekStart, mean: w.mean, count: w.count, waist: w.waist, chest: w.chest, arm: w.arm, thigh: w.thigh, kcal: w.kcal, protein: w.protein, carbs: w.carbs, fat: w.fat, bodyFat: w.bodyFat }; }) };
+      history: weeks.slice(0, 8).map(function (w) { return { weekStart: w.weekStart, mean: w.mean, count: w.count, waist: w.waist, chest: w.chest, arm: w.arm, thigh: w.thigh, measureDate: w.measureDate, kcal: w.kcal, protein: w.protein, carbs: w.carbs, fat: w.fat, bodyFat: w.bodyFat, days: w.days }; }) };
   }
 
   return { safeText: safeText, groupStatus: groupStatus, weekVolumeView: weekVolumeView, validateBodyWeek: validateBodyWeek, planBodyWeek: planBodyWeek,
