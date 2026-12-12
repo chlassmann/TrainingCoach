@@ -243,21 +243,23 @@ var PlanCore = (function () {
       if (!isFinite(ms)) return;
       var em = exerciseMap[String(r.Exercise_ID)];
       ((em && em.direct) || []).forEach(function (/** @type {string} */ g) {
-        var k = String(g).toLowerCase();
+        var k = foldDe(g);
         if (!(k in lastTrainedMs) || ms > lastTrainedMs[k]) lastTrainedMs[k] = ms;
       });
     });
-    // Sheet-driven alias map: German Name_DE -> catalogue Muscle key (AG-10 may store a German Scope_Value like "Rücken"; the engine keys are English)
+    // Sheet-driven alias map: German Name_DE -> catalogue Muscle key (AG-10 may store a German Scope_Value like "Rücken"; the engine keys are English).
+    // foldDe also matches umlaut-free spellings ("Ruecken"), on both sides of the map.
+    /** @param {any} v @returns {string} */ function foldDe(v) { return String(v == null ? '' : v).trim().toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss'); }
     /** @type {Record<string,string>} */ var muscleAlias = {};
     (Array.isArray(input.muscleGroups) ? input.muscleGroups : []).forEach(function (/** @type {any} */ m) {
       if (!m || m.Muscle == null) return;
-      var de = String(m.Name_DE == null ? '' : m.Name_DE).trim().toLowerCase();
-      if (de) muscleAlias[de] = String(m.Muscle).trim().toLowerCase();
+      var de = foldDe(m.Name_DE);
+      if (de) muscleAlias[de] = foldDe(m.Muscle);
     });
     /** @type {Record<string,{group:string, restH:number, hours:number, ruleId:string}>} */ var restBlocked = {}; // hard rules only: the muscle groups off-limits today
     // reverse alias: catalogue key -> German sheet name, for the user-facing rest messages
     /** @type {Record<string,string>} */ var muscleDeOf = {};
-    Object.keys(muscleAlias).forEach(function (/** @type {string} */ de) { var en = muscleAlias[de]; if (!(en in muscleDeOf)) muscleDeOf[en] = de; });
+    (Array.isArray(input.muscleGroups) ? input.muscleGroups : []).forEach(function (/** @type {any} */ m) { if (m && m.Muscle != null) muscleDeOf[foldDe(m.Muscle)] = String(m.Name_DE == null ? '' : m.Name_DE).trim(); });
     prefs.forEach(function (/** @type {any} */ p) {
       if (p.Rule_Type !== 'rest_min_hours' || !p.Rule_Json) return;
       var restH = Number(p.Rule_Json.rest_h);
@@ -266,7 +268,12 @@ var PlanCore = (function () {
       // Scope_Type global (or Scope_Value "alle"/"all") = the rest window applies to EVERY muscle group
       var globalRest = String(p.Scope_Type == null ? '' : p.Scope_Type).toLowerCase() === 'global' || /^(alle|all)$/i.test(g);
       if (!globalRest && !g) return;
-      var keys = globalRest ? Object.keys(lastTrainedMs) : [muscleAlias[g.toLowerCase()] || g.toLowerCase()]; // German Scope_Value resolves to the catalogue key
+      if (!globalRest) { // never a silent no-op (D29): a Scope_Value no known muscle group matches is reported, with the known names
+        var fk = muscleAlias[foldDe(g)] || foldDe(g);
+        var known = Object.keys(lastTrainedMs).concat((Array.isArray(input.muscleGroups) ? input.muscleGroups : []).map(function (/** @type {any} */ m) { return foldDe(m && m.Muscle); }));
+        if (known.indexOf(fk) < 0) warnings.push({ code: 'rest_unknown_group', msg: 'Ruhezeit-Regel ' + (p.Rule_ID || 'ohne ID') + ': unbekannte Muskelgruppe „' + g + '“ — bekannte Gruppen: ' + (Array.isArray(input.muscleGroups) ? input.muscleGroups : []).map(function (/** @type {any} */ m) { return String(m && (m.Name_DE || m.Muscle)); }).join(', ') });
+      }
+      var keys = globalRest ? Object.keys(lastTrainedMs) : [muscleAlias[foldDe(g)] || foldDe(g)]; // German Scope_Value resolves to the catalogue key
       keys.forEach(function (/** @type {string} */ k) {
         var last = lastTrainedMs[k];
         if (last == null) return;
@@ -282,7 +289,7 @@ var PlanCore = (function () {
     /** A rest rule reason for this catalogue entry, '' when every direct group is rested. @param {any} e @returns {string} */
     function restWhyOf(e) {
       for (var i = 0; i < (e.direct || []).length; i++) {
-        var blk = restBlocked[String(e.direct[i]).toLowerCase()];
+        var blk = restBlocked[foldDe(e.direct[i])];
         if (blk) return 'Ruhezeit ' + blk.group + ' ' + d2(blk.hours) + 'h < ' + d2(blk.restH) + 'h (Regel ' + (blk.ruleId || 'ohne ID') + ')';
       }
       return '';

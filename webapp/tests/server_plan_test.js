@@ -585,6 +585,17 @@ test('rest_min_hours: a German Scope_Value (AG-10 writes "Rücken") resolves via
   unknown.plan.exercises.forEach((/** @type {any} */ e) => assert.ok(!e.unavailable, 'an unknown Scope_Value matches nothing (no false block)'));
 });
 
+test('rest_min_hours: umlaut-free spelling "Ruecken" matches too; an unknown Scope_Value warns (rest_unknown_group) instead of a silent no-op', () => {
+  const muscleGroups = [{ Muscle: 'Back', Name_DE: 'Rücken' }, { Muscle: 'Chest', Name_DE: 'Brust' }];
+  const rows = Array.from({ length: 6 }, (_, i) => ({ Date: '2026-11-09', Exercise_ID: 'EX_seated_row', Session_Type: 'Pull', Role: 'work', Set_No: i + 1 }));
+  const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3], ['EX_seated_row', 3]]);
+  const noUmlaut = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 75, prefs: [{ Rule_ID: 'PR_RU', Priority: 'hard', Scope_Type: 'muscle', Scope_Value: 'Ruecken', Rule_Type: 'rest_min_hours', Rule_Json: '{"rest_h": 38}', Text_DE: '', Active: 'TRUE' }], muscleGroups, weekRows: rows, recentRows: rows }), params);
+  noUmlaut.plan.exercises.forEach((/** @type {any} */ e) => assert.ok(e.unavailable, '"Ruecken" resolves to Back via the fold: ' + JSON.stringify(e)));
+  const unknown = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 75, prefs: [{ Rule_ID: 'PR_UNK', Priority: 'hard', Scope_Type: 'muscle', Scope_Value: 'NichtVorhanden', Rule_Type: 'rest_min_hours', Rule_Json: '{"rest_h": 38}', Text_DE: '', Active: 'TRUE' }], muscleGroups, weekRows: rows, recentRows: rows }), params);
+  unknown.plan.exercises.forEach((/** @type {any} */ e) => assert.ok(!e.unavailable, 'an unknown Scope_Value blocks nothing'));
+  assert.ok(unknown.warnings.some((w) => w.code === 'rest_unknown_group' && /unbekannte Muskelgruppe/.test(w.msg)), 'the unknown group is reported, never silent: ' + JSON.stringify(unknown.warnings));
+});
+
 test('formCatalog: availableAt equals PlanCore.availability (no second copy of the rule)', () => {
   const c = FormCore.formCatalog(formIn({}));
   const cat = PlanCore.catalogue({ exercises, exerciseMuscle }, []);
