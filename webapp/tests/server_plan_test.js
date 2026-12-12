@@ -536,7 +536,16 @@ test('rest_min_hours (hard): a muscle group inside its rest window is flagged un
   biceps.forEach((/** @type {any} */ e) => assert.ok(!e.unavailable, 'Biceps is not blocked by a Back rest rule'));
   assert.ok(r.warnings.some((w) => w.code === 'rest_block'), 'rest_block warning missing: ' + JSON.stringify(r.warnings));
   assert.ok(r.warnings.every((w) => w.code !== 'rest_violation'), 'no validation issue for the flagged exercises');
-  assert.ok(!r.proposals.some((pr) => pr.kind === 'swap' && ['EX_lat_pulldown', 'EX_seated_row'].includes(pr.exerciseId)), 'no swap proposals out of a resting muscle');
+  const restSwaps = r.proposals.filter((pr) => pr.kind === 'swap' && ['EX_lat_pulldown', 'EX_seated_row'].includes(pr.exerciseId));
+  assert.ok(restSwaps.length > 0, 'the plan creation offers swap proposals for the rest-blocked exercises');
+  restSwaps.forEach((pr) => assert.ok(!['EX_lat_pulldown', 'EX_seated_row'].includes(pr.to), 'a rest swap replaces the resting muscle, never another Back exercise: ' + JSON.stringify(pr)));
+  assert.ok(restSwaps.every((pr) => String(pr.label).includes('Ruhezeit')), 'the rest swap label carries the rule reason');
+  const swapId = restSwaps[0].id;
+  const swapped = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 75, prefs: [restPref], weekRows: rows, recentRows: rows, accepted: [swapId] }), params);
+  assert.strictEqual(swapped.ok, true);
+  const replaced = swapped.plan.exercises.find((/** @type {any} */ e) => e.exerciseId === restSwaps[0].to);
+  assert.ok(replaced && !replaced.unavailable, 'accepting the rest swap puts the alternative in the plan, unblocked');
+  assert.ok(!swapped.plan.exercises.some((/** @type {any} */ e) => e.exerciseId === restSwaps[0].exerciseId && !e.unavailable), 'the rest-blocked exercise is gone after the accepted swap');
 
   const softPref = Object.assign({}, restPref, { Priority: 'soft' });
   const r2 = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 75, prefs: [softPref], weekRows: rows, recentRows: rows }), params);
