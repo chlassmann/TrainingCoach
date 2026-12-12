@@ -202,7 +202,7 @@ var AgentsCore = (function () {
     preference_violation: 'Nutzerpräferenz verletzt', group_over_week_cap: 'Wochenkorridor/Cap überschritten', week_below_corridor: 'Wochenkorridor unterschritten',
     pain_mode_progression: 'Progression im Schmerzmodus', anchor_changed: 'Ankerübung geändert', validation_error: 'Prüfung konnte nicht ausgeführt werden',
     est_min_mismatch: 'Geschätzte Dauer weicht von der Neuberechnung ab', no_vertical_pull: 'Kein vertikaler Zug', no_horizontal_pull: 'Kein horizontaler Zug', no_overhead_triceps: 'Keine Trizepsübung über Kopf',
-    new_device_without_note: 'Neues Gerät ohne Kalibrierungs-Hinweis'
+    new_device_without_note: 'Neues Gerät ohne Kalibrierungs-Hinweis', rest_violation: 'Mindest-Ruhezeit einer Muskelgruppe unterschritten'
   };
   /** German text of an issue / warning. `detailDe` MUST already be German (validatePlan `msg_de`); the raw English `msg` is never shown. @param {string} code @param {string=} detailDe @returns {string} */
   function labelDe(code, detailDe) {
