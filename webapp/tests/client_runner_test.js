@@ -657,18 +657,21 @@ asyncTests.push((async () => {
 })());
 
 asyncTests.push((async () => {
-  const name = 'replan review: toggling off an earlier cut drops later chain ids; a toggle replans with the planned inputs, not the edited form; vanished ids are not re-sent';
+  const name = 'replan review: proposals are individually selectable (no top-down chain); a toggle replans with the planned inputs, not the edited form; vanished ids are not re-sent';
   try {
     const g = replanGlue(); const tick = () => new Promise((r) => setTimeout(r, 5));
     g.props = (/** @type {string[]} */ a) => [{ id: 'cut:X:1', kind: 'time_cut', label: 'c1', minSaved: 3, weekImpact: {}, applied: a.includes('cut:X:1') }, { id: 'cut:X:2', kind: 'time_cut', label: 'c2', minSaved: 3, weekImpact: {}, applied: a.includes('cut:X:2') }];
     g.click('replan'); await tick(); g.click('prop', { id: 'cut:X:1' }); await tick(); g.click('prop', { id: 'cut:X:2' }); await tick();
     assert.deepStrictEqual(g.calls[2].p.accepted, ['cut:X:1', 'cut:X:2']);
-    g.fields['tcr-bud'] = '60'; g.click('prop', { id: 'cut:X:1' }); await tick(); // off: cut 2 depends on it
-    assert.deepStrictEqual(g.calls[3].p.accepted, []); assert.strictEqual(g.calls[3].p.timeBudgetMin, 45);
+    g.fields['tcr-bud'] = '60'; g.click('prop', { id: 'cut:X:1' }); await tick(); // off: cut 2 stays individually accepted
+    assert.deepStrictEqual(g.calls[3].p.accepted, ['cut:X:2']); assert.strictEqual(g.calls[3].p.timeBudgetMin, 45);
     g.props = () => [{ id: 'cut:Y:1', kind: 'time_cut', label: 'y', minSaved: 2, weekImpact: {}, applied: false }];
-    g.click('prop', { id: 'cut:X:2' }); await tick(); // answer no longer lists cut:X:2 -> must not stay accepted
+    g.click('prop', { id: 'cut:Z:9' }); await tick(); // an id the shown answer does not list is ignored (no call)
+    assert.strictEqual(g.calls.length, 4, 'a click on an unknown id does not replan');
+    g.click('prop', { id: 'cut:X:2' }); await tick(); // off; the fresh answer no longer lists cut:X:2
+    assert.deepStrictEqual(g.calls[4].p.accepted, []);
     g.click('prop', { id: 'cut:Y:1' }); await tick();
-    assert.deepStrictEqual(g.calls[5].p.accepted, ['cut:Y:1']);
+    assert.deepStrictEqual(g.calls[5].p.accepted, ['cut:Y:1'], 'the vanished cut:X:2 is not re-sent');
     console.log('ok   ' + name);
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 })());
@@ -714,7 +717,7 @@ asyncTests.push((async () => {
 })());
 
 asyncTests.push((async () => {
-  const name = 'replan review 3: edits after a replan survive renders, pain mode shows in the hint, approving a later cut pulls in earlier ones, a toggle error keeps the plan and buttons';
+  const name = 'replan review 3: edits after a replan survive renders, pain mode shows in the hint, each proposal is approved on its own, a toggle error keeps the plan and buttons';
   try {
     const tick = () => new Promise((r) => setTimeout(r, 5));
     const g = replanGlue();
@@ -722,11 +725,11 @@ asyncTests.push((async () => {
     g.click('replan'); await tick();
     g.fields['tcr-bud'] = '60'; // user edits the budget after planning
     g.click('prop', { id: 'cut:X:2' }); await tick();
-    assert.deepStrictEqual(g.calls[1].p.accepted, ['cut:X:1', 'cut:X:2'], 'later approval implies the earlier chain');
+    assert.deepStrictEqual(g.calls[1].p.accepted, ['cut:X:2'], 'a later cut is approved on its own, no implied chain');
     assert.strictEqual(g.calls[1].p.timeBudgetMin, 45); assert.ok(g.html().includes('60 Min'), 'edit lost after toggle render');
     g.ctx.call = () => Promise.resolve({ ok: false, err: { code: 'X', msg: 'Netzfehler' } });
     g.click('prop', { id: 'cut:X:3' }); await tick();
-    assert.ok(g.html().includes('Netzfehler') && g.html().includes('data-act="prop"') && g.html().includes('✓ cut:X:1'), 'toggle error must keep plan, buttons and approvals');
+    assert.ok(g.html().includes('Netzfehler') && g.html().includes('data-act="prop"') && g.html().includes('✓ cut:X:2'), 'toggle error must keep plan, buttons and approvals');
     const p = replanGlue(); p.ctx.safetyState = () => ({ date: '2026-11-01', code: 'B2', painMode: { region: 'Knie' }, modifier: { dropSetPerExercise: false, noTopSetIncrease: false } });
     p.click('replan'); await tick();
     assert.ok(p.html().includes('Schmerz'), 'pain mode hint');

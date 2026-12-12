@@ -247,21 +247,37 @@ var PlanCore = (function () {
         if (!(k in lastTrainedMs) || ms > lastTrainedMs[k]) lastTrainedMs[k] = ms;
       });
     });
+    // Sheet-driven alias map: German Name_DE -> catalogue Muscle key (AG-10 may store a German Scope_Value like "Rücken"; the engine keys are English)
+    /** @type {Record<string,string>} */ var muscleAlias = {};
+    (Array.isArray(input.muscleGroups) ? input.muscleGroups : []).forEach(function (/** @type {any} */ m) {
+      if (!m || m.Muscle == null) return;
+      var de = String(m.Name_DE == null ? '' : m.Name_DE).trim().toLowerCase();
+      if (de) muscleAlias[de] = String(m.Muscle).trim().toLowerCase();
+    });
     /** @type {Record<string,{group:string, restH:number, hours:number, ruleId:string}>} */ var restBlocked = {}; // hard rules only: the muscle groups off-limits today
+    // reverse alias: catalogue key -> German sheet name, for the user-facing rest messages
+    /** @type {Record<string,string>} */ var muscleDeOf = {};
+    Object.keys(muscleAlias).forEach(function (/** @type {string} */ de) { var en = muscleAlias[de]; if (!(en in muscleDeOf)) muscleDeOf[en] = de; });
     prefs.forEach(function (/** @type {any} */ p) {
       if (p.Rule_Type !== 'rest_min_hours' || !p.Rule_Json) return;
       var restH = Number(p.Rule_Json.rest_h);
       var g = String(p.Scope_Value == null ? '' : p.Scope_Value).trim();
-      if (!(isFinite(restH) && restH >= 1 && restH <= 168 && g)) return;
-      var k = g.toLowerCase();
-      var last = lastTrainedMs[k];
-      if (last == null) return;
-      var hours = (dayMs - last) / 3600000;
-      if (hours < 0 || hours >= restH) return;
-      if (p.Priority !== 'hard') { warnings.push({ code: 'rest_soft', msg: g + ': Ruhezeit ' + d2(hours) + 'h < ' + d2(restH) + 'h, aber Regel ' + (p.Rule_ID || 'ohne ID') + ' ist soft — nur Hinweis, kein Ausschluss' }); return; }
-      if (restBlocked[k]) return;
-      restBlocked[k] = { group: g, restH: restH, hours: r2(hours), ruleId: p.Rule_ID || '' };
-      warnings.push({ code: 'rest_block', msg: g + ': Ruhezeit ' + d2(hours) + 'h < ' + d2(restH) + 'h (Regel ' + (p.Rule_ID || 'ohne ID') + ') — Übungen dieser Muskelgruppe sind heute nicht verfügbar' });
+      if (!(isFinite(restH) && restH >= 1 && restH <= 168)) return;
+      // Scope_Type global (or Scope_Value "alle"/"all") = the rest window applies to EVERY muscle group
+      var globalRest = String(p.Scope_Type == null ? '' : p.Scope_Type).toLowerCase() === 'global' || /^(alle|all)$/i.test(g);
+      if (!globalRest && !g) return;
+      var keys = globalRest ? Object.keys(lastTrainedMs) : [muscleAlias[g.toLowerCase()] || g.toLowerCase()]; // German Scope_Value resolves to the catalogue key
+      keys.forEach(function (/** @type {string} */ k) {
+        var last = lastTrainedMs[k];
+        if (last == null) return;
+        var hours = (dayMs - last) / 3600000;
+        if (hours < 0 || hours >= restH) return;
+        var label = muscleDeOf[k] || (globalRest ? k : g); // the German sheet name when the sheet knows the group
+        if (p.Priority !== 'hard') { warnings.push({ code: 'rest_soft', msg: label + ': Ruhezeit ' + d2(hours) + 'h < ' + d2(restH) + 'h, aber Regel ' + (p.Rule_ID || 'ohne ID') + ' ist soft — nur Hinweis, kein Ausschluss' }); return; }
+        if (restBlocked[k]) return;
+        restBlocked[k] = { group: label, restH: restH, hours: r2(hours), ruleId: p.Rule_ID || '' };
+        warnings.push({ code: 'rest_block', msg: label + ': Ruhezeit ' + d2(hours) + 'h < ' + d2(restH) + 'h (Regel ' + (p.Rule_ID || 'ohne ID') + ') — Übungen dieser Muskelgruppe sind heute nicht verfügbar' });
+      });
     });
     /** A rest rule reason for this catalogue entry, '' when every direct group is rested. @param {any} e @returns {string} */
     function restWhyOf(e) {
