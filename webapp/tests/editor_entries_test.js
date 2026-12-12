@@ -36,7 +36,7 @@ const SCAN = ['server', 'schema/migrateLive.js'];
 
 /** Editor entries users run from the dropdown: must be parameterless and must NOT end with an underscore. */
 const EDITOR_ENTRIES = [
-  'ApiDriveImport_backfill', 'ApiDriveImport_installTrigger', // Drive-CSV import (D177/D178)
+  'ApiDriveImport_backfill', 'ApiDriveImport_backfill40', 'ApiDriveImport_installTrigger', // Drive-CSV import (D177/D178)
   'jobsInstallTrigger', 'jobsRemoveTrigger', 'jobsStatusLog', 'jobsDailyPlanLog', // jobs (MIG-41)
   'export_legacy_csv', 'planLog', 'screensLog', 'shotSetupLog', 'repairReadinessDryRun', 'repairReadinessApply',
   'installMenuTrigger', 'logRetentionInstallTrigger', 'logRetentionRemoveTrigger', 'logRetentionDryRunLog', 'screensRetentionTestFolderLog',

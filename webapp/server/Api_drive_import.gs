@@ -13,6 +13,7 @@
 var API_DRIVE_IMPORT_PROP = 'HEALTHSYNC_DRIVE_FOLDER_ID';
 var API_DRIVE_IMPORT_FN = 'ApiDriveImport_run_';
 var API_DRIVE_IMPORT_LOOKBACK_DAYS = 2; // daily run: only files modified in the last 2 days (Health Sync writes daily)
+var API_DRIVE_IMPORT_OPS_PER_BATCH = 5; // D178: ops are written in chunks of whole weeks, so a timeout mid-run leaves the rest re-runnable (opIds dedup) instead of losing everything
 
 /** @returns {string} the Drive folder id of the Health Sync exports @throws when the script property is unset */
 function ApiDriveImport_folderId_() {
@@ -54,6 +55,33 @@ function ApiDriveImport_collectFiles_(rootId, daysBack, nowMs) {
 }
 
 /**
+ * Writes the body_week ops in chunks of API_DRIVE_IMPORT_OPS_PER_BATCH whole weeks per Api_batchWriteImpl_ call, so one big
+ * import (40-day backfill, 62-day manual sync) cannot hit the 6-minute Apps Script limit in a single unwritable batch: a timeout
+ * mid-run simply leaves the remaining weeks for the next run (content-hash opIds dedup, nothing is written twice). A failing
+ * chunk is logged and reported as status 'error', never aborts the other chunks.
+ * @param {Array<{opId:string, type:string, payload:any}>} ops @param {string} logName @returns {Array<{opId:string, status:string}>}
+ */
+function ApiDriveImport_writeOpsChunked_(ops, logName) {
+  /** @type {Array<{opId:string, status:string}>} */ var results = [];
+  for (var i = 0; i < ops.length; i += API_DRIVE_IMPORT_OPS_PER_BATCH) {
+    var chunk = ops.slice(i, i + API_DRIVE_IMPORT_OPS_PER_BATCH);
+    try {
+      var env = Api_batchWriteImpl_(chunk); // no clientVersion: server-side, never CLIENT_STALE
+      var rs = (env && env.data && env.data.results) || [];
+      rs.forEach(function (r) { results.push({ opId: String(r.opId || ''), status: String(r.status || (r.err ? 'error' : '?')) }); });
+      if (env && env.err) {
+        Api_log_('WARN', logName, 'batchWrite error ' + env.err.code, { chunk: chunk.length, from: i });
+        chunk.forEach(function (o) { if (!rs.some(function (r) { return String(r.opId || '') === o.opId; })) results.push({ opId: o.opId, status: 'error' }); });
+      }
+    } catch (e) {
+      Api_log_('WARN', logName, 'chunk failed: ' + String(e).slice(0, 200), { from: i });
+      chunk.forEach(function (o) { results.push({ opId: o.opId, status: 'error' }); });
+    }
+  }
+  return results;
+}
+
+/**
  * One import run. Trigger handler (daily) and manual backfill: call with no arg for the daily lookback, or e.g.
  * ApiDriveImport_run_(40) once to import the whole history. Never throws; the summary lands in AppLog.
  * @param {number=} daysBack lookback in days, default API_DRIVE_IMPORT_LOOKBACK_DAYS @returns {{files:number, folders:number, ops:number, results:Array<{opId:string, status:string}>, skippedFolders:string[]}}
@@ -66,13 +94,7 @@ function ApiDriveImport_run_(daysBack) {
     var todayIso = ApiJobs_todayIso_();
     var col = DriveImportCore.collect(scanned.files);
     var ops = DriveImportCore.buildOps(col.days, col.fileIdsByIso, Rules.weekOf, todayIso);
-    var results = [];
-    if (ops.length) {
-      var env = Api_batchWriteImpl_(ops); // no clientVersion: server-side, never CLIENT_STALE
-      var rs = (env && env.data && env.data.results) || [];
-      results = rs.map(function (r) { return { opId: String(r.opId || ''), status: String(r.status || (r.err ? 'error' : '?')) }; });
-      if (env && env.err) Api_log_('WARN', 'driveImport', 'batchWrite error ' + env.err.code, { ops: ops.length });
-    }
+    var results = ApiDriveImport_writeOpsChunked_(ops, 'driveImport');
     var summary = { files: scanned.files.length, folders: scanned.folders, ops: ops.length, results: results, skippedFolders: col.skippedFolders };
     Api_log_('INFO', 'driveImport', 'run done: ' + scanned.files.length + ' CSVs, ' + ops.length + ' ops (' + results.map(function (r) { return r.status; }).join(',') + ')', { ms: Date.now() - t0, skippedFolders: col.skippedFolders });
     return summary;
@@ -119,13 +141,7 @@ function api_healthSyncDays(days) {
       found++;
     });
     var ops = DriveImportCore.buildOps(daysSel, idsSel, Rules.weekOf, todayIso, isos);
-    var results = [];
-    if (ops.length) {
-      var env = Api_batchWriteImpl_(ops); // no clientVersion: server-side, never CLIENT_STALE
-      var rs = (env && env.data && env.data.results) || [];
-      results = rs.map(function (r) { return { opId: String(r.opId || ''), status: String(r.status || (r.err ? 'error' : '?')) }; });
-      if (env && env.err) Api_log_('WARN', 'healthSyncDays', 'batchWrite error ' + env.err.code, { ops: ops.length });
-    }
+    var results = ApiDriveImport_writeOpsChunked_(ops, 'healthSyncDays');
     Api_log_('INFO', 'healthSyncDays', 'manual sync: ' + isos.length + ' Tage angefragt, ' + found + ' mit Daten, ' + ops.length + ' ops (' + results.map(function (r) { return r.status; }).join(',') + ')', { ms: Date.now() - t0, skippedFolders: col.skippedFolders });
     return { data: { requested: isos.length, found: found, files: scanned.files.length, ops: ops.length, results: results, skippedFolders: col.skippedFolders } };
   }, 'healthSyncDays');
@@ -137,8 +153,15 @@ function api_healthSyncDays(days) {
  * such functions; `ApiDriveImport_run_(40)` is NOT selectable there). Imports the last 40 days once. Public on purpose (P22):
  * the deployment is owner-only, and the opIds dedup, so re-running is harmless. */
 function ApiDriveImport_backfill() {
+  var s = ApiDriveImport_run_(14); // quick default: the last 14 days in one safe run (D178 timeout fix)
+  console.log('ApiDriveImport_backfill (14d): ' + JSON.stringify({ files: s.files, ops: s.ops, error: s.error || '' }));
+}
+
+/** Full-history backfill (last 40 days). Runs chunked (whole weeks per batch), so it survives the 6-minute limit; re-run continues
+ * where a timeout stopped (opIds dedup). Editor entry: parameterless, no trailing underscore. */
+function ApiDriveImport_backfill40() {
   var s = ApiDriveImport_run_(40);
-  console.log('ApiDriveImport_backfill: ' + JSON.stringify({ files: s.files, ops: s.ops, error: s.error || '' }));
+  console.log('ApiDriveImport_backfill40: ' + JSON.stringify({ files: s.files, ops: s.ops, results: (s.results || []).length, error: s.error || '' }));
 }
 
 /** Installs the daily trigger once (idempotent: removes an existing ApiDriveImport_run_ trigger first). 06:00 local, after the

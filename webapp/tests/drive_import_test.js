@@ -203,5 +203,24 @@ test('editor entries (P22): backfill + installTrigger are parameterless WITHOUT 
   assert.ok(src.includes("API_DRIVE_IMPORT_FN = 'ApiDriveImport_run_'"), 'trigger handler name unchanged (triggers may call underscore functions)');
 });
 
+
+test('writeOpsChunked (vm): ops go out in chunks of <=5 weeks per batchWrite; a throwing chunk is reported as error and never aborts the rest', () => {
+  const fs = require('fs'); const path = require('path'); const vm = require('vm');
+  /** @type {any[]} */ const calls = [];
+  const ctx = vm.createContext({
+    API_DRIVE_IMPORT_OPS_PER_BATCH: 5,
+    Api_batchWriteImpl_: (/** @type {any[]} */ ops) => { calls.push(ops.length); if (calls.length === 2) throw new Error('simulierter Timeout'); return { data: { results: ops.map((/** @type {any} */ o) => ({ opId: o.opId, status: 'ok' })) } }; },
+    Api_log_: () => {},
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_drive_import.gs'), 'utf8'), ctx);
+  const write = vm.runInContext('ApiDriveImport_writeOpsChunked_', ctx);
+  const ops = []; for (let i = 0; i < 12; i++) ops.push({ opId: 'drivehs-w' + i, type: 'body_week', payload: {} });
+  const results = write(ops, 'test');
+  assert.deepStrictEqual(calls, [5, 5, 2], 'chunked into 5/5/2');
+  assert.strictEqual(results.length, 12, 'every op gets a result');
+  assert.strictEqual(results.filter((/** @type {any} */ r) => r.status === 'ok').length, 7, 'chunks 1+3 ok');
+  assert.strictEqual(results.filter((/** @type {any} */ r) => r.status === 'error').length, 5, 'thrown chunk reported as error');
+});
+
 if (failed) { console.error(failed + ' drive_import tests FAILED'); process.exit(1); }
 console.log('all drive_import tests passed');
