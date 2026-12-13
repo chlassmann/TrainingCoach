@@ -1,6 +1,6 @@
 // MIG-32 Apps Script adapter for the Woche / Körper screens (read ops). Pure logic: ScreensCore (screens_core.js). All helpers start with ApiScreens_.
 // Reuses Api.gs helpers (guard, Api_ss_, Api_sheet_, Api_readTail_, ...; one shared Apps Script global scope). Client functions: api_weekVolume, api_bodyState.
-var API_SCREENS_BODY_WINDOW_ROWS = 400; // BodyMetrics: ~1 row per week plus one per save (D120: a save merges into the stored week, so the week must be readable; see outOfWindow)
+var API_SCREENS_BODY_WINDOW_ROWS = 120; // BodyMetrics: ~1 row per week plus one per save (D120: a save merges into the stored week, so the week must be readable; see outOfWindow)
 
 /**
  * Woche data (SCR-03, FN-14 subset). Same inputs and the same Rules.volumeWeek call as the MIG-23 cross check (Sets window, natural Fri-Thu week),
