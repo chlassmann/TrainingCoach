@@ -117,5 +117,110 @@ test('ScreensCore.validateBodyWeek accepts source=healthsync and cleans the driv
   assert.strictEqual(bad.ok, false);
 });
 
+
+test('dateIso: dash format (newer Health Connect exports) is accepted too, garbage still rejected', () => {
+  assert.strictEqual(DriveImportCore.dateIso('2026-12-10 05:54:50'), '2026-12-10');
+  assert.strictEqual(DriveImportCore.dateIso('2026.12.10 05:54:50'), '2026-12-10');
+  assert.strictEqual(DriveImportCore.dateIso('10.12.2026'), '');
+  assert.strictEqual(DriveImportCore.dateIso(''), '');
+});
+
+test('Gewicht CSV: Muskelmasse parsed (0.0 skipped); out-of-order rows -> latest Zeit wins, not last row', () => {
+  const csv = 'Datum,Zeit,Gewicht,K\u00f6rperfettanteil,Muskelmasse\n'
+    + '2026.12.10 07:30:00,07:30:00,"70.1","8.0","33.1"\n'
+    + '2026.12.10 05:54:50,05:54:50,"69.65","7.8","32.9"\n' // earlier Zeit, later row in the file
+    + '2026.12.11 06:00:00,06:00:00,"69.9","0.0","0.0"\n';
+  const r = DriveImportCore.parseCategory('gewicht', [{ fileId: ID('g2'), text: csv }]);
+  assert.deepStrictEqual(r.days, { '2026-12-10': { weight: 70.1, bodyFat: 8.0, muscleMass: 33.1 }, '2026-12-11': { weight: 69.9 } });
+});
+
+test('Ern\u00e4hrung CSV: dedupe ignores Datum/Zeit by column NAME (reordered columns still dedupe re-synced rows)', () => {
+  const csv = 'kcal,Datum,Protein (g),Zeit,Name\n' // different column order: slice(2) would have broken the dedupe
+    + '63.8,2026.12.09 07:03:00,0.781,07:03:00,Schokolade\n'
+    + '63.8,2026.12.09 09:99:00,0.781,09:99:00,Schokolade\n'; // re-sync with new Zeit
+  const r = DriveImportCore.parseCategory('ernaehrung', [{ fileId: ID('e2'), text: csv }]);
+  assert.deepStrictEqual(r.days['2026-12-09'], { kcal: 64, protein: 1 }); // counted once, not twice
+});
+
+test('buildOps: onlyIsos restricts the manual sync to the selected days (other days in the CSVs are ignored)', () => {
+  const days = { '2026-12-09': { kcal: 2000 }, '2026-12-10': { steps: 242 }, '2026-12-11': { sleep: 400 } }; // all in week Fr 2026-12-04
+  const fileIds = { '2026-12-09': [ID('a')], '2026-12-10': [ID('b')], '2026-12-11': [ID('c')] };
+  const ops = DriveImportCore.buildOps(days, fileIds, weekOf, '2026-12-15', ['2026-12-10']);
+  assert.strictEqual(ops.length, 1);
+  assert.deepStrictEqual(ops[0].payload.days, { '2026-12-10': { steps: 242 } });
+  assert.strictEqual(ops[0].payload.sourceFileId, 'drive:' + ID('b'));
+  assert.deepStrictEqual(DriveImportCore.buildOps(days, fileIds, weekOf, '2026-12-15'), DriveImportCore.buildOps(days, fileIds, weekOf, '2026-12-15', undefined));
+});
+
+test('ScreensCore.validateBodyDays accepts muscleMass and range-checks it (muscle_mass_kg 5..120)', () => {
+  const ok = ScreensCore.validateBodyWeek({ weekStart: '2026-12-04', days: { '2026-12-10': { muscleMass: 33.1 } }, source: 'healthsync' }, { weekOf, todayIso: '2026-12-15' });
+  assert.strictEqual(ok.ok, true, JSON.stringify(ok.ok ? null : ok.err));
+  assert.strictEqual(ok.p.days['2026-12-10'].muscleMass, 33.1);
+  const out = ScreensCore.validateBodyWeek({ weekStart: '2026-12-04', days: { '2026-12-10': { muscleMass: 500 } }, source: 'healthsync' }, { weekOf, todayIso: '2026-12-15' });
+  assert.strictEqual(out.ok, false);
+  assert.ok(/Muskelmasse/.test(out.err.msg), out.err.msg);
+});
+
+test('api_healthSyncDays (vm, stubs): validates the day list, filters to the selection, feeds batchWrite, reports the summary', () => {
+  const fs = require('fs'); const path = require('path'); const vm = require('vm');
+  /** @type {any[]} */ const batch = [];
+  /** @param {string} name @param {string} id @param {string} text */ const mkFile = (name, id, text) => ({ getName: () => name, getId: () => id, getLastUpdated: () => new Date(), getBlob: () => ({ getDataAsString: () => text }) });
+  /** @param {any[]} items */ const mkIter = (items) => { let i = 0; return { hasNext: () => i < items.length, next: () => items[i++] }; };
+  /** @param {string} name @param {any[]} files @param {any[]} subs */ const mkFolder = (name, files, subs) => ({ getName: () => name, getFiles: () => mkIter(files), getFolders: () => mkIter(subs) });
+  const folder = mkFolder('Health Sync', [], [
+    mkFolder('Health Sync Gewicht', [mkFile('Gewicht 2026.12.10.csv', ID('g1'), GEWICHT_CSV)], []),
+    mkFolder('Health Sync Schritte', [mkFile('Schritte 2026.12.10 Health Connect.csv', ID('s1'), SCHRITTE_HC)], []),
+  ]);
+  const ctx = vm.createContext({
+    DriveImportCore, Rules: { weekOf },
+    DriveApp: { getFolderById: () => folder },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'HEALTHSYNC_DRIVE_FOLDER_ID' ? 'FOLDER1' : null) }) },
+    ApiJobs_todayIso_: () => '2026-12-15',
+    Api_batchWriteImpl_: (/** @type {any[]} */ ops) => { batch.push(...ops); return { data: { results: ops.map((/** @type {any} */ o) => ({ opId: o.opId, status: 'ok' })) } }; },
+    Api_log_: () => {},
+    guard: (/** @type {Function} */ fn) => { const r = fn(); return r.err ? { ok: false, data: null, err: r.err } : { ok: true, data: r.data, err: null }; },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_drive_import.gs'), 'utf8'), ctx);
+  const run = vm.runInContext('api_healthSyncDays', ctx);
+  assert.strictEqual(run('').err.code, 'VALIDATION');
+  assert.strictEqual(run('2026-12-10,nix,2026-12-10').ok, true, 'invalid entries dropped, dupes deduped');
+  assert.strictEqual(run(['2026-12-10', '2026-12-11']).data.requested, 2);
+  assert.strictEqual(run(['2026-12-10', '2026-12-11']).data.found, 1, 'only 2026-12-10 has CSV data');
+  assert.strictEqual(run(['2026-12-10']).data.ops, 1);
+  assert.strictEqual(batch.length >= 1, true);
+  assert.strictEqual(batch[0].type, 'body_week');
+  assert.deepStrictEqual(batch[0].payload.days, { '2026-12-10': { weight: 69.65, bodyFat: 7.8, steps: 242 } });
+  assert.strictEqual(run(['2027-01-01']).err.code, 'VALIDATION', 'future day rejected');
+});
+
+
+test('editor entries (P22): backfill + installTrigger are parameterless WITHOUT trailing underscore (Apps Script dropdown rule); trigger handler keeps ApiDriveImport_run_', () => {
+  const fs = require('fs'); const path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, '../server/Api_drive_import.gs'), 'utf8');
+  assert.ok(/^function ApiDriveImport_backfill\(\)/m.test(src), 'backfill editor entry: no underscore, no params');
+  assert.ok(/^function ApiDriveImport_installTrigger\(\)/m.test(src), 'installTrigger editor entry: no underscore, no params');
+  assert.ok(!/function ApiDriveImport_(backfill|installTrigger)_\(/.test(src), 'no underscore editor entries left');
+  assert.ok(src.includes("API_DRIVE_IMPORT_FN = 'ApiDriveImport_run_'"), 'trigger handler name unchanged (triggers may call underscore functions)');
+});
+
+
+test('writeOpsChunked (vm): ops go out in chunks of <=5 weeks per batchWrite; a throwing chunk is reported as error and never aborts the rest', () => {
+  const fs = require('fs'); const path = require('path'); const vm = require('vm');
+  /** @type {any[]} */ const calls = [];
+  const ctx = vm.createContext({
+    API_DRIVE_IMPORT_OPS_PER_BATCH: 5,
+    Api_batchWriteImpl_: (/** @type {any[]} */ ops) => { calls.push(ops.length); if (calls.length === 2) throw new Error('simulierter Timeout'); return { data: { results: ops.map((/** @type {any} */ o) => ({ opId: o.opId, status: 'ok' })) } }; },
+    Api_log_: () => {},
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_drive_import.gs'), 'utf8'), ctx);
+  const write = vm.runInContext('ApiDriveImport_writeOpsChunked_', ctx);
+  const ops = []; for (let i = 0; i < 12; i++) ops.push({ opId: 'drivehs-w' + i, type: 'body_week', payload: {} });
+  const results = write(ops, 'test');
+  assert.deepStrictEqual(calls, [5, 5, 2], 'chunked into 5/5/2');
+  assert.strictEqual(results.length, 12, 'every op gets a result');
+  assert.strictEqual(results.filter((/** @type {any} */ r) => r.status === 'ok').length, 7, 'chunks 1+3 ok');
+  assert.strictEqual(results.filter((/** @type {any} */ r) => r.status === 'error').length, 5, 'thrown chunk reported as error');
+});
+
 if (failed) { console.error(failed + ' drive_import tests FAILED'); process.exit(1); }
 console.log('all drive_import tests passed');

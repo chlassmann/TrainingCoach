@@ -45,10 +45,12 @@ var DriveImportCore = (function () {
   }
 
   /**
-   * Health Sync date cell: "2026.12.10 05:54:50" or "2026.12.10 00.00" -> ISO day. @param {string} s @returns {string} yyyy-mm-dd or ''
+   * Health Sync date cell: "2026.12.10 05:54:50", "2026-12-10 05:54:50" or "2026.12.10 00.00" -> ISO day.
+   * Both separators occur in the exports (dot in older Health Sync builds, dash in newer Health Connect ones);
+   * an unknown format returns '' so the row is skipped, never misread. @param {string} s @returns {string} yyyy-mm-dd or ''
    */
   function dateIso(s) {
-    var m = /^(\d{4})\.(\d{2})\.(\d{2})/.exec(String(s || '').trim());
+    var m = /^(\d{4})[.-](\d{2})[.-](\d{2})/.exec(String(s || '').trim());
     if (!m) return '';
     return m[1] + '-' + m[2] + '-' + m[3];
   }
@@ -103,19 +105,25 @@ var DriveImportCore = (function () {
     return { days: days, fileIds: fileIds };
   }
 
-  /** Gewicht CSV: one weighing per row; Datum/Zeit, Gewicht, Körperfettanteil. Several rows a day: the latest Zeit wins.
-   * @param {string[][]} rows @param {string} fileId @param {Record<string, Record<string, number>>} days @returns {boolean} */
+  /** Gewicht CSV: one weighing per row; Datum/Zeit, Gewicht, Körperfettanteil, Muskelmasse. Several rows a day: the latest Zeit wins
+   * (row order in the file is not guaranteed to be chronological). @param {string[][]} rows @param {string} fileId @param {Record<string, Record<string, number>>} days @returns {boolean} */
   function parseGewicht(rows, fileId, days) {
-    var cD = col(rows, 'Datum'), cG = col(rows, 'Gewicht'), cF = col(rows, 'Körperfettanteil');
+    var cD = col(rows, 'Datum'), cT = col(rows, 'Zeit'), cG = col(rows, 'Gewicht'), cF = col(rows, 'Körperfettanteil'), cM = col(rows, 'Muskelmasse');
     if (cD < 0 || cG < 0) return false;
+    /** @type {Record<string, string>} latest Zeit seen per day */
+    var lastT = {};
     var used = false;
     for (var i = 1; i < rows.length; i++) {
       var iso = dateIso(rows[i][cD]);
       var w = num(rows[i][cG]);
       if (!iso || w === null) continue;
+      var t = cT >= 0 ? String(rows[i][cT] || '') : '';
+      if (lastT[iso] != null && t < lastT[iso]) continue; // an earlier row for a day we already saw later
+      lastT[iso] = t;
       var d = days[iso] || (days[iso] = {});
       d.weight = w; // range check happens server-side (ShotCore.RANGE)
       if (cF >= 0) { var bf = num(rows[i][cF]); if (bf !== null && bf > 0) d.bodyFat = bf; } // 0.0 = no scale body-fat reading
+      if (cM >= 0) { var mm = num(rows[i][cM]); if (mm !== null && mm > 0) d.muscleMass = mm; } // 0.0 = scale without muscle-mass reading
       used = true;
     }
     return used;
@@ -127,12 +135,16 @@ var DriveImportCore = (function () {
    * summing, otherwise kcal doubles.
    * @param {string[][]} rows @param {string} fileId @param {Record<string, Record<string, number>>} days @returns {boolean} */
   function parseErnaehrung(rows, fileId, days) {
-    var cD = col(rows, 'Datum'), cK = col(rows, 'kcal'), cP = col(rows, 'Protein (g)'), cC = col(rows, 'Kohlenhydrate (Gramm)'), cF = col(rows, 'Fett (Gramm)');
+    var cD = col(rows, 'Datum'), cT = col(rows, 'Zeit'), cK = col(rows, 'kcal'), cP = col(rows, 'Protein (g)'), cC = col(rows, 'Kohlenhydrate (Gramm)'), cF = col(rows, 'Fett (Gramm)');
     if (cD < 0 || cK < 0) return false;
     /** @type {Record<string, true>} */ var seen = {};
     var used = false;
     for (var i = 1; i < rows.length; i++) {
-      var key = JSON.stringify(rows[i].slice(2)); // ignore Datum/Zeit: a re-sync rewrites the day with new timestamps
+      // dedupe key = all columns EXCEPT Datum/Zeit by column index (not slice(2): the export column order is not fixed);
+      // a re-sync rewrites the day with new timestamps, those rows must not be summed twice
+      var rest = [];
+      for (var j = 0; j < rows[i].length; j++) { if (j !== cD && j !== cT) rest.push(rows[i][j]); }
+      var key = JSON.stringify(rest);
       if (seen[key]) continue;
       seen[key] = true;
       var iso = dateIso(rows[i][cD]);
@@ -256,12 +268,16 @@ var DriveImportCore = (function () {
    * unchanged CSVs -> same opId -> OpsDedup duplicate (no write); changed CSV -> new opId -> D121 merge.
    * @param {Record<string, Record<string, number>>} days @param {Record<string, string[]>} fileIdsByIso
    * @param {(iso:string)=>string} weekOf @param {string} todayIso yyyy-mm-dd
+   * @param {string[]=} onlyIsos manual sync (D178): restrict the import to these days (all days when absent)
    * @returns {Array<{opId:string, type:string, payload:any}>}
    */
-  function buildOps(days, fileIdsByIso, weekOf, todayIso) {
+  function buildOps(days, fileIdsByIso, weekOf, todayIso, onlyIsos) {
     /** @type {Record<string, Record<string, Record<string, number>>>} */ var weeks = {};
+    /** @type {Record<string, boolean>|null} */ var sel = null;
+    if (Array.isArray(onlyIsos) && onlyIsos.length) { sel = {}; onlyIsos.forEach(function (iso) { /** @type {Record<string, boolean>} */ (sel)[iso] = true; }); }
     Object.keys(days).sort().forEach(function (iso) {
       if (iso > todayIso) return; // future day: skip, never abort the batch
+      if (sel !== null && !sel[iso]) return; // manual day selection: only the chosen days
       if (!Object.keys(days[iso]).length) return;
       var ws = weekOf(iso);
       (weeks[ws] = weeks[ws] || {})[iso] = days[iso];

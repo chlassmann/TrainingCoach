@@ -69,7 +69,7 @@ Purpose: durable user rules as rows (replaces `preferences.md`); read first by e
 | Priority | enum(hard\|soft) | yes | `hard` | hard = validator rejects violating plans |
 | Scope_Type | enum(global\|exercise\|superset\|muscle\|week_count\|session_type) | yes | `exercise` | gym facts live in TAB-04 `Quirks`, not here |
 | Scope_Value | text | no | `EX_lateral_raise` | Exercise_ID, Muscle or Session_Type enum value; empty for global/superset/week_count |
-| Rule_Type | enum(exclude\|require\|pairing\|order\|cap\|ui\|note) | yes | `pairing` | |
+| Rule_Type | enum(exclude\|require\|pairing\|order\|cap\|ui\|note\|rest_min_hours) | yes | `pairing` | |
 | Rule_Json | json | no | `{"in_superset":"dumbbell_only"}` | machine form, empty for `note` |
 | Text_DE | text | yes | Seitheben im Supersatz nur mit Kurzhanteln | verbatim user wording |
 | Stated_On | date | yes | `2026-10-12` | |

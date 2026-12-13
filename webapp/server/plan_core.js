@@ -234,6 +234,67 @@ var PlanCore = (function () {
     var weekStart = rules.weekOf(date);
     var weekVol = rules.volumeWeek({ rows: weekRows, aliasMap: {}, exerciseMap: exerciseMap, weekStart: weekStart }, vParams);
 
+    // --- rest_min_hours rules (TAB-03): minimum rest per muscle group before it is trained again ---
+    // lastTrained: newest Sets date per direct muscle group over the recent rows (Api_plan passes the whole Sets window, so yesterday counts even across the week boundary)
+    var dayMs = Date.parse(date + 'T00:00:00Z');
+    /** @type {Record<string,number>} */ var lastTrainedMs = {};
+    (Array.isArray(input.recentRows) ? input.recentRows : []).forEach(function (/** @type {any} */ r) {
+      var ms = Date.parse(isoDay(r.Date) + 'T00:00:00Z');
+      if (!isFinite(ms)) return;
+      var em = exerciseMap[String(r.Exercise_ID)];
+      ((em && em.direct) || []).forEach(function (/** @type {string} */ g) {
+        var k = foldDe(g);
+        if (!(k in lastTrainedMs) || ms > lastTrainedMs[k]) lastTrainedMs[k] = ms;
+      });
+    });
+    // Sheet-driven alias map: German Name_DE -> catalogue Muscle key (AG-10 may store a German Scope_Value like "Rücken"; the engine keys are English).
+    // foldDe also matches umlaut-free spellings ("Ruecken"), on both sides of the map.
+    /** @param {any} v @returns {string} */ function foldDe(v) { return String(v == null ? '' : v).trim().toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss'); }
+    /** @type {Record<string,string>} */ var muscleAlias = {};
+    (Array.isArray(input.muscleGroups) ? input.muscleGroups : []).forEach(function (/** @type {any} */ m) {
+      if (!m || m.Muscle == null) return;
+      var de = foldDe(m.Name_DE);
+      if (de) muscleAlias[de] = foldDe(m.Muscle);
+    });
+    /** @type {Record<string,{group:string, restH:number, hours:number, ruleId:string}>} */ var restBlocked = {}; // hard rules only: the muscle groups off-limits today
+    // reverse alias: catalogue key -> German sheet name, for the user-facing rest messages
+    /** @type {Record<string,string>} */ var muscleDeOf = {};
+    (Array.isArray(input.muscleGroups) ? input.muscleGroups : []).forEach(function (/** @type {any} */ m) { if (m && m.Muscle != null) muscleDeOf[foldDe(m.Muscle)] = String(m.Name_DE == null ? '' : m.Name_DE).trim(); });
+    prefs.forEach(function (/** @type {any} */ p) {
+      if (p.Rule_Type !== 'rest_min_hours' || !p.Rule_Json) return;
+      var restH = Number(p.Rule_Json.rest_h);
+      var g = String(p.Scope_Value == null ? '' : p.Scope_Value).trim();
+      if (!(isFinite(restH) && restH >= 1 && restH <= 168)) return;
+      // Scope_Type global (or Scope_Value "alle"/"all") = the rest window applies to EVERY muscle group
+      var globalRest = String(p.Scope_Type == null ? '' : p.Scope_Type).toLowerCase() === 'global' || /^(alle|all)$/i.test(g);
+      if (!globalRest && !g) return;
+      if (!globalRest) { // never a silent no-op (D29): a Scope_Value no known muscle group matches is reported, with the known names
+        var fk = muscleAlias[foldDe(g)] || foldDe(g);
+        var known = Object.keys(lastTrainedMs).concat((Array.isArray(input.muscleGroups) ? input.muscleGroups : []).map(function (/** @type {any} */ m) { return foldDe(m && m.Muscle); }));
+        if (known.indexOf(fk) < 0) warnings.push({ code: 'rest_unknown_group', msg: 'Ruhezeit-Regel ' + (p.Rule_ID || 'ohne ID') + ': unbekannte Muskelgruppe „' + g + '“ — bekannte Gruppen: ' + (Array.isArray(input.muscleGroups) ? input.muscleGroups : []).map(function (/** @type {any} */ m) { return String(m && (m.Name_DE || m.Muscle)); }).join(', ') });
+      }
+      var keys = globalRest ? Object.keys(lastTrainedMs) : [muscleAlias[foldDe(g)] || foldDe(g)]; // German Scope_Value resolves to the catalogue key
+      keys.forEach(function (/** @type {string} */ k) {
+        var last = lastTrainedMs[k];
+        if (last == null) return;
+        var hours = (dayMs - last) / 3600000;
+        if (hours < 0 || hours >= restH) return;
+        var label = muscleDeOf[k] || (globalRest ? k : g); // the German sheet name when the sheet knows the group
+        if (p.Priority !== 'hard') { warnings.push({ code: 'rest_soft', msg: label + ': Ruhezeit ' + d2(hours) + 'h < ' + d2(restH) + 'h, aber Regel ' + (p.Rule_ID || 'ohne ID') + ' ist soft — nur Hinweis, kein Ausschluss' }); return; }
+        if (restBlocked[k]) return;
+        restBlocked[k] = { group: label, restH: restH, hours: r2(hours), ruleId: p.Rule_ID || '' };
+        warnings.push({ code: 'rest_block', msg: label + ': Ruhezeit ' + d2(hours) + 'h < ' + d2(restH) + 'h (Regel ' + (p.Rule_ID || 'ohne ID') + ') — Übungen dieser Muskelgruppe sind heute nicht verfügbar' });
+      });
+    });
+    /** A rest rule reason for this catalogue entry, '' when every direct group is rested. @param {any} e @returns {string} */
+    function restWhyOf(e) {
+      for (var i = 0; i < (e.direct || []).length; i++) {
+        var blk = restBlocked[foldDe(e.direct[i])];
+        if (blk) return 'Ruhezeit ' + blk.group + ' ' + d2(blk.hours) + 'h < ' + d2(blk.restH) + 'h (Regel ' + (blk.ruleId || 'ohne ID') + ')';
+      }
+      return '';
+    }
+
     // --- week gap analysis (D175): open coverage gaps of the running week + is the planned session the last one? ---
     var hzAll = Array.isArray(input.horizon) ? input.horizon : [];
     var hzWeekRows = hzAll.filter(function (/** @type {any} */ r) { return isoDay(r.Week_Start) === weekStart; });
@@ -614,12 +675,39 @@ var PlanCore = (function () {
     /** @param {any} it */
     function groupSet(it) { return it.e.direct.slice().sort().join('|'); }
     items.forEach(function (it) {
+      var restWhy = restWhyOf(it.e);
+      if (restWhy) { // hard rest rule: stays in the plan, flagged; the plan creation offers alternatives of OTHER (non-resting) muscles as individually selectable swap proposals
+        it.unavailable = true; it.unavailableWhy = restWhy;
+        warnings.push({ code: 'rest_block_item', msg: it.e.name + ': ' + restWhy });
+        var restInPlan = new Set(items.map(function (/** @type {any} */ x) { return x.exerciseId; }));
+        var restCands = Object.keys(cat).map(function (/** @type {string} */ id) { return cat[id]; }).filter(function (/** @type {any} */ c) {
+          if (c.id === it.exerciseId || restInPlan.has(c.id) || !c.mapped || !c.direct.length) return false;
+          if (restWhyOf(c)) return false; // alternatives of a resting muscle group are blocked too
+          if (!availability(c, gym, gymEq).ok) return false;
+          if (it.group) return items.filter(function (/** @type {any} */ m) { return m.group === it.group && m !== it; }).every(function (/** @type {any} */ m) { return pairOk({ e: c }, m); });
+          return true;
+        }).sort(function (/** @type {any} */ a, /** @type {any} */ b) {
+          var ka = [a.eqType === it.e.eqType ? 0 : 1, a.unilateral === it.e.unilateral ? 0 : 1, (a.indirect.length > 0) === (it.e.indirect.length > 0) ? 0 : 1];
+          var kb = [b.eqType === it.e.eqType ? 0 : 1, b.unilateral === it.e.unilateral ? 0 : 1, (b.indirect.length > 0) === (it.e.indirect.length > 0) ? 0 : 1];
+          for (var i = 0; i < 3; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
+          return a.id < b.id ? -1 : 1;
+        }).slice(0, MAX_ALTERNATIVES);
+        restCands.forEach(function (/** @type {any} */ c) {
+          /** @type {Record<string,number>} */ var imp = {};
+          contributions(c, it.sets, imp, 1); contributions(it.e, it.sets, imp, -1);
+          proposals.push({ id: 'swap:' + it.exerciseId + ':' + c.id, kind: 'swap', exerciseId: it.exerciseId, to: c.id,
+            label: it.e.name + ' -> ' + c.name + ' (' + restWhy + ')', minSaved: 0, weekImpact: cleanImpact(imp), reason: restWhy, applied: false });
+        });
+        if (!restCands.length) warnings.push({ code: 'rest_no_alternative', msg: it.e.name + ': ' + restWhy + ', keine Alternative einer anderen Muskelgruppe gefunden (bleibt im Plan, markiert)' });
+        return;
+      }
       var av = availability(it.e, gym, gymEq);
       if (av.ok) return;
       it.unavailable = true; it.unavailableWhy = av.why;
       var inPlan = new Set(items.map(function (x) { return x.exerciseId; }));
       var cands = Object.keys(cat).map(function (id) { return cat[id]; }).filter(function (c) {
         if (c.id === it.exerciseId || inPlan.has(c.id) || !c.mapped || !c.direct.length || groupSet({ e: c }) !== groupSet(it)) return false;
+        if (restWhyOf(c)) return false; // never propose an alternative of a muscle group that is resting
         if (!availability(c, gym, gymEq).ok) return false;
         if (it.group) return items.filter(function (m) { return m.group === it.group && m !== it; }).every(function (m) { return pairOk({ e: c }, m); });
         return true;
@@ -663,7 +751,7 @@ var PlanCore = (function () {
     /** @param {any[]} list */
     function timed(list) {
       return list.map(function (it) {
-        return { exerciseId: it.exerciseId, kind: it.e.indirect.length ? 'multi' : 'iso', sets: it.sets, supersetGroup: it.group, group: it.e.direct[0] };
+        return { exerciseId: it.exerciseId, kind: it.e.indirect.length ? 'multi' : 'iso', sets: it.sets, supersetGroup: it.group, group: it.e.direct[0], unavailable: it.unavailable || undefined };
       });
     }
     /** @param {any[]} list @returns {number} */
@@ -801,7 +889,7 @@ var PlanCore = (function () {
 
     // --- validate (volume of the applied plan on top of the logged week) ---
     var vp = rules.validatePlan({ plan: { sessions: [{ date: date, weekday: weekday, exercises: timed(items).map(function (e) { return Object.assign({}, e, { kind: e.kind, supersetGroup: e.supersetGroup }); }) }] },
-      ctx: { exerciseMap: exerciseMap, coreGroups: coreGroups, weekVolume: weekVol.byGroup, preferences: prefs, dayBudgetMin: { [weekday]: budget } } }, params);
+      ctx: { exerciseMap: exerciseMap, coreGroups: coreGroups, weekVolume: weekVol.byGroup, preferences: prefs, restBlocked: restBlocked, dayBudgetMin: { [weekday]: budget } } }, params);
     (vp.warnings || []).forEach(function (/** @type {any} */ w) { warnings.push({ code: w.code, msg: w.msg_de || w.msg }); }); // msg shown to the user = the German text; the raw English msg stays in vp.warnings
     var pv = planVol(items);
     /** @type {Record<string,number>} */ var weekAfter = {};

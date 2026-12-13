@@ -1254,7 +1254,35 @@ var TcScreens = (function () {
       if (c) return { weights: DAY_LABELS.map(function (_d, i) { return s((c.weights || [])[i]); }), waist: s(c.waist), arm: s(c.arm), thigh: s(c.thigh), kcal: s(c.kcal), protein: s(c.protein), photo: !!c.photo, note: c.note || '' };
       return { weights: DAY_LABELS.map(function () { return ''; }), waist: '', arm: '', thigh: '', kcal: '', protein: '', photo: false, note: '' };
     }
-    /** P13: weekly means as TcChart line (zoom 4 weeks / all, period anchored at the latest value) above the list of weeks. @param {any[]} hist @returns {any[]} */
+    /** D178: per-day points of one day-key across all history weeks (iso -> value), sorted by day. @param {any[]} hist @param {string} key @returns {Array<{x:string,y:number}>} */
+    function dayPoints(hist, key) {
+      /** @type {Array<{x:string,y:number}>} */ var pts = [];
+      hist.forEach(function (/** @type {any} */ w) {
+        var days = (w && w.days) || {};
+        Object.keys(days).sort().forEach(function (iso) { var v = days[iso] && days[iso][key]; if (typeof v === 'number') pts.push({ x: iso, y: v }); });
+      });
+      return pts.sort(function (a, b) { return a.x < b.x ? -1 : a.x > b.x ? 1 : 0; }); // history is newest-first; charts want oldest-first
+    }
+    /** D178: weekly points of one measure key (weekStart -> value), weeks without a value dropped. @param {any[]} hist @param {string} key @returns {Array<{x:string,y:number}>} */
+    function weekPoints(hist, key) {
+      /** @type {Array<{x:string,y:number}>} */ var pts = [];
+      hist.forEach(function (/** @type {any} */ w) { if (typeof w[key] === 'number') pts.push({ x: w.weekStart, y: w[key] }); });
+      return pts;
+    }
+    /** One TcChart line for a series (null when there is no data or no chart module). @param {Array<{x:string,y:number}>} points @param {string} unit @param {string} label @param {number} dec @returns {any} */
+    function chartLine(points, unit, label, dec) {
+      var C = /** @type {any} */ (globalThis).TcChart;
+      if (!C || !points.length) return null;
+      return C.render(/** @type {any} */ (globalThis).document, { points: points, periodDays: st.chartDays || null, unit: unit, label: label, decimals: dec });
+    }
+    /** D178: one labelled chart row; skipped entirely when the series has no points. @param {string} label @param {Array<{x:string,y:number}>} points @param {string} unit @param {number} dec @returns {any[]} */
+    function chartRow(label, points, unit, dec) {
+      var svg = chartLine(points, unit, label, dec);
+      if (!svg) return [];
+      return [h('div', { style: 'margin:0 0 4px;font-weight:600;font-size:14px;' }, label), h('div', { style: 'margin:0 0 10px;' }, [svg])];
+    }
+    /** P13 + D178: weekly means as TcChart line (zoom 4 weeks / all, period anchored at the latest value) above the per-day/per-week
+     *  charts (Gewicht, Körperfett, Muskelmasse, Ernährung, Schlaf, Schritte, Körpermaße) and the list of weeks. @param {any[]} hist @returns {any[]} */
     function verlaufKids(hist) {
       /** @type {any[]} */ var kids = [];
       var C = /** @type {any} */ (globalThis).TcChart;
@@ -1267,6 +1295,23 @@ var TcScreens = (function () {
         })));
         kids.push(h('div', { style: 'margin:0 0 8px;' }, [svg]));
       } else if (C && hist.length) kids.push(note('Noch kein Wochenmittel (mindestens 4 Wiegungen pro Woche).'));
+      // D178: per-day series of the synced/imported values (only charts with data are shown)
+      /** @type {any[]} */ var dayCharts = /** @type {any[]} */ ([]).concat(
+        chartRow('Gewicht (kg)', dayPoints(hist, 'weight'), 'kg', 1),
+        chartRow('Körperfett (%)', dayPoints(hist, 'bodyFat'), '%', 1),
+        chartRow('Muskelmasse (kg)', dayPoints(hist, 'muscleMass'), 'kg', 1),
+        chartRow('kcal pro Tag', dayPoints(hist, 'kcal'), 'kcal', 0),
+        chartRow('Protein (g)', dayPoints(hist, 'protein'), 'g', 0),
+        chartRow('Kohlenhydrate (g)', dayPoints(hist, 'carbs'), 'g', 0),
+        chartRow('Fett (g)', dayPoints(hist, 'fat'), 'g', 0),
+        chartRow('Schlaf (min)', dayPoints(hist, 'sleep'), 'min', 0),
+        chartRow('Schlafqualität (%)', dayPoints(hist, 'sleepQuality'), '%', 0),
+        chartRow('Schritte', dayPoints(hist, 'steps'), 'Schritte', 0),
+        chartRow('Taille (cm)', weekPoints(hist, 'waist'), 'cm', 1),
+        chartRow('Brust (cm)', weekPoints(hist, 'chest'), 'cm', 1),
+        chartRow('Oberarm (cm)', weekPoints(hist, 'arm'), 'cm', 1),
+        chartRow('Oberschenkel (cm)', weekPoints(hist, 'thigh'), 'cm', 1));
+      if (dayCharts.length) kids.push(card('Verlauf (einzelne Tage)', dayCharts));
       return kids.concat(hist.map(function (/** @type {any} */ w) {
         return h('div', { style: 'display:flex;justify-content:space-between;min-height:32px;' }, [h('span', null, deDate(w.weekStart)),
           h('span', null, w.mean != null ? fmtNum(w.mean) + ' kg' : 'kein Urteil (' + w.count + ' Wiegungen)')]);
@@ -1963,6 +2008,8 @@ var TcScreens = (function () {
     }
     TcScreens.showTab = setTab; // shell hook: TcFlow shows the tab it owns
     TcScreens.bodyDue = bodyDue; // shell hook: text for the Heute nudge ('' = nothing due)
+    /** @type {(()=>void)|undefined} D178 shell hook: manual Health-Sync on Heute refreshes the Körper data */
+    TcScreens.reloadBody = function () { loadBody(); };
     // initial paint from cache, then refresh what the visible tab needs
     render();
     if (!st.week) loadWeek(); else if (st.tab === 'woche') loadWeek();
@@ -1981,6 +2028,7 @@ var TcScreens = (function () {
   return { init: init,
     /** @type {((tab:string)=>void)|undefined} */ showTab: undefined,
     /** @type {(()=>string)|undefined} */ bodyDue: undefined,
+    /** @type {(()=>void)|undefined} */ reloadBody: undefined,
     checkBody: checkBody, // the one body check: TcShot gets it as ctx.validateBody (drift-tested against ScreensCore.validateBodyWeek)
     __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, pickedRetroRow: pickedRetroRow, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, inboxActions: inboxActions, decisionButtons: decisionButtons, decideMessage: decideMessage, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT,
       presentDe: presentDe, gymLinkRows: gymLinkRows, linkCountFor: linkCountFor } };

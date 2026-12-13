@@ -1840,12 +1840,11 @@ var TcRunner = (function () {
       if (!st && act === 'prop') {
         var cur = (ui.rp && ui.rp.accepted) || []; var pid = String(t.dataset.id || '');
         if (!ui.rp || ui.rp.busy || !ui.rp.res) return;
-        var order = (ui.rp.res.proposals || []).map(function (/** @type {any} */ x) { return x.id; });
-        var pos = order.indexOf(pid); if (pos < 0) return;
-        // approving adds one id; withdrawing drops it AND every later id of the chain (later cuts were computed as if the earlier ones applied)
-        var chain = (ui.rp.res.proposals || []).filter(function (/** @type {any} */ x, /** @type {number} */ i) { return i <= pos && x.kind !== 'swap'; }).map(function (/** @type {any} */ x) { return x.id; });
-        var next = cur.indexOf(pid) >= 0 ? cur.filter(function (/** @type {string} */ x) { return order.indexOf(x) < pos; })
-          : cur.concat(chain.filter(function (/** @type {string} */ x) { return cur.indexOf(x) < 0; }).concat(pid).filter(function (/** @type {string} */ x, /** @type {number} */ i, /** @type {string[]} */ a) { return a.indexOf(x) === i && cur.indexOf(x) < 0; }));
+        // every proposal is individually selectable: the server applies each accepted id on its own (a cut is one set of that exercise, a swap swaps that exercise)
+        var knownIds = (ui.rp.res.proposals || []).map(function (/** @type {any} */ x) { return x.id; });
+        if (knownIds.indexOf(pid) < 0) return;
+        var next = cur.indexOf(pid) >= 0 ? cur.filter(function (/** @type {string} */ x) { return x !== pid; }) : cur.concat([pid]);
+        next = next.filter(function (/** @type {string} */ x) { return knownIds.indexOf(x) >= 0; }); // ids the answer no longer lists are not re-sent
         replan(next, ui.rp.in); return;
       }
       if (act === 'start') {

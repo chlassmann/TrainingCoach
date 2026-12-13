@@ -522,6 +522,89 @@ test('formCatalog D170: devices = linked Present=yes Equipment_ID rows of ACTIVE
   assert.ok(c0.exercises.every((e) => JSON.stringify(e.deviceAt) === '{}'));
 });
 
+test('rest_min_hours (hard): a muscle group inside its rest window is flagged unavailable with the rule reason; soft only warns', () => {
+  const restPref = { Rule_ID: 'PR_REST', Priority: 'hard', Scope_Type: 'muscle', Scope_Value: 'Back', Rule_Type: 'rest_min_hours', Rule_Json: '{"rest_h": 38}', Text_DE: 'Ruecken mindestes 38h Pause', Active: 'TRUE' };
+  const rows = Array.from({ length: 6 }, (_, i) => ({ Date: '2026-11-09', Exercise_ID: 'EX_seated_row', Session_Type: 'Pull', Role: 'work', Set_No: i + 1 })); // yesterday: Back was trained
+  const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3], ['EX_seated_row', 3], ['EX_biceps_curl', 3], ['EX_face_pull', 3]]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 75, prefs: [restPref], weekRows: rows, recentRows: rows }), params);
+  assert.strictEqual(r.ok, true, 'the plan stays valid: blocked exercises carry the reason, they do not fail validation');
+  const back = r.plan.exercises.filter((/** @type {any} */ e) => ['EX_lat_pulldown', 'EX_seated_row'].includes(e.exerciseId));
+  assert.strictEqual(back.length, 2, 'both Back exercises stay in the plan');
+  back.forEach((/** @type {any} */ e) => assert.ok(e.unavailable, 'Back exercise flagged unavailable: ' + JSON.stringify(e)));
+  assert.ok(String(back[0].note).includes('Ruhezeit Back'), 'the note names the rest rule: ' + back[0].note);
+  const biceps = r.plan.exercises.filter((/** @type {any} */ e) => e.exerciseId === 'EX_biceps_curl');
+  biceps.forEach((/** @type {any} */ e) => assert.ok(!e.unavailable, 'Biceps is not blocked by a Back rest rule'));
+  assert.ok(r.warnings.some((w) => w.code === 'rest_block'), 'rest_block warning missing: ' + JSON.stringify(r.warnings));
+  assert.ok(r.warnings.every((w) => w.code !== 'rest_violation'), 'no validation issue for the flagged exercises');
+  const restSwaps = r.proposals.filter((pr) => pr.kind === 'swap' && ['EX_lat_pulldown', 'EX_seated_row'].includes(pr.exerciseId));
+  assert.ok(restSwaps.length > 0, 'the plan creation offers swap proposals for the rest-blocked exercises');
+  restSwaps.forEach((pr) => assert.ok(!['EX_lat_pulldown', 'EX_seated_row'].includes(pr.to), 'a rest swap replaces the resting muscle, never another Back exercise: ' + JSON.stringify(pr)));
+  assert.ok(restSwaps.every((pr) => String(pr.label).includes('Ruhezeit')), 'the rest swap label carries the rule reason');
+  const swapId = restSwaps[0].id;
+  const swapped = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 75, prefs: [restPref], weekRows: rows, recentRows: rows, accepted: [swapId] }), params);
+  assert.strictEqual(swapped.ok, true);
+  const replaced = swapped.plan.exercises.find((/** @type {any} */ e) => e.exerciseId === restSwaps[0].to);
+  assert.ok(replaced && !replaced.unavailable, 'accepting the rest swap puts the alternative in the plan, unblocked');
+  assert.ok(!swapped.plan.exercises.some((/** @type {any} */ e) => e.exerciseId === restSwaps[0].exerciseId && !e.unavailable), 'the rest-blocked exercise is gone after the accepted swap');
+
+  const softPref = Object.assign({}, restPref, { Priority: 'soft' });
+  const r2 = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 75, prefs: [softPref], weekRows: rows, recentRows: rows }), params);
+  assert.strictEqual(r2.ok, true);
+  assert.ok(r2.warnings.some((w) => w.code === 'rest_soft'), 'soft rest rule warns only: ' + JSON.stringify(r2.warnings));
+  r2.plan.exercises.forEach((/** @type {any} */ e) => assert.ok(!e.unavailable, 'a soft rest rule blocks nothing'));
+
+  const rested = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 75, prefs: [restPref], weekRows: [], recentRows: [{ Date: '2026-11-06', Exercise_ID: 'EX_seated_row' }] }), params);
+  assert.strictEqual(rested.ok, true);
+  rested.plan.exercises.forEach((/** @type {any} */ e) => assert.ok(!e.unavailable, '96h rest is enough (38h rule): nothing blocked'));
+});
+
+test('rest_min_hours (global): Scope_Type global blocks EVERY muscle group inside its rest window, not only one', () => {
+  const globalPref = { Rule_ID: 'PR_REST_ALL', Priority: 'hard', Scope_Type: 'global', Scope_Value: '', Rule_Type: 'rest_min_hours', Rule_Json: '{"rest_h": 48}', Text_DE: 'Alle Muskelgruppen mindestens 48h Pause', Active: 'TRUE' };
+  const rows = [
+    ...Array.from({ length: 6 }, (_, i) => ({ Date: '2026-11-09', Exercise_ID: 'EX_seated_row', Session_Type: 'Pull', Role: 'work', Set_No: i + 1 })), // yesterday: Back
+    ...Array.from({ length: 6 }, (_, i) => ({ Date: '2026-11-09', Exercise_ID: 'EX_bench_press', Session_Type: 'Push', Role: 'work', Set_No: i + 1 })), // yesterday: Chest too
+  ];
+  const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3], ['EX_seated_row', 3], ['EX_biceps_curl', 3]]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 75, prefs: [globalPref], weekRows: rows, recentRows: rows }), params);
+  assert.strictEqual(r.ok, true);
+  r.plan.exercises.filter((/** @type {any} */ e) => ['EX_lat_pulldown', 'EX_seated_row'].includes(e.exerciseId)).forEach((/** @type {any} */ e) => assert.ok(e.unavailable, 'the global rule blocks Back (trained yesterday): ' + JSON.stringify(e)));
+  r.plan.exercises.filter((/** @type {any} */ e) => e.exerciseId === 'EX_biceps_curl').forEach((/** @type {any} */ e) => assert.ok(!e.unavailable, 'Biceps was not trained yesterday: no rest window, nothing blocked'));
+  assert.ok(r.warnings.filter((w) => w.code === 'rest_block').length >= 2, 'rest_block warnings for both trained groups: ' + JSON.stringify(r.warnings));
+  const soft = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 75, prefs: [Object.assign({}, globalPref, { Priority: 'soft' })], weekRows: rows, recentRows: rows }), params);
+  soft.plan.exercises.forEach((/** @type {any} */ e) => assert.ok(!e.unavailable, 'a soft global rule warns only'));
+  assert.ok(soft.warnings.some((w) => w.code === 'rest_soft'), 'rest_soft warning: ' + JSON.stringify(soft.warnings));
+});
+
+test('rest_min_hours: a German Scope_Value (AG-10 writes "Rücken") resolves via the MuscleGroups Name_DE alias and blocks Back', () => {
+  const muscleGroups = [
+    { Muscle: 'Back', Name_DE: 'Rücken' }, { Muscle: 'Chest', Name_DE: 'Brust' }, { Muscle: 'Biceps', Name_DE: 'Bizeps' },
+    { Muscle: 'Side Delts', Name_DE: 'Seitliche Schulter' }, { Muscle: 'Rear Delts', Name_DE: 'Hintere Schulter' },
+  ];
+  const restPref = { Rule_ID: 'PR_REST_DE', Priority: 'hard', Scope_Type: 'muscle', Scope_Value: 'Rücken', Rule_Type: 'rest_min_hours', Rule_Json: '{"rest_h": 38}', Text_DE: 'Rücken mindestens 38h Pause', Active: 'TRUE' };
+  const rows = Array.from({ length: 6 }, (_, i) => ({ Date: '2026-11-09', Exercise_ID: 'EX_seated_row', Session_Type: 'Pull', Role: 'work', Set_No: i + 1 }));
+  const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3], ['EX_seated_row', 3], ['EX_biceps_curl', 3]]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 75, prefs: [restPref], muscleGroups, weekRows: rows, recentRows: rows }), params);
+  assert.strictEqual(r.ok, true);
+  const back = r.plan.exercises.filter((/** @type {any} */ e) => ['EX_lat_pulldown', 'EX_seated_row'].includes(e.exerciseId));
+  back.forEach((/** @type {any} */ e) => assert.ok(e.unavailable, 'German "Rücken" rule flags the Back exercise: ' + JSON.stringify(e)));
+  assert.ok(r.warnings.some((w) => w.code === 'rest_block'), 'rest_block warning via the alias: ' + JSON.stringify(r.warnings));
+  r.plan.exercises.filter((/** @type {any} */ e) => e.exerciseId === 'EX_biceps_curl').forEach((/** @type {any} */ e) => assert.ok(!e.unavailable, 'Biceps stays available'));
+
+  const unknown = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 75, prefs: [Object.assign({}, restPref, { Scope_Value: 'NichtVorhanden' })], muscleGroups, weekRows: rows, recentRows: rows }), params);
+  unknown.plan.exercises.forEach((/** @type {any} */ e) => assert.ok(!e.unavailable, 'an unknown Scope_Value matches nothing (no false block)'));
+});
+
+test('rest_min_hours: umlaut-free spelling "Ruecken" matches too; an unknown Scope_Value warns (rest_unknown_group) instead of a silent no-op', () => {
+  const muscleGroups = [{ Muscle: 'Back', Name_DE: 'Rücken' }, { Muscle: 'Chest', Name_DE: 'Brust' }];
+  const rows = Array.from({ length: 6 }, (_, i) => ({ Date: '2026-11-09', Exercise_ID: 'EX_seated_row', Session_Type: 'Pull', Role: 'work', Set_No: i + 1 }));
+  const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3], ['EX_seated_row', 3]]);
+  const noUmlaut = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 75, prefs: [{ Rule_ID: 'PR_RU', Priority: 'hard', Scope_Type: 'muscle', Scope_Value: 'Ruecken', Rule_Type: 'rest_min_hours', Rule_Json: '{"rest_h": 38}', Text_DE: '', Active: 'TRUE' }], muscleGroups, weekRows: rows, recentRows: rows }), params);
+  noUmlaut.plan.exercises.forEach((/** @type {any} */ e) => assert.ok(e.unavailable, '"Ruecken" resolves to Back via the fold: ' + JSON.stringify(e)));
+  const unknown = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, timeBudgetMin: 75, prefs: [{ Rule_ID: 'PR_UNK', Priority: 'hard', Scope_Type: 'muscle', Scope_Value: 'NichtVorhanden', Rule_Type: 'rest_min_hours', Rule_Json: '{"rest_h": 38}', Text_DE: '', Active: 'TRUE' }], muscleGroups, weekRows: rows, recentRows: rows }), params);
+  unknown.plan.exercises.forEach((/** @type {any} */ e) => assert.ok(!e.unavailable, 'an unknown Scope_Value blocks nothing'));
+  assert.ok(unknown.warnings.some((w) => w.code === 'rest_unknown_group' && /unbekannte Muskelgruppe/.test(w.msg)), 'the unknown group is reported, never silent: ' + JSON.stringify(unknown.warnings));
+});
+
 test('formCatalog: availableAt equals PlanCore.availability (no second copy of the rule)', () => {
   const c = FormCore.formCatalog(formIn({}));
   const cat = PlanCore.catalogue({ exercises, exerciseMuscle }, []);

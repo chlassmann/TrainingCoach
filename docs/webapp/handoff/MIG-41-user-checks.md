@@ -8,11 +8,11 @@ Agent-side "done" = Node tests only (`npm run check` in `webapp/`). Nothing ran 
 ## Steps (editor, after `node build.mjs` and `clasp push -f`)
 1. Prerequisites from `MIG-40-user-checks.md` (ModelRouting incl. an active `AG-02` row, Script properties, `usd_eur`). Check that the live `ModelRouting` has `Task_Key = AG-02`; the seed has no AG-02 fallback (D80), add one if wanted.
 2. Tabs `Jobs` and `Proposals` must exist with the columns of `schema/tabs.json` (the job rows are written as plain text on purpose, do not format the columns as dates).
-3. Run `jobsStatusLog_`: expect `window:0`, `triggers:0`.
-4. Run `jobsDailyPlanLog_` (a real planner call, a few cents; needs `PlanSessions`/`Exercises` filled). Expect log lines: `enqueue {ok:true, created:true}`, `tick {ran:true, outcome:"done"}`, `proposal {status:"pending", ...}`. Jobs row: `Status done`, `Result_Ref = PR_<job id>`. Proposals row: `Status pending`, `Summary_DE` German, `Validation_Json.passed` true/false (false = warnings present, that is the intended behaviour, not an error). `LlmUsage` gets one row with `Job_ID`.
-5. Run `jobsDailyPlanLog_` while another editor execution runs `llmBudgetLog` or twice quickly: no `LlmUsage lock busy` error in `AppLog`.
+3. Run `jobsStatusLog`: expect `window:0`, `triggers:0`.
+4. Run `jobsDailyPlanLog` (a real planner call, a few cents; needs `PlanSessions`/`Exercises` filled). Expect log lines: `enqueue {ok:true, created:true}`, `tick {ran:true, outcome:"done"}`, `proposal {status:"pending", ...}`. Jobs row: `Status done`, `Result_Ref = PR_<job id>`. Proposals row: `Status pending`, `Summary_DE` German, `Validation_Json.passed` true/false (false = warnings present, that is the intended behaviour, not an error). `LlmUsage` gets one row with `Job_ID`.
+5. Run `jobsDailyPlanLog` while another editor execution runs `llmBudgetLog` or twice quickly: no `LlmUsage lock busy` error in `AppLog`.
 6. Failure paths (optional): clear `LITELLM_KEY` and run again -> job ends `failed` with `NOT_CONFIGURED` after one attempt (permanent code); restore the key.
-7. Run `jobsInstallTrigger_` -> trigger `jobsTick_` every 5 min (ClockTriggerBuilder only allows 1/5/10/15/30; spikes MIG-03 wants >= 2 min). Run `jobsStatusLog_`: `triggers:1`. After ~10 min check Executions: ticks short (empty tick ~2,7 s billed), no errors. Remove with `jobsRemoveTrigger_` if not wanted yet.
+7. Run `jobsInstallTrigger` -> trigger `jobsTick_` every 5 min (ClockTriggerBuilder only allows 1/5/10/15/30; spikes MIG-03 wants >= 2 min). Run `jobsStatusLog`: `triggers:1`. After ~10 min check Executions: ticks short (empty tick ~2,7 s billed), no errors. Remove with `jobsRemoveTrigger` if not wanted yet.
 8. Open: (a) real `getLastRow()`/`getRange` behaviour of text-formatted Jobs columns after `setNumberFormat('@')`; (b) whether the Jobs tail window (300 rows) is enough once finished rows pile up (rows are never deleted); (c) the Gate_State format in `Cycle` (JSON or plain mode string both handled).
 
 ## Stage 2 (11.11.2026): repair loop, AG-03 review chain, horizon, deload, client job API, replay
@@ -34,7 +34,7 @@ Open decisions (not guessed)
 
 User checks (editor, after `node build.mjs`, `clasp push -f`)
 - Live `ModelRouting` has active rows for `AG-02` (order 1 and 2 = planner, planner-fb) and `AG-03` (reviewer, reviewer-fb). The seed (`migration/make_model_routing.py`) has them; confirm the live sheet.
-- Run `jobsDailyPlanLog_`, then check the proposal row: `Validation_Json.review.state` is `not_needed`, `queued` or `skipped_hard_fail`; if `queued`, run `jobsTick_` once more (or wait 5 min) and check `review.state='done'` and the Summary_DE prefix.
+- Run `jobsDailyPlanLog`, then check the proposal row: `Validation_Json.review.state` is `not_needed`, `queued` or `skipped_hard_fail`; if `queued`, run `jobsTick_` once more (or wait 5 min) and check `review.state='done'` and the Summary_DE prefix.
 - Enqueue a horizon job (`api_enqueueJob('horizon_update', {date:'<today>'}, '<8+ char key>')` from a web app console call) and a deload job (`deload:true`): expect pending proposals of kind `horizon` / `deload`; for the deload compare 3 rows by hand (weight -20 %, sets unchanged). `ApiJobs_loadDeloadInput_` (Rules.lastLoad row shape: fields `Weight`, `Reps`) is UNVERIFIED in Apps Script.
 - `api_enqueueJob` twice with the same opId: same jobId, `created:false`. `api_getJob` returns status and a proposal summary, no params.
 - The replay test uses a fake LLM: real planner quality (repair rate target < 15 %, 04 eval cases) is measured only with live calls.

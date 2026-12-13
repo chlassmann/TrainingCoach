@@ -36,7 +36,7 @@ var NlCore = (function () {
   };
 
   /** Whitelists from tabs.json TAB-03 (Preferences): only these enums may enter Rule_Json/columns. */
-  var RULE_TYPES = ['exclude', 'require', 'pairing', 'order', 'cap', 'ui', 'note'];
+  var RULE_TYPES = ['exclude', 'require', 'pairing', 'order', 'cap', 'ui', 'note', 'rest_min_hours'];
   var SCOPE_TYPES = ['global', 'exercise', 'superset', 'muscle', 'week_count', 'session_type'];
   var PRIORITIES = ['hard', 'soft'];
   var NOTE_FLAG = 'wirkt nicht automatisch';
@@ -164,6 +164,8 @@ var NlCore = (function () {
     var scopeType = typeof o.Scope_Type === 'string' ? o.Scope_Type : '';
     var priority = typeof o.Priority === 'string' ? o.Priority : 'soft';
     if (ruleTypes.indexOf(ruleType) < 0 || scopeTypes.indexOf(scopeType) < 0 || priorities.indexOf(priority) < 0) return downgrade(o);
+    if (ruleType === 'rest_min_hours' && scopeType !== 'muscle' && scopeType !== 'global') return downgrade(o); // rest_min_hours: one muscle group (Scope_Value) or global = all muscle groups
+    if (ruleType === 'rest_min_hours' && scopeType === 'muscle' && !String(o.Scope_Value == null ? '' : o.Scope_Value).trim()) return downgrade(o); // muscle scope needs the group
     var payload = o.Rule_Json;
     if (typeof payload === 'string') { try { payload = JSON.parse(payload); } catch { payload = null; } }
     var rule = {
@@ -176,6 +178,11 @@ var NlCore = (function () {
       Text_DE: safeText(o.Text_DE == null ? '' : String(o.Text_DE)),
     };
     // hard-pairing conflict: new pairing rule whose pair is forbidden by an active hard neverWith rule
+    if (rule.Rule_Type === 'rest_min_hours') {
+      var rh = rule.Rule_Json ? Number(rule.Rule_Json.rest_h) : NaN; // Rule_Json { "rest_h": 1..168 } hours before the muscle group is trained again
+      if (!(isFinite(rh) && rh >= 1 && rh <= 168)) return downgrade(o);
+      rule.Rule_Json = { rest_h: rh };
+    }
     if (rule.Rule_Type === 'pairing' && rule.Rule_Json && Array.isArray(rule.Rule_Json.pair)) {
       var pair = rule.Rule_Json.pair.map(function (/** @type {any} */ x) { return String(x).toLowerCase(); }).sort();
       /** @type {Array<{ruleId:string, msg:string}>} */ var conflicts = [];

@@ -504,22 +504,24 @@ function jobsTick_() {
 }
 
 // ---------- editor entries (the user runs them; the editor shows no return values, read the execution log) ----------
+// P22: editor entries must be parameterless AND without a trailing underscore, otherwise the editor dropdown does not list them.
 
-/** Installs the safety-net trigger once (idempotent: removes an existing jobsTick trigger first). */
-function jobsInstallTrigger_() {
-  jobsRemoveTrigger_();
+/** Installs the safety-net trigger once (idempotent: removes an existing jobsTick_ trigger first). */
+function jobsInstallTrigger() {
+  jobsRemoveTrigger();
   ScriptApp.newTrigger(API_JOBS_TICK_FN).timeBased().everyMinutes(API_JOBS_TICK_MINUTES).create();
-  console.log('jobsInstallTrigger_: ' + API_JOBS_TICK_FN + ' every ' + API_JOBS_TICK_MINUTES + ' min installed');
+  console.log('jobsInstallTrigger: ' + API_JOBS_TICK_FN + ' every ' + API_JOBS_TICK_MINUTES + ' min installed');
 }
 
-function jobsRemoveTrigger_() {
+/** Removes the safety-net trigger (also cleans pre-rename 'jobsTick' triggers). Editor entry. */
+function jobsRemoveTrigger() {
   var n = 0;
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === API_JOBS_TICK_FN || t.getHandlerFunction() === 'jobsTick') { ScriptApp.deleteTrigger(t); n++; } /* also cleans pre-rename 'jobsTick' triggers */ });
-  console.log('jobsRemoveTrigger_: removed ' + n);
+  console.log('jobsRemoveTrigger: removed ' + n);
 }
 
-/** Jobs queue summary (counts per status, newest 5 rows without params). */
-function jobsStatusLog_() {
+/** Jobs queue summary (counts per status, newest 5 rows without params). Editor entry. */
+function jobsStatusLog() {
   var rows = ApiJobs_readJobs_(Api_ss_());
   var by = {};
   rows.forEach(function (r) { by[r.Status] = (by[r.Status] || 0) + 1; });
@@ -528,7 +530,7 @@ function jobsStatusLog_() {
 }
 
 /** Enqueues ONE daily_plan job for today (unique Op_ID per run, so every run is a new job and a new proposal), runs one tick (a real planner call, a few cents) and logs the result. */
-function jobsDailyPlanLog_() {
+function jobsDailyPlanLog() {
   var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
   var enq = ApiJobs_enqueue_('daily_plan', { date: today }, 'jobs-log-daily-' + Date.now());
   console.log('enqueue: ' + JSON.stringify(enq));

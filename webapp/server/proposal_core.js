@@ -13,7 +13,7 @@ var ProposalCore = (function () {
   var PREF_ENUMS = {
     Priority: ['hard', 'soft'],
     Scope_Type: ['global', 'exercise', 'superset', 'muscle', 'week_count', 'session_type'],
-    Rule_Type: ['exclude', 'require', 'pairing', 'order', 'cap', 'ui', 'note']
+    Rule_Type: ['exclude', 'require', 'pairing', 'order', 'cap', 'ui', 'note', 'rest_min_hours']
   };
   var DECISIONS = { accept: 'accepted', decline: 'declined', defer: 'deferred' };
   var DEFAULT_SESSION_CAP = 11; // Prinzip 1: <= ~11 fractional sets per group and session
@@ -48,6 +48,23 @@ var ProposalCore = (function () {
   /** ChangeLog row (TAB-18) of an applied proposal. @param {any} ctx @param {any} req @param {string} proposalId @param {string} entity @param {string} entityId @param {string} action @param {any} before @param {any} after */
   function change(ctx, req, proposalId, entity, entityId, action, before, after) {
     return { Change_ID: newId(ctx, 'CH'), Ts: req.nowIso, Entity: entity, Entity_ID: String(entityId), Action: action, Before_Json: before == null ? '' : JSON.stringify(before), After_Json: after == null ? '' : JSON.stringify(after), Source: 'proposal', Proposal_ID: proposalId, Reason: 'Vorschlag ' + proposalId + ' übernommen' };
+  }
+
+  /**
+   * Accept-time repair for proposals stored before the NL fix persisted the validated rule: a rule with an
+   * out-of-enum Priority/Scope_Type/Rule_Type is downgraded to a note rule (same shape as the NlCore.validateRuleJson
+   * downgrade) and Text_DE falls back to the proposal's German text, so old pending rows stay acceptable.
+   * Everything else stays strict in applyPreference. @param {any} rule @param {string} [fallbackText] @returns {any|null}
+   */
+  function normalizeStoredRule_(rule, fallbackText) {
+    if (!rule || typeof rule !== 'object' || Array.isArray(rule)) return null;
+    /** @type {any} */ var out = rule;
+    var bad = false;
+    for (var k in PREF_ENUMS) if (PREF_ENUMS[/** @type {'Priority'|'Scope_Type'|'Rule_Type'} */ (k)].indexOf(String(rule[k])) < 0) bad = true;
+    if (bad) out = { Priority: 'soft', Scope_Type: 'global', Scope_Value: '', Rule_Type: 'note', Rule_Json: null, Supersedes: rule.Supersedes || '', Text_DE: '' };
+    out = Object.assign({}, out);
+    if (!safeText(out.Text_DE, 300)) out.Text_DE = safeText(fallbackText || '', 300);
+    return out;
   }
 
   /** @param {any} rule payload rule @param {any} ctx @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}} */
@@ -148,7 +165,7 @@ var ProposalCore = (function () {
     if (t === 'preference' && !(sc.rule && typeof sc.rule === 'object')) return { writes: [], changes: [] };
     if (t === 'horizon_adjust' && !(Array.isArray(sc.changes) && sc.changes.length > 0)) return { writes: [], changes: [] };
     if (t === 'horizon_adjust') return applyHorizon(sc.changes, ctx, req, proposalId);
-    if (t === 'preference') return applyPreference(sc.rule, ctx, req, proposalId);
+    if (t === 'preference') return applyPreference(normalizeStoredRule_(sc.rule, String(sc.detail || '')), ctx, req, proposalId);
     return err('VALIDATION', 'Unbekannte Änderungsart im Befund.');
   }
 
@@ -287,7 +304,7 @@ var ProposalCore = (function () {
       prior = (ctx.changeLog || []).filter(function (/** @type {any} */ r) { return String(r.Proposal_ID) === id && String(r.Source) === 'proposal'; });
       /** @type {any} */ var plan;
       if (prior.length) plan = { writes: replayWrites(prior), changes: [] };
-      else if (kind === 'preference') plan = applyPreference(payload.rule, ctx, req, id);
+      else if (kind === 'preference') plan = applyPreference(normalizeStoredRule_(payload.rule, String(payload.after || row.Summary_DE || '')), ctx, req, id);
       else if (kind === 'review_finding') plan = applyFinding(payload, ctx, req, id);
       else if (kind === 'horizon' && payload && Array.isArray(payload.changes)) plan = applyHorizon(payload.changes, ctx, req, id);
       else if (kind === 'exercise_alias') plan = applyExerciseAlias(payload, ctx, req, id);

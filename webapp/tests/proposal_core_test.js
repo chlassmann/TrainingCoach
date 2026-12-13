@@ -111,14 +111,29 @@ test('preference: new Preferences row (Source proposal, Active, Rev 1) + ChangeL
   assert.strictEqual(r.bumpVersion, true);
 });
 
-test('preference: formula text guarded (safeText), unknown enum / missing text / unknown Supersedes / bad Rule_Json rejected', () => {
+test('preference: formula text guarded (safeText); unknown Supersedes / bad Rule_Json / formula Scope_Value rejected', () => {
   const r = decide(row('preference', { rule: Object.assign({}, prefRule, { Text_DE: '=HYPERLINK("x")' }) }));
   assert.strictEqual(r.writes[0].row.Text_DE[0], "'");
   assert.strictEqual(r.writes[0].row.Scope_Value.charAt(0), 's');
-  for (const rule of [Object.assign({}, prefRule, { Rule_Type: 'delete' }), Object.assign({}, prefRule, { Priority: 'x' }), Object.assign({}, prefRule, { Text_DE: '  ' }),
-    Object.assign({}, prefRule, { Supersedes: 'PR_999' }), Object.assign({}, prefRule, { Rule_Json: '{not json' }), Object.assign({}, prefRule, { Scope_Value: '-1' })]) {
+  for (const rule of [Object.assign({}, prefRule, { Supersedes: 'PR_999' }), Object.assign({}, prefRule, { Rule_Json: '{not json' }), Object.assign({}, prefRule, { Scope_Value: '-1' })]) {
     assert.strictEqual(decide(row('preference', { rule })).err.code, 'VALIDATION', JSON.stringify(rule));
   }
+});
+
+test('preference: stored rule with out-of-enum fields (pre-fix NL payload) is downgraded to a note rule, not rejected; empty Text_DE falls back to the proposal text', () => {
+  // user report (repeat): old pending proposal stored the RAW gateway rule (Scope_Type 'gym', empty Text_DE) -> accept must still work
+  const raw = { class: 'rule_preference', after: 'Erste dauerhaft Bizepsmaschine mit gym80 Bizepsmaschine f\u00fcr gym 100',
+    rule: { Priority: 'soft', Scope_Type: 'gym', Scope_Value: 'GYM_gym100', Rule_Type: 'require', Rule_Json: { requires: 'gym80 Bizepsmaschine' }, Text_DE: '' } };
+  const r = decide(row('preference', raw, { Summary_DE: 'Neue Regel: Erste dauerhaft Bizepsmaschine mit gym80 Bizepsmaschine f\u00fcr gym 100' }));
+  assert.ok(r.ok, JSON.stringify(r.err || {}));
+  assert.strictEqual(r.writes[0].row.Rule_Type, 'note');
+  assert.strictEqual(r.writes[0].row.Scope_Type, 'global');
+  assert.strictEqual(r.writes[0].row.Text_DE, 'Erste dauerhaft Bizepsmaschine mit gym80 Bizepsmaschine f\u00fcr gym 100');
+  // enum-valid rule is applied unchanged (no silent downgrade)
+  const okRule = decide(row('preference', { rule: Object.assign({}, prefRule, { Rule_Type: 'delete' }) }));
+  assert.ok(okRule.ok && okRule.writes[0].row.Rule_Type === 'note', 'out-of-enum Rule_Type downgrades to note');
+  const kept = decide(row('preference', { rule: prefRule }));
+  assert.strictEqual(kept.writes[0].row.Rule_Type, 'exclude');
 });
 
 test('horizon targets: update of an existing row (Rev+1) and append of a new one; delta is relative to the current value', () => {

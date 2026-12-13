@@ -129,7 +129,8 @@
       "order",
       "cap",
       "ui",
-      "note"
+      "note",
+      "rest_min_hours"
      ]
     },
     {
