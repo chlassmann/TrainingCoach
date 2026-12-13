@@ -1,1 +1,0 @@
--keep class androidx.health.connect.client.** { *; }
