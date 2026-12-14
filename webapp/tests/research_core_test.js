@@ -448,7 +448,7 @@ test('gap 7: Europe PMC cap detected too; the report names the capped questions'
   assert.deepStrictEqual(rep.payload.counts.cappedQueries, ['Q_a']);
 });
 
-// ---------- D179: the question step is sliced, resumes, and the report names the reason ----------
+// ---------- D181: the question step is sliced, resumes, and the report names the reason ----------
 
 /** A pool of n verifiable papers (the first two carry the ids the synthesis fixture cites). @param {number} n */
 function bigPool(n) {
@@ -490,7 +490,7 @@ function sliceEnv(n, budgetMs) {
   return { env: env, t: t, state: state, pool: pool };
 }
 
-test('D179 slice: a question that runs out of job time stores its progress and comes back (no restart, no second payment)', () => {
+test('D181 slice: a question that runs out of job time stores its progress and comes back (no restart, no second payment)', () => {
   const s = sliceEnv(25, 200000); // room for one screening batch, not for the second one plus the synthesis
   const base = { runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1 };
   const r = /** @type {any} */ (R.executeJob(job(base, 'res-RES-2026-11-14-q-Q_volume'), s.env, PERMANENT));
@@ -511,13 +511,13 @@ test('D179 slice: a question that runs out of job time stores its progress and c
   assert.strictEqual(s2.t.proposals.length, 1);
   assert.strictEqual(s2.t.enq[0].op, 'res-RES-2026-11-14-done');
 });
-test('D179 slice: the window stored in the progress must match, otherwise the question starts over', () => {
+test('D181 slice: the window stored in the progress must match, otherwise the question starts over', () => {
   const s = sliceEnv(25, 200000);
   const stale = { runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1, slice: { w: '2026-01-01', screened: ['PMID:7000'], included: [], excluded: 0, cap: 0, done: 1 } };
   const r = /** @type {any} */ (R.executeJob(job(stale, 'res-RES-2026-11-14-q-Q_volume'), s.env, PERMANENT));
   assert.ok(/** @type {any} */ (r).params.slice.screened.length === 20 && /** @type {any} */ (r).params.slice.w === '2026-10-06');
 });
-test('D179 report: no "keine Änderung nötig" without an evaluated question, and the failing question names its reason', () => {
+test('D181 report: no "keine Änderung nötig" without an evaluated question, and the failing question names its reason', () => {
   const empty = R.buildReport('RES-X1', [], 1, 1, [{ q: 'RQ_volume_01', reason: 'Zeitbudget des Laufs überschritten' }]);
   assert.ok(!/keine Änderung nötig/.test(empty.summary_de)); assert.ok(/keine Frage ausgewertet/.test(empty.summary_de));
   const w = empty.warnings.find((/** @type {any} */ x) => x.code === 'run_incomplete');
@@ -528,7 +528,7 @@ test('D179 report: no "keine Änderung nötig" without an evaluated question, an
   const noCode = R.buildReport('RES-X1', [], 1, 1, [{ q: 'Q_b', reason: 'Grund im Job-Protokoll' }]);
   assert.ok(!/SCHEMA_FAIL|TIME_BUDGET|BAD_INPUT/.test(JSON.stringify(noCode)), 'raw codes never reach the user');
 });
-test('D179 report waits for a running question instead of writing it off (bounded)', () => {
+test('D181 report waits for a running question instead of writing it off (bounded)', () => {
   const running = { Op_ID: 'res-RES-2026-11-14-q-Q_volume', Status: 'running', Params_Json: JSON.stringify({ queryId: 'Q_volume' }) };
   const wait = makeEnv({ listJobs: () => [running] });
   const r1 = /** @type {any} */ (R.executeJob(Object.assign(job({ runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done'), { Params_Json: JSON.stringify({ runId: 'RES-2026-11-14', final: true }) }), wait.env, PERMANENT));
@@ -539,7 +539,7 @@ test('D179 report waits for a running question instead of writing it off (bounde
   assert.strictEqual(late.t.proposals.length, 1, 'after the bounded wait the report is written with what is there');
   assert.ok(JSON.parse(late.t.proposals[0].Validation_Json).warnings.some((/** @type {any} */ w) => w.code === 'run_incomplete' && /Q_volume/.test(w.text_de)));
 });
-test('D179 report: the reason of a failed question comes from the job error, never as a raw code', () => {
+test('D181 report: the reason of a failed question comes from the job error, never as a raw code', () => {
   const failed = { Op_ID: 'res-RES-2026-11-14-q-Q_volume', Status: 'failed', Error: 'TIME_BUDGET: Screening fehlgeschlagen.', Params_Json: JSON.stringify({ queryId: 'Q_volume' }) };
   const e = makeEnv({ listJobs: () => [failed] });
   R.executeJob(job({ runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done'), e.env, PERMANENT);

@@ -1,6 +1,6 @@
-# D179 Recherche-Frage in Stücken: Nutzer-Checks
+# D181 Recherche-Frage in Stücken: Nutzer-Checks
 
-Was die Node-Tests **nicht** beweisen: dass der Trigger die Stücke wirklich nachzieht, dass die Fortschritts-Zelle klein bleibt und dass die Wartezeit des Berichts im Live-Sheet aufgeht. Logik und Grenzen sind in `webapp/tests/research_core_test.js` (Block „D179“) und `webapp/tests/agents_core_test.js` belegt.
+Was die Node-Tests **nicht** beweisen: dass der Trigger die Stücke wirklich nachzieht, dass die Fortschritts-Zelle klein bleibt und dass die Wartezeit des Berichts im Live-Sheet aufgeht. Logik und Grenzen sind in `webapp/tests/research_core_test.js` (Block „D181“) und `webapp/tests/agents_core_test.js` belegt.
 
 Vorher: **alle** `webapp/dist/*.gs` zusammen hochladen (`npm run build` in `webapp/`). Geändert: `ResearchCore.gs`, `AgentsCore.gs`, `Api_jobs.gs`. Ein Teil-Upload zeigt sich als `BUNDLE_STALE`/`NOT_CONFIGURED`.
 
