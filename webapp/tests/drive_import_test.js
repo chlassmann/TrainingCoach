@@ -204,7 +204,7 @@ test('editor entries (P22): backfill + installTrigger are parameterless WITHOUT 
 });
 
 
-test('writeOpsChunked (vm): ops go out in chunks of <=5 weeks per batchWrite; a throwing chunk is reported as error and never aborts the rest', () => {
+test('writeOpsChunked (vm): ops go out in chunks of <=3 weeks per batchWrite; a throwing chunk is reported as error and never aborts the rest', () => {
   const fs = require('fs'); const path = require('path'); const vm = require('vm');
   /** @type {any[]} */ const calls = [];
   const ctx = vm.createContext({
@@ -216,10 +216,10 @@ test('writeOpsChunked (vm): ops go out in chunks of <=5 weeks per batchWrite; a 
   const write = vm.runInContext('ApiDriveImport_writeOpsChunked_', ctx);
   const ops = []; for (let i = 0; i < 12; i++) ops.push({ opId: 'drivehs-w' + i, type: 'body_week', payload: {} });
   const results = write(ops, 'test');
-  assert.deepStrictEqual(calls, [5, 5, 2], 'chunked into 5/5/2');
+  assert.deepStrictEqual(calls, [3, 3, 3, 3], 'chunked into 3/3/3/3');
   assert.strictEqual(results.length, 12, 'every op gets a result');
-  assert.strictEqual(results.filter((/** @type {any} */ r) => r.status === 'ok').length, 7, 'chunks 1+3 ok');
-  assert.strictEqual(results.filter((/** @type {any} */ r) => r.status === 'error').length, 5, 'thrown chunk reported as error');
+  assert.strictEqual(results.filter((/** @type {any} */ r) => r.status === 'ok').length, 9, 'chunks 1+3+4 ok');
+  assert.strictEqual(results.filter((/** @type {any} */ r) => r.status === 'error').length, 3, 'thrown chunk reported as error');
 });
 
 if (failed) { console.error(failed + ' drive_import tests FAILED'); process.exit(1); }
