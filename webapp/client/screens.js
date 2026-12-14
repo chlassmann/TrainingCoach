@@ -551,7 +551,7 @@ var TcScreens = (function () {
       }, function () { if (seq === seqWeek && day === today()) st.weekErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'woche' || st.tab === 'heute') render(); });
     }
     /** @returns {Promise<void>} */
-    var bodyInFlight = null;
+    /** @type {Promise<void>|null} */ var bodyInFlight = null;
     function loadBody() {
       if (bodyInFlight) return bodyInFlight;
       st.bodyErr = '';
