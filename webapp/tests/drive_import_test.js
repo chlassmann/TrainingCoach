@@ -208,7 +208,7 @@ test('writeOpsChunked (vm): ops go out in chunks of <=5 weeks per batchWrite; a 
   const fs = require('fs'); const path = require('path'); const vm = require('vm');
   /** @type {any[]} */ const calls = [];
   const ctx = vm.createContext({
-    API_DRIVE_IMPORT_OPS_PER_BATCH: 5,
+    API_DRIVE_IMPORT_OPS_PER_BATCH: 3,
     Api_batchWriteImpl_: (/** @type {any[]} */ ops) => { calls.push(ops.length); if (calls.length === 2) throw new Error('simulierter Timeout'); return { data: { results: ops.map((/** @type {any} */ o) => ({ opId: o.opId, status: 'ok' })) } }; },
     Api_log_: () => {},
   });
