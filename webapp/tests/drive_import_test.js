@@ -204,22 +204,41 @@ test('editor entries (P22): backfill + installTrigger are parameterless WITHOUT 
 });
 
 
-test('writeOpsChunked (vm): ops go out in chunks of <=3 weeks per batchWrite; a throwing chunk is reported as error and never aborts the rest', () => {
+test('writeOpsChunked (vm): ops go out in small chunks per batchWrite; a throwing chunk is reported as error and never aborts the rest', () => {
   const fs = require('fs'); const path = require('path'); const vm = require('vm');
   /** @type {any[]} */ const calls = [];
   const ctx = vm.createContext({
-    API_DRIVE_IMPORT_OPS_PER_BATCH: 3,
+    API_DRIVE_IMPORT_OPS_PER_BATCH: 2,
+    API_DRIVE_IMPORT_BUDGET_MS: 180000,
     Api_batchWriteImpl_: (/** @type {any[]} */ ops) => { calls.push(ops.length); if (calls.length === 2) throw new Error('simulierter Timeout'); return { data: { results: ops.map((/** @type {any} */ o) => ({ opId: o.opId, status: 'ok' })) } }; },
     Api_log_: () => {},
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_drive_import.gs'), 'utf8'), ctx);
   const write = vm.runInContext('ApiDriveImport_writeOpsChunked_', ctx);
-  const ops = []; for (let i = 0; i < 12; i++) ops.push({ opId: 'drivehs-w' + i, type: 'body_week', payload: {} });
-  const results = write(ops, 'test');
-  assert.deepStrictEqual(calls, [3, 3, 3, 3], 'chunked into 3/3/3/3');
-  assert.strictEqual(results.length, 12, 'every op gets a result');
-  assert.strictEqual(results.filter((/** @type {any} */ r) => r.status === 'ok').length, 9, 'chunks 1+3+4 ok');
-  assert.strictEqual(results.filter((/** @type {any} */ r) => r.status === 'error').length, 3, 'thrown chunk reported as error');
+  const ops = []; for (let i = 0; i < 6; i++) ops.push({ opId: 'drivehs-w' + i, type: 'body_week', payload: {} });
+  const results = write(ops, 'test', Date.now(), 180000);
+  assert.deepStrictEqual(calls, [2, 2, 2], 'chunked into 2/2/2');
+  assert.strictEqual(results.length, 6, 'every op gets a result');
+  assert.strictEqual(results.filter((/** @type {any} */ r) => r.status === 'ok').length, 4, 'chunks 1+3 ok');
+  assert.strictEqual(results.filter((/** @type {any} */ r) => r.status === 'error').length, 2, 'thrown chunk reported as error');
+});
+
+test('writeOpsChunked (vm): respects time budget and marks remaining ops as deferred', () => {
+  const fs = require('fs'); const path = require('path'); const vm = require('vm');
+  /** @type {any[]} */ const calls = [];
+  const ctx = vm.createContext({
+    API_DRIVE_IMPORT_OPS_PER_BATCH: 1,
+    API_DRIVE_IMPORT_BUDGET_MS: 1000,
+    Api_batchWriteImpl_: (/** @type {any[]} */ ops) => { calls.push(ops.length); return { data: { results: ops.map((/** @type {any} */ o) => ({ opId: o.opId, status: 'ok' })) } }; },
+    Api_log_: () => {},
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_drive_import.gs'), 'utf8'), ctx);
+  const write = vm.runInContext('ApiDriveImport_writeOpsChunked_', ctx);
+  const ops = [{ opId: 'o1', type: 'body_week', payload: {} }, { opId: 'o2', type: 'body_week', payload: {} }];
+  const results = write(ops, 'test', Date.now() - 5000, 1000);
+  assert.deepStrictEqual(calls, [1]);
+  assert.strictEqual(results[0].status, 'ok');
+  assert.strictEqual(results[1].status, 'deferred');
 });
 
 if (failed) { console.error(failed + ' drive_import tests FAILED'); process.exit(1); }
