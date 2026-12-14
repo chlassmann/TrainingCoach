@@ -7,7 +7,7 @@
 var API_DRIVE_IMPORT_PROP = 'HEALTHSYNC_DRIVE_FOLDER_ID';
 var API_DRIVE_IMPORT_FN = 'ApiDriveImport_run_';
 var API_DRIVE_IMPORT_LOOKBACK_DAYS = 2;
-var API_DRIVE_IMPORT_OPS_PER_BATCHQ = 3;
+var API_DRIVE_IMPORT_OPS_PER_BATCH = 3;
 
 function ApiDriveImport_folderId_() {
   var id = String(PropertiesService.getScriptProperties().getProperty(API_DRIVE_IMPORT_PROP) || '').trim();
@@ -50,7 +50,8 @@ function ApiDriveImport_collectFiles_(rootId, daysBack, nowMs) {
 
 function ApiDriveImport_writeOpsChunked_(ops, logName) {
   var results = [];
-  for (var i = 0; i < ops.length; i += API_DRIVE_IMPORT_OPS_PER_BATCH) {
+  var batchSize = (typeof API_DRIVE_IMPORT_OPS_PER_BATCH !== 'undefined' && API_DRIVE_IMPORT_OPS_PER_BATCH > 0) ? API_DRIVE_IMPORT_OPS_PER_BATCH : 3;
+  for (var i = 0; i < ops.length; i += batchSize) {
     var chunk = ops.slice(i, i + API_DRIVE_IMPORT_OPS_PER_BATCH);
     try {
       var env = Api_batchWriteImpl_(chunk);
