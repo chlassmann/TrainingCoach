@@ -551,25 +551,16 @@ var TcScreens = (function () {
       }, function () { if (seq === seqWeek && day === today()) st.weekErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'woche' || st.tab === 'heute') render(); });
     }
     /** @returns {Promise<void>} */
-    /** @type {Promise<void>|null} */ var bodyInFlight = null;
     function loadBody() {
-      if (bodyInFlight) return bodyInFlight;
       st.bodyErr = '';
       var seq = ++seqBody, ws = weekStart();
-      bodyInFlight = Promise.resolve(ctx.call('api_bodyState', ws)).then(function (/** @type {any} */ env) {
-        bodyInFlight = null;
+      return Promise.resolve(ctx.call('api_bodyState', ws)).then(function (/** @type {any} */ env) {
         if (seq !== seqBody || ws !== weekStart()) return; // P5: superseded or the week changed meanwhile
         if (env && env.ok && env.data) {
           st.body = env.data; if (!st.formDirty) st.form = null; // typed values must survive a late answer
           ctx.lsSet(LS_BODY, JSON.stringify({ weekStart: ws, data: env.data }));
         } else st.bodyErr = (env && env.err && env.err.msg) || 'Körperdaten konnten nicht geladen werden.';
-      }, function () {
-        bodyInFlight = null;
-        if (seq === seqBody && ws === weekStart()) st.bodyErr = 'Keine Verbindung, zeige den Zwischenspeicher.';
-      }).then(function () {
-        if (st.tab === 'koerper' || st.tab === 'heute') render();
-      });
-      return bodyInFlight;
+      }, function () { if (seq === seqBody && ws === weekStart()) st.bodyErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'koerper' || st.tab === 'heute') render(); });
     }
     /** MIG-43/FN-13: pending and deferred proposals for the Woche tab. @returns {Promise<void>} */
     function loadInbox() {
