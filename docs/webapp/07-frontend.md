@@ -52,6 +52,7 @@ SCR-08 and SCR-09 are specified here but not mocked up (simple list/edit views u
   Calves with user cap 8, horizon list (~2 weeks, gym marked "unbestätigt" when assumed), past sessions.
 - Unmapped hint (D19): "N Übung nicht zugeordnet, zählt noch nicht" with link to SCR-08.
 - Actions: correct a past session (SCR-09), confirm gym for a future day, open unmapped list.
+- D180 week-plan popup: button "Wochenplan" in the Woche header opens a bottom sheet (fixed overlay, z 60 above the tab bar) listing every outlook day of the week — weekday + date, session type, gym, minutes, estimated minutes, and the planned exercises per day (supersets as "A + B · n Sätze (Supersatz)", unavailable flagged). Past days are marked "bereits trainiert"/"vergangen, nicht trainiert"; week-level warnings (`week_gap_open`) show on top. Data: `api_weekPlan` (Api_plan.gs), model `weekPlanModel` in screens.js.
 - Form vs chat: no free text. States: loading skeleton, empty week, error with retry.
 
 ### SCR-04 Session runner

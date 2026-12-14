@@ -37,6 +37,33 @@ var TcScreens = (function () {
   function addDays(iso, n) { return new Date(toMs(iso) + n * MS_PER_DAY).toISOString().slice(0, 10); }
   /** @param {string} iso ISO yyyy-mm-dd @returns {string} dd.mm.yyyy */
   function deDate(iso) { return iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4); }
+  /** @param {string} id @returns {string} short display name of a gym id (GYM_elz -> Elz) */
+  function gymName(id) { var g = String(id || '').replace(/^GYM[_-]/i, ''); return g ? g.charAt(0).toUpperCase() + g.slice(1) : String(id || ''); }
+  var WD_SHORT = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+  /**
+   * D179: pure model of the week-plan popup (Woche tab button "Wochenplan"): one block per outlook day with its planned
+   * exercises. Tested via __test.
+   * @param {any} data api_weekPlan response data
+   * @returns {{title:string, warnings:string[], days:Array<{head:string, sub:string, lines:string[], past:boolean, logged:boolean, err:string}>}}
+   */
+  function weekPlanModel(data) {
+    var d = data || {};
+    var warnings = (d.warnings || []).map(function (/** @type {any} */ w) { return String(w.msg || w.code || ''); });
+    var days = (d.days || []).map(function (/** @type {any} */ day) {
+      var head = (WD_SHORT[day.dow] || '') + ' ' + deDate(String(day.date)) + ' · ' + String(day.type || 'Einheit');
+      /** @type {string[]} */ var bits = [];
+      if (day.gymId) bits.push(gymName(day.gymId));
+      if (day.minutes) bits.push(day.minutes + ' Min');
+      if (!day.past && day.estMin != null) bits.push('geschätzt ' + day.estMin + ' Min');
+      if (day.past) bits.push(day.logged ? 'bereits trainiert' : 'vergangen, nicht trainiert');
+      else if (day.logged) bits.push('bereits trainiert');
+      var lines = (day.exercises || []).map(function (/** @type {any} */ e) {
+        return e.name + ' · ' + e.sets + ' Sätze' + (e.superset ? ' (Supersatz)' : '') + (e.unavailable ? ' [nicht verfügbar]' : '');
+      });
+      return { head: head, sub: bits.join(' · '), lines: lines, past: !!day.past, logged: !!day.logged, err: day.err ? String(day.err) : '' };
+    });
+    return { title: d.weekStart ? 'Wochenplan ' + deDate(String(d.weekStart)) + ' – ' + deDate(String(d.weekEnd || d.weekStart)) : 'Wochenplan', warnings: warnings, days: days };
+  }
   /** German decimal comma, max 2 decimals. ONE implementation: rules/format.js (Rules.fmtNum in the bundle, require fallback in Node tests) — same as runner.js (D2). @param {number} n @returns {string} */
   function fmtNum(n) {
     var R = /** @type {any} */ (globalThis).Rules || require('../rules/format.js');
@@ -513,8 +540,8 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, exerciseOptions?:any[], muscles?:any[], assignBusy?:string, assignNew?:Record<string,{open:boolean,name:string,muscle:string}>, assignSel?:Record<string,string>, adjustOpen?:Record<string,boolean>, adjustText?:Record<string,string>, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string, einst:any, einstSeq:number, rdlg?:{open:boolean, idx:number, ids:string[]}|null, _seen:Record<string,string>}} */
-    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', exerciseOptions: [], muscles: [], assignBusy: '', assignNew: {}, assignSel: {}, adjustOpen: {}, adjustText: {}, week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '', einst: null, einstSeq: 0, _seen: {} };
+    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, exerciseOptions?:any[], muscles?:any[], assignBusy?:string, assignNew?:Record<string,{open:boolean,name:string,muscle:string}>, assignSel?:Record<string,string>, adjustOpen?:Record<string,boolean>, adjustText?:Record<string,string>, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string, einst:any, einstSeq:number, rdlg?:{open:boolean, idx:number, ids:string[]}|null, wpOpen?:boolean, wp?:{state:string, data:any, err:string, seq:number}, _seen:Record<string,string>}} */
+    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', exerciseOptions: [], muscles: [], assignBusy: '', assignNew: {}, assignSel: {}, adjustOpen: {}, adjustText: {}, week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '', einst: null, einstSeq: 0, wpOpen: false, wp: { state: '', data: null, err: '', seq: 0 }, _seen: {} };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
     /** @param {string} k @returns {any} */
@@ -899,16 +926,64 @@ var TcScreens = (function () {
       kids.push(h('details', { style: CARD, open: st.inboxOpen || null, ontoggle: function (/** @type {any} */ ev) { st.inboxOpen = !!(ev && ev.target && ev.target.open); } }, [h('summary', { style: 'min-height:44px;font-weight:700;cursor:pointer;' }, 'Vorschläge und Prüfungen (' + items.length + ') – Details')].concat(list)));
       return kids;
     }
+    // ---- D179: Wochenplan-Popup (Button "Wochenplan" in der Woche): pro Tag die geplante Einheit mit Übungen (model: weekPlanModel, IIFE-Ebene) ----
+    /** D179: load the week plan for the popup (seq-guarded like the other reads). @returns {Promise<void>} */
+    function loadWeekPlan() {
+      var wp = st.wp || (st.wp = { state: '', data: null, err: '', seq: 0 });
+      var seq = wp.seq = (wp.seq || 0) + 1;
+      wp.state = 'loading'; wp.err = '';
+      return ctx.call('api_weekPlan', { date: today() }).then(function (/** @type {any} */ env) {
+        if (seq !== wp.seq) return;
+        if (env && env.ok && env.data) { wp.data = env.data; wp.state = 'done'; }
+        else { wp.err = (env && env.err && env.err.msg) || 'Wochenplan konnte nicht geladen werden.'; wp.state = 'err'; }
+      }, function () { if (seq !== wp.seq) return; wp.err = 'Keine Verbindung. Der Wochenplan lässt sich nur mit Verbindung laden.'; wp.state = 'err'; })
+        .then(function () { if (st.tab === 'woche') render(); });
+    }
+    function openWeekPlan() { st.wpOpen = true; if (!st.wp || st.wp.state !== 'done') loadWeekPlan(); render(); }
+    /** The popup overlay (fixed, above the tab bar z-50). @returns {any} */
+    function weekPlanOverlay() {
+      var wp = st.wp || { state: '', data: null, err: '', seq: 0 };
+      var title = 'Wochenplan', body;
+      if (wp.state === 'loading' || wp.state === '') body = [note('Lade …')];
+      else if (wp.state === 'err') body = [note(wp.err, 'var(--bad)'), h('button', { type: 'button', style: BTN, onclick: function () { loadWeekPlan(); } }, 'Erneut laden')];
+      else {
+        var m = weekPlanModel(wp.data);
+        title = m.title;
+        body = [];
+        m.warnings.forEach(function (w) { body.push(note(w, 'var(--warn)')); });
+        if (!m.days.length) body.push(note('Kein Ausblick für diese Woche vorhanden.'));
+        m.days.forEach(function (d) {
+          body.push(h('div', { style: 'border-top:1px solid var(--ln);padding:8px 0;' }, [
+            h('div', { style: 'font-weight:600;' }, d.head),
+            d.sub ? h('div', { style: MUTED }, d.sub) : null,
+            d.err ? note(d.err, 'var(--bad)') : null,
+            d.lines.length ? h('ul', { style: 'margin:4px 0 0;padding-left:20px;' }, d.lines.map(function (l) { return h('li', { style: 'margin:2px 0;' }, l); })) : (d.past ? null : note('Keine Übungen geplant.'))
+          ]));
+        });
+      }
+      return h('div', { role: 'dialog', 'aria-label': 'Wochenplan der Woche', style: 'position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:60;' }, [
+        h('div', { style: 'background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto;display:flex;flex-direction:column;gap:8px;' }, [
+          h('div', { style: 'display:flex;align-items:center;gap:8px;' }, [
+            h('h2', { style: 'margin:0;font-size:18px;flex:1;' }, title),
+            h('button', { type: 'button', style: BTN, onclick: function () { st.wpOpen = false; render(); } }, 'Schließen')]),
+          h('div', null, body)
+        ])
+      ]);
+    }
+
     function renderWoche() {
       var d = weekData();
       var kids = [];
       var head = d ? 'Woche ' + deDate(d.weekStart) + ' – ' + deDate(d.weekEnd) : 'Woche';
       kids.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px;' }, [
-        h('strong', null, head), h('button', { type: 'button', style: BTN, onclick: function () { loadWeek(); } }, 'Aktualisieren')]));
+        h('strong', null, head),
+        h('span', { style: 'display:flex;gap:8px;' }, [
+          h('button', { type: 'button', style: BTN, 'aria-label': 'Wochenplan anzeigen', onclick: function () { openWeekPlan(); } }, 'Wochenplan'),
+          h('button', { type: 'button', style: BTN, onclick: function () { loadWeek(); } }, 'Aktualisieren')])]));
       if (st.weekErr) kids.push(note(st.weekErr, 'var(--bad)'));
       var pend = ctx.queue && ctx.queue.pending ? ctx.queue.pending() : 0;
       if (pend > 0) kids.push(note(pend + ' Einträge sind noch nicht gesendet und fehlen in diesen Zahlen.', 'var(--warn)'));
-      if (!d) { kids.push(card('', [note('Keine Daten vorhanden. Mit Verbindung "Aktualisieren" tippen.')])); inboxCards().forEach(function (n) { kids.push(n); }); return kids; }
+      if (!d) { kids.push(card('', [note('Keine Daten vorhanden. Mit Verbindung "Aktualisieren" tippen.')])); inboxCards().forEach(function (n) { kids.push(n); }); if (st.wpOpen) kids.push(weekPlanOverlay()); return kids; }
       var hint = unmappedHint(d); if (hint) kids.push(hint);
       kids.push(card('Sätze je Muskelgruppe (Fr–Do)', (d.groups || []).map(groupRow).concat([
         note(d.fromBootstrap ? 'Stand: beim Start geladen (Zwischenspeicher).' : 'Stand ' + (st.weekAt || 'zuletzt geladen') + '. Fraktionale harte Sätze, indirekte Arbeit zählt halb; Aufwärmsätze und Sätze mit mehr als 4 RIR zählen nicht.'),
@@ -916,6 +991,7 @@ var TcScreens = (function () {
       ])));
       inboxCards().forEach(function (n) { kids.push(n); });
       kids.push(card('Vergangene Einheiten', renderVerlauf()));
+      if (st.wpOpen) kids.push(weekPlanOverlay());
       return kids;
     }
 
@@ -1003,7 +1079,6 @@ var TcScreens = (function () {
       render();
     }
     /** @param {string} id @returns {string} */
-    function gymName(id) { var g = String(id || '').replace(/^GYM[_-]/i, ''); return g ? g.charAt(0).toUpperCase() + g.slice(1) : String(id || ''); }
     // ---- Einheit nachtragen (retroactive session) ----
     /** @returns {string} the last used gym id (written by the runner) or '' */
     function lastGymId() { var g = ''; try { g = String(ctx.lsGet(gymKey()) || ''); } catch { /* storage blocked */ } return GYM_ID_RE.test(g) ? g : ''; }
@@ -2031,6 +2106,6 @@ var TcScreens = (function () {
     /** @type {(()=>void)|undefined} */ reloadBody: undefined,
     checkBody: checkBody, // the one body check: TcShot gets it as ctx.validateBody (drift-tested against ScreensCore.validateBodyWeek)
     __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, pickedRetroRow: pickedRetroRow, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, inboxActions: inboxActions, decisionButtons: decisionButtons, decideMessage: decideMessage, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT,
-      presentDe: presentDe, gymLinkRows: gymLinkRows, linkCountFor: linkCountFor } };
+      presentDe: presentDe, gymLinkRows: gymLinkRows, linkCountFor: linkCountFor, weekPlanModel: weekPlanModel } };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcScreens;

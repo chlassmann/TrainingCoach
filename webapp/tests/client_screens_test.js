@@ -154,6 +154,52 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.strictEqual(w.groups.find((/** @type {any} */ g) => g.group === 'Calves').status, 'over_cap'); assert.strictEqual(T.weekFromBootstrap(null, 'x'), null);
   });
 
+  // ---------- D179: Wochenplan-Popup (model of the api_weekPlan answer) ----------
+  await test('weekPlanModel: per-day blocks with type, gym, minutes, exercise lines; past/logged flags; week warnings', () => {
+    const data = {
+      weekStart: '2026-11-06', weekEnd: '2026-11-12',
+      warnings: [{ code: 'week_gap_open', msg: 'Triceps: keine geplante Einheit der Restwoche deckt diese Muskelgruppe — 12 Sätze bleiben offen' }],
+      days: [
+        { date: '2026-11-06', dow: 5, type: 'Pull', gymId: 'GYM_elz', minutes: 60, past: true, logged: true, estMin: 55, source: 'weekplan',
+          exercises: [{ name: 'Lat Pulldown', sets: 3 }, { name: 'Biceps Curl + Face Pull', sets: 4, superset: true }] },
+        { date: '2026-11-07', dow: 6, type: 'LegsA', gymId: 'GYM_elz', minutes: 75, past: false, logged: false, estMin: 70, source: 'weekplan',
+          exercises: [{ name: 'Leg Press', sets: 5 }, { name: 'Calf Raise', sets: 3, unavailable: true }] },
+        { date: '2026-11-08', dow: 0, type: '', gymId: '', minutes: 0, past: false, logged: false }
+      ]
+    };
+    const m = T.weekPlanModel(data);
+    assert.strictEqual(m.title, 'Wochenplan 06.11.2026 – 12.11.2026');
+    assert.deepStrictEqual(m.warnings, ['Triceps: keine geplante Einheit der Restwoche deckt diese Muskelgruppe — 12 Sätze bleiben offen']);
+    assert.strictEqual(m.days.length, 3);
+    assert.strictEqual(m.days[0].head, 'Fr 06.11.2026 · Pull');
+    assert.strictEqual(m.days[0].sub, 'Elz · 60 Min · bereits trainiert');
+    assert.deepStrictEqual(m.days[0].lines, ['Lat Pulldown · 3 Sätze', 'Biceps Curl + Face Pull · 4 Sätze (Supersatz)']);
+    assert.strictEqual(m.days[0].past, true); assert.strictEqual(m.days[0].logged, true);
+    assert.strictEqual(m.days[1].head, 'Sa 07.11.2026 · LegsA');
+    assert.ok(m.days[1].sub.includes('geschätzt 70 Min'));
+    assert.deepStrictEqual(m.days[1].lines, ['Leg Press · 5 Sätze', 'Calf Raise · 3 Sätze [nicht verfügbar]']);
+    assert.strictEqual(m.days[2].head, 'So 08.11.2026 · Einheit');
+    assert.deepStrictEqual(m.days[2].lines, []);
+    assert.deepStrictEqual(T.weekPlanModel(null), { title: 'Wochenplan', warnings: [], days: [] });
+  });
+
+  await test('D179 Woche view renders the "Wochenplan" button (opens the week-plan popup)', async () => {
+    const R = /** @type {any} */ (globalThis);
+    class El { constructor(/** @type {string} */ tag) { this.tag = tag; this.children = /** @type {any[]} */ ([]); this.attrs = /** @type {any} */ ({}); this.className = ''; this.nodeType = 1; }
+      get firstChild() { return this.children[0] || null; } appendChild(/** @type {any} */ c) { this.children.push(c); return c; } removeChild(/** @type {any} */ c) { this.children.splice(this.children.indexOf(c), 1); return c; }
+      setAttribute(/** @type {string} */ k, /** @type {any} */ v) { this.attrs[k] = v; } addEventListener() { /* noop */ } get text() { return this.children.map((/** @type {any} */ c) => (typeof c === 'string' ? c : c.text)).join(' '); } }
+    class Txt { constructor(/** @type {string} */ t) { this.text = t; } }
+    R.document = { createElement: (/** @type {string} */ t) => new El(t), createTextNode: (/** @type {string} */ t) => new Txt(t) };
+    const root = new El('div'); /** @type {Record<string,string>} */ const store = /** @type {any} */ ({});
+    const ctx = { root, externalNav: true, queue: { pending: () => 0, enqueue: () => ({ opId: 'x' }), rejected: () => [] }, kick: () => Promise.resolve(), lsGet: (/** @type {string} */ k) => (k in store ? store[k] : null), lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store[k] = v; return true; },
+      isoToday: () => '2026-11-10', banner: () => {}, $: () => null, bootstrap: () => ({ weekVolume: {}, params: PARAMS, unmapped: [], session: null }),
+      call: (/** @type {string} */ fn) => Promise.resolve(fn === 'api_weekPlan' ? { ok: true, data: { weekStart: '2026-11-06', weekEnd: '2026-11-12', warnings: [], days: [] } } : { ok: false, err: { code: 'X', msg: 'n' } }) };
+    const realSI = globalThis.setInterval; R.setInterval = () => 0;
+    try { TcScreens.init(ctx); } finally { globalThis.setInterval = realSI; }
+    /** @type {any} */ (TcScreens).showTab('woche'); await new Promise((r) => setTimeout(r, 5));
+    assert.ok(root.text.includes('Wochenplan') && root.text.includes('Aktualisieren'), 'week-plan button next to refresh: ' + root.text.slice(0, 120));
+  });
+
   // ---------- MIG-43 proposal inbox (German view model + Woche rendering) ----------
   await test('inboxModel: German verdict, findings, re-plan line; reject is not offered; report is read-only; no English words', () => {
     const base = { id: 'PR_1', kind: 'daily_plan', summary: 'Tagesplan 2026-11-12', passed: true, warnings: [], isRevision: false, readOnly: false, acceptable: true, replan: '', report: null };

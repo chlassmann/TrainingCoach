@@ -42,8 +42,11 @@ function ApiPlan_readPlanInputs_(ss, fmt, only) {
   };
 }
 
-/** Reads the tabs, calls PlanCore.planDay. @returns {object} the planDay result plus gymId and timeBudgetMin (the effective inputs). */
-function ApiPlan_run_(ss, p) {
+/**
+ * Shared input builder for api_planDay / api_weekPlan: reads the tabs, resolves gym/budget/weekPlan of the week of p.date.
+ * @returns {{noTraining?:object, input:any, params:Record<string,any>, weekPlan:any, weekStart:string, gymId:string, budget:number, setDates:Set<string>}}
+ */
+function ApiPlan_buildInput_(ss, p) {
   var tz = ss.getSpreadsheetTimeZone();
   var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
   var opt = function (name, n) { var sh = ss.getSheetByName(name); return sh ? Api_readTail_(sh, n) : { header: [], rows: [] }; };
@@ -64,7 +67,9 @@ function ApiPlan_run_(ss, p) {
   var vi = Rules.buildVolumeInput({ Sets: sets, ExerciseAlias: { header: [], rows: [] }, ExerciseMuscle: { header: [], rows: [] }, RuleParams: { header: [], rows: [] } }, { formatDate: fmt });
   var setObjs = objs(sets);
   var weekRows = [];
+  /** @type {Set<string>} */ var setDates = new Set();
   vi.rows.forEach(function (r, i) {
+    try { setDates.add(Rules.isoDateCell(setObjs[i].Date, fmt)); } catch (e) { /* unparseable date: never aborts the read */ }
     if (Rules.weekOf(r.Date) !== weekStart) return;
     r.Session_Type = typeOf[String(setObjs[i].Session_ID)] || '';
     weekRows.push(r);
@@ -81,8 +86,8 @@ function ApiPlan_run_(ss, p) {
       try { if (Rules.isoDateCell(r.Date, fmt) === p.date) outRow = r; } catch (e) { /* unparseable date row: skipped, never aborts the plan */ }
     });
   }
-  // D176: the whole outlook plan of the current week (split days overlaid with OutlookDays, like the horizon_update job),
-  // so PlanCore checks before every session what the remaining week still covers; fail-soft, the planner falls back without it
+  // D179: the whole outlook plan of the current week (split days overlaid with OutlookDays, like the horizon_update job),
+  // so PlanCore plans the week as a whole; fail-soft, the planner falls back without it
   var weekPlan = null;
   try {
     var split = Api_cycleSplit_(ss) || {};
@@ -94,7 +99,7 @@ function ApiPlan_run_(ss, p) {
     weekPlan = days.map(function (d) { return { date: d.date, type: d.type, gymId: d.gymId || '', minutes: d.minutes }; });
   } catch (e) { weekPlan = null; }
   if (outRow && String(outRow.Training).toLowerCase() === 'no') {
-    return { plan: { date: p.date, sessionType: '', exercises: [], noTraining: true }, ok: true, proposals: [], estMin: 0, warnings: [{ code: 'outlook_no_training', msg: 'Ausblick: kein Training am ' + p.date + '.' }], gymId: '', timeBudgetMin: 0 };
+    return { noTraining: { plan: { date: p.date, sessionType: '', exercises: [], noTraining: true }, ok: true, proposals: [], estMin: 0, warnings: [{ code: 'outlook_no_training', msg: 'Ausblick: kein Training am ' + p.date + '.' }], gymId: '', timeBudgetMin: 0 } };
   }
   var outGym = outRow ? String(outRow.Gym_ID || '') : '';
   var outMin = outRow && outRow.Time_Budget_Min !== '' && outRow.Time_Budget_Min != null ? Number(outRow.Time_Budget_Min) : null;
@@ -135,10 +140,84 @@ function ApiPlan_run_(ss, p) {
     weekRows: weekRows, recentRows: vi.rows, accepted: Array.isArray(p.accepted) ? p.accepted : [], weekPlan: weekPlan, // recentRows: whole Sets window (rest_min_hours needs yesterday even across the week boundary)
     rules: { estimateMinutes: Rules.estimateMinutes, volumeWeek: Rules.volumeWeek, validatePlan: Rules.validatePlan, weekOf: Rules.weekOf }
   };
-  var res = PlanCore.planDay(input, params);
-  res.gymId = gymId;
-  res.timeBudgetMin = budget;
+  return { input: input, params: params, weekPlan: weekPlan, weekStart: weekStart, gymId: gymId, budget: budget, setDates: setDates };
+}
+
+/** Reads the tabs, calls PlanCore.planDay. @returns {object} the planDay result plus gymId and timeBudgetMin (the effective inputs). */
+function ApiPlan_run_(ss, p) {
+  var b = ApiPlan_buildInput_(ss, p);
+  if (b.noTraining) return b.noTraining;
+  var res = PlanCore.planDay(b.input, b.params);
+  res.gymId = b.gymId;
+  res.timeBudgetMin = b.budget;
   return res;
+}
+
+/** Compact exercise list of one planned day for the week-plan popup: one line per plan item, supersets as "A + B". @param {any[]} exercises plan.exercises @returns {Array<{name:string, sets:number, superset:boolean, unavailable?:boolean}>} */
+function ApiPlan_summarizeExercises_(exercises) {
+  return (exercises || []).map(function (/** @type {any} */ e) {
+    if (e.kind === 'superset') {
+      return { name: (e.parts || []).map(function (/** @type {any} */ p) { return String(p.name || p.exerciseId || ''); }).join(' + '),
+        sets: (e.rounds || []).length, superset: true, unavailable: e.unavailable || undefined };
+    }
+    return { name: String(e.name || e.exerciseId || ''), sets: (e.sets || []).length, superset: false, unavailable: e.unavailable || undefined };
+  });
+}
+
+/**
+ * D179 week-plan popup data: every outlook day of the week of `date`, future days with the full planned session
+ * (PlanCore.planDay per day, so each day shows the same plan the runner would get), past days flagged past/logged.
+ * @param {any} ss @param {string} date yyyy-mm-dd (reference: days before it are past) @returns {{weekStart:string, weekEnd:string, days:Array<any>, warnings:Array<{code:string,msg:string}>}}
+ */
+function ApiPlan_weekPlan_(ss, date) {
+  var b = ApiPlan_buildInput_(ss, { date: date, accepted: [] });
+  if (b.noTraining) return { weekStart: b.weekStart, weekEnd: b.weekStart, days: [], warnings: [{ code: 'outlook_no_training', msg: 'Ausblick: kein Training am ' + date + '.' }] };
+  var weekStart = b.weekStart;
+  var weekEnd = new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
+  // week-level warnings of the week plan (reference = the requested date, exactly like planDay)
+  var wp = PlanCore.planWeek(b.input, b.params);
+  /** @type {Array<{code:string,msg:string}>} */ var warnings = wp && wp.ok ? wp.warnings.slice() : [];
+  /** @type {any[]} */ var days = [];
+  (b.weekPlan || []).forEach(function (/** @type {any} */ d) {
+    var iso = String(d.date || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || iso < weekStart || iso > weekEnd) return;
+    var entry = { date: iso, dow: new Date(Date.parse(iso + 'T00:00:00Z')).getUTCDay(), type: String(d.type || ''), gymId: String(d.gymId || ''),
+      minutes: Number(d.minutes) || 0, past: iso < date, logged: b.setDates.has(iso) };
+    if (!entry.past && entry.type) {
+      var r = PlanCore.planDay(Object.assign({}, b.input, {
+        date: iso, sessionType: entry.type, gymId: entry.gymId || b.gymId, timeBudgetMin: entry.minutes || b.budget }), b.params);
+      entry.ok = !!r.ok;
+      entry.source = r.source || '';
+      entry.estMin = r.estMin;
+      entry.gymId = r.gymId || entry.gymId;
+      entry.type = (r.plan && r.plan.sessionType) || entry.type;
+      entry.exercises = r.plan ? ApiPlan_summarizeExercises_(r.plan.exercises) : [];
+      entry.warnings = (r.warnings || []).map(function (/** @type {any} */ w) { return { code: w.code, msg: w.msg }; });
+      if (r.err) entry.err = String(r.err);
+    }
+    days.push(entry);
+  });
+  days.sort(function (a, c) { return a.date < c.date ? -1 : 1; });
+  return { weekStart: weekStart, weekEnd: weekEnd, days: days, warnings: warnings };
+}
+
+/**
+ * D179: week plan for the Woche-tab popup ("Wochenplan" button): the week's outlook days with the planned session per day.
+ * @param {{date?:string}=} params reference date (default: today, script timezone)
+ * Response data: {weekStart, weekEnd, days:[{date, dow, type, gymId, minutes, past, logged, ok?, source?, estMin?, exercises?, warnings?, err?}], warnings}
+ * @param {{buildId:string, schemaV:number}=} clientVersion
+ */
+function api_weekPlan(params, clientVersion) {
+  return guard(function () {
+    if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
+    var p = params || {};
+    var date = /^\d{4}-\d{2}-\d{2}$/.test(String(p.date || '')) ? String(p.date) : Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    try {
+      return { data: ApiPlan_weekPlan_(Api_ss_(), date) };
+    } catch (e) {
+      return { err: { code: 'PLAN_FAILED', msg: 'Wochenplan konnte nicht erstellt werden: ' + String((e && e.message) || e), retryable: true } };
+    }
+  }, 'weekPlan');
 }
 
 /**
