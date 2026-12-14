@@ -185,13 +185,13 @@ The fixed question list (RES-02) and the narrow query templates (RES-03) only co
 - Every run ends with an explicit overall line in the report card: `plan_verdict: continue | adjust | watch` plus one sentence why, derived from Q00 and the per-question conclusions. `continue` is the expected default (RES-11).
 - The verdict is advisory only: it never writes anything. Plan changes still go through Proposals + user tap (RES-13).
 
-### RES-19 Sliced question jobs and honest reports (D179)
+### RES-19 Sliced question jobs and honest reports (D181)
 - One question job no longer has to fit into a single execution. The job screens in slices: before each screening batch it checks the remaining job time (`AgentsCore.deadlineOf` -> `deadlineAt`, `SCREEN_BATCH_MS` 60 s, `SYNTH_RESERVE_MS` 120 s for the synthesis of the last batch), and a slice that runs out of time stores its progress in the job row (`Params_Json.slice`: window, screened refs, included refs, excluded count, cap flag) and ends as a transient `CHUNK` failure. The scheduler re-queues it, so the next attempt continues instead of paying for the same batches again.
 - No manual trigger: the safety-net trigger (>= 2 min) and the in-tick chaining (D148) pick the job up; a re-claim gives every slice a fresh 270 s. The chain is bounded by `MAX_QUESTION_ATTEMPTS` (8) per question job, so it can never become an endless loop; a question that still does not fit ends `failed` and the report says why.
 - The report is written only when no question job is queued/running any more: the final step re-enqueues itself as a wait step (`res-<runId>-done-w<N>`) for at most `MAX_WAIT_STEPS` ticks (~30 min) instead of writing "offen" for good. A question that is still being sliced is therefore no longer written off; only after that bound does the report fall back to what is there.
 - The report names the reason: `Jobs.Error` is mapped to a reviewed German sentence (`JOB_ERR_DE`, e.g. `TIME_BUDGET` -> "Zeitbudget des Laufs überschritten"); raw codes never reach the screen. The reason appears in the `run_incomplete` warning and as a per-question line ("RQ_volume_01: nicht abgeschlossen – ...").
 - "keine Änderung nötig" is only shown when at least one question was actually evaluated; with no result at all the card reads "keine Frage ausgewertet, kein Ergebnis".
-- Tests: `webapp/tests/research_core_test.js` (D179 block: slicing, resume, stale window, wording, wait step, reason) and `webapp/tests/agents_core_test.js` (progress merge in `tickOnce`). Live behaviour (trigger drives the slices, cell size of `Params_Json`) is a user check: `docs/webapp/handoff/D179-research-slices-user-checks.md`.
+- Tests: `webapp/tests/research_core_test.js` (D181 block: slicing, resume, stale window, wording, wait step, reason) and `webapp/tests/agents_core_test.js` (progress merge in `tickOnce`). Live behaviour (trigger drives the slices, cell size of `Params_Json`) is a user check: `docs/webapp/handoff/D181-research-slices-user-checks.md`.
 
 ## 8. How this design was researched
 

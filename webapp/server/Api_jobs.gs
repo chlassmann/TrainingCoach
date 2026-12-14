@@ -110,7 +110,7 @@ function ApiJobs_appendProposalOnce_(ss, row) {
 /**
  * Idempotent enqueue (05 FN-10: job_id = opId; a second enqueue with the same Op_ID returns the existing job). The existence check and the append are
  * ONE locked step. @param {string} type Jobs.Type @param {object} params small values/ids only @param {string} opId @param {boolean=} retryFailed new key for a failed job (FL-08)
- * @param {number=} maxAttempts overrides JobsCore.MAX_ATTEMPTS (D179: a sliced research question needs more attempts)
+ * @param {number=} maxAttempts overrides JobsCore.MAX_ATTEMPTS (D181: a sliced research question needs more attempts)
  * @returns {{ok:boolean, jobId?:string, created?:boolean, status?:string, code?:string, msg?:string}}
  */
 function ApiJobs_enqueue_(type, params, opId, retryFailed, maxAttempts) {

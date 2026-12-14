@@ -235,7 +235,7 @@ test('tick: transient failure requeues, permanent failure (BUDGET) ends failed w
   assert.ok(p.state.jobs[0].Finished_At);
 });
 
-test('tick: a failed attempt may store its progress in the job row (D179 research slices); without params the row stays untouched', () => {
+test('tick: a failed attempt may store its progress in the job row (D181 research slices); without params the row stays untouched', () => {
   const progress = { runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1, slice: { w: '2026-10-06', screened: ['PMID:111'], included: [], excluded: 0, cap: 0, done: 1 } };
   const f = fake([queued('J8')], { runResult: { ok: false, error: 'CHUNK: 20 von 25 Studien gesichtet, Fortsetzung im nächsten Lauf.', permanent: false, params: progress } });
   assert.strictEqual(AgentsCore.tick(f.io).outcome, 'queued');

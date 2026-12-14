@@ -204,17 +204,25 @@ test('editor entries (P22): backfill + installTrigger are parameterless WITHOUT 
 });
 
 
-test('writeOpsChunked (vm): ops go out in small chunks per batchWrite; a throwing chunk is reported as error and never aborts the rest', () => {
+/**
+ * Loads Api_drive_import.gs into a fresh vm context. The file declares its own API_DRIVE_IMPORT_* vars, so constants must be applied
+ * AFTER the script ran: a value put into the context beforehand is simply assigned over by the `var` declaration.
+ * @param {Record<string, any>} consts @param {Record<string, any>} stubs @returns {{ctx:any, write:any}}
+ */
+function loadDriveImport(consts, stubs) {
   const fs = require('fs'); const path = require('path'); const vm = require('vm');
+  const ctx = vm.createContext(Object.assign({}, stubs));
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_drive_import.gs'), 'utf8'), ctx);
+  Object.keys(consts).forEach((k) => { ctx[k] = consts[k]; });
+  return { ctx: ctx, write: vm.runInContext('ApiDriveImport_writeOpsChunked_', ctx) };
+}
+
+test('writeOpsChunked (vm): ops go out in small chunks per batchWrite; a throwing chunk is reported as error and never aborts the rest', () => {
   /** @type {any[]} */ const calls = [];
-  const ctx = vm.createContext({
-    API_DRIVE_IMPORT_OPS_PER_BATCH: 2,
-    API_DRIVE_IMPORT_BUDGET_MS: 180000,
+  const write = loadDriveImport({ API_DRIVE_IMPORT_OPS_PER_BATCH: 2, API_DRIVE_IMPORT_BUDGET_MS: 180000 }, {
     Api_batchWriteImpl_: (/** @type {any[]} */ ops) => { calls.push(ops.length); if (calls.length === 2) throw new Error('simulierter Timeout'); return { data: { results: ops.map((/** @type {any} */ o) => ({ opId: o.opId, status: 'ok' })) } }; },
     Api_log_: () => {},
-  });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_drive_import.gs'), 'utf8'), ctx);
-  const write = vm.runInContext('ApiDriveImport_writeOpsChunked_', ctx);
+  }).write;
   const ops = []; for (let i = 0; i < 6; i++) ops.push({ opId: 'drivehs-w' + i, type: 'body_week', payload: {} });
   const results = write(ops, 'test', Date.now(), 180000);
   assert.deepStrictEqual(calls, [2, 2, 2], 'chunked into 2/2/2');
@@ -224,16 +232,11 @@ test('writeOpsChunked (vm): ops go out in small chunks per batchWrite; a throwin
 });
 
 test('writeOpsChunked (vm): respects time budget and marks remaining ops as deferred', () => {
-  const fs = require('fs'); const path = require('path'); const vm = require('vm');
   /** @type {any[]} */ const calls = [];
-  const ctx = vm.createContext({
-    API_DRIVE_IMPORT_OPS_PER_BATCH: 1,
-    API_DRIVE_IMPORT_BUDGET_MS: 1000,
+  const write = loadDriveImport({ API_DRIVE_IMPORT_OPS_PER_BATCH: 1, API_DRIVE_IMPORT_BUDGET_MS: 1000 }, {
     Api_batchWriteImpl_: (/** @type {any[]} */ ops) => { calls.push(ops.length); return { data: { results: ops.map((/** @type {any} */ o) => ({ opId: o.opId, status: 'ok' })) } }; },
     Api_log_: () => {},
-  });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_drive_import.gs'), 'utf8'), ctx);
-  const write = vm.runInContext('ApiDriveImport_writeOpsChunked_', ctx);
+  }).write;
   const ops = [{ opId: 'o1', type: 'body_week', payload: {} }, { opId: 'o2', type: 'body_week', payload: {} }];
   const results = write(ops, 'test', Date.now() - 5000, 1000);
   assert.deepStrictEqual(calls, [1]);
