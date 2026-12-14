@@ -448,6 +448,107 @@ test('gap 7: Europe PMC cap detected too; the report names the capped questions'
   assert.deepStrictEqual(rep.payload.counts.cappedQueries, ['Q_a']);
 });
 
+// ---------- D179: the question step is sliced, resumes, and the report names the reason ----------
+
+/** A pool of n verifiable papers (the first two carry the ids the synthesis fixture cites). @param {number} n */
+function bigPool(n) {
+  const arts = [art('111', '10.1000/vol1', T1, A1), art('222', '10.1000/freq2', T2, A2, ['Meta-Analysis'])];
+  const list = [
+    { pmid: '111', doi: '10.1000/vol1', title: T1, abstractText: A1, pubYear: '2026', source: 'MED', pubTypeList: { pubType: ['research-article'] } },
+    { pmid: '222', doi: '10.1000/freq2', title: T2, abstractText: A2, pubYear: '2026', source: 'MED', pubTypeList: { pubType: ['research-article'] } }
+  ];
+  const ids = ['111', '222'];
+  for (let i = 0; ids.length < n; i++) {
+    const pmid = String(7000 + i), doi = '10.1000/gen' + i, title = 'Volume trial number ' + i + ' in trained lifters';
+    arts.push(art(pmid, doi, title, 'Higher volume gave 0.5 cm more growth in 40 trained men.'));
+    list.push({ pmid: pmid, doi: doi, title: title, abstractText: 'Higher volume gave 0.5 cm more growth.', pubYear: '2026', source: 'MED', pubTypeList: { pubType: ['research-article'] } });
+    ids.push(pmid);
+  }
+  return { ids: ids, xml: '<PubmedArticleSet>' + arts.join('') + '</PubmedArticleSet>', epmc: JSON.stringify({ resultList: { result: list } }) };
+}
+/**
+ * env of a question job with a controllable clock: every LLM call "costs" 60 s, so the slice decision can be steered.
+ * @param {number} n pool size @param {number} budgetMs time left when the attempt starts
+ */
+function sliceEnv(n, budgetMs) {
+  const pool = bigPool(n);
+  const state = { clock: Date.parse('2026-11-14T10:00:00Z') };
+  const { env, t } = makeEnv({
+    nowMs: () => state.clock,
+    deadlineAt: state.clock + budgetMs,
+    fetchText: (/** @type {string} */ u) => (u.includes('esearch')
+      ? { status: 200, body: JSON.stringify({ esearchresult: { count: String(pool.ids.length), idlist: pool.ids } }) }
+      : u.includes('efetch') ? { status: 200, body: pool.xml } : { status: 200, body: pool.epmc }),
+    fetchCrossrefAll: (/** @type {string[]} */ urls) => urls.map((u) => {
+      const doi = decodeURIComponent(u.split('/works/')[1]);
+      const gen = /^10\.1000\/gen(\d+)$/.exec(doi);
+      return gen ? { status: 200, body: JSON.stringify({ message: { title: ['Volume trial number ' + gen[1] + ' in trained lifters'], issued: { 'date-parts': [[2026]] } } }) } : crossref(doi);
+    })
+  });
+  const inner = env.llmCall;
+  env.llmCall = (/** @type {any} */ req) => { state.clock += 60000; return inner(req); };
+  return { env: env, t: t, state: state, pool: pool };
+}
+
+test('D179 slice: a question that runs out of job time stores its progress and comes back (no restart, no second payment)', () => {
+  const s = sliceEnv(25, 200000); // room for one screening batch, not for the second one plus the synthesis
+  const base = { runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1 };
+  const r = /** @type {any} */ (R.executeJob(job(base, 'res-RES-2026-11-14-q-Q_volume'), s.env, PERMANENT));
+  assert.ok(!r.ok && !r.permanent, JSON.stringify(r));
+  assert.ok(/^CHUNK:/.test(r.error) && /Fortsetzung/.test(r.error));
+  assert.deepStrictEqual(s.t.llm.map((/** @type {any} */ c) => c.task), ['AG-05-screen'], 'one batch only, no synthesis yet');
+  assert.strictEqual(s.t.proposals.length, 0); assert.strictEqual(s.t.enq.length, 0, 'no report while the question is still being sliced');
+  const st = r.params.slice;
+  assert.strictEqual(st.screened.length, 20); assert.strictEqual(st.done, 1); assert.strictEqual(st.w, '2026-10-06');
+  assert.ok(JSON.stringify(r.params).length < 5000, 'the stored refs stay far below the cell limit');
+
+  const s2 = sliceEnv(25, 200000); // second attempt: fresh job time
+  const r2 = /** @type {any} */ (R.executeJob(Object.assign({}, job(base, 'res-RES-2026-11-14-q-Q_volume'), { Params_Json: JSON.stringify(r.params) }), s2.env, PERMANENT));
+  assert.ok(r2.ok, JSON.stringify(r2));
+  assert.deepStrictEqual(s2.t.llm.map((/** @type {any} */ c) => c.task), ['AG-05-screen', 'AG-05-synth'], 'only the remaining 5 papers are screened');
+  const res = JSON.parse(r2.resultRef);
+  assert.strictEqual(res.s, 25, 'every screened-and-included paper of both slices reaches the synthesis');
+  assert.strictEqual(s2.t.proposals.length, 1);
+  assert.strictEqual(s2.t.enq[0].op, 'res-RES-2026-11-14-done');
+});
+test('D179 slice: the window stored in the progress must match, otherwise the question starts over', () => {
+  const s = sliceEnv(25, 200000);
+  const stale = { runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1, slice: { w: '2026-01-01', screened: ['PMID:7000'], included: [], excluded: 0, cap: 0, done: 1 } };
+  const r = /** @type {any} */ (R.executeJob(job(stale, 'res-RES-2026-11-14-q-Q_volume'), s.env, PERMANENT));
+  assert.ok(/** @type {any} */ (r).params.slice.screened.length === 20 && /** @type {any} */ (r).params.slice.w === '2026-10-06');
+});
+test('D179 report: no "keine Änderung nötig" without an evaluated question, and the failing question names its reason', () => {
+  const empty = R.buildReport('RES-X1', [], 1, 1, [{ q: 'RQ_volume_01', reason: 'Zeitbudget des Laufs überschritten' }]);
+  assert.ok(!/keine Änderung nötig/.test(empty.summary_de)); assert.ok(/keine Frage ausgewertet/.test(empty.summary_de));
+  const w = empty.warnings.find((/** @type {any} */ x) => x.code === 'run_incomplete');
+  assert.ok(w && /RQ_volume_01/.test(w.text_de) && /Zeitbudget/.test(w.text_de) && /Suchfenster bleibt unverändert/.test(w.text_de));
+  assert.ok(empty.payload.highlights.some((/** @type {string} */ l) => /RQ_volume_01: nicht abgeschlossen – Zeitbudget/.test(l)), 'the reason reaches the inbox lines');
+  const one = R.buildReport('RES-X1', [{ q: 'Q_a', c: 'no_change', f: 1, s: 1 }], 1, 0);
+  assert.ok(/keine Änderung nötig/.test(one.summary_de), 'an evaluated question keeps the wording');
+  const noCode = R.buildReport('RES-X1', [], 1, 1, [{ q: 'Q_b', reason: 'Grund im Job-Protokoll' }]);
+  assert.ok(!/SCHEMA_FAIL|TIME_BUDGET|BAD_INPUT/.test(JSON.stringify(noCode)), 'raw codes never reach the user');
+});
+test('D179 report waits for a running question instead of writing it off (bounded)', () => {
+  const running = { Op_ID: 'res-RES-2026-11-14-q-Q_volume', Status: 'running', Params_Json: JSON.stringify({ queryId: 'Q_volume' }) };
+  const wait = makeEnv({ listJobs: () => [running] });
+  const r1 = /** @type {any} */ (R.executeJob(Object.assign(job({ runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done'), { Params_Json: JSON.stringify({ runId: 'RES-2026-11-14', final: true }) }), wait.env, PERMANENT));
+  assert.ok(r1.ok && /^wait:/.test(r1.resultRef)); assert.strictEqual(wait.t.proposals.length, 0);
+  assert.deepStrictEqual(wait.t.enq, [{ type: 'research_run', p: { runId: 'RES-2026-11-14', final: true, waited: 1 }, op: 'res-RES-2026-11-14-done-w2' }]);
+  const late = makeEnv({ listJobs: () => [running] });
+  R.executeJob(Object.assign(job({ runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done-w2'), { Params_Json: JSON.stringify({ runId: 'RES-2026-11-14', final: true, waited: 999 }) }), late.env, PERMANENT);
+  assert.strictEqual(late.t.proposals.length, 1, 'after the bounded wait the report is written with what is there');
+  assert.ok(JSON.parse(late.t.proposals[0].Validation_Json).warnings.some((/** @type {any} */ w) => w.code === 'run_incomplete' && /Q_volume/.test(w.text_de)));
+});
+test('D179 report: the reason of a failed question comes from the job error, never as a raw code', () => {
+  const failed = { Op_ID: 'res-RES-2026-11-14-q-Q_volume', Status: 'failed', Error: 'TIME_BUDGET: Screening fehlgeschlagen.', Params_Json: JSON.stringify({ queryId: 'Q_volume' }) };
+  const e = makeEnv({ listJobs: () => [failed] });
+  R.executeJob(job({ runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done'), e.env, PERMANENT);
+  const summary = String(e.t.proposals[0].Summary_DE);
+  assert.ok(/UNVOLLSTÄNDIG/.test(summary) && !/TIME_BUDGET/.test(summary));
+  assert.ok(/Zeitbudget des Laufs überschritten/.test(JSON.stringify(e.t.proposals[0].Validation_Json)));
+  assert.deepStrictEqual(e.t.cycle, [], 'an incomplete run never moves the window');
+});
+
 // ---------- adapter: strict Cycle read (no ''-when-missing fallback; seed = migration/out/Cycle.csv) ----------
 test('adapter ApiResearch_readCycle_: empty Cycle sheet or missing key -> CONFIG_MISSING; seeded key -> value', () => {
   const fs = require('fs'); const path = require('path'); const vm = require('vm');
