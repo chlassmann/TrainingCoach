@@ -14,7 +14,8 @@ Status: contract for two parallel workstreams. Decisions from the user (10.11.20
 ```
 planDay(input, params) -> { ok, plan, proposals, estMin, weekAfter, validation, warnings, err? }
 input = { date, sessionType?, gymId, timeBudgetMin, templates: PlanSessionsRow[], exercises, exerciseMuscle, gymEquipment, gyms, prefs,
-          weekRows (logged sets of the current Fri-Thu week), accepted: string[] /* proposal ids the user approved */ }
+          weekRows (logged sets of the current Fri-Thu week), weekPlan (D179: the week's outlook plan [{date,type,gymId,minutes}], null = unknown),
+          accepted: string[] /* proposal ids the user approved */ }
 proposals[i] = { id, kind: 'time_cut'|'swap'|'superset', exerciseId, label (German), minSaved, weekImpact: {group: delta}, reason }
 plan = runner Plan typedef (client/runner.js lines 11-19), load-free
 ```
@@ -34,21 +35,15 @@ plan = runner Plan typedef (client/runner.js lines 11-19), load-free
 - Swap proposals, `dissolveInvalid`, calf/leg-press pairing, time fit and `validatePlan` are unchanged and run after the build.
 - Seed: `python -I migration/make_horizon_seed.py` -> `migration/out/HorizonTargets.csv`.
 
-## Week gap closing (D175)
+## Week planning at week start (D179, supersedes D175/D176)
 
-The app plans the week so that every core muscle group reaches `corridor.target.min` by week end; the LAST planned session of the week closes the remaining gaps instead of following the hard-wired split blindly. "Last session" = at most one planned session type of the Fr-Do week not yet logged (planned types = the week's HorizonTargets rows, fallback the full rotation; logged = `weekRows`).
+The week is planned AS A WHOLE from the outlook, not re-derived before every session: `PlanCore.planWeek(input, params)` (pure, deterministic) takes `input.weekPlan` = the week's outlook plan (`[{date,type,gymId,minutes}]`, Cycle.split_json days overlaid with OutlookDays, built in `Api_plan.gs`) and `input.date` as the reference day (days before it are already logged). The week's open muscle gaps (`corridor.target.min` capped at the group's week cap, minus logged week volume) are distributed over the planned sessions whose unit template COVERS the group (direct muscles of the unit's template pool) - a session never receives a target for a group its unit does not cover, so units are never mixed inside one session (no Lower+Upper in one session, no extra sets stuffed into a single exercise to cover a group).
 
-- No session type given: the rotation unit whose templates cover the most open gaps (direct muscles, capped at the open need) is picked over the blind rotation order; warning `week_gap_close` when the pick changes the unit. The rotation-complete gap pick is unchanged.
-- Fixed type (split/outlook) on the last session: a `session:<key>` proposal offers the switch when another unit covers the gaps strictly better; applied only when its id is in `accepted`.
-- Content: on the last session the horizon targets are raised to the residual week gaps (targetMin - logged - reserve of the other not-yet-logged sessions - own target). No HorizonTargets rows for the session -> targets synthesized from the gaps (`source:'gapfill'`, warning `week_gap_fill`). Fills run through the existing clamps (week cap / corridor, session cap, max 5 sets, top-set floor 2) and the time-fit proposals; nothing is cut silently.
-
-### Outlook-aware rest-of-week check (D176)
-
-`input.weekPlan` = the week's outlook plan (`[{date,type,...}]`, split days overlaid with OutlookDays, built in `Api_plan.gs`); before EVERY session the remaining week is checked:
-
-- The outlook decides whether today is the last session of the week (no planned training day after today).
-- A gap is filled by the current session only when the later planned sessions cannot cover it: open gap (corridor target capped at the group's week cap, minus logged) - reserve (horizon targets of the other not-yet-logged sessions) - template coverage of later planned sessions without horizon rows - own horizon target. On the last session reserve/cover are zero, so the D175 behavior is unchanged; fill runs only when the rest of the week is known or today is last.
-- Same clamps and time-fit proposals as above; warning `week_gap_fill` says whether it is the last session or the rest of the week does not cover the gap.
+- Per-day base = the week's HorizonTargets rows of the day's session type (D103). Residual gap = need - base, capped by the week-cap room; split equally (fractional sets) over the covering days, clamped per day by `session.group_cap`; leftovers go to later covering days, the rest is reported.
+- Warnings: `week_gap_open` (no remaining planned session covers the group, or caps leave a residual) - gaps are reported, never stuffed into an unrelated session.
+- `planDay` reads its day out of the week plan (`source:'weekplan'`; targets through the existing `fromHorizon` with an empty reserve, because the week plan already balanced the whole week). No session type given -> the outlook decides today's unit (fallback: the blind rotation order). Without an outlook: HorizonTargets (`source:'horizon'`) or the plain template (`source:'template'`, warning `no_horizon`) - no per-session gap fill.
+- The D175/D176 machinery (last-session gap closing, `weekGapFill`/`gapfill`, warnings `week_gap_close`/`week_gap_fill`, `session:<key>` proposals) is removed.
+- Availability/swap proposals, superset rules, rest rules, time-fit proposals and `validatePlan` run unchanged after the build.
 
 ## Server adapter (`server/Api_plan.gs`, untestable I/O)
 `api_planDay(params)` reads tabs through `Api_ss_`, calls `PlanCore.planDay`; `api_bootstrap` fills `session` with the base plan for today (no proposals applied). Owner guard like the other endpoints. Failure -> envelope `retryable`.

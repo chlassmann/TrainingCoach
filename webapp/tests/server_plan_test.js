@@ -298,14 +298,15 @@ test('shifted day: sets logged TODAY do not advance the rotation nor double-coun
   assert.strictEqual(r2.plan.sessionType, 'Push', 'an earlier day still counts');
 });
 
-test('rotation complete with open muscle gaps: the gap-closing unit is picked, not blindly the first of the rotation', () => {
+test('D179 rotation complete without outlook: rotation restarts with Pull, open gaps are NOT filled into the session', () => {
   const allTypes = ['Pull', 'Push', 'Legs A', 'Upper', 'Full Body'];
-  // whole rotation logged this week, but only Back is covered (12 sets) -> legs etc. are open gaps; Lower A covers the most of them
+  // whole rotation logged this week, but only Back is covered (12 sets) -> legs etc. are open gaps
   const weekRows = Array.from({ length: 12 }, (_, i) => ({ Date: '2026-11-0' + (6 + (i % 4)), Exercise_ID: 'EX_lat_pulldown', Session_Type: allTypes[i % 5], Role: 'work' }));
   const allTemplates = [...templates, ...tpl('Push', 'GYM_elz', [['EX_bench_press', 3], ['EX_cable_fly', 3]])];
   const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: undefined, templates: allTemplates, weekRows }), params);
-  assert.strictEqual(r.plan.sessionType, 'Lower A', 'Lower A closes the most open gaps; Pull (blind restart) would not; warnings: ' + JSON.stringify(r.warnings));
-  assert.ok(r.warnings.some((w) => w.code === 'rotation_complete' && /Lücken/.test(w.msg) && /Quads/.test(w.msg)), 'warning names the gaps: ' + JSON.stringify(r.warnings));
+  assert.strictEqual(r.plan.sessionType, 'Pull', 'no outlook -> blind rotation restart (the week plan needs the outlook); warnings: ' + JSON.stringify(r.warnings));
+  assert.ok(r.warnings.some((w) => w.code === 'rotation_complete'), 'rotation_complete warning: ' + JSON.stringify(r.warnings));
+  assert.ok(!r.warnings.some((w) => w.code === 'week_gap_fill' || w.code === 'week_gap_close'), 'no per-session gap fill anymore');
 });
 
 test('rotation complete without gaps: falls back to the first rotation unit as before', () => {
@@ -714,8 +715,7 @@ const hzTemplates = [...elzLegs, ...oldLegs];
 /** @param {Record<string, number>} t @param {string} [week] @param {string} [type] */
 const hz = (t, week = '2026-11-06', type = 'LegsA') => Object.keys(t).map((m) => ({ Week_Start: week, Session_Type: type, Muscle: m, Target_Sets: t[m], Notes: '' }));
 const anchorEx = exercises.map((e) => ({ ...e, Is_Anchor: e.Exercise_ID === 'EX_back_squat' || e.Exercise_ID === 'EX_barbell_rdl' }));
-// D175/D176: the default horizon plans the whole week (LegsA today + Pull + FullBody), so every core group is covered by the
-// week's plan and the LegsA session under test is NOT the last of the week and needs no gap fill
+// the default horizon plans the whole week (LegsA today + Pull + FullBody), so every core group is covered by the week's plan
 const hzIn = (/** @type {Record<string, any>} */ over) => input({ date: '2026-11-08', gymId: 'GYM_elz', sessionType: 'LegsA', templates: hzTemplates, exercises: anchorEx,
   horizon: [...hz({ Quads: 5, Hamstrings: 4, Calves: 2, 'Side Delts': 2 }), ...hz({ Back: 12 }, '2026-11-06', 'Pull'),
     ...hz({ Chest: 12, Biceps: 12, Triceps: 12, 'Rear Delts': 12, Glutes: 12, Quads: 7, Hamstrings: 8, Calves: 6, 'Side Delts': 10 }, '2026-11-06', 'FullBody')], ...over });
@@ -757,7 +757,7 @@ test('horizon: variety changes at most one accessory per session and week to wee
   for (let w = 0; w < 10; w++) {
     const week = new Date(Date.UTC(2026, 10, 6) + w * 7 * 864e5).toISOString().slice(0, 10);
     const date = new Date(Date.UTC(2026, 10, 8) + w * 7 * 864e5).toISOString().slice(0, 10);
-    // D175/D176: Pull + FullBody of the same week are planned too and cover the rest, so the LegsA session under test is not last and needs no gap fill
+    // Pull + FullBody of the same week are planned too and cover the rest of the week
     const r = PlanCore.planDay(hzIn({ date, horizon: [...hz({ Quads: 3, Hamstrings: 6, Glutes: 6, Calves: 3, 'Side Delts': 3 }, week), ...hz({ Back: 12 }, week, 'Pull'),
       ...hz({ Chest: 12, Biceps: 12, Triceps: 12, 'Rear Delts': 12, Quads: 9, Hamstrings: 6, Glutes: 6, Calves: 5, 'Side Delts': 9 }, week, 'FullBody')] }), params);
     assert.strictEqual(r.source, 'horizon');
@@ -849,7 +849,7 @@ test('horizon: a mistyped huge target in a later session does not starve this se
 });
 test('horizon: the varied accessory does not change when another session was logged in between (re-plan agrees)', () => {
   const a = PlanCore.planDay(hzIn({}), params);
-  const weekRows = [{ Date: '2026-11-07', Exercise_ID: 'EX_leg_press', Session_Type: 'Upper', Role: 'work', Set_No: 1 }]; // not a planned type of the week: must not turn today into the last session (D175)
+  const weekRows = [{ Date: '2026-11-07', Exercise_ID: 'EX_leg_press', Session_Type: 'Upper', Role: 'work', Set_No: 1 }]; // not a planned type of the week: must not influence the week plan
   const b = PlanCore.planDay(hzIn({ weekRows }), params);
   const ids = (/** @type {any} */ r) => flat(r.plan).map((x) => x.exerciseId).sort().join();
   assert.strictEqual(ids(a), ids(b));
@@ -934,92 +934,85 @@ test('D115 tag values (e.g. brachialis) are not swap-protected: an untagged vari
 });
 console.log('all server_plan tests passed');
 
-// ---- D175: the LAST planned session of the week closes the open muscle gaps (no hard-wired split) ----
-const D175_TEMPLATES = [...templates, ...tpl('Push', 'GYM_elz', [['EX_bench_press', 3], ['EX_cable_fly', 3]])];
-const d175WeekRows = Array.from({ length: 12 }, (_, i) => ({ Date: '2026-11-07', Exercise_ID: 'EX_lat_pulldown', Session_Type: 'Pull', Role: 'work', Set_No: i })); // Back covered, everything else open
+// ---- D179: the WHOLE week is planned from the outlook at once (supersedes the per-session gap fill of D175/D176) ----
+const D179_TEMPLATES = [...templates, ...tpl('Push', 'GYM_elz', [['EX_bench_press', 3], ['EX_cable_fly', 3]]), ...tpl('LegsA', 'GYM_elz', [['EX_leg_press', 3], ['EX_calf_raise', 3]])];
 
-test('D175 last session, no type given: the gap-covering unit is picked over the blind rotation order', () => {
-  // week plans Pull (logged) + LegsA (today) -> today is the last session; only Back is covered -> LegsA closes the gaps, not Push (blind rotation)
-  const horizon = [...hz({ Back: 12 }, '2026-11-06', 'Pull'), ...hz({ Quads: 12 }, '2026-11-06', 'LegsA')];
-  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: undefined, templates: D175_TEMPLATES, weekRows: d175WeekRows, horizon }), params);
-  assert.strictEqual(r.plan.sessionType, 'Lower A', 'gap-closing unit wins; warnings: ' + JSON.stringify(r.warnings));
-  assert.ok(r.warnings.some((w) => w.code === 'week_gap_close' && /Quads/.test(w.msg)), 'warning names the gaps: ' + JSON.stringify(r.warnings));
+const d179WeekRows = Array.from({ length: 12 }, (_, i) => ({ Date: '2026-11-07', Exercise_ID: 'EX_lat_pulldown', Session_Type: 'Pull', Role: 'work', Set_No: i })); // Back covered, everything else open
+
+test('D179 planWeek: residual gaps are distributed over the covering sessions only, never into a non-covering unit', () => {
+  const weekPlan = [{ date: '2026-11-10', type: 'Push' }, { date: '2026-11-11', type: 'LegsA' }, { date: '2026-11-12', type: 'LegsA' }];
+  const wp = PlanCore.planWeek({ ...input({ date: '2026-11-10', gymId: 'GYM_elz', templates: D179_TEMPLATES, weekRows: d179WeekRows, horizon: undefined }), weekPlan }, params);
+  assert.ok(wp.ok, String(wp.err));
+  const days = /** @type {any[]} */ (wp.days);
+  const weekAfter = /** @type {Record<string, number>} */ (wp.weekAfter);
+  assert.strictEqual(days.length, 3);
+  const byDate = Object.fromEntries(days.map((d) => [d.date, d]));
+  assert.ok(!(byDate['2026-11-10'].targets.Quads > 0), 'Push day gets no Quads target (Push does not cover Quads): ' + JSON.stringify(byDate['2026-11-10'].targets));
+  const legsQuads = (byDate['2026-11-11'].targets.Quads || 0) + (byDate['2026-11-12'].targets.Quads || 0);
+  assert.ok(Math.abs(legsQuads - 12) < 1e-9, 'the two LegsA days share the whole Quads gap 12: ' + legsQuads);
+  assert.ok((byDate['2026-11-11'].targets.Quads || 0) <= 11 && (byDate['2026-11-12'].targets.Quads || 0) <= 11, 'session cap respected');
+  assert.ok(wp.warnings.some((w) => w.code === 'week_gap_open' && /Triceps/.test(w.msg)), 'Triceps has no covering session in the outlook -> reported, not stuffed: ' + JSON.stringify(wp.warnings));
+  assert.ok(!days.some((d) => (d.targets.Triceps || 0) > 0), 'no Triceps target on any day');
+  assert.ok(Math.abs((weekAfter.Quads || 0) - 12) < 1e-9, 'week ends at the Quads corridor target: ' + JSON.stringify(weekAfter));
 });
 
-test('D175 not the last session: rotation order is unchanged and no week_gap_close fires', () => {
-  const horizon = [...hz({ Back: 12 }, '2026-11-06', 'Pull'), ...hz({ Quads: 12 }, '2026-11-06', 'LegsA'), ...hz({ Chest: 12 }, '2026-11-06', 'Push')]; // LegsA + Push still open
-  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: undefined, templates: D175_TEMPLATES, weekRows: d175WeekRows, horizon }), params);
-  assert.strictEqual(r.plan.sessionType, 'Push', 'rotation-next (Push), not the gap-closing Lower A');
-  assert.ok(!r.warnings.some((w) => w.code === 'week_gap_close'), JSON.stringify(r.warnings));
+test('D179 planWeek: without an outlook there is no week plan (fail-soft, the caller falls back)', () => {
+  const wp = PlanCore.planWeek({ ...input({ date: '2026-11-10', gymId: 'GYM_elz', templates: D179_TEMPLATES, weekRows: [] }), weekPlan: undefined }, params);
+  assert.strictEqual(wp.ok, false);
 });
 
-test('D175 fixed type on the last session: a session-switch proposal is offered and applied when accepted', () => {
-  const horizon = hz({ Back: 12 }, '2026-11-06', 'Pull'); // Pull planned + logged -> remaining 0 -> last session
-  const base = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'Pull', templates: D175_TEMPLATES, weekRows: d175WeekRows, horizon }), params);
-  const sp = base.proposals.find((p) => p.kind === 'session');
-  assert.ok(sp && sp.id === 'session:legsa' && sp.applied === false, 'session proposal offered, not applied: ' + JSON.stringify(base.proposals));
-  assert.strictEqual(base.plan.sessionType, 'Pull', 'base plan keeps the fixed type');
-  const acc = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'Pull', templates: D175_TEMPLATES, weekRows: d175WeekRows, horizon, accepted: ['session:legsa'] }), params);
-  assert.strictEqual(acc.plan.sessionType, 'Lower A', 'accepted switch changes the unit');
-  assert.ok(acc.proposals.find((p) => p.kind === 'session').applied, 'proposal marked applied');
-  assert.ok(acc.warnings.some((w) => w.code === 'week_gap_close'), JSON.stringify(acc.warnings));
+test('D179 planDay with outlook: today\'s plan comes from the week plan and keeps its own unit (no Lower/Upper mixing, no stuffed sets)', () => {
+  // today is a Push day, a LegsA day follows: the Quads gap belongs to the LegsA day, NOT into today's Push session
+  const weekPlan = [{ date: '2026-11-10', type: 'Push' }, { date: '2026-11-12', type: 'LegsA' }];
+  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'Push', templates: D179_TEMPLATES, weekRows: [], horizon: undefined, weekPlan }), params);
+  assert.strictEqual(r.source, 'weekplan', 'source names the week plan; warnings: ' + JSON.stringify(r.warnings));
+  assert.strictEqual(r.plan.sessionType, 'Push');
+  const ids = flat(r.plan).map((f) => f.exerciseId);
+  assert.ok(ids.includes('EX_bench_press'), 'Push content present: ' + ids);
+  assert.ok(!ids.some((id) => ['EX_leg_press', 'EX_back_squat', 'EX_barbell_rdl', 'EX_hip_thrust', 'EX_lying_leg_curl'].includes(id)), 'no leg exercise stuffed into the Push session: ' + ids);
 });
 
-test('D175 last session without horizon rows: the plan itself is extended to the open week gaps (source gapfill)', () => {
-  // no horizon -> full rotation planned; pull/push/upper/fullbody logged -> the fixed Pull... use LegsA as today's last session
-  const weekRows = [...d175WeekRows, ...['Push', 'Upper', 'FullBody'].flatMap((t) => Array.from({ length: 4 }, (_, i) => ({ Date: '2026-11-08', Exercise_ID: 'EX_bench_press', Session_Type: t, Role: 'work', Set_No: i })))];
-  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'LegsA', templates: D175_TEMPLATES, weekRows, horizon: undefined }), params);
-  assert.strictEqual(r.source, 'gapfill', 'synthesized targets from the gaps; warnings: ' + JSON.stringify(r.warnings));
-  assert.ok(r.warnings.some((w) => w.code === 'week_gap_fill' && /Quads/.test(w.msg)), JSON.stringify(r.warnings));
-  const squat = flat(r.plan).find((x) => x.exerciseId === 'EX_back_squat');
-  assert.ok(squat && squat.sets > 3, 'open gap grows the plan beyond the template (squat ' + (squat && squat.sets) + ' sets)');
-  assert.ok(r.warnings.some((w) => w.code === 'horizon_unfillable'), 'muscles the session pool cannot cover are reported, not silently dropped: ' + JSON.stringify(r.warnings));
+test('D179 planDay without a given type: the outlook decides today\'s unit', () => {
+  const weekPlan = [{ date: '2026-11-10', type: 'LegsA' }, { date: '2026-11-11', type: 'Push' }];
+  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: undefined, templates: D179_TEMPLATES, weekRows: [], weekPlan }), params);
+  assert.ok(/legs/i.test(r.plan.sessionType), 'the outlook day type wins over the blind rotation: ' + r.plan.sessionType);
 });
 
-test('D176 gap fill respects the weekly caps (calves cap 8: logged 6, fill may add at most 2, an oversized horizon target is clamped)', () => {
-  const weekRows = [...d175WeekRows, ...['Push', 'Upper', 'FullBody'].flatMap((t) => Array.from({ length: 4 }, (_, i) => ({ Date: '2026-11-08', Exercise_ID: 'EX_bench_press', Session_Type: t, Role: 'work', Set_No: i }))),
-    ...Array.from({ length: 6 }, (_, i) => ({ Date: '2026-11-09', Exercise_ID: 'EX_calf_raise', Session_Type: 'Pull', Role: 'work', Set_No: i }))];
-  const horizon = hz({ Calves: 9 }, '2026-11-06', 'LegsA'); // own target 9 > room (cap 8 - logged 6) -> clamped to 2
-  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'LegsA', templates: D175_TEMPLATES, weekRows, horizon }), params);
-  assert.strictEqual(r.source, 'horizon');
-  assert.ok(r.weekAfter.Calves <= 8 + 1e-9, 'Calves ' + r.weekAfter.Calves + ' within the weekly cap 8');
-  assert.ok(r.warnings.some((w) => w.code === 'horizon_clamped' && /Calves/.test(w.msg)), 'clamp is reported: ' + JSON.stringify(r.warnings));
-});
-
-test('D175 gap fill is deterministic (bootstrap, preload and re-plan agree)', () => {
-  const weekRows = [...d175WeekRows, ...['Push', 'Upper', 'FullBody'].flatMap((t) => Array.from({ length: 4 }, (_, i) => ({ Date: '2026-11-08', Exercise_ID: 'EX_bench_press', Session_Type: t, Role: 'work', Set_No: i })))];
-  const a = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'LegsA', templates: D175_TEMPLATES, weekRows, horizon: undefined }), params);
-  const b = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'LegsA', templates: D175_TEMPLATES, weekRows, horizon: undefined }), params);
-  assert.strictEqual(JSON.stringify(a), JSON.stringify(b));
-});
-// ---- D176: before EVERY session the outlook plan of the remaining week is checked (input.weekPlan) ----
-
-test('D176 outlook: later planned sessions whose horizon targets cover a gap prevent the fill', () => {
+test('D179 mid-week: horizon targets of the week count as the base, today gets its own share only (no extra fill)', () => {
   const weekPlan = [{ date: '2026-11-10', type: 'LegsA' }, { date: '2026-11-11', type: 'LegsA' }, { date: '2026-11-12', type: 'FullBody' }];
-  // the two later days reserve 11 + 11 Quads sets (reserve is capped per session at the session cap), so today must not fill Quads
+  // the horizon already plans 11 Quads for LegsA and 11 for FullBody -> base covers the need, residual 0 -> today keeps its horizon target
   const horizon = [...hz({ Quads: 11 }, '2026-11-06', 'LegsA'), ...hz({ Quads: 11 }, '2026-11-06', 'FullBody')];
-  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'LegsA', templates: D175_TEMPLATES, weekRows: [], horizon, weekPlan }), params);
-  assert.ok(r.weekAfter.Quads <= 6, 'Quads stays at template level (later days cover it); weekAfter: ' + JSON.stringify(r.weekAfter));
-  assert.ok(!r.warnings.some((w) => w.code === 'week_gap_fill' && /Quads/.test(w.msg)), 'no Quads fill: ' + JSON.stringify(r.warnings));
+  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'LegsA', templates: D179_TEMPLATES, weekRows: [], horizon, weekPlan }), params);
+  assert.strictEqual(r.source, 'weekplan');
+  assert.ok(r.weekAfter.Quads <= 11 + 1e-9, 'Quads stays at the horizon base (clamped by the session cap), no gap fill on top: ' + JSON.stringify(r.weekAfter));
+  assert.ok(!r.warnings.some((w) => w.code === 'week_gap_open' && /Quads/.test(w.msg)), 'Quads is covered by the week plan: ' + JSON.stringify(r.warnings));
 });
 
-test('D176 outlook: a later planned session without horizon rows still counts via its template coverage', () => {
-  const withLater = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'LegsA', templates: D175_TEMPLATES, weekRows: [], horizon: undefined,
-    weekPlan: [{ date: '2026-11-10', type: 'LegsA' }, { date: '2026-11-12', type: 'LegsA' }] }), params);
-  const lastOnly = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'LegsA', templates: D175_TEMPLATES, weekRows: [], horizon: undefined,
-    weekPlan: [{ date: '2026-11-10', type: 'LegsA' }] }), params);
-  assert.ok(withLater.weekAfter.Quads <= 6, 'later LegsA template covers Quads 6 -> today fills only the rest; ' + JSON.stringify(withLater.weekAfter));
-  assert.ok(lastOnly.weekAfter.Quads > withLater.weekAfter.Quads, 'without the later day today fills more: ' + JSON.stringify(lastOnly.weekAfter));
-  assert.ok(lastOnly.warnings.some((w) => w.code === 'week_gap_fill'), 'last-only fills: ' + JSON.stringify(lastOnly.warnings));
+test('D179 without outlook: open week gaps are reported by the week plan only when it exists; the session plan itself is never stuffed', () => {
+  // rotation complete except LegsA, no outlook, no horizon -> template plan, squat stays at 3 sets (old D175 gapfill grew it)
+  const weekRows = [...d179WeekRows, ...['Push', 'Upper', 'FullBody'].flatMap((t) => Array.from({ length: 4 }, (_, i) => ({ Date: '2026-11-08', Exercise_ID: 'EX_bench_press', Session_Type: t, Role: 'work', Set_No: i })))];
+  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'LegsA', templates: D179_TEMPLATES, weekRows, horizon: undefined }), params);
+  assert.strictEqual(r.source, 'template');
+  assert.ok(r.warnings.some((w) => w.code === 'no_horizon'));
+  const squat = flat(r.plan).find((x) => x.exerciseId === 'EX_leg_press');
+  assert.ok(squat && squat.sets === 3, 'template sets unchanged, nothing stuffed into the session (leg_press ' + (squat && squat.sets) + ' sets)');
+  assert.ok(!r.warnings.some((w) => w.code === 'week_gap_fill' || w.code === 'week_gap_close'), 'no per-session gap fill warnings anymore');
 });
 
-test('D176 outlook: no later training day in the outlook -> today IS the last session (gap-closing pick fires)', () => {
-  // horizon still plans more types of the week, but the outlook says nothing after today
-  const horizon = [...hz({ Quads: 12 }, '2026-11-06', 'LegsA'), ...hz({ Chest: 12 }, '2026-11-06', 'Push')];
-  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: undefined, templates: D175_TEMPLATES, weekRows: [], horizon,
-    weekPlan: [{ date: '2026-11-10', type: 'LegsA' }] }), params);
-  assert.ok(r.warnings.some((w) => w.code === 'week_gap_close'), 'outlook decides last session: ' + JSON.stringify(r.warnings));
-  assert.strictEqual(r.plan.sessionType, 'Lower A');
+test('D179 gap a no remaining session covers -> week_gap_open warning, plan not stuffed (fixed type day)', () => {
+  // only a Push day left in the outlook; Quads gap open but no planned session covers it
+  const weekPlan = [{ date: '2026-11-10', type: 'Push' }];
+  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'Push', templates: D179_TEMPLATES, weekRows: d179WeekRows, horizon: undefined, weekPlan }), params);
+  assert.ok(r.warnings.some((w) => w.code === 'week_gap_open' && /Quads/.test(w.msg)), 'uncoverable gap is reported: ' + JSON.stringify(r.warnings));
+  const ids = flat(r.plan).map((f) => f.exerciseId);
+  assert.ok(!ids.some((id) => ['EX_leg_press', 'EX_back_squat'].includes(id)), 'no leg exercise stuffed into the Push session: ' + ids);
+});
+
+test('D179 week planning is deterministic (bootstrap, preload and re-plan agree)', () => {
+  const weekPlan = [{ date: '2026-11-10', type: 'LegsA' }, { date: '2026-11-11', type: 'Push' }, { date: '2026-11-12', type: 'LegsA' }];
+  const mk = () => input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'LegsA', templates: D179_TEMPLATES, weekRows: d179WeekRows, horizon: undefined, weekPlan });
+  assert.strictEqual(JSON.stringify(PlanCore.planWeek({ ...mk(), weekPlan }, params)), JSON.stringify(PlanCore.planWeek({ ...mk(), weekPlan }, params)));
+  assert.strictEqual(JSON.stringify(PlanCore.planDay(mk(), params)), JSON.stringify(PlanCore.planDay(mk(), params)));
 });
 
 test('Api_plan.gs passes the week outlook plan to PlanCore (weekPlan = split days overlaid with OutlookDays)', () => {
