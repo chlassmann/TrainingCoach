@@ -477,14 +477,24 @@ var AgentsCore = (function () {
    * @returns {(req:any)=>any}
    */
   function deadlineCall(call, job, nowMs, totalMs) {
-    var t0 = Date.parse(String(job.Started_At || ''));
-    var deadline = (isNaN(t0) ? nowMs() : t0) + (totalMs || JOB_DEADLINE_MS);
+    var deadline = deadlineOf(job, totalMs, nowMs);
     return function (/** @type {any} */ req) {
       var left = deadline - nowMs();
       if (left < MIN_CALL_MS) return { ok: false, code: 'TIME_BUDGET', costEur: 0 };
       var cap = left - DEADLINE_RESERVE_MS;
       return call(Object.assign({}, req, { maxTotalMs: Math.min(req.maxTotalMs || cap, cap) }));
     };
+  }
+
+  /**
+   * End of the current job execution in epoch ms (claim time + deadline). 0 when the row carries no usable claim time, which
+   * makes every remaining-time check fall back to "no deadline" instead of guessing one.
+   * @param {any} job @param {number=} totalMs per-type deadline @param {(()=>number)=} nowMs @returns {number}
+   */
+  function deadlineOf(job, totalMs, nowMs) {
+    var t0 = Date.parse(String(job && job.Started_At || ''));
+    var t1 = isNaN(t0) ? (typeof nowMs === 'function' ? nowMs() : Date.now()) : t0;
+    return t1 + (totalMs || JOB_DEADLINE_MS);
   }
 
   /**
@@ -600,12 +610,13 @@ var AgentsCore = (function () {
     var fail = function (/** @type {string} */ code, /** @type {string} */ msg) { return { ok: /** @type {false} */ (false), error: code + ': ' + msg, permanent: PERMANENT.indexOf(code) >= 0 }; };
     var rc = ReviewApi();
     var isShot = job.Type === 'screenshot_extract'; // MIG-44: own deadline (2 min) and executor, env.shot = Drive I/O of Api_shot.gs
-    env = Object.assign({}, env, { llmCall: deadlineCall(env.llmCall, job, env.nowMs || Date.now, isShot ? ShotApi().JOB_DEADLINE_MS : undefined) });
+    var deadlineAt = deadlineOf(job, isShot ? ShotApi().JOB_DEADLINE_MS : undefined);
+    env = Object.assign({}, env, { llmCall: deadlineCall(env.llmCall, job, env.nowMs || Date.now, isShot ? ShotApi().JOB_DEADLINE_MS : undefined), deadlineAt: deadlineAt });
     if (isShot) return ShotApi().execute(job, Object.assign({}, env.shot, { llmCall: env.llmCall }));
     if (job.Type === 'plan_review') return rc.executePlanReview(job, { getProposal: env.getProposal, updateProposal: env.updateProposal, enqueueJob: env.enqueueJob, llmCall: env.llmCall, validateSchema: validateSchema });
     if (job.Type === 'research_run' && !env.research) return { ok: false, error: 'NOT_CONFIGURED: Recherche-Umgebung fehlt (env.research).', permanent: true };
     if (job.Type === 'log_parse' && !env.logparse) return { ok: false, error: 'NOT_CONFIGURED: Log-Parser-Umgebung fehlt (env.logparse).', permanent: true };
-    if (job.Type === 'research_run') return /** @type {any} */ (extApi('ResearchCore', './research_core.js')).executeJob(job, Object.assign({}, env.research, { llmCall: env.llmCall, enqueueJob: env.enqueueJob, findProposalByJob: env.findProposalByJob, appendProposal: env.appendProposal, nowIso: env.nowIso, proposalRow: proposalRow, validateSchema: validateSchema }), PERMANENT); // MIG-42
+    if (job.Type === 'research_run') return /** @type {any} */ (extApi('ResearchCore', './research_core.js')).executeJob(job, Object.assign({}, env.research, { llmCall: env.llmCall, enqueueJob: env.enqueueJob, findProposalByJob: env.findProposalByJob, appendProposal: env.appendProposal, nowIso: env.nowIso, proposalRow: proposalRow, validateSchema: validateSchema, nowMs: env.nowMs || Date.now, deadlineAt: deadlineAt }), PERMANENT); // MIG-42, D179: nowMs/deadlineAt let the question step cut itself into slices
     if (job.Type === 'log_parse') return /** @type {any} */ (extApi('LogparseCore', './logparse_core.js')).executeJob(job, Object.assign({}, env.logparse, { llmCall: env.llmCall, findProposalByJob: env.findProposalByJob, appendProposal: env.appendProposal, nowIso: env.nowIso, proposalRow: proposalRow, validateSchema: validateSchema }), PERMANENT); // MIG-42 AG-08
     if (job.Type === 'post_review') return executePostReview(job, env); // E-7 D133/D134
     if (job.Type !== 'daily_plan' && job.Type !== 'horizon_update' && job.Type !== 'weekly_review') return fail('NOT_IMPLEMENTED', 'Job-Typ ' + job.Type + ' ist in MIG-41 nicht vorgesehen.');
@@ -690,6 +701,7 @@ var AgentsCore = (function () {
       var stored = io.readJob(String(claimed.Job_ID));
       if (!jobs.holdsLease(stored, claimed)) return { outcome: 'lease_lost' };
       var base = res.ok ? stored : (res.permanent ? Object.assign({}, stored, { Attempts: stored.Max_Attempts }) : stored); // permanent failure: no attempts left, ends failed
+      if (!res.ok && res.params) base = Object.assign({}, base, { Params_Json: JSON.stringify(res.params) }); // D179: a failed attempt stores its progress (research slices) so the retry continues instead of starting over
       var next = res.ok ? jobs.complete(base, io.nowMs(), res.resultRef) : jobs.fail(base, io.nowMs(), res.error);
       io.writeJob(next);
       return { outcome: next.Status };

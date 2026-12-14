@@ -109,15 +109,16 @@ function ApiJobs_appendProposalOnce_(ss, row) {
 
 /**
  * Idempotent enqueue (05 FN-10: job_id = opId; a second enqueue with the same Op_ID returns the existing job). The existence check and the append are
- * ONE locked step. @param {string} type Jobs.Type @param {object} params small values/ids only @param {string} opId
+ * ONE locked step. @param {string} type Jobs.Type @param {object} params small values/ids only @param {string} opId @param {boolean=} retryFailed new key for a failed job (FL-08)
+ * @param {number=} maxAttempts overrides JobsCore.MAX_ATTEMPTS (D179: a sliced research question needs more attempts)
  * @returns {{ok:boolean, jobId?:string, created?:boolean, status?:string, code?:string, msg?:string}}
  */
-function ApiJobs_enqueue_(type, params, opId, retryFailed) {
+function ApiJobs_enqueue_(type, params, opId, retryFailed, maxAttempts) {
   var ss = Api_ss_();
   var out = ApiJobs_withLock_(function () {
     var jobs = ApiJobs_readJobs_(ss);
     var key = retryFailed ? ReviewCore.resolveOpId(jobs, opId) : opId; // FL-08: a FAILED job may be requested again under a new key; the lookup and the append stay one locked step
-    var res = JobsCore.enqueue(jobs, { type: type, params: params, opId: key, nowIso: new Date().toISOString(), jobId: key });
+    var res = JobsCore.enqueue(jobs, { type: type, params: params, opId: key, nowIso: new Date().toISOString(), jobId: key, maxAttempts: maxAttempts });
     if (res.error) return { ok: false, code: 'VALIDATION', msg: res.error };
     if (res.created) ApiJobs_appendRow_(ss, 'Jobs', res.job);
     return { ok: true, jobId: String(res.job.Job_ID), created: res.created, status: String(res.job.Status) };
@@ -264,8 +265,8 @@ function ApiJobs_io_(ss) {
     appendProposal: function (row) { return ApiJobs_appendProposalOnce_(ss, row); },
     getProposal: function (id) { return ApiJobs_getProposal_(ss, id); },
     updateProposal: function (id, patch) { return ApiJobs_updateProposal_(ss, id, patch); },
-    enqueueJob: function (type, params, opId) { // chained jobs (plan_review, revision re-plan): own short lock, idempotent by opId; a failed enqueue throws so the caller leaves the state 'queued'
-      var res = ApiJobs_enqueue_(type, params, opId);
+    enqueueJob: function (type, params, opId, maxAttempts) { // chained jobs (plan_review, revision re-plan, research slices): own short lock, idempotent by opId; a failed enqueue throws so the caller leaves the state 'queued'
+      var res = ApiJobs_enqueue_(type, params, opId, false, maxAttempts);
       if (!res.ok) throw new Error('enqueue failed: ' + String(res.code || res.msg));
       return res;
     },

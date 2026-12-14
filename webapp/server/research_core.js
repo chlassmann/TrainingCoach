@@ -36,8 +36,18 @@ var ResearchCore = (function () {
   var MAX_PAPERS = 40;             // RES-14 papers to synthesis per question
   var RETMAX = 50;                 // RES-03
   var LOW_QUALITY_PCT = 20;        // RES-09.4
+  var SCREEN_BATCH_MS = 60000;     // D179: one screening batch may use this long (its own maxTotalMs)
+  var SYNTH_RESERVE_MS = 120000;   // D179: kept free for the synthesis call + the proposal write when the last batch of a slice runs
+  var MAX_QUESTION_ATTEMPTS = 8;   // D179: slices per question job (each attempt gets the full job deadline, the state carries the progress)
+  var MAX_WAIT_STEPS = 15;         // D179: the report waits for running questions at most this many ticks (~30 min), then writes what it has
   var HUMAN_REVIEW_IDS = ['PRI_readiness', 'PRI_nutrition']; // RES-13: principle 7 (safety gate) and nutrition bounds
   var GRADES = ['A', 'B', 'C', 'D'];
+  /** D179: reviewed German reason per job error code. A code outside this map is never shown (raw codes are not for the user). */
+  var JOB_ERR_DE = {
+    TIME_BUDGET: 'Zeitbudget des Laufs überschritten', BUDGET: 'Monatsbudget erschöpft', SCHEMA_FAIL: 'Antwort des Modells ungültig',
+    BAD_INPUT: 'Angaben zur Frage unvollständig', NOT_CONFIGURED: 'Modell nicht eingerichtet', NO_ROUTE: 'kein Modell für diese Aufgabe hinterlegt',
+    UNSUPPORTED: 'Aufgabe wird nicht unterstützt', PAYLOAD_TOO_LARGE: 'Ergebnis zu groß für die Tabelle', CHUNK: 'Lauf in Teilen nicht fertig geworden'
+  };
   var ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
   // ---------- small helpers ----------
@@ -553,8 +563,12 @@ var ResearchCore = (function () {
     if (p.final === true || !p.queryId || !p.runId || !p.n || p.n !== p.of) return;
     enqueue('research_run', { runId: str(p.runId), final: true }, finalJobId(str(p.runId)));
   }
-  /** @param {string} runId @returns {string} */
-  function finalJobId(runId) { return 'res-' + runId + '-done'; }
+  /**
+   * Op_ID of the final report step. A step that finds questions still running re-enqueues itself as the next wait step (D179),
+   * so each wait gets its own key instead of colliding with the idempotent first one.
+   * @param {string} runId @param {number=} step 1 = the first final job @returns {string}
+   */
+  function finalJobId(runId, step) { return 'res-' + runId + '-done' + (Number(step) > 1 ? '-w' + Number(step) : ''); }
 
   /**
    * One claimed research_run job. env: {readCycle(key)->value, readQueries()->rows, readPrinciple(id)->row|null, knownRefs()->Record<ref,true>, watchCount(principleId)->n,
@@ -592,13 +606,52 @@ var ResearchCore = (function () {
     var dup = Object.keys(seen).filter(function (k) { return seen[k] > 1; });
     if (dup.length) return fail('BAD_INPUT', 'ResearchQueries: Query_ID doppelt vergeben: ' + dup.join(', '));
     if (bad.length) return fail('BAD_INPUT', 'ResearchQueries: Query_ID oder Search_String ungültig bei ' + bad.map(function (q) { return str(q.Query_ID) || '(leer)'; }).join(', '));
-    queries.forEach(function (q, i) { env.enqueueJob('research_run', { runId: runId, queryId: str(q.Query_ID), n: i + 1, of: queries.length }, questionJobId(runId, str(q.Query_ID))); });
+    queries.forEach(function (q, i) { env.enqueueJob('research_run', { runId: runId, queryId: str(q.Query_ID), n: i + 1, of: queries.length }, questionJobId(runId, str(q.Query_ID)), MAX_QUESTION_ATTEMPTS); }); // D179: one attempt per slice, so the job needs more than the default 3
     return { ok: true, resultRef: 'start:' + queries.length };
   }
 
   /** @param {any[]} rows @returns {any[]} active rows sorted by Query_ID */
   function activeQueries(rows) {
     return rows.filter(function (r) { return r.Active === true || /^(true|yes|ja|1)$/i.test(str(r.Active).trim()); }).sort(function (a, b) { return str(a.Query_ID) < str(b.Query_ID) ? -1 : 1; });
+  }
+
+  /**
+   * Milliseconds left in this job execution. Infinity without a deadline (harness, older adapter): the step then runs in one piece,
+   * which is exactly the behaviour before D179. @param {any} env @returns {number}
+   */
+  function timeLeftMs(env) {
+    if (typeof env.nowMs !== 'function' || !(Number(env.deadlineAt) > 0)) return Infinity;
+    var left = Number(env.deadlineAt) - Number(env.nowMs());
+    return isFinite(left) ? left : Infinity;
+  }
+
+  /**
+   * Resume state of a question job (D179): which refs were already screened / included, so a later attempt neither re-screens them
+   * nor loses the included ones. Only refs are stored (a few kB in Params_Json), never abstracts. A changed window starts over.
+   * @param {any} jobParams @param {string} since @returns {{w:string, screened:string[], included:string[], excluded:number, cap:number, done:number}}
+   */
+  function sliceState(jobParams, since) {
+    var s = jobParams && jobParams.slice;
+    if (!s || str(s.w) !== since) return { w: since, screened: [], included: [], excluded: 0, cap: 0, done: 0 };
+    return {
+      w: since, screened: (s.screened || []).map(str), included: (s.included || []).map(str),
+      excluded: Number(s.excluded) || 0, cap: s.cap ? 1 : 0, done: Number(s.done) || 0
+    };
+  }
+
+  /**
+   * A slice that used up its job time: the progress goes back into the job row and the scheduler re-queues the job (a transient
+   * failure, no permanent code, no manual trigger). Bounded by Max_Attempts, so this can never become an endless chain.
+   * @param {any} jobParams @param {any} state @param {number} screened @param {number} total @returns {any}
+   */
+  function continueLater(jobParams, state, screened, total) {
+    state.done = (Number(state.done) || 0) + 1;
+    return {
+      ok: /** @type {false} */ (false),
+      error: 'CHUNK: ' + screened + ' von ' + total + ' Studien gesichtet, Fortsetzung im nächsten Lauf.',
+      permanent: false,
+      params: Object.assign({}, jobParams, { slice: state })
+    };
   }
 
   /** @param {any} job @param {string} runId @param {string} queryId @param {any} env @param {Function} fail @returns {any} */
@@ -651,19 +704,36 @@ var ResearchCore = (function () {
     dois.forEach(function (d, i) { outcomes[d] = crossrefOutcome(resps[i]); });
     var part = partitionVerified(withAbs, outcomes);
 
-    // 3. screening (cheap model, batches of 20, capped)
-    var capped = truncated || part.pool.length > SCREEN_BATCH * MAX_SCREEN_BATCHES;
+    // 3. screening (cheap model, batches of 20, capped) - sliced: the progress lives in Params_Json, so an attempt that runs out of
+    //    job time continues where the last one stopped instead of paying for the same batches again (D179)
+    var state = sliceState(jobParams, since);
+    var capped = truncated || part.pool.length > SCREEN_BATCH * MAX_SCREEN_BATCHES || !!state.cap; // the cap found in an earlier slice survives
+    if (capped) state.cap = 1;
     var toScreen = part.pool.slice(0, SCREEN_BATCH * MAX_SCREEN_BATCHES);
-    /** @type {any[]} */ var included = [];
-    var excluded = 0;
-    for (var i = 0; i < toScreen.length; i += SCREEN_BATCH) {
-      var batch = toScreen.slice(i, i + SCREEN_BATCH);
+    /** @type {Record<string, any>} */ var byRef = {};
+    toScreen.forEach(function (/** @type {any} */ c) { byRef[canonRef(c)] = c; });
+    var todo = toScreen.filter(function (/** @type {any} */ c) { return state.screened.indexOf(canonRef(c)) < 0; });
+    var left = timeLeftMs(env);
+    for (var i = 0; i < todo.length; i += SCREEN_BATCH) {
+      var batch = todo.slice(i, i + SCREEN_BATCH);
+      var moreBatches = i + SCREEN_BATCH < todo.length; // the last batch of a slice must leave room for the synthesis
+      if (left < (moreBatches ? SCREEN_BATCH_MS : SCREEN_BATCH_MS + SYNTH_RESERVE_MS)) break;
       var sres = env.llmCall({ task: TASK_SCREEN, messages: buildScreenMessages(query, batch), schema: { name: 'screen', schema: SCREEN_SCHEMA }, jobId: str(job.Job_ID), opId: str(job.Op_ID), promptId: PROMPT_SCREEN, promptVersion: PROMPT_VERSION, sync: false, maxTotalMs: 60000 });
-      if (!sres || !sres.ok) return fail(str(sres && sres.code || 'ERROR'), 'Screening fehlgeschlagen.');
+      if (!sres || !sres.ok) {
+        var code = str(sres && sres.code || 'ERROR');
+        if (code === 'TIME_BUDGET') return continueLater(jobParams, state, state.screened.length, todo.length); // no paid call started: same slice again, progress kept
+        return fail(code, 'Screening fehlgeschlagen.');
+      }
       if (env.validateSchema(SCREEN_SCHEMA, sres.parsed).length) return fail('SCHEMA_FAIL', 'Screening-Antwort ungültig.');
       var ap = applyScreen(batch, sres.parsed);
-      included = included.concat(ap.included); excluded += ap.excluded;
+      state.screened = state.screened.concat(batch.map(canonRef));
+      state.included = state.included.concat(ap.included.map(canonRef));
+      state.excluded = state.excluded + ap.excluded;
+      left = timeLeftMs(env);
     }
+    if (i < todo.length) return continueLater(jobParams, state, i, todo.length); // out of job time: the next attempt carries on
+    /** @type {any[]} */ var included = state.included.map(function (/** @type {string} */ r) { return byRef[r]; }).filter(Boolean);
+    var excluded = state.excluded;
     if (included.length > MAX_PAPERS) { included = included.slice(0, MAX_PAPERS); capped = true; }
 
     // 4. synthesis (one call per question, Opus; skipped when nothing is included: "no change" is the default, R3)
@@ -715,12 +785,22 @@ var ResearchCore = (function () {
 
   /** @param {any} job @param {string} runId @param {any} env @param {Function=} _fail @returns {any} */
   function finalStep(job, runId, env, _fail) {
+    var params = safeJson(job.Params_Json) || {};
     var prefix = 'res-' + runId + '-q-';
     var kids = env.listJobs().filter(function (/** @type {any} */ j) { return str(j.Op_ID).indexOf(prefix) === 0; });
     var done = kids.filter(function (/** @type {any} */ j) { return str(j.Status) === 'done'; });
+    var pending = kids.filter(function (/** @type {any} */ j) { var s = str(j.Status); return s !== 'done' && s !== 'failed'; }); // queued or running: its reason is not known yet
+    var waited = Number(params.waited) || 0;
+    if (pending.length && waited < MAX_WAIT_STEPS) { // a question is still being sliced: wait for its outcome instead of writing "open" for good (D179)
+      env.enqueueJob('research_run', { runId: runId, final: true, waited: waited + 1 }, finalJobId(runId, waited + 2));
+      return { ok: true, resultRef: 'wait:' + pending.length };
+    }
     var results = done.map(function (/** @type {any} */ j) { return decodeResult(j.Result_Ref) || { q: str(j.Op_ID).slice(prefix.length), c: 'unknown' }; });
     var open = kids.length - done.length;
-    var report = buildReport(runId, results, kids.length, open);
+    var failures = kids.filter(function (/** @type {any} */ j) { return str(j.Status) !== 'done'; }).map(function (/** @type {any} */ j) {
+      return { q: str((safeJson(j.Params_Json) || {}).queryId) || str(j.Op_ID).slice(prefix.length), reason: jobReason(j) };
+    });
+    var report = buildReport(runId, results, kids.length, open, failures);
     var nowIso = env.nowIso();
     var row = env.proposalRow(job, { kind: 'report', status: 'pending', payload: report.payload, validation: { passed: report.complete, issues: [], warnings: report.warnings }, warnings: report.warnings, summary_de: report.summary_de }, nowIso);
     env.appendProposal(row);
@@ -730,18 +810,30 @@ var ResearchCore = (function () {
   }
 
   /**
+   * German reason of a question job that did not finish, from its Error code (only reviewed reasons reach the screen, never raw codes).
+   * @param {any} job @returns {string}
+   */
+  function jobReason(job) {
+    var code = str(job && job.Error).trim().split(':')[0].trim();
+    var de = /** @type {Record<string, string>} */ (JOB_ERR_DE)[code];
+    return de || 'Grund im Job-Protokoll';
+  }
+
+  /**
    * German run report (Kind report, read-only, RES-11): one line per question, counts, warnings. `complete` = every question job finished.
    * @param {string} runId @param {any[]} results decoded question results @param {number} total question jobs seen @param {number} open question jobs not done
+   * @param {Array<{q:string, reason:string}>=} failures question jobs that ended without a result (D179: the report names the reason)
    * @returns {{complete:boolean, payload:any, warnings:any[], summary_de:string}}
    */
-  function buildReport(runId, results, total, open) {
+  function buildReport(runId, results, total, open, failures) {
     var complete = total > 0 && open === 0;
+    var fails = (failures || []).filter(function (/** @type {any} */ f) { return f && f.q; });
     var proposals = results.filter(function (r) { return r.c === 'proposal'; }).length;
     var watch = results.filter(function (r) { return r.c === 'watch'; }).length;
     var sum = function (/** @type {string} */ k) { return results.reduce(function (/** @type {number} */ n, r) { return n + (Number(r[k]) || 0); }, 0); };
     var ct = sum('ct'), cd = sum('cd');
     /** @type {any[]} */ var warnings = [];
-    if (!complete) warnings.push({ code: 'run_incomplete', severity: 'blocker', msg: open + ' of ' + total + ' question jobs not done', text_de: open + ' von ' + total + ' Fragen sind nicht abgeschlossen: Suchfenster bleibt unverändert, Lauf später wiederholen.' });
+    if (!complete) warnings.push({ code: 'run_incomplete', severity: 'blocker', msg: open + ' of ' + total + ' question jobs not done', text_de: open + ' von ' + total + ' Fragen sind nicht abgeschlossen' + (fails.length ? ' (' + fails.map(function (/** @type {any} */ f) { return f.q + ' – ' + f.reason; }).join('; ') + ')' : '') + ': Suchfenster bleibt unverändert, Lauf später wiederholen.' }); // D179: the reason of the failing question reaches the screen
     if (results.some(function (r) { return r.lq; }) || (ct > 0 && cd * 100 / ct > LOW_QUALITY_PCT)) warnings.push({ code: 'low_quality', severity: 'blocker', msg: cd + ' of ' + ct + ' claims dropped', text_de: 'Viele Aussagen wurden verworfen (Quelle nicht belegt): Suchfenster bleibt unverändert, Lauf mit dem Fallback-Modell wiederholen.' });
     var cappedQ = results.filter(function (r) { return r.cap; }).map(function (r) { return str(r.q); });
     if (cappedQ.length) warnings.push({ code: 'capped', severity: 'hint', msg: 'cap reached: ' + cappedQ.join(', '), text_de: 'Obergrenze erreicht bei: ' + cappedQ.join(', ') + ' (mehr als ' + RETMAX + ' Treffer in PubMed oder Europe PMC bzw. mehr Studien als gesichtet werden). Nicht alle Treffer wurden gesichtet (Teilbericht); Suchfenster bleibt unverändert: Search_String dieser Frage enger fassen (zusätzliche Begriffe, Studientyp) und neu starten.' });
@@ -751,9 +843,13 @@ var ResearchCore = (function () {
       var label = r.c === 'proposal' ? 'Änderungsvorschlag' : r.c === 'watch' ? 'beobachten' : 'keine Änderung nötig';
       return str(r.q) + ': ' + (Number(r.f) || 0) + ' neue Treffer gesichtet, ' + (Number(r.s) || 0) + ' eingeschlossen, ' + label + (r.sum ? ' (' + str(r.sum) + ')' : '');
     });
-    var head = proposals ? 'Evidenz-Review ' + runId + ': ' + proposals + ' Änderungsvorschlag/-vorschläge, bitte prüfen.' : 'Evidenz-Review ' + runId + ': keine Änderung nötig.';
+    var failLines = fails.map(function (/** @type {any} */ f) { return f.q + ': nicht abgeschlossen – ' + f.reason + '.'; });
+    // "keine Änderung nötig" is only true when at least one question was actually evaluated (D179)
+    var head = proposals ? 'Evidenz-Review ' + runId + ': ' + proposals + ' Änderungsvorschlag/-vorschläge, bitte prüfen.'
+      : results.length ? 'Evidenz-Review ' + runId + ': keine Änderung nötig.'
+        : 'Evidenz-Review ' + runId + ': keine Frage ausgewertet, kein Ergebnis.';
     var summary = head + (watch ? ' ' + watch + ' Thema/Themen zur Beobachtung.' : '') + (complete ? '' : ' UNVOLLSTÄNDIG: ' + open + ' von ' + total + ' Fragen offen.');
-    return { complete: complete, payload: { schemaV: SCHEMA_V, reportType: 'research', runId: runId, lines_de: lines, counts: { questions: total, done: results.length, proposals: proposals, watch: watch, screened: sum('s') + sum('x'), included: sum('s'), claims: ct, claimsDropped: cd, droppedUnverified: sum('du'), droppedRetracted: sum('dr'), cappedQueries: cappedQ } }, warnings: warnings, summary_de: summary };
+    return { complete: complete, payload: { schemaV: SCHEMA_V, reportType: 'research', runId: runId, lines_de: lines.concat(failLines), highlights: lines.concat(failLines), counts: { questions: total, done: results.length, proposals: proposals, watch: watch, screened: sum('s') + sum('x'), included: sum('s'), claims: ct, claimsDropped: cd, droppedUnverified: sum('du'), droppedRetracted: sum('dr'), cappedQueries: cappedQ } }, warnings: warnings, summary_de: summary };
   }
 
   return {
