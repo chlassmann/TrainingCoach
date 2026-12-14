@@ -2,12 +2,14 @@
 'use strict';
 /**
  * Drive-CSV import adapter (Health Sync -> BodyMetrics via Api_batchWriteImpl_).
- * Skips non-importable folders early so Drive scans and CSV reads stay fast.
+ * Updates in small chunks with a safe execution budget so runs do not hit the
+ * Google Apps Script execution timeout.
  */
 var API_DRIVE_IMPORT_PROP = 'HEALTHSYNC_DRIVE_FOLDER_ID';
 var API_DRIVE_IMPORT_FN = 'ApiDriveImport_run_';
 var API_DRIVE_IMPORT_LOOKBACK_DAYS = 2;
-var API_DRIVE_IMPORT_OPS_PER_BATCH = 3;
+var API_DRIVE_IMPORT_OPS_PER_BATCH = 2;
+var API_DRIVE_IMPORT_BUDGET_MS = 180000; // 3 min safety budget well below 6 min Apps Script limit
 
 function ApiDriveImport_folderId_() {
   var id = String(PropertiesService.getScriptProperties().getProperty(API_DRIVE_IMPORT_PROP) || '').trim();
@@ -48,11 +50,19 @@ function ApiDriveImport_collectFiles_(rootId, daysBack, nowMs) {
   return { files: files, folders: folders };
 }
 
-function ApiDriveImport_writeOpsChunked_(ops, logName) {
+function ApiDriveImport_writeOpsChunked_(ops, logName, startMs, budgetMs) {
   var results = [];
-  var batchSize = (typeof API_DRIVE_IMPORT_OPS_PER_BATCH !== 'undefined' && API_DRIVE_IMPORT_OPS_PER_BATCH > 0) ? API_DRIVE_IMPORT_OPS_PER_BATCH : 3;
+  var batchSize = (typeof API_DRIVE_IMPORT_OPS_PER_BATCH !== 'undefined' && API_DRIVE_IMPORT_OPS_PER_BATCH > 0) ? API_DRIVE_IMPORT_OPS_PER_BATCH : 2;
+  var tStart = typeof startMs === 'number' ? startMs : Date.now();
+  var maxMs = typeof budgetMs === 'number' && budgetMs > 0 ? budgetMs : API_DRIVE_IMPORT_BUDGET_MS;
+
   for (var i = 0; i < ops.length; i += batchSize) {
-    var chunk = ops.slice(i, i + API_DRIVE_IMPORT_OPS_PER_BATCH);
+    if (i > 0 && (Date.now() - tStart) >= maxMs) {
+      ops.slice(i).forEach(function (o) { results.push({ opId: o.opId, status: 'deferred' }); });
+      Api_log_('WARN', logName, 'chunk budget reached, remaining ops deferred', { completedOps: results.filter(function (r) { return r.status !== 'deferred'; }).length, totalOps: ops.length });
+      break;
+    }
+    var chunk = ops.slice(i, i + batchSize);
     try {
       var env = Api_batchWriteImpl_(chunk);
       var rs = (env && env.data && env.data.results) || [];
@@ -83,7 +93,7 @@ function ApiDriveImport_run_(daysBack) {
     var todayIso = ApiJobs_todayIso_();
     var col = DriveImportCore.collect(scanned.files);
     var ops = DriveImportCore.buildOps(col.days, col.fileIdsByIso, Rules.weekOf, todayIso);
-    var results = ApiDriveImport_writeOpsChunked_(ops, 'driveImport');
+    var results = ApiDriveImport_writeOpsChunked_(ops, 'driveImport', t0, API_DRIVE_IMPORT_BUDGET_MS);
     var summary = {
       files: scanned.files.length,
       folders: scanned.folders,
@@ -142,7 +152,7 @@ function api_healthSyncDays(days) {
     });
 
     var ops = DriveImportCore.buildOps(daysSel, idsSel, Rules.weekOf, todayIso, isos);
-    var results = ApiDriveImport_writeOpsChunked_(ops, 'healthSyncDays');
+    var results = ApiDriveImport_writeOpsChunked_(ops, 'healthSyncDays', t0, API_DRIVE_IMPORT_BUDGET_MS);
     Api_log_('INFO', 'healthSyncDays', 'manual sync: ' + isos.length + ' Tage angefragt, ' + found + ' mit Daten, ' + ops.length + ' ops (' + results.map(function (r) { return r.status; }).join(',') + ')', {
       ms: Date.now() - t0,
       skippedFolders: col.skippedFolders
