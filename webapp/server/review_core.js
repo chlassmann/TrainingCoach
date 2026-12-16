@@ -365,9 +365,19 @@ var ReviewCore = (function () {
     if (Object.keys(anchors).length && !Object.keys(e1).length) missing.push('anchor sets in the last 4 weeks');
     var bsup = {};
     d.body.forEach(function (/** @type {any} */ r) { if (r.Supersedes_ID) /** @type {any} */ (bsup)[String(r.Supersedes_ID)] = true; });
-    var body = d.body.filter(function (/** @type {any} */ r) { return !/** @type {any} */ (bsup)[String(r.Metric_ID)]; })
-      .sort(function (/** @type {any} */ a, /** @type {any} */ b) { return String(a.Week_Start) < String(b.Week_Start) ? -1 : String(a.Week_Start) > String(b.Week_Start) ? 1 : 0; })
-      .slice(-4).map(function (/** @type {any} */ r) { return { week: String(r.Week_Start).slice(0, 10), weight_mean_kg: numOrNull(r.Weight_Mean_Kg), waist_cm: numOrNull(r.Waist_cm), arm_cm: numOrNull(r.Arm_cm), thigh_cm: numOrNull(r.Thigh_cm), kcal_avg: numOrNull(r.Kcal_Avg), protein_g_avg: numOrNull(r.Protein_g_Avg) }; });
+    // flat per-day rows: aggregate per Week_Start (last 4 weeks; means over the day rows, circumferences = last value)
+    var liveBody = d.body.filter(function (/** @type {any} */ r) { return !/** @type {any} */ (bsup)[String(r.Metric_ID)]; })
+      .sort(function (/** @type {any} */ a, /** @type {any} */ b) { var wa = String(a.Week_Start) + '|' + String(a.Date), wb = String(b.Week_Start) + '|' + String(b.Date); return wa < wb ? -1 : wa > wb ? 1 : 0; });
+    /** @type {Record<string, any[]>} */ var byWeek = {};
+    liveBody.forEach(function (/** @type {any} */ r) { var w = String(r.Week_Start || ''); (byWeek[w] = byWeek[w] || []).push(r); });
+    var body = Object.keys(byWeek).sort().slice(-4).map(function (/** @type {string} */ w) {
+      var rows = byWeek[w];
+      /** @param {string} c @returns {number|null} mean over the rows with a value */
+      var meanCol = function (c) { var v = rows.map(function (r) { return numOrNull(r[c]); }).filter(function (x) { return x !== null; }); return v.length ? Math.round(v.reduce(function (a, b) { return a + b; }, 0) / v.length * 100) / 100 : null; };
+      /** @param {string} c @returns {number|null} last non-null value */
+      var lastCol = function (c) { for (var i = rows.length - 1; i >= 0; i--) { var v = numOrNull(rows[i][c]); if (v !== null) return v; } return null; };
+      return { week: w.slice(0, 10), weight_mean_kg: meanCol('Weight_Kg'), waist_cm: lastCol('Waist_cm'), arm_cm: lastCol('Arm_cm'), thigh_cm: lastCol('Thigh_cm'), kcal_avg: meanCol('Kcal'), protein_g_avg: meanCol('Protein_g') };
+    });
     if (!body.length) missing.push('BodyMetrics rows');
     var rsup = {};
     d.readiness.forEach(function (/** @type {any} */ r) { if (r.Supersedes_ID) /** @type {any} */ (rsup)[String(r.Supersedes_ID)] = true; });

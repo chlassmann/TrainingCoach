@@ -56,7 +56,7 @@ function ApiResearch_evidenceRows_(ss) {
 /** One GET; status 0 = network failure (the core treats every non-200 as transient / failed step). */
 function ApiResearch_fetchText_(url) {
   try {
-    var r = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true, followRedirects: true });
+    var r = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true, followRedirects: true, timeout: 30000 }); // 30 s: a hanging endpoint must not eat the whole job deadline
     return { status: r.getResponseCode(), body: r.getContentText() };
   } catch (e) { return { status: 0, body: '' }; }
 }
@@ -65,7 +65,7 @@ function ApiResearch_fetchText_(url) {
 function ApiResearch_fetchAll_(urls) {
   var out = [];
   for (var i = 0; i < urls.length; i += API_RESEARCH_FETCH_ALL_MAX) {
-    var batch = urls.slice(i, i + API_RESEARCH_FETCH_ALL_MAX).map(function (u) { return { url: u, method: 'get', muteHttpExceptions: true, followRedirects: true }; });
+    var batch = urls.slice(i, i + API_RESEARCH_FETCH_ALL_MAX).map(function (u) { return { url: u, method: 'get', muteHttpExceptions: true, followRedirects: true, timeout: 30000 }; });
     try {
       UrlFetchApp.fetchAll(batch).forEach(function (r) { out.push({ status: r.getResponseCode(), body: r.getContentText() }); });
     } catch (e) { batch.forEach(function () { out.push({ status: 0, body: '' }); }); }

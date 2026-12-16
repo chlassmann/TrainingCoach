@@ -30,6 +30,23 @@ const cat = {
 /** @param {any} o */
 const ids = (o) => P.filterExercises(cat, o).map((x) => x.exerciseId);
 
+test('musclesOf: swap alternatives share a PRIMARY muscle group with the replaced exercise; others are hidden, empty result keeps the list', () => {
+  const c = { sessionTypes: [{ key: 'push' }], exercises: [
+    { exerciseId: 'EX_bench', name: 'Bankdrücken', sessionTypes: ['push'], primaryMuscles: ['Chest'], secondaryMuscles: ['Triceps'] },
+    { exerciseId: 'EX_incline_db', name: 'Schrägbank KH', sessionTypes: ['push'], primaryMuscles: ['Chest'], secondaryMuscles: [] },
+    { exerciseId: 'EX_pushdown', name: 'Trizeps Pushdown', sessionTypes: ['push'], primaryMuscles: ['Triceps'], secondaryMuscles: [] },
+    { exerciseId: 'EX_squat', name: 'Kniebeuge', sessionTypes: ['push'], primaryMuscles: ['Quads'], secondaryMuscles: [] }
+  ] };
+  const alt = P.filterExercises(c, { type: 'push', musclesOf: 'EX_bench' }).map((x) => x.exerciseId);
+  assert.deepStrictEqual(alt.sort(), ['EX_incline_db'], 'only same primary group (Chest); Triceps-only and Quads hidden');
+  // no overlap -> filter dropped, never an empty dead end
+  const none = P.filterExercises(c, { type: 'push', musclesOf: 'EX_squat' }).map((x) => x.exerciseId);
+  assert.ok(none.includes('EX_bench') && none.includes('EX_squat'), 'squat alone in Quads: unfiltered list stays');
+  // unknown ref id -> unfiltered
+  assert.strictEqual(P.filterExercises(c, { type: 'push', musclesOf: 'EX_nope' }).length, 4);
+});
+
+
 // ---------- E-9 Wave 2: device picker helpers (gym device pages in screens.js reuse these) ----------
 
 const DEVS = [

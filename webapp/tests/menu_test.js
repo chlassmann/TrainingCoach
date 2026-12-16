@@ -183,7 +183,7 @@ function harness(data, noUiSelection) {
 /** @returns {Record<string, any[][]>} seed shaped like the live tabs (Status 'finished', weekly BodyMetrics rows, as in migration/out) */
 const seed = () => ({
   Sessions: [['Session_ID', 'Date', 'Week_Start', 'Status'], ['a', '2026-10-30', '2026-10-30', 'finished'], ['b', '2026-10-31', '2026-10-30', 'finished'], ['c', '2026-11-01', '2026-10-30', 'open'], ['d', '2026-11-06', '2026-11-06', 'finished']],
-  BodyMetrics: [['Metric_ID', 'Date', 'Week_Start', 'Weight_Mean_Kg', 'Kcal_Avg', 'Protein_g_Avg', 'Supersedes_ID'], ['m1', '2026-10-22', '2026-10-23', 70, 3000, 140, ''], ['m2', '2026-10-29', '2026-10-30', 70.2, 3000, 150, ''], ['m3', '2026-10-29', '2026-10-30', 70.35, 2950, 151, 'm2']],
+  BodyMetrics: [['Metric_ID', 'Date', 'Week_Start', 'Weight_Kg', 'Kcal', 'Protein_g', 'Supersedes_ID'], ['m1', '2026-10-22', '2026-10-23', 70, 3000, 140, ''], ['m2', '2026-10-29', '2026-10-30', 70.2, 3000, 150, ''], ['m3', '2026-10-29', '2026-10-30', 70.35, 2950, 151, 'm2']],
   Config: [['Key', 'Value', 'Type', 'Description', 'Updated_At', 'Rev'], ['llm_budget_eur', 30, 'num', '', '', 1], ['target.kcal', 3000, 'num', 'x', '2026-11-01', 4], ['dash.sessions_target', 5, 'int', '', '', 1], ['dash.gain_min_pct', 0.25, 'num', '', '', 1], ['dash.gain_max_pct', 0.5, 'num', '', '', 1], ['dash.tolerance_pct', 10, 'num', '', '', 1], ['target.protein_min_g', 110, 'int', '', '', 1], ['target.protein_max_g', 152, 'int', '', '', 1]],
   ChangeLog: [['Change_ID', 'Ts', 'Entity', 'Entity_ID', 'Action', 'Before_Json', 'After_Json', 'Source', 'Proposal_ID', 'Reason']],
 });

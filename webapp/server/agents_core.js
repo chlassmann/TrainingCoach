@@ -538,6 +538,63 @@ var AgentsCore = (function () {
     ];
   }
 
+  /** AG-12 session_assess schema: one short verdict + consequence (max 140 chars) for a session edit. */
+  var ASSESS_SCHEMA = {
+    type: 'object',
+    required: ['verdict', 'consequence_de'],
+    properties: {
+      verdict: { type: 'string', enum: ['ok', 'hint', 'warn'] },
+      consequence_de: { type: 'string', maxLength: 140 }
+    }
+  };
+  var TASK_ASSESS = 'AG-12';
+
+  /** @param {any} input {sessionId, diff, weekNote} @returns {{role:string, content:string}[]} */
+  function buildAssessMessages(input) {
+    return [
+      { role: 'system', content: 'Du bist der Coach-Assessor des Trainingscoach. Der Nutzer hat mitten in einer Trainingseinheit etwas geändert (Übung getauscht/hinzugefügt, Satz entfernt/hinzugefügt). Bewerte KURZ, ob das sinnvoll ist, und nenne die wichtigste Konsequenz. Antworte nur mit JSON nach Schema: verdict ok|hint|warn, consequence_de max 140 Zeichen, deutsch, konservativ formuliert ("kann" statt "wird"). Keine medizinische Beratung.' },
+      { role: 'user', content: 'Änderung (JSON):\n' + JSON.stringify({ sessionId: input.sessionId, diff: input.diff, weekNote: input.weekNote || '' }) }
+    ];
+  }
+
+  /** Rule-based fallback verdict when no LLM route/call is available (NO_ROUTE, budget, timeout): never fails the job. @param {string} diff @returns {{verdict:string, consequence_de:string}} */
+  function fallbackAssess(diff) {
+    return { verdict: 'hint', consequence_de: ('Änderung übernommen: ' + String(diff || '')).slice(0, 140) };
+  }
+
+  /**
+   * AG-12 session_assess executor: one small LLM call over the edit diff; on any LLM failure the rule-based
+   * fallback is used (the user always gets a short line). Result = one proposal (kind session_assess) whose
+   * Summary_DE is the verdict text the runner polls via api_getJob. Idempotent via findProposalByJob.
+   * @param {any} job @param {any} env @returns {any}
+   */
+  function executeSessionAssess(job, env) {
+    var fail = function (/** @type {string} */ code, /** @type {string} */ msg) { return { ok: false, error: code + ': ' + msg, permanent: PERMANENT.indexOf(code) >= 0 }; };
+    var params;
+    try { params = JSON.parse(String(job.Params_Json || '{}')); } catch { return fail('BAD_INPUT', 'Params_Json ist kein JSON'); }
+    var sessionId = String(params.sessionId || '');
+    if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(sessionId)) return fail('BAD_INPUT', 'sessionId ungültig.');
+    var diff = String(params.diff || '').slice(0, 300);
+    var existing = env.findProposalByJob(String(job.Job_ID));
+    if (existing) return { ok: true, resultRef: String(existing.Proposal_ID), proposalId: String(existing.Proposal_ID) };
+    var verdict = fallbackAssess(diff);
+    var llmOk = false;
+    try {
+      var call = env.llmCall({
+        task: TASK_ASSESS, messages: buildAssessMessages({ sessionId: sessionId, diff: diff, weekNote: String(params.weekNote || '') }),
+        schema: { name: 'session_assess', schema: ASSESS_SCHEMA }, jobId: String(job.Job_ID), opId: String(job.Op_ID), sync: false, maxTotalMs: 20000
+      });
+      if (call && call.ok && call.parsed) {
+        var errs = validateSchema(ASSESS_SCHEMA, call.parsed);
+        if (!errs.length) { verdict = { verdict: String(call.parsed.verdict), consequence_de: String(call.parsed.consequence_de).slice(0, 140) }; llmOk = true; }
+      }
+    } catch { /* fallback below */ }
+    var summary = (verdict.verdict === 'ok' ? 'OK: ' : verdict.verdict === 'warn' ? 'Hinweis: ' : '') + verdict.consequence_de;
+    var row = proposalRow(job, { kind: 'session_assess', payload: { sessionId: sessionId, diff: diff, verdict: verdict }, validation: { review: { state: 'done' }, llm: llmOk }, summary_de: summary }, env.nowIso());
+    env.appendProposal(row);
+    return { ok: true, resultRef: row.Proposal_ID, proposalId: row.Proposal_ID, llm: llmOk };
+  }
+
   /**
    * E-7 post_review executor: code facts first (ReviewFactsCore); empty facts -> short-circuit (no LLM call, 0 EUR, one
    * read-only report proposal "Keine Auffälligkeiten" so D141 notify still fires). Otherwise one AG-11 call over the compact
@@ -619,6 +676,7 @@ var AgentsCore = (function () {
     if (job.Type === 'research_run') return /** @type {any} */ (extApi('ResearchCore', './research_core.js')).executeJob(job, Object.assign({}, env.research, { llmCall: env.llmCall, enqueueJob: env.enqueueJob, findProposalByJob: env.findProposalByJob, appendProposal: env.appendProposal, nowIso: env.nowIso, proposalRow: proposalRow, validateSchema: validateSchema, nowMs: env.nowMs || Date.now, deadlineAt: deadlineAt }), PERMANENT); // MIG-42, D181: nowMs/deadlineAt let the question step cut itself into slices
     if (job.Type === 'log_parse') return /** @type {any} */ (extApi('LogparseCore', './logparse_core.js')).executeJob(job, Object.assign({}, env.logparse, { llmCall: env.llmCall, findProposalByJob: env.findProposalByJob, appendProposal: env.appendProposal, nowIso: env.nowIso, proposalRow: proposalRow, validateSchema: validateSchema }), PERMANENT); // MIG-42 AG-08
     if (job.Type === 'post_review') return executePostReview(job, env); // E-7 D133/D134
+    if (job.Type === 'session_assess') return executeSessionAssess(job, env); // AG-12: short verdict for a session edit (swap/add/delete), rule-based fallback
     if (job.Type !== 'daily_plan' && job.Type !== 'horizon_update' && job.Type !== 'weekly_review') return fail('NOT_IMPLEMENTED', 'Job-Typ ' + job.Type + ' ist in MIG-41 nicht vorgesehen.');
     /** D151: alias proposals are once-only by Proposal_ID, so (re-)appending them here is idempotent on every retry. */
     var ensureAliases = function (/** @type {any} */ planRow, /** @type {any} */ map) {
@@ -739,7 +797,7 @@ var AgentsCore = (function () {
   return {
     TASK_DAILY: TASK_DAILY, PROMPT_ID: PROMPT_ID, PROMPT_VERSION: PROMPT_VERSION, SCHEMA_V: SCHEMA_V, DAILY_SCHEMA: DAILY_SCHEMA, HORIZON_SCHEMA: HORIZON_SCHEMA, MAX_REPAIRS: MAX_REPAIRS, PERMANENT: PERMANENT, JOB_DEADLINE_MS: JOB_DEADLINE_MS, deadlineCall: deadlineCall,
     buildExerciseMap: buildExerciseMap, assembleDailyInput: assembleDailyInput, buildDailyMessages: buildDailyMessages, toDraft: toDraft, validateDraft: validateDraft, labelDe: labelDe,
-    parseGate: parseGate, POST_REVIEW_SCHEMA: POST_REVIEW_SCHEMA, buildPostReviewMessages: buildPostReviewMessages, executePostReview: executePostReview, gateBlocked: gateBlocked, runDailyPlan: runDailyPlan, runPlanner: runPlanner, assembleHorizonInput: assembleHorizonInput, buildHorizonMessages: buildHorizonMessages, validateHorizon: validateHorizon, proposalIdFor: proposalIdFor, proposalRow: proposalRow, aliasProposalsFromWarnings: aliasProposalsFromWarnings, executeJob: executeJob, tick: tick
+    parseGate: parseGate, POST_REVIEW_SCHEMA: POST_REVIEW_SCHEMA, buildPostReviewMessages: buildPostReviewMessages, executePostReview: executePostReview, executeSessionAssess: executeSessionAssess, ASSESS_SCHEMA: ASSESS_SCHEMA, fallbackAssess: fallbackAssess, gateBlocked: gateBlocked, runDailyPlan: runDailyPlan, runPlanner: runPlanner, assembleHorizonInput: assembleHorizonInput, buildHorizonMessages: buildHorizonMessages, validateHorizon: validateHorizon, proposalIdFor: proposalIdFor, proposalRow: proposalRow, aliasProposalsFromWarnings: aliasProposalsFromWarnings, executeJob: executeJob, tick: tick
   };
 })();
 

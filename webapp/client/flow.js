@@ -355,11 +355,11 @@ var TcFlow = (function () {
     /** @type {Record<string,any>} */ var nlBars = {};
     var nlCssDone = false;
     var NL_CSS = '.flownl-sheet{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:60}' + /* z-index above the tab bar (50): the Absenden row must stay tappable, not hide behind the nav */
-      '.flownl-sheet .in{background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto;display:flex;flex-direction:column}' +
+      '.flownl-sheet .in{background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;padding-bottom:calc(14px + env(safe-area-inset-bottom, 0px));max-height:92%;overflow-y:auto;display:flex;flex-direction:column}' +
       '.flownl-sheet .row{display:flex;align-items:center;gap:8px}.flownl-sheet .sp{flex:1}.flownl-sheet h2{margin:0}' +
       '.flownl-sheet textarea{width:100%;min-height:72px;max-height:34vh;font:inherit;padding:8px 10px;border:1.5px solid var(--ctl-border);border-radius:10px;background:var(--field-bg);color:var(--ink);margin:8px 0;flex:0 1 auto;resize:vertical}' +
       '.flownl-sheet .nlstatus{margin:2px 0 0;min-height:1.2em}.flownl-sheet .nlstatus.err{color:var(--red);font-weight:600}' +
-      '.flownl-sheet .acts{display:flex;gap:8px;margin-top:8px;position:sticky;bottom:-14px;background:var(--card);padding:8px 0 14px}.flownl-sheet .acts button{flex:1;min-height:var(--tc-btn-min)}' +
+      '.flownl-sheet .acts{display:flex;gap:8px;margin-top:8px;position:sticky;bottom:0;background:var(--card);padding:8px 0 6px}.flownl-sheet .acts button{flex:1;min-height:var(--tc-btn-min)}' +
       '.flownl-sheet .ok{background:var(--plate);color:var(--plate-ink);border:2px solid var(--ink);font-weight:700}' +
       '.flownl-sheet .badge{font-size:12px;font-weight:700;border-radius:6px;padding:2px 8px;background:var(--amber-bg);color:var(--amber);border:1px solid var(--amber)}' +
       '.flownl-sheet .nlrow{margin:8px 0 4px}.flownl-sheet ol.plist{margin:8px 0;padding-left:22px}' +

@@ -1507,8 +1507,8 @@ var TcScreens = (function () {
         E.msg = 'Recherche gestartet (Job ' + jobId + ') …'; render();
         try { Promise.resolve(ctx.call('api_processJobs')).catch(function () { /* the time trigger is the safety net */ }); } catch { /* ditto */ }
         var tries = 0;
-        while (tries++ < 40) {
-          await new Promise(function (r) { setTimeout(r, 3000); });
+        while (tries++ < 60) { // 60 x 5 s = 5 min: a sliced research run (D181) needs several job attempts; the time trigger stays the safety net
+          await new Promise(function (r) { setTimeout(r, 5000); });
           var r = await ctx.call('api_getJob', jobId);
           var job = r && r.ok && r.data && r.data.job;
           if (!job) continue;
@@ -1525,7 +1525,7 @@ var TcScreens = (function () {
           E.msg = 'Recherche läuft … (Job ' + jobId + ', Versuch ' + (job.attempts || 0) + ' von 3)'; render();
         }
         E.researchBusy = false;
-        E.msg = 'Recherche läuft noch — das Ergebnis erscheint als Vorschlag in der Woche.';
+        E.msg = 'Recherche läuft noch — das Ergebnis erscheint als Vorschlag in der Woche (der Zeit-Trigger führt sie auch ohne diese Seite zu Ende).';
         render();
       })().catch(function () { E.researchBusy = false; E.msg = 'Keine Verbindung — später erneut.'; render(); });
     }

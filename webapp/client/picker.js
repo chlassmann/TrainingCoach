@@ -38,7 +38,10 @@ var TcPicker = (function () {
     return (mapOf(undefined, 'weekdaySplit') || {})[d] || '';
   }
   /**
-   * @param {any} c catalogue @param {{type?:string, gym?:string, all?:boolean, q?:string}} o
+   * @param {any} c catalogue @param {{type?:string, gym?:string, all?:boolean, q?:string, musclesOf?:string}} o
+   *   musclesOf = exerciseId whose PRIMARY muscle groups the listed alternatives must share (swap filter, coach rule:
+   *   an alternative trains the same main movers). Exercises with other primary groups are hidden; when that would
+   *   leave nothing, the filter is dropped (never a dead end).
    * @returns {Array<{exerciseId:string, name:string, missing:boolean, device:string}>} exercises to show (missing = not available at the gym, only listed under "alle"; device = D170 label of the gym's fitting manufacturer device, '' when none)
    */
   function filterExercises(c, o) {
@@ -48,18 +51,33 @@ var TcPicker = (function () {
     var known = (c.sessionTypes || []).some(function (/** @type {any} */ t) { return t && t.key === tk; });
     if (!known) tk = '';
     var toks = String(o.q || '').toLowerCase().split(/\s+/).filter(Boolean);
-    return c.exercises.filter(function (/** @type {any} */ e) {
+    /** @param {any} e @returns {boolean} */
+    var base = function (e) {
       if (!o.all) {
         if (tk && (e.sessionTypes || []).indexOf(tk) < 0) return false;
         if (gym && e.availableAt && e.availableAt[gym] === false) return false;
       }
       var hay = (String(e.name) + ' ' + String(e.exerciseId).replace(/^EX_/, '').replace(/_/g, ' ')).toLowerCase();
       return toks.every(function (t) { return hay.indexOf(t) >= 0; });
-    }).map(function (/** @type {any} */ e) { return { exerciseId: String(e.exerciseId), name: String(e.name), missing: !!(gym && e.availableAt && e.availableAt[gym] === false), device: (gym && e.deviceAt && e.deviceAt[gym]) || '' }; });
+    };
+    var list = c.exercises.filter(base);
+    var refId = String(o.musclesOf || '');
+    if (refId) {
+      var ref = c.exercises.filter(function (/** @type {any} */ e) { return String(e.exerciseId) === refId; })[0];
+      var prim = ref && Array.isArray(ref.primaryMuscles) ? ref.primaryMuscles.map(function (/** @type {any} */ m) { return String(m).toLowerCase(); }) : [];
+      if (prim.length) {
+        var same = list.filter(function (/** @type {any} */ e) {
+          if (String(e.exerciseId) === refId) return false; // the replaced exercise itself is no alternative
+          var pm = Array.isArray(e.primaryMuscles) ? e.primaryMuscles : [];
+          return pm.some(function (/** @type {any} */ m) { return prim.indexOf(String(m).toLowerCase()) >= 0; });
+        });
+        if (same.length) list = same; // empty -> keep the unfiltered list (no dead end)
+      }
+    }
+    return list.map(function (/** @type {any} */ e) { return { exerciseId: String(e.exerciseId), name: String(e.name), missing: !!(gym && e.availableAt && e.availableAt[gym] === false), device: (gym && e.deviceAt && e.deviceAt[gym]) || '' }; });
   }
   /**
-   * Dropdown model of the exercise picker: a placeholder, then the filtered exercises (value = exerciseId, label marks a missing gym).
-   * @param {any} c catalogue @param {{type?:string, gym?:string, all?:boolean, q?:string}} o @returns {{options:Array<{value:string,label:string}>}}
+   * Dropdown model of the exercise picker (type + gym + optional musclesOf muscle filter).
    */
   function selectModel(c, o) {
     var opts = [{ value: '', label: 'Übung wählen …' }];
@@ -155,7 +173,7 @@ var TcPicker = (function () {
       clear(selBox);
       var c = o.catalog();
       if (!c) { var er = error(); selBox.appendChild(h('p', { style: 'color:' + (er ? 'var(--bad)' : 'var(--mu)') + ';font-size:14px;margin:4px 0;' }, er ? 'Übungsliste nicht geladen: ' + er + '. „Andere …“ für Freitext.' : 'Übungsliste wird geladen … „Andere …“ geht auch ohne.')); return; }
-      var m = selectModel(c, { type: o.type(), gym: o.gym(), all: st.all });
+      var m = selectModel(c, { type: o.type(), gym: o.gym(), all: st.all, musclesOf: typeof o.musclesOf === 'function' ? o.musclesOf() : '' });
       var sel = h('select', { class: 'tcp-select', 'aria-label': 'Übung wählen', style: SEL, onchange: function (/** @type {any} */ ev) {
         var id = String(ev && ev.target ? ev.target.value : ''); if (!id) return;
         var ex = (c.exercises || []).filter(function (/** @type {any} */ e) { return String(e.exerciseId) === id; })[0];

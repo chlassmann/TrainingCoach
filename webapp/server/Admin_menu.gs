@@ -103,10 +103,11 @@ function menuDashboard_() {
   var superseded = {};
   metrics.forEach(function (o) { if (o.Supersedes_ID) superseded[String(o.Supersedes_ID)] = true; });
   var live = metrics.filter(function (o) { return !superseded[String(o.Metric_ID)]; });
-  var pick = function (ws) { var m = live.filter(function (o) { return weekOfRow(o) === ws; }); return m.length ? m[m.length - 1] : null; };
-  var cur = pick(wk.weekStart), prev = pick(wk.prevWeekStart);
-  var num = function (o, k) { return o ? MenuCore.parseNum(o[k]) : null; };
-  var rows = MenuCore.dashboardRows({ sessionsDone: sessions.length, weightMean: num(cur, 'Weight_Mean_Kg'), prevWeightMean: num(prev, 'Weight_Mean_Kg'), kcal: num(cur, 'Kcal_Avg'), protein: num(cur, 'Protein_g_Avg'), cfg: cfg });
+  // flat per-day rows: last row per date wins; week aggregates are computed from the day rows
+  var byWeekDay = {};
+  live.forEach(function (o) { var w = weekOfRow(o); var d = ''; try { d = Menu_iso_(ss, o.Date); } catch (e) { return; } if (!w || !d) return; byWeekDay[w + '|' + d] = o; });
+  var weekMean = function (ws, col) { var vals = Object.keys(byWeekDay).filter(function (k) { return k.indexOf(ws + '|') === 0; }).map(function (k) { return MenuCore.parseNum(byWeekDay[k][col]); }).filter(function (x) { return x !== null; }); return vals.length ? vals.reduce(function (a, b) { return a + b; }, 0) / vals.length : null; }; // full precision: the dashboard formats/rounds itself
+  var rows = MenuCore.dashboardRows({ sessionsDone: sessions.length, weightMean: weekMean(wk.weekStart, 'Weight_Kg'), prevWeightMean: weekMean(wk.prevWeekStart, 'Weight_Kg'), kcal: weekMean(wk.weekStart, 'Kcal'), protein: weekMean(wk.weekStart, 'Protein_g'), cfg: cfg });
   var out = [['Wochenstatus: Trainingswoche ab ' + wk.weekStart + ' (Fr–Do)', '', '', '', '', ''], ['Kennzahl', 'Soll', 'Ist', 'Abweichung', 'Status', 'Datenbasis']]
     .concat(rows.map(function (r) { return [r.metric, r.target, r.actual, r.deviation, r.statusText, r.basis]; }));
   var sh = ss.getSheetByName(MENU_DASH_TAB) || ss.insertSheet(MENU_DASH_TAB);

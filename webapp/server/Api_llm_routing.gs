@@ -3,7 +3,7 @@
 // Shares the Apps Script global scope with Api.gs / Api_llm.gs / Api_jobs.gs / Api_settings.gs. All helpers start with ApiLlmR_.
 
 var API_LLMR_MODEL_CACHE_S = 600; // 10 min
-var API_LLMR_KNOWN_TASKS = ['AG-01', 'AG-02', 'AG-03', 'AG-04', 'AG-05-screen', 'AG-05-synth', 'AG-06', 'AG-08', 'AG-09', 'AG-10', 'AG-11'];
+var API_LLMR_KNOWN_TASKS = ['AG-01', 'AG-02', 'AG-03', 'AG-04', 'AG-05-screen', 'AG-05-synth', 'AG-06', 'AG-08', 'AG-09', 'AG-10', 'AG-11', 'AG-12'];
 /** German function name per Task_Key (docs/webapp/04-agents.md B.2 + E-2.2 AG-10): the editor shows these instead of the tech ids. */
 var API_LLMR_TASK_LABELS = {
   'AG-01': 'Chat-Assistent',
@@ -16,7 +16,8 @@ var API_LLMR_TASK_LABELS = {
   'AG-08': 'Log-Eingabe parsen',
   'AG-09': 'Screenshot auslesen',
   'AG-10': 'Anweisung (NL)',
-  'AG-11': 'Nachbetrachtung'
+  'AG-11': 'Nachbetrachtung',
+  'AG-12': 'Session-Bewertung (kurz)'
 };
 
 /** provider slug -> script-property names. @param {string} provider @returns {{name:string, keyProp:string, baseProp:string}|null} */
