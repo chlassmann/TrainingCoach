@@ -147,6 +147,7 @@ test('P19 startRows: exactly 16 x 2, missing web app URL / tab = grey text, no f
 function loadGs(stubs) {
   const ctx = vm.createContext({ console, ...stubs });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/menu_core.js'), 'utf8').replace(/if \(typeof module[\s\S]*$/, ''), ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/screens_core.js'), 'utf8').replace(/if \(typeof module[\s\S]*$/, ''), ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Admin_menu.gs'), 'utf8'), ctx);
   return ctx;
 }
@@ -176,6 +177,7 @@ function harness(data, noUiSelection) {
     SpreadsheetApp: { getUi: () => ui, getActive: () => (noUiSelection ? null : ss), openById: () => ss }, PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'WEBAPP_URL' ? 'https://script.google.com/macros/s/X/exec' : null) }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) }, Utilities: { formatDate: () => '2026-11-12', getUuid: () => 'u1' }, Rules: { isoDateCell: (/** @type {any} */ v) => { if (!/^\d{4}-\d\d-\d\d$/.test(String(v))) throw new Error('not an ISO date'); return String(v); }, weekOf: (/** @type {any} */ v) => require('../rules/volumeWeek.js').weekOf(String(v)) },
     ScriptApp: { getProjectTriggers: () => trig, newTrigger: (/** @type {string} */ fn) => ({ forSpreadsheet: () => ({ onOpen: () => ({ create: () => { trig.push({ getHandlerFunction: () => fn }); state.triggers.push(fn); } }) }) }) },
+    ApiCore: { safeText: (/** @type {any} */ v, /** @type {any} */ max) => { const t = String(v == null ? '' : v).trim().slice(0, max || 5000); return /^[=+\-@\t\r]/.test(t) ? "'" + t : t; } },
     Api_ss_: () => ss, Api_header_: (/** @type {any} */ sh) => sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], Api_sheet_: (/** @type {any} */ _ss, /** @type {string} */ n) => mkSheet(n),
     Api_append_: (/** @type {any} */ _sh, /** @type {any[][]} */ rows, /** @type {string} */ tab) => { state.appended.push(...rows); data[tab].push(...rows); }, console });
   return { ctx, state, data, setActive: (/** @type {any} */ a) => { active = a; } };
@@ -191,7 +193,7 @@ const seed = () => ({
 test('P18 wiring: onOpen builds the menu with existing handler functions; installMenuTrigger is idempotent (the live project is standalone)', () => {
   const h = harness(seed());
   vm.runInContext('onOpen()', h.ctx);
-  ['menuDashboard', 'menuSetTarget', 'menuCheckRow', 'menuClearCache'].forEach((f) => assert.ok(h.state.items.some((i) => i[1] === f), f));
+  ['menuDashboard', 'menuSetTarget', 'menuCheckRow', 'menuMigrateBodyDays', 'menuClearCache'].forEach((f) => assert.ok(h.state.items.some((i) => i[1] === f), f));
   h.state.items.forEach((i) => assert.strictEqual(vm.runInContext('typeof ' + i[1], h.ctx), 'function', i[1]));
   assert.ok(/installiert für das Sheet "Live" \(SID\)/.test(vm.runInContext('installMenuTrigger()', h.ctx)), 'names the target sheet (TEST_SS_ID could point elsewhere)');
   assert.ok(/schon installiert/.test(vm.runInContext('installMenuTrigger()', h.ctx)));
@@ -300,4 +302,39 @@ test('P19 start tab ownership: an existing "Start" tab the app did not create is
   assert.strictEqual(JSON.stringify(h.data.Start), before); assert.strictEqual(h.state.writes, w);
   const own = harness(seed()); vm.runInContext('menuStart_()', own.ctx);
   assert.strictEqual(own.data.Start[0][0], 'Training Coach'); assert.ok(/nichts geschrieben/.test(vm.runInContext('menuStart_()', own.ctx)), 'own tab: normal update path still works');
+});
+
+test('P7 migration wiring: menuMigrateBodyDays (underscore-free menu entry) expands a legacy JSON week row into flat day rows once; a second run is a no-op; cancel writes nothing', () => {
+  // intermediate state after migrateLive added the flat columns but before the data migration (both column sets present)
+  const mkLegacy = () => ({ ...seed(), BodyMetrics: [
+    ['Metric_ID', 'Date', 'Week_Start', 'Weight_Kg', 'Kcal', 'Waist_cm', 'Measure_Date', 'Weights_Json', 'Days_Json', 'Supersedes_ID', 'Source', 'Source_File_ID', 'Op_ID', 'Photo', 'Note'],
+    ['B_old', '2026-11-10', '2026-11-06', '', '', '84', '2026-11-08', '[80,null,81]', '{"2026-11-08":{"kcal":2900,"weight":81.5}}', '', 'manual', '', 'op1', '', '']] });
+  // the public wrapper must exist and be underscore-free (editor dropdown rule)
+  const h0 = harness(mkLegacy());
+  assert.strictEqual(vm.runInContext('typeof menuMigrateBodyDays', h0.ctx), 'function');
+  assert.ok(!/menuMigrateBodyDays_/.test('menuMigrateBodyDays'), 'menu entry has no trailing underscore');
+  vm.runInContext('onOpen()', h0.ctx);
+  assert.ok(h0.state.items.some((i) => i[0].includes('Tageszeilen') && i[1] === 'menuMigrateBodyDays'), 'menu item points at the public wrapper');
+  const h = harness(mkLegacy());
+  h.state.answers.push('ja');
+  const msg = /** @type {any} */ (vm.runInContext('menuMigrateBodyDays()', h.ctx)).result;
+  assert.ok(/2 Tageszeilen angehängt/.test(msg), msg);
+  const added = h.data.BodyMetrics.slice(1);
+  assert.strictEqual(added.length, 3); // legacy row + 2 migrated day rows
+  assert.strictEqual(added[1][0], 'B_mig_B_old_20261106');
+  assert.strictEqual(added[1][1], '2026-11-06');
+  assert.strictEqual(added[1][3], 80);
+  assert.strictEqual(added[1][9], 'B_old'); // Supersedes_ID
+  assert.strictEqual(added[2][1], '2026-11-08');
+  assert.strictEqual(added[2][3], 81.5); // Weight_Kg from Days_Json
+  assert.strictEqual(added[2][4], 2900); // Kcal
+  assert.strictEqual(added[2][5], 84); // circumference on the measure-date row
+  h.state.answers.push('ja');
+  const msg2 = /** @type {any} */ (vm.runInContext('menuMigrateBodyDays()', h.ctx)).result;
+  assert.ok(/Nichts zu migrieren/.test(msg2), msg2);
+  assert.strictEqual(h.data.BodyMetrics.length, 4, 'second run appended nothing (idempotent: header + legacy + 2 day rows)');
+  const h3 = harness(mkLegacy()); // fresh copy: the first harness mutated its own seed
+  h3.state.answers.push('nein');
+  const msg3 = /** @type {any} */ (vm.runInContext('menuMigrateBodyDays()', h3.ctx)).result;
+  assert.ok(/Abgebrochen/.test(msg3) && h3.data.BodyMetrics.length === 2, 'cancel writes nothing (header + legacy row only)');
 });

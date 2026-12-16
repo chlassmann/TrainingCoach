@@ -913,6 +913,35 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.ok(root.text.includes('Übung zugeordnet'), 'status message shown after assign');
   });
 
+  // ---------- P7 migration: legacy JSON week rows -> flat per-day rows ----------
+  await test('planBodyMigration: legacy Days_Json/Weights_Json week rows expand to flat day rows, idempotent, flat rows untouched', () => {
+    const legacy = [
+      { Metric_ID: 'B_old1', Week_Start: '2026-11-06', Date: '', Weights_Json: '[80,null,81]', Days_Json: '{"2026-11-08":{"kcal":2900,"weight":81.5}}', Waist_cm: 84, Measure_Date: '2026-11-08', Supersedes_ID: '', Source: 'manual', Source_File_ID: '', Op_ID: 'op1', Photo: '', Note: 'woche 1' },
+      { Metric_ID: 'B_flat1', Week_Start: '2026-11-13', Date: '2026-11-14', Weight_Kg: 82, Supersedes_ID: '' }];
+    const p = ScreensCore.planBodyMigration(legacy);
+    assert.strictEqual(p.legacy, 1);
+    assert.strictEqual(p.days, 2); // 11-06 (weight 80 from the weights array), 11-08 (Days_Json wins: weight 81.5, kcal 2900)
+    const r0 = p.appends[0];
+    assert.strictEqual(r0.Metric_ID, 'B_mig_B_old1_20261106');
+    assert.strictEqual(r0.Date, '2026-11-06');
+    assert.strictEqual(r0.Weight_Kg, 80);
+    assert.strictEqual(r0.Supersedes_ID, 'B_old1');
+    const r1 = p.appends[1];
+    assert.strictEqual(r1.Date, '2026-11-08');
+    assert.strictEqual(r1.Weight_Kg, 81.5);
+    assert.strictEqual(r1.Kcal, 2900);
+    assert.strictEqual(r1.Waist_cm, 84); // circumference lands on the measure-date row
+    assert.strictEqual(r1.Measure_Date, '2026-11-08');
+    const p2 = ScreensCore.planBodyMigration(legacy.concat(p.appends));
+    assert.strictEqual(p2.appends.length, 0);
+    assert.ok(p2.skipped >= 1);
+    // readers see the migrated week: day rows live, legacy row has no Date and is ignored by the flat-only reader
+    const w = ScreensCore.latestBodyWeeks(legacy.concat(p.appends));
+    const wk = w.filter((x) => x.weekStart === '2026-11-06')[0];
+    assert.deepStrictEqual(wk.weights, [80, null, 81.5, null, null, null, null]);
+    assert.strictEqual(wk.waist, 84);
+  });
+
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
   console.log('client_screens: all passed');
 })();
