@@ -183,8 +183,8 @@ var MenuCore = (function () {
     add('Einheiten', d.sessionsDone, st, st, '', 'Sessions: abgeschlossene Einheiten der Woche');
     var gain = d.weightMean !== null && d.prevWeightMean !== null && d.prevWeightMean > 0 ? Math.round(((d.weightMean - d.prevWeightMean) / d.prevWeightMean) * 10000) / 100 : null;
     add('Gewichtstrend pro Woche', gain, cfgNum(d.cfg, 'dash.gain_min_pct'), cfgNum(d.cfg, 'dash.gain_max_pct'), '%', 'BodyMetrics: Ø Morgengewicht dieser Woche gegen die Vorwoche');
-    add('Kalorien Ø pro Tag', d.kcal, kc, kc, 'kcal', 'BodyMetrics: Kcal_Avg der Woche');
-    add('Protein Ø pro Tag', d.protein, cfgNum(d.cfg, 'target.protein_min_g'), cfgNum(d.cfg, 'target.protein_max_g'), 'g', 'BodyMetrics: Protein_g_Avg der Woche');
+    add('Kalorien Ø pro Tag', d.kcal, kc, kc, 'kcal', 'BodyMetrics: Kcal-Mittel der Woche');
+    add('Protein Ø pro Tag', d.protein, cfgNum(d.cfg, 'target.protein_min_g'), cfgNum(d.cfg, 'target.protein_max_g'), 'g', 'BodyMetrics: Protein-Mittel der Woche');
     return rows;
   }
 

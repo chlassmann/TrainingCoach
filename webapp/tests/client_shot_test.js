@@ -313,7 +313,7 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
   const CUR = { weekStart: WS, weights: [68.4, null, 68.5, null, null, null, null], waist: 82.5, arm: null, thigh: null, kcal: 3050, protein: 142, photo: true, note: 'Morgens nüchtern' };
   await test('B1 bodyState returns prevWeighIn (last weight of previous week) for the Körper form prefill', () => {
     const ScreensCore = require('../server/screens_core.js');
-    const w = ScreensCore.latestBodyWeeks([{ Metric_ID: 'B1', Week_Start: '2026-10-30', Weights_Json: '[80,79.5,null]', Weight_Mean_Kg: '', Supersedes_ID: '' }]);
+    const w = ScreensCore.latestBodyWeeks([{ Metric_ID: 'B1_20261030', Date: '2026-10-30', Week_Start: '2026-10-30', Weight_Kg: 80, Supersedes_ID: '' }, { Metric_ID: 'B1_20261031', Date: '2026-10-31', Week_Start: '2026-10-30', Weight_Kg: 79.5, Supersedes_ID: '' }]);
     assert.strictEqual(ScreensCore.bodyState(w, WS).prevWeighIn, 79.5);
     assert.strictEqual(ScreensCore.bodyState([], WS).prevWeighIn, null);
   });

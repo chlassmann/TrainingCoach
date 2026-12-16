@@ -358,9 +358,13 @@ test('body_week via planBatch: row with BodyMetrics column count, replay is dupl
   const p1 = ApiCore.planBatch([mk('b1', {}), mk('b2', { waist: 81 }), mk('b3', { weekStart: '2026-11-07' })], st, bctx);
   assert.deepStrictEqual(p1.results.map((r) => r.status), ['acked', 'acked', 'rejected']);
   const rows = p1.appends.BodyMetrics;
-  assert.strictEqual(rows.length, 2);
+  // flat per-day rows: b1 (legacy weights) writes one row per weighed day (3), b2 merges and rewrites the same 3 days
+  assert.strictEqual(rows.length, 6);
   assert.strictEqual(rows[0].length, columns.BodyMetrics.length);
-  assert.strictEqual(rows[1][columns.BodyMetrics.indexOf('Supersedes_ID')], 'B_b1');
+  assert.strictEqual(rows[0][columns.BodyMetrics.indexOf('Date')], '2026-11-06');
+  assert.strictEqual(rows[0][columns.BodyMetrics.indexOf('Weight_Kg')], 68.4);
+  assert.strictEqual(rows[3][columns.BodyMetrics.indexOf('Supersedes_ID')], 'B_b1_20261106'); // b2's row for 2026-11-06 supersedes b1's
+  assert.strictEqual(rows[3][columns.BodyMetrics.indexOf('Waist_cm')], 81);
   applyPlan(p1, st);
   const p2 = ApiCore.planBatch([mk('b1', {})], st, bctx);
   assert.strictEqual(p2.results[0].status, 'duplicate');

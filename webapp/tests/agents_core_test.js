@@ -286,6 +286,35 @@ function env(over) {
   /** @type {any[]} */ const appended = [];
   return Object.assign({ appended, loadInput: () => input(), llmCall: gateway(GOOD), rules, findProposalByJob: () => null, appendProposal: (/** @type {any} */ r) => appended.push(r), nowIso: () => '2026-11-11T10:00:00.000Z' }, over || {});
 }
+test('executeJob: session_assess (AG-12) writes one short verdict proposal; LLM failure falls back rule-based, retry is idempotent', () => {
+
+  const job = Object.assign(queued('SA1'), { Type: 'session_assess', Params_Json: '{"sessionId":"SES1","diff":"Übung getauscht: Seitheben Maschine statt Seitheben KH"}' });
+  // LLM path
+  const e = env({ llmCall: gateway({ verdict: 'hint', consequence_de: 'Gleiche Muskelgruppe (Side Delts), Gerät egal – passt.' }) });
+  const r = AgentsCore.executeJob(job, e);
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(e.appended.length, 1);
+  assert.strictEqual(e.appended[0].Kind, 'session_assess');
+  assert.ok(/passt\./.test(e.appended[0].Summary_DE), e.appended[0].Summary_DE);
+  assert.strictEqual(r.llm, true);
+  // fallback path: gateway down -> rule-based verdict, job still ok
+  const e2 = env({ llmCall: () => ({ ok: false, code: 'NO_ROUTE' }) });
+  const r2 = AgentsCore.executeJob(job, e2);
+  assert.strictEqual(r2.ok, true);
+  assert.strictEqual(r2.llm, false);
+  assert.ok(/Änderung übernommen/.test(e2.appended[0].Summary_DE), e2.appended[0].Summary_DE);
+  // retry: existing proposal -> no second row, no LLM call
+  const e3 = env({ findProposalByJob: () => ({ Proposal_ID: 'PR_SA1' }) });
+  const r3 = AgentsCore.executeJob(job, e3);
+  assert.strictEqual(r3.ok, true);
+  assert.strictEqual(e3.appended.length, 0);
+  assert.strictEqual(e3.llmCall.calls.length, 0);
+  // bad sessionId -> permanent BAD_INPUT
+  const bad = AgentsCore.executeJob(Object.assign(queued('SA2'), { Type: 'session_assess', Params_Json: '{"sessionId":"bad id!","diff":"x"}' }), env({}));
+  assert.strictEqual(bad.ok, false);
+  assert.strictEqual(bad.permanent, true);
+});
+
 test('executeJob: daily_plan writes one pending proposal; a retry with an existing proposal makes no LLM call and no second row', () => {
   const e = env({});
   const r = AgentsCore.executeJob(Object.assign(queued('J1'), { Params_Json: '{"date":"2026-11-12"}' }), e);

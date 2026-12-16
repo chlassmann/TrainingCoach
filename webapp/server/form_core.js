@@ -128,7 +128,7 @@ var FormCore = (function () {
       var types = keys.filter(function (k) { return inTpl[k][id] || e.direct.some(function (/** @type {string} */ m) { return muscles[k][m]; }); });
       /** @type {Record<string, boolean>} */ var at = {};
       gyms.forEach(function (/** @type {any} */ g) { at[String(g.Gym_ID)] = P.availability(e, g, gymEq).ok; });
-      return { exerciseId: id, name: String(e.name || e.canon || id), sessionTypes: types, availableAt: at, deviceAt: deviceAtOf(e) };
+      return { exerciseId: id, name: String(e.name || e.canon || id), sessionTypes: types, availableAt: at, deviceAt: deviceAtOf(e), primaryMuscles: e.direct.slice(), secondaryMuscles: e.indirect.slice() };
     }).sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0; });
     /** @type {Record<string, any>} */ var byId = {};
     exercises.forEach(function (x) { byId[x.exerciseId] = x; });

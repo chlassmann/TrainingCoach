@@ -961,12 +961,13 @@ var TcScreens = (function () {
           ]));
         });
       }
-      return h('div', { role: 'dialog', 'aria-label': 'Wochenplan der Woche', style: 'position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:60;' }, [
-        h('div', { style: 'background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto;display:flex;flex-direction:column;gap:8px;' }, [
-          h('div', { style: 'display:flex;align-items:center;gap:8px;' }, [
+      // scrollable on overflow: the overlay itself scrolls as a fallback, the sheet caps at 92% and scrolls (overscroll contained, touch momentum on iOS); the header stays sticky so "Schließen" is always reachable
+      return h('div', { role: 'dialog', 'aria-label': 'Wochenplan der Woche', style: 'position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:60;overflow-y:auto;' }, [
+        h('div', { style: 'background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:92%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:flex;flex-direction:column;gap:8px;' }, [
+          h('div', { style: 'display:flex;align-items:center;gap:8px;position:sticky;top:-14px;background:var(--card);padding:6px 0;z-index:1;' }, [
             h('h2', { style: 'margin:0;font-size:18px;flex:1;' }, title),
             h('button', { type: 'button', style: BTN, onclick: function () { st.wpOpen = false; render(); } }, 'Schließen')]),
-          h('div', null, body)
+          h('div', { style: 'min-height:0;' }, body)
         ])
       ]);
     }
@@ -1507,8 +1508,8 @@ var TcScreens = (function () {
         E.msg = 'Recherche gestartet (Job ' + jobId + ') …'; render();
         try { Promise.resolve(ctx.call('api_processJobs')).catch(function () { /* the time trigger is the safety net */ }); } catch { /* ditto */ }
         var tries = 0;
-        while (tries++ < 40) {
-          await new Promise(function (r) { setTimeout(r, 3000); });
+        while (tries++ < 60) { // 60 x 5 s = 5 min: a sliced research run (D181) needs several job attempts; the time trigger stays the safety net
+          await new Promise(function (r) { setTimeout(r, 5000); });
           var r = await ctx.call('api_getJob', jobId);
           var job = r && r.ok && r.data && r.data.job;
           if (!job) continue;
@@ -1525,7 +1526,7 @@ var TcScreens = (function () {
           E.msg = 'Recherche läuft … (Job ' + jobId + ', Versuch ' + (job.attempts || 0) + ' von 3)'; render();
         }
         E.researchBusy = false;
-        E.msg = 'Recherche läuft noch — das Ergebnis erscheint als Vorschlag in der Woche.';
+        E.msg = 'Recherche läuft noch — das Ergebnis erscheint als Vorschlag in der Woche (der Zeit-Trigger führt sie auch ohne diese Seite zu Ende).';
         render();
       })().catch(function () { E.researchBusy = false; E.msg = 'Keine Verbindung — später erneut.'; render(); });
     }

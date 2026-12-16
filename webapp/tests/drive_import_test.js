@@ -1,7 +1,7 @@
 // @ts-check
 'use strict';
 /**
- * D177 Drive-CSV import (Health Sync exports -> BodyMetrics.Days_Json via body_week ops). Tests for the pure
+ * D177 Drive-CSV import (Health Sync exports -> flat per-day BodyMetrics columns via body_week ops). Tests for the pure
  * DriveImportCore (parse, category mapping, week grouping, opId content hash) and the source enum extension in
  * ScreensCore.validateBodyWeek. Usage: node tests/drive_import_test.js
  */

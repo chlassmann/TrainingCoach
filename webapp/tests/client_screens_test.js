@@ -101,25 +101,29 @@ const ctxPlan = { weekOf, nowIso: NOW };
   });
   await test('planBodyWeek: row matches BodyMetrics columns, supersedes current row, mean needs 4 weigh-ins, delta vs previous mean', () => {
     const cols = /** @type {any} */ (require('../schema/tabs.json')).tabs.find((/** @type {any} */ t) => t.tab === 'BodyMetrics').columns.map((/** @type {any} */ c) => c.name);
-    const r = /** @type {any} */ (ScreensCore.planBodyWeek('op1', base(), { prev: null, currentMetricId: 'B_old', prevMean: 82 }, ctxPlan));
-    assert.ok(r.ok); assert.deepStrictEqual(Object.keys(r.row).sort(), [...cols].sort());
-    assert.strictEqual(r.row.Metric_ID, 'B_op1'); assert.strictEqual(r.row.Supersedes_ID, 'B_old'); assert.strictEqual(r.row.Op_ID, 'op1'); assert.strictEqual(r.row.Source, 'manual');
-    assert.strictEqual(r.row.Weight_Mean_Kg, 82.27); assert.deepStrictEqual(JSON.parse(r.row.Weights_Json), [82.4, 82.1, 82.6, 82.2, null, 82.3, 82]);
-    assert.strictEqual(r.stored.computed.verdict, 'ok'); assert.strictEqual(r.stored.computed.deltaPct, 0.33);
+    const cur = { weekStart: '2026-11-06', days: {}, dayIds: { '2026-11-06': 'B_old' }, metricId: 'B_old' };
+    const r = /** @type {any} */ (ScreensCore.planBodyWeek('op1', base(), { prev: null, current: cur, currentMetricId: 'B_old', prevMean: 82 }, ctxPlan));
+    assert.ok(r.ok); assert.strictEqual(r.rows.length, 6); // one flat row per day with a value (the blank day is dropped)
+    assert.deepStrictEqual(Object.keys(r.rows[0]).sort(), [...cols].sort());
+    assert.strictEqual(r.rows[0].Metric_ID, 'B_op1_20261106'); assert.strictEqual(r.rows[0].Supersedes_ID, 'B_old'); assert.strictEqual(r.rows[0].Op_ID, 'op1'); assert.strictEqual(r.rows[0].Source, 'manual');
+    assert.strictEqual(r.rows[0].Weight_Kg, 82.4); assert.ok(!r.rows.some((x) => x.Date === '2026-11-10'), 'blank day has no row');
+    assert.strictEqual(r.merged.mean, 82.27); assert.strictEqual(r.stored.computed.verdict, 'ok'); assert.strictEqual(r.stored.computed.deltaPct, 0.33);
     const few = /** @type {any} */ (ScreensCore.planBodyWeek('op2', { ...base(), weights: [82, 82.1, 82.2] }, {}, ctxPlan));
-    assert.strictEqual(few.row.Weight_Mean_Kg, ''); assert.strictEqual(few.stored.computed.verdict, 'insufficient_data'); assert.strictEqual(few.row.Supersedes_ID, '');
-    const x = /** @type {any} */ (ScreensCore.planBodyWeek('op3', { ...base(), note: '=HYPERLINK("x")' }, {}, ctxPlan)); assert.strictEqual(x.row.Note, "'=HYPERLINK(\"x\")");
+    assert.strictEqual(few.merged.mean, null); assert.strictEqual(few.stored.computed.verdict, 'insufficient_data'); assert.strictEqual(few.rows[0].Supersedes_ID, '');
+    const x = /** @type {any} */ (ScreensCore.planBodyWeek('op3', { ...base(), note: '=HYPERLINK("x")' }, {}, ctxPlan)); assert.strictEqual(x.rows[0].Note, "'=HYPERLINK(\"x\")");
     assert.ok(!ScreensCore.planBodyWeek('op4', { ...base(), weights: [10] }, {}, ctxPlan).ok);
   });
   await test('latestBodyWeeks / bodyState: superseded rows dropped, newest week first, prev + current', () => {
     const rows = [
-      { Metric_ID: 'B1', Week_Start: '2026-10-30', Weights_Json: '[80,80,80,80]', Weight_Mean_Kg: 80, Supersedes_ID: '' },
-      { Metric_ID: 'B2', Week_Start: '2026-11-06', Weights_Json: '[81]', Weight_Mean_Kg: '', Supersedes_ID: '' },
-      { Metric_ID: 'B3', Week_Start: '2026-11-06', Weights_Json: '[82,82,82,82]', Weight_Mean_Kg: 82, Supersedes_ID: 'B2', Photo: 'TRUE' }];
+      { Metric_ID: 'B1_20261030', Date: '2026-10-30', Week_Start: '2026-10-30', Weight_Kg: 80, Supersedes_ID: '' },
+      { Metric_ID: 'B2_20261109', Date: '2026-11-09', Week_Start: '2026-11-06', Weight_Kg: 81, Supersedes_ID: '' },
+      { Metric_ID: 'B3_20261106', Date: '2026-11-06', Week_Start: '2026-11-06', Weight_Kg: 82, Supersedes_ID: 'B2_20261109', Photo: 'TRUE' },
+      { Metric_ID: 'B3_20261107', Date: '2026-11-07', Week_Start: '2026-11-06', Weight_Kg: 82, Supersedes_ID: 'B2_20261109' }];
     const w = ScreensCore.latestBodyWeeks(rows);
-    assert.deepStrictEqual(w.map((x) => x.metricId), ['B3', 'B1']); assert.strictEqual(w[0].photo, true);
+    assert.deepStrictEqual(w.map((x) => x.weekStart), ['2026-11-06', '2026-10-30']); assert.strictEqual(w[0].photo, true);
+    assert.deepStrictEqual(w[0].weights, [82, 82, null, null, null, null, null]);
     const s = ScreensCore.bodyState(w, '2026-11-06');
-    assert.strictEqual(s.prevWeighIn, 80); assert.strictEqual(s.currentMetricId, 'B3'); assert.strictEqual(s.prevMean, 80); assert.strictEqual(s.prevWeekLastWeight, 80); assert.strictEqual(s.history.length, 2);
+    assert.strictEqual(s.prevWeighIn, 80); assert.strictEqual(s.prevMean, null); assert.strictEqual(s.prevWeekLastWeight, 80); assert.strictEqual(s.history.length, 2);
     assert.strictEqual(ScreensCore.bodyState(w, '2026-11-13').currentMetricId, null);
   });
 

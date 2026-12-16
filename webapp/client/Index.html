@@ -40,7 +40,8 @@
   html[data-buttons="big"] { --tc-btn-min: 56px; --tc-btn-primary: 68px; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  body { font-family: system-ui, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 0 0 84px; font-size: var(--tc-font); line-height: 1.35; color: var(--ink); background: var(--bg); }
+  :root { --nav-h: 68px; } /* #flow-nav height incl. borders; ONE source for body padding and sheet offsets */
+  body { font-family: system-ui, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 0 0 calc(var(--nav-h) + 16px + env(safe-area-inset-bottom, 0px)); font-size: var(--tc-font); line-height: 1.35; color: var(--ink); background: var(--bg); }
   .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background: var(--card); border-bottom: 2px solid var(--ink); }
   .brand { font-family: var(--disp); font-weight: 700; font-size: 18px; letter-spacing: .06em; text-transform: uppercase; }
   #status { font-size: 14px; font-weight: 700; padding: 6px 10px; border-radius: 8px; background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber); }

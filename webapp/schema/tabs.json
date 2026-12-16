@@ -1286,17 +1286,82 @@
      "req": true
     },
     {
-     "name": "Weights_Json",
-     "type": "json",
-     "req": true
-    },
-    {
-     "name": "Weight_Mean_Kg",
+     "name": "Weight_Kg",
      "type": "num",
      "req": false
     },
     {
+     "name": "Body_Fat_Pct",
+     "type": "num",
+     "req": false
+    },
+    {
+     "name": "Muscle_Mass_Kg",
+     "type": "num",
+     "req": false
+    },
+    {
+     "name": "Kcal",
+     "type": "int",
+     "req": false
+    },
+    {
+     "name": "Protein_g",
+     "type": "int",
+     "req": false
+    },
+    {
+     "name": "Carbs_g",
+     "type": "num",
+     "req": false
+    },
+    {
+     "name": "Fat_g",
+     "type": "num",
+     "req": false
+    },
+    {
+     "name": "Sleep_Min",
+     "type": "int",
+     "req": false
+    },
+    {
+     "name": "Sleep_Deep_Min",
+     "type": "int",
+     "req": false
+    },
+    {
+     "name": "Sleep_Rem_Min",
+     "type": "int",
+     "req": false
+    },
+    {
+     "name": "Sleep_Light_Min",
+     "type": "int",
+     "req": false
+    },
+    {
+     "name": "Sleep_Awake_Min",
+     "type": "int",
+     "req": false
+    },
+    {
+     "name": "Sleep_Quality",
+     "type": "num",
+     "req": false
+    },
+    {
+     "name": "Steps",
+     "type": "int",
+     "req": false
+    },
+    {
      "name": "Waist_cm",
+     "type": "num",
+     "req": false
+    },
+    {
+     "name": "Chest_cm",
      "type": "num",
      "req": false
     },
@@ -1311,13 +1376,8 @@
      "req": false
     },
     {
-     "name": "Kcal_Avg",
-     "type": "int",
-     "req": false
-    },
-    {
-     "name": "Protein_g_Avg",
-     "type": "int",
+     "name": "Measure_Date",
+     "type": "date",
      "req": false
     },
     {
@@ -1334,11 +1394,7 @@
      "name": "Source",
      "type": "enum",
      "req": true,
-     "enum": [
-      "manual",
-      "screenshot",
-      "healthsync"
-     ]
+     "enum": ["manual", "screenshot", "healthsync"]
     },
     {
      "name": "Source_File_ID",
@@ -1354,36 +1410,6 @@
      "name": "Op_ID",
      "type": "text",
      "req": true
-    },
-    {
-     "name": "Days_Json",
-     "type": "json",
-     "req": false
-    },
-    {
-     "name": "Chest_cm",
-     "type": "num",
-     "req": false
-    },
-    {
-     "name": "Measure_Date",
-     "type": "date",
-     "req": false
-    },
-    {
-     "name": "Carbs_g_Avg",
-     "type": "num",
-     "req": false
-    },
-    {
-     "name": "Fat_g_Avg",
-     "type": "num",
-     "req": false
-    },
-    {
-     "name": "Body_Fat_Pct_Avg",
-     "type": "num",
-     "req": false
     }
    ]
   },
@@ -1414,7 +1440,8 @@
       "backup_export",
       "eval_run",
       "screenshot_extract",
-      "post_review"
+      "post_review",
+      "session_assess"
      ]
     },
     {

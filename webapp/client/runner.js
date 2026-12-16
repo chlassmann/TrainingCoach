@@ -1167,7 +1167,7 @@ var TcRunner = (function () {
     '.tcr .note.lc{background:var(--amber-bg);border-color:var(--amber)}.tcr .note.lc .acts{margin-top:6px}.tcr .note.lc .acts button{flex:1;min-height:44px}' +
     '.tcr .dw{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;flex:none}.tcr .dot{width:10px;height:10px;border-radius:50%;background:var(--amber);display:inline-block}.tcr .dot.err{background:var(--red)}' +
     '.tcr .seg{display:flex;gap:6px;margin:6px 0}.tcr .seg button{flex:1}.tcr .seg button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}' +
-    '.tcr .sheet{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:9}.tcr .sheet .in{background:var(--card);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto}' +
+    '.tcr .sheet{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:9}.tcr .sheet{overflow-y:auto}.tcr .sheet .in{background:var(--card);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:92%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}' +
     '.tcr .kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:10px 0}.tcr .kpi{background:var(--bg);border:1px solid var(--ln);border-radius:14px;padding:10px;display:flex;flex-direction:column}.tcr .kpi b{font-size:24px}.tcr .kpi span{font-size:13px;font-weight:600}.tcr .kpi i{font-size:12px;font-style:normal;opacity:.7}' +
     '.tcr .rx{border-top:1px solid var(--ln);padding:10px 0}.tcr .rx.om{opacity:.55}.tcr .bar{height:8px;background:var(--bg);border-radius:6px;margin:8px 0;overflow:hidden}.tcr .bar i{display:block;height:100%;background:var(--plate);border-radius:6px}' +
     '.tcr .schips{display:flex;flex-wrap:wrap;gap:6px}.tcr .sc{background:var(--bg);border:1px solid var(--ln);border-radius:10px;padding:4px 8px;font-size:14px;font-weight:600}.tcr .sc.top{border-color:var(--plate);border-width:2px}.tcr .sc small{font-weight:400;opacity:.7}' +
@@ -1246,7 +1246,7 @@ var TcRunner = (function () {
   function exerciseHtml(ex, exIdx, deps, view, st) {
     var ar = activeRow(ex);
     var shDev = st && ex.kind === 'single' ? sharedDeviceAt(deps.boot, ex.parts[0].exerciseId, st.gymId) : null; // E-9: shared link at this gym
-    var h = '<div class="card"><div class="row"><h2>' + esc(ex.name) + '</h2><span class="sp"></span>' + (ex.kind === 'single' && ex.parts[0].gymBound && !shDev ? '<label class="chk"><input type="checkbox" data-act="devchk"' + (ex.parts[0].newDevice ? ' checked' : '') + '> Neu</label>' : '') + (ex.unmapped ? '<span class="badge">neu – Zuordnung später</span>' : '') + '</div>';
+    var h = '<div class="card"><div class="row"><h2>' + esc(ex.name) + '</h2><span class="sp"></span>' + (ex.kind === 'single' && ex.parts[0].gymBound && !shDev ? '<label class="chk" title="Angehakt: Gerät wird neu kalibriert (keine Lastanpassung). Abwählen: Kalibrierung überspringen, normale Lastvorschläge."><input type="checkbox" data-act="devchk"' + (ex.parts[0].newDevice ? ' checked' : '') + '> Kalibrieren</label>' : '') + (ex.unmapped ? '<span class="badge">neu – Zuordnung später</span>' : '') + '</div>';
     if (ex.unplanned) h += '<div class="mu">ungeplante Übung</div>';
     if (ex.src && ex.kind === 'single' && !(st && ex.parts[0].exerciseId)) h += '<div class="mu">' + esc(ex.src) + '</div>'; // a single exercise shows the previous-round table (with RIR) instead; a superset shows one line per part (D162)
     if (ex.kind === 'single' && st && ex.parts[0].exerciseId) h += prevRoundHtml(lastRows(deps.boot, ex.parts[0].exerciseId, st.gymId));
@@ -1361,6 +1361,60 @@ var TcRunner = (function () {
       return '<li>' + esc(e.name || e.exerciseId || (parts && parts[0] && (parts[0].name || parts[0].exerciseId)) || '') + (e.sets && e.sets.length ? ' <span class="mu">' + e.sets.length + ' Sätze</span>' : '') + '</li>';
     }).join('') + '</ol>';
   }
+  /**
+   * Planned (pending) sets of the open session per muscle group, from the form catalogue's muscle mapping
+   * (direct = 1.0, secondary/indirect = 0.5 - same fractional rule as Rules.volumeWeek / muscle_map.md).
+   * @param {State} st @returns {Record<string, number>} group name (lower-case) -> fractional sets
+   */
+  function projGroups(st) {
+    var P = /** @type {any} */ (globalThis).TcPicker; var c = P && P.get && P.get();
+    /** @type {Record<string, number>} */ var proj = {};
+    if (!c || !Array.isArray(c.exercises) || !st) return proj;
+    /** @type {Record<string, any>} */ var byId = {};
+    c.exercises.forEach(function (/** @type {any} */ e) { byId[String(e.exerciseId)] = e; });
+    st.exercises.forEach(function (ex) {
+      (ex.rows || []).forEach(function (row) {
+        if (row.status !== 'pending') return;
+        (ex.parts || []).forEach(function (pt, pi) {
+          if (!row.cells || !row.cells[pi]) return;
+          var e = pt.exerciseId ? byId[String(pt.exerciseId)] : null;
+          var prim = e && Array.isArray(e.primaryMuscles) ? e.primaryMuscles : [];
+          var sec = e && Array.isArray(e.secondaryMuscles) ? e.secondaryMuscles : [];
+          prim.forEach(function (m) { var k = String(m).toLowerCase(); proj[k] = (proj[k] || 0) + 1; });
+          sec.forEach(function (m) { var k = String(m).toLowerCase(); proj[k] = (proj[k] || 0) + 0.5; });
+        });
+      });
+    });
+    return proj;
+  }
+  /** The "Woche" sheet: one bar per muscle group - current week (api_weekVolume) + projected after this session, with the corridor (ideal range). @param {State} st @param {{now:number, ui:any}} v @returns {string} */
+  function weekSheetHtml(st, v) {
+    var w = v.ui.week || { state: '', data: null, err: '' };
+    var head = '<div class="sheet"><div class="in"><div class="row"><h2>Muskelbelastung der Woche (Fr-Do)</h2><span class="sp"></span><button data-act="closesheet">Schließen</button></div>';
+    if (w.state === 'loading') return head + '<div class="mu">wird geladen …</div></div></div>';
+    if (w.state === 'err' || !w.data) return head + '<div class="mu" style="color:var(--red)">' + esc(w.err || 'Keine Daten.') + '</div><div class="acts"><button data-act="weekreload">Erneut laden</button></div></div></div>';
+    var proj = projGroups(st);
+    var rows = (w.data.groups || []).map(function (/** @type {any} */ g) {
+      var p = proj[String(g.name || '').toLowerCase()] || 0;
+      var cur = Number(g.frac) || 0, after = cur + p;
+      var scaleMax = Math.max(24, after + 2, g.cap != null ? g.cap + 2 : 0);
+      var pct = function (/** @type {number} */ x) { return Math.min(100, Math.max(0, x / scaleMax * 100)).toFixed(1) + '%'; };
+      var c = g.corridor;
+      var track = '<div style="position:relative;height:14px;background:var(--card2);border-radius:7px;overflow:hidden" aria-hidden="true">' +
+        (c ? '<div style="position:absolute;top:0;bottom:0;left:' + pct(c[0]) + ';width:calc(' + pct(c[3]) + ' - ' + pct(c[0]) + ');background:var(--chart-seg-a)"></div>' : '') +
+        (c ? '<div style="position:absolute;top:0;bottom:0;left:' + pct(c[1]) + ';width:calc(' + pct(c[2]) + ' - ' + pct(c[1]) + ');background:var(--chart-seg-b)"></div>' : '') +
+        (g.cap != null ? '<div style="position:absolute;top:0;bottom:0;left:' + pct(g.cap) + ';width:2px;background:var(--bad)"></div>' : '') +
+        '<div title="aktuell" style="position:absolute;top:2px;bottom:2px;left:0;width:' + pct(cur) + ';background:var(--info);border-radius:4px"></div>' +
+        (p > 0 ? '<div title="nach dieser Einheit" style="position:absolute;top:2px;bottom:2px;left:' + pct(cur) + ';width:' + pct(p) + ';background:var(--plate);border-radius:4px"></div>' : '') +
+        '</div>';
+      return '<div style="margin:0 0 12px" role="group" aria-label="' + esc(String(g.name || '')) + ' ' + cur + ' plus ' + p + ' geplante Sätze">' +
+        '<div style="display:flex;justify-content:space-between;gap:8px"><strong>' + esc(String(g.name || '')) + '</strong><span class="mu">' + cur + (p > 0 ? ' → ' + (Math.round(after * 10) / 10) : '') + ' Sätze</span></div>' + track +
+        (c ? '<div class="mu">Ziel ' + c[1] + '–' + c[2] + ' · akzeptabel ' + c[0] + '–' + c[3] + '</div>' : '') + '</div>';
+    }).join('');
+    return head + '<div class="mu">Balken: blau = aktueller Stand der Woche, gelb = zusätzlich nach dieser Einheit. Band = Idealbereich.</div>' + rows + '</div></div>';
+  }
+  /** Rule-based fallback when no agent answer arrives in time. @param {string} diff @returns {string} */
+  function fallbackAssess(diff) { return 'Änderung übernommen: ' + String(diff || '').slice(0, 120); }
   /** @param {string} sheet @param {State} st @param {{now:number, ui:any}} v @param {Deps} _deps @returns {string} */
   function sheetHtml(sheet, st, v, _deps) {
     if (sheet === 'add') {
@@ -1413,6 +1467,7 @@ var TcRunner = (function () {
         '<div class="acts"><button class="ok" data-act="nlsend"' + (nl.busy ? ' disabled' : '') + '>Senden</button></div>' +
         nlResultHtml(nl) + '</div></div>';
     }
+    if (sheet === 'week') { return weekSheetHtml(st, v); }
     return '';
   }
   /**
@@ -1472,7 +1527,8 @@ var TcRunner = (function () {
         '</div><div class="acts"><button data-act="abort">Einheit beenden</button></div></div></main>' + sheetHtml(view.ui.sheet || '', st, view, deps) + '</div>';
     }
     var done = allDone(st.exercises);
-    var h = head + '<div class="tcr"><header><div class="row"><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1><span class="sp"></span><button data-act="nlopen">Anweisung</button></div></header>' +
+    var h = head + '<div class="tcr"><header><div class="row"><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1><span class="sp"></span><button data-act="weekopen" aria-label="Wochenbelastung je Muskelgruppe anzeigen">Woche</button><button data-act="nlopen">Anweisung</button></div></header>' +
+      (view.ui.assess && view.ui.assess.text ? '<div class="note cal" id="tcr-assess" role="status">' + esc(view.ui.assess.text) + '</div>' : '') +
       '<div class="timer" id="tcr-timer"><span class="mu">Pause</span><b id="tcr-tt"></b><span class="sp"></span><button data-act="tadd">+30 s</button><button data-act="tskip">Überspringen</button></div>' +
       '<div class="tabs">' + st.exercises.map(function (x, i) { return '<button data-act="tab" data-i="' + i + '" class="' + (i === st.cur ? 'on' : '') + (x.rows.length && x.rows.every(function (r) { return r.status === 'skipped'; }) ? ' sk' : '') + '">' + (i + 1) + ' ' + esc(x.tab) + '</button>'; }).join('') +
       '<button data-act="addex" class="add">+ Übung</button></div><main>';
@@ -1495,7 +1551,7 @@ var TcRunner = (function () {
     /** @type {State|null} */
     var st = null;
     /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, ssFrom:number|null, rpe:number|null, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, nlDraft:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null}} */
-    var ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', nl: null };
+    var ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', nl: null, week: { state: '', data: null, err: '', seq: 0 }, assess: null };
 
     function boot() {
       var b = ctx.bootstrap && ctx.bootstrap();
@@ -1746,10 +1802,10 @@ var TcRunner = (function () {
       var P = g.TcPicker; var el = /** @type {HTMLElement|null} */ (root.querySelector('#tcr-picker'));
       if (!P || !el || !st) return;
       var swapMode = ui.sheet === 'swap';
-      var h = P.mount(el, { catalog: function () { return P.get(); }, type: function () { return st ? st.sessionType : ''; }, gym: function () { return st ? st.gymId : ''; }, onPick: function (/** @type {any} */ sel) {
+      var h = P.mount(el, { catalog: function () { return P.get(); }, type: function () { return st ? st.sessionType : ''; }, gym: function () { return st ? st.gymId : ''; }, musclesOf: function () { var sw = ui.swap; var ex = sw && st ? st.exercises[sw.i] : null; var pt = ex && ex.parts[sw.part || 0]; return pt && pt.exerciseId ? String(pt.exerciseId) : ''; }, onPick: function (/** @type {any} */ sel) {
         if (swapMode) { // Alternative: the pick replaces the exercise right away
           var sw = ui.swap; ui.sheet = ''; ui.swap = null;
-          if (st && sw && swapExercise(st, sw.i, sw.part, sel, deps())) save();
+          if (st && sw && swapExercise(st, sw.i, sw.part, sel, deps())) { save(); noteEdit('Übung getauscht: ' + (sel && sel.name ? sel.name : '')); }
           render(); return;
         }
         var nn = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-nn'));
@@ -1758,12 +1814,61 @@ var TcRunner = (function () {
       } });
       if (typeof ctx.call === 'function') Promise.resolve(P.load(ctx)).then(function () { if ((ui.sheet === 'add' || ui.sheet === 'swap') && root.querySelector('#tcr-picker') === el) h.refresh(); }, function () { /* offline: free text stays */ });
     }
+  /**
+   * Agent assessment of a session edit (swap/add/delete), debounced: one session_assess job per quiet period;
+   * the verdict arrives as the job's proposal summary and is shown under the header.
+   * @param {string} diff short German description of the change
+   */
+  var assessTimer = null;
+  function noteEdit(diff) {
+    if (!st || !st.sessionId || typeof ctx.call !== 'function') return;
+    if (assessTimer) clearTimeout(assessTimer);
+    assessTimer = setTimeout(function () { assessTimer = null; runAssess(String(diff || '').slice(0, 300)); }, 2500);
+  }
+  function runAssess(diff) {
+    if (!st || !st.sessionId) return;
+    var opId = 'sas-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+    ui.assess = { busy: true, text: 'Bewertung läuft …', verdict: '' };
+    render();
+    Promise.resolve(ctx.call('api_enqueueJob', opId, 'session_assess', { sessionId: String(st.sessionId), diff: diff }, opId)).then(function (/** @type {any} */ env) {
+      if (!env || !env.ok || !env.data || !env.data.jobId) { ui.assess = { busy: false, text: fallbackAssess(diff), verdict: 'info' }; render(); return; }
+      var jobId = String(env.data.jobId);
+      try { Promise.resolve(ctx.call('api_processJobs')).catch(function () { /* time trigger is the safety net */ }); } catch { /* ditto */ }
+      var tries = 0;
+      (function poll() {
+        if (!ui.assess || !ui.assess.busy) return;
+        if (tries++ >= 10) { ui.assess = { busy: false, text: fallbackAssess(diff), verdict: 'info' }; render(); return; }
+        setTimeout(function () {
+          Promise.resolve(ctx.call('api_getJob', jobId)).then(function (/** @type {any} */ r) {
+            var job = r && r.ok && r.data && r.data.job;
+            if (!job) { poll(); return; }
+            if (job.status === 'done') { var sum = job.proposal && job.proposal.summary ? String(job.proposal.summary) : ''; ui.assess = { busy: false, text: sum || fallbackAssess(diff), verdict: '' }; render(); return; }
+            if (job.status === 'failed') { ui.assess = { busy: false, text: fallbackAssess(diff), verdict: 'info' }; render(); return; }
+            poll();
+          }, function () { poll(); });
+        }, 3000);
+      })();
+    }, function () { ui.assess = { busy: false, text: fallbackAssess(diff), verdict: 'info' }; render(); });
+  }
+    /** Loads the week volume when the Woche sheet opens (seq-guarded) via api_weekVolume. */
+    function loadWeekVol() {
+      var w = ui.week; var seq = w.seq = (w.seq || 0) + 1;
+      w.state = 'loading'; w.err = '';
+      if (typeof ctx.call !== 'function') { w.state = 'err'; w.err = 'Keine Verbindung.'; render(); return; }
+      Promise.resolve(ctx.call('api_weekVolume', ctx.isoToday())).then(function (/** @type {any} */ env) {
+        if (seq !== ui.week.seq) return;
+        if (env && env.ok && env.data) { ui.week.state = 'ok'; ui.week.data = env.data; ui.week.err = ''; }
+        else { ui.week.state = 'err'; ui.week.err = (env && env.err && env.err.msg) || 'Konnte nicht geladen werden.'; }
+        render();
+      }, function () { if (seq === ui.week.seq) { ui.week.state = 'err'; ui.week.err = 'Keine Verbindung.'; render(); } });
+    }
     function render() {
       var nowDone = !!st && allDone(st.exercises);
       if (nowDone && !ui.wasDone) ui.exView = false; // the report shows again each time the last set is finished
       ui.wasDone = nowDone;
       root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { canPlan: typeof ctx.call === 'function', fuLine: fuLine(fu), reviewLine: revLine, startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()), types: st ? null : formTypes() }), deps());
       if (st && (ui.sheet === 'add' || ui.sheet === 'swap')) mountPicker();
+      if (st && ui.sheet === 'week' && ui.week.state === '') loadWeekVol();
       tickTimer();
       if (typeof ctx.onRender === 'function') { try { ctx.onRender(!!st); } catch { /* shell hook must never break the runner */ } }
     }
@@ -1795,7 +1900,7 @@ var TcRunner = (function () {
       if (plan && plan.gymId && String(plan.gymId) !== gymId) { ui.startMsg = 'Der Plan gehört zu ' + gymLabel(String(plan.gymId)) + ', nicht zu ' + gymLabel(gymId) + ' — bitte zuerst für dieses Gym neu planen.'; render(); return false; } // D168: never start a plan of another gym
       ctx.lsSet(GYM_KEY, gymId);
       st = buildState(plan, { gymId: gymId, timeBudgetMin: Math.round(budget), date: ctx.isoToday() }, d);
-      ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', nl: null };
+      ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', nl: null, week: { state: '', data: null, err: '', seq: 0 }, assess: null };
       enqueueStart(st, d);
       loadDeviceCtx(gymId); // E-9: shared-device hint needs the gym's links + device last loads
       sync(false);
@@ -1855,6 +1960,8 @@ var TcRunner = (function () {
         start({ gymId: fm.gym, timeBudgetMin: Number(fm.bud), plan: g.plan }); return;
       }
       // E-2.2: the Anweisung sheet also works on the start view (no session yet) — handle its acts before the !st guard
+      if (act === 'weekopen') { ui.sheet = 'week'; ui.week = { state: '', data: ui.week && ui.week.data, err: '', seq: ui.week ? ui.week.seq : 0 }; loadWeekVol(); render(); return; }
+      if (act === 'weekreload') { ui.week.state = ''; loadWeekVol(); render(); return; }
       if (act === 'nlopen') { ui.sheet = 'nl'; render(); return; }
       if (act === 'nlsend') { nlSend(); return; }
       if (act === 'nlaccept') { nlAccept(); return; }
@@ -1878,7 +1985,7 @@ var TcRunner = (function () {
       if (act === 'skipex') { var r3 = skipExercise(st, i, d); if (r3.ok) sync(r3.openFinish); return; }
       if (act === 'swapex') { ui.sheet = 'swap'; ui.swap = { i: i, part: Number(t.dataset.part) || 0 }; render(); return; }
       if (act === 'ssopen') { ui.sheet = 'ssmerge'; ui.ssFrom = i; render(); return; }
-      if (act === 'ssdo') { var made2 = makeSuperset(st, ui.ssFrom == null ? -1 : ui.ssFrom, Number(t.dataset.j), d); ui.sheet = ''; ui.ssFrom = null; if (made2) { save(); } render(); return; }
+      if (act === 'ssdo') { var made2 = makeSuperset(st, ui.ssFrom == null ? -1 : ui.ssFrom, Number(t.dataset.j), d); ui.sheet = ''; ui.ssFrom = null; if (made2) { save(); noteEdit('Supersatz gebildet'); } render(); return; }
       if (act === 'sssplit') { var sp = splitSuperset(st, i); if (sp) { save(); } render(); return; } // D156: superset back to two singles (only when unstarted)
       if (act === 'delrow') {
         var delNo = Number(t.dataset.no), drow = st.exercises[i] && st.exercises[i].rows.filter(function (r) { return r.no === delNo; })[0];
@@ -1886,7 +1993,7 @@ var TcRunner = (function () {
         if (drow.status === 'pending') { var r5 = deleteRow(st, i, delNo, d); if (r5.ok) sync(r5.openFinish); return; } // nothing saved yet: no confirm needed
         ui.sheet = 'delrow'; ui.del = { i: i, no: delNo }; render(); return;
       }
-      if (act === 'delyes') { var dd = ui.del; ui.sheet = ''; ui.del = null; if (dd) { var r6 = deleteRow(st, dd.i, dd.no, d); sync(r6.ok && r6.openFinish); } else render(); return; }
+      if (act === 'delyes') { var dd = ui.del; ui.sheet = ''; ui.del = null; if (dd) { var r6 = deleteRow(st, dd.i, dd.no, d); if (r6.ok) noteEdit('Satz entfernt: ' + (st.exercises[dd.i] ? st.exercises[dd.i].name : '') + ' Satz ' + dd.no); sync(r6.ok && r6.openFinish); } else render(); return; }
       if (act === 'nextex') { var ni = nextExIdx(st, i); if (ni >= 0) { st.cur = ni; ui.exView = true; save(); render(); } return; }
       if (act === 'rirstep' && row && ex) {
         var rc = row.cells[Number(t.dataset.part)]; if (!rc) return;
@@ -1916,7 +2023,7 @@ var TcRunner = (function () {
         var gt = gateTexts([dn, dt], ctx.checkText);
         if (gt.blocked) { ui.sheet = 'add'; ui.addMsg = gt.lines.join(' '); ui.draft = { nn: dn, ns: ds, nt: dt }; render(); return; }
         var made = addExercise(st, { name: dn, sets: Number(ds), note: dt, exerciseId: ui.pickName === dn.trim() ? ui.pickId : '' }, d);
-        if (made) { ui.sheet = ''; ui.addMsg = ''; save(); render(); if (made.unmapped) openMap(made, d); } // D171: a name the catalogue does not know gets its mapping popup right away
+        if (made) { ui.sheet = ''; ui.addMsg = ''; save(); noteEdit('Übung hinzugefügt: ' + dn + ' (' + ds + ' Sätze)'); render(); if (made.unmapped) openMap(made, d); } // D171: a name the catalogue does not know gets its mapping popup right away
         return;
       }
       if (act === 'rpe') { ui.rpe = Number(t.dataset.v); render(); return; }
