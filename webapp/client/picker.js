@@ -78,6 +78,8 @@ var TcPicker = (function () {
   }
   /**
    * Dropdown model of the exercise picker (type + gym + optional musclesOf muscle filter).
+   * @param {any} c catalogue @param {{type?:string, gym?:string, all?:boolean, musclesOf?:string}} o
+   * @returns {{options:Array<{value:string,label:string}>}}
    */
   function selectModel(c, o) {
     var opts = [{ value: '', label: 'Übung wählen …' }];

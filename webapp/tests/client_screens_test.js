@@ -106,7 +106,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.ok(r.ok); assert.strictEqual(r.rows.length, 6); // one flat row per day with a value (the blank day is dropped)
     assert.deepStrictEqual(Object.keys(r.rows[0]).sort(), [...cols].sort());
     assert.strictEqual(r.rows[0].Metric_ID, 'B_op1_20261106'); assert.strictEqual(r.rows[0].Supersedes_ID, 'B_old'); assert.strictEqual(r.rows[0].Op_ID, 'op1'); assert.strictEqual(r.rows[0].Source, 'manual');
-    assert.strictEqual(r.rows[0].Weight_Kg, 82.4); assert.ok(!r.rows.some((x) => x.Date === '2026-11-10'), 'blank day has no row');
+    assert.strictEqual(r.rows[0].Weight_Kg, 82.4); assert.ok(!r.rows.some((/** @type {any} */ x) => x.Date === '2026-11-10'), 'blank day has no row');
     assert.strictEqual(r.merged.mean, 82.27); assert.strictEqual(r.stored.computed.verdict, 'ok'); assert.strictEqual(r.stored.computed.deltaPct, 0.33);
     const few = /** @type {any} */ (ScreensCore.planBodyWeek('op2', { ...base(), weights: [82, 82.1, 82.2] }, {}, ctxPlan));
     assert.strictEqual(few.merged.mean, null); assert.strictEqual(few.stored.computed.verdict, 'insufficient_data'); assert.strictEqual(few.rows[0].Supersedes_ID, '');

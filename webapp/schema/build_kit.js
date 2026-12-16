@@ -18,7 +18,7 @@ function liveMigrationData() {
   tsv('exercises_movement_pattern.tsv', 2).forEach(r => { movement[r[0]] = r[1]; });
   /** @type {Record<string,{orig:string,cue:string,notes:string}>} */ const cue = {};
   tsv('plansessions_cue.tsv', 4).forEach(r => { cue[r[0]] = { orig: r[1] || '', cue: r[2] || '', notes: r[3] || '' }; });
-  const bodyHeaders = fs.readFileSync(path.join(up, 'bodymetrics_headers_Q1.tsv'), 'utf8').split(String.fromCharCode(10))[0].trim().split(String.fromCharCode(9));
+  const bodyHeaders = fs.readFileSync(path.join(up, 'bodymetrics_headers_Q1.tsv'), 'utf8').split(String.fromCharCode(10))[0].trim().split(String.fromCharCode(9)).filter(x => x !== '');
   return { movement, cue, bodyHeaders };
 }
 /** @returns {Record<string, string>} kit file name -> content */
