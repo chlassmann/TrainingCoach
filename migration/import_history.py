@@ -844,6 +844,10 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
             continue
         weeks[iso(tt.week_start(d))].append((d, br, i))
 
+    def bopt(v, line, what):
+        x = bnum(v, line, what)
+        return x if x is not None else ""
+
     def bnum(v, line, what):
         v = (v or "").strip()
         if not v:
@@ -856,51 +860,33 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
 
     for ws in sorted(weeks):
         items = sorted(weeks[ws], key=lambda x: x[0])
-        wl, mx = [], {"Taille_cm": None, "Oberarm_cm": None, "Oberschenkel_cm": None}
-        kc, pr, photo, notes = [], [], False, []
-        days, chest = {}, None  # D120: per-day values (Days_Json), chest = latest measurement
         for d, br, ln in items:
+            iso_d = iso(d)
             kg = bnum(br.get("Gewicht_kg"), ln, "Gewicht_kg")
             if kg is not None:
-                wl.append({"d": iso(d), "kg": kg})
-            for c in mx:
-                v = bnum(br.get(c), ln, c)
-                if v is not None:
-                    mx[c] = v  # latest date wins
-            k, p = bnum(br.get("kcal"), ln, "kcal"), bnum(br.get("Protein_g"), ln, "Protein_g")
-            day = days.setdefault(iso(d), {})
-            for key, val in (("weight", kg), ("kcal", k), ("protein", p), ("carbs", bnum(br.get("Kohlenhydrate_g"), ln, "Kohlenhydrate_g")),
-                             ("fat", bnum(br.get("Fett_g"), ln, "Fett_g")), ("bodyFat", bnum(br.get("KFA_pct"), ln, "KFA_pct"))):
-                if val is not None:
-                    day[key] = val
-            cv = bnum(br.get("Brust_cm"), ln, "Brust_cm")
-            if cv is not None:
-                chest = cv
-            if k is not None:
-                kc.append(k)
-            if p is not None:
-                pr.append(p)
-            if (br.get("Foto") or "").strip():
-                photo = True
-            if (br.get("Notiz") or "").strip():
-                notes.append("%s: %s" % (iso(d), br["Notiz"].strip()))
-        weighins_total += len(wl)
-        avg = lambda xs: int(sum(xs) / len(xs) + 0.5) if xs else ""
-        days = {k: v for k, v in sorted(days.items()) if v}
-        mean_of = lambda key, nd: (round(sum(v[key] for v in days.values() if key in v) / sum(1 for v in days.values() if key in v), nd)
-                                   if any(key in v for v in days.values()) else "")
-        bm_rows.append({
-            "Metric_ID": "BM_" + ws.replace("-", ""), "Date": iso(items[-1][0]), "Week_Start": ws,
-            "Weights_Json": json.dumps([{"d": x["d"], "kg": x["kg"]} for x in wl], separators=(",", ":")),
-            "Weight_Mean_Kg": round(sum(x["kg"] for x in wl) / len(wl), 2) if len(wl) >= 4 else "",
-            "Waist_cm": mx["Taille_cm"] if mx["Taille_cm"] is not None else "",
-            "Arm_cm": mx["Oberarm_cm"] if mx["Oberarm_cm"] is not None else "",
-            "Thigh_cm": mx["Oberschenkel_cm"] if mx["Oberschenkel_cm"] is not None else "",
-            "Kcal_Avg": avg(kc), "Protein_g_Avg": avg(pr), "Photo": True if photo else "",
-            "Note": " | ".join(notes), "Source": "manual", "Source_File_ID": "", "Supersedes_ID": "",
-            "Op_ID": "mig-bm-" + ws,
-            "Days_Json": json.dumps(days, separators=(",", ":")) if days else "", "Chest_cm": chest if chest is not None else "",
-            "Measure_Date": "", "Carbs_g_Avg": mean_of("carbs", 0), "Fat_g_Avg": mean_of("fat", 0), "Body_Fat_Pct_Avg": mean_of("bodyFat", 1)})
+                weighins_total += 1
+            waist = bnum(br.get("Taille_cm"), ln, "Taille_cm")
+            chest = bnum(br.get("Brust_cm"), ln, "Brust_cm")
+            arm = bnum(br.get("Oberarm_cm"), ln, "Oberarm_cm")
+            thigh = bnum(br.get("Oberschenkel_cm"), ln, "Oberschenkel_cm")
+            note = (br.get("Notiz") or "").strip()
+            photo = bool((br.get("Foto") or "").strip())
+            bm_rows.append({
+                "Metric_ID": "BM_" + iso_d.replace("-", ""), "Date": iso_d, "Week_Start": ws,
+                "Weight_Kg": kg if kg is not None else "",
+                "Body_Fat_Pct": bopt(br.get("KFA_pct"), ln, "KFA_pct"),
+                "Muscle_Mass_Kg": "",
+                "Kcal": bopt(br.get("kcal"), ln, "kcal"),
+                "Protein_g": bopt(br.get("Protein_g"), ln, "Protein_g"),
+                "Carbs_g": bopt(br.get("Kohlenhydrate_g"), ln, "Kohlenhydrate_g"),
+                "Fat_g": bopt(br.get("Fett_g"), ln, "Fett_g"),
+                "Sleep_Min": "", "Sleep_Deep_Min": "", "Sleep_Rem_Min": "", "Sleep_Light_Min": "",
+                "Sleep_Awake_Min": "", "Sleep_Quality": "", "Steps": "",
+                "Waist_cm": waist if waist is not None else "", "Chest_cm": chest if chest is not None else "",
+                "Arm_cm": arm if arm is not None else "", "Thigh_cm": thigh if thigh is not None else "",
+                "Measure_Date": iso_d if (waist is not None or chest is not None or arm is not None or thigh is not None) else "",
+                "Photo": "TRUE" if photo else "", "Note": note,
+                "Source": "manual", "Source_File_ID": "", "Supersedes_ID": "", "Op_ID": "mig-bm"})
 
     tabs = {"Sets": set_rows, "Sessions": session_rows, "Readiness": readiness_rows, "BodyMetrics": bm_rows,
             "WeekOverride": ov_rows, "Exercises": ex_rows, "ExerciseMuscle": em_rows, "ExerciseAlias": alias_rows,
@@ -961,7 +947,7 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
         ("set_count_check", {"sessions_checked": len(sess_csv), "mismatches": set_mismatch}),
         ("volume_parity_natural_weeks", {"weeks_checked": len(tab_vol), "mismatches": parity}),
         ("body", {"weigh_ins": weighins_total, "csv_rows_with_weight": sum(1 for b in body_rows if (b.get("Gewicht_kg") or "").strip()),
-                  "weeks": len(bm_rows), "unparsed_rows": bm_bad}),
+                  "weeks": len(weeks), "day_rows": len(bm_rows), "unparsed_rows": bm_bad}),
         ("week_assignment", [{"week_start": w, "sessions": week_assignment[w]} for w in sorted(week_assignment)]),
     ])
     return {"tabs": tabs, "reconcile": reconcile, "review_equipment": review, "columns": columns}

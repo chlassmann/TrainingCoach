@@ -279,7 +279,7 @@ var ApiCore = (function () {
           if (!ctx.screensCore) { results.push({ opId: opId, status: 'rejected', err: { code: 'NOT_IMPLEMENTED', msg: ERR_MSG.NOT_IMPLEMENTED, retryable: false } }); return; }
           var bw = ctx.screensCore.planBodyWeek(opId, p, bst, { weekOf: ctx.schema.rules.weekOf, nowIso: now });
           if (!bw.ok) { results.push({ opId: opId, status: 'rejected', err: { code: (bw.err && bw.err.code) || 'VALIDATION', msg: (bw.err && bw.err.msg) || 'Ungültige Eingabe.', retryable: false } }); return; }
-          (bw.rows || [bw.row]).forEach(function (r) { add('BodyMetrics', r); }); // one flat row per touched day
+          (bw.rows || [bw.row]).forEach(function (/** @type {any} */ r) { add('BodyMetrics', r); }); // one flat row per touched day
           state.body[p.weekStart] = Object.assign({}, bst, { currentMetricId: 'B_' + opId, current: bw.merged || bst.current }); // a second op of the same week in this batch supersedes the first AND merges onto it (D121)
           known.set(opId, bw.stored);
           dedupRows.push(toRow({ Op_ID: opId, Op_Type: t, Result_Json: JSON.stringify(bw.stored), Processed_At: now }, ctx.columns.OpsDedup));

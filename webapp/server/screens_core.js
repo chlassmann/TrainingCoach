@@ -162,7 +162,7 @@ var ScreensCore = (function () {
   var MEASURE_KEYS = ['waist', 'chest', 'arm', 'thigh'];
   /** @type {Record<string, string>} */ var MEASURE_RANGE_KEY = { waist: 'Waist_cm', chest: 'Chest_cm', arm: 'Arm_cm', thigh: 'Thigh_cm' };
   /** day key -> flat BodyMetrics column (human-readable tab: one row per day, one column per value) */
-  var DAY_COL = { weight: 'Weight_Kg', bodyFat: 'Body_Fat_Pct', muscleMass: 'Muscle_Mass_Kg', kcal: 'Kcal', protein: 'Protein_g', carbs: 'Carbs_g', fat: 'Fat_g', sleep: 'Sleep_Min', sleepDeep: 'Sleep_Deep_Min', sleepRem: 'Sleep_Rem_Min', sleepLight: 'Sleep_Light_Min', sleepAwake: 'Sleep_Awake_Min', sleepQuality: 'Sleep_Quality', steps: 'Steps', waist: 'Waist_cm', chest: 'Chest_cm', arm: 'Arm_cm', thigh: 'Thigh_cm' };
+  /** @type {Record<string, string>} */ var DAY_COL = { weight: 'Weight_Kg', bodyFat: 'Body_Fat_Pct', muscleMass: 'Muscle_Mass_Kg', kcal: 'Kcal', protein: 'Protein_g', carbs: 'Carbs_g', fat: 'Fat_g', sleep: 'Sleep_Min', sleepDeep: 'Sleep_Deep_Min', sleepRem: 'Sleep_Rem_Min', sleepLight: 'Sleep_Light_Min', sleepAwake: 'Sleep_Awake_Min', sleepQuality: 'Sleep_Quality', steps: 'Steps', waist: 'Waist_cm', chest: 'Chest_cm', arm: 'Arm_cm', thigh: 'Thigh_cm' };
   /** @type {Record<string, string>} */ var MEASURE_LABEL = { waist: 'Taille', chest: 'Brust', arm: 'Oberarm', thigh: 'Oberschenkel' };
   var BODYFAT_JUMP = 2, MACRO_TOL = 0.25, CARBS_HI = 700, FAT_HI = 300;
   /** @param {number} n @param {number} d @returns {number} */
@@ -384,7 +384,7 @@ var ScreensCore = (function () {
     // one flat row per touched day
     var rows = Object.keys(sortedDays).map(function (iso) {
       var d = sortedDays[iso] || {};
-      var row = { Metric_ID: 'B_' + opId + '_' + iso.replace(/-/g, ''), Date: iso, Week_Start: p.weekStart,
+      /** @type {Record<string, any>} */ var row = { Metric_ID: 'B_' + opId + '_' + iso.replace(/-/g, ''), Date: iso, Week_Start: p.weekStart,
         Source: p.source, Source_File_ID: p.sourceFileId, Supersedes_ID: dayIds[iso] || '', Op_ID: opId,
         Photo: photo, Note: note, Measure_Date: '' };
       Object.keys(DAY_COL).forEach(function (k) { row[DAY_COL[k]] = d[k] != null ? cell(d[k]) : ''; });
@@ -394,7 +394,7 @@ var ScreensCore = (function () {
     if (measure) { // week-level measurements land on the row of their measure date (or the first day row); the date itself only when known
       var mi = (measure.date && rows.filter(function (r) { return r.Date === measure.date; })[0]) || rows[0];
       if (mi) {
-        MEASURE_KEYS.forEach(function (k) { if (measure[k] !== null && measure[k] !== undefined) mi[MEASURE_RANGE_KEY[k]] = cell(measure[k]); }); // never clear a day-level value with an absent week measure
+        MEASURE_KEYS.forEach(function (k) { var mv = (/** @type {any} */ (measure))[k]; if (mv !== null && mv !== undefined) mi[MEASURE_RANGE_KEY[k]] = cell(mv); }); // never clear a day-level value with an absent week measure
         if (measure.date) mi.Measure_Date = measure.date;
       }
     }
@@ -423,14 +423,14 @@ var ScreensCore = (function () {
    * @returns {Array<{metricId:string, weekStart:string, weights:Array<number|null>, mean:number|null, count:number, days:Record<string,Record<string,number>>, dayIds:Record<string,string>, waist:number|null, chest:number|null, arm:number|null, thigh:number|null, measureDate:string, kcal:number|null, protein:number|null, carbs:number|null, fat:number|null, bodyFat:number|null, photo:boolean, note:string}>}
    */
   function latestBodyWeeks(rows) {
-    var sup = {};
+    /** @type {Record<string, boolean>} */ var sup = {};
     rows.forEach(function (r) { if (r.Supersedes_ID !== '' && r.Supersedes_ID != null) sup[String(r.Supersedes_ID)] = true; });
     /** @type {Record<string, any>} */ var byWeek = {};
     rows.forEach(function (r) {
       if (sup[String(r.Metric_ID)]) return;
       var ws0 = String(r.Week_Start || '');
       if (!ws0 || !isIso(ws0)) return;
-      if (!byWeek[ws0]) byWeek[ws0] = { metricId: String(r.Metric_ID), weekStart: ws0, days: {}, dayIds: {}, measureDate: '', photo: false, note: '' };
+      if (!byWeek[ws0]) byWeek[ws0] = { metricId: String(r.Metric_ID), weekStart: ws0, days: /** @type {Record<string, Record<string, number>>} */ ({}), dayIds: /** @type {Record<string, string>} */ ({}), measureDate: '', photo: false, note: '' };
       var w = byWeek[ws0];
       w.metricId = String(r.Metric_ID); // last row of the week
       var iso = String(r.Date || '');
@@ -442,7 +442,7 @@ var ScreensCore = (function () {
     return Object.keys(byWeek).sort().reverse().map(function (k) {
       var w = byWeek[k];
       var ws = weekSeries(w.days, w.weekStart, 'weight');
-      var lastMeasure = {};
+      /** @type {Record<string, number>} */ var lastMeasure = {};
       Object.keys(w.days).sort().forEach(function (iso) { var d = w.days[iso]; MEASURE_KEYS.forEach(function (mk) { if (typeof d[mk] === 'number') lastMeasure[mk] = d[mk]; }); });
       return { metricId: w.metricId, weekStart: w.weekStart, weights: ws, mean: weeklyMean(ws), count: ws.filter(function (x) { return x !== null; }).length, days: w.days, dayIds: w.dayIds,
         waist: lastMeasure.waist != null ? lastMeasure.waist : null, chest: lastMeasure.chest != null ? lastMeasure.chest : null,

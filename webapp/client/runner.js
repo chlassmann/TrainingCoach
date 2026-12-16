@@ -1380,8 +1380,8 @@ var TcRunner = (function () {
           var e = pt.exerciseId ? byId[String(pt.exerciseId)] : null;
           var prim = e && Array.isArray(e.primaryMuscles) ? e.primaryMuscles : [];
           var sec = e && Array.isArray(e.secondaryMuscles) ? e.secondaryMuscles : [];
-          prim.forEach(function (m) { var k = String(m).toLowerCase(); proj[k] = (proj[k] || 0) + 1; });
-          sec.forEach(function (m) { var k = String(m).toLowerCase(); proj[k] = (proj[k] || 0) + 0.5; });
+          prim.forEach(function (/** @type {any} */ m) { var k = String(m).toLowerCase(); proj[k] = (proj[k] || 0) + 1; });
+          sec.forEach(function (/** @type {any} */ m) { var k = String(m).toLowerCase(); proj[k] = (proj[k] || 0) + 0.5; });
         });
       });
     });
@@ -1550,7 +1550,7 @@ var TcRunner = (function () {
     var g = /** @type {any} */ (globalThis);
     /** @type {State|null} */
     var st = null;
-    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, ssFrom:number|null, rpe:number|null, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, nlDraft:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null}} */
+    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, ssFrom:number|null, rpe:number|null, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, nlDraft:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null, week:{state:string, data:any, err:string, seq:number}, assess:{busy:boolean, text:string, verdict:string}|null}} */
     var ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', nl: null, week: { state: '', data: null, err: '', seq: 0 }, assess: null };
 
     function boot() {
@@ -1802,7 +1802,7 @@ var TcRunner = (function () {
       var P = g.TcPicker; var el = /** @type {HTMLElement|null} */ (root.querySelector('#tcr-picker'));
       if (!P || !el || !st) return;
       var swapMode = ui.sheet === 'swap';
-      var h = P.mount(el, { catalog: function () { return P.get(); }, type: function () { return st ? st.sessionType : ''; }, gym: function () { return st ? st.gymId : ''; }, musclesOf: function () { var sw = ui.swap; var ex = sw && st ? st.exercises[sw.i] : null; var pt = ex && ex.parts[sw.part || 0]; return pt && pt.exerciseId ? String(pt.exerciseId) : ''; }, onPick: function (/** @type {any} */ sel) {
+      var h = P.mount(el, { catalog: function () { return P.get(); }, type: function () { return st ? st.sessionType : ''; }, gym: function () { return st ? st.gymId : ''; }, musclesOf: function () { var sw = ui.swap; var ex = sw && st ? st.exercises[sw.i] : null; var pt = ex && sw ? ex.parts[sw.part || 0] : null; return pt && pt.exerciseId ? String(pt.exerciseId) : ''; }, onPick: function (/** @type {any} */ sel) {
         if (swapMode) { // Alternative: the pick replaces the exercise right away
           var sw = ui.swap; ui.sheet = ''; ui.swap = null;
           if (st && sw && swapExercise(st, sw.i, sw.part, sel, deps())) { save(); noteEdit('Übung getauscht: ' + (sel && sel.name ? sel.name : '')); }
@@ -1819,12 +1819,14 @@ var TcRunner = (function () {
    * the verdict arrives as the job's proposal summary and is shown under the header.
    * @param {string} diff short German description of the change
    */
-  var assessTimer = null;
+  /** @type {any} */ var assessTimer = null;
+  /** @param {string} diff */
   function noteEdit(diff) {
     if (!st || !st.sessionId || typeof ctx.call !== 'function') return;
     if (assessTimer) clearTimeout(assessTimer);
     assessTimer = setTimeout(function () { assessTimer = null; runAssess(String(diff || '').slice(0, 300)); }, 2500);
   }
+  /** @param {string} diff */
   function runAssess(diff) {
     if (!st || !st.sessionId) return;
     var opId = 'sas-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);

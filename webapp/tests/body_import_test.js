@@ -56,7 +56,7 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     const current = { metricId: 'B_old', weekStart: '2026-11-06', weights: [null, null, null, 68.3, null, null, null], mean: null, count: 1, waist: null, arm: null, thigh: null, kcal: null, protein: null, photo: false, note: '' };
     const r = /** @type {any} */ (ScreensCore.planBodyWeek('op1', { weekStart: '2026-11-06', days: { '2026-11-10': { weight: 68.5 } }, source: 'manual' }, { current: current, currentMetricId: 'B_old' }, { weekOf: weekOf, nowIso: '2026-11-15T10:00:00Z' }));
     assert.strictEqual(r.ok, true, JSON.stringify(r.err));
-    const byDate = {}; r.rows.forEach((/** @type {any} */ row) => { byDate[row.Date] = row; });
+    /** @type {Record<string, any>} */ const byDate = {}; r.rows.forEach((/** @type {any} */ row) => { byDate[row.Date] = row; });
     assert.strictEqual(byDate['2026-11-09'].Weight_Kg, 68.3); // carried over from the stored week
     assert.strictEqual(byDate['2026-11-10'].Weight_Kg, 68.5); // the saved day, flat column
   });
@@ -114,7 +114,7 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     assert.deepStrictEqual(p.results.map((/** @type {any} */ r) => r.status), ['acked', 'acked']);
     const ap = p.appends.BodyMetrics;
     const l2 = ap.slice(2); // the legacy op writes one flat row per remaining day
-    const byD = {}; l2.forEach((/** @type {any[]} */ r) => { byD[col(r, 'Date')] = r; });
+    /** @type {Record<string, any>} */ const byD = {}; l2.forEach((/** @type {any[]} */ r) => { byD[col(r, 'Date')] = r; });
     assert.strictEqual(col(byD['2026-11-06'], 'Kcal'), 3000);
     assert.strictEqual(col(byD['2026-11-06'], 'Weight_Kg'), ''); // legacy replace cleared the weight
     assert.strictEqual(col(byD['2026-11-07'], 'Weight_Kg'), 70);

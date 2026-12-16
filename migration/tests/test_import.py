@@ -113,28 +113,39 @@ class TestImport(unittest.TestCase):
         self.assertEqual(sets(res)[0]["Superset_Group"], "A")
         self.assertEqual(res["reconcile"]["unmapped"], ["Mystery Machine"])
 
-    def test_body_metrics_weekly(self):
+    def test_body_metrics_flat_per_day(self):
         body = [{"Datum": "30.10.2026", "Gewicht_kg": "69,0"}, {"Datum": "31.10.2026", "Gewicht_kg": "69,4"},
                 {"Datum": "01.11.2026", "Gewicht_kg": "69.2", "Taille_cm": "80"}, {"Datum": "02.11.2026", "Gewicht_kg": "69.6"},
                 {"Datum": "03.11.2026", "Gewicht_kg": "70", "kcal": "3000"}]
         b = build([row()], body)["tabs"]["BodyMetrics"]
-        self.assertEqual(len(b), 1)  # all five dates in one Fri-Thu week
-        self.assertEqual(b[0]["Weight_Mean_Kg"], 69.44)
-        self.assertEqual(len(json.loads(b[0]["Weights_Json"])), 5)
+        self.assertEqual(len(b), 5)  # one flat row per day; all five dates in one Fri-Thu week
+        self.assertEqual([r["Date"] for r in b], ["2026-10-30", "2026-10-31", "2026-11-01", "2026-11-02", "2026-11-03"])
+        self.assertEqual([r["Weight_Kg"] for r in b], [69.0, 69.4, 69.2, 69.6, 70.0])
+        self.assertTrue(all(r["Week_Start"] == "2026-10-30" for r in b))
+        self.assertEqual(b[2]["Waist_cm"], 80.0)  # measure lands on its own day row
+        self.assertEqual(b[2]["Measure_Date"], "2026-11-01")
+        self.assertEqual(b[4]["Kcal"], 3000.0)
 
     def test_body_metrics_per_day_columns(self):
-        """D120: Days_Json carries per-day weight/kcal/protein/carbs/fat/body fat, Chest_cm the latest chest value, every tabs.json column is present."""
+        """D120: one flat row per day, one column per value (no JSON columns), every tabs.json column is present."""
         body = [{"Datum": "06.11.2026", "Gewicht_kg": "67,6", "kcal": "3293", "Protein_g": "197", "Kohlenhydrate_g": "383", "Fett_g": "94", "KFA_pct": "6,7"},
                 {"Datum": "13.11.2026", "Gewicht_kg": "69,5", "Brust_cm": "98"},
                 {"Datum": "14.11.2026", "Gewicht_kg": "69,85", "KFA_pct": "7,7", "Brust_cm": "99"}]
         b = build([row()], body)["tabs"]["BodyMetrics"]
-        self.assertEqual(len(b), 2)  # two Fri-Thu weeks
+        self.assertEqual(len(b), 3)  # one row per imported day across two Fri-Thu weeks
         self.assertEqual(set(b[0]), set(ih.load_columns()["BodyMetrics"]))
-        d0 = json.loads(b[0]["Days_Json"])
-        self.assertEqual(d0["2026-11-06"], {"weight": 67.6, "kcal": 3293.0, "protein": 197.0, "carbs": 383.0, "fat": 94.0, "bodyFat": 6.7})
-        self.assertEqual(b[0]["Body_Fat_Pct_Avg"], 6.7)
-        self.assertEqual(b[1]["Chest_cm"], 99.0)
-        self.assertEqual(json.loads(b[1]["Days_Json"])["2026-11-14"]["bodyFat"], 7.7)
+        by_date = {r["Date"]: r for r in b}
+        d0 = by_date["2026-11-06"]
+        self.assertEqual(d0["Weight_Kg"], 67.6)
+        self.assertEqual(d0["Kcal"], 3293.0)
+        self.assertEqual(d0["Protein_g"], 197.0)
+        self.assertEqual(d0["Carbs_g"], 383.0)
+        self.assertEqual(d0["Fat_g"], 94.0)
+        self.assertEqual(d0["Body_Fat_Pct"], 6.7)
+        self.assertEqual(by_date["2026-11-13"]["Chest_cm"], 98.0)
+        self.assertEqual(by_date["2026-11-14"]["Body_Fat_Pct"], 7.7)
+        self.assertEqual(by_date["2026-11-14"]["Chest_cm"], 99.0)
+        self.assertEqual(by_date["2026-11-14"]["Measure_Date"], "2026-11-14")
 
     def test_idempotent_and_exact_columns(self):
         rows = [row(), row(Exercise="Dips", Sets="1", Reps="8", Weight="-20", Intensity="RIR 1")]

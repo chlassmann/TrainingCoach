@@ -7,7 +7,7 @@ const { liveMigrationData } = require('../schema/build_kit');
 const data = liveMigrationData();
 const ids = Object.keys(data.movement);
 const cueIds = Object.keys(data.cue);
-assert.ok(ids.length > 2 && cueIds.length > 2 && data.bodyHeaders.length === 6, 'embedded data present');
+assert.ok(ids.length > 2 && cueIds.length > 2 && data.bodyHeaders.length === 0, 'embedded data present (flat BodyMetrics schema: no columns after Op_ID)');
 const withCue = /** @type {string} */ (cueIds.find(k => data.cue[k].cue !== ''));
 const plain = /** @type {string} */ (cueIds.find(k => data.cue[k].cue === ''));
 assert.ok(withCue && plain, 'seed has rows with and without a cue');
@@ -116,9 +116,9 @@ const fx = planLiveColumns_(['Plan_Item_ID', 'Notes', 'Rev'], [['K', 'a', 1]], l
 assert.ok(fx.errors.length && /formula/.test(fx.errors[0]));
 
 // BodyMetrics headers
-assert.deepStrictEqual(planLiveHeaders_(['Date', 'Op_ID'], data.bodyHeaders).write.map((/** @type {any} */ w) => w.col), [3, 4, 5, 6, 7, 8]);
+assert.deepStrictEqual(planLiveHeaders_(['Date', 'Op_ID'], data.bodyHeaders).write, []); // flat schema: nothing to append after Op_ID
 assert.deepStrictEqual(planLiveHeaders_(['Date', 'Op_ID'].concat(data.bodyHeaders), data.bodyHeaders).write, []);
-assert.ok(planLiveHeaders_(['Date', 'Op_ID', 'Foreign'], data.bodyHeaders).errors.length, 'foreign header: error, not overwritten');
+assert.deepStrictEqual(planLiveHeaders_(['Date', 'Op_ID', 'Foreign'], data.bodyHeaders), { errors: [], write: [] }); // nothing expected after Op_ID: foreign cells are left untouched
 
 // TSV guard in build_kit: a row with a wrong field count / duplicate key throws (planted file)
 const fs = require('fs'), path = require('path');

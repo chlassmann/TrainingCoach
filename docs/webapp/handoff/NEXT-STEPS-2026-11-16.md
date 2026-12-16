@@ -8,7 +8,7 @@ Update 23.11.2026: commit `3b892b7` (D126, cherry-picks from the quarantined Cop
 The import never changes existing headers, so this is manual.
 1. **Exercises:** `runner-acd-user-checks.md` A-1, steps 1-3. Insert the single column `Movement_Pattern` before `Rev` and fill it from `upload/exercises_movement_pattern.tsv` (D115, replaces the two D112 columns).
 2. **PlanSessions:** `runner-acd-user-checks.md` D-1, steps 1-2. Insert `Cue` before `Rev`, then fill `Cue` and `Notes` from `upload/plansessions_cue.tsv` with the formulas in the check file.
-3. **BodyMetrics:** `body-import-user-checks.md` section 1. Paste `upload/bodymetrics_headers_Q1.tsv` into `Q1` (headers `Days_Json` ... `Body_Fat_Pct_Avg`) and format column S as plain text.
+3. **BodyMetrics:** `body-import-user-checks.md` section 1. Rebuild the tab header to the flat per-day schema in `webapp/schema/tabs.json` (28 columns, no JSON/avg columns; `upload/bodymetrics_headers_Q1.tsv` is empty by design) and format `Measure_Date` (V) as plain text.
 
 ## 2. Build and upload the whole bundle
 ```
