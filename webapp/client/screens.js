@@ -961,12 +961,13 @@ var TcScreens = (function () {
           ]));
         });
       }
-      return h('div', { role: 'dialog', 'aria-label': 'Wochenplan der Woche', style: 'position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:60;' }, [
-        h('div', { style: 'background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto;display:flex;flex-direction:column;gap:8px;' }, [
-          h('div', { style: 'display:flex;align-items:center;gap:8px;' }, [
+      // scrollable on overflow: the overlay itself scrolls as a fallback, the sheet caps at 92% and scrolls (overscroll contained, touch momentum on iOS); the header stays sticky so "Schließen" is always reachable
+      return h('div', { role: 'dialog', 'aria-label': 'Wochenplan der Woche', style: 'position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:60;overflow-y:auto;' }, [
+        h('div', { style: 'background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:92%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:flex;flex-direction:column;gap:8px;' }, [
+          h('div', { style: 'display:flex;align-items:center;gap:8px;position:sticky;top:-14px;background:var(--card);padding:6px 0;z-index:1;' }, [
             h('h2', { style: 'margin:0;font-size:18px;flex:1;' }, title),
             h('button', { type: 'button', style: BTN, onclick: function () { st.wpOpen = false; render(); } }, 'Schließen')]),
-          h('div', null, body)
+          h('div', { style: 'min-height:0;' }, body)
         ])
       ]);
     }

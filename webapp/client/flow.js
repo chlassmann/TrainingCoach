@@ -355,7 +355,7 @@ var TcFlow = (function () {
     /** @type {Record<string,any>} */ var nlBars = {};
     var nlCssDone = false;
     var NL_CSS = '.flownl-sheet{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:60}' + /* z-index above the tab bar (50): the Absenden row must stay tappable, not hide behind the nav */
-      '.flownl-sheet .in{background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;padding-bottom:calc(14px + env(safe-area-inset-bottom, 0px));max-height:92%;overflow-y:auto;display:flex;flex-direction:column}' +
+      '.flownl-sheet{overflow-y:auto}.flownl-sheet .in{background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;padding-bottom:calc(14px + env(safe-area-inset-bottom, 0px));max-height:92%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:flex;flex-direction:column}' +
       '.flownl-sheet .row{display:flex;align-items:center;gap:8px}.flownl-sheet .sp{flex:1}.flownl-sheet h2{margin:0}' +
       '.flownl-sheet textarea{width:100%;min-height:72px;max-height:34vh;font:inherit;padding:8px 10px;border:1.5px solid var(--ctl-border);border-radius:10px;background:var(--field-bg);color:var(--ink);margin:8px 0;flex:0 1 auto;resize:vertical}' +
       '.flownl-sheet .nlstatus{margin:2px 0 0;min-height:1.2em}.flownl-sheet .nlstatus.err{color:var(--red);font-weight:600}' +

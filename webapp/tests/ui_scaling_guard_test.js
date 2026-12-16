@@ -20,6 +20,13 @@ assert.ok(screens.includes("class: 'tc-version-value'"), 'Einstellungen rows mus
 assert.ok(!screens.includes('text-align:right;word-break:break-all'), 'destructive word-break:break-all back in an inline style');
 assert.ok(/body\.running #flow-nav \{ display: none; \}/.test(html), 'runner must own the screen: bottom nav stays hidden while running');
 assert.ok(screens.includes('Für die Visualisierung sind noch keine auswertbaren Satzdaten verfügbar.'), 'trend empty-state note missing in screens.js');
+// P-scroll: the Wochenplan popup and every bottom sheet must scroll on overflow (overlay fallback + capped inner sheet)
+assert.ok(/position:fixed;inset:0;[^']*overflow-y:auto/.test(screens), 'Wochenplan overlay must scroll on overflow (overflow-y:auto on the fixed overlay)');
+assert.ok(/max-height:92%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain/.test(screens), 'Wochenplan sheet must cap + scroll (max-height + overflow-y:auto + touch/overscroll)');
+assert.ok(/position:sticky;top:-14px/.test(screens), 'Wochenplan header (Schließen) must stay sticky while scrolling');
+const runnerSrc = fs.readFileSync(path.join(__dirname, '..', 'client', 'runner.js'), 'utf8');
+assert.ok(/\.tcr \.sheet\{overflow-y:auto\}/.test(runnerSrc) && /max-height:92%;overflow-y:auto;-webkit-overflow-scrolling:touch/.test(runnerSrc), 'runner sheets must scroll on overflow');
+
 
 
 // E-8 part 1 (D146): display settings via CSS custom properties on <html data-*> - theme, font size, button size

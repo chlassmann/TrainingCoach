@@ -21,6 +21,7 @@ function onOpen() {
     .addSeparator()
     .addItem('Zielwert setzen …', 'menuSetTarget')
     .addItem('Markierte Zeile prüfen', 'menuCheckRow')
+    .addItem('BodyMetrics auf Tageszeilen migrieren …', 'menuMigrateBodyDays')
     .addSeparator()
     .addItem('Bootstrap-Cache leeren', 'menuClearCache')
     .addToUi();
@@ -28,6 +29,28 @@ function onOpen() {
 function menuDashboard() { Menu_run_('Wochenstatus', menuDashboard_); }
 function menuSetTarget() { Menu_run_('Zielwert setzen', menuSetTarget_); }
 function menuCheckRow() { Menu_run_('Markierte Zeile', menuCheckRow_); }
+
+/** One-time migration (P7): legacy BodyMetrics week rows (Days_Json/Weights_Json) -> flat per-day rows. Dry-run report first, write only on explicit "ja". Run BEFORE dropping the JSON columns via migrateLive. Idempotent: ScreensCore.planBodyMigration skips existing/superseded targets. */
+function menuMigrateBodyDays() { Menu_run_('BodyMetrics migrieren', menuMigrateBodyDays_); }
+
+function menuMigrateBodyDays_() {
+  var ss = Api_ss_();
+  var t = Menu_read_(ss, 'BodyMetrics', 4000);
+  if (!t.header.length) throw new Error('Tab BodyMetrics fehlt oder ist leer.');
+  var rows = Menu_objects_(t);
+  var plan = ScreensCore.planBodyMigration(rows);
+  var ui = Menu_ui_();
+  var text = plan.report.join('\n') + '\n\nReihenfolge: erst dieses Menü (Daten), dann migrateLiveApply (Spalten).\nZum Anhängen der Tageszeilen "ja" eingeben, sonst nur Bericht.';
+  if (!plan.appends.length) { var none = plan.report.join('; ') + ' Nichts zu migrieren.'; ui.alert('BodyMetrics-Migration', none); return none; }
+  var answer = MenuCore.uiPrompt(ui, 'BodyMetrics auf Tageszeilen migrieren', text);
+  if (answer !== 'ja') return 'Abgebrochen – es wurde nichts geschrieben. Bericht: ' + plan.report.join('; ');
+  var sh = Api_sheet_(ss, 'BodyMetrics');
+  var header = t.header;
+  var grid = plan.appends.map(function (r) { return header.map(function (h) { var v = r[h]; return v === undefined || v === null ? '' : v; }); });
+  Api_append_(sh, grid, 'BodyMetrics', header);
+  return plan.appends.length + ' Tageszeilen angehängt (' + plan.legacy + ' Legacy-Zeilen, ' + plan.skipped + ' übersprungen). Alte Zeilen sind per Supersedes_ID aus den Live-Reads verschwunden; JSON-Spalten danach via migrateLiveApply entfernen.';
+}
+
 function menuClearCache() { Menu_run_('Cache leeren', menuClearCache_); }
 
 /** D150: bumps dataVersion so the next api_bootstrap reads every tab fresh — for direct Sheet edits that no batchWrite saw (the 6 h cache otherwise hides them). */

@@ -147,6 +147,7 @@ test('P19 startRows: exactly 16 x 2, missing web app URL / tab = grey text, no f
 function loadGs(stubs) {
   const ctx = vm.createContext({ console, ...stubs });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/menu_core.js'), 'utf8').replace(/if \(typeof module[\s\S]*$/, ''), ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/screens_core.js'), 'utf8').replace(/if \(typeof module[\s\S]*$/, ''), ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Admin_menu.gs'), 'utf8'), ctx);
   return ctx;
 }
@@ -225,6 +226,37 @@ test('P20 wiring: dashboard of the last complete week from Sessions/BodyMetrics 
   const noCfg = harness(seed()); noCfg.data.Config = [['Key', 'Value']];
   vm.runInContext('menuDashboard_()', noCfg.ctx);
   assert.strictEqual(/** @type {any[]} */ (noCfg.data.Wochenstatus.find((r) => r[0] === 'Kalorien Ø pro Tag'))[4], 'Noch nicht verfügbar');
+});
+
+test('P7 migration wiring: menuMigrateBodyDays expands a legacy JSON week row into flat day rows once; a second run is a no-op', () => {
+  // intermediate state after migrateLive added the flat columns but before the data migration (both column sets present)
+  const mkLegacy = () => ({ ...seed(), BodyMetrics: [
+    ['Metric_ID', 'Date', 'Week_Start', 'Weight_Kg', 'Kcal', 'Waist_cm', 'Measure_Date', 'Weights_Json', 'Days_Json', 'Supersedes_ID', 'Source', 'Source_File_ID', 'Op_ID', 'Photo', 'Note'],
+    ['B_old', '2026-11-10', '2026-11-06', '', '', '84', '2026-11-08', '[80,null,81]', '{"2026-11-08":{"kcal":2900,"weight":81.5}}', '', 'manual', '', 'op1', '', '']] });
+  const legacySeed = mkLegacy();
+  const h = harness(legacySeed);
+  h.state.answers.push('ja');
+  const msg = vm.runInContext('menuMigrateBodyDays_()', h.ctx);
+  assert.ok(/2 Tageszeilen angehängt/.test(msg), msg);
+  const added = h.data.BodyMetrics.slice(1);
+  assert.strictEqual(added.length, 3); // legacy row + 2 migrated day rows
+  assert.strictEqual(added[1][0], 'B_mig_B_old_20261106');
+  assert.strictEqual(added[1][1], '2026-11-06');
+  assert.strictEqual(added[1][3], 80);
+  assert.strictEqual(added[1][9], 'B_old'); // Supersedes_ID
+  assert.strictEqual(added[2][1], '2026-11-08');
+  assert.strictEqual(added[2][3], 81.5); // Weight_Kg from Days_Json
+  assert.strictEqual(added[2][4], 2900); // Kcal
+  assert.strictEqual(added[2][5], 84); // circumference on the measure-date row
+  h.state.answers.push('ja');
+  const msg2 = vm.runInContext('menuMigrateBodyDays_()', h.ctx);
+  assert.ok(/Nichts zu migrieren/.test(msg2), msg2);
+  assert.strictEqual(h.data.BodyMetrics.length, 4, 'second run appended nothing (idempotent: header + legacy + 2 day rows)');
+  // cancel path: nothing written
+  const h3 = harness(mkLegacy()); // fresh copy: the first harness mutated its own seed
+  h3.state.answers.push('nein');
+  const msg3 = vm.runInContext('menuMigrateBodyDays_()', h3.ctx);
+  assert.ok(/Abgebrochen/.test(msg3) && h3.data.BodyMetrics.length === 2, 'cancel writes nothing (header + legacy row only)');
 });
 
 test('P18 wiring: menuSetTarget updates an existing Config row (row mapped back, Rev+1), appends a new one, and writes nothing on cancel or bad input', () => {

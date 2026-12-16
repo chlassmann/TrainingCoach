@@ -16,7 +16,7 @@ var TcExMap = (function () {
   'use strict';
   // theme vars only (ui_scaling_guard_test: no hardcoded palette, no fixed px button sizes); z-index above the tab bar (50)
   var CSS = '.exmap{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:60}' +
-    '.exmap .in{background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:88%;overflow-y:auto;display:flex;flex-direction:column;gap:10px}' +
+    '.exmap{overflow-y:auto}.exmap .in{background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:92%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:flex;flex-direction:column;gap:10px}' +
     '.exmap .row{display:flex;align-items:center;gap:8px}.exmap .row h2{margin:0;font-size:18px}.exmap .sp{flex:1}' +
     '.exmap .modes{display:flex;gap:8px}.exmap .modes button{flex:1;min-height:var(--tc-btn-min);font-size:var(--tc-font)}' +
     '.exmap .modes button[aria-pressed="true"]{background:var(--plate);color:var(--plate-ink);border:2px solid var(--ink);font-weight:700}' +
