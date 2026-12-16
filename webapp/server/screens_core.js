@@ -461,6 +461,74 @@ var ScreensCore = (function () {
   }
 
   /**
+   * One-time migration helper: a legacy week row (Days_Json / Weights_Json) -> flat per-day rows.
+   * Target id is deterministic ('B_mig_' + old Metric_ID + '_' + yyyymmdd), so a re-run never duplicates.
+   * @param {any} r legacy BodyMetrics row (object by header) @returns {Array<Record<string,any>>} flat day rows
+   */
+  function legacyRowToDayRows(r) {
+    var ws0 = String(r.Week_Start || '');
+    var mid = String(r.Metric_ID || '');
+    if (!isIso(ws0) || !mid) return [];
+    /** @type {Array<Record<string,any>>} */ var rows = [];
+    /** @type {any} */ var wj;
+    try { wj = r.Weights_Json ? JSON.parse(String(r.Weights_Json)) : null; } catch { wj = null; }
+    /** @type {any} */ var dj;
+    try { dj = r.Days_Json ? JSON.parse(String(r.Days_Json)) : null; } catch { dj = null; }
+    for (var i = 0; i < 7; i++) {
+      var iso = addDays(ws0, i);
+      /** @type {Record<string, number>} */ var d = {};
+      if (dj && typeof dj === 'object' && !Array.isArray(dj) && dj[iso] && typeof dj[iso] === 'object') {
+        Object.keys(dj[iso]).forEach(function (k) { var n = n1(dj[iso][k]); if (n !== null) d[k] = n; });
+      }
+      if (Array.isArray(wj) && i < 7 && d.weight === undefined) { // pre-D120 weights array: plain 7-array (Fr..Do) or importer's [{d, kg}]
+        var wx = wj[i];
+        if (wx && typeof wx === 'object') { if (isIso(wx.d) && String(wx.d) === iso) { var kg0 = n1(wx.kg); if (kg0 !== null) d.weight = kg0; } }
+        else { var kg1 = n1(wx); if (kg1 !== null) d.weight = kg1; }
+      }
+      if (!Object.keys(d).length) continue;
+      /** @type {Record<string, any>} */ var row = { Metric_ID: 'B_mig_' + mid + '_' + iso.replace(/-/g, ''), Date: iso, Week_Start: ws0,
+        Source: r.Source || 'manual', Source_File_ID: r.Source_File_ID || '', Supersedes_ID: mid,
+        Op_ID: String(r.Op_ID || 'mig'), Photo: r.Photo === true || String(r.Photo).toUpperCase() === 'TRUE', Note: String(r.Note || ''), Measure_Date: '' };
+      Object.keys(DAY_COL).forEach(function (k) { row[DAY_COL[k]] = d[k] != null ? d[k] : ''; });
+      rows.push(row);
+    }
+    // week-level circumferences of the legacy row land on the row of their measure date (or the first day row)
+    if (rows.length) {
+      var mdate = r.Measure_Date ? String(r.Measure_Date) : '';
+      var mi = (mdate && rows.filter(function (x) { return x.Date === mdate; })[0]) || rows[0];
+      MEASURE_KEYS.forEach(function (k) { var v = n1(r[MEASURE_RANGE_KEY[k]]); if (v !== null) mi[MEASURE_RANGE_KEY[k]] = v; });
+      if (mdate) mi.Measure_Date = mdate;
+    }
+    return rows;
+  }
+
+  /**
+   * Plans the one-time BodyMetrics migration: legacy JSON week rows -> flat per-day rows, each with Supersedes_ID = old Metric_ID
+   * (so the old row drops out of every live read at once). Pure; idempotent (existing target ids and already-superseded rows are skipped).
+   * @param {any[]} rows all BodyMetrics rows (objects by header, sheet order) @returns {{appends:any[], legacy:number, days:number, skipped:number, report:string[]}}
+   */
+  function planBodyMigration(rows) {
+    /** @type {Record<string, boolean>} */ var existing = {};
+    /** @type {Record<string, boolean>} */ var sup = {};
+    rows.forEach(function (r) { existing[String(r.Metric_ID)] = true; if (r.Supersedes_ID) sup[String(r.Supersedes_ID)] = true; });
+    /** @type {any[]} */ var appends = [];
+    var legacy = 0, days = 0, skipped = 0;
+    rows.forEach(function (r) {
+      var hasJson = String(r.Days_Json || '') !== '' || String(r.Weights_Json || '') !== '';
+      if (!hasJson || /_\d{8}$/.test(String(r.Metric_ID || ''))) return; // flat per-day rows (id suffix) need no migration
+      if (sup[String(r.Metric_ID)]) { skipped++; return; } // a previous run already superseded this row
+      legacy++;
+      legacyRowToDayRows(r).forEach(function (dr) {
+        if (existing[dr.Metric_ID]) { skipped++; return; }
+        existing[dr.Metric_ID] = true;
+        appends.push(dr); days++;
+      });
+    });
+    return { appends: appends, legacy: legacy, days: days, skipped: skipped,
+      report: ['Legacy-Wochenzeilen gefunden: ' + legacy, 'Tageszeilen zu anhängend: ' + days, 'übersprungen (bereits migriert/superseded): ' + skipped] };
+  }
+
+  /**
    * State for planBodyWeek and the Körper screen from the latest weeks. current = week == weekStart; prev = newest week before it.
    * @param {ReturnType<typeof latestBodyWeeks>} weeks @param {string} weekStart
    */
@@ -473,7 +541,7 @@ var ScreensCore = (function () {
   }
 
   return { safeText: safeText, groupStatus: groupStatus, weekVolumeView: weekVolumeView, validateBodyWeek: validateBodyWeek, planBodyWeek: planBodyWeek,
-    weeklyMean: weeklyMean, latestBodyWeeks: latestBodyWeeks, bodyState: bodyState, num: num, mergeBody: mergeBody, daysOf: daysOf, DAY_KEYS: DAY_KEYS, MEASURE_KEYS: MEASURE_KEYS};
+    weeklyMean: weeklyMean, latestBodyWeeks: latestBodyWeeks, bodyState: bodyState, num: num, mergeBody: mergeBody, daysOf: daysOf, DAY_KEYS: DAY_KEYS, MEASURE_KEYS: MEASURE_KEYS, legacyRowToDayRows: legacyRowToDayRows, planBodyMigration: planBodyMigration };
 })();
 
 if (typeof module !== 'undefined') module.exports = ScreensCore;

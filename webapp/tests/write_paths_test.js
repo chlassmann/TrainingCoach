@@ -15,7 +15,7 @@ const WRITE_RE = /\.setValues?\(|\bApi_append_\(|\bApiJobs_appendRow_\(|\bApiLlm
 
 /** Registered write sites per file (count of matches of WRITE_RE incl. the helper definitions/calls) and the guard that covers them. */
 const REGISTERED = {
-  'Admin_menu.gs': { count: 4, guard: 'Config/ChangeLog values come from the admin menu (numbers validated by menu_core), not from client free text' },
+  'Admin_menu.gs': { count: 5, guard: 'Config/ChangeLog values come from the admin menu (numbers validated by menu_core), not from client free text; the P7 BodyMetrics migration appends machine-made day rows (ids/numbers via ScreensCore.planBodyMigration), the carried-over Note goes through ScreensCore.safeText' },
   'Repair_readiness.gs': { count: 2, guard: 'one-shot D174 repair: Supersedes_ID/Session_ID are ids read from the same sheet (machine-made), never free text' },
   'Api.gs': { count: 6, guard: 'Api_append_ helper; planned rows built by ApiCore (safeText), Api_log_ calls safeText', needs: 'safeText' },
   'Api_jobs.gs': { count: 5, guard: 'ApiJobs_appendRow_ passes every cell through ApiCore.safeText (Error/Params_Json/proposal text)', needs: 'safeText' },
