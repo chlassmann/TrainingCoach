@@ -942,6 +942,27 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.strictEqual(wk.waist, 84);
   });
 
+  await test('planBodyMigration: legacy week rows with old-importer ids BM_yyyymmdd (id suffix) are NOT mistaken for flat day rows', () => {
+    // the pre-flat importer wrote Metric_ID 'BM_' + yyyymmdd with weights in Weights_Json; the _\d{8}$ suffix must not skip them
+    const legacy = [
+      { Metric_ID: 'BM_20261106', Week_Start: '2026-11-06', Date: '2026-11-12', Weights_Json: '[{"d":"2026-11-06","kg":80},null,{"d":"2026-11-08","kg":81.5}]', Days_Json: '', Thigh_cm: 47, Supersedes_ID: '' },
+      { Metric_ID: 'BM_20261113', Week_Start: '2026-11-13', Date: '2026-11-14', Weight_Kg: 82, Supersedes_ID: '' }]; // already flat (new importer), no JSON
+    const p = ScreensCore.planBodyMigration(legacy);
+    assert.strictEqual(p.legacy, 1, 'BM_20261106 with Weights_Json counts as legacy');
+    assert.strictEqual(p.days, 2);
+    assert.ok(p.appends.every((r) => r.Supersedes_ID === 'BM_20261106'));
+    assert.strictEqual(p.appends.filter((r) => r.Date === '2026-11-06')[0].Weight_Kg, 80);
+    assert.strictEqual(p.appends.filter((r) => r.Date === '2026-11-08')[0].Weight_Kg, 81.5);
+    const w = ScreensCore.latestBodyWeeks(legacy.concat(p.appends));
+    const wk = w.filter((x) => x.weekStart === '2026-11-06')[0];
+    assert.deepStrictEqual(wk.weights, [80, null, 81.5, null, null, null, null]);
+    assert.strictEqual(wk.count, 2);
+    const wkFlat = w.filter((x) => x.weekStart === '2026-11-13')[0];
+    assert.deepStrictEqual(wkFlat.weights, [null, 82, null, null, null, null, null], 'flat row untouched');
+    const p2 = ScreensCore.planBodyMigration(legacy.concat(p.appends));
+    assert.strictEqual(p2.appends.length, 0, 'idempotent');
+  });
+
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
   console.log('client_screens: all passed');
 })();

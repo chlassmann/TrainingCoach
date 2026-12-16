@@ -515,7 +515,7 @@ var ScreensCore = (function () {
     var legacy = 0, days = 0, skipped = 0;
     rows.forEach(function (r) {
       var hasJson = String(r.Days_Json || '') !== '' || String(r.Weights_Json || '') !== '';
-      if (!hasJson || /_\d{8}$/.test(String(r.Metric_ID || ''))) return; // flat per-day rows (id suffix) need no migration
+      if (!hasJson) return; // flat per-day rows carry no JSON columns; a row WITH Days_Json/Weights_Json is a legacy week row even when its id ends in _yyyymmdd (the old importer used BM_yyyymmdd)
       if (sup[String(r.Metric_ID)]) { skipped++; return; } // a previous run already superseded this row
       legacy++;
       legacyRowToDayRows(r).forEach(function (dr) {
