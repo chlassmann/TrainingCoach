@@ -3,7 +3,7 @@
 /**
  * D177/D178 Drive-CSV import core (pure, Node-tested).
  * Reads Health Sync CSV exports from Google Drive (Gewicht, Ernährung, Schlaf, Schritte) and maps all mappable
- * per-day metrics onto BodyMetrics.Days_Json (`body_week` ops with `source: 'healthsync'`).
+ * per-day metrics onto the flat per-day BodyMetrics columns (`body_week` ops with `source: 'healthsync'`).
  * Categories without a BodyMetrics field (Puls, Sauerstoffsättigung, Verbrannte Energie) are counted and skipped.
  * Global `DriveImportCore` (build.mjs ships server/drive_import_core.js as DriveImportCore.gs).
  */

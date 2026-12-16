@@ -153,7 +153,7 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
   });
 
   // ---- Health Connect sync (android/): sleep + steps as day keys ----
-  await test('HC sync: sleep (min) and steps in days validate and land in Days_Json', () => {
+  await test('HC sync: sleep (min) and steps in days validate and land in flat day columns', () => {
     const r = /** @type {any} */ (ScreensCore.planBodyWeek('hc1', { weekStart: '2026-11-13', days: { '2026-11-14': { sleep: 465, steps: 8234 } }, source: 'manual', note: 'via Health Connect' }, {}, { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' }));
     assert.strictEqual(r.ok, true, JSON.stringify(r.err));
     assert.strictEqual(r.rows[0].Sleep_Min, 465);
@@ -173,7 +173,7 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
   });
 
   // ---- Health Connect sync (android/): sleep stages + quality + circumferences as day keys ----
-  await test('HC sync: sleep stages, quality and circumferences in days validate and land in Days_Json', () => {
+  await test('HC sync: sleep stages, quality and circumferences in days validate and land in flat day columns', () => {
     const r = /** @type {any} */ (ScreensCore.planBodyWeek('hc5', { weekStart: '2026-11-13', days: { '2026-11-14': { sleep: 465, sleepDeep: 90, sleepRem: 110, sleepLight: 240, sleepAwake: 25, sleepQuality: 43, steps: 8234, waist: 80.5, chest: 98, arm: 31.5, thigh: 47.5 } }, source: 'manual', note: 'via Health Connect' }, {}, { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' }));
     assert.strictEqual(r.ok, true, JSON.stringify(r.err));
     const row = r.rows[0];

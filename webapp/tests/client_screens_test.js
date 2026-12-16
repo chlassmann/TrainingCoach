@@ -115,45 +115,16 @@ const ctxPlan = { weekOf, nowIso: NOW };
   });
   await test('latestBodyWeeks / bodyState: superseded rows dropped, newest week first, prev + current', () => {
     const rows = [
-      { Metric_ID: 'B1', Week_Start: '2026-10-30', Weights_Json: '[80,80,80,80]', Weight_Mean_Kg: 80, Supersedes_ID: '' },
-      { Metric_ID: 'B2', Week_Start: '2026-11-06', Weights_Json: '[81]', Weight_Mean_Kg: '', Supersedes_ID: '' },
-      { Metric_ID: 'B3', Week_Start: '2026-11-06', Weights_Json: '[82,82,82,82]', Weight_Mean_Kg: 82, Supersedes_ID: 'B2', Photo: 'TRUE' }];
+      { Metric_ID: 'B1_20261030', Date: '2026-10-30', Week_Start: '2026-10-30', Weight_Kg: 80, Supersedes_ID: '' },
+      { Metric_ID: 'B2_20261109', Date: '2026-11-09', Week_Start: '2026-11-06', Weight_Kg: 81, Supersedes_ID: '' },
+      { Metric_ID: 'B3_20261106', Date: '2026-11-06', Week_Start: '2026-11-06', Weight_Kg: 82, Supersedes_ID: 'B2_20261109', Photo: 'TRUE' },
+      { Metric_ID: 'B3_20261107', Date: '2026-11-07', Week_Start: '2026-11-06', Weight_Kg: 82, Supersedes_ID: 'B2_20261109' }];
     const w = ScreensCore.latestBodyWeeks(rows);
-    assert.deepStrictEqual(w.map((x) => x.metricId), ['B3', 'B1']); assert.strictEqual(w[0].photo, true);
+    assert.deepStrictEqual(w.map((x) => x.weekStart), ['2026-11-06', '2026-10-30']); assert.strictEqual(w[0].photo, true);
+    assert.deepStrictEqual(w[0].weights, [82, 82, null, null, null, null, null]);
     const s = ScreensCore.bodyState(w, '2026-11-06');
-    assert.strictEqual(s.prevWeighIn, 80); assert.strictEqual(s.currentMetricId, 'B3'); assert.strictEqual(s.prevMean, 80); assert.strictEqual(s.prevWeekLastWeight, 80); assert.strictEqual(s.history.length, 2);
+    assert.strictEqual(s.prevWeighIn, 80); assert.strictEqual(s.prevMean, null); assert.strictEqual(s.prevWeekLastWeight, 80); assert.strictEqual(s.history.length, 2);
     assert.strictEqual(ScreensCore.bodyState(w, '2026-11-13').currentMetricId, null);
-  });
-
-  // ---------- P7 migration: legacy JSON week rows -> flat per-day rows ----------
-  await test('planBodyMigration: legacy Days_Json/Weights_Json week rows expand to flat day rows, idempotent, flat rows untouched', () => {
-    const legacy = [
-      { Metric_ID: 'B_old1', Week_Start: '2026-11-06', Date: '', Weights_Json: '[80,null,81]', Days_Json: '{"2026-11-08":{"kcal":2900,"weight":81.5}}', Waist_cm: 84, Measure_Date: '2026-11-08', Supersedes_ID: '', Source: 'manual', Source_File_ID: '', Op_ID: 'op1', Photo: '', Note: 'woche 1' },
-      { Metric_ID: 'B_flat1', Week_Start: '2026-11-13', Date: '2026-11-14', Weight_Kg: 82, Supersedes_ID: '' }];
-    const p = ScreensCore.planBodyMigration(legacy);
-    assert.strictEqual(p.legacy, 1);
-    // days with values: 11-06 (weight 80), 11-08 (weights-array 81 + Days_Json kcal 2900/weight 81.5 -> Days_Json wins), plus 11-07? no -> 2 rows
-    assert.strictEqual(p.days, 2);
-    const r0 = p.appends[0];
-    assert.strictEqual(r0.Metric_ID, 'B_mig_B_old1_20261106');
-    assert.strictEqual(r0.Date, '2026-11-06');
-    assert.strictEqual(r0.Weight_Kg, 80);
-    assert.strictEqual(r0.Supersedes_ID, 'B_old1');
-    const r1 = p.appends[1];
-    assert.strictEqual(r1.Date, '2026-11-08');
-    assert.strictEqual(r1.Weight_Kg, 81.5); // Days_Json wins over the weights array
-    assert.strictEqual(r1.Kcal, 2900);
-    assert.strictEqual(r1.Waist_cm, 84); // circumference lands on the measure-date row
-    assert.strictEqual(r1.Measure_Date, '2026-11-08');
-    // idempotent: run again with the appended rows present
-    const p2 = ScreensCore.planBodyMigration(legacy.concat(p.appends));
-    assert.strictEqual(p2.appends.length, 0);
-    assert.strictEqual(p2.skipped >= 1, true);
-    // readers see the migrated week: old row superseded, day rows live
-    const w = ScreensCore.latestBodyWeeks(legacy.concat(p.appends));
-    const wk = w.filter((x) => x.weekStart === '2026-11-06')[0];
-    assert.deepStrictEqual(wk.weights, [80, null, 81.5, null, null, null, null]);
-    assert.strictEqual(wk.waist, 84);
   });
 
   // ---------- drift: client mirrors vs server core ----------
