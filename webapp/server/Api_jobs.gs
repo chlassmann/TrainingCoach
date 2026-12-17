@@ -396,13 +396,12 @@ function ApiJobs_loadPostReviewInput_(ss, p) {
   var kwRaw = ApiJobs_configValue_(ss, 'safety_keywords');
   /** @type {string[]} */ var safetyKeywords = [];
   if (kwRaw) { try { var arr = JSON.parse(kwRaw.toLowerCase()); if (Array.isArray(arr)) safetyKeywords = arr.map(function (k) { return String(k); }); } catch (e) { /* bad JSON: no keywords */ } }
-  // week volume vs corridor (Fr-Do week of the session)
+  // week volume vs corridor (Fr-Do week of the session); real ExerciseAlias/ExerciseMuscle tabs so sets map to muscle groups (empty maps counted every week as 0)
   var weekStart = Rules.weekOf(date);
-  var vi = Rules.buildVolumeInput({ Sets: opt('Sets', API_SETS_WINDOW_ROWS), ExerciseAlias: { header: [], rows: [] }, ExerciseMuscle: { header: [], rows: [] }, RuleParams: { header: [], rows: [] } }, { formatDate: fmt });
-  var setObjs = objs(opt('Sets', API_SETS_WINDOW_ROWS));
+  var vi = Rules.buildVolumeInput({ Sets: opt('Sets', API_SETS_WINDOW_ROWS), ExerciseAlias: opt('ExerciseAlias', 2000), ExerciseMuscle: opt('ExerciseMuscle', 3000), RuleParams: opt('RuleParams', 500) }, { formatDate: fmt });
   var weekRows = [];
-  vi.rows.forEach(function (r, i) { if (Rules.weekOf(r.Date) === weekStart) weekRows.push(Object.assign({}, r, { Session_Type: '' })); });
-  var wv = Rules.volumeWeek({ rows: weekRows, aliasMap: {}, exerciseMap: {}, weekStart: weekStart }, params);
+  vi.rows.forEach(function (r) { if (Rules.weekOf(r.Date) === weekStart) weekRows.push(Object.assign({}, r, { Session_Type: '' })); });
+  var wv = Rules.volumeWeek({ rows: weekRows, aliasMap: vi.aliasMap, exerciseMap: vi.exerciseMap, weekStart: weekStart }, vi.params);
   var total = 0; Object.keys(wv.byGroup || {}).forEach(function (g) { total += Number(wv.byGroup[g]) || 0; });
   return {
     session: session, sets: sets, planItems: planItems, params: params, safetyKeywords: safetyKeywords,
