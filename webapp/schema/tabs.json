@@ -651,16 +651,6 @@
      ]
     },
     {
-     "name": "Gym_ID",
-     "type": "id",
-     "req": false
-    },
-    {
-     "name": "Gym_Confirmed",
-     "type": "bool",
-     "req": true
-    },
-    {
      "name": "Pos",
      "type": "int",
      "req": true
@@ -1394,7 +1384,11 @@
      "name": "Source",
      "type": "enum",
      "req": true,
-     "enum": ["manual", "screenshot", "healthsync"]
+     "enum": [
+      "manual",
+      "screenshot",
+      "healthsync"
+     ]
     },
     {
      "name": "Source_File_ID",

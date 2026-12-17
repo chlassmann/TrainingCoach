@@ -37,9 +37,9 @@ def template_volume(plan_rows, em_rows):
     for r in plan_rows:
         if r["Pos"] == "0" or not r["Exercise_ID"]:
             continue
-        groups.setdefault((r["Session_Type"], r["Gym_ID"], r["Date"], r["Horizon_ID"]), []).append(r)
+        groups.setdefault((r["Session_Type"], r["Date"], r["Horizon_ID"]), []).append(r)
     best = {}
-    for (stype, _gym, date, _hz), lines in groups.items():
+    for (stype, date, _hz), lines in groups.items():
         key = (date, len(lines))
         if stype not in best or key > best[stype][0]:
             best[stype] = (key, lines)
@@ -57,6 +57,14 @@ def template_volume(plan_rows, em_rows):
 def build(plan_rows, em_rows, first_friday, weeks):
     base = template_volume(plan_rows, em_rows)
     types = [t for t in SESSION_ORDER if t in base]
+    for m in set().union(*[set(base[t]) for t in types]):
+        cap = 8 if m in CAPPED else 16
+        total = sum(base[t].get(m, 0) for t in types)
+        if total > cap:
+            scale = cap / total
+            for t in types:
+                if m in base[t]:
+                    base[t][m] = base[t][m] * scale
     rows = []
     current = {t: {m: int(v + 0.5) for m, v in base[t].items() if int(v + 0.5) > 0} for t in types}
     for w in range(weeks):

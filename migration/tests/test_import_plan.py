@@ -115,8 +115,6 @@ class TestPlanImport(unittest.TestCase):
             self.assertEqual(ht["Superset_Group"], "", key)
         # Upper pairs B1+C1 (Pulldown + side raise) and B2+C2 (Fly + Reverse Pec Deck)
         up = self.tpl("PI_upper_gym100")[1:]
-        # plan_horizon.md Block-Woche 6: Mo 16.11. Upper = gym100 Limburg
-        self.assertTrue(all(r["Gym_ID"] == "GYM_gym100" for r in self.tpl("PI_upper_gym100")))
         grp = {}
         for r in up:
             grp.setdefault(r["Superset_Group"], []).append(r["Exercise_ID"])
@@ -150,7 +148,7 @@ class TestPlanImport(unittest.TestCase):
     def test_sheraton_templates_use_sheraton_and_new_exercises(self):
         for key in ("PI_lowera_sheraton", "PI_fullbody2_sheraton"):
             rows = self.tpl(key)
-            self.assertTrue(all(r["Gym_ID"] == "GYM_sheraton" for r in rows))
+            self.assertTrue(all("Gym_ID" not in r or r.get("Gym_ID", "") == "" for r in rows))
         lower_a = self.tpl("PI_lowera_sheraton")
         self.assertEqual(lower_a[0]["Session_Type"], "LegsA")
         self.assertEqual(lower_a[0]["Date"], "2026-11-10")

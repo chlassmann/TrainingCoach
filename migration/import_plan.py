@@ -28,8 +28,7 @@ HORIZON_ID = "HZ_tpl_20261110"
 HORIZON_FROM, HORIZON_TO = "2026-11-10", "2026-11-19"
 PLAN_MD = "fixtures/legacy-snapshot/data/plan_horizon.md"
 
-# key -> template definition. Date/Gym_Confirmed follow the Block-Woche 5/6 tables of plan_horizon.md (Nutzerangaben 08.11.);
-# a template whose gym is not the planned gym of that date is Gym_Confirmed FALSE. est: fallback if the text has no "geschätzt ~N Min".
+# key -> template definition. Date follows the Block-Woche 5/6 tables of plan_horizon.md (Nutzerangaben 08.11.). est: fallback if the text has no "geschätzt ~N Min".
 SOURCES = [
     dict(key="pull_elz", file=PLAN_MD, heading=r"^### Fr 23\.10\. Pull \(voll\)", stype="Pull", gym="GYM_elz",
          date="2026-11-13", confirmed=True, label="Pull (Elz)"),
@@ -295,14 +294,14 @@ def build_plan(root, alias, exercise_ids, columns=None):
         base = dict.fromkeys(cols["PlanSessions"], "")
         pid = lambda pos: "PI_%s_%02d" % (s["key"], pos)
         head = dict(base, Plan_Item_ID=pid(0), Horizon_ID=HORIZON_ID, Plan_Kind="horizon", Date=s["date"],
-                    Session_Type=s["stype"], Gym_ID=s["gym"], Gym_Confirmed=s["confirmed"], Pos=0, Est_Min=est,
+                    Session_Type=s["stype"], Pos=0, Est_Min=est,
                     Status="planned", Rev=1,
                     Notes="Vorlage %s; Quelle %s%s" % (s["label"], s["file"] or PLAN_MD, ("" if s["file"] else " (Prosa So 18.10./25.10.)")))
         items.append(head)
         for pos, r in enumerate(rows, start=1):
             originals[pid(pos)] = r["notes"]
             items.append(dict(base, Plan_Item_ID=pid(pos), Horizon_ID=HORIZON_ID, Plan_Kind="horizon", Date=s["date"],
-                              Session_Type=s["stype"], Gym_ID=s["gym"], Gym_Confirmed=s["confirmed"], Pos=pos,
+                              Session_Type=s["stype"], Pos=pos,
                               Exercise_ID=r["eid"], Superset_Group=r["group"], Sets=r["sets"], Rep_Min=r["rmin"],
                               Rep_Max=r["rmax"], Structure=r["structure"], Target_RIR=r["rir"], Rest_s=r["rest"],
                               Status="planned", Notes=split_note(r["notes"])[1], Cue=split_note(r["notes"])[0], Rev=1))

@@ -105,11 +105,8 @@ function ApiPlan_buildInput_(ss, p) {
   var outMin = outRow && outRow.Time_Budget_Min !== '' && outRow.Time_Budget_Min != null ? Number(outRow.Time_Budget_Min) : null;
   var outType = outRow ? String(outRow.Session_Type_Override || '') : '';
 
-  // gym: explicit param, else the outlook row, else the gym of today's session, else the planned gym of the template dated today, else the last session's gym
+  // gym: explicit param, else the outlook row, else the gym of today's session, else the last session's gym
   var gymId = String(p.gymId || outGym || gymToday || '');
-  if (!gymId) {
-    tpl.forEach(function (r) { if (r.Date === p.date && Number(r.Pos) === 0 && r.Gym_ID) gymId = String(r.Gym_ID); });
-  }
   if (!gymId) {
     var ids = Object.keys(gymOfSession);
     if (ids.length) gymId = gymOfSession[ids[ids.length - 1]];

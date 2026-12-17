@@ -136,7 +136,6 @@ Purpose: planned slots and exercise lines per horizon; `Plan_Kind=daily` holds t
 | Plan_Kind | enum(horizon\|daily) | yes | `daily` | |
 | Date | date | yes | `2026-11-09` | |
 | Session_Type | enum(Pull\|Push\|LegsA\|Upper\|FullBody\|Other) | yes | `Upper` | the one Session_Type enum for TAB-11/12/13; display labels ("Legs A", "Full Body") are UI text. Short units are `Other`. |
-| Gym_ID / Gym_Confirmed | id / bool | no / yes | `GYM_elz` / FALSE | |
 | Pos | int | yes | 3 | order; 0 = slot header row |
 | Exercise_ID | id | line | `EX_lat_pulldown` | empty on header |
 | Superset_Group | text | no | `A` | the member with more sets starts the round |

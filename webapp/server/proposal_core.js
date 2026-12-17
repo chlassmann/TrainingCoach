@@ -270,7 +270,7 @@ var ProposalCore = (function () {
       var reps = String(r.reps || '').trim();
       var repParts = reps.split('-');
       var row = {
-        Date: String(s.date), Session_Type: String(s.type), Gym_ID: safeText(s.gym || '', 64), Horizon_ID: '',
+        Date: String(s.date), Session_Type: String(s.type), Horizon_ID: '',
         Pos: i + 1, Exercise_ID: exId, Sets: sets,
         Superset_Group: safeText(r.superset_with || '', 24), Rep_Min: repParts[0] ? safeText(repParts[0], 12) : '', Rep_Max: repParts[1] ? safeText(repParts[1], 12) : (repParts[0] ? safeText(repParts[0], 12) : ''),
         Structure: 'straight', Target_RIR: safeText(r.target_rir || '', 8), Rest_s: Math.min(600, Math.max(0, Number(r.rest_s) || 0)),

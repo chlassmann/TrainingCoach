@@ -177,24 +177,19 @@ var PlanCore = (function () {
     return m ? { min: Number(m[1]), max: Number(m[2] || m[1]) } : undefined;
   }
 
-  /** Latest template rows of a session type, gym first. @param {any[]} templates @param {string} sessionKey @param {any} gymId @returns {{rows:any[], gymFallback:boolean}|null} */
-  function pickTemplate(templates, sessionKey, gymId) {
+  /** Latest template rows of a session type. @param {any[]} templates @param {string} sessionKey @returns {{rows:any[]}|null} */
+  function pickTemplate(templates, sessionKey) {
     var rows = templates.filter(function (/** @type {any} */ r) { return Number(r.Pos) > 0 && r.Exercise_ID; });
     var exact = rows.filter(function (r) { return stKey(r.Session_Type) === sessionKey; });
     var pool = exact.length ? exact : rows.filter(function (r) { return stRot(stKey(r.Session_Type)) === stRot(sessionKey); });
     if (!pool.length) return null;
-    var atGym = pool.filter(function (r) { return String(r.Gym_ID) === String(gymId); });
-    var generic = pool.filter(function (r) { return !r.Gym_ID; });
-    // a short 'Other' unit is gym-specific by nature: never borrow another gym's table for it
-    if (sessionKey === 'other' && !atGym.length && !generic.length) return null;
-    var use = atGym.length ? atGym : generic.length ? generic : pool;
     /** @type {Record<string, any[]>} */ var groups = {};
-    use.forEach(function (r) { var k = String(r.Horizon_ID || '') + '|' + String(r.Date || '') + '|' + String(r.Gym_ID || ''); (groups[k] = groups[k] || []).push(r); });
+    pool.forEach(function (r) { var k = String(r.Horizon_ID || '') + '|' + String(r.Date || ''); (groups[k] = groups[k] || []).push(r); });
     var best = Object.keys(groups).sort(function (a, b) {
       var da = String(groups[a][0].Date || ''), db = String(groups[b][0].Date || '');
       return da < db ? 1 : da > db ? -1 : a < b ? 1 : -1;
     })[0];
-    return { rows: groups[best].slice().sort(function (a, b) { return Number(a.Pos) - Number(b.Pos); }), gymFallback: !atGym.length && !generic.length };
+    return { rows: groups[best].slice().sort(function (a, b) { return Number(a.Pos) - Number(b.Pos); }) };
   }
 
   /** @param {any} v @returns {number|null} a valid target (number or numeric text 0-30), else null; a date-typed cell never passes */
@@ -474,9 +469,8 @@ var PlanCore = (function () {
         sessionKey = next;
       }
     }
-    var tpl = pickTemplate(input.templates || [], sessionKey, input.gymId);
+    var tpl = pickTemplate(input.templates || [], sessionKey);
     if (!tpl) return fail('Keine Vorlage für den Einheitentyp ' + sessionKey);
-    if (tpl.gymFallback) warnings.push({ code: 'template_other_gym', msg: 'Keine Vorlage für dieses Gym, die Tabelle eines anderen Gyms wird verwendet (Verfügbarkeit gefiltert)' });
     var sessionType = String(tpl.rows[0].Session_Type || input.sessionType || sessionKey);
 
     // --- internal item list ---
@@ -538,13 +532,11 @@ var PlanCore = (function () {
         }
       });
 
-      // pool: exercises of earlier templates of this session type (this gym first, newest first), one row per exercise
+      // pool: exercises of earlier templates of this session type (newest first), one row per exercise
       var gymId = String(input.gymId);
       var pool = (input.templates || []).filter(function (/** @type {any} */ r) {
         return Number(r.Pos) > 0 && r.Exercise_ID && cat[String(r.Exercise_ID)] && stRot(stKey(r.Session_Type)) === skKey;
       }).sort(function (/** @type {any} */ a, /** @type {any} */ b) {
-        var ga = String(a.Gym_ID) === gymId ? 0 : 1, gb = String(b.Gym_ID) === gymId ? 0 : 1;
-        if (ga !== gb) return ga - gb;
         var da = String(a.Date || ''), db = String(b.Date || '');
         return da < db ? 1 : da > db ? -1 : Number(a.Pos) - Number(b.Pos);
       });

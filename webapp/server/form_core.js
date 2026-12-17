@@ -14,8 +14,8 @@
  *    only under "alle Übungen".
  *  - availableAt[gymId] = PlanCore.availability(...).ok. Only a GymEquipment Present=no row (or class/rack rules of PlanCore) makes it false:
  *    unknown equipment stays available.
- *  - templates: PlanCore.pickTemplate per type and gym (gym-specific, else generic, else another gym's table), lines with availableAt[gym]===false
- *    dropped, a repeated exerciseId kept once (sets summed). Key "<type>|" = generic table only (omitted when none exists). reps = Rep_Min.
+ *  - templates: PlanCore.pickTemplate per type (latest table), lines with availableAt[gym]===false
+ *    dropped, a repeated exerciseId kept once (sets summed). Key "<type>|" = the table. reps = Rep_Min.
  *  - D170 devices: `devices` = per gym the linked Present=yes devices (GymEquipment.Equipment_ID joined to ACTIVE EquipmentCatalog rows),
  *    label = "Manufacturer Model". Each exercise also carries `deviceAt[gymId]` = the labels of the gym's devices that fit it
  *    (same Equipment_Type AND a model/movement word hits the exercise id/name), so the picker can show e.g. "Lat Pulldown (covers) · Life Fitness Lat Pulldown (Latzug)".
@@ -151,12 +151,8 @@ var FormCore = (function () {
       templates[key + '|' + gymId] = out;
     };
     keys.forEach(function (k) {
-      var generic = P.pickTemplate(input.templates || [], k, '');
-      if (generic && !generic.gymFallback) put(k, '', generic.rows);
-      gyms.forEach(function (/** @type {any} */ g) {
-        var t = P.pickTemplate(input.templates || [], k, String(g.Gym_ID));
-        if (t) put(k, String(g.Gym_ID), t.rows);
-      });
+      var generic = P.pickTemplate(input.templates || [], k);
+      if (generic) put(k, '', generic.rows);
     });
 
     // copies, so a client can never mutate PlanCore's tables; no `|| {}`: an older PlanCore must fail loudly (Api_forms.gs reports BUNDLE_STALE before)
