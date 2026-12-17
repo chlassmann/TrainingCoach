@@ -444,7 +444,7 @@ def preference_rows(ex_rows, require=False):
     for e in ex_rows:
         if not LATERAL_RE.search(e["Name_Canonical"]) or str(e["Equipment_Type"]).lower() == "dumbbell":
             continue
-        rows.append({"Rule_ID": "PR_lateral_raise_db_" + re.sub(r"^EX_", "", e["Exercise_ID"]), "Priority": "hard", "Scope_Type": "exercise",
+        rows.append({"Rule_ID": "RUL_lateral_raise_db_" + re.sub(r"^EX_", "", e["Exercise_ID"]), "Priority": "hard", "Scope_Type": "exercise",
                      "Scope_Value": e["Exercise_ID"], "Rule_Type": "pairing",
                      "Rule_Json": json.dumps({"in_superset": "dumbbell_only"}, separators=(",", ":")),
                      "Text_DE": "Seitheben im Supersatz nur mit Kurzhanteln (solo erlaubt)", "Stated_On": "2026-10-17", "Source": "migration",

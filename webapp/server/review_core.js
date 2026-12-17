@@ -226,7 +226,7 @@ var ReviewCore = (function () {
   function resolveOpId(jobs, base) {
     var key = base;
     for (var n = 2; n < 50; n++) {
-      var hit = jobs.filter(function (j) { return String(j.Op_ID) === key; })[0];
+      var hit = jobs.filter(function (j) { return String(j.Op_ID) === 'OP_' + key; })[0];
       if (!hit || String(hit.Status) !== 'failed') return key;
       key = base + '-r' + n;
     }
@@ -527,7 +527,7 @@ var ReviewCore = (function () {
       if (verdict === 'revise' && !pl.isRevision && !readOnly) {
         replan = 'none';
         var key = 'rev2-' + id;
-        (jobs || []).forEach(function (/** @type {any} */ j) { var jid = String(j.Job_ID); var oid = String(j.Op_ID || jid); if (jid === key || oid === key || jid.indexOf(key + '-r') === 0 || oid.indexOf(key + '-r') === 0) replan = String(j.Status); }); // later rows (retries) win
+        (jobs || []).forEach(function (/** @type {any} */ j) { var jid = String(j.Job_ID); var oid = String(j.Op_ID || jid); if (jid === 'JOB_' + key || oid === 'OP_' + key || jid.indexOf('JOB_' + key + '-r') === 0 || oid.indexOf('OP_' + key + '-r') === 0) replan = String(j.Status); }); // later rows (retries) win
       }
       var rep = pl.report && typeof pl.report === 'object' ? pl.report : null;
       var rationale = String(pl.rationaleDe || ''); // D21 evidence proposals: the reviewer's reasoning

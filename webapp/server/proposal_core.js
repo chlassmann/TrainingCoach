@@ -34,7 +34,7 @@ var ProposalCore = (function () {
   function revOf(v) { var n = Number(v); return isFinite(n) ? n : 0; }
   /** D159: the planner stores its LLM answer under `payload.plan` ({plan:{sessions:[...]}}); older/other rows carry it at the top level. @param {any} payload @returns {any} the part with `sessions` */
   function planOf(payload) { return payload && payload.plan && typeof payload.plan === 'object' && Array.isArray(payload.plan.sessions) ? payload.plan : payload; }
-  /** D160: readable name from a plan-side id: EX_kurzhantel_seitheben_hinter_dem_koerper -> "kurzhantel seitheben hinter dem koerper". @param {string} id @returns {string} */
+  /** D160: readable name from a plan-side id: EX_dumbbell_lateral_raise_behind_back -> "dumbbell lateral raise behind back". @param {string} id @returns {string} */
   function idToName(id) { return String(id || '').replace(/^EX_/, '').replace(/_/g, ' ').trim() || String(id || ''); }
 
   /**
@@ -88,7 +88,7 @@ var ProposalCore = (function () {
       if (!old) return err('VALIDATION', 'Regel: die zu ersetzende Regel ' + safeText(supersedes, 40) + ' existiert nicht.');
       if (!isTrue_(old.Active)) return err('VALIDATION', 'Regel: die zu ersetzende Regel ' + safeText(supersedes, 40) + ' ist nicht aktiv (Active=' + safeText(old.Active, 10) + ').');
     }
-    var id = newId(ctx, 'PR');
+    var id = newId(ctx, 'RUL');
     /** @type {any} */ var created = { Rule_ID: id, Priority: String(rule.Priority), Scope_Type: String(rule.Scope_Type), Scope_Value: scopeValue, Rule_Type: String(rule.Rule_Type), Rule_Json: ruleJson, Text_DE: text, Stated_On: req.nowIso.slice(0, 10), Source: 'proposal', Active: 'TRUE', Supersedes: supersedes, Rev: 1 };
     /** @type {Write[]} */ var writes = [{ tab: 'Preferences', mode: 'append', row: created }];
     var changes = [change(ctx, req, proposalId, 'preference', id, 'create', null, created)];

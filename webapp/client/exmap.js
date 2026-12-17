@@ -220,7 +220,7 @@ var TcExMap = (function () {
       ui.busy = true;
       setMsg(mode === 'assign' ? 'Zuordnung läuft …' : 'Lege Übung an …', false);
       render();
-      var opId = 'exm-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the typed name (server accepts 8-64 chars)
+      var opId = 'OP_exm-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the typed name (server accepts 8-64 chars)
       Promise.resolve(call.apply(null, [req.fn, opId].concat(req.args))).then(function (/** @type {any} */ env) {
         ui.busy = false;
         if (env && env.ok) {

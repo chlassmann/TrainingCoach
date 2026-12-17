@@ -18,8 +18,8 @@ var JobsCore = (function () {
   function enqueue(jobs, a) {
     if (TYPES.indexOf(a.type) < 0) return { error: 'Unbekannter Job-Typ: ' + a.type };
     if (!a.opId) return { error: 'Op_ID required' };
-    for (var i = 0; i < jobs.length; i++) if (String(jobs[i].Op_ID) === a.opId) return { job: jobs[i], created: false };
-    var job = { Job_ID: a.jobId, Type: a.type, Status: 'queued', Params_Json: JSON.stringify(a.params || {}), Result_Ref: '', Attempts: 0, Max_Attempts: a.maxAttempts || MAX_ATTEMPTS, Created_At: a.nowIso, Started_At: '', Finished_At: '', Lease_Until: '', Error: '', Op_ID: a.opId, Rev: 1 };
+    for (var i = 0; i < jobs.length; i++) if (String(jobs[i].Op_ID) === 'OP_' + a.opId) return { job: jobs[i], created: false };
+    var job = { Job_ID: 'JOB_' + a.jobId, Type: a.type, Status: 'queued', Params_Json: JSON.stringify(a.params || {}), Result_Ref: '', Attempts: 0, Max_Attempts: a.maxAttempts || MAX_ATTEMPTS, Created_At: a.nowIso, Started_At: '', Finished_At: '', Lease_Until: '', Error: '', Op_ID: 'OP_' + a.opId, Rev: 1 };
     return { job: job, created: true };
   }
 

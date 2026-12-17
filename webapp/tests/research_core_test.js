@@ -180,7 +180,7 @@ function makeProposal(pr, over) {
   assert.ok(gated.proposal);
   return R.buildPrincipleProposal({ runId: 'RES-2026-11-14', query, principle: pr, gated, pool: pool3([]), since: '2026-10-06' });
 }
-const rowOf = (/** @type {any} */ p) => AgentsCore.proposalRow({ Job_ID: 'res-RES-2026-11-14-q-Q_volume' }, p, '2026-11-14T10:00:00.000Z');
+const rowOf = (/** @type {any} */ p) => AgentsCore.proposalRow({ Job_ID: 'JOB_res-RES-2026-11-14-q-Q_volume' }, p, '2026-11-14T10:00:00.000Z');
 test('proposal: stored version + hash, no blockers for a clean one, params follow-up hint, status pending', () => {
   const p = makeProposal(principle);
   assert.strictEqual(p.kind, 'principle_text'); assert.strictEqual(p.status, 'pending');
@@ -256,7 +256,7 @@ function makeEnv(over) {
   return { env: Object.assign(env, over || {}), t };
 }
 /** @param {any} p @param {string=} id */
-function job(p, id) { return { Job_ID: id || 'res-job-0001', Op_ID: id || 'res-job-0001', Type: 'research_run', Params_Json: JSON.stringify(p) }; }
+function job(p, id) { return { Job_ID: 'JOB_' + (id || 'res-job-0001'), Op_ID: 'OP_' + (id || 'res-job-0001'), Type: 'research_run', Params_Json: JSON.stringify(p) }; }
 
 test('start step: one child per ACTIVE question, idempotent opIds; missing Cycle date / no query = BAD_INPUT (permanent)', () => {
   const { env, t } = makeEnv();
@@ -276,7 +276,7 @@ test('question step end to end: unverified/retracted papers never reach the mode
   assert.ok(!seen.includes('Fake study title') && !seen.includes('Retracted volume trial') && !seen.includes('10.1000/bad3') && !seen.includes('10.1000/ret4'));
   assert.ok(seen.includes(T1) && seen.includes('PPR') === false);
   assert.deepStrictEqual(t.llm.map((/** @type {any} */ c) => c.task), ['AG-05-screen', 'AG-05-synth']);
-  assert.strictEqual(t.proposals.length, 1); assert.strictEqual(t.proposals[0].Proposal_ID, 'PR_res-RES-2026-11-14-q-Q_volume'); assert.strictEqual(t.proposals[0].Kind, 'principle_text');
+  assert.strictEqual(t.proposals.length, 1); assert.strictEqual(t.proposals[0].Proposal_ID, 'PR_JOB_res-RES-2026-11-14-q-Q_volume'); assert.strictEqual(t.proposals[0].Kind, 'principle_text');
   assert.ok(JSON.parse(t.proposals[0].Validation_Json).passed);
   assert.ok(t.evidence.length >= 2 && t.evidence.every((/** @type {any} */ e) => e.Proposal_ID === t.proposals[0].Proposal_ID && /^PMID:|^DOI:/.test(e.Source_Ref)));
   const res = JSON.parse(/** @type {any} */ (r).resultRef); assert.strictEqual(res.du, 1); assert.strictEqual(res.dr, 1); assert.strictEqual(res.c, 'proposal');
@@ -290,9 +290,9 @@ test('question step: a paper known from an earlier month is not screened again; 
   assert.ok(r.ok); assert.strictEqual(t.llm.length, 0); assert.strictEqual(t.proposals.length, 0); assert.strictEqual(t.enq.length, 0); // not the last child
 });
 test('question step: retry after a lost lease writes no second proposal and makes no paid call', () => {
-  const { env, t } = makeEnv({ findProposalByJob: () => ({ Proposal_ID: 'PR_res-job-0001' }) });
+  const { env, t } = makeEnv({ findProposalByJob: () => ({ Proposal_ID: 'PR_JOB_res-job-0001' }) });
   const r = R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1 }), env, PERMANENT);
-  assert.ok(r.ok && /** @type {any} */ (r).proposalId === 'PR_res-job-0001'); assert.strictEqual(t.llm.length, 0); assert.strictEqual(t.proposals.length, 0);
+  assert.ok(r.ok && /** @type {any} */ (r).proposalId === 'PR_JOB_res-job-0001'); assert.strictEqual(t.llm.length, 0); assert.strictEqual(t.proposals.length, 0);
   assert.strictEqual(t.enq.length, 1); // the final step is (re-)enqueued, idempotent by opId
 });
 test('transient failures (Crossref 503, PubMed 500, Europe PMC 500) = retryable ERROR, never "unverified"', () => {
@@ -311,13 +311,13 @@ test('gateway failure keeps its code (BUDGET permanent, TIME_BUDGET retryable); 
   const sf = R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume' }), mk({ ok: true, parsed: { results: [{ nope: 1 }] } }).env, PERMANENT); assert.ok(!sf.ok && sf.permanent && /SCHEMA_FAIL/.test(sf.error));
 });
 test('final step: report, Cycle date moves ONLY when every question job is done', () => {
-  const done = { Op_ID: 'res-RES-2026-11-14-q-Q_volume', Status: 'done', Result_Ref: JSON.stringify({ q: 'Q_volume', c: 'proposal', f: 4, s: 2, du: 1, dr: 1, ct: 1, cd: 0 }) };
+  const done = { Op_ID: 'OP_res-RES-2026-11-14-q-Q_volume', Status: 'done', Result_Ref: JSON.stringify({ q: 'Q_volume', c: 'proposal', f: 4, s: 2, du: 1, dr: 1, ct: 1, cd: 0 }) };
   const ok = makeEnv({ listJobs: () => [done] });
   const r = R.executeJob(job({ runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done'), ok.env, PERMANENT);
   assert.ok(r.ok); assert.deepStrictEqual(ok.t.cycle, [['Last_Evidence_Review', '2026-11-14']]);
   assert.strictEqual(ok.t.proposals[0].Kind, 'report'); const pl = JSON.parse(ok.t.proposals[0].Payload_Json); assert.strictEqual(pl.reportType, 'research'); assert.strictEqual(pl.counts.droppedUnverified, 1); assert.strictEqual(pl.counts.droppedRetracted, 1);
   assert.ok(/Änderungsvorschlag/.test(ok.t.proposals[0].Summary_DE));
-  const part = makeEnv({ listJobs: () => [done, { Op_ID: 'res-RES-2026-11-14-q-Q_freq', Status: 'failed', Result_Ref: '' }] });
+  const part = makeEnv({ listJobs: () => [done, { Op_ID: 'OP_res-RES-2026-11-14-q-Q_freq', Status: 'failed', Result_Ref: '' }] });
   R.executeJob(job({ runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done'), part.env, PERMANENT);
   assert.deepStrictEqual(part.t.cycle, []); assert.ok(JSON.parse(part.t.proposals[0].Validation_Json).warnings.some((/** @type {any} */ w) => w.code === 'run_incomplete' && w.severity === 'blocker'));
   assert.ok(/UNVOLLSTÄNDIG/.test(part.t.proposals[0].Summary_DE));
@@ -325,7 +325,7 @@ test('final step: report, Cycle date moves ONLY when every question job is done'
 });
 test('review fixes: capped or low-quality runs keep the window; duplicate Query_IDs are rejected; a permanently failed last question still enqueues the report', () => {
   for (const extra of [{ cap: 1 }, { lq: 1, ct: 5, cd: 4 }]) {
-    const j = { Op_ID: 'res-RES-2026-11-14-q-Q_volume', Status: 'done', Result_Ref: JSON.stringify(Object.assign({ q: 'Q_volume', c: 'no_change', f: 1, s: 1 }, extra)) };
+    const j = { Op_ID: 'OP_res-RES-2026-11-14-q-Q_volume', Status: 'done', Result_Ref: JSON.stringify(Object.assign({ q: 'Q_volume', c: 'no_change', f: 1, s: 1 }, extra)) };
     const e = makeEnv({ listJobs: () => [j] });
     R.executeJob(job({ runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done'), e.env, PERMANENT);
     assert.deepStrictEqual(e.t.cycle, [], 'window must not move: ' + JSON.stringify(extra));
@@ -390,7 +390,7 @@ test('gap 5: accept crash between "append new version" and "supersede old" is de
   const o = /** @type {any} */ (R.acceptPrinciple(row, other, ctx, safeText)); assert.ok(!o.ok && o.code === 'STALE' && /mehrere/i.test(o.msg));
 });
 test('gap 6a: force re-run reuses a question already done in the same month with the same window (no second paid run)', () => {
-  const prev = { Op_ID: 'res-RES-2026-11-02-q-Q_volume', Job_ID: 'res-RES-2026-11-02-q-Q_volume', Status: 'done', Result_Ref: JSON.stringify({ q: 'Q_volume', c: 'proposal', p: 'PR_x', w: '2026-10-06', cap: 0, lq: 0, f: 4, s: 2 }) };
+  const prev = { Op_ID: 'OP_res-RES-2026-11-02-q-Q_volume', Job_ID: 'JOB_res-RES-2026-11-02-q-Q_volume', Status: 'done', Result_Ref: JSON.stringify({ q: 'Q_volume', c: 'proposal', p: 'PR_x', w: '2026-10-06', cap: 0, lq: 0, f: 4, s: 2 }) };
   const e = makeEnv({ listJobs: () => [prev] });
   const r = R.executeJob(job({ runId: 'RES-2026-11-14-ab1', queryId: 'Q_volume', n: 1, of: 1 }, 'res-RES-2026-11-14-ab1-q-Q_volume'), e.env, PERMANENT);
   assert.ok(r.ok); assert.strictEqual(e.t.llm.length, 0); assert.strictEqual(e.t.fetched.length, 0); assert.strictEqual(e.t.proposals.length, 0);
@@ -398,13 +398,13 @@ test('gap 6a: force re-run reuses a question already done in the same month with
   assert.strictEqual(e.t.enq.length, 1); // last question: final still enqueued
   const other = makeEnv({ listJobs: () => [Object.assign({}, prev, { Result_Ref: JSON.stringify({ q: 'Q_volume', c: 'proposal', w: '2026-09-01' }) })] });
   R.executeJob(job({ runId: 'RES-2026-11-14-ab1', queryId: 'Q_volume' }, 'res-RES-2026-11-14-ab1-q-Q_volume'), other.env, PERMANENT); assert.ok(other.t.llm.length > 0, 'other window: no reuse');
-  const lastMonth = makeEnv({ listJobs: () => [Object.assign({}, prev, { Op_ID: 'res-RES-2026-10-30-q-Q_volume' })] });
+  const lastMonth = makeEnv({ listJobs: () => [Object.assign({}, prev, { Op_ID: 'OP_res-RES-2026-10-30-q-Q_volume' })] });
   R.executeJob(job({ runId: 'RES-2026-11-14-ab1', queryId: 'Q_volume' }, 'res-RES-2026-11-14-ab1-q-Q_volume'), lastMonth.env, PERMANENT); assert.ok(lastMonth.t.llm.length > 0, 'other month: no reuse');
   const normal = makeEnv({ listJobs: () => [] }); const nr = R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1 }, 'res-RES-2026-11-14-q-Q_volume'), normal.env, PERMANENT);
   assert.strictEqual(JSON.parse(/** @type {any} */ (nr).resultRef).w, '2026-10-06'); // the window is stored for later reuse checks
 });
 test('review #1: a low-quality, capped, unknown or flag-less earlier result is NOT reused (the retry must clear the blocker)', () => {
-  const mk = (/** @type {any} */ extra) => ({ Op_ID: 'res-RES-2026-11-02-q-Q_volume', Job_ID: 'res-RES-2026-11-02-q-Q_volume', Status: 'done', Result_Ref: JSON.stringify(Object.assign({ q: 'Q_volume', c: 'no_change', w: '2026-10-06', cap: 0, lq: 0 }, extra)) });
+  const mk = (/** @type {any} */ extra) => ({ Op_ID: 'OP_res-RES-2026-11-02-q-Q_volume', Job_ID: 'JOB_res-RES-2026-11-02-q-Q_volume', Status: 'done', Result_Ref: JSON.stringify(Object.assign({ q: 'Q_volume', c: 'no_change', w: '2026-10-06', cap: 0, lq: 0 }, extra)) });
   for (const extra of [{ lq: 1 }, { cap: 1 }, { c: 'unknown' }, { cap: undefined }, { lq: undefined }]) {
     const e = makeEnv({ listJobs: () => [mk(extra)] });
     R.executeJob(job({ runId: 'RES-2026-11-14-ab1', queryId: 'Q_volume' }, 'res-RES-2026-11-14-ab1-q-Q_volume'), e.env, PERMANENT);
@@ -424,7 +424,7 @@ test('review #2: an exhausted question job (killed by the Apps Script time limit
 });
 test('review #3: evidence rows carry the job-owned proposal id so the adapter can rewrite rows of an aborted earlier attempt', () => {
   const a = makeEnv(); R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1 }, 'res-RES-2026-11-14-q-Q_volume'), a.env, PERMANENT);
-  assert.ok(a.t.evidence.length && a.t.evidence.every((/** @type {any} */ x) => x._ownProposalId === 'PR_res-RES-2026-11-14-q-Q_volume'));
+  assert.ok(a.t.evidence.length && a.t.evidence.every((/** @type {any} */ x) => x._ownProposalId === 'PR_JOB_res-RES-2026-11-14-q-Q_volume'));
 });
 test('review #5: repair does not write a second ChangeLog row when the first one already exists (ctx.loggedChangeId)', () => {
   const row = rowOf(makeProposal(principle));
@@ -529,7 +529,7 @@ test('D181 report: no "keine Änderung nötig" without an evaluated question, an
   assert.ok(!/SCHEMA_FAIL|TIME_BUDGET|BAD_INPUT/.test(JSON.stringify(noCode)), 'raw codes never reach the user');
 });
 test('D181 report waits for a running question instead of writing it off (bounded)', () => {
-  const running = { Op_ID: 'res-RES-2026-11-14-q-Q_volume', Status: 'running', Params_Json: JSON.stringify({ queryId: 'Q_volume' }) };
+  const running = { Op_ID: 'OP_res-RES-2026-11-14-q-Q_volume', Status: 'running', Params_Json: JSON.stringify({ queryId: 'Q_volume' }) };
   const wait = makeEnv({ listJobs: () => [running] });
   const r1 = /** @type {any} */ (R.executeJob(Object.assign(job({ runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done'), { Params_Json: JSON.stringify({ runId: 'RES-2026-11-14', final: true }) }), wait.env, PERMANENT));
   assert.ok(r1.ok && /^wait:/.test(r1.resultRef)); assert.strictEqual(wait.t.proposals.length, 0);
@@ -540,7 +540,7 @@ test('D181 report waits for a running question instead of writing it off (bounde
   assert.ok(JSON.parse(late.t.proposals[0].Validation_Json).warnings.some((/** @type {any} */ w) => w.code === 'run_incomplete' && /Q_volume/.test(w.text_de)));
 });
 test('D181 report: the reason of a failed question comes from the job error, never as a raw code', () => {
-  const failed = { Op_ID: 'res-RES-2026-11-14-q-Q_volume', Status: 'failed', Error: 'TIME_BUDGET: Screening fehlgeschlagen.', Params_Json: JSON.stringify({ queryId: 'Q_volume' }) };
+  const failed = { Op_ID: 'OP_res-RES-2026-11-14-q-Q_volume', Status: 'failed', Error: 'TIME_BUDGET: Screening fehlgeschlagen.', Params_Json: JSON.stringify({ queryId: 'Q_volume' }) };
   const e = makeEnv({ listJobs: () => [failed] });
   R.executeJob(job({ runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done'), e.env, PERMANENT);
   const summary = String(e.t.proposals[0].Summary_DE);

@@ -327,7 +327,7 @@ class TestImport(unittest.TestCase):
             self.assertEqual((r["Priority"], r["Active"], r["Rev"]), ("hard", True, 1))
             for k, allowed in enums.items():
                 self.assertIn(r[k], allowed, k)
-            self.assertTrue(r["Rule_ID"].startswith("PR_") and r["Text_DE"] and r["Stated_On"])
+            self.assertTrue(r["Rule_ID"].startswith("RUL_") and r["Text_DE"] and r["Stated_On"])
 
     def test_catalogue_has_a_plain_dumbbell_lateral_raise(self):
         """14.11.2026: the catalogue had no plain dumbbell lateral raise, so the planner invented ids (EX_lateral_raise_dumbbell) and planned the machine one solo.

@@ -91,7 +91,7 @@ test('buildOps: days grouped into Friday weeks, future days dropped, opId is a s
   assert.deepStrictEqual(Object.keys(ops[0].payload.days).sort(), ['2026-12-04', '2026-12-10']);
   assert.strictEqual(ops[0].payload.source, 'healthsync');
   assert.strictEqual(ops[0].payload.sourceFileId, 'drive:' + ID('a') + ',' + ID('b')); // ids sorted by iso day
-  assert.ok(/^drivehs-2026-12-04-[0-9a-f]{8}$/.test(ops[0].opId), ops[0].opId);
+  assert.ok(/^OP_drivehs-2026-12-04-[0-9a-f]{8}$/.test(ops[0].opId), ops[0].opId);
   const ops2 = DriveImportCore.buildOps(days, fileIds, weekOf, '2026-12-15');
   assert.strictEqual(ops2[0].opId, ops[0].opId); // unchanged input -> same opId -> OpsDedup duplicate on re-run
   const ops3 = DriveImportCore.buildOps({ '2026-12-10': { steps: 999 } }, { '2026-12-10': [ID('a')] }, weekOf, '2026-12-15');

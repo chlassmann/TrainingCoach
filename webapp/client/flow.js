@@ -496,7 +496,7 @@ var TcFlow = (function () {
       var L = nlLogic();
       if (!r.proposalId) { uiNl.note = NL_NO_PROPOSAL_NOTE; renderNl(); return; }
       if (typeof ctx.call !== 'function') return;
-      var dopId = L.nlOpId(nlOpBase(), ++uiNl.seq, Math.random).replace(/^nl-/, 'nld-'); // decideProposal needs its own idempotency key
+      var dopId = L.nlOpId(nlOpBase(), ++uiNl.seq, Math.random).replace(/^OP_nl-/, 'OP_nld-'); // decideProposal needs its own idempotency key
       var opId0 = nl.opId;
       uiNl.nl = Object.assign({}, nl, { busy: true, err: '' });
       uiNl.note = '';

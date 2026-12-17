@@ -766,8 +766,8 @@ var ResearchCore = (function () {
 
   /** @param {any[]} jobs @param {string} runId @param {string} queryId @param {string} month yyyy-mm @param {string} since @returns {any|null} decoded result of an earlier run's done question job (same month, same window) */
   function findReusableResult(jobs, runId, queryId, month, since) {
-    var re = new RegExp('^res-RES-' + month + '-\\d{2}[A-Za-z0-9-]*-q-' + queryId.replace(/[^A-Za-z0-9_-]/g, '\\$&') + '$');
-    var own = questionJobId(runId, queryId);
+    var re = new RegExp('^OP_res-RES-' + month + '-\\d{2}[A-Za-z0-9-]*-q-' + queryId.replace(/[^A-Za-z0-9_-]/g, '\\$&') + '$');
+    var own = 'OP_' + questionJobId(runId, queryId);
     for (var i = 0; i < jobs.length; i++) {
       var j = jobs[i], op = str(j.Op_ID);
       if (op === own || !re.test(op) || str(j.Status) !== 'done') continue;
@@ -786,7 +786,7 @@ var ResearchCore = (function () {
   /** @param {any} job @param {string} runId @param {any} env @param {Function=} _fail @returns {any} */
   function finalStep(job, runId, env, _fail) {
     var params = safeJson(job.Params_Json) || {};
-    var prefix = 'res-' + runId + '-q-';
+    var prefix = 'OP_res-' + runId + '-q-';
     var kids = env.listJobs().filter(function (/** @type {any} */ j) { return str(j.Op_ID).indexOf(prefix) === 0; });
     var done = kids.filter(function (/** @type {any} */ j) { return str(j.Status) === 'done'; });
     var pending = kids.filter(function (/** @type {any} */ j) { var s = str(j.Status); return s !== 'done' && s !== 'failed'; }); // queued or running: its reason is not known yet

@@ -402,7 +402,7 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Absenden'); await tick();
     const c = w.calls.filter((x) => x.fn === 'api_nlInput');
     assert.strictEqual(c.length, 1, 'exactly one api_nlInput call');
-    assert.ok(/^nl-.+-\d+-[a-z0-9]{6}$/.test(c[0].p[0]), 'opId shape: ' + c[0].p[0]);
+    assert.ok(/^OP_nl-.+-\d+-[a-z0-9]{6}$/.test(c[0].p[0]), 'opId shape: ' + c[0].p[0]);
     assert.strictEqual(c[0].p[1], NL_TXT);
     assert.deepStrictEqual(c[0].p[2], { exerciseId: 'BENCH', gymId: 'GYM_b', date: TODAY }, 'context: planned exercise obvious, gym answered, no sessionId without a session');
   }]);
@@ -412,7 +412,7 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Absenden'); await tick();
     const c = w.calls.filter((x) => x.fn === 'api_nlInput');
     assert.strictEqual(c[0].p[2].sessionId, 'SES-2026-11-10-abcde', JSON.stringify(c[0].p[2]));
-    assert.ok(/^nl-SES-2026-11-10-abcde-\d+-[a-z0-9]{6}$/.test(c[0].p[0]), 'opId carries the sessionId: ' + c[0].p[0]);
+    assert.ok(/^OP_nl-SES-2026-11-10-abcde-\d+-[a-z0-9]{6}$/.test(c[0].p[0]), 'opId carries the sessionId: ' + c[0].p[0]);
     const store2 = new Map(); store2.set('tc.runner.v1', JSON.stringify({ v: 1, sessionId: 'SES-old', date: '2026-11-09', gymId: 'GYM_a' }));
     const w2 = wire({ store: store2, nlEnv: NL_OK }); w2.flow.start();
     tap(w2.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w2, NL_TXT); tap(nlSheet(w2), 'Absenden'); await tick();
@@ -429,7 +429,7 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     tap(s, 'Übernehmen'); await tick();
     const d = w.calls.filter((x) => x.fn === 'api_decideProposal');
     assert.strictEqual(d.length, 1, 'one decideProposal call');
-    assert.ok(/^[A-Za-z0-9_.:-]{8,64}$/.test(d[0].p[0]) && d[0].p[0].startsWith('nld-'), 'decide opId shape: ' + d[0].p[0]);
+    assert.ok(/^[A-Za-z0-9_.:-]{8,64}$/.test(d[0].p[0]) && d[0].p[0].startsWith('OP_nld-'), 'decide opId shape: ' + d[0].p[0]);
     assert.deepStrictEqual([d[0].p[1], d[0].p[2], d[0].p[3]], ['PR_NL_op1', 'accept', 1]);
     s = nlSheet(w); assert.ok(s.hidden, 'sheet closed after accept');
     tap(w.doc.getElementById('tab-heute'), 'Anweisung');
