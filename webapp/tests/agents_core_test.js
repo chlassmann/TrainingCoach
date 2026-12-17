@@ -411,7 +411,7 @@ test('Api_jobs.gs: compiles, installs the trigger at >= 2 min, and only calls Ag
   assert.deepStrictEqual(calls, [], 'the gateway is only wired into the job env (run outside the lock), never called elsewhere');
 });
 
-// ---------- D182: evidence-pack candidates raised by AG-02 ----------
+// ---------- D184: evidence-pack candidates raised by AG-02 ----------
 
 const PACK = {
   reportId: 'RPT-2026-12-progressive-plans',
@@ -422,7 +422,7 @@ const PACK = {
   ]
 };
 
-test('D182 schema: proposed_changes accepted (raise/skip, capped fields); invalid raise value -> SCHEMA_FAIL, no proposal', () => {
+test('D184 schema: proposed_changes accepted (raise/skip, capped fields); invalid raise value -> SCHEMA_FAIL, no proposal', () => {
   const okParsed = Object.assign({}, GOOD, { proposed_changes: [{ candidate_id: 'RPT-VOL-HARDSET', raise: 'raise', text_de: 'x' }] });
   const r = AgentsCore.runDailyPlan(input(), { llmCall: gateway(okParsed), rules });
   assert.strictEqual(r.ok, true);
@@ -431,7 +431,7 @@ test('D182 schema: proposed_changes accepted (raise/skip, capped fields); invali
   assert.strictEqual(bad.code, 'SCHEMA_FAIL');
 });
 
-test('D182 runPlanner: only allowlisted, raised candidates become recommendations; unknown ids and skip are filtered; stored in the payload', () => {
+test('D184 runPlanner: only allowlisted, raised candidates become recommendations; unknown ids and skip are filtered; stored in the payload', () => {
   const parsed = Object.assign({}, GOOD, {
     proposed_changes: [
       { candidate_id: 'RPT-VOL-HARDSET', raise: 'raise', text_de: 'Harte Sätze auf RIR 1-3', rationale_de: 'ACSM' },
@@ -447,7 +447,7 @@ test('D182 runPlanner: only allowlisted, raised candidates become recommendation
   assert.deepStrictEqual(r.proposal.payload.recommendations, r.recommendations);
 });
 
-test('D182 prompt: evidence_candidates travel in the data block, the instruction to raise them is in the system message', () => {
+test('D184 prompt: evidence_candidates travel in the data block, the instruction to raise them is in the system message', () => {
   const m = AgentsCore.buildDailyMessages(input({ evidenceCandidates: PACK.candidates }));
   assert.ok(/proposed_changes/.test(m[0].content) && /evidence_candidates/.test(m[0].content), 'system asks for proposed_changes');
   const ctx = JSON.parse(m[1].content.slice(m[1].content.indexOf('{')));
@@ -456,7 +456,7 @@ test('D182 prompt: evidence_candidates travel in the data block, the instruction
   assert.ok(!/Report-Vorschlag/.test(m[1].content), 'no proposal wording in the data block');
 });
 
-test('D182 recommendationProposals: deterministic ids, kind per suggested_change, open candidates skipped', () => {
+test('D184 recommendationProposals: deterministic ids, kind per suggested_change, open candidates skipped', () => {
   const recs = [
     { candidate_id: 'RPT-VOL-HARDSET', topic: 'Harte Sätze', text_de: 'RIR 4->3', rationale_de: '', change: 'rule_param' },
     { candidate_id: 'RPT-PROG-ONEVAR', topic: 'x', text_de: 'y', rationale_de: '', change: 'preference' },
@@ -472,7 +472,7 @@ test('D182 recommendationProposals: deterministic ids, kind per suggested_change
   assert.strictEqual(rows[0].Status, 'pending');
 });
 
-test('D182 executeJob: raised candidates are appended as own pending proposals next to the plan; retry dedupes by candidateId', () => {
+test('D184 executeJob: raised candidates are appended as own pending proposals next to the plan; retry dedupes by candidateId', () => {
   const parsed = Object.assign({}, GOOD, { proposed_changes: [{ candidate_id: 'RPT-VOL-HARDSET', raise: 'raise', text_de: 'RIR 4->3', rationale_de: 'ACSM' }] });
   const e = env({ loadInput: () => input({ evidenceCandidates: PACK.candidates, evidencePack: PACK }), llmCall: gateway(parsed) });
   const r = AgentsCore.executeJob(Object.assign(queued('J9'), { Params_Json: '{"date":"2026-11-12"}' }), e);

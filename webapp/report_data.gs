@@ -1,4 +1,4 @@
-// D182: shipped evidence pack of the external research report "Progressive Trainingspläne: fachliche und technische
+// D184: shipped evidence pack of the external research report "Progressive Trainingspläne: fachliche und technische
 // Analyse für ein LLM-gestütztes Web-App-Konzept" (full text: docs/webapp/research/2026-12-progressive-trainingsplane-report.md).
 // Editor-only data, shipped like catalog_data.gs (build.mjs copies it into dist). AG-02 receives the candidates as input
 // (allowlist: only these ids may become proposals) and raises the fitting ones as pending proposals for user validation;
@@ -79,21 +79,21 @@ var REPORT_DATA = {
     },
     {
       id: 'RPT-NUTRITION-PROTEIN', topic: 'Protein-Band 1,6-2,2 g/kg als RuleParams + Wochen-Check',
-      text_de: 'Umgesetzt (D183): nutrition.protein_g_per_kg.min/max = 1,6/2,2 in RuleParams; das Wochenreview berechnet protein_g_per_kg in der Body-Tabelle und beurteilt es gegen diese Parameter.',
+      text_de: 'Umgesetzt (D185): nutrition.protein_g_per_kg.min/max = 1,6/2,2 in RuleParams; das Wochenreview berechnet protein_g_per_kg in der Body-Tabelle und beurteilt es gegen diese Parameter.',
       rationale_de: 'Report Kap. 5: 1,6-2,2 g/kg/Tag evidenzbasierter Korridor (ISSN Position Stand, Morton et al.).',
       sources: ['ISSN Position Stand (via The Workout Mag, 3/5)', 'Morton et al. Meta-Analyse'],
       suggested_change: { kind: 'none' }
     },
     {
       id: 'RPT-NUTRITION-KCAL', topic: 'Leichter Überschuss +200-500 kcal als dokumentiertes Band',
-      text_de: 'Umgesetzt (D183): nutrition.surplus_kcal.min/max = 200/500 in RuleParams als Evidenzband; kcal_avg steht in der Wochen-Body-Tabelle. Kein kcal-Ziel ist gespeichert — das Band ist Dokumentation, keine Zielvorgabe.',
+      text_de: 'Umgesetzt (D185): nutrition.surplus_kcal.min/max = 200/500 in RuleParams als Evidenzband; kcal_avg steht in der Wochen-Body-Tabelle. Kein kcal-Ziel ist gespeichert — das Band ist Dokumentation, keine Zielvorgabe.',
       rationale_de: 'Report Kap. 5: leichte Hyperkalorie +200-500 kcal begünstigt Aufbau; Protein wirkt nicht ohne Trainingsreiz.',
       sources: ['Report Kap. 5 (Sekundärliteratur)'],
       suggested_change: { kind: 'none' }
     },
     {
       id: 'RPT-SLEEP-SIGNAL', topic: 'Schlafabfall als Deload-Signal (signals.sleep_drop)',
-      text_de: 'Umgesetzt (D183): deload.sleep_drop_min = 30 in RuleParams; das Wochenreview meldet sleep_drop, wenn der Wochenschlaf (Sleep_Min) >= 30 Min unter dem Mittel der Vorwochen liegt. Deload bleibt User-Entscheidung (deload_ask).',
+      text_de: 'Umgesetzt (D185): deload.sleep_drop_min = 30 in RuleParams; das Wochenreview meldet sleep_drop, wenn der Wochenschlaf (Sleep_Min) >= 30 Min unter dem Mittel der Vorwochen liegt. Deload bleibt User-Entscheidung (deload_ask).',
       rationale_de: 'Report Regelwerk Punkt 5: Schlafverschlechterung als Deload-/Abbruch-Signal; Schlafdaten kommen per Health-Sync (D177/D178).',
       sources: ['Report Kap. 6 Regelwerk Punkt 5'],
       suggested_change: { kind: 'none' }

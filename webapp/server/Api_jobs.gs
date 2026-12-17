@@ -167,7 +167,7 @@ function ApiJobs_loadRaw_(ss, p) {
   gyms.forEach(function (g) { if (String(g.Gym_ID) === String(p.gymId || '')) gym = g; });
   var templates = pin.templates;
   var findings = (Array.isArray(p.findings) ? p.findings : []).slice(0, 8).map(function (f) { return { rule: String(f.rule || '').slice(0, 40), fix: String(f.fix || '').slice(0, 600) }; }); // D164: 600 — a prompt adjust carries the current draft as one finding
-  var pack = (typeof REPORT_DATA !== 'undefined' && REPORT_DATA && Array.isArray(REPORT_DATA.candidates)) ? REPORT_DATA : null; // D182: shipped evidence pack (report_data.gs); absent bundle copy = no candidates, planner runs unchanged
+  var pack = (typeof REPORT_DATA !== 'undefined' && REPORT_DATA && Array.isArray(REPORT_DATA.candidates)) ? REPORT_DATA : null; // D184: shipped evidence pack (report_data.gs); absent bundle copy = no candidates, planner runs unchanged
   return {
     raw: {
       date: p.date, params: ruleParams, prefs: objs(opt('Preferences', 200)), exercises: pin.exercises, muscles: pin.exerciseMuscle,
@@ -179,7 +179,7 @@ function ApiJobs_loadRaw_(ss, p) {
   };
 }
 
-/** D182: the shipped evidence pack (REPORT_DATA global of report_data.gs) for the proposal retry path, where no planner input is loaded. Null when the bundle copy is missing. */
+/** D184: the shipped evidence pack (REPORT_DATA global of report_data.gs) for the proposal retry path, where no planner input is loaded. Null when the bundle copy is missing. */
 function ApiJobs_loadEvidencePack_() {
   return (typeof REPORT_DATA !== 'undefined' && REPORT_DATA && Array.isArray(REPORT_DATA.candidates)) ? REPORT_DATA : null;
 }
@@ -284,12 +284,12 @@ function ApiJobs_io_(ss) {
         return String(r.Kind) === 'review_finding' && (String(r.Status) === 'pending' || String(r.Status) === 'deferred');
       });
     }, // E-7 dedupe
-    listPendingProposals: function () { // D182: dedupe source for report-candidate proposals (any kind carrying payload.candidateId)
+    listPendingProposals: function () { // D184: dedupe source for report-candidate proposals (any kind carrying payload.candidateId)
       return ApiJobs_readTable_(Api_sheet_(ss, 'Proposals'), API_JOBS_PROPOSAL_WINDOW_ROWS).rows.filter(function (r) {
         return String(r.Status) === 'pending' || String(r.Status) === 'deferred';
       });
     },
-    loadEvidencePack: function () { return ApiJobs_loadEvidencePack_(); }, // D182
+    loadEvidencePack: function () { return ApiJobs_loadEvidencePack_(); }, // D184
     research: ApiResearch_env_(ss), // MIG-42 (Api_research.gs)
     logparse: ApiResearch_logparseEnv_()
   };

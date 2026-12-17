@@ -42,7 +42,7 @@ var AgentsCore = (function () {
       assumptions: { type: 'array', maxItems: 10, items: { type: 'string', maxLength: 200 } },
       changes_vs_horizon: { type: 'array', maxItems: 10, items: { type: 'string', maxLength: 200 } },
       proposed_changes: {
-        type: 'array', maxItems: 6, // D182: AG-02 raises evidence-pack candidates actively; allowlist enforced in code (runPlanner), not in the prompt
+        type: 'array', maxItems: 6, // D184: AG-02 raises evidence-pack candidates actively; allowlist enforced in code (runPlanner), not in the prompt
         items: {
           type: 'object', additionalProperties: false, required: ['candidate_id', 'raise'],
           properties: {
@@ -156,7 +156,7 @@ var AgentsCore = (function () {
       evidenceCandidates: (raw.evidenceCandidates || []).slice(0, 12).map(function (c) {
         return { id: String(c.id || '').slice(0, 40), topic: String(c.topic || '').slice(0, 80), text: String(c.text_de || '').slice(0, 300), change: String((c.suggested_change && c.suggested_change.kind) || 'none') };
       }),
-      evidencePack: raw.evidencePack || null // D182: full candidate payloads (rule/param details) for proposal creation, never in the prompt
+      evidencePack: raw.evidencePack || null // D184: full candidate payloads (rule/param details) for proposal creation, never in the prompt
     };
   }
 
@@ -422,7 +422,7 @@ var AgentsCore = (function () {
     var budgetWarn = stop === 'TIME_BUDGET' ? [{ code: 'planner_time_budget', severity: 'blocker', msg: 'time budget reached before the draft passed', text_de: 'Zeitbudget erreicht: Entwurf erfüllt die Regeln noch nicht, bitte nicht übernehmen.' }] : [];
     var warnings = last.v.warnings.concat(budgetWarn);
     var summary = cfg.summary(input, last.draft, last.v) + (stop === 'TIME_BUDGET' ? ' Zeitbudget erreicht, weiterhin ungelöst.' : '') + (unresolved && usage.repairs && stop !== 'TIME_BUDGET' ? ' Nach ' + usage.repairs + ' Korrektur(en)' + (usage.fallbackUsed ? ' und Fallback-Modell' : '') + ' weiterhin ungelöst.' : '');
-    /** D182: evidence-pack candidates the planner actively raised; allowlist enforced HERE in code (only ids from input.evidenceCandidates), never trusted from the prompt. */
+    /** D184: evidence-pack candidates the planner actively raised; allowlist enforced HERE in code (only ids from input.evidenceCandidates), never trusted from the prompt. */
     /** @type {Record<string, any>} */ var candById = {};
     (input.evidenceCandidates || []).forEach(function (/** @type {any} */ c) { candById[String(c.id)] = c; });
     /** @type {any[]} */ var recs = [];
@@ -494,7 +494,7 @@ var AgentsCore = (function () {
   }
 
   /**
-   * D182: one pending proposal per evidence-pack candidate the planner raised (recs from runPlanner). Deterministic id
+   * D184: one pending proposal per evidence-pack candidate the planner raised (recs from runPlanner). Deterministic id
    * '<planProposalId>_rec_<candidateId>' so a retry after a lost lease finds the row; candidates already open (openKeys)
    * are skipped. Kinds: rule_param -> 'principle_param' (apply: RuleParams update via ProposalCore), preference ->
    * 'preference' (apply: Preferences row), none -> 'review_finding' with suggested_change none (accept = "Gelesen").
@@ -762,7 +762,7 @@ var AgentsCore = (function () {
         return { candidate: m.Mapping_Candidate || '', typedAs: m.Typed_As || '', name: m.Name || id, candidateMapped: !!(cand && cand.Mapping_Status === 'mapped') };
       }, env.nowIso()).forEach(function (/** @type {any} */ ar) { try { env.appendProposal(ar); } catch { /* next job retry appends them */ } });
     };
-    /** D182: evidence-pack candidates the planner raised become their own pending proposals (deterministic id, deduped by candidateId). */
+    /** D184: evidence-pack candidates the planner raised become their own pending proposals (deterministic id, deduped by candidateId). */
     var ensureRecs = function (/** @type {any} */ planRow, /** @type {any} */ pack, /** @type {any[]} */ recs) {
       if (!recs || !recs.length || !pack || !Array.isArray(pack.candidates)) return;
       /** @type {Record<string, boolean>} */ var open = {};
@@ -779,7 +779,7 @@ var AgentsCore = (function () {
       var ev = rc.parseProposal(existing).validation;
       if (ev.review && ev.review.state === 'queued') { try { env.enqueueJob('plan_review', { proposalId: String(existing.Proposal_ID) }, 'rev-' + String(existing.Proposal_ID)); } catch { /* next retry */ } }
       if (typeof env.loadExerciseMap === 'function') { try { ensureAliases(existing, env.loadExerciseMap()); } catch { /* alias proposals wait for the next retry */ } }
-      try { // D182: the stored plan proposal carries its recommendations in the payload; the pack comes from the loader (no LLM call)
+      try { // D184: the stored plan proposal carries its recommendations in the payload; the pack comes from the loader (no LLM call)
         var pl0; try { pl0 = JSON.parse(String(existing.Payload_Json || '{}')); } catch { pl0 = null; }
         var pack0 = typeof env.loadEvidencePack === 'function' ? env.loadEvidencePack() : null;
         ensureRecs(existing, pack0, pl0 && Array.isArray(pl0.recommendations) ? pl0.recommendations : []);
@@ -789,7 +789,7 @@ var AgentsCore = (function () {
     /** @type {any} */ var params;
     try { params = JSON.parse(String(job.Params_Json || '{}')); } catch { return fail('BAD_INPUT', 'Params_Json ist kein JSON'); }
     var isDeload = job.Type === 'horizon_update' && params.deload === true;
-    /** @type {any[]} */ var planRecs = []; // D182: evidence candidates raised by the planner run
+    /** @type {any[]} */ var planRecs = []; // D184: evidence candidates raised by the planner run
     var input;
     var isWeekly = job.Type === 'weekly_review';
     try { input = isDeload ? env.loadDeloadInput(params) : isWeekly ? env.loadWeeklyInput(params) : env.loadInput(params, job.Type); } catch (e) { return fail('ERROR', 'Planungsdaten konnten nicht gelesen werden: ' + String(e && /** @type {Error} */ (e).message || e).slice(0, 120)); }
@@ -808,7 +808,7 @@ var AgentsCore = (function () {
       if (!run.ok) return fail(run.code, run.msg);
       proposal = run.proposal;
       proposal.validation.review = { state: rc.reviewState(proposal.kind, proposal.payload.planner, proposal.validation) };
-      planRecs = run.recommendations || []; // D182
+      planRecs = run.recommendations || []; // D184
     }
     var row = proposalRow(job, proposal, env.nowIso());
     var cellMax = env.cellMax || 49000; // Sheets cell limit 50 000; an over-limit proposal can never be stored: permanent, not 3 retries of paid calls
@@ -817,7 +817,7 @@ var AgentsCore = (function () {
     var wrote = env.appendProposal(row); // once-only append (re-check under the append lock); {appended:false} = another run wrote it first
     if (wrote && wrote.appended === false) return { ok: true, resultRef: row.Proposal_ID, proposalId: row.Proposal_ID };
     ensureAliases(row, input.exerciseMap); // D151: unmapped exercises with a mapped candidate become their own actionable proposals
-    ensureRecs(row, input.evidencePack || (typeof env.loadEvidencePack === 'function' ? env.loadEvidencePack() : null), planRecs); // D182: raised evidence candidates become pending proposals
+    ensureRecs(row, input.evidencePack || (typeof env.loadEvidencePack === 'function' ? env.loadEvidencePack() : null), planRecs); // D184: raised evidence candidates become pending proposals
     if (proposal.validation.review.state === 'queued') {
       try { env.enqueueJob('plan_review', { proposalId: row.Proposal_ID }, 'rev-' + row.Proposal_ID); } catch { /* the proposal exists and is usable; the idempotent retry path re-enqueues */ }
     }

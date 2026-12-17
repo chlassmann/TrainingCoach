@@ -286,7 +286,7 @@ test('deload: deterministic proposal, sets unchanged, weight -20 % at the plate 
 });
 
 test('weekly review: the pure pieces work (deload signals, untraceable numbers, prompt, schema)', () => {
-  assert.deepStrictEqual(ReviewCore.deloadSignals({ readiness: ['A1', 'C2', 'B3', 'C3', 'A1'], anchors: { 'bench@elz': [100, 97.5, 95], 'row@elz': [80, 82.5, 80] } }), { readiness_low: true, anchor_drops: ['bench@elz'], sleep_drop: false }); // D183: no sleepWeeks -> false
+  assert.deepStrictEqual(ReviewCore.deloadSignals({ readiness: ['A1', 'C2', 'B3', 'C3', 'A1'], anchors: { 'bench@elz': [100, 97.5, 95], 'row@elz': [80, 82.5, 80] } }), { readiness_low: true, anchor_drops: ['bench@elz'], sleep_drop: false }); // D185: no sleepWeeks -> false
   const tables = { volume: { Back: 13.5 }, nutrition: { gain: 0.28 } };
   const rep = { week_start: '2026-10-30', week_end: '2026-11-05', highlights_de: ['Back 13,5 Sätze, im Korridor'], recommendations: [{ type: 'nutrition', target: 'kcal', rationale: 'Zunahme 0,28 kg, aber 99 g Protein', needs_user_decision: false }] };
   assert.deepStrictEqual(ReviewCore.untraceableNumbers(rep, tables), ['99']);
@@ -514,12 +514,12 @@ test('weekly tables: e1RM per anchor/gym/week (warm-ups ignored), body rows (sup
   assert.deepStrictEqual(Object.keys(w.tables.e1rm).sort(), ['EX_bench_press@GYM_elz', 'EX_bench_press@GYM_other'], 'per gym; non-anchors absent');
   assert.deepStrictEqual(w.tables.body.map((/** @type {any} */ b) => [b.week, b.weight_mean_kg, b.waist_cm]), [['2026-10-23', 82, null], ['2026-10-30', 82.6, null]]);
   assert.strictEqual(w.tables.volume.Back, 13.5);
-  assert.deepStrictEqual(w.signals, { readiness_low: true, anchor_drops: [], sleep_drop: false }); // D183: no Sleep_Min in the fixture rows
+  assert.deepStrictEqual(w.signals, { readiness_low: true, anchor_drops: [], sleep_drop: false }); // D185: no Sleep_Min in the fixture rows
   const none = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets: [], exercises: [], body: [], readiness: [], e1rmFn: e1rm, params: {}, volume: {} });
   assert.deepStrictEqual(none.missing.slice().sort(), ['BodyMetrics rows', 'Is_Anchor exercises', 'Readiness rows']);
 });
 
-test('D183 weekly tables: sleep_drop signal (last week >= deload.sleep_drop_min below the previous weeks\' mean) and protein_g_per_kg in the body table', () => {
+test('D185 weekly tables: sleep_drop signal (last week >= deload.sleep_drop_min below the previous weeks\' mean) and protein_g_per_kg in the body table', () => {
   const { e1rm } = require('../rules/e1rm.js');
   const body = [
     { Metric_ID: 's1', Week_Start: '2026-10-09', Date: '2026-10-09', Weight_Kg: '82', Sleep_Min: '480', Protein_g: '130' },

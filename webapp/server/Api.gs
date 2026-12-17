@@ -52,7 +52,7 @@ function api_batchWrite(ops, clientVersion) {
   }, 'batchWrite');
 }
 
-/** Batch-write core, shared by api_batchWrite (owner session via guard) and doPost in Api_health.gs (Bearer secret). */
+/** Batch-write core, used by api_batchWrite (owner session via guard). */
 function Api_batchWriteImpl_(ops, clientVersion) {
     if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
     if (!Array.isArray(ops) || ops.length === 0) return { err: { code: 'VALIDATION', msg: 'Keine Operationen übergeben.' } };
