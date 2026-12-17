@@ -411,5 +411,87 @@ test('Api_jobs.gs: compiles, installs the trigger at >= 2 min, and only calls Ag
   assert.deepStrictEqual(calls, [], 'the gateway is only wired into the job env (run outside the lock), never called elsewhere');
 });
 
+// ---------- D184: evidence-pack candidates raised by AG-02 ----------
+
+const PACK = {
+  reportId: 'RPT-2026-12-progressive-plans',
+  candidates: [
+    { id: 'RPT-VOL-HARDSET', topic: 'Harte Sätze', text_de: 'RIR 4 -> 3', rationale_de: 'ACSM', sources: ['ACSM Position Stand'], suggested_change: { kind: 'rule_param', paramId: 'hard_set.max_rir', scope: 'global', value: 3, unit: 'rir' } },
+    { id: 'RPT-PROG-ONEVAR', topic: 'Eine Variable', text_de: 'nur eine Variable', rationale_de: 'heur', sources: [], suggested_change: { kind: 'preference', rule: { Priority: 'soft', Scope_Type: 'global', Scope_Value: '', Rule_Type: 'note', Rule_Json: '{}', Text_DE: 'Nur eine Hauptvariable pro Woche.' } } },
+    { id: 'RPT-VOL-CONFIRM', topic: 'Korridor ok', text_de: 'bestätigt', rationale_de: '', sources: [], suggested_change: { kind: 'none' } }
+  ]
+};
+
+test('D184 schema: proposed_changes accepted (raise/skip, capped fields); invalid raise value -> SCHEMA_FAIL, no proposal', () => {
+  const okParsed = Object.assign({}, GOOD, { proposed_changes: [{ candidate_id: 'RPT-VOL-HARDSET', raise: 'raise', text_de: 'x' }] });
+  const r = AgentsCore.runDailyPlan(input(), { llmCall: gateway(okParsed), rules });
+  assert.strictEqual(r.ok, true);
+  const bad = AgentsCore.runDailyPlan(input(), { llmCall: gateway(Object.assign({}, GOOD, { proposed_changes: [{ candidate_id: 'X', raise: 'maybe' }] })), rules });
+  assert.strictEqual(bad.ok, false);
+  assert.strictEqual(bad.code, 'SCHEMA_FAIL');
+});
+
+test('D184 runPlanner: only allowlisted, raised candidates become recommendations; unknown ids and skip are filtered; stored in the payload', () => {
+  const parsed = Object.assign({}, GOOD, {
+    proposed_changes: [
+      { candidate_id: 'RPT-VOL-HARDSET', raise: 'raise', text_de: 'Harte Sätze auf RIR 1-3', rationale_de: 'ACSM' },
+      { candidate_id: 'RPT-VOL-CONFIRM', raise: 'skip' },
+      { candidate_id: 'INVENTED', raise: 'raise' }
+    ]
+  });
+  const r = AgentsCore.runDailyPlan(input({ evidenceCandidates: PACK.candidates, evidencePack: PACK }), { llmCall: gateway(parsed), rules });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.recommendations.length, 1);
+  assert.strictEqual(r.recommendations[0].candidate_id, 'RPT-VOL-HARDSET');
+  assert.strictEqual(r.recommendations[0].change, 'rule_param');
+  assert.deepStrictEqual(r.proposal.payload.recommendations, r.recommendations);
+});
+
+test('D184 prompt: evidence_candidates travel in the data block, the instruction to raise them is in the system message', () => {
+  const m = AgentsCore.buildDailyMessages(input({ evidenceCandidates: PACK.candidates }));
+  assert.ok(/proposed_changes/.test(m[0].content) && /evidence_candidates/.test(m[0].content), 'system asks for proposed_changes');
+  const ctx = JSON.parse(m[1].content.slice(m[1].content.indexOf('{')));
+  assert.strictEqual(ctx.evidence_candidates.length, 3);
+  assert.strictEqual(ctx.evidence_candidates[0].id, 'RPT-VOL-HARDSET');
+  assert.ok(!/Report-Vorschlag/.test(m[1].content), 'no proposal wording in the data block');
+});
+
+test('D184 recommendationProposals: deterministic ids, kind per suggested_change, open candidates skipped', () => {
+  const recs = [
+    { candidate_id: 'RPT-VOL-HARDSET', topic: 'Harte Sätze', text_de: 'RIR 4->3', rationale_de: '', change: 'rule_param' },
+    { candidate_id: 'RPT-PROG-ONEVAR', topic: 'x', text_de: 'y', rationale_de: '', change: 'preference' },
+    { candidate_id: 'RPT-VOL-CONFIRM', topic: 'z', text_de: 'w', rationale_de: '', change: 'none' }
+  ];
+  const rows = AgentsCore.recommendationProposals(queued('J9'), 'PR_J9', recs, PACK.candidates, '2026-11-11T10:00:00.000Z', { 'RPT-VOL-CONFIRM': true });
+  assert.strictEqual(rows.length, 2);
+  assert.strictEqual(rows[0].Kind, 'principle_param');
+  assert.strictEqual(rows[0].Proposal_ID, 'PR_J9_rec_RPT-VOL-HARDSET');
+  assert.strictEqual(JSON.parse(rows[0].Payload_Json).param.value, 3);
+  assert.strictEqual(rows[1].Kind, 'preference');
+  assert.ok(/Report-Vorschlag/.test(rows[0].Summary_DE));
+  assert.strictEqual(rows[0].Status, 'pending');
+});
+
+test('D184 executeJob: raised candidates are appended as own pending proposals next to the plan; retry dedupes by candidateId', () => {
+  const parsed = Object.assign({}, GOOD, { proposed_changes: [{ candidate_id: 'RPT-VOL-HARDSET', raise: 'raise', text_de: 'RIR 4->3', rationale_de: 'ACSM' }] });
+  const e = env({ loadInput: () => input({ evidenceCandidates: PACK.candidates, evidencePack: PACK }), llmCall: gateway(parsed) });
+  const r = AgentsCore.executeJob(Object.assign(queued('J9'), { Params_Json: '{"date":"2026-11-12"}' }), e);
+  assert.strictEqual(r.ok, true);
+  const kinds = e.appended.map((/** @type {any} */ x) => x.Kind);
+  assert.ok(kinds.includes('daily_plan') && kinds.includes('principle_param'), kinds.join(','));
+  assert.strictEqual(e.appended.find((/** @type {any} */ x) => x.Kind === 'principle_param').Proposal_ID, 'PR_J9_rec_RPT-VOL-HARDSET');
+  // retry path: stored payload recommendations + open candidate -> nothing appended
+  const e2 = env({
+    findProposalByJob: () => ({ Proposal_ID: 'PR_J9', Payload_Json: JSON.stringify({ recommendations: [{ candidate_id: 'RPT-VOL-HARDSET', change: 'rule_param', text_de: 'x' }] }) }),
+    loadExerciseMap: () => AgentsCore.buildExerciseMap(exercises, muscles),
+    loadEvidencePack: () => PACK,
+    listPendingProposals: () => [{ Payload_Json: JSON.stringify({ candidateId: 'RPT-VOL-HARDSET' }) }]
+  });
+  const r2 = AgentsCore.executeJob(queued('J9'), e2);
+  assert.strictEqual(r2.ok, true);
+  assert.strictEqual(e2.appended.length, 0, 'open candidate not re-proposed');
+  assert.strictEqual(e2.llmCall.calls.length, 0, 'no LLM call on retry');
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('all agents_core tests passed');

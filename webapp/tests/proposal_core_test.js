@@ -24,6 +24,7 @@ const ctxBase = () => ({
   validMuscles: ['Back', 'Chest', 'Calves', 'Biceps'],
   caps: { Calves: 8 },
   params: { session_cap: 11, week_max: 20 },
+  ruleParams: /** @type {any[]} */ ([]), // D184: applyRuleParam reads ctx.ruleParams
   changeLog: /** @type {any[]} */ ([]),
   newId: (/** @type {string} */ p) => p + '_' + (++seq)
 });
@@ -76,10 +77,11 @@ test('a deferred proposal can still be accepted or declined; a decided one canno
 });
 
 test('accept of a kind without apply target is refused explicitly (never a silent accepted)', () => {
-  for (const kind of ['deload', 'principle_param', 'principle_text', 'report']) {
+  for (const kind of ['deload', 'principle_text', 'report']) { // D184: principle_param HAS an apply path now (RuleParams update), see the D184 tests below
     const r = decide(row(kind, {}));
     assert.strictEqual(r.err && r.err.code, 'APPLY_UNAVAILABLE', kind);
   }
+  assert.strictEqual(decide(row('principle_param', {})).err.code, 'VALIDATION', 'D184: principle_param without a param payload is a validation error, not APPLY_UNAVAILABLE');
   assert.strictEqual(decide(row('daily_plan', {})).err.code, 'VALIDATION', 'D-plan: an empty plan payload is refused, never silently accepted');
   assert.strictEqual(decide(row('horizon', { scope: 'horizon', days: [] })).err.code, 'APPLY_UNAVAILABLE', 'a plan draft (no targets list) has no apply path yet');
 });
@@ -398,6 +400,52 @@ test('workflow: accept exercise_alias for an unmapped plan-invented id, then the
   const planRes = decide(row('daily_plan', withNew), undefined, ctx);
   assert.ok(planRes.ok, 'daily_plan accepted after the alias mapped the umlaut id: ' + JSON.stringify(planRes.err || {}));
   assert.strictEqual(planRes.writes[0].row.Exercise_ID, UML, 'full unicode id written, not slugged');
+});
+
+// ---------- D184 principle_param (RuleParams apply, evidence-pack candidates) ----------
+
+test('D184 principle_param accept updates the ONE active RuleParams row in place (Rev+1, Valid_From=today, Status active), ChangeLog entry entity rule_param', () => {
+  const ctx = ctxBase();
+  ctx.ruleParams = [{ Param_ID: 'hard_set.max_rir', Scope: 'global', Value: '4', Unit: 'rir', Principle_ID: 'PRI_volume', Valid_From: '2026-11-08', Status: 'active', Rev: '1' }];
+  const res = decide(row('principle_param', { param: { paramId: 'hard_set.max_rir', scope: 'global', value: 3, unit: 'rir' } }), undefined, ctx);
+  assert.ok(res.ok, JSON.stringify(res.err));
+  assert.strictEqual(res.writes.length, 1);
+  assert.strictEqual(res.writes[0].tab, 'RuleParams');
+  assert.strictEqual(res.writes[0].mode, 'update');
+  assert.strictEqual(res.writes[0].keyCol, 'Param_ID|Scope');
+  assert.strictEqual(res.writes[0].row.Value, 3);
+  assert.strictEqual(res.writes[0].row.Rev, 2);
+  assert.strictEqual(res.writes[0].row.Valid_From, '2026-11-15');
+  assert.strictEqual(res.writes[0].row.Status, 'active');
+  assert.strictEqual(res.changes.length, 1);
+  assert.strictEqual(res.changes[0].Entity, 'rule_param');
+  assert.strictEqual(res.changes[0].Entity_ID, 'hard_set.max_rir|global');
+  assert.strictEqual(res.next.Status, 'accepted');
+  assert.strictEqual(res.bumpVersion, true);
+});
+
+test('D184 principle_param refusals: unknown param, same value, invalid id, non-numeric value; decisionsFor offers accept only with a valid payload', () => {
+  const ctx = ctxBase();
+  ctx.ruleParams = [{ Param_ID: 'hard_set.max_rir', Scope: 'global', Value: '4', Unit: 'rir', Principle_ID: 'PRI_volume', Valid_From: '2026-11-08', Status: 'active', Rev: '1' }];
+  assert.strictEqual(decide(row('principle_param', { param: { paramId: 'nope', scope: 'global', value: 3 } }), undefined, ctx).err.code, 'VALIDATION');
+  assert.strictEqual(decide(row('principle_param', { param: { paramId: 'hard_set.max_rir', scope: 'global', value: 4 } }), undefined, ctx).err.code, 'VALIDATION');
+  assert.strictEqual(decide(row('principle_param', { param: { paramId: '-bad', scope: 'global', value: 3 } }), undefined, ctx).err.code, 'VALIDATION');
+  assert.strictEqual(decide(row('principle_param', { param: { paramId: 'hard_set.max_rir', scope: 'global', value: 'x' } }), undefined, ctx).err.code, 'VALIDATION');
+  assert.strictEqual(decide(row('principle_param', {}), undefined, ctx).err.code, 'VALIDATION');
+  assert.deepStrictEqual(ProposalCore.decisionsFor(row('principle_param', { param: { paramId: 'hard_set.max_rir', scope: 'global', value: 3 } })), ['accept', 'defer', 'decline']);
+  assert.deepStrictEqual(ProposalCore.decisionsFor(row('principle_param', {})), ['decline']);
+});
+
+test('D184 crash replay: a ChangeLog rule_param row rebuilds the RuleParams update instead of re-applying the payload', () => {
+  const after = { Param_ID: 'hard_set.max_rir', Scope: 'global', Value: 3, Unit: 'rir', Principle_ID: 'PRI_volume', Valid_From: '2026-11-15', Status: 'active', Rev: 2 };
+  const ctx = ctxBase();
+  ctx.ruleParams = [{ Param_ID: 'hard_set.max_rir', Scope: 'global', Value: '4', Unit: 'rir', Principle_ID: 'PRI_volume', Valid_From: '2026-11-08', Status: 'active', Rev: '1' }];
+  ctx.changeLog = [{ Change_ID: 'CH1', Source: 'proposal', Proposal_ID: 'P1', Entity: 'rule_param', Action: 'update', After_Json: JSON.stringify(after) }];
+  const res = decide(row('principle_param', { param: { paramId: 'hard_set.max_rir', scope: 'global', value: 3 } }), undefined, ctx);
+  assert.ok(res.ok, JSON.stringify(res.err));
+  assert.strictEqual(res.writes.length, 1, 'replay rebuilds exactly the RuleParams update');
+  assert.strictEqual(res.writes[0].tab, 'RuleParams');
+  assert.strictEqual(res.writes[0].row.Value, 3);
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

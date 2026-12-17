@@ -216,6 +216,35 @@ var ProposalCore = (function () {
   }
 
   /**
+   * D184 rule-param apply (evidence-pack candidates raised by AG-02): in-place update of the ONE active RuleParams row
+   * (tab key is Param_ID+Scope, so supersede+append would collapse into one row under the upsert — history lives in the
+   * ChangeLog Before/After instead). The current row must exist and be active; the value must be a sane number; a no-op
+   * value is refused so an accept always means a real change.
+   * @param {any} payload {param:{paramId, scope, value, unit?}} @param {any} ctx needs ctx.ruleParams @param {any} req @param {string} proposalId
+   * @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}}
+   */
+  function applyRuleParam(payload, ctx, req, proposalId) {
+    var p = payload && payload.param;
+    if (!p || typeof p !== 'object') return err('VALIDATION', 'Regelparameter fehlt im Vorschlag.');
+    var paramId = String(p.paramId || '').trim();
+    var scope = String(p.scope || 'global').trim() || 'global';
+    var value = Number(p.value);
+    if (!/^[a-z0-9][a-z0-9._-]{0,59}$/i.test(paramId)) return err('VALIDATION', 'Param_ID ungültig.');
+    if (scope.length > 40 || /^[=+'@-]/.test(scope)) return err('VALIDATION', 'Scope ungültig.');
+    if (!isFinite(value) || value < -1000 || value > 100000) return err('VALIDATION', 'Wert ungültig.');
+    /** @type {any} */ var cur = null;
+    (ctx.ruleParams || []).forEach(function (/** @type {any} */ r) {
+      if (String(r.Param_ID) === paramId && String(r.Scope || 'global') === scope && String(r.Status) === 'active') cur = r;
+    });
+    if (!cur) return err('VALIDATION', 'Aktiver RuleParams-Eintrag ' + safeText(paramId, 60) + ' (' + safeText(scope, 40) + ') nicht gefunden.');
+    if (Number(cur.Value) === value) return err('VALIDATION', 'Dieser Wert ist bereits aktiv.');
+    var after = Object.assign({}, cur, { Value: value, Unit: safeText(p.unit || cur.Unit || '', 24), Valid_From: String(req.nowIso || '').slice(0, 10), Status: 'active', Rev: revOf(cur.Rev) + 1 });
+    /** @type {Write[]} */ var writes = [{ tab: 'RuleParams', mode: 'update', keyCol: 'Param_ID|Scope', row: after }];
+    var changes = [change(ctx, req, proposalId, 'rule_param', paramId + '|' + scope, 'update', cur, after)];
+    return { writes: writes, changes: changes };
+  }
+
+  /**
    * D-plan apply: "Tagesplan übernehmen" writes the proposed session as a dated PlanSessions template (same Date).
    * @param {any} payload daily_plan payload
    * @param {any} ctx @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}}
@@ -263,6 +292,7 @@ var ProposalCore = (function () {
       /** @type {any} */ var r; try { r = JSON.parse(String(c.After_Json || '')); } catch { return; }
       if (!r || typeof r !== 'object') return;
       if (c.Entity === 'horizon') out.push({ tab: 'HorizonTargets', mode: String(c.Action) === 'create' ? 'append' : 'update', keyCol: 'Week_Start|Session_Type|Muscle', row: r });
+      else if (c.Entity === 'rule_param') out.push({ tab: 'RuleParams', mode: 'update', keyCol: 'Param_ID|Scope', row: r }); // D184
       else if (c.Entity === 'preference') out.push({ tab: 'Preferences', mode: String(c.Action) === 'create' ? 'append' : 'update', keyCol: 'Rule_ID', row: r });
       else if (c.Entity === 'exercise') out.push({ tab: 'Exercises', mode: String(c.Action) === 'create' ? 'append' : 'update', keyCol: 'Exercise_ID', row: r });
       else if (c.Entity === 'exercise_alias') out.push({ tab: 'ExerciseAlias', mode: 'append', row: r });
@@ -311,6 +341,7 @@ var ProposalCore = (function () {
       else if (kind === 'daily_plan') plan = applyDailyPlan(planOf(payload), ctx, req, id);
       else if (kind === 'session_edit') return err('APPLY_UNAVAILABLE', 'Sitzungsänderungen werden direkt vom Client übernommen; eine serverseitige Übernahme ist noch nicht angebunden.');
       else if (kind === 'principle_logic') plan = { writes: [], changes: [] };
+      else if (kind === 'principle_param') plan = applyRuleParam(payload, ctx, req, id); // D184: evidence-pack rule params (RuleParams update)
       else return err('APPLY_UNAVAILABLE', 'Dieser Vorschlagstyp lässt sich noch nicht in der App übernehmen.');
       if (plan.err) return plan;
       writes = plan.writes; changes = plan.changes;
@@ -332,6 +363,7 @@ var ProposalCore = (function () {
     var pl = planOf(payload);
     var planOk = Array.isArray(pl.sessions) && !!pl.sessions[0] && isIsoDate(pl.sessions[0].date) && Array.isArray(pl.sessions[0].rows) && !!pl.sessions[0].rows.length;
     var applicable = kind === 'preference' || kind === 'review_finding' || (kind === 'daily_plan' && planOk) || (kind === 'horizon' && Array.isArray(payload.changes)) ||
+      (kind === 'principle_param' && !!payload && !!payload.param && typeof payload.param.paramId === 'string' && !!payload.param.paramId.trim() && isFinite(Number(payload.param.value))) || // D184
       (kind === 'exercise_alias' && !!payload && typeof payload.exerciseId === 'string' && !!payload.exerciseId.trim() && typeof payload.candidateId === 'string' && !!payload.candidateId.trim() && payload.candidateId !== payload.exerciseId);
     var offered = !(v && v.review && (String(v.review.verdict) === 'reject' || v.review.offered === false));
     if (applicable) return (v && v.passed === false) || !offered ? ['defer', 'decline'] : ['accept', 'defer', 'decline'];
@@ -339,7 +371,7 @@ var ProposalCore = (function () {
     return ['decline'];
   }
 
-  return { KINDS: KINDS, STATUSES: STATUSES, SESSION_TYPES: SESSION_TYPES, PREF_ENUMS: PREF_ENUMS, decide: decide, decisionsFor: decisionsFor, applyExerciseAlias: applyExerciseAlias };
+  return { KINDS: KINDS, STATUSES: STATUSES, SESSION_TYPES: SESSION_TYPES, PREF_ENUMS: PREF_ENUMS, decide: decide, decisionsFor: decisionsFor, applyExerciseAlias: applyExerciseAlias, applyRuleParam: applyRuleParam };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = ProposalCore;

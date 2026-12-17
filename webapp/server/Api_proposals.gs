@@ -22,6 +22,7 @@ function ApiProp_rowKey_(tab, r) {
   if (tab === 'Exercises') return String(r.Exercise_ID); // D149
   if (tab === 'ExerciseAlias') return String(r.Alias_Norm); // D149
   if (tab === 'ExerciseMuscle') return String(r.Exercise_ID) + '|' + String(r.Muscle); // D171: the schema key — without it every row shares the fallback key and an upsert overwrote the previous muscle
+  if (tab === 'RuleParams') return String(r.Param_ID) + '|' + String(r.Scope || 'global'); // D184: the schema key of TAB-28
   return String(r.Rule_ID !== undefined ? r.Rule_ID : r.Change_ID);
 }
 
@@ -59,6 +60,7 @@ function ApiProp_context_(ss, proposalId) {
     // FULL tab read (small, coach-maintained), like horizonTargets: a candidate outside a tail window must still be found (D149)
     exercises: (function () { var sh = ss.getSheetByName('Exercises'); return sh ? ApiJobs_readTable_(sh, Math.max(sh.getLastRow(), 1)).rows : []; })(),
     aliases: opt('ExerciseAlias', API_PROP_WINDOW_ROWS),
+    ruleParams: shRp ? ApiJobs_readTable_(shRp, Math.max(shRp.getLastRow(), 1)).rows : [], // D184: full tab read (small, coach-maintained) so applyRuleParam finds the active row of any param
     validMuscles: muscles, caps: caps,
     params: { session_cap: typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : undefined, week_max: typeof params['corridor.ok.max'] === 'number' ? params['corridor.ok.max'] : undefined },
     newId: ApiProp_idFactory_(proposalId)
