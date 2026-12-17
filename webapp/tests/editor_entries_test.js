@@ -3,7 +3,7 @@
 /**
  * P22 guard: in Apps Script the editor dropdown lists ONLY parameterless functions WITHOUT a trailing underscore
  * (and google.script.run can only call non-underscore functions). A parameterless `function foo_()` is therefore never
- * runnable from the editor — exactly the bug fixed for ApiDriveImport_backfill_/installTrigger_ and jobsInstallTrigger_/
+ * runnable from the editor — exactly the bug fixed for jobsInstallTrigger_/
  * jobsStatusLog_/jobsDailyPlanLog_/jobsRemoveTrigger_ (D178 follow-up).
  *
  * This test scans every shipped server module: a parameterless underscore function is only allowed when it is an
@@ -26,7 +26,6 @@ const SCAN = ['server', 'schema/migrateLive.js'];
   'menuMigrateBodyDays_': 'menu callback (custom menu; public wrapper menuMigrateBodyDays is the editor/menu entry)',
   // internal helpers
   'Api_ss_': 'internal', 'Api_dataVersion_': 'internal', 'Api_bumpVersion_': 'internal',
-  'ApiDriveImport_folderId_': 'internal', 'ApiDriveImport_removeTrigger_': 'internal (called by ApiDriveImport_installTrigger)',
   'ApiJobs_processNext_': 'internal (worker tick body)', 'ApiJobs_todayIso_': 'internal',
   'ApiNl_llmSchema_': 'internal', 'ApiResearch_logparseEnv_': 'internal',
   'ApiRetention_findFolder_': 'internal', 'ApiRetention_confirmations_': 'internal',
@@ -37,7 +36,6 @@ const SCAN = ['server', 'schema/migrateLive.js'];
 
 /** Editor entries users run from the dropdown: must be parameterless and must NOT end with an underscore. */
 const EDITOR_ENTRIES = [
-  'ApiDriveImport_backfill', 'ApiDriveImport_backfill40', 'ApiDriveImport_installTrigger', // Drive-CSV import (D177/D178)
   'jobsInstallTrigger', 'jobsRemoveTrigger', 'jobsStatusLog', 'jobsDailyPlanLog', // jobs (MIG-41)
   'export_legacy_csv', 'planLog', 'screensLog', 'shotSetupLog', 'repairReadinessDryRun', 'repairReadinessApply',
   'installMenuTrigger', 'logRetentionInstallTrigger', 'logRetentionRemoveTrigger', 'logRetentionDryRunLog', 'screensRetentionTestFolderLog',
@@ -100,8 +98,6 @@ test('trigger handlers referenced by install functions keep their underscore nam
   const jobs = fs.readFileSync(path.join(ROOT, 'server/Api_jobs.gs'), 'utf8');
   assert.ok(jobs.includes("API_JOBS_TICK_FN = 'jobsTick_'"), 'jobsTick_ stays the (private) trigger handler');
   assert.ok(/^function jobsTick_\(\)/m.test(jobs));
-  const drv = fs.readFileSync(path.join(ROOT, 'server/Api_drive_import.gs'), 'utf8');
-  assert.ok(drv.includes("API_DRIVE_IMPORT_FN = 'ApiDriveImport_run_'"), 'ApiDriveImport_run_ stays the (private) trigger handler');
 });
 
 if (failed) { console.error(failed + ' editor_entries tests FAILED'); process.exit(1); }

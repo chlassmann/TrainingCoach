@@ -1394,7 +1394,7 @@
      "name": "Source",
      "type": "enum",
      "req": true,
-     "enum": ["manual", "screenshot", "healthsync"]
+     "enum": ["manual", "screenshot"]
     },
     {
      "name": "Source_File_ID",

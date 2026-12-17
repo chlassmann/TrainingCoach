@@ -247,71 +247,6 @@ var TcFlow = (function () {
         n.appendChild(h('button', { type: 'button', onclick: function () { go('koerper'); } }, 'Körperpaket ausfüllen'));
       } else n.hidden = true;
     }
-    // ---------------- D178: manual Health-Sync (Drive-CSVs: Körperdaten, Schlaf, Ernährung) with day selection on the Heute/Tag view ----------------
-    var LS_SYNC = 'tc.flow.syncdays.v1';
-    var SYNC_WINDOW_DAYS = 14; // the selectable window: the last 14 days incl. today
-    /** @type {{sel:Record<string,boolean>, busy:boolean, msg:string, err:string}} */
-    var uiSync = { sel: {}, busy: false, msg: '', err: '' };
-    /** @returns {string[]} the selectable days, oldest first (last SYNC_WINDOW_DAYS days incl. today, local) */
-    function syncDays() {
-      var t = Date.parse(today() + 'T00:00:00Z');
-      /** @type {string[]} */ var out = [];
-      for (var i = SYNC_WINDOW_DAYS - 1; i >= 0; i--) out.push(new Date(t - i * 86400000).toISOString().slice(0, 10));
-      return out;
-    }
-    /** @param {string} iso @returns {string} TT.MM. */
-    function fmtDayDe(iso) { var m = /^\d{4}-\d{2}-(\d{2})$/.exec(iso); var m2 = /^\d{4}-(\d{2})-\d{2}$/.exec(iso); return m && m2 ? m[1] + '.' + m2[1] + '.' : iso; }
-    /** Restores the day selection from localStorage; default: the last 3 days preselected. */
-    function loadSyncSel() {
-      try { var raw = ctx.lsGet(LS_SYNC); var j = raw && JSON.parse(raw); if (j && j.sel && typeof j.sel === 'object') uiSync.sel = j.sel; } catch { /* corrupt: default below */ }
-      if (!Object.keys(uiSync.sel).length) syncDays().slice(-3).forEach(function (d) { uiSync.sel[d] = true; });
-    }
-    /** Draws the sync card into #sync-root (visible only on the Heute tab outside a running session). */
-    function renderSync() {
-      var root = $('sync-root'); if (!root || !doc) return;
-      root.textContent = '';
-      if (!(tab === 'heute' && !running)) { root.hidden = true; return; }
-      root.hidden = false;
-      var days = syncDays();
-      /** @type {any[]} */ var kids = [];
-      kids.push(h('p', { class: 'ask-l' }, 'Health-Sync (Körperdaten, Schlaf, Ernährung aus Google Drive)'));
-      kids.push(h('div', { style: 'display:flex;flex-wrap:wrap;gap:2px 12px;' }, days.map(function (d) {
-        return h('label', { style: 'display:flex;align-items:center;gap:5px;min-height:44px;cursor:pointer;' }, [
-          h('input', { type: 'checkbox', checked: uiSync.sel[d] ? true : null, 'aria-label': 'Tag ' + fmtDayDe(d) + ' synchronisieren',
-            onchange: function (/** @type {any} */ ev) { if (ev && ev.target && ev.target.checked) uiSync.sel[d] = true; else delete uiSync.sel[d]; try { ctx.lsSet(LS_SYNC, JSON.stringify({ sel: uiSync.sel })); } catch { /* storage blocked */ } renderSync(); } }),
-          fmtDayDe(d)]);
-      })));
-      var n = days.filter(function (d) { return uiSync.sel[d]; }).length;
-      kids.push(h('button', { type: 'button', id: 'sync-run', disabled: uiSync.busy || !n ? true : null, onclick: function () { syncRun(); } },
-        uiSync.busy ? 'Synchronisiere …' : 'Synchronisieren (' + n + ' Tag' + (n === 1 ? '' : 'e') + ')'));
-      if (uiSync.err) kids.push(h('p', { class: 'ferr', role: 'alert' }, uiSync.err));
-      else if (uiSync.msg) kids.push(h('p', { class: 'muted', role: 'status' }, uiSync.msg));
-      kids.push(h('p', { class: 'hint' }, 'Lädt die ausgewählten Tage aus den Health-Sync-CSVs — auch Tage, die der tägliche Lauf (06:00) verpasst hat.'));
-      root.appendChild(h('div', { id: 'sync-card', style: 'background:var(--card);border:1px solid var(--ln);border-radius:14px;padding:14px;margin:0 0 12px;' }, kids));
-    }
-    /** Sends the selected days to api_healthSyncDays; on success the Körper data reloads (Verlauf-Charts) and a toast confirms. */
-    function syncRun() {
-      if (uiSync.busy || typeof ctx.call !== 'function') return;
-      var days = syncDays().filter(function (d) { return uiSync.sel[d]; });
-      if (!days.length) return;
-      uiSync.busy = true; uiSync.msg = ''; uiSync.err = ''; renderSync();
-      Promise.resolve(ctx.call('api_healthSyncDays', days)).then(function (/** @type {any} */ env) {
-        uiSync.busy = false;
-        if (env && env.ok && env.data) {
-          var d = env.data;
-          var statuses = (d.results || []).map(function (/** @type {any} */ r) { return r.status; }).join(', ');
-          uiSync.msg = d.found + ' von ' + d.requested + ' Tagen mit Daten synchronisiert (' + d.ops + ' Wochenpakete' + (statuses ? ', Status: ' + statuses : '') + ').';
-          if (typeof ctx.notify === 'function') ctx.notify('Health-Sync: ' + d.found + ' von ' + d.requested + ' Tagen übernommen.', 'ok');
-          var s = ctx.screens && ctx.screens(); if (s && s.reloadBody) s.reloadBody();
-        } else {
-          uiSync.err = (env && env.err && env.err.msg) || 'Synchronisation fehlgeschlagen — bitte erneut versuchen.';
-          if (typeof ctx.notify === 'function') ctx.notify(uiSync.err, 'err');
-        }
-        renderSync();
-      }, function () {
-        uiSync.busy = false; uiSync.err = 'Keine Verbindung — bitte erneut versuchen.'; renderSync();
-      });
-    }
     function apply() {
       if (!doc) return;
       TABS.forEach(function (t) { showId('tab-' + t[0], t[0] === tab); });
@@ -321,7 +256,7 @@ var TcFlow = (function () {
       showId('safety-root', stage === 'before'); showId('runner-root', stage !== 'before'); showId('flow-rail', !running);
       var back = $('flow-back'); if (back) back.hidden = stage !== 'plan';
       if (doc.body && doc.body.classList) doc.body.classList.toggle('running', running);
-      railHtml(); nudge(); renderSync();
+      railHtml(); nudge();
       var sc = $('screens-root'); var slot = $('slot-' + tab);
       if (sc && slot && sc.parentNode !== slot) slot.appendChild(sc);
       var s = ctx.screens && ctx.screens(); if (s && s.showTab && tab !== 'heute') s.showTab(tab);
@@ -555,9 +490,8 @@ var TcFlow = (function () {
     function onBootstrap() { preload(); refreshSafety(); }
 
     loadOutlook();
-    loadSyncSel();
     return { hooks: hooks, start: start, gate: gate, missing: missing, answers: function () { return Object.assign({}, answers()); }, go: go, onBootstrap: onBootstrap, setGym: setGym, setBud: setBud, getStage: function () { return stage; }, getTab: function () { return tab; },
-      __test: { syncDays: syncDays, renderSync: renderSync, syncRun: syncRun, uiSync: uiSync } };
+      __test: {} };
   }
 
   return { init: init, LAYOUT: LAYOUT, TABS: TABS, logic: { gymLabel: gymLabel, gymOptions: gymOptions, dayCap: dayCap, budgetOptions: budgetOptions, missingOf: missingOf, applyOutlookDefaults: applyOutlookDefaults,
