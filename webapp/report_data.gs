@@ -76,6 +76,48 @@ var REPORT_DATA = {
       rationale_de: 'LLM-SPTRec (Scientific Reports 2026): Wissensgraph + RAG + harte Validierung schlägt freie LLM-Generierung; systematisches Review: 58 % Sicherheitsmängel.',
       sources: ['Systematisches Review LLM Exercise Recommendations, PMC13343266', 'LLM-SPTRec, Scientific Reports 2026'],
       suggested_change: { kind: 'none' }
+    },
+    {
+      id: 'RPT-NUTRITION-PROTEIN', topic: 'Protein-Band 1,6-2,2 g/kg als RuleParams + Wochen-Check',
+      text_de: 'Umgesetzt (D183): nutrition.protein_g_per_kg.min/max = 1,6/2,2 in RuleParams; das Wochenreview berechnet protein_g_per_kg in der Body-Tabelle und beurteilt es gegen diese Parameter.',
+      rationale_de: 'Report Kap. 5: 1,6-2,2 g/kg/Tag evidenzbasierter Korridor (ISSN Position Stand, Morton et al.).',
+      sources: ['ISSN Position Stand (via The Workout Mag, 3/5)', 'Morton et al. Meta-Analyse'],
+      suggested_change: { kind: 'none' }
+    },
+    {
+      id: 'RPT-NUTRITION-KCAL', topic: 'Leichter Überschuss +200-500 kcal als dokumentiertes Band',
+      text_de: 'Umgesetzt (D183): nutrition.surplus_kcal.min/max = 200/500 in RuleParams als Evidenzband; kcal_avg steht in der Wochen-Body-Tabelle. Kein kcal-Ziel ist gespeichert — das Band ist Dokumentation, keine Zielvorgabe.',
+      rationale_de: 'Report Kap. 5: leichte Hyperkalorie +200-500 kcal begünstigt Aufbau; Protein wirkt nicht ohne Trainingsreiz.',
+      sources: ['Report Kap. 5 (Sekundärliteratur)'],
+      suggested_change: { kind: 'none' }
+    },
+    {
+      id: 'RPT-SLEEP-SIGNAL', topic: 'Schlafabfall als Deload-Signal (signals.sleep_drop)',
+      text_de: 'Umgesetzt (D183): deload.sleep_drop_min = 30 in RuleParams; das Wochenreview meldet sleep_drop, wenn der Wochenschlaf (Sleep_Min) >= 30 Min unter dem Mittel der Vorwochen liegt. Deload bleibt User-Entscheidung (deload_ask).',
+      rationale_de: 'Report Regelwerk Punkt 5: Schlafverschlechterung als Deload-/Abbruch-Signal; Schlafdaten kommen per Health-Sync (D177/D178).',
+      sources: ['Report Kap. 6 Regelwerk Punkt 5'],
+      suggested_change: { kind: 'none' }
+    },
+    {
+      id: 'RPT-TARGETED-DELOAD', topic: 'Targeted Deload (nur stagnierende Übungen) als Backlog',
+      text_de: 'Noch offen: Report Kap. 4 — nur stagnierende Übungen zurücksetzen statt des ganzen Programms. Repo-Deload ist global (Gewicht -20 %, Sätze unverändert, D74/D76); Stagnation wird nur als Signal erkannt.',
+      rationale_de: 'Dr.-Muscle-Variante aus dem Report; Heuristik 3/5, optionaler Ausbau.',
+      sources: ['dr-muscle.com (Anbieterseite, 3/5)', 'Report Kap. 4'],
+      suggested_change: { kind: 'none' }
+    },
+    {
+      id: 'RPT-ROM', topic: 'Volle ROM bevorzugen',
+      text_de: 'Als weiche globale Regel aufnehmen: Übungen mit vollständigem Bewegungsumfang bevorzugen; exzentrische Betonung ist ein volumen-unabhängiger Hypertrophie-Booster (ACSM).',
+      rationale_de: 'Report Kap. 2: volle ROM fördert Kraft und mechanische Spannung; Auswahlkriterium "belastbar über volle ROM".',
+      sources: ['ACSM Position Stand, PubMed 41843416', 'The Science Base (3/5)'],
+      suggested_change: { kind: 'preference', rule: { Priority: 'soft', Scope_Type: 'global', Scope_Value: '', Rule_Type: 'note', Rule_Json: '{"prefer_full_rom":true}', Text_DE: 'Übungen mit vollständigem Bewegungsumfang (volle ROM) bevorzugen; bei der Tausch-Empfehlung darauf achten.' } }
+    },
+    {
+      id: 'RPT-EVIDENCE-REFS', topic: 'Evidence_Refs der Principles — nur über RES-13-Flow',
+      text_de: 'Die vier Report-Kernquellen (ACSM Position Stand PubMed 41843416; Grgic et al. 2017 PMC5571788; LLM-Sicherheits-Review PMC13343266; LLM-SPTRec Sci Rep 2026, DOI 10.1038/s41598-026-37075-z) gehören als Evidence_Refs in die Principles — ausschließlich über den RES-13-Approval-Flow (Evidenz-Review -> User-Tap), nie direkt aus diesem Report, weil der Report das Zitier-Gate (RES-04/RES-09) nicht durchlaufen hat.',
+      rationale_de: 'D40: Principles v1 hat Evidence_Refs = [] ("imported, not re-reviewed"). Repo-Regel: Evidenz landet nur über den Research-Pipeline mit PMID/DOI-Verifikation als Daten.',
+      sources: ['PubMed 41843416', 'PMC5571788', 'PMC13343266', 'DOI 10.1038/s41598-026-37075-z'],
+      suggested_change: { kind: 'none' }
     }
   ]
 };

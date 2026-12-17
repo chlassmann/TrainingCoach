@@ -60,6 +60,15 @@ RULE_PARAMS = [
     ("weighins.min_for_mean", "global", 4, "count", "PRI_nutrition"),
     ("bodycheck.stale_days", "global", 8, "days", "PRI_nutrition"),
     ("screenshot.conf_min", "global", 0.8, "fraction", "PRI_nutrition"),
+
+    # D183 (research report 2026-12, docs/webapp/research/): evidence bands — protein 1.6-2.2 g/kg (ISSN/Morton),
+    # lean surplus +200-500 kcal; deload signal threshold for the weekly sleep drop.
+    ("nutrition.protein_g_per_kg.min", "global", 1.6, "g_per_kg", "PRI_nutrition"),
+    ("nutrition.protein_g_per_kg.max", "global", 2.2, "g_per_kg", "PRI_nutrition"),
+    ("nutrition.surplus_kcal.min", "global", 200, "kcal", "PRI_nutrition"),
+    ("nutrition.surplus_kcal.max", "global", 500, "kcal", "PRI_nutrition"),
+
+    ("deload.sleep_drop_min", "global", 30, "minutes", "PRI_deload"),
 ]
 
 
