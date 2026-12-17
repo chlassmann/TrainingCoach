@@ -28,6 +28,7 @@ const SCAN = ['server', 'schema/migrateLive.js'];
   'Api_ss_': 'internal', 'Api_dataVersion_': 'internal', 'Api_bumpVersion_': 'internal',
   'ApiDriveImport_folderId_': 'internal', 'ApiDriveImport_removeTrigger_': 'internal (called by ApiDriveImport_installTrigger)',
   'ApiJobs_processNext_': 'internal (worker tick body)', 'ApiJobs_todayIso_': 'internal',
+  'ApiJobs_loadEvidencePack_': 'internal (D182: REPORT_DATA read for the proposal retry path; called by the env, never from the editor)',
   'ApiNl_llmSchema_': 'internal', 'ApiResearch_logparseEnv_': 'internal',
   'ApiRetention_findFolder_': 'internal', 'ApiRetention_confirmations_': 'internal',
   'ApiShot_folder_': 'internal', 'ApiShot_env_': 'internal', 'repairReadinessPlan_': 'internal (called by the public dry-run/apply wrappers)',
