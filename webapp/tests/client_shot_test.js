@@ -489,7 +489,7 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
       const ctx = vm.createContext({ Session: { getScriptTimeZone: () => 'UTC' }, ShotCore, LlmCore: require('../server/llm_core.js'), MIN_CLIENT_SCHEMA_V: 1, API_LLM_ROUTING_ROWS: 50,
         guard: (/** @type {Function} */ fn) => { const r = fn(); return r.err ? { ok: false, data: null, err: r.err, retryable: !!r.retryable } : { ok: true, data: r.data, err: null }; },
         Api_ss_: () => ({}), Api_sheet_: () => ({}), Api_readTail_: () => cfg.routing, Rules: { tableObjects: (/** @type {any} */ x) => x },
-        ApiJobs_readJobs_: () => jobs, ApiJobs_enqueue_: (/** @type {string} */ t, /** @type {any} */ p, /** @type {string} */ op) => { enq.push({ t, p, op }); jobs.push({ Op_ID: op, Job_ID: op }); return { ok: true, jobId: op, created: true }; },
+        ApiJobs_readJobs_: () => jobs, ApiJobs_enqueue_: (/** @type {string} */ t, /** @type {any} */ p, /** @type {string} */ op) => { enq.push({ t, p, op }); jobs.push({ Op_ID: 'OP_' + op, Job_ID: 'JOB_' + op }); return { ok: true, jobId: 'JOB_' + op, created: true }; },
         PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => cfg.props[k] || null, setProperty: (/** @type {string} */ k, /** @type {string} */ v) => { cfg.props[k] = v; } }) },
         DriveApp: { getFolderById: () => folder, getFileById: (/** @type {string} */ id) => Object.values(files).find((f) => f.getId() === id) },
         Utilities: { formatDate: () => '2026-11-15', newBlob: (/** @type {any} */ b, /** @type {string} */ m, /** @type {string} */ name) => ({ name }), base64Decode: () => [1], base64Encode: () => 'AAAA' } });
@@ -504,10 +504,10 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.strictEqual(vm.runInContext('api_uploadScreenshot', unpriced.ctx)('job-12345678', payload).err.code, 'NOT_AVAILABLE'); assert.strictEqual(Object.keys(unpriced.files).length, 0);
     const m = make({ routing: [{ Task_Key: 'AG-09', Active: 'TRUE', Provider: 'gemini', Price_In_per_1M: 0.1, Price_Out_per_1M: 0.4 }], props: { SCREENS_FOLDER_ID: 'FOLDER', GEMINI_KEY: 'k' } });
     const up = vm.runInContext('api_uploadScreenshot', m.ctx);
-    const r1 = up('job-12345678', payload); assert.strictEqual(r1.ok, true); assert.deepStrictEqual(JSON.parse(JSON.stringify(r1.data)), { jobId: 'job-12345678', created: true });
+    const r1 = up('job-12345678', payload); assert.strictEqual(r1.ok, true); assert.deepStrictEqual(JSON.parse(JSON.stringify(r1.data)), { jobId: 'JOB_job-12345678', created: true });
     assert.deepStrictEqual([...Object.keys(m.files)], ['job-12345678_1.jpg', 'job-12345678_2.jpg']); assert.strictEqual(m.enq.length, 1);
     assert.strictEqual(m.enq[0].t, 'screenshot_extract'); assert.deepStrictEqual([...Object.keys(m.enq[0].p)].sort(), ['fileIds', 'kind', 'weekStart']); assert.strictEqual(m.enq[0].p.fileIds.length, 2); assert.ok(!/\/9j\//.test(JSON.stringify(m.enq[0].p)));
-    const r2 = up('job-12345678', payload); assert.deepStrictEqual(JSON.parse(JSON.stringify(r2.data)), { jobId: 'job-12345678', created: false }); assert.strictEqual(m.enq.length, 1); assert.strictEqual(Object.keys(m.files).length, 2);
+    const r2 = up('job-12345678', payload); assert.deepStrictEqual(JSON.parse(JSON.stringify(r2.data)), { jobId: 'JOB_job-12345678', created: false }); assert.strictEqual(m.enq.length, 1); assert.strictEqual(Object.keys(m.files).length, 2);
     assert.strictEqual(up('x', payload).err.code, 'VALIDATION'); assert.strictEqual(up('job-87654321', { files: [], context: payload.context }).err.code, 'VALIDATION');
     assert.strictEqual(up('job-12345678', payload, { buildId: 'x', schemaV: 0 }).err.code, 'CLIENT_STALE');
     const env = vm.runInContext('ApiShot_env_', m.ctx)(); const ref = env.storeResult('job-12345678', { values: [1] });

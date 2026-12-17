@@ -126,7 +126,7 @@ var TcQueue = (function () {
     /** @param {string} type @param {any} payload @returns {Op} */
     function enqueue(type, payload) {
       /** @type {Op} */
-      var op = { opId: uuidV4(random), type: type, payload: payload, createdAt: new Date(clock()).toISOString() };
+      var op = { opId: 'OP_' + uuidV4(random), type: type, payload: payload, createdAt: new Date(clock()).toISOString() };
       ops.push(op);
       persist();
       return op;

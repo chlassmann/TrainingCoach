@@ -42,7 +42,7 @@ const mk = (/** @type {any} */ opts) => TcQueue.create(Object.assign({ storage: 
   await test('uuid v4 format', () => {
     const re = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
     for (let i = 0; i < 50; i++) assert.match(TcQueue.uuidV4(rnd), re);
-    assert.match(mk({ random: undefined }).enqueue('note', {}).opId, re);
+    assert.match(mk({ random: undefined }).enqueue('note', {}).opId, /^OP_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/); // enqueue adds the OP_ prefix
   });
 
   await test('enqueue persists immediately and survives a reload (new instance, same storage)', () => {

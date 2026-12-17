@@ -104,7 +104,7 @@ const clickText = (node, t, ev) => {
     clickText(s.mount, 'Zuordnen'); await tick();
     const asg = s.calls.filter((c) => c[0] === 'api_aliasExercise');
     assert.strictEqual(asg.length, 1, 'exactly one alias call');
-    assert.ok(/^exm-[a-z0-9]+$/.test(String(asg[0][1])), 'opId shape: ' + asg[0][1]);
+    assert.ok(/^OP_exm-[a-z0-9]+$/.test(String(asg[0][1])), 'opId shape: ' + asg[0][1]);
     assert.deepStrictEqual([asg[0][2], asg[0][3]], ['LifeFitness Pulldown', 'EX_lat_pulldown']);
     assert.strictEqual(s.ui.isOpen(), false, 'closed after success');
     assert.ok(done[0].includes('EX_lat_pulldown'), 'onDone carries the target id: ' + done[0]);

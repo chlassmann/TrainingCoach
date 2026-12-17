@@ -215,7 +215,7 @@ function api_assignExercise(opId, exerciseId, candidateId) {
     if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(String(candidateId || ''))) return { err: { code: 'VALIDATION', msg: 'Kandidaten-ID ungültig.' } };
     var ss = Api_ss_();
     var out = ApiJobs_withLock_(function () {
-      var ctx = ApiProp_context_(ss, 'assign-' + String(opId));
+      var ctx = ApiProp_context_(ss, 'PR_assign-' + String(opId));
       // the client sends the plan-side id of the unmapped exercise; map it to the unmapped Exercises row (by row id, else by candidate/typed-as)
       var exRow = null;
       (ctx.exercises || []).forEach(function (/** @type {any} */ r) { if (String(r.Exercise_ID) === String(exerciseId)) exRow = r; });
@@ -227,7 +227,7 @@ function api_assignExercise(opId, exerciseId, candidateId) {
       if (exRow) exerciseId = String(exRow.Exercise_ID);
       var known = {}; (ctx.exercises || []).forEach(function (/** @type {any} */ r) { known[String(r.Exercise_ID)] = true; });
       if (!known[String(candidateId)]) return { err: { code: 'VALIDATION', msg: 'Zuordnung: Ziel ' + String(candidateId) + ' existiert nicht im Katalog (' + Object.keys(known).length + ' geladen).' } };
-      var res = ProposalCore.applyExerciseAlias({ exerciseId: exerciseId, candidateId: String(candidateId) }, ctx, { nowIso: new Date().toISOString() }, 'assign-' + String(opId));
+      var res = ProposalCore.applyExerciseAlias({ exerciseId: exerciseId, candidateId: String(candidateId) }, ctx, { nowIso: new Date().toISOString() }, 'PR_assign-' + String(opId));
       if (res.err) return { err: res.err };
       res.changes.forEach(function (c) { ApiJobs_appendRow_(ss, 'ChangeLog', c); }); // ChangeLog FIRST: crash replay is idempotent
       res.writes.forEach(function (w) { ApiProp_upsert_(ss, w.tab, w.row, API_PROP_WINDOW_ROWS); });

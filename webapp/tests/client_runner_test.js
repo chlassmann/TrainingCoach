@@ -1056,7 +1056,7 @@ test('E-2.2: nlContextOf carries sessionId, current exerciseId, gymId, date (ISO
 test('E-2.2: nlOpId is 8-64 chars, id-shaped, unique per attempt', () => {
   const a = L.nlOpId('SES-2026-11-10-abcde', 1, () => 0.5);
   const b = L.nlOpId('SES-2026-11-10-abcde', 2, () => 0.5);
-  assert.ok(/^[A-Za-z0-9_.:-]{8,64}$/.test(a), a); assert.ok(a.startsWith('nl-')); assert.notStrictEqual(a, b);
+  assert.ok(/^[A-Za-z0-9_.:-]{8,64}$/.test(a), a); assert.ok(a.startsWith('OP_nl-')); assert.notStrictEqual(a, b);
 });
 test('E-2.2: nlClassDe maps the classes to the German chips', () => {
   assert.strictEqual(L.nlClassDe('rule_preference'), 'Regel'); assert.strictEqual(L.nlClassDe('session_edit'), 'Plan');

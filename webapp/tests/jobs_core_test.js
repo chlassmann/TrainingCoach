@@ -20,7 +20,7 @@ test('enqueue is idempotent by Op_ID: same op returns the existing job, no secon
   assert.strictEqual(first.created, true);
   const again = /** @type {any} */ (JobsCore.enqueue([first.job], { type: 'daily_plan', opId: 'op1', nowIso: 'x', jobId: 'J2' }));
   assert.strictEqual(again.created, false);
-  assert.strictEqual(again.job.Job_ID, 'J1');
+  assert.strictEqual(again.job.Job_ID, 'JOB_J1');
 });
 
 test('enqueue rejects an unknown type or a missing Op_ID; types equal the TAB-17 enum', () => {
@@ -58,7 +58,7 @@ test('fail: back to queued while attempts remain, failed at Max_Attempts; comple
 test('claim takes the oldest queued job first', () => {
   const a = Object.assign(enq('JA', 'a').job, { Created_At: '2026-11-11T08:00:00Z' });
   const b = Object.assign(enq('JB', 'b').job, { Created_At: '2026-11-11T07:00:00Z' });
-  assert.strictEqual(/** @type {any} */ (JobsCore.claim([a, b], T0)).job.Job_ID, 'JB');
+  assert.strictEqual(/** @type {any} */ (JobsCore.claim([a, b], T0)).job.Job_ID, 'JOB_JB');
 });
 
 test('claim: blank/unparsable Lease_Until on a running job counts as expired; Rev starts at 1 and increments per transition', () => {

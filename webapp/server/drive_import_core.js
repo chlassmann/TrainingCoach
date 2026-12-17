@@ -10,7 +10,7 @@
 var DriveImportCore = (function () {
   var SOURCE = 'healthsync';
   var MAX_SOURCE_IDS = 5;
-  var OP_PREFIX = 'drivehs-';
+  var OP_PREFIX = 'OP_drivehs-';
 
   /** @param {string} text @returns {string[][]} */
   function parseCsv(text) {

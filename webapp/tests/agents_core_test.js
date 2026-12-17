@@ -208,7 +208,7 @@ test('tick: claims one job under the lock, runs it OUTSIDE the lock (no nested l
   assert.deepStrictEqual([r.ran, r.outcome], [true, 'done']);
   assert.strictEqual(f.state.runHeldLock, 0, 'the gateway call must not run while the script lock is held');
   assert.strictEqual(f.state.jobs[0].Status, 'done');
-  assert.strictEqual(f.state.jobs[0].Result_Ref, 'PR_J1');
+  assert.strictEqual(f.state.jobs[0].Result_Ref, 'PR_JOB_J1');
   assert.strictEqual(AgentsCore.tick(f.io).outcome, 'idle', 'a done job is not picked again');
 });
 
@@ -267,7 +267,7 @@ test('tick: an exhausted job calls io.onExhausted once (the follow-up must not b
   const f = fake([ex]);
   /** @type {any} */ (f.io).onExhausted = (/** @type {any} */ j) => { seen.push(String(j.Job_ID)); };
   assert.strictEqual(AgentsCore.tick(f.io).outcome, 'exhausted');
-  assert.deepStrictEqual(seen, ['J4']);
+  assert.deepStrictEqual(seen, ['JOB_J4']);
   const g = fake([Object.assign(queued('J5'), { Attempts: 3, Max_Attempts: 3 })]);
   /** @type {any} */ (g.io).onExhausted = () => { throw new Error('enqueue failed'); };
   assert.strictEqual(AgentsCore.tick(g.io).outcome, 'exhausted');
@@ -321,7 +321,7 @@ test('executeJob: daily_plan writes one pending proposal; a retry with an existi
   assert.strictEqual(r.ok, true);
   assert.strictEqual(e.appended.length, 1);
   assert.strictEqual(e.appended[0].Status, 'pending');
-  assert.strictEqual(e.appended[0].Job_ID, 'J1');
+  assert.strictEqual(e.appended[0].Job_ID, 'JOB_J1');
   const again = env({ findProposalByJob: () => ({ Proposal_ID: 'PR_J1' }) });
   const r2 = AgentsCore.executeJob(queued('J1'), again);
   assert.strictEqual(r2.ok, true);
@@ -345,7 +345,7 @@ test('D151 regression: an unmapped_exercise warning with a mapped candidate beco
   assert.ok(JSON.parse(plan.Validation_Json).warnings.some((/** @type {any} */ w) => w.code === 'unmapped_exercise' && w.exercise === 'EX_new_move'), 'warning stored in Validation_Json');
   const alias = e.appended.find((/** @type {any} */ row) => row.Kind === 'exercise_alias');
   assert.ok(alias, 'alias proposal appended next to the plan');
-  assert.strictEqual(alias.Proposal_ID, 'PR_J1_alias_EX_new_move', 'deterministic id: a retry after a lost lease finds the row');
+  assert.strictEqual(alias.Proposal_ID, 'PR_JOB_J1_alias_EX_new_move', 'deterministic id: a retry after a lost lease finds the row');
   assert.deepStrictEqual(JSON.parse(alias.Payload_Json).exerciseId, 'EX_new_move');
   assert.deepStrictEqual(JSON.parse(alias.Payload_Json).candidateId, 'EX_lateral_raise_db');
   assert.ok(/Seitheben KH/.test(alias.Summary_DE), 'the summary names the candidate, not its id: ' + alias.Summary_DE);
@@ -361,7 +361,7 @@ test('D151 retry path: an existing proposal re-appends its missing alias proposa
   assert.strictEqual(r2.ok, true);
   assert.strictEqual(again.appended.length, 1, 'only the alias row, no second plan row');
   assert.strictEqual(again.appended[0].Kind, 'exercise_alias');
-  assert.strictEqual(again.appended[0].Proposal_ID, 'PR_J1_alias_EX_new_move');
+  assert.strictEqual(again.appended[0].Proposal_ID, 'PR_JOB_J1_alias_EX_new_move');
   assert.strictEqual(again.llmCall.calls.length, 0);
 });
 
@@ -462,10 +462,10 @@ test('D184 recommendationProposals: deterministic ids, kind per suggested_change
     { candidate_id: 'RPT-PROG-ONEVAR', topic: 'x', text_de: 'y', rationale_de: '', change: 'preference' },
     { candidate_id: 'RPT-VOL-CONFIRM', topic: 'z', text_de: 'w', rationale_de: '', change: 'none' }
   ];
-  const rows = AgentsCore.recommendationProposals(queued('J9'), 'PR_J9', recs, PACK.candidates, '2026-11-11T10:00:00.000Z', { 'RPT-VOL-CONFIRM': true });
+  const rows = AgentsCore.recommendationProposals(queued('J9'), 'PR_JOB_J9', recs, PACK.candidates, '2026-11-11T10:00:00.000Z', { 'RPT-VOL-CONFIRM': true });
   assert.strictEqual(rows.length, 2);
   assert.strictEqual(rows[0].Kind, 'principle_param');
-  assert.strictEqual(rows[0].Proposal_ID, 'PR_J9_rec_RPT-VOL-HARDSET');
+  assert.strictEqual(rows[0].Proposal_ID, 'PR_JOB_J9_rec_RPT-VOL-HARDSET');
   assert.strictEqual(JSON.parse(rows[0].Payload_Json).param.value, 3);
   assert.strictEqual(rows[1].Kind, 'preference');
   assert.ok(/Report-Vorschlag/.test(rows[0].Summary_DE));
@@ -479,10 +479,10 @@ test('D184 executeJob: raised candidates are appended as own pending proposals n
   assert.strictEqual(r.ok, true);
   const kinds = e.appended.map((/** @type {any} */ x) => x.Kind);
   assert.ok(kinds.includes('daily_plan') && kinds.includes('principle_param'), kinds.join(','));
-  assert.strictEqual(e.appended.find((/** @type {any} */ x) => x.Kind === 'principle_param').Proposal_ID, 'PR_J9_rec_RPT-VOL-HARDSET');
+  assert.strictEqual(e.appended.find((/** @type {any} */ x) => x.Kind === 'principle_param').Proposal_ID, 'PR_JOB_J9_rec_RPT-VOL-HARDSET');
   // retry path: stored payload recommendations + open candidate -> nothing appended
   const e2 = env({
-    findProposalByJob: () => ({ Proposal_ID: 'PR_J9', Payload_Json: JSON.stringify({ recommendations: [{ candidate_id: 'RPT-VOL-HARDSET', change: 'rule_param', text_de: 'x' }] }) }),
+    findProposalByJob: () => ({ Proposal_ID: 'PR_JOB_J9', Payload_Json: JSON.stringify({ recommendations: [{ candidate_id: 'RPT-VOL-HARDSET', change: 'rule_param', text_de: 'x' }] }) }),
     loadExerciseMap: () => AgentsCore.buildExerciseMap(exercises, muscles),
     loadEvidencePack: () => PACK,
     listPendingProposals: () => [{ Payload_Json: JSON.stringify({ candidateId: 'RPT-VOL-HARDSET' }) }]

@@ -605,7 +605,7 @@ var TcScreens = (function () {
     function decideItem(it, decision, onDone) {
       if (st.decideBusy) return;
       st.decideBusy = it.id; st.decideLast = ''; render();
-      var opId = 'dec-' + decision + '-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the proposal id (server accepts 8-64 chars)
+      var opId = 'OP_dec-' + decision + '-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the proposal id (server accepts 8-64 chars)
       ctx.call('api_decideProposal', opId, it.id, decision, it.rev != null ? Number(it.rev) : 0).then(function (/** @type {any} */ env) { /* rev fehlt -> 0 loest serverseitig STALE_REV aus (Liste neu laden) statt VALIDATION */
         st.decideLast = decideMessage(env);
         if (typeof onDone === 'function') { try { onDone(env); } catch { /* dialog hook must never break the decide flow */ } }
@@ -617,7 +617,7 @@ var TcScreens = (function () {
       if (st.assignBusy) return;
       if (!candidateId) { st.decideLast = 'Bitte zuerst eine Übung aus dem Katalog wählen.'; render(); return; }
       st.assignBusy = exerciseId; st.decideLast = ''; render();
-      var opId = 'asg-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the exercise id (server accepts 8-64 chars)
+      var opId = 'OP_asg-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the exercise id (server accepts 8-64 chars)
       ctx.call('api_assignExercise', opId, exerciseId, candidateId).then(function (/** @type {any} */ env) {
         st.decideLast = env && env.ok ? 'Übung zugeordnet: ' + exerciseId + ' → ' + candidateId + '.' : (env && env.err && env.err.msg) || 'Zuordnung fehlgeschlagen.';
         return loadInbox();
@@ -629,7 +629,7 @@ var TcScreens = (function () {
       if (!String(name || '').trim()) { st.decideLast = 'Bitte zuerst einen Namen für die neue Übung eingeben.'; render(); return; }
       if (!muscle) { st.decideLast = 'Bitte eine Muskelgruppe wählen.'; render(); return; }
       st.assignBusy = aliasFor; st.decideLast = ''; render();
-      var opId = 'new-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the exercise id (server accepts 8-64 chars)
+      var opId = 'OP_new-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the exercise id (server accepts 8-64 chars)
       ctx.call('api_createExercise', opId, String(name).trim(), muscle, aliasFor).then(function (/** @type {any} */ env) {
         st.decideLast = env && env.ok ? 'Neue Übung angelegt und zugeordnet: ' + String(name).trim() + ' → ' + aliasFor + '.' : (env && env.err && env.err.msg) || 'Anlegen fehlgeschlagen.';
         return loadInbox();
@@ -639,7 +639,7 @@ var TcScreens = (function () {
     function reviewItem(it) {
       if (st.decideBusy) return;
       st.decideLast = '';
-      var opId = 'rvw-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+      var opId = 'OP_rvw-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
       ctx.call('api_enqueueJob', opId, 'plan_review', { proposalId: it.id }).then(function (/** @type {any} */ env) {
         if (env && env.ok) {
           st.decideLast = 'KI-Prüfung angefordert. Das Ergebnis erscheint gleich unter dem Vorschlag (Aktualisieren).';
@@ -654,7 +654,7 @@ var TcScreens = (function () {
       if (!txt) { st.decideLast = 'Bitte zuerst beschreiben, was angepasst werden soll.'; render(); return; }
       if (!it.planDate) { st.decideLast = 'Dieser Vorschlag hat kein Datum zum Anpassen.'; render(); return; }
       st.decideLast = '';
-      var opId = 'adj-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+      var opId = 'OP_adj-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
       ctx.call('api_enqueueJob', opId, 'daily_plan', { date: it.planDate, revisionOf: it.id, instruction: txt.slice(0, 300) }).then(function (/** @type {any} */ env) {
         if (env && env.ok) {
           st.decideLast = 'Anpassung läuft: ein überarbeiteter Vorschlag erscheint gleich (Aktualisieren).';
@@ -1494,7 +1494,7 @@ var TcScreens = (function () {
       var E = st.einst;
       if (E.researchBusy || typeof ctx.call !== 'function') return;
       E.researchBusy = true; E.msg = ''; render();
-      var opId = 'res-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+      var opId = 'OP_res-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
       var nowD = new Date(); var dStr = nowD.getFullYear() + '-' + String(nowD.getMonth() + 1).padStart(2, '0') + '-' + String(nowD.getDate()).padStart(2, '0'); // local getters, not UTC (today_guard)
       var runId = 'RES-' + dStr + '-' + Date.now().toString(36); // research_core.js expects params.runId (/^[A-Za-z0-9_.-]{4,40}$/)
       (async function () {
@@ -1597,7 +1597,7 @@ var TcScreens = (function () {
       var rows = (L.edit[task] || []).map(function (/** @type {any} */ r) {
         return { order: Number(r.order) || 0, alias: String(r.alias || ''), model: String(r.model || ''), provider: String(r.provider || ''), active: !!r.active, timeoutS: String(r.timeoutS || ''), maxTokens: String(r.maxTokens || ''), temperature: String(r.temperature || ''), priceIn: String(r.priceIn || ''), priceOut: String(r.priceOut || '') };
       });
-      var opId = 'rt-' + task.replace(/[^A-Za-z0-9_.:-]/g, '') + '-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+      var opId = 'OP_rt-' + task.replace(/[^A-Za-z0-9_.:-]/g, '') + '-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
       L.busy = 'speichert ' + task;
       ctx.call('api_saveRouting', opId, task, rows).then(function (/** @type {any} */ env) {
         var L2 = llmState();
@@ -1686,7 +1686,7 @@ var TcScreens = (function () {
       var cur = E.cfg && E.cfg[key];
       var baseRev = cur && typeof cur.rev === 'number' ? cur.rev : 0;
       E.saveBusy[key] = true; E.msg = ''; render();
-      var opId = 'cfg-' + key + '-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+      var opId = 'OP_cfg-' + key + '-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
       ctx.call('api_saveConfig', opId, key, value, baseRev).then(function (/** @type {any} */ env) {
         if (env && env.ok && env.data) {
           E.cfg = E.cfg || {};

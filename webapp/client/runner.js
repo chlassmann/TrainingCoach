@@ -775,7 +775,7 @@ var TcRunner = (function () {
     return { sessionId: String(st.sessionId || ''), exerciseId: pid, gymId: String(st.gymId || ''), date: String(st.date || '') };
   }
   /** @param {string} sessionId @param {number} n @param {()=>number} random @returns {string} opId, 8-64 chars, generated once per attempt (server idempotency key) */
-  function nlOpId(sessionId, n, random) { return 'nl-' + String(sessionId) + '-' + n + '-' + rid(random, 6); }
+  function nlOpId(sessionId, n, random) { return 'OP_nl-' + String(sessionId) + '-' + n + '-' + rid(random, 6); }
   /**
    * Maps the api_nlInput envelope to a sheet state (pure). TIMEOUT/network -> the generic "later again" message; every
    * other code is shown with its code so NO_ROUTE/REJECTED/SCHEMA_FAIL/LOCK_BUSY are diagnosable in the UI. The typed
@@ -1634,7 +1634,7 @@ var TcRunner = (function () {
     /** Polls the deterministic postrev-<sessionId> job a few times and re-renders the report line. Never throws. */
     function revTick() {
       if (!st || !st.finish || !st.finish.sent || st.finish.aborted || revBusy || typeof ctx.call !== 'function') return;
-      var jobId = 'postrev-' + String(st.sessionId || '');
+      var jobId = 'JOB_postrev-' + String(st.sessionId || '');
       if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(jobId)) return;
       revBusy = true;
       var polls = 0;
@@ -1712,7 +1712,7 @@ var TcRunner = (function () {
       if (!lc || lc.whyBusy || typeof ctx.call !== 'function') return;
       var banner = lc; // alias: TS keeps the non-null narrowing inside the async closure below
       lc.whyBusy = true; render();
-      var opId = 'lcwhy-' + String(st.sessionId) + '-' + exIdx + '-' + lc.rowNo + '-' + rid(deps.random, 6);
+      var opId = 'OP_lcwhy-' + String(st.sessionId) + '-' + exIdx + '-' + lc.rowNo + '-' + rid(deps.random, 6);
       var payload = { exercise: lc.exerciseName, weightKg: lc.fromKg, reps: null, rir: lc.rir,
         targetRepMin: lc.repRange ? lc.repRange.min : null, targetRepMax: lc.repRange ? lc.repRange.max : null,
         targetRirMin: lc.targetRir.min, targetRirMax: lc.targetRir.max, suggestKg: lc.suggest, direction: lc.direction, reason_de: lc.reason || '' };
@@ -1743,7 +1743,7 @@ var TcRunner = (function () {
       if (!r.proposalId || typeof ctx.call !== 'function') return;
       var d = deps();
       var opBase = st ? st.sessionId : ('plan' + ctx.isoToday().replace(/-/g, '')); // start view: no session, plan-level decide
-      var dopId = nlOpId(opBase, ++nlSeq, d.random).replace(/^nl-/, 'nld-'); // decideProposal needs its own idempotency key
+      var dopId = nlOpId(opBase, ++nlSeq, d.random).replace(/^OP_nl-/, 'OP_nld-'); // decideProposal needs its own idempotency key
       ui.nl = Object.assign({}, ui.nl, { busy: true, err: '' });
       render();
       Promise.resolve(ctx.call('api_decideProposal', dopId, r.proposalId, 'accept', r.baseRev != null ? r.baseRev : 1)).then(function (env) {
@@ -1829,7 +1829,7 @@ var TcRunner = (function () {
   /** @param {string} diff */
   function runAssess(diff) {
     if (!st || !st.sessionId) return;
-    var opId = 'sas-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+    var opId = 'OP_sas-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
     ui.assess = { busy: true, text: 'Bewertung läuft …', verdict: '' };
     render();
     Promise.resolve(ctx.call('api_enqueueJob', opId, 'session_assess', { sessionId: String(st.sessionId), diff: diff }, opId)).then(function (/** @type {any} */ env) {

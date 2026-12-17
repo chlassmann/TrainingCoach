@@ -470,7 +470,7 @@ function api_enqueueJob(type, params, opId) {
     var after = params && params.afterSessionId ? String(params.afterSessionId) : '';
     if (after && !ReviewCore.fl08Key(after)) return { err: { code: 'VALIDATION', msg: 'Einheiten-ID ungültig.' } };
     var key = after ? ReviewCore.fl08Key(after) : String(opId || ''); // FL-08: one follow-up plan per finished session, however often the client retries
-    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(key)) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    if (!/^[A-Za-z0-9_.:-]{8,60}$/.test(key)) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } }; // 60 + JOB_/OP_-Präfix = max 64 Zeichen in Job_ID/Op_ID
     var res = ApiJobs_enqueue_(chk.type, chk.params, key, !!after);
     if (!res.ok) return res.code === 'LOCK_BUSY' ? { err: { code: 'LOCK_BUSY' }, retryable: true } : { err: { code: res.code || 'INTERNAL', msg: res.msg } };
     return { data: { jobId: res.jobId, created: res.created, status: res.status } };

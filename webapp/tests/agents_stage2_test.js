@@ -459,7 +459,7 @@ test('F6: an over-limit proposal (big horizon) is a PERMANENT German failure, ne
 });
 
 test('F7: FL-08 re-request after a permanent failure gets a fresh opId; a running/done job stays idempotent', () => {
-  const f = (/** @type {string} */ id, /** @type {string} */ s) => ({ Op_ID: id, Status: s });
+  const f = (/** @type {string} */ id, /** @type {string} */ s) => ({ Op_ID: 'OP_' + id, Status: s });
   assert.strictEqual(ReviewCore.resolveOpId([], 'fl08-S1'), 'fl08-S1');
   assert.strictEqual(ReviewCore.resolveOpId([f('fl08-S1', 'done')], 'fl08-S1'), 'fl08-S1');
   assert.strictEqual(ReviewCore.resolveOpId([f('fl08-S1', 'failed')], 'fl08-S1'), 'fl08-S1-r2');
@@ -643,11 +643,11 @@ test('inboxView: revise shows the re-plan job (Job_ID rev2-<id>) state; a revisi
   const r = Object.assign(proposalRow({ validation: { review: rev } }), { Proposal_ID: 'PR_R' });
   const at = (/** @type {any[]} */ jobs) => /** @type {any} */ (ReviewCore.inboxView([r], jobs).items[0]).replan;
   assert.strictEqual(at([]), 'none');
-  assert.strictEqual(at([{ Job_ID: 'rev2-PR_R', Status: 'running' }]), 'running');
-  assert.strictEqual(at([{ Job_ID: 'rev2-PR_R', Status: 'done' }]), 'done');
-  assert.strictEqual(at([{ Job_ID: 'rev2-PR_R', Status: 'failed' }, { Job_ID: 'rev2-PR_R-r2', Status: 'queued' }]), 'queued', 'retry key -r2 wins');
+  assert.strictEqual(at([{ Job_ID: 'JOB_rev2-PR_R', Status: 'running' }]), 'running');
+  assert.strictEqual(at([{ Job_ID: 'JOB_rev2-PR_R', Status: 'done' }]), 'done');
+  assert.strictEqual(at([{ Job_ID: 'JOB_rev2-PR_R', Status: 'failed' }, { Job_ID: 'JOB_rev2-PR_R-r2', Status: 'queued' }]), 'queued', 'retry key -r2 wins');
   const rv = Object.assign(proposalRow({ payload: { isRevision: true }, validation: { review: rev } }), { Proposal_ID: 'PR_V' });
-  assert.strictEqual(/** @type {any} */ (ReviewCore.inboxView([rv], [{ Job_ID: 'rev2-PR_V', Status: 'done' }]).items[0]).replan, '');
+  assert.strictEqual(/** @type {any} */ (ReviewCore.inboxView([rv], [{ Job_ID: 'JOB_rev2-PR_V', Status: 'done' }]).items[0]).replan, '');
   const q = Object.assign(proposalRow({}), { Proposal_ID: 'PR_Q' });
   assert.deepStrictEqual([/** @type {any} */ (ReviewCore.inboxView([q], []).items[0]).review.state, /** @type {any} */ (ReviewCore.inboxView([q], []).items[0]).replan], ['queued', '']);
 });
