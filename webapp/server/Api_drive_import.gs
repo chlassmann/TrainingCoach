@@ -1,0 +1,195 @@
+// @ts-check
+'use strict';
+/**
+ * Drive-CSV import adapter (Health Sync -> BodyMetrics via Api_batchWriteImpl_).
+ * Updates in small chunks with a safe execution budget so runs do not hit the
+ * Google Apps Script execution timeout.
+ */
+var API_DRIVE_IMPORT_PROP = 'HEALTHSYNC_DRIVE_FOLDER_ID';
+var API_DRIVE_IMPORT_FN = 'ApiDriveImport_run_';
+var API_DRIVE_IMPORT_LOOKBACK_DAYS = 2;
+var API_DRIVE_IMPORT_OPS_PER_BATCH = 2;
+var API_DRIVE_IMPORT_BUDGET_MS = 180000; // 3 min safety budget well below 6 min Apps Script limit
+
+function ApiDriveImport_folderId_() {
+  var id = String(PropertiesService.getScriptProperties().getProperty(API_DRIVE_IMPORT_PROP) || '').trim();
+  if (!id) throw new Error('Script-Property ' + API_DRIVE_IMPORT_PROP + ' ist nicht gesetzt: Drive-Ordner-ID der Health-Sync-CSVs eintragen.');
+  return id;
+}
+
+function ApiDriveImport_collectFiles_(rootId, daysBack, nowMs) {
+  var root = DriveApp.getFolderById(rootId);
+  var since = nowMs - daysBack * 86400000;
+  var files = [];
+  var folders = 0;
+
+  function scanFolder(folder, folderName, allowRootFallback) {
+    if (!allowRootFallback && !DriveImportCore.categoryOfFolder(folderName)) return;
+    var fit = folder.getFiles();
+    while (fit.hasNext()) {
+      var f = fit.next();
+      var name = f.getName();
+      if (!/\.csv$/i.test(name)) continue;
+      if (f.getLastUpdated().getTime() < since) continue;
+      files.push({
+        folder: folderName,
+        fileId: f.getId(),
+        fileName: name,
+        text: f.getBlob().getDataAsString('UTF-8')
+      });
+    }
+  }
+
+  scanFolder(root, root.getName(), true);
+  var sit = root.getFolders();
+  while (sit.hasNext()) {
+    var sub = sit.next();
+    folders++;
+    scanFolder(sub, sub.getName(), false);
+  }
+  return { files: files, folders: folders };
+}
+
+function ApiDriveImport_writeOpsChunked_(ops, logName, startMs, budgetMs) {
+  var results = [];
+  var batchSize = (typeof API_DRIVE_IMPORT_OPS_PER_BATCH !== 'undefined' && API_DRIVE_IMPORT_OPS_PER_BATCH > 0) ? API_DRIVE_IMPORT_OPS_PER_BATCH : 2;
+  var tStart = typeof startMs === 'number' ? startMs : Date.now();
+  var maxMs = typeof budgetMs === 'number' && budgetMs > 0 ? budgetMs : API_DRIVE_IMPORT_BUDGET_MS;
+
+  for (var i = 0; i < ops.length; i += batchSize) {
+    if (i > 0 && (Date.now() - tStart) >= maxMs) {
+      ops.slice(i).forEach(function (o) { results.push({ opId: o.opId, status: 'deferred' }); });
+      Api_log_('WARN', logName, 'chunk budget reached, remaining ops deferred', { completedOps: results.filter(function (r) { return r.status !== 'deferred'; }).length, totalOps: ops.length });
+      break;
+    }
+    var chunk = ops.slice(i, i + batchSize);
+    try {
+      var env = Api_batchWriteImpl_(chunk);
+      var rs = (env && env.data && env.data.results) || [];
+      rs.forEach(function (r) {
+        results.push({ opId: String(r.opId || ''), status: String(r.status || (r.err ? 'error' : '?')) });
+      });
+      if (env && env.err) {
+        Api_log_('WARN', logName, 'batchWrite error ' + env.err.code, { chunk: chunk.length, from: i });
+        chunk.forEach(function (o) {
+          if (!rs.some(function (r) { return String(r.opId || '') === o.opId; })) {
+            results.push({ opId: o.opId, status: 'error' });
+          }
+        });
+      }
+    } catch (e) {
+      Api_log_('WARN', logName, 'chunk failed: ' + String(e).slice(0, 200), { from: i });
+      chunk.forEach(function (o) { results.push({ opId: o.opId, status: 'error' }); });
+    }
+  }
+  return results;
+}
+
+function ApiDriveImport_run_(daysBack) {
+  var t0 = Date.now();
+  try {
+    var back = Number(daysBack) > 0 ? Number(daysBack) : API_DRIVE_IMPORT_LOOKBACK_DAYS;
+    var scanned = ApiDriveImport_collectFiles_(ApiDriveImport_folderId_(), back, t0);
+    var todayIso = ApiJobs_todayIso_();
+    var col = DriveImportCore.collect(scanned.files);
+    var ops = DriveImportCore.buildOps(col.days, col.fileIdsByIso, Rules.weekOf, todayIso);
+    var results = ApiDriveImport_writeOpsChunked_(ops, 'driveImport', t0, API_DRIVE_IMPORT_BUDGET_MS);
+    var summary = {
+      files: scanned.files.length,
+      folders: scanned.folders,
+      ops: ops.length,
+      results: results,
+      skippedFolders: col.skippedFolders
+    };
+    Api_log_('INFO', 'driveImport', 'run done: ' + scanned.files.length + ' CSVs, ' + ops.length + ' ops (' + results.map(function (r) { return r.status; }).join(',') + ')', {
+      ms: Date.now() - t0,
+      skippedFolders: col.skippedFolders
+    });
+    return summary;
+  } catch (e) {
+    console.error('ApiDriveImport_run_: ' + String(e && e.stack ? e.stack : e));
+    Api_log_('ERROR', 'driveImport', String(e).slice(0, 300), {});
+    return { files: 0, folders: 0, ops: 0, results: [], skippedFolders: [], error: String(e).slice(0, 200) };
+  }
+}
+
+function api_healthSyncDays(days) {
+  return guard(function () {
+    var isos = [];
+    (Array.isArray(days) ? days : String(days || '').split(',')).forEach(function (d) {
+      var s = String(d || '').trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z')) && isos.indexOf(s) < 0) {
+        isos.push(s);
+      }
+    });
+    if (!isos.length) return { err: { code: 'VALIDATION', msg: 'Keine gültigen Tage ausgewählt (JJJJ-MM-TT).' } };
+    if (isos.length > 62) return { err: { code: 'VALIDATION', msg: 'Höchstens 62 Tage auf einmal synchronisieren.' } };
+
+    var t0 = Date.now();
+    var todayIso = ApiJobs_todayIso_();
+    var tomorrowMs = Date.parse(todayIso + 'T00:00:00Z') + 86400000;
+    isos.sort();
+    if (Date.parse(isos[isos.length - 1] + 'T00:00:00Z') > tomorrowMs) {
+      return { err: { code: 'VALIDATION', msg: 'Es können keine zukünftigen Tage synchronisiert werden.' } };
+    }
+
+    var oldestMs = Date.parse(isos[0] + 'T00:00:00Z');
+    var daysBack = Math.max(API_DRIVE_IMPORT_LOOKBACK_DAYS, Math.ceil((t0 - oldestMs) / 86400000) + 2);
+    var scanned = ApiDriveImport_collectFiles_(ApiDriveImport_folderId_(), daysBack, t0);
+    var col = DriveImportCore.collect(scanned.files);
+
+    var sel = {};
+    isos.forEach(function (iso) { sel[iso] = true; });
+    var daysSel = {};
+    var idsSel = {};
+    var found = 0;
+
+    Object.keys(col.days).forEach(function (iso) {
+      if (!sel[iso]) return;
+      daysSel[iso] = col.days[iso];
+      idsSel[iso] = col.fileIdsByIso[iso] || [];
+      found++;
+    });
+
+    var ops = DriveImportCore.buildOps(daysSel, idsSel, Rules.weekOf, todayIso, isos);
+    var results = ApiDriveImport_writeOpsChunked_(ops, 'healthSyncDays', t0, API_DRIVE_IMPORT_BUDGET_MS);
+    Api_log_('INFO', 'healthSyncDays', 'manual sync: ' + isos.length + ' Tage angefragt, ' + found + ' mit Daten, ' + ops.length + ' ops (' + results.map(function (r) { return r.status; }).join(',') + ')', {
+      ms: Date.now() - t0,
+      skippedFolders: col.skippedFolders
+    });
+    return {
+      data: {
+        requested: isos.length,
+        found: found,
+        files: scanned.files.length,
+        ops: ops.length,
+        results: results,
+        skippedFolders: col.skippedFolders
+      }
+    };
+  }, 'healthSyncDays');
+}
+
+function ApiDriveImport_backfill() {
+  var s = ApiDriveImport_run_(7);
+  console.log('ApiDriveImport_backfill (7d): ' + JSON.stringify({ files: s.files, ops: s.ops, error: s.error || '' }));
+}
+
+function ApiDriveImport_backfill40() {
+  var s = ApiDriveImport_run_(21);
+  console.log('ApiDriveImport_backfill40 (21d): ' + JSON.stringify({ files: s.files, ops: s.ops, results: (s.results || []).length, error: s.error || '' }));
+}
+
+function ApiDriveImport_installTrigger() {
+  ApiDriveImport_removeTrigger_();
+  ScriptApp.newTrigger(API_DRIVE_IMPORT_FN).timeBased().everyDays(1).atHour(6).create();
+  console.log('ApiDriveImport_installTrigger: ' + API_DRIVE_IMPORT_FN + ' daily at 06:00 installed');
+}
+
+function ApiDriveImport_removeTrigger_() {
+  var n = 0;
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === API_DRIVE_IMPORT_FN) { ScriptApp.deleteTrigger(t); n++; }
+  });
+  console.log('ApiDriveImport_removeTrigger_: removed ' + n);
+}

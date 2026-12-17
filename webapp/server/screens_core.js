@@ -121,7 +121,7 @@ var ScreensCore = (function () {
     if (kcal !== null && (Number.isNaN(kcal) || !Number.isInteger(kcal) || kcal < 0 || kcal > 20000)) return bad('Ø kcal muss eine ganze Zahl zwischen 0 und 20000 sein.');
     if (protein !== null && (Number.isNaN(protein) || !Number.isInteger(protein) || protein < 0 || protein > 1000)) return bad('Ø Protein muss eine ganze Zahl zwischen 0 und 1000 g sein.');
     var source = pl.source == null || pl.source === '' ? 'manual' : pl.source;
-    if (source !== 'manual' && source !== 'screenshot') return bad('Quelle ungültig.');
+    if (source !== 'manual' && source !== 'screenshot' && source !== 'healthsync') return bad('Quelle ungültig.'); // D177: healthsync = Drive-CSV-Import (Api_drive_import.gs)
     var date = pl.date == null || pl.date === '' ? ctx.todayIso : pl.date;
     if (!isIso(date)) return bad('Datum muss JJJJ-MM-TT sein.');
     var present = weights.filter(function (x) { return x !== null; });
@@ -147,13 +147,14 @@ var ScreensCore = (function () {
       return { ok: false, err: { code: 'VALIDATION', msg: 'Bitte prüfen: ' + reasons.join(' '), confirmable: true, reasons: reasons } };
     }
     return { ok: true, p: { legacy: true, weekStart: pl.weekStart, date: date, weights: weights, waist: circ.waist, arm: circ.arm, thigh: circ.thigh, kcalAvg: kcal, proteinAvg: protein,
-      photo: pl.photo === true, note: safeText(pl.note, MAX_NOTE), source: source, sourceFileId: source === 'screenshot' ? shotCore().cleanSourceFileId(pl.sourceFileId) : '', // MIG-44: whitelist 'drive:<id>[,<id>]', never free text
+      photo: pl.photo === true, note: safeText(pl.note, MAX_NOTE), source: source, sourceFileId: (source === 'screenshot' || source === 'healthsync') ? shotCore().cleanSourceFileId(pl.sourceFileId) : '', // MIG-44/D177: whitelist 'drive:<id>[,<id>]', never free text
       supersedes: pl.supersedes ? safeText(pl.supersedes, 64) : '' } };
   }
 
 
   // ---------------- per-day body data (D120/D121) ----------------
-  // sleep (minutes + stages + quality) and steps (count) come from external sources; the circumferences are manual entry
+  // sleep (minutes + stages + quality, Health Connect window), steps (count) and the circumferences (manual entry in the Android app)
+  // come from the Android sync app (android/); flat per-day columns, no JSON, no weekly averages
   var DAY_KEYS = ['weight', 'bodyFat', 'muscleMass', 'kcal', 'protein', 'carbs', 'fat', 'sleep', 'sleepDeep', 'sleepRem', 'sleepLight', 'sleepAwake', 'sleepQuality', 'steps', 'waist', 'chest', 'arm', 'thigh'];
   var DAY_RANGE_KEY = { weight: 'weight', bodyFat: 'body_fat_pct', muscleMass: 'muscle_mass_kg', kcal: 'kcal', protein: 'protein_g', carbs: 'carbs_g', fat: 'fat_g', sleep: 'sleep_min', sleepDeep: 'sleep_deep_min', sleepRem: 'sleep_rem_min', sleepLight: 'sleep_light_min', sleepAwake: 'sleep_awake_min', sleepQuality: 'sleep_quality', steps: 'steps', waist: 'waist_cm', chest: 'chest_cm', arm: 'arm_cm', thigh: 'thigh_cm' };
   var DAY_LABEL = { weight: 'Gewicht', bodyFat: 'Körperfett', muscleMass: 'Muskelmasse', kcal: 'kcal', protein: 'Protein', carbs: 'Kohlenhydrate', fat: 'Fett', sleep: 'Schlaf', sleepDeep: 'Tiefschlaf', sleepRem: 'REM-Schlaf', sleepLight: 'leichter Schlaf', sleepAwake: 'Wach', sleepQuality: 'Schlafqualität', steps: 'Schritte', waist: 'Taille', chest: 'Brust', arm: 'Oberarm', thigh: 'Oberschenkel' };
@@ -281,13 +282,13 @@ var ScreensCore = (function () {
       }
     }
     var source = pl.source == null || pl.source === '' ? 'manual' : pl.source;
-    if (source !== 'manual' && source !== 'screenshot') return bad('Quelle ungültig.');
+    if (source !== 'manual' && source !== 'screenshot' && source !== 'healthsync') return bad('Quelle ungültig.'); // D177: healthsync = Drive-CSV-Import (Api_drive_import.gs)
     var date = pl.date == null || pl.date === '' ? ctx.todayIso : pl.date;
     if (!isIso(date)) return bad('Datum muss JJJJ-MM-TT sein.');
     var touchedAny = isos.some(function (d0) { return Object.keys(outDays[d0]).length > 0; }) || (measure && MEASURE_KEYS.some(function (k0) { return Object.prototype.hasOwnProperty.call(measure, k0); }));
     if (!touchedAny && pl.photo !== true) return bad('Das Paket ist leer.');
     var p = { weekStart: pl.weekStart, date: date, days: outDays, measure: measure, photo: pl.photo === true, note: safeText(pl.note, MAX_NOTE), source: source,
-      sourceFileId: source === 'screenshot' ? shotCore().cleanSourceFileId(pl.sourceFileId) : '', supersedes: pl.supersedes ? safeText(pl.supersedes, 64) : '' };
+      sourceFileId: (source === 'screenshot' || source === 'healthsync') ? shotCore().cleanSourceFileId(pl.sourceFileId) : '', supersedes: pl.supersedes ? safeText(pl.supersedes, 64) : '' };
 
     // plausibility against the MERGED week (confirmable with confirm:true)
     var merged = mergeBody(ctx.current || null, p);

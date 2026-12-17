@@ -126,7 +126,9 @@ var ApiCore = (function () {
     if (t === 'readiness') {
       if (['A', 'B', 'C'].indexOf(pl.sleep) < 0) return bad('VALIDATION', 'Schlaf muss A, B oder C sein.');
       var en = intIn(pl.energy, 1, 3);
-      if (en === null) return bad('VALIDATION', 'Energie muss 1, 2 oder 3 sein.');
+      // healthSync (Android app, android/): sleep letter only — Energy stays empty until rated manually in the app;
+      // the Code is then letter-only and applyReadiness counts it as neutral
+      if (en === null && pl.healthSync !== true) return bad('VALIDATION', 'Energie muss 1, 2 oder 3 sein.');
       if (!isIsoDate(pl.date)) return bad('VALIDATION', 'Datum muss JJJJ-MM-TT sein.');
       if (pl.sessionId != null && pl.sessionId !== '' && !idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId ungültig.');
       return { ok: true, type: t, p: { sleep: pl.sleep, energy: en === null ? '' : en, flag: pl.flag === true, date: pl.date, sessionId: pl.sessionId || '',
