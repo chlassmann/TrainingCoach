@@ -57,7 +57,7 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 |---|---|---|---|---|
 | AG-01 | Gym-floor assistant | sync | `gym-floor` (`mistral-medium-3`) | `gym-floor-fb` (`azure_ai/gpt-5.4-mini`) |
 | AG-02 | Planner (daily plan, horizon draft) | job (`daily_plan`, `horizon_update`) | `planner` (`mistral-large-3`) | `planner-fb` (`gpt-5.4`) |
-| AG-03 | Plan reviewer | job (`plan_review`, chained after AG-02) | `reviewer` (`claude-sonnet-5-5`) | `reviewer-fb` (`gpt-5.4`) |
+| AG-03 | Plan reviewer | job (`plan_review`) for AG-02 drafts; sync (6 s) for the D186/D187 post-readiness suggestion | `reviewer` (`claude-sonnet-5-5`) | `reviewer-fb` (`gpt-5.4`) |
 | AG-04 | Weekly reviewer | job (`weekly_review`) | `reviewer` (`claude-sonnet-5-5`) | `reviewer-fb` (`gpt-5.4`) |
 | AG-05 | Research agent (monthly) | job (`research_run`, multi-step) | `research` (`claude-opus-5-5`, synthesis); `screen` (`azure_ai/gpt-5.4-mini`, screening) | `research-fb` (`gpt-5.4-pro`) |
 | AG-06 | Exercise mapper | sync (confirm UI) + job (`exercise_mapping`) | `embed` (`text-embedding-3-small`) | none (user maps manually) |
@@ -125,8 +125,9 @@ SP-05 before the first live LLM call and after every routing change. A fresh-con
 ---
 ### AG-03 Plan reviewer
 - **Purpose:** independent review of AG-02 drafts against `validatePlan` result and CLAUDE.md principles (the second pair of eyes; replaces the human "does this look right" step of the PC workflow).
-- **Trigger:** automatically when `validatePlan` passes or fails with soft warnings. Hard failures go back to AG-02 (max 2 repairs) without calling Sonnet. Horizon drafts always reviewed; daily plans reviewed when the planner needed repair/fallback or `validatePlan` raised warnings (cost control).
-- **Sync/job:** job, chained.
+- **Trigger:** automatically when `validatePlan` passes or fails with soft warnings. Hard failures go back to AG-02 (max 2 repairs) without calling Sonnet. Horizon drafts always reviewed; AG-02 daily drafts are reviewed when the planner needed repair/fallback or `validatePlan` raised warnings (cost control). Independently, D186/D187 reviews every deterministic daily suggestion after readiness; hard validation failures and safety blocks skip that call.
+- **Sync/job:** job, chained for AG-02 drafts. D186/D187 adds a separate synchronous 6 s review of the deterministic candidate after the daily readiness check-in, before the client shows the suggestion.
+- **D186/D187 context and coach verdict:** the direct daily path additionally receives compact completed-training history, today's readiness and the next 10 outlook days. Prompt version 3 explicitly asks whether an experienced coach would approve the plan; the derived `coachApproval` is shown as `Coach-Urteil (KI)`, never as a human approval. It remains advisory and cannot edit the plan or override code.
 - **Model:** `reviewer` (`claude-sonnet-5-5`) -> `reviewer-fb` (`gpt-5.4`) (D14: Sonnet only for review; fallback is cross-vendor so an Anthropic outage does not take out the reviewer). Different family from planner, intentionally.
 - **Tools (read-only):** `get_validate_result(proposal_id)`, `get_preferences()`, `week_volume(date)`, `get_principles()`.
 - **Input context:** the draft, `validatePlan` output (rule id, pass/fail, values), preferences, `Principles` text (approved version only), week-to-date volume. ~5k tokens.

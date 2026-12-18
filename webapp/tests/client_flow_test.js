@@ -101,7 +101,7 @@ function wire(o) {
   /** @type {any} */ const runnerApi = {};
   const base = { queue: { enqueue: (/** @type {string} */ type, /** @type {any} */ payload) => { const x = { opId: 'q' + (q.length + 1), type, payload }; q.push(x); return x; }, peek: () => q.slice(), rejected: () => [] },
     kick: () => Promise.resolve(), lsGet, lsSet, isoToday: () => TODAY, bootstrap: () => boot, banner: () => {}, $: (/** @type {string} */ id) => doc.getElementById(id),
-    call: (/** @type {string} */ fn, /** @type {any[]} */ ...a) => { const p = a.length > 1 ? a : a[0]; calls.push({ fn, p }); if (op.nlEnv) return Promise.resolve(typeof op.nlEnv === 'function' ? op.nlEnv(fn, a) : op.nlEnv); return Promise.resolve({ ok: true, data: { ok: true, plan: Object.assign({}, PLAN, { gymId: p.gymId, timeBudgetMin: p.timeBudgetMin }), gymId: p.gymId, timeBudgetMin: p.timeBudgetMin, estMin: 50, warnings: [], proposals: [], weekAfter: {} } }); } };
+    call: (/** @type {string} */ fn, /** @type {any[]} */ ...a) => { const p = a.length > 1 ? a : a[0]; calls.push({ fn, p }); if (op.nlEnv) return Promise.resolve(typeof op.nlEnv === 'function' ? op.nlEnv(fn, a) : op.nlEnv); return Promise.resolve({ ok: true, data: { ok: true, plan: Object.assign({}, PLAN, { gymId: p.gymId, timeBudgetMin: p.timeBudgetMin }), gymId: p.gymId, timeBudgetMin: p.timeBudgetMin, estMin: 50, warnings: [], proposals: [], weekAfter: {}, llmReview: p.readiness ? { state: 'done', verdict: 'accept', coachApproval: 'approved', findings: [], summary_de: 'Kontext geprüft' } : null } }); } };
   const safetyState = () => (op.safetyLate && !op.safetyLate.ready ? null : TcSafety.getState()); // safetyLate: the page's safety state is not readable while the runner renders first
   // same rule as canStart() in Index.html: readiness answered today, no block, gym and time answered
   const canStart = (/** @type {any} */ o = null) => {
@@ -260,8 +260,11 @@ test('review(A): after Los the plan panel shows the committed readiness, not "no
   const w = wire(); w.flow.start(); await tick();
   assert.ok(w.html().includes('noch nicht erfasst'), 'before the answer');
   w.readiness('A', '1'); w.flow.setGym('GYM_a'); w.flow.setBud(45); await tick(); // plan already loaded when Los is tapped
-  tap(w.sroot, TcSafety.TEXTS.ui.go);
+  tap(w.sroot, TcSafety.TEXTS.ui.go); await tick();
   assert.ok(!w.html().includes('noch nicht erfasst'), w.html().slice(0, 400)); assert.ok(w.html().includes('Bereitschaft A1'));
+  assert.ok(w.html().includes('Coach-Urteil (KI): Absegnung empfohlen'));
+  const planCall = w.calls.filter((c) => c.fn === 'api_planDay').pop();
+  assert.strictEqual(planCall.p.readiness, 'A1', 'the committed daily state is sent before the suggestion');
 });
 test('review(R1): a running session with a valid safety state renders normally after a reload without flow answers (module init order: runner before safety)', async () => {
   const w1 = wire(); w1.flow.start(); await tick(); w1.readiness('B', '2'); w1.flow.setGym('GYM_a'); w1.flow.setBud(45); await tick();

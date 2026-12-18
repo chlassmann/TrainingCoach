@@ -1,4 +1,4 @@
-// MIG-35 Apps Script adapter of the plan generator (docs/webapp/09-plan-generator.md). I/O ONLY: all logic is PlanCore (plan_core.js -> dist/PlanCore.gs).
+// MIG-35 Apps Script adapter of the plan generator (docs/webapp/09-plan-generator.md). I/O ONLY: plan logic is PlanCore, the optional daily LLM review is PlanReviewCore.
 // Reuses Api.gs helpers (guard, Api_ss_, Api_sheet_, Api_readTail_, Api_params_, Api_log_; one shared Apps Script global scope). All helpers start with ApiPlan_.
 // Client function: api_planDay. api_bootstrap fills `session` through ApiPlan_baseSession_ (never throws, never blocks the bootstrap).
 var API_PLAN_HORIZON_ROWS = 600;       // HorizonTargets: ~10 muscle groups x 5 sessions x a few weeks
@@ -7,8 +7,8 @@ var API_PLAN_CATALOGUE_ROWS = 1000;   // Exercises
 var API_PLAN_MUSCLE_ROWS = 3000;      // ExerciseMuscle
 
 /**
- * @param {{date:string, sessionType?:string, gymId?:string, timeBudgetMin?:number, accepted?:string[]}} params
- * Response data: {ok, plan, proposals, estMin, weekAfter, validation, warnings, sessionKey?, gymId, timeBudgetMin}.
+ * @param {{date:string, sessionType?:string, gymId?:string, timeBudgetMin?:number, accepted?:string[], readiness?:string, gate?:object}} params
+ * Response data: {ok, plan, proposals, estMin, weekAfter, validation, warnings, sessionKey?, gymId, timeBudgetMin, llmReview?}.
  * No template / unknown catalogue entries -> error PLAN_FAILED (msg = PlanCore reason), not retryable.
  * @param {{buildId:string, schemaV:number}=} clientVersion
  */
@@ -17,6 +17,9 @@ function api_planDay(params, clientVersion) {
     if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
     var p = params || {};
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) return { err: { code: 'VALIDATION', msg: 'Datum muss JJJJ-MM-TT sein.' } };
+    var readiness = String(p.readiness == null ? '' : p.readiness).trim().toUpperCase();
+    if (readiness && !/^[A-C][1-3]!?$/.test(readiness)) return { err: { code: 'VALIDATION', msg: 'Bereitschaft muss ein Code wie A1, B2 oder C3 sein.' } };
+    p = Object.assign({}, p, { readiness: readiness });
     var res = ApiPlan_run_(Api_ss_(), p);
     if (!res.plan) return { err: { code: 'PLAN_FAILED', msg: String(res.err || 'Kein Plan erzeugt.') } };
     return { data: res };
@@ -44,7 +47,7 @@ function ApiPlan_readPlanInputs_(ss, fmt, only) {
 
 /**
  * Shared input builder for api_planDay / api_weekPlan: reads the tabs, resolves gym/budget/weekPlan of the week of p.date.
- * @returns {{noTraining?:object, input:any, params:Record<string,any>, weekPlan:any, weekStart:string, gymId:string, budget:number, setDates:Set<string>}}
+ * @returns {{noTraining?:object, input:any, params:Record<string,any>, weekPlan:any, weekStart:string, gymId:string, budget:number, setDates:Set<string>, reviewRows:any}}
  */
 function ApiPlan_buildInput_(ss, p) {
   var tz = ss.getSpreadsheetTimeZone();
@@ -83,8 +86,9 @@ function ApiPlan_buildInput_(ss, p) {
   if (shOut) {
     outRows = ApiJobs_readTable_(shOut, Math.max(shOut.getLastRow(), 1)).rows;
     outRows.forEach(function (r) {
-      try { if (Rules.isoDateCell(r.Date, fmt) === p.date) outRow = r; } catch (e) { /* unparseable date row: skipped, never aborts the plan */ }
+      try { r.Date = Rules.isoDateCell(r.Date, fmt); } catch (e) { r.Date = ''; }
     });
+    outRows.forEach(function (r) { if (r.Date === p.date) outRow = r; });
   }
   // D179: the whole outlook plan of the current week (split days overlaid with OutlookDays, like the horizon_update job),
   // so PlanCore plans the week as a whole; fail-soft, the planner falls back without it
@@ -92,10 +96,7 @@ function ApiPlan_buildInput_(ss, p) {
   try {
     var split = Api_cycleSplit_(ss) || {};
     var days = ReviewCore.horizonDays(weekStart, 7, split);
-    if (outRows.length) {
-      outRows.forEach(function (r) { try { r.Date = Rules.isoDateCell(r.Date, fmt); } catch (e) { r.Date = ''; } });
-      days = OutlookCore.applyToDays(days, outRows).days;
-    }
+    if (outRows.length) days = OutlookCore.applyToDays(days, outRows).days;
     weekPlan = days.map(function (d) { return { date: d.date, type: d.type, gymId: d.gymId || '', minutes: d.minutes }; });
   } catch (e) { weekPlan = null; }
   if (outRow && String(outRow.Training).toLowerCase() === 'no') {
@@ -128,6 +129,23 @@ function ApiPlan_buildInput_(ss, p) {
     ce.code = 'CONFIG_MISSING'; ce.key = 'plan.lower_muscles'; throw ce;
   }
 
+  var reviewRows = null;
+  if (p.readiness) {
+    var dateRows = function (/** @type {any[]} */ rows) {
+      return rows.map(function (/** @type {any} */ r) {
+        var copy = Object.assign({}, r);
+        try { copy.Date = Rules.isoDateCell(r.Date, fmt); } catch (e) { copy.Date = ''; }
+        return copy;
+      });
+    };
+    var reviewSplit = {};
+    try { reviewSplit = Api_cycleSplit_(ss) || {}; } catch (e) { reviewSplit = {}; }
+    reviewRows = {
+      sessions: dateRows(objs(sess)), sets: dateRows(setObjs), readinessRows: dateRows(objs(opt('Readiness', API_READINESS_WINDOW_ROWS))),
+      outlookRows: outRows, split: reviewSplit
+    };
+  }
+
   var input = {
     date: p.date, sessionType: p.sessionType || (outType || undefined), gymId: gymId, timeBudgetMin: budget, templates: tpl, horizon: pin.horizon, lowerMuscles: lowerMuscles,
     exercises: pin.exercises, exerciseMuscle: pin.exerciseMuscle,
@@ -137,16 +155,56 @@ function ApiPlan_buildInput_(ss, p) {
     weekRows: weekRows, recentRows: vi.rows, accepted: Array.isArray(p.accepted) ? p.accepted : [], weekPlan: weekPlan, // recentRows: whole Sets window (rest_min_hours needs yesterday even across the week boundary)
     rules: { estimateMinutes: Rules.estimateMinutes, volumeWeek: Rules.volumeWeek, validatePlan: Rules.validatePlan, weekOf: Rules.weekOf }
   };
-  return { input: input, params: params, weekPlan: weekPlan, weekStart: weekStart, gymId: gymId, budget: budget, setDates: setDates };
+  return { input: input, params: params, weekPlan: weekPlan, weekStart: weekStart, gymId: gymId, budget: budget, setDates: setDates, reviewRows: reviewRows };
 }
 
-/** Reads the tabs, calls PlanCore.planDay. @returns {object} the planDay result plus gymId and timeBudgetMin (the effective inputs). */
+/** @param {any} ss @param {string} opId @returns {any|null} */
+function ApiPlan_reviewCached_(ss, opId) {
+  var sh = ss.getSheetByName('OpsDedup');
+  if (!sh) return null;
+  var t = Api_readTail_(sh, API_OPS_WINDOW_ROWS);
+  var oi = t.header.indexOf('Op_ID'), ti = t.header.indexOf('Op_Type'), ri = t.header.indexOf('Result_Json');
+  if (oi < 0 || ti < 0 || ri < 0) return null;
+  for (var i = t.rows.length - 1; i >= 0; i--) {
+    var row = t.rows[i];
+    if (String(row[oi]) !== opId || String(row[ti]) !== 'plan_day_review') continue;
+    try {
+      var value = JSON.parse(String(row[ri]));
+      if (value && value.state === 'done') return value;
+    } catch (e) { return null; }
+  }
+  return null;
+}
+
+/** @param {any} ss @param {string} opId @param {any} review */
+function ApiPlan_reviewRemember_(ss, opId, review) {
+  var sh = Api_sheet_(ss, 'OpsDedup'), header = Api_header_(sh);
+  var row = ApiCore.toRow({
+    Op_ID: opId, Op_Type: 'plan_day_review', Result_Json: ApiCore.safeText(JSON.stringify(review), 50000), Processed_At: new Date().toISOString()
+  }, header);
+  Api_append_(sh, [row], 'OpsDedup', header);
+}
+
+/** Reads the tabs, calls PlanCore.planDay and, after a readiness check-in, PlanReviewCore. @returns {object} the planDay result plus gymId and timeBudgetMin (the effective inputs). */
 function ApiPlan_run_(ss, p) {
   var b = ApiPlan_buildInput_(ss, p);
   if (b.noTraining) return b.noTraining;
   var res = PlanCore.planDay(b.input, b.params);
   res.gymId = b.gymId;
   res.timeBudgetMin = b.budget;
+  if (p.readiness && res.plan) {
+    var raw = b.reviewRows || {};
+    var context = PlanReviewCore.buildContext({
+      date: p.date, planResult: res, readiness: p.readiness, gate: p.gate || {},
+      sessions: raw.sessions || [], sets: raw.sets || [], readinessRows: raw.readinessRows || [],
+      outlookRows: raw.outlookRows || [], split: raw.split || {}, preferences: b.input.prefs || []
+    });
+    res.llmReview = PlanReviewCore.review(context, {
+      llmCall: function (/** @type {any} */ req) { return ApiLlm_call_(req); },
+      getCached: function (/** @type {string} */ opId) { return ApiPlan_reviewCached_(ss, opId); },
+      putCached: function (/** @type {string} */ opId, /** @type {any} */ review) { ApiPlan_reviewRemember_(ss, opId, review); }
+    });
+  }
   return res;
 }
 

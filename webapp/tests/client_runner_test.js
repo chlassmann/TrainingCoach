@@ -283,6 +283,17 @@ test('D168 startPlanGate: shown plan starts only when gym/budget/type/day match;
   assert.ok(g.replan);
 });
 
+test('D186 startPlanGate: a plan reviewed for another readiness code is stale', () => {
+  const plan = { gymId: 'GYM_sheraton', exercises: [{ exerciseId: 'A' }] };
+  const rp = { in: { gym: 'GYM_sheraton', bud: '45', type: 'Pull', readiness: 'A1' }, day: '2026-11-30', res: { plan, llmReview: { state: 'done', verdict: 'accept' } } };
+  const form = { gym: 'GYM_sheraton', bud: '45', type: 'Pull', readiness: 'A1' };
+  assert.strictEqual(L.startPlanGate({ form, rp, bootPlan: null, today: '2026-11-30', canPlan: true }).start, true);
+  const stale = L.startPlanGate({ form: Object.assign({}, form, { readiness: 'C3' }), rp, bootPlan: null, today: '2026-11-30', canPlan: true });
+  assert.strictEqual(stale.start, false);
+  assert.strictEqual(stale.replan, true);
+  assert.ok(stale.msg.includes('Bereitschaft'));
+});
+
 test('D169 swapExercise keeps the training concept: repRange/targetRir/reps/sets survive the alternative, only the weight is re-suggested', () => {
   const plan = { sessionType: 'Upper', exercises: [{ exerciseId: 'INCL', name: 'Unilateral Incline Press', gymBound: true, plateStep: 2.5, repRange: { min: 8, max: 12 }, targetRir: { min: 2, max: 3 }, sets: [{ reps: 12 }, { reps: 12 }, { reps: 12 }] }] };
   const m = mkDeps({ last: { ALT: { gym100: [{ Weight_Kg: 40, Reps: 8, RIR: 1 }] } } });
