@@ -1,4 +1,4 @@
-# 09 Plan generator (MIG-35, deterministic, no LLM)
+# 09 Plan generator (MIG-35, deterministic core, optional daily LLM review)
 
 Status: contract for two parallel workstreams. Decisions from the user (10.11.2026): planner is part of P3; deterministic; replanning inputs are time, gym/equipment, readiness, shifted days; evidence research stays offline (Claude Code monthly review) and only arrives as data/rule changes; time cuts are PROPOSALS the user approves; free exercise choice waits for P4.
 
@@ -47,6 +47,11 @@ The week is planned AS A WHOLE from the outlook, not re-derived before every ses
 
 ## Server adapter (`server/Api_plan.gs`, untestable I/O)
 `api_planDay(params)` reads tabs through `Api_ss_`, calls `PlanCore.planDay`; `api_bootstrap` fills `session` with the base plan for today (no proposals applied). Owner guard like the other endpoints. Failure -> envelope `retryable`.
+
+## Daily context review (D186)
+After the readiness check-in, the client sends `readiness` and gate context with `api_planDay` and forces a fresh request. Only this path calls `PlanReviewCore.review`: the deterministic candidate is compacted together with up to 10 completed sessions from the bounded history window, today's readiness, 10 outlook calendar days, week-after volume and preferences. Open/future sessions and superseded/deleted sets are hidden; ordinary skips and warm-ups are labelled separately and never counted as working sets; truncation is explicit. The existing AG-03 route reviews the context synchronously with a 6 s budget before the response is returned. The client renders `llmReview` before the exercise list and includes readiness in the stale-plan key.
+
+The review is advisory only: it cannot edit the plan, apply readiness, lift a safety block or override `validatePlan`. No readiness, a safety block/needs-answers, or a failed deterministic validation skips the call. Gateway/budget/schema failures return the deterministic plan with an explicit German „nicht KI-geprüft“ notice (D29). Successful identical contexts are deduplicated in `OpsDedup` as `plan_day_review`; failed calls are not cached. D187 additionally requires an explicit experienced-coach approval assessment (`coachApproval`, prompt version 3), rendered as `Coach-Urteil (KI)` before the exercises; it is not a human approval. See `decided_rules.md` D186/D187 and `handoff/d186-daily-plan-review-user-checks.md` for the live check.
 
 ## Import (offline, migration style)
 Python/Node script parses the Markdown plan tables into `PlanHorizon`/`PlanSessions` rows (Plan_Kind horizon, Pos=0 header), maps names via `ExerciseAlias`, FAILS LOUDLY on unmapped names. No Markdown parser in Apps Script. Real files as test fixtures.

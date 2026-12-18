@@ -222,8 +222,15 @@ var TcFlow = (function () {
     /** @param {number} m */
     function setBud(m) { if (!(m >= 10 && m <= 240)) return; var a = answers(); a.bud = Math.round(m); save(); preload(); refreshSafety(); }
 
-    /** Safety finished without a block: go on to the plan (needs gym and time; the select view disables its button until then). */
-    function onDone() { if (missing().length) { refreshSafety(); return; } stage = 'plan'; var r = ctx.runner && ctx.runner(); if (r && r.rerender) r.rerender(); apply(); } // rerender: the panel reads the readiness that was just committed
+    /** Safety finished without a block: re-plan with the just committed readiness before showing the suggestion. @param {any} current */
+    function onDone(current) {
+      if (missing().length) { refreshSafety(); return; }
+      stage = 'plan';
+      var r = ctx.runner && ctx.runner(), a = answers();
+      if (r && r.setPlanInput) r.setPlanInput({ gymId: String(a.gym || ''), timeBudgetMin: Number(a.bud), readiness: current && current.code ? String(current.code) : '' }, { force: true });
+      if (r && r.rerender) r.rerender();
+      apply();
+    }
 
     /** @param {string} id @param {boolean} on */
     function showId(id, on) { var el = $(id); if (el) el.hidden = !on; }

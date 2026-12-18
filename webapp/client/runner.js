@@ -31,7 +31,7 @@
  *   finish:{shown:boolean, sent:boolean, min:number|null, rpe:number|null, aborted?:boolean, reopened?:boolean}}} State
  * @typedef {{enqueue:(type:string, payload:any)=>{opId:string}, now:()=>number, random:()=>number,
  *   rules:{parseWeight?:Function, nextLoad?:Function, topSetBackoff?:Function, loadCheck?:Function}, params:Record<string,number>, boot:any,
- *   safety?:{code?:string, modifier?:{noTopSetIncrease?:boolean, dropSetPerExercise?:boolean}, noProgression?:boolean, painMode?:any}|null}} Deps
+ *   safety?:{code?:string, modifier?:{noTopSetIncrease?:boolean, dropSetPerExercise?:boolean}, noProgression?:boolean, painMode?:any, blocked?:boolean, branch?:string}|null}} Deps
  */
 var TcRunner = (function () {
   'use strict';
@@ -1326,7 +1326,7 @@ var TcRunner = (function () {
    * what was planned (gym/budget/type/day); changed inputs re-plan instead of starting a stale plan. The bootstrap plan
    * is a fallback only when no plan was requested (offline) AND its gym matches the chosen one (or is unknown) - a plan
    * of another gym is never started silently.
-   * @param {{form:{gym:string,bud:string,type:string}, rp:any, bootPlan:any, today:string, canPlan:boolean}} o
+   * @param {{form:{gym:string,bud:string,type:string,readiness?:string}, rp:any, bootPlan:any, today:string, canPlan:boolean}} o
    * @returns {{start:boolean, plan:any, msg:string, replan:boolean}}
    */
   function startPlanGate(o) {
@@ -1337,9 +1337,9 @@ var TcRunner = (function () {
     var shown = rp && rp.res && rp.res.plan ? rp.res.plan : null;
     if (o.canPlan && !shown) return { start: false, plan: null, msg: 'Der Plan ist noch nicht geladen. Bitte \u201ePlan neu laden\u201c tippen.', replan: true };
     if (shown) {
-      var fresh = rp.day === o.today && rp.in && rp.in.gym === gi && rp.in.bud === String(fm.bud == null ? '' : fm.bud).trim() && rp.in.type === String(fm.type == null ? '' : fm.type).trim();
+      var fresh = rp.day === o.today && rp.in && rp.in.gym === gi && rp.in.bud === String(fm.bud == null ? '' : fm.bud).trim() && rp.in.type === String(fm.type == null ? '' : fm.type).trim() && String(rp.in.readiness || '') === String(fm.readiness || '');
       if (fresh) return { start: true, plan: shown, msg: '', replan: false };
-      return { start: false, plan: null, msg: 'Form passt nicht mehr zum geladenen Plan (Gym/Zeit/Einheit/Tag) \u2014 bitte \u201eNeu planen\u201c tippen.', replan: true };
+      return { start: false, plan: null, msg: 'Form passt nicht mehr zum geladenen Plan (Gym/Zeit/Einheit/Tag/Bereitschaft) \u2014 bitte \u201eNeu planen\u201c tippen.', replan: true };
     }
     var bp = o.bootPlan;
     if (bp && bp.gymId && String(bp.gymId) !== gi) return { start: false, plan: null, msg: 'Der geladene Plan ist f\u00fcr ' + gymLabel(String(bp.gymId)) + ', nicht f\u00fcr ' + gymLabel(gi) + '. Bitte \u201eNeu planen\u201c tippen.', replan: !!o.canPlan };
@@ -1470,17 +1470,30 @@ var TcRunner = (function () {
     if (sheet === 'week') { return weekSheetHtml(st, v); }
     return '';
   }
+  /** @param {any} review @returns {string} */
+  function llmReviewHtml(review) {
+    if (!review || !review.state || review.state === 'not_requested') return '';
+    var done = review.state === 'done';
+    var label = done ? (review.verdict === 'accept' ? 'Coach-Urteil (KI): Absegnung empfohlen' : review.verdict === 'revise' ? 'Coach-Urteil (KI): Überarbeitung empfohlen' : 'Coach-Urteil (KI): Absegnung nicht empfohlen') : review.state === 'unavailable' ? 'Coach-Urteil (KI) nicht verfügbar' : 'Coach-Urteil (KI) pausiert';
+    var color = done && review.verdict === 'accept' ? 'var(--muted)' : done && review.verdict === 'reject' ? 'var(--red)' : 'var(--amber)';
+    var h = '<div class="mu" id="tcr-llm-review" style="color:' + color + '"><b>' + esc(label) + '</b>' + (review.summary_de ? ' · ' + esc(review.summary_de) : '') + '</div>';
+    if (done && Array.isArray(review.findings)) review.findings.forEach(function (/** @type {any} */ f) {
+      h += '<div class="mu" style="color:' + color + '">' + esc([f.severity, f.where, f.fix].filter(Boolean).join(' · ')) + '</div>';
+    });
+    return h;
+  }
+
   /**
    * Replan panel of the start view (MIG-35): estimate, warnings and the planner's PROPOSALS. Nothing is applied unless its button is on (user approval).
    * @param {any} rp {busy, err, res, accepted} or null @param {string} [readiness] effect line of today's readiness code (applied by buildState at start, not by the planner) @returns {string}
    */
   function replanHtml(rp, readiness) {
     if (!rp) return '';
-    if (rp.busy) return '<div class="mu" id="tcr-rp">Plane ...</div>';
+    if (rp.busy) return '<div class="mu" id="tcr-rp">' + (rp.in && rp.in.readiness ? 'Plan wird mit Tageskontext und Coach-Blick geprüft …' : 'Plane ...') + '</div>';
     if (rp.err) return '<div class="mu" id="tcr-rp" style="color:var(--red)">' + esc(rp.err) + ' Der Plan konnte nicht geladen werden.</div>';
     var r = rp.res; if (!r || !r.plan) return '';
     var acc = rp.accepted || [];
-    var h = '<div id="tcr-rp">' + (rp.note ? '<div class="mu" style="color:var(--red)">' + esc(rp.note) + ' Der letzte Plan bleibt gültig.</div>' : '') + '<div class="mu">' + esc(r.plan.sessionType) + ' · ' + (r.plan.exercises || []).length + ' Übungen · ca. ' + Math.round(r.estMin) + ' Min (Budget ' + Math.round(r.timeBudgetMin) + ')' +
+    var h = llmReviewHtml(r.llmReview) + '<div id="tcr-rp">' + (rp.note ? '<div class="mu" style="color:var(--red)">' + esc(rp.note) + ' Der letzte Plan bleibt gültig.</div>' : '') + '<div class="mu">' + esc(r.plan.sessionType) + ' · ' + (r.plan.exercises || []).length + ' Übungen · ca. ' + Math.round(r.estMin) + ' Min (Budget ' + Math.round(r.timeBudgetMin) + ')' +
       (r.ok === false ? ' · Regelprüfung: nicht ok' : '') + '</div>';
     (r.warnings || []).forEach(function (/** @type {any} */ w) { h += '<div class="mu" style="color:var(--amber)">' + esc(w.msg || w.code) + '</div>'; });
     (r.proposals || []).forEach(function (/** @type {any} */ p) {
@@ -1609,7 +1622,7 @@ var TcRunner = (function () {
       try {
         var s = ctx.safetyState(); if (!s) return null;
         var fresh = !s.date || s.date === ctx.isoToday();
-        return { code: fresh && s.code ? String(s.code) : '', modifier: fresh && s.modifier ? s.modifier : { noTopSetIncrease: false, dropSetPerExercise: false }, noProgression: fresh ? !!s.noProgression : !!s.painMode, painMode: s.painMode || null };
+        return { code: fresh && s.code ? String(s.code) : '', modifier: fresh && s.modifier ? s.modifier : { noTopSetIncrease: false, dropSetPerExercise: false }, noProgression: fresh ? !!s.noProgression : !!s.painMode, painMode: s.painMode || null, blocked: !!s.blocked, branch: String(s.branch || '') };
       } catch { return null; }
     }
     /** Today's readiness result for the start panel (code + modifier); a result from an earlier day does not count. @returns {any} */
@@ -1671,8 +1684,11 @@ var TcRunner = (function () {
       try { ctx.queue.peek().forEach(function (/** @type {any} */ o) { pending[o.opId] = true; }); ctx.queue.rejected().forEach(function (/** @type {any} */ r) { rejected[r.op.opId] = true; }); } catch { /* no queue view */ }
       return { pending: pending, rejected: rejected };
     }
-    /** @returns {{gym:string,bud:string,type:string}} the plan inputs: gym and budget were set by the step before, the type override is typed on the preview */
-    function formNow() { var f = ui.form || {}; return { gym: String(f.gym == null ? '' : f.gym).trim(), bud: String(f.bud == null ? '' : f.bud).trim(), type: String(f.type == null ? '' : f.type).trim() }; }
+    /** @returns {{gym:string,bud:string,type:string,readiness:string}} the plan inputs: gym and budget were set by the step before, the type override is typed on the preview */
+    function formNow() {
+      var f = ui.form || {}, s = safetyNow();
+      return { gym: String(f.gym == null ? '' : f.gym).trim(), bud: String(f.bud == null ? '' : f.bud).trim(), type: String(f.type == null ? '' : f.type).trim(), readiness: s && s.code ? String(s.code) : String(f.readiness || '') };
+    }
     var rpSeq = 0;
     var nlSeq = 0; // E-2.2: one opId per send attempt
     /**
@@ -1755,15 +1771,20 @@ var TcRunner = (function () {
         render();
       });
     }
-    /** Ask the server planner; `accepted` = proposal ids the user approved. Form values live in ui.rp.in, so a re-render never loses them. @param {string[]} accepted @param {{gym:string,bud:string,type:string}} [planned] */
+    /** Ask the server planner; `accepted` = proposal ids the user approved. Form values live in ui.rp.in, so a re-render never loses them. @param {string[]} accepted @param {{gym:string,bud:string,type:string,readiness?:string}} [planned] */
     function replan(accepted, planned) {
-      var inp = planned || formNow(); // a proposal toggle re-plans with the inputs it was shown for
+      var inp = Object.assign({}, planned || formNow(), { readiness: formNow().readiness }); // a proposal toggle re-plans with the inputs it was shown for
       var bud = Number(inp.bud);
       if (!GYM_RE.test(inp.gym) || !(bud >= 10 && bud <= 240)) { ui.rp = { in: inp, err: 'Gym und Zeitbudget (10–240 Min) angeben.', accepted: [] }; render(); return; }
-      if (!planned) ui.form = { gym: inp.gym, bud: inp.bud, type: inp.type }; // fields typed so far stay what is shown; a toggle does not touch them
+      if (!planned) ui.form = { gym: inp.gym, bud: inp.bud, type: inp.type, readiness: inp.readiness }; // fields typed so far stay what is shown; a toggle does not touch them
       var prev = planned ? ui.rp : null; var seq = ++rpSeq; var day = ctx.isoToday(); ui.rp = { in: inp, busy: true, accepted: accepted, day: day, res: prev && prev.res }; render();
       /** @type {any} */ var p = { date: day, gymId: inp.gym, timeBudgetMin: Math.round(bud), accepted: accepted };
       if (inp.type) p.sessionType = inp.type;
+      if (inp.readiness) {
+        p.readiness = String(inp.readiness).toUpperCase();
+        var sf = safetyNow();
+        if (sf) p.gate = { blocked: !!sf.blocked, branch: String(sf.branch || ''), painMode: sf.painMode || null, noProgression: !!sf.noProgression };
+      }
       var done = function (/** @type {any} */ env) {
         if (seq !== rpSeq || st) return; // superseded, or a session started meanwhile
         if (env && env.ok && env.data && env.data.plan) {
@@ -2052,17 +2073,18 @@ var TcRunner = (function () {
     if (timerHandle && typeof timerHandle.unref === 'function') timerHandle.unref();
     /**
      * Gym and time budget from the step before the plan (and preload on app open): store them and ask the planner in the background.
-     * Ignored while a session is active. `opts.replan === false` only stores. Same inputs as the last plan do not re-ask.
-     * @param {{gymId?:string, timeBudgetMin?:number|string}} inp @param {{replan?:boolean}} [opts]
+     * Ignored while a session is active. `opts.replan === false` only stores. Same inputs as the last plan do not re-ask; `force` re-checks after a readiness commit.
+     * @param {{gymId?:string, timeBudgetMin?:number|string, readiness?:string}} inp @param {{replan?:boolean,force?:boolean}} [opts]
      */
     function setPlanInput(inp, opts) {
       if (st) return;
-      var f = ui.form || { gym: '', bud: '', type: '' };
+      var f = ui.form || { gym: '', bud: '', type: '', readiness: '' };
       var gym = String(inp && inp.gymId != null ? inp.gymId : f.gym).trim(); var bud = String(inp && inp.timeBudgetMin != null ? inp.timeBudgetMin : f.bud).trim();
-      ui.form = { gym: gym, bud: bud, type: f.type || '' };
+      var readiness = String(inp && inp.readiness != null ? inp.readiness : (f.readiness || '')).trim().toUpperCase();
+      ui.form = { gym: gym, bud: bud, type: f.type || '', readiness: readiness };
       if (opts && opts.replan === false) return;
-      var cur = ui.rp;
-      if (cur && cur.in && cur.in.gym === gym && cur.in.bud === bud && cur.in.type === ui.form.type && cur.day === ctx.isoToday() && !cur.err && (cur.busy || cur.res)) return;
+      var cur = ui.rp, currentReadiness = formNow().readiness;
+      if ((!opts || !opts.force) && cur && cur.in && cur.in.gym === gym && cur.in.bud === bud && cur.in.type === ui.form.type && String(cur.in.readiness || '') === currentReadiness && cur.day === ctx.isoToday() && !cur.err && (cur.busy || cur.res)) return;
       replan([]);
     }
     TcRunner.setPlanInput = setPlanInput;
@@ -2077,10 +2099,10 @@ var TcRunner = (function () {
     GYM_RE: GYM_RE, GYM_KEY: GYM_KEY, gymLabel: gymLabel,
     /** @type {(()=>boolean)|undefined} */ isActive: undefined,
     /** @type {(()=>void)|undefined} */ rerender: undefined,
-    /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string}, opts?:{replan?:boolean})=>void)|undefined} */ setPlanInput: undefined,
+    /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string, readiness?:string}, opts?:{replan?:boolean,force?:boolean})=>void)|undefined} */ setPlanInput: undefined,
     logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, reviewLineOf: reviewLineOf, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
       planListHtml: planListHtml, startPlanGate: startPlanGate, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
-      cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, sugsHtml: sugsHtml, mmss: mmss,
+      cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, llmReviewHtml: llmReviewHtml, sugsHtml: sugsHtml, mmss: mmss,
       runLoadCheck: runLoadCheck, loadCheckHtml: loadCheckHtml, acceptLoadCheck: acceptLoadCheck, dismissLoadCheck: dismissLoadCheck,
       sharedDeviceAt: sharedDeviceAt, sharedDeviceHint: sharedDeviceHint, lastRows: lastRows, splitSuperset: splitSuperset,
       nlContextOf: nlContextOf, nlOpId: nlOpId, nlClassDe: nlClassDe, nlHandleEnv: nlHandleEnv, nlBudgetMs: nlBudgetMs, nlResultHtml: nlResultHtml, applyNlLocal: applyNlLocal, NL_UNAVAILABLE: NL_UNAVAILABLE }

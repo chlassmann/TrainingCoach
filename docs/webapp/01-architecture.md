@@ -231,7 +231,7 @@ Consequence: LLM cannot corrupt data; extra latency for validation; some good dr
 
 ### ADR-06 Job queue for LLM work
 Context: no streaming in `UrlFetchApp`, 6-min cap, consumer quotas, `google.script.run` is unreliable for long calls.
-Decision: only the gym-floor assistant and log parsing are synchronous (<= 8 s, with rule-based fallback). All else is a row in `Jobs` (`job_id` = idempotent client ID); the web app calls `processNextJob()` immediately after enqueue, the safety-net trigger (>= 2 min, P0) is the safety net; jobs claim under lock, run outside it; long jobs are split into steps; the client polls.
+Decision: only the gym-floor assistant, log parsing and the D186 daily context review are synchronous (<= 8 s, with rule-based fallback). All else is a row in `Jobs` (`job_id` = idempotent client ID); the web app calls `processNextJob()` immediately after enqueue, the safety-net trigger (>= 2 min, P0) is the safety net; jobs claim under lock, run outside it; long jobs are split into steps; the client polls. D186 is the explicit user-approved exception for the post-readiness plan suggestion; its 6 s review is advisory and has a deterministic unchecked fallback.
 Consequence: results arrive in seconds to minutes, not instantly; polling traffic is small; a crashed job is re-claimed after a lease expiry.
 
 ### ADR-07 Safety gate as code (D7)
