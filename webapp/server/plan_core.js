@@ -270,11 +270,21 @@ var PlanCore = (function () {
     var targetMin = typeof params['corridor.target.min'] === 'number' ? params['corridor.target.min'] : (typeof params['corridor.ok.min'] === 'number' ? params['corridor.ok.min'] : 0);
     /** @type {Record<string,number>} */ var need = {};
     /** @type {Record<string,number>} */ var capOf = {};
+    var hzAllWeek = (Array.isArray(input.horizon) ? input.horizon : []).filter(function (/** @type {any} */ r) { return isoDay(r.Week_Start) === weekStart; });
     groups.forEach(function (/** @type {string} */ g) {
       var capKey = 'cap.week.' + g.toLowerCase().replace(/ /g, '_');
       var cap = typeof params[capKey] === 'number' ? params[capKey] : (typeof params['corridor.target.max'] === 'number' ? params['corridor.target.max'] : targetMin);
       capOf[g] = cap;
-      var gap = Math.min(targetMin, cap) - (weekVol.byGroup[g] || 0); // a user-capped group (calves) never needs more than its cap
+      // Carry-over: das Wochenziel ist die Summe der HorizonTargets (geplant), nicht nur das Corridor-Minimum.
+      // Wer früher gekürzt hat, holt über den Residual auf den verbleibenden Tagen nach (bis zum Cap).
+      var planned = 0;
+      hzAllWeek.forEach(function (/** @type {any} */ r) {
+        if (String(r.Muscle == null ? '' : r.Muscle).trim() !== g) return;
+        var n = targetOf(r.Target_Sets);
+        if (n != null) planned += n;
+      });
+      var goal = Math.min(Math.max(planned, targetMin), cap); // mind. Corridor-Min, max. Cap
+      var gap = goal - (weekVol.byGroup[g] || 0); // a user-capped group (calves) never needs more than its cap
       if (gap > 1e-9) need[g] = gap;
     });
 
