@@ -813,12 +813,12 @@ var PlanCore = (function () {
         if (!dropEx.length) break;
         var exGroups = Array.from(new Set(dropEx.map(function (it) { return it.e.direct[0] || it.exerciseId; })));
         exGroups.sort(function (a, b) { return (buffer(b) - buffer(a)) || ((totals[b] || 0) - (totals[a] || 0)); });
-        /** @type {any} */ var pickEx = null; var gEx = ''; var afterEx = before;
+        /** @type {any} */ var pickEx = null; var afterEx = before;
         for (var gi2 = 0; gi2 < exGroups.length && !pickEx; gi2++) {
           var candsEx = dropEx.filter(function (it) { return (it.e.direct[0] || it.exerciseId) === exGroups[gi2]; });
           for (var ci2 = 0; ci2 < candsEx.length; ci2++) {
             var savedEx = before - minutesOf(sim.filter(function (x) { return x.exerciseId !== candsEx[ci2].exerciseId; }));
-            if (savedEx > 1e-9) { pickEx = candsEx[ci2]; gEx = exGroups[gi2]; afterEx = before - savedEx; break; }
+            if (savedEx > 1e-9) { pickEx = candsEx[ci2]; afterEx = before - savedEx; break; }
           }
         }
         if (!pickEx) break;
