@@ -168,11 +168,30 @@ function ApiJobs_loadRaw_(ss, p) {
   var templates = pin.templates;
   var findings = (Array.isArray(p.findings) ? p.findings : []).slice(0, 8).map(function (f) { return { rule: String(f.rule || '').slice(0, 40), fix: String(f.fix || '').slice(0, 600) }; }); // D164: 600 — a prompt adjust carries the current draft as one finding
   var pack = (typeof REPORT_DATA !== 'undefined' && REPORT_DATA && Array.isArray(REPORT_DATA.candidates)) ? REPORT_DATA : null; // D184: shipped evidence pack (report_data.gs); absent bundle copy = no candidates, planner runs unchanged
+  // E-10: when the client sends no timeBudgetMin, fall back to the OutlookDays row of p.date (Time_Budget_Min), else the weekday/weekend cap
+  var outMin = null;
+  try {
+    var shOut = ss.getSheetByName('OutlookDays');
+    if (shOut) {
+      var outRows = ApiJobs_readTable_(shOut, Math.max(shOut.getLastRow(), 1)).rows;
+      outRows.forEach(function (row) {
+        try {
+          if (Rules.isoDateCell(row.Date, fmt) === p.date) {
+            var m = Number(row.Time_Budget_Min);
+            if (row.Time_Budget_Min !== '' && row.Time_Budget_Min != null && isFinite(m) && m > 0) outMin = m;
+          }
+        } catch (e) { /* unparseable row skipped */ }
+      });
+    }
+  } catch (e) { /* no outlook tab -> outMin stays null */ }
+  var dowJ = new Date(Date.parse(p.date + 'T00:00:00Z')).getUTCDay();
+  var capJ = Number(ruleParams[(dowJ === 0 || dowJ === 6) ? 'time.cap.weekend' : 'time.cap.weekday']) || 60;
+  var effBudget = Number(p.timeBudgetMin) || outMin || capJ;
   return {
     raw: {
       date: p.date, params: ruleParams, prefs: objs(opt('Preferences', 200)), exercises: pin.exercises, muscles: pin.exerciseMuscle,
       gym: gym, gymId: p.gymId, sessionType: p.sessionType, templates: templates, weekVolume: weekVolume, coreGroups: coreGroups, readiness: p.readiness,
-      timeBudgetMin: p.timeBudgetMin, gate: gate, deload: p.deload === true, revisionFindings: findings,
+      timeBudgetMin: effBudget, gate: gate, deload: p.deload === true, revisionFindings: findings,
       evidenceCandidates: pack ? pack.candidates : [], evidencePack: pack
     },
     objs: objs, opt: opt

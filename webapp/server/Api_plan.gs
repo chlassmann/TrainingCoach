@@ -181,8 +181,12 @@ function ApiPlan_weekPlan_(ss, date) {
     var entry = { date: iso, dow: new Date(Date.parse(iso + 'T00:00:00Z')).getUTCDay(), type: String(d.type || ''), gymId: String(d.gymId || ''),
       minutes: Number(d.minutes) || 0, past: iso < date, logged: b.setDates.has(iso) };
     if (!entry.past && entry.type) {
-      var r = PlanCore.planDay(Object.assign({}, b.input, {
+      // first pass: collect the time-fit proposal ids, second pass: accept them all so estMin reflects the budget-trimmed plan
+      var r0 = PlanCore.planDay(Object.assign({}, b.input, {
         date: iso, sessionType: entry.type, gymId: entry.gymId || b.gymId, timeBudgetMin: entry.minutes || b.budget }), b.params);
+      var autoAccept = (r0.proposals || []).filter(function (/** @type {any} */ p) { return p.kind === 'superset' || p.kind === 'time_cut' || p.kind === 'drop_exercise'; }).map(function (/** @type {any} */ p) { return p.id; });
+      var r = PlanCore.planDay(Object.assign({}, b.input, {
+        date: iso, sessionType: entry.type, gymId: entry.gymId || b.gymId, timeBudgetMin: entry.minutes || b.budget, accepted: autoAccept }), b.params);
       entry.ok = !!r.ok;
       entry.source = r.source || '';
       entry.estMin = r.estMin;

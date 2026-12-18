@@ -278,19 +278,15 @@ var PlanCore = (function () {
       if (gap > 1e-9) need[g] = gap;
     });
 
-    // per-day base: the week's HorizonTargets rows of the day's session type (D103), scaled by the day's time budget
-    // (progressive: a day with a smaller budget gets a proportionally smaller share of the horizon base)
+    // per-day base: the week's HorizonTargets rows of the day's session type (D103)
     var hzWeekRows = (Array.isArray(input.horizon) ? input.horizon : []).filter(function (/** @type {any} */ r) { return isoDay(r.Week_Start) === weekStart; });
-    var dayBudget = function (day) { return Math.max(30, Number(day.minutes) || 0) || 90; };
-    var totalBudget = days.reduce(function (s, day) { return s + dayBudget(day); }, 0);
     days.forEach(function (/** @type {any} */ day) {
-      var w = totalBudget > 0 ? dayBudget(day) / totalBudget : 1 / (days.length || 1);
       hzWeekRows.forEach(function (/** @type {any} */ r) {
         if (stRot(stKey(r.Session_Type)) !== day.sessionKey) return;
         var m = String(r.Muscle == null ? '' : r.Muscle).trim();
         var n = targetOf(r.Target_Sets);
         if (!m || !known[m] || n == null) return;
-        day.targets[m] = (day.targets[m] || 0) + n * w;
+        day.targets[m] = (day.targets[m] || 0) + n;
       });
     });
 
