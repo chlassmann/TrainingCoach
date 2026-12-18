@@ -5,7 +5,7 @@
  * Api_outlook.gs does the I/O. Global `OutlookCore` (build.mjs ships server/*_core.js as OutlookCore.gs).
  *
  * Data model: TAB-35 OutlookDays, one row per calendar day (D139), key Date. Training yes|no|auto (auto = split default),
- * Gym_ID, Time_Budget_Min (int 15..weekday cap, hard cap Mo-Fr 60 / Sa-So 75 from RuleParams time.cap.*), Session_Type_Override,
+ * Gym_ID, Time_Budget_Min (int 30..90, cap from RuleParams time.cap.* with fallback 90), Session_Type_Override,
  * Note (free text, formula-guarded by the writer via ApiCore.safeText; rejected here when it starts with = + - @), Source user|proposal.
  * Rows older than today are history: read-only. Weeks are Fr-Do (rules/volumeWeek.js weekOf, delegated via the global Rules namespace).
  *
@@ -17,7 +17,7 @@
 var OutlookCore = (function () {
 
   var MS_PER_DAY = 86400000;
-  var MIN_MINUTES = 15;
+  var MIN_MINUTES = 30;
   var MAX_NOTE = 500;
   var TRAINING_VALUES = ['yes', 'no', 'auto'];
   var SOURCE_VALUES = ['user', 'proposal'];
@@ -51,7 +51,7 @@ var OutlookCore = (function () {
   }
 
   /**
-   * Hard time cap of a day in minutes: Mo-Fr time.cap.weekday (60), Sa/So time.cap.weekend (75), fallback 60/75.
+   * Hard time cap of a day in minutes: time.cap.weekday / time.cap.weekend from RuleParams, fallback 90.
    * @param {string} dateIso @param {Record<string, any>} params RuleParams map
    * @returns {number}
    */
@@ -60,7 +60,7 @@ var OutlookCore = (function () {
     var weekend = dow === 0 || dow === 6;
     var key = weekend ? 'time.cap.weekend' : 'time.cap.weekday';
     var n = Number(params ? params[key] : undefined);
-    return isFinite(n) && n > 0 ? n : 0; // RuleParams only - no hard-coded 60/75 fallback; 0 = missing
+    return isFinite(n) && n > 0 ? n : 90;
   }
 
   /** @param {any} v @returns {number} */
@@ -93,7 +93,6 @@ var OutlookCore = (function () {
       if (!/^\d+$/.test(ms)) return fail('VALIDATION', 'Minuten: nur ganze Zahlen (15 bis Cap).');
       var n = Number(ms);
       var cap = capFor(date, ctx.params);
-      if (!(cap > 0)) return fail('CONFIG_MISSING', 'RuleParams time.cap.weekday/weekend fehlt im Sheet (kein Default im Code).');
       if (n < MIN_MINUTES) return fail('VALIDATION', 'Minuten: mindestens ' + MIN_MINUTES + '.');
       if (n > cap) return fail('VALIDATION', 'Minuten: an diesem Tag maximal ' + cap + ' (harte Grenze).');
       minutes = n;

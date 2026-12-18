@@ -223,7 +223,7 @@ var PlanCore = (function () {
    * The week's open muscle gaps (corridor target capped at the group's week cap, minus logged week volume) are distributed over
    * the planned sessions whose unit template COVERS the group - a session never receives a target for a group its unit does not
    * cover (no Lower/Upper mixing inside one session). HorizonTargets rows of the week are the per-day base; the residual gap is
-   * split equally (fractional sets, D103) over the covering days, clamped per day by session.group_cap and by the week cap room.
+   * split proportionally to each day's time budget (progressive: more minutes = more sets, equal split when no minutes set), clamped per day by session.group_cap and by the week cap room.
    * A group no remaining planned session covers -> warning `week_gap_open` (reported, never stuffed into an unrelated session).
    * Pure + deterministic (same input, same week plan: bootstrap, preload and re-plan agree).
    *
@@ -302,9 +302,12 @@ var PlanCore = (function () {
       var weekRoom = Math.max(0, capOf[g] - (weekVol.byGroup[g] || 0)) - base; // the week cap allows at most this much more
       var residual = Math.min(need[g], weekRoom);
       if (residual <= 1e-9) return;
-      var share = residual / cover.length; // equal fractional split (D103 targets are fractional), deterministic
+      // progressive Verteilung: proportional zum Zeitbudget des Tages (mehr Minuten = mehr Sätze), Fallback equal split
+      var totalMin = cover.reduce(function (s, day) { return s + Math.max(0, Number(day.minutes) || 0); }, 0);
+      var weights = cover.map(function (day) { return totalMin > 0 ? Math.max(0, Number(day.minutes) || 0) / totalMin : 1 / cover.length; });
       var leftover = 0;
-      cover.forEach(function (/** @type {any} */ day) {
+      cover.forEach(function (day, i) {
+        var share = residual * weights[i];
         var room = Math.max(0, sessCap - (day.targets[g] || 0));
         var give = Math.min(share, room);
         day.targets[g] = (day.targets[g] || 0) + give;

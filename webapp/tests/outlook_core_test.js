@@ -12,7 +12,7 @@ let failed = 0;
 /** @param {string} name @param {() => void} fn */
 function test(name, fn) { try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n  ' + (e && /** @type {Error} */ (e).stack)); } }
 
-const PARAMS = { 'time.cap.weekday': 60, 'time.cap.weekend': 75 };
+const PARAMS = { 'time.cap.weekday': 90, 'time.cap.weekend': 90 };
 const CTX = {
   todayIso: '2026-11-23', // a Monday
   params: PARAMS,
@@ -28,12 +28,12 @@ test('weekOf: Friday is the week start (Fr-Do), Thursday belongs to the previous
   assert.strictEqual(OutlookCore.weekOf('2026-11-23'), '2026-11-20'); // Monday
 });
 
-test('capFor: Mo-Fr 60, Sa/So 75 from RuleParams only - no hard-coded fallback when params are missing (0 = CONFIG_MISSING at the caller)', () => {
-  assert.strictEqual(OutlookCore.capFor('2026-11-23', PARAMS), 60); // Mon
-  assert.strictEqual(OutlookCore.capFor('2026-11-28', PARAMS), 75); // Sat
-  assert.strictEqual(OutlookCore.capFor('2026-11-29', PARAMS), 75); // Sun
-  assert.strictEqual(OutlookCore.capFor('2026-11-23', {}), 0);
-  assert.strictEqual(OutlookCore.capFor('2026-11-28', {}), 0);
+test('capFor: weekday/weekend cap from RuleParams, fallback 90 when params are missing', () => {
+  assert.strictEqual(OutlookCore.capFor('2026-11-23', PARAMS), 90); // Mon
+  assert.strictEqual(OutlookCore.capFor('2026-11-28', PARAMS), 90); // Sat
+  assert.strictEqual(OutlookCore.capFor('2026-11-29', PARAMS), 90); // Sun
+  assert.strictEqual(OutlookCore.capFor('2026-11-23', {}), 90);
+  assert.strictEqual(OutlookCore.capFor('2026-11-28', {}), 90);
 });
 
 test('parseIsoDay: strict yyyy-mm-dd; date-like input ("1.2", serial numbers, datetime strings) rejected (pitfall Zahlenfeld wird Datum)', () => {
@@ -64,16 +64,17 @@ test('validateDay: auto is the default; empty gym/minutes/type allowed', () => {
 });
 
 test('validateDay: over the weekday cap rejected with reason (hard cap, higher input rejected)', () => {
-  const r = OutlookCore.validateDay({ Date: '2026-11-24', Training: 'yes', Time_Budget_Min: 75 }, CTX); // Tue cap 60
+  const r = OutlookCore.validateDay({ Date: '2026-11-24', Training: 'yes', Time_Budget_Min: 120 }, CTX); // Tue cap 90
   assert.ok(!r.ok);
   assert.strictEqual(r.err.code, 'VALIDATION');
-  assert.ok(/60/.test(r.err.msg), r.err.msg);
+  assert.ok(/90/.test(r.err.msg), r.err.msg);
 });
 
-test('validateDay: weekend cap 75, 90 rejected; below 15 rejected; non-integer rejected', () => {
-  assert.ok(!OutlookCore.validateDay({ Date: '2026-11-28', Training: 'yes', Time_Budget_Min: 90 }, CTX).ok); // Sat
-  assert.ok(OutlookCore.validateDay({ Date: '2026-11-28', Training: 'yes', Time_Budget_Min: 75 }, CTX).ok);
-  assert.ok(!OutlookCore.validateDay({ Date: '2026-11-24', Training: 'yes', Time_Budget_Min: 10 }, CTX).ok);
+test('validateDay: weekend cap 90, 120 rejected; below 30 rejected; non-integer rejected', () => {
+  assert.ok(!OutlookCore.validateDay({ Date: '2026-11-28', Training: 'yes', Time_Budget_Min: 120 }, CTX).ok); // Sat
+  assert.ok(OutlookCore.validateDay({ Date: '2026-11-28', Training: 'yes', Time_Budget_Min: 90 }, CTX).ok);
+  assert.ok(OutlookCore.validateDay({ Date: '2026-11-24', Training: 'yes', Time_Budget_Min: 30 }, CTX).ok);
+  assert.ok(!OutlookCore.validateDay({ Date: '2026-11-24', Training: 'yes', Time_Budget_Min: 15 }, CTX).ok);
   assert.ok(!OutlookCore.validateDay({ Date: '2026-11-24', Training: 'yes', Time_Budget_Min: 45.5 }, CTX).ok);
   assert.ok(!OutlookCore.validateDay({ Date: '2026-11-24', Training: 'yes', Time_Budget_Min: '1.2' }, CTX).ok); // date-coercion guard
 });

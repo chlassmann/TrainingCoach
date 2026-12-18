@@ -947,6 +947,33 @@ test('D179 planWeek: without an outlook there is no week plan (fail-soft, the ca
   assert.strictEqual(wp.ok, false);
 });
 
+test('D179 planWeek: residual gap is distributed proportionally to the time budget (progressive), not equal', () => {
+  // two LegsA days: 90 min vs 30 min -> the 90-min day gets 3x the Quads sets of the 30-min day
+  const weekPlan = [
+    { date: '2026-11-10', type: 'LegsA', minutes: 90 },
+    { date: '2026-11-11', type: 'LegsA', minutes: 30 }
+  ];
+  const wp = PlanCore.planWeek({ ...input({ date: '2026-11-10', gymId: 'GYM_elz', templates: D179_TEMPLATES, weekRows: d179WeekRows, horizon: undefined }), weekPlan }, params);
+  assert.ok(wp.ok, String(wp.err));
+  const days = /** @type {any[]} */ (wp.days);
+  const byDate = Object.fromEntries(days.map((d) => [d.date, d]));
+  const q90 = byDate['2026-11-10'].targets.Quads || 0;
+  const q30 = byDate['2026-11-11'].targets.Quads || 0;
+  assert.ok(q90 + q30 > 0, 'Quads gap distributed');
+  assert.ok(Math.abs(q90 / q30 - 3) < 0.01, '90-min day gets 3x the 30-min day: q90=' + q90 + ' q30=' + q30);
+});
+
+test('D179 planWeek: without minutes the split falls back to equal (backward compatible)', () => {
+  const weekPlan = [{ date: '2026-11-10', type: 'LegsA' }, { date: '2026-11-11', type: 'LegsA' }];
+  const wp = PlanCore.planWeek({ ...input({ date: '2026-11-10', gymId: 'GYM_elz', templates: D179_TEMPLATES, weekRows: d179WeekRows, horizon: undefined }), weekPlan }, params);
+  assert.ok(wp.ok, String(wp.err));
+  const days = /** @type {any[]} */ (wp.days);
+  const byDate = Object.fromEntries(days.map((d) => [d.date, d]));
+  const q1 = byDate['2026-11-10'].targets.Quads || 0;
+  const q2 = byDate['2026-11-11'].targets.Quads || 0;
+  assert.ok(Math.abs(q1 - q2) < 1e-9, 'equal split without minutes: q1=' + q1 + ' q2=' + q2);
+});
+
 test('D179 planDay with outlook: today\'s plan comes from the week plan and keeps its own unit (no Lower/Upper mixing, no stuffed sets)', () => {
   // today is a Push day, a LegsA day follows: the Quads gap belongs to the LegsA day, NOT into today's Push session
   const weekPlan = [{ date: '2026-11-10', type: 'Push' }, { date: '2026-11-12', type: 'LegsA' }];
