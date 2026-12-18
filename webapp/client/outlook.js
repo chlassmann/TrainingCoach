@@ -19,7 +19,7 @@ var TcOutlook = (function () {
   'use strict';
   var MS_PER_DAY = 86400000;
   var LIST_DAYS = 21;
-  var MIN_MINUTES = 15;
+  var MIN_MINUTES = 30;
   var STEP = 15;
   var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
   var DOW_DE = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
@@ -40,11 +40,11 @@ var TcOutlook = (function () {
     return DOW_DE[d.getUTCDay()] + ' ' + d.getUTCDate() + '. ' + MONTH_DE[d.getUTCMonth()];
   }
 
-  /** @param {string} iso @param {Record<string, any>} params RuleParams (params time.cap.* from the sheet; no hard-coded 60/75) @returns {number} day cap, 0 = missing */
+  /** @param {string} iso @param {Record<string, any>} params RuleParams (params time.cap.* from the sheet; fallback 90) @returns {number} day cap */
   function capOf(iso, params) {
     var dow = new Date(Date.parse(iso.slice(0, 10) + 'T00:00:00Z')).getUTCDay();
     var n = Number((dow === 0 || dow === 6) ? (params || {})['time.cap.weekend'] : (params || {})['time.cap.weekday']);
-    return isFinite(n) && n > 0 ? n : 0;
+    return isFinite(n) && n > 0 ? n : 90;
   }
 
   /**
