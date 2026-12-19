@@ -1338,7 +1338,10 @@ var TcRunner = (function () {
     if (o.canPlan && !shown) return { start: false, plan: null, msg: 'Der Plan ist noch nicht geladen. Bitte \u201ePlan neu laden\u201c tippen.', replan: true };
     if (shown) {
       var fresh = rp.day === o.today && rp.in && rp.in.gym === gi && rp.in.bud === String(fm.bud == null ? '' : fm.bud).trim() && rp.in.type === String(fm.type == null ? '' : fm.type).trim() && String(rp.in.readiness || '') === String(fm.readiness || '');
-      if (fresh) return { start: true, plan: shown, msg: '', replan: false };
+      if (fresh) {
+        if (rp.res.revision && rp.res.revision.state === 'unresolved') return { start: false, plan: null, msg: String(rp.res.revision.message || 'Der überarbeitete Plan ist nicht freigegeben. Der Start ist gesperrt.'), replan: false };
+        return { start: true, plan: shown, msg: '', replan: false };
+      }
       return { start: false, plan: null, msg: 'Form passt nicht mehr zum geladenen Plan (Gym/Zeit/Einheit/Tag/Bereitschaft) \u2014 bitte \u201eNeu planen\u201c tippen.', replan: true };
     }
     var bp = o.bootPlan;
@@ -1483,24 +1486,39 @@ var TcRunner = (function () {
     return h;
   }
 
+  /** @param {any} revision @returns {string} */
+  function revisionHtml(revision) {
+    if (!revision || !revision.state) return '';
+    var approved = revision.state === 'approved';
+    var color = approved ? 'var(--muted)' : 'var(--red)';
+    var h = '<div class="mu" id="tcr-revision" style="color:' + color + '"><b>' + (approved ? 'Plan überarbeitet: Prüfungen bestanden' : 'Überarbeitung nicht bestanden') + '</b>' + (revision.message ? ' · ' + esc(revision.message) : '') + '</div>';
+    (revision.steps || []).forEach(function (/** @type {any} */ step) {
+      if (Array.isArray(step.changes) && step.changes.length) h += '<div class="mu">Übernommene Korrekturen: ' + esc(step.changes.join('; ')) + '</div>';
+      if (step.kind === 'llm') h += '<div class="mu">KI-Überarbeitung integriert und deterministisch nachgeprüft.</div>';
+    });
+    return h;
+  }
+
   /**
    * Replan panel of the start view (MIG-35): estimate, warnings and the planner's PROPOSALS. Nothing is applied unless its button is on (user approval).
    * @param {any} rp {busy, err, res, accepted} or null @param {string} [readiness] effect line of today's readiness code (applied by buildState at start, not by the planner) @returns {string}
    */
   function replanHtml(rp, readiness) {
     if (!rp) return '';
-    if (rp.busy) return '<div class="mu" id="tcr-rp">' + (rp.in && rp.in.readiness ? 'Plan wird mit Tageskontext und Coach-Blick geprüft …' : 'Plane ...') + '</div>';
+    if (rp.busy) return '<div class="mu" id="tcr-rp">' + (rp.in && rp.in.readiness ? 'Plan wird geprüft und bei Bedarf überarbeitet …' : 'Plane ...') + '</div>';
     if (rp.err) return '<div class="mu" id="tcr-rp" style="color:var(--red)">' + esc(rp.err) + ' Der Plan konnte nicht geladen werden.</div>';
     var r = rp.res; if (!r || !r.plan) return '';
     var acc = rp.accepted || [];
-    var h = llmReviewHtml(r.llmReview) + '<div id="tcr-rp">' + (rp.note ? '<div class="mu" style="color:var(--red)">' + esc(rp.note) + ' Der letzte Plan bleibt gültig.</div>' : '') + '<div class="mu">' + esc(r.plan.sessionType) + ' · ' + (r.plan.exercises || []).length + ' Übungen · ca. ' + Math.round(r.estMin) + ' Min (Budget ' + Math.round(r.timeBudgetMin) + ')' +
+    var h = revisionHtml(r.revision) + llmReviewHtml(r.llmReview) + '<div id="tcr-rp">' + (rp.note ? '<div class="mu" style="color:var(--red)">' + esc(rp.note) + ' Der letzte Plan bleibt gültig.</div>' : '') + '<div class="mu">' + esc(r.plan.sessionType) + ' · ' + (r.plan.exercises || []).length + ' Übungen · ca. ' + Math.round(r.estMin) + ' Min (Budget ' + Math.round(r.timeBudgetMin) + ')' +
       (r.ok === false ? ' · Regelprüfung: nicht ok' : '') + '</div>';
     (r.warnings || []).forEach(function (/** @type {any} */ w) { h += '<div class="mu" style="color:var(--amber)">' + esc(w.msg || w.code) + '</div>'; });
-    (r.proposals || []).forEach(function (/** @type {any} */ p) {
-      var on = acc.indexOf(p.id) >= 0;
-      var imp = Object.keys(p.weekImpact || {}).map(function (k) { return k + ' ' + (p.weekImpact[k] > 0 ? '+' : '') + String(p.weekImpact[k]).replace('.', ','); }).join(', ');
-      h += '<button data-act="prop" data-id="' + esc(p.id) + '" class="' + (on ? 'on' : '') + '">' + (on ? '✓ ' : '') + esc(p.label || p.id) + (p.minSaved ? ' · −' + Math.round(p.minSaved) + ' Min' : '') + (imp ? ' · Woche: ' + esc(imp) : '') + '</button>';
-    });
+    if (r.source !== 'llm_revision') {
+      (r.proposals || []).forEach(function (/** @type {any} */ p) {
+        var on = acc.indexOf(p.id) >= 0;
+        var imp = Object.keys(p.weekImpact || {}).map(function (k) { return k + ' ' + (p.weekImpact[k] > 0 ? '+' : '') + String(p.weekImpact[k]).replace('.', ','); }).join(', ');
+        h += '<button data-act="prop" data-id="' + esc(p.id) + '" class="' + (on ? 'on' : '') + '">' + (on ? '✓ ' : '') + esc(p.label || p.id) + (p.minSaved ? ' · −' + Math.round(p.minSaved) + ' Min' : '') + (imp ? ' · Woche: ' + esc(imp) : '') + '</button>';
+      });
+    }
     if (readiness) h += '<div class="mu" id="tcr-rd">' + esc(readiness) + '</div>';
     return h + '</div>';
   }
@@ -1525,6 +1543,7 @@ var TcRunner = (function () {
       var rp = view.ui.rp || null; var rin = view.ui.form || (rp && rp.in) || null; // gym and budget come from the step before (setPlanInput); only the type override is typed here
       var exs = rp && rp.res && rp.res.plan && !rp.busy ? (rp.res.plan.exercises || []) : [];
       var unseen = !!view.canPlan && !(rp && rp.res && rp.res.plan); // the plan for these answers was never shown (failed or not asked): do not start the unseen bootstrap plan
+      var revisionBlocked = !!(rp && rp.res && rp.res.revision && rp.res.revision.state === 'unresolved');
       var list = planListHtml(exs);
       return head + '<div class="tcr"><header><div class="row"><h1>Plan</h1><span class="sp"></span><button data-act="nlopen">Anweisung</button></div></header><main><div class="card"><h2>' + (si.hasPlan ? esc(si.title || 'Heutige Einheit') : 'Kein Plan geladen') + '</h2>' +
         (view.fuLine ? '<div class="mu" id="tcr-fu">' + esc(view.fuLine) + '</div>' : '') + '<div class="mu">' + (si.hasPlan ? esc(si.count + ' Übungen geplant') : 'Übungen kannst du im Training frei hinzufügen.') + (rin && rin.gym ? ' · ' + esc(gymLabel(rin.gym)) + (rin.bud ? ' · ' + esc(rin.bud) + ' Min' : '') : '') + '</div>' +
@@ -1533,7 +1552,7 @@ var TcRunner = (function () {
         '<div class="acts"><button data-act="replan">Neu planen</button></div></details>' +
         '<div class="mu" id="tcr-smsg" style="color:var(--red)">' + esc(view.ui.startMsg || '') + '</div>' +
         (unseen ? '<button data-act="replan">Plan neu laden</button>' : '') +
-        '<button class="ok" data-act="start"' + (unseen || (rp && rp.busy) ? ' disabled' : '') + '>Training starten</button></div></main>' + sheetHtml(view.ui.sheet || '', /** @type {any} */ (null), view, deps) + '</div>'; // start view: only the nl sheet is reachable there
+        '<button class="ok" data-act="start"' + (unseen || revisionBlocked || (rp && rp.busy) ? ' disabled' : '') + '>Training starten</button></div></main>' + sheetHtml(view.ui.sheet || '', /** @type {any} */ (null), view, deps) + '</div>'; // start view: only the nl sheet is reachable there
     }
     if (view.blocked) {
       return head + '<div class="tcr"><header><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1></header><main><div class="card"><h2>Einheit gesperrt</h2><div class="mu" id="tcr-blk" style="color:var(--amber)">' + esc(view.blocked) +
@@ -2102,7 +2121,7 @@ var TcRunner = (function () {
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string, readiness?:string}, opts?:{replan?:boolean,force?:boolean})=>void)|undefined} */ setPlanInput: undefined,
     logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, reviewLineOf: reviewLineOf, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
       planListHtml: planListHtml, startPlanGate: startPlanGate, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
-      cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, llmReviewHtml: llmReviewHtml, sugsHtml: sugsHtml, mmss: mmss,
+      cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, replanHtml: replanHtml, revisionHtml: revisionHtml, llmReviewHtml: llmReviewHtml, sugsHtml: sugsHtml, mmss: mmss,
       runLoadCheck: runLoadCheck, loadCheckHtml: loadCheckHtml, acceptLoadCheck: acceptLoadCheck, dismissLoadCheck: dismissLoadCheck,
       sharedDeviceAt: sharedDeviceAt, sharedDeviceHint: sharedDeviceHint, lastRows: lastRows, splitSuperset: splitSuperset,
       nlContextOf: nlContextOf, nlOpId: nlOpId, nlClassDe: nlClassDe, nlHandleEnv: nlHandleEnv, nlBudgetMs: nlBudgetMs, nlResultHtml: nlResultHtml, applyNlLocal: applyNlLocal, NL_UNAVAILABLE: NL_UNAVAILABLE }

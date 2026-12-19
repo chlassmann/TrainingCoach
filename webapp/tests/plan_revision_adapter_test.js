@@ -1,0 +1,160 @@
+// @ts-check
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const PlanRevisionCore = require('../server/plan_revision_core.js');
+
+let failed = 0;
+/** @param {string} name @param {() => void} fn */
+function test(name, fn) {
+  try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+}
+
+const source = fs.readFileSync(path.join(__dirname, '../server/Api_plan.gs'), 'utf8');
+
+/** @param {any=} globals @returns {any} */
+function load(globals) {
+  const context = Object.assign({
+    console, PlanRevisionCore,
+    PlanCore: { planDay: () => { throw new Error('PlanCore stub missing'); } },
+    PlanReviewCore: {},
+    AgentsCore: {},
+    Rules: { validatePlan: () => ({ ok: true, issues: [], warnings: [] }), estimateMinutes: () => ({ minutes: 50, cap: 60 }) },
+    ApiJobs_loadRaw_: () => { throw new Error('ApiJobs_loadRaw_ stub missing'); },
+    ApiLlm_call_: () => { throw new Error('unexpected LLM call'); },
+    Api_log_: () => {}
+  }, globals || {});
+  vm.createContext(context);
+  vm.runInContext(source, context, { filename: 'Api_plan.gs' });
+  return context;
+}
+
+/** @param {any=} over @returns {any} */
+function planResult(over) {
+  return Object.assign({
+    ok: true, source: 'weekplan', estMin: 55, warnings: [], proposals: [], weekAfter: {},
+    validation: { ok: true, issues: [], warnings: [] },
+    plan: { date: '2026-12-19', sessionType: 'Push', gymId: 'GYM_a', timeBudgetMin: 60, exercises: [{ kind: 'single', exerciseId: 'EX_bench', name: 'Bench Press', sets: [{ role: 'work', reps: 8 }] }] }
+  }, over || {});
+}
+
+test('adapter: deterministic repair preserves user ids and adds only the first swap plus the full time chain', () => {
+  /** @type {any[]} */
+  const inputs = [];
+  const ctx = load({ PlanCore: { planDay: (/** @type {any} */ input) => { inputs.push(input); return planResult({ plan: null }); } } });
+  const b = { input: { accepted: ['user:id'] }, params: {}, gymId: 'GYM_a', budget: 60 };
+  const candidate = planResult({ proposals: [
+    { id: 'swap:A:B', kind: 'swap', exerciseId: 'A' }, { id: 'swap:A:C', kind: 'swap', exerciseId: 'A' },
+    { id: 'cut:A:1', kind: 'time_cut' }, { id: 'superset:A+B', kind: 'superset' }
+  ] });
+  ctx.ApiPlan_repairResult_(b, candidate, b.input);
+  assert.strictEqual(inputs.length, 1);
+  assert.strictEqual(JSON.stringify(inputs[0].accepted), JSON.stringify(['user:id', 'swap:A:B', 'cut:A:1', 'superset:A+B']));
+});
+
+test('adapter: AG-02 output is converted, deterministically rebuilt and cached without a second planner call', () => {
+  /** @type {Record<string,any>} */
+  const store = {};
+  /** @type {any[]} */
+  const planInputs = [];
+  /** @type {any[]} */
+  const plannerDeps = [];
+  /** @type {any[]} */
+  const rawParams = [];
+  const draft = { scope: 'daily', schemaV: 1, sessions: [{ date: '2026-12-19', type: 'Push', gym: 'GYM_a', rows: [{ exercise_id: 'EX_bench', sets: 2, reps: '6-8' }] }] };
+  const ctx = load({
+    PlanCore: { planDay: (/** @type {any} */ input) => {
+      planInputs.push(input);
+      return planResult({ source: 'template', warnings: [{ code: 'no_horizon', msg: 'intern' }, { code: 'hint', msg: 'sichtbar' }] });
+    } },
+    ApiJobs_loadRaw_: (/** @type {any} */ ss, /** @type {any} */ params) => { rawParams.push(params); return { raw: { date: params.date, params: {}, prefs: [], exercises: [], muscles: [], templates: [] } }; },
+    AgentsCore: {
+      assembleDailyInput: (/** @type {any} */ raw) => raw,
+      runPlanner: (/** @type {string} */ scope, /** @type {any} */ input, /** @type {any} */ deps) => {
+        plannerDeps.push(deps);
+        return { ok: true, proposal: { payload: { plan: draft }, summary_de: 'Überarbeitet' }, usage: { calls: 1 } };
+      }
+    }
+  });
+  ctx.ApiPlan_dedupCached_ = (/** @type {any} */ ss, /** @type {string} */ id, /** @type {string} */ type) => store[type + '|' + id] || null;
+  ctx.ApiPlan_dedupRemember_ = (/** @type {any} */ ss, /** @type {string} */ id, /** @type {string} */ type, /** @type {any} */ value) => { store[type + '|' + id] = JSON.parse(JSON.stringify(value)); return true; };
+  const current = planResult();
+  const b = { input: { templates: [], accepted: [] }, params: {}, gymId: 'GYM_a', budget: 60 };
+  const reviewContext = { completedTrainings: { total: 2 }, readinessToday: { code: 'B2' }, outlookNextDays: [{ date: '2026-12-20' }], weekAfter: { Chest: 12 } };
+  const args = [{}, b, { date: '2026-12-19', readiness: 'B2' }, current, { findings: [{ rule: 'P2', fix: 'Kürzen' }] }, reviewContext, 'OP_pr-test-ag02'];
+  const first = ctx.ApiPlan_llmRevision_(...args);
+  const second = ctx.ApiPlan_llmRevision_(...args);
+  assert.strictEqual(first.ok, true);
+  assert.strictEqual(second.ok, true);
+  assert.strictEqual(plannerDeps.length, 1, 'the paid planner answer is replayed');
+  assert.strictEqual(plannerDeps[0].maxRepairs, 0);
+  assert.strictEqual(plannerDeps[0].allowFallback, false);
+  assert.strictEqual(plannerDeps[0].sync, true);
+  assert.strictEqual(plannerDeps[0].maxTotalMs, 30000);
+  assert.strictEqual(rawParams[0].findings[0].rule, 'Aktueller-Entwurf');
+  assert.strictEqual(rawParams[0].findings[1].rule, 'P2');
+  assert.strictEqual(planInputs[0].templates[0].Date, '9999-12-31');
+  assert.strictEqual(planInputs[0].templates[0].Sets, 2);
+  assert.strictEqual(planInputs[0].horizon.length, 0);
+  assert.strictEqual(planInputs[0].weekPlan, null);
+  assert.strictEqual(first.result.source, 'llm_revision');
+  assert.strictEqual(first.result.warnings.length, 1);
+  assert.strictEqual(first.result.warnings[0].code, 'hint');
+  assert.ok(store['plan_day_planner|OP_pr-test-ag02']);
+});
+
+/** @param {any} ctx @param {any} initial @param {any} repaired @param {any[]} reviewAnswers @returns {any} */
+function wireRun(ctx, initial, repaired, reviewAnswers) {
+  let planCalls = 0;
+  ctx.PlanCore.planDay = () => { planCalls++; return planCalls === 1 ? initial : repaired; };
+  ctx.ApiPlan_buildInput_ = () => ({ input: { accepted: [], prefs: [], templates: [] }, params: {}, gymId: 'GYM_a', budget: 60, reviewRows: {} });
+  ctx.PlanReviewCore.buildContext = (/** @type {any} */ raw) => ({
+    date: raw.date, candidate: raw.planResult.plan, validation: { passed: raw.planResult.ok !== false }, readinessToday: { code: 'B2' },
+    completedTrainings: {}, outlookNextDays: [], weekAfter: {}, preferences: []
+  });
+  ctx.PlanReviewCore.review = () => reviewAnswers.shift() || { state: 'done', verdict: 'accept', findings: [] };
+  return () => planCalls;
+}
+
+test('adapter: the screenshot hard-fail path returns a repaired, coach-accepted suggestion and replays it without another review', () => {
+  const initial = planResult({ ok: false, estMin: 80, validation: { ok: false, issues: [{ code: 'over_time', msg_de: 'Zu lang' }], warnings: [] }, proposals: [{ id: 'cut:EX_bench:1', kind: 'time_cut', exerciseId: 'EX_bench', label: 'Ein Satz weniger' }] });
+  const repaired = planResult({ estMin: 55, proposals: [{ id: 'cut:EX_bench:1', kind: 'time_cut', exerciseId: 'EX_bench', label: 'Ein Satz weniger', applied: true }] });
+  const ctx = load();
+  const planCalls = wireRun(ctx, initial, repaired, [{ state: 'done', verdict: 'accept', findings: [] }]);
+  /** @type {any} */
+  let stored = null;
+  ctx.ApiPlan_revisionCached_ = () => stored;
+  ctx.ApiPlan_revisionRemember_ = (/** @type {any} */ ss, /** @type {string} */ id, /** @type {any} */ value) => { stored = JSON.parse(JSON.stringify(value)); return true; };
+  const params = { date: '2026-12-19', readiness: 'B2', gate: {} };
+  const first = ctx.ApiPlan_run_({}, params);
+  assert.strictEqual(first.ok, true);
+  assert.strictEqual(first.revision.state, 'approved');
+  assert.strictEqual(first.revision.steps[0].changes[0], 'Ein Satz weniger');
+  assert.strictEqual(first.llmReview.verdict, 'accept');
+  assert.strictEqual(planCalls(), 2);
+  assert.ok(stored);
+  const second = ctx.ApiPlan_run_({}, params);
+  assert.strictEqual(second.revision.duplicate, true);
+  assert.strictEqual(second.revision.state, 'approved');
+  assert.strictEqual(planCalls(), 3, 'only the deterministic initial candidate is rebuilt on replay');
+});
+
+test('adapter: transient planner failures are visible and are not cached as a final revision', () => {
+  const initial = planResult();
+  const ctx = load();
+  wireRun(ctx, initial, initial, [{ state: 'done', verdict: 'revise', findings: [{ rule: 'P2', fix: 'Kürzen' }] }]);
+  ctx.ApiPlan_llmRevision_ = () => ({ ok: false, code: 'BUDGET', msg: 'Budget erreicht' });
+  ctx.ApiPlan_revisionCached_ = () => null;
+  let writes = 0;
+  ctx.ApiPlan_revisionRemember_ = () => { writes++; return true; };
+  const out = ctx.ApiPlan_run_({}, { date: '2026-12-19', readiness: 'B2', gate: {} });
+  assert.strictEqual(out.revision.state, 'unresolved');
+  assert.strictEqual(out.revision.code, 'BUDGET');
+  assert.strictEqual(writes, 0);
+});
+
+if (failed) process.exitCode = 1;
+else console.log('plan_revision_adapter_test: ok');

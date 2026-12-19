@@ -19,7 +19,7 @@ const REGISTERED = {
   'Repair_readiness.gs': { count: 2, guard: 'one-shot D174 repair: Supersedes_ID/Session_ID are ids read from the same sheet (machine-made), never free text' },
   'Api.gs': { count: 6, guard: 'Api_append_ helper; planned rows built by ApiCore (safeText), Api_log_ calls safeText', needs: 'safeText' },
   'Api_jobs.gs': { count: 5, guard: 'ApiJobs_appendRow_ passes every cell through ApiCore.safeText (Error/Params_Json/proposal text)', needs: 'safeText' },
-  'Api_plan.gs': { count: 1, guard: 'plan_day_review OpsDedup rows use a generated id, fixed type and ApiCore.safeText for Result_Json', needs: 'safeText' },
+  'Api_plan.gs': { count: 1, guard: 'plan_day_review, plan_day_planner and plan_day_revision OpsDedup rows use generated ids, fixed types and ApiCore.safeText for Result_Json; payloads over 45000 chars are not cached', needs: 'safeText' },
   'Api_proposals.gs': { count: 6, guard: 'ApiProp_upsert_ rewrites every cell via ApiCore.safeText(ApiJobs_cell_(...)); all appends go through ApiJobs_appendRow_ (safeText inside); api_assignExercise/api_createExercise/api_aliasExercise add append+upsert pairs on the same guarded paths (the typed name is normalised and safeText-neutralised by ApiProp_aliasNorm_)', needs: 'safeText' },
   'Api_settings.gs': { count: 3, guard: 'ApiSet_upsert_ rewrites every Config cell via ApiCore.safeText(ApiJobs_cell_(...), 50000); Config/ChangeLog appends go through ApiJobs_appendRow_ (safeText inside)', needs: 'safeText' },
   'Api_outlook.gs': { count: 3, guard: 'ApiOut_upsert_ rewrites every OutlookDays cell via ApiCore.safeText(ApiJobs_cell_(...), 50000) (Note free text); OutlookDays/ChangeLog appends go through ApiJobs_appendRow_ (safeText inside)', needs: 'safeText' },

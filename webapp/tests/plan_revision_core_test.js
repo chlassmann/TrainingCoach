@@ -1,0 +1,254 @@
+// @ts-check
+'use strict';
+
+const assert = require('assert');
+const PlanRevisionCore = require('../server/plan_revision_core.js');
+
+let failed = 0;
+/** @param {string} name @param {() => void} fn */
+function test(name, fn) {
+  try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+}
+
+/** @param {any=} over @returns {any} */
+function result(over) {
+  return Object.assign({
+    ok: true, source: 'weekplan', estMin: 55, warnings: [], proposals: [], weekAfter: { Chest: 12 },
+    validation: { ok: true, issues: [], warnings: [] },
+    plan: { date: '2026-12-19', sessionType: 'Push', gymId: 'GYM_a', timeBudgetMin: 60, exercises: [{ kind: 'single', exerciseId: 'EX_bench', name: 'Bench Press', sets: [{ role: 'work', reps: 8 }] }] }
+  }, over || {});
+}
+
+/** @param {string=} verdict @param {string=} state @returns {any} */
+function review(verdict = 'accept', state = 'done') {
+  return { state, verdict, coachApproval: verdict === 'accept' ? 'approved' : 'revision_needed', findings: verdict === 'accept' ? [] : [{ rule: 'P2', severity: 'major', where: 'plan', fix: 'Volumen reduzieren' }], summary_de: 'Coach-Befund' };
+}
+
+/** @param {any} initial @param {any=} over @returns {any} */
+function deps(initial, over) {
+  const calls = { review: 0, repair: 0, planner: 0, findings: null, contexts: 0 };
+  const base = {
+    calls,
+    contextFor: (/** @type {any} */ current) => { calls.contexts++; return { candidate: current.plan, validation: { passed: current.ok !== false }, marker: current.source }; },
+    review: () => { calls.review++; return review(); },
+    repairDeterministic: () => { calls.repair++; return null; },
+    reviseWithPlanner: (/** @type {any} */ current, /** @type {any} */ lastReview) => {
+      calls.planner++;
+      calls.findings = lastReview && lastReview.findings;
+      return { ok: true, result: initial };
+    }
+  };
+  return Object.assign(base, over || {});
+}
+
+test('run: an accepted initial plan needs no repair and no planner call', () => {
+  const initial = result();
+  const d = deps(initial);
+  const out = PlanRevisionCore.run(initial, d);
+  assert.strictEqual(out.result, initial);
+  assert.strictEqual(out.llmReview.verdict, 'accept');
+  assert.strictEqual(out.revision, undefined);
+  assert.deepStrictEqual([d.calls.review, d.calls.repair, d.calls.planner], [1, 0, 0]);
+});
+
+test('run: a hard validation failure is repaired deterministically and then coach-reviewed', () => {
+  const initial = result({ ok: false, source: 'template', estMin: 80, validation: { ok: false, issues: [{ code: 'over_time', msg_de: 'Zu lang' }], warnings: [] } });
+  const repaired = result({ source: 'template', estMin: 55 });
+  const d = deps(repaired, { repairDeterministic: () => { d.calls.repair++; return repaired; } });
+  const out = PlanRevisionCore.run(initial, d);
+  assert.strictEqual(out.result, repaired);
+  assert.strictEqual(out.revision.state, 'approved');
+  assert.strictEqual(out.revision.steps[0].kind, 'deterministic');
+  assert.deepStrictEqual([d.calls.review, d.calls.repair, d.calls.planner], [1, 1, 0]);
+});
+
+test('run: an unresolved hard failure goes to AG-02 with the code findings and is reviewed afterwards', () => {
+  const initial = result({ ok: false, validation: { ok: false, issues: [{ code: 'over_time', msg_de: 'Zu lang' }], warnings: [] } });
+  const revised = result({ source: 'llm_revision', estMin: 52 });
+  const d = deps(revised, {
+    reviseWithPlanner: (/** @type {any} */ current, /** @type {any} */ lastReview) => {
+      d.calls.planner++;
+      d.calls.findings = lastReview.findings;
+      return { ok: true, result: revised };
+    }
+  });
+  const out = PlanRevisionCore.run(initial, d);
+  assert.strictEqual(out.result, revised);
+  assert.strictEqual(out.revision.state, 'approved');
+  assert.strictEqual(out.revision.steps.some((/** @type {any} */ s) => s.kind === 'llm'), true);
+  assert.strictEqual(d.calls.findings[0].rule, 'over_time');
+  assert.strictEqual(d.calls.findings[0].fix, 'Zu lang');
+  assert.deepStrictEqual([d.calls.review, d.calls.repair, d.calls.planner], [1, 1, 1]);
+});
+
+test('run: a negative coach verdict triggers exactly one AG-02 revision and a second AG-03 review', () => {
+  const initial = result();
+  const revised = result({ source: 'llm_revision', estMin: 50 });
+  const verdicts = [review('revise'), review('accept')];
+  const d = deps(revised, {
+    review: () => { d.calls.review++; return verdicts.shift(); },
+    reviseWithPlanner: (/** @type {any} */ current, /** @type {any} */ lastReview) => { d.calls.planner++; d.calls.findings = lastReview.findings; return { ok: true, result: revised }; }
+  });
+  const out = PlanRevisionCore.run(initial, d);
+  assert.strictEqual(out.result, revised);
+  assert.strictEqual(out.llmReview.verdict, 'accept');
+  assert.strictEqual(out.revision.state, 'approved');
+  assert.strictEqual(out.revision.plannerCalls, 1);
+  assert.strictEqual(d.calls.findings[0].fix, 'Volumen reduzieren');
+  assert.deepStrictEqual([d.calls.review, d.calls.repair, d.calls.planner], [2, 0, 1]);
+});
+
+test('run: reject also triggers revision, but a second negative verdict stops the loop unresolved', () => {
+  const initial = result();
+  const revised = result({ source: 'llm_revision' });
+  const verdicts = [review('reject'), review('revise')];
+  const d = deps(revised, {
+    review: () => { d.calls.review++; return verdicts.shift(); },
+    reviseWithPlanner: () => { d.calls.planner++; return { ok: true, result: revised }; }
+  });
+  const out = PlanRevisionCore.run(initial, d);
+  assert.strictEqual(out.result, revised);
+  assert.strictEqual(out.revision.state, 'unresolved');
+  assert.strictEqual(out.revision.plannerCalls, 1);
+  assert.ok(out.revision.message.includes('gesperrt'));
+  assert.deepStrictEqual([d.calls.review, d.calls.planner], [2, 1]);
+});
+
+test('run: a planner draft that still fails code validation is never coach-approved or started', () => {
+  const initial = result();
+  const bad = result({ ok: false, source: 'llm_revision', validation: { ok: false, issues: [{ code: 'group_over_session_cap', msg_de: 'Zu viele Sätze' }], warnings: [] } });
+  const d = deps(bad, {
+    review: () => { d.calls.review++; return review('revise'); },
+    reviseWithPlanner: () => { d.calls.planner++; return { ok: true, result: bad }; }
+  });
+  const out = PlanRevisionCore.run(initial, d);
+  assert.strictEqual(out.result, bad);
+  assert.strictEqual(out.llmReview.reason, 'hard_fail');
+  assert.strictEqual(out.revision.state, 'unresolved');
+  assert.strictEqual(out.revision.code, 'hard_fail');
+  assert.deepStrictEqual([d.calls.review, d.calls.planner], [1, 1]);
+});
+
+test('run: planner errors and an unavailable re-review remain explicit and block only the revised suggestion', () => {
+  const initial = result();
+  const failed = deps(initial, {
+    review: () => { failed.calls.review++; return review('revise'); },
+    reviseWithPlanner: () => { failed.calls.planner++; return { ok: false, code: 'BUDGET', msg: 'Budget' }; }
+  });
+  const out = PlanRevisionCore.run(initial, failed);
+  assert.strictEqual(out.result, initial);
+  assert.strictEqual(out.revision.state, 'unresolved');
+  assert.strictEqual(out.revision.code, 'BUDGET');
+
+  const initialUnavailable = result();
+  const unavailable = deps(initialUnavailable, { review: () => ({ state: 'unavailable', code: 'TIMEOUT', coachApproval: 'unchecked' }) });
+  const fallback = PlanRevisionCore.run(initialUnavailable, unavailable);
+  assert.strictEqual(fallback.revision, undefined);
+  assert.strictEqual(unavailable.calls.planner, 0);
+
+  const repaired = result({ source: 'template' });
+  const hard = result({ ok: false, validation: { ok: false, issues: [], warnings: [] } });
+  const noRecheck = deps(repaired, {
+    repairDeterministic: () => { noRecheck.calls.repair++; return repaired; },
+    review: () => { noRecheck.calls.review++; return { state: 'unavailable', code: 'TIMEOUT', coachApproval: 'unchecked' }; }
+  });
+  const uncheckedRevision = PlanRevisionCore.run(hard, noRecheck);
+  assert.strictEqual(uncheckedRevision.revision.state, 'unresolved');
+  assert.strictEqual(uncheckedRevision.revision.code, 'TIMEOUT');
+  assert.strictEqual(noRecheck.calls.planner, 0);
+});
+
+test('run: safety-gate skips and an unimproved deterministic repair do not cause needless planner calls', () => {
+  const initial = result();
+  const skipped = deps(initial, { review: () => ({ state: 'skipped', reason: 'safety_gate', coachApproval: 'not_assessed' }) });
+  const out = PlanRevisionCore.run(initial, skipped);
+  assert.strictEqual(out.revision, undefined);
+  assert.strictEqual(skipped.calls.planner, 0);
+
+  const hard = result({ ok: false, estMin: 80, validation: { ok: false, issues: [{ code: 'over_time', msg_de: 'Zu lang' }], warnings: [] } });
+  const same = result({ ok: false, estMin: 80, validation: { ok: false, issues: [{ code: 'over_time', msg_de: 'Zu lang' }], warnings: [] } });
+  const d = deps(hard, {
+    repairDeterministic: () => { d.calls.repair++; return same; },
+    reviseWithPlanner: () => { d.calls.planner++; return { ok: false, code: 'NOT_CONFIGURED' }; }
+  });
+  const unresolved = PlanRevisionCore.run(hard, d);
+  assert.strictEqual(unresolved.result, hard);
+  assert.strictEqual(unresolved.revision.steps.length, 0);
+  assert.strictEqual(d.calls.planner, 1);
+});
+
+test('autoAcceptIds: the complete time-fit chain and only the first swap per exercise are selected', () => {
+  const r = result({ proposals: [
+    { id: 'swap:A:B', kind: 'swap', exerciseId: 'A' }, { id: 'swap:A:C', kind: 'swap', exerciseId: 'A' },
+    { id: 'swap:D:E', kind: 'swap', exerciseId: 'D' }, { id: 'cut:A:1', kind: 'time_cut' },
+    { id: 'superset:A+B', kind: 'superset' }, { id: 'drop:B', kind: 'drop_exercise' }, { id: 'other', kind: 'other' }
+  ] });
+  assert.deepStrictEqual(PlanRevisionCore.autoAcceptIds(r), ['swap:A:B', 'swap:D:E', 'cut:A:1', 'superset:A+B', 'drop:B']);
+});
+
+test('inputFromDraft: AG-02 rows become a fresh template while catalogue metadata and runner structure survive', () => {
+  const current = result();
+  const base = {
+    date: '2026-12-19', sessionType: 'Push', gymId: 'GYM_a', timeBudgetMin: 60, accepted: ['old'], horizon: [{ Target_Sets: 4 }], weekPlan: [{ date: '2026-12-19' }], rules: { marker: true },
+    templates: [{ Plan_Item_ID: 'base', Horizon_ID: 'H', Date: '2026-12-01', Session_Type: 'Push', Pos: 1, Exercise_ID: 'EX_bench', Sets: 4, Rep_Min: 6, Rep_Max: 8, Target_RIR: '1-2', Rest_s: 150, Structure: 'topset_backoff', Notes: 'alt', Cue: 'Kontrolliert' }]
+  };
+  const draft = { scope: 'daily', schemaV: 1, sessions: [{ date: '2026-12-19', type: 'Push', gym: 'GYM_a', rows: [
+    { exercise_id: 'EX_bench', sets: 3, reps: '5-7', target_rir: '2-3', rest_s: 180, note: 'neu' },
+    { exercise_id: 'EX_fly', sets: 2, reps: '12', superset_with: 'EX_raise' },
+    { exercise_id: 'EX_raise', sets: 2, reps: '12-15', superset_with: 'EX_fly' }
+  ] }] };
+  const out = PlanRevisionCore.inputFromDraft(draft, base, current);
+  assert.strictEqual(out.ok, true, out.msg);
+  assert.strictEqual(out.input.templates[0].Date, '9999-12-31');
+  assert.strictEqual(out.input.templates[0].Structure, 'topset_backoff');
+  assert.strictEqual(out.input.templates[0].Cue, 'Kontrolliert');
+  assert.strictEqual(out.input.templates[0].Sets, 3);
+  assert.strictEqual(out.input.templates[0].Rep_Min, 5);
+  assert.strictEqual(out.input.templates[0].Rep_Max, 7);
+  assert.strictEqual(out.input.templates[0].Target_RIR, '2-3');
+  assert.strictEqual(out.input.templates[0].Rest_s, 180);
+  assert.strictEqual(out.input.templates[0].Notes, 'neu');
+  assert.strictEqual(out.input.templates[1].Superset_Group, out.input.templates[2].Superset_Group);
+  assert.deepStrictEqual(out.input.accepted, []);
+  assert.deepStrictEqual(out.input.horizon, []);
+  assert.strictEqual(out.input.weekPlan, null);
+  assert.strictEqual(out.input.rules, base.rules);
+  assert.strictEqual(base.templates.length, 1, 'the source input is not mutated');
+});
+
+test('inputFromDraft: wrong day/type/gym and ambiguous supersets are rejected instead of silently changed', () => {
+  const current = result();
+  const base = { templates: [] };
+  const draft = { sessions: [{ date: '2026-12-19', type: 'Push', gym: 'GYM_a', rows: [{ exercise_id: 'EX_bench', sets: 3 }] }] };
+  const wrongDate = JSON.parse(JSON.stringify(draft));
+  wrongDate.sessions[0].date = '2026-12-20';
+  assert.strictEqual(PlanRevisionCore.inputFromDraft(wrongDate, base, current).code, 'DATE_MISMATCH');
+  const wrongType = JSON.parse(JSON.stringify(draft));
+  wrongType.sessions[0].type = 'Pull';
+  assert.strictEqual(PlanRevisionCore.inputFromDraft(wrongType, base, current).code, 'TYPE_MISMATCH');
+  const wrongGym = JSON.parse(JSON.stringify(draft));
+  wrongGym.sessions[0].gym = 'GYM_b';
+  assert.strictEqual(PlanRevisionCore.inputFromDraft(wrongGym, base, current).code, 'GYM_MISMATCH');
+  const badSuperset = { sessions: [{ date: '2026-12-19', type: 'Push', gym: 'GYM_a', rows: [{ exercise_id: 'EX_bench', sets: 3, superset_with: 'EX_missing' }] }] };
+  assert.strictEqual(PlanRevisionCore.inputFromDraft(badSuperset, base, current).code, 'SUPERSET_INVALID');
+  const duplicate = { sessions: [{ date: '2026-12-19', type: 'Push', gym: 'GYM_a', rows: [{ exercise_id: 'EX_bench', sets: 3 }, { exercise_id: 'EX_bench', sets: 2 }] }] };
+  assert.strictEqual(PlanRevisionCore.inputFromDraft(duplicate, base, current).code, 'EXERCISE_INVALID');
+  const badReps = { sessions: [{ date: '2026-12-19', type: 'Push', gym: 'GYM_a', rows: [{ exercise_id: 'EX_bench', sets: 3, reps: '12-6' }] }] };
+  assert.strictEqual(PlanRevisionCore.inputFromDraft(badReps, base, current).code, 'REPS_INVALID');
+  const zeroReps = { sessions: [{ date: '2026-12-19', type: 'Push', gym: 'GYM_a', rows: [{ exercise_id: 'EX_bench', sets: 3, reps: '0' }] }] };
+  assert.strictEqual(PlanRevisionCore.inputFromDraft(zeroReps, base, current).code, 'REPS_INVALID');
+});
+
+test('opId: revision replay keys are stable, context-sensitive, short and versioned', () => {
+  const context = { date: '2026-12-19', candidate: { exercises: [{ exerciseId: 'EX_bench' }] }, readinessToday: { code: 'B2' } };
+  const id = PlanRevisionCore.opIdFor(context);
+  assert.strictEqual(id, PlanRevisionCore.opIdFor(context));
+  assert.notStrictEqual(id, PlanRevisionCore.opIdFor(Object.assign({}, context, { readinessToday: { code: 'C3' } })));
+  assert.notStrictEqual(id, PlanRevisionCore.opIdFor(context, { plannerPromptVersion: 2, reviewPromptVersion: 3 }));
+  assert.strictEqual(PlanRevisionCore.opIdFor(context, { plannerPromptVersion: 2, reviewPromptVersion: 3 }), PlanRevisionCore.opIdFor(context, { plannerPromptVersion: 2, reviewPromptVersion: 3 }));
+  assert.ok(id.length <= 64);
+  assert.ok(/^OP_pr-[A-Za-z0-9-]+$/.test(id));
+});
+
+if (failed) process.exitCode = 1;
+else console.log('plan_revision_core_test: ok');

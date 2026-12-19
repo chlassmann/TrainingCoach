@@ -134,7 +134,7 @@ var AgentsCore = (function () {
   /**
    * Planning input for the daily plan from raw table rows (the adapter reads the sheet; this function has the logic).
    * @param {{date:string, params:Record<string,number>, prefs:any[], exercises:any[], muscles:any[], gym?:any, gymId?:string, sessionType?:string, templates?:any[],
-   *   weekVolume?:Record<string,number>, coreGroups:string[], readiness?:string, timeBudgetMin?:number, gate?:{mode?:string}, deload?:boolean, assumptions?:string[], revisionFindings?:any[],
+   *   weekVolume?:Record<string,number>, coreGroups:string[], readiness?:string, timeBudgetMin?:number, gate?:{mode?:string}, deload?:boolean, assumptions?:string[], revisionFindings?:any[], coachContext?:any,
    *   evidenceCandidates?:any[], evidencePack?:any}} raw
    * @returns {any}
    */
@@ -152,7 +152,7 @@ var AgentsCore = (function () {
       timeBudgetMin: Math.min(Number(raw.timeBudgetMin) || wk || 60, wk || 60), readiness: raw.readiness || '', gate: raw.gate || { mode: 'ok' }, deload: !!raw.deload,
       params: raw.params, coreGroups: raw.coreGroups, weekVolume: raw.weekVolume || {}, exerciseMap: exerciseMap, preferences: prefs,
       horizon: tpl.map(function (/** @type {any} */ r) { return { exercise_id: String(r.Exercise_ID), sets: Number(r.Sets) || undefined, rir: r.RIR_Tag || r.Target_RIR || undefined, superset: r.Superset_Group || undefined }; }),
-      assumptions: raw.assumptions || [], revisionFindings: raw.revisionFindings || [],
+      assumptions: raw.assumptions || [], revisionFindings: raw.revisionFindings || [], coachContext: raw.coachContext || null,
       evidenceCandidates: (raw.evidenceCandidates || []).slice(0, 12).map(function (c) {
         return { id: String(c.id || '').slice(0, 40), topic: String(c.topic || '').slice(0, 80), text: String(c.text_de || '').slice(0, 300), change: String((c.suggested_change && c.suggested_change.kind) || 'none') };
       }),
@@ -177,7 +177,7 @@ var AgentsCore = (function () {
       limits: { corridor_ok: [input.params['corridor.ok.min'], input.params['corridor.ok.max']], corridor_target: [input.params['corridor.target.min'], input.params['corridor.target.max']], session_group_cap: input.params['session.group_cap'] },
       preferences: input.preferences.map(function (/** @type {any} */ p) { return { id: p.Rule_ID, priority: p.Priority, text: p.Text_DE }; }),
       horizon_session: input.horizon, catalogue: catalogue, review_findings: input.revisionFindings || [],
-      evidence_candidates: input.evidenceCandidates || []
+      coach_context: input.coachContext || null, evidence_candidates: input.evidenceCandidates || []
     };
     var system = [
       'Du bist der Planer (AG-02) eines evidenzbasierten Hypertrophie-/Krafttrainings. Du erzeugst genau EINEN Tagesplan als Entwurf (JSON nach Schema, scope "daily", schemaV ' + SCHEMA_V + ').',
@@ -380,7 +380,7 @@ var AgentsCore = (function () {
    * feedback, then ONE attempt on the fallback row(s) (req.skipPrimary), then the result stays a flagged PROPOSAL (never dropped, never silently fixed).
    * A gateway failure after a first valid-schema draft also ends as an unresolved proposal; a failure before any draft is an error.
    * @param {'daily'|'horizon'} scope @param {any} input
-   * @param {{llmCall:(req:any)=>any, rules:{validatePlan:Function, estimateMinutes?:Function}, jobId?:string, opId?:string, jobParams?:any, isRevision?:boolean, now?:()=>number, budgetMs?:number}} deps
+   * @param {{llmCall:(req:any)=>any, rules:{validatePlan:Function, estimateMinutes?:Function}, jobId?:string, opId?:string, jobParams?:any, isRevision?:boolean, now?:()=>number, budgetMs?:number, maxRepairs?:number, allowFallback?:boolean, sync?:boolean, maxTotalMs?:number}} deps
    * @returns {{ok:true, proposal:any, recommendations:any[], usage:any}|{ok:false, code:string, msg:string}}
    */
   function runPlanner(scope, input, deps) {
@@ -395,10 +395,13 @@ var AgentsCore = (function () {
     var now = deps.now || Date.now;
     var t0 = now();
     var budgetMs = deps.budgetMs || Infinity; // the per-job deadline is enforced by the llmCall wrapper in executeJob (TIME_BUDGET)
-    for (var attempt = 0; attempt <= MAX_REPAIRS + 1; attempt++) {
+    var maxRepairs = deps.maxRepairs === undefined ? MAX_REPAIRS : Math.max(0, Number(deps.maxRepairs) || 0);
+    var allowFallback = deps.allowFallback !== false;
+    var maxAttempt = maxRepairs + (allowFallback ? 1 : 0);
+    for (var attempt = 0; attempt <= maxAttempt; attempt++) {
       if (attempt > 0 && now() - t0 >= budgetMs) { stop = 'TIME_BUDGET'; break; } // never start another paid attempt past the budget
-      var toFallback = attempt === MAX_REPAIRS + 1; // 1 initial + MAX_REPAIRS repairs on the primary, then the fallback model
-      var res = deps.llmCall({ task: TASK_DAILY, messages: msgs, schema: { name: cfg.schemaName, schema: cfg.schema }, jobId: deps.jobId, opId: deps.opId, promptId: PROMPT_ID, promptVersion: PROMPT_VERSION, sync: false, maxTotalMs: 90000, skipPrimary: toFallback });
+      var toFallback = allowFallback && attempt === maxRepairs + 1; // 1 initial + MAX_REPAIRS repairs on the primary, then the fallback model
+      var res = deps.llmCall({ task: TASK_DAILY, messages: msgs, schema: { name: cfg.schemaName, schema: cfg.schema }, jobId: deps.jobId, opId: deps.opId, promptId: PROMPT_ID, promptVersion: PROMPT_VERSION, sync: deps.sync === true, maxTotalMs: deps.maxTotalMs || 90000, skipPrimary: toFallback });
       usage.calls++;
       if (res && typeof res.costEur === 'number') usage.costEur += res.costEur;
       if (!res || !res.ok) { stop = String(res && res.code || 'ERROR'); break; }
@@ -411,7 +414,7 @@ var AgentsCore = (function () {
       var v = cfg.validate(input, draft, deps.rules, res.parsed);
       last = { parsed: res.parsed, draft: draft, v: v };
       if (v.passed || !repairable(v).length || toFallback) break;
-      if (attempt < MAX_REPAIRS) usage.repairs++;
+      if (attempt < maxRepairs) usage.repairs++;
       msgs = base.concat([
         { role: 'assistant', content: JSON.stringify(res.parsed) },
         { role: 'user', content: 'Der Entwurf verletzt harte Regeln. Korrigiere genau diese Punkte und antworte erneut nur mit dem vollständigen JSON-Objekt:\n' + repairable(v).slice(0, 12).map(function (/** @type {any} */ i) { return '- ' + i.code + ': ' + i.msg; }).join('\n') }

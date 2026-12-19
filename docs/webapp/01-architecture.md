@@ -77,7 +77,7 @@ Depends on: ADR-01, ADR-10. Open points: Q-A1 whether the safety-net trigger (>=
 webapp/
   server/        Api.gs + Api_*.gs (FN-xx entry points, guard), *_core.js (api, jobs, llm, plan,
                  screens, runner, safety, agents, review, shot, nl, outlook, settings, devices,
-                 history, proposals, research, retention, export, menu, form, logparse, devices),
+                 history, proposals, research, retention, export, menu, form, logparse, devices, plan_revision),
                  Config.gs, Admin_menu.gs, Crosscheck.gs
   client/        Index.html (template), *.js modules (flow, runner, screens, safety, shot, queue,
                  picker, chart, settings, outlook) bundled to dist/js/*.html
@@ -231,7 +231,7 @@ Consequence: LLM cannot corrupt data; extra latency for validation; some good dr
 
 ### ADR-06 Job queue for LLM work
 Context: no streaming in `UrlFetchApp`, 6-min cap, consumer quotas, `google.script.run` is unreliable for long calls.
-Decision: only the gym-floor assistant, log parsing and the D186 daily context review are synchronous (<= 8 s, with rule-based fallback). All else is a row in `Jobs` (`job_id` = idempotent client ID); the web app calls `processNextJob()` immediately after enqueue, the safety-net trigger (>= 2 min, P0) is the safety net; jobs claim under lock, run outside it; long jobs are split into steps; the client polls. D186 is the explicit user-approved exception for the post-readiness plan suggestion; its 6 s review is advisory and has a deterministic unchecked fallback.
+Decision: the gym-floor assistant and log parsing are synchronous (<= 8 s, with rule-based fallback). All else is a row in `Jobs` (`job_id` = idempotent client ID); the web app calls `processNextJob()` immediately after enqueue, the safety-net trigger (>= 2 min, P0) is the safety net; jobs claim under lock, run outside it; long jobs are split into steps; the client polls. D186-D188 are the explicit user-approved exception for the post-readiness suggestion: a 6 s AG-03 review and, only after a negative result, one bounded 30 s AG-02 planner run followed by another code/AG-03 check. An initial unchecked review has a deterministic fallback; an unresolved revision is blocked instead of being presented as approved.
 Consequence: results arrive in seconds to minutes, not instantly; polling traffic is small; a crashed job is re-claimed after a lease expiry.
 
 ### ADR-07 Safety gate as code (D7)

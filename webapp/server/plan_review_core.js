@@ -284,7 +284,7 @@ var PlanReviewCore = (function () {
     buildContext: buildContext, compactPlan: compactPlan, completedTrainings: completedTrainings,
     outlookNextDays: outlookNextDays, buildMessages: buildMessages, check: check,
     unavailable: unavailable, skipped: skipped, opIdFor: opIdFor, review: review,
-    HISTORY_LIMIT: HISTORY_LIMIT, OUTLOOK_LIMIT: OUTLOOK_LIMIT, REVIEW_MAX_TOTAL_MS: REVIEW_MAX_TOTAL_MS
+    HISTORY_LIMIT: HISTORY_LIMIT, OUTLOOK_LIMIT: OUTLOOK_LIMIT, REVIEW_MAX_TOTAL_MS: REVIEW_MAX_TOTAL_MS, PROMPT_VERSION: PROMPT_VERSION
   };
 })();
 
