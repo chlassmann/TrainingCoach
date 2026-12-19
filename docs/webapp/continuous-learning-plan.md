@@ -2,7 +2,7 @@
 
 Status: **plan only — independent specialist review required before implementation**. This document does not change a decided rule, activate a parameter, or authorise automatic writes.
 
-Version: **0.3-re-review (2026-12-19)**. Review round 1 in PR #69 ended when that PR was merged without any review. Round 2 returned findings R2-1..R2-8 with a no-implementation verdict; this revision incorporates them and is submitted for independent re-review. Neither merge nor candidate generation is technical approval.
+Version: **0.4-re-review-2 (2026-12-19)**. Round 2 returned R2-1..R2-8; round 3 resolved six findings and left R3-1 (bootstrap reproducibility) and R3-2 (hash canonicalisation) open with a no-implementation verdict. This revision adds normative machine-readable specifications for both. Neither merge, review request, nor candidate generation is technical approval.
 
 ## 1. Independent review mandate
 
@@ -18,7 +18,7 @@ Required review questions:
 6. Can research findings change rule logic without citation verification, backtesting, a release, or prospective evaluation?
 7. Which concrete failure cases and tests are missing?
 
-Required output: findings labelled `blocker | major | minor`, each with a failure scenario, affected section, and required plan change/test. Explicitly state whether implementation may start. No implementation code may be added until the findings have been addressed and the revised plan has been re-reviewed by the independent specialist. Material scope or risk changes still require explicit user approval.
+Required output: findings labelled `blocker | major | minor`, each with a failure scenario, affected section, and required plan change/test. Explicitly state whether implementation may start. No implementation code may be added until the findings have been addressed and the revised plan has been re-reviewed by the independent specialist. Even after a successful re-review, separate explicit user implementation approval is required; material scope or risk changes always require fresh approval.
 
 ### Known limitations submitted for review round 2
 
@@ -126,7 +126,7 @@ Statuses: `active | evaluating | kept | rolled_back | expired | invalidated | in
 
 `Baseline_Revision` and `Evidence_Revision` identify the exact ordered source-row IDs, content versions, supersession chain, and canonical payload used for the decision. They never mutate in place. Every plan read, proposal apply, and outcome evaluation recomputes the current revisions inside one ScriptLock. A correction or supersession that changes either revision makes the experiment immediately ineligible by derived state, appends an `invalidated` successor row plus its ChangeLog entry atomically when the lock is available, and marks its outcome inconclusive. A new candidate is required; the old baseline is never silently edited. Failure to write the status cannot leave the experiment active because eligibility is also derived from the revision comparison.
 
-Candidate identity uses `clhash.v1`: full SHA-256 over canonical UTF-8 JSON with sorted keys, normalised numbers/ISO dates/enums, and explicit `rule version + scope + evidence revision + baseline revision + canonical signal`. Identical retries are idempotent. Open duplicates are suppressed; declined identical candidates are not respammed; deferred candidates have a cooldown. If the same digest ever maps to different canonical payloads, both candidates are quarantined and rejected for manual inspection rather than merged. Materially new evidence or a corrected baseline creates a new revision and candidate.
+Candidate identity uses the normative machine-readable [`clhash.v1` specification](specs/clhash-v1.json): full SHA-256 over canonical UTF-8 JSON with an explicit `rule version + scope + evidence revision + baseline revision + canonical signal` envelope. The specification fixes arbitrary-precision decimal parsing, a maximum of 30 significant digits and 12 fractional digits without rounding, exponent expansion, signed zero, NFC/UTF-8 and key order, enum case, ISO date/UTC timestamp conversion, optional-null equivalence, duplicate-key rejection, size/depth limits, test vectors, and cross-host replay. Binary floats and non-finite numbers are rejected. Identical retries are idempotent; open duplicates are suppressed; declined identical candidates are not respammed; deferred candidates have a cooldown. Identical digest with different canonical bytes quarantines both candidates. Materially new evidence or a corrected baseline creates a new revision and candidate.
 
 ## 6. Learning rules
 
@@ -167,13 +167,13 @@ Candidate identity uses `clhash.v1`: full SHA-256 over canonical UTF-8 JSON with
 **Behaviour:**
 
 - Start with one robust additive residual (`actual - predicted`), using the median rather than a high-dimensional per-exercise model. Only server-verified prospective snapshots are eligible.
-- Conservative starting minimum: at least 12 training sessions and six latest, contiguous temporal holdout sessions spanning at least 21 days. A scope-specific model must meet the same counts inside that scope; otherwise no scoped candidate is allowed. These are product guardrails, not a claim of statistical sufficiency.
-- Use rolling-origin evaluation, never a random split. Report an 80% moving-block bootstrap interval for the holdout MAE difference and label it exploratory. Activation requires a point MAE improvement of at least two minutes **and** 10%, an improved median bias, a bootstrap lower bound above zero, and no P90 error worsening greater than one minute against the frozen baseline.
+- Conservative starting minimum: at least 12 training sessions, 12 latest contiguous temporal holdout sessions, and six distinct holdout weeks. A scope-specific model must meet every minimum inside that scope; fewer sessions/weeks means `insufficient`, no bootstrap, and no activation. These are product guardrails, not a claim of statistical sufficiency.
+- Use the normative machine-readable [`clboot.v1` specification](specs/clboot-v1.json), never a random split. It defines session/week eligibility, exact MAE/bias/P90 variables and sign conventions, nearest-rank percentiles, a two-week circular moving-block bootstrap over Friday–Thursday weeks, 10,000 replicates, counter-based SHA-256 index generation with rejection sampling, immutable revision seeds, 80% nearest-rank intervals, degenerate-interval rejection, and a versioned outcome artifact/digest. Activation requires point MAE improvement ≥2 minutes **and** ≥10%, positive absolute-bias improvement, bootstrap q10 MAE improvement >0, point and q90 P90 worsening ≤1 minute, and no degenerate condition. Six holdouts alone can never activate.
 - Proposed clamp: at most ±10 minutes and ±20% of the baseline estimate. Time caps, anchor protection, and volume corridors do not change.
 - Abort on a safety/time-cap guardrail failure or two consecutive worse prospective evaluation windows. Expiry, evidence revision, and rollback gates in sections 5.4 and 7 apply before every estimate is used.
 - The calibrated estimate feeds `estimateMinutes`, plan validation, and the next weekly/daily plan. It does not merely appear in a report.
 
-**Outcome:** prospective MAE, median bias, P90 error, uncertainty interval, and percentage within ±5 minutes versus the frozen baseline. Initial activation is reversible and a later prospective window must confirm it before `kept`; no improvement claim from in-sample fit.
+**Outcome:** the `clboot.v1` artifact stores prospective MAE difference, median-bias difference, P90 difference, both 80% intervals, activation/rejection reasons, source revisions, session/week IDs, and its canonical digest; percentage within ±5 minutes remains secondary. Initial activation is reversible and a later prospective window must confirm it before `kept`; no improvement claim from in-sample fit.
 
 ### CL-04 Session RPE and holistic plan adjustment
 
@@ -234,6 +234,7 @@ Conflicting autoregulation reviews are the initial test case: the system must op
 - Temporal train/validation/test splits; no future set, corrected row, or later rule version leaks into an earlier recommendation.
 - Golden tests for every example in section 6 plus missing RIR/RPE/duration/context/provenance, new device, assisted load, cross-gym machine, explicit user edit, automatic deviation, unknown import origin, pain/safety event, readiness C/3, availability substitution, confirmed preference, reversed substitution, and conflicting research.
 - Required R2 regression matrix: retry idempotency; corrected set and superseded plan rows; evidence/baseline revision changes; hash canonicalisation and collisions; interacting candidates and exact seven-day boundaries; duration holdout length/minimum improvement/uncertainty; availability versus preference; RPE missingness/confounding; exact expiry with cached drafts, stale apply, crash, and retry.
+- Required R3 regression matrix: every `clhash.v1` test vector and cross-host case, including decimal scale, signed zero, exponents, Unicode, timezone, optional null, enum case, duplicate keys and changed revisions; every `clboot.v1` golden for no effect, exact two-minute/10% boundaries, autocorrelation, same-week sessions, changing plan structure, fewer than six and 6–11 holdouts, degenerate intervals, and byte-identical replay/artifact digests.
 - Prove behaviour, not documentation: for each accepted candidate, assert the exact next load/plan/estimate/preference differs as intended and all hard validators still pass. For every stale/expired case, assert that no learned override reaches the user or write path.
 - Report coverage, false-candidate rate on clean histories, oscillation rate, holdout error, and outcome counts. Small single-user samples are labelled exploratory, not statistically proven.
 
@@ -252,7 +253,7 @@ The feature is not done when feedback is stored or summarized. It is done only w
 
 ## 9. Implementation slices after review approval
 
-1. **Instrumentation and shadow core:** plan-estimate snapshots, explicit missing-data/context semantics, `Feedback_Source`, immutable evidence/baseline revisions, canonical candidate hashes, `LearningCore`, experiment schema, global scheduler, central expiry/stale gate, deterministic dedup, and the R2 replay matrix. No active behaviour change.
+1. **Instrumentation and shadow core:** plan-estimate snapshots, explicit missing-data/context semantics, `Feedback_Source`, immutable evidence/baseline revisions, `clhash.v1` candidate hashes, `clboot.v1` duration evaluation, `LearningCore`, experiment schema, global scheduler, central expiry/stale gate, deterministic dedup, and the R2/R3 replay matrices. No active behaviour change.
 2. **CL-01 + CL-03:** connect load explanations/outcomes and duration calibration to `nextLoad` and `estimateMinutes`; user-approved proposals and expiry/rollback.
 3. **CL-02 + CL-04:** substitution-pattern and session-RPE candidates connected to `PlanCore`/horizon/preferences; optional structured swap reason and interruption feedback.
 4. **CL-05 + CL-06:** coaching/research orchestration, shadow evaluation, prospective dashboard, and release gates.
@@ -275,10 +276,18 @@ Likely touch points: new `server/learning_core.js`; focused changes to `review_f
 | R2-7 expiry/rollback | Sections 5.4/7/8: central transactional read/apply gate and stale-draft rejection. | Exact expiry, cache, stale apply, crash and retry end to end. |
 | R2-8 candidate hash | Section 5.4: `clhash.v1`, canonical JSON, full SHA-256, revisions and collision quarantine. | Retry stability, canonicalisation, evidence change and collision tests. |
 
+### R3 finding traceability
+
+| Finding | Plan response | Required verification |
+|---|---|---|
+| R3-1 bootstrap reproducibility | CL-03 and normative `specs/clboot-v1.json`: 12 holdouts/six weeks minimum, exact metrics/signs, week blocks, 10,000 counter-based SHA-256 replicates, intervals, degeneracy rejection and artifact digest. | No effect, exact 2-minute/10% boundaries, autocorrelation, same week, changing structure, insufficient holdouts, degeneracy and cross-host replay. |
+| R3-2 hash canonicalisation | Section 5.4 and normative `specs/clhash-v1.json`: exact decimal, signed-zero, exponent, Unicode, temporal, enum, null, duplicate-key, limit and collision policies with digest test vectors. | Every valid/invalid vector and identical canonical bytes/digest across supported hosts. |
+
 | Round | Result |
 |---|---|
 | PR #69 / version 0.1 | Merged without reviews or review comments; not accepted as independent technical approval. |
 | Version 0.2-review-2 | R2-1..R2-8 received as a PR comment authored by the owner account, not as a Copilot review event. Verdict: implementation must not start. |
-| Version 0.3-re-review | All R2 findings incorporated; independent re-review **requested**. |
+| Version 0.3-re-review | Round 3 resolved R2-1/2/3/5/6/7; R3-1 major and R3-2 minor remained open. Verdict: implementation must not start. |
+| Version 0.4-re-review-2 | R3-1 and R3-2 incorporated in machine-readable specifications; independent re-review **requested**. |
 | Revised-plan re-review | **Pending**. |
-| Implementation | **Not authorised**. |
+| Implementation | **Not authorised**; separate explicit user approval is required after a successful re-review. |

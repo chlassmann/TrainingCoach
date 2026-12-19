@@ -1,0 +1,152 @@
+{
+  "spec": "learning-candidate-canonicalization",
+  "version": "clhash.v1",
+  "status": "proposed-not-active",
+  "hash": {
+    "algorithm": "SHA-256",
+    "encoding": "lowercase hex",
+    "input": "canonical UTF-8 bytes of the envelope",
+    "envelope_fields": [
+      "spec_version",
+      "rule_id",
+      "rule_version",
+      "scope_key",
+      "evidence_revision",
+      "baseline_revision",
+      "signal"
+    ]
+  },
+  "data_model": {
+    "allowed_types": ["null", "boolean", "decimal", "string", "array", "object"],
+    "binary_float": "reject; parse JSON numbers with an arbitrary-precision decimal parser before canonicalization",
+    "non_finite_numbers": "reject NaN and Infinity",
+    "duplicate_keys": "reject at every object depth, including keys that become duplicates after Unicode NFC; never use last-key-wins",
+    "invalid_unicode": "reject unpaired UTF-16 surrogates and invalid UTF-8"
+  },
+  "decimal_policy": {
+    "input": "JSON number lexical form or a string explicitly tagged as decimal by the caller schema",
+    "maximum_significant_digits": 30,
+    "maximum_fractional_scale_after_exponent_expansion": 12,
+    "maximum_integer_digits": 30,
+    "rounding": "never; reject values outside the limits",
+    "canonical_form": "expand exponents; remove leading integer zeros and trailing fractional zeros; remove a trailing decimal point; emit a plain JSON number without exponent or leading plus",
+    "signed_zero": "all zero signs and scales canonicalize to 0",
+    "examples": [
+      {"inputs": ["1", "1.0", "1.00"], "canonical": "1"},
+      {"inputs": ["-0", "0.0", "-0.00"], "canonical": "0"},
+      {"inputs": ["1e3", "1000.0"], "canonical": "1000"},
+      {"inputs": ["1e-3"], "canonical": "0.001"}
+    ]
+  },
+  "string_policy": {
+    "unicode": "normalize every key and string value to Unicode NFC, then encode as UTF-8",
+    "case": "preserve case for ordinary strings; lowercase only fields explicitly typed as enum by the caller schema",
+    "escaping": "escape quotation mark, reverse solidus, and control characters; use short escapes for backspace, form feed, newline, carriage return, and tab; use lowercase \\u00xx for other U+0000-U+001F characters; do not escape solidus or non-ASCII characters",
+    "key_order": "ascending unsigned UTF-8 byte lexicographic order after NFC",
+    "serialization": "no whitespace; object keys are quoted strings; array order is preserved"
+  },
+  "temporal_policy": {
+    "date_fields": "validate as real ISO calendar dates and canonicalize to YYYY-MM-DD; no timezone conversion",
+    "timestamp_fields": "convert ISO 8601 timestamps with Z or numeric offset to UTC; canonical form matches YYYY-MM-DDTHH:MM:SS[.fraction]Z with one to three fractional digits; remove trailing fractional zeros and an empty decimal point; reject more than three digits rather than rounding",
+    "field_typing": "the caller schema must declare date/timestamp fields; key names alone do not trigger conversion"
+  },
+  "null_policy": {
+    "required_object_field": "null is invalid",
+    "optional_object_field": "null and absent are equivalent; omit the member",
+    "array_item": "preserve null as null"
+  },
+  "limits": {
+    "canonical_utf8_bytes": 65536,
+    "maximum_depth": 32,
+    "maximum_object_members_per_object": 128,
+    "maximum_array_items_per_array": 1024,
+    "maximum_key_utf8_bytes": 128,
+    "maximum_string_value_utf8_bytes": 4096,
+    "on_exceed": "reject and quarantine; never truncate"
+  },
+  "collision_policy": "store the canonical bytes with the digest; identical digest with different canonical bytes quarantines both candidates for manual inspection",
+  "test_vector_scope": "these vectors verify canonicalization primitives; full candidate identities additionally require the complete envelope",
+  "test_vectors": [
+    {
+      "id": "decimal-scale",
+      "inputs": ["{\"n\":1}", "{\"n\":1.0}", "{\"n\":1.00}"],
+      "canonical": "{\"n\":1}",
+      "sha256": "2bfd14f43d17fc7cea24e0917a8879b4b2f880b8baeec1b9d90fbaad655e71bd"
+    },
+    {
+      "id": "signed-zero",
+      "inputs": ["{\"n\":-0}", "{\"n\":0.0}", "{\"n\":-0.00}"],
+      "canonical": "{\"n\":0}",
+      "sha256": "f3013f933b9fb80ab6d995e7ad9da36f683837ba1d81e950c943d40111eac2f0"
+    },
+    {
+      "id": "positive-exponent",
+      "inputs": ["{\"n\":1e3}", "{\"n\":1000.0}"],
+      "canonical": "{\"n\":1000}",
+      "sha256": "fe1c788f83a7b21b9bb68ea3d588468319662e1ba670dceb5a83fc7d05a183a8"
+    },
+    {
+      "id": "negative-exponent",
+      "inputs": ["{\"n\":1e-3}"],
+      "canonical": "{\"n\":0.001}",
+      "sha256": "571d4bdd859b2d81c6b911b657ef4e56b54c98dceb1c90a0a267a4d72a5c6ac6"
+    },
+    {
+      "id": "unicode-nfc",
+      "inputs": ["{\"s\":\"Caf\\u00e9\"}", "{\"s\":\"Cafe\\u0301\"}"],
+      "canonical": "{\"s\":\"Café\"}",
+      "sha256": "d4f21edc957c8d5f5c6ba620f820dabb8b4afc2398a7603cf49e875cf2a36269"
+    },
+    {
+      "id": "timestamp-utc",
+      "field_types": {"t": "timestamp"},
+      "inputs": ["{\"t\":\"2026-12-19T05:00:00+01:00\"}", "{\"t\":\"2026-12-19T04:00:00.000Z\"}"],
+      "canonical": "{\"t\":\"2026-12-19T04:00:00Z\"}",
+      "sha256": "99db77e66f21e1c5239cedecd9f7818b88500e8caf0fc42c7ac331c100d32322"
+    },
+    {
+      "id": "optional-null-and-key-order",
+      "optional_fields": ["optional"],
+      "inputs": ["{\"b\":2,\"a\":1,\"optional\":null}", "{\"a\":1,\"b\":2}"],
+      "canonical": "{\"a\":1,\"b\":2}",
+      "sha256": "43258cff783fe7036d8a43033f830adfc60ec037382473548ac742b888292777"
+    },
+    {
+      "id": "array-null",
+      "inputs": ["{\"a\":[null]}"],
+      "canonical": "{\"a\":[null]}",
+      "sha256": "57bd7967e7b43193da68ca7b242b68d7f437eb51a4c69ea4abb4b1407a80b4a3"
+    },
+    {
+      "id": "enum-case",
+      "field_types": {"status": "enum"},
+      "inputs": ["{\"status\":\"ACTIVE\"}", "{\"status\":\"active\"}"],
+      "canonical": "{\"status\":\"active\"}",
+      "sha256": "ffcc9870a751a0241f5f2bdac8e6646c40b92bb226e8efc4af2e29cc242fc176"
+    },
+    {
+      "id": "utf8-key-order",
+      "inputs": ["{\"ä\":1,\"z\":2}"],
+      "canonical": "{\"z\":2,\"ä\":1}",
+      "sha256": "896b8dd27b9b539d56c30c96acce8910a2293d7bef3fc3ef87195bc2eb778073"
+    }
+  ],
+  "invalid_test_vectors": [
+    {"id": "duplicate-key", "input": "{\"a\":1,\"a\":2}", "error": "duplicate_key"},
+    {"id": "nested-duplicate-key", "input": "{\"outer\":{\"a\":1,\"a\":2}}", "error": "duplicate_key"},
+    {"id": "excess-scale", "input": "{\"n\":0.1234567890123}", "error": "decimal_scale"},
+    {"id": "non-finite", "input": "{\"n\":NaN}", "error": "non_finite_number"},
+    {"id": "excess-size", "input": "canonical payload over 65536 bytes", "error": "size_limit"}
+  ],
+  "required_cross_host_tests": [
+    "1 versus 1.0 versus 1.00",
+    "signed zero and exponent forms",
+    "Unicode NFC and UTF-8 key order",
+    "timezone and fractional-second timestamp variants",
+    "optional absent versus null and array null",
+    "enum case",
+    "duplicate keys and nested duplicate keys",
+    "changed revision or canonical payload field produces a different digest",
+    "identical input produces byte-identical canonical form and digest on every supported host"
+  ]
+}
