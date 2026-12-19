@@ -294,6 +294,27 @@ test('D186 startPlanGate: a plan reviewed for another readiness code is stale', 
   assert.ok(stale.msg.includes('Bereitschaft'));
 });
 
+test('D188 startPlanGate: only a re-reviewed revision may start; unresolved revisions stay blocked and show their corrections', () => {
+  const plan = { sessionType: 'Push', gymId: 'GYM_sheraton', exercises: [{ exerciseId: 'A' }] };
+  const form = { gym: 'GYM_sheraton', bud: '45', type: 'Push', readiness: 'B2' };
+  const rp = { in: form, day: '2026-11-30', res: { ok: true, plan, estMin: 45, timeBudgetMin: 45, warnings: [], proposals: [], revision: { state: 'unresolved', message: 'Der Start ist gesperrt.' } } };
+  const blocked = L.startPlanGate({ form, rp, bootPlan: null, today: '2026-11-30', canPlan: true });
+  assert.strictEqual(blocked.start, false);
+  assert.strictEqual(blocked.replan, false);
+  assert.ok(blocked.msg.includes('gesperrt'));
+  const approvedRp = { in: form, day: '2026-11-30', res: { ok: true, plan, estMin: 45, timeBudgetMin: 45, warnings: [], source: 'llm_revision', proposals: [{ id: 'cut:A:1', kind: 'time_cut', label: 'Ein Satz weniger' }], revision: { state: 'approved', message: 'Beide Prüfungen bestanden.', steps: [{ kind: 'deterministic', changes: ['Ein Satz weniger'] }] }, llmReview: { state: 'done', verdict: 'accept' } } };
+  assert.strictEqual(L.startPlanGate({ form, rp: approvedRp, bootPlan: null, today: '2026-11-30', canPlan: true }).start, true);
+  const html = L.replanHtml(approvedRp, '');
+  assert.ok(html.includes('Plan überarbeitet: Prüfungen bestanden'));
+  assert.ok(html.includes('Übernommene Korrekturen: Ein Satz weniger'));
+  assert.ok(!html.includes('data-act="prop"'), 'an LLM revision cannot be toggled back to the old deterministic proposal chain');
+  const unresolvedHtml = L.replanHtml(rp, '');
+  assert.ok(unresolvedHtml.includes('Überarbeitung nicht bestanden'));
+  const m = mkDeps(null);
+  const rendered = L.renderHtml(null, { now: m.deps.now(), ui: { rp, form, sheet: '' }, pending: {}, rejected: {}, canPlan: true, startInfo: { hasPlan: true, count: 1, title: 'Push' }, types: null }, m.deps);
+  assert.ok(/data-act="start" disabled/.test(rendered), 'the unresolved revision also disables the start button');
+});
+
 test('D169 swapExercise keeps the training concept: repRange/targetRir/reps/sets survive the alternative, only the weight is re-suggested', () => {
   const plan = { sessionType: 'Upper', exercises: [{ exerciseId: 'INCL', name: 'Unilateral Incline Press', gymBound: true, plateStep: 2.5, repRange: { min: 8, max: 12 }, targetRir: { min: 2, max: 3 }, sets: [{ reps: 12 }, { reps: 12 }, { reps: 12 }] }] };
   const m = mkDeps({ last: { ALT: { gym100: [{ Weight_Kg: 40, Reps: 8, RIR: 1 }] } } });

@@ -112,6 +112,25 @@ test('repair: a crashed validatePlan is not repaired (no pointless LLM loop), it
   assert.ok(/** @type {any} */ (r).proposal.warnings.some((/** @type {any} */ w) => w.code === 'validation_error' && w.severity === 'blocker'));
 });
 
+test('direct revision: maxRepairs=0 and allowFallback=false bound the run to one sync call with the supplied total budget', () => {
+  const g = scripted([BAD, GOOD]);
+  const r = AgentsCore.runPlanner('daily', input(), { llmCall: g, rules, maxRepairs: 0, allowFallback: false, sync: true, maxTotalMs: 12000 });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(g.calls.length, 1);
+  assert.strictEqual(g.calls[0].sync, true);
+  assert.strictEqual(g.calls[0].maxTotalMs, 12000);
+  assert.strictEqual(g.calls[0].skipPrimary, false);
+  assert.strictEqual(/** @type {any} */ (r).proposal.payload.planner.unresolved, true);
+});
+
+test('direct revision: the planner receives the same completed-training and outlook context as the coach review', () => {
+  const coachContext = { completedTrainings: { total: 1, sessions: [{ date: '2026-12-16' }] }, outlookNextDays: [{ date: '2026-12-20', training: 'no' }] };
+  const wire = JSON.stringify(AgentsCore.buildDailyMessages(input({ coachContext })));
+  assert.ok(wire.includes('coach_context'));
+  assert.ok(wire.includes('completedTrainings'));
+  assert.ok(wire.includes('outlookNextDays'));
+});
+
 test('gateway: req.skipPrimary starts at the fallback row (real LlmCore); without a fallback row it is NO_ROUTE', () => {
   const row = (/** @type {number} */ o, /** @type {string} */ m) => ({ Task_Key: 'AG-02', Order: o, Alias: m, Model: m, Timeout_s: 50, Max_Tokens: 4000, Temperature: 0.2, Price_In_per_1M: 0.5, Price_Out_per_1M: 1.5, Active: true });
   /** @type {string[]} */ const models = [];

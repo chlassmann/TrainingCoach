@@ -1,4 +1,4 @@
-// MIG-35 Apps Script adapter of the plan generator (docs/webapp/09-plan-generator.md). I/O ONLY: plan logic is PlanCore, the optional daily LLM review is PlanReviewCore.
+// MIG-35 Apps Script adapter of the plan generator (docs/webapp/09-plan-generator.md). I/O ONLY: plan logic is PlanCore, daily review/revision is PlanReviewCore + PlanRevisionCore.
 // Reuses Api.gs helpers (guard, Api_ss_, Api_sheet_, Api_readTail_, Api_params_, Api_log_; one shared Apps Script global scope). All helpers start with ApiPlan_.
 // Client function: api_planDay. api_bootstrap fills `session` through ApiPlan_baseSession_ (never throws, never blocks the bootstrap).
 var API_PLAN_HORIZON_ROWS = 600;       // HorizonTargets: ~10 muscle groups x 5 sessions x a few weeks
@@ -8,7 +8,7 @@ var API_PLAN_MUSCLE_ROWS = 3000;      // ExerciseMuscle
 
 /**
  * @param {{date:string, sessionType?:string, gymId?:string, timeBudgetMin?:number, accepted?:string[], readiness?:string, gate?:object}} params
- * Response data: {ok, plan, proposals, estMin, weekAfter, validation, warnings, sessionKey?, gymId, timeBudgetMin, llmReview?}.
+ * Response data: {ok, plan, proposals, estMin, weekAfter, validation, warnings, sessionKey?, gymId, timeBudgetMin, llmReview?, revision?}.
  * No template / unknown catalogue entries -> error PLAN_FAILED (msg = PlanCore reason), not retryable.
  * @param {{buildId:string, schemaV:number}=} clientVersion
  */
@@ -158,8 +158,8 @@ function ApiPlan_buildInput_(ss, p) {
   return { input: input, params: params, weekPlan: weekPlan, weekStart: weekStart, gymId: gymId, budget: budget, setDates: setDates, reviewRows: reviewRows };
 }
 
-/** @param {any} ss @param {string} opId @returns {any|null} */
-function ApiPlan_reviewCached_(ss, opId) {
+/** @param {any} ss @param {string} opId @param {string} opType @returns {any|null} */
+function ApiPlan_dedupCached_(ss, opId, opType) {
   var sh = ss.getSheetByName('OpsDedup');
   if (!sh) return null;
   var t = Api_readTail_(sh, API_OPS_WINDOW_ROWS);
@@ -167,25 +167,120 @@ function ApiPlan_reviewCached_(ss, opId) {
   if (oi < 0 || ti < 0 || ri < 0) return null;
   for (var i = t.rows.length - 1; i >= 0; i--) {
     var row = t.rows[i];
-    if (String(row[oi]) !== opId || String(row[ti]) !== 'plan_day_review') continue;
-    try {
-      var value = JSON.parse(String(row[ri]));
-      if (value && value.state === 'done') return value;
-    } catch (e) { return null; }
+    if (String(row[oi]) !== opId || String(row[ti]) !== opType) continue;
+    try { return JSON.parse(String(row[ri])); } catch (e) { return null; }
   }
   return null;
 }
 
-/** @param {any} ss @param {string} opId @param {any} review */
-function ApiPlan_reviewRemember_(ss, opId, review) {
-  var sh = Api_sheet_(ss, 'OpsDedup'), header = Api_header_(sh);
-  var row = ApiCore.toRow({
-    Op_ID: opId, Op_Type: 'plan_day_review', Result_Json: ApiCore.safeText(JSON.stringify(review), 50000), Processed_At: new Date().toISOString()
-  }, header);
-  Api_append_(sh, [row], 'OpsDedup', header);
+/** @param {any} ss @param {string} opId @returns {any|null} */
+function ApiPlan_reviewCached_(ss, opId) {
+  var value = ApiPlan_dedupCached_(ss, opId, 'plan_day_review');
+  return value && value.state === 'done' ? value : null;
 }
 
-/** Reads the tabs, calls PlanCore.planDay and, after a readiness check-in, PlanReviewCore. @returns {object} the planDay result plus gymId and timeBudgetMin (the effective inputs). */
+/** @param {any} ss @param {string} opId @returns {any|null} */
+function ApiPlan_revisionCached_(ss, opId) {
+  var value = ApiPlan_dedupCached_(ss, opId, 'plan_day_revision');
+  return value && value.result && value.result.plan ? value : null;
+}
+
+/** @param {any} ss @param {string} opId @param {string} opType @param {any} value @returns {boolean} */
+function ApiPlan_dedupRemember_(ss, opId, opType, value) {
+  var json = JSON.stringify(value);
+  if (json.length > 45000) return false;
+  var sh = Api_sheet_(ss, 'OpsDedup'), header = Api_header_(sh);
+  var row = ApiCore.toRow({
+    Op_ID: opId, Op_Type: opType, Result_Json: ApiCore.safeText(json, 50000), Processed_At: new Date().toISOString()
+  }, header);
+  Api_append_(sh, [row], 'OpsDedup', header);
+  return true;
+}
+
+/** @param {any} ss @param {string} opId @param {any} review @returns {boolean} */
+function ApiPlan_reviewRemember_(ss, opId, review) {
+  return ApiPlan_dedupRemember_(ss, opId, 'plan_day_review', review);
+}
+
+/** @param {any} ss @param {string} opId @param {any} revision @returns {boolean} */
+function ApiPlan_revisionRemember_(ss, opId, revision) {
+  return ApiPlan_dedupRemember_(ss, opId, 'plan_day_revision', revision);
+}
+
+/** @param {any} b @param {any} result @param {any=} input @returns {any} */
+function ApiPlan_repairResult_(b, result, input) {
+  var base = input || b.input;
+  /** @type {Record<string,boolean>} */
+  var unique = {};
+  (base.accepted || []).concat(PlanRevisionCore.autoAcceptIds(result)).forEach(function (/** @type {string} */ id) { unique[String(id)] = true; });
+  var repaired = PlanCore.planDay(Object.assign({}, base, { accepted: Object.keys(unique) }), b.params);
+  repaired.gymId = b.gymId;
+  repaired.timeBudgetMin = b.budget;
+  return repaired;
+}
+
+/** @param {any} plan @returns {string} */
+function ApiPlan_draftText_(plan) {
+  return ((plan && plan.exercises) || []).slice(0, 14).map(function (/** @type {any} */ e) {
+    var parts = Array.isArray(e.parts) && e.parts.length ? e.parts : [e];
+    return parts.map(function (/** @type {any} */ part, /** @type {number} */ index) {
+      var sets = e.kind === 'superset' ? (e.rounds || []).filter(function (/** @type {any} */ round) { return round.parts && round.parts[index]; }).length : (e.sets || []).length;
+      return sets + 'x ' + String(part.exerciseId || part.name || '?');
+    }).join(' + ');
+  }).join('; ');
+}
+
+/**
+ * @param {any} ss @param {any} b @param {any} p @param {any} current @param {any} lastReview @param {any} context @param {string} opId
+ * @returns {any}
+ */
+function ApiPlan_llmRevision_(ss, b, p, current, lastReview, context, opId) {
+  /** @type {any[]} */
+  var findings = [{ rule: 'Aktueller-Entwurf', fix: ('Beibehalten, soweit die Befunde nichts anderes verlangen: ' + ApiPlan_draftText_(current.plan)).slice(0, 600) }];
+  /** @type {Record<string,boolean>} */
+  var seen = {};
+  var add = function (/** @type {any} */ finding) {
+    if (findings.length >= 8 || !finding) return;
+    var rule = String(finding.rule || finding.code || 'validation').slice(0, 40);
+    var fix = String(finding.fix || finding.msg_de || finding.msg || '').slice(0, 600);
+    var key = rule + '|' + fix;
+    if (!fix || seen[key]) return;
+    seen[key] = true;
+    findings.push({ rule: rule, fix: fix });
+  };
+  ((lastReview && lastReview.findings) || []).forEach(add);
+  PlanRevisionCore.validationFindings(current).forEach(add);
+  var loaded = ApiJobs_loadRaw_(ss, Object.assign({}, p, {
+    sessionType: current.plan.sessionType, gymId: current.plan.gymId, timeBudgetMin: current.plan.timeBudgetMin, findings: findings
+  }));
+  loaded.raw.coachContext = {
+    completedTrainings: context.completedTrainings, readinessToday: context.readinessToday,
+    outlookNextDays: context.outlookNextDays, weekAfter: context.weekAfter
+  };
+  var input = AgentsCore.assembleDailyInput(loaded.raw);
+  var cachedPlanner = ApiPlan_dedupCached_(ss, opId, 'plan_day_planner');
+  var planned = cachedPlanner && cachedPlanner.planned ? cachedPlanner.planned : AgentsCore.runPlanner('daily', input, {
+    llmCall: function (/** @type {any} */ req) { return ApiLlm_call_(req); },
+    rules: { validatePlan: Rules.validatePlan, estimateMinutes: Rules.estimateMinutes },
+    opId: opId, jobParams: p, isRevision: true, maxRepairs: 0, allowFallback: false, sync: true, maxTotalMs: 30000
+  });
+  if (!cachedPlanner && planned.ok) {
+    try { ApiPlan_dedupRemember_(ss, opId, 'plan_day_planner', { planned: planned }); } catch (e) { Api_log_('WARN', 'planPlannerDedup', 'dedup write failed: ' + String(e).slice(0, 80), {}); }
+  }
+  if (!planned.ok) return { ok: false, code: planned.code, msg: planned.msg };
+  var converted = PlanRevisionCore.inputFromDraft(planned.proposal.payload.plan, b.input, current);
+  if (!converted.ok) return { ok: false, code: converted.code, msg: converted.msg };
+  var revised = PlanCore.planDay(converted.input, b.params);
+  if (!revised.plan) return { ok: false, code: 'PLAN_FAILED', msg: String(revised.err || 'Der überarbeitete Plan konnte nicht erzeugt werden.') };
+  if (revised.ok === false) revised = ApiPlan_repairResult_(b, revised, converted.input);
+  revised.gymId = b.gymId;
+  revised.timeBudgetMin = b.budget;
+  revised.source = 'llm_revision';
+  revised.warnings = (revised.warnings || []).filter(function (/** @type {any} */ warning) { return warning.code !== 'no_horizon'; });
+  return { ok: true, result: revised, summary_de: planned.proposal.summary_de, usage: planned.usage };
+}
+
+/** Reads the tabs, calls PlanCore.planDay and, after a readiness check-in, reviews and if needed revises the suggestion. @returns {object} the planDay result plus gymId and timeBudgetMin (the effective inputs). */
 function ApiPlan_run_(ss, p) {
   var b = ApiPlan_buildInput_(ss, p);
   if (b.noTraining) return b.noTraining;
@@ -194,16 +289,46 @@ function ApiPlan_run_(ss, p) {
   res.timeBudgetMin = b.budget;
   if (p.readiness && res.plan) {
     var raw = b.reviewRows || {};
-    var context = PlanReviewCore.buildContext({
-      date: p.date, planResult: res, readiness: p.readiness, gate: p.gate || {},
-      sessions: raw.sessions || [], sets: raw.sets || [], readinessRows: raw.readinessRows || [],
-      outlookRows: raw.outlookRows || [], split: raw.split || {}, preferences: b.input.prefs || []
+    var contextFor = function (/** @type {any} */ candidate) {
+      return PlanReviewCore.buildContext({
+        date: p.date, planResult: candidate, readiness: p.readiness, gate: p.gate || {},
+        sessions: raw.sessions || [], sets: raw.sets || [], readinessRows: raw.readinessRows || [],
+        outlookRows: raw.outlookRows || [], split: raw.split || {}, preferences: b.input.prefs || []
+      });
+    };
+    var revisionOpId = PlanRevisionCore.opIdFor(contextFor(res), {
+      plannerPromptId: AgentsCore.PROMPT_ID, plannerPromptVersion: AgentsCore.PROMPT_VERSION, reviewPromptVersion: PlanReviewCore.PROMPT_VERSION
     });
-    res.llmReview = PlanReviewCore.review(context, {
+    var cached = ApiPlan_revisionCached_(ss, revisionOpId);
+    if (cached) {
+      var replay = cached.result;
+      replay.gymId = b.gymId;
+      replay.timeBudgetMin = b.budget;
+      if (replay.revision) replay.revision = Object.assign({}, replay.revision, { duplicate: true });
+      return replay;
+    }
+    var reviewDeps = {
       llmCall: function (/** @type {any} */ req) { return ApiLlm_call_(req); },
       getCached: function (/** @type {string} */ opId) { return ApiPlan_reviewCached_(ss, opId); },
       putCached: function (/** @type {string} */ opId, /** @type {any} */ review) { ApiPlan_reviewRemember_(ss, opId, review); }
+    };
+    var out = PlanRevisionCore.run(res, {
+      contextFor: contextFor,
+      review: function (/** @type {any} */ context) { return PlanReviewCore.review(context, reviewDeps); },
+      repairDeterministic: function (/** @type {any} */ candidate) { return ApiPlan_repairResult_(b, candidate, b.input); },
+      reviseWithPlanner: function (/** @type {any} */ candidate, /** @type {any} */ lastReview, /** @type {any} */ context) {
+        return ApiPlan_llmRevision_(ss, b, p, candidate, lastReview, context, revisionOpId + '-ag02');
+      }
     });
+    res = out.result;
+    res.gymId = b.gymId;
+    res.timeBudgetMin = b.budget;
+    res.llmReview = out.llmReview;
+    if (out.revision) {
+      res.revision = out.revision;
+      var cacheable = out.revision.state === 'approved' || ['hard_fail', 'revise', 'reject', 'coach_rejected'].indexOf(String(out.revision.code)) >= 0;
+      if (cacheable) try { ApiPlan_revisionRemember_(ss, revisionOpId, { result: res }); } catch (e) { Api_log_('WARN', 'planRevisionDedup', 'dedup write failed: ' + String(e).slice(0, 80), {}); }
+    }
   }
   return res;
 }

@@ -12,8 +12,8 @@ Coach** plus settings, and a full-screen **Session runner** for the gym floor. A
 **rules module** (D8) computes everything deterministic on the phone instantly and again on the
 server for validation. Writes go phone → local queue (op IDs) → `api_batchWrite` under ScriptLock →
 append-only event tabs + small state tabs; the server confirms in the background (D3). LLM work goes
-through one `LlmGateway` to the EU LiteLLM proxy: the gym-floor assistant and the D186/D187 post-readiness plan review are synchronous;
-planning, weekly review, research and the other validations run as jobs in a `Jobs` tab (started immediately
+through one `LlmGateway` to the EU LiteLLM proxy: the gym-floor assistant is synchronous; the D186-D188 post-readiness review and one bounded AG-02 revision are an explicit synchronous exception;
+other planning, weekly review, research and the other validations run as jobs in a `Jobs` tab (started immediately
 after enqueue, safety-net trigger (>= 2 min, P0) as safety net), the client polls. LLM output is schema-validated JSON
 and becomes a **proposal**; only a user tap applies it. Safety gate is code (D7). Drive holds
 backups, monthly CSV exports, research notes and the approved principles text.
@@ -40,7 +40,7 @@ gym-floor addendum) are retired after migration.
 - Instant (client, no LLM): back-off load after top set, RIR off target, new-device baseline,
   time running out, readiness adjustment, rest timer. LLM (sync, gym floor): exercise swap
   suggestion, free question. LLM (job): daily plan, horizon update, weekly review, research, deload
-  proposal narrative.
+  proposal narrative. D188 additionally allows one bounded synchronous AG-02 revision of the post-readiness suggestion, followed by a fresh code and AG-03 check.
 - Models (D13, D14; provisional until evals): gym floor + log parsing `mistral-medium-3`
   (fallback `azure_ai/gpt-5.4-mini`; eval vs `mistral-small-3` and `mistral-large-3`; **no Haiku**),
   planning drafts `mistral-large-3` (fallback `gpt-5.4`), review tasks only `claude-sonnet-5-5`
