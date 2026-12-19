@@ -1088,6 +1088,30 @@
      "name": "Equipment_ID",
      "type": "id",
      "req": false
+    },
+    {
+     "name": "Feedback_Source",
+     "type": "enum",
+     "req": false,
+     "enum": [
+      "user_manual",
+      "automatic_loadcheck",
+      "import_legacy",
+      "unknown"
+     ],
+     "req_note": "new writes; missing history = unknown"
+    },
+    {
+     "name": "Substitution_Reason",
+     "type": "enum",
+     "req": false,
+     "enum": [
+      "availability",
+      "preference",
+      "other",
+      "unknown"
+     ],
+     "req_note": "required for substitution learning; missing = unknown"
     }
    ]
   },
@@ -1435,7 +1459,8 @@
       "eval_run",
       "screenshot_extract",
       "post_review",
-      "session_assess"
+      "session_assess",
+      "learning_review"
      ]
     },
     {
@@ -1540,7 +1565,8 @@
       "research_query",
       "model_routing",
       "prompt",
-      "outlook"
+      "outlook",
+      "learning_experiment"
      ]
     },
     {
@@ -2679,6 +2705,133 @@
     },
     {
      "name": "Updated_At",
+     "type": "ts",
+     "req": true
+    },
+    {
+     "name": "Rev",
+     "type": "int",
+     "req": true
+    }
+   ]
+  },
+  {
+   "id": "TAB-36",
+   "tab": "LearningExperiments",
+   "kind": "S",
+   "key": "Experiment_ID+Rev",
+   "columns": [
+    {
+     "name": "Experiment_ID",
+     "type": "id",
+     "req": true
+    },
+    {
+     "name": "Rule_ID",
+     "type": "id",
+     "req": true
+    },
+    {
+     "name": "Rule_Version",
+     "type": "int",
+     "req": true
+    },
+    {
+     "name": "Scope_Key",
+     "type": "text",
+     "req": true
+    },
+    {
+     "name": "Proposal_ID",
+     "type": "id",
+     "req": true
+    },
+    {
+     "name": "Status",
+     "type": "enum",
+     "req": true,
+     "enum": [
+      "active",
+      "evaluating",
+      "kept",
+      "rolled_back",
+      "expired",
+      "invalidated",
+      "inconclusive"
+     ]
+    },
+    {
+     "name": "Baseline_Json",
+     "type": "json",
+     "req": true
+    },
+    {
+     "name": "Baseline_Revision",
+     "type": "text",
+     "req": true
+    },
+    {
+     "name": "Evidence_Revision",
+     "type": "text",
+     "req": true
+    },
+    {
+     "name": "Plan_Revision",
+     "type": "text",
+     "req": true
+    },
+    {
+     "name": "Hash_Version",
+     "type": "text",
+     "req": true
+    },
+    {
+     "name": "Change_Json",
+     "type": "json",
+     "req": true
+    },
+    {
+     "name": "Activated_At",
+     "type": "ts",
+     "req": true
+    },
+    {
+     "name": "Evaluate_After",
+     "type": "ts",
+     "req": true
+    },
+    {
+     "name": "Evaluate_Until",
+     "type": "ts",
+     "req": true
+    },
+    {
+     "name": "Min_Outcomes",
+     "type": "int",
+     "req": true
+    },
+    {
+     "name": "Outcome_Json",
+     "type": "json",
+     "req": false
+    },
+    {
+     "name": "Invalidated_At",
+     "type": "ts",
+     "req": false
+    },
+    {
+     "name": "Invalidation_Reason",
+     "type": "text",
+     "req": false
+    },
+    {
+     "name": "Supersedes_ID",
+     "type": "id",
+     "req": false
+    },
+    {
+     "name": "Created_At",
      "type": "ts",
      "req": true
     },

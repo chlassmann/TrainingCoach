@@ -59,6 +59,7 @@ var TcSettings = (function () {
     { key: 'research_day', kind: 'int', label: 'Recherche am Monatstag', min: 1, max: 31 },
     { key: 'plan_check_scopes', kind: 'scopes', label: 'Plan-Prüfung (Umfang)', scopes: [{ id: 'consistency', de: 'Konsistenz' }, { id: 'sense', de: 'Sinn' }, { id: 'rule_conformity', de: 'Regelkonformität' }] },
     { key: 'post_review_enabled', kind: 'bool', label: 'Nach-Einheit-Review' },
+    { key: 'learning_mode', kind: 'enum', label: 'Kontinuierliches Lernen', values: [{ id: 'off', de: 'Aus' }, { id: 'shadow', de: 'Shadow (ohne Planwirkung)' }, { id: 'active', de: 'Aktiv (nach Freigabe)' }] },
     { key: 'post_review_notify', kind: 'enum', label: 'Review-Benachrichtigung', values: [{ id: 'banner', de: 'Nur App-Banner' }, { id: 'banner+mail', de: 'Banner + E-Mail' }] }, // E-7 D141
     { key: 'loadcheck_llm', kind: 'bool', label: 'Last-Check mit Erklärung (Warum?-Tap)' }, // D154
     { key: 'review_reminder', kind: 'bool', label: 'Wochenreview-Erinnerung' }

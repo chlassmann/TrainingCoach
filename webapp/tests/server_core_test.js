@@ -76,6 +76,18 @@ test('validateOp: weight via parseWeight, raw kept, never rejected', () => {
   assert.ok(neg.ok && neg.p.weightParse === 'negative' && neg.p.weightRaw === '-20'); // numeric raw is not apostrophe-prefixed
 });
 
+test('learning provenance: missing legacy client source stays unknown, explicit manual and automatic sources are preserved', () => {
+  const legacy = ApiCore.validateOp(setOp('legacy'), schema);
+  assert.ok(legacy.ok && legacy.p.feedbackSource === 'unknown');
+  const manual = ApiCore.validateOp(setOp('manual', { feedbackSource: 'user_manual' }), schema);
+  assert.ok(manual.ok && manual.p.feedbackSource === 'user_manual');
+  const automatic = ApiCore.validateOp(setOp('automatic', { deviation: true }), schema);
+  assert.ok(automatic.ok && automatic.p.feedbackSource === 'automatic_loadcheck');
+  assert.ok(!ApiCore.validateOp(setOp('bad', { feedbackSource: 'guessed' }), schema).ok);
+  const planned = ApiCore.planBatch([setOp('manual-row', { feedbackSource: 'user_manual' })], emptyState(), ctx);
+  assert.strictEqual(planned.appends.Sets[0][columns.Sets.indexOf('Feedback_Source')], 'user_manual');
+});
+
 test('safeText: formula injection guard and caps', () => {
   for (const s of ['=1+1', '+SUM(A1)', '-2+3', '@cmd']) assert.strictEqual(ApiCore.safeText(s), "'" + s);
   assert.strictEqual(ApiCore.safeText('Bankdrücken'), 'Bankdrücken');
@@ -159,7 +171,8 @@ test('planBatch: set_skip, session_start, session_finish, readiness', () => {
   assert.strictEqual(p.appends.Sessions[0][columns.Sessions.indexOf('Week_Start')], '2026-11-06');
   assert.strictEqual(p.appends.Readiness[0][columns.Readiness.indexOf('Code')], 'C3');
   assert.deepStrictEqual(JSON.parse(p.appends.Readiness[0][columns.Readiness.indexOf('Adjustment_Json')]), { noTopSetIncrease: true, dropSetPerExercise: true });
-  assert.deepStrictEqual(p.updates, [{ tab: 'Sessions', keyCol: 'Session_ID', key: 'SES1', values: { Status: 'finished', Ended_At: NOW, Session_Min: 55, Session_RPE: '' } }]);
+  assert.deepStrictEqual(p.updates, [{ tab: 'Sessions', keyCol: 'Session_ID', key: 'SES1', values: { Status: 'finished', Ended_At: NOW, Session_Min: 55, Session_RPE: '', Rev: 2,
+    Summary_Json: '{"learning":{"planSnapshotId":"","verified":false,"reason":"no_plan_snapshot"},"feedback":{"durationSource":"user_entered","rpeSource":"user_entered"}}' } }]);
 });
 
 test('set_skip with supersedesId (delete of a logged set): written as skipped row superseding it, even when the slot/setNo was logged before', () => {

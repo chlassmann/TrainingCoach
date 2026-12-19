@@ -76,6 +76,9 @@ var ApiCore = (function () {
     return /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
   }
 
+  /** @returns {any} */
+  function learningCore() { var g = /** @type {any} */ (globalThis); return g.LearningCore || require('./learning_core.js'); }
+
     var bad = function (/** @type {string} */ code, /** @type {string} */ msg) { return /** @type {{ok:false, err:{code:string,msg:string}}} */ ({ ok: false, err: { code: code, msg: msg } }); };
   /** @param {any} v */
   var isIsoDate = function (v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v + 'T00:00:00Z')); };
@@ -106,8 +109,10 @@ var ApiCore = (function () {
       if (!idOk(pl.gymId)) return bad('VALIDATION', 'Gym fehlt.');
       var budget = intIn(pl.timeBudgetMin, 10, 240);
       if (budget === null) return bad('VALIDATION', 'Zeitbudget muss zwischen 10 und 240 Minuten liegen.');
+      if (pl.planSnapshotId != null && pl.planSnapshotId !== '' && !idOk(pl.planSnapshotId)) return bad('VALIDATION', 'planSnapshotId ungültig.');
       return { ok: true, type: t, p: { sessionId: pl.sessionId, date: pl.date, sessionType: pl.sessionType, gymId: pl.gymId, timeBudgetMin: budget,
-        blockWeek: pl.blockWeek == null || pl.blockWeek === '' ? '' : intIn(pl.blockWeek, 1, 99), planItemId: pl.planItemId ? safeText(pl.planItemId, CAP_ID) : '' } };
+        blockWeek: pl.blockWeek == null || pl.blockWeek === '' ? '' : intIn(pl.blockWeek, 1, 99), planItemId: pl.planItemId ? safeText(pl.planItemId, CAP_ID) : '',
+        planSnapshotId: pl.planSnapshotId || '' } };
     }
     if (t === 'session_reopen') { // D96: a finished session goes back to open so the runner can correct/add sets and finish again
       if (!idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId fehlt.');
@@ -120,8 +125,20 @@ var ApiCore = (function () {
       var min = pl.sessionMin == null || pl.sessionMin === '' ? '' : intIn(pl.sessionMin, 0, 600);
       if (min === null) return bad('VALIDATION', 'Dauer muss zwischen 0 und 600 Minuten liegen.');
       /** @type {number|string} */ var srpe = pl.sessionRpe == null || pl.sessionRpe === '' ? '' : Number(pl.sessionRpe);
-      if (typeof srpe === 'number' && !(srpe >= 0 && srpe <= 10)) return bad('VALIDATION', 'RPE muss zwischen 0 und 10 liegen.');
-      return { ok: true, type: t, p: { sessionId: pl.sessionId, status: status, sessionMin: min, sessionRpe: srpe, retro: pl.retro === true } };
+      if (typeof srpe === 'number' && (!(srpe >= 0 && srpe <= 10) || !Number.isInteger(srpe))) return bad('VALIDATION', 'RPE muss eine ganze Zahl zwischen 0 und 10 sein.');
+      /** @type {any} */ var learningContext = null;
+      if (pl.context != null) {
+        if (typeof pl.context !== 'object' || Array.isArray(pl.context) || typeof pl.context.provided !== 'boolean') return bad('VALIDATION', 'Trainingskontext ungültig.');
+        learningContext = { provided: pl.context.provided, interrupted: null, illness: null, unusualStress: null, travel: null };
+        if (pl.context.provided) {
+          var flags = ['interrupted', 'illness', 'unusualStress', 'travel'];
+          for (var fi = 0; fi < flags.length; fi++) {
+            if (typeof pl.context[flags[fi]] !== 'boolean') return bad('VALIDATION', 'Trainingskontext muss alle Besonderheiten explizit beantworten.');
+            learningContext[flags[fi]] = pl.context[flags[fi]];
+          }
+        }
+      }
+      return { ok: true, type: t, p: { sessionId: pl.sessionId, status: status, sessionMin: min, sessionRpe: srpe, retro: pl.retro === true, context: learningContext } };
     }
     if (t === 'readiness') {
       if (['A', 'B', 'C'].indexOf(pl.sleep) < 0) return bad('VALIDATION', 'Schlaf muss A, B oder C sein.');
@@ -166,7 +183,11 @@ var ApiCore = (function () {
       newDevice: pl.newDevice === true, deviation: pl.deviation === true, notes: safeText(pl.notes, CAP_NOTES),
       substitutionOf: pl.substitutionOf ? safeText(pl.substitutionOf, CAP_ID) : '', blockWeek: pl.blockWeek == null || pl.blockWeek === '' ? '' : Number(pl.blockWeek),
       supersedesId: '', status: t === 'set_skip' ? 'skipped' : (t === 'set_add' ? 'unplanned' : 'done'),
-      weightRaw: '', weightKg: '', weightParse: 'empty', weightFlag: '', reps: '', rir: '', rpe: '' };
+      weightRaw: '', weightKg: '', weightParse: 'empty', weightFlag: '', reps: '', rir: '', rpe: '',
+      feedbackSource: pl.feedbackSource == null || pl.feedbackSource === '' ? (pl.deviation === true ? 'automatic_loadcheck' : 'unknown') : pl.feedbackSource,
+      substitutionReason: pl.substitutionReason == null || pl.substitutionReason === '' ? (pl.substitutionOf ? 'unknown' : '') : pl.substitutionReason };
+    if (['user_manual', 'automatic_loadcheck', 'import_legacy', 'unknown'].indexOf(p.feedbackSource) < 0) return bad('VALIDATION', 'Feedback_Source ungültig.');
+    if (['availability', 'preference', 'other', 'unknown', ''].indexOf(p.substitutionReason) < 0) return bad('VALIDATION', 'Substitution_Reason ungültig.');
     if (p.exerciseOrder === null || p.round === null) return bad('VALIDATION', 'Reihenfolge/Runde ungültig.');
     if (t === 'set_edit') {
       if (!idOk(pl.supersedesId)) return bad('VALIDATION', 'supersedesId fehlt.');
@@ -221,8 +242,8 @@ var ApiCore = (function () {
    * Replay protection only covers the tail windows Api.gs reads (OpsDedup, Sets, Sessions, Readiness); replays older than those windows are
    * unsupported (queue ops are minutes/days old, not weeks). sessionIds/readinessIds undefined = check skipped (unit tests / legacy callers).
    * readiness = tail of existing Readiness rows (id, date ISO, sessionId, sup); undefined = no Supersedes_ID chain and no Session_ID backfill (unit tests / legacy callers).
-   * @typedef {{opIds: Record<string,string|object>|Map<string,string|object>, naturalKeys?: Iterable<string>, sessionIds?: Iterable<string>, readinessIds?: Iterable<string>, readiness?: Array<{id:string,date:string,sessionId:string,sup:string}>, body?: Record<string,any>, bodyFailed?: Record<string,boolean>}} PlanState
-   * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any, outlookCore?: any, outlook?: {ctx: {todayIso:string, params:Record<string,any>, knownGyms:string[], sessionTypes:string[], maxDays:number}, rows: any[]}|null}} PlanCtx
+   * @typedef {{opIds: Record<string,string|object>|Map<string,string|object>, naturalKeys?: Iterable<string>, sessionIds?: Iterable<string>, readinessIds?: Iterable<string>, readiness?: Array<{id:string,date:string,sessionId:string,sup:string}>, sessionRows?: any[], body?: Record<string,any>, bodyFailed?: Record<string,boolean>}} PlanState
+   * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any, outlookCore?: any, learningSnapshots?: Record<string,any>, outlook?: {ctx: {todayIso:string, params:Record<string,any>, knownGyms:string[], sessionTypes:string[], maxDays:number}, rows: any[]}|null}} PlanCtx
    * @typedef {{opId:string, status:'acked'|'duplicate'|'rejected'|'failed', err?:{code:string,msg:string,retryable?:boolean}, stored?:any}} OpResult
    * @param {any[]} ops @param {PlanState} state @param {PlanCtx} ctx
    * @returns {{results:OpResult[], appends:Record<string,any[][]>, updates:Array<{tab:string,keyCol:string,key:string,values:Record<string,any>}>, dedupRows:any[][]}}
@@ -237,6 +258,8 @@ var ApiCore = (function () {
     var sessionIds = state.sessionIds ? new Set(state.sessionIds) : null;
     var readinessIds = new Set(state.readinessIds || []);
     var readinessRows = state.readiness ? state.readiness.map(function (r) { return { id: String(r.id || ''), date: String(r.date || ''), sessionId: String(r.sessionId || ''), sup: String(r.sup || '') }; }) : null;
+    /** @type {Record<string,any>} */ var sessionRows = {};
+    (state.sessionRows || []).forEach(function (/** @type {any} */ row) { sessionRows[String(row.Session_ID)] = row; });
     /** Newest existing Readiness row of a date (sheet tail + rows appended earlier in this batch). @param {string} date @returns {{id:string}|null} */
     var latestReadinessOf = function (date) { var hit = null; if (readinessRows) readinessRows.forEach(function (r) { if (r.date === date) hit = r; }); return hit; };
     /** Remembers the op as duplicate (so a later retry hits the opId path) and returns the result. @param {string} opId @param {string} t @param {any} stored */
@@ -296,22 +319,38 @@ var ApiCore = (function () {
           }
           var setId = 'S_' + opId;
           var hard = p.status === 'done' && p.role !== 'warmup' && (p.rir === '' || p.rir <= (ctx.schema.params['hard_set.max_rir'] == null ? 4 : ctx.schema.params['hard_set.max_rir']));
-          add('Sets', {
+          /** @type {Record<string,any>} */ var setRow = {
             Set_ID: setId, Op_ID: opId, Granularity: 'set', Session_ID: p.sessionId, Slot_ID: p.slotId, Date: p.date,
             Week_Start: ctx.schema.rules.weekOf ? ctx.schema.rules.weekOf(p.date) : '', Exercise_ID: p.exerciseId, Exercise_Typed: p.exerciseTyped,
             Set_No: p.setNo, Exercise_Order: p.exerciseOrder, Role: p.role, Status: p.status, Weight_Raw: p.weightRaw, Weight_Kg: p.weightKg,
             Weight_Parse: p.weightParse, Reps: p.reps, RIR: p.rir, RPE: p.rpe, Superset_Group: p.supersetGroup, Round: p.round,
             New_Device: p.newDevice, Deviation: p.deviation, Substitution_Of: p.substitutionOf, Hard_Set: hard, Supersedes_ID: p.supersedesId,
             Block_Week: p.blockWeek, Notes: p.notes, Import_Flag: p.weightFlag, Written_At: now, Equipment_ID: p.equipmentId || '',
-          });
-          stored = { rowRef: { tab: 'Sets', id: setId }, computed: { weightParse: p.weightParse, weightKg: p.weightKg === '' ? null : p.weightKg, weightFlag: p.weightFlag || null, hardSet: hard } };
+          };
+          var provenanceWarnings = [];
+          if ((ctx.columns.Sets || []).indexOf('Feedback_Source') >= 0) setRow.Feedback_Source = p.feedbackSource;
+          else provenanceWarnings.push({ code: 'learning_provenance_column_missing', msg: 'Sets.Feedback_Source fehlt; diese Zeile wird vom Lernen ausgeschlossen.' });
+          if ((ctx.columns.Sets || []).indexOf('Substitution_Reason') >= 0) setRow.Substitution_Reason = p.substitutionReason;
+          else if (p.substitutionOf) provenanceWarnings.push({ code: 'learning_substitution_column_missing', msg: 'Sets.Substitution_Reason fehlt; dieser Tausch wird nicht als Präferenz gelernt.' });
+          add('Sets', setRow);
+          stored = { rowRef: { tab: 'Sets', id: setId }, computed: { weightParse: p.weightParse, weightKg: p.weightKg === '' ? null : p.weightKg, weightFlag: p.weightFlag || null, hardSet: hard,
+            learningExcluded: provenanceWarnings.length > 0 || p.feedbackSource === 'unknown', feedbackSource: p.feedbackSource }, warnings: provenanceWarnings };
         } else if (t === 'session_start') {
           if (sessionIds && sessionIds.has(p.sessionId)) { results.push(dupResult(opId, t, { duplicateOf: 'session_id', sessionId: p.sessionId })); return; }
           if (sessionIds) sessionIds.add(p.sessionId);
-          add('Sessions', {
+          var storedSnapshot = p.planSnapshotId && ctx.learningSnapshots ? ctx.learningSnapshots[p.planSnapshotId] : null;
+          var snapshotCheck = storedSnapshot ? learningCore().verifySnapshot(storedSnapshot, p) : { ok: false, reason: p.planSnapshotId ? 'missing_snapshot' : 'no_plan_snapshot' };
+          var learningSummary = snapshotCheck.ok ? Object.assign({ planSnapshotId: p.planSnapshotId }, storedSnapshot.snapshot, { verified: true }) : { planSnapshotId: p.planSnapshotId, verified: false, reason: snapshotCheck.reason };
+          /** @type {Record<string,any>} */ var sessionRow = {
             Session_ID: p.sessionId, Date: p.date, Week_Start: ctx.schema.rules.weekOf ? ctx.schema.rules.weekOf(p.date) : '', Session_Type: p.sessionType,
             Plan_Item_ID: p.planItemId, Gym_ID: p.gymId, Block_Week: p.blockWeek, Status: 'open', Started_At: now, Time_Budget_Min: p.timeBudgetMin, Op_ID: opId, Rev: 1,
-          });
+          };
+          var snapshotWarnings = [];
+          if ((ctx.columns.Sessions || []).indexOf('Summary_Json') >= 0) sessionRow.Summary_Json = JSON.stringify({ learning: learningSummary });
+          else snapshotWarnings.push({ code: 'learning_snapshot_column_missing', msg: 'Sessions.Summary_Json fehlt; die Dauer-Kalibrierung ist für diese Einheit ausgeschlossen.' });
+          if (p.planSnapshotId && !snapshotCheck.ok) snapshotWarnings.push({ code: 'learning_snapshot_unverified', msg: 'Der Plan-Snapshot konnte nicht serverseitig verifiziert werden; die Dauer-Kalibrierung ist ausgeschlossen.' });
+          sessionRows[p.sessionId] = sessionRow;
+          add('Sessions', sessionRow);
           if (readinessRows) { // the readiness op is queued before the start, so its row cannot carry the Session_ID yet: backfill it here (D174)
             readinessRows.forEach(function (r) {
               if (r.date === p.date && !r.sessionId) {
@@ -320,13 +359,26 @@ var ApiCore = (function () {
               }
             });
           }
-          stored = { rowRef: { tab: 'Sessions', id: p.sessionId } };
+          stored = { rowRef: { tab: 'Sessions', id: p.sessionId }, learningSnapshot: { verified: snapshotCheck.ok, reason: snapshotCheck.reason || '', planSnapshotId: p.planSnapshotId }, warnings: snapshotWarnings };
         } else if (t === 'session_finish' || t === 'session_reopen') {
           if (sessionIds && !sessionIds.has(p.sessionId)) { // unknown session: retryable, never acked, no OpsDedup row (the start may still be queued/in flight)
             results.push({ opId: opId, status: 'failed', err: { code: 'NOT_FOUND', msg: 'Einheit nicht gefunden, ich versuche es nochmal.', retryable: true } });
             return;
           }
-          updates.push({ tab: 'Sessions', keyCol: 'Session_ID', key: p.sessionId, values: t === 'session_reopen' ? { Status: 'open', Ended_At: '' } : { Status: p.status, Ended_At: now, Session_Min: p.sessionMin, Session_RPE: p.sessionRpe } });
+          var priorSession = sessionRows[p.sessionId] || {};
+          /** @type {Record<string,any>} */ var sessionValues = t === 'session_reopen' ? { Status: 'open', Ended_At: '' } : { Status: p.status, Ended_At: now, Session_Min: p.sessionMin, Session_RPE: p.sessionRpe };
+          if (p.context || priorSession.Summary_Json) {
+            var summaryValue = parse(priorSession.Summary_Json || '{}');
+            var summary = summaryValue && typeof summaryValue === 'object' && !Array.isArray(summaryValue) ? summaryValue : {};
+            if (t !== 'session_reopen') {
+              if (p.context) summary.context = p.context;
+              summary.feedback = { durationSource: 'user_entered', rpeSource: 'user_entered' };
+            }
+            sessionValues.Summary_Json = JSON.stringify(summary);
+            sessionValues.Rev = (Number(priorSession.Rev) || 0) + 1;
+            sessionRows[p.sessionId] = Object.assign({}, priorSession, sessionValues);
+          }
+          updates.push({ tab: 'Sessions', keyCol: 'Session_ID', key: p.sessionId, values: sessionValues });
           stored = { rowRef: { tab: 'Sessions', id: p.sessionId } };
         } else if (t === 'outlook_save') {
           // E-10 (D139/D152): upsert OutlookDays by Date (update existing, append new, Rev+1 via OutlookCore.applyToRows) + one

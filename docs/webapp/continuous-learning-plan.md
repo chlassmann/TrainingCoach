@@ -1,8 +1,8 @@
 # Continuous learning and recursive improvement plan
 
-Status: **technically reviewed plan — separate explicit user implementation approval required**. This document does not change a decided rule, activate a parameter, or authorise automatic writes.
+Status: **implementation approved by the user on 2026-12-19; implementation in progress, not deployed**. Default remains `learning_mode=off`; this status does not activate a parameter or authorise autonomous rule writes.
 
-Version: **0.4.1-review-complete (2026-12-19)**. Round 4 resolved R3-1 and R3-2, found no regression in R2-1..R2-8, and reported no remaining blocker, major, or minor finding. The plan is technically cleared for the user's separate implementation decision; neither merge, review, or this status entry is implementation approval.
+Version: **0.5-implementation (2026-12-19)**. Round 4 resolved R3-1 and R3-2, found no regression in R2-1..R2-8, and reported no remaining blocker, major, or minor finding. The user subsequently approved implementation. The concrete code must still pass an independent implementation review against `clhash.v1`, `clboot.v1` and the R2 matrix before delivery; live Apps Script checks remain a separate handoff.
 
 ## 1. Independent review mandate
 
@@ -290,4 +290,4 @@ Likely touch points: new `server/learning_core.js`; focused changes to `review_f
 | Version 0.3-re-review | Round 3 resolved R2-1/2/3/5/6/7; R3-1 major and R3-2 minor remained open. Verdict: implementation must not start. |
 | Version 0.4-re-review-2 | Round 4: R3-1 and R3-2 resolved; no R2 regression and no remaining blocker, major, or minor finding. Technically cleared for a separate user implementation decision. |
 | Revised-plan re-review | **Complete** (round 4, PR comment `7862751301`). |
-| Implementation | **Approval pending**; separate explicit user approval is required. Concrete implementation must also be re-checked against both normative specifications and the R2 matrix. |
+| Implementation | **User approval granted 2026-12-19; code implementation in progress**. Independent code re-review against both normative specifications and the R2 matrix, full project checks, and live user checks are still required before activation. |

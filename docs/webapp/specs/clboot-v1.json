@@ -13,6 +13,8 @@
     "comparability": "changing plan structure or context makes the holdout incomparable and ineligible"
   },
   "metric_definitions": {
+    "computed_metric_quantization": "every computed metric and interval bound is converted with ECMAScript Number.prototype.toFixed(12), then Number(...) before comparisons, activation, or artifact hashing; input measurements are never rounded",
+    "median": "sorted middle value; for an even count, the arithmetic mean of the two middle values, then quantized",
     "signed_residual": "actual_minutes - predicted_minutes",
     "absolute_error": "abs(signed_residual)",
     "mae_baseline": "arithmetic mean of baseline absolute_error over holdout sessions",
@@ -96,9 +98,26 @@
       "p90_worsening"
     ],
     "interval_fields": ["mae_improvement_q10", "mae_improvement_q90", "p90_worsening_q10", "p90_worsening_q90"],
-    "artifact_digest": "SHA-256 over the clhash.v1 canonical bytes of the complete artifact except artifact_digest; the candidate-envelope requirement applies only to candidate identity, not to this artifact"
+    "artifact_digest": "SHA-256 over the clhash.v1 canonical bytes of the complete artifact except artifact_digest; the candidate-envelope requirement applies only to candidate identity, not to this artifact",
+    "empty_rejection_shape": "point_metrics and intervals are empty objects when the corresponding computation was not run; required object fields are never null under clhash.v1"
   },
   "required_golden_cases": [
+    {
+      "id": "positive-activation",
+      "fixture": {
+        "trainingSessionCount": 12,
+        "evidenceRevision": "e",
+        "baselineRevision": "b",
+        "sessionPattern": [0, 1, 2, 3, 1, 0, 2, 1, 3, 0, 1, 2],
+        "sessionConstruction": "For zero-based index i: week=floor(i/2), part=i%2, sessionId='S'+i, weekStart=Friday 2026-01-02 plus week*7 days, actualMinutes=60+((week+part)%3), baselinePredictedMinutes=65, candidatePredictedMinutes=actualMinutes-sessionPattern[i], planStructure='A', eligible=true"
+      },
+      "expected": {
+        "activation": true,
+        "mae_improvement": 2.666666666667,
+        "mae_improvement_q10": 2.333333333333,
+        "artifact_digest": "1fb69b92ea0860e5d0e371f1b0a86b0a634b677ce944dac6eda0992b83c5e5e1"
+      }
+    },
     {"id": "no-effect", "expected": "mae_improvement = 0 and activation = false"},
     {"id": "two-minutes-below-percent", "fixture": "mae_baseline = 30 and mae_candidate = 28", "expected": "point improvement = 2 but pct < 0.10 and activation = false"},
     {"id": "ten-percent-boundary", "fixture": "mae_baseline = 20 and mae_candidate = 18", "expected": "point improvement = 2 and pct = 0.10; all remaining gates and the exact artifact digest are evaluated"},

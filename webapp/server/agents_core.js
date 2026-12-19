@@ -754,6 +754,10 @@ var AgentsCore = (function () {
     if (job.Type === 'log_parse') return /** @type {any} */ (extApi('LogparseCore', './logparse_core.js')).executeJob(job, Object.assign({}, env.logparse, { llmCall: env.llmCall, findProposalByJob: env.findProposalByJob, appendProposal: env.appendProposal, nowIso: env.nowIso, proposalRow: proposalRow, validateSchema: validateSchema }), PERMANENT); // MIG-42 AG-08
     if (job.Type === 'post_review') return executePostReview(job, env); // E-7 D133/D134
     if (job.Type === 'session_assess') return executeSessionAssess(job, env); // AG-12: short verdict for a session edit (swap/add/delete), rule-based fallback
+    if (job.Type === 'learning_review') {
+      if (typeof env.learningReview !== 'function') return fail('NOT_CONFIGURED', 'Learning-Review-Umgebung fehlt.');
+      return env.learningReview(job);
+    }
     if (job.Type !== 'daily_plan' && job.Type !== 'horizon_update' && job.Type !== 'weekly_review') return fail('NOT_IMPLEMENTED', 'Job-Typ ' + job.Type + ' ist in MIG-41 nicht vorgesehen.');
     /** D151: alias proposals are once-only by Proposal_ID, so (re-)appending them here is idempotent on every retry. */
     var ensureAliases = function (/** @type {any} */ planRow, /** @type {any} */ map) {

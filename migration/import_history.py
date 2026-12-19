@@ -48,7 +48,8 @@ CONFIG_SEED = [
     ("plan.lower_muscles", '["Quads","Hamstrings","Glutes","Calves","Adductors","Abductors"]', "json", "Muskelgruppen mit Region 'lower' (Plan-Label regionOf in PlanCore); fehlt/leer = CONFIG_MISSING, kein Code-Default"),
     ("safety_keywords", '{"stems_substring":["schmerz","stechend"],"stems_boundary":["zieh","brenn","kribbel","taub"],"phrases":["schmerzen in der brust"]}',
      "json", "Safety-Gate Keywords (JSON; rules/safetyGate.js keywordHit); Ausgangsliste, vom User pruefen/ergaenzen"),
-    ("time_estimate_calibration", "{}", "json", "Zeit-Kalibrierung (D70: derzeit ignoriert)"),
+    ("time_estimate_calibration", "{}", "json", "Zeit-Kalibrierung (D70/D189: nur freigeschaltete Learning-Experimente wirken zur Laufzeit)"),
+    ("learning_mode", "off", "text", "Kontinuierliches Lernen: off|shadow|active (D189); Standard off, aktive Overrides nur nach Proposal-Freigabe"),
 ]
 
 CYCLE_SEED = [

@@ -193,7 +193,8 @@ function ApiDev_setRow_(r, gymOf, fmt) {
     Equipment_ID: String(r.Equipment_ID || ''), New_Device: Api_isTrue_(r.New_Device),
     Supersedes_ID: r.Supersedes_ID === '' || r.Supersedes_ID == null ? undefined : String(r.Supersedes_ID),
     Status: String(r.Status || ''), Role: String(r.Role || ''), Weight_Raw: String(r.Weight_Raw || ''),
-    Weight_Kg: r.Weight_Kg === '' || r.Weight_Kg == null ? null : Number(r.Weight_Kg), Reps: r.Reps, RIR: r.RIR === '' || r.RIR == null ? null : Number(r.RIR)
+    Weight_Kg: r.Weight_Kg === '' || r.Weight_Kg == null ? null : Number(r.Weight_Kg), Reps: r.Reps, RIR: r.RIR === '' || r.RIR == null ? null : Number(r.RIR),
+    Deviation: Api_isTrue_(r.Deviation), Feedback_Source: String(r.Feedback_Source || 'unknown'), Substitution_Reason: String(r.Substitution_Reason || 'unknown')
   };
 }
 

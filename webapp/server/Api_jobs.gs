@@ -161,7 +161,7 @@ function ApiJobs_loadRaw_(ss, p) {
   var ki = ct.header.indexOf('Key'), vi2 = ct.header.indexOf('Value');
   if (ki >= 0 && vi2 >= 0) ct.rows.forEach(function (r) { cycle[String(r[ki])] = r[vi2]; });
   var gate = AgentsCore.parseGate(cycle.Gate_State); // fails CLOSED: a missing/garbled Gate_State is mode 'unknown' and blocks the planner (D7)
-  var pin = ApiPlan_readPlanInputs_(ss, fmt, ['templates', 'exercises', 'exerciseMuscle', 'gyms']); // exactly the tabs this loader read before (no GymEquipment)
+  var pin = ApiPlan_readPlanInputs_(ss, fmt, ['templates', 'exercises', 'exerciseMuscle', 'gyms', 'horizon']); // exactly the tabs this loader read before (no GymEquipment), plus horizon for gated learning overrides
   var gyms = pin.gyms;
   var gym = null;
   gyms.forEach(function (g) { if (String(g.Gym_ID) === String(p.gymId || '')) gym = g; });
@@ -190,7 +190,7 @@ function ApiJobs_loadRaw_(ss, p) {
   return {
     raw: {
       date: p.date, params: ruleParams, prefs: objs(opt('Preferences', 200)), exercises: pin.exercises, muscles: pin.exerciseMuscle,
-      gym: gym, gymId: p.gymId, sessionType: p.sessionType, templates: templates, weekVolume: weekVolume, coreGroups: coreGroups, readiness: p.readiness,
+      gym: gym, gymId: p.gymId, sessionType: p.sessionType, templates: templates, horizon: pin.horizon, weekVolume: weekVolume, coreGroups: coreGroups, readiness: p.readiness,
       timeBudgetMin: effBudget, gate: gate, deload: p.deload === true, revisionFindings: findings,
       evidenceCandidates: pack ? pack.candidates : [], evidencePack: pack
     },
@@ -201,6 +201,16 @@ function ApiJobs_loadRaw_(ss, p) {
 /** D184: the shipped evidence pack (REPORT_DATA global of report_data.gs) for the proposal retry path, where no planner input is loaded. Null when the bundle copy is missing. */
 function ApiJobs_loadEvidencePack_() {
   return (typeof REPORT_DATA !== 'undefined' && REPORT_DATA && Array.isArray(REPORT_DATA.candidates)) ? REPORT_DATA : null;
+}
+
+/** Applies the same central learning gate to job and LLM-revision inputs. */
+function ApiJobs_learningRaw_(ss, raw, date) {
+  if (typeof ApiLearning_runtime_ !== 'function') return raw;
+  var applied = ApiLearning_runtime_(ss, raw, raw.params || {}, date);
+  var out = applied.input || raw;
+  out.params = applied.params || raw.params || {};
+  out.learningContext = applied.context || null;
+  return out;
 }
 
 /** AgentsCore input for daily_plan / horizon_update (the job type decides the scope). */
@@ -218,7 +228,7 @@ function ApiJobs_loadInput_(ss, p, type) {
       days = OutlookCore.applyToDays(days, outRows).days;
     }
     r.raw.days = days;
-    return AgentsCore.assembleHorizonInput(r.raw);
+    return AgentsCore.assembleHorizonInput(ApiJobs_learningRaw_(ss, r.raw, p.date));
   }
   if (p.revisionOf) { // D164 prompt adjust: the planner gets the draft it revises as an explicit finding (otherwise it re-plans from the horizon)
     var src = null;
@@ -231,7 +241,7 @@ function ApiJobs_loadInput_(ss, p, type) {
       r.raw.revisionFindings = (r.raw.revisionFindings || []).concat([{ rule: 'Aktueller-Entwurf', fix: ('Beibehalten, soweit die Anweisung nichts anderes verlangt: ' + draft).slice(0, 600) }]);
     }
   }
-  return AgentsCore.assembleDailyInput(r.raw);
+  return AgentsCore.assembleDailyInput(ApiJobs_learningRaw_(ss, r.raw, p.date));
 }
 
 /**
@@ -298,6 +308,7 @@ function ApiJobs_io_(ss) {
     },
     nowIso: function () { return new Date().toISOString(); },
     loadPostReviewInput: function (params) { return ApiJobs_loadPostReviewInput_(ss, params); }, // E-7
+    learningReview: function (job) { return ApiLearning_runJob_(ss, job); },
     listPendingReviewFindings: function () {
       return ApiJobs_readTable_(Api_sheet_(ss, 'Proposals'), API_JOBS_PROPOSAL_WINDOW_ROWS).rows.filter(function (r) {
         return String(r.Kind) === 'review_finding' && (String(r.Status) === 'pending' || String(r.Status) === 'deferred');
@@ -354,7 +365,9 @@ function ApiJobs_afterFinish_(sessionIds, knownDates) {
     var t = null;
     var today = ApiJobs_todayIso_();
     var ss = Api_ss_();
-    var reviewEnabled = ApiJobs_configValue_(ss, 'post_review_enabled') === 'TRUE'; // one Config read for the whole batch, not per session
+    var configValues = ApiJobs_configValues_(ss, ['post_review_enabled', 'learning_mode']);
+    var reviewEnabled = configValues.post_review_enabled === 'TRUE'; // one Config read for the whole batch, not per session
+    var learningMode = String(configValues.learning_mode || '').toLowerCase(), learningSessions = null;
     sessionIds.forEach(function (id) {
       var date = dates[id] || '';
       if (!date) {
@@ -377,6 +390,14 @@ function ApiJobs_afterFinish_(sessionIds, knownDates) {
           if (!pr.ok) Api_log_('WARN', 'post_review', 'enqueue failed ' + pr.code, { sessionId: id });
         }
       }
+      if ((learningMode === 'shadow' || learningMode === 'active') && typeof ApiLearning_enqueueReview_ === 'function') {
+        if (!learningSessions) learningSessions = ApiJobs_readTable_(Api_sheet_(ss, 'Sessions'), API_SESSIONS_WINDOW_ROWS).rows;
+        var learningRow = null;
+        learningSessions.forEach(function (row) { if (String(row.Session_ID) === String(id)) learningRow = row; });
+        var learningRev = learningRow ? Number(learningRow.Rev) || 1 : 1;
+        var lr = ApiLearning_enqueueReview_(ss, 'learning-session-' + id + '-' + learningRev, { sessionId: id });
+        if (!lr.ok && !lr.skipped) Api_log_('WARN', 'learning_review', 'enqueue after finish failed ' + lr.code, { sessionId: id });
+      }
     });
   } catch (e) { Api_log_('ERROR', 'fl08', 'afterFinish failed: ' + String(e).slice(0, 120), {}); }
 }
@@ -387,6 +408,17 @@ function ApiJobs_configValue_(ss, key) {
   var ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value');
   var out = '';
   t.rows.forEach(function (r) { if (String(r[ki]).trim() === key) out = String(r[vi]).trim().toUpperCase(); });
+  return out;
+}
+
+/** One Config tail read for several keys. @param {any} ss @param {string[]} keys @returns {Record<string,string>} */
+function ApiJobs_configValues_(ss, keys) {
+  var t = Api_readTail_(Api_sheet_(ss, 'Config'), 200), ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value'), out = {};
+  keys.forEach(function (key) { out[key] = ''; });
+  t.rows.forEach(function (row) {
+    var key = String(row[ki] || '').trim();
+    if (Object.prototype.hasOwnProperty.call(out, key)) out[key] = String(row[vi] == null ? '' : row[vi]).trim().toUpperCase();
+  });
   return out;
 }
 

@@ -22,6 +22,7 @@ var SettingsCore = (function () {
     research_day: { type: 'int', label: 'Recherche am Monatstag', min: 1, max: 31 },
     plan_check_scopes: { type: 'json', label: 'Plan-Prüfung (Umfang)', scopes: ['consistency', 'sense', 'rule_conformity'] },
     post_review_enabled: { type: 'bool', label: 'Nach-Einheit-Review' },
+    learning_mode: { type: 'text', label: 'Kontinuierliches Lernen', values: ['off', 'shadow', 'active'] },
     post_review_notify: { type: 'text', label: 'Review-Benachrichtigung', values: ['banner', 'banner+mail'] }, // E-7 D141 (cell stores text, validated against values)
     loadcheck_llm: { type: 'bool', label: 'Last-Check mit Erklärung (Warum?-Tap, AG-01)' }, // D154: user enabled the optional LLM explanation 27.11.2026
     review_reminder: { type: 'bool', label: 'Wochenreview-Erinnerung' }

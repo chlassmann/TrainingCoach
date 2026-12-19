@@ -1037,7 +1037,7 @@ test('D179 Api_plan.gs exposes api_weekPlan for the Woche popup (guarded, per-da
   const src = require('fs').readFileSync(require('path').join(__dirname, '../server/Api_plan.gs'), 'utf8');
   assert.ok(/function api_weekPlan\(params, clientVersion\)/.test(src) && /guard\(function \(\)/.test(src), 'public guarded endpoint');
   assert.ok(/function ApiPlan_weekPlan_\(ss, date\)/.test(src) && /PlanCore\.planWeek\(b\.input, b\.params\)/.test(src), 'week-level warnings from planWeek');
-  assert.ok(/PlanCore\.planDay\(Object\.assign\(\{\}, b\.input/.test(src) && /ApiPlan_summarizeExercises_/.test(src), 'per-day plan + compact exercise list');
+  assert.ok(/PlanCore\.planDay\(dayInput/.test(src) && /PlanCore\.planDay\(Object\.assign\(\{\}, dayInput, \{ accepted: autoAccept \}\)/.test(src) && /ApiPlan_summarizeExercises_/.test(src), 'per-day plan + compact exercise list');
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

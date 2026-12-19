@@ -6,7 +6,7 @@
  * Global `JobsCore` (build.mjs ships server/*_core.js as JobsCore.gs).
  */
 var JobsCore = (function () {
-  var TYPES = ['daily_plan', 'horizon_update', 'plan_review', 'weekly_review', 'research_run', 'exercise_mapping', 'log_parse', 'nightly_explain', 'backup_export', 'eval_run', 'screenshot_extract', 'post_review', 'session_assess']; // post_review: E-7, server-enqueued only (ApiJobs_afterFinish_); session_assess: AG-12, client-enqueued from the runner
+  var TYPES = ['daily_plan', 'horizon_update', 'plan_review', 'weekly_review', 'research_run', 'exercise_mapping', 'log_parse', 'nightly_explain', 'backup_export', 'eval_run', 'screenshot_extract', 'post_review', 'session_assess', 'learning_review']; // post_review: E-7, server-enqueued only (ApiJobs_afterFinish_); session_assess: AG-12, client-enqueued from the runner
   var LEASE_MS = 5 * 60 * 1000;   // longer than one job step (a call is <= 50 s; steps < 4 min, 05 3.5)
   var MAX_ATTEMPTS = 3;           // 05 3.5: job-level retry up to 3 attempts
 

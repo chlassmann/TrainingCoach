@@ -22,6 +22,12 @@ var ProposalCore = (function () {
 
   /** Formula guard: single copy in ApiCore.safeText (global in Apps Script, required in Node). @param {any} v @param {number} max @returns {string} */
   function safeText(v, max) { var g = /** @type {any} */ (globalThis); var core = g.ApiCore || /** @type {any} */ (require)('./api_core.js'); return core.safeText(v, max); }
+  /** @returns {any} */
+  function learningCore() { var g = /** @type {any} */ (globalThis); return g.LearningCore || require('./learning_core.js'); }
+  /** @returns {any} */
+  function learningEval() { var g = /** @type {any} */ (globalThis); return g.LearningEvalCore || require('./learning_eval_core.js'); }
+  /** @returns {any} */
+  function learningHash() { var g = /** @type {any} */ (globalThis); return g.LearningHashCore || require('./learning_hash_core.js'); }
   /** @param {string} code @param {string} msg */
   function err(code, msg) { return { err: { code: code, msg: msg } }; }
   /** Same truthy rule as the rest of the codebase (plan_core/agents_core/llm_core/Api_isTrue_): bool cells arrive as boolean, CSV seeds as 'TRUE'. @param {any} v */
@@ -155,6 +161,102 @@ var ProposalCore = (function () {
     return { writes: writes, changes: changes };
   }
 
+  /** @param {any} ctx @returns {Record<string,any[]>} */
+  function learningTables(ctx) {
+    return ctx.tables || { Exercises: ctx.exercises || [], ExerciseMuscle: ctx.exerciseMuscle || [], Preferences: ctx.preferences || [], HorizonTargets: ctx.horizonTargets || [],
+      RuleParams: ctx.ruleParams || [], Sessions: ctx.sessions || [], Sets: ctx.sets || [], Readiness: ctx.readiness || [], Proposals: ctx.proposals || [], EvidenceLog: ctx.evidenceLog || [],
+      LearningExperiments: ctx.learningExperiments || [], SafetyEvents: ctx.safetyEvents || [], PlanSessions: ctx.planSessions || [], Principles: ctx.principles || [], GymEquipment: ctx.gymEquipment || [] };
+  }
+
+  /** @param {any} experiment @param {any} ctx @returns {{ok:boolean,reason?:string,change?:any}} */
+  function validateLearningChange(experiment, ctx) {
+    var change = experiment && experiment.change;
+    if (!change || typeof change !== 'object') return { ok: false, reason: 'change_missing' };
+    var type = String(change.type || '');
+    if (type === 'duration_calibration') {
+      var minutes = Number(change.minutes), estimates = experiment.baseline && experiment.baseline.baselineEstimatedMinutes;
+      if (!Array.isArray(estimates)) estimates = [estimates];
+      if (!Number.isFinite(minutes) || minutes === 0 || Math.abs(minutes) > 10 || !estimates.length || estimates.some(function (/** @type {any} */ value) { return !Number.isFinite(Number(value)) || Number(value) <= 0 || Math.abs(minutes) > Math.abs(Number(value)) * 0.2 + 1e-9; })) return { ok: false, reason: 'duration_clamp' };
+      return { ok: true, change: { type: type, minutes: minutes } };
+    }
+    if (type === 'volume_adjust') {
+      var delta = Number(change.delta), horizon = ctx.horizonTargets || [];
+      if ((delta !== 1 && delta !== -1) || !isIsoDate(change.weekStart) || !isFriday(change.weekStart) || SESSION_TYPES.indexOf(String(change.sessionType)) < 0) return { ok: false, reason: 'volume_shape' };
+      if ((ctx.validMuscles || []).length && ctx.validMuscles.indexOf(String(change.muscle)) < 0) return { ok: false, reason: 'volume_muscle' };
+      /** @type {any} */ var current = null;
+      horizon.forEach(function (/** @type {any} */ row) { if (String(row.Week_Start) === String(change.weekStart) && String(row.Session_Type) === String(change.sessionType) && String(row.Muscle) === String(change.muscle)) current = row; });
+      if (!current || !Number.isFinite(Number(current.Target_Sets))) return { ok: false, reason: 'volume_baseline_missing' };
+      var target = Number(current.Target_Sets) + delta, params = ctx.params || {};
+      var sessionCap = typeof params.session_cap === 'number' ? params.session_cap : DEFAULT_SESSION_CAP, weekMax = typeof params.week_max === 'number' ? params.week_max : DEFAULT_WEEK_MAX;
+      var weekSum = delta;
+      horizon.forEach(function (/** @type {any} */ row) { if (String(row.Week_Start) === String(change.weekStart) && String(row.Muscle) === String(change.muscle)) weekSum += Number(row.Target_Sets) || 0; });
+      var muscleCap = ctx.caps && typeof ctx.caps[String(change.muscle)] === 'number' ? ctx.caps[String(change.muscle)] : weekMax;
+      if (target < 0 || target > sessionCap || weekSum > Math.min(weekMax, muscleCap)) return { ok: false, reason: 'volume_cap' };
+      if (typeof params.week_min === 'number' && weekSum < params.week_min) return { ok: false, reason: 'volume_corridor' };
+      return { ok: true, change: { type: type, weekStart: String(change.weekStart), sessionType: String(change.sessionType), muscle: String(change.muscle), delta: delta, validated: true } };
+    }
+    if (type === 'substitution_preference') {
+      var idPattern = /^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u;
+      if (change.validated !== true || !idPattern.test(String(change.plannedExerciseId || '')) || !idPattern.test(String(change.alternativeExerciseId || '')) || change.plannedExerciseId === change.alternativeExerciseId) return { ok: false, reason: 'substitution_shape' };
+      var revisionsNow = ctx.learningRevisions || learningCore().revisions(learningTables(ctx));
+      var compatible = learningCore().compatibility({ tables: learningTables(ctx), revisions: revisionsNow, availableExerciseIds: ctx.availableExerciseIds || [] }, String(change.plannedExerciseId), String(change.alternativeExerciseId), String(change.gymId || ''));
+      if (!compatible.ok || String(change.planRevision) !== String(revisionsNow.planRevision) || JSON.stringify(change.directMuscles || []) !== JSON.stringify(compatible.directMuscles || []) || String(change.movementPattern || '') !== String(compatible.movementPattern || '')) return { ok: false, reason: String(compatible.reason || 'substitution_stale') };
+      return { ok: true, change: Object.assign({}, change, { validated: true, directMuscles: compatible.directMuscles, movementPattern: compatible.movementPattern, planRevision: revisionsNow.planRevision }) };
+    }
+    return { ok: false, reason: 'change_allowlist' };
+  }
+
+  /** @param {any} sc @param {any} ctx @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}} */
+  function applyLearningExperiment(sc, ctx, req, proposalId) {
+    if (String(ctx.learningMode || 'off') !== 'active') return err('LEARNING_MODE', 'Lern-Experimente sind derzeit nicht aktiv. Bitte zuerst in den Einstellungen den aktiven Modus wählen.');
+    if (ctx.learningSafetyActive === false) return err('SAFETY_STOP', 'Das Lern-System ist wegen eines Safety-Ereignisses pausiert.');
+    var experiment = sc && sc.experiment;
+    if (!experiment || !experiment.candidateEnvelope || !experiment.candidateId || !experiment.baseline || !experiment.baseline.sourceRows) return err('VALIDATION', 'Learning-Experiment unvollständig.');
+    /** @type {string} */ var candidateId;
+    try { candidateId = learningHash().candidateId(experiment.candidateEnvelope); } catch { return err('VALIDATION', 'Learning-Kandidat ist nicht kanonisch.'); }
+    if (candidateId !== String(experiment.candidateId)) return err('VALIDATION', 'Learning-Kandidaten-Hash stimmt nicht mit dem Inhalt überein.');
+    /** @type {string} */ var changeDigest, signalDigest;
+    try {
+      changeDigest = learningHash().hashCanonical(JSON.stringify(learningCore().decimalStrings(experiment.change)));
+      signalDigest = learningHash().hashCanonical(JSON.stringify(experiment.candidateEnvelope.signal && experiment.candidateEnvelope.signal.change));
+    } catch { return err('VALIDATION', 'Learning-Änderung ist nicht kanonisch.'); }
+    if (changeDigest !== signalDigest) return err('VALIDATION', 'Learning-Änderung und signierter Kandidateninhalt passen nicht zusammen.');
+    var tables = learningTables(ctx), revisionsNow = ctx.learningRevisions || learningCore().revisions(tables);
+    if (String(experiment.evidenceRevision) !== String(revisionsNow.evidenceRevision) || String(experiment.planRevision) !== String(revisionsNow.planRevision)) return err('STALE_REV', 'Evidenz oder Plan wurde geändert; bitte einen neuen Learning-Vorschlag prüfen.');
+    var currentBaseline = learningCore().currentBaselineRevision({ Baseline_Json: JSON.stringify(experiment.baseline), Baseline_Revision: experiment.baselineRevision }, tables);
+    if (String(experiment.baselineRevision) !== currentBaseline) return err('STALE_REV', 'Die Trainingsdaten der Baseline wurden korrigiert; bitte einen neuen Learning-Vorschlag prüfen.');
+    var validated = validateLearningChange(experiment, ctx);
+    if (!validated.ok) return err('VALIDATION', 'Learning-Änderung abgelehnt: ' + String(validated.reason));
+    var initialOutcome = experiment.initialOutcome || {};
+    if (String(experiment.ruleId || '') === 'CL-03') {
+      var artifact = initialOutcome.duration_evaluation, unsigned = artifact && typeof artifact === 'object' ? Object.assign({}, artifact) : null;
+      if (!unsigned || unsigned.spec_version !== 'clboot.v1' || !unsigned.artifact_digest) return err('VALIDATION', 'Duration-Artefakt fehlt.');
+      delete unsigned.artifact_digest;
+      /** @type {string} */ var artifactDigest;
+      try { artifactDigest = learningHash().hashCanonical(JSON.stringify(unsigned)); } catch { return err('VALIDATION', 'Duration-Artefakt ist nicht kanonisch.'); }
+      if (artifactDigest !== String(artifact.artifact_digest) || String(experiment.candidateEnvelope.signal && experiment.candidateEnvelope.signal.holdoutArtifactDigest || '') !== artifactDigest) return err('VALIDATION', 'Duration-Artefakt und Kandidaten-Hash passen nicht zusammen.');
+    } else if (Object.keys(initialOutcome).length) return err('VALIDATION', 'Unerwartetes Initial-Outcome.');
+    var until = Date.parse(String(experiment.evaluateUntil)), after = Date.parse(String(experiment.evaluateAfter || req.nowIso)), now = Date.parse(req.nowIso);
+    var minOutcomes = Number(experiment.minOutcomes);
+    if (!isFinite(until) || !isFinite(after) || until <= now || after > until || !Number.isInteger(minOutcomes) || minOutcomes < 1 || minOutcomes > 100) return err('VALIDATION', 'Auswertungsfenster oder Mindest-Outcomes ungültig.');
+    if (JSON.stringify(experiment.candidateEnvelope).length > 45000 || JSON.stringify(experiment.baseline).length > 45000 || JSON.stringify(validated.change).length > 45000) return err('VALIDATION', 'Learning-Baseline überschreitet das Zellenlimit.');
+    var rows = (ctx.learningExperiments || []).filter(function (/** @type {any} */ row) { return String(row.Proposal_ID) !== proposalId; }).map(function (/** @type {any} */ row) {
+      return Object.assign({}, row, { __currentBaselineRevision: learningCore().currentBaselineRevision(row, tables) });
+    });
+    var scheduler = learningEval().checkAcceptance({ scopeKey: String(experiment.scopeKey || ''), evidenceRevision: revisionsNow.evidenceRevision, baselineRevision: currentBaseline,
+      planRevision: revisionsNow.planRevision, direction: String(experiment.direction || ''), cleanExposuresRequired: Number(experiment.cleanExposuresRequired || 1) },
+    { rows: rows, nowIso: req.nowIso, evidenceRevision: revisionsNow.evidenceRevision, baselineRevision: currentBaseline, planRevision: revisionsNow.planRevision, cleanSessions: ctx.cleanSessions || [] });
+    if (!scheduler.ok) return err('LEARNING_SCHEDULER', 'Learning-Scheduler: ' + String(scheduler.reason || 'conflict') + '. Bitte warten oder den aktiven Versuch zuerst auswerten.');
+    var id = 'LE_' + candidateId.slice(0, 48);
+    var created = { Experiment_ID: id, Rule_ID: String(experiment.ruleId || ''), Rule_Version: Number(experiment.ruleVersion || 1), Scope_Key: safeText(experiment.scopeKey, 200), Proposal_ID: proposalId,
+      Status: 'active', Baseline_Json: JSON.stringify(experiment.baseline), Baseline_Revision: currentBaseline, Evidence_Revision: String(revisionsNow.evidenceRevision), Plan_Revision: String(revisionsNow.planRevision),
+      Hash_Version: 'clhash.v1', Change_Json: JSON.stringify(validated.change), Activated_At: req.nowIso, Evaluate_After: String(experiment.evaluateAfter || req.nowIso), Evaluate_Until: String(experiment.evaluateUntil),
+      Min_Outcomes: minOutcomes, Outcome_Json: JSON.stringify(initialOutcome), Invalidated_At: '', Invalidation_Reason: '', Supersedes_ID: String(experiment.supersedesId || ''), Created_At: req.nowIso, Rev: 1 };
+    if (!created.Rule_ID || !created.Scope_Key) return err('VALIDATION', 'Rule_ID oder Scope_Key fehlt.');
+    if (JSON.stringify(created).length > 45000) return err('VALIDATION', 'Learning-Experiment überschreitet das Zellenlimit.');
+    return { writes: [{ tab: 'LearningExperiments', mode: 'append', row: created }], changes: [change(ctx, req, proposalId, 'learning_experiment', id, 'create', null, created)] };
+  }
+
   /** @param {any} payload @param {any} ctx @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}} */
   function applyFinding(payload, ctx, req, proposalId) {
     var sc = payload && payload.suggested_change;
@@ -166,6 +268,7 @@ var ProposalCore = (function () {
     if (t === 'horizon_adjust' && !(Array.isArray(sc.changes) && sc.changes.length > 0)) return { writes: [], changes: [] };
     if (t === 'horizon_adjust') return applyHorizon(sc.changes, ctx, req, proposalId);
     if (t === 'preference') return applyPreference(normalizeStoredRule_(sc.rule, String(sc.detail || '')), ctx, req, proposalId);
+    if (t === 'learning_experiment') return applyLearningExperiment(sc, ctx, req, proposalId);
     return err('VALIDATION', 'Unbekannte Änderungsart im Befund.');
   }
 
@@ -296,6 +399,7 @@ var ProposalCore = (function () {
       else if (c.Entity === 'preference') out.push({ tab: 'Preferences', mode: String(c.Action) === 'create' ? 'append' : 'update', keyCol: 'Rule_ID', row: r });
       else if (c.Entity === 'exercise') out.push({ tab: 'Exercises', mode: String(c.Action) === 'create' ? 'append' : 'update', keyCol: 'Exercise_ID', row: r });
       else if (c.Entity === 'exercise_alias') out.push({ tab: 'ExerciseAlias', mode: 'append', row: r });
+      else if (c.Entity === 'learning_experiment') out.push({ tab: 'LearningExperiments', mode: 'append', keyCol: 'Experiment_ID|Rev', row: r });
       else if (c.Entity === 'plan' && r && Array.isArray(r.rows)) r.rows.forEach(function (/** @type {any} */ pr) { out.push({ tab: 'PlanSessions', mode: 'append', row: pr }); });
     });
     return out;
@@ -333,7 +437,8 @@ var ProposalCore = (function () {
       var id = String(row.Proposal_ID);
       prior = (ctx.changeLog || []).filter(function (/** @type {any} */ r) { return String(r.Proposal_ID) === id && String(r.Source) === 'proposal'; });
       /** @type {any} */ var plan;
-      if (prior.length) plan = { writes: replayWrites(prior), changes: [] };
+      var learningRetry = kind === 'review_finding' && payload && payload.suggested_change && String(payload.suggested_change.kind || payload.suggested_change.type) === 'learning_experiment';
+      if (prior.length && !learningRetry) plan = { writes: replayWrites(prior), changes: [] };
       else if (kind === 'preference') plan = applyPreference(normalizeStoredRule_(payload.rule, String(payload.after || row.Summary_DE || '')), ctx, req, id);
       else if (kind === 'review_finding') plan = applyFinding(payload, ctx, req, id);
       else if (kind === 'horizon' && payload && Array.isArray(payload.changes)) plan = applyHorizon(payload.changes, ctx, req, id);
@@ -371,7 +476,7 @@ var ProposalCore = (function () {
     return ['decline'];
   }
 
-  return { KINDS: KINDS, STATUSES: STATUSES, SESSION_TYPES: SESSION_TYPES, PREF_ENUMS: PREF_ENUMS, decide: decide, decisionsFor: decisionsFor, applyExerciseAlias: applyExerciseAlias, applyRuleParam: applyRuleParam };
+  return { KINDS: KINDS, STATUSES: STATUSES, SESSION_TYPES: SESSION_TYPES, PREF_ENUMS: PREF_ENUMS, decide: decide, decisionsFor: decisionsFor, applyExerciseAlias: applyExerciseAlias, applyRuleParam: applyRuleParam, applyLearningExperiment: applyLearningExperiment, validateLearningChange: validateLearningChange };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = ProposalCore;
