@@ -10,6 +10,7 @@ const LearningCore = require('../server/learning_core.js');
 const LearningEvalCore = require('../server/learning_eval_core.js');
 const LearningHashCore = require('../server/learning_hash_core.js');
 const ProposalCore = require('../server/proposal_core.js');
+const { planContent } = require('../rules/planContent.js');
 
 const TABS = JSON.parse(fs.readFileSync(path.join(__dirname, '../schema/tabs.json'), 'utf8')).tabs;
 const NOW = '2026-03-01T12:00:00.000Z';
@@ -131,14 +132,31 @@ function experiment(h, change, overrides) {
   const revisions = h.call('ApiLearning_revisions_(ApiLearning_readTables_(ss))');
   const sourceRows = { Sessions: ['S1'], Sets: ['SET1'] };
   const baseline = { sourceRows, baselineEstimatedMinutes: [60] };
+  const baselineRevision = LearningCore.revisionOfManifest(sourceRows, tables);
+  const changeValue = change || { type: 'duration_calibration', minutes: 3 };
+  const ruleId = changeValue.type === 'volume_adjust' ? 'CL-04' : changeValue.type === 'substitution_preference' ? 'CL-02' : 'CL-03';
+  const artifact = /** @type {any} */ ({ spec_version: 'clboot.v1', activation: true, rejection_reasons: [], evidence_revision: revisions.evidenceRevision, baseline_revision: baselineRevision });
+  artifact.artifact_digest = LearningHashCore.hashCanonical(JSON.stringify(artifact));
   return Object.assign({
-    Experiment_ID: 'LE1', Rule_ID: 'CL-03', Rule_Version: 1, Scope_Key: 'duration|test', Proposal_ID: 'PR_LE1', Status: 'active',
-    Baseline_Json: JSON.stringify(baseline), Baseline_Revision: LearningCore.revisionOfManifest(sourceRows, tables),
+    Experiment_ID: 'LE1', Rule_ID: ruleId, Rule_Version: 1, Scope_Key: 'duration|test', Proposal_ID: 'PR_LE1', Status: 'active',
+    Baseline_Json: JSON.stringify(baseline), Baseline_Revision: baselineRevision,
     Evidence_Revision: revisions.evidenceRevision, Plan_Revision: revisions.planRevision, Hash_Version: 'clhash.v1',
-    Change_Json: JSON.stringify(change || { type: 'duration_calibration', minutes: 3 }),
+    Change_Json: JSON.stringify(changeValue),
     Activated_At: '2026-01-01T00:00:00.000Z', Evaluate_After: '2026-01-01T00:00:00.000Z', Evaluate_Until: '2026-04-01T00:00:00.000Z',
-    Min_Outcomes: 3, Outcome_Json: '', Invalidated_At: '', Invalidation_Reason: '', Supersedes_ID: '', Created_At: '2026-01-01T00:00:00.000Z', Rev: 1
+    Min_Outcomes: 3, Outcome_Json: ruleId === 'CL-03' ? JSON.stringify({ duration_evaluation: artifact }) : '', Invalidated_At: '', Invalidation_Reason: '', Supersedes_ID: '', Created_At: '2026-01-01T00:00:00.000Z', Rev: 1
   }, overrides || {});
+}
+
+/** @param {any} h @returns {any} */
+function snapshotFixture(h) {
+  const previous = h.call('ApiLearning_context_(ss, new Date().toISOString())');
+  const built = { input: { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, exerciseMuscle: [], templates: [], horizon: [] }, gymId: 'G1', budget: 60, learningApplied: previous.overrides };
+  const result = { plan: { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, exercises: [] }, source: 'template', gymId: 'G1', timeBudgetMin: 60, estMin: 63, baselineEstMin: 60, proposals: [], warnings: [] };
+  h.c.TEST_BUILT = built;
+  h.c.TEST_PARAMS = { 'est.overhead.min': 8 };
+  h.c.TEST_RESULT = result;
+  h.c.TEST_PREVIOUS = { mode: previous.mode, key: previous.key };
+  return { previous, built, result };
 }
 
 {
@@ -243,6 +261,21 @@ function experiment(h, change, overrides) {
 }
 
 {
+  const off = harness('off');
+  assert.strictEqual(off.call('ApiLearning_cacheValid_({ learningContextKey: "off" }, { mode: "off", key: "off" })'), true);
+  assert.strictEqual(off.call('ApiLearning_cacheValid_({ learningContextKey: "active" }, { mode: "off", key: "off" })'), false, 'off never accepts an active cached plan');
+  assert.strictEqual(off.call('ApiLearning_cacheValid_({}, { mode: "off", key: "off" })'), false, 'unknown cache provenance fails closed');
+  assert.strictEqual(off.call('ApiLearning_snapshotContext_(ss, "' + NOW + '")').key, 'off');
+  const active = harness('active');
+  const before = active.call('ApiLearning_snapshotContext_(ss, "' + NOW + '")');
+  assert.strictEqual(active.call('ApiLearning_cacheValid_({ learningContextKey: "' + before.key + '" }, { mode: "active", key: "' + before.key + '" })'), true);
+  active.seed('SafetyEvents', [{ Event_ID: 'SE_CACHE', Type: 'event', Date: '2026-02-28', Session_ID: 'S1' }]);
+  const after = active.call('ApiLearning_snapshotContext_(ss, "' + NOW + '")');
+  assert.notStrictEqual(after.key, before.key);
+  assert.strictEqual(active.call('ApiLearning_cacheValid_({ learningContextKey: "' + before.key + '" }, { mode: "active", key: "' + after.key + '" })'), false);
+}
+
+{
   const h = harness('active');
   h.seed('LearningExperiments', [experiment(h, null, { Evaluate_After: '2020-01-01T00:00:00.000Z', Evaluate_Until: '2099-01-01T00:00:00.000Z' })]);
   h.c.TEST_INPUT = { horizon: [], templates: [] };
@@ -273,6 +306,43 @@ function experiment(h, change, overrides) {
   assert.strictEqual(fallbackParams['learning.runtime.calibration.min'], undefined, 'a scope mismatch rebuilds without the learned calibration');
   assert.ok(fallback.warnings.some((/** @type {any} */ warning) => warning.code === 'learning_scope_mismatch'));
   assert.deepStrictEqual(Array.from(fallback.learningExperimentIds), [], 'the skipped duration experiment is not attached to the fallback snapshot');
+}
+
+{
+  const h = harness('active');
+  snapshotFixture(h);
+  const first = h.call('ApiLearning_rememberPlan_(ss, TEST_BUILT, TEST_PARAMS, TEST_RESULT, TEST_PREVIOUS)');
+  assert.strictEqual(first.learningVerified, true);
+  const stored = h.rows('OpsDedup')[0];
+  const tampered = JSON.parse(stored.Result_Json);
+  tampered.verified = false;
+  h.update('OpsDedup', 'Op_ID', first.learningSnapshotId, { Result_Json: JSON.stringify(tampered) });
+  const conflict = h.call('ApiLearning_rememberPlan_(ss, TEST_BUILT, TEST_PARAMS, TEST_RESULT, TEST_PREVIOUS)');
+  assert.strictEqual(conflict.learningVerified, false);
+  assert.strictEqual(conflict.learningSnapshotId, '');
+  assert.strictEqual(conflict.plan.learningStale, true);
+  assert.ok(conflict.warnings.some((/** @type {any} */ warning) => warning.code === 'learning_snapshot_conflict'));
+  assert.strictEqual(h.rows('OpsDedup').length, 1, 'a conflicting cache row is never overwritten or reused');
+}
+
+{
+  const h = harness('active');
+  const fixture = snapshotFixture(h);
+  const first = h.call('ApiLearning_rememberPlan_(ss, TEST_BUILT, TEST_PARAMS, TEST_RESULT, TEST_PREVIOUS)');
+  const firstId = first.learningSnapshotId;
+  const firstStored = JSON.parse(h.rows('OpsDedup')[0].Result_Json);
+  const start = { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, planContent: planContent(first.plan) };
+  assert.strictEqual(LearningCore.verifySnapshot(firstStored, start, fixture.previous).ok, true);
+  h.seed('SafetyEvents', [{ Event_ID: 'SE_SNAPSHOT', Type: 'event', Date: '2026-03-06', Session_ID: 'S1' }]);
+  const current = h.call('ApiLearning_snapshotContext_(ss, "' + NOW + '")');
+  assert.strictEqual(LearningCore.verifySnapshot(firstStored, start, current).reason, 'stale_context', 'an old verified cache row cannot survive a context change');
+  const second = h.call('ApiLearning_rememberPlan_(ss, TEST_BUILT, TEST_PARAMS, TEST_RESULT, TEST_PREVIOUS)');
+  assert.strictEqual(second.learningVerified, false);
+  assert.notStrictEqual(second.learningSnapshotId, firstId);
+  assert.strictEqual(second.plan.learningStale, true);
+  assert.strictEqual(h.rows('OpsDedup').length, 2);
+  const secondStored = JSON.parse(h.rows('OpsDedup')[1].Result_Json);
+  assert.strictEqual(LearningCore.verifySnapshot(secondStored, start, current).reason, 'unverified_snapshot');
 }
 
 {

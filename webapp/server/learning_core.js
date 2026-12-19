@@ -8,6 +8,8 @@ var LearningCore = (function () {
 
   function hash() { var g = /** @type {any} */ (globalThis); return g.LearningHashCore || require('./learning_hash_core.js'); }
   function evaluation() { var g = /** @type {any} */ (globalThis); return g.LearningEvalCore || require('./learning_eval_core.js'); }
+  /** @param {any} plan @returns {Record<string,any>} */
+  function content(plan) { var g = /** @type {any} */ (globalThis), R = g.Rules; return (R && typeof R.planContent === 'function' ? R.planContent : require('../rules/planContent.js').planContent)(plan); }
   /** @param {any} value @param {any=} fallback @returns {any} */
   function json(value, fallback) { if (value && typeof value === 'object') return value; try { return JSON.parse(String(value || '')); } catch { return fallback === undefined ? {} : fallback; } }
   /** @param {any} value @returns {string} */
@@ -38,6 +40,8 @@ var LearningCore = (function () {
     }
     return value;
   }
+  /** @param {any} value @returns {string} */
+  function canonicalJson(value) { return hash().canonicalize(JSON.stringify(decimalStrings(value))); }
   /** @param {any[]} rows @returns {string} */
   function revisionOfRows(rows) {
     var sorted = (rows || []).map(function (/** @type {any} */ row) { return JSON.stringify(cleanRow(row)); }).sort();
@@ -154,7 +158,7 @@ var LearningCore = (function () {
     var revisionsNow = input.revisions || revisions(input.tables);
     var envelope = decimalStrings({ spec_version: 'clhash.v1', rule_id: spec.ruleId, rule_version: spec.ruleVersion || 1, scope_key: spec.scopeKey,
       evidence_revision: revisionsNow.evidenceRevision, baseline_revision: baselineRevision,
-      signal: Object.assign({ change: spec.change, sourceSessionIds: spec.sourceSessionIds || [] }, spec.signal || {}) });
+      signal: Object.assign({ change: spec.change, sourceSessionIds: spec.sourceSessionIds || [], planRevision: revisionsNow.planRevision }, spec.signal || {}) });
     var candidateId = hash().candidateId(envelope);
     var now = text(input.nowIso), until = spec.evaluateUntil || new Date(Date.parse(now) + (spec.evaluationDays || 28) * DAY_MS).toISOString();
     var experiment = { ruleId: spec.ruleId, ruleVersion: spec.ruleVersion || 1, scopeKey: spec.scopeKey, candidateId: candidateId, candidateEnvelope: envelope,
@@ -433,29 +437,40 @@ var LearningCore = (function () {
     return { mode: mode, proposals: deduped.candidates.slice(0, 1).map(function (made) { return made.proposal; }), artifacts: [durationResult.artifact].concat(substitutionResult.artifacts, rpeResult.artifacts, research),
       questions: substitutionResult.questions, outcomeSuccessors: input.skipOutcomes ? [] : outcomes(input), collisions: deduped.collisions };
   }
+  /** @param {any} payload @returns {string} */
+  function snapshotId(payload) { return 'PS_' + hash().hashCanonical(JSON.stringify(decimalStrings(payload))).slice(0, 48); }
   /** @param {any} input @returns {any} */
   function planSnapshot(input) {
     var plan = input.plan || {}, revisionsNow = input.revisions || { evidenceRevision: '', baselineRevision: '', planRevision: '' };
-    var payload = { specVersion: 'clplan.v1', date: text(input.date || plan.date), sessionType: text(input.sessionType || plan.sessionType), gymId: text(input.gymId || plan.gymId), timeBudgetMin: number(input.timeBudgetMin || plan.timeBudgetMin),
-      planHash: hash().hashCanonical(JSON.stringify(plan)), acceptedProposalIds: (input.acceptedProposalIds || []).map(text).sort(), estimatedMinutes: number(input.estimatedMinutes), baselineEstimatedMinutes: number(input.baselineEstimatedMinutes),
+    var payload = { specVersion: 'clplan.v2', verified: input.verified == null ? true : input.verified === true, learningContextKey: text(input.learningContextKey),
+      date: text(input.date || plan.date), sessionType: text(input.sessionType || plan.sessionType), gymId: text(input.gymId || plan.gymId), timeBudgetMin: number(input.timeBudgetMin || plan.timeBudgetMin),
+      planHash: hash().hashCanonical(JSON.stringify(decimalStrings(content(plan)))), acceptedProposalIds: (input.acceptedProposalIds || []).map(text).sort(), estimatedMinutes: number(input.estimatedMinutes), baselineEstimatedMinutes: number(input.baselineEstimatedMinutes),
       estimateRuleVersion: text(input.estimateRuleVersion || 'RM-06+clboot.v1'), ruleParamsHash: hash().hashCanonical(JSON.stringify(input.params || {})), planStructure: text(input.planStructure || plan.source || 'unknown'),
       plannedSetCount: number(input.plannedSetCount), planItems: input.planItems || [], evidenceRevision: text(revisionsNow.evidenceRevision), baselineRevision: text(revisionsNow.baselineRevision), planRevision: text(revisionsNow.planRevision), experimentIds: (input.experimentIds || []).map(text).sort() };
-    var id = 'PS_' + hash().hashCanonical(JSON.stringify(decimalStrings(payload))).slice(0, 48);
-    return { id: id, verified: true, snapshot: payload };
+    var id = snapshotId(payload);
+    return { id: id, verified: payload.verified, snapshot: payload };
   }
-  /** @param {any} snapshot @param {any} start @returns {{ok:boolean,reason?:string}} */
-  function verifySnapshot(snapshot, start) {
-    if (!snapshot || snapshot.verified !== true || !snapshot.snapshot) return { ok: false, reason: 'missing_snapshot' };
+  /** @param {any} snapshot @param {any} start @param {any=} current @returns {{ok:boolean,reason?:string}} */
+  function verifySnapshot(snapshot, start, current) {
+    if (!snapshot || snapshot.verified !== true || !snapshot.snapshot || snapshot.snapshot.verified !== true) return { ok: false, reason: 'unverified_snapshot' };
     var s = snapshot.snapshot;
+    if (text(s.specVersion) !== 'clplan.v2') return { ok: false, reason: 'unsupported_snapshot' };
     if (text(s.date) !== text(start.date) || text(s.sessionType) !== text(start.sessionType) || text(s.gymId) !== text(start.gymId) || number(s.timeBudgetMin) !== number(start.timeBudgetMin)) return { ok: false, reason: 'snapshot_mismatch' };
-    if (!text(s.planHash) || !Number.isFinite(number(s.baselineEstimatedMinutes)) || !Number.isFinite(number(s.estimatedMinutes))) return { ok: false, reason: 'unverified_estimate' };
+    if (!current || !text(current.key)) return { ok: false, reason: 'learning_context_unavailable' };
+    if (text(current.mode) === 'off') return { ok: false, reason: 'learning_mode_off' };
+    if (!text(s.learningContextKey) || text(s.learningContextKey) !== text(current.key)) return { ok: false, reason: 'stale_context' };
+    if (start.planContentInvalid || !start.planContent || typeof start.planContent !== 'object' || Array.isArray(start.planContent)) return { ok: false, reason: 'missing_plan_content' };
+    /** @type {string} */ var actualHash;
+    try { actualHash = hash().hashCanonical(JSON.stringify(decimalStrings(content(start.planContent)))); } catch { return { ok: false, reason: 'invalid_plan_content' }; }
+    if (!text(s.planHash) || actualHash !== text(s.planHash)) return { ok: false, reason: 'plan_content_mismatch' };
+    if (!Number.isFinite(number(s.baselineEstimatedMinutes)) || !Number.isFinite(number(s.estimatedMinutes))) return { ok: false, reason: 'unverified_estimate' };
     return { ok: true };
   }
 
   return { modeOf: modeOf, cleanRow: cleanRow, revisionOfRows: revisionOfRows, manifestOf: manifestOf, revisionOfManifest: revisionOfManifest, currentBaselineRevision: currentBaselineRevision,
     revisions: revisions, contextOf: contextOf, cleanContext: cleanContext, snapshotOf: snapshotOf, eligibleSession: eligibleSession, latestSets: latestSets,
     duration: duration, substitutions: substitutions, rpe: rpe, compatibility: compatibility, dedup: dedup, outcomes: outcomes, review: review,
-    planSnapshot: planSnapshot, verifySnapshot: verifySnapshot, sourceManifest: sourceManifest, decimalStrings: decimalStrings };
+    planSnapshot: planSnapshot, snapshotId: snapshotId, verifySnapshot: verifySnapshot, sourceManifest: sourceManifest, decimalStrings: decimalStrings, canonicalJson: canonicalJson };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = LearningCore;

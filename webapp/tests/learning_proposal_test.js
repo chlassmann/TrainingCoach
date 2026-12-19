@@ -14,10 +14,10 @@ const tables = {
 };
 const sourceRows = { Sessions: ['S1'], Sets: ['SET1'] };
 const revisions = Object.assign(C.revisions(tables), { baselineRevision: C.revisionOfManifest(sourceRows, tables) });
-const artifact = /** @type {any} */ ({ spec_version: 'clboot.v1', activation: true });
+const artifact = /** @type {any} */ ({ spec_version: 'clboot.v1', activation: true, rejection_reasons: [], evidence_revision: revisions.evidenceRevision, baseline_revision: revisions.baselineRevision });
 artifact.artifact_digest = H.hashCanonical(JSON.stringify(artifact));
 const envelope = C.decimalStrings({ spec_version: 'clhash.v1', rule_id: 'CL-03', rule_version: 1, scope_key: 'duration|test', evidence_revision: revisions.evidenceRevision,
-  baseline_revision: revisions.baselineRevision, signal: { change: { type: 'duration_calibration', minutes: 3 }, holdoutArtifactDigest: artifact.artifact_digest } });
+  baseline_revision: revisions.baselineRevision, signal: { change: { type: 'duration_calibration', minutes: 3 }, planRevision: revisions.planRevision, holdoutArtifactDigest: artifact.artifact_digest } });
 const candidateId = H.candidateId(envelope);
 const experiment = { ruleId: 'CL-03', ruleVersion: 1, scopeKey: 'duration|test', candidateId: candidateId, candidateEnvelope: envelope,
   baselineRevision: revisions.baselineRevision, evidenceRevision: revisions.evidenceRevision, planRevision: revisions.planRevision,
@@ -30,6 +30,16 @@ function context() {
     horizonTargets: [], validMuscles: [], params: {}, caps: {}, changeLog: [], newId: (/** @type {string} */ prefix) => prefix + '_PR1_' + (++seq) });
 }
 const sc = { kind: 'learning_experiment', type: 'learning_experiment', experiment: experiment };
+
+/** @param {any} candidateSc @returns {any} */
+function resealDuration(candidateSc) {
+  const evaluation = candidateSc.experiment.initialOutcome.duration_evaluation;
+  delete evaluation.artifact_digest;
+  evaluation.artifact_digest = H.hashCanonical(JSON.stringify(evaluation));
+  candidateSc.experiment.candidateEnvelope.signal.holdoutArtifactDigest = evaluation.artifact_digest;
+  candidateSc.experiment.candidateId = H.candidateId(candidateSc.experiment.candidateEnvelope);
+  return candidateSc;
+}
 
 const applied = /** @type {any} */ (P.applyLearningExperiment(sc, context(), { nowIso: NOW }, 'PR1'));
 assert.ok(applied.writes, JSON.stringify(applied.err || {}));
@@ -46,6 +56,32 @@ assert.strictEqual(/** @type {any} */ (P.applyLearningExperiment(sc, off, { nowI
 const tamperedSc = JSON.parse(JSON.stringify(sc));
 tamperedSc.experiment.initialOutcome.duration_evaluation.activation = false;
 assert.strictEqual(/** @type {any} */ (P.applyLearningExperiment(tamperedSc, context(), { nowIso: NOW }, 'PR1')).err.code, 'VALIDATION', 'a tampered evaluation artifact is rejected');
+const rejectedButSealed = resealDuration(JSON.parse(JSON.stringify(sc)));
+rejectedButSealed.experiment.initialOutcome.duration_evaluation.activation = false;
+rejectedButSealed.experiment.initialOutcome.duration_evaluation.rejection_reasons = ['activation_gate_failed'];
+resealDuration(rejectedButSealed);
+assert.strictEqual(/** @type {any} */ (P.applyLearningExperiment(rejectedButSealed, context(), { nowIso: NOW }, 'PR1')).err.code, 'VALIDATION', 'a consistently hashed activation:false artifact is still rejected');
+const wrongArtifactRevision = resealDuration(JSON.parse(JSON.stringify(sc)));
+wrongArtifactRevision.experiment.initialOutcome.duration_evaluation.evidence_revision = 'another-evidence';
+resealDuration(wrongArtifactRevision);
+assert.strictEqual(/** @type {any} */ (P.applyLearningExperiment(wrongArtifactRevision, context(), { nowIso: NOW }, 'PR1')).err.code, 'VALIDATION', 'artifact revisions must match the candidate envelope');
+for (const field of ['evidenceRevision', 'baselineRevision', 'planRevision']) {
+  const unbound = JSON.parse(JSON.stringify(sc));
+  unbound.experiment[field] = 'unbound-' + field;
+  unbound.experiment.candidateId = H.candidateId(unbound.experiment.candidateEnvelope);
+  assert.strictEqual(/** @type {any} */ (P.applyLearningExperiment(unbound, context(), { nowIso: NOW }, 'PR1')).err.code, 'VALIDATION', field + ' must be bound to the envelope');
+}
+const staleEnvelope = JSON.parse(JSON.stringify(sc));
+staleEnvelope.experiment.candidateEnvelope.evidence_revision = 'stale-evidence';
+staleEnvelope.experiment.evidenceRevision = 'stale-evidence';
+staleEnvelope.experiment.candidateId = H.candidateId(staleEnvelope.experiment.candidateEnvelope);
+assert.strictEqual(/** @type {any} */ (P.applyLearningExperiment(staleEnvelope, context(), { nowIso: NOW }, 'PR1')).err.code, 'STALE_REV', 'matching outer and envelope revisions must still equal the current revision');
+const wrongRule = JSON.parse(JSON.stringify(sc));
+wrongRule.experiment.ruleId = 'CL-02';
+wrongRule.experiment.candidateEnvelope.rule_id = 'CL-02';
+wrongRule.experiment.initialOutcome = {};
+wrongRule.experiment.candidateId = H.candidateId(wrongRule.experiment.candidateEnvelope);
+assert.strictEqual(/** @type {any} */ (P.applyLearningExperiment(wrongRule, context(), { nowIso: NOW }, 'PR1')).err.code, 'VALIDATION', 'a different rule id cannot bypass the duration activation artifact');
 const tamperedChange = JSON.parse(JSON.stringify(sc));
 tamperedChange.experiment.change.minutes = -3;
 assert.strictEqual(/** @type {any} */ (P.applyLearningExperiment(tamperedChange, context(), { nowIso: NOW }, 'PR1')).err.code, 'VALIDATION', 'the applied change must equal the hashed candidate signal');

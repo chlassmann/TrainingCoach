@@ -3,6 +3,7 @@
 
 const assert = require('assert');
 const E = require('../server/learning_eval_core.js');
+const H = require('../server/learning_hash_core.js');
 
 const pattern = [0, 1, 2, 3, 1, 0, 2, 1, 3, 0, 1, 2];
 function fixture() {
@@ -89,10 +90,13 @@ assert.ok(belowPercentEvaluation.rejection_reasons.includes('activation_gate_fai
 assert.strictEqual(E.nearestRank([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 0.9), 9);
 assert.strictEqual(E.median([1, 2, 3, 4]), 2.5);
 
+const baseArtifact = /** @type {any} */ ({ spec_version: 'clboot.v1', activation: true, rejection_reasons: [], evidence_revision: 'e', baseline_revision: 'b' });
+baseArtifact.artifact_digest = H.hashCanonical(JSON.stringify(baseArtifact));
 const baseRow = {
   Experiment_ID: 'X1', Rule_ID: 'CL-03', Rule_Version: 1, Scope_Key: 'global', Status: 'active', Rev: 1,
   Evidence_Revision: 'e', Baseline_Revision: 'b', Plan_Revision: 'p', Activated_At: '2026-01-01T00:00:00Z',
-  Evaluate_After: '2026-01-01T00:00:00Z', Evaluate_Until: '2026-01-08T00:00:00Z', Change_Json: JSON.stringify({ type: 'duration_calibration', minutes: 2 })
+  Evaluate_After: '2026-01-01T00:00:00Z', Evaluate_Until: '2026-01-08T00:00:00Z', Change_Json: JSON.stringify({ type: 'duration_calibration', minutes: 2 }),
+  Outcome_Json: JSON.stringify({ duration_evaluation: baseArtifact })
 };
 const context = { nowIso: '2026-01-02T00:00:00Z', evidenceRevision: 'e', baselineRevision: 'b', planRevision: 'p' };
 assert.strictEqual(E.gateExperiments([baseRow], context).overrides.length, 1);
@@ -100,6 +104,14 @@ assert.strictEqual(E.gateExperiments([baseRow], Object.assign({}, context, { now
 assert.strictEqual(E.gateExperiments([baseRow], Object.assign({}, context, { evidenceRevision: 'changed' })).overrides.length, 0);
 assert.strictEqual(E.gateExperiments([baseRow], Object.assign({}, context, { globalActive: false })).overrides.length, 0);
 assert.strictEqual(E.gateExperiments([baseRow], Object.assign({}, context, { globalActive: false })).rejected[0].reason, 'safety_stop');
+const falseArtifact = Object.assign({}, baseArtifact, { activation: false, rejection_reasons: ['activation_gate_failed'] });
+delete falseArtifact.artifact_digest;
+falseArtifact.artifact_digest = H.hashCanonical(JSON.stringify(falseArtifact));
+const falseArtifactRow = Object.assign({}, baseRow, { Outcome_Json: JSON.stringify({ duration_evaluation: falseArtifact }) });
+assert.strictEqual(E.gateExperiments([falseArtifactRow], context).overrides.length, 0, 'runtime rejects a sealed activation:false artifact');
+assert.strictEqual(E.gateExperiments([falseArtifactRow], context).rejected[0].reason, 'duration_activation');
+const wrongRuleRow = Object.assign({}, baseRow, { Rule_ID: 'CL-02' });
+assert.strictEqual(E.gateExperiments([wrongRuleRow], context).rejected[0].reason, 'rule_change_mismatch');
 assert.strictEqual(E.gateExperiments([Object.assign({}, baseRow, { __currentBaselineRevision: 'b' })], Object.assign({}, context, { baselineRevision: 'new-global-baseline' })).overrides.length, 1, 'new outcomes outside the frozen source manifest do not stale the experiment');
 assert.strictEqual(E.gateExperiments([Object.assign({}, baseRow, { __currentBaselineRevision: 'corrected' })], context).overrides.length, 0, 'a correction inside the frozen source manifest stales immediately');
 assert.strictEqual(E.invalidationSuccessors([baseRow], Object.assign({}, context, { nowIso: '2026-01-08T00:00:00Z' }))[0].Status, 'expired');

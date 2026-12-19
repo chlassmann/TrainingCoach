@@ -60,6 +60,7 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
     const idx = fs.readFileSync(path.join(ROOT, 'client', 'Index.html'), 'utf8');
     assert.ok(idx.includes("<?!= include_('js/rules') ?>") && idx.includes("<?!= include_('js/queue') ?>"));
     assert.ok(/name="viewport"/.test(idx));
+    assert.ok(idx.includes('if (cached && d && d.session) { d.session.learningVerified = false; d.session.learningSnapshotUnverified = true; }'), 'local bootstrap caches must not claim a currently verified snapshot');
   });
   await test('doGet adds the viewport meta server-side (Apps Script ignores the template one: phones render a desktop-width layout)', () => {
     assert.ok(/addMetaTag\('viewport',\s*'width=device-width/.test(read('Api.gs')));

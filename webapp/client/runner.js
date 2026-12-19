@@ -26,7 +26,7 @@
  *   src:string, group:string, knownDevice:boolean, backoff:{weight:number, hint:string, next?:string}|null, rows:Row[],
  *   loadCheck?:LoadCheckBanner|null, loadChanges?:number}} Exercise
  * @typedef {{rowNo:number, part:number, suggest:number, direction:'up'|'down'|null, fromKg:number, rir:number, targetRir:{min:number,max:number}, remaining:number[], reason?:string, repRange?:{min:number,max:number}|null, exerciseName?:string, why?:string, whyBusy?:boolean}} LoadCheckBanner
- * @typedef {{v:number, sessionId:string, date:string, gymId:string, sessionType:string, blockWeek:number|string, planItemId:string, planSnapshotId:string,
+ * @typedef {{v:number, sessionId:string, date:string, gymId:string, sessionType:string, blockWeek:number|string, planItemId:string, planSnapshotId:string, planContent:any,
  *   timeBudgetMin:number, startedAt:number, exercises:Exercise[], cur:number, timerEnd:number, closed:boolean,
  *   finish:{shown:boolean, sent:boolean, min:number|null, rpe:number|null, context:any, aborted?:boolean, reopened?:boolean}}} State
  * @typedef {{enqueue:(type:string, payload:any)=>{opId:string}, now:()=>number, random:()=>number,
@@ -237,6 +237,9 @@ var TcRunner = (function () {
   /** @param {Deps} deps @param {string} date @returns {string} */
   function newSessionId(deps, date) { return 'SES-' + date + '-' + rid(deps.random, 5); }
 
+  /** @param {any} plan @returns {Record<string,any>} */
+  function contentOfPlan(plan) { var g = /** @type {any} */ (globalThis), R = g.Rules; return (R && typeof R.planContent === 'function' ? R.planContent : require('../rules/planContent.js').planContent)(plan); }
+
   /**
    * @param {Plan|null} plan @param {{gymId:string, timeBudgetMin:number, date:string}} opts @param {Deps} deps @returns {State}
    */
@@ -245,15 +248,18 @@ var TcRunner = (function () {
     var sessionType = SESSION_TYPES.indexOf(p.sessionType || '') >= 0 ? /** @type {string} */ (p.sessionType) : 'Other';
     var sid = newSessionId(deps, opts.date);
     return { v: 1, sessionId: sid, date: opts.date, gymId: opts.gymId, sessionType: sessionType, blockWeek: p.blockWeek == null ? '' : p.blockWeek,
-      planItemId: p.planItemId || '', planSnapshotId: p.learningSnapshotId || '', timeBudgetMin: opts.timeBudgetMin, startedAt: deps.now(),
+      planItemId: p.planItemId || '', planSnapshotId: p.learningSnapshotId || '', planContent: contentOfPlan(p), timeBudgetMin: opts.timeBudgetMin, startedAt: deps.now(),
       exercises: (p.exercises || []).map(function (pe, i) { return buildExercise(pe, opts.gymId, deps, 'e' + (i + 1), i); }),
       cur: 0, timerEnd: 0, closed: false, finish: { shown: false, sent: false, min: null, rpe: null, context: null } };
   }
 
   /** @param {State} st @param {Deps} deps @returns {{opId:string}} session_start (first op of every session) */
   function enqueueStart(st, deps) {
-    return deps.enqueue('session_start', { sessionId: st.sessionId, date: st.date, sessionType: st.sessionType, gymId: st.gymId, timeBudgetMin: st.timeBudgetMin,
-      blockWeek: st.blockWeek, planItemId: st.planItemId, planSnapshotId: st.planSnapshotId || '' });
+    /** @type {any} */
+    var payload = { sessionId: st.sessionId, date: st.date, sessionType: st.sessionType, gymId: st.gymId, timeBudgetMin: st.timeBudgetMin,
+      blockWeek: st.blockWeek, planItemId: st.planItemId, planSnapshotId: st.planSnapshotId || '' };
+    if (st.planSnapshotId) payload.planContent = st.planContent;
+    return deps.enqueue('session_start', payload);
   }
 
   // ---------- state machine ----------

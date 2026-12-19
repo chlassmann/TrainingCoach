@@ -142,9 +142,16 @@ function ApiLearning_withContext_(ss, fn) {
 }
 
 function ApiLearning_cacheValid_(cached, context) {
-  if (!cached) return false;
-  if (context.mode === 'off') return true;
-  return String(cached.learningContextKey || cached.result && cached.result.learningContextKey || '') === String(context.key);
+  if (!cached || !context) return false;
+  var cachedKey = String(cached.learningContextKey || cached.result && cached.result.learningContextKey || '');
+  var expected = context.mode === 'off' ? 'off' : String(context.key || '');
+  return !!expected && cachedKey === expected;
+}
+
+function ApiLearning_snapshotContext_(ss, nowIso) {
+  if (ApiLearning_mode_(ss) === 'off') return { mode: 'off', key: 'off' };
+  var context = ApiLearning_context_(ss, nowIso);
+  return { mode: context.mode, key: context.key };
 }
 
 function ApiLearning_cleanSessions_(tables) {
@@ -254,9 +261,30 @@ function ApiLearning_enforceDurationScope_(built, params, result, applied) {
   return { result: fallback, applied: remaining };
 }
 
+function ApiLearning_unverifiedResult_(result, code, msg, stale) {
+  if (!result) return result;
+  if (result.plan) {
+    delete result.plan.learningSnapshotId;
+    result.plan.learningVerified = false;
+    result.plan.learningSnapshotUnverified = true;
+    if (stale) result.plan.learningStale = true;
+    else delete result.plan.learningStale;
+  }
+  result.learningSnapshotId = '';
+  result.learningVerified = false;
+  result.learningContextKey = '';
+  if (code) result.warnings = (result.warnings || []).concat([{ code: code, msg: msg }]);
+  return result;
+}
+
 /** Stores a server-side estimate snapshot and attaches its id to the exact plan the client received. */
 function ApiLearning_rememberPlan_(ss, built, params, result, previousContext) {
-  if (!result || !result.plan || previousContext && previousContext.mode === 'off') return result;
+  if (!result || !result.plan) return result;
+  if (previousContext && previousContext.mode === 'off') {
+    var offResult = ApiLearning_unverifiedResult_(result, '', '', false);
+    offResult.learningContextKey = 'off';
+    return offResult;
+  }
   try {
     var out = ApiLearning_withContext_(ss, function (context) {
       var scoped = ApiLearning_enforceDurationScope_(built, params, result, built.learningApplied || context.overrides);
@@ -264,40 +292,36 @@ function ApiLearning_rememberPlan_(ss, built, params, result, previousContext) {
       var applied = scoped.applied;
       var details = ApiLearning_planItems_(result.plan, built.input.exerciseMuscle);
       var structure = ApiLearning_planStructure_(result);
+      var verified = !!(previousContext && previousContext.key && previousContext.mode === context.mode && String(previousContext.key) === String(context.key));
       var packed = LearningCore.planSnapshot({ plan: result.plan, date: built.input.date, sessionType: result.plan.sessionType, gymId: result.gymId || built.gymId, timeBudgetMin: result.timeBudgetMin || built.budget,
         estimatedMinutes: result.estMin, baselineEstimatedMinutes: result.baselineEstMin == null ? result.estMin : result.baselineEstMin, params: result.learningParams || params,
         estimateRuleVersion: 'RM-06+clboot.v1', planStructure: String(result.source || 'plan') + '|' + structure, plannedSetCount: details.count, planItems: details.items,
         acceptedProposalIds: (result.proposals || []).filter(function (proposal) { return proposal.applied; }).map(function (proposal) { return String(proposal.id); }),
-        revisions: context.revisions, experimentIds: applied.map(function (override) { return String(override.row.Experiment_ID); }) });
+        revisions: context.revisions, experimentIds: applied.map(function (override) { return String(override.row.Experiment_ID); }), verified: verified, learningContextKey: context.key });
       result.learningExperimentIds = applied.map(function (override) { return String(override.row.Experiment_ID); });
-      var verified = String(previousContext && previousContext.key || '') === String(context.key);
-      packed.verified = verified; packed.snapshot.verified = verified;
       var serialized = JSON.stringify(packed);
-      if (serialized.length > 45000) {
-        delete result.plan.learningSnapshotId;
-        result.learningSnapshotId = '';
-        result.plan.learningVerified = false;
-        result.plan.learningSnapshotUnverified = true;
-        result.learningContextKey = context.key;
-        result.warnings = (result.warnings || []).concat([{ code: 'learning_snapshot_too_large', msg: 'Der Plan-Snapshot ist zu groß und wird nicht gespeichert; diese Einheit wird nicht zum Lernen verwendet.' }]);
-        return result;
-      }
+      if (serialized.length > 45000) return ApiLearning_unverifiedResult_(result, 'learning_snapshot_too_large', 'Der Plan-Snapshot ist zu groß und wird nicht gespeichert; diese Einheit wird nicht zum Lernen verwendet.', false);
       var existing = ApiPlan_dedupCached_(ss, packed.id, 'plan_snapshot');
-      if (!existing) ApiJobs_appendRow_(ss, 'OpsDedup', { Op_ID: packed.id, Op_Type: 'plan_snapshot', Result_Json: serialized, Processed_At: context.nowIso });
+      if (existing) {
+        var identical = existing.id === packed.id && existing.verified === packed.verified && existing.snapshot && LearningCore.snapshotId(existing.snapshot) === packed.id && LearningCore.canonicalJson(existing.snapshot) === LearningCore.canonicalJson(packed.snapshot);
+        if (!identical) return ApiLearning_unverifiedResult_(result, 'learning_snapshot_conflict', 'Der gespeicherte Plan-Snapshot ist widersprüchlich; bitte den Plan neu laden.', true);
+      } else ApiJobs_appendRow_(ss, 'OpsDedup', { Op_ID: packed.id, Op_Type: 'plan_snapshot', Result_Json: serialized, Processed_At: context.nowIso });
       result.plan.learningSnapshotId = packed.id;
       result.plan.learningVerified = verified;
+      result.plan.learningSnapshotUnverified = !verified;
       result.learningSnapshotId = packed.id;
+      result.learningVerified = verified;
       result.learningContextKey = context.key;
       if (!verified) {
         result.warnings = (result.warnings || []).concat([{ code: 'learning_snapshot_stale', msg: 'Der Plan-Kontext wurde zwischendurch geändert; der Snapshot ist für die Kalibrierung unverifiziert.' }]);
         result.plan.learningStale = true;
-      }
+      } else delete result.plan.learningStale;
       return result;
     });
-    return out && !out.busy ? out : result;
+    return out && !out.busy ? out : ApiLearning_unverifiedResult_(result, 'learning_snapshot_busy', 'Der Lernkontext konnte nicht geprüft werden; bitte den Plan neu laden.', true);
   } catch (e) {
     Api_log_('WARN', 'learning_snapshot', 'Snapshot failed open; plan remains usable but unverified', { error: String(e).slice(0, 120) });
-    return result;
+    return ApiLearning_unverifiedResult_(result, 'learning_snapshot_error', 'Der Plan-Snapshot konnte nicht geprüft werden; bitte den Plan neu laden.', true);
   }
 }
 

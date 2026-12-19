@@ -110,9 +110,19 @@ var ApiCore = (function () {
       var budget = intIn(pl.timeBudgetMin, 10, 240);
       if (budget === null) return bad('VALIDATION', 'Zeitbudget muss zwischen 10 und 240 Minuten liegen.');
       if (pl.planSnapshotId != null && pl.planSnapshotId !== '' && !idOk(pl.planSnapshotId)) return bad('VALIDATION', 'planSnapshotId ungültig.');
+      /** @type {any} */ var planContent = null;
+      var planContentInvalid = false;
+      if (pl.planContent != null) {
+        try {
+          if (typeof pl.planContent !== 'object' || Array.isArray(pl.planContent)) throw new Error('planContent shape');
+          var contentJson = JSON.stringify(pl.planContent);
+          if (!contentJson || contentJson.length > 45000) throw new Error('planContent size');
+          planContent = JSON.parse(contentJson);
+        } catch { planContentInvalid = true; }
+      }
       return { ok: true, type: t, p: { sessionId: pl.sessionId, date: pl.date, sessionType: pl.sessionType, gymId: pl.gymId, timeBudgetMin: budget,
         blockWeek: pl.blockWeek == null || pl.blockWeek === '' ? '' : intIn(pl.blockWeek, 1, 99), planItemId: pl.planItemId ? safeText(pl.planItemId, CAP_ID) : '',
-        planSnapshotId: pl.planSnapshotId || '' } };
+        planSnapshotId: pl.planSnapshotId || '', planContent: planContent, planContentInvalid: planContentInvalid } };
     }
     if (t === 'session_reopen') { // D96: a finished session goes back to open so the runner can correct/add sets and finish again
       if (!idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId fehlt.');
@@ -243,7 +253,7 @@ var ApiCore = (function () {
    * unsupported (queue ops are minutes/days old, not weeks). sessionIds/readinessIds undefined = check skipped (unit tests / legacy callers).
    * readiness = tail of existing Readiness rows (id, date ISO, sessionId, sup); undefined = no Supersedes_ID chain and no Session_ID backfill (unit tests / legacy callers).
    * @typedef {{opIds: Record<string,string|object>|Map<string,string|object>, naturalKeys?: Iterable<string>, sessionIds?: Iterable<string>, readinessIds?: Iterable<string>, readiness?: Array<{id:string,date:string,sessionId:string,sup:string}>, sessionRows?: any[], body?: Record<string,any>, bodyFailed?: Record<string,boolean>}} PlanState
-   * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any, outlookCore?: any, learningSnapshots?: Record<string,any>, outlook?: {ctx: {todayIso:string, params:Record<string,any>, knownGyms:string[], sessionTypes:string[], maxDays:number}, rows: any[]}|null}} PlanCtx
+   * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any, outlookCore?: any, learningSnapshots?: Record<string,any>, learningContext?: {mode:string,key:string}|null, outlook?: {ctx: {todayIso:string, params:Record<string,any>, knownGyms:string[], sessionTypes:string[], maxDays:number}, rows: any[]}|null}} PlanCtx
    * @typedef {{opId:string, status:'acked'|'duplicate'|'rejected'|'failed', err?:{code:string,msg:string,retryable?:boolean}, stored?:any}} OpResult
    * @param {any[]} ops @param {PlanState} state @param {PlanCtx} ctx
    * @returns {{results:OpResult[], appends:Record<string,any[][]>, updates:Array<{tab:string,keyCol:string,key:string,values:Record<string,any>}>, dedupRows:any[][]}}
@@ -339,7 +349,7 @@ var ApiCore = (function () {
           if (sessionIds && sessionIds.has(p.sessionId)) { results.push(dupResult(opId, t, { duplicateOf: 'session_id', sessionId: p.sessionId })); return; }
           if (sessionIds) sessionIds.add(p.sessionId);
           var storedSnapshot = p.planSnapshotId && ctx.learningSnapshots ? ctx.learningSnapshots[p.planSnapshotId] : null;
-          var snapshotCheck = storedSnapshot ? learningCore().verifySnapshot(storedSnapshot, p) : { ok: false, reason: p.planSnapshotId ? 'missing_snapshot' : 'no_plan_snapshot' };
+          var snapshotCheck = storedSnapshot ? learningCore().verifySnapshot(storedSnapshot, p, ctx.learningContext) : { ok: false, reason: p.planSnapshotId ? 'missing_snapshot' : 'no_plan_snapshot' };
           var learningSummary = snapshotCheck.ok ? Object.assign({ planSnapshotId: p.planSnapshotId }, storedSnapshot.snapshot, { verified: true }) : { planSnapshotId: p.planSnapshotId, verified: false, reason: snapshotCheck.reason };
           /** @type {Record<string,any>} */ var sessionRow = {
             Session_ID: p.sessionId, Date: p.date, Week_Start: ctx.schema.rules.weekOf ? ctx.schema.rules.weekOf(p.date) : '', Session_Type: p.sessionType,

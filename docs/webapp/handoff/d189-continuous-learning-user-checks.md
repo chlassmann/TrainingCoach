@@ -21,10 +21,12 @@ Die maschinenlesbare Referenz ist `webapp/schema/tabs.json`; das zugehörige Kit
 
 Alle Dateien aus `webapp/dist/` gemeinsam hochladen, insbesondere `Api_learning.gs`, `LearningCore.gs`, `Learning_evalCore.gs`, `Learning_hashCore.gs`, `Api_plan.gs`, `Api_jobs.gs`, `Api_proposals.gs`, `Api.gs`, `ProposalCore.gs`, `PlanCore.gs`, `Rules` sowie die geänderten Client-Dateien. Danach Web-App und Apps-Script-Version gemeinsam aktualisieren. Ein gemischter Stand aus altem Client und neuem Lern-Server ist nicht freigeben.
 
+Der Review-Fixstand verwendet `clplan.v2` und bindet `planRevision` in das Kandidaten-Signal. Ältere pending Learning-Proposals und `clplan.v1`-Snapshots nicht freigeben oder als verifiziert übernehmen; nach dem gemeinsamen Deployment neue Proposals und Snapshots erzeugen.
+
 ## 3. Pflicht-Checks am Live-System
 
 1. **Off/Default:** Mit `learning_mode=off` laufen Planen, Starten, Logging und Abschluss unverändert. Es entstehen keine `learning_review`-Jobs und keine Lern-Overrides.
-2. **Prospektive Snapshots:** Eine neue Einheit planen und starten. In `OpsDedup` muss ein `plan_snapshot` liegen; `session_start` referenziert dessen ID. `Sessions.Summary_Json` enthält den Server-Snapshot mit `verified=true`. Alte Einheiten ohne Snapshot bleiben von der Kalibrierung ausgeschlossen.
+2. **Prospektive Snapshots:** Eine neue Einheit planen und starten. In `OpsDedup` muss ein `plan_snapshot` mit `specVersion=clplan.v2` liegen; `session_start` referenziert dessen ID und sendet den Planinhalt. Der Server muss denselben Inhalts-Hash und denselben aktuellen Lernkontext bestätigen; erst dann enthält `Sessions.Summary_Json` den Server-Snapshot mit `verified=true`. Alte Einheiten, alte Snapshot-Versionen und lokale Bootstrap-Kopien bleiben von der Kalibrierung ausgeschlossen.
 3. **Kontext und Provenienz:** Beim Abschluss Dauer/RPE sowie die Kontextfragen beantworten. Ein manueller Satz trägt `Feedback_Source=user_manual`; eine akzeptierte automatische Lastanpassung `automatic_loadcheck`. Ein Tauschgrund wird strukturiert gespeichert. Fehlender Kontext darf nicht als „normal“ gewertet werden.
 4. **Shadow:** Auf `shadow` umstellen und nach einer abgeschlossenen Einheit den deterministischen `learning_review`-Job beobachten. Kandidaten können als Proposals erscheinen, haben aber keine Planwirkung und können erst nach Wechsel auf `active` über den normalen Freigabe-Pfad angenommen werden.
 5. **Aktive Freigabe:** Auf `active` umstellen und genau einen geprüften Kandidaten annehmen. Erwartung: eine neue Rev-1-Zeile in `LearningExperiments` plus ChangeLog; **keine** Kopie des Overrides in `RuleParams` oder `Preferences`. Der nächste Plan muss die freigeschaltete Änderung tatsächlich zeigen und weiterhin `validatePlan` bestehen.
@@ -35,6 +37,7 @@ Alle Dateien aus `webapp/dist/` gemeinsam hochladen, insbesondere `Api_learning.
 10. **Outcome und Retry:** Erst frische, verifizierte Outcome-Sessions dürfen `active → evaluating → kept` weiterführen. Denselben Job wiederholen: keine doppelten Proposals, Experiment-Revisionen, ChangeLog- oder OpsDedup-Zeilen und kein Sprung ohne neue Outcomes. Bei Guardrail-Verletzung muss `rolled_back` den Override auch dann stoppen, wenn der anschließende Status-Schreibvorgang fehlschlägt.
 11. **RPE erst nach Freigabe:** Zielband und Volumenflag setzen, dann leichte und harte vergleichbare Einheiten prüfen. Keine gleichzeitige Last- und Volumen-Erhöhung; Muskel-Caps, Wochenkorridor und Session-Cap bleiben maßgeblich.
 12. **Research:** Ein `accepted_needs_release`-Research-Proposal darf weder Code noch Prompts oder Safety-Regeln selbstständig verändern.
+13. **Review-Regressionen:** Ein Duration-Artefakt mit `activation=false` darf weder beim Apply noch zur Laufzeit wirken, auch nicht mit neu berechneten Hashes. Envelope-/Experiment-Revisions und Rule/Change-Type müssen zusammenpassen. Nach einer Kontext-, Safety- oder Modusänderung darf ein alter `verified=true`-Snapshot nicht mehr gelten; ein veränderter Planinhalt an `session_start` muss zu `verified=false` führen.
 
 ## 4. Laufzeit und Pilot
 

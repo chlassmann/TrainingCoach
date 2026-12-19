@@ -64,6 +64,21 @@ test('session_start payload validates and carries type/gym/budget', () => {
   assert.strictEqual(m.ops[0].payload.sessionType, 'Push'); assert.strictEqual(m.ops[0].payload.timeBudgetMin, 60);
 });
 
+test('session_start sends the exact plan content for server-side snapshot verification', () => {
+  const plan = Object.assign({}, PLAN, { learningSnapshotId: 'PS_TEST', learningVerified: true });
+  const m = mkDeps(null); const st = L.buildState(plan, opts, m.deps);
+  L.enqueueStart(st, m.deps); validateAll(m.ops);
+  const payload = m.ops[0].payload;
+  assert.strictEqual(payload.planSnapshotId, 'PS_TEST');
+  assert.strictEqual(payload.planContent.exercises[0].exerciseId, 'BENCH');
+  assert.strictEqual(payload.planContent.learningSnapshotId, undefined);
+  assert.strictEqual(payload.planContent.learningVerified, undefined);
+  const changed = JSON.parse(JSON.stringify(st));
+  changed.planContent.exercises[0].sets[0].weightKg = 999;
+  L.enqueueStart(changed, m.deps);
+  assert.notStrictEqual(JSON.stringify(m.ops[1].payload.planContent), JSON.stringify(payload.planContent));
+});
+
 test('set OK needs RIR; set_log carries raw string + parsed value (D15, comma), validates, never blocks on text', () => {
   const m = fresh(null);
   assert.strictEqual(L.confirmRow(m.st, 0, m.deps).ok, false);

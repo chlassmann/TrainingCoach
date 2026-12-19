@@ -7,6 +7,7 @@ var LearningEvalCore = (function () {
   var BLOCK_WEEKS = 2;
   var DAY_MS = 86400000;
   var PRIORITY = /** @type {Record<string,number>} */ ({ safety: 0, user: 1, load: 2, duration: 3, availability: 4, rpe: 5, preference: 6 });
+  var RULE_CHANGE_TYPES = /** @type {Record<string,string>} */ ({ 'CL-02': 'substitution_preference', 'CL-03': 'duration_calibration', 'CL-04': 'volume_adjust' });
 
   /** @returns {any} */
   function hashes() {
@@ -228,6 +229,23 @@ var LearningEvalCore = (function () {
     try { return JSON.parse(String(row.Change_Json || '{}')); } catch { return {}; }
   }
 
+  /** @param {any} ruleId @param {any} change @returns {boolean} */
+  function validRuleChange(ruleId, change) { return !!change && RULE_CHANGE_TYPES[String(ruleId || '')] === String(change.type || ''); }
+
+  /** @param {any} row @param {any} change @returns {boolean} */
+  function durationArtifactValid(row, change) {
+    if (String(change.type || '') !== 'duration_calibration') return true;
+    var outcome, artifact;
+    try { outcome = JSON.parse(String(row.Outcome_Json || '{}')); artifact = outcome.duration_evaluation; } catch { return false; }
+    if (!artifact || artifact.spec_version !== SPEC_VERSION || artifact.activation !== true || !Array.isArray(artifact.rejection_reasons) || artifact.rejection_reasons.length || !artifact.artifact_digest) return false;
+    if (String(artifact.evidence_revision || '') !== String(row.Evidence_Revision || '') || String(artifact.baseline_revision || '') !== String(row.Baseline_Revision || '')) return false;
+    try {
+      var unsigned = Object.assign({}, artifact);
+      delete unsigned.artifact_digest;
+      return hashes().hashCanonical(JSON.stringify(unsigned)) === String(artifact.artifact_digest);
+    } catch { return false; }
+  }
+
   /** @param {any} row @returns {string} */
   function directionOf(row) {
     var change = changeOf(row);
@@ -252,15 +270,17 @@ var LearningEvalCore = (function () {
     latestExperiments(rows).forEach(function (row) {
       var status = String(row.Status || '');
       if (['active', 'evaluating', 'kept'].indexOf(status) < 0) return;
-      var id = String(row.Experiment_ID);
+      var id = String(row.Experiment_ID), change = changeOf(row);
       var until = Date.parse(String(row.Evaluate_Until));
       var after = Date.parse(String(row.Evaluate_After));
       var reason = '';
       if (!isFinite(until) || now >= until) reason = 'expired';
       else if (isFinite(after) && now < after) reason = 'not_yet';
       else if (String(row.Evidence_Revision) !== String(context.evidenceRevision) || String(row.Baseline_Revision) !== String(row.__currentBaselineRevision || context.baselineRevision) || String(row.Plan_Revision) !== String(context.planRevision)) reason = 'stale_revision';
+      else if (!validRuleChange(row.Rule_ID, change)) reason = 'rule_change_mismatch';
+      else if (!durationArtifactValid(row, change)) reason = 'duration_activation';
       if (reason) { rejected.push({ id: id, reason: reason }); return; }
-      candidates.push({ row: row, change: changeOf(row) });
+      candidates.push({ row: row, change: change });
     });
     candidates.sort(function (a, b) {
       var left = String(a.row.Activated_At), right = String(b.row.Activated_At);
@@ -371,6 +391,8 @@ var LearningEvalCore = (function () {
     pointMetrics: pointMetrics,
     evaluateDuration: evaluateDuration,
     latestExperiments: latestExperiments,
+    validRuleChange: validRuleChange,
+    durationArtifactValid: durationArtifactValid,
     gateExperiments: gateExperiments,
     invalidationSuccessors: invalidationSuccessors,
     prioritizeCandidates: prioritizeCandidates,

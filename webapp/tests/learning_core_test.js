@@ -3,6 +3,7 @@
 
 const assert = require('assert');
 const C = require('../server/learning_core.js');
+const { planContent } = require('../rules/planContent.js');
 
 const NOW = '2026-03-01T12:00:00.000Z';
 const holdoutPattern = [3, 4, 4, 6, 6, 3, 3, 6, 2, 3, 0, 5];
@@ -37,6 +38,7 @@ const durationResult = C.duration(durationInputValue);
 assert.strictEqual(durationResult.artifact.activation, true, JSON.stringify(durationResult.artifact));
 assert.ok(durationResult.candidate, 'duration candidate');
 assert.strictEqual(durationResult.candidate.experiment.change.minutes, 3);
+assert.strictEqual(durationResult.candidate.experiment.candidateEnvelope.signal.planRevision, durationResult.candidate.experiment.planRevision);
 assert.strictEqual(durationResult.candidate.proposal.Kind, 'review_finding');
 assert.strictEqual(JSON.parse(durationResult.candidate.proposal.Payload_Json).suggested_change.kind, 'learning_experiment');
 
@@ -53,12 +55,29 @@ assert.notStrictEqual(C.currentBaselineRevision(experimentRow, corrected), basel
 const superseding = Object.assign({}, tablesBefore, { Sets: tablesBefore.Sets.concat([set(100, { Set_ID: 'SET_NEW', Supersedes_ID: 'SET0' })]) });
 assert.notStrictEqual(C.currentBaselineRevision(experimentRow, superseding), baselineBefore, 'a superseding correction invalidates');
 
-const snap = C.planSnapshot({ plan: { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', exercises: [] }, date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60,
-  estimatedMinutes: 63, baselineEstimatedMinutes: 60, params: { 'est.overhead.min': 8 }, planStructure: 'A', plannedSetCount: 3, planItems: [], experimentIds: ['LE1'], revisions: { evidenceRevision: 'e', baselineRevision: 'b', planRevision: 'p' } });
-assert.strictEqual(C.verifySnapshot(snap, { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60 }).ok, true);
-assert.strictEqual(C.verifySnapshot(snap, { date: '2026-03-06', sessionType: 'Pull', gymId: 'G2', timeBudgetMin: 60 }).ok, false);
-assert.strictEqual(C.planSnapshot({ plan: { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', exercises: [] }, date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60,
-  estimatedMinutes: 63, baselineEstimatedMinutes: 60, params: { 'est.overhead.min': 8 }, planStructure: 'A', plannedSetCount: 3, planItems: [], experimentIds: ['LE1'], revisions: { evidenceRevision: 'e', baselineRevision: 'b', planRevision: 'p' } }).id, snap.id);
+const snapPlan = { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', exercises: [{ exerciseId: 'EX_A', sets: [{ weightKg: 50, reps: 10 }] }] };
+const snapInput = { plan: snapPlan, date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60,
+  estimatedMinutes: 63, baselineEstimatedMinutes: 60, params: { 'est.overhead.min': 8 }, planStructure: 'A', plannedSetCount: 3, planItems: [], experimentIds: ['LE1'],
+  revisions: { evidenceRevision: 'e', baselineRevision: 'b', planRevision: 'p' }, learningContextKey: 'ctx-active', verified: true };
+const snap = C.planSnapshot(snapInput);
+const snapStart = { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, planContent: planContent(snapPlan) };
+const snapContext = { mode: 'active', key: 'ctx-active' };
+assert.strictEqual(C.verifySnapshot(snap, snapStart, snapContext).ok, true, JSON.stringify(C.verifySnapshot(snap, snapStart, snapContext)));
+assert.strictEqual(C.verifySnapshot(snap, Object.assign({}, snapStart, { gymId: 'G2' }), snapContext).reason, 'snapshot_mismatch');
+const changedContent = JSON.parse(JSON.stringify(snapStart));
+changedContent.planContent.exercises[0].sets[0].reps = 99;
+assert.strictEqual(C.verifySnapshot(snap, changedContent, snapContext).reason, 'plan_content_mismatch');
+assert.strictEqual(C.verifySnapshot(snap, Object.assign({}, snapStart, { planContent: null }), snapContext).reason, 'missing_plan_content');
+assert.strictEqual(C.verifySnapshot(snap, snapStart, { mode: 'active', key: 'ctx-new' }).reason, 'stale_context');
+assert.strictEqual(C.verifySnapshot(snap, snapStart, { mode: 'off', key: 'off' }).reason, 'learning_mode_off');
+const outerUnverified = JSON.parse(JSON.stringify(snap)); outerUnverified.verified = false;
+assert.strictEqual(C.verifySnapshot(outerUnverified, snapStart, snapContext).reason, 'unverified_snapshot');
+const innerUnverified = JSON.parse(JSON.stringify(snap)); innerUnverified.snapshot.verified = false;
+assert.strictEqual(C.verifySnapshot(innerUnverified, snapStart, snapContext).reason, 'unverified_snapshot');
+const withLearningMetadata = Object.assign({}, snapPlan, { learningSnapshotId: 'PS_OTHER', learningVerified: false });
+assert.strictEqual(C.planSnapshot(Object.assign({}, snapInput, { plan: withLearningMetadata })).id, snap.id, 'learning transport metadata is not plan content');
+assert.strictEqual(C.planSnapshot(Object.assign({}, snapInput)).id, snap.id);
+assert.notStrictEqual(C.planSnapshot(Object.assign({}, snapInput, { learningContextKey: 'ctx-new' })).id, snap.id, 'context changes produce a new snapshot id');
 
 /** @param {string} reason @returns {any} */
 function substitutionInput(reason) {

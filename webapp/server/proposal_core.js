@@ -215,6 +215,13 @@ var ProposalCore = (function () {
     /** @type {string} */ var candidateId;
     try { candidateId = learningHash().candidateId(experiment.candidateEnvelope); } catch { return err('VALIDATION', 'Learning-Kandidat ist nicht kanonisch.'); }
     if (candidateId !== String(experiment.candidateId)) return err('VALIDATION', 'Learning-Kandidaten-Hash stimmt nicht mit dem Inhalt überein.');
+    var envelope = experiment.candidateEnvelope, envelopeSignal = envelope.signal || {};
+    if (String(envelope.spec_version || '') !== 'clhash.v1' || String(envelope.rule_id || '') !== String(experiment.ruleId || '') || Number(envelope.rule_version) !== Number(experiment.ruleVersion) ||
+      String(envelope.scope_key || '') !== String(experiment.scopeKey || '') || String(envelope.evidence_revision || '') !== String(experiment.evidenceRevision || '') ||
+      String(envelope.baseline_revision || '') !== String(experiment.baselineRevision || '') || String(envelopeSignal.planRevision || '') !== String(experiment.planRevision || '') || !String(experiment.planRevision || '')) {
+      return err('VALIDATION', 'Learning-Envelope und Experiment-Revisions sind nicht eindeutig aneinander gebunden.');
+    }
+    if (!Number.isInteger(Number(experiment.ruleVersion)) || Number(experiment.ruleVersion) < 1 || !learningEval().validRuleChange(experiment.ruleId, experiment.change)) return err('VALIDATION', 'Learning-Regel und Änderungsart passen nicht zusammen.');
     /** @type {string} */ var changeDigest, signalDigest;
     try {
       changeDigest = learningHash().hashCanonical(JSON.stringify(learningCore().decimalStrings(experiment.change)));
@@ -228,13 +235,10 @@ var ProposalCore = (function () {
     var validated = validateLearningChange(experiment, ctx);
     if (!validated.ok) return err('VALIDATION', 'Learning-Änderung abgelehnt: ' + String(validated.reason));
     var initialOutcome = experiment.initialOutcome || {};
-    if (String(experiment.ruleId || '') === 'CL-03') {
-      var artifact = initialOutcome.duration_evaluation, unsigned = artifact && typeof artifact === 'object' ? Object.assign({}, artifact) : null;
-      if (!unsigned || unsigned.spec_version !== 'clboot.v1' || !unsigned.artifact_digest) return err('VALIDATION', 'Duration-Artefakt fehlt.');
-      delete unsigned.artifact_digest;
-      /** @type {string} */ var artifactDigest;
-      try { artifactDigest = learningHash().hashCanonical(JSON.stringify(unsigned)); } catch { return err('VALIDATION', 'Duration-Artefakt ist nicht kanonisch.'); }
-      if (artifactDigest !== String(artifact.artifact_digest) || String(experiment.candidateEnvelope.signal && experiment.candidateEnvelope.signal.holdoutArtifactDigest || '') !== artifactDigest) return err('VALIDATION', 'Duration-Artefakt und Kandidaten-Hash passen nicht zusammen.');
+    if (String(experiment.change.type || '') === 'duration_calibration') {
+      var artifact = initialOutcome.duration_evaluation;
+      var artifactRow = { Outcome_Json: JSON.stringify(initialOutcome), Evidence_Revision: experiment.evidenceRevision, Baseline_Revision: experiment.baselineRevision };
+      if (!learningEval().durationArtifactValid(artifactRow, experiment.change) || !artifact || String(envelopeSignal.holdoutArtifactDigest || '') !== String(artifact.artifact_digest || '')) return err('VALIDATION', 'Duration-Artefakt ist nicht aktiviert, nicht intakt oder nicht an den Kandidaten gebunden.');
     } else if (Object.keys(initialOutcome).length) return err('VALIDATION', 'Unerwartetes Initial-Outcome.');
     var until = Date.parse(String(experiment.evaluateUntil)), after = Date.parse(String(experiment.evaluateAfter || req.nowIso)), now = Date.parse(req.nowIso);
     var minOutcomes = Number(experiment.minOutcomes);
