@@ -1,6 +1,8 @@
 # Continuous learning and recursive improvement plan
 
-Status: **plan only — independent specialist review required before implementation**. This document does not change a decided rule, activate a parameter, or authorise automatic writes.
+Status: **technically reviewed plan — separate explicit user implementation approval required**. This document does not change a decided rule, activate a parameter, or authorise automatic writes.
+
+Version: **0.4.1-review-complete (2026-12-19)**. Round 4 resolved R3-1 and R3-2, found no regression in R2-1..R2-8, and reported no remaining blocker, major, or minor finding. The plan is technically cleared for the user's separate implementation decision; neither merge, review, or this status entry is implementation approval.
 
 ## 1. Independent review mandate
 
@@ -16,7 +18,20 @@ Required review questions:
 6. Can research findings change rule logic without citation verification, backtesting, a release, or prospective evaluation?
 7. Which concrete failure cases and tests are missing?
 
-Required output: findings labelled `blocker | major | minor`, each with a failure scenario, affected section, and required plan change/test. Explicitly state whether implementation may start. No implementation code may be added until the findings have been addressed and the revised plan has been re-reviewed by the independent specialist. Material scope or risk changes still require explicit user approval.
+Required output: findings labelled `blocker | major | minor`, each with a failure scenario, affected section, and required plan change/test. Explicitly state whether implementation may start. No implementation code may be added until the findings have been addressed and the revised plan has been re-reviewed by the independent specialist. Even after a successful re-review, separate explicit user implementation approval is required; material scope or risk changes always require fresh approval.
+
+### Known limitations submitted for review round 2
+
+These are explicit review targets, not assumptions that the current design already solves them:
+
+- Historical rows may not contain enough provenance to distinguish a deliberate user edit from an automatic deviation; the reviewer must say whether such rows must be excluded rather than classified by inference.
+- Historic sessions have no trustworthy predicted-minute snapshot. Backfilling one from today's rules would create look-ahead bias, so only prospectively captured snapshots may calibrate duration unless the reviewer approves a safer alternative.
+- The proposed sample sizes, clamps, cooldowns, and RPE bands are heuristic product defaults for one user, not validated statistical or clinical thresholds.
+- The app's integer session-RPE scale is not necessarily the CR10 scale used in session-load research; cross-study load values must not be compared directly.
+- Separate per-scope cooldowns may still allow interacting experiments to confound one another; global experiment limits and washout rules need criticism.
+- Automatic expiry must not become an unapproved write path or leave an active parameter affecting plans after its evaluation window.
+- Candidate hashes must remain stable across retries but change when the underlying evidence or baseline changes; hash collisions and corrected/source-superseded rows need tests.
+- The targeted literature check is not a systematic review, and the conflicting autoregulation syntheses have not undergone full-text risk-of-bias assessment.
 
 ## 2. Product goal and non-goals
 
@@ -73,8 +88,8 @@ All numerical sample sizes, clamps, cooldowns, and target bands below are **prop
 
 ### 5.1 Source-of-truth inputs
 
-- `Sets`: actual weight/reps/RIR, role/status, device, deviation, substitution, equipment, notes, and supersession.
-- `Sessions`: type, gym, budget, actual minutes, session RPE, status, and plan snapshot.
+- `Sets`: actual weight/reps/RIR, role/status, device, deviation, substitution, equipment, notes, supersession, and an explicit additive `Feedback_Source` (`user_manual | automatic_loadcheck | import_legacy | unknown`).
+- `Sessions`: type, gym, budget, actual minutes, session RPE, status, plan snapshot, and structured context flags (`interrupted`, `illness`, `unusual_stress`, `travel`). Missing context is unknown, not normal.
 - `PlanSessions` / accepted plan payload: planned exercise, sets, rep range, target RIR, and estimate version.
 - `Readiness` and `SafetyEvents`: eligibility and hard exclusions, never preference labels.
 - `Proposals` and `ChangeLog`: user decisions, before/after values, and applied rule versions.
@@ -82,16 +97,16 @@ All numerical sample sizes, clamps, cooldowns, and target bands below are **prop
 
 ### 5.2 Eligibility and comparability
 
-A row is excluded from a learning feature when it is superseded, skipped, warm-up, unmapped, numerically invalid, or not comparable. `New_Device` is calibration only. Automatic `Deviation` rows are reported separately and do not silently become a new long-term baseline. Deliberate user `set_edit`/`set_log` values are authoritative user feedback and must be eligible unless a safety/calibration exclusion applies.
+A row is excluded from a learning feature when it is superseded, skipped, warm-up, unmapped, numerically invalid, or not comparable. `New_Device` is calibration only. New writes record `Feedback_Source` synchronously. A historical row is classified only when immutable operation metadata proves the source; otherwise it is `unknown`. Unknown and ambiguous import rows are excluded from manual-versus-automatic learning, never classified from weight direction, notes, or likelihood. Only explicit `user_manual` rows are authoritative user feedback. `automatic_loadcheck` rows remain temporary adjustments and never silently become a long-term baseline. Safety/calibration exclusions still apply.
 
 Comparability keys are explicit:
 
 - Load: `exercise + gym/device sharing context + structure + rep range + target RIR`; assisted and loaded work never mix.
-- Duration: `session type + gym + weekday/cap context + plan structure`; global fallback only with shrinkage.
-- Session RPE: `session type + comparable planned volume/duration + gym/context`; readiness abnormality is a separate stratum.
-- Substitution: `planned exercise + available alternative + direct muscles/movement pattern + gym`.
+- Duration: `session type + gym + weekday/cap context + plan structure`; a scoped model is allowed only after the CL-03 scoped minimums pass, otherwise only the global model is eligible.
+- Session RPE: `session type + comparable planned volume/duration + gym/context`; abnormal readiness, safety/context flags, or missing context exclude the session rather than forming a supposedly normal training stratum.
+- Substitution: `planned exercise + available alternative + direct muscles/movement pattern + gym`; observed substitutions and confirmed preferences are different evidence types and never share an activation path.
 
-No machine load is compared across gyms unless the existing confirmed shared-device rule applies. No missing duration, RPE, RIR, or weight is mean-imputed.
+No machine load is compared across gyms unless the existing confirmed shared-device rule applies. No missing duration, RPE, RIR, weight, provenance, or context is mean-imputed or defaulted to normal.
 
 ### 5.3 Required plan-estimate snapshot
 
@@ -99,17 +114,19 @@ At `session_start`, store in the existing `Sessions.Summary_Json` a compact snap
 
 `plan hash, accepted plan/proposal id, estimated minutes, estimate-rule version, relevant RuleParams hash, session type, gym, and time budget`.
 
-The server recomputes the estimate from the accepted plan whenever possible. A client-only value is marked unverified and excluded from calibration. This prevents comparing actual duration with a retrospectively recomputed estimate that the user never saw.
+The server recomputes the estimate from the accepted plan whenever possible. A client-only value is marked unverified and excluded from calibration. Historic sessions without a trustworthy snapshot are not backfilled with today's rules: that would create look-ahead bias. Only prospectively captured, server-verified snapshots enter duration calibration. The snapshot also carries the learning-experiment and evidence revisions so a cached or corrected plan cannot be paired with the wrong baseline.
 
 ### 5.4 Durable experiment record
 
-Add one additive, append-only `LearningExperiments` tab; raw signals remain derivable from the source tabs and are not duplicated. Proposed fields:
+Add one additive, append-only `LearningExperiments` tab; raw signals remain derivable from the source tabs, while the accepted baseline and evidence revision are immutable snapshots. Proposed fields:
 
-`Experiment_ID, Rule_ID, Rule_Version, Scope_Key, Proposal_ID, Status, Baseline_Json, Change_Json, Activated_At, Evaluate_After, Evaluate_Until, Min_Outcomes, Outcome_Json, Supersedes_ID, Created_At, Rev`.
+`Experiment_ID, Rule_ID, Rule_Version, Scope_Key, Proposal_ID, Status, Baseline_Json, Baseline_Revision, Evidence_Revision, Plan_Revision, Hash_Version, Change_Json, Activated_At, Evaluate_After, Evaluate_Until, Min_Outcomes, Outcome_Json, Invalidated_At, Invalidation_Reason, Supersedes_ID, Created_At, Rev`.
 
-Statuses: `active | evaluating | kept | rolled_back | expired | inconclusive`. Pending/declined candidates remain in `Proposals`. Acceptance creates the experiment through the existing locked proposal-apply path. Expiry is derived from `Evaluate_Until`, so an inconclusive experiment stops influencing recommendations even if a status-write job fails.
+Statuses: `active | evaluating | kept | rolled_back | expired | invalidated | inconclusive`. Pending/declined candidates remain in `Proposals`. Acceptance creates the experiment through the existing locked proposal-apply path.
 
-Candidate identity is deterministic: `rule id + rule version + scope + signal hash + baseline hash`. Open duplicates are suppressed; declined identical candidates are not respammed; deferred candidates have a cooldown; materially new evidence creates a new version.
+`Baseline_Revision` and `Evidence_Revision` identify the exact ordered source-row IDs, content versions, supersession chain, and canonical payload used for the decision. They never mutate in place. Every plan read, proposal apply, and outcome evaluation recomputes the current revisions inside one ScriptLock. A correction or supersession that changes either revision makes the experiment immediately ineligible by derived state, appends an `invalidated` successor row plus its ChangeLog entry atomically when the lock is available, and marks its outcome inconclusive. A new candidate is required; the old baseline is never silently edited. Failure to write the status cannot leave the experiment active because eligibility is also derived from the revision comparison.
+
+Candidate identity uses the normative machine-readable [`clhash.v1` specification](specs/clhash-v1.json): full SHA-256 over canonical UTF-8 JSON with an explicit `rule version + scope + evidence revision + baseline revision + canonical signal` envelope. The specification fixes arbitrary-precision decimal parsing, a maximum of 30 significant digits and 12 fractional digits without rounding, exponent expansion, signed zero, NFC/UTF-8 and key order, enum case, ISO date/UTC timestamp conversion, optional-null equivalence, duplicate-key rejection, size/depth limits, test vectors, and cross-host replay. Binary floats and non-finite numbers are rejected. Identical retries are idempotent; open duplicates are suppressed; declined identical candidates are not respammed; deferred candidates have a cooldown. Identical digest with different canonical bytes quarantines both candidates. Materially new evidence or a corrected baseline creates a new revision and candidate.
 
 ## 6. Learning rules
 
@@ -121,8 +138,8 @@ Candidate identity is deterministic: `rule id + rule version + scope + signal ha
 
 - Keep `nextLoad` as the only load-selection algorithm. Upper rep bound in all usable sets with sufficient RIR -> one plate step up and reps restart at the bottom.
 - Clearly too heavy -> one plate step down; assisted work moves in the opposite assistance direction. Pain mode blocks raises, not reductions.
-- A deliberate user weight change becomes the newest eligible baseline. The next recommendation uses that weight together with actual reps and RIR; it does not revert to an older planned weight.
-- Automatic in-session `Deviation` values remain visible as temporary adjustments and do not silently train a permanent preference.
+- An explicit `user_manual` weight change becomes the newest eligible baseline. The next recommendation uses that weight together with actual reps and RIR; it does not revert to an older planned weight. Unknown historical provenance never receives this treatment.
+- `automatic_loadcheck`/`Deviation` values remain visible as temporary adjustments and do not silently train a permanent preference. Any correction that changes the evidence revision invalidates the affected active experiment before another recommendation is generated.
 - e1RM is a secondary comparability check within its valid rep/RIR bounds, never the sole reward and never a reason to exceed one plate step.
 
 **Initial guardrail:** existing one-step limit; no additional longitudinal load escalation. A new load *rule version* requires at least three comparable exposures in replay before activation.
@@ -135,13 +152,13 @@ Candidate identity is deterministic: `rule id + rule version + scope + signal ha
 
 **Behaviour:**
 
-- One swap never becomes a permanent preference.
-- Proposed starting threshold: at least three substitutions of the same planned exercise within the last five planned exposures and across at least two distinct weeks.
-- The system then asks a focused question: prefer the alternative, rotate both, keep the original, or was availability the cause? Only an accepted soft preference changes future `PlanCore` selection.
+- Observed substitutions and confirmed preferences are separate evidence types. One swap never becomes a permanent preference, and historical substitutions never directly activate one.
+- Proposed question threshold only: at least three observed substitutions of the same planned exercise within the last five planned exposures and across at least two distinct weeks. This may create a focused question, not an active plan override.
+- New swaps carry a structured reason (`availability | preference | other`). Comfort/pain wording goes only through the safety path. Availability-caused swaps are excluded from preference learning and may only inform a separate equipment-availability review.
+- Only an explicit `user_manual` confirmation can become preference evidence. The resulting soft preference still requires the normal user-approved apply path before it changes future `PlanCore` selection.
 - Alternatives must preserve required muscles/patterns and equipment constraints. Anchors, hard preferences, and safety restrictions cannot be replaced by this loop.
-- Pain/symptom text goes only through the safety path and is never mined as a preference. Busy/unavailable equipment is not automatically interpreted as dislike.
 
-**Outcome:** accepted plan adherence, fewer unwanted reverse swaps, preserved weekly muscle/pattern coverage, and no increase in safety events. Reduced swaps alone is not success if availability forced them.
+**Outcome:** for confirmed preferences only, accepted plan adherence, fewer unwanted reverse swaps, preserved weekly muscle/pattern coverage, and no increase in safety events. Reduced swaps alone is not success if availability forced them.
 
 ### CL-03 Duration calibration
 
@@ -149,17 +166,20 @@ Candidate identity is deterministic: `rule id + rule version + scope + signal ha
 
 **Behaviour:**
 
-- Start with one robust additive residual (`actual - predicted`), using the median rather than a high-dimensional per-exercise model.
-- Proposed starting minimum: six matched completed sessions over at least three weeks. Scope-specific estimates require their own minimum; otherwise shrink strongly toward the global estimate.
+- Start with one robust additive residual (`actual - predicted`), using the median rather than a high-dimensional per-exercise model. Only server-verified prospective snapshots are eligible.
+- Conservative starting minimum: at least 12 training sessions, 12 latest contiguous temporal holdout sessions, and six distinct holdout weeks. A scope-specific model must meet every minimum inside that scope; fewer sessions/weeks means `insufficient`, no bootstrap, and no activation. These are product guardrails, not a claim of statistical sufficiency.
+- Use the normative machine-readable [`clboot.v1` specification](specs/clboot-v1.json), never a random split. It defines session/week eligibility, exact MAE/bias/P90 variables and sign conventions, nearest-rank percentiles, a two-week circular moving-block bootstrap over Friday–Thursday weeks, 10,000 replicates, counter-based SHA-256 index generation with rejection sampling, immutable revision seeds, 80% nearest-rank intervals, degenerate-interval rejection, and a versioned outcome artifact/digest. Activation requires point MAE improvement ≥2 minutes **and** ≥10%, positive absolute-bias improvement, bootstrap q10 MAE improvement >0, point and q90 P90 worsening ≤1 minute, and no degenerate condition. Six holdouts alone can never activate.
 - Proposed clamp: at most ±10 minutes and ±20% of the baseline estimate. Time caps, anchor protection, and volume corridors do not change.
-- Use rolling-origin evaluation: fit on earlier sessions, test on later unseen sessions. Activate only if holdout MAE improves and bias does not move materially in the opposite direction.
+- Abort on a safety/time-cap guardrail failure or two consecutive worse prospective evaluation windows. Expiry, evidence revision, and rollback gates in sections 5.4 and 7 apply before every estimate is used.
 - The calibrated estimate feeds `estimateMinutes`, plan validation, and the next weekly/daily plan. It does not merely appear in a report.
 
-**Outcome:** prospective MAE, median bias, and percentage within ±5 minutes versus the frozen baseline. No improvement claim from in-sample fit.
+**Outcome:** the `clboot.v1` artifact stores prospective MAE difference, median-bias difference, P90 difference, both 80% intervals, activation/rejection reasons, source revisions, session/week IDs, and its canonical digest; percentage within ±5 minutes remains secondary. Initial activation is reversible and a later prospective window must confirm it before `kept`; no improvement claim from in-sample fit.
 
 ### CL-04 Session RPE and holistic plan adjustment
 
-**Signals:** session RPE, actual/estimated duration, app-specific session load (`minutes × RPE`), set-level RIR/reps, readiness, completed volume, and subsequent outcomes.
+**Signals:** session RPE, actual/estimated duration, app-specific session load (`minutes × RPE`), set-level RIR/reps, readiness, structured context, completed volume, and subsequent outcomes.
+
+**Hard activation eligibility:** complete duration/RPE/set data and a verified plan snapshot are required. Readiness C/3 or flag, safety events, illness, unusual stress, travel, interruption, missing context, or a recent confounding plan change excludes the session from an active RPE experiment. Unknown context permits at most a user question, never activation. The integer app RPE scale is used only for within-app longitudinal comparison; session load is secondary and is never compared directly with CR10 study values.
 
 **Decision matrix:**
 
@@ -171,7 +191,7 @@ Candidate identity is deterministic: `rule id + rule version + scope + signal ha
 | Low session RPE + high RIR + upper reps | Existing load progression. | No increase from low session RPE alone. |
 | Persistently low session RPE after load progression, with fresh set-level evidence | Optionally propose one additional set if corridor, time, recovery, and stagnation rules allow. | No simultaneous load and volume increase. |
 
-**Initial guardrail:** at least three comparable recent sessions plus a personal baseline of at least six sessions; one variable per scope, at most one active experiment per exercise and two globally, and a seven-day cooldown. A single hard/easy session creates no longitudinal change. The RPE target band is user-configurable and starts inactive until reviewed; no universal “optimal RPE” is inferred.
+**Initial guardrail:** at least three clean comparable recent sessions plus a personal clean baseline of at least six sessions. A single hard/easy session creates no longitudinal change. The global scheduler in section 7 permits only one active experiment during the pilot; the earlier two-global-experiment allowance is withdrawn. The RPE target band is user-configurable and starts inactive until reviewed; no universal “optimal RPE” is inferred.
 
 **Outcome:** later session RPE moves toward the user's band while reps/RIR, performance, volume caps, and safety remain acceptable. Lower RPE by itself is not success.
 
@@ -195,9 +215,13 @@ Conflicting autoregulation reviews are the initial test case: the system must op
 
 - Code safety gate and deterministic `validatePlan` always win. Any safety event suspends the affected learning scope and makes its active experiment ineligible for recommendations pending review.
 - No candidate may change safety gates, red-flag handling, nutrition bounds, hard caps, deload rules, or logged history.
-- At most one primary variable changes per comparability scope in a seven-day window. Load and volume cannot escalate together.
+- A deterministic **global experiment scheduler** replaces independent per-scope decisions. Priority is: safety stop, explicit user input, too-heavy/load correction, time-cap/duration integrity, equipment availability, RPE/volume adjustment, then preference optimisation. Ties use the oldest stable candidate ID; no LLM arbitrates.
+- Load, volume, RPE, duration, and substitution form a dependency graph because each can change the others' outcomes. During the pilot only **one active experiment globally** is allowed. Later, at most two may run only in proven independent components. Shadow evaluation may continue but has no plan effect.
+- A new experiment waits until the previous one reached its outcome count or expired, plus a washout of seven days and one clean comparable exposure. RPE/volume candidates additionally require two clean exposures after any load, volume, or substitution change. Manual edits, safety/context events, and evidence corrections restart the washout.
+- A direction reversal in the same scope within two evaluations is an oscillation/confound stop: no further candidate is generated and a baseline-restoration proposal is required.
+- **Central transactional expiry/stale gate:** every plan generation, cached-draft read, proposal apply, and outcome evaluation checks `now >= Evaluate_Until`, current evidence/baseline/plan revisions, safety state, and scheduler ownership inside one ScriptLock. Expired, invalidated, or stale experiments are ignored immediately even if a status write fails. Cached/generated drafts carrying an old revision or expired override are neither shown as current nor applied; the deterministic baseline is regenerated. Rollback revalidates the recorded baseline instead of trusting a stale draft.
 - Every candidate shows before/after, reason, source session IDs, sample count, comparability, confidence, expected outcome, expiry, and rollback value in German.
-- Confidence is computed from completeness, sample count, comparability, consistency, and prospective replication. Research evidence grade and personal confidence are displayed separately.
+- Confidence is computed from completeness, sample count, comparability, consistency, uncertainty, and prospective replication. Research evidence grade and personal confidence are displayed separately.
 - Missing data produces `insufficient`, never a default hard/easy classification.
 - User decline is respected; identical candidates are not regenerated unless the signal or rule version materially changes.
 - Active experiments have a predeclared minimum outcome count and expiry. Expiry automatically removes their influence; rollback restores the recorded baseline through the user-approved apply path.
@@ -208,15 +232,17 @@ Conflicting autoregulation reviews are the initial test case: the system must op
 ### Offline/replay
 
 - Temporal train/validation/test splits; no future set, corrected row, or later rule version leaks into an earlier recommendation.
-- Golden tests for every example in section 6 plus missing RIR/RPE/duration, new device, assisted load, cross-gym machine, user edit, automatic deviation, pain/safety event, readiness C/3, reversed substitution, and conflicting research.
-- Prove behaviour, not documentation: for each accepted candidate, assert the exact next load/plan/estimate/preference differs as intended and all hard validators still pass.
+- Golden tests for every example in section 6 plus missing RIR/RPE/duration/context/provenance, new device, assisted load, cross-gym machine, explicit user edit, automatic deviation, unknown import origin, pain/safety event, readiness C/3, availability substitution, confirmed preference, reversed substitution, and conflicting research.
+- Required R2 regression matrix: retry idempotency; corrected set and superseded plan rows; evidence/baseline revision changes; hash canonicalisation and collisions; interacting candidates and exact seven-day boundaries; duration holdout length/minimum improvement/uncertainty; availability versus preference; RPE missingness/confounding; exact expiry with cached drafts, stale apply, crash, and retry.
+- Required R3 regression matrix: every `clhash.v1` test vector and cross-host case, including decimal scale, signed zero, exponents, Unicode, timezone, optional null, enum case, duplicate keys and changed revisions; every `clboot.v1` golden for no effect, exact two-minute/10% boundaries, autocorrelation, same-week sessions, changing plan structure, fewer than six and 6–11 holdouts, degenerate intervals, and byte-identical replay/artifact digests.
+- Prove behaviour, not documentation: for each accepted candidate, assert the exact next load/plan/estimate/preference differs as intended and all hard validators still pass. For every stale/expired case, assert that no learned override reaches the user or write path.
 - Report coverage, false-candidate rate on clean histories, oscillation rate, holdout error, and outcome counts. Small single-user samples are labelled exploratory, not statistically proven.
 
 ### Prospective pilot
 
 Enable one rule family at a time, initially in shadow mode. Predeclare baseline, primary outcome, guardrails, minimum outcomes, and expiry before activation. Compare against the frozen baseline on later comparable sessions.
 
-- **Keep:** primary outcome improves and no guardrail worsens.
+- **Keep:** primary outcome improves and no guardrail worsens; duration calibration also needs its uncertainty gate and a confirming prospective window.
 - **Adjust:** a new bounded version is proposed; the old and new versions are never silently blended.
 - **Rollback/expiry:** guardrail worsens, user rejects, or the evaluation window ends without enough evidence.
 - **Inconclusive:** no further escalation and no claim of improvement.
@@ -227,7 +253,7 @@ The feature is not done when feedback is stored or summarized. It is done only w
 
 ## 9. Implementation slices after review approval
 
-1. **Instrumentation and shadow core:** plan-estimate snapshots, explicit missing-data semantics, provenance-aware features, `LearningCore`, experiment schema, deterministic dedup, and replay tests. No active behaviour change.
+1. **Instrumentation and shadow core:** plan-estimate snapshots, explicit missing-data/context semantics, `Feedback_Source`, immutable evidence/baseline revisions, `clhash.v1` candidate hashes, `clboot.v1` duration evaluation, `LearningCore`, experiment schema, global scheduler, central expiry/stale gate, deterministic dedup, and the R2/R3 replay matrices. No active behaviour change.
 2. **CL-01 + CL-03:** connect load explanations/outcomes and duration calibration to `nextLoad` and `estimateMinutes`; user-approved proposals and expiry/rollback.
 3. **CL-02 + CL-04:** substitution-pattern and session-RPE candidates connected to `PlanCore`/horizon/preferences; optional structured swap reason and interruption feedback.
 4. **CL-05 + CL-06:** coaching/research orchestration, shadow evaluation, prospective dashboard, and release gates.
@@ -237,7 +263,31 @@ Likely touch points: new `server/learning_core.js`; focused changes to `review_f
 
 ## 10. Review disposition
 
-- Independent specialist review: **pending**.
-- Review findings incorporated: **no**.
-- Independent re-review of the revised plan: **pending**.
-- Implementation authorised: **no**.
+### R2 finding traceability
+
+| Finding | Plan response | Required verification |
+|---|---|---|
+| R2-1 historical provenance | Sections 5.1/5.2 and CL-01: explicit `Feedback_Source`; unknown/ambiguous history excluded. | User, automatic, unknown import, superseded, and safety cases. |
+| R2-2 stale baselines | Section 5.4: immutable revisions, locked comparison, atomic invalidation, inconclusive outcome. | Correction, retry, plan supersession, evidence/baseline change. |
+| R2-3 cross-loop confounding | Section 7 and CL-04: global priority/dependency scheduler, one active pilot experiment, washout, oscillation stop. | Interacting candidates and exact seven-day boundaries. |
+| R2-4 duration calibration | CL-03: larger temporal holdout, scoped minimums, minimum effect, uncertainty, abort and confirmation rules. | Holdout length, MAE/bias/P90, bootstrap interval, worse-window rollback. |
+| R2-5 substitution confounding | CL-02: observed swaps separated from explicit confirmed preferences; availability excluded. | Availability, user confirmation, reverse swap, safety text. |
+| R2-6 RPE confounding | CL-04: hard missingness/context/comparability gates and within-app scale only. | Readiness, illness/stress/travel/interruption, missing context. |
+| R2-7 expiry/rollback | Sections 5.4/7/8: central transactional read/apply gate and stale-draft rejection. | Exact expiry, cache, stale apply, crash and retry end to end. |
+| R2-8 candidate hash | Section 5.4: `clhash.v1`, canonical JSON, full SHA-256, revisions and collision quarantine. | Retry stability, canonicalisation, evidence change and collision tests. |
+
+### R3 finding traceability
+
+| Finding | Plan response | Required verification |
+|---|---|---|
+| R3-1 bootstrap reproducibility | CL-03 and normative `specs/clboot-v1.json`: 12 holdouts/six weeks minimum, exact metrics/signs, week blocks, 10,000 counter-based SHA-256 replicates, intervals, degeneracy rejection and artifact digest. | No effect, exact 2-minute/10% boundaries, autocorrelation, same week, changing structure, insufficient holdouts, degeneracy and cross-host replay. |
+| R3-2 hash canonicalisation | Section 5.4 and normative `specs/clhash-v1.json`: exact decimal, signed-zero, exponent, Unicode, temporal, enum, null, duplicate-key, limit and collision policies with digest test vectors. | Every valid/invalid vector and identical canonical bytes/digest across supported hosts. |
+
+| Round | Result |
+|---|---|
+| PR #69 / version 0.1 | Merged without reviews or review comments; not accepted as independent technical approval. |
+| Version 0.2-review-2 | R2-1..R2-8 received as a PR comment authored by the owner account, not as a Copilot review event. Verdict: implementation must not start. |
+| Version 0.3-re-review | Round 3 resolved R2-1/2/3/5/6/7; R3-1 major and R3-2 minor remained open. Verdict: implementation must not start. |
+| Version 0.4-re-review-2 | Round 4: R3-1 and R3-2 resolved; no R2 regression and no remaining blocker, major, or minor finding. Technically cleared for a separate user implementation decision. |
+| Revised-plan re-review | **Complete** (round 4, PR comment `7862751301`). |
+| Implementation | **Approval pending**; separate explicit user approval is required. Concrete implementation must also be re-checked against both normative specifications and the R2 matrix. |

@@ -1,0 +1,112 @@
+{
+  "spec": "duration-evaluation-bootstrap",
+  "version": "clboot.v1",
+  "status": "proposed-not-active",
+  "week_convention": "Friday-Thursday training week; Week_Start is the Friday ISO date",
+  "eligibility": {
+    "minimum_training_sessions": 12,
+    "minimum_holdout_sessions": 12,
+    "minimum_holdout_weeks": 6,
+    "holdout_selection": "latest contiguous temporal holdout; never random",
+    "scope_rule": "a scoped evaluation must meet every minimum inside that scope",
+    "below_minimum": "insufficient; no bootstrap and no activation",
+    "comparability": "changing plan structure or context makes the holdout incomparable and ineligible"
+  },
+  "metric_definitions": {
+    "signed_residual": "actual_minutes - predicted_minutes",
+    "absolute_error": "abs(signed_residual)",
+    "mae_baseline": "arithmetic mean of baseline absolute_error over holdout sessions",
+    "mae_candidate": "arithmetic mean of candidate absolute_error over the same holdout sessions",
+    "mae_improvement": "mae_baseline - mae_candidate; positive is better",
+    "mae_improvement_pct": "mae_improvement / mae_baseline; invalid when mae_baseline <= 0",
+    "bias_baseline": "median of baseline signed_residual",
+    "bias_candidate": "median of candidate signed_residual",
+    "absolute_bias_improvement": "abs(bias_baseline) - abs(bias_candidate); positive is better",
+    "p90": "nearest-rank percentile of sorted absolute_error: one-based index ceil(0.90 * n)",
+    "p90_worsening": "p90_candidate - p90_baseline; positive is worse"
+  },
+  "resampling": {
+    "method": "circular moving-block bootstrap",
+    "resampling_unit": "training week",
+    "block_length_weeks": 2,
+    "replicates": 10000,
+    "ordered_weeks": "W distinct holdout Week_Start values in chronological order",
+    "draws_per_replicate": "D = ceil(W / block_length_weeks)",
+    "assembly": "for each replicate, draw D block starts independently with replacement; each block contains block_length_weeks circularly consecutive weeks; concatenate blocks and truncate to exactly W weeks; include every session from each selected week and preserve session order within a week; repeated selected weeks remain repeated",
+    "randomness": "deterministic counter-based SHA-256; no wall clock, random seed, or mutable PRNG state",
+    "digest_input": "exact UTF-8 bytes of clboot.v1 + '\\n' + evidence_revision + '\\n' + baseline_revision + '\\n' + zero-based replicate_index + '\\n' + zero-based draw_index + '\\n' + zero-based attempt_index, with decimal indices and no trailing newline",
+    "index_mapping": "read the first eight hex digits as big-endian unsigned uint32 x; limit = floor(4294967296 / W) * W; if x >= limit increment attempt_index and hash again; otherwise block start = 1 + (x mod W)",
+    "replay_key": "spec version + evidence_revision + baseline_revision + ordered session IDs and Week_Start values"
+  },
+  "interval": {
+    "level": 0.8,
+    "statistics": ["mae_improvement", "p90_worsening"],
+    "percentile": "sort each statistic's 10000 replicate values ascending; q10 uses one-based index ceil(0.10 * 10000) = 1000 and q90 uses ceil(0.90 * 10000) = 9000",
+    "interpretation": "q10 is the lower 80% interval bound and q90 is the upper bound; mae_improvement positive is better and p90_worsening positive is worse"
+  },
+  "activation_rule": {
+    "all_required": true,
+    "conditions": [
+      "point mae_improvement >= 2 minutes",
+      "point mae_improvement_pct >= 0.10",
+      "point absolute_bias_improvement > 0",
+      "bootstrap q10 of mae_improvement > 0",
+      "point p90_worsening <= 1 minute",
+      "bootstrap q90 of p90_worsening <= 1 minute",
+      "no degenerate or ineligible condition"
+    ]
+  },
+  "degenerate_or_ineligible_rejections": [
+    "fewer than 12 training sessions, 12 holdout sessions, or 6 holdout weeks",
+    "non-finite metric or mae_baseline <= 0",
+    "missing or incomparable session, week, plan structure, or context",
+    "q10 equals q90 for either bootstrap statistic",
+    "all replicate values are identical for either statistic",
+    "any activation condition fails"
+  ],
+  "artifact": {
+    "location": "LearningExperiments.Outcome_Json.duration_evaluation",
+    "schema_version": "clboot.v1",
+    "required_fields": [
+      "spec_version",
+      "evidence_revision",
+      "baseline_revision",
+      "session_ids",
+      "week_starts",
+      "week_count",
+      "block_length_weeks",
+      "draws_per_replicate",
+      "replicates",
+      "point_metrics",
+      "intervals",
+      "activation",
+      "rejection_reasons",
+      "artifact_digest"
+    ],
+    "point_metric_fields": [
+      "mae_baseline",
+      "mae_candidate",
+      "mae_improvement",
+      "mae_improvement_pct",
+      "bias_baseline",
+      "bias_candidate",
+      "absolute_bias_improvement",
+      "p90_baseline",
+      "p90_candidate",
+      "p90_worsening"
+    ],
+    "interval_fields": ["mae_improvement_q10", "mae_improvement_q90", "p90_worsening_q10", "p90_worsening_q90"],
+    "artifact_digest": "SHA-256 over the clhash.v1 canonical bytes of the complete artifact except artifact_digest; the candidate-envelope requirement applies only to candidate identity, not to this artifact"
+  },
+  "required_golden_cases": [
+    {"id": "no-effect", "expected": "mae_improvement = 0 and activation = false"},
+    {"id": "two-minutes-below-percent", "fixture": "mae_baseline = 30 and mae_candidate = 28", "expected": "point improvement = 2 but pct < 0.10 and activation = false"},
+    {"id": "ten-percent-boundary", "fixture": "mae_baseline = 20 and mae_candidate = 18", "expected": "point improvement = 2 and pct = 0.10; all remaining gates and the exact artifact digest are evaluated"},
+    {"id": "high-autocorrelation", "expected": "week blocks remain intact and repeated replay gives the identical artifact digest"},
+    {"id": "sessions-in-same-week", "expected": "sessions from one week are never split across blocks; fewer than six weeks is insufficient"},
+    {"id": "changing-plan-structure", "expected": "incomparable and activation = false"},
+    {"id": "fewer-than-six-holdouts", "expected": "insufficient; also insufficient for 6-11 sessions or fewer than six weeks"},
+    {"id": "degenerate-interval", "expected": "q10 = q90 or identical replicate values gives activation = false"},
+    {"id": "deterministic-replay", "expected": "identical input gives byte-identical metrics, intervals, activation, and artifact digest on every supported host"}
+  ]
+}
