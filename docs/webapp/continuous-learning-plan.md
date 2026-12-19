@@ -1,8 +1,8 @@
 # Continuous learning and recursive improvement plan
 
-Status: **plan only — independent specialist review required before implementation**. This document does not change a decided rule, activate a parameter, or authorise automatic writes.
+Status: **technically reviewed plan — separate explicit user implementation approval required**. This document does not change a decided rule, activate a parameter, or authorise automatic writes.
 
-Version: **0.4-re-review-2 (2026-12-19)**. Round 2 returned R2-1..R2-8; round 3 resolved six findings and left R3-1 (bootstrap reproducibility) and R3-2 (hash canonicalisation) open with a no-implementation verdict. This revision adds normative machine-readable specifications for both. Neither merge, review request, nor candidate generation is technical approval.
+Version: **0.4.1-review-complete (2026-12-19)**. Round 4 resolved R3-1 and R3-2, found no regression in R2-1..R2-8, and reported no remaining blocker, major, or minor finding. The plan is technically cleared for the user's separate implementation decision; neither merge, review, or this status entry is implementation approval.
 
 ## 1. Independent review mandate
 
@@ -288,6 +288,6 @@ Likely touch points: new `server/learning_core.js`; focused changes to `review_f
 | PR #69 / version 0.1 | Merged without reviews or review comments; not accepted as independent technical approval. |
 | Version 0.2-review-2 | R2-1..R2-8 received as a PR comment authored by the owner account, not as a Copilot review event. Verdict: implementation must not start. |
 | Version 0.3-re-review | Round 3 resolved R2-1/2/3/5/6/7; R3-1 major and R3-2 minor remained open. Verdict: implementation must not start. |
-| Version 0.4-re-review-2 | R3-1 and R3-2 incorporated in machine-readable specifications; independent re-review **requested**. |
-| Revised-plan re-review | **Pending**. |
-| Implementation | **Not authorised**; separate explicit user approval is required after a successful re-review. |
+| Version 0.4-re-review-2 | Round 4: R3-1 and R3-2 resolved; no R2 regression and no remaining blocker, major, or minor finding. Technically cleared for a separate user implementation decision. |
+| Revised-plan re-review | **Complete** (round 4, PR comment `7862751301`). |
+| Implementation | **Approval pending**; separate explicit user approval is required. Concrete implementation must also be re-checked against both normative specifications and the R2 matrix. |
