@@ -2,6 +2,8 @@
 
 Status: **plan only — independent specialist review required before implementation**. This document does not change a decided rule, activate a parameter, or authorise automatic writes.
 
+Version: **0.2-review-2 (2026-12-19)**. Review round 1 in PR #69 ended when that PR was merged without any review; this revision opens a fresh review round and does not treat the merge as technical approval.
+
 ## 1. Independent review mandate
 
 The reviewer is asked to act independently of the author and to specialise in **continuous learning, recursive system improvement, online/incremental learning, evaluation design, and safe automation**. Review this plan as a critic, not as a proofreader.
@@ -17,6 +19,19 @@ Required review questions:
 7. Which concrete failure cases and tests are missing?
 
 Required output: findings labelled `blocker | major | minor`, each with a failure scenario, affected section, and required plan change/test. Explicitly state whether implementation may start. No implementation code may be added until the findings have been addressed and the revised plan has been re-reviewed by the independent specialist. Material scope or risk changes still require explicit user approval.
+
+### Known limitations submitted for review round 2
+
+These are explicit review targets, not assumptions that the current design already solves them:
+
+- Historical rows may not contain enough provenance to distinguish a deliberate user edit from an automatic deviation; the reviewer must say whether such rows must be excluded rather than classified by inference.
+- Historic sessions have no trustworthy predicted-minute snapshot. Backfilling one from today's rules would create look-ahead bias, so only prospectively captured snapshots may calibrate duration unless the reviewer approves a safer alternative.
+- The proposed sample sizes, clamps, cooldowns, and RPE bands are heuristic product defaults for one user, not validated statistical or clinical thresholds.
+- The app's integer session-RPE scale is not necessarily the CR10 scale used in session-load research; cross-study load values must not be compared directly.
+- Separate per-scope cooldowns may still allow interacting experiments to confound one another; global experiment limits and washout rules need criticism.
+- Automatic expiry must not become an unapproved write path or leave an active parameter affecting plans after its evaluation window.
+- Candidate hashes must remain stable across retries but change when the underlying evidence or baseline changes; hash collisions and corrected/source-superseded rows need tests.
+- The targeted literature check is not a systematic review, and the conflicting autoregulation syntheses have not undergone full-text risk-of-bias assessment.
 
 ## 2. Product goal and non-goals
 
@@ -237,7 +252,9 @@ Likely touch points: new `server/learning_core.js`; focused changes to `review_f
 
 ## 10. Review disposition
 
-- Independent specialist review: **pending**.
-- Review findings incorporated: **no**.
-- Independent re-review of the revised plan: **pending**.
-- Implementation authorised: **no**.
+| Round | Result |
+|---|---|
+| PR #69 / version 0.1 | Merged without reviews or review comments; not accepted as independent technical approval. |
+| Version 0.2-review-2 | Independent specialist review **requested**; findings not yet incorporated. |
+| Revised-plan re-review | **Pending**. |
+| Implementation | **Not authorised**. |
