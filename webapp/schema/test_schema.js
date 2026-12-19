@@ -84,15 +84,15 @@ const parsed = parseDoc();
 const byId = {};
 schema.tabs.forEach((t) => { byId[t.id] = t; });
 
-test('tab count is 35 in tabs.json and in 02', () => {
-  assert.strictEqual(schema.tabs.length, 35);
-  assert.strictEqual(Object.keys(parsed.tabs).length, 35);
-  assert.strictEqual(Object.keys(parsed.overview).length, 35);
+test('tab count is 36 in tabs.json and in 02', () => {
+  assert.strictEqual(schema.tabs.length, 36);
+  assert.strictEqual(Object.keys(parsed.tabs).length, 36);
+  assert.strictEqual(Object.keys(parsed.overview).length, 36);
 });
 
-test('tabs are TAB-01..TAB-35 in order, names unique', () => {
+test('tabs are TAB-01..TAB-36 in order, names unique', () => {
   schema.tabs.forEach((t, i) => assert.strictEqual(t.id, 'TAB-' + String(i + 1).padStart(2, '0')));
-  assert.strictEqual(new Set(schema.tabs.map((t) => t.tab)).size, 35);
+  assert.strictEqual(new Set(schema.tabs.map((t) => t.tab)).size, 36);
 });
 
 test('tab name, kind and key equal the overview table of 02', () => {
@@ -180,14 +180,14 @@ function applyOps(model, ops) {
   }
 }
 
-test('first run on an empty spreadsheet creates all 35 tabs', () => {
+test('first run on an empty spreadsheet creates all 36 tabs', () => {
   const m = emptyModel();
   const p = planSchema(schema, m);
   assert.strictEqual(p.errors.length, 0);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'create_tab').length, 35);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'write_headers').length, 35);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'freeze').length, 35);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'protect_header').length, 35);
+  assert.strictEqual(p.ops.filter((o) => o.op === 'create_tab').length, 36);
+  assert.strictEqual(p.ops.filter((o) => o.op === 'write_headers').length, 36);
+  assert.strictEqual(p.ops.filter((o) => o.op === 'freeze').length, 36);
+  assert.strictEqual(p.ops.filter((o) => o.op === 'protect_header').length, 36);
   const enumCols = schema.tabs.reduce((n, t) => n + t.columns.filter((c) => c.type === 'enum').length, 0);
   assert.strictEqual(p.ops.filter((o) => o.op === 'validation').length, enumCols);
   assert.ok(p.ops.some((o) => o.op === 'text_format' && o.tab === 'Sets' && o.column === 'Weight_Raw'));
@@ -249,19 +249,19 @@ test('a blank row 1 on an existing tab gets headers written', () => {
 });
 
 if (failed) { console.log('\n' + failed + ' test(s) failed'); process.exit(1); }
-test('ensureGrid_ grows a 26-column, 1-row grid to fit the 39-column Sets tab', () => {
+test('ensureGrid_ grows a 26-column, 1-row grid to fit the 42-column Sets tab', () => {
   const g = { c: 26, r: 1 };
   const sh = { getMaxColumns: () => g.c, getMaxRows: () => g.r,
     insertColumnsAfter: (a, n) => { assert.strictEqual(a, g.c); g.c += n; },
     insertRowsAfter: (a, n) => { assert.strictEqual(a, g.r); g.r += n; } };
-  ensureGrid_(sh, 39, 2);
-  assert.strictEqual(g.c, 39); assert.strictEqual(g.r, 2);
-  ensureGrid_(sh, 39, 2); assert.strictEqual(g.c, 39);
+  ensureGrid_(sh, 42, 2);
+  assert.strictEqual(g.c, 42); assert.strictEqual(g.r, 2);
+  ensureGrid_(sh, 42, 2); assert.strictEqual(g.c, 42);
 });
 
 test('colLetter_ builds A1 column letters', () => {
   const { colLetter_ } = require('./createSchema.js');
-  assert.deepStrictEqual([1, 26, 27, 39, 52, 53].map(colLetter_), ['A', 'Z', 'AA', 'AM', 'AZ', 'BA']);
+  assert.deepStrictEqual([1, 26, 27, 39, 41, 42, 52, 53].map(colLetter_), ['A', 'Z', 'AA', 'AM', 'AO', 'AP', 'AZ', 'BA']);
 });
 
 console.log('\nall tests passed');

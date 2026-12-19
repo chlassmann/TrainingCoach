@@ -73,14 +73,15 @@ const CFG = [
   { Key: 'llm_budget_eur', Value: '30', Type: 'num', Description: 'Budget', Updated_At: '', Rev: '1' } // not a trigger key: must not be returned/editable
 ];
 
-test('api_getSettings returns exactly the seven trigger keys with value+rev (missing -> null), other Config keys stay private', () => {
+test('api_getSettings returns exactly the eight trigger keys with value+rev (missing -> null), other Config keys stay private', () => {
   const h = harness(CFG);
   const env = h.getSettings();
   assert.strictEqual(env.ok, true);
   const cfg = env.data.config;
-  assert.deepStrictEqual(Object.keys(cfg).sort(), ['loadcheck_llm', 'plan_check_scopes', 'post_review_enabled', 'post_review_notify', 'research_day', 'research_enabled', 'review_reminder']);
+  assert.deepStrictEqual(Object.keys(cfg).sort(), ['learning_mode', 'loadcheck_llm', 'plan_check_scopes', 'post_review_enabled', 'post_review_notify', 'research_day', 'research_enabled', 'review_reminder']);
   assert.strictEqual(cfg.research_enabled.value, 'FALSE'); assert.strictEqual(cfg.research_enabled.rev, 3);
   assert.strictEqual(cfg.loadcheck_llm, null, 'missing key -> null');
+  assert.strictEqual(cfg.learning_mode, null, 'missing learning mode -> null');
   assert.ok(!('llm_budget_eur' in cfg), 'non-trigger keys are not exposed');
 });
 

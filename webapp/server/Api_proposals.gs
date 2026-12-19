@@ -23,13 +23,14 @@ function ApiProp_rowKey_(tab, r) {
   if (tab === 'ExerciseAlias') return String(r.Alias_Norm); // D149
   if (tab === 'ExerciseMuscle') return String(r.Exercise_ID) + '|' + String(r.Muscle); // D171: the schema key — without it every row shares the fallback key and an upsert overwrote the previous muscle
   if (tab === 'RuleParams') return String(r.Param_ID) + '|' + String(r.Scope || 'global'); // D184: the schema key of TAB-28
+  if (tab === 'LearningExperiments') return String(r.Experiment_ID) + '|' + String(r.Rev);
   return String(r.Rule_ID !== undefined ? r.Rule_ID : r.Change_ID);
 }
 
 /** Finds the sheet row of `key` and rewrites it (text cells). Returns true when found. Caller holds the lock. HorizonTargets and Exercises are always searched as the FULL tab (small, coach-maintained), never a tail window. */
 function ApiProp_upsert_(ss, tab, row, windowRows) {
   var sh = Api_sheet_(ss, tab);
-  var t = ApiJobs_readTable_(sh, (tab === 'HorizonTargets' || tab === 'Exercises' || tab === 'ExerciseMuscle') ? Math.max(sh.getLastRow(), 1) : windowRows); // D171: ExerciseMuscle is matched by Exercise_ID+Muscle, a tail window could miss the row
+  var t = ApiJobs_readTable_(sh, (tab === 'HorizonTargets' || tab === 'Exercises' || tab === 'ExerciseMuscle' || tab === 'LearningExperiments') ? Math.max(sh.getLastRow(), 1) : windowRows); // D171: ExerciseMuscle is matched by Exercise_ID+Muscle, a tail window could miss the row
   var key = ApiProp_rowKey_(tab, row);
   for (var i = t.rows.length - 1; i >= 0; i--) {
     if (ApiProp_rowKey_(tab, t.rows[i]) !== key) continue;
@@ -72,11 +73,16 @@ function ApiProp_context_(ss, proposalId) {
  * @returns {{err?:{code:string,msg?:string}, retryable?:boolean, data?:object}}
  */
 function ApiProp_decide_(proposalId, decision, baseRev) {
-  var ss = Api_ss_();
+  var ss = Api_ss_(), followUp = null;
   var out = ApiJobs_withLock_(function () {
     var row = ApiJobs_getProposal_(ss, proposalId);
     var ctx = row ? ApiProp_context_(ss, proposalId) : { newId: ApiProp_idFactory_(proposalId) };
     ctx.changeLog = ApiJobs_readTable_(Api_sheet_(ss, 'ChangeLog'), API_PROP_CHANGELOG_ROWS).rows; // crash-replay source: decide() rebuilds the writes from these rows when they already exist
+    var learningProposal = false;
+    if (row && String(row.Kind) === 'review_finding') {
+      try { var payload = JSON.parse(String(row.Payload_Json || '{}')); learningProposal = String(payload.suggested_change && (payload.suggested_change.kind || payload.suggested_change.type) || '') === 'learning_experiment'; } catch (e) { learningProposal = false; }
+    }
+    if (learningProposal) ApiLearning_proposalContext_(ss, ctx);
     var res = ProposalCore.decide(row, { decision: decision, baseRev: baseRev, nowIso: new Date().toISOString() }, ctx);
     if (res.err) return { err: res.err };
     if (res.duplicate) return { data: { status: res.status, duplicate: true } };
@@ -85,10 +91,18 @@ function ApiProp_decide_(proposalId, decision, baseRev) {
     res.changes.forEach(function (c) { if (!seen[c.Change_ID]) ApiJobs_appendRow_(ss, 'ChangeLog', c); }); // ChangeLog FIRST: a crash after this line replays from it, never re-applies the payload
     res.writes.forEach(function (w) { ApiProp_upsert_(ss, w.tab, w.row, API_PROP_WINDOW_ROWS); }); // upserts by key: re-writing the same after-state is idempotent
     ApiJobs_writeRow_(ss, 'Proposals', 'Proposal_ID', res.next, API_JOBS_PROPOSAL_WINDOW_ROWS); // LAST: a crash before this line leaves the proposal pending and the repeat is idempotent
+    if (decision === 'accept' && !learningProposal && ['review_finding', 'principle_param', 'principle_logic', 'preference', 'horizon'].indexOf(String(row.Kind)) >= 0) {
+      followUp = { opId: 'learning-proposal-' + proposalId + '-' + res.next.Rev, params: { proposalId: proposalId } };
+    }
     return { data: { status: res.next.Status, rev: res.next.Rev, changes: res.changes.length }, bump: res.bumpVersion };
   });
   if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };
+  if (out.err) return out;
   if (out.bump) Api_bumpVersion_(); // preferences / horizon targets changed: the next bootstrap must not serve the cached payload
+  if (followUp && typeof ApiLearning_enqueueReview_ === 'function') {
+    var enqueued = ApiLearning_enqueueReview_(ss, followUp.opId, followUp.params);
+    if (!enqueued.ok) Api_log_('WARN', 'learning_review', 'enqueue after proposal failed', { proposalId: proposalId, code: String(enqueued.code || '') });
+  }
   return out;
 }
 

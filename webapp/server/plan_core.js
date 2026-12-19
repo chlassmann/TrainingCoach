@@ -343,7 +343,7 @@ var PlanCore = (function () {
 
   /**
    * @param {any} input @param {Record<string, any>} params
-   * @returns {{ok:boolean, source?:string, plan:any, proposals:any[], estMin:number, weekAfter:Record<string,number>, validation:any, warnings:Array<{code:string,msg:string}>, err?:string}}
+   * @returns {{ok:boolean, source?:string, plan:any, proposals:any[], estMin:number, baselineEstMin?:number, weekAfter:Record<string,number>, validation:any, warnings:Array<{code:string,msg:string}>, err?:string}}
    */
   function planDay(input, params) {
     /** @type {Array<{code:string,msg:string}>} */ var warnings = [];
@@ -767,7 +767,7 @@ var PlanCore = (function () {
       });
     }
     /** @param {any[]} list @returns {number} */
-    function minutesOf(list) { return rules.estimateMinutes({ plan: { exercises: timed(list) }, weekday: weekday }, params).minutes; }
+    function minutesOf(list, /** @type {Record<string,any>|null} */ customParams = null) { return rules.estimateMinutes({ plan: { exercises: timed(list) }, weekday: weekday }, customParams || params).minutes; }
     var cap = rules.estimateMinutes({ plan: { exercises: [] }, weekday: weekday }, params).cap;
     var budget = typeof input.timeBudgetMin === 'number' ? input.timeBudgetMin : cap;
     var limit = Math.min(budget, cap);
@@ -868,6 +868,9 @@ var PlanCore = (function () {
 
     // --- render ---
     var estMin = minutesOf(items);
+    var baselineParams = Object.assign({}, params);
+    delete baselineParams['learning.runtime.calibration.min'];
+    var baselineEstMin = minutesOf(items, baselineParams);
     if (estMin > limit) warnings.push({ code: 'over_time', msg: 'geschätzt ' + d2(estMin) + ' min > ' + limit + ' min (Vorschläge offen)' });
     items.forEach(function (it) { if (it.unavailable) warnings.push({ code: 'unavailable', msg: it.e.name + ': ' + it.unavailableWhy }); });
 
@@ -926,7 +929,7 @@ var PlanCore = (function () {
     var pv = planVol(items);
     /** @type {Record<string,number>} */ var weekAfter = {};
     Object.keys(weekVol.byGroup).concat(Object.keys(pv)).forEach(function (g) { weekAfter[g] = r2((weekVol.byGroup[g] || 0) + (pv[g] || 0)); });
-    return { ok: vp.ok, source: source, plan: plan, proposals: proposals, estMin: r2(estMin), weekAfter: weekAfter, validation: vp, warnings: warnings };
+    return { ok: vp.ok, source: source, plan: plan, proposals: proposals, estMin: r2(estMin), baselineEstMin: r2(baselineEstMin), weekAfter: weekAfter, validation: vp, warnings: warnings };
   }
 
   return { planDay: planDay, planWeek: planWeek, availability: availability, ROTATION: ROTATION, ALIAS: ALIAS, weekdaySplitFromCycle: weekdaySplitFromCycle, catalogue: catalogue, pickTemplate: pickTemplate, templateCoverOf: templateCoverOf, stKey: stKey, stRot: stRot, parseRir: parseRir };

@@ -64,6 +64,21 @@ test('session_start payload validates and carries type/gym/budget', () => {
   assert.strictEqual(m.ops[0].payload.sessionType, 'Push'); assert.strictEqual(m.ops[0].payload.timeBudgetMin, 60);
 });
 
+test('session_start sends the exact plan content for server-side snapshot verification', () => {
+  const plan = Object.assign({}, PLAN, { learningSnapshotId: 'PS_TEST', learningVerified: true });
+  const m = mkDeps(null); const st = L.buildState(plan, opts, m.deps);
+  L.enqueueStart(st, m.deps); validateAll(m.ops);
+  const payload = m.ops[0].payload;
+  assert.strictEqual(payload.planSnapshotId, 'PS_TEST');
+  assert.strictEqual(payload.planContent.exercises[0].exerciseId, 'BENCH');
+  assert.strictEqual(payload.planContent.learningSnapshotId, undefined);
+  assert.strictEqual(payload.planContent.learningVerified, undefined);
+  const changed = JSON.parse(JSON.stringify(st));
+  changed.planContent.exercises[0].sets[0].weightKg = 999;
+  L.enqueueStart(changed, m.deps);
+  assert.notStrictEqual(JSON.stringify(m.ops[1].payload.planContent), JSON.stringify(payload.planContent));
+});
+
 test('set OK needs RIR; set_log carries raw string + parsed value (D15, comma), validates, never blocks on text', () => {
   const m = fresh(null);
   assert.strictEqual(L.confirmRow(m.st, 0, m.deps).ok, false);
@@ -653,6 +668,32 @@ asyncTests.push((async () => {
     assert.strictEqual(g.calls.length, 1); assert.strictEqual(g.calls[0].fn, 'api_planDay');
     assert.deepStrictEqual([g.calls[0].p.gymId, g.calls[0].p.timeBudgetMin, g.calls[0].p.sessionType, g.calls[0].p.date, g.calls[0].p.accepted], ['GYM_sheraton', 45, 'Pull', '2026-11-10', []]);
     const h = g.html(); assert.ok(h.includes('Incline: 1 Satz weniger') && h.includes('8 Min') && h.includes('Hinweis Eins') && h.includes('52'), h.slice(0, 300));
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+asyncTests.push((async () => {
+  const name = 'replan readiness: waits for the queue flush before api_planDay and does not plan after a retry';
+  try {
+    const tick = () => new Promise((r) => setTimeout(r, 5));
+    const g = replanGlue();
+    let pending = 1, release = () => {};
+    g.ctx.queue.pending = () => pending;
+    g.ctx.kick = () => new Promise((resolve) => { release = () => { pending = 0; resolve({ status: 'ok', remaining: 0 }); }; });
+    g.ctx.safetyState = () => ({ date: '2026-11-10', code: 'A1', blocked: false, branch: 'plain_ok', modifier: {} });
+    g.setPlanInput({ gymId: 'GYM_sheraton', timeBudgetMin: 45, readiness: 'A1' }, { force: true });
+    await tick();
+    assert.strictEqual(g.calls.length, 0, 'planDay must wait for the readiness write');
+    release(); await tick();
+    assert.strictEqual(g.calls.length, 1);
+    assert.strictEqual(g.calls[0].p.readiness, 'A1');
+    const retry = replanGlue();
+    retry.ctx.queue.pending = () => 1;
+    retry.ctx.kick = () => Promise.resolve({ status: 'retry', remaining: 1 });
+    retry.ctx.safetyState = () => ({ date: '2026-11-10', code: 'A1', blocked: false, branch: 'plain_ok', modifier: {} });
+    retry.setPlanInput({ gymId: 'GYM_sheraton', timeBudgetMin: 45, readiness: 'A1' }, { force: true });
+    await tick();
+    assert.strictEqual(retry.calls.length, 0, 'a partially flushed queue must not race planDay');
+    assert.ok(retry.html().includes('noch nicht gespeichert'));
     console.log('ok   ' + name);
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 })());

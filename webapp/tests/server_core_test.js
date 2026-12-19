@@ -3,6 +3,8 @@
 /** MIG-30 server core: envelope, validateOp, planBatch (idempotency, natural key, replay). Usage: node tests/server_core_test.js */
 const assert = require('assert');
 const ApiCore = require('../server/api_core.js');
+const LearningCore = require('../server/learning_core.js');
+const { planContent } = require('../rules/planContent.js');
 const { parseWeight } = require('../rules/parseWeight.js');
 const { applyReadiness } = require('../rules/applyReadiness.js');
 const { weekOf } = require('../rules/volumeWeek.js');
@@ -74,6 +76,18 @@ test('validateOp: weight via parseWeight, raw kept, never rejected', () => {
   assert.ok(multi.ok && multi.p.weightParse === 'multi' && multi.p.weightKg === '');
   const neg = ApiCore.validateOp(setOp('o', { weightRaw: '-20' }), schema);
   assert.ok(neg.ok && neg.p.weightParse === 'negative' && neg.p.weightRaw === '-20'); // numeric raw is not apostrophe-prefixed
+});
+
+test('learning provenance: missing legacy client source stays unknown, explicit manual and automatic sources are preserved', () => {
+  const legacy = ApiCore.validateOp(setOp('legacy'), schema);
+  assert.ok(legacy.ok && legacy.p.feedbackSource === 'unknown');
+  const manual = ApiCore.validateOp(setOp('manual', { feedbackSource: 'user_manual' }), schema);
+  assert.ok(manual.ok && manual.p.feedbackSource === 'user_manual');
+  const automatic = ApiCore.validateOp(setOp('automatic', { deviation: true }), schema);
+  assert.ok(automatic.ok && automatic.p.feedbackSource === 'automatic_loadcheck');
+  assert.ok(!ApiCore.validateOp(setOp('bad', { feedbackSource: 'guessed' }), schema).ok);
+  const planned = ApiCore.planBatch([setOp('manual-row', { feedbackSource: 'user_manual' })], emptyState(), ctx);
+  assert.strictEqual(planned.appends.Sets[0][columns.Sets.indexOf('Feedback_Source')], 'user_manual');
 });
 
 test('safeText: formula injection guard and caps', () => {
@@ -159,7 +173,30 @@ test('planBatch: set_skip, session_start, session_finish, readiness', () => {
   assert.strictEqual(p.appends.Sessions[0][columns.Sessions.indexOf('Week_Start')], '2026-11-06');
   assert.strictEqual(p.appends.Readiness[0][columns.Readiness.indexOf('Code')], 'C3');
   assert.deepStrictEqual(JSON.parse(p.appends.Readiness[0][columns.Readiness.indexOf('Adjustment_Json')]), { noTopSetIncrease: true, dropSetPerExercise: true });
-  assert.deepStrictEqual(p.updates, [{ tab: 'Sessions', keyCol: 'Session_ID', key: 'SES1', values: { Status: 'finished', Ended_At: NOW, Session_Min: 55, Session_RPE: '' } }]);
+  assert.deepStrictEqual(p.updates, [{ tab: 'Sessions', keyCol: 'Session_ID', key: 'SES1', values: { Status: 'finished', Ended_At: NOW, Session_Min: 55, Session_RPE: '', Rev: 2,
+    Summary_Json: '{"learning":{"planSnapshotId":"","verified":false,"reason":"no_plan_snapshot"},"feedback":{"durationSource":"user_entered","rpeSource":"user_entered"}}' } }]);
+});
+
+test('session_start recomputes plan content and rejects stale snapshot context', () => {
+  const plan = { date: '2026-11-10', sessionType: 'Pull', gymId: 'gym80', timeBudgetMin: 60, exercises: [{ exerciseId: 'EX_A', sets: [{ weightKg: 50, reps: 10 }] }] };
+  const packed = LearningCore.planSnapshot({ plan, date: plan.date, sessionType: plan.sessionType, gymId: plan.gymId, timeBudgetMin: 60,
+    estimatedMinutes: 60, baselineEstimatedMinutes: 60, params: {}, planStructure: 'A', plannedSetCount: 1, planItems: [], learningContextKey: 'ctx', verified: true,
+    revisions: { evidenceRevision: 'e', baselineRevision: 'b', planRevision: 'p' } });
+  const start = (/** @type {any} */ content) => ({ opId: 'snapshot-start', type: 'session_start', payload: { sessionId: 'SES1', date: plan.date, sessionType: plan.sessionType, gymId: plan.gymId, timeBudgetMin: 60, planSnapshotId: packed.id, planContent: content } });
+  const learningCtx = { ...ctx, learningSnapshots: { [packed.id]: packed }, learningContext: { mode: 'active', key: 'ctx' } };
+  const good = ApiCore.planBatch([start(planContent(plan))], emptyState(), learningCtx);
+  assert.strictEqual(good.results[0].stored.learningSnapshot.verified, true, JSON.stringify(good.results[0]));
+  const summary = JSON.parse(good.appends.Sessions[0][columns.Sessions.indexOf('Summary_Json')]);
+  assert.strictEqual(summary.learning.verified, true);
+  assert.strictEqual(summary.learning.planHash, packed.snapshot.planHash);
+  const changed = planContent(plan); changed.exercises[0].sets[0].reps = 99;
+  const bad = ApiCore.planBatch([start(changed)], emptyState(), learningCtx);
+  assert.strictEqual(bad.results[0].stored.learningSnapshot.verified, false);
+  assert.strictEqual(bad.results[0].stored.learningSnapshot.reason, 'plan_content_mismatch');
+  const stale = ApiCore.planBatch([start(planContent(plan))], emptyState(), { ...learningCtx, learningContext: { mode: 'active', key: 'new-context' } });
+  assert.strictEqual(stale.results[0].stored.learningSnapshot.reason, 'stale_context');
+  const missing = ApiCore.planBatch([start(undefined)], emptyState(), learningCtx);
+  assert.strictEqual(missing.results[0].stored.learningSnapshot.reason, 'missing_plan_content');
 });
 
 test('set_skip with supersedesId (delete of a logged set): written as skipped row superseding it, even when the slot/setNo was logged before', () => {

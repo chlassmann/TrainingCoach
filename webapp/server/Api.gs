@@ -31,7 +31,8 @@ function api_bootstrap(sessionDate, clientVersion) {
   return guard(function () {
     if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(sessionDate))) return { err: { code: 'VALIDATION', msg: 'Datum muss JJJJ-MM-TT sein.' } };
-    var key = 'bs:' + BUILD_ID + ':' + Api_dataVersion_() + ':' + sessionDate; // BUILD_ID: a new deploy never serves an old payload shape
+    var learningKey = typeof ApiLearning_cacheKey_ === 'function' ? ApiLearning_cacheKey_(Api_ss_()) : 'off';
+    var key = 'bs:' + BUILD_ID + ':' + Api_dataVersion_() + ':' + learningKey + ':' + sessionDate; // BUILD_ID and the derived learning gate: a new deploy or expiry never serves an old payload shape
     var data = Api_cacheGet_(key);
     if (!data) {
       data = Api_buildBootstrap_(sessionDate);
@@ -63,8 +64,9 @@ function Api_batchWriteImpl_(ops, clientVersion) {
     var anyValid = ops.some(function (op) { return ApiCore.validateOp(op, schema).ok; });
     var lock = LockService.getScriptLock();
     if (anyValid && !lock.tryLock(8000)) return { err: { code: 'LOCK_BUSY' }, retryable: true };
-    var finished = [], startDates = {}, out;
+    var finished = [], startDates = {}, out, learningSnapshots = {};
     try {
+      var batchNow = new Date().toISOString(), learningContext = null;
       var tabs = ['Sets', 'Sessions', 'Readiness', 'OpsDedup', 'BodyMetrics'];
       if (ops.some(function (op) { return op && op.type === 'outlook_save'; })) tabs.push('OutlookDays', 'ChangeLog'); // E-10 queue op: read only when needed (test sheets may lack the tabs)
       var columns = {};
@@ -74,8 +76,14 @@ function Api_batchWriteImpl_(ops, clientVersion) {
         naturalKeys: Api_naturalKeys_(Api_sheet_(ss, 'Sets'), columns.Sets, ops),
         sessionIds: Api_columnTail_(Api_sheet_(ss, 'Sessions'), columns.Sessions, 'Session_ID', API_SESSIONS_WINDOW_ROWS),
         readinessIds: Api_columnTail_(Api_sheet_(ss, 'Readiness'), columns.Readiness, 'Readiness_ID', API_READINESS_DEDUP_ROWS),
-        readiness: Api_readinessTail_(ss) // D174: Supersedes_ID chain + Session_ID backfill of the day's readiness rows
+        readiness: Api_readinessTail_(ss), // D174: Supersedes_ID chain + Session_ID backfill of the day's readiness rows
+        sessionRows: ApiJobs_readTable_(Api_sheet_(ss, 'Sessions'), API_SESSIONS_WINDOW_ROWS).rows
       };
+      if (ops.some(function (op) { return op && op.type === 'session_start' && op.payload && op.payload.planSnapshotId; })) {
+        learningSnapshots = Api_learningSnapshots_(Api_sheet_(ss, 'OpsDedup'));
+        try { learningContext = typeof ApiLearning_snapshotContext_ === 'function' ? ApiLearning_snapshotContext_(ss, batchNow) : null; }
+        catch (e) { learningContext = { mode: 'unknown', key: '' }; Api_log_('WARN', 'learning_snapshot', 'Current learning context unavailable; snapshots stay unverified', { error: String(e).slice(0, 120) }); }
+      }
       if (ops.some(function (op) { return op && op.type === 'outlook_save'; })) { // E-10 queue op: existing rows for the by-Date upsert (read inside the lock, like the body weeks)
         state.outlook = { rows: ApiJobs_readTable_(Api_sheet_(ss, 'OutlookDays'), 800).rows };
       }
@@ -84,7 +92,7 @@ function Api_batchWriteImpl_(ops, clientVersion) {
       ApiCore.bodyWeekStarts(ops, Rules.weekOf).forEach(function (ws) { // body_week needs the current/previous week rows; a failed read leaves the week unset and only that op is rejected
         try { state.body[ws] = ApiScreens_bodyState_(ss, ws); } catch (e) { state.bodyFailed[ws] = true; Api_log_('WARN', 'batchWrite', 'bodyState read failed: ' + String(e), { weekStart: ws }); }
       });
-      var plan = ApiCore.planBatch(ops, state, { columns: columns, schema: schema, nowIso: new Date().toISOString(), screensCore: ScreensCore,
+      var plan = ApiCore.planBatch(ops, state, { columns: columns, schema: schema, nowIso: batchNow, screensCore: ScreensCore, learningSnapshots: learningSnapshots, learningContext: learningContext,
         outlookCore: typeof OutlookCore !== 'undefined' ? OutlookCore : null, // E-10 queue op outlook_save (D152)
         outlook: state.outlook ? { ctx: { todayIso: ApiJobs_todayIso_(), params: schema.params, knownGyms: ApiOut_gyms_(ss), sessionTypes: ApiCore.SESSION_TYPES, maxDays: 31 }, rows: state.outlook.rows } : null });
       var wrote = false;
@@ -97,7 +105,10 @@ function Api_batchWriteImpl_(ops, clientVersion) {
       if (wrote) { Api_bumpVersion_(); SpreadsheetApp.flush(); }
       finished = ApiCore.finishedSessionIds(ops, plan.results);
       startDates = ApiCore.sessionStartDates(ops);
-      out = { data: { results: plan.results, dataVersion: Api_dataVersion_(), serverBuildId: BUILD_ID } };
+      var learningWarnings = [];
+      plan.results.forEach(function (result) { if (result.stored && Array.isArray(result.stored.warnings)) learningWarnings = learningWarnings.concat(result.stored.warnings); });
+      if (learningWarnings.length) Api_log_('WARN', 'learning_provenance', learningWarnings.length + ' Learning-Hinweise; betroffene Zeilen sind vom Lernen ausgeschlossen', { codes: learningWarnings.map(function (w) { return w.code; }).slice(0, 20) });
+      out = { data: { results: plan.results, warnings: learningWarnings, dataVersion: Api_dataVersion_(), serverBuildId: BUILD_ID } };
     } finally {
       if (anyValid) { try { lock.releaseLock(); } catch (e) { /* not held */ } }
     }
@@ -249,6 +260,18 @@ function Api_knownOps_(sh) {
   t.rows.forEach(function (r) { if (r[0] !== '' && r[2] !== '') m[String(r[0])] = r[2]; }); // only ops with a stored result_json count as known
   return m;
 }
+
+/** Server-created plan snapshots by Op_ID; client-supplied estimates are never read here. @param {any} sh @returns {Record<string,any>} */
+function Api_learningSnapshots_(sh) {
+  var t = Api_readTail_(sh, API_OPS_WINDOW_ROWS), out = {};
+  var oi = t.header.indexOf('Op_ID'), ti = t.header.indexOf('Op_Type'), ri = t.header.indexOf('Result_Json');
+  if (oi < 0 || ti < 0 || ri < 0) return out;
+  t.rows.forEach(function (r) {
+    if (String(r[ti]) !== 'plan_snapshot' || !r[ri]) return;
+    try { out[String(r[oi])] = JSON.parse(String(r[ri])); } catch (e) { /* invalid snapshots stay unverified */ }
+  });
+  return out;
+}
 /** Natural keys of the sessions touched by set_log/set_add/set_skip ops, from the tail window of Sets (API_NATKEY_WINDOW_ROWS). */
 function Api_naturalKeys_(sh, header, ops) {
   var sessions = {};
@@ -385,7 +408,8 @@ function Api_buildBootstrap_(sessionDate) {
     var rows = sets.header.length ? Rules.tableObjects(sets).map(function (r) {
       return { Set_ID: String(r.Set_ID), Granularity: String(r.Granularity), Date: Rules.isoDateCell(r.Date, fmt), Gym: gymOf[String(r.Session_ID)] || '', Exercise_ID: String(r.Exercise_ID),
         Set_No: Number(r.Set_No) || 0, New_Device: Api_isTrue_(r.New_Device), Supersedes_ID: r.Supersedes_ID === '' ? undefined : String(r.Supersedes_ID),
-        Status: String(r.Status), Role: String(r.Role), Weight_Raw: String(r.Weight_Raw), Weight_Kg: r.Weight_Kg === '' ? null : Number(r.Weight_Kg), Reps: r.Reps, RIR: r.RIR === '' ? null : Number(r.RIR) };
+        Status: String(r.Status), Role: String(r.Role), Weight_Raw: String(r.Weight_Raw), Weight_Kg: r.Weight_Kg === '' ? null : Number(r.Weight_Kg), Reps: r.Reps, RIR: r.RIR === '' ? null : Number(r.RIR),
+        Deviation: Api_isTrue_(r.Deviation), Feedback_Source: String(r.Feedback_Source || 'unknown'), Substitution_Reason: String(r.Substitution_Reason || 'unknown') };
     }) : [];
     var exIds = {};
     rows.forEach(function (r) { if (r.Exercise_ID) exIds[r.Exercise_ID] = true; });

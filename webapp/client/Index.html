@@ -274,6 +274,7 @@
 
   function showBootstrap(env, cached) {
     var d = env && env.data;
+    if (cached && d && d.session) { d.session.learningVerified = false; d.session.learningSnapshotUnverified = true; }
     if (d) lastBoot = d;
     if (!cached && d && d.serverBuildId && d.serverBuildId !== BUILD_ID) banner('build', 'Der Server hat eine neuere Version. Bitte neu laden, sobald die Warteschlange leer ist.', true);
     $('bootstrapInfo').textContent = d ? ('Plan geladen' + (cached ? ' (Zwischenspeicher, wird geprüft)' : '') + ' · Stand ' + (env.serverTs || '?')) : 'Kein Plan verfügbar';

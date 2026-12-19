@@ -6,6 +6,10 @@ var API_PLAN_TEMPLATE_ROWS = 500;     // PlanSessions: header + line rows of all
 var API_PLAN_CATALOGUE_ROWS = 1000;   // Exercises
 var API_PLAN_MUSCLE_ROWS = 3000;      // ExerciseMuscle
 
+function ApiPlan_learningCacheValid_(cached, context) { return typeof ApiLearning_cacheValid_ === 'function' ? ApiLearning_cacheValid_(cached, context) : true; }
+function ApiPlan_learningRemember_(ss, built, params, result, context) { return typeof ApiLearning_rememberPlan_ === 'function' ? ApiLearning_rememberPlan_(ss, built, params, result, context) : result; }
+function ApiPlan_learningScope_(built, params, result, applied) { return typeof ApiLearning_enforceDurationScope_ === 'function' ? ApiLearning_enforceDurationScope_(built, params, result, applied) : { result: result, applied: applied || [] }; }
+
 /**
  * @param {{date:string, sessionType?:string, gymId?:string, timeBudgetMin?:number, accepted?:string[], readiness?:string, gate?:object}} params
  * Response data: {ok, plan, proposals, estMin, weekAfter, validation, warnings, sessionKey?, gymId, timeBudgetMin, llmReview?, revision?}.
@@ -155,7 +159,11 @@ function ApiPlan_buildInput_(ss, p) {
     weekRows: weekRows, recentRows: vi.rows, accepted: Array.isArray(p.accepted) ? p.accepted : [], weekPlan: weekPlan, // recentRows: whole Sets window (rest_min_hours needs yesterday even across the week boundary)
     rules: { estimateMinutes: Rules.estimateMinutes, volumeWeek: Rules.volumeWeek, validatePlan: Rules.validatePlan, weekOf: Rules.weekOf }
   };
-  return { input: input, params: params, weekPlan: weekPlan, weekStart: weekStart, gymId: gymId, budget: budget, setDates: setDates, reviewRows: reviewRows };
+  var baselineInput = input, baselineParams = params;
+  var learning = typeof ApiLearning_runtime_ === 'function' ? ApiLearning_runtime_(ss, input, params, p.date) : { input: input, params: params, context: { mode: 'off', key: 'off' }, applied: [] };
+  if (learning.context) { input = learning.input; params = learning.params; }
+  return { input: input, params: params, baselineInput: baselineInput, baselineParams: baselineParams, learningContext: learning.context, learningApplied: learning.applied || [],
+    weekPlan: weekPlan, weekStart: weekStart, gymId: gymId, budget: budget, setDates: setDates, reviewRows: reviewRows };
 }
 
 /** @param {any} ss @param {string} opId @param {string} opType @returns {any|null} */
@@ -253,19 +261,21 @@ function ApiPlan_llmRevision_(ss, b, p, current, lastReview, context, opId) {
   var loaded = ApiJobs_loadRaw_(ss, Object.assign({}, p, {
     sessionType: current.plan.sessionType, gymId: current.plan.gymId, timeBudgetMin: current.plan.timeBudgetMin, findings: findings
   }));
+  loaded.raw = typeof ApiJobs_learningRaw_ === 'function' ? ApiJobs_learningRaw_(ss, loaded.raw, p.date) : loaded.raw;
   loaded.raw.coachContext = {
     completedTrainings: context.completedTrainings, readinessToday: context.readinessToday,
     outlookNextDays: context.outlookNextDays, weekAfter: context.weekAfter
   };
   var input = AgentsCore.assembleDailyInput(loaded.raw);
   var cachedPlanner = ApiPlan_dedupCached_(ss, opId, 'plan_day_planner');
+  if (cachedPlanner && !ApiPlan_learningCacheValid_(cachedPlanner, b.learningContext)) cachedPlanner = null;
   var planned = cachedPlanner && cachedPlanner.planned ? cachedPlanner.planned : AgentsCore.runPlanner('daily', input, {
     llmCall: function (/** @type {any} */ req) { return ApiLlm_call_(req); },
     rules: { validatePlan: Rules.validatePlan, estimateMinutes: Rules.estimateMinutes },
     opId: opId, jobParams: p, isRevision: true, maxRepairs: 0, allowFallback: false, sync: true, maxTotalMs: 30000
   });
   if (!cachedPlanner && planned.ok) {
-    try { ApiPlan_dedupRemember_(ss, opId, 'plan_day_planner', { planned: planned }); } catch (e) { Api_log_('WARN', 'planPlannerDedup', 'dedup write failed: ' + String(e).slice(0, 80), {}); }
+    try { ApiPlan_dedupRemember_(ss, opId, 'plan_day_planner', { planned: planned, learningContextKey: b.learningContext && b.learningContext.key || 'off' }); } catch (e) { Api_log_('WARN', 'planPlannerDedup', 'dedup write failed: ' + String(e).slice(0, 80), {}); }
   }
   if (!planned.ok) return { ok: false, code: planned.code, msg: planned.msg };
   var converted = PlanRevisionCore.inputFromDraft(planned.proposal.payload.plan, b.input, current);
@@ -287,6 +297,7 @@ function ApiPlan_run_(ss, p) {
   var res = PlanCore.planDay(b.input, b.params);
   res.gymId = b.gymId;
   res.timeBudgetMin = b.budget;
+  res.learningContextKey = b.learningContext && b.learningContext.key || 'off';
   if (p.readiness && res.plan) {
     var raw = b.reviewRows || {};
     var contextFor = function (/** @type {any} */ candidate) {
@@ -300,17 +311,18 @@ function ApiPlan_run_(ss, p) {
       plannerPromptId: AgentsCore.PROMPT_ID, plannerPromptVersion: AgentsCore.PROMPT_VERSION, reviewPromptVersion: PlanReviewCore.PROMPT_VERSION
     });
     var cached = ApiPlan_revisionCached_(ss, revisionOpId);
+    if (cached && !ApiPlan_learningCacheValid_(cached, b.learningContext)) cached = null;
     if (cached) {
       var replay = cached.result;
       replay.gymId = b.gymId;
       replay.timeBudgetMin = b.budget;
       if (replay.revision) replay.revision = Object.assign({}, replay.revision, { duplicate: true });
-      return replay;
+      return ApiPlan_learningRemember_(ss, b, b.params, replay, b.learningContext);
     }
     var reviewDeps = {
       llmCall: function (/** @type {any} */ req) { return ApiLlm_call_(req); },
-      getCached: function (/** @type {string} */ opId) { return ApiPlan_reviewCached_(ss, opId); },
-      putCached: function (/** @type {string} */ opId, /** @type {any} */ review) { ApiPlan_reviewRemember_(ss, opId, review); }
+      getCached: function (/** @type {string} */ opId) { var value = ApiPlan_reviewCached_(ss, opId); return ApiPlan_learningCacheValid_(value, b.learningContext) ? value : null; },
+      putCached: function (/** @type {string} */ opId, /** @type {any} */ review) { ApiPlan_reviewRemember_(ss, opId, Object.assign({}, review, { learningContextKey: b.learningContext && b.learningContext.key || 'off' })); }
     };
     var out = PlanRevisionCore.run(res, {
       contextFor: contextFor,
@@ -323,6 +335,7 @@ function ApiPlan_run_(ss, p) {
     res = out.result;
     res.gymId = b.gymId;
     res.timeBudgetMin = b.budget;
+    res.learningContextKey = b.learningContext && b.learningContext.key || 'off';
     res.llmReview = out.llmReview;
     if (out.revision) {
       res.revision = out.revision;
@@ -330,7 +343,7 @@ function ApiPlan_run_(ss, p) {
       if (cacheable) try { ApiPlan_revisionRemember_(ss, revisionOpId, { result: res }); } catch (e) { Api_log_('WARN', 'planRevisionDedup', 'dedup write failed: ' + String(e).slice(0, 80), {}); }
     }
   }
-  return res;
+  return ApiPlan_learningRemember_(ss, b, b.params, res, b.learningContext);
 }
 
 /** Compact exercise list of one planned day for the week-plan popup: one line per plan item, supersets as "A + B". @param {any[]} exercises plan.exercises @returns {Array<{name:string, sets:number, superset:boolean, unavailable?:boolean}>} */
@@ -365,11 +378,15 @@ function ApiPlan_weekPlan_(ss, date) {
       minutes: Number(d.minutes) || 0, past: iso < date, logged: b.setDates.has(iso) };
     if (!entry.past && entry.type) {
       // first pass: collect the time-fit proposal ids, second pass: accept them all so estMin reflects the budget-trimmed plan
-      var r0 = PlanCore.planDay(Object.assign({}, b.input, {
-        date: iso, sessionType: entry.type, gymId: entry.gymId || b.gymId, timeBudgetMin: entry.minutes || b.budget }), b.params);
+      var dayInput = Object.assign({}, b.input, { date: iso, sessionType: entry.type, gymId: entry.gymId || b.gymId, timeBudgetMin: entry.minutes || b.budget });
+      var dayBuilt = Object.assign({}, b, { input: dayInput, gymId: entry.gymId || b.gymId, budget: entry.minutes || b.budget });
+      var r0 = PlanCore.planDay(dayInput, b.params), scoped0 = ApiPlan_learningScope_(dayBuilt, b.params, r0, b.learningApplied || []);
+      r0 = scoped0.result;
+      var dayParams = r0.learningParams || b.params;
       var autoAccept = (r0.proposals || []).filter(function (/** @type {any} */ p) { return p.kind === 'superset' || p.kind === 'time_cut' || p.kind === 'drop_exercise'; }).map(function (/** @type {any} */ p) { return p.id; });
-      var r = PlanCore.planDay(Object.assign({}, b.input, {
-        date: iso, sessionType: entry.type, gymId: entry.gymId || b.gymId, timeBudgetMin: entry.minutes || b.budget, accepted: autoAccept }), b.params);
+      var r = PlanCore.planDay(Object.assign({}, dayInput, { accepted: autoAccept }), dayParams), scoped = ApiPlan_learningScope_(dayBuilt, dayParams, r, scoped0.applied);
+      r = scoped.result;
+      r.warnings = (r0.warnings || []).filter(function (/** @type {any} */ warning) { return warning.code === 'learning_scope_mismatch'; }).concat(r.warnings || []);
       entry.ok = !!r.ok;
       entry.source = r.source || '';
       entry.estMin = r.estMin;

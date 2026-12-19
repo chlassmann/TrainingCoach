@@ -124,7 +124,7 @@ function readState_(ss, schema) {
 }
 
 /**
- * New sheets have a 26 x 1000 grid; Sets has 39 columns. Grow the grid before any range write.
+ * New sheets have a 26 x 1000 grid; Sets has 42 columns. Grow the grid before any range write.
  * Works on any sheet-like object (testable with a fake).
  */
 function ensureGrid_(sh, minCols, minRows) {

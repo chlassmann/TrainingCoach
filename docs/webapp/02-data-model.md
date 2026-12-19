@@ -54,6 +54,7 @@ No code in this round (D4). Language English; sheet column names are ASCII `Snak
 | TAB-33 | GymEquipment | S | Gym_Item_ID | Equipment declared per gym (present or known absent); gym-to-brand link via `Manufacturer` |
 | TAB-34 | HorizonTargets | S | Week_Start+Session_Type+Muscle | Planned sets per muscle group and session for the coming weeks (the outlook; the plan generator builds each day from it, D103) |
 | TAB-35 | OutlookDays | S | Date | Per-day outlook (gym, training yes/no/auto, time budget, note) for the next weeks; history days read-only (E-10, D139) |
+| TAB-36 | LearningExperiments | S | Experiment_ID+Rev | Append-only revision chain of user-approved learning experiments, frozen baselines, outcomes and rollback state |
 
 ## 3. Tab definitions
 ### TAB-01 Config
@@ -202,6 +203,8 @@ Purpose: **one row per set** (D9, D18). Legacy per-exercise rows are migrated wi
 | Notes | text | no | | |
 | Written_At | ts | yes | | |
 | Equipment_ID | id | no | `EQ_gym80_3001` | E-9 (D137/D142): device actually used, written by the runner when the exercise has a linked device at the session's gym; empty on historic rows, never backfilled by guess |
+| Feedback_Source | enum(user_manual\|automatic_loadcheck\|import_legacy\|unknown) | no | `user_manual` | Explicit provenance for learning; missing historic values or legacy-client writes mean `unknown` and are excluded from manual-versus-automatic learning |
+| Substitution_Reason | enum(availability\|preference\|other\|unknown) | no | `availability` | Structured swap reason; availability is never preference evidence and missing values mean `unknown` |
 ### TAB-14 Readiness
 Kind E. Columns: `Readiness_ID` id, req; `Date` date, req; `Session_ID` id; `Sleep` enum(A|B|C), req, `B`; `Energy` enum(1|2|3), req, `2`; `Flag` bool, req (`!` suffix: pain or illness, triggers TAB-15); `Code` text, req, `B2!` as typed (legacy import: letter+digit, `!` sets `Flag`, empty readiness = no row); `Adjustment_Json` json, req (legacy: empty), `{"topset_up":true,"sets_delta":0}` (`applyReadiness` output); `Supersedes_ID` id (a correction is a new row, readers take the latest non-superseded row per `Date`); `Op_ID` text, req.
 ### TAB-15 SafetyEvents
@@ -210,9 +213,9 @@ Purpose: audit of the safety gate (D7); decision is code with fixed texts, the L
 Purpose: body measurements, ONE ROW PER DAY (human-readable: one row per Date, one column per tracked value, no JSON columns). Kind E. Columns: `Metric_ID`; `Date`; `Week_Start`; `Weight_Kg`; `Body_Fat_Pct`; `Muscle_Mass_Kg`; `Kcal`; `Protein_g`; `Carbs_g`; `Fat_g`; `Sleep_Min`; `Sleep_Deep_Min`; `Sleep_Rem_Min`; `Sleep_Light_Min`; `Sleep_Awake_Min`; `Sleep_Quality`; `Steps`; `Waist_cm`; `Chest_cm`; `Arm_cm`; `Thigh_cm`; `Measure_Date`; `Photo`; `Note`; `Source`; `Source_File_ID`; `Supersedes_ID`; `Op_ID`.
 Per-day value columns are all optional; Sleep_* = minutes per stage + 0-100 quality, Steps = count (Health Connect sync, android/); Waist_cm/Chest_cm/Arm_cm/Thigh_cm in cm with Measure_Date = date of the measurement set. Source enum(manual|screenshot|healthsync), req, default manual (D32/D177); Source_File_ID = Drive file id(s) `drive:<id>[,...]`, max 5; Supersedes_ID: re-saving a day writes a new row for that Date, readers take the latest non-superseded row per date; Op_ID req. Weekly means (weight mean with >= 4 weigh-ins, kcal/protein/carbs/fat/body-fat averages) are derived from the day rows by the readers, never stored. Migration of existing sheets: menu "BodyMetrics auf Tageszeilen migrieren" (Admin_menu.gs, dry-run report, writes only on "ja", idempotent via deterministic ids `B_mig_<old>_<yyyymmdd>` + Supersedes_ID) expands legacy JSON week rows into day rows; run it BEFORE migrateLiveApply drops the JSON columns. Plausibility (params in TAB-28): weight jump > weight.body.confirm_delta_kg (1.5) vs the previous weigh-in asks for confirmation, outside weight.body.min..max (30-200 kg) rejected.
 ### TAB-17 Jobs
-Purpose: background jobs, started right after enqueue, safety-net trigger (>= 2 min, P0) as safety net, client polls. Kind S. Columns: `Job_ID` id, req; `Type` enum(daily_plan|horizon_update|plan_review|weekly_review|research_run|exercise_mapping|log_parse|nightly_explain|backup_export|eval_run|screenshot_extract|post_review|session_assess), req (the one job enum, 05 refers here); `Status` enum(queued|running|done|failed|cancelled), req; `Params_Json` json; `Result_Ref` text (Proposal_ID or Drive file ID); `Attempts`/`Max_Attempts` int, req, 1/3; `Created_At` ts, req; `Started_At`/`Finished_At` ts; `Lease_Until` ts (prevents double pickup); `Error` text; `Op_ID` text, req (enqueue is idempotent).
+Purpose: background jobs, started right after enqueue, safety-net trigger (>= 2 min, P0) as safety net, client polls. Kind S. Columns: `Job_ID` id, req; `Type` enum(daily_plan|horizon_update|plan_review|weekly_review|research_run|exercise_mapping|log_parse|nightly_explain|backup_export|eval_run|screenshot_extract|post_review|session_assess|learning_review), req (the one job enum, 05 refers here); `Status` enum(queued|running|done|failed|cancelled), req; `Params_Json` json; `Result_Ref` text (Proposal_ID or Drive file ID); `Attempts`/`Max_Attempts` int, req, 1/3; `Created_At` ts, req; `Started_At`/`Finished_At` ts; `Lease_Until` ts (prevents double pickup); `Error` text; `Op_ID` text, req (enqueue is idempotent).
 ### TAB-18 ChangeLog
-Kind E. Columns: `Change_ID` id, req; `Ts` ts, req; `Entity` enum(config|preference|principle|horizon|exercise|exercise_alias|gym|cycle|rule_param|research_query|model_routing|prompt|outlook), req; `Entity_ID` text, req, `PRI_rest`; `Action` enum(create|update|deactivate|accept|reject), req; `Before_Json`/`After_Json` json; `Source` enum(user|proposal|migration|system), req; `Proposal_ID` id; `Reason` text (source, date, rationale; required for principle changes per CLAUDE.md).
+Kind E. Columns: `Change_ID` id, req; `Ts` ts, req; `Entity` enum(config|preference|principle|horizon|exercise|exercise_alias|gym|cycle|rule_param|research_query|model_routing|prompt|outlook|learning_experiment), req; `Entity_ID` text, req, `PRI_rest`; `Action` enum(create|update|deactivate|accept|reject), req; `Before_Json`/`After_Json` json; `Source` enum(user|proposal|migration|system), req; `Proposal_ID` id; `Reason` text (source, date, rationale; required for principle changes per CLAUDE.md).
 ### TAB-19 Proposals
 Purpose: schema-validated LLM output; only a user tap applies it. Kind S. Columns: `Proposal_ID` id, req; `Kind` enum(daily_plan|horizon|deload|principle_param|principle_text|principle_logic|exercise_alias|report|preference|session_edit|review_finding), req (`preference` = a `Preferences` row on accept, D131; `session_edit` = a session change the client applies as a runner op, the server only records the decision; `review_finding` = E-7 finding whose `suggested_change` is applied like a `horizon` delta or `preference`, D134; `horizon` with a `changes` list = `HorizonTargets` edits, a plan draft without it has no apply path yet; `principle_param` writes a TAB-28 row, `principle_text` a TAB-20 version, `principle_logic` needs a code release; `report` = read-only weekly review text, nothing to apply, D82); `Status` enum(pending|accepted|declined|deferred|accepted_needs_release), req (`watch` is an EvidenceLog status, not a proposal status; a draft that fails the validator after the one auto-retry stays `pending` with the warning in `Validation_Json`); `Payload_Json`/`Validation_Json` json, req; `Summary_DE` text, req (Coach inbox text); `Job_ID`/`Llm_Usage_ID` id; `Created_At` ts, req; `Decided_At` ts; `Applied_Change_ID` id (link to TAB-18).
 ### TAB-20 Principles
@@ -272,6 +275,32 @@ Purpose: per-day outlook for the next ~3 weeks (E-10, D139/D140/D143): gym, trai
 | Note | text | no | `Schulter gereizt` | free text, formula-guarded |
 | Source | enum(user\|proposal) | yes | `user` | |
 | Updated_At | ts | yes | | |
+
+### TAB-36 LearningExperiments
+Purpose: durable, append-only revision chain for continuous learning (D189). A new outcome, expiry, invalidation or rollback appends a row with the same `Experiment_ID` and the next `Rev`; the composite key makes retries idempotent. Active overrides are derived centrally from the latest revision and are never copied into `RuleParams` or `Preferences`. Kind S, key `Experiment_ID+Rev`.
+| Column | Type | Req | Example | Note |
+|---|---|---|---|---|
+| Experiment_ID | id | yes | `LE_01J...` | Stable identity across revisions |
+| Rule_ID | id | yes | `CL-03` | Learning rule CL-01..CL-06 |
+| Rule_Version | int | yes | 1 | Immutable rule version |
+| Scope_Key | text | yes | `duration|Pull|G1|A|60` | Comparability and scheduler scope |
+| Proposal_ID | id | yes | `PR_LE_...` | User decision in TAB-19 |
+| Status | enum(active\|evaluating\|kept\|rolled_back\|expired\|invalidated\|inconclusive) | yes | `active` | Only active/evaluating/kept can derive an override, subject to every gate |
+| Baseline_Json | json | yes | `{"sourceRows":{...}}` | Frozen source manifest, baseline values and rollback information |
+| Baseline_Revision | text | yes | `clhash...` | Scoped clhash.v1 digest of the exact source rows; later unrelated outcomes do not change it |
+| Evidence_Revision | text | yes | `clhash...` | Accepted coaching/research evidence digest |
+| Plan_Revision | text | yes | `clhash...` | Base plan/catalogue/parameter digest |
+| Hash_Version | text | yes | `clhash.v1` | Candidate identity specification |
+| Change_Json | json | yes | `{"type":"duration_calibration","minutes":3}` | Bounded allowlisted runtime change |
+| Activated_At | ts | yes | | User acceptance time |
+| Evaluate_After | ts | yes | | Start of the prospective outcome window |
+| Evaluate_Until | ts | yes | | Hard expiry; influence ends even if this status write fails |
+| Min_Outcomes | int | yes | 12 | Predeclared minimum prospective outcomes |
+| Outcome_Json | json | no | `{"duration_evaluation":{...},"metrics":{...}}` | Versioned outcome artifact; the clboot.v1 activation artifact is preserved across later outcome revisions |
+| Invalidated_At | ts | no | | Expiry, correction, rollback or inconclusive time |
+| Invalidation_Reason | text | no | `stale_revision` | Machine-readable reason |
+| Supersedes_ID | id | no | | Optional predecessor experiment |
+| Created_At | ts | yes | | Row creation time |
 
 ## 4. Entity relationships
 ```mermaid

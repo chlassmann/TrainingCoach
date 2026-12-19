@@ -3,7 +3,8 @@
 /**
  * RM-06 estimateMinutes: session duration estimate and over-cap suggestions (D55, D70).
  * All numbers come from `params` (RuleParams): time.cap.weekday/weekend, est.multi.min, est.iso.min,
- * est.superset_round.min, est.overhead.min. Calibration from Session_Min is deferred to v2 (D70): `calibration` is ignored.
+ * est.superset_round.min, est.overhead.min. Since D189, only the centrally gated
+ * `learning.runtime.calibration.min` additive value is applied, clamped to ±10 minutes and ±20 % of the raw estimate.
  */
 
 /**
@@ -55,6 +56,15 @@ function minutesOf(exercises, params) {
   return minutes;
 }
 
+/** @param {PlanExercise[]} exercises @param {Record<string, number>} params */
+function calibratedMinutes(exercises, params) {
+  const raw = minutesOf(exercises, params);
+  const requested = Number(params['learning.runtime.calibration.min']);
+  if (!Number.isFinite(requested) || requested === 0) return raw;
+  const limit = Math.min(10, Math.abs(raw) * 0.2);
+  return Math.max(0, raw + Math.max(-limit, Math.min(limit, requested)));
+}
+
 /**
  * Greedy suggestions to get under the cap: first pair unpaired isolation exercises, then drop sets
  * (never the anchor top set; group with the largest week buffer first, else the group with most planned sets).
@@ -74,7 +84,7 @@ function suggest(exercises, cap, params, weekBuffer) {
     out.push({ type: 'pair_isolation', target: loose[i].exerciseId, with: loose[i + 1].exerciseId });
   }
   const groupOf = (/** @type {PlanExercise} */ e) => e.group || e.exerciseId;
-  while (minutesOf(work, params) > cap) {
+  while (calibratedMinutes(work, params) > cap) {
     const droppable = work.filter((e) => e.sets > 1);
     if (!droppable.length) break;
     /** @type {Map<string, number>} */
@@ -101,7 +111,7 @@ function estimateMinutes(input, params) {
   const kind = dayKind(input.weekday);
   if (!kind) throw new Error('estimateMinutes: unknown weekday ' + JSON.stringify(input.weekday));
   const cap = kind === 'weekend' ? params['time.cap.weekend'] : params['time.cap.weekday'];
-  const minutes = minutesOf(exercises, params);
+  const minutes = calibratedMinutes(exercises, params);
   const over = minutes > cap;
   return { minutes, cap, over, suggestions: over ? suggest(exercises, cap, params, input.weekBuffer) : [] };
 }

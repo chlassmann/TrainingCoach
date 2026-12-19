@@ -11,7 +11,7 @@
 
 /**
  * @typedef {{Set_ID?:string, Weight_Kg:number|null, Weight_Parse:string, Reps:number, RIR:number|null|undefined,
- *   Role?:string, New_Device?:boolean, Deviation?:boolean}} LastSet
+ *   Role?:string, New_Device?:boolean, Deviation?:boolean, Feedback_Source?:string}} LastSet
  * @typedef {{lastSets:LastSet[], repRange:{min:number,max:number}, targetRir:{min:number,max:number},
  *   plateStep:number, flags?:{painMode?:boolean}}} NextLoadInput
  */
