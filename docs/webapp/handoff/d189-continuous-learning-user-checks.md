@@ -38,6 +38,7 @@ Der Review-Fixstand verwendet `clplan.v2` und bindet `planRevision` in das Kandi
 11. **RPE erst nach Freigabe:** Zielband und Volumenflag setzen, dann leichte und harte vergleichbare Einheiten prüfen. Keine gleichzeitige Last- und Volumen-Erhöhung; Muskel-Caps, Wochenkorridor und Session-Cap bleiben maßgeblich.
 12. **Research:** Ein `accepted_needs_release`-Research-Proposal darf weder Code noch Prompts oder Safety-Regeln selbstständig verändern.
 13. **Review-Regressionen:** Ein Duration-Artefakt mit `activation=false` darf weder beim Apply noch zur Laufzeit wirken, auch nicht mit neu berechneten Hashes. Envelope-/Experiment-Revisions und Rule/Change-Type müssen zusammenpassen. Nach einer Kontext-, Safety- oder Modusänderung darf ein alter `verified=true`-Snapshot nicht mehr gelten; ein veränderter Planinhalt an `session_start` muss zu `verified=false` führen.
+14. **Readiness-Race:** Nach dem Absenden der Bereitschaft darf `api_planDay` erst nach erfolgreichem Queue-Flush laufen. Bei einem Retry mit verbleibenden Ops darf keine Plananfrage entstehen; nach dem Flush müssen Plan-Snapshot und späterer `session_start` denselben Kontext haben.
 
 ## 4. Laufzeit und Pilot
 

@@ -672,6 +672,32 @@ asyncTests.push((async () => {
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 })());
 asyncTests.push((async () => {
+  const name = 'replan readiness: waits for the queue flush before api_planDay and does not plan after a retry';
+  try {
+    const tick = () => new Promise((r) => setTimeout(r, 5));
+    const g = replanGlue();
+    let pending = 1, release = () => {};
+    g.ctx.queue.pending = () => pending;
+    g.ctx.kick = () => new Promise((resolve) => { release = () => { pending = 0; resolve({ status: 'ok', remaining: 0 }); }; });
+    g.ctx.safetyState = () => ({ date: '2026-11-10', code: 'A1', blocked: false, branch: 'plain_ok', modifier: {} });
+    g.setPlanInput({ gymId: 'GYM_sheraton', timeBudgetMin: 45, readiness: 'A1' }, { force: true });
+    await tick();
+    assert.strictEqual(g.calls.length, 0, 'planDay must wait for the readiness write');
+    release(); await tick();
+    assert.strictEqual(g.calls.length, 1);
+    assert.strictEqual(g.calls[0].p.readiness, 'A1');
+    const retry = replanGlue();
+    retry.ctx.queue.pending = () => 1;
+    retry.ctx.kick = () => Promise.resolve({ status: 'retry', remaining: 1 });
+    retry.ctx.safetyState = () => ({ date: '2026-11-10', code: 'A1', blocked: false, branch: 'plain_ok', modifier: {} });
+    retry.setPlanInput({ gymId: 'GYM_sheraton', timeBudgetMin: 45, readiness: 'A1' }, { force: true });
+    await tick();
+    assert.strictEqual(retry.calls.length, 0, 'a partially flushed queue must not race planDay');
+    assert.ok(retry.html().includes('noch nicht gespeichert'));
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+asyncTests.push((async () => {
   const name = 'replan: approving a proposal re-plans with its id; start then uses the approved plan (not bootstrap session) and enqueues session_start';
   try {
     const g = replanGlue(); g.click('replan'); await new Promise((r) => setTimeout(r, 5));

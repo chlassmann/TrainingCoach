@@ -1843,7 +1843,19 @@ var TcRunner = (function () {
         }
         render();
       };
-      try { Promise.resolve(ctx.call('api_planDay', p)).then(done, function () { done(null); }); } catch { done(null); }
+      var send = function () {
+        try { Promise.resolve(ctx.call('api_planDay', p)).then(done, function () { done(null); }); } catch { done(null); }
+      };
+      if (inp.readiness && ctx.queue && typeof ctx.queue.pending === 'function' && ctx.queue.pending() > 0 && typeof ctx.kick === 'function') {
+        try {
+          var kicked = ctx.kick();
+          if (kicked && typeof kicked.then === 'function') Promise.resolve(kicked).then(function (result) {
+            if (result && typeof result.remaining === 'number' && result.remaining > 0) done({ ok: false, err: { msg: 'Die Bereitschaft wurde noch nicht gespeichert. Bitte erneut versuchen.' } });
+            else send();
+          }, function () { done(null); });
+          else send();
+        } catch { done(null); }
+      } else send();
     }
     function startInfo() {
       var b = boot(); var plan = b && b.session;
