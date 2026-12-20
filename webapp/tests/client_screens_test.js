@@ -947,7 +947,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     const r1 = p.appends[1];
     assert.strictEqual(r1.Date, '2026-11-08');
     assert.strictEqual(r1.Weight, 81.5);
-    assert.strictEqual(r1.Kncal, 2900);
+    assert.strictEqual(r1.Kcal, 2900);
     assert.strictEqual(r1.Waist, 84); // circumference lands on the measure-date row
     const p2 = ScreensCore.planBodyMigration(legacy.concat(p.appends));
     assert.strictEqual(p2.appends.length, 0);

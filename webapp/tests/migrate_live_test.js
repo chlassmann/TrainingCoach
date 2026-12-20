@@ -7,7 +7,7 @@ const { liveMigrationData } = require('../schema/build_kit');
 const data = liveMigrationData();
 const ids = Object.keys(data.movement);
 const cueIds = Object.keys(data.cue);
-const BM_COLS = ['ID', 'Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kncal', 'Protein', 'Fat', 'Carbs'];
+const BM_COLS = ['ID', 'Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kcal', 'Protein', 'Fat', 'Carbs'];
 assert.ok(ids.length > 2 && cueIds.length > 2, 'embedded data present');
 assert.deepStrictEqual(data.bodyHeaders, BM_COLS, 'bodyHeaders = the full reduced BodyMetrics header (one row per day)');
 const withCue = /** @type {string} */ (cueIds.find(k => data.cue[k].cue !== ''));

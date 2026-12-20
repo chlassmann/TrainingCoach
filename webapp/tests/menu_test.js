@@ -185,7 +185,7 @@ function harness(data, noUiSelection) {
 /** @returns {Record<string, any[][]>} seed shaped like the live tabs (Status 'finished', weekly BodyMetrics rows, as in migration/out) */
 const seed = () => ({
   Sessions: [['Session_ID', 'Date', 'Week_Start', 'Status'], ['a', '2026-10-30', '2026-10-30', 'finished'], ['b', '2026-10-31', '2026-10-30', 'finished'], ['c', '2026-11-01', '2026-10-30', 'open'], ['d', '2026-11-06', '2026-11-06', 'finished']],
-  BodyMetrics: [['ID', 'Date', 'Weight', 'Kncal', 'Protein'], ['m1', '2026-10-23', 70, 3000, 140], ['m2', '2026-10-30', 70.2, 3000, 150], ['m3', '2026-10-30', 70.35, 2950, 151]], // one row per day; last row per Date wins (m3 over m2)
+  BodyMetrics: [['ID', 'Date', 'Weight', 'Kcal', 'Protein'], ['m1', '2026-10-23', 70, 3000, 140], ['m2', '2026-10-30', 70.2, 3000, 150], ['m3', '2026-10-30', 70.35, 2950, 151]], // one row per day; last row per Date wins (m3 over m2)
   Config: [['Key', 'Value', 'Type', 'Description', 'Updated_At', 'Rev'], ['llm_budget_eur', 30, 'num', '', '', 1], ['target.kcal', 3000, 'num', 'x', '2026-11-01', 4], ['dash.sessions_target', 5, 'int', '', '', 1], ['dash.gain_min_pct', 0.25, 'num', '', '', 1], ['dash.gain_max_pct', 0.5, 'num', '', '', 1], ['dash.tolerance_pct', 10, 'num', '', '', 1], ['target.protein_min_g', 110, 'int', '', '', 1], ['target.protein_max_g', 152, 'int', '', '', 1]],
   ChangeLog: [['Change_ID', 'Ts', 'Entity', 'Entity_ID', 'Action', 'Before_Json', 'After_Json', 'Source', 'Proposal_ID', 'Reason']],
 });
@@ -307,7 +307,7 @@ test('P19 start tab ownership: an existing "Start" tab the app did not create is
 test('P7 migration wiring: menuMigrateBodyDays (underscore-free menu entry) expands a legacy JSON week row into flat day rows once; a second run is a no-op; cancel writes nothing', () => {
   // intermediate state after migrateLive added the flat columns but before the data migration (both column sets present)
   const mkLegacy = () => ({ ...seed(), BodyMetrics: [
-    ['ID', 'Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kncal', 'Protein', 'Fat', 'Carbs', 'Weights_Json', 'Days_Json', 'Waist_cm', 'Measure_Date'],
+    ['ID', 'Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kcal', 'Protein', 'Fat', 'Carbs', 'Weights_Json', 'Days_Json', 'Waist_cm', 'Measure_Date'],
     ['B_old', '2026-11-10', '', '', '', '', '', '', '', '', '', '[80,null,81]', '{"2026-11-08":{"kcal":2900,"weight":81.5}}', '84', '2026-11-08']] });
   // the public wrapper must exist and be underscore-free (editor dropdown rule)
   const h0 = harness(mkLegacy());
@@ -326,7 +326,7 @@ test('P7 migration wiring: menuMigrateBodyDays (underscore-free menu entry) expa
   assert.strictEqual(added[1][2], 80); // Weight
   assert.strictEqual(added[2][1], '2026-11-08');
   assert.strictEqual(added[2][2], 81.5); // Weight from Days_Json
-  assert.strictEqual(added[2][7], 2900); // Kncal
+  assert.strictEqual(added[2][7], 2900); // Kcal
   assert.strictEqual(added[2][4], 84); // Waist on the measure-date row
   h.state.answers.push('ja');
   const msg2 = /** @type {any} */ (vm.runInContext('menuMigrateBodyDays()', h.ctx)).result;

@@ -388,7 +388,7 @@ var ReviewCore = (function () {
       /** @param {string} c @returns {number|null} last non-null value */
       var lastCol = function (c) { for (var i = rows.length - 1; i >= 0; i--) { var v = numOrNull(rows[i][c]); if (v !== null) return v; } return null; };
       var wk = meanCol('Weight'), pk = meanCol('Protein');
-      return { week: w.slice(0, 10), weight_mean_kg: wk, waist_cm: lastCol('Waist'), arm_cm: lastCol('Arm'), thigh_cm: lastCol('Thigh'), kcal_avg: meanCol('Kncal'), protein_g_avg: pk,
+      return { week: w.slice(0, 10), weight_mean_kg: wk, waist_cm: lastCol('Waist'), arm_cm: lastCol('Arm'), thigh_cm: lastCol('Thigh'), kcal_avg: meanCol('Kcal'), protein_g_avg: pk,
         protein_g_per_kg: (pk !== null && wk) ? Math.round(pk / wk * 100) / 100 : null }; // D185: judged against nutrition.protein_g_per_kg.min/max
     });
     if (!body.length) missing.push('BodyMetrics rows');

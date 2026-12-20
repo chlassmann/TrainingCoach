@@ -122,7 +122,7 @@ class TestImport(unittest.TestCase):
         self.assertEqual([r["Date"] for r in b], ["2026-10-30", "2026-10-31", "2026-11-01", "2026-11-02", "2026-11-03"])
         self.assertEqual([r["Weight"] for r in b], [69.0, 69.4, 69.2, 69.6, 70.0])
         self.assertEqual(b[2]["Waist"], 80.0)  # measure lands on its own day row
-        self.assertEqual(b[4]["Kncal"], 3000.0)
+        self.assertEqual(b[4]["Kcal"], 3000.0)
 
     def test_body_metrics_per_day_columns(self):
         """D120: one flat row per day, one column per value (no JSON columns), every tabs.json column is present."""
@@ -135,7 +135,7 @@ class TestImport(unittest.TestCase):
         by_date = {r["Date"]: r for r in b}
         d0 = by_date["2026-11-06"]
         self.assertEqual(d0["Weight"], 67.6)
-        self.assertEqual(d0["Kncal"], 3293.0)
+        self.assertEqual(d0["Kcal"], 3293.0)
         self.assertEqual(d0["Protein"], 197.0)
         self.assertEqual(d0["Carbs"], 383.0)
         self.assertEqual(d0["Fat"], 94.0)

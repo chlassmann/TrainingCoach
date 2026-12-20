@@ -877,7 +877,7 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
                 "Waist": waist if waist is not None else "",
                 "Arm": arm if arm is not None else "",
                 "Thigh": thigh if thigh is not None else "",
-                "Kncal": bopt(br.get("kcal"), ln, "kcal"),
+                "Kcal": bopt(br.get("kcal"), ln, "kcal"),
                 "Protein": bopt(br.get("Protein_g"), ln, "Protein_g"),
                 "Fat": bopt(br.get("Fett_g"), ln, "Fett_g"),
                 "Carbs": bopt(br.get("Kohlenhydrate_g"), ln, "Kohlenhydrate_g")})

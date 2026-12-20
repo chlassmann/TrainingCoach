@@ -80,7 +80,7 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     assert.strictEqual(ap.length, 3); // m1: one day row; m2: both day rows (merged base)
     assert.strictEqual(col(ap[1], 'Date'), '2026-11-06');
     assert.strictEqual(col(ap[1], 'Weight'), 68);
-    assert.strictEqual(col(ap[1], 'Kncal'), 3000);
+    assert.strictEqual(col(ap[1], 'Kcal'), 3000);
     assert.strictEqual(col(ap[2], 'Date'), '2026-11-07');
     assert.strictEqual(col(ap[2], 'Weight'), 68.5);
     assert.strictEqual(col(ap[2], 'Protein'), 200);
@@ -90,7 +90,7 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     const p = /** @type {any} */ (ApiCore.planBatch([dop('c1', { days: { '2026-11-06': { weight: 68, kcal: 3000 } } }), dop('c2', { days: { '2026-11-06': { kcal: null } } })], st0(), bctx));
     const last = p.appends.BodyMetrics[p.appends.BodyMetrics.length - 1];
     assert.strictEqual(col(last, 'Weight'), 68);
-    assert.strictEqual(col(last, 'Kncal'), ''); // null cleared the kcal value
+    assert.strictEqual(col(last, 'Kcal'), ''); // null cleared the kcal value
   });
 
   await test('header guard: a per-day op against a BodyMetrics header without the flat Weight column fails retryable, nothing written', () => {
@@ -114,7 +114,7 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     const ap = p.appends.BodyMetrics;
     const l2 = ap.slice(2); // the legacy op writes one flat row per remaining day
     /** @type {Record<string, any>} */ const byD = {}; l2.forEach((/** @type {any[]} */ r) => { byD[col(r, 'Date')] = r; });
-    assert.strictEqual(col(byD['2026-11-06'], 'Kncal'), 3000);
+    assert.strictEqual(col(byD['2026-11-06'], 'Kcal'), 3000);
     assert.strictEqual(col(byD['2026-11-06'], 'Weight'), ''); // legacy replace cleared the weight
     assert.strictEqual(col(byD['2026-11-07'], 'Weight'), 70);
   });

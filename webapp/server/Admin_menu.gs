@@ -133,7 +133,7 @@ function menuDashboard_() {
   var byWeekDay = {};
   metrics.forEach(function (o) { var w = weekOfMetric(o); var d = ''; try { d = Menu_iso_(ss, o.Date); } catch (e) { return; } if (!w || !d) return; byWeekDay[w + '|' + d] = o; });
   var weekMean = function (ws, col) { var vals = Object.keys(byWeekDay).filter(function (k) { return k.indexOf(ws + '|') === 0; }).map(function (k) { return MenuCore.parseNum(byWeekDay[k][col]); }).filter(function (x) { return x !== null; }); return vals.length ? vals.reduce(function (a, b) { return a + b; }, 0) / vals.length : null; }; // full precision: the dashboard formats/rounds itself
-  var rows = MenuCore.dashboardRows({ sessionsDone: sessions.length, weightMean: weekMean(wk.weekStart, 'Weight'), prevWeightMean: weekMean(wk.prevWeekStart, 'Weight'), kcal: weekMean(wk.weekStart, 'Kncal'), protein: weekMean(wk.weekStart, 'Protein'), cfg: cfg });
+  var rows = MenuCore.dashboardRows({ sessionsDone: sessions.length, weightMean: weekMean(wk.weekStart, 'Weight'), prevWeightMean: weekMean(wk.prevWeekStart, 'Weight'), kcal: weekMean(wk.weekStart, 'Kcal'), protein: weekMean(wk.weekStart, 'Protein'), cfg: cfg });
   var out = [['Wochenstatus: Trainingswoche ab ' + wk.weekStart + ' (Fr–Do)', '', '', '', '', ''], ['Kennzahl', 'Soll', 'Ist', 'Abweichung', 'Status', 'Datenbasis']]
     .concat(rows.map(function (r) { return [r.metric, r.target, r.actual, r.deviation, r.statusText, r.basis]; }));
   var sh = ss.getSheetByName(MENU_DASH_TAB) || ss.insertSheet(MENU_DASH_TAB);
