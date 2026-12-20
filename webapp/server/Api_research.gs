@@ -133,8 +133,6 @@ function ApiResearch_env_(ss) {
     },
     fetchText: ApiResearch_fetchText_,
     fetchCrossrefAll: ApiResearch_fetchAll_,
-    sleep: function (ms) { Utilities.sleep(ms); }, // bounded 429 backoff waits from the core (CROSSREF_BACKOFF_MS)
-    random: function () { return Math.random(); }, // backoff jitter
     appendEvidence: function (rows) { ApiResearch_appendEvidence_(ss, rows); },
     listJobs: function () { return ApiJobs_readJobs_(ss); },
     writeCycle: function (key, value) { ApiResearch_writeCycle_(ss, key, value); },
