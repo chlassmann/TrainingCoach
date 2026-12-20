@@ -387,25 +387,32 @@ test('textColumns: TYPED_COLUMNS matches tabs.json (id/enum/text -> plain text, 
   assert.ok(ApiCore.textColumns('Readiness', columns.Readiness).map((i) => columns.Readiness[i - 1]).includes('Readiness_ID'));
 });
 
-test('body_week via planBatch: row with BodyMetrics column count, replay is duplicate, same-week second op supersedes, Saturday start rejected', () => {
+test('body_week via planBatch: flat rows, upsert by Date (existing days updated, never appended twice), replay is duplicate, Saturday start rejected', () => {
   const ScreensCore = require('../server/screens_core.js');
   const bctx = { ...ctx, screensCore: ScreensCore };
-  const mk = (/** @type {string} */ id, /** @type {any} */ over) => ({ opId: id, type: 'body_week', createdAt: NOW, payload: { weekStart: '2026-11-06', weights: [68.4, 68.5, null, 68.3, null, null, null], waist: 82, arm: null, thigh: null, kcalAvg: 2900, proteinAvg: 140, photo: false, ...over } });
+  const mk = (/** @type {string} */ id, /** @type {any} */ over) => ({ opId: id, type: 'body_week', createdAt: NOW, payload: { weekStart: '2026-11-06', weights: [68.4, 68.5, null, 68.3, null, null, null], waist: 82, arm: null, thigh: null, kcalAvg: 2900, proteinAvg: 140, note: '=EVIL', photo: false, ...over } });
   const st = { ...emptyState(), body: {} };
   const p1 = ApiCore.planBatch([mk('b1', {}), mk('b2', { waist: 81 }), mk('b3', { weekStart: '2026-11-07' })], st, bctx);
   assert.deepStrictEqual(p1.results.map((r) => r.status), ['acked', 'acked', 'rejected']);
   const rows = p1.appends.BodyMetrics;
-  // flat per-day rows: b1 (legacy weights) writes one row per weighed day (3), b2 merges and rewrites the same 3 days
-  assert.strictEqual(rows.length, 6);
+  // b1 (legacy weights) appends one row per weighed day (3); b2 merges and UPDATES the same 3 days (upsert by Date)
+  assert.strictEqual(rows.length, 3);
   assert.strictEqual(rows[0].length, columns.BodyMetrics.length);
   assert.strictEqual(rows[0][columns.BodyMetrics.indexOf('Date')], '2026-11-06');
-  assert.strictEqual(rows[0][columns.BodyMetrics.indexOf('Weight_Kg')], 68.4);
-  assert.strictEqual(rows[3][columns.BodyMetrics.indexOf('Supersedes_ID')], 'B_b1_20261106'); // b2's row for 2026-11-06 supersedes b1's
-  assert.strictEqual(rows[3][columns.BodyMetrics.indexOf('Waist_cm')], 81);
+  assert.strictEqual(rows[0][columns.BodyMetrics.indexOf('Weight')], 68.4);
+  assert.strictEqual(rows[0][columns.BodyMetrics.indexOf('Note')], "'=EVIL");
+  assert.strictEqual(p1.updates.length, 3);
+  assert.strictEqual(p1.updates[0].tab, 'BodyMetrics');
+  assert.strictEqual(p1.updates[0].keyCol, 'Date');
+  assert.strictEqual(p1.updates[0].key, '2026-11-06');
+  assert.strictEqual(p1.updates[0].values.ID, 'B_b2_20261106');
+  assert.strictEqual(p1.updates[0].values.Waist, 81);
+  assert.deepStrictEqual(p1.updates.map((u) => u.key), ['2026-11-06', '2026-11-07', '2026-11-09']);
   applyPlan(p1, st);
   const p2 = ApiCore.planBatch([mk('b1', {})], st, bctx);
   assert.strictEqual(p2.results[0].status, 'duplicate');
   assert.ok(!p2.appends.BodyMetrics);
+  assert.ok(!p2.updates.length);
   const p3 = ApiCore.planBatch([mk('b9', {})], emptyState(), ctx);
   assert.strictEqual(p3.results[0].status, 'rejected'); // no ScreensCore injected -> NOT_IMPLEMENTED, nothing written
 });

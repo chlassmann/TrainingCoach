@@ -31,25 +31,32 @@ function menuDashboard() { Menu_run_('Wochenstatus', menuDashboard_); }
 function menuSetTarget() { Menu_run_('Zielwert setzen', menuSetTarget_); }
 function menuCheckRow() { Menu_run_('Markierte Zeile', menuCheckRow_); }
 
-/** One-time migration (P7): legacy BodyMetrics week rows (Days_Json/Weights_Json) -> flat per-day rows. The menu entry is this underscore-free wrapper (editor/menu-runnable); the work sits in menuMigrateBodyDays_. Dry-run report first, write only on explicit "ja". Run BEFORE dropping the JSON columns via migrateLiveApply. Idempotent: ScreensCore.planBodyMigration skips existing/superseded targets. */
+/** One-time migration (P7): legacy BodyMetrics week rows (Days_Json/Weights_Json) -> flat per-day rows in the reduced schema (ID..Note). The menu entry is this underscore-free wrapper (editor/menu-runnable); the work sits in menuMigrateBodyDays_. Dry-run report first, write only on explicit "ja". Run AFTER the header starts with the reduced columns (upload package B in A1 and manual row mapping): the appended rows use ScreensCore.BODY_COLS, so an old or reordered header would misalign them. Idempotent: ScreensCore.planBodyMigration skips existing targets. */
 function menuMigrateBodyDays() { return Menu_run_('BodyMetrics migrieren', menuMigrateBodyDays_); }
 
 function menuMigrateBodyDays_() {
   var ss = Api_ss_();
   var t = Menu_read_(ss, 'BodyMetrics', 4000);
   if (!t.header.length) throw new Error('Tab BodyMetrics fehlt oder ist leer.');
+  var cols = ScreensCore.BODY_COLS;
+  if (!cols.every(function (h, i) { return t.header[i] === h; })) throw new Error('BodyMetrics hat noch den alten Header oder einen unvollständigen Header. Die ersten ' + cols.length + ' Spalten m\u00fcssen exakt ID..SleepQuality lauten (Upload-Paket B in A1); Bestandszeilen vorher manuell mappen.');
   var rows = Menu_objects_(t);
   var plan = ScreensCore.planBodyMigration(rows);
   var ui = Menu_ui_();
-  var text = plan.report.join('\n') + '\n\nReihenfolge: erst dieses Menü (Daten), dann migrateLiveApply (Spalten).\nZum Anhängen der Tageszeilen "ja" eingeben, sonst nur Bericht.';
+  var text = plan.report.join('\n') + '\n\nReihenfolge: erst die Kopfzeile mit Upload-Paket B in A1 ersetzen und die Bestandszeilen manuell mappen, dann dieses Menü (Daten).\nZum Anhängen der Tageszeilen "ja" eingeben, sonst nur Bericht.';
   if (!plan.appends.length) { var none = plan.report.join('; ') + ' Nichts zu migrieren.'; ui.alert('BodyMetrics-Migration', none); return none; }
   var answer = MenuCore.uiPrompt(ui, 'BodyMetrics auf Tageszeilen migrieren', text);
   if (answer !== 'ja') return 'Abgebrochen – es wurde nichts geschrieben. Bericht: ' + plan.report.join('; ');
   var sh = Api_sheet_(ss, 'BodyMetrics');
-  var header = t.header;
-  var grid = plan.appends.map(function (r) { return header.map(function (h) { var v = r[h]; if (v === undefined || v === null) return ''; return h === 'Note' ? ScreensCore.safeText(String(v), 5000) : v; }); });
-  Api_append_(sh, grid, 'BodyMetrics', header);
-  return plan.appends.length + ' Tageszeilen angehängt (' + plan.legacy + ' Legacy-Zeilen, ' + plan.skipped + ' übersprungen). Alte Zeilen sind per Supersedes_ID aus den Live-Reads verschwunden; JSON-Spalten danach via migrateLiveApply entfernen.';
+  var grid = plan.appends.map(function (r) { return cols.map(function (h) { var v = r[h]; return v === undefined || v === null ? '' : v; }); });
+  Api_append_(sh, grid, 'BodyMetrics', cols);
+  // D191: deactivate what was replaced ATOMICALLY with the append (Date cleared -> every reader skips the row):
+  // migrated legacy JSON rows and superseded duplicate day rows, so an upsert by Date addresses exactly one row.
+  plan.deactivate.forEach(function (idx) { sh.getRange(idx + 2, 2).setValue(''); }); // column 2 = Date
+  // postcondition, fail-closed: re-read the tab and require unique valid Dates and no active legacy row
+  var chk = ScreensCore.checkBodyDayUniqueness(Menu_objects_(Menu_read_(ss, 'BodyMetrics', 4000)));
+  if (!chk.ok) throw new Error('Postcondition verletzt: doppelte Daten ' + chk.duplicates.join(', ') + (chk.legacyActive ? ', aktive Legacy-Zeilen: ' + chk.legacyActive : '') + '. Bitte manuell prüfen.');
+  return plan.appends.length + ' Tageszeilen angehängt (' + plan.legacy + ' Legacy-Zeilen, ' + plan.skipped + ' übersprungen). ' + plan.deactivated + ' Legacy-Zeilen und ' + plan.deduped + ' Dubletten wurden deaktiviert (Datum geleert) und sind für alle Leser unsichtbar; kein Supersedes_ID nötig.';
 }
 
 function menuClearCache() { Menu_run_('Cache leeren', menuClearCache_); }
@@ -119,19 +126,20 @@ function menuDashboard_() {
   var today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
   var wk = MenuCore.lastFullWeek(today), cfg = Menu_config_(ss);
   var bad = []; // rows with an unreadable date, counted once each
-  var weekOfRow = function (o) { // one unreadable date skips that row, it never aborts the dashboard
-    try { return o.Week_Start === undefined || o.Week_Start === '' ? Rules.weekOf(Menu_iso_(ss, o.Date)) : Menu_iso_(ss, o.Week_Start); } catch (e) { if (bad.indexOf(o) < 0) bad.push(o); return ''; }
+  // Sessions keep their stored Week_Start (it includes WeekOverride moves); BodyMetrics has no Week_Start column anymore, its week is derived from Date. One unreadable date skips that row, it never aborts the dashboard
+  var weekOfSession = function (o) {
+    try { return (o.Week_Start === undefined || o.Week_Start === '') ? Rules.weekOf(Menu_iso_(ss, o.Date)) : Menu_iso_(ss, o.Week_Start); } catch (e) { if (bad.indexOf(o) < 0) bad.push(o); return ''; }
   };
-  var sessions = Menu_objects_(Menu_read_(ss, 'Sessions', MENU_READ_ROWS)).filter(function (o) { return o.Status === 'finished' && weekOfRow(o) === wk.weekStart; });
+  var weekOfMetric = function (o) {
+    try { return Rules.weekOf(Menu_iso_(ss, o.Date)); } catch (e) { if (bad.indexOf(o) < 0) bad.push(o); return ''; }
+  };
+  var sessions = Menu_objects_(Menu_read_(ss, 'Sessions', MENU_READ_ROWS)).filter(function (o) { return o.Status === 'finished' && weekOfSession(o) === wk.weekStart; });
   var metrics = Menu_objects_(Menu_read_(ss, 'BodyMetrics', MENU_READ_ROWS));
-  var superseded = {};
-  metrics.forEach(function (o) { if (o.Supersedes_ID) superseded[String(o.Supersedes_ID)] = true; });
-  var live = metrics.filter(function (o) { return !superseded[String(o.Metric_ID)]; });
-  // flat per-day rows: last row per date wins; week aggregates are computed from the day rows
+  // flat per-day rows (one row per day, append-only): last row per date wins; week aggregates are computed from the day rows
   var byWeekDay = {};
-  live.forEach(function (o) { var w = weekOfRow(o); var d = ''; try { d = Menu_iso_(ss, o.Date); } catch (e) { return; } if (!w || !d) return; byWeekDay[w + '|' + d] = o; });
+  metrics.forEach(function (o) { var w = weekOfMetric(o); var d = ''; try { d = Menu_iso_(ss, o.Date); } catch (e) { return; } if (!w || !d) return; byWeekDay[w + '|' + d] = o; });
   var weekMean = function (ws, col) { var vals = Object.keys(byWeekDay).filter(function (k) { return k.indexOf(ws + '|') === 0; }).map(function (k) { return MenuCore.parseNum(byWeekDay[k][col]); }).filter(function (x) { return x !== null; }); return vals.length ? vals.reduce(function (a, b) { return a + b; }, 0) / vals.length : null; }; // full precision: the dashboard formats/rounds itself
-  var rows = MenuCore.dashboardRows({ sessionsDone: sessions.length, weightMean: weekMean(wk.weekStart, 'Weight_Kg'), prevWeightMean: weekMean(wk.prevWeekStart, 'Weight_Kg'), kcal: weekMean(wk.weekStart, 'Kcal'), protein: weekMean(wk.weekStart, 'Protein_g'), cfg: cfg });
+  var rows = MenuCore.dashboardRows({ sessionsDone: sessions.length, weightMean: weekMean(wk.weekStart, 'Weight'), prevWeightMean: weekMean(wk.prevWeekStart, 'Weight'), kcal: weekMean(wk.weekStart, 'Kcal'), protein: weekMean(wk.weekStart, 'Protein'), cfg: cfg });
   var out = [['Wochenstatus: Trainingswoche ab ' + wk.weekStart + ' (Fr–Do)', '', '', '', '', ''], ['Kennzahl', 'Soll', 'Ist', 'Abweichung', 'Status', 'Datenbasis']]
     .concat(rows.map(function (r) { return [r.metric, r.target, r.actual, r.deviation, r.statusText, r.basis]; }));
   var sh = ss.getSheetByName(MENU_DASH_TAB) || ss.insertSheet(MENU_DASH_TAB);

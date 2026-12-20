@@ -21,6 +21,9 @@ const ALLOWED = {
   RIR_Tag: 'legacy alias read as `r.RIR_Tag || r.Target_RIR` in agents_core (fallback only)',
   Days_Json: 'legacy BodyMetrics column, read ONLY by the one-time migration ScreensCore.planBodyMigration/legacyRowToDayRows (screens_core) before migrateLiveApply drops the column',
   Weights_Json: 'legacy BodyMetrics column, read ONLY by the one-time migration ScreensCore.planBodyMigration/legacyRowToDayRows (screens_core) before migrateLiveApply drops the column',
+  Metric_ID: 'legacy BodyMetrics id column, read ONLY by the one-time migration ScreensCore.planBodyMigration/legacyRowToDayRows (screens_core)',
+  Measure_Date: 'legacy BodyMetrics column, read ONLY by the one-time migration legacyRowToDayRows (screens_core)',
+  Source_File_ID: 'removed with the reduced BodyMetrics tab: still read by RetentionCore.confirmationsFromBodyRows / ShotCore.cleanSourceFileId for sheets that have it (Api_retention skips when the column is absent)',
 };
 
 const FIELD_RE = /\.([A-Z][A-Za-z0-9]*_[A-Za-z0-9_]+)\b|\[\s*'([A-Z][A-Za-z0-9]*_[A-Za-z0-9_]+)'\s*\]/g;

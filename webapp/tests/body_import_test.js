@@ -57,8 +57,8 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     const r = /** @type {any} */ (ScreensCore.planBodyWeek('op1', { weekStart: '2026-11-06', days: { '2026-11-10': { weight: 68.5 } }, source: 'manual' }, { current: current, currentMetricId: 'B_old' }, { weekOf: weekOf, nowIso: '2026-11-15T10:00:00Z' }));
     assert.strictEqual(r.ok, true, JSON.stringify(r.err));
     /** @type {Record<string, any>} */ const byDate = {}; r.rows.forEach((/** @type {any} */ row) => { byDate[row.Date] = row; });
-    assert.strictEqual(byDate['2026-11-09'].Weight_Kg, 68.3); // carried over from the stored week
-    assert.strictEqual(byDate['2026-11-10'].Weight_Kg, 68.5); // the saved day, flat column
+    assert.strictEqual(byDate['2026-11-09'].Weight, 68.3); // carried over from the stored week
+    assert.strictEqual(byDate['2026-11-10'].Weight, 68.5); // the saved day, flat column
   });
 
   // ---- server: planBatch / merge contract (D120/D121) ----
@@ -73,29 +73,37 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
   const st0 = () => /** @type {any} */ ({ opIds: {}, naturalKeys: [], body: {} });
   const col = (/** @type {any[]} */ row, /** @type {string} */ n) => row[columns.BodyMetrics.indexOf(n)];
 
-  await test('same-batch merge: two per-day ops of one week in ONE planBatch both survive', () => {
-    const p = /** @type {any} */ (ApiCore.planBatch([dop('m1', { days: { '2026-11-06': { weight: 68, kcal: 3000 } } }), dop('m2', { days: { '2026-11-07': { weight: 68.5, protein: 200 } } })], st0(), bctx));
+  await test('same-batch merge: two per-day ops of one week in ONE planBatch both survive (upsert by Date, never a second row)', () => {
+    const p = /** @type {any} */ (ApiCore.planBatch([dop('m1', { days: { '2026-11-06': { weight: 68, kcal: 3000 } } }), dop('m2', { days: { '2026-11-06': { protein: 200 }, '2026-11-07': { weight: 68.5 } } })], st0(), bctx));
     assert.deepStrictEqual(p.results.map((/** @type {any} */ r) => r.status), ['acked', 'acked']);
     const ap = p.appends.BodyMetrics;
-    assert.strictEqual(ap.length, 3); // m1: one day row; m2: both day rows (merged base)
-    assert.strictEqual(col(ap[1], 'Date'), '2026-11-06');
-    assert.strictEqual(col(ap[1], 'Weight_Kg'), 68);
-    assert.strictEqual(col(ap[1], 'Kcal'), 3000);
-    assert.strictEqual(col(ap[1], 'Supersedes_ID'), 'B_m1_20261106');
-    assert.strictEqual(col(ap[2], 'Date'), '2026-11-07');
-    assert.strictEqual(col(ap[2], 'Weight_Kg'), 68.5);
-    assert.strictEqual(col(ap[2], 'Protein_g'), 200);
+    assert.strictEqual(ap.length, 2); // one row per day: m1 appends 2026-11-06, m2 appends 2026-11-07
+    assert.strictEqual(col(ap[0], 'Date'), '2026-11-06');
+    assert.strictEqual(col(ap[0], 'Weight'), 68);
+    assert.strictEqual(col(ap[0], 'Kcal'), 3000);
+    assert.strictEqual(col(ap[1], 'Date'), '2026-11-07');
+    assert.strictEqual(col(ap[1], 'Weight'), 68.5);
+    assert.strictEqual(p.updates.length, 1); // m2 touched the already-planned 2026-11-06 -> update in place, not an append
+    assert.strictEqual(p.updates[0].tab, 'BodyMetrics');
+    assert.strictEqual(p.updates[0].keyCol, 'Date');
+    assert.strictEqual(p.updates[0].key, '2026-11-06');
+    assert.strictEqual(p.updates[0].values.Protein, 200);
+    assert.strictEqual(p.updates[0].values.Weight, 68); // merged base carried over
+    assert.strictEqual(p.updates[0].values.Kcal, 3000);
   });
 
-  await test('null clears a day value, an absent key keeps it', () => {
+  await test('null clears a day value via update, an absent key keeps it', () => {
     const p = /** @type {any} */ (ApiCore.planBatch([dop('c1', { days: { '2026-11-06': { weight: 68, kcal: 3000 } } }), dop('c2', { days: { '2026-11-06': { kcal: null } } })], st0(), bctx));
-    const last = p.appends.BodyMetrics[p.appends.BodyMetrics.length - 1];
-    assert.strictEqual(col(last, 'Weight_Kg'), 68);
-    assert.strictEqual(col(last, 'Kcal'), ''); // null cleared the kcal value
+    assert.strictEqual(p.appends.BodyMetrics.length, 1); // c1 appended the day once
+    assert.strictEqual(p.updates.length, 1); // c2 updated the same Date instead of appending
+    assert.strictEqual(p.updates[0].keyCol, 'Date');
+    assert.strictEqual(p.updates[0].key, '2026-11-06');
+    assert.strictEqual(p.updates[0].values.Weight, 68); // absent key kept
+    assert.strictEqual(p.updates[0].values.Kcal, ''); // null cleared the kcal value
   });
 
-  await test('header guard: a per-day op against a BodyMetrics header without the flat Weight_Kg column fails retryable, nothing written', () => {
-    const old = { ...columns, BodyMetrics: columns.BodyMetrics.filter((c) => c !== 'Weight_Kg') };
+  await test('header guard: a body op against a BodyMetrics header without Muscle_Mass fails retryable, nothing written', () => {
+    const old = { ...columns, BodyMetrics: columns.BodyMetrics.filter((c) => c !== 'Muscle_Mass') };
     const p = /** @type {any} */ (ApiCore.planBatch([dop('h1', { days: { '2026-11-06': { weight: 68 } } })], st0(), { ...bctx, columns: old }));
     assert.strictEqual(p.results[0].status, 'failed');
     assert.strictEqual(p.results[0].err.code, 'INTERNAL');
@@ -109,15 +117,15 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     assert.strictEqual(r1.ok, false);
   });
 
-  await test('legacy weights[] op still works: full weight replace, other days kept', () => {
+  await test('legacy weights[] op still works: full weight replace updates the existing day rows, other days kept', () => {
     const p = /** @type {any} */ (ApiCore.planBatch([dop('l1', { days: { '2026-11-06': { weight: 68, kcal: 3000 }, '2026-11-07': { weight: 69 } } }), dop('l2', { weights: [null, 70, null, null, null, null, null], waist: 80, arm: null, thigh: null, kcalAvg: null, proteinAvg: null, photo: false })], st0(), bctx));
     assert.deepStrictEqual(p.results.map((/** @type {any} */ r) => r.status), ['acked', 'acked']);
-    const ap = p.appends.BodyMetrics;
-    const l2 = ap.slice(2); // the legacy op writes one flat row per remaining day
-    /** @type {Record<string, any>} */ const byD = {}; l2.forEach((/** @type {any[]} */ r) => { byD[col(r, 'Date')] = r; });
-    assert.strictEqual(col(byD['2026-11-06'], 'Kcal'), 3000);
-    assert.strictEqual(col(byD['2026-11-06'], 'Weight_Kg'), ''); // legacy replace cleared the weight
-    assert.strictEqual(col(byD['2026-11-07'], 'Weight_Kg'), 70);
+    assert.strictEqual(p.appends.BodyMetrics.length, 2); // l1 appended both days once
+    assert.strictEqual(p.updates.length, 2); // l2 rewrote both existing days in place (upsert by Date)
+    /** @type {Record<string, any>} */ const byD = {}; p.updates.forEach((/** @type {any} */ u) => { byD[u.key] = u.values; });
+    assert.strictEqual(byD['2026-11-06'].Kcal, 3000);
+    assert.strictEqual(byD['2026-11-06'].Weight, ''); // legacy replace cleared the weight
+    assert.strictEqual(byD['2026-11-07'].Weight, 70);
   });
 
   await test('ShotCore.weekOf equals rules/volumeWeek.js weekOf for 60 consecutive days', () => {
@@ -136,11 +144,23 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     assert.strictEqual(bad1.ok, false);
   });
 
-  await test('review: a legacy save can clear the photo flag', () => {
-    const cur = { metricId: 'B_old', weekStart: '2026-11-06', weights: [], mean: null, count: 0, days: {}, waist: null, chest: null, arm: null, thigh: null, measureDate: '', kcal: null, protein: null, carbs: null, fat: null, bodyFat: null, photo: true, note: '' };
-    const r = /** @type {any} */ (ScreensCore.planBodyWeek('p1', { weekStart: '2026-11-06', weights: [68, null, null, null, null, null, null], waist: null, arm: null, thigh: null, kcalAvg: null, proteinAvg: null, photo: false, source: 'manual' }, { current: cur, currentMetricId: 'B_old' }, { weekOf: Rules.weekOf, nowIso: NOW }));
+  await test('review: a legacy save writes all 17 tracked columns, keeps Note formula-guarded and never writes Photo/Source', () => {
+    const cur = { metricId: 'B_old', weekStart: '2026-11-06', weights: [], mean: null, count: 0, days: {}, waist: null, chest: null, arm: null, thigh: null, measureDate: '', kcal: null, protein: null, carbs: null, fat: null, bodyFat: null, note: '' };
+    const r = /** @type {any} */ (ScreensCore.planBodyWeek('p1', { weekStart: '2026-11-06', weights: [68, null, null, null, null, null, null], waist: null, arm: null, thigh: null, kcalAvg: null, proteinAvg: null, note: '=EVIL', photo: false, source: 'manual' }, { current: cur, currentMetricId: 'B_old' }, { weekOf: Rules.weekOf, nowIso: NOW }));
     assert.strictEqual(r.ok, true, JSON.stringify(r.err));
-    assert.ok(!r.row.Photo);
+    assert.deepStrictEqual(Object.keys(r.row).sort(), columns.BodyMetrics.slice().sort());
+    assert.strictEqual(r.row.Note, "'=EVIL");
+    assert.ok(!('Photo' in r.row) && !('Source' in r.row));
+  });
+
+  await test('review: photo or a note alone cannot make an empty payload valid', () => {
+    const ctx = { weekOf: Rules.weekOf, nowIso: NOW };
+    const legacy = /** @type {any} */ (ScreensCore.planBodyWeek('empty1', { weekStart: '2026-11-06', weights: [], photo: true, note: 'alt' }, {}, ctx));
+    assert.strictEqual(legacy.ok, false);
+    assert.ok(/leer/.test(legacy.err.msg));
+    const daily = /** @type {any} */ (ScreensCore.planBodyWeek('empty2', { weekStart: '2026-11-06', days: {}, photo: true, note: 'alt' }, {}, ctx));
+    assert.strictEqual(daily.ok, false);
+    assert.ok(/leer/.test(daily.err.msg));
   });
 
   await test('review: client rounds kcal like the server; measurement date comes from the model date; XXXX-02-29 resolves', () => {
@@ -152,45 +172,121 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     assert.strictEqual(ShotCore.resolveDate('XXXX-02-29', '2027-03-01'), '2024-02-29');
   });
 
-  // ---- Health Connect sync (android/): sleep + steps as day keys ----
-  await test('HC sync: sleep (min) and steps in days validate and land in flat day columns', () => {
-    const r = /** @type {any} */ (ScreensCore.planBodyWeek('hc1', { weekStart: '2026-11-13', days: { '2026-11-14': { sleep: 465, steps: 8234 } }, source: 'manual', note: 'via Health Connect' }, {}, { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' }));
-    assert.strictEqual(r.ok, true, JSON.stringify(r.err));
-    assert.strictEqual(r.rows[0].Sleep_Min, 465);
-    assert.strictEqual(r.rows[0].Steps, 8234);
-  });
-
-  await test('HC sync: out-of-range sleep/steps are rejected, unknown day key still rejected', () => {
-    const ctx = { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' };
-    const badSleep = /** @type {any} */ (ScreensCore.planBodyWeek('hc2', { weekStart: '2026-11-13', days: { '2026-11-14': { sleep: 2000 } }, source: 'manual' }, {}, ctx));
-    assert.strictEqual(badSleep.ok, false);
-    assert.ok(/Schlaf/.test(badSleep.err.msg), badSleep.err.msg);
-    const badSteps = /** @type {any} */ (ScreensCore.planBodyWeek('hc3', { weekStart: '2026-11-13', days: { '2026-11-14': { steps: -5 } }, source: 'manual' }, {}, ctx));
-    assert.strictEqual(badSteps.ok, false);
-    const unknown = /** @type {any} */ (ScreensCore.planBodyWeek('hc4', { weekStart: '2026-11-13', days: { '2026-11-14': { heartRate: 60 } }, source: 'manual' }, {}, ctx));
-    assert.strictEqual(unknown.ok, false);
-    assert.ok(/Unbekanntes Feld/.test(unknown.err.msg), unknown.err.msg);
-  });
-
-  // ---- Health Connect sync (android/): sleep stages + quality + circumferences as day keys ----
-  await test('HC sync: sleep stages, quality and circumferences in days validate and land in flat day columns', () => {
-    const r = /** @type {any} */ (ScreensCore.planBodyWeek('hc5', { weekStart: '2026-11-13', days: { '2026-11-14': { sleep: 465, sleepDeep: 90, sleepRem: 110, sleepLight: 240, sleepAwake: 25, sleepQuality: 43, steps: 8234, waist: 80.5, chest: 98, arm: 31.5, thigh: 47.5 } }, source: 'manual', note: 'via Health Connect' }, {}, { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' }));
+  // ---- Health Sync (android/): tracked day keys validate; sleep is tracked again (D191) ----
+  await test('HC sync: muscleMass, steps, circumferences, sleep and Note validate, land in flat columns and read back', () => {
+    const r = /** @type {any} */ (ScreensCore.planBodyWeek('hc1', { weekStart: '2026-11-13', days: { '2026-11-14': { muscleMass: 33.3, steps: 8200, waist: 80.5, chest: 98.5, arm: 31.5, thigh: 47.5, sleep: 465, sleepQuality: 80 } }, source: 'manual', note: 'via Health Sync' }, {}, { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' }));
     assert.strictEqual(r.ok, true, JSON.stringify(r.err));
     const row = r.rows[0];
-    assert.strictEqual(row.Sleep_Min, 465); assert.strictEqual(row.Sleep_Deep_Min, 90); assert.strictEqual(row.Sleep_Rem_Min, 110);
-    assert.strictEqual(row.Sleep_Light_Min, 240); assert.strictEqual(row.Sleep_Awake_Min, 25); assert.strictEqual(row.Sleep_Quality, 43);
-    assert.strictEqual(row.Steps, 8234); assert.strictEqual(row.Waist_cm, 80.5); assert.strictEqual(row.Chest_cm, 98);
-    assert.strictEqual(row.Arm_cm, 31.5); assert.strictEqual(row.Thigh_cm, 47.5);
+    assert.strictEqual(row.Muscle_Mass, 33.3); assert.strictEqual(row.Steps, 8200);
+    assert.strictEqual(row.Waist, 80.5); assert.strictEqual(row.Chest, 98.5); assert.strictEqual(row.Arm, 31.5); assert.strictEqual(row.Thigh, 47.5);
+    assert.strictEqual(row.Sleep, 465); assert.strictEqual(row.SleepQuality, 80);
+    assert.strictEqual(row.Note, 'via Health Sync');
+    const w = ScreensCore.latestBodyWeeks(r.rows)[0];
+    assert.strictEqual(w.days['2026-11-14'].muscleMass, 33.3); assert.strictEqual(w.days['2026-11-14'].steps, 8200);
+    assert.strictEqual(w.days['2026-11-14'].sleep, 465); assert.strictEqual(w.days['2026-11-14'].sleepQuality, 80);
+    assert.strictEqual(w.chest, 98.5); assert.strictEqual(w.note, 'via Health Sync');
   });
 
-  await test('HC sync: out-of-range stage/quality/circumference are rejected', () => {
+  await test('HC sync: removed heartRate key is rejected as unknown field', () => {
     const ctx = { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' };
-    const badQ = /** @type {any} */ (ScreensCore.planBodyWeek('hc6', { weekStart: '2026-11-13', days: { '2026-11-14': { sleepQuality: 120 } }, source: 'manual' }, {}, ctx));
-    assert.strictEqual(badQ.ok, false);
-    assert.ok(/Schlafqualität/.test(badQ.err.msg), badQ.err.msg);
+    for (const k of ['heartRate']) {
+      const bad = /** @type {any} */ (ScreensCore.planBodyWeek('hc_' + k, { weekStart: '2026-11-13', days: { '2026-11-14': { [k]: 60 } }, source: 'manual' }, {}, ctx));
+      assert.strictEqual(bad.ok, false, k);
+      assert.ok(/Unbekanntes Feld/.test(bad.err.msg), k + ': ' + bad.err.msg);
+    }
+  });
+
+  await test('Note: a per-day merge keeps an absent note and a legacy full replace can clear it', () => {
+    const ctx = { weekOf: Rules.weekOf, nowIso: NOW };
+    const current = ScreensCore.latestBodyWeeks([{ ID: 'B_old', Date: '2026-11-06', Weight: 68, Note: 'alt' }])[0];
+    const kept = /** @type {any} */ (ScreensCore.planBodyWeek('n1', { weekStart: '2026-11-06', days: { '2026-11-07': { steps: 100 } } }, { current: current }, ctx));
+    assert.strictEqual(kept.ok, true, JSON.stringify(kept.err));
+    assert.ok(kept.rows.every((/** @type {any} */ r) => r.Note === 'alt'));
+    const cleared = /** @type {any} */ (ScreensCore.planBodyWeek('n2', { weekStart: '2026-11-06', weights: [68, null, null, null, null, null, null], note: '' }, { current: kept.merged }, ctx));
+    assert.strictEqual(cleared.ok, true, JSON.stringify(cleared.err));
+    assert.ok(cleared.rows.every((/** @type {any} */ r) => r.Note === ''));
+    assert.strictEqual(ScreensCore.latestBodyWeeks(cleared.rows)[0].note, '');
+  });
+
+  await test('HC sync: out-of-range values are rejected with the German label', () => {
+    const ctx = { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' };
     const badWaist = /** @type {any} */ (ScreensCore.planBodyWeek('hc7', { weekStart: '2026-11-13', days: { '2026-11-14': { waist: 10 } }, source: 'manual' }, {}, ctx));
     assert.strictEqual(badWaist.ok, false);
     assert.ok(/Taille/.test(badWaist.err.msg), badWaist.err.msg);
+    const badKcal = /** @type {any} */ (ScreensCore.planBodyWeek('hc8', { weekStart: '2026-11-13', days: { '2026-11-14': { kcal: 100 } }, source: 'manual' }, {}, ctx));
+    assert.strictEqual(badKcal.ok, false);
+    assert.ok(/kcal/.test(badKcal.err.msg), badKcal.err.msg);
+  });
+
+  // ---- D191 review regression tests (PR #80 review findings 2-4) ----
+  await test('D191 measures are day-level: two measure dates survive an unrelated save (no week aggregate projected onto the first day row)', () => {
+    const ctx = { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' };
+    const rows = [
+      { ID: 'B_a', Date: '2026-11-06', Weight: 68, Waist: 80, Note: '' },
+      { ID: 'B_b', Date: '2026-11-10', Weight: 68.2, Waist: 84, Note: '' },
+    ];
+    const cur = ScreensCore.latestBodyWeeks(rows)[0];
+    assert.strictEqual(cur.days['2026-11-06'].waist, 80);
+    assert.strictEqual(cur.days['2026-11-10'].waist, 84);
+    assert.strictEqual(cur.waist, 84); // week view shows the last measure
+    assert.strictEqual(cur.measureDate, '2026-11-10');
+    const r = /** @type {any} */ (ScreensCore.planBodyWeek('w9', { weekStart: '2026-11-06', days: { '2026-11-07': { weight: 68.1 } }, source: 'manual' }, { current: cur }, ctx));
+    assert.strictEqual(r.ok, true, JSON.stringify(r.err));
+    /** @type {Record<string, any>} */ const byDate = {}; r.rows.forEach((/** @type {any} */ row) => { byDate[row.Date] = row; });
+    assert.strictEqual(byDate['2026-11-06'].Waist, 80); // unchanged - no projection onto the first day row
+    assert.strictEqual(byDate['2026-11-10'].Waist, 84);
+    assert.strictEqual(byDate['2026-11-07'].Weight, 68.1);
+    const w2 = ScreensCore.latestBodyWeeks(r.rows)[0];
+    assert.strictEqual(w2.days['2026-11-06'].waist, 80); // still 80 after the save + re-read
+    assert.strictEqual(w2.days['2026-11-10'].waist, 84);
+  });
+
+  await test('D191 a measure-only save lands on the row of its measure date', () => {
+    const ctx = { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' };
+    const r = /** @type {any} */ (ScreensCore.planBodyWeek('w8', { weekStart: '2026-11-06', days: {}, measure: { date: '2026-11-10', waist: 84, chest: 98 }, source: 'manual' }, {}, ctx));
+    assert.strictEqual(r.ok, true, JSON.stringify(r.err));
+    assert.strictEqual(r.rows.length, 1);
+    assert.strictEqual(r.rows[0].Date, '2026-11-10');
+    assert.strictEqual(r.rows[0].Waist, 84);
+    assert.strictEqual(r.rows[0].Chest, 98);
+  });
+
+  await test('D191 note read: last NON-EMPTY week note wins; an explicit clear empties every day row and reads back as empty', () => {
+    const rows = [
+      { ID: 'B_a', Date: '2026-11-13', Note: 'Wochennotiz' },
+      { ID: 'B_b', Date: '2026-11-14', Note: '' },
+    ];
+    const cur = ScreensCore.latestBodyWeeks(rows)[0];
+    assert.strictEqual(cur.note, 'Wochennotiz'); // the empty note of 14.11. does not clear the week note on read
+    const ctx = { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' };
+    const cleared = /** @type {any} */ (ScreensCore.planBodyWeek('n9', { weekStart: '2026-11-13', days: { '2026-11-14': { weight: 70 } }, note: '', source: 'manual' }, { current: cur }, ctx));
+    assert.strictEqual(cleared.ok, true, JSON.stringify(cleared.err));
+    assert.ok(cleared.rows.every((/** @type {any} */ r0) => r0.Note === ''), 'explicit clear empties every day row of the week');
+    assert.strictEqual(ScreensCore.latestBodyWeeks(cleared.rows)[0].note, '');
+  });
+
+  await test('D191 readers skip legacy JSON rows; migration deactivates legacy rows and duplicate dates, postcondition holds', () => {
+    const rows = [
+      { ID: 'B_old', Date: '2026-11-10', Weights_Json: '[80,null,81]', Days_Json: '{"2026-11-08":{"kcal":2900}}' },
+      { ID: 'B_mig_B_old_20261106', Date: '2026-11-06', Weight: 80 },
+      { ID: 'B_mig_B_old_20261108', Date: '2026-11-08', Weight: 81, Kcal: 2900 },
+      { ID: 'B_dup1', Date: '2026-11-06', Weight: 79 },
+      { ID: 'B_dup2', Date: '2026-11-06', Weight: 80 },
+    ];
+    const w = ScreensCore.latestBodyWeeks(rows)[0];
+    assert.strictEqual(Object.keys(w.days).length, 2, 'legacy JSON row is not read');
+    assert.strictEqual(w.days['2026-11-06'].weight, 80); // last row per date wins
+    const plan = ScreensCore.planBodyMigration(rows);
+    assert.deepStrictEqual(plan.deactivate.slice().sort((a, b) => a - b), [0, 1, 3]); // legacy row + both earlier duplicates of 2026-11-06
+    assert.strictEqual(plan.deactivated, 1);
+    assert.strictEqual(plan.deduped, 2);
+    const after = rows.map((r, i) => (plan.deactivate.indexOf(i) >= 0 ? Object.assign({}, r, { Date: '' }) : r));
+    const chk = ScreensCore.checkBodyDayUniqueness(after);
+    assert.strictEqual(chk.ok, true, JSON.stringify(chk));
+    assert.strictEqual(ScreensCore.latestBodyWeeks(after)[0].days['2026-11-06'].weight, 80);
+    // idempotent: a second plan on the deactivated sheet deactivates nothing more
+    const plan2 = ScreensCore.planBodyMigration(after);
+    assert.strictEqual(plan2.deactivate.length, 0);
   });
 
   if (failed) { console.log(failed + ' FAILED'); process.exit(1); }

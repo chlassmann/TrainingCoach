@@ -292,17 +292,17 @@ function Api_applyUpdate_(sh, header, u) {
   if (lr < 2) return false;
   var kc = header.indexOf(u.keyCol) + 1;
   var col = sh.getRange(2, kc, lr - 1, 1).getValues();
+  var hit = -1;
   for (var i = 0; i < col.length; i++) {
     var cellVal = String(ApiJobs_cell_(col[i][0])); // cell_: Date cells arrive as Date objects -> full ISO timestamp, keys are date-only (OutlookDays.Date)
-    if (cellVal === u.key || (/^\d{4}-\d{2}-\d{2}T/.test(cellVal) && cellVal.slice(0, 10) === String(u.key).slice(0, 10))) {
-      Object.keys(u.values).forEach(function (k) {
-        var c = header.indexOf(k) + 1;
-        if (c > 0) sh.getRange(i + 2, c).setValue(u.values[k]);
-      });
-      return true;
-    }
+    if (cellVal === u.key || (/^\d{4}-\d{2}-\d{2}T/.test(cellVal) && cellVal.slice(0, 10) === String(u.key).slice(0, 10))) hit = i; // D191: the LAST matching row wins - exactly the row the readers (latestBodyWeeks) use, so update and read address the same record
   }
-  return false; // session row not found: nothing to update (client retries stay idempotent)
+  if (hit < 0) return false; // row not found: nothing to update (client retries stay idempotent)
+  Object.keys(u.values).forEach(function (k) {
+    var c = header.indexOf(k) + 1;
+    if (c > 0) sh.getRange(hit + 2, c).setValue(u.values[k]);
+  });
+  return true;
 }
 function Api_schema_(ss) {
   var rp = Api_readTail_(Api_sheet_(ss, 'RuleParams'), 500);
