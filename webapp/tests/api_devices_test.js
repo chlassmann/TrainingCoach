@@ -183,7 +183,7 @@ test('long catalog Equipment_IDs (gym80 Pure Kraft slugs up to 89 chars) pass eq
   assert.strictEqual(DevicesCore.eqIdOk('-EQ_x'), false, 'leading - still refused (formula char, P21)');
   assert.strictEqual(DevicesCore.eqIdOk('EQ_' + 'a'.repeat(125)), true, '128 chars: at the limit');
   assert.strictEqual(DevicesCore.eqIdOk('EQ_' + 'a'.repeat(126)), false, '129 chars: over the limit');
-  const h = harness(null, null, { catalog: CATALOG_FULL.concat([{ Equipment_ID: LONG_EQ, Manufacturer: 'gym80', Product_Line: 'Pure Kraft (Plate Loaded)', Model: '4023 Pure Kraft 45 Grad Beinpresse', Equipment_Type: 'machine', Loading: 'plate-loaded', Active: 'TRUE', Rev: '1' }]) });
+  const h = harness(undefined, undefined, { catalog: CATALOG_FULL.concat([{ Equipment_ID: LONG_EQ, Manufacturer: 'gym80', Product_Line: 'Pure Kraft (Plate Loaded)', Model: '4023 Pure Kraft 45 Grad Beinpresse', Equipment_Type: 'machine', Loading: 'plate-loaded', Active: 'TRUE', Rev: '1' }]) });
   const env = h.link('GYM_elz', LONG_EQ, 'yes');
   assert.strictEqual(env.ok, true, JSON.stringify(env));
   assert.strictEqual(env.data.present, 'yes');
