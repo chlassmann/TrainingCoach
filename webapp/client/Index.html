@@ -181,6 +181,7 @@
 <?!= include_('js/queue') ?>
 <?!= include_('js/picker') ?>
 <?!= include_('js/chart') ?>
+<?!= include_('js/debug') ?>
 <?!= include_('js/settings') ?>
 <?!= include_('js/exmap') ?>
 <?!= include_('js/runner') ?>
@@ -202,6 +203,7 @@
   var DEV_SENT_KEY = 'tc.dev.sent.v1';
   var $ = function (id) { return document.getElementById(id); };
   var flow = null; /*  TcFlow instance (screen flow), set below; canStart() asks it for gym and time */
+  var debug = null;
   var lastBoot = null; /*  declared before the cached showBootstrap runs (an assignment further down once reset it to null) */
 
   function banner(id, text, withReload) {
@@ -296,10 +298,11 @@
   function call(fn) {
     var args = Array.prototype.slice.call(arguments, 1).concat([{ buildId: BUILD_ID, schemaV: CLIENT_SCHEMA_V }]);
     return new Promise(function (resolve, reject) {
-      var r = google.script.run.withSuccessHandler(resolve).withFailureHandler(function (e) { reject(new Error((e && e.message) || 'Keine Verbindung')); });
+      var r = google.script.run.withSuccessHandler(function (env) { resolve(env); if (debug) debug.afterCall(fn); }).withFailureHandler(function (e) { reject(new Error((e && e.message) || 'Keine Verbindung')); });
       r[fn].apply(r, args);
     });
   }
+  if (window.TcDebug) debug = TcDebug.init({ call: call, doc: document });
   bootstrap();
   renderStatus();
   /** Single start gate (D7), fails closed: needs today's readiness/safety result and no red flag / warning sign. Consulted by runner.start() itself, so no entry path bypasses it. */

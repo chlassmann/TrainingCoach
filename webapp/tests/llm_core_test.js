@@ -63,6 +63,26 @@ test('review F1: skipPrimary marks the fallback honestly: Fallback_Used=true on 
   assert.deepStrictEqual([n.result.fallbackUsed, n.usageRows[0].Fallback_Used], [false, false], 'without skipPrimary the primary stays unflagged');
 });
 
+test('debug hook: every raw response arrives before parsing, including retries and fallback; hook failures never break the LLM call', () => {
+  const h = harness([{ status: 500, body: '{"error":"raw-one"}' }, { status: 500, body: '{"error":"raw-two"}' }, { status: 500, body: '{"error":"raw-three"}' }, ok('antwort')]);
+  /** @type {any[]} */
+  const events = [];
+  h.deps.onResponse = (/** @type {any} */ e) => events.push(e);
+  const r = LlmCore.call(h.deps, h.cfg, Object.assign({}, REQ, { maxTotalMs: 60000, messages: [{ role: 'user', content: 'geheimer-prompt' }] }));
+  assert.strictEqual(r.result.ok, true);
+  assert.strictEqual(events.length, 4);
+  assert.strictEqual(events[0].body, '{"error":"raw-one"}');
+  assert.strictEqual(events[3].body, ok('antwort').body);
+  assert.deepStrictEqual(events.map((/** @type {any} */ e) => e.attempt), [1, 2, 3, 1]);
+  assert.deepStrictEqual(events.map((/** @type {any} */ e) => e.fallback), [false, false, false, true]);
+  assert.ok(events.every((/** @type {any} */ e) => e.task === 'AG-01' && e.opId === 'op1' && e.jobId === 'J1'));
+  assert.ok(!JSON.stringify(events).includes('sk-secret'));
+  assert.ok(!JSON.stringify(events).includes('geheimer-prompt'));
+  const broken = harness([ok('trotzdem')]);
+  broken.deps.onResponse = () => { throw new Error('logging failed'); };
+  assert.strictEqual(LlmCore.call(broken.deps, broken.cfg, REQ).result.content, 'trotzdem');
+});
+
 test('review: schema validator enforces minimum/maximum/minItems/maxItems/const/anyOf and rejects unsupported keywords', () => {
   const v = (/** @type {any} */ sc, /** @type {any} */ val) => LlmCore.validate(sc, val);
   assert.ok(v({ type: 'number', minimum: 1 }, 0).length);

@@ -32,7 +32,7 @@ function ApiSet_upsert_(ss, sh, t, rowObj) {
   return false;
 }
 
-/** FN: read-only. The six trigger keys of the Einstellungen card with value/rev (missing key -> null). Other Config keys stay private. */
+/** FN: read-only. The trigger keys of the Einstellungen card with value/rev (missing key -> null). Other Config keys stay private. */
 function api_getSettings() {
   return guard(function () {
     var ss = Api_ss_();

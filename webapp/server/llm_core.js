@@ -161,7 +161,7 @@ var LlmCore = (function () {
 
   /**
    * @typedef {{task:string, messages:any[], tools?:any[], schema?:{name:string, schema:any}, jobId?:string, opId?:string, promptId?:string, promptVersion?:number, sync?:boolean, maxTotalMs?:number, skipPrimary?:boolean}} CallReq
-   * @param {{fetch:Function, now:()=>number, sleep:(ms:number)=>void, random:()=>number}} deps
+   * @param {{fetch:Function, now:()=>number, sleep:(ms:number)=>void, random:()=>number, onResponse?:Function}} deps
    * @param {{baseUrl:string, key:string, providers?:Record<string,{baseUrl:string, key:string}>, usdEur?:number, routing:any[], budgetEur:number, spendEur:number, warnPct:number}} cfg
    * @param {CallReq} req
    * @returns {{result:any, usageRows:any[]}}
@@ -247,6 +247,14 @@ var LlmCore = (function () {
       var s = deps.now();
       var r = deps.fetch(rq.url, { headers: rq.headers, payload: rq.payload, timeoutS: timeoutS });
       var latency = deps.now() - s;
+      if (typeof deps.onResponse === 'function') {
+        try {
+          deps.onResponse({ task: req.task, jobId: req.jobId || '', opId: req.opId || '', promptId: req.promptId || '',
+            alias: String(route.Alias), model: String(route.Model || route.Alias), provider: providerOf(route) || 'litellm',
+            attempt: tries + 1, fallback: isFb(ri), status: r.status, latencyMs: latency,
+            body: typeof r.body === 'string' ? r.body : String(r.body || ''), error: r.error || '', errorMessage: r.message || '' });
+        } catch (e) { void e; }
+      }
       var headers = direct ? {} : lowerHeaders(r.headers); // a direct provider has no proxy cost header; Retry-After is still honoured below
       if (direct && r.headers) { var rh = lowerHeaders(r.headers); if (rh['retry-after'] !== undefined) headers['retry-after'] = rh['retry-after']; }
       var kind = classify(r);
