@@ -1699,6 +1699,7 @@ var TcScreens = (function () {
           E.cfg = E.cfg || {};
           var old = E.cfg[key] || {};
           E.cfg[key] = { value: String(env.data.value), rev: env.data.rev, type: old.type || '', description: old.description || '' };
+          if (key === 'llm_debug') { var dbg = /** @type {any} */ (globalThis).TcDebug; if (dbg && dbg.refresh) dbg.refresh(); }
           delete E.draft[key];
           E.msg = 'Gespeichert.';
         } else if (env && env.err && env.err.code === 'STALE_REV') {
@@ -1796,6 +1797,7 @@ var TcScreens = (function () {
       ]));
       if (E.msg) trig.push(note(E.msg, /geändert|fehlgeschlagen|Verbindung/.test(E.msg) ? 'var(--bad)' : 'var(--ok)'));
       trig.push(note('KI-Modelle pro Funktion, API-Schlüssel und Preise verwaltest du in der Karte „LLM: Anbieter & Modell-Routing“ darunter.'));
+      trig.push(note('LLM-Debug speichert echte API-Antworten im AppLog und zeigt sie als Pop-up. Antworten können Trainings- und Gesundheitsdaten enthalten; Debug nur kurz aktivieren.'));
       kids.push(card('Trigger', trig));
       kids.push(renderLlmCard()); // E-8b: Anbieter-Schlüssel + ModelRouting-Editor
 

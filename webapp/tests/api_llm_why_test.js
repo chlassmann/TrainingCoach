@@ -135,6 +135,9 @@ test('ApiLlm_config_: Config ohne llm_budget_eur -> Error code CONFIG_MISSING (k
   assert.strictEqual(cfg.budgetEur, 30);
   assert.strictEqual(cfg.warnPct, 80);
   assert.strictEqual(cfg.usdEur, undefined);
+  assert.strictEqual(cfg.debug, false, 'raw response logging is opt-in');
+  const h4 = harness({ config: [{ Key: 'llm_budget_eur', Value: '30' }, { Key: 'llm_warn_pct', Value: '80' }, { Key: 'llm_debug', Value: 'TRUE' }] });
+  assert.strictEqual(h4.run('ApiLlm_config_(Api_ss_())').debug, true);
   // non-numeric value -> CONFIG_MISSING too
   const h3 = harness({ config: [{ Key: 'llm_budget_eur', Value: 'viel' }, { Key: 'llm_warn_pct', Value: '80' }] });
   const bad = (() => { try { h3.run('ApiLlm_config_(Api_ss_())'); return null; } catch (e) { return /** @type {any} */ (e); } })();

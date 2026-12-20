@@ -22,6 +22,12 @@ Upload all `webapp/dist/*.gs` together (new: `SettingsCore.gs`, `Api_settings.gs
 13. **createSchema / fresh sheet**: on a fresh sheet the six keys are absent; the card shows defaults and the first toggle creates the row (Action create, Rev 1). `createSchema` needs no change (Config is TAB-01, columns unchanged).
 14. **Offline**: airplane mode, toggle -> "Keine Verbindung: nicht gespeichert.", the toggle falls back to the server value; with connection again the next tap saves.
 
+## LLM-Debug (Rohantworten + WebApp-Pop-up)
+15. **Live-Config einmalig ergänzen**: In `Config` die Zeile `llm_debug | FALSE | bool | LLM-Rohantworten im AppLog protokollieren und in der WebApp als Pop-up anzeigen` neu anhängen (steht auch in `handoff/upload/config_phase_e.tsv`). Der Importer aktualisiert bestehende Live-Zeilen nicht. Danach alle `webapp/dist/*.gs` gemeinsam sowie `js/debug.html` und das neue `Index.html` hochladen.
+16. **Aus ist der Standard**: Mit `llm_debug=FALSE` einen LLM-Aufruf auslösen. Es darf keinen `AppLog`-Eintrag mit `Fn=llm_debug` geben; `api_llmDebug` liefert `enabled:false` und keine alten Rohantworten. Die bisherigen `LlmUsage`-Metadaten bleiben unverändert.
+17. **An zeigt echte Antworten**: `llm_debug=TRUE` setzen und z. B. „Warum?“ oder eine Anweisung auslösen. Pro HTTP-Versuch erscheint ein `AppLog`-Eintrag `llm_debug` mit Status, Task, Modell, Dauer und tatsächlichem Response-Body; Retries/Fallbacks sind eigene Einträge. In der geöffneten WebApp erscheint ein schließbarer Dialog mit formatiertem JSON bzw. lesbarem Text. Sehr große Bodies sind ausdrücklich als gekürzt markiert (Sheet-Zelllimit).
+18. **Wieder aus**: Beim Ausschalten schließt die WebApp einen offenen Debug-Dialog, zeigt keine gespeicherten Alt-Antworten mehr an und protokolliert keine neuen Rohantworten. Rohantworten können Trainings- und Gesundheitsdaten enthalten; Debug daher nur zeitlich begrenzt aktivieren. Die normale `AppLog`-Retention gilt auch für diese Einträge.
+
 ## Deferred (not in this step)
 - Routing editor (E-8b, D144): no UI, no `api_saveRouting`; only the pure validator `SettingsCore.validateRoutingEdit` exists (tested in `settings_core_test.js`).
 - Anchors tab: later step.

@@ -44,6 +44,7 @@ CONFIG_SEED = [
     ("outlook_enabled", "TRUE", "bool", "Ausblick-Editor speichern erlaubt (E-10/D139); fehlender Key = CONFIG_MISSING"),
     ("llm_budget_eur", "30", "int", "LLM-Monatsbudget in EUR (D12); fehlender Key = CONFIG_MISSING"),
     ("llm_warn_pct", "80", "int", "Warnschwelle in % des LLM-Budgets; fehlender Key = CONFIG_MISSING"),
+    ("llm_debug", "FALSE", "bool", "LLM-Rohantworten im AppLog protokollieren und in der WebApp als Pop-up anzeigen; Standard FALSE"),
     ("SCHEMA_V", "1", "int", "Schema-Version des Sheets (= webapp/schema/tabs.json schema_v)"),
     ("plan.lower_muscles", '["Quads","Hamstrings","Glutes","Calves","Adductors","Abductors"]', "json", "Muskelgruppen mit Region 'lower' (Plan-Label regionOf in PlanCore); fehlt/leer = CONFIG_MISSING, kein Code-Default"),
     ("safety_keywords", '{"stems_substring":["schmerz","stechend"],"stems_boundary":["zieh","brenn","kribbel","taub"],"phrases":["schmerzen in der brust"]}',

@@ -25,6 +25,7 @@ var SettingsCore = (function () {
     learning_mode: { type: 'text', label: 'Kontinuierliches Lernen', values: ['off', 'shadow', 'active'] },
     post_review_notify: { type: 'text', label: 'Review-Benachrichtigung', values: ['banner', 'banner+mail'] }, // E-7 D141 (cell stores text, validated against values)
     loadcheck_llm: { type: 'bool', label: 'Last-Check mit Erklärung (Warum?-Tap, AG-01)' }, // D154: user enabled the optional LLM explanation 27.11.2026
+    llm_debug: { type: 'bool', label: 'LLM-Debug: API-Antworten protokollieren und als Pop-up anzeigen' },
     review_reminder: { type: 'bool', label: 'Wochenreview-Erinnerung' }
   };
 

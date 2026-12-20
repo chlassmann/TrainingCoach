@@ -62,6 +62,7 @@ var TcSettings = (function () {
     { key: 'learning_mode', kind: 'enum', label: 'Kontinuierliches Lernen', values: [{ id: 'off', de: 'Aus' }, { id: 'shadow', de: 'Shadow (ohne Planwirkung)' }, { id: 'active', de: 'Aktiv (nach Freigabe)' }] },
     { key: 'post_review_notify', kind: 'enum', label: 'Review-Benachrichtigung', values: [{ id: 'banner', de: 'Nur App-Banner' }, { id: 'banner+mail', de: 'Banner + E-Mail' }] }, // E-7 D141
     { key: 'loadcheck_llm', kind: 'bool', label: 'Last-Check mit Erklärung (Warum?-Tap)' }, // D154
+    { key: 'llm_debug', kind: 'bool', label: 'LLM-Debug: API-Antworten protokollieren + Pop-up' },
     { key: 'review_reminder', kind: 'bool', label: 'Wochenreview-Erinnerung' }
   ];
 

@@ -636,7 +636,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     const cfgData = { config: {
       research_enabled: { value: 'FALSE', rev: 3 }, research_day: { value: '1', rev: 1 },
       plan_check_scopes: { value: '["consistency","sense","rule_conformity"]', rev: 2 },
-      post_review_enabled: null, post_review_notify: null, loadcheck_llm: null, review_reminder: { value: 'TRUE', rev: 1 } } };
+      post_review_enabled: null, post_review_notify: null, loadcheck_llm: null, llm_debug: null, review_reminder: { value: 'TRUE', rev: 1 } } };
     const root = new El('div');
     const ctx = {
       root, queue: { enqueue: () => ({ opId: 'x' }), pending: () => 0, rejected: () => [] }, kick: () => Promise.resolve(),
@@ -697,6 +697,12 @@ const ctxPlan = { weekOf, nowIso: NOW };
     tog2.l.click.forEach((/** @type {any} */ f) => f({}));
     const missCall = calls.filter((c) => c[0] === 'api_saveConfig').pop();
     assert.deepStrictEqual(missCall.slice(2), ['post_review_enabled', true, 0], 'missing key saves with baseRev 0');
+    const dbgToggle = findAll(root, (e) => e.tag === 'button' && e.attrs['aria-label'] === 'LLM-Debug: API-Antworten protokollieren + Pop-up umschalten')[0];
+    assert.ok(dbgToggle, 'LLM debug toggle renders in Einstellungen');
+    assert.strictEqual(dbgToggle.text, 'Aus', 'LLM debug is off when the Config key is missing');
+    dbgToggle.l.click.forEach((/** @type {any} */ f) => f({}));
+    const dbgCall = calls.filter((c) => c[0] === 'api_saveConfig').pop();
+    assert.deepStrictEqual(dbgCall.slice(2), ['llm_debug', true, 0], 'LLM debug saves through the same guarded Config path');
     // D155: manual research trigger button enqueues one research_run job
     const rbtn = findAll(root, (e) => e.tag === 'button' && e.attrs.id === 'btn-research-now')[0];
     assert.ok(rbtn, 'Recherche-jetzt-starten button rendered in the Trigger card');

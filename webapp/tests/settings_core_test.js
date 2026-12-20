@@ -20,15 +20,15 @@ const HEADER = ['Key', 'Value', 'Type', 'Description', 'Updated_At', 'Rev'];
 /** @param {string} k @param {string} v @param {string=} rev @returns {any[]} */
 const cfgRow = (k, v, rev) => [k, v, 'bool', '', '', rev || '1'];
 
-test('TRIGGER_KEYS: exactly the eight E-8/E-7/D189 keys with their Config.Type enum values (int|num|text|bool|json from TAB-01)', () => {
+test('TRIGGER_KEYS: exactly the nine E-8/E-7/D189 keys with their Config.Type enum values (int|num|text|bool|json from TAB-01)', () => {
   const tabs = /** @type {any} */ (require('../schema/tabs.json')).tabs.find((/** @type {any} */ t) => t.tab === 'Config');
   const typeEnum = /** @type {any} */ (tabs.columns.find((/** @type {any} */ c) => c.name === 'Type')).enum;
-  assert.deepStrictEqual(Object.keys(SettingsCore.TRIGGER_KEYS).sort(), ['learning_mode', 'loadcheck_llm', 'plan_check_scopes', 'post_review_enabled', 'post_review_notify', 'research_day', 'research_enabled', 'review_reminder']);
+  assert.deepStrictEqual(Object.keys(SettingsCore.TRIGGER_KEYS).sort(), ['learning_mode', 'llm_debug', 'loadcheck_llm', 'plan_check_scopes', 'post_review_enabled', 'post_review_notify', 'research_day', 'research_enabled', 'review_reminder']);
   for (const k of Object.keys(SettingsCore.TRIGGER_KEYS)) assert.ok(typeEnum.includes(SettingsCore.TRIGGER_KEYS[k].type), k + ': Type ' + SettingsCore.TRIGGER_KEYS[k].type + ' not in TAB-01 enum');
 });
 
 test('validateValue: bool keys normalise to TRUE/FALSE and reject junk; research_day is int 1-31', () => {
-  for (const k of ['research_enabled', 'post_review_enabled', 'loadcheck_llm', 'review_reminder']) {
+  for (const k of ['research_enabled', 'post_review_enabled', 'loadcheck_llm', 'llm_debug', 'review_reminder']) {
     assert.strictEqual(vv(k, true).value, 'TRUE');
     assert.strictEqual(vv(k, 'false').value, 'FALSE');
     assert.strictEqual(vv(k, '0').value, 'FALSE');
