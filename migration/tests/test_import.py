@@ -120,11 +120,9 @@ class TestImport(unittest.TestCase):
         b = build([row()], body)["tabs"]["BodyMetrics"]
         self.assertEqual(len(b), 5)  # one flat row per day; all five dates in one Fri-Thu week
         self.assertEqual([r["Date"] for r in b], ["2026-10-30", "2026-10-31", "2026-11-01", "2026-11-02", "2026-11-03"])
-        self.assertEqual([r["Weight_Kg"] for r in b], [69.0, 69.4, 69.2, 69.6, 70.0])
-        self.assertTrue(all(r["Week_Start"] == "2026-10-30" for r in b))
-        self.assertEqual(b[2]["Waist_cm"], 80.0)  # measure lands on its own day row
-        self.assertEqual(b[2]["Measure_Date"], "2026-11-01")
-        self.assertEqual(b[4]["Kcal"], 3000.0)
+        self.assertEqual([r["Weight"] for r in b], [69.0, 69.4, 69.2, 69.6, 70.0])
+        self.assertEqual(b[2]["Waist"], 80.0)  # measure lands on its own day row
+        self.assertEqual(b[4]["Kncal"], 3000.0)
 
     def test_body_metrics_per_day_columns(self):
         """D120: one flat row per day, one column per value (no JSON columns), every tabs.json column is present."""
@@ -136,16 +134,15 @@ class TestImport(unittest.TestCase):
         self.assertEqual(set(b[0]), set(ih.load_columns()["BodyMetrics"]))
         by_date = {r["Date"]: r for r in b}
         d0 = by_date["2026-11-06"]
-        self.assertEqual(d0["Weight_Kg"], 67.6)
-        self.assertEqual(d0["Kcal"], 3293.0)
-        self.assertEqual(d0["Protein_g"], 197.0)
-        self.assertEqual(d0["Carbs_g"], 383.0)
-        self.assertEqual(d0["Fat_g"], 94.0)
-        self.assertEqual(d0["Body_Fat_Pct"], 6.7)
-        self.assertEqual(by_date["2026-11-13"]["Chest_cm"], 98.0)
-        self.assertEqual(by_date["2026-11-14"]["Body_Fat_Pct"], 7.7)
-        self.assertEqual(by_date["2026-11-14"]["Chest_cm"], 99.0)
-        self.assertEqual(by_date["2026-11-14"]["Measure_Date"], "2026-11-14")
+        self.assertEqual(d0["Weight"], 67.6)
+        self.assertEqual(d0["Kncal"], 3293.0)
+        self.assertEqual(d0["Protein"], 197.0)
+        self.assertEqual(d0["Carbs"], 383.0)
+        self.assertEqual(d0["Fat"], 94.0)
+        self.assertEqual(d0["BodyFat"], 6.7)
+        # Brust_cm has no BodyMetrics column anymore (reduced tab): dropped on import
+        self.assertNotIn("Chest_cm", d0)
+        self.assertEqual(by_date["2026-11-14"]["BodyFat"], 7.7)
 
     def test_idempotent_and_exact_columns(self):
         rows = [row(), row(Exercise="Dips", Sets="1", Reps="8", Weight="-20", Intensity="RIR 1")]

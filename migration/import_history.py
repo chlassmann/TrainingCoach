@@ -868,27 +868,19 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
             if kg is not None:
                 weighins_total += 1
             waist = bnum(br.get("Taille_cm"), ln, "Taille_cm")
-            chest = bnum(br.get("Brust_cm"), ln, "Brust_cm")
             arm = bnum(br.get("Oberarm_cm"), ln, "Oberarm_cm")
             thigh = bnum(br.get("Oberschenkel_cm"), ln, "Oberschenkel_cm")
-            note = (br.get("Notiz") or "").strip()
-            photo = bool((br.get("Foto") or "").strip())
             bm_rows.append({
-                "Metric_ID": "BM_" + iso_d.replace("-", ""), "Date": iso_d, "Week_Start": ws,
-                "Weight_Kg": kg if kg is not None else "",
-                "Body_Fat_Pct": bopt(br.get("KFA_pct"), ln, "KFA_pct"),
-                "Muscle_Mass_Kg": "",
-                "Kcal": bopt(br.get("kcal"), ln, "kcal"),
-                "Protein_g": bopt(br.get("Protein_g"), ln, "Protein_g"),
-                "Carbs_g": bopt(br.get("Kohlenhydrate_g"), ln, "Kohlenhydrate_g"),
-                "Fat_g": bopt(br.get("Fett_g"), ln, "Fett_g"),
-                "Sleep_Min": "", "Sleep_Deep_Min": "", "Sleep_Rem_Min": "", "Sleep_Light_Min": "",
-                "Sleep_Awake_Min": "", "Sleep_Quality": "", "Steps": "",
-                "Waist_cm": waist if waist is not None else "", "Chest_cm": chest if chest is not None else "",
-                "Arm_cm": arm if arm is not None else "", "Thigh_cm": thigh if thigh is not None else "",
-                "Measure_Date": iso_d if (waist is not None or chest is not None or arm is not None or thigh is not None) else "",
-                "Photo": "TRUE" if photo else "", "Note": note,
-                "Source": "manual", "Source_File_ID": "", "Supersedes_ID": "", "Op_ID": "mig-bm"})
+                "ID": "BM_" + iso_d.replace("-", ""), "Date": iso_d,
+                "Weight": kg if kg is not None else "",
+                "BodyFat": bopt(br.get("KFA_pct"), ln, "KFA_pct"),
+                "Waist": waist if waist is not None else "",
+                "Arm": arm if arm is not None else "",
+                "Thigh": thigh if thigh is not None else "",
+                "Kncal": bopt(br.get("kcal"), ln, "kcal"),
+                "Protein": bopt(br.get("Protein_g"), ln, "Protein_g"),
+                "Fat": bopt(br.get("Fett_g"), ln, "Fett_g"),
+                "Carbs": bopt(br.get("Kohlenhydrate_g"), ln, "Kohlenhydrate_g")})
 
     tabs = {"Sets": set_rows, "Sessions": session_rows, "Readiness": readiness_rows, "BodyMetrics": bm_rows,
             "WeekOverride": ov_rows, "Exercises": ex_rows, "ExerciseMuscle": em_rows, "ExerciseAlias": alias_rows,

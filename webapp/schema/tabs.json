@@ -1282,10 +1282,10 @@
    "id": "TAB-16",
    "tab": "BodyMetrics",
    "kind": "E",
-   "key": "Metric_ID",
+   "key": "ID",
    "columns": [
     {
-     "name": "Metric_ID",
+     "name": "ID",
      "type": "id",
      "req": true
     },
@@ -1295,139 +1295,49 @@
      "req": true
     },
     {
-     "name": "Week_Start",
-     "type": "date",
-     "req": true
-    },
-    {
-     "name": "Weight_Kg",
+     "name": "Weight",
      "type": "num",
      "req": false
     },
     {
-     "name": "Body_Fat_Pct",
+     "name": "BodyFat",
      "type": "num",
      "req": false
     },
     {
-     "name": "Muscle_Mass_Kg",
+     "name": "Waist",
      "type": "num",
      "req": false
     },
     {
-     "name": "Kcal",
+     "name": "Arm",
+     "type": "num",
+     "req": false
+    },
+    {
+     "name": "Thigh",
+     "type": "num",
+     "req": false
+    },
+    {
+     "name": "Kncal",
      "type": "int",
      "req": false
     },
     {
-     "name": "Protein_g",
+     "name": "Protein",
      "type": "int",
      "req": false
     },
     {
-     "name": "Carbs_g",
+     "name": "Fat",
      "type": "num",
      "req": false
     },
     {
-     "name": "Fat_g",
+     "name": "Carbs",
      "type": "num",
      "req": false
-    },
-    {
-     "name": "Sleep_Min",
-     "type": "int",
-     "req": false
-    },
-    {
-     "name": "Sleep_Deep_Min",
-     "type": "int",
-     "req": false
-    },
-    {
-     "name": "Sleep_Rem_Min",
-     "type": "int",
-     "req": false
-    },
-    {
-     "name": "Sleep_Light_Min",
-     "type": "int",
-     "req": false
-    },
-    {
-     "name": "Sleep_Awake_Min",
-     "type": "int",
-     "req": false
-    },
-    {
-     "name": "Sleep_Quality",
-     "type": "num",
-     "req": false
-    },
-    {
-     "name": "Steps",
-     "type": "int",
-     "req": false
-    },
-    {
-     "name": "Waist_cm",
-     "type": "num",
-     "req": false
-    },
-    {
-     "name": "Chest_cm",
-     "type": "num",
-     "req": false
-    },
-    {
-     "name": "Arm_cm",
-     "type": "num",
-     "req": false
-    },
-    {
-     "name": "Thigh_cm",
-     "type": "num",
-     "req": false
-    },
-    {
-     "name": "Measure_Date",
-     "type": "date",
-     "req": false
-    },
-    {
-     "name": "Photo",
-     "type": "bool",
-     "req": false
-    },
-    {
-     "name": "Note",
-     "type": "text",
-     "req": false
-    },
-    {
-     "name": "Source",
-     "type": "enum",
-     "req": true,
-     "enum": [
-      "manual",
-      "screenshot",
-      "healthsync"
-     ]
-    },
-    {
-     "name": "Source_File_ID",
-     "type": "text",
-     "req": false
-    },
-    {
-     "name": "Supersedes_ID",
-     "type": "id",
-     "req": false
-    },
-    {
-     "name": "Op_ID",
-     "type": "text",
-     "req": true
     }
    ]
   },

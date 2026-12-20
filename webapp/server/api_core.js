@@ -27,7 +27,7 @@ var ApiCore = (function () {
     Sessions: ['Date', 'Week_Start', 'Block_Week', 'Started_At', 'Ended_At', 'Time_Budget_Min', 'Session_Min', 'Session_RPE', 'Summary_Json', 'Rev'],
     Sets: ['Date', 'Week_Start', 'Set_No', 'Sets_Count', 'Exercise_Order', 'Weight_Kg', 'RIR', 'Round', 'New_Device', 'Deviation', 'Hard_Set', 'Block_Week', 'Written_At'],
     Readiness: ['Date', 'Flag', 'Adjustment_Json'],
-    BodyMetrics: ['Date', 'Week_Start', 'Weight_Kg', 'Body_Fat_Pct', 'Muscle_Mass_Kg', 'Kcal', 'Protein_g', 'Carbs_g', 'Fat_g', 'Sleep_Min', 'Sleep_Deep_Min', 'Sleep_Rem_Min', 'Sleep_Light_Min', 'Sleep_Awake_Min', 'Sleep_Quality', 'Steps', 'Waist_cm', 'Chest_cm', 'Arm_cm', 'Thigh_cm', 'Measure_Date', 'Photo'],
+    BodyMetrics: ['Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kncal', 'Protein', 'Fat', 'Carbs'],
     OpsDedup: ['Result_Json', 'Processed_At'],
     LlmUsage: ['Ts', 'Fallback_Used', 'Prompt_Version', 'Tokens_In', 'Tokens_Out', 'Cost_EUR', 'Latency_ms', 'Cached_Tokens', 'Schema_Valid', 'Repair_Used'],
     AppLog: ['Ts', 'Context_Json', 'Schema_V'],
@@ -303,8 +303,8 @@ var ApiCore = (function () {
             return;
           }
           if (bst.currentMetricId === 'B_' + opId) { results.push(dupResult(opId, t, { duplicateOf: 'metric_id', rowRef: { tab: 'BodyMetrics', id: bst.currentMetricId } })); return; } // retry after a crash between the BodyMetrics and OpsDedup appends: the row exists, do not supersede it with itself
-          if (p.days !== undefined && (!ctx.columns.BodyMetrics || ctx.columns.BodyMetrics.indexOf('Weight_Kg') < 0)) { // flat per-day schema: a save into a sheet without the flat columns would silently lose values (toRow drops unknown columns)
-            results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: 'Das Tabellenblatt BodyMetrics hat die tagesweisen Spalten (Weight_Kg …) noch nicht. Bitte zuerst die Spalten laut Schema (tabs.json) ergänzen, dann wird neu versucht.', retryable: true } });
+          if (p.days !== undefined && (!ctx.columns.BodyMetrics || ctx.columns.BodyMetrics.indexOf('Weight') < 0)) { // flat per-day schema: a save into a sheet without the flat columns would silently lose values (toRow drops unknown columns)
+            results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: 'Das Tabellenblatt BodyMetrics hat die tagesweisen Spalten (Weight …) noch nicht. Bitte zuerst die Spalten laut Schema (tabs.json) ergänzen, dann wird neu versucht.', retryable: true } });
             return;
           }
           if (!ctx.screensCore) { results.push({ opId: opId, status: 'rejected', err: { code: 'NOT_IMPLEMENTED', msg: ERR_MSG.NOT_IMPLEMENTED, retryable: false } }); return; }

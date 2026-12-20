@@ -120,18 +120,15 @@ function menuDashboard_() {
   var wk = MenuCore.lastFullWeek(today), cfg = Menu_config_(ss);
   var bad = []; // rows with an unreadable date, counted once each
   var weekOfRow = function (o) { // one unreadable date skips that row, it never aborts the dashboard
-    try { return o.Week_Start === undefined || o.Week_Start === '' ? Rules.weekOf(Menu_iso_(ss, o.Date)) : Menu_iso_(ss, o.Week_Start); } catch (e) { if (bad.indexOf(o) < 0) bad.push(o); return ''; }
+    try { return Rules.weekOf(Menu_iso_(ss, o.Date)); } catch (e) { if (bad.indexOf(o) < 0) bad.push(o); return ''; }
   };
   var sessions = Menu_objects_(Menu_read_(ss, 'Sessions', MENU_READ_ROWS)).filter(function (o) { return o.Status === 'finished' && weekOfRow(o) === wk.weekStart; });
   var metrics = Menu_objects_(Menu_read_(ss, 'BodyMetrics', MENU_READ_ROWS));
-  var superseded = {};
-  metrics.forEach(function (o) { if (o.Supersedes_ID) superseded[String(o.Supersedes_ID)] = true; });
-  var live = metrics.filter(function (o) { return !superseded[String(o.Metric_ID)]; });
-  // flat per-day rows: last row per date wins; week aggregates are computed from the day rows
+  // flat per-day rows (one row per day, append-only): last row per date wins; week aggregates are computed from the day rows
   var byWeekDay = {};
-  live.forEach(function (o) { var w = weekOfRow(o); var d = ''; try { d = Menu_iso_(ss, o.Date); } catch (e) { return; } if (!w || !d) return; byWeekDay[w + '|' + d] = o; });
+  metrics.forEach(function (o) { var w = weekOfRow(o); var d = ''; try { d = Menu_iso_(ss, o.Date); } catch (e) { return; } if (!w || !d) return; byWeekDay[w + '|' + d] = o; });
   var weekMean = function (ws, col) { var vals = Object.keys(byWeekDay).filter(function (k) { return k.indexOf(ws + '|') === 0; }).map(function (k) { return MenuCore.parseNum(byWeekDay[k][col]); }).filter(function (x) { return x !== null; }); return vals.length ? vals.reduce(function (a, b) { return a + b; }, 0) / vals.length : null; }; // full precision: the dashboard formats/rounds itself
-  var rows = MenuCore.dashboardRows({ sessionsDone: sessions.length, weightMean: weekMean(wk.weekStart, 'Weight_Kg'), prevWeightMean: weekMean(wk.prevWeekStart, 'Weight_Kg'), kcal: weekMean(wk.weekStart, 'Kcal'), protein: weekMean(wk.weekStart, 'Protein_g'), cfg: cfg });
+  var rows = MenuCore.dashboardRows({ sessionsDone: sessions.length, weightMean: weekMean(wk.weekStart, 'Weight'), prevWeightMean: weekMean(wk.prevWeekStart, 'Weight'), kcal: weekMean(wk.weekStart, 'Kncal'), protein: weekMean(wk.weekStart, 'Protein'), cfg: cfg });
   var out = [['Wochenstatus: Trainingswoche ab ' + wk.weekStart + ' (Fr–Do)', '', '', '', '', ''], ['Kennzahl', 'Soll', 'Ist', 'Abweichung', 'Status', 'Datenbasis']]
     .concat(rows.map(function (r) { return [r.metric, r.target, r.actual, r.deviation, r.statusText, r.basis]; }));
   var sh = ss.getSheetByName(MENU_DASH_TAB) || ss.insertSheet(MENU_DASH_TAB);

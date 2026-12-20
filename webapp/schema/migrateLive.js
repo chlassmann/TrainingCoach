@@ -86,19 +86,20 @@ function livePlanSessionsSpec_(map) {
 }
 
 /**
- * BodyMetrics header cells after Op_ID.
+ * BodyMetrics header cells after ID (the reduced tab ID..Carbs: one row per day, no legacy columns).
  * @param {string[]} header row-1 cells (trimmed)
- * @param {string[]} names headers to place directly after Op_ID
+ * @param {string[]} names headers to place directly after ID
  * @returns {{errors:string[], write:{col:number,name:string}[]}} col is 1-based
  */
 function planLiveHeaders_(header, names) {
-  var op = header.indexOf('Op_ID'), errors = [], write = [];
-  if (op < 0) return { errors: ['BodyMetrics: Op_ID missing'], write: [] };
-  names.forEach(function (n, i) {
-    var have = String(header[op + 1 + i] === undefined ? '' : header[op + 1 + i]).trim();
+  var id = header.indexOf('ID'), errors = [], write = [];
+  if (id < 0) return { errors: ['BodyMetrics: ID missing'], write: [] };
+  if (names[0] !== 'ID') return { errors: ['BodyMetrics: expected header ID..Carbs'], write: [] };
+  names.slice(1).forEach(function (n, i) {
+    var have = String(header[id + 1 + i] === undefined ? '' : header[id + 1 + i]).trim();
     if (have === n) return;
-    if (have === '') write.push({ col: op + 2 + i, name: n });
-    else errors.push('BodyMetrics: column ' + (op + 2 + i) + ' holds "' + have + '", expected "' + n + '"');
+    if (have === '') write.push({ col: id + 2 + i, name: n });
+    else errors.push('BodyMetrics: column ' + (id + 2 + i) + ' holds "' + have + '", expected "' + n + '"');
   });
   return { errors: errors, write: write };
 }
@@ -127,16 +128,12 @@ function liveMigrate_(opts) {
       plans.push({ sh: sh, plan: p, header: header });
       report.errors = report.errors.concat(p.errors);
     });
-    var bm = ss.getSheetByName('BodyMetrics'), hp = null, existingDates = 0;
+    var bm = ss.getSheetByName('BodyMetrics'), hp = null;
     if (!bm) report.errors.push('BodyMetrics: tab missing');
     else {
       var bmHeader = trimRow_(bm.getRange(1, 1, 1, Math.max(bm.getLastColumn(), 1)).getValues()[0]);
       hp = planLiveHeaders_(bmHeader, data.bodyHeaders);
       report.errors = report.errors.concat(hp.errors);
-      var mdc = bmHeader.indexOf('Measure_Date');
-      if (mdc >= 0 && bm.getLastRow() > 1) {
-        bm.getRange(2, mdc + 1, bm.getLastRow() - 1, 1).getValues().forEach(function (r) { if (r[0] instanceof Date) existingDates++; });
-      }
     }
     plans.forEach(function (x) {
       if (x.plan.dropped_values > 0 && !(opts && opts.allowDrop)) report.errors.push(x.plan.tab + ': ' + x.plan.dropped_values + ' value(s) in the old columns ' + x.plan.drop.join('/') + ' would be deleted; if that is fine run migrateLiveApplyDroppingOldColumns');
@@ -181,7 +178,7 @@ function liveMigrate_(opts) {
         edited_rows_kept: p.skipped_edited, seed_ids_not_in_sheet: p.missing_keys.slice(0, 20), seed_ids_not_in_sheet_count: p.missing_keys.length,
         cells_written: Object.keys(p.changes).reduce(function (n, c) { return n + p.changes[c].length; }, 0) };
     });
-    report.tabs.BodyMetrics = { header_cells_to_write: hp ? hp.write.map(function (w) { return w.name; }) : [], measure_date_cells_that_are_dates: existingDates };
+    report.tabs.BodyMetrics = { header_cells_to_write: hp ? hp.write.map(function (w) { return w.name; }) : [] };
     if (!dryRun && !report.errors.length) {
       var s = ensureSchema(ssId, JSON.parse(SCHEMA_JSON), { dryRun: true });
       report.schema_check = { planned: s.planned, errors: s.errors, diffs: s.diffs };

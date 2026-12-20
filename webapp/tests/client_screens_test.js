@@ -105,23 +105,23 @@ const ctxPlan = { weekOf, nowIso: NOW };
     const r = /** @type {any} */ (ScreensCore.planBodyWeek('op1', base(), { prev: null, current: cur, currentMetricId: 'B_old', prevMean: 82 }, ctxPlan));
     assert.ok(r.ok); assert.strictEqual(r.rows.length, 6); // one flat row per day with a value (the blank day is dropped)
     assert.deepStrictEqual(Object.keys(r.rows[0]).sort(), [...cols].sort());
-    assert.strictEqual(r.rows[0].Metric_ID, 'B_op1_20261106'); assert.strictEqual(r.rows[0].Supersedes_ID, 'B_old'); assert.strictEqual(r.rows[0].Op_ID, 'op1'); assert.strictEqual(r.rows[0].Source, 'manual');
-    assert.strictEqual(r.rows[0].Weight_Kg, 82.4); assert.ok(!r.rows.some((/** @type {any} */ x) => x.Date === '2026-11-10'), 'blank day has no row');
+    assert.strictEqual(r.rows[0].ID, 'B_op1_20261106'); assert.strictEqual(r.rows[0].Date, '2026-11-06');
+    assert.strictEqual(r.rows[0].Weight, 82.4); assert.ok(!r.rows.some((/** @type {any} */ x) => x.Date === '2026-11-10'), 'blank day has no row');
     assert.strictEqual(r.merged.mean, 82.27); assert.strictEqual(r.stored.computed.verdict, 'ok'); assert.strictEqual(r.stored.computed.deltaPct, 0.33);
     const few = /** @type {any} */ (ScreensCore.planBodyWeek('op2', { ...base(), weights: [82, 82.1, 82.2] }, {}, ctxPlan));
-    assert.strictEqual(few.merged.mean, null); assert.strictEqual(few.stored.computed.verdict, 'insufficient_data'); assert.strictEqual(few.rows[0].Supersedes_ID, '');
-    const x = /** @type {any} */ (ScreensCore.planBodyWeek('op3', { ...base(), note: '=HYPERLINK("x")' }, {}, ctxPlan)); assert.strictEqual(x.rows[0].Note, "'=HYPERLINK(\"x\")");
+    assert.strictEqual(few.merged.mean, null); assert.strictEqual(few.stored.computed.verdict, 'insufficient_data'); assert.strictEqual(few.rows[0].ID, 'B_op2_20261106');
     assert.ok(!ScreensCore.planBodyWeek('op4', { ...base(), weights: [10] }, {}, ctxPlan).ok);
   });
-  await test('latestBodyWeeks / bodyState: superseded rows dropped, newest week first, prev + current', () => {
+  await test('latestBodyWeeks / bodyState: one row per day (last row per Date wins), newest week first, prev + current', () => {
     const rows = [
-      { Metric_ID: 'B1_20261030', Date: '2026-10-30', Week_Start: '2026-10-30', Weight_Kg: 80, Supersedes_ID: '' },
-      { Metric_ID: 'B2_20261109', Date: '2026-11-09', Week_Start: '2026-11-06', Weight_Kg: 81, Supersedes_ID: '' },
-      { Metric_ID: 'B3_20261106', Date: '2026-11-06', Week_Start: '2026-11-06', Weight_Kg: 82, Supersedes_ID: 'B2_20261109', Photo: 'TRUE' },
-      { Metric_ID: 'B3_20261107', Date: '2026-11-07', Week_Start: '2026-11-06', Weight_Kg: 82, Supersedes_ID: 'B2_20261109' }];
+      { ID: 'B1_20261030', Date: '2026-10-30', Weight: 80 },
+      { ID: 'B2_20261109', Date: '2026-11-09', Weight: 81 },
+      { ID: 'B3_20261106', Date: '2026-11-06', Weight: 82 },
+      { ID: 'B3_20261107', Date: '2026-11-07', Weight: 82 },
+      { ID: 'B3_20261107b', Date: '2026-11-07', Weight: 82.5 }]; // re-save of the same day: last row wins
     const w = ScreensCore.latestBodyWeeks(rows);
-    assert.deepStrictEqual(w.map((x) => x.weekStart), ['2026-11-06', '2026-10-30']); assert.strictEqual(w[0].photo, true);
-    assert.deepStrictEqual(w[0].weights, [82, 82, null, null, null, null, null]);
+    assert.deepStrictEqual(w.map((x) => x.weekStart), ['2026-11-06', '2026-10-30']);
+    assert.deepStrictEqual(w[0].weights, [82, 82.5, null, 81, null, null, null]);
     const s = ScreensCore.bodyState(w, '2026-11-06');
     assert.strictEqual(s.prevWeighIn, 80); assert.strictEqual(s.prevMean, null); assert.strictEqual(s.prevWeekLastWeight, 80); assert.strictEqual(s.history.length, 2);
     assert.strictEqual(ScreensCore.bodyState(w, '2026-11-13').currentMetricId, null);
@@ -937,21 +937,19 @@ const ctxPlan = { weekOf, nowIso: NOW };
   await test('planBodyMigration: legacy Days_Json/Weights_Json week rows expand to flat day rows, idempotent, flat rows untouched', () => {
     const legacy = [
       { Metric_ID: 'B_old1', Week_Start: '2026-11-06', Date: '', Weights_Json: '[80,null,81]', Days_Json: '{"2026-11-08":{"kcal":2900,"weight":81.5}}', Waist_cm: 84, Measure_Date: '2026-11-08', Supersedes_ID: '', Source: 'manual', Source_File_ID: '', Op_ID: 'op1', Photo: '', Note: 'woche 1' },
-      { Metric_ID: 'B_flat1', Week_Start: '2026-11-13', Date: '2026-11-14', Weight_Kg: 82, Supersedes_ID: '' }];
+      { ID: 'B_flat1', Date: '2026-11-14', Weight: 82 }];
     const p = ScreensCore.planBodyMigration(legacy);
     assert.strictEqual(p.legacy, 1);
     assert.strictEqual(p.days, 2); // 11-06 (weight 80 from the weights array), 11-08 (Days_Json wins: weight 81.5, kcal 2900)
     const r0 = p.appends[0];
-    assert.strictEqual(r0.Metric_ID, 'B_mig_B_old1_20261106');
+    assert.strictEqual(r0.ID, 'B_mig_B_old1_20261106');
     assert.strictEqual(r0.Date, '2026-11-06');
-    assert.strictEqual(r0.Weight_Kg, 80);
-    assert.strictEqual(r0.Supersedes_ID, 'B_old1');
+    assert.strictEqual(r0.Weight, 80);
     const r1 = p.appends[1];
     assert.strictEqual(r1.Date, '2026-11-08');
-    assert.strictEqual(r1.Weight_Kg, 81.5);
-    assert.strictEqual(r1.Kcal, 2900);
-    assert.strictEqual(r1.Waist_cm, 84); // circumference lands on the measure-date row
-    assert.strictEqual(r1.Measure_Date, '2026-11-08');
+    assert.strictEqual(r1.Weight, 81.5);
+    assert.strictEqual(r1.Kncal, 2900);
+    assert.strictEqual(r1.Waist, 84); // circumference lands on the measure-date row
     const p2 = ScreensCore.planBodyMigration(legacy.concat(p.appends));
     assert.strictEqual(p2.appends.length, 0);
     assert.ok(p2.skipped >= 1);
@@ -966,13 +964,13 @@ const ctxPlan = { weekOf, nowIso: NOW };
     // the pre-flat importer wrote Metric_ID 'BM_' + yyyymmdd with weights in Weights_Json; the _\d{8}$ suffix must not skip them
     const legacy = [
       { Metric_ID: 'BM_20261106', Week_Start: '2026-11-06', Date: '2026-11-12', Weights_Json: '[{"d":"2026-11-06","kg":80},null,{"d":"2026-11-08","kg":81.5}]', Days_Json: '', Thigh_cm: 47, Supersedes_ID: '' },
-      { Metric_ID: 'BM_20261113', Week_Start: '2026-11-13', Date: '2026-11-14', Weight_Kg: 82, Supersedes_ID: '' }]; // already flat (new importer), no JSON
+      { ID: 'BM_20261113', Date: '2026-11-14', Weight: 82 }]; // already flat (new importer), no JSON
     const p = ScreensCore.planBodyMigration(legacy);
     assert.strictEqual(p.legacy, 1, 'BM_20261106 with Weights_Json counts as legacy');
     assert.strictEqual(p.days, 2);
-    assert.ok(p.appends.every((r) => r.Supersedes_ID === 'BM_20261106'));
-    assert.strictEqual(p.appends.filter((r) => r.Date === '2026-11-06')[0].Weight_Kg, 80);
-    assert.strictEqual(p.appends.filter((r) => r.Date === '2026-11-08')[0].Weight_Kg, 81.5);
+    assert.ok(p.appends.every((r) => /^B_mig_BM_20261106_/.test(r.ID)));
+    assert.strictEqual(p.appends.filter((r) => r.Date === '2026-11-06')[0].Weight, 80);
+    assert.strictEqual(p.appends.filter((r) => r.Date === '2026-11-08')[0].Weight, 81.5);
     const w = ScreensCore.latestBodyWeeks(legacy.concat(p.appends));
     const wk = w.filter((x) => x.weekStart === '2026-11-06')[0];
     assert.deepStrictEqual(wk.weights, [80, null, 81.5, null, null, null, null]);

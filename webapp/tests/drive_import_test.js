@@ -26,7 +26,7 @@ const ERNAEHRUNG_CSV = 'Datum,Zeit,Mahlzeit,Name,Beschreibung,kcal,Kohlenhydrate
 const SCHLAF_CSV = 'Datum,Zeit,Durée en secondes,Schlafstadium\n'
   + '2026.12.08 23:07:00,23:07:00,420,awake\n2026.12.08 23:14:00,23:14:00,600,light\n2026.12.08 23:24:00,23:24:00,1680,deep\n2026.12.08 23:52:00,23:52:00,720,rem\n';
 const SCHRITTE_HC = 'Datum,Zeit,Schritte\n2026.12.10 06:15:00,06:15:00,124\n2026.12.10 06:16:00,06:16:00,118\n';
-const SCHRITTE_HUAWEI = 'Datum,Zeit,Schritte\n2026.12.10 06:15:00,06:15:00,124\n2026.12.10 06:16:00,06:16:00,118\n';
+
 
 test('parseCsv: quotes, embedded commas, CRLF, BOM', () => {
   assert.deepStrictEqual(DriveImportCore.parseCsv('a,b\r\n"1,5",x\n'), [['a', 'b'], ['1,5', 'x']]);
@@ -65,24 +65,24 @@ test('Ernährung CSV: re-synced rows (same meal, new Zeit) are dropped, macros s
   assert.deepStrictEqual(r.days['2026-12-09'], { kcal: 388, protein: 32, carbs: 38, fat: 12 }); // 63.8+323.72=387.52 -> 388; 0.781+31.00833 -> 32; 4.95+32.88718 -> 38; 4.51+7.0625 -> 12
 });
 
-test('Schlaf CSV -> minutes per stage, total sleep and quality (deep+REM share of asleep)', () => {
-  const r = DriveImportCore.parseCategory('schlaf', [{ fileId: ID('s1'), text: SCHLAF_CSV }]);
-  assert.deepStrictEqual(r.days['2026-12-08'], { sleep: 57, sleepDeep: 28, sleepRem: 12, sleepLight: 10, sleepAwake: 7, sleepQuality: 80 }); // 3420 s total; (28+12)/(28+12+10) = 80
+test('Schlaf CSV is skipped now: the reduced BodyMetrics tab has no sleep columns', () => {
+  const r = DriveImportCore.parseCategory(/** @type {any} */ ('schlaf'), [{ fileId: ID('s1'), text: SCHLAF_CSV }]);
+  assert.deepStrictEqual(r.days, {});
+  assert.deepStrictEqual(r.fileIds, []);
 });
 
-test('collect: Schritte Health Connect copy wins over the identical Huawei copy (no double counting)', () => {
+test('collect: Schlaf/Schritte folders are skipped (no BodyMetrics columns), Puls too', () => {
   const col = DriveImportCore.collect([
     { folder: 'Health Sync Schritte', fileId: ID('shc'), fileName: 'Schritte 2026.12.10 Health Connect.csv', text: SCHRITTE_HC },
-    { folder: 'Health Sync Schritte', fileId: ID('shw'), fileName: 'Schritte 2026.12.10 Huawei Health.csv', text: SCHRITTE_HUAWEI },
+    { folder: 'Health Sync Schlaf', fileId: ID('sl'), fileName: 'Schlaf 2026.12.10.csv', text: SCHLAF_CSV },
     { folder: 'Health Sync Puls', fileId: ID('p1'), fileName: 'Puls 2026.12.10 Health Connect.csv', text: 'Datum,Zeit,Puls,Datenquelle\n2026.12.10 02:29:00,02:29:00,53,x\n' },
   ]);
-  assert.deepStrictEqual(col.days, { '2026-12-10': { steps: 242 } });
-  assert.deepStrictEqual(col.skippedFolders, ['Health Sync Puls']);
-  assert.deepStrictEqual(col.fileIdsByIso['2026-12-10'], [ID('shc')]);
+  assert.deepStrictEqual(col.days, {});
+  assert.deepStrictEqual(col.skippedFolders, ['Health Sync Schritte', 'Health Sync Schlaf', 'Health Sync Puls']);
 });
 
 test('buildOps: days grouped into Friday weeks, future days dropped, opId is a stable content hash, source=healthsync', () => {
-  const days = { '2026-12-04': { steps: 100 }, '2026-12-10': { steps: 242, weight: 69.7 }, '2026-12-20': { steps: 1 } }; // 2026-12-20 is in the future vs today
+  const days = { '2026-12-04': { kcal: 2400 }, '2026-12-10': { weight: 69.7, kcal: 2500 }, '2026-12-20': { kcal: 1 } }; // 2026-12-20 is in the future vs today
   const fileIds = { '2026-12-04': [ID('a')], '2026-12-10': [ID('b')], '2026-12-20': [ID('c')] };
   const ops = DriveImportCore.buildOps(days, fileIds, weekOf, '2026-12-15');
   assert.strictEqual(ops.length, 1); // 04.12. and 10.12. both in the week of Fr 2026-12-04; 2026-12-20 is future -> dropped
@@ -94,26 +94,26 @@ test('buildOps: days grouped into Friday weeks, future days dropped, opId is a s
   assert.ok(/^OP_drivehs-2026-12-04-[0-9a-f]{8}$/.test(ops[0].opId), ops[0].opId);
   const ops2 = DriveImportCore.buildOps(days, fileIds, weekOf, '2026-12-15');
   assert.strictEqual(ops2[0].opId, ops[0].opId); // unchanged input -> same opId -> OpsDedup duplicate on re-run
-  const ops3 = DriveImportCore.buildOps({ '2026-12-10': { steps: 999 } }, { '2026-12-10': [ID('a')] }, weekOf, '2026-12-15');
+  const ops3 = DriveImportCore.buildOps({ '2026-12-10': { kcal: 999 } }, { '2026-12-10': [ID('a')] }, weekOf, '2026-12-15');
   assert.notStrictEqual(ops3[0].opId, ops[0].opId); // changed CSV -> new op -> D121 merge
 });
 
 test('buildOps: at most 5 Drive ids per op (ShotCore.MAX_SOURCE_IDS)', () => {
-  /** @type {Record<string, string[]>} */ const ids = {}; const days = { '2026-12-10': { steps: 1 } };
+  /** @type {Record<string, string[]>} */ const ids = {}; const days = { '2026-12-10': { kcal: 1 } };
   for (let i = 0; i < 8; i++) ids['2026-12-10'] = (ids['2026-12-10'] || []).concat(ID('f' + i));
   const ops = DriveImportCore.buildOps(days, ids, weekOf, '2026-12-15');
   assert.strictEqual(ops[0].payload.sourceFileId.split(',').length, 5);
 });
 
 test('ScreensCore.validateBodyWeek accepts source=healthsync and cleans the drive: Source_File_ID', () => {
-  const ok = ScreensCore.validateBodyWeek({ weekStart: '2026-12-04', days: { '2026-12-10': { steps: 242 } }, source: 'healthsync', sourceFileId: 'drive:' + ID('a') + ',' + ID('b') }, { weekOf, todayIso: '2026-12-15' });
+  const ok = ScreensCore.validateBodyWeek({ weekStart: '2026-12-04', days: { '2026-12-10': { kcal: 2500 } }, source: 'healthsync', sourceFileId: 'drive:' + ID('a') + ',' + ID('b') }, { weekOf, todayIso: '2026-12-15' });
   assert.strictEqual(ok.ok, true, JSON.stringify(ok.ok ? null : ok.err));
   assert.strictEqual(ok.p.source, 'healthsync');
   assert.strictEqual(ok.p.sourceFileId, 'drive:' + ID('a') + ',' + ID('b'));
-  const evil = ScreensCore.validateBodyWeek({ weekStart: '2026-12-04', days: { '2026-12-10': { steps: 1 } }, source: 'healthsync', sourceFileId: 'drive:abc;DROP' }, { weekOf, todayIso: '2026-12-15' });
+  const evil = ScreensCore.validateBodyWeek({ weekStart: '2026-12-04', days: { '2026-12-10': { kcal: 2000 } }, source: 'healthsync', sourceFileId: 'drive:abc;DROP' }, { weekOf, todayIso: '2026-12-15' });
   assert.strictEqual(evil.ok, true);
   assert.strictEqual(evil.p.sourceFileId, ''); // not a valid drive: id list -> dropped, never free text
-  const bad = ScreensCore.validateBodyWeek({ weekStart: '2026-12-04', days: { '2026-12-10': { steps: 1 } }, source: 'evil' }, { weekOf, todayIso: '2026-12-15' });
+  const bad = ScreensCore.validateBodyWeek({ weekStart: '2026-12-04', days: { '2026-12-10': { kcal: 2000 } }, source: 'evil' }, { weekOf, todayIso: '2026-12-15' });
   assert.strictEqual(bad.ok, false);
 });
 
@@ -125,13 +125,13 @@ test('dateIso: dash format (newer Health Connect exports) is accepted too, garba
   assert.strictEqual(DriveImportCore.dateIso(''), '');
 });
 
-test('Gewicht CSV: Muskelmasse parsed (0.0 skipped); out-of-order rows -> latest Zeit wins, not last row', () => {
+test('Gewicht CSV: out-of-order rows -> latest Zeit wins, not last row; Muskelmasse column ignored (no BodyMetrics column)', () => {
   const csv = 'Datum,Zeit,Gewicht,K\u00f6rperfettanteil,Muskelmasse\n'
     + '2026.12.10 07:30:00,07:30:00,"70.1","8.0","33.1"\n'
     + '2026.12.10 05:54:50,05:54:50,"69.65","7.8","32.9"\n' // earlier Zeit, later row in the file
     + '2026.12.11 06:00:00,06:00:00,"69.9","0.0","0.0"\n';
   const r = DriveImportCore.parseCategory('gewicht', [{ fileId: ID('g2'), text: csv }]);
-  assert.deepStrictEqual(r.days, { '2026-12-10': { weight: 70.1, bodyFat: 8.0, muscleMass: 33.1 }, '2026-12-11': { weight: 69.9 } });
+  assert.deepStrictEqual(r.days, { '2026-12-10': { weight: 70.1, bodyFat: 8.0 }, '2026-12-11': { weight: 69.9 } });
 });
 
 test('Ern\u00e4hrung CSV: dedupe ignores Datum/Zeit by column NAME (reordered columns still dedupe re-synced rows)', () => {
@@ -143,22 +143,22 @@ test('Ern\u00e4hrung CSV: dedupe ignores Datum/Zeit by column NAME (reordered co
 });
 
 test('buildOps: onlyIsos restricts the manual sync to the selected days (other days in the CSVs are ignored)', () => {
-  const days = { '2026-12-09': { kcal: 2000 }, '2026-12-10': { steps: 242 }, '2026-12-11': { sleep: 400 } }; // all in week Fr 2026-12-04
+  const days = { '2026-12-09': { kcal: 2000 }, '2026-12-10': { weight: 69.7 }, '2026-12-11': { kcal: 2400 } }; // all in week Fr 2026-12-04
   const fileIds = { '2026-12-09': [ID('a')], '2026-12-10': [ID('b')], '2026-12-11': [ID('c')] };
   const ops = DriveImportCore.buildOps(days, fileIds, weekOf, '2026-12-15', ['2026-12-10']);
   assert.strictEqual(ops.length, 1);
-  assert.deepStrictEqual(ops[0].payload.days, { '2026-12-10': { steps: 242 } });
+  assert.deepStrictEqual(ops[0].payload.days, { '2026-12-10': { weight: 69.7 } });
   assert.strictEqual(ops[0].payload.sourceFileId, 'drive:' + ID('b'));
   assert.deepStrictEqual(DriveImportCore.buildOps(days, fileIds, weekOf, '2026-12-15'), DriveImportCore.buildOps(days, fileIds, weekOf, '2026-12-15', undefined));
 });
 
-test('ScreensCore.validateBodyDays accepts muscleMass and range-checks it (muscle_mass_kg 5..120)', () => {
-  const ok = ScreensCore.validateBodyWeek({ weekStart: '2026-12-04', days: { '2026-12-10': { muscleMass: 33.1 } }, source: 'healthsync' }, { weekOf, todayIso: '2026-12-15' });
-  assert.strictEqual(ok.ok, true, JSON.stringify(ok.ok ? null : ok.err));
-  assert.strictEqual(ok.p.days['2026-12-10'].muscleMass, 33.1);
-  const out = ScreensCore.validateBodyWeek({ weekStart: '2026-12-04', days: { '2026-12-10': { muscleMass: 500 } }, source: 'healthsync' }, { weekOf, todayIso: '2026-12-15' });
+test('ScreensCore.validateBodyDays rejects the removed muscleMass key and range-checks kcal', () => {
+  const out = ScreensCore.validateBodyWeek({ weekStart: '2026-12-04', days: { '2026-12-10': { muscleMass: 33.1 } }, source: 'healthsync' }, { weekOf, todayIso: '2026-12-15' });
   assert.strictEqual(out.ok, false);
-  assert.ok(/Muskelmasse/.test(out.err.msg), out.err.msg);
+  assert.ok(/Unbekanntes Feld/.test(out.err.msg), out.err.msg);
+  const bad = ScreensCore.validateBodyWeek({ weekStart: '2026-12-04', days: { '2026-12-10': { kcal: 100 } }, source: 'healthsync' }, { weekOf, todayIso: '2026-12-15' });
+  assert.strictEqual(bad.ok, false);
+  assert.ok(/kcal/.test(bad.err.msg), bad.err.msg);
 });
 
 test('api_healthSyncDays (vm, stubs): validates the day list, filters to the selection, feeds batchWrite, reports the summary', () => {
@@ -189,7 +189,7 @@ test('api_healthSyncDays (vm, stubs): validates the day list, filters to the sel
   assert.strictEqual(run(['2026-12-10']).data.ops, 1);
   assert.strictEqual(batch.length >= 1, true);
   assert.strictEqual(batch[0].type, 'body_week');
-  assert.deepStrictEqual(batch[0].payload.days, { '2026-12-10': { weight: 69.65, bodyFat: 7.8, steps: 242 } });
+  assert.deepStrictEqual(batch[0].payload.days, { '2026-12-10': { weight: 69.65, bodyFat: 7.8 } }); // Schritte folder is skipped (no BodyMetrics column)
   assert.strictEqual(run(['2027-01-01']).err.code, 'VALIDATION', 'future day rejected');
 });
 

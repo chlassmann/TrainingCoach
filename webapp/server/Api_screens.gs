@@ -1,6 +1,6 @@
 // MIG-32 Apps Script adapter for the Woche / Körper screens (read ops). Pure logic: ScreensCore (screens_core.js). All helpers start with ApiScreens_.
 // Reuses Api.gs helpers (guard, Api_ss_, Api_sheet_, Api_readTail_, ...; one shared Apps Script global scope). Client functions: api_weekVolume, api_bodyState.
-var API_SCREENS_BODY_WINDOW_ROWS = 120; // BodyMetrics: ~1 row per week plus one per save (D120: a save merges into the stored week, so the week must be readable; see outOfWindow)
+var API_SCREENS_BODY_WINDOW_ROWS = 120; // BodyMetrics: one row per day, so the window covers many weeks; a save merges into the stored week (see outOfWindow)
 
 /**
  * Woche data (SCR-03, FN-14 subset). Same inputs and the same Rules.volumeWeek call as the MIG-23 cross check (Sets window, natural Fri-Thu week),
@@ -51,15 +51,14 @@ function ApiScreens_bodyState_(ss, weekStart) {
   var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
   var t = Api_readTail_(Api_sheet_(ss, 'BodyMetrics'), API_SCREENS_BODY_WINDOW_ROWS);
   var rows = t.header.length ? Rules.tableObjects(t).map(function (r) {
-    r.Week_Start = Rules.isoDateCell(r.Week_Start, fmt);
-    if (r.Measure_Date) r.Measure_Date = Rules.isoDateCell(r.Measure_Date, fmt);
+    r.Date = Rules.isoDateCell(r.Date, fmt);
     return r;
   }) : [];
   var st = ScreensCore.bodyState(ScreensCore.latestBodyWeeks(rows), weekStart);
   // a full window with no row of this week: older rows may exist beyond it, a per-day merge onto "nothing" would hide them -> planBodyWeek rejects instead of guessing
   if (!st.current && t.rows.length >= API_SCREENS_BODY_WINDOW_ROWS) { // only a week OLDER than everything read is unsafe; a new week (newer than the oldest read week) has no older row
-    var oldest = rows.reduce(function (m, r) { var w = String(r.Week_Start || ''); return w && (!m || w < m) ? w : m; }, '');
-    if (!oldest || weekStart < oldest) st.outOfWindow = true;
+    var oldest = rows.reduce(function (m, r) { var d = String(r.Date || ''); return d && (!m || d < m) ? d : m; }, '');
+    if (!oldest || weekStart < Rules.weekOf(oldest)) st.outOfWindow = true;
   }
   return st;
 }

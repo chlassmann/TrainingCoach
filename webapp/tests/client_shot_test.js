@@ -202,7 +202,7 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.ok(kcal.cands.find((/** @type {any} */ x) => x.value === 9050).problems.includes('range'));
     assert.deepStrictEqual([...new Set(items.map((x) => x.weekStart))].sort(), ['2026-11-06', '2026-11-13']);
     assert.strictEqual(find('2026-11-14|weight').cands[0].value, 69.85); assert.strictEqual(find('2026-11-14|weight').weekStart, '2026-11-13');
-    assert.strictEqual(find('measure|waist_cm').cands[0].value, 80); assert.strictEqual(find('measure|chest_cm').cands[0].value, 98);
+    assert.strictEqual(find('measure|waist_cm').cands[0].value, 80);
     const bfm = find('2026-11-14|body_fat_pct'); assert.strictEqual(bfm.cands[0].value, 7.7);
   });
   await test('ranges (D120): client RANGE and payload keys are the same table as ShotCore / ScreensCore', () => {
@@ -313,7 +313,7 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
   const CUR = { weekStart: WS, weights: [68.4, null, 68.5, null, null, null, null], waist: 82.5, arm: null, thigh: null, kcal: 3050, protein: 142, photo: true, note: 'Morgens nüchtern' };
   await test('B1 bodyState returns prevWeighIn (last weight of previous week) for the Körper form prefill', () => {
     const ScreensCore = require('../server/screens_core.js');
-    const w = ScreensCore.latestBodyWeeks([{ Metric_ID: 'B1_20261030', Date: '2026-10-30', Week_Start: '2026-10-30', Weight_Kg: 80, Supersedes_ID: '' }, { Metric_ID: 'B1_20261031', Date: '2026-10-31', Week_Start: '2026-10-30', Weight_Kg: 79.5, Supersedes_ID: '' }]);
+    const w = ScreensCore.latestBodyWeeks([{ ID: 'B1_20261030', Date: '2026-10-30', Weight: 80 }, { ID: 'B1_20261031', Date: '2026-10-31', Weight: 79.5 }]);
     assert.strictEqual(ScreensCore.bodyState(w, WS).prevWeighIn, 79.5);
     assert.strictEqual(ScreensCore.bodyState([], WS).prevWeighIn, null);
   });

@@ -57,8 +57,8 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     const r = /** @type {any} */ (ScreensCore.planBodyWeek('op1', { weekStart: '2026-11-06', days: { '2026-11-10': { weight: 68.5 } }, source: 'manual' }, { current: current, currentMetricId: 'B_old' }, { weekOf: weekOf, nowIso: '2026-11-15T10:00:00Z' }));
     assert.strictEqual(r.ok, true, JSON.stringify(r.err));
     /** @type {Record<string, any>} */ const byDate = {}; r.rows.forEach((/** @type {any} */ row) => { byDate[row.Date] = row; });
-    assert.strictEqual(byDate['2026-11-09'].Weight_Kg, 68.3); // carried over from the stored week
-    assert.strictEqual(byDate['2026-11-10'].Weight_Kg, 68.5); // the saved day, flat column
+    assert.strictEqual(byDate['2026-11-09'].Weight, 68.3); // carried over from the stored week
+    assert.strictEqual(byDate['2026-11-10'].Weight, 68.5); // the saved day, flat column
   });
 
   // ---- server: planBatch / merge contract (D120/D121) ----
@@ -79,23 +79,22 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     const ap = p.appends.BodyMetrics;
     assert.strictEqual(ap.length, 3); // m1: one day row; m2: both day rows (merged base)
     assert.strictEqual(col(ap[1], 'Date'), '2026-11-06');
-    assert.strictEqual(col(ap[1], 'Weight_Kg'), 68);
-    assert.strictEqual(col(ap[1], 'Kcal'), 3000);
-    assert.strictEqual(col(ap[1], 'Supersedes_ID'), 'B_m1_20261106');
+    assert.strictEqual(col(ap[1], 'Weight'), 68);
+    assert.strictEqual(col(ap[1], 'Kncal'), 3000);
     assert.strictEqual(col(ap[2], 'Date'), '2026-11-07');
-    assert.strictEqual(col(ap[2], 'Weight_Kg'), 68.5);
-    assert.strictEqual(col(ap[2], 'Protein_g'), 200);
+    assert.strictEqual(col(ap[2], 'Weight'), 68.5);
+    assert.strictEqual(col(ap[2], 'Protein'), 200);
   });
 
   await test('null clears a day value, an absent key keeps it', () => {
     const p = /** @type {any} */ (ApiCore.planBatch([dop('c1', { days: { '2026-11-06': { weight: 68, kcal: 3000 } } }), dop('c2', { days: { '2026-11-06': { kcal: null } } })], st0(), bctx));
     const last = p.appends.BodyMetrics[p.appends.BodyMetrics.length - 1];
-    assert.strictEqual(col(last, 'Weight_Kg'), 68);
-    assert.strictEqual(col(last, 'Kcal'), ''); // null cleared the kcal value
+    assert.strictEqual(col(last, 'Weight'), 68);
+    assert.strictEqual(col(last, 'Kncal'), ''); // null cleared the kcal value
   });
 
-  await test('header guard: a per-day op against a BodyMetrics header without the flat Weight_Kg column fails retryable, nothing written', () => {
-    const old = { ...columns, BodyMetrics: columns.BodyMetrics.filter((c) => c !== 'Weight_Kg') };
+  await test('header guard: a per-day op against a BodyMetrics header without the flat Weight column fails retryable, nothing written', () => {
+    const old = { ...columns, BodyMetrics: columns.BodyMetrics.filter((c) => c !== 'Weight') };
     const p = /** @type {any} */ (ApiCore.planBatch([dop('h1', { days: { '2026-11-06': { weight: 68 } } })], st0(), { ...bctx, columns: old }));
     assert.strictEqual(p.results[0].status, 'failed');
     assert.strictEqual(p.results[0].err.code, 'INTERNAL');
@@ -115,9 +114,9 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     const ap = p.appends.BodyMetrics;
     const l2 = ap.slice(2); // the legacy op writes one flat row per remaining day
     /** @type {Record<string, any>} */ const byD = {}; l2.forEach((/** @type {any[]} */ r) => { byD[col(r, 'Date')] = r; });
-    assert.strictEqual(col(byD['2026-11-06'], 'Kcal'), 3000);
-    assert.strictEqual(col(byD['2026-11-06'], 'Weight_Kg'), ''); // legacy replace cleared the weight
-    assert.strictEqual(col(byD['2026-11-07'], 'Weight_Kg'), 70);
+    assert.strictEqual(col(byD['2026-11-06'], 'Kncal'), 3000);
+    assert.strictEqual(col(byD['2026-11-06'], 'Weight'), ''); // legacy replace cleared the weight
+    assert.strictEqual(col(byD['2026-11-07'], 'Weight'), 70);
   });
 
   await test('ShotCore.weekOf equals rules/volumeWeek.js weekOf for 60 consecutive days', () => {
@@ -136,11 +135,11 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     assert.strictEqual(bad1.ok, false);
   });
 
-  await test('review: a legacy save can clear the photo flag', () => {
-    const cur = { metricId: 'B_old', weekStart: '2026-11-06', weights: [], mean: null, count: 0, days: {}, waist: null, chest: null, arm: null, thigh: null, measureDate: '', kcal: null, protein: null, carbs: null, fat: null, bodyFat: null, photo: true, note: '' };
+  await test('review: a legacy save writes only the reduced columns (no Photo/Note/Source)', () => {
+    const cur = { metricId: 'B_old', weekStart: '2026-11-06', weights: [], mean: null, count: 0, days: {}, waist: null, arm: null, thigh: null, measureDate: '', kcal: null, protein: null, carbs: null, fat: null, bodyFat: null };
     const r = /** @type {any} */ (ScreensCore.planBodyWeek('p1', { weekStart: '2026-11-06', weights: [68, null, null, null, null, null, null], waist: null, arm: null, thigh: null, kcalAvg: null, proteinAvg: null, photo: false, source: 'manual' }, { current: cur, currentMetricId: 'B_old' }, { weekOf: Rules.weekOf, nowIso: NOW }));
     assert.strictEqual(r.ok, true, JSON.stringify(r.err));
-    assert.ok(!r.row.Photo);
+    assert.deepStrictEqual(Object.keys(r.row).sort(), columns.BodyMetrics.slice().sort());
   });
 
   await test('review: client rounds kcal like the server; measurement date comes from the model date; XXXX-02-29 resolves', () => {
@@ -152,45 +151,31 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     assert.strictEqual(ShotCore.resolveDate('XXXX-02-29', '2027-03-01'), '2024-02-29');
   });
 
-  // ---- Health Connect sync (android/): sleep + steps as day keys ----
-  await test('HC sync: sleep (min) and steps in days validate and land in flat day columns', () => {
-    const r = /** @type {any} */ (ScreensCore.planBodyWeek('hc1', { weekStart: '2026-11-13', days: { '2026-11-14': { sleep: 465, steps: 8234 } }, source: 'manual', note: 'via Health Connect' }, {}, { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' }));
-    assert.strictEqual(r.ok, true, JSON.stringify(r.err));
-    assert.strictEqual(r.rows[0].Sleep_Min, 465);
-    assert.strictEqual(r.rows[0].Steps, 8234);
-  });
-
-  await test('HC sync: out-of-range sleep/steps are rejected, unknown day key still rejected', () => {
-    const ctx = { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' };
-    const badSleep = /** @type {any} */ (ScreensCore.planBodyWeek('hc2', { weekStart: '2026-11-13', days: { '2026-11-14': { sleep: 2000 } }, source: 'manual' }, {}, ctx));
-    assert.strictEqual(badSleep.ok, false);
-    assert.ok(/Schlaf/.test(badSleep.err.msg), badSleep.err.msg);
-    const badSteps = /** @type {any} */ (ScreensCore.planBodyWeek('hc3', { weekStart: '2026-11-13', days: { '2026-11-14': { steps: -5 } }, source: 'manual' }, {}, ctx));
-    assert.strictEqual(badSteps.ok, false);
-    const unknown = /** @type {any} */ (ScreensCore.planBodyWeek('hc4', { weekStart: '2026-11-13', days: { '2026-11-14': { heartRate: 60 } }, source: 'manual' }, {}, ctx));
-    assert.strictEqual(unknown.ok, false);
-    assert.ok(/Unbekanntes Feld/.test(unknown.err.msg), unknown.err.msg);
-  });
-
-  // ---- Health Connect sync (android/): sleep stages + quality + circumferences as day keys ----
-  await test('HC sync: sleep stages, quality and circumferences in days validate and land in flat day columns', () => {
-    const r = /** @type {any} */ (ScreensCore.planBodyWeek('hc5', { weekStart: '2026-11-13', days: { '2026-11-14': { sleep: 465, sleepDeep: 90, sleepRem: 110, sleepLight: 240, sleepAwake: 25, sleepQuality: 43, steps: 8234, waist: 80.5, chest: 98, arm: 31.5, thigh: 47.5 } }, source: 'manual', note: 'via Health Connect' }, {}, { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' }));
+  // ---- Health Sync (android/): only the tracked day keys validate; sleep/steps/chest/muscleMass are gone with the reduced columns ----
+  await test('HC sync: circumferences in days validate and land in flat day columns', () => {
+    const r = /** @type {any} */ (ScreensCore.planBodyWeek('hc1', { weekStart: '2026-11-13', days: { '2026-11-14': { waist: 80.5, arm: 31.5, thigh: 47.5 } }, source: 'manual', note: 'via Health Sync' }, {}, { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' }));
     assert.strictEqual(r.ok, true, JSON.stringify(r.err));
     const row = r.rows[0];
-    assert.strictEqual(row.Sleep_Min, 465); assert.strictEqual(row.Sleep_Deep_Min, 90); assert.strictEqual(row.Sleep_Rem_Min, 110);
-    assert.strictEqual(row.Sleep_Light_Min, 240); assert.strictEqual(row.Sleep_Awake_Min, 25); assert.strictEqual(row.Sleep_Quality, 43);
-    assert.strictEqual(row.Steps, 8234); assert.strictEqual(row.Waist_cm, 80.5); assert.strictEqual(row.Chest_cm, 98);
-    assert.strictEqual(row.Arm_cm, 31.5); assert.strictEqual(row.Thigh_cm, 47.5);
+    assert.strictEqual(row.Waist, 80.5); assert.strictEqual(row.Arm, 31.5); assert.strictEqual(row.Thigh, 47.5);
   });
 
-  await test('HC sync: out-of-range stage/quality/circumference are rejected', () => {
+  await test('HC sync: removed keys (sleep, steps, chest, muscleMass) are rejected as unknown fields', () => {
     const ctx = { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' };
-    const badQ = /** @type {any} */ (ScreensCore.planBodyWeek('hc6', { weekStart: '2026-11-13', days: { '2026-11-14': { sleepQuality: 120 } }, source: 'manual' }, {}, ctx));
-    assert.strictEqual(badQ.ok, false);
-    assert.ok(/Schlafqualität/.test(badQ.err.msg), badQ.err.msg);
+    for (const k of ['sleep', 'steps', 'chest', 'muscleMass', 'heartRate']) {
+      const bad = /** @type {any} */ (ScreensCore.planBodyWeek('hc_' + k, { weekStart: '2026-11-13', days: { '2026-11-14': { [k]: 60 } }, source: 'manual' }, {}, ctx));
+      assert.strictEqual(bad.ok, false, k);
+      assert.ok(/Unbekanntes Feld/.test(bad.err.msg), k + ': ' + bad.err.msg);
+    }
+  });
+
+  await test('HC sync: out-of-range values are rejected with the German label', () => {
+    const ctx = { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' };
     const badWaist = /** @type {any} */ (ScreensCore.planBodyWeek('hc7', { weekStart: '2026-11-13', days: { '2026-11-14': { waist: 10 } }, source: 'manual' }, {}, ctx));
     assert.strictEqual(badWaist.ok, false);
     assert.ok(/Taille/.test(badWaist.err.msg), badWaist.err.msg);
+    const badKcal = /** @type {any} */ (ScreensCore.planBodyWeek('hc8', { weekStart: '2026-11-13', days: { '2026-11-14': { kcal: 100 } }, source: 'manual' }, {}, ctx));
+    assert.strictEqual(badKcal.ok, false);
+    assert.ok(/kcal/.test(badKcal.err.msg), badKcal.err.msg);
   });
 
   if (failed) { console.log(failed + ' FAILED'); process.exit(1); }
