@@ -142,7 +142,7 @@ var SettingsCore = (function () {
       var r = rows[i] || {};
       var alias = String(r.alias == null ? '' : r.alias).trim();
       // P21 only, no whitelist: model ids come from the provider's live model list (LiteLLM ids carry '/', e.g. 'openai/gpt-4o-mini') — reject just formula-leading chars and control chars, cap 128 like the sheet write
-      if (!alias || alias.length > 128 || /^[=+\-@\t\r]/.test(alias) || /[\x00-\x1f\x7f]/.test(alias)) return fail('Modellname enthält unzulässige Zeichen (nie führend = + - @, max. 128 Zeichen).');
+      if (!alias || alias.length > 128 || /^[=+\-@\t\r]/.test(alias) || /[\p{Cc}]/u.test(alias)) return fail('Modellname enthält unzulässige Zeichen (nie führend = + - @, max. 128 Zeichen).');
       if ((env.knownAliases || []).indexOf(alias) < 0) return fail('Unbekanntes Modell "' + alias + '" (nur vorhandene Aliase aus ModelRouting).');
       if (seenAlias[alias]) return fail('Modell "' + alias + '" doppelt.');
       seenAlias[alias] = true;
