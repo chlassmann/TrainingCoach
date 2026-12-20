@@ -163,7 +163,7 @@ function harness(data, noUiSelection) {
       getRange: (/** @type {number} */ r, /** @type {number} */ c, /** @type {number=} */ nr, /** @type {number=} */ nc) => {
         const get = () => d().slice(r - 1, r - 1 + (nr || 1)).map((x) => { const o = x.slice(c - 1, c - 1 + (nc || 1)); while (o.length < (nc || 1)) o.push(''); return o; });
         const put = (/** @type {any[][]} */ v) => { state.writes++; v.forEach((row, i) => { d()[r - 1 + i] = d()[r - 1 + i] || []; row.forEach((x, k) => { d()[r - 1 + i][c - 1 + k] = x; }); }); return {}; };
-        return { getValues: get, getFormulas: () => get().map((row) => row.map((v) => (String(v).startsWith('=') ? String(v) : ''))), setFormulas: put, setValues: put,
+        return { getValues: get, getFormulas: () => get().map((row) => row.map((v) => (String(v).startsWith('=') ? String(v) : ''))), setFormulas: put, setValues: put, setValue: (/** @type {any} */ v) => put([[v]]),
           setFontColors: () => ({}), setBackgrounds: () => ({}), setFontWeight: () => ({}), setWrap: () => ({}), setNumberFormat: () => ({}) };
       }, clear: () => { data[name] = []; }, setColumnWidth: () => {}, setFrozenRows: () => {} };
   };
@@ -185,7 +185,7 @@ function harness(data, noUiSelection) {
 /** @returns {Record<string, any[][]>} seed shaped like the live tabs (Status 'finished', weekly BodyMetrics rows, as in migration/out) */
 const seed = () => ({
   Sessions: [['Session_ID', 'Date', 'Week_Start', 'Status'], ['a', '2026-10-30', '2026-10-30', 'finished'], ['b', '2026-10-31', '2026-10-30', 'finished'], ['c', '2026-11-01', '2026-10-30', 'open'], ['d', '2026-11-06', '2026-11-06', 'finished']],
-  BodyMetrics: [['Metric_ID', 'Date', 'Week_Start', 'Weight_Kg', 'Kcal', 'Protein_g', 'Supersedes_ID'], ['m1', '2026-10-22', '2026-10-23', 70, 3000, 140, ''], ['m2', '2026-10-29', '2026-10-30', 70.2, 3000, 150, ''], ['m3', '2026-10-29', '2026-10-30', 70.35, 2950, 151, 'm2']],
+  BodyMetrics: [['ID', 'Date', 'Weight', 'Kcal', 'Protein'], ['m1', '2026-10-23', 70, 3000, 140], ['m2', '2026-10-30', 70.2, 3000, 150], ['m3', '2026-10-30', 70.35, 2950, 151]], // one row per day; last row per Date wins (m3 over m2)
   Config: [['Key', 'Value', 'Type', 'Description', 'Updated_At', 'Rev'], ['llm_budget_eur', 30, 'num', '', '', 1], ['target.kcal', 3000, 'num', 'x', '2026-11-01', 4], ['dash.sessions_target', 5, 'int', '', '', 1], ['dash.gain_min_pct', 0.25, 'num', '', '', 1], ['dash.gain_max_pct', 0.5, 'num', '', '', 1], ['dash.tolerance_pct', 10, 'num', '', '', 1], ['target.protein_min_g', 110, 'int', '', '', 1], ['target.protein_max_g', 152, 'int', '', '', 1]],
   ChangeLog: [['Change_ID', 'Ts', 'Entity', 'Entity_ID', 'Action', 'Before_Json', 'After_Json', 'Source', 'Proposal_ID', 'Reason']],
 });
@@ -211,15 +211,15 @@ test('P19 wiring: start tab is created, written only on change, and rewritten wh
   assert.ok(/aktualisiert/.test(vm.runInContext('menuStart_()', h.ctx)), 'a new tab changes the link rows');
 });
 
-test('P20 wiring: dashboard of the last complete week from Sessions/BodyMetrics (superseded metric ignored, open session not counted)', () => {
+test('P20 wiring: dashboard of the last complete week from Sessions/BodyMetrics (last row per day wins, open session not counted)', () => {
   const h = harness(seed());
-  h.data.BodyMetrics.push(['m9', '', '', 99, 1, 1, '']); h.data.Sessions.push(['z', '31.10.2026', '', 'finished']);
+  h.data.BodyMetrics.push(['m9', '', 99, 1, 1]); h.data.Sessions.push(['z', '31.10.2026', '', 'finished']); h.data.Sessions.push(['y', '2026-10-25', '2026-10-30', 'finished']); // WeekOverride move: Date in week 2026-10-23, stored Week_Start 2026-10-30
   const msg = vm.runInContext('menuDashboard_()', h.ctx);
   assert.ok(msg.includes('2026-10-30') && /2 Zeile\(n\) mit unlesbarem Datum/.test(msg), 'unreadable dates are skipped and reported, not fatal');
   const t = h.data.Wochenstatus, row = (/** @type {string} */ m) => /** @type {any[]} */ (t.find((r) => r[0] === m));
-  assert.deepStrictEqual(row('Einheiten').slice(1, 3), ['5', '2'], '2 finished in the week of 30.10.; the open one and the next week do not count');
+  assert.deepStrictEqual(row('Einheiten').slice(1, 3), ['5', '3'], '3 finished in the week of 30.10. (incl. the WeekOverride move y); the open one and the next week do not count');
   assert.strictEqual(row('Einheiten')[4], 'Abweichung');
-  assert.strictEqual(row('Gewichtstrend pro Woche')[2], '0,5 %', 'm3 supersedes m2: (70,35-70)/70 = 0,5 %');
+  assert.strictEqual(row('Gewichtstrend pro Woche')[2], '0,5 %', 'm3 is the last row of 30.10.: (70,35-70)/70 = 0,5 %');
   assert.strictEqual(row('Gewichtstrend pro Woche')[4], 'OK');
   assert.strictEqual(row('Kalorien Ø pro Tag')[2], '2950 kcal'); assert.strictEqual(row('Kalorien Ø pro Tag')[3], '-1,7 %');
   assert.strictEqual(row('Protein Ø pro Tag')[4], 'OK');
@@ -307,8 +307,8 @@ test('P19 start tab ownership: an existing "Start" tab the app did not create is
 test('P7 migration wiring: menuMigrateBodyDays (underscore-free menu entry) expands a legacy JSON week row into flat day rows once; a second run is a no-op; cancel writes nothing', () => {
   // intermediate state after migrateLive added the flat columns but before the data migration (both column sets present)
   const mkLegacy = () => ({ ...seed(), BodyMetrics: [
-    ['Metric_ID', 'Date', 'Week_Start', 'Weight_Kg', 'Kcal', 'Waist_cm', 'Measure_Date', 'Weights_Json', 'Days_Json', 'Supersedes_ID', 'Source', 'Source_File_ID', 'Op_ID', 'Photo', 'Note'],
-    ['B_old', '2026-11-10', '2026-11-06', '', '', '84', '2026-11-08', '[80,null,81]', '{"2026-11-08":{"kcal":2900,"weight":81.5}}', '', 'manual', '', 'op1', '', '']] });
+    ['ID', 'Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kcal', 'Protein', 'Fat', 'Carbs', 'Muscle_Mass', 'Steps', 'Chest', 'Note', 'Sleep', 'SleepQuality', 'Weights_Json', 'Days_Json', 'Waist_cm', 'Chest_cm', 'Measure_Date'],
+    ['B_old', '2026-11-10', '', '', '', '', '', '', '', '', '', '', '', '', 'woche 1', '', '', '[80,null,81]', '{"2026-11-08":{"kcal":2900,"weight":81.5}}', '84', '98', '2026-11-08']] });
   // the public wrapper must exist and be underscore-free (editor dropdown rule)
   const h0 = harness(mkLegacy());
   assert.strictEqual(vm.runInContext('typeof menuMigrateBodyDays', h0.ctx), 'function');
@@ -319,20 +319,31 @@ test('P7 migration wiring: menuMigrateBodyDays (underscore-free menu entry) expa
   h.state.answers.push('ja');
   const msg = /** @type {any} */ (vm.runInContext('menuMigrateBodyDays()', h.ctx)).result;
   assert.ok(/2 Tageszeilen angehängt/.test(msg), msg);
+  assert.ok(/1 Legacy-Zeilen und 0 Dubletten wurden deaktiviert/.test(msg), msg);
   const added = h.data.BodyMetrics.slice(1);
   assert.strictEqual(added.length, 3); // legacy row + 2 migrated day rows
+  assert.strictEqual(added[0][1], '', 'D191: the migrated legacy row is deactivated atomically (Date cleared)');
   assert.strictEqual(added[1][0], 'B_mig_B_old_20261106');
   assert.strictEqual(added[1][1], '2026-11-06');
-  assert.strictEqual(added[1][3], 80);
-  assert.strictEqual(added[1][9], 'B_old'); // Supersedes_ID
+  assert.strictEqual(added[1][2], 80); // Weight
   assert.strictEqual(added[2][1], '2026-11-08');
-  assert.strictEqual(added[2][3], 81.5); // Weight_Kg from Days_Json
-  assert.strictEqual(added[2][4], 2900); // Kcal
-  assert.strictEqual(added[2][5], 84); // circumference on the measure-date row
+  assert.strictEqual(added[2][2], 81.5); // Weight from Days_Json
+  assert.strictEqual(added[2][7], 2900); // Kcal
+  assert.strictEqual(added[2][4], 84); // Waist on the measure-date row
+  assert.strictEqual(added[2][13], 98); // Chest on the measure-date row
+  assert.strictEqual(added[1][14], 'woche 1'); // Note is carried onto every migrated day row
+  assert.strictEqual(added[2][14], 'woche 1');
   h.state.answers.push('ja');
   const msg2 = /** @type {any} */ (vm.runInContext('menuMigrateBodyDays()', h.ctx)).result;
   assert.ok(/Nichts zu migrieren/.test(msg2), msg2);
   assert.strictEqual(h.data.BodyMetrics.length, 4, 'second run appended nothing (idempotent: header + legacy + 2 day rows)');
+  // old header (pre package B): the data migration refuses instead of writing misaligned rows
+  const hOld = harness({ ...seed(), BodyMetrics: [['Metric_ID', 'Date', 'Week_Start', 'Weight_Kg', 'Weights_Json', 'Days_Json'], ['B_old', '2026-11-10', '2026-11-06', '', '[80]', '']] });
+  assert.throws(() => vm.runInContext('menuMigrateBodyDays_()', hOld.ctx), /alten Header/);
+  assert.strictEqual(hOld.data.BodyMetrics.length, 2, 'nothing appended on the old header');
+  const hPartial = harness({ ...seed(), BodyMetrics: [['ID', 'Date', 'Weight', 'Weights_Json'], ['B_old', '2026-11-10', '', '[80]']] });
+  assert.throws(() => vm.runInContext('menuMigrateBodyDays_()', hPartial.ctx), /ersten 17 Spalten/);
+  assert.strictEqual(hPartial.data.BodyMetrics.length, 2, 'nothing appended on a partial reduced header');
   const h3 = harness(mkLegacy()); // fresh copy: the first harness mutated its own seed
   h3.state.answers.push('nein');
   const msg3 = /** @type {any} */ (vm.runInContext('menuMigrateBodyDays()', h3.ctx)).result;

@@ -28,11 +28,11 @@ def plansessions_cue():
 
 
 def bodymetrics_headers():
-    """Package B: header cells Q1.. of BodyMetrics (columns after Op_ID), tab-separated = one row to paste into Q1."""
+    """Package B: the full BodyMetrics header row (reduced tab ID..Note, one row per day), tab-separated = paste into A1."""
     tabs = json.load(open(ROOT / "webapp" / "schema" / "tabs.json", encoding="utf-8"))
     tabs = tabs if isinstance(tabs, list) else tabs["tabs"]
     cols = [c["name"] for c in next(t for t in tabs if t["tab"] == "BodyMetrics")["columns"]]
-    return "\t".join(cols[cols.index("Op_ID") + 1:]) + "\n"
+    return "\t".join(cols) + "\n"
 
 
 def config_phase_e():
@@ -46,6 +46,7 @@ def config_phase_e():
         ("post_review_enabled", "FALSE", "bool", "Nach-Einheit-Review (E-7/D133); TRUE setzt den post_review-Job nach jeder Einheit frei"),
         ("post_review_notify", "banner+mail", "text", "Review-Benachrichtigung (E-7/D141); mail braucht den script.send_mail-Scope"),
         ("loadcheck_llm", "TRUE", "bool", "Last-Check mit LLM-Erklaerung (Warum?-Tap via AG-01, E-6/D132, aktiviert D154); FALSE = nur deterministische Regel, 0 EUR"),
+        ("llm_debug", "FALSE", "bool", "LLM-Rohantworten im AppLog protokollieren und in der WebApp als Pop-up anzeigen"),
         ("review_reminder", "TRUE", "bool", "Wochenreview-Erinnerung"),
         ("outlook_enabled", "TRUE", "bool", "Ausblick-Editor speichern erlaubt (E-10/D139)"),
         ("safety_keywords", '{"stems_substring":["schmerz","stechend"],"stems_boundary":["zieh","brenn","kribbel","taub"],"phrases":["schmerzen in der brust"]}', "json", "Safety-Gate Keywords (JSON); Ausgangsliste, vom User pruefen/ergaenzen"),

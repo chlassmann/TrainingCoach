@@ -27,7 +27,7 @@ var ApiCore = (function () {
     Sessions: ['Date', 'Week_Start', 'Block_Week', 'Started_At', 'Ended_At', 'Time_Budget_Min', 'Session_Min', 'Session_RPE', 'Summary_Json', 'Rev'],
     Sets: ['Date', 'Week_Start', 'Set_No', 'Sets_Count', 'Exercise_Order', 'Weight_Kg', 'RIR', 'Round', 'New_Device', 'Deviation', 'Hard_Set', 'Block_Week', 'Written_At'],
     Readiness: ['Date', 'Flag', 'Adjustment_Json'],
-    BodyMetrics: ['Date', 'Week_Start', 'Weight_Kg', 'Body_Fat_Pct', 'Muscle_Mass_Kg', 'Kcal', 'Protein_g', 'Carbs_g', 'Fat_g', 'Sleep_Min', 'Sleep_Deep_Min', 'Sleep_Rem_Min', 'Sleep_Light_Min', 'Sleep_Awake_Min', 'Sleep_Quality', 'Steps', 'Waist_cm', 'Chest_cm', 'Arm_cm', 'Thigh_cm', 'Measure_Date', 'Photo'],
+    BodyMetrics: ['Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kcal', 'Protein', 'Fat', 'Carbs', 'Muscle_Mass', 'Steps', 'Chest', 'Sleep', 'SleepQuality'],
     OpsDedup: ['Result_Json', 'Processed_At'],
     LlmUsage: ['Ts', 'Fallback_Used', 'Prompt_Version', 'Tokens_In', 'Tokens_Out', 'Cost_EUR', 'Latency_ms', 'Cached_Tokens', 'Schema_Valid', 'Repair_Used'],
     AppLog: ['Ts', 'Context_Json', 'Schema_V'],
@@ -86,6 +86,8 @@ var ApiCore = (function () {
   var intIn = function (v, lo, hi) { var n = typeof v === 'number' ? v : (typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : NaN); return Number.isInteger(n) && n >= lo && n <= hi ? n : null; };
   /** @param {any} v */
   var idOk = function (v) { return typeof v === 'string' && /^[A-Za-z0-9_:.][A-Za-z0-9_:.-]{0,63}$/.test(v); }; // no leading - (formula char in CSV/Excel exports, P21)
+  /** Equipment_IDs come from the imported EquipmentCatalog and never change (D137); gym80 slugs reach 89 chars, so they get a higher cap than idOk (which serves prefixed Job_ID/Op_ID). Same char rule (P21). @param {any} v */
+  var eqIdOk = function (v) { return typeof v === 'string' && /^[A-Za-z0-9_:.][A-Za-z0-9_:.-]{0,127}$/.test(v); };
 
   /**
    * @typedef {{params:Record<string,number>, rules:{parseWeight:Function, applyReadiness?:Function, weekOf?:Function}, assistedIds?:Record<string,boolean>}} Schema
@@ -186,7 +188,7 @@ var ApiCore = (function () {
     var role = pl.role == null ? 'work' : pl.role;
     if (ROLES.indexOf(role) < 0) return bad('VALIDATION', 'Rolle ungültig.');
     var eqId = pl.equipmentId == null ? '' : String(pl.equipmentId).trim(); // E-9 (D137): Sets.Equipment_ID, nullable, never inferred server-side
-    if (eqId !== '' && !idOk(eqId)) return bad('VALIDATION', 'equipmentId ungültig.');
+    if (eqId !== '' && !eqIdOk(eqId)) return bad('VALIDATION', 'equipmentId ungültig.');
     /** @type {Record<string, any>} */ var p = { sessionId: pl.sessionId, slotId: pl.slotId, date: pl.date, setNo: setNo, exerciseId: exId, exerciseTyped: typed || exId, role: role, equipmentId: eqId,
       exerciseOrder: pl.exerciseOrder == null || pl.exerciseOrder === '' ? '' : intIn(pl.exerciseOrder, 0, 99),
       supersetGroup: safeText(pl.supersetGroup, CAP_ID), round: pl.round == null || pl.round === '' ? '' : intIn(pl.round, 1, 50),
@@ -303,14 +305,19 @@ var ApiCore = (function () {
             return;
           }
           if (bst.currentMetricId === 'B_' + opId) { results.push(dupResult(opId, t, { duplicateOf: 'metric_id', rowRef: { tab: 'BodyMetrics', id: bst.currentMetricId } })); return; } // retry after a crash between the BodyMetrics and OpsDedup appends: the row exists, do not supersede it with itself
-          if (p.days !== undefined && (!ctx.columns.BodyMetrics || ctx.columns.BodyMetrics.indexOf('Weight_Kg') < 0)) { // flat per-day schema: a save into a sheet without the flat columns would silently lose values (toRow drops unknown columns)
-            results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: 'Das Tabellenblatt BodyMetrics hat die tagesweisen Spalten (Weight_Kg …) noch nicht. Bitte zuerst die Spalten laut Schema (tabs.json) ergänzen, dann wird neu versucht.', retryable: true } });
+          if (!ctx.screensCore) { results.push({ opId: opId, status: 'rejected', err: { code: 'NOT_IMPLEMENTED', msg: ERR_MSG.NOT_IMPLEMENTED, retryable: false } }); return; }
+          if (!ctx.columns.BodyMetrics || !ctx.screensCore.BODY_COLS.every(function (/** @type {string} */ h) { return ctx.columns.BodyMetrics.indexOf(h) >= 0; })) { // a save into an incomplete sheet would silently lose values (toRow drops unknown columns)
+            results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: 'Das Tabellenblatt BodyMetrics hat nicht alle Spalten laut Schema (ID … Note). Bitte zuerst die fehlenden Spalten ergänzen, dann wird neu versucht.', retryable: true } });
             return;
           }
-          if (!ctx.screensCore) { results.push({ opId: opId, status: 'rejected', err: { code: 'NOT_IMPLEMENTED', msg: ERR_MSG.NOT_IMPLEMENTED, retryable: false } }); return; }
           var bw = ctx.screensCore.planBodyWeek(opId, p, bst, { weekOf: ctx.schema.rules.weekOf, nowIso: now });
           if (!bw.ok) { results.push({ opId: opId, status: 'rejected', err: { code: (bw.err && bw.err.code) || 'VALIDATION', msg: (bw.err && bw.err.msg) || 'Ungültige Eingabe.', retryable: false } }); return; }
-          (bw.rows || [bw.row]).forEach(function (/** @type {any} */ r) { add('BodyMetrics', r); }); // one flat row per touched day
+          // one row per day, UPSERT by Date: a touched day with an existing row is updated in place, only new days are appended (never a second row for the same Date)
+          var dayIds = (bst.current && bst.current.dayIds) || {};
+          (bw.rows || [bw.row]).forEach(function (/** @type {any} */ r) {
+            if (dayIds[String(r.Date)]) updates.push({ tab: 'BodyMetrics', keyCol: 'Date', key: String(r.Date), values: r });
+            else add('BodyMetrics', r);
+          });
           state.body[p.weekStart] = Object.assign({}, bst, { currentMetricId: 'B_' + opId, current: bw.merged || bst.current }); // a second op of the same week in this batch supersedes the first AND merges onto it (D121)
           known.set(opId, bw.stored);
           dedupRows.push(toRow({ Op_ID: opId, Op_Type: t, Result_Json: JSON.stringify(bw.stored), Processed_At: now }, ctx.columns.OpsDedup));

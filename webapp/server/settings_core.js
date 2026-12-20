@@ -25,6 +25,7 @@ var SettingsCore = (function () {
     learning_mode: { type: 'text', label: 'Kontinuierliches Lernen', values: ['off', 'shadow', 'active'] },
     post_review_notify: { type: 'text', label: 'Review-Benachrichtigung', values: ['banner', 'banner+mail'] }, // E-7 D141 (cell stores text, validated against values)
     loadcheck_llm: { type: 'bool', label: 'Last-Check mit Erklärung (Warum?-Tap, AG-01)' }, // D154: user enabled the optional LLM explanation 27.11.2026
+    llm_debug: { type: 'bool', label: 'LLM-Debug: API-Antworten protokollieren und als Pop-up anzeigen' },
     review_reminder: { type: 'bool', label: 'Wochenreview-Erinnerung' }
   };
 
@@ -140,7 +141,8 @@ var SettingsCore = (function () {
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i] || {};
       var alias = String(r.alias == null ? '' : r.alias).trim();
-      if (!/^[A-Za-z0-9_.:-]+$/.test(alias)) return fail('Modellname enthält unzulässige Zeichen (nie = + - @).'); // whitelist, no formula chars
+      // P21 only, no whitelist: model ids come from the provider's live model list (LiteLLM ids carry '/', e.g. 'openai/gpt-4o-mini') — reject just formula-leading chars and control chars, cap 128 like the sheet write
+      if (!alias || alias.length > 128 || /^[=+\-@\t\r]/.test(alias) || /[\x00-\x1f\x7f]/.test(alias)) return fail('Modellname enthält unzulässige Zeichen (nie führend = + - @, max. 128 Zeichen).');
       if ((env.knownAliases || []).indexOf(alias) < 0) return fail('Unbekanntes Modell "' + alias + '" (nur vorhandene Aliase aus ModelRouting).');
       if (seenAlias[alias]) return fail('Modell "' + alias + '" doppelt.');
       seenAlias[alias] = true;

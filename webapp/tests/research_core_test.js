@@ -495,7 +495,7 @@ test('D181 slice: a question that runs out of job time stores its progress and c
   const base = { runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1 };
   const r = /** @type {any} */ (R.executeJob(job(base, 'res-RES-2026-11-14-q-Q_volume'), s.env, PERMANENT));
   assert.ok(!r.ok && !r.permanent, JSON.stringify(r));
-  assert.ok(/^CHUNK:/.test(r.error) && /Fortsetzung/.test(r.error));
+  assert.ok(/^CHUNK:/.test(r.error) && /Fortsetzung im nächsten Durchgang/.test(r.error) && !/automatisch/.test(r.error), 'the slice message names the next pass without promising endless automatic continuation');
   assert.deepStrictEqual(s.t.llm.map((/** @type {any} */ c) => c.task), ['AG-05-screen'], 'one batch only, no synthesis yet');
   assert.strictEqual(s.t.proposals.length, 0); assert.strictEqual(s.t.enq.length, 0, 'no report while the question is still being sliced');
   const st = r.params.slice;
@@ -547,6 +547,84 @@ test('D181 report: the reason of a failed question comes from the job error, nev
   assert.ok(/UNVOLLSTÄNDIG/.test(summary) && !/TIME_BUDGET/.test(summary));
   assert.ok(/Zeitbudget des Laufs überschritten/.test(JSON.stringify(e.t.proposals[0].Validation_Json)));
   assert.deepStrictEqual(e.t.cycle, [], 'an incomplete run never moves the window');
+});
+
+test('D181 report: every known job error code maps to a human German reason, unknown codes never leak raw, slices announce automatic continuation', () => {
+  const codes = ['TIMEOUT', 'ERROR', 'RATE_LIMIT', 'GATE_BLOCKED', 'BUNDLE_STALE', 'REJECTED', 'DECISION_PENDING', 'TIME_BUDGET', 'CHUNK', 'SCHEMA_FAIL', 'BUDGET', 'BAD_INPUT', 'NOT_CONFIGURED', 'NO_ROUTE', 'UNSUPPORTED', 'PAYLOAD_TOO_LARGE', 'NOT_IMPLEMENTED', 'BAD_PRICE'];
+  for (const code of codes) {
+    const failed = { Op_ID: 'OP_res-RES-2026-11-14-q-Q_volume', Status: 'failed', Error: code + ': technische Details', Params_Json: JSON.stringify({ queryId: 'Q_volume' }) };
+    const e = makeEnv({ listJobs: () => [failed] });
+    R.executeJob(job({ runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done'), e.env, PERMANENT);
+    const v = JSON.stringify(e.t.proposals[0].Validation_Json);
+    assert.ok(!v.includes(code), 'raw code ' + code + ' must never reach the user');
+    assert.ok(/[ÄÖÜäöüßa-z]/.test(v), 'a German reason is shown for ' + code);
+  }
+  const weird = { Op_ID: 'OP_res-RES-2026-11-14-q-Q_volume', Status: 'failed', Error: 'XYZZY: intern', Params_Json: JSON.stringify({ queryId: 'Q_volume' }) };
+  const e2 = makeEnv({ listJobs: () => [weird] });
+  R.executeJob(job({ runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done'), e2.env, PERMANENT);
+  const v2 = JSON.stringify(e2.t.proposals[0].Validation_Json);
+  assert.ok(/Unbekannter Fehler/.test(v2) && !/XYZZY/.test(v2), 'unknown codes fall back to a human sentence, never the raw code');
+
+  const rep = R.buildReport('RES-X1', [], 1, 1, [{ q: 'RQ_volume_01', reason: 'Zeitbudget des Laufs überschritten – der Rest läuft automatisch im nächsten Durchgang' }]);
+  const w = rep.warnings.find((/** @type {any} */ x) => x.code === 'run_incomplete');
+  assert.ok(/Suchfenster bleibt unverändert/.test(w.text_de) && /laufen automatisch weiter/.test(w.text_de), 'the incomplete-run warning no longer asks for a manual re-run');
+  assert.ok(/RQ_volume_01/.test(w.text_de) && /automatisch/.test(w.text_de));
+});
+
+test('PR-73 review: terminally failed question jobs -> warning says "endgültig fehlgeschlagen / manuell neu starten", never "läuft automatisch weiter"', () => {
+  // only failed kids, none queued/running: open=0, failed=1
+  const failed = { Op_ID: 'OP_res-RES-2026-11-14-q-Q_volume', Status: 'failed', Error: 'BUDGET: Monatsbudget erschöpft.', Attempts: 8, Max_Attempts: 8, Params_Json: JSON.stringify({ queryId: 'Q_volume' }) };
+  const e = makeEnv({ listJobs: () => [failed] });
+  R.executeJob(job({ runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done'), e.env, PERMANENT);
+  const v = JSON.parse(e.t.proposals[0].Validation_Json);
+  const w = v.warnings.find((/** @type {any} */ x) => x.code === 'run_incomplete');
+  assert.ok(/endgültig fehlgeschlagen/.test(w.text_de) && /manuell neu starten/.test(w.text_de), 'terminal failure gets a manual hint: ' + w.text_de);
+  assert.ok(!/laufen automatisch weiter/.test(w.text_de), 'no false automatic-continuation promise for a terminal failure');
+  assert.ok(!/BUDGET/.test(JSON.stringify(v)), 'raw code never shown');
+  assert.ok(/Monatsbudget/.test(w.text_de), 'reviewed German reason shown');
+  // jobReason marks an exhausted transient job as terminal
+  const r = R.jobReason(failed);
+  assert.ok(!/endgültig/.test(r), 'BUDGET is permanent, not a transient code — no exhaustion suffix needed');
+  const chunkExhausted = { Status: 'failed', Error: 'CHUNK: 20 von 25', Attempts: 8, Max_Attempts: 8 };
+  assert.ok(/endgültig fehlgeschlagen, keine automatische Fortsetzung/.test(R.jobReason(chunkExhausted)), 'exhausted transient CHUNK says terminal: ' + R.jobReason(chunkExhausted));
+  const chunkAlive = { Status: 'queued', Error: 'CHUNK: 20 von 25', Attempts: 3, Max_Attempts: 8 };
+  assert.ok(!/endgültig/.test(R.jobReason(chunkAlive)), 'a still-queued slice keeps the plain reason');
+});
+
+test('PR-73 review: still queued/running questions keep "laufen automatisch weiter"; mixed open+failed says both', () => {
+  const openRep = R.buildReport('RES-X1', [], 2, 1, [{ q: 'Q_b', reason: 'Noch nicht fertig – Fortsetzung im nächsten Durchgang' }], { failed: 1 });
+  const w1 = openRep.warnings.find((/** @type {any} */ x) => x.code === 'run_incomplete');
+  assert.ok(/ein Teil läuft automatisch weiter, ein Teil ist endgültig fehlgeschlagen/.test(w1.text_de), 'mixed: ' + w1.text_de);
+  const onlyOpen = R.buildReport('RES-X2', [], 1, 1, [], {});
+  const w2 = onlyOpen.warnings.find((/** @type {any} */ x) => x.code === 'run_incomplete');
+  assert.ok(/die restlichen Teile laufen automatisch weiter/.test(w2.text_de), 'only queued/running -> automatic continuation: ' + w2.text_de);
+  assert.ok(!/endgültig fehlgeschlagen/.test(w2.text_de));
+});
+
+test('PR-73 review: buildReport payload carries report.highlights_de so the inbox view (ReviewCore.inboxView pl.report) is not null', () => {
+  const rep = R.buildReport('RES-X3', [{ q: 'Q_a', c: 'no_change', f: 2, s: 1 }], 2, 0, [{ q: 'Q_b', reason: 'Zeitbudget des Laufs überschritten – endgültig fehlgeschlagen, keine automatische Fortsetzung mehr.' }], { failed: 1, winStart: '2026-10-01', winEnd: '2026-12-14' });
+  assert.ok(rep.payload.report && Array.isArray(rep.payload.report.highlights_de), 'payload.report.highlights_de present');
+  assert.strictEqual(rep.payload.report.week_start, '2026-10-01');
+  assert.ok(rep.payload.report.highlights_de.some((/** @type {string} */ l) => /Q_b: nicht abgeschlossen/.test(l)), 'fail line in highlights_de');
+  assert.strictEqual(rep.complete, false);
+  assert.strictEqual(rep.payload.counts.failed, 1);
+  assert.strictEqual(rep.payload.counts.open, 0);
+});
+
+test('PR-73 review: exact German reason per known error code (not just "contains a letter")', () => {
+  const expect = {
+    TIMEOUT: 'Das Modell hat zu lange gebraucht (Timeout)', ERROR: 'Ein unerwarteter Fehler ist aufgetreten',
+    RATE_LIMIT: 'Das Modell war vorübergehend überlastet', GATE_BLOCKED: 'Sicherheitsprüfung hat den Lauf gestoppt',
+    BUDGET: 'Monatsbudget für Modellkosten erschöpft', TIME_BUDGET: 'Zeitbudget des Laufs überschritten',
+    CHUNK: 'Noch nicht fertig – Fortsetzung im nächsten Durchgang', SCHEMA_FAIL: 'Antwort des Modells war ungültig'
+  };
+  for (const code of /** @type {string[]} */ (Object.keys(expect))) {
+    const j = { Status: 'failed', Error: code + ': detail', Attempts: 1, Max_Attempts: 3 };
+    const want = /** @type {Record<string,string>} */ (expect)[code];
+    assert.strictEqual(R.jobReason(j), want, 'exact mapping for ' + code);
+    assert.ok(!R.jobReason(j).includes(code), 'no raw code in the reason for ' + code);
+  }
+  assert.strictEqual(R.jobReason({ Status: 'failed', Error: 'XYZZY: x', Attempts: 1, Max_Attempts: 3 }), 'Unbekannter Fehler – Details stehen im Job-Protokoll');
 });
 
 // ---------- adapter: strict Cycle read (no ''-when-missing fallback; seed = migration/out/Cycle.csv) ----------

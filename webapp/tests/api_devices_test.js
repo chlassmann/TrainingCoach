@@ -175,6 +175,25 @@ test('api_linkDevice validation: unknown gym / unknown equipment / bad present /
   assert.deepStrictEqual([h.rows('GymEquipment').length, h.rows('ChangeLog').length], [1, 0]);
 });
 
+test('long catalog Equipment_IDs (gym80 Pure Kraft slugs up to 89 chars) pass eqIdOk and link end-to-end, single and batch', () => {
+  const LONG_EQ = 'EQ_gym80_pure_kraft_plate_loaded_4023_pure_kraft_45_grad_beinpresse'; // 67 chars, > the 64-char idOk cap
+  assert.strictEqual(LONG_EQ.length, 67);
+  assert.strictEqual(DevicesCore.idOk(LONG_EQ), false, 'idOk cap is 64 — the reported "Equipment_ID ungültig" came from here');
+  assert.strictEqual(DevicesCore.eqIdOk(LONG_EQ), true);
+  assert.strictEqual(DevicesCore.eqIdOk('-EQ_x'), false, 'leading - still refused (formula char, P21)');
+  assert.strictEqual(DevicesCore.eqIdOk('EQ_' + 'a'.repeat(125)), true, '128 chars: at the limit');
+  assert.strictEqual(DevicesCore.eqIdOk('EQ_' + 'a'.repeat(126)), false, '129 chars: over the limit');
+  const h = harness(undefined, undefined, { catalog: CATALOG_FULL.concat([{ Equipment_ID: LONG_EQ, Manufacturer: 'gym80', Product_Line: 'Pure Kraft (Plate Loaded)', Model: '4023 Pure Kraft 45 Grad Beinpresse', Equipment_Type: 'machine', Loading: 'plate-loaded', Active: 'TRUE', Rev: '1' }]) });
+  const env = h.link('GYM_elz', LONG_EQ, 'yes');
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  assert.strictEqual(env.data.present, 'yes');
+  const batch = h.run('api_linkDevices(' + JSON.stringify('GYM_gym100') + ',' + JSON.stringify([LONG_EQ, 'EQ_gym80_sygnum_3001']) + ')');
+  assert.strictEqual(batch.err, null, JSON.stringify(batch));
+  assert.strictEqual(batch.data.saved, 2);
+  assert.strictEqual(batch.data.results.every((/** @type {any} */ r) => r.ok), true);
+  assert.strictEqual(h.run('api_linkDevices(' + JSON.stringify('GYM_elz') + ',' + JSON.stringify([LONG_EQ + 'x'.repeat(100)]) + ')').err.code, 'VALIDATION', 'over-cap id still rejected');
+});
+
 test('api_setLoadShare own->shared on a device link: Load_Share=shared, Rev+1, ChangeLog, duplicate on repeat', () => {
   const h = harness();
   h.link('GYM_elz', 'EQ_gym80_sygnum_3001', 'yes');

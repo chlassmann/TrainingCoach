@@ -105,23 +105,23 @@ const ctxPlan = { weekOf, nowIso: NOW };
     const r = /** @type {any} */ (ScreensCore.planBodyWeek('op1', base(), { prev: null, current: cur, currentMetricId: 'B_old', prevMean: 82 }, ctxPlan));
     assert.ok(r.ok); assert.strictEqual(r.rows.length, 6); // one flat row per day with a value (the blank day is dropped)
     assert.deepStrictEqual(Object.keys(r.rows[0]).sort(), [...cols].sort());
-    assert.strictEqual(r.rows[0].Metric_ID, 'B_op1_20261106'); assert.strictEqual(r.rows[0].Supersedes_ID, 'B_old'); assert.strictEqual(r.rows[0].Op_ID, 'op1'); assert.strictEqual(r.rows[0].Source, 'manual');
-    assert.strictEqual(r.rows[0].Weight_Kg, 82.4); assert.ok(!r.rows.some((/** @type {any} */ x) => x.Date === '2026-11-10'), 'blank day has no row');
+    assert.strictEqual(r.rows[0].ID, 'B_op1_20261106'); assert.strictEqual(r.rows[0].Date, '2026-11-06');
+    assert.strictEqual(r.rows[0].Weight, 82.4); assert.ok(!r.rows.some((/** @type {any} */ x) => x.Date === '2026-11-10'), 'blank day has no row');
     assert.strictEqual(r.merged.mean, 82.27); assert.strictEqual(r.stored.computed.verdict, 'ok'); assert.strictEqual(r.stored.computed.deltaPct, 0.33);
     const few = /** @type {any} */ (ScreensCore.planBodyWeek('op2', { ...base(), weights: [82, 82.1, 82.2] }, {}, ctxPlan));
-    assert.strictEqual(few.merged.mean, null); assert.strictEqual(few.stored.computed.verdict, 'insufficient_data'); assert.strictEqual(few.rows[0].Supersedes_ID, '');
-    const x = /** @type {any} */ (ScreensCore.planBodyWeek('op3', { ...base(), note: '=HYPERLINK("x")' }, {}, ctxPlan)); assert.strictEqual(x.rows[0].Note, "'=HYPERLINK(\"x\")");
+    assert.strictEqual(few.merged.mean, null); assert.strictEqual(few.stored.computed.verdict, 'insufficient_data'); assert.strictEqual(few.rows[0].ID, 'B_op2_20261106');
     assert.ok(!ScreensCore.planBodyWeek('op4', { ...base(), weights: [10] }, {}, ctxPlan).ok);
   });
-  await test('latestBodyWeeks / bodyState: superseded rows dropped, newest week first, prev + current', () => {
+  await test('latestBodyWeeks / bodyState: one row per day (last row per Date wins), newest week first, prev + current', () => {
     const rows = [
-      { Metric_ID: 'B1_20261030', Date: '2026-10-30', Week_Start: '2026-10-30', Weight_Kg: 80, Supersedes_ID: '' },
-      { Metric_ID: 'B2_20261109', Date: '2026-11-09', Week_Start: '2026-11-06', Weight_Kg: 81, Supersedes_ID: '' },
-      { Metric_ID: 'B3_20261106', Date: '2026-11-06', Week_Start: '2026-11-06', Weight_Kg: 82, Supersedes_ID: 'B2_20261109', Photo: 'TRUE' },
-      { Metric_ID: 'B3_20261107', Date: '2026-11-07', Week_Start: '2026-11-06', Weight_Kg: 82, Supersedes_ID: 'B2_20261109' }];
+      { ID: 'B1_20261030', Date: '2026-10-30', Weight: 80 },
+      { ID: 'B2_20261109', Date: '2026-11-09', Weight: 81 },
+      { ID: 'B3_20261106', Date: '2026-11-06', Weight: 82 },
+      { ID: 'B3_20261107', Date: '2026-11-07', Weight: 82 },
+      { ID: 'B3_20261107b', Date: '2026-11-07', Weight: 82.5 }]; // re-save of the same day: last row wins
     const w = ScreensCore.latestBodyWeeks(rows);
-    assert.deepStrictEqual(w.map((x) => x.weekStart), ['2026-11-06', '2026-10-30']); assert.strictEqual(w[0].photo, true);
-    assert.deepStrictEqual(w[0].weights, [82, 82, null, null, null, null, null]);
+    assert.deepStrictEqual(w.map((x) => x.weekStart), ['2026-11-06', '2026-10-30']);
+    assert.deepStrictEqual(w[0].weights, [82, 82.5, null, 81, null, null, null]);
     const s = ScreensCore.bodyState(w, '2026-11-06');
     assert.strictEqual(s.prevWeighIn, 80); assert.strictEqual(s.prevMean, null); assert.strictEqual(s.prevWeekLastWeight, 80); assert.strictEqual(s.history.length, 2);
     assert.strictEqual(ScreensCore.bodyState(w, '2026-11-13').currentMetricId, null);
@@ -364,12 +364,14 @@ const ctxPlan = { weekOf, nowIso: NOW };
     click(root, 'Körper'); await new Promise((r) => setTimeout(r, 0));
     assert.ok(root.text.includes('kein Urteil'), 'mean needs 4');
     const inputs = findAll(root, (e) => e.tag === 'input' && e.attrs.type === 'text');
-    assert.strictEqual(inputs.length, 7 + 6); // 7 weights, Taille Oberarm Oberschenkel kcal protein note
+    assert.strictEqual(inputs.length, 7 + 6); // 7 weights, Taille Oberarm Oberschenkel kcal protein Notiz (Foto stays removed)
     const set = (/** @type {number} */ i, /** @type {string} */ v) => inputs[i].l.input.forEach((/** @type {any} */ f) => f({ target: { value: v } }));
-    ['82,4', '82,1', '82,6', '82,2'].forEach((v, i) => set(i, v)); set(7, '84');
+    ['82,4', '82,1', '82,6', '82,2'].forEach((v, i) => set(i, v)); set(7, '84'); set(12, 'Wochennotiz');
     click(root, 'Paket speichern');
     const bodyOp = enq.find((e) => e.t === 'body_week'); assert.ok(bodyOp, 'body_week enqueued');
     assert.deepStrictEqual(bodyOp.p.weights, [82.4, 82.1, 82.6, 82.2, null, null, null]); assert.strictEqual(bodyOp.p.weekStart, '2026-11-06'); assert.strictEqual(bodyOp.p.waist, 84); assert.strictEqual(bodyOp.p.confirm, false);
+    assert.strictEqual(bodyOp.p.note, 'Wochennotiz'); assert.ok(!('photo' in bodyOp.p), 'Photo is neither rendered nor submitted');
+    assert.ok(!root.text.includes('Foto gemacht') && root.text.includes('Notiz'));
     assert.ok(root.text.includes('Gespeichert'));
     click(root, 'Heute');
     click(root, 'A ≥ 7 h'); click(root, '2 normal'); click(root, 'Los');
@@ -534,7 +536,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
   });
 
 
-  await test('D178 Körper Verlauf: per-day series (Gewicht, Körperfett, Muskelmasse, kcal/Protein/KH/Fett, Schlaf, Qualität, Schritte, Maße) become TcChart calls from history days', async () => {
+  await test('D178 Körper Verlauf: tracked per-day series (incl. sleep) become TcChart calls', async () => {
     class El {
       /** @type {any[]} */ children = [];
       /** @type {Record<string,any>} */ attrs = {};
@@ -578,15 +580,14 @@ const ctxPlan = { weekOf, nowIso: NOW };
       await new Promise((r) => setTimeout(r, 0));
       click(root, 'K\u00f6rper'); await new Promise((r) => setTimeout(r, 0));
       const labels = calls.map((c) => c.label);
-      ['Wochenmittel K\u00f6rpergewicht', 'Gewicht (kg)', 'K\u00f6rperfett (%)', 'Muskelmasse (kg)', 'kcal pro Tag', 'Protein (g)', 'Kohlenhydrate (g)', 'Fett (g)', 'Schlaf (min)', 'Schlafqualit\u00e4t (%)', 'Schritte', 'Taille (cm)', 'Brust (cm)', 'Oberarm (cm)', 'Oberschenkel (cm)'].forEach((l) => assert.ok(labels.includes(l), 'chart missing: ' + l));
+      ['Wochenmittel K\u00f6rpergewicht', 'Gewicht (kg)', 'K\u00f6rperfett (%)', 'Muskelmasse (kg)', 'kcal pro Tag', 'Protein (g)', 'Kohlenhydrate (g)', 'Fett (g)', 'Schritte', 'Taille (cm)', 'Brust (cm)', 'Oberarm (cm)', 'Oberschenkel (cm)', 'Schlaf (min)', 'Schlafqualit\u00e4t (%)'].forEach((l) => assert.ok(labels.includes(l), 'chart missing: ' + l));
       const gew = calls.find((c) => c.label === 'Gewicht (kg)');
       assert.deepStrictEqual(gew.points, [{ x: '2026-10-31', y: 82.9 }, { x: '2026-11-06', y: 82.4 }], 'per-day points sorted across weeks');
-      const schritte = calls.find((c) => c.label === 'Schritte');
-      assert.deepStrictEqual(schritte.points, [{ x: '2026-10-31', y: 5100 }, { x: '2026-11-06', y: 8200 }]);
       const taille = calls.find((c) => c.label === 'Taille (cm)');
       assert.deepStrictEqual(taille.points, [{ x: '2026-10-30', y: null }, { x: '2026-11-06', y: 88.5 }].filter((p) => p.y !== null), 'weekly measures only where present');
-      const muskel = calls.find((c) => c.label === 'Muskelmasse (kg)');
-      assert.deepStrictEqual(muskel.points, [{ x: '2026-11-06', y: 33 }], 'muscleMass chart from the synced day');
+      assert.deepStrictEqual(calls.find((c) => c.label === 'Muskelmasse (kg)').points, [{ x: '2026-11-06', y: 33 }]);
+      assert.deepStrictEqual(calls.find((c) => c.label === 'Schritte').points, [{ x: '2026-10-31', y: 5100 }, { x: '2026-11-06', y: 8200 }]);
+      assert.deepStrictEqual(calls.find((c) => c.label === 'Brust (cm)').points, [{ x: '2026-11-06', y: 102 }]);
       assert.ok(root.text.includes('Verlauf (einzelne Tage)'), 'per-day card rendered');
     } finally { delete /** @type {any} */ (globalThis).TcChart; }
   });
@@ -636,7 +637,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     const cfgData = { config: {
       research_enabled: { value: 'FALSE', rev: 3 }, research_day: { value: '1', rev: 1 },
       plan_check_scopes: { value: '["consistency","sense","rule_conformity"]', rev: 2 },
-      post_review_enabled: null, post_review_notify: null, loadcheck_llm: null, review_reminder: { value: 'TRUE', rev: 1 } } };
+      post_review_enabled: null, post_review_notify: null, loadcheck_llm: null, llm_debug: null, review_reminder: { value: 'TRUE', rev: 1 } } };
     const root = new El('div');
     const ctx = {
       root, queue: { enqueue: () => ({ opId: 'x' }), pending: () => 0, rejected: () => [] }, kick: () => Promise.resolve(),
@@ -697,6 +698,12 @@ const ctxPlan = { weekOf, nowIso: NOW };
     tog2.l.click.forEach((/** @type {any} */ f) => f({}));
     const missCall = calls.filter((c) => c[0] === 'api_saveConfig').pop();
     assert.deepStrictEqual(missCall.slice(2), ['post_review_enabled', true, 0], 'missing key saves with baseRev 0');
+    const dbgToggle = findAll(root, (e) => e.tag === 'button' && e.attrs['aria-label'] === 'LLM-Debug: API-Antworten protokollieren + Pop-up umschalten')[0];
+    assert.ok(dbgToggle, 'LLM debug toggle renders in Einstellungen');
+    assert.strictEqual(dbgToggle.text, 'Aus', 'LLM debug is off when the Config key is missing');
+    dbgToggle.l.click.forEach((/** @type {any} */ f) => f({}));
+    const dbgCall = calls.filter((c) => c[0] === 'api_saveConfig').pop();
+    assert.deepStrictEqual(dbgCall.slice(2), ['llm_debug', true, 0], 'LLM debug saves through the same guarded Config path');
     // D155: manual research trigger button enqueues one research_run job
     const rbtn = findAll(root, (e) => e.tag === 'button' && e.attrs.id === 'btn-research-now')[0];
     assert.ok(rbtn, 'Recherche-jetzt-starten button rendered in the Trigger card');
@@ -930,22 +937,24 @@ const ctxPlan = { weekOf, nowIso: NOW };
   // ---------- P7 migration: legacy JSON week rows -> flat per-day rows ----------
   await test('planBodyMigration: legacy Days_Json/Weights_Json week rows expand to flat day rows, idempotent, flat rows untouched', () => {
     const legacy = [
-      { Metric_ID: 'B_old1', Week_Start: '2026-11-06', Date: '', Weights_Json: '[80,null,81]', Days_Json: '{"2026-11-08":{"kcal":2900,"weight":81.5}}', Waist_cm: 84, Measure_Date: '2026-11-08', Supersedes_ID: '', Source: 'manual', Source_File_ID: '', Op_ID: 'op1', Photo: '', Note: 'woche 1' },
-      { Metric_ID: 'B_flat1', Week_Start: '2026-11-13', Date: '2026-11-14', Weight_Kg: 82, Supersedes_ID: '' }];
+      { Metric_ID: 'B_old1', Week_Start: '2026-11-06', Date: '', Weights_Json: '[80,null,81]', Days_Json: '{"2026-11-08":{"kcal":2900,"weight":81.5,"muscleMass":33.2,"steps":8000}}', Waist_cm: 84, Chest_cm: 98, Measure_Date: '2026-11-08', Supersedes_ID: '', Source: 'manual', Source_File_ID: '', Op_ID: 'op1', Photo: '', Note: 'woche 1' },
+      { ID: 'B_flat1', Date: '2026-11-14', Weight: 82 }];
     const p = ScreensCore.planBodyMigration(legacy);
     assert.strictEqual(p.legacy, 1);
     assert.strictEqual(p.days, 2); // 11-06 (weight 80 from the weights array), 11-08 (Days_Json wins: weight 81.5, kcal 2900)
     const r0 = p.appends[0];
-    assert.strictEqual(r0.Metric_ID, 'B_mig_B_old1_20261106');
+    assert.strictEqual(r0.ID, 'B_mig_B_old1_20261106');
     assert.strictEqual(r0.Date, '2026-11-06');
-    assert.strictEqual(r0.Weight_Kg, 80);
-    assert.strictEqual(r0.Supersedes_ID, 'B_old1');
+    assert.strictEqual(r0.Weight, 80);
     const r1 = p.appends[1];
     assert.strictEqual(r1.Date, '2026-11-08');
-    assert.strictEqual(r1.Weight_Kg, 81.5);
+    assert.strictEqual(r1.Weight, 81.5);
     assert.strictEqual(r1.Kcal, 2900);
-    assert.strictEqual(r1.Waist_cm, 84); // circumference lands on the measure-date row
-    assert.strictEqual(r1.Measure_Date, '2026-11-08');
+    assert.strictEqual(r1.Waist, 84); // circumference lands on the measure-date row
+    assert.strictEqual(r1.Chest, 98);
+    assert.strictEqual(r1.Muscle_Mass, 33.2);
+    assert.strictEqual(r1.Steps, 8000);
+    assert.strictEqual(r0.Note, 'woche 1'); assert.strictEqual(r1.Note, 'woche 1');
     const p2 = ScreensCore.planBodyMigration(legacy.concat(p.appends));
     assert.strictEqual(p2.appends.length, 0);
     assert.ok(p2.skipped >= 1);
@@ -953,20 +962,21 @@ const ctxPlan = { weekOf, nowIso: NOW };
     const w = ScreensCore.latestBodyWeeks(legacy.concat(p.appends));
     const wk = w.filter((x) => x.weekStart === '2026-11-06')[0];
     assert.deepStrictEqual(wk.weights, [80, null, 81.5, null, null, null, null]);
-    assert.strictEqual(wk.waist, 84);
+    assert.strictEqual(wk.waist, 84); assert.strictEqual(wk.chest, 98); assert.strictEqual(wk.note, 'woche 1');
+    assert.strictEqual(wk.days['2026-11-08'].muscleMass, 33.2); assert.strictEqual(wk.days['2026-11-08'].steps, 8000);
   });
 
   await test('planBodyMigration: legacy week rows with old-importer ids BM_yyyymmdd (id suffix) are NOT mistaken for flat day rows', () => {
     // the pre-flat importer wrote Metric_ID 'BM_' + yyyymmdd with weights in Weights_Json; the _\d{8}$ suffix must not skip them
     const legacy = [
       { Metric_ID: 'BM_20261106', Week_Start: '2026-11-06', Date: '2026-11-12', Weights_Json: '[{"d":"2026-11-06","kg":80},null,{"d":"2026-11-08","kg":81.5}]', Days_Json: '', Thigh_cm: 47, Supersedes_ID: '' },
-      { Metric_ID: 'BM_20261113', Week_Start: '2026-11-13', Date: '2026-11-14', Weight_Kg: 82, Supersedes_ID: '' }]; // already flat (new importer), no JSON
+      { ID: 'BM_20261113', Date: '2026-11-14', Weight: 82 }]; // already flat (new importer), no JSON
     const p = ScreensCore.planBodyMigration(legacy);
     assert.strictEqual(p.legacy, 1, 'BM_20261106 with Weights_Json counts as legacy');
     assert.strictEqual(p.days, 2);
-    assert.ok(p.appends.every((r) => r.Supersedes_ID === 'BM_20261106'));
-    assert.strictEqual(p.appends.filter((r) => r.Date === '2026-11-06')[0].Weight_Kg, 80);
-    assert.strictEqual(p.appends.filter((r) => r.Date === '2026-11-08')[0].Weight_Kg, 81.5);
+    assert.ok(p.appends.every((r) => /^B_mig_BM_20261106_/.test(r.ID)));
+    assert.strictEqual(p.appends.filter((r) => r.Date === '2026-11-06')[0].Weight, 80);
+    assert.strictEqual(p.appends.filter((r) => r.Date === '2026-11-08')[0].Weight, 81.5);
     const w = ScreensCore.latestBodyWeeks(legacy.concat(p.appends));
     const wk = w.filter((x) => x.weekStart === '2026-11-06')[0];
     assert.deepStrictEqual(wk.weights, [80, null, 81.5, null, null, null, null]);

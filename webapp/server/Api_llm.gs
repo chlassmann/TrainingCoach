@@ -1,16 +1,67 @@
 // MIG-40 Apps Script adapter of the LLM gateway (05 section 3). I/O ONLY: all logic is LlmCore (llm_core.js -> dist/LlmCore.gs).
 // Reuses Api.gs helpers (Api_ss_, Api_sheet_, Api_readTail_, Api_append_, Api_log_; one shared Apps Script global scope). All helpers start with ApiLlm_.
-// Secrets: Script properties LITELLM_BASE_URL and LITELLM_KEY (+ optional GEMINI_KEY, GEMINI_BASE_URL for ModelRouting.Provider = gemini) only. Neither the key nor any prompt/answer text goes to AppLog or LlmUsage.
-// Server-internal: no client-callable function here (agents arrive with MIG-41). Editor entries: llmLog (real proxy check), llmGeminiProbe (real Gemini check, books usage rows), llmBudgetLog.
+// Secrets: Script properties LITELLM_BASE_URL and LITELLM_KEY (+ optional GEMINI_KEY, GEMINI_BASE_URL for ModelRouting.Provider = gemini) only. Request headers and prompts are not logged; raw responses are logged only while llm_debug=TRUE.
+// Client endpoint: api_llmDebug (owner-only, returns raw responses only while llm_debug=TRUE). Editor entries: llmLog (real proxy check), llmGeminiProbe (real Gemini check, books usage rows), llmBudgetLog.
 // Config keys read (STRICT, no code defaults — a missing key throws CONFIG_MISSING via Api_configRequired_): llm_budget_eur, llm_warn_pct;
-// usd_eur (USD->EUR rate) stays optional (undefined allowed; without it the proxy cost header is ignored and the price table is used).
+// usd_eur (USD->EUR rate) stays optional (undefined allowed; without it the proxy cost header is ignored and the price table is used); llm_debug is optional and defaults to FALSE.
 var API_LLM_ROUTING_ROWS = 300;
 var API_LLM_USAGE_WINDOW_ROWS = 3000; // month-to-date window (~22 sessions/month x a few calls)
+var API_LLM_DEBUG_LOG_ROWS = 200;
+var API_LLM_DEBUG_BODY_MAX = 40000;
+var API_LLM_DEBUG_CONTEXT_MAX = 45000;
 
 /** Budget month 'yyyy-MM' of an instant in the SHEET timezone (same calendar as Review_Month / ApiJobs_todayIso_; no UTC month key). */
 function ApiLlm_monthKey_(ss, d) { return Utilities.formatDate(d, ss.getSpreadsheetTimeZone(), 'yyyy-MM'); }
 /** Month-of-instant function for LlmCore.monthSpend (usage rows carry UTC ISO timestamps). */
 function ApiLlm_monthOf_(ss) { return function (d) { return ApiLlm_monthKey_(ss, d); }; }
+
+function ApiLlm_debugEnabled_(ss) {
+  var t = Api_readTail_(Api_sheet_(ss, 'Config'), 200);
+  var ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value'), enabled = false;
+  t.rows.forEach(function (r) { if (ki >= 0 && vi >= 0 && String(r[ki]).trim() === 'llm_debug') enabled = Api_isTrue_(r[vi]); });
+  return enabled;
+}
+
+function ApiLlm_writeDebug_(evt) {
+  var now = new Date().toISOString();
+  var raw = String(evt.body || ''), body = raw.slice(0, API_LLM_DEBUG_BODY_MAX);
+  var status = Number(evt.status) || 0;
+  var ctx = {
+    kind: 'llm_response', version: 1, id: 'DBG_' + now + '_' + Math.floor(Math.random() * 1e6), ts: now,
+    task: String(evt.task || '').slice(0, 100), jobId: String(evt.jobId || '').slice(0, 100), opId: String(evt.opId || '').slice(0, 100), promptId: String(evt.promptId || '').slice(0, 100),
+    alias: String(evt.alias || '').slice(0, 200), model: String(evt.model || '').slice(0, 200), provider: String(evt.provider || '').slice(0, 50),
+    attempt: Number(evt.attempt) || 1, fallback: !!evt.fallback, status: status, latencyMs: Number(evt.latencyMs) || 0,
+    error: String(evt.error || '').slice(0, 50), errorMessage: String(evt.errorMessage || '').slice(0, 2000),
+    body: body, bodyChars: raw.length, bodyTruncated: raw.length > body.length
+  };
+  var serialized = JSON.stringify(ctx);
+  if (serialized.length > API_LLM_DEBUG_CONTEXT_MAX) {
+    var remove = serialized.length - API_LLM_DEBUG_CONTEXT_MAX + 100;
+    ctx.body = ctx.body.slice(0, Math.max(0, ctx.body.length - remove));
+    ctx.bodyTruncated = true;
+  }
+  var summary = 'LLM ' + ctx.task + ' · ' + ctx.model + ' · HTTP ' + (status || 'Netzwerk') + ' · ' + ctx.latencyMs + ' ms';
+  Api_log_(status >= 400 || status === 0 ? 'WARN' : 'INFO', 'llm_debug', summary, ctx);
+}
+
+function api_llmDebug() {
+  return guard(function () {
+    var ss = Api_ss_();
+    if (!ApiLlm_debugEnabled_(ss)) return { data: { enabled: false, entries: [] } };
+    var sh = ss.getSheetByName('AppLog');
+    if (!sh) return { data: { enabled: true, entries: [] } };
+    var t = Api_readTail_(sh, API_LLM_DEBUG_LOG_ROWS);
+    var fi = t.header.indexOf('Fn'), ci = t.header.indexOf('Context_Json'), entries = [];
+    t.rows.forEach(function (r) {
+      if (fi < 0 || ci < 0 || String(r[fi]) !== 'llm_debug') return;
+      try {
+        var ctx = JSON.parse(String(r[ci]));
+        if (ctx && ctx.kind === 'llm_response' && ctx.version === 1 && ctx.id) entries.push(ctx);
+      } catch {}
+    });
+    return { data: { enabled: true, entries: entries.slice(-20) } };
+  }, 'llmDebug');
+}
 
 /**
  * Gateway entry for server code. @param {{task:string, messages:Array, tools?:Array, schema?:{name:string, schema:object}, jobId?:string, opId?:string, promptId?:string, promptVersion?:number, sync?:boolean, maxTotalMs?:number}} req
@@ -47,8 +98,10 @@ function ApiLlm_run_(cfg, routing, spend, req, fetchFn) {
   var providers = {}; // ModelRouting.Provider = 'gemini' -> direct Gemini (native generateContent, GEMINI_BASE_URL must end in /v1beta); without GEMINI_KEY those rows are skipped
   var gemKey = String(props.getProperty('GEMINI_KEY') || '').trim();
   if (gemKey) providers.gemini = { baseUrl: ApiLlm_geminiBase_(props), key: gemKey };
+  var deps = { fetch: fetchFn || ApiLlm_fetch_, now: function () { return Date.now(); }, sleep: function (ms) { Utilities.sleep(ms); }, random: Math.random };
+  if (cfg.debug) deps.onResponse = ApiLlm_writeDebug_;
   return LlmCore.call(
-    { fetch: fetchFn || ApiLlm_fetch_, now: function () { return Date.now(); }, sleep: function (ms) { Utilities.sleep(ms); }, random: Math.random },
+    deps,
     { baseUrl: props.getProperty('LITELLM_BASE_URL'), key: props.getProperty('LITELLM_KEY'), providers: providers, usdEur: cfg.usdEur, routing: routing, budgetEur: cfg.budgetEur, spendEur: spend, warnPct: cfg.warnPct },
     req
   );
@@ -60,12 +113,12 @@ function ApiLlm_fetch_(url, f) {
     var r = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', headers: f.headers, payload: JSON.stringify(f.payload), muteHttpExceptions: true });
     return { status: r.getResponseCode(), headers: r.getAllHeaders(), body: r.getContentText() };
   } catch (e) {
-    return { status: 0, error: /timed? ?out|timeout/i.test(String(e)) ? 'timeout' : 'network' }; // message text only; never logged with the request
+    return { status: 0, error: /timed? ?out|timeout/i.test(String(e)) ? 'timeout' : 'network', message: String(e) };
   }
 }
 
 /**
- * @returns {{budgetEur:number, warnPct:number, usdEur:(number|undefined)}} Config tab (Key, Value).
+ * @returns {{budgetEur:number, warnPct:number, usdEur:(number|undefined), debug:boolean}} Config tab (Key, Value).
  * STRICT (MIG part 2/4): llm_budget_eur and llm_warn_pct are read via Api_configRequired_ — a missing key OR a non-numeric value
  * throws CONFIG_MISSING (no more default 30/80). usd_eur stays optional: absent/empty/non-numeric -> undefined.
  */
@@ -87,7 +140,7 @@ function ApiLlm_config_(ss) {
     return n;
   };
   var optNum = function (k) { var n = Number(String(m[k]).replace(',', '.')); return m[k] !== undefined && m[k] !== '' && isFinite(n) ? n : undefined; };
-  return { budgetEur: reqNum('llm_budget_eur'), warnPct: reqNum('llm_warn_pct'), usdEur: optNum('usd_eur') };
+  return { budgetEur: reqNum('llm_budget_eur'), warnPct: reqNum('llm_warn_pct'), usdEur: optNum('usd_eur'), debug: Api_isTrue_(m.llm_debug) };
 }
 
 function ApiLlm_usageRows_(ss) {

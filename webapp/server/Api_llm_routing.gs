@@ -42,11 +42,16 @@ function ApiLlmR_fetchModels_(provider) {
   if (!base) return { ok: false, code: 'NOT_CONFIGURED', msg: 'Keine Basis-URL für ' + pp.name + ' hinterlegt.' };
   var url = base.replace(/\/+$/, '') + '/models';
   var headers = pp.name === 'gemini' ? { 'x-goog-api-key': key } : { Authorization: 'Bearer ' + key };
-  var r;
-  try { r = UrlFetchApp.fetch(url, { method: 'get', headers: headers, muteHttpExceptions: true }); }
-  catch (e) { return { ok: false, code: 'NETWORK', msg: 'Abruf fehlgeschlagen (Netzwerk/Timeout).' }; }
-  if (r.getResponseCode() !== 200) return { ok: false, code: 'UPSTREAM', msg: pp.name + ' antwortet http ' + r.getResponseCode() + '.' };
-  var parsed = LlmCore.parseModelList(pp.name, r.getContentText());
+  var status = 0, body = '', error = '', errorMessage = '', t0 = Date.now();
+  try {
+    var r = UrlFetchApp.fetch(url, { method: 'get', headers: headers, muteHttpExceptions: true });
+    status = Number(r.getResponseCode()) || 0;
+    body = String(r.getContentText() || '');
+  } catch (e) { error = 'network'; errorMessage = String(e); }
+  if (ApiLlm_debugEnabled_(Api_ss_())) ApiLlm_writeDebug_({ task: 'MODEL_LIST', alias: pp.name, model: pp.name, provider: pp.name, attempt: 1, fallback: false, status: status, latencyMs: Date.now() - t0, body: body, error: error, errorMessage: errorMessage });
+  if (error) return { ok: false, code: 'NETWORK', msg: 'Abruf fehlgeschlagen (Netzwerk/Timeout).' };
+  if (status !== 200) return { ok: false, code: 'UPSTREAM', msg: pp.name + ' antwortet http ' + status + '.' };
+  var parsed = LlmCore.parseModelList(pp.name, body);
   if (!parsed.ok) return { ok: false, code: 'UPSTREAM', msg: 'Antwort von ' + pp.name + ' nicht lesbar.' };
   return { ok: true, models: parsed.models };
 }

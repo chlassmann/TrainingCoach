@@ -1323,12 +1323,12 @@ var TcScreens = (function () {
     }
 
     // ---- Körper ----
-    /** @returns {{weights:string[], waist:string, arm:string, thigh:string, kcal:string, protein:string, photo:boolean, note:string}} */
+    /** @returns {{weights:string[], waist:string, arm:string, thigh:string, kcal:string, protein:string, note:string}} */
     function blankForm() {
       var c = st.body && st.body.current;
       /** @param {any} v */ var s = function (v) { return v == null ? '' : String(v).replace('.', ','); };
-      if (c) return { weights: DAY_LABELS.map(function (_d, i) { return s((c.weights || [])[i]); }), waist: s(c.waist), arm: s(c.arm), thigh: s(c.thigh), kcal: s(c.kcal), protein: s(c.protein), photo: !!c.photo, note: c.note || '' };
-      return { weights: DAY_LABELS.map(function () { return ''; }), waist: '', arm: '', thigh: '', kcal: '', protein: '', photo: false, note: '' };
+      if (c) return { weights: DAY_LABELS.map(function (_d, i) { return s((c.weights || [])[i]); }), waist: s(c.waist), arm: s(c.arm), thigh: s(c.thigh), kcal: s(c.kcal), protein: s(c.protein), note: c.note || '' };
+      return { weights: DAY_LABELS.map(function () { return ''; }), waist: '', arm: '', thigh: '', kcal: '', protein: '', note: '' };
     }
     /** D178: per-day points of one day-key across all history weeks (iso -> value), sorted by day. @param {any[]} hist @param {string} key @returns {Array<{x:string,y:number}>} */
     function dayPoints(hist, key) {
@@ -1358,7 +1358,7 @@ var TcScreens = (function () {
       return [h('div', { style: 'margin:0 0 4px;font-weight:600;font-size:14px;' }, label), h('div', { style: 'margin:0 0 10px;' }, [svg])];
     }
     /** P13 + D178: weekly means as TcChart line (zoom 4 weeks / all, period anchored at the latest value) above the per-day/per-week
-     *  charts (Gewicht, Körperfett, Muskelmasse, Ernährung, Schlaf, Schritte, Körpermaße) and the list of weeks. @param {any[]} hist @returns {any[]} */
+     *  charts (Gewicht, Körperfett, Muskelmasse, Ernährung, Schritte, Körpermaße) and the list of weeks. @param {any[]} hist @returns {any[]} */
     function verlaufKids(hist) {
       /** @type {any[]} */ var kids = [];
       var C = /** @type {any} */ (globalThis).TcChart;
@@ -1407,21 +1407,18 @@ var TcScreens = (function () {
       kids.push(h('p', { style: 'margin:0 0 8px;font-weight:600;' }, 'Körperpaket der Woche ' + deDate(ws) + ' – ' + deDate(addDays(ws, 6))));
       if (st.bodyErr) kids.push(note(st.bodyErr, 'var(--bad)'));
       if (!st.body) kids.push(note('Noch keine gespeicherten Körperdaten geladen. Du kannst trotzdem eintragen, der Eintrag wird später gesendet.'));
-      if (st.body && st.body.current) kids.push(note('Für diese Woche gibt es schon ein Paket. Speichern ersetzt es (die alte Zeile bleibt als Korrektur-Historie).'));
+      if (st.body && st.body.current) kids.push(note('Für diese Woche gibt es schon ein Paket. Speichern aktualisiert die betroffenen Tageseinträge direkt (D191: eine Zeile pro Tag, kein Anhängen).'));
       /** @param {string} label @param {string} key @param {string} unit @param {number=} idx */
       var field = function (label, key, unit, idx) {
         var val = idx == null ? f[/** @type {'waist'} */ (key)] : f.weights[idx];
         return h('label', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 6px;min-height:48px;' }, [
           h('span', { style: 'min-width:110px;' }, label),
-          h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: val, 'aria-label': label + ' (' + unit + ')', style: 'flex:1;min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:6px 10px;border:1px solid var(--ln);border-radius:8px;',
+          h('input', { type: 'text', inputmode: key === 'note' ? 'text' : 'decimal', autocomplete: 'off', value: val, 'aria-label': label + ' (' + unit + ')', style: 'flex:1;min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:6px 10px;border:1px solid var(--ln);border-radius:8px;',
             oninput: function (/** @type {any} */ ev) { if (idx == null) /** @type {any} */ (f)[key] = ev.target.value; else f.weights[idx] = ev.target.value; st.confirm = null; st.msg = ''; st.formDirty = true; } }),
           h('span', { style: MUTED + 'min-width:32px;' }, unit)]);
       };
       kids.push(card('Morgengewichte', DAY_LABELS.map(function (dl, i) { return field(dl + ' ' + deDate(addDays(ws, i)).slice(0, 5), 'w', 'kg', i); })));
-      kids.push(card('Umfänge und Ernährung', [field('Taille', 'waist', 'cm'), field('Oberarm', 'arm', 'cm'), field('Oberschenkel', 'thigh', 'cm'), field('Ø kcal', 'kcal', 'kcal'), field('Ø Protein', 'protein', 'g'),
-        h('label', { style: 'display:flex;align-items:center;gap:10px;min-height:48px;' }, [
-          h('input', { type: 'checkbox', checked: f.photo, style: 'width:28px;height:28px;', onchange: function (/** @type {any} */ ev) { f.photo = !!ev.target.checked; st.formDirty = true; } }), 'Foto gemacht (monatlich)']),
-        field('Notiz', 'note', '')]));
+      kids.push(card('Umfänge und Ernährung', [field('Taille', 'waist', 'cm'), field('Oberarm', 'arm', 'cm'), field('Oberschenkel', 'thigh', 'cm'), field('Ø kcal', 'kcal', 'kcal'), field('Ø Protein', 'protein', 'g'), field('Notiz', 'note', '')]));
       var cur = st.body && st.body.current; // D120: values that only the screenshot import fills (the form above keeps the weekly package)
       if (cur) {
         var extra = [];
@@ -1455,12 +1452,12 @@ var TcScreens = (function () {
       if (chk.reasons.length && !confirmed) { st.confirm = chk.reasons; render(); return; }
       /** @param {any} v */ var n = function (v) { var x = num(v); return x === null || Number.isNaN(x) ? null : x; };
       var payload = { weekStart: weekStart(), date: today(), weights: chk.weights, waist: n(f.waist), arm: n(f.arm), thigh: n(f.thigh), kcalAvg: n(f.kcal), proteinAvg: n(f.protein),
-        photo: !!f.photo, note: f.note || '', source: 'manual', confirm: chk.reasons.length > 0 };
+        note: f.note || '', source: 'manual', confirm: chk.reasons.length > 0 };
       ctx.queue.enqueue('body_week', payload);
       // optimistic local copy so the form, Verlauf and "due" banner reflect the save immediately (the server answer replaces it on the next load)
       var mean = meanOf(chk.weights);
       var cur = { metricId: '', weekStart: weekStart(), weights: chk.weights, mean: mean, count: chk.weights.filter(function (/** @type {any} */ x) { return x !== null; }).length, waist: payload.waist, arm: payload.arm, thigh: payload.thigh,
-        kcal: payload.kcalAvg, protein: payload.proteinAvg, photo: payload.photo, note: payload.note };
+        kcal: payload.kcalAvg, protein: payload.proteinAvg, note: payload.note };
       var body = st.body || { current: null, prev: null, history: [] };
       body = Object.assign({}, body, { current: cur, history: [cur].concat((body.history || []).filter(function (/** @type {any} */ w) { return w.weekStart !== cur.weekStart; })).slice(0, 8) });
       st.body = body; ctx.lsSet(LS_BODY, JSON.stringify({ weekStart: weekStart(), data: body }));
@@ -1512,18 +1509,27 @@ var TcScreens = (function () {
           await new Promise(function (r) { setTimeout(r, 5000); });
           var r = await ctx.call('api_getJob', jobId);
           var job = r && r.ok && r.data && r.data.job;
-          if (!job) continue;
-          if (job.status === 'done') {
+          if (job && job.status === 'failed') {
             E.researchBusy = false;
-            E.msg = 'Recherche fertig — das Ergebnis erscheint als Vorschlag in der Woche.' + llmLine(job.llm);
-            render(); return;
-          }
-          if (job.status === 'failed') {
-            E.researchBusy = false;
+            // job.error kommt bereits als deutscher Satz aus der Server-View (ReviewCore.jobView -> ResearchCore.jobReason), nie als Rohcode
             E.msg = 'Recherche fehlgeschlagen: ' + (job.error || 'unbekannter Fehler') + llmLine(job.llm);
             render(); return;
           }
-          E.msg = 'Recherche läuft … (Job ' + jobId + ', Versuch ' + (job.attempts || 0) + ' von 3)'; render();
+          if (job && job.status === 'done') {
+            // start job done = only that the question jobs were enqueued (research_core.startStep); the report proposal is the real end signal (PR-73 review)
+            var pr = await ctx.call('api_listProposals');
+            var items = (pr && pr.ok && pr.data && pr.data.items) || [];
+            var rep = null;
+            for (var ii = 0; ii < items.length; ii++) { if (items[ii] && items[ii].readOnly && String(items[ii].summary || '').indexOf(runId) >= 0) { rep = items[ii]; break; } }
+            if (rep) {
+              E.researchBusy = false;
+              E.msg = 'Recherche fertig — das Ergebnis erscheint als Vorschlag in der Woche.' + llmLine(job.llm);
+              render(); return;
+            }
+            E.msg = 'Recherche läuft … (Fragen werden ausgewertet, Bericht folgt als Vorschlag)'; render(); continue;
+          }
+          if (!job) continue;
+          E.msg = 'Recherche läuft … (Job ' + jobId + ', Versuch ' + (job.attempts || 0) + ' von ' + (job.maxAttempts || 3) + ')'; render();
         }
         E.researchBusy = false;
         E.msg = 'Recherche läuft noch — das Ergebnis erscheint als Vorschlag in der Woche (der Zeit-Trigger führt sie auch ohne diese Seite zu Ende).';
@@ -1699,6 +1705,7 @@ var TcScreens = (function () {
           E.cfg = E.cfg || {};
           var old = E.cfg[key] || {};
           E.cfg[key] = { value: String(env.data.value), rev: env.data.rev, type: old.type || '', description: old.description || '' };
+          if (key === 'llm_debug') { var dbg = /** @type {any} */ (globalThis).TcDebug; if (dbg && dbg.refresh) dbg.refresh(); }
           delete E.draft[key];
           E.msg = 'Gespeichert.';
         } else if (env && env.err && env.err.code === 'STALE_REV') {
@@ -1796,6 +1803,7 @@ var TcScreens = (function () {
       ]));
       if (E.msg) trig.push(note(E.msg, /geändert|fehlgeschlagen|Verbindung/.test(E.msg) ? 'var(--bad)' : 'var(--ok)'));
       trig.push(note('KI-Modelle pro Funktion, API-Schlüssel und Preise verwaltest du in der Karte „LLM: Anbieter & Modell-Routing“ darunter.'));
+      trig.push(note('LLM-Debug speichert echte API-Antworten im AppLog und zeigt sie als Pop-up. Antworten können Trainings- und Gesundheitsdaten enthalten; Debug nur kurz aktivieren.'));
       kids.push(card('Trigger', trig));
       kids.push(renderLlmCard()); // E-8b: Anbieter-Schlüssel + ModelRouting-Editor
 

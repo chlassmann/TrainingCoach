@@ -17,7 +17,7 @@ Vorher: **alle** `webapp/dist/*.gs` zusammen hochladen (`npm run build` in `weba
 
 ## 3. Bericht wartet und nennt den Grund
 8. Bei einer laufenden Frage (Fall 1, während `Status = queued`/`running`) darf **kein** `report`-Vorschlag entstehen. Stattdessen im Tab `Jobs` eine Kette `res-<RunID>-done`, `res-<RunID>-done-w2`, `res-<RunID>-done-w3` … (je `done`, ohne `Proposals`-Zeile). Erwartung: Der Bericht entsteht erst, wenn die Frage `done` oder `failed` ist.
-9. Nach einem Lauf mit endgültig gescheiterter Frage: im Wochen-Review steht jetzt der Grund, z. B. „1 von 1 Fragen sind nicht abgeschlossen (RQ_volume_01 – Zeitbudget des Laufs überschritten): Suchfenster bleibt unverändert, Lauf später wiederholen.“ Keine internen Kürzel (`TIME_BUDGET`, `SCHEMA_FAIL`) im Text.
+9. Nach einem Lauf mit endgültig gescheiterter Frage: im Wochen-Review steht jetzt der Grund, z. B. „1 von 1 Fragen sind nicht abgeschlossen (RQ_volume_01 – Zeitbudget des Laufs überschritten): Suchfenster bleibt unverändert, endgültig fehlgeschlagen — bitte manuell neu starten." Bei noch laufenden Fragen (queued/running) darf dagegen "die restlichen Teile laufen automatisch weiter" stehen. Keine internen Kürzel im Text — weder im Report noch im Job-Polling (api_getJob).
 10. Gleicher Lauf ohne ausgewertete Frage: die erste Zeile lautet „Evidenz-Review …: keine Frage ausgewertet, kein Ergebnis.“ und **nicht** mehr „keine Änderung nötig“.
 11. `Cycle Last_Evidence_Review` bleibt in allen Fällen 8–10 unverändert; nur ein vollständiger, ungedeckelter Lauf setzt es.
 
