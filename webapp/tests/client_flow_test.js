@@ -133,13 +133,13 @@ test('gymOptions: last used first, then planned gym, then history gyms; no dupli
   assert.deepStrictEqual(L.gymOptions({ session: { gymId: 'bad id!' }, last: {} }, 'x y').map((o) => o.id), []);
   assert.strictEqual(L.gymLabel('GYM_sheraton'), 'Sheraton');
 });
-test('dayCap/budgetOptions: Mo-Fr 60, Sa/So 75 from params; chips never exceed the cap', () => {
+test('dayCap/budgetOptions: dayCap still Mo-Fr 60 / Sa-So 75 from params (plan default); the duration chips are freely selectable 30-90 on every day', () => {
   assert.strictEqual(L.dayCap(BOOT, '2026-11-10'), 60); assert.strictEqual(L.dayCap(BOOT, '2026-11-14'), 75); assert.strictEqual(L.dayCap(BOOT, '2026-11-15'), 75);
   assert.strictEqual(L.dayCap(null, '2026-11-10'), 0); assert.strictEqual(L.dayCap(null, '2026-11-14'), 0); // no params -> 0, no hard-coded 60/75
-  assert.deepStrictEqual(L.budgetOptions(null, '2026-11-10'), []); // fail-closed: no chips without RuleParams
-  assert.deepStrictEqual(L.budgetOptions(BOOT, '2026-11-10'), [30, 45, 60]);
-  assert.deepStrictEqual(L.budgetOptions(BOOT, '2026-11-14'), [30, 45, 60, 75]);
-  assert.deepStrictEqual(L.budgetOptions({ params: { 'time.cap.weekday': 50 } }, '2026-11-10'), [30, 45, 50]);
+  assert.deepStrictEqual(L.budgetOptions(BOOT, '2026-11-10'), [30, 45, 60, 75, 90]); // weekday: full 30-90 range, cap not applied
+  assert.deepStrictEqual(L.budgetOptions(BOOT, '2026-11-14'), [30, 45, 60, 75, 90]);
+  assert.deepStrictEqual(L.budgetOptions(null, '2026-11-10'), [30, 45, 60, 75, 90]);
+  assert.deepStrictEqual(L.budgetOptions({ params: { 'time.cap.weekday': 50 } }, '2026-11-10'), [30, 45, 60, 75, 90]);
 });
 test('missingOf lists the open answers', () => {
   assert.deepStrictEqual(L.missingOf({ gym: null, bud: null }), ['Gym', 'Zeit']);
@@ -192,13 +192,13 @@ test('step 1: Los stays disabled until readiness, gym and time are chosen; the h
   w.flow.setBud(45); assert.ok(!('disabled' in los().attrs), 'enabled once everything is answered');
   assert.strictEqual(los().attrs.class, 'primary');
 });
-test('step 1 view: gym and time chips are buttons with aria-pressed that follow the answers; "Anderes Gym" is offered; chips stop at the day cap', () => {
+test('step 1 view: gym and time chips are buttons with aria-pressed that follow the answers; "Anderes Gym" is offered; duration chips are freely selectable 30-90', () => {
   const w = wire(); w.flow.start();
   const labels = () => buttons(w.sroot).map(textOf);
   const gymSel = () => selects(w.sroot).find((x) => x.attrs['aria-label'] === 'Gym'); assert.ok(gymSel(), 'gym is a dropdown');
   assert.ok(gymSel().children.map(textOf).includes('Anderes Gym'), gymSel().children.map(textOf).join('|'));
   assert.ok(!labels().includes('Anderes Gym'), 'no gym chips any more');
-  assert.ok(labels().includes('45 Min') && labels().includes('60 Min') && !labels().includes('75 Min'), 'Tuesday: chips up to 60');
+  assert.ok(labels().includes('30 Min') && labels().includes('45 Min') && labels().includes('60 Min') && labels().includes('75 Min') && labels().includes('90 Min'), 'Tuesday: full 30-90 range, day cap not applied');
   assert.strictEqual(buttons(w.sroot).filter((b) => b.attrs['aria-pressed'] === 'true').length, 0, 'nothing selected before answering');
   tap(w.sroot, '45 Min');
   assert.strictEqual(w.flow.answers().bud, 45);
@@ -515,46 +515,13 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     assert.ok(textOf(st2).includes('Gerade nicht verfügbar, später erneut'), 'error in the status field: ' + textOf(st2));
     assert.ok(String(st2.className).includes('err'), 'error styled in the status field');
   }]);
-  queue.push(['D178: Heute/Tag shows the Health-Sync card (14 day checkboxes, last 3 preselected); Synchronisieren sends api_healthSyncDays with exactly the selected days and shows the result; the card hides on other tabs', async () => {
-    /** @param {string} fn @param {any[]} a */ const syncEnv = (fn, a) => fn === 'api_healthSyncDays'
-      ? { ok: true, data: { requested: a[0].length, found: 2, files: 3, ops: 1, results: [{ opId: 'o1', status: 'ok' }], skippedFolders: [] } }
-      : { ok: true, data: { ok: true, plan: Object.assign({}, PLAN, { gymId: 'GYM_a', timeBudgetMin: 60 }), gymId: 'GYM_a', timeBudgetMin: 60, estMin: 50, warnings: [], proposals: [], weekAfter: {} } };
-    const w = wire({ nlEnv: syncEnv }); w.flow.start(); await tick();
-    const syncRoot = () => w.doc.getElementById('sync-root');
-    assert.strictEqual(syncRoot().hidden, false, 'sync card visible on Heute');
-    assert.ok(textOf(syncRoot()).includes('Health-Sync'), 'card title rendered');
-    const boxes = () => findAllSync(syncRoot());
-    /** @param {any} n @param {any[]} [out] */ function findAllSync(n, out = []) { if (n.attrs && n.attrs.type === 'checkbox') out.push(n); (n.children || []).forEach((/** @type {any} */ c) => findAllSync(c, out)); return out; }
-    const cbs = boxes();
-    assert.strictEqual(cbs.length, 14, '14 selectable days');
-    assert.strictEqual(cbs.filter((c) => 'checked' in c.attrs).length, 3, 'last 3 days preselected');
-    assert.ok(cbs.some((c) => c.attrs['aria-label'] === 'Tag 10.11. synchronisieren'), 'today selectable');
-    const runBtn = () => buttons(syncRoot()).find((b) => textOf(b).includes('Synchronisieren'));
-    assert.ok(textOf(runBtn()).includes('(3 Tage)'), 'button shows the selection count: ' + textOf(runBtn()));
-    runBtn().listeners.click[0](); await tick();
-    const syncCall = w.calls.find((c) => c.fn === 'api_healthSyncDays');
-    assert.ok(syncCall, 'api_healthSyncDays called');
-    assert.deepStrictEqual(syncCall.p, ['2026-11-08', '2026-11-09', '2026-11-10'], 'exactly the preselected days, oldest first');
-    assert.ok(textOf(syncRoot()).includes('2 von 3 Tagen mit Daten synchronisiert'), 'result message shown: ' + textOf(syncRoot()));
-    // deselect today -> button count drops, next sync sends only the remaining days
-    const cb = cbs.find((c) => c.attrs['aria-label'] === 'Tag 10.11. synchronisieren');
-    cb.listeners.change[0]({ target: { checked: false } });
-    assert.ok(textOf(runBtn()).includes('(2 Tage)'), 'deselection reflected');
-    runBtn().listeners.click[0](); await tick();
-    assert.deepStrictEqual(w.calls.filter((c) => c.fn === 'api_healthSyncDays').pop().p, ['2026-11-08', '2026-11-09']);
-    // selection persists in localStorage
-    assert.ok(JSON.parse(w.store.get('tc.flow.syncdays.v1')).sel['2026-11-08'], 'selection persisted');
-    // hidden on other tabs
-    w.flow.go('woche'); await tick();
-    assert.strictEqual(syncRoot().hidden, true, 'sync card hidden outside Heute');
+  queue.push(['Körperdaten-Sync auf der Tag-Seite entfernt: kein #sync-root, keine Health-Sync-Karte, kein api_healthSyncDays-Aufruf aus dem Heute-Tab', async () => {
+    const w = wire({ nlEnv: () => ({ ok: true, data: { ok: true, plan: Object.assign({}, PLAN, { gymId: 'GYM_a', timeBudgetMin: 60 }), gymId: 'GYM_a', timeBudgetMin: 60, estMin: 50, warnings: [], proposals: [], weekAfter: {} } }) });
+    w.flow.start(); await tick();
+    assert.ok(!w.flow.__test || !w.flow.__test.syncRun, 'sync card removed from the flow module (__test has no syncRun)');
+    assert.ok(!textOf(w.doc.getElementById('tab-heute')).includes('Health-Sync'), 'no Health-Sync card on the Tag page');
     w.flow.go('heute'); await tick();
-    assert.strictEqual(syncRoot().hidden, false, 'visible again on Heute');
-    // error path: server error is shown inline, no throw
-    const w2 = wire({ nlEnv: (/** @type {string} */ fn, /** @type {any[]} */ a) => fn === 'api_healthSyncDays' ? { ok: false, err: { code: 'VALIDATION', msg: 'Keine gültigen Tage ausgewählt (JJJJ-MM-TT).' } } : syncEnv(fn, a) });
-    w2.flow.start(); await tick();
-    const b2 = buttons(w2.doc.getElementById('sync-root')).find((b) => textOf(b).includes('Synchronisieren'));
-    b2.listeners.click[0](); await tick();
-    assert.ok(textOf(w2.doc.getElementById('sync-root')).includes('Keine gültigen Tage'), 'server error shown inline');
+    assert.ok(!w.calls.some((/** @type {any} */ c) => c.fn === 'api_healthSyncDays'), 'no health-sync call from the day page');
   }]);
   for (const [name, fn] of queue) { try { await fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); } }
   delete /** @type {any} */ (globalThis).Rules; delete /** @type {any} */ (globalThis).document;

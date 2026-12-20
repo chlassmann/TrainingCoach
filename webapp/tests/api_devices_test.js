@@ -389,5 +389,42 @@ test('api_deviceContext: own link at the session gym -> deviceLast is gym-only (
   assert.deepStrictEqual(dl.sharedGyms, [], 'no shared gyms reported');
 });
 
+
+test('api_linkDevices (batch): links several devices to one gym in ONE lock; per-device results, ChangeLog per device, idempotent re-run', () => {
+  const h = harness();
+  const env = h.run('api_linkDevices("GYM_elz", ["EQ_gym80_sygnum_3001", "EQ_gym80_sygnum_3002", "EQ_technogym_chest_press"])');
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  assert.deepStrictEqual([env.data.requested, env.data.saved], [3, 3]);
+  assert.strictEqual(env.data.results.length, 3);
+  assert.ok(env.data.results.every((/** @type {any} */ r) => r.ok && r.loadShare === 'own' && r.present === 'yes'));
+  const links = h.rows('GymEquipment');
+  assert.strictEqual(links.length, 4, '3 new rows + the seeded generic row');
+  assert.strictEqual(h.rows('ChangeLog').length, 3, 'one ChangeLog row per device');
+  assert.strictEqual(h.state.locks, 1, 'ONE lock section for the whole batch');
+  assert.strictEqual(h.state.bumps, 1);
+  // idempotent: same batch again -> duplicates, no new rows, no new ChangeLog rows
+  const again = h.run('api_linkDevices("GYM_elz", ["EQ_gym80_sygnum_3001", "EQ_gym80_sygnum_3002", "EQ_technogym_chest_press"])');
+  assert.strictEqual(again.ok, true);
+  assert.ok(again.data.results.every((/** @type {any} */ r) => r.duplicate === true));
+  assert.strictEqual(again.data.saved, 0);
+  assert.strictEqual(h.rows('GymEquipment').length, 4);
+  assert.strictEqual(h.rows('ChangeLog').length, 3);
+});
+
+test('api_linkDevices (batch): validation — bad gym id, empty list, >50 devices, unknown equipment in the list -> VALIDATION/ per-device error, nothing written', () => {
+  const h = harness();
+  assert.strictEqual(h.run('api_linkDevices("", ["EQ_gym80_sygnum_3001"])').err.code, 'VALIDATION');
+  assert.strictEqual(h.run('api_linkDevices("GYM_elz", [])').err.code, 'VALIDATION');
+  assert.strictEqual(h.run('api_linkDevices("GYM_elz", new Array(51).fill("EQ_gym80_sygnum_3001"))').err.code, 'VALIDATION');
+  assert.strictEqual(h.run('api_linkDevices("GYM_elz", ["-formula"])').err.code, 'VALIDATION');
+  const mixed = h.run('api_linkDevices("GYM_elz", ["EQ_gym80_sygnum_3001", "EQ_unknown"])');
+  assert.strictEqual(mixed.ok, true, JSON.stringify(mixed));
+  assert.strictEqual(mixed.data.saved, 1, 'valid device saved');
+  assert.strictEqual(mixed.data.results[1].ok, false);
+  assert.strictEqual(mixed.data.results[1].err.code, 'VALIDATION');
+  assert.strictEqual(h.rows('GymEquipment').length, 2, 'only the valid device written');
+  assert.strictEqual(h.rows('ChangeLog').length, 1);
+});
+
 if (failed) { console.error(failed + ' test(s) failed'); process.exit(1); }
 console.log('api_devices_test: ok');

@@ -3,7 +3,7 @@
 // Shares the Apps Script global scope with Api.gs / Api_llm.gs / Api_jobs.gs / Api_settings.gs. All helpers start with ApiLlmR_.
 
 var API_LLMR_MODEL_CACHE_S = 600; // 10 min
-var API_LLMR_KNOWN_TASKS = ['AG-01', 'AG-02', 'AG-03', 'AG-04', 'AG-05-screen', 'AG-05-synth', 'AG-06', 'AG-08', 'AG-09', 'AG-10', 'AG-11', 'AG-12'];
+var API_LLMR_KNOWN_TASKS = ['AG-01', 'AG-02', 'AG-03', 'AG-04', 'AG-05-screen', 'AG-05-synth', 'AG-06', 'AG-06-embed', 'AG-06-pick', 'AG-07', 'AG-08', 'AG-09', 'AG-10', 'AG-11', 'AG-12'];
 /** German function name per Task_Key (docs/webapp/04-agents.md B.2 + E-2.2 AG-10): the editor shows these instead of the tech ids. */
 var API_LLMR_TASK_LABELS = {
   'AG-01': 'Chat-Assistent',
@@ -13,6 +13,9 @@ var API_LLMR_TASK_LABELS = {
   'AG-05-screen': 'Recherche – Screening',
   'AG-05-synth': 'Recherche – Synthese',
   'AG-06': 'Übungs-Zuordnung',
+  'AG-06-embed': 'Übungs-Zuordnung – Ähnlichkeit berechnen (Embedding)',
+  'AG-06-pick': 'Übungs-Zuordnung – besten Treffer wählen',
+  'AG-07': 'Datenqualität – Auffälligkeiten erklären',
   'AG-08': 'Log-Eingabe parsen',
   'AG-09': 'Screenshot auslesen',
   'AG-10': 'Anweisung (NL)',

@@ -117,5 +117,17 @@ test('api_saveRouting: replaces the task rows in place, ChangeLog written; rejec
   assert.strictEqual(h.run('api_saveRouting("op-test12348", "AG-02", [{order:1, alias:"reviewer", active:false, priceIn:"1", priceOut:"2"}])').err.code, 'VALIDATION', 'at least one active row (D29)');
 });
 
+
+test('api_getRouting: speaking German labels for every routing task incl. AG-06-pick / AG-06-embed / AG-07 (no raw tech ids like "pick" shown)', () => {
+  const h = harness();
+  const env = h.run('api_getRouting()');
+  assert.strictEqual(env.ok, true);
+  const labels = env.data.taskLabels;
+  assert.ok(labels['AG-06-pick'] && labels['AG-06-pick'].indexOf('AG-06') < 0 && /wählen|Vorschlag|Treffer/i.test(labels['AG-06-pick']), 'AG-06-pick has a speaking name: ' + labels['AG-06-pick']);
+  assert.ok(labels['AG-06-embed'] && /Embedding|Ähnlichkeit/i.test(labels['AG-06-embed']), 'AG-06-embed labeled: ' + labels['AG-06-embed']);
+  assert.ok(labels['AG-07'] && labels['AG-07'].indexOf('AG-07') < 0, 'AG-07 labeled: ' + labels['AG-07']);
+  assert.ok(env.data.knownTasks.indexOf('AG-06-pick') >= 0 && env.data.knownTasks.indexOf('AG-06-embed') >= 0 && env.data.knownTasks.indexOf('AG-07') >= 0, 'sub-tasks are known tasks');
+});
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');
