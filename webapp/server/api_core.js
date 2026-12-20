@@ -86,6 +86,8 @@ var ApiCore = (function () {
   var intIn = function (v, lo, hi) { var n = typeof v === 'number' ? v : (typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : NaN); return Number.isInteger(n) && n >= lo && n <= hi ? n : null; };
   /** @param {any} v */
   var idOk = function (v) { return typeof v === 'string' && /^[A-Za-z0-9_:.][A-Za-z0-9_:.-]{0,63}$/.test(v); }; // no leading - (formula char in CSV/Excel exports, P21)
+  /** Equipment_IDs come from the imported EquipmentCatalog and never change (D137); gym80 slugs reach 89 chars, so they get a higher cap than idOk (which serves prefixed Job_ID/Op_ID). Same char rule (P21). @param {any} v */
+  var eqIdOk = function (v) { return typeof v === 'string' && /^[A-Za-z0-9_:.][A-Za-z0-9_:.-]{0,127}$/.test(v); };
 
   /**
    * @typedef {{params:Record<string,number>, rules:{parseWeight:Function, applyReadiness?:Function, weekOf?:Function}, assistedIds?:Record<string,boolean>}} Schema
@@ -186,7 +188,7 @@ var ApiCore = (function () {
     var role = pl.role == null ? 'work' : pl.role;
     if (ROLES.indexOf(role) < 0) return bad('VALIDATION', 'Rolle ungültig.');
     var eqId = pl.equipmentId == null ? '' : String(pl.equipmentId).trim(); // E-9 (D137): Sets.Equipment_ID, nullable, never inferred server-side
-    if (eqId !== '' && !idOk(eqId)) return bad('VALIDATION', 'equipmentId ungültig.');
+    if (eqId !== '' && !eqIdOk(eqId)) return bad('VALIDATION', 'equipmentId ungültig.');
     /** @type {Record<string, any>} */ var p = { sessionId: pl.sessionId, slotId: pl.slotId, date: pl.date, setNo: setNo, exerciseId: exId, exerciseTyped: typed || exId, role: role, equipmentId: eqId,
       exerciseOrder: pl.exerciseOrder == null || pl.exerciseOrder === '' ? '' : intIn(pl.exerciseOrder, 0, 99),
       supersetGroup: safeText(pl.supersetGroup, CAP_ID), round: pl.round == null || pl.round === '' ? '' : intIn(pl.round, 1, 50),
