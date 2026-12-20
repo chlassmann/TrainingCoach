@@ -1407,7 +1407,7 @@ var TcScreens = (function () {
       kids.push(h('p', { style: 'margin:0 0 8px;font-weight:600;' }, 'Körperpaket der Woche ' + deDate(ws) + ' – ' + deDate(addDays(ws, 6))));
       if (st.bodyErr) kids.push(note(st.bodyErr, 'var(--bad)'));
       if (!st.body) kids.push(note('Noch keine gespeicherten Körperdaten geladen. Du kannst trotzdem eintragen, der Eintrag wird später gesendet.'));
-      if (st.body && st.body.current) kids.push(note('Für diese Woche gibt es schon ein Paket. Speichern ersetzt es (die alte Zeile bleibt als Korrektur-Historie).'));
+      if (st.body && st.body.current) kids.push(note('Für diese Woche gibt es schon ein Paket. Speichern aktualisiert die betroffenen Tageseinträge direkt (D191: eine Zeile pro Tag, kein Anhängen).'));
       /** @param {string} label @param {string} key @param {string} unit @param {number=} idx */
       var field = function (label, key, unit, idx) {
         var val = idx == null ? f[/** @type {'waist'} */ (key)] : f.weights[idx];

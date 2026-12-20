@@ -207,11 +207,23 @@ var ScreensCore = (function () {
       });
       if (Object.keys(d).length) days[iso] = d; else delete days[iso];
     });
-    var m = { waist: cur ? n1(cur.waist) : null, chest: cur ? n1(cur.chest) : null, arm: cur ? n1(cur.arm) : null, thigh: cur ? n1(cur.thigh) : null, date: cur && cur.measureDate ? String(cur.measureDate) : '' };
+    // D191: circumferences are DAY-level values. A week aggregate from cur is never carried into the next save
+    // (it would be projected onto the first day row and overwrite the measure-date value); the payload's measure
+    // lands on the day row of its measure date only.
+    var m = { waist: null, chest: null, arm: null, thigh: null, date: '' };
     if (p.measure) {
-      var touched = false;
-      MEASURE_KEYS.forEach(function (k) { if (Object.prototype.hasOwnProperty.call(p.measure, k)) { /** @type {any} */ (m)[k] = p.measure[k]; touched = true; } });
-      if (touched && p.measure.date) m.date = p.measure.date;
+      var mdate = p.measure.date ? String(p.measure.date) : '';
+      m.date = mdate;
+      if (mdate) {
+        var md = Object.assign({}, days[mdate] || {});
+        MEASURE_KEYS.forEach(function (k) {
+          if (!Object.prototype.hasOwnProperty.call(p.measure, k)) return;
+          var mv = p.measure[k];
+          if (mv === null) delete md[k]; else md[k] = mv;
+          changed.push([mdate, k]);
+        });
+        if (Object.keys(md).length) days[mdate] = md;
+      }
     }
     return { days: days, measure: m, changed: changed };
   }
@@ -389,8 +401,10 @@ var ScreensCore = (function () {
       Object.keys(DAY_COL).forEach(function (k) { row[DAY_COL[k]] = d[k] != null ? cell(d[k]) : ''; });
       return row;
     });
-    // week-level measurements land on the row of their measure date (or the first day row)
-    if (measure) {
+    // D191: per-day payloads carry their circumferences inside `days` (mergeBody put them on the measure-date row),
+    // so no week-level projection onto rows[0] happens. Only a stale legacy weights[] op still writes the week
+    // measure onto its measure-date row (or the first day row) - legacy is a full replace by contract.
+    if (p.legacy && measure) {
       var mi = (measure.date && rows.filter(function (r) { return r.Date === measure.date; })[0]) || rows[0];
       if (mi) MEASURE_KEYS.forEach(function (k) { var mv = (/** @type {any} */ (measure))[k]; if (mv !== null && mv !== undefined) mi[DAY_COL[k]] = cell(mv); }); // never clear a day-level value with an absent week measure
     }
@@ -401,7 +415,7 @@ var ScreensCore = (function () {
     var deltaPct = mean !== null && prevMean != null && prevMean > 0 ? Math.round(((mean - prevMean) / prevMean) * 10000) / 100 : null;
     var verdict = mean === null ? 'insufficient_data' : (deltaPct === null ? 'no_previous_week' : 'ok');
     var merged = { metricId: id, weekStart: p.weekStart, weights: weights, mean: mean, count: weights.filter(function (x) { return x !== null; }).length, days: sortedDays,
-      waist: measure.waist, chest: measure.chest, arm: measure.arm, thigh: measure.thigh, measureDate: measure.date,
+      waist: lastOf(weekSeries(days, p.weekStart, 'waist')), chest: lastOf(weekSeries(days, p.weekStart, 'chest')), arm: lastOf(weekSeries(days, p.weekStart, 'arm')), thigh: lastOf(weekSeries(days, p.weekStart, 'thigh')), measureDate: measure && measure.date ? String(measure.date) : '',
       kcal: meanOf(weekSeries(days, p.weekStart, 'kcal'), 0), protein: meanOf(weekSeries(days, p.weekStart, 'protein'), 0),
       carbs: meanOf(weekSeries(days, p.weekStart, 'carbs'), 0), fat: meanOf(weekSeries(days, p.weekStart, 'fat'), 0), bodyFat: meanOf(weekSeries(days, p.weekStart, 'bodyFat'), 1),
       note: note, dayIds: newDayIds };
@@ -421,6 +435,7 @@ var ScreensCore = (function () {
   function latestBodyWeeks(rows) {
     /** @type {Record<string, any>} */ var byWeek = {};
     rows.forEach(function (r) {
+      if (String(r.Days_Json || '') !== '' || String(r.Weights_Json || '') !== '') return; // D191: legacy JSON week rows stay in the sheet but are excluded from every reader
       var iso = String(r.Date || '');
       if (!isIso(iso)) return;
       var ws0 = weekOfIso(iso);
@@ -429,7 +444,9 @@ var ScreensCore = (function () {
       w.metricId = String(r.ID || ''); // last row of the week
       w.dayIds[iso] = String(r.ID || '');
       w.days[iso] = readDayRow(r); // last row per date wins
-      w.note = String(r.Note || ''); // the week note is repeated on every day row; the last row wins, including an explicit clear
+      var nt = String(r.Note || '');
+      if (nt !== '') w.note = nt; // D191: last NON-EMPTY week note wins; an explicit clear empties every day row of the week, so it still reads back as ''
+      if (MEASURE_KEYS.some(function (mk) { return typeof w.days[iso][mk] === 'number'; })) w.measureDate = iso; // measure date = the last day row carrying a circumference
     });
     return Object.keys(byWeek).sort().reverse().map(function (k) {
       var w = byWeek[k];
@@ -495,29 +512,61 @@ var ScreensCore = (function () {
 
   /**
    * Plans the one-time BodyMetrics migration: legacy JSON week rows -> flat per-day rows with deterministic ids.
-   * Pure; idempotent (existing target ids and already-superseded legacy rows are skipped).
-   * @param {any[]} rows all BodyMetrics rows (objects by header, sheet order) @returns {{appends:any[], legacy:number, days:number, skipped:number, report:string[]}}
+   * Pure; idempotent. D191: the migration also DEACTIVATES what it replaces so upsert keys stay unique and no stale
+   * row is read anymore: every migrated legacy row and every superseded duplicate day row gets its Date cleared
+   * (readers skip rows without a valid Date). `deactivate` holds the 0-based row indices (into `rows`) to clear.
+   * @param {any[]} rows all BodyMetrics rows (objects by header, sheet order)
+   * @returns {{appends:any[], deactivate:number[], legacy:number, deactivated:number, deduped:number, days:number, skipped:number, report:string[]}}
    */
   function planBodyMigration(rows) {
     /** @type {Record<string, boolean>} */ var existing = {};
-    /** @type {Record<string, boolean>} */ var sup = {};
-    rows.forEach(function (r) { existing[String(r.Metric_ID || r.ID || '')] = true; if (r.Supersedes_ID) sup[String(r.Supersedes_ID)] = true; });
+    rows.forEach(function (r) { existing[String(r.Metric_ID || r.ID || '')] = true; });
     /** @type {any[]} */ var appends = [];
-    var legacy = 0, days = 0, skipped = 0;
-    rows.forEach(function (r) {
+    /** @type {number[]} */ var deactivate = [];
+    var legacy = 0, deactivated = 0, deduped = 0, days = 0, skipped = 0;
+    rows.forEach(function (r, idx) {
       var hasJson = String(r.Days_Json || '') !== '' || String(r.Weights_Json || '') !== '';
       if (!hasJson) return; // flat per-day rows carry no JSON columns; a row WITH Days_Json/Weights_Json is a legacy week row even when its id ends in _yyyymmdd (the old importer used BM_yyyymmdd)
-      var rid = String(r.Metric_ID || r.ID || '');
-      if (sup[rid]) { skipped++; return; } // a previous run already superseded this row
       legacy++;
+      if (isIso(String(r.Date || ''))) { deactivate.push(idx); deactivated++; } // deactivated atomically with the append (Date cleared -> invisible to every reader)
+      else skipped++; // legacy row without a valid Date is already invisible to the readers (week was in Week_Start)
       legacyRowToDayRows(r).forEach(function (dr) {
         if (existing[dr.ID]) { skipped++; return; }
         existing[dr.ID] = true;
         appends.push(dr); days++;
       });
     });
-    return { appends: appends, legacy: legacy, days: days, skipped: skipped,
-      report: ['Legacy-Wochenzeilen gefunden: ' + legacy, 'Tageszeilen zu anhängend: ' + days, 'übersprungen (bereits migriert/superseded): ' + skipped] };
+    // dedupe flat day rows: keep the LAST row per Date (readers' rule), deactivate earlier duplicates so an upsert by Date addresses exactly one row
+    /** @type {Record<string, number>} */ var lastIdx = {};
+    rows.forEach(function (r, idx) {
+      if (String(r.Days_Json || '') !== '' || String(r.Weights_Json || '') !== '') return;
+      var iso = String(r.Date || '');
+      if (!isIso(iso)) return;
+      if (lastIdx[iso] !== undefined && deactivate.indexOf(lastIdx[iso]) < 0) { deactivate.push(lastIdx[iso]); deduped++; }
+      lastIdx[iso] = idx;
+    });
+    return { appends: appends, deactivate: deactivate, legacy: legacy, deactivated: deactivated, deduped: deduped, days: days, skipped: skipped,
+      report: ['Legacy-Wochenzeilen gefunden: ' + legacy, 'Tageszeilen zu anhängend: ' + days, 'Legacy-Zeilen deaktiviert (Datum geleert): ' + deactivated, 'Dubletten deaktiviert (ältere Zeile pro Datum): ' + deduped, 'übersprungen (bereits migriert/deaktiviert): ' + skipped] };
+  }
+
+  /**
+   * Postcondition after the migration (and usable standalone): with legacy rows deactivated, every remaining valid
+   * Date must be unique and no legacy JSON row may still carry a valid Date. Pure.
+   * @param {any[]} rows all BodyMetrics rows (objects by header, sheet order) @returns {{ok:boolean, duplicates:string[], legacyActive:number}}
+   */
+  function checkBodyDayUniqueness(rows) {
+    /** @type {Record<string, boolean>} */ var seen = {};
+    /** @type {string[]} */ var dups = [];
+    var legacyActive = 0;
+    rows.forEach(function (r) {
+      var hasJson = String(r.Days_Json || '') !== '' || String(r.Weights_Json || '') !== '';
+      var iso = String(r.Date || '');
+      if (hasJson && isIso(iso)) legacyActive++;
+      if (!isIso(iso)) return;
+      if (seen[iso]) dups.push(iso);
+      seen[iso] = true;
+    });
+    return { ok: dups.length === 0 && legacyActive === 0, duplicates: dups, legacyActive: legacyActive };
   }
 
   /**
@@ -533,7 +582,7 @@ var ScreensCore = (function () {
   }
 
   return { safeText: safeText, groupStatus: groupStatus, weekVolumeView: weekVolumeView, validateBodyWeek: validateBodyWeek, planBodyWeek: planBodyWeek,
-    weeklyMean: weeklyMean, latestBodyWeeks: latestBodyWeeks, bodyState: bodyState, num: num, mergeBody: mergeBody, daysOf: daysOf, DAY_KEYS: DAY_KEYS, MEASURE_KEYS: MEASURE_KEYS, BODY_COLS: BODY_COLS, legacyRowToDayRows: legacyRowToDayRows, planBodyMigration: planBodyMigration };
+    weeklyMean: weeklyMean, latestBodyWeeks: latestBodyWeeks, bodyState: bodyState, num: num, mergeBody: mergeBody, daysOf: daysOf, DAY_KEYS: DAY_KEYS, MEASURE_KEYS: MEASURE_KEYS, BODY_COLS: BODY_COLS, legacyRowToDayRows: legacyRowToDayRows, planBodyMigration: planBodyMigration, checkBodyDayUniqueness: checkBodyDayUniqueness };
 })();
 
 if (typeof module !== 'undefined') module.exports = ScreensCore;

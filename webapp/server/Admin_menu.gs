@@ -50,7 +50,13 @@ function menuMigrateBodyDays_() {
   var sh = Api_sheet_(ss, 'BodyMetrics');
   var grid = plan.appends.map(function (r) { return cols.map(function (h) { var v = r[h]; return v === undefined || v === null ? '' : v; }); });
   Api_append_(sh, grid, 'BodyMetrics', cols);
-  return plan.appends.length + ' Tageszeilen angehängt (' + plan.legacy + ' Legacy-Zeilen, ' + plan.skipped + ' übersprungen). Alte JSON-Zeilen und -Spalten anschließend manuell entfernen; es wird kein Supersedes_ID mehr geschrieben.';
+  // D191: deactivate what was replaced ATOMICALLY with the append (Date cleared -> every reader skips the row):
+  // migrated legacy JSON rows and superseded duplicate day rows, so an upsert by Date addresses exactly one row.
+  plan.deactivate.forEach(function (idx) { sh.getRange(idx + 2, 2).setValue(''); }); // column 2 = Date
+  // postcondition, fail-closed: re-read the tab and require unique valid Dates and no active legacy row
+  var chk = ScreensCore.checkBodyDayUniqueness(Menu_objects_(Menu_read_(ss, 'BodyMetrics', 4000)));
+  if (!chk.ok) throw new Error('Postcondition verletzt: doppelte Daten ' + chk.duplicates.join(', ') + (chk.legacyActive ? ', aktive Legacy-Zeilen: ' + chk.legacyActive : '') + '. Bitte manuell prüfen.');
+  return plan.appends.length + ' Tageszeilen angehängt (' + plan.legacy + ' Legacy-Zeilen, ' + plan.skipped + ' übersprungen). ' + plan.deactivated + ' Legacy-Zeilen und ' + plan.deduped + ' Dubletten wurden deaktiviert (Datum geleert) und sind für alle Leser unsichtbar; kein Supersedes_ID nötig.';
 }
 
 function menuClearCache() { Menu_run_('Cache leeren', menuClearCache_); }

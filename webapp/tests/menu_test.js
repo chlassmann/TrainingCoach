@@ -163,7 +163,7 @@ function harness(data, noUiSelection) {
       getRange: (/** @type {number} */ r, /** @type {number} */ c, /** @type {number=} */ nr, /** @type {number=} */ nc) => {
         const get = () => d().slice(r - 1, r - 1 + (nr || 1)).map((x) => { const o = x.slice(c - 1, c - 1 + (nc || 1)); while (o.length < (nc || 1)) o.push(''); return o; });
         const put = (/** @type {any[][]} */ v) => { state.writes++; v.forEach((row, i) => { d()[r - 1 + i] = d()[r - 1 + i] || []; row.forEach((x, k) => { d()[r - 1 + i][c - 1 + k] = x; }); }); return {}; };
-        return { getValues: get, getFormulas: () => get().map((row) => row.map((v) => (String(v).startsWith('=') ? String(v) : ''))), setFormulas: put, setValues: put,
+        return { getValues: get, getFormulas: () => get().map((row) => row.map((v) => (String(v).startsWith('=') ? String(v) : ''))), setFormulas: put, setValues: put, setValue: (/** @type {any} */ v) => put([[v]]),
           setFontColors: () => ({}), setBackgrounds: () => ({}), setFontWeight: () => ({}), setWrap: () => ({}), setNumberFormat: () => ({}) };
       }, clear: () => { data[name] = []; }, setColumnWidth: () => {}, setFrozenRows: () => {} };
   };
@@ -319,8 +319,10 @@ test('P7 migration wiring: menuMigrateBodyDays (underscore-free menu entry) expa
   h.state.answers.push('ja');
   const msg = /** @type {any} */ (vm.runInContext('menuMigrateBodyDays()', h.ctx)).result;
   assert.ok(/2 Tageszeilen angehängt/.test(msg), msg);
+  assert.ok(/1 Legacy-Zeilen und 0 Dubletten wurden deaktiviert/.test(msg), msg);
   const added = h.data.BodyMetrics.slice(1);
   assert.strictEqual(added.length, 3); // legacy row + 2 migrated day rows
+  assert.strictEqual(added[0][1], '', 'D191: the migrated legacy row is deactivated atomically (Date cleared)');
   assert.strictEqual(added[1][0], 'B_mig_B_old_20261106');
   assert.strictEqual(added[1][1], '2026-11-06');
   assert.strictEqual(added[1][2], 80); // Weight
