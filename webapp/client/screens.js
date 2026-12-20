@@ -587,7 +587,7 @@ var TcScreens = (function () {
           st.body = env.data; if (!st.formDirty) st.form = null; // typed values must survive a late answer
           ctx.lsSet(LS_BODY, JSON.stringify({ weekStart: ws, data: env.data }));
         } else st.bodyErr = (env && env.err && env.err.msg) || 'Körperdaten konnten nicht geladen werden.';
-      }, function () { if (seq === seqBody && ws === weekStart()) st.bodyErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'koerper' || st.tab === 'heute') render(); });
+      }, function () { if (seq === seqBody && ws === weekStart()) st.bodyErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'koerper') render(); });
     }
     /** MIG-43/FN-13: pending and deferred proposals for the Woche tab. @returns {Promise<void>} */
     function loadInbox() {
@@ -1323,12 +1323,12 @@ var TcScreens = (function () {
     }
 
     // ---- Körper ----
-    /** @returns {{weights:string[], waist:string, arm:string, thigh:string, kcal:string, protein:string, photo:boolean, note:string}} */
+    /** @returns {{weights:string[], waist:string, arm:string, thigh:string, kcal:string, protein:string, note:string}} */
     function blankForm() {
       var c = st.body && st.body.current;
       /** @param {any} v */ var s = function (v) { return v == null ? '' : String(v).replace('.', ','); };
-      if (c) return { weights: DAY_LABELS.map(function (_d, i) { return s((c.weights || [])[i]); }), waist: s(c.waist), arm: s(c.arm), thigh: s(c.thigh), kcal: s(c.kcal), protein: s(c.protein), photo: !!c.photo, note: c.note || '' };
-      return { weights: DAY_LABELS.map(function () { return ''; }), waist: '', arm: '', thigh: '', kcal: '', protein: '', photo: false, note: '' };
+      if (c) return { weights: DAY_LABELS.map(function (_d, i) { return s((c.weights || [])[i]); }), waist: s(c.waist), arm: s(c.arm), thigh: s(c.thigh), kcal: s(c.kcal), protein: s(c.protein), note: c.note || '' };
+      return { weights: DAY_LABELS.map(function () { return ''; }), waist: '', arm: '', thigh: '', kcal: '', protein: '', note: '' };
     }
     /** D178: per-day points of one day-key across all history weeks (iso -> value), sorted by day. @param {any[]} hist @param {string} key @returns {Array<{x:string,y:number}>} */
     function dayPoints(hist, key) {
@@ -1358,7 +1358,7 @@ var TcScreens = (function () {
       return [h('div', { style: 'margin:0 0 4px;font-weight:600;font-size:14px;' }, label), h('div', { style: 'margin:0 0 10px;' }, [svg])];
     }
     /** P13 + D178: weekly means as TcChart line (zoom 4 weeks / all, period anchored at the latest value) above the per-day/per-week
-     *  charts (Gewicht, Körperfett, Muskelmasse, Ernährung, Schlaf, Schritte, Körpermaße) and the list of weeks. @param {any[]} hist @returns {any[]} */
+     *  charts (Gewicht, Körperfett, Muskelmasse, Ernährung, Schritte, Körpermaße) and the list of weeks. @param {any[]} hist @returns {any[]} */
     function verlaufKids(hist) {
       /** @type {any[]} */ var kids = [];
       var C = /** @type {any} */ (globalThis).TcChart;
@@ -1407,21 +1407,18 @@ var TcScreens = (function () {
       kids.push(h('p', { style: 'margin:0 0 8px;font-weight:600;' }, 'Körperpaket der Woche ' + deDate(ws) + ' – ' + deDate(addDays(ws, 6))));
       if (st.bodyErr) kids.push(note(st.bodyErr, 'var(--bad)'));
       if (!st.body) kids.push(note('Noch keine gespeicherten Körperdaten geladen. Du kannst trotzdem eintragen, der Eintrag wird später gesendet.'));
-      if (st.body && st.body.current) kids.push(note('Für diese Woche gibt es schon ein Paket. Speichern ersetzt es (die alte Zeile bleibt als Korrektur-Historie).'));
+      if (st.body && st.body.current) kids.push(note('Für diese Woche gibt es schon ein Paket. Speichern aktualisiert die betroffenen Tageseinträge direkt (D191: eine Zeile pro Tag, kein Anhängen).'));
       /** @param {string} label @param {string} key @param {string} unit @param {number=} idx */
       var field = function (label, key, unit, idx) {
         var val = idx == null ? f[/** @type {'waist'} */ (key)] : f.weights[idx];
         return h('label', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 6px;min-height:48px;' }, [
           h('span', { style: 'min-width:110px;' }, label),
-          h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: val, 'aria-label': label + ' (' + unit + ')', style: 'flex:1;min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:6px 10px;border:1px solid var(--ln);border-radius:8px;',
+          h('input', { type: 'text', inputmode: key === 'note' ? 'text' : 'decimal', autocomplete: 'off', value: val, 'aria-label': label + ' (' + unit + ')', style: 'flex:1;min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:6px 10px;border:1px solid var(--ln);border-radius:8px;',
             oninput: function (/** @type {any} */ ev) { if (idx == null) /** @type {any} */ (f)[key] = ev.target.value; else f.weights[idx] = ev.target.value; st.confirm = null; st.msg = ''; st.formDirty = true; } }),
           h('span', { style: MUTED + 'min-width:32px;' }, unit)]);
       };
       kids.push(card('Morgengewichte', DAY_LABELS.map(function (dl, i) { return field(dl + ' ' + deDate(addDays(ws, i)).slice(0, 5), 'w', 'kg', i); })));
-      kids.push(card('Umfänge und Ernährung', [field('Taille', 'waist', 'cm'), field('Oberarm', 'arm', 'cm'), field('Oberschenkel', 'thigh', 'cm'), field('Ø kcal', 'kcal', 'kcal'), field('Ø Protein', 'protein', 'g'),
-        h('label', { style: 'display:flex;align-items:center;gap:10px;min-height:48px;' }, [
-          h('input', { type: 'checkbox', checked: f.photo, style: 'width:28px;height:28px;', onchange: function (/** @type {any} */ ev) { f.photo = !!ev.target.checked; st.formDirty = true; } }), 'Foto gemacht (monatlich)']),
-        field('Notiz', 'note', '')]));
+      kids.push(card('Umfänge und Ernährung', [field('Taille', 'waist', 'cm'), field('Oberarm', 'arm', 'cm'), field('Oberschenkel', 'thigh', 'cm'), field('Ø kcal', 'kcal', 'kcal'), field('Ø Protein', 'protein', 'g'), field('Notiz', 'note', '')]));
       var cur = st.body && st.body.current; // D120: values that only the screenshot import fills (the form above keeps the weekly package)
       if (cur) {
         var extra = [];
@@ -1455,12 +1452,12 @@ var TcScreens = (function () {
       if (chk.reasons.length && !confirmed) { st.confirm = chk.reasons; render(); return; }
       /** @param {any} v */ var n = function (v) { var x = num(v); return x === null || Number.isNaN(x) ? null : x; };
       var payload = { weekStart: weekStart(), date: today(), weights: chk.weights, waist: n(f.waist), arm: n(f.arm), thigh: n(f.thigh), kcalAvg: n(f.kcal), proteinAvg: n(f.protein),
-        photo: !!f.photo, note: f.note || '', source: 'manual', confirm: chk.reasons.length > 0 };
+        note: f.note || '', source: 'manual', confirm: chk.reasons.length > 0 };
       ctx.queue.enqueue('body_week', payload);
       // optimistic local copy so the form, Verlauf and "due" banner reflect the save immediately (the server answer replaces it on the next load)
       var mean = meanOf(chk.weights);
       var cur = { metricId: '', weekStart: weekStart(), weights: chk.weights, mean: mean, count: chk.weights.filter(function (/** @type {any} */ x) { return x !== null; }).length, waist: payload.waist, arm: payload.arm, thigh: payload.thigh,
-        kcal: payload.kcalAvg, protein: payload.proteinAvg, photo: payload.photo, note: payload.note };
+        kcal: payload.kcalAvg, protein: payload.proteinAvg, note: payload.note };
       var body = st.body || { current: null, prev: null, history: [] };
       body = Object.assign({}, body, { current: cur, history: [cur].concat((body.history || []).filter(function (/** @type {any} */ w) { return w.weekStart !== cur.weekStart; })).slice(0, 8) });
       st.body = body; ctx.lsSet(LS_BODY, JSON.stringify({ weekStart: weekStart(), data: body }));
@@ -1512,18 +1509,27 @@ var TcScreens = (function () {
           await new Promise(function (r) { setTimeout(r, 5000); });
           var r = await ctx.call('api_getJob', jobId);
           var job = r && r.ok && r.data && r.data.job;
-          if (!job) continue;
-          if (job.status === 'done') {
+          if (job && job.status === 'failed') {
             E.researchBusy = false;
-            E.msg = 'Recherche fertig — das Ergebnis erscheint als Vorschlag in der Woche.' + llmLine(job.llm);
-            render(); return;
-          }
-          if (job.status === 'failed') {
-            E.researchBusy = false;
+            // job.error kommt bereits als deutscher Satz aus der Server-View (ReviewCore.jobView -> ResearchCore.jobReason), nie als Rohcode
             E.msg = 'Recherche fehlgeschlagen: ' + (job.error || 'unbekannter Fehler') + llmLine(job.llm);
             render(); return;
           }
-          E.msg = 'Recherche läuft … (Job ' + jobId + ', Versuch ' + (job.attempts || 0) + ' von 3)'; render();
+          if (job && job.status === 'done') {
+            // start job done = only that the question jobs were enqueued (research_core.startStep); the report proposal is the real end signal (PR-73 review)
+            var pr = await ctx.call('api_listProposals');
+            var items = (pr && pr.ok && pr.data && pr.data.items) || [];
+            var rep = null;
+            for (var ii = 0; ii < items.length; ii++) { if (items[ii] && items[ii].readOnly && String(items[ii].summary || '').indexOf(runId) >= 0) { rep = items[ii]; break; } }
+            if (rep) {
+              E.researchBusy = false;
+              E.msg = 'Recherche fertig — das Ergebnis erscheint als Vorschlag in der Woche.' + llmLine(job.llm);
+              render(); return;
+            }
+            E.msg = 'Recherche läuft … (Fragen werden ausgewertet, Bericht folgt als Vorschlag)'; render(); continue;
+          }
+          if (!job) continue;
+          E.msg = 'Recherche läuft … (Job ' + jobId + ', Versuch ' + (job.attempts || 0) + ' von ' + (job.maxAttempts || 3) + ')'; render();
         }
         E.researchBusy = false;
         E.msg = 'Recherche läuft noch — das Ergebnis erscheint als Vorschlag in der Woche (der Zeit-Trigger führt sie auch ohne diese Seite zu Ende).';
@@ -1649,21 +1655,28 @@ var TcScreens = (function () {
           if (Object.prototype.hasOwnProperty.call(L.modelProvider, alias)) return L.modelProvider[alias];
           return fallback;
         };
+        /** One labeled field of a routing row: visible caption + control (the LLM config fields are labeled, not placeholder-only). */
+        var fld = function (/** @type {string} */ caption, /** @type {any} */ ctrl) {
+          return h('div', { style: 'display:flex;flex-direction:column;gap:2px;' }, [
+            h('span', { style: 'font-size:11px;color:var(--mu);' }, caption),
+            ctrl
+          ]);
+        };
         L.routing.tasks.forEach(function (/** @type {any} */ t) {
           var rows = routingDraft(t.task);
           var label = L.labels[t.task] || t.task; // E-8b: show the function name, the tech id stays in brackets
           var rowKids = rows.map(function (/** @type {any} */ r, /** @type {number} */ ix) {
-            return h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0;' }, [
-              h('select', { 'aria-label': 'Modell ' + t.task, style: 'min-height:36px;max-width:230px;', onchange: function (/** @type {any} */ ev) { r.alias = String(ev.target.value); r.model = r.alias; r.provider = aliasProvider(r.alias, r.provider || ''); render(); } },
-                opts.map(function (o) { return h('option', { value: o, selected: r.alias === o ? true : null }, o); })),
-              h('input', { type: 'text', value: String(r.order), style: 'width:44px;min-height:36px;', 'aria-label': 'Reihenfolge ' + t.task, oninput: function (/** @type {any} */ ev) { r.order = ev.target.value; } }),
-              h('label', { style: 'display:flex;align-items:center;gap:4px;' }, [h('input', { type: 'checkbox', checked: !!r.active, onchange: function (/** @type {any} */ ev) { r.active = ev.target.checked; render(); } }), ' aktiv']),
-              h('input', { type: 'text', value: String(r.priceIn), placeholder: 'In €/1M', style: 'width:72px;min-height:36px;', 'aria-label': 'Preis In ' + t.task, oninput: function (/** @type {any} */ ev) { r.priceIn = ev.target.value; } }),
-              h('input', { type: 'text', value: String(r.priceOut), placeholder: 'Out €/1M', style: 'width:72px;min-height:36px;', 'aria-label': 'Preis Out ' + t.task, oninput: function (/** @type {any} */ ev) { r.priceOut = ev.target.value; } }),
-              h('input', { type: 'text', value: String(r.provider), placeholder: 'Provider', style: 'width:80px;min-height:36px;', 'aria-label': 'Provider (leer = Proxy) ' + t.task, oninput: function (/** @type {any} */ ev) { r.provider = ev.target.value; } }),
-              h('input', { type: 'text', value: String(r.timeoutS), placeholder: 'Timeout s', style: 'width:76px;min-height:36px;', 'aria-label': 'Timeout Sekunden ' + t.task, oninput: function (/** @type {any} */ ev) { r.timeoutS = ev.target.value; } }),
-              h('input', { type: 'text', value: String(r.maxTokens), placeholder: 'Max Tokens', style: 'width:88px;min-height:36px;', 'aria-label': 'Max Tokens ' + t.task, oninput: function (/** @type {any} */ ev) { r.maxTokens = ev.target.value; } }),
-              h('input', { type: 'text', value: String(r.temperature), placeholder: 'Temp.', style: 'width:60px;min-height:36px;', 'aria-label': 'Temperatur ' + t.task, oninput: function (/** @type {any} */ ev) { r.temperature = ev.target.value; } }),
+            return h('div', { style: 'display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:6px 0;' }, [
+              fld('Modell (Alias aus Modell-Routing)', h('select', { 'aria-label': 'Modell ' + t.task, style: 'min-height:36px;max-width:230px;', onchange: function (/** @type {any} */ ev) { r.alias = String(ev.target.value); r.model = r.alias; r.provider = aliasProvider(r.alias, r.provider || ''); render(); } },
+                opts.map(function (o) { return h('option', { value: o, selected: r.alias === o ? true : null }, o); }))),
+              fld('Reihenfolge', h('input', { type: 'text', value: String(r.order), style: 'width:52px;min-height:36px;', 'aria-label': 'Reihenfolge ' + t.task, oninput: function (/** @type {any} */ ev) { r.order = ev.target.value; } })),
+              fld('Aktiv', h('label', { style: 'display:flex;align-items:center;gap:4px;min-height:36px;' }, [h('input', { type: 'checkbox', checked: !!r.active, onchange: function (/** @type {any} */ ev) { r.active = ev.target.checked; render(); } }), ' aktiv'])),
+              fld('Preis In (€/1M Token)', h('input', { type: 'text', value: String(r.priceIn), placeholder: 'z. B. 0,4', style: 'width:90px;min-height:36px;', 'aria-label': 'Preis In ' + t.task, oninput: function (/** @type {any} */ ev) { r.priceIn = ev.target.value; } })),
+              fld('Preis Out (€/1M Token)', h('input', { type: 'text', value: String(r.priceOut), placeholder: 'z. B. 2', style: 'width:90px;min-height:36px;', 'aria-label': 'Preis Out ' + t.task, oninput: function (/** @type {any} */ ev) { r.priceOut = ev.target.value; } })),
+              fld('Provider (leer = Proxy)', h('input', { type: 'text', value: String(r.provider), placeholder: 'litellm, gemini …', style: 'width:110px;min-height:36px;', 'aria-label': 'Provider (leer = Proxy) ' + t.task, oninput: function (/** @type {any} */ ev) { r.provider = ev.target.value; } })),
+              fld('Timeout (Sek.)', h('input', { type: 'text', value: String(r.timeoutS), placeholder: 'z. B. 6', style: 'width:80px;min-height:36px;', 'aria-label': 'Timeout Sekunden ' + t.task, oninput: function (/** @type {any} */ ev) { r.timeoutS = ev.target.value; } })),
+              fld('Max Tokens', h('input', { type: 'text', value: String(r.maxTokens), placeholder: 'z. B. 4000', style: 'width:88px;min-height:36px;', 'aria-label': 'Max Tokens ' + t.task, oninput: function (/** @type {any} */ ev) { r.maxTokens = ev.target.value; } })),
+              fld('Temperatur', h('input', { type: 'text', value: String(r.temperature), placeholder: 'z. B. 0,2', style: 'width:70px;min-height:36px;', 'aria-label': 'Temperatur ' + t.task, oninput: function (/** @type {any} */ ev) { r.temperature = ev.target.value; } })),
               h('button', { type: 'button', style: BTN, 'aria-label': 'Zeile entfernen ' + t.task, onclick: function () { rows.splice(ix, 1); render(); } }, '–')
             ]);
           });
@@ -1692,6 +1705,7 @@ var TcScreens = (function () {
           E.cfg = E.cfg || {};
           var old = E.cfg[key] || {};
           E.cfg[key] = { value: String(env.data.value), rev: env.data.rev, type: old.type || '', description: old.description || '' };
+          if (key === 'llm_debug') { var dbg = /** @type {any} */ (globalThis).TcDebug; if (dbg && dbg.refresh) dbg.refresh(); }
           delete E.draft[key];
           E.msg = 'Gespeichert.';
         } else if (env && env.err && env.err.code === 'STALE_REV') {
@@ -1789,6 +1803,7 @@ var TcScreens = (function () {
       ]));
       if (E.msg) trig.push(note(E.msg, /geändert|fehlgeschlagen|Verbindung/.test(E.msg) ? 'var(--bad)' : 'var(--ok)'));
       trig.push(note('KI-Modelle pro Funktion, API-Schlüssel und Preise verwaltest du in der Karte „LLM: Anbieter & Modell-Routing“ darunter.'));
+      trig.push(note('LLM-Debug speichert echte API-Antworten im AppLog und zeigt sie als Pop-up. Antworten können Trainings- und Gesundheitsdaten enthalten; Debug nur kurz aktivieren.'));
       kids.push(card('Trigger', trig));
       kids.push(renderLlmCard()); // E-8b: Anbieter-Schlüssel + ModelRouting-Editor
 
@@ -1814,7 +1829,7 @@ var TcScreens = (function () {
     /** The gyms sub-state lives in st.einst.gyms — drafts (q, man, addGyms, shareAsk) survive re-renders (pitfall "Eingabe geht beim Neuzeichnen verloren"). @returns {any} */
     function gymsState() {
       if (!st.einst) st.einst = { display: settingsRef().loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null, researchBusy: false };
-      if (!st.einst.gyms) st.einst.gyms = { view: '', gymId: '', list: null, listErr: '', ctx: null, ctxErr: '', cat: null, catErr: '', mans: [], q: '', man: '', picked: '', addGyms: {}, shareAsk: {}, msg: '', busy: '' };
+      if (!st.einst.gyms) st.einst.gyms = { view: '', gymId: '', list: null, listErr: '', ctx: null, ctxErr: '', cat: null, catErr: '', mans: [], q: '', man: '', sel: {}, addGyms: {}, shareAsk: {}, msg: '', busy: '' };
       return st.einst.gyms;
     }
     /** Load the gym list + all link rows (api_listGymDevices ''). @returns {Promise<void>} */
@@ -1845,24 +1860,37 @@ var TcScreens = (function () {
       }, function () { G.catErr = 'Keine Verbindung.'; if (st.tab === 'einst') render(); });
       render();
     }
-    /** Tap on a catalogue device: link it to the current gym (api_linkDevice), then ask for the other gyms. @param {string} eq */
-    function pickDevice(eq) {
+    /** Tap on a catalogue device toggles its selection (multi-select); nothing is written yet. @param {string} eq */
+    function toggleDevice(eq) {
       var G = gymsState();
-      if (!G.gymId || !eq || G.busy) return;
+      if (!eq) return;
+      if (G.sel[eq]) delete G.sel[eq]; else G.sel[eq] = true;
+      render();
+    }
+    /** @returns {string[]} the selected catalogue device ids */
+    function selectedDevices() {
+      var G = gymsState();
+      return Object.keys(G.sel).filter(function (e) { return G.sel[e]; });
+    }
+    /** "Verknüpfen" (batch): ALL selected devices are linked to the current gym in ONE api_linkDevices call, then the other-gyms checklist opens. */
+    function batchLink() {
+      var G = gymsState();
+      var ids = selectedDevices();
+      if (!G.gymId || !ids.length || G.busy) return;
       G.busy = 'link'; G.msg = ''; render();
-      ctx.call('api_linkDevice', G.gymId, eq, 'yes').then(function (/** @type {any} */ env) {
+      ctx.call('api_linkDevices', G.gymId, ids).then(function (/** @type {any} */ env) {
         G.busy = '';
-        if (env && env.ok) { G.picked = eq; G.addGyms = {}; G.view = 'add'; G.msg = 'Gerät verknüpft.'; loadGymCtx(G.gymId); }
-        else { G.msg = (env && env.err && env.err.msg) || 'Verknüpfen fehlgeschlagen.'; G.view = 'picker'; render(); }
+        if (env && env.ok) { G.addGyms = {}; G.view = 'add'; G.msg = (env.data.saved || 0) + ' von ' + ids.length + ' Gerät(en) verknüpft.'; loadGymCtx(G.gymId); }
+        else { G.msg = (env && env.err && env.err.msg) || 'Verknüpfen fehlgeschlagen.'; render(); }
       }, function () { G.busy = ''; G.msg = 'Keine Verbindung: nicht verknüpft.'; render(); });
     }
-    /** "Verknüpfen": every ticked gym gets a link row via api_linkDevice (spec step 3). */
+    /** "Verknüpfen" on the checklist: every ticked gym gets ALL selected devices via one api_linkDevices call per gym (spec step 3). */
     function confirmAdd() {
-      var G = gymsState(); var eq = G.picked;
+      var G = gymsState(); var ids = selectedDevices();
       var ticked = Object.keys(G.addGyms).filter(function (g) { return G.addGyms[g]; });
-      if (!eq || G.busy) return;
+      if (!ids.length || G.busy) return;
       G.busy = 'add'; G.msg = ''; render();
-      Promise.all(ticked.map(function (g) { return Promise.resolve(ctx.call('api_linkDevice', g, eq, 'yes')).then(function () {}, function () {}); })).then(function () {
+      Promise.all(ticked.map(function (g) { return Promise.resolve(ctx.call('api_linkDevices', g, ids)).then(function () {}, function () {}); })).then(function () {
         G.busy = ''; G.view = 'gym';
         G.msg = ticked.length ? 'Auch in ' + ticked.length + ' weiteren Gym(s) verknüpft.' : 'Nur in diesem Gym verknüpft.';
         loadGymCtx(G.gymId); render();
@@ -1980,24 +2008,27 @@ var TcScreens = (function () {
           h('div', null, devs.map(function (/** @type {any} */ d) {
             // whole catalogue is listed (all manufacturers, chip "Alle"); mark devices already linked at THIS gym
             var linkedHere = ((G.ctx && G.ctx.links) || []).some(function (/** @type {any} */ l) { return l.equipmentId === d.equipmentId && l.gymId === G.gymId && l.present === 'yes'; });
-            return h('button', { type: 'button', class: 'tc-dev', 'data-eq': d.equipmentId, style: BTN + 'display:block;width:100%;text-align:left;margin:0 0 6px;',
-              onclick: function () { pickDevice(d.equipmentId); } }, [
-              h('div', { style: 'font-weight:700;' }, P.deviceLabel(d) + (d.model ? ' — ' + String(d.model) : '') + (linkedHere ? ' · ✓ verknüpft' : '')),
+            var sel = !!G.sel[d.equipmentId];
+            return h('button', { type: 'button', class: 'tc-dev', 'data-eq': d.equipmentId, 'aria-pressed': sel ? 'true' : null, style: BTN + 'display:block;width:100%;text-align:left;margin:0 0 6px;' + (sel ? 'border-color:var(--ink);font-weight:700;' : ''),
+              onclick: function () { toggleDevice(d.equipmentId); } }, [
+              h('div', { style: 'font-weight:700;' }, (sel ? '✓ ' : '') + P.deviceLabel(d) + (d.model ? ' — ' + String(d.model) : '') + (linkedHere ? ' · ✓ verknüpft' : '')),
               h('div', { style: MUTED }, [String(d.movement || ''), P.deviceMusclesText(d)].filter(Boolean).join(' · '))
             ]);
           })),
-          h('div', { style: 'margin-top:8px;' }, [h('button', { type: 'button', style: BTN, onclick: function () { G.view = 'gym'; render(); } }, 'Zurück')])
+          h('div', { style: 'margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;' }, [
+            h('button', { type: 'button', style: BTN_ON, class: 'tc-batch-link', disabled: !selectedDevices().length || !!G.busy ? true : null, onclick: batchLink }, 'Verknüpfen (' + selectedDevices().length + ')'),
+            h('button', { type: 'button', style: BTN, onclick: function () { G.view = 'gym'; render(); } }, 'Zurück')
+          ])
         ]);
         kids.push(card('Gerät hinzufügen', (G.catErr ? [note(G.catErr, 'var(--bad)')] : []).concat(pickKids)));
         return kids;
       }
       if (G.view === 'add') {
         var ctxd2 = G.ctx || {};
-        var cat2 = ctxd2.catalog || G.cat || [];
-        var pickedRow = cat2.filter(function (/** @type {any} */ c) { return c.equipmentId === G.picked; })[0] || null;
         var gyms2 = ctxd2.gyms || (G.list && G.list.gyms) || [];
+        var nSel = selectedDevices().length;
         var addKids = /** @type {any[]} */ ([
-          h('div', { style: 'font-weight:600;margin:0 0 6px;' }, 'Auch in anderen Gyms vorhanden?'),
+          h('div', { style: 'font-weight:600;margin:0 0 6px;' }, 'Auch in anderen Gyms vorhanden? (' + nSel + ' Gerät' + (nSel === 1 ? '' : 'e') + ')'),
           h('div', null, gyms2.filter(function (/** @type {any} */ g) { return g.gymId !== G.gymId; }).map(function (/** @type {any} */ g) {
             return h('label', { style: 'display:flex;align-items:center;gap:10px;min-height:48px;' }, [
               h('input', { type: 'checkbox', 'data-gym': g.gymId, checked: G.addGyms[g.gymId] ? 'checked' : null,
@@ -2011,7 +2042,7 @@ var TcScreens = (function () {
             h('button', { type: 'button', style: BTN, onclick: skipAdd }, 'Nur dieses Gym')
           ])
         ]);
-        kids.push(card('Gerät verknüpft: ' + (picker().deviceLabel(pickedRow) || G.picked), addKids));
+        kids.push(card('Geräte verknüpft: ' + nSel + ' Gerät' + (nSel === 1 ? '' : 'e'), addKids));
         return kids;
       }
       return kids;
@@ -2084,19 +2115,16 @@ var TcScreens = (function () {
     }
     TcScreens.showTab = setTab; // shell hook: TcFlow shows the tab it owns
     TcScreens.bodyDue = bodyDue; // shell hook: text for the Heute nudge ('' = nothing due)
-    /** @type {(()=>void)|undefined} D178 shell hook: manual Health-Sync on Heute refreshes the Körper data */
-    TcScreens.reloadBody = function () { loadBody(); };
     // initial paint from cache, then refresh what the visible tab needs
     render();
     if (!st.week) loadWeek(); else if (st.tab === 'woche') loadWeek();
     if (st.tab === 'woche') loadHist();
     if (st.tab === 'heute' || st.tab === 'woche') loadInbox();
-    loadBody();
     // refresh Woche once the queue drained (numbers right after logging), at most every 5 s while the tab is visible
     var lastPend = ctx.queue && ctx.queue.pending ? ctx.queue.pending() : 0;
     if (typeof setInterval === 'function') setInterval(function () {
       var now = ctx.queue && ctx.queue.pending ? ctx.queue.pending() : 0;
-      if (lastPend > 0 && now === 0) { if (st.trend.state === 'done') st.trend.state = ''; /* saved sets are on the server now: re-read the trend on the next view */ loadWeek(); loadBody(); if (st.hist.data) loadHist(); } else if (now === 0 && st.hist.stale) loadHist(); else if (now !== lastPend && (st.tab === 'woche' || st.tab === 'heute')) render();
+      if (lastPend > 0 && now === 0) { if (st.trend.state === 'done') st.trend.state = ''; /* saved sets are on the server now: re-read the trend on the next view */ loadWeek(); if (st.tab === 'koerper') loadBody(); if (st.hist.data) loadHist(); } else if (now === 0 && st.hist.stale) loadHist(); else if (now !== lastPend && (st.tab === 'woche' || st.tab === 'heute')) render();
       lastPend = now;
     }, 5000);
   }
@@ -2104,7 +2132,6 @@ var TcScreens = (function () {
   return { init: init,
     /** @type {((tab:string)=>void)|undefined} */ showTab: undefined,
     /** @type {(()=>string)|undefined} */ bodyDue: undefined,
-    /** @type {(()=>void)|undefined} */ reloadBody: undefined,
     checkBody: checkBody, // the one body check: TcShot gets it as ctx.validateBody (drift-tested against ScreensCore.validateBodyWeek)
     __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, pickedRetroRow: pickedRetroRow, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, inboxActions: inboxActions, decisionButtons: decisionButtons, decideMessage: decideMessage, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT,
       presentDe: presentDe, gymLinkRows: gymLinkRows, linkCountFor: linkCountFor, weekPlanModel: weekPlanModel } };

@@ -2,9 +2,9 @@
 'use strict';
 /**
  * D177/D178 Drive-CSV import core (pure, Node-tested).
- * Reads Health Sync CSV exports from Google Drive (Gewicht, Ernährung, Schlaf, Schritte) and maps all mappable
+ * Reads Health Sync CSV exports from Google Drive (Gewicht, Ernährung, Schritte) and maps all mappable
  * per-day metrics onto the flat per-day BodyMetrics columns (`body_week` ops with `source: 'healthsync'`).
- * Categories without a BodyMetrics field (Puls, Sauerstoffsättigung, Verbrannte Energie) are counted and skipped.
+ * Categories without a BodyMetrics field (Schlaf, Puls, Sauerstoffsättigung, Verbrannte Energie) are counted and skipped.
  * Global `DriveImportCore` (build.mjs ships server/drive_import_core.js as DriveImportCore.gs).
  */
 var DriveImportCore = (function () {
@@ -125,38 +125,32 @@ var DriveImportCore = (function () {
   }
 
   /**
-   * Schlaf CSV -> sleep, sleepDeep, sleepRem, sleepLight, sleepAwake (minutes) + sleepQuality (0-100).
+   * Schlaf CSV -> sleep (total minutes) + sleepQuality (deep+REM share of asleep, 0-100). Only these two have BodyMetrics columns (Sleep, SleepQuality); the single stages do not.
    * @param {string[][]} rows @param {Record<string, Record<string, number>>} days @returns {boolean}
    */
   function parseSchlaf(rows, days) {
     var cD = col(rows, 'Datum'), cS = col(rows, 'Durée en secondes'), cT = col(rows, 'Schlafstadium');
     if (cD < 0 || cS < 0 || cT < 0) return false;
-    /** @type {Record<string, {sec:number, deep:number, rem:number, light:number, awake:number}>} */ var acc = {};
+    /** @type {Record<string, {sec:number, deep:number, rem:number, light:number}>} */ var acc = {};
     var used = false;
     for (var i = 1; i < rows.length; i++) {
       var iso = dateIso(rows[i][cD]);
       var sec = num(rows[i][cS]);
       if (!iso || sec === null) continue;
       var stage = String(rows[i][cT] || '').trim().toLowerCase();
-      var a = acc[iso] || (acc[iso] = { sec: 0, deep: 0, rem: 0, light: 0, awake: 0 });
+      var a = acc[iso] || (acc[iso] = { sec: 0, deep: 0, rem: 0, light: 0 });
       a.sec += sec;
       if (stage === 'deep') a.deep += sec;
       else if (stage === 'rem') a.rem += sec;
       else if (stage === 'light') a.light += sec;
-      else a.awake += sec;
       used = true;
     }
     Object.keys(acc).forEach(function (iso) {
       var a = acc[iso];
       var d = days[iso] || (days[iso] = {});
-      var deep = round0(a.deep / 60), rem = round0(a.rem / 60), light = round0(a.light / 60), awake = round0(a.awake / 60);
       d.sleep = round0(a.sec / 60);
-      if (deep) d.sleepDeep = deep;
-      if (rem) d.sleepRem = rem;
-      if (light) d.sleepLight = light;
-      if (awake) d.sleepAwake = awake;
-      var asleep = deep + rem + light;
-      if (asleep > 0) d.sleepQuality = round0((deep + rem) * 100 / asleep);
+      var asleep = a.deep + a.rem + a.light;
+      if (asleep > 0) d.sleepQuality = round0((a.deep + a.rem) * 100 / asleep);
     });
     return used;
   }

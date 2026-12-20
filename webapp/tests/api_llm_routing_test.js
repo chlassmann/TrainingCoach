@@ -39,9 +39,10 @@ function fakeSheet(/** @type {string[]} */ header) {
   return sh;
 }
 
-function harness() {
+function harness(/** @type {any[]=} */ configRows = []) {
   /** @type {Record<string, any>} */ const sheets = {};
   ['ModelRouting', 'ChangeLog', 'Jobs', 'Config', 'AppLog', 'LlmUsage'].forEach((/** @type {string} */ t) => { sheets[t] = fakeSheet(headerOf(t)); });
+  (configRows || []).forEach((/** @type {any} */ r) => sheets.Config.data.push(headerOf('Config').map((/** @type {string} */ h) => r[h] === undefined ? '' : r[h])));
   sheets.ModelRouting.data.push(headerOf('ModelRouting').map((/** @type {string} */ h) => (/** @type {Record<string,string>} */ ({ Task_Key: 'AG-02', Order: '1', Alias: 'planner', Model: 'planner', Active: 'TRUE', Price_In_per_1M: '1', Price_Out_per_1M: '2', Timeout_s: '50', Provider: '' }))[h] || ''));
   const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'Europe/Berlin' };
   /** @type {Record<string,string>} */ const props = { OWNER_EMAIL: 'me@x', LITELLM_BASE_URL: 'https://proxy.example.com/v1', LITELLM_KEY: 'sk-test1234567890' };
@@ -58,7 +59,7 @@ function harness() {
   };
   const c = vm.createContext(sandbox);
   for (const f of ['Api.gs', 'Api_jobs.gs', 'Api_llm.gs', 'Api_llm_routing.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
-  Object.assign(c, { Api_ss_: () => ss, Api_log_() {}, Api_bumpVersion_() {} });
+  Object.assign(c, { Api_ss_: () => ss, Api_bumpVersion_() {} });
   const run = (/** @type {string} */ code) => vm.runInContext(code, c);
   return { run, sheets, props };
 }
@@ -115,6 +116,78 @@ test('api_saveRouting: replaces the task rows in place, ChangeLog written; rejec
   assert.strictEqual(h.run('api_saveRouting("op-test12346", "AG-02", [{order:1, alias:"ghost-model", active:true, priceIn:"1", priceOut:"2"}])').err.code, 'VALIDATION', 'alias must be known (sheet or live list)');
   assert.strictEqual(h.run('api_saveRouting("op-test12347", "AG-02", [{order:1, alias:"reviewer", active:true, priceIn:"", priceOut:""}])').err.code, 'VALIDATION', 'active row needs prices');
   assert.strictEqual(h.run('api_saveRouting("op-test12348", "AG-02", [{order:1, alias:"reviewer", active:false, priceIn:"1", priceOut:"2"}])').err.code, 'VALIDATION', 'at least one active row (D29)');
+});
+
+
+test('api_getRouting: speaking German labels for every routing task incl. AG-06-pick / AG-06-embed / AG-07 (no raw tech ids like "pick" shown)', () => {
+  const h = harness();
+  const env = h.run('api_getRouting()');
+  assert.strictEqual(env.ok, true);
+  const labels = env.data.taskLabels;
+  assert.ok(labels['AG-06-pick'] && labels['AG-06-pick'].indexOf('AG-06') < 0 && /wählen|Vorschlag|Treffer/i.test(labels['AG-06-pick']), 'AG-06-pick has a speaking name: ' + labels['AG-06-pick']);
+  assert.ok(labels['AG-06-embed'] && /Embedding|Ähnlichkeit/i.test(labels['AG-06-embed']), 'AG-06-embed labeled: ' + labels['AG-06-embed']);
+  assert.ok(labels['AG-07'] && labels['AG-07'].indexOf('AG-07') < 0, 'AG-07 labeled: ' + labels['AG-07']);
+  assert.ok(env.data.knownTasks.indexOf('AG-06-pick') >= 0 && env.data.knownTasks.indexOf('AG-06-embed') >= 0 && env.data.knownTasks.indexOf('AG-07') >= 0, 'sub-tasks are known tasks');
+});
+
+test('llm debug: model-list responses are logged raw only when enabled; api_llmDebug returns them only while enabled', () => {
+  const off = harness();
+  assert.strictEqual(off.run('api_listModels("litellm", true)').ok, true);
+  assert.strictEqual(off.sheets.AppLog.data.length, 1, 'debug off writes no raw response log');
+  assert.strictEqual(off.run('api_llmDebug()').data.enabled, false);
+
+  const h = harness([{ Key: 'llm_debug', Value: 'TRUE', Type: 'bool', Rev: '1' }]);
+  assert.strictEqual(h.run('api_listModels("litellm", true)').ok, true);
+  assert.strictEqual(h.sheets.AppLog.data.length, 2);
+  const header = headerOf('AppLog'), row = h.sheets.AppLog.data[1];
+  assert.strictEqual(row[header.indexOf('Fn')], 'llm_debug');
+  const ctx = JSON.parse(row[header.indexOf('Context_Json')]);
+  assert.strictEqual(ctx.task, 'MODEL_LIST');
+  assert.strictEqual(ctx.status, 200);
+  assert.ok(ctx.body.includes('planner') && ctx.body.includes('reviewer'), 'actual raw body is preserved');
+  assert.ok(!JSON.stringify(ctx).includes('sk-test1234567890'), 'request credentials never enter the debug log');
+  const visible = h.run('api_llmDebug()');
+  assert.strictEqual(visible.data.enabled, true);
+  assert.strictEqual(visible.data.entries.length, 1);
+  assert.strictEqual(visible.data.entries[0].body, ctx.body);
+
+  const cfgHeader = headerOf('Config'), ki = cfgHeader.indexOf('Key'), vi = cfgHeader.indexOf('Value');
+  const cfgRow = h.sheets.Config.data.find((/** @type {any[]} */ r) => r[ki] === 'llm_debug');
+  cfgRow[vi] = 'FALSE';
+  const hidden = h.run('api_llmDebug()');
+  assert.strictEqual(hidden.data.enabled, false);
+  assert.strictEqual(hidden.data.entries.length, 0, 'switching debug off hides previously stored raw responses');
+});
+
+test('llm debug: ApiLlm_run_ captures the actual completion body and prompt/key stay out of the log', () => {
+  const h = harness([{ Key: 'llm_debug', Value: 'TRUE', Type: 'bool', Rev: '1' }]);
+  const call = (/** @type {boolean} */ debug) => h.run(`ApiLlm_run_(
+    { budgetEur: 30, warnPct: 80, debug: ${debug} },
+    Rules.tableObjects(Api_readTail_(Api_sheet_(Api_ss_(), 'ModelRouting'), 300)),
+    0,
+    { task: 'AG-02', messages: [{ role: 'user', content: 'geheimer-prompt' }], opId: 'op-debug-1', maxTotalMs: 60000 },
+    function (url, f) { return { status: 200, headers: {}, body: '{"model":"planner","choices":[{"message":{"content":"rohe Antwort"}}],"usage":{}}' }; }
+  )`);
+  const out = call(true);
+  assert.strictEqual(out.result.ok, true, JSON.stringify(out));
+  assert.strictEqual(out.result.content, 'rohe Antwort');
+  assert.strictEqual(h.sheets.AppLog.data.length, 2);
+  const header = headerOf('AppLog'), row = h.sheets.AppLog.data[1];
+  const ctx = JSON.parse(row[header.indexOf('Context_Json')]);
+  assert.strictEqual(ctx.task, 'AG-02');
+  assert.strictEqual(ctx.opId, 'op-debug-1');
+  assert.ok(ctx.body.includes('rohe Antwort'));
+  assert.ok(!JSON.stringify(ctx).includes('geheimer-prompt'));
+  assert.ok(!JSON.stringify(ctx).includes('sk-test1234567890'));
+  assert.strictEqual(call(false).result.ok, true);
+  assert.strictEqual(h.sheets.AppLog.data.length, 2, 'debug off disables raw capture in the central gateway too');
+
+  h.run(`ApiLlm_writeDebug_({ task: 'AG-LONG', model: 'm', status: 200, body: '\\n'.repeat(40000) })`);
+  const longRow = h.sheets.AppLog.data[2], serialized = longRow[header.indexOf('Context_Json')];
+  assert.ok(serialized.length <= 45000, 'escaped raw responses still fit the Sheet cell limit');
+  const longCtx = JSON.parse(serialized);
+  assert.strictEqual(longCtx.bodyTruncated, true);
+  assert.strictEqual(longCtx.bodyChars, 40000);
 });
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }

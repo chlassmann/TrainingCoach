@@ -194,5 +194,16 @@ test('applyToDays: Training=no drops the day; gym/minutes/type override applied;
   assert.strictEqual(OutlookCore.applyToDays(days, []).days.length, 3);
 });
 
+
+test('validateDay: duration freely selectable 30..90 regardless of the weekday cap (cap only sets defaults); >90 and <30 rejected', () => {
+  const lowCap = Object.assign({}, CTX, { params: { 'time.cap.weekday': 60, 'time.cap.weekend': 75 } });
+  assert.ok(OutlookCore.validateDay({ Date: '2026-11-24', Training: 'yes', Time_Budget_Min: 90 }, lowCap).ok, '90 allowed even with weekday cap 60');
+  assert.ok(OutlookCore.validateDay({ Date: '2026-11-24', Training: 'yes', Time_Budget_Min: 75 }, lowCap).ok);
+  assert.ok(OutlookCore.validateDay({ Date: '2026-11-24', Training: 'yes', Time_Budget_Min: 30 }, lowCap).ok);
+  const over = OutlookCore.validateDay({ Date: '2026-11-24', Training: 'yes', Time_Budget_Min: 91 }, lowCap);
+  assert.ok(!over.ok && over.err.code === 'VALIDATION' && /90/.test(over.err.msg), JSON.stringify(over));
+  assert.ok(!OutlookCore.validateDay({ Date: '2026-11-24', Training: 'yes', Time_Budget_Min: 29 }, lowCap).ok);
+});
+
 if (failed) { console.log('outlook_core_test: ' + failed + ' FAILED'); process.exit(1); }
 console.log('outlook_core_test: all ok');

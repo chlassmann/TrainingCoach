@@ -339,6 +339,15 @@ test('client API: allow-listed types and params only; FL-08 afterDate -> next sp
   const v = ReviewCore.jobView({ Job_ID: 'J1', Type: 'daily_plan', Status: 'done', Attempts: 1, Error: '', Params_Json: '{"secret":1}' }, proposalRow({ validation: { review: { state: 'done', verdict: 'accept' } } }));
   assert.ok(!JSON.stringify(v).includes('secret') && !/Payload/.test(JSON.stringify(v)));
   assert.deepStrictEqual([v.proposal.id, v.proposal.review], ['PR_J1', 'done:accept']);
+  // PR-73 review: the raw job Error code never reaches the client view — it is mapped to the reviewed German sentence
+  const vf = ReviewCore.jobView({ Job_ID: 'J2', Type: 'research_run', Status: 'failed', Attempts: 8, Max_Attempts: 8, Error: 'TIME_BUDGET: technische Details', Params_Json: '{}' }, null);
+  assert.ok(!/TIME_BUDGET/.test(JSON.stringify(vf)), 'raw code not in the view');
+  assert.ok(/Zeitbudget des Laufs überschritten/.test(vf.error), 'German reason in the view: ' + vf.error);
+  assert.ok(/endgültig fehlgeschlagen/.test(vf.error), 'exhausted transient job is marked terminal: ' + vf.error);
+  assert.strictEqual(vf.maxAttempts, 8, 'maxAttempts exposed for the client attempt display');
+  const vq = ReviewCore.jobView({ Job_ID: 'J3', Type: 'research_run', Status: 'queued', Attempts: 2, Max_Attempts: 8, Error: '', Params_Json: '{}' }, null);
+  assert.strictEqual(vq.error, '', 'no error -> empty string, no mapping');
+  assert.strictEqual(vq.maxAttempts, 8);
 });
 
 test('Api_jobs.gs: client functions api_enqueueJob / api_getJob exist and use the guard envelope; FL-08 uses an idempotent opId', () => {
@@ -521,37 +530,38 @@ test('weekly review: gate closed = no LLM call; invalid answer = permanent SCHEM
   assert.ok(!l.ok && !l.permanent);
 });
 
-test('weekly tables: e1RM per anchor/gym/week (warm-ups ignored), body rows (superseded skipped), readiness signals; absent sources are listed, not invented', () => {
+test('weekly tables: e1RM per anchor/gym/week (warm-ups ignored), body rows (one per day, last row per Date wins), readiness signals; absent sources are listed, not invented', () => {
   const { e1rm } = require('../rules/e1rm.js');
   const mk = (/** @type {string} */ id, /** @type {string} */ date, /** @type {string} */ gym, /** @type {number} */ w, /** @type {string} */ role) => ({ Set_ID: id, Date: date, Gym: gym, Exercise_ID: 'EX_bench_press', Weight_Kg: w, Reps: 5, RIR: 1, Role: role, Status: 'done' });
   const sets = [mk('a', '2026-10-17', 'GYM_elz', 100, 'work'), mk('b', '2026-10-17', 'GYM_elz', 150, 'warmup'), mk('c', '2026-10-24', 'GYM_elz', 102.5, 'work'), mk('d', '2026-11-01', 'GYM_elz', 100, 'work'), mk('e', '2026-11-01', 'GYM_other', 80, 'work')];
   const exs = [{ Exercise_ID: 'EX_bench_press', Is_Anchor: 'TRUE', Has_E1rm: 'TRUE' }, { Exercise_ID: 'EX_cable_fly', Is_Anchor: 'FALSE' }];
-  const body = [{ Metric_ID: 'b1', Week_Start: '2026-10-23', Date: '2026-10-23', Weight_Kg: '82.0', Kcal: '2900', Protein_g: '170' }, { Metric_ID: 'b2', Week_Start: '2026-10-30', Date: '2026-10-29', Weight_Kg: '82.4', Waist_cm: '84', Kcal: '2950', Protein_g: '172' }, { Metric_ID: 'b3', Week_Start: '2026-10-30', Date: '2026-10-30', Weight_Kg: '82.6', Supersedes_ID: 'b2' }];
+  const body = [{ ID: 'b1', Date: '2026-10-23', Weight: '82.0', Kcal: '2900', Protein: '170' }, { ID: 'b2', Date: '2026-10-29', Weight: '82.4', Waist: '84', Kcal: '2950', Protein: '172' }, { ID: 'b3', Date: '2026-10-30', Weight: '82.6', Kcal: '3000' }, { ID: 'b4', Date: '2026-10-30', Weight: '83.0', Kcal: '3100' }]; // re-save of the same day: only the LAST row per Date counts
   const readiness = [{ Date: '2026-10-30', Code: 'C3' }, { Date: '2026-10-31', Code: 'B3' }, { Date: '2026-11-01', Code: 'C2' }, { Date: '2026-11-02', Code: 'A1' }];
   const w = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets, exercises: exs, body, readiness, e1rmFn: e1rm, params: { 'e1rm.max_reps_rir': 12 }, volume: { Back: 13.5 } });
   assert.deepStrictEqual(w.tables.e1rm['EX_bench_press@GYM_elz'], [{ week: '2026-10-16', e1rm: 120 }, { week: '2026-10-23', e1rm: 123 }, { week: '2026-10-30', e1rm: 120 }]);
   assert.deepStrictEqual(Object.keys(w.tables.e1rm).sort(), ['EX_bench_press@GYM_elz', 'EX_bench_press@GYM_other'], 'per gym; non-anchors absent');
-  assert.deepStrictEqual(w.tables.body.map((/** @type {any} */ b) => [b.week, b.weight_mean_kg, b.waist_cm]), [['2026-10-23', 82, null], ['2026-10-30', 82.6, null]]);
+  assert.deepStrictEqual(w.tables.body.map((/** @type {any} */ b) => [b.week, b.weight_mean_kg, b.waist_cm]), [['2026-10-23', 82.2, 84], ['2026-10-30', 83, null]], 'duplicate Date: last row wins, no averaging (83, not 82.8)');
+  assert.strictEqual(w.tables.body[1].kcal_avg, 3100, 'kcal of the last row, not the mean');
   assert.strictEqual(w.tables.volume.Back, 13.5);
-  assert.deepStrictEqual(w.signals, { readiness_low: true, anchor_drops: [], sleep_drop: false }); // D185: no Sleep_Min in the fixture rows
+  assert.deepStrictEqual(w.signals, { readiness_low: true, anchor_drops: [], sleep_drop: false }); // sleep_drop needs Sleep_Min, which the reduced tab no longer stores
   const none = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets: [], exercises: [], body: [], readiness: [], e1rmFn: e1rm, params: {}, volume: {} });
   assert.deepStrictEqual(none.missing.slice().sort(), ['BodyMetrics rows', 'Is_Anchor exercises', 'Readiness rows']);
 });
 
-test('D185 weekly tables: sleep_drop signal (last week >= deload.sleep_drop_min below the previous weeks\' mean) and protein_g_per_kg in the body table', () => {
+test("D185 weekly tables: sleep_drop fires with the Sleep column (last week >= deload.sleep_drop_min below the previous weeks mean); protein_g_per_kg in the body table", () => {
   const { e1rm } = require('../rules/e1rm.js');
   const body = [
-    { Metric_ID: 's1', Week_Start: '2026-10-09', Date: '2026-10-09', Weight_Kg: '82', Sleep_Min: '480', Protein_g: '130' },
-    { Metric_ID: 's2', Week_Start: '2026-10-16', Date: '2026-10-16', Weight_Kg: '82', Sleep_Min: '470', Protein_g: '135' },
-    { Metric_ID: 's3', Week_Start: '2026-10-23', Date: '2026-10-23', Weight_Kg: '82', Sleep_Min: '475', Protein_g: '140' },
-    { Metric_ID: 's4', Week_Start: '2026-10-30', Date: '2026-10-30', Weight_Kg: '82', Sleep_Min: '420', Protein_g: '180' }
+    { ID: 's1', Date: '2026-10-09', Weight: '82', Sleep: '480', Protein: '130' },
+    { ID: 's2', Date: '2026-10-16', Weight: '82', Sleep: '470', Protein: '135' },
+    { ID: 's3', Date: '2026-10-23', Weight: '82', Sleep: '475', Protein: '140' },
+    { ID: 's4', Date: '2026-10-30', Weight: '82', Sleep: '420', Protein: '180' }
   ];
   const exs = [{ Exercise_ID: 'EX_bench_press', Is_Anchor: 'TRUE' }];
   const w = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets: [], exercises: exs, body, readiness: [{ Date: '2026-10-30', Code: 'A1' }], e1rmFn: e1rm, params: { 'deload.sleep_drop_min': 30 }, volume: {} });
   assert.strictEqual(w.signals.sleep_drop, true, 'prev mean 475, last 420 -> drop 55 >= 30');
   assert.strictEqual(w.tables.body[3].sleep_min_avg, 420);
   assert.strictEqual(w.tables.body[3].protein_g_per_kg, Math.round(180 / 82 * 100) / 100);
-  const ok = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets: [], exercises: exs, body: body.map((b) => Object.assign({}, b, b.Metric_ID === 's4' ? { Sleep_Min: '460' } : {})), readiness: [{ Date: '2026-10-30', Code: 'A1' }], e1rmFn: e1rm, params: { 'deload.sleep_drop_min': 30 }, volume: {} });
+  const ok = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets: [], exercises: exs, body: body.map((b) => Object.assign({}, b, b.ID === 's4' ? { Sleep: '460' } : {})), readiness: [{ Date: '2026-10-30', Code: 'A1' }], e1rmFn: e1rm, params: { 'deload.sleep_drop_min': 30 }, volume: {} });
   assert.strictEqual(ok.signals.sleep_drop, false, 'drop 15 < 30');
   const legacy = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets: [], exercises: exs, body, readiness: [{ Date: '2026-10-30', Code: 'A1' }], e1rmFn: e1rm, params: {}, volume: {} });
   assert.strictEqual(legacy.signals.sleep_drop, true, 'default threshold 30 when the param is absent (legacy sheets)');
@@ -624,6 +634,22 @@ test('inboxView: pending proposals only, newest first; review state/verdict/find
   assert.strictEqual(ia.review.findings[0].fix, 'Satzzahl senken');
   assert.strictEqual(/** @type {any} */ (v.items[0]).acceptable, true);
   assert.ok(!/Payload|Params_Json|"params"|"plan"/.test(JSON.stringify(v)), 'payload/params stay on the server');
+});
+
+test('inboxView (PR-73 review): a research report proposal reaches the client with report.highlights (payload.report.highlights_de), not null', () => {
+  const ResearchCore = require('../server/research_core.js');
+  const rep = ResearchCore.buildReport('RES-2026-12-14-x', [{ q: 'Q_a', c: 'no_change', f: 2, s: 1 }], 2, 0,
+    [{ q: 'Q_b', reason: 'Zeitbudget des Laufs überschritten – endgültig fehlgeschlagen, keine automatische Fortsetzung mehr.' }],
+    { failed: 1, winStart: '2026-10-01', winEnd: '2026-12-14' });
+  const row = Object.assign(proposalRow({ payload: rep.payload, validation: { passed: rep.complete, issues: [], warnings: rep.warnings } }), { Proposal_ID: 'PR_R1', Kind: 'report', Status: 'pending', Summary_DE: rep.summary_de });
+  const v = ReviewCore.inboxView([row], []);
+  const it = /** @type {any} */ (v.items[0]);
+  assert.strictEqual(it.readOnly, true, 'report is read-only');
+  assert.ok(it.report, 'report view is not null for a research report');
+  assert.strictEqual(it.report.weekStart, '2026-10-01'); // inbox view keys are camelCase
+  assert.ok(it.report.highlights.some((/** @type {string} */ l) => /Q_b: nicht abgeschlossen/.test(l)), 'fail line reaches the client inbox: ' + JSON.stringify(it.report.highlights));
+  assert.ok(it.report.highlights.some((/** @type {string} */ l) => /Q_a:/.test(l)), 'question line reaches the client inbox');
+  assert.ok(it.warnings.some((/** @type {any} */ w) => w.code === 'run_incomplete' && /endgültig fehlgeschlagen/.test(w.text)), 'terminal-failure warning reaches the client');
 });
 
 test('inboxView (FN-13): pending AND deferred rows, rev + decide[] from the injected decisionsFor; reject never offers accept; no decisionsFor = none', () => {

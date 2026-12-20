@@ -103,6 +103,50 @@ function api_linkDevice(gymId, equipmentId, present) {
 }
 
 /**
+ * FN: batch variant of api_linkDevice — link SEVERAL catalogue devices to one gym in ONE lock section
+ * (picker multi-select + one "Verknüpfen" tap; the client sends the whole selection as one call).
+ * Per-device outcome in `results`; idempotent per (Gym_ID, Equipment_ID, Present) via the same deterministic
+ * Change_IDs as api_linkDevice, so a crash replays each device from its stored After_Json.
+ * @param {string} gymId @param {string[]} equipmentIds
+ */
+function api_linkDevices(gymId, equipmentIds) {
+  return guard(function () {
+    gymId = String(gymId || '');
+    var ids = Array.isArray(equipmentIds) ? equipmentIds.map(function (e) { return String(e || ''); }) : [];
+    if (!DevicesCore.idOk(gymId)) return { err: { code: 'VALIDATION', msg: 'Gym_ID fehlt oder ist ungültig.' } };
+    if (!ids.length) return { err: { code: 'VALIDATION', msg: 'Keine Geräte ausgewählt.' } };
+    if (ids.length > 50) return { err: { code: 'VALIDATION', msg: 'Zu viele Geräte auf einmal (max 50).' } };
+    for (var i = 0; i < ids.length; i++) {
+      if (!DevicesCore.eqIdOk(ids[i])) return { err: { code: 'VALIDATION', msg: 'Equipment_ID ungültig: ' + ids[i].slice(0, 40) } };
+    }
+    var out = ApiJobs_withLock_(function () {
+      var ss = Api_ss_();
+      var ctx = ApiDev_ctx_(ss);
+      ctx.links = ApiJobs_readTable_(Api_sheet_(ss, 'GymEquipment'), API_DEV_LINK_ROWS).rows;
+      var results = ids.map(function (eq) {
+        var chgId = DevicesCore.changeId('link', gymId, eq, 'yes');
+        var r = ApiDev_write_(ss, 'link', chgId, gymId + '/' + eq, 'Geräte verknüpft (Batch): ' + gymId + ' / ' + eq, function (t, nowIso) {
+          ctx.nowIso = nowIso;
+          return DevicesCore.validateLink(gymId, eq, 'yes', ctx);
+        });
+        if (r.err) return { equipmentId: eq, ok: false, err: r.err };
+        return {
+          equipmentId: eq, ok: true, duplicate: !!r.data.duplicate, action: r.data.action || 'update',
+          gymItemId: String(r.data.row.Gym_Item_ID), present: String(r.data.row.Present),
+          loadShare: String(r.data.row.Load_Share || 'own'), rev: DevicesCore.revOf(r.data.row.Rev)
+        };
+      });
+      return { data: { gymId: gymId, requested: ids.length, saved: results.filter(function (r) { return r.ok && !r.duplicate; }).length, results: results } };
+    });
+    if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };
+    if (out.err) return { err: out.err };
+    Api_bumpVersion_();
+    Api_log_('INFO', 'linkDevices', gymId + ' -> ' + ids.length + ' Geräte (batch)', { gymId: gymId, count: ids.length });
+    return out;
+  }, 'linkDevices');
+}
+
+/**
  * FN: set the load sharing of one link (E-9 step 4: the "Dasselbe Modell, Lasten teilen?" confirmation; Ja = shared,
  * switch back to own anytime — D142). Rejects `shared` for generic items (no Equipment_ID); never infers.
  * Idempotent per (Gym_ID, Equipment_ID, share).
