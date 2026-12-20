@@ -44,9 +44,15 @@ var ResearchCore = (function () {
   var GRADES = ['A', 'B', 'C', 'D'];
   /** D181: reviewed German reason per job error code. A code outside this map is never shown (raw codes are not for the user). */
   var JOB_ERR_DE = {
-    TIME_BUDGET: 'Zeitbudget des Laufs überschritten', BUDGET: 'Monatsbudget erschöpft', SCHEMA_FAIL: 'Antwort des Modells ungültig',
-    BAD_INPUT: 'Angaben zur Frage unvollständig', NOT_CONFIGURED: 'Modell nicht eingerichtet', NO_ROUTE: 'kein Modell für diese Aufgabe hinterlegt',
-    UNSUPPORTED: 'Aufgabe wird nicht unterstützt', PAYLOAD_TOO_LARGE: 'Ergebnis zu groß für die Tabelle', CHUNK: 'Lauf in Teilen nicht fertig geworden'
+    TIME_BUDGET: 'Zeitbudget des Laufs überschritten – der Rest läuft automatisch im nächsten Durchgang',
+    BUDGET: 'Monatsbudget für Modellkosten erschöpft', SCHEMA_FAIL: 'Antwort des Modells war ungültig',
+    BAD_INPUT: 'Angaben zur Frage unvollständig', NOT_CONFIGURED: 'Modell nicht eingerichtet', NO_ROUTE: 'Kein Modell für diese Aufgabe hinterlegt',
+    UNSUPPORTED: 'Aufgabe wird nicht unterstützt', PAYLOAD_TOO_LARGE: 'Ergebnis zu groß für die Tabelle',
+    CHUNK: 'Noch nicht fertig – wird automatisch fortgesetzt', TIMEOUT: 'Das Modell hat zu lange gebraucht (Timeout)',
+    RATE_LIMIT: 'Das Modell war vorübergehend überlastet', ERROR: 'Ein unerwarteter Fehler ist aufgetreten',
+    GATE_BLOCKED: 'Sicherheitsprüfung hat den Lauf gestoppt', BUNDLE_STALE: 'Die Regelsammlung war veraltet',
+    REJECTED: 'Die Modellanfrage wurde abgelehnt', DECISION_PENDING: 'Es liegt noch keine Entscheidung vor',
+    NOT_IMPLEMENTED: 'Diese Funktion ist noch nicht umgesetzt', BAD_PRICE: 'Preisangaben unplausibel'
   };
   var ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
@@ -648,7 +654,7 @@ var ResearchCore = (function () {
     state.done = (Number(state.done) || 0) + 1;
     return {
       ok: /** @type {false} */ (false),
-      error: 'CHUNK: ' + screened + ' von ' + total + ' Studien gesichtet, Fortsetzung im nächsten Lauf.',
+      error: 'CHUNK: ' + screened + ' von ' + total + ' Studien gesichtet, Fortsetzung läuft automatisch im nächsten Durchgang.',
       permanent: false,
       params: Object.assign({}, jobParams, { slice: state })
     };
@@ -816,7 +822,7 @@ var ResearchCore = (function () {
   function jobReason(job) {
     var code = str(job && job.Error).trim().split(':')[0].trim();
     var de = /** @type {Record<string, string>} */ (JOB_ERR_DE)[code];
-    return de || 'Grund im Job-Protokoll';
+    return de || 'Unbekannter Fehler – Details stehen im Job-Protokoll';
   }
 
   /**
@@ -833,7 +839,7 @@ var ResearchCore = (function () {
     var sum = function (/** @type {string} */ k) { return results.reduce(function (/** @type {number} */ n, r) { return n + (Number(r[k]) || 0); }, 0); };
     var ct = sum('ct'), cd = sum('cd');
     /** @type {any[]} */ var warnings = [];
-    if (!complete) warnings.push({ code: 'run_incomplete', severity: 'blocker', msg: open + ' of ' + total + ' question jobs not done', text_de: open + ' von ' + total + ' Fragen sind nicht abgeschlossen' + (fails.length ? ' (' + fails.map(function (/** @type {any} */ f) { return f.q + ' – ' + f.reason; }).join('; ') + ')' : '') + ': Suchfenster bleibt unverändert, Lauf später wiederholen.' }); // D181: the reason of the failing question reaches the screen
+    if (!complete) warnings.push({ code: 'run_incomplete', severity: 'blocker', msg: open + ' of ' + total + ' question jobs not done', text_de: open + ' von ' + total + ' Fragen sind nicht abgeschlossen' + (fails.length ? ' (' + fails.map(function (/** @type {any} */ f) { return f.q + ' – ' + f.reason; }).join('; ') + ')' : '') + ': Suchfenster bleibt unverändert, die restlichen Teile laufen automatisch weiter.' }); // D181: the reason of the failing question reaches the screen
     if (results.some(function (r) { return r.lq; }) || (ct > 0 && cd * 100 / ct > LOW_QUALITY_PCT)) warnings.push({ code: 'low_quality', severity: 'blocker', msg: cd + ' of ' + ct + ' claims dropped', text_de: 'Viele Aussagen wurden verworfen (Quelle nicht belegt): Suchfenster bleibt unverändert, Lauf mit dem Fallback-Modell wiederholen.' });
     var cappedQ = results.filter(function (r) { return r.cap; }).map(function (r) { return str(r.q); });
     if (cappedQ.length) warnings.push({ code: 'capped', severity: 'hint', msg: 'cap reached: ' + cappedQ.join(', '), text_de: 'Obergrenze erreicht bei: ' + cappedQ.join(', ') + ' (mehr als ' + RETMAX + ' Treffer in PubMed oder Europe PMC bzw. mehr Studien als gesichtet werden). Nicht alle Treffer wurden gesichtet (Teilbericht); Suchfenster bleibt unverändert: Search_String dieser Frage enger fassen (zusätzliche Begriffe, Studientyp) und neu starten.' });

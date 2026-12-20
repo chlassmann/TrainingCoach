@@ -495,7 +495,7 @@ test('D181 slice: a question that runs out of job time stores its progress and c
   const base = { runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1 };
   const r = /** @type {any} */ (R.executeJob(job(base, 'res-RES-2026-11-14-q-Q_volume'), s.env, PERMANENT));
   assert.ok(!r.ok && !r.permanent, JSON.stringify(r));
-  assert.ok(/^CHUNK:/.test(r.error) && /Fortsetzung/.test(r.error));
+  assert.ok(/^CHUNK:/.test(r.error) && /Fortsetzung/.test(r.error) && /automatisch/.test(r.error), 'the slice message tells the user the run continues automatically');
   assert.deepStrictEqual(s.t.llm.map((/** @type {any} */ c) => c.task), ['AG-05-screen'], 'one batch only, no synthesis yet');
   assert.strictEqual(s.t.proposals.length, 0); assert.strictEqual(s.t.enq.length, 0, 'no report while the question is still being sliced');
   const st = r.params.slice;
@@ -547,6 +547,28 @@ test('D181 report: the reason of a failed question comes from the job error, nev
   assert.ok(/UNVOLLSTÄNDIG/.test(summary) && !/TIME_BUDGET/.test(summary));
   assert.ok(/Zeitbudget des Laufs überschritten/.test(JSON.stringify(e.t.proposals[0].Validation_Json)));
   assert.deepStrictEqual(e.t.cycle, [], 'an incomplete run never moves the window');
+});
+
+test('D181 report: every known job error code maps to a human German reason, unknown codes never leak raw, slices announce automatic continuation', () => {
+  const codes = ['TIMEOUT', 'ERROR', 'RATE_LIMIT', 'GATE_BLOCKED', 'BUNDLE_STALE', 'REJECTED', 'DECISION_PENDING', 'TIME_BUDGET', 'CHUNK', 'SCHEMA_FAIL', 'BUDGET', 'BAD_INPUT', 'NOT_CONFIGURED', 'NO_ROUTE', 'UNSUPPORTED', 'PAYLOAD_TOO_LARGE', 'NOT_IMPLEMENTED', 'BAD_PRICE'];
+  for (const code of codes) {
+    const failed = { Op_ID: 'OP_res-RES-2026-11-14-q-Q_volume', Status: 'failed', Error: code + ': technische Details', Params_Json: JSON.stringify({ queryId: 'Q_volume' }) };
+    const e = makeEnv({ listJobs: () => [failed] });
+    R.executeJob(job({ runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done'), e.env, PERMANENT);
+    const v = JSON.stringify(e.t.proposals[0].Validation_Json);
+    assert.ok(!v.includes(code), 'raw code ' + code + ' must never reach the user');
+    assert.ok(/[ÄÖÜäöüßa-z]/.test(v), 'a German reason is shown for ' + code);
+  }
+  const weird = { Op_ID: 'OP_res-RES-2026-11-14-q-Q_volume', Status: 'failed', Error: 'XYZZY: intern', Params_Json: JSON.stringify({ queryId: 'Q_volume' }) };
+  const e2 = makeEnv({ listJobs: () => [weird] });
+  R.executeJob(job({ runId: 'RES-2026-11-14', final: true }, 'res-RES-2026-11-14-done'), e2.env, PERMANENT);
+  const v2 = JSON.stringify(e2.t.proposals[0].Validation_Json);
+  assert.ok(/Unbekannter Fehler/.test(v2) && !/XYZZY/.test(v2), 'unknown codes fall back to a human sentence, never the raw code');
+
+  const rep = R.buildReport('RES-X1', [], 1, 1, [{ q: 'RQ_volume_01', reason: 'Zeitbudget des Laufs überschritten – der Rest läuft automatisch im nächsten Durchgang' }]);
+  const w = rep.warnings.find((/** @type {any} */ x) => x.code === 'run_incomplete');
+  assert.ok(/Suchfenster bleibt unverändert/.test(w.text_de) && /laufen automatisch weiter/.test(w.text_de), 'the incomplete-run warning no longer asks for a manual re-run');
+  assert.ok(/RQ_volume_01/.test(w.text_de) && /automatisch/.test(w.text_de));
 });
 
 // ---------- adapter: strict Cycle read (no ''-when-missing fallback; seed = migration/out/Cycle.csv) ----------
