@@ -79,6 +79,18 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.strictEqual(lb.measure.arm_cm[0].value, 34.3);
     assert.strictEqual(m.count, 7);
   });
+  await test('mapResult: muscle mass, steps and chest are restored; sleep stays unmapped', () => {
+    const m = TcShot.mapResult({ values: [
+      { field: 'muscle_mass_kg', date: '2026-11-07', value: 33.4, unit: 'kg', confidence: 0.9, raw: '33,4' },
+      { field: 'steps', date: '2026-11-07', value: 8200.4, unit: 'Schritte', confidence: 0.9, raw: '8200' },
+      { field: 'chest_cm', date: '2026-11-07', value: 98, unit: 'cm', confidence: 0.9, raw: '98' },
+      { field: 'sleep_min', date: '2026-11-07', value: 450, unit: 'min', confidence: 0.9, raw: '450' },
+    ] }, '2026-11-12', 0.8);
+    assert.strictEqual(m.days['2026-11-07'].muscle_mass_kg[0].value, 33.4);
+    assert.strictEqual(m.days['2026-11-07'].steps[0].value, 8200);
+    assert.strictEqual(m.measure.chest_cm[0].value, 98);
+    assert.ok(!m.days['2026-11-07'].sleep_min);
+  });
   await test('markedKeys: boundary 0,8 is not marked, cleared fields drop out', () => {
     assert.deepStrictEqual(TcShot.markedKeys({ a: 0.79, b: 0.8, c: 0.1 }, { c: true }, 0.8), ['a']);
   });
@@ -310,7 +322,7 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
   });
 
   // ---------- fix round B ----------
-  const CUR = { weekStart: WS, weights: [68.4, null, 68.5, null, null, null, null], waist: 82.5, arm: null, thigh: null, kcal: 3050, protein: 142 };
+  const CUR = { weekStart: WS, weights: [68.4, null, 68.5, null, null, null, null], waist: 82.5, arm: null, thigh: null, kcal: 3050, protein: 142, note: 'bestehende Notiz' };
   await test('B1 bodyState returns prevWeighIn (last weight of previous week) for the Körper form prefill', () => {
     const ScreensCore = require('../server/screens_core.js');
     const w = ScreensCore.latestBodyWeeks([{ ID: 'B1_20261030', Date: '2026-10-30', Weight: 80 }, { ID: 'B1_20261031', Date: '2026-10-31', Weight: 79.5 }]);
@@ -326,7 +338,8 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     c.setField('w1', '68,6');
     assert.ok(c.save());
     assert.deepStrictEqual(enq[0].p.weights, [68.4, 68.6, 68.5, null, null, null, null]);
-    assert.strictEqual(enq[0].p.waist, 82.5); assert.strictEqual(enq[0].p.kcalAvg, 3050); assert.strictEqual(enq[0].p.photo, undefined, 'photo is no longer sent'); assert.strictEqual(enq[0].p.note, undefined, 'note is no longer sent');
+    assert.strictEqual(enq[0].p.waist, 82.5); assert.strictEqual(enq[0].p.kcalAvg, 3050); assert.strictEqual(enq[0].p.photo, undefined, 'photo is no longer sent'); assert.strictEqual(enq[0].p.note, 'bestehende Notiz');
+    assert.strictEqual(c.snapshot().current.note, 'bestehende Notiz');
     c.setField('w1', '72'); assert.strictEqual(c.view().gate.reason, 'plausibility', 'prev from loadState drives the X25 check');
   });
   await test('B1 loadState never overwrites what the user typed; an import review is separate from the form (D120)', async () => {
@@ -334,6 +347,14 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.strictEqual(a.c.view().fields.w0, '70'); assert.strictEqual(a.c.view().fields.waist, '');
     const b = mk(); await b.c.submitFiles(FILES, 'auto'); b.c.loadState({ current: CUR, prevWeighIn: 68.3 });
     assert.strictEqual(b.c.view().fields.w0, '68,4', 'the form shows the stored week'); assert.ok(b.c.importView().items.length > 0, 'the review stays (D120)');
+  });
+  await test('B3 a note alone does not make an empty body package saveable', () => {
+    const { c, enq } = mk();
+    c.setNote('nur eine Notiz');
+    assert.strictEqual(c.view().note, 'nur eine Notiz');
+    assert.strictEqual(c.view().gate.reason, 'empty');
+    assert.strictEqual(c.save(), null);
+    assert.strictEqual(enq.length, 0);
   });
   await test('B3 emptied form cannot be saved (no rejected op after "saved"); clear message reason', () => {
     const { c, enq } = mk();
@@ -552,6 +573,9 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     const w0 = findAll(root, (e) => e.attrs.id === 'shot-f-w0')[0];
     assert.ok(w0, 'weight input w0 rendered');
     w0.value = '72'; w0.l.input.forEach((/** @type {any} */ f) => f({})); // outlier vs prev 68,3 -> plausibility ask
+    const note = findAll(root, (e) => e.attrs.id === 'shot-note')[0];
+    assert.ok(note, 'note input rendered');
+    note.value = 'Heutige Notiz'; note.l.input.forEach((/** @type {any} */ f) => f({}));
     const okBtn = findAll(root, (e) => e.attrs.id === 'shot-plaus-ok')[0];
     assert.ok(okBtn, 'plausibility confirm button rendered');
     assert.strictEqual(enq.length, 0, 'nothing queued before the confirm');
@@ -560,6 +584,7 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.strictEqual(enq[0].t, 'body_week');
     assert.strictEqual(enq[0].p.confirm, true, 'confirmed plausibility carried as confirm:true');
     assert.strictEqual(enq[0].p.weights[0], 72);
+    assert.strictEqual(enq[0].p.note, 'Heutige Notiz');
   });
 
   if (failed) { console.log(failed + ' FAILED'); process.exit(1); }

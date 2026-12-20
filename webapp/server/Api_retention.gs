@@ -29,7 +29,7 @@ function ApiRetention_findFolder_() {
   return { folder: sub };
 }
 
-/** @returns {{confirmations:Array<{fileId:string, confirmedIso:string|null}>, malformedRows:any[], blockAll:boolean}} confirmations from BodyMetrics. The reduced tab (ID..Carbs) has no Source/Source_File_ID columns anymore: then no file is confirmed by BodyMetrics (age-based expiry applies). Throws only when the tab is unreadable: never delete on a guess. */
+/** @returns {{confirmations:Array<{fileId:string, confirmedIso:string|null}>, malformedRows:any[], blockAll:boolean}} confirmations from BodyMetrics. The reduced tab (ID..Note) has no Source/Source_File_ID columns anymore: then no file is confirmed by BodyMetrics (age-based expiry applies). Throws only when the tab is unreadable: never delete on a guess. */
 function ApiRetention_confirmations_() {
   var ss = Api_ss_();
   var tz = ss.getSpreadsheetTimeZone();

@@ -27,10 +27,10 @@ var TcShot = (function () {
   var KEYS = ['w0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'waist', 'arm', 'thigh', 'kcal', 'protein'];
   // D120: per-field ranges = ShotCore.RANGE (pinned by test), payload keys of the per-day merge (D121), plausibility thresholds = ScreensCore.validateBodyDays
   var RANGE = /** @type {Record<string,number[]>} */ ({ weight: [30, 200], body_fat_pct: [2, 60], muscle_mass_kg: [5, 120], waist_cm: [40, 200], chest_cm: [60, 200], arm_cm: [15, 80], thigh_cm: [25, 120], kcal: [500, 8000], protein_g: [10, 500], carbs_g: [0, 1000], fat_g: [0, 500], sleep_min: [0, 1440], sleep_deep_min: [0, 1440], sleep_rem_min: [0, 1440], sleep_light_min: [0, 1440], sleep_awake_min: [0, 1440], sleep_quality: [0, 100], steps: [0, 100000] });
-  var DAY_OF = /** @type {Record<string,string>} */ ({ weight: 'weight', body_fat_pct: 'bodyFat', kcal: 'kcal', protein_g: 'protein', carbs_g: 'carbs', fat_g: 'fat', waist_cm: 'waist', arm_cm: 'arm', thigh_cm: 'thigh' });
-  var MEASURE_OF = /** @type {Record<string,string>} */ ({ waist_cm: 'waist', arm_cm: 'arm', thigh_cm: 'thigh' });
-  var MEASURE_FIELDS = ['waist_cm', 'arm_cm', 'thigh_cm'];
-  var DAY_INT = /** @type {Record<string,boolean>} */ ({ kcal: true, protein_g: true, carbs_g: true, fat_g: true });
+  var DAY_OF = /** @type {Record<string,string>} */ ({ weight: 'weight', body_fat_pct: 'bodyFat', muscle_mass_kg: 'muscleMass', kcal: 'kcal', protein_g: 'protein', carbs_g: 'carbs', fat_g: 'fat', steps: 'steps', waist_cm: 'waist', chest_cm: 'chest', arm_cm: 'arm', thigh_cm: 'thigh' });
+  var MEASURE_OF = /** @type {Record<string,string>} */ ({ waist_cm: 'waist', chest_cm: 'chest', arm_cm: 'arm', thigh_cm: 'thigh' });
+  var MEASURE_FIELDS = ['waist_cm', 'chest_cm', 'arm_cm', 'thigh_cm'];
+  var DAY_INT = /** @type {Record<string,boolean>} */ ({ kcal: true, protein_g: true, carbs_g: true, fat_g: true, steps: true });
   var MACRO_OF = /** @type {Record<string,boolean>} */ ({ kcal: true, protein_g: true, carbs_g: true, fat_g: true });
   var BAND = /** @type {Record<string,number[]>} */ ({ kcal: [1500, 6000], protein_g: [0, 300], carbs_g: [0, 700], fat_g: [0, 300] });
   var MACRO_TOL = 0.25;
@@ -123,7 +123,7 @@ var TcShot = (function () {
         var conf = typeof v.confidence === 'number' ? Math.max(0, Math.min(1, v.confidence)) : 0;
         var field = String(v.field);
         if (x === null || conf <= 0 || !RANGE[field]) return;
-        if (!DAY_OF[field] && !MEASURE_OF[field]) return; // fields without a BodyMetrics column (sleep, steps, muscle mass, chest) are dropped
+        if (!DAY_OF[field] && !MEASURE_OF[field]) return; // fields without a BodyMetrics column (sleep) are dropped
         var unit = String(v.unit || '').toLowerCase();
         if (field === 'weight' && (unit === 'lb' || unit === 'lbs' || (!unit && res.unit_weight === 'lb'))) x = Math.round(x * LB_TO_KG * 10) / 10;
         if (MEASURE_OF[field] && (unit === 'in' || unit === 'inch')) x = Math.round(x * IN_TO_CM * 10) / 10;
@@ -353,7 +353,7 @@ var TcShot = (function () {
   /**
    * body_week op payload (05 FN-08): weights = 7 values Fr..Do, number or null (same shape as ScreensCore.validateBodyWeek), waist/arm/thigh numbers or null,
    * kcalAvg/proteinAvg integers or null, source 'manual'|'screenshot', confirm:true when the user confirmed an outlier ("Ja, stimmt").
-   * @param {{weekStart:string, weights:string[], others:Record<string,string>, source:'manual'|'screenshot', confirmedPlaus:boolean, sourceFileId?:string}} s
+   * @param {{weekStart:string, weights:string[], others:Record<string,string>, source:'manual'|'screenshot', confirmedPlaus:boolean, note?:string, sourceFileId?:string}} s
    */
   function buildPayload(s) {
     /** @type {Array<number|null>} */ var weights = [];
@@ -363,6 +363,7 @@ var TcShot = (function () {
     var p = { weekStart: s.weekStart, weights: weights, waist: parseNum(o.waist), arm: parseNum(o.arm), thigh: parseNum(o.thigh),
       kcalAvg: parseIntLoose(o.kcal), proteinAvg: parseIntLoose(o.protein), source: s.source };
     if (s.source === 'screenshot' && s.sourceFileId) p.sourceFileId = s.sourceFileId;
+    if (s.note !== undefined) p.note = s.note;
     if (s.confirmedPlaus) p.confirm = true;
     return p;
   }
@@ -389,6 +390,7 @@ var TcShot = (function () {
     /** @type {Record<string,boolean>} */ var cleared = {};
     /** @type {Record<string,boolean>} */ var touched = {};
     /** @type {Record<string,boolean>} */ var confirmed = {};
+    var note = '';
     var prev = d.prevWeighIn;
     var today = d.today || dayIso(d.weekStart, 6); // upload day: date of undated values (their week is shown and confirmed in the review)
     /** @type {{items:ReviewItem[], choice:Record<string,number>, accepted:Record<string,boolean>, sids:string[], forceConfirm:boolean, ops:string[], stored:Record<string,any>, fails:string[], sent:any, opWeek:Record<string,string>}} */
@@ -526,6 +528,8 @@ var TcShot = (function () {
       if (k && typeof k.then === 'function') k.then(function () { poll(); }, function () { /* offline: stays queued */ });
       return ops;
     }
+    /** @param {string} v */
+    function setNote(v) { note = String(v); st.dirty = true; if (st.phase === 'saved' || st.phase === 'queued') st.phase = 'idle'; changed(); }
     /** User edit: clears the mark of that field (D32 UI), drops the outlier confirmations of weights. @param {string} key @param {string} v */
     function setField(key, v) {
       if (KEYS.indexOf(key) < 0) return;
@@ -539,7 +543,7 @@ var TcShot = (function () {
     function save() {
       var g = gate();
       if (!g.enabled || st.needConfirm) return null;
-      var op = d.enqueue('body_week', buildPayload({ weekStart: d.weekStart, weights: weights(), others: others(), source: st.source, confirmedPlaus: st.usedPlaus, sourceFileId: st.sourceFileId }));
+      var op = d.enqueue('body_week', buildPayload({ weekStart: d.weekStart, weights: weights(), others: others(), source: st.source, confirmedPlaus: st.usedPlaus, note: note, sourceFileId: st.sourceFileId }));
       st.opId = op && op.opId ? String(op.opId) : '';
       st.phase = 'queued'; st.dirty = false; st.msg = 'In der Warteschlange, noch nicht vom Server bestätigt.'; st.usedPlaus = false;
       conf = {}; cleared = {}; changed();
@@ -600,6 +604,7 @@ var TcShot = (function () {
         var ws = Array.isArray(cur.weights) ? cur.weights : [];
         for (var i = 0; i < 7; i++) f['w' + i] = txt(ws[i]);
         f.waist = txt(cur.waist); f.arm = txt(cur.arm); f.thigh = txt(cur.thigh); f.kcal = txt(cur.kcal); f.protein = txt(cur.protein);
+        note = cur.note == null ? '' : String(cur.note);
       }
       changed();
     }
@@ -607,11 +612,11 @@ var TcShot = (function () {
     function snapshot() {
       var o = others();
       var ws = weights().map(function (t) { return parseNum(t); });
-      return { current: { weights: ws, waist: parseNum(o.waist), arm: parseNum(o.arm), thigh: parseNum(o.thigh), kcal: parseIntLoose(o.kcal), protein: parseIntLoose(o.protein) }, prevWeighIn: prev };
+      return { current: { weights: ws, waist: parseNum(o.waist), arm: parseNum(o.arm), thigh: parseNum(o.thigh), kcal: parseIntLoose(o.kcal), protein: parseIntLoose(o.protein), note: note }, prevWeighIn: prev };
     }
-    /** @returns {{state:any, fields:Record<string,string>, marked:string[], gate:ReturnType<typeof saveState>}} */
-    function view() { return { state: st, fields: f, marked: marked(), gate: gate() }; }
-    return { submitFiles: submitFiles, choose: choose, accept: accept, importView: importView, importSave: importSave, setField: setField, applyAll: applyAll, confirmPlaus: confirmPlaus, save: save, poll: poll, confirmServer: confirmServer, loadState: loadState, snapshot: snapshot, view: view };
+    /** @returns {{state:any, fields:Record<string,string>, note:string, marked:string[], gate:ReturnType<typeof saveState>}} */
+    function view() { return { state: st, fields: f, note: note, marked: marked(), gate: gate() }; }
+    return { submitFiles: submitFiles, choose: choose, accept: accept, importView: importView, importSave: importSave, setField: setField, setNote: setNote, applyAll: applyAll, confirmPlaus: confirmPlaus, save: save, poll: poll, confirmServer: confirmServer, loadState: loadState, snapshot: snapshot, view: view };
   }
 
   // ---------- DOM layer ----------
@@ -715,6 +720,11 @@ var TcShot = (function () {
       var cell = el('div'); cell.append(lab, inp); grid.appendChild(cell);
       inputs[k] = inp; labels[k] = lab; cellOf[k] = cell;
     });
+    var noteInput = el('input', undefined, { type: 'text', id: 'shot-note', maxlength: '500', autocomplete: 'off' });
+    var noteLab = el('label', 'Notiz ', { for: 'shot-note' });
+    noteLab.append(noteInput);
+    noteInput.addEventListener('input', function () { c.setNote(noteInput.value); });
+    grid.appendChild(noteLab);
     btn.addEventListener('click', function () { file.click(); });
     apply.addEventListener('click', function () { c.applyAll(); });
     save.addEventListener('click', function () { c.save(); });
@@ -737,8 +747,8 @@ var TcShot = (function () {
       } catch { box.textContent = TXT.fail; }
     });
 
-    var FIELD_LABEL = /** @type {Record<string,string>} */ ({ weight: 'Gewicht', body_fat_pct: 'Körperfett', waist_cm: 'Taille', arm_cm: 'Oberarm', thigh_cm: 'Oberschenkel', kcal: 'kcal', protein_g: 'Protein', carbs_g: 'Kohlenhydrate', fat_g: 'Fett' });
-    var FIELD_UNIT = /** @type {Record<string,string>} */ ({ weight: 'kg', body_fat_pct: '%', waist_cm: 'cm', arm_cm: 'cm', thigh_cm: 'cm', kcal: 'kcal', protein_g: 'g', carbs_g: 'g', fat_g: 'g' });
+    var FIELD_LABEL = /** @type {Record<string,string>} */ ({ weight: 'Gewicht', body_fat_pct: 'Körperfett', muscle_mass_kg: 'Muskelmasse', steps: 'Schritte', waist_cm: 'Taille', chest_cm: 'Brust', arm_cm: 'Oberarm', thigh_cm: 'Oberschenkel', kcal: 'kcal', protein_g: 'Protein', carbs_g: 'Kohlenhydrate', fat_g: 'Fett' });
+    var FIELD_UNIT = /** @type {Record<string,string>} */ ({ weight: 'kg', body_fat_pct: '%', muscle_mass_kg: 'kg', steps: 'Schritte', waist_cm: 'cm', chest_cm: 'cm', arm_cm: 'cm', thigh_cm: 'cm', kcal: 'kcal', protein_g: 'g', carbs_g: 'g', fat_g: 'g' });
     var PROBLEM_TEXT = /** @type {Record<string,string>} */ ({ range: 'außerhalb des möglichen Bereichs', outlier: 'ungewöhnlich im Vergleich zu den Nachbartagen', macro: 'passt nicht zu den anderen Nährwerten des Tages' });
     /** Review of the screenshot import: per date and field all candidates (conflict = several), the preselected plausible one, overwrite preview, confirm. textContent only. @param {any} v */
     function renderReview(v) {
@@ -814,6 +824,7 @@ var TcShot = (function () {
         if (fe) { var ep = el('div', fe, { class: 'ferr', role: 'alert' }); cellOf[k].appendChild(ep); }
         if (flagged) { var sp = el('span', ' ' + TXT.review); sp.className = 'pruef'; lab.appendChild(sp); }
       });
+      if (noteInput.value !== v.note) noteInput.value = v.note;
       plaus.textContent = ''; plaus.style.display = 'none';
       mockBox.style.display = s.mock ? 'block' : 'none';
       srvOk.style.display = s.needConfirm ? '' : 'none';

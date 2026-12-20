@@ -86,7 +86,7 @@ function livePlanSessionsSpec_(map) {
 }
 
 /**
- * BodyMetrics header cells after ID (the reduced tab ID..Carbs: one row per day, no legacy columns).
+ * BodyMetrics header cells after ID (the reduced tab ID..Note: one row per day, no legacy columns).
  * @param {string[]} header row-1 cells (trimmed)
  * @param {string[]} names headers to place directly after ID
  * @returns {{errors:string[], write:{col:number,name:string}[]}} col is 1-based
@@ -94,7 +94,7 @@ function livePlanSessionsSpec_(map) {
 function planLiveHeaders_(header, names) {
   var id = header.indexOf('ID'), errors = [], write = [];
   if (id < 0) return { errors: ['BodyMetrics: ID missing'], write: [] };
-  if (names[0] !== 'ID') return { errors: ['BodyMetrics: expected header ID..Carbs'], write: [] };
+  if (names[0] !== 'ID') return { errors: ['BodyMetrics: expected header ID..Note'], write: [] };
   names.slice(1).forEach(function (n, i) {
     var have = String(header[id + 1 + i] === undefined ? '' : header[id + 1 + i]).trim();
     if (have === n) return;

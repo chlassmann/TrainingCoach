@@ -31,7 +31,7 @@ function menuDashboard() { Menu_run_('Wochenstatus', menuDashboard_); }
 function menuSetTarget() { Menu_run_('Zielwert setzen', menuSetTarget_); }
 function menuCheckRow() { Menu_run_('Markierte Zeile', menuCheckRow_); }
 
-/** One-time migration (P7): legacy BodyMetrics week rows (Days_Json/Weights_Json) -> flat per-day rows in the reduced schema (ID..Carbs). The menu entry is this underscore-free wrapper (editor/menu-runnable); the work sits in menuMigrateBodyDays_. Dry-run report first, write only on explicit "ja". Run AFTER the header starts with the reduced columns (upload package B in A1 and manual row mapping): the appended rows use ScreensCore.BODY_COLS, so an old or reordered header would misalign them. Idempotent: ScreensCore.planBodyMigration skips existing targets. */
+/** One-time migration (P7): legacy BodyMetrics week rows (Days_Json/Weights_Json) -> flat per-day rows in the reduced schema (ID..Note). The menu entry is this underscore-free wrapper (editor/menu-runnable); the work sits in menuMigrateBodyDays_. Dry-run report first, write only on explicit "ja". Run AFTER the header starts with the reduced columns (upload package B in A1 and manual row mapping): the appended rows use ScreensCore.BODY_COLS, so an old or reordered header would misalign them. Idempotent: ScreensCore.planBodyMigration skips existing targets. */
 function menuMigrateBodyDays() { return Menu_run_('BodyMetrics migrieren', menuMigrateBodyDays_); }
 
 function menuMigrateBodyDays_() {
@@ -39,7 +39,7 @@ function menuMigrateBodyDays_() {
   var t = Menu_read_(ss, 'BodyMetrics', 4000);
   if (!t.header.length) throw new Error('Tab BodyMetrics fehlt oder ist leer.');
   var cols = ScreensCore.BODY_COLS;
-  if (!cols.every(function (h, i) { return t.header[i] === h; })) throw new Error('BodyMetrics hat noch den alten Header oder einen unvollständigen Header. Die ersten 11 Spalten müssen exakt ID..Carbs lauten (Upload-Paket B in A1); Bestandszeilen vorher manuell mappen.');
+  if (!cols.every(function (h, i) { return t.header[i] === h; })) throw new Error('BodyMetrics hat noch den alten Header oder einen unvollständigen Header. Die ersten 15 Spalten müssen exakt ID..Note lauten (Upload-Paket B in A1); Bestandszeilen vorher manuell mappen.');
   var rows = Menu_objects_(t);
   var plan = ScreensCore.planBodyMigration(rows);
   var ui = Menu_ui_();

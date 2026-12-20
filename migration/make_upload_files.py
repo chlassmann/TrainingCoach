@@ -28,7 +28,7 @@ def plansessions_cue():
 
 
 def bodymetrics_headers():
-    """Package B: the full BodyMetrics header row (reduced tab ID..Carbs, one row per day), tab-separated = paste into A1."""
+    """Package B: the full BodyMetrics header row (reduced tab ID..Note, one row per day), tab-separated = paste into A1."""
     tabs = json.load(open(ROOT / "webapp" / "schema" / "tabs.json", encoding="utf-8"))
     tabs = tabs if isinstance(tabs, list) else tabs["tabs"]
     cols = [c["name"] for c in next(t for t in tabs if t["tab"] == "BodyMetrics")["columns"]]

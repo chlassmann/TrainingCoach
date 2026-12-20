@@ -93,8 +93,8 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     assert.strictEqual(col(last, 'Kcal'), ''); // null cleared the kcal value
   });
 
-  await test('header guard: a per-day op against a BodyMetrics header without the flat Weight column fails retryable, nothing written', () => {
-    const old = { ...columns, BodyMetrics: columns.BodyMetrics.filter((c) => c !== 'Weight') };
+  await test('header guard: a body op against a BodyMetrics header without Muscle_Mass fails retryable, nothing written', () => {
+    const old = { ...columns, BodyMetrics: columns.BodyMetrics.filter((c) => c !== 'Muscle_Mass') };
     const p = /** @type {any} */ (ApiCore.planBatch([dop('h1', { days: { '2026-11-06': { weight: 68 } } })], st0(), { ...bctx, columns: old }));
     assert.strictEqual(p.results[0].status, 'failed');
     assert.strictEqual(p.results[0].err.code, 'INTERNAL');
@@ -135,14 +135,16 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     assert.strictEqual(bad1.ok, false);
   });
 
-  await test('review: a legacy save writes only the reduced columns (no Photo/Note/Source)', () => {
-    const cur = { metricId: 'B_old', weekStart: '2026-11-06', weights: [], mean: null, count: 0, days: {}, waist: null, arm: null, thigh: null, measureDate: '', kcal: null, protein: null, carbs: null, fat: null, bodyFat: null };
-    const r = /** @type {any} */ (ScreensCore.planBodyWeek('p1', { weekStart: '2026-11-06', weights: [68, null, null, null, null, null, null], waist: null, arm: null, thigh: null, kcalAvg: null, proteinAvg: null, photo: false, source: 'manual' }, { current: cur, currentMetricId: 'B_old' }, { weekOf: Rules.weekOf, nowIso: NOW }));
+  await test('review: a legacy save writes all 15 reduced columns, keeps Note formula-guarded and never writes Photo/Source', () => {
+    const cur = { metricId: 'B_old', weekStart: '2026-11-06', weights: [], mean: null, count: 0, days: {}, waist: null, chest: null, arm: null, thigh: null, measureDate: '', kcal: null, protein: null, carbs: null, fat: null, bodyFat: null, note: '' };
+    const r = /** @type {any} */ (ScreensCore.planBodyWeek('p1', { weekStart: '2026-11-06', weights: [68, null, null, null, null, null, null], waist: null, arm: null, thigh: null, kcalAvg: null, proteinAvg: null, note: '=EVIL', photo: false, source: 'manual' }, { current: cur, currentMetricId: 'B_old' }, { weekOf: Rules.weekOf, nowIso: NOW }));
     assert.strictEqual(r.ok, true, JSON.stringify(r.err));
     assert.deepStrictEqual(Object.keys(r.row).sort(), columns.BodyMetrics.slice().sort());
+    assert.strictEqual(r.row.Note, "'=EVIL");
+    assert.ok(!('Photo' in r.row) && !('Source' in r.row));
   });
 
-  await test('review: removed photo/note values cannot make an empty payload valid', () => {
+  await test('review: photo or a note alone cannot make an empty payload valid', () => {
     const ctx = { weekOf: Rules.weekOf, nowIso: NOW };
     const legacy = /** @type {any} */ (ScreensCore.planBodyWeek('empty1', { weekStart: '2026-11-06', weights: [], photo: true, note: 'alt' }, {}, ctx));
     assert.strictEqual(legacy.ok, false);
@@ -161,21 +163,38 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     assert.strictEqual(ShotCore.resolveDate('XXXX-02-29', '2027-03-01'), '2024-02-29');
   });
 
-  // ---- Health Sync (android/): only the tracked day keys validate; sleep/steps/chest/muscleMass are gone with the reduced columns ----
-  await test('HC sync: circumferences in days validate and land in flat day columns', () => {
-    const r = /** @type {any} */ (ScreensCore.planBodyWeek('hc1', { weekStart: '2026-11-13', days: { '2026-11-14': { waist: 80.5, arm: 31.5, thigh: 47.5 } }, source: 'manual', note: 'via Health Sync' }, {}, { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' }));
+  // ---- Health Sync (android/): tracked day keys validate; sleep stays removed ----
+  await test('HC sync: muscleMass, steps, circumferences and Note validate, land in flat columns and read back', () => {
+    const r = /** @type {any} */ (ScreensCore.planBodyWeek('hc1', { weekStart: '2026-11-13', days: { '2026-11-14': { muscleMass: 33.3, steps: 8200, waist: 80.5, chest: 98.5, arm: 31.5, thigh: 47.5 } }, source: 'manual', note: 'via Health Sync' }, {}, { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' }));
     assert.strictEqual(r.ok, true, JSON.stringify(r.err));
     const row = r.rows[0];
-    assert.strictEqual(row.Waist, 80.5); assert.strictEqual(row.Arm, 31.5); assert.strictEqual(row.Thigh, 47.5);
+    assert.strictEqual(row.Muscle_Mass, 33.3); assert.strictEqual(row.Steps, 8200);
+    assert.strictEqual(row.Waist, 80.5); assert.strictEqual(row.Chest, 98.5); assert.strictEqual(row.Arm, 31.5); assert.strictEqual(row.Thigh, 47.5);
+    assert.strictEqual(row.Note, 'via Health Sync');
+    const w = ScreensCore.latestBodyWeeks(r.rows)[0];
+    assert.strictEqual(w.days['2026-11-14'].muscleMass, 33.3); assert.strictEqual(w.days['2026-11-14'].steps, 8200);
+    assert.strictEqual(w.chest, 98.5); assert.strictEqual(w.note, 'via Health Sync');
   });
 
-  await test('HC sync: removed keys (sleep, steps, chest, muscleMass) are rejected as unknown fields', () => {
+  await test('HC sync: removed sleep and heartRate keys are rejected as unknown fields', () => {
     const ctx = { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' };
-    for (const k of ['sleep', 'steps', 'chest', 'muscleMass', 'heartRate']) {
+    for (const k of ['sleep', 'sleepDeep', 'heartRate']) {
       const bad = /** @type {any} */ (ScreensCore.planBodyWeek('hc_' + k, { weekStart: '2026-11-13', days: { '2026-11-14': { [k]: 60 } }, source: 'manual' }, {}, ctx));
       assert.strictEqual(bad.ok, false, k);
       assert.ok(/Unbekanntes Feld/.test(bad.err.msg), k + ': ' + bad.err.msg);
     }
+  });
+
+  await test('Note: a per-day merge keeps an absent note and a legacy full replace can clear it', () => {
+    const ctx = { weekOf: Rules.weekOf, nowIso: NOW };
+    const current = ScreensCore.latestBodyWeeks([{ ID: 'B_old', Date: '2026-11-06', Weight: 68, Note: 'alt' }])[0];
+    const kept = /** @type {any} */ (ScreensCore.planBodyWeek('n1', { weekStart: '2026-11-06', days: { '2026-11-07': { steps: 100 } } }, { current: current }, ctx));
+    assert.strictEqual(kept.ok, true, JSON.stringify(kept.err));
+    assert.ok(kept.rows.every((/** @type {any} */ r) => r.Note === 'alt'));
+    const cleared = /** @type {any} */ (ScreensCore.planBodyWeek('n2', { weekStart: '2026-11-06', weights: [68, null, null, null, null, null, null], note: '' }, { current: kept.merged }, ctx));
+    assert.strictEqual(cleared.ok, true, JSON.stringify(cleared.err));
+    assert.ok(cleared.rows.every((/** @type {any} */ r) => r.Note === ''));
+    assert.strictEqual(ScreensCore.latestBodyWeeks(cleared.rows)[0].note, '');
   });
 
   await test('HC sync: out-of-range values are rejected with the German label', () => {

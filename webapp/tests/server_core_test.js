@@ -390,7 +390,7 @@ test('textColumns: TYPED_COLUMNS matches tabs.json (id/enum/text -> plain text, 
 test('body_week via planBatch: row with BodyMetrics column count, replay is duplicate, same-week second op merges, Saturday start rejected', () => {
   const ScreensCore = require('../server/screens_core.js');
   const bctx = { ...ctx, screensCore: ScreensCore };
-  const mk = (/** @type {string} */ id, /** @type {any} */ over) => ({ opId: id, type: 'body_week', createdAt: NOW, payload: { weekStart: '2026-11-06', weights: [68.4, 68.5, null, 68.3, null, null, null], waist: 82, arm: null, thigh: null, kcalAvg: 2900, proteinAvg: 140, photo: false, ...over } });
+  const mk = (/** @type {string} */ id, /** @type {any} */ over) => ({ opId: id, type: 'body_week', createdAt: NOW, payload: { weekStart: '2026-11-06', weights: [68.4, 68.5, null, 68.3, null, null, null], waist: 82, arm: null, thigh: null, kcalAvg: 2900, proteinAvg: 140, note: '=EVIL', photo: false, ...over } });
   const st = { ...emptyState(), body: {} };
   const p1 = ApiCore.planBatch([mk('b1', {}), mk('b2', { waist: 81 }), mk('b3', { weekStart: '2026-11-07' })], st, bctx);
   assert.deepStrictEqual(p1.results.map((r) => r.status), ['acked', 'acked', 'rejected']);
@@ -400,6 +400,7 @@ test('body_week via planBatch: row with BodyMetrics column count, replay is dupl
   assert.strictEqual(rows[0].length, columns.BodyMetrics.length);
   assert.strictEqual(rows[0][columns.BodyMetrics.indexOf('Date')], '2026-11-06');
   assert.strictEqual(rows[0][columns.BodyMetrics.indexOf('Weight')], 68.4);
+  assert.strictEqual(rows[0][columns.BodyMetrics.indexOf('Note')], "'=EVIL");
   assert.strictEqual(rows[3][columns.BodyMetrics.indexOf('ID')], 'B_b2_20261106'); // b2's row for 2026-11-06 (append-only; readers take the last row per Date)
   assert.strictEqual(rows[3][columns.BodyMetrics.indexOf('Waist')], 81);
   applyPlan(p1, st);

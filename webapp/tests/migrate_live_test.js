@@ -7,7 +7,7 @@ const { liveMigrationData } = require('../schema/build_kit');
 const data = liveMigrationData();
 const ids = Object.keys(data.movement);
 const cueIds = Object.keys(data.cue);
-const BM_COLS = ['ID', 'Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kcal', 'Protein', 'Fat', 'Carbs'];
+const BM_COLS = ['ID', 'Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kcal', 'Protein', 'Fat', 'Carbs', 'Muscle_Mass', 'Steps', 'Chest', 'Note'];
 assert.ok(ids.length > 2 && cueIds.length > 2, 'embedded data present');
 assert.deepStrictEqual(data.bodyHeaders, BM_COLS, 'bodyHeaders = the full reduced BodyMetrics header (one row per day)');
 const withCue = /** @type {string} */ (cueIds.find(k => data.cue[k].cue !== ''));
@@ -57,7 +57,7 @@ function installGlobals(sheets) {
 const exSheet = () => fakeSheet([['Exercise_ID', 'Pull_Pattern', 'Overhead_Triceps', 'Rev'], [ids[0], 'x', '', 1], [ids[1], '', '', 1], ['EX_unknown', '', '', 1]], 50);
 const edited = cueIds.find(k => k !== withCue && k !== plain) || '';
 const psSheet = () => fakeSheet([['Plan_Item_ID', 'Notes', 'Rev'], [withCue, data.cue[withCue].orig, 1], [plain, data.cue[plain].orig, 1], [edited, 'hand written note', 1]], 50);
-const bmSheet = () => fakeSheet([BM_COLS, ['B1', '2026-11-01', 70, '', '', '', '', '', '', '', ''], ['B2', '2026-11-02', 70.5, '', '', '', '', '', '', '', '']], 10);
+const bmSheet = () => fakeSheet([BM_COLS, ['B1', '2026-11-01', 70, '', '', '', '', '', '', '', '', '', '', '', ''], ['B2', '2026-11-02', 70.5, '', '', '', '', '', '', '', '', '', '', '', '']], 10);
 
 const sheets = { Exercises: exSheet(), PlanSessions: psSheet(), BodyMetrics: bmSheet() };
 installGlobals(sheets);
@@ -117,7 +117,7 @@ assert.strictEqual(q2.changes.Cue, undefined);
 const fx = planLiveColumns_(['Plan_Item_ID', 'Notes', 'Rev'], [['K', 'a', 1]], livePlanSessionsSpec_({ K: { orig: 'a', cue: '=1+1', notes: 'a' } }));
 assert.ok(fx.errors.length && /formula/.test(fx.errors[0]));
 
-// BodyMetrics headers (anchored on ID; the reduced tab has a fixed header ID..Carbs)
+// BodyMetrics headers (anchored on ID; the reduced tab has a fixed header ID..Note)
 assert.deepStrictEqual(planLiveHeaders_(BM_COLS, data.bodyHeaders).write, [], 'header already correct: nothing to write');
 assert.deepStrictEqual(planLiveHeaders_(['ID'], data.bodyHeaders).write.map((/** @type {any} */ w) => w.name), BM_COLS.slice(1), 'empty cells after ID are filled');
 assert.deepStrictEqual(planLiveHeaders_(['Date', 'Op_ID', 'Foreign'], data.bodyHeaders), { errors: ['BodyMetrics: ID missing'], write: [] });

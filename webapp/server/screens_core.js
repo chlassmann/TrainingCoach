@@ -71,7 +71,7 @@ var ScreensCore = (function () {
   }
 
   // ---------------- body_week (FN-08, SCR-05) ----------------
-  var W_MIN = 30, W_MAX = 200, W_JUMP_KG = 1.5, CIRC_JUMP_CM = 3, KCAL_LO = 1500, KCAL_HI = 6000, PROTEIN_HI = 300, MIN_FOR_MEAN = 4;
+  var W_MIN = 30, W_MAX = 200, W_JUMP_KG = 1.5, CIRC_JUMP_CM = 3, KCAL_LO = 1500, KCAL_HI = 6000, PROTEIN_HI = 300, MIN_FOR_MEAN = 4, MAX_NOTE = 500;
   var CIRC_RANGE = { waist: [40, 250], arm: [15, 100], thigh: [30, 150] };
   var CIRC_LABEL = { waist: 'Taille', arm: 'Oberarm', thigh: 'Oberschenkel' };
 
@@ -93,8 +93,8 @@ var ScreensCore = (function () {
 
   /**
    * @typedef {{weekStart:string, weights:Array<number|null>, mean:number|null, count:number, waist:number|null, arm:number|null, thigh:number|null}} PrevBody
-   * @param {any} pl op payload, either D121 `{weekStart, days:{iso:{weight,bodyFat,kcal,protein,carbs,fat}}, measure?:{date,waist,arm,thigh}, date?, supersedes?, source?, sourceFileId?, confirm?}`
-   *   (absent key = keep, null = clear) or the legacy `{weekStart, weights[], waist, arm, thigh, kcalAvg, proteinAvg, ...}` (full replace)
+   * @param {any} pl op payload, either D121 `{weekStart, days:{iso:{weight,bodyFat,muscleMass,kcal,protein,carbs,fat,steps,waist,chest,arm,thigh}}, measure?:{date,waist,chest,arm,thigh}, note?, date?, supersedes?, source?, sourceFileId?, confirm?}`
+   *   (absent key = keep, null = clear) or the legacy `{weekStart, weights[], waist, arm, thigh, kcalAvg, proteinAvg, note, ...}` (full replace)
    * @param {{prev?:any, prevWeekLastWeight?:number|null, current?:any, weekOf:(iso:string)=>string, todayIso:string, futureIso?:string}} ctx prev = latest non-superseded week BEFORE weekStart, current = the stored week (merge base)
    * @returns {{ok:true, p:Record<string,any>}|{ok:false, err:{code:string, msg:string, confirmable?:boolean, reasons?:string[]}}}
    */
@@ -149,24 +149,24 @@ var ScreensCore = (function () {
       return { ok: false, err: { code: 'VALIDATION', msg: 'Bitte prüfen: ' + reasons.join(' '), confirmable: true, reasons: reasons } };
     }
     return { ok: true, p: { legacy: true, weekStart: pl.weekStart, date: date, weights: weights, waist: circ.waist, arm: circ.arm, thigh: circ.thigh, kcalAvg: kcal, proteinAvg: protein,
-      source: source, sourceFileId: (source === 'screenshot' || source === 'healthsync') ? shotCore().cleanSourceFileId(pl.sourceFileId) : '', // MIG-44/D177: whitelist 'drive:<id>[,<id>]', never free text
+      note: safeText(pl.note, MAX_NOTE), source: source, sourceFileId: (source === 'screenshot' || source === 'healthsync') ? shotCore().cleanSourceFileId(pl.sourceFileId) : '', // MIG-44/D177: whitelist 'drive:<id>[,<id>]', never free text
       supersedes: pl.supersedes ? safeText(pl.supersedes, 64) : '' } };
   }
 
 
   // ---------------- per-day body data (D120/D121) ----------------
   // Circumferences can come from the Android sync app (android/); flat per-day columns, no JSON, no weekly averages
-  var DAY_KEYS = ['weight', 'bodyFat', 'kcal', 'protein', 'carbs', 'fat', 'waist', 'arm', 'thigh'];
-  var DAY_RANGE_KEY = { weight: 'weight', bodyFat: 'body_fat_pct', kcal: 'kcal', protein: 'protein_g', carbs: 'carbs_g', fat: 'fat_g', waist: 'waist_cm', arm: 'arm_cm', thigh: 'thigh_cm' };
-  var DAY_LABEL = { weight: 'Gewicht', bodyFat: 'Körperfett', kcal: 'kcal', protein: 'Protein', carbs: 'Kohlenhydrate', fat: 'Fett', waist: 'Taille', arm: 'Oberarm', thigh: 'Oberschenkel' };
-  var DAY_DEC = { weight: 2, bodyFat: 1, kcal: 0, protein: 0, carbs: 0, fat: 0, waist: 1, arm: 1, thigh: 1 };
-  var MEASURE_KEYS = ['waist', 'arm', 'thigh'];
-  /** @type {Record<string, string>} */ var MEASURE_RANGE_KEY = { waist: 'waist_cm', arm: 'arm_cm', thigh: 'thigh_cm' };
-  /** day key -> flat BodyMetrics column (one row per day, only the tracked columns ID..Carbs) */
-  /** @type {Record<string, string>} */ var DAY_COL = { weight: 'Weight', bodyFat: 'BodyFat', kcal: 'Kcal', protein: 'Protein', carbs: 'Carbs', fat: 'Fat', waist: 'Waist', arm: 'Arm', thigh: 'Thigh' };
+  var DAY_KEYS = ['weight', 'bodyFat', 'muscleMass', 'kcal', 'protein', 'carbs', 'fat', 'steps', 'waist', 'chest', 'arm', 'thigh'];
+  var DAY_RANGE_KEY = { weight: 'weight', bodyFat: 'body_fat_pct', muscleMass: 'muscle_mass_kg', kcal: 'kcal', protein: 'protein_g', carbs: 'carbs_g', fat: 'fat_g', steps: 'steps', waist: 'waist_cm', chest: 'chest_cm', arm: 'arm_cm', thigh: 'thigh_cm' };
+  var DAY_LABEL = { weight: 'Gewicht', bodyFat: 'Körperfett', muscleMass: 'Muskelmasse', kcal: 'kcal', protein: 'Protein', carbs: 'Kohlenhydrate', fat: 'Fett', steps: 'Schritte', waist: 'Taille', chest: 'Brust', arm: 'Oberarm', thigh: 'Oberschenkel' };
+  var DAY_DEC = { weight: 2, bodyFat: 1, muscleMass: 1, kcal: 0, protein: 0, carbs: 0, fat: 0, steps: 0, waist: 1, chest: 1, arm: 1, thigh: 1 };
+  var MEASURE_KEYS = ['waist', 'chest', 'arm', 'thigh'];
+  /** @type {Record<string, string>} */ var MEASURE_RANGE_KEY = { waist: 'waist_cm', chest: 'chest_cm', arm: 'arm_cm', thigh: 'thigh_cm' };
+  /** day key -> flat BodyMetrics column (one row per day, only the tracked columns ID..Note) */
+  /** @type {Record<string, string>} */ var DAY_COL = { weight: 'Weight', bodyFat: 'BodyFat', muscleMass: 'Muscle_Mass', kcal: 'Kcal', protein: 'Protein', carbs: 'Carbs', fat: 'Fat', steps: 'Steps', waist: 'Waist', chest: 'Chest', arm: 'Arm', thigh: 'Thigh' };
   /** The full reduced BodyMetrics header in tabs.json order (one row per day); the migration menu maps appended rows onto exactly these columns. */
-  var BODY_COLS = ['ID', 'Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kcal', 'Protein', 'Fat', 'Carbs'];
-  /** @type {Record<string, string>} */ var MEASURE_LABEL = { waist: 'Taille', arm: 'Oberarm', thigh: 'Oberschenkel' };
+  var BODY_COLS = ['ID', 'Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kcal', 'Protein', 'Fat', 'Carbs', 'Muscle_Mass', 'Steps', 'Chest', 'Note'];
+  /** @type {Record<string, string>} */ var MEASURE_LABEL = { waist: 'Taille', chest: 'Brust', arm: 'Oberarm', thigh: 'Oberschenkel' };
   var BODYFAT_JUMP = 2, MACRO_TOL = 0.25, CARBS_HI = 700, FAT_HI = 300;
   /** @param {number} n @param {number} d @returns {number} */
   function roundTo(n, d) { var f = Math.pow(10, d); return Math.round(n * f) / f; }
@@ -193,7 +193,7 @@ var ScreensCore = (function () {
   /**
    * Applies a validated per-day payload to the stored week: absent = keep, null = clear. Pure; returns the merged days, measurements and the (iso, key) pairs the payload touched.
    * @param {any} cur stored week or null @param {any} p validated payload (p.days, p.measure)
-   * @returns {{days:Record<string,Record<string,number>>, measure:{waist:number|null,arm:number|null,thigh:number|null,date:string}, changed:Array<[string,string]>}}
+   * @returns {{days:Record<string,Record<string,number>>, measure:{waist:number|null,chest:number|null,arm:number|null,thigh:number|null,date:string}, changed:Array<[string,string]>}}
    */
   function mergeBody(cur, p) {
     var days = daysOf(cur, p.weekStart);
@@ -207,7 +207,7 @@ var ScreensCore = (function () {
       });
       if (Object.keys(d).length) days[iso] = d; else delete days[iso];
     });
-    var m = { waist: cur ? n1(cur.waist) : null, arm: cur ? n1(cur.arm) : null, thigh: cur ? n1(cur.thigh) : null, date: cur && cur.measureDate ? String(cur.measureDate) : '' };
+    var m = { waist: cur ? n1(cur.waist) : null, chest: cur ? n1(cur.chest) : null, arm: cur ? n1(cur.arm) : null, thigh: cur ? n1(cur.thigh) : null, date: cur && cur.measureDate ? String(cur.measureDate) : '' };
     if (p.measure) {
       var touched = false;
       MEASURE_KEYS.forEach(function (k) { if (Object.prototype.hasOwnProperty.call(p.measure, k)) { /** @type {any} */ (m)[k] = p.measure[k]; touched = true; } });
@@ -290,7 +290,7 @@ var ScreensCore = (function () {
     if (!isIso(date)) return bad('Datum muss JJJJ-MM-TT sein.');
     var touchedAny = isos.some(function (d0) { return Object.keys(outDays[d0]).length > 0; }) || (measure && MEASURE_KEYS.some(function (k0) { return Object.prototype.hasOwnProperty.call(measure, k0); }));
     if (!touchedAny) return bad('Das Paket ist leer.');
-    var p = { weekStart: pl.weekStart, date: date, days: outDays, measure: measure, source: source,
+    var p = { weekStart: pl.weekStart, date: date, days: outDays, measure: measure, note: pl.note === undefined ? null : safeText(pl.note, MAX_NOTE), source: source,
       sourceFileId: (source === 'screenshot' || source === 'healthsync') ? shotCore().cleanSourceFileId(pl.sourceFileId) : '', supersedes: pl.supersedes ? safeText(pl.supersedes, 64) : '' };
 
     // plausibility against the MERGED week (confirmable with confirm:true)
@@ -361,7 +361,7 @@ var ScreensCore = (function () {
     var p = v.p;
     var cur = state.current || null;
     /** @type {Record<string, Record<string, number>>} */ var days;
-    /** @type {{waist:number|null,arm:number|null,thigh:number|null,date:string}} */ var measure;
+    /** @type {{waist:number|null,chest:number|null,arm:number|null,thigh:number|null,date:string}} */ var measure;
     if (p.legacy) { // stale queued op: full replace of the weights as before D120; other day values stay
       days = daysOf(cur, p.weekStart);
       for (var i = 0; i < 7; i++) {
@@ -370,7 +370,7 @@ var ScreensCore = (function () {
         if (p.weights[i] !== null && p.weights[i] !== undefined) d.weight = p.weights[i]; else delete d.weight;
         if (Object.keys(d).length) days[iso] = d; else delete days[iso];
       }
-      measure = { waist: p.waist, arm: p.arm, thigh: p.thigh, date: cur && cur.measureDate ? String(cur.measureDate) : '' };
+      measure = { waist: p.waist, chest: cur ? n1(cur.chest) : null, arm: p.arm, thigh: p.thigh, date: cur && cur.measureDate ? String(cur.measureDate) : '' };
     } else {
       var m = mergeBody(cur, p);
       days = m.days; measure = m.measure;
@@ -381,10 +381,11 @@ var ScreensCore = (function () {
     Object.keys(days).sort().forEach(function (k) { sortedDays[k] = days[k]; });
     /** @type {Record<string, string>} */ var dayIds = (cur && cur.dayIds) || {};
     /** @param {number|null|undefined} x */ var cell = function (x) { return x === null || x === undefined ? '' : x; };
-    // one flat row per touched day (only the tracked columns ID..Carbs exist in the tab)
+    var note = p.legacy === true ? String(p.note || '') : (p.note === null ? String((cur && cur.note) || '') : String(p.note || ''));
+    // one flat row per touched day (only the tracked columns ID..Note exist in the tab)
     var rows = Object.keys(sortedDays).map(function (iso) {
       var d = sortedDays[iso] || {};
-      /** @type {Record<string, any>} */ var row = { ID: 'B_' + opId + '_' + iso.replace(/-/g, ''), Date: iso };
+      /** @type {Record<string, any>} */ var row = { ID: 'B_' + opId + '_' + iso.replace(/-/g, ''), Date: iso, Note: note };
       Object.keys(DAY_COL).forEach(function (k) { row[DAY_COL[k]] = d[k] != null ? cell(d[k]) : ''; });
       return row;
     });
@@ -400,10 +401,10 @@ var ScreensCore = (function () {
     var deltaPct = mean !== null && prevMean != null && prevMean > 0 ? Math.round(((mean - prevMean) / prevMean) * 10000) / 100 : null;
     var verdict = mean === null ? 'insufficient_data' : (deltaPct === null ? 'no_previous_week' : 'ok');
     var merged = { metricId: id, weekStart: p.weekStart, weights: weights, mean: mean, count: weights.filter(function (x) { return x !== null; }).length, days: sortedDays,
-      waist: measure.waist, arm: measure.arm, thigh: measure.thigh, measureDate: measure.date,
+      waist: measure.waist, chest: measure.chest, arm: measure.arm, thigh: measure.thigh, measureDate: measure.date,
       kcal: meanOf(weekSeries(days, p.weekStart, 'kcal'), 0), protein: meanOf(weekSeries(days, p.weekStart, 'protein'), 0),
       carbs: meanOf(weekSeries(days, p.weekStart, 'carbs'), 0), fat: meanOf(weekSeries(days, p.weekStart, 'fat'), 0), bodyFat: meanOf(weekSeries(days, p.weekStart, 'bodyFat'), 1),
-      dayIds: newDayIds };
+      note: note, dayIds: newDayIds };
     return { ok: true, type: 'body_week', row: rows[0], rows: rows, merged: merged, stored: { rowRef: { tab: 'BodyMetrics', id: id },
       computed: { weeklyMean: mean, deltaPct: deltaPct, verdict: verdict, caveats: mean === null ? ['Weniger als ' + MIN_FOR_MEAN + ' Wiegungen, kein Urteil.'] : [] } } };
   }
@@ -415,7 +416,7 @@ var ScreensCore = (function () {
    * BodyMetrics rows (objects keyed by header, Date cells already ISO strings) -> one entry per week (Friday start, derived
    * from Date), newest week first. Flat per-day storage: one row per day, the LAST row per Date wins (append-only).
    * @param {Array<Record<string, any>>} rows in sheet order (later = newer)
-   * @returns {Array<{metricId:string, weekStart:string, weights:Array<number|null>, mean:number|null, count:number, days:Record<string,Record<string,number>>, dayIds:Record<string,string>, waist:number|null, arm:number|null, thigh:number|null, measureDate:string, kcal:number|null, protein:number|null, carbs:number|null, fat:number|null, bodyFat:number|null}>}
+   * @returns {Array<{metricId:string, weekStart:string, weights:Array<number|null>, mean:number|null, count:number, days:Record<string,Record<string,number>>, dayIds:Record<string,string>, waist:number|null, chest:number|null, arm:number|null, thigh:number|null, measureDate:string, kcal:number|null, protein:number|null, carbs:number|null, fat:number|null, bodyFat:number|null, note:string}>}
    */
   function latestBodyWeeks(rows) {
     /** @type {Record<string, any>} */ var byWeek = {};
@@ -423,11 +424,12 @@ var ScreensCore = (function () {
       var iso = String(r.Date || '');
       if (!isIso(iso)) return;
       var ws0 = weekOfIso(iso);
-      if (!byWeek[ws0]) byWeek[ws0] = { metricId: String(r.ID || ''), weekStart: ws0, days: /** @type {Record<string, Record<string, number>>} */ ({}), dayIds: /** @type {Record<string, string>} */ ({}), measureDate: '' };
+      if (!byWeek[ws0]) byWeek[ws0] = { metricId: String(r.ID || ''), weekStart: ws0, days: /** @type {Record<string, Record<string, number>>} */ ({}), dayIds: /** @type {Record<string, string>} */ ({}), measureDate: '', note: '' };
       var w = byWeek[ws0];
       w.metricId = String(r.ID || ''); // last row of the week
       w.dayIds[iso] = String(r.ID || '');
       w.days[iso] = readDayRow(r); // last row per date wins
+      w.note = String(r.Note || ''); // the week note is repeated on every day row; the last row wins, including an explicit clear
     });
     return Object.keys(byWeek).sort().reverse().map(function (k) {
       var w = byWeek[k];
@@ -435,11 +437,12 @@ var ScreensCore = (function () {
       /** @type {Record<string, number>} */ var lastMeasure = {};
       Object.keys(w.days).sort().forEach(function (iso) { var d = w.days[iso]; MEASURE_KEYS.forEach(function (mk) { if (typeof d[mk] === 'number') lastMeasure[mk] = d[mk]; }); });
       return { metricId: w.metricId, weekStart: w.weekStart, weights: ws, mean: weeklyMean(ws), count: ws.filter(function (x) { return x !== null; }).length, days: w.days, dayIds: w.dayIds,
-        waist: lastMeasure.waist != null ? lastMeasure.waist : null,
+        waist: lastMeasure.waist != null ? lastMeasure.waist : null, chest: lastMeasure.chest != null ? lastMeasure.chest : null,
         arm: lastMeasure.arm != null ? lastMeasure.arm : null, thigh: lastMeasure.thigh != null ? lastMeasure.thigh : null,
         measureDate: w.measureDate,
         kcal: meanOf(weekSeries(w.days, w.weekStart, 'kcal'), 0), protein: meanOf(weekSeries(w.days, w.weekStart, 'protein'), 0),
-        carbs: meanOf(weekSeries(w.days, w.weekStart, 'carbs'), 0), fat: meanOf(weekSeries(w.days, w.weekStart, 'fat'), 0), bodyFat: meanOf(weekSeries(w.days, w.weekStart, 'bodyFat'), 1) };
+        carbs: meanOf(weekSeries(w.days, w.weekStart, 'carbs'), 0), fat: meanOf(weekSeries(w.days, w.weekStart, 'fat'), 0), bodyFat: meanOf(weekSeries(w.days, w.weekStart, 'bodyFat'), 1),
+        note: w.note };
     });
   }
   /** One flat per-day BodyMetrics row -> its day entry (flat columns only; there are no JSON columns anymore). @param {any} r @returns {Record<string, number>} */
@@ -476,7 +479,7 @@ var ScreensCore = (function () {
         else { var kg1 = n1(wx); if (kg1 !== null) d.weight = kg1; }
       }
       if (!Object.keys(d).length) continue;
-      /** @type {Record<string, any>} */ var row = { ID: 'B_mig_' + mid + '_' + iso.replace(/-/g, ''), Date: iso };
+      /** @type {Record<string, any>} */ var row = { ID: 'B_mig_' + mid + '_' + iso.replace(/-/g, ''), Date: iso, Note: safeText(r.Note, MAX_NOTE) };
       Object.keys(DAY_COL).forEach(function (k) { row[DAY_COL[k]] = d[k] != null ? d[k] : ''; });
       rows.push(row);
     }
@@ -484,7 +487,7 @@ var ScreensCore = (function () {
     if (rows.length) {
       var mdate = r.Measure_Date ? String(r.Measure_Date) : '';
       var mi = (mdate && rows.filter(function (x) { return x.Date === mdate; })[0]) || rows[0];
-      /** legacy column names (PascalCase) of the circumferences, read from pre-reduction sheets @type {Record<string, string>} */ var LEGACY_MEASURE_COL = { waist: 'Waist_cm', arm: 'Arm_cm', thigh: 'Thigh_cm' };
+      /** legacy column names (PascalCase) of the circumferences, read from pre-reduction sheets @type {Record<string, string>} */ var LEGACY_MEASURE_COL = { waist: 'Waist_cm', chest: 'Chest_cm', arm: 'Arm_cm', thigh: 'Thigh_cm' };
       MEASURE_KEYS.forEach(function (k) { var v = n1(r[LEGACY_MEASURE_COL[k]]); if (v !== null) mi[DAY_COL[k]] = v; });
     }
     return rows;
@@ -526,7 +529,7 @@ var ScreensCore = (function () {
     var prev = weeks.filter(function (w) { return w.weekStart < weekStart; })[0] || null;
     return { current: current, prev: prev, currentMetricId: current ? current.metricId : null,
       prevWeekLastWeight: prev ? lastOf(prev.weights) : null, prevWeighIn: prev ? lastOf(prev.weights) : null, prevMean: prev ? prev.mean : null,
-      history: weeks.slice(0, 8).map(function (w) { return { weekStart: w.weekStart, mean: w.mean, count: w.count, waist: w.waist, arm: w.arm, thigh: w.thigh, measureDate: w.measureDate, kcal: w.kcal, protein: w.protein, carbs: w.carbs, fat: w.fat, bodyFat: w.bodyFat, days: w.days }; }) };
+      history: weeks.slice(0, 8).map(function (w) { return { weekStart: w.weekStart, mean: w.mean, count: w.count, waist: w.waist, chest: w.chest, arm: w.arm, thigh: w.thigh, measureDate: w.measureDate, kcal: w.kcal, protein: w.protein, carbs: w.carbs, fat: w.fat, bodyFat: w.bodyFat, days: w.days }; }) };
   }
 
   return { safeText: safeText, groupStatus: groupStatus, weekVolumeView: weekVolumeView, validateBodyWeek: validateBodyWeek, planBodyWeek: planBodyWeek,

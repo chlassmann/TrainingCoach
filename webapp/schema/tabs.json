@@ -1338,6 +1338,26 @@
      "name": "Carbs",
      "type": "num",
      "req": false
+    },
+    {
+     "name": "Muscle_Mass",
+     "type": "num",
+     "req": false
+    },
+    {
+     "name": "Steps",
+     "type": "int",
+     "req": false
+    },
+    {
+     "name": "Chest",
+     "type": "num",
+     "req": false
+    },
+    {
+     "name": "Note",
+     "type": "text",
+     "req": false
     }
    ]
   },

@@ -364,14 +364,14 @@ const ctxPlan = { weekOf, nowIso: NOW };
     click(root, 'Körper'); await new Promise((r) => setTimeout(r, 0));
     assert.ok(root.text.includes('kein Urteil'), 'mean needs 4');
     const inputs = findAll(root, (e) => e.tag === 'input' && e.attrs.type === 'text');
-    assert.strictEqual(inputs.length, 7 + 5); // 7 weights, Taille Oberarm Oberschenkel kcal protein (Foto/Notiz columns are gone)
+    assert.strictEqual(inputs.length, 7 + 6); // 7 weights, Taille Oberarm Oberschenkel kcal protein Notiz (Foto stays removed)
     const set = (/** @type {number} */ i, /** @type {string} */ v) => inputs[i].l.input.forEach((/** @type {any} */ f) => f({ target: { value: v } }));
-    ['82,4', '82,1', '82,6', '82,2'].forEach((v, i) => set(i, v)); set(7, '84');
+    ['82,4', '82,1', '82,6', '82,2'].forEach((v, i) => set(i, v)); set(7, '84'); set(12, 'Wochennotiz');
     click(root, 'Paket speichern');
     const bodyOp = enq.find((e) => e.t === 'body_week'); assert.ok(bodyOp, 'body_week enqueued');
     assert.deepStrictEqual(bodyOp.p.weights, [82.4, 82.1, 82.6, 82.2, null, null, null]); assert.strictEqual(bodyOp.p.weekStart, '2026-11-06'); assert.strictEqual(bodyOp.p.waist, 84); assert.strictEqual(bodyOp.p.confirm, false);
-    assert.ok(!('photo' in bodyOp.p) && !('note' in bodyOp.p), 'removed fields are neither rendered nor submitted');
-    assert.ok(!root.text.includes('Foto gemacht') && !root.text.includes('Notiz'));
+    assert.strictEqual(bodyOp.p.note, 'Wochennotiz'); assert.ok(!('photo' in bodyOp.p), 'Photo is neither rendered nor submitted');
+    assert.ok(!root.text.includes('Foto gemacht') && root.text.includes('Notiz'));
     assert.ok(root.text.includes('Gespeichert'));
     click(root, 'Heute');
     click(root, 'A ≥ 7 h'); click(root, '2 normal'); click(root, 'Los');
@@ -536,7 +536,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
   });
 
 
-  await test('D178 Körper Verlauf: tracked per-day series become TcChart calls and removed metrics stay hidden', async () => {
+  await test('D178 Körper Verlauf: tracked per-day series become TcChart calls and sleep stays hidden', async () => {
     class El {
       /** @type {any[]} */ children = [];
       /** @type {Record<string,any>} */ attrs = {};
@@ -580,12 +580,15 @@ const ctxPlan = { weekOf, nowIso: NOW };
       await new Promise((r) => setTimeout(r, 0));
       click(root, 'K\u00f6rper'); await new Promise((r) => setTimeout(r, 0));
       const labels = calls.map((c) => c.label);
-      ['Wochenmittel K\u00f6rpergewicht', 'Gewicht (kg)', 'K\u00f6rperfett (%)', 'kcal pro Tag', 'Protein (g)', 'Kohlenhydrate (g)', 'Fett (g)', 'Taille (cm)', 'Oberarm (cm)', 'Oberschenkel (cm)'].forEach((l) => assert.ok(labels.includes(l), 'chart missing: ' + l));
-      ['Muskelmasse (kg)', 'Schlaf (min)', 'Schlafqualit\u00e4t (%)', 'Schritte', 'Brust (cm)'].forEach((l) => assert.ok(!labels.includes(l), 'removed chart still rendered: ' + l));
+      ['Wochenmittel K\u00f6rpergewicht', 'Gewicht (kg)', 'K\u00f6rperfett (%)', 'Muskelmasse (kg)', 'kcal pro Tag', 'Protein (g)', 'Kohlenhydrate (g)', 'Fett (g)', 'Schritte', 'Taille (cm)', 'Brust (cm)', 'Oberarm (cm)', 'Oberschenkel (cm)'].forEach((l) => assert.ok(labels.includes(l), 'chart missing: ' + l));
+      ['Schlaf (min)', 'Schlafqualit\u00e4t (%)'].forEach((l) => assert.ok(!labels.includes(l), 'removed chart still rendered: ' + l));
       const gew = calls.find((c) => c.label === 'Gewicht (kg)');
       assert.deepStrictEqual(gew.points, [{ x: '2026-10-31', y: 82.9 }, { x: '2026-11-06', y: 82.4 }], 'per-day points sorted across weeks');
       const taille = calls.find((c) => c.label === 'Taille (cm)');
       assert.deepStrictEqual(taille.points, [{ x: '2026-10-30', y: null }, { x: '2026-11-06', y: 88.5 }].filter((p) => p.y !== null), 'weekly measures only where present');
+      assert.deepStrictEqual(calls.find((c) => c.label === 'Muskelmasse (kg)').points, [{ x: '2026-11-06', y: 33 }]);
+      assert.deepStrictEqual(calls.find((c) => c.label === 'Schritte').points, [{ x: '2026-10-31', y: 5100 }, { x: '2026-11-06', y: 8200 }]);
+      assert.deepStrictEqual(calls.find((c) => c.label === 'Brust (cm)').points, [{ x: '2026-11-06', y: 102 }]);
       assert.ok(root.text.includes('Verlauf (einzelne Tage)'), 'per-day card rendered');
     } finally { delete /** @type {any} */ (globalThis).TcChart; }
   });
@@ -935,7 +938,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
   // ---------- P7 migration: legacy JSON week rows -> flat per-day rows ----------
   await test('planBodyMigration: legacy Days_Json/Weights_Json week rows expand to flat day rows, idempotent, flat rows untouched', () => {
     const legacy = [
-      { Metric_ID: 'B_old1', Week_Start: '2026-11-06', Date: '', Weights_Json: '[80,null,81]', Days_Json: '{"2026-11-08":{"kcal":2900,"weight":81.5}}', Waist_cm: 84, Measure_Date: '2026-11-08', Supersedes_ID: '', Source: 'manual', Source_File_ID: '', Op_ID: 'op1', Photo: '', Note: 'woche 1' },
+      { Metric_ID: 'B_old1', Week_Start: '2026-11-06', Date: '', Weights_Json: '[80,null,81]', Days_Json: '{"2026-11-08":{"kcal":2900,"weight":81.5,"muscleMass":33.2,"steps":8000}}', Waist_cm: 84, Chest_cm: 98, Measure_Date: '2026-11-08', Supersedes_ID: '', Source: 'manual', Source_File_ID: '', Op_ID: 'op1', Photo: '', Note: 'woche 1' },
       { ID: 'B_flat1', Date: '2026-11-14', Weight: 82 }];
     const p = ScreensCore.planBodyMigration(legacy);
     assert.strictEqual(p.legacy, 1);
@@ -949,6 +952,10 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.strictEqual(r1.Weight, 81.5);
     assert.strictEqual(r1.Kcal, 2900);
     assert.strictEqual(r1.Waist, 84); // circumference lands on the measure-date row
+    assert.strictEqual(r1.Chest, 98);
+    assert.strictEqual(r1.Muscle_Mass, 33.2);
+    assert.strictEqual(r1.Steps, 8000);
+    assert.strictEqual(r0.Note, 'woche 1'); assert.strictEqual(r1.Note, 'woche 1');
     const p2 = ScreensCore.planBodyMigration(legacy.concat(p.appends));
     assert.strictEqual(p2.appends.length, 0);
     assert.ok(p2.skipped >= 1);
@@ -956,7 +963,8 @@ const ctxPlan = { weekOf, nowIso: NOW };
     const w = ScreensCore.latestBodyWeeks(legacy.concat(p.appends));
     const wk = w.filter((x) => x.weekStart === '2026-11-06')[0];
     assert.deepStrictEqual(wk.weights, [80, null, 81.5, null, null, null, null]);
-    assert.strictEqual(wk.waist, 84);
+    assert.strictEqual(wk.waist, 84); assert.strictEqual(wk.chest, 98); assert.strictEqual(wk.note, 'woche 1');
+    assert.strictEqual(wk.days['2026-11-08'].muscleMass, 33.2); assert.strictEqual(wk.days['2026-11-08'].steps, 8000);
   });
 
   await test('planBodyMigration: legacy week rows with old-importer ids BM_yyyymmdd (id suffix) are NOT mistaken for flat day rows', () => {

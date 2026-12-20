@@ -2,9 +2,9 @@
 'use strict';
 /**
  * D177/D178 Drive-CSV import core (pure, Node-tested).
- * Reads Health Sync CSV exports from Google Drive (Gewicht, Ernährung) and maps all mappable
+ * Reads Health Sync CSV exports from Google Drive (Gewicht, Ernährung, Schritte) and maps all mappable
  * per-day metrics onto the flat per-day BodyMetrics columns (`body_week` ops with `source: 'healthsync'`).
- * Categories without a BodyMetrics field (Schlaf, Schritte, Puls, Sauerstoffsättigung, Verbrannte Energie) are counted and skipped.
+ * Categories without a BodyMetrics field (Schlaf, Puls, Sauerstoffsättigung, Verbrannte Energie) are counted and skipped.
  * Global `DriveImportCore` (build.mjs ships server/drive_import_core.js as DriveImportCore.gs).
  */
 var DriveImportCore = (function () {
@@ -69,12 +69,12 @@ var DriveImportCore = (function () {
   function round0(n) { return Math.round(n); }
 
   /**
-   * Gewicht CSV -> weight, bodyFat (latest Zeit per day wins; 0.0 values skipped). Muscle mass has no BodyMetrics column anymore.
+   * Gewicht CSV -> weight, bodyFat, muscleMass (latest Zeit per day wins; 0.0 values skipped; Skelettmuskelmasse as fallback).
    * @param {string[][]} rows @param {Record<string, Record<string, number>>} days @returns {boolean}
    */
   function parseGewicht(rows, days) {
     var cD = col(rows, 'Datum'), cT = col(rows, 'Zeit'), cG = col(rows, 'Gewicht');
-    var cF = col(rows, 'Körperfettanteil');
+    var cF = col(rows, 'Körperfettanteil'), cM = col(rows, 'Muskelmasse'), cSm = col(rows, 'Skelettmuskelmasse');
     if (cD < 0 || cG < 0) return false;
     /** @type {Record<string, string>} */ var lastT = {};
     var used = false;
@@ -88,6 +88,9 @@ var DriveImportCore = (function () {
       var d = days[iso] || (days[iso] = {});
       d.weight = w;
       if (cF >= 0) { var bf = num(rows[i][cF]); if (bf !== null && bf > 0) d.bodyFat = bf; }
+      var mm = cM >= 0 ? num(rows[i][cM]) : null;
+      if ((mm === null || mm <= 0) && cSm >= 0) mm = num(rows[i][cSm]);
+      if (mm !== null && mm > 0) d.muscleMass = mm;
       used = true;
     }
     return used;
@@ -121,10 +124,31 @@ var DriveImportCore = (function () {
     return used;
   }
 
-  // Schlaf/Schritte have no BodyMetrics columns anymore (reduced tab ID..Carbs): their folders are counted as skipped below.
+  /**
+   * Schritte CSV -> daily steps sum (exact duplicate rows dropped).
+   * @param {string[][]} rows @param {Record<string, Record<string, number>>} days @returns {boolean}
+   */
+  function parseSchritte(rows, days) {
+    var cD = col(rows, 'Datum'), cS = col(rows, 'Schritte');
+    if (cD < 0 || cS < 0) return false;
+    /** @type {Record<string, true>} */ var seen = {};
+    var used = false;
+    for (var i = 1; i < rows.length; i++) {
+      var key = JSON.stringify(rows[i]);
+      if (seen[key]) continue;
+      seen[key] = true;
+      var iso = dateIso(rows[i][cD]);
+      var s = num(rows[i][cS]);
+      if (!iso || s === null) continue;
+      var d = days[iso] || (days[iso] = {});
+      d.steps = (d.steps || 0) + round0(s);
+      used = true;
+    }
+    return used;
+  }
 
   /**
-   * @param {'gewicht'|'ernaehrung'} cat
+   * @param {'gewicht'|'ernaehrung'|'schlaf'|'schritte'} cat
    * @param {Array<{fileId:string, fileName?:string, text:string}>} files
    * @returns {{days:Record<string, Record<string, number>>, fileIds:string[]}}
    */
@@ -137,6 +161,7 @@ var DriveImportCore = (function () {
       var used = false;
       if (cat === 'gewicht') used = parseGewicht(rows, days);
       else if (cat === 'ernaehrung') used = parseErnaehrung(rows, days);
+      else if (cat === 'schritte') used = parseSchritte(rows, days);
       if (used && f.fileId) fileIds.push(f.fileId);
     });
     return { days: days, fileIds: fileIds };
@@ -162,11 +187,15 @@ var DriveImportCore = (function () {
     /** @type {Record<string, boolean>} */ var skipSeen = {};
     files.forEach(function (f) {
       var cat = categoryOfFolder(f.folder);
-      if (!cat || cat === 'schlaf' || cat === 'schritte') { if (!skipSeen[f.folder]) { skipSeen[f.folder] = true; skipped.push(f.folder); } return; } // schlaf/schritte: no BodyMetrics column anymore
+      if (!cat || cat === 'schlaf') { if (!skipSeen[f.folder]) { skipSeen[f.folder] = true; skipped.push(f.folder); } return; }
       (byCat[cat] = byCat[cat] || []).push({ fileId: f.fileId, fileName: f.fileName, text: f.text });
     });
+    if (byCat['schritte']) {
+      var hc = byCat['schritte'].filter(function (f) { return /health connect/i.test(f.fileName); });
+      if (hc.length) byCat['schritte'] = hc;
+    }
     Object.keys(byCat).forEach(function (cat) {
-      var r = parseCategory(/** @type {'gewicht'|'ernaehrung'} */ (cat), byCat[cat]);
+      var r = parseCategory(/** @type {'gewicht'|'ernaehrung'|'schlaf'|'schritte'} */ (cat), byCat[cat]);
       Object.keys(r.days).forEach(function (iso) {
         days[iso] = Object.assign(days[iso] || {}, r.days[iso]);
         fileIdsByIso[iso] = (fileIdsByIso[iso] || []).concat(r.fileIds);
