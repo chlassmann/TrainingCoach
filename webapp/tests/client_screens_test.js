@@ -364,7 +364,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     click(root, 'Körper'); await new Promise((r) => setTimeout(r, 0));
     assert.ok(root.text.includes('kein Urteil'), 'mean needs 4');
     const inputs = findAll(root, (e) => e.tag === 'input' && e.attrs.type === 'text');
-    assert.strictEqual(inputs.length, 7 + 6); // 7 weights, Taille Oberarm Oberschenkel kcal protein note
+    assert.strictEqual(inputs.length, 7 + 5); // 7 weights, Taille Oberarm Oberschenkel kcal protein (Foto/Notiz columns are gone)
     const set = (/** @type {number} */ i, /** @type {string} */ v) => inputs[i].l.input.forEach((/** @type {any} */ f) => f({ target: { value: v } }));
     ['82,4', '82,1', '82,6', '82,2'].forEach((v, i) => set(i, v)); set(7, '84');
     click(root, 'Paket speichern');

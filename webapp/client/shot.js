@@ -334,7 +334,7 @@ var TcShot = (function () {
   /**
    * Save gate: enabled only if something changed, no hard reject, no open plausibility question, no marked field left, no unparsable text.
    * `errors` = hard errors of the shared body check (TcScreens.checkBody via d.validate, fed with the PARSED payload); any of them blocks like an unparsable text.
-   * @param {{dirty:boolean, weights:string[], others:Record<string,string>, prev:number|null, confirmed:Record<string,boolean>, marked:string[], photo?:boolean, errors?:string[]}} s
+   * @param {{dirty:boolean, weights:string[], others:Record<string,string>, prev:number|null, confirmed:Record<string,boolean>, marked:string[], errors?:string[]}} s
    * @returns {{enabled:boolean, reason:''|'clean'|'empty'|'hard'|'plausibility'|'marked'|'invalid', hard:number[], ask:Array<{i:number,x:number}>, errors:string[]}}
    */
   function saveState(s) {
@@ -344,7 +344,7 @@ var TcShot = (function () {
       var t = String(s.others[k]).trim();
       return t !== '' && (k === 'kcal' || k === 'protein' ? parseIntLoose(t) === null : parseNum(t) === null);
     });
-    var hasValue = !!s.photo || s.weights.some(function (t) { return String(t).trim() !== ''; }) || Object.keys(s.others).some(function (k) { return String(s.others[k]).trim() !== ''; });
+    var hasValue = s.weights.some(function (t) { return String(t).trim() !== ''; }) || Object.keys(s.others).some(function (k) { return String(s.others[k]).trim() !== ''; });
     /** @type {'clean'|'empty'|'hard'|'plausibility'|'marked'|'invalid'|''} */
     var reason = !s.dirty ? 'clean' : !hasValue ? 'empty' : p.hard.length ? 'hard' : invalid ? 'invalid' : p.ask.length ? 'plausibility' : s.marked.length ? 'marked' : '';
     return { enabled: reason === '', reason: reason, hard: p.hard, ask: p.ask, errors: errs };
@@ -352,8 +352,8 @@ var TcShot = (function () {
 
   /**
    * body_week op payload (05 FN-08): weights = 7 values Fr..Do, number or null (same shape as ScreensCore.validateBodyWeek), waist/arm/thigh numbers or null,
-   * kcalAvg/proteinAvg integers or null, photo bool, source 'manual'|'screenshot', confirm:true when the user confirmed an outlier ("Ja, stimmt").
-   * @param {{weekStart:string, weights:string[], others:Record<string,string>, photo:boolean, source:'manual'|'screenshot', confirmedPlaus:boolean, note?:string, sourceFileId?:string}} s
+   * kcalAvg/proteinAvg integers or null, source 'manual'|'screenshot', confirm:true when the user confirmed an outlier ("Ja, stimmt").
+   * @param {{weekStart:string, weights:string[], others:Record<string,string>, source:'manual'|'screenshot', confirmedPlaus:boolean, sourceFileId?:string}} s
    */
   function buildPayload(s) {
     /** @type {Array<number|null>} */ var weights = [];
@@ -361,9 +361,8 @@ var TcShot = (function () {
     var o = s.others;
     /** @type {any} */
     var p = { weekStart: s.weekStart, weights: weights, waist: parseNum(o.waist), arm: parseNum(o.arm), thigh: parseNum(o.thigh),
-      kcalAvg: parseIntLoose(o.kcal), proteinAvg: parseIntLoose(o.protein), photo: !!s.photo, source: s.source };
+      kcalAvg: parseIntLoose(o.kcal), proteinAvg: parseIntLoose(o.protein), source: s.source };
     if (s.source === 'screenshot' && s.sourceFileId) p.sourceFileId = s.sourceFileId; // 'drive:<id>[,<id>]' from the job result (MIG-46 retention reads it)
-    if (s.note) p.note = s.note;
     if (s.confirmedPlaus) p.confirm = true;
     return p;
   }
@@ -391,11 +390,10 @@ var TcShot = (function () {
     /** @type {Record<string,boolean>} */ var touched = {};
     /** @type {Record<string,boolean>} */ var confirmed = {};
     var prev = d.prevWeighIn;
-    var note = '';
-    var today = d.today || dayIso(d.weekStart, 6); // upload day: date of undated values (their week is shown and confirmed in the review)
+        var today = d.today || dayIso(d.weekStart, 6); // upload day: date of undated values (their week is shown and confirmed in the review)
     /** @type {{items:ReviewItem[], choice:Record<string,number>, accepted:Record<string,boolean>, sids:string[], forceConfirm:boolean, ops:string[], stored:Record<string,any>, fails:string[], sent:any, opWeek:Record<string,string>}} */
     var imp = { items: [], choice: {}, accepted: {}, sids: [], forceConfirm: false, ops: [], stored: {}, fails: [], sent: /** @type {any} */ (null), opWeek: /** @type {Record<string,string>} */ ({}) };
-    var st = { phase: /** @type {'idle'|'reading'|'prefilled'|'error'|'queued'|'rejected'|'saved'} */ ('idle'), msg: '', source: /** @type {'manual'|'screenshot'} */ ('manual'), photo: false,
+    var st = { phase: /** @type {'idle'|'reading'|'prefilled'|'error'|'queued'|'rejected'|'saved'} */ ('idle'), msg: '', source: /** @type {'manual'|'screenshot'} */ ('manual'),
       dirty: false, usedPlaus: false, applied: false, sourceApp: '', total: 0, skipped: 0, mock: false, opId: '', needConfirm: false, sourceFileId: '' };
     function changed() { if (d.onChange) d.onChange(); }
     function weights() { return KEYS.slice(0, 7).map(function (k) { return f[k]; }); }
@@ -405,12 +403,12 @@ var TcShot = (function () {
     function hardErrors() {
       if (!d.validate) return [];
       try {
-        var p = buildPayload({ weekStart: d.weekStart, weights: weights(), others: others(), photo: st.photo, source: st.source, confirmedPlaus: false });
+        var p = buildPayload({ weekStart: d.weekStart, weights: weights(), others: others(), source: st.source, confirmedPlaus: false });
         var r = d.validate({ weights: p.weights, waist: p.waist, arm: p.arm, thigh: p.thigh, kcal: p.kcalAvg, protein: p.proteinAvg });
         return r && Array.isArray(r.errors) ? r.errors : [];
       } catch { return []; }
     }
-    function gate() { return saveState({ dirty: st.dirty, weights: weights(), others: others(), prev: prev, confirmed: confirmed, marked: marked(), photo: st.photo, errors: hardErrors() }); }
+    function gate() { return saveState({ dirty: st.dirty, weights: weights(), others: others(), prev: prev, confirmed: confirmed, marked: marked(), errors: hardErrors() }); }
 
     /**
      * One upload job (<= CHUNK images): upload, poll until done. Returns the job result, or a German failure text. NOT_AVAILABLE ends the whole import (`stop`).
@@ -533,7 +531,6 @@ var TcShot = (function () {
       if (KEYS.indexOf(key) < 0) return;
       f[key] = v; touched[key] = true; cleared[key] = true; st.dirty = true; if (st.phase === 'saved' || st.phase === 'queued') st.phase = 'idle'; changed();
     }
-    function togglePhoto() { st.photo = !st.photo; st.dirty = true; changed(); }
     /** "Übernehmen": confirms all prefilled values and clears the marks. Saving still needs save(). */
     function applyAll() { Object.keys(conf).forEach(function (k) { cleared[k] = true; }); imp.items.forEach(function (it) { if (it.pick >= 0 || imp.choice[it.id] !== undefined) imp.accepted[it.id] = true; }); st.applied = true; st.msg = 'Werte übernommen. Prüfe sie noch einmal und speichere das Paket.'; changed(); }
     /** "Ja, stimmt" for ONE weight value. @param {number} i @param {number} x */
@@ -542,7 +539,7 @@ var TcShot = (function () {
     function save() {
       var g = gate();
       if (!g.enabled || st.needConfirm) return null;
-      var op = d.enqueue('body_week', buildPayload({ weekStart: d.weekStart, weights: weights(), others: others(), photo: st.photo, source: st.source, confirmedPlaus: st.usedPlaus, note: note, sourceFileId: st.sourceFileId }));
+      var op = d.enqueue('body_week', buildPayload({ weekStart: d.weekStart, weights: weights(), others: others(), source: st.source, confirmedPlaus: st.usedPlaus, sourceFileId: st.sourceFileId }));
       st.opId = op && op.opId ? String(op.opId) : '';
       st.phase = 'queued'; st.dirty = false; st.msg = 'In der Warteschlange, noch nicht vom Server bestätigt.'; st.usedPlaus = false;
       conf = {}; cleared = {}; changed();
@@ -603,7 +600,6 @@ var TcShot = (function () {
         var ws = Array.isArray(cur.weights) ? cur.weights : [];
         for (var i = 0; i < 7; i++) f['w' + i] = txt(ws[i]);
         f.waist = txt(cur.waist); f.arm = txt(cur.arm); f.thigh = txt(cur.thigh); f.kcal = txt(cur.kcal); f.protein = txt(cur.protein);
-        st.photo = cur.photo === true; note = cur.note ? String(cur.note) : '';
       }
       changed();
     }
@@ -611,11 +607,11 @@ var TcShot = (function () {
     function snapshot() {
       var o = others();
       var ws = weights().map(function (t) { return parseNum(t); });
-      return { current: { weights: ws, waist: parseNum(o.waist), arm: parseNum(o.arm), thigh: parseNum(o.thigh), kcal: parseIntLoose(o.kcal), protein: parseIntLoose(o.protein), photo: st.photo, note: note }, prevWeighIn: prev };
+      return { current: { weights: ws, waist: parseNum(o.waist), arm: parseNum(o.arm), thigh: parseNum(o.thigh), kcal: parseIntLoose(o.kcal), protein: parseIntLoose(o.protein) }, prevWeighIn: prev };
     }
     /** @returns {{state:any, fields:Record<string,string>, marked:string[], gate:ReturnType<typeof saveState>}} */
     function view() { return { state: st, fields: f, marked: marked(), gate: gate() }; }
-    return { submitFiles: submitFiles, choose: choose, accept: accept, importView: importView, importSave: importSave, setField: setField, togglePhoto: togglePhoto, applyAll: applyAll, confirmPlaus: confirmPlaus, save: save, poll: poll, confirmServer: confirmServer, loadState: loadState, snapshot: snapshot, view: view };
+    return { submitFiles: submitFiles, choose: choose, accept: accept, importView: importView, importSave: importSave, setField: setField, applyAll: applyAll, confirmPlaus: confirmPlaus, save: save, poll: poll, confirmServer: confirmServer, loadState: loadState, snapshot: snapshot, view: view };
   }
 
   // ---------- DOM layer ----------
@@ -719,9 +715,6 @@ var TcShot = (function () {
       var cell = el('div'); cell.append(lab, inp); grid.appendChild(cell);
       inputs[k] = inp; labels[k] = lab; cellOf[k] = cell;
     });
-    var photoLab = el('label'); var photo = el('input', undefined, { type: 'checkbox', id: 'shot-photo' });
-    photo.addEventListener('change', function () { c.togglePhoto(); });
-    photoLab.append(photo, ' Foto gemacht (monatlich)'); wrap.insertBefore(photoLab, plaus);
     btn.addEventListener('click', function () { file.click(); });
     apply.addEventListener('click', function () { c.applyAll(); });
     save.addEventListener('click', function () { c.save(); });
@@ -847,7 +840,6 @@ var TcShot = (function () {
       }
       save.disabled = !v.gate.enabled || s.needConfirm;
       chip.textContent = s.phase === 'saved' ? 'gespeichert' : s.phase === 'queued' ? 'in der Warteschlange' : s.phase === 'rejected' ? 'abgelehnt, bitte korrigieren' : s.dirty ? 'ungespeichert' : 'nichts geändert';
-      photo.checked = s.photo;
     }
     render();
 

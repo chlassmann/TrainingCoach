@@ -1323,12 +1323,12 @@ var TcScreens = (function () {
     }
 
     // ---- Körper ----
-    /** @returns {{weights:string[], waist:string, arm:string, thigh:string, kcal:string, protein:string, photo:boolean, note:string}} */
+    /** @returns {{weights:string[], waist:string, arm:string, thigh:string, kcal:string, protein:string}} */
     function blankForm() {
       var c = st.body && st.body.current;
       /** @param {any} v */ var s = function (v) { return v == null ? '' : String(v).replace('.', ','); };
-      if (c) return { weights: DAY_LABELS.map(function (_d, i) { return s((c.weights || [])[i]); }), waist: s(c.waist), arm: s(c.arm), thigh: s(c.thigh), kcal: s(c.kcal), protein: s(c.protein), photo: !!c.photo, note: c.note || '' };
-      return { weights: DAY_LABELS.map(function () { return ''; }), waist: '', arm: '', thigh: '', kcal: '', protein: '', photo: false, note: '' };
+      if (c) return { weights: DAY_LABELS.map(function (_d, i) { return s((c.weights || [])[i]); }), waist: s(c.waist), arm: s(c.arm), thigh: s(c.thigh), kcal: s(c.kcal), protein: s(c.protein) };
+      return { weights: DAY_LABELS.map(function () { return ''; }), waist: '', arm: '', thigh: '', kcal: '', protein: '' };
     }
     /** D178: per-day points of one day-key across all history weeks (iso -> value), sorted by day. @param {any[]} hist @param {string} key @returns {Array<{x:string,y:number}>} */
     function dayPoints(hist, key) {
@@ -1418,17 +1418,13 @@ var TcScreens = (function () {
           h('span', { style: MUTED + 'min-width:32px;' }, unit)]);
       };
       kids.push(card('Morgengewichte', DAY_LABELS.map(function (dl, i) { return field(dl + ' ' + deDate(addDays(ws, i)).slice(0, 5), 'w', 'kg', i); })));
-      kids.push(card('Umfänge und Ernährung', [field('Taille', 'waist', 'cm'), field('Oberarm', 'arm', 'cm'), field('Oberschenkel', 'thigh', 'cm'), field('Ø kcal', 'kcal', 'kcal'), field('Ø Protein', 'protein', 'g'),
-        h('label', { style: 'display:flex;align-items:center;gap:10px;min-height:48px;' }, [
-          h('input', { type: 'checkbox', checked: f.photo, style: 'width:28px;height:28px;', onchange: function (/** @type {any} */ ev) { f.photo = !!ev.target.checked; st.formDirty = true; } }), 'Foto gemacht (monatlich)']),
-        field('Notiz', 'note', '')]));
+      kids.push(card('Umfänge und Ernährung', [field('Taille', 'waist', 'cm'), field('Oberarm', 'arm', 'cm'), field('Oberschenkel', 'thigh', 'cm'), field('Ø kcal', 'kcal', 'kcal'), field('Ø Protein', 'protein', 'g')]));
       var cur = st.body && st.body.current; // D120: values that only the screenshot import fills (the form above keeps the weekly package)
       if (cur) {
         var extra = [];
         if (cur.bodyFat != null) extra.push('Ø Körperfett ' + String(cur.bodyFat).replace('.', ',') + ' %');
         if (cur.carbs != null) extra.push('Ø Kohlenhydrate ' + cur.carbs + ' g');
         if (cur.fat != null) extra.push('Ø Fett ' + cur.fat + ' g');
-        if (cur.chest != null) extra.push('Brust ' + String(cur.chest).replace('.', ',') + ' cm');
         if (extra.length) kids.push(h('div', { style: MUTED }, 'Aus Screenshot-Import: ' + extra.join(' · ') + '.'));
       }
       var prev = st.body && st.body.prev;
@@ -1455,12 +1451,12 @@ var TcScreens = (function () {
       if (chk.reasons.length && !confirmed) { st.confirm = chk.reasons; render(); return; }
       /** @param {any} v */ var n = function (v) { var x = num(v); return x === null || Number.isNaN(x) ? null : x; };
       var payload = { weekStart: weekStart(), date: today(), weights: chk.weights, waist: n(f.waist), arm: n(f.arm), thigh: n(f.thigh), kcalAvg: n(f.kcal), proteinAvg: n(f.protein),
-        photo: !!f.photo, note: f.note || '', source: 'manual', confirm: chk.reasons.length > 0 };
+        source: 'manual', confirm: chk.reasons.length > 0 };
       ctx.queue.enqueue('body_week', payload);
       // optimistic local copy so the form, Verlauf and "due" banner reflect the save immediately (the server answer replaces it on the next load)
       var mean = meanOf(chk.weights);
       var cur = { metricId: '', weekStart: weekStart(), weights: chk.weights, mean: mean, count: chk.weights.filter(function (/** @type {any} */ x) { return x !== null; }).length, waist: payload.waist, arm: payload.arm, thigh: payload.thigh,
-        kcal: payload.kcalAvg, protein: payload.proteinAvg, photo: payload.photo, note: payload.note };
+        kcal: payload.kcalAvg, protein: payload.proteinAvg };
       var body = st.body || { current: null, prev: null, history: [] };
       body = Object.assign({}, body, { current: cur, history: [cur].concat((body.history || []).filter(function (/** @type {any} */ w) { return w.weekStart !== cur.weekStart; })).slice(0, 8) });
       st.body = body; ctx.lsSet(LS_BODY, JSON.stringify({ weekStart: weekStart(), data: body }));

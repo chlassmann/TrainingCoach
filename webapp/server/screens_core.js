@@ -165,6 +165,8 @@ var ScreensCore = (function () {
   /** @type {Record<string, string>} */ var MEASURE_RANGE_KEY = { waist: 'waist_cm', arm: 'arm_cm', thigh: 'thigh_cm' };
   /** day key -> flat BodyMetrics column (one row per day, only the tracked columns ID..Carbs) */
   /** @type {Record<string, string>} */ var DAY_COL = { weight: 'Weight', bodyFat: 'BodyFat', kcal: 'Kncal', protein: 'Protein', carbs: 'Carbs', fat: 'Fat', waist: 'Waist', arm: 'Arm', thigh: 'Thigh' };
+  /** The full reduced BodyMetrics header in tabs.json order (one row per day); the migration menu maps appended rows onto exactly these columns. */
+  var BODY_COLS = ['ID', 'Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kncal', 'Protein', 'Fat', 'Carbs'];
   /** @type {Record<string, string>} */ var MEASURE_LABEL = { waist: 'Taille', arm: 'Oberarm', thigh: 'Oberschenkel' };
   var BODYFAT_JUMP = 2, MACRO_TOL = 0.25, CARBS_HI = 700, FAT_HI = 300;
   /** @param {number} n @param {number} d @returns {number} */
@@ -530,7 +532,7 @@ var ScreensCore = (function () {
   }
 
   return { safeText: safeText, groupStatus: groupStatus, weekVolumeView: weekVolumeView, validateBodyWeek: validateBodyWeek, planBodyWeek: planBodyWeek,
-    weeklyMean: weeklyMean, latestBodyWeeks: latestBodyWeeks, bodyState: bodyState, num: num, mergeBody: mergeBody, daysOf: daysOf, DAY_KEYS: DAY_KEYS, MEASURE_KEYS: MEASURE_KEYS, legacyRowToDayRows: legacyRowToDayRows, planBodyMigration: planBodyMigration };
+    weeklyMean: weeklyMean, latestBodyWeeks: latestBodyWeeks, bodyState: bodyState, num: num, mergeBody: mergeBody, daysOf: daysOf, DAY_KEYS: DAY_KEYS, MEASURE_KEYS: MEASURE_KEYS, BODY_COLS: BODY_COLS, legacyRowToDayRows: legacyRowToDayRows, planBodyMigration: planBodyMigration };
 })();
 
 if (typeof module !== 'undefined') module.exports = ScreensCore;

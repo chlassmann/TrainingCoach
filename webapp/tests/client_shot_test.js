@@ -102,8 +102,8 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.strictEqual(TcShot.saveState({ ...base, others: { kcal: 'viel' } }).reason, 'invalid');
   });
   await test('buildPayload shape', () => {
-    const p = TcShot.buildPayload({ weekStart: WS, weights: ['68,4', '', '68,5', '', '', '', ''], others: { waist: '82,5', arm: '', thigh: '', kcal: '3.050', protein: '142' }, photo: false, source: 'screenshot', confirmedPlaus: true });
-    assert.deepStrictEqual(p, { weekStart: WS, weights: [68.4, null, 68.5, null, null, null, null], waist: 82.5, arm: null, thigh: null, kcalAvg: 3050, proteinAvg: 142, photo: false, source: 'screenshot', confirm: true });
+    const p = TcShot.buildPayload({ weekStart: WS, weights: ['68,4', '', '68,5', '', '', '', ''], others: { waist: '82,5', arm: '', thigh: '', kcal: '3.050', protein: '142' }, source: 'screenshot', confirmedPlaus: true });
+    assert.deepStrictEqual(p, { weekStart: WS, weights: [68.4, null, 68.5, null, null, null, null], waist: 82.5, arm: null, thigh: null, kcalAvg: 3050, proteinAvg: 142, source: 'screenshot', confirm: true });
   });
 
   /** @param {any} c @returns {string[]} */
@@ -310,23 +310,23 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
   });
 
   // ---------- fix round B ----------
-  const CUR = { weekStart: WS, weights: [68.4, null, 68.5, null, null, null, null], waist: 82.5, arm: null, thigh: null, kcal: 3050, protein: 142, photo: true, note: 'Morgens nüchtern' };
+  const CUR = { weekStart: WS, weights: [68.4, null, 68.5, null, null, null, null], waist: 82.5, arm: null, thigh: null, kcal: 3050, protein: 142 };
   await test('B1 bodyState returns prevWeighIn (last weight of previous week) for the Körper form prefill', () => {
     const ScreensCore = require('../server/screens_core.js');
     const w = ScreensCore.latestBodyWeeks([{ ID: 'B1_20261030', Date: '2026-10-30', Weight: 80 }, { ID: 'B1_20261031', Date: '2026-10-31', Weight: 79.5 }]);
     assert.strictEqual(ScreensCore.bodyState(w, WS).prevWeighIn, 79.5);
     assert.strictEqual(ScreensCore.bodyState([], WS).prevWeighIn, null);
   });
-  await test('B1 prefill from current week: full-replace save keeps every other field (no wipe), note carried', () => {
+  await test('B1 prefill from current week: full-replace save keeps every other field (no wipe)', () => {
     const { c, enq } = mk({ prev: null });
     c.loadState({ current: CUR, prevWeighIn: 68.3 });
     const v = c.view();
-    assert.strictEqual(v.fields.w0, '68,4'); assert.strictEqual(v.fields.waist, '82,5'); assert.strictEqual(v.fields.kcal, '3050'); assert.strictEqual(v.state.photo, true);
+    assert.strictEqual(v.fields.w0, '68,4'); assert.strictEqual(v.fields.waist, '82,5'); assert.strictEqual(v.fields.kcal, '3050');
     assert.strictEqual(v.gate.reason, 'clean', 'prefill alone is not a change');
     c.setField('w1', '68,6');
     assert.ok(c.save());
     assert.deepStrictEqual(enq[0].p.weights, [68.4, 68.6, 68.5, null, null, null, null]);
-    assert.strictEqual(enq[0].p.waist, 82.5); assert.strictEqual(enq[0].p.kcalAvg, 3050); assert.strictEqual(enq[0].p.note, 'Morgens nüchtern'); assert.strictEqual(enq[0].p.photo, true);
+    assert.strictEqual(enq[0].p.waist, 82.5); assert.strictEqual(enq[0].p.kcalAvg, 3050); assert.strictEqual(enq[0].p.photo, undefined, 'photo is no longer sent'); assert.strictEqual(enq[0].p.note, undefined, 'note is no longer sent');
     c.setField('w1', '72'); assert.strictEqual(c.view().gate.reason, 'plausibility', 'prev from loadState drives the X25 check');
   });
   await test('B1 loadState never overwrites what the user typed; an import review is separate from the form (D120)', async () => {
@@ -339,9 +339,8 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     const { c, enq } = mk();
     c.setField('w0', '68,4'); c.setField('w0', '');
     assert.strictEqual(c.view().gate.reason, 'empty'); assert.strictEqual(c.save(), null); assert.strictEqual(enq.length, 0);
-    const d = mk(); d.c.loadState({ current: { ...CUR, weights: [68.4], waist: null, kcal: null, protein: null, photo: false }, prevWeighIn: null });
+    const d = mk(); d.c.loadState({ current: { ...CUR, weights: [68.4], waist: null, kcal: null, protein: null }, prevWeighIn: null });
     d.c.setField('w0', ''); assert.strictEqual(d.c.view().gate.reason, 'empty'); assert.strictEqual(d.c.save(), null);
-    d.c.togglePhoto(); assert.strictEqual(d.c.view().gate.enabled, true, 'photo alone is a value');
   });
   await test('B3 save shows queue state until acked, never "gespeichert" early; ack -> saved', () => {
     const { c, q } = mk();
@@ -475,7 +474,7 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.strictEqual(ShotCore.routeAvailable([{ Task_Key: 'AG-09', Active: 'FALSE', Provider: 'gemini' }], { gemini: true, proxy: true }), false); assert.strictEqual(ShotCore.routeAvailable([], { gemini: true, proxy: true }), false);
   });
   await test('client: sourceFileId goes into the payload only for source screenshot', () => {
-    const base = { weekStart: WS, weights: /** @type {string[]} */ ([]), others: /** @type {Record<string,string>} */ ({}), photo: false };
+    const base = { weekStart: WS, weights: /** @type {string[]} */ ([]), others: /** @type {Record<string,string>} */ ({}) };
     assert.strictEqual(TcShot.buildPayload(Object.assign({ source: /** @type {'screenshot'} */ ('screenshot'), sourceFileId: 'drive:' + ID1, confirmedPlaus: false }, base)).sourceFileId, 'drive:' + ID1);
     assert.ok(!('sourceFileId' in TcShot.buildPayload(Object.assign({ source: /** @type {'manual'} */ ('manual'), sourceFileId: 'drive:' + ID1, confirmedPlaus: false }, base))));
   });

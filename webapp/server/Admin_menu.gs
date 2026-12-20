@@ -31,25 +31,26 @@ function menuDashboard() { Menu_run_('Wochenstatus', menuDashboard_); }
 function menuSetTarget() { Menu_run_('Zielwert setzen', menuSetTarget_); }
 function menuCheckRow() { Menu_run_('Markierte Zeile', menuCheckRow_); }
 
-/** One-time migration (P7): legacy BodyMetrics week rows (Days_Json/Weights_Json) -> flat per-day rows. The menu entry is this underscore-free wrapper (editor/menu-runnable); the work sits in menuMigrateBodyDays_. Dry-run report first, write only on explicit "ja". Run BEFORE dropping the JSON columns via migrateLiveApply. Idempotent: ScreensCore.planBodyMigration skips existing/superseded targets. */
+/** One-time migration (P7): legacy BodyMetrics week rows (Days_Json/Weights_Json) -> flat per-day rows in the reduced schema (ID..Carbs). The menu entry is this underscore-free wrapper (editor/menu-runnable); the work sits in menuMigrateBodyDays_. Dry-run report first, write only on explicit "ja". Run AFTER the header is the reduced one (upload package B / migrateLiveApply): the appended rows are laid out in the NEW columns (ScreensCore.BODY_COLS), so an old header would misalign them. Idempotent: ScreensCore.planBodyMigration skips existing targets. */
 function menuMigrateBodyDays() { return Menu_run_('BodyMetrics migrieren', menuMigrateBodyDays_); }
 
 function menuMigrateBodyDays_() {
   var ss = Api_ss_();
   var t = Menu_read_(ss, 'BodyMetrics', 4000);
   if (!t.header.length) throw new Error('Tab BodyMetrics fehlt oder ist leer.');
+  if (t.header.indexOf('ID') < 0 || t.header.indexOf('Weight') < 0) throw new Error('BodyMetrics hat noch den alten Header. Erst die Kopfzeile auf ID..Carbs umstellen (Upload-Paket B bzw. migrateLiveApply), dann dieses Menü erneut ausführen.');
   var rows = Menu_objects_(t);
   var plan = ScreensCore.planBodyMigration(rows);
   var ui = Menu_ui_();
-  var text = plan.report.join('\n') + '\n\nReihenfolge: erst dieses Menü (Daten), dann migrateLiveApply (Spalten).\nZum Anhängen der Tageszeilen "ja" eingeben, sonst nur Bericht.';
+  var text = plan.report.join('\n') + '\n\nReihenfolge: erst die Kopfzeile auf ID..Carbs umstellen (Paket B / migrateLiveApply), dann dieses Menü (Daten).\nZum Anhängen der Tageszeilen "ja" eingeben, sonst nur Bericht.';
   if (!plan.appends.length) { var none = plan.report.join('; ') + ' Nichts zu migrieren.'; ui.alert('BodyMetrics-Migration', none); return none; }
   var answer = MenuCore.uiPrompt(ui, 'BodyMetrics auf Tageszeilen migrieren', text);
   if (answer !== 'ja') return 'Abgebrochen – es wurde nichts geschrieben. Bericht: ' + plan.report.join('; ');
   var sh = Api_sheet_(ss, 'BodyMetrics');
-  var header = t.header;
-  var grid = plan.appends.map(function (r) { return header.map(function (h) { var v = r[h]; if (v === undefined || v === null) return ''; return h === 'Note' ? ScreensCore.safeText(String(v), 5000) : v; }); });
-  Api_append_(sh, grid, 'BodyMetrics', header);
-  return plan.appends.length + ' Tageszeilen angehängt (' + plan.legacy + ' Legacy-Zeilen, ' + plan.skipped + ' übersprungen). Alte Zeilen sind per Supersedes_ID aus den Live-Reads verschwunden; JSON-Spalten danach via migrateLiveApply entfernen.';
+  var cols = ScreensCore.BODY_COLS; // appended rows follow the reduced schema columns, not the (possibly extended) sheet header
+  var grid = plan.appends.map(function (r) { return cols.map(function (h) { var v = r[h]; return v === undefined || v === null ? '' : v; }); });
+  Api_append_(sh, grid, 'BodyMetrics', cols);
+  return plan.appends.length + ' Tageszeilen angehängt (' + plan.legacy + ' Legacy-Zeilen, ' + plan.skipped + ' übersprungen). Legacy-Zeilen ohne Datum werden von den Live-Reads ignoriert.';
 }
 
 function menuClearCache() { Menu_run_('Cache leeren', menuClearCache_); }
@@ -119,14 +120,18 @@ function menuDashboard_() {
   var today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
   var wk = MenuCore.lastFullWeek(today), cfg = Menu_config_(ss);
   var bad = []; // rows with an unreadable date, counted once each
-  var weekOfRow = function (o) { // one unreadable date skips that row, it never aborts the dashboard
+  // Sessions keep their stored Week_Start (it includes WeekOverride moves); BodyMetrics has no Week_Start column anymore, its week is derived from Date. One unreadable date skips that row, it never aborts the dashboard
+  var weekOfSession = function (o) {
+    try { return (o.Week_Start === undefined || o.Week_Start === '') ? Rules.weekOf(Menu_iso_(ss, o.Date)) : Menu_iso_(ss, o.Week_Start); } catch (e) { if (bad.indexOf(o) < 0) bad.push(o); return ''; }
+  };
+  var weekOfMetric = function (o) {
     try { return Rules.weekOf(Menu_iso_(ss, o.Date)); } catch (e) { if (bad.indexOf(o) < 0) bad.push(o); return ''; }
   };
-  var sessions = Menu_objects_(Menu_read_(ss, 'Sessions', MENU_READ_ROWS)).filter(function (o) { return o.Status === 'finished' && weekOfRow(o) === wk.weekStart; });
+  var sessions = Menu_objects_(Menu_read_(ss, 'Sessions', MENU_READ_ROWS)).filter(function (o) { return o.Status === 'finished' && weekOfSession(o) === wk.weekStart; });
   var metrics = Menu_objects_(Menu_read_(ss, 'BodyMetrics', MENU_READ_ROWS));
   // flat per-day rows (one row per day, append-only): last row per date wins; week aggregates are computed from the day rows
   var byWeekDay = {};
-  metrics.forEach(function (o) { var w = weekOfRow(o); var d = ''; try { d = Menu_iso_(ss, o.Date); } catch (e) { return; } if (!w || !d) return; byWeekDay[w + '|' + d] = o; });
+  metrics.forEach(function (o) { var w = weekOfMetric(o); var d = ''; try { d = Menu_iso_(ss, o.Date); } catch (e) { return; } if (!w || !d) return; byWeekDay[w + '|' + d] = o; });
   var weekMean = function (ws, col) { var vals = Object.keys(byWeekDay).filter(function (k) { return k.indexOf(ws + '|') === 0; }).map(function (k) { return MenuCore.parseNum(byWeekDay[k][col]); }).filter(function (x) { return x !== null; }); return vals.length ? vals.reduce(function (a, b) { return a + b; }, 0) / vals.length : null; }; // full precision: the dashboard formats/rounds itself
   var rows = MenuCore.dashboardRows({ sessionsDone: sessions.length, weightMean: weekMean(wk.weekStart, 'Weight'), prevWeightMean: weekMean(wk.prevWeekStart, 'Weight'), kcal: weekMean(wk.weekStart, 'Kncal'), protein: weekMean(wk.weekStart, 'Protein'), cfg: cfg });
   var out = [['Wochenstatus: Trainingswoche ab ' + wk.weekStart + ' (Fr–Do)', '', '', '', '', ''], ['Kennzahl', 'Soll', 'Ist', 'Abweichung', 'Status', 'Datenbasis']]

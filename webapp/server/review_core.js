@@ -375,9 +375,10 @@ var ReviewCore = (function () {
       tops[k] = weeks.map(function (w) { return perKey[k][w].w; });
     });
     if (Object.keys(anchors).length && !Object.keys(e1).length) missing.push('anchor sets in the last 4 weeks');
-    // flat per-day rows, one row per day (last row per Date wins, append order): aggregate per week derived from Date (last 4 weeks; means over the day rows, circumferences = last value)
-    var liveBody = d.body.filter(function (/** @type {any} */ r) { return typeof r.Date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.Date) && !isNaN(ms(r.Date)); })
-      .sort(function (/** @type {any} */ a, /** @type {any} */ b) { var da = String(a.Date), db = String(b.Date); return da < db ? -1 : da > db ? 1 : 0; });
+    // flat per-day rows: several rows per Date may exist (append-only re-saves) — dedupe FIRST, last row per Date wins (sheet order, later = newer), then aggregate per week derived from Date (last 4 weeks; means over the day rows, circumferences = last value)
+    /** @type {Record<string, any>} */ var byDate = {};
+    d.body.forEach(function (/** @type {any} */ r) { if (typeof r.Date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.Date) && !isNaN(ms(r.Date))) byDate[String(r.Date)] = r; });
+    var liveBody = Object.keys(byDate).sort().map(function (iso) { return byDate[iso]; });
     /** @type {Record<string, any[]>} */ var byWeek = {};
     liveBody.forEach(function (/** @type {any} */ r) { var w = weekStartOf(String(r.Date)); (byWeek[w] = byWeek[w] || []).push(r); });
     var body = Object.keys(byWeek).sort().slice(-4).map(function (/** @type {string} */ w) {

@@ -535,12 +535,13 @@ test('weekly tables: e1RM per anchor/gym/week (warm-ups ignored), body rows (one
   const mk = (/** @type {string} */ id, /** @type {string} */ date, /** @type {string} */ gym, /** @type {number} */ w, /** @type {string} */ role) => ({ Set_ID: id, Date: date, Gym: gym, Exercise_ID: 'EX_bench_press', Weight_Kg: w, Reps: 5, RIR: 1, Role: role, Status: 'done' });
   const sets = [mk('a', '2026-10-17', 'GYM_elz', 100, 'work'), mk('b', '2026-10-17', 'GYM_elz', 150, 'warmup'), mk('c', '2026-10-24', 'GYM_elz', 102.5, 'work'), mk('d', '2026-11-01', 'GYM_elz', 100, 'work'), mk('e', '2026-11-01', 'GYM_other', 80, 'work')];
   const exs = [{ Exercise_ID: 'EX_bench_press', Is_Anchor: 'TRUE', Has_E1rm: 'TRUE' }, { Exercise_ID: 'EX_cable_fly', Is_Anchor: 'FALSE' }];
-  const body = [{ ID: 'b1', Date: '2026-10-23', Weight: '82.0', Kncal: '2900', Protein: '170' }, { ID: 'b2', Date: '2026-10-29', Weight: '82.4', Waist: '84', Kncal: '2950', Protein: '172' }, { ID: 'b3', Date: '2026-10-30', Weight: '82.6' }];
+  const body = [{ ID: 'b1', Date: '2026-10-23', Weight: '82.0', Kncal: '2900', Protein: '170' }, { ID: 'b2', Date: '2026-10-29', Weight: '82.4', Waist: '84', Kncal: '2950', Protein: '172' }, { ID: 'b3', Date: '2026-10-30', Weight: '82.6', Kncal: '3000' }, { ID: 'b4', Date: '2026-10-30', Weight: '83.0', Kncal: '3100' }]; // re-save of the same day: only the LAST row per Date counts
   const readiness = [{ Date: '2026-10-30', Code: 'C3' }, { Date: '2026-10-31', Code: 'B3' }, { Date: '2026-11-01', Code: 'C2' }, { Date: '2026-11-02', Code: 'A1' }];
   const w = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets, exercises: exs, body, readiness, e1rmFn: e1rm, params: { 'e1rm.max_reps_rir': 12 }, volume: { Back: 13.5 } });
   assert.deepStrictEqual(w.tables.e1rm['EX_bench_press@GYM_elz'], [{ week: '2026-10-16', e1rm: 120 }, { week: '2026-10-23', e1rm: 123 }, { week: '2026-10-30', e1rm: 120 }]);
   assert.deepStrictEqual(Object.keys(w.tables.e1rm).sort(), ['EX_bench_press@GYM_elz', 'EX_bench_press@GYM_other'], 'per gym; non-anchors absent');
-  assert.deepStrictEqual(w.tables.body.map((/** @type {any} */ b) => [b.week, b.weight_mean_kg, b.waist_cm]), [['2026-10-23', 82.2, 84], ['2026-10-30', 82.6, null]]);
+  assert.deepStrictEqual(w.tables.body.map((/** @type {any} */ b) => [b.week, b.weight_mean_kg, b.waist_cm]), [['2026-10-23', 82.2, 84], ['2026-10-30', 83, null]], 'duplicate Date: last row wins, no averaging (83, not 82.8)');
+  assert.strictEqual(w.tables.body[1].kcal_avg, 3100, 'kcal of the last row, not the mean');
   assert.strictEqual(w.tables.volume.Back, 13.5);
   assert.deepStrictEqual(w.signals, { readiness_low: true, anchor_drops: [], sleep_drop: false }); // sleep_drop needs Sleep_Min, which the reduced tab no longer stores
   const none = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets: [], exercises: [], body: [], readiness: [], e1rmFn: e1rm, params: {}, volume: {} });
