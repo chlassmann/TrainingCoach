@@ -370,6 +370,8 @@ const ctxPlan = { weekOf, nowIso: NOW };
     click(root, 'Paket speichern');
     const bodyOp = enq.find((e) => e.t === 'body_week'); assert.ok(bodyOp, 'body_week enqueued');
     assert.deepStrictEqual(bodyOp.p.weights, [82.4, 82.1, 82.6, 82.2, null, null, null]); assert.strictEqual(bodyOp.p.weekStart, '2026-11-06'); assert.strictEqual(bodyOp.p.waist, 84); assert.strictEqual(bodyOp.p.confirm, false);
+    assert.ok(!('photo' in bodyOp.p) && !('note' in bodyOp.p), 'removed fields are neither rendered nor submitted');
+    assert.ok(!root.text.includes('Foto gemacht') && !root.text.includes('Notiz'));
     assert.ok(root.text.includes('Gespeichert'));
     click(root, 'Heute');
     click(root, 'A ≥ 7 h'); click(root, '2 normal'); click(root, 'Los');
@@ -534,7 +536,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
   });
 
 
-  await test('D178 Körper Verlauf: per-day series (Gewicht, Körperfett, Muskelmasse, kcal/Protein/KH/Fett, Schlaf, Qualität, Schritte, Maße) become TcChart calls from history days', async () => {
+  await test('D178 Körper Verlauf: tracked per-day series become TcChart calls and removed metrics stay hidden', async () => {
     class El {
       /** @type {any[]} */ children = [];
       /** @type {Record<string,any>} */ attrs = {};
@@ -578,15 +580,12 @@ const ctxPlan = { weekOf, nowIso: NOW };
       await new Promise((r) => setTimeout(r, 0));
       click(root, 'K\u00f6rper'); await new Promise((r) => setTimeout(r, 0));
       const labels = calls.map((c) => c.label);
-      ['Wochenmittel K\u00f6rpergewicht', 'Gewicht (kg)', 'K\u00f6rperfett (%)', 'Muskelmasse (kg)', 'kcal pro Tag', 'Protein (g)', 'Kohlenhydrate (g)', 'Fett (g)', 'Schlaf (min)', 'Schlafqualit\u00e4t (%)', 'Schritte', 'Taille (cm)', 'Brust (cm)', 'Oberarm (cm)', 'Oberschenkel (cm)'].forEach((l) => assert.ok(labels.includes(l), 'chart missing: ' + l));
+      ['Wochenmittel K\u00f6rpergewicht', 'Gewicht (kg)', 'K\u00f6rperfett (%)', 'kcal pro Tag', 'Protein (g)', 'Kohlenhydrate (g)', 'Fett (g)', 'Taille (cm)', 'Oberarm (cm)', 'Oberschenkel (cm)'].forEach((l) => assert.ok(labels.includes(l), 'chart missing: ' + l));
+      ['Muskelmasse (kg)', 'Schlaf (min)', 'Schlafqualit\u00e4t (%)', 'Schritte', 'Brust (cm)'].forEach((l) => assert.ok(!labels.includes(l), 'removed chart still rendered: ' + l));
       const gew = calls.find((c) => c.label === 'Gewicht (kg)');
       assert.deepStrictEqual(gew.points, [{ x: '2026-10-31', y: 82.9 }, { x: '2026-11-06', y: 82.4 }], 'per-day points sorted across weeks');
-      const schritte = calls.find((c) => c.label === 'Schritte');
-      assert.deepStrictEqual(schritte.points, [{ x: '2026-10-31', y: 5100 }, { x: '2026-11-06', y: 8200 }]);
       const taille = calls.find((c) => c.label === 'Taille (cm)');
       assert.deepStrictEqual(taille.points, [{ x: '2026-10-30', y: null }, { x: '2026-11-06', y: 88.5 }].filter((p) => p.y !== null), 'weekly measures only where present');
-      const muskel = calls.find((c) => c.label === 'Muskelmasse (kg)');
-      assert.deepStrictEqual(muskel.points, [{ x: '2026-11-06', y: 33 }], 'muscleMass chart from the synced day');
       assert.ok(root.text.includes('Verlauf (einzelne Tage)'), 'per-day card rendered');
     } finally { delete /** @type {any} */ (globalThis).TcChart; }
   });

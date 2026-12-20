@@ -142,6 +142,16 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     assert.deepStrictEqual(Object.keys(r.row).sort(), columns.BodyMetrics.slice().sort());
   });
 
+  await test('review: removed photo/note values cannot make an empty payload valid', () => {
+    const ctx = { weekOf: Rules.weekOf, nowIso: NOW };
+    const legacy = /** @type {any} */ (ScreensCore.planBodyWeek('empty1', { weekStart: '2026-11-06', weights: [], photo: true, note: 'alt' }, {}, ctx));
+    assert.strictEqual(legacy.ok, false);
+    assert.ok(/leer/.test(legacy.err.msg));
+    const daily = /** @type {any} */ (ScreensCore.planBodyWeek('empty2', { weekStart: '2026-11-06', days: {}, photo: true, note: 'alt' }, {}, ctx));
+    assert.strictEqual(daily.ok, false);
+    assert.ok(/leer/.test(daily.err.msg));
+  });
+
   await test('review: client rounds kcal like the server; measurement date comes from the model date; XXXX-02-29 resolves', () => {
     const m = /** @type {any} */ (TcShot.mapResult({ values: [
       { field: 'kcal', date: '2026-11-07', value: 2150.4, unit: 'kcal', confidence: 0.9, raw: '2150,4' },

@@ -94,7 +94,7 @@ var TcShot = (function () {
 
   /**
    * AG-09 result(s) -> per-date candidates (D120). `days[iso][field]` = candidate list (several values for the same date and field = a conflict the user resolves),
-   * `measure[field]` = candidates of the body measurements (waist/chest/arm/thigh, one date per package). A value without a date gets `ref` (the upload day) and
+   * `measure[field]` = candidates of the body measurements (waist/arm/thigh, one date per package). A value without a date gets `ref` (the upload day) and
    * `guessed:true`. lb -> kg and in -> cm are converted here (the model only reports units). Null/zero-confidence values are skipped, identical values of the
    * same date/field (overlapping screenshots) are merged keeping the higher confidence. Nothing is dropped silently: the server already moved other-week values
    * into their own week (ShotCore.sanitizeResult), the client keeps every date.
@@ -362,7 +362,7 @@ var TcShot = (function () {
     /** @type {any} */
     var p = { weekStart: s.weekStart, weights: weights, waist: parseNum(o.waist), arm: parseNum(o.arm), thigh: parseNum(o.thigh),
       kcalAvg: parseIntLoose(o.kcal), proteinAvg: parseIntLoose(o.protein), source: s.source };
-    if (s.source === 'screenshot' && s.sourceFileId) p.sourceFileId = s.sourceFileId; // 'drive:<id>[,<id>]' from the job result (MIG-46 retention reads it)
+    if (s.source === 'screenshot' && s.sourceFileId) p.sourceFileId = s.sourceFileId;
     if (s.confirmedPlaus) p.confirm = true;
     return p;
   }
@@ -390,7 +390,7 @@ var TcShot = (function () {
     /** @type {Record<string,boolean>} */ var touched = {};
     /** @type {Record<string,boolean>} */ var confirmed = {};
     var prev = d.prevWeighIn;
-        var today = d.today || dayIso(d.weekStart, 6); // upload day: date of undated values (their week is shown and confirmed in the review)
+    var today = d.today || dayIso(d.weekStart, 6); // upload day: date of undated values (their week is shown and confirmed in the review)
     /** @type {{items:ReviewItem[], choice:Record<string,number>, accepted:Record<string,boolean>, sids:string[], forceConfirm:boolean, ops:string[], stored:Record<string,any>, fails:string[], sent:any, opWeek:Record<string,string>}} */
     var imp = { items: [], choice: {}, accepted: {}, sids: [], forceConfirm: false, ops: [], stored: {}, fails: [], sent: /** @type {any} */ (null), opWeek: /** @type {Record<string,string>} */ ({}) };
     var st = { phase: /** @type {'idle'|'reading'|'prefilled'|'error'|'queued'|'rejected'|'saved'} */ ('idle'), msg: '', source: /** @type {'manual'|'screenshot'} */ ('manual'),
@@ -737,8 +737,8 @@ var TcShot = (function () {
       } catch { box.textContent = TXT.fail; }
     });
 
-    var FIELD_LABEL = /** @type {Record<string,string>} */ ({ weight: 'Gewicht', body_fat_pct: 'Körperfett', waist_cm: 'Taille', chest_cm: 'Brust', arm_cm: 'Oberarm', thigh_cm: 'Oberschenkel', kcal: 'kcal', protein_g: 'Protein', carbs_g: 'Kohlenhydrate', fat_g: 'Fett' });
-    var FIELD_UNIT = /** @type {Record<string,string>} */ ({ weight: 'kg', body_fat_pct: '%', waist_cm: 'cm', chest_cm: 'cm', arm_cm: 'cm', thigh_cm: 'cm', kcal: 'kcal', protein_g: 'g', carbs_g: 'g', fat_g: 'g' });
+    var FIELD_LABEL = /** @type {Record<string,string>} */ ({ weight: 'Gewicht', body_fat_pct: 'Körperfett', waist_cm: 'Taille', arm_cm: 'Oberarm', thigh_cm: 'Oberschenkel', kcal: 'kcal', protein_g: 'Protein', carbs_g: 'Kohlenhydrate', fat_g: 'Fett' });
+    var FIELD_UNIT = /** @type {Record<string,string>} */ ({ weight: 'kg', body_fat_pct: '%', waist_cm: 'cm', arm_cm: 'cm', thigh_cm: 'cm', kcal: 'kcal', protein_g: 'g', carbs_g: 'g', fat_g: 'g' });
     var PROBLEM_TEXT = /** @type {Record<string,string>} */ ({ range: 'außerhalb des möglichen Bereichs', outlier: 'ungewöhnlich im Vergleich zu den Nachbartagen', macro: 'passt nicht zu den anderen Nährwerten des Tages' });
     /** Review of the screenshot import: per date and field all candidates (conflict = several), the preselected plausible one, overwrite preview, confirm. textContent only. @param {any} v */
     function renderReview(v) {

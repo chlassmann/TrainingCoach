@@ -336,6 +336,9 @@ test('P7 migration wiring: menuMigrateBodyDays (underscore-free menu entry) expa
   const hOld = harness({ ...seed(), BodyMetrics: [['Metric_ID', 'Date', 'Week_Start', 'Weight_Kg', 'Weights_Json', 'Days_Json'], ['B_old', '2026-11-10', '2026-11-06', '', '[80]', '']] });
   assert.throws(() => vm.runInContext('menuMigrateBodyDays_()', hOld.ctx), /alten Header/);
   assert.strictEqual(hOld.data.BodyMetrics.length, 2, 'nothing appended on the old header');
+  const hPartial = harness({ ...seed(), BodyMetrics: [['ID', 'Date', 'Weight', 'Weights_Json'], ['B_old', '2026-11-10', '', '[80]']] });
+  assert.throws(() => vm.runInContext('menuMigrateBodyDays_()', hPartial.ctx), /ersten 11 Spalten/);
+  assert.strictEqual(hPartial.data.BodyMetrics.length, 2, 'nothing appended on a partial reduced header');
   const h3 = harness(mkLegacy()); // fresh copy: the first harness mutated its own seed
   h3.state.answers.push('nein');
   const msg3 = /** @type {any} */ (vm.runInContext('menuMigrateBodyDays()', h3.ctx)).result;

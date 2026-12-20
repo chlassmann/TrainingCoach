@@ -1375,16 +1375,11 @@ var TcScreens = (function () {
       /** @type {any[]} */ var dayCharts = /** @type {any[]} */ ([]).concat(
         chartRow('Gewicht (kg)', dayPoints(hist, 'weight'), 'kg', 1),
         chartRow('Körperfett (%)', dayPoints(hist, 'bodyFat'), '%', 1),
-        chartRow('Muskelmasse (kg)', dayPoints(hist, 'muscleMass'), 'kg', 1),
         chartRow('kcal pro Tag', dayPoints(hist, 'kcal'), 'kcal', 0),
         chartRow('Protein (g)', dayPoints(hist, 'protein'), 'g', 0),
         chartRow('Kohlenhydrate (g)', dayPoints(hist, 'carbs'), 'g', 0),
         chartRow('Fett (g)', dayPoints(hist, 'fat'), 'g', 0),
-        chartRow('Schlaf (min)', dayPoints(hist, 'sleep'), 'min', 0),
-        chartRow('Schlafqualität (%)', dayPoints(hist, 'sleepQuality'), '%', 0),
-        chartRow('Schritte', dayPoints(hist, 'steps'), 'Schritte', 0),
         chartRow('Taille (cm)', weekPoints(hist, 'waist'), 'cm', 1),
-        chartRow('Brust (cm)', weekPoints(hist, 'chest'), 'cm', 1),
         chartRow('Oberarm (cm)', weekPoints(hist, 'arm'), 'cm', 1),
         chartRow('Oberschenkel (cm)', weekPoints(hist, 'thigh'), 'cm', 1));
       if (dayCharts.length) kids.push(card('Verlauf (einzelne Tage)', dayCharts));

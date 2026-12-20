@@ -31,26 +31,26 @@ function menuDashboard() { Menu_run_('Wochenstatus', menuDashboard_); }
 function menuSetTarget() { Menu_run_('Zielwert setzen', menuSetTarget_); }
 function menuCheckRow() { Menu_run_('Markierte Zeile', menuCheckRow_); }
 
-/** One-time migration (P7): legacy BodyMetrics week rows (Days_Json/Weights_Json) -> flat per-day rows in the reduced schema (ID..Carbs). The menu entry is this underscore-free wrapper (editor/menu-runnable); the work sits in menuMigrateBodyDays_. Dry-run report first, write only on explicit "ja". Run AFTER the header is the reduced one (upload package B / migrateLiveApply): the appended rows are laid out in the NEW columns (ScreensCore.BODY_COLS), so an old header would misalign them. Idempotent: ScreensCore.planBodyMigration skips existing targets. */
+/** One-time migration (P7): legacy BodyMetrics week rows (Days_Json/Weights_Json) -> flat per-day rows in the reduced schema (ID..Carbs). The menu entry is this underscore-free wrapper (editor/menu-runnable); the work sits in menuMigrateBodyDays_. Dry-run report first, write only on explicit "ja". Run AFTER the header starts with the reduced columns (upload package B in A1 and manual row mapping): the appended rows use ScreensCore.BODY_COLS, so an old or reordered header would misalign them. Idempotent: ScreensCore.planBodyMigration skips existing targets. */
 function menuMigrateBodyDays() { return Menu_run_('BodyMetrics migrieren', menuMigrateBodyDays_); }
 
 function menuMigrateBodyDays_() {
   var ss = Api_ss_();
   var t = Menu_read_(ss, 'BodyMetrics', 4000);
   if (!t.header.length) throw new Error('Tab BodyMetrics fehlt oder ist leer.');
-  if (t.header.indexOf('ID') < 0 || t.header.indexOf('Weight') < 0) throw new Error('BodyMetrics hat noch den alten Header. Erst die Kopfzeile auf ID..Carbs umstellen (Upload-Paket B bzw. migrateLiveApply), dann dieses Menü erneut ausführen.');
+  var cols = ScreensCore.BODY_COLS;
+  if (!cols.every(function (h, i) { return t.header[i] === h; })) throw new Error('BodyMetrics hat noch den alten Header oder einen unvollständigen Header. Die ersten 11 Spalten müssen exakt ID..Carbs lauten (Upload-Paket B in A1); Bestandszeilen vorher manuell mappen.');
   var rows = Menu_objects_(t);
   var plan = ScreensCore.planBodyMigration(rows);
   var ui = Menu_ui_();
-  var text = plan.report.join('\n') + '\n\nReihenfolge: erst die Kopfzeile auf ID..Carbs umstellen (Paket B / migrateLiveApply), dann dieses Menü (Daten).\nZum Anhängen der Tageszeilen "ja" eingeben, sonst nur Bericht.';
+  var text = plan.report.join('\n') + '\n\nReihenfolge: erst die Kopfzeile mit Upload-Paket B in A1 ersetzen und die Bestandszeilen manuell mappen, dann dieses Menü (Daten).\nZum Anhängen der Tageszeilen "ja" eingeben, sonst nur Bericht.';
   if (!plan.appends.length) { var none = plan.report.join('; ') + ' Nichts zu migrieren.'; ui.alert('BodyMetrics-Migration', none); return none; }
   var answer = MenuCore.uiPrompt(ui, 'BodyMetrics auf Tageszeilen migrieren', text);
   if (answer !== 'ja') return 'Abgebrochen – es wurde nichts geschrieben. Bericht: ' + plan.report.join('; ');
   var sh = Api_sheet_(ss, 'BodyMetrics');
-  var cols = ScreensCore.BODY_COLS; // appended rows follow the reduced schema columns, not the (possibly extended) sheet header
   var grid = plan.appends.map(function (r) { return cols.map(function (h) { var v = r[h]; return v === undefined || v === null ? '' : v; }); });
   Api_append_(sh, grid, 'BodyMetrics', cols);
-  return plan.appends.length + ' Tageszeilen angehängt (' + plan.legacy + ' Legacy-Zeilen, ' + plan.skipped + ' übersprungen). Legacy-Zeilen ohne Datum werden von den Live-Reads ignoriert.';
+  return plan.appends.length + ' Tageszeilen angehängt (' + plan.legacy + ' Legacy-Zeilen, ' + plan.skipped + ' übersprungen). Alte JSON-Zeilen und -Spalten anschließend manuell entfernen; es wird kein Supersedes_ID mehr geschrieben.';
 }
 
 function menuClearCache() { Menu_run_('Cache leeren', menuClearCache_); }
