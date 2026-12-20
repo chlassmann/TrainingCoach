@@ -62,6 +62,7 @@ Rules:
 ### RES-04 Fetch and verify (code only)
 - For every candidate: PMID and/or DOI must be returned by PubMed or Europe PMC **in this run**. Title, authors, year, journal, abstract are stored from the API response, not from model output.
 - Crossref: DOI resolves, title similarity with the API record >= 0.9, no retraction/expression of concern (`update-to`). Retracted items are dropped and listed in the report appendix.
+- Crossref rate limiting (HTTP 429): retried inside the step (`fetchCrossref`, max 3 tries, backoff 2 s/5 s + jitter, only the limited DOIs are re-fetched); still limited afterwards = transient step failure, the job-level retry takes over. Sending `?mailto=` (Config key `research_mailto`) puts requests into Crossref's polite pool with a higher limit and is the main prevention.
 - Items failing verification are dropped silently from the model input and counted (`dropped_unverified` in the run row).
 
 ## 3. Screening and grading
