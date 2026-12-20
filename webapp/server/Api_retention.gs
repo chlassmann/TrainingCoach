@@ -3,7 +3,7 @@
 // Files are moved to the Drive trash (recoverable for 30 days by Google), never deleted permanently. Nothing here is client-callable (no api_ function).
 // Trigger handler `screensRetentionTick` has no arguments; the editor entries (`screensRetention*Log`) use fixed arguments only.
 var API_RETENTION_TICK_FN = 'screensRetentionTick';
-var API_RETENTION_BODY_WINDOW_ROWS = 400; // BodyMetrics: ~1 row per week, so several years
+var API_RETENTION_BODY_WINDOW_ROWS = 400; // BodyMetrics: one row per day, so the window covers ~a year
 var API_RETENTION_MAX_FILES = 2000;       // safety cap per run (screens/ stays small); more files are left for the next run
 var API_RETENTION_ROOT_NAME = 'Trainingscoach';
 var API_RETENTION_FOLDER_NAME = 'screens';
@@ -29,12 +29,16 @@ function ApiRetention_findFolder_() {
   return { folder: sub };
 }
 
-/** @returns {{confirmations:Array<{fileId:string, confirmedIso:string|null}>, malformedRows:any[], blockAll:boolean}} confirmations from BodyMetrics (throws when the tab is unreadable: never delete on a guess) */
+/** @returns {{confirmations:Array<{fileId:string, confirmedIso:string|null}>, malformedRows:any[], blockAll:boolean}} confirmations from BodyMetrics. The reduced tab (ID..Note) has no Source/Source_File_ID columns anymore: then no file is confirmed by BodyMetrics (age-based expiry applies). Throws only when the tab is unreadable: never delete on a guess. */
 function ApiRetention_confirmations_() {
   var ss = Api_ss_();
   var tz = ss.getSpreadsheetTimeZone();
   var t = Api_readTail_(Api_sheet_(ss, 'BodyMetrics'), API_RETENTION_BODY_WINDOW_ROWS);
-  ['Source', 'Source_File_ID', 'Date'].forEach(function (h) { if (t.header.indexOf(h) < 0) throw new Error('BodyMetrics: Spalte ' + h + ' fehlt, keine Löschung.'); });
+  if (!t.header.length) throw new Error('BodyMetrics-Tab ist nicht lesbar, keine Löschung.');
+  if (t.header.indexOf('Source_File_ID') < 0 || t.header.indexOf('Date') < 0) { // no confirmation columns in the reduced schema: nothing is confirmed via BodyMetrics
+    Api_log_('INFO', 'screens_retention', 'BodyMetrics ohne Source_File_ID-Spalte: keine Datei wird über BodyMetrics bestätigt.', {});
+    return { confirmations: [], malformedRows: [], blockAll: false };
+  }
   var rows = t.rows.map(function (r) {
     var o = {};
     t.header.forEach(function (h, i) { o[h] = r[i] instanceof Date ? Utilities.formatDate(r[i], tz, 'yyyy-MM-dd') : r[i]; });

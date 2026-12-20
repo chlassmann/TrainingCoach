@@ -530,37 +530,38 @@ test('weekly review: gate closed = no LLM call; invalid answer = permanent SCHEM
   assert.ok(!l.ok && !l.permanent);
 });
 
-test('weekly tables: e1RM per anchor/gym/week (warm-ups ignored), body rows (superseded skipped), readiness signals; absent sources are listed, not invented', () => {
+test('weekly tables: e1RM per anchor/gym/week (warm-ups ignored), body rows (one per day, last row per Date wins), readiness signals; absent sources are listed, not invented', () => {
   const { e1rm } = require('../rules/e1rm.js');
   const mk = (/** @type {string} */ id, /** @type {string} */ date, /** @type {string} */ gym, /** @type {number} */ w, /** @type {string} */ role) => ({ Set_ID: id, Date: date, Gym: gym, Exercise_ID: 'EX_bench_press', Weight_Kg: w, Reps: 5, RIR: 1, Role: role, Status: 'done' });
   const sets = [mk('a', '2026-10-17', 'GYM_elz', 100, 'work'), mk('b', '2026-10-17', 'GYM_elz', 150, 'warmup'), mk('c', '2026-10-24', 'GYM_elz', 102.5, 'work'), mk('d', '2026-11-01', 'GYM_elz', 100, 'work'), mk('e', '2026-11-01', 'GYM_other', 80, 'work')];
   const exs = [{ Exercise_ID: 'EX_bench_press', Is_Anchor: 'TRUE', Has_E1rm: 'TRUE' }, { Exercise_ID: 'EX_cable_fly', Is_Anchor: 'FALSE' }];
-  const body = [{ Metric_ID: 'b1', Week_Start: '2026-10-23', Date: '2026-10-23', Weight_Kg: '82.0', Kcal: '2900', Protein_g: '170' }, { Metric_ID: 'b2', Week_Start: '2026-10-30', Date: '2026-10-29', Weight_Kg: '82.4', Waist_cm: '84', Kcal: '2950', Protein_g: '172' }, { Metric_ID: 'b3', Week_Start: '2026-10-30', Date: '2026-10-30', Weight_Kg: '82.6', Supersedes_ID: 'b2' }];
+  const body = [{ ID: 'b1', Date: '2026-10-23', Weight: '82.0', Kcal: '2900', Protein: '170' }, { ID: 'b2', Date: '2026-10-29', Weight: '82.4', Waist: '84', Kcal: '2950', Protein: '172' }, { ID: 'b3', Date: '2026-10-30', Weight: '82.6', Kcal: '3000' }, { ID: 'b4', Date: '2026-10-30', Weight: '83.0', Kcal: '3100' }]; // re-save of the same day: only the LAST row per Date counts
   const readiness = [{ Date: '2026-10-30', Code: 'C3' }, { Date: '2026-10-31', Code: 'B3' }, { Date: '2026-11-01', Code: 'C2' }, { Date: '2026-11-02', Code: 'A1' }];
   const w = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets, exercises: exs, body, readiness, e1rmFn: e1rm, params: { 'e1rm.max_reps_rir': 12 }, volume: { Back: 13.5 } });
   assert.deepStrictEqual(w.tables.e1rm['EX_bench_press@GYM_elz'], [{ week: '2026-10-16', e1rm: 120 }, { week: '2026-10-23', e1rm: 123 }, { week: '2026-10-30', e1rm: 120 }]);
   assert.deepStrictEqual(Object.keys(w.tables.e1rm).sort(), ['EX_bench_press@GYM_elz', 'EX_bench_press@GYM_other'], 'per gym; non-anchors absent');
-  assert.deepStrictEqual(w.tables.body.map((/** @type {any} */ b) => [b.week, b.weight_mean_kg, b.waist_cm]), [['2026-10-23', 82, null], ['2026-10-30', 82.6, null]]);
+  assert.deepStrictEqual(w.tables.body.map((/** @type {any} */ b) => [b.week, b.weight_mean_kg, b.waist_cm]), [['2026-10-23', 82.2, 84], ['2026-10-30', 83, null]], 'duplicate Date: last row wins, no averaging (83, not 82.8)');
+  assert.strictEqual(w.tables.body[1].kcal_avg, 3100, 'kcal of the last row, not the mean');
   assert.strictEqual(w.tables.volume.Back, 13.5);
-  assert.deepStrictEqual(w.signals, { readiness_low: true, anchor_drops: [], sleep_drop: false }); // D185: no Sleep_Min in the fixture rows
+  assert.deepStrictEqual(w.signals, { readiness_low: true, anchor_drops: [], sleep_drop: false }); // sleep_drop needs Sleep_Min, which the reduced tab no longer stores
   const none = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets: [], exercises: [], body: [], readiness: [], e1rmFn: e1rm, params: {}, volume: {} });
   assert.deepStrictEqual(none.missing.slice().sort(), ['BodyMetrics rows', 'Is_Anchor exercises', 'Readiness rows']);
 });
 
-test('D185 weekly tables: sleep_drop signal (last week >= deload.sleep_drop_min below the previous weeks\' mean) and protein_g_per_kg in the body table', () => {
+test("D185 weekly tables: sleep_drop fires with the Sleep column (last week >= deload.sleep_drop_min below the previous weeks mean); protein_g_per_kg in the body table", () => {
   const { e1rm } = require('../rules/e1rm.js');
   const body = [
-    { Metric_ID: 's1', Week_Start: '2026-10-09', Date: '2026-10-09', Weight_Kg: '82', Sleep_Min: '480', Protein_g: '130' },
-    { Metric_ID: 's2', Week_Start: '2026-10-16', Date: '2026-10-16', Weight_Kg: '82', Sleep_Min: '470', Protein_g: '135' },
-    { Metric_ID: 's3', Week_Start: '2026-10-23', Date: '2026-10-23', Weight_Kg: '82', Sleep_Min: '475', Protein_g: '140' },
-    { Metric_ID: 's4', Week_Start: '2026-10-30', Date: '2026-10-30', Weight_Kg: '82', Sleep_Min: '420', Protein_g: '180' }
+    { ID: 's1', Date: '2026-10-09', Weight: '82', Sleep: '480', Protein: '130' },
+    { ID: 's2', Date: '2026-10-16', Weight: '82', Sleep: '470', Protein: '135' },
+    { ID: 's3', Date: '2026-10-23', Weight: '82', Sleep: '475', Protein: '140' },
+    { ID: 's4', Date: '2026-10-30', Weight: '82', Sleep: '420', Protein: '180' }
   ];
   const exs = [{ Exercise_ID: 'EX_bench_press', Is_Anchor: 'TRUE' }];
   const w = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets: [], exercises: exs, body, readiness: [{ Date: '2026-10-30', Code: 'A1' }], e1rmFn: e1rm, params: { 'deload.sleep_drop_min': 30 }, volume: {} });
   assert.strictEqual(w.signals.sleep_drop, true, 'prev mean 475, last 420 -> drop 55 >= 30');
   assert.strictEqual(w.tables.body[3].sleep_min_avg, 420);
   assert.strictEqual(w.tables.body[3].protein_g_per_kg, Math.round(180 / 82 * 100) / 100);
-  const ok = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets: [], exercises: exs, body: body.map((b) => Object.assign({}, b, b.Metric_ID === 's4' ? { Sleep_Min: '460' } : {})), readiness: [{ Date: '2026-10-30', Code: 'A1' }], e1rmFn: e1rm, params: { 'deload.sleep_drop_min': 30 }, volume: {} });
+  const ok = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets: [], exercises: exs, body: body.map((b) => Object.assign({}, b, b.ID === 's4' ? { Sleep: '460' } : {})), readiness: [{ Date: '2026-10-30', Code: 'A1' }], e1rmFn: e1rm, params: { 'deload.sleep_drop_min': 30 }, volume: {} });
   assert.strictEqual(ok.signals.sleep_drop, false, 'drop 15 < 30');
   const legacy = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets: [], exercises: exs, body, readiness: [{ Date: '2026-10-30', Code: 'A1' }], e1rmFn: e1rm, params: {}, volume: {} });
   assert.strictEqual(legacy.signals.sleep_drop, true, 'default threshold 30 when the param is absent (legacy sheets)');

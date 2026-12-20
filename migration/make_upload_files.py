@@ -28,11 +28,11 @@ def plansessions_cue():
 
 
 def bodymetrics_headers():
-    """Package B: header cells Q1.. of BodyMetrics (columns after Op_ID), tab-separated = one row to paste into Q1."""
+    """Package B: the full BodyMetrics header row (reduced tab ID..Note, one row per day), tab-separated = paste into A1."""
     tabs = json.load(open(ROOT / "webapp" / "schema" / "tabs.json", encoding="utf-8"))
     tabs = tabs if isinstance(tabs, list) else tabs["tabs"]
     cols = [c["name"] for c in next(t for t in tabs if t["tab"] == "BodyMetrics")["columns"]]
-    return "\t".join(cols[cols.index("Op_ID") + 1:]) + "\n"
+    return "\t".join(cols) + "\n"
 
 
 def config_phase_e():
