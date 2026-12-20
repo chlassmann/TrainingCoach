@@ -549,8 +549,10 @@ const ctxPlan = { weekOf, nowIso: NOW };
       scrollIntoView() {}
       get text() { return this.children.map((/** @type {any} */ c) => (typeof c === 'string' ? c : c.text !== undefined ? c.text : c.t)).join(' '); }
     }
-    class Txt {
-      /** @param {string} t */
+    class Txt {
+
+      /** @param {string} t */
+
       constructor(t) { this.t = t; this.text = t; } t = ''; text = ''; }
     /** @param {any} n @param {(e:any)=>boolean} pred @param {any[]} [out] @returns {any[]} */
     const findAll = (n, pred, out = []) => { if (n instanceof El) { if (pred(n)) out.push(n); n.children.forEach((/** @type {any} */ c) => findAll(c, pred, out)); } return out; };
@@ -764,6 +766,11 @@ const ctxPlan = { weekOf, nowIso: NOW };
           if (!linksState.some((l) => l.gymId === g && l.equipmentId === e)) linksState.push({ gymItemId: 'GI_' + g + '_' + e, gymId: g, equipmentId: e, genericName: '', present: 'yes', loadShare: 'own', notes: '', rev: 1, updatedAt: '2026-11-24' });
           return Promise.resolve({ ok: true, data: { gymItemId: 'GI_' + g + '_' + e, action: 'create', duplicate: false, present: 'yes', loadShare: 'own', rev: 1 } });
         }
+        if (fn === 'api_linkDevices') {
+          const [g, ids] = args;
+          ids.forEach((/** @type {any} */ e) => { if (!linksState.some((l) => l.gymId === g && l.equipmentId === e)) linksState.push({ gymItemId: 'GI_' + g + '_' + e, gymId: g, equipmentId: e, genericName: '', present: 'yes', loadShare: 'own', notes: '', rev: 1, updatedAt: '2026-11-24' }); });
+          return Promise.resolve({ ok: true, data: { gymId: g, requested: ids.length, saved: ids.length, results: ids.map((/** @type {any} */ e) => ({ equipmentId: e, ok: true, duplicate: false, action: 'create', gymItemId: 'GI_' + g + '_' + e, present: 'yes', loadShare: 'own', rev: 1 })) } });
+        }
         if (fn === 'api_setLoadShare') {
           const [g, e, s] = args;
           const l = linksState.find((x) => x.gymId === g && x.equipmentId === e);
@@ -809,17 +816,23 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.deepStrictEqual(findAll(root, (e) => e.tag === 'button' && e.attrs['data-eq']).map((b) => b.attrs['data-eq']), ['EQ_tg_chest'], 'chip alone: only Technogym devices');
     click(root, 'Alle'); // reset chip
     const q3 = findAll(root, (e) => e.tag === 'input' && String(e.className).includes('tc-devq'))[0];
-    q3.value = 'beinstrecker'; q3.l.input.forEach((/** @type {any} */ f) => f({ target: q3 })); // search again for the pick below
-    // tap the device -> api_linkDevice for the current gym -> "Auch in anderen Gyms vorhanden?" checklist
-    click(root, 'gym80 3001');
+    q3.value = ''; q3.l.input.forEach((/** @type {any} */ f) => f({ target: q3 })); // clear the search: all devices listed
+    // tap devices -> they are only SELECTED (multi-select, no write yet)
+    click(root, 'gym80 3001'); click(root, 'Chest Press');
     await new Promise((r) => setTimeout(r, 0));
-    assert.deepStrictEqual(calls.filter((c) => c[0] === 'api_linkDevice').map((c) => c.slice(1)), [['GYM_elz', 'EQ_gym80_3001', 'yes']], 'link for the current gym');
-    assert.ok(root.text.includes('Auch in anderen Gyms vorhanden?'), 'checklist after adding');
+    assert.strictEqual(calls.filter((c) => c[0] === 'api_linkDevice' || c[0] === 'api_linkDevices').length, 0, 'tapping only selects: nothing written yet');
+    assert.ok(root.text.includes('Verknüpfen (2)'), 'batch button shows the selection count');
+    // ONE batch call links both devices to the current gym -> "Auch in anderen Gyms vorhanden?" checklist
+    click(root, 'Verknüpfen (2)');
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepStrictEqual(calls.filter((c) => c[0] === 'api_linkDevices').map((c) => c.slice(1)), [['GYM_elz', ['EQ_gym80_3001', 'EQ_tg_chest']]], 'ONE batch call for the current gym with both selected devices');
+    assert.ok(root.text.includes('Auch in anderen Gyms vorhanden? (2 Geräte)'), 'checklist after the batch link');
+
     const cb = findAll(root, (e) => e.tag === 'input' && e.attrs['data-gym'] === 'GYM_gym100')[0];
     assert.ok(cb, 'other gym offered as checkbox'); assert.ok(!cb.checked && cb.attrs.checked === undefined, 'default: none ticked');
     cb.checked = true; cb.l.change.forEach((/** @type {any} */ f) => f({ target: cb }));
     click(root, 'Verknüpfen'); await new Promise((r) => setTimeout(r, 0));
-    assert.deepStrictEqual(calls.filter((c) => c[0] === 'api_linkDevice').map((c) => c.slice(1)), [['GYM_elz', 'EQ_gym80_3001', 'yes'], ['GYM_gym100', 'EQ_gym80_3001', 'yes']], 'each ticked gym gets a link row');
+    assert.deepStrictEqual(calls.filter((c) => c[0] === 'api_linkDevices').map((c) => c.slice(1)), [['GYM_elz', ['EQ_gym80_3001', 'EQ_tg_chest']], ['GYM_gym100', ['EQ_gym80_3001', 'EQ_tg_chest']]], 'each ticked gym gets one batch call with all selected devices');
     // back on the gym page: linked in 2 gyms -> per-row confirmation
     assert.ok(root.text.includes('Dasselbe Modell, Lasten teilen?'), 'confirmation for a device linked in >= 2 gyms');
     assert.ok(root.text.includes('Nur bei identischem Modell'), 'the identical-model note');
@@ -831,10 +844,11 @@ const ctxPlan = { weekOf, nowIso: NOW };
     click(root, 'Auf eigene Lasten zurücksetzen'); await new Promise((r) => setTimeout(r, 0));
     assert.deepStrictEqual(calls.filter((c) => c[0] === 'api_setLoadShare').map((c) => c.slice(1))[1], ['GYM_elz', 'EQ_gym80_3001', 'own'], 'toggle back to own (D142)');
     assert.ok(root.text.includes('eigen'), 'row shows own again');
-    // Nein dismisses without a write
+    // Nein dismisses without a write (both devices are linked in 2 gyms -> two confirmations, both dismissed)
+    click(root, 'Nein'); await new Promise((r) => setTimeout(r, 0));
     click(root, 'Nein'); await new Promise((r) => setTimeout(r, 0));
     assert.strictEqual(calls.filter((c) => c[0] === 'api_setLoadShare').length, 2, 'Nein writes nothing');
-    assert.ok(!root.text.includes('Dasselbe Modell, Lasten teilen?'), 'confirmation dismissed after Nein');
+    assert.ok(!root.text.includes('Dasselbe Modell, Lasten teilen?'), 'all confirmations dismissed after Nein');
   });
 
   await test('E-9 pure helpers in TcScreens.__test: presentDe, gymLinkRows, linkCountFor', () => {

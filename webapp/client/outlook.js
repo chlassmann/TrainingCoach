@@ -20,6 +20,7 @@ var TcOutlook = (function () {
   var MS_PER_DAY = 86400000;
   var LIST_DAYS = 21;
   var MIN_MINUTES = 30;
+  var MAX_MINUTES = 90; // freely selectable session duration 30–90 min
   var STEP = 15;
   var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
   var DOW_DE = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
@@ -306,7 +307,6 @@ var TcOutlook = (function () {
   function sheetEl(ctx, rerender) {
     /** @type {Sheet} */ var s = /** @type {any} */ (st.sheet);
     if (!s) return h('div', null, null);
-    var cap = capOf(s.Date, (ctx.bootstrap && ctx.bootstrap() && ctx.bootstrap().params) || {});
     var mins = typeof s.Time_Budget_Min === 'number' ? s.Time_Budget_Min : '';
     var kids = [];
     kids.push(h('div', { style: 'position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:2px solid var(--ln);padding:12px;z-index:60;max-height:70vh;overflow:auto;' }, [
@@ -328,10 +328,10 @@ var TcOutlook = (function () {
         }).concat([h('option', { value: '', selected: s.Gym_ID === '' ? '' : null }, 'Standard')]))
       ]),
       h('div', { style: 'margin:8px 0;' }, [
-        'Minuten (max ' + cap + '): ',
-        h('button', { type: 'button', style: BTN, 'aria-label': 'Minuten weniger', onclick: function () { s.Time_Budget_Min = Math.max(MIN_MINUTES, (typeof s.Time_Budget_Min === 'number' ? s.Time_Budget_Min : cap) - STEP); rerender(); } }, '−' + STEP),
+        'Minuten (' + MIN_MINUTES + '–' + MAX_MINUTES + '): ',
+        h('button', { type: 'button', style: BTN, 'aria-label': 'Minuten weniger', onclick: function () { s.Time_Budget_Min = Math.max(MIN_MINUTES, (typeof s.Time_Budget_Min === 'number' ? s.Time_Budget_Min : MAX_MINUTES) - STEP); rerender(); } }, '−' + STEP),
         h('span', { style: 'padding:0 8px;font-weight:700;' }, mins === '' ? '—' : String(mins)),
-        h('button', { type: 'button', style: BTN, 'aria-label': 'Minuten mehr', onclick: function () { s.Time_Budget_Min = Math.min(cap, (typeof s.Time_Budget_Min === 'number' ? s.Time_Budget_Min : 0) + STEP); rerender(); } }, '+' + STEP),
+        h('button', { type: 'button', style: BTN, 'aria-label': 'Minuten mehr', onclick: function () { s.Time_Budget_Min = Math.min(MAX_MINUTES, (typeof s.Time_Budget_Min === 'number' ? s.Time_Budget_Min : 0) + STEP); rerender(); } }, '+' + STEP),
         h('button', { type: 'button', style: BTN, onclick: function () { s.Time_Budget_Min = ''; rerender(); } }, 'frei')
       ]),
       h('div', { style: 'margin:8px 0;' }, ['Einheit: '].concat([''].concat(SESSION_TYPES)).map(function (v) {

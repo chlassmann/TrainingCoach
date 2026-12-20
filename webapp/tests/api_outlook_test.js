@@ -154,17 +154,24 @@ test('api_saveOutlook: stale baseRev -> STALE_REV, nothing written; validation e
   const stale = h.save('opid-0003', [{ Date: '2026-11-24', Training: 'yes' }], 4);
   assert.strictEqual(stale.err.code, 'STALE_REV');
   assert.strictEqual(h.rows('OutlookDays').length, 1);
-  const overCap = h.save('opid-0004', [{ Date: '2026-11-24', Training: 'yes', Time_Budget_Min: 75 }], 5); // Tue cap 60
-  assert.strictEqual(overCap.err.code, 'VALIDATION');
-  assert.ok(/60/.test(overCap.err.msg));
+  const overMax = h.save('opid-0004', [{ Date: '2026-11-24', Training: 'yes', Time_Budget_Min: 120 }], 5); // above the free 30-90 range
+  assert.strictEqual(overMax.err.code, 'VALIDATION');
+  assert.ok(/90/.test(overMax.err.msg));
+  const belowMin = h.save('opid-0004b', [{ Date: '2026-11-24', Training: 'yes', Time_Budget_Min: 15 }], 5);
+  assert.strictEqual(belowMin.err.code, 'VALIDATION');
+  assert.ok(/30/.test(belowMin.err.msg));
   const history = h.save('opid-0005', [{ Date: '2026-11-22', Training: 'no' }], 5); // before today
   assert.strictEqual(history.err.code, 'READ_ONLY');
   const formula = h.save('opid-0006', [{ Date: '2026-11-24', Training: 'yes', Note: '=1+1' }], 5);
   assert.strictEqual(formula.err.code, 'VALIDATION');
   const unknownGym = h.save('opid-0007', [{ Date: '2026-11-24', Training: 'yes', Gym_ID: 'GYM_old' }], 5); // inactive gym
   assert.strictEqual(unknownGym.err.code, 'VALIDATION');
-  assert.strictEqual(h.rows('OutlookDays').length, 1, 'no writes on any rejected save');
-  assert.strictEqual(h.rows('ChangeLog').length, 0);
+  const ok75 = h.save('opid-0004c', [{ Date: '2026-11-24', Training: 'yes', Time_Budget_Min: 75 }], 5); // Tue cap 60, but 30-90 freely selectable
+  assert.strictEqual(ok75.ok, true, JSON.stringify(ok75));
+  assert.strictEqual(ok75.data.saved, 1);
+  assert.strictEqual(h.rows('OutlookDays').find((/** @type {any} */ r) => r.Date === '2026-11-24').Time_Budget_Min, '75');
+  assert.strictEqual(h.rows('OutlookDays').length, 2, 'only the accepted 75-min save wrote a row; all rejected saves wrote nothing');
+  assert.strictEqual(h.rows('ChangeLog').length, 1);
 });
 
 test('api_saveOutlook: outlook_enabled=FALSE in Config refuses saves; LOCK_BUSY is retryable', () => {

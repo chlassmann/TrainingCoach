@@ -5,7 +5,7 @@
  * Api_outlook.gs does the I/O. Global `OutlookCore` (build.mjs ships server/*_core.js as OutlookCore.gs).
  *
  * Data model: TAB-35 OutlookDays, one row per calendar day (D139), key Date. Training yes|no|auto (auto = split default),
- * Gym_ID, Time_Budget_Min (int 30..90, cap from RuleParams time.cap.* with fallback 90), Session_Type_Override,
+ * Gym_ID, Time_Budget_Min (int 30..90, freely selectable; the RuleParams caps time.cap.* only set plan defaults), Session_Type_Override,
  * Note (free text, formula-guarded by the writer via ApiCore.safeText; rejected here when it starts with = + - @), Source user|proposal.
  * Rows older than today are history: read-only. Weeks are Fr-Do (rules/volumeWeek.js weekOf, delegated via the global Rules namespace).
  *
@@ -18,6 +18,7 @@ var OutlookCore = (function () {
 
   var MS_PER_DAY = 86400000;
   var MIN_MINUTES = 30;
+  var MAX_MINUTES = 90; // freely selectable session duration 30..90 (user request: no per-day cap on the choice)
   var MAX_NOTE = 500;
   var TRAINING_VALUES = ['yes', 'no', 'auto'];
   var SOURCE_VALUES = ['user', 'proposal'];
@@ -90,11 +91,10 @@ var OutlookCore = (function () {
       if (typeof minutesRaw === 'number' && minutesRaw > 40000) return fail('VALIDATION', 'Minuten: Datumswerte sind nicht zulässig.');
       var ms = String(minutesRaw).trim();
       if (/^\d{1,2}[./]\d{1,2}/.test(ms)) return fail('VALIDATION', 'Minuten: Datumswerte sind nicht zulässig.'); // de-locale coercion guard
-      if (!/^\d+$/.test(ms)) return fail('VALIDATION', 'Minuten: nur ganze Zahlen (15 bis Cap).');
+      if (!/^\d+$/.test(ms)) return fail('VALIDATION', 'Minuten: nur ganze Zahlen (' + MIN_MINUTES + ' bis ' + MAX_MINUTES + ').');
       var n = Number(ms);
-      var cap = capFor(date, ctx.params);
       if (n < MIN_MINUTES) return fail('VALIDATION', 'Minuten: mindestens ' + MIN_MINUTES + '.');
-      if (n > cap) return fail('VALIDATION', 'Minuten: an diesem Tag maximal ' + cap + ' (harte Grenze).');
+      if (n > MAX_MINUTES) return fail('VALIDATION', 'Minuten: maximal ' + MAX_MINUTES + ' (frei wählbar 30–90).');
       minutes = n;
     }
     var type = String(raw.Session_Type_Override == null ? '' : raw.Session_Type_Override).trim();
