@@ -25,7 +25,7 @@ const SCAN = ['server', 'schema/migrateLive.js'];
   'menuDashboard_': 'menu callback (custom menu)', 'menuSetTarget_': 'menu callback (custom menu)', 'menuCheckRow_': 'menu callback (custom menu)',
   'menuMigrateBodyDays_': 'menu callback (custom menu; public wrapper menuMigrateBodyDays is the editor/menu entry)',
   // internal helpers
-  'Api_ss_': 'internal', 'Api_dataVersion_': 'internal', 'Api_bumpVersion_': 'internal',
+  'Api_ss_': 'internal', 'Api_dataVersion_': 'internal', 'Api_bumpVersion_': 'internal', 'Api_flushLogs_': 'internal',
   'ApiDriveImport_folderId_': 'internal', 'ApiDriveImport_removeTrigger_': 'internal (called by ApiDriveImport_installTrigger)',
   'ApiJobs_processNext_': 'internal (worker tick body)', 'ApiJobs_todayIso_': 'internal',
   'ApiJobs_loadEvidencePack_': 'internal (D184: REPORT_DATA read for the proposal retry path; called by the env, never from the editor)',

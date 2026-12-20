@@ -1069,6 +1069,48 @@
       "decision": "D78",
       "changed_after_review": "written test-first after fresh-context review; not coach-reviewed",
       "reviewed": "user, 10.11.2026 (coach review of the D78 cases, \"Alle ok\")"
+    },
+    {
+      "id": "safetyGate-026",
+      "description": "The broad stem zieh does not turn uncomplicated pulling technique into a red flag",
+      "input": {
+        "flag": false,
+        "text": "Gutes Ziehen im Lat",
+        "keywords": {
+          "stems_substring": ["schmerz", "stechend"],
+          "stems_boundary": ["brenn", "kribbel", "taub"],
+          "phrases": ["schmerzen in der brust", "ziehen im gelenk", "ziehender schmerz", "stechendes ziehen"]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "ok",
+        "llmAllowed": true
+      },
+      "source": "Review finding: keyword stems must distinguish training technique from pain",
+      "status": "reviewed",
+      "decision": "D193"
+    },
+    {
+      "id": "safetyGate-027",
+      "description": "A specific joint-pain phrase still escalates to red_flag",
+      "input": {
+        "flag": false,
+        "text": "Ziehen im Gelenk bei jeder Wiederholung",
+        "keywords": {
+          "stems_substring": ["schmerz", "stechend"],
+          "stems_boundary": ["brenn", "kribbel", "taub"],
+          "phrases": ["schmerzen in der brust", "ziehen im gelenk", "ziehender schmerz", "stechendes ziehen"]
+        },
+        "params": {}
+      },
+      "expected": {
+        "branch": "red_flag",
+        "llmAllowed": false
+      },
+      "source": "Review finding: keyword stems must distinguish training technique from pain",
+      "status": "reviewed",
+      "decision": "D193"
     }
   ]
 }

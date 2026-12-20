@@ -85,6 +85,13 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
     for (const f of fs.readdirSync(DIST).filter((n) => n.endsWith('.gs')).sort()) vm.runInContext(read(f), ctx, { filename: f });
     assert.ok(vm.runInContext("typeof Rules === 'object' && typeof ApiCore === 'object' && typeof ScreensCore === 'object' && typeof api_batchWrite === 'function' && typeof api_weekVolume === 'function' && typeof api_planDay === 'function' && typeof PlanCore === 'object' && typeof api_formCatalog === 'function' && typeof FormCore === 'object'", ctx));
   });
+  await test('deployment excludes the legacy monolith and spikes', () => {
+    assert.ok(!fs.existsSync(path.join(DIST, 'Code.gs')));
+    assert.ok(!fs.existsSync(path.join(DIST, 'spikes')));
+    const ignore = fs.readFileSync(path.join(ROOT, '.claspignore'), 'utf8').split(/\r?\n/);
+    assert.ok(ignore.includes('Code.gs'));
+    assert.ok(ignore.includes('spikes/**'));
+  });
   await test('aria-pressed toggle buttons (safety.js chips) have a visible selected style in Index.html', () => {
     const html = fs.readFileSync(path.join(ROOT, 'client/Index.html'), 'utf8');
     assert.ok(/button\[aria-pressed="true"\]\s*\{[^}]*background/.test(html), 'no CSS for button[aria-pressed="true"]');

@@ -161,6 +161,24 @@
       "status": "reviewed",
       "decision": "D50 (user, 09.11.2026)",
       "reviewed": "user, 09.11.2026 (D50-D61)"
+    },
+    {
+      "id": "e1rm-009",
+      "description": "A true 1RM (1 rep at RIR 0) is returned unchanged instead of inflated by Epley",
+      "input": {
+        "weight": 100,
+        "reps": 1,
+        "rir": 0,
+        "params": {
+          "e1rm.max_reps_rir": 10
+        }
+      },
+      "expected": {
+        "value": 100
+      },
+      "source": "Review finding: Epley estimates reps in reserve; an actual single repetition at RIR 0 is already a measured 1RM",
+      "status": "reviewed",
+      "decision": "D192"
     }
   ]
 }

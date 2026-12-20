@@ -179,6 +179,7 @@ Gaps: no asserted `minutes` value for `estimateMinutes` and no exact deload set 
 | e1rm-006 | Weight not numeric (unparsed, null) -> null | `{"value":null}` | docs/webapp/05-api-requirements.md RM-08: "`null` when `reps+rir > 10`, weight not numeric, or **assisted (weight < 0, no bodyweight math in v1)**"; decided_rules.md D28: "Assisted (negative) loads: no e1RM" |
 | e1rm-007 | Decimal load 62,5 x 4 @RIR 2 -> 62,5 x 1,2 = 75 | `{"value":75,"tolerance":1e-09}` | data/muscle_map.md: "e1RM = Gewicht × (1 + (Wdh. + RIR) / 30) (Epley mit RIR-Korrektur), nur für Sätze mit Wdh. + RIR ≤ 10" |
 | e1rm-008 | RIR null (legacy row) is treated as RIR 0 | `{"value":116.6666667}` (D50) | data/muscle_map.md: "e1RM = Gewicht × (1 + (Wdh. + RIR) / 30) (Epley mit RIR-Korrektur), nur für Sätze mit Wdh. + RIR ≤ 10" |
+| e1rm-009 | A true 1RM (1 rep at RIR 0) is returned unchanged | `{"value":100}` (D192) | Review finding: an actual single repetition at RIR 0 is already a measured 1RM |
 
 ### validatePlan (RM-09)
 

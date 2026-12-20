@@ -49,7 +49,7 @@ def config_phase_e():
         ("llm_debug", "FALSE", "bool", "LLM-Rohantworten im AppLog protokollieren und in der WebApp als Pop-up anzeigen"),
         ("review_reminder", "TRUE", "bool", "Wochenreview-Erinnerung"),
         ("outlook_enabled", "TRUE", "bool", "Ausblick-Editor speichern erlaubt (E-10/D139)"),
-        ("safety_keywords", '{"stems_substring":["schmerz","stechend"],"stems_boundary":["zieh","brenn","kribbel","taub"],"phrases":["schmerzen in der brust"]}', "json", "Safety-Gate Keywords (JSON); Ausgangsliste, vom User pruefen/ergaenzen"),
+        ("safety_keywords", '{"stems_substring":["schmerz","stechend"],"stems_boundary":["brenn","kribbel","taub"],"phrases":["schmerzen in der brust","ziehen im gelenk","ziehender schmerz","stechendes ziehen"]}', "json", "Safety-Gate Keywords (JSON); Ausgangsliste, vom User pruefen/ergaenzen"),
     ]
     return "Key\tValue\tType\tDescription\n" + "".join("\t".join(r) + "\n" for r in rows)
 

@@ -10,6 +10,8 @@ var API_OPS_WINDOW_ROWS = 2000;
 // windows are unsupported: queue ops are minutes/days old, not weeks. Natural-key window = Sets bootstrap window (800 rows).
 var API_NATKEY_WINDOW_ROWS = API_SETS_WINDOW_ROWS;
 var API_READINESS_DEDUP_ROWS = 200;
+var _ssCache = null;
+var _logBuf = null;
 
 function doGet(e) {
   var t = HtmlService.createTemplateFromFile('Index');
@@ -120,6 +122,10 @@ function Api_batchWriteImpl_(ops, clientVersion) {
 
 /** Wraps a handler thunk returning {data}|{err:{code,msg?},retryable?}. Owner check, timing, AppLog, never throws. */
 function guard(fn, name) {
+  return Api_logBatch_(function () { return Api_guard_(fn, name); });
+}
+
+function Api_guard_(fn, name) {
   var t0 = Date.now();
   var env;
   try {
@@ -159,20 +165,52 @@ function Api_env_(ok, data, err, retryable) {
 /** Best effort; every free-text cell goes through ApiCore.safeText (formula guard, same as client input). AppLog columns Log_ID, Ts, Level, Origin, Fn, Message, Context_Json, App_Version, Schema_V. */
 function Api_log_(level, fn, message, ctx) {
   try {
+    var now = new Date().toISOString();
+    var row = ['L_' + now + '_' + Math.floor(Math.random() * 1e6), now, ApiCore.safeText(String(level).toLowerCase(), 20), 'server', ApiCore.safeText(fn || '', 100), ApiCore.safeText(message, 2000), JSON.stringify(ctx || {}), BUILD_ID, SCHEMA_V];
+    if (_logBuf) { _logBuf.push(row); return; }
+    Api_writeLogs_([row]);
+  } catch (e) { /* logging never breaks a call */ }
+}
+
+function Api_logBatch_(fn) {
+  var previous = _logBuf;
+  _logBuf = [];
+  try { return fn(); }
+  finally {
+    try { Api_flushLogs_(); } finally { _logBuf = previous; }
+  }
+}
+
+function Api_flushLogs_() {
+  if (!_logBuf || !_logBuf.length) return;
+  Api_writeLogs_(_logBuf.splice(0, _logBuf.length));
+}
+
+function Api_writeLogs_(rows) {
+  var lock = null, release = false;
+  try {
     var sh = Api_ss_().getSheetByName('AppLog');
     if (!sh) return;
-    var now = new Date().toISOString();
-    Api_append_(sh, [['L_' + now + '_' + Math.floor(Math.random() * 1e6), now, ApiCore.safeText(String(level).toLowerCase(), 20), 'server', ApiCore.safeText(fn || '', 100), ApiCore.safeText(message, 2000), JSON.stringify(ctx || {}), BUILD_ID, SCHEMA_V]], 'AppLog');
-  } catch (e) { /* logging never breaks a call */ }
+    lock = LockService.getScriptLock();
+    var held = typeof lock.hasLock === 'function' && lock.hasLock();
+    if (!held) {
+      if (!lock.tryLock(5000)) { console.warn('Api_writeLogs_: lock busy, ' + rows.length + ' log rows dropped'); return; }
+      release = true;
+    }
+    Api_append_(sh, rows);
+  } catch (e) { console.error('Api_writeLogs_ failed: ' + String(e)); }
+  finally { if (release) { try { lock.releaseLock(); } catch (e) {} } }
 }
 
 // ---------- Sheet helpers (bounded reads only) ----------
 
 function Api_ss_() {
+  if (_ssCache) return _ssCache;
   var props = PropertiesService.getScriptProperties();
   var id = props.getProperty('TEST_SS_ID') || props.getProperty('SHEET_ID'); // TEST_SS_ID: same property the kit, import and crosscheck use
   var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive(); // getActive() is null in a standalone script
   if (!ss) throw new Error('No sheet: set script property TEST_SS_ID');
+  _ssCache = ss;
   return ss;
 }
 function Api_sheet_(ss, name) {
@@ -252,6 +290,12 @@ function Api_configRequired_(ss, key) {
     throw e;
   }
   return out;
+}
+
+function Api_configNum_(raw, fallback) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  var n = Number(String(raw).trim().replace(',', '.'));
+  return isFinite(n) ? n : fallback;
 }
 
 function Api_knownOps_(sh) {

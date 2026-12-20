@@ -517,12 +517,16 @@ function api_enqueueJob(type, params, opId) {
       params = Object.assign({}, params, { runId: String(opId || '').replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 40) });
     }
     var chk = ReviewCore.sanitizeEnqueue(type, params, Api_cycleSplit_(Api_ss_()));
-    if (!chk.ok) return { err: { code: 'VALIDATION', msg: chk.msg } };
+    if (!chk.ok) {
+      Api_log_('WARN', 'enqueueJob', 'rejected enqueue: ' + String(type), { type: String(type), opId: String(opId || ''), reason: String(chk.msg || '').slice(0, 200) });
+      return { err: { code: 'VALIDATION', msg: chk.msg } };
+    }
     var after = params && params.afterSessionId ? String(params.afterSessionId) : '';
     if (after && !ReviewCore.fl08Key(after)) return { err: { code: 'VALIDATION', msg: 'Einheiten-ID ungültig.' } };
     var key = after ? ReviewCore.fl08Key(after) : String(opId || ''); // FL-08: one follow-up plan per finished session, however often the client retries
     if (!/^[A-Za-z0-9_.:-]{8,60}$/.test(key)) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } }; // 60 + JOB_/OP_-Präfix = max 64 Zeichen in Job_ID/Op_ID
     var res = ApiJobs_enqueue_(chk.type, chk.params, key, !!after);
+    if (!res.ok && res.code === 'VALIDATION') Api_log_('WARN', 'enqueueJob', 'rejected enqueue: ' + String(chk.type), { type: String(chk.type), opId: key, reason: String(res.msg || '').slice(0, 200) });
     if (!res.ok) return res.code === 'LOCK_BUSY' ? { err: { code: 'LOCK_BUSY' }, retryable: true } : { err: { code: res.code || 'INTERNAL', msg: res.msg } };
     return { data: { jobId: res.jobId, created: res.created, status: res.status } };
   }, 'enqueueJob');
@@ -564,7 +568,9 @@ function api_processJobs() {
 
 /** Time-trigger handler. Never throws into the trigger log without a trace. */
 function jobsTick_() {
-  try { ApiJobs_processNext_(); } catch (e) { console.error('jobsTick_: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'jobs_tick', String(e).slice(0, 200), {}); }
+  Api_logBatch_(function () {
+    try { ApiJobs_processNext_(); } catch (e) { console.error('jobsTick_: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'jobs_tick', String(e).slice(0, 200), {}); }
+  });
 }
 
 // ---------- editor entries (the user runs them; the editor shows no return values, read the execution log) ----------

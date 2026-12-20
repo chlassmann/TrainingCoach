@@ -130,7 +130,7 @@ function ApiLlm_config_(ss) {
   // decimal comma (de locale) is normalised before Number()
   var reqNum = function (k) {
     var raw = Api_configRequired_(ss, k); // missing key -> CONFIG_MISSING
-    var n = Number(raw.replace(',', '.'));
+    var n = Api_configNum_(raw, NaN);
     if (!isFinite(n)) {
       var e = new Error('Config-Key "' + k + '" ist keine Zahl: "' + raw + '" (kein Default im Code). Bitte in den Config-Einstellungen korrigieren.');
       e.code = 'CONFIG_MISSING';
@@ -139,7 +139,7 @@ function ApiLlm_config_(ss) {
     }
     return n;
   };
-  var optNum = function (k) { var n = Number(String(m[k]).replace(',', '.')); return m[k] !== undefined && m[k] !== '' && isFinite(n) ? n : undefined; };
+  var optNum = function (k) { return Api_configNum_(m[k], undefined); };
   return { budgetEur: reqNum('llm_budget_eur'), warnPct: reqNum('llm_warn_pct'), usdEur: optNum('usd_eur'), debug: Api_isTrue_(m.llm_debug) };
 }
 

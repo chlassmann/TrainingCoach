@@ -12,6 +12,7 @@ const vm = require('vm');
 const ApiCore = require('../server/api_core.js');
 const SettingsCore = require('../server/settings_core.js');
 const LlmCore = require('../server/llm_core.js');
+const ReviewCore = require('../server/review_core.js');
 
 let failed = 0;
 function test(/** @type {string} */ name, /** @type {Function} */ fn) { try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n  ' + (e && /** @type {any} */ (e).stack)); } }
@@ -23,6 +24,7 @@ function fakeSheet(/** @type {string[]} */ header) {
   const data = [header.slice()];
   const sh = {
     data,
+    writes: new Array(),
     getLastRow: () => data.length, getLastColumn: () => header.length, getMaxRows: () => 1e6, getMaxColumns: () => 1e3,
     insertRowsAfter() {}, insertColumnsAfter() {}, deleteRow(/** @type {number} */ r) { data.splice(r - 1, 1); },
     getRange(/** @type {number} */ r, /** @type {number} */ c, /** @type {number} */ nr, /** @type {number} */ nc) {
@@ -30,7 +32,7 @@ function fakeSheet(/** @type {string[]} */ header) {
       return {
         getA1Notation: () => [r, c, n, m].join(','),
         getValues: () => Array.from({ length: n }, (_, i) => Array.from({ length: m }, (_, j) => { const v = (data[r - 1 + i] || [])[c - 1 + j]; return v === undefined ? '' : v; })),
-        setValues(/** @type {any[]} */ vals) { vals.forEach((/** @type {any} */ row, /** @type {number} */ i) => row.forEach((/** @type {any} */ v, /** @type {number} */ j) => { (data[r - 1 + i] = data[r - 1 + i] || [])[c - 1 + j] = v; })); },
+        setValues(/** @type {any[]} */ vals) { sh.writes.push(vals); vals.forEach((/** @type {any} */ row, /** @type {number} */ i) => row.forEach((/** @type {any} */ v, /** @type {number} */ j) => { (data[r - 1 + i] = data[r - 1 + i] || [])[c - 1 + j] = v; })); },
         setNumberFormat() {}
       };
     },
@@ -41,27 +43,35 @@ function fakeSheet(/** @type {string[]} */ header) {
 
 function harness(/** @type {any[]=} */ configRows = []) {
   /** @type {Record<string, any>} */ const sheets = {};
-  ['ModelRouting', 'ChangeLog', 'Jobs', 'Config', 'AppLog', 'LlmUsage'].forEach((/** @type {string} */ t) => { sheets[t] = fakeSheet(headerOf(t)); });
+  ['ModelRouting', 'ChangeLog', 'Jobs', 'Config', 'AppLog', 'LlmUsage', 'Cycle'].forEach((/** @type {string} */ t) => { sheets[t] = fakeSheet(headerOf(t)); });
   (configRows || []).forEach((/** @type {any} */ r) => sheets.Config.data.push(headerOf('Config').map((/** @type {string} */ h) => r[h] === undefined ? '' : r[h])));
   sheets.ModelRouting.data.push(headerOf('ModelRouting').map((/** @type {string} */ h) => (/** @type {Record<string,string>} */ ({ Task_Key: 'AG-02', Order: '1', Alias: 'planner', Model: 'planner', Active: 'TRUE', Price_In_per_1M: '1', Price_Out_per_1M: '2', Timeout_s: '50', Provider: '' }))[h] || ''));
   const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'Europe/Berlin' };
   /** @type {Record<string,string>} */ const props = { OWNER_EMAIL: 'me@x', LITELLM_BASE_URL: 'https://proxy.example.com/v1', LITELLM_KEY: 'sk-test1234567890' };
+  const lockState = { held: false, acquisitions: 0, releases: 0 };
+  let openCount = 0;
   const sandbox = {
-    console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, isNaN, encodeURIComponent, ApiCore, SettingsCore, LlmCore,
+    console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, isNaN, encodeURIComponent, ApiCore, SettingsCore, LlmCore, ReviewCore,
     SCHEMA_V: 1, BUILD_ID: 'b', MIN_CLIENT_SCHEMA_V: 1,
     Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => props[k] || null, getProperties: () => props, setProperty: (/** @type {string} */ k, /** @type {string} */ v) => { props[k] = v; }, deleteProperty: (/** @type {string} */ k) => { delete props[k]; } }) },
     CacheService: { getScriptCache: () => ({ get: () => null, put: () => {}, remove: () => {} }) },
-    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    SpreadsheetApp: { openById: () => { openCount++; return ss; }, getActive: () => { openCount++; return ss; } },
+    LockService: { getScriptLock: () => ({
+      hasLock: () => lockState.held,
+      tryLock: () => { if (lockState.held) return false; lockState.held = true; lockState.acquisitions++; return true; },
+      releaseLock: () => { lockState.held = false; lockState.releases++; }
+    }) },
     UrlFetchApp: { fetch: () => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ data: [{ id: 'planner' }, { id: 'reviewer' }] }), getAllHeaders: () => ({}) }) },
     Utilities: { sleep() {}, formatDate: () => '2026-12' },
     Rules: { RULES_HASH: 'x', tableObjects: (/** @type {any} */ t) => t.rows.map((/** @type {any} */ r) => Object.fromEntries(t.header.map((/** @type {any} */ h, /** @type {number} */ i) => [h, r[i]]))) }
   };
   const c = vm.createContext(sandbox);
-  for (const f of ['Api.gs', 'Api_jobs.gs', 'Api_llm.gs', 'Api_llm_routing.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
+  for (const f of ['Api.gs', 'Api_jobs.gs', 'Api_llm.gs', 'Api_llm_routing.gs', 'Api_drive_import.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
+  const apiSs = c.Api_ss_;
   Object.assign(c, { Api_ss_: () => ss, Api_bumpVersion_() {} });
   const run = (/** @type {string} */ code) => vm.runInContext(code, c);
-  return { run, sheets, props };
+  return { run, sheets, props, apiSs, openCount: () => openCount, lockState };
 }
 
 test('api_listProviders: providers from *_KEY script properties, names+baseUrl only, never the key', () => {
@@ -188,6 +198,76 @@ test('llm debug: ApiLlm_run_ captures the actual completion body and prompt/key 
   const longCtx = JSON.parse(serialized);
   assert.strictEqual(longCtx.bodyTruncated, true);
   assert.strictEqual(longCtx.bodyChars, 40000);
+});
+
+test('Api_ss_ opens the spreadsheet once per execution', () => {
+  const h = harness();
+  const first = h.apiSs();
+  const second = h.apiSs();
+  assert.strictEqual(first, second);
+  assert.strictEqual(h.openCount(), 1);
+});
+
+test('guard buffers two AppLog rows into one locked write at request end', () => {
+  const h = harness();
+  const env = h.run(`guard(function () {
+    Api_log_('INFO', 'runtimeTest', 'first', {});
+    Api_log_('WARN', 'runtimeTest', 'second', {});
+    if (Api_ss_().getSheetByName('AppLog').getLastRow() !== 1) throw new Error('log written before flush');
+    return { data: { ok: true } };
+  }, 'runtimeTest')`);
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  assert.strictEqual(h.sheets.AppLog.data.length, 3);
+  assert.strictEqual(h.sheets.AppLog.writes.length, 1);
+  assert.strictEqual(h.sheets.AppLog.writes[0].length, 2);
+  assert.strictEqual(h.lockState.acquisitions, 1);
+  assert.strictEqual(h.lockState.releases, 1);
+});
+
+test('direct AppLog write reuses an existing non-reentrant lock without releasing it', () => {
+  const h = harness();
+  h.run(`(function () {
+    var lock = LockService.getScriptLock();
+    if (!lock.tryLock(1)) throw new Error('lock not acquired');
+    Api_log_('INFO', 'runtimeTest', 'inside lock', {});
+    if (!lock.hasLock()) throw new Error('logger released the caller lock');
+    lock.releaseLock();
+  })()`);
+  assert.strictEqual(h.sheets.AppLog.data.length, 2);
+  assert.strictEqual(h.sheets.AppLog.writes.length, 1);
+  assert.strictEqual(h.lockState.acquisitions, 1);
+  assert.strictEqual(h.lockState.releases, 1);
+});
+
+test('api_enqueueJob logs the rejected type before validation returns', () => {
+  const h = harness();
+  const env = h.run(`api_enqueueJob('bad_type', {}, 'op-12345678')`);
+  assert.strictEqual(env.ok, false);
+  assert.strictEqual(env.err.code, 'VALIDATION');
+  const header = headerOf('AppLog');
+  assert.strictEqual(h.sheets.AppLog.data.length, 3);
+  assert.strictEqual(h.sheets.AppLog.data[1][header.indexOf('Fn')], 'enqueueJob');
+  assert.strictEqual(JSON.parse(h.sheets.AppLog.data[1][header.indexOf('Context_Json')]).type, 'bad_type');
+  assert.strictEqual(h.sheets.AppLog.writes.length, 1);
+});
+
+test('jobsTick_ and the Drive trigger flush their buffered logs', () => {
+  const jobs = harness();
+  jobs.run(`ApiJobs_processNext_ = function () {
+    Api_log_('INFO', 'jobs_tick', 'first', {});
+    Api_log_('INFO', 'jobs_tick', 'second', {});
+    return {};
+  }; jobsTick_();`);
+  assert.strictEqual(jobs.sheets.AppLog.data.length, 3);
+  assert.strictEqual(jobs.sheets.AppLog.writes.length, 1);
+  const drive = harness();
+  drive.run(`ApiDriveImport_runImpl_ = function () {
+    Api_log_('INFO', 'driveImport', 'first', {});
+    Api_log_('INFO', 'driveImport', 'second', {});
+    return { files: 0, folders: 0, ops: 0, results: [], skippedFolders: [] };
+  }; ApiDriveImport_run_(2);`);
+  assert.strictEqual(drive.sheets.AppLog.data.length, 3);
+  assert.strictEqual(drive.sheets.AppLog.writes.length, 1);
 });
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }

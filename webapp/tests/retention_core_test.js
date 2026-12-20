@@ -277,5 +277,56 @@ test('selectExpiredRows: invalid input (bad today, missing header, bad days) kee
   assert.ok(RC.selectExpiredRows({ rows: [{ Ts: '2020-01-01' }], dateHeader: '', todayIso: '2026-11-30', days: 14 }).error);
 });
 
+test('sheet log retention holds the script lock across reading, selection and deletion', () => {
+  const ctx = vm.createContext({ RetentionCore: RC, console });
+  vm.runInContext(src, ctx);
+  vm.runInContext(`
+    var lockState = { held: false, busy: false, acquisitions: 0, releases: 0, reads: [], deletes: [] };
+    var LockService = { getScriptLock: function () { return {
+      tryLock: function () {
+        if (lockState.busy || lockState.held) return false;
+        lockState.held = true; lockState.acquisitions++; return true;
+      },
+      releaseLock: function () { lockState.held = false; lockState.releases++; }
+    }; } };
+    function retentionSheet(header, row) {
+      var data = [header, row];
+      return {
+        getLastRow: function () { return data.length; },
+        getLastColumn: function () { return header.length; },
+        getRange: function (r, c, nr, nc) { return { getValues: function () {
+          lockState.reads.push(lockState.held);
+          return Array.from({ length: nr }, function (_, i) {
+            return Array.from({ length: nc }, function (__, j) {
+              var value = (data[r - 1 + i] || [])[c - 1 + j];
+              return value === undefined ? '' : value;
+            });
+          });
+        } }; },
+        deleteRow: function (r) { lockState.deletes.push(lockState.held); data.splice(r - 1, 1); }
+      };
+    }
+    var sheets = {
+      AppLog: retentionSheet(['Log_ID', 'Ts'], ['old-log', '2020-01-01']),
+      OpsDedup: retentionSheet(['Op_ID', 'Processed_At'], ['old-op', '2020-01-01'])
+    };
+    var Api_ss_ = function () { return { getSheetByName: function (name) { return sheets[name] || null; } }; };
+    var ApiJobs_configValue_ = function () { return '14'; };
+    var Api_log_ = function () {};
+    var Session = { getScriptTimeZone: function () { return 'UTC'; } };
+    var Utilities = { formatDate: function (d) { return d.toISOString().slice(0, 10); } };
+  `, ctx);
+  const out = ctx.ApiRetention_logRun_(false);
+  assert.strictEqual(out.tabs.AppLog.deleted, 1);
+  assert.strictEqual(out.tabs.OpsDedup.deleted, 1);
+  assert.ok(ctx.lockState.reads.length >= 4);
+  assert.ok(ctx.lockState.reads.every(Boolean));
+  assert.strictEqual(ctx.lockState.deletes.length, 2);
+  assert.ok(ctx.lockState.deletes.every(Boolean));
+  assert.strictEqual(ctx.lockState.acquisitions, 2);
+  assert.strictEqual(ctx.lockState.releases, 2);
+  assert.strictEqual(ctx.lockState.held, false);
+});
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');
