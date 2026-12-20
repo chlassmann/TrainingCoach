@@ -156,16 +156,16 @@ var ScreensCore = (function () {
 
   // ---------------- per-day body data (D120/D121) ----------------
   // Circumferences can come from the Android sync app (android/); flat per-day columns, no JSON, no weekly averages
-  var DAY_KEYS = ['weight', 'bodyFat', 'muscleMass', 'kcal', 'protein', 'carbs', 'fat', 'steps', 'waist', 'chest', 'arm', 'thigh'];
-  var DAY_RANGE_KEY = { weight: 'weight', bodyFat: 'body_fat_pct', muscleMass: 'muscle_mass_kg', kcal: 'kcal', protein: 'protein_g', carbs: 'carbs_g', fat: 'fat_g', steps: 'steps', waist: 'waist_cm', chest: 'chest_cm', arm: 'arm_cm', thigh: 'thigh_cm' };
-  var DAY_LABEL = { weight: 'Gewicht', bodyFat: 'Körperfett', muscleMass: 'Muskelmasse', kcal: 'kcal', protein: 'Protein', carbs: 'Kohlenhydrate', fat: 'Fett', steps: 'Schritte', waist: 'Taille', chest: 'Brust', arm: 'Oberarm', thigh: 'Oberschenkel' };
-  var DAY_DEC = { weight: 2, bodyFat: 1, muscleMass: 1, kcal: 0, protein: 0, carbs: 0, fat: 0, steps: 0, waist: 1, chest: 1, arm: 1, thigh: 1 };
+  var DAY_KEYS = ['weight', 'bodyFat', 'muscleMass', 'kcal', 'protein', 'carbs', 'fat', 'steps', 'waist', 'chest', 'arm', 'thigh', 'sleep', 'sleepQuality'];
+  var DAY_RANGE_KEY = { weight: 'weight', bodyFat: 'body_fat_pct', muscleMass: 'muscle_mass_kg', kcal: 'kcal', protein: 'protein_g', carbs: 'carbs_g', fat: 'fat_g', steps: 'steps', waist: 'waist_cm', chest: 'chest_cm', arm: 'arm_cm', thigh: 'thigh_cm', sleep: 'sleep_min', sleepQuality: 'sleep_quality' };
+  var DAY_LABEL = { weight: 'Gewicht', bodyFat: 'Körperfett', muscleMass: 'Muskelmasse', kcal: 'kcal', protein: 'Protein', carbs: 'Kohlenhydrate', fat: 'Fett', steps: 'Schritte', waist: 'Taille', chest: 'Brust', arm: 'Oberarm', thigh: 'Oberschenkel', sleep: 'Schlaf', sleepQuality: 'Schlafqualität' };
+  var DAY_DEC = { weight: 2, bodyFat: 1, muscleMass: 1, kcal: 0, protein: 0, carbs: 0, fat: 0, steps: 0, waist: 1, chest: 1, arm: 1, thigh: 1, sleep: 0, sleepQuality: 0 };
   var MEASURE_KEYS = ['waist', 'chest', 'arm', 'thigh'];
   /** @type {Record<string, string>} */ var MEASURE_RANGE_KEY = { waist: 'waist_cm', chest: 'chest_cm', arm: 'arm_cm', thigh: 'thigh_cm' };
-  /** day key -> flat BodyMetrics column (one row per day, only the tracked columns ID..Note) */
-  /** @type {Record<string, string>} */ var DAY_COL = { weight: 'Weight', bodyFat: 'BodyFat', muscleMass: 'Muscle_Mass', kcal: 'Kcal', protein: 'Protein', carbs: 'Carbs', fat: 'Fat', steps: 'Steps', waist: 'Waist', chest: 'Chest', arm: 'Arm', thigh: 'Thigh' };
+  /** day key -> flat BodyMetrics column (one row per day, only the tracked columns ID..SleepQuality) */
+  /** @type {Record<string, string>} */ var DAY_COL = { weight: 'Weight', bodyFat: 'BodyFat', muscleMass: 'Muscle_Mass', kcal: 'Kcal', protein: 'Protein', carbs: 'Carbs', fat: 'Fat', steps: 'Steps', waist: 'Waist', chest: 'Chest', arm: 'Arm', thigh: 'Thigh', sleep: 'Sleep', sleepQuality: 'SleepQuality' };
   /** The full reduced BodyMetrics header in tabs.json order (one row per day); the migration menu maps appended rows onto exactly these columns. */
-  var BODY_COLS = ['ID', 'Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kcal', 'Protein', 'Fat', 'Carbs', 'Muscle_Mass', 'Steps', 'Chest', 'Note'];
+  var BODY_COLS = ['ID', 'Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kcal', 'Protein', 'Fat', 'Carbs', 'Muscle_Mass', 'Steps', 'Chest', 'Note', 'Sleep', 'SleepQuality'];
   /** @type {Record<string, string>} */ var MEASURE_LABEL = { waist: 'Taille', chest: 'Brust', arm: 'Oberarm', thigh: 'Oberschenkel' };
   var BODYFAT_JUMP = 2, MACRO_TOL = 0.25, CARBS_HI = 700, FAT_HI = 300;
   /** @param {number} n @param {number} d @returns {number} */

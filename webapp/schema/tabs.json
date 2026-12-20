@@ -1358,6 +1358,16 @@
      "name": "Note",
      "type": "text",
      "req": false
+    },
+    {
+     "name": "Sleep",
+     "type": "int",
+     "req": false
+    },
+    {
+     "name": "SleepQuality",
+     "type": "int",
+     "req": false
     }
    ]
   },

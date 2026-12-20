@@ -39,7 +39,7 @@ function menuMigrateBodyDays_() {
   var t = Menu_read_(ss, 'BodyMetrics', 4000);
   if (!t.header.length) throw new Error('Tab BodyMetrics fehlt oder ist leer.');
   var cols = ScreensCore.BODY_COLS;
-  if (!cols.every(function (h, i) { return t.header[i] === h; })) throw new Error('BodyMetrics hat noch den alten Header oder einen unvollständigen Header. Die ersten 15 Spalten müssen exakt ID..Note lauten (Upload-Paket B in A1); Bestandszeilen vorher manuell mappen.');
+  if (!cols.every(function (h, i) { return t.header[i] === h; })) throw new Error('BodyMetrics hat noch den alten Header oder einen unvollständigen Header. Die ersten ' + cols.length + ' Spalten m\u00fcssen exakt ID..SleepQuality lauten (Upload-Paket B in A1); Bestandszeilen vorher manuell mappen.');
   var rows = Menu_objects_(t);
   var plan = ScreensCore.planBodyMigration(rows);
   var ui = Menu_ui_();

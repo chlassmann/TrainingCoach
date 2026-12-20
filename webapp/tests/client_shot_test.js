@@ -79,7 +79,7 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.strictEqual(lb.measure.arm_cm[0].value, 34.3);
     assert.strictEqual(m.count, 7);
   });
-  await test('mapResult: muscle mass, steps and chest are restored; sleep stays unmapped', () => {
+  await test('mapResult: muscle mass, steps, chest and sleep are mapped', () => {
     const m = TcShot.mapResult({ values: [
       { field: 'muscle_mass_kg', date: '2026-11-07', value: 33.4, unit: 'kg', confidence: 0.9, raw: '33,4' },
       { field: 'steps', date: '2026-11-07', value: 8200.4, unit: 'Schritte', confidence: 0.9, raw: '8200' },
@@ -89,7 +89,7 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.strictEqual(m.days['2026-11-07'].muscle_mass_kg[0].value, 33.4);
     assert.strictEqual(m.days['2026-11-07'].steps[0].value, 8200);
     assert.strictEqual(m.measure.chest_cm[0].value, 98);
-    assert.ok(!m.days['2026-11-07'].sleep_min);
+    assert.strictEqual(m.days['2026-11-07'].sleep_min[0].value, 450);
   });
   await test('markedKeys: boundary 0,8 is not marked, cleared fields drop out', () => {
     assert.deepStrictEqual(TcShot.markedKeys({ a: 0.79, b: 0.8, c: 0.1 }, { c: true }, 0.8), ['a']);

@@ -125,6 +125,37 @@ var DriveImportCore = (function () {
   }
 
   /**
+   * Schlaf CSV -> sleep (total minutes) + sleepQuality (deep+REM share of asleep, 0-100). Only these two have BodyMetrics columns (Sleep, SleepQuality); the single stages do not.
+   * @param {string[][]} rows @param {Record<string, Record<string, number>>} days @returns {boolean}
+   */
+  function parseSchlaf(rows, days) {
+    var cD = col(rows, 'Datum'), cS = col(rows, 'Durée en secondes'), cT = col(rows, 'Schlafstadium');
+    if (cD < 0 || cS < 0 || cT < 0) return false;
+    /** @type {Record<string, {sec:number, deep:number, rem:number, light:number}>} */ var acc = {};
+    var used = false;
+    for (var i = 1; i < rows.length; i++) {
+      var iso = dateIso(rows[i][cD]);
+      var sec = num(rows[i][cS]);
+      if (!iso || sec === null) continue;
+      var stage = String(rows[i][cT] || '').trim().toLowerCase();
+      var a = acc[iso] || (acc[iso] = { sec: 0, deep: 0, rem: 0, light: 0 });
+      a.sec += sec;
+      if (stage === 'deep') a.deep += sec;
+      else if (stage === 'rem') a.rem += sec;
+      else if (stage === 'light') a.light += sec;
+      used = true;
+    }
+    Object.keys(acc).forEach(function (iso) {
+      var a = acc[iso];
+      var d = days[iso] || (days[iso] = {});
+      d.sleep = round0(a.sec / 60);
+      var asleep = a.deep + a.rem + a.light;
+      if (asleep > 0) d.sleepQuality = round0((a.deep + a.rem) * 100 / asleep);
+    });
+    return used;
+  }
+
+  /**
    * Schritte CSV -> daily steps sum (exact duplicate rows dropped).
    * @param {string[][]} rows @param {Record<string, Record<string, number>>} days @returns {boolean}
    */
@@ -161,6 +192,7 @@ var DriveImportCore = (function () {
       var used = false;
       if (cat === 'gewicht') used = parseGewicht(rows, days);
       else if (cat === 'ernaehrung') used = parseErnaehrung(rows, days);
+      else if (cat === 'schlaf') used = parseSchlaf(rows, days);
       else if (cat === 'schritte') used = parseSchritte(rows, days);
       if (used && f.fileId) fileIds.push(f.fileId);
     });
@@ -187,7 +219,7 @@ var DriveImportCore = (function () {
     /** @type {Record<string, boolean>} */ var skipSeen = {};
     files.forEach(function (f) {
       var cat = categoryOfFolder(f.folder);
-      if (!cat || cat === 'schlaf') { if (!skipSeen[f.folder]) { skipSeen[f.folder] = true; skipped.push(f.folder); } return; }
+      if (!cat) { if (!skipSeen[f.folder]) { skipSeen[f.folder] = true; skipped.push(f.folder); } return; }
       (byCat[cat] = byCat[cat] || []).push({ fileId: f.fileId, fileName: f.fileName, text: f.text });
     });
     if (byCat['schritte']) {

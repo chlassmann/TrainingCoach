@@ -1380,6 +1380,8 @@ var TcScreens = (function () {
         chartRow('Protein (g)', dayPoints(hist, 'protein'), 'g', 0),
         chartRow('Kohlenhydrate (g)', dayPoints(hist, 'carbs'), 'g', 0),
         chartRow('Fett (g)', dayPoints(hist, 'fat'), 'g', 0),
+        chartRow('Schlaf (min)', dayPoints(hist, 'sleep'), 'min', 0),
+        chartRow('Schlafqualität (%)', dayPoints(hist, 'sleepQuality'), '%', 0),
         chartRow('Schritte', dayPoints(hist, 'steps'), 'Schritte', 0),
         chartRow('Taille (cm)', weekPoints(hist, 'waist'), 'cm', 1),
         chartRow('Brust (cm)', weekPoints(hist, 'chest'), 'cm', 1),

@@ -73,24 +73,33 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
   const st0 = () => /** @type {any} */ ({ opIds: {}, naturalKeys: [], body: {} });
   const col = (/** @type {any[]} */ row, /** @type {string} */ n) => row[columns.BodyMetrics.indexOf(n)];
 
-  await test('same-batch merge: two per-day ops of one week in ONE planBatch both survive', () => {
-    const p = /** @type {any} */ (ApiCore.planBatch([dop('m1', { days: { '2026-11-06': { weight: 68, kcal: 3000 } } }), dop('m2', { days: { '2026-11-07': { weight: 68.5, protein: 200 } } })], st0(), bctx));
+  await test('same-batch merge: two per-day ops of one week in ONE planBatch both survive (upsert by Date, never a second row)', () => {
+    const p = /** @type {any} */ (ApiCore.planBatch([dop('m1', { days: { '2026-11-06': { weight: 68, kcal: 3000 } } }), dop('m2', { days: { '2026-11-06': { protein: 200 }, '2026-11-07': { weight: 68.5 } } })], st0(), bctx));
     assert.deepStrictEqual(p.results.map((/** @type {any} */ r) => r.status), ['acked', 'acked']);
     const ap = p.appends.BodyMetrics;
-    assert.strictEqual(ap.length, 3); // m1: one day row; m2: both day rows (merged base)
-    assert.strictEqual(col(ap[1], 'Date'), '2026-11-06');
-    assert.strictEqual(col(ap[1], 'Weight'), 68);
-    assert.strictEqual(col(ap[1], 'Kcal'), 3000);
-    assert.strictEqual(col(ap[2], 'Date'), '2026-11-07');
-    assert.strictEqual(col(ap[2], 'Weight'), 68.5);
-    assert.strictEqual(col(ap[2], 'Protein'), 200);
+    assert.strictEqual(ap.length, 2); // one row per day: m1 appends 2026-11-06, m2 appends 2026-11-07
+    assert.strictEqual(col(ap[0], 'Date'), '2026-11-06');
+    assert.strictEqual(col(ap[0], 'Weight'), 68);
+    assert.strictEqual(col(ap[0], 'Kcal'), 3000);
+    assert.strictEqual(col(ap[1], 'Date'), '2026-11-07');
+    assert.strictEqual(col(ap[1], 'Weight'), 68.5);
+    assert.strictEqual(p.updates.length, 1); // m2 touched the already-planned 2026-11-06 -> update in place, not an append
+    assert.strictEqual(p.updates[0].tab, 'BodyMetrics');
+    assert.strictEqual(p.updates[0].keyCol, 'Date');
+    assert.strictEqual(p.updates[0].key, '2026-11-06');
+    assert.strictEqual(p.updates[0].values.Protein, 200);
+    assert.strictEqual(p.updates[0].values.Weight, 68); // merged base carried over
+    assert.strictEqual(p.updates[0].values.Kcal, 3000);
   });
 
-  await test('null clears a day value, an absent key keeps it', () => {
+  await test('null clears a day value via update, an absent key keeps it', () => {
     const p = /** @type {any} */ (ApiCore.planBatch([dop('c1', { days: { '2026-11-06': { weight: 68, kcal: 3000 } } }), dop('c2', { days: { '2026-11-06': { kcal: null } } })], st0(), bctx));
-    const last = p.appends.BodyMetrics[p.appends.BodyMetrics.length - 1];
-    assert.strictEqual(col(last, 'Weight'), 68);
-    assert.strictEqual(col(last, 'Kcal'), ''); // null cleared the kcal value
+    assert.strictEqual(p.appends.BodyMetrics.length, 1); // c1 appended the day once
+    assert.strictEqual(p.updates.length, 1); // c2 updated the same Date instead of appending
+    assert.strictEqual(p.updates[0].keyCol, 'Date');
+    assert.strictEqual(p.updates[0].key, '2026-11-06');
+    assert.strictEqual(p.updates[0].values.Weight, 68); // absent key kept
+    assert.strictEqual(p.updates[0].values.Kcal, ''); // null cleared the kcal value
   });
 
   await test('header guard: a body op against a BodyMetrics header without Muscle_Mass fails retryable, nothing written', () => {
@@ -108,15 +117,15 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     assert.strictEqual(r1.ok, false);
   });
 
-  await test('legacy weights[] op still works: full weight replace, other days kept', () => {
+  await test('legacy weights[] op still works: full weight replace updates the existing day rows, other days kept', () => {
     const p = /** @type {any} */ (ApiCore.planBatch([dop('l1', { days: { '2026-11-06': { weight: 68, kcal: 3000 }, '2026-11-07': { weight: 69 } } }), dop('l2', { weights: [null, 70, null, null, null, null, null], waist: 80, arm: null, thigh: null, kcalAvg: null, proteinAvg: null, photo: false })], st0(), bctx));
     assert.deepStrictEqual(p.results.map((/** @type {any} */ r) => r.status), ['acked', 'acked']);
-    const ap = p.appends.BodyMetrics;
-    const l2 = ap.slice(2); // the legacy op writes one flat row per remaining day
-    /** @type {Record<string, any>} */ const byD = {}; l2.forEach((/** @type {any[]} */ r) => { byD[col(r, 'Date')] = r; });
-    assert.strictEqual(col(byD['2026-11-06'], 'Kcal'), 3000);
-    assert.strictEqual(col(byD['2026-11-06'], 'Weight'), ''); // legacy replace cleared the weight
-    assert.strictEqual(col(byD['2026-11-07'], 'Weight'), 70);
+    assert.strictEqual(p.appends.BodyMetrics.length, 2); // l1 appended both days once
+    assert.strictEqual(p.updates.length, 2); // l2 rewrote both existing days in place (upsert by Date)
+    /** @type {Record<string, any>} */ const byD = {}; p.updates.forEach((/** @type {any} */ u) => { byD[u.key] = u.values; });
+    assert.strictEqual(byD['2026-11-06'].Kcal, 3000);
+    assert.strictEqual(byD['2026-11-06'].Weight, ''); // legacy replace cleared the weight
+    assert.strictEqual(byD['2026-11-07'].Weight, 70);
   });
 
   await test('ShotCore.weekOf equals rules/volumeWeek.js weekOf for 60 consecutive days', () => {
@@ -164,21 +173,23 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
   });
 
   // ---- Health Sync (android/): tracked day keys validate; sleep stays removed ----
-  await test('HC sync: muscleMass, steps, circumferences and Note validate, land in flat columns and read back', () => {
-    const r = /** @type {any} */ (ScreensCore.planBodyWeek('hc1', { weekStart: '2026-11-13', days: { '2026-11-14': { muscleMass: 33.3, steps: 8200, waist: 80.5, chest: 98.5, arm: 31.5, thigh: 47.5 } }, source: 'manual', note: 'via Health Sync' }, {}, { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' }));
+  await test('HC sync: muscleMass, steps, circumferences, sleep and Note validate, land in flat columns and read back', () => {
+    const r = /** @type {any} */ (ScreensCore.planBodyWeek('hc1', { weekStart: '2026-11-13', days: { '2026-11-14': { muscleMass: 33.3, steps: 8200, waist: 80.5, chest: 98.5, arm: 31.5, thigh: 47.5, sleep: 465, sleepQuality: 80 } }, source: 'manual', note: 'via Health Sync' }, {}, { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' }));
     assert.strictEqual(r.ok, true, JSON.stringify(r.err));
     const row = r.rows[0];
     assert.strictEqual(row.Muscle_Mass, 33.3); assert.strictEqual(row.Steps, 8200);
     assert.strictEqual(row.Waist, 80.5); assert.strictEqual(row.Chest, 98.5); assert.strictEqual(row.Arm, 31.5); assert.strictEqual(row.Thigh, 47.5);
+    assert.strictEqual(row.Sleep, 465); assert.strictEqual(row.SleepQuality, 80);
     assert.strictEqual(row.Note, 'via Health Sync');
     const w = ScreensCore.latestBodyWeeks(r.rows)[0];
     assert.strictEqual(w.days['2026-11-14'].muscleMass, 33.3); assert.strictEqual(w.days['2026-11-14'].steps, 8200);
+    assert.strictEqual(w.days['2026-11-14'].sleep, 465); assert.strictEqual(w.days['2026-11-14'].sleepQuality, 80);
     assert.strictEqual(w.chest, 98.5); assert.strictEqual(w.note, 'via Health Sync');
   });
 
-  await test('HC sync: removed sleep and heartRate keys are rejected as unknown fields', () => {
+  await test('HC sync: removed heartRate key is rejected as unknown field', () => {
     const ctx = { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' };
-    for (const k of ['sleep', 'sleepDeep', 'heartRate']) {
+    for (const k of ['heartRate']) {
       const bad = /** @type {any} */ (ScreensCore.planBodyWeek('hc_' + k, { weekStart: '2026-11-13', days: { '2026-11-14': { [k]: 60 } }, source: 'manual' }, {}, ctx));
       assert.strictEqual(bad.ok, false, k);
       assert.ok(/Unbekanntes Feld/.test(bad.err.msg), k + ': ' + bad.err.msg);

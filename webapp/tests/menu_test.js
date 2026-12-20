@@ -307,8 +307,8 @@ test('P19 start tab ownership: an existing "Start" tab the app did not create is
 test('P7 migration wiring: menuMigrateBodyDays (underscore-free menu entry) expands a legacy JSON week row into flat day rows once; a second run is a no-op; cancel writes nothing', () => {
   // intermediate state after migrateLive added the flat columns but before the data migration (both column sets present)
   const mkLegacy = () => ({ ...seed(), BodyMetrics: [
-    ['ID', 'Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kcal', 'Protein', 'Fat', 'Carbs', 'Muscle_Mass', 'Steps', 'Chest', 'Note', 'Weights_Json', 'Days_Json', 'Waist_cm', 'Chest_cm', 'Measure_Date'],
-    ['B_old', '2026-11-10', '', '', '', '', '', '', '', '', '', '', '', '', 'woche 1', '[80,null,81]', '{"2026-11-08":{"kcal":2900,"weight":81.5}}', '84', '98', '2026-11-08']] });
+    ['ID', 'Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kcal', 'Protein', 'Fat', 'Carbs', 'Muscle_Mass', 'Steps', 'Chest', 'Note', 'Sleep', 'SleepQuality', 'Weights_Json', 'Days_Json', 'Waist_cm', 'Chest_cm', 'Measure_Date'],
+    ['B_old', '2026-11-10', '', '', '', '', '', '', '', '', '', '', '', '', 'woche 1', '', '', '[80,null,81]', '{"2026-11-08":{"kcal":2900,"weight":81.5}}', '84', '98', '2026-11-08']] });
   // the public wrapper must exist and be underscore-free (editor dropdown rule)
   const h0 = harness(mkLegacy());
   assert.strictEqual(vm.runInContext('typeof menuMigrateBodyDays', h0.ctx), 'function');
@@ -340,7 +340,7 @@ test('P7 migration wiring: menuMigrateBodyDays (underscore-free menu entry) expa
   assert.throws(() => vm.runInContext('menuMigrateBodyDays_()', hOld.ctx), /alten Header/);
   assert.strictEqual(hOld.data.BodyMetrics.length, 2, 'nothing appended on the old header');
   const hPartial = harness({ ...seed(), BodyMetrics: [['ID', 'Date', 'Weight', 'Weights_Json'], ['B_old', '2026-11-10', '', '[80]']] });
-  assert.throws(() => vm.runInContext('menuMigrateBodyDays_()', hPartial.ctx), /ersten 15 Spalten/);
+  assert.throws(() => vm.runInContext('menuMigrateBodyDays_()', hPartial.ctx), /ersten 17 Spalten/);
   assert.strictEqual(hPartial.data.BodyMetrics.length, 2, 'nothing appended on a partial reduced header');
   const h3 = harness(mkLegacy()); // fresh copy: the first harness mutated its own seed
   h3.state.answers.push('nein');

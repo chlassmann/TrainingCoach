@@ -27,7 +27,7 @@ var ApiCore = (function () {
     Sessions: ['Date', 'Week_Start', 'Block_Week', 'Started_At', 'Ended_At', 'Time_Budget_Min', 'Session_Min', 'Session_RPE', 'Summary_Json', 'Rev'],
     Sets: ['Date', 'Week_Start', 'Set_No', 'Sets_Count', 'Exercise_Order', 'Weight_Kg', 'RIR', 'Round', 'New_Device', 'Deviation', 'Hard_Set', 'Block_Week', 'Written_At'],
     Readiness: ['Date', 'Flag', 'Adjustment_Json'],
-    BodyMetrics: ['Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kcal', 'Protein', 'Fat', 'Carbs', 'Muscle_Mass', 'Steps', 'Chest'],
+    BodyMetrics: ['Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kcal', 'Protein', 'Fat', 'Carbs', 'Muscle_Mass', 'Steps', 'Chest', 'Sleep', 'SleepQuality'],
     OpsDedup: ['Result_Json', 'Processed_At'],
     LlmUsage: ['Ts', 'Fallback_Used', 'Prompt_Version', 'Tokens_In', 'Tokens_Out', 'Cost_EUR', 'Latency_ms', 'Cached_Tokens', 'Schema_Valid', 'Repair_Used'],
     AppLog: ['Ts', 'Context_Json', 'Schema_V'],
@@ -310,7 +310,12 @@ var ApiCore = (function () {
           }
           var bw = ctx.screensCore.planBodyWeek(opId, p, bst, { weekOf: ctx.schema.rules.weekOf, nowIso: now });
           if (!bw.ok) { results.push({ opId: opId, status: 'rejected', err: { code: (bw.err && bw.err.code) || 'VALIDATION', msg: (bw.err && bw.err.msg) || 'Ungültige Eingabe.', retryable: false } }); return; }
-          (bw.rows || [bw.row]).forEach(function (/** @type {any} */ r) { add('BodyMetrics', r); }); // one flat row per touched day
+          // one row per day, UPSERT by Date: a touched day with an existing row is updated in place, only new days are appended (never a second row for the same Date)
+          var dayIds = (bst.current && bst.current.dayIds) || {};
+          (bw.rows || [bw.row]).forEach(function (/** @type {any} */ r) {
+            if (dayIds[String(r.Date)]) updates.push({ tab: 'BodyMetrics', keyCol: 'Date', key: String(r.Date), values: r });
+            else add('BodyMetrics', r);
+          });
           state.body[p.weekStart] = Object.assign({}, bst, { currentMetricId: 'B_' + opId, current: bw.merged || bst.current }); // a second op of the same week in this batch supersedes the first AND merges onto it (D121)
           known.set(opId, bw.stored);
           dedupRows.push(toRow({ Op_ID: opId, Op_Type: t, Result_Json: JSON.stringify(bw.stored), Processed_At: now }, ctx.columns.OpsDedup));

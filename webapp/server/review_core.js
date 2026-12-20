@@ -389,7 +389,8 @@ var ReviewCore = (function () {
       var lastCol = function (c) { for (var i = rows.length - 1; i >= 0; i--) { var v = numOrNull(rows[i][c]); if (v !== null) return v; } return null; };
       var wk = meanCol('Weight'), pk = meanCol('Protein');
       return { week: w.slice(0, 10), weight_mean_kg: wk, waist_cm: lastCol('Waist'), arm_cm: lastCol('Arm'), thigh_cm: lastCol('Thigh'), kcal_avg: meanCol('Kcal'), protein_g_avg: pk,
-        protein_g_per_kg: (pk !== null && wk) ? Math.round(pk / wk * 100) / 100 : null }; // D185: judged against nutrition.protein_g_per_kg.min/max
+        protein_g_per_kg: (pk !== null && wk) ? Math.round(pk / wk * 100) / 100 : null, // D185: judged against nutrition.protein_g_per_kg.min/max
+        sleep_min_avg: meanCol('Sleep') }; // D185: feeds the sleep_drop deload signal
     });
     if (!body.length) missing.push('BodyMetrics rows');
     var rsup = {};
@@ -398,8 +399,9 @@ var ReviewCore = (function () {
       .sort(function (/** @type {any} */ a, /** @type {any} */ b) { return String(a.Date) < String(b.Date) ? -1 : String(a.Date) > String(b.Date) ? 1 : 0; })
       .map(function (/** @type {any} */ r) { return String(r.Code); });
     if (!codes.length) missing.push('Readiness rows');
-    // sleep_drop (D185) needs Sleep_Min, which the reduced BodyMetrics tab no longer stores: no sleepWeeks, signal stays false
-    return { tables: { volume: d.volume, e1rm: e1, body: body }, signals: deloadSignals({ readiness: codes, anchors: tops, params: d.params || {} }), missing: missing };
+    /** @type {number[]} */ var sleepWeeks = [];
+    body.forEach(function (/** @type {any} */ b) { if (typeof b.sleep_min_avg === 'number') sleepWeeks.push(b.sleep_min_avg); });
+    return { tables: { volume: d.volume, e1rm: e1, body: body }, signals: deloadSignals({ readiness: codes, anchors: tops, sleepWeeks: sleepWeeks, params: d.params || {} }), missing: missing };
   }
 
   /**

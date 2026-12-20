@@ -548,19 +548,23 @@ test('weekly tables: e1RM per anchor/gym/week (warm-ups ignored), body rows (one
   assert.deepStrictEqual(none.missing.slice().sort(), ['BodyMetrics rows', 'Is_Anchor exercises', 'Readiness rows']);
 });
 
-test('weekly tables: sleep_drop stays false without Sleep_Min (reduced tab) and protein_g_per_kg is in the body table', () => {
+test("D185 weekly tables: sleep_drop fires with the Sleep column (last week >= deload.sleep_drop_min below the previous weeks mean); protein_g_per_kg in the body table", () => {
   const { e1rm } = require('../rules/e1rm.js');
   const body = [
-    { ID: 's1', Date: '2026-10-09', Weight: '82', Protein: '130' },
-    { ID: 's2', Date: '2026-10-16', Weight: '82', Protein: '135' },
-    { ID: 's3', Date: '2026-10-23', Weight: '82', Protein: '140' },
-    { ID: 's4', Date: '2026-10-30', Weight: '82', Protein: '180' }
+    { ID: 's1', Date: '2026-10-09', Weight: '82', Sleep: '480', Protein: '130' },
+    { ID: 's2', Date: '2026-10-16', Weight: '82', Sleep: '470', Protein: '135' },
+    { ID: 's3', Date: '2026-10-23', Weight: '82', Sleep: '475', Protein: '140' },
+    { ID: 's4', Date: '2026-10-30', Weight: '82', Sleep: '420', Protein: '180' }
   ];
   const exs = [{ Exercise_ID: 'EX_bench_press', Is_Anchor: 'TRUE' }];
   const w = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets: [], exercises: exs, body, readiness: [{ Date: '2026-10-30', Code: 'A1' }], e1rmFn: e1rm, params: { 'deload.sleep_drop_min': 30 }, volume: {} });
-  assert.strictEqual(w.signals.sleep_drop, false, 'no Sleep_Min column anymore: the D185 signal cannot fire');
+  assert.strictEqual(w.signals.sleep_drop, true, 'prev mean 475, last 420 -> drop 55 >= 30');
+  assert.strictEqual(w.tables.body[3].sleep_min_avg, 420);
   assert.strictEqual(w.tables.body[3].protein_g_per_kg, Math.round(180 / 82 * 100) / 100);
-  assert.strictEqual(w.tables.body[3].sleep_min_avg, undefined, 'column removed');
+  const ok = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets: [], exercises: exs, body: body.map((b) => Object.assign({}, b, b.ID === 's4' ? { Sleep: '460' } : {})), readiness: [{ Date: '2026-10-30', Code: 'A1' }], e1rmFn: e1rm, params: { 'deload.sleep_drop_min': 30 }, volume: {} });
+  assert.strictEqual(ok.signals.sleep_drop, false, 'drop 15 < 30');
+  const legacy = ReviewCore.buildWeeklyTables({ weekStart: '2026-10-30', sets: [], exercises: exs, body, readiness: [{ Date: '2026-10-30', Code: 'A1' }], e1rmFn: e1rm, params: {}, volume: {} });
+  assert.strictEqual(legacy.signals.sleep_drop, true, 'default threshold 30 when the param is absent (legacy sheets)');
 });
 
 test('Kind=report is mirrored: tabs.json enum, 02-data-model and 05 list it', () => {

@@ -27,8 +27,8 @@ var TcShot = (function () {
   var KEYS = ['w0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'waist', 'arm', 'thigh', 'kcal', 'protein'];
   // D120: per-field ranges = ShotCore.RANGE (pinned by test), payload keys of the per-day merge (D121), plausibility thresholds = ScreensCore.validateBodyDays
   var RANGE = /** @type {Record<string,number[]>} */ ({ weight: [30, 200], body_fat_pct: [2, 60], muscle_mass_kg: [5, 120], waist_cm: [40, 200], chest_cm: [60, 200], arm_cm: [15, 80], thigh_cm: [25, 120], kcal: [500, 8000], protein_g: [10, 500], carbs_g: [0, 1000], fat_g: [0, 500], sleep_min: [0, 1440], sleep_deep_min: [0, 1440], sleep_rem_min: [0, 1440], sleep_light_min: [0, 1440], sleep_awake_min: [0, 1440], sleep_quality: [0, 100], steps: [0, 100000] });
-  var DAY_OF = /** @type {Record<string,string>} */ ({ weight: 'weight', body_fat_pct: 'bodyFat', muscle_mass_kg: 'muscleMass', kcal: 'kcal', protein_g: 'protein', carbs_g: 'carbs', fat_g: 'fat', steps: 'steps', waist_cm: 'waist', chest_cm: 'chest', arm_cm: 'arm', thigh_cm: 'thigh' });
   var MEASURE_OF = /** @type {Record<string,string>} */ ({ waist_cm: 'waist', chest_cm: 'chest', arm_cm: 'arm', thigh_cm: 'thigh' });
+  var DAY_OF = /** @type {Record<string,string>} */ ({ weight: 'weight', body_fat_pct: 'bodyFat', muscle_mass_kg: 'muscleMass', kcal: 'kcal', protein_g: 'protein', carbs_g: 'carbs', fat_g: 'fat', steps: 'steps', waist_cm: 'waist', chest_cm: 'chest', arm_cm: 'arm', thigh_cm: 'thigh', sleep_min: 'sleep', sleep_quality: 'sleepQuality' });
   var MEASURE_FIELDS = ['waist_cm', 'chest_cm', 'arm_cm', 'thigh_cm'];
   var DAY_INT = /** @type {Record<string,boolean>} */ ({ kcal: true, protein_g: true, carbs_g: true, fat_g: true, steps: true });
   var MACRO_OF = /** @type {Record<string,boolean>} */ ({ kcal: true, protein_g: true, carbs_g: true, fat_g: true });
