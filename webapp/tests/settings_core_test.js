@@ -78,12 +78,14 @@ test('validateConfigWrite: new key -> append row Rev 1 with Type/Updated_At set;
 });
 
 test('validateRoutingEdit (E-8b editor, deferred per D144 — pure validator only, no endpoint yet): reject empty/unknown task, duplicate Order, unknown alias, formula alias, missing price, last active row off; accept reorder', () => {
-  const env = { allowedTasks: ['AG-01', 'AG-03'], knownAliases: ['mistral-large-3', 'gpt-5.4-mini'] };
+  const env = { allowedTasks: ['AG-01', 'AG-03'], knownAliases: ['mistral-large-3', 'gpt-5.4-mini', 'openai/gpt-4o-mini', 'anthropic/claude-sonnet-4.5'] };
   const rows = [
     { alias: 'mistral-large-3', order: 1, active: true, price: 0.5 },
     { alias: 'gpt-5.4-mini', order: 2, active: true, price: 0.2 },
   ];
   assert.ok(SettingsCore.validateRoutingEdit({ task: 'AG-01', rows }, env).ok, 'valid edit accepted');
+  // LiteLLM model-list ids carry '/' and must be accepted (only P21 formula-leading chars stay out)
+  assert.ok(SettingsCore.validateRoutingEdit({ task: 'AG-01', rows: [{ alias: 'openai/gpt-4o-mini', order: 1, active: true, price: 0.3 }, { alias: 'anthropic/claude-sonnet-4.5', order: 2, active: true, price: 3 }] }, env).ok, 'provider-prefixed LiteLLM ids accepted');
   const reorder = SettingsCore.validateRoutingEdit({ task: 'AG-01', rows: [rows[1], rows[0]] }, env);
   assert.ok(reorder.ok, 'reorder accepted');
   const rej = (/** @type {any} */ edit) => { const r = SettingsCore.validateRoutingEdit(edit, env); assert.ok(!r.ok, JSON.stringify(edit)); return r.err.code; };
@@ -93,6 +95,8 @@ test('validateRoutingEdit (E-8b editor, deferred per D144 — pure validator onl
   assert.strictEqual(rej({ task: 'AG-01', rows: [Object.assign({}, rows[0], { order: 2 }), rows[1]] }), 'VALIDATION', 'duplicate Order');
   assert.strictEqual(rej({ task: 'AG-01', rows: [Object.assign({}, rows[0], { alias: 'gpt-9-ultra' }), rows[1]] }), 'VALIDATION', 'unknown alias (only aliases already in ModelRouting)');
   assert.strictEqual(rej({ task: 'AG-01', rows: [Object.assign({}, rows[0], { alias: '=HYPERLINK("x")' }), rows[1]] }), 'VALIDATION', 'formula alias');
+  assert.strictEqual(rej({ task: 'AG-01', rows: [Object.assign({}, rows[0], { alias: '-evil' }), rows[1]] }), 'VALIDATION', 'leading - still refused (P21 formula char)');
+  assert.strictEqual(rej({ task: 'AG-01', rows: [Object.assign({}, rows[0], { alias: 'x'.repeat(129) }), rows[1]] }), 'VALIDATION', 'alias over 128 chars refused');
   assert.strictEqual(rej({ task: 'AG-01', rows: [Object.assign({}, rows[0], { price: '' }), rows[1]] }), 'VALIDATION', 'price missing on an active row');
   assert.strictEqual(rej({ task: 'AG-01', rows: [Object.assign({}, rows[0], { active: false }), Object.assign({}, rows[1], { active: false })] }), 'VALIDATION', 'last active row switched off (D29: never code-only silently)');
   // one active row is fine, order must be a positive integer

@@ -19,6 +19,9 @@ var DevicesCore = (function () {
   /** Same rule as ApiCore.idOk: no leading - (formula char in CSV/Excel exports, P21). @param {any} v */
   function idOk(v) { return typeof v === 'string' && /^[A-Za-z0-9_:.][A-Za-z0-9_:.-]{0,63}$/.test(v); }
 
+  /** Equipment_ID rule: same chars as idOk (P21), but a higher cap — catalog IDs are imported and never change (D137), and gym80 "Pure Kraft (Plate Loaded)" slugs reach 89 chars, beyond the 64-char idOk (which serves prefixed Job_ID/Op_ID). @param {any} v */
+  function eqIdOk(v) { return typeof v === 'string' && /^[A-Za-z0-9_:.][A-Za-z0-9_:.-]{0,127}$/.test(v); }
+
   /** @param {string} s */
   function slug(s) { return String(s).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, ''); }
 
@@ -49,7 +52,7 @@ var DevicesCore = (function () {
   function validateLink(gymId, equipmentId, present, ctx) {
     gymId = String(gymId || ''); equipmentId = String(equipmentId || ''); present = String(present || '');
     if (!idOk(gymId)) return bad('VALIDATION', 'Gym_ID fehlt oder ist ungültig.');
-    if (!idOk(equipmentId)) return bad('VALIDATION', 'Equipment_ID fehlt oder ist ungültig.');
+    if (!eqIdOk(equipmentId)) return bad('VALIDATION', 'Equipment_ID fehlt oder ist ungültig.');
     if ((ctx.knownGyms || []).indexOf(gymId) < 0) return bad('VALIDATION', 'Unbekanntes Gym: ' + gymId);
     if (!ctx.knownEquipment || !ctx.knownEquipment[equipmentId]) return bad('VALIDATION', 'Unbekanntes Gerät (nicht im EquipmentCatalog): ' + equipmentId);
     if (PRESENT_VALUES.indexOf(present) < 0) return bad('VALIDATION', 'Present-Wert ist ungültig.');
@@ -80,7 +83,7 @@ var DevicesCore = (function () {
   function validateLoadShare(gymId, equipmentId, share, ctx) {
     gymId = String(gymId || ''); equipmentId = String(equipmentId || ''); share = String(share || '');
     if (!idOk(gymId)) return bad('VALIDATION', 'Gym_ID fehlt oder ist ungültig.');
-    if (!idOk(equipmentId)) return bad('VALIDATION', 'Equipment_ID fehlt — Geräte ohne Equipment_ID (Generic_Name) können keine Lasten teilen.');
+    if (!eqIdOk(equipmentId)) return bad('VALIDATION', 'Equipment_ID fehlt — Geräte ohne Equipment_ID (Generic_Name) können keine Lasten teilen.');
     if (LOAD_SHARE_VALUES.indexOf(share) < 0) return bad('VALIDATION', 'Load_Share muss own|shared sein.');
     var existing = findLink(ctx.links, gymId, equipmentId);
     if (!existing) return bad('VALIDATION', 'Kein Link für dieses Gerät in diesem Gym — zuerst Gerät verknüpfen (api_linkDevice).');
@@ -251,7 +254,7 @@ var DevicesCore = (function () {
 
   return {
     PRESENT_VALUES: PRESENT_VALUES, LOAD_SHARE_VALUES: LOAD_SHARE_VALUES,
-    revOf: revOf, idOk: idOk, slug: slug, gymItemId: gymItemId, findLink: findLink,
+    revOf: revOf, idOk: idOk, eqIdOk: eqIdOk, slug: slug, gymItemId: gymItemId, findLink: findLink,
     validateLink: validateLink, validateLoadShare: validateLoadShare, changeId: changeId,
     truthy: truthy, linkView: linkView, catalogView: catalogView, manufacturersOf: manufacturersOf, catalogFilter: catalogFilter,
     exerciseDevicesFromSets: exerciseDevicesFromSets, exerciseDevicesAtGym: exerciseDevicesAtGym, deviceExercises: deviceExercises, linkedGyms: linkedGyms, sharedLinkInfo: sharedLinkInfo

@@ -117,7 +117,7 @@ function api_linkDevices(gymId, equipmentIds) {
     if (!ids.length) return { err: { code: 'VALIDATION', msg: 'Keine Geräte ausgewählt.' } };
     if (ids.length > 50) return { err: { code: 'VALIDATION', msg: 'Zu viele Geräte auf einmal (max 50).' } };
     for (var i = 0; i < ids.length; i++) {
-      if (!DevicesCore.idOk(ids[i])) return { err: { code: 'VALIDATION', msg: 'Equipment_ID ungültig: ' + ids[i].slice(0, 40) } };
+      if (!DevicesCore.eqIdOk(ids[i])) return { err: { code: 'VALIDATION', msg: 'Equipment_ID ungültig: ' + ids[i].slice(0, 40) } };
     }
     var out = ApiJobs_withLock_(function () {
       var ss = Api_ss_();
