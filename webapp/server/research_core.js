@@ -44,9 +44,15 @@ var ResearchCore = (function () {
   var GRADES = ['A', 'B', 'C', 'D'];
   /** D181: reviewed German reason per job error code. A code outside this map is never shown (raw codes are not for the user). */
   var JOB_ERR_DE = {
-    TIME_BUDGET: 'Zeitbudget des Laufs überschritten', BUDGET: 'Monatsbudget erschöpft', SCHEMA_FAIL: 'Antwort des Modells ungültig',
-    BAD_INPUT: 'Angaben zur Frage unvollständig', NOT_CONFIGURED: 'Modell nicht eingerichtet', NO_ROUTE: 'kein Modell für diese Aufgabe hinterlegt',
-    UNSUPPORTED: 'Aufgabe wird nicht unterstützt', PAYLOAD_TOO_LARGE: 'Ergebnis zu groß für die Tabelle', CHUNK: 'Lauf in Teilen nicht fertig geworden'
+    TIME_BUDGET: 'Zeitbudget des Laufs überschritten',
+    BUDGET: 'Monatsbudget für Modellkosten erschöpft', SCHEMA_FAIL: 'Antwort des Modells war ungültig',
+    BAD_INPUT: 'Angaben zur Frage unvollständig', NOT_CONFIGURED: 'Modell nicht eingerichtet', NO_ROUTE: 'Kein Modell für diese Aufgabe hinterlegt',
+    UNSUPPORTED: 'Aufgabe wird nicht unterstützt', PAYLOAD_TOO_LARGE: 'Ergebnis zu groß für die Tabelle',
+    CHUNK: 'Noch nicht fertig – Fortsetzung im nächsten Durchgang', TIMEOUT: 'Das Modell hat zu lange gebraucht (Timeout)',
+    RATE_LIMIT: 'Das Modell war vorübergehend überlastet', ERROR: 'Ein unerwarteter Fehler ist aufgetreten',
+    GATE_BLOCKED: 'Sicherheitsprüfung hat den Lauf gestoppt', BUNDLE_STALE: 'Die Regelsammlung war veraltet',
+    REJECTED: 'Die Modellanfrage wurde abgelehnt', DECISION_PENDING: 'Es liegt noch keine Entscheidung vor',
+    NOT_IMPLEMENTED: 'Diese Funktion ist noch nicht umgesetzt', BAD_PRICE: 'Preisangaben unplausibel'
   };
   var ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
@@ -648,7 +654,7 @@ var ResearchCore = (function () {
     state.done = (Number(state.done) || 0) + 1;
     return {
       ok: /** @type {false} */ (false),
-      error: 'CHUNK: ' + screened + ' von ' + total + ' Studien gesichtet, Fortsetzung im nächsten Lauf.',
+      error: 'CHUNK: ' + screened + ' von ' + total + ' Studien gesichtet, Fortsetzung im nächsten Durchgang.',
       permanent: false,
       params: Object.assign({}, jobParams, { slice: state })
     };
@@ -796,11 +802,13 @@ var ResearchCore = (function () {
       return { ok: true, resultRef: 'wait:' + pending.length };
     }
     var results = done.map(function (/** @type {any} */ j) { return decodeResult(j.Result_Ref) || { q: str(j.Op_ID).slice(prefix.length), c: 'unknown' }; });
-    var open = kids.length - done.length;
+    var failedN = kids.filter(function (/** @type {any} */ j) { return str(j.Status) === 'failed'; }).length; // terminal: no automatic continuation
+    var open = kids.length - done.length - failedN; // queued/running only
     var failures = kids.filter(function (/** @type {any} */ j) { return str(j.Status) !== 'done'; }).map(function (/** @type {any} */ j) {
       return { q: str((safeJson(j.Params_Json) || {}).queryId) || str(j.Op_ID).slice(prefix.length), reason: jobReason(j) };
     });
-    var report = buildReport(runId, results, kids.length, open, failures);
+    var since = sinceFor(env.readCycle('Last_Evidence_Review'));
+    var report = buildReport(runId, results, kids.length, open, failures, { failed: failedN, winStart: since || '', winEnd: env.today() });
     var nowIso = env.nowIso();
     var row = env.proposalRow(job, { kind: 'report', status: 'pending', payload: report.payload, validation: { passed: report.complete, issues: [], warnings: report.warnings }, warnings: report.warnings, summary_de: report.summary_de }, nowIso);
     env.appendProposal(row);
@@ -813,27 +821,45 @@ var ResearchCore = (function () {
    * German reason of a question job that did not finish, from its Error code (only reviewed reasons reach the screen, never raw codes).
    * @param {any} job @returns {string}
    */
+  var TRANSIENT_CODES = ['CHUNK', 'TIME_BUDGET', 'TIMEOUT', 'RATE_LIMIT', 'ERROR'];
+  /**
+   * Reviewed German reason for a job error. Transient codes only promise a continuation while attempts remain:
+   * a job that is `failed` with Attempts >= Max_Attempts is terminal — then the reason says so (no false "runs automatically").
+   * @param {any} job @returns {string}
+   */
   function jobReason(job) {
     var code = str(job && job.Error).trim().split(':')[0].trim();
-    var de = /** @type {Record<string, string>} */ (JOB_ERR_DE)[code];
-    return de || 'Grund im Job-Protokoll';
+    var de = /** @type {Record<string, string>} */ (JOB_ERR_DE)[code] || 'Unbekannter Fehler – Details stehen im Job-Protokoll';
+    if (TRANSIENT_CODES.indexOf(code) >= 0 && String(job && job.Status) === 'failed' && Number(job.Attempts) >= Number(job.Max_Attempts)) {
+      return de + ' – endgültig fehlgeschlagen, keine automatische Fortsetzung mehr.';
+    }
+    return de;
   }
 
   /**
    * German run report (Kind report, read-only, RES-11): one line per question, counts, warnings. `complete` = every question job finished.
-   * @param {string} runId @param {any[]} results decoded question results @param {number} total question jobs seen @param {number} open question jobs not done
+   * @param {string} runId @param {any[]} results decoded question results @param {number} total question jobs seen @param {number} open question jobs still queued/running
    * @param {Array<{q:string, reason:string}>=} failures question jobs that ended without a result (D181: the report names the reason)
+   * @param {{failed?:number, winStart?:string, winEnd?:string}=} opts failed = terminally failed jobs (no automatic continuation); winStart/winEnd = search window for the inbox view
    * @returns {{complete:boolean, payload:any, warnings:any[], summary_de:string}}
    */
-  function buildReport(runId, results, total, open, failures) {
-    var complete = total > 0 && open === 0;
+  function buildReport(runId, results, total, open, failures, opts) {
+    opts = opts || {};
+    var failedN = Number(opts.failed) || 0;
+    var complete = total > 0 && open === 0 && failedN === 0;
     var fails = (failures || []).filter(function (/** @type {any} */ f) { return f && f.q; });
     var proposals = results.filter(function (r) { return r.c === 'proposal'; }).length;
     var watch = results.filter(function (r) { return r.c === 'watch'; }).length;
     var sum = function (/** @type {string} */ k) { return results.reduce(function (/** @type {number} */ n, r) { return n + (Number(r[k]) || 0); }, 0); };
     var ct = sum('ct'), cd = sum('cd');
     /** @type {any[]} */ var warnings = [];
-    if (!complete) warnings.push({ code: 'run_incomplete', severity: 'blocker', msg: open + ' of ' + total + ' question jobs not done', text_de: open + ' von ' + total + ' Fragen sind nicht abgeschlossen' + (fails.length ? ' (' + fails.map(function (/** @type {any} */ f) { return f.q + ' – ' + f.reason; }).join('; ') + ')' : '') + ': Suchfenster bleibt unverändert, Lauf später wiederholen.' }); // D181: the reason of the failing question reaches the screen
+    if (!complete) {
+      // D181 + PR-73 review: "läuft automatisch weiter" only while question jobs are still queued/running; terminally failed jobs get a manual hint
+      var tail = open > 0 ? 'die restlichen Teile laufen automatisch weiter.'
+        : 'endgültig fehlgeschlagen — Suchfenster bleibt unverändert, bitte manuell neu starten.';
+      if (open > 0 && failedN > 0) tail = 'ein Teil läuft automatisch weiter, ein Teil ist endgültig fehlgeschlagen — Suchfenster bleibt unverändert.';
+      warnings.push({ code: 'run_incomplete', severity: 'blocker', msg: (open + failedN) + ' of ' + total + ' question jobs not done', text_de: (open + failedN) + ' von ' + total + ' Fragen sind nicht abgeschlossen' + (fails.length ? ' (' + fails.map(function (/** @type {any} */ f) { return f.q + ' – ' + f.reason; }).join('; ') + ')' : '') + ': Suchfenster bleibt unverändert, ' + tail });
+    } // D181: the reason of the failing question reaches the screen
     if (results.some(function (r) { return r.lq; }) || (ct > 0 && cd * 100 / ct > LOW_QUALITY_PCT)) warnings.push({ code: 'low_quality', severity: 'blocker', msg: cd + ' of ' + ct + ' claims dropped', text_de: 'Viele Aussagen wurden verworfen (Quelle nicht belegt): Suchfenster bleibt unverändert, Lauf mit dem Fallback-Modell wiederholen.' });
     var cappedQ = results.filter(function (r) { return r.cap; }).map(function (r) { return str(r.q); });
     if (cappedQ.length) warnings.push({ code: 'capped', severity: 'hint', msg: 'cap reached: ' + cappedQ.join(', '), text_de: 'Obergrenze erreicht bei: ' + cappedQ.join(', ') + ' (mehr als ' + RETMAX + ' Treffer in PubMed oder Europe PMC bzw. mehr Studien als gesichtet werden). Nicht alle Treffer wurden gesichtet (Teilbericht); Suchfenster bleibt unverändert: Search_String dieser Frage enger fassen (zusätzliche Begriffe, Studientyp) und neu starten.' });
@@ -848,8 +874,14 @@ var ResearchCore = (function () {
     var head = proposals ? 'Evidenz-Review ' + runId + ': ' + proposals + ' Änderungsvorschlag/-vorschläge, bitte prüfen.'
       : results.length ? 'Evidenz-Review ' + runId + ': keine Änderung nötig.'
         : 'Evidenz-Review ' + runId + ': keine Frage ausgewertet, kein Ergebnis.';
-    var summary = head + (watch ? ' ' + watch + ' Thema/Themen zur Beobachtung.' : '') + (complete ? '' : ' UNVOLLSTÄNDIG: ' + open + ' von ' + total + ' Fragen offen.');
-    return { complete: complete, payload: { schemaV: SCHEMA_V, reportType: 'research', runId: runId, lines_de: lines.concat(failLines), highlights: lines.concat(failLines), counts: { questions: total, done: results.length, proposals: proposals, watch: watch, screened: sum('s') + sum('x'), included: sum('s'), claims: ct, claimsDropped: cd, droppedUnverified: sum('du'), droppedRetracted: sum('dr'), cappedQueries: cappedQ } }, warnings: warnings, summary_de: summary };
+    var summary = head + (watch ? ' ' + watch + ' Thema/Themen zur Beobachtung.' : '') + (complete ? '' : ' UNVOLLSTÄNDIG: ' + (open + failedN) + ' von ' + total + ' Fragen offen.');
+    var allLines = lines.concat(failLines);
+    return { complete: complete, payload: {
+      schemaV: SCHEMA_V, reportType: 'research', runId: runId,
+      lines_de: allLines, highlights: allLines,
+      report: { week_start: String(opts.winStart || ''), week_end: String(opts.winEnd || ''), highlights_de: allLines, recommendations: [], missing: [] }, // inbox view reads pl.report.highlights_de (review_core.inboxView)
+      counts: { questions: total, done: results.length, open: open, failed: failedN, proposals: proposals, watch: watch, screened: sum('s') + sum('x'), included: sum('s'), claims: ct, claimsDropped: cd, droppedUnverified: sum('du'), droppedRetracted: sum('dr'), cappedQueries: cappedQ }
+    }, warnings: warnings, summary_de: summary };
   }
 
   return {
@@ -858,7 +890,7 @@ var ResearchCore = (function () {
     europePmcUrl: europePmcUrl, crossrefUrl: crossrefUrl, splitSearchString: splitSearchString, parsePubmedSearch: parsePubmedSearch, parsePubmedXml: parsePubmedXml, parseEuropePmc: parseEuropePmc,
     mergeCandidates: mergeCandidates, refsOf: refsOf, canonRef: canonRef, normRef: normRef, crossrefOutcome: crossrefOutcome, verifyCandidate: verifyCandidate, partitionVerified: partitionVerified,
     buildScreenMessages: buildScreenMessages, applyScreen: applyScreen, buildSynthMessages: buildSynthMessages, gateSynthesis: gateSynthesis, auditSources: auditSources, buildPrincipleProposal: buildPrincipleProposal,
-    acceptPrinciple: acceptPrinciple, executeJob: executeJob, buildReport: buildReport, exhaustedFollowUp: exhaustedFollowUp, evidenceId: evidenceId, europePmcHitCount: europePmcHitCount, questionJobId: questionJobId, finalJobId: finalJobId, decodeResult: decodeResult
+    acceptPrinciple: acceptPrinciple, executeJob: executeJob, buildReport: buildReport, exhaustedFollowUp: exhaustedFollowUp, evidenceId: evidenceId, europePmcHitCount: europePmcHitCount, questionJobId: questionJobId, finalJobId: finalJobId, decodeResult: decodeResult, jobReason: jobReason, JOB_ERR_DE: JOB_ERR_DE
   };
 })();
 

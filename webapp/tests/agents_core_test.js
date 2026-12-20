@@ -245,6 +245,39 @@ test('tick: a failed attempt may store its progress in the job row (D181 researc
   AgentsCore.tick(g.io);
   assert.strictEqual(g.state.jobs[0].Params_Json, '{}', 'a failure without progress leaves the stored params alone');
 });
+
+test('tick: a research slice that runs out of time (CHUNK) is requeued with its progress and runs again automatically on the next tick, bounded by Max_Attempts', () => {
+  const q = Object.assign(queued('J8'), { Type: 'research_run', Max_Attempts: 8, Params_Json: JSON.stringify({ runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1 }) });
+  const progress = { runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1, slice: { w: '2026-10-06', screened: ['PMID:111'], included: [], excluded: 0, cap: 0, done: 1 } };
+  let runs = 0;
+  const f = fake([q]);
+  f.io.run = () => { runs++; return { ok: false, error: 'CHUNK: 20 von 25 Studien gesichtet, Fortsetzung im nächsten Durchgang.', permanent: false, params: progress }; };
+  const r1 = AgentsCore.tick(f.io);
+  assert.strictEqual(r1.outcome, 'queued', 'transient slice failure requeues, never fails the job while attempts are left');
+  assert.strictEqual(f.state.jobs[0].Status, 'queued');
+  assert.strictEqual(f.state.jobs[0].Attempts, 1);
+  assert.deepStrictEqual(JSON.parse(f.state.jobs[0].Params_Json), progress, 'the slice progress is stored so the next attempt continues instead of restarting');
+  const r2 = AgentsCore.tick(f.io);
+  assert.strictEqual(r2.outcome, 'queued');
+  assert.strictEqual(runs, 2, 'the next tick claims and runs the same slice again without any manual re-run');
+  assert.strictEqual(f.state.jobs[0].Attempts, 2);
+  const ex = Object.assign(f.state.jobs[0], { Attempts: 8 });
+  const f2 = fake([ex]);
+  f2.io.run = () => ({ ok: true, resultRef: 'done' });
+  assert.strictEqual(AgentsCore.tick(f2.io).outcome, 'exhausted', 'after Max_Attempts slices the job ends failed, never an endless chain');
+});
+
+test('tick: eight real consecutive CHUNK attempts (no manual Attempts) end the job as failed — terminal, no endless chain', () => {
+  const q = Object.assign(queued('J9'), { Type: 'research_run', Max_Attempts: 8, Params_Json: '{}' });
+  const f = fake([q]);
+  f.io.run = () => ({ ok: false, error: 'CHUNK: 5 von 25 Studien gesichtet, Fortsetzung im nächsten Durchgang.', permanent: false, params: { slice: { done: 1 } } });
+  /** @type {any} */ let last = null;
+  for (let i = 0; i < 8; i++) last = AgentsCore.tick(f.io); // every tick really claims and runs the job again
+  assert.strictEqual(f.state.jobs[0].Status, 'failed', 'after the 8th transient failure the job is terminally failed');
+  assert.strictEqual(f.state.jobs[0].Attempts, 8);
+  assert.strictEqual(last.outcome, 'failed');
+  assert.ok(/CHUNK/.test(f.state.jobs[0].Error));
+});
 test('tick: thrown runner error is a transient failure; lock busy = no claim; empty queue = idle; exhausted job is written failed, not run', () => {
   const th = fake([queued('J1')]);
   th.io.run = () => { throw new Error('boom'); };

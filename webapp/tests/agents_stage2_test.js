@@ -339,6 +339,15 @@ test('client API: allow-listed types and params only; FL-08 afterDate -> next sp
   const v = ReviewCore.jobView({ Job_ID: 'J1', Type: 'daily_plan', Status: 'done', Attempts: 1, Error: '', Params_Json: '{"secret":1}' }, proposalRow({ validation: { review: { state: 'done', verdict: 'accept' } } }));
   assert.ok(!JSON.stringify(v).includes('secret') && !/Payload/.test(JSON.stringify(v)));
   assert.deepStrictEqual([v.proposal.id, v.proposal.review], ['PR_J1', 'done:accept']);
+  // PR-73 review: the raw job Error code never reaches the client view — it is mapped to the reviewed German sentence
+  const vf = ReviewCore.jobView({ Job_ID: 'J2', Type: 'research_run', Status: 'failed', Attempts: 8, Max_Attempts: 8, Error: 'TIME_BUDGET: technische Details', Params_Json: '{}' }, null);
+  assert.ok(!/TIME_BUDGET/.test(JSON.stringify(vf)), 'raw code not in the view');
+  assert.ok(/Zeitbudget des Laufs überschritten/.test(vf.error), 'German reason in the view: ' + vf.error);
+  assert.ok(/endgültig fehlgeschlagen/.test(vf.error), 'exhausted transient job is marked terminal: ' + vf.error);
+  assert.strictEqual(vf.maxAttempts, 8, 'maxAttempts exposed for the client attempt display');
+  const vq = ReviewCore.jobView({ Job_ID: 'J3', Type: 'research_run', Status: 'queued', Attempts: 2, Max_Attempts: 8, Error: '', Params_Json: '{}' }, null);
+  assert.strictEqual(vq.error, '', 'no error -> empty string, no mapping');
+  assert.strictEqual(vq.maxAttempts, 8);
 });
 
 test('Api_jobs.gs: client functions api_enqueueJob / api_getJob exist and use the guard envelope; FL-08 uses an idempotent opId', () => {
@@ -624,6 +633,22 @@ test('inboxView: pending proposals only, newest first; review state/verdict/find
   assert.strictEqual(ia.review.findings[0].fix, 'Satzzahl senken');
   assert.strictEqual(/** @type {any} */ (v.items[0]).acceptable, true);
   assert.ok(!/Payload|Params_Json|"params"|"plan"/.test(JSON.stringify(v)), 'payload/params stay on the server');
+});
+
+test('inboxView (PR-73 review): a research report proposal reaches the client with report.highlights (payload.report.highlights_de), not null', () => {
+  const ResearchCore = require('../server/research_core.js');
+  const rep = ResearchCore.buildReport('RES-2026-12-14-x', [{ q: 'Q_a', c: 'no_change', f: 2, s: 1 }], 2, 0,
+    [{ q: 'Q_b', reason: 'Zeitbudget des Laufs überschritten – endgültig fehlgeschlagen, keine automatische Fortsetzung mehr.' }],
+    { failed: 1, winStart: '2026-10-01', winEnd: '2026-12-14' });
+  const row = Object.assign(proposalRow({ payload: rep.payload, validation: { passed: rep.complete, issues: [], warnings: rep.warnings } }), { Proposal_ID: 'PR_R1', Kind: 'report', Status: 'pending', Summary_DE: rep.summary_de });
+  const v = ReviewCore.inboxView([row], []);
+  const it = /** @type {any} */ (v.items[0]);
+  assert.strictEqual(it.readOnly, true, 'report is read-only');
+  assert.ok(it.report, 'report view is not null for a research report');
+  assert.strictEqual(it.report.weekStart, '2026-10-01'); // inbox view keys are camelCase
+  assert.ok(it.report.highlights.some((/** @type {string} */ l) => /Q_b: nicht abgeschlossen/.test(l)), 'fail line reaches the client inbox: ' + JSON.stringify(it.report.highlights));
+  assert.ok(it.report.highlights.some((/** @type {string} */ l) => /Q_a:/.test(l)), 'question line reaches the client inbox');
+  assert.ok(it.warnings.some((/** @type {any} */ w) => w.code === 'run_incomplete' && /endgültig fehlgeschlagen/.test(w.text)), 'terminal-failure warning reaches the client');
 });
 
 test('inboxView (FN-13): pending AND deferred rows, rev + decide[] from the injected decisionsFor; reject never offers accept; no decisionsFor = none', () => {
