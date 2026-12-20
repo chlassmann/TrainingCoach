@@ -39,6 +39,8 @@ var ResearchCore = (function () {
   var SCREEN_BATCH_MS = 60000;     // D181: one screening batch may use this long (its own maxTotalMs)
   var SYNTH_RESERVE_MS = 120000;   // D181: kept free for the synthesis call + the proposal write when the last batch of a slice runs
   var MAX_QUESTION_ATTEMPTS = 8;   // D181: slices per question job (each attempt gets the full job deadline, the state carries the progress)
+  var CROSSREF_MAX_TRIES = 3;      // RES-04: in-step retry on HTTP 429 (first try + 2 retries with backoff) before the job-level retry takes over
+  var CROSSREF_BACKOFF_MS = [2000, 5000];
   var MAX_WAIT_STEPS = 15;         // D181: the report waits for running questions at most this many ticks (~30 min), then writes what it has
   var HUMAN_REVIEW_IDS = ['PRI_readiness', 'PRI_nutrition']; // RES-13: principle 7 (safety gate) and nutrition bounds
   var GRADES = ['A', 'B', 'C', 'D'];
@@ -272,6 +274,36 @@ var ResearchCore = (function () {
     // `updated-by` sits on the ORIGINAL (a retraction notice points at it); `update-to` sits on a notice itself (the record is a notice, not a study)
     var retracted = hasBad(m['updated-by']) || hasBad(m['update-to']) || /^(retraction|withdrawn|retracted)\b/i.test(title);
     return { kind: 'record', title: title, year: dp && dp[0] ? Number(dp[0]) : 0, retracted: retracted };
+  }
+
+  /**
+   * Crossref batch with in-step retry on HTTP 429 (rate limit): only the limited DOIs are re-fetched, with exponential backoff + jitter
+   * via env.sleep/env.random (both optional). Other transient statuses are not retried here; the job-level retry handles them.
+   * A DOI still 429 after the last try stays transient, so partitionVerified throws and the whole step is retried by the job.
+   * @param {string[]} dois @param {any} env @returns {{status:number, body?:string}[]} aligned with dois
+   */
+  function fetchCrossref(dois, env) {
+    var urls = dois.map(function (d) { return crossrefUrl(d, env.mailto); });
+    /** @type {{status:number, body?:string}[]} */
+    var out = dois.map(function () { return { status: 0, body: '' }; });
+    /** @type {number[]} */
+    var pending = dois.map(function (/** @type {string} */ d, /** @type {number} */ i) { return i; });
+    for (var tries = 0; tries < CROSSREF_MAX_TRIES && pending.length; tries++) {
+      if (tries > 0) {
+        var wait = Math.round(CROSSREF_BACKOFF_MS[Math.min(tries - 1, CROSSREF_BACKOFF_MS.length - 1)] * (0.5 + (typeof env.random === 'function' ? env.random() : 0.5)));
+        if (typeof env.sleep === 'function') env.sleep(wait);
+      }
+      var resps = env.fetchCrossrefAll(pending.map(function (i) { return urls[i]; }));
+      /** @type {number[]} */
+      var next = [];
+      pending.forEach(function (i, k) {
+        var r = resps[k] || { status: 0, body: '' };
+        if (r.status === 429) next.push(i); else out[i] = r;
+      });
+      pending = next;
+    }
+    pending.forEach(function (i) { out[i] = { status: 429, body: '' }; });
+    return out;
   }
 
   /**
@@ -579,7 +611,8 @@ var ResearchCore = (function () {
   /**
    * One claimed research_run job. env: {readCycle(key)->value, readQueries()->rows, readPrinciple(id)->row|null, knownRefs()->Record<ref,true>, watchCount(principleId)->n,
    * fetchText(url)->{status, body}, fetchCrossrefAll(urls)->{status, body}[], llmCall, validateSchema(schema, value)->string[], findProposalByJob, appendProposal(row),
-   * appendEvidence(rows), proposalRow(job, proposal, nowIso), enqueueJob(type, params, opId), listJobs()->rows, writeCycle(key, value), nowIso(), today(), mailto?}
+   * appendEvidence(rows), proposalRow(job, proposal, nowIso), enqueueJob(type, params, opId), listJobs()->rows, writeCycle(key, value), nowIso(), today(), mailto?,
+   * sleep?(ms:number), random?():number   (429 backoff waits; optional, the core works without them)
    * @param {any} job @param {any} env @param {string[]} permanent AgentsCore.PERMANENT @returns {{ok:true, resultRef:string, proposalId?:string}|{ok:false, error:string, permanent:boolean}}
    */
   function executeJob(job, env, permanent) {
@@ -703,9 +736,9 @@ var ResearchCore = (function () {
     var fresh = merged.filter(function (c) { return !refsOf(c).some(function (r) { return known[r]; }); }); // RES-03: already screened papers are not screened again
     var withAbs = fresh.filter(function (c) { return c.abstract; });
 
-    // 2. Crossref (RES-04), one parallel batch
+    // 2. Crossref (RES-04), one parallel batch, with in-step 429 retry (backoff) inside fetchCrossref
     var dois = unique(withAbs.map(function (c) { return c.doi; }).filter(Boolean));
-    var resps = dois.length ? env.fetchCrossrefAll(dois.map(function (d) { return crossrefUrl(d, env.mailto); })) : [];
+    var resps = dois.length ? fetchCrossref(dois, env) : [];
     /** @type {Record<string, any>} */ var outcomes = {};
     dois.forEach(function (d, i) { outcomes[d] = crossrefOutcome(resps[i]); });
     var part = partitionVerified(withAbs, outcomes);
@@ -888,7 +921,7 @@ var ResearchCore = (function () {
     TASK_SCREEN: TASK_SCREEN, TASK_SYNTH: TASK_SYNTH, SCREEN_SCHEMA: SCREEN_SCHEMA, SYNTH_SCHEMA: SYNTH_SCHEMA, HUMAN_REVIEW_IDS: HUMAN_REVIEW_IDS, LOOKBACK_DAYS: LOOKBACK_DAYS, TITLE_SIM_MIN: TITLE_SIM_MIN,
     addDays: addDays, hashText: hashText, normDoi: normDoi, titleSimilarity: titleSimilarity, sinceFor: sinceFor, sanitizeStart: sanitizeStart, pubmedSearchUrl: pubmedSearchUrl, pubmedFetchUrl: pubmedFetchUrl,
     europePmcUrl: europePmcUrl, crossrefUrl: crossrefUrl, splitSearchString: splitSearchString, parsePubmedSearch: parsePubmedSearch, parsePubmedXml: parsePubmedXml, parseEuropePmc: parseEuropePmc,
-    mergeCandidates: mergeCandidates, refsOf: refsOf, canonRef: canonRef, normRef: normRef, crossrefOutcome: crossrefOutcome, verifyCandidate: verifyCandidate, partitionVerified: partitionVerified,
+    mergeCandidates: mergeCandidates, refsOf: refsOf, canonRef: canonRef, normRef: normRef, crossrefOutcome: crossrefOutcome, fetchCrossref: fetchCrossref, CROSSREF_MAX_TRIES: CROSSREF_MAX_TRIES, verifyCandidate: verifyCandidate, partitionVerified: partitionVerified,
     buildScreenMessages: buildScreenMessages, applyScreen: applyScreen, buildSynthMessages: buildSynthMessages, gateSynthesis: gateSynthesis, auditSources: auditSources, buildPrincipleProposal: buildPrincipleProposal,
     acceptPrinciple: acceptPrinciple, executeJob: executeJob, buildReport: buildReport, exhaustedFollowUp: exhaustedFollowUp, evidenceId: evidenceId, europePmcHitCount: europePmcHitCount, questionJobId: questionJobId, finalJobId: finalJobId, decodeResult: decodeResult, jobReason: jobReason, JOB_ERR_DE: JOB_ERR_DE
   };

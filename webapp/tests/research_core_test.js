@@ -117,6 +117,46 @@ test('partitionVerified: unverified/retracted never reach the pool, are counted;
   assert.ok(p.pool.every((/** @type {any} */ c) => c.doiVerified === true));
   assert.throws(() => R.partitionVerified([{ pmid: '1', doi: '10.1000/x', title: 't' }], { '10.1000/x': { kind: 'transient', status: 503 } }), /Crossref nicht erreichbar/);
 });
+test('fetchCrossref: 429 is retried in-step with backoff, only the limited DOIs are re-fetched; other statuses are not retried', () => {
+  const dois = ['10.1000/vol1', '10.1000/freq2'];
+  /** @type {string[][]} */ const calls = [];
+  /** @type {number[]} */ const sleeps = [];
+  let n = 0;
+  const env = {
+    fetchCrossrefAll: (/** @type {string[]} */ urls) => { calls.push(urls.slice()); n++; return urls.map((u) => (n === 1 && u.includes('freq2') ? { status: 429, body: '' } : crossref(decodeURIComponent(u.split('/works/')[1])))); },
+    sleep: (/** @type {number} */ ms) => sleeps.push(ms),
+    random: () => 0
+  };
+  const res = R.fetchCrossref(dois, env);
+  assert.strictEqual(res.length, 2);
+  assert.strictEqual(res[0].status, 200); assert.strictEqual(res[1].status, 200);
+  assert.strictEqual(calls.length, 2); // first batch (both) + one retry batch (only the 429'd DOI)
+  assert.deepStrictEqual(calls[1].length, 1); assert.ok(calls[1][0].includes('freq2'));
+  assert.strictEqual(sleeps.length, 1); assert.ok(sleeps[0] >= 1000 && sleeps[0] <= 3000, 'backoff 2000 * (0.5 + random 0) = 1000..3000 with jitter');
+});
+test('fetchCrossref: persistent 429 stays transient after CROSSREF_MAX_TRIES calls; no sleep without env.sleep; 503 is NOT retried in-step', () => {
+  /** @type {string[][]} */ const calls = [];
+  const env = { fetchCrossrefAll: (/** @type {string[]} */ urls) => { calls.push(urls.slice()); return urls.map(() => ({ status: 429, body: '' })); } };
+  const res = R.fetchCrossref(['10.1000/vol1'], env);
+  assert.strictEqual(res[0].status, 429);
+  assert.strictEqual(calls.length, R.CROSSREF_MAX_TRIES);
+  let m = 0;
+  const env503 = { fetchCrossrefAll: (/** @type {string[]} */ urls) => { m++; return urls.map(() => ({ status: 503, body: '' })); } };
+  assert.strictEqual(R.fetchCrossref(['10.1000/vol1'], env503)[0].status, 503);
+  assert.strictEqual(m, 1);
+});
+test('question step: a Crossref 429 that clears on the in-step retry still produces the proposal (no job retry needed)', () => {
+  let n = 0;
+  const flaky = makeEnv({
+    fetchCrossrefAll: (/** @type {string[]} */ urls) => { n++; return urls.map((u) => (n === 1 ? { status: 429, body: '' } : crossref(decodeURIComponent(u.split('/works/')[1])))); },
+    sleep: () => {}, random: () => 0
+  });
+  const r = R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1 }, 'res-RES-2026-11-14-q-Q_volume'), flaky.env, PERMANENT);
+  assert.ok(r.ok, JSON.stringify(r)); assert.ok(n >= 2); assert.strictEqual(flaky.t.proposals.length, 1);
+  const stuck = makeEnv({ fetchCrossrefAll: (/** @type {string[]} */ urls) => urls.map(() => ({ status: 429, body: '' })), sleep: () => {}, random: () => 0 });
+  const r2 = R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume', n: 1, of: 1 }), stuck.env, PERMANENT);
+  assert.ok(!r2.ok && !r2.permanent && /Status 429/.test(r2.error)); assert.strictEqual(stuck.t.llm.length, 0);
+});
 
 // ---------- prompts (R5) ----------
 test('R5: titles and abstracts only in the JSON data block of the user message, never in the instructions', () => {
