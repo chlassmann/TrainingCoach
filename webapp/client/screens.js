@@ -1512,18 +1512,27 @@ var TcScreens = (function () {
           await new Promise(function (r) { setTimeout(r, 5000); });
           var r = await ctx.call('api_getJob', jobId);
           var job = r && r.ok && r.data && r.data.job;
-          if (!job) continue;
-          if (job.status === 'done') {
+          if (job && job.status === 'failed') {
             E.researchBusy = false;
-            E.msg = 'Recherche fertig — das Ergebnis erscheint als Vorschlag in der Woche.' + llmLine(job.llm);
-            render(); return;
-          }
-          if (job.status === 'failed') {
-            E.researchBusy = false;
+            // job.error kommt bereits als deutscher Satz aus der Server-View (ReviewCore.jobView -> ResearchCore.jobReason), nie als Rohcode
             E.msg = 'Recherche fehlgeschlagen: ' + (job.error || 'unbekannter Fehler') + llmLine(job.llm);
             render(); return;
           }
-          E.msg = 'Recherche läuft … (Job ' + jobId + ', Versuch ' + (job.attempts || 0) + ' von 3)'; render();
+          if (job && job.status === 'done') {
+            // start job done = only that the question jobs were enqueued (research_core.startStep); the report proposal is the real end signal (PR-73 review)
+            var pr = await ctx.call('api_listProposals');
+            var items = (pr && pr.ok && pr.data && pr.data.items) || [];
+            var rep = null;
+            for (var ii = 0; ii < items.length; ii++) { if (items[ii] && items[ii].readOnly && String(items[ii].summary || '').indexOf(runId) >= 0) { rep = items[ii]; break; } }
+            if (rep) {
+              E.researchBusy = false;
+              E.msg = 'Recherche fertig — das Ergebnis erscheint als Vorschlag in der Woche.' + llmLine(job.llm);
+              render(); return;
+            }
+            E.msg = 'Recherche läuft … (Fragen werden ausgewertet, Bericht folgt als Vorschlag)'; render(); continue;
+          }
+          if (!job) continue;
+          E.msg = 'Recherche läuft … (Job ' + jobId + ', Versuch ' + (job.attempts || 0) + ' von ' + (job.maxAttempts || 3) + ')'; render();
         }
         E.researchBusy = false;
         E.msg = 'Recherche läuft noch — das Ergebnis erscheint als Vorschlag in der Woche (der Zeit-Trigger führt sie auch ohne diese Seite zu Ende).';

@@ -474,11 +474,13 @@ var ReviewCore = (function () {
   /** German display text of the machine keys in a report's `missing` list (the keys themselves stay English in the payload). */
   var MISSING_DE = /** @type {Record<string,string>} */ ({ 'Is_Anchor exercises': 'Ankerübungen', 'anchor sets in the last 4 weeks': 'Ankersätze der letzten 4 Wochen', 'BodyMetrics rows': 'Körperdaten', 'Readiness rows': 'Readiness-Einträge' });
 
-  /** Client view of a job (+ its proposal summary). No params, no payload text. @param {any} job @param {any} proposal row|null @returns {any} */
+  /** Client view of a job (+ its proposal summary). No params, no payload text. The raw Error code never reaches the client: it is mapped to the reviewed German sentence (ResearchCore.jobReason). @param {any} job @param {any} proposal row|null @returns {any} */
   function jobView(job, proposal) {
     var v = proposal ? parseProposal(proposal).validation : null;
+    var RC = /** @type {any} */ (globalThis).ResearchCore || require('./research_core.js');
+    var errDe = String(job.Error || '').trim() ? RC.jobReason(job) : '';
     return {
-      jobId: String(job.Job_ID), type: String(job.Type), status: String(job.Status), attempts: Number(job.Attempts) || 0, error: String(job.Error || ''),
+      jobId: String(job.Job_ID), type: String(job.Type), status: String(job.Status), attempts: Number(job.Attempts) || 0, maxAttempts: Number(job.Max_Attempts) || 0, error: errDe,
       proposal: proposal ? { id: String(proposal.Proposal_ID), kind: String(proposal.Kind), status: String(proposal.Status), summary: String(proposal.Summary_DE || ''), passed: v && v.passed, warnings: (v && v.warnings || []).length, review: v && v.review ? v.review.state + (v.review.verdict ? ':' + v.review.verdict : '') : '' } : null
     };
   }
