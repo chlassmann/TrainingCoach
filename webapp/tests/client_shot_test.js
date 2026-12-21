@@ -587,6 +587,49 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.strictEqual(enq[0].p.note, 'Heutige Notiz');
   });
 
+  await test('real TcShot.init wires isoToday through to the Health Sync button', async () => {
+    class D {
+      /** @param {string} tag */ constructor(tag) { this.tag = tag; this.children = /** @type {any[]} */ ([]); this.attrs = /** @type {Record<string,any>} */ ({}); this.l = /** @type {Record<string,any[]>} */ ({}); this.style = /** @type {Record<string,string>} */ ({}); this.disabled = false; this.value = ''; this.textContent = ''; }
+      get firstChild() { return this.children[0] || null; }
+      /** @param {any} c */ appendChild(c) { this.children.push(c); return c; }
+      /** @param {any[]} cs */ append(...cs) { cs.forEach((c) => this.children.push(c)); }
+      /** @param {any} n @param {any} ref */ insertBefore(n, ref) { const i = this.children.indexOf(ref); if (i < 0) this.children.push(n); else this.children.splice(i, 0, n); return n; }
+      /** @param {string} k @param {any} v */ setAttribute(k, v) { this.attrs[k] = v; }
+      /** @param {string} k */ removeAttribute(k) { delete this.attrs[k]; }
+      /** @param {string} t @param {any} f */ addEventListener(t, f) { (this.l[t] = this.l[t] || []).push(f); }
+      querySelector() { return null; }
+    }
+    const oldDocument = globalThis.document;
+    const oldHealthSync = /** @type {any} */ (globalThis).TcHealthSync;
+    const oldSetInterval = globalThis.setInterval;
+    Object.assign(globalThis, { document: { createElement: (/** @type {string} */ tag) => new D(tag), createTextNode: (/** @type {string} */ text) => ({ text }) }, TcHealthSync: require('../client/health_sync.js'), setInterval: () => 0 });
+    const root = new D('div');
+    const calls = /** @type {any[]} */ ([]);
+    try {
+      TcShot.init({
+        root, isoToday: () => '2026-11-12', $: () => null, banner: () => {}, bootstrap: () => ({ params: { 'screenshot.conf_min': 0.8 }, prevWeighIn: 68.3 }),
+        queue: { enqueue: () => ({ opId: 'unused' }), peek: () => [], rejected: () => [] }, kick: () => Promise.resolve(),
+        call: async (/** @type {string} */ fn, /** @type {any[]} */ ...args) => {
+          calls.push([fn, ...args]);
+          if (fn === 'api_healthFlags') return ok({ flags: [], sync: null });
+          if (fn === 'api_enqueueJob') return ok({ jobId: 'JOB_hs_real', status: 'queued' });
+          return ok({});
+        },
+        lsGet: () => null, lsSet: () => true,
+      });
+      const findAll = (/** @type {any} */ node, /** @type {any[]} */ out = []) => { if (node instanceof D) { out.push(node); node.children.forEach((/** @type {any} */ child) => findAll(child, out)); } return out; };
+      const button = findAll(root).find((node) => node.attrs.id === 'health-sync-start');
+      assert.ok(button, 'health sync button rendered by the real body view');
+      button.l.click.forEach((/** @type {Function} */ listener) => listener({}));
+      await new Promise((resolve) => setImmediate(resolve));
+      const enqueue = calls.find((call) => call[0] === 'api_enqueueJob');
+      assert.ok(enqueue, 'the productive button must enqueue a sync job');
+      assert.deepStrictEqual(enqueue.slice(1, 3), ['health_sync', { days: ['2026-11-10', '2026-11-11', '2026-11-12'] }]);
+    } finally {
+      Object.assign(globalThis, { document: oldDocument, TcHealthSync: oldHealthSync, setInterval: oldSetInterval });
+    }
+  });
+
   if (failed) { console.log(failed + ' FAILED'); process.exit(1); }
   console.log('all client_shot tests passed');
 })();

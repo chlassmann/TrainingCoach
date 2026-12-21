@@ -78,6 +78,7 @@ test('client allow-list validates health_sync days and rejects invalid selection
   assert.deepStrictEqual(ReviewCore.sanitizeEnqueue('health_sync', { days: ['2026-12-11', '2026-12-10', '2026-12-11'] }, undefined), { ok: true, type: 'health_sync', params: { days: ['2026-12-10', '2026-12-11'] } });
   assert.strictEqual(ReviewCore.sanitizeEnqueue('health_sync', { days: [] }, undefined).ok, false);
   assert.strictEqual(ReviewCore.sanitizeEnqueue('health_sync', { days: ['bad'] }, undefined).ok, false);
+  assert.strictEqual(ReviewCore.sanitizeEnqueue('health_sync', { days: ['2026-02-30'] }, undefined).ok, false);
 });
 
 test('AgentsCore dispatches health_sync to the pure executor and stores its compact result', () => {
@@ -91,7 +92,30 @@ test('AgentsCore dispatches health_sync to the pure executor and stores its comp
   assert.strictEqual(result.ok, true, JSON.stringify(result));
   assert.strictEqual(request.runId, 'JOB_hs1');
   assert.deepStrictEqual(request.days, ['2026-12-10']);
-  assert.deepStrictEqual(JSON.parse(result.resultRef), { days: 1, held: 1, skippedDecided: 0, files: 0, ops: 0, errors: 0 });
+  assert.deepStrictEqual(JSON.parse(result.resultRef), { days: 1, held: 1, skippedDecided: 0, files: 0, ops: 0, errors: 0, deferred: 0 });
+});
+
+test('a deferred sync backs off without consuming attempts and cannot retry inside the same tick', () => {
+  let now = Date.parse('2026-12-21T10:00:00Z');
+  let job = { Job_ID: 'JOB_hs_lock', Op_ID: 'OP_hs_lock', Type: 'health_sync', Status: 'queued', Params_Json: '{"daysBack":2}', Result_Ref: '', Attempts: 0, Max_Attempts: 3, Created_At: '2026-12-21T09:00:00Z', Started_At: '', Finished_At: '', Lease_Until: '', Error: '', Rev: 1 };
+  let runs = 0;
+  const io = /** @type {any} */ ({
+    lock: (/** @type {Function} */ fn) => fn(), readJobs: () => [job], readJob: () => job,
+    writeJob: (/** @type {any} */ row) => { job = row; }, nowMs: () => now,
+    run: () => { runs++; return { ok: false, error: 'LOCK_BUSY: Health Sync läuft bereits', permanent: false, deferred: true, retryMs: 60000 }; }
+  });
+  AgentsCore.tick(io, { maxJobs: 3, budgetMs: 240000 });
+  assert.strictEqual(runs, 1, 'the same job is not claimed repeatedly in one tick');
+  assert.strictEqual(job.Status, 'running');
+  assert.strictEqual(job.Attempts, 0, 'a collision consumes no attempt');
+  assert.ok(Date.parse(job.Lease_Until) > now);
+  AgentsCore.tick(io, { maxJobs: 3, budgetMs: 240000 });
+  assert.strictEqual(runs, 1, 'the live backoff lease blocks an immediate retry');
+  now += 60001;
+  io.run = () => { runs++; return { ok: true, resultRef: '{"days":1,"held":0,"skippedDecided":0,"files":0,"ops":0,"errors":0,"deferred":0}' }; };
+  assert.strictEqual(AgentsCore.tick(io).outcome, 'done');
+  assert.strictEqual(runs, 2);
+  assert.strictEqual(job.Attempts, 1);
 });
 
 if (failed) { console.error(failed + ' health_sync_job tests FAILED'); process.exit(1); }

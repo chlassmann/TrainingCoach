@@ -77,13 +77,40 @@ test('api_healthFlags returns open flags and a distinct-day count', () => {
     ApiJobs_readJobs_: () => [{ Job_ID: 'JOB_hs1', Type: 'health_sync', Status: 'done', Result_Ref: '{"days":3,"held":1}', Error: '', Finished_At: '2026-12-21T12:00:00.000Z' }],
     Api_guardCall_: (/** @type {Function} */ fn) => { const result = fn(); return result.err ? { ok: false, err: result.err } : { ok: true, data: result.data }; } });
   vm.runInContext(read('Api_health_sync.gs'), ctx);
-  ctx.ApiHealthSync_rows_ = vm.runInContext('ApiHealthSync_rows_', ctx);
+  ctx.ApiHealthSync_rows_ = () => [first, second, { ...first, DQ_ID: 'DQ-HS-old', Status: 'ignored' }];
   const env = vm.runInContext('api_healthFlags', ctx)();
   assert.strictEqual(env.ok, true);
   assert.strictEqual(env.data.count, 1);
   assert.strictEqual(env.data.flags.length, 2);
   assert.strictEqual(env.data.sync.jobId, 'JOB_hs1');
   assert.deepStrictEqual(env.data.sync.result, { days: 3, held: 1 });
+});
+
+test('health flag lookup finds decided and open keys beyond the old 2000-row tail', () => {
+  const ignored = { ...HealthSyncCore.planAppends([{ day: '2026-12-10', values: { weight: 69.65 }, hint: 'old' }], [], '2026-12-21T10:00:00.000Z').rows[0], Status: 'ignored' };
+  const open = { ...HealthSyncCore.planAppends([{ day: '2026-12-09', values: { weight: 70 }, hint: 'open' }], [], '2026-12-21T10:00:00.000Z').rows[0], Status: 'open' };
+  const records = [ignored, open];
+  const header = Object.keys(ignored);
+  const valuesFor = (/** @type {any} */ row) => header.map((key) => row[key]);
+  const sheet = {
+    getLastRow: () => 2003, getLastColumn: () => header.length,
+    getRange: (/** @type {number} */ row, /** @type {number} */ _col, /** @type {number} */ _height, /** @type {number} */ _width) => ({ getValues: () => [row === 1 ? header : valuesFor(records[row - 2])] }),
+    createTextFinder: () => {
+      const finder = { matchEntireCell: () => finder, findAll: () => records.map((_row, index) => ({ getRow: () => index + 2, getColumn: () => header.indexOf('DQ_ID') + 1 })) };
+      return finder;
+    }
+  };
+  let tailReads = 0;
+  const ctx = vm.createContext({ HealthSyncCore, ApiJobs_cell_: (/** @type {any} */ value) => String(value == null ? '' : value),
+    ApiJobs_readTable_: () => { tailReads++; return { rows: [] }; }, Api_header_: () => header });
+  vm.runInContext(read('Api_health_sync.gs'), ctx);
+  const rows = vm.runInContext('ApiHealthSync_rows_', ctx)({ getSheetByName: () => sheet });
+  const filtered = HealthSyncCore.filterDays({ '2026-12-10': { weight: 69.65 }, '2026-12-11': { weight: 71 } }, rows);
+  assert.deepStrictEqual(Object.keys(filtered.days), ['2026-12-11']);
+  assert.strictEqual(filtered.skipped.length, 1);
+  assert.strictEqual(filtered.skipped[0].status, 'ignored');
+  assert.deepStrictEqual(Array.from(HealthSyncCore.openFlags(rows), (/** @type {any} */ flag) => flag.id), [open.DQ_ID]);
+  assert.strictEqual(tailReads, 0, 'the lookup must not fall back to a tail window');
 });
 
 if (failed) { console.error(failed + ' health_sync_adapter tests FAILED'); process.exit(1); }

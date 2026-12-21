@@ -28,6 +28,14 @@ var HealthSyncCore = (function () {
   /** @param {any} values @returns {string} */
   function valuesHash(values) { return hash8(canonicalJson(values)); }
 
+  /** @param {any} value @returns {boolean} */
+  function isIsoDay(value) {
+    var iso = String(value == null ? '' : value);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+    var ms = Date.parse(iso + 'T00:00:00Z');
+    return !isNaN(ms) && new Date(ms).toISOString().slice(0, 10) === iso;
+  }
+
   /** @param {string} date @param {any} values @returns {string} */
   function flagId(date, values) { return 'DQ-HS-' + date + '-' + valuesHash(values); }
 
@@ -35,7 +43,7 @@ var HealthSyncCore = (function () {
   function parseRow(row) {
     if (!row || String(row.Type || '') !== TYPE || String(row.Tab || '') !== TAB || String(row.Field || '') !== FIELD) return null;
     var date = String(row.Row_Key || '');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+    if (!isIsoDay(date)) return null;
     /** @type {any} */
     var values;
     try { values = JSON.parse(String(row.Raw_Value || '')); } catch { return null; }
@@ -62,7 +70,7 @@ var HealthSyncCore = (function () {
     (Array.isArray(held) ? held : []).forEach(function (item) {
       var date = String(item && item.day || '');
       var values = item && item.values;
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !values || typeof values !== 'object' || Array.isArray(values) || !Object.keys(values).length) return;
+      if (!isIsoDay(date) || !values || typeof values !== 'object' || Array.isArray(values) || !Object.keys(values).length) return;
       var hash = valuesHash(values);
       var key = date + '|' + hash;
       if (seen[key]) { skipped++; return; }
@@ -104,8 +112,22 @@ var HealthSyncCore = (function () {
     return Object.keys(days).length;
   }
 
-  /** @param {any[]} rows @param {any} payload @param {(iso:string)=>string} weekOf @returns {{ok:true, flag:any}|{ok:false, err:{code:string,msg:string}}} */
-  function validateBodyDecision(rows, payload, weekOf) {
+  /** @param {any} stored @param {any} values @returns {boolean} */
+  function bodyValuesMatch(stored, values) {
+    if (!stored || typeof stored !== 'object' || !values || typeof values !== 'object' || Array.isArray(values)) return false;
+    var keys = Object.keys(values);
+    if (!keys.length) return false;
+    return keys.every(function (key) {
+      var expected = values[key];
+      var actual = stored[key];
+      if (expected === null || expected === undefined || expected === '') return actual === null || actual === undefined || actual === '';
+      if (typeof expected === 'number') return typeof actual === 'number' && isFinite(actual) && Math.abs(actual - expected) < 1e-9;
+      return String(actual) === String(expected);
+    });
+  }
+
+  /** @param {any[]} rows @param {any} payload @param {(iso:string)=>string} weekOf @param {boolean=} allowResolved @returns {{ok:true, flag:any}|{ok:false, err:{code:string,msg:string}}} */
+  function validateBodyDecision(rows, payload, weekOf, allowResolved) {
     var id = String(payload && payload.healthFlagId || '');
     var mode = String(payload && payload.healthFlagMode || '');
     var bad = function (/** @type {string} */ code, /** @type {string} */ msg) { return /** @type {{ok:false, err:{code:string,msg:string}}} */ ({ ok: false, err: { code: code, msg: msg } }); };
@@ -113,7 +135,7 @@ var HealthSyncCore = (function () {
     var raw = (Array.isArray(rows) ? rows : []).filter(function (row) { return String(row && row.DQ_ID || '') === id; })[0];
     var flag = parseRow(raw);
     if (!flag) return bad('NOT_FOUND', 'Der Prüf-Eintrag wurde nicht gefunden.');
-    if (flag.status !== 'open') return bad('VALIDATION', 'Der Prüf-Eintrag ist bereits entschieden.');
+    if (flag.status !== 'open' && !(allowResolved === true && flag.status === 'resolved')) return bad('VALIDATION', 'Der Prüf-Eintrag ist bereits entschieden.');
     var days = payload && payload.days;
     var isos = days && typeof days === 'object' && !Array.isArray(days) ? Object.keys(days) : [];
     if (isos.length !== 1 || isos[0] !== flag.date) return bad('VALIDATION', 'Die Entscheidung muss genau den zurückgehaltenen Tag enthalten.');
@@ -132,7 +154,7 @@ var HealthSyncCore = (function () {
     var days = [];
     source.forEach(function (value) {
       var iso = String(value == null ? '' : value).trim();
-      if (/^\d{4}-\d{2}-\d{2}$/.test(iso) && !isNaN(Date.parse(iso + 'T00:00:00Z')) && days.indexOf(iso) < 0) days.push(iso);
+      if (isIsoDay(iso) && days.indexOf(iso) < 0) days.push(iso);
     });
     if (!days.length) return { ok: false, msg: 'Keine gültigen Tage ausgewählt (JJJJ-MM-TT).' };
     if (days.length > 62) return { ok: false, msg: 'Höchstens 62 Tage auf einmal synchronisieren.' };
@@ -149,7 +171,8 @@ var HealthSyncCore = (function () {
     return { days: Number(s.processed != null ? s.processed : s.found != null ? s.found : s.requested) || 0,
       held: Number(s.held) || results.filter(function (r) { return r && r.held === true; }).length,
       skippedDecided: Number(s.skippedDecided) || 0, files: Number(s.files) || 0, ops: Number(s.ops) || 0,
-      errors: results.filter(function (r) { return r && (r.status === 'error' || r.status === 'failed'); }).length + (s.error ? 1 : 0) };
+      errors: results.filter(function (r) { return r && (r.status === 'error' || r.status === 'failed' || r.status === 'rejected' && r.held !== true); }).length + (s.error ? 1 : 0),
+      deferred: results.filter(function (r) { return r && (r.status === 'deferred' || r.deferred === true); }).length };
   }
 
   /** @param {string} text @returns {any} */
@@ -184,14 +207,18 @@ var HealthSyncCore = (function () {
       request.daysBack = back;
     }
     var summary = env.healthSyncRun(job, request);
-    if (summary && summary.deferred) return { ok: false, error: 'LOCK_BUSY: Health Sync läuft bereits', permanent: false };
+    if (summary && summary.deferred) {
+      var retryMs = Number(summary.retryMs);
+      if (!isFinite(retryMs) || retryMs <= 0) retryMs = 60000;
+      return { ok: false, error: 'LOCK_BUSY: Health Sync läuft bereits', permanent: false, deferred: true, retryMs: Math.min(900000, retryMs) };
+    }
     if (!summary || summary.error) return { ok: false, error: 'ERROR: ' + String(summary && summary.error || 'Health Sync fehlgeschlagen').slice(0, 300), permanent: false };
     return { ok: true, resultRef: JSON.stringify(jobResult(summary)) };
   }
 
   return { TYPE: TYPE, TAB: TAB, FIELD: FIELD, canonical: canonical, canonicalJson: canonicalJson, valuesHash: valuesHash,
-    flagId: flagId, parseRow: parseRow, parseRows: parseRows, planAppends: planAppends, filterDays: filterDays,
-    openFlags: openFlags, openDayCount: openDayCount, validateBodyDecision: validateBodyDecision,
+    isIsoDay: isIsoDay, flagId: flagId, parseRow: parseRow, parseRows: parseRows, planAppends: planAppends, filterDays: filterDays,
+    openFlags: openFlags, openDayCount: openDayCount, bodyValuesMatch: bodyValuesMatch, validateBodyDecision: validateBodyDecision,
     normalizeDays: normalizeDays, jobResult: jobResult, jobStatus: jobStatus, executeJob: executeJob };
 })();
 

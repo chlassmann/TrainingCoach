@@ -183,6 +183,7 @@ function mk(flags = [flag]) {
     assert.deepStrictEqual(TcHealthSync.lastDays('2027-01-02', 3), ['2026-12-31', '2027-01-01', '2027-01-02']);
     assert.strictEqual(TcHealthSync.syncText(null), '');
     assert.strictEqual(TcHealthSync.syncText({ status: 'failed' }), 'Sync fehlgeschlagen. Bitte später erneut versuchen.');
+    assert.strictEqual(TcHealthSync.syncText({ status: 'done', result: { days: 3, held: 1, errors: 2, deferred: 1 } }), 'fertig: 3 Tage, 1 zu prüfen, 2 Fehler, 1 zurückgestellt');
   });
 
   if (failed) { console.error(failed + ' health_sync_client tests FAILED'); process.exit(1); }

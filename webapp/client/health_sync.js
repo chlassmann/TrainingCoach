@@ -91,7 +91,7 @@ var TcHealthSync = (function () {
     if (sync.status === 'queued' || sync.status === 'running') return 'Sync läuft …';
     if (sync.status === 'done' && sync.result) {
       var result = sync.result;
-      return 'fertig: ' + (Number(result.days) || 0) + ' Tage, ' + (Number(result.held) || 0) + ' zu prüfen' + (Number(result.errors) ? ', ' + Number(result.errors) + ' Fehler' : '');
+      return 'fertig: ' + (Number(result.days) || 0) + ' Tage, ' + (Number(result.held) || 0) + ' zu prüfen' + (Number(result.errors) ? ', ' + Number(result.errors) + ' Fehler' : '') + (Number(result.deferred) ? ', ' + Number(result.deferred) + ' zurückgestellt' : '');
     }
     if (sync.status === 'failed' || sync.status === 'cancelled') return 'Sync fehlgeschlagen. Bitte später erneut versuchen.';
     return '';

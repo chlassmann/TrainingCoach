@@ -93,6 +93,8 @@ test('normalizeDays validates, deduplicates, sorts and rejects future days', () 
   assert.deepStrictEqual(HealthSyncCore.normalizeDays(['2026-12-11', '2026-12-10', '2026-12-11', 'bad'], '2026-12-21'), { ok: true, days: ['2026-12-10', '2026-12-11'] });
   assert.strictEqual(HealthSyncCore.normalizeDays([], '2026-12-21').ok, false);
   assert.strictEqual(HealthSyncCore.normalizeDays(['2026-12-22'], '2026-12-21').ok, false);
+  assert.strictEqual(HealthSyncCore.normalizeDays(['2026-02-30'], '2026-12-21').ok, false, 'impossible calendar days are rejected instead of normalized into March');
+  assert.strictEqual(HealthSyncCore.normalizeDays(['2024-02-29'], '2026-12-21').ok, true, 'a real leap day remains valid');
   assert.strictEqual(HealthSyncCore.normalizeDays(Array.from({ length: 63 }, (_, i) => new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10)), '').ok, false);
 });
 
@@ -101,14 +103,23 @@ test('health_sync executeJob stores a compact result and requeues a deferred run
   const env = { todayIso: () => '2026-12-21', healthSyncRun: () => ({ processed: 1, held: 2, skippedDecided: 3, files: 4, ops: 5, results: [{ status: 'acked' }, { status: 'error' }] }) };
   const done = HealthSyncCore.executeJob(job, env);
   assert.strictEqual(done.ok, true);
-  assert.deepStrictEqual(JSON.parse(done.resultRef), { days: 1, held: 2, skippedDecided: 3, files: 4, ops: 5, errors: 1 });
+  assert.deepStrictEqual(JSON.parse(done.resultRef), { days: 1, held: 2, skippedDecided: 3, files: 4, ops: 5, errors: 1, deferred: 0 });
   const deferred = HealthSyncCore.executeJob(job, { ...env, healthSyncRun: () => ({ deferred: true }) });
   assert.strictEqual(deferred.ok, false);
   assert.strictEqual(deferred.permanent, false);
+  assert.strictEqual(deferred.deferred, true);
+  assert.ok(deferred.retryMs > 0);
   assert.match(deferred.error, /LOCK_BUSY/);
   const bad = HealthSyncCore.executeJob({ ...job, Params_Json: JSON.stringify({ days: ['2026-12-22'] }) }, env);
   assert.strictEqual(bad.permanent, true);
   assert.strictEqual(HealthSyncCore.executeJob(job, {}).permanent, true);
+});
+
+test('jobResult counts rejected days as errors, keeps held days separate and reports deferred separately', () => {
+  const result = HealthSyncCore.jobResult({ processed: 4, results: [
+    { status: 'rejected', err: 'hard' }, { status: 'rejected', held: true }, { status: 'deferred' }, { status: 'acked' }
+  ] });
+  assert.deepStrictEqual(result, { days: 4, held: 1, skippedDecided: 0, files: 0, ops: 0, errors: 1, deferred: 1 });
 });
 
 test('jobStatus exposes only the compact job state and parsed result', () => {

@@ -55,13 +55,47 @@ test('correct allows edited values but a soft rejection leaves the flag open', (
   assert.strictEqual(confirmed.updates.filter((update) => update.tab === 'DataQuality')[0].values.Status, 'resolved');
 });
 
-test('a crash after BodyMetrics before OpsDedup still heals the flag resolution', () => {
-  const op = bodyOp('OP_accept_3', 'accept', VALUES);
+/** @param {string} opId @param {string} flagStatus */
+function crashedAccept(opId, flagStatus) {
+  const op = bodyOp(opId, 'accept', VALUES);
+  const first = ApiCore.planBatch([op], state(), context());
+  assert.strictEqual(first.results[0].status, 'acked', JSON.stringify(first.results[0]));
+  const row = /** @type {any} */ ({});
+  columns.BodyMetrics.forEach((name, index) => { row[name] = first.appends.BodyMetrics[0][index]; });
+  assert.strictEqual(row.ID, 'B_' + opId + '_20261210');
+  const current = ScreensCore.latestBodyWeeks([row])[0];
   const st = state();
-  st.body[WEEK] = { currentMetricId: 'B_OP_accept_3', current: null };
-  const plan = ApiCore.planBatch([op], st, context());
-  assert.strictEqual(plan.results[0].status, 'duplicate');
-  assert.strictEqual(plan.updates.filter((update) => update.tab === 'DataQuality')[0].values.Status, 'resolved');
+  st.body[WEEK] = ScreensCore.bodyState([current], WEEK);
+  return { op, st, rows: [{ ...flagRow, Status: flagStatus }] };
+}
+
+test('a crash after BodyMetrics before flag resolution replays the real day row and heals OpsDedup', () => {
+  const crashed = crashedAccept('OP_accept_3', 'open');
+  const plan = ApiCore.planBatch([crashed.op], crashed.st, context(crashed.rows));
+  assert.strictEqual(plan.results[0].status, 'duplicate', JSON.stringify(plan.results[0]));
+  assert.strictEqual(plan.results[0].stored.rowRef.id, 'B_OP_accept_3_20261210');
+  assert.deepStrictEqual(plan.appends, {});
+  assert.strictEqual(plan.dedupRows.length, 1);
+  assert.deepStrictEqual(plan.updates, [{ tab: 'DataQuality', keyCol: 'DQ_ID', key: flagRow.DQ_ID, values: { Status: 'resolved' } }]);
+});
+
+test('a crash after flag resolution before OpsDedup is accepted without writing the flag twice', () => {
+  const crashed = crashedAccept('OP_accept_4', 'resolved');
+  const plan = ApiCore.planBatch([crashed.op], crashed.st, context(crashed.rows));
+  assert.strictEqual(plan.results[0].status, 'duplicate', JSON.stringify(plan.results[0]));
+  assert.deepStrictEqual(plan.appends, {});
+  assert.deepStrictEqual(plan.updates, []);
+  assert.strictEqual(plan.dedupRows.length, 1);
+});
+
+test('a changed retry never masquerades as a crash replay', () => {
+  const crashed = crashedAccept('OP_accept_5', 'resolved');
+  const changed = bodyOp('OP_accept_5', 'correct', { ...VALUES, weight: 70.25 });
+  const plan = ApiCore.planBatch([changed], crashed.st, context(crashed.rows));
+  assert.strictEqual(plan.results[0].status, 'rejected');
+  assert.deepStrictEqual(plan.appends, {});
+  assert.deepStrictEqual(plan.updates, []);
+  assert.deepStrictEqual(plan.dedupRows, []);
 });
 
 test('discard is idempotent per opId and per already ignored flag', () => {

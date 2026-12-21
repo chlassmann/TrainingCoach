@@ -1,10 +1,21 @@
 'use strict';
-var API_HEALTH_SYNC_FLAG_WINDOW_ROWS = 2000;
-
 function ApiHealthSync_rows_(ss) {
   var sh = ss && ss.getSheetByName ? ss.getSheetByName('DataQuality') : null;
   if (!sh) return [];
-  return ApiJobs_readTable_(sh, API_HEALTH_SYNC_FLAG_WINDOW_ROWS).rows;
+  var header = Api_header_(sh);
+  var keyCol = header.indexOf('DQ_ID');
+  if (keyCol < 0 || typeof sh.createTextFinder !== 'function') return [];
+  var ranges = sh.createTextFinder('DQ-HS-').matchEntireCell(false).findAll();
+  var rowNumbers = {};
+  ranges.forEach(function (range) {
+    if (range.getColumn() === keyCol + 1) rowNumbers[String(range.getRow())] = true;
+  });
+  return Object.keys(rowNumbers).map(function (key) { return Number(key); }).sort(function (a, b) { return a - b; }).map(function (rowNumber) {
+    var values = sh.getRange(rowNumber, 1, 1, header.length).getValues()[0];
+    var row = {};
+    header.forEach(function (name, index) { row[name] = ApiJobs_cell_(values[index]); });
+    return row;
+  });
 }
 
 function ApiHealthSync_latestJob_(ss) {

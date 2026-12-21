@@ -316,6 +316,12 @@ var ApiCore = (function () {
         var p = v.p, t = v.type;
         /** @type {any} */ var stored;
         if (t === 'body_week') { // ScreensCore.planBodyWeek validates (hard reject 30-200 kg, Friday week start, confirmable plausibility) and builds the row
+          state.body = state.body || {};
+          var bst = state.body[p.weekStart] || {};
+          if (state.bodyFailed && state.bodyFailed[p.weekStart]) { // the week could not be read: never accept blind (no supersede, no plausibility), retry later; nothing written
+            results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: ERR_MSG.INTERNAL, retryable: true } });
+            return;
+          }
           /** @type {any} */
           var healthFlag = null;
           if (p.healthFlagId !== undefined || p.healthFlagMode !== undefined) {
@@ -323,20 +329,31 @@ var ApiCore = (function () {
               results.push({ opId: opId, status: 'rejected', err: { code: 'VALIDATION', msg: 'Der Prüf-Eintrag ist bereits entschieden.', retryable: false } });
               return;
             }
-            var hd = healthSyncCore().validateBodyDecision(ctx.healthFlags || [], p, ctx.schema.rules.weekOf);
+            var hd = healthSyncCore().validateBodyDecision(ctx.healthFlags || [], p, ctx.schema.rules.weekOf, true);
             if (!hd.ok) {
               results.push({ opId: opId, status: 'rejected', err: { code: hd.err.code, msg: hd.err.msg, retryable: false } });
               return;
             }
             healthFlag = hd.flag;
+            var healthDayId = 'B_' + opId + '_' + healthFlag.date.replace(/-/g, '');
+            var currentDayIds = bst.current && bst.current.dayIds || {};
+            if (currentDayIds[healthFlag.date] === healthDayId) {
+              var storedDay = bst.current.days && bst.current.days[healthFlag.date];
+              if (!healthSyncCore().bodyValuesMatch(storedDay, p.days[healthFlag.date])) {
+                results.push({ opId: opId, status: 'rejected', err: { code: 'VALIDATION', msg: 'Die Operation wurde bereits mit anderen Werten gespeichert.', retryable: false } });
+                return;
+              }
+              if (healthFlag.status === 'open') resolveHealthFlag(healthFlag);
+              results.push(dupResult(opId, t, { duplicateOf: 'metric_id', rowRef: { tab: 'BodyMetrics', id: healthDayId } }));
+              return;
+            }
+            if (healthFlag.status !== 'open') {
+              results.push({ opId: opId, status: 'rejected', err: { code: 'VALIDATION', msg: 'Der Prüf-Eintrag ist bereits entschieden.', retryable: false } });
+              return;
+            }
           }
-          state.body = state.body || {};
-          var bst = state.body[p.weekStart] || {};
-          if (state.bodyFailed && state.bodyFailed[p.weekStart]) { // the week could not be read: never accept blind (no supersede, no plausibility), retry later; nothing written
-            results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: ERR_MSG.INTERNAL, retryable: true } });
-            return;
-          }
-          if (bst.currentMetricId === 'B_' + opId) { resolveHealthFlag(healthFlag); results.push(dupResult(opId, t, { duplicateOf: 'metric_id', rowRef: { tab: 'BodyMetrics', id: bst.currentMetricId } })); return; } // retry after a crash between the BodyMetrics and OpsDedup appends: the row exists, do not supersede it with itself
+          var metricId = String(bst.currentMetricId || '');
+          if (!healthFlag && (metricId === 'B_' + opId || metricId.indexOf('B_' + opId + '_') === 0)) { results.push(dupResult(opId, t, { duplicateOf: 'metric_id', rowRef: { tab: 'BodyMetrics', id: metricId } })); return; } // retry after a crash between the BodyMetrics and OpsDedup appends: the row exists, do not supersede it with itself
           if (!ctx.screensCore) { results.push({ opId: opId, status: 'rejected', err: { code: 'NOT_IMPLEMENTED', msg: ERR_MSG.NOT_IMPLEMENTED, retryable: false } }); return; }
           if (!ctx.columns.BodyMetrics || !ctx.screensCore.BODY_COLS.every(function (/** @type {string} */ h) { return ctx.columns.BodyMetrics.indexOf(h) >= 0; })) { // a save into an incomplete sheet would silently lose values (toRow drops unknown columns)
             results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: 'Das Tabellenblatt BodyMetrics hat nicht alle Spalten laut Schema (ID … Note). Bitte zuerst die fehlenden Spalten ergänzen, dann wird neu versucht.', retryable: true } });
@@ -350,7 +367,7 @@ var ApiCore = (function () {
             if (dayIds[String(r.Date)]) updates.push({ tab: 'BodyMetrics', keyCol: 'Date', key: String(r.Date), values: r });
             else add('BodyMetrics', r);
           });
-          state.body[p.weekStart] = Object.assign({}, bst, { currentMetricId: 'B_' + opId, current: bw.merged || bst.current }); // a second op of the same week in this batch supersedes the first AND merges onto it (D121)
+          state.body[p.weekStart] = Object.assign({}, bst, { currentMetricId: bw.merged && bw.merged.metricId || 'B_' + opId, current: bw.merged || bst.current }); // a second op of the same week in this batch supersedes the first AND merges onto it (D121)
           resolveHealthFlag(healthFlag);
           known.set(opId, bw.stored);
           dedupRows.push(toRow({ Op_ID: opId, Op_Type: t, Result_Json: JSON.stringify(bw.stored), Processed_At: now }, ctx.columns.OpsDedup));

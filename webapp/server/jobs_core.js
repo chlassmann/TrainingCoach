@@ -62,6 +62,15 @@ var JobsCore = (function () {
     var retry = Number(job.Attempts) < Number(job.Max_Attempts);
     return Object.assign({}, job, { Rev: Number(job.Rev || 0) + 1, Status: retry ? 'queued' : 'failed', Error: String(error).slice(0, 500), Lease_Until: '', Finished_At: retry ? '' : new Date(nowMs).toISOString() });
   }
+  /** @param {any} job @param {number} nowMs @param {string} error @param {number} retryMs @returns {any} */
+  function defer(job, nowMs, error, retryMs) {
+    var delay = Number(retryMs);
+    if (!isFinite(delay) || delay <= 0) delay = 60000;
+    delay = Math.max(1000, Math.min(900000, delay));
+    return Object.assign({}, job, { Rev: Number(job.Rev || 0) + 1, Status: 'running', Attempts: Math.max(0, Number(job.Attempts || 0) - 1),
+      Error: String(error).slice(0, 500), Lease_Until: new Date(nowMs + delay).toISOString(), Finished_At: '' });
+  }
+
   /**
    * Ownership check for the adapter (MIG-41), run under the script lock before writing complete()/fail(): the STORED row must still be the claim this worker took
    * (running, same attempt and lease). A worker that outlived its lease (execution limit 6 min > LEASE_MS 5 min) must not overwrite the second claim.
@@ -70,7 +79,7 @@ var JobsCore = (function () {
   function holdsLease(stored, claimed) {
     return !!stored && !!claimed && stored.Status === 'running' && Number(stored.Attempts) === Number(claimed.Attempts) && String(stored.Lease_Until) === String(claimed.Lease_Until);
   }
-  return { holdsLease: holdsLease, TYPES: TYPES, LEASE_MS: LEASE_MS, MAX_SESSION_ASSESS: MAX_SESSION_ASSESS, enqueue: enqueue, claim: claim, complete: complete, fail: fail };
+  return { holdsLease: holdsLease, TYPES: TYPES, LEASE_MS: LEASE_MS, MAX_SESSION_ASSESS: MAX_SESSION_ASSESS, enqueue: enqueue, claim: claim, complete: complete, fail: fail, defer: defer };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = JobsCore;

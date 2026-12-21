@@ -84,7 +84,7 @@ function Api_batchWriteImpl_(ops, clientVersion) {
         readiness: Api_readinessTail_(ss), // D174: Supersedes_ID chain + Session_ID backfill of the day's readiness rows
         sessionRows: ApiJobs_readTable_(Api_sheet_(ss, 'Sessions'), API_SESSIONS_WINDOW_ROWS).rows
       };
-      if (needsHealthFlags) state.healthFlags = ApiJobs_readTable_(Api_sheet_(ss, 'DataQuality'), 2000).rows;
+      if (needsHealthFlags) state.healthFlags = ApiHealthSync_rows_(ss);
       if (ops.some(function (op) { return op && op.type === 'session_start' && op.payload && op.payload.planSnapshotId; })) {
         learningSnapshots = Api_learningSnapshots_(Api_sheet_(ss, 'OpsDedup'));
         try { learningContext = typeof ApiLearning_snapshotContext_ === 'function' ? ApiLearning_snapshotContext_(ss, batchNow) : null; }

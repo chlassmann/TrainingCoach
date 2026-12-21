@@ -707,7 +707,7 @@ var TcShot = (function () {
     try {
       var healthSync = /** @type {any} */ (globalThis).TcHealthSync;
       if (healthSync && typeof healthSync.init === 'function') healthSync.init({ root: wrap, doc: globalThis.document, call: ctx.call,
-        queue: ctx.queue, kick: ctx.kick, navButton: typeof ctx.$ === 'function' ? ctx.$('tab-btn-koerper') : null });
+        isoToday: ctx.isoToday, queue: ctx.queue, kick: ctx.kick, navButton: typeof ctx.$ === 'function' ? ctx.$('tab-btn-koerper') : null });
     } catch (e) {
       var healthError = /** @type {any} */ (e);
       if (typeof ctx.banner === 'function') ctx.banner('health-sync', 'Health-Sync-Prüfung konnte nicht gestartet werden: ' + String(healthError && healthError.message ? healthError.message : healthError), false);
