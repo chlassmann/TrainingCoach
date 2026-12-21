@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { spawnSync } = require('child_process');
+const { DEV_PANEL_MARKERS } = require('./dev_panel_markers.js');
 
 const ROOT = path.join(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
@@ -67,8 +68,7 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
   });
   await test('WP8 (L6/F5): the production build contains no dev panel, no replay button and no ?page=dev gate', () => {
     const idx = read('Index.html');
-    ['devToggle', 'devPanel', 'devCounter', 'devSession', 'devLog', 'btnOne', 'btnTwenty', 'btnFlush', 'btnReplay', 'btnReset',
-      'DEV_COUNTER_KEY', 'DEV_SENT_KEY', 'logDev', 'initDev', 'page=dev'].forEach((marker) =>
+    DEV_PANEL_MARKERS.forEach((marker) =>
       assert.ok(!idx.includes(marker), 'dist/Index.html still contains ' + marker));
     assert.ok(!read('Api.gs').includes('t.page'), 'dist/Api.gs doGet still passes `page` to the template');
   });

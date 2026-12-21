@@ -45,7 +45,7 @@ test('TABS: screens.js is identical to flow.js (ids, labels, order) — TcFlow o
 });
 
 test('Index.html: nav buttons (data-tab + label) follow TcFlow.TABS exactly, in order', () => {
-  const nav = /<nav id="flow-nav"[\s\S]*?<\/nav>/.exec(index);
+  const nav = /<div id="flow-nav"[\s\S]*?<\/div>/.exec(index);
   assert.ok(nav, 'flow-nav element exists');
   /** @type {string[][]} */ const buttons = [];
   let b; const re = /<button[^>]*data-tab="([^"]+)"[^>]*>([^<]*)<\/button>/g;
@@ -53,11 +53,12 @@ test('Index.html: nav buttons (data-tab + label) follow TcFlow.TABS exactly, in 
   assert.deepStrictEqual(buttons, flowTabs, 'nav buttons == TABS (id, label, order)');
 });
 
-test('Index.html: panel sections tab-<id> exist in TABS order with matching aria-labels; every non-heute tab has its slot', () => {
-  /** @type {string[][]} */ const panels = [];
-  let p; const re = /<section id="tab-([a-z]+)"[^>]*aria-label="([^"]*)"/g;
-  while ((p = re.exec(index))) panels.push([p[1], p[2]]);
-  assert.deepStrictEqual(panels, flowTabs, 'panel sections in nav order with matching aria-labels');
+test('Index.html: panel sections tab-<id> exist in TABS order, each labelled by its tab via aria-labelledby; every non-heute tab has its slot', () => {
+  /** @type {string[]} */ const panels = [];
+  let p; const re = /<section id="tab-([a-z]+)"[^>]*aria-labelledby="tab-btn-([a-z]+)"/g;
+  while ((p = re.exec(index))) { assert.strictEqual(p[1], p[2], 'tab-' + p[1] + ' labelled by tab-btn-' + p[2]); panels.push(p[1]); }
+  assert.deepStrictEqual(panels, ids, 'panel sections in nav order, each aria-labelledby pointing at its own tab button');
+  ids.forEach((id) => assert.ok(index.includes('id="tab-btn-' + id + '"'), 'tab-btn-' + id + ' exists (aria-labelledby target)'));
   ids.filter((id) => id !== 'heute').forEach((id) => assert.ok(index.includes('id="slot-' + id + '"'), 'slot-' + id + ' exists (apply() moves screens-root into it)'));
 });
 

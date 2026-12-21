@@ -255,7 +255,7 @@ var TcFlow = (function () {
       if (!doc) return;
       TABS.forEach(function (t) { showId('tab-' + t[0], t[0] === tab); });
       var nav = $('flow-nav');
-      if (nav && nav.querySelectorAll) Array.prototype.forEach.call(nav.querySelectorAll('button'), function (/** @type {any} */ b) { var on = b.getAttribute('data-tab') === tab; b.setAttribute('aria-selected', on ? 'true' : 'false'); });
+      if (nav && nav.querySelectorAll) Array.prototype.forEach.call(nav.querySelectorAll('button'), function (/** @type {any} */ b) { var on = b.getAttribute('data-tab') === tab; b.setAttribute('aria-selected', on ? 'true' : 'false'); b.setAttribute('tabindex', on ? '0' : '-1'); });
       if (running) stage = 'run';
       showId('safety-root', stage === 'before'); showId('runner-root', stage !== 'before'); showId('flow-rail', !running);
       var back = $('flow-back'); if (back) back.hidden = stage !== 'plan';
@@ -477,7 +477,25 @@ var TcFlow = (function () {
     /** After every module ran init: wire the nav, start the background preload, show the first screen. */
     function start() {
       var nav = $('flow-nav');
-      if (nav && nav.querySelectorAll) Array.prototype.forEach.call(nav.querySelectorAll('button'), function (/** @type {any} */ b) { b.addEventListener('click', function () { go(b.getAttribute('data-tab')); }); });
+      if (nav && nav.querySelectorAll) {
+        var navButtons = Array.prototype.slice.call(nav.querySelectorAll('button'));
+        navButtons.forEach(function (/** @type {any} */ b) { b.addEventListener('click', function () { go(b.getAttribute('data-tab')); }); });
+        // WP8 review F1: ARIA tabs pattern keyboard interaction — ArrowLeft/ArrowRight move between tabs,
+        // Home/End jump to first/last. Roving tabindex (set in apply()) keeps only the active tab tabbable.
+        nav.addEventListener('keydown', function (/** @type {any} */ ev) {
+          var key = ev && ev.key;
+          if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'Home' && key !== 'End') return;
+          var current = navButtons.findIndex(function (/** @type {any} */ b) { return b.getAttribute('data-tab') === tab; });
+          if (current < 0) current = 0;
+          var next = key === 'Home' ? 0 : key === 'End' ? navButtons.length - 1
+            : key === 'ArrowLeft' ? (current - 1 + navButtons.length) % navButtons.length
+            : (current + 1) % navButtons.length;
+          ev.preventDefault();
+          var target = navButtons[next];
+          go(target.getAttribute('data-tab'));
+          if (target && typeof target.focus === 'function') target.focus();
+        });
+      }
       var back = $('flow-back'); if (back) back.addEventListener('click', backToBefore);
       var r = ctx.runner && ctx.runner(); if (r && r.isActive && r.isActive()) { running = true; stage = 'run'; if (r.rerender) r.rerender(); } // the runner rendered first, before TcSafety had loaded today's result: redraw a resumed session now that every module is up
       preload();

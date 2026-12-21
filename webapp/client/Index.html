@@ -135,7 +135,7 @@
 <div id="tc-toasts" aria-live="polite"></div>
 
 <main>
-  <section id="tab-heute" class="panel" role="tabpanel" aria-label="Heute">
+  <section id="tab-heute" class="panel" role="tabpanel" aria-labelledby="tab-btn-heute">
     <div id="flow-rail"></div>
     <div id="flow-nudge" class="nudge" hidden></div>
     <button id="flow-back" class="link" type="button" hidden>&lsaquo; Vor dem Training ändern</button>
@@ -143,28 +143,28 @@
     <div id="runner-root" hidden></div>
     <div id="bootstrapInfo" class="muted">Lade Plan ...</div>
   </section>
-  <section id="tab-koerper" class="panel" role="tabpanel" aria-label="Körper" hidden>
+  <section id="tab-koerper" class="panel" role="tabpanel" aria-labelledby="tab-btn-koerper" hidden>
     <div id="shot-root"></div>
     <div id="slot-koerper"></div>
   </section>
-  <section id="tab-woche" class="panel" role="tabpanel" aria-label="Woche" hidden>
+  <section id="tab-woche" class="panel" role="tabpanel" aria-labelledby="tab-btn-woche" hidden>
     <div id="slot-woche"><div id="screens-root"></div></div>
   </section>
-  <section id="tab-ausblick" class="panel" role="tabpanel" aria-label="Ausblick" hidden>
+  <section id="tab-ausblick" class="panel" role="tabpanel" aria-labelledby="tab-btn-ausblick" hidden>
     <div id="slot-ausblick"></div>
   </section>
-  <section id="tab-einst" class="panel" role="tabpanel" aria-label="Einstellungen" hidden>
+  <section id="tab-einst" class="panel" role="tabpanel" aria-labelledby="tab-btn-einst" hidden>
     <div id="slot-einst"></div>
   </section>
 </main>
 
-<nav id="flow-nav" role="tablist" aria-label="Bereiche">
-  <button type="button" role="tab" data-tab="heute" aria-selected="true" aria-controls="tab-heute">Heute</button>
-  <button type="button" role="tab" data-tab="koerper" aria-selected="false" aria-controls="tab-koerper">Körper</button>
-  <button type="button" role="tab" data-tab="woche" aria-selected="false" aria-controls="tab-woche">Woche</button>
-  <button type="button" role="tab" data-tab="ausblick" aria-selected="false" aria-controls="tab-ausblick">Ausblick</button>
-  <button type="button" role="tab" data-tab="einst" aria-selected="false" aria-controls="tab-einst">Einstellungen</button>
-</nav>
+<div id="flow-nav" role="tablist" aria-label="Bereiche">
+  <button type="button" role="tab" id="tab-btn-heute" data-tab="heute" aria-selected="true" aria-controls="tab-heute" tabindex="0">Heute</button>
+  <button type="button" role="tab" id="tab-btn-koerper" data-tab="koerper" aria-selected="false" aria-controls="tab-koerper" tabindex="-1">Körper</button>
+  <button type="button" role="tab" id="tab-btn-woche" data-tab="woche" aria-selected="false" aria-controls="tab-woche" tabindex="-1">Woche</button>
+  <button type="button" role="tab" id="tab-btn-ausblick" data-tab="ausblick" aria-selected="false" aria-controls="tab-ausblick" tabindex="-1">Ausblick</button>
+  <button type="button" role="tab" id="tab-btn-einst" data-tab="einst" aria-selected="false" aria-controls="tab-einst" tabindex="-1">Einstellungen</button>
+</div>
 
 <?!= include_('js/rules') ?>
 <?!= include_('js/queue') ?>
