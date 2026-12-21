@@ -15,12 +15,13 @@
  * Fully empty rows are skipped (formatting below the data must not flag every req column). Values are compared
  * trimmed and case-sensitively; 0 and FALSE are values, not empty. Composite keys ("A+B") join the key cell values
  * with '+'; a parenthetical in the key spec ("Set_ID (dedup Op_ID)") is stripped. When a key column is missing or
- * empty, the row key falls back to '#<sheet row number>'.
+ * empty, the row key falls back to '#<sheet row number>' (snapshot tabs may carry firstRow = sheet row of rows[0];
+ * default 2, because Menu_read_ reads a tail window that need not start at row 2 — review finding #4).
  *
  * Findings carry a stable `key` (type|tab|rowKey|field|rawValue). planAppends dedups against the keys of still-open
  * DataQuality rows (a re-run never duplicates an open finding; a resolved finding may be flagged again) and builds
- * the append rows with a deterministic DQ_ID (hash of key+now+index, so a re-flagged resolved finding never
- * collides with its old DQ_ID). Findings are capped at MAX_FINDINGS; `total` still counts everything found.
+ * the append rows with a run-unique DQ_ID (hash of key+now+index, so a re-flagged resolved finding never collides
+ * with its old DQ_ID; unique within a run, not stable across runs — review finding #7). Findings are capped at MAX_FINDINGS; `total` still counts everything found.
  */
 var SchemaCheckCore = (function () {
   var MAX_FINDINGS = 500;
@@ -41,9 +42,17 @@ var SchemaCheckCore = (function () {
     return String(v).trim();
   }
 
-  /** @param {string} type @param {string} tab @param {string} rowKey @param {string} field @param {string} rawValue @returns {string} stable dedup key */
+  /**
+   * @param {string} type @param {string} tab @param {string} rowKey @param {string} field @param {string} rawValue @returns {string} stable dedup key
+   * Leading apostrophes are stripped from rawValue on BOTH sides (finding and read-back row), after trimming like
+   * safeText itself trims: every DataQuality append routes each cell through ApiCore.safeText, which trims and
+   * prefixes values starting with = + - @ TAB CR with an apostrophe (formula-injection guard). Whether Sheets
+   * returns that escape apostrophe on read or consumes it, normalizing both sides keeps the dedup key stable
+   * either way (review follow-up to 9c5666b, finding #1).
+   */
   function findingKey(type, tab, rowKey, field, rawValue) {
-    return [type, tab, rowKey, field, rawValue].join('|');
+    var raw = String(rawValue == null ? '' : rawValue).trim().replace(/^'+/, '');
+    return [type, tab, rowKey, field, raw].join('|');
   }
 
   /** @param {string} keySpec tabs.json key, e.g. "Exercise_ID+Muscle" or "Set_ID (dedup Op_ID)" @returns {string[]} key column names */
@@ -53,7 +62,7 @@ var SchemaCheckCore = (function () {
 
   /**
    * @param {any[]} tabs parsed tabs.json `tabs` array
-   * @param {{tabNames: string[], tabs: Record<string, {header: string[], rows: any[][]}>}} sheet sheet snapshot
+   * @param {{tabNames: string[], tabs: Record<string, {header: string[], rows: any[][], firstRow?: number}>}} sheet sheet snapshot (firstRow = sheet row number of rows[0], default 2)
    * @returns {{findings: any[], total: number, capped: boolean}} findings (<= MAX_FINDINGS), total count, capped flag
    */
   function checkSchema(tabs, sheet) {
@@ -100,7 +109,7 @@ var SchemaCheckCore = (function () {
           if (!kv) keyOk = false;
           keyParts.push(kv);
         });
-        var rowKey = keyOk ? keyParts.join('+') : '#' + (ri + 2);
+        var rowKey = keyOk ? keyParts.join('+') : '#' + ((snap.firstRow || 2) + ri);
         cols.forEach(function (/** @type {any} */ c) {
           var idx = header.indexOf(c.name);
           if (idx < 0) return; // missing column already reported at header level
