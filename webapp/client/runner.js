@@ -1342,6 +1342,20 @@ var TcRunner = (function () {
     var r = rp && rp.res;
     return rp && rp.showOriginal && r && r.originalResult ? r.originalResult : r;
   }
+  /** @param {any} rp @param {any} selected @returns {{msg:string,code:string}|null} */
+  function planOverrideWarning(rp, selected) {
+    if (!rp || !rp.res || !selected) return null;
+    if (selected === rp.res && rp.res.revision && rp.res.revision.state === 'unresolved') {
+      var reason = String(rp.res.revision.message || 'Der überarbeitete Plan ist nicht vollständig geprüft.');
+      return { msg: 'Warnung: ' + reason + (reason.indexOf('trotzdem') >= 0 ? '' : ' Du kannst trotzdem starten oder den Originalplan wiederherstellen.'), code: String(rp.res.revision.code || 'unresolved') };
+    }
+    if (selected && (selected.ok === false || selected.validation && selected.validation.ok === false)) {
+      var original = !!(rp && rp.showOriginal && rp.res && selected === rp.res.originalResult);
+      var hardReason = original ? 'Der Originalplan besteht die Regelprüfung nicht.' : 'Der Plan besteht die Regelprüfung nicht.';
+      return { msg: 'Warnung: ' + hardReason + ' Du kannst trotzdem starten oder ' + (original ? 'die Überarbeitung' : 'den Originalplan') + ' wiederherstellen.', code: 'hard_fail' };
+    }
+    return null;
+  }
   /**
    * D168: which plan may be started for the form's gym. The shown plan (ui.rp) starts only while the form still matches
    * what was planned (gym/budget/type/day); changed inputs re-plan instead of starting a stale plan. The bootstrap plan
@@ -1362,11 +1376,10 @@ var TcRunner = (function () {
       var fresh = rp.day === o.today && rp.in && rp.in.gym === gi && rp.in.bud === String(fm.bud == null ? '' : fm.bud).trim() && rp.in.type === String(fm.type == null ? '' : fm.type).trim() && String(rp.in.readiness || '') === String(fm.readiness || '');
       if (fresh) {
         if (shown.learningStale) return { start: false, plan: null, msg: 'Der Lern- oder Datenkontext hat sich geändert. Bitte den Plan neu laden.', replan: true };
-        if (selected === rp.res && rp.res.revision && rp.res.revision.state === 'unresolved') {
-          var reason = String(rp.res.revision.message || 'Der überarbeitete Plan ist nicht vollständig geprüft.');
-          var warning = 'Warnung: ' + reason + (reason.indexOf('trotzdem') >= 0 ? '' : ' Du kannst trotzdem starten oder den Originalplan wiederherstellen.');
-          if (o.override !== true) return { start: false, plan: null, msg: warning, replan: false, override: false };
-          return { start: true, plan: shown, msg: warning, replan: false, override: true, revisionCode: String(rp.res.revision.code || 'unresolved') };
+        var overrideWarning = planOverrideWarning(rp, selected);
+        if (overrideWarning) {
+          if (o.override !== true) return { start: false, plan: null, msg: overrideWarning.msg, replan: false, override: false };
+          return { start: true, plan: shown, msg: overrideWarning.msg, replan: false, override: true, revisionCode: overrideWarning.code };
         }
         return { start: true, plan: shown, msg: '', replan: false, override: false };
       }
@@ -1590,7 +1603,7 @@ var TcRunner = (function () {
       var selected = selectedPlanResult(rp);
       var exs = selected && selected.plan && !rp.busy ? (selected.plan.exercises || []) : [];
       var unseen = !!view.canPlan && !(rp && rp.res && rp.res.plan); // the plan for these answers was never shown (failed or not asked): do not start the unseen bootstrap plan
-      var revisionOverride = !!(rp && !rp.showOriginal && rp.res && rp.res.revision && rp.res.revision.state === 'unresolved');
+      var revisionOverride = !!planOverrideWarning(rp, selected);
       var list = planListHtml(exs);
       return head + '<div class="tcr"><header><div class="row"><h1>Plan</h1><span class="sp"></span><button data-act="nlopen">Anweisung</button></div></header><main><div class="card"><h2>' + (si.hasPlan ? esc(si.title || 'Heutige Einheit') : 'Kein Plan geladen') + '</h2>' +
         (view.fuLine ? '<div class="mu" id="tcr-fu">' + esc(view.fuLine) + '</div>' : '') + '<div class="mu">' + (si.hasPlan ? esc(si.count + ' Übungen geplant') : 'Übungen kannst du im Training frei hinzufügen.') + (rin && rin.gym ? ' · ' + esc(gymLabel(rin.gym)) + (rin.bud ? ' · ' + esc(rin.bud) + ' Min' : '') : '') + '</div>' +

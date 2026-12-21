@@ -340,6 +340,21 @@ test('WP3 startPlanGate: undo selects the exact original and an unresolved revis
   assert.strictEqual(undo.start, true);
   assert.strictEqual(undo.plan, original);
   assert.strictEqual(undo.override, false);
+  const hardOriginal = Object.assign({}, originalResult, { ok: false, validation: { ok: false, issues: [{ code: 'over_time', msg_de: 'Zu lang' }], warnings: [] } });
+  const hardRp = Object.assign({}, rp, { showOriginal: true, res: Object.assign({}, rp.res, { originalResult: hardOriginal }) });
+  const hardWarning = L.startPlanGate({ form, rp: hardRp, bootPlan: null, today: '2026-11-30', canPlan: true });
+  assert.strictEqual(hardWarning.start, false, 'a hard-invalid original cannot start through the normal path');
+  assert.strictEqual(hardWarning.override, false);
+  assert.ok(hardWarning.msg.includes('Originalplan') && hardWarning.msg.includes('trotzdem'));
+  const hardOverride = L.startPlanGate({ form, rp: hardRp, bootPlan: null, today: '2026-11-30', canPlan: true, override: true });
+  assert.strictEqual(hardOverride.start, true);
+  assert.strictEqual(hardOverride.plan, original);
+  assert.strictEqual(hardOverride.override, true);
+  assert.strictEqual(hardOverride.revisionCode, 'hard_fail');
+  const hardDeps = mkDeps(null);
+  const hardRendered = L.renderHtml(null, { now: hardDeps.deps.now(), ui: { rp: hardRp, form, sheet: '' }, pending: {}, rejected: {}, canPlan: true, startInfo: { hasPlan: true, count: 1, title: 'Push' }, types: null }, hardDeps.deps);
+  assert.ok(hardRendered.includes('data-act="override"'));
+  assert.ok(hardRendered.includes('Trotzdem starten'));
   const unresolvedHtml = L.replanHtml(rp, '');
   assert.ok(unresolvedHtml.includes('Überarbeitung nicht abgeschlossen'));
   assert.ok(unresolvedHtml.includes('data-act="revisiontoggle"'));
@@ -725,6 +740,30 @@ asyncTests.push((async () => {
     assert.strictEqual(start.payload.planOverride, true);
     assert.strictEqual(start.payload.planRevisionCode, 'coach_rejected');
     assert.ok(start.payload.planOverrideReason.includes('Coach-Prüfung'));
+    validateAll(g.q);
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+asyncTests.push((async () => {
+  const name = 'WP3 glue: a hard-invalid original starts only through the audited override';
+  try {
+    const g = replanGlue();
+    const original = Object.assign({}, PLAN, { gymId: 'GYM_sheraton', timeBudgetMin: 45, sessionType: 'Pull', learningSnapshotId: 'PS_ORIGINAL' });
+    const revised = Object.assign({}, original, { learningSnapshotId: 'PS_REVISED', exercises: [PLAN.exercises[0]] });
+    g.ctx.call = () => Promise.resolve({ ok: true, data: { ok: true, plan: revised, originalResult: { ok: false, plan: original, estMin: 80, timeBudgetMin: 45, warnings: [], proposals: [], validation: { ok: false, issues: [{ code: 'over_time', msg_de: 'Zu lang' }], warnings: [] } },
+      gymId: 'GYM_sheraton', timeBudgetMin: 45, estMin: 44, warnings: [], proposals: [], revision: { state: 'unresolved', code: 'hard_fail', message: 'Die Überarbeitung ist offen.' } } });
+    g.click('replan'); await new Promise((r) => setTimeout(r, 5));
+    g.click('revisiontoggle');
+    assert.ok(g.html().includes('Originalplan ausgewählt'));
+    assert.ok(g.html().includes('data-act="override"') && g.html().includes('Trotzdem starten'));
+    g.click('override');
+    const saved = savedState(g.store);
+    assert.strictEqual(saved.planSnapshotId, 'PS_ORIGINAL');
+    assert.strictEqual(saved.planOverride, true);
+    const start = g.q.filter((/** @type {any} */ x) => x.type === 'session_start')[0];
+    assert.strictEqual(start.payload.planOverride, true);
+    assert.strictEqual(start.payload.planRevisionCode, 'hard_fail');
+    assert.ok(start.payload.planOverrideReason.includes('Originalplan'));
     validateAll(g.q);
     console.log('ok   ' + name);
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }

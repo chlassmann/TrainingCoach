@@ -264,7 +264,7 @@ var ApiCore = (function () {
    * Replay protection only covers the tail windows Api.gs reads (OpsDedup, Sets, Sessions, Readiness); replays older than those windows are
    * unsupported (queue ops are minutes/days old, not weeks). sessionIds/readinessIds undefined = check skipped (unit tests / legacy callers).
    * readiness = tail of existing Readiness rows (id, date ISO, sessionId, sup); undefined = no Supersedes_ID chain and no Session_ID backfill (unit tests / legacy callers).
-   * @typedef {{opIds: Record<string,string|object>|Map<string,string|object>, naturalKeys?: Iterable<string>, sessionIds?: Iterable<string>, readinessIds?: Iterable<string>, readiness?: Array<{id:string,date:string,sessionId:string,sup:string}>, sessionRows?: any[], body?: Record<string,any>, bodyFailed?: Record<string,boolean>}} PlanState
+   * @typedef {{opIds: Record<string,string|object>|Map<string,string|object>, naturalKeys?: Iterable<string>, sessionIds?: Iterable<string>, readinessIds?: Iterable<string>, readiness?: Array<{id:string,date:string,sessionId:string,sup:string}>, sessionRows?: any[], changeLog?: any[], body?: Record<string,any>, bodyFailed?: Record<string,boolean>}} PlanState
    * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any, outlookCore?: any, healthFlags?: any[], learningSnapshots?: Record<string,any>, learningContext?: {mode:string,key:string}|null, outlook?: {ctx: {todayIso:string, params:Record<string,any>, knownGyms:string[], sessionTypes:string[], maxDays:number}, rows: any[]}|null}} PlanCtx
    * @typedef {{opId:string, status:'acked'|'duplicate'|'rejected'|'failed', err?:{code:string,msg:string,retryable?:boolean,confirmable?:boolean}, stored?:any}} OpResult
    * @param {any[]} ops @param {PlanState} state @param {PlanCtx} ctx
@@ -424,9 +424,25 @@ var ApiCore = (function () {
             results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: 'ChangeLog oder Sessions.Summary_Json fehlt; der Override wird nicht ohne Audit und Session-Flag gestartet.', retryable: true } });
             return;
           }
-          if (sessionIds) sessionIds.add(p.sessionId);
           var overrideChangeId = p.planOverride ? 'CHG_' + String(opId).replace(/[^A-Za-z0-9_.:-]/g, '') : '';
-          if (p.planOverride) add('ChangeLog', {
+          /** @type {any} */
+          var existingOverrideChange = null;
+          if (p.planOverride) {
+            existingOverrideChange = (Array.isArray(state.changeLog) ? state.changeLog : []).filter(function (/** @type {any} */ row) { return String(row && row.Change_ID || '') === overrideChangeId; })[0] || null;
+            if (existingOverrideChange) {
+              var existingAfter = parse(String(existingOverrideChange.After_Json || '{}'));
+              var sameOverride = existingAfter && typeof existingAfter === 'object' && !Array.isArray(existingAfter) && existingAfter.planOverride === true &&
+                String(existingOverrideChange.Entity || '') === 'plan' && String(existingOverrideChange.Entity_ID || '') === String(p.sessionId) &&
+                String(existingAfter.reason || '') === String(p.planOverrideReason || '') && String(existingAfter.revisionCode || '') === String(p.planRevisionCode || '') &&
+                String(existingAfter.planSnapshotId || '') === String(p.planSnapshotId || '');
+              if (!sameOverride) {
+                results.push({ opId: opId, status: 'rejected', err: { code: 'VALIDATION', msg: 'Die Override-Operation wurde bereits mit anderen Werten protokolliert.', retryable: false } });
+                return;
+              }
+            }
+          }
+          if (sessionIds) sessionIds.add(p.sessionId);
+          if (p.planOverride && !existingOverrideChange) add('ChangeLog', {
             Change_ID: overrideChangeId, Ts: now, Entity: 'plan', Entity_ID: p.sessionId, Action: 'update', Before_Json: '',
             After_Json: JSON.stringify({ planOverride: true, reason: p.planOverrideReason, revisionCode: p.planRevisionCode, planSnapshotId: p.planSnapshotId }),
             Source: 'user', Proposal_ID: '', Reason: 'Unaufgelöste Planüberarbeitung trotz Warnung gestartet'
