@@ -11,7 +11,7 @@ function installMenuTrigger() {
   var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'onOpen'; });
   if (has) return 'Menü-Trigger ist schon installiert (Ziel dieses Projekts: "' + ss.getName() + '").';
   ScriptApp.newTrigger('onOpen').forSpreadsheet(ss).onOpen().create();
-  return 'Menü-Trigger installiert für das Sheet "' + ss.getName() + '" (' + ss.getId() + '). Falls das nicht das Live-Sheet ist: Script-Property TEST_SS_ID entfernen und erneut ausführen. Sheet neu laden, dann erscheint das Menü "Training Coach".';
+  return 'Menü-Trigger installiert für das Sheet "' + ss.getName() + '" (' + ss.getId() + '). Falls das nicht das Live-Sheet ist: Script-Property SPREADSHEET_ID auf die Live-Sheet-ID setzen (Legacy TEST_SS_ID/SHEET_ID entfernen) und erneut ausführen. Sheet neu laden, dann erscheint das Menü "Training Coach".';
 }
 
 /** Runs when the Sheet is opened (installable trigger, see installMenuTrigger). Only adds the menu, never writes. */

@@ -11,6 +11,7 @@ var API_OPS_WINDOW_ROWS = 2000;
 var API_NATKEY_WINDOW_ROWS = API_SETS_WINDOW_ROWS;
 var API_READINESS_DEDUP_ROWS = 200;
 var _ssCache = null;
+var _ssLegacyWarned = false; // M11: Legacy-Property-Namen (TEST_SS_ID/SHEET_ID) nur einmal pro Execution warnen
 var _logBuf = null;
 
 function doGet(e) {
@@ -211,9 +212,16 @@ function Api_writeLogs_(rows) {
 function Api_ss_() {
   if (_ssCache) return _ssCache;
   var props = PropertiesService.getScriptProperties();
-  var id = props.getProperty('TEST_SS_ID') || props.getProperty('SHEET_ID'); // TEST_SS_ID: same property the kit, import and crosscheck use
+  // M11: Lesereihenfolge SPREADSHEET_ID, TEST_SS_ID, SHEET_ID. TEST_SS_ID/SHEET_ID sind Legacy-Namen
+  // (kit, import und crosscheck nutzen sie weiter; CROSSCHECK_SS_ID bleibt unveraendert) und werden
+  // einmal pro Execution gewarnt. Bewusst console.warn statt Api_log_: Api_log_ ruft selbst Api_ss_ auf.
+  var id = props.getProperty('SPREADSHEET_ID') || props.getProperty('TEST_SS_ID') || props.getProperty('SHEET_ID');
+  if (id && !props.getProperty('SPREADSHEET_ID') && !_ssLegacyWarned) {
+    _ssLegacyWarned = true;
+    console.warn('Api_ss_: Legacy-Script-Property TEST_SS_ID/SHEET_ID verwendet — bitte auf SPREADSHEET_ID umstellen.');
+  }
   var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive(); // getActive() is null in a standalone script
-  if (!ss) throw new Error('No sheet: set script property TEST_SS_ID');
+  if (!ss) throw new Error('No sheet: set script property SPREADSHEET_ID (Legacy: TEST_SS_ID/SHEET_ID)');
   _ssCache = ss;
   return ss;
 }
