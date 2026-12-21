@@ -93,7 +93,7 @@
   /* bottom tab bar */
   #flow-nav { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); background: var(--card); border-top: 2px solid var(--ink); z-index: 50; }
   #flow-nav button { overflow: hidden; text-overflow: ellipsis; padding: 0 2px; margin: 0; min-height: 60px; border: 0; border-radius: 0; font-size: 15px; font-weight: 600; background: var(--card); border-top: 5px solid transparent; }
-  #flow-nav button[aria-current="page"] { background: var(--ink); color: var(--bg); border-top-color: var(--plate); font-weight: 700; }
+  #flow-nav button[aria-selected="true"] { background: var(--ink); color: var(--bg); border-top-color: var(--plate); font-weight: 700; }
   body.running #flow-nav { display: none; } /* the runner owns the screen (its bottom sheet and Save/Finish must stay tappable) */
   body.running { padding-bottom: 0; }
   body.running #status { display: none; } /* D17: no connectivity header while training */
@@ -135,7 +135,7 @@
 <div id="tc-toasts" aria-live="polite"></div>
 
 <main>
-  <section id="tab-heute" class="panel" aria-label="Heute">
+  <section id="tab-heute" class="panel" role="tabpanel" aria-labelledby="tab-btn-heute">
     <div id="flow-rail"></div>
     <div id="flow-nudge" class="nudge" hidden></div>
     <button id="flow-back" class="link" type="button" hidden>&lsaquo; Vor dem Training ändern</button>
@@ -143,39 +143,28 @@
     <div id="runner-root" hidden></div>
     <div id="bootstrapInfo" class="muted">Lade Plan ...</div>
   </section>
-  <section id="tab-koerper" class="panel" aria-label="Körper" hidden>
+  <section id="tab-koerper" class="panel" role="tabpanel" aria-labelledby="tab-btn-koerper" hidden>
     <div id="shot-root"></div>
     <div id="slot-koerper"></div>
   </section>
-  <section id="tab-woche" class="panel" aria-label="Woche" hidden>
+  <section id="tab-woche" class="panel" role="tabpanel" aria-labelledby="tab-btn-woche" hidden>
     <div id="slot-woche"><div id="screens-root"></div></div>
   </section>
-  <section id="tab-ausblick" class="panel" aria-label="Ausblick" hidden>
+  <section id="tab-ausblick" class="panel" role="tabpanel" aria-labelledby="tab-btn-ausblick" hidden>
     <div id="slot-ausblick"></div>
   </section>
-  <section id="tab-einst" class="panel" aria-label="Einstellungen" hidden>
+  <section id="tab-einst" class="panel" role="tabpanel" aria-labelledby="tab-btn-einst" hidden>
     <div id="slot-einst"></div>
-    <p><a id="devToggle" href="#dev" class="muted">Dev-Panel</a></p>
-    <div id="devPanel" hidden>
-      <h2>Testsätze (Entwickler)</h2>
-      <div class="muted">Counter: <span id="devCounter">0</span> · Session <span id="devSession"></span></div>
-      <button id="btnOne">Testsatz erfassen</button>
-      <button id="btnTwenty">Alle 20 Testsätze</button>
-      <button id="btnFlush">Jetzt senden</button>
-      <button id="btnReplay">Gleiche Op-IDs erneut senden (Replay)</button>
-      <button id="btnReset">Counter zurücksetzen</button>
-      <pre id="devLog"></pre>
-    </div>
   </section>
 </main>
 
-<nav id="flow-nav" aria-label="Bereiche">
-  <button type="button" data-tab="heute" aria-current="page">Heute</button>
-  <button type="button" data-tab="koerper">Körper</button>
-  <button type="button" data-tab="woche">Woche</button>
-  <button type="button" data-tab="ausblick">Ausblick</button>
-  <button type="button" data-tab="einst">Einstellungen</button>
-</nav>
+<div id="flow-nav" role="tablist" aria-label="Bereiche">
+  <button type="button" role="tab" id="tab-btn-heute" data-tab="heute" aria-selected="true" aria-controls="tab-heute" tabindex="0">Heute</button>
+  <button type="button" role="tab" id="tab-btn-koerper" data-tab="koerper" aria-selected="false" aria-controls="tab-koerper" tabindex="-1">Körper</button>
+  <button type="button" role="tab" id="tab-btn-woche" data-tab="woche" aria-selected="false" aria-controls="tab-woche" tabindex="-1">Woche</button>
+  <button type="button" role="tab" id="tab-btn-ausblick" data-tab="ausblick" aria-selected="false" aria-controls="tab-ausblick" tabindex="-1">Ausblick</button>
+  <button type="button" role="tab" id="tab-btn-einst" data-tab="einst" aria-selected="false" aria-controls="tab-einst" tabindex="-1">Einstellungen</button>
+</div>
 
 <?!= include_('js/rules') ?>
 <?!= include_('js/queue') ?>
@@ -199,8 +188,6 @@
   function isoToday() { var t = new Date(); return t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2); }
   var TIMEOUT_MS = 25000;
   var BOOT_KEY = 'tc.bootstrap.v1';
-  var DEV_COUNTER_KEY = 'tc.dev.counter';
-  var DEV_SENT_KEY = 'tc.dev.sent.v1';
   var $ = function (id) { return document.getElementById(id); };
   var flow = null; /*  TcFlow instance (screen flow), set below; canStart() asks it for gym and time */
   var debug = null;
@@ -208,7 +195,7 @@
 
   function banner(id, text, withReload) {
     var el = $('banner-' + id);
-    if (!el) { el = document.createElement('div'); el.id = 'banner-' + id; el.className = 'banner'; $('banners').appendChild(el); }
+    if (!el) { el = document.createElement('div'); el.id = 'banner-' + id; el.className = 'banner'; el.setAttribute('role', 'alert'); $('banners').appendChild(el); }
     el.textContent = text;
     if (withReload) {
       var b = document.createElement('button');
@@ -237,7 +224,6 @@
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
   if (window.TcSettings && TcSettings.applyStored) TcSettings.applyStored(lsGet); /*  E-8 Darstellung (D136): apply the stored theme/size before first paint */
-  function logDev(msg) { var p = $('devLog'); p.textContent = new Date().toLocaleTimeString('de-DE') + ' ' + msg + '\n' + p.textContent; }
 
   var queue = TcQueue.create({
     buildId: BUILD_ID,
@@ -247,7 +233,7 @@
     onStorageError: function () { banner('storage', 'Speicher voll oder gesperrt: Offline-Warteschlange nur im Arbeitsspeicher, nicht neu laden.', false); },
     onClientStale: function () { banner('stale', 'Neue Version verfügbar. Offene Einträge bleiben erhalten.', true); },
     onBuildMismatch: function () { banner('build', 'Der Server hat eine neuere Version. Bitte neu laden, sobald die Warteschlange leer ist.', true); },
-    onRulesHashChanged: function () { logDev('Regeln geändert, lade Bootstrap neu'); bootstrap(); },
+    onRulesHashChanged: function () { bootstrap(); },
     onRejected: function (e) { banner('rej', 'Ein Eintrag wurde vom Server abgelehnt: ' + ((e.err && e.err.msg) || 'unbekannt') + ' (' + queue.rejected().length + ' insgesamt)', false); },
     onError: function (e) { var s = $('status'); s.hidden = false; s.title = e.code + ': ' + e.msg; if (queue.pending() === 0) s.textContent = 'Senden fehlgeschlagen: ' + (e.msg || e.code); }
   });
@@ -330,37 +316,6 @@
   if (flow) flow.start(); /*  nav, background plan preload, first screen */
   if (flow && deep.tab) flow.go(deep.tab);
   if (queue.pending() > 0) auto.kick();
-
-  /*  ---- dev panel (?page=dev; the server passes `page` to the template, the hash #dev also works) ---- */
-  var page = '<?!= typeof page === "undefined" ? "" : String(page).replace(/[^a-z]/g, "") ?>';
-  function initDev() {
-    $('devPanel').hidden = false;
-    var iso = isoToday();
-    var sessionId = 'DEV-' + iso;
-    $('devToggle').hidden = true;
-    $('devSession').textContent = sessionId;
-    var counter = function () { return parseInt(lsGet(DEV_COUNTER_KEY) || '0', 10) || 0; };
-    var sent = function () { try { return JSON.parse(lsGet(DEV_SENT_KEY) || '[]'); } catch (e) { return []; } };
-    var showCounter = function () { $('devCounter').textContent = String(counter()); };
-    var addOne = function () {
-      var n = counter() + 1;
-      var op = queue.enqueue('set_log', { sessionId: sessionId, slotId: 'DEV-SLOT', date: iso, setNo: n, exerciseId: 'DEV-EX', exerciseOrder: 1, role: 'work', weightRaw: String(50 + (n % 5) * 2.5).replace('.', ','), reps: 8 + (n % 3), rir: 2 });
-      lsSet(DEV_COUNTER_KEY, String(n));
-      var list = sent(); list.push(op); lsSet(DEV_SENT_KEY, JSON.stringify(list));
-      showCounter(); logDev('Satz ' + n + ' eingereiht, op ' + op.opId.slice(0, 8));
-    };
-    $('btnOne').onclick = function () { addOne(); auto.kick(); };
-    $('btnTwenty').onclick = function () { for (var i = 0; i < 20; i++) addOne(); logDev('20 Sätze eingereiht (nicht gesendet, falls offline)'); auto.kick(); };
-    $('btnFlush').onclick = function () { auto.kick().then(function (r) { logDev('Senden: ' + JSON.stringify(r)); }); };
-    $('btnReplay').onclick = function () {
-      var list = sent(); var added = queue.replay(list);
-      logDev('Replay: ' + list.length + ' Op-IDs, ' + added + ' neu eingereiht'); auto.kick().then(function (r) { logDev('Senden: ' + JSON.stringify(r)); });
-    };
-    $('btnReset').onclick = function () { lsSet(DEV_COUNTER_KEY, '0'); lsSet(DEV_SENT_KEY, '[]'); showCounter(); };
-    showCounter();
-  }
-  $('devToggle').onclick = function (ev) { ev.preventDefault(); initDev(); };
-  if (page === 'dev' || location.hash === '#dev' || /[?&]page=dev/.test(location.search)) initDev();
 })();
 </script>
 </body>

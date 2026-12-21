@@ -159,7 +159,7 @@ function ApiDriveImport_runImpl_(daysBack) {
 }
 
 function api_healthSyncDays(days) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     var isos = [];
     (Array.isArray(days) ? days : String(days || '').split(',')).forEach(function (d) {
       var s = String(d || '').trim();

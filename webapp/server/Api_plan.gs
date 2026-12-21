@@ -1,5 +1,5 @@
 // MIG-35 Apps Script adapter of the plan generator (docs/webapp/09-plan-generator.md). I/O ONLY: plan logic is PlanCore, daily review/revision is PlanReviewCore + PlanRevisionCore.
-// Reuses Api.gs helpers (guard, Api_ss_, Api_sheet_, Api_readTail_, Api_params_, Api_log_; one shared Apps Script global scope). All helpers start with ApiPlan_.
+// Reuses Api.gs helpers (Api_guardCall_, Api_ss_, Api_sheet_, Api_readTail_, Api_params_, Api_log_; one shared Apps Script global scope). All helpers start with ApiPlan_.
 // Client function: api_planDay. api_bootstrap fills `session` through ApiPlan_baseSession_ (never throws, never blocks the bootstrap).
 var API_PLAN_HORIZON_ROWS = 600;       // HorizonTargets: ~10 muscle groups x 5 sessions x a few weeks
 var API_PLAN_TEMPLATE_ROWS = 500;     // PlanSessions: header + line rows of all templates (~60 today)
@@ -17,7 +17,7 @@ function ApiPlan_learningScope_(built, params, result, applied) { return typeof 
  * @param {{buildId:string, schemaV:number}=} clientVersion
  */
 function api_planDay(params, clientVersion) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
     var p = params || {};
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) return { err: { code: 'VALIDATION', msg: 'Datum muss JJJJ-MM-TT sein.' } };
@@ -421,7 +421,7 @@ function ApiPlan_weekPlan_(ss, date) {
  * @param {{buildId:string, schemaV:number}=} clientVersion
  */
 function api_weekPlan(params, clientVersion) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
     var p = params || {};
     var date = /^\d{4}-\d{2}-\d{2}$/.test(String(p.date || '')) ? String(p.date) : Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');

@@ -1,6 +1,6 @@
-// MIG-42 Apps Script adapter of the evidence review (research_run, D21) and the AG-08 log intake. I/O ONLY: all logic is ResearchCore / LogparseCore
-// (research_core.js / logparse_core.js -> dist/ResearchCore.gs / LogparseCore.gs). Shares the Apps Script global scope with Api.gs / Api_jobs.gs / Api_llm.gs.
-// All helpers start with ApiResearch_. Only api_* functions with a guard() are client-callable; everything with arguments ends in `_`.
+// MIG-42 Apps Script adapter of the evidence review (research_run, D21). I/O ONLY: all logic is ResearchCore
+// (research_core.js -> dist/ResearchCore.gs). Shares the Apps Script global scope with Api.gs / Api_jobs.gs / Api_llm.gs. AG-08 log intake mit WP6 entfernt.
+// All helpers start with ApiResearch_. Only api_* functions with a Api_guardCall_() are client-callable; everything with arguments ends in `_`.
 // Config keys read: llm_budget_eur, llm_warn_pct (via ApiLlm_config_), research_mailto (optional Crossref/PubMed contact; NEVER defaulted: personal data).
 // Writes: EvidenceLog (append, once per Evidence_ID), Cycle Last_Evidence_Review (final step only), Principles + ChangeLog + Proposals (accept path, one lock).
 var API_RESEARCH_WINDOW_ROWS = 500;
@@ -53,10 +53,17 @@ function ApiResearch_evidenceRows_(ss) {
   return sh ? ApiJobs_readTable_(sh, API_RESEARCH_EVIDENCE_ROWS).rows : [];
 }
 
+/** WP5: User-Agent mit Kontakt (OWNER_EMAIL) — Crossref & Co. erwarten eine identifizierbare Client-Kennung. */
+function ApiResearch_uaHeaders_() {
+  var owner = '';
+  try { owner = PropertiesService.getScriptProperties().getProperty('OWNER_EMAIL') || ''; } catch (e) { owner = ''; }
+  return { 'User-Agent': 'TrainingCoach-Research/1.0' + (owner ? ' (mailto:' + owner + ')' : '') };
+}
+
 /** One GET; status 0 = network failure (the core treats every non-200 as transient / failed step). */
 function ApiResearch_fetchText_(url) {
   try {
-    var r = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true, followRedirects: true, timeout: 30000 }); // 30 s: a hanging endpoint must not eat the whole job deadline
+    var r = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true, followRedirects: true, timeout: 30000, headers: ApiResearch_uaHeaders_() }); // 30 s: a hanging endpoint must not eat the whole job deadline
     return { status: r.getResponseCode(), body: r.getContentText() };
   } catch (e) { return { status: 0, body: '' }; }
 }
@@ -65,7 +72,7 @@ function ApiResearch_fetchText_(url) {
 function ApiResearch_fetchAll_(urls) {
   var out = [];
   for (var i = 0; i < urls.length; i += API_RESEARCH_FETCH_ALL_MAX) {
-    var batch = urls.slice(i, i + API_RESEARCH_FETCH_ALL_MAX).map(function (u) { return { url: u, method: 'get', muteHttpExceptions: true, followRedirects: true, timeout: 30000 }; });
+    var batch = urls.slice(i, i + API_RESEARCH_FETCH_ALL_MAX).map(function (u) { return { url: u, method: 'get', muteHttpExceptions: true, followRedirects: true, timeout: 30000, headers: ApiResearch_uaHeaders_() }; });
     try {
       UrlFetchApp.fetchAll(batch).forEach(function (r) { out.push({ status: r.getResponseCode(), body: r.getContentText() }); });
     } catch (e) { batch.forEach(function () { out.push({ status: 0, body: '' }); }); }
@@ -133,15 +140,11 @@ function ApiResearch_env_(ss) {
     },
     fetchText: ApiResearch_fetchText_,
     fetchCrossrefAll: ApiResearch_fetchAll_,
+    sleep: function (ms) { Utilities.sleep(ms); }, // WP5: In-Step-Retry-Delays des Cores (deadline-gedeckelt dort)
     appendEvidence: function (rows) { ApiResearch_appendEvidence_(ss, rows); },
     listJobs: function () { return ApiJobs_readJobs_(ss); },
     writeCycle: function (key, value) { ApiResearch_writeCycle_(ss, key, value); },
     today: ApiJobs_todayIso_,
     mailto: (function () { try { return ApiResearch_config_(ss, 'research_mailto') || undefined; } catch (e) { return undefined; } })() // never let a Config problem fail unrelated jobs
   };
-}
-
-/** env.logparse of AgentsCore.executeJob. */
-function ApiResearch_logparseEnv_() {
-  return { parseWeight: Rules.parseWeight };
 }

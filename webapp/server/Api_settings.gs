@@ -1,5 +1,5 @@
 // E-8 part 1 (D146): Trigger settings via the Config tab (TAB-01). I/O ONLY: all rules are SettingsCore (settings_core.js -> dist/SettingsCore.gs).
-// Reuses Api.gs (guard, Api_ss_, Api_sheet_, Api_header_, Api_readTail_, Api_append_, Api_log_, Api_bumpVersion_) and Api_jobs.gs (ApiJobs_cell_, ApiJobs_appendRow_).
+// Reuses Api.gs (Api_guardCall_, Api_ss_, Api_sheet_, Api_header_, Api_readTail_, Api_append_, Api_log_, Api_bumpVersion_) and Api_jobs.gs (ApiJobs_cell_, ApiJobs_appendRow_).
 // All helpers start with ApiSet_ (one shared Apps Script global scope).
 //
 // LOCKING: read + validate + ChangeLog + Config write are ONE script-lock section. ChangeLog is written FIRST with the opId-derived
@@ -34,7 +34,7 @@ function ApiSet_upsert_(ss, sh, t, rowObj) {
 
 /** FN: read-only. The trigger keys of the Einstellungen card with value/rev (missing key -> null). Other Config keys stay private. */
 function api_getSettings() {
-  return guard(function () {
+  return Api_guardCall_(function () {
     var ss = Api_ss_();
     var t = Api_readTail_(Api_sheet_(ss, 'Config'), API_SET_CONFIG_ROWS);
     var ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value'), ti = t.header.indexOf('Type'), ri = t.header.indexOf('Rev'), di = t.header.indexOf('Description');
@@ -56,7 +56,7 @@ function api_getSettings() {
  * @param {string} opId @param {string} key @param {any} value @param {any} baseRev
  */
 function api_saveConfig(opId, key, value, baseRev) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     key = String(key || '');
     if (!SettingsCore.TRIGGER_KEYS[key]) return { err: { code: 'VALIDATION', msg: 'Unbekannter Schlüssel.' } };

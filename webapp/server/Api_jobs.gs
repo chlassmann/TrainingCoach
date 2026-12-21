@@ -320,8 +320,7 @@ function ApiJobs_io_(ss) {
       });
     },
     loadEvidencePack: function () { return ApiJobs_loadEvidencePack_(); }, // D184
-    research: ApiResearch_env_(ss), // MIG-42 (Api_research.gs)
-    logparse: ApiResearch_logparseEnv_()
+    research: ApiResearch_env_(ss) // MIG-42 (Api_research.gs)
   };
   return {
     lock: ApiJobs_withLock_,
@@ -507,11 +506,11 @@ function ApiJobs_notifyPostReview_(ss, jobId) {
   }
 }
 
-// ---------- client API (FN-10; guard() = owner check + envelope; Jobs are NOT offline-queue ops, api_core OP_TYPES stay untouched) ----------
+// ---------- client API (FN-10; Api_guardCall_() = owner check + envelope; Jobs are NOT offline-queue ops, api_core OP_TYPES stay untouched) ----------
 
 /** type daily_plan|horizon_update|weekly_review; params {date|afterDate, gymId?, sessionType?, readiness?, timeBudgetMin?, deload?, afterSessionId?}; opId = client idempotency key (8-64 chars). */
 function api_enqueueJob(type, params, opId) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (String(type) === 'research_run' && params && typeof params === 'object' && !params.runId) {
       // D155 fallback: older cached clients send no runId — derive it from the opId (deterministic, idempotent per click) so the job never dies with BAD_INPUT
       params = Object.assign({}, params, { runId: String(opId || '').replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 40) });
@@ -534,7 +533,7 @@ function api_enqueueJob(type, params, opId) {
 
 /** Job state + the summary of its proposal (no params, no payload). Polled by the client. */
 function api_getJob(jobId) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     var id = String(jobId || '');
     if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(id)) return { err: { code: 'VALIDATION', msg: 'Job-ID ungültig.' } };
     var ss = Api_ss_();
@@ -548,7 +547,7 @@ function api_getJob(jobId) {
 
 /** MIG-43 proposal inbox (read; decisions go through api_decideProposal, Api_proposals.gs): pending/deferred proposals of the tail window with the AG-03 review (Validation_Json.review), the re-plan job state and read-only reports (Kind report). No payload, no params. */
 function api_listProposals() {
-  return guard(function () {
+  return Api_guardCall_(function () {
     var ss = Api_ss_();
     var proposals = ApiJobs_readTable_(Api_sheet_(ss, 'Proposals'), API_JOBS_PROPOSAL_WINDOW_ROWS).rows;
     var needJobs = proposals.some(function (p) { return String(p.Status) === 'pending' && String(p.Validation_Json).indexOf('revise') >= 0; }); // re-plan state only matters for a 'revise' verdict
@@ -558,7 +557,7 @@ function api_listProposals() {
 
 /** One worker tick on demand: the client fires it (fire-and-forget, the LLM call can take minutes) after api_enqueueJob and polls api_getJob; the time trigger is the safety net. */
 function api_processJobs() {
-  return guard(function () {
+  return Api_guardCall_(function () {
     var res = ApiJobs_processNext_();
     return { data: { ran: !!res.ran, outcome: res.outcome || '' } };
   }, 'processJobs');

@@ -22,10 +22,10 @@ Steps marked **[USER]** can only be done by the owner (Google login, phone). Not
 3. Prune old versions (limit 200): `npx @google/clasp list-versions`, delete via the editor (Deploy > Manage deployments / Project history) when above ~150.
 
 ## Airplane-mode acceptance test (MIG-30) **[USER, Pixel]**
-Dev panel: open the `/exec` URL, tap "Dev-Panel" at the bottom (or `?page=dev` if `doGet` passes `page`).
-1. Open the app online once (bootstrap cached), switch on airplane mode.
-2. Tap "Alle 20 Testsätze": status line shows "Offline-Warteschlange: 20 offen". Close and reopen the tab: still 20 open.
-3. Switch airplane mode off. Within ~30 s the queue drops to 0 (or tap "Jetzt senden"). Check the `Sets` tab of the test sheet: 20 rows `DEV-<date>`, set numbers once each; `OpsDedup` has 20 rows.
-4. Tap "Gleiche Op-IDs erneut senden (Replay)": the queue returns to 0 and the sheet gains no rows.
-5. Build mismatch: deploy a new version (any change), keep the old tab open until its next bootstrap (the server reports `serverBuildId` there; batchWrite does not): the banner "Der Server hat eine neuere Version" appears; "Neu laden" refuses while operations are queued.
-Write results into the P3 status, not here.
+The dev panel (`?page=dev`, Testsätze, Replay button) was removed from the production build in WP8 (22dcf56).
+The MIG-30 gate already PASSED on 10.11.2026 (see handoff.md). For a manual offline-queue smoke test
+without the dev panel: log a real set while offline (airplane mode), verify the status badge shows the
+pending count, go back online and confirm the set arrives in the `Sets` tab exactly once (OpsDedup
+prevents duplicates). Build-mismatch banner: deploy a new version, keep the old tab open until its next
+bootstrap — the banner "Der Server hat eine neuere Version" appears; "Neu laden" refuses while operations
+are queued.

@@ -657,7 +657,7 @@ function formsCtx(pc, extra) {
   const vm = require('vm');
   const src = require('fs').readFileSync(require('path').join(__dirname, '../server/Api_forms.gs'), 'utf8');
   const cache = /** @type {Record<string,string>} */ ({});
-  const c = vm.createContext(Object.assign({ guard: (/** @type {any} */ fn) => { const r = fn(); return r.err ? { ok: false, err: r.err } : { ok: true, data: r.data }; }, MIN_CLIENT_SCHEMA_V: 1, PlanCore: pc,
+  const c = vm.createContext(Object.assign({ Api_guardCall_: (/** @type {any} */ fn) => { const r = fn(); return r.err ? { ok: false, err: r.err } : { ok: true, data: r.data }; }, MIN_CLIENT_SCHEMA_V: 1, PlanCore: pc,
     CacheService: { getScriptCache: () => ({ get: (/** @type {string} */ k) => cache[k] || null, put: (/** @type {string} */ k, /** @type {string} */ v) => { cache[k] = v; } }) } }, extra));
   vm.runInContext(src, c);
   return c;
@@ -1044,7 +1044,7 @@ test('Api_plan.gs passes the week outlook plan to PlanCore (weekPlan = split day
 
 test('D179 Api_plan.gs exposes api_weekPlan for the Woche popup (guarded, per-day planDay, week warnings)', () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '../server/Api_plan.gs'), 'utf8');
-  assert.ok(/function api_weekPlan\(params, clientVersion\)/.test(src) && /guard\(function \(\)/.test(src), 'public guarded endpoint');
+  assert.ok(/function api_weekPlan\(params, clientVersion\)/.test(src) && /Api_guardCall_\(function \(\)/.test(src), 'public guarded endpoint');
   assert.ok(/function ApiPlan_weekPlan_\(ss, date\)/.test(src) && /PlanCore\.planWeek\(b\.input, b\.params\)/.test(src), 'week-level warnings from planWeek');
   assert.ok(/PlanCore\.planDay\(dayInput/.test(src) && /PlanCore\.planDay\(Object\.assign\(\{\}, dayInput, \{ accepted: autoAccept \}\)/.test(src) && /ApiPlan_summarizeExercises_/.test(src), 'per-day plan + compact exercise list');
 });

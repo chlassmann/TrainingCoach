@@ -158,7 +158,7 @@ test('Api_settings.gs: every cell write is guarded — rewrite via ApiCore.safeT
   assert.ok(src.includes('ApiCore.safeText(ApiJobs_cell_('), 'Config rewrite must go through ApiCore.safeText');
   assert.ok((src.match(/^function (?!ApiSet_|api_getSettings|api_saveConfig)/gm) || []).length === 0, 'only ApiSet_ helpers + api_getSettings/api_saveConfig');
   const pub = src.slice(src.indexOf('function api_saveConfig'));
-  assert.ok(/guard\(function/.test(pub) && /VALIDATION/.test(pub), 'public endpoint is guarded and validates input');
+  assert.ok(/Api_guardCall_\(function/.test(pub) && /VALIDATION/.test(pub), 'public endpoint is guarded and validates input');
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

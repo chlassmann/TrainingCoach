@@ -5,7 +5,7 @@ var API_FORMS_CACHE_KEY = 'formCatalog:v4'; // v4: weekdaySplit is sheet-sourced
 
 /** @param {{buildId:string, schemaV:number}=} clientVersion */
 function api_formCatalog(clientVersion) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
     // an old PlanCore.gs next to a new FormCore.gs / Api_forms.gs: refuse instead of failing on a missing function (same idea as ApiLlm_run_ BUNDLE_STALE)
     if (typeof PlanCore !== 'object' || !PlanCore || typeof PlanCore.catalogue !== 'function' || typeof PlanCore.pickTemplate !== 'function' || typeof PlanCore.stKey !== 'function' || !PlanCore.ALIAS || typeof PlanCore.weekdaySplitFromCycle !== 'function') {

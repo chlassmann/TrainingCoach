@@ -1,5 +1,5 @@
 // MIG-32 Apps Script adapter for the Woche / Körper screens (read ops). Pure logic: ScreensCore (screens_core.js). All helpers start with ApiScreens_.
-// Reuses Api.gs helpers (guard, Api_ss_, Api_sheet_, Api_readTail_, ...; one shared Apps Script global scope). Client functions: api_weekVolume, api_bodyState.
+// Reuses Api.gs helpers (Api_guardCall_, Api_ss_, Api_sheet_, Api_readTail_, ...; one shared Apps Script global scope). Client functions: api_weekVolume, api_bodyState.
 var API_SCREENS_BODY_WINDOW_ROWS = 120; // BodyMetrics: one row per day, so the window covers many weeks; a save merges into the stored week (see outOfWindow)
 
 /**
@@ -8,7 +8,7 @@ var API_SCREENS_BODY_WINDOW_ROWS = 120; // BodyMetrics: one row per day, so the 
  * @param {string} sessionDate ISO yyyy-mm-dd ("today" of the client; any day of the wanted week)
  */
 function api_weekVolume(sessionDate) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(sessionDate))) return { err: { code: 'VALIDATION', msg: 'Datum muss JJJJ-MM-TT sein.' } };
     var ss = Api_ss_();
     var tz = ss.getSpreadsheetTimeZone();
@@ -36,7 +36,7 @@ function api_weekVolume(sessionDate) {
  * @param {string} weekStart ISO Friday (any ISO date is normalised to its Friday)
  */
 function api_bodyState(weekStart) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(weekStart))) return { err: { code: 'VALIDATION', msg: 'Datum muss JJJJ-MM-TT sein.' } };
     return { data: ApiScreens_bodyState_(Api_ss_(), Rules.weekOf(weekStart)) };
   }, 'bodyState');

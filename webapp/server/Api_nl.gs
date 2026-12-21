@@ -1,6 +1,6 @@
 // E-2.2 server side (D130/D147, docs/webapp/specs/E-2.2-nl-input.md): api_nlInput — one German sentence in-session -> AG-10 classifies,
 // a pending Proposal carries the German diff, ChatLog (TAB-31) keeps raw input + class. I/O ONLY: all rules are NlCore (nl_core.js -> dist/NlCore.gs).
-// Reuses Api.gs (guard, Api_ss_, Api_sheet_, Api_readTail_, Api_log_) and Api_jobs.gs (ApiJobs_withLock_, ApiJobs_readTable_, ApiJobs_cell_,
+// Reuses Api.gs (Api_guardCall_, Api_ss_, Api_sheet_, Api_readTail_, Api_log_) and Api_jobs.gs (ApiJobs_withLock_, ApiJobs_readTable_, ApiJobs_cell_,
 // ApiJobs_appendRow_, ApiJobs_appendProposalOnce_, ApiJobs_configValue_) and Api_llm.gs (ApiLlm_call_). All helpers start with ApiNl_.
 //
 // SAFETY-FIRST (Prinzip 7): pain keywords are matched in CODE (NlCore.painKeywordHit) before any LLM call; a hit returns a safety answer
@@ -155,7 +155,7 @@ function ApiNl_store_(ss, opId, sessionId, userText, assistantText, resultData, 
  * @param {string} opId @param {string} text @param {any} context
  */
 function api_nlInput(opId, text, context) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     opId = String(opId);
     var cc = ApiNl_context_(context);

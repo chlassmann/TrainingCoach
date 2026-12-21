@@ -2168,6 +2168,11 @@
       "week_override",
       "stale_bodycheck",
       "duplicate_skipped",
+      "schema_missing_tab",
+      "schema_missing_column",
+      "schema_enum_violation",
+      "schema_empty_required",
+      "schema_orphan_tab",
       "other"
      ]
     },

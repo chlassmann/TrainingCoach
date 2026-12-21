@@ -6,7 +6,7 @@ var API_HISTORY_SETS_WINDOW_ROWS = 4000; // ~6 months of per-set rows; older wee
  * @param {string} weekStart any ISO date of the wanted week (normalised to its Friday)
  */
 function api_weekHistory(weekStart) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(weekStart))) return { err: { code: 'VALIDATION', msg: 'Datum muss JJJJ-MM-TT sein.' } };
     var ss = Api_ss_();
     var tz = ss.getSpreadsheetTimeZone();
@@ -37,7 +37,7 @@ function api_weekHistory(weekStart) {
  * @param {string} exerciseId '' = the most used exercise
  */
 function api_e1rmTrend(exerciseId) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     var ss = Api_ss_();
     var tz = ss.getSpreadsheetTimeZone();
     var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };

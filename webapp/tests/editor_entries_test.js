@@ -23,13 +23,15 @@ const SCAN = ['server', 'schema/migrateLive.js'];
   // custom-menu callbacks (menu items invoke them like triggers) + internal menu helpers
   'menuClearCache_': 'menu callback (custom menu)', 'Menu_ui_': 'internal menu helper', 'menuStart_': 'menu callback (custom menu)',
   'menuDashboard_': 'menu callback (custom menu)', 'menuSetTarget_': 'menu callback (custom menu)', 'menuCheckRow_': 'menu callback (custom menu)',
+  'menuSchemaCheck_': 'menu callback (custom menu; WP7/M8 schema check)',
   'menuMigrateBodyDays_': 'menu callback (custom menu; public wrapper menuMigrateBodyDays is the editor/menu entry)',
   // internal helpers
   'Api_ss_': 'internal', 'Api_dataVersion_': 'internal', 'Api_bumpVersion_': 'internal', 'Api_flushLogs_': 'internal',
   'ApiDriveImport_folderId_': 'internal', 'ApiDriveImport_removeTrigger_': 'internal (called by ApiDriveImport_installTrigger)',
   'ApiJobs_processNext_': 'internal (worker tick body)', 'ApiJobs_todayIso_': 'internal',
   'ApiJobs_loadEvidencePack_': 'internal (D184: REPORT_DATA read for the proposal retry path; called by the env, never from the editor)',
-  'ApiNl_llmSchema_': 'internal', 'ApiResearch_logparseEnv_': 'internal',
+  'ApiNl_llmSchema_': 'internal',
+  'ApiResearch_uaHeaders_': 'internal (WP5: User-Agent-Header-Builder, nur von ApiResearch_fetchText_/fetchAll_ aufgerufen)',
   'ApiRetention_findFolder_': 'internal', 'ApiRetention_confirmations_': 'internal',
   'ApiShot_folder_': 'internal', 'ApiShot_env_': 'internal', 'repairReadinessPlan_': 'internal (called by the public dry-run/apply wrappers)',
   // time-trigger handlers: triggers may call private (underscore) functions; the underscore keeps them off google.script.run
@@ -40,7 +42,7 @@ const SCAN = ['server', 'schema/migrateLive.js'];
 const EDITOR_ENTRIES = [
   'ApiDriveImport_backfill', 'ApiDriveImport_backfill40', 'ApiDriveImport_installTrigger', // Drive-CSV import (D177/D178)
   'jobsInstallTrigger', 'jobsRemoveTrigger', 'jobsStatusLog', 'jobsDailyPlanLog', // jobs (MIG-41)
-  'export_legacy_csv', 'planLog', 'screensLog', 'shotSetupLog', 'repairReadinessDryRun', 'repairReadinessApply',
+  'planLog', 'screensLog', 'shotSetupLog', 'repairReadinessDryRun', 'repairReadinessApply',
   'installMenuTrigger', 'logRetentionInstallTrigger', 'logRetentionRemoveTrigger', 'logRetentionDryRunLog', 'screensRetentionTestFolderLog',
   'crosscheckVolume', 'catalogReviewLoad', 'migrateLiveDryRun', 'migrateLiveApply',
 ];

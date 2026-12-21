@@ -11,7 +11,7 @@ function installMenuTrigger() {
   var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'onOpen'; });
   if (has) return 'Menü-Trigger ist schon installiert (Ziel dieses Projekts: "' + ss.getName() + '").';
   ScriptApp.newTrigger('onOpen').forSpreadsheet(ss).onOpen().create();
-  return 'Menü-Trigger installiert für das Sheet "' + ss.getName() + '" (' + ss.getId() + '). Falls das nicht das Live-Sheet ist: Script-Property TEST_SS_ID entfernen und erneut ausführen. Sheet neu laden, dann erscheint das Menü "Training Coach".';
+  return 'Menü-Trigger installiert für das Sheet "' + ss.getName() + '" (' + ss.getId() + '). Falls das nicht das Live-Sheet ist: Script-Property SPREADSHEET_ID auf die Live-Sheet-ID setzen (Legacy TEST_SS_ID/SHEET_ID entfernen) und erneut ausführen. Sheet neu laden, dann erscheint das Menü "Training Coach".';
 }
 
 /** Runs when the Sheet is opened (installable trigger, see installMenuTrigger). Only adds the menu, never writes. */
@@ -22,6 +22,7 @@ function onOpen() {
     .addItem('Zielwert setzen …', 'menuSetTarget')
     .addItem('Markierte Zeile prüfen', 'menuCheckRow')
     .addItem('BodyMetrics auf Tageszeilen migrieren …', 'menuMigrateBodyDays')
+    .addItem('Schema-Check (M8)', 'menuSchemaCheck')
 
     .addSeparator()
     .addItem('Bootstrap-Cache leeren', 'menuClearCache')
@@ -65,6 +66,18 @@ function menuClearCache() { Menu_run_('Cache leeren', menuClearCache_); }
 function menuClearCache_() {
   Api_bumpVersion_();
   return 'Bootstrap-Cache geleert (dataVersion neu). Der nächste App-Start liest alle Tabs frisch.';
+}
+
+/** WP7/M8: read-only schema check of the whole sheet against tabs.json; new findings are appended to DataQuality (Status 'open').
+ *  The menu entry is this underscore-free wrapper; the work sits in menuSchemaCheck_ / ApiSchemaCheck_run_ (Api_schema_check.gs). */
+function menuSchemaCheck() { return Menu_run_('Schema-Check', menuSchemaCheck_); }
+function menuSchemaCheck_() {
+  var r = ApiSchemaCheck_run_(Api_ss_());
+  if (r.writeError) return 'DataQuality-Tab fehlt — die Befunde konnten nicht geschrieben werden. Bitte den Tab gemäß tabs.json (TAB-27) anlegen und den Check wiederholen.';
+  var text = 'Schema-Check: ' + r.total + ' Befund(e) gefunden, ' + r.added + ' neu in DataQuality geschrieben';
+  if (r.skipped) text += ', ' + r.skipped + ' bereits offen (übersprungen)';
+  if (r.capped) text += ' — gekürzt: nur die ersten ' + SchemaCheckCore.MAX_FINDINGS + ' Befunde werden geschrieben';
+  return text + '. Keine automatische Korrektur — bitte die offenen Zeilen in DataQuality prüfen.';
 }
 
 /** The UI adapter MenuCore expects ({prompt, alert}); a thrown action error ends up as one alert plus an AppLog-style console line. */

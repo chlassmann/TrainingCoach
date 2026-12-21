@@ -11,11 +11,11 @@ var API_OPS_WINDOW_ROWS = 2000;
 var API_NATKEY_WINDOW_ROWS = API_SETS_WINDOW_ROWS;
 var API_READINESS_DEDUP_ROWS = 200;
 var _ssCache = null;
+var _ssLegacyWarned = false; // M11: Legacy-Property-Namen (TEST_SS_ID/SHEET_ID) nur einmal pro Execution warnen
 var _logBuf = null;
 
 function doGet(e) {
   var t = HtmlService.createTemplateFromFile('Index');
-  t.page = (e && e.parameter && e.parameter.page) || '';
   t.deep = JSON.stringify(ApiCore.deepLink(e && e.parameter)); // whitelisted tab/view/period (P11), safe to print unescaped
   // Apps Script drops a <meta viewport> written in the template body; it must be added server-side or phones render a ~980px layout.
   return t.evaluate().setTitle('Training Coach').addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
@@ -30,7 +30,7 @@ function include_(name) {
 
 /** @param {string} sessionDate ISO yyyy-mm-dd @param {{buildId:string, schemaV:number}} clientVersion */
 function api_bootstrap(sessionDate, clientVersion) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(sessionDate))) return { err: { code: 'VALIDATION', msg: 'Datum muss JJJJ-MM-TT sein.' } };
     var learningKey = typeof ApiLearning_cacheKey_ === 'function' ? ApiLearning_cacheKey_(Api_ss_()) : 'off';
@@ -50,12 +50,12 @@ function api_bootstrap(sessionDate, clientVersion) {
 
 /** @param {Array<{opId:string,type:string,payload:object,createdAt?:string,baseRev?:number}>} ops max 20 @param {{buildId:string, schemaV:number}=} clientVersion optional; too old -> CLIENT_STALE, nothing is written */
 function api_batchWrite(ops, clientVersion) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     return Api_batchWriteImpl_(ops, clientVersion);
   }, 'batchWrite');
 }
 
-/** Batch-write core, used by api_batchWrite (owner session via guard). */
+/** Batch-write core, used by api_batchWrite (owner session via Api_guardCall_). */
 function Api_batchWriteImpl_(ops, clientVersion) {
     if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
     if (!Array.isArray(ops) || ops.length === 0) return { err: { code: 'VALIDATION', msg: 'Keine Operationen übergeben.' } };
@@ -107,6 +107,9 @@ function Api_batchWriteImpl_(ops, clientVersion) {
       if (wrote) { Api_bumpVersion_(); SpreadsheetApp.flush(); }
       finished = ApiCore.finishedSessionIds(ops, plan.results);
       startDates = ApiCore.sessionStartDates(ops);
+      (plan.results || []).forEach(function (r) { // per-op rejects must not be invisible: the client only sees the envelope, and a rejected body_week op means a missing week row
+        if (r && (r.status === 'rejected' || r.status === 'failed')) Api_log_('WARN', 'batchWrite', 'op ' + String(r.opId) + ' ' + String(r.status) + ': ' + String(r.err && (r.err.msg || r.err.code) || ''), { opId: String(r.opId), status: String(r.status) });
+      });
       var learningWarnings = [];
       plan.results.forEach(function (result) { if (result.stored && Array.isArray(result.stored.warnings)) learningWarnings = learningWarnings.concat(result.stored.warnings); });
       if (learningWarnings.length) Api_log_('WARN', 'learning_provenance', learningWarnings.length + ' Learning-Hinweise; betroffene Zeilen sind vom Lernen ausgeschlossen', { codes: learningWarnings.map(function (w) { return w.code; }).slice(0, 20) });
@@ -118,10 +121,10 @@ function Api_batchWriteImpl_(ops, clientVersion) {
     return out;
 }
 
-// ---------- guard / envelope ----------
+// ---------- Api_guardCall_ / envelope ----------
 
 /** Wraps a handler thunk returning {data}|{err:{code,msg?},retryable?}. Owner check, timing, AppLog, never throws. */
-function guard(fn, name) {
+function Api_guardCall_(fn, name) {
   return Api_logBatch_(function () { return Api_guard_(fn, name); });
 }
 
@@ -208,9 +211,16 @@ function Api_writeLogs_(rows) {
 function Api_ss_() {
   if (_ssCache) return _ssCache;
   var props = PropertiesService.getScriptProperties();
-  var id = props.getProperty('TEST_SS_ID') || props.getProperty('SHEET_ID'); // TEST_SS_ID: same property the kit, import and crosscheck use
+  // M11: Lesereihenfolge SPREADSHEET_ID, TEST_SS_ID, SHEET_ID. TEST_SS_ID/SHEET_ID sind Legacy-Namen
+  // (kit, import und crosscheck nutzen sie weiter; CROSSCHECK_SS_ID bleibt unveraendert) und werden
+  // einmal pro Execution gewarnt. Bewusst console.warn statt Api_log_: Api_log_ ruft selbst Api_ss_ auf.
+  var id = props.getProperty('SPREADSHEET_ID') || props.getProperty('TEST_SS_ID') || props.getProperty('SHEET_ID');
+  if (id && !props.getProperty('SPREADSHEET_ID') && !_ssLegacyWarned) {
+    _ssLegacyWarned = true;
+    console.warn('Api_ss_: Legacy-Script-Property TEST_SS_ID/SHEET_ID verwendet — bitte auf SPREADSHEET_ID umstellen.');
+  }
   var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive(); // getActive() is null in a standalone script
-  if (!ss) throw new Error('No sheet: set script property TEST_SS_ID');
+  if (!ss) throw new Error('No sheet: set script property SPREADSHEET_ID (Legacy: TEST_SS_ID/SHEET_ID)');
   _ssCache = ss;
   return ss;
 }
@@ -274,7 +284,7 @@ function Api_columnTail_(sh, header, colName, maxRows) {
 }
 /**
  * Strict Config read (MIG part 2/4): reads the Config tab (Key, Value) like ApiJobs_configValue_, but a MISSING key is an error,
- * never a default. Throws an Error with e.code = "CONFIG_MISSING", e.key = key and a German message; guard() passes the code through.
+ * never a default. Throws an Error with e.code = "CONFIG_MISSING", e.key = key and a German message; Api_guardCall_() passes the code through.
  * @param {any} ss @param {string} key @returns {string} the trimmed raw value
  */
 function Api_configRequired_(ss, key) {

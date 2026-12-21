@@ -38,6 +38,8 @@ var ResearchCore = (function () {
   var LOW_QUALITY_PCT = 20;        // RES-09.4
   var SCREEN_BATCH_MS = 60000;     // D181: one screening batch may use this long (its own maxTotalMs)
   var SYNTH_RESERVE_MS = 120000;   // D181: kept free for the synthesis call + the proposal write when the last batch of a slice runs
+  var WP5_429_RETRY_DELAYS_MS = [30000, 60000, 120000]; // WP5: Crossref-429-Retry im Schritt (30/60/120 s), deadline-gedeckelt
+  var WP5_RETRY_RESERVE_MS = 15000;                     // WP5: Reserve nach dem letzten Sleep (Rest der Frage + Synthese)
   var MAX_QUESTION_ATTEMPTS = 8;   // D181: slices per question job (each attempt gets the full job deadline, the state carries the progress)
   var MAX_WAIT_STEPS = 15;         // D181: the report waits for running questions at most this many ticks (~30 min), then writes what it has
   var HUMAN_REVIEW_IDS = ['PRI_readiness', 'PRI_nutrition']; // RES-13: principle 7 (safety gate) and nutrition bounds
@@ -292,15 +294,18 @@ var ResearchCore = (function () {
    * Splits candidates into the model pool and the dropped lists. pool = verified or PMID-only (PubMed returned the PMID in this run). Unverified and retracted
    * papers never reach the model; both are returned so the report lists them (not silent).
    * @param {any[]} cands @param {Record<string, any>} outcomes doi -> crossrefOutcome (a transient outcome throws: nothing is judged on a failed lookup)
+   * @param {{ tolerate429?: boolean }} [opts] WP5: tolerate429 macht einen weiterhin 429-er DOI zu unverified (Teilergebnis) statt Throw
    * @returns {{pool:any[], unverified:any[], retracted:any[]}}
    */
-  function partitionVerified(cands, outcomes) {
+  function partitionVerified(cands, outcomes, opts) {
     /** @type {any[]} */ var pool = [];
     /** @type {any[]} */ var unverified = [];
     /** @type {any[]} */ var retracted = [];
     cands.forEach(function (/** @type {any} */ c) {
       var o = c.doi ? outcomes[c.doi] : undefined;
-      if (o && o.kind === 'transient') throw new Error('Crossref nicht erreichbar (Status ' + o.status + ') für ' + c.doi);
+      // WP5: ein nach den Retries immer noch 429-er DOI wird ueber verifyCandidate zu 'unverified' (Teilergebnis),
+      // alle anderen Transienten werfen weiter wie bisher.
+      if (o && o.kind === 'transient' && !(opts && opts.tolerate429 && o.status === 429)) throw new Error('Crossref nicht erreichbar (Status ' + o.status + ') für ' + c.doi);
       var v = verifyCandidate(c, o);
       var item = Object.assign({}, c, { verification: v.status, verifyReason: v.reason, doiVerified: v.status === 'verified' });
       if (v.status === 'verified' || v.status === 'pmid_only') pool.push(item); else if (v.status === 'retracted') retracted.push(item); else unverified.push(item);
@@ -579,7 +584,7 @@ var ResearchCore = (function () {
   /**
    * One claimed research_run job. env: {readCycle(key)->value, readQueries()->rows, readPrinciple(id)->row|null, knownRefs()->Record<ref,true>, watchCount(principleId)->n,
    * fetchText(url)->{status, body}, fetchCrossrefAll(urls)->{status, body}[], llmCall, validateSchema(schema, value)->string[], findProposalByJob, appendProposal(row),
-   * appendEvidence(rows), proposalRow(job, proposal, nowIso), enqueueJob(type, params, opId), listJobs()->rows, writeCycle(key, value), nowIso(), today(), mailto?}
+   * appendEvidence(rows), proposalRow(job, proposal, nowIso), enqueueJob(type, params, opId), listJobs()->rows, writeCycle(key, value), nowIso(), today(), mailto?, sleep(ms)? (WP5: In-Step-Retry; fehlt er, gibt es keinen In-Step-Retry)}
    * @param {any} job @param {any} env @param {string[]} permanent AgentsCore.PERMANENT @returns {{ok:true, resultRef:string, proposalId?:string}|{ok:false, error:string, permanent:boolean}}
    */
   function executeJob(job, env, permanent) {
@@ -708,7 +713,25 @@ var ResearchCore = (function () {
     var resps = dois.length ? env.fetchCrossrefAll(dois.map(function (d) { return crossrefUrl(d, env.mailto); })) : [];
     /** @type {Record<string, any>} */ var outcomes = {};
     dois.forEach(function (d, i) { outcomes[d] = crossrefOutcome(resps[i]); });
-    var part = partitionVerified(withAbs, outcomes);
+    // WP5: Crossref 429 (Rate-Limit) wird im Schritt wiederholt (30/60/120 s), solange die Job-Deadline es erlaubt.
+    // Bleibt ein DOI danach transient, zaehlt er ueber verifyCandidate als unverified (Teilergebnis) statt den Schritt
+    // scheitern zu lassen; andere Transiente (5xx, Netz) werfen weiterhin wie bisher.
+    var retryDois = dois.filter(function (d) { var o = outcomes[d]; return o && o.kind === 'transient' && o.status === 429; });
+    for (var ri = 0; ri < WP5_429_RETRY_DELAYS_MS.length && retryDois.length; ri++) {
+      var waitMs = WP5_429_RETRY_DELAYS_MS[ri];
+      if (typeof env.sleep !== 'function') break; // ohne sleep-Injektion (aeltere Adapter/Tests) kein In-Step-Retry
+      if (timeLeftMs(env) < waitMs + WP5_RETRY_RESERVE_MS) break; // Deadline: lieber Teilergebnis als ein geplatzer Job
+      env.sleep(waitMs);
+      var again = env.fetchCrossrefAll(retryDois.map(function (d) { return crossrefUrl(d, env.mailto); }));
+      /** @type {string[]} */ var still = [];
+      retryDois.forEach(function (d, k) {
+        var o2 = crossrefOutcome(again[k]);
+        outcomes[d] = o2;
+        if (o2.kind === 'transient' && o2.status === 429) still.push(d);
+      });
+      retryDois = still;
+    }
+    var part = partitionVerified(withAbs, outcomes, { tolerate429: true });
 
     // 3. screening (cheap model, batches of 20, capped) - sliced: the progress lives in Params_Json, so an attempt that runs out of
     //    job time continues where the last one stopped instead of paying for the same batches again (D181)
@@ -720,6 +743,7 @@ var ResearchCore = (function () {
     toScreen.forEach(function (/** @type {any} */ c) { byRef[canonRef(c)] = c; });
     var todo = toScreen.filter(function (/** @type {any} */ c) { return state.screened.indexOf(canonRef(c)) < 0; });
     var left = timeLeftMs(env);
+    var schemaPartial = false; // WP5: Screening-Schema nach 1 Retry immer noch ungültig → Teilergebnis statt Fehlschlag
     for (var i = 0; i < todo.length; i += SCREEN_BATCH) {
       var batch = todo.slice(i, i + SCREEN_BATCH);
       var moreBatches = i + SCREEN_BATCH < todo.length; // the last batch of a slice must leave room for the synthesis
@@ -730,14 +754,20 @@ var ResearchCore = (function () {
         if (code === 'TIME_BUDGET') return continueLater(jobParams, state, state.screened.length, todo.length); // no paid call started: same slice again, progress kept
         return fail(code, 'Screening fehlgeschlagen.');
       }
-      if (env.validateSchema(SCREEN_SCHEMA, sres.parsed).length) return fail('SCHEMA_FAIL', 'Screening-Antwort ungültig.');
+      if (env.validateSchema(SCREEN_SCHEMA, sres.parsed).length) {
+        // WP5: ein Retry bei Schema-Fehler (eigene opId, sonst lieferte die Idempotenz dieselbe ungültige Antwort),
+        // danach Teilergebnis: Batch bleibt ungeprüft, der Run wird als partiell markiert (RES-14 cap-Semantik).
+        var sres2 = env.llmCall({ task: TASK_SCREEN, messages: buildScreenMessages(query, batch), schema: { name: 'screen', schema: SCREEN_SCHEMA }, jobId: str(job.Job_ID), opId: str(job.Op_ID) + '-schema-retry', promptId: PROMPT_SCREEN, promptVersion: PROMPT_VERSION, sync: false, maxTotalMs: 60000 });
+        if (sres2 && sres2.ok && !env.validateSchema(SCREEN_SCHEMA, sres2.parsed).length) sres = sres2;
+        else { state.cap = 1; capped = true; schemaPartial = true; break; }
+      }
       var ap = applyScreen(batch, sres.parsed);
       state.screened = state.screened.concat(batch.map(canonRef));
       state.included = state.included.concat(ap.included.map(canonRef));
       state.excluded = state.excluded + ap.excluded;
       left = timeLeftMs(env);
     }
-    if (i < todo.length) return continueLater(jobParams, state, i, todo.length); // out of job time: the next attempt carries on
+    if (i < todo.length && !schemaPartial) return continueLater(jobParams, state, i, todo.length); // out of job time: the next attempt carries on (WP5: bei Schema-Partial nicht erneut einreihen)
     /** @type {any[]} */ var included = state.included.map(function (/** @type {string} */ r) { return byRef[r]; }).filter(Boolean);
     var excluded = state.excluded;
     if (included.length > MAX_PAPERS) { included = included.slice(0, MAX_PAPERS); capped = true; }

@@ -1,5 +1,5 @@
 // E-10 outlook editor (D139/D140/D143): per-day outlook rows in TAB-35 OutlookDays. I/O ONLY: all rules are OutlookCore (outlook_core.js -> dist/OutlookCore.gs).
-// Reuses Api.gs (guard, Api_ss_, Api_sheet_, Api_readTail_, Api_log_, Api_bumpVersion_, Api_params_) and Api_jobs.gs (ApiJobs_withLock_, ApiJobs_readTable_, ApiJobs_appendRow_, ApiJobs_cell_).
+// Reuses Api.gs (Api_guardCall_, Api_ss_, Api_sheet_, Api_readTail_, Api_log_, Api_bumpVersion_, Api_params_) and Api_jobs.gs (ApiJobs_withLock_, ApiJobs_readTable_, ApiJobs_appendRow_, ApiJobs_cell_).
 // All helpers start with ApiOut_ (one shared Apps Script global scope).
 //
 // LOCKING: validate + ChangeLog + OutlookDays writes are ONE script-lock section. ChangeLog is written FIRST with the opId-derived
@@ -67,7 +67,7 @@ function ApiOut_upsert_(ss, t, rowObj) {
 
 /** FN: read-only. Outlook rows in [fromIso, toIso] (inclusive, max 62 days) plus the tab baseRev and the enabled flag. */
 function api_getOutlook(fromIso, toIso) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     var from = OutlookCore.parseIsoDay(fromIso);
     var to = OutlookCore.parseIsoDay(toIso);
     if (!from || !to) return { err: { code: 'VALIDATION', msg: 'Zeitraum ungültig (yyyy-mm-dd erwartet).' } };
@@ -96,7 +96,7 @@ function api_getOutlook(fromIso, toIso) {
  * @param {string} opId @param {any[]} days @param {any} baseRev
  */
 function api_saveOutlook(opId, days, baseRev) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     if (!ApiOut_enabled_(Api_ss_())) return { err: { code: 'VALIDATION', msg: 'Ausblick ist in den Config-Einstellungen deaktiviert (outlook_enabled).' } };
     var out = ApiJobs_withLock_(function () {

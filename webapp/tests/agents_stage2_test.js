@@ -353,7 +353,7 @@ test('client API: allow-listed types and params only; FL-08 afterDate -> next sp
 test('Api_jobs.gs: client functions api_enqueueJob / api_getJob exist and use the guard envelope; FL-08 uses an idempotent opId', () => {
   const src = fs.readFileSync(path.join(__dirname, '../server/Api_jobs.gs'), 'utf8');
   assert.ok(/function api_enqueueJob\(/.test(src) && /function api_getJob\(/.test(src));
-  assert.ok(/guard\(function/.test(src.slice(src.indexOf('function api_enqueueJob'))), 'op-contract envelope via guard()');
+  assert.ok(/Api_guardCall_\(function/.test(src.slice(src.indexOf('function api_enqueueJob'))), 'op-contract envelope via Api_guardCall_()');
   assert.ok(!/api_enqueueJob|api_getJob/.test(fs.readFileSync(path.join(__dirname, '../server/api_core.js'), 'utf8')), 'api_core OP_TYPES untouched: jobs are not offline-queue ops');
   const members = [...src.matchAll(/(ReviewCore|AgentsCore|JobsCore)[.]([A-Za-z_]+)[(]/g)];
   const mods = { ReviewCore, AgentsCore, JobsCore: require('../server/jobs_core.js') };
@@ -615,7 +615,7 @@ test('FL-08 key: one shared validator for the hook and api_enqueueJob', () => {
 
 test('FL-08 wiring: api_batchWrite passes finishedSessionIds + batch session dates to afterFinish AFTER the try/finally that releases the lock', () => {
   const src = fs.readFileSync(path.join(__dirname, '../server/Api.gs'), 'utf8');
-  const fn = src.slice(src.indexOf('function api_batchWrite'), src.indexOf('// ---------- guard'));
+  const fn = src.slice(src.indexOf('function api_batchWrite'), src.indexOf('// ---------- Api_guardCall_'));
   assert.ok(fn.indexOf('ApiCore.finishedSessionIds(') > 0 && fn.indexOf('ApiCore.sessionStartDates(') > 0);
   assert.ok(/\} finally \{[\s\S]*?\n {4}\}\n {4}ApiJobs_afterFinish_\(finished, /.test(fn.replace(/\r\n/g, '\n')), 'the call sits after the closing brace of the finally block (enqueue takes the script lock itself)');
 });
@@ -713,7 +713,7 @@ test('inboxView: Kind report is read-only (never acceptable), carries the German
 test('Api_jobs.gs: api_listProposals exists, guard envelope, read-only (no write helper), uses ReviewCore.inboxView', () => {
   const src = fs.readFileSync(path.join(__dirname, '../server/Api_jobs.gs'), 'utf8');
   const fn = src.slice(src.indexOf('function api_listProposals'), src.indexOf('function api_processJobs'));
-  assert.ok(fn.length > 40 && /guard\(function/.test(fn) && /ReviewCore\.inboxView\(/.test(fn) && /ProposalCore\.decisionsFor/.test(fn));
+  assert.ok(fn.length > 40 && /Api_guardCall_\(function/.test(fn) && /ReviewCore\.inboxView\(/.test(fn) && /ProposalCore\.decisionsFor/.test(fn));
   assert.ok(!/Api_append_|ApiJobs_appendRow_|ApiJobs_writeRow_|setValues|ApiJobs_withLock_/.test(fn), 'read endpoint never writes');
 });
 
