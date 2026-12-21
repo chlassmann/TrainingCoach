@@ -304,11 +304,52 @@ test('transient failures (Crossref 503, PubMed 500, Europe PMC 500) = retryable 
   const ep = makeEnv({ fetchText: (/** @type {string} */ u) => (u.includes('europepmc') ? { status: 500, body: '' } : u.includes('esearch') ? { status: 200, body: JSON.stringify({ esearchresult: { idlist: [] } }) } : { status: 200, body: xml }) });
   const r3 = R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume' }), ep.env, PERMANENT); assert.ok(!r3.ok && !r3.permanent);
 });
-test('gateway failure keeps its code (BUDGET permanent, TIME_BUDGET retryable); schema failure is permanent SCHEMA_FAIL', () => {
+test('gateway failure keeps its code (BUDGET permanent, TIME_BUDGET retryable)', () => {
   const mk = (/** @type {any} */ res) => makeEnv({ llmCall: () => res });
   const b = R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume' }), mk({ ok: false, code: 'BUDGET' }).env, PERMANENT); assert.ok(!b.ok && b.permanent && /BUDGET/.test(b.error));
   const tb = R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume' }), mk({ ok: false, code: 'TIME_BUDGET' }).env, PERMANENT); assert.ok(!tb.ok && !tb.permanent);
-  const sf = R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume' }), mk({ ok: true, parsed: { results: [{ nope: 1 }] } }).env, PERMANENT); assert.ok(!sf.ok && sf.permanent && /SCHEMA_FAIL/.test(sf.error));
+});
+test('WP5: Screening-Schemafehler bekommt genau einen Retry, danach Teilergebnis (cap=1) statt Fehlschlag', () => {
+  let calls = 0;
+  const mk = makeEnv({ llmCall: () => { calls++; return { ok: true, parsed: { results: [{ nope: 1 }] } }; } });
+  const sf = R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume' }), mk.env, PERMANENT);
+  assert.ok(sf.ok, JSON.stringify(sf)); // Teilergebnis statt permanentem SCHEMA_FAIL
+  const res = R.decodeResult(sf.resultRef);
+  assert.strictEqual(res.cap, 1); // als partiell markiert (RES-14), nie still abgeschnitten
+  assert.strictEqual(calls, 2); // Screen + genau ein Retry; Synthese bei 0 included übersprungen
+});
+test('WP5: Crossref 429 wird im Schritt mit wachsenden Delays wiederholt (Akzeptanzkriterium)', () => {
+  /** @type {number[]} */ const sleeps = [];
+  let calls = 0;
+  const ok429 = makeEnv({
+    fetchCrossrefAll: (/** @type {string[]} */ urls) => { calls++; return urls.map((u) => (calls === 1 ? { status: 429, body: '' } : crossref(decodeURIComponent(u.split('/works/')[1])))); },
+    sleep: (/** @type {number} */ ms) => sleeps.push(ms),
+    nowMs: () => 1000000, deadlineAt: 1000000 + 3600000,
+  });
+  const r = R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume' }), ok429.env, PERMANENT);
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepStrictEqual(sleeps, [30000]); // erster Retry nach 30 s, danach 200 → kein weiterer
+  assert.strictEqual(calls, 2);
+  assert.strictEqual(R.decodeResult(r.resultRef).du, 1); // nur bad3 (404) unverified — die per Retry geholten DOIs sind verifiziert
+});
+test('WP5: 429 bei knapper Deadline → kein Sleep, Teilergebnis mit unverified (du>=1) statt Throw', () => {
+  /** @type {number[]} */ const sleeps = [];
+  const tight = makeEnv({
+    fetchCrossrefAll: (/** @type {string[]} */ urls) => urls.map(() => ({ status: 429, body: '' })),
+    sleep: (/** @type {number} */ ms) => sleeps.push(ms),
+    nowMs: () => 1000000, deadlineAt: 1000000 + 10000, // 10 s Rest < 30 s Delay + 15 s Reserve
+  });
+  const r = R.executeJob(job({ runId: 'RES-2026-11-14', queryId: 'Q_volume' }), tight.env, PERMANENT);
+  assert.ok(r.ok, JSON.stringify(r)); // Teilergebnis statt 'Crossref nicht erreichbar'
+  assert.strictEqual(sleeps.length, 0);
+  assert.ok(R.decodeResult(r.resultRef).du >= 1); // nicht bestaetigte DOIs werden gezaehlt/gelistet
+});
+test('WP5 partitionVerified: 429 toleriert → unverified; andere Transiente werfen weiter', () => {
+  const cands = [{ pmid: '1', doi: '10.1000/x', title: 't' }];
+  const part = R.partitionVerified(cands, { '10.1000/x': { kind: 'transient', status: 429 } }, { tolerate429: true });
+  assert.strictEqual(part.unverified.length, 1);
+  assert.throws(() => R.partitionVerified(cands, { '10.1000/x': { kind: 'transient', status: 503 } }, { tolerate429: true }), /Crossref nicht erreichbar/);
+  assert.throws(() => R.partitionVerified(cands, { '10.1000/x': { kind: 'transient', status: 429 } }), /Crossref nicht erreichbar/); // ohne tolerate429 wie bisher
 });
 test('final step: report, Cycle date moves ONLY when every question job is done', () => {
   const done = { Op_ID: 'OP_res-RES-2026-11-14-q-Q_volume', Status: 'done', Result_Ref: JSON.stringify({ q: 'Q_volume', c: 'proposal', f: 4, s: 2, du: 1, dr: 1, ct: 1, cd: 0 }) };

@@ -30,6 +30,7 @@ const SCAN = ['server', 'schema/migrateLive.js'];
   'ApiJobs_processNext_': 'internal (worker tick body)', 'ApiJobs_todayIso_': 'internal',
   'ApiJobs_loadEvidencePack_': 'internal (D184: REPORT_DATA read for the proposal retry path; called by the env, never from the editor)',
   'ApiNl_llmSchema_': 'internal',
+  'ApiResearch_uaHeaders_': 'internal (WP5: User-Agent-Header-Builder, nur von ApiResearch_fetchText_/fetchAll_ aufgerufen)',
   'ApiRetention_findFolder_': 'internal', 'ApiRetention_confirmations_': 'internal',
   'ApiShot_folder_': 'internal', 'ApiShot_env_': 'internal', 'repairReadinessPlan_': 'internal (called by the public dry-run/apply wrappers)',
   // time-trigger handlers: triggers may call private (underscore) functions; the underscore keeps them off google.script.run
