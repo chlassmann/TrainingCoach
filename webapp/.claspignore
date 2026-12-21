@@ -2,3 +2,5 @@
 **/*.md
 **/*.map
 **/node_modules/**
+Code.gs
+spikes/**

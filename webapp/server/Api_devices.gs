@@ -11,13 +11,6 @@
 var API_DEV_LINK_ROWS = 500;   // GymEquipment full read window (small tab: one row per gym item)
 var API_DEV_CHANGELOG_ROWS = 400;
 
-/** @param {string[]} header @param {any[]} row @returns {any} */
-function ApiDev_obj_(header, row) {
-  var o = {};
-  header.forEach(function (h, i) { o[h] = row[i]; });
-  return o;
-}
-
 /**
  * Rewrite one existing GymEquipment row in place (keyed by Gym_Item_ID; every cell through ApiCore.safeText, text format)
  * or append via ApiJobs_appendRow_ (safeText inside). Caller holds the lock. @returns {boolean} true when an existing row was rewritten

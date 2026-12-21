@@ -357,6 +357,13 @@ class TestImport(unittest.TestCase):
         with self.assertRaises(ValueError):
             ih.preference_rows([ex[1], ex[3]], require=True)
 
+    def test_safety_keywords_use_specific_pain_phrases_instead_of_broad_zieh(self):
+        raw = next(r[1] for r in ih.CONFIG_SEED if r[0] == "safety_keywords")
+        keywords = json.loads(raw)
+        self.assertNotIn("zieh", keywords["stems_boundary"])
+        self.assertIn("ziehen im gelenk", keywords["phrases"])
+        self.assertIn("ziehender schmerz", keywords["phrases"])
+
     def test_gym_equipment_seed_is_present_yes_with_unknown_default(self):
         res = build([tt.COLUMNS])
         items = res["tabs"]["GymEquipment"]

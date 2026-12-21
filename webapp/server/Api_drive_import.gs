@@ -66,26 +66,38 @@ function ApiDriveImport_writeOpsChunked_(ops, logName, startMs, budgetMs) {
     try {
       var env = Api_batchWriteImpl_(chunk);
       var rs = (env && env.data && env.data.results) || [];
+      var failedDetails = [];
       rs.forEach(function (r) {
-        results.push({ opId: String(r.opId || ''), status: String(r.status || (r.err ? 'error' : '?')) });
+        var st = String(r.status || (r.err ? 'error' : '?'));
+        var errMsg = r.err ? (typeof r.err === 'string' ? r.err : JSON.stringify(r.err)) : '';
+        var result = { opId: String(r.opId || ''), status: st, err: errMsg || undefined };
+        results.push(result);
+        if (errMsg || st === 'failed' || st === 'error' || st === 'rejected') {
+          failedDetails.push({ opId: String(r.opId || ''), status: st, err: errMsg.slice(0, 200) });
+        }
       });
+      if (failedDetails.length) Api_log_('WARN', logName, 'chunk had failed ops', { from: i, failed: failedDetails.slice(0, 5) });
       if (env && env.err) {
-        Api_log_('WARN', logName, 'batchWrite error ' + env.err.code, { chunk: chunk.length, from: i });
+        Api_log_('WARN', logName, 'batchWrite error ' + env.err.code, { chunk: chunk.length, from: i, msg: String(env.err.msg || '').slice(0, 200) });
         chunk.forEach(function (o) {
           if (!rs.some(function (r) { return String(r.opId || '') === o.opId; })) {
-            results.push({ opId: o.opId, status: 'error' });
+            results.push({ opId: o.opId, status: 'error', err: String(env.err.code || 'INTERNAL') });
           }
         });
       }
     } catch (e) {
       Api_log_('WARN', logName, 'chunk failed: ' + String(e).slice(0, 200), { from: i });
-      chunk.forEach(function (o) { results.push({ opId: o.opId, status: 'error' }); });
+      chunk.forEach(function (o) { results.push({ opId: o.opId, status: 'error', err: String(e).slice(0, 120) }); });
     }
   }
   return results;
 }
 
 function ApiDriveImport_run_(daysBack) {
+  return Api_logBatch_(function () { return ApiDriveImport_runImpl_(daysBack); });
+}
+
+function ApiDriveImport_runImpl_(daysBack) {
   var t0 = Date.now();
   try {
     var back = Number(daysBack) > 0 ? Number(daysBack) : API_DRIVE_IMPORT_LOOKBACK_DAYS;
@@ -103,7 +115,8 @@ function ApiDriveImport_run_(daysBack) {
     };
     Api_log_('INFO', 'driveImport', 'run done: ' + scanned.files.length + ' CSVs, ' + ops.length + ' ops (' + results.map(function (r) { return r.status; }).join(',') + ')', {
       ms: Date.now() - t0,
-      skippedFolders: col.skippedFolders
+      skippedFolders: col.skippedFolders,
+      errors: results.filter(function (r) { return !!r.err; }).slice(0, 5)
     });
     return summary;
   } catch (e) {
@@ -155,7 +168,8 @@ function api_healthSyncDays(days) {
     var results = ApiDriveImport_writeOpsChunked_(ops, 'healthSyncDays', t0, API_DRIVE_IMPORT_BUDGET_MS);
     Api_log_('INFO', 'healthSyncDays', 'manual sync: ' + isos.length + ' Tage angefragt, ' + found + ' mit Daten, ' + ops.length + ' ops (' + results.map(function (r) { return r.status; }).join(',') + ')', {
       ms: Date.now() - t0,
-      skippedFolders: col.skippedFolders
+      skippedFolders: col.skippedFolders,
+      errors: results.filter(function (r) { return !!r.err; }).slice(0, 5)
     });
     return {
       data: {

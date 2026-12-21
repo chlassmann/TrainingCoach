@@ -243,6 +243,29 @@ test('writeOpsChunked (vm): ops go out in small chunks per batchWrite; a throwin
   assert.strictEqual(results.filter((/** @type {any} */ r) => r.status === 'error').length, 2, 'thrown chunk reported as error');
 });
 
+test('writeOpsChunked (vm): preserves operation errors in results and warning logs', () => {
+  const vm = require('vm');
+  const loaded = loadDriveImport({ API_DRIVE_IMPORT_OPS_PER_BATCH: 2, API_DRIVE_IMPORT_BUDGET_MS: 180000 }, {});
+  vm.runInContext(`
+    var logRows = [];
+    Api_batchWriteImpl_ = function (ops) {
+      return { data: { results: ops.map(function (o) {
+        return { opId: o.opId, status: 'rejected', err: { code: 'VALIDATION', msg: 'Schema mismatch' } };
+      }) } };
+    };
+    Api_log_ = function (level, fn, message, ctx) { logRows.push({ level: level, fn: fn, message: message, ctx: ctx }); };
+  `, loaded.ctx);
+  const results = loaded.write([{ opId: 'o1' }, { opId: 'o2' }], 'test', Date.now(), 180000);
+  assert.strictEqual(results.length, 2);
+  assert.strictEqual(results[0].status, 'rejected');
+  assert.ok(results[0].err.includes('VALIDATION'));
+  assert.ok(results[0].err.includes('Schema mismatch'));
+  assert.strictEqual(loaded.ctx.logRows.length, 1);
+  assert.strictEqual(loaded.ctx.logRows[0].message, 'chunk had failed ops');
+  assert.strictEqual(loaded.ctx.logRows[0].ctx.failed.length, 2);
+  assert.ok(loaded.ctx.logRows[0].ctx.failed[0].err.includes('Schema mismatch'));
+});
+
 test('writeOpsChunked (vm): respects time budget and marks remaining ops as deferred', () => {
   /** @type {any[]} */ const calls = [];
   const write = loadDriveImport({ API_DRIVE_IMPORT_OPS_PER_BATCH: 1, API_DRIVE_IMPORT_BUDGET_MS: 1000 }, {

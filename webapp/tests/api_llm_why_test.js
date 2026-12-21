@@ -138,6 +138,12 @@ test('ApiLlm_config_: Config ohne llm_budget_eur -> Error code CONFIG_MISSING (k
   assert.strictEqual(cfg.debug, false, 'raw response logging is opt-in');
   const h4 = harness({ config: [{ Key: 'llm_budget_eur', Value: '30' }, { Key: 'llm_warn_pct', Value: '80' }, { Key: 'llm_debug', Value: 'TRUE' }] });
   assert.strictEqual(h4.run('ApiLlm_config_(Api_ss_())').debug, true);
+  const h5 = harness({ config: [{ Key: 'llm_budget_eur', Value: '30,5' }, { Key: 'llm_warn_pct', Value: '80' }, { Key: 'usd_eur', Value: '0,92' }] });
+  const comma = h5.run('ApiLlm_config_(Api_ss_())');
+  assert.strictEqual(comma.budgetEur, 30.5);
+  assert.strictEqual(comma.usdEur, 0.92);
+  const h6 = harness({ config: [{ Key: 'llm_budget_eur', Value: '30' }, { Key: 'llm_warn_pct', Value: '80' }, { Key: 'usd_eur', Value: 'ungueltig' }] });
+  assert.strictEqual(h6.run('ApiLlm_config_(Api_ss_())').usdEur, undefined);
   // non-numeric value -> CONFIG_MISSING too
   const h3 = harness({ config: [{ Key: 'llm_budget_eur', Value: 'viel' }, { Key: 'llm_warn_pct', Value: '80' }] });
   const bad = (() => { try { h3.run('ApiLlm_config_(Api_ss_())'); return null; } catch (e) { return /** @type {any} */ (e); } })();

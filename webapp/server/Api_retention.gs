@@ -113,7 +113,9 @@ function ApiRetention_appLogDays_(ss) {
 
 /** Time-trigger handler (daily). Never throws into the trigger log without a trace. */
 function screensRetentionTick() {
-  try { ApiRetention_run_(false); } catch (e) { console.error('screensRetentionTick: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'screens_retention', String(e).slice(0, 200), {}); }
+  Api_logBatch_(function () {
+    try { ApiRetention_run_(false); } catch (e) { console.error('screensRetentionTick: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'screens_retention', String(e).slice(0, 200), {}); }
+  });
 }
 
 // ---------- editor entries (the user runs them; read the execution log) ----------
@@ -159,32 +161,36 @@ function ApiRetention_logRun_(dryRun) {
   var specs = [['AppLog', 'Ts', appLogDays], ['OpsDedup', 'Processed_At', RetentionCore.OPS_RETENTION_DAYS]];
   specs.forEach(function (spec) {
     var name = spec[0], dateCol = spec[1], days = spec[2];
-    var sh = ss.getSheetByName(name);
-    if (!sh) { out.tabs[name] = { error: 'Tab fehlt, nichts gelöscht.' }; return; }
-    var lr = sh.getLastRow(), lc = sh.getLastColumn();
-    if (lr < 2) { out.tabs[name] = { scanned: 0, due: 0, deleted: 0 }; return; }
-    var header = sh.getRange(1, 1, 1, lc).getValues()[0].map(function (h) { return String(h).trim(); });
-    if (header.indexOf(dateCol) < 0) {
-      out.tabs[name] = { error: 'Spalte ' + dateCol + ' fehlt, nichts gelöscht.' };
-      Api_log_('WARN', 'log_retention', name + ': Spalte ' + dateCol + ' fehlt, nichts gelöscht.', {});
-      return;
-    }
-    var vals = sh.getRange(2, 1, lr - 1, lc).getValues();
-    var rows = vals.map(function (r) {
-      var o = {};
-      header.forEach(function (h, i) { o[h] = r[i] instanceof Date ? Utilities.formatDate(r[i], tz, 'yyyy-MM-dd') : r[i]; });
-      return o;
-    });
-    var sel = RetentionCore.selectExpiredRows({ rows: rows, dateHeader: dateCol, todayIso: today, days: days });
-    var res = { scanned: rows.length, due: sel.deleteIdx.length, deleted: 0 };
-    out.tabs[name] = sel.error ? Object.assign(res, { error: sel.error }) : res;
-    if (sel.error) { Api_log_('WARN', 'log_retention', name + ': ' + sel.error + ' Nichts gelöscht.', {}); return; }
-    if (!dryRun && sel.deleteIdx.length) {
-      // delete from the bottom up so earlier indexes stay valid; cap per run
-      sel.deleteIdx.slice().sort(function (a, b) { return b - a; }).slice(0, API_RETENTION_MAX_ROWS_PER_TAB).forEach(function (i) {
-        try { sh.deleteRow(i + 2); res.deleted++; } catch (e) { console.error('logRetention: ' + name + ' Zeile ' + (i + 2) + ' löschen fehlgeschlagen: ' + String(e).slice(0, 120)); }
+    var lock = dryRun ? null : LockService.getScriptLock();
+    if (lock && !lock.tryLock(8000)) { out.tabs[name] = { error: 'Lock busy, nichts gelöscht.' }; return; }
+    try {
+      var sh = ss.getSheetByName(name);
+      if (!sh) { out.tabs[name] = { error: 'Tab fehlt, nichts gelöscht.' }; return; }
+      var lr = sh.getLastRow(), lc = sh.getLastColumn();
+      if (lr < 2) { out.tabs[name] = { scanned: 0, due: 0, deleted: 0 }; return; }
+      var header = sh.getRange(1, 1, 1, lc).getValues()[0].map(function (h) { return String(h).trim(); });
+      if (header.indexOf(dateCol) < 0) {
+        out.tabs[name] = { error: 'Spalte ' + dateCol + ' fehlt, nichts gelöscht.' };
+        Api_log_('WARN', 'log_retention', name + ': Spalte ' + dateCol + ' fehlt, nichts gelöscht.', {});
+        return;
+      }
+      var vals = sh.getRange(2, 1, lr - 1, lc).getValues();
+      var rows = vals.map(function (r) {
+        var o = {};
+        header.forEach(function (h, i) { o[h] = r[i] instanceof Date ? Utilities.formatDate(r[i], tz, 'yyyy-MM-dd') : r[i]; });
+        return o;
       });
-    }
+      var sel = RetentionCore.selectExpiredRows({ rows: rows, dateHeader: dateCol, todayIso: today, days: days });
+      var res = { scanned: rows.length, due: sel.deleteIdx.length, deleted: 0 };
+      out.tabs[name] = sel.error ? Object.assign(res, { error: sel.error }) : res;
+      if (sel.error) { Api_log_('WARN', 'log_retention', name + ': ' + sel.error + ' Nichts gelöscht.', {}); return; }
+      if (!dryRun && sel.deleteIdx.length) {
+        // delete from the bottom up so earlier indexes stay valid; cap per run
+        sel.deleteIdx.slice().sort(function (a, b) { return b - a; }).slice(0, API_RETENTION_MAX_ROWS_PER_TAB).forEach(function (i) {
+          try { sh.deleteRow(i + 2); res.deleted++; } catch (e) { console.error('logRetention: ' + name + ' Zeile ' + (i + 2) + ' löschen fehlgeschlagen: ' + String(e).slice(0, 120)); }
+        });
+      }
+    } finally { if (lock) lock.releaseLock(); }
   });
   var msg = (dryRun ? 'Probelauf' : 'Log-Retention') + ' ' + today + ': ' + specs.map(function (s) {
     var t = out.tabs[s[0]];
@@ -197,7 +203,9 @@ function ApiRetention_logRun_(dryRun) {
 
 /** Time-trigger handler (daily). Never throws into the trigger log without a trace. */
 function logRetentionTick() {
-  try { ApiRetention_logRun_(false); } catch (e) { console.error('logRetentionTick: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'log_retention', String(e).slice(0, 200), {}); }
+  Api_logBatch_(function () {
+    try { ApiRetention_logRun_(false); } catch (e) { console.error('logRetentionTick: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'log_retention', String(e).slice(0, 200), {}); }
+  });
 }
 
 /** Installs the daily trigger (04:00-05:00 script time) once; idempotent. */
