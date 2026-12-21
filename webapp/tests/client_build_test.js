@@ -65,6 +65,13 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
   await test('doGet adds the viewport meta server-side (Apps Script ignores the template one: phones render a desktop-width layout)', () => {
     assert.ok(/addMetaTag\('viewport',\s*'width=device-width/.test(read('Api.gs')));
   });
+  await test('WP8 (L6/F5): the production build contains no dev panel, no replay button and no ?page=dev gate', () => {
+    const idx = read('Index.html');
+    ['devToggle', 'devPanel', 'devCounter', 'devSession', 'devLog', 'btnOne', 'btnTwenty', 'btnFlush', 'btnReplay', 'btnReset',
+      'DEV_COUNTER_KEY', 'DEV_SENT_KEY', 'logDev', 'initDev', 'page=dev'].forEach((marker) =>
+      assert.ok(!idx.includes(marker), 'dist/Index.html still contains ' + marker));
+    assert.ok(!read('Api.gs').includes('t.page'), 'dist/Api.gs doGet still passes `page` to the template');
+  });
   await test('all dist/js/*.html load into ONE browser-like context: every module defined with init, every include present in Index.html', () => {
     const idx = read('Index.html');
     const ctx = vm.createContext({ console, setTimeout, clearTimeout, localStorage: { getItem: () => null, setItem() {}, removeItem() {} } });

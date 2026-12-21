@@ -255,7 +255,7 @@ var TcFlow = (function () {
       if (!doc) return;
       TABS.forEach(function (t) { showId('tab-' + t[0], t[0] === tab); });
       var nav = $('flow-nav');
-      if (nav && nav.querySelectorAll) Array.prototype.forEach.call(nav.querySelectorAll('button'), function (/** @type {any} */ b) { var on = b.getAttribute('data-tab') === tab; if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+      if (nav && nav.querySelectorAll) Array.prototype.forEach.call(nav.querySelectorAll('button'), function (/** @type {any} */ b) { var on = b.getAttribute('data-tab') === tab; b.setAttribute('aria-selected', on ? 'true' : 'false'); });
       if (running) stage = 'run';
       showId('safety-root', stage === 'before'); showId('runner-root', stage !== 'before'); showId('flow-rail', !running);
       var back = $('flow-back'); if (back) back.hidden = stage !== 'plan';
