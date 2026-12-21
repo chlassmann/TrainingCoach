@@ -67,9 +67,11 @@ function Api_batchWriteImpl_(ops, clientVersion) {
     var lock = LockService.getScriptLock();
     if (anyValid && !lock.tryLock(8000)) return { err: { code: 'LOCK_BUSY' }, retryable: true };
     var finished = [], startDates = {}, out, learningSnapshots = {};
+    var needsHealthFlags = ops.some(function (op) { return op && (op.type === 'health_flag_discard' || op.type === 'body_week' && op.payload && op.payload.healthFlagId); });
     try {
       var batchNow = new Date().toISOString(), learningContext = null;
       var tabs = ['Sets', 'Sessions', 'Readiness', 'OpsDedup', 'BodyMetrics'];
+      if (needsHealthFlags) tabs.push('DataQuality');
       if (ops.some(function (op) { return op && op.type === 'outlook_save'; })) tabs.push('OutlookDays', 'ChangeLog'); // E-10 queue op: read only when needed (test sheets may lack the tabs)
       var columns = {};
       tabs.forEach(function (n) { columns[n] = Api_header_(Api_sheet_(ss, n)); });
@@ -81,6 +83,7 @@ function Api_batchWriteImpl_(ops, clientVersion) {
         readiness: Api_readinessTail_(ss), // D174: Supersedes_ID chain + Session_ID backfill of the day's readiness rows
         sessionRows: ApiJobs_readTable_(Api_sheet_(ss, 'Sessions'), API_SESSIONS_WINDOW_ROWS).rows
       };
+      if (needsHealthFlags) state.healthFlags = ApiJobs_readTable_(Api_sheet_(ss, 'DataQuality'), 2000).rows;
       if (ops.some(function (op) { return op && op.type === 'session_start' && op.payload && op.payload.planSnapshotId; })) {
         learningSnapshots = Api_learningSnapshots_(Api_sheet_(ss, 'OpsDedup'));
         try { learningContext = typeof ApiLearning_snapshotContext_ === 'function' ? ApiLearning_snapshotContext_(ss, batchNow) : null; }
@@ -94,7 +97,7 @@ function Api_batchWriteImpl_(ops, clientVersion) {
       ApiCore.bodyWeekStarts(ops, Rules.weekOf).forEach(function (ws) { // body_week needs the current/previous week rows; a failed read leaves the week unset and only that op is rejected
         try { state.body[ws] = ApiScreens_bodyState_(ss, ws); } catch (e) { state.bodyFailed[ws] = true; Api_log_('WARN', 'batchWrite', 'bodyState read failed: ' + String(e), { weekStart: ws }); }
       });
-      var plan = ApiCore.planBatch(ops, state, { columns: columns, schema: schema, nowIso: batchNow, screensCore: ScreensCore, learningSnapshots: learningSnapshots, learningContext: learningContext,
+      var plan = ApiCore.planBatch(ops, state, { columns: columns, schema: schema, nowIso: batchNow, screensCore: ScreensCore, healthFlags: state.healthFlags || [], learningSnapshots: learningSnapshots, learningContext: learningContext,
         outlookCore: typeof OutlookCore !== 'undefined' ? OutlookCore : null, // E-10 queue op outlook_save (D152)
         outlook: state.outlook ? { ctx: { todayIso: ApiJobs_todayIso_(), params: schema.params, knownGyms: ApiOut_gyms_(ss), sessionTypes: ApiCore.SESSION_TYPES, maxDays: 31 }, rows: state.outlook.rows } : null });
       var wrote = false;

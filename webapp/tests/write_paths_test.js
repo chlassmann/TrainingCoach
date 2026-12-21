@@ -31,6 +31,7 @@ const REGISTERED = {
   'Api_research.gs': { count: 5, guard: 'ApiCore.safeText on text cells', needs: 'safeText' },
   'Api_llm_routing.gs': { count: 2, guard: 'ModelRouting rows are machine-made via ApiCore.toRow(o, header); the ChangeLog append goes through ApiJobs_appendRow_ (safeText inside); free text (task/opId) is id-validated before use' },
   'Api_schema_check.gs': { count: 1, guard: 'WP7/M8: DataQuality appends go through ApiJobs_appendRow_ (ApiCore.safeText inside); finding texts are machine-made by SchemaCheckCore from tabs.json/sheet values, never client free text' },
+  'Api_drive_import.gs': { count: 1, guard: 'WP1: held Health Sync days are appended to DataQuality through ApiJobs_appendRow_ (ApiCore.safeText inside); day JSON is canonicalised and hint text is capped by HealthSyncCore' },
 };
 
 /** @param {string} src @returns {number} */

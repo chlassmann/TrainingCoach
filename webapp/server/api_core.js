@@ -47,8 +47,8 @@ var ApiCore = (function () {
     return { tab: pick(p && p.tab, DEEP_TABS), view: pick(p && p.view, DEEP_VIEWS), period: pick(p && p.period, DEEP_PERIODS) };
   }
   var OP_TYPES = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'exercise_reorder', 'session_start',
-    'session_finish', 'session_reopen', 'readiness', 'body_week', 'note', 'new_device_baseline', 'pref_save', 'proposal_decide', 'exercise_free_text', 'outlook_save'];
-  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week', 'outlook_save'];
+    'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'note', 'new_device_baseline', 'pref_save', 'proposal_decide', 'exercise_free_text', 'outlook_save'];
+  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'outlook_save'];
   var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
   var ROLES = ['top', 'backoff', 'work', 'warmup'];
   var CAP_ID = 64, CAP_TEXT = 200, CAP_NOTES = 500;
@@ -78,6 +78,8 @@ var ApiCore = (function () {
 
   /** @returns {any} */
   function learningCore() { var g = /** @type {any} */ (globalThis); return g.LearningCore || require('./learning_core.js'); }
+  /** @returns {any} */
+  function healthSyncCore() { var g = /** @type {any} */ (globalThis); return g.HealthSyncCore || require('./health_sync_core.js'); }
 
     var bad = function (/** @type {string} */ code, /** @type {string} */ msg) { return /** @type {{ok:false, err:{code:string,msg:string}}} */ ({ ok: false, err: { code: code, msg: msg } }); };
   /** @param {any} v */
@@ -104,6 +106,10 @@ var ApiCore = (function () {
     if (!pl || typeof pl !== 'object') return bad('VALIDATION', 'Payload fehlt.');
     var t = op.type;
     if (t === 'body_week') return { ok: true, type: t, p: pl }; // validated in ScreensCore.planBodyWeek (needs the previous week)
+    if (t === 'health_flag_discard') {
+      if (!idOk(pl.flagId)) return bad('VALIDATION', 'flagId fehlt oder ist ungültig.');
+      return { ok: true, type: t, p: { flagId: pl.flagId } };
+    }
     if (t === 'session_start') {
       if (!idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId fehlt.');
       if (!isIsoDate(pl.date)) return bad('VALIDATION', 'Datum muss JJJJ-MM-TT sein.');
@@ -255,7 +261,7 @@ var ApiCore = (function () {
    * unsupported (queue ops are minutes/days old, not weeks). sessionIds/readinessIds undefined = check skipped (unit tests / legacy callers).
    * readiness = tail of existing Readiness rows (id, date ISO, sessionId, sup); undefined = no Supersedes_ID chain and no Session_ID backfill (unit tests / legacy callers).
    * @typedef {{opIds: Record<string,string|object>|Map<string,string|object>, naturalKeys?: Iterable<string>, sessionIds?: Iterable<string>, readinessIds?: Iterable<string>, readiness?: Array<{id:string,date:string,sessionId:string,sup:string}>, sessionRows?: any[], body?: Record<string,any>, bodyFailed?: Record<string,boolean>}} PlanState
-   * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any, outlookCore?: any, learningSnapshots?: Record<string,any>, learningContext?: {mode:string,key:string}|null, outlook?: {ctx: {todayIso:string, params:Record<string,any>, knownGyms:string[], sessionTypes:string[], maxDays:number}, rows: any[]}|null}} PlanCtx
+   * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any, outlookCore?: any, healthFlags?: any[], learningSnapshots?: Record<string,any>, learningContext?: {mode:string,key:string}|null, outlook?: {ctx: {todayIso:string, params:Record<string,any>, knownGyms:string[], sessionTypes:string[], maxDays:number}, rows: any[]}|null}} PlanCtx
    * @typedef {{opId:string, status:'acked'|'duplicate'|'rejected'|'failed', err?:{code:string,msg:string,retryable?:boolean,confirmable?:boolean}, stored?:any}} OpResult
    * @param {any[]} ops @param {PlanState} state @param {PlanCtx} ctx
    * @returns {{results:OpResult[], appends:Record<string,any[][]>, updates:Array<{tab:string,keyCol:string,key:string,values:Record<string,any>}>, dedupRows:any[][]}}
@@ -265,6 +271,8 @@ var ApiCore = (function () {
     /** @type {Record<string,any[][]>} */ var appends = {};
     /** @type {Array<{tab:string,keyCol:string,key:string,values:Record<string,any>}>} */ var updates = [];
     /** @type {any[][]} */ var dedupRows = [];
+    /** @type {Record<string,boolean>} */
+    var healthResolved = {};
     var known = state.opIds instanceof Map ? state.opIds : new Map(Object.entries(state.opIds || {}));
     var keys = new Set(state.naturalKeys || []);
     var sessionIds = state.sessionIds ? new Set(state.sessionIds) : null;
@@ -283,6 +291,12 @@ var ApiCore = (function () {
     var now = ctx.nowIso;
     /** @param {string} tab @param {Record<string,any>} obj */
     var add = function (tab, obj) { (appends[tab] = appends[tab] || []).push(toRow(obj, ctx.columns[tab])); };
+    /** @param {any} flag */
+    var resolveHealthFlag = function (flag) {
+      if (!flag || healthResolved[flag.id]) return;
+      healthResolved[flag.id] = true;
+      updates.push({ tab: 'DataQuality', keyCol: 'DQ_ID', key: flag.id, values: { Status: 'resolved' } });
+    };
     /** @param {any} s */
     var parse = function (s) { if (typeof s !== 'string') return s; try { return JSON.parse(s); } catch { return s; } };
 
@@ -298,13 +312,27 @@ var ApiCore = (function () {
         var p = v.p, t = v.type;
         /** @type {any} */ var stored;
         if (t === 'body_week') { // ScreensCore.planBodyWeek validates (hard reject 30-200 kg, Friday week start, confirmable plausibility) and builds the row
+          /** @type {any} */
+          var healthFlag = null;
+          if (p.healthFlagId !== undefined || p.healthFlagMode !== undefined) {
+            if (healthResolved[String(p.healthFlagId || '')]) {
+              results.push({ opId: opId, status: 'rejected', err: { code: 'VALIDATION', msg: 'Der Prüf-Eintrag ist bereits entschieden.', retryable: false } });
+              return;
+            }
+            var hd = healthSyncCore().validateBodyDecision(ctx.healthFlags || [], p, ctx.schema.rules.weekOf);
+            if (!hd.ok) {
+              results.push({ opId: opId, status: 'rejected', err: { code: hd.err.code, msg: hd.err.msg, retryable: false } });
+              return;
+            }
+            healthFlag = hd.flag;
+          }
           state.body = state.body || {};
           var bst = state.body[p.weekStart] || {};
           if (state.bodyFailed && state.bodyFailed[p.weekStart]) { // the week could not be read: never accept blind (no supersede, no plausibility), retry later; nothing written
             results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: ERR_MSG.INTERNAL, retryable: true } });
             return;
           }
-          if (bst.currentMetricId === 'B_' + opId) { results.push(dupResult(opId, t, { duplicateOf: 'metric_id', rowRef: { tab: 'BodyMetrics', id: bst.currentMetricId } })); return; } // retry after a crash between the BodyMetrics and OpsDedup appends: the row exists, do not supersede it with itself
+          if (bst.currentMetricId === 'B_' + opId) { resolveHealthFlag(healthFlag); results.push(dupResult(opId, t, { duplicateOf: 'metric_id', rowRef: { tab: 'BodyMetrics', id: bst.currentMetricId } })); return; } // retry after a crash between the BodyMetrics and OpsDedup appends: the row exists, do not supersede it with itself
           if (!ctx.screensCore) { results.push({ opId: opId, status: 'rejected', err: { code: 'NOT_IMPLEMENTED', msg: ERR_MSG.NOT_IMPLEMENTED, retryable: false } }); return; }
           if (!ctx.columns.BodyMetrics || !ctx.screensCore.BODY_COLS.every(function (/** @type {string} */ h) { return ctx.columns.BodyMetrics.indexOf(h) >= 0; })) { // a save into an incomplete sheet would silently lose values (toRow drops unknown columns)
             results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: 'Das Tabellenblatt BodyMetrics hat nicht alle Spalten laut Schema (ID … Note). Bitte zuerst die fehlenden Spalten ergänzen, dann wird neu versucht.', retryable: true } });
@@ -319,13 +347,30 @@ var ApiCore = (function () {
             else add('BodyMetrics', r);
           });
           state.body[p.weekStart] = Object.assign({}, bst, { currentMetricId: 'B_' + opId, current: bw.merged || bst.current }); // a second op of the same week in this batch supersedes the first AND merges onto it (D121)
+          resolveHealthFlag(healthFlag);
           known.set(opId, bw.stored);
           dedupRows.push(toRow({ Op_ID: opId, Op_Type: t, Result_Json: JSON.stringify(bw.stored), Processed_At: now }, ctx.columns.OpsDedup));
           results.push({ opId: opId, status: 'acked', stored: bw.stored });
           return;
         }
         var isSet = t === 'set_log' || t === 'set_edit' || t === 'set_skip' || t === 'set_add';
-        if (isSet) {
+        if (t === 'health_flag_discard') {
+          var rawFlag = (ctx.healthFlags || []).filter(function (/** @type {any} */ row) { return String(row && row.DQ_ID || '') === p.flagId; })[0];
+          var discardFlag = healthSyncCore().parseRow(rawFlag);
+          if (!discardFlag) {
+            results.push({ opId: opId, status: 'rejected', err: { code: 'NOT_FOUND', msg: 'Der Prüf-Eintrag wurde nicht gefunden.', retryable: false } });
+            return;
+          }
+          if (discardFlag.status === 'resolved' || discardFlag.status !== 'open' && discardFlag.status !== 'ignored') {
+            results.push({ opId: opId, status: 'rejected', err: { code: 'VALIDATION', msg: 'Der Prüf-Eintrag ist bereits entschieden.', retryable: false } });
+            return;
+          }
+          if (discardFlag.status === 'open' && !healthResolved[discardFlag.id]) {
+            healthResolved[discardFlag.id] = true;
+            updates.push({ tab: 'DataQuality', keyCol: 'DQ_ID', key: discardFlag.id, values: { Status: 'ignored' } });
+          }
+          stored = { rowRef: { tab: 'DataQuality', id: discardFlag.id }, computed: { status: 'ignored' } };
+        } else if (isSet) {
           if (t === 'set_log' || t === 'set_add' || (t === 'set_skip' && !p.supersedesId)) { // a superseding skip (delete) is deduplicated by its opId only
             var nk = t === 'set_skip' ? skipKey(p) : naturalKey(p);
             if (keys.has(nk)) {

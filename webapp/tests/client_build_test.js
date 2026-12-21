@@ -75,7 +75,7 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
   await test('all dist/js/*.html load into ONE browser-like context: every module defined with init, every include present in Index.html', () => {
     const idx = read('Index.html');
     const ctx = vm.createContext({ console, setTimeout, clearTimeout, localStorage: { getItem: () => null, setItem() {}, removeItem() {} } });
-    /** @type {Record<string,string>} */ const globalsOf = { queue: 'TcQueue', runner: 'TcRunner', screens: 'TcScreens', safety: 'TcSafety', shot: 'TcShot', flow: 'TcFlow', chart: 'TcChart' };
+    /** @type {Record<string,string>} */ const globalsOf = { queue: 'TcQueue', runner: 'TcRunner', screens: 'TcScreens', safety: 'TcSafety', health_sync: 'TcHealthSync', shot: 'TcShot', flow: 'TcFlow', chart: 'TcChart' };
     for (const f of fs.readdirSync(path.join(DIST, 'js')).sort()) {
       const name = f.replace(/\.html$/, '');
       assert.ok(idx.includes("<?!= include_('js/" + name + "') ?>"), f + ' is built but not included by Index.html');
