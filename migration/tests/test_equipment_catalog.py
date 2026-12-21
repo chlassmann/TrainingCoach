@@ -8,6 +8,9 @@ import make_equipment_catalog as mec  # noqa: E402
 SCHEMA = json.loads((ROOT / "webapp" / "schema" / "tabs.json").read_text(encoding="utf-8"))["tabs"]
 SPEC = next(t for t in SCHEMA if t["tab"] == "EquipmentCatalog")
 OUT = ROOT / "migration" / "out" / "EquipmentCatalog.csv"
+# D196/H1: mec.main() liest docs/webapp/equipment, TestMuscleMapping zusaetzlich fixtures/legacy-snapshot
+# (beides lokale Daten, nicht im oeffentlichen Repo) — ohne sie sichtbar ueberspringen.
+HAVE_SEEDS = (ROOT / "docs" / "webapp" / "equipment").is_dir() and (ROOT / "fixtures" / "legacy-snapshot" / "data" / "exercise_map.csv").exists()
 
 
 def seed_rows():
@@ -18,6 +21,7 @@ def seed_rows():
     return rows
 
 
+@unittest.skipUnless(HAVE_SEEDS, "docs/webapp/equipment bzw. fixtures/legacy-snapshot fehlt (lokale Daten, nicht im Repo)")
 class TestEquipmentCatalog(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -99,6 +103,7 @@ TOKEN_TO_GROUP = {
 }
 
 
+@unittest.skipUnless(HAVE_SEEDS, "docs/webapp/equipment bzw. fixtures/legacy-snapshot fehlt (lokale Daten, nicht im Repo)")
 class TestMuscleMapping(unittest.TestCase):
     """Muscle mapping check (user request 23.11.2026): catalog tokens resolve to TAB-07 groups, TAB-07 fully covered,
     ExerciseMuscle uses only canonical groups."""

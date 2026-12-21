@@ -25,6 +25,11 @@ on:
 permissions:
   contents: read
 
+# D196: never two pushes into the same Apps Script project at once
+concurrency:
+  group: clasp-push
+  cancel-in-progress: false
+
 jobs:
   clasp-push:
     runs-on: ubuntu-latest
@@ -35,19 +40,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Python einrichten (npm pretest ruft `python`, wie auf dem Windows-Entwicklungsrechner)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Node einrichten
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
-      - name: Migrations-Seeddaten erzeugen (migration/out ist gitignored; Tests lesen daraus)
-        working-directory: ${{ github.workspace }}
-        run: |
-          python3 -I migration/import_history.py
-          python3 -I migration/import_plan.py
-          python3 -I migration/make_equipment_catalog.py
-          python3 -I migration/make_horizon_seed.py
-          python3 -I migration/make_model_routing.py
+      # D196/H1: die Seeddaten (migration/out) erzeugt npm "pretest" in npm run check (eine Quelle statt zwei).
+      # fixtures/legacy-snapshot und docs/webapp/equipment sind lokale Daten und bewusst nicht im oeffentlichen
+      # Repo: ohne sie ueberspringt pretest die Generatoren und die abhaengigen Tests sichtbar (CI-safe skips).
 
       - name: Dependencies + Checks (npm ci, npm run check)
         run: |
@@ -103,18 +108,20 @@ jobs:
           chmod 600 "$HOME/.clasprc.json"
 
       - name: clasp installieren
-        run: npm install -g @google/clasp
+        run: npm install -g @google/clasp@~3.4.0 # D196: gepinnt (3.4 = rootDir-Security-Verhalten, siehe unten)
 
       - name: clasp push
         # webapp/.clasp.json ist gitignored; CI-Config im Repo-Root erzeugen mit
         # rootDir als striktem Unterverzeichnis (clasp 3.4 lehnt rootDir ""/"." ab
         # und pusht dann silently 0 Dateien).
         working-directory: ${{ github.workspace }}
+        env:
+          SCRIPT_ID: ${{ vars.CLASP_SCRIPT_ID || '1ltAFRm-m5l3fRbOE1YYuDaXrI81-Tljsv3PoXGLmzLxGV6b2T67Zt1bh' }} # D196: Repository-Variable, Literal nur als Fallback
         run: |
           node -e "
             const fs=require('fs');
             fs.writeFileSync('clasp-ci.json', JSON.stringify({
-              scriptId: '1ltAFRm-m5l3fRbOE1YYuDaXrI81-Tljsv3PoXGLmzLxGV6b2T67Zt1bh',
+              scriptId: process.env.SCRIPT_ID,
               rootDir: 'webapp/dist'
             }, null, 2));
             console.log('CI-Config clasp-ci.json erzeugt (rootDir=webapp/dist)');

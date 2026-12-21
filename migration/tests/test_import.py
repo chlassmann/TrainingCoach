@@ -3,8 +3,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "migration"))
-import import_history as ih  # noqa: E402
-tt = ih.tt
+try:
+    import import_history as ih  # noqa: E402
+    tt = ih.tt
+except ModuleNotFoundError:
+    # fixtures/legacy-snapshot/tools/training_tools.py fehlt (lokale Daten, nicht im oeffentlichen Repo)
+    ih = None
+    tt = None
 
 MAP = [{"keyword": "bench press", "direct": "Chest", "indirect": "Triceps;Front Delts"},
        {"keyword": "dips", "direct": "Chest;Triceps", "indirect": ""},
@@ -28,6 +33,7 @@ def sets(res):
     return res["tabs"]["Sets"]
 
 
+@unittest.skipUnless(ih is not None, "fixtures/legacy-snapshot fehlt (lokale Daten, nicht im Repo)")
 class TestImport(unittest.TestCase):
     def test_new_format_expands_per_set(self):
         s = sets(build([row()]))
@@ -373,6 +379,7 @@ class TestImport(unittest.TestCase):
         self.assertIn("Butterfly", [r["Generic_Name"] for r in ff])
 
 
+@unittest.skipUnless(ih is not None, "fixtures/legacy-snapshot fehlt (lokale Daten, nicht im Repo)")
 class TestPatternGuard(unittest.TestCase):
     def test_guard_is_loud_for_stale_ids_but_build_works_on_small_fixtures(self):
         """Package A regression: the guard sat inside build() and broke every small-fixture test (28 errors); it now runs on real data only (run())."""

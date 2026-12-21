@@ -29,6 +29,13 @@ function test(name, fn) {
 }
 
 const ROOT = path.join(__dirname, '..');
+/* D196/H1: migration/out sind lokale Daten — der MuscleGroups-Abgleich wird ohne CSVs sichtbar uebersprungen. */
+const HAS_OUT = fs.existsSync(path.join(ROOT, '../migration/out/MuscleGroups.csv'));
+/** @param {string} name @param {() => void} fn */
+function testOut(name, fn) {
+  if (!HAS_OUT) { console.log('skip   ' + name + ' (migration/out fehlt — lokale Daten, nicht im Checkout)'); return; }
+  return test(name, fn);
+}
 /** Declared user-facing sources (UI copy, server messages that reach the client, rule text that reaches the Woche inbox). */
 const SOURCES = [
   ...fs.readdirSync(path.join(ROOT, 'client')).filter((f) => f.endsWith('.js')).map((f) => 'client/' + f),
@@ -177,7 +184,7 @@ test('DYNAMIC: Woche inbox view (ReviewCore.inboxView) shows German warning text
   }
 });
 
-test('DYNAMIC: validatePlan GROUP_DE labels equal the MuscleGroups sheet (migration/out/MuscleGroups.csv) names', () => {
+testOut('DYNAMIC: validatePlan GROUP_DE labels equal the MuscleGroups sheet (migration/out/MuscleGroups.csv) names', () => {
   const src = fs.readFileSync(path.join(ROOT, 'rules/validatePlan.js'), 'utf8');
   const block = (/const GROUP_DE = \{([^}]*)\}/.exec(src) || [])[1] || '';
   const { parseCsv } = require('./crosscheck_csv.js');

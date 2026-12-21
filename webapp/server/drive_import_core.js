@@ -4,7 +4,8 @@
  * D177/D178 Drive-CSV import core (pure, Node-tested).
  * Reads Health Sync CSV exports from Google Drive (Gewicht, Ernährung, Schritte) and maps all mappable
  * per-day metrics onto the flat per-day BodyMetrics columns (`body_week` ops with `source: 'healthsync'`).
- * Categories without a BodyMetrics field (Schlaf, Puls, Sauerstoffsättigung, Verbrannte Energie) are counted and skipped.
+ * Schlaf maps to sleep/sleepQuality; Puls, Sauerstoffsättigung, Verbrannte Energie have no BodyMetrics field and are skipped.
+ * D195: records are consolidated across overlapping exports (daily/weekly/monthly), never summed per file.
  * Global `DriveImportCore` (build.mjs ships server/drive_import_core.js as DriveImportCore.gs).
  */
 var DriveImportCore = (function () {
@@ -68,115 +69,177 @@ var DriveImportCore = (function () {
   /** @param {number} n @returns {number} */
   function round0(n) { return Math.round(n); }
 
-  /**
-   * Gewicht CSV -> weight, bodyFat, muscleMass (latest Zeit per day wins; 0.0 values skipped; Skelettmuskelmasse as fallback).
-   * @param {string[][]} rows @param {Record<string, Record<string, number>>} days @returns {boolean}
-   */
-  function parseGewicht(rows, days) {
+  // ---------- D195: two stages. (1) extract normalised records per file (header-aware), (2) consolidate ACROSS files per category ----------
+  // Health Sync writes overlapping exports (daily, weekly "51-2026", monthly "2026_11_20-2026_12_20"), with and without a Datenquelle
+  // column. Summing per file double-counted every overlapping day; consolidation therefore works on records, never on files.
+
+  /** a Health Sync day snapshot in Ernährung: at least this many rows share one timestamp */
+  var BATCH_MIN_ROWS = 3;
+  /** sleep stages starting at or after this time belong to the night that ends next morning (sleep date = wake-up date) */
+  var NIGHT_START = '18:00';
+  var ASLEEP_STAGES = ['light', 'deep', 'rem'];
+
+  /** @param {string[]} row @param {number} cD @param {number} cT @returns {string} hh:mm[:ss] from Zeit, else from the Datum cell */
+  function timeOf(row, cD, cT) {
+    var t = cT >= 0 ? String(row[cT] || '').trim() : '';
+    if (!t) { var m = /\d{2}:\d{2}(:\d{2})?/.exec(String(row[cD] || '')); t = m ? m[0] : ''; }
+    return t;
+  }
+  /** @param {string} iso @returns {string} */
+  function nextIso(iso) { var d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); }
+  /** @param {Record<string, Record<string, number>>} days @param {string} iso @returns {Record<string, number>} */
+  function day(days, iso) { return days[iso] || (days[iso] = {}); }
+
+  /** Gewicht -> one record per row. @param {string[][]} rows @returns {Array<any>|null} null = not a Gewicht CSV */
+  function extractGewicht(rows) {
     var cD = col(rows, 'Datum'), cT = col(rows, 'Zeit'), cG = col(rows, 'Gewicht');
     var cF = col(rows, 'Körperfettanteil'), cM = col(rows, 'Muskelmasse'), cSm = col(rows, 'Skelettmuskelmasse');
-    if (cD < 0 || cG < 0) return false;
-    /** @type {Record<string, string>} */ var lastT = {};
-    var used = false;
+    if (cD < 0 || cG < 0) return null;
+    var out = [];
     for (var i = 1; i < rows.length; i++) {
-      var iso = dateIso(rows[i][cD]);
-      var w = num(rows[i][cG]);
+      var iso = dateIso(rows[i][cD]), w = num(rows[i][cG]);
       if (!iso || w === null) continue;
-      var t = cT >= 0 ? String(rows[i][cT] || '') : '';
-      if (lastT[iso] != null && t < lastT[iso]) continue;
-      lastT[iso] = t;
-      var d = days[iso] || (days[iso] = {});
-      d.weight = w;
-      if (cF >= 0) { var bf = num(rows[i][cF]); if (bf !== null && bf > 0) d.bodyFat = bf; }
+      var bf = cF >= 0 ? num(rows[i][cF]) : null;
       var mm = cM >= 0 ? num(rows[i][cM]) : null;
       if ((mm === null || mm <= 0) && cSm >= 0) mm = num(rows[i][cSm]);
-      if (mm !== null && mm > 0) d.muscleMass = mm;
-      used = true;
+      out.push({ iso: iso, t: timeOf(rows[i], cD, cT), weight: w, bodyFat: bf !== null && bf > 0 ? bf : null, muscleMass: mm !== null && mm > 0 ? mm : null });
     }
-    return used;
+    return out;
+  }
+  /** Latest Zeit per day wins (ties: the later row), across all files; 0.0 readings were already dropped. */
+  function consolidateGewicht(/** @type {any[][]} */ perFile, /** @type {Record<string, Record<string, number>>} */ days) {
+    /** @type {Record<string, any>} */ var best = {};
+    perFile.forEach(function (recs) { recs.forEach(function (r) { if (!best[r.iso] || r.t >= best[r.iso].t) best[r.iso] = r; }); });
+    Object.keys(best).forEach(function (iso) {
+      var r = best[iso], d = day(days, iso);
+      d.weight = r.weight;
+      if (r.bodyFat !== null) d.bodyFat = r.bodyFat;
+      if (r.muscleMass !== null) d.muscleMass = r.muscleMass;
+    });
   }
 
-  /**
-   * Ernährung CSV -> daily sums kcal, protein, carbs, fat (re-synced rows with new Zeit deduped by value columns).
-   * @param {string[][]} rows @param {Record<string, Record<string, number>>} days @returns {boolean}
-   */
-  function parseErnaehrung(rows, days) {
+  /** Ernährung -> one record per food row; key = every column except Datum/Zeit (by NAME). @param {string[][]} rows @returns {Array<any>|null} */
+  function extractErnaehrung(rows) {
     var cD = col(rows, 'Datum'), cT = col(rows, 'Zeit'), cK = col(rows, 'kcal');
     var cP = col(rows, 'Protein (g)'), cC = col(rows, 'Kohlenhydrate (Gramm)'), cF = col(rows, 'Fett (Gramm)');
-    if (cD < 0 || cK < 0) return false;
-    /** @type {Record<string, true>} */ var seen = {};
-    var used = false;
+    if (cD < 0 || cK < 0) return null;
+    var out = [];
     for (var i = 1; i < rows.length; i++) {
-      var rest = [];
-      for (var j = 0; j < rows[i].length; j++) { if (j !== cD && j !== cT) rest.push(rows[i][j]); }
-      var key = JSON.stringify(rest);
-      if (seen[key]) continue;
-      seen[key] = true;
       var iso = dateIso(rows[i][cD]);
       if (!iso) continue;
-      var d = days[iso] || (days[iso] = {});
-      var k = num(rows[i][cK]); if (k !== null) d.kcal = round0((d.kcal || 0) + k);
-      var p = cP >= 0 ? num(rows[i][cP]) : null; if (p !== null) d.protein = round0((d.protein || 0) + p);
-      var c = cC >= 0 ? num(rows[i][cC]) : null; if (c !== null) d.carbs = round0((d.carbs || 0) + c);
-      var f = cF >= 0 ? num(rows[i][cF]) : null; if (f !== null) d.fat = round0((d.fat || 0) + f);
-      used = true;
+      var rest = [];
+      for (var j = 0; j < rows[i].length; j++) { if (j !== cD && j !== cT) rest.push(String(rows[i][j]).trim()); }
+      out.push({ iso: iso, ts: iso + ' ' + timeOf(rows[i], cD, cT), key: JSON.stringify(rest), kcal: num(rows[i][cK]),
+        protein: cP >= 0 ? num(rows[i][cP]) : null, carbs: cC >= 0 ? num(rows[i][cC]) : null, fat: cF >= 0 ? num(rows[i][cF]) : null });
     }
-    return used;
+    return out;
+  }
+  /**
+   * Per day: Health Sync writes each food as a single row at its own minute (re-synced singles get fresh minutes) AND as part of a day
+   * snapshot (many rows sharing one timestamp). In the real exports (19.11. to 19.12.2026) every snapshot holds exactly its own
+   * calendar day, even when stamped 03:39 before the meals, so the snapshot time says nothing about completeness. Rule: a day with a
+   * snapshot = its LATEST snapshot only; a day without one = singles counted once per food key. Identical rows in overlapping files
+   * count once (max multiplicity per file, so a food eaten twice inside one snapshot stays twice).
+   */
+  function consolidateErnaehrung(/** @type {any[][]} */ perFile, /** @type {Record<string, Record<string, number>>} */ days) {
+    /** @type {Record<string, {rec:any, n:number}>} */ var merged = {};
+    perFile.forEach(function (recs) {
+      /** @type {Record<string, number>} */ var cnt = {};
+      recs.forEach(function (r) {
+        var id = r.ts + '|' + r.key;
+        cnt[id] = (cnt[id] || 0) + 1;
+        if (!merged[id]) merged[id] = { rec: r, n: 0 };
+        if (cnt[id] > merged[id].n) merged[id].n = cnt[id];
+      });
+    });
+    /** @type {Record<string, Record<string, Array<{rec:any, n:number}>>>} */ var byDay = {};
+    Object.keys(merged).forEach(function (id) {
+      var e = merged[id], g = byDay[e.rec.iso] || (byDay[e.rec.iso] = {});
+      (g[e.rec.ts] = g[e.rec.ts] || []).push(e);
+    });
+    Object.keys(byDay).forEach(function (iso) {
+      var g = byDay[iso], tss = Object.keys(g).sort();
+      var size = function (/** @type {string} */ ts) { return g[ts].reduce(function (a, e) { return a + e.n; }, 0); };
+      var batches = tss.filter(function (ts) { return size(ts) >= BATCH_MIN_ROWS; });
+      /** @type {Array<{rec:any, n:number}>} */ var items = [];
+      /** @type {Record<string, boolean>} */ var have = {};
+      if (batches.length) g[batches[batches.length - 1]].forEach(function (e) { items.push(e); });
+      else tss.forEach(function (ts) {
+        g[ts].forEach(function (e) { if (!have[e.rec.key]) { have[e.rec.key] = true; items.push({ rec: e.rec, n: 1 }); } });
+      });
+      /** @type {Record<string, number|null>} */ var sum = { kcal: null, protein: null, carbs: null, fat: null };
+      items.forEach(function (e) {
+        ['kcal', 'protein', 'carbs', 'fat'].forEach(function (k) { var v = e.rec[k]; if (v !== null) sum[k] = (sum[k] || 0) + v * e.n; });
+      });
+      if (sum.kcal === null && sum.protein === null && sum.carbs === null && sum.fat === null) return;
+      var d = day(days, iso);
+      Object.keys(sum).forEach(function (k) { var v = sum[k]; if (v !== null) d[k] = round0(v); });
+    });
   }
 
-  /**
-   * Schlaf CSV -> sleep (total minutes) + sleepQuality (deep+REM share of asleep, 0-100). Only these two have BodyMetrics columns (Sleep, SleepQuality); the single stages do not.
-   * @param {string[][]} rows @param {Record<string, Record<string, number>>} days @returns {boolean}
-   */
-  function parseSchlaf(rows, days) {
-    var cD = col(rows, 'Datum'), cS = col(rows, 'Durée en secondes'), cT = col(rows, 'Schlafstadium');
-    if (cD < 0 || cS < 0 || cT < 0) return false;
-    /** @type {Record<string, {sec:number, deep:number, rem:number, light:number}>} */ var acc = {};
-    var used = false;
+  /** Schlaf -> one record per stage, dated to the WAKE-UP day. @param {string[][]} rows @returns {Array<any>|null} */
+  function extractSchlaf(rows) {
+    var cD = col(rows, 'Datum'), cT = col(rows, 'Zeit'), cS = col(rows, 'Durée en secondes'), cSt = col(rows, 'Schlafstadium');
+    if (cD < 0 || cS < 0 || cSt < 0) return null;
+    var out = [];
     for (var i = 1; i < rows.length; i++) {
-      var iso = dateIso(rows[i][cD]);
-      var sec = num(rows[i][cS]);
+      var iso = dateIso(rows[i][cD]), sec = num(rows[i][cS]);
       if (!iso || sec === null) continue;
-      var stage = String(rows[i][cT] || '').trim().toLowerCase();
-      var a = acc[iso] || (acc[iso] = { sec: 0, deep: 0, rem: 0, light: 0 });
-      a.sec += sec;
-      if (stage === 'deep') a.deep += sec;
-      else if (stage === 'rem') a.rem += sec;
-      else if (stage === 'light') a.light += sec;
-      used = true;
+      var t = timeOf(rows[i], cD, cT);
+      out.push({ raw: iso + ' ' + t, iso: t >= NIGHT_START ? nextIso(iso) : iso, sec: sec, stage: String(rows[i][cSt] || '').trim().toLowerCase() });
     }
+    return out;
+  }
+  /** sleep = asleep minutes (light+deep+REM, awake excluded); sleepQuality = (deep+REM) share of asleep, 0-100. Stage rows deduped across files. */
+  function consolidateSchlaf(/** @type {any[][]} */ perFile, /** @type {Record<string, Record<string, number>>} */ days) {
+    /** @type {Record<string, boolean>} */ var seen = {};
+    /** @type {Record<string, {asleep:number, deep:number, rem:number}>} */ var acc = {};
+    perFile.forEach(function (recs) {
+      recs.forEach(function (r) {
+        var id = r.raw + '|' + r.stage;
+        if (seen[id]) return;
+        seen[id] = true;
+        if (ASLEEP_STAGES.indexOf(r.stage) < 0) return;
+        var a = acc[r.iso] || (acc[r.iso] = { asleep: 0, deep: 0, rem: 0 });
+        a.asleep += r.sec;
+        if (r.stage === 'deep') a.deep += r.sec;
+        if (r.stage === 'rem') a.rem += r.sec;
+      });
+    });
     Object.keys(acc).forEach(function (iso) {
       var a = acc[iso];
-      var d = days[iso] || (days[iso] = {});
-      d.sleep = round0(a.sec / 60);
-      var asleep = a.deep + a.rem + a.light;
-      if (asleep > 0) d.sleepQuality = round0((a.deep + a.rem) * 100 / asleep);
+      if (a.asleep <= 0) return;
+      var d = day(days, iso);
+      d.sleep = round0(a.asleep / 60);
+      d.sleepQuality = round0((a.deep + a.rem) * 100 / a.asleep);
     });
-    return used;
   }
 
-  /**
-   * Schritte CSV -> daily steps sum (exact duplicate rows dropped).
-   * @param {string[][]} rows @param {Record<string, Record<string, number>>} days @returns {boolean}
-   */
-  function parseSchritte(rows, days) {
-    var cD = col(rows, 'Datum'), cS = col(rows, 'Schritte');
-    if (cD < 0 || cS < 0) return false;
-    /** @type {Record<string, true>} */ var seen = {};
-    var used = false;
+  /** Schritte -> one record per minute row. @param {string[][]} rows @returns {Array<any>|null} */
+  function extractSchritte(rows) {
+    var cD = col(rows, 'Datum'), cT = col(rows, 'Zeit'), cS = col(rows, 'Schritte');
+    if (cD < 0 || cS < 0) return null;
+    var out = [];
     for (var i = 1; i < rows.length; i++) {
-      var key = JSON.stringify(rows[i]);
-      if (seen[key]) continue;
-      seen[key] = true;
-      var iso = dateIso(rows[i][cD]);
-      var s = num(rows[i][cS]);
-      if (!iso || s === null) continue;
-      var d = days[iso] || (days[iso] = {});
-      d.steps = (d.steps || 0) + round0(s);
-      used = true;
+      var iso = dateIso(rows[i][cD]), n = num(rows[i][cS]);
+      if (!iso || n === null) continue;
+      out.push({ iso: iso, t: timeOf(rows[i], cD, cT), steps: n });
     }
-    return used;
+    return out;
   }
+  /** One value per minute across all files and sources: the MAX (an overlapping export or a second source never adds steps), then the day sum. */
+  function consolidateSchritte(/** @type {any[][]} */ perFile, /** @type {Record<string, Record<string, number>>} */ days) {
+    /** @type {Record<string, number>} */ var perMin = {};
+    perFile.forEach(function (recs) {
+      recs.forEach(function (r) { var id = r.iso + ' ' + r.t; if (perMin[id] === undefined || r.steps > perMin[id]) perMin[id] = r.steps; });
+    });
+    /** @type {Record<string, number>} */ var sum = {};
+    Object.keys(perMin).forEach(function (id) { var iso = id.slice(0, 10); sum[iso] = (sum[iso] || 0) + perMin[id]; });
+    Object.keys(sum).forEach(function (iso) { day(days, iso).steps = round0(sum[iso]); });
+  }
+
+  var EXTRACT = { gewicht: extractGewicht, ernaehrung: extractErnaehrung, schlaf: extractSchlaf, schritte: extractSchritte };
+  var CONSOLIDATE = { gewicht: consolidateGewicht, ernaehrung: consolidateErnaehrung, schlaf: consolidateSchlaf, schritte: consolidateSchritte };
 
   /**
    * @param {'gewicht'|'ernaehrung'|'schlaf'|'schritte'} cat
@@ -186,16 +249,16 @@ var DriveImportCore = (function () {
   function parseCategory(cat, files) {
     /** @type {Record<string, Record<string, number>>} */ var days = {};
     /** @type {string[]} */ var fileIds = [];
+    /** @type {any[][]} */ var perFile = [];
     files.forEach(function (f) {
       var rows = parseCsv(f.text);
       if (rows.length < 2) return;
-      var used = false;
-      if (cat === 'gewicht') used = parseGewicht(rows, days);
-      else if (cat === 'ernaehrung') used = parseErnaehrung(rows, days);
-      else if (cat === 'schlaf') used = parseSchlaf(rows, days);
-      else if (cat === 'schritte') used = parseSchritte(rows, days);
-      if (used && f.fileId) fileIds.push(f.fileId);
+      var recs = EXTRACT[cat](rows);
+      if (!recs || !recs.length) return;
+      perFile.push(recs);
+      if (f.fileId) fileIds.push(f.fileId);
     });
+    CONSOLIDATE[cat](perFile, days);
     return { days: days, fileIds: fileIds };
   }
 
@@ -234,6 +297,33 @@ var DriveImportCore = (function () {
       });
     });
     return { days: days, fileIdsByIso: fileIdsByIso, skippedFolders: skipped };
+  }
+
+  /** Cumulative per-day values: incomplete until the day is over. */
+  var PARTIAL_DAY_KEYS = ['kcal', 'protein', 'carbs', 'fat', 'steps'];
+
+  /**
+   * D194 (review H6): import hygiene before buildOps. Today's cumulative values are dropped (the next run brings the full day), and a value
+   * outside the hard app range (ShotCore.RANGE via ScreensCore.DAY_RANGE_KEY, keyed here by day key) is dropped per FIELD instead of
+   * rejecting the whole week op. Pure; the input is not mutated.
+   * @param {Record<string, Record<string, number>>} days @param {string} todayIso @param {Record<string, number[]>=} ranges dayKey -> [min, max]
+   * @returns {{days: Record<string, Record<string, number>>, dropped: string[]}} dropped = 'iso:key=value (reason)'
+   */
+  function prepareDays(days, todayIso, ranges) {
+    /** @type {Record<string, Record<string, number>>} */ var out = {};
+    /** @type {string[]} */ var dropped = [];
+    Object.keys(days || {}).sort().forEach(function (iso) {
+      /** @type {Record<string, number>} */ var o = {};
+      Object.keys(days[iso] || {}).forEach(function (k) {
+        var v = days[iso][k];
+        if (iso === todayIso && PARTIAL_DAY_KEYS.indexOf(k) >= 0) { dropped.push(iso + ':' + k + '=' + v + ' (Tag unvollständig)'); return; }
+        var rg = ranges && ranges[k];
+        if (rg && typeof v === 'number' && (v < rg[0] || v > rg[1])) { dropped.push(iso + ':' + k + '=' + v + ' (außerhalb ' + rg[0] + '..' + rg[1] + ')'); return; }
+        o[k] = v;
+      });
+      if (Object.keys(o).length) out[iso] = o;
+    });
+    return { days: out, dropped: dropped };
   }
 
   /**
@@ -275,10 +365,32 @@ var DriveImportCore = (function () {
     });
   }
 
+  /**
+   * D197 (grilling R2-Q1, replaces the automatic confirm of D194/H6): a week op rejected with a soft hint is split into one op per day,
+   * so clean days land and only the hinted days are held back for the user's check. Deterministic opIds (content hash per day).
+   * @param {{opId:string, type:string, payload:any}} op @returns {Array<{opId:string, type:string, payload:any}>}
+   */
+  function splitWeekOp(op) {
+    var days = (op && op.payload && op.payload.days) || {};
+    return Object.keys(days).sort().map(function (iso) {
+      /** @type {Record<string, any>} */ var one = {};
+      one[iso] = days[iso];
+      return { opId: OP_PREFIX + 'd-' + iso + '-' + hash8(JSON.stringify(days[iso])), type: op.type, payload: Object.assign({}, op.payload, { days: one }) };
+    });
+  }
+
+  /** True when a batchWrite result is a soft plausibility rejection (err may arrive as object or JSON string). @param {any} r @returns {boolean} */
+  function isConfirmable(r) {
+    if (!r || r.status !== 'rejected' || !r.err) return false;
+    var e = r.err;
+    if (typeof e === 'string') { try { e = JSON.parse(e); } catch { return false; } }
+    return !!(e && e.confirmable === true);
+  }
+
   return {
     SOURCE: SOURCE, MAX_SOURCE_IDS: MAX_SOURCE_IDS, OP_PREFIX: OP_PREFIX,
     parseCsv: parseCsv, dateIso: dateIso, num: num, categoryOfFolder: categoryOfFolder,
-    parseCategory: parseCategory, collect: collect, buildOps: buildOps, hash8: hash8
+    BATCH_MIN_ROWS: BATCH_MIN_ROWS, NIGHT_START: NIGHT_START, parseCategory: parseCategory, collect: collect, prepareDays: prepareDays, PARTIAL_DAY_KEYS: PARTIAL_DAY_KEYS, buildOps: buildOps, splitWeekOp: splitWeekOp, isConfirmable: isConfirmable, hash8: hash8
   };
 })();
 

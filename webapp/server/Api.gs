@@ -166,7 +166,8 @@ function Api_env_(ok, data, err, retryable) {
 function Api_log_(level, fn, message, ctx) {
   try {
     var now = new Date().toISOString();
-    var row = ['L_' + now + '_' + Math.floor(Math.random() * 1e6), now, ApiCore.safeText(String(level).toLowerCase(), 20), 'server', ApiCore.safeText(fn || '', 100), ApiCore.safeText(message, 2000), JSON.stringify(ctx || {}), BUILD_ID, SCHEMA_V];
+    var uid = typeof Utilities !== 'undefined' && Utilities.getUuid ? Utilities.getUuid().slice(0, 8) : String(Math.floor(Math.random() * 1e6)); // D196/L5
+    var row = ['L_' + now + '_' + uid, now, ApiCore.safeText(String(level).toLowerCase(), 20), 'server', ApiCore.safeText(fn || '', 100), ApiCore.safeText(message, 2000), JSON.stringify(ctx || {}), BUILD_ID, SCHEMA_V];
     if (_logBuf) { _logBuf.push(row); return; }
     Api_writeLogs_([row]);
   } catch (e) { /* logging never breaks a call */ }

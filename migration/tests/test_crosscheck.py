@@ -31,6 +31,7 @@ class TestComparator(unittest.TestCase):
         self.assertEqual(len(cc.report(r)[0]), 20)
 
 
+@unittest.skipUnless(cc.tt is not None, "fixtures/legacy-snapshot fehlt (lokale Daten, nicht im Repo)")
 class TestOracleAndEndToEnd(unittest.TestCase):
     def test_oracle_shape_and_known_week(self):
         o = cc.oracle()

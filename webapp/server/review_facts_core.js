@@ -122,7 +122,20 @@ var ReviewFactsCore = (function () {
     return 'Sicherheitshinweis: In den Notizen wurde "' + kws + '" erwähnt. Bitte die Sicherheitsfragen (Prinzip 7) prüfen, bevor die nächste Einheit geplant wird. Dieser Hinweis stammt aus dem Code, nicht aus einem Modell.';
   }
 
-  return { collectFacts: collectFacts, safetyText: safetyText, DEFAULT_TARGET_RIR: DEFAULT_TARGET_RIR, RIR_TOLERANCE: RIR_TOLERANCE, OVER_TIME_SLACK_MIN: OVER_TIME_SLACK_MIN };
+  /**
+   * D194 (review H2): Config safety_keywords is the safetyGate object {stems_substring, stems_boundary, phrases}; older sheets hold a
+   * plain array. Returns one lower-case list for collectFacts. Boundary stems are matched as substrings here, which over-detects
+   * rather than misses (safe side for a review note). Anything unreadable -> []. Pure.
+   * @param {any} kw parsed Config value @returns {string[]}
+   */
+  function keywordList(kw) {
+    var raw = Array.isArray(kw) ? kw : kw && typeof kw === 'object' ? [].concat(kw.stems_substring || [], kw.stems_boundary || [], kw.phrases || []) : [];
+    /** @type {string[]} */ var out = [];
+    raw.forEach(function (/** @type {any} */ k) { var s = String(k == null ? '' : k).trim().toLowerCase(); if (s && out.indexOf(s) < 0) out.push(s); });
+    return out;
+  }
+
+  return { keywordList: keywordList, collectFacts: collectFacts, safetyText: safetyText, DEFAULT_TARGET_RIR: DEFAULT_TARGET_RIR, RIR_TOLERANCE: RIR_TOLERANCE, OVER_TIME_SLACK_MIN: OVER_TIME_SLACK_MIN };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = ReviewFactsCore;

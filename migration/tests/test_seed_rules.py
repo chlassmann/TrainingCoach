@@ -6,15 +6,21 @@ ROOT = Path(__file__).resolve().parents[2]
 # Hash of the LF-normalised bytes: git stores LF, Windows checkouts (autocrlf) write CRLF.
 PRINCIPLES_V1_SHA256 = "2cf0e046047e82187cc239f7fa220c08796ab9d9f94309a469982661ed713928"
 sys.path.insert(0, str(ROOT / "migration"))
-import import_history as ih  # noqa: E402
+try:
+    import import_history as ih  # noqa: E402
+    tt = ih.tt
+except ModuleNotFoundError:
+    # fixtures/legacy-snapshot/tools/training_tools.py fehlt (lokale Daten, nicht im oeffentlichen Repo)
+    ih = None
+    tt = None
 import seed_rules as sr  # noqa: E402
-tt = ih.tt
 
 
 def params():
     return {(r["Param_ID"], r["Scope"]): r["Value"] for r in sr.rule_param_rows()}
 
 
+@unittest.skipUnless(ih is not None, "fixtures/legacy-snapshot fehlt (lokale Daten, nicht im Repo)")
 class TestRuleParamsSeed(unittest.TestCase):
     def test_matches_python_constants(self):
         p = params()
@@ -104,6 +110,7 @@ class TestPrinciplesImport(unittest.TestCase):
             sr.principles_from_text("## Rolle\nx\n## Split\n")
 
 
+@unittest.skipUnless(ih is not None, "fixtures/legacy-snapshot fehlt (lokale Daten, nicht im Repo)")
 class TestReconcileReport(unittest.TestCase):
     def test_report_is_green_on_real_data(self):
         import tempfile

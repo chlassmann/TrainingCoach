@@ -640,7 +640,7 @@ var TcScreens = (function () {
       if (st.decideBusy) return;
       st.decideLast = '';
       var opId = 'OP_rvw-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
-      ctx.call('api_enqueueJob', opId, 'plan_review', { proposalId: it.id }).then(function (/** @type {any} */ env) {
+      ctx.call('api_enqueueJob', 'plan_review', { proposalId: it.id }, opId).then(function (/** @type {any} */ env) {
         if (env && env.ok) {
           st.decideLast = 'KI-Prüfung angefordert. Das Ergebnis erscheint gleich unter dem Vorschlag (Aktualisieren).';
           ctx.call('api_processJobs').then(function () { loadInbox(); }, function () { /* the time trigger is the safety net */ });
@@ -655,7 +655,7 @@ var TcScreens = (function () {
       if (!it.planDate) { st.decideLast = 'Dieser Vorschlag hat kein Datum zum Anpassen.'; render(); return; }
       st.decideLast = '';
       var opId = 'OP_adj-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
-      ctx.call('api_enqueueJob', opId, 'daily_plan', { date: it.planDate, revisionOf: it.id, instruction: txt.slice(0, 300) }).then(function (/** @type {any} */ env) {
+      ctx.call('api_enqueueJob', 'daily_plan', { date: it.planDate, revisionOf: it.id, instruction: txt.slice(0, 300) }, opId).then(function (/** @type {any} */ env) {
         if (env && env.ok) {
           st.decideLast = 'Anpassung läuft: ein überarbeiteter Vorschlag erscheint gleich (Aktualisieren).';
           (st.adjustOpen || (st.adjustOpen = {}))[it.id] = false;

@@ -25,6 +25,15 @@ let failed = 0;
 async function test(name, fn) {
   try { await fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 }
+
+/* D196/H1: migration/out sind lokale Daten (fixtures/legacy-snapshot, nicht im oeffentlichen Repo).
+   Tests, die daraus lesen, werden ohne generierte CSVs sichtbar uebersprungen statt rot zu werden. */
+const HAS_OUT = fs.existsSync(path.join(__dirname, '../../migration/out/MuscleGroups.csv'));
+/** @param {string} name @param {() => Promise<void>|void} fn */
+async function testOut(name, fn) {
+  if (!HAS_OUT) { console.log('skip   ' + name + ' (migration/out fehlt — lokale Daten, nicht im Checkout)'); return; }
+  return test(name, fn);
+}
 const T = /** @type {any} */ (TcScreens).__test;
 const PARAMS = { 'corridor.target.min': 12, 'corridor.target.max': 16, 'corridor.ok.min': 10, 'corridor.ok.max': 20, 'session.group_cap': 11, 'cap.week.calves': 8, 'hard_set.max_rir': 4, 'indirect.weight': 0.5 };
 const NOW = '2026-11-10T10:00:00.000Z';
@@ -32,7 +41,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
 
 (async () => {
   // ---------- Woche view ----------
-  await test('weekVolumeView: corridor bands, calves cap without lower bound, sessionMax, partial flag', () => {
+  await testOut('weekVolumeView: corridor bands, calves cap without lower bound, sessionMax, partial flag', () => {
     const v = ScreensCore.weekVolumeView({
       volume: { byGroup: { Chest: 14, Back: 9, Side_X: 0, Triceps: 21, Calves: 0, Quads: 4.5 }, bySession: { '2026-11-06': { Chest: 6, Quads: 4.5 }, '2026-11-07': { Chest: 8 } }, unmapped: ['Foo'] },
       params: PARAMS, groups: muscleGroupsCsv(), weekStart: '2026-11-06', asOf: '2026-11-10' });
@@ -45,7 +54,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.strictEqual(ScreensCore.groupStatus(9, { targetMin: 12, targetMax: 16, okMin: 10, okMax: 20, cap: 8 }), 'over_cap');
   });
 
-  await test('Woche equals the MIG-23 adapter output (volumeAllWeeks) for the week, incl. superseded + unmapped + RIR 5 exclusion', () => {
+  await testOut('Woche equals the MIG-23 adapter output (volumeAllWeeks) for the week, incl. superseded + unmapped + RIR 5 exclusion', () => {
     const t = (/** @type {any[]} */ rows) => rows;
     const tables = {
       Sets: t([['Set_ID', 'Granularity', 'Date', 'Exercise_ID', 'Exercise_Typed', 'Sets_Count', 'Role', 'Status', 'RIR', 'Supersedes_ID', 'Week_Start'],
@@ -147,7 +156,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
       else assert.ok(sv.ok, JSON.stringify(c) + JSON.stringify(sv));
     }
   });
-  await test('drift: weekOfIso fallback == rules weekOf; GROUP_NAMES == migration/out/MuscleGroups.csv; readiness effect text', () => {
+  await testOut('drift: weekOfIso fallback == rules weekOf; GROUP_NAMES == migration/out/MuscleGroups.csv; readiness effect text', () => {
     for (const d of ['2026-11-05', '2026-11-06', '2026-11-07', '2026-11-12', '2026-11-13', '2026-01-01', '2024-02-29']) assert.strictEqual(T.weekOfIso(d), weekOf(d), d);
     assert.deepStrictEqual(T.GROUP_NAMES, Object.fromEntries(muscleGroupsCsv().map((g) => [g.Muscle, g.Name_DE])));
     assert.match(T.readinessEffect({ sleep: 'C', energy: 3 }), /1 Satz/); assert.match(T.readinessEffect({ sleep: 'B', energy: 2 }), /wie geplant/); assert.match(T.readinessEffect({ sleep: 'A', energy: 3 }), /nicht über/);

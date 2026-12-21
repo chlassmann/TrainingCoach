@@ -1910,7 +1910,7 @@ var TcRunner = (function () {
     var opId = 'OP_sas-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
     ui.assess = { busy: true, text: 'Bewertung läuft …', verdict: '' };
     render();
-    Promise.resolve(ctx.call('api_enqueueJob', opId, 'session_assess', { sessionId: String(st.sessionId), diff: diff }, opId)).then(function (/** @type {any} */ env) {
+    Promise.resolve(ctx.call('api_enqueueJob', 'session_assess', { sessionId: String(st.sessionId), diff: diff }, opId)).then(function (/** @type {any} */ env) {
       if (!env || !env.ok || !env.data || !env.data.jobId) { ui.assess = { busy: false, text: fallbackAssess(diff), verdict: 'info' }; render(); return; }
       var jobId = String(env.data.jobId);
       try { Promise.resolve(ctx.call('api_processJobs')).catch(function () { /* time trigger is the safety net */ }); } catch { /* ditto */ }

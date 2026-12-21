@@ -5,14 +5,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "migration"))
-import import_history as ih  # noqa: E402
-import import_plan as ip  # noqa: E402
+try:
+    import import_history as ih  # noqa: E402
+    import import_plan as ip  # noqa: E402
+except ModuleNotFoundError:
+    # fixtures/legacy-snapshot/tools/training_tools.py fehlt (lokale Daten, nicht im oeffentlichen Repo)
+    ih = None
+    ip = None
 
 _CACHE = {}
 
 
 def built():
     """Run the history import into a temp dir once (aliases/exercises/muscles/gym seed), then the plan import."""
+    if ih is None or ip is None:
+        raise unittest.SkipTest("fixtures/legacy-snapshot fehlt (lokale Daten, nicht im Repo)")
     if not _CACHE:
         tmp = tempfile.mkdtemp(prefix="plan_import_")
         ih.run(out=tmp)
@@ -200,6 +207,7 @@ class TestPlanImport(unittest.TestCase):
         self.assertEqual(self.b["res"]["unmapped"], [])
 
 
+@unittest.skipUnless(ih is not None, "fixtures/legacy-snapshot fehlt (lokale Daten, nicht im Repo)")
 class TestSheratonEquipmentSeed(unittest.TestCase):
     """Pitfall 'Doku-Fix ohne Quelle': Sheraton facts in preferences.md must exist as GymEquipment seed rows."""
 

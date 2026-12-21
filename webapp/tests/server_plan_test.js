@@ -434,7 +434,16 @@ function outRows(name) {
   return body.filter((c) => c.length === head.length).map((c) => Object.fromEntries(head.map((h, i) => [h, c[i]])));
 }
 
-test('Sheraton on REAL importer output: template plan proposes no Nordic/Slider swap (catalogue typing, GymEquipment rows)', () => {
+/* D196/H1: outRows liest migration/out (lokale Daten, nicht im oeffentlichen Repo) —
+   die abhängigen Tests werden ohne generierte CSVs sichtbar uebersprungen statt rot zu werden. */
+const HAS_OUT = require('fs').existsSync(require('path').join(__dirname, '..', '..', 'migration', 'out'));
+/** @param {string} name @param {() => void} fn */
+function testOut(name, fn) {
+  if (!HAS_OUT) { console.log('skip   ' + name + ' (migration/out fehlt — lokale Daten, nicht im Checkout)'); return; }
+  return test(name, fn);
+}
+
+testOut('Sheraton on REAL importer output: template plan proposes no Nordic/Slider swap (catalogue typing, GymEquipment rows)', () => {
   /** @type {Record<string, number>} */ const p = {};
   outRows('RuleParams').forEach((r) => { p[r.Param_ID] = Number(r.Value); });
   const base = { gymId: 'GYM_sheraton', timeBudgetMin: 240, templates: outRows('PlanSessions'), exercises: outRows('Exercises'), exerciseMuscle: outRows('ExerciseMuscle'),
@@ -446,7 +455,7 @@ test('Sheraton on REAL importer output: template plan proposes no Nordic/Slider 
   }
 });
 
-test('Sheraton FullBody day uses the latest FullBody template (availability-checked, no Nordic/Slider)', () => {
+testOut('Sheraton FullBody day uses the latest FullBody template (availability-checked, no Nordic/Slider)', () => {
   /** @type {Record<string, number>} */ const p = {};
   outRows('RuleParams').forEach((r) => { p[r.Param_ID] = Number(r.Value); });
   const base = { timeBudgetMin: 240, templates: outRows('PlanSessions'), exercises: outRows('Exercises'), exerciseMuscle: outRows('ExerciseMuscle'),
@@ -616,7 +625,7 @@ test('formCatalog: repeated exercise in one template is merged (sets summed)', (
   assert.deepStrictEqual(c.templates['pull|'].map((l) => [l.exerciseId, l.sets]), [['EX_lat_pulldown', 5]]);
 });
 
-test('formCatalog on the real seeds: Present=no hides, unknown stays, every template line is a catalogue exercise, types come from PlanSessions', () => {
+testOut('formCatalog on the real seeds: Present=no hides, unknown stays, every template line is a catalogue exercise, types come from PlanSessions', () => {
   const real = { exercises: outRows('Exercises'), exerciseMuscle: outRows('ExerciseMuscle'), gymEquipment: outRows('GymEquipment'), gyms: outRows('Gyms'), templates: outRows('PlanSessions') };
   const c = FormCore.formCatalog(real);
   assert.ok(c.gyms.length >= 2 && c.exercises.length > 20 && c.sessionTypes.length >= 4, JSON.stringify([c.gyms.length, c.exercises.length, c.sessionTypes.length]));
@@ -806,7 +815,7 @@ test('overview: a real planDay result with a superset is listed by planListHtml 
   const html = require('../client/runner.js').logic.planListHtml(src.exercises);
   group.forEach((/** @type {any} */ e) => e.parts.forEach((/** @type {any} */ p) => assert.ok(html.includes(p.name), 'part missing in overview: ' + p.name)));
 });
-test('REAL seed: every session type of the seeded weeks plans from HorizonTargets (no unknown muscle, no bad target), week totals inside the corridor', () => {
+testOut('REAL seed: every session type of the seeded weeks plans from HorizonTargets (no unknown muscle, no bad target), week totals inside the corridor', () => {
   /** @type {Record<string, number>} */ const p = {};
   outRows('RuleParams').forEach((r) => { p[r.Param_ID] = Number(r.Value); });
   const hzRows = outRows('HorizonTargets'); assert.ok(hzRows.length > 0, 'seed has rows');
@@ -861,7 +870,7 @@ test('D111 top-set exercise: back-off sets use the back-off range (params backof
   assert.deepStrictEqual(lat.sets.map((/** @type {any} */ s) => s.reps), [4, 8, 8], 'top at the bottom of 4-6, back-offs at the bottom of 8-10');
 });
 // ---- A6: pattern attributes for validatePlan's soft warnings (real seed) ----
-test('A6/D115 real seed: Exercises carry Movement_Pattern, both exercise maps pass it on, validatePlan stops warning', () => {
+testOut('A6/D115 real seed: Exercises carry Movement_Pattern, both exercise maps pass it on, validatePlan stops warning', () => {
   const AgentsCore = require('../server/agents_core.js');
   const exRows = outRows('Exercises');
   const byId = Object.fromEntries(exRows.map((r) => [r.Exercise_ID, r]));

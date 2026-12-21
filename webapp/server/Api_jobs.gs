@@ -424,7 +424,7 @@ function ApiJobs_configValues_(ss, keys) {
 
 /**
  * E-7 input for the post_review job: the session row, its Sets, the plan items of the same date+type, RuleParams,
- * safety keywords (Config safety_keywords, JSON array) and the week volume vs corridor. Read-only.
+ * safety keywords (Config safety_keywords, safetyGate object or legacy array, flattened by ReviewFactsCore.keywordList) and the week volume vs corridor. Read-only.
  * @param {any} ss @param {{sessionId:string}} p @returns {{session:any, sets:any[], planItems:any[], params:Record<string,any>, safetyKeywords:string[], weekVolume:{total:number,min:number,max:number}|null}}
  */
 function ApiJobs_loadPostReviewInput_(ss, p) {
@@ -446,7 +446,7 @@ function ApiJobs_loadPostReviewInput_(ss, p) {
   var params = Api_params_(opt('RuleParams', 500));
   var kwRaw = ApiJobs_configValue_(ss, 'safety_keywords');
   /** @type {string[]} */ var safetyKeywords = [];
-  if (kwRaw) { try { var arr = JSON.parse(kwRaw.toLowerCase()); if (Array.isArray(arr)) safetyKeywords = arr.map(function (k) { return String(k); }); } catch (e) { /* bad JSON: no keywords */ } }
+  if (kwRaw) { try { safetyKeywords = ReviewFactsCore.keywordList(JSON.parse(kwRaw.toLowerCase())); } catch (e) { Api_log_('WARN', 'post_review', 'Config safety_keywords ist kein gültiges JSON; Review ohne Schmerz-Keywords', {}); } } // D194/H2: the Config value is the safetyGate OBJECT, not an array
   // week volume vs corridor (Fr-Do week of the session); real ExerciseAlias/ExerciseMuscle tabs so sets map to muscle groups (empty maps counted every week as 0)
   var weekStart = Rules.weekOf(date);
   var vi = Rules.buildVolumeInput({ Sets: opt('Sets', API_SETS_WINDOW_ROWS), ExerciseAlias: opt('ExerciseAlias', 2000), ExerciseMuscle: opt('ExerciseMuscle', 3000), RuleParams: opt('RuleParams', 500) }, { formatDate: fmt });

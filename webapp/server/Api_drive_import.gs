@@ -97,6 +97,37 @@ function ApiDriveImport_run_(daysBack) {
   return Api_logBatch_(function () { return ApiDriveImport_runImpl_(daysBack); });
 }
 
+/** D194/H6: hard ranges per day key (one table: ShotCore.RANGE) + DriveImportCore.prepareDays; dropped values are logged, never silent. */
+function ApiDriveImport_prepare_(days, todayIso, fn) {
+  var ranges = {};
+  ScreensCore.DAY_KEYS.forEach(function (k) { var rk = ScreensCore.DAY_RANGE_KEY[k]; if (rk && ShotCore.RANGE[rk]) ranges[k] = ShotCore.RANGE[rk]; });
+  var prep = DriveImportCore.prepareDays(days, todayIso, ranges);
+  if (prep.dropped.length) Api_log_('INFO', fn, prep.dropped.length + ' Werte nicht importiert (unvollständiger Tag oder außerhalb des App-Bereichs)', { dropped: prep.dropped.slice(0, 20) });
+  return prep;
+}
+
+/**
+ * D197: writes the week ops; a week rejected with a soft hint ("Bitte prüfen") is re-sent day by day, so clean days land and only the
+ * hinted days are held back (logged; release 2026.12.x parks them in DataQuality for Körper). Returns the final result per op.
+ */
+function ApiDriveImport_writeWithSplit_(ops, logName, startMs, budgetMs) {
+  var results = ApiDriveImport_writeOpsChunked_(ops, logName, startMs, budgetMs);
+  var soft = {};
+  results.forEach(function (r) { if (DriveImportCore.isConfirmable(r)) soft[r.opId] = true; });
+  var dayOps = [];
+  ops.forEach(function (o) { if (soft[o.opId]) dayOps = dayOps.concat(DriveImportCore.splitWeekOp(o)); });
+  if (!dayOps.length) return results;
+  var dayResults = ApiDriveImport_writeOpsChunked_(dayOps, logName, startMs, budgetMs);
+  var held = [];
+  dayResults.forEach(function (r, i) {
+    if (!DriveImportCore.isConfirmable(r)) return;
+    var e = r.err; try { e = typeof e === 'string' ? JSON.parse(e) : e; } catch (x) { e = {}; }
+    held.push({ day: Object.keys(dayOps[i].payload.days)[0], hint: String((e && e.msg) || '').slice(0, 200) });
+  });
+  if (held.length) Api_log_('INFO', logName, held.length + ' Tage zurückgehalten (Bitte prüfen), bestätigen folgt mit Release 2026.12.x', { held: held.slice(0, 20) });
+  return results.filter(function (r) { return !soft[r.opId]; }).concat(dayResults);
+}
+
 function ApiDriveImport_runImpl_(daysBack) {
   var t0 = Date.now();
   try {
@@ -104,8 +135,9 @@ function ApiDriveImport_runImpl_(daysBack) {
     var scanned = ApiDriveImport_collectFiles_(ApiDriveImport_folderId_(), back, t0);
     var todayIso = ApiJobs_todayIso_();
     var col = DriveImportCore.collect(scanned.files);
-    var ops = DriveImportCore.buildOps(col.days, col.fileIdsByIso, Rules.weekOf, todayIso);
-    var results = ApiDriveImport_writeOpsChunked_(ops, 'driveImport', t0, API_DRIVE_IMPORT_BUDGET_MS);
+    var prep = ApiDriveImport_prepare_(col.days, todayIso, 'driveImport');
+    var ops = DriveImportCore.buildOps(prep.days, col.fileIdsByIso, Rules.weekOf, todayIso);
+    var results = ApiDriveImport_writeWithSplit_(ops, 'driveImport', t0, API_DRIVE_IMPORT_BUDGET_MS);
     var summary = {
       files: scanned.files.length,
       folders: scanned.folders,
@@ -164,8 +196,9 @@ function api_healthSyncDays(days) {
       found++;
     });
 
-    var ops = DriveImportCore.buildOps(daysSel, idsSel, Rules.weekOf, todayIso, isos);
-    var results = ApiDriveImport_writeOpsChunked_(ops, 'healthSyncDays', t0, API_DRIVE_IMPORT_BUDGET_MS);
+    var prepSel = ApiDriveImport_prepare_(daysSel, todayIso, 'healthSyncDays');
+    var ops = DriveImportCore.buildOps(prepSel.days, idsSel, Rules.weekOf, todayIso, isos);
+    var results = ApiDriveImport_writeWithSplit_(ops, 'healthSyncDays', t0, API_DRIVE_IMPORT_BUDGET_MS);
     Api_log_('INFO', 'healthSyncDays', 'manual sync: ' + isos.length + ' Tage angefragt, ' + found + ' mit Daten, ' + ops.length + ' ops (' + results.map(function (r) { return r.status; }).join(',') + ')', {
       ms: Date.now() - t0,
       skippedFolders: col.skippedFolders,
