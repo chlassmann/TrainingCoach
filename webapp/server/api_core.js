@@ -256,7 +256,7 @@ var ApiCore = (function () {
    * readiness = tail of existing Readiness rows (id, date ISO, sessionId, sup); undefined = no Supersedes_ID chain and no Session_ID backfill (unit tests / legacy callers).
    * @typedef {{opIds: Record<string,string|object>|Map<string,string|object>, naturalKeys?: Iterable<string>, sessionIds?: Iterable<string>, readinessIds?: Iterable<string>, readiness?: Array<{id:string,date:string,sessionId:string,sup:string}>, sessionRows?: any[], body?: Record<string,any>, bodyFailed?: Record<string,boolean>}} PlanState
    * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any, outlookCore?: any, learningSnapshots?: Record<string,any>, learningContext?: {mode:string,key:string}|null, outlook?: {ctx: {todayIso:string, params:Record<string,any>, knownGyms:string[], sessionTypes:string[], maxDays:number}, rows: any[]}|null}} PlanCtx
-   * @typedef {{opId:string, status:'acked'|'duplicate'|'rejected'|'failed', err?:{code:string,msg:string,retryable?:boolean}, stored?:any}} OpResult
+   * @typedef {{opId:string, status:'acked'|'duplicate'|'rejected'|'failed', err?:{code:string,msg:string,retryable?:boolean,confirmable?:boolean}, stored?:any}} OpResult
    * @param {any[]} ops @param {PlanState} state @param {PlanCtx} ctx
    * @returns {{results:OpResult[], appends:Record<string,any[][]>, updates:Array<{tab:string,keyCol:string,key:string,values:Record<string,any>}>, dedupRows:any[][]}}
    */
@@ -311,7 +311,7 @@ var ApiCore = (function () {
             return;
           }
           var bw = ctx.screensCore.planBodyWeek(opId, p, bst, { weekOf: ctx.schema.rules.weekOf, nowIso: now });
-          if (!bw.ok) { results.push({ opId: opId, status: 'rejected', err: { code: (bw.err && bw.err.code) || 'VALIDATION', msg: (bw.err && bw.err.msg) || 'Ungültige Eingabe.', retryable: false } }); return; }
+          if (!bw.ok) { results.push({ opId: opId, status: 'rejected', err: { code: (bw.err && bw.err.code) || 'VALIDATION', msg: (bw.err && bw.err.msg) || 'Ungültige Eingabe.', retryable: false, confirmable: bw.err && bw.err.confirmable === true ? true : undefined } }); return; }
           // one row per day, UPSERT by Date: a touched day with an existing row is updated in place, only new days are appended (never a second row for the same Date)
           var dayIds = (bst.current && bst.current.dayIds) || {};
           (bw.rows || [bw.row]).forEach(function (/** @type {any} */ r) {

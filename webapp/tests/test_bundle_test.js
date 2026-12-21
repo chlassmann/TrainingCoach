@@ -23,6 +23,14 @@ function test(name, fn) {
   try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.message : e)); }
 }
 
+/* D196/H1: migration/out sind lokale Daten — der Crosscheck-End-to-End-Test wird ohne CSVs sichtbar uebersprungen. */
+const HAS_OUT = fs.existsSync(path.join(ROOT, '..', 'migration', 'out'));
+/** @param {string} name @param {() => void} fn */
+function testOut(name, fn) {
+  if (!HAS_OUT) { console.log('skip   ' + name + ' (migration/out fehlt — lokale Daten, nicht im Checkout)'); return; }
+  return test(name, fn);
+}
+
 const build = spawnSync(process.execPath, [path.join(ROOT, 'build.mjs')], { encoding: 'utf8' });
 if (build.status !== 0 || !fs.existsSync(GS)) { console.log('FAIL build'+String.fromCharCode(10) + build.stdout + build.stderr); process.exit(1); }
 const gs = fs.readFileSync(GS, 'utf8');
@@ -52,7 +60,7 @@ test('goldens pass against the bundle', () => {
   assert.ok(/\d+ passed, 0 failed/.test(r.stdout), r.stdout.slice(-200));
 });
 
-test('Crosscheck.gs entry runs in a bare Apps Script-like context and matches the offline CSV result', () => {
+testOut('Crosscheck.gs entry runs in a bare Apps Script-like context and matches the offline CSV result', () => {
   const { sheetJsonFromCsv, parseCsv } = require('./crosscheck_csv.js');
   const out = path.join(ROOT, '..', 'migration', 'out');
   const sheet = (/** @type {string} */ n) => ({ getDataRange: () => ({ getValues: () => parseCsv(fs.readFileSync(path.join(out, n + '.csv'), 'utf8')) }) });

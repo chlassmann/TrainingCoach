@@ -7,8 +7,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "migration"))
-import import_history as ih  # noqa: E402
-import import_plan as ip  # noqa: E402
+try:
+    import import_history as ih  # noqa: E402
+    import import_plan as ip  # noqa: E402
+except ModuleNotFoundError:
+    # fixtures/legacy-snapshot/tools/training_tools.py fehlt (lokale Daten, nicht im oeffentlichen Repo)
+    ih = None
+    ip = None
 
 OUT = ROOT / "migration" / "out"
 
@@ -19,6 +24,8 @@ def stale_files(fresh_dir, out_dir, names):
 
 class TestOutIsFresh(unittest.TestCase):
     def test_import_outputs_are_current(self):
+        if ih is None or ip is None:
+            self.skipTest("fixtures/legacy-snapshot fehlt (lokale Daten, nicht im Repo)")
         if not (OUT / "Sets.csv").exists():
             self.skipTest("migration/out missing; run python -I migration/import_history.py and import_plan.py")
         with tempfile.TemporaryDirectory() as td:

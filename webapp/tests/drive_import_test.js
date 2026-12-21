@@ -65,9 +65,9 @@ test('Ernährung CSV: re-synced rows (same meal, new Zeit) are dropped, macros s
   assert.deepStrictEqual(r.days['2026-12-09'], { kcal: 388, protein: 32, carbs: 38, fat: 12 }); // 63.8+323.72=387.52 -> 388; 0.781+31.00833 -> 32; 4.95+32.88718 -> 38; 4.51+7.0625 -> 12
 });
 
-test('Schlaf CSV -> total sleep minutes + quality (deep+REM share of asleep); single stages have no columns', () => {
+test('Schlaf CSV -> asleep minutes + quality (deep+REM share of asleep) on the WAKE-UP day; single stages have no columns', () => {
   const r = DriveImportCore.parseCategory('schlaf', [{ fileId: ID('s1'), text: SCHLAF_CSV }]);
-  assert.deepStrictEqual(r.days['2026-12-08'], { sleep: 57, sleepQuality: 80 }); // 3420 s total; (28+12)/(28+12+10) = 80
+  assert.deepStrictEqual(r.days, { '2026-12-09': { sleep: 50, sleepQuality: 80 } }); // D195: night from 23:07 -> wake-up day 09.12.; 3000 s asleep (awake 420 s excluded); (28+12)/(28+12+10) = 80
 });
 
 test('collect: Schritte summed (Health Connect copy preferred), Schlaf imported (sleep+sleepQuality), Puls skipped', () => {
@@ -77,10 +77,10 @@ test('collect: Schritte summed (Health Connect copy preferred), Schlaf imported 
     { folder: 'Health Sync Schlaf', fileId: ID('sl'), fileName: 'Schlaf 2026.12.10.csv', text: SCHLAF_CSV },
     { folder: 'Health Sync Puls', fileId: ID('p1'), fileName: 'Puls 2026.12.10 Health Connect.csv', text: 'Datum,Zeit,Puls,Datenquelle\n2026.12.10 02:29:00,02:29:00,53,x\n' },
   ]);
-  assert.deepStrictEqual(col.days, { '2026-12-10': { steps: 242 }, '2026-12-08': { sleep: 57, sleepQuality: 80 } });
+  assert.deepStrictEqual(col.days, { '2026-12-10': { steps: 242 }, '2026-12-09': { sleep: 50, sleepQuality: 80 } }); // D195: wake-up day, asleep minutes
   assert.deepStrictEqual(col.skippedFolders, ['Health Sync Puls']);
   assert.deepStrictEqual(col.fileIdsByIso['2026-12-10'], [ID('shc')]);
-  assert.deepStrictEqual(col.fileIdsByIso['2026-12-08'], [ID('sl')]);
+  assert.deepStrictEqual(col.fileIdsByIso['2026-12-09'], [ID('sl')]);
 });
 
 test('buildOps: days grouped into Friday weeks, future days dropped, opId is a stable content hash, source=healthsync', () => {
@@ -184,7 +184,7 @@ test('api_healthSyncDays (vm, stubs): validates the day list, filters to the sel
     mkFolder('Health Sync Schritte', [mkFile('Schritte 2026.12.10 Health Connect.csv', ID('s1'), SCHRITTE_HC)], []),
   ]);
   const ctx = vm.createContext({
-    DriveImportCore, Rules: { weekOf },
+    DriveImportCore, Rules: { weekOf }, ScreensCore, ShotCore: require('../server/shot_core.js'), // D194/H6: ApiDriveImport_prepare_ reads the shared range table
     DriveApp: { getFolderById: () => folder },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'HEALTHSYNC_DRIVE_FOLDER_ID' ? 'FOLDER1' : null) }) },
     ApiJobs_todayIso_: () => '2026-12-15',

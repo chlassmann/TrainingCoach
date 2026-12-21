@@ -582,7 +582,7 @@ var ScreensCore = (function () {
   }
 
   return { safeText: safeText, groupStatus: groupStatus, weekVolumeView: weekVolumeView, validateBodyWeek: validateBodyWeek, planBodyWeek: planBodyWeek,
-    weeklyMean: weeklyMean, latestBodyWeeks: latestBodyWeeks, bodyState: bodyState, num: num, mergeBody: mergeBody, daysOf: daysOf, DAY_KEYS: DAY_KEYS, MEASURE_KEYS: MEASURE_KEYS, BODY_COLS: BODY_COLS, legacyRowToDayRows: legacyRowToDayRows, planBodyMigration: planBodyMigration, checkBodyDayUniqueness: checkBodyDayUniqueness };
+    weeklyMean: weeklyMean, latestBodyWeeks: latestBodyWeeks, bodyState: bodyState, num: num, mergeBody: mergeBody, daysOf: daysOf, DAY_KEYS: DAY_KEYS, DAY_RANGE_KEY: DAY_RANGE_KEY, MEASURE_KEYS: MEASURE_KEYS, BODY_COLS: BODY_COLS, legacyRowToDayRows: legacyRowToDayRows, planBodyMigration: planBodyMigration, checkBodyDayUniqueness: checkBodyDayUniqueness };
 })();
 
 if (typeof module !== 'undefined') module.exports = ScreensCore;

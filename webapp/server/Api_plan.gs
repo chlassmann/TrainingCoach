@@ -197,12 +197,24 @@ function ApiPlan_revisionCached_(ss, opId) {
 function ApiPlan_dedupRemember_(ss, opId, opType, value) {
   var json = JSON.stringify(value);
   if (json.length > 45000) return false;
-  var sh = Api_sheet_(ss, 'OpsDedup'), header = Api_header_(sh);
-  var row = ApiCore.toRow({
-    Op_ID: opId, Op_Type: opType, Result_Json: ApiCore.safeText(json, 50000), Processed_At: new Date().toISOString()
-  }, header);
-  Api_append_(sh, [row], 'OpsDedup', header);
-  return true;
+  // D194/M1: check-then-append under the script lock (Api_append_ reads getLastRow()+1); a parallel call that stored the same op first wins.
+  // Locks are not reentrant: take it only when this execution does not hold it already.
+  var lock = LockService.getScriptLock(), release = false;
+  if (!(typeof lock.hasLock === 'function' && lock.hasLock())) {
+    if (!lock.tryLock(8000)) { Api_log_('WARN', 'planDedup', 'lock busy, ' + opType + ' not remembered', { opId: String(opId).slice(0, 64) }); return false; }
+    release = true;
+  }
+  try {
+    if (ApiPlan_dedupCached_(ss, opId, opType) !== null) return true;
+    var sh = Api_sheet_(ss, 'OpsDedup'), header = Api_header_(sh);
+    var row = ApiCore.toRow({
+      Op_ID: opId, Op_Type: opType, Result_Json: ApiCore.safeText(json, 50000), Processed_At: new Date().toISOString()
+    }, header);
+    Api_append_(sh, [row], 'OpsDedup', header);
+    return true;
+  } finally {
+    if (release) { try { lock.releaseLock(); } catch (e) { /* not held */ } }
+  }
 }
 
 /** @param {any} ss @param {string} opId @param {any} review @returns {boolean} */

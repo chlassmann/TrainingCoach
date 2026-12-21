@@ -51,10 +51,10 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
     vm.runInContext(read('js/queue.html').replace(/^<script>\n|<\/script>\n$/g, '') + '\nthis.TcQueue = TcQueue;', ctx);
     assert.strictEqual(typeof ctx.TcQueue.create, 'function');
   });
-  await test('appsscript.json: Europe/Berlin, V8, webapp access ANYONE (132a95b: the phone must reach doPost; doGet stays owner-only via the OWNER_EMAIL guard)', () => {
+  await test('appsscript.json: Europe/Berlin, V8, webapp access MYSELF (D197: the doPost/APK reason of 132a95b ended with D182; script owner = OWNER_EMAIL, user-confirmed 21.12.2026)', () => {
     const j = JSON.parse(read('appsscript.json'));
     assert.strictEqual(j.timeZone, 'Europe/Berlin'); assert.strictEqual(j.runtimeVersion, 'V8');
-    assert.strictEqual(j.webapp.access, 'ANYONE'); assert.strictEqual(j.webapp.executeAs, 'USER_ACCESSING');
+    assert.strictEqual(j.webapp.access, 'MYSELF'); assert.strictEqual(j.webapp.executeAs, 'USER_ACCESSING');
   });
   await test('Index.html uses the include scriptlets for rules and queue', () => {
     const idx = fs.readFileSync(path.join(ROOT, 'client', 'Index.html'), 'utf8');

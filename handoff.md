@@ -1,5 +1,7 @@
 # Handoff index
 
+- **Release 2026.12.21 incl. Nachtrag 1 (D194-D197, code tested, NOT live)**: review fixes H2/H3/H6/M1, Health-Sync-Konsolidierung D195, CI-Haertung M10, AppLog-IDs L5; D197: no automatic confirm (day split, held days logged), access MYSELF. Session handoff: `docs/webapp/handoff/review-session-2026-12-21.md`. Next: release 2026.12.x per `docs/webapp/plans/release-2026.12.x-plan.md`. Release notes, runbook and rollback: `docs/webapp/releases/release-2026.12.21.md`; user checks: `docs/webapp/handoff/review-phase0-2026-12-21.md`.
+
 - **Review-Fixes 20.12.2026 (D192/D193, Code getestet, NOT live)**: AppLog-Locking/Batching, Request-Cache, Retention-Lock, Drive-/Job-Fehlerlogs, Config-Parser, echter 1RM und präzisere Safety-Phrasen. Deployment und manuelle Live-Schritte: `docs/webapp/handoff/review-runtime-fixes-2026-12-20.md`.
 
 - **Session-Feedback 28.11.2026 (D159-D166, implemented, NOT live)**: 8 Punkte aus der Gym-Session umgesetzt (Plan-Accept-Payload-Unwrap, Alias-Create fehlender Übungen, Back-off-Reduktionsvorschlag, Supersatz-Historie je Teil, Supersatz mit laufender Übung, Vorschlags-Inhalt + Prompt-Anpassung, manueller KI-Prüf-Trigger, Schlaf-Prefill im Gate). Nutzer-Checks + Deploy-Schritt: `docs/webapp/handoff/session-feedback-2026-11-28-user-checks.md`.

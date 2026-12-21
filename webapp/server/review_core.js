@@ -17,7 +17,7 @@ var ReviewCore = (function () {
   var TASK_WEEKLY = 'AG-04';
   var PROMPT_ID = 'ag03_review';
   var PROMPT_VERSION = 1;
-  var CLIENT_JOB_TYPES = ['daily_plan', 'horizon_update', 'weekly_review', 'research_run', 'plan_review']; // D155 manual research trigger; D165 manual plan review of a stored proposal
+  var CLIENT_JOB_TYPES = ['daily_plan', 'horizon_update', 'weekly_review', 'research_run', 'plan_review', 'session_assess']; // D155 manual research trigger; D165 manual plan review of a stored proposal
   var DAY_MS = 86400000;
 
   var REVIEW_SCHEMA = {
@@ -448,6 +448,12 @@ var ReviewCore = (function () {
     if (out.__bad) return { ok: false, msg: 'Parameter ungültig.' };
     if (p.timeBudgetMin !== undefined && p.timeBudgetMin !== '') { var n = Number(p.timeBudgetMin); if (!(n >= 10 && n <= 240)) return { ok: false, msg: 'Zeitbudget ungültig.' }; out.timeBudgetMin = n; }
     if (p.deload === true) out.deload = true;
+    if (String(type) === 'session_assess') { // D194/H3: AG-12 short verdict for a running-session edit (AgentsCore.executeSessionAssess)
+      if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(String(p.sessionId || ''))) return { ok: false, msg: 'Einheiten-ID fehlt oder ist ungültig.' };
+      var diff = String(p.diff == null ? '' : p.diff).replace(/[\r\n\t]+/g, ' ').trim().slice(0, 300);
+      if (!diff) return { ok: false, msg: 'Änderung fehlt.' };
+      return { ok: true, type: 'session_assess', params: { sessionId: String(p.sessionId), diff: diff } };
+    }
     if (String(type) === 'plan_review') { // D165: manual AG-03 review of ONE stored proposal
       if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(String(p.proposalId || ''))) return { ok: false, msg: 'Vorschlags-ID fehlt oder ist ungültig.' };
       return { ok: true, type: 'plan_review', params: { proposalId: String(p.proposalId) } };

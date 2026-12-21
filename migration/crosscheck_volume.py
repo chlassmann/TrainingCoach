@@ -11,7 +11,12 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "fixtures" / "legacy-snapshot" / "tools"))
-import training_tools as tt  # noqa: E402
+try:
+    import training_tools as tt  # noqa: E402
+except ModuleNotFoundError:
+    # fixtures/legacy-snapshot/tools/training_tools.py fehlt (lokale Daten, nicht im oeffentlichen Repo);
+    # oracle() ist dann nicht aufrufbar, die reinen Vergleichsfunktionen bleiben nutzbar.
+    tt = None
 
 TOL = 1e-6
 MAX_LINES = 20

@@ -169,9 +169,13 @@ function ApiLlm_appendRows_(sh, header, rows) {
 // ---------- editor entries (the user runs them; they spend a few cents) ----------
 
 /** One tiny call per distinct active alias (primary AND fallback rows), each forced as the only route. Check: every ok, Cost_EUR > 0 (0 = unpriced model), no AppLog error. */
+/** D194/H5: current month spend, the gate every editor entry shares with ApiLlm_call_. */
+function ApiLlm_spend_(ss) { return LlmCore.monthSpend(ApiLlm_usageRows_(ss), ApiLlm_monthKey_(ss, new Date()), ApiLlm_monthOf_(ss)); }
+
 function llmLog() {
   var ss = Api_ss_();
   var cfg = ApiLlm_config_(ss);
+  var spend = ApiLlm_spend_(ss); // D194/H5: same budget gate as ApiLlm_call_ (was spend 0)
   var routing = Rules.tableObjects(Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS));
   var seen = {};
   routing.forEach(function (r) {
@@ -179,7 +183,7 @@ function llmLog() {
     seen[r.Alias] = true;
     var t0 = Date.now();
     var only = [Object.assign({}, r, { Order: 1, Active: true })];
-    var out = ApiLlm_run_(cfg, only, 0, { task: String(r.Task_Key), messages: [{ role: 'user', content: 'Antworte nur mit dem Wort: ok' }], sync: false, maxTotalMs: 50000, opId: 'llmlog-' + t0 });
+    var out = ApiLlm_run_(cfg, only, spend, { task: String(r.Task_Key), messages: [{ role: 'user', content: 'Antworte nur mit dem Wort: ok' }], sync: false, maxTotalMs: 50000, opId: 'llmlog-' + t0 });
     ApiLlm_writeUsage_(ss, out.usageRows);
     console.log(JSON.stringify({ task: r.Task_Key, alias: r.Alias, ok: out.result.ok, code: out.result.code, model: out.result.modelUsed, costEur: out.result.costEur, ms: Date.now() - t0 }));
   });
@@ -195,7 +199,7 @@ function llmFallbackLog() {
   if (rows.length < 2) { console.log('llmFallbackLog: AG-01 has no active fallback row'); return; }
   var primary = String(rows[0].Alias);
   var outage = function (url, f) { return f.payload.model === primary ? { status: 503, body: 'simulated outage' } : ApiLlm_fetch_(url, f); };
-  var out = ApiLlm_run_(cfg, routing, 0, { task: 'AG-01', messages: [{ role: 'user', content: 'Antworte nur mit dem Wort: ok' }], sync: false, maxTotalMs: 50000, opId: 'llmfb-' + Date.now() }, outage);
+  var out = ApiLlm_run_(cfg, routing, ApiLlm_spend_(ss), { task: 'AG-01', messages: [{ role: 'user', content: 'Antworte nur mit dem Wort: ok' }], sync: false, maxTotalMs: 50000, opId: 'llmfb-' + Date.now() }, outage);
   ApiLlm_writeUsage_(ss, out.usageRows);
   console.log(JSON.stringify({ ok: out.result.ok, code: out.result.code, fallbackUsed: out.result.fallbackUsed, model: out.result.modelUsed, rows: out.usageRows.map(function (u) { return [u.Model, u.Status, u.Fallback_Used]; }) }));
 }
