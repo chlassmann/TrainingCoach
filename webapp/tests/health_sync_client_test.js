@@ -153,6 +153,38 @@ function mk(flags = [flag]) {
     assert.strictEqual(controller.view().flags.length, 0);
   });
 
+  await test('manual sync starts a health_sync job for the last three days and kicks the worker', async () => {
+    /** @type {any[]} */
+    const calls = [];
+    let processing = 0;
+    const controller = TcHealthSync.createController({
+      call: async (/** @type {string} */ fn, /** @type {any[]} */ ...args) => {
+        calls.push([fn, ...args]);
+        if (fn === 'api_enqueueJob') return { ok: true, data: { jobId: 'JOB_hs1', status: 'queued' } };
+        if (fn === 'api_processJobs') { processing++; return { ok: true, data: {} }; }
+        return { ok: true, data: { flags: [], sync: null } };
+      },
+      today: () => '2026-12-21', opId: () => 'OP_hs_test_1', enqueue: () => ({ opId: 'OP_unused' }),
+    });
+    await controller.startSync();
+    assert.deepStrictEqual(calls[0], ['api_enqueueJob', 'health_sync', { days: ['2026-12-19', '2026-12-20', '2026-12-21'] }, 'OP_hs_test_1']);
+    assert.strictEqual(calls[1][0], 'api_processJobs');
+    assert.strictEqual(processing, 1);
+    assert.strictEqual(controller.view().syncText, 'Sync läuft …');
+    await controller.startSync();
+    assert.strictEqual(calls.filter((call) => call[0] === 'api_enqueueJob').length, 1, 'an active job is not duplicated');
+    controller.setData({ flags: [], sync: { jobId: 'JOB_hs1', status: 'done', result: { days: 3, held: 2, errors: 0 } } });
+    assert.strictEqual(controller.view().syncText, 'fertig: 3 Tage, 2 zu prüfen');
+    controller.setData({ flags: [], sync: { jobId: 'JOB_hs2', status: 'done', result: { days: 2, held: 0, errors: 1 } } });
+    assert.strictEqual(controller.view().syncText, 'fertig: 2 Tage, 0 zu prüfen, 1 Fehler');
+  });
+
+  await test('lastDays and syncText cover month boundaries and failed jobs', () => {
+    assert.deepStrictEqual(TcHealthSync.lastDays('2027-01-02', 3), ['2026-12-31', '2027-01-01', '2027-01-02']);
+    assert.strictEqual(TcHealthSync.syncText(null), '');
+    assert.strictEqual(TcHealthSync.syncText({ status: 'failed' }), 'Sync fehlgeschlagen. Bitte später erneut versuchen.');
+  });
+
   if (failed) { console.error(failed + ' health_sync_client tests FAILED'); process.exit(1); }
   console.log('all health_sync_client tests passed');
 })();

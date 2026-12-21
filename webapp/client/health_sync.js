@@ -77,6 +77,26 @@ var TcHealthSync = (function () {
     return { ok: true, payload: payload };
   }
 
+  /** @param {string} today @param {number} count @returns {string[]} */
+  function lastDays(today, count) {
+    var out = [];
+    var start = Date.parse(today + 'T00:00:00Z');
+    for (var i = count - 1; i >= 0; i--) out.push(new Date(start - i * 86400000).toISOString().slice(0, 10));
+    return out;
+  }
+
+  /** @param {any} sync @returns {string} */
+  function syncText(sync) {
+    if (!sync) return '';
+    if (sync.status === 'queued' || sync.status === 'running') return 'Sync läuft …';
+    if (sync.status === 'done' && sync.result) {
+      var result = sync.result;
+      return 'fertig: ' + (Number(result.days) || 0) + ' Tage, ' + (Number(result.held) || 0) + ' zu prüfen' + (Number(result.errors) ? ', ' + Number(result.errors) + ' Fehler' : '');
+    }
+    if (sync.status === 'failed' || sync.status === 'cancelled') return 'Sync fehlgeschlagen. Bitte später erneut versuchen.';
+    return '';
+  }
+
   /** @param {any} d @returns {any} */
   function createController(d) {
     /** @type {any[]} */
@@ -91,6 +111,9 @@ var TcHealthSync = (function () {
     var busyId = '';
     var message = '';
     var needConfirm = false;
+    /** @type {any} */
+    var sync = null;
+    var syncBusy = false;
 
     function changed() { if (typeof d.onChange === 'function') d.onChange(); }
     /** @param {string} id @returns {any} */
@@ -98,6 +121,7 @@ var TcHealthSync = (function () {
     /** @param {any} data */
     function setData(data) {
       flags = Array.isArray(data) ? data.slice() : data && Array.isArray(data.flags) ? data.flags.slice() : [];
+      if (data && !Array.isArray(data) && Object.prototype.hasOwnProperty.call(data, 'sync')) sync = data.sync;
       if (editingId && !flagOf(editingId) && !busyId) editingId = '';
       changed();
     }
@@ -215,12 +239,43 @@ var TcHealthSync = (function () {
       if (acked) changed();
       return acked;
     }
+    function startSync() {
+      if (syncBusy || sync && (sync.status === 'queued' || sync.status === 'running')) return Promise.resolve(null);
+      if (typeof d.today !== 'function') { message = 'Das lokale Datum ist nicht verfügbar.'; changed(); return Promise.resolve(null); }
+      var today = d.today();
+      var opId = typeof d.opId === 'function' ? d.opId() : 'OP_hs-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+      syncBusy = true;
+      message = 'Sync wird gestartet …';
+      changed();
+      return Promise.resolve(d.call('api_enqueueJob', 'health_sync', { days: lastDays(today, 3) }, opId)).then(function (env) {
+        syncBusy = false;
+        if (!env || !env.ok || !env.data || !env.data.jobId) {
+          message = env && env.err && env.err.msg ? String(env.err.msg) : 'Sync konnte nicht gestartet werden.';
+          changed();
+          return env;
+        }
+        sync = { jobId: String(env.data.jobId), status: String(env.data.status || 'queued'), result: null, error: '' };
+        message = 'Sync läuft …';
+        changed();
+        try {
+          var processing = d.call('api_processJobs');
+          if (processing && typeof processing.catch === 'function') processing.catch(function () { return null; });
+        } catch { return env; }
+        return env;
+      }, function () {
+        syncBusy = false;
+        message = 'Keine Verbindung: Sync konnte nicht gestartet werden.';
+        changed();
+        return null;
+      });
+    }
     function view() {
       return { flags: flags, count: countOf(flags), editingId: editingId, draft: draft, touched: touched,
-        busyId: busyId, message: message, needConfirm: needConfirm, trackedCount: Object.keys(tracked).length };
+        busyId: busyId, message: message, needConfirm: needConfirm, trackedCount: Object.keys(tracked).length,
+        sync: sync, syncBusy: syncBusy, syncText: syncText(sync) };
     }
     return { setData: setData, reload: reload, accept: accept, correct: correct, setField: setField,
-      saveCorrect: saveCorrect, discard: discard, cancelCorrect: cancelCorrect, poll: poll, view: view };
+      saveCorrect: saveCorrect, discard: discard, cancelCorrect: cancelCorrect, poll: poll, startSync: startSync, view: view };
   }
 
   /** @param {any} doc @param {string} tag @param {string=} text @param {Record<string,string>=} attrs @returns {any} */
@@ -243,14 +298,19 @@ var TcHealthSync = (function () {
     if (!doc || !ctx.root) return null;
     var section = element(doc, 'section', '', { class: 'shot', id: 'health-sync', 'aria-label': 'Health Sync prüfen' });
     var heading = element(doc, 'h2', 'Health Sync');
+    var syncLine = element(doc, 'div', '', { class: 'shot-sub', id: 'health-sync-job', role: 'status' });
+    var syncButton = element(doc, 'button', 'Jetzt synchronisieren', { type: 'button', class: 'primary', id: 'health-sync-start' });
     var status = element(doc, 'div', '', { role: 'status', id: 'health-sync-status' });
     var list = element(doc, 'div', '', { id: 'health-sync-flags' });
-    section.append(heading, status, list);
+    section.append(heading, syncLine, syncButton, status, list);
+    syncButton.addEventListener('click', function () { controller.startSync(); });
     if (ctx.root.firstChild && ctx.root.insertBefore) ctx.root.insertBefore(section, ctx.root.firstChild);
     else ctx.root.appendChild(section);
     var confirmDiscardId = '';
     var controller = createController({
       call: ctx.call,
+      today: typeof ctx.isoToday === 'function' ? ctx.isoToday : undefined,
+      opId: function () { return 'OP_hs-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); },
       enqueue: function (/** @type {string} */ type, /** @type {any} */ payload) { return ctx.queue.enqueue(type, payload); },
       kick: ctx.kick,
       pendingIds: function () { return ctx.queue.peek ? ctx.queue.peek().map(function (/** @type {any} */ op) { return op.opId; }) : []; },
@@ -267,8 +327,12 @@ var TcHealthSync = (function () {
       heading.textContent = view.count ? view.count + ' ' + (view.count === 1 ? 'Tag' : 'Tage') + ' prüfen' : 'Health Sync';
       status.textContent = view.message || '';
       status.style.display = view.message ? '' : 'none';
+      syncLine.textContent = view.syncText;
+      syncLine.style.display = view.syncText ? '' : 'none';
+      syncButton.disabled = view.syncBusy || !!(view.sync && (view.sync.status === 'queued' || view.sync.status === 'running'));
+      syncButton.textContent = syncButton.disabled ? 'Sync läuft …' : 'Jetzt synchronisieren';
       list.textContent = '';
-      section.style.display = view.count || view.editingId || view.message ? '' : 'none';
+      section.style.display = '';
       if (ctx.navButton) {
         ctx.navButton.textContent = view.count ? 'Körper (' + view.count + ')' : 'Körper';
         ctx.navButton.setAttribute('aria-label', view.count ? 'Körper, ' + view.count + ' ' + (view.count === 1 ? 'Tag' : 'Tage') + ' prüfen' : 'Körper');
@@ -348,7 +412,8 @@ var TcHealthSync = (function () {
   }
 
   return { init: init, createController: createController, FIELDS: FIELDS, countOf: countOf,
-    draftOf: draftOf, buildPayload: buildPayload, parseNumber: parseNumber, weekStartOf: weekStartOf };
+    draftOf: draftOf, buildPayload: buildPayload, parseNumber: parseNumber, weekStartOf: weekStartOf,
+    lastDays: lastDays, syncText: syncText };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = TcHealthSync;

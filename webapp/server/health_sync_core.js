@@ -125,9 +125,74 @@ var HealthSyncCore = (function () {
     return { ok: true, flag: flag };
   }
 
+  /** @param {any} input @param {string} todayIso @returns {any} */
+  function normalizeDays(input, todayIso) {
+    var source = Array.isArray(input) ? input : String(input == null ? '' : input).split(',');
+    /** @type {string[]} */
+    var days = [];
+    source.forEach(function (value) {
+      var iso = String(value == null ? '' : value).trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(iso) && !isNaN(Date.parse(iso + 'T00:00:00Z')) && days.indexOf(iso) < 0) days.push(iso);
+    });
+    if (!days.length) return { ok: false, msg: 'Keine gültigen Tage ausgewählt (JJJJ-MM-TT).' };
+    if (days.length > 62) return { ok: false, msg: 'Höchstens 62 Tage auf einmal synchronisieren.' };
+    days.sort();
+    if (todayIso && days[days.length - 1] > todayIso) return { ok: false, msg: 'Es können keine zukünftigen Tage synchronisiert werden.' };
+    return { ok: true, days: days };
+  }
+
+  /** @param {any} summary @returns {any} */
+  function jobResult(summary) {
+    var s = summary || {};
+    /** @type {any[]} */
+    var results = Array.isArray(s.results) ? s.results : [];
+    return { days: Number(s.processed != null ? s.processed : s.found != null ? s.found : s.requested) || 0,
+      held: Number(s.held) || results.filter(function (r) { return r && r.held === true; }).length,
+      skippedDecided: Number(s.skippedDecided) || 0, files: Number(s.files) || 0, ops: Number(s.ops) || 0,
+      errors: results.filter(function (r) { return r && (r.status === 'error' || r.status === 'failed'); }).length + (s.error ? 1 : 0) };
+  }
+
+  /** @param {string} text @returns {any} */
+  function parseJobResult(text) {
+    if (!text) return null;
+    try { return JSON.parse(text); } catch { return null; }
+  }
+
+  /** @param {any} job @returns {any|null} */
+  function jobStatus(job) {
+    if (!job) return null;
+    var result = parseJobResult(String(job.Result_Ref || ''));
+    return { jobId: String(job.Job_ID || ''), status: String(job.Status || ''), result: result,
+      error: String(job.Error || ''), finishedAt: String(job.Finished_At || '') };
+  }
+
+  /** @param {any} job @param {any} env @returns {any} */
+  function executeJob(job, env) {
+    /** @type {any} */
+    var params;
+    try { params = JSON.parse(String(job.Params_Json || '{}')); } catch { return { ok: false, error: 'BAD_INPUT: Params_Json ist kein JSON', permanent: true }; }
+    if (typeof env.healthSyncRun !== 'function') return { ok: false, error: 'NOT_CONFIGURED: Health-Sync-Umgebung fehlt', permanent: true };
+    /** @type {any} */
+    var request = { runId: String(job.Job_ID || '') };
+    if (params.days !== undefined) {
+      var normalized = normalizeDays(params.days, typeof env.todayIso === 'function' ? env.todayIso() : '');
+      if (!normalized.ok) return { ok: false, error: 'BAD_INPUT: ' + normalized.msg, permanent: true };
+      request.days = normalized.days;
+    } else {
+      var back = Number(params.daysBack == null ? 2 : params.daysBack);
+      if (!Number.isInteger(back) || back < 1 || back > 62) return { ok: false, error: 'BAD_INPUT: daysBack muss zwischen 1 und 62 liegen', permanent: true };
+      request.daysBack = back;
+    }
+    var summary = env.healthSyncRun(job, request);
+    if (summary && summary.deferred) return { ok: false, error: 'LOCK_BUSY: Health Sync läuft bereits', permanent: false };
+    if (!summary || summary.error) return { ok: false, error: 'ERROR: ' + String(summary && summary.error || 'Health Sync fehlgeschlagen').slice(0, 300), permanent: false };
+    return { ok: true, resultRef: JSON.stringify(jobResult(summary)) };
+  }
+
   return { TYPE: TYPE, TAB: TAB, FIELD: FIELD, canonical: canonical, canonicalJson: canonicalJson, valuesHash: valuesHash,
     flagId: flagId, parseRow: parseRow, parseRows: parseRows, planAppends: planAppends, filterDays: filterDays,
-    openFlags: openFlags, openDayCount: openDayCount, validateBodyDecision: validateBodyDecision };
+    openFlags: openFlags, openDayCount: openDayCount, validateBodyDecision: validateBodyDecision,
+    normalizeDays: normalizeDays, jobResult: jobResult, jobStatus: jobStatus, executeJob: executeJob };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = HealthSyncCore;

@@ -307,6 +307,8 @@ function ApiJobs_io_(ss) {
       return res;
     },
     nowIso: function () { return new Date().toISOString(); },
+    todayIso: function () { return ApiJobs_todayIso_(); },
+    healthSyncRun: function (job, request) { return ApiDriveImport_runExclusive_(request); },
     loadPostReviewInput: function (params) { return ApiJobs_loadPostReviewInput_(ss, params); }, // E-7
     learningReview: function (job) { return ApiLearning_runJob_(ss, job); },
     listPendingReviewFindings: function () {

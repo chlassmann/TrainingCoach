@@ -1400,7 +1400,8 @@
       "screenshot_extract",
       "post_review",
       "session_assess",
-      "learning_review"
+      "learning_review",
+      "health_sync"
      ]
     },
     {

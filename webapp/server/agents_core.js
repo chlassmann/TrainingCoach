@@ -752,6 +752,7 @@ var AgentsCore = (function () {
     if (job.Type === 'research_run') return /** @type {any} */ (extApi('ResearchCore', './research_core.js')).executeJob(job, Object.assign({}, env.research, { llmCall: env.llmCall, enqueueJob: env.enqueueJob, findProposalByJob: env.findProposalByJob, appendProposal: env.appendProposal, nowIso: env.nowIso, proposalRow: proposalRow, validateSchema: validateSchema, nowMs: env.nowMs || Date.now, deadlineAt: deadlineAt }), PERMANENT); // MIG-42, D181: nowMs/deadlineAt let the question step cut itself into slices
     if (job.Type === 'post_review') return executePostReview(job, env); // E-7 D133/D134
     if (job.Type === 'session_assess') return executeSessionAssess(job, env); // AG-12: short verdict for a session edit (swap/add/delete), rule-based fallback
+    if (job.Type === 'health_sync') return /** @type {any} */ (extApi('HealthSyncCore', './health_sync_core.js')).executeJob(job, env);
     if (job.Type === 'learning_review') {
       if (typeof env.learningReview !== 'function') return fail('NOT_CONFIGURED', 'Learning-Review-Umgebung fehlt.');
       return env.learningReview(job);

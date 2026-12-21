@@ -89,5 +89,33 @@ test('validateBodyDecision accepts only the original values for accept and allow
   assert.strictEqual(missing.ok ? '' : missing.err.code, 'NOT_FOUND');
 });
 
+test('normalizeDays validates, deduplicates, sorts and rejects future days', () => {
+  assert.deepStrictEqual(HealthSyncCore.normalizeDays(['2026-12-11', '2026-12-10', '2026-12-11', 'bad'], '2026-12-21'), { ok: true, days: ['2026-12-10', '2026-12-11'] });
+  assert.strictEqual(HealthSyncCore.normalizeDays([], '2026-12-21').ok, false);
+  assert.strictEqual(HealthSyncCore.normalizeDays(['2026-12-22'], '2026-12-21').ok, false);
+  assert.strictEqual(HealthSyncCore.normalizeDays(Array.from({ length: 63 }, (_, i) => new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10)), '').ok, false);
+});
+
+test('health_sync executeJob stores a compact result and requeues a deferred run', () => {
+  const job = { Job_ID: 'JOB_hs1', Params_Json: JSON.stringify({ days: ['2026-12-10'] }) };
+  const env = { todayIso: () => '2026-12-21', healthSyncRun: () => ({ processed: 1, held: 2, skippedDecided: 3, files: 4, ops: 5, results: [{ status: 'acked' }, { status: 'error' }] }) };
+  const done = HealthSyncCore.executeJob(job, env);
+  assert.strictEqual(done.ok, true);
+  assert.deepStrictEqual(JSON.parse(done.resultRef), { days: 1, held: 2, skippedDecided: 3, files: 4, ops: 5, errors: 1 });
+  const deferred = HealthSyncCore.executeJob(job, { ...env, healthSyncRun: () => ({ deferred: true }) });
+  assert.strictEqual(deferred.ok, false);
+  assert.strictEqual(deferred.permanent, false);
+  assert.match(deferred.error, /LOCK_BUSY/);
+  const bad = HealthSyncCore.executeJob({ ...job, Params_Json: JSON.stringify({ days: ['2026-12-22'] }) }, env);
+  assert.strictEqual(bad.permanent, true);
+  assert.strictEqual(HealthSyncCore.executeJob(job, {}).permanent, true);
+});
+
+test('jobStatus exposes only the compact job state and parsed result', () => {
+  assert.strictEqual(HealthSyncCore.jobStatus(null), null);
+  const status = HealthSyncCore.jobStatus({ Job_ID: 'JOB_hs1', Status: 'done', Result_Ref: '{"days":3,"held":1}', Error: '', Finished_At: NOW });
+  assert.deepStrictEqual(status, { jobId: 'JOB_hs1', status: 'done', result: { days: 3, held: 1 }, error: '', finishedAt: NOW });
+});
+
 if (failed) { console.error(failed + ' health_sync_core tests FAILED'); process.exit(1); }
 console.log('all health_sync_core tests passed');

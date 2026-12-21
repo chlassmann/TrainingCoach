@@ -187,7 +187,8 @@ test('api_healthSyncDays (vm, stubs): validates the day list, filters to the sel
     DriveImportCore, HealthSyncCore: require('../server/health_sync_core.js'), Rules: { weekOf }, ScreensCore, ShotCore: require('../server/shot_core.js'), // D194/H6: ApiDriveImport_prepare_ reads the shared range table
     Api_ss_: () => ({}), ApiHealthSync_rows_: () => [],
     DriveApp: { getFolderById: () => folder },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'HEALTHSYNC_DRIVE_FOLDER_ID' ? 'FOLDER1' : null) }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'HEALTHSYNC_DRIVE_FOLDER_ID' ? 'FOLDER1' : null), setProperty: () => undefined, deleteProperty: () => undefined }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => undefined }) },
     ApiJobs_todayIso_: () => '2026-12-15',
     Api_batchWriteImpl_: (/** @type {any[]} */ ops) => { batch.push(...ops); return { data: { results: ops.map((/** @type {any} */ o) => ({ opId: o.opId, status: 'ok' })) } }; },
     Api_log_: () => {},

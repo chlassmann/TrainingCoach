@@ -74,6 +74,7 @@ test('api_healthFlags returns open flags and a distinct-day count', () => {
   const second = HealthSyncCore.planAppends([{ day: '2026-12-10', values: { weight: 69.66 }, hint: 'two' }], [], '2026-12-21T11:00:00.000Z').rows[0];
   const ctx = vm.createContext({ HealthSyncCore, Api_ss_: () => ({ getSheetByName: () => ({}) }), ApiHealthSync_rows_: null,
     ApiJobs_readTable_: () => ({ rows: [first, second, { ...first, DQ_ID: 'DQ-HS-old', Status: 'ignored' }] }),
+    ApiJobs_readJobs_: () => [{ Job_ID: 'JOB_hs1', Type: 'health_sync', Status: 'done', Result_Ref: '{"days":3,"held":1}', Error: '', Finished_At: '2026-12-21T12:00:00.000Z' }],
     Api_guardCall_: (/** @type {Function} */ fn) => { const result = fn(); return result.err ? { ok: false, err: result.err } : { ok: true, data: result.data }; } });
   vm.runInContext(read('Api_health_sync.gs'), ctx);
   ctx.ApiHealthSync_rows_ = vm.runInContext('ApiHealthSync_rows_', ctx);
@@ -81,6 +82,8 @@ test('api_healthFlags returns open flags and a distinct-day count', () => {
   assert.strictEqual(env.ok, true);
   assert.strictEqual(env.data.count, 1);
   assert.strictEqual(env.data.flags.length, 2);
+  assert.strictEqual(env.data.sync.jobId, 'JOB_hs1');
+  assert.deepStrictEqual(env.data.sync.result, { days: 3, held: 1 });
 });
 
 if (failed) { console.error(failed + ' health_sync_adapter tests FAILED'); process.exit(1); }
