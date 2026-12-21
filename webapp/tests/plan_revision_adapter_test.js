@@ -142,6 +142,39 @@ test('adapter: the screenshot hard-fail path returns a repaired, coach-accepted 
   assert.strictEqual(planCalls(), 3, 'only the deterministic initial candidate is rebuilt on replay');
 });
 
+test('adapter: undo keeps the exact original with its own truthful snapshot, including cached replay', () => {
+  const initial = planResult({ ok: false, estMin: 80, plan: { date: '2026-12-19', sessionType: 'Push', gymId: 'GYM_a', timeBudgetMin: 60, exercises: [{ exerciseId: 'EX_ORIGINAL', sets: [{ reps: 8 }] }] }, validation: { ok: false, issues: [{ code: 'over_time', msg_de: 'Zu lang' }], warnings: [] } });
+  const repaired = planResult({ estMin: 55, plan: { date: '2026-12-19', sessionType: 'Push', gymId: 'GYM_a', timeBudgetMin: 60, exercises: [{ exerciseId: 'EX_REVISED', sets: [{ reps: 6 }] }] } });
+  const ctx = load();
+  wireRun(ctx, initial, repaired, [{ state: 'done', verdict: 'accept', findings: [] }]);
+  let planCalls = 0;
+  ctx.PlanCore.planDay = () => { planCalls++; return JSON.parse(JSON.stringify(planCalls === 1 ? initial : repaired)); };
+  /** @type {Array<{estMin:number,preservePlan:boolean}>} */ const remembered = [];
+  ctx.ApiLearning_rememberPlan_ = (/** @type {any} */ ss, /** @type {any} */ built, /** @type {any} */ params, /** @type {any} */ result, /** @type {any} */ context, /** @type {any} */ options) => {
+    remembered.push({ estMin: result.estMin, preservePlan: !!(options && options.preservePlan) });
+    result.plan.learningSnapshotId = 'PS_' + result.estMin;
+    return result;
+  };
+  /** @type {any} */ let stored = null;
+  ctx.ApiPlan_revisionCached_ = () => stored;
+  ctx.ApiPlan_revisionRemember_ = (/** @type {any} */ ss, /** @type {string} */ id, /** @type {any} */ value) => { stored = JSON.parse(JSON.stringify(value)); return true; };
+  const params = { date: '2026-12-19', readiness: 'B2', gate: {} };
+  const first = ctx.ApiPlan_run_({}, params);
+  assert.strictEqual(first.plan.exercises[0].exerciseId, 'EX_REVISED', 'automatic fixes stay active');
+  assert.strictEqual(first.plan.learningSnapshotId, 'PS_55');
+  assert.strictEqual(first.originalResult.plan.exercises[0].exerciseId, 'EX_ORIGINAL');
+  assert.strictEqual(first.originalResult.plan.exercises[0].sets[0].reps, 8);
+  assert.strictEqual(first.originalResult.plan.learningSnapshotId, 'PS_80');
+  assert.deepStrictEqual(remembered, [{ estMin: 55, preservePlan: false }, { estMin: 80, preservePlan: true }]);
+  const second = ctx.ApiPlan_run_({}, params);
+  assert.strictEqual(second.revision.duplicate, true);
+  assert.strictEqual(second.plan.learningSnapshotId, 'PS_55');
+  assert.strictEqual(second.originalResult.plan.learningSnapshotId, 'PS_80');
+  assert.strictEqual(second.originalResult.plan.exercises[0].exerciseId, 'EX_ORIGINAL');
+  assert.strictEqual(planCalls, 3);
+  assert.strictEqual(remembered.length, 4);
+});
+
 test('adapter: transient planner failures are visible and are not cached as a final revision', () => {
   const initial = planResult();
   const ctx = load();

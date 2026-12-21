@@ -18,7 +18,7 @@ const REGISTERED = {
   'Admin_menu.gs': { count: 6, guard: 'Config/ChangeLog values come from the admin menu (numbers validated by menu_core), not from client free text; the P7 BodyMetrics migration appends machine-made day rows (ids/numbers via ScreensCore.planBodyMigration), the carried-over Note goes through ScreensCore.safeText, and the D191 deactivation writes only an empty Date cell (machine-made constant, no free text)' },
   'Repair_readiness.gs': { count: 2, guard: 'one-shot D174 repair: Supersedes_ID/Session_ID are ids read from the same sheet (machine-made), never free text' },
   'Api.gs': { count: 6, guard: 'Api_append_ helper; planned rows built by ApiCore (safeText), Api_log_ calls safeText', needs: 'safeText' },
-  'Api_jobs.gs': { count: 5, guard: 'ApiJobs_appendRow_ passes every cell through ApiCore.safeText (Error/Params_Json/proposal text)', needs: 'safeText' },
+  'Api_jobs.gs': { count: 6, guard: 'Both regular and AG-12 reservation appends use ApiJobs_appendRow_, which passes every cell through ApiCore.safeText (Error/Params_Json/proposal text); the Script Properties counter is not a sheet write', needs: 'safeText' },
   'Api_learning.gs': { count: 5, guard: 'all LearningExperiments/ChangeLog/Proposals/OpsDedup appends go through ApiJobs_appendRow_ (ApiCore.safeText inside); oversized proposals/artifacts are rejected or reduced to digest summaries' },
   'Api_plan.gs': { count: 1, guard: 'plan_day_review, plan_day_planner and plan_day_revision OpsDedup rows use generated ids, fixed types and ApiCore.safeText for Result_Json; payloads over 45000 chars are not cached', needs: 'safeText' },
   'Api_proposals.gs': { count: 6, guard: 'ApiProp_upsert_ rewrites every cell via ApiCore.safeText(ApiJobs_cell_(...)); all appends go through ApiJobs_appendRow_ (safeText inside); api_assignExercise/api_createExercise/api_aliasExercise add append+upsert pairs on the same guarded paths (the typed name is normalised and safeText-neutralised by ApiProp_aliasNorm_)', needs: 'safeText' },
@@ -31,6 +31,7 @@ const REGISTERED = {
   'Api_research.gs': { count: 5, guard: 'ApiCore.safeText on text cells', needs: 'safeText' },
   'Api_llm_routing.gs': { count: 2, guard: 'ModelRouting rows are machine-made via ApiCore.toRow(o, header); the ChangeLog append goes through ApiJobs_appendRow_ (safeText inside); free text (task/opId) is id-validated before use' },
   'Api_schema_check.gs': { count: 1, guard: 'WP7/M8: one batch Api_append_ into DataQuality inside ApiJobs_withLock_; every cell is mapped through ApiCore.safeText(ApiJobs_cell_(...), 50000) like ApiJobs_appendRow_ does per row; finding texts are machine-made by SchemaCheckCore from tabs.json/sheet values, never client free text' },
+  'Api_drive_import.gs': { count: 1, guard: 'WP1: held Health Sync days are appended to DataQuality through ApiJobs_appendRow_ (ApiCore.safeText inside); day JSON is canonicalised and hint text is capped by HealthSyncCore' },
 };
 
 /** @param {string} src @returns {number} */

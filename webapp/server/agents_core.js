@@ -666,7 +666,7 @@ var AgentsCore = (function () {
         if (!errs.length) { verdict = { verdict: String(call.parsed.verdict), consequence_de: String(call.parsed.consequence_de).slice(0, 140) }; llmOk = true; }
       }
     } catch { /* fallback below */ }
-    var summary = (verdict.verdict === 'ok' ? 'OK: ' : verdict.verdict === 'warn' ? 'Hinweis: ' : '') + verdict.consequence_de;
+    var summary = (verdict.verdict === 'ok' ? 'OK: ' : verdict.verdict === 'warn' ? 'Warnung: ' : 'Hinweis: ') + verdict.consequence_de;
     var row = proposalRow(job, { kind: 'session_assess', payload: { sessionId: sessionId, diff: diff, verdict: verdict }, validation: { review: { state: 'done' }, llm: llmOk }, summary_de: summary }, env.nowIso());
     env.appendProposal(row);
     return { ok: true, resultRef: row.Proposal_ID, proposalId: row.Proposal_ID, llm: llmOk };
@@ -752,6 +752,7 @@ var AgentsCore = (function () {
     if (job.Type === 'research_run') return /** @type {any} */ (extApi('ResearchCore', './research_core.js')).executeJob(job, Object.assign({}, env.research, { llmCall: env.llmCall, enqueueJob: env.enqueueJob, findProposalByJob: env.findProposalByJob, appendProposal: env.appendProposal, nowIso: env.nowIso, proposalRow: proposalRow, validateSchema: validateSchema, nowMs: env.nowMs || Date.now, deadlineAt: deadlineAt }), PERMANENT); // MIG-42, D181: nowMs/deadlineAt let the question step cut itself into slices
     if (job.Type === 'post_review') return executePostReview(job, env); // E-7 D133/D134
     if (job.Type === 'session_assess') return executeSessionAssess(job, env); // AG-12: short verdict for a session edit (swap/add/delete), rule-based fallback
+    if (job.Type === 'health_sync') return /** @type {any} */ (extApi('HealthSyncCore', './health_sync_core.js')).executeJob(job, env);
     if (job.Type === 'learning_review') {
       if (typeof env.learningReview !== 'function') return fail('NOT_CONFIGURED', 'Learning-Review-Umgebung fehlt.');
       return env.learningReview(job);
@@ -859,9 +860,9 @@ var AgentsCore = (function () {
       if (!jobs.holdsLease(stored, claimed)) return { outcome: 'lease_lost' };
       var base = res.ok ? stored : (res.permanent ? Object.assign({}, stored, { Attempts: stored.Max_Attempts }) : stored); // permanent failure: no attempts left, ends failed
       if (!res.ok && res.params) base = Object.assign({}, base, { Params_Json: JSON.stringify(res.params) }); // D181: a failed attempt stores its progress (research slices) so the retry continues instead of starting over
-      var next = res.ok ? jobs.complete(base, io.nowMs(), res.resultRef) : jobs.fail(base, io.nowMs(), res.error);
+      var next = res.ok ? jobs.complete(base, io.nowMs(), res.resultRef) : res.deferred ? jobs.defer(base, io.nowMs(), res.error, res.retryMs) : jobs.fail(base, io.nowMs(), res.error);
       io.writeJob(next);
-      return { outcome: next.Status };
+      return { outcome: res.deferred ? 'deferred' : next.Status };
     });
     if (fin && fin.busy) return { ran: true, jobId: String(claimed.Job_ID), outcome: 'finish_lock_busy' }; // lease expires, the job is picked up again; the proposal row is idempotent per job
     return { ran: true, jobId: String(claimed.Job_ID), outcome: fin.outcome };

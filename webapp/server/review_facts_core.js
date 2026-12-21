@@ -12,7 +12,7 @@ var ReviewFactsCore = (function () {
   var OVER_TIME_SLACK_MIN = 10;
 
   /**
-   * @typedef {{Session_ID:string, Date:string, Gym_ID?:string, Session_Type?:string, Status?:string, Session_Min?:any, Time_Budget_Min?:any}} SessionRow
+   * @typedef {{Session_ID:string, Date:string, Gym_ID?:string, Session_Type?:string, Status?:string, Session_Min?:any, Time_Budget_Min?:any, Summary_Json?:string}} SessionRow
    * @typedef {any} SetRow
    * @typedef {any} PlanItem
    * @typedef {{session:SessionRow, sets:SetRow[], planItems:PlanItem[], params:Record<string,any>, safetyKeywords:string[], weekVolume?:{total:number,min:number,max:number}}} FactsInput
@@ -26,13 +26,19 @@ var ReviewFactsCore = (function () {
    * @param {FactsInput} input
    * @returns {{sessionId:string, date:string, gymId:string, skipped:any[], substituted:any[], unplanned:any[], rirOutliers:any[],
    *   newDevices:any[], deviations:any[], safetyHits:any[], overTime:boolean, minutesOver:number, weekVolumeFlags:any[],
-   *   hasFindings:boolean, factsJson:any}}
+   *   planOverride:any, hasFindings:boolean, factsJson:any}}
    */
   function collectFacts(input) {
     var session = input.session || {};
     var sets = Array.isArray(input.sets) ? input.sets : [];
     var planItems = Array.isArray(input.planItems) ? input.planItems : [];
     var keywords = (input.safetyKeywords || []).map(function (k) { return String(k).toLowerCase(); });
+    /** @type {any} */ var planOverride = null;
+    try {
+      var summary = JSON.parse(String(session.Summary_Json || '{}'));
+      var flag = summary && summary.planOverride;
+      if (flag && flag.active === true) planOverride = { reason: String(flag.reason || ''), revisionCode: String(flag.revisionCode || ''), changeId: String(flag.changeId || '') };
+    } catch { planOverride = null; }
 
     /** @type {Record<string, number>} */ var targetByExercise = {};
     planItems.forEach(function (p) {
@@ -90,7 +96,7 @@ var ReviewFactsCore = (function () {
     }
 
     var hasFindings = !!(skipped.length || substituted.length || unplanned.length || rirOutliers.length || newDevices.length ||
-      deviations.length || safetyHits.length || overTime || weekVolumeFlags.length);
+      deviations.length || safetyHits.length || overTime || weekVolumeFlags.length || planOverride);
 
     var factsJson = {
       sessionId: String(session.Session_ID || ''),
@@ -101,6 +107,7 @@ var ReviewFactsCore = (function () {
       newDevices: newDevices, deviations: deviations, safetyHitCount: safetyHits.length, // REVIEW F1: keyword strings stay code-only, only the count goes to the gateway
       overTime: overTime ? minutesOver : 0,
       weekVolume: wv && isFinite(num(wv.total)) ? { total: num(wv.total), min: isFinite(num(wv.min)) ? num(wv.min) : null, max: isFinite(num(wv.max)) ? num(wv.max) : null } : null,
+      planOverride: planOverride,
       notes: notes.slice(0, 10)
     };
 
@@ -108,7 +115,7 @@ var ReviewFactsCore = (function () {
       sessionId: String(session.Session_ID || ''), date: String(session.Date || '').slice(0, 10), gymId: String(session.Gym_ID || ''),
       skipped: skipped, substituted: substituted, unplanned: unplanned, rirOutliers: rirOutliers, newDevices: newDevices,
       deviations: deviations, safetyHits: safetyHits, overTime: overTime, minutesOver: minutesOver, weekVolumeFlags: weekVolumeFlags,
-      hasFindings: hasFindings, factsJson: factsJson
+      planOverride: planOverride, hasFindings: hasFindings, factsJson: factsJson
     };
   }
 

@@ -704,6 +704,14 @@ var TcShot = (function () {
     srvOk.addEventListener('click', function () { c.confirmServer(); });
     wrap.append(head, chip, mockBox, el('p', 'Leere Tage sind erlaubt. Gespeichert wird erst mit „' + TXT.save + '“.', { class: 'shot-sub' }), btn, file, box, srvOk, apply, reviewBox, importSave, grid, plaus, save, msg);
     root.appendChild(wrap);
+    try {
+      var healthSync = /** @type {any} */ (globalThis).TcHealthSync;
+      if (healthSync && typeof healthSync.init === 'function') healthSync.init({ root: wrap, doc: globalThis.document, call: ctx.call,
+        isoToday: ctx.isoToday, queue: ctx.queue, kick: ctx.kick, navButton: typeof ctx.$ === 'function' ? ctx.$('tab-btn-koerper') : null });
+    } catch (e) {
+      var healthError = /** @type {any} */ (e);
+      if (typeof ctx.banner === 'function') ctx.banner('health-sync', 'Health-Sync-Prüfung konnte nicht gestartet werden: ' + String(healthError && healthError.message ? healthError.message : healthError), false);
+    }
 
     /** @type {Record<string, any>} */ var inputs = {};
     /** @type {Record<string, any>} */ var labels = {};
