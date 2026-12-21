@@ -67,7 +67,29 @@ function ApiNl_messages_(text, ctx) {
 function ApiNl_llmSchema_() {
   var p = NlCore.NL_SCHEMA.schema.properties;
   var props = Object.assign({}, p, {
-    rule: { type: 'object' },
+    // Azure AI rejects any object node without additionalProperties:false (400 invalid_request_error), so rule is a
+    // closed object: only the whitelisted rule fields, Rule_Json itself closed over the known payload keys.
+    rule: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        Rule_ID: { type: 'string', maxLength: 40 },
+        Priority: { type: 'string', enum: ['hard', 'soft'] },
+        Scope_Type: { type: 'string', enum: ['global', 'exercise', 'superset', 'muscle', 'week_count', 'session_type'] },
+        Scope_Value: { type: 'string', maxLength: 200 },
+        Rule_Type: { type: 'string', enum: ['exclude', 'require', 'pairing', 'order', 'cap', 'ui', 'note', 'rest_min_hours'] },
+        Rule_Json: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            rest_h: { type: 'number', minimum: 1, maximum: 168 },
+            pair: { type: 'array', items: { type: 'string', maxLength: 200 } },
+            neverWith: { type: 'array', items: { type: 'string', maxLength: 200 } },
+            in_superset: { type: 'string', maxLength: 200 },
+            no_superset: { type: 'boolean' }
+          }
+        },
+        Text_DE: { type: 'string', maxLength: 300 }
+      }
+    },
     before: { type: 'string', maxLength: 200 },
     after: { type: 'string', maxLength: 200 }
   });

@@ -581,20 +581,20 @@ var AgentsCore = (function () {
    */
   /** E-7 D133: AG-11 post-session review schema. Findings are proposals only (D134) — never direct writes. */
   var POST_REVIEW_SCHEMA = {
-    type: 'object',
+    type: 'object', additionalProperties: false, // Azure AI rejects object nodes without additionalProperties:false (400 invalid_request_error)
     required: ['findings'],
     properties: {
       findings: {
         type: 'array', maxItems: 3, // spec: max 3 findings per session (noise guard)
         items: {
-          type: 'object',
+          type: 'object', additionalProperties: false,
           required: ['type', 'severity', 'text_de'],
           properties: {
             type: { type: 'string', enum: ['skip', 'substitution', 'rir_outlier', 'new_device', 'deviation', 'over_time', 'volume', 'safety', 'other'] },
             severity: { type: 'string', enum: ['info', 'hint', 'warning'] },
             text_de: { type: 'string', maxLength: 400 },
             suggested_change: {
-              type: 'object',
+              type: 'object', additionalProperties: false,
               properties: {
                 kind: { type: 'string', enum: ['horizon_adjust', 'preference', 'calibration_note', 'none'] },
                 detail: { type: 'string', maxLength: 300 }
@@ -617,7 +617,7 @@ var AgentsCore = (function () {
 
   /** AG-12 session_assess schema: one short verdict + consequence (max 140 chars) for a session edit. */
   var ASSESS_SCHEMA = {
-    type: 'object',
+    type: 'object', additionalProperties: false,
     required: ['verdict', 'consequence_de'],
     properties: {
       verdict: { type: 'string', enum: ['ok', 'hint', 'warn'] },
