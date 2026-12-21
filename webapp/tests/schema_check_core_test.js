@@ -1,0 +1,179 @@
+// @ts-check
+'use strict';
+/** WP7/M8 schema check core tests. Usage: node tests/schema_check_core_test.js (also part of `npm test` via run_all.js) */
+const assert = require('assert');
+const SchemaCheckCore = require('../server/schema_check_core.js');
+const tabsJson = require('../schema/tabs.json');
+
+let failed = 0;
+/** @param {string} name @param {() => void} fn */
+function test(name, fn) { try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); } }
+
+/** Builds a sheet snapshot that fully conforms to tabs.json: every tab present, header = column names, one valid data row. */
+function conformingSheet() {
+  /** @type {Record<string, {header: string[], rows: any[][]}>} */ const tabs = {};
+  const tabNames = tabsJson.tabs.map((t) => t.tab);
+  for (const t of tabsJson.tabs) {
+    const header = t.columns.map((c) => c.name);
+    const row = t.columns.map((c) => (Array.isArray(c.enum) && c.enum.length ? c.enum[0] : c.req ? 'x' : ''));
+    tabs[t.tab] = { header, rows: [row] };
+  }
+  return { tabNames, tabs };
+}
+
+test('self-consistency: a sheet built from tabs.json produces zero findings (all 36 tabs)', () => {
+  const res = SchemaCheckCore.checkSchema(tabsJson.tabs, conformingSheet());
+  assert.deepStrictEqual(res.findings, [], JSON.stringify(res.findings.slice(0, 3)));
+  assert.strictEqual(res.total, 0);
+  assert.strictEqual(res.capped, false);
+});
+
+test('every SchemaCheckCore.TYPES value exists in the tabs.json TAB-27 DataQuality Type enum', () => {
+  const dq = /** @type {any} */ (tabsJson.tabs.find((t) => t.tab === 'DataQuality'));
+  const typeCol = /** @type {any} */ (dq.columns.find((/** @type {any} */ c) => c.name === 'Type'));
+  for (const t of SchemaCheckCore.TYPES) assert.ok(typeCol.enum.includes(t), t + ' missing in TAB-27 Type enum');
+});
+
+test('missing tab is reported once; orphan tab is reported; conforming tabs stay clean', () => {
+  const sheet = conformingSheet();
+  delete sheet.tabs['Config'];
+  sheet.tabNames = sheet.tabNames.filter((n) => n !== 'Config');
+  sheet.tabNames.push('AltTab');
+  sheet.tabs['AltTab'] = { header: ['X'], rows: [['1']] };
+  const res = SchemaCheckCore.checkSchema(tabsJson.tabs, sheet);
+  const types = res.findings.map((f) => f.type + ':' + f.tab);
+  assert.ok(types.includes('schema_missing_tab:Config'), JSON.stringify(types));
+  assert.ok(types.includes('schema_orphan_tab:AltTab'), JSON.stringify(types));
+  assert.strictEqual(res.findings.filter((f) => f.type === 'schema_missing_tab').length, 1);
+  assert.strictEqual(res.findings.filter((f) => f.type === 'schema_orphan_tab').length, 1);
+  const orphan = res.findings.find((f) => f.type === 'schema_orphan_tab');
+  assert.strictEqual(orphan.rowKey, '-');
+  assert.ok(orphan.rawValue.length > 0 && orphan.handling.length > 0, 'DataQuality req fields non-empty');
+});
+
+test('missing column is reported once per column (not per row); rows still checked on present columns', () => {
+  const sheet = conformingSheet();
+  const gyms = sheet.tabs['Gyms'];
+  const nameIdx = gyms.header.indexOf('Name');
+  gyms.header.splice(nameIdx, 1);
+  gyms.rows.forEach((r) => r.splice(nameIdx, 1));
+  gyms.rows.push(gyms.rows[0].slice()); // second data row: must NOT double the missing-column finding
+  const res = SchemaCheckCore.checkSchema(tabsJson.tabs, sheet);
+  const missing = res.findings.filter((f) => f.type === 'schema_missing_column' && f.tab === 'Gyms');
+  assert.strictEqual(missing.length, 1, JSON.stringify(missing));
+  assert.strictEqual(missing[0].field, 'Name');
+});
+
+test('enum violation flags the bad value; valid and empty optional enum cells stay clean', () => {
+  const sheet = conformingSheet();
+  const cfg = sheet.tabs['Config'];
+  const typeIdx = cfg.header.indexOf('Type');
+  cfg.rows[0][typeIdx] = 'bogus';
+  cfg.rows.push(cfg.rows[0].slice());
+  cfg.rows[1][typeIdx] = 'int'; // valid again
+  const res = SchemaCheckCore.checkSchema(tabsJson.tabs, sheet);
+  const viol = res.findings.filter((f) => f.type === 'schema_enum_violation');
+  assert.strictEqual(viol.length, 1, JSON.stringify(viol));
+  assert.strictEqual(viol[0].tab, 'Config');
+  assert.strictEqual(viol[0].field, 'Type');
+  assert.strictEqual(viol[0].rawValue, 'bogus');
+  assert.strictEqual(viol[0].rowKey, cfg.rows[0][cfg.header.indexOf('Key')]);
+});
+
+test("empty required flags '(leer)'; optional empty, 0 and FALSE are not empty", () => {
+  const sheet = conformingSheet();
+  const cfg = sheet.tabs['Config'];
+  const valueIdx = cfg.header.indexOf('Value'); // req=true
+  const descIdx = cfg.header.indexOf('Description'); // req=false
+  cfg.rows[0][valueIdx] = '';
+  cfg.rows[0][descIdx] = '';
+  cfg.rows.push(cfg.rows[0].slice());
+  cfg.rows[1][valueIdx] = 0; // number zero is a value
+  cfg.rows.push(cfg.rows[0].slice());
+  cfg.rows[2][valueIdx] = false; // FALSE is a value
+  const res = SchemaCheckCore.checkSchema(tabsJson.tabs, sheet);
+  const empty = res.findings.filter((f) => f.type === 'schema_empty_required' && f.tab === 'Config' && f.field === 'Value');
+  assert.strictEqual(empty.length, 1, JSON.stringify(empty));
+  assert.strictEqual(empty[0].rawValue, '(leer)');
+  assert.ok(!res.findings.some((f) => f.field === 'Description'), 'optional empty must not flag');
+});
+
+test('fully empty rows are skipped (formatting below the data flags nothing)', () => {
+  const sheet = conformingSheet();
+  const cfg = sheet.tabs['Config'];
+  cfg.rows.push(new Array(cfg.header.length).fill(''));
+  cfg.rows.push(new Array(cfg.header.length).fill(null));
+  const res = SchemaCheckCore.checkSchema(tabsJson.tabs, sheet);
+  assert.deepStrictEqual(res.findings, [], JSON.stringify(res.findings.slice(0, 3)));
+});
+
+test('composite keys join with +; parenthetical key specs are stripped; missing key column falls back to #row', () => {
+  assert.deepStrictEqual(SchemaCheckCore.keyColumns('Exercise_ID+Muscle'), ['Exercise_ID', 'Muscle']);
+  assert.deepStrictEqual(SchemaCheckCore.keyColumns('Set_ID (dedup Op_ID)'), ['Set_ID']);
+  const tabs = [{ id: 'T1', tab: 'T', kind: 'S', key: 'A+B', columns: [
+    { name: 'A', type: 'text', req: true }, { name: 'B', type: 'text', req: true }, { name: 'C', type: 'enum', req: true, enum: ['x'] }
+  ] }];
+  const sheet = { tabNames: ['T'], tabs: { T: { header: ['A', 'B', 'C'], rows: [['a1', 'b1', 'bad'], ['a2', '', 'x']] } } };
+  const res = SchemaCheckCore.checkSchema(tabs, sheet);
+  const viol = res.findings.find((f) => f.type === 'schema_enum_violation');
+  assert.strictEqual(viol.rowKey, 'a1+b1');
+  const empty = res.findings.find((f) => f.type === 'schema_empty_required');
+  assert.strictEqual(empty.rowKey, '#3'); // B empty -> fallback sheet row number
+  // key column missing from header entirely
+  const sheet2 = { tabNames: ['T'], tabs: { T: { header: ['A', 'C'], rows: [['a1', 'bad']] } } };
+  const res2 = SchemaCheckCore.checkSchema(tabs, sheet2);
+  assert.ok(res2.findings.some((f) => f.type === 'schema_missing_column' && f.field === 'B'));
+  assert.strictEqual(res2.findings.find((f) => f.type === 'schema_enum_violation').rowKey, '#2');
+});
+
+test('planAppends dedups still-open findings, re-flags resolved ones, builds valid DataQuality rows', () => {
+  const tabs = [{ id: 'T1', tab: 'T', kind: 'S', key: 'A', columns: [
+    { name: 'A', type: 'text', req: true }, { name: 'C', type: 'enum', req: true, enum: ['x'] }
+  ] }];
+  const sheet = { tabNames: ['T'], tabs: { T: { header: ['A', 'C'], rows: [['a1', 'bad'], ['a2', 'worse']] } } };
+  const res = SchemaCheckCore.checkSchema(tabs, sheet);
+  assert.strictEqual(res.findings.length, 2);
+  const k0 = res.findings[0].key;
+  const plan = SchemaCheckCore.planAppends(res.findings, [k0], '2026-12-21T10:00:00');
+  assert.strictEqual(plan.skipped, 1);
+  assert.strictEqual(plan.rows.length, 1);
+  const row = plan.rows[0];
+  assert.strictEqual(row.Tab, 'T');
+  assert.strictEqual(row.Row_Key, 'a2');
+  assert.strictEqual(row.Field, 'C');
+  assert.strictEqual(row.Type, 'schema_enum_violation');
+  assert.strictEqual(row.Raw_Value, 'worse');
+  assert.strictEqual(row.Status, 'open');
+  assert.strictEqual(row.Ts, '2026-12-21T10:00:00');
+  assert.ok(/^DQ-[0-9a-f]{12}$/.test(row.DQ_ID), row.DQ_ID);
+  assert.ok(row.Handling.length > 0);
+  // re-run with nothing open: both appended, distinct DQ_IDs, stable keys
+  const plan2 = SchemaCheckCore.planAppends(res.findings, [], '2026-12-21T10:05:00');
+  assert.strictEqual(plan2.rows.length, 2);
+  assert.notStrictEqual(plan2.rows[0].DQ_ID, plan2.rows[1].DQ_ID);
+  assert.strictEqual(SchemaCheckCore.findingKey(row.Type, row.Tab, row.Row_Key, row.Field, row.Raw_Value), res.findings[1].key);
+});
+
+test('findings are capped at MAX_FINDINGS while total counts everything', () => {
+  const tabs = [{ id: 'T1', tab: 'T', kind: 'S', key: 'A', columns: [
+    { name: 'A', type: 'text', req: true }, { name: 'C', type: 'enum', req: true, enum: ['x'] }
+  ] }];
+  const rows = [];
+  for (let i = 0; i < SchemaCheckCore.MAX_FINDINGS + 50; i++) rows.push(['k' + i, 'bad' + i]);
+  const res = SchemaCheckCore.checkSchema(tabs, { tabNames: ['T'], tabs: { T: { header: ['A', 'C'], rows } } });
+  assert.strictEqual(res.findings.length, SchemaCheckCore.MAX_FINDINGS);
+  assert.strictEqual(res.total, SchemaCheckCore.MAX_FINDINGS + 50);
+  assert.strictEqual(res.capped, true);
+});
+
+test('cellText: null/undefined empty, Date as ISO, 0 and FALSE are values, trimming', () => {
+  assert.strictEqual(SchemaCheckCore.cellText(null), '');
+  assert.strictEqual(SchemaCheckCore.cellText(undefined), '');
+  assert.strictEqual(SchemaCheckCore.cellText(0), '0');
+  assert.strictEqual(SchemaCheckCore.cellText(false), 'false');
+  assert.strictEqual(SchemaCheckCore.cellText('  x  '), 'x');
+  assert.strictEqual(SchemaCheckCore.cellText(new Date(Date.UTC(2026, 11, 21))), '2026-12-21T00:00:00.000Z');
+});
+
+if (failed) { console.log(failed + ' schema_check_core test(s) failed'); process.exit(1); }
+console.log('schema_check_core_test: all passed');

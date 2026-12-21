@@ -22,6 +22,7 @@ function onOpen() {
     .addItem('Zielwert setzen …', 'menuSetTarget')
     .addItem('Markierte Zeile prüfen', 'menuCheckRow')
     .addItem('BodyMetrics auf Tageszeilen migrieren …', 'menuMigrateBodyDays')
+    .addItem('Schema-Check (M8)', 'menuSchemaCheck')
 
     .addSeparator()
     .addItem('Bootstrap-Cache leeren', 'menuClearCache')
@@ -65,6 +66,18 @@ function menuClearCache() { Menu_run_('Cache leeren', menuClearCache_); }
 function menuClearCache_() {
   Api_bumpVersion_();
   return 'Bootstrap-Cache geleert (dataVersion neu). Der nächste App-Start liest alle Tabs frisch.';
+}
+
+/** WP7/M8: read-only schema check of the whole sheet against tabs.json; new findings are appended to DataQuality (Status 'open').
+ *  The menu entry is this underscore-free wrapper; the work sits in menuSchemaCheck_ / ApiSchemaCheck_run_ (Api_schema_check.gs). */
+function menuSchemaCheck() { return Menu_run_('Schema-Check', menuSchemaCheck_); }
+function menuSchemaCheck_() {
+  var r = ApiSchemaCheck_run_(Api_ss_());
+  if (r.writeError) return 'DataQuality-Tab fehlt — die Befunde konnten nicht geschrieben werden. Bitte den Tab gemäß tabs.json (TAB-27) anlegen und den Check wiederholen.';
+  var text = 'Schema-Check: ' + r.total + ' Befund(e) gefunden, ' + r.added + ' neu in DataQuality geschrieben';
+  if (r.skipped) text += ', ' + r.skipped + ' bereits offen (übersprungen)';
+  if (r.capped) text += ' — gekürzt: nur die ersten ' + SchemaCheckCore.MAX_FINDINGS + ' Befunde werden geschrieben';
+  return text + '. Keine automatische Korrektur — bitte die offenen Zeilen in DataQuality prüfen.';
 }
 
 /** The UI adapter MenuCore expects ({prompt, alert}); a thrown action error ends up as one alert plus an AppLog-style console line. */
