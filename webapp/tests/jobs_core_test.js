@@ -30,19 +30,30 @@ test('enqueue rejects an unknown type or a missing Op_ID; types equal the TAB-17
   assert.deepStrictEqual(JobsCore.TYPES, tabs.find((/** @type {any} */ t) => t.tab === 'Jobs').columns.find((/** @type {any} */ c) => c.name === 'Type').enum);
 });
 
-test('WP4 session_assess: ten jobs per session is a hard server-side cap; idempotent replay and other sessions still work', () => {
+test('WP4 session_assess: the persistent ten-call cap survives tail eviction and replays without a reservation bypass', () => {
   /** @type {any[]} */ const jobs = [];
+  /** @param {number|string} id @param {string} [sessionId] */
+  const args = (id, sessionId = 'SES1') => ({ type: 'session_assess', params: { sessionId, diff: 'Tausch ' + id }, opId: 'sa' + id, nowIso: '2026-11-11T09:00:00Z', jobId: 'SA' + id });
+  let stored = null;
   for (let i = 0; i < 10; i++) {
-    const made = /** @type {any} */ (JobsCore.enqueue(jobs, { type: 'session_assess', params: { sessionId: 'SES1', diff: 'Tausch ' + i }, opId: 'sa' + i, nowIso: '2026-11-11T09:00:00Z', jobId: 'SA' + i }));
+    const made = JobsCore.reserveSessionAssess(jobs, args(i), stored);
     assert.strictEqual(made.created, true, JSON.stringify(made));
+    assert.strictEqual(made.append, true);
     jobs.push(made.job);
+    stored = JSON.stringify(JobsCore.sessionAssessSeen(made.value, 'sa' + i, made.job));
   }
-  const blocked = /** @type {any} */ (JobsCore.enqueue(jobs, { type: 'session_assess', params: { sessionId: 'SES1', diff: 'Tausch 11' }, opId: 'sa10', nowIso: '2026-11-11T09:00:00Z', jobId: 'SA10' }));
+  const blocked = JobsCore.reserveSessionAssess(jobs, args(10), stored);
   assert.ok(blocked.error.includes('10'));
-  const replay = /** @type {any} */ (JobsCore.enqueue(jobs, { type: 'session_assess', params: { sessionId: 'SES1', diff: 'Tausch 0' }, opId: 'sa0', nowIso: '2026-11-11T09:00:00Z', jobId: 'SA0' }));
+  stored = JSON.stringify(blocked.value);
+  const evicted = JobsCore.reserveSessionAssess([], args(11), stored);
+  assert.ok(evicted.error.includes('10'), 'evicting all ten tail rows does not reset the cap');
+  const replay = JobsCore.reserveSessionAssess([], args(0), stored);
   assert.strictEqual(replay.created, false);
-  const other = /** @type {any} */ (JobsCore.enqueue(jobs, { type: 'session_assess', params: { sessionId: 'SES2', diff: 'Tausch' }, opId: 'sa-other', nowIso: '2026-11-11T09:00:00Z', jobId: 'SA_OTHER' }));
+  assert.strictEqual(replay.append, false);
+  assert.strictEqual(replay.job.Job_ID, 'JOB_SA0');
+  const other = JobsCore.reserveSessionAssess([], args('other', 'SES2'), null);
   assert.strictEqual(other.created, true);
+  assert.ok(/** @type {any} */ (JobsCore.enqueue([], args(12))).error.includes('Reservierung'), 'direct session_assess enqueue fails closed');
 });
 
 test('claim: leases a queued job; a running job with a live lease is not picked twice', () => {

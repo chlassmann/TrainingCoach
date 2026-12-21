@@ -118,9 +118,24 @@ function ApiJobs_enqueue_(type, params, opId, retryFailed, maxAttempts) {
   var out = ApiJobs_withLock_(function () {
     var jobs = ApiJobs_readJobs_(ss);
     var key = retryFailed ? ReviewCore.resolveOpId(jobs, opId) : opId; // FL-08: a FAILED job may be requested again under a new key; the lookup and the append stay one locked step
-    var res = JobsCore.enqueue(jobs, { type: type, params: params, opId: key, nowIso: new Date().toISOString(), jobId: key, maxAttempts: maxAttempts });
-    if (res.error) return { ok: false, code: 'VALIDATION', msg: res.error };
-    if (res.created) ApiJobs_appendRow_(ss, 'Jobs', res.job);
+    var args = { type: type, params: params, opId: key, nowIso: new Date().toISOString(), jobId: key, maxAttempts: maxAttempts };
+    /** @type {any} */
+    var res;
+    if (String(type) === 'session_assess') {
+      var property = JobsCore.sessionAssessKey(String(params && params.sessionId || ''));
+      var props = PropertiesService.getScriptProperties();
+      res = JobsCore.reserveSessionAssess(jobs, args, props.getProperty(property));
+      if (res.value && res.changed) props.setProperty(property, JSON.stringify(res.value));
+      if (res.error) return { ok: false, code: 'VALIDATION', msg: res.error };
+      if (res.append) {
+        ApiJobs_appendRow_(ss, 'Jobs', res.job);
+        props.setProperty(property, JSON.stringify(JobsCore.sessionAssessSeen(res.value, key, res.job)));
+      }
+    } else {
+      res = JobsCore.enqueue(jobs, args);
+      if (res.error) return { ok: false, code: 'VALIDATION', msg: res.error };
+      if (res.created) ApiJobs_appendRow_(ss, 'Jobs', res.job);
+    }
     return { ok: true, jobId: String(res.job.Job_ID), created: res.created, status: String(res.job.Status) };
   });
   return out.busy ? { ok: false, code: 'LOCK_BUSY' } : out;
