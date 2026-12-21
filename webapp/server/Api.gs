@@ -107,6 +107,9 @@ function Api_batchWriteImpl_(ops, clientVersion) {
       if (wrote) { Api_bumpVersion_(); SpreadsheetApp.flush(); }
       finished = ApiCore.finishedSessionIds(ops, plan.results);
       startDates = ApiCore.sessionStartDates(ops);
+      (plan.results || []).forEach(function (r) { // per-op rejects must not be invisible: the client only sees the envelope, and a rejected body_week op means a missing week row
+        if (r && (r.status === 'rejected' || r.status === 'failed')) Api_log_('WARN', 'batchWrite', 'op ' + String(r.opId) + ' ' + String(r.status) + ': ' + String(r.err && (r.err.msg || r.err.code) || ''), { opId: String(r.opId), status: String(r.status) });
+      });
       var learningWarnings = [];
       plan.results.forEach(function (result) { if (result.stored && Array.isArray(result.stored.warnings)) learningWarnings = learningWarnings.concat(result.stored.warnings); });
       if (learningWarnings.length) Api_log_('WARN', 'learning_provenance', learningWarnings.length + ' Learning-Hinweise; betroffene Zeilen sind vom Lernen ausgeschlossen', { codes: learningWarnings.map(function (w) { return w.code; }).slice(0, 20) });
