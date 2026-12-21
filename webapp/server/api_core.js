@@ -118,6 +118,9 @@ var ApiCore = (function () {
       var budget = intIn(pl.timeBudgetMin, 10, 240);
       if (budget === null) return bad('VALIDATION', 'Zeitbudget muss zwischen 10 und 240 Minuten liegen.');
       if (pl.planSnapshotId != null && pl.planSnapshotId !== '' && !idOk(pl.planSnapshotId)) return bad('VALIDATION', 'planSnapshotId ungültig.');
+      if (pl.planOverride != null && typeof pl.planOverride !== 'boolean') return bad('VALIDATION', 'planOverride muss ein boolescher Wert sein.');
+      var planOverrideReason = pl.planOverride === true ? safeText(pl.planOverrideReason, CAP_NOTES) || 'Unaufgelöste Planüberarbeitung trotz Warnung gestartet' : '';
+      var planRevisionCode = pl.planOverride === true ? safeText(pl.planRevisionCode, 80) || 'unresolved' : '';
       /** @type {any} */ var planContent = null;
       var planContentInvalid = false;
       if (pl.planContent != null) {
@@ -130,7 +133,8 @@ var ApiCore = (function () {
       }
       return { ok: true, type: t, p: { sessionId: pl.sessionId, date: pl.date, sessionType: pl.sessionType, gymId: pl.gymId, timeBudgetMin: budget,
         blockWeek: pl.blockWeek == null || pl.blockWeek === '' ? '' : intIn(pl.blockWeek, 1, 99), planItemId: pl.planItemId ? safeText(pl.planItemId, CAP_ID) : '',
-        planSnapshotId: pl.planSnapshotId || '', planContent: planContent, planContentInvalid: planContentInvalid } };
+        planSnapshotId: pl.planSnapshotId || '', planContent: planContent, planContentInvalid: planContentInvalid,
+        planOverride: pl.planOverride === true, planOverrideReason: planOverrideReason, planRevisionCode: planRevisionCode } };
     }
     if (t === 'session_reopen') { // D96: a finished session goes back to open so the runner can correct/add sets and finish again
       if (!idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId fehlt.');
@@ -399,7 +403,17 @@ var ApiCore = (function () {
             learningExcluded: provenanceWarnings.length > 0 || p.feedbackSource === 'unknown', feedbackSource: p.feedbackSource }, warnings: provenanceWarnings };
         } else if (t === 'session_start') {
           if (sessionIds && sessionIds.has(p.sessionId)) { results.push(dupResult(opId, t, { duplicateOf: 'session_id', sessionId: p.sessionId })); return; }
+          if (p.planOverride && (!ctx.columns.ChangeLog || (ctx.columns.Sessions || []).indexOf('Summary_Json') < 0)) {
+            results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: 'ChangeLog oder Sessions.Summary_Json fehlt; der Override wird nicht ohne Audit und Session-Flag gestartet.', retryable: true } });
+            return;
+          }
           if (sessionIds) sessionIds.add(p.sessionId);
+          var overrideChangeId = p.planOverride ? 'CHG_' + String(opId).replace(/[^A-Za-z0-9_.:-]/g, '') : '';
+          if (p.planOverride) add('ChangeLog', {
+            Change_ID: overrideChangeId, Ts: now, Entity: 'plan', Entity_ID: p.sessionId, Action: 'update', Before_Json: '',
+            After_Json: JSON.stringify({ planOverride: true, reason: p.planOverrideReason, revisionCode: p.planRevisionCode, planSnapshotId: p.planSnapshotId }),
+            Source: 'user', Proposal_ID: '', Reason: 'Unaufgelöste Planüberarbeitung trotz Warnung gestartet'
+          });
           var storedSnapshot = p.planSnapshotId && ctx.learningSnapshots ? ctx.learningSnapshots[p.planSnapshotId] : null;
           var snapshotCheck = storedSnapshot ? learningCore().verifySnapshot(storedSnapshot, p, ctx.learningContext) : { ok: false, reason: p.planSnapshotId ? 'missing_snapshot' : 'no_plan_snapshot' };
           var learningSummary = snapshotCheck.ok ? Object.assign({ planSnapshotId: p.planSnapshotId }, storedSnapshot.snapshot, { verified: true }) : { planSnapshotId: p.planSnapshotId, verified: false, reason: snapshotCheck.reason };
@@ -408,8 +422,11 @@ var ApiCore = (function () {
             Plan_Item_ID: p.planItemId, Gym_ID: p.gymId, Block_Week: p.blockWeek, Status: 'open', Started_At: now, Time_Budget_Min: p.timeBudgetMin, Op_ID: opId, Rev: 1,
           };
           var snapshotWarnings = [];
-          if ((ctx.columns.Sessions || []).indexOf('Summary_Json') >= 0) sessionRow.Summary_Json = JSON.stringify({ learning: learningSummary });
-          else snapshotWarnings.push({ code: 'learning_snapshot_column_missing', msg: 'Sessions.Summary_Json fehlt; die Dauer-Kalibrierung ist für diese Einheit ausgeschlossen.' });
+          if ((ctx.columns.Sessions || []).indexOf('Summary_Json') >= 0) {
+            /** @type {any} */ var sessionSummary = { learning: learningSummary };
+            if (p.planOverride) sessionSummary.planOverride = { active: true, reason: p.planOverrideReason, revisionCode: p.planRevisionCode, changeId: overrideChangeId };
+            sessionRow.Summary_Json = JSON.stringify(sessionSummary);
+          } else snapshotWarnings.push({ code: 'learning_snapshot_column_missing', msg: 'Sessions.Summary_Json fehlt; die Dauer-Kalibrierung ist für diese Einheit ausgeschlossen.' });
           if (p.planSnapshotId && !snapshotCheck.ok) snapshotWarnings.push({ code: 'learning_snapshot_unverified', msg: 'Der Plan-Snapshot konnte nicht serverseitig verifiziert werden; die Dauer-Kalibrierung ist ausgeschlossen.' });
           sessionRows[p.sessionId] = sessionRow;
           add('Sessions', sessionRow);
@@ -422,6 +439,7 @@ var ApiCore = (function () {
             });
           }
           stored = { rowRef: { tab: 'Sessions', id: p.sessionId }, learningSnapshot: { verified: snapshotCheck.ok, reason: snapshotCheck.reason || '', planSnapshotId: p.planSnapshotId }, warnings: snapshotWarnings };
+          if (p.planOverride) stored.planOverride = { changeId: overrideChangeId, revisionCode: p.planRevisionCode };
         } else if (t === 'session_finish' || t === 'session_reopen') {
           if (sessionIds && !sessionIds.has(p.sessionId)) { // unknown session: retryable, never acked, no OpsDedup row (the start may still be queued/in flight)
             results.push({ opId: opId, status: 'failed', err: { code: 'NOT_FOUND', msg: 'Einheit nicht gefunden, ich versuche es nochmal.', retryable: true } });

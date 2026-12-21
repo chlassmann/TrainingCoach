@@ -199,6 +199,31 @@ test('session_start recomputes plan content and rejects stale snapshot context',
   assert.strictEqual(missing.results[0].stored.learningSnapshot.reason, 'missing_plan_content');
 });
 
+test('WP3 plan override writes one ChangeLog audit row and a session flag consumed by AG-11', () => {
+  const start = { opId: 'override-start', type: 'session_start', payload: { sessionId: 'SES1', date: '2026-11-10', sessionType: 'Pull', gymId: 'gym80', timeBudgetMin: 60,
+    planOverride: true, planOverrideReason: 'Die Coach-Prüfung ist offen.', planRevisionCode: 'coach_rejected' } };
+  const planned = ApiCore.planBatch([start], emptyState(), ctx);
+  assert.strictEqual(planned.results[0].status, 'acked', JSON.stringify(planned.results[0]));
+  assert.strictEqual((planned.appends.ChangeLog || []).length, 1);
+  const change = planned.appends.ChangeLog[0];
+  assert.strictEqual(change[columns.ChangeLog.indexOf('Change_ID')], 'CHG_override-start');
+  assert.strictEqual(change[columns.ChangeLog.indexOf('Entity')], 'plan');
+  assert.strictEqual(change[columns.ChangeLog.indexOf('Entity_ID')], 'SES1');
+  assert.strictEqual(change[columns.ChangeLog.indexOf('Action')], 'update');
+  assert.strictEqual(change[columns.ChangeLog.indexOf('Source')], 'user');
+  const after = JSON.parse(change[columns.ChangeLog.indexOf('After_Json')]);
+  assert.strictEqual(after.planOverride, true);
+  assert.strictEqual(after.revisionCode, 'coach_rejected');
+  const summary = JSON.parse(planned.appends.Sessions[0][columns.Sessions.indexOf('Summary_Json')]);
+  assert.deepStrictEqual(summary.planOverride, { active: true, reason: 'Die Coach-Prüfung ist offen.', revisionCode: 'coach_rejected', changeId: 'CHG_override-start' });
+  const replayState = emptyState();
+  applyPlan(planned, replayState);
+  const replay = ApiCore.planBatch([start], replayState, ctx);
+  assert.strictEqual(replay.results[0].status, 'duplicate');
+  assert.deepStrictEqual(replay.appends, {});
+  assert.strictEqual(ApiCore.validateOp({ ...start, payload: { ...start.payload, planOverride: 'true' } }, schema).ok, false);
+});
+
 test('set_skip with supersedesId (delete of a logged set): written as skipped row superseding it, even when the slot/setNo was logged before', () => {
   const p = ApiCore.planBatch([setOp('d1'), setOp('d2', { supersedesId: 'S_d1', notes: 'deleted' }, 'set_skip')], emptyState(), ctx);
   assert.deepStrictEqual(p.results.map((r) => r.status), ['acked', 'acked']);

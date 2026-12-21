@@ -278,7 +278,7 @@ function ApiLearning_unverifiedResult_(result, code, msg, stale) {
 }
 
 /** Stores a server-side estimate snapshot and attaches its id to the exact plan the client received. */
-function ApiLearning_rememberPlan_(ss, built, params, result, previousContext) {
+function ApiLearning_rememberPlan_(ss, built, params, result, previousContext, options) {
   if (!result || !result.plan) return result;
   if (previousContext && previousContext.mode === 'off') {
     var offResult = ApiLearning_unverifiedResult_(result, '', '', false);
@@ -287,7 +287,7 @@ function ApiLearning_rememberPlan_(ss, built, params, result, previousContext) {
   }
   try {
     var out = ApiLearning_withContext_(ss, function (context) {
-      var scoped = ApiLearning_enforceDurationScope_(built, params, result, built.learningApplied || context.overrides);
+      var scoped = options && options.preservePlan ? { result: result, applied: built.learningApplied || context.overrides } : ApiLearning_enforceDurationScope_(built, params, result, built.learningApplied || context.overrides);
       result = scoped.result;
       var applied = scoped.applied;
       var details = ApiLearning_planItems_(result.plan, built.input.exerciseMuscle);

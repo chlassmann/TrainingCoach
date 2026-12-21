@@ -98,8 +98,9 @@ test('run: a negative coach verdict triggers exactly one AG-02 revision and a se
   assert.deepStrictEqual([d.calls.review, d.calls.repair, d.calls.planner], [2, 0, 1]);
 });
 
-test('run: reject also triggers revision, but a second negative verdict stops the loop unresolved', () => {
+test('run: reject also triggers revision, a second negative verdict stays unresolved and preserves the exact original', () => {
   const initial = result();
+  const originalJson = JSON.stringify(initial);
   const revised = result({ source: 'llm_revision' });
   const verdicts = [review('reject'), review('revise')];
   const d = deps(revised, {
@@ -110,11 +111,14 @@ test('run: reject also triggers revision, but a second negative verdict stops th
   assert.strictEqual(out.result, revised);
   assert.strictEqual(out.revision.state, 'unresolved');
   assert.strictEqual(out.revision.plannerCalls, 1);
-  assert.ok(out.revision.message.includes('gesperrt'));
+  assert.ok(out.revision.message.includes('trotzdem'));
+  assert.ok(!out.revision.message.includes('gesperrt'));
+  assert.strictEqual(JSON.stringify(out.originalResult), originalJson);
+  assert.notStrictEqual(out.originalResult, initial);
   assert.deepStrictEqual([d.calls.review, d.calls.planner], [2, 1]);
 });
 
-test('run: a planner draft that still fails code validation is never coach-approved or started', () => {
+test('run: a planner draft that still fails code validation is never coach-approved and remains an explicit override warning', () => {
   const initial = result();
   const bad = result({ ok: false, source: 'llm_revision', validation: { ok: false, issues: [{ code: 'group_over_session_cap', msg_de: 'Zu viele Sätze' }], warnings: [] } });
   const d = deps(bad, {
@@ -126,6 +130,7 @@ test('run: a planner draft that still fails code validation is never coach-appro
   assert.strictEqual(out.llmReview.reason, 'hard_fail');
   assert.strictEqual(out.revision.state, 'unresolved');
   assert.strictEqual(out.revision.code, 'hard_fail');
+  assert.deepStrictEqual(out.originalResult, initial);
   assert.deepStrictEqual([d.calls.review, d.calls.planner], [1, 1]);
 });
 

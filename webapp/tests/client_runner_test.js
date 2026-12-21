@@ -79,6 +79,17 @@ test('session_start sends the exact plan content for server-side snapshot verifi
   assert.notStrictEqual(JSON.stringify(m.ops[1].payload.planContent), JSON.stringify(payload.planContent));
 });
 
+test('session_start carries an explicit unresolved-revision override for audit and AG-11', () => {
+  const m = mkDeps(null);
+  const st = L.buildState(PLAN, Object.assign({}, opts, { planOverride: true, planOverrideReason: 'Coach-Prüfung offen', planRevisionCode: 'coach_rejected' }), m.deps);
+  L.enqueueStart(st, m.deps); validateAll(m.ops);
+  assert.strictEqual(m.ops[0].payload.planOverride, true);
+  assert.strictEqual(m.ops[0].payload.planOverrideReason, 'Coach-Prüfung offen');
+  assert.strictEqual(m.ops[0].payload.planRevisionCode, 'coach_rejected');
+  const normal = fresh(null); L.enqueueStart(normal.st, normal.deps);
+  assert.strictEqual(normal.ops[0].payload.planOverride, undefined);
+});
+
 test('set OK needs RIR; set_log carries raw string + parsed value (D15, comma), validates, never blocks on text', () => {
   const m = fresh(null);
   assert.strictEqual(L.confirmRow(m.st, 0, m.deps).ok, false);
@@ -309,25 +320,45 @@ test('D186 startPlanGate: a plan reviewed for another readiness code is stale', 
   assert.ok(stale.msg.includes('Bereitschaft'));
 });
 
-test('D188 startPlanGate: only a re-reviewed revision may start; unresolved revisions stay blocked and show their corrections', () => {
-  const plan = { sessionType: 'Push', gymId: 'GYM_sheraton', exercises: [{ exerciseId: 'A' }] };
+test('WP3 startPlanGate: undo selects the exact original and an unresolved revision starts only as an explicit override', () => {
+  const original = { sessionType: 'Push', gymId: 'GYM_sheraton', learningSnapshotId: 'PS_ORIGINAL', exercises: [{ exerciseId: 'ORIGINAL' }] };
+  const revised = { sessionType: 'Push', gymId: 'GYM_sheraton', learningSnapshotId: 'PS_REVISED', exercises: [{ exerciseId: 'REVISED' }] };
   const form = { gym: 'GYM_sheraton', bud: '45', type: 'Push', readiness: 'B2' };
-  const rp = { in: form, day: '2026-11-30', res: { ok: true, plan, estMin: 45, timeBudgetMin: 45, warnings: [], proposals: [], revision: { state: 'unresolved', message: 'Der Start ist gesperrt.' } } };
-  const blocked = L.startPlanGate({ form, rp, bootPlan: null, today: '2026-11-30', canPlan: true });
-  assert.strictEqual(blocked.start, false);
-  assert.strictEqual(blocked.replan, false);
-  assert.ok(blocked.msg.includes('gesperrt'));
-  const approvedRp = { in: form, day: '2026-11-30', res: { ok: true, plan, estMin: 45, timeBudgetMin: 45, warnings: [], source: 'llm_revision', proposals: [{ id: 'cut:A:1', kind: 'time_cut', label: 'Ein Satz weniger' }], revision: { state: 'approved', message: 'Beide Prüfungen bestanden.', steps: [{ kind: 'deterministic', changes: ['Ein Satz weniger'] }] }, llmReview: { state: 'done', verdict: 'accept' } } };
+  const originalResult = { ok: true, plan: original, estMin: 50, timeBudgetMin: 45, warnings: [], proposals: [] };
+  const rp = { in: form, day: '2026-11-30', res: { ok: true, plan: revised, estMin: 45, timeBudgetMin: 45, warnings: [], proposals: [], originalResult, revision: { state: 'unresolved', code: 'coach_rejected', message: 'Die Coach-Prüfung ist offen.' } } };
+  const warning = L.startPlanGate({ form, rp, bootPlan: null, today: '2026-11-30', canPlan: true });
+  assert.strictEqual(warning.start, false);
+  assert.strictEqual(warning.replan, false);
+  assert.ok(warning.msg.includes('trotzdem'));
+  const override = L.startPlanGate({ form, rp, bootPlan: null, today: '2026-11-30', canPlan: true, override: true });
+  assert.strictEqual(override.start, true);
+  assert.strictEqual(override.plan, revised);
+  assert.strictEqual(override.override, true);
+  assert.strictEqual(override.revisionCode, 'coach_rejected');
+  const undoRp = Object.assign({}, rp, { showOriginal: true });
+  const undo = L.startPlanGate({ form, rp: undoRp, bootPlan: null, today: '2026-11-30', canPlan: true });
+  assert.strictEqual(undo.start, true);
+  assert.strictEqual(undo.plan, original);
+  assert.strictEqual(undo.override, false);
+  const unresolvedHtml = L.replanHtml(rp, '');
+  assert.ok(unresolvedHtml.includes('Überarbeitung nicht abgeschlossen'));
+  assert.ok(unresolvedHtml.includes('data-act="revisiontoggle"'));
+  assert.ok(unresolvedHtml.includes('Rückgängig'));
+  const undoHtml = L.replanHtml(undoRp, '');
+  assert.ok(undoHtml.includes('Überarbeitung wiederherstellen'));
+  const m = mkDeps(null);
+  const undoRendered = L.renderHtml(null, { now: m.deps.now(), ui: { rp: undoRp, form, sheet: '' }, pending: {}, rejected: {}, canPlan: true, startInfo: { hasPlan: true, count: 1, title: 'Push' }, types: null }, m.deps);
+  assert.ok(undoRendered.includes('ORIGINAL'));
+  const rendered = L.renderHtml(null, { now: m.deps.now(), ui: { rp, form, sheet: '' }, pending: {}, rejected: {}, canPlan: true, startInfo: { hasPlan: true, count: 1, title: 'Push' }, types: null }, m.deps);
+  assert.ok(rendered.includes('data-act="override"'));
+  assert.ok(rendered.includes('Trotzdem starten'));
+  assert.ok(!/data-act="override"[^>]*disabled/.test(rendered));
+  const approvedRp = { in: form, day: '2026-11-30', res: { ok: true, plan: revised, estMin: 45, timeBudgetMin: 45, warnings: [], source: 'llm_revision', proposals: [{ id: 'cut:A:1', kind: 'time_cut', label: 'Ein Satz weniger' }], revision: { state: 'approved', message: 'Beide Prüfungen bestanden.', steps: [{ kind: 'deterministic', changes: ['Ein Satz weniger'] }] }, llmReview: { state: 'done', verdict: 'accept' } } };
   assert.strictEqual(L.startPlanGate({ form, rp: approvedRp, bootPlan: null, today: '2026-11-30', canPlan: true }).start, true);
   const html = L.replanHtml(approvedRp, '');
   assert.ok(html.includes('Plan überarbeitet: Prüfungen bestanden'));
   assert.ok(html.includes('Übernommene Korrekturen: Ein Satz weniger'));
   assert.ok(!html.includes('data-act="prop"'), 'an LLM revision cannot be toggled back to the old deterministic proposal chain');
-  const unresolvedHtml = L.replanHtml(rp, '');
-  assert.ok(unresolvedHtml.includes('Überarbeitung nicht bestanden'));
-  const m = mkDeps(null);
-  const rendered = L.renderHtml(null, { now: m.deps.now(), ui: { rp, form, sheet: '' }, pending: {}, rejected: {}, canPlan: true, startInfo: { hasPlan: true, count: 1, title: 'Push' }, types: null }, m.deps);
-  assert.ok(/data-act="start" disabled/.test(rendered), 'the unresolved revision also disables the start button');
 });
 
 test('D169 swapExercise keeps the training concept: repRange/targetRir/reps/sets survive the alternative, only the weight is re-suggested', () => {
@@ -668,6 +699,33 @@ asyncTests.push((async () => {
     assert.strictEqual(g.calls.length, 1); assert.strictEqual(g.calls[0].fn, 'api_planDay');
     assert.deepStrictEqual([g.calls[0].p.gymId, g.calls[0].p.timeBudgetMin, g.calls[0].p.sessionType, g.calls[0].p.date, g.calls[0].p.accepted], ['GYM_sheraton', 45, 'Pull', '2026-11-10', []]);
     const h = g.html(); assert.ok(h.includes('Incline: 1 Satz weniger') && h.includes('8 Min') && h.includes('Hinweis Eins') && h.includes('52'), h.slice(0, 300));
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+asyncTests.push((async () => {
+  const name = 'WP3 glue: Rückgängig switches the exact plan and Trotzdem starten enqueues the audited override';
+  try {
+    const g = replanGlue();
+    const original = Object.assign({}, PLAN, { gymId: 'GYM_sheraton', timeBudgetMin: 45, sessionType: 'Pull', learningSnapshotId: 'PS_ORIGINAL' });
+    const revised = Object.assign({}, original, { learningSnapshotId: 'PS_REVISED', exercises: [PLAN.exercises[0]] });
+    g.ctx.call = () => Promise.resolve({ ok: true, data: { ok: true, plan: revised, originalResult: { ok: true, plan: original, estMin: 52, timeBudgetMin: 45, warnings: [], proposals: [] },
+      gymId: 'GYM_sheraton', timeBudgetMin: 45, estMin: 44, warnings: [], proposals: [], revision: { state: 'unresolved', code: 'coach_rejected', message: 'Die Coach-Prüfung ist offen.' } } });
+    g.click('replan'); await new Promise((r) => setTimeout(r, 5));
+    assert.ok(g.html().includes('data-act="override"') && g.html().includes('Rückgängig'));
+    g.click('revisiontoggle');
+    assert.ok(g.html().includes('Originalplan ausgewählt') && g.html().includes('3 Übungen'));
+    g.click('revisiontoggle');
+    assert.ok(g.html().includes('1 Übungen'));
+    g.click('override');
+    const saved = savedState(g.store);
+    assert.strictEqual(saved.exercises.length, 1);
+    assert.strictEqual(saved.planSnapshotId, 'PS_REVISED');
+    assert.strictEqual(saved.planOverride, true);
+    const start = g.q.filter((/** @type {any} */ x) => x.type === 'session_start')[0];
+    assert.strictEqual(start.payload.planOverride, true);
+    assert.strictEqual(start.payload.planRevisionCode, 'coach_rejected');
+    assert.ok(start.payload.planOverrideReason.includes('Coach-Prüfung'));
+    validateAll(g.q);
     console.log('ok   ' + name);
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 })());

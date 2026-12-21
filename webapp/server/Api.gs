@@ -73,6 +73,7 @@ function Api_batchWriteImpl_(ops, clientVersion) {
       var tabs = ['Sets', 'Sessions', 'Readiness', 'OpsDedup', 'BodyMetrics'];
       if (needsHealthFlags) tabs.push('DataQuality');
       if (ops.some(function (op) { return op && op.type === 'outlook_save'; })) tabs.push('OutlookDays', 'ChangeLog'); // E-10 queue op: read only when needed (test sheets may lack the tabs)
+      else if (ops.some(function (op) { return op && op.type === 'session_start' && op.payload && op.payload.planOverride === true; })) tabs.push('ChangeLog');
       var columns = {};
       tabs.forEach(function (n) { columns[n] = Api_header_(Api_sheet_(ss, n)); });
       var state = {

@@ -46,6 +46,7 @@ var PlanRevisionCore = (function () {
    * @returns {any}
    */
   function run(initial, deps) {
+    var original = JSON.parse(JSON.stringify(initial));
     var current = initial;
     /** @type {any} */
     var lastReview = null;
@@ -59,9 +60,10 @@ var PlanRevisionCore = (function () {
       /** @type {any} */
       var out = { result: current, llmReview: lastReview || hardFail(current) };
       if (touched) {
+        if (JSON.stringify(current) !== JSON.stringify(original)) out.originalResult = original;
         out.revision = {
           state: state, code: code || null, plannerCalls: plannerCalls, steps: steps,
-          message: message || (state === 'approved' ? 'Der Vorschlag wurde überarbeitet und hat die Regel- und Coach-Prüfung bestanden.' : 'Der Plan erfüllt nach der Überarbeitung weiterhin nicht alle Regel- und Coach-Anforderungen. Der Start ist gesperrt.')
+          message: message || (state === 'approved' ? 'Der Vorschlag wurde überarbeitet und hat die Regel- und Coach-Prüfung bestanden.' : 'Der Plan erfüllt nach der Überarbeitung weiterhin nicht alle Regel- und Coach-Anforderungen. Du kannst trotzdem starten oder den Originalplan wiederherstellen.')
         };
       }
       return out;
@@ -73,7 +75,7 @@ var PlanRevisionCore = (function () {
     /** @param {any} review @returns {any} */
     function unavailableRevision(review) {
       var code = String(review && (review.code || review.reason) || 'REVIEW_UNAVAILABLE');
-      return finish('unresolved', code, 'Die überarbeitete Version konnte nicht erneut vollständig geprüft werden. Der Start ist gesperrt.');
+      return finish('unresolved', code, 'Die überarbeitete Version konnte nicht erneut vollständig geprüft werden. Du kannst trotzdem starten oder den Originalplan wiederherstellen.');
     }
 
     if (current.ok !== false) {
@@ -93,10 +95,10 @@ var PlanRevisionCore = (function () {
       }
     }
 
-    if (plannerCalls >= MAX_PLANNER_CALLS || typeof deps.reviseWithPlanner !== 'function') return finish('unresolved', 'NOT_CONFIGURED', 'Die automatische Planüberarbeitung ist gerade nicht verfügbar. Der Start ist gesperrt.');
+    if (plannerCalls >= MAX_PLANNER_CALLS || typeof deps.reviseWithPlanner !== 'function') return finish('unresolved', 'NOT_CONFIGURED', 'Die automatische Planüberarbeitung ist gerade nicht verfügbar. Du kannst trotzdem starten oder den Originalplan wiederherstellen.');
     var planned = deps.reviseWithPlanner(current, lastReview, context());
     if (!planned || !planned.ok || !planned.result || !planned.result.plan) {
-      return finish('unresolved', String(planned && planned.code || 'PLANNER_ERROR'), String(planned && planned.msg || 'Die automatische Planüberarbeitung ist fehlgeschlagen. Der Start ist gesperrt.'));
+      return finish('unresolved', String(planned && planned.code || 'PLANNER_ERROR'), String(planned && planned.msg || 'Die automatische Planüberarbeitung ist fehlgeschlagen. Du kannst trotzdem starten oder den Originalplan wiederherstellen.'));
     }
     plannerCalls++;
     current = planned.result;
@@ -104,7 +106,7 @@ var PlanRevisionCore = (function () {
     if (current.ok === false) {
       lastReview = hardFail(current);
       lastReview.summary_de = 'Die deterministische Regelprüfung ist auch nach der Überarbeitung nicht bestanden.';
-      return finish('unresolved', 'hard_fail', 'Der überarbeitete Vorschlag besteht die deterministische Regelprüfung weiterhin nicht. Der Start ist gesperrt.');
+      return finish('unresolved', 'hard_fail', 'Der überarbeitete Vorschlag besteht die deterministische Regelprüfung weiterhin nicht. Du kannst trotzdem starten oder den Originalplan wiederherstellen.');
     }
     lastReview = deps.review(context());
     if (lastReview && lastReview.state === 'done' && lastReview.verdict === 'accept') return finish('approved');

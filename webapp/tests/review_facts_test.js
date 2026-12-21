@@ -121,6 +121,17 @@ test('over time: Session_Min > Time_Budget_Min + 10 flagged with minutes over; w
   }).weekVolumeFlags.length, 0);
 });
 
+test('WP3 plan override is an AG-11 finding even when every set is otherwise unremarkable', () => {
+  const session = Object.assign({}, SESSION, { Summary_Json: JSON.stringify({ learning: { verified: false }, planOverride: { active: true, reason: 'Die Coach-Prüfung ist offen.', revisionCode: 'coach_rejected', changeId: 'CHG_override-start' } }) });
+  const r = ReviewFactsCore.collectFacts({ session, sets: [setRow({ Exercise_ID: 'EX_bench' })], planItems: PLAN, params: PARAMS, safetyKeywords: [], weekVolume: { total: 14, min: 12, max: 16 } });
+  assert.strictEqual(r.hasFindings, true);
+  assert.deepStrictEqual(r.planOverride, { reason: 'Die Coach-Prüfung ist offen.', revisionCode: 'coach_rejected', changeId: 'CHG_override-start' });
+  assert.deepStrictEqual(r.factsJson.planOverride, r.planOverride);
+  const inactive = ReviewFactsCore.collectFacts({ session: Object.assign({}, SESSION, { Summary_Json: '{"planOverride":{"active":false}}' }), sets: [setRow({ Exercise_ID: 'EX_bench' })], planItems: PLAN, params: PARAMS, safetyKeywords: [], weekVolume: { total: 14, min: 12, max: 16 } });
+  assert.strictEqual(inactive.hasFindings, false);
+  assert.strictEqual(inactive.factsJson.planOverride, null);
+});
+
 test('facts JSON is compact and stable (sorted keys, no undefined) — feeds the LLM prompt (~1k tokens)', () => {
   const r = ReviewFactsCore.collectFacts({
     session: SESSION,

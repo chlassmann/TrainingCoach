@@ -27,7 +27,7 @@
  *   loadCheck?:LoadCheckBanner|null, loadChanges?:number}} Exercise
  * @typedef {{rowNo:number, part:number, suggest:number, direction:'up'|'down'|null, fromKg:number, rir:number, targetRir:{min:number,max:number}, remaining:number[], reason?:string, repRange?:{min:number,max:number}|null, exerciseName?:string, why?:string, whyBusy?:boolean}} LoadCheckBanner
  * @typedef {{v:number, sessionId:string, date:string, gymId:string, sessionType:string, blockWeek:number|string, planItemId:string, planSnapshotId:string, planContent:any,
- *   timeBudgetMin:number, startedAt:number, exercises:Exercise[], cur:number, timerEnd:number, closed:boolean,
+ *   planOverride?:boolean, planOverrideReason?:string, planRevisionCode?:string, timeBudgetMin:number, startedAt:number, exercises:Exercise[], cur:number, timerEnd:number, closed:boolean,
  *   finish:{shown:boolean, sent:boolean, min:number|null, rpe:number|null, context:any, aborted?:boolean, reopened?:boolean}}} State
  * @typedef {{enqueue:(type:string, payload:any)=>{opId:string}, now:()=>number, random:()=>number,
  *   rules:{parseWeight?:Function, nextLoad?:Function, topSetBackoff?:Function, loadCheck?:Function}, params:Record<string,number>, boot:any,
@@ -241,14 +241,15 @@ var TcRunner = (function () {
   function contentOfPlan(plan) { var g = /** @type {any} */ (globalThis), R = g.Rules; return (R && typeof R.planContent === 'function' ? R.planContent : require('../rules/planContent.js').planContent)(plan); }
 
   /**
-   * @param {Plan|null} plan @param {{gymId:string, timeBudgetMin:number, date:string}} opts @param {Deps} deps @returns {State}
+   * @param {Plan|null} plan @param {{gymId:string, timeBudgetMin:number, date:string, planOverride?:boolean, planOverrideReason?:string, planRevisionCode?:string}} opts @param {Deps} deps @returns {State}
    */
   function buildState(plan, opts, deps) {
     var p = plan || {};
     var sessionType = SESSION_TYPES.indexOf(p.sessionType || '') >= 0 ? /** @type {string} */ (p.sessionType) : 'Other';
     var sid = newSessionId(deps, opts.date);
     return { v: 1, sessionId: sid, date: opts.date, gymId: opts.gymId, sessionType: sessionType, blockWeek: p.blockWeek == null ? '' : p.blockWeek,
-      planItemId: p.planItemId || '', planSnapshotId: p.learningSnapshotId || '', planContent: contentOfPlan(p), timeBudgetMin: opts.timeBudgetMin, startedAt: deps.now(),
+      planItemId: p.planItemId || '', planSnapshotId: p.learningSnapshotId || '', planContent: contentOfPlan(p),
+      planOverride: opts.planOverride === true, planOverrideReason: String(opts.planOverrideReason || ''), planRevisionCode: String(opts.planRevisionCode || ''), timeBudgetMin: opts.timeBudgetMin, startedAt: deps.now(),
       exercises: (p.exercises || []).map(function (pe, i) { return buildExercise(pe, opts.gymId, deps, 'e' + (i + 1), i); }),
       cur: 0, timerEnd: 0, closed: false, finish: { shown: false, sent: false, min: null, rpe: null, context: null } };
   }
@@ -259,6 +260,11 @@ var TcRunner = (function () {
     var payload = { sessionId: st.sessionId, date: st.date, sessionType: st.sessionType, gymId: st.gymId, timeBudgetMin: st.timeBudgetMin,
       blockWeek: st.blockWeek, planItemId: st.planItemId, planSnapshotId: st.planSnapshotId || '' };
     if (st.planSnapshotId) payload.planContent = st.planContent;
+    if (st.planOverride) {
+      payload.planOverride = true;
+      payload.planOverrideReason = st.planOverrideReason || 'Unaufgelöste Planüberarbeitung trotz Warnung gestartet';
+      payload.planRevisionCode = st.planRevisionCode || 'unresolved';
+    }
     return deps.enqueue('session_start', payload);
   }
 
@@ -1330,27 +1336,38 @@ var TcRunner = (function () {
       (known ? '' : '<option value="' + esc(k) + '" selected>' + esc(String(cur)) + '</option>') +
       types.map(function (t) { return '<option value="' + esc(t.key) + '"' + (k === t.key ? ' selected' : '') + '>' + esc(t.label) + '</option>'; }).join('') + '</select>';
   }
+  /** @param {any} rp @returns {any} */
+  function selectedPlanResult(rp) {
+    var r = rp && rp.res;
+    return rp && rp.showOriginal && r && r.originalResult ? r.originalResult : r;
+  }
   /**
    * D168: which plan may be started for the form's gym. The shown plan (ui.rp) starts only while the form still matches
    * what was planned (gym/budget/type/day); changed inputs re-plan instead of starting a stale plan. The bootstrap plan
    * is a fallback only when no plan was requested (offline) AND its gym matches the chosen one (or is unknown) - a plan
    * of another gym is never started silently.
-   * @param {{form:{gym:string,bud:string,type:string,readiness?:string}, rp:any, bootPlan:any, today:string, canPlan:boolean}} o
-   * @returns {{start:boolean, plan:any, msg:string, replan:boolean}}
+   * @param {{form:{gym:string,bud:string,type:string,readiness?:string}, rp:any, bootPlan:any, today:string, canPlan:boolean, override?:boolean}} o
+   * @returns {{start:boolean, plan:any, msg:string, replan:boolean, override?:boolean, revisionCode?:string}}
    */
   function startPlanGate(o) {
     var fm = o.form || { gym: '', bud: '', type: '' };
     var gi = String(fm.gym || '').trim();
     var rp = o.rp;
     if (rp && rp.busy) return { start: false, plan: null, msg: 'Plan wird berechnet, einen Moment.', replan: false };
-    var shown = rp && rp.res && rp.res.plan ? rp.res.plan : null;
+    var selected = selectedPlanResult(rp);
+    var shown = selected && selected.plan ? selected.plan : null;
     if (o.canPlan && !shown) return { start: false, plan: null, msg: 'Der Plan ist noch nicht geladen. Bitte \u201ePlan neu laden\u201c tippen.', replan: true };
     if (shown) {
       var fresh = rp.day === o.today && rp.in && rp.in.gym === gi && rp.in.bud === String(fm.bud == null ? '' : fm.bud).trim() && rp.in.type === String(fm.type == null ? '' : fm.type).trim() && String(rp.in.readiness || '') === String(fm.readiness || '');
       if (fresh) {
         if (shown.learningStale) return { start: false, plan: null, msg: 'Der Lern- oder Datenkontext hat sich geändert. Bitte den Plan neu laden.', replan: true };
-        if (rp.res.revision && rp.res.revision.state === 'unresolved') return { start: false, plan: null, msg: String(rp.res.revision.message || 'Der überarbeitete Plan ist nicht freigegeben. Der Start ist gesperrt.'), replan: false };
-        return { start: true, plan: shown, msg: '', replan: false };
+        if (selected === rp.res && rp.res.revision && rp.res.revision.state === 'unresolved') {
+          var reason = String(rp.res.revision.message || 'Der überarbeitete Plan ist nicht vollständig geprüft.');
+          var warning = 'Warnung: ' + reason + (reason.indexOf('trotzdem') >= 0 ? '' : ' Du kannst trotzdem starten oder den Originalplan wiederherstellen.');
+          if (o.override !== true) return { start: false, plan: null, msg: warning, replan: false, override: false };
+          return { start: true, plan: shown, msg: warning, replan: false, override: true, revisionCode: String(rp.res.revision.code || 'unresolved') };
+        }
+        return { start: true, plan: shown, msg: '', replan: false, override: false };
       }
       return { start: false, plan: null, msg: 'Form passt nicht mehr zum geladenen Plan (Gym/Zeit/Einheit/Tag/Bereitschaft) \u2014 bitte \u201eNeu planen\u201c tippen.', replan: true };
     }
@@ -1516,8 +1533,9 @@ var TcRunner = (function () {
   function revisionHtml(revision) {
     if (!revision || !revision.state) return '';
     var approved = revision.state === 'approved';
-    var color = approved ? 'var(--muted)' : 'var(--red)';
-    var h = '<div class="mu" id="tcr-revision" style="color:' + color + '"><b>' + (approved ? 'Plan überarbeitet: Prüfungen bestanden' : 'Überarbeitung nicht bestanden') + '</b>' + (revision.message ? ' · ' + esc(revision.message) : '') + '</div>';
+    var unresolved = revision.state === 'unresolved';
+    var color = approved ? 'var(--muted)' : unresolved ? 'var(--amber)' : 'var(--red)';
+    var h = '<div class="mu" id="tcr-revision" style="color:' + color + '"><b>' + (approved ? 'Plan überarbeitet: Prüfungen bestanden' : unresolved ? 'Überarbeitung nicht abgeschlossen' : 'Überarbeitung nicht bestanden') + '</b>' + (revision.message ? ' · ' + esc(revision.message) : '') + '</div>';
     (revision.steps || []).forEach(function (/** @type {any} */ step) {
       if (Array.isArray(step.changes) && step.changes.length) h += '<div class="mu">Übernommene Korrekturen: ' + esc(step.changes.join('; ')) + '</div>';
       if (step.kind === 'llm') h += '<div class="mu">KI-Überarbeitung integriert und deterministisch nachgeprüft.</div>';
@@ -1533,9 +1551,10 @@ var TcRunner = (function () {
     if (!rp) return '';
     if (rp.busy) return '<div class="mu" id="tcr-rp">' + (rp.in && rp.in.readiness ? 'Plan wird geprüft und bei Bedarf überarbeitet …' : 'Plane ...') + '</div>';
     if (rp.err) return '<div class="mu" id="tcr-rp" style="color:var(--red)">' + esc(rp.err) + ' Der Plan konnte nicht geladen werden.</div>';
-    var r = rp.res; if (!r || !r.plan) return '';
+    var all = rp.res, r = selectedPlanResult(rp); if (!r || !r.plan) return '';
     var acc = rp.accepted || [];
-    var h = revisionHtml(r.revision) + llmReviewHtml(r.llmReview) + '<div id="tcr-rp">' + (rp.note ? '<div class="mu" style="color:var(--red)">' + esc(rp.note) + ' Der letzte Plan bleibt gültig.</div>' : '') + '<div class="mu">' + esc(r.plan.sessionType) + ' · ' + (r.plan.exercises || []).length + ' Übungen · ca. ' + Math.round(r.estMin) + ' Min (Budget ' + Math.round(r.timeBudgetMin) + ')' +
+    var toggle = all && all.originalResult && all.originalResult.plan ? '<button data-act="revisiontoggle">' + (rp.showOriginal ? 'Überarbeitung wiederherstellen' : 'Rückgängig') + '</button>' : '';
+    var h = revisionHtml(all && all.revision) + llmReviewHtml(all && all.llmReview) + toggle + '<div id="tcr-rp">' + (rp.showOriginal ? '<div class="mu" style="color:var(--amber)">Originalplan ausgewählt.</div>' : '') + (rp.note ? '<div class="mu" style="color:var(--red)">' + esc(rp.note) + ' Der letzte Plan bleibt gültig.</div>' : '') + '<div class="mu">' + esc(r.plan.sessionType) + ' · ' + (r.plan.exercises || []).length + ' Übungen · ca. ' + Math.round(r.estMin) + ' Min (Budget ' + Math.round(r.timeBudgetMin) + ')' +
       (r.ok === false ? ' · Regelprüfung: nicht ok' : '') + '</div>';
     (r.warnings || []).forEach(function (/** @type {any} */ w) { h += '<div class="mu" style="color:var(--amber)">' + esc(w.msg || w.code) + '</div>'; });
     if (r.source !== 'llm_revision') {
@@ -1567,18 +1586,19 @@ var TcRunner = (function () {
     if (!st) {
       var si = view.startInfo || {};
       var rp = view.ui.rp || null; var rin = view.ui.form || (rp && rp.in) || null; // gym and budget come from the step before (setPlanInput); only the type override is typed here
-      var exs = rp && rp.res && rp.res.plan && !rp.busy ? (rp.res.plan.exercises || []) : [];
+      var selected = selectedPlanResult(rp);
+      var exs = selected && selected.plan && !rp.busy ? (selected.plan.exercises || []) : [];
       var unseen = !!view.canPlan && !(rp && rp.res && rp.res.plan); // the plan for these answers was never shown (failed or not asked): do not start the unseen bootstrap plan
-      var revisionBlocked = !!(rp && rp.res && rp.res.revision && rp.res.revision.state === 'unresolved');
+      var revisionOverride = !!(rp && !rp.showOriginal && rp.res && rp.res.revision && rp.res.revision.state === 'unresolved');
       var list = planListHtml(exs);
       return head + '<div class="tcr"><header><div class="row"><h1>Plan</h1><span class="sp"></span><button data-act="nlopen">Anweisung</button></div></header><main><div class="card"><h2>' + (si.hasPlan ? esc(si.title || 'Heutige Einheit') : 'Kein Plan geladen') + '</h2>' +
         (view.fuLine ? '<div class="mu" id="tcr-fu">' + esc(view.fuLine) + '</div>' : '') + '<div class="mu">' + (si.hasPlan ? esc(si.count + ' Übungen geplant') : 'Übungen kannst du im Training frei hinzufügen.') + (rin && rin.gym ? ' · ' + esc(gymLabel(rin.gym)) + (rin.bud ? ' · ' + esc(rin.bud) + ' Min' : '') : '') + '</div>' +
         replanHtml(rp, view.readiness) + list +
         '<details class="alt"><summary>Andere Einheit wählen</summary>' + typeHtml(view.types, rin && rin.type != null ? String(rin.type) : '') +
         '<div class="acts"><button data-act="replan">Neu planen</button></div></details>' +
-        '<div class="mu" id="tcr-smsg" style="color:var(--red)">' + esc(view.ui.startMsg || '') + '</div>' +
+        '<div class="mu" id="tcr-smsg" style="color:' + (revisionOverride ? 'var(--amber)' : 'var(--red)') + '">' + esc(view.ui.startMsg || '') + '</div>' +
         (unseen ? '<button data-act="replan">Plan neu laden</button>' : '') +
-        '<button class="ok" data-act="start"' + (unseen || revisionBlocked || (rp && rp.busy) ? ' disabled' : '') + '>Training starten</button></div></main>' + sheetHtml(view.ui.sheet || '', /** @type {any} */ (null), view, deps) + '</div>'; // start view: only the nl sheet is reachable there
+        '<button class="ok" data-act="' + (revisionOverride ? 'override' : 'start') + '"' + (unseen || (rp && rp.busy) ? ' disabled' : '') + '>' + (revisionOverride ? 'Trotzdem starten' : 'Training starten') + '</button></div></main>' + sheetHtml(view.ui.sheet || '', /** @type {any} */ (null), view, deps) + '</div>'; // start view: only the nl sheet is reachable there
     }
     if (view.blocked) {
       return head + '<div class="tcr"><header><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1></header><main><div class="card"><h2>Einheit gesperrt</h2><div class="mu" id="tcr-blk" style="color:var(--amber)">' + esc(view.blocked) +
@@ -1966,7 +1986,7 @@ var TcRunner = (function () {
       if (ae && root.contains && root.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
       render();
     }
-    /** @param {{gymId?:string, timeBudgetMin?:number, plan?:Plan}} [opts] */
+    /** @param {{gymId?:string, timeBudgetMin?:number, plan?:Plan, planOverride?:boolean, planOverrideReason?:string, planRevisionCode?:string}} [opts] */
     function start(opts) {
       if (st && !st.closed) return false; // an active session is never overwritten (double tap, Heute start)
       var o = opts || {}; var d = deps(); var b = d.boot;
@@ -1979,7 +1999,7 @@ var TcRunner = (function () {
       if (!(budget >= 10 && budget <= 240)) { ui.startMsg = 'Zeitbudget 10–240 Minuten.'; render(); return false; }
       if (plan && plan.gymId && String(plan.gymId) !== gymId) { ui.startMsg = 'Der Plan gehört zu ' + gymLabel(String(plan.gymId)) + ', nicht zu ' + gymLabel(gymId) + ' — bitte zuerst für dieses Gym neu planen.'; render(); return false; } // D168: never start a plan of another gym
       ctx.lsSet(GYM_KEY, gymId);
-      st = buildState(plan, { gymId: gymId, timeBudgetMin: Math.round(budget), date: ctx.isoToday() }, d);
+      st = buildState(plan, { gymId: gymId, timeBudgetMin: Math.round(budget), date: ctx.isoToday(), planOverride: o.planOverride === true, planOverrideReason: String(o.planOverrideReason || ''), planRevisionCode: String(o.planRevisionCode || '') }, d);
       ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', nl: null, week: { state: '', data: null, err: '', seq: 0 }, assess: null };
       enqueueStart(st, d);
       loadDeviceCtx(gymId); // E-9: shared-device hint needs the gym's links + device last loads
@@ -2022,6 +2042,12 @@ var TcRunner = (function () {
       var act = t.dataset.act; if (!act) return;
       var d = deps();
       if (!st && act === 'replan') { replan([]); return; }
+      if (!st && act === 'revisiontoggle') {
+        if (!ui.rp || !ui.rp.res || !ui.rp.res.originalResult) return;
+        ui.rp.showOriginal = !ui.rp.showOriginal;
+        ui.startMsg = '';
+        render(); return;
+      }
       if (!st && act === 'prop') {
         var cur = (ui.rp && ui.rp.accepted) || []; var pid = String(t.dataset.id || '');
         if (!ui.rp || ui.rp.busy || !ui.rp.res) return;
@@ -2032,12 +2058,12 @@ var TcRunner = (function () {
         next = next.filter(function (/** @type {string} */ x) { return knownIds.indexOf(x) >= 0; }); // ids the answer no longer lists are not re-sent
         replan(next, ui.rp.in); return;
       }
-      if (act === 'start') {
+      if (act === 'start' || act === 'override') {
         // D168: never start a plan of another gym - a mismatched bootstrap plan is refused, the shown plan must match the form
         var fm = formNow();
-        var g = startPlanGate({ form: fm, rp: ui.rp, bootPlan: boot() && boot().session, today: ctx.isoToday(), canPlan: typeof ctx.call === 'function' });
+        var g = startPlanGate({ form: fm, rp: ui.rp, bootPlan: boot() && boot().session, today: ctx.isoToday(), canPlan: typeof ctx.call === 'function', override: act === 'override' });
         if (!g.start) { ui.startMsg = g.msg; if (g.replan) replan([]); render(); return; }
-        start({ gymId: fm.gym, timeBudgetMin: Number(fm.bud), plan: g.plan }); return;
+        start({ gymId: fm.gym, timeBudgetMin: Number(fm.bud), plan: g.plan, planOverride: g.override === true, planOverrideReason: g.msg, planRevisionCode: g.revisionCode || '' }); return;
       }
       // E-2.2: the Anweisung sheet also works on the start view (no session yet) — handle its acts before the !st guard
       if (act === 'weekopen') { ui.sheet = 'week'; ui.week = { state: '', data: ui.week && ui.week.data, err: '', seq: ui.week ? ui.week.seq : 0 }; loadWeekVol(); render(); return; }
@@ -2167,7 +2193,7 @@ var TcRunner = (function () {
 
   return {
     init: init,
-    /** @type {((opts?:{gymId?:string, timeBudgetMin?:number, plan?:Plan})=>boolean)|undefined} */ start: undefined,
+    /** @type {((opts?:{gymId?:string, timeBudgetMin?:number, plan?:Plan, planOverride?:boolean, planOverrideReason?:string, planRevisionCode?:string})=>boolean)|undefined} */ start: undefined,
     GYM_RE: GYM_RE, GYM_KEY: GYM_KEY, gymLabel: gymLabel,
     /** @type {(()=>boolean)|undefined} */ isActive: undefined,
     /** @type {(()=>void)|undefined} */ rerender: undefined,

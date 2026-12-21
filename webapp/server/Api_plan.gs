@@ -7,8 +7,15 @@ var API_PLAN_CATALOGUE_ROWS = 1000;   // Exercises
 var API_PLAN_MUSCLE_ROWS = 3000;      // ExerciseMuscle
 
 function ApiPlan_learningCacheValid_(cached, context) { return typeof ApiLearning_cacheValid_ === 'function' ? ApiLearning_cacheValid_(cached, context) : true; }
-function ApiPlan_learningRemember_(ss, built, params, result, context) { return typeof ApiLearning_rememberPlan_ === 'function' ? ApiLearning_rememberPlan_(ss, built, params, result, context) : result; }
+function ApiPlan_learningRemember_(ss, built, params, result, context, options) { return typeof ApiLearning_rememberPlan_ === 'function' ? ApiLearning_rememberPlan_(ss, built, params, result, context, options) : result; }
 function ApiPlan_learningScope_(built, params, result, applied) { return typeof ApiLearning_enforceDurationScope_ === 'function' ? ApiLearning_enforceDurationScope_(built, params, result, applied) : { result: result, applied: applied || [] }; }
+function ApiPlan_learningRememberRevision_(ss, built, params, result, context) {
+  var original = result && result.originalResult;
+  if (original) delete result.originalResult;
+  var out = ApiPlan_learningRemember_(ss, built, params, result, context);
+  if (original) out.originalResult = ApiPlan_learningRemember_(ss, built, params, original, context, { preservePlan: true });
+  return out;
+}
 
 /**
  * @param {{date:string, sessionType?:string, gymId?:string, timeBudgetMin?:number, accepted?:string[], readiness?:string, gate?:object}} params
@@ -329,7 +336,7 @@ function ApiPlan_run_(ss, p) {
       replay.gymId = b.gymId;
       replay.timeBudgetMin = b.budget;
       if (replay.revision) replay.revision = Object.assign({}, replay.revision, { duplicate: true });
-      return ApiPlan_learningRemember_(ss, b, b.params, replay, b.learningContext);
+      return ApiPlan_learningRememberRevision_(ss, b, b.params, replay, b.learningContext);
     }
     var reviewDeps = {
       llmCall: function (/** @type {any} */ req) { return ApiLlm_call_(req); },
@@ -345,6 +352,7 @@ function ApiPlan_run_(ss, p) {
       }
     });
     res = out.result;
+    if (out.originalResult) res.originalResult = out.originalResult;
     res.gymId = b.gymId;
     res.timeBudgetMin = b.budget;
     res.learningContextKey = b.learningContext && b.learningContext.key || 'off';
@@ -355,7 +363,7 @@ function ApiPlan_run_(ss, p) {
       if (cacheable) try { ApiPlan_revisionRemember_(ss, revisionOpId, { result: res }); } catch (e) { Api_log_('WARN', 'planRevisionDedup', 'dedup write failed: ' + String(e).slice(0, 80), {}); }
     }
   }
-  return ApiPlan_learningRemember_(ss, b, b.params, res, b.learningContext);
+  return ApiPlan_learningRememberRevision_(ss, b, b.params, res, b.learningContext);
 }
 
 /** Compact exercise list of one planned day for the week-plan popup: one line per plan item, supersets as "A + B". @param {any[]} exercises plan.exercises @returns {Array<{name:string, sets:number, superset:boolean, unavailable?:boolean}>} */
