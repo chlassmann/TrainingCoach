@@ -29,7 +29,7 @@ const SCAN = ['server', 'schema/migrateLive.js'];
   'ApiDriveImport_folderId_': 'internal', 'ApiDriveImport_removeTrigger_': 'internal (called by ApiDriveImport_installTrigger)',
   'ApiJobs_processNext_': 'internal (worker tick body)', 'ApiJobs_todayIso_': 'internal',
   'ApiJobs_loadEvidencePack_': 'internal (D184: REPORT_DATA read for the proposal retry path; called by the env, never from the editor)',
-  'ApiNl_llmSchema_': 'internal', 'ApiResearch_logparseEnv_': 'internal',
+  'ApiNl_llmSchema_': 'internal',
   'ApiRetention_findFolder_': 'internal', 'ApiRetention_confirmations_': 'internal',
   'ApiShot_folder_': 'internal', 'ApiShot_env_': 'internal', 'repairReadinessPlan_': 'internal (called by the public dry-run/apply wrappers)',
   // time-trigger handlers: triggers may call private (underscore) functions; the underscore keeps them off google.script.run
@@ -40,7 +40,7 @@ const SCAN = ['server', 'schema/migrateLive.js'];
 const EDITOR_ENTRIES = [
   'ApiDriveImport_backfill', 'ApiDriveImport_backfill40', 'ApiDriveImport_installTrigger', // Drive-CSV import (D177/D178)
   'jobsInstallTrigger', 'jobsRemoveTrigger', 'jobsStatusLog', 'jobsDailyPlanLog', // jobs (MIG-41)
-  'export_legacy_csv', 'planLog', 'screensLog', 'shotSetupLog', 'repairReadinessDryRun', 'repairReadinessApply',
+  'planLog', 'screensLog', 'shotSetupLog', 'repairReadinessDryRun', 'repairReadinessApply',
   'installMenuTrigger', 'logRetentionInstallTrigger', 'logRetentionRemoveTrigger', 'logRetentionDryRunLog', 'screensRetentionTestFolderLog',
   'crosscheckVolume', 'catalogReviewLoad', 'migrateLiveDryRun', 'migrateLiveApply',
 ];

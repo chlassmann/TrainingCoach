@@ -320,8 +320,7 @@ function ApiJobs_io_(ss) {
       });
     },
     loadEvidencePack: function () { return ApiJobs_loadEvidencePack_(); }, // D184
-    research: ApiResearch_env_(ss), // MIG-42 (Api_research.gs)
-    logparse: ApiResearch_logparseEnv_()
+    research: ApiResearch_env_(ss) // MIG-42 (Api_research.gs)
   };
   return {
     lock: ApiJobs_withLock_,

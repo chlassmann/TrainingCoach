@@ -37,8 +37,6 @@ DESIGN = [
     # E-7 D133: AG-11 post-session review = copy of the AG-07 rows (cheapest route, no new proxy alias; ~0.0016 EUR/session)
     ("AG-11", 1, "mistral-medium-3", 50, 1200, 0.2, 0.4, 2, True),
     ("AG-11", 2, "azure_ai/gpt-5.4-mini", 50, 1200, 0.2, 0.3, 1.2, True),
-    ("AG-08", 1, "mistral-medium-3", 6, 1200, 0, 0.4, 2, True),
-    ("AG-08", 2, "azure_ai/gpt-5.4-mini", 6, 1200, 0, 0.3, 1.2, True),
     ("AG-09", 1, "gemini-3.6-flash", 50, 3000, 0, None, None, True),  # D32 OCR on a private Gemini key (D84); price from the Google price page
     ("AG-09", 2, "gemini-3.5-flash-lite", 50, 3000, 0, None, None, True),
 ]
