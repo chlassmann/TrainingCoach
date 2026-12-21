@@ -74,9 +74,11 @@ function menuSchemaCheck() { return Menu_run_('Schema-Check', menuSchemaCheck_);
 function menuSchemaCheck_() {
   var r = ApiSchemaCheck_run_(Api_ss_());
   if (r.writeError) return 'DataQuality-Tab fehlt — die Befunde konnten nicht geschrieben werden. Bitte den Tab gemäß tabs.json (TAB-27) anlegen und den Check wiederholen.';
+  if (r.busy) return 'Ein anderer Lauf hält gerade den Script-Lock — bitte in wenigen Sekunden wiederholen.';
   var text = 'Schema-Check: ' + r.total + ' Befund(e) gefunden, ' + r.added + ' neu in DataQuality geschrieben';
   if (r.skipped) text += ', ' + r.skipped + ' bereits offen (übersprungen)';
   if (r.capped) text += ' — gekürzt: nur die ersten ' + SchemaCheckCore.MAX_FINDINGS + ' Befunde werden geschrieben';
+  if (r.truncated && r.truncated.length) text += '. Nicht vollständig gelesen (Tab größer als das Lese-Fenster): ' + r.truncated.join(', ');
   return text + '. Keine automatische Korrektur — bitte die offenen Zeilen in DataQuality prüfen.';
 }
 

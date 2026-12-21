@@ -3,6 +3,7 @@
 /** WP7/M8 schema check core tests. Usage: node tests/schema_check_core_test.js (also part of `npm test` via run_all.js) */
 const assert = require('assert');
 const SchemaCheckCore = require('../server/schema_check_core.js');
+const ApiCore = require('../server/api_core.js');
 const tabsJson = require('../schema/tabs.json');
 
 let failed = 0;
@@ -173,6 +174,42 @@ test('cellText: null/undefined empty, Date as ISO, 0 and FALSE are values, trimm
   assert.strictEqual(SchemaCheckCore.cellText(false), 'false');
   assert.strictEqual(SchemaCheckCore.cellText('  x  '), 'x');
   assert.strictEqual(SchemaCheckCore.cellText(new Date(Date.UTC(2026, 11, 21))), '2026-12-21T00:00:00.000Z');
+});
+
+test('review #1/#8: dedup key survives the safeText apostrophe round-trip (either read-back world)', () => {
+  // Every DataQuality cell is written through ApiCore.safeText (formula guard: leading = + - @ TAB CR get an
+  // apostrophe). Depending on Sheets, the read-back Raw_Value either equals the original value (escape consumed)
+  // or safeText(value) (apostrophe returned). findingKey normalizes leading apostrophes on both sides, so the
+  // rebuilt key must equal the original key in both worlds — otherwise every such finding re-reports each run.
+  const vals = ['-5', '=x', '+1', '@y', '\tTab', '\rCR', 'normal', "'genuine", "''double"];
+  for (const v of vals) {
+    const kOrig = SchemaCheckCore.findingKey('schema_enum_violation', 'T', 'r1', 'C', v);
+    const kSafe = SchemaCheckCore.findingKey('schema_enum_violation', 'T', 'r1', 'C', ApiCore.safeText(v));
+    assert.strictEqual(kSafe, kOrig, 'key mismatch for ' + JSON.stringify(v) + ' vs safeText ' + JSON.stringify(ApiCore.safeText(v)));
+  }
+  // end-to-end: finding -> safeText write -> read-back -> rebuilt key must match the finding key
+  const res = SchemaCheckCore.checkSchema([{ id: 'T1', tab: 'T', kind: 'S', key: 'A', columns: [
+    { name: 'A', type: 'text', req: true }, { name: 'C', type: 'enum', req: true, enum: ['x'] }
+  ] }], { tabNames: ['T'], tabs: { T: { header: ['A', 'C'], rows: [['a1', '-5']] } } });
+  assert.strictEqual(res.findings.length, 1);
+  const f = res.findings[0];
+  assert.strictEqual(f.rawValue, '-5');
+  const written = ApiCore.safeText(f.rawValue); // what the Raw_Value cell receives
+  assert.strictEqual(written, "'-5");
+  const rebuilt = SchemaCheckCore.findingKey(f.type, f.tab, f.rowKey, f.field, written); // adapter rebuilds from the read cell
+  assert.strictEqual(rebuilt, f.key, 'dedup key must survive write + read-back');
+});
+
+test('review #4: #-fallback row key honors the snapshot firstRow (tail window need not start at row 2)', () => {
+  const tabs = [{ id: 'T1', tab: 'T', kind: 'S', key: 'A', columns: [
+    { name: 'A', type: 'text', req: true }, { name: 'C', type: 'enum', req: true, enum: ['x'] }
+  ] }];
+  // key column A missing from the header; read window starts at sheet row 50001 (huge tab, tail window)
+  const res = SchemaCheckCore.checkSchema(tabs, { tabNames: ['T'], tabs: { T: { header: ['C'], rows: [['bad']], firstRow: 50001 } } });
+  assert.strictEqual(res.findings.find((f) => f.type === 'schema_enum_violation').rowKey, '#50001');
+  // without firstRow the default stays sheet row 2 (window from the top)
+  const res2 = SchemaCheckCore.checkSchema(tabs, { tabNames: ['T'], tabs: { T: { header: ['C'], rows: [['bad']] } } });
+  assert.strictEqual(res2.findings.find((f) => f.type === 'schema_enum_violation').rowKey, '#2');
 });
 
 if (failed) { console.log(failed + ' schema_check_core test(s) failed'); process.exit(1); }

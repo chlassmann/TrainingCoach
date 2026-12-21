@@ -30,7 +30,7 @@ const REGISTERED = {
   'Api_nl.gs': { count: 3, guard: 'ChatLog/OpsDedup appends go through ApiJobs_appendRow_ (ApiCore.safeText on every cell: user input, diff, class); the proposal goes through ApiJobs_appendProposalOnce_ (same guard)', needs: 'safeText' },
   'Api_research.gs': { count: 5, guard: 'ApiCore.safeText on text cells', needs: 'safeText' },
   'Api_llm_routing.gs': { count: 2, guard: 'ModelRouting rows are machine-made via ApiCore.toRow(o, header); the ChangeLog append goes through ApiJobs_appendRow_ (safeText inside); free text (task/opId) is id-validated before use' },
-  'Api_schema_check.gs': { count: 1, guard: 'WP7/M8: DataQuality appends go through ApiJobs_appendRow_ (ApiCore.safeText inside); finding texts are machine-made by SchemaCheckCore from tabs.json/sheet values, never client free text' },
+  'Api_schema_check.gs': { count: 1, guard: 'WP7/M8: one batch Api_append_ into DataQuality inside ApiJobs_withLock_; every cell is mapped through ApiCore.safeText(ApiJobs_cell_(...), 50000) like ApiJobs_appendRow_ does per row; finding texts are machine-made by SchemaCheckCore from tabs.json/sheet values, never client free text' },
 };
 
 /** @param {string} src @returns {number} */
