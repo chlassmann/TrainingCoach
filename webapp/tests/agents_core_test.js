@@ -329,7 +329,14 @@ test('executeJob: session_assess (AG-12) writes one short verdict proposal; LLM 
   assert.strictEqual(e.appended.length, 1);
   assert.strictEqual(e.appended[0].Kind, 'session_assess');
   assert.ok(/passt\./.test(e.appended[0].Summary_DE), e.appended[0].Summary_DE);
+  assert.ok(e.appended[0].Summary_DE.startsWith('Hinweis: '), e.appended[0].Summary_DE);
   assert.strictEqual(r.llm, true);
+  const warning = env({ llmCall: gateway({ verdict: 'warn', consequence_de: 'Volumen kann zu hoch werden.' }) });
+  AgentsCore.executeJob(Object.assign(queued('SAW'), { Type: 'session_assess', Params_Json: '{"sessionId":"SES1","diff":"Satz hinzugefügt"}' }), warning);
+  assert.ok(warning.appended[0].Summary_DE.startsWith('Warnung: '), warning.appended[0].Summary_DE);
+  const okay = env({ llmCall: gateway({ verdict: 'ok', consequence_de: 'Passt zur Einheit.' }) });
+  AgentsCore.executeJob(Object.assign(queued('SAO'), { Type: 'session_assess', Params_Json: '{"sessionId":"SES1","diff":"Übung getauscht"}' }), okay);
+  assert.ok(okay.appended[0].Summary_DE.startsWith('OK: '), okay.appended[0].Summary_DE);
   // fallback path: gateway down -> rule-based verdict, job still ok
   const e2 = env({ llmCall: () => ({ ok: false, code: 'NO_ROUTE' }) });
   const r2 = AgentsCore.executeJob(job, e2);

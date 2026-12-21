@@ -9,6 +9,7 @@ var JobsCore = (function () {
   var TYPES = ['daily_plan', 'horizon_update', 'plan_review', 'weekly_review', 'research_run', 'exercise_mapping', 'log_parse', 'nightly_explain', 'backup_export', 'eval_run', 'screenshot_extract', 'post_review', 'session_assess', 'learning_review', 'health_sync']; // post_review: E-7, server-enqueued only (ApiJobs_afterFinish_); session_assess: AG-12, client-enqueued from the runner
   var LEASE_MS = 5 * 60 * 1000;   // longer than one job step (a call is <= 50 s; steps < 4 min, 05 3.5)
   var MAX_ATTEMPTS = 3;           // 05 3.5: job-level retry up to 3 attempts
+  var MAX_SESSION_ASSESS = 10;
 
   /**
    * Idempotent enqueue: the same Op_ID returns the existing job, never a second one.
@@ -19,6 +20,14 @@ var JobsCore = (function () {
     if (TYPES.indexOf(a.type) < 0) return { error: 'Unbekannter Job-Typ: ' + a.type };
     if (!a.opId) return { error: 'Op_ID required' };
     for (var i = 0; i < jobs.length; i++) if (String(jobs[i].Op_ID) === 'OP_' + a.opId) return { job: jobs[i], created: false };
+    if (a.type === 'session_assess') {
+      var sessionId = String(a.params && a.params.sessionId || '');
+      var assessCount = jobs.filter(function (row) {
+        if (String(row.Type) !== 'session_assess') return false;
+        try { return String(JSON.parse(String(row.Params_Json || '{}')).sessionId || '') === sessionId; } catch { return false; }
+      }).length;
+      if (assessCount >= MAX_SESSION_ASSESS) return { error: 'Maximal 10 Bewertungen pro Einheit erreicht.' };
+    }
     var job = { Job_ID: 'JOB_' + a.jobId, Type: a.type, Status: 'queued', Params_Json: JSON.stringify(a.params || {}), Result_Ref: '', Attempts: 0, Max_Attempts: a.maxAttempts || MAX_ATTEMPTS, Created_At: a.nowIso, Started_At: '', Finished_At: '', Lease_Until: '', Error: '', Op_ID: 'OP_' + a.opId, Rev: 1 };
     return { job: job, created: true };
   }
@@ -61,7 +70,7 @@ var JobsCore = (function () {
   function holdsLease(stored, claimed) {
     return !!stored && !!claimed && stored.Status === 'running' && Number(stored.Attempts) === Number(claimed.Attempts) && String(stored.Lease_Until) === String(claimed.Lease_Until);
   }
-  return { holdsLease: holdsLease, TYPES: TYPES, LEASE_MS: LEASE_MS, enqueue: enqueue, claim: claim, complete: complete, fail: fail };
+  return { holdsLease: holdsLease, TYPES: TYPES, LEASE_MS: LEASE_MS, MAX_SESSION_ASSESS: MAX_SESSION_ASSESS, enqueue: enqueue, claim: claim, complete: complete, fail: fail };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = JobsCore;

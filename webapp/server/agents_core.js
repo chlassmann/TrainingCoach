@@ -666,7 +666,7 @@ var AgentsCore = (function () {
         if (!errs.length) { verdict = { verdict: String(call.parsed.verdict), consequence_de: String(call.parsed.consequence_de).slice(0, 140) }; llmOk = true; }
       }
     } catch { /* fallback below */ }
-    var summary = (verdict.verdict === 'ok' ? 'OK: ' : verdict.verdict === 'warn' ? 'Hinweis: ' : '') + verdict.consequence_de;
+    var summary = (verdict.verdict === 'ok' ? 'OK: ' : verdict.verdict === 'warn' ? 'Warnung: ' : 'Hinweis: ') + verdict.consequence_de;
     var row = proposalRow(job, { kind: 'session_assess', payload: { sessionId: sessionId, diff: diff, verdict: verdict }, validation: { review: { state: 'done' }, llm: llmOk }, summary_de: summary }, env.nowIso());
     env.appendProposal(row);
     return { ok: true, resultRef: row.Proposal_ID, proposalId: row.Proposal_ID, llm: llmOk };

@@ -30,6 +30,21 @@ test('enqueue rejects an unknown type or a missing Op_ID; types equal the TAB-17
   assert.deepStrictEqual(JobsCore.TYPES, tabs.find((/** @type {any} */ t) => t.tab === 'Jobs').columns.find((/** @type {any} */ c) => c.name === 'Type').enum);
 });
 
+test('WP4 session_assess: ten jobs per session is a hard server-side cap; idempotent replay and other sessions still work', () => {
+  /** @type {any[]} */ const jobs = [];
+  for (let i = 0; i < 10; i++) {
+    const made = /** @type {any} */ (JobsCore.enqueue(jobs, { type: 'session_assess', params: { sessionId: 'SES1', diff: 'Tausch ' + i }, opId: 'sa' + i, nowIso: '2026-11-11T09:00:00Z', jobId: 'SA' + i }));
+    assert.strictEqual(made.created, true, JSON.stringify(made));
+    jobs.push(made.job);
+  }
+  const blocked = /** @type {any} */ (JobsCore.enqueue(jobs, { type: 'session_assess', params: { sessionId: 'SES1', diff: 'Tausch 11' }, opId: 'sa10', nowIso: '2026-11-11T09:00:00Z', jobId: 'SA10' }));
+  assert.ok(blocked.error.includes('10'));
+  const replay = /** @type {any} */ (JobsCore.enqueue(jobs, { type: 'session_assess', params: { sessionId: 'SES1', diff: 'Tausch 0' }, opId: 'sa0', nowIso: '2026-11-11T09:00:00Z', jobId: 'SA0' }));
+  assert.strictEqual(replay.created, false);
+  const other = /** @type {any} */ (JobsCore.enqueue(jobs, { type: 'session_assess', params: { sessionId: 'SES2', diff: 'Tausch' }, opId: 'sa-other', nowIso: '2026-11-11T09:00:00Z', jobId: 'SA_OTHER' }));
+  assert.strictEqual(other.created, true);
+});
+
 test('claim: leases a queued job; a running job with a live lease is not picked twice', () => {
   const j = enq('J1', 'op1').job;
   const c1 = /** @type {any} */ (JobsCore.claim([j], T0)).job;

@@ -54,6 +54,7 @@ var TcRunner = (function () {
   var DEFAULT_REPS = 10;
   var DEFAULT_PLATE_STEP = 2.5;
   var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
+  var AssessBuffer = /** @type {any} */ (globalThis).TcAssessBuffer || (typeof require === 'function' ? require('./assess_buffer.js') : null);
 
   /** @param {any} t @returns {string} */
   function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return /** @type {Record<string,string>} */ ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
@@ -1912,43 +1913,68 @@ var TcRunner = (function () {
       } });
       if (typeof ctx.call === 'function') Promise.resolve(P.load(ctx)).then(function () { if ((ui.sheet === 'add' || ui.sheet === 'swap') && root.querySelector('#tcr-picker') === el) h.refresh(); }, function () { /* offline: free text stays */ });
     }
-  /**
-   * Agent assessment of a session edit (swap/add/delete), debounced: one session_assess job per quiet period;
-   * the verdict arrives as the job's proposal summary and is shown under the header.
-   * @param {string} diff short German description of the change
-   */
   /** @type {any} */ var assessTimer = null;
-  /** @param {string} diff */
-  function noteEdit(diff) {
-    if (!st || !st.sessionId || typeof ctx.call !== 'function') return;
+  var assessSeq = 0;
+  var assessBuffer = AssessBuffer ? AssessBuffer.create({ now: function () { return Date.now(); } }) : null;
+  /** @param {number} dueAt @param {string} sessionId */
+  function scheduleAssess(dueAt, sessionId) {
     if (assessTimer) clearTimeout(assessTimer);
-    assessTimer = setTimeout(function () { assessTimer = null; runAssess(String(diff || '').slice(0, 300)); }, 2500);
+    assessTimer = setTimeout(function () {
+      assessTimer = null;
+      if (!st || st.closed || String(st.sessionId) !== sessionId || !assessBuffer) return;
+      var item = assessBuffer.flush(sessionId);
+      if (item) { runAssess(item.diff, item.callNumber); return; }
+      var snap = assessBuffer.snapshot();
+      if (snap.pending > 0) scheduleAssess(snap.lastAt + AssessBuffer.WINDOW_MS, sessionId);
+    }, Math.max(0, dueAt - Date.now()));
+    if (assessTimer && typeof assessTimer.unref === 'function') assessTimer.unref();
   }
   /** @param {string} diff */
-  function runAssess(diff) {
-    if (!st || !st.sessionId) return;
-    var opId = 'OP_sas-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+  function noteEdit(diff) {
+    if (!st || st.closed || !st.sessionId || typeof ctx.call !== 'function' || !assessBuffer) return;
+    var sessionId = String(st.sessionId);
+    var added = assessBuffer.add(sessionId, diff);
+    if (!added.accepted) {
+      if (added.reason === 'budget') { assessSeq++; ui.assess = { busy: false, text: fallbackAssess(diff), verdict: 'info' }; }
+      return;
+    }
+    scheduleAssess(added.dueAt, sessionId);
+  }
+  /** @param {string} diff @param {number} callNumber */
+  function runAssess(diff, callNumber) {
+    if (!st || st.closed || !st.sessionId || typeof ctx.call !== 'function') return;
+    var sessionId = String(st.sessionId), seq = ++assessSeq;
+    var opId = 'OP_sas-' + Date.now().toString(36) + '-' + Number(callNumber || 1).toString(36) + Math.floor(Math.random() * 1e6).toString(36);
     ui.assess = { busy: true, text: 'Bewertung läuft …', verdict: '' };
     render();
-    Promise.resolve(ctx.call('api_enqueueJob', 'session_assess', { sessionId: String(st.sessionId), diff: diff }, opId)).then(function (/** @type {any} */ env) {
-      if (!env || !env.ok || !env.data || !env.data.jobId) { ui.assess = { busy: false, text: fallbackAssess(diff), verdict: 'info' }; render(); return; }
-      var jobId = String(env.data.jobId);
-      try { Promise.resolve(ctx.call('api_processJobs')).catch(function () { /* time trigger is the safety net */ }); } catch { /* ditto */ }
-      var tries = 0;
-      (function poll() {
-        if (!ui.assess || !ui.assess.busy) return;
-        if (tries++ >= 10) { ui.assess = { busy: false, text: fallbackAssess(diff), verdict: 'info' }; render(); return; }
-        setTimeout(function () {
-          Promise.resolve(ctx.call('api_getJob', jobId)).then(function (/** @type {any} */ r) {
-            var job = r && r.ok && r.data && r.data.job;
-            if (!job) { poll(); return; }
-            if (job.status === 'done') { var sum = job.proposal && job.proposal.summary ? String(job.proposal.summary) : ''; ui.assess = { busy: false, text: sum || fallbackAssess(diff), verdict: '' }; render(); return; }
-            if (job.status === 'failed') { ui.assess = { busy: false, text: fallbackAssess(diff), verdict: 'info' }; render(); return; }
-            poll();
-          }, function () { poll(); });
-        }, 3000);
-      })();
-    }, function () { ui.assess = { busy: false, text: fallbackAssess(diff), verdict: 'info' }; render(); });
+    var active = function () { return seq === assessSeq && !!st && !st.closed && String(st.sessionId) === sessionId && !!ui.assess && ui.assess.busy; };
+    var fallback = function () { if (!active()) return; ui.assess = { busy: false, text: fallbackAssess(diff), verdict: 'info' }; render(); };
+    try {
+      Promise.resolve(ctx.call('api_enqueueJob', 'session_assess', { sessionId: sessionId, diff: diff }, opId)).then(function (/** @type {any} */ env) {
+        if (!active()) return;
+        if (!env || !env.ok || !env.data || !env.data.jobId) { fallback(); return; }
+        var jobId = String(env.data.jobId);
+        try { Promise.resolve(ctx.call('api_processJobs')).catch(function () { /* time trigger is the safety net */ }); } catch { /* ditto */ }
+        var tries = 0;
+        (function poll() {
+          if (!active()) return;
+          if (tries++ >= 10) { fallback(); return; }
+          setTimeout(function () {
+            if (!active()) return;
+            try {
+              Promise.resolve(ctx.call('api_getJob', jobId)).then(function (/** @type {any} */ r) {
+                if (!active()) return;
+                var job = r && r.ok && r.data && r.data.job;
+                if (!job) { poll(); return; }
+                if (job.status === 'done') { var sum = job.proposal && job.proposal.summary ? String(job.proposal.summary) : ''; ui.assess = { busy: false, text: sum || fallbackAssess(diff), verdict: '' }; render(); return; }
+                if (job.status === 'failed') { fallback(); return; }
+                poll();
+              }, function () { if (active()) poll(); });
+            } catch { fallback(); }
+          }, 3000);
+        })();
+      }, fallback);
+    } catch { fallback(); }
   }
     /** Loads the week volume when the Woche sheet opens (seq-guarded) via api_weekVolume. */
     function loadWeekVol() {
@@ -2087,8 +2113,8 @@ var TcRunner = (function () {
       if (act === 'lcwhy') { loadCheckWhy(st, i, d); return; } // E-6 (D154) "Warum?": LLM explanation, fallback = rule reason_de
       if ((act === 'skipset' || act === 'skipex') && Date.now() - lastSkipAt < 500) return; // double tap guard
       if (act === 'skipset' || act === 'skipex') lastSkipAt = Date.now();
-      if (act === 'skipset') { var r2 = skipRow(st, i, d); if (r2.ok) sync(r2.openFinish); return; }
-      if (act === 'skipex') { var r3 = skipExercise(st, i, d); if (r3.ok) sync(r3.openFinish); return; }
+      if (act === 'skipset') { var r2 = skipRow(st, i, d); if (r2.ok) { noteEdit('Satz übersprungen: ' + (ex ? ex.name : '')); sync(r2.openFinish); } return; }
+      if (act === 'skipex') { var r3 = skipExercise(st, i, d); if (r3.ok) { noteEdit('Übung übersprungen: ' + (ex ? ex.name : '')); sync(r3.openFinish); } return; }
       if (act === 'swapex') { ui.sheet = 'swap'; ui.swap = { i: i, part: Number(t.dataset.part) || 0 }; ui.swapReason = 'other'; render(); return; }
       if (act === 'swapreason') { ui.swapReason = ['availability', 'preference', 'other'].indexOf(String(t.dataset.v)) >= 0 ? String(t.dataset.v) : 'other'; render(); return; }
       if (act === 'ssopen') { ui.sheet = 'ssmerge'; ui.ssFrom = i; render(); return; }
@@ -2097,7 +2123,7 @@ var TcRunner = (function () {
       if (act === 'delrow') {
         var delNo = Number(t.dataset.no), drow = st.exercises[i] && st.exercises[i].rows.filter(function (r) { return r.no === delNo; })[0];
         if (!drow) return;
-        if (drow.status === 'pending') { var r5 = deleteRow(st, i, delNo, d); if (r5.ok) sync(r5.openFinish); return; } // nothing saved yet: no confirm needed
+        if (drow.status === 'pending') { var r5 = deleteRow(st, i, delNo, d); if (r5.ok) { noteEdit('Satz entfernt: ' + (ex ? ex.name : '') + ' Satz ' + delNo); sync(r5.openFinish); } return; } // nothing saved yet: no confirm needed
         ui.sheet = 'delrow'; ui.del = { i: i, no: delNo }; render(); return;
       }
       if (act === 'delyes') { var dd = ui.del; ui.sheet = ''; ui.del = null; if (dd) { var r6 = deleteRow(st, dd.i, dd.no, d); if (r6.ok) noteEdit('Satz entfernt: ' + (st.exercises[dd.i] ? st.exercises[dd.i].name : '') + ' Satz ' + dd.no); sync(r6.ok && r6.openFinish); } else render(); return; }
@@ -2107,7 +2133,7 @@ var TcRunner = (function () {
         var rpt = ex.parts[Number(t.dataset.part)];
         rc.rir = stepRir(rc.rir, Number(t.dataset.d), (rpt && rpt.targetRir) || ex.targetRir || null); save(); render(); return;
       }
-      if (act === 'addset') { if (addRow(st, i, t.dataset.part === undefined ? undefined : Number(t.dataset.part))) { save(); render(); } return; }
+      if (act === 'addset') { if (addRow(st, i, t.dataset.part === undefined ? undefined : Number(t.dataset.part))) { save(); noteEdit('Satz hinzugefügt: ' + (ex ? ex.name : '')); render(); } return; }
       if (act === 'edit') { if (startEdit(st, i, Number(t.dataset.no))) { save(); render(); } return; }
       if (act === 'canceledit') { cancelEdit(st, i, Number(t.dataset.no)); save(); render(); return; }
       if (act === 'exup' || act === 'exdown') { if (moveExercise(st, i, act === 'exup' ? -1 : 1)) { save(); render(); } return; }
