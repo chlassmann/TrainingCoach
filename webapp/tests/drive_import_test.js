@@ -190,7 +190,7 @@ test('api_healthSyncDays (vm, stubs): validates the day list, filters to the sel
     ApiJobs_todayIso_: () => '2026-12-15',
     Api_batchWriteImpl_: (/** @type {any[]} */ ops) => { batch.push(...ops); return { data: { results: ops.map((/** @type {any} */ o) => ({ opId: o.opId, status: 'ok' })) } }; },
     Api_log_: () => {},
-    guard: (/** @type {Function} */ fn) => { const r = fn(); return r.err ? { ok: false, data: null, err: r.err } : { ok: true, data: r.data, err: null }; },
+    Api_guardCall_: (/** @type {Function} */ fn) => { const r = fn(); return r.err ? { ok: false, data: null, err: r.err } : { ok: true, data: r.data, err: null }; },
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_drive_import.gs'), 'utf8'), ctx);
   const run = vm.runInContext('api_healthSyncDays', ctx);

@@ -333,7 +333,7 @@ test('Api_proposals.gs: guarded public endpoint, validates input, one lock, Prop
   const fs = require('fs'), path = require('path');
   const src = fs.readFileSync(path.join(__dirname, '../server/Api_proposals.gs'), 'utf8');
   const pub = src.slice(src.indexOf('function api_decideProposal'));
-  assert.ok(/guard\(function/.test(pub) && /VALIDATION/.test(pub) && /ApiProp_decide_\(/.test(pub));
+  assert.ok(/Api_guardCall_\(function/.test(pub) && /VALIDATION/.test(pub) && /ApiProp_decide_\(/.test(pub));
   const dec = src.slice(src.indexOf('function ApiProp_decide_'), src.indexOf('function api_decideProposal'));
   assert.strictEqual((dec.match(/ApiJobs_withLock_\(/g) || []).length, 1, 'exactly one lock section (locks are not reentrant)');
   assert.ok(dec.indexOf("ApiJobs_writeRow_(ss, 'Proposals'") > dec.indexOf('ApiProp_upsert_(') && dec.indexOf("ApiJobs_writeRow_(ss, 'Proposals'") > dec.indexOf("ApiJobs_appendRow_(ss, 'ChangeLog'"), 'status last');

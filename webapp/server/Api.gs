@@ -30,7 +30,7 @@ function include_(name) {
 
 /** @param {string} sessionDate ISO yyyy-mm-dd @param {{buildId:string, schemaV:number}} clientVersion */
 function api_bootstrap(sessionDate, clientVersion) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(sessionDate))) return { err: { code: 'VALIDATION', msg: 'Datum muss JJJJ-MM-TT sein.' } };
     var learningKey = typeof ApiLearning_cacheKey_ === 'function' ? ApiLearning_cacheKey_(Api_ss_()) : 'off';
@@ -50,12 +50,12 @@ function api_bootstrap(sessionDate, clientVersion) {
 
 /** @param {Array<{opId:string,type:string,payload:object,createdAt?:string,baseRev?:number}>} ops max 20 @param {{buildId:string, schemaV:number}=} clientVersion optional; too old -> CLIENT_STALE, nothing is written */
 function api_batchWrite(ops, clientVersion) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     return Api_batchWriteImpl_(ops, clientVersion);
   }, 'batchWrite');
 }
 
-/** Batch-write core, used by api_batchWrite (owner session via guard). */
+/** Batch-write core, used by api_batchWrite (owner session via Api_guardCall_). */
 function Api_batchWriteImpl_(ops, clientVersion) {
     if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
     if (!Array.isArray(ops) || ops.length === 0) return { err: { code: 'VALIDATION', msg: 'Keine Operationen übergeben.' } };
@@ -121,10 +121,10 @@ function Api_batchWriteImpl_(ops, clientVersion) {
     return out;
 }
 
-// ---------- guard / envelope ----------
+// ---------- Api_guardCall_ / envelope ----------
 
 /** Wraps a handler thunk returning {data}|{err:{code,msg?},retryable?}. Owner check, timing, AppLog, never throws. */
-function guard(fn, name) {
+function Api_guardCall_(fn, name) {
   return Api_logBatch_(function () { return Api_guard_(fn, name); });
 }
 
@@ -277,7 +277,7 @@ function Api_columnTail_(sh, header, colName, maxRows) {
 }
 /**
  * Strict Config read (MIG part 2/4): reads the Config tab (Key, Value) like ApiJobs_configValue_, but a MISSING key is an error,
- * never a default. Throws an Error with e.code = "CONFIG_MISSING", e.key = key and a German message; guard() passes the code through.
+ * never a default. Throws an Error with e.code = "CONFIG_MISSING", e.key = key and a German message; Api_guardCall_() passes the code through.
  * @param {any} ss @param {string} key @returns {string} the trimmed raw value
  */
 function Api_configRequired_(ss, key) {

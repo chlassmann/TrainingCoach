@@ -1,4 +1,4 @@
-// E-8b Apps Script adapter: model discovery + provider keys + ModelRouting editor (client-callable, owner-only via guard).
+// E-8b Apps Script adapter: model discovery + provider keys + ModelRouting editor (client-callable, owner-only via Api_guardCall_).
 // Secrets stay in Script Properties (<PROVIDER>_KEY / <PROVIDER>_BASE_URL); this API never returns a key, only names/ids.
 // Shares the Apps Script global scope with Api.gs / Api_llm.gs / Api_jobs.gs / Api_settings.gs. All helpers start with ApiLlmR_.
 
@@ -58,7 +58,7 @@ function ApiLlmR_fetchModels_(provider) {
 
 /** FN: live model ids of one provider ('litellm' = the proxy incl. every API it fronts, 'gemini' = direct, or any custom <NAME>_KEY). Cached 10 min; refresh=TRUE bypasses. Models only — never keys. */
 function api_listModels(provider, refresh) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     var pp = ApiLlmR_providerProps_(provider);
     if (!pp) return { err: { code: 'VALIDATION', msg: 'Anbietername ungültig (a-z, 0-9, _, max 16 Zeichen).' } };
     var cache = CacheService.getScriptCache();
@@ -77,7 +77,7 @@ function api_listModels(provider, refresh) {
 
 /** FN: which providers have a key/base URL configured (names and base URLs only, never key values). */
 function api_listProviders() {
-  return guard(function () {
+  return Api_guardCall_(function () {
     var props = PropertiesService.getScriptProperties().getProperties();
     /** @type {Record<string, boolean>} */ var names = {};
     Object.keys(props).forEach(function (k) { var m = /^(.+)_KEY$/.exec(k); if (m && props[k]) names[m[1].toLowerCase()] = true; });
@@ -91,7 +91,7 @@ function api_listProviders() {
 
 /** FN: bind/rotate/remove one API key (+ optional base URL) as Script Property <NAME>_KEY / <NAME>_BASE_URL. Empty key removes it. The key itself is never logged or returned. */
 function api_setProviderConfig(provider, key, baseUrl) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     var pp = ApiLlmR_providerProps_(provider);
     if (!pp) return { err: { code: 'VALIDATION', msg: 'Anbietername ungültig (a-z, 0-9, _, max 16 Zeichen).' } };
     var k = String(key || '').trim(), b = String(baseUrl || '').trim();
@@ -108,7 +108,7 @@ function api_setProviderConfig(provider, key, baseUrl) {
 
 /** FN: current ModelRouting grouped by Task_Key (client view; the tab has no secrets). */
 function api_getRouting() {
-  return guard(function () {
+  return Api_guardCall_(function () {
     var ss = Api_ss_();
     var t = Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS);
     var rows = Rules.tableObjects(t);
@@ -135,7 +135,7 @@ function api_getRouting() {
  * Aliases must exist in ModelRouting already OR in the live model list (best effort). At least one active row with both prices (D29). opId = idempotency key.
  */
 function api_saveRouting(opId, task, rows) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     task = String(task || '').trim();
     var lock = LockService.getScriptLock();

@@ -108,7 +108,7 @@ function ApiProp_decide_(proposalId, decision, baseRev) {
 
 /** FN-13: decision accept|decline|defer; baseRev = the Rev the client saw in api_listProposals (stale -> STALE_REV, nothing written). opId = client idempotency key (8-64 chars), logged only. */
 function api_decideProposal(opId, proposalId, decision, baseRev) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(String(proposalId || ''))) return { err: { code: 'VALIDATION', msg: 'Vorschlags-ID ungültig.' } };
     if (['accept', 'decline', 'defer'].indexOf(String(decision)) < 0) return { err: { code: 'VALIDATION', msg: 'Entscheidung ungültig.' } };
@@ -124,7 +124,7 @@ function api_decideProposal(opId, proposalId, decision, baseRev) {
  * Response data: {options:[{id, name}]} sorted by name. Read-only, no lock.
  */
 function api_exerciseOptions() {
-  return guard(function () {
+  return Api_guardCall_(function () {
     var ss = Api_ss_();
     var sh = ss.getSheetByName('Exercises');
     var rows = sh ? ApiJobs_readTable_(sh, Math.max(sh.getLastRow(), 1)).rows : [];
@@ -144,7 +144,7 @@ function api_exerciseOptions() {
  * Response data: {ok, exerciseId, aliased}.
  */
 function api_createExercise(opId, name, muscle, aliasFor, muscleRoles, aliasName) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     var nm = ApiCore.safeText(String(name || '').trim(), 64);
     if (!nm) return { err: { code: 'VALIDATION', msg: 'Name der Übung fehlt.' } };
@@ -223,7 +223,7 @@ function api_createExercise(opId, name, muscle, aliasFor, muscleRoles, aliasName
  * Response data: {ok, exerciseId, candidateId, rev}.
  */
 function api_assignExercise(opId, exerciseId, candidateId) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(String(exerciseId || ''))) return { err: { code: 'VALIDATION', msg: 'Übungs-ID ungültig.' } }; // P21: kein führendes Formelzeichen; plan-seitige IDs dürfen Umlaute tragen (EX_...körper)
     if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(String(candidateId || ''))) return { err: { code: 'VALIDATION', msg: 'Kandidaten-ID ungültig.' } };
@@ -293,7 +293,7 @@ function ApiProp_aliasRow_(aliases, aliasNorm, candidateId, nowIso) {
  * opId = client idempotency key, logged only. Response data: {ok, typedName, candidateId, aliasNorm, created}.
  */
 function api_aliasExercise(opId, typedName, candidateId) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     var tn = ApiProp_typedName_(typedName);
     if (tn.err) return { err: tn.err };

@@ -1,6 +1,6 @@
 // E-9 shared devices (D137/D138/D142): link a catalogue device to a gym (api_linkDevice) and confirm/switch the load
 // sharing per link (api_setLoadShare). I/O ONLY: all rules are DevicesCore (devices_core.js -> dist/DevicesCore.gs).
-// Reuses Api.gs (guard, Api_ss_, Api_sheet_, Api_readTail_, Api_log_, Api_bumpVersion_) and Api_jobs.gs
+// Reuses Api.gs (Api_guardCall_, Api_ss_, Api_sheet_, Api_readTail_, Api_log_, Api_bumpVersion_) and Api_jobs.gs
 // (ApiJobs_withLock_, ApiJobs_readTable_, ApiJobs_appendRow_, ApiJobs_cell_).
 // All helpers start with ApiDev_ (one shared Apps Script global scope).
 //
@@ -73,7 +73,7 @@ function ApiDev_ctx_(ss) {
  * @param {string} gymId @param {string} equipmentId @param {string} present yes|no|unknown
  */
 function api_linkDevice(gymId, equipmentId, present) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     gymId = String(gymId || ''); equipmentId = String(equipmentId || ''); present = String(present || '');
     var chgId = DevicesCore.changeId('link', gymId, equipmentId, present);
     var out = ApiJobs_withLock_(function () {
@@ -103,7 +103,7 @@ function api_linkDevice(gymId, equipmentId, present) {
  * @param {string} gymId @param {string[]} equipmentIds
  */
 function api_linkDevices(gymId, equipmentIds) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     gymId = String(gymId || '');
     var ids = Array.isArray(equipmentIds) ? equipmentIds.map(function (e) { return String(e || ''); }) : [];
     if (!DevicesCore.idOk(gymId)) return { err: { code: 'VALIDATION', msg: 'Gym_ID fehlt oder ist ungültig.' } };
@@ -146,7 +146,7 @@ function api_linkDevices(gymId, equipmentIds) {
  * @param {string} gymId @param {string} equipmentId @param {string} share own|shared
  */
 function api_setLoadShare(gymId, equipmentId, share) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     gymId = String(gymId || ''); equipmentId = String(equipmentId || ''); share = String(share || '');
     var chgId = DevicesCore.changeId('share', gymId, equipmentId, share);
     var out = ApiJobs_withLock_(function () {
@@ -193,7 +193,7 @@ function ApiDev_gymViews_(ss) {
  * vorhanden?" checklist needs the other gyms' rows too). @param {string} gymId
  */
 function api_listGymDevices(gymId) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     gymId = String(gymId || '').trim();
     if (gymId && !DevicesCore.idOk(gymId)) return { err: { code: 'VALIDATION', msg: 'Gym_ID ist ungültig.' } };
     var ss = Api_ss_();
@@ -211,7 +211,7 @@ function api_listGymDevices(gymId) {
  * (never written), but still length-capped / formula-leading-char-refused like any free text. @param {string} q @param {string} manufacturer
  */
 function api_catalogSearch(q, manufacturer) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     q = String(q || '').trim().slice(0, 100);
     manufacturer = String(manufacturer || '').trim().slice(0, 40);
     if (q && /^[=+\-@]/.test(q)) return { err: { code: 'VALIDATION', msg: 'Suchbegriff beginnt mit einem ungültigen Zeichen.' } };
@@ -251,7 +251,7 @@ function ApiDev_lastRow_(r) {
  * (spec step 4 sanity check). @param {string} gymId
  */
 function api_deviceContext(gymId) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     gymId = String(gymId || '').trim();
     if (!DevicesCore.idOk(gymId)) return { err: { code: 'VALIDATION', msg: 'Gym_ID fehlt oder ist ungültig.' } };
     var ss = Api_ss_();

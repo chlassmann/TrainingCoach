@@ -21,7 +21,7 @@ var API_SHOT_FOLDER_NAME = 'screens';
  * Response data: {jobId, created}.
  */
 function api_uploadScreenshot(opId, payload, clientVersion) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
     if (!ShotCore.validJobId(opId)) return { err: { code: 'VALIDATION', msg: 'Job-ID ungültig.' } };
     var v = ShotCore.validateSubmit(payload);

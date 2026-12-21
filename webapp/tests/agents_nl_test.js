@@ -310,7 +310,7 @@ test('Api_nl.gs: compiles; public surface is api_nlInput + ApiNl_ helpers only; 
   assert.ok(src.includes('ApiJobs_appendRow_'), 'appends via ApiJobs_appendRow_ (safeText on every cell)');
   assert.ok(src.includes('ApiJobs_appendProposalOnce_'), 'proposal via the once-only append');
   assert.ok(src.includes('NlCore.safeText') || src.includes('ApiCore.safeText'), 'safeText referenced');
-  assert.ok(/guard\(function/.test(src.slice(src.indexOf('function api_nlInput'))), 'public endpoint guarded');
+  assert.ok(/Api_guardCall_\(function/.test(src.slice(src.indexOf('function api_nlInput'))), 'public endpoint guarded');
   assert.ok(!/agents_core|AgentsCore/.test(src), 'agents_core.js stays untouched: the call is encapsulated here');
 });
 

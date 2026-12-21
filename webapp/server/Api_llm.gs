@@ -45,7 +45,7 @@ function ApiLlm_writeDebug_(evt) {
 }
 
 function api_llmDebug() {
-  return guard(function () {
+  return Api_guardCall_(function () {
     var ss = Api_ss_();
     if (!ApiLlm_debugEnabled_(ss)) return { data: { enabled: false, entries: [] } };
     var sh = ss.getSheetByName('AppLog');
@@ -246,7 +246,7 @@ var API_LC_WHY_MAX_TOTAL_MS = 6000; // sync budget 6 s (spec E-6; the client giv
  * @param {string} opId @param {any} payload
  */
 function api_loadCheckWhy(opId, payload) {
-  return guard(function () {
+  return Api_guardCall_(function () {
     if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     opId = String(opId);
     var ss = Api_ss_();

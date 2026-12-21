@@ -35,7 +35,7 @@ function ExportLegacy_keywords_(exportsFolder) {
 
 /** Editor entry: writes exports/app_export_<today>.csv from the live Sets rows. Returns {file, rows, warnings}. A second run the same day writes app_export_<date>_2.csv, never overwrites. */
 function export_legacy_csv() {
-  return guard(function () {
+  return Api_guardCall_(function () {
     var ss = Api_ss_();
     var tz = ss.getSpreadsheetTimeZone();
     var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };

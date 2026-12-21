@@ -208,9 +208,9 @@ test('Api_ss_ opens the spreadsheet once per execution', () => {
   assert.strictEqual(h.openCount(), 1);
 });
 
-test('guard buffers two AppLog rows into one locked write at request end', () => {
+test('Api_guardCall_ buffers two AppLog rows into one locked write at request end', () => {
   const h = harness();
-  const env = h.run(`guard(function () {
+  const env = h.run(`Api_guardCall_(function () {
     Api_log_('INFO', 'runtimeTest', 'first', {});
     Api_log_('WARN', 'runtimeTest', 'second', {});
     if (Api_ss_().getSheetByName('AppLog').getLastRow() !== 1) throw new Error('log written before flush');

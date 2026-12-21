@@ -1,6 +1,6 @@
 // MIG-42 Apps Script adapter of the evidence review (research_run, D21) and the AG-08 log intake. I/O ONLY: all logic is ResearchCore / LogparseCore
 // (research_core.js / logparse_core.js -> dist/ResearchCore.gs / LogparseCore.gs). Shares the Apps Script global scope with Api.gs / Api_jobs.gs / Api_llm.gs.
-// All helpers start with ApiResearch_. Only api_* functions with a guard() are client-callable; everything with arguments ends in `_`.
+// All helpers start with ApiResearch_. Only api_* functions with a Api_guardCall_() are client-callable; everything with arguments ends in `_`.
 // Config keys read: llm_budget_eur, llm_warn_pct (via ApiLlm_config_), research_mailto (optional Crossref/PubMed contact; NEVER defaulted: personal data).
 // Writes: EvidenceLog (append, once per Evidence_ID), Cycle Last_Evidence_Review (final step only), Principles + ChangeLog + Proposals (accept path, one lock).
 var API_RESEARCH_WINDOW_ROWS = 500;
