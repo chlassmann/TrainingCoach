@@ -409,23 +409,25 @@ test('P21: id-like fields never start with a formula character (CSV/Excel export
   for (const s of ['=1+1', '+1', '-2', '@x', '	=1', ' =1', 'Bank', '', null]) assert.strictEqual(SC.safeText(s, 200), ApiCore.safeText(s, 200), String(s));
 });
 
-test('safeText: one shared guard (screens_core and nl_core have no copy of the formula regex), Api_log_ guards every free-text cell', () => {
+test('safeText: one shared guard and structured Cloud Logging without sheet access', () => {
   const fs = require('fs'), path = require('path'), vm = require('vm');
   assert.ok(!fs.readFileSync(path.join(__dirname, '../server/screens_core.js'), 'utf8').includes('[=+' + String.fromCharCode(92) + '-@'), 'screens_core must reuse ApiCore.safeText, not copy the regex');
   assert.ok(!fs.readFileSync(path.join(__dirname, '../server/nl_core.js'), 'utf8').includes('[=+' + String.fromCharCode(92) + '-@'), 'nl_core must reuse ApiCore.safeText, not copy the regex');
   const NL = require('../server/nl_core.js');
   for (const s of ['=1+1', '+1', '-2', '@x', '\t=1', ' =1', 'Bank', '', null]) assert.strictEqual(NL.safeText(s, 200), ApiCore.safeText(s, 200), String(s));
   assert.strictEqual(NL.safeText('=x'), ApiCore.safeText('=x', 200), 'default cap stays CAP_TEXT=200 like the old local copy');
-  const sandbox = { Date, String, Math, JSON, ApiCore, SCHEMA_V: 1, BUILD_ID: 'b', LockService: { getScriptLock: () => ({ hasLock: () => false, tryLock: () => true, releaseLock() {} }) } };
+  /** @type {any[]} */ const entries = [];
+  const capture = (/** @type {any} */ entry) => entries.push(entry);
+  const sandbox = { Date, String, Math, JSON, ApiCore, SCHEMA_V: 1, BUILD_ID: 'b', console: { log: capture, info: capture, warn: capture, error: capture } };
   const c = vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api.gs'), 'utf8'), c, { filename: 'Api.gs' });
-  /** @type {any[]} */ const got = [];
-  Object.assign(c, { Api_ss_: () => ({ getSheetByName: () => ({}) }), Api_append_: (/** @type {any} */ _s, /** @type {any[][]} */ rows) => got.push(rows[0]) });
+  Object.assign(c, { Api_ss_: () => { throw new Error('sheet access'); } });
   c.Api_log_('=EVIL', '+fn', '=HYPERLINK("http://x","y")', {});
-  assert.strictEqual(got.length, 1);
-  const r = got[0];
-  assert.ok(String(r[2]).startsWith("'=") && String(r[4]).startsWith("'+fn") && String(r[5]).startsWith("'=HYPERLINK"), JSON.stringify(r));
-  assert.ok(/^\{/.test(String(r[6])), 'JSON context stays a JSON object string');
+  assert.strictEqual(entries.length, 1);
+  const entry = entries[0];
+  assert.ok(String(entry.level).startsWith("'=") && String(entry.fn).startsWith("'+fn") && String(entry.message).startsWith("'=HYPERLINK"), JSON.stringify(entry));
+  assert.strictEqual(entry.origin, 'server'); assert.strictEqual(entry.appVersion, 'b'); assert.strictEqual(entry.schemaV, 1);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(entry.context)), {});
 });
 
 test('P11 deep link: ApiCore.deepLink whitelists tab/view/period; Index.html + doGet are wired to it', () => {

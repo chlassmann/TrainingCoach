@@ -32,8 +32,8 @@ function harness() {
   vm.runInContext(source, ctx, { filename: 'Api_jobs.gs' });
   ctx.Api_ss_ = () => ({});
   ctx.ApiJobs_withLock_ = (/** @type {Function} */ fn) => fn();
-  ctx.ApiJobs_readJobs_ = () => jobs;
-  ctx.ApiJobs_appendRow_ = (/** @type {any} */ _ss, /** @type {string} */ _tab, /** @type {any} */ row) => { if (appendHook) appendHook(row); appends.push(row); jobs.push(row); };
+  ctx.ApiJobs_readJobs_ = () => jobs.map((/** @type {any} */ row) => Object.assign({}, row));
+  ctx.ApiJobs_appendRows_ = (/** @type {any} */ _ss, /** @type {string} */ _tab, /** @type {any[]} */ rows) => { rows.forEach((/** @type {any} */ row) => { if (appendHook) appendHook(row); appends.push(row); jobs.push(row); }); };
   return { ctx, values, appends,
     setJobs: (/** @type {any[]} */ rows) => { jobs = rows; },
     setAppendHook: (/** @type {((row:any)=>void)|null} */ fn) => { appendHook = fn; },
@@ -100,6 +100,24 @@ test('AG-12 crash after Job append before Seen write neither duplicates the job 
   assert.strictEqual(h.appends.length, 1);
   assert.strictEqual(stored(h).count, 1);
   assert.strictEqual(stored(h).ops.OP_sa0.seen, true);
+});
+
+test('AG-12 batch persists every reservation before one append block and marks all seen afterwards', () => {
+  const h = harness();
+  /** @type {any[]} */ const events = [];
+  h.setBeforeWrite((/** @type {string} */ _key, /** @type {string} */ value) => events.push({ kind: 'property', value: JSON.parse(value) }));
+  h.setAppendHook((/** @type {any} */ row) => events.push({ kind: 'append', row }));
+  const out = h.ctx.ApiJobs_enqueueMany_([
+    { type: 'session_assess', params: { sessionId: 'SES1', diff: 'one' }, opId: 'sa-batch-1' },
+    { type: 'session_assess', params: { sessionId: 'SES1', diff: 'two' }, opId: 'sa-batch-2' }
+  ]);
+  assert.strictEqual(out.results.length, 2); assert.strictEqual(out.results[0].created, true); assert.strictEqual(out.results[1].created, true);
+  assert.strictEqual(h.appends.length, 2);
+  assert.deepStrictEqual(events.map((/** @type {any} */ event) => event.kind), ['property', 'append', 'append', 'property']);
+  assert.strictEqual(events[0].value.count, 2);
+  assert.strictEqual(events[0].value.ops['OP_sa-batch-1'].seen, false); assert.strictEqual(events[0].value.ops['OP_sa-batch-2'].seen, false);
+  assert.strictEqual(events[3].value.ops['OP_sa-batch-1'].seen, true); assert.strictEqual(events[3].value.ops['OP_sa-batch-2'].seen, true);
+  assert.strictEqual(stored(h).count, 2);
 });
 
 test('non-assessment jobs keep the existing enqueue path without an AG-12 property', () => {

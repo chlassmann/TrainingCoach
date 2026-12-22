@@ -12,6 +12,7 @@ var API_DRIVE_IMPORT_OPS_PER_BATCH = 2;
 var API_DRIVE_IMPORT_BUDGET_MS = 180000; // 3 min safety budget well below 6 min Apps Script limit
 var API_DRIVE_IMPORT_RUN_FLAG = 'HEALTHSYNC_RUN_LEASE';
 var API_DRIVE_IMPORT_RUN_LEASE_MS = 360000;
+var API_DRIVE_IMPORT_LOCK_WAIT_MS = typeof API_BACKGROUND_LOCK_WAIT_MS === 'number' ? API_BACKGROUND_LOCK_WAIT_MS : 8000;
 
 function ApiDriveImport_folderId_() {
   var id = String(PropertiesService.getScriptProperties().getProperty(API_DRIVE_IMPORT_PROP) || '').trim();
@@ -66,7 +67,7 @@ function ApiDriveImport_writeOpsChunked_(ops, logName, startMs, budgetMs) {
     }
     var chunk = ops.slice(i, i + batchSize);
     try {
-      var env = Api_batchWriteImpl_(chunk);
+      var env = Api_batchWriteImpl_(chunk, undefined, API_DRIVE_IMPORT_LOCK_WAIT_MS);
       var rs = (env && env.data && env.data.results) || [];
       var failedDetails = [];
       rs.forEach(function (r) {
@@ -96,15 +97,13 @@ function ApiDriveImport_writeOpsChunked_(ops, logName, startMs, budgetMs) {
 }
 
 function ApiDriveImport_run_(daysBack) {
-  return Api_logBatch_(function () {
-    var back = Number(daysBack) > 0 ? Number(daysBack) : API_DRIVE_IMPORT_LOOKBACK_DAYS;
-    var out = ApiDriveImport_runExclusive_({ daysBack: back, runId: 'drive-' + Date.now() });
-    if (out.deferred) {
-      var enq = ApiJobs_enqueue_('health_sync', { daysBack: back, nightly: true }, 'healthsync-nightly-' + ApiJobs_todayIso_(), false);
-      out.jobId = enq.jobId || '';
-    }
-    return out;
-  });
+  var back = Number(daysBack) > 0 ? Number(daysBack) : API_DRIVE_IMPORT_LOOKBACK_DAYS;
+  var out = ApiDriveImport_runExclusive_({ daysBack: back, runId: 'drive-' + Date.now() });
+  if (out.deferred) {
+    var enq = ApiJobs_enqueue_('health_sync', { daysBack: back, nightly: true }, 'healthsync-nightly-' + ApiJobs_todayIso_(), false, undefined, API_DRIVE_IMPORT_LOCK_WAIT_MS);
+    out.jobId = enq.jobId || '';
+  }
+  return out;
 }
 
 /** D194/H6: hard ranges per day key (one table: ShotCore.RANGE) + DriveImportCore.prepareDays; dropped values are logged, never silent. */
@@ -152,7 +151,7 @@ function ApiDriveImport_flagRows_(ss) {
 function ApiDriveImport_parkHeld_(held, existingRows, nowIso) {
   var plan = HealthSyncCore.planAppends(held, existingRows, nowIso);
   var ss = Api_ss_();
-  plan.rows.forEach(function (row) { ApiJobs_appendRow_(ss, 'DataQuality', row); });
+  ApiJobs_appendRows_(ss, 'DataQuality', plan.rows);
   return plan;
 }
 
@@ -203,7 +202,7 @@ function ApiDriveImport_runExclusive_(request) {
   var props = PropertiesService.getScriptProperties();
   var lock = LockService.getScriptLock();
   var owner = String(request.runId || 'health-sync-' + Date.now());
-  if (!lock.tryLock(8000)) return { deferred: true };
+  if (!lock.tryLock(API_DRIVE_IMPORT_LOCK_WAIT_MS)) return { deferred: true };
   var active = null;
   try { active = JSON.parse(String(props.getProperty(API_DRIVE_IMPORT_RUN_FLAG) || '')); } catch { active = null; }
   if (active && Number(active.startedAt) > 0 && Date.now() - Number(active.startedAt) < API_DRIVE_IMPORT_RUN_LEASE_MS) {
@@ -215,7 +214,7 @@ function ApiDriveImport_runExclusive_(request) {
   try {
     return Array.isArray(request.days) ? ApiDriveImport_runDaysImpl_(request.days) : ApiDriveImport_runImpl_(request.daysBack);
   } finally {
-    if (lock.tryLock(8000)) {
+    if (lock.tryLock(API_DRIVE_IMPORT_LOCK_WAIT_MS)) {
       try {
         var current = null;
         try { current = JSON.parse(String(props.getProperty(API_DRIVE_IMPORT_RUN_FLAG) || '')); } catch { current = null; }

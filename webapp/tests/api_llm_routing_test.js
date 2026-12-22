@@ -42,6 +42,9 @@ function fakeSheet(/** @type {string[]} */ header) {
 }
 
 function harness(/** @type {any[]=} */ configRows = []) {
+  /** @type {Record<string, string>} */ const cacheValues = {};
+  /** @type {any[]} */ const logEntries = [];
+  const capture = (/** @type {any} */ entry) => logEntries.push(entry);
   /** @type {Record<string, any>} */ const sheets = {};
   ['ModelRouting', 'ChangeLog', 'Jobs', 'Config', 'AppLog', 'LlmUsage', 'Cycle'].forEach((/** @type {string} */ t) => { sheets[t] = fakeSheet(headerOf(t)); });
   (configRows || []).forEach((/** @type {any} */ r) => sheets.Config.data.push(headerOf('Config').map((/** @type {string} */ h) => r[h] === undefined ? '' : r[h])));
@@ -51,11 +54,18 @@ function harness(/** @type {any[]=} */ configRows = []) {
   const lockState = { held: false, acquisitions: 0, releases: 0 };
   let openCount = 0;
   const sandbox = {
-    console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, isNaN, encodeURIComponent, ApiCore, SettingsCore, LlmCore, ReviewCore,
+    console: { log: capture, info: capture, warn: capture, error: capture }, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, isNaN, encodeURIComponent, ApiCore, SettingsCore, LlmCore, ReviewCore,
     SCHEMA_V: 1, BUILD_ID: 'b', MIN_CLIENT_SCHEMA_V: 1,
     Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => props[k] || null, getProperties: () => props, setProperty: (/** @type {string} */ k, /** @type {string} */ v) => { props[k] = v; }, deleteProperty: (/** @type {string} */ k) => { delete props[k]; } }) },
-    CacheService: { getScriptCache: () => ({ get: () => null, put: () => {}, remove: () => {} }) },
+    CacheService: { getScriptCache: () => ({
+      get: (/** @type {string} */ key) => Object.prototype.hasOwnProperty.call(cacheValues, key) ? cacheValues[key] : null,
+      put: (/** @type {string} */ key, /** @type {string} */ value) => { cacheValues[key] = String(value); },
+      getAll: (/** @type {string[]} */ keys) => Object.fromEntries(keys.filter((/** @type {string} */ key) => Object.prototype.hasOwnProperty.call(cacheValues, key)).map((/** @type {string} */ key) => [key, cacheValues[key]])),
+      putAll: (/** @type {Record<string,string>} */ values) => Object.assign(cacheValues, values),
+      remove: (/** @type {string} */ key) => { delete cacheValues[key]; },
+      removeAll: (/** @type {string[]} */ keys) => keys.forEach((/** @type {string} */ key) => { delete cacheValues[key]; })
+    }) },
     SpreadsheetApp: { openById: () => { openCount++; return ss; }, getActive: () => { openCount++; return ss; } },
     LockService: { getScriptLock: () => ({
       hasLock: () => lockState.held,
@@ -71,7 +81,7 @@ function harness(/** @type {any[]=} */ configRows = []) {
   const apiSs = c.Api_ss_;
   Object.assign(c, { Api_ss_: () => ss, Api_bumpVersion_() {} });
   const run = (/** @type {string} */ code) => vm.runInContext(code, c);
-  return { run, sheets, props, apiSs, openCount: () => openCount, lockState };
+  return { run, sheets, props, apiSs, openCount: () => openCount, lockState, cacheValues, logEntries };
 }
 
 test('api_listProviders: providers from *_KEY script properties, names+baseUrl only, never the key', () => {
@@ -140,36 +150,35 @@ test('api_getRouting: speaking German labels for every routing task incl. AG-06-
   assert.ok(env.data.knownTasks.indexOf('AG-06-pick') >= 0 && env.data.knownTasks.indexOf('AG-06-embed') >= 0 && env.data.knownTasks.indexOf('AG-07') >= 0, 'sub-tasks are known tasks');
 });
 
-test('llm debug: model-list responses are logged raw only when enabled; api_llmDebug returns them only while enabled', () => {
+test('llm debug: raw model-list responses stay in cache and Cloud Logging receives metadata only', () => {
   const off = harness();
   assert.strictEqual(off.run('api_listModels("litellm", true)').ok, true);
-  assert.strictEqual(off.sheets.AppLog.data.length, 1, 'debug off writes no raw response log');
+  assert.strictEqual(off.sheets.AppLog.data.length, 1);
+  assert.strictEqual(off.logEntries.filter((/** @type {any} */ e) => e && e.fn === 'llm_debug').length, 0);
   assert.strictEqual(off.run('api_llmDebug()').data.enabled, false);
 
   const h = harness([{ Key: 'llm_debug', Value: 'TRUE', Type: 'bool', Rev: '1' }]);
   assert.strictEqual(h.run('api_listModels("litellm", true)').ok, true);
-  assert.strictEqual(h.sheets.AppLog.data.length, 2);
-  const header = headerOf('AppLog'), row = h.sheets.AppLog.data[1];
-  assert.strictEqual(row[header.indexOf('Fn')], 'llm_debug');
-  const ctx = JSON.parse(row[header.indexOf('Context_Json')]);
-  assert.strictEqual(ctx.task, 'MODEL_LIST');
-  assert.strictEqual(ctx.status, 200);
-  assert.ok(ctx.body.includes('planner') && ctx.body.includes('reviewer'), 'actual raw body is preserved');
-  assert.ok(!JSON.stringify(ctx).includes('sk-test1234567890'), 'request credentials never enter the debug log');
+  assert.strictEqual(h.sheets.AppLog.data.length, 1); assert.strictEqual(h.sheets.AppLog.writes.length, 0);
   const visible = h.run('api_llmDebug()');
-  assert.strictEqual(visible.data.enabled, true);
-  assert.strictEqual(visible.data.entries.length, 1);
-  assert.strictEqual(visible.data.entries[0].body, ctx.body);
+  assert.strictEqual(visible.data.enabled, true); assert.strictEqual(visible.data.entries.length, 1);
+  const ctx = visible.data.entries[0];
+  assert.strictEqual(ctx.task, 'MODEL_LIST'); assert.strictEqual(ctx.status, 200);
+  assert.ok(ctx.body.includes('planner') && ctx.body.includes('reviewer'));
+  assert.ok(!JSON.stringify(h.cacheValues).includes('sk-test1234567890'));
+  const cloud = h.logEntries.filter((/** @type {any} */ e) => e && e.fn === 'llm_debug');
+  assert.strictEqual(cloud.length, 1);
+  assert.ok(!('body' in cloud[0].context) && !('errorMessage' in cloud[0].context));
+  assert.ok(!JSON.stringify(cloud).includes('reviewer') && !JSON.stringify(cloud).includes('sk-test1234567890'));
 
   const cfgHeader = headerOf('Config'), ki = cfgHeader.indexOf('Key'), vi = cfgHeader.indexOf('Value');
   const cfgRow = h.sheets.Config.data.find((/** @type {any[]} */ r) => r[ki] === 'llm_debug');
   cfgRow[vi] = 'FALSE';
   const hidden = h.run('api_llmDebug()');
-  assert.strictEqual(hidden.data.enabled, false);
-  assert.strictEqual(hidden.data.entries.length, 0, 'switching debug off hides previously stored raw responses');
+  assert.strictEqual(hidden.data.enabled, false); assert.strictEqual(hidden.data.entries.length, 0);
 });
 
-test('llm debug: ApiLlm_run_ captures the actual completion body and prompt/key stay out of the log', () => {
+test('llm debug: completion bodies and prompts never reach Cloud Logging; long cache entries are bounded', () => {
   const h = harness([{ Key: 'llm_debug', Value: 'TRUE', Type: 'bool', Rev: '1' }]);
   const call = (/** @type {boolean} */ debug) => h.run(`ApiLlm_run_(
     { budgetEur: 30, warnPct: 80, debug: ${debug} },
@@ -179,25 +188,26 @@ test('llm debug: ApiLlm_run_ captures the actual completion body and prompt/key 
     function (url, f) { return { status: 200, headers: {}, body: '{"model":"planner","choices":[{"message":{"content":"rohe Antwort"}}],"usage":{}}' }; }
   )`);
   const out = call(true);
-  assert.strictEqual(out.result.ok, true, JSON.stringify(out));
-  assert.strictEqual(out.result.content, 'rohe Antwort');
-  assert.strictEqual(h.sheets.AppLog.data.length, 2);
-  const header = headerOf('AppLog'), row = h.sheets.AppLog.data[1];
-  const ctx = JSON.parse(row[header.indexOf('Context_Json')]);
-  assert.strictEqual(ctx.task, 'AG-02');
-  assert.strictEqual(ctx.opId, 'op-debug-1');
-  assert.ok(ctx.body.includes('rohe Antwort'));
-  assert.ok(!JSON.stringify(ctx).includes('geheimer-prompt'));
-  assert.ok(!JSON.stringify(ctx).includes('sk-test1234567890'));
+  assert.strictEqual(out.result.ok, true, JSON.stringify(out)); assert.strictEqual(out.result.content, 'rohe Antwort');
+  let visible = h.run('api_llmDebug()');
+  assert.strictEqual(visible.data.entries.length, 1);
+  assert.strictEqual(visible.data.entries[0].task, 'AG-02'); assert.strictEqual(visible.data.entries[0].opId, 'op-debug-1');
+  assert.ok(visible.data.entries[0].body.includes('rohe Antwort'));
   assert.strictEqual(call(false).result.ok, true);
-  assert.strictEqual(h.sheets.AppLog.data.length, 2, 'debug off disables raw capture in the central gateway too');
+  assert.strictEqual(h.run('api_llmDebug()').data.entries.length, 1);
 
-  h.run(`ApiLlm_writeDebug_({ task: 'AG-LONG', model: 'm', status: 200, body: '\\n'.repeat(40000) })`);
-  const longRow = h.sheets.AppLog.data[2], serialized = longRow[header.indexOf('Context_Json')];
-  assert.ok(serialized.length <= 45000, 'escaped raw responses still fit the Sheet cell limit');
-  const longCtx = JSON.parse(serialized);
-  assert.strictEqual(longCtx.bodyTruncated, true);
-  assert.strictEqual(longCtx.bodyChars, 40000);
+  h.run(`ApiLlm_writeDebug_({ task: 'AG-LONG', model: 'm', status: 200, body: '\\n'.repeat(40000), errorMessage: 'roher Fehler' })`);
+  visible = h.run('api_llmDebug()');
+  assert.strictEqual(visible.data.entries.length, 2);
+  const longCtx = visible.data.entries[1], serialized = JSON.stringify(longCtx);
+  assert.ok(serialized.length <= 30000);
+  assert.strictEqual(longCtx.bodyTruncated, true); assert.strictEqual(longCtx.bodyChars, 40000);
+  const cloud = h.logEntries.filter((/** @type {any} */ e) => e && e.fn === 'llm_debug');
+  assert.strictEqual(cloud.length, 2);
+  cloud.forEach((/** @type {any} */ entry) => { assert.ok(!('body' in entry.context) && !('errorMessage' in entry.context)); });
+  const serializedCloud = JSON.stringify(cloud);
+  assert.ok(!serializedCloud.includes('rohe Antwort') && !serializedCloud.includes('roher Fehler') && !serializedCloud.includes('geheimer-prompt') && !serializedCloud.includes('sk-test1234567890'));
+  assert.strictEqual(h.sheets.AppLog.writes.length, 0);
 });
 
 test('Api_ss_ opens the spreadsheet once per execution', () => {
@@ -208,23 +218,23 @@ test('Api_ss_ opens the spreadsheet once per execution', () => {
   assert.strictEqual(h.openCount(), 1);
 });
 
-test('Api_guardCall_ buffers two AppLog rows into one locked write at request end', () => {
+test('Api_guardCall_ writes structured Cloud Logging without sheet writes or locks', () => {
   const h = harness();
   const env = h.run(`Api_guardCall_(function () {
     Api_log_('INFO', 'runtimeTest', 'first', {});
     Api_log_('WARN', 'runtimeTest', 'second', {});
-    if (Api_ss_().getSheetByName('AppLog').getLastRow() !== 1) throw new Error('log written before flush');
     return { data: { ok: true } };
   }, 'runtimeTest')`);
   assert.strictEqual(env.ok, true, JSON.stringify(env));
-  assert.strictEqual(h.sheets.AppLog.data.length, 3);
-  assert.strictEqual(h.sheets.AppLog.writes.length, 1);
-  assert.strictEqual(h.sheets.AppLog.writes[0].length, 2);
-  assert.strictEqual(h.lockState.acquisitions, 1);
-  assert.strictEqual(h.lockState.releases, 1);
+  assert.strictEqual(h.sheets.AppLog.data.length, 1); assert.strictEqual(h.sheets.AppLog.writes.length, 0);
+  assert.strictEqual(h.lockState.acquisitions, 0); assert.strictEqual(h.lockState.releases, 0);
+  const entries = h.logEntries.filter((/** @type {any} */ e) => e && e.fn === 'runtimeTest');
+  assert.strictEqual(entries.length, 2);
+  assert.strictEqual(entries[0].origin, 'server'); assert.strictEqual(entries[0].appVersion, 'b'); assert.strictEqual(entries[0].schemaV, 1);
+  assert.ok(entries[0].logId && entries[0].ts && entries[1].level === 'warn');
 });
 
-test('direct AppLog write reuses an existing non-reentrant lock without releasing it', () => {
+test('Cloud Logging inside an existing lock neither acquires nor releases that lock', () => {
   const h = harness();
   h.run(`(function () {
     var lock = LockService.getScriptLock();
@@ -233,41 +243,38 @@ test('direct AppLog write reuses an existing non-reentrant lock without releasin
     if (!lock.hasLock()) throw new Error('logger released the caller lock');
     lock.releaseLock();
   })()`);
-  assert.strictEqual(h.sheets.AppLog.data.length, 2);
-  assert.strictEqual(h.sheets.AppLog.writes.length, 1);
-  assert.strictEqual(h.lockState.acquisitions, 1);
-  assert.strictEqual(h.lockState.releases, 1);
+  assert.strictEqual(h.sheets.AppLog.writes.length, 0);
+  assert.strictEqual(h.lockState.acquisitions, 1); assert.strictEqual(h.lockState.releases, 1);
+  assert.strictEqual(h.logEntries.filter((/** @type {any} */ e) => e && e.fn === 'runtimeTest').length, 1);
 });
 
 test('api_enqueueJob logs the rejected type before validation returns', () => {
   const h = harness();
   const env = h.run(`api_enqueueJob('bad_type', {}, 'op-12345678')`);
-  assert.strictEqual(env.ok, false);
-  assert.strictEqual(env.err.code, 'VALIDATION');
-  const header = headerOf('AppLog');
-  assert.strictEqual(h.sheets.AppLog.data.length, 3);
-  assert.strictEqual(h.sheets.AppLog.data[1][header.indexOf('Fn')], 'enqueueJob');
-  assert.strictEqual(JSON.parse(h.sheets.AppLog.data[1][header.indexOf('Context_Json')]).type, 'bad_type');
-  assert.strictEqual(h.sheets.AppLog.writes.length, 1);
+  assert.strictEqual(env.ok, false); assert.strictEqual(env.err.code, 'VALIDATION');
+  const entries = h.logEntries.filter((/** @type {any} */ e) => e && e.fn === 'enqueueJob');
+  assert.strictEqual(entries.length, 2);
+  assert.strictEqual(entries[0].context.type, 'bad_type');
+  assert.strictEqual(h.sheets.AppLog.writes.length, 0);
 });
 
-test('jobsTick_ and the Drive trigger flush their buffered logs', () => {
+test('jobsTick_ and the Drive trigger emit Cloud Logging directly without AppLog writes', () => {
   const jobs = harness();
   jobs.run(`ApiJobs_processNext_ = function () {
     Api_log_('INFO', 'jobs_tick', 'first', {});
     Api_log_('INFO', 'jobs_tick', 'second', {});
     return {};
   }; jobsTick_();`);
-  assert.strictEqual(jobs.sheets.AppLog.data.length, 3);
-  assert.strictEqual(jobs.sheets.AppLog.writes.length, 1);
+  assert.strictEqual(jobs.logEntries.filter((/** @type {any} */ e) => e && e.fn === 'jobs_tick').length, 2);
+  assert.strictEqual(jobs.sheets.AppLog.writes.length, 0);
   const drive = harness();
   drive.run(`ApiDriveImport_runImpl_ = function () {
     Api_log_('INFO', 'driveImport', 'first', {});
     Api_log_('INFO', 'driveImport', 'second', {});
     return { files: 0, folders: 0, ops: 0, results: [], skippedFolders: [] };
   }; ApiDriveImport_run_(2);`);
-  assert.strictEqual(drive.sheets.AppLog.data.length, 3);
-  assert.strictEqual(drive.sheets.AppLog.writes.length, 1);
+  assert.strictEqual(drive.logEntries.filter((/** @type {any} */ e) => e && e.fn === 'driveImport').length, 2);
+  assert.strictEqual(drive.sheets.AppLog.writes.length, 0);
 });
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }

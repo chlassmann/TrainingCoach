@@ -48,7 +48,7 @@ test('writeWithSplit parks every held day with full values and marks its result 
 test('parkHeld appends canonical DataQuality rows through the guarded writer', () => {
   /** @type {any[]} */
   const writes = [];
-  const ctx = vm.createContext({ HealthSyncCore, Api_ss_: () => ({}), ApiJobs_appendRow_: (/** @type {any} */ ss, /** @type {string} */ tab, /** @type {any} */ row) => writes.push({ ss, tab, row }) });
+  const ctx = vm.createContext({ HealthSyncCore, Api_ss_: () => ({}), ApiJobs_appendRows_: (/** @type {any} */ ss, /** @type {string} */ tab, /** @type {any[]} */ rows) => rows.forEach((/** @type {any} */ row) => writes.push({ ss, tab, row })) });
   vm.runInContext(read('Api_drive_import.gs'), ctx);
   const plan = vm.runInContext('ApiDriveImport_parkHeld_', ctx)([{ day: '2026-12-10', values: { protein: 140, weight: 69.65 }, hint: 'Bitte prüfen' }], [], '2026-12-21T10:00:00.000Z');
   assert.strictEqual(plan.rows.length, 1);

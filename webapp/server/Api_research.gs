@@ -5,6 +5,7 @@
 // Writes: EvidenceLog (append, once per Evidence_ID), Cycle Last_Evidence_Review (final step only), Principles + ChangeLog + Proposals (accept path, one lock).
 var API_RESEARCH_WINDOW_ROWS = 500;
 var API_RESEARCH_EVIDENCE_ROWS = 3000;
+var API_RESEARCH_BACKGROUND_LOCK_WAIT_MS = typeof API_JOBS_BACKGROUND_LOCK_WAIT_MS === 'number' ? API_JOBS_BACKGROUND_LOCK_WAIT_MS : 8000;
 var API_RESEARCH_FETCH_ALL_MAX = 25; // Crossref lookups per fetchAll batch
 
 /** Cycle value by key — STRICT: a missing sheet/key throws CONFIG_MISSING (initial Cycle rows come from migration/out/Cycle.csv; no more ''-when-missing fallback, so an empty Cycle tab fails the research job loudly instead of guessing a window). */
@@ -36,7 +37,7 @@ function ApiResearch_writeCycle_(ss, key, value) {
       return { ok: true };
     }
     return { ok: false };
-  });
+  }, API_RESEARCH_BACKGROUND_LOCK_WAIT_MS);
   if (out.busy) throw new Error('Cycle lock busy'); // transient: the final step is retried
   if (!out.ok) throw new Error('Cycle key missing: ' + key);
 }
@@ -109,7 +110,7 @@ function ApiResearch_appendEvidence_(ss, rows) {
     });
     if (fresh.length) Api_append_(sh, fresh, 'EvidenceLog', header);
     return { ok: true };
-  });
+  }, API_RESEARCH_BACKGROUND_LOCK_WAIT_MS);
   if (out.busy) throw new Error('EvidenceLog lock busy'); // transient: the question step is retried
 }
 

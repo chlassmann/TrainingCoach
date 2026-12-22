@@ -11,23 +11,23 @@ const fs = require('fs');
 const path = require('path');
 
 const SERVER = path.join(__dirname, '..', 'server');
-const WRITE_RE = /\.setValues?\(|\bApi_append_\(|\bApiJobs_appendRow_\(|\bApiLlm_appendRows_\(/g;
+const WRITE_RE = /\.setValues?\(|\bApi_append_\(|\bApiJobs_appendRow_\(|\bApiJobs_appendRows_\(|\bApiLlm_appendRows_\(|\bApi_writeRowValues_\(|\bApi_writeRowBlocks_\(|\bApi_applyUpdates_\(/g;
 
 /** Registered write sites per file (count of matches of WRITE_RE incl. the helper definitions/calls) and the guard that covers them. */
 const REGISTERED = {
   'Admin_menu.gs': { count: 6, guard: 'Config/ChangeLog values come from the admin menu (numbers validated by menu_core), not from client free text; the P7 BodyMetrics migration appends machine-made day rows (ids/numbers via ScreensCore.planBodyMigration), the carried-over Note goes through ScreensCore.safeText, and the D191 deactivation writes only an empty Date cell (machine-made constant, no free text)' },
   'Repair_readiness.gs': { count: 2, guard: 'one-shot D174 repair: Supersedes_ID/Session_ID are ids read from the same sheet (machine-made), never free text' },
-  'Api.gs': { count: 6, guard: 'Api_append_ helper; planned rows built by ApiCore (safeText), Api_log_ calls safeText', needs: 'safeText' },
-  'Api_jobs.gs': { count: 6, guard: 'Both regular and AG-12 reservation appends use ApiJobs_appendRow_, which passes every cell through ApiCore.safeText (Error/Params_Json/proposal text); the Script Properties counter is not a sheet write', needs: 'safeText' },
+  'Api.gs': { count: 11, guard: 'Api_append_ and the central full-row/block writers; planned rows built by ApiCore (safeText), Api_log_ calls safeText and writes only to Cloud Logging', needs: 'safeText' },
+  'Api_jobs.gs': { count: 7, guard: 'Regular, batched and AG-12 reservation appends use ApiJobs_appendRows_/ApiJobs_appendRow_, which pass every cell through ApiCore.safeText; row updates use the same guarded values; Script Properties are not sheet writes', needs: 'safeText' },
   'Api_learning.gs': { count: 5, guard: 'all LearningExperiments/ChangeLog/Proposals/OpsDedup appends go through ApiJobs_appendRow_ (ApiCore.safeText inside); oversized proposals/artifacts are rejected or reduced to digest summaries' },
   'Api_plan.gs': { count: 1, guard: 'plan_day_review, plan_day_planner and plan_day_revision OpsDedup rows use generated ids, fixed types and ApiCore.safeText for Result_Json; payloads over 45000 chars are not cached', needs: 'safeText' },
-  'Api_proposals.gs': { count: 6, guard: 'ApiProp_upsert_ rewrites every cell via ApiCore.safeText(ApiJobs_cell_(...)); all appends go through ApiJobs_appendRow_ (safeText inside); api_assignExercise/api_createExercise/api_aliasExercise add append+upsert pairs on the same guarded paths (the typed name is normalised and safeText-neutralised by ApiProp_aliasNorm_)', needs: 'safeText' },
+  'Api_proposals.gs': { count: 6, guard: 'ApiProp_upsertMany_ rewrites every cell via ApiCore.safeText(ApiJobs_cell_(...)); all appends go through ApiJobs_appendRows_/ApiJobs_appendRow_ (safeText inside); api_assignExercise/api_createExercise/api_aliasExercise add append+upsert pairs on the same guarded paths (the typed name is normalised and safeText-neutralised by ApiProp_aliasNorm_)', needs: 'safeText' },
   'Api_settings.gs': { count: 3, guard: 'ApiSet_upsert_ rewrites every Config cell via ApiCore.safeText(ApiJobs_cell_(...), 50000); Config/ChangeLog appends go through ApiJobs_appendRow_ (safeText inside)', needs: 'safeText' },
-  'Api_outlook.gs': { count: 3, guard: 'ApiOut_upsert_ rewrites every OutlookDays cell via ApiCore.safeText(ApiJobs_cell_(...), 50000) (Note free text); OutlookDays/ChangeLog appends go through ApiJobs_appendRow_ (safeText inside)', needs: 'safeText' },
+  'Api_outlook.gs': { count: 3, guard: 'ApiOut_upsertMany_ rewrites every OutlookDays cell via ApiCore.safeText(ApiJobs_cell_(...), 50000) (Note free text); OutlookDays/ChangeLog appends go through guarded batch/single helpers', needs: 'safeText' },
 
   'Api_devices.gs': { count: 3, guard: 'ApiDev_upsert_ rewrites every GymEquipment cell via ApiCore.safeText(ApiJobs_cell_(...), 50000); ChangeLog/GymEquipment appends go through ApiJobs_appendRow_ (safeText inside); ids/enums validated by DevicesCore (idOk/whitelist) before any write', needs: 'safeText' },
   'Api_llm.gs': { count: 4, guard: 'machine-made LlmUsage rows (model, tokens, cost); the D154 api_loadCheckWhy OpsDedup dedup row goes through ApiCore.toRow with safeText-guarded answer text' },
-  'Api_nl.gs': { count: 3, guard: 'ChatLog/OpsDedup appends go through ApiJobs_appendRow_ (ApiCore.safeText on every cell: user input, diff, class); the proposal goes through ApiJobs_appendProposalOnce_ (same guard)', needs: 'safeText' },
+  'Api_nl.gs': { count: 2, guard: 'ChatLog uses one guarded ApiJobs_appendRows_ batch and OpsDedup uses ApiJobs_appendRow_ (ApiCore.safeText on every cell); the proposal goes through ApiJobs_appendProposalOnce_ (same guard)', needs: 'safeText' },
   'Api_research.gs': { count: 5, guard: 'ApiCore.safeText on text cells', needs: 'safeText' },
   'Api_llm_routing.gs': { count: 2, guard: 'ModelRouting rows are machine-made via ApiCore.toRow(o, header); the ChangeLog append goes through ApiJobs_appendRow_ (safeText inside); free text (task/opId) is id-validated before use' },
   'Api_schema_check.gs': { count: 1, guard: 'WP7/M8: one batch Api_append_ into DataQuality inside ApiJobs_withLock_; every cell is mapped through ApiCore.safeText(ApiJobs_cell_(...), 50000) like ApiJobs_appendRow_ does per row; finding texts are machine-made by SchemaCheckCore from tabs.json/sheet values, never client free text' },

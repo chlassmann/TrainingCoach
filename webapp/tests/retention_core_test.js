@@ -291,11 +291,11 @@ test('selectExpiredRows: invalid input (bad today, missing header, bad days) kee
   assert.ok(RC.selectExpiredRows({ rows: [{ Ts: '2020-01-01' }], dateHeader: '', todayIso: '2026-11-30', days: 14 }).error);
 });
 
-test('sheet log retention holds the script lock across reading, selection and deletion', () => {
+test('sheet log retention holds the script lock across reading, selection and block deletion', () => {
   const ctx = vm.createContext({ RetentionCore: RC, console });
   vm.runInContext(src, ctx);
   vm.runInContext(`
-    var lockState = { held: false, busy: false, acquisitions: 0, releases: 0, reads: [], deletes: [] };
+    var lockState = { held: false, busy: false, acquisitions: 0, releases: 0, reads: [], deletes: [], blocks: [] };
     var LockService = { getScriptLock: function () { return {
       tryLock: function () {
         if (lockState.busy || lockState.held) return false;
@@ -317,7 +317,7 @@ test('sheet log retention holds the script lock across reading, selection and de
             });
           });
         } }; },
-        deleteRow: function (r) { lockState.deletes.push(lockState.held); data.splice(r - 1, 1); }
+        deleteRows: function (r, n) { lockState.deletes.push(lockState.held); lockState.blocks.push([r, n]); data.splice(r - 1, n); }
       };
     }
     var sheets = {
@@ -335,7 +335,8 @@ test('sheet log retention holds the script lock across reading, selection and de
   assert.strictEqual(out.tabs.OpsDedup.deleted, 1);
   assert.ok(ctx.lockState.reads.length >= 4);
   assert.ok(ctx.lockState.reads.every(Boolean));
-  assert.strictEqual(ctx.lockState.deletes.length, 3);
+  assert.strictEqual(ctx.lockState.deletes.length, 2);
+  assert.strictEqual(JSON.stringify(ctx.lockState.blocks), JSON.stringify([[2, 2], [2, 1]]));
   assert.ok(ctx.lockState.deletes.every(Boolean));
   assert.strictEqual(ctx.lockState.acquisitions, 2);
   assert.strictEqual(ctx.lockState.releases, 2);

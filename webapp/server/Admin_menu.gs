@@ -181,7 +181,8 @@ function menuSetTarget_() {
   var pc = MenuCore.pairCheck(spec.key, v, Menu_config_(ss));
   if (pc) throw new Error(pc);
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(8000)) throw new Error('Config ist gerade gesperrt, bitte erneut versuchen.');
+  var waitMs = typeof API_INTERACTIVE_LOCK_WAIT_MS === 'number' ? API_INTERACTIVE_LOCK_WAIT_MS : 250;
+  if (!lock.tryLock(waitMs)) throw new Error('Config ist gerade gesperrt, bitte erneut versuchen.');
   try {
     var t = Menu_read_(ss, 'Config', 400);
     var u = MenuCore.configUpsert(t.header, t.rows, spec.key, v, new Date().toISOString());

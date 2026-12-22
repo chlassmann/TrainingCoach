@@ -23,9 +23,10 @@ function ApiSet_upsert_(ss, sh, t, rowObj) {
   for (var i = t.rows.length - 1; i >= 0; i--) {
     if (String(t.rows[i][ki]) !== String(rowObj.Key)) continue;
     var start = Math.max(2, sh.getLastRow() - t.rows.length + 1); // t.rows is the tail window: map the index back to the sheet row
-    var rng = sh.getRange(start + i, 1, 1, t.header.length);
-    rng.setNumberFormat('@');
-    rng.setValues([t.header.map(function (h) { return ApiCore.safeText(ApiJobs_cell_(rowObj[h]), 50000); })]); // formula guard for every rewritten cell
+    var values = t.header.map(function (h) { return ApiCore.safeText(ApiJobs_cell_(rowObj[h]), 50000); });
+    var changed = false;
+    for (var c = 0; c < t.header.length; c++) if (!Api_cellEqual_(t.rows[i][c], values[c])) { changed = true; break; }
+    if (changed) Api_writeRowValues_(sh, 'Config', t.header, start + i, values);
     return true;
   }
   ApiJobs_appendRow_(ss, 'Config', rowObj);
@@ -61,7 +62,7 @@ function api_saveConfig(opId, key, value, baseRev) {
     key = String(key || '');
     if (!SettingsCore.TRIGGER_KEYS[key]) return { err: { code: 'VALIDATION', msg: 'Unbekannter Schlüssel.' } };
     var lock = LockService.getScriptLock();
-    if (!lock.tryLock(8000)) return { err: { code: 'LOCK_BUSY' }, retryable: true };
+    if (!lock.tryLock(API_INTERACTIVE_LOCK_WAIT_MS)) return { err: { code: 'LOCK_BUSY' }, retryable: true };
     try {
       var ss = Api_ss_();
       var sh = Api_sheet_(ss, 'Config');

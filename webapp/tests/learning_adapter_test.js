@@ -79,9 +79,14 @@ function harness(mode) {
     { Param_ID: 'cap.week.upper_back', Scope: 'global', Value: 8, Status: 'active', Rev: 1 }
   ]);
 
+  const appendRow = (/** @type {any} */ spreadsheet, /** @type {string} */ tab, /** @type {any} */ row) => {
+    if (state.failTabs[tab]) throw new Error('simulated ' + tab + ' write failure');
+    seed(tab, [Object.fromEntries(headerOf(tab).map((/** @type {string} */ column) => [column, ApiCore.safeText(row[column] === undefined ? '' : String(row[column]), 50000)]))]);
+  };
   const sandbox = {
     console, Date, String, Math, JSON, Number, Object, Array, Error, Map, Set, isFinite, isNaN, parseInt,
     ApiCore, LearningCore, LearningEvalCore, LearningHashCore, ProposalCore, ss,
+    Api_sheet_: (/** @type {any} */ spreadsheet, /** @type {string} */ name) => sheets[name],
     ApiJobs_cell_: (/** @type {any} */ value) => value instanceof Date ? value.toISOString() : value === undefined || value === null ? '' : String(value),
     ApiJobs_readTable_: (/** @type {any} */ sheet, /** @type {number} */ maxRows) => {
       const header = sheet.data[0] || [], first = Math.max(1, sheet.data.length - Math.max(maxRows - 1, 0));
@@ -98,10 +103,8 @@ function harness(mode) {
       state.lockCalls++;
       try { return fn(); } finally { state.locks--; }
     },
-    ApiJobs_appendRow_: (/** @type {any} */ spreadsheet, /** @type {string} */ tab, /** @type {any} */ row) => {
-      if (state.failTabs[tab]) throw new Error('simulated ' + tab + ' write failure');
-      seed(tab, [Object.fromEntries(headerOf(tab).map((column) => [column, ApiCore.safeText(row[column] === undefined ? '' : String(row[column]), 50000)]))]);
-    },
+    ApiJobs_appendRow_: appendRow,
+    ApiJobs_appendRows_: (/** @type {any} */ spreadsheet, /** @type {string} */ tab, /** @type {any[]} */ rows) => rows.forEach((/** @type {any} */ row) => appendRow(spreadsheet, tab, row)),
     ApiJobs_getProposal_: (/** @type {any} */ spreadsheet, /** @type {string} */ id) => rows('Proposals').filter((/** @type {any} */ row) => row.Proposal_ID === id).pop() || null,
     ApiPlan_dedupCached_: (/** @type {any} */ spreadsheet, /** @type {string} */ id, /** @type {string} */ type) => {
       const row = rows('OpsDedup').filter((/** @type {any} */ candidate) => candidate.Op_ID === id && candidate.Op_Type === type).pop();

@@ -1,6 +1,8 @@
 // Continuous-learning sheet adapter. All public-looking helpers are private by trailing underscore; rules live in LearningCore/LearningEvalCore.
 var API_LEARNING_TABS = ['Sessions', 'Sets', 'Readiness', 'Proposals', 'EvidenceLog', 'LearningExperiments', 'SafetyEvents', 'PlanSessions', 'HorizonTargets', 'Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment', 'EquipmentCatalog', 'Gyms', 'Cycle', 'ChangeLog'];
 var API_LEARNING_DATE_COLUMNS = { Date: true, Week_Start: true, Valid_From: true, Stated_On: true, Created_At: false, Updated_At: false };
+var API_LEARNING_PROPOSAL_WINDOW_ROWS = typeof API_JOBS_PROPOSAL_WINDOW_ROWS === 'number' ? API_JOBS_PROPOSAL_WINDOW_ROWS : 300;
+var API_LEARNING_BACKGROUND_LOCK_WAIT_MS = typeof API_JOBS_BACKGROUND_LOCK_WAIT_MS === 'number' ? API_JOBS_BACKGROUND_LOCK_WAIT_MS : 8000;
 
 function ApiLearning_cell_(tab, column, value) {
   var v = ApiJobs_cell_(value);
@@ -136,8 +138,8 @@ function ApiLearning_context_(ss, nowIso) {
   return context;
 }
 
-function ApiLearning_withContext_(ss, fn) {
-  var out = ApiJobs_withLock_(function () { return fn(ApiLearning_context_(ss, new Date().toISOString())); });
+function ApiLearning_withContext_(ss, fn, waitMs) {
+  var out = ApiJobs_withLock_(function () { return fn(ApiLearning_context_(ss, new Date().toISOString())); }, waitMs);
   return out && out.busy ? { busy: true } : out;
 }
 
@@ -348,10 +350,19 @@ function ApiLearning_runJob_(ss, job) {
     var input = { mode: context.mode, tables: context.tables, params: context.params, revisions: context.revisions, nowIso: context.nowIso, jobId: String(job.Job_ID),
       nextWeekStart: new Date(Date.parse(Rules.weekOf(context.nowIso.slice(0, 10)) + 'T00:00:00Z') + 7 * 86400000).toISOString().slice(0, 10), availableExerciseIds: context.availableExerciseIds, skipOutcomes: true };
     var result = LearningCore.review(input), proposalIds = [], outcomeCount = context.outcomeSuccessors.length + result.outcomeSuccessors.length;
+    var existingProposalIds = {};
+    ApiJobs_readTable_(Api_sheet_(ss, 'Proposals'), API_LEARNING_PROPOSAL_WINDOW_ROWS).rows.forEach(function (row) { existingProposalIds[String(row.Proposal_ID)] = true; });
+    var newProposals = [];
     result.proposals.forEach(function (row) {
       if (JSON.stringify(row).length > 45000) { Api_log_('WARN', 'learning_review', 'Proposal exceeds cell limit and was not written', { proposalId: String(row.Proposal_ID) }); return; }
-      if (!ApiJobs_getProposal_(ss, row.Proposal_ID)) { ApiJobs_appendRow_(ss, 'Proposals', row); context.tables.Proposals = context.tables.Proposals || []; context.tables.Proposals.push(row); proposalIds.push(row.Proposal_ID); }
+      if (existingProposalIds[String(row.Proposal_ID)]) return;
+      existingProposalIds[String(row.Proposal_ID)] = true;
+      newProposals.push(row);
+      context.tables.Proposals = context.tables.Proposals || [];
+      context.tables.Proposals.push(row);
+      proposalIds.push(row.Proposal_ID);
     });
+    ApiJobs_appendRows_(ss, 'Proposals', newProposals);
     result.outcomeSuccessors.forEach(function (successor) {
       var before = context.rows.filter(function (row) { return String(row.Experiment_ID) === String(successor.Experiment_ID) && Number(row.Rev) === Number(successor.Rev) - 1; })[0];
       ApiLearning_appendSuccessor_(ss, context.tables, successor, before, context.nowIso, 'Prospective outcome');
@@ -367,7 +378,7 @@ function ApiLearning_runJob_(ss, job) {
     ApiJobs_appendRow_(ss, 'OpsDedup', { Op_ID: ref, Op_Type: 'learning_review', Result_Json: JSON.stringify({ artifact: JSON.parse(json), result: jobResult }), Processed_At: context.nowIso });
     if (proposalIds.length || outcomeCount) Api_bumpVersion_();
     return jobResult;
-  });
+  }, API_LEARNING_BACKGROUND_LOCK_WAIT_MS);
   if (out.busy) return { ok: false, error: 'LOCK_BUSY: Learning-Review ist gerade blockiert.', permanent: false };
   return out;
 }

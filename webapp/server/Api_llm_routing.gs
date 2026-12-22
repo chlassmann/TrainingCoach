@@ -138,7 +138,7 @@ function api_saveRouting(opId, task, rows) {
     if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     task = String(task || '').trim();
     var lock = LockService.getScriptLock();
-    if (!lock.tryLock(8000)) return { err: { code: 'LOCK_BUSY' }, retryable: true };
+    if (!lock.tryLock(API_INTERACTIVE_LOCK_WAIT_MS)) return { err: { code: 'LOCK_BUSY' }, retryable: true };
     try {
       var ss = Api_ss_();
       var sh = Api_sheet_(ss, 'ModelRouting');

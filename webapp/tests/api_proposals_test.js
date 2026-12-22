@@ -77,6 +77,17 @@ const PREF_PAYLOAD = { rule: { Priority: 'soft', Scope_Type: 'exercise', Scope_V
 /** @param {string} id @param {any} payload @param {any=} over @returns {any} */
 const prop = (id, payload, over) => Object.assign({ Proposal_ID: id, Kind: 'preference', Status: 'pending', Payload_Json: JSON.stringify(payload), Validation_Json: '{"passed":true}', Summary_DE: 'x', Rev: '1' }, over || {});
 
+test('batched upserts treat prototype-like ids as ordinary keys', () => {
+  const h = harness([]);
+  const first = { Alias_Norm: '__proto__', Exercise_ID: 'EX_1' };
+  const appended = h.c.ApiProp_upsertMany_(h.c.Api_ss_(), [{ tab: 'ExerciseAlias', row: first }], 600);
+  assert.strictEqual(appended.appended, 1);
+  const updated = h.c.ApiProp_upsertMany_(h.c.Api_ss_(), [{ tab: 'ExerciseAlias', row: { Alias_Norm: '__proto__', Exercise_ID: 'EX_2' } }], 600);
+  assert.strictEqual(updated.existing, 1); assert.strictEqual(updated.updated, 1);
+  assert.strictEqual(h.rows('ExerciseAlias').length, 1); assert.strictEqual(h.rows('ExerciseAlias')[0].Exercise_ID, 'EX_2');
+  assert.strictEqual((/** @type {any} */ ({})).Exercise_ID, undefined);
+});
+
 test('accept a preference: Preferences row, ChangeLog row, Proposals row last (accepted, Rev+1), bootstrap bumped, one lock', () => {
   const h = harness([prop('PR_X1', PREF_PAYLOAD)]);
   const env = h.call('PR_X1', 'accept', 1);

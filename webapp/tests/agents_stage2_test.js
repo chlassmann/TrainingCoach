@@ -596,7 +596,10 @@ test('FL-08 adapter: one fl08-<id> daily_plan job per finished session, date fro
     Api_cycleSplit_: () => SPLIT, // Cycle.split_json from the sheet
     Utilities: { formatDate: (/** @type {Date} */ d) => d.toISOString().slice(0, 10) }, ReviewCore, Api_log_: (/** @type {any[]} */ ...a) => logs.push(a),
   }));
-  ctx.ApiJobs_enqueue_ = (/** @type {any[]} */ ...a) => { calls.push(a); return { ok: true }; }; // the file defines its own: override after load
+  ctx.ApiJobs_enqueueMany_ = (/** @type {any[]} */ requests) => {
+    requests.forEach((/** @type {any} */ request) => calls.push([request.type, request.params, request.opId, request.retryFailed]));
+    return { results: requests.map((/** @type {any} */ request) => ({ ok: true, jobId: request.opId, created: true, status: 'queued' })) };
+  };
   ctx.ApiJobs_todayIso_ = () => '2026-11-12';
   ctx.ApiJobs_afterFinish_(['SES_A', 'SES_B', 'SES_C', 'SES_OLD', 'SES_MISSING']);
   assert.deepStrictEqual(calls.map((c) => [c[0], c[2], c[3]]), [['daily_plan', 'fl08-SES_A', false], ['daily_plan', 'fl08-SES_B', false]], 'retryFailed is false: a failed job is never re-created by a replayed finish');

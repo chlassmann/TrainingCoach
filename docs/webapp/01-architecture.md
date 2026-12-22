@@ -130,7 +130,7 @@ Depends on: ADR-07. Open points: provider retention terms are out of scope per D
 
 ## ARCH-06 Non-functional requirements and latency budgets
 
-Budgets are p95 on the Pixel over mobile data. Measure with per-action `ms` in the `AppLog` tab and adjust after the spike.
+Budgets are p95 on the Pixel over mobile data. Measure with per-action `ms` in structured Cloud Logging and adjust after the spike.
 
 | Action | Budget | Notes |
 |---|---|---|

@@ -22,7 +22,7 @@ function harness() {
     PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ key) => values[key] || null,
       setProperty: (/** @type {string} */ key, /** @type {string} */ value) => { values[key] = value; }, deleteProperty: (/** @type {string} */ key) => { delete values[key]; } }) },
     LockService: { getScriptLock: () => lock }, Date, JSON, String, Number, Object, Array,
-    Api_log_: () => {}, Api_logBatch_: (/** @type {Function} */ fn) => fn(), ApiJobs_todayIso_: () => '2026-12-21',
+    Api_log_: () => {}, ApiJobs_todayIso_: () => '2026-12-21',
   });
   vm.runInContext(source, ctx);
   return { ctx, values, lock: () => held };

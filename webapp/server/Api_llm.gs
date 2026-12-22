@@ -1,14 +1,18 @@
 // MIG-40 Apps Script adapter of the LLM gateway (05 section 3). I/O ONLY: all logic is LlmCore (llm_core.js -> dist/LlmCore.gs).
 // Reuses Api.gs helpers (Api_ss_, Api_sheet_, Api_readTail_, Api_append_, Api_log_; one shared Apps Script global scope). All helpers start with ApiLlm_.
-// Secrets: Script properties LITELLM_BASE_URL and LITELLM_KEY (+ optional GEMINI_KEY, GEMINI_BASE_URL for ModelRouting.Provider = gemini) only. Request headers and prompts are not logged; raw responses are logged only while llm_debug=TRUE.
-// Client endpoint: api_llmDebug (owner-only, returns raw responses only while llm_debug=TRUE). Editor entries: llmLog (real proxy check), llmGeminiProbe (real Gemini check, books usage rows), llmBudgetLog.
+// Secrets: Script properties LITELLM_BASE_URL and LITELLM_KEY (+ optional GEMINI_KEY, GEMINI_BASE_URL for ModelRouting.Provider = gemini) only. Request headers, prompts and raw responses never go to Cloud Logging; raw responses stay only in the short-lived debug cache while llm_debug=TRUE.
+// Client endpoint: api_llmDebug (owner-only, returns cached raw responses only while llm_debug=TRUE). Editor entries: llmLog (real proxy check), llmGeminiProbe (real Gemini check, books usage rows), llmBudgetLog.
 // Config keys read (STRICT, no code defaults — a missing key throws CONFIG_MISSING via Api_configRequired_): llm_budget_eur, llm_warn_pct;
 // usd_eur (USD->EUR rate) stays optional (undefined allowed; without it the proxy cost header is ignored and the price table is used); llm_debug is optional and defaults to FALSE.
 var API_LLM_ROUTING_ROWS = 300;
 var API_LLM_USAGE_WINDOW_ROWS = 3000; // month-to-date window (~22 sessions/month x a few calls)
-var API_LLM_DEBUG_LOG_ROWS = 200;
 var API_LLM_DEBUG_BODY_MAX = 40000;
-var API_LLM_DEBUG_CONTEXT_MAX = 45000;
+var API_LLM_DEBUG_CONTEXT_MAX = 30000;
+var API_LLM_LOCK_WAIT_MS = typeof API_INTERACTIVE_LOCK_WAIT_MS === 'number' ? API_INTERACTIVE_LOCK_WAIT_MS : 250;
+var API_LLM_BACKGROUND_LOCK_WAIT_MS = typeof API_BACKGROUND_LOCK_WAIT_MS === 'number' ? API_BACKGROUND_LOCK_WAIT_MS : 8000;
+var API_LLM_DEBUG_CACHE_KEY = 'llmDebugEntries';
+var API_LLM_DEBUG_CACHE_TTL_S = 3600;
+var API_LLM_DEBUG_CACHE_ENTRIES = 20;
 
 /** Budget month 'yyyy-MM' of an instant in the SHEET timezone (same calendar as Review_Month / ApiJobs_todayIso_; no UTC month key). */
 function ApiLlm_monthKey_(ss, d) { return Utilities.formatDate(d, ss.getSpreadsheetTimeZone(), 'yyyy-MM'); }
@@ -40,26 +44,49 @@ function ApiLlm_writeDebug_(evt) {
     ctx.body = ctx.body.slice(0, Math.max(0, ctx.body.length - remove));
     ctx.bodyTruncated = true;
   }
+  try {
+    var cache = CacheService.getScriptCache();
+    var ids = [];
+    try {
+      var stored = JSON.parse(cache.get(API_LLM_DEBUG_CACHE_KEY) || '[]');
+      if (Array.isArray(stored)) ids = stored.filter(function (id) { return typeof id === 'string'; });
+    } catch (_) {}
+    var previousIds = ids.slice();
+    ids.push(ctx.id);
+    ids = ids.slice(-API_LLM_DEBUG_CACHE_ENTRIES);
+    cache.put(API_LLM_DEBUG_CACHE_KEY + ':' + ctx.id, JSON.stringify(ctx), API_LLM_DEBUG_CACHE_TTL_S);
+    cache.put(API_LLM_DEBUG_CACHE_KEY, JSON.stringify(ids), API_LLM_DEBUG_CACHE_TTL_S);
+    var evicted = previousIds.filter(function (id) { return ids.indexOf(id) < 0; }).map(function (id) { return API_LLM_DEBUG_CACHE_KEY + ':' + id; });
+    if (evicted.length) cache.removeAll(evicted);
+  } catch (e) {
+    Api_log_('WARN', 'llm_debug_cache', 'debug entry not cached: ' + String(e).slice(0, 120), { id: ctx.id });
+  }
+  var metadata = Object.assign({}, ctx);
+  delete metadata.body;
+  delete metadata.errorMessage;
   var summary = 'LLM ' + ctx.task + ' · ' + ctx.model + ' · HTTP ' + (status || 'Netzwerk') + ' · ' + ctx.latencyMs + ' ms';
-  Api_log_(status >= 400 || status === 0 ? 'WARN' : 'INFO', 'llm_debug', summary, ctx);
+  Api_log_(status >= 400 || status === 0 ? 'WARN' : 'INFO', 'llm_debug', summary, metadata);
 }
 
 function api_llmDebug() {
   return Api_guardCall_(function () {
     var ss = Api_ss_();
     if (!ApiLlm_debugEnabled_(ss)) return { data: { enabled: false, entries: [] } };
-    var sh = ss.getSheetByName('AppLog');
-    if (!sh) return { data: { enabled: true, entries: [] } };
-    var t = Api_readTail_(sh, API_LLM_DEBUG_LOG_ROWS);
-    var fi = t.header.indexOf('Fn'), ci = t.header.indexOf('Context_Json'), entries = [];
-    t.rows.forEach(function (r) {
-      if (fi < 0 || ci < 0 || String(r[fi]) !== 'llm_debug') return;
-      try {
-        var ctx = JSON.parse(String(r[ci]));
-        if (ctx && ctx.kind === 'llm_response' && ctx.version === 1 && ctx.id) entries.push(ctx);
-      } catch {}
-    });
-    return { data: { enabled: true, entries: entries.slice(-20) } };
+    var entries = [];
+    try {
+      var cache = CacheService.getScriptCache();
+      var stored = JSON.parse(cache.get(API_LLM_DEBUG_CACHE_KEY) || '[]');
+      var ids = Array.isArray(stored) ? stored.filter(function (id) { return typeof id === 'string'; }).slice(-API_LLM_DEBUG_CACHE_ENTRIES) : [];
+      ids.forEach(function (id) {
+        try {
+          var ctx = JSON.parse(cache.get(API_LLM_DEBUG_CACHE_KEY + ':' + id) || 'null');
+          if (ctx && ctx.kind === 'llm_response' && ctx.version === 1 && ctx.id === id) entries.push(ctx);
+        } catch (_) {}
+      });
+    } catch (e) {
+      Api_log_('WARN', 'llm_debug_cache', 'debug entries unavailable: ' + String(e).slice(0, 120), {});
+    }
+    return { data: { enabled: true, entries: entries } };
   }, 'llmDebug');
 }
 
@@ -78,7 +105,7 @@ function ApiLlm_call_(req) {
   var month = ApiLlm_monthKey_(ss, new Date());
   var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), month, ApiLlm_monthOf_(ss));
   var out = ApiLlm_run_(cfg, routing, spend, req);
-  try { ApiLlm_writeUsage_(ss, out.usageRows); } catch (e) { Api_log_('ERROR', 'llm_usage_write', 'usage rows not written: ' + String(e).slice(0, 120), { task: req.task, rows: out.usageRows.length }); } // the call is already billed: never throw it away
+  try { ApiLlm_writeUsage_(ss, out.usageRows, req.sync === false ? API_LLM_BACKGROUND_LOCK_WAIT_MS : API_LLM_LOCK_WAIT_MS); } catch (e) { Api_log_('ERROR', 'llm_usage_write', 'usage rows not written: ' + String(e).slice(0, 120), { task: req.task, rows: out.usageRows.length }); } // the call is already billed: never throw it away
   var rejected = out.usageRows.filter(function (u) { return u.Cost_Source === 'price_table_header_rejected'; }).length;
   if (rejected) Api_log_('WARN', 'llm_cost_header', 'proxy cost header rejected, token estimate used', { task: req.task, rows: rejected }); // metadata only
   if (!out.result.ok && out.result.code !== 'NO_ROUTE') Api_log_('WARN', 'llm_' + req.task, 'call failed ' + out.result.code, { task: req.task, rows: out.usageRows.length, status: out.result.status, reason: out.result.reason }); // metadata only
@@ -151,12 +178,13 @@ function ApiLlm_usageRows_(ss) {
 }
 
 /** Appends usage rows in the sheet's own column order (missing columns stay empty). */
-function ApiLlm_writeUsage_(ss, rows) {
+function ApiLlm_writeUsage_(ss, rows, waitMs) {
   if (!rows.length) return;
   var sh = Api_sheet_(ss, 'LlmUsage');
   var header = Api_header_(sh);
   var lock = LockService.getScriptLock(); // Api_append_ reads getLastRow()+1 then writes: a parallel job/sync call must not hit the same row (spend would be undercounted)
-  if (!lock.tryLock(8000)) throw new Error('LlmUsage lock busy');
+  var timeoutMs = waitMs === undefined ? API_LLM_BACKGROUND_LOCK_WAIT_MS : waitMs;
+  if (!lock.tryLock(timeoutMs)) throw new Error('LlmUsage lock busy');
   try {
     ApiLlm_appendRows_(sh, header, rows);
   } finally { lock.releaseLock(); }
@@ -168,7 +196,7 @@ function ApiLlm_appendRows_(sh, header, rows) {
 
 // ---------- editor entries (the user runs them; they spend a few cents) ----------
 
-/** One tiny call per distinct active alias (primary AND fallback rows), each forced as the only route. Check: every ok, Cost_EUR > 0 (0 = unpriced model), no AppLog error. */
+/** One tiny call per distinct active alias (primary AND fallback rows), each forced as the only route. Check: every ok, Cost_EUR > 0 (0 = unpriced model), no Cloud Logging error. */
 /** D194/H5: current month spend, the gate every editor entry shares with ApiLlm_call_. */
 function ApiLlm_spend_(ss) { return LlmCore.monthSpend(ApiLlm_usageRows_(ss), ApiLlm_monthKey_(ss, new Date()), ApiLlm_monthOf_(ss)); }
 
