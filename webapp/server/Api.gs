@@ -57,6 +57,14 @@ function api_batchWrite(ops, clientVersion) {
   }, 'batchWrite');
 }
 
+function Api_batchLockWaitMs_(ops, lockWaitMs) {
+  if (lockWaitMs !== undefined) return lockWaitMs;
+  var critical = ops.some(function (op) {
+    return op && (op.type === 'session_start' || op.type === 'session_finish' || op.type === 'session_reopen' || op.type === 'readiness' || op.type === 'health_flag_discard');
+  });
+  return critical ? API_BACKGROUND_LOCK_WAIT_MS : API_INTERACTIVE_LOCK_WAIT_MS;
+}
+
 /** Batch-write core, used by api_batchWrite (owner session via Api_guardCall_). */
 function Api_batchWriteImpl_(ops, clientVersion, lockWaitMs) {
     if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
@@ -67,7 +75,7 @@ function Api_batchWriteImpl_(ops, clientVersion, lockWaitMs) {
     var schema = Api_schema_(ss);
     var anyValid = ops.some(function (op) { return ApiCore.validateOp(op, schema).ok; });
     var lock = LockService.getScriptLock();
-    var waitMs = lockWaitMs === undefined ? API_INTERACTIVE_LOCK_WAIT_MS : lockWaitMs;
+    var waitMs = Api_batchLockWaitMs_(ops, lockWaitMs);
     if (anyValid && !lock.tryLock(waitMs)) return { err: { code: 'LOCK_BUSY' }, retryable: true };
     var finished = [], startDates = {}, out, learningSnapshots = {};
     var needsHealthFlags = ops.some(function (op) { return op && (op.type === 'health_flag_discard' || op.type === 'body_week' && op.payload && op.payload.healthFlagId); });
@@ -194,8 +202,9 @@ function Api_log_(level, fn, message, ctx) {
       schemaV: SCHEMA_V
     };
     var method = normalized === 'error' ? 'error' : normalized === 'warn' ? 'warn' : 'info';
-    if (typeof console[method] === 'function') console[method](entry);
-    else console.log(entry);
+    var serializedEntry = JSON.stringify(entry);
+    if (typeof console[method] === 'function') console[method](serializedEntry);
+    else console.log(serializedEntry);
   } catch (e) {
     try { console.error('Api_log_ failed: ' + String(e)); } catch (_) {}
   }

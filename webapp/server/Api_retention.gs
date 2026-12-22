@@ -190,7 +190,13 @@ function ApiRetention_logRun_(dryRun) {
           if (blockStart < 0) return;
           var count = blockEnd - blockStart + 1;
           try { sh.deleteRows(blockStart + 2, count); res.deleted += count; }
-          catch (e) { console.error('logRetention: ' + name + ' Zeilenblock ab ' + (blockStart + 2) + ' löschen fehlgeschlagen: ' + String(e).slice(0, 120)); }
+          catch (e) {
+            console.error('logRetention: ' + name + ' Zeilenblock ab ' + (blockStart + 2) + ' löschen fehlgeschlagen: ' + String(e).slice(0, 120));
+            for (var row = blockEnd + 2; row >= blockStart + 2; row--) {
+              try { sh.deleteRows(row, 1); res.deleted++; }
+              catch (singleError) { console.error('logRetention: ' + name + ' Zeile ' + row + ' löschen fehlgeschlagen: ' + String(singleError).slice(0, 120)); }
+            }
+          }
         }
         indexes.forEach(function (i) {
           if (blockStart >= 0 && i === blockStart - 1) { blockStart = i; return; }

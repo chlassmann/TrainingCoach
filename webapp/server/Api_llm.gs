@@ -8,7 +8,6 @@ var API_LLM_ROUTING_ROWS = 300;
 var API_LLM_USAGE_WINDOW_ROWS = 3000; // month-to-date window (~22 sessions/month x a few calls)
 var API_LLM_DEBUG_BODY_MAX = 40000;
 var API_LLM_DEBUG_CONTEXT_MAX = 30000;
-var API_LLM_LOCK_WAIT_MS = typeof API_INTERACTIVE_LOCK_WAIT_MS === 'number' ? API_INTERACTIVE_LOCK_WAIT_MS : 250;
 var API_LLM_BACKGROUND_LOCK_WAIT_MS = typeof API_BACKGROUND_LOCK_WAIT_MS === 'number' ? API_BACKGROUND_LOCK_WAIT_MS : 8000;
 var API_LLM_DEBUG_CACHE_KEY = 'llmDebugEntries';
 var API_LLM_DEBUG_CACHE_TTL_S = 3600;
@@ -105,7 +104,7 @@ function ApiLlm_call_(req) {
   var month = ApiLlm_monthKey_(ss, new Date());
   var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), month, ApiLlm_monthOf_(ss));
   var out = ApiLlm_run_(cfg, routing, spend, req);
-  try { ApiLlm_writeUsage_(ss, out.usageRows, req.sync === false ? API_LLM_BACKGROUND_LOCK_WAIT_MS : API_LLM_LOCK_WAIT_MS); } catch (e) { Api_log_('ERROR', 'llm_usage_write', 'usage rows not written: ' + String(e).slice(0, 120), { task: req.task, rows: out.usageRows.length }); } // the call is already billed: never throw it away
+  try { ApiLlm_writeUsage_(ss, out.usageRows); } catch (e) { Api_log_('ERROR', 'llm_usage_write', 'usage rows not written: ' + String(e).slice(0, 120), { task: req.task, rows: out.usageRows.length }); } // the call is already billed: never throw it away
   var rejected = out.usageRows.filter(function (u) { return u.Cost_Source === 'price_table_header_rejected'; }).length;
   if (rejected) Api_log_('WARN', 'llm_cost_header', 'proxy cost header rejected, token estimate used', { task: req.task, rows: rejected }); // metadata only
   if (!out.result.ok && out.result.code !== 'NO_ROUTE') Api_log_('WARN', 'llm_' + req.task, 'call failed ' + out.result.code, { task: req.task, rows: out.usageRows.length, status: out.result.status, reason: out.result.reason }); // metadata only

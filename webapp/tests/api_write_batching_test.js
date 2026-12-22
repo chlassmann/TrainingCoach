@@ -119,4 +119,28 @@ function harness(header, rows) {
   assert.strictEqual(JSON.stringify(h.formats[0].map((/** @type {string} */ notation) => notation.split(',').slice(0, 3).join(',')).sort()), JSON.stringify(['2,1,1', '2,2,1', '5,1,1', '5,2,1']));
 }
 
+{
+  const h = harness(['Session_ID', 'Status'], []);
+  const wait = h.context.Api_batchLockWaitMs_;
+  assert.strictEqual(wait([{ type: 'set_log' }], undefined), 250);
+  assert.strictEqual(wait([{ type: 'body_week' }], undefined), 250);
+  for (const type of ['session_start', 'session_finish', 'session_reopen', 'readiness', 'health_flag_discard']) {
+    assert.strictEqual(wait([{ type }], undefined), 8000, type);
+  }
+  assert.strictEqual(wait([{ type: 'set_log' }, { type: 'readiness' }], undefined), 8000);
+  assert.strictEqual(wait([{ type: 'readiness' }], 1234), 1234);
+  assert.strictEqual(wait([{ type: 'set_log' }], 1234), 1234);
+}
+
+{
+  const h = harness(['Session_ID', 'Date', 'Status', 'Rev'], [['SES1', '2026-12-22', 'open', 1]]);
+  const header = ['Session_ID', 'Date', 'Status', 'Rev'];
+  h.context.Api_writeRowValues_(h.sheet, 'Sessions', header, 2, ['SES1', '2026-12-22', 'finished', 2]);
+  assert.strictEqual(h.formats.length, 1);
+  assert.strictEqual(JSON.stringify(h.formats[0].map((/** @type {string} */ notation) => Number(notation.split(',')[1]))), JSON.stringify([1, 3]));
+  h.context.Api_writeRowValues_(h.sheet, 'Sessions', header, 2, ['SES1', '2026-12-22', 'reopened', 3]);
+  assert.strictEqual(h.formats.length, 1, 'text formats are cached per sheet, tab, header and row for the rest of the execution');
+  assert.strictEqual(h.writes.length, 2);
+}
+
 console.log('api_write_batching_test: ok');

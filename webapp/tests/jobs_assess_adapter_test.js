@@ -129,5 +129,17 @@ test('non-assessment jobs keep the existing enqueue path without an AG-12 proper
   assert.strictEqual(h.values[JobsCore.sessionAssessKey('SES1')], undefined);
 });
 
+test('ApiJobs_withLock_ uses 250 ms by default and preserves the explicit 8000 ms background budget', () => {
+  /** @type {number[]} */ const waits = [];
+  const ctx = vm.createContext({ console, LockService: { getScriptLock: () => ({
+    tryLock: (/** @type {number} */ waitMs) => { waits.push(waitMs); return true; },
+    releaseLock: () => {}
+  }) } });
+  vm.runInContext(source, ctx, { filename: 'Api_jobs.gs' });
+  assert.strictEqual(ctx.ApiJobs_withLock_(() => ({ ok: true })).ok, true);
+  assert.strictEqual(ctx.ApiJobs_withLock_(() => ({ ok: true }), ctx.API_JOBS_BACKGROUND_LOCK_WAIT_MS).ok, true);
+  assert.deepStrictEqual(waits, [250, 8000]);
+});
+
 if (failed) { console.error(failed + ' jobs_assess_adapter tests FAILED'); process.exit(1); }
 console.log('all jobs_assess_adapter tests passed');

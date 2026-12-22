@@ -424,7 +424,8 @@ test('safeText: one shared guard and structured Cloud Logging without sheet acce
   Object.assign(c, { Api_ss_: () => { throw new Error('sheet access'); } });
   c.Api_log_('=EVIL', '+fn', '=HYPERLINK("http://x","y")', {});
   assert.strictEqual(entries.length, 1);
-  const entry = entries[0];
+  assert.strictEqual(typeof entries[0], 'string');
+  const entry = JSON.parse(entries[0]);
   assert.ok(String(entry.level).startsWith("'=") && String(entry.fn).startsWith("'+fn") && String(entry.message).startsWith("'=HYPERLINK"), JSON.stringify(entry));
   assert.strictEqual(entry.origin, 'server'); assert.strictEqual(entry.appVersion, 'b'); assert.strictEqual(entry.schemaV, 1);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(entry.context)), {});

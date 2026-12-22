@@ -44,14 +44,17 @@ function fakeSheet(/** @type {string[]} */ header) {
 function harness(/** @type {any[]=} */ configRows = []) {
   /** @type {Record<string, string>} */ const cacheValues = {};
   /** @type {any[]} */ const logEntries = [];
-  const capture = (/** @type {any} */ entry) => logEntries.push(entry);
+  const capture = (/** @type {any} */ entry) => {
+    if (typeof entry !== 'string') { logEntries.push(entry); return; }
+    try { logEntries.push(JSON.parse(entry)); } catch { logEntries.push(entry); }
+  };
   /** @type {Record<string, any>} */ const sheets = {};
   ['ModelRouting', 'ChangeLog', 'Jobs', 'Config', 'AppLog', 'LlmUsage', 'Cycle'].forEach((/** @type {string} */ t) => { sheets[t] = fakeSheet(headerOf(t)); });
   (configRows || []).forEach((/** @type {any} */ r) => sheets.Config.data.push(headerOf('Config').map((/** @type {string} */ h) => r[h] === undefined ? '' : r[h])));
   sheets.ModelRouting.data.push(headerOf('ModelRouting').map((/** @type {string} */ h) => (/** @type {Record<string,string>} */ ({ Task_Key: 'AG-02', Order: '1', Alias: 'planner', Model: 'planner', Active: 'TRUE', Price_In_per_1M: '1', Price_Out_per_1M: '2', Timeout_s: '50', Provider: '' }))[h] || ''));
   const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'Europe/Berlin' };
   /** @type {Record<string,string>} */ const props = { OWNER_EMAIL: 'me@x', LITELLM_BASE_URL: 'https://proxy.example.com/v1', LITELLM_KEY: 'sk-test1234567890' };
-  const lockState = { held: false, acquisitions: 0, releases: 0 };
+  const lockState = { held: false, acquisitions: 0, releases: 0, waits: /** @type {number[]} */ ([]) };
   let openCount = 0;
   const sandbox = {
     console: { log: capture, info: capture, warn: capture, error: capture }, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, isNaN, encodeURIComponent, ApiCore, SettingsCore, LlmCore, ReviewCore,
@@ -69,7 +72,7 @@ function harness(/** @type {any[]=} */ configRows = []) {
     SpreadsheetApp: { openById: () => { openCount++; return ss; }, getActive: () => { openCount++; return ss; } },
     LockService: { getScriptLock: () => ({
       hasLock: () => lockState.held,
-      tryLock: () => { if (lockState.held) return false; lockState.held = true; lockState.acquisitions++; return true; },
+      tryLock: (/** @type {number} */ waitMs) => { lockState.waits.push(waitMs); if (lockState.held) return false; lockState.held = true; lockState.acquisitions++; return true; },
       releaseLock: () => { lockState.held = false; lockState.releases++; }
     }) },
     UrlFetchApp: { fetch: () => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ data: [{ id: 'planner' }, { id: 'reviewer' }] }), getAllHeaders: () => ({}) }) },
@@ -216,6 +219,33 @@ test('Api_ss_ opens the spreadsheet once per execution', () => {
   const second = h.apiSs();
   assert.strictEqual(first, second);
   assert.strictEqual(h.openCount(), 1);
+});
+
+test('LlmUsage always waits 8000 ms and surfaces LOCK_BUSY without throwing away the call result', () => {
+  const h = harness();
+  h.run(`
+    var usageSeq = 0;
+    ApiLlm_config_ = function () { return { budgetEur: 30, warnPct: 80, usdEur: undefined, debug: false }; };
+    ApiLlm_usageRows_ = function () { return []; };
+    ApiLlm_run_ = function (cfg, routing, spend, req) {
+      usageSeq++;
+      return { result: { ok: true }, usageRows: [{ Usage_ID: 'U' + usageSeq, Ts: new Date().toISOString(), Task_Key: req.task, Cost_EUR: 0.01, Cost_Source: 'price_table' }] };
+    };
+  `);
+  for (const sync of ['true', 'false', 'undefined']) {
+    const result = h.run(`ApiLlm_call_({ task: 'AG-02', messages: [], sync: ${sync} })`);
+    assert.strictEqual(result.ok, true, JSON.stringify(result));
+  }
+  assert.deepStrictEqual(h.lockState.waits, [8000, 8000, 8000]);
+  assert.strictEqual(h.sheets.LlmUsage.data.length, 4);
+  h.lockState.held = true;
+  const busy = h.run(`ApiLlm_call_({ task: 'AG-02', messages: [], sync: true })`);
+  assert.strictEqual(busy.ok, true, JSON.stringify(busy));
+  assert.strictEqual(h.lockState.waits[3], 8000);
+  assert.strictEqual(h.sheets.LlmUsage.data.length, 4);
+  const errors = h.logEntries.filter((/** @type {any} */ entry) => entry && entry.fn === 'llm_usage_write' && entry.level === 'error');
+  assert.strictEqual(errors.length, 1);
+  h.lockState.held = false;
 });
 
 test('Api_guardCall_ writes structured Cloud Logging without sheet writes or locks', () => {

@@ -318,7 +318,7 @@ var TcQueue = (function () {
         batchHandle = t.setTimeout(function () { batchHandle = null; runNow().catch(function () {}); }, delay);
         return batchPromise;
       }
-      function stop() { stopped = true; clearRetry(); clearBatchTimer(); settleBatch(null, null); }
+      function stop() { stopped = true; flushAgain = false; clearRetry(); clearBatchTimer(); settleBatch(null, null); }
       return { kick: kick, stop: stop };
     }
 

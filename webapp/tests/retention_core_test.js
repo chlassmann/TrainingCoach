@@ -291,13 +291,14 @@ test('selectExpiredRows: invalid input (bad today, missing header, bad days) kee
   assert.ok(RC.selectExpiredRows({ rows: [{ Ts: '2020-01-01' }], dateHeader: '', todayIso: '2026-11-30', days: 14 }).error);
 });
 
-test('sheet log retention holds the script lock across reading, selection and block deletion', () => {
+test('sheet log retention holds the script lock and falls back to single rows when block deletion fails', () => {
   const ctx = vm.createContext({ RetentionCore: RC, console });
   vm.runInContext(src, ctx);
   vm.runInContext(`
-    var lockState = { held: false, busy: false, acquisitions: 0, releases: 0, reads: [], deletes: [], blocks: [] };
+    var lockState = { held: false, busy: false, acquisitions: 0, releases: 0, reads: [], deletes: [], blocks: [], waits: [], failBlocks: false };
     var LockService = { getScriptLock: function () { return {
-      tryLock: function () {
+      tryLock: function (waitMs) {
+        lockState.waits.push(waitMs);
         if (lockState.busy || lockState.held) return false;
         lockState.held = true; lockState.acquisitions++; return true;
       },
@@ -317,7 +318,11 @@ test('sheet log retention holds the script lock across reading, selection and bl
             });
           });
         } }; },
-        deleteRows: function (r, n) { lockState.deletes.push(lockState.held); lockState.blocks.push([r, n]); data.splice(r - 1, n); }
+        deleteRows: function (r, n) {
+          lockState.deletes.push(lockState.held); lockState.blocks.push([r, n]);
+          if (lockState.failBlocks && n > 1) throw new Error('block delete failed');
+          data.splice(r - 1, n);
+        }
       };
     }
     var sheets = {
@@ -341,6 +346,27 @@ test('sheet log retention holds the script lock across reading, selection and bl
   assert.strictEqual(ctx.lockState.acquisitions, 2);
   assert.strictEqual(ctx.lockState.releases, 2);
   assert.strictEqual(ctx.lockState.held, false);
+  assert.strictEqual(JSON.stringify(ctx.lockState.waits), JSON.stringify([8000, 8000]));
+
+  ctx.lockState.reads = [];
+  ctx.lockState.deletes = [];
+  ctx.lockState.blocks = [];
+  ctx.lockState.acquisitions = 0;
+  ctx.lockState.releases = 0;
+  ctx.lockState.waits = [];
+  ctx.lockState.failBlocks = true;
+  ctx.sheets.AppLog = ctx.retentionSheet(['Log_ID', 'Ts'], ['old-log', '2020-01-01'], ['', '']);
+  ctx.sheets.OpsDedup = ctx.retentionSheet(['Op_ID', 'Processed_At'], ['old-op', '2020-01-01']);
+  const fallback = ctx.ApiRetention_logRun_(false);
+  assert.strictEqual(fallback.tabs.AppLog.deleted, 2);
+  assert.strictEqual(fallback.tabs.OpsDedup.deleted, 1);
+  assert.strictEqual(JSON.stringify(ctx.lockState.blocks), JSON.stringify([[2, 2], [3, 1], [2, 1], [2, 1]]));
+  assert.strictEqual(ctx.lockState.deletes.length, 4);
+  assert.ok(ctx.lockState.deletes.every(Boolean));
+  assert.strictEqual(ctx.lockState.acquisitions, 2);
+  assert.strictEqual(ctx.lockState.releases, 2);
+  assert.strictEqual(ctx.lockState.held, false);
+  assert.strictEqual(JSON.stringify(ctx.lockState.waits), JSON.stringify([8000, 8000]));
 });
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }

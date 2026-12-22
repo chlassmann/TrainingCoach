@@ -239,6 +239,27 @@ const mk = (/** @type {any} */ opts) => TcQueue.create(Object.assign({ storage: 
     auto.stop();
   });
 
+  await test('stop clears a single-flight follow-up requested before stop', async () => {
+    /** @type {any} */ let q;
+    let lateScheduled = false;
+    const s = server();
+    q = mk({ onChange: () => {
+      if (q.pending() === 0 && !lateScheduled) {
+        lateScheduled = true;
+        Promise.resolve().then(() => q.enqueue('late', {}));
+      }
+    } });
+    q.enqueue('a', {});
+    const auto = q.startAutoFlush(s.fn, { setTimeout: () => { throw new Error('unexpected timer'); }, clearTimeout: () => {} });
+    const first = auto.kick(true);
+    const repeated = auto.kick(true);
+    auto.stop();
+    await Promise.all([first, repeated]);
+    assert.strictEqual(s.calls.length, 1);
+    assert.strictEqual(q.pending(), 1);
+    assert.strictEqual(q.peek()[0].type, 'late');
+  });
+
   await test('envelope ok:false CLIENT_STALE -> client_stale, callback, ops kept, no retry loop', async () => {
     let cb = 0;
     const q = mk({ onClientStale: () => cb++ }); q.enqueue('a', {}); q.enqueue('b', {});
