@@ -55,6 +55,18 @@ assert.notStrictEqual(C.currentBaselineRevision(experimentRow, corrected), basel
 const superseding = Object.assign({}, tablesBefore, { Sets: tablesBefore.Sets.concat([set(100, { Set_ID: 'SET_NEW', Supersedes_ID: 'SET0' })]) });
 assert.notStrictEqual(C.currentBaselineRevision(experimentRow, superseding), baselineBefore, 'a superseding correction invalidates');
 
+const legacyRevisionRows = [{ Session_ID: 'S1', Session_Min: 60 }, { Set_ID: 'T1', Weight_Kg: 50 }];
+const legacyRevision = C.revisionOfRows(legacyRevisionRows);
+assert.strictEqual(legacyRevision, '445dd40b0e78d4969e174c593f76369242be530d6e5702c85e0715b5ff58913c');
+assert.strictEqual(C.revisionOfRows(legacyRevisionRows.slice().reverse()), legacyRevision);
+const largePrefix = 'x'.repeat(5000);
+const largeRow = { Session_ID: 'S-LARGE', Summary_Json: largePrefix + 'A' + '😀'.repeat(40000) };
+const largeRevision = C.revisionOfRows([largeRow]);
+assert.match(largeRevision, /^[0-9a-f]{64}$/);
+assert.strictEqual(C.revisionOfRows([largeRow]), largeRevision);
+assert.notStrictEqual(C.revisionOfRows([Object.assign({}, largeRow, { Summary_Json: largePrefix + 'B' + '😀'.repeat(40000) })]), largeRevision, 'content beyond the first chunk changes the revision');
+assert.strictEqual(C.revisionOfRows(Array.from({ length: 1100 }, (_, index) => ({ Set_ID: 'SET' + index }))).length, 64);
+
 const snapPlan = { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', exercises: [{ exerciseId: 'EX_A', sets: [{ weightKg: 50, reps: 10 }] }] };
 const snapInput = { plan: snapPlan, date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60,
   estimatedMinutes: 63, baselineEstimatedMinutes: 60, params: { 'est.overhead.min': 8 }, planStructure: 'A', plannedSetCount: 3, planItems: [], experimentIds: ['LE1'],
