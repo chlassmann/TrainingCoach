@@ -130,7 +130,7 @@ Depends on: ADR-07. Open points: provider retention terms are out of scope per D
 
 ## ARCH-06 Non-functional requirements and latency budgets
 
-Budgets are p95 on the Pixel over mobile data. Measure with per-action `ms` in the `AppLog` tab and adjust after the spike.
+Budgets are p95 on the Pixel over mobile data. Measure with per-action `ms` in structured Cloud Logging and adjust after the spike.
 
 | Action | Budget | Notes |
 |---|---|---|
@@ -166,7 +166,7 @@ Every figure below is an assumption from documentation as known at design time: 
 | Simultaneous executions | 30 (verify on current Google quota page) | 1-2 | queue is serialised per client |
 | UrlFetch calls per day | 20,000 (verify on current Google quota page) | a few hundred (LLM, research) | daily counter in `Config`, hard stop at 80 % |
 | UrlFetch timeout | ~60 s, not configurable (verify on current Google quota page) | sync calls 6 s per attempt, job calls <= 50 s | `max_tokens` cap, `Timeout_s` in `ModelRouting`, LiteLLM-side timeout |
-| Script lock wait | `tryLock` max in ms | 8,000 ms | retryable `LOCK_BUSY` |
+| Script lock wait | `tryLock` max in ms | 250 ms ordinary interactive; 8,000 ms critical/background and `LlmUsage` | retryable `LOCK_BUSY` |
 | Cache value size / lifetime | 100 KB per value, 6 h max, **cap 1,000 items** (read 08.11.2026) | bundle slices (532 KB = 6 chunks measured) | chunk or split keys; keep slices few; invalidate on write |
 | Properties storage | ~500 KB total, 9 KB per value (verify on current Google quota page) | keys, ids | no data in properties |
 | Spreadsheet size | 20 M cells or 100 MB (read 08.11.2026; also 200 versions per script, prune old ones) | per-set rows, a few thousand per year | far from limit; yearly archive tab optional |
@@ -211,7 +211,7 @@ Consequence: no joins or transactions, so hot reads come from one `getValues` pe
 
 ### ADR-02 Append-only event tabs plus small state tabs
 Context: concurrent phone retries, two possible devices, audit needs (health perspective: undo, audit trail).
-Decision: `Sets`, `Readiness`, `BodyMetrics`, `OpsDedup`, `LlmUsage`, `AppLog` are append-only; corrections are new rows referencing the old one. Mutable records (preferences, plan horizon, config, principles) are keyed state tabs with a `Rev` counter; writes send `baseRev`, stale writes are rejected with the current record.
+Decision: `Sets`, `Readiness`, `BodyMetrics`, `OpsDedup` and `LlmUsage` are append-only, subject to the documented BodyMetrics upsert exception; corrections are new rows referencing the old one. `AppLog` is historical only and receives no new entries. Mutable records (preferences, plan horizon, config, principles) are keyed state tabs with a `Rev` counter; writes send `baseRev`, stale writes are rejected with the current record.
 Consequence: no write conflicts on events, lock held only 100-300 ms; volume and last-load are derived, never hand-maintained; history grows (yearly archive later).
 
 ### ADR-03 One shared pure-JS rules module, double build (D8)
@@ -221,7 +221,7 @@ Consequence: build step required; hash mismatch forces reload; the LLM never doe
 
 ### ADR-04 Online-first with localStorage write queue (D3, D20)
 Context: gym floor with poor reception, no service worker in the HtmlService sandbox, Android/Pixel/Chrome only.
-Decision: normal path is immediate server write; queue items `{opId, type, payload, createdAt, attempts, state}` persisted to localStorage on every enqueue, single flusher via a localStorage lease, batch flush through `api_batchWrite` under ScriptLock with dedup by `opId` (tab `OpsDedup`, every op) and, for `set_log`/`set_add` only, natural key `Session_ID|Slot_ID|Set_No`; `set_edit` writes a new row with `Supersedes_ID`. Bootstrap bundle is cached and refreshed (stale-while-revalidate). A spike (write, close app, reopen next day) is a go/no-go before build.
+Decision: queue items `{opId, type, payload, createdAt, attempts, state}` are persisted synchronously to localStorage on every enqueue. Ordinary kicks batch for 500 ms and at most 2 s; critical ops and explicit saves flush immediately. Single-flight flushes use `api_batchWrite` under ScriptLock with dedup by `opId` (tab `OpsDedup`, every op) and, for `set_log`/`set_add` only, natural key `Session_ID|Slot_ID|Set_No`; `set_edit` writes a new row with `Supersedes_ID`. Bootstrap bundle is cached and refreshed (stale-while-revalidate). A spike (write, close app, reopen next day) is a go/no-go before build.
 Consequence: tolerates reception loss and retries safely; storage may be partitioned per deployment URL; no connectivity or timing header in the UI (D17); IndexedDB is not used.
 
 ### ADR-05 LLM proposes, code decides

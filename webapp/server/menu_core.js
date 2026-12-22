@@ -207,7 +207,7 @@ var MenuCore = (function () {
       ['Training Coach', { text: 'Start' }],
       web('Web-App', ''), web('Woche: Verlauf als Tabelle', '?tab=woche&view=tabelle'), web('Körper: 4 Wochen', '?tab=koerper&period=4w'), web('Einstellungen', '?tab=einst'),
       tabLink('Wochenstatus (Soll/Ist)', 'Wochenstatus'), tabLink('Einheiten', 'Sessions'), tabLink('Sätze', 'Sets'), tabLink('Körperdaten', 'BodyMetrics'),
-      tabLink('Pläne', 'PlanHorizon'), tabLink('Vorschläge', 'Proposals'), tabLink('Aufgaben', 'Jobs'), tabLink('Konfiguration', 'Config'), tabLink('Fehlerlog', 'AppLog'),
+      tabLink('Pläne', 'PlanHorizon'), tabLink('Vorschläge', 'Proposals'), tabLink('Aufgaben', 'Jobs'), tabLink('Konfiguration', 'Config'), tabLink('AppLog (Altbestand)', 'AppLog'),
       ['Menü', { text: 'Menü "Training Coach" in der Menüleiste' }],
     ];
     while (rows.length < 16) rows.push(['', { text: '' }]);

@@ -10,9 +10,11 @@ var API_OPS_WINDOW_ROWS = 2000;
 // windows are unsupported: queue ops are minutes/days old, not weeks. Natural-key window = Sets bootstrap window (800 rows).
 var API_NATKEY_WINDOW_ROWS = API_SETS_WINDOW_ROWS;
 var API_READINESS_DEDUP_ROWS = 200;
+var API_INTERACTIVE_LOCK_WAIT_MS = 250;
+var API_BACKGROUND_LOCK_WAIT_MS = 8000;
 var _ssCache = null;
 var _ssLegacyWarned = false; // M11: Legacy-Property-Namen (TEST_SS_ID/SHEET_ID) nur einmal pro Execution warnen
-var _logBuf = null;
+var _textFormatStates = [];
 
 function doGet(e) {
   var t = HtmlService.createTemplateFromFile('Index');
@@ -55,8 +57,16 @@ function api_batchWrite(ops, clientVersion) {
   }, 'batchWrite');
 }
 
+function Api_batchLockWaitMs_(ops, lockWaitMs) {
+  if (lockWaitMs !== undefined) return lockWaitMs;
+  var critical = ops.some(function (op) {
+    return op && (op.type === 'session_start' || op.type === 'session_finish' || op.type === 'session_reopen' || op.type === 'readiness' || op.type === 'health_flag_discard');
+  });
+  return critical ? API_BACKGROUND_LOCK_WAIT_MS : API_INTERACTIVE_LOCK_WAIT_MS;
+}
+
 /** Batch-write core, used by api_batchWrite (owner session via Api_guardCall_). */
-function Api_batchWriteImpl_(ops, clientVersion) {
+function Api_batchWriteImpl_(ops, clientVersion, lockWaitMs) {
     if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
     if (!Array.isArray(ops) || ops.length === 0) return { err: { code: 'VALIDATION', msg: 'Keine Operationen übergeben.' } };
     if (ops.length > ApiCore.MAX_OPS) return { err: { code: 'VALIDATION', msg: 'Maximal ' + ApiCore.MAX_OPS + ' Operationen pro Aufruf.' } };
@@ -65,7 +75,8 @@ function Api_batchWriteImpl_(ops, clientVersion) {
     var schema = Api_schema_(ss);
     var anyValid = ops.some(function (op) { return ApiCore.validateOp(op, schema).ok; });
     var lock = LockService.getScriptLock();
-    if (anyValid && !lock.tryLock(8000)) return { err: { code: 'LOCK_BUSY' }, retryable: true };
+    var waitMs = Api_batchLockWaitMs_(ops, lockWaitMs);
+    if (anyValid && !lock.tryLock(waitMs)) return { err: { code: 'LOCK_BUSY' }, retryable: true };
     var finished = [], startDates = {}, out, learningSnapshots = {};
     var needsHealthFlags = ops.some(function (op) { return op && (op.type === 'health_flag_discard' || op.type === 'body_week' && op.payload && op.payload.healthFlagId); });
     try {
@@ -107,7 +118,7 @@ function Api_batchWriteImpl_(ops, clientVersion) {
         var rows = plan.appends[tab];
         if (rows.length) { Api_append_(Api_sheet_(ss, tab), rows, tab, columns[tab]); wrote = true; }
       });
-      plan.updates.forEach(function (u) { if (Api_applyUpdate_(Api_sheet_(ss, u.tab), columns[u.tab] || Api_header_(Api_sheet_(ss, u.tab)), u)) wrote = true; });
+      if (Api_applyUpdates_(ss, plan.updates, columns)) wrote = true;
       if (plan.dedupRows.length) { Api_append_(Api_sheet_(ss, 'OpsDedup'), plan.dedupRows, 'OpsDedup', columns.OpsDedup); wrote = true; }
       if (wrote) { Api_bumpVersion_(); SpreadsheetApp.flush(); }
       finished = ApiCore.finishedSessionIds(ops, plan.results);
@@ -128,9 +139,9 @@ function Api_batchWriteImpl_(ops, clientVersion) {
 
 // ---------- Api_guardCall_ / envelope ----------
 
-/** Wraps a handler thunk returning {data}|{err:{code,msg?},retryable?}. Owner check, timing, AppLog, never throws. */
+/** Wraps a handler thunk returning {data}|{err:{code,msg?},retryable?}. Owner check, timing, Cloud Logging, never throws. */
 function Api_guardCall_(fn, name) {
-  return Api_logBatch_(function () { return Api_guard_(fn, name); });
+  return Api_guard_(fn, name);
 }
 
 function Api_guard_(fn, name) {
@@ -152,7 +163,7 @@ function Api_guard_(fn, name) {
       if (r.err && r.err.code !== 'LOCK_BUSY' && !r.quiet) Api_log_('WARN', name, 'error ' + r.err.code + (r.err.msg ? ' — ' + String(r.err.msg).slice(0, 300) : ''), {});
     }
   } catch (e) {
-    console.error(name + ': ' + String(e && e.stack ? e.stack : e)); // Executions view works even when AppLog is unreachable (bad TEST_SS_ID, no access)
+    console.error(name + ': ' + String(e && e.stack ? e.stack : e)); // Executions view works even when the spreadsheet is unreachable (bad TEST_SS_ID, no access)
     if (e && e.code === 'CONFIG_MISSING') { // strict Config read failed: pass the code + German message through instead of INTERNAL
       Api_log_('WARN', name, 'error CONFIG_MISSING: ' + String(e && e.message ? e.message : e), { key: e.key });
       env = Api_env_(false, null, { code: 'CONFIG_MISSING', msg: String(e && e.message ? e.message : e) }, false);
@@ -170,45 +181,33 @@ function Api_env_(ok, data, err, retryable) {
   return ApiCore.envelope(ok, data, err, retryable, { schemaV: SCHEMA_V, rulesHash: Rules.RULES_HASH, nowIso: new Date().toISOString() });
 }
 
-/** Best effort; every free-text cell goes through ApiCore.safeText (formula guard, same as client input). AppLog columns Log_ID, Ts, Level, Origin, Fn, Message, Context_Json, App_Version, Schema_V. */
+/** Best effort structured Cloud Logging; the historical AppLog sheet receives no new entries. */
 function Api_log_(level, fn, message, ctx) {
   try {
     var now = new Date().toISOString();
-    var uid = typeof Utilities !== 'undefined' && Utilities.getUuid ? Utilities.getUuid().slice(0, 8) : String(Math.floor(Math.random() * 1e6)); // D196/L5
-    var row = ['L_' + now + '_' + uid, now, ApiCore.safeText(String(level).toLowerCase(), 20), 'server', ApiCore.safeText(fn || '', 100), ApiCore.safeText(message, 2000), JSON.stringify(ctx || {}), BUILD_ID, SCHEMA_V];
-    if (_logBuf) { _logBuf.push(row); return; }
-    Api_writeLogs_([row]);
-  } catch (e) { /* logging never breaks a call */ }
-}
-
-function Api_logBatch_(fn) {
-  var previous = _logBuf;
-  _logBuf = [];
-  try { return fn(); }
-  finally {
-    try { Api_flushLogs_(); } finally { _logBuf = previous; }
+    var uid = typeof Utilities !== 'undefined' && Utilities.getUuid ? Utilities.getUuid().slice(0, 8) : String(Math.floor(Math.random() * 1e6));
+    var normalized = ApiCore.safeText(String(level).toLowerCase(), 20);
+    var context = ctx || {};
+    var serialized = JSON.stringify(context);
+    if (serialized.length > 45000) context = { truncated: true, characters: serialized.length };
+    var entry = {
+      logId: 'L_' + now + '_' + uid,
+      ts: now,
+      level: normalized,
+      origin: 'server',
+      fn: ApiCore.safeText(fn || '', 100),
+      message: ApiCore.safeText(message, 2000),
+      context: context,
+      appVersion: BUILD_ID,
+      schemaV: SCHEMA_V
+    };
+    var method = normalized === 'error' ? 'error' : normalized === 'warn' ? 'warn' : 'info';
+    var serializedEntry = JSON.stringify(entry);
+    if (typeof console[method] === 'function') console[method](serializedEntry);
+    else console.log(serializedEntry);
+  } catch (e) {
+    try { console.error('Api_log_ failed: ' + String(e)); } catch (_) {}
   }
-}
-
-function Api_flushLogs_() {
-  if (!_logBuf || !_logBuf.length) return;
-  Api_writeLogs_(_logBuf.splice(0, _logBuf.length));
-}
-
-function Api_writeLogs_(rows) {
-  var lock = null, release = false;
-  try {
-    var sh = Api_ss_().getSheetByName('AppLog');
-    if (!sh) return;
-    lock = LockService.getScriptLock();
-    var held = typeof lock.hasLock === 'function' && lock.hasLock();
-    if (!held) {
-      if (!lock.tryLock(5000)) { console.warn('Api_writeLogs_: lock busy, ' + rows.length + ' log rows dropped'); return; }
-      release = true;
-    }
-    Api_append_(sh, rows);
-  } catch (e) { console.error('Api_writeLogs_ failed: ' + String(e)); }
-  finally { if (release) { try { lock.releaseLock(); } catch (e) {} } }
 }
 
 // ---------- Sheet helpers (bounded reads only) ----------
@@ -275,10 +274,7 @@ function Api_append_(sh, rows, tab, header) {
   var maxR = sh.getMaxRows(), maxC = sh.getMaxColumns();
   if (maxC < w) sh.insertColumnsAfter(maxC, w - maxC);
   if (maxR < start + n - 1) sh.insertRowsAfter(maxR, start + n - 1 - maxR);
-  if (tab) {
-    var cols = ApiCore.textColumns(tab, header || Api_header_(sh)).filter(function (c) { return c <= w; });
-    if (cols.length) sh.getRangeList(cols.map(function (c) { return sh.getRange(start, c, n, 1).getA1Notation(); })).setNumberFormat('@');
-  }
+  Api_ensureTextFormats_(sh, tab, header, start, n);
   sh.getRange(start, 1, n, w).setValues(rows);
 }
 /** Values of one column over the tail window, as strings (replay protection for Session_ID / Readiness_ID). */
@@ -347,22 +343,141 @@ function Api_naturalKeys_(sh, header, ops) {
   });
   return keys;
 }
-function Api_applyUpdate_(sh, header, u) {
-  var lr = sh.getLastRow();
-  if (lr < 2) return false;
-  var kc = header.indexOf(u.keyCol) + 1;
-  var col = sh.getRange(2, kc, lr - 1, 1).getValues();
-  var hit = -1;
-  for (var i = 0; i < col.length; i++) {
-    var cellVal = String(ApiJobs_cell_(col[i][0])); // cell_: Date cells arrive as Date objects -> full ISO timestamp, keys are date-only (OutlookDays.Date)
-    if (cellVal === u.key || (/^\d{4}-\d{2}-\d{2}T/.test(cellVal) && cellVal.slice(0, 10) === String(u.key).slice(0, 10))) hit = i; // D191: the LAST matching row wins - exactly the row the readers (latestBodyWeeks) use, so update and read address the same record
-  }
-  if (hit < 0) return false; // row not found: nothing to update (client retries stay idempotent)
-  Object.keys(u.values).forEach(function (k) {
-    var c = header.indexOf(k) + 1;
-    if (c > 0) sh.getRange(hit + 2, c).setValue(u.values[k]);
+function Api_cellEqual_(a, b) {
+  if (a === b) return true;
+  var as = ApiJobs_cell_(a), bs = ApiJobs_cell_(b);
+  if (as === bs) return true;
+  if ((a instanceof Date || b instanceof Date) && (/^\d{4}-\d{2}-\d{2}$/.test(as) || /^\d{4}-\d{2}-\d{2}$/.test(bs))) return as.slice(0, 10) === bs.slice(0, 10);
+  if (typeof a === 'boolean' || typeof b === 'boolean') return as.toLowerCase() === bs.toLowerCase();
+  return false;
+}
+
+function Api_rowChanged_(header, current, next) {
+  for (var i = 0; i < header.length; i++) if (!Api_cellEqual_(current[i], next[i])) return true;
+  return false;
+}
+
+function Api_updateKeyMatches_(value, key) {
+  var cellVal = String(ApiJobs_cell_(value));
+  return cellVal === key || (/^\d{4}-\d{2}-\d{2}T/.test(cellVal) && cellVal.slice(0, 10) === String(key).slice(0, 10));
+}
+
+function Api_mergeRowRanges_(ranges) {
+  var sorted = ranges.filter(function (r) { return r && r.start >= 1 && r.end >= r.start; }).map(function (r) { return { start: r.start, end: r.end }; }).sort(function (a, b) { return a.start - b.start || a.end - b.end; });
+  var merged = [];
+  sorted.forEach(function (r) {
+    var last = merged[merged.length - 1];
+    if (last && r.start <= last.end + 1) last.end = Math.max(last.end, r.end);
+    else merged.push(r);
   });
+  return merged;
+}
+
+function Api_ensureTextFormatBlocks_(sh, tab, header, blocks) {
+  if (!tab || !blocks.length) return;
+  header = header || Api_header_(sh);
+  var cols = ApiCore.textColumns(tab, header);
+  if (!cols.length) return;
+  var state = null;
+  for (var i = 0; i < _textFormatStates.length; i++) {
+    var candidate = _textFormatStates[i];
+    if (candidate.sh === sh && candidate.tab === tab && candidate.header.join('\u0000') === header.join('\u0000')) { state = candidate; break; }
+  }
+  if (!state) {
+    state = { sh: sh, tab: tab, header: header.slice(), ranges: [] };
+    _textFormatStates.push(state);
+  }
+  var requested = Api_mergeRowRanges_(blocks), pending = requested.map(function (r) { return { start: r.start, end: r.end }; });
+  state.ranges.forEach(function (covered) {
+    var next = [];
+    pending.forEach(function (segment) {
+      if (covered.end < segment.start || covered.start > segment.end) { next.push(segment); return; }
+      if (covered.start > segment.start) next.push({ start: segment.start, end: covered.start - 1 });
+      if (covered.end < segment.end) next.push({ start: covered.end + 1, end: segment.end });
+    });
+    pending = next;
+  });
+  var ranges = [];
+  pending.forEach(function (segment) {
+    cols.forEach(function (c) { ranges.push(sh.getRange(segment.start, c, segment.end - segment.start + 1, 1).getA1Notation()); });
+  });
+  if (ranges.length) sh.getRangeList(ranges).setNumberFormat('@');
+  state.ranges = Api_mergeRowRanges_(state.ranges.concat(requested));
+}
+
+function Api_ensureTextFormats_(sh, tab, header, startRow, rowCount) {
+  Api_ensureTextFormatBlocks_(sh, tab, header, [{ start: startRow, end: startRow + rowCount - 1 }]);
+}
+
+function Api_writeRowValues_(sh, tab, header, rowIndex, values) {
+  Api_ensureTextFormats_(sh, tab, header, rowIndex, 1);
+  sh.getRange(rowIndex, 1, 1, header.length).setValues([values]);
+}
+
+function Api_writeRowBlocks_(sh, tab, header, byRow) {
+  var rowIndexes = Object.keys(byRow).map(Number).sort(function (a, b) { return a - b; });
+  if (!rowIndexes.length) return false;
+  var blocks = [], start = 0;
+  while (start < rowIndexes.length) {
+    var end = start + 1;
+    while (end < rowIndexes.length && rowIndexes[end] === rowIndexes[end - 1] + 1) end++;
+    blocks.push({ start: rowIndexes[start], end: rowIndexes[end - 1], values: rowIndexes.slice(start, end).map(function (rowIndex) { return byRow[rowIndex]; }) });
+    start = end;
+  }
+  Api_ensureTextFormatBlocks_(sh, tab, header, blocks);
+  blocks.forEach(function (block) { sh.getRange(block.start, 1, block.values.length, header.length).setValues(block.values); });
   return true;
+}
+
+function Api_readRowBlocks_(sh, header, rowIndexes) {
+  var byRow = {};
+  var sorted = rowIndexes.filter(function (value, index, all) { return all.indexOf(value) === index; }).sort(function (a, b) { return a - b; });
+  var start = 0;
+  while (start < sorted.length) {
+    var end = start + 1;
+    while (end < sorted.length && sorted[end] === sorted[end - 1] + 1) end++;
+    var values = sh.getRange(sorted[start], 1, end - start, header.length).getValues();
+    for (var i = start; i < end; i++) byRow[sorted[i]] = values[i - start];
+    start = end;
+  }
+  return byRow;
+}
+
+function Api_applyUpdates_(ss, updates, columns) {
+  if (!updates || !updates.length) return false;
+  var groups = Object.create(null);
+  updates.forEach(function (u) {
+    var key = u.tab + '|' + u.keyCol;
+    (groups[key] = groups[key] || []).push(u);
+  });
+  var wrote = false;
+  Object.keys(groups).forEach(function (groupKey) {
+    var list = groups[groupKey], first = list[0], sh = Api_sheet_(ss, first.tab);
+    var header = columns && columns[first.tab] || Api_header_(sh);
+    var keyIndex = header.indexOf(first.keyCol), lastRow = sh.getLastRow();
+    if (keyIndex < 0 || lastRow < 2) return;
+    var keys = sh.getRange(2, keyIndex + 1, lastRow - 1, 1).getValues();
+    var placements = [], rowIndexes = [];
+    list.forEach(function (u) {
+      var hit = -1;
+      for (var i = 0; i < keys.length; i++) if (Api_updateKeyMatches_(keys[i][0], u.key)) hit = i + 2;
+      if (hit < 0) return;
+      placements.push({ update: u, rowIndex: hit });
+      rowIndexes.push(hit);
+    });
+    if (!placements.length) return;
+    var byRow = Api_readRowBlocks_(sh, header, rowIndexes), original = {};
+    Object.keys(byRow).forEach(function (rowIndex) { original[rowIndex] = byRow[rowIndex].slice(); });
+    placements.forEach(function (placement) {
+      var u = placement.update, rowIndex = placement.rowIndex, current = byRow[rowIndex];
+      byRow[rowIndex] = header.map(function (h, i) { return Object.prototype.hasOwnProperty.call(u.values, h) ? u.values[h] : current[i]; });
+    });
+    Object.keys(byRow).forEach(function (rowIndex) {
+      if (!Api_rowChanged_(header, original[rowIndex], byRow[rowIndex])) delete byRow[rowIndex];
+    });
+    if (Api_writeRowBlocks_(sh, first.tab, header, byRow)) wrote = true;
+  });
+  return wrote;
 }
 function Api_schema_(ss) {
   var rp = Api_readTail_(Api_sheet_(ss, 'RuleParams'), 500);
@@ -503,7 +618,7 @@ function Api_buildBootstrap_(sessionDate) {
   if (cycle.Training_Days) { try { trainingDays = JSON.parse(cycle.Training_Days); } catch (e) { trainingDays = String(cycle.Training_Days); } }
 
   return {
-    session: ApiPlan_baseSession_(sessionDate), // MIG-35: base plan of today (PlanCore, accepted = []); null + AppLog reason if no template matches; never throws
+    session: ApiPlan_baseSession_(sessionDate), // MIG-35: base plan of today (PlanCore, accepted = []); null + Cloud Logging reason if no template matches; never throws
     last: last,
     preferences: null,      // MIG-31/32
     weekVolume: weekVolume,

@@ -20,7 +20,7 @@
 - [resolved: 04 and 05 use gpt-5.4 as reviewer fallback] C15 (04) Reviewer fallback opus-4.8 is same vendor as Sonnet → change to gpt-5.4 (cross-vendor fallback principle).
 - [resolved: 03 FL-08] C16 (04) AG-03 plan reviewer runs on every horizon draft, on daily plans only with warnings/repairs (cost choice) → keep, mention in 03 FL-08.
 - [resolved: 03/04/05/06/08 renamed] C17 (02) Canonical names: tabs TAB-01..27 in 02 are authoritative (Proposals, SafetyEvents, Sets with Weight_Raw/Weight_Kg/Weight_Parse, Status, Op_ID, Granularity, Hard_Set). Replace GateEvents→SafetyEvents, ResearchNotes→EvidenceLog (+ Drive), Weight_Value/Weight_Parsed→Weight_Kg/Weight_Parse in 03/04/05/06.
-- [open: in README (items 7-8)] C18 (02) Open: Session_Min vs per-exercise timestamps for estimateMinutes; AppLog/OpsDedup monthly compaction (accept).
+- [open: in README (items 7-8)] C18 (02) Open: Session_Min vs per-exercise timestamps for estimateMinutes; OpsDedup monthly compaction (accept). Historical AppLog compaction is no longer open because AppLog receives no new entries and is removed by retention.
 - [resolved: 02 TAB-28, 01 ADR-13, 05, 06] C19 (02) C3 not covered: no numeric rule-parameter tab. Add TAB-28 RuleParams (Param_ID, Value, Unit, Principle_ID, Valid_From, Status) read by bootstrap → rules module; reference it in 01/05/06.
 - [resolved: 00-outline now D1-D24] C20 (08) Outline line "D1–D24" → update to D1–D24.
 - [resolved: 01 ADR-03 and test section, 05 section 2] C21 (08) Goldens for nextLoad/topSetBackoff/applyReadiness/estimateMinutes/deloadSets/e1rm/safetyGate come from CLAUDE.md + skills (hand-written cases, user review), not from training_tools.py. Check 01/05 say the same.

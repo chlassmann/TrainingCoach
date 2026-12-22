@@ -13,7 +13,8 @@
 // round-trip as exact strings (holdsLease compares them), the sheet must not turn them into Date cells. Updates also write strings into '@' cells.
 var API_JOBS_WINDOW_ROWS = 300;          // Jobs tail window (never a full-sheet read, MIG-03); the queue is short, finished rows age out of the window
 var API_JOBS_PROPOSAL_WINDOW_ROWS = 300; // Proposals tail window for the per-job idempotency lookup
-var API_JOBS_LOCK_WAIT_MS = 8000;
+var API_JOBS_LOCK_WAIT_MS = typeof API_INTERACTIVE_LOCK_WAIT_MS === 'number' ? API_INTERACTIVE_LOCK_WAIT_MS : 250;
+var API_JOBS_BACKGROUND_LOCK_WAIT_MS = typeof API_BACKGROUND_LOCK_WAIT_MS === 'number' ? API_BACKGROUND_LOCK_WAIT_MS : 8000;
 var API_JOBS_CELL_MAX = 49000;           // Sheets cell limit is 50 000 characters
 var API_JOBS_TICK_FN = 'jobsTick_'; /* trailing _ keeps the handler off the google.script.run surface (CLAUDE.md P22); the time trigger calls it directly */
 var API_JOBS_TICK_MINUTES = 5;           // spikes.md MIG-03: >= 2 min (billed 2,67 s per tick); ClockTriggerBuilder.everyMinutes only accepts 1, 5, 10, 15, 30
@@ -21,9 +22,10 @@ var API_JOBS_TICK_MAX_JOBS = 5;          // D148 chaining: queued follow-up jobs
 var API_JOBS_TICK_BUDGET_MS = 240000;    // ... while the tick budget lasts (< 270 s per-job deadline, buffer to the 360 s Apps Script limit)
 
 /** Runs fn under the script lock; returns {busy:true} when the lock is not obtained. Never nested. */
-function ApiJobs_withLock_(fn) {
+function ApiJobs_withLock_(fn, waitMs) {
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(API_JOBS_LOCK_WAIT_MS)) return { busy: true };
+  var timeoutMs = waitMs === undefined ? API_JOBS_LOCK_WAIT_MS : waitMs;
+  if (!lock.tryLock(timeoutMs)) return { busy: true };
   try {
     return fn();
   } finally { lock.releaseLock(); }
@@ -52,10 +54,10 @@ function ApiJobs_writeRow_(ss, tab, keyCol, row, windowRows) {
   var t = ApiJobs_readTable_(sh, windowRows);
   for (var i = t.rows.length - 1; i >= 0; i--) {
     if (String(t.rows[i][keyCol]) !== String(row[keyCol])) continue;
-    var vals = [t.header.map(function (h) { return ApiJobs_cell_(row[h]); })];
-    var rng = sh.getRange(t.firstRow + i, 1, 1, t.header.length);
-    rng.setNumberFormat('@');
-    rng.setValues(vals);
+    var vals = t.header.map(function (h) { return ApiCore.safeText(ApiJobs_cell_(row[h]), 50000); });
+    var changed = false;
+    for (var c = 0; c < t.header.length; c++) if (!Api_cellEqual_(t.rows[i][t.header[c]], vals[c])) { changed = true; break; }
+    if (changed) Api_writeRowValues_(sh, tab, t.header, t.firstRow + i, vals);
     return;
   }
   throw new Error(tab + ' row not found in the tail window: ' + row[keyCol]);
@@ -73,7 +75,7 @@ function ApiJobs_getProposal_(ss, id) {
 }
 
 /** Review result into a still-pending proposal (Validation_Json, Summary_DE, Rev+1) under one short lock. Never touches Payload_Json or Status. Returns true when written. */
-function ApiJobs_updateProposal_(ss, id, patch) {
+function ApiJobs_updateProposal_(ss, id, patch, waitMs) {
   if (String(patch.Validation_Json || '').length > API_JOBS_CELL_MAX) throw new Error('validation exceeds the cell limit');
   var out = ApiJobs_withLock_(function () {
     var cur = ApiJobs_getProposal_(ss, id);
@@ -85,24 +87,30 @@ function ApiJobs_updateProposal_(ss, id, patch) {
     next.Rev = (Number(cur.Rev) || 0) + 1;
     ApiJobs_writeRow_(ss, 'Proposals', 'Proposal_ID', next, API_JOBS_PROPOSAL_WINDOW_ROWS);
     return { ok: true };
-  });
+  }, waitMs);
   if (out.busy) throw new Error('Proposals lock busy'); // transient: the review job is retried
   return out.ok;
 }
 
-function ApiJobs_appendRow_(ss, tab, row) {
+function ApiJobs_appendRows_(ss, tab, rows) {
+  if (!rows || !rows.length) return;
   var sh = Api_sheet_(ss, tab);
   var header = Api_header_(sh);
-  Api_append_(sh, [header.map(function (h) { return ApiCore.safeText(ApiJobs_cell_(row[h]), 50000); })], tab, header); // formula guard for every cell (Error / Params_Json / proposal text can carry model or exception text); 50000 = Sheets cell limit, so JSON is never cut
+  var values = rows.map(function (row) { return header.map(function (h) { return ApiCore.safeText(ApiJobs_cell_(row[h]), 50000); }); });
+  Api_append_(sh, values, tab, header);
+}
+
+function ApiJobs_appendRow_(ss, tab, row) {
+  ApiJobs_appendRows_(ss, tab, [row]);
 }
 
 /** Once-only Proposals append: the Proposal_ID lookup and the append are ONE locked step (a second worker that finished the same job after the start lookup must not write a duplicate). Returns {appended:boolean}. */
-function ApiJobs_appendProposalOnce_(ss, row) {
+function ApiJobs_appendProposalOnce_(ss, row, waitMs) {
   var out = ApiJobs_withLock_(function () {
     if (ApiJobs_getProposal_(ss, row.Proposal_ID)) return { appended: false };
     ApiJobs_appendRow_(ss, 'Proposals', row);
     return { appended: true };
-  });
+  }, waitMs);
   if (out.busy) throw new Error('Proposals lock busy'); // transient: the job is retried, the once-only append prevents a duplicate row
   return out;
 }
@@ -113,32 +121,65 @@ function ApiJobs_appendProposalOnce_(ss, row) {
  * @param {number=} maxAttempts overrides JobsCore.MAX_ATTEMPTS (D181: a sliced research question needs more attempts)
  * @returns {{ok:boolean, jobId?:string, created?:boolean, status?:string, code?:string, msg?:string}}
  */
-function ApiJobs_enqueue_(type, params, opId, retryFailed, maxAttempts) {
+function ApiJobs_enqueue_(type, params, opId, retryFailed, maxAttempts, waitMs) {
+  var out = ApiJobs_enqueueMany_([{ type: type, params: params, opId: opId, retryFailed: retryFailed, maxAttempts: maxAttempts }], waitMs);
+  return out.busy ? { ok: false, code: 'LOCK_BUSY' } : out.results[0];
+}
+
+function ApiJobs_enqueueMany_(requests, waitMs) {
+  if (!requests || !requests.length) return { results: [] };
   var ss = Api_ss_();
   var out = ApiJobs_withLock_(function () {
-    var jobs = ApiJobs_readJobs_(ss);
-    var key = retryFailed ? ReviewCore.resolveOpId(jobs, opId) : opId; // FL-08: a FAILED job may be requested again under a new key; the lookup and the append stay one locked step
-    var args = { type: type, params: params, opId: key, nowIso: new Date().toISOString(), jobId: key, maxAttempts: maxAttempts };
-    /** @type {any} */
-    var res;
-    if (String(type) === 'session_assess') {
-      var property = JobsCore.sessionAssessKey(String(params && params.sessionId || ''));
-      var props = PropertiesService.getScriptProperties();
-      res = JobsCore.reserveSessionAssess(jobs, args, props.getProperty(property));
-      if (res.value && res.changed) props.setProperty(property, JSON.stringify(res.value));
-      if (res.error) return { ok: false, code: 'VALIDATION', msg: res.error };
-      if (res.append) {
-        ApiJobs_appendRow_(ss, 'Jobs', res.job);
-        props.setProperty(property, JSON.stringify(JobsCore.sessionAssessSeen(res.value, key, res.job)));
+    var jobs = ApiJobs_readJobs_(ss), newRows = [], results = [], props = null;
+    var propertyValues = {}, beforeTouched = {}, assessmentRows = [];
+    requests.forEach(function (request) {
+      var type = request.type, params = request.params, opId = request.opId;
+      var key = request.retryFailed ? ReviewCore.resolveOpId(jobs, opId) : opId;
+      var args = { type: type, params: params, opId: key, nowIso: new Date().toISOString(), jobId: key, maxAttempts: request.maxAttempts };
+      var res;
+      if (String(type) === 'session_assess') {
+        if (!props) props = PropertiesService.getScriptProperties();
+        var property = JobsCore.sessionAssessKey(String(params && params.sessionId || ''));
+        if (!Object.prototype.hasOwnProperty.call(propertyValues, property)) propertyValues[property] = props.getProperty(property);
+        res = JobsCore.reserveSessionAssess(jobs, args, propertyValues[property]);
+        if (res.value) {
+          propertyValues[property] = JSON.stringify(res.value);
+          if (res.changed) beforeTouched[property] = true;
+        }
+        if (res.error) { results.push({ ok: false, code: 'VALIDATION', msg: res.error }); return; }
+        if (res.append) {
+          newRows.push(res.job);
+          jobs.push(res.job);
+          assessmentRows.push({ property: property, key: key, job: res.job });
+          propertyValues[property] = JSON.stringify(JobsCore.sessionAssessSeen(res.value, key, res.job));
+        }
+      } else {
+        res = JobsCore.enqueue(jobs, args);
+        if (res.error) { results.push({ ok: false, code: 'VALIDATION', msg: res.error }); return; }
+        if (res.created) { newRows.push(res.job); jobs.push(res.job); }
       }
-    } else {
-      res = JobsCore.enqueue(jobs, args);
-      if (res.error) return { ok: false, code: 'VALIDATION', msg: res.error };
-      if (res.created) ApiJobs_appendRow_(ss, 'Jobs', res.job);
-    }
-    return { ok: true, jobId: String(res.job.Job_ID), created: res.created, status: String(res.job.Status) };
-  });
-  return out.busy ? { ok: false, code: 'LOCK_BUSY' } : out;
+      results.push({ ok: true, jobId: String(res.job.Job_ID), created: res.created, status: String(res.job.Status) });
+    });
+    var beforeProperties = {}, afterProperties = {};
+    Object.keys(beforeTouched).forEach(function (property) {
+      var value = JSON.parse(propertyValues[property]);
+      assessmentRows.forEach(function (item) {
+        if (item.property !== property) return;
+        value = JobsCore.sessionAssessSeen(value, item.key, item.job);
+        value.ops['OP_' + item.key].seen = false;
+      });
+      beforeProperties[property] = JSON.stringify(value);
+    });
+    assessmentRows.forEach(function (item) {
+      var value = afterProperties[item.property] ? JSON.parse(afterProperties[item.property]) : JSON.parse(propertyValues[item.property]);
+      afterProperties[item.property] = JSON.stringify(JobsCore.sessionAssessSeen(value, item.key, item.job));
+    });
+    if (props) Object.keys(beforeProperties).forEach(function (key) { props.setProperty(key, beforeProperties[key]); });
+    ApiJobs_appendRows_(ss, 'Jobs', newRows);
+    if (props) Object.keys(afterProperties).forEach(function (key) { props.setProperty(key, afterProperties[key]); });
+    return { results: results };
+  }, waitMs);
+  return out.busy ? { busy: true } : out;
 }
 
 /** Proposal rows of one job (idempotency: a retry after a lost lease must not write a second proposal). */
@@ -313,11 +354,11 @@ function ApiJobs_io_(ss) {
     },
     cellMax: API_JOBS_CELL_MAX,
     shot: ApiShot_env_(), // MIG-44 screenshot_extract: Drive I/O (Api_shot.gs)
-    appendProposal: function (row) { return ApiJobs_appendProposalOnce_(ss, row); },
+    appendProposal: function (row) { return ApiJobs_appendProposalOnce_(ss, row, API_JOBS_BACKGROUND_LOCK_WAIT_MS); },
     getProposal: function (id) { return ApiJobs_getProposal_(ss, id); },
-    updateProposal: function (id, patch) { return ApiJobs_updateProposal_(ss, id, patch); },
+    updateProposal: function (id, patch) { return ApiJobs_updateProposal_(ss, id, patch, API_JOBS_BACKGROUND_LOCK_WAIT_MS); },
     enqueueJob: function (type, params, opId, maxAttempts) { // chained jobs (plan_review, revision re-plan, research slices): own short lock, idempotent by opId; a failed enqueue throws so the caller leaves the state 'queued'
-      var res = ApiJobs_enqueue_(type, params, opId, false, maxAttempts);
+      var res = ApiJobs_enqueue_(type, params, opId, false, maxAttempts, API_JOBS_BACKGROUND_LOCK_WAIT_MS);
       if (!res.ok) throw new Error('enqueue failed: ' + String(res.code || res.msg));
       return res;
     },
@@ -340,7 +381,7 @@ function ApiJobs_io_(ss) {
     research: ApiResearch_env_(ss) // MIG-42 (Api_research.gs)
   };
   return {
-    lock: ApiJobs_withLock_,
+    lock: function (fn) { return ApiJobs_withLock_(fn, API_JOBS_BACKGROUND_LOCK_WAIT_MS); },
     readJobs: function () { return ApiJobs_readJobs_(ss); },
     readJob: function (id) { var j = ApiJobs_readJobs_(ss).filter(function (x) { return String(x.Job_ID) === String(id); }); return j.length ? j[0] : null; },
     writeJob: function (row) { ApiJobs_writeJob_(ss, row); },
@@ -369,7 +410,7 @@ function ApiJobs_processNext_() {
 function ApiJobs_todayIso_() { return Utilities.formatDate(new Date(), Api_ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd'); }
 
 /**
- * FL-08, server side: called by api_batchWrite AFTER it released the script lock (ApiJobs_enqueue_ takes it again). One daily_plan job per finished session,
+ * FL-08, server side: called by api_batchWrite AFTER it released the script lock (ApiJobs_enqueueMany_ takes it again). One daily_plan job per finished session,
  * key ReviewCore.fl08Key (idempotent). NO retryFailed here: a replayed finish must never re-create a failed (possibly paid) job; the user asks again via api_enqueueJob.
  * Date: from the batch's session_start ops (knownDates), else the Sessions row; a plan day already in the past (late replay/backfill) is skipped.
  * Never throws: the finish is already stored. @param {string[]} sessionIds @param {Record<string,string>=} knownDates
@@ -384,6 +425,7 @@ function ApiJobs_afterFinish_(sessionIds, knownDates) {
     var configValues = ApiJobs_configValues_(ss, ['post_review_enabled', 'learning_mode']);
     var reviewEnabled = configValues.post_review_enabled === 'TRUE'; // one Config read for the whole batch, not per session
     var learningMode = String(configValues.learning_mode || '').toLowerCase(), learningSessions = null;
+    var requests = [], requestMeta = [];
     sessionIds.forEach(function (id) {
       var date = dates[id] || '';
       if (!date) {
@@ -396,14 +438,14 @@ function ApiJobs_afterFinish_(sessionIds, knownDates) {
       var key = ReviewCore.fl08Key(id);
       if (!chk.ok || !key) { Api_log_('WARN', 'fl08', 'enqueue skipped: bad params', { sessionId: id }); return; }
       if (chk.params.date < today) { Api_log_('WARN', 'fl08', 'plan day already past, no plan job', { sessionId: id, planDate: chk.params.date }); return; }
-      var res = ApiJobs_enqueue_(chk.type, chk.params, key, false);
-      if (!res.ok) Api_log_('WARN', 'fl08', 'enqueue failed ' + res.code, { sessionId: id });
+      requests.push({ type: chk.type, params: chk.params, opId: key, retryFailed: false });
+      requestMeta.push({ fn: 'fl08', sessionId: id });
       // E-7 (D133): one post_review job per finished session, idempotent by postrev-<sessionId>, only when enabled
       if (reviewEnabled) {
         var prKey = ReviewCore.postReviewKey(id);
         if (prKey) {
-          var pr = ApiJobs_enqueue_('post_review', { sessionId: id }, prKey, false);
-          if (!pr.ok) Api_log_('WARN', 'post_review', 'enqueue failed ' + pr.code, { sessionId: id });
+          requests.push({ type: 'post_review', params: { sessionId: id }, opId: prKey, retryFailed: false });
+          requestMeta.push({ fn: 'post_review', sessionId: id });
         }
       }
       if ((learningMode === 'shadow' || learningMode === 'active') && typeof ApiLearning_enqueueReview_ === 'function') {
@@ -411,10 +453,24 @@ function ApiJobs_afterFinish_(sessionIds, knownDates) {
         var learningRow = null;
         learningSessions.forEach(function (row) { if (String(row.Session_ID) === String(id)) learningRow = row; });
         var learningRev = learningRow ? Number(learningRow.Rev) || 1 : 1;
-        var lr = ApiLearning_enqueueReview_(ss, 'learning-session-' + id + '-' + learningRev, { sessionId: id });
-        if (!lr.ok && !lr.skipped) Api_log_('WARN', 'learning_review', 'enqueue after finish failed ' + lr.code, { sessionId: id });
+        requests.push({ type: 'learning_review', params: { sessionId: id }, opId: 'learning-session-' + id + '-' + learningRev, retryFailed: false });
+        requestMeta.push({ fn: 'learning_review', sessionId: id });
       }
     });
+    var logEnqueueError = function (meta, code) {
+      var context = { sessionId: meta.sessionId };
+      if (meta.fn === 'learning_review') Api_log_('WARN', meta.fn, 'enqueue after finish failed ' + code, context);
+      else Api_log_('WARN', meta.fn, 'enqueue failed ' + code, context);
+    };
+    if (requests.length) {
+      var enqueued = ApiJobs_enqueueMany_(requests, API_JOBS_BACKGROUND_LOCK_WAIT_MS);
+      if (enqueued.busy) requestMeta.forEach(function (meta) { logEnqueueError(meta, 'LOCK_BUSY'); });
+      else {
+        enqueued.results.forEach(function (res, i) {
+          if (!res.ok) logEnqueueError(requestMeta[i], res.code);
+        });
+      }
+    }
   } catch (e) { Api_log_('ERROR', 'fl08', 'afterFinish failed: ' + String(e).slice(0, 120), {}); }
 }
 
@@ -584,9 +640,7 @@ function api_processJobs() {
 
 /** Time-trigger handler. Never throws into the trigger log without a trace. */
 function jobsTick_() {
-  Api_logBatch_(function () {
-    try { ApiJobs_processNext_(); } catch (e) { console.error('jobsTick_: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'jobs_tick', String(e).slice(0, 200), {}); }
-  });
+  try { ApiJobs_processNext_(); } catch (e) { console.error('jobsTick_: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'jobs_tick', String(e).slice(0, 200), {}); }
 }
 
 // ---------- editor entries (the user runs them; the editor shows no return values, read the execution log) ----------
@@ -618,7 +672,7 @@ function jobsStatusLog() {
 /** Enqueues ONE daily_plan job for today (unique Op_ID per run, so every run is a new job and a new proposal), runs one tick (a real planner call, a few cents) and logs the result. */
 function jobsDailyPlanLog() {
   var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
-  var enq = ApiJobs_enqueue_('daily_plan', { date: today }, 'jobs-log-daily-' + Date.now());
+  var enq = ApiJobs_enqueue_('daily_plan', { date: today }, 'jobs-log-daily-' + Date.now(), false, undefined, API_JOBS_BACKGROUND_LOCK_WAIT_MS);
   console.log('enqueue: ' + JSON.stringify(enq));
   if (!enq.ok) return;
   var res = ApiJobs_processNext_();

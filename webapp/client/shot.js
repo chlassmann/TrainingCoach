@@ -8,7 +8,7 @@
  * Payload of the op: see buildPayload().
  */
 /**
- * @typedef {{queue:{enqueue:(type:string,payload:any)=>any, peek?:()=>any[], rejected?:()=>any[]}, kick:()=>any, $:(id:string)=>any, banner:(id:string,text:string,sticky?:boolean)=>void,
+ * @typedef {{queue:{enqueue:(type:string,payload:any)=>any, peek?:()=>any[], rejected?:()=>any[]}, kick:(immediate?:boolean)=>any, $:(id:string)=>any, banner:(id:string,text:string,sticky?:boolean)=>void,
  *   lsGet:(k:string)=>string|null, lsSet:(k:string,v:string)=>void, isoToday:()=>string, call:(fn:string,...args:any[])=>Promise<any>,
  *   bootstrap:()=>any, root:any, validateBody?:(p:any)=>{errors:string[]}}} Ctx
  * @typedef {{value:string, conf:number}} Prefill
@@ -376,7 +376,7 @@ var TcShot = (function () {
   // ---------- controller (no DOM; deps injected, Node-testable) ----------
 
   /**
-   * @param {{call:(fn:string,...args:any[])=>Promise<any>, enqueue:(type:string,payload:any)=>any, kick?:()=>any, kickJobs?:()=>void, newId:()=>string,
+   * @param {{call:(fn:string,...args:any[])=>Promise<any>, enqueue:(type:string,payload:any)=>any, kick?:(immediate?:boolean)=>any, kickJobs?:()=>void, newId:()=>string,
    *   weekStart:string, prevWeighIn:number|null, confMin:number, pollMs?:number, maxPolls?:number, sleep?:(ms:number)=>Promise<void>, onChange?:()=>void,
    *   pendingIds?:()=>string[], rejected?:()=>any[], validate?:(p:any)=>{errors:string[]}, today?:string}} d  validate = the shared body check (checkBody), called with the parsed payload
    */
@@ -524,7 +524,7 @@ var TcShot = (function () {
       imp.forceConfirm = false; // a confirmation covers one save, not every later one
       st.phase = 'queued'; st.dirty = false; st.opId = ''; st.msg = 'In der Warteschlange (' + payloads.length + ' Woche' + (payloads.length === 1 ? '' : 'n') + '), noch nicht vom Server bestätigt.';
       changed();
-      var k = d.kick ? d.kick() : null;
+      var k = d.kick ? d.kick(true) : null;
       if (k && typeof k.then === 'function') k.then(function () { poll(); }, function () { /* offline: stays queued */ });
       return ops;
     }
@@ -547,7 +547,7 @@ var TcShot = (function () {
       st.opId = op && op.opId ? String(op.opId) : '';
       st.phase = 'queued'; st.dirty = false; st.msg = 'In der Warteschlange, noch nicht vom Server bestätigt.'; st.usedPlaus = false;
       conf = {}; cleared = {}; changed();
-      var k = d.kick ? d.kick() : null;
+      var k = d.kick ? d.kick(true) : null;
       if (k && typeof k.then === 'function') k.then(function () { poll(); }, function () { /* offline: stays queued */ });
       return op;
     }

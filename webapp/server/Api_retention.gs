@@ -113,9 +113,7 @@ function ApiRetention_appLogDays_(ss) {
 
 /** Time-trigger handler (daily). Never throws into the trigger log without a trace. */
 function screensRetentionTick() {
-  Api_logBatch_(function () {
-    try { ApiRetention_run_(false); } catch (e) { console.error('screensRetentionTick: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'screens_retention', String(e).slice(0, 200), {}); }
-  });
+  try { ApiRetention_run_(false); } catch (e) { console.error('screensRetentionTick: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'screens_retention', String(e).slice(0, 200), {}); }
 }
 
 // ---------- editor entries (the user runs them; read the execution log) ----------
@@ -146,6 +144,7 @@ function screensRetentionDryRunLog() {
 
 var API_LOG_RETENTION_TICK_FN = 'logRetentionTick';
 var API_RETENTION_MAX_ROWS_PER_TAB = 500; // safety cap per tab per run; the rest is due on the next run
+var API_RETENTION_LOCK_WAIT_MS = typeof API_BACKGROUND_LOCK_WAIT_MS === 'number' ? API_BACKGROUND_LOCK_WAIT_MS : 8000;
 
 /**
  * @param {boolean} dryRun @returns {object} per-tab summary (also logged)
@@ -162,7 +161,7 @@ function ApiRetention_logRun_(dryRun) {
   specs.forEach(function (spec) {
     var name = spec[0], dateCol = spec[1], days = spec[2];
     var lock = dryRun ? null : LockService.getScriptLock();
-    if (lock && !lock.tryLock(8000)) { out.tabs[name] = { error: 'Lock busy, nichts gelöscht.' }; return; }
+    if (lock && !lock.tryLock(API_RETENTION_LOCK_WAIT_MS)) { out.tabs[name] = { error: 'Lock busy, nichts gelöscht.' }; return; }
     try {
       var sh = ss.getSheetByName(name);
       if (!sh) { out.tabs[name] = { error: 'Tab fehlt, nichts gelöscht.' }; return; }
@@ -185,10 +184,26 @@ function ApiRetention_logRun_(dryRun) {
       out.tabs[name] = sel.error ? Object.assign(res, { error: sel.error }) : res;
       if (sel.error) { Api_log_('WARN', 'log_retention', name + ': ' + sel.error + ' Nichts gelöscht.', {}); return; }
       if (!dryRun && sel.deleteIdx.length) {
-        // delete from the bottom up so earlier indexes stay valid; cap per run
-        sel.deleteIdx.slice().sort(function (a, b) { return b - a; }).slice(0, API_RETENTION_MAX_ROWS_PER_TAB).forEach(function (i) {
-          try { sh.deleteRow(i + 2); res.deleted++; } catch (e) { console.error('logRetention: ' + name + ' Zeile ' + (i + 2) + ' löschen fehlgeschlagen: ' + String(e).slice(0, 120)); }
+        var indexes = sel.deleteIdx.slice().sort(function (a, b) { return b - a; }).slice(0, API_RETENTION_MAX_ROWS_PER_TAB);
+        var blockStart = -1, blockEnd = -1;
+        function deleteBlock() {
+          if (blockStart < 0) return;
+          var count = blockEnd - blockStart + 1;
+          try { sh.deleteRows(blockStart + 2, count); res.deleted += count; }
+          catch (e) {
+            console.error('logRetention: ' + name + ' Zeilenblock ab ' + (blockStart + 2) + ' löschen fehlgeschlagen: ' + String(e).slice(0, 120));
+            for (var row = blockEnd + 2; row >= blockStart + 2; row--) {
+              try { sh.deleteRows(row, 1); res.deleted++; }
+              catch (singleError) { console.error('logRetention: ' + name + ' Zeile ' + row + ' löschen fehlgeschlagen: ' + String(singleError).slice(0, 120)); }
+            }
+          }
+        }
+        indexes.forEach(function (i) {
+          if (blockStart >= 0 && i === blockStart - 1) { blockStart = i; return; }
+          deleteBlock();
+          blockStart = blockEnd = i;
         });
+        deleteBlock();
       }
     } finally { if (lock) lock.releaseLock(); }
   });
@@ -203,9 +218,7 @@ function ApiRetention_logRun_(dryRun) {
 
 /** Time-trigger handler (daily). Never throws into the trigger log without a trace. */
 function logRetentionTick() {
-  Api_logBatch_(function () {
-    try { ApiRetention_logRun_(false); } catch (e) { console.error('logRetentionTick: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'log_retention', String(e).slice(0, 200), {}); }
-  });
+  try { ApiRetention_logRun_(false); } catch (e) { console.error('logRetentionTick: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'log_retention', String(e).slice(0, 200), {}); }
 }
 
 /** Installs the daily trigger (04:00-05:00 script time) once; idempotent. */

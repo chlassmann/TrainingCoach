@@ -19,9 +19,11 @@ function ApiDev_upsert_(ss, t, rowObj) {
   var sh = Api_sheet_(ss, 'GymEquipment');
   for (var i = t.rows.length - 1; i >= 0; i--) {
     if (String(t.rows[i].Gym_Item_ID) !== String(rowObj.Gym_Item_ID)) continue; // t.rows are objects keyed by header name
-    var rng = sh.getRange(t.firstRow + i, 1, 1, t.header.length);
-    rng.setNumberFormat('@');
-    rng.setValues([t.header.map(function (h) { return ApiCore.safeText(ApiJobs_cell_(rowObj[h]), 50000); })]); // formula guard for every rewritten cell
+    var values = t.header.map(function (h) { return ApiCore.safeText(ApiJobs_cell_(rowObj[h]), 50000); });
+    var changed = false;
+    for (var c = 0; c < t.header.length; c++) if (!Api_cellEqual_(t.rows[i][t.header[c]], values[c])) { changed = true; break; }
+    if (changed) Api_writeRowValues_(sh, 'GymEquipment', t.header, t.firstRow + i, values);
+    t.rows[i] = rowObj;
     return true;
   }
   ApiJobs_appendRow_(ss, 'GymEquipment', rowObj);

@@ -302,12 +302,12 @@ test('rule conflicting with an active hard rule -> RULE_CONFLICT error, no propo
   assert.strictEqual(h.rows('Proposals').length, 0);
 });
 
-test('Api_nl.gs: compiles; public surface is api_nlInput + ApiNl_ helpers only; every sheet write goes through ApiJobs_appendRow_/appendProposalOnce_ (safeText inside)', () => {
+test('Api_nl.gs: compiles; public surface is api_nlInput + ApiNl_ helpers only; every sheet write goes through guarded batch/single append helpers', () => {
   const src = fs.readFileSync(path.join(__dirname, '../server', 'Api_nl.gs'), 'utf8');
   new (require('vm').Script)(src, { filename: 'Api_nl.gs' });
   assert.ok((src.match(/^function (?!ApiNl_|api_nlInput)/gm) || []).length === 0, 'only ApiNl_ helpers + api_nlInput in the shared global scope');
   assert.ok(!/\.setValues?\(/.test(src), 'no raw sheet writes');
-  assert.ok(src.includes('ApiJobs_appendRow_'), 'appends via ApiJobs_appendRow_ (safeText on every cell)');
+  assert.ok(src.includes('ApiJobs_appendRows_') && src.includes('ApiJobs_appendRow_'), 'batch and single appends use guarded helpers');
   assert.ok(src.includes('ApiJobs_appendProposalOnce_'), 'proposal via the once-only append');
   assert.ok(src.includes('NlCore.safeText') || src.includes('ApiCore.safeText'), 'safeText referenced');
   assert.ok(/Api_guardCall_\(function/.test(src.slice(src.indexOf('function api_nlInput'))), 'public endpoint guarded');

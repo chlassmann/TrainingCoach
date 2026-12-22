@@ -1898,7 +1898,7 @@ var TcRunner = (function () {
       };
       if (inp.readiness && ctx.queue && typeof ctx.queue.pending === 'function' && ctx.queue.pending() > 0 && typeof ctx.kick === 'function') {
         try {
-          var kicked = ctx.kick();
+          var kicked = ctx.kick(true);
           if (kicked && typeof kicked.then === 'function') Promise.resolve(kicked).then(function (result) {
             if (result && typeof result.remaining === 'number' && result.remaining > 0) done({ ok: false, err: { msg: 'Die Bereitschaft wurde noch nicht gespeichert. Bitte erneut versuchen.' } });
             else send();

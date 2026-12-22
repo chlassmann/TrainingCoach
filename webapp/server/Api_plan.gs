@@ -5,6 +5,7 @@ var API_PLAN_HORIZON_ROWS = 600;       // HorizonTargets: ~10 muscle groups x 5 
 var API_PLAN_TEMPLATE_ROWS = 500;     // PlanSessions: header + line rows of all templates (~60 today)
 var API_PLAN_CATALOGUE_ROWS = 1000;   // Exercises
 var API_PLAN_MUSCLE_ROWS = 3000;      // ExerciseMuscle
+var API_PLAN_LOCK_WAIT_MS = typeof API_INTERACTIVE_LOCK_WAIT_MS === 'number' ? API_INTERACTIVE_LOCK_WAIT_MS : 250;
 
 function ApiPlan_learningCacheValid_(cached, context) { return typeof ApiLearning_cacheValid_ === 'function' ? ApiLearning_cacheValid_(cached, context) : true; }
 function ApiPlan_learningRemember_(ss, built, params, result, context, options) { return typeof ApiLearning_rememberPlan_ === 'function' ? ApiLearning_rememberPlan_(ss, built, params, result, context, options) : result; }
@@ -208,7 +209,8 @@ function ApiPlan_dedupRemember_(ss, opId, opType, value) {
   // Locks are not reentrant: take it only when this execution does not hold it already.
   var lock = LockService.getScriptLock(), release = false;
   if (!(typeof lock.hasLock === 'function' && lock.hasLock())) {
-    if (!lock.tryLock(8000)) { Api_log_('WARN', 'planDedup', 'lock busy, ' + opType + ' not remembered', { opId: String(opId).slice(0, 64) }); return false; }
+    var waitMs = typeof API_PLAN_LOCK_WAIT_MS === 'number' ? API_PLAN_LOCK_WAIT_MS : 250;
+    if (!lock.tryLock(waitMs)) { Api_log_('WARN', 'planDedup', 'lock busy, ' + opType + ' not remembered', { opId: String(opId).slice(0, 64) }); return false; }
     release = true;
   }
   try {
@@ -443,7 +445,7 @@ function api_weekPlan(params, clientVersion) {
 
 /**
  * Base plan for api_bootstrap: PlanCore result for today with accepted = [] (no proposal applied). Returns the plan or null.
- * A missing template / any failure is logged (AppLog, reason) and yields null: the bootstrap must still succeed.
+ * A missing template / any failure is logged (Cloud Logging, reason) and yields null: the bootstrap must still succeed.
  */
 function ApiPlan_baseSession_(sessionDate) {
   try {

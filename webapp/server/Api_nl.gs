@@ -168,8 +168,10 @@ function ApiNl_store_(ss, opId, sessionId, userText, assistantText, resultData, 
     var prior = ApiNl_stored_(ss, opId);
     if (prior) return { duplicate: prior };
     var now = new Date().toISOString();
-    ApiJobs_appendRow_(ss, 'ChatLog', { Msg_ID: 'CL_' + opId + '_u', Ts: now, Role: 'user', Text: userText, Agent: 'nl_input', Session_ID: sessionId }); // safeText inside ApiJobs_appendRow_
-    ApiJobs_appendRow_(ss, 'ChatLog', { Msg_ID: 'CL_' + opId + '_a', Ts: now, Role: 'assistant', Text: assistantText, Agent: API_NL_TASK, Session_ID: sessionId });
+    ApiJobs_appendRows_(ss, 'ChatLog', [
+      { Msg_ID: 'CL_' + opId + '_u', Ts: now, Role: 'user', Text: userText, Agent: 'nl_input', Session_ID: sessionId },
+      { Msg_ID: 'CL_' + opId + '_a', Ts: now, Role: 'assistant', Text: assistantText, Agent: API_NL_TASK, Session_ID: sessionId }
+    ]);
     ApiJobs_appendRow_(ss, 'OpsDedup', { Op_ID: opId, Op_Type: 'nl_input', Result_Json: JSON.stringify({ data: resultData, proposalRow: proposalRow || null }), Processed_At: now });
     return { duplicate: null };
   });

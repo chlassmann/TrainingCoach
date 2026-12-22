@@ -33,7 +33,7 @@ functions hand-written from CLAUDE.md and skills, user-reviewed.
 5. May the app create the DB spreadsheet itself (enables narrower `drive.file` scope)? (05)
 6. LiteLLM budget in EUR or USD? (05)
 7. Calibrate `estimateMinutes` from `Session_Min` only, or add per-exercise timestamps? (02)
-8. Accept monthly compaction of `AppLog` and `OpsDedup` into `exports/`? (02)
+8. Accept monthly compaction of `OpsDedup` into `exports/`? Historical `AppLog` rows are removed by their configured retention and are not compacted. (02)
 9. Approve the pre-build spikes: trigger plus self-started `processNextJob` latency, LiteLLM spend headers, `mistral-medium-2505` p95. (01, 05, 04)
 10. Keep `training_tools.py` as frozen oracle and archive it after the final phase of 08 (stays in git)? (08)
 11. Future-day gym confirmation: chip on the plan screen or question from the coach? (07)

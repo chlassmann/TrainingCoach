@@ -1,5 +1,5 @@
 // FN-13 decideProposal, Apps Script adapter (E-overview step 0). I/O ONLY: all rules are ProposalCore (proposal_core.js -> dist/ProposalCore.gs).
-// Reuses Api_jobs.gs helpers (ApiJobs_withLock_, ApiJobs_readTable_, ApiJobs_getProposal_, ApiJobs_writeRow_, ApiJobs_appendRow_) and Api.gs (Api_ss_, Api_sheet_, Api_params_).
+// Reuses Api_jobs.gs helpers (ApiJobs_withLock_, ApiJobs_readTable_, ApiJobs_getProposal_, ApiJobs_writeRow_, ApiJobs_appendRows_) and Api.gs (Api_ss_, Api_sheet_, Api_params_).
 // All helpers start with ApiProp_ (one shared Apps Script global scope).
 //
 // LOCKING: validate + apply + ChangeLog + Proposal status are ONE script-lock section (no gateway call inside, none of the locks here nests another). Follow-up jobs
@@ -27,22 +27,45 @@ function ApiProp_rowKey_(tab, r) {
   return String(r.Rule_ID !== undefined ? r.Rule_ID : r.Change_ID);
 }
 
-/** Finds the sheet row of `key` and rewrites it (text cells). Returns true when found. Caller holds the lock. HorizonTargets and Exercises are always searched as the FULL tab (small, coach-maintained), never a tail window. */
-function ApiProp_upsert_(ss, tab, row, windowRows) {
-  var sh = Api_sheet_(ss, tab);
-  var t = ApiJobs_readTable_(sh, (tab === 'HorizonTargets' || tab === 'Exercises' || tab === 'ExerciseMuscle' || tab === 'LearningExperiments') ? Math.max(sh.getLastRow(), 1) : windowRows); // D171: ExerciseMuscle is matched by Exercise_ID+Muscle, a tail window could miss the row
-  var key = ApiProp_rowKey_(tab, row);
-  for (var i = t.rows.length - 1; i >= 0; i--) {
-    if (ApiProp_rowKey_(tab, t.rows[i]) !== key) continue;
-    var merged = {};
-    t.header.forEach(function (h) { merged[h] = row[h] !== undefined ? row[h] : t.rows[i][h]; });
-    var rng = sh.getRange(t.firstRow + i, 1, 1, t.header.length);
-    rng.setNumberFormat('@');
-    rng.setValues([t.header.map(function (h) { return ApiCore.safeText(ApiJobs_cell_(merged[h]), 50000); })]); // formula guard for every rewritten cell (proposal/review free text), same as ApiJobs_appendRow_
-    return true;
-  }
-  ApiJobs_appendRow_(ss, tab, row);
-  return false;
+/** Finds rows by key, rewrites changed rows in blocks and appends new rows as one batch per tab. Caller holds the lock. HorizonTargets and Exercises are always searched as the FULL tab (small, coach-maintained), never a tail window. */
+function ApiProp_upsertMany_(ss, writes, windowRows) {
+  var byTab = Object.create(null);
+  writes.forEach(function (w) { (byTab[w.tab] = byTab[w.tab] || []).push(w.row); });
+  var result = { existing: 0, updated: 0, appended: 0 };
+  Object.keys(byTab).forEach(function (tab) {
+    var sh = Api_sheet_(ss, tab);
+    var t = ApiJobs_readTable_(sh, (tab === 'HorizonTargets' || tab === 'Exercises' || tab === 'ExerciseMuscle' || tab === 'LearningExperiments') ? Math.max(sh.getLastRow(), 1) : windowRows);
+    var pending = Object.create(null), updates = Object.create(null);
+    byTab[tab].forEach(function (row) {
+      var key = ApiProp_rowKey_(tab, row);
+      if (pending[key]) {
+        Object.keys(row).forEach(function (h) { pending[key][h] = row[h]; });
+        return;
+      }
+      var found = -1;
+      for (var i = t.rows.length - 1; i >= 0; i--) if (ApiProp_rowKey_(tab, t.rows[i]) === key) { found = i; break; }
+      if (found < 0) {
+        pending[key] = Object.assign({}, row);
+        result.appended++;
+        return;
+      }
+      result.existing++;
+      var merged = {};
+      t.header.forEach(function (h) { merged[h] = row[h] !== undefined ? row[h] : t.rows[found][h]; });
+      var values = t.header.map(function (h) { return ApiCore.safeText(ApiJobs_cell_(merged[h]), 50000); });
+      var changed = false;
+      for (var c = 0; c < t.header.length; c++) if (!Api_cellEqual_(t.rows[found][t.header[c]], values[c])) { changed = true; break; }
+      if (changed) {
+        updates[t.firstRow + found] = values;
+        result.updated++;
+      }
+      t.rows[found] = merged;
+    });
+    Api_writeRowBlocks_(sh, tab, t.header, updates);
+    var appends = Object.keys(pending).map(function (key) { return pending[key]; });
+    ApiJobs_appendRows_(ss, tab, appends);
+  });
+  return result;
 }
 
 /** Context rows ProposalCore.decide needs (reads only). */
@@ -88,8 +111,9 @@ function ApiProp_decide_(proposalId, decision, baseRev) {
     if (res.duplicate) return { data: { status: res.status, duplicate: true } };
     var seen = {};
     ctx.changeLog.forEach(function (r) { seen[String(r.Change_ID)] = true; });
-    res.changes.forEach(function (c) { if (!seen[c.Change_ID]) ApiJobs_appendRow_(ss, 'ChangeLog', c); }); // ChangeLog FIRST: a crash after this line replays from it, never re-applies the payload
-    res.writes.forEach(function (w) { ApiProp_upsert_(ss, w.tab, w.row, API_PROP_WINDOW_ROWS); }); // upserts by key: re-writing the same after-state is idempotent
+    var newChanges = res.changes.filter(function (c) { if (seen[c.Change_ID]) return false; seen[c.Change_ID] = true; return true; });
+    ApiJobs_appendRows_(ss, 'ChangeLog', newChanges); // ChangeLog FIRST: a crash after this line replays from it, never re-applies the payload
+    ApiProp_upsertMany_(ss, res.writes, API_PROP_WINDOW_ROWS); // upserts by key: re-writing the same after-state is idempotent
     ApiJobs_writeRow_(ss, 'Proposals', 'Proposal_ID', res.next, API_JOBS_PROPOSAL_WINDOW_ROWS); // LAST: a crash before this line leaves the proposal pending and the repeat is idempotent
     if (decision === 'accept' && !learningProposal && ['review_finding', 'principle_param', 'principle_logic', 'preference', 'horizon'].indexOf(String(row.Kind)) >= 0) {
       followUp = { opId: 'learning-proposal-' + proposalId + '-' + res.next.Rev, params: { proposalId: proposalId } };
@@ -204,8 +228,8 @@ function api_createExercise(opId, name, muscle, aliasFor, muscleRoles, aliasName
         res.changes.forEach(function (/** @type {any} */ c) { changes.push(c); });
         aliased = String(aliasFor);
       }
-      changes.forEach(function (c) { ApiJobs_appendRow_(ss, 'ChangeLog', c); }); // ChangeLog FIRST: crash replay is idempotent
-      writes.forEach(function (w) { ApiProp_upsert_(ss, w.tab, w.row, API_PROP_WINDOW_ROWS); });
+      ApiJobs_appendRows_(ss, 'ChangeLog', changes); // ChangeLog FIRST: crash replay is idempotent
+      ApiProp_upsertMany_(ss, writes, API_PROP_WINDOW_ROWS);
       return { data: { ok: true, exerciseId: exId, aliased: aliased, aliasedName: aliasedName }, bump: true };
     });
     if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };
@@ -243,8 +267,8 @@ function api_assignExercise(opId, exerciseId, candidateId) {
       if (!known[String(candidateId)]) return { err: { code: 'VALIDATION', msg: 'Zuordnung: Ziel ' + String(candidateId) + ' existiert nicht im Katalog (' + Object.keys(known).length + ' geladen).' } };
       var res = ProposalCore.applyExerciseAlias({ exerciseId: exerciseId, candidateId: String(candidateId) }, ctx, { nowIso: new Date().toISOString() }, 'PR_assign-' + String(opId));
       if (res.err) return { err: res.err };
-      res.changes.forEach(function (c) { ApiJobs_appendRow_(ss, 'ChangeLog', c); }); // ChangeLog FIRST: crash replay is idempotent
-      res.writes.forEach(function (w) { ApiProp_upsert_(ss, w.tab, w.row, API_PROP_WINDOW_ROWS); });
+      ApiJobs_appendRows_(ss, 'ChangeLog', res.changes); // ChangeLog FIRST: crash replay is idempotent
+      ApiProp_upsertMany_(ss, res.writes, API_PROP_WINDOW_ROWS);
       return { data: { ok: true, exerciseId: String(exerciseId), candidateId: String(candidateId) }, bump: res.writes.length > 0 };
     });
     if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };
@@ -312,7 +336,7 @@ function api_aliasExercise(opId, typedName, candidateId) {
       if (built.err) return { err: built.err };
       if (!built.row) return { data: { ok: true, typedName: norm, candidateId: String(candidateId), aliasNorm: norm, created: false }, bump: false };
       ApiJobs_appendRow_(ss, 'ChangeLog', { Change_ID: ctx.newId('CH'), Ts: nowIso, Entity: 'exercise_alias', Entity_ID: norm, Action: 'create', Before_Json: '', After_Json: JSON.stringify(built.row), Source: 'user', Proposal_ID: '', Reason: 'Übungsname zugeordnet: ' + norm + ' -> ' + String(candidateId) });
-      ApiProp_upsert_(ss, 'ExerciseAlias', built.row, API_PROP_WINDOW_ROWS);
+      ApiProp_upsertMany_(ss, [{ tab: 'ExerciseAlias', row: built.row }], API_PROP_WINDOW_ROWS);
       return { data: { ok: true, typedName: norm, candidateId: String(candidateId), aliasNorm: norm, created: true }, bump: true };
     });
     if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };

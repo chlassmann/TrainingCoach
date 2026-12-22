@@ -1,5 +1,5 @@
 // E-10 outlook editor (D139/D140/D143): per-day outlook rows in TAB-35 OutlookDays. I/O ONLY: all rules are OutlookCore (outlook_core.js -> dist/OutlookCore.gs).
-// Reuses Api.gs (Api_guardCall_, Api_ss_, Api_sheet_, Api_readTail_, Api_log_, Api_bumpVersion_, Api_params_) and Api_jobs.gs (ApiJobs_withLock_, ApiJobs_readTable_, ApiJobs_appendRow_, ApiJobs_cell_).
+// Reuses Api.gs (Api_guardCall_, Api_ss_, Api_sheet_, Api_readTail_, Api_log_, Api_bumpVersion_, Api_params_) and Api_jobs.gs (ApiJobs_withLock_, ApiJobs_readTable_, ApiJobs_appendRows_, ApiJobs_cell_).
 // All helpers start with ApiOut_ (one shared Apps Script global scope).
 //
 // LOCKING: validate + ChangeLog + OutlookDays writes are ONE script-lock section. ChangeLog is written FIRST with the opId-derived
@@ -48,21 +48,39 @@ function ApiOut_maxRev_(t) {
 }
 
 /**
- * Rewrite one existing OutlookDays row in place (every cell through ApiCore.safeText, text format) or append via ApiJobs_appendRow_.
- * Caller holds the lock. @returns {boolean} true when an existing row was rewritten
+ * Rewrite existing OutlookDays rows in blocks (every cell through ApiCore.safeText, text format) and append new rows as one batch.
+ * Caller holds the lock. @returns {{existing:number, updated:number, appended:number}} write counts
  */
-function ApiOut_upsert_(ss, t, rowObj) {
-  var sh = Api_sheet_(ss, 'OutlookDays');
-  var key = String(rowObj.Date).slice(0, 10);
-  for (var i = t.rows.length - 1; i >= 0; i--) {
-    if (String(t.rows[i].Date).slice(0, 10) !== key) continue;
-    var rng = sh.getRange(t.firstRow + i, 1, 1, t.header.length);
-    rng.setNumberFormat('@');
-    rng.setValues([t.header.map(function (h) { return ApiCore.safeText(ApiJobs_cell_(rowObj[h]), 50000); })]); // formula guard for every rewritten cell (note free text)
-    return true;
-  }
-  ApiJobs_appendRow_(ss, 'OutlookDays', rowObj);
-  return false;
+function ApiOut_upsertMany_(ss, t, rowObjs) {
+  var sh = Api_sheet_(ss, 'OutlookDays'), pending = Object.create(null), updates = Object.create(null);
+  var result = { existing: 0, updated: 0, appended: 0 };
+  rowObjs.forEach(function (rowObj) {
+    var key = String(rowObj.Date).slice(0, 10);
+    if (pending[key]) {
+      Object.keys(rowObj).forEach(function (h) { pending[key][h] = rowObj[h]; });
+      return;
+    }
+    var found = -1;
+    for (var i = t.rows.length - 1; i >= 0; i--) if (String(t.rows[i].Date).slice(0, 10) === key) { found = i; break; }
+    if (found < 0) {
+      pending[key] = Object.assign({}, rowObj);
+      result.appended++;
+      return;
+    }
+    result.existing++;
+    var merged = Object.assign({}, t.rows[found], rowObj);
+    var values = t.header.map(function (h) { return ApiCore.safeText(ApiJobs_cell_(merged[h]), 50000); });
+    var changed = false;
+    for (var c = 0; c < t.header.length; c++) if (!Api_cellEqual_(t.rows[found][t.header[c]], values[c])) { changed = true; break; }
+    if (changed) {
+      updates[t.firstRow + found] = values;
+      result.updated++;
+    }
+    t.rows[found] = merged;
+  });
+  Api_writeRowBlocks_(sh, 'OutlookDays', t.header, updates);
+  ApiJobs_appendRows_(ss, 'OutlookDays', Object.keys(pending).map(function (key) { return pending[key]; }));
+  return result;
 }
 
 /** FN: read-only. Outlook rows in [fromIso, toIso] (inclusive, max 62 days) plus the tab baseRev and the enabled flag. */
@@ -115,7 +133,7 @@ function api_saveOutlook(opId, days, baseRev) {
         var afterObj;
         try { afterObj = JSON.parse(String(prior[ai])); } catch { afterObj = null; }
         if (!afterObj || !Array.isArray(afterObj.rows)) return { err: { code: 'INTERNAL', msg: 'ChangeLog-Zeile ist nicht lesbar.' }, retryable: true };
-        afterObj.rows.forEach(function (rowObj) { ApiOut_upsert_(ss, t, rowObj); });
+        ApiOut_upsertMany_(ss, t, afterObj.rows);
         return { data: { saved: afterObj.rows.length, baseRev: ApiOut_maxRev_(t), duplicate: true, replanOffered: afterObj.replanOffered === true } };
       }
       var rp = Api_readTail_(Api_sheet_(ss, 'RuleParams'), 500);
@@ -144,7 +162,7 @@ function api_saveOutlook(opId, days, baseRev) {
         After_Json: JSON.stringify({ rows: afterRows, replanOffered: replanOffered }),
         Source: 'user', Proposal_ID: '', Reason: 'Ausblick gespeichert (' + v.days.length + ' Tage)'
       });
-      plan.writes.forEach(function (w) { ApiOut_upsert_(ss, t, ApiOut_obj_(t.header, w.row)); });
+      ApiOut_upsertMany_(ss, t, plan.writes.map(function (w) { return ApiOut_obj_(t.header, w.row); }));
       return { data: { saved: v.days.length, baseRev: ApiOut_maxRev_(ApiOut_table_(ss)), duplicate: false, replanOffered: replanOffered, capacity: { changed: diff.changed, weeks: diff.weeks } } };
     });
     if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };

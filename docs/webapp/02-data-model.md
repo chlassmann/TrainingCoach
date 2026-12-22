@@ -9,6 +9,7 @@ No code in this round (D4). Language English; sheet column names are ASCII `Snak
 - **Two tab kinds**: **E** = append-only event/log tab (rows never edited; a correction is a new row with `Supersedes_ID`, reads take the latest per key). **S** = state tab (one row per key, updated in place by server functions only; every change also writes a row to TAB-18 ChangeLog unless noted).
 - **IDs**: server-generated `Prefix_yyyymmddhhmmss_rand4` (e.g. `SET_20261108183012_k3f9`); client-generated `Op_ID` = UUID v4 (D3 idempotency).
 - **Numbers**: stored as real numbers (locale-independent write); UI shows decimal comma. Free text (`Weight_Raw`) is stored verbatim in a plain-text-formatted column.
+- **Cell formats**: central append/update writers apply plain text only to columns classified by `ApiCore.textColumns`; date, number, boolean and revision columns keep their typed format instead of being converted row-wide. Coverage is cached per sheet, tab, header and row range for the remainder of one Apps Script execution; a new execution checks again. Live verification on a sheet copy remains required.
 - **Write path**: only `api_batchWrite` under ScriptLock (FN in 05); event rows carry `Op_ID` and `Written_At`. No hand editing (protected ranges with warning; single user D2).
 - **Week** = Fri-Thu; `Week_Start` (date of the Friday) is the aggregation key, never the `Week` number (pitfall "Week nicht eindeutig").
 - Req = server rejects the row without it; empty = optional.
@@ -44,7 +45,7 @@ No code in this round (D4). Language English; sheet column names are ASCII `Snak
 | TAB-23 | Prompts | S | Prompt_ID+Version | Prompt templates and output schemas |
 | TAB-24 | LlmUsage | E | Usage_ID | Tokens, cost, latency per call |
 | TAB-25 | OpsDedup | E | Op_ID | Processed client ops |
-| TAB-26 | AppLog | E | Log_ID | Server/client errors and events |
+| TAB-26 | AppLog | E | Log_ID | Historical entries only; new logs go to Cloud Logging |
 | TAB-27 | DataQuality | E | DQ_ID | Visible flags on rows |
 | TAB-28 | RuleParams | S | Param_ID+Scope | The only source of numeric rule parameters (corridor, caps, time limits, back-off %, increments), read by the rules module via bootstrap |
 | TAB-29 | ResearchQueries | S | Query_ID | Search questions of the monthly research job, per principle |
@@ -232,7 +233,7 @@ Kind E. Columns: `Usage_ID` id, req; `Ts` ts, req; `Task_Key` text, req, `AG-02`
 ### TAB-25 OpsDedup
 Kind E, key `Op_ID`. Columns: `Op_ID` text, req, UUID; `Op_Type` text, req, `set_add`; `Result_Json` json, `{"Set_ID":"SET_..."}` (returned again on replay); `Processed_At` ts, req (rows older than 90 days may be compacted into `exports/`).
 ### TAB-26 AppLog
-Kind E. Columns: `Log_ID` id, req; `Ts` ts, req; `Level` enum(info|warn|error), req; `Origin` enum(server|client), req; `Fn` text, req, `api_batchWrite`; `Message` text, req; `Context_Json` json (throttled, no secrets); `App_Version` text; `Schema_V` int.
+Legacy only: no new entries since structured Cloud Logging was introduced; retention removes historical rows only. Columns: `Log_ID` id, req; `Ts` ts, req; `Level` enum(info|warn|error), req; `Origin` enum(server|client), req; `Fn` text, req, `api_batchWrite`; `Message` text, req; `Context_Json` json (throttled, no secrets); `App_Version` text; `Schema_V` int.
 ### TAB-27 DataQuality
 Purpose: visible flags instead of silent drops (unmapped is never a silent 0). Kind E. Columns: `DQ_ID` id, req; `Ts` ts, req; `Tab`/`Row_Key`/`Field` text, req, `Sets`/`SET_...`/`Weight_Raw`; `Type` enum(weight_unparsed|weight_multi|weight_negative|exercise_unmapped|legacy_no_rir|legacy_intensity_semantics|legacy_rpe_mangled|legacy_session_min_na|gym_missing|import_flag|week_override|stale_bodycheck|duplicate_skipped|schema_missing_tab|schema_missing_column|schema_enum_violation|schema_empty_required|schema_orphan_tab|other), req; `Raw_Value` text, req, `Stufe 7`; `Handling` text, req, `excluded from progression` (rules: `weight_negative` = kept as assisted load per D22/D28, or flagged when `Assisted_OK = FALSE`; `gym_missing` = a row without Gym is ignored for last-load/progression **only when `Exercises.Gym_Bound = TRUE`** (D23, D25); barbell, dumbbell and bodyweight rows always count; volume always counts; `import_flag` = a legacy row kept as `legacy_exercise`, reason in `Raw_Value`); `Status` enum(open|resolved|ignored), req. `schema_missing_tab`/`schema_missing_column`/`schema_enum_violation`/`schema_empty_required`/`schema_orphan_tab` = findings of the read-only schema check (M8, menu item „Schema-Check“, `SchemaCheckCore` + `Api_schema_check.gs`): the sheet is compared against `tabs.json` (missing tabs/columns, enum violations, empty required fields, orphan tabs) and each finding is appended as an `open` row; re-runs skip findings that are still open (dedup by Tab/Row_Key/Field/Type/Raw_Value), never correct the sheet automatically.
 ### TAB-28 RuleParams
@@ -346,12 +347,12 @@ Secrets (LiteLLM key, optional search key) live only in Script Properties, never
 ## 6. Schema versioning and migrations
 - `SCHEMA_V` (int) lives in TAB-01 and is compiled into the code as `EXPECTED_SCHEMA_V`. Every API envelope carries `schemaV`; a mismatch returns `retryable:false` plus a reload banner (never auto-reload with a non-empty queue).
 - **Additive only**: a migration may add tabs, append columns, add enum values and Config keys. It never renames, reorders, retypes or deletes columns; obsolete columns stay and are marked "(deprecated)" in the header note.
-- **Header-by-name**: every read builds `{name: index}` from row 1. Missing optional column = default value; missing required column = fail fast with AppLog error and DataQuality row. Writes address columns by name, so hand-added columns do not break anything.
+- **Header-by-name**: every read builds `{name: index}` from row 1. Missing optional column = default value; missing required column = fail fast with a Cloud Logging error and DataQuality row. Writes address columns by name, so hand-added columns do not break anything.
 - Migrations are numbered functions `migrate_<n>()` run by an owner-only `api_migrate`: idempotent, back up the Sheet first, one ChangeLog row per step, `SCHEMA_V` set last. A dry-run mode returns the planned diff without writing.
 - Event tabs are not rewritten by migrations except the one-time legacy import (MIG in 08): `Granularity=legacy_exercise`, `Op_ID=mig-<hash>`; re-running skips existing hashes.
 - Rollback = restore the pre-migration copy; golden-file tests compare `volumeWeek` before and after.
 
 ## 7. Open points
 - Whether `Sessions.Session_Min` suffices to calibrate `estimateMinutes` or per-exercise timestamps are needed (left out for now).
-- Retention of `AppLog` and `OpsDedup` (proposal: compact monthly into `exports/`); Sheets cell limits: verify on the current Google limits page.
+- Retention of `OpsDedup` (proposal: compact monthly into `exports/`); historical `AppLog` rows are deleted by the configured retention without compaction. Sheets cell limits: verify on the current Google limits page.
 - `PlanSessions` keeps header and lines in one tab (`Pos=0` header); splitting into two tabs is possible if reads get slow.

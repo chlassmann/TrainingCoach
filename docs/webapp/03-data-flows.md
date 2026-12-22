@@ -2,14 +2,14 @@
 
 Binding inputs: `decided_rules.md` (append-only), `00-outline.md`, perspectives (ux, coach, ui-robustness, health, research-llmops).
 Tab names are generic placeholders (final names and columns in `02-data-model.md`): Sets, Sessions, Readiness, SafetyEvents,
-BodyMetrics, PlanSessions, PlanHorizon, Preferences, Exercises, ExerciseAlias, ExerciseMuscle, MuscleGroups, RuleParams, WeekOverride, Cycle, ResearchQueries, EvidenceLog, Gyms, Principles, Proposals, ChangeLog, Jobs, LlmUsage, ModelRouting, OpsDedup, AppLog, Config.
-All latency figures are p95 targets and must be confirmed with the AppLog timing column. Quotas: verify on the current Google quota page.
+BodyMetrics, PlanSessions, PlanHorizon, Preferences, Exercises, ExerciseAlias, ExerciseMuscle, MuscleGroups, RuleParams, WeekOverride, Cycle, ResearchQueries, EvidenceLog, Gyms, Principles, Proposals, ChangeLog, Jobs, LlmUsage, ModelRouting, OpsDedup, AppLog (Altbestand), Config.
+All latency figures are p95 targets and must be confirmed with Cloud Logging timing entries. Quotas: verify on the current Google quota page.
 
 ## Conventions used in every flow
 - **Envelope**: every server answer is the envelope defined only in `05-api-requirements.md`: `{ok, data, err:{code,msg}, retryable, schemaV, rulesHash, serverTs}`. A failed `withSuccessHandler` is never assumed.
 - **Op ID**: UUID v4 created at tap time; all mutations carry it; server dedups via the OpsDedup tab inside the ScriptLock (D3, ui-robustness section 4).
 - **Rules module** (D8): same pure JS on client and server. Client result is instant and provisional; the server recomputes on write and may overwrite only unconfirmed values.
-- **Locking**: ScriptLock (`tryLock` about 8 s) only around the write path. LLM calls, Drive, research run outside it. Busy lock gives retryable `LOCK_BUSY`.
+- **Locking**: ScriptLock only around the write path. Ordinary interactive batches wait 250 ms; batches containing `session_start`, `session_finish`, `session_reopen`, `readiness` or `health_flag_discard`, background jobs and every `LlmUsage` append wait up to 8000 ms. LLM calls, Drive and research run outside it. Busy lock gives retryable `LOCK_BUSY`.
 - **Proposals** (D7, health 4): LLM output is schema-validated, then checked by `validatePlan` / `safetyGate`, stored in Proposals as `pending`. Only a user tap writes the target tab. Rejection or ignore changes nothing.
 - **Queue states**: `pending > inflight > acked | failed-retryable | failed-permanent`. Backoff 2, 4, 8, 16, 30 s with jitter; unlimited while offline; 8 attempts on server errors; validation errors never retry.
 - **No connectivity or timing UI in the runner** (D17): the save dot and the "N offen" chip appear only when something is unsaved.
@@ -59,7 +59,7 @@ sequenceDiagram
   C->>C: parse weight (FL-11), run rules (FL-03), pre-fill next row
   C->>Q: enqueue {opId, type:set, payload} (localStorage, sync)
   C-->>U: grey dot, next row ready (<100 ms)
-  Q->>A: api_batchWrite(ops[]) on enqueue / online / visibility / 15 s
+  Q->>A: api_batchWrite(ops[]) after 500 ms batching (max 2 s), immediately for critical/explicit saves, on online / 30 s / start
   A->>A: validate every op (types, ranges, enums, safeText)
   A->>S: ScriptLock, dedup via OpsDedup, one setValues append to Sets
   A-->>Q: per-op results (acked | dup | err)
@@ -67,14 +67,14 @@ sequenceDiagram
 ```
 **Steps.**
 1. Enqueue is synchronous and persisted before any UI feedback; inflight items are reloaded as pending after a page reload.
-2. Flusher batches up to N ops; a localStorage lease allows only one flusher tab.
+2. The flusher batches up to 20 ops. Ordinary kicks share a 500 ms collection window capped at 2 s; critical ops and explicit saves bypass it. A normal kick promise resolves after the flush attempt, while localStorage persistence still completes before `enqueue()` returns.
 3. Server per op: validate, dedup by `opId`, for `set_log`/`set_add` only, secondary natural key `Session_ID|Slot_ID|Set_No` (`Slot_ID` is stable per exercise instance, reorder never changes it), append; result stored in OpsDedup (replay returns stored result).
 4. Edits of a saved set are `set_edit` ops that append a new Sets row with `Supersedes_ID` = `Set_ID` of the corrected row (append-only; readers use only rows not superseded, `Op_ID` kept for audit). `set_edit` is not natural-key deduplicated.
 5. `Granularity=set` for new rows; legacy per-exercise rows stay readable (D9).
 6. Op types in the same batch path (as in 05 FN-02): `set_log`, `set_edit`, `set_skip`, `set_add`, `exercise_skip`, `exercise_add`, `exercise_reorder`, `session_start`, `session_finish`, `readiness`; session start and finish are ops like sets, not separate endpoints.
 **Failure/retry.** Partial batch failure returns per-op results, only failed ops stay queued. `failed-permanent` shows a red dot and an entry in the queue screen; export-to-clipboard as last resort. `beforeunload` hint if queue non-empty. Finish sheet says "Alles gesichert" or "N Sätze offen, App nicht schließen".
 **Latency.** Local commit under 50 ms; server ack under 3 s, never blocking.
-**Tabs touched.** Sets (append), OpsDedup (append), AppLog (errors), Sessions (upsert on first set).
+**Tabs touched.** Sets (append), OpsDedup (append), Sessions (upsert on first set); errors go to Cloud Logging.
 
 ### FL-03 In-session weight adaptation and new-device baseline
 **Purpose.** Instant, deterministic adjustments; server confirms in background (D3, D8).
@@ -203,9 +203,9 @@ sequenceDiagram
 ### FL-05b Drive-CSV import (Health Sync exports, D177)
 **Purpose.** The third-party Health Sync app keeps writing Health Connect CSVs into its Drive folder (per-category subfolders); the web app reads the data FROM there instead of relying on a phone-side sync.
 **Trigger.** Daily 06:00 time trigger `ApiDriveImport_run_` (lookback 2 days) plus one manual backfill after setup; editor entries (parameterless, no trailing underscore, so they appear in the editor dropdown): `ApiDriveImport_installTrigger`, `ApiDriveImport_backfill` (14-day quick backfill) and `ApiDriveImport_backfill40` (40-day backfill, chunked per 5 weeks so it survives the 6-minute execution limit; re-run after a timeout, opIds dedup); `ApiDriveImport_removeTrigger_` stays private.
-1. The adapter reads the folder id from script property `HEALTHSYNC_DRIVE_FOLDER_ID` (fail closed with an instruction when unset) and scans the subfolders: Gewicht, Ernaehrung, Schlaf, Schritte are mapped (`DriveImportCore.categoryOfFolder`); Puls, Sauerstoffsaettigung, Verbrannte Energie have no `Days_Json` field and are skipped (counted in the AppLog summary). `.fit` files are ignored (binary, redundant next to the CSV). 2. `DriveImportCore.collect` parses the CSVs into per-day values (Ernaehrung re-syncs deduped by value columns; Schritte use the Health Connect copy when present so Huawei duplicates don't double the count). 3. `DriveImportCore.buildOps` groups the days into Friday weeks (future days dropped) and builds one `body_week` op per week, `opId = drivehs-<weekStart>-<hash8(content)>` — unchanged CSVs dedup via OpsDedup, changed CSVs merge (D121). 4. The ops go through the normal `Api_batchWriteImpl_` path: RANGE validation, plausibility, lock, `Source = healthsync`, `Source_File_ID = drive:<id>...` (max 5).
-**Failure/retry.** Any error is logged to AppLog (`driveImport`) and retried on the next daily trigger; the content-hash opId makes re-runs idempotent. Missing script property aborts with an instruction, nothing is written.
-**Tabs touched.** BodyMetrics (append), OpsDedup, AppLog (read/write); Drive (read only).
+1. The adapter reads the folder id from script property `HEALTHSYNC_DRIVE_FOLDER_ID` (fail closed with an instruction when unset) and scans the subfolders: Gewicht, Ernaehrung, Schlaf, Schritte are mapped (`DriveImportCore.categoryOfFolder`); Puls, Sauerstoffsaettigung, Verbrannte Energie have no `Days_Json` field and are skipped (counted in the Cloud Logging summary). `.fit` files are ignored (binary, redundant next to the CSV). 2. `DriveImportCore.collect` parses the CSVs into per-day values (Ernaehrung re-syncs deduped by value columns; Schritte use the Health Connect copy when present so Huawei duplicates don't double the count). 3. `DriveImportCore.buildOps` groups the days into Friday weeks (future days dropped) and builds one `body_week` op per week, `opId = drivehs-<weekStart>-<hash8(content)>` — unchanged CSVs dedup via OpsDedup, changed CSVs merge (D121). 4. The ops go through the normal `Api_batchWriteImpl_` path: RANGE validation, plausibility, lock, `Source = healthsync`, `Source_File_ID = drive:<id>...` (max 5).
+**Failure/retry.** Any error is logged to Cloud Logging (`driveImport`) and retried on the next daily trigger; the content-hash opId makes re-runs idempotent. Missing script property aborts with an instruction, nothing is written.
+**Tabs touched.** BodyMetrics (append), OpsDedup; Drive (read only). Logs go to Cloud Logging.
 
 ### FL-06 Weekly review, horizon proposal, accept
 **Purpose.** Replace `weekly-review` skill and manual `plan_horizon.md` maintenance.
@@ -301,7 +301,7 @@ sequenceDiagram
   C-->>U: summary: week volume per group, next session card
 ```
 **Steps.** The plan reviewer (AG-03) runs on every horizon draft but on daily plans only when validation produced warnings or repairs (cost choice); the deterministic checks (`validatePlan`) run always. If the draft equals the PlanHorizon session after validation, it is stored as the next planned session without a proposal; any deviation (redistributed sets, substitutions) becomes a proposal with reasons. Unknown inputs (readiness, gym) are marked "offen", never asked first. Heute at next open shows the card; readiness is applied client-side at start (FL-01/04), so the plan stays valid.
-**Failure/retry.** LLM or validator failure falls back to the deterministic PlanHorizon session ("Plan aus Horizont") so a plan always exists; job retried by the safety-net trigger (>= 2 min, P0); failure is written to AppLog and shown in Coach only.
+**Failure/retry.** LLM or validator failure falls back to the deterministic PlanHorizon session ("Plan aus Horizont") so a plan always exists; job retried by the safety-net trigger (>= 2 min, P0); failure is written to Cloud Logging and shown in Coach only.
 **Latency.** For this asynchronous FL-08 job: enqueue ack under 3 s; plan ready usually under 60 s; not on the gym-floor critical path. The separate D186-D188 post-readiness suggestion path is synchronous: after the daily check-in it reviews the deterministic candidate with history, readiness, outlook and an explicit experienced-coach approval question (6 s budget). A hard code failure first gets a deterministic repair; a negative review gets one bounded 30 s AG-02 revision followed by fresh code and AG-03 checks. Only an approved revision may start; an unresolved revision is blocked. An initial gateway failure returns the deterministic plan marked „nicht KI-geprüft“.
 **Tabs touched.** Sessions, Jobs, Proposals, PlanHorizon (read), Sets/Readiness (read), LlmUsage. D186-D188 additionally reads OutlookDays and writes review, planner and terminal-revision replays to OpsDedup (`plan_day_review`, `plan_day_planner`, `plan_day_revision`).
 
@@ -320,13 +320,13 @@ sequenceDiagram
   J->>D: copy spreadsheet to dated Backups folder
   J->>D: monthly: write CSV per tab (Sets, BodyMetrics, Preferences, PlanHorizon, ...)
   J->>D: prune (keep last 8 weekly, 12 monthly)
-  J->>S: Jobs done, AppLog entry
+  J->>S: Jobs done, Cloud Logging entry
   A-->>A: Settings shows last backup date and status
 ```
 **Steps.** Job runs outside the write lock with a maintenance lease (token plus expiry) so a long copy never blocks logging; if a write arrives meanwhile it is simply in the backup of next week (append-only). Restore test once after migration (08). Retention changes are Config edits.
 **Failure/retry.** Drive quota or timeout: retry next trigger, warning chip in Coach after one missed week. Pruning only after a successful copy.
 **Latency.** Not interactive; under 5 min per run.
-**Tabs touched.** Jobs, AppLog, Config (retention); all tabs read; Drive Backups and Exports.
+**Tabs touched.** Jobs, Config (retention); all tabs read; Drive Backups and Exports. Status goes to Cloud Logging.
 
 ### FL-10 Add or skip set or exercise, free-text new exercise and later mapping
 **Purpose.** Plans are suggestions: skip, reorder and add are first-class and logged correctly (D18, D19).
@@ -402,7 +402,7 @@ sequenceDiagram
 **Steps.** Stored value is always a number or empty, never a comma string (CSV decimal-comma pitfall); raw text stored verbatim and passed through `safeText`. Unparsed values are flagged: excluded from `nextLoad`, `topSetBackoff`, e1RM, and volume counting continues (set count is independent of weight). Next row shows last raw text as hint without a suggestion. Weekly review lists exercises with unparsed weights as a data-quality note.
 **Failure/retry.** Parsing never fails the write; the only retry path is the normal queue. Client and server share `parseWeight` (D8), so a divergence is a regression test case.
 **Latency.** Under 50 ms local.
-**Tabs touched.** Sets (columns Weight_Raw, Weight_Kg, Weight_Parse), AppLog (only on client/server mismatch).
+**Tabs touched.** Sets (columns Weight_Raw, Weight_Kg, Weight_Parse); client/server mismatches go to Cloud Logging.
 
 ---
 
