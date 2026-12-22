@@ -292,6 +292,20 @@ var TcHealthSync = (function () {
   /** @param {any} value @returns {string} */
   function valueDe(value) { return typeof value === 'number' ? String(value).replace('.', ',') : String(value == null ? '' : value); }
 
+  /**
+   * Decides whether a 5 s tick should call the server: every tick while a sync runs or a decision is in flight,
+   * every 6th tick (30 s) while flags are open, never when idle.
+   * @param {any} view @param {number} tick @returns {boolean}
+   */
+  function shouldRefresh(view, tick) {
+    if (!view) return false;
+    var s = view.sync;
+    if (s && (s.status === 'queued' || s.status === 'running')) return true;
+    if (view.trackedCount > 0) return true;
+    if (s && s.status === 'done' && !s.result) return true;
+    return !!(view.flags && view.flags.length) && tick % 6 === 0;
+  }
+
   /** @param {any} ctx @returns {any} */
   function init(ctx) {
     var doc = ctx.doc || globalThis.document;
@@ -407,11 +421,17 @@ var TcHealthSync = (function () {
     function refresh() { return controller.reload(); }
     render();
     refresh();
-    if (typeof setInterval === 'function') setInterval(function () { controller.poll(); refresh(); }, 5000);
-    return { controller: controller, refresh: refresh, render: render };
+    var tick = 0;
+    var timer = typeof setInterval === 'function' ? setInterval(function () {
+      if (doc.hidden) return; // no server calls while the app is in the background
+      tick++;
+      controller.poll();
+      if (shouldRefresh(controller.view(), tick)) refresh();
+    }, 5000) : null;
+    return { controller: controller, refresh: refresh, render: render, stop: function () { if (timer && typeof clearInterval === 'function') clearInterval(timer); } };
   }
 
-  return { init: init, createController: createController, FIELDS: FIELDS, countOf: countOf,
+  return { init: init, createController: createController, shouldRefresh: shouldRefresh, FIELDS: FIELDS, countOf: countOf,
     draftOf: draftOf, buildPayload: buildPayload, parseNumber: parseNumber, weekStartOf: weekStartOf,
     lastDays: lastDays, syncText: syncText };
 })();
