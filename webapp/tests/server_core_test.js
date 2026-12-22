@@ -199,6 +199,23 @@ test('session_start recomputes plan content and rejects stale snapshot context',
   assert.strictEqual(missing.results[0].stored.learningSnapshot.reason, 'missing_plan_content');
 });
 
+test('D202 an unverified snapshot never blocks the session, it only leaves the calibration out', () => {
+  const plan = { date: '2026-11-10', sessionType: 'Pull', gymId: 'gym80', timeBudgetMin: 60, exercises: [{ exerciseId: 'EX_A', sets: [{ weightKg: 50, reps: 10 }] }] };
+  const packed = LearningCore.planSnapshot({ plan, date: plan.date, sessionType: plan.sessionType, gymId: plan.gymId, timeBudgetMin: 60,
+    estimatedMinutes: 60, baselineEstimatedMinutes: 60, params: {}, planStructure: 'A', plannedSetCount: 1, planItems: [], learningContextKey: 'ctx', verified: false,
+    revisions: { evidenceRevision: 'e', baselineRevision: 'b', planRevision: 'p' } });
+  const unverifiedCtx = { ...ctx, learningSnapshots: { [packed.id]: packed }, learningContext: { mode: 'active', key: 'ctx' } };
+  const start = { opId: 'unverified-start', type: 'session_start', payload: { sessionId: 'SES_UNVERIFIED', date: plan.date, sessionType: plan.sessionType, gymId: plan.gymId,
+    timeBudgetMin: 60, planSnapshotId: packed.id, planContent: planContent(plan) } };
+  const batch = ApiCore.planBatch([start], emptyState(), unverifiedCtx);
+  assert.strictEqual(batch.results[0].status, 'acked', 'an unverified snapshot must not reject the start: ' + JSON.stringify(batch.results[0]));
+  assert.strictEqual(batch.results[0].stored.learningSnapshot.verified, false);
+  assert.strictEqual(batch.results[0].stored.learningSnapshot.reason, 'unverified_snapshot');
+  assert.ok((batch.results[0].stored.warnings || []).some((/** @type {any} */ w) => w.code === 'learning_snapshot_unverified'), 'the client is told that the session stays unverified');
+  const summary = JSON.parse(batch.appends.Sessions[0][columns.Sessions.indexOf('Summary_Json')]);
+  assert.strictEqual(summary.learning.verified, false, 'the session is excluded from the duration calibration');
+});
+
 test('WP3 plan override writes one ChangeLog audit row and a session flag consumed by AG-11', () => {
   const start = { opId: 'override-start', type: 'session_start', payload: { sessionId: 'SES1', date: '2026-11-10', sessionType: 'Pull', gymId: 'gym80', timeBudgetMin: 60,
     planOverride: true, planOverrideReason: 'Die Coach-Prüfung ist offen.', planRevisionCode: 'coach_rejected' } };

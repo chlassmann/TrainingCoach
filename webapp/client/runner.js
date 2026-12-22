@@ -16,7 +16,7 @@
  * @typedef {{kind?:'single'|'superset', exerciseId?:string, name?:string, tab?:string, slotId?:string, gymBound?:boolean, newDevice?:boolean,
  *   assisted?:boolean, plateStep?:number, restSec?:number, repRange?:{min:number,max:number}, targetRir?:{min:number,max:number},
  *   region?:'upper'|'lower', topSet?:boolean, backoffRepRange?:{min:number,max:number}, note?:string, cue?:string, unit?:string, sets?:PlanSet[], parts?:PlanPart[], rounds?:PlanRound[]}} PlanExercise
- * @typedef {{sessionType?:string, gymId?:string, blockWeek?:number|string, planItemId?:string, learningSnapshotId?:string, learningVerified?:boolean, learningStale?:boolean, timeBudgetMin?:number, date?:string, exercises?:PlanExercise[]}} Plan
+ * @typedef {{sessionType?:string, gymId?:string, blockWeek?:number|string, planItemId?:string, learningSnapshotId?:string, learningVerified?:boolean, learningStale?:boolean, learningSnapshotUnverified?:boolean, learningScopeMismatch?:boolean, timeBudgetMin?:number, date?:string, exercises?:PlanExercise[]}} Plan
  *
  * @typedef {{weightRaw:string, reps:number, rir:number|null, opId:string, tgtKg?:string}} Cell
  * @typedef {{no:number, role:string, status:'pending'|'done'|'skipped'|'deleted', unplanned:boolean, solo:boolean, soloPart?:number, editing:boolean, corrected:boolean, cells:Cell[]}} Row
@@ -1357,10 +1357,21 @@ var TcRunner = (function () {
     return null;
   }
   /**
+   * D202: a plan whose learning snapshot is unverified still starts - the server rechecks the snapshot and excludes the session
+   * from the duration calibration (§5.3) - so the start view says that instead of blocking. The locked duration scope mismatch
+   * is a different condition (plan.learningScopeMismatch) and keeps its own block in startPlanGate.
+   * @param {any} plan @returns {string} hint text, '' when the snapshot is verified or unknown
+   */
+  function unverifiedHint(plan) {
+    if (!plan || !(plan.learningSnapshotUnverified === true || plan.learningVerified === false)) return '';
+    return 'Lern-Kontext nicht verifiziert: die Einheit startet, zählt aber nicht zur Dauer-Kalibrierung.';
+  }
+  /**
    * D168: which plan may be started for the form's gym. The shown plan (ui.rp) starts only while the form still matches
    * what was planned (gym/budget/type/day); changed inputs re-plan instead of starting a stale plan. The bootstrap plan
    * is a fallback only when no plan was requested (offline) AND its gym matches the chosen one (or is unknown) - a plan
-   * of another gym is never started silently.
+   * of another gym is never started silently. D202: a locked duration scope mismatch never starts, a mere unverified
+   * learning snapshot does (it only leaves the calibration out).
    * @param {{form:{gym:string,bud:string,type:string,readiness?:string}, rp:any, bootPlan:any, today:string, canPlan:boolean, override?:boolean}} o
    * @returns {{start:boolean, plan:any, msg:string, replan:boolean, override?:boolean, revisionCode?:string}}
    */
@@ -1375,6 +1386,7 @@ var TcRunner = (function () {
     if (shown) {
       var fresh = rp.day === o.today && rp.in && rp.in.gym === gi && rp.in.bud === String(fm.bud == null ? '' : fm.bud).trim() && rp.in.type === String(fm.type == null ? '' : fm.type).trim() && String(rp.in.readiness || '') === String(fm.readiness || '');
       if (fresh) {
+        if (shown.learningScopeMismatch) return { start: false, plan: null, msg: 'Die Dauer-Kalibrierung passt nicht zum Planumfang. Der Plan ist gesperrt, bitte \u201eNeu planen\u201c tippen.', replan: true };
         var overrideWarning = planOverrideWarning(rp, selected);
         if (overrideWarning) {
           if (o.override !== true) return { start: false, plan: null, msg: overrideWarning.msg, replan: false, override: false };
@@ -1386,6 +1398,7 @@ var TcRunner = (function () {
     }
     var bp = o.bootPlan;
     if (bp && bp.gymId && String(bp.gymId) !== gi) return { start: false, plan: null, msg: 'Der geladene Plan ist f\u00fcr ' + gymLabel(String(bp.gymId)) + ', nicht f\u00fcr ' + gymLabel(gi) + '. Bitte \u201eNeu planen\u201c tippen.', replan: !!o.canPlan };
+    if (bp && bp.learningScopeMismatch) return { start: false, plan: null, msg: 'Die Dauer-Kalibrierung passt nicht zum Planumfang. Der Plan ist gesperrt, bitte \u201eNeu planen\u201c tippen.', replan: !!o.canPlan };
     return { start: true, plan: bp || undefined, msg: '', replan: false };
   }
   /**
@@ -1569,6 +1582,9 @@ var TcRunner = (function () {
     var h = revisionHtml(all && all.revision) + llmReviewHtml(all && all.llmReview) + toggle + '<div id="tcr-rp">' + (rp.showOriginal ? '<div class="mu" style="color:var(--amber)">Originalplan ausgewählt.</div>' : '') + (rp.note ? '<div class="mu" style="color:var(--red)">' + esc(rp.note) + ' Der letzte Plan bleibt gültig.</div>' : '') + '<div class="mu">' + esc(r.plan.sessionType) + ' · ' + (r.plan.exercises || []).length + ' Übungen · ca. ' + Math.round(r.estMin) + ' Min (Budget ' + Math.round(r.timeBudgetMin) + ')' +
       (r.ok === false ? ' · Regelprüfung: nicht ok' : '') + '</div>';
     (r.warnings || []).forEach(function (/** @type {any} */ w) { h += '<div class="mu" style="color:var(--amber)">' + esc(w.msg || w.code) + '</div>'; });
+    var hasLearningWarning = (r.warnings || []).some(function (/** @type {any} */ w) { return String(w && w.code || '').indexOf('learning_snapshot') === 0; });
+    var lHint = hasLearningWarning ? '' : unverifiedHint(r.plan); // the server warning already names the cause; the hint only adds the consequence
+    if (lHint) h += '<div class="mu" id="tcr-lhint">' + esc(lHint) + '</div>';
     if (r.source !== 'llm_revision') {
       (r.proposals || []).forEach(function (/** @type {any} */ p) {
         var on = acc.indexOf(p.id) >= 0;
@@ -1602,9 +1618,11 @@ var TcRunner = (function () {
       var exs = selected && selected.plan && !rp.busy ? (selected.plan.exercises || []) : [];
       var unseen = !!view.canPlan && !(rp && rp.res && rp.res.plan); // the plan for these answers was never shown (failed or not asked): do not start the unseen bootstrap plan
       var revisionOverride = !!planOverrideWarning(rp, selected);
+      var bootHint = !(selected && selected.plan) && si.learningHint ? si.learningHint : ''; // D202: only for the bootstrap plan, the shown plan carries its own hint in replanHtml
       var list = planListHtml(exs);
       return head + '<div class="tcr"><header><div class="row"><h1>Plan</h1><span class="sp"></span><button data-act="nlopen">Anweisung</button></div></header><main><div class="card"><h2>' + (si.hasPlan ? esc(si.title || 'Heutige Einheit') : 'Kein Plan geladen') + '</h2>' +
         (view.fuLine ? '<div class="mu" id="tcr-fu">' + esc(view.fuLine) + '</div>' : '') + '<div class="mu">' + (si.hasPlan ? esc(si.count + ' Übungen geplant') : 'Übungen kannst du im Training frei hinzufügen.') + (rin && rin.gym ? ' · ' + esc(gymLabel(rin.gym)) + (rin.bud ? ' · ' + esc(rin.bud) + ' Min' : '') : '') + '</div>' +
+        (bootHint ? '<div class="mu" id="tcr-lhint">' + esc(bootHint) + '</div>' : '') +
         replanHtml(rp, view.readiness) + list +
         '<details class="alt"><summary>Andere Einheit wählen</summary>' + typeHtml(view.types, rin && rin.type != null ? String(rin.type) : '') +
         '<div class="acts"><button data-act="replan">Neu planen</button></div></details>' +
@@ -1896,7 +1914,7 @@ var TcRunner = (function () {
       var params = (b && b.params) || {};
       var cap = (dow === 0 || dow === 6) ? (params['time.cap.weekend'] || 75) : (params['time.cap.weekday'] || 60);
       return { hasPlan: !!(plan && plan.exercises && plan.exercises.length), count: plan && plan.exercises ? plan.exercises.length : 0, title: plan && plan.sessionType,
-        gymId: (plan && plan.gymId) || lsGetMigrated(ctx, GYM_KEY, GYM_KEY_LEGACY) || '', budget: (plan && plan.timeBudgetMin) || cap };
+        gymId: (plan && plan.gymId) || lsGetMigrated(ctx, GYM_KEY, GYM_KEY_LEGACY) || '', budget: (plan && plan.timeBudgetMin) || cap, learningHint: unverifiedHint(plan) };
     }
     function tickTimer() {
       var t = root.querySelector('#tcr-timer'); var tt = root.querySelector('#tcr-tt');
@@ -2236,7 +2254,7 @@ var TcRunner = (function () {
     /** @type {(()=>void)|undefined} */ rerender: undefined,
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string, readiness?:string}, opts?:{replan?:boolean,force?:boolean})=>void)|undefined} */ setPlanInput: undefined,
     logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, reviewLineOf: reviewLineOf, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
-      planListHtml: planListHtml, startPlanGate: startPlanGate, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
+      planListHtml: planListHtml, startPlanGate: startPlanGate, unverifiedHint: unverifiedHint, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
       cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, replanHtml: replanHtml, revisionHtml: revisionHtml, llmReviewHtml: llmReviewHtml, sugsHtml: sugsHtml, mmss: mmss,
       runLoadCheck: runLoadCheck, loadCheckHtml: loadCheckHtml, acceptLoadCheck: acceptLoadCheck, dismissLoadCheck: dismissLoadCheck,
       sharedDeviceAt: sharedDeviceAt, sharedDeviceHint: sharedDeviceHint, lastRows: lastRows, splitSuperset: splitSuperset,

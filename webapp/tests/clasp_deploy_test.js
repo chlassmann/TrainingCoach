@@ -1,16 +1,42 @@
 // @ts-check
 'use strict';
+/*
+ * D201/D202 guard (reads the workflow only, no network): CI must check the deployment id before it pushes and must
+ * update the existing web-app deployment instead of creating another one. Usage: node tests/clasp_deploy_test.js
+ */
 
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
 const workflow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/clasp-push.yml'), 'utf8');
-const deployStep = workflow.slice(workflow.indexOf('      - name: clasp deploy'));
+/** @param {string} name @returns {string} exactly that step, up to the next top-level step */
+function stepAt(name) {
+  const from = workflow.indexOf('      - name: ' + name);
+  assert.ok(from >= 0, 'workflow step "' + name + '" exists');
+  const next = workflow.indexOf('\n      - name: ', from + 1);
+  return workflow.slice(from, next < 0 ? undefined : next);
+}
 
-assert.ok(deployStep.includes('DEPLOYMENT_ID: ${{ vars.CLASP_DEPLOYMENT_ID }}'), 'the existing deployment id must come from the repository variable CLASP_DEPLOYMENT_ID');
-assert.ok(/if \[ -z "\$DEPLOYMENT_ID" \]; then[\s\S]*?exit 1[\s\S]*?fi/.test(deployStep), 'a missing deployment id must fail the job');
-assert.ok(deployStep.includes('clasp deploy --project "$GITHUB_WORKSPACE/clasp-ci.json" --deploymentId "$DEPLOYMENT_ID"'), 'clasp must update the existing deployment instead of creating a new one');
+const preflight = stepAt('Deployment-ID prüfen');
+const push = stepAt('clasp push');
+const deploy = stepAt('clasp deploy (bestehende Bereitstellung aktualisieren)');
+
+assert.ok(workflow.indexOf(preflight) < workflow.indexOf(push), 'the deployment id is checked BEFORE clasp push, so a run without it pushes nothing');
+assert.ok(preflight.includes('DEPLOYMENT_ID: ${{ vars.CLASP_DEPLOYMENT_ID }}'), 'the pre-push check reads the repository variable CLASP_DEPLOYMENT_ID');
+assert.ok(/if \[ -z "\$DEPLOYMENT_ID" \]; then[\s\S]*?echo "::error::[\s\S]*?exit 1[\s\S]*?fi/.test(preflight), 'a missing deployment id must fail the job before the push');
+assert.ok(workflow.indexOf(preflight) < workflow.indexOf('clasp push --force'), 'no clasp push may run before the pre-push check');
+assert.ok(push.indexOf('clasp push --force') >= 0, 'precondition: the push step still pushes');
+
+assert.ok(deploy.includes('DEPLOYMENT_ID: ${{ vars.CLASP_DEPLOYMENT_ID }}'), 'the existing deployment id must come from the repository variable CLASP_DEPLOYMENT_ID');
+assert.ok(/if \[ -z "\$DEPLOYMENT_ID" \]; then[\s\S]*?exit 1[\s\S]*?fi/.test(deploy), 'a missing deployment id must fail the deploy step too');
+assert.ok(!/(^|\n)\s+if:/.test(deploy), 'the deploy step must not be gated by an if: condition, or it would silently never run');
+assert.ok(deploy.includes('clasp deploy --project "$GITHUB_WORKSPACE/clasp-ci.json" --deploymentId "$DEPLOYMENT_ID"'), 'clasp must update the existing deployment instead of creating a new one');
+
+const deployLines = deploy.split(/\r?\n/).filter((line) => line.trim() && !line.trim().startsWith('#'));
+const lastLine = deployLines[deployLines.length - 1].trim();
+assert.ok(/^clasp deploy .*--deploymentId "\$DEPLOYMENT_ID"/.test(lastLine), 'the deploy command is the last thing the step does (nothing may swallow its exit code): ' + lastLine);
+
 const deployCommands = workflow.split(/\r?\n/).filter((line) => /^\s*clasp deploy\s/.test(line));
 assert.strictEqual(deployCommands.length, 1, 'exactly one deploy command is expected');
 assert.ok(deployCommands.every((line) => line.includes('--deploymentId "$DEPLOYMENT_ID"')), 'no deploy command may omit the existing deployment id');
