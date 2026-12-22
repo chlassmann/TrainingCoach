@@ -300,37 +300,94 @@ var PlanCore = (function () {
       });
     });
 
+    // rest_min_hours rules across planned days (D179+): a muscle group planned on day X must not be planned again
+    // within rest_h hours — with date-only granularity that means dayDiff*24 >= rest_h. HorizonTargets base rows are
+    // checked too; a violating base row is reported and excluded from further residual distribution on the blocked day.
+    /** @type {Record<string,number>} */ var restHoursOf = {}; // folded muscle key -> rest_h (hard rules only)
+    /** @type {Record<string,string>} */ var restGroupLabel = {};
+    prefs.forEach(function (/** @type {any} */ p) {
+      if (p.Rule_Type !== 'rest_min_hours' || !p.Rule_Json || p.Priority !== 'hard') return;
+      var rh = Number(p.Rule_Json.rest_h);
+      var g = String(p.Scope_Value == null ? '' : p.Scope_Value).trim();
+      if (!(isFinite(rh) && rh >= 1 && rh <= 168)) return;
+      var globalRest = String(p.Scope_Type == null ? '' : p.Scope_Type).toLowerCase() === 'global' || /^(alle|all)$/i.test(g);
+      if (!globalRest && !g) return;
+      if (globalRest) { groups.forEach(function (/** @type {string} */ k) { restHoursOf[foldDeLocal(k)] = rh; restGroupLabel[foldDeLocal(k)] = k; }); return; }
+      var fk = foldDeLocal(g);
+      restHoursOf[fk] = rh;
+      restGroupLabel[fk] = g;
+    });
+    /** local foldDe (planWeek has no muscleGroups alias input, plain lowercase fold) @param {any} v @returns {string} */
+    function foldDeLocal(v) { return String(v == null ? '' : v).trim().toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss'); }
+    /**
+     * Rest-blocked covering days for group g: a day is blocked when an earlier planned day already carries a target
+     * for g and the date gap (in whole days * 24h) is below the group's rest_h. Base (HorizonTargets) targets count too.
+     * @param {string} g @returns {Set<string>} blocked dates
+     */
+    function restBlockedDays(g) {
+      var rh = restHoursOf[foldDeLocal(g)];
+      var blocked = new Set();
+      if (!rh) return blocked;
+      for (var i = 0; i < days.length; i++) {
+        if (!(days[i].targets[g] > 0)) continue;
+        var baseMs = Date.parse(days[i].date + 'T00:00:00Z');
+        for (var j = i + 1; j < days.length; j++) {
+          var gapH = (Date.parse(days[j].date + 'T00:00:00Z') - baseMs) / 3600000;
+          if (gapH < rh) blocked.add(days[j].date);
+        }
+      }
+      return blocked;
+    }
+    // warn about base-target rest violations (HorizonTargets put the same group on consecutive days)
+    groups.forEach(function (/** @type {string} */ g) {
+      var rh = restHoursOf[foldDeLocal(g)];
+      if (!rh) return;
+      var blocked = restBlockedDays(g);
+      blocked.forEach(function (/** @type {string} */ d) {
+        var day = days.find(function (/** @type {any} */ x) { return x.date === d; });
+        if (day && (day.targets[g] || 0) > 0) {
+          warnings.push({ code: 'rest_week_conflict', msg: (restGroupLabel[foldDeLocal(g)] || g) + ': Ruhezeit ' + d2(rh) + 'h — Ziel auf ' + d + ' kollidiert mit früherem Ziel derselben Muskelgruppe; Rest-Tag wird bei der Restverteilung übersprungen' });
+        }
+      });
+    });
+
     // distribute the residual gap over the covering days only (a day covers a group when its unit's template pool trains it)
     var sessCap = typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11;
     Object.keys(need).sort().forEach(function (/** @type {string} */ g) {
-      var cover = days.filter(function (/** @type {any} */ day) { return (templateCoverOf(input.templates || [], cat, day.sessionKey)[g] || 0) > 0; });
-      if (!cover.length) {
-        warnings.push({ code: 'week_gap_open', msg: g + ': keine geplante Einheit der Restwoche deckt diese Muskelgruppe — ' + d2(need[g]) + ' Sätze bleiben offen' });
-        return;
-      }
+      // covering days in date order; rest-blocked days are excluded dynamically (base targets + residual assigned so far)
+      var coverAll = days.filter(function (/** @type {any} */ day) { return (templateCoverOf(input.templates || [], cat, day.sessionKey)[g] || 0) > 0; });
+      coverAll.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
       var base = 0; days.forEach(function (/** @type {any} */ day) { base += day.targets[g] || 0; });
       var weekRoom = Math.max(0, capOf[g] - (weekVol.byGroup[g] || 0)) - base; // the week cap allows at most this much more
       var residual = Math.min(need[g], weekRoom);
       if (residual <= 1e-9) return;
-      // progressive Verteilung: proportional zum Zeitbudget des Tages (mehr Minuten = mehr Sätze), Fallback equal split
-      var totalMin = cover.reduce(function (s, day) { return s + Math.max(0, Number(day.minutes) || 0); }, 0);
-      var weights = cover.map(function (day) { return totalMin > 0 ? Math.max(0, Number(day.minutes) || 0) / totalMin : 1 / cover.length; });
+      // progressive Verteilung: proportional zum Zeitbudget des Tages (mehr Minuten = mehr Sätze), Fallback equal split;
+      // a day within rest_h of an earlier day that already carries g is skipped (rest rule across planned days)
+      var allowed = coverAll.filter(function (/** @type {any} */ day) { return !restBlockedDays(g).has(day.date); });
+      if (!allowed.length) {
+        warnings.push({ code: 'week_gap_open', msg: g + ': keine geplante Einheit der Restwoche deckt diese Muskelgruppe (ggf. Ruhezeit) — ' + d2(need[g]) + ' Sätze bleiben offen' });
+        return;
+      }
+      var totalMin = allowed.reduce(function (s, day) { return s + Math.max(0, Number(day.minutes) || 0); }, 0);
+      var weights = allowed.map(function (day) { return totalMin > 0 ? Math.max(0, Number(day.minutes) || 0) / totalMin : 1 / allowed.length; });
       var leftover = 0;
-      cover.forEach(function (day, i) {
+      allowed.forEach(function (day, i) {
+        if (restBlockedDays(g).has(day.date)) { leftover += residual * weights[i]; return; } // re-check: earlier assignment in this pass may have blocked this day
         var share = residual * weights[i];
         var room = Math.max(0, sessCap - (day.targets[g] || 0));
         var give = Math.min(share, room);
         day.targets[g] = (day.targets[g] || 0) + give;
         leftover += share - give;
       });
-      for (var i = 0; i < cover.length && leftover > 1e-9; i++) { // session-cap leftovers go to later covering days
-        var day = cover[i];
+      for (var i = 0; i < allowed.length && leftover > 1e-9; i++) { // session-cap leftovers go to later allowed days
+        var day = allowed[i];
+        if (restBlockedDays(g).has(day.date)) continue;
         var room = Math.max(0, sessCap - (day.targets[g] || 0));
         var give = Math.min(leftover, room);
         day.targets[g] = (day.targets[g] || 0) + give;
         leftover -= give;
       }
-      if (leftover > 1e-9) warnings.push({ code: 'week_gap_open', msg: g + ': Einheiten-Cap lässt nur einen Teil der Wochenlücke schließen (' + d2(leftover) + ' Sätze offen)' });
+      if (leftover > 1e-9) warnings.push({ code: 'week_gap_open', msg: g + ': Einheiten-Cap oder Ruhezeit lässt nur einen Teil der Wochenlücke schließen (' + d2(leftover) + ' Sätze offen)' });
     });
 
     /** @type {Record<string,number>} */ var weekAfter = {};
