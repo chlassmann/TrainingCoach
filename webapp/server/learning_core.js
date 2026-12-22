@@ -45,15 +45,36 @@ var LearningCore = (function () {
   /** @param {any[]} rows @returns {string} */
   function revisionOfRows(rows) {
     var sorted = (rows || []).map(function (/** @type {any} */ row) { return JSON.stringify(cleanRow(row)); }).sort();
-    /** @type {string[][]} */ var chunks = [];
-    /** @type {string[]} */ var current = [];
-    sorted.forEach(function (/** @type {any} */ row) {
-      if (current.join('\n').length + row.length > 40000 && current.length) { chunks.push(current); current = []; }
-      current.push(row);
+    try {
+      /** @type {string[][]} */ var chunks = [];
+      /** @type {string[]} */ var current = [];
+      sorted.forEach(function (/** @type {string} */ row) {
+        if (current.join('\n').length + row.length > 40000 && current.length) { chunks.push(current); current = []; }
+        current.push(row);
+      });
+      if (current.length) chunks.push(current);
+      var digests = chunks.map(function (chunk) { return hash().hashCanonical(JSON.stringify(chunk)); });
+      return hash().hashCanonical(JSON.stringify({ spec_version: 'clhash.v1', kind: 'source-revision', chunks: digests }));
+    } catch (e) {
+      if (!/^clhash\.v1: (string|size|array) limit$/.test(e instanceof Error ? e.message : String(e))) throw e;
+    }
+    var pieceDigests = sorted.flatMap(function (row, rowIndex) {
+      var pieces = [{ value: '', bytes: 0 }];
+      Array.from(row.normalize('NFC')).forEach(function (ch) {
+        var currentPiece = pieces[pieces.length - 1], size = hash().utf8Bytes(ch).length;
+        if (currentPiece.bytes + size > 4096) { currentPiece = { value: '', bytes: 0 }; pieces.push(currentPiece); }
+        currentPiece.value += ch;
+        currentPiece.bytes += size;
+      });
+      return pieces.map(function (piece, chunkIndex) {
+        return hash().hashCanonical(JSON.stringify({ spec_version: 'clhash.v1', kind: 'source-row-chunk-v2', row: rowIndex, chunk: chunkIndex, rowChunks: pieces.length, value: piece.value }));
+      });
     });
-    if (current.length) chunks.push(current);
-    var digests = chunks.map(function (chunk) { return hash().hashCanonical(JSON.stringify(chunk)); });
-    return hash().hashCanonical(JSON.stringify({ spec_version: 'clhash.v1', kind: 'source-revision', chunks: digests }));
+    var groups = [];
+    for (var i = 0; i < pieceDigests.length; i += 512) {
+      groups.push(hash().hashCanonical(JSON.stringify({ spec_version: 'clhash.v1', kind: 'source-revision-group-v2', digests: pieceDigests.slice(i, i + 512) })));
+    }
+    return hash().hashCanonical(JSON.stringify({ spec_version: 'clhash.v1', kind: 'source-revision-v2', chunks: groups }));
   }
   /** @param {string} tab @param {any} row @returns {string} */
   function rowId(tab, row) {

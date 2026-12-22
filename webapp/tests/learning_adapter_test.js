@@ -288,6 +288,17 @@ function snapshotFixture(h) {
 
 {
   const h = harness('active');
+  h.update('Sessions', 'Session_ID', 'S1', { Summary_Json: 'x'.repeat(5000) });
+  h.c.TEST_INPUT = { horizon: [], templates: [] };
+  h.c.TEST_PARAMS = {};
+  const result = h.call('ApiLearning_runtime_(ss, TEST_INPUT, TEST_PARAMS, "2026-03-06")');
+  assert.strictEqual(result.context.mode, 'active');
+  assert.strictEqual(result.applied.length, 0);
+  assert.strictEqual(result.input.horizon.length, 0);
+}
+
+{
+  const h = harness('active');
   h.seed('LearningExperiments', [experiment(h, null, { Evaluate_After: '2020-01-01T00:00:00.000Z', Evaluate_Until: '2099-01-01T00:00:00.000Z' })]);
   const previous = h.call('ApiLearning_context_(ss, new Date().toISOString())');
   const built = { input: { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, exerciseMuscle: [], templates: [], horizon: [] }, gymId: 'G1', budget: 60, learningApplied: previous.overrides };
