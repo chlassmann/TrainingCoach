@@ -321,10 +321,11 @@ var ResearchCore = (function () {
       results: {
         type: 'array', maxItems: SCREEN_BATCH,
         items: {
-          type: 'object', additionalProperties: false, required: ['id', 'include', 'reason'],
+          // Azure AI strict: required lists every properties key; optional fields nullable.
+          type: 'object', additionalProperties: false, required: ['id', 'include', 'reason', 'design', 'population_trained', 'outcome_type'],
           properties: {
             id: { type: 'string', maxLength: 80 }, include: { type: 'boolean' }, reason: { type: 'string', maxLength: 160 },
-            design: { type: 'string', maxLength: 40 }, population_trained: { type: 'string', enum: ['yes', 'no', 'unclear'] }, outcome_type: { type: 'string', maxLength: 40 }
+            design: { type: ['string', 'null'], maxLength: 40 }, population_trained: { type: ['string', 'null'], enum: ['yes', 'no', 'unclear'] }, outcome_type: { type: ['string', 'null'], maxLength: 40 }
           }
         }
       }
@@ -359,7 +360,8 @@ var ResearchCore = (function () {
   // ---------- RES-08 synthesis ----------
 
   var SYNTH_SCHEMA = {
-    type: 'object', additionalProperties: false, required: ['summary_de', 'findings', 'conclusion'],
+    // Azure AI strict: required lists every properties key; optional field proposal nullable.
+    type: 'object', additionalProperties: false, required: ['summary_de', 'findings', 'conclusion', 'proposal'],
     properties: {
       summary_de: { type: 'string', maxLength: 600 },
       findings: {
@@ -374,7 +376,7 @@ var ResearchCore = (function () {
       },
       conclusion: { type: 'string', enum: ['no_change', 'add_source', 'reword', 'change', 'watch'] },
       proposal: {
-        type: 'object', additionalProperties: false, required: ['kind', 'proposed_text', 'rationale_de', 'source_ids', 'grade'],
+        type: ['object', 'null'], additionalProperties: false, required: ['kind', 'proposed_text', 'rationale_de', 'source_ids', 'grade'],
         properties: {
           kind: { type: 'string', enum: ['principle_text', 'principle_logic'] }, proposed_text: { type: 'string', minLength: 1, maxLength: 3000 },
           rationale_de: { type: 'string', maxLength: 400 }, source_ids: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', maxLength: 120 } }, grade: { type: 'string', enum: GRADES }

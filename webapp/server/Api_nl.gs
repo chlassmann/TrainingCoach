@@ -62,38 +62,45 @@ function ApiNl_messages_(text, ctx) {
 
 /**
  * Gateway schema = NlCore.NL_SCHEMA + the optional pass-through extras (rule/before/after) that NlCore.validateClassification sanitises
- * afterwards. additionalProperties stays false: anything else the model writes is a schema_fail (repair, then error).
+ * afterwards. Azure AI strict mode rejects (400 invalid_request_error) any object node without additionalProperties:false
+ * AND any object whose `required` does not list every key of `properties` — so every object here is closed and fully
+ * required; semantically optional fields are nullable (type ['T','null']) and validateClassification treats null as absent.
  */
 function ApiNl_llmSchema_() {
   var p = NlCore.NL_SCHEMA.schema.properties;
   var props = Object.assign({}, p, {
-    // Azure AI rejects any object node without additionalProperties:false (400 invalid_request_error), so rule is a
-    // closed object: only the whitelisted rule fields, Rule_Json itself closed over the known payload keys.
+    question: { type: ['string', 'null'], maxLength: 200 },
+    // closed object: only the whitelisted rule fields, Rule_Json itself closed over the known payload keys
     rule: {
-      type: 'object', additionalProperties: false,
+      type: ['object', 'null'], additionalProperties: false,
+      required: ['Rule_ID', 'Priority', 'Scope_Type', 'Scope_Value', 'Rule_Type', 'Rule_Json', 'Text_DE'],
       properties: {
-        Rule_ID: { type: 'string', maxLength: 40 },
-        Priority: { type: 'string', enum: ['hard', 'soft'] },
-        Scope_Type: { type: 'string', enum: ['global', 'exercise', 'superset', 'muscle', 'week_count', 'session_type'] },
-        Scope_Value: { type: 'string', maxLength: 200 },
-        Rule_Type: { type: 'string', enum: ['exclude', 'require', 'pairing', 'order', 'cap', 'ui', 'note', 'rest_min_hours'] },
+        Rule_ID: { type: ['string', 'null'], maxLength: 40 },
+        Priority: { type: ['string', 'null'], enum: ['hard', 'soft'] },
+        Scope_Type: { type: ['string', 'null'], enum: ['global', 'exercise', 'superset', 'muscle', 'week_count', 'session_type'] },
+        Scope_Value: { type: ['string', 'null'], maxLength: 200 },
+        Rule_Type: { type: ['string', 'null'], enum: ['exclude', 'require', 'pairing', 'order', 'cap', 'ui', 'note', 'rest_min_hours'] },
         Rule_Json: {
-          type: 'object', additionalProperties: false,
+          type: ['object', 'null'], additionalProperties: false,
+          required: ['rest_h', 'pair', 'neverWith', 'in_superset', 'no_superset'],
           properties: {
-            rest_h: { type: 'number', minimum: 1, maximum: 168 },
-            pair: { type: 'array', items: { type: 'string', maxLength: 200 } },
-            neverWith: { type: 'array', items: { type: 'string', maxLength: 200 } },
-            in_superset: { type: 'string', maxLength: 200 },
-            no_superset: { type: 'boolean' }
+            rest_h: { type: ['number', 'null'], minimum: 1, maximum: 168 },
+            pair: { type: ['array', 'null'], items: { type: 'string', maxLength: 200 } },
+            neverWith: { type: ['array', 'null'], items: { type: 'string', maxLength: 200 } },
+            in_superset: { type: ['string', 'null'], maxLength: 200 },
+            no_superset: { type: ['boolean', 'null'] }
           }
         },
-        Text_DE: { type: 'string', maxLength: 300 }
+        Text_DE: { type: ['string', 'null'], maxLength: 300 }
       }
     },
-    before: { type: 'string', maxLength: 200 },
-    after: { type: 'string', maxLength: 200 }
+    before: { type: ['string', 'null'], maxLength: 200 },
+    after: { type: ['string', 'null'], maxLength: 200 }
   });
-  return { name: NlCore.NL_SCHEMA.name, schema: Object.assign({}, NlCore.NL_SCHEMA.schema, { properties: props }) };
+  return { name: NlCore.NL_SCHEMA.name, schema: Object.assign({}, NlCore.NL_SCHEMA.schema, {
+    properties: props,
+    required: ['class', 'confidence', 'question', 'diff', 'rule', 'before', 'after']
+  }) };
 }
 
 /**

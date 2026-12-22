@@ -56,7 +56,7 @@ test('findings -> one AG-11 call, review_finding proposals with deterministic id
     { Session_ID: 'S_9', Exercise_ID: 'EX_bench', Status: 'skipped', Set_No: '2', Notes: 'Schmerz in der Schulter' }
   ], ['schmerz']);
   const llm = { ok: true, parsed: { findings: [
-    { type: 'safety', severity: 'warning', text_de: 'Schmerz notiert — siehe Code-Hinweis.', suggested_change: { kind: 'none' } },
+    { type: 'safety', severity: 'warning', text_de: 'Schmerz notiert — siehe Code-Hinweis.', suggested_change: { kind: 'none', detail: null } },
     { type: 'skip', severity: 'hint', text_de: 'Ein Satz Bankdrücken ausgelassen.', suggested_change: { kind: 'horizon_adjust', detail: 'Bankdrücken nächste Woche -1 Satz' } }
   ] }, costEur: 0.0016 };
   const { env, state } = makeEnv({ input, llm });
@@ -102,7 +102,7 @@ test('dedupe: open review_finding with same type+detail is not re-proposed; all 
 
 test('max 3 findings; retry after lost lease re-runs with the same deterministic proposal ids (no duplicates)', () => {
   const input = baseInput([{ Session_ID: 'S_9', Exercise_ID: 'EX_bench', Status: 'skipped', Set_No: '1' }]);
-  const llm = { ok: true, parsed: { findings: [1, 2, 3, 4, 5].map((i) => ({ type: 'other', severity: 'info', text_de: 'F' + i, suggested_change: { kind: 'none' } })) } };
+  const llm = { ok: true, parsed: { findings: [1, 2, 3, 4, 5].map((i) => ({ type: 'other', severity: 'info', text_de: 'F' + i, suggested_change: { kind: 'none', detail: null } })) } };
   const { env, state } = makeEnv({ input, llm });
   const r1 = AgentsCore.executePostReview(JOB, env);
   assert.strictEqual(r1.findings, 3, 'capped at 3');

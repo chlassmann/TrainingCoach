@@ -42,7 +42,12 @@ function input(over) {
   return AgentsCore.assembleDailyInput(Object.assign({ date: '2026-11-12', params, prefs, exercises, muscles, gymId: 'GYM_elz', gym: { Equipment_Class: 'full' }, sessionType: 'Push', weekVolume: { Chest: 4 }, coreGroups: CORE, readiness: 'B2', timeBudgetMin: 60 }, over || {}));
 }
 /** @param {any[]} rows @returns {any} */
-const answer = (rows) => ({ scope: 'daily', schemaV: 1, assumptions: [], sessions: [{ date: '2026-11-12', type: 'Push', gym: 'GYM_elz', est_min: 30, rows }] });
+// Azure-strict gateway schema: every properties key is required; fill optional ones with null.
+const answer = (rows) => ({
+  scope: 'daily', schemaV: 1, assumptions: [], changes_vs_horizon: null, proposed_changes: null,
+  sessions: [{ date: '2026-11-12', type: 'Push', gym: 'GYM_elz', est_min: 30,
+    rows: rows.map((r) => Object.assign({ reps: null, target_rir: null, rest_s: null, superset_with: null, role: null, note: null }, r)) }]
+});
 const GOOD = answer([{ exercise_id: 'EX_bench_press', sets: 3, reps: '6-8' }, { exercise_id: 'EX_triceps_pushdown', sets: 3, reps: '10-12' }]);
 const BAD = answer([{ exercise_id: 'EX_bench_press', sets: 8 }, { exercise_id: 'EX_cable_fly', sets: 8 }]); // 16 chest sets in one session: group_over_session_cap
 const rules = { validatePlan, estimateMinutes, deloadSets, checkDeload };
@@ -275,7 +280,7 @@ test('horizon: a week-by-week violation reaches the inbox as a blocker (kind hor
   const days = ReviewCore.horizonDays('2026-11-13', 14, SPLIT);
   assert.deepStrictEqual(days.slice(0, 3).map((d) => d.type), ['Pull', 'Push', 'LegsA']);
   const inp = AgentsCore.assembleHorizonInput({ date: '2026-11-12', params, prefs, exercises, muscles, coreGroups: CORE, weekVolume: {}, templates: [], days });
-  const draft = { scope: 'horizon', schemaV: 1, sessions: [{ date: '2026-11-14', type: 'Push', rows: [{ exercise_id: 'EX_bench_press', sets: 8 }, { exercise_id: 'EX_cable_fly', sets: 8 }] }] };
+  const draft = { scope: 'horizon', schemaV: 1, assumptions: null, changes_vs_horizon: null, proposed_changes: null, sessions: [{ date: '2026-11-14', type: 'Push', gym: null, est_min: null, rows: [{ exercise_id: 'EX_bench_press', sets: 8, reps: null, target_rir: null, rest_s: null, superset_with: null, role: null, note: null }, { exercise_id: 'EX_cable_fly', sets: 8, reps: null, target_rir: null, rest_s: null, superset_with: null, role: null, note: null }] }] };
   const r = AgentsCore.runPlanner('horizon', inp, { llmCall: scripted([draft]), rules });
   const p = /** @type {any} */ (r).proposal;
   assert.strictEqual(p.kind, 'horizon');
@@ -307,7 +312,7 @@ test('deload: deterministic proposal, sets unchanged, weight -20 % at the plate 
 test('weekly review: the pure pieces work (deload signals, untraceable numbers, prompt, schema)', () => {
   assert.deepStrictEqual(ReviewCore.deloadSignals({ readiness: ['A1', 'C2', 'B3', 'C3', 'A1'], anchors: { 'bench@elz': [100, 97.5, 95], 'row@elz': [80, 82.5, 80] } }), { readiness_low: true, anchor_drops: ['bench@elz'], sleep_drop: false }); // D185: no sleepWeeks -> false
   const tables = { volume: { Back: 13.5 }, nutrition: { gain: 0.28 } };
-  const rep = { week_start: '2026-10-30', week_end: '2026-11-05', highlights_de: ['Back 13,5 Sätze, im Korridor'], recommendations: [{ type: 'nutrition', target: 'kcal', rationale: 'Zunahme 0,28 kg, aber 99 g Protein', needs_user_decision: false }] };
+  const rep = { week_start: '2026-10-30', week_end: '2026-11-05', highlights_de: ['Back 13,5 Sätze, im Korridor'], recommendations: [{ type: 'nutrition', target: 'kcal', rationale: 'Zunahme 0,28 kg, aber 99 g Protein', needs_user_decision: false }], nutrition_note: null, horizon_request: null };
   assert.deepStrictEqual(ReviewCore.untraceableNumbers(rep, tables), ['99']);
   assert.deepStrictEqual(LlmCore.validate(ReviewCore.WEEKLY_SCHEMA, rep), []);
   const m = ReviewCore.buildWeeklyMessages(tables, {});
@@ -475,7 +480,7 @@ test('F6: an over-limit proposal (big horizon) is a PERMANENT German failure, ne
   const days = ReviewCore.horizonDays('2026-11-13', 14, SPLIT);
   const inp = AgentsCore.assembleHorizonInput({ date: '2026-11-12', params, prefs, exercises, muscles, coreGroups: CORE, weekVolume: {}, templates: [], days });
   const rowsOf = () => Array.from({ length: 10 }, () => ({ exercise_id: 'EX_bench_press', sets: 3, reps: '6-8' }));
-  const big = { scope: 'horizon', schemaV: 1, sessions: days.slice(0, 10).map((d) => ({ date: d.date, type: d.type, rows: rowsOf() })) };
+  const big = { scope: 'horizon', schemaV: 1, assumptions: null, changes_vs_horizon: null, proposed_changes: null, sessions: days.slice(0, 10).map((d) => ({ date: d.date, type: d.type, gym: null, est_min: null, rows: rowsOf().map((r) => Object.assign({ reps: null, target_rir: null, rest_s: null, superset_with: null, role: null, note: null }, r)) })) };
   const e = env({ loadInput: () => inp, llmCall: scripted([big]), cellMax: 3000 });
   const r = /** @type {any} */ (AgentsCore.executeJob(job('H1', 'horizon_update', { date: '2026-11-12' }), e));
   assert.ok(!r.ok && r.permanent, JSON.stringify(r));
@@ -500,7 +505,7 @@ test('F7: FL-08 re-request after a permanent failure gets a fresh opId; a runnin
 
 // ---------- weekly review persists as Kind=report (user decision 11.11.2026) ----------
 
-const WREP = { week_start: '2026-10-30', week_end: '2026-11-05', highlights_de: ['Back 13,5 Sätze, im Korridor'], recommendations: [{ type: 'nutrition', target: 'kcal', rationale: 'Zunahme 0,28 kg', needs_user_decision: false }] };
+const WREP = { week_start: '2026-10-30', week_end: '2026-11-05', highlights_de: ['Back 13,5 Sätze, im Korridor'], recommendations: [{ type: 'nutrition', target: 'kcal', rationale: 'Zunahme 0,28 kg', needs_user_decision: false }], nutrition_note: null, horizon_request: null };
 /** @param {any=} over @returns {any} */
 const weeklyIn = (over) => Object.assign({ weekStart: '2026-10-30', weekEnd: '2026-11-05', tables: { volume: { Back: 13.5 }, nutrition: { gain: 0.28 } }, ctx: {}, signals: { readiness_low: false, anchor_drops: [] }, missing: [], gate: { mode: 'ok' } }, over || {});
 
@@ -698,7 +703,7 @@ test('inboxView: revise shows the re-plan job (Job_ID rev2-<id>) state; a revisi
 });
 
 test('inboxView: Kind report is read-only (never acceptable), carries the German report fields, drops the code tables; broken JSON does not throw', () => {
-  const report = { week_start: '2026-11-06', week_end: '2026-11-12', highlights_de: ['Rücken im Korridor'], recommendations: [{ type: 'deload_ask', target: 'Gesamt', rationale: 'Readiness C an 3 Tagen', needs_user_decision: true }], nutrition_note: { gain_kg_per_week: 0.2, within_target: true } };
+  const report = { week_start: '2026-11-06', week_end: '2026-11-12', highlights_de: ['Rücken im Korridor'], recommendations: [{ type: 'deload_ask', target: 'Gesamt', rationale: 'Readiness C an 3 Tagen', needs_user_decision: true }], nutrition_note: { gain_kg_per_week: 0.2, within_target: true }, horizon_request: null };
   const row = { Proposal_ID: 'PR_W', Kind: 'report', Status: 'pending', Payload_Json: JSON.stringify({ scope: 'report', readOnly: true, report, tables: { big: [1, 2, 3] }, missing: ['BodyMetrics rows'] }), Validation_Json: JSON.stringify({ passed: true, warnings: [{ code: 'number_untraceable', severity: 'blocker', text_de: 'Zahl nicht belegt' }], review: { state: 'not_needed' } }), Summary_DE: 'Wochenreview' };
   const bad = { Proposal_ID: 'PR_X', Kind: 'daily_plan', Status: 'pending', Payload_Json: '{oops', Validation_Json: 'nope', Summary_DE: 's' };
   const v = ReviewCore.inboxView([row, bad], []);
