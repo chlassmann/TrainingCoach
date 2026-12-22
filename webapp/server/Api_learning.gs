@@ -248,7 +248,9 @@ function ApiLearning_enforceDurationScope_(built, params, result, applied) {
   var fallback = PlanCore.planDay(built.input, baselineParams);
   var remaining = current.filter(function (override) { return String(override.change && override.change.type || '') !== 'duration_calibration'; });
   if (!fallback || !fallback.plan) {
-    result.plan.learningStale = true;
+    // D202: the plan keeps a duration calibration of a foreign scope and no safe fallback exists, so it stays locked.
+    // A distinct flag keeps that block separate from the snapshot provenance flag, which never blocks a start (§5.3).
+    result.plan.learningScopeMismatch = true;
     result.plan.learningVerified = false;
     result.warnings = (result.warnings || []).concat([{ code: 'learning_scope_mismatch', msg: 'Die Dauer-Kalibrierung passt nicht zum Planumfang; der Plan ist gesperrt und muss neu geladen werden.' }]);
     return { result: result, applied: remaining };
@@ -304,7 +306,7 @@ function ApiLearning_rememberPlan_(ss, built, params, result, previousContext, o
       var existing = ApiPlan_dedupCached_(ss, packed.id, 'plan_snapshot');
       if (existing) {
         var identical = existing.id === packed.id && existing.verified === packed.verified && existing.snapshot && LearningCore.snapshotId(existing.snapshot) === packed.id && LearningCore.canonicalJson(existing.snapshot) === LearningCore.canonicalJson(packed.snapshot);
-        if (!identical) return ApiLearning_unverifiedResult_(result, 'learning_snapshot_conflict', 'Der gespeicherte Plan-Snapshot ist widersprüchlich; bitte den Plan neu laden.', true);
+        if (!identical) return ApiLearning_unverifiedResult_(result, 'learning_snapshot_conflict', 'Der gespeicherte Plan-Snapshot ist widersprüchlich; die Einheit startet, wird aber nicht zum Lernen verwendet.', true);
       } else ApiJobs_appendRow_(ss, 'OpsDedup', { Op_ID: packed.id, Op_Type: 'plan_snapshot', Result_Json: serialized, Processed_At: context.nowIso });
       result.plan.learningSnapshotId = packed.id;
       result.plan.learningVerified = verified;
@@ -318,10 +320,10 @@ function ApiLearning_rememberPlan_(ss, built, params, result, previousContext, o
       } else delete result.plan.learningStale;
       return result;
     });
-    return out && !out.busy ? out : ApiLearning_unverifiedResult_(result, 'learning_snapshot_busy', 'Der Lernkontext konnte nicht geprüft werden; bitte den Plan neu laden.', true);
+    return out && !out.busy ? out : ApiLearning_unverifiedResult_(result, 'learning_snapshot_busy', 'Der Lernkontext konnte nicht geprüft werden; die Einheit startet, wird aber nicht zum Lernen verwendet.', true);
   } catch (e) {
     Api_log_('WARN', 'learning_snapshot', 'Snapshot failed open; plan remains usable but unverified', { error: String(e).slice(0, 120) });
-    return ApiLearning_unverifiedResult_(result, 'learning_snapshot_error', 'Der Plan-Snapshot konnte nicht geprüft werden; bitte den Plan neu laden.', true);
+    return ApiLearning_unverifiedResult_(result, 'learning_snapshot_error', 'Der Plan-Snapshot konnte nicht geprüft werden; die Einheit startet, wird aber nicht zum Lernen verwendet.', true);
   }
 }
 

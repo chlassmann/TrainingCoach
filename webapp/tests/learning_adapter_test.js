@@ -321,6 +321,25 @@ function snapshotFixture(h) {
 
 {
   const h = harness('active');
+  h.seed('LearningExperiments', [experiment(h, null, { Evaluate_After: '2020-01-01T00:00:00.000Z', Evaluate_Until: '2099-01-01T00:00:00.000Z' })]);
+  const previous = h.call('ApiLearning_context_(ss, new Date().toISOString())');
+  const built = { input: { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, exerciseMuscle: [], templates: [], horizon: [] }, gymId: 'G1', budget: 60, learningApplied: previous.overrides };
+  const result = { plan: { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, exercises: [] }, source: 'template', gymId: 'G1', timeBudgetMin: 60, estMin: 63, baselineEstMin: 60, proposals: [], warnings: [] };
+  let rebuilds = 0;
+  h.c.TEST_BUILT = built;
+  h.c.TEST_PARAMS = { 'learning.runtime.calibration.min': 3, 'est.overhead.min': 8 };
+  h.c.TEST_RESULT = result;
+  h.c.TEST_PREVIOUS = { mode: 'active', key: previous.key };
+  h.c.PlanCore = { planDay: () => { rebuilds += 1; return null; } };
+  const locked = h.call('ApiLearning_rememberPlan_(ss, TEST_BUILT, TEST_PARAMS, TEST_RESULT, TEST_PREVIOUS)');
+  assert.strictEqual(rebuilds, 1, 'the scope mismatch is rebuilt once');
+  assert.strictEqual(locked.plan.learningScopeMismatch, true, 'D202: without a safe fallback the plan is locked under its own flag');
+  assert.strictEqual(locked.plan.learningStale, undefined, 'the lock must not reuse the snapshot flag that no longer blocks a start');
+  assert.ok(locked.warnings.some((/** @type {any} */ warning) => warning.code === 'learning_scope_mismatch' && /gesperrt/.test(String(warning.msg))), 'the warning still says the plan is locked');
+}
+
+{
+  const h = harness('active');
   snapshotFixture(h);
   const first = h.call('ApiLearning_rememberPlan_(ss, TEST_BUILT, TEST_PARAMS, TEST_RESULT, TEST_PREVIOUS)');
   assert.strictEqual(first.learningVerified, true);

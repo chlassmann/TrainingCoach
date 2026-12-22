@@ -309,6 +309,49 @@ test('D168 startPlanGate: shown plan starts only when gym/budget/type/day match;
   assert.ok(g.replan);
 });
 
+test('D202 startPlanGate: an unverified learning snapshot starts and the session_start keeps the snapshot id for the server recheck', () => {
+  const plan = { gymId: 'GYM_sheraton', exercises: [{ exerciseId: 'A' }], learningSnapshotId: 'PS_UNVERIFIED', learningVerified: false, learningSnapshotUnverified: true, learningStale: true };
+  const form = { gym: 'GYM_sheraton', bud: '45', type: 'Pull' };
+  const rp = { in: form, day: '2026-11-30', res: { plan } };
+  const shown = L.startPlanGate({ form, rp, bootPlan: null, today: '2026-11-30', canPlan: true });
+  assert.deepStrictEqual([shown.start, shown.plan, shown.replan], [true, plan, false], 'an unverified shown plan starts without another replan');
+  const offline = L.startPlanGate({ form, rp: null, bootPlan: plan, today: '2026-11-30', canPlan: false });
+  assert.deepStrictEqual([offline.start, offline.plan, offline.replan], [true, plan, false], 'an unverified offline bootstrap plan also starts');
+  const m = mkDeps(null);
+  const st = L.buildState(plan, opts, m.deps);
+  L.enqueueStart(st, m.deps);
+  validateAll(m.ops);
+  assert.strictEqual(m.ops[0].payload.planSnapshotId, 'PS_UNVERIFIED', 'the server rechecks the snapshot and marks the session unverified');
+  assert.ok(L.unverifiedHint(plan).includes('nicht zur Dauer-Kalibrierung'), 'the start view says that the session is left out of the calibration');
+  assert.strictEqual(L.unverifiedHint({ learningVerified: true }), '', 'a verified plan carries no hint');
+  const silent = { in: form, day: '2026-11-30', res: { plan, estMin: 40, timeBudgetMin: 45, warnings: [] } };
+  assert.ok(L.replanHtml(silent, '').includes('tcr-lhint'), 'the plan panel shows the hint when the server sent no learning warning');
+  const warned = { in: form, day: '2026-11-30', res: { plan, estMin: 40, timeBudgetMin: 45, warnings: [{ code: 'learning_snapshot_stale', msg: 'Kontext geändert' }] } };
+  assert.ok(!L.replanHtml(warned, '').includes('tcr-lhint'), 'the server warning already names the cause, so the hint is not duplicated');
+});
+
+test('D202 startPlanGate: a plan whose snapshot the server dropped still starts and sends no snapshot id', () => {
+  const plan = { gymId: 'GYM_sheraton', exercises: [{ exerciseId: 'A' }], learningVerified: false, learningSnapshotUnverified: true };
+  const form = { gym: 'GYM_sheraton', bud: '45', type: 'Pull' };
+  const rp = { in: form, day: '2026-11-30', res: { plan } };
+  assert.strictEqual(L.startPlanGate({ form, rp, bootPlan: null, today: '2026-11-30', canPlan: true }).start, true, 'an unverified plan without a snapshot id starts too');
+  const m = mkDeps(null);
+  L.enqueueStart(L.buildState(plan, opts, m.deps), m.deps);
+  assert.strictEqual(m.ops[0].payload.planSnapshotId, '', 'no snapshot id is invented; the server records the session as unverified');
+});
+
+test('D202 startPlanGate: a locked duration scope mismatch never starts, not even as an override', () => {
+  const plan = { gymId: 'GYM_sheraton', exercises: [{ exerciseId: 'A' }], learningScopeMismatch: true };
+  const form = { gym: 'GYM_sheraton', bud: '45', type: 'Pull' };
+  const rp = { in: form, day: '2026-11-30', res: { plan } };
+  const shown = L.startPlanGate({ form, rp, bootPlan: null, today: '2026-11-30', canPlan: true });
+  assert.deepStrictEqual([shown.start, shown.replan], [false, true], 'the locked plan is refused and replanned');
+  assert.ok(shown.msg.includes('gesperrt'), 'the refusal names the lock: ' + shown.msg);
+  assert.strictEqual(L.startPlanGate({ form, rp, bootPlan: null, today: '2026-11-30', canPlan: true, override: true }).start, false, 'the scope lock is not overridable');
+  const boot = L.startPlanGate({ form, rp: null, bootPlan: plan, today: '2026-11-30', canPlan: true });
+  assert.deepStrictEqual([boot.start, boot.replan], [false, true], 'the bootstrap plan is refused as well: ' + boot.msg);
+});
+
 test('D186 startPlanGate: a plan reviewed for another readiness code is stale', () => {
   const plan = { gymId: 'GYM_sheraton', exercises: [{ exerciseId: 'A' }] };
   const rp = { in: { gym: 'GYM_sheraton', bud: '45', type: 'Pull', readiness: 'A1' }, day: '2026-11-30', res: { plan, llmReview: { state: 'done', verdict: 'accept' } } };

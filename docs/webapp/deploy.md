@@ -17,9 +17,10 @@ Steps marked **[USER]** can only be done by the owner (Google login, phone). Not
 `executeAs: USER_ACCESSING`, `access: MYSELF`. Reason: the owner check in 05 section 0 / D2 compares `Session.getActiveUser().getEmail()` with `OWNER_EMAIL`; with `USER_DEPLOYING` the email can be empty and every caller would run with the owner's rights. With `USER_ACCESSING` the identity is the real visitor and only the owner can open the app at all. The Sheet must then be owned by or shared with that same account.
 
 ## Each release
-1. `npm run check`, `node build.mjs`, `npx @google/clasp push -f`.
-2. **[USER]** `npx @google/clasp create-deployment -i <deploymentId> --description "<BUILD_ID>"` (older clasp: `deploy -i`) so the `/exec` URL stays the same.
-3. Prune old versions (limit 200): `npx @google/clasp list-versions`, delete via the editor (Deploy > Manage deployments / Project history) when above ~150.
+1. `npm run check`, `node build.mjs`. The CI workflow (`.github/workflows/clasp-push.yml`) does this and then pushes on every push to `main` under `webapp/**`; manually: `npx @google/clasp push -f`.
+2. **[USER, one-time]** Under Settings > Secrets and variables > Actions > Variables set the repository variable `CLASP_DEPLOYMENT_ID` to the id of the existing web-app deployment. The workflow checks it as its first step, before `clasp push`: without the variable nothing is pushed and no second deployment is created.
+3. CI updates that deployment after every successful push to `main`: `clasp deploy --deploymentId` creates a new immutable version and assigns it to the existing deployment, so the `/exec` URL stays the same. Manual fallback: **[USER]** `npx @google/clasp deploy -i <deploymentId> --description "<BUILD_ID>"`.
+4. Prune old versions (limit 200): `npx @google/clasp list-versions`, delete via the editor (Deploy > Manage deployments / Project history) when above ~150.
 
 ## Airplane-mode acceptance test (MIG-30) **[USER, Pixel]**
 The dev panel (`?page=dev`, Testsätze, Replay button) was removed from the production build in WP8 (22dcf56).

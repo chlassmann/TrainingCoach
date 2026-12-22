@@ -13,10 +13,11 @@ name: Clasp Push (Google Apps Script)
 # CLASPRC_JSON (rohes JSON); bei Multi-Account-Datei zusaetzlich CLASPRC_ACCOUNT.
 # Das Secret wird nur als Umgebungsvariable verwendet und nie geloggt.
 #
-# Hinweis: clasp push aktualisiert nur den HEAD-Code. Damit eine neue ausfuehrbare
-# Version entsteht, folgt danach automatisch `clasp deploy` (Version mit Commit-SHA
-# als Beschreibung). Die Web-App-Bereitstellung muss weiterhin manuell auf die neue
-# Version gestellt werden (URL bleibt gleich) — bzw. zum Testen die @HEAD-URL nutzen.
+# Hinweis: clasp push aktualisiert nur den HEAD-Code. Danach erzeugt `clasp deploy`
+# eine neue Version und weist sie per --deploymentId der bestehenden Web-App-
+# Bereitstellung zu (URL bleibt gleich). Dafuer muss die Repository-Variable
+# CLASP_DEPLOYMENT_ID gesetzt sein; sie wird vor dem push geprueft, damit ein Lauf
+# ohne ID weder Code noch eine neue Bereitstellung hinterlaesst.
 
 on:
   push:
@@ -41,6 +42,17 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Deployment-ID prüfen
+        # D202: fail before anything reaches the script project, so a run without the repository variable never
+        # leaves updated HEAD code behind that no web-app deployment serves.
+        env:
+          DEPLOYMENT_ID: ${{ vars.CLASP_DEPLOYMENT_ID }}
+        run: |
+          if [ -z "$DEPLOYMENT_ID" ]; then
+            echo "::error::Repository-Variable CLASP_DEPLOYMENT_ID fehlt. Bestehende Deployment-ID eintragen; es wird nichts gepusht und keine neue Bereitstellung erzeugt."
+            exit 1
+          fi
 
       - name: Python einrichten (npm pretest ruft `python`, wie auf dem Windows-Entwicklungsrechner)
         uses: actions/setup-python@v5
@@ -130,11 +142,16 @@ jobs:
           "
           clasp push --force --project "$GITHUB_WORKSPACE/clasp-ci.json"
 
-      - name: clasp deploy (neue Version erzeugen)
-        # clasp push allein aendert nicht, was eine Web-App-Bereitstellung ausfuehrt:
-        # Deployments laufen auf unveraenderlichen Versionen. Deshalb wird nach jedem
-        # erfolgreichen Push automatisch eine neue Version deployt (Description =
-        # Commit-SHA), auf die die Web-App dann manuell umgestellt werden kann.
+      - name: clasp deploy (bestehende Bereitstellung aktualisieren)
+        # Deployments laufen auf unveraenderlichen Versionen. Der Update-Modus mit
+        # --deploymentId erzeugt eine neue Version und weist sie der vorhandenen
+        # Web-App-Bereitstellung zu; ohne konfigurierte ID wird nichts deployt.
         working-directory: ${{ github.workspace }}
+        env:
+          DEPLOYMENT_ID: ${{ vars.CLASP_DEPLOYMENT_ID }}
         run: |
-          clasp deploy --project "$GITHUB_WORKSPACE/clasp-ci.json" -d "CI ${GITHUB_SHA:0:12} ${GITHUB_REF_NAME}"
+          if [ -z "$DEPLOYMENT_ID" ]; then
+            echo "::error::Repository-Variable CLASP_DEPLOYMENT_ID fehlt. Bestehende Deployment-ID eintragen; es wird keine neue Bereitstellung erzeugt."
+            exit 1
+          fi
+          clasp deploy --project "$GITHUB_WORKSPACE/clasp-ci.json" --deploymentId "$DEPLOYMENT_ID" -d "CI ${GITHUB_SHA:0:12} ${GITHUB_REF_NAME}"
