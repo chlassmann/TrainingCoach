@@ -132,7 +132,7 @@ var RetentionCore = (function () {
 
   /**
    * Sheet-row retention (AppLog Ts, OpsDedup Processed_At): a row is due when its date is >= days before today (boundary day included).
-   * Fail closed: unreadable, missing or future dates are kept; invalid input keeps every row and reports an error.
+   * Completely empty rows are deleted; otherwise unreadable, missing or future dates are kept. Invalid input keeps every row and reports an error.
    * @param {{rows:Array<Record<string, any>>, dateHeader:string, todayIso:string, days:number}} input
    * @returns {{deleteIdx:number[], keepCount:number, error?:string}} deleteIdx = 0-based indexes into `rows` (the caller maps them to sheet rows: +2 for header + 1-based)
    */
@@ -149,7 +149,12 @@ var RetentionCore = (function () {
     }
     var today = /** @type {number} */ (todayN);
     rows.forEach(function (r, i) {
-      var d = r ? dayNumber(r[/** @type {string} */ (input.dateHeader)]) : null;
+      var row = r || {}, keys = Object.keys(row);
+      if (keys.length > 0 && keys.every(function (k) { return row[k] === '' || row[k] === null || row[k] === undefined; })) {
+        out.deleteIdx.push(i);
+        return;
+      }
+      var d = dayNumber(row[/** @type {string} */ (input.dateHeader)]);
       if (d === null || d > today) { out.keepCount++; return; } // fail closed: never delete on an unreadable or future date
       if (today - d >= /** @type {number} */ (days)) out.deleteIdx.push(i);
       else out.keepCount++;
