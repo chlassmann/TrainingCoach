@@ -221,7 +221,7 @@ var TcSafety = (function () {
   function commit(sel, res, answers, override) {
     var date = ctx.isoToday();
     ctx.queue.enqueue('readiness', buildOpPayload(sel, date));
-    ctx.kick();
+    ctx.kick(true);
     current = { date: date, code: res.code, branch: res.branch, blocked: res.blocked, noProgression: res.noProgression, modifier: res.modifier, painMode: res.painMode, overridden: res.overridden, answers: answers || null };
     persist();
     emit({ type: 'decision', branch: res.branch, code: res.code, answers: answers || null, override: override || null, date: date });

@@ -150,7 +150,7 @@ var TcHealthSync = (function () {
       changed();
       if (typeof d.kick === 'function') {
         try {
-          var kicked = d.kick();
+          var kicked = d.kick(true);
           if (kicked && typeof kicked.then === 'function') kicked.then(function () { poll(); }, function () {});
         } catch { return op; }
       }

@@ -809,7 +809,7 @@ var TcScreens = (function () {
       ctx.queue.enqueue('readiness', { sleep: r.sleep, energy: r.energy, flag: !!r.flag, date: today() });
       st.ready = { date: today(), sleep: r.sleep, energy: r.energy, flag: !!r.flag, saved: true };
       ctx.lsSet(LS_READY, JSON.stringify(st.ready));
-      ctx.kick();
+      ctx.kick(true);
       render();
     }
     function startSession() {
@@ -1076,7 +1076,7 @@ var TcScreens = (function () {
       set.weightRaw = v.weightRaw; set.reps = v.reps; set.rir = v.rir; set.status = 'done'; set.corrected = true; set.pending = true;
       set.base = Object.assign({}, set.base, { supersedesId: 'S_' + op.opId }); // a second correction supersedes this one (server Set_ID = 'S_' + opId)
       st.hist.dirtyWeek = histWeek(); st.hist.editing = null; st.hist.msg = 'Gespeichert' + (ctx.queue.pending() > 0 ? ' (wird gesendet, sobald Verbindung besteht).' : '.');
-      if (ctx.kick) ctx.kick();
+      if (ctx.kick) ctx.kick(true);
       render();
     }
     /** @param {string} id @returns {string} */
@@ -1146,7 +1146,7 @@ var TcScreens = (function () {
         render(); return;
       }
       r.ops.forEach(function (o) { ctx.queue.enqueue(o.type, o.payload); });
-      if (ctx.kick) ctx.kick();
+      if (ctx.kick) ctx.kick(true);
       st.hist.add = null; st.hist.f = undefined; st.hist.dirtyWeek = st.hist.weekStart = weekOfIso(r.date); st.hist.data = null; st.hist.open = r.sessionId; st.hist.editing = null;
       st.hist.msg = 'Nachgetragen: ' + deDate(r.date) + ' (' + (r.ops.length - 2) + ' Sätze). Wird gesendet, sobald Verbindung besteht.';
       render(); loadHist();
@@ -1463,7 +1463,7 @@ var TcScreens = (function () {
       st.body = body; ctx.lsSet(LS_BODY, JSON.stringify({ weekStart: weekStart(), data: body }));
       st.confirm = null; st.formDirty = false; st.form = null; // the form is rebuilt from the saved copy
       st.msg = 'Gespeichert' + (ctx.queue.pending() > 0 ? ' (wird gesendet, sobald Verbindung besteht).' : '.');
-      ctx.kick();
+      ctx.kick(true);
       render();
     }
 
@@ -1803,7 +1803,7 @@ var TcScreens = (function () {
       ]));
       if (E.msg) trig.push(note(E.msg, /geändert|fehlgeschlagen|Verbindung/.test(E.msg) ? 'var(--bad)' : 'var(--ok)'));
       trig.push(note('KI-Modelle pro Funktion, API-Schlüssel und Preise verwaltest du in der Karte „LLM: Anbieter & Modell-Routing“ darunter.'));
-      trig.push(note('LLM-Debug speichert echte API-Antworten im AppLog und zeigt sie als Pop-up. Antworten können Trainings- und Gesundheitsdaten enthalten; Debug nur kurz aktivieren.'));
+      trig.push(note('LLM-Debug speichert echte API-Antworten höchstens eine Stunde vorübergehend im Script-Cache und zeigt sie als Pop-up. Antworten können Trainings- und Gesundheitsdaten enthalten; Debug nur kurz aktivieren.'));
       kids.push(card('Trigger', trig));
       kids.push(renderLlmCard()); // E-8b: Anbieter-Schlüssel + ModelRouting-Editor
 
@@ -1813,7 +1813,7 @@ var TcScreens = (function () {
         note('Geräte pro Gym verknüpfen; gleiches Modell in mehreren Gyms kann Lasten teilen (nach deiner Bestätigung).')
       ]));
       kids.push(card('Verbindung und Daten', [row('Offene Einträge', pend), row('Abgelehnte Einträge', rejected.length),
-        h('div', null, [h('button', { type: 'button', style: BTN, onclick: function () { ctx.kick(); render(); } }, 'Jetzt senden'),
+        h('div', null, [h('button', { type: 'button', style: BTN, onclick: function () { ctx.kick(true); render(); } }, 'Jetzt senden'),
           h('button', { type: 'button', style: BTN, onclick: function () { loadWeek(); loadBody(); } }, 'Daten neu laden')])]));
       if (rejected.length) kids.push(card('Zuletzt abgelehnt', rejected.slice(-5).reverse().map(function (/** @type {any} */ e) {
         return h('div', { style: 'margin:0 0 6px;' }, [h('strong', null, (e.op && e.op.type) || 'Eintrag'), h('div', { style: MUTED }, (e.err && e.err.msg) || 'abgelehnt')]);

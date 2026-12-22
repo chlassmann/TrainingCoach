@@ -13,7 +13,7 @@
  * @typedef {{getItem:(k:string)=>string|null, setItem:(k:string,v:string)=>void, removeItem:(k:string)=>void}} StorageLike
  * @typedef {(ops:Op[])=>Promise<any>} Transport
  * @typedef {{storage?:StorageLike|null, clock?:()=>number, random?:()=>number, buildId?:string, minSchemaV?:number, rulesHash?:string,
- *   batchSize?:number, onChange?:(pending:number)=>void, onStorageError?:(e:unknown)=>void, onClientStale?:(info:{schemaV:number, pending:number})=>void,
+ *   batchSize?:number, batchWindowMs?:number, maxBatchWaitMs?:number, onChange?:(pending:number)=>void, onStorageError?:(e:unknown)=>void, onClientStale?:(info:{schemaV:number, pending:number})=>void,
  *   onRulesHashChanged?:(newHash:string, oldHash:string)=>void, onBuildMismatch?:(serverBuildId:string, ownBuildId:string)=>void,
  *   onRejected?:(entry:RejectedEntry)=>void, onError?:(err:{code:string, msg:string})=>void,
  *   subscribeStorage?:(cb:(key:string|null)=>void)=>void}} Options (subscribeStorage: test injection point for cross-tab 'storage' events; default = window 'storage' event)
@@ -24,6 +24,10 @@ var TcQueue = (function () {
   var REJECTED_KEY = 'tc.rejected.v1';
   var BASE_DELAYS_MS = [2000, 4000, 8000, 16000, 30000];
   var MAX_REJECTED = 200;
+  var BATCH_WINDOW_MS = 500;
+  var MAX_BATCH_WAIT_MS = 2000;
+  /** @type {Record<string,boolean>} */
+  var IMMEDIATE_TYPES = { session_start: true, session_finish: true, session_reopen: true, readiness: true, health_flag_discard: true };
 
   /** @param {()=>number} random @returns {string} RFC 4122 version 4 UUID */
   function uuidV4(random) {
@@ -56,6 +60,8 @@ var TcQueue = (function () {
     var clock = o.clock || Date.now;
     var random = o.random || defaultRandom();
     var batchSize = o.batchSize || 20;
+    var batchWindowMs = typeof o.batchWindowMs === 'number' ? Math.max(0, o.batchWindowMs) : BATCH_WINDOW_MS;
+    var maxBatchWaitMs = typeof o.maxBatchWaitMs === 'number' ? Math.max(batchWindowMs, o.maxBatchWaitMs) : MAX_BATCH_WAIT_MS;
     var minSchemaV = o.minSchemaV || 1;
     var knownRulesHash = o.rulesHash || '';
     var lastBuildMismatch = '';
@@ -66,6 +72,7 @@ var TcQueue = (function () {
     var failures = 0;
     /** @type {Promise<FlushResult>|null} */
     var inFlight = null;
+    var flushAgain = false;
 
     /** @param {string} key @param {any} fallback */
     function load(key, fallback) {
@@ -237,32 +244,81 @@ var TcQueue = (function () {
 
     /** Sends all queued ops in batches of up to 20 (oldest first). Single-flight: a call during a running flush returns the running one. @param {Transport} transport @returns {Promise<FlushResult>} */
     function flush(transport) {
-      if (inFlight) return inFlight;
-      inFlight = run(transport).then(
-        function (r) { inFlight = null; return r; },
-        function (e) { inFlight = null; throw e; });
-      return inFlight;
+      if (inFlight) { flushAgain = true; return inFlight; }
+      var promise = run(transport).then(function (r) {
+        inFlight = null;
+        if (flushAgain && ops.length > 0 && (r.status === 'ok' || r.status === 'idle')) {
+          flushAgain = false;
+          return flush(transport);
+        }
+        flushAgain = false;
+        return r;
+      }, function (e) { inFlight = null; flushAgain = false; throw e; });
+      inFlight = promise;
+      return promise;
+    }
+
+    function hasImmediateOps() {
+      return ops.some(function (op) { return !!IMMEDIATE_TYPES[op.type]; });
     }
 
     /**
-     * Flush now and whenever `kick()` is called; after a retry result, flush again after `delayMs`.
+     * Collects ordinary kicks for a short window; critical ops and kick(true) flush immediately. Retries keep their backoff.
      * @param {Transport} transport @param {{setTimeout:(fn:()=>void, ms:number)=>any, clearTimeout:(h:any)=>void}=} timers
      */
     function startAutoFlush(transport, timers) {
       var t = timers || /** @type {any} */ (globalThis);
       /** @type {any} */
-      var handle = null;
-      var stopped = false;
-      /** @returns {Promise<FlushResult|null>} */
-      function kick() {
-        if (stopped) return Promise.resolve(null);
-        if (handle !== null) { t.clearTimeout(handle); handle = null; }
-        return flush(transport).then(function (r) {
-          if (!stopped && r.status === 'retry') handle = t.setTimeout(function () { handle = null; kick(); }, r.delayMs || 2000);
-          return r;
-        });
+      var retryHandle = null;
+      /** @type {any} */
+      var batchHandle = null;
+      var batchStartedAt = 0, stopped = false;
+      /** @type {Promise<FlushResult|null>|null} */
+      var batchPromise = null;
+      /** @type {((r:FlushResult|null)=>void)|null} */
+      var batchResolve = null;
+      /** @type {((e:any)=>void)|null} */
+      var batchReject = null;
+      function clearRetry() { if (retryHandle !== null) { t.clearTimeout(retryHandle); retryHandle = null; } }
+      function clearBatchTimer() { if (batchHandle !== null) { t.clearTimeout(batchHandle); batchHandle = null; } }
+      /** @param {any} e @param {FlushResult|null} r */
+      function settleBatch(e, r) {
+        var resolve = batchResolve, reject = batchReject;
+        batchPromise = null; batchResolve = null; batchReject = null;
+        if (e && reject) reject(e);
+        else if (resolve) resolve(r);
       }
-      function stop() { stopped = true; if (handle !== null) t.clearTimeout(handle); }
+      /** @param {FlushResult|null} r */
+      function scheduleRetry(r) {
+        clearRetry();
+        if (stopped || !r || r.status !== 'retry' || r.remaining <= 0) return;
+        retryHandle = t.setTimeout(function () { retryHandle = null; runNow().catch(function () {}); }, r.delayMs || 2000);
+      }
+      function runNow() {
+        if (stopped) { settleBatch(null, null); return Promise.resolve(null); }
+        clearRetry(); clearBatchTimer(); batchStartedAt = 0;
+        return flush(transport).then(function (r) {
+          scheduleRetry(r);
+          settleBatch(null, r);
+          return r;
+        }, function (e) { settleBatch(e, null); throw e; });
+      }
+      /** @param {boolean=} immediate @returns {Promise<FlushResult|null>} */
+      function kick(immediate) {
+        if (stopped) return Promise.resolve(null);
+        if (immediate === true || hasImmediateOps()) return runNow();
+        if (!ops.length && !batchPromise) return flush(transport);
+        if (!batchPromise) {
+          batchStartedAt = clock();
+          batchPromise = new Promise(function (resolve, reject) { batchResolve = resolve; batchReject = reject; });
+        }
+        clearRetry(); clearBatchTimer();
+        var elapsed = Math.max(0, clock() - batchStartedAt);
+        var delay = Math.min(batchWindowMs, Math.max(0, maxBatchWaitMs - elapsed));
+        batchHandle = t.setTimeout(function () { batchHandle = null; runNow().catch(function () {}); }, delay);
+        return batchPromise;
+      }
+      function stop() { stopped = true; clearRetry(); clearBatchTimer(); settleBatch(null, null); }
       return { kick: kick, stop: stop };
     }
 
@@ -282,7 +338,7 @@ var TcQueue = (function () {
     };
   }
 
-  return { create: create, uuidV4: uuidV4, QUEUE_KEY: QUEUE_KEY, REJECTED_KEY: REJECTED_KEY };
+  return { create: create, uuidV4: uuidV4, QUEUE_KEY: QUEUE_KEY, REJECTED_KEY: REJECTED_KEY, BATCH_WINDOW_MS: BATCH_WINDOW_MS, MAX_BATCH_WAIT_MS: MAX_BATCH_WAIT_MS };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = TcQueue;

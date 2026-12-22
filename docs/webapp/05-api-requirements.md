@@ -10,12 +10,12 @@ Where a perspective note conflicts with a decision, the decision wins (see secti
 - IDs: `FN-xx` server functions, `RM-xx` rules functions, `LIT-xx` proxy requirements, `EXT-xx` research APIs, `GS-xx` Google services.
 - Public server functions are exposed to the browser via `google.script.run`. Admin/trigger functions end with `_` and are
   not callable from the client. Each public function is wrapped by `guard(fn)` which checks `Session.getActiveUser().getEmail() == owner` (D2),
-  logs to the `AppLog` tab, measures `ms`, and returns the envelope.
+  writes structured entries to Cloud Logging, measures `ms`, and returns the envelope.
 - **Response envelope (all FN; the single definition, outline/01/03 point here):**
   `{ ok: bool, data: any|null, err: null | {code, msg}, retryable: bool, schemaV: int, rulesHash: string, serverTs: ISO }`.
   `retryable` is top-level (not inside `err`); optional field-level detail (`field`, `confirmable`) goes into `data` of a `VALIDATION` response or `err.msg`. Dates are ISO `YYYY-MM-DD` everywhere in payloads.
   Nothing is thrown across the boundary. The client rejects any response whose `schemaV` < `MIN_CLIENT_SCHEMA_V` with code `CLIENT_STALE` (reload banner, never with a non-empty queue); a changed `rulesHash` makes the client re-run `bootstrap` (new `RuleParams`/rules version).
-- **Error messages are German (D33).** `err.code` stays an English enum (below), `err.msg` is always a short German sentence for the user with decimal comma, for example `VALIDATION`: "Gewicht muss zwischen 30,0 und 200,0 kg liegen.", `LOCK_BUSY`: "Gerade beschäftigt, ich versuche es nochmal.", `BUDGET`: "Budget erreicht, nur Regeln ohne KI verfügbar.", `GATE_BLOCKED`: the fixed safety text, `STALE_REV`: "Wurde inzwischen geändert, bitte neu laden.". `AppLog` text and developer detail stay English and are never shown. The client maps `err.code` to a German fallback text when `err.msg` is missing. Server-side texts that reach the user (validation hints, safety texts, plan notes) are German constants or German LLM output (04 guardrail 9).
+- **Error messages are German (D33).** `err.code` stays an English enum (below), `err.msg` is always a short German sentence for the user with decimal comma, for example `VALIDATION`: "Gewicht muss zwischen 30,0 und 200,0 kg liegen.", `LOCK_BUSY`: "Gerade beschäftigt, ich versuche es nochmal.", `BUDGET`: "Budget erreicht, nur Regeln ohne KI verfügbar.", `GATE_BLOCKED`: the fixed safety text, `STALE_REV`: "Wurde inzwischen geändert, bitte neu laden.". Cloud Logging text and developer detail stay English and are never shown. The client maps `err.code` to a German fallback text when `err.msg` is missing. Server-side texts that reach the user (validation hints, safety texts, plan notes) are German constants or German LLM output (04 guardrail 9).
 - **Common error codes:** `FORBIDDEN`, `VALIDATION` (field-level, not retryable), `LOCK_BUSY` (retryable), `TIMEOUT` (retryable),
   `UPSTREAM` (LLM/research API 5xx, retryable), `BUDGET` (D12/D29 hard stop, not retryable), `GATE_BLOCKED` (D7, not retryable),
   `STALE_REV` (returns current record), `CLIENT_STALE`, `NOT_FOUND`, `INTERNAL`.
@@ -24,8 +24,7 @@ Where a perspective note conflicts with a decision, the decision wins (see secti
   `Session_ID|Slot_ID|Set_No`, so a re-keyed retry cannot duplicate (pitfall "doppeltes Anhaengen"). `Slot_ID` is the stable per-session exercise-instance ID assigned when the exercise is planned or added; reorder (D18) changes only `Exercise_Order`.
   `set_edit` is **not** deduplicated by natural key: it writes a new `Sets` row with `Supersedes_ID` = `Set_ID` of the corrected row. There is no `attemptNo`.
 - **Superseded rows:** every reader (`volumeWeek`, `lastLoad`, e1RM trend, week status) uses only `Sets` rows that no other row supersedes. State tabs written via `baseRev` carry `Rev` (STALE_REV on mismatch).
-- **Lock scope:** ScriptLock (`LockService.getScriptLock().tryLock(8000)`) wraps only the Sheet write section (dedup check, `getLastRow()+1`,
-  one `setValues` per tab, `SpreadsheetApp.flush()`), target hold 100-300 ms. LLM calls, Drive work and research never run under the lock.
+- **Lock scope:** ScriptLock wraps only the Sheet write section (dedup check, `getLastRow()+1`, batched row/block `setValues`, `SpreadsheetApp.flush()`), target hold 100-300 ms. Interactive callers wait up to 250 ms; background jobs up to 8000 ms. LLM calls, Drive work and research never run under the lock.
   Job claiming uses a short lock plus a lease token in `Jobs` (35 min expiry).
 - **Caching:** `bootstrap` result cached in CacheService keyed by data version; every write bumps the version (invalidates).
 - **Validation:** server always validates (reps 0-50, weight parsed per D15, RIR 0-5, enums from `Config`, string caps); free text passes the central
@@ -53,7 +52,7 @@ Summary table (details in the items below).
 | FN-13 | `listProposals(filter)` / `decideProposal(opId, id, decision, baseRev)` | read / write | ScriptLock (decide) | 2 s | `opId` |
 | FN-14 | `getWeekStatus(date)` | read | none | 2 s | n/a |
 | FN-15 | `exportData(opId, scope)` | job-backed | none (outside lock) | enqueue 2 s | `opId` |
-| FN-16 | `logClient(entries[])` | write (AppLog tab) | none (append, best effort) | 1 s | none (lossy ok) |
+| FN-16 | `logClient(entries[])` | write (Cloud Logging) | none (best effort) | 1 s | none (lossy ok) |
 | FN-17 | `proposeMapping(opId, exerciseId)` / `confirmMapping(opId, proposalId, candidateId or newCanonical, baseRev)` | write (confirm via FN-13 decide); confirm writes a TAB-30 `ExerciseAlias` row | ScriptLock | 2 s | `opId` |
 | FN-18 | `api_uploadScreenshot(opId, payload)` (D32) | Drive write + enqueue job `screenshot_extract` | short lock (Jobs row only) | 5 s upload and enqueue (**verify**) | `opId` = `job_id` |
 
@@ -68,7 +67,7 @@ Purpose: one pre-load call at session start (D3, FL-01); also used for refresh (
 - Max latency: 3 s warm; client shows cached bundle instantly.
 
 ### FN-02 `batchWrite(ops[])`
-Purpose: the single write path (FL-02). The local queue flushes up to N=20 ops per call.
+Purpose: the single write path (FL-02). The local queue flushes up to N=20 ops per call. Ordinary kicks are collected for 500 ms and at most 2 s; critical ops and explicit saves flush immediately. Every op is persisted to localStorage before `enqueue()` returns.
 - Op shape: `{opId, type, payload, createdAt, baseRev?}`; `type` in
   `set_log | set_edit | set_skip | set_add | exercise_skip | exercise_add | exercise_reorder | session_start | session_finish | readiness | body_week | note | new_device_baseline | pref_save | proposal_decide | exercise_free_text`.
   Types FN-04, FN-06..FN-09 and FN-13(decide) are thin wrappers that submit one op to this path.
@@ -173,7 +172,7 @@ Purpose: receives 1 to 3 screenshots from Körper, stores them in Drive and star
   Weekly sheet backup (copy, keep 8 weekly + 12 monthly) and monthly CSV export also run by triggers (FL-09). Max latency: enqueue 2 s, job < 2 min.
 
 ### FN-16 `logClient(entries[])`
-- Batched client errors (`window.onerror`, failed ops), max 20 per minute, 1 KB each; appended to `AppLog`. Lossy by design; returns `{ok:true}` always.
+- Batched client errors (`window.onerror`, failed ops), max 20 per minute, 1 KB each; written to Cloud Logging. Lossy by design; returns `{ok:true}` always.
 
 ### FN-17 `proposeMapping(opId, exerciseId)` / `confirmMapping(opId, proposalId, candidateId | newCanonical, baseRev)` (D19)
 Purpose: AG-06 exercise mapping flow for exercises typed as free text (FN-06). Mapping is by **exact alias** (TAB-30 `ExerciseAlias`, key `Alias_Norm`); `exercise_map.csv` keywords are used only once at migration import.
@@ -301,7 +300,7 @@ Every routed model has a LiteLLM alias (LIT-05) and is on the key allowlist (LIT
 | LIT-09 | Logging (D5, privacy light): spend/metadata logging ON (needed for budget and audit); request/response body logging OFF by default (`turn_off_message_logging: true`), switchable for debugging with short rotation, owner server only; no third-party observability SaaS | Documented switch; body logging off verified by inspecting a request |
 | LIT-10 | JSON-schema response format and tool calling work for each alias, or the proxy drops unsupported params (`drop_params: true`) with documented per-model behaviour | Eval harness reports `schema_valid` per alias before go-live (**verify**) |
 | LIT-11 | Web search (D21): preferred: LiteLLM search/`web_search_options` feature or search-tool integration (Brave/Tavily provider) if supported by the deployed version (**verify**); else the app calls Brave/Tavily directly (EXT-04) | Decision recorded in ADR; search results always followed by a primary-source lookup |
-| LIT-12 | Health endpoint: `GET /health/liveliness` (and `/health/readiness`) unauthenticated minimal; deeper `/health` (model checks) authenticated; uptime check from Apps Script trigger every 15 min writes to `AppLog` | Banner in app when two checks fail; LLM features degrade to rule-based |
+| LIT-12 | Health endpoint: `GET /health/liveliness` (and `/health/readiness`) unauthenticated minimal; deeper `/health` (model checks) authenticated; uptime check from Apps Script trigger every 15 min writes to Cloud Logging | Banner in app when two checks fail; LLM features degrade to rule-based |
 | LIT-13 | Operations: version pinned, upgrade procedure, nightly DB backup, firewall (443 only), fail2ban or equivalent, automatic cert renewal, restore tested once | Listed in `08-migration-plan.md` |
 | LIT-14 | Embedding endpoint `/v1/embeddings` reachable with alias `embed` (D19 mapping, optional exercise-name dedup) | Dimension and cost noted; < 1 EUR/month expected |
 | LIT-15 | Vision input (D32): the proxy passes OpenAI-style `image_url` content parts (`{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,..."}}`) in `messages[].content` unchanged to Mistral for aliases `ocr` and `ocr-fb`, and returns JSON-schema output for them | Test with one real screenshot per alias before go-live (**verify**). Image token usage appears in `usage` and the cost header. A dedicated `mistral-ocr` model is not in the package (open point) |
@@ -328,10 +327,10 @@ The search window `since` is the Cycle key `Last_Evidence_Review` only; query st
 | GS-01 | SpreadsheetApp | all data tabs; one batched `getValues`/`setValues` per tab; header row = schema, read by header name | spreadsheet cap 20 M cells or 100 MB; script runtime per execution about 6 min; write only under lock; `flush()` before release |
 | GS-02 | DriveApp | private folders under the Drive root `Trainingscoach/` (names as in 02 section 5): `db/`, `backups/`, `exports/`, `screens/` (D32 screenshots, retention in 02), `research/` (markdown reports), `principles/` (approved text), `cache/` (`exercise_embeddings.json`), `legacy/`; no photos or attachments (D6, D30); `makeCopy` for backups | files private to owner, no link sharing; retention trim (8 weekly + 12 monthly) |
 | GS-03 | UrlFetchApp | LiteLLM (sec. 3), research APIs (sec. 5) | calls/day about 20k consumer, simultaneous 30, response about 50 MB, timeout about 60 s (all **verify**) |
-| GS-04 | LockService | `getScriptLock()` for write path and job claiming; `tryLock(8000)`; friendly `LOCK_BUSY` | no `getUserLock` reliance; keep hold short |
+| GS-04 | LockService | `getScriptLock()` for write path and job claiming; 250 ms interactive / 8000 ms background wait; friendly `LOCK_BUSY` | no `getUserLock` reliance; keep hold short |
 | GS-05 | ScriptApp triggers | time-driven: job processor every >= 2 min (P0: 1 min exceeds the 50 % budget), weekly backup, Thursday-evening weekly-review enqueue (needs user to open result), daily log trim, LiteLLM health check every 15 min, monthly CSV export; web-app `doGet` | trigger count per script limit about 20 (**verify**); total trigger runtime per day about 90 min on consumer (**verify**), so the 1-min job processor must exit immediately when the queue is empty (design target < 1 s per empty run, about 1,440 runs/day) |
 | GS-06 | PropertiesService (Script Properties) | `LITELLM_KEY`, `LITELLM_BASE_URL`, `NCBI_API_KEY`, `BRAVE_OR_TAVILY_KEY`, `OWNER_EMAIL`, `INSTALLATION_ID`, `SCHEMA_V`, job lease tokens | value size about 9 KB, total about 500 KB (**verify**); never returned to client |
-| GS-07 | CacheService (Script cache) | `bootstrap` bundle per data version (<= 6 h), tool result cache for research queries | value 100 KB per key, cap 1,000 items (verified 08.11.2026) |
+| GS-07 | CacheService (Script cache) | `bootstrap` bundle per data version (<= 6 h), tool result cache for research queries, owner-only LLM debug raw responses (<= 1 h; Cloud Logging receives metadata only) | value 100 KB per key, cap 1,000 items (verified 08.11.2026) |
 | GS-08 | HtmlService | `doGet` -> `createTemplateFromFile('index').evaluate()`; `include()` uses `getContent()` only | deploy "execute as me", access "only myself"; versioned `/exec` deployment (stable URL) |
 | GS-09 | Session / Utilities | `Session.getActiveUser().getEmail()` owner check, `Utilities.getUuid()`, `Utilities.sleep`, `Utilities.formatDate` (Europe/Berlin) | `getActiveUser` can be empty in some contexts: fail closed (**verify** behaviour for "only myself" deployments) |
 

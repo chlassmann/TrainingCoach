@@ -194,12 +194,48 @@ const mk = (/** @type {any} */ opts) => TcQueue.create(Object.assign({ storage: 
     assert.strictEqual(q.pending(), 0); assert.strictEqual(err, 1); assert.strictEqual(storage.getItem('tc.queue.v1.corrupt'), '{broken');
   });
 
-  await test('startAutoFlush reschedules after a retry result using delayMs', async () => {
+  await test('startAutoFlush batches ordinary kicks and reschedules a retry using delayMs', async () => {
     const q = mk({ random: () => 0 }); q.enqueue('a', {});
-    /** @type {Array<{fn:()=>void, ms:number}>} */ const timers = [];
-    const auto = q.startAutoFlush(async () => { throw new Error('offline'); }, { setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: () => {} });
-    await auto.kick();
-    assert.strictEqual(timers.length, 1); assert.strictEqual(timers[0].ms, 2000);
+    /** @type {Array<{fn:()=>void, ms:number, cleared:boolean}>} */ const timers = [];
+    const auto = q.startAutoFlush(async () => { throw new Error('offline'); }, { setTimeout: (fn, ms) => { timers.push({ fn, ms, cleared: false }); return timers.length; }, clearTimeout: (h) => { timers[h - 1].cleared = true; } });
+    const pending = auto.kick();
+    assert.strictEqual(timers.length, 1); assert.strictEqual(timers[0].ms, 500);
+    timers[0].fn();
+    await pending;
+    assert.strictEqual(timers.length, 2); assert.strictEqual(timers[1].ms, 2000);
+    auto.stop();
+  });
+
+  await test('startAutoFlush combines ordinary ops into one transport call', async () => {
+    const q = mk({}); q.enqueue('a', {});
+    /** @type {Array<{fn:()=>void, ms:number, cleared:boolean}>} */ const timers = [];
+    const s = server();
+    const auto = q.startAutoFlush(s.fn, { setTimeout: (fn, ms) => { timers.push({ fn, ms, cleared: false }); return timers.length; }, clearTimeout: (h) => { timers[h - 1].cleared = true; } });
+    const first = auto.kick(); q.enqueue('b', {}); const second = auto.kick();
+    assert.strictEqual(first, second); assert.strictEqual(s.calls.length, 0); assert.strictEqual(timers[0].cleared, true);
+    timers[1].fn(); await first;
+    assert.deepStrictEqual(s.calls.map((c) => c.length), [2]); assert.strictEqual(q.pending(), 0);
+    auto.stop();
+  });
+
+  await test('startAutoFlush flushes critical ops and explicit saves immediately', async () => {
+    for (const type of ['session_start', 'session_finish', 'session_reopen', 'readiness', 'health_flag_discard']) {
+      const q = mk({}); q.enqueue(type, {}); const s = server();
+      const auto = q.startAutoFlush(s.fn, { setTimeout: () => { throw new Error('critical op was delayed'); }, clearTimeout: () => {} });
+      await auto.kick(); assert.strictEqual(s.calls.length, 1, type); auto.stop();
+    }
+    const q = mk({}); q.enqueue('set_log', {}); const s = server();
+    const auto = q.startAutoFlush(s.fn, { setTimeout: () => { throw new Error('explicit save was delayed'); }, clearTimeout: () => {} });
+    await auto.kick(true); assert.strictEqual(s.calls.length, 1); auto.stop();
+  });
+
+  await test('startAutoFlush caps a continuously extended batch window at 2 s', () => {
+    let now = 0; const q = mk({ clock: () => now }); q.enqueue('a', {});
+    /** @type {Array<{fn:()=>void, ms:number, cleared:boolean}>} */ const timers = [];
+    const auto = q.startAutoFlush(server().fn, { setTimeout: (fn, ms) => { timers.push({ fn, ms, cleared: false }); return timers.length; }, clearTimeout: (h) => { timers[h - 1].cleared = true; } });
+    auto.kick();
+    for (const at of [400, 900, 1400, 1900]) { now = at; auto.kick(); }
+    assert.strictEqual(timers[timers.length - 1].ms, 100);
     auto.stop();
   });
 
