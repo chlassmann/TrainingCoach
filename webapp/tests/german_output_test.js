@@ -134,7 +134,12 @@ function input(over) {
   }, over || {}));
 }
 /** @param {any[]} rows @param {number=} est @returns {any} */
-const answer = (rows, est) => ({ scope: 'daily', schemaV: 1, assumptions: [], sessions: [{ date: '2026-11-12', type: 'Push', gym: 'GYM_elz', est_min: est == null ? 30 : est, rows }] });
+// Azure-strict gateway schema: every properties key is required; fill optional ones with null.
+const answer = (rows, est) => ({
+  scope: 'daily', schemaV: 1, assumptions: [], changes_vs_horizon: null, proposed_changes: null,
+  sessions: [{ date: '2026-11-12', type: 'Push', gym: 'GYM_elz', est_min: est == null ? 30 : est,
+    rows: rows.map((r) => Object.assign({ reps: null, target_rir: null, rest_s: null, superset_with: null, role: null, note: null }, r)) }]
+});
 /** @param {any} parsed */
 const gateway = (parsed) => () => ({ ok: true, parsed, modelUsed: 'planner', fallbackUsed: false, repairUsed: false, costEur: 0.01 });
 const rules = { validatePlan, estimateMinutes };
