@@ -38,12 +38,16 @@ assert.throws(() => H.canonicalize('{"d":"2026-02-30"}', { dateFields: ['d'] }),
 assert.strictEqual(H.canonicalize('{"d":"0000-01-01"}', { dateFields: ['d'] }), '{"d":"0000-01-01"}');
 {
   const host = /** @type {any} */ (globalThis), previous = host.Utilities;
-  host.Utilities = { DigestAlgorithm: { SHA_256: 'SHA_256' }, computeDigest: (/** @type {string} */ _algorithm, /** @type {string} */ text) => {
+  host.Utilities = { DigestAlgorithm: { SHA_256: 'SHA_256' }, Charset: { UTF_8: 'UTF_8' }, computeDigest: (/** @type {string} */ algorithm, /** @type {string} */ text, /** @type {string} */ charset) => {
+    assert.strictEqual(algorithm, 'SHA_256');
+    assert.strictEqual(charset, 'UTF_8', 'Apps Script requires the Charset enum, not a charset name string');
     const digest = require('crypto').createHash('sha256').update(text, 'utf8').digest();
     return Array.from(digest).map((/** @type {number} */ value) => value > 127 ? value - 256 : value);
   } };
-  try { assert.strictEqual(H.sha256Hex('{"n":1}'), '2bfd14f43d17fc7cea24e0917a8879b4b2f880b8baeec1b9d90fbaad655e71bd', 'Apps Script signed-byte digest matches Node'); }
-  finally { if (previous === undefined) delete host.Utilities; else host.Utilities = previous; }
+  try {
+    assert.strictEqual(H.sha256Hex('{"n":1}'), '2bfd14f43d17fc7cea24e0917a8879b4b2f880b8baeec1b9d90fbaad655e71bd', 'Apps Script signed-byte digest matches Node');
+    assert.strictEqual(H.sha256Hex('{"s":"Café"}'), 'd4f21edc957c8d5f5c6ba620f820dabb8b4afc2398a7603cf49e875cf2a36269');
+  } finally { if (previous === undefined) delete host.Utilities; else host.Utilities = previous; }
 }
 assert.strictEqual(H.canonicalize('{"n":1e-3}'), '{"n":0.001}');
 assert.strictEqual(H.canonicalize('{"n":-0.00}'), '{"n":0}');

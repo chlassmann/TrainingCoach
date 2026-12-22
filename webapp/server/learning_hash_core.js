@@ -278,7 +278,7 @@ var LearningHashCore = (function () {
   function sha256Hex(text) {
     var g = /** @type {any} */ (globalThis);
     if (g.Utilities && typeof g.Utilities.computeDigest === 'function') {
-      var bytes = g.Utilities.computeDigest(g.Utilities.DigestAlgorithm.SHA_256, text, 'UTF-8');
+      var bytes = g.Utilities.computeDigest(g.Utilities.DigestAlgorithm.SHA_256, text, g.Utilities.Charset.UTF_8);
       return bytes.map(function (/** @type {number} */ b) { return (b < 0 ? b + 256 : b).toString(16).padStart(2, '0'); }).join('');
     }
     if (typeof require === 'function') return require('crypto').createHash('sha256').update(text, 'utf8').digest('hex');
