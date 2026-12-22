@@ -39,7 +39,8 @@ var ReviewCore = (function () {
   };
 
   var WEEKLY_SCHEMA = {
-    type: 'object', additionalProperties: false, required: ['week_start', 'week_end', 'highlights_de', 'recommendations'],
+    // Azure AI strict: required lists every properties key; optional fields nullable.
+    type: 'object', additionalProperties: false, required: ['week_start', 'week_end', 'highlights_de', 'recommendations', 'nutrition_note', 'horizon_request'],
     properties: {
       week_start: { type: 'string', minLength: 10, maxLength: 10 }, week_end: { type: 'string', minLength: 10, maxLength: 10 },
       highlights_de: { type: 'array', maxItems: 12, items: { type: 'string', maxLength: 240 } },
@@ -53,8 +54,8 @@ var ReviewCore = (function () {
           }
         }
       },
-      nutrition_note: { type: 'object', additionalProperties: false, properties: { gain_kg_per_week: { type: 'number' }, within_target: { type: 'boolean' } } },
-      horizon_request: { type: 'object', additionalProperties: false, properties: { week_offset: { type: 'integer', minimum: 0, maximum: 4 }, constraints: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 160 } } } }
+      nutrition_note: { type: ['object', 'null'], additionalProperties: false, required: ['gain_kg_per_week', 'within_target'], properties: { gain_kg_per_week: { type: ['number', 'null'] }, within_target: { type: ['boolean', 'null'] } } },
+      horizon_request: { type: ['object', 'null'], additionalProperties: false, required: ['week_offset', 'constraints'], properties: { week_offset: { type: ['integer', 'null'], minimum: 0, maximum: 4 }, constraints: { type: ['array', 'null'], maxItems: 8, items: { type: 'string', maxLength: 160 } } } }
     }
   };
 

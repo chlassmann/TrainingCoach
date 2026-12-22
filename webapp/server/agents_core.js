@@ -35,46 +35,48 @@ var AgentsCore = (function () {
 
   /** JSON schema (LlmCore.validate subset) of the AG-02 daily answer (04 AG-02 output sketch, scope 'daily'). Loads are never part of the plan. */
   var DAILY_SCHEMA = {
-    type: 'object', additionalProperties: false, required: ['scope', 'schemaV', 'sessions'],
+    // Azure AI strict: every object node needs additionalProperties:false AND required listing every properties key;
+    // optional fields are nullable (['T','null']).
+    type: 'object', additionalProperties: false, required: ['scope', 'schemaV', 'sessions', 'assumptions', 'changes_vs_horizon', 'proposed_changes'],
     properties: {
       scope: { type: 'string', enum: ['daily'] },
       schemaV: { type: 'integer', enum: [SCHEMA_V] },
-      assumptions: { type: 'array', maxItems: 10, items: { type: 'string', maxLength: 200 } },
-      changes_vs_horizon: { type: 'array', maxItems: 10, items: { type: 'string', maxLength: 200 } },
+      assumptions: { type: ['array', 'null'], maxItems: 10, items: { type: 'string', maxLength: 200 } },
+      changes_vs_horizon: { type: ['array', 'null'], maxItems: 10, items: { type: 'string', maxLength: 200 } },
       proposed_changes: {
-        type: 'array', maxItems: 6, // D184: AG-02 raises evidence-pack candidates actively; allowlist enforced in code (runPlanner), not in the prompt
+        type: ['array', 'null'], maxItems: 6, // D184: AG-02 raises evidence-pack candidates actively; allowlist enforced in code (runPlanner), not in the prompt
         items: {
-          type: 'object', additionalProperties: false, required: ['candidate_id', 'raise'],
+          type: 'object', additionalProperties: false, required: ['candidate_id', 'raise', 'text_de', 'rationale_de'],
           properties: {
             candidate_id: { type: 'string', minLength: 1, maxLength: 40 },
             raise: { type: 'string', enum: ['raise', 'skip'] },
-            text_de: { type: 'string', maxLength: 400 },
-            rationale_de: { type: 'string', maxLength: 300 }
+            text_de: { type: ['string', 'null'], maxLength: 400 },
+            rationale_de: { type: ['string', 'null'], maxLength: 300 }
           }
         }
       },
       sessions: {
         type: 'array', minItems: 1, maxItems: 1,
         items: {
-          type: 'object', additionalProperties: false, required: ['date', 'type', 'rows'],
+          type: 'object', additionalProperties: false, required: ['date', 'type', 'rows', 'gym', 'est_min'],
           properties: {
             date: { type: 'string', maxLength: 10, minLength: 10 },
             type: { type: 'string', enum: PLAN_TYPES },
-            gym: { type: 'string', maxLength: 64 },
-            est_min: { type: 'number', minimum: 0, maximum: 240 },
+            gym: { type: ['string', 'null'], maxLength: 64 },
+            est_min: { type: ['number', 'null'], minimum: 0, maximum: 240 },
             rows: {
               type: 'array', minItems: 1, maxItems: 14,
               items: {
-                type: 'object', additionalProperties: false, required: ['exercise_id', 'sets'],
+                type: 'object', additionalProperties: false, required: ['exercise_id', 'sets', 'reps', 'target_rir', 'rest_s', 'superset_with', 'role', 'note'],
                 properties: {
                   exercise_id: { type: 'string', minLength: 1, maxLength: 64 },
                   sets: { type: 'integer', minimum: 1, maximum: 8 },
-                  reps: { type: 'string', maxLength: 12 },
-                  target_rir: { type: 'string', maxLength: 8 },
-                  rest_s: { type: 'integer', minimum: 0, maximum: 600 },
+                  reps: { type: ['string', 'null'], maxLength: 12 },
+                  target_rir: { type: ['string', 'null'], maxLength: 8 },
+                  rest_s: { type: ['integer', 'null'], minimum: 0, maximum: 600 },
                   superset_with: { type: ['string', 'null'], maxLength: 64 },
-                  role: { type: 'string', maxLength: 24 },
-                  note: { type: 'string', maxLength: 160 }
+                  role: { type: ['string', 'null'], maxLength: 24 },
+                  note: { type: ['string', 'null'], maxLength: 160 }
                 }
               }
             }
@@ -588,16 +590,17 @@ var AgentsCore = (function () {
         type: 'array', maxItems: 3, // spec: max 3 findings per session (noise guard)
         items: {
           type: 'object', additionalProperties: false,
-          required: ['type', 'severity', 'text_de'],
+          required: ['type', 'severity', 'text_de', 'suggested_change'],
           properties: {
             type: { type: 'string', enum: ['skip', 'substitution', 'rir_outlier', 'new_device', 'deviation', 'over_time', 'volume', 'safety', 'other'] },
             severity: { type: 'string', enum: ['info', 'hint', 'warning'] },
             text_de: { type: 'string', maxLength: 400 },
             suggested_change: {
-              type: 'object', additionalProperties: false,
+              type: ['object', 'null'], additionalProperties: false,
+              required: ['kind', 'detail'],
               properties: {
                 kind: { type: 'string', enum: ['horizon_adjust', 'preference', 'calibration_note', 'none'] },
-                detail: { type: 'string', maxLength: 300 }
+                detail: { type: ['string', 'null'], maxLength: 300 }
               }
             }
           }

@@ -110,9 +110,9 @@ var NlCore = (function () {
     if (o.class === 'question' && !question) question = diff[0]; // live AG-10 often puts the Rückfrage into diff instead of question: fall back to the model's own first line (still no guessing, D29)
     if (o.class !== 'question' && question) return { ok: false, err: { code: 'SCHEMA', msg: 'Rückfrage nur bei Klasse question.' } };
     /** @type {any} */ var value = { class: o.class, confidence: c, question: question, diff: diff };
-    if (o.rule !== undefined) { if (!o.rule || typeof o.rule !== 'object') return { ok: false, err: { code: 'SCHEMA', msg: 'rule ungültig.' } }; value.rule = o.rule; }
-    if (o.before !== undefined) value.before = safeText(o.before);
-    if (o.after !== undefined) value.after = safeText(o.after);
+    if (o.rule != null) { if (typeof o.rule !== 'object' || Array.isArray(o.rule)) return { ok: false, err: { code: 'SCHEMA', msg: 'rule ungültig.' } }; value.rule = o.rule; } // null = absent (gateway schema marks optional fields nullable)
+    if (o.before != null) value.before = safeText(o.before);
+    if (o.after != null) value.after = safeText(o.after);
     return { ok: true, value: value };
   }
 

@@ -46,7 +46,12 @@ function input(over) {
   }, over || {}));
 }
 /** @param {any[]} rows @returns {any} */
-const answer = (rows) => ({ scope: 'daily', schemaV: 1, assumptions: [], sessions: [{ date: '2026-11-12', type: 'Push', gym: 'GYM_elz', est_min: 30, rows }] });
+// Azure-strict gateway schema: every properties key is required; fill optional ones with null.
+const answer = (rows) => ({
+  scope: 'daily', schemaV: 1, assumptions: [], changes_vs_horizon: null, proposed_changes: null,
+  sessions: [{ date: '2026-11-12', type: 'Push', gym: 'GYM_elz', est_min: 30,
+    rows: rows.map((r) => Object.assign({ reps: null, target_rir: null, rest_s: null, superset_with: null, role: null, note: null }, r)) }]
+});
 const GOOD = answer([
   { exercise_id: 'EX_bench_press', sets: 3, reps: '6-8', target_rir: '1-2', role: 'anchor_topset' },
   { exercise_id: 'EX_lateral_raise_db', sets: 3, reps: '12-15', target_rir: '1', superset_with: 'EX_triceps_pushdown' },
@@ -455,10 +460,10 @@ const PACK = {
 };
 
 test('D184 schema: proposed_changes accepted (raise/skip, capped fields); invalid raise value -> SCHEMA_FAIL, no proposal', () => {
-  const okParsed = Object.assign({}, GOOD, { proposed_changes: [{ candidate_id: 'RPT-VOL-HARDSET', raise: 'raise', text_de: 'x' }] });
+  const okParsed = Object.assign({}, GOOD, { proposed_changes: [{ candidate_id: 'RPT-VOL-HARDSET', raise: 'raise', text_de: 'x', rationale_de: null }] });
   const r = AgentsCore.runDailyPlan(input(), { llmCall: gateway(okParsed), rules });
   assert.strictEqual(r.ok, true);
-  const bad = AgentsCore.runDailyPlan(input(), { llmCall: gateway(Object.assign({}, GOOD, { proposed_changes: [{ candidate_id: 'X', raise: 'maybe' }] })), rules });
+  const bad = AgentsCore.runDailyPlan(input(), { llmCall: gateway(Object.assign({}, GOOD, { proposed_changes: [{ candidate_id: 'X', raise: 'maybe', text_de: null, rationale_de: null }] })), rules });
   assert.strictEqual(bad.ok, false);
   assert.strictEqual(bad.code, 'SCHEMA_FAIL');
 });
@@ -467,8 +472,8 @@ test('D184 runPlanner: only allowlisted, raised candidates become recommendation
   const parsed = Object.assign({}, GOOD, {
     proposed_changes: [
       { candidate_id: 'RPT-VOL-HARDSET', raise: 'raise', text_de: 'Harte Sätze auf RIR 1-3', rationale_de: 'ACSM' },
-      { candidate_id: 'RPT-VOL-CONFIRM', raise: 'skip' },
-      { candidate_id: 'INVENTED', raise: 'raise' }
+      { candidate_id: 'RPT-VOL-CONFIRM', raise: 'skip', text_de: null, rationale_de: null },
+      { candidate_id: 'INVENTED', raise: 'raise', text_de: null, rationale_de: null }
     ]
   });
   const r = AgentsCore.runDailyPlan(input({ evidenceCandidates: PACK.candidates, evidencePack: PACK }), { llmCall: gateway(parsed), rules });

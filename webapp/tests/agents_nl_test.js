@@ -127,7 +127,7 @@ test('the 3 example sentences -> class + German diff + ChatLog entry + proposal 
   assert.strictEqual(h.calls[0].task, 'AG-10');
   assert.strictEqual(h.calls[0].sync, true);
   assert.ok(h.calls[0].maxTotalMs <= 6000, 'sync budget max 6 s');
-  assert.deepStrictEqual(h.calls[0].schema.schema.required, ['class', 'confidence', 'diff']);
+  assert.deepStrictEqual([...h.calls[0].schema.schema.required], ['class', 'confidence', 'question', 'diff', 'rule', 'before', 'after']); // Azure-strict: required lists every properties key (spread: array comes from the .gs realm)
   assert.ok(h.calls[0].schema.schema.properties.rule, 'rule pass-through allowed in the gateway schema');
 
   const r2 = h.nl('op-bbbbbbbbbb', 'Kombiniere Bizeps mit Waden', CTX);
