@@ -13,8 +13,10 @@ name: Clasp Push (Google Apps Script)
 # CLASPRC_JSON (rohes JSON); bei Multi-Account-Datei zusaetzlich CLASPRC_ACCOUNT.
 # Das Secret wird nur als Umgebungsvariable verwendet und nie geloggt.
 #
-# Hinweis: clasp push aktualisiert nur den Script-Code. Die Web-App-Bereitstellung
-# muss danach einmal manuell auf die neue Version gestellt werden (URL bleibt gleich).
+# Hinweis: clasp push aktualisiert nur den HEAD-Code. Damit eine neue ausfuehrbare
+# Version entsteht, folgt danach automatisch `clasp deploy` (Version mit Commit-SHA
+# als Beschreibung). Die Web-App-Bereitstellung muss weiterhin manuell auf die neue
+# Version gestellt werden (URL bleibt gleich) — bzw. zum Testen die @HEAD-URL nutzen.
 
 on:
   push:
@@ -127,3 +129,12 @@ jobs:
             console.log('CI-Config clasp-ci.json erzeugt (rootDir=webapp/dist)');
           "
           clasp push --force --project "$GITHUB_WORKSPACE/clasp-ci.json"
+
+      - name: clasp deploy (neue Version erzeugen)
+        # clasp push allein aendert nicht, was eine Web-App-Bereitstellung ausfuehrt:
+        # Deployments laufen auf unveraenderlichen Versionen. Deshalb wird nach jedem
+        # erfolgreichen Push automatisch eine neue Version deployt (Description =
+        # Commit-SHA), auf die die Web-App dann manuell umgestellt werden kann.
+        working-directory: ${{ github.workspace }}
+        run: |
+          clasp deploy --project "$GITHUB_WORKSPACE/clasp-ci.json" -d "CI ${GITHUB_SHA:0:12} ${GITHUB_REF_NAME}"
