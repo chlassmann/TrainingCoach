@@ -1049,4 +1049,84 @@ test('D179 Api_plan.gs exposes api_weekPlan for the Woche popup (guarded, per-da
   assert.ok(/PlanCore\.planDay\(dayInput/.test(src) && /PlanCore\.planDay\(Object\.assign\(\{\}, dayInput, \{ accepted: autoAccept \}\)/.test(src) && /ApiPlan_summarizeExercises_/.test(src), 'per-day plan + compact exercise list');
 });
 
+// ---- D179+ rest_min_hours across planned days: a muscle group must not be re-planned within its rest window ----
+const REST_PREFS = [
+  { Rule_ID: 'RUL_rest_back', Priority: 'hard', Scope_Type: 'muscle', Scope_Value: 'Back', Rule_Type: 'rest_min_hours', Rule_Json: '{"rest_h":38}', Text_DE: 'Rücken: mindestens 38 h Pause', Active: 'TRUE' },
+];
+const D179_TEMPLATES_UPPER = [...D179_TEMPLATES, ...tpl('Upper', 'GYM_elz', [['EX_lat_pulldown', 3], ['EX_bench_press', 3], ['EX_lateral_raise_db', 3]]), ...tpl('FullBody', 'GYM_elz', [['EX_lat_pulldown', 3], ['EX_leg_press', 3], ['EX_bench_press', 3]])];
+
+test('D179+ planWeek: 38h rest on Back — residual Back gap is NOT distributed to a day within 38h of a day that already has Back', () => {
+  // Upper on 2026-11-10 (Mon), FullBody on 2026-11-11 (Tue) — 24h apart, below 38h. Back gap must go to Upper only (or later days), never to the Tue FullBody.
+  const weekPlan = [{ date: '2026-11-10', type: 'Upper', minutes: 60 }, { date: '2026-11-11', type: 'FullBody', minutes: 60 }];
+  const wp = PlanCore.planWeek({ ...input({ date: '2026-11-10', gymId: 'GYM_elz', templates: D179_TEMPLATES_UPPER, weekRows: [], horizon: undefined, prefs: REST_PREFS }), weekPlan }, params);
+  assert.ok(wp.ok, String(wp.err));
+  const byDate = Object.fromEntries(/** @type {any[]} */ (wp.days).map((d) => [d.date, d]));
+  const backMon = byDate['2026-11-10'].targets.Back || 0;
+  const backTue = byDate['2026-11-11'].targets.Back || 0;
+  assert.ok(backMon > 0, 'Monday Upper receives Back sets: ' + JSON.stringify(byDate['2026-11-10'].targets));
+  assert.strictEqual(backTue, 0, 'Tuesday FullBody must NOT receive additional Back sets within 38h of Monday: ' + JSON.stringify(byDate['2026-11-11'].targets));
+});
+
+test('D179+ planWeek: 38h rest on Back — with a 48h gap (day+2) the later day IS allowed', () => {
+  // Upper on Mon, FullBody on Wed (48h apart, above 38h) — both may receive Back sets.
+  const weekPlan = [{ date: '2026-11-10', type: 'Upper', minutes: 60 }, { date: '2026-11-12', type: 'FullBody', minutes: 60 }];
+  const wp = PlanCore.planWeek({ ...input({ date: '2026-11-10', gymId: 'GYM_elz', templates: D179_TEMPLATES_UPPER, weekRows: [], horizon: undefined, prefs: REST_PREFS }), weekPlan }, params);
+  assert.ok(wp.ok, String(wp.err));
+  const byDate = Object.fromEntries(/** @type {any[]} */ (wp.days).map((d) => [d.date, d]));
+  assert.ok((byDate['2026-11-10'].targets.Back || 0) > 0, 'Monday gets Back');
+  assert.ok((byDate['2026-11-12'].targets.Back || 0) > 0, 'Wednesday (48h later) may also get Back: ' + JSON.stringify(byDate['2026-11-12'].targets));
+});
+
+test('D179+ planWeek: rest_week_conflict warning when HorizonTargets base already puts the same group on consecutive days', () => {
+  const hzRows = [
+    { Week_Start: '2026-11-06', Session_Type: 'Upper', Muscle: 'Back', Target_Sets: 6 },
+    { Week_Start: '2026-11-06', Session_Type: 'FullBody', Muscle: 'Back', Target_Sets: 6 },
+  ];
+  const weekPlan = [{ date: '2026-11-10', type: 'Upper', minutes: 60 }, { date: '2026-11-11', type: 'FullBody', minutes: 60 }];
+  const wp = PlanCore.planWeek({ ...input({ date: '2026-11-10', gymId: 'GYM_elz', templates: D179_TEMPLATES_UPPER, weekRows: [], horizon: hzRows, prefs: REST_PREFS }), weekPlan }, params);
+  assert.ok(wp.ok, String(wp.err));
+  assert.ok(wp.warnings.some((w) => w.code === 'rest_week_conflict' && /Back|Rücken/.test(w.msg)), 'rest_week_conflict warning emitted: ' + JSON.stringify(wp.warnings));
+});
+
+test('D179+ planWeek: without rest_min_hours prefs the old behavior is unchanged (Back on consecutive days allowed)', () => {
+  const weekPlan = [{ date: '2026-11-10', type: 'Upper', minutes: 60 }, { date: '2026-11-11', type: 'FullBody', minutes: 60 }];
+  const wp = PlanCore.planWeek({ ...input({ date: '2026-11-10', gymId: 'GYM_elz', templates: D179_TEMPLATES_UPPER, weekRows: [], horizon: undefined }), weekPlan }, params);
+  assert.ok(wp.ok, String(wp.err));
+  const byDate = Object.fromEntries(/** @type {any[]} */ (wp.days).map((d) => [d.date, d]));
+  assert.ok((byDate['2026-11-11'].targets.Back || 0) > 0, 'without a rest rule the Tuesday FullBody may receive Back sets: ' + JSON.stringify(byDate['2026-11-11'].targets));
+});
+
+test('D179+ planWeek: rest rule still distributes the gap when only one covering day exists (all goes there, no block)', () => {
+  // Only Upper covers Back in this outlook; the single day gets the whole gap, no rest conflict possible.
+  const weekPlan = [{ date: '2026-11-10', type: 'Upper', minutes: 75 }];
+  const wp = PlanCore.planWeek({ ...input({ date: '2026-11-10', gymId: 'GYM_elz', templates: D179_TEMPLATES_UPPER, weekRows: [], horizon: undefined, prefs: REST_PREFS }), weekPlan }, params);
+  assert.ok(wp.ok, String(wp.err));
+  const day = /** @type {any[]} */ (wp.days)[0];
+  assert.ok((day.targets.Back || 0) > 0, 'the only covering day receives Back sets: ' + JSON.stringify(day.targets));
+  assert.ok(!wp.warnings.some((w) => w.code === 'rest_week_conflict'), 'no conflict with a single day');
+});
+
+// German Scope_Value "Rücken" must resolve via muscleGroups Name_DE -> catalogue key "Back" (same as planDay)
+const REST_PREFS_DE = [
+  { Rule_ID: 'RUL_rest_ruecken', Priority: 'hard', Scope_Type: 'muscle', Scope_Value: 'Rücken', Rule_Type: 'rest_min_hours', Rule_Json: '{"rest_h":38}', Text_DE: 'Rücken: mindestens 38 h Pause', Active: 'TRUE' },
+];
+const MUSCLE_GROUPS = [{ Muscle: 'Back', Name_DE: 'Rücken' }, { Muscle: 'Chest', Name_DE: 'Brust' }, { Muscle: 'Quads', Name_DE: 'Quadrizeps' }];
+
+test('D179+ planWeek: German Scope_Value "Rücken" resolves to Back and blocks the rest day (muscleAlias like planDay)', () => {
+  const weekPlan = [{ date: '2026-11-10', type: 'Upper', minutes: 60 }, { date: '2026-11-11', type: 'FullBody', minutes: 60 }];
+  const wp = PlanCore.planWeek({ ...input({ date: '2026-11-10', gymId: 'GYM_elz', templates: D179_TEMPLATES_UPPER, weekRows: [], horizon: undefined, prefs: REST_PREFS_DE, muscleGroups: MUSCLE_GROUPS }), weekPlan }, params);
+  assert.ok(wp.ok, String(wp.err));
+  const byDate = Object.fromEntries(/** @type {any[]} */ (wp.days).map((d) => [d.date, d]));
+  assert.ok((byDate['2026-11-10'].targets.Back || 0) > 0, 'Monday Upper receives Back sets');
+  assert.strictEqual(byDate['2026-11-11'].targets.Back || 0, 0, 'Tuesday FullBody blocked by German "Rücken" rule: ' + JSON.stringify(byDate['2026-11-11'].targets));
+});
+
+test('D179+ planWeek: unknown Scope_Value in a rest rule produces rest_unknown_group warning (D29: never a silent no-op)', () => {
+  const badPrefs = [{ Rule_ID: 'RUL_bad', Priority: 'hard', Scope_Type: 'muscle', Scope_Value: 'NichtVorhanden', Rule_Type: 'rest_min_hours', Rule_Json: '{"rest_h":38}', Text_DE: 'x', Active: 'TRUE' }];
+  const weekPlan = [{ date: '2026-11-10', type: 'Upper', minutes: 60 }];
+  const wp = PlanCore.planWeek({ ...input({ date: '2026-11-10', gymId: 'GYM_elz', templates: D179_TEMPLATES_UPPER, weekRows: [], horizon: undefined, prefs: badPrefs, muscleGroups: MUSCLE_GROUPS }), weekPlan }, params);
+  assert.ok(wp.ok, String(wp.err));
+  assert.ok(wp.warnings.some((w) => w.code === 'rest_unknown_group' && /NichtVorhanden/.test(w.msg)), 'rest_unknown_group warning: ' + JSON.stringify(wp.warnings));
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
