@@ -179,6 +179,25 @@ function mk(flags = [flag]) {
     assert.strictEqual(controller.view().syncText, 'fertig: 2 Tage, 0 zu prüfen, 1 Fehler');
   });
 
+  await test('shouldRefresh polls only when there is a reason: never idle, 30 s with open flags, every tick while active', () => {
+
+    const idle = { flags: [], trackedCount: 0, sync: null };
+    for (let t = 1; t <= 12; t++) assert.strictEqual(TcHealthSync.shouldRefresh(idle, t), false, 'tick ' + t);
+    assert.strictEqual(TcHealthSync.shouldRefresh(null, 1), false);
+
+    const withFlag = { flags: [flag], trackedCount: 0, sync: null };
+    assert.strictEqual(TcHealthSync.shouldRefresh(withFlag, 5), false);
+    assert.strictEqual(TcHealthSync.shouldRefresh(withFlag, 6), true);
+    assert.strictEqual(TcHealthSync.shouldRefresh(withFlag, 12), true);
+
+    assert.strictEqual(TcHealthSync.shouldRefresh({ flags: [], trackedCount: 0, sync: { status: 'queued' } }, 1), true);
+    assert.strictEqual(TcHealthSync.shouldRefresh({ flags: [], trackedCount: 0, sync: { status: 'running' } }, 1), true);
+    assert.strictEqual(TcHealthSync.shouldRefresh({ flags: [], trackedCount: 1, sync: null }, 1), true);
+    assert.strictEqual(TcHealthSync.shouldRefresh({ flags: [], trackedCount: 0, sync: { status: 'done', result: null } }, 1), true);
+    assert.strictEqual(TcHealthSync.shouldRefresh({ flags: [], trackedCount: 0, sync: { status: 'done', result: { days: 3 } } }, 7), false);
+    assert.strictEqual(TcHealthSync.shouldRefresh({ flags: [], trackedCount: 0, sync: { status: 'failed' } }, 7), false);
+  });
+
   await test('lastDays and syncText cover month boundaries and failed jobs', () => {
     assert.deepStrictEqual(TcHealthSync.lastDays('2027-01-02', 3), ['2026-12-31', '2027-01-01', '2027-01-02']);
     assert.strictEqual(TcHealthSync.syncText(null), '');
