@@ -225,6 +225,12 @@ var PlanCore = (function () {
    * cover (no Lower/Upper mixing inside one session). HorizonTargets rows of the week are the per-day base; the residual gap is
    * split proportionally to each day's time budget (progressive: more minutes = more sets, equal split when no minutes set), clamped per day by session.group_cap and by the week cap room.
    * A group no remaining planned session covers -> warning `week_gap_open` (reported, never stuffed into an unrelated session).
+   * rest_min_hours across planned days: hard rest rules also apply BETWEEN planned days of the outlook — a group with a
+   * target on day X is not given further targets on days within rest_h of X (date granularity: dayDiff*24 >= rest_h).
+   * Base targets from HorizonTargets that already violate this are reported as `rest_week_conflict`. Limitation: logged
+   * sessions (recentRows) are NOT consulted here — a group logged yesterday may still get a target tomorrow in the week
+   * plan; planDay blocks it at execution time via rest_block. The week popup therefore shows targets that planDay may
+   * later mark unavailable.
    * Pure + deterministic (same input, same week plan: bootstrap, preload and re-plan agree).
    *
    * @param {any} input same fields as planDay (date, weekPlan, weekRows, horizon, templates, exercises, exerciseMuscle, prefs, coreGroups, rules)
@@ -303,7 +309,17 @@ var PlanCore = (function () {
     // rest_min_hours rules across planned days (D179+): a muscle group planned on day X must not be planned again
     // within rest_h hours — with date-only granularity that means dayDiff*24 >= rest_h. HorizonTargets base rows are
     // checked too; a violating base row is reported and excluded from further residual distribution on the blocked day.
-    /** @type {Record<string,number>} */ var restHoursOf = {}; // folded muscle key -> rest_h (hard rules only)
+    // German Scope_Value ("Rücken") resolves over the same muscleAlias map as planDay (input.muscleGroups Name_DE -> catalogue key);
+    // an unknown group is reported (D29: never a silent no-op), exactly like planDay's rest_unknown_group.
+    /** local foldDe matching planDay's foldDe @param {any} v @returns {string} */
+    function foldDeLocal(v) { return String(v == null ? '' : v).trim().toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss'); }
+    /** @type {Record<string,string>} */ var muscleAliasW = {}; // German Name_DE -> folded catalogue key (same as planDay)
+    (Array.isArray(input.muscleGroups) ? input.muscleGroups : []).forEach(function (/** @type {any} */ m) {
+      if (!m || m.Muscle == null) return;
+      var de = foldDeLocal(m.Name_DE);
+      if (de) muscleAliasW[de] = foldDeLocal(m.Muscle);
+    });
+    /** @type {Record<string,number>} */ var restHoursOf = {}; // folded catalogue muscle key -> rest_h (hard rules only; first rule wins, like planDay)
     /** @type {Record<string,string>} */ var restGroupLabel = {};
     prefs.forEach(function (/** @type {any} */ p) {
       if (p.Rule_Type !== 'rest_min_hours' || !p.Rule_Json || p.Priority !== 'hard') return;
@@ -312,13 +328,17 @@ var PlanCore = (function () {
       if (!(isFinite(rh) && rh >= 1 && rh <= 168)) return;
       var globalRest = String(p.Scope_Type == null ? '' : p.Scope_Type).toLowerCase() === 'global' || /^(alle|all)$/i.test(g);
       if (!globalRest && !g) return;
-      if (globalRest) { groups.forEach(function (/** @type {string} */ k) { restHoursOf[foldDeLocal(k)] = rh; restGroupLabel[foldDeLocal(k)] = k; }); return; }
-      var fk = foldDeLocal(g);
+      if (globalRest) { groups.forEach(function (/** @type {string} */ k) { var fk = foldDeLocal(k); if (!(fk in restHoursOf)) { restHoursOf[fk] = rh; restGroupLabel[fk] = k; } }); return; }
+      var fk = muscleAliasW[foldDeLocal(g)] || foldDeLocal(g); // German Scope_Value resolves to the catalogue key
+      var knownGroups = groups.map(foldDeLocal).concat(Object.keys(muscleAliasW));
+      if (knownGroups.indexOf(fk) < 0) {
+        warnings.push({ code: 'rest_unknown_group', msg: 'Ruhezeit-Regel ' + (p.Rule_ID || 'ohne ID') + ': unbekannte Muskelgruppe „' + g + '“ — bekannte Gruppen: ' + (Array.isArray(input.muscleGroups) ? input.muscleGroups : []).map(function (/** @type {any} */ m) { return String(m && (m.Name_DE || m.Muscle)); }).join(', ') });
+        return;
+      }
+      if (fk in restHoursOf) return; // first hard rule wins (same precedence as planDay's restBlocked)
       restHoursOf[fk] = rh;
       restGroupLabel[fk] = g;
     });
-    /** local foldDe (planWeek has no muscleGroups alias input, plain lowercase fold) @param {any} v @returns {string} */
-    function foldDeLocal(v) { return String(v == null ? '' : v).trim().toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss'); }
     /**
      * Rest-blocked covering days for group g: a day is blocked when an earlier planned day already carries a target
      * for g and the date gap (in whole days * 24h) is below the group's rest_h. Base (HorizonTargets) targets count too.
@@ -354,9 +374,9 @@ var PlanCore = (function () {
     // distribute the residual gap over the covering days only (a day covers a group when its unit's template pool trains it)
     var sessCap = typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11;
     Object.keys(need).sort().forEach(function (/** @type {string} */ g) {
-      // covering days in date order; rest-blocked days are excluded dynamically (base targets + residual assigned so far)
+      // days are already date-sorted; rest-blocked days are re-checked per assignment (a day blocked by a base target
+      // also blocks later days transitively — the base target stays planned, so the rest window carries forward)
       var coverAll = days.filter(function (/** @type {any} */ day) { return (templateCoverOf(input.templates || [], cat, day.sessionKey)[g] || 0) > 0; });
-      coverAll.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
       var base = 0; days.forEach(function (/** @type {any} */ day) { base += day.targets[g] || 0; });
       var weekRoom = Math.max(0, capOf[g] - (weekVol.byGroup[g] || 0)) - base; // the week cap allows at most this much more
       var residual = Math.min(need[g], weekRoom);

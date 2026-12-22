@@ -1106,4 +1106,27 @@ test('D179+ planWeek: rest rule still distributes the gap when only one covering
   assert.ok(!wp.warnings.some((w) => w.code === 'rest_week_conflict'), 'no conflict with a single day');
 });
 
+// German Scope_Value "Rücken" must resolve via muscleGroups Name_DE -> catalogue key "Back" (same as planDay)
+const REST_PREFS_DE = [
+  { Rule_ID: 'RUL_rest_ruecken', Priority: 'hard', Scope_Type: 'muscle', Scope_Value: 'Rücken', Rule_Type: 'rest_min_hours', Rule_Json: '{"rest_h":38}', Text_DE: 'Rücken: mindestens 38 h Pause', Active: 'TRUE' },
+];
+const MUSCLE_GROUPS = [{ Muscle: 'Back', Name_DE: 'Rücken' }, { Muscle: 'Chest', Name_DE: 'Brust' }, { Muscle: 'Quads', Name_DE: 'Quadrizeps' }];
+
+test('D179+ planWeek: German Scope_Value "Rücken" resolves to Back and blocks the rest day (muscleAlias like planDay)', () => {
+  const weekPlan = [{ date: '2026-11-10', type: 'Upper', minutes: 60 }, { date: '2026-11-11', type: 'FullBody', minutes: 60 }];
+  const wp = PlanCore.planWeek({ ...input({ date: '2026-11-10', gymId: 'GYM_elz', templates: D179_TEMPLATES_UPPER, weekRows: [], horizon: undefined, prefs: REST_PREFS_DE, muscleGroups: MUSCLE_GROUPS }), weekPlan }, params);
+  assert.ok(wp.ok, String(wp.err));
+  const byDate = Object.fromEntries(/** @type {any[]} */ (wp.days).map((d) => [d.date, d]));
+  assert.ok((byDate['2026-11-10'].targets.Back || 0) > 0, 'Monday Upper receives Back sets');
+  assert.strictEqual(byDate['2026-11-11'].targets.Back || 0, 0, 'Tuesday FullBody blocked by German "Rücken" rule: ' + JSON.stringify(byDate['2026-11-11'].targets));
+});
+
+test('D179+ planWeek: unknown Scope_Value in a rest rule produces rest_unknown_group warning (D29: never a silent no-op)', () => {
+  const badPrefs = [{ Rule_ID: 'RUL_bad', Priority: 'hard', Scope_Type: 'muscle', Scope_Value: 'NichtVorhanden', Rule_Type: 'rest_min_hours', Rule_Json: '{"rest_h":38}', Text_DE: 'x', Active: 'TRUE' }];
+  const weekPlan = [{ date: '2026-11-10', type: 'Upper', minutes: 60 }];
+  const wp = PlanCore.planWeek({ ...input({ date: '2026-11-10', gymId: 'GYM_elz', templates: D179_TEMPLATES_UPPER, weekRows: [], horizon: undefined, prefs: badPrefs, muscleGroups: MUSCLE_GROUPS }), weekPlan }, params);
+  assert.ok(wp.ok, String(wp.err));
+  assert.ok(wp.warnings.some((w) => w.code === 'rest_unknown_group' && /NichtVorhanden/.test(w.msg)), 'rest_unknown_group warning: ' + JSON.stringify(wp.warnings));
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
