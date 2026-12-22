@@ -309,6 +309,21 @@ test('D168 startPlanGate: shown plan starts only when gym/budget/type/day match;
   assert.ok(g.replan);
 });
 
+test('learning snapshot verification excludes the session from calibration without blocking training', () => {
+  const plan = { gymId: 'GYM_sheraton', exercises: [{ exerciseId: 'A' }], learningSnapshotId: 'PS_UNVERIFIED', learningVerified: false, learningSnapshotUnverified: true, learningStale: true };
+  const form = { gym: 'GYM_sheraton', bud: '45', type: 'Pull' };
+  const rp = { in: form, day: '2026-11-30', res: { plan } };
+  const shown = L.startPlanGate({ form, rp, bootPlan: null, today: '2026-11-30', canPlan: true });
+  assert.deepStrictEqual([shown.start, shown.plan, shown.replan], [true, plan, false], 'an unverified shown plan starts without another replan');
+  const offline = L.startPlanGate({ form, rp: null, bootPlan: plan, today: '2026-11-30', canPlan: false });
+  assert.deepStrictEqual([offline.start, offline.plan, offline.replan], [true, plan, false], 'an unverified offline bootstrap plan also starts');
+  const m = mkDeps(null);
+  const st = L.buildState(plan, opts, m.deps);
+  L.enqueueStart(st, m.deps);
+  validateAll(m.ops);
+  assert.strictEqual(m.ops[0].payload.planSnapshotId, 'PS_UNVERIFIED', 'the server rechecks the snapshot and marks the session unverified');
+});
+
 test('D186 startPlanGate: a plan reviewed for another readiness code is stale', () => {
   const plan = { gymId: 'GYM_sheraton', exercises: [{ exerciseId: 'A' }] };
   const rp = { in: { gym: 'GYM_sheraton', bud: '45', type: 'Pull', readiness: 'A1' }, day: '2026-11-30', res: { plan, llmReview: { state: 'done', verdict: 'accept' } } };

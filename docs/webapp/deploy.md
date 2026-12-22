@@ -18,7 +18,7 @@ Steps marked **[USER]** can only be done by the owner (Google login, phone). Not
 
 ## Each release
 1. `npm run check`, `node build.mjs`, `npx @google/clasp push -f`.
-2. **[USER]** `npx @google/clasp create-deployment -i <deploymentId> --description "<BUILD_ID>"` (older clasp: `deploy -i`) so the `/exec` URL stays the same.
+2. **[USER]** `npx @google/clasp deploy -i <deploymentId> --description "<BUILD_ID>"` so the existing deployment is updated and the `/exec` URL stays the same. CI does this automatically after every successful push to `main`: set the repository variable `CLASP_DEPLOYMENT_ID` to the existing web-app deployment ID under Settings > Secrets and variables > Actions > Variables. If it is missing, the workflow fails instead of creating an additional deployment.
 3. Prune old versions (limit 200): `npx @google/clasp list-versions`, delete via the editor (Deploy > Manage deployments / Project history) when above ~150.
 
 ## Airplane-mode acceptance test (MIG-30) **[USER, Pixel]**

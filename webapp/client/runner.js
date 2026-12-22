@@ -1375,7 +1375,6 @@ var TcRunner = (function () {
     if (shown) {
       var fresh = rp.day === o.today && rp.in && rp.in.gym === gi && rp.in.bud === String(fm.bud == null ? '' : fm.bud).trim() && rp.in.type === String(fm.type == null ? '' : fm.type).trim() && String(rp.in.readiness || '') === String(fm.readiness || '');
       if (fresh) {
-        if (shown.learningStale) return { start: false, plan: null, msg: 'Der Lern- oder Datenkontext hat sich geändert. Bitte den Plan neu laden.', replan: true };
         var overrideWarning = planOverrideWarning(rp, selected);
         if (overrideWarning) {
           if (o.override !== true) return { start: false, plan: null, msg: overrideWarning.msg, replan: false, override: false };
@@ -1386,7 +1385,6 @@ var TcRunner = (function () {
       return { start: false, plan: null, msg: 'Form passt nicht mehr zum geladenen Plan (Gym/Zeit/Einheit/Tag/Bereitschaft) \u2014 bitte \u201eNeu planen\u201c tippen.', replan: true };
     }
     var bp = o.bootPlan;
-    if (bp && bp.learningStale) return { start: false, plan: null, msg: 'Der Lern- oder Datenkontext hat sich geändert. Bitte den Plan neu laden.', replan: !!o.canPlan };
     if (bp && bp.gymId && String(bp.gymId) !== gi) return { start: false, plan: null, msg: 'Der geladene Plan ist f\u00fcr ' + gymLabel(String(bp.gymId)) + ', nicht f\u00fcr ' + gymLabel(gi) + '. Bitte \u201eNeu planen\u201c tippen.', replan: !!o.canPlan };
     return { start: true, plan: bp || undefined, msg: '', replan: false };
   }
