@@ -9,7 +9,7 @@ All latency figures are p95 targets and must be confirmed with Cloud Logging tim
 - **Envelope**: every server answer is the envelope defined only in `05-api-requirements.md`: `{ok, data, err:{code,msg}, retryable, schemaV, rulesHash, serverTs}`. A failed `withSuccessHandler` is never assumed.
 - **Op ID**: UUID v4 created at tap time; all mutations carry it; server dedups via the OpsDedup tab inside the ScriptLock (D3, ui-robustness section 4).
 - **Rules module** (D8): same pure JS on client and server. Client result is instant and provisional; the server recomputes on write and may overwrite only unconfirmed values.
-- **Locking**: ScriptLock (`tryLock` about 8 s) only around the write path. LLM calls, Drive, research run outside it. Busy lock gives retryable `LOCK_BUSY`.
+- **Locking**: ScriptLock only around the write path. Ordinary interactive batches wait 250 ms; batches containing `session_start`, `session_finish`, `session_reopen`, `readiness` or `health_flag_discard`, background jobs and every `LlmUsage` append wait up to 8000 ms. LLM calls, Drive and research run outside it. Busy lock gives retryable `LOCK_BUSY`.
 - **Proposals** (D7, health 4): LLM output is schema-validated, then checked by `validatePlan` / `safetyGate`, stored in Proposals as `pending`. Only a user tap writes the target tab. Rejection or ignore changes nothing.
 - **Queue states**: `pending > inflight > acked | failed-retryable | failed-permanent`. Backoff 2, 4, 8, 16, 30 s with jitter; unlimited while offline; 8 attempts on server errors; validation errors never retry.
 - **No connectivity or timing UI in the runner** (D17): the save dot and the "N offen" chip appear only when something is unsaved.
@@ -59,7 +59,7 @@ sequenceDiagram
   C->>C: parse weight (FL-11), run rules (FL-03), pre-fill next row
   C->>Q: enqueue {opId, type:set, payload} (localStorage, sync)
   C-->>U: grey dot, next row ready (<100 ms)
-  Q->>A: api_batchWrite(ops[]) on enqueue / online / visibility / 15 s
+  Q->>A: api_batchWrite(ops[]) after 500 ms batching (max 2 s), immediately for critical/explicit saves, on online / 30 s / start
   A->>A: validate every op (types, ranges, enums, safeText)
   A->>S: ScriptLock, dedup via OpsDedup, one setValues append to Sets
   A-->>Q: per-op results (acked | dup | err)
@@ -67,7 +67,7 @@ sequenceDiagram
 ```
 **Steps.**
 1. Enqueue is synchronous and persisted before any UI feedback; inflight items are reloaded as pending after a page reload.
-2. Flusher batches up to N ops; a localStorage lease allows only one flusher tab.
+2. The flusher batches up to 20 ops. Ordinary kicks share a 500 ms collection window capped at 2 s; critical ops and explicit saves bypass it. A normal kick promise resolves after the flush attempt, while localStorage persistence still completes before `enqueue()` returns.
 3. Server per op: validate, dedup by `opId`, for `set_log`/`set_add` only, secondary natural key `Session_ID|Slot_ID|Set_No` (`Slot_ID` is stable per exercise instance, reorder never changes it), append; result stored in OpsDedup (replay returns stored result).
 4. Edits of a saved set are `set_edit` ops that append a new Sets row with `Supersedes_ID` = `Set_ID` of the corrected row (append-only; readers use only rows not superseded, `Op_ID` kept for audit). `set_edit` is not natural-key deduplicated.
 5. `Granularity=set` for new rows; legacy per-exercise rows stay readable (D9).

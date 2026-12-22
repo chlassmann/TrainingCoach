@@ -24,7 +24,7 @@ Where a perspective note conflicts with a decision, the decision wins (see secti
   `Session_ID|Slot_ID|Set_No`, so a re-keyed retry cannot duplicate (pitfall "doppeltes Anhaengen"). `Slot_ID` is the stable per-session exercise-instance ID assigned when the exercise is planned or added; reorder (D18) changes only `Exercise_Order`.
   `set_edit` is **not** deduplicated by natural key: it writes a new `Sets` row with `Supersedes_ID` = `Set_ID` of the corrected row. There is no `attemptNo`.
 - **Superseded rows:** every reader (`volumeWeek`, `lastLoad`, e1RM trend, week status) uses only `Sets` rows that no other row supersedes. State tabs written via `baseRev` carry `Rev` (STALE_REV on mismatch).
-- **Lock scope:** ScriptLock wraps only the Sheet write section (dedup check, `getLastRow()+1`, batched row/block `setValues`, `SpreadsheetApp.flush()`), target hold 100-300 ms. Interactive callers wait up to 250 ms; background jobs up to 8000 ms. LLM calls, Drive work and research never run under the lock.
+- **Lock scope:** ScriptLock wraps only the Sheet write section (dedup check, `getLastRow()+1`, batched row/block `setValues`, `SpreadsheetApp.flush()`), target hold 100-300 ms. Ordinary interactive callers wait up to 250 ms; background jobs and batches containing `session_start`, `session_finish`, `session_reopen`, `readiness` or `health_flag_discard` wait up to 8000 ms. Every `LlmUsage` append uses the 8000 ms budget independently of `req.sync`. LLM calls, Drive work and research never run under the lock.
   Job claiming uses a short lock plus a lease token in `Jobs` (35 min expiry).
 - **Caching:** `bootstrap` result cached in CacheService keyed by data version; every write bumps the version (invalidates).
 - **Validation:** server always validates (reps 0-50, weight parsed per D15, RIR 0-5, enums from `Config`, string caps); free text passes the central
@@ -67,7 +67,7 @@ Purpose: one pre-load call at session start (D3, FL-01); also used for refresh (
 - Max latency: 3 s warm; client shows cached bundle instantly.
 
 ### FN-02 `batchWrite(ops[])`
-Purpose: the single write path (FL-02). The local queue flushes up to N=20 ops per call. Ordinary kicks are collected for 500 ms and at most 2 s; critical ops and explicit saves flush immediately. Every op is persisted to localStorage before `enqueue()` returns.
+Purpose: the single write path (FL-02). The local queue flushes up to N=20 ops per call. Ordinary kicks are collected for 500 ms and at most 2 s; their promises settle after the actual flush attempt, not merely after enqueueing. `session_start`, `session_finish`, `session_reopen`, `readiness` and `health_flag_discard` flush immediately, as does every explicit `kick(true)` save. `set_log` and `body_week` intentionally remain ordinary batched ops unless the caller explicitly saves. Every op is persisted synchronously to localStorage before `enqueue()` returns; `stop()` cancels timers and a requested single-flight follow-up flush.
 - Op shape: `{opId, type, payload, createdAt, baseRev?}`; `type` in
   `set_log | set_edit | set_skip | set_add | exercise_skip | exercise_add | exercise_reorder | session_start | session_finish | readiness | body_week | note | new_device_baseline | pref_save | proposal_decide | exercise_free_text`.
   Types FN-04, FN-06..FN-09 and FN-13(decide) are thin wrappers that submit one op to this path.
@@ -172,7 +172,7 @@ Purpose: receives 1 to 3 screenshots from Körper, stores them in Drive and star
   Weekly sheet backup (copy, keep 8 weekly + 12 monthly) and monthly CSV export also run by triggers (FL-09). Max latency: enqueue 2 s, job < 2 min.
 
 ### FN-16 `logClient(entries[])`
-- Batched client errors (`window.onerror`, failed ops), max 20 per minute, 1 KB each; written to Cloud Logging. Lossy by design; returns `{ok:true}` always.
+- Batched client errors (`window.onerror`, failed ops), max 20 per minute, 1 KB each; written to Cloud Logging as a JSON string with bounded metadata. Lossy by design; returns `{ok:true}` always. Real Editor/Cloud Logging payload behaviour is a mandatory live user check.
 
 ### FN-17 `proposeMapping(opId, exerciseId)` / `confirmMapping(opId, proposalId, candidateId | newCanonical, baseRev)` (D19)
 Purpose: AG-06 exercise mapping flow for exercises typed as free text (FN-06). Mapping is by **exact alias** (TAB-30 `ExerciseAlias`, key `Alias_Norm`); `exercise_map.csv` keywords are used only once at migration import.
@@ -327,10 +327,10 @@ The search window `since` is the Cycle key `Last_Evidence_Review` only; query st
 | GS-01 | SpreadsheetApp | all data tabs; one batched `getValues`/`setValues` per tab; header row = schema, read by header name | spreadsheet cap 20 M cells or 100 MB; script runtime per execution about 6 min; write only under lock; `flush()` before release |
 | GS-02 | DriveApp | private folders under the Drive root `Trainingscoach/` (names as in 02 section 5): `db/`, `backups/`, `exports/`, `screens/` (D32 screenshots, retention in 02), `research/` (markdown reports), `principles/` (approved text), `cache/` (`exercise_embeddings.json`), `legacy/`; no photos or attachments (D6, D30); `makeCopy` for backups | files private to owner, no link sharing; retention trim (8 weekly + 12 monthly) |
 | GS-03 | UrlFetchApp | LiteLLM (sec. 3), research APIs (sec. 5) | calls/day about 20k consumer, simultaneous 30, response about 50 MB, timeout about 60 s (all **verify**) |
-| GS-04 | LockService | `getScriptLock()` for write path and job claiming; 250 ms interactive / 8000 ms background wait; friendly `LOCK_BUSY` | no `getUserLock` reliance; keep hold short |
+| GS-04 | LockService | `getScriptLock()` for write path and job claiming; 250 ms ordinary interactive / 8000 ms critical, background and `LlmUsage` wait; friendly `LOCK_BUSY` | no `getUserLock` reliance; keep hold short |
 | GS-05 | ScriptApp triggers | time-driven: job processor every >= 2 min (P0: 1 min exceeds the 50 % budget), weekly backup, Thursday-evening weekly-review enqueue (needs user to open result), daily log trim, LiteLLM health check every 15 min, monthly CSV export; web-app `doGet` | trigger count per script limit about 20 (**verify**); total trigger runtime per day about 90 min on consumer (**verify**), so the 1-min job processor must exit immediately when the queue is empty (design target < 1 s per empty run, about 1,440 runs/day) |
 | GS-06 | PropertiesService (Script Properties) | `LITELLM_KEY`, `LITELLM_BASE_URL`, `NCBI_API_KEY`, `BRAVE_OR_TAVILY_KEY`, `OWNER_EMAIL`, `INSTALLATION_ID`, `SCHEMA_V`, job lease tokens | value size about 9 KB, total about 500 KB (**verify**); never returned to client |
-| GS-07 | CacheService (Script cache) | `bootstrap` bundle per data version (<= 6 h), tool result cache for research queries, owner-only LLM debug raw responses (<= 1 h; Cloud Logging receives metadata only) | value 100 KB per key, cap 1,000 items (verified 08.11.2026) |
+| GS-07 | CacheService (Script cache) | `bootstrap` bundle per data version (<= 6 h), tool result cache for research queries, owner-only LLM debug raw responses (max 20 entries, <= 1 h; Cloud Logging receives metadata only) | value 100 KB per key, cap 1,000 items (verified 08.11.2026) |
 | GS-08 | HtmlService | `doGet` -> `createTemplateFromFile('index').evaluate()`; `include()` uses `getContent()` only | deploy "execute as me", access "only myself"; versioned `/exec` deployment (stable URL) |
 | GS-09 | Session / Utilities | `Session.getActiveUser().getEmail()` owner check, `Utilities.getUuid()`, `Utilities.sleep`, `Utilities.formatDate` (Europe/Berlin) | `getActiveUser` can be empty in some contexts: fail closed (**verify** behaviour for "only myself" deployments) |
 
