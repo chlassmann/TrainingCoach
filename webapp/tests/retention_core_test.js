@@ -258,12 +258,26 @@ test('selectExpiredRows: due rows are deleted (boundary inclusive), younger/futu
     { Ts: '2026-11-17' }, // 13 days -> keep
     { Ts: '2026-12-05' }, // future -> keep
     { Ts: 'kaputt' }, // unreadable -> keep
-    { Ts: '' }, // missing -> keep
+    { Ts: '', Log_ID: 'missing-ts' }, // missing -> keep
     { Other: '2026-01-01' }, // date column absent on this row -> keep
   ];
   const r = RC.selectExpiredRows({ rows, dateHeader: 'Ts', todayIso: '2026-11-30', days: 14 });
   assert.deepStrictEqual(r.deleteIdx, [0]);
   assert.strictEqual(r.keepCount, 5);
+  assert.ok(!r.error);
+});
+
+test('selectExpiredRows: completely empty rows are deleted while partially filled rows stay fail closed', () => {
+  const rows = [
+    { Log_ID: '', Ts: '', Level: '' },
+    { Log_ID: '', Ts: '', Level: 'info' },
+    { Log_ID: 'broken', Ts: 'kaputt', Level: '' },
+    { Log_ID: '', Ts: '2026-11-20', Level: '' },
+    {},
+  ];
+  const r = RC.selectExpiredRows({ rows, dateHeader: 'Ts', todayIso: '2026-11-30', days: 14 });
+  assert.deepStrictEqual(r.deleteIdx, [0]);
+  assert.strictEqual(r.keepCount, 4);
   assert.ok(!r.error);
 });
 
@@ -289,8 +303,8 @@ test('sheet log retention holds the script lock across reading, selection and de
       },
       releaseLock: function () { lockState.held = false; lockState.releases++; }
     }; } };
-    function retentionSheet(header, row) {
-      var data = [header, row];
+    function retentionSheet(header) {
+      var data = [header].concat(Array.prototype.slice.call(arguments, 1));
       return {
         getLastRow: function () { return data.length; },
         getLastColumn: function () { return header.length; },
@@ -307,7 +321,7 @@ test('sheet log retention holds the script lock across reading, selection and de
       };
     }
     var sheets = {
-      AppLog: retentionSheet(['Log_ID', 'Ts'], ['old-log', '2020-01-01']),
+      AppLog: retentionSheet(['Log_ID', 'Ts'], ['old-log', '2020-01-01'], ['', '']),
       OpsDedup: retentionSheet(['Op_ID', 'Processed_At'], ['old-op', '2020-01-01'])
     };
     var Api_ss_ = function () { return { getSheetByName: function (name) { return sheets[name] || null; } }; };
@@ -317,11 +331,11 @@ test('sheet log retention holds the script lock across reading, selection and de
     var Utilities = { formatDate: function (d) { return d.toISOString().slice(0, 10); } };
   `, ctx);
   const out = ctx.ApiRetention_logRun_(false);
-  assert.strictEqual(out.tabs.AppLog.deleted, 1);
+  assert.strictEqual(out.tabs.AppLog.deleted, 2);
   assert.strictEqual(out.tabs.OpsDedup.deleted, 1);
   assert.ok(ctx.lockState.reads.length >= 4);
   assert.ok(ctx.lockState.reads.every(Boolean));
-  assert.strictEqual(ctx.lockState.deletes.length, 2);
+  assert.strictEqual(ctx.lockState.deletes.length, 3);
   assert.ok(ctx.lockState.deletes.every(Boolean));
   assert.strictEqual(ctx.lockState.acquisitions, 2);
   assert.strictEqual(ctx.lockState.releases, 2);
