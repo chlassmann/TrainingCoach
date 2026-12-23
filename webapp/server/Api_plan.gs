@@ -48,13 +48,33 @@ function ApiPlan_readPlanInputs_(ss, fmt, only) {
   var opt = function (name, n) { var sh = ss.getSheetByName(name); return sh ? Api_readTail_(sh, n) : { header: [], rows: [] }; };
   var objs = function (t) { return t.header.length ? Rules.tableObjects(t) : []; };
   return {
-    templates: want('templates') ? objs(opt('PlanSessions', API_PLAN_TEMPLATE_ROWS)).map(function (r) { r.Date = Rules.isoDateCell(r.Date, fmt); return r; }) : [],
+    templates: want('templates') ? objs(opt('PlanSessions', API_PLAN_TEMPLATE_ROWS)).filter(function (r) { try { r.Date = Rules.isoDateCell(r.Date, fmt); return true; } catch (e) { return false; } }) : [], // P1-5: a row with a bad date is skipped, never aborts the read (same pattern as horizon below)
     exercises: want('exercises') ? objs(opt('Exercises', API_PLAN_CATALOGUE_ROWS)) : [], exerciseMuscle: want('exerciseMuscle') ? objs(opt('ExerciseMuscle', API_PLAN_MUSCLE_ROWS)) : [],
     gymEquipment: want('gymEquipment') ? objs(opt('GymEquipment', 500)) : [], gyms: want('gyms') ? objs(opt('Gyms', 50)) : [],
     equipmentCatalog: want('equipmentCatalog') ? objs(opt('EquipmentCatalog', 2000)) : [], // D170: device labels for the form catalogue (api_formCatalog)
     // HorizonTargets (D103): Week_Start as ISO text; a missing tab means no horizon (PlanCore falls back to the template and warns)
     horizon: want('horizon') ? objs(opt('HorizonTargets', API_PLAN_HORIZON_ROWS)).filter(function (r) { try { r.Week_Start = Rules.isoDateCell(r.Week_Start, fmt); return true; } catch (e) { return false; } }) : [] // a row with a blank/text date is skipped, never aborts the read
   };
+}
+
+/** P1-5 (corrected review B1): filters out rows whose Date (and Week_Start, when present) is not a parseable date, so one
+ *  bad row skips itself (WARN log) instead of aborting the whole plan read — buildVolumeInput's isoDateCell map and the
+ *  reviewRows date pass would otherwise throw before the per-row guards. No re-indexing: the returned table keeps the
+ *  original row order, so vi.rows and setObjs stay aligned.
+ * @param {{header:string[], rows:any[][]}} t @param {(d:any)=>string} fmt @param {string} tab @returns {{header:string[], rows:any[][]}} */
+function ApiPlan_dateSafeRows_(t, fmt, tab) {
+  if (!t.header.length) return t;
+  var di = t.header.indexOf('Date'), wi = t.header.indexOf('Week_Start'), dropped = 0;
+  if (di < 0) return t;
+  var rows = t.rows.filter(function (r) {
+    var ok = true;
+    try { Rules.isoDateCell(r[di], fmt); } catch (e) { ok = false; }
+    if (ok && wi >= 0 && String(r[wi]) !== '') { try { Rules.isoDateCell(r[wi], fmt); } catch (e2) { ok = false; } }
+    if (!ok) dropped++;
+    return ok;
+  });
+  if (dropped) Api_log_('WARN', 'planInput', tab + ': ' + dropped + ' Zeile(n) mit unlesbarem Datum übersprungen (P1-5, kein Abbruch).', { tab: tab, dropped: dropped });
+  return { header: t.header, rows: rows };
 }
 
 /**
@@ -68,7 +88,7 @@ function ApiPlan_buildInput_(ss, p) {
   var objs = function (t) { return t.header.length ? Rules.tableObjects(t) : []; };
   var pin = ApiPlan_readPlanInputs_(ss, fmt);
   var tpl = pin.templates;
-  var sets = opt('Sets', API_SETS_WINDOW_ROWS), sess = opt('Sessions', API_SESSIONS_WINDOW_ROWS);
+  var sets = ApiPlan_dateSafeRows_(opt('Sets', API_SETS_WINDOW_ROWS), fmt, 'Sets'), sess = ApiPlan_dateSafeRows_(opt('Sessions', API_SESSIONS_WINDOW_ROWS), fmt, 'Sessions');
   var params = Api_params_(opt('RuleParams', 500));
   var weekStart = Rules.weekOf(p.date);
 
@@ -84,9 +104,10 @@ function ApiPlan_buildInput_(ss, p) {
   var weekRows = [];
   /** @type {Set<string>} */ var setDates = new Set();
   vi.rows.forEach(function (r, i) {
-    try { setDates.add(Rules.isoDateCell(setObjs[i].Date, fmt)); } catch (e) { /* unparseable date: never aborts the read */ }
+    var so = setObjs[i]; /* P1-5: guarded — a shorter Sets table must not throw here */
+    try { setDates.add(Rules.isoDateCell(so && so.Date, fmt)); } catch (e) { /* unparseable date: never aborts the read */ }
     if (Rules.weekOf(r.Date) !== weekStart) return;
-    r.Session_Type = typeOf[String(setObjs[i].Session_ID)] || '';
+    r.Session_Type = typeOf[String(so && so.Session_ID)] || '';
     weekRows.push(r);
   });
 
