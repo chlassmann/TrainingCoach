@@ -18,14 +18,17 @@ function stepAt(name) {
   return workflow.slice(from, next < 0 ? undefined : next);
 }
 
-const preflight = stepAt('Deployment-ID prüfen');
+const preflight = stepAt('Variablen prüfen (Deployment-ID, Script-ID)');
 const push = stepAt('clasp push');
 const deploy = stepAt('clasp deploy (bestehende Bereitstellung aktualisieren)');
 
 assert.ok(workflow.indexOf(preflight) < workflow.indexOf(push), 'the deployment id is checked BEFORE clasp push, so a run without it pushes nothing');
 assert.ok(preflight.includes('DEPLOYMENT_ID: ${{ vars.CLASP_DEPLOYMENT_ID }}'), 'the pre-push check reads the repository variable CLASP_DEPLOYMENT_ID');
 assert.ok(/if \[ -z "\$DEPLOYMENT_ID" \]; then[\s\S]*?echo "::error::[\s\S]*?exit 1[\s\S]*?fi/.test(preflight), 'a missing deployment id must fail the job before the push');
-assert.ok(workflow.indexOf(preflight) < workflow.indexOf('clasp push --force'), 'no clasp push may run before the pre-push check');
+assert.ok(workflow.indexOf(preflight) < workflow.indexOf('clasp push --force') && workflow.indexOf(preflight) < workflow.indexOf('clasp deploy '), 'no clasp push or deploy may run before the preflight check');
+assert.ok(preflight.includes('SCRIPT_ID: ${{ vars.CLASP_SCRIPT_ID }}'), 'the preflight also reads the repository variable CLASP_SCRIPT_ID (no literal fallback)');
+assert.ok(/if \[ -z "\$SCRIPT_ID" \]; then[\s\S]*?echo "::error::[^\n]*CLASP_SCRIPT_ID[\s\S]*?exit 1[\s\S]*?fi/.test(preflight), 'a missing script id must fail the job before anything touches the project');
+assert.ok(!/vars\.CLASP_SCRIPT_ID\s*\|\|/.test(workflow), 'no literal fallback may remain behind the script-id variable');
 assert.ok(push.indexOf('clasp push --force') >= 0, 'precondition: the push step still pushes');
 
 assert.ok(deploy.includes('DEPLOYMENT_ID: ${{ vars.CLASP_DEPLOYMENT_ID }}'), 'the existing deployment id must come from the repository variable CLASP_DEPLOYMENT_ID');
