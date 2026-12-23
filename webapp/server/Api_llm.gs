@@ -347,7 +347,7 @@ function api_loadCheckWhy(opId, payload) {
       var res = ApiLlm_call_({
         task: 'AG-01', opId: opId, promptId: 'loadcheck_why', promptVersion: 1, sync: true, maxTotalMs: ApiLlm_clampedNum_(ss, ApiConfig_read_(ss), 'loadcheck_budget_ms', 6000, 500, 30000), /* P3-2 review: clamped like nl_budget_ms */
         messages: [
-          { role: 'system', content: 'Du bist ein knapper, deutschsprachiger Krafttrainings-Coach. Erklaere in 1-2 Saetzen, warum die vorgeschlagene Gewichtsaenderung sinnvoll ist. Nutze nur die gegebenen Fakten, erfinde keine neuen Zahlen. Antworte nur mit dem erklaerenden Text.' },
+          { role: 'system', content: PromptCore.LOADCHECK_SYSTEM }, /* P4-3: single source of truth — PromptCore seeds the Prompts tab from the same constant */
           { role: 'user', content: 'Fakten: ' + JSON.stringify(facts) }
         ]
       });

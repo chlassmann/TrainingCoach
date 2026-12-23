@@ -397,6 +397,16 @@ test('P4 menuDropRemovedTabs: deletes exactly the four retired tabs, one ChangeL
   assert.strictEqual(bumps, 1, 'no bump without a change');
 });
 
+test('P4-3 menuSeedPrompts wrapper reports the seed result (core covered in prompt_catalog_test, adapter in Api_prompts.gs)', () => {
+  const h = harness(seed());
+  vm.runInContext('var menuSeedPrompts_ = () => "3 Prompt(s) ergaenzt, 0 aktualisiert, 0 unveraendert.";', h.ctx);
+  const msg = /** @type {any} */ (vm.runInContext('menuSeedPrompts()', h.ctx)).result;
+  assert.ok(/3 Prompt/.test(msg), String(msg));
+  vm.runInContext('var menuSeedPrompts_ = () => "Prompts bereits aktuell: 9 Eintrag/Eintraege stimmen mit dem Code ueberein.";', h.ctx);
+  const msg2 = /** @type {any} */ (vm.runInContext('menuSeedPrompts()', h.ctx)).result;
+  assert.ok(/bereits aktuell/.test(msg2), String(msg2));
+});
+
 test('P3-2 menuSeedConfigDefaults wrapper reports the seed result (core covered in api_settings_test)', () => {
   const h = harness(seed());
   vm.runInContext('var ApiSet_seedDefaults_ = () => ({ seeded: ["ops_retention_days"], existing: ["nl_budget_ms"] });', h.ctx);

@@ -305,7 +305,7 @@ var ShotCore = (function () {
   }
 
   return {
-    TASK: TASK, PROMPT_ID: PROMPT_ID, PROMPT_VERSION: PROMPT_VERSION, JOB_DEADLINE_MS: JOB_DEADLINE_MS, CALL_MAX_MS: CALL_MAX_MS, SCHEMA: SCHEMA, RANGE: RANGE, DAY_FIELDS: DAY_FIELDS, MEASURE_FIELDS: MEASURE_FIELDS, FIELDS: FIELDS, LABEL: LABEL, UNIT_OF: UNIT_OF, MAX_SOURCE_IDS: MAX_SOURCE_IDS, weekOf: weekOf, resolveDate: resolveDate, PERMANENT: PERMANENT_CODES, FALLBACK_MSG: FALLBACK_MSG,
+    TASK: TASK, PROMPT_ID: PROMPT_ID, PROMPT_VERSION: PROMPT_VERSION, SYSTEM_PROMPT: SYSTEM_PROMPT, /* P4-3: PromptCore seeds the Prompts tab from it */ JOB_DEADLINE_MS: JOB_DEADLINE_MS, CALL_MAX_MS: CALL_MAX_MS, SCHEMA: SCHEMA, RANGE: RANGE, DAY_FIELDS: DAY_FIELDS, MEASURE_FIELDS: MEASURE_FIELDS, FIELDS: FIELDS, LABEL: LABEL, UNIT_OF: UNIT_OF, MAX_SOURCE_IDS: MAX_SOURCE_IDS, weekOf: weekOf, resolveDate: resolveDate, PERMANENT: PERMANENT_CODES, FALLBACK_MSG: FALLBACK_MSG,
     NOT_AVAILABLE_MSG: NOT_AVAILABLE_MSG, MAX_FILES: MAX_FILES, MAX_B64_TOTAL: MAX_B64_TOTAL, addDays: addDays, validateSubmit: validateSubmit, validJobId: validJobId, validFileId: validFileId,
     sourceFileIdOf: sourceFileIdOf, cleanSourceFileId: cleanSourceFileId, routeAvailable: routeAvailable, buildMessages: buildMessages, parseRaw: parseRaw, sanitizeResult: sanitizeResult, execute: execute
   };

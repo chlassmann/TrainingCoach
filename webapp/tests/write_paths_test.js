@@ -32,6 +32,7 @@ const REGISTERED = {
   'Api_llm_routing.gs': { count: 2, guard: 'ModelRouting rows are machine-made via ApiCore.toRow(o, header); the ChangeLog append goes through ApiJobs_appendRow_ (safeText inside); free text (task/opId) is id-validated before use' },
   'Api_schema_check.gs': { count: 1, guard: 'WP7/M8: one batch Api_append_ into DataQuality inside ApiJobs_withLock_; every cell is mapped through ApiCore.safeText(ApiJobs_cell_(...), 50000) like ApiJobs_appendRow_ does per row; finding texts are machine-made by SchemaCheckCore from tabs.json/sheet values, never client free text' },
   'Api_drive_import.gs': { count: 1, guard: 'WP1: held Health Sync days are appended to DataQuality through ApiJobs_appendRow_ (ApiCore.safeText inside); day JSON is canonicalised and hint text is capped by HealthSyncCore' },
+  'Api_prompts.gs': { count: 3, guard: 'P4-3 Prompts seed: appends go through ApiJobs_appendRows_ (safeText per cell); updates are written via Api_writeRowValues_ on values already mapped through ApiCore.safeText(ApiJobs_cell_(...), 50000); the ChangeLog summary row carries machine-made counts only — every free text (system prompt, user template, schema JSON) comes from the in-repo PromptCore constants, never from client input', needs: 'safeText' },
 };
 
 /** @param {string} src @returns {number} */

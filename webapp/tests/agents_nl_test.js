@@ -86,7 +86,7 @@ function harness(llm, cfgRows) {
   /** @type {any[]} */ const calls = [];
   const llmSpy = (/** @type {any} */ req) => { calls.push(req); return llm(req); };
   const sandbox = {
-    console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, RegExp, Promise, ApiCore, NlCore, SCHEMA_V: 1, BUILD_ID: 'b',
+    console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, RegExp, Promise, ApiCore, NlCore, PromptCore: require('../server/prompt_core.js'), SCHEMA_V: 1, BUILD_ID: 'b', /* P4-3: ApiNl_messages_/ApiNl_llmSchema_ read PromptCore */
     Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'OWNER_EMAIL' ? 'me@x' : null) }) },
     CacheService: { getScriptCache: () => ({ get: () => null, put: () => {} }) },

@@ -26,6 +26,7 @@ function onOpen() {
     .addItem('Config-Defaults ergänzen (P3-2)', 'menuSeedConfigDefaults')
     .addItem('Config: Zeilen ohne Key aufräumen (P3-3)', 'menuCleanConfigRows')
     .addItem('Entfernte Tabs löschen (P4 — zuerst Backup!)', 'menuDropRemovedTabs')
+    .addItem('Prompts: aus Code befüllen (P4-3)', 'menuSeedPrompts')
 
     .addSeparator()
     .addItem('Bootstrap-Cache leeren', 'menuClearCache')
@@ -96,6 +97,7 @@ function menuSeedConfigDefaults_() {
 
 /** P3-3: deletes Config rows with an EMPTY Key (the corrupt multi-line JSON row in the live sheet, 2026-12-22). Reports what was removed; rows with a Key are never touched. */
 function menuCleanConfigRows() { return Menu_run_('Config aufräumen', menuCleanConfigRows_); }
+function menuSeedPrompts() { return Menu_run_('Prompts befüllen', menuSeedPrompts_); } /* P4-3: backend in Api_prompts.gs */
 function menuCleanConfigRows_() {
   var ss = Api_ss_(), sh = Api_sheet_(ss, 'Config');
   var out = ApiJobs_withLock_(function () { /* P3-2 review: scan + delete under the script lock, like every Config write */
