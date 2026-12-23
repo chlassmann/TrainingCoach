@@ -1171,7 +1171,7 @@ test('P6-1 no template + no usable equipment: still a clean error, never a crash
     .map((g) => ({ Gym_ID: 'GYM_elz', Generic_Name: g, Present: 'no' }));
   const r = PlanCore.planDay(poolInput({ gymEquipment: [...gymEquipment, ...none, { Gym_ID: 'GYM_elz', Generic_Name: 'cable', Present: 'no' }, { Gym_ID: 'GYM_elz', Generic_Name: 'dumbbell', Present: 'no' }, { Gym_ID: 'GYM_elz', Generic_Name: 'barbell', Present: 'no' }, { Gym_ID: 'GYM_elz', Generic_Name: 'machine', Present: 'no' }] }), params);
   assert.strictEqual(r.ok, false);
-  assert.ok(r.err && /Übung|Gerät|verfügbar/i.test(r.err), String(r.err));
+  assert.ok(r.err && /Keine verfügbaren Übungen/.test(r.err), String(r.err));
 });
 test('P6-1 no template + unavailable anchor is skipped (never planned as unavailable)', () => {
   const r = PlanCore.planDay(poolInput({ gymEquipment: [{ Gym_ID: 'GYM_elz', Generic_Name: 'EX_lat_pulldown', Present: 'no' }] }), params);
@@ -1208,6 +1208,16 @@ test('P6-1 code review: unknown unit type fails; out-of-unit target adds no lowe
   const rb = PlanCore.planDay(poolInput({ prefs: restPrefs, recentRows, horizon: bh, timeBudgetMin: 90 }), params);
   assert.ok(rb.plan, String(rb.err));
   assert.ok(!rb.plan.exercises.some((/** @type {any} */ e) => e.unavailable), 'no rest-blocked exercise sneaks back in');
+});
+test('P6-1 review 2: a mixed-region anchor (hamstrings+back) fits the majority side, tie = legs; a thin pool warns', () => {
+  const mixEx = [...exercises, { Exercise_ID: 'EX_deadlift', Name_Canonical: 'Deadlift', Name_DE: '', Equipment_Type: 'bodyweight', Gym_Bound: false, Mapping_Status: 'mapped', Is_Anchor: true }];
+  const mixMu = [...exerciseMuscle, { Exercise_ID: 'EX_deadlift', Muscle: 'Hamstrings', Role: 'direct' }, { Exercise_ID: 'EX_deadlift', Muscle: 'Back', Role: 'direct' }];
+  const legs = PlanCore.planDay(poolInput({ exercises: mixEx, exerciseMuscle: mixMu, sessionType: 'Legs A' }), params);
+  assert.ok(legs.plan, String(legs.err)); assert.ok(flat(legs.plan).some((f) => f.exerciseId === 'EX_deadlift'), 'tie goes to legs');
+  const pull = PlanCore.planDay(poolInput({ exercises: mixEx, exerciseMuscle: mixMu }), params);
+  assert.ok(pull.plan && !flat(pull.plan).some((f) => f.exerciseId === 'EX_deadlift'), 'not in an upper unit');
+  const thin = PlanCore.planDay(poolInput({ exercises: anchorExercises.map((e) => ({ ...e, Is_Anchor: e.Exercise_ID === 'EX_lat_pulldown' })), coreGroups: [] }), params);
+  assert.ok(thin.plan && flat(thin.plan).length === 1 && thin.warnings.some((w) => w.code === 'pool_thin'), JSON.stringify(thin.warnings));
 });
 test('P6-1 with a template the pool is not used (behavior unchanged)', () => {
   const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', exercises: anchorExercises }), params);
