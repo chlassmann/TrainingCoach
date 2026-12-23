@@ -773,6 +773,10 @@ var AgentsCore = (function () {
       if (typeof env.learningReview !== 'function') return fail('NOT_CONFIGURED', 'Learning-Review-Umgebung fehlt.');
       return env.learningReview(job);
     }
+    if (job.Type === 'catalog_sync') { // P5: monthly model catalog sync (adapter Api_model_catalog.gs)
+      if (typeof env.catalogSync !== 'function') return fail('NOT_CONFIGURED', 'Katalog-Umgebung fehlt.');
+      return env.catalogSync(job);
+    }
     if (job.Type !== 'daily_plan' && job.Type !== 'horizon_update' && job.Type !== 'weekly_review') return fail('NOT_IMPLEMENTED', 'Job-Typ ' + job.Type + ' ist in MIG-41 nicht vorgesehen.');
     /** D151: alias proposals are once-only by Proposal_ID, so (re-)appending them here is idempotent on every retry. */
     var ensureAliases = function (/** @type {any} */ planRow, /** @type {any} */ map) {

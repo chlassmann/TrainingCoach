@@ -29,6 +29,7 @@ const SCAN = ['server', 'schema/migrateLive.js'];
   'menuDropRemovedTabs_': 'menu callback (custom menu; P4 deletes the retired tabs Profile/Anchors/WeekOverride/PlanHorizon after backup)',
   'menuSeedPrompts_': 'menu callback (custom menu; P4-3 seeds/updates the Prompts tab from the inline prompt constants)',
   'menuMaintenance_': 'menu callback (custom menu; P4-10 deletes Jobs husks, backfills Config Updated_At/Rev, resolves the historical ChangeLog DQ backlog)',
+  'menuCatalogSync_': 'menu callback (custom menu; P5 syncs ModelCatalog and runs the price-drift check)',
   'menuMigrateBodyDays_': 'menu callback (custom menu; public wrapper menuMigrateBodyDays is the editor/menu entry)',
   // internal helpers
   'Api_ss_': 'internal', 'Api_dataVersion_': 'internal', 'Api_bumpVersion_': 'internal',

@@ -1,0 +1,268 @@
+// @ts-check
+'use strict';
+/**
+ * P5: Apps Script adapter round trip for Api_model_catalog.gs — the REAL Api.gs / Api_jobs.gs / Api_llm.gs / Api_llm_routing.gs / Api_model_catalog.gs
+ * run in a vm against in-memory sheets. Stubbed: SpreadsheetApp/LockService/CacheService/PropertiesService/UrlFetchApp, Rules.tableObjects.
+ * Usage: node tests/api_model_catalog_test.js
+ */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ApiCore = require('../server/api_core.js');
+const SettingsCore = require('../server/settings_core.js');
+const LlmCore = require('../server/llm_core.js');
+const ReviewCore = require('../server/review_core.js');
+const CatalogCore = require('../server/catalog_core.js');
+const jobsCore = require('../server/jobs_core.js');
+
+let failed = 0;
+function test(/** @type {string} */ name, /** @type {Function} */ fn) { try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n  ' + (e && /** @type {any} */ (e).stack)); } }
+
+const TABS = JSON.parse(fs.readFileSync(path.join(__dirname, '../schema/tabs.json'), 'utf8')).tabs;
+const headerOf = (/** @type {string} */ tab) => TABS.find((/** @type {any} */ t) => t.tab === tab).columns.map((/** @type {any} */ c) => c.name);
+
+function fakeSheet(/** @type {string[]} */ header) {
+  const data = [header.slice()];
+  const sh = {
+    data,
+    writes: new Array(),
+    getLastRow: () => data.length, getLastColumn: () => header.length, getMaxRows: () => 1e6, getMaxColumns: () => 1e3,
+    insertRowsAfter() {}, insertColumnsAfter() {}, deleteRow(/** @type {number} */ r) { data.splice(r - 1, 1); },
+    getRange(/** @type {number} */ r, /** @type {number} */ c, /** @type {number} */ nr, /** @type {number} */ nc) {
+      const n = nr || 1, m = nc || 1;
+      return {
+        getA1Notation: () => [r, c, n, m].join(','),
+        getValues: () => Array.from({ length: n }, (_, i) => Array.from({ length: m }, (_, j) => { const v = (data[r - 1 + i] || [])[c - 1 + j]; return v === undefined ? '' : v; })),
+        setValues(/** @type {any[]} */ vals) { sh.writes.push(vals); vals.forEach((/** @type {any} */ row, /** @type {number} */ i) => row.forEach((/** @type {any} */ v, /** @type {number} */ j) => { (data[r - 1 + i] = data[r - 1 + i] || [])[c - 1 + j] = v; })); },
+        setNumberFormat() {}
+      };
+    },
+    getRangeList(/** @type {string[]} */ list) { return { getRanges: () => list.map((/** @type {string} */ a) => { const x = a.split(',').map(Number); return sh.getRange(x[0], x[1], x[2], x[3]); }), setNumberFormat() {} }; }
+  };
+  return sh;
+}
+
+/** @param {string} name */ function payload(name) { return fs.readFileSync(path.join(__dirname, 'payloads', name + '.json'), 'utf8'); }
+
+function harness(/** @type {any[]=} */ configRows = [], /** @type {Record<string,string>=} */ extraProps = {}) {
+  /** @type {Record<string, string>} */ const cacheValues = {};
+  /** @type {any[]} */ const logEntries = [];
+  const capture = (/** @type {any} */ entry) => {
+    if (typeof entry !== 'string') { logEntries.push(entry); return; }
+    try { logEntries.push(JSON.parse(entry)); } catch { logEntries.push(entry); }
+  };
+  /** @type {Record<string, any>} */ const sheets = {};
+  ['ModelRouting', 'ChangeLog', 'Jobs', 'Config', 'AppLog', 'LlmUsage', 'Cycle', 'DataQuality', 'ModelCatalog'].forEach((/** @type {string} */ t) => { sheets[t] = fakeSheet(headerOf(t)); });
+  (configRows || []).forEach((/** @type {any} */ r) => sheets.Config.data.push(headerOf('Config').map((/** @type {string} */ h) => r[h] === undefined ? '' : r[h])));
+  const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'Europe/Berlin' };
+  /** @type {Record<string,string>} */ const props = { OWNER_EMAIL: 'me@x', LITELLM_BASE_URL: 'https://proxy.example.com/v1', LITELLM_KEY: 'sk-test1234567890', GEMINI_KEY: 'g-test1234567890', GEMINI_BASE_URL: 'https://gem.example.com/v1beta' };
+  Object.assign(props, extraProps);
+  /** @type {string[]} */ const fetched = [];
+  /** @type {Record<string, string|number>} */ const respond = { 'proxy.example.com/v1/model/info': payload('litellm_model_info'), 'gem.example.com/v1beta/models': payload('gemini_models'), 'openrouter.ai/api/v1/models': payload('openrouter_models') };
+  /** @type {any[]} */ const triggers = [];
+  const lockState = { held: false, acquisitions: 0, releases: 0, waits: /** @type {number[]} */ ([]) };
+  let openCount = 0;
+  const sandbox = {
+    console: { log: capture, info: capture, warn: capture, error: capture }, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, isNaN, encodeURIComponent, ApiCore, SettingsCore, LlmCore, ReviewCore,
+    SCHEMA_V: 1, BUILD_ID: 'b', MIN_CLIENT_SCHEMA_V: 1,
+    Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => props[k] || null, getProperties: () => props, setProperty: (/** @type {string} */ k, /** @type {string} */ v) => { props[k] = v; }, deleteProperty: (/** @type {string} */ k) => { delete props[k]; } }) },
+    CacheService: { getScriptCache: () => ({
+      get: (/** @type {string} */ key) => Object.prototype.hasOwnProperty.call(cacheValues, key) ? cacheValues[key] : null,
+      put: (/** @type {string} */ key, /** @type {string} */ value) => { cacheValues[key] = String(value); },
+      getAll: (/** @type {string[]} */ keys) => Object.fromEntries(keys.filter((/** @type {string} */ key) => Object.prototype.hasOwnProperty.call(cacheValues, key)).map((/** @type {string} */ key) => [key, cacheValues[key]])),
+      putAll: (/** @type {Record<string,string>} */ values) => Object.assign(cacheValues, values),
+      remove: (/** @type {string} */ key) => { delete cacheValues[key]; },
+      removeAll: (/** @type {string[]} */ keys) => keys.forEach((/** @type {string} */ key) => { delete cacheValues[key]; })
+    }) },
+    SpreadsheetApp: { openById: () => { openCount++; return ss; }, getActive: () => { openCount++; return ss; } },
+    LockService: { getScriptLock: () => ({
+      hasLock: () => lockState.held,
+      tryLock: (/** @type {number} */ waitMs) => { lockState.waits.push(waitMs); if (lockState.held) return false; lockState.held = true; lockState.acquisitions++; return true; },
+      releaseLock: () => { lockState.held = false; lockState.releases++; }
+    }) },
+    UrlFetchApp: { fetch: (/** @type {string} */ url) => { fetched.push(url); const k = Object.keys(respond).find((x) => url.indexOf(x) >= 0); return { getResponseCode: () => (k && respond[k] !== 'DOWN' ? 200 : 503), getContentText: () => (k ? String(respond[k]) : ''), getAllHeaders: () => ({}) }; } },
+    ScriptApp: { newTrigger: (/** @type {string} */ fn) => { const t = { fn, month: 0 }; triggers.push(t); const b = { timeBased: () => b, onMonthDay: (/** @type {number} */ d) => { t.month = d; return b; }, atHour: () => b, create: () => t }; return b; }, getProjectTriggers: () => triggers.map((t) => ({ getHandlerFunction: () => t.fn, t })), deleteTrigger: (/** @type {any} */ x) => { const i = triggers.findIndex((t) => t === x.t); if (i >= 0) triggers.splice(i, 1); } },
+    CatalogCore, JobsCore: jobsCore,
+    Utilities: { sleep() {}, formatDate: () => '2026-12' },
+    Rules: { RULES_HASH: 'x', tableObjects: (/** @type {any} */ t) => t.rows.map((/** @type {any} */ r) => Object.fromEntries(t.header.map((/** @type {any} */ h, /** @type {number} */ i) => [h, r[i]]))) }
+  };
+  const c = vm.createContext(sandbox);
+  for (const f of ['Api.gs', 'Api_config.gs', 'Api_jobs.gs', 'Api_llm.gs', 'Api_llm_routing.gs', 'Api_drive_import.gs', 'Api_model_catalog.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
+  const apiSs = c.Api_ss_;
+  Object.assign(c, { Api_ss_: () => ss, Api_bumpVersion_() {} });
+  const run = (/** @type {string} */ code) => vm.runInContext(code, c);
+  return { run, respond, fetched, triggers, sheets, props, apiSs, openCount: () => openCount, lockState, cacheValues, logEntries };
+}
+
+const EUR = [{ Key: 'usd_eur', Value: '0.9' }];
+/** @param {any} h @param {string} model @param {string} pin @param {string} pout */
+function addRouting(h, model, pin, pout) {
+  h.sheets.ModelRouting.data.push(headerOf('ModelRouting').map((/** @type {string} */ c) => (/** @type {Record<string,string>} */ ({ Task_Key: 'AG-12', Order: '1', Alias: 'a', Model: model, Active: 'TRUE', Price_In_per_1M: pin, Price_Out_per_1M: pout, Provider: '', Rev: '1' }))[c] || ''));
+}
+const dqRows = (/** @type {any} */ h) => h.sheets.DataQuality.data.slice(1);
+const catRows = (/** @type {any} */ h) => h.sheets.ModelCatalog.data.slice(1);
+function catalogRow(/** @type {any} */ h, /** @type {string} */ prov, /** @type {string} */ model) {
+  const hdr = h.sheets.ModelCatalog.data[0];
+  return catRows(h).find((/** @type {any[]} */ r) => r[hdr.indexOf('Provider')] === prov && r[hdr.indexOf('Model')] === model);
+}
+
+test('api_modelMeta: litellm /model/info -> EUR per 1M (usd_eur applied), limits, source; second call is served from the cache', () => {
+  const h = harness(EUR);
+  const env = h.run('api_modelMeta("", "gpt-6.2-sol")');
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  const d = env.data;
+  assert.strictEqual(d.ok, true, JSON.stringify(d));
+  assert.strictEqual(d.priceIn1M, 0.63);
+  assert.strictEqual(d.priceOut1M, 5.4);
+  assert.strictEqual(d.maxCompletion, 64000);
+  assert.strictEqual(d.currency, 'EUR');
+  assert.ok(/litellm/.test(d.source));
+  const n = h.fetched.length;
+  const again = h.run('api_modelMeta("litellm", "gpt-6.2-sol")').data;
+  assert.strictEqual(again.cached, true);
+  assert.strictEqual(h.fetched.length, n, 'no new network call on a cache hit');
+  assert.ok(JSON.stringify(env).indexOf('sk-test') < 0, 'key never in the payload');
+});
+
+test('api_modelMeta: without usd_eur only limits come back (never a guessed rate), with an explanatory note', () => {
+  const h = harness([]);
+  const d = h.run('api_modelMeta("litellm", "gpt-6.2-sol")').data;
+  assert.strictEqual(d.ok, true);
+  assert.strictEqual(d.priceIn1M, undefined);
+  assert.strictEqual(d.priceOut1M, undefined);
+  assert.strictEqual(d.maxCompletion, 64000);
+  assert.ok(/usd_eur/.test(d.note));
+});
+
+test('api_modelMeta: gemini = limits only; the prices of a gemini model come from OpenRouter', () => {
+  const h = harness(EUR);
+  const d = h.run('api_modelMeta("gemini", "gemini-flash-lite")').data;
+  assert.strictEqual(d.ok, true, JSON.stringify(d));
+  assert.strictEqual(d.maxCompletion, 65536);
+  assert.ok(typeof d.priceIn1M === 'number' && d.priceIn1M > 0, 'price from openrouter');
+  assert.ok(/gemini/.test(d.source) && /openrouter/.test(d.source), d.source);
+});
+
+test('api_modelMeta: sources down / unknown model / bad input -> {ok:false} data, never an error envelope', () => {
+  const h = harness(EUR);
+  assert.strictEqual(h.run('api_modelMeta("litellm", "no-such-model-zzz")').data.code, 'NOT_FOUND');
+  h.respond['proxy.example.com/v1/model/info'] = 'DOWN'; h.respond['openrouter.ai/api/v1/models'] = 'DOWN';
+  const down = h.run('api_modelMeta("litellm", "claude-haiku-5-5")');
+  assert.strictEqual(down.ok, true, 'the call itself succeeds');
+  assert.strictEqual(down.data.ok, false);
+  assert.strictEqual(down.data.code, 'UPSTREAM');
+  assert.strictEqual(h.run('api_modelMeta("bad name!", "x")').data.code, 'VALIDATION');
+  assert.strictEqual(h.run('api_modelMeta("litellm", "")').data.code, 'VALIDATION');
+});
+
+test('catalog_sync: fills ModelCatalog; a second run the same day changes nothing (idempotent)', () => {
+  const h = harness(EUR);
+  const r1 = h.run('ApiCat_sync_(Api_ss_())');
+  assert.strictEqual(r1.ok, true, JSON.stringify(r1));
+  assert.ok(r1.inserted > 0);
+  const snap = JSON.stringify(h.sheets.ModelCatalog.data);
+  const r2 = h.run('ApiCat_sync_(Api_ss_())');
+  assert.strictEqual(r2.ok, true);
+  assert.strictEqual(r2.inserted, 0);
+  assert.strictEqual(r2.updated, 0);
+  assert.strictEqual(r2.unchanged, r1.inserted);
+  assert.strictEqual(JSON.stringify(h.sheets.ModelCatalog.data), snap, 'sheet untouched on the rerun');
+  const hdr = h.sheets.ModelCatalog.data[0];
+  const row = catalogRow(h, 'litellm', 'gpt-6.2-sol');
+  assert.strictEqual(String(row[hdr.indexOf('Price_In_per_1M')]), '0.63');
+  assert.strictEqual(row[hdr.indexOf('Currency')], 'EUR');
+  assert.strictEqual(String(row[hdr.indexOf('Rev')]), '1');
+});
+
+test('catalog_sync: a changed upstream price rewrites the row in place with Rev+1 (no duplicate row)', () => {
+  const h = harness(EUR);
+  h.run('ApiCat_sync_(Api_ss_())');
+  const n = catRows(h).length;
+  h.respond['proxy.example.com/v1/model/info'] = payload('litellm_model_info').replace('7e-7', '1.4e-6');
+  const r = h.run('ApiCat_sync_(Api_ss_())');
+  assert.strictEqual(r.updated, 1, JSON.stringify(r));
+  assert.strictEqual(catRows(h).length, n);
+  const hdr = h.sheets.ModelCatalog.data[0];
+  const row = catalogRow(h, 'litellm', 'gpt-6.2-sol');
+  assert.strictEqual(String(row[hdr.indexOf('Price_In_per_1M')]), '1.26');
+  assert.strictEqual(String(row[hdr.indexOf('Rev')]), '2');
+});
+
+test('catalog_sync without usd_eur: USD rows, no drift comparison, no DataQuality row, clear German menu message', () => {
+  const h = harness([]);
+  addRouting(h, 'gemini-flash-lite', '0.3', '2.5');
+  const r = h.run('ApiCat_sync_(Api_ss_())');
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.currency, 'USD');
+  assert.strictEqual(dqRows(h).length, 0);
+  assert.ok(/usd_eur/.test(h.run('menuCatalogSync_()')));
+});
+
+test('drift: the 10x gemini-flash-lite routing price is flagged once in DataQuality (price_drift), reruns do not duplicate', () => {
+  const h = harness(EUR);
+  addRouting(h, 'gemini-flash-lite', '0.3', '2.5');
+  const r = h.run('ApiCat_sync_(Api_ss_())');
+  assert.strictEqual(r.drift.flagged, 2, JSON.stringify(r.drift));
+  assert.strictEqual(dqRows(h).length, 2);
+  const hdr = h.sheets.DataQuality.data[0];
+  assert.ok(dqRows(h).every((/** @type {any[]} */ x) => x[hdr.indexOf('Type')] === 'price_drift' && x[hdr.indexOf('Status')] === 'open' && x[hdr.indexOf('Tab')] === 'ModelRouting'));
+  h.run('ApiCat_sync_(Api_ss_())');
+  assert.strictEqual(dqRows(h).length, 2, 'second run adds nothing');
+});
+
+test('drift: a routing price within 20 % of the catalog is not flagged', () => {
+  const h = harness(EUR);
+  addRouting(h, 'gemini-flash-lite', '0.027', '0.27'); // catalog 0.027 / 0.27 EUR
+  h.run('ApiCat_sync_(Api_ss_())');
+  assert.strictEqual(dqRows(h).length, 0);
+});
+
+test('drift check never throws: missing ModelCatalog tab -> {ok:false}, sync reports a permanent SCHEMA failure', () => {
+  const h = harness(EUR);
+  delete h.sheets.ModelCatalog;
+  assert.strictEqual(h.run('ApiCat_driftCheck_(Api_ss_())').ok, false);
+  const r = h.run('ApiCat_sync_(Api_ss_())');
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.code, 'SCHEMA');
+  assert.strictEqual(r.permanent, true);
+});
+
+test('catalog_sync job: executor result shape (resultRef) and failure shape (error + permanent) for an unconfigured system', () => {
+  const h = harness(EUR);
+  const ok = h.run('ApiCat_runJob_(Api_ss_(), { Job_ID: "J1" })');
+  assert.strictEqual(ok.ok, true, JSON.stringify(ok));
+  assert.strictEqual(ok.resultRef, 'CATALOG_SYNC_J1');
+  const bare = harness(EUR, { LITELLM_KEY: '', GEMINI_KEY: '' });
+  const bad = bare.run('ApiCat_runJob_(Api_ss_(), { Job_ID: "J2" })');
+  assert.strictEqual(bad.ok, false);
+  assert.ok(/^NOT_CONFIGURED: /.test(bad.error));
+  assert.strictEqual(bad.permanent, true);
+});
+
+test('AgentsCore.executeJob dispatches catalog_sync to env.catalogSync; JobsCore knows the type', () => {
+  const AgentsCore = /** @type {any} */ (require('../server/agents_core.js'));
+  /** @type {any} */ const env = { catalogSync: (/** @type {any} */ j) => ({ ok: true, resultRef: 'X_' + j.Job_ID }) };
+  const res = AgentsCore.executeJob({ Job_ID: 'J9', Type: 'catalog_sync', Params_Json: '{}' }, env);
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(res.resultRef, 'X_J9');
+  assert.ok(jobsCore.TYPES.indexOf('catalog_sync') >= 0);
+  const missing = AgentsCore.executeJob({ Job_ID: 'J9', Type: 'catalog_sync', Params_Json: '{}' }, {});
+  assert.strictEqual(missing.ok, false);
+});
+
+test('monthly trigger: install is idempotent (one trigger, day 1), remove clears it; the tick enqueues once per month', () => {
+  const h = harness(EUR);
+  h.run('catalogSyncInstallTrigger()'); h.run('catalogSyncInstallTrigger()');
+  assert.strictEqual(h.triggers.length, 1);
+  assert.strictEqual(h.triggers[0].fn, 'catalogSyncTick');
+  assert.strictEqual(h.triggers[0].month, 1);
+  h.run('catalogSyncTick()'); h.run('catalogSyncTick()');
+  assert.strictEqual(h.sheets.Jobs.data.length - 1, 1, 'idempotent by opId');
+  assert.strictEqual(h.run('catalogSyncRemoveTrigger()'), 1);
+  assert.strictEqual(h.triggers.length, 0);
+});
+
+if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
+console.log('all api_model_catalog tests passed');

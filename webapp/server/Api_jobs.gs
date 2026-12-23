@@ -367,6 +367,7 @@ function ApiJobs_io_(ss) {
     healthSyncRun: function (job, request) { return ApiDriveImport_runExclusive_(request); },
     loadPostReviewInput: function (params) { return ApiJobs_loadPostReviewInput_(ss, params); }, // E-7
     learningReview: function (job) { return ApiLearning_runJob_(ss, job); },
+    catalogSync: function (job) { return ApiCat_runJob_(ss, job); }, // P5 (Api_model_catalog.gs)
     listPendingReviewFindings: function () {
       return ApiJobs_readTable_(Api_sheet_(ss, 'Proposals'), API_JOBS_PROPOSAL_WINDOW_ROWS).rows.filter(function (r) {
         return String(r.Kind) === 'review_finding' && (String(r.Status) === 'pending' || String(r.Status) === 'deferred');

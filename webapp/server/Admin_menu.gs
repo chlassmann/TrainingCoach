@@ -28,11 +28,14 @@ function onOpen() {
     .addItem('Entfernte Tabs löschen (P4 — zuerst Backup!)', 'menuDropRemovedTabs')
     .addItem('Prompts: aus Code befüllen (P4-3)', 'menuSeedPrompts')
     .addItem('Wartung: Jobs/Config/DataQuality aufräumen (P4-10)', 'menuMaintenance')
+    .addItem('Modellkatalog synchronisieren (P5)', 'menuCatalogSync')
 
     .addSeparator()
     .addItem('Bootstrap-Cache leeren', 'menuClearCache')
     .addToUi();
 }
+/** P5: syncs ModelCatalog from the live provider metadata and runs the price-drift check (backend Api_model_catalog.gs). */
+function menuCatalogSync() { return Menu_run_('Modellkatalog', menuCatalogSync_); }
 function menuDashboard() { Menu_run_('Wochenstatus', menuDashboard_); }
 function menuSetTarget() { Menu_run_('Zielwert setzen', menuSetTarget_); }
 function menuCheckRow() { Menu_run_('Markierte Zeile', menuCheckRow_); }
