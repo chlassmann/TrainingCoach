@@ -1,6 +1,20 @@
 // Continuous-learning sheet adapter. All public-looking helpers are private by trailing underscore; rules live in LearningCore/LearningEvalCore.
-var API_LEARNING_TABS = ['Sessions', 'Sets', 'Readiness', 'Proposals', 'EvidenceLog', 'LearningExperiments', 'SafetyEvents', 'PlanSessions', 'HorizonTargets', 'Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment', 'EquipmentCatalog', 'Gyms', 'Cycle', 'ChangeLog'];
+var API_LEARNING_TABS = ['Sessions', 'Sets', 'Readiness', 'Proposals', 'EvidenceLog', 'LearningExperiments', 'SafetyEvents', 'PlanSessions', 'HorizonTargets', 'Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment', 'EquipmentCatalog', 'Gyms', 'Cycle'];
+// Bounded reads (P2-1, MIG-03 doctrine): every learning read is a tail window, mirrored from the bootstrap constants where the same tab is read there.
+// ChangeLog is deliberately NOT pre-read: it grows unboundedly (one row per op) and only the flush needs it, which re-reads it bounded.
+var API_LEARNING_SESSIONS_ROWS = typeof API_SESSIONS_WINDOW_ROWS === 'number' ? API_SESSIONS_WINDOW_ROWS : 200;
+var API_LEARNING_SETS_ROWS = typeof API_SETS_WINDOW_ROWS === 'number' ? API_SETS_WINDOW_ROWS : 800;
+var API_LEARNING_READINESS_ROWS = typeof API_READINESS_WINDOW_ROWS === 'number' ? API_READINESS_WINDOW_ROWS : 60;
+var API_LEARNING_TAB_LIMITS = {
+  Sessions: API_LEARNING_SESSIONS_ROWS, Sets: API_LEARNING_SETS_ROWS, Readiness: API_LEARNING_READINESS_ROWS,
+  Proposals: API_LEARNING_PROPOSAL_WINDOW_ROWS, EvidenceLog: 500, LearningExperiments: 300, SafetyEvents: 200,
+  PlanSessions: 400, HorizonTargets: 50, Preferences: 50, RuleParams: 500, Principles: 50,
+  Exercises: 1000, ExerciseMuscle: 1000, GymEquipment: 500, EquipmentCatalog: 500, Gyms: 50, Cycle: 50
+};
+var API_LEARNING_EXPERIMENT_WINDOW_ROWS = API_LEARNING_TAB_LIMITS.LearningExperiments;
+var API_LEARNING_CHANGELOG_WINDOW_ROWS = 500; // flush re-read: enough for the idempotency check of one flush round
 var API_LEARNING_DATE_COLUMNS = { Date: true, Week_Start: true, Valid_From: true, Stated_On: true, Created_At: false, Updated_At: false };
+var API_LEARNING_KEY_CACHE_S = 3600; // context key cache, invalidated by Api_bumpVersion_ (the key lives under the dataVersion it was computed for)
 var API_LEARNING_PROPOSAL_WINDOW_ROWS = typeof API_JOBS_PROPOSAL_WINDOW_ROWS === 'number' ? API_JOBS_PROPOSAL_WINDOW_ROWS : 300;
 var API_LEARNING_BACKGROUND_LOCK_WAIT_MS = typeof API_JOBS_BACKGROUND_LOCK_WAIT_MS === 'number' ? API_JOBS_BACKGROUND_LOCK_WAIT_MS : 8000;
 
@@ -16,7 +30,7 @@ function ApiLearning_readTables_(ss) {
   API_LEARNING_TABS.forEach(function (tab) {
     var sh = ss.getSheetByName(tab);
     if (!sh) { tables[tab] = []; return; }
-    var table = ApiJobs_readTable_(sh, Math.max(sh.getLastRow(), 1));
+    var table = ApiJobs_readTable_(sh, API_LEARNING_TAB_LIMITS[tab] || 100);
     tables[tab] = table.rows.map(function (row) {
       var out = {};
       table.header.forEach(function (column) { out[column] = ApiLearning_cell_(tab, column, row[column]); });
@@ -103,8 +117,9 @@ function ApiLearning_appendSuccessor_(ss, tables, row, before, nowIso, reason) {
   return { experiment: appendedExperiment, change: appendedChange };
 }
 
-/** Caller holds the script lock. Derived gates are computed before best-effort status writes. */
-function ApiLearning_context_(ss, nowIso) {
+/** PURE read+compute, no sheet writes and no lock (P2-1): call OUTSIDE the script lock. The pending successor rows are returned
+ *  in pendingWrites and flushed separately by ApiLearning_flushPending_ (lock + fresh existence check). */
+function ApiLearning_readContext_(ss, nowIso) {
   var tables = ApiLearning_readTables_(ss), revisions = ApiLearning_revisions_(tables), mode = ApiLearning_mode_(ss), safetyActive = ApiLearning_safetyActive_(tables), params = ApiLearning_params_(tables);
   var rows = (tables.LearningExperiments || []).map(function (row) { return Object.assign({}, row, { __currentBaselineRevision: LearningCore.currentBaselineRevision(row, tables) }); });
   var outcomeSuccessors = mode === 'off' || !safetyActive ? [] : LearningCore.outcomes({ mode: mode, tables: tables, params: params, revisions: revisions, nowIso: nowIso });
@@ -113,33 +128,72 @@ function ApiLearning_context_(ss, nowIso) {
   var invalidations = mode === 'off' ? [] : LearningEvalCore.invalidationSuccessors(derived, gateContext), gated = derived.concat(invalidations);
   var gate = mode === 'active' ? LearningEvalCore.gateExperiments(gated, gateContext) : { overrides: [], rejected: [] };
   var key = LearningCore.revisionOfRows([{ mode: mode, revisions: revisions, safetyActive: safetyActive, overrides: gate.overrides.map(function (override) { return { id: override.row.Experiment_ID, rev: override.row.Rev, change: override.change }; }) }]);
+  var changeLogRetry = LearningEvalCore.latestExperiments(tables.LearningExperiments || []).filter(function (row) { return Number(row.Rev || 0) > 1; });
   var context = { mode: mode, tables: tables, params: params, revisions: revisions, rows: gated, overrides: gate.overrides, rejected: gate.rejected,
-    safetyActive: safetyActive, availableExerciseIds: ApiLearning_available_(tables), outcomeSuccessors: outcomeSuccessors, invalidations: invalidations, key: key, nowIso: nowIso };
-  var wrote = false;
-  outcomeSuccessors.concat(invalidations).forEach(function (successor) {
-    try {
-      var before = gated.filter(function (row) { return String(row.Experiment_ID) === String(successor.Experiment_ID) && Number(row.Rev) === Number(successor.Rev) - 1; })[0];
-      var appended = ApiLearning_appendSuccessor_(ss, tables, successor, before, nowIso, successor.Invalidation_Reason || 'Prospective outcome');
-      if (appended.experiment || appended.change) wrote = true;
-    } catch (e) { Api_log_('WARN', 'learning_status', 'Status write failed; derived gate remains authoritative', { experimentId: String(successor.Experiment_ID), error: String(e).slice(0, 120) }); }
-  });
-  LearningEvalCore.latestExperiments(tables.LearningExperiments || []).forEach(function (row) {
-    if (Number(row.Rev || 0) <= 1) return;
-    var change = ApiLearning_changeLog_(row, null, nowIso, row.Invalidation_Reason || 'Learning-Status');
-    var exists = (tables.ChangeLog || []).some(function (candidate) { return String(candidate.Change_ID) === String(change.Change_ID); });
-    if (exists) return;
-    try {
-      var before = (tables.LearningExperiments || []).filter(function (candidate) { return String(candidate.Experiment_ID) === String(row.Experiment_ID) && Number(row.Rev) === Number(row.Rev) - 1; })[0];
-      var appended = ApiLearning_appendSuccessor_(ss, tables, row, before, nowIso, row.Invalidation_Reason || 'Learning-Status');
-      if (appended.experiment || appended.change) wrote = true;
-    } catch (e) { Api_log_('WARN', 'learning_status', 'ChangeLog retry failed; derived gate remains authoritative', { experimentId: String(row.Experiment_ID) }); }
-  });
-  if (wrote) Api_bumpVersion_();
+    safetyActive: safetyActive, availableExerciseIds: ApiLearning_available_(tables), outcomeSuccessors: outcomeSuccessors, invalidations: invalidations, key: key, nowIso: nowIso,
+    pendingWrites: outcomeSuccessors.length + invalidations.length + changeLogRetry.length };
   return context;
 }
 
+/** Flushes the pending successor rows (outcomes, invalidations, missing ChangeLog entries) under the script lock; the existence check
+ *  RE-READS LearningExperiments/ChangeLog (bounded) so two parallel readers can never duplicate a row. Safe when the caller already
+ *  holds the lock (proposal decide runs it inline). @returns {{busy:boolean, wrote:boolean}} */
+function ApiLearning_flushPending_(ss, context) {
+  if (!context || !context.pendingWrites) return { busy: false, wrote: false };
+  var flush = function () {
+    var readTail = function (tab, maxRows) {
+      var t = ApiJobs_readTable_(Api_sheet_(ss, tab), maxRows);
+      return t.rows.map(function (row) { var out = {}; t.header.forEach(function (column) { out[column] = ApiLearning_cell_(tab, column, row[column]); }); return out; });
+    };
+    context.tables.LearningExperiments = readTail('LearningExperiments', API_LEARNING_EXPERIMENT_WINDOW_ROWS);
+    context.tables.ChangeLog = readTail('ChangeLog', API_LEARNING_CHANGELOG_WINDOW_ROWS);
+    var wrote = false;
+    context.outcomeSuccessors.concat(context.invalidations).forEach(function (successor) {
+      try {
+        var before = context.rows.filter(function (row) { return String(row.Experiment_ID) === String(successor.Experiment_ID) && Number(row.Rev) === Number(successor.Rev) - 1; })[0];
+        var appended = ApiLearning_appendSuccessor_(ss, context.tables, successor, before, context.nowIso, successor.Invalidation_Reason || 'Prospective outcome');
+        if (appended.experiment || appended.change) wrote = true;
+      } catch (e) { Api_log_('WARN', 'learning_status', 'Status write failed; derived gate remains authoritative', { experimentId: String(successor.Experiment_ID), error: String(e).slice(0, 120) }); }
+    });
+    LearningEvalCore.latestExperiments(context.tables.LearningExperiments || []).forEach(function (row) {
+      if (Number(row.Rev || 0) <= 1) return;
+      var change = ApiLearning_changeLog_(row, null, context.nowIso, row.Invalidation_Reason || 'Learning-Status');
+      var exists = (context.tables.ChangeLog || []).some(function (candidate) { return String(candidate.Change_ID) === String(change.Change_ID); });
+      if (exists) return;
+      try {
+        var before = (context.tables.LearningExperiments || []).filter(function (candidate) { return String(candidate.Experiment_ID) === String(row.Experiment_ID) && Number(row.Rev) === Number(row.Rev) - 1; })[0];
+        var appended = ApiLearning_appendSuccessor_(ss, context.tables, row, before, context.nowIso, row.Invalidation_Reason || 'Learning-Status');
+        if (appended.experiment || appended.change) wrote = true;
+      } catch (e) { Api_log_('WARN', 'learning_status', 'ChangeLog retry failed; derived gate remains authoritative', { experimentId: String(row.Experiment_ID) }); }
+    });
+    return wrote;
+  };
+  var hasLock = false;
+  try { var lock = LockService.getScriptLock(); hasLock = !!(typeof lock.hasLock === 'function' && lock.hasLock()); } catch (e) { hasLock = false; }
+  if (hasLock) { var wroteInline = flush(); if (wroteInline) Api_bumpVersion_(); return { busy: false, wrote: wroteInline }; }
+  var out = ApiJobs_withLock_(function () { return flush(); }, API_LEARNING_BACKGROUND_LOCK_WAIT_MS);
+  if (out && out.busy) return { busy: true, wrote: false };
+  var wrote = !!out;
+  if (wrote) Api_bumpVersion_(); // a flush changes the context (new experiment rows): the next read must recompute
+  return { busy: false, wrote: wrote };
+}
+
+/** Combined read+flush for callers that need the side effects now (proposal decide already holds the lock; the flush detects that and runs inline). */
+function ApiLearning_context_(ss, nowIso) {
+  var context = ApiLearning_readContext_(ss, nowIso);
+  ApiLearning_flushPending_(ss, context);
+  return context;
+}
+
+/** Read + compute happen OUTSIDE the script lock (P2-1); the lock covers only the flush and the callback's own writes.
+ *  @param {any} ss @param {(context:any)=>any} fn @param {number=} waitMs */
 function ApiLearning_withContext_(ss, fn, waitMs) {
-  var out = ApiJobs_withLock_(function () { return fn(ApiLearning_context_(ss, new Date().toISOString())); }, waitMs);
+  var context = ApiLearning_readContext_(ss, new Date().toISOString());
+  var out = ApiJobs_withLock_(function () {
+    var flushed = ApiLearning_flushPending_(ss, context);
+    if (flushed.busy) return { busy: true };
+    return fn(context);
+  }, waitMs);
   return out && out.busy ? { busy: true } : out;
 }
 
@@ -150,10 +204,38 @@ function ApiLearning_cacheValid_(cached, context) {
   return !!expected && cachedKey === expected;
 }
 
+/** Context key cache (P2-1): keyed by the data version, which Api_bumpVersion_ invalidates on every API write — so a hit is exact,
+ *  not a TTL guess. Manual sheet edits bypass it (same exposure as the bootstrap payload cache). @returns {string} */
+function ApiLearning_keyVersion_() { return typeof Api_dataVersion_ === 'function' ? String(Api_dataVersion_()) : 'none'; }
+function ApiLearning_keyCacheGet_() {
+  try { var raw = CacheService.getScriptCache().get('learnkey:' + ApiLearning_keyVersion_()); return raw ? String(raw) : ''; } catch (e) { return ''; }
+}
+function ApiLearning_keyCachePut_(value) {
+  try { CacheService.getScriptCache().put('learnkey:' + ApiLearning_keyVersion_(), String(value), API_LEARNING_KEY_CACHE_S); } catch (e) { /* cache is best effort */ }
+}
+/** Cached {mode,key} lookup: the mode itself is re-read fresh (one small Config cell), only the expensive revision hash comes from the cache. */
+function ApiLearning_cachedKey_(mode) {
+  var raw = ApiLearning_keyCacheGet_();
+  if (!raw) return null;
+  try { var d = JSON.parse(raw); if (d && (d.mode === 'active' || d.mode === 'shadow') && d.mode === mode && d.key) return String(d.key); } catch (e) { /* recompute */ }
+  return null;
+}
+
+/** Fresh key computation + best-effort flush + cache write (shared by the key and snapshot paths). @returns {{mode:string, key:string}} */
+function ApiLearning_freshKey_(ss, nowIso) {
+  var context = ApiLearning_readContext_(ss, nowIso);
+  ApiLearning_flushPending_(ss, context);
+  var entry = { mode: context.mode, key: String(context.key || '') };
+  ApiLearning_keyCachePut_(JSON.stringify(entry));
+  return entry;
+}
+
 function ApiLearning_snapshotContext_(ss, nowIso) {
-  if (ApiLearning_mode_(ss) === 'off') return { mode: 'off', key: 'off' };
-  var context = ApiLearning_context_(ss, nowIso);
-  return { mode: context.mode, key: context.key };
+  var mode = ApiLearning_mode_(ss);
+  if (mode === 'off') return { mode: 'off', key: 'off' };
+  var cached = ApiLearning_cachedKey_(mode);
+  if (cached) return { mode: mode, key: cached };
+  return ApiLearning_freshKey_(ss, nowIso);
 }
 
 function ApiLearning_cleanSessions_(tables) {
@@ -189,29 +271,28 @@ function ApiLearning_proposalContext_(ss, ctx) {
   return ctx;
 }
 
-/** Applies only currently valid overrides. PlanCore/validatePlan still runs afterwards and always wins. */
+/** Lock-free runtime path (P2-1): the read+compute runs outside the script lock, pending successors flush best-effort (the
+ *  nightly job or the next session start retries); the applied overrides are derived from the fresh snapshot either way. */
 function ApiLearning_runtime_(ss, input, params, date) {
   if (ApiLearning_mode_(ss) === 'off') return { input: input, params: params, context: { mode: 'off', key: 'off', overrides: [] }, applied: [] };
-  var out = ApiLearning_withContext_(ss, function (context) {
-    var valid = [], muscles = ApiLearning_muscleCaps_(ss, context.params);
-    context.overrides.forEach(function (override) {
-      var change = override.change || {}, type = String(change.type || '');
-      if (type === 'duration_calibration' && Number.isFinite(Number(change.minutes)) && Math.abs(Number(change.minutes)) <= 10) valid.push(override);
-      if (type === 'volume_adjust') {
-        var check = ProposalCore.validateLearningChange({ change: change, baseline: {} }, { horizonTargets: context.tables.HorizonTargets, validMuscles: muscles.validMuscles,
-          caps: muscles.caps, params: { session_cap: context.params['session.group_cap'], week_max: context.params['corridor.ok.max'], week_min: context.params['corridor.ok.min'] } });
-        if (check.ok) valid.push({ row: override.row, change: check.change });
-      }
-      if (type === 'substitution_preference') {
-        var compatible = LearningCore.compatibility({ tables: context.tables, revisions: context.revisions, availableExerciseIds: context.availableExerciseIds }, String(change.plannedExerciseId), String(change.alternativeExerciseId), String(change.gymId || ''));
-        if (compatible.ok && String(change.planRevision) === String(context.revisions.planRevision)) valid.push(override);
-      }
-    });
-    var applied = LearningEvalCore.applyRuntimeOverrides(input, params, valid, date);
-    return { input: applied.input, params: applied.params, context: context, applied: valid };
+  var context = ApiLearning_readContext_(ss, new Date().toISOString());
+  ApiLearning_flushPending_(ss, context);
+  var valid = [], muscles = ApiLearning_muscleCaps_(ss, context.params);
+  context.overrides.forEach(function (override) {
+    var change = override.change || {}, type = String(change.type || '');
+    if (type === 'duration_calibration' && Number.isFinite(Number(change.minutes)) && Math.abs(Number(change.minutes)) <= 10) valid.push(override);
+    if (type === 'volume_adjust') {
+      var check = ProposalCore.validateLearningChange({ change: change, baseline: {} }, { horizonTargets: context.tables.HorizonTargets, validMuscles: muscles.validMuscles,
+        caps: muscles.caps, params: { session_cap: context.params['session.group_cap'], week_max: context.params['corridor.ok.max'], week_min: context.params['corridor.ok.min'] } });
+      if (check.ok) valid.push({ row: override.row, change: check.change });
+    }
+    if (type === 'substitution_preference') {
+      var compatible = LearningCore.compatibility({ tables: context.tables, revisions: context.revisions, availableExerciseIds: context.availableExerciseIds }, String(change.plannedExerciseId), String(change.alternativeExerciseId), String(change.gymId || ''));
+      if (compatible.ok && String(change.planRevision) === String(context.revisions.planRevision)) valid.push(override);
+    }
   });
-  if (out.busy) return { input: input, params: params, context: null, applied: [], busy: true };
-  return out;
+  var applied = LearningEvalCore.applyRuntimeOverrides(input, params, valid, date);
+  return { input: applied.input, params: applied.params, context: context, applied: valid };
 }
 
 function ApiLearning_planItems_(plan, exerciseMuscle) {
@@ -329,10 +410,14 @@ function ApiLearning_rememberPlan_(ss, built, params, result, previousContext, o
   }
 }
 
+/** Lock-free (P2-1): the bootstrap key no longer needs the script lock — the read is a consistent snapshot and the pending
+ *  successor flush takes its own short lock. A cached key (per data version) means zero sheet reads here. */
 function ApiLearning_cacheKey_(ss) {
-  if (ApiLearning_mode_(ss) === 'off') return 'off';
-  var out = ApiLearning_withContext_(ss, function (context) { return context.key; });
-  return out && out.busy ? 'busy-' + Date.now() + '-' + Math.random() : String(out);
+  var mode = ApiLearning_mode_(ss);
+  if (mode === 'off') return 'off';
+  var cached = ApiLearning_cachedKey_(mode);
+  if (cached) return cached;
+  return ApiLearning_freshKey_(ss, new Date().toISOString()).key;
 }
 
 function ApiLearning_enqueueReview_(ss, opId, params) {

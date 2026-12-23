@@ -27,6 +27,8 @@ const SCAN = ['server', 'schema/migrateLive.js'];
   'menuMigrateBodyDays_': 'menu callback (custom menu; public wrapper menuMigrateBodyDays is the editor/menu entry)',
   // internal helpers
   'Api_ss_': 'internal', 'Api_dataVersion_': 'internal', 'Api_bumpVersion_': 'internal',
+  'ApiLearning_keyVersion_': 'internal (P2-1: data-version key for the learning context key cache)',
+  'ApiLearning_keyCacheGet_': 'internal (P2-1: cached learning context key lookup)',
   'ApiDriveImport_folderId_': 'internal', 'ApiDriveImport_removeTrigger_': 'internal (called by ApiDriveImport_installTrigger)',
   'ApiJobs_processNext_': 'internal (worker tick body)', 'ApiJobs_todayIso_': 'internal',
   'ApiJobs_loadEvidencePack_': 'internal (D184: REPORT_DATA read for the proposal retry path; called by the env, never from the editor)',

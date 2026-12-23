@@ -54,7 +54,7 @@ function harness(mode) {
   const sheets = {};
   TABS.forEach((/** @type {any} */ tab) => { sheets[tab.tab] = fakeSheet(headerOf(tab.tab)); });
   const ss = { getSheetByName: (/** @type {string} */ name) => sheets[name] || null };
-  const state = { busy: false, locks: 0, lockCalls: 0, bumps: 0, logs: /** @type {any[]} */ ([]), failTabs: /** @type {Record<string,boolean>} */ ({}) };
+  const state = { busy: false, locks: 0, lockCalls: 0, bumps: 0, reads: 0, version: 1, logs: /** @type {any[]} */ ([]), failTabs: /** @type {Record<string,boolean>} */ ({}) };
 
   /** @param {string} tab @param {any[]} rows */
   const seed = (tab, rows) => rows.forEach((row) => sheets[tab].data.push(headerOf(tab).map((column) => row[column] === undefined ? '' : row[column])));
@@ -89,6 +89,7 @@ function harness(mode) {
     Api_sheet_: (/** @type {any} */ spreadsheet, /** @type {string} */ name) => sheets[name],
     ApiJobs_cell_: (/** @type {any} */ value) => value instanceof Date ? value.toISOString() : value === undefined || value === null ? '' : String(value),
     ApiJobs_readTable_: (/** @type {any} */ sheet, /** @type {number} */ maxRows) => {
+      state.reads++;
       const header = sheet.data[0] || [], first = Math.max(1, sheet.data.length - Math.max(maxRows - 1, 0));
       const tableRows = sheet.data.slice(first).map((/** @type {any[]} */ row) => Object.fromEntries(header.map((/** @type {string} */ column, /** @type {number} */ index) => [column, row[index] === undefined ? '' : row[index]])));
       return { header, rows: tableRows, firstRow: first + 1 };
@@ -114,7 +115,8 @@ function harness(mode) {
     ApiScreens_muscleGroups_: () => rows('MuscleGroups'),
     Api_isTrue_: (/** @type {any} */ value) => value === true || /^(true|yes|ja|1)$/i.test(String(value)),
     Api_log_: (/** @type {string} */ level, /** @type {string} */ code, /** @type {string} */ message, /** @type {any} */ details) => state.logs.push({ level, code, message, details }),
-    Api_bumpVersion_: () => { state.bumps++; },
+    Api_bumpVersion_: () => { state.bumps++; state.version++; },
+    Api_dataVersion_: () => String(state.version),
     Rules: { weekOf: (/** @type {string} */ iso) => {
       const date = new Date(Date.parse(iso.slice(0, 10) + 'T00:00:00Z'));
       date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() - 5 + 7) % 7));
@@ -125,6 +127,7 @@ function harness(mode) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_learning.gs'), 'utf8'), context, { filename: 'Api_learning.gs' });
   return {
     c: context, ss, sheets, state, seed, rows, update,
+    bump: () => { state.version++; },
     call: (/** @type {string} */ expression) => vm.runInContext(expression, context)
   };
 }
@@ -256,11 +259,36 @@ function snapshotFixture(h) {
   assert.strictEqual(h.call('ApiLearning_cacheKey_(ss)'), first);
   h.seed('Sessions', [{ Session_ID: 'S2', Date: '2026-02-28', Week_Start: '2026-02-27', Status: 'finished', Session_Min: 60, Rev: 1 }]);
   assert.notStrictEqual(h.call('ApiLearning_cacheKey_(ss)'), first);
+  // P2-1: a busy script lock no longer degrades the key — the read is lock-free, only the flush would wait
   h.state.busy = true;
-  assert.ok(String(h.call('ApiLearning_cacheKey_(ss)')).startsWith('busy-'));
+  const busyKey = h.call('ApiLearning_cacheKey_(ss)');
+  assert.ok(busyKey && busyKey !== 'off' && !String(busyKey).startsWith('busy-'), 'a busy lock still yields the real context key');
+  h.state.busy = false;
   const off = harness('off');
   assert.strictEqual(off.call('ApiLearning_cacheKey_(ss)'), 'off');
   assert.strictEqual(off.state.lockCalls, 0);
+}
+
+{
+  // P2-1: the context key is cached per data version — a hit reads nothing, a bump or a mode change invalidates it
+  const h = harness('active');
+  h.seed('LearningExperiments', [experiment(h, null, { Evaluate_Until: '2099-01-01T00:00:00.000Z' })]);
+  const cacheStore = {};
+  h.c.CacheService = { getScriptCache: () => ({ get: (/** @type {string} */ k) => (cacheStore[k] === undefined ? null : cacheStore[k]), put: (/** @type {string} */ k, /** @type {string} */ v) => { cacheStore[k] = String(v); }, remove: (/** @type {string} */ k) => { delete cacheStore[k]; } }) };
+  const key1 = h.call('ApiLearning_cacheKey_(ss)');
+  const reads1 = h.state.reads;
+  assert.strictEqual(h.call('ApiLearning_cacheKey_(ss)'), key1);
+  assert.strictEqual(h.state.reads, reads1, 'a cached key reads nothing');
+  h.seed('Sessions', [{ Session_ID: 'S2', Date: '2026-02-28', Week_Start: '2026-02-27', Status: 'finished', Session_Min: 60, Rev: 1 }]);
+  h.bump();
+  assert.notStrictEqual(h.call('ApiLearning_cacheKey_(ss)'), key1, 'a data version bump invalidates the key cache');
+  h.update('Config', 'Key', 'learning_mode', { Value: 'shadow' });
+  const shadowKey = h.call('ApiLearning_cacheKey_(ss)');
+  assert.notStrictEqual(shadowKey, key1, 'a mode change invalidates the cached key even under one data version');
+  const snap = h.call('ApiLearning_snapshotContext_(ss, "' + NOW + '")');
+  const reads2 = h.state.reads;
+  assert.strictEqual(h.call('ApiLearning_snapshotContext_(ss, "' + NOW + '")').key, snap.key);
+  assert.strictEqual(h.state.reads, reads2, 'snapshot context serves the cached key');
 }
 
 {
