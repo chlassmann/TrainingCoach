@@ -446,6 +446,15 @@ test('P11 deep link: ApiCore.deepLink whitelists tab/view/period; Index.html + d
   assert.ok(/TC_DEEP/.test(idx) && /flow\.go\(/.test(idx) && /deep: window\.TC_DEEP/.test(idx), 'Index.html opens the tab and hands the rest to TcScreens');
 });
 
+test('P1-4: the templated deep JSON.parse is guarded — malformed deep degrades to {} instead of white-screening the whole app', () => {
+  const fs2 = require('fs'), path2 = require('path');
+  const idx = fs2.readFileSync(path2.join(__dirname, '../client/Index.html'), 'utf8');
+  assert.ok(/var deep = \{\};[\s\S]{0,200}?try \{[\s\S]{0,200}?deep = JSON\.parse\(/.test(idx), 'the deep parse must start from a {} default inside try');
+  assert.ok(/deep = JSON\.parse\('<\?!= typeof deep === "undefined" \? "\{\}" : deep \?>'\) \|\| \{\};/.test(idx), 'the parse result itself is normalized to an object');
+  assert.ok(/\} catch \(eDeep\) \{\s*deep = \{\};/.test(idx), 'a parse failure resets deep to {} (bootstrap continues)');
+  assert.ok(/window\.TC_DEEP = deep && typeof deep === 'object' \? deep : \{\};/.test(idx), 'TC_DEEP is always an object');
+});
+
 test('textColumns: TYPED_COLUMNS matches tabs.json (id/enum/text -> plain text, others typed)', () => {
   for (const tab of Object.keys(ApiCore.TYPED_COLUMNS)) {
     const spec = tabs.tabs.find((/** @type {{tab:string}} */ t) => t.tab === tab);

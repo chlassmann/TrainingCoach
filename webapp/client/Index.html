@@ -302,7 +302,9 @@
     if (flow && !(o && o.active)) { var fg = flow.gate(); if (!fg.ok) return fg; } /*  gym and time are answered before the plan shows or starts */
     return { ok: true, msg: '' };
   }
-  var deep = JSON.parse('<?!= typeof deep === "undefined" ? "{}" : deep ?>'); window.TC_DEEP = deep; /*  ?tab=woche&view=tabelle&period=4w (validated server-side) */
+  var deep = {}; /* P1-4: malformed deep used to throw here unguarded and white-screen the whole app (D-link validation is server-side, but the parse must not be fatal) */
+  try { deep = JSON.parse('<?!= typeof deep === "undefined" ? "{}" : deep ?>') || {}; } catch (eDeep) { deep = {}; }
+  window.TC_DEEP = deep && typeof deep === 'object' ? deep : {}; /*  ?tab=woche&view=tabelle&period=4w (validated server-side) */
   try { /*  the flow first: it hands the other modules their hooks (tab bar, gym/time chips, validation, step changes) */
     flow = TcFlow.init({ call: call, $: $, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, notify: notify, bootstrap: function () { return lastBoot; },
       runner: function () { return window.TcRunner; }, safety: function () { return window.TcSafety; }, screens: function () { return window.TcScreens; } });
