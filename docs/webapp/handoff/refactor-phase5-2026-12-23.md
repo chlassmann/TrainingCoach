@@ -1,0 +1,25 @@
+# Phase 5 — Modellkatalog + Routing-Prefill (Handoff)
+
+Datum: 2026-12-23 · Vorgänger: `gemini-phase5-handoff-2026-12-23.md` · Plan: `docs/webapp/reviews/refactoring-plan-2026-12-22.md` (Status-Block Phase 5)
+
+## Done (lokal auf main, NICHT gepusht — Push = Produktiv-Deploy)
+- P5-1 `bfdc1e8` parseModelList-Metadaten · P5-tab `107fd22` TAB-40 ModelCatalog + CatalogCore + Jobtyp · P5-2 `152b56c` api_modelMeta, catalog_sync, Monatstrigger, Menü · P5-3 `eefcdbe` Editor-Prefill · P5-4 `acf0481` Drift nach api_saveRouting (+ Dezimalkomma-Fix).
+- Review-Folgecommit(s): siehe `git log` (frischer Kontext, ein Review über die ganze Phase, nicht pro Commit).
+
+## Decisions
+1. TAB-40 = kind S (Rev nötig für In-Place-Upsert), Spalten `Price_In/Out_per_1M` + `Currency`, `Fetched_At` (statt `*_EUR`/`Updated_At`).
+2. EUR-Preise nur mit Config `usd_eur` (nie geraten); ohne Kurs: USD-Zeilen, Drift übersprungen, Prefill nur Limits + Hinweis.
+3. `catalog_sync` flaggt nur (DataQuality `price_drift`), korrigiert nichts. LLM-Modelle-Tab (TAB-39) unberührt.
+4. Cache 6 h (CacheService-Maximum) statt 24 h; ein Cache-Eintrag pro Modell (100-KB-Limit).
+5. P5-5 ist Nutzeraktion (siehe Open) — kein Code schreibt Preise ins Live-Sheet.
+
+## Open (Nutzer, nach Deploy)
+① Menü „Modellkatalog synchronisieren (P5)" einmal laufen lassen (Config `usd_eur` vorher pflegen), ② optional `catalogSyncInstallTrigger` (Monatstrigger), ③ Drift-Befunde in DataQuality lesen und die Preise im Routing-Editor korrigieren (gpt-6.2-sol, gemini-flash-lite), ④ Zeilen AG-06-embed + Fallbacks AG-01/02/04/05 im Editor anlegen (Prefill), ⑤ Entscheid: TAB-39 löschen oder behalten; Pflege von `usd_eur` (manuell).
+
+## Next
+Phase 7 (OP_TYPES) erst nach „go". Vor dem Push: Review-Befunde erledigt, Nutzer bestätigt Push-als-Deploy.
+
+## Verified
+- `npm run check` grün (Typecheck, ESLint, alle Testdateien, check:py bekannte Skips); `node schema/test_schema.js`; minify_guard: nur 9 vorbestehende FAILs in `.sunfire/`-Reports (unverändert ohne meine Änderungen).
+- Tests: catalog_core, api_model_catalog (inkl. Prefill, Drift 10×/<20 %, Idempotenz, Save-Drift), client_routing_prefill (Fake-DOM).
+- NICHT geprüft: laufende App / echter Routing-Editor im Browser, Live-Sheet, echte Upstream-Antworten (nur Fixtures).

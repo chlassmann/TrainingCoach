@@ -114,6 +114,12 @@ Size: M. **Gate:** exactly one Config parse implementation remains (grep-verifia
 
 **Gate:** picking a model in the editor pre-fills all four fields with live data; drift test proves 10× deviation would be flagged.
 
+**Status 2026-12-23 (P5 umgesetzt, lokal auf main, noch nicht gepusht; Details: `docs/webapp/handoff/refactor-phase5-2026-12-23.md`):**
+- **P5-1 ✓** `parseModelList` behält Preis-/Limit-Metadaten. **P5-2 ✓** `api_modelMeta` (Kaskade LiteLLM → OpenRouter → Gemini-Limits, Cache pro Modell, `{ok:false}` statt Fehler). **P5-tab ✓** `ModelCatalog` (TAB-40) + `catalog_sync` (Monatstrigger, Menü, idempotent).
+- **P5-3 ✓** Routing-Editor füllt beim Modell-Wechsel Preis In/Out, Max Tokens, Timeout und zeigt „live @ Datum (Quelle: …)"; `ok:false`/offline ändert kein Feld. **P5-4 ✓** Drift-Detektor (>20 %, nur gleiche Währung) im Sync und nach `api_saveRouting`, schreibt DataQuality `price_drift` (dedupliziert, blockiert nie ein Speichern).
+- **P5-5 → Nutzeraktion** Preiskorrekturen + P4-4-Zeilen brauchen Live-Katalogwerte: erst „Modellkatalog synchronisieren (P5)", dann die Drift-Befunde im Routing-Editor korrigieren und die Zeilen AG-06-embed + Fallbacks AG-01/02/04/05 per Editor anlegen (Prefill liefert die Werte). Kein Code schreibt Preise automatisch.
+- **Abweichungen vom Plan:** TAB-40 ist kind S (mit Rev), Preisspalten währungsneutral (`Currency`), Cache 6 h (CacheService-Maximum), Drift ohne `usd_eur` übersprungen. Zusätzlich behoben: Dezimalkomma-Preise („0,4") scheiterten in `api_saveRouting`.
+
 ---
 
 ## Phase 6 (strategic, optional): full plan autonomy
