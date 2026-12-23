@@ -377,7 +377,10 @@ var ProposalCore = (function () {
       var reps = String(r.reps || '').trim();
       var repParts = reps.split('-');
       var row = {
-        Date: String(s.date), Session_Type: String(s.type), Horizon_ID: '',
+        /* P1-7: the four req:true PlanSessions columns (schema check flagged every applied day plan as schema_empty_required) */
+        Plan_Item_ID: 'DAILY_' + String(s.date).replace(/-/g, '') + '_' + String(i + 1).padStart(2, '0'), /* deterministic: date + position */
+        Horizon_ID: 'DAILY', Plan_Kind: 'daily', Status: 'planned', /* sentinel id: a daily plan has no horizon */
+        Date: String(s.date), Session_Type: String(s.type),
         Pos: i + 1, Exercise_ID: exId, Sets: sets,
         Superset_Group: safeText(r.superset_with || '', 24), Rep_Min: repParts[0] ? safeText(repParts[0], 12) : '', Rep_Max: repParts[1] ? safeText(repParts[1], 12) : (repParts[0] ? safeText(repParts[0], 12) : ''),
         Structure: 'straight', Target_RIR: safeText(r.target_rir || '', 8), Rest_s: Math.min(600, Math.max(0, Number(r.rest_s) || 0)),

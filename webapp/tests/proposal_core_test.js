@@ -267,6 +267,11 @@ test('D-plan accept: writes the session as dated PlanSessions template rows (pic
   assert.strictEqual(r.writes[0].row.Sets, 3);
   assert.strictEqual(r.writes[0].row.Rep_Min, '10');
   assert.strictEqual(r.writes[0].row.Rep_Max, '12');
+  /* P1-7: the four req:true PlanSessions columns must be filled — the schema check flagged every applied day plan */
+  assert.strictEqual(r.writes[0].row.Plan_Kind, 'daily');
+  assert.strictEqual(r.writes[0].row.Status, 'planned');
+  assert.strictEqual(r.writes[0].row.Horizon_ID, 'DAILY', 'sentinel id: a daily plan has no horizon');
+  assert.strictEqual(r.writes[0].row.Plan_Item_ID, 'DAILY_20261127_01', 'deterministic id: date + position');
   assert.strictEqual(r.changes.length, 1);
   assert.strictEqual(r.changes[0].Entity, 'plan');
   assert.strictEqual(r.next.Status, 'accepted');
