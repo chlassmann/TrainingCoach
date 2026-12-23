@@ -1610,7 +1610,7 @@ var TcRunner = (function () {
    * @param {State|null} st @param {{now:number, ui:any, pending:Record<string,boolean>, rejected:Record<string,boolean>, startInfo?:any, blocked?:string, readiness?:string, canPlan?:boolean, fuLine?:string, types?:Array<{key:string,label:string}>|null}} view @param {Deps} deps @returns {string}
    */
   function renderHtml(st, view, deps) {
-    var head = '<style>' + CSS + '</style>';
+    /* P2-5: CSS is injected once per document (ensureStyle in init), no longer re-inlined with every render */
     if (!st) {
       var si = view.startInfo || {};
       var rp = view.ui.rp || null; var rin = view.ui.form || (rp && rp.in) || null; // gym and budget come from the step before (setPlanInput); only the type override is typed here
@@ -1620,7 +1620,7 @@ var TcRunner = (function () {
       var revisionOverride = !!planOverrideWarning(rp, selected);
       var bootHint = !(selected && selected.plan) && si.learningHint ? si.learningHint : ''; // D202: only for the bootstrap plan, the shown plan carries its own hint in replanHtml
       var list = planListHtml(exs);
-      return head + '<div class="tcr"><header><div class="row"><h1>Plan</h1><span class="sp"></span><button data-act="nlopen">Anweisung</button></div></header><main><div class="card"><h2>' + (si.hasPlan ? esc(si.title || 'Heutige Einheit') : 'Kein Plan geladen') + '</h2>' +
+      return '<div class="tcr"><header><div class="row"><h1>Plan</h1><span class="sp"></span><button data-act="nlopen">Anweisung</button></div></header><main><div class="card"><h2>' + (si.hasPlan ? esc(si.title || 'Heutige Einheit') : 'Kein Plan geladen') + '</h2>' +
         (view.fuLine ? '<div class="mu" id="tcr-fu">' + esc(view.fuLine) + '</div>' : '') + '<div class="mu">' + (si.hasPlan ? esc(si.count + ' Übungen geplant') : 'Übungen kannst du im Training frei hinzufügen.') + (rin && rin.gym ? ' · ' + esc(gymLabel(rin.gym)) + (rin.bud ? ' · ' + esc(rin.bud) + ' Min' : '') : '') + '</div>' +
         (bootHint ? '<div class="mu" id="tcr-lhint">' + esc(bootHint) + '</div>' : '') +
         replanHtml(rp, view.readiness) + list +
@@ -1631,11 +1631,11 @@ var TcRunner = (function () {
         '<button class="ok" data-act="' + (revisionOverride ? 'override' : 'start') + '"' + (unseen || (rp && rp.busy) ? ' disabled' : '') + '>' + (revisionOverride ? 'Trotzdem starten' : 'Training starten') + '</button></div></main>' + sheetHtml(view.ui.sheet || '', /** @type {any} */ (null), view, deps) + '</div>'; // start view: only the nl sheet is reachable there
     }
     if (view.blocked) {
-      return head + '<div class="tcr"><header><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1></header><main><div class="card"><h2>Einheit gesperrt</h2><div class="mu" id="tcr-blk" style="color:var(--amber)">' + esc(view.blocked) +
+      return '<div class="tcr"><header><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1></header><main><div class="card"><h2>Einheit gesperrt</h2><div class="mu" id="tcr-blk" style="color:var(--amber)">' + esc(view.blocked) +
         '</div><div class="acts"><button data-act="abort">Einheit beenden</button></div></div></main>' + sheetHtml(view.ui.sheet || '', st, view, deps) + '</div>';
     }
     var done = allDone(st.exercises);
-    var h = head + '<div class="tcr"><header><div class="row"><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1><span class="sp"></span><button data-act="weekopen" aria-label="Wochenbelastung je Muskelgruppe anzeigen">Woche</button><button data-act="nlopen">Anweisung</button></div></header>' +
+    var h = '<div class="tcr"><header><div class="row"><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1><span class="sp"></span><button data-act="weekopen" aria-label="Wochenbelastung je Muskelgruppe anzeigen">Woche</button><button data-act="nlopen">Anweisung</button></div></header>' +
       (view.ui.assess && view.ui.assess.text ? '<div class="note cal" id="tcr-assess" role="status">' + esc(view.ui.assess.text) + '</div>' : '') +
       '<div class="timer" id="tcr-timer"><span class="mu">Pause</span><b id="tcr-tt"></b><span class="sp"></span><button data-act="tadd">+30 s</button><button data-act="tskip">Überspringen</button></div>' +
       '<div class="tabs">' + st.exercises.map(function (x, i) { return '<button data-act="tab" data-i="' + i + '" class="' + (i === st.cur ? 'on' : '') + (x.rows.length && x.rows.every(function (r) { return r.status === 'skipped'; }) ? ' sk' : '') + '">' + (i + 1) + ' ' + esc(x.tab) + '</button>'; }).join('') +
@@ -1655,6 +1655,14 @@ var TcRunner = (function () {
   function init(ctx) {
     if (!ctx || !ctx.root) return;
     var root = /** @type {HTMLElement} */ (ctx.root);
+    // P2-5: the runner CSS is injected once per document instead of being re-inlined into every render
+    var doc = /** @type {any} */ (root.ownerDocument || (typeof globalThis !== 'undefined' ? /** @type {any} */ (globalThis).document : null) || null);
+    if (doc && typeof doc.createElement === 'function' && !(doc.getElementById && doc.getElementById('tcr-css'))) {
+      var styleEl = doc.createElement('style');
+      styleEl.id = 'tcr-css';
+      styleEl.textContent = CSS;
+      (doc.head || doc.documentElement).appendChild(styleEl);
+    }
     var g = /** @type {any} */ (globalThis);
     /** @type {State|null} */
     var st = null;
@@ -1770,8 +1778,19 @@ var TcRunner = (function () {
       fuBusy = true;
       fuRun(fu, ctx.call, { onChange: function () { fuSave(); if (!(st && !allDone(st.exercises))) refresh(); } }).then(function () { fuBusy = false; fuSave(); });
     }
-    function save() { if (st) { try { ctx.lsSet(STATE_KEY, JSON.stringify(st)); } catch { /* storage full: queue still holds the ops */ } } }
-    function clearSaved() { try { ctx.lsSet(STATE_KEY, ''); } catch { /* ignore */ } }
+    // P2-6: keystrokes persist debounced (800 ms) — typing no longer stringifies the whole session per key. Every discrete
+    // action still saves synchronously (and flushes a pending keystroke save first); hidden tab / page hide flush immediately.
+    // The ops queue stays the durable record regardless.
+    /** @type {any} */ var saveTimer = null; var saveDirty = false;
+    function saveSoon() {
+      saveDirty = true;
+      if (saveTimer || typeof setTimeout !== 'function') return;
+      saveTimer = setTimeout(function () { saveTimer = null; saveNow(); }, 800);
+    }
+    function saveNow() { saveDirty = false; if (st) { try { ctx.lsSet(STATE_KEY, JSON.stringify(st)); } catch { /* storage full: queue still holds the ops */ } } }
+    function save() { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } saveNow(); }
+    function flushSave() { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } if (saveDirty) saveNow(); }
+    function clearSaved() { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } saveDirty = false; try { ctx.lsSet(STATE_KEY, ''); } catch { /* ignore */ } }
     /** @returns {{pending:Record<string,boolean>, rejected:Record<string,boolean>}} */
     function queueView() {
       /** @type {Record<string,boolean>} */ var pending = {};
@@ -2081,7 +2100,7 @@ var TcRunner = (function () {
       var ex = st.exercises[st.cur]; var row = ex && activeRow(ex); if (!row) return;
       var pi = Number(t.dataset.wi); row.cells[pi].weightRaw = t.value; // typing never re-renders (keeps focus); the hint updates in place
       var h = root.querySelector('#tcr-h' + pi); if (h) h.textContent = weightHint(t.value, deps());
-      save();
+      saveSoon(); // P2-6: keystrokes persist debounced, the next action or page hide flushes
     });
     root.addEventListener('change', function (/** @type {any} */ ev) { // dropdown: session type of "Andere Einheit" (start view); "Neu" checkbox of the open exercise
       var t = ev && ev.target; if (!t || !t.dataset) return;
@@ -2224,6 +2243,13 @@ var TcRunner = (function () {
     if (fuHandle && typeof fuHandle.unref === 'function') fuHandle.unref();
     var timerHandle = /** @type {any} */ (setInterval(tickTimer, 1000));
     if (timerHandle && typeof timerHandle.unref === 'function') timerHandle.unref();
+    var pageDoc = /** @type {any} */ (g.document); // P2-6: a debounced save must not die with the page
+    if (pageDoc && typeof pageDoc.addEventListener === 'function') {
+      pageDoc.addEventListener('visibilitychange', function () { if (pageDoc.hidden) flushSave(); });
+      var pageWin = /** @type {any} */ (g.window || pageDoc.defaultView || pageDoc);
+      if (pageWin !== pageDoc && typeof pageWin.addEventListener === 'function') pageWin.addEventListener('pagehide', flushSave);
+      else if (pageWin === pageDoc && typeof pageWin.addEventListener === 'function') pageWin.addEventListener('pagehide', flushSave); // test double: only the doc object exists
+    }
     /**
      * Gym and time budget from the step before the plan (and preload on app open): store them and ask the planner in the background.
      * Ignored while a session is active. `opts.replan === false` only stores. Same inputs as the last plan do not re-ask; `force` re-checks after a readiness commit.
@@ -2248,6 +2274,8 @@ var TcRunner = (function () {
 
   return {
     init: init,
+    /** Runner stylesheet, injected once per document (P2-5) — no longer inlined into every render. */
+    CSS: CSS,
     /** @type {((opts?:{gymId?:string, timeBudgetMin?:number, plan?:Plan, planOverride?:boolean, planOverrideReason?:string, planRevisionCode?:string})=>boolean)|undefined} */ start: undefined,
     GYM_RE: GYM_RE, GYM_KEY: GYM_KEY, gymLabel: gymLabel,
     /** @type {(()=>boolean)|undefined} */ isActive: undefined,

@@ -189,11 +189,11 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
   });
   await test('chunks (D120): a failing part is named by its image numbers, the other parts are still imported', async () => {
     const res = { source_app: 'X', unit_weight: 'kg', notes: [], values: [{ field: 'weight', date: '2026-11-07', value: 68.3, unit: 'kg', confidence: 0.95, raw: '' }] };
-    let jobs = 0; const status = /** @type {string[]} */ ([]);
+    let jobs = 0; const status = /** @type {string[]} */ ([]); const failJob = /** @type {Record<string,boolean>} */ ({});
     const c = TcShot.createController({ call: async (/** @type {string} */ fn, /** @type {any[]} */ ...a) => {
-      if (fn === 'api_uploadScreenshot') { jobs++; return ok({ jobId: a[0] + jobs, created: true }); }
+      if (fn === 'api_uploadScreenshot') { jobs++; const jobId = /** @type {string} */ (a[0]) + jobs; if (jobs === 2) failJob[jobId] = true; return ok({ jobId, created: true }); }
       if (fn === 'api_bodyState') return ok({ current: null });
-      return ok({ job: jobs === 2 ? { status: 'failed' } : { status: 'done', result: res } }); },
+      return ok({ job: failJob[a[0]] ? { status: 'failed' } : { status: 'done', result: res } }); },
     enqueue: () => ({ opId: 'x' }), newId: () => 'job-12345678', weekStart: WS, prevWeighIn: null, confMin: 0.8, pollMs: 0, maxPolls: 2, sleep: async () => {}, onChange: () => { status.push(c.view().state.msg); } });
     const files = Array.from({ length: 8 }, (_, i) => ({ name: 'p' + i, mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 1, h: 1 }));
     await c.submitFiles(files, 'auto');
@@ -201,6 +201,21 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
     assert.ok(/Nicht gelesen: Bilder 4–6/.test(c.view().state.msg), c.view().state.msg);
     assert.ok(status.some((m) => /Teil 2 von 3 \(Bilder 4–6\)/.test(m)), 'progress is shown');
     assert.strictEqual(c.importView().items.length, 1);
+  });
+  await test('P2-8: two chunks upload back-to-back before any job poll (parallel pipeline), parts still reported per range', async () => {
+    const res = { source_app: 'X', unit_weight: 'kg', notes: [], values: [{ field: 'weight', date: '2026-11-07', value: 68.3, unit: 'kg', confidence: 0.95, raw: '' }] };
+    const order = /** @type {string[]} */ ([]); let ids = 0;
+    const c = TcShot.createController({ call: async (/** @type {string} */ fn, /** @type {any[]} */ ...a) => {
+      order.push(fn + (fn === 'api_uploadScreenshot' ? ':' + a[1].files.length : ''));
+      if (fn === 'api_uploadScreenshot') { ids++; return ok({ jobId: 'job-p2-' + ids, created: true }); }
+      if (fn === 'api_bodyState') return ok({ current: null });
+      return ok({ job: { status: 'done', result: res } }); },
+    enqueue: () => ({ opId: 'x' }), newId: () => 'job-12345678', weekStart: WS, prevWeighIn: null, confMin: 0.8, pollMs: 0, maxPolls: 2, sleep: async () => {} });
+    const files = Array.from({ length: 6 }, (_, i) => ({ name: 'p' + i, mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 1, h: 1 })); // 2 chunks of 3
+    await c.submitFiles(files, 'auto');
+    assert.deepStrictEqual(order.slice(0, 2), ['api_uploadScreenshot:3', 'api_uploadScreenshot:3'], 'both chunks uploaded before the first poll: ' + JSON.stringify(order));
+    assert.strictEqual(c.view().state.phase, 'prefilled', 'both parts read');
+    assert.deepStrictEqual(c.importView().items.length, 1, 'duplicate values collapse into one review item');
   });
   await test('sample screenshots (D120 fixture): 14 weigh-ins/nutrition values over two weeks, the 08.11. entry error is rejected, the plausible set preselected', () => {
     const FXS = require('./body_import_fixture.js');

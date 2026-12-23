@@ -413,17 +413,22 @@ var TcShot = (function () {
     function gate() { return saveState({ dirty: st.dirty, weights: weights(), others: others(), prev: prev, confirmed: confirmed, marked: marked(), errors: hardErrors() }); }
 
     /**
-     * One upload job (<= CHUNK images): upload, poll until done. Returns the job result, or a German failure text. NOT_AVAILABLE ends the whole import (`stop`).
+     * Uploads one chunk (<= CHUNK images) without polling. Returns the jobId, or a German failure text (stop = NOT_AVAILABLE ends the whole import).
      * @param {any[]} files @param {'body'|'nutrition'|'auto'} kind
-     * @returns {Promise<{ok:true, result:any, sid:string}|{ok:false, msg:string, stop?:boolean}>}
+     * @returns {Promise<{ok:true, jobId:string}|{ok:false, msg:string, stop?:boolean}>}
      */
-    async function runChunk(files, kind) {
+    async function uploadPart(files, kind) {
       try {
         var id = d.newId();
         var sub = await d.call('api_uploadScreenshot', id, { files: files, context: { weekStart: d.weekStart, kind: kind } });
         if (!sub || !sub.ok) return unavailable(sub) ? { ok: false, msg: st.msg, stop: true } : { ok: false, msg: failText(sub && sub.err && sub.err.msg) };
-        var jobId = sub.data && sub.data.jobId ? sub.data.jobId : id;
         if (d.kickJobs) d.kickJobs(); // fire-and-forget api_processJobs: the extraction runs outside the upload call (the 5-min trigger is the safety net)
+        return { ok: true, jobId: sub.data && sub.data.jobId ? sub.data.jobId : id };
+      } catch { return { ok: false, msg: failText() }; }
+    }
+    /** Polls one job to done/failed. Same result shape the old runChunk returned. @param {string} jobId */
+    async function pollJob(jobId) {
+      try {
         for (var n = 0; n < maxPolls; n++) {
           var r = await d.call('api_getJob', jobId);
           if (!r || !r.ok) return unavailable(r) ? { ok: false, msg: st.msg, stop: true } : { ok: false, msg: failText(r && r.err && r.err.msg) };
@@ -436,27 +441,45 @@ var TcShot = (function () {
         return { ok: false, msg: TXT.slow };
       } catch { return { ok: false, msg: failText() }; }
     }
+    /** Runs f over items with a small concurrency, results in input order. @template T @param {any[]} items @param {number} limit @param {(item:any, i:number)=>Promise<T>} f @returns {Promise<any[]>} */
+    function pooled(items, limit, f) {
+      /** @type {any[]} */ var out = []; var idx = 0;
+      var workers = [];
+      for (var w = 0; w < Math.min(limit, items.length); w++) workers.push((async function () {
+        while (idx < items.length) { var my = idx++; out[my] = await f(items[my], my); }
+      })());
+      return Promise.all(workers).then(function () { return out; });
+    }
     /** @param {string=} msg @returns {string} */
     function failText(msg) { return msg ? TXT.fail + ' (' + msg + ')' : TXT.fail; }
     /** @param {number} a first image (0-based) @param {number} b last image (0-based) @returns {string} */
     function imageRange(a, b) { return a === b ? 'Bild ' + (a + 1) : 'Bilder ' + (a + 1) + '–' + (b + 1); }
 
     /**
-     * Any number of screenshots (D120): cut into jobs of <= CHUNK images (the server takes 3 per call, one 50 s model call each), run one after the other with
-     * progress, and report every part that could not be read by its image numbers. Nothing is dropped silently. Values of ALL parts go into one review.
+     * Any number of screenshots (D120): cut into jobs of <= CHUNK images (the server takes 3 per call, one 50 s model call each). P2-8: the parts are
+     * uploaded with a small concurrency and polled in parallel, so the extraction of one chunk no longer blocks the next upload; results stay per part,
+     * in part order, and every part that could not be read is reported by its image numbers. Nothing is dropped silently. Values of ALL parts go into one review.
      * @param {any[]} files [{name,mime,dataB64,w,h}] already downscaled @param {'body'|'nutrition'|'auto'} kind
      */
     async function submitFiles(files, kind) {
       st.phase = 'reading'; st.msg = TXT.reading; changed();
       var parts = [];
       for (var i = 0; i < files.length; i += CHUNK) parts.push({ a: i, b: Math.min(i + CHUNK, files.length) - 1, files: files.slice(i, i + CHUNK) });
+      var uploaded = await pooled(parts, 2, async function (part, p) {
+        if (parts.length > 1) { st.msg = 'Screenshots werden gelesen: Teil ' + (p + 1) + ' von ' + parts.length + ' (' + imageRange(part.a, part.b) + ') …'; changed(); }
+        return uploadPart(part.files, kind);
+      });
+      for (var u = 0; u < uploaded.length; u++) if (uploaded[u].stop) return; // NOT_AVAILABLE: message already shown
+      var settled = await pooled(uploaded, 3, async function (up, p) {
+        var r = up.ok ? await pollJob(up.jobId) : /** @type {any} */ ({ ok: false, msg: up.msg });
+        if (parts.length > 1 && r.ok) { st.msg = 'Screenshots gelesen: Teil ' + (p + 1) + ' von ' + parts.length + '.'; changed(); }
+        return r;
+      });
       /** @type {any[]} */ var results = []; /** @type {string[]} */ var sids = []; /** @type {string[]} */ var fails = []; var lastMsg = '';
-      for (var p = 0; p < parts.length; p++) {
-        if (parts.length > 1) { st.msg = 'Screenshots werden gelesen: Teil ' + (p + 1) + ' von ' + parts.length + ' (' + imageRange(parts[p].a, parts[p].b) + ') …'; changed(); }
-        var r = await runChunk(parts[p].files, kind);
-        if (r.ok) { results.push(r.result); if (r.sid) sids.push(r.sid); continue; }
-        if (r.stop) return; // NOT_AVAILABLE: message already shown
-        lastMsg = r.msg; fails.push(imageRange(parts[p].a, parts[p].b));
+      for (var p2 = 0; p2 < settled.length; p2++) {
+        if (settled[p2].stop) return; // NOT_AVAILABLE: message already shown
+        if (settled[p2].ok) { results.push(settled[p2].result); if (settled[p2].sid) sids.push(settled[p2].sid); continue; }
+        lastMsg = settled[p2].msg; fails.push(imageRange(parts[p2].a, parts[p2].b));
       }
       if (!results.length) { st.phase = 'error'; st.msg = parts.length === 1 ? lastMsg : 'Keiner der Screenshots konnte gelesen werden (' + fails.join(', ') + '). Bitte erneut versuchen oder manuell eintragen.'; changed(); return; }
       await prefill(results, sids, fails);

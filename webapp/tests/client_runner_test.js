@@ -488,7 +488,8 @@ test('render: escapes free text, no connectivity header, per-set dot only when u
   let html = L.renderHtml(m.st, view, m.deps);
   assert.ok(!html.includes('<img src=x'), 'unescaped'); assert.ok(html.includes('&lt;img'));
   assert.ok(!/offen|online|offline|Verbindung/i.test(html), 'D17: no connectivity header'); assert.ok(!html.includes('class="dw"'), 'no dot when saved');
-  assert.match(html, /\.ok\{[^}]*min-height:var\(--tc-btn-primary\)/); assert.match(html, /button\{[^}]*min-height:var\(--tc-btn-min\)/);
+  assert.match(TcRunner.CSS, /\.ok\{[^}]*min-height:var\(--tc-btn-primary\)/); assert.match(TcRunner.CSS, /button\{[^}]*min-height:var\(--tc-btn-min\)/);
+  assert.ok(!html.includes('<style>'), 'P2-5: the render no longer inlines the CSS (injected once per document)');
   m.st.cur = 0; tapRir(m.st, 0, 1); L.confirmRow(m.st, 0, m.deps);
   view.pending[m.ops[0].opId] = true; html = L.renderHtml(m.st, view, m.deps); assert.ok(html.includes('class="dw"'));
   view.pending = {}; view.rejected[m.ops[0].opId] = true; assert.ok(L.renderHtml(m.st, view, m.deps).includes('dot err'));
@@ -560,6 +561,22 @@ test('init glue: start() enqueues session_start, click handler logs a set, state
   TcRunner.init(Object.assign({}, ctx, { root: root2 })); assert.ok(root2.innerHTML.includes('Barbell Bench Press')); // resumed
 });
 
+test('P2-6: keystrokes persist debounced — the input event does not write, the next action or ~800 ms does', async () => {
+  const g = glue(); g.start();
+  let writes = 0; const origSet = g.ctx.lsSet; g.ctx.lsSet = (/** @type {string} */ k, /** @type {string} */ v) => { if (k === 'tc.runner.v1') writes++; origSet(k, v); };
+  const before = writes;
+  g.handlers.input({ target: { dataset: { wi: '0' }, value: '52,5' } });
+  assert.strictEqual(writes, before, 'the keystroke does not persist yet');
+  g.handlers.input({ target: { dataset: { wi: '0' }, value: '55' } });
+  assert.strictEqual(writes, before, 'a second keystroke stays on the same debounce window');
+  g.click('tab', { i: '0' });
+  assert.strictEqual(writes, before + 1, 'the next discrete action flushes the pending keystroke save');
+  g.handlers.input({ target: { dataset: { wi: '0' }, value: '57,5' } });
+  await new Promise((r) => setTimeout(r, 900));
+  assert.strictEqual(writes, before + 2, 'the debounce timer flushed');
+  const saved = JSON.parse(/** @type {string} */ (g.store.get('tc.runner.v1')));
+  assert.strictEqual(saved.exercises[0].rows[0].cells[0].weightRaw, '57,5', 'the last keystroke value survived');
+});
 
 // ---------- fix round A: glue harness ----------
 /** @param {{today?:string, gate?:any, checkText?:Function, safety?:any, boot?:any, store?:Map<string,string>, call?:Function}} [o] */
@@ -1548,7 +1565,7 @@ test('C 2.4 RIR is a -/+ stepper (0-5), no dropdown; first tap starts at the tar
 test('C 2.3/3.3 "Ziel" has its own larger style; OK, Überspringen and löschen share one row', () => {
   const g = glue({ boot: Object.assign({}, PROGBOOT, { session: SSPLAN }) }); g.start();
   assert.ok(/<div class="ziel">Ziel [^<]*<\/div>/.test(g.html()), 'superset part target uses the ziel style');
-  assert.ok(g.html().includes('.tcr .ziel{'), 'ziel style defined');
+  assert.ok(TcRunner.CSS.includes('.tcr .ziel{'), 'ziel style defined');
   assert.ok(g.html().includes('<div class="acts"><button class="ok" data-act="ok"'), 'OK inside the acts row');
   assert.ok(!/<\/button><div class="acts"><button data-act="skipset"/.test(g.html()), 'no second row');
   assert.ok(/data-act="skipset"[\s\S]*data-act="delrow"[^>]*>Runde löschen/.test(g.html()));
