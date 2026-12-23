@@ -2,6 +2,9 @@
 
 Status: contract for two parallel workstreams. Decisions from the user (10.11.2026): planner is part of P3; deterministic; replanning inputs are time, gym/equipment, readiness, shifted days; evidence research stays offline (Claude Code monthly review) and only arrives as data/rule changes; time cuts are PROPOSALS the user approves; free exercise choice waits for P4.
 
+## Terminology since Phase 6 (23.12.2026): PlanSessions = "exercise templates"
+`PlanSessions` is documented as the **exercise templates** tab (Übungsvorlagen): per session type a latest-date-wins list of exercise lines the generator uses as a skeleton. The tab name stays `PlanSessions` (no rename in `tabs.json`, `ApiPlan_readPlanInputs_` and `api_formCatalog` still read it by that name); older sections below keep the historic wording. It is optional input, not a hard dependency: when a session type has no template (`pickTemplate` -> null) `planDay` builds the day from the exercise pool (usable `Is_Anchor` exercises of the unit, else one gym-available exercise per core group; unit scope from Config `plan.lower_muscles`) and returns `source:'pool'` with warning `no_template_pool`. Only an empty pool (nothing available at the gym) still yields `PLAN_FAILED`. HorizonTargets stay an optional prior (user decision 5): with rows, sets are grown from the whole pool toward the targets.
+
 ## Facts found (do not re-derive)
 - `PlanSessions` has no alternatives column and no technique/Evidence_Note column. No schema change in P3 (user did not approve one): use `Notes`.
 - Alternatives are DERIVED: same direct muscles (`ExerciseMuscle` role=direct), present at the gym (`GymEquipment.Present`, `Gyms.Equipment_Class`, `Has_Rack`), allowed by `Preferences` Rule_Json. Offered only as proposals.

@@ -21,7 +21,7 @@ function ApiPlan_learningRememberRevision_(ss, built, params, result, context) {
 /**
  * @param {{date:string, sessionType?:string, gymId?:string, timeBudgetMin?:number, accepted?:string[], readiness?:string, gate?:object}} params
  * Response data: {ok, plan, proposals, estMin, weekAfter, validation, warnings, sessionKey?, gymId, timeBudgetMin, llmReview?, revision?}.
- * No template / unknown catalogue entries -> error PLAN_FAILED (msg = PlanCore reason), not retryable.
+ * Unknown catalogue entries / empty exercise pool -> error PLAN_FAILED (msg = PlanCore reason), not retryable. No template alone is no failure (P6-1: pool plan, source 'pool').
  * @param {{buildId:string, schemaV:number}=} clientVersion
  */
 function api_planDay(params, clientVersion) {

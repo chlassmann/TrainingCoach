@@ -24,6 +24,11 @@
  * exercise). `planDay` reads its day out of that week plan (`source:'weekplan'`); without an outlook (`input.weekPlan` = the week's
  * outlook plan [{date,type,...}], split overlaid with OutlookDays, from Api_plan.gs) it falls back to HorizonTargets (D103) or the
  * template and reports gaps no planned session can cover as `week_gap_open` instead of filling them into the current session.
+ * P6-1 template-free pool: when the unit has no template at all (pickTemplate -> null), the skeleton is built from the exercise pool
+ * (usable Is_Anchor exercises of the unit, then one gym-available exercise per still uncovered core group; unit scope via `lowerMuscles` =
+ * lower vs. non-lower body only: Pull/Push/Upper are NOT told apart without a template, targets refine that) and reported as
+ * `source:'pool'` + warning `no_template_pool`; HorizonTargets/week-plan targets still grow it from the whole pool. Only when the pool is
+ * empty (nothing available at the gym) does planDay fail. With a template nothing changes.
  * Preference rules read from `prefs` (Rule_Json): `in_superset:'dumbbell_only'`, `no_superset:true`; Calf Raise <-> Leg Press and
  * Leg Extension/Curl quirks (Gyms.Quirks 'not in superset' / 'nicht im Supersatz') are code rules from data/preferences.md.
  */
@@ -560,8 +565,10 @@ var PlanCore = (function () {
       }
     }
     var tpl = pickTemplate(input.templates || [], sessionKey);
-    if (!tpl) return fail('Keine Vorlage für den Einheitentyp ' + sessionKey);
-    var sessionType = String(tpl.rows[0].Session_Type || input.sessionType || sessionKey);
+    // P6-1: no template of this unit -> build the skeleton from the exercise pool (anchors + gym-available catalogue) instead of failing
+    var poolMode = !tpl;
+    var UNIT_LABEL = { pull: 'Pull', push: 'Push', legsa: 'Legs A', upper: 'Upper', fullbody: 'Full Body' };
+    var sessionType = String((tpl && tpl.rows[0].Session_Type) || input.sessionType || /** @type {Record<string,string>} */ (UNIT_LABEL)[sessionKey] || sessionKey);
 
     // --- internal item list ---
     /** @param {any} r template row @returns {any} */
@@ -571,7 +578,39 @@ var PlanCore = (function () {
         repMin: Number(r.Rep_Min) || null, repMax: Number(r.Rep_Max) || null, structure: r.Structure || 'straight', rir: parseRir(r.Target_RIR),
         restSec: Number(r.Rest_s) || null, note: r.Notes || '', cue: r.Cue || '', unavailable: false, unavailableWhy: '', e: e };
     }
-    var items = tpl.rows.map(itemOf);
+    /**
+     * P6-1: template-free skeleton. Unit scope from Config plan.lower_muscles (legs = lower body only, fullbody = all, every other unit = no lower body).
+     * Anchors (Is_Anchor) usable at the gym come first (id order); without anchors one exercise per core group (first usable by id).
+     * Sets/reps/rest are neutral defaults; HorizonTargets / the week plan then grow or trim the sets through fromHorizon.
+     * @returns {any[]}
+     */
+    function poolSkeleton() {
+      var unit = stRot(sessionKey);
+      /** @param {any} e @returns {boolean} */
+      function inUnit(e) {
+        if (unit === 'fullbody' || !lowerMuscles.length) return true;
+        var lowerN = e.direct.filter(function (/** @type {string} */ m) { return lowerMuscles.indexOf(m) >= 0; }).length;
+        return unit === 'legsa' ? lowerN === e.direct.length : lowerN === 0;
+      }
+      /** @param {any} e @returns {boolean} */
+      function poolUsable(e) { return e.mapped && e.direct.length > 0 && inUnit(e) && !restWhyOf(e) && availability(e, gym, gymEq).ok; }
+      var ids = Object.keys(cat).sort();
+      var pick = ids.filter(function (id) { return cat[id].anchor && poolUsable(cat[id]); }).slice(0, 4);
+      coreGroups.forEach(function (/** @type {string} */ g) { // anchors first, then one exercise per core group the anchors do not cover yet
+        if (pick.length >= 6) return;
+        var covered = pick.some(function (id) { return cat[id].direct.indexOf(g) >= 0; });
+        var cand = covered ? null : ids.filter(function (id) { return pick.indexOf(id) < 0 && cat[id].direct.indexOf(g) >= 0 && poolUsable(cat[id]); })[0];
+        if (cand) pick.push(cand);
+      });
+      if (!lowerMuscles.length) warnings.push({ code: 'pool_unit_unscoped', msg: 'Config plan.lower_muscles leer: Einheit ' + sessionKey + ' nicht auf Ober-/Unterkörper eingegrenzt' });
+      return pick.map(function (id, i) {
+        return { Pos: i + 1, Exercise_ID: id, Sets: 3, Rep_Min: 8, Rep_Max: 12, Structure: 'straight', Target_RIR: '1-2', Rest_s: 120, Superset_Group: '', Notes: '', Cue: '' };
+      });
+    }
+    var tplRows = tpl ? tpl.rows : poolSkeleton();
+    if (!tplRows.length) return fail('Keine verfügbaren Übungen für den Einheitentyp ' + sessionKey + ' (keine Vorlage, Gym-Equipment/Anker liefern keinen Pool)');
+    if (poolMode) warnings.push({ code: 'no_template_pool', msg: 'keine Vorlage für ' + sessionKey + ', Plan aus Anker-/Gym-Übungspool erzeugt' });
+    var items = tplRows.map(itemOf);
     var unknown = items.filter(function (it) { return !it.e; });
     if (unknown.length) return fail('Übung nicht im Katalog: ' + unknown.map(function (u) { return u.exerciseId; }).join(', '));
 
@@ -591,6 +630,7 @@ var PlanCore = (function () {
       items = fromHorizon(items, hzRows, reserveMap());
       source = hzUsed ? 'horizon' : 'template';
     }
+    if (poolMode && source === 'template') source = 'pool';
     if (source === 'template') warnings.push({ code: 'no_horizon', msg: 'kein Wochenplan/HorizonTargets-Eintrag für Woche ' + weekStart + ' / ' + sessionKey + ', Vorlage wird verwendet' });
 
     /**
@@ -680,6 +720,9 @@ var PlanCore = (function () {
         /** @type {any[]} */ var cands = [];
         pool.forEach(function (/** @type {any} */ r) { var e = cat[String(r.Exercise_ID)]; if (!inList.has(e.id) && e.direct.indexOf(m) >= 0 && usable(e)) cands.push({ e: e, row: r }); });
         Object.keys(cat).forEach(function (id) { var e = cat[id]; if (e.anchor && !inList.has(id) && e.direct.indexOf(m) >= 0 && usable(e) && !cands.some(function (c) { return c.e.id === id; })) cands.push({ e: e, row: null }); });
+        if (poolMode) { // P6-1: no template pool -> the whole catalogue usable at this gym is the pool
+          Object.keys(cat).sort().forEach(function (id) { var e = cat[id]; if (!inList.has(id) && e.direct.indexOf(m) >= 0 && usable(e) && !restWhyOf(e) && !cands.some(function (c) { return c.e.id === id; })) cands.push({ e: e, row: null }); });
+        }
         cands.sort(function (a, b) { return (a.e.anchor ? 0 : 1) - (b.e.anchor ? 0 : 1); });
         if (!cands.length) return false;
         var c = cands[0], n = Math.min(3, Math.ceil(gap));

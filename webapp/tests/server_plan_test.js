@@ -207,8 +207,8 @@ test('shifted day: sessionType absent -> next not yet logged session of Pull, Pu
   assert.strictEqual(pick(['Pull', 'Push']).plan.sessionType, 'Legs A');
   assert.strictEqual(pick(['Push']).plan.sessionType, 'Pull', 'Pull missing -> Pull first');
   const none = pick(['Pull', 'Push', 'Legs A']);
-  assert.strictEqual(none.ok, false, 'no Upper template: fails loudly');
-  assert.ok(none.err && /upper/i.test(none.err));
+  assert.strictEqual(none.ok, true, 'P6-1: no Upper template -> built from the exercise pool, no hard fail');
+  assert.strictEqual(none.source, 'pool');
 });
 
 // ---- superset rules ----
@@ -386,8 +386,8 @@ test('guard: lower-body muscle list is sheet-only (Config plan.lower_muscles) - 
   assert.strictEqual(b.plan.exercises[0].region, 'upper', 'Quads not in input.lowerMuscles -> upper');
 });
 
-test('missing template fails loudly', () => {
-  const r = PlanCore.planDay(input({ sessionType: 'Upper' }), params);
+test('empty pool (no template, no catalogue) fails loudly', () => {
+  const r = PlanCore.planDay(input({ sessionType: 'Upper', exercises: [], exerciseMuscle: [] }), params);
   assert.strictEqual(r.ok, false);
   assert.ok(r.err);
 });
@@ -1127,6 +1127,78 @@ test('D179+ planWeek: unknown Scope_Value in a rest rule produces rest_unknown_g
   const wp = PlanCore.planWeek({ ...input({ date: '2026-11-10', gymId: 'GYM_elz', templates: D179_TEMPLATES_UPPER, weekRows: [], horizon: undefined, prefs: badPrefs, muscleGroups: MUSCLE_GROUPS }), weekPlan }, params);
   assert.ok(wp.ok, String(wp.err));
   assert.ok(wp.warnings.some((w) => w.code === 'rest_unknown_group' && /NichtVorhanden/.test(w.msg)), 'rest_unknown_group warning: ' + JSON.stringify(wp.warnings));
+});
+
+// ---- P6-1: template-free exercise pool (pickTemplate -> null no longer PLAN_FAILED) ----
+const ANCHOR_IDS = ['EX_back_squat', 'EX_bench_press', 'EX_lat_pulldown'];
+const anchorExercises = exercises.map((e) => ({ ...e, Is_Anchor: ANCHOR_IDS.includes(e.Exercise_ID) }));
+/** @param {Record<string, any>} over */
+function poolInput(over) { return input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: [], exercises: anchorExercises, ...over }); }
+const lowerOf = (/** @type {string} */ id) => direct(id).split('|').every((m) => LOWER_SHEET.includes(m));
+
+test('P6-1 no template + equipment available: plan is built from the pool (source pool, warning, no err)', () => {
+  const r = PlanCore.planDay(poolInput({}), params);
+  assert.strictEqual(r.ok, true, String(r.err));
+  assert.strictEqual(r.source, 'pool');
+  assert.ok(r.warnings.some((w) => w.code === 'no_template_pool'), JSON.stringify(r.warnings));
+  const items = flat(r.plan);
+  assert.ok(items.length >= 2, 'several exercises');
+  for (const it of items) assert.ok(availableAt(it.exerciseId, 'GYM_elz'), it.exerciseId + ' available');
+  for (const it of items) assert.ok(!lowerOf(it.exerciseId), 'Pull unit has no lower-body exercise: ' + it.exerciseId);
+  assert.ok(items.every((it) => it.sets >= 1));
+  assert.deepStrictEqual(PlanCore.planDay(poolInput({}), params).plan, r.plan, 'deterministic');
+});
+test('P6-1 no template: anchors (Is_Anchor) of the unit are honored and come first', () => {
+  const r = PlanCore.planDay(poolInput({}), params);
+  const ids = flat(r.plan).map((f) => f.exerciseId);
+  assert.ok(ids.includes('EX_lat_pulldown'), 'upper-body anchor of the Pull unit is in the plan');
+  assert.deepStrictEqual(ids.slice(0, 2), ['EX_bench_press', 'EX_lat_pulldown'], 'upper-body anchors first, sorted by id');
+  assert.ok(!ids.includes('EX_back_squat'), 'lower anchor stays out of an upper unit');
+  const legs = PlanCore.planDay(poolInput({ sessionType: 'Legs A' }), params);
+  assert.strictEqual(legs.ok, true, String(legs.err));
+  const lids = flat(legs.plan).map((f) => f.exerciseId);
+  assert.ok(lids.includes('EX_back_squat'), 'lower anchor in the Legs unit');
+  assert.ok(lids.every(lowerOf), 'Legs unit is lower body only: ' + lids.join(','));
+});
+test('P6-1 no template, no anchors: one exercise per core group of the unit from the gym pool', () => {
+  const r = PlanCore.planDay(poolInput({ exercises }), params);
+  assert.strictEqual(r.ok, true, String(r.err));
+  const muscles = new Set(flat(r.plan).flatMap((f) => direct(f.exerciseId).split('|')));
+  for (const g of ['Back', 'Biceps', 'Rear Delts']) assert.ok(muscles.has(g), g + ' covered');
+});
+test('P6-1 no template + no usable equipment: still a clean error, never a crash', () => {
+  const none = ['Lat Pulldown', 'Seated Row', 'Biceps Curl', 'Face Pull', 'Triceps Pushdown', 'Cable Fly', 'Bench Press', 'Lateral Raise DB', 'Lateral Raise Cable']
+    .map((g) => ({ Gym_ID: 'GYM_elz', Generic_Name: g, Present: 'no' }));
+  const r = PlanCore.planDay(poolInput({ gymEquipment: [...gymEquipment, ...none, { Gym_ID: 'GYM_elz', Generic_Name: 'cable', Present: 'no' }, { Gym_ID: 'GYM_elz', Generic_Name: 'dumbbell', Present: 'no' }, { Gym_ID: 'GYM_elz', Generic_Name: 'barbell', Present: 'no' }, { Gym_ID: 'GYM_elz', Generic_Name: 'machine', Present: 'no' }] }), params);
+  assert.strictEqual(r.ok, false);
+  assert.ok(r.err && /Übung|Gerät|verfügbar/i.test(r.err), String(r.err));
+});
+test('P6-1 no template + unavailable anchor is skipped (never planned as unavailable)', () => {
+  const r = PlanCore.planDay(poolInput({ gymEquipment: [{ Gym_ID: 'GYM_elz', Generic_Name: 'EX_lat_pulldown', Present: 'no' }] }), params);
+  assert.strictEqual(r.ok, true, String(r.err));
+  assert.ok(!flat(r.plan).some((f) => f.exerciseId === 'EX_lat_pulldown'));
+});
+test('P6-1 no template + HorizonTargets prior: sets are grown from the whole pool toward the targets', () => {
+  const horizon = [{ Week_Start: '2026-11-06', Session_Type: 'Pull', Muscle: 'Biceps', Target_Sets: 6 }, { Week_Start: '2026-11-06', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: 6 }];
+  const r = PlanCore.planDay(poolInput({ horizon, timeBudgetMin: 90 }), params);
+  assert.ok(r.plan, String(r.err));
+  assert.strictEqual(r.source, 'horizon');
+  const sets = (/** @type {string} */ m) => flat(r.plan).filter((f) => direct(f.exerciseId).split('|').includes(m)).reduce((a, f) => a + f.sets, 0);
+  assert.ok(sets('Biceps') >= 3 && sets('Back') >= 5 && flat(r.plan).some((f) => f.exerciseId === 'EX_biceps_curl'), 'Biceps ' + sets('Biceps') + ' Back ' + sets('Back'));
+});
+test('P6-1 review: one anchor does not suppress the per-group fill; empty lowerMuscles warns; display name for the unit', () => {
+  const one = exercises.map((e) => ({ ...e, Is_Anchor: e.Exercise_ID === 'EX_lat_pulldown' }));
+  const r = PlanCore.planDay(poolInput({ exercises: one, sessionType: undefined, weekRows: [] }), params);
+  assert.strictEqual(r.ok, true, String(r.err));
+  assert.ok(flat(r.plan).length >= 3, 'anchor + uncovered core groups');
+  assert.strictEqual(r.plan.sessionType, 'Pull', 'display label, not the internal key');
+  const open = PlanCore.planDay(poolInput({ lowerMuscles: [] }), params);
+  assert.ok(open.ok && open.warnings.some((w) => w.code === 'pool_unit_unscoped'));
+});
+test('P6-1 with a template the pool is not used (behavior unchanged)', () => {
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', exercises: anchorExercises }), params);
+  assert.ok(r.plan && r.source === 'template' && !r.warnings.some((w) => w.code === 'no_template_pool'));
+  assert.deepStrictEqual(flat(r.plan).map((f) => f.exerciseId).sort(), ['EX_biceps_curl', 'EX_face_pull', 'EX_lat_pulldown', 'EX_seated_row']);
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
