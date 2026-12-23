@@ -568,7 +568,15 @@ var PlanCore = (function () {
     // P6-1: no template of this unit -> build the skeleton from the exercise pool (anchors + gym-available catalogue) instead of failing
     var poolMode = !tpl;
     var UNIT_LABEL = { pull: 'Pull', push: 'Push', legsa: 'Legs A', upper: 'Upper', fullbody: 'Full Body' };
-    var sessionType = String((tpl && tpl.rows[0].Session_Type) || input.sessionType || /** @type {Record<string,string>} */ (UNIT_LABEL)[sessionKey] || sessionKey);
+    var sessionType = String((tpl && tpl.rows[0].Session_Type) || input.sessionType || /** @type {Record<string,string>} */ (UNIT_LABEL)[stRot(sessionKey)] || sessionKey);
+    if (poolMode && ROTATION.indexOf(stRot(sessionKey)) < 0) return fail('Keine Vorlage und kein bekannter Einheitentyp: ' + sessionKey);
+    /** P6-1: lower vs non-lower scope of a unit (fullbody / unknown lowerMuscles = no scope). @param {any} e @returns {boolean} */
+    function unitFits(e) {
+      var unit = stRot(sessionKey);
+      if (unit === 'fullbody' || !lowerMuscles.length) return true;
+      var lowerN = e.direct.filter(function (/** @type {string} */ m) { return lowerMuscles.indexOf(m) >= 0; }).length;
+      return unit === 'legsa' ? lowerN === e.direct.length : lowerN === 0;
+    }
 
     // --- internal item list ---
     /** @param {any} r template row @returns {any} */
@@ -585,15 +593,8 @@ var PlanCore = (function () {
      * @returns {any[]}
      */
     function poolSkeleton() {
-      var unit = stRot(sessionKey);
       /** @param {any} e @returns {boolean} */
-      function inUnit(e) {
-        if (unit === 'fullbody' || !lowerMuscles.length) return true;
-        var lowerN = e.direct.filter(function (/** @type {string} */ m) { return lowerMuscles.indexOf(m) >= 0; }).length;
-        return unit === 'legsa' ? lowerN === e.direct.length : lowerN === 0;
-      }
-      /** @param {any} e @returns {boolean} */
-      function poolUsable(e) { return e.mapped && e.direct.length > 0 && inUnit(e) && !restWhyOf(e) && availability(e, gym, gymEq).ok; }
+      function poolUsable(e) { return e.mapped && e.direct.length > 0 && unitFits(e) && !restWhyOf(e) && availability(e, gym, gymEq).ok; }
       var ids = Object.keys(cat).sort();
       var pick = ids.filter(function (id) { return cat[id].anchor && poolUsable(cat[id]); }).slice(0, 4);
       coreGroups.forEach(function (/** @type {string} */ g) { // anchors first, then one exercise per core group the anchors do not cover yet
@@ -719,9 +720,9 @@ var PlanCore = (function () {
         var inList = new Set(list.map(function (it) { return it.exerciseId; }));
         /** @type {any[]} */ var cands = [];
         pool.forEach(function (/** @type {any} */ r) { var e = cat[String(r.Exercise_ID)]; if (!inList.has(e.id) && e.direct.indexOf(m) >= 0 && usable(e)) cands.push({ e: e, row: r }); });
-        Object.keys(cat).forEach(function (id) { var e = cat[id]; if (e.anchor && !inList.has(id) && e.direct.indexOf(m) >= 0 && usable(e) && !cands.some(function (c) { return c.e.id === id; })) cands.push({ e: e, row: null }); });
+        Object.keys(cat).forEach(function (id) { var e = cat[id]; if (e.anchor && !inList.has(id) && e.direct.indexOf(m) >= 0 && usable(e) && (!poolMode || (unitFits(e) && !restWhyOf(e))) && !cands.some(function (c) { return c.e.id === id; })) cands.push({ e: e, row: null }); });
         if (poolMode) { // P6-1: no template pool -> the whole catalogue usable at this gym is the pool
-          Object.keys(cat).sort().forEach(function (id) { var e = cat[id]; if (!inList.has(id) && e.direct.indexOf(m) >= 0 && usable(e) && !restWhyOf(e) && !cands.some(function (c) { return c.e.id === id; })) cands.push({ e: e, row: null }); });
+          Object.keys(cat).sort().forEach(function (id) { var e = cat[id]; if (!inList.has(id) && e.direct.indexOf(m) >= 0 && usable(e) && unitFits(e) && !restWhyOf(e) && !cands.some(function (c) { return c.e.id === id; })) cands.push({ e: e, row: null }); });
         }
         cands.sort(function (a, b) { return (a.e.anchor ? 0 : 1) - (b.e.anchor ? 0 : 1); });
         if (!cands.length) return false;

@@ -1195,6 +1195,20 @@ test('P6-1 review: one anchor does not suppress the per-group fill; empty lowerM
   const open = PlanCore.planDay(poolInput({ lowerMuscles: [] }), params);
   assert.ok(open.ok && open.warnings.some((w) => w.code === 'pool_unit_unscoped'));
 });
+test('P6-1 code review: unknown unit type fails; out-of-unit target adds no lower exercise to Pull; rest-blocked anchor never comes back via grow', () => {
+  const cardio = PlanCore.planDay(poolInput({ sessionType: 'Cardio' }), params);
+  assert.strictEqual(cardio.ok, false); assert.ok(/Cardio|cardio/.test(String(cardio.err)));
+  const stale = [{ Week_Start: '2026-11-06', Session_Type: 'Pull', Muscle: 'Quads', Target_Sets: 6 }];
+  const r = PlanCore.planDay(poolInput({ horizon: stale, timeBudgetMin: 90 }), params);
+  assert.ok(r.plan, String(r.err));
+  assert.ok(!flat(r.plan).some((f) => lowerOf(f.exerciseId)), 'no lower-body exercise in a Pull pool plan');
+  const restPrefs = [...prefs, { Rule_ID: 'PR_rest', Priority: 'hard', Scope_Type: 'muscle', Scope_Value: 'Back', Rule_Type: 'rest_min_hours', Rule_Json: '{"rest_h":48}', Text_DE: 'x', Active: 'TRUE' }];
+  const recentRows = [{ Date: '2026-11-09', Exercise_ID: 'EX_seated_row' }];
+  const bh = [{ Week_Start: '2026-11-06', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: 6 }];
+  const rb = PlanCore.planDay(poolInput({ prefs: restPrefs, recentRows, horizon: bh, timeBudgetMin: 90 }), params);
+  assert.ok(rb.plan, String(rb.err));
+  assert.ok(!rb.plan.exercises.some((/** @type {any} */ e) => e.unavailable), 'no rest-blocked exercise sneaks back in');
+});
 test('P6-1 with a template the pool is not used (behavior unchanged)', () => {
   const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', exercises: anchorExercises }), params);
   assert.ok(r.plan && r.source === 'template' && !r.warnings.some((w) => w.code === 'no_template_pool'));
