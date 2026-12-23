@@ -398,20 +398,40 @@ var LlmCore = (function () {
 
   /**
    * Parse a provider model-list response. LiteLLM/OpenAI-compatible: {data:[{id, owned_by}]}; Gemini: {models:[{name:'models/x', ...}]}.
-   * Pure; never returns anything but id/ownedBy — no keys, no raw body. @param {string} provider @param {string} body @returns {{ok:boolean, models:Array<{id:string, ownedBy:string}>}}
+   * P5-1: also LiteLLM /model/info ({data:[{model_name, model_info:{input_cost_per_token, ...}}]}) and OpenRouter ({data:[{id, context_length, pricing:{prompt, completion}, top_provider}]}).
+   * Pure; never returns keys or the raw body. Metadata keys (priceIn1M/priceOut1M USD per 1M tokens, context, maxCompletion) appear ONLY when the provider states a positive finite value —
+   * absent/0/negative/non-numeric = unknown, never guessed (Gemini lists limits but no prices). @param {string} provider @param {string} body
+   * @returns {{ok:boolean, models:Array<{id:string, ownedBy:string, priceIn1M?:number, priceOut1M?:number, context?:number, maxCompletion?:number}>}}
    */
   function parseModelList(provider, body) {
     var j;
     try { j = JSON.parse(body); } catch { return { ok: false, models: [] }; }
+    if (!j || typeof j !== 'object') return { ok: false, models: [] };
     var arr = Array.isArray(j) ? j : (Array.isArray(j.data) ? j.data : (Array.isArray(j.models) ? j.models : null));
     if (!arr) return { ok: false, models: [] };
+    /** @type {(v:any) => number|undefined} */
+    var pos = function (v) { var n = (v === '' || v === null || v === undefined || typeof v === 'boolean') ? NaN : Number(v); return isFinite(n) && n > 0 ? n : undefined; };
+    /** USD per token -> USD per 1M tokens, 6 decimals (kills 0.0000025*1e6 float noise). @type {(v:any) => number|undefined} */
+    var per1M = function (v) { var n = pos(v); return n === undefined ? undefined : Math.round(n * 1e6 * 1e6) / 1e6; };
     /** @type {Record<string, boolean>} */ var seen = {};
-    /** @type {Array<{id:string, ownedBy:string}>} */ var out = [];
+    /** @type {Array<{id:string, ownedBy:string, priceIn1M?:number, priceOut1M?:number, context?:number, maxCompletion?:number}>} */ var out = [];
     arr.forEach(function (/** @type {any} */ m) {
-      var id = String((m && (m.id || m.name)) || '').replace(/^models\//, '').trim();
+      var id = String((m && (m.id || m.name || m.model_name)) || '').replace(/^models\//, '').trim();
       if (!id || seen[id]) return;
       seen[id] = true;
-      out.push({ id: id.slice(0, 128), ownedBy: String((m && (m.owned_by || m.owner || '')) || '').slice(0, 64) });
+      /** @type {{id:string, ownedBy:string, priceIn1M?:number, priceOut1M?:number, context?:number, maxCompletion?:number}} */
+      var e = { id: id.slice(0, 128), ownedBy: String((m && (m.owned_by || m.owner || '')) || '').slice(0, 64) };
+      var mi = (m && m.model_info && typeof m.model_info === 'object') ? m.model_info : m; // LiteLLM nests the numbers
+      var pr = (m && m.pricing && typeof m.pricing === 'object') ? m.pricing : null;        // OpenRouter: strings, USD per token
+      var tp = (m && m.top_provider && typeof m.top_provider === 'object') ? m.top_provider : null;
+      var pIn = per1M(pr ? pr.prompt : mi.input_cost_per_token), pOut = per1M(pr ? pr.completion : mi.output_cost_per_token);
+      var ctx = pos(m && m.context_length) || pos(tp && tp.context_length) || pos(mi.max_input_tokens) || pos(m && m.inputTokenLimit);
+      var mc = pos(tp && tp.max_completion_tokens) || pos(mi.max_output_tokens) || pos(m && m.outputTokenLimit) || pos(mi.max_tokens);
+      if (pIn !== undefined) e.priceIn1M = pIn;
+      if (pOut !== undefined) e.priceOut1M = pOut;
+      if (ctx !== undefined) e.context = Math.floor(ctx);
+      if (mc !== undefined) e.maxCompletion = Math.floor(mc);
+      out.push(e);
     });
     return { ok: true, models: out.slice(0, 200) };
   }

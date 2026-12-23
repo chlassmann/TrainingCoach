@@ -1,0 +1,8 @@
+{
+ "data": [
+  {"id": "openai/gpt-6.2-sol", "name": "OpenAI: GPT-6.2 Sol", "context_length": 400000, "pricing": {"prompt": "0.0000007", "completion": "0.000006", "request": "0", "image": "0"}, "top_provider": {"context_length": 400000, "max_completion_tokens": 64000, "is_moderated": true}},
+  {"id": "google/gemini-flash-lite", "name": "Google: Gemini Flash Lite", "context_length": 1048576, "pricing": {"prompt": "0.00000003", "completion": "0.0000003"}, "top_provider": {"context_length": 1048576, "max_completion_tokens": 65536}},
+  {"id": "openrouter/auto", "name": "Auto Router", "context_length": 2000000, "pricing": {"prompt": "-1", "completion": "-1"}, "top_provider": {"context_length": null, "max_completion_tokens": null}},
+  {"id": "meta/free-model:free", "name": "Free", "context_length": 32768, "pricing": {"prompt": "0", "completion": "0"}, "top_provider": {"max_completion_tokens": null}}
+ ]
+}

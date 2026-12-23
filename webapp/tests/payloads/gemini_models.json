@@ -1,0 +1,6 @@
+{
+ "models": [
+  {"name": "models/gemini-flash-lite", "displayName": "Gemini Flash Lite", "inputTokenLimit": 1048576, "outputTokenLimit": 65536, "supportedGenerationMethods": ["generateContent"]},
+  {"name": "models/text-embedding-x", "displayName": "Embedding X", "inputTokenLimit": 2048, "outputTokenLimit": 1, "supportedGenerationMethods": ["embedContent"]}
+ ]
+}

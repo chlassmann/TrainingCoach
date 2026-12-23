@@ -635,6 +635,40 @@ test('parseModelList: LiteLLM data[] dedupes, Gemini models[] strips prefix, jun
   assert.deepStrictEqual(gem.models, [{ id: 'gemini-2.5-pro', ownedBy: '' }]);
   assert.strictEqual(L.parseModelList('x', 'not json').ok, false);
   assert.strictEqual(L.parseModelList('x', '{"other":1}').ok, false);
+  assert.strictEqual(L.parseModelList('x', 'null').ok, false);
+});
+
+/** @param {string} name */ function payload(name) { return fs.readFileSync(path.join(__dirname, 'payloads', name), 'utf8'); }
+/** @param {any} r @param {string} id */ function pick(r, id) { return r.models.find(function (/** @type {any} */ m) { return m.id === id; }); }
+
+test('P5-1 parseModelList: LiteLLM /model/info yields USD per 1M, limits; null/0 prices stay absent; first duplicate wins', function () {
+  const L = require('../server/llm_core.js');
+  const r = L.parseModelList('litellm', payload('litellm_model_info.json'));
+  assert.strictEqual(r.ok, true);
+  assert.deepStrictEqual(pick(r, 'gpt-6.2-sol'), { id: 'gpt-6.2-sol', ownedBy: '', priceIn1M: 0.7, priceOut1M: 6, context: 400000, maxCompletion: 64000 });
+  assert.deepStrictEqual(pick(r, 'gemini-flash-lite'), { id: 'gemini-flash-lite', ownedBy: '', priceIn1M: 0.03, priceOut1M: 0.3, context: 1048576, maxCompletion: 65536 });
+  assert.deepStrictEqual(pick(r, 'claude-haiku-5-5'), { id: 'claude-haiku-5-5', ownedBy: '', priceIn1M: 1, priceOut1M: 5, maxCompletion: 32000 });
+  assert.deepStrictEqual(pick(r, 'text-embed-x'), { id: 'text-embed-x', ownedBy: '', priceIn1M: 0.02, context: 8191 }); /* output 0 = unknown, not free */
+  assert.deepStrictEqual(pick(r, 'mystery-model'), { id: 'mystery-model', ownedBy: '' });
+  assert.strictEqual(r.models.filter(function (/** @type {any} */ m) { return m.id === 'gpt-6.2-sol'; }).length, 1);
+});
+
+test('P5-1 parseModelList: OpenRouter string prices, dynamic -1 and 0 are not prices, max_completion from top_provider', function () {
+  const L = require('../server/llm_core.js');
+  const r = L.parseModelList('openrouter', payload('openrouter_models.json'));
+  assert.strictEqual(r.ok, true);
+  assert.deepStrictEqual(pick(r, 'openai/gpt-6.2-sol'), { id: 'openai/gpt-6.2-sol', ownedBy: '', priceIn1M: 0.7, priceOut1M: 6, context: 400000, maxCompletion: 64000 });
+  assert.deepStrictEqual(pick(r, 'google/gemini-flash-lite'), { id: 'google/gemini-flash-lite', ownedBy: '', priceIn1M: 0.03, priceOut1M: 0.3, context: 1048576, maxCompletion: 65536 });
+  assert.deepStrictEqual(pick(r, 'openrouter/auto'), { id: 'openrouter/auto', ownedBy: '', context: 2000000 });
+  assert.deepStrictEqual(pick(r, 'meta/free-model:free'), { id: 'meta/free-model:free', ownedBy: '', context: 32768 });
+});
+
+test('P5-1 parseModelList: Gemini gives limits only - never a price', function () {
+  const L = require('../server/llm_core.js');
+  const r = L.parseModelList('gemini', payload('gemini_models.json'));
+  assert.strictEqual(r.ok, true);
+  assert.deepStrictEqual(pick(r, 'gemini-flash-lite'), { id: 'gemini-flash-lite', ownedBy: '', context: 1048576, maxCompletion: 65536 });
+  r.models.forEach(function (/** @type {any} */ m) { assert.ok(!('priceIn1M' in m) && !('priceOut1M' in m), m.id + ' must carry no price'); });
 });
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
