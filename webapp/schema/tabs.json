@@ -1256,7 +1256,8 @@
       "post_review",
       "session_assess",
       "learning_review",
-      "health_sync"
+      "health_sync",
+      "catalog_sync"
      ]
     },
     {
@@ -2032,6 +2033,7 @@
       "schema_enum_violation",
       "schema_empty_required",
       "schema_orphan_tab",
+      "price_drift",
       "other"
      ]
     },
@@ -2672,6 +2674,68 @@
    "key": "-",
    "columns": [],
    "note": "Manual German view/notes tab, no code reads or writes it. Source of truth for models/prices is ModelRouting (TAB-22); Phase 5 (model catalog) will replace this view. Documented here so the schema check does not flag it as an orphan (P4)."
+  },
+  {
+   "id": "TAB-40",
+   "tab": "ModelCatalog",
+   "kind": "S",
+   "key": "Provider+Model",
+   "columns": [
+    {
+     "name": "Model",
+     "type": "text",
+     "req": true
+    },
+    {
+     "name": "Provider",
+     "type": "text",
+     "req": true
+    },
+    {
+     "name": "Context_Length",
+     "type": "int",
+     "req": false
+    },
+    {
+     "name": "Max_Completion_Tokens",
+     "type": "int",
+     "req": false
+    },
+    {
+     "name": "Price_In_per_1M",
+     "type": "num",
+     "req": false
+    },
+    {
+     "name": "Price_Out_per_1M",
+     "type": "num",
+     "req": false
+    },
+    {
+     "name": "Currency",
+     "type": "enum",
+     "req": false,
+     "enum": [
+      "EUR",
+      "USD"
+     ]
+    },
+    {
+     "name": "Source",
+     "type": "text",
+     "req": false
+    },
+    {
+     "name": "Fetched_At",
+     "type": "ts",
+     "req": true
+    },
+    {
+     "name": "Rev",
+     "type": "int",
+     "req": true
+    }
+   ]
   }
  ]
 }

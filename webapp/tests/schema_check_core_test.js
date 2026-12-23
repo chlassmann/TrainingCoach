@@ -22,7 +22,7 @@ function conformingSheet() {
   return { tabNames, tabs };
 }
 
-test('self-consistency: a sheet built from tabs.json produces zero findings (all 36 tabs)', () => {
+test('self-consistency: a sheet built from tabs.json produces zero findings (all 37 tabs)', () => {
   const res = SchemaCheckCore.checkSchema(tabsJson.tabs, conformingSheet());
   assert.deepStrictEqual(res.findings, [], JSON.stringify(res.findings.slice(0, 3)));
   assert.strictEqual(res.total, 0);

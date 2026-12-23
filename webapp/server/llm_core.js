@@ -400,10 +400,10 @@ var LlmCore = (function () {
    * Parse a provider model-list response. LiteLLM/OpenAI-compatible: {data:[{id, owned_by}]}; Gemini: {models:[{name:'models/x', ...}]}.
    * P5-1: also LiteLLM /model/info ({data:[{model_name, model_info:{input_cost_per_token, ...}}]}) and OpenRouter ({data:[{id, context_length, pricing:{prompt, completion}, top_provider}]}).
    * Pure; never returns keys or the raw body. Metadata keys (priceIn1M/priceOut1M USD per 1M tokens, context, maxCompletion) appear ONLY when the provider states a positive finite value —
-   * absent/0/negative/non-numeric = unknown, never guessed (Gemini lists limits but no prices). @param {string} provider @param {string} body
+   * absent/0/negative/non-numeric = unknown, never guessed (Gemini lists limits but no prices). @param {string} provider @param {string} body @param {{max?:number}} [opts] max models kept (default 200 = editor dropdown; the catalog sync passes a large cap so OpenRouter's 300+ list is not cut)
    * @returns {{ok:boolean, models:Array<{id:string, ownedBy:string, priceIn1M?:number, priceOut1M?:number, context?:number, maxCompletion?:number}>}}
    */
-  function parseModelList(provider, body) {
+  function parseModelList(provider, body, opts) {
     var j;
     try { j = JSON.parse(body); } catch { return { ok: false, models: [] }; }
     if (!j || typeof j !== 'object') return { ok: false, models: [] };
@@ -433,7 +433,7 @@ var LlmCore = (function () {
       if (mc !== undefined) e.maxCompletion = Math.floor(mc);
       out.push(e);
     });
-    return { ok: true, models: out.slice(0, 200) };
+    return { ok: true, models: out.slice(0, (opts && opts.max) || 200) };
   }
 
   return { PROVIDERS: true, validate: validate, routesFor: routesFor, invalidPriceAliases: invalidPriceAliases, cost: cost, budgetState: budgetState, classify: classify, call: call, monthSpend: monthSpend, parseJson: parseJson, parseModelList: parseModelList, DEFAULTS: { syncTotalMs: SYNC_TOTAL_MS, jobTotalMs: JOB_TOTAL_MS, maxTries: MAX_TRIES } }; /* P3-2: the adapter's inert fallbacks (ApiLlm_config_) */
