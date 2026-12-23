@@ -117,6 +117,16 @@ async function pick(root, /** @type {string} */ alias) {
     assert.ok(/usd_eur/.test(findAll(m.root, (e) => e.attrs['data-meta'] === 'note')[0].text));
   });
 
+  await test('a Max Tokens value the user typed after a prefill becomes the new task default for the next pick (review: taskMax was pinned)', async () => {
+    const m = await mount(() => Promise.resolve({ ok: true, data: { ok: true, source: 'litellm', fetchedAt: '2026-12-23T20:00:00.000Z', currency: 'EUR', prefill: { maxTokens: 8000, timeoutS: 32 } } }));
+    await pick(m.root, 'old-model');
+    const mt = field(m.root, 'Max Tokens AG-12');
+    mt.l.input.forEach((/** @type {any} */ f) => f({ target: { value: '1234' } }));
+    await pick(m.root, 'old-model');
+    const calls = m.calls.filter((c) => c[0] === 'api_modelMeta');
+    assert.deepStrictEqual([calls[0][3], calls[1][3]], [2000, 1234]);
+  });
+
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
   console.log('all client_routing_prefill tests passed');
 })();

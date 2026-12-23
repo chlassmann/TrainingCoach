@@ -73,7 +73,7 @@ function api_modelMeta(provider, model, taskMaxTokens) {
     var m = String(model || '').trim();
     if (!/^[a-z][a-z0-9_]{0,15}$/.test(prov) || !m || m.length > 120) return { data: { ok: false, code: 'VALIDATION', msg: 'Anbieter oder Modell ungültig.' } };
     var cache = CacheService.getScriptCache();
-    var ck = 'meta:' + prov + ':' + CatalogCore.normId(m);
+    var ck = 'meta:' + prov + ':' + CatalogCore.normId(m) + ':' + String(ApiCat_usdEur_(Api_ss_()) || 'x'); /* the rate is part of the key: a changed/added usd_eur must not serve stale prices */
     var hit = cache.get(ck);
     var withPrefill = function (d) {
       if (d && d.ok) d.prefill = CatalogCore.prefill({ priceIn1M: d.priceIn1M, priceOut1M: d.priceOut1M, maxCompletion: d.maxCompletion }, Number(taskMaxTokens) > 0 ? Number(taskMaxTokens) : undefined);
@@ -135,7 +135,7 @@ function ApiCat_applyPlan_(ss, sh, t, plan) {
  * Drift check ModelRouting vs ModelCatalog -> DataQuality rows (deduped, see CatalogCore.driftRows). Best effort: never throws, never blocks a save.
  * Takes its own short lock. @returns {{ok:boolean, flagged:number, appended:number, skipped:number, busy?:boolean, msg?:string}}
  */
-function ApiCat_driftCheck_(ss) {
+function ApiCat_driftCheck_(ss, lockWaitMs) {
   try {
     var routing = ApiJobs_readTable_(Api_sheet_(ss, 'ModelRouting'), API_CAT_ROUTING_ROWS).rows;
     var catalog = ApiJobs_readTable_(Api_sheet_(ss, 'ModelCatalog'), API_CAT_WINDOW_ROWS).rows;
@@ -147,7 +147,7 @@ function ApiCat_driftCheck_(ss) {
         var rows = CatalogCore.driftRows(d.findings, dq, new Date().toISOString());
         ApiJobs_appendRows_(ss, 'DataQuality', rows);
         return { n: rows.length };
-      }, API_CAT_LOCK_WAIT_MS);
+      }, lockWaitMs || API_CAT_LOCK_WAIT_MS);
       if (res.busy) return { ok: false, busy: true, flagged: d.findings.length, appended: 0, skipped: d.skipped.length, msg: 'Lock belegt' };
       appended = res.n;
     }
@@ -178,6 +178,7 @@ function ApiCat_sync_(ss) {
   own.forEach(function (o) {
     var rows = [];
     o.models.forEach(function (mm) {
+      if (/^[=+@\t\r-]/.test(String(mm.id))) return; /* leading formula chars: safeText would store a literal apostrophe and the key never matches again */
       var sources = [{ source: o.source, models: o.models }];
       if (or.ok) sources.push({ source: 'openrouter', models: or.models });
       var meta = CatalogCore.mergeMeta(sources, mm.id);

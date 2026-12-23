@@ -88,6 +88,7 @@ var CatalogCore = (function () {
     };
   }
 
+  var KEEP_IF_BLANK = ['Context_Length', 'Max_Completion_Tokens', 'Price_In_per_1M', 'Price_Out_per_1M', 'Currency'];
   /** @param {any} r @returns {string} */
   function keyOf(r) { return String(r.Provider || '').trim().toLowerCase() + '|' + String(r.Model || '').trim().toLowerCase(); }
   /** @param {any} v @returns {string} comparison form of a cell: numbers as plain text, blanks as '' */
@@ -111,6 +112,12 @@ var CatalogCore = (function () {
       seen[k] = true;
       var old = byKey[k];
       if (!old) { inserts.push(Object.assign({ Rev: 1 }, n)); return; }
+      /* a source that failed/dropped a field must not wipe a known value: blank incoming data fields keep the stored value (review finding) */
+      /** @type {Record<string, any>} */ var keep = {};
+      var keptPrice = false;
+      KEEP_IF_BLANK.forEach(function (c) { if (cell(n[c]) === '' && cell(old[c]) !== '') { keep[c] = old[c]; if (c.indexOf('Price_') === 0) keptPrice = true; } });
+      if (keptPrice) { keep.Currency = old.Currency; keep.Source = old.Source; }
+      n = Object.assign({}, n, keep);
       var diff = COLUMNS.some(function (c) {
         if (c === 'Fetched_At') return cell(old[c]).slice(0, 10) !== cell(n[c]).slice(0, 10);
         return cell(old[c]) !== cell(n[c]);
@@ -153,6 +160,9 @@ var CatalogCore = (function () {
     return { findings: findings, skipped: skipped };
   }
 
+  /** @param {string} s @returns {string} short stable hash (djb2, base36) so a drift on another model of the same Task|Order is a new finding */
+  function shortHash(s) { var h = 5381; for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); }
+
   /**
    * DataQuality rows for drift findings, deterministic DQ_ID per routing row+field. A finding whose id (or id_<date> successor) is still open is not
    * appended again, so repeated saves/syncs never pile up; a resolved/ignored earlier row lets a recurring drift raise a new dated row.
@@ -169,7 +179,7 @@ var CatalogCore = (function () {
     });
     /** @type {Array<Record<string,string>>} */ var rows = [];
     findings.forEach(function (f) {
-      var base = 'DQ_price_drift_' + String(f.task).replace(/[^A-Za-z0-9-]/g, '') + '_' + String(f.order).replace(/[^0-9]/g, '') + '_' + (f.field === 'Price_In_per_1M' ? 'in' : 'out');
+      var base = 'DQ_price_drift_' + String(f.task).replace(/[^A-Za-z0-9-]/g, '') + '_' + String(f.order).replace(/[^0-9]/g, '') + '_' + shortHash(String(f.task) + '|' + normId(f.model)) + '_' + (f.field === 'Price_In_per_1M' ? 'in' : 'out');
       if (open[base]) return;
       var id = used[base] ? base + '_' + nowIso.slice(0, 10).replace(/-/g, '') : base;
       if (used[id]) return;

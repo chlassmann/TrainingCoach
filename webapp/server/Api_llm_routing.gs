@@ -207,7 +207,7 @@ function api_saveRouting(opId, task, rows) {
       try { lock.releaseLock(); } catch (e) { /* not held */ }
     }
     /* P5-4: price drift vs. the model catalog, best effort AFTER the lock is released (the check takes its own lock). It only flags (DataQuality) and can never fail or delay the save. */
-    try { ApiCat_driftCheck_(Api_ss_()); } catch (e) { Api_log_('WARN', 'saveRouting', 'drift check failed: ' + String(e)); }
+    try { ApiCat_driftCheck_(Api_ss_(), API_INTERACTIVE_LOCK_WAIT_MS); } catch (e) { Api_log_('WARN', 'saveRouting', 'drift check failed: ' + String(e)); }
     return saved;
   }, 'saveRouting');
 }

@@ -114,7 +114,8 @@ test('drift: inactive rows, blank prices, unknown models and USD catalog rows ar
 test('driftRows: deterministic DQ_ID, a still-open row is not duplicated, a resolved one allows a dated re-flag', () => {
   const f = C.detectDrift([route('AG-12', 'gemini-flash-lite', 0.3, 2.5)], catalog).findings;
   const r1 = C.driftRows(f, [], NOW);
-  assert.deepStrictEqual(r1.map(r => r.DQ_ID), ['DQ_price_drift_AG-12_1_in', 'DQ_price_drift_AG-12_1_out']);
+  const base = r1.map(r => r.DQ_ID);
+  assert.ok(/^DQ_price_drift_AG-12_1_[0-9a-z]+_in$/.test(base[0]) && /_out$/.test(base[1]), base.join());
   assert.strictEqual(r1[0].Type, 'price_drift');
   assert.strictEqual(r1[0].Tab, 'ModelRouting');
   assert.strictEqual(r1[0].Status, 'open');
@@ -122,8 +123,33 @@ test('driftRows: deterministic DQ_ID, a still-open row is not duplicated, a reso
   assert.strictEqual(C.driftRows(f, r1, NOW).length, 0, 'second save/sync: nothing new');
   const resolved = r1.map(r => Object.assign({}, r, { Status: 'resolved' }));
   const r3 = C.driftRows(f, resolved, NOW);
-  assert.deepStrictEqual(r3.map(r => r.DQ_ID), ['DQ_price_drift_AG-12_1_in_20261223', 'DQ_price_drift_AG-12_1_out_20261223']);
+  assert.deepStrictEqual(r3.map(r => r.DQ_ID), base.map(b => b + '_20261223'));
   assert.strictEqual(C.driftRows(f, /** @type {any[]} */ (resolved).concat(r3), NOW).length, 0, 'the dated successor is open now');
+});
+
+test('driftRows: another model on the same Task|Order is a NEW finding even while the old one is still open (review: dedupe per row hid it)', () => {
+  const f1 = C.detectDrift([route('AG-12', 'gemini-flash-lite', 0.3, 2.5)], catalog).findings;
+  const open = C.driftRows(f1, [], NOW);
+  const f2 = C.detectDrift([route('AG-12', 'gpt-6.2-sol', 7, 60)], catalog).findings;
+  const r = C.driftRows(f2, open, NOW);
+  assert.strictEqual(r.length, 2);
+  assert.ok(r.every(x => open.every(o => o.DQ_ID !== x.DQ_ID)));
+});
+
+test('planUpsert: a blank incoming price/limit (failed or silent source) never wipes a stored value (review: transient OpenRouter failure blanked prices)', () => {
+  const priced = C.toRow('litellm', 'm', { priceIn1M: 1, priceOut1M: 2, maxCompletion: 8000, source: 'litellm+openrouter' }, 1, NOW);
+  const sheet = [Object.assign({}, priced, { Rev: '3' })];
+  const blank = C.toRow('litellm', 'm', { maxCompletion: 8000, source: 'litellm' }, 1, '2026-12-24T10:00:00.000Z');
+  const p = C.planUpsert(sheet, [blank]);
+  assert.strictEqual(p.updates.length, 1, 'only Fetched_At changed');
+  const v = p.updates[0].values;
+  assert.strictEqual(v.Price_In_per_1M, 1);
+  assert.strictEqual(v.Price_Out_per_1M, 2);
+  assert.strictEqual(v.Currency, 'EUR');
+  assert.strictEqual(v.Source, 'litellm+openrouter');
+  assert.strictEqual(v.Rev, 4);
+  const better = C.toRow('litellm', 'm', { priceIn1M: 1.5, priceOut1M: 2, maxCompletion: 8000, source: 'litellm' }, 1, NOW);
+  assert.strictEqual(C.planUpsert(sheet, [better]).updates[0].values.Price_In_per_1M, 1.5, 'a real new value still wins');
 });
 
 test('prefill: min(task default, maxCompletion), timeout = clamp(maxTokens/250, 15, 120); unknown fields stay absent', () => {

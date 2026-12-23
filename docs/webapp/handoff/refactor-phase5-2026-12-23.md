@@ -4,7 +4,8 @@ Datum: 2026-12-23 · Vorgänger: `gemini-phase5-handoff-2026-12-23.md` · Plan: 
 
 ## Done (lokal auf main, NICHT gepusht — Push = Produktiv-Deploy)
 - P5-1 `bfdc1e8` parseModelList-Metadaten · P5-tab `107fd22` TAB-40 ModelCatalog + CatalogCore + Jobtyp · P5-2 `152b56c` api_modelMeta, catalog_sync, Monatstrigger, Menü · P5-3 `eefcdbe` Editor-Prefill · P5-4 `acf0481` Drift nach api_saveRouting (+ Dezimalkomma-Fix).
-- Review-Folgecommit(s): siehe `git log` (frischer Kontext, ein Review über die ganze Phase, nicht pro Commit).
+- Frischer-Kontext-Review (Sonnet-Subagent, ein Review über die ganze Phase, nicht pro Commit; `/code-review high` lief NICHT pro Commit): 10 Befunde, behoben: Sync überschrieb bekannte Preise mit Leerwerten bei ausgefallener Quelle (jetzt Keep-if-blank), Drift-Check nach Speichern wartet nur noch kurz auf den Lock, Meta-Cache-Key enthält usd_eur, Drift-DQ_ID enthält Modell-Hash, Modell-IDs mit führendem `=+@-` werden übersprungen, Client-taskMax folgt Nutzereingaben.
+- Bewusst offen (niedrig): DQ-Tail-Fenster 800 Zeilen kann alte offene price_drift-Zeile verlieren (einmalige Doppel-ID), ModelCatalog ohne Pruning/Fenster 1500, Monatskey in Spreadsheet-TZ statt Trigger-TZ, LiteLLM-Mehrfach-Deployments: nur das erste zählt.
 
 ## Decisions
 1. TAB-40 = kind S (Rev nötig für In-Place-Upsert), Spalten `Price_In/Out_per_1M` + `Currency`, `Fetched_At` (statt `*_EUR`/`Updated_At`).

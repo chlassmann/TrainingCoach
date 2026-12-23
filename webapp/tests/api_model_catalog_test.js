@@ -160,6 +160,28 @@ test('api_modelMeta prefill: 4 fields, max tokens = min(task default, limit), ti
   assert.strictEqual(noRate.maxTokens, 2000);
 });
 
+test('api_modelMeta: adding usd_eur after a limits-only lookup is not hidden by the cache (rate is part of the cache key)', () => {
+  const h = harness([]);
+  assert.strictEqual(h.run('api_modelMeta("litellm", "gpt-6.2-sol")').data.priceIn1M, undefined);
+  h.sheets.Config.data.push(h.sheets.Config.data[0].map((/** @type {string} */ c) => (/** @type {Record<string,string>} */ ({ Key: 'usd_eur', Value: '0.9', Type: 'number' }))[c] || ''));
+  const d = h.run('api_modelMeta("litellm", "gpt-6.2-sol")').data;
+  assert.strictEqual(d.priceIn1M, 0.63, JSON.stringify(d));
+});
+
+test('catalog_sync: a failing OpenRouter source does not blank already stored prices; a model id starting with "=" is skipped', () => {
+  const h = harness(EUR);
+  h.run('ApiCat_sync_(Api_ss_())');
+  const hdr = h.sheets.ModelCatalog.data[0];
+  const before = catalogRow(h, 'gemini', 'gemini-flash-lite').slice();
+  assert.ok(before[hdr.indexOf('Price_In_per_1M')] !== '', 'precondition: priced');
+  h.respond['openrouter.ai/api/v1/models'] = 'DOWN';
+  h.run('ApiCat_sync_(Api_ss_())');
+  const after = catalogRow(h, 'gemini', 'gemini-flash-lite');
+  assert.strictEqual(String(after[hdr.indexOf('Price_In_per_1M')]), String(before[hdr.indexOf('Price_In_per_1M')]));
+  assert.strictEqual(String(after[hdr.indexOf('Currency')]), 'EUR');
+  assert.ok(catRows(h).every((/** @type {any[]} */ r) => !/^'?[=+@-]/.test(String(r[hdr.indexOf('Model')]))));
+});
+
 test('api_modelMeta: sources down / unknown model / bad input -> {ok:false} data, never an error envelope', () => {
   const h = harness(EUR);
   assert.strictEqual(h.run('api_modelMeta("litellm", "no-such-model-zzz")').data.code, 'NOT_FOUND');

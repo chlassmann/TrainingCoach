@@ -1604,7 +1604,7 @@ var TcScreens = (function () {
       var p = d && d.prefill || {};
       if (p.priceIn !== undefined) r.priceIn = deNum(p.priceIn);
       if (p.priceOut !== undefined) r.priceOut = deNum(p.priceOut);
-      if (p.maxTokens !== undefined) r.maxTokens = String(p.maxTokens);
+      if (p.maxTokens !== undefined) { r.maxTokens = String(p.maxTokens); r.lastPrefillMax = r.maxTokens; }
       if (p.timeoutS !== undefined) r.timeoutS = String(p.timeoutS);
       var when;
       try { when = new Date(d.fetchedAt).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { when = ''; }
@@ -1613,7 +1613,7 @@ var TcScreens = (function () {
     function prefillRow(/** @type {any} */ r) {
       var alias = String(r.model || r.alias || '');
       if (!alias) return;
-      if (r.taskMax === undefined) { var cur = Number(String(r.maxTokens || '').replace(',', '.')); r.taskMax = cur > 0 ? cur : 0; }
+      if (r.taskMax === undefined || (r.lastPrefillMax !== undefined && String(r.maxTokens) !== r.lastPrefillMax)) { /* first pick, or the user edited Max Tokens since our prefill */ var cur = Number(String(r.maxTokens || '').replace(',', '.')); r.taskMax = cur > 0 ? cur : 0; }
       var stamp = alias + '|' + String(r.provider || '');
       r.metaFor = stamp; r.metaNote = 'Katalog wird abgefragt …';
       ctx.call('api_modelMeta', String(r.provider || ''), alias, r.taskMax || 0).then(function (/** @type {any} */ env) {
