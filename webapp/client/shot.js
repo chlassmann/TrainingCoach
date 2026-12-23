@@ -700,6 +700,7 @@ var TcShot = (function () {
       weekStart: weekStart, today: ctx.isoToday(), prevWeighIn: prev, confMin: confMin, onChange: function () { render(); }, validate: typeof ctx.validateBody === 'function' ? ctx.validateBody : undefined,
       pendingIds: function () { return ctx.queue.peek ? ctx.queue.peek().map(function (/** @type {any} */ o) { return o.opId; }) : []; },
       rejected: function () { return ctx.queue.rejected ? ctx.queue.rejected() : []; },
+      pollMs: boot.timings && boot.timings.screenshotPollMs, maxPolls: boot.timings && boot.timings.screenshotMaxPolls, /* P3-2: Config screenshot_poll_ms / screenshot_max_polls via bootstrap.timings; undefined offline = module defaults (2000/100) */
     });
     function uuid() {
       var g = /** @type {any} */ (globalThis);

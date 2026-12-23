@@ -57,7 +57,7 @@ function harness(configRows) {
     Rules: { tableObjects: (/** @type {any} */ t) => t.rows.map((/** @type {any[]} */ r) => Object.fromEntries(t.header.map((/** @type {string} */ h, /** @type {number} */ i) => [h, r[i]]))) }
   };
   const c = vm.createContext(sandbox);
-  for (const f of ['Api.gs', 'Api_jobs.gs', 'Api_settings.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
+  for (const f of ['Api.gs', 'Api_config.gs', 'Api_jobs.gs', 'Api_settings.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
   Object.assign(c, { Api_ss_: () => ss, Api_log_() {}, Api_bumpVersion_: () => { state.bumps++; } });
   /** @param {string} code @returns {any} */
   const run = (code) => vm.runInContext(code, c);
@@ -159,6 +159,23 @@ test('Api_settings.gs: every cell write is guarded — rewrite via ApiCore.safeT
   assert.ok((src.match(/^function (?!ApiSet_|api_getSettings|api_saveConfig)/gm) || []).length === 0, 'only ApiSet_ helpers + api_getSettings/api_saveConfig');
   const pub = src.slice(src.indexOf('function api_saveConfig'));
   assert.ok(/Api_guardCall_\(function/.test(pub) && /VALIDATION/.test(pub), 'public endpoint is guarded and validates input');
+});
+
+test('P3-2 ApiSet_seedDefaults_: appends ONLY missing default rows, never overwrites, idempotent', () => {
+  const h = harness([{ Key: 'nl_budget_ms', Value: '30000', Type: 'int', Description: 'x', Updated_At: '', Rev: '2' }]);
+  const before = h.rows('Config').length;
+  const r1 = h.run('ApiSet_seedDefaults_(Api_ss_())');
+  assert.strictEqual(r1.seeded.length, 14, 'every table row except the existing key');
+  assert.strictEqual(r1.existing.join(','), 'nl_budget_ms', 'the existing key is reported, not touched');
+  const kept = h.rows('Config').find((/** @type {any} */ r) => r.Key === 'nl_budget_ms');
+  assert.strictEqual(kept.Value, '30000', 'an existing user value is never overwritten');
+  assert.strictEqual(h.rows('Config').length, before + 14, 'appended after the existing rows');
+  assert.ok(h.state.bumps >= 1, 'dataVersion bumped so clients refetch bootstrap');
+  const r2 = h.run('ApiSet_seedDefaults_(Api_ss_())');
+  assert.strictEqual(r2.seeded.length, 0, 'second run: nothing to do (idempotent)');
+  assert.strictEqual(h.rows('Config').length, before + 14);
+  const seeded = h.rows('Config').find((/** @type {any} */ r) => r.Key === 'ops_retention_days');
+  assert.ok(seeded, 'ops_retention_days row exists after seeding'); assert.strictEqual(String(seeded.Value), '60'); assert.strictEqual(Number(seeded.Rev), 0);
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

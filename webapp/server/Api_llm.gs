@@ -109,9 +109,19 @@ function ApiLlm_call_(req) {
   return out.result;
 }
 
-/** Native Gemini base URL: GEMINI_BASE_URL or the default; an old value ending in /openai (OpenAI-compatible path, 404 on generateContent) is stripped. */
-function ApiLlm_geminiBase_(props) {
-  return String(props.getProperty('GEMINI_BASE_URL') || 'https://generativelanguage.googleapis.com/v1beta').trim().replace(/\/+$/, '').replace(/\/openai$/, '');
+/**
+ * Native Gemini base URL (P3-2): Property GEMINI_BASE_URL wins, else the strict Config key gemini_base_url (seeded), else the
+ * last-resort literal WITH a WARN log — never a silent default. An old value ending in /openai (OpenAI-compatible path, 404 on
+ * generateContent) is stripped. @param {any} props @param {string=} cfgBaseUrl the Config value (ApiLlm_config_.geminiBaseUrl); read here when omitted
+ */
+function ApiLlm_geminiBase_(props, cfgBaseUrl) {
+  var strip = function (u) { return String(u).trim().replace(/\/+$/, '').replace(/\/openai$/, ''); };
+  var fromProps = String(props.getProperty('GEMINI_BASE_URL') || '').trim();
+  if (fromProps) return strip(fromProps);
+  var fromCfg = cfgBaseUrl !== undefined ? String(cfgBaseUrl) : (typeof Api_ss_ === 'function' ? ApiConfig_str_(ApiConfig_read_(Api_ss_()), 'gemini_base_url') : '');
+  if (fromCfg) return strip(fromCfg);
+  Api_log_('WARN', 'llm_base', 'GEMINI_BASE_URL Property und Config-Key gemini_base_url fehlen — Gemini-Default-URL wird benutzt (menuSeedConfigDefaults ergaenzt die Zeile).', {});
+  return 'https://generativelanguage.googleapis.com/v1beta';
 }
 
 /** One LlmCore.call with the real fetch/clock. Routing rows (and optionally the fetch) are passed in so probes can substitute them. @returns {{result:Object, usageRows:Array}} */
@@ -121,12 +131,12 @@ function ApiLlm_run_(cfg, routing, spend, req, fetchFn) {
   if (hasProvider && !LlmCore.PROVIDERS) return { result: { ok: false, code: 'BUNDLE_STALE', msg: 'LlmCore.gs im Apps-Script-Projekt ist älter als Api_llm.gs: alle dist/*.gs zusammen hochladen' }, usageRows: [] }; // an old LlmCore would send Provider rows to the LiteLLM proxy
   var providers = {}; // ModelRouting.Provider = 'gemini' -> direct Gemini (native generateContent, GEMINI_BASE_URL must end in /v1beta); without GEMINI_KEY those rows are skipped
   var gemKey = String(props.getProperty('GEMINI_KEY') || '').trim();
-  if (gemKey) providers.gemini = { baseUrl: ApiLlm_geminiBase_(props), key: gemKey };
+  if (gemKey) providers.gemini = { baseUrl: ApiLlm_geminiBase_(props, cfg.geminiBaseUrl), key: gemKey }; /* P3-2: property > Config gemini_base_url */
   var deps = { fetch: fetchFn || ApiLlm_fetch_, now: function () { return Date.now(); }, sleep: function (ms) { Utilities.sleep(ms); }, random: Math.random };
   if (cfg.debug) deps.onResponse = ApiLlm_writeDebug_;
   return LlmCore.call(
     deps,
-    { baseUrl: props.getProperty('LITELLM_BASE_URL'), key: props.getProperty('LITELLM_KEY'), providers: providers, usdEur: cfg.usdEur, timeoutDefaultS: cfg.timeoutDefaultS, routing: routing, budgetEur: cfg.budgetEur, spendEur: spend, warnPct: cfg.warnPct }, /* P1-2 wiring fix: the review caught timeoutDefaultS being dropped here */
+    { baseUrl: props.getProperty('LITELLM_BASE_URL'), key: props.getProperty('LITELLM_KEY'), providers: providers, usdEur: cfg.usdEur, timeoutDefaultS: cfg.timeoutDefaultS, routing: routing, budgetEur: cfg.budgetEur, spendEur: spend, warnPct: cfg.warnPct, syncTotalMs: cfg.syncTotalMs, jobTotalMs: cfg.jobTotalMs, maxTries: cfg.maxTries }, /* P1-2 wiring fix: the review caught timeoutDefaultS being dropped here; P3-2: budgets/tries from Config */
     req
   );
 }
@@ -142,7 +152,7 @@ function ApiLlm_fetch_(url, f) {
 }
 
 /**
- * @returns {{budgetEur:number, warnPct:number, usdEur:(number|undefined), debug:boolean}} Config tab (Key, Value).
+ * @returns {{budgetEur:number, warnPct:number, usdEur:(number|undefined), debug:boolean, timeoutDefaultS:(number|undefined), syncTotalMs:number, jobTotalMs:number, maxTries:number, geminiBaseUrl:string}} Config tab (Key, Value).
  * STRICT (MIG part 2/4): llm_budget_eur and llm_warn_pct are read via Api_configRequired_ — a missing key OR a non-numeric value
  * throws CONFIG_MISSING (no more default 30/80). usd_eur stays optional: absent/empty/non-numeric -> undefined.
  */
@@ -154,7 +164,8 @@ function ApiLlm_config_(ss) {
     Api_log_('WARN', 'llm_config', 'Config-Key llm_timeout_default_s fehlt oder ist keine positive Zahl — Timeout-Default 50 s wird benutzt. Bitte in den Config-Einstellungen ergänzen.', {});
     timeoutDefaultS = undefined;
   }
-  return { budgetEur: ApiConfig_requiredNum_(ss, m, 'llm_budget_eur'), warnPct: ApiConfig_requiredNum_(ss, m, 'llm_warn_pct'), usdEur: ApiConfig_num_(m, 'usd_eur'), timeoutDefaultS: timeoutDefaultS, debug: ApiConfig_bool_(m, 'llm_debug') };
+  return { budgetEur: ApiConfig_requiredNum_(ss, m, 'llm_budget_eur'), warnPct: ApiConfig_requiredNum_(ss, m, 'llm_warn_pct'), usdEur: ApiConfig_num_(m, 'usd_eur'), timeoutDefaultS: timeoutDefaultS, debug: ApiConfig_bool_(m, 'llm_debug'),
+    syncTotalMs: ApiConfig_defaultedNum_(m, 'llm_sync_budget_ms', LlmCore.DEFAULTS.syncTotalMs), jobTotalMs: ApiConfig_defaultedNum_(m, 'llm_job_budget_ms', LlmCore.DEFAULTS.jobTotalMs), maxTries: ApiConfig_defaultedNum_(m, 'llm_max_tries', LlmCore.DEFAULTS.maxTries), geminiBaseUrl: ApiConfig_str_(m, 'gemini_base_url') }; /* P3-2: new keys are WARN-defaulted until seeded (live sheet does not have them); budget_eur/warn_pct stay strict */
 }
 
 function ApiLlm_usageRows_(ss) {
@@ -253,7 +264,7 @@ function llmGeminiProbe() {
   var ss = Api_ss_();
   var cfg = ApiLlm_config_(ss);
   var props = PropertiesService.getScriptProperties();
-  console.log(JSON.stringify({ baseUrlUsed: ApiLlm_geminiBase_(props), fromProperty: !!props.getProperty('GEMINI_BASE_URL'), keySet: !!String(props.getProperty('GEMINI_KEY') || '').trim() }));
+  console.log(JSON.stringify({ baseUrlUsed: ApiLlm_geminiBase_(props, cfg.geminiBaseUrl), fromProperty: !!props.getProperty('GEMINI_BASE_URL'), keySet: !!String(props.getProperty('GEMINI_KEY') || '').trim() }));
   var routing = Rules.tableObjects(Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS));
   var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), ApiLlm_monthKey_(ss, new Date()), ApiLlm_monthOf_(ss)); // same budget gate as ApiLlm_call_: an exhausted month refuses the probe too
   routing.forEach(function (r) {
@@ -281,7 +292,7 @@ function llmBudgetLog() {
 
 // ---------- E-6 optional "Warum?" explanation (D132, enabled per D154): one sync AG-01 call, fallback = the rule's reason_de ----------
 
-var API_LC_WHY_MAX_TOTAL_MS = 6000; // sync budget 6 s (spec E-6; the client gives up at 8 s)
+// P3-2: the old 6000 ms constant is now the strict Config key loadcheck_budget_ms (seeded via menuSeedConfigDefaults).
 
 /**
  * FN (E-6, D154): explain a load-check suggestion in 1-2 German sentences. Only when Config `loadcheck_llm=TRUE`.
@@ -322,7 +333,7 @@ function api_loadCheckWhy(opId, payload) {
     var data;
     try {
       var res = ApiLlm_call_({
-        task: 'AG-01', opId: opId, promptId: 'loadcheck_why', promptVersion: 1, sync: true, maxTotalMs: API_LC_WHY_MAX_TOTAL_MS,
+        task: 'AG-01', opId: opId, promptId: 'loadcheck_why', promptVersion: 1, sync: true, maxTotalMs: ApiConfig_defaultedNum_(ApiConfig_read_(ss), 'loadcheck_budget_ms', 6000),
         messages: [
           { role: 'system', content: 'Du bist ein knapper, deutschsprachiger Krafttrainings-Coach. Erklaere in 1-2 Saetzen, warum die vorgeschlagene Gewichtsaenderung sinnvoll ist. Nutze nur die gegebenen Fakten, erfinde keine neuen Zahlen. Antworte nur mit dem erklaerenden Text.' },
           { role: 'user', content: 'Fakten: ' + JSON.stringify(facts) }

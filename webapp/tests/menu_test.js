@@ -168,7 +168,7 @@ function harness(data, noUiSelection) {
     };
     return { getSheetId: () => 11, getName: () => name, getLastRow: () => d().length, getLastColumn: () => Math.max(0, ...d().map((r) => r.length)),
       getRange: (/** @type {number} */ r, /** @type {number} */ c, /** @type {number=} */ nr, /** @type {number=} */ nc) => mkRange(r, c, nr, nc),
-      getRangeList: (/** @type {string[]} */ list) => ({ getRanges: () => list.map((a) => { const [r, c, n, m] = a.split(',').map(Number); return mkRange(r, c, n, m); }) }), clear: () => { data[name] = []; }, setColumnWidth: () => {}, setFrozenRows: () => {} };
+      getRangeList: (/** @type {string[]} */ list) => ({ getRanges: () => list.map((a) => { const [r, c, n, m] = a.split(',').map(Number); return mkRange(r, c, n, m); }) }), deleteRow: (/** @type {number} */ r) => { d().splice(r - 1, 1); }, clear: () => { data[name] = []; }, setColumnWidth: () => {}, setFrozenRows: () => {} }; /* P3-3: deleteRow for menuCleanConfigRows_ */
   };
   const ss = { getSheetByName: (/** @type {string} */ n) => (n in data ? mkSheet(n) : null), insertSheet: (/** @type {string} */ n) => { data[n] = []; return mkSheet(n); }, getSheets: () => Object.keys(data).map(mkSheet), getSpreadsheetTimeZone: () => 'Europe/Berlin', getName: () => 'Live', getId: () => 'SID',
     getActiveSheet: () => mkSheet(active.name), getActiveRange: () => ({ getRow: () => active.row, getNumRows: () => active.rows }) };
@@ -183,6 +183,8 @@ function harness(data, noUiSelection) {
     ApiCore: { safeText: (/** @type {any} */ v, /** @type {any} */ max) => { const t = String(v == null ? '' : v).trim().slice(0, max || 5000); return /^[=+\-@\t\r]/.test(t) ? "'" + t : t; } },
     ApiConfig_read_: () => { const m = /** @type {Record<string, string>} */ ({}); (data.Config || []).slice(1).forEach((/** @type {any[]} */ r) => { if (r[0]) m[String(r[0])] = r[1] == null ? '' : String(r[1]).trim(); }); return m; }, /* P3-1: Menu_config_ delegates to the ONE parser; stubbed here like Api_append_ (loading Api.gs would override the write-capture stubs) */
     Api_ss_: () => ss, Api_header_: (/** @type {any} */ sh) => sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], Api_sheet_: (/** @type {any} */ _ss, /** @type {string} */ n) => mkSheet(n),
+    Api_readTail_: (/** @type {any} */ sh, /** @type {number} */ _maxRows) => ({ header: sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String), rows: sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues() : [] }), /* P3-3: menuCleanConfigRows_ reads Config through Api_readTail_ */
+    API_CONFIG_WINDOW_ROWS: 400, /* P3-3: Api_config.gs is not loaded here; the window constant comes from the stub */
     Api_append_: (/** @type {any} */ _sh, /** @type {any[][]} */ rows, /** @type {string} */ tab) => { state.appended.push(...rows); data[tab].push(...rows); }, console });
   return { ctx, state, data, setActive: (/** @type {any} */ a) => { active = a; } };
 }
@@ -352,4 +354,30 @@ test('P7 migration wiring: menuMigrateBodyDays (underscore-free menu entry) expa
   h3.state.answers.push('nein');
   const msg3 = /** @type {any} */ (vm.runInContext('menuMigrateBodyDays()', h3.ctx)).result;
   assert.ok(/Abgebrochen/.test(msg3) && h3.data.BodyMetrics.length === 2, 'cancel writes nothing (header + legacy row only)');
+});
+
+test('P3-3 menuCleanConfigRows: deletes ONLY rows with an empty Key (the corrupt live row), rows with a Key survive, version bumped', () => {
+  const data = seed();
+  data.Config.push(['', '{"multiline":', 'json', '', '', 0]); /* the corrupt row from the live sheet, 2026-12-22 */
+  data.Config.push(['ops_retention_days', '60', 'int', 'x', '', 1]);
+  const h = harness(data);
+  let bumps = 0;
+  vm.runInContext('var Api_bumpVersion_ = () => { bumpsHook(); };', Object.assign(h.ctx, { bumpsHook: () => { bumps++; } }));
+  const msg = vm.runInContext('menuCleanConfigRows_()', h.ctx);
+  assert.ok(/1 Zeile/.test(msg), msg);
+  assert.ok(h.data.Config.every((/** @type {any[]} */ r) => String(r[0]).trim() !== ''), 'no empty-Key row left');
+  assert.ok(h.data.Config.some((/** @type {any[]} */ r) => r[0] === 'ops_retention_days'), 'rows with a Key survive');
+  assert.ok(h.data.Config.some((/** @type {any[]} */ r) => r[0] === 'llm_budget_eur'), 'untouched rows survive');
+  assert.strictEqual(bumps, 1, 'dataVersion bumped so clients refetch');
+  const msg2 = vm.runInContext('menuCleanConfigRows_()', h.ctx);
+  assert.ok(/sauber/.test(msg2), 'second run: nothing to delete');
+  assert.strictEqual(bumps, 1, 'no bump without a change');
+});
+
+test('P3-2 menuSeedConfigDefaults wrapper reports the seed result (core covered in api_settings_test)', () => {
+  const h = harness(seed());
+  vm.runInContext('var ApiSet_seedDefaults_ = () => ({ seeded: ["ops_retention_days"], existing: ["nl_budget_ms"] });', h.ctx);
+  assert.ok(/ops_retention_days/.test(vm.runInContext('menuSeedConfigDefaults_()', h.ctx)));
+  vm.runInContext('var ApiSet_seedDefaults_ = () => ({ seeded: [], existing: ["a", "b"] });', h.ctx);
+  assert.ok(/2 Default-Keys/.test(vm.runInContext('menuSeedConfigDefaults_()', h.ctx)));
 });

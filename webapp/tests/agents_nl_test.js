@@ -73,13 +73,13 @@ const ANSWERS = {
 
 /**
  * Harness: real Api.gs/Api_jobs.gs/Api_nl.gs in a vm over fake sheets. `llm` replaces ApiNl_llmCall_ (the gateway); it records every req.
- * @param {(req:any)=>any} llm @param {any[]} [cfgRows] extra Config rows (e.g. nl_budget_ms)
+ * @param {(req:any)=>any} llm @param {(any[]|null)=} [cfgRows] extra Config rows (e.g. nl_budget_ms); null = no Config rows at all (CONFIG_MISSING test)
  */
 function harness(llm, cfgRows) {
   /** @type {Record<string, any>} */ const sheets = {};
   ['Config', 'Preferences', 'OpsDedup', 'ChatLog', 'Proposals'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
   const seed = (/** @type {string} */ tab, /** @type {any[]} */ rows) => rows.forEach((r) => sheets[tab].data.push(headerOf(tab).map((h) => (r[h] === undefined ? '' : r[h]))));
-  seed('Config', [{ Key: 'safety_keywords', Value: JSON.stringify(KW) }].concat(cfgRows || []));
+  seed('Config', cfgRows === null ? [] : [{ Key: 'safety_keywords', Value: JSON.stringify(KW) }, { Key: 'nl_budget_ms', Value: '6000' }].concat(cfgRows || [])); /* P3-2: nl_budget_ms is strict now — the harness default seeds it; cfgRows === null = NO Config rows (CONFIG_MISSING test) */
   seed('Preferences', OLD_RULES.map((r) => Object.assign({ Active: 'TRUE', Source: 'user', Supersedes: '' }, r, { Rule_Json: typeof r.Rule_Json === 'string' ? r.Rule_Json : JSON.stringify(r.Rule_Json) })));
   const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'Europe/Berlin' };
   const state = { locks: 0, busy: false };
@@ -228,10 +228,11 @@ test('invalid answer schema -> exactly one repair at the gateway, then SCHEMA_FA
   assert.strictEqual(h.rows('ChatLog').length, 0, 'a failed classification is not logged as a result');
 });
 
-test('Config nl_budget_ms overrides the AG-10 sync budget (clamped to 1000..30000, default 6000)', () => {
-  const h0 = harness(fakeLlm(ANSWERS));
-  h0.nl('op-cccccccccc', 'Seitheben künftig immer mit Kabel', CTX);
-  assert.strictEqual(h0.calls[0].maxTotalMs, 6000, 'missing key: default budget');
+test('Config nl_budget_ms overrides the AG-10 sync budget (clamped 1000..30000; MISSING key = CONFIG_MISSING, P3-2)', () => {
+  const h0 = harness(fakeLlm(ANSWERS), null); /* no Config rows at all */
+  const r0 = h0.nl('op-cccccccccc', 'Seitheben künftig immer mit Kabel', CTX);
+  assert.strictEqual(h0.calls.length, 0, 'missing key: no LLM call');
+  assert.strictEqual(r0.err && r0.err.code, 'CONFIG_MISSING', 'missing key is an error, not a silent 6 s default (seed via menuSeedConfigDefaults)');
   const h1 = harness(fakeLlm(ANSWERS), [{ Key: 'nl_budget_ms', Value: '15000' }]);
   h1.nl('op-dddddddddd', 'Seitheben künftig immer mit Kabel', CTX);
   assert.strictEqual(h1.calls[0].maxTotalMs, 15000, 'configured budget wins');

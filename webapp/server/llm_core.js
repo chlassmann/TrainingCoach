@@ -163,7 +163,7 @@ var LlmCore = (function () {
   /**
    * @typedef {{task:string, messages:any[], tools?:any[], schema?:{name:string, schema:any}, jobId?:string, opId?:string, promptId?:string, promptVersion?:number, sync?:boolean, maxTotalMs?:number, skipPrimary?:boolean}} CallReq
    * @param {{fetch:Function, now:()=>number, sleep:(ms:number)=>void, random:()=>number, onResponse?:Function}} deps
-   * @param {{baseUrl:string, key:string, providers?:Record<string,{baseUrl:string, key:string}>, usdEur?:number, timeoutDefaultS?:number, routing:any[], budgetEur:number, spendEur:number, warnPct:number}} cfg
+   * @param {{baseUrl:string, key:string, providers?:Record<string,{baseUrl:string, key:string}>, usdEur?:number, timeoutDefaultS?:number, routing:any[], budgetEur:number, spendEur:number, warnPct:number, syncTotalMs?:number, jobTotalMs?:number, maxTries?:number}} cfg
    * @param {CallReq} req
    * @returns {{result:any, usageRows:any[], warnings?:string[]}}
    */
@@ -190,7 +190,8 @@ var LlmCore = (function () {
     }
     if (budgetState(cfg.spendEur, cfg.budgetEur, cfg.warnPct).state === 'exhausted') return { result: { ok: false, code: 'BUDGET' }, usageRows: usageRows }; // no usage row: no call was made
     var t0 = deps.now();
-    var totalMs = req.maxTotalMs || (req.sync ? SYNC_TOTAL_MS : JOB_TOTAL_MS);
+    /** @param {any} v @param {number} dflt */ var cfgNum = function (v, dflt) { var n = Number(v); return isFinite(n) && n > 0 ? n : dflt; }; /* P3-2: budgets/tries come from Config (cfg), the module constants are the inert fallback for the pure core and its unit tests */
+    var totalMs = req.maxTotalMs || (req.sync ? cfgNum(cfg.syncTotalMs, SYNC_TOTAL_MS) : cfgNum(cfg.jobTotalMs, JOB_TOTAL_MS));
     var left = function () { return totalMs ? totalMs - (deps.now() - t0) : Infinity; };
     /** @type {string[]} */
     var warnings = []; /* P1-2: observability for defaulted route timeouts, logged by the adapter (Api_llm.gs) */
@@ -242,7 +243,7 @@ var LlmCore = (function () {
         if (kind === 'rejected' && providerOf(route)) { lastErr = { code: 'REJECTED', status: a.status, reason: a.reason || 'http ' + a.status }; break; } // direct provider 4xx (bad schema, retired model, bad key): no retry, but the next row may still work
         if (kind === 'rejected') return { result: { ok: false, code: 'REJECTED', status: a.status }, usageRows: usageRows }; // proxy 4xx other than 429: no retry, no fallback
         lastErr = { code: kind === 'timeout' ? 'TIMEOUT' : kind === 'rate_limit' ? 'RATE_LIMIT' : 'ERROR' };
-        if (tries >= MAX_TRIES) break;
+        if (tries >= cfgNum(cfg.maxTries, MAX_TRIES)) break;
         var wait = a.retryAfterMs !== undefined ? a.retryAfterMs : Math.round(BACKOFF_MS[tries - 1] * (0.5 + deps.random()));
         if (totalMs && left() - wait < FALLBACK_MIN_LEFT_MS) break; // sync: a retry needs the wait plus >= 2 s, else try the fallback or give up
         deps.sleep(wait);
@@ -415,7 +416,7 @@ var LlmCore = (function () {
     return { ok: true, models: out.slice(0, 200) };
   }
 
-  return { PROVIDERS: true, validate: validate, routesFor: routesFor, invalidPriceAliases: invalidPriceAliases, cost: cost, budgetState: budgetState, classify: classify, call: call, monthSpend: monthSpend, parseJson: parseJson, parseModelList: parseModelList };
+  return { PROVIDERS: true, validate: validate, routesFor: routesFor, invalidPriceAliases: invalidPriceAliases, cost: cost, budgetState: budgetState, classify: classify, call: call, monthSpend: monthSpend, parseJson: parseJson, parseModelList: parseModelList, DEFAULTS: { syncTotalMs: SYNC_TOTAL_MS, jobTotalMs: JOB_TOTAL_MS, maxTries: MAX_TRIES } }; /* P3-2: the adapter's inert fallbacks (ApiLlm_config_) */
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = LlmCore;

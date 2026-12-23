@@ -241,7 +241,7 @@ function ApiJobs_loadRaw_(ss, p) {
     }
   } catch (e) { /* no outlook tab -> outMin stays null */ }
   var dowJ = new Date(Date.parse(p.date + 'T00:00:00Z')).getUTCDay();
-  var capJ = Number(ruleParams[(dowJ === 0 || dowJ === 6) ? 'time.cap.weekend' : 'time.cap.weekday']) || 60;
+  var capJ = Number(ruleParams[(dowJ === 0 || dowJ === 6) ? 'time.cap.weekend' : 'time.cap.weekday']) || ApiConfig_defaultedNum_(ApiConfig_read_(ss), 'time_cap_default_min', 60); /* P3-2: the || 60 fallback was the last hardcoded time cap — now Config time_cap_default_min (WARN-defaulted until seeded) */
   var effBudget = Number(p.timeBudgetMin) || outMin || capJ;
   return {
     raw: {

@@ -65,7 +65,7 @@ function harness(opts) {
   /** @type {number[]} */ const lockCalls = [];
   /** @type {any} */ let reenteredEnv = null;
   const sandbox = {
-    console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, ApiCore, SCHEMA_V: 1, BUILD_ID: 'b',
+    console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, ApiCore, LlmCore: require('../server/llm_core.js'), SCHEMA_V: 1, BUILD_ID: 'b', /* P3-2: ApiLlm_config_ reads LlmCore.DEFAULTS */
     Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'OWNER_EMAIL' ? 'me@x' : null) }) },
     CacheService: { getScriptCache: () => ({ get: () => null, put: () => {} }) },

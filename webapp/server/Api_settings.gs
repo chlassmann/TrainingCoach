@@ -101,3 +101,45 @@ function api_saveConfig(opId, key, value, baseRev) {
     }
   }, 'saveConfig');
 }
+
+// ---------- P3-2 (refactoring plan 2026-12-22): Config defaults table + seeding ----------
+// Doctrine "defaults live ONLY in the Config tab": the strict getters (Api_config.gs) throw CONFIG_MISSING, and THIS table is
+// the delivery mechanism that puts the default rows into the sheet — it is NOT a runtime fallback. menuSeedConfigDefaults
+// (Admin menu) upserts every missing key once; a value the user set is never overwritten.
+
+/** Each row: [Key, Value, Type, Description]. Value is text (Config.Value is a text column; numbers in de-locale notation). */
+var API_SET_DEFAULT_CONFIG = [
+  ['applog_retention_days', '14', 'int', 'AppLog: Tage bevor Debug-Zeilen gelöscht werden (1..365, geklemmt)'],
+  ['ops_retention_days', '60', 'int', 'OpsDedup: Replay-Schutz-Fenster in Tagen; muss größer als das Sets-Lesefenster bleiben'],
+  ['screens_retention_days', '14', 'int', 'Drive screens/: Tage bevor nicht bestätigte Screenshots in den Papierkorb wandern (1..365)'],
+  ['time_cap_default_min', '60', 'int', 'Fallback Tageszeitbudget in Minuten, wenn RuleParams time.cap.weekday/weekend fehlt'],
+  ['nl_budget_ms', '6000', 'int', 'Sync-Budget in ms für einen AG-10 NL-Aufruf (1000..30000, geklemmt)'],
+  ['loadcheck_budget_ms', '6000', 'int', 'Sync-Budget in ms für die AG-01 "Warum?"-Erklärung (Client gibt bei 8 s auf)'],
+  ['llm_sync_budget_ms', '8000', 'int', 'Default Sync-Gesamtbudget in ms für LLM-Aufrufe ohne eigenes maxTotalMs'],
+  ['llm_job_budget_ms', '200000', 'int', 'Default Job-Gesamtbudget in ms für LLM-Job-Aufrufe (< 4 min, innerhalb des 6-min-Limits)'],
+  ['llm_max_tries', '3', 'int', 'Max. Versuche pro ModelRouting-Route (1. Versuch + Retries)'],
+  ['llm_timeout_default_s', '50', 'int', 'Timeout in s für ModelRouting-Zeilen mit leerer Timeout_s-Zelle (P1-2)'],
+  ['gemini_base_url', 'https://generativelanguage.googleapis.com/v1beta', 'text', 'Gemini API-Basis-URL; Property GEMINI_BASE_URL überschreibt diese Zeile'],
+  ['followup_poll_ms', '3000', 'int', 'Client: Abfrage-Intervall in ms für Folge-Jobs (Plan-Nachbereitung), via bootstrap.timings'],
+  ['followup_max_polls', '60', 'int', 'Client: max. Abfragen pro Folge-Job, bevor der Client aufgibt, via bootstrap.timings'],
+  ['screenshot_poll_ms', '2000', 'int', 'Client: Abfrage-Intervall in ms für Screenshot-Jobs, via bootstrap.timings'],
+  ['screenshot_max_polls', '100', 'int', 'Client: max. Abfragen pro Screenshot-Job, via bootstrap.timings']
+];
+
+/**
+ * Editor-only (menuSeedConfigDefaults): appends every DEFAULT row whose Key is missing — never overwrites, never touches Rev of
+ * existing rows. Idempotent; run once after a deploy that introduces new keys.
+ * @param {any} ss @returns {{seeded:string[], existing:string[]}}
+ */
+function ApiSet_seedDefaults_(ss) {
+  var m = ApiConfig_read_(ss);
+  var nowIso = new Date().toISOString();
+  var seeded = [], existing = [];
+  API_SET_DEFAULT_CONFIG.forEach(function (row) {
+    if (ApiConfig_str_(m, row[0]) !== '') { existing.push(row[0]); return; }
+    ApiJobs_appendRow_(ss, 'Config', { Key: row[0], Value: row[1], Type: row[2], Description: row[3], Updated_At: nowIso, Rev: 0 });
+    seeded.push(row[0]);
+  });
+  if (seeded.length) Api_bumpVersion_(ss); // parallel clients drop the cached bootstrap and see the new keys
+  return { seeded: seeded, existing: existing };
+}

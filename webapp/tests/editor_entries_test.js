@@ -24,6 +24,8 @@ const SCAN = ['server', 'schema/migrateLive.js'];
   'menuClearCache_': 'menu callback (custom menu)', 'Menu_ui_': 'internal menu helper', 'menuStart_': 'menu callback (custom menu)',
   'menuDashboard_': 'menu callback (custom menu)', 'menuSetTarget_': 'menu callback (custom menu)', 'menuCheckRow_': 'menu callback (custom menu)',
   'menuSchemaCheck_': 'menu callback (custom menu; WP7/M8 schema check)',
+  'menuSeedConfigDefaults_': 'menu callback (custom menu; P3-2 seeds missing Config default rows)',
+  'menuCleanConfigRows_': 'menu callback (custom menu; P3-3 deletes Config rows with an empty Key)',
   'menuMigrateBodyDays_': 'menu callback (custom menu; public wrapper menuMigrateBodyDays is the editor/menu entry)',
   // internal helpers
   'Api_ss_': 'internal', 'Api_dataVersion_': 'internal', 'Api_bumpVersion_': 'internal',

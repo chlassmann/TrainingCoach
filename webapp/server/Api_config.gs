@@ -76,6 +76,19 @@ function ApiConfig_num_(m, key, fallback) {
   return isFinite(n) ? n : fallback;
 }
 
+/**
+ * P3-2: number from Config with a WARN-logged inert fallback (the P1-2 llm_timeout_default_s pattern). For NEW keys that the
+ * live sheet does not have yet: seeding (menuSeedConfigDefaults) makes the Config row authoritative and silences the warning;
+ * a missing key degrades to the documented default instead of breaking the deployed app. Existing keys use the strict getters.
+ * @param {Record<string, string>} m @param {string} key @param {number} fallback @returns {number}
+ */
+function ApiConfig_defaultedNum_(m, key, fallback) {
+  var n = ApiConfig_num_(m, key);
+  if (n !== undefined && isFinite(n)) return n;
+  Api_log_('WARN', 'config_defaults', 'Config-Key "' + key + '" fehlt oder ist keine Zahl — Code-Default ' + fallback + ' wird benutzt. menuSeedConfigDefaults (Menü) ergänzt die Zeile.', {});
+  return fallback;
+}
+
 /** Boolean in every sheet spelling (Api_isTrue_: TRUE/true/1). @param {Record<string, string>} m @param {string} key @returns {boolean} */
 function ApiConfig_bool_(m, key) { return Api_isTrue_(m[key]); }
 

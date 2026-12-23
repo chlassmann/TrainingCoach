@@ -330,6 +330,11 @@ test('sheet log retention holds the script lock and falls back to single rows wh
       OpsDedup: retentionSheet(['Op_ID', 'Processed_At'], ['old-op', '2020-01-01'])
     };
     var Api_ss_ = function () { return { getSheetByName: function (name) { return sheets[name] || null; } }; };
+    var CFG = { applog_retention_days: '14', ops_retention_days: '60', screens_retention_days: '14' }; /* P3-2: strict/defaulted Config reads */
+    var ApiConfig_read_ = function () { return CFG; };
+    var ApiConfig_str_ = function (m, k) { return (m && m[k] !== undefined) ? String(m[k]).trim() : ''; };
+    var ApiConfig_requiredNum_ = function (ss, m, k) { var n = Number(ApiConfig_str_(m, k).replace(',', '.')); if (!isFinite(n)) throw new Error('CONFIG_MISSING ' + k); return n; };
+    var ApiConfig_defaultedNum_ = function (m, k, dflt) { var n = Number(ApiConfig_str_(m, k).replace(',', '.')); return isFinite(n) && n > 0 ? n : dflt; };
     var ApiJobs_configValue_ = function () { return '14'; };
     var Api_log_ = function () {};
     var Session = { getScriptTimeZone: function () { return 'UTC'; } };

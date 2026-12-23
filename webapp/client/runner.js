@@ -1776,7 +1776,8 @@ var TcRunner = (function () {
       if (gate === 'wait') return;
       if (gate === 'blocked') { fu.status = 'blocked'; fuSave(); return; }
       fuBusy = true;
-      fuRun(fu, ctx.call, { onChange: function () { fuSave(); if (!(st && !allDone(st.exercises))) refresh(); } }).then(function () { fuBusy = false; fuSave(); });
+      var bootNow = ctx.bootstrap ? ctx.bootstrap() : null, bootTimings = (bootNow && bootNow.timings) || {}; /* P3-2: Config followup_poll_ms / followup_max_polls via bootstrap.timings; undefined offline = fuRun defaults (3000/60) */
+      fuRun(fu, ctx.call, { pollMs: bootTimings.followupPollMs, maxPolls: bootTimings.followupMaxPolls, onChange: function () { fuSave(); if (!(st && !allDone(st.exercises))) refresh(); } }).then(function () { fuBusy = false; fuSave(); });
     }
     // P2-6: keystrokes persist debounced (800 ms) — typing no longer stringifies the whole session per key. Every discrete
     // action still saves synchronously (and flushes a pending keystroke save first); hidden tab / page hide flush immediately.

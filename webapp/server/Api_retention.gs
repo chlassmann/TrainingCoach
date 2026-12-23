@@ -55,10 +55,10 @@ function ApiRetention_confirmations_() {
 
 /**
  * Applies the retention rule to one folder.
- * @param {any} folder DriveApp folder @param {Array<{fileId:string, confirmedIso:string|null}>} confirmations @param {string} todayIso yyyy-mm-dd @param {boolean} dryRun @param {boolean=} blockAll
+ * @param {any} folder DriveApp folder @param {Array<{fileId:string, confirmedIso:string|null}>} confirmations @param {string} todayIso yyyy-mm-dd @param {boolean} dryRun @param {boolean=} blockAll @param {number=} days retention days (P3-2: Config screens_retention_days; the core constant is the inert fallback)
  * @returns {{scanned:number, due:number, trashed:number, failed:number, error?:string, dueIds:string[], truncated:boolean}}
  */
-function ApiRetention_apply_(folder, confirmations, todayIso, dryRun, blockAll) {
+function ApiRetention_apply_(folder, confirmations, todayIso, dryRun, blockAll, days) {
   var tz = Session.getScriptTimeZone();
   var folderId = folder.getId();
   var files = [];
@@ -72,7 +72,7 @@ function ApiRetention_apply_(folder, confirmations, todayIso, dryRun, blockAll) 
       files.push({ id: file.getId(), createdIso: Utilities.formatDate(file.getDateCreated(), tz, 'yyyy-MM-dd'), parentIds: parents });
     } catch (e) { console.error('screensRetention: Datei nicht lesbar: ' + String(e).slice(0, 200)); } // one bad file never aborts the batch
   }
-  var sel = RetentionCore.selectExpired({ files: files, screensFolderId: folderId, confirmations: confirmations, todayIso: todayIso, blockAll: blockAll === true });
+  var sel = RetentionCore.selectExpired({ files: files, screensFolderId: folderId, confirmations: confirmations, todayIso: todayIso, blockAll: blockAll === true, days: days });
   var res = { scanned: files.length, due: sel.delete.length, trashed: 0, failed: 0, dueIds: sel.delete, truncated: files.length >= API_RETENTION_MAX_FILES && it.hasNext() };
   if (sel.error) { res.error = sel.error; return res; }
   if (dryRun) return res;
@@ -88,7 +88,7 @@ function ApiRetention_run_(dryRun) {
   if (found.error) { Api_log_('WARN', 'screens_retention', found.error, {}); console.error('screensRetention: ' + found.error); return { error: found.error }; }
   var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
   var conf = ApiRetention_confirmations_();
-  var res = ApiRetention_apply_(found.folder, conf.confirmations, today, dryRun, conf.blockAll);
+  var res = ApiRetention_apply_(found.folder, conf.confirmations, today, dryRun, conf.blockAll, ApiRetention_screensDays_(Api_ss_())); /* P3-2: days from Config screens_retention_days */
   var msg = (dryRun ? 'Probelauf: ' : 'Aufbewahrung: ') + res.scanned + ' Dateien, ' + res.due + ' abgelaufen, ' + res.trashed + ' in den Papierkorb, ' + res.failed + ' Fehler.';
   console.log('screensRetention: ' + msg);
   if (res.truncated) msg += ' Hinweis: Dateilimit erreicht, Rest beim nächsten Lauf.';
@@ -99,15 +99,38 @@ function ApiRetention_run_(dryRun) {
 // ---------- trigger ----------
 
 /**
- * AppLog retention days from Config key applog_retention_days (1..365), clamped like nl_budget_ms — never a silent
- * fallback to the default while the user set a value. Default: RetentionCore.LOG_RETENTION_DAYS (14).
+ * AppLog retention days from Config key applog_retention_days (1..365), clamped — never a silent fallback to a default while
+ * the user set a value. STRICT (P3-2): a missing key throws CONFIG_MISSING (seed via menuSeedConfigDefaults), the constant in
+ * retention_core.js is the pure core's inert default, not the runtime source.
  * @param {any} ss @returns {number}
  */
 function ApiRetention_appLogDays_(ss) {
-  var n = parseInt(ApiJobs_configValue_(ss, 'applog_retention_days'), 10);
-  if (!isFinite(n)) return RetentionCore.LOG_RETENTION_DAYS;
+  var n = ApiConfig_requiredNum_(ss, ApiConfig_read_(ss), 'applog_retention_days');
   var clamped = Math.max(1, Math.min(365, n));
   if (clamped !== n) Api_log_('WARN', 'log_retention', 'Config applog_retention_days=' + n + ' ausserhalb 1..365, geklemmt auf ' + clamped, {});
+  return clamped;
+}
+
+/**
+ * OpsDedup retention days from Config key ops_retention_days (P3-2). STRICT like applog_retention_days. The clamp keeps the
+ * documented invariant: the window must exceed the Sets tail window (800 rows ~ 6-7 weeks), so a deleted op is always outside
+ * the replay window. @param {any} ss @returns {number}
+ */
+function ApiRetention_opsDays_(ss) {
+  var n = ApiConfig_defaultedNum_(ApiConfig_read_(ss), 'ops_retention_days', RetentionCore.OPS_RETENTION_DAYS);
+  var clamped = Math.max(30, Math.min(365, n));
+  if (clamped !== n) Api_log_('WARN', 'ops_retention', 'Config ops_retention_days=' + n + ' ausserhalb 30..365, geklemmt auf ' + clamped, {});
+  return clamped;
+}
+
+/**
+ * Drive screens/ retention days from Config key screens_retention_days (P3-2), clamped 1..365. STRICT: missing -> CONFIG_MISSING.
+ * @param {any} ss @returns {number}
+ */
+function ApiRetention_screensDays_(ss) {
+  var n = ApiConfig_defaultedNum_(ApiConfig_read_(ss), 'screens_retention_days', RetentionCore.RETENTION_DAYS);
+  var clamped = Math.max(1, Math.min(365, n));
+  if (clamped !== n) Api_log_('WARN', 'screens_retention', 'Config screens_retention_days=' + n + ' ausserhalb 1..365, geklemmt auf ' + clamped, {});
   return clamped;
 }
 
@@ -157,7 +180,7 @@ function ApiRetention_logRun_(dryRun) {
   var out = { today: today, tabs: {} };
   var appLogDays = ApiRetention_appLogDays_(ss);
   /** @type {Array<[string, string, number]>} tab, date column, days */
-  var specs = [['AppLog', 'Ts', appLogDays], ['OpsDedup', 'Processed_At', RetentionCore.OPS_RETENTION_DAYS]];
+  var specs = [['AppLog', 'Ts', appLogDays], ['OpsDedup', 'Processed_At', ApiRetention_opsDays_(ss)]]; /* P3-2: OpsDedup days from Config ops_retention_days */
   specs.forEach(function (spec) {
     var name = spec[0], dateCol = spec[1], days = spec[2];
     var lock = dryRun ? null : LockService.getScriptLock();

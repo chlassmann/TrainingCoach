@@ -23,6 +23,8 @@ function onOpen() {
     .addItem('Markierte Zeile prüfen', 'menuCheckRow')
     .addItem('BodyMetrics auf Tageszeilen migrieren …', 'menuMigrateBodyDays')
     .addItem('Schema-Check (M8)', 'menuSchemaCheck')
+    .addItem('Config-Defaults ergänzen (P3-2)', 'menuSeedConfigDefaults')
+    .addItem('Config: Zeilen ohne Key aufräumen (P3-3)', 'menuCleanConfigRows')
 
     .addSeparator()
     .addItem('Bootstrap-Cache leeren', 'menuClearCache')
@@ -80,6 +82,30 @@ function menuSchemaCheck_() {
   if (r.capped) text += ' — gekürzt: nur die ersten ' + SchemaCheckCore.MAX_FINDINGS + ' Befunde werden geschrieben';
   if (r.truncated && r.truncated.length) text += '. Nicht vollständig gelesen (Tab größer als das Lese-Fenster): ' + r.truncated.join(', ');
   return text + '. Keine automatische Korrektur — bitte die offenen Zeilen in DataQuality prüfen.';
+}
+
+/** P3-2: seeds missing Config default rows (ApiSet_seedDefaults_ in Api_settings.gs) — never overwrites a value the user set. */
+function menuSeedConfigDefaults() { return Menu_run_('Config-Defaults', menuSeedConfigDefaults_); }
+function menuSeedConfigDefaults_() {
+  var res = ApiSet_seedDefaults_(Api_ss_());
+  if (res.seeded.length) return 'Ergänzt: ' + res.seeded.join(', ') + '. Bereits vorhanden: ' + res.existing.length + '.';
+  return 'Alle ' + res.existing.length + ' Default-Keys sind bereits im Config-Tab — nichts zu ergänzen.';
+}
+
+/** P3-3: deletes Config rows with an EMPTY Key (the corrupt multi-line JSON row in the live sheet, 2026-12-22). Reports what was removed; rows with a Key are never touched. */
+function menuCleanConfigRows() { return Menu_run_('Config aufräumen', menuCleanConfigRows_); }
+function menuCleanConfigRows_() {
+  var ss = Api_ss_(), sh = Api_sheet_(ss, 'Config');
+  var t = Api_readTail_(sh, API_CONFIG_WINDOW_ROWS);
+  var ki = t.header.indexOf('Key');
+  if (ki < 0) return 'Config-Tab hat keine Key-Spalte — nichts gemacht.';
+  var start = Math.max(2, sh.getLastRow() - t.rows.length + 1); // t.rows is the tail window: map the index back to the sheet row
+  /** @type {number[]} */ var victims = [];
+  t.rows.forEach(function (r, i) { if (String(r[ki] == null ? '' : r[ki]).trim() === '') victims.push(start + i); });
+  if (!victims.length) return 'Keine Zeilen ohne Key gefunden — Config ist sauber.';
+  victims.sort(function (a, b) { return b - a; }).forEach(function (row) { sh.deleteRow(row); }); // bottom-up: the row numbers above stay valid
+  Api_bumpVersion_(ss);
+  return victims.length + ' Zeile(n) ohne Key gelöscht (Zeilen ' + victims.slice().sort(function (a, b) { return a - b; }).join(', ') + ').';
 }
 
 /** The UI adapter MenuCore expects ({prompt, alert}); a thrown action error ends up as one alert plus an AppLog-style console line. */

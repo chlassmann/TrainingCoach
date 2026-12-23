@@ -55,7 +55,8 @@ function fakeSheet(header) {
  * @param {any[]=} rawRows full row arrays in Config header order (for corrupt-row cases)
  */
 function harness(rows, rawRows) {
-  const cfg = /** @type {Record<string, any>} */ (rows || {});
+  /** @type {any[][]} */ const logs = [];
+  /** @type {Record<string, any>} */ const cfg = rows || {};
   const sheets = /** @type {Record<string, any>} */ ({ Config: fakeSheet(headerOf('Config')) });
   Object.keys(cfg).forEach((k) => sheets.Config.data.push([k, cfg[k], 'text', '', '', 0]));
   (rawRows || []).forEach((r) => sheets.Config.data.push(r));
@@ -63,7 +64,8 @@ function harness(rows, rawRows) {
   const sandbox = { console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, ss, ApiCore: require(path.join(__dirname, '../server/api_core.js')) };
   const c = vm.createContext(sandbox);
   for (const f of ['Api.gs', 'Api_config.gs', 'Api_jobs.gs']) vm.runInContext(fs.readFileSync(path.join(SERVER, f), 'utf8'), c, { filename: f });
-  return { ctx: c, ss };
+  c.Api_log_ = (/** @type {any[]} */ ...a) => { logs.push(a); }; /* post-load override: Api.gs ships its own Api_log_ (BUILD_ID-dependent); defaultedNum warns through it */
+  return { ctx: c, ss, logs };
 }
 
 test('requiredStr: present key trimmed, missing key throws CONFIG_MISSING with e.key', () => {
@@ -108,6 +110,14 @@ test('later rows win; a corrupt row with an EMPTY Key (live sheet 2026-12-22) is
   assert.strictEqual(vm.runInContext("ApiConfig_str_(ApiConfig_read_(ss), 'dup')", h.ctx), 'second');
   assert.strictEqual(vm.runInContext("ApiConfig_str_(ApiConfig_read_(ss), '')", h.ctx), '', 'empty key must not enter the map');
   assert.strictEqual(vm.runInContext("JSON.stringify(ApiConfig_read_(ss))", h.ctx), JSON.stringify({ dup: 'second' }));
+});
+
+test('P3-2 defaultedNum: present value wins, missing key WARNs and falls back (never an outage before seeding)', () => {
+  const h = harness({ ops_retention_days: '90', nl_budget_ms: '30000' });
+  assert.strictEqual(vm.runInContext("ApiConfig_defaultedNum_(ApiConfig_read_(ss), 'ops_retention_days', 60)", h.ctx), 90, 'seeded Config value is authoritative');
+  assert.strictEqual(vm.runInContext("ApiConfig_defaultedNum_(ApiConfig_read_(ss), 'screens_retention_days', 14)", h.ctx), 14, 'missing key: inert fallback');
+  assert.ok(h.logs.some((/** @type {any[]} */ l) => l[1] === 'config_defaults' && /screens_retention_days/.test(String(l[2]))), 'the fallback is WARN-logged, never silent');
+  assert.strictEqual(h.logs.length, 1, 'no warning for the present key');
 });
 
 test('consumers use Api_isTrue_ / toLowerCase instead of relying on parser case-folding (P3-1 drift fix)', () => {

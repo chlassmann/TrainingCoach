@@ -16,7 +16,7 @@
 var API_NL_TASK = 'AG-10';            // ModelRouting.Task_Key of the NL classifier (spec E-2.2 LLM route)
 var API_NL_PROMPT_ID = 'ag10_nl';
 var API_NL_PROMPT_VERSION = 1;
-var API_NL_MAX_TOTAL_MS_DEFAULT = 6000; // sync budget fallback (spec E-2.2); the live value comes from Config key nl_budget_ms
+// P3-2: no code default anymore — nl_budget_ms is a strict Config key (missing = CONFIG_MISSING; seed via menuSeedConfigDefaults)
 var API_NL_BUDGET_OVERHEAD_MS = 2000;   // client budget = server budget + Apps-Script overhead (served via bootstrap.nlBudgetMs)
 var API_NL_OPS_WINDOW_ROWS = 2000;    // OpsDedup tail window (same as Api.gs API_OPS_WINDOW_ROWS)
 var API_NL_PREFS_WINDOW_ROWS = 600;   // Preferences tail window (same as Api_proposals.gs)
@@ -131,8 +131,7 @@ function ApiNl_llmCall_(req) { return ApiLlm_call_(req); }
  * @param {any} ss @returns {number}
  */
 function ApiNl_budgetMs_(ss) {
-  var n = parseInt(ApiJobs_configValue_(ss, 'nl_budget_ms'), 10);
-  if (!isFinite(n)) return API_NL_MAX_TOTAL_MS_DEFAULT; // missing/garbage: spec default
+  var n = ApiConfig_requiredNum_(ss, ApiConfig_read_(ss), 'nl_budget_ms'); // P3-2: STRICT — missing/non-numeric key is CONFIG_MISSING, not a silent 6 s default
   var clamped = Math.max(1000, Math.min(30000, n)); // out-of-range is clamped (never silently back to 6 s while the user set 120000)
   if (clamped !== n) Api_log_('WARN', 'nlInput', 'Config nl_budget_ms=' + n + ' ausserhalb 1000..30000, geklemmt auf ' + clamped, {});
   return clamped;

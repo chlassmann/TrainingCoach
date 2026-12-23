@@ -631,6 +631,15 @@ function Api_buildBootstrap_(sessionDate) {
     unmapped: unmapped,
     proposalsOpen: null,    // MIG-31/32
     budget: null,           // MIG-31/32
-    nlBudgetMs: ApiNl_budgetMs_(ss) + API_NL_BUDGET_OVERHEAD_MS // client budget for one api_nlInput call: Config nl_budget_ms + Apps-Script overhead (E-2.2)
+    nlBudgetMs: ApiNl_budgetMs_(ss) + API_NL_BUDGET_OVERHEAD_MS, // client budget for one api_nlInput call: Config nl_budget_ms + Apps-Script overhead (E-2.2)
+    timings: (function () { /* P3-2: client poll timings from Config (seeded keys; WARN-defaulted until seeded, never an outage) */
+      var m = ApiConfig_read_(ss);
+      return {
+        followupPollMs: ApiConfig_defaultedNum_(m, 'followup_poll_ms', 3000),
+        followupMaxPolls: ApiConfig_defaultedNum_(m, 'followup_max_polls', 60),
+        screenshotPollMs: ApiConfig_defaultedNum_(m, 'screenshot_poll_ms', 2000),
+        screenshotMaxPolls: ApiConfig_defaultedNum_(m, 'screenshot_max_polls', 100)
+      };
+    })()
   };
 }

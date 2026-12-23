@@ -43,6 +43,21 @@ function harness(script, opts) {
 }
 const REQ = { task: 'AG-01', messages: [{ role: 'user', content: 'hi' }], sync: true, opId: 'op1', jobId: 'J1' };
 
+test('P3-2: cfg.maxTries caps the route retries (Config llm_max_tries); DEFAULTS exports the inert fallbacks', () => {
+  const err500 = () => ({ status: 500, headers: {}, body: '' });
+  const h1 = harness([err500, ok('antwort')]);
+  h1.cfg.maxTries = 1; /* Config llm_max_tries = 1: a failed route row is NOT retried */
+  const r1 = LlmCore.call(h1.deps, h1.cfg, Object.assign({}, REQ, { maxTotalMs: 60000 }));
+  assert.strictEqual(r1.result.ok, true);
+  assert.strictEqual(r1.result.fallbackUsed, true, 'maxTries=1: the 500 goes straight to the fallback route');
+  const h2 = harness([err500, ok('antwort')]); /* default maxTries=3 */
+  const r2 = LlmCore.call(h2.deps, h2.cfg, Object.assign({}, REQ, { maxTotalMs: 60000 }));
+  assert.strictEqual(r2.result.ok, true);
+  assert.strictEqual(r2.result.fallbackUsed, false, 'default: the primary route is retried and succeeds');
+  assert.strictEqual(h2.fetches.length, 2, 'one failed attempt + the successful retry, both on the primary');
+  assert.deepStrictEqual(LlmCore.DEFAULTS, { syncTotalMs: 8000, jobTotalMs: 200000, maxTries: 3 }, 'the adapter (ApiLlm_config_) falls back to these');
+});
+
 test('review: empty 200 (no content, no tool calls) without schema is retried / falls back, not ok', () => {
   const h = harness([ok(''), ok(''), ok(''), ok('antwort')]);
   const r = LlmCore.call(h.deps, h.cfg, Object.assign({}, REQ, { maxTotalMs: 60000 }));
