@@ -5,8 +5,9 @@ name: Clasp Push (Google Apps Script)
 #
 # Ablauf: webapp bauen (dist/ ist gitignored) -> clasp push ins Apps-Script-Projekt.
 # Anders als in MonasTrainingsApp ist webapp/.clasp.json gitignored, deshalb wird
-# zur Laufzeit eine CI-Config clasp-ci.json im Repo-Root erzeugt (scriptId unten,
-# rootDir=webapp/dist als striktes Unterverzeichnis wegen clasp 3.4 rootDir-Security).
+# zur Laufzeit eine CI-Config clasp-ci.json im Repo-Root erzeugt (scriptId aus der
+# Repository-Variablen CLASP_SCRIPT_ID, rootDir=webapp/dist als striktes
+# Unterverzeichnis wegen clasp 3.4 rootDir-Security).
 #
 # Voraussetzung: Repository-Secrets unter GitHub -> Settings -> Secrets and variables
 # -> Actions: CLASPRC_JSON_B64 (empfohlen, base64 von ~/.clasprc.json) oder
@@ -22,7 +23,9 @@ name: Clasp Push (Google Apps Script)
 on:
   push:
     branches: [main]
-    paths: ["webapp/**"]
+    paths:
+      - "webapp/**"
+      - ".github/workflows/**"
   workflow_dispatch:
 
 permissions:
@@ -43,17 +46,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Deployment-ID prüfen
-        # D202: fail before anything reaches the script project, so a run without the repository variable never
-        # leaves updated HEAD code behind that no web-app deployment serves.
+      - name: Variablen prüfen (Deployment-ID, Script-ID)
+        # D202 + Review 2026-12-23: beide Variablen werden als allererstes geprüft, damit ein
+        # Lauf ohne eine der beiden nichts ans Script-Projekt schickt und keine Minuten in
+        # npm ci/check verbrannt werden, bevor der fehlende Parameter auffaellt.
         env:
           DEPLOYMENT_ID: ${{ vars.CLASP_DEPLOYMENT_ID }}
+          SCRIPT_ID: ${{ vars.CLASP_SCRIPT_ID }}
         run: |
           if [ -z "$DEPLOYMENT_ID" ]; then
             echo "::error::Repository-Variable CLASP_DEPLOYMENT_ID fehlt. Bestehende Deployment-ID eintragen; es wird nichts gepusht und keine neue Bereitstellung erzeugt."
             exit 1
           fi
-
+          if [ -z "$SCRIPT_ID" ]; then
+            echo "::error::Repository-Variable CLASP_SCRIPT_ID fehlt (Settings -> Secrets and variables -> Actions -> Variables). Kein Literal-Fallback mehr: ein Fork ohne diese Variable darf nicht in ein fremdes Projekt pushen."
+            exit 1
+          fi
       - name: Python einrichten (npm pretest ruft `python`, wie auf dem Windows-Entwicklungsrechner)
         uses: actions/setup-python@v5
         with:
@@ -74,23 +82,29 @@ jobs:
           npm run check
 
       - name: Importer-Abdeckung sichtbar machen (P0-2)
-        if: always()
         working-directory: webapp
         run: |
           # Die Importer-Tests (migration/tests) skippen ohne fixtures/legacy-snapshot
-          # (private Daten, bewusst nicht im oeffentlichen Repo). Gruen bedeutet damit
-          # NICHT, dass die Importer-Pipeline getestet wird — dieser Step macht die
-          # Skips sichtbar statt sie still zu verschweigen.
-          OUT=$(python -I -m unittest discover -s ../migration/tests 2>&1 | tail -3) || true
+          # (private Daten, bewusst nicht im oeffentlichen Repo). Gruen bedeutet damit nur
+          # teilweise Importer-Deckung — dieser Step macht das sichtbar. Läuft die Suite
+          # gar nicht an (Discovery-/Import-Fehler, Python fehlt), muss der Step scheitern,
+          # statt "0 skipped" zu behaupten.
+          set -o pipefail
+          OUT=$(python -I -m unittest discover -s ../migration/tests 2>&1 | tail -5)
           echo "$OUT"
-          SKIPPED=$(echo "$OUT" | grep -oE 'skipped=[0-9]+' | grep -oE '[0-9]+' | head -1)
-          SKIPPED="${SKIPPED:-0}"
-          echo "Importer-Tests geskippt: $SKIPPED"
-          if [ "$SKIPPED" != "0" ]; then
-            echo "::warning::$SKIPPED Importer-/Seed-Tests uebersprungen (private Fixtures nicht im Repo) — CI-Gruen deckt die Importer-Pipeline nicht ab."
+          RAN=$(echo "$OUT" | grep -oE "Ran [0-9]+ tests?" | grep -oE "[0-9]+" | head -1)
+          VERDICT=$(echo "$OUT" | grep -E "^(OK|FAILED)" | head -1)
+          if [ -z "$RAN" ] || [ -z "$VERDICT" ]; then
+            echo "::error::Importer-Suite ist nicht gelaufen (Discovery-/Import-Fehler oder Python fehlt) — es kann keine Aussage ueber die Importer-Deckung gemacht werden."
+            exit 1
           fi
-          echo "**Importer-Tests geskippt:** $SKIPPED (private Fixtures nicht im Repo)" >> "$GITHUB_STEP_SUMMARY"
-
+          SKIPPED=$(echo "$OUT" | grep -oE "skipped=[0-9]+" | grep -oE "[0-9]+" | head -1)
+          SKIPPED="${SKIPPED:-0}"
+          echo "Importer-Suite: $VERDICT (ran=$RAN, skipped=$SKIPPED)"
+          if [ "$SKIPPED" != "0" ]; then
+            echo "::warning::$SKIPPED von $RAN Importer-/Seed-Tests uebersprungen (private Fixtures nicht im Repo) — CI-Gruen deckt die Importer-Pipeline nur teilweise ab."
+          fi
+          echo "Importer-Suite: $VERDICT (ran=$RAN, skipped=$SKIPPED von $RAN)" >> "$GITHUB_STEP_SUMMARY"
       - name: Build (dist/ erzeugen)
         run: node build.mjs
 
@@ -151,13 +165,9 @@ jobs:
           SCRIPT_ID: ${{ vars.CLASP_SCRIPT_ID }}
         run: |
           node -e "
-            if(!process.env.SCRIPT_ID || !process.env.SCRIPT_ID.trim()){
-              console.error('::error::Repository-Variable CLASP_SCRIPT_ID ist nicht gesetzt (Settings -> Secrets and variables -> Actions -> Variables). Kein Literal-Fallback mehr: ein Fork ohne diese Variable darf nicht in ein fremdes Projekt pushen.');
-              process.exit(1);
-            }
             const fs=require('fs');
             fs.writeFileSync('clasp-ci.json', JSON.stringify({
-              scriptId: process.env.SCRIPT_ID.trim(),
+              scriptId: process.env.SCRIPT_ID,
               rootDir: 'webapp/dist'
             }, null, 2));
             console.log('CI-Config clasp-ci.json erzeugt (rootDir=webapp/dist, scriptId aus Repo-Variable)');
