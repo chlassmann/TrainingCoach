@@ -795,7 +795,8 @@
     {
      "name": "Import_Flag",
      "type": "text",
-     "req": false
+     "req": false,
+     "description": "P4-9: dual semantics - live rows carry the weight-parse flag class of the queue write (weight_unparsed/weight_multi/weight_negative via parseWeight), legacy import rows keep their one-time import reason (e.g. list_length_mismatch); the parse verdict itself lives in Weight_Parse"
     },
     {
      "name": "Exercise_Order",
@@ -2172,7 +2173,8 @@
      "enum": [
       "import",
       "user",
-      "mapper"
+      "mapper",
+      "catalog_review"
      ]
     },
     {
@@ -2288,6 +2290,8 @@
      "enum": [
       "yes",
       "no",
+      "true",
+      "false",
       "unknown"
      ]
     },

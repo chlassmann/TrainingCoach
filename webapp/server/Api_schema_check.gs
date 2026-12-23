@@ -49,12 +49,14 @@ function ApiSchemaCheck_run_(ss) {
 
     var res = SchemaCheckCore.checkSchema(schema.tabs, { tabNames: names, tabs: tabs });
 
-    // dedup keys of findings that are still open (a re-run never duplicates them)
+    // dedup keys of findings that are still open (a re-run never duplicates them); P4: the open row objects are reused for the stale-resolution pass
     var openKeys = [];
+    /** @type {any[]} */ var openRows = [];
     if (dq.header.length) {
       Menu_objects_(dq).forEach(function (r) {
         if (String(r.Status).trim() === 'open') {
           openKeys.push(SchemaCheckCore.findingKey(String(r.Type), String(r.Tab), String(r.Row_Key), String(r.Field), String(r.Raw_Value)));
+          openRows.push(r);
         }
       });
     }
@@ -67,7 +69,20 @@ function ApiSchemaCheck_run_(ss) {
       return header.map(function (h) { return ApiCore.safeText(ApiJobs_cell_(row[h]), 50000); });
     });
     Api_append_(dqSh, rows, 'DataQuality', header);
-    return { added: plan.rows.length, skipped: plan.skipped, total: res.total, capped: res.capped };
+    // P4: self-healing backlog — an open schema_* row whose finding no longer reproduces (enum extended, row cleaned,
+    // tab dropped) is resolved in the same locked step. Capped runs resolve nothing: a missing key could be the cap.
+    var resolved = 0;
+    if (!res.capped) {
+      var stale = SchemaCheckCore.planResolutions(res.findings, openRows, 'Re-Check bestanden (P4): Befund reproduziert sich nicht mehr');
+      if (stale.length) {
+        var updates = stale.map(function (r) {
+          return { tab: 'DataQuality', keyCol: 'DQ_ID', key: r.DQ_ID, values: { Status: 'resolved', Handling: r.Handling } };
+        });
+        Api_applyUpdates_(ss, updates, { DataQuality: header });
+        resolved = updates.length;
+      }
+    }
+    return { added: plan.rows.length, skipped: plan.skipped, resolved: resolved, total: res.total, capped: res.capped };
   });
   if (!locked || locked.busy) return { busy: true };
   locked.truncated = truncated;

@@ -81,9 +81,10 @@ function menuSchemaCheck_() {
   if (r.busy) return 'Ein anderer Lauf hält gerade den Script-Lock — bitte in wenigen Sekunden wiederholen.';
   var text = 'Schema-Check: ' + r.total + ' Befund(e) gefunden, ' + r.added + ' neu in DataQuality geschrieben';
   if (r.skipped) text += ', ' + r.skipped + ' bereits offen (übersprungen)';
+  if (r.resolved) text += ', ' + r.resolved + ' erledigt (Re-Check bestanden — P4)';
   if (r.capped) text += ' — gekürzt: nur die ersten ' + SchemaCheckCore.MAX_FINDINGS + ' Befunde werden geschrieben';
   if (r.truncated && r.truncated.length) text += '. Nicht vollständig gelesen (Tab größer als das Lese-Fenster): ' + r.truncated.join(', ');
-  return text + '. Keine automatische Korrektur — bitte die offenen Zeilen in DataQuality prüfen.';
+  return text + '. Keine automatische Korrektur am Fachinhalt — bitte die offenen Zeilen in DataQuality prüfen.';
 }
 
 /** P3-2: seeds missing Config default rows (ApiSet_seedDefaults_ in Api_settings.gs) — never overwrites a value the user set. */

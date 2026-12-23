@@ -177,6 +177,30 @@ var SchemaCheckCore = (function () {
     return { rows: rows, skipped: skipped };
   }
 
+  /**
+   * P4: self-healing backlog — an open schema_* DataQuality row whose finding no longer reproduces in a fresh (UNCAPPED)
+   * run is stale (fixed by a schema extension, a cleaned row, a dropped tab) and is resolved automatically instead of
+   * piling up. Capped runs must NOT resolve anything (a finding can be missing only because of the cap), so the caller
+   * passes the fresh findings only when res.capped is false.
+   * @param {any[]} findings fresh findings of this run (uncapped), each with the stable `key`
+   * @param {any[]} openRows open DataQuality rows as objects (Type, Tab, Row_Key, Field, Raw_Value, DQ_ID, Status)
+   * @param {string} handlingNote Handling text for the resolved rows
+   * @returns {Array<{DQ_ID:string, Handling:string}>} rows to mark Status 'resolved'
+   */
+  function planResolutions(findings, openRows, handlingNote) {
+    /** @type {Record<string, boolean>} */ var fresh = {};
+    (findings || []).forEach(function (f) { fresh[f.key] = true; });
+    /** @type {Array<{DQ_ID:string, Handling:string}>} */ var out = [];
+    (openRows || []).forEach(function (r) {
+      if (String(r.Status).trim() !== 'open') return;
+      if (TYPES.indexOf(String(r.Type).trim()) < 0) return; // only schema-check findings are provably stale by a re-run
+      var key = findingKey(String(r.Type), String(r.Tab), String(r.Row_Key), String(r.Field), String(r.Raw_Value));
+      if (fresh[key]) return; // still reproduces -> stays open
+      out.push({ DQ_ID: String(r.DQ_ID), Handling: handlingNote });
+    });
+    return out;
+  }
+
   return {
     MAX_FINDINGS: MAX_FINDINGS,
     TYPES: TYPES,
@@ -185,7 +209,8 @@ var SchemaCheckCore = (function () {
     keyColumns: keyColumns,
     checkSchema: checkSchema,
     hash12: hash12,
-    planAppends: planAppends
+    planAppends: planAppends,
+    planResolutions: planResolutions
   };
 })();
 

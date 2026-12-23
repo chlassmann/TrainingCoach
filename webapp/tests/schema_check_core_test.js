@@ -212,5 +212,21 @@ test('review #4: #-fallback row key honors the snapshot firstRow (tail window ne
   assert.strictEqual(res2.findings.find((f) => f.type === 'schema_enum_violation').rowKey, '#2');
 });
 
+test('P4 planResolutions resolves exactly the open schema_* rows whose finding no longer reproduces', () => {
+  // fresh run reproduces ONLY the finding of DQ-2 (Row_Key 'y'); the caller contract: capped runs are not passed in at all
+  const fkY = SchemaCheckCore.findingKey('schema_empty_required', 'T', 'y', 'A', '(leer)');
+  const fresh = [{ key: fkY, type: 'schema_empty_required', tab: 'T', rowKey: 'y', field: 'A', rawValue: '(leer)' }];
+  const openRows = [
+    { DQ_ID: 'DQ-1', Status: 'open', Type: 'schema_empty_required', Tab: 'T', Row_Key: 'x', Field: 'A', Raw_Value: '(leer)' }, // stale (fixed) -> resolved
+    { DQ_ID: 'DQ-2', Status: 'open', Type: 'schema_empty_required', Tab: 'T', Row_Key: 'y', Field: 'A', Raw_Value: '(leer)' }, // still reproduces -> stays open
+    { DQ_ID: 'DQ-3', Status: 'resolved', Type: 'schema_orphan_tab', Tab: 'X', Row_Key: '-', Field: '-', Raw_Value: '(Tab nicht in tabs.json)' }, // not open -> untouched
+    { DQ_ID: 'DQ-4', Status: 'open', Type: 'weight_unparsed', Tab: 'Sets', Row_Key: 's', Field: 'Weight_Raw', Raw_Value: 'x' } // not a schema_* finding -> untouched
+  ];
+  const out = SchemaCheckCore.planResolutions(fresh, openRows, 'note');
+  assert.deepStrictEqual(out, [{ DQ_ID: 'DQ-1', Handling: 'note' }]);
+  // empty findings = nothing reproduces = everything open resolves (an uncapped clean sheet); the capped-run guard is the caller's
+  assert.deepStrictEqual(SchemaCheckCore.planResolutions([], [openRows[0]], 'note'), [{ DQ_ID: 'DQ-1', Handling: 'note' }]);
+});
+
 if (failed) { console.log(failed + ' schema_check_core test(s) failed'); process.exit(1); }
 console.log('schema_check_core_test: all passed');
