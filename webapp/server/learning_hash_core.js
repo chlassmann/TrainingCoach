@@ -70,11 +70,32 @@ var LearningHashCore = (function () {
     return sign + head + (tail ? '.' + tail : '');
   }
 
-  /** @param {string} text @returns {string} */
-  function quote(text) {
+  /** P1-6: deterministic UTF-8-boundary truncation with a marker — only used when the caller opts in via
+   *  truncateStrings (never in the default path, so every previously computed hash stays byte-identical).
+   * @param {string} value @param {number} maxBytes @returns {string} */
+  function truncateUtf8(value, maxBytes) {
+    var marker = '…', budget = maxBytes - utf8Bytes(marker).length, out = '', acc = 0;
+    var parts = Array.from(value); /* code points, so a surrogate pair is never cut */
+    for (var i = 0; i < parts.length; i++) {
+      var b = utf8Bytes(parts[i]).length;
+      if (acc + b > budget) break;
+      out += parts[i]; acc += b;
+    }
+    return out + marker;
+  }
+
+  /** @param {string} text @param {number=} maxBytes 0/undefined = hard limit (throws), >0 = deterministic truncation @returns {string} */
+  function quote(text, maxBytes) {
     var value = String(text).normalize('NFC');
     if (!validUnicode(value)) throw fail('invalid unicode');
-    if (utf8Bytes(value).length > LIMITS.stringBytes) throw fail('string limit');
+    var bytes = utf8Bytes(value);
+    var cap = maxBytes === undefined ? 0 : Number(maxBytes);
+    if (bytes.length > LIMITS.stringBytes) {
+      if (!(cap > 0)) throw fail('string limit');
+      value = truncateUtf8(value, Math.min(cap, LIMITS.stringBytes));
+    } else if (cap > 0 && bytes.length > cap) {
+      value = truncateUtf8(value, cap);
+    }
     var out = '"';
     for (var i = 0; i < value.length; i++) {
       var code = value.charCodeAt(i), ch = value.charAt(i);
@@ -217,7 +238,10 @@ var LearningHashCore = (function () {
 
   /**
    * @param {any} input raw JSON text or a JS value
-   * @param {{fieldTypes?:Record<string,string>,optionalFields?:string[],enumFields?:string[],dateFields?:string[],timestampFields?:string[]}=} options
+   * @param {{fieldTypes?:Record<string,string>,optionalFields?:string[],enumFields?:string[],dateFields?:string[],timestampFields?:string[],truncateStrings?:number}=} options
+   *   truncateStrings (P1-6): opt-in — string values longer than this many UTF-8 bytes are deterministically truncated
+   *   (codepoint boundary + marker) instead of throwing "string limit". Only where real free text is hashed; the default
+   *   contract (throw) and every previously computed hash stay unchanged.
    * @returns {string}
    */
   function canonicalize(input, options) {
@@ -227,6 +251,7 @@ var LearningHashCore = (function () {
     (opts.dateFields || []).forEach(function (key) { types[key] = 'date'; });
     (opts.timestampFields || []).forEach(function (key) { types[key] = 'timestamp'; });
     var optional = new Set(opts.optionalFields || []);
+    var stringLimit = (Number(opts.truncateStrings) > 0) ? Math.min(Number(opts.truncateStrings), LIMITS.stringBytes) : 0;
     var root = typeof input === 'string' ? parse(input) : node(input);
 
     /** @param {any} current @param {number} depth @param {string} key @returns {string} */
@@ -242,11 +267,11 @@ var LearningHashCore = (function () {
       if (current.kind === 'decimal') return canonicalDecimal(current.value);
       if (current.kind === 'string') {
         var stringValue = String(current.value).normalize('NFC');
-        if (type === 'enum') return quote(stringValue.toLowerCase());
-        if (type === 'date') return quote(canonicalDate(stringValue));
-        if (type === 'timestamp') return quote(canonicalTimestamp(stringValue));
+        if (type === 'enum') return quote(stringValue.toLowerCase(), stringLimit);
+        if (type === 'date') return quote(canonicalDate(stringValue), stringLimit);
+        if (type === 'timestamp') return quote(canonicalTimestamp(stringValue), stringLimit);
         if (type === 'decimal') return canonicalDecimal(stringValue);
-        return quote(stringValue);
+        return quote(stringValue, stringLimit);
       }
       if (current.kind === 'array') {
         if (current.items.length > LIMITS.items) throw fail('array limit');
@@ -291,14 +316,14 @@ var LearningHashCore = (function () {
   /** @param {any} value @returns {string} */
   function revisionOf(value) { return hashCanonical({ spec_version: SPEC_VERSION, value: value }); }
 
-  /** @param {any} envelope @returns {string} */
-  function candidateId(envelope) {
+  /** P1-6: opts (e.g. { truncateStrings: 2048 }) pass through to canonicalize — default behavior unchanged. @param {any} envelope @param {any=} opts @returns {string} */
+  function candidateId(envelope, opts) {
     var required = ['spec_version', 'rule_id', 'rule_version', 'scope_key', 'evidence_revision', 'baseline_revision', 'signal'];
     required.forEach(function (key) {
       if (!envelope || envelope[key] === undefined || envelope[key] === null || envelope[key] === '') throw fail('missing envelope field ' + key);
     });
     if (envelope.spec_version !== SPEC_VERSION) throw fail('spec version');
-    return hashCanonical(envelope, { enumFields: ['spec_version'] });
+    return hashCanonical(envelope, Object.assign({ enumFields: ['spec_version'] }, opts || {}));
   }
 
   return {

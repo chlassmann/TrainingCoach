@@ -63,4 +63,23 @@ const first = H.candidateId(envelope);
 assert.strictEqual(first, H.candidateId(envelope));
 assert.notStrictEqual(first, H.candidateId(Object.assign({}, envelope, { evidence_revision: 'e2' })));
 assert.throws(() => H.candidateId(Object.assign({}, envelope, { spec_version: 'other' })), /spec version/);
+
+/* P1-6: opt-in truncateStrings — default hashes and all spec vectors above stay byte-identical */
+{
+  const long = 'x'.repeat(5000);
+  assert.throws(() => H.hashCanonical({ s: long }), /string limit/, 'default unchanged without the option');
+  const opt = { truncateStrings: 2048 };
+  assert.strictEqual(H.hashCanonical({ s: long }, opt), H.hashCanonical({ s: long }, opt), 'truncation is deterministic');
+  assert.notStrictEqual(H.hashCanonical({ s: long }, opt), H.hashCanonical({ s: long.slice(0, 2048) }, opt), 'truncated values are marked, not silently equal to the plain prefix');
+  assert.strictEqual(H.hashCanonical({ s: 'kurz' }, opt), H.hashCanonical({ s: 'kurz' }), 'short strings hash identical with and without the option');
+  const umlauts = 'ä'.repeat(3000); /* 6000 UTF-8 bytes: truncation must cut on a codepoint boundary, deterministically */
+  assert.strictEqual(H.hashCanonical({ s: umlauts }, opt), H.hashCanonical({ s: umlauts }, opt));
+  assert.ok(H.canonicalize(JSON.stringify({ s: umlauts }), opt).includes('…'), 'the truncation marker is in the canonical output');
+  assert.strictEqual(H.hashCanonical({ k1: long, k2: 'y'.repeat(3000) }, opt), H.hashCanonical({ k2: 'y'.repeat(3000), k1: long }, opt), 'truncation composes with key sorting');
+  assert.ok(H.utf8Bytes(H.canonicalize({ s: long }, opt)).length <= 65536);
+  /* candidateId passes the option through */
+  const bigEnvelope = Object.assign({}, envelope, { signal: { note: 'x'.repeat(5000) } });
+  assert.throws(() => H.candidateId(bigEnvelope), /string limit/, 'candidateId default unchanged');
+  assert.strictEqual(H.candidateId(bigEnvelope, { truncateStrings: 2048 }), H.candidateId(bigEnvelope, { truncateStrings: 2048 }), 'candidateId with truncation is deterministic');
+}
 console.log('learning_hash_test: ok (' + spec.test_vectors.length + ' vectors)');

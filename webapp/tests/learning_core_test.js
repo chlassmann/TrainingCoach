@@ -42,6 +42,19 @@ assert.strictEqual(durationResult.candidate.experiment.candidateEnvelope.signal.
 assert.strictEqual(durationResult.candidate.proposal.Kind, 'review_finding');
 assert.strictEqual(JSON.parse(durationResult.candidate.proposal.Payload_Json).suggested_change.kind, 'learning_experiment');
 
+/* P1-6: long free text (real data) no longer kills the hash entry points of the nightly learning review */
+{
+  const longPayload = { note: 'y'.repeat(5000), plan: { exercises: [{ name: 'Bankdrücken', cue: 'z'.repeat(5000) }] } };
+  let snapId = '';
+  assert.doesNotThrow(() => { snapId = C.snapshotId(longPayload); }, 'snapshotId must survive >4096-byte strings');
+  assert.ok(/^PS_[0-9a-f]{48}$/.test(snapId), 'snapshotId shape intact');
+  assert.strictEqual(C.snapshotId(longPayload), snapId, 'deterministic despite truncation');
+  let cj = '';
+  assert.doesNotThrow(() => { cj = C.canonicalJson(longPayload); }, 'canonicalJson must survive >4096-byte strings');
+  assert.strictEqual(C.canonicalJson(longPayload), cj, 'canonicalJson deterministic');
+  assert.strictEqual(C.snapshotId({ note: 'kurz' }), C.snapshotId({ note: 'kurz' }), 'short payloads unchanged');
+}
+
 const experimentRow = {
   Experiment_ID: 'LE1', Baseline_Revision: durationResult.candidate.experiment.baselineRevision,
   Baseline_Json: JSON.stringify(durationResult.candidate.experiment.baseline)
