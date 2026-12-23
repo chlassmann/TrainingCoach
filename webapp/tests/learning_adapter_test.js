@@ -273,7 +273,7 @@ function snapshotFixture(h) {
   // P2-1: the context key is cached per data version — a hit reads nothing, a bump or a mode change invalidates it
   const h = harness('active');
   h.seed('LearningExperiments', [experiment(h, null, { Evaluate_Until: '2099-01-01T00:00:00.000Z' })]);
-  const cacheStore = {};
+  /** @type {Record<string,string>} */ const cacheStore = {};
   h.c.CacheService = { getScriptCache: () => ({ get: (/** @type {string} */ k) => (cacheStore[k] === undefined ? null : cacheStore[k]), put: (/** @type {string} */ k, /** @type {string} */ v) => { cacheStore[k] = String(v); }, remove: (/** @type {string} */ k) => { delete cacheStore[k]; } }) };
   const key1 = h.call('ApiLearning_cacheKey_(ss)');
   const reads1 = h.state.reads;
