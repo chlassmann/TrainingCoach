@@ -41,7 +41,7 @@ var LearningCore = (function () {
     return value;
   }
   /** P1-6: truncateStrings opt-in — used only for stored-vs-fresh snapshot comparison (Api_learning.gs), where real free text used to throw. @param {any} value @returns {string} */
-  function canonicalJson(value) { return hash().canonicalize(JSON.stringify(decimalStrings(value)), { truncateStrings: 2048 }); }
+  function canonicalJson(value) { return hash().canonicalize(JSON.stringify(decimalStrings(value)), { truncateStrings: 4096 }); }
   /** @param {any[]} rows @returns {string} */
   function revisionOfRows(rows) {
     var sorted = (rows || []).map(function (/** @type {any} */ row) { return JSON.stringify(cleanRow(row)); }).sort();
@@ -182,7 +182,7 @@ var LearningCore = (function () {
       signal: Object.assign({ change: spec.change, sourceSessionIds: spec.sourceSessionIds || [], planRevision: revisionsNow.planRevision }, spec.signal || {}) });
     /* P1-6: real free text in the signal (Notes etc.) used to throw clhash "string limit" and kill the nightly
        learning review — the candidateId now truncates deterministically (opt-in; short signals hash unchanged). */
-    var candidateId = hash().candidateId(envelope, { truncateStrings: 2048 });
+    var candidateId = hash().candidateId(envelope, { truncateStrings: 4096 });
     var now = text(input.nowIso), until = spec.evaluateUntil || new Date(Date.parse(now) + (spec.evaluationDays || 28) * DAY_MS).toISOString();
     var experiment = { ruleId: spec.ruleId, ruleVersion: spec.ruleVersion || 1, scopeKey: spec.scopeKey, candidateId: candidateId, candidateEnvelope: envelope,
       baselineRevision: baselineRevision, evidenceRevision: revisionsNow.evidenceRevision, planRevision: revisionsNow.planRevision,
@@ -461,7 +461,7 @@ var LearningCore = (function () {
       questions: substitutionResult.questions, outcomeSuccessors: input.skipOutcomes ? [] : outcomes(input), collisions: deduped.collisions };
   }
   /** P1-6: truncateStrings opt-in — a long plan-snapshot text (Cue/Notes from real data) used to throw clhash "string limit". @param {any} payload @returns {string} */
-  function snapshotId(payload) { return 'PS_' + hash().hashCanonical(JSON.stringify(decimalStrings(payload)), { truncateStrings: 2048 }).slice(0, 48); }
+  function snapshotId(payload) { return 'PS_' + hash().hashCanonical(JSON.stringify(decimalStrings(payload)), { truncateStrings: 4096 }).slice(0, 48); }
   /** @param {any} input @returns {any} */
   function planSnapshot(input) {
     var plan = input.plan || {}, revisionsNow = input.revisions || { evidenceRevision: '', baselineRevision: '', planRevision: '' };

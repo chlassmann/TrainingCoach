@@ -129,7 +129,7 @@ function ApiLlm_run_(cfg, routing, spend, req, fetchFn) {
   if (cfg.debug) deps.onResponse = ApiLlm_writeDebug_;
   return LlmCore.call(
     deps,
-    { baseUrl: props.getProperty('LITELLM_BASE_URL'), key: props.getProperty('LITELLM_KEY'), providers: providers, usdEur: cfg.usdEur, routing: routing, budgetEur: cfg.budgetEur, spendEur: spend, warnPct: cfg.warnPct },
+    { baseUrl: props.getProperty('LITELLM_BASE_URL'), key: props.getProperty('LITELLM_KEY'), providers: providers, usdEur: cfg.usdEur, timeoutDefaultS: cfg.timeoutDefaultS, routing: routing, budgetEur: cfg.budgetEur, spendEur: spend, warnPct: cfg.warnPct }, /* P1-2 wiring fix: the review caught timeoutDefaultS being dropped here */
     req
   );
 }
@@ -203,9 +203,13 @@ function ApiLlm_writeUsage_(ss, rows, waitMs) {
   } finally { lock.releaseLock(); }
 }
 
-/** P1-3: last resort after repeated lock-busy — the (already billed) usage rows go to DataQuality for manual reconciliation. Never throws. */
+/** P1-3: last resort after repeated lock-busy — the (already billed) usage rows go to DataQuality for manual reconciliation. Never throws.
+ *  The append itself runs under one short lock try (review fix): this code only ever runs right after the script lock was starved,
+ *  and Api_append_ is a read-then-write — two parallel fallbacks could otherwise collide on the same target row. */
 function ApiLlm_usageLost_(ss, rows) {
   Api_log_('ERROR', 'llm_usage_write', 'LlmUsage lock busy nach 3 Versuchen — ' + rows.length + ' Usage-Zeile(n) nach DataQuality gerettet (Typ other, Status open).', { rows: rows.length });
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(2000)) { Api_log_('ERROR', 'llm_usage_write', 'Auch DataQuality-Fallback ohne Lock — Usage-Zeilen VERLOREN (P1-3): ' + JSON.stringify(rows).slice(0, 500), { rows: rows.length }); return; }
   try {
     var dq = Api_sheet_(ss, 'DataQuality');
     var header = Api_header_(dq);
@@ -218,6 +222,7 @@ function ApiLlm_usageLost_(ss, rows) {
       Status: 'open'
     }, header)], 'DataQuality', header);
   } catch (e) { Api_log_('ERROR', 'llm_usage_write', 'DataQuality-Fallback fehlgeschlagen — Usage-Zeilen VERLOREN: ' + String(e).slice(0, 120), { rows: rows.length }); }
+  finally { try { lock.releaseLock(); } catch (e2) { /* not held */ } }
 }
 
 function ApiLlm_appendRows_(sh, header, rows) {

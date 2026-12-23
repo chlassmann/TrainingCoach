@@ -213,7 +213,10 @@ var ProposalCore = (function () {
     var experiment = sc && sc.experiment;
     if (!experiment || !experiment.candidateEnvelope || !experiment.candidateId || !experiment.baseline || !experiment.baseline.sourceRows) return err('VALIDATION', 'Learning-Experiment unvollständig.');
     /** @type {string} */ var candidateId;
-    try { candidateId = learningHash().candidateId(experiment.candidateEnvelope); } catch { return err('VALIDATION', 'Learning-Kandidat ist nicht kanonisch.'); }
+    /* P1-6 review fix: the SAME truncation opts as learning_core.candidate() — a re-hash without them fails accept-time
+       validation for any envelope carrying a long string. 4096 = LIMITS.stringBytes: only inputs that previously threw
+       are affected, every hash computed before P1-6 stays valid. */
+    try { candidateId = learningHash().candidateId(experiment.candidateEnvelope, { truncateStrings: 4096 }); } catch { return err('VALIDATION', 'Learning-Kandidat ist nicht kanonisch.'); }
     if (candidateId !== String(experiment.candidateId)) return err('VALIDATION', 'Learning-Kandidaten-Hash stimmt nicht mit dem Inhalt überein.');
     var envelope = experiment.candidateEnvelope, envelopeSignal = envelope.signal || {};
     if (String(envelope.spec_version || '') !== 'clhash.v1' || String(envelope.rule_id || '') !== String(experiment.ruleId || '') || Number(envelope.rule_version) !== Number(experiment.ruleVersion) ||
@@ -365,6 +368,7 @@ var ProposalCore = (function () {
     /** @type {Record<string, any>} */ var cat = {};
     (ctx.exercises || []).forEach(function (/** @type {any} */ e) { cat[String(e.Exercise_ID)] = e; });
     /** @type {Write[]} */ var writes = [];
+    var pidSafe = String(proposalId || '').replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, 24) || 'X'; /* P1-7 review fix: id per proposal+position — retries are idempotent (same key), two different plans for one date don't collide */
     for (var i = 0; i < s.rows.length; i++) {
       var r = s.rows[i];
       var exId = String(r.exercise_id || '').trim();
@@ -377,9 +381,10 @@ var ProposalCore = (function () {
       var reps = String(r.reps || '').trim();
       var repParts = reps.split('-');
       var row = {
-        /* P1-7: the four req:true PlanSessions columns (schema check flagged every applied day plan as schema_empty_required) */
-        Plan_Item_ID: 'DAILY_' + String(s.date).replace(/-/g, '') + '_' + String(i + 1).padStart(2, '0'), /* deterministic: date + position */
+        /* P1-7: the five req:true PlanSessions columns (schema check flagged every applied day plan as schema_empty_required) */
+        Plan_Item_ID: 'DAILY_' + pidSafe + '_' + String(i + 1).padStart(2, '0'), /* deterministic: proposal + position */
         Horizon_ID: 'DAILY', Plan_Kind: 'daily', Status: 'planned', /* sentinel id: a daily plan has no horizon */
+        Rev: 1,
         Date: String(s.date), Session_Type: String(s.type),
         Pos: i + 1, Exercise_ID: exId, Sets: sets,
         Superset_Group: safeText(r.superset_with || '', 24), Rep_Min: repParts[0] ? safeText(repParts[0], 12) : '', Rep_Max: repParts[1] ? safeText(repParts[1], 12) : (repParts[0] ? safeText(repParts[0], 12) : ''),

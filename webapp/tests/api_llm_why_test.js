@@ -61,6 +61,7 @@ function harness(opts) {
   }
   const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'Europe/Berlin' };
   /** @type {any[]} */ const llmCalls = [];
+  /** @type {{level:string, fn:string, msg:string, ctx:any}[]} */ const logs = [];
   /** @type {number[]} */ const lockCalls = [];
   /** @type {any} */ let reenteredEnv = null;
   const sandbox = {
@@ -76,7 +77,7 @@ function harness(opts) {
   for (const f of ['Api.gs', 'Api_jobs.gs', 'Api_llm.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
   Object.assign(c, {
     Api_ss_: () => ss,
-    Api_log_() {},
+    Api_log_: (/** @type {string} */ level, /** @type {string} */ fn, /** @type {string} */ msg, /** @type {any=} */ ctx) => logs.push({ level: level, fn: fn, msg: msg, ctx: ctx }),
     Api_bumpVersion_: () => {},
     // stub the gateway: records the request, returns opts.llmRes; opts.reenter simulates the parallel race:
     // on the first call it re-invokes api_loadCheckWhy with the SAME opId while the first call is "in flight"
@@ -91,7 +92,7 @@ function harness(opts) {
   const why = (op, payload) => run('api_loadCheckWhy(' + JSON.stringify(op) + ',' + JSON.stringify(payload) + ')');
   /** @param {string} tab @returns {any[]} */
   const rows = (tab) => sheets[tab].data.slice(1).map((/** @type {any[]} */ r) => Object.fromEntries(headerOf(tab).map((h, i) => [h, r[i]])));
-  return { run, why, rows, llmCalls, sheets, lockCalls: () => lockCalls.length, reenteredEnv: () => reenteredEnv };
+  return { run, why, rows, llmCalls, sheets, logs, lockCalls: () => lockCalls.length, reenteredEnv: () => reenteredEnv };
 }
 
 const PAYLOAD = { exercise: 'Bankdrücken', weightKg: 62.5, reps: 6, rir: 0, targetRepMin: 8, targetRepMax: 10, targetRirMin: 1, targetRirMax: 2, suggestKg: 60, direction: 'down', reason_de: 'RIR 0 < Ziel 1-2 (Regel).' };
@@ -187,17 +188,28 @@ test('api_loadCheckWhy P1-1: parallel duplicate opId (race) -> exactly 1 LLM cal
 const USAGE_ROW = { Usage_ID: 'LU_test_1', Ts: '2026-12-22T10:00:00.000Z', Task_Key: 'AG-01', Model: 'main-model', Status: 'ok', Prompt_Version: 1 };
 
 test('api_loadCheckWhy P1-3: ApiLlm_writeUsage_ retries the lock; final lock-busy parks the usage rows in DataQuality instead of losing them', () => {
-  const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'TRUE' }], lockBusy: true });
+  const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'TRUE' }], lockBusy: true, lockFreeAfter: 3 }); /* 3 tries busy, the DQ fallback's own try gets the lock */
   const run = () => h.run('ApiLlm_writeUsage_(Api_ss_(), ' + JSON.stringify([USAGE_ROW]) + ')');
   assert.doesNotThrow(run, 'final lock-busy must not throw (the caller treats a throw as lost rows)');
   assert.strictEqual(h.rows('LlmUsage').length, 0);
-  assert.strictEqual(h.lockCalls(), 3, 'first try + 2 retries');
+  assert.strictEqual(h.lockCalls(), 4, '3 write tries + 1 DQ-fallback try');
   const dq = h.rows('DataQuality');
   assert.strictEqual(dq.length, 1);
   assert.strictEqual(dq[0].Tab, 'LlmUsage');
   assert.strictEqual(dq[0].Type, 'other');
   assert.strictEqual(dq[0].Status, 'open');
   assert.ok(String(dq[0].Raw_Value).indexOf('LU_test_1') >= 0, 'the lost row is recoverable from Raw_Value');
+});
+
+test('api_loadCheckWhy P1-3: TOTAL lock starvation (DQ try fails too) -> no DQ row, but the ERROR log carries the payload for manual recovery', () => {
+  const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'TRUE' }], lockBusy: true });
+  h.run('ApiLlm_writeUsage_(Api_ss_(), ' + JSON.stringify([USAGE_ROW]) + ')');
+  assert.strictEqual(h.rows('LlmUsage').length, 0);
+  assert.strictEqual(h.rows('DataQuality').length, 0);
+  assert.strictEqual(h.lockCalls(), 4);
+  const errs = h.logs.filter((/** @type {any} */ l) => l.level === 'ERROR');
+  assert.strictEqual(errs.length, 2, 'lock failure + verlorene-Zeilen log');
+  assert.ok(JSON.stringify(errs[1]).indexOf('LU_test_1') >= 0, 'the payload is in the error log');
 });
 
 test('api_loadCheckWhy P1-3: lock free on retry -> usage rows appended to LlmUsage, DataQuality untouched', () => {

@@ -221,6 +221,19 @@ test('Api_ss_ opens the spreadsheet once per execution', () => {
   assert.strictEqual(h.openCount(), 1);
 });
 
+test('P1-2 wiring: ApiLlm_run_ forwards timeoutDefaultS into the LlmCore cfg — a blank route Timeout_s uses the Config default, not the code fallback', () => {
+  const h = harness();
+  h.sheets.ModelRouting.data.push(headerOf('ModelRouting').map((/** @type {string} */ col) => ({ Task_Key: 'AG-XX', Order: '1', Alias: 'blank-timeout', Model: 'blank-timeout', Active: 'TRUE', Price_In_per_1M: '1', Price_Out_per_1M: '2', Timeout_s: '', Provider: '' })[col] || ''));
+  h.run('var SEEN = []; ApiLlm_fetch_ = function (url, f) { SEEN.push(f); return { status: 200, headers: {}, body: JSON.stringify({ choices: [{ message: { content: "ok" } }] }) }; };');
+  const out = h.run(`ApiLlm_run_({ timeoutDefaultS: 33, debug: false, budgetEur: 30, warnPct: 80, usdEur: undefined }, Rules.tableObjects({ header: Api_header_(Api_sheet_(Api_ss_(), 'ModelRouting')), rows: Api_readTail_(Api_sheet_(Api_ss_(), 'ModelRouting'), 50).rows }), 0, { task: 'AG-XX', messages: [{ role: 'user', content: 'hi' }], sync: false })`);
+  assert.strictEqual(out.result.ok, true, JSON.stringify(out.result));
+  assert.strictEqual(h.run('SEEN[0] && SEEN[0].timeoutS'), 33, 'the cfg timeout default reached LlmCore (was silently ignored)');
+  /* and without a cfg default -> 50, never 1 */
+  h.run('SEEN.length = 0;');
+  h.run(`ApiLlm_run_({ timeoutDefaultS: undefined, debug: false, budgetEur: 30, warnPct: 80, usdEur: undefined }, Rules.tableObjects({ header: Api_header_(Api_sheet_(Api_ss_(), 'ModelRouting')), rows: Api_readTail_(Api_sheet_(Api_ss_(), 'ModelRouting'), 50).rows }), 0, { task: 'AG-XX', messages: [{ role: 'user', content: 'hi' }], sync: false })`);
+  assert.strictEqual(h.run('SEEN[0] && SEEN[0].timeoutS'), 50);
+});
+
 test('LlmUsage waits 8000 ms first, retries twice (P1-3), and parks the rows in DataQuality on final lock-busy — the call result is never thrown away', () => {
   const h = harness();
   h.run(`
@@ -241,12 +254,12 @@ test('LlmUsage waits 8000 ms first, retries twice (P1-3), and parks the rows in 
   h.lockState.held = true;
   const busy = h.run(`ApiLlm_call_({ task: 'AG-02', messages: [], sync: true })`);
   assert.strictEqual(busy.ok, true, JSON.stringify(busy));
-  assert.deepStrictEqual(h.lockState.waits.slice(3), [8000, 2000, 2000], 'P1-3: first try with the full wait, then 2 short retries');
+  assert.deepStrictEqual(h.lockState.waits.slice(3), [8000, 2000, 2000, 2000], 'P1-3: first try with the full wait, then 2 short retries, then 1 short try for the DQ fallback');
   assert.strictEqual(h.sheets.LlmUsage.data.length, 4, 'no partial write while the lock is held');
-  assert.strictEqual(h.sheets.DataQuality.data.length, 2, 'P1-3: the billed usage row is parked in DataQuality, not lost');
-  assert.ok(JSON.stringify(h.sheets.DataQuality.data).includes('U4'), 'the parked row keeps the full usage JSON in Raw_Value');
+  assert.strictEqual(h.sheets.DataQuality.data.length, 1, 'total lock starvation (the DQ try fails too): no DQ row is possible');
   const errors = h.logEntries.filter((/** @type {any} */ entry) => entry && entry.fn === 'llm_usage_write' && entry.level === 'error');
-  assert.strictEqual(errors.length, 1);
+  assert.strictEqual(errors.length, 2, 'one for the lock failure, one carrying the rows inline');
+  assert.ok(JSON.stringify(errors[1]).includes('U4'), 'the lost rows are recoverable from the ERROR log');
   h.lockState.held = false;
 });
 

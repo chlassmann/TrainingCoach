@@ -267,14 +267,28 @@ test('D-plan accept: writes the session as dated PlanSessions template rows (pic
   assert.strictEqual(r.writes[0].row.Sets, 3);
   assert.strictEqual(r.writes[0].row.Rep_Min, '10');
   assert.strictEqual(r.writes[0].row.Rep_Max, '12');
-  /* P1-7: the four req:true PlanSessions columns must be filled — the schema check flagged every applied day plan */
+  /* P1-7 + review fixes: all eight req:true PlanSessions columns must be filled — the schema check flagged every applied day plan */
+  const tabsP = JSON.parse(fs.readFileSync(path.join(__dirname, '../schema/tabs.json'), 'utf8')).tabs.find((/** @type {any} */ t) => t.tab === 'PlanSessions');
+  const reqCols = tabsP.columns.filter((/** @type {any} */ c) => c.req).map((/** @type {any} */ c) => c.name);
+  for (const col of reqCols) assert.ok(r.writes[0].row[col] !== '' && r.writes[0].row[col] !== undefined, 'req column filled: ' + col);
   assert.strictEqual(r.writes[0].row.Plan_Kind, 'daily');
   assert.strictEqual(r.writes[0].row.Status, 'planned');
   assert.strictEqual(r.writes[0].row.Horizon_ID, 'DAILY', 'sentinel id: a daily plan has no horizon');
-  assert.strictEqual(r.writes[0].row.Plan_Item_ID, 'DAILY_20261127_01', 'deterministic id: date + position');
+  assert.strictEqual(r.writes[0].row.Plan_Item_ID, 'DAILY_P1_01', 'deterministic id: proposal + position');
+  assert.strictEqual(r.writes[0].row.Rev, 1);
   assert.strictEqual(r.changes.length, 1);
   assert.strictEqual(r.changes[0].Entity, 'plan');
   assert.strictEqual(r.next.Status, 'accepted');
+});
+
+test('D-plan accept: a MULTI-exercise day plan appends one PlanSessions row per exercise (rowKey by Plan_Item_ID), not one merged row', () => {
+  const multi = JSON.parse(JSON.stringify(planPayload));
+  multi.sessions[0].rows.push({ exercise_id: 'EX_lat_raise_cable', sets: 2, reps: '12', target_rir: '2', rest_s: 60, superset_with: null, role: 'secondary', note: '' });
+  const r = decide(row('daily_plan', multi));
+  assert.ok(r.ok, JSON.stringify(r.err));
+  assert.strictEqual(r.writes.length, 2, 'both exercises survive as separate rows');
+  assert.notStrictEqual(r.writes[0].row.Plan_Item_ID, r.writes[1].row.Plan_Item_ID, 'distinct keys (P1-7 review fix: the pending-merge must not collapse them)');
+  assert.deepStrictEqual(r.writes.map((/** @type {any} */ w) => w.row.Pos), [1, 2]);
 });
 
 test('D-plan accept refuses an unmapped exercise (assign first) and a bad date / sets count', () => {

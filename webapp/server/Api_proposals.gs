@@ -24,6 +24,7 @@ function ApiProp_rowKey_(tab, r) {
   if (tab === 'ExerciseMuscle') return String(r.Exercise_ID) + '|' + String(r.Muscle); // D171: the schema key — without it every row shares the fallback key and an upsert overwrote the previous muscle
   if (tab === 'RuleParams') return String(r.Param_ID) + '|' + String(r.Scope || 'global'); // D184: the schema key of TAB-28
   if (tab === 'LearningExperiments') return String(r.Experiment_ID) + '|' + String(r.Rev);
+  if (tab === 'PlanSessions') return String(r.Plan_Item_ID); /* P1-7 review fix: without this every daily-plan row shared the fallback key and the pending-merge collapsed a multi-exercise plan into ONE row */
   return String(r.Rule_ID !== undefined ? r.Rule_ID : r.Change_ID);
 }
 
