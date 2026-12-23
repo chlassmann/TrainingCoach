@@ -16,16 +16,8 @@ fixtures/
 webapp/.clasp.json
 clasp-ci.json
 
-# ---- Android: build outputs and local config only (see APK-ANLEITUNG.md) ----
-android/build/
-android/app/build/
-android/.gradle/
-android/.idea/
-android/.kotlin/
-android/local.properties
-
 # ---- Large local bundle (offline snapshot) ----
-training-coach.bundle
+training-coach.bundle
 *.bundle
 
 # ---- Agent / tooling workspaces ----

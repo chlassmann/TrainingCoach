@@ -173,38 +173,20 @@ test('ScreensCore.validateBodyDays accepts muscleMass and range-checks muscleMas
   assert.ok(/kcal/.test(bad.err.msg), bad.err.msg);
 });
 
-test('api_healthSyncDays (vm, stubs): validates the day list, filters to the selection, feeds batchWrite, reports the summary', () => {
+test('api_healthSyncDays is REMOVED (Android app deprecated): no endpoint, no window into the Drive pipeline', () => {
   const fs = require('fs'); const path = require('path'); const vm = require('vm');
-  /** @type {any[]} */ const batch = [];
-  /** @param {string} name @param {string} id @param {string} text */ const mkFile = (name, id, text) => ({ getName: () => name, getId: () => id, getLastUpdated: () => new Date(), getBlob: () => ({ getDataAsString: () => text }) });
-  /** @param {any[]} items */ const mkIter = (items) => { let i = 0; return { hasNext: () => i < items.length, next: () => items[i++] }; };
-  /** @param {string} name @param {any[]} files @param {any[]} subs */ const mkFolder = (name, files, subs) => ({ getName: () => name, getFiles: () => mkIter(files), getFolders: () => mkIter(subs) });
-  const folder = mkFolder('Health Sync', [], [
-    mkFolder('Health Sync Gewicht', [mkFile('Gewicht 2026.12.10.csv', ID('g1'), GEWICHT_CSV)], []),
-    mkFolder('Health Sync Schritte', [mkFile('Schritte 2026.12.10 Health Connect.csv', ID('s1'), SCHRITTE_HC)], []),
-  ]);
   const ctx = vm.createContext({
-    DriveImportCore, HealthSyncCore: require('../server/health_sync_core.js'), Rules: { weekOf }, ScreensCore, ShotCore: require('../server/shot_core.js'), // D194/H6: ApiDriveImport_prepare_ reads the shared range table
-    Api_ss_: () => ({}), ApiHealthSync_rows_: () => [],
-    DriveApp: { getFolderById: () => folder },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'HEALTHSYNC_DRIVE_FOLDER_ID' ? 'FOLDER1' : null), setProperty: () => undefined, deleteProperty: () => undefined }) },
+    DriveImportCore, HealthSyncCore: require('../server/health_sync_core.js'), Rules: { weekOf }, ScreensCore, ShotCore: require('../server/shot_core.js'),
+    Api_ss_: () => ({}), ApiHealthSync_rows_: () => [], ApiJobs_todayIso_: () => '2026-12-15', Api_log_: () => {},
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => null, setProperty: () => undefined, deleteProperty: () => undefined }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => undefined }) },
-    ApiJobs_todayIso_: () => '2026-12-15',
-    Api_batchWriteImpl_: (/** @type {any[]} */ ops) => { batch.push(...ops); return { data: { results: ops.map((/** @type {any} */ o) => ({ opId: o.opId, status: 'ok' })) } }; },
-    Api_log_: () => {},
-    Api_guardCall_: (/** @type {Function} */ fn) => { const r = fn(); return r.err ? { ok: false, data: null, err: r.err } : { ok: true, data: r.data, err: null }; },
+    Api_guardCall_: (/** @type {Function} */ fn) => fn()
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_drive_import.gs'), 'utf8'), ctx);
-  const run = vm.runInContext('api_healthSyncDays', ctx);
-  assert.strictEqual(run('').err.code, 'VALIDATION');
-  assert.strictEqual(run('2026-12-10,nix,2026-12-10').ok, true, 'invalid entries dropped, dupes deduped');
-  assert.strictEqual(run(['2026-12-10', '2026-12-11']).data.requested, 2);
-  assert.strictEqual(run(['2026-12-10', '2026-12-11']).data.found, 1, 'only 2026-12-10 has CSV data');
-  assert.strictEqual(run(['2026-12-10']).data.ops, 1);
-  assert.strictEqual(batch.length >= 1, true);
-  assert.strictEqual(batch[0].type, 'body_week');
-  assert.deepStrictEqual(batch[0].payload.days, { '2026-12-10': { weight: 69.65, bodyFat: 7.8, steps: 242 } });
-  assert.strictEqual(run(['2027-01-01']).err.code, 'VALIDATION', 'future day rejected');
+  assert.strictEqual(vm.runInContext('typeof api_healthSyncDays', ctx), 'undefined', 'the Android-only endpoint must not exist');
+  const src = fs.readFileSync(path.join(__dirname, '../server/Api_drive_import.gs'), 'utf8');
+  assert.ok(!/function api_healthSyncDays/.test(src), 'no api_healthSyncDays function left in Api_drive_import.gs');
+  assert.ok(!fs.existsSync(path.join(__dirname, '../../android')), 'the android/ app directory is gone');
 });
 
 

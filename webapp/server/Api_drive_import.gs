@@ -268,16 +268,8 @@ function ApiDriveImport_runDaysImpl_(isos) {
   };
 }
 
-function api_healthSyncDays(days) {
-  return Api_guardCall_(function () {
-    var normalized = HealthSyncCore.normalizeDays(days, ApiJobs_todayIso_());
-    if (!normalized.ok) return { err: { code: 'VALIDATION', msg: normalized.msg } };
-    var out = ApiDriveImport_runExclusive_({ days: normalized.days, runId: 'manual-' + Date.now() });
-    if (out.deferred) return { err: { code: 'LOCK_BUSY' }, retryable: true };
-    if (out.error) return { err: { code: 'INTERNAL', msg: String(out.error).slice(0, 200) }, retryable: true };
-    return { data: out };
-  }, 'healthSyncDays');
-}
+/* P1-8: api_healthSyncDays REMOVED — the endpoint was reachable only from the deprecated Android app; the web client
+   syncs via api_enqueueJob('health_sync', ...), the Drive trigger imports daily on its own. */
 
 function ApiDriveImport_backfill() {
   var s = ApiDriveImport_run_(7);

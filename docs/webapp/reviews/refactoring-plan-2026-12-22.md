@@ -124,7 +124,7 @@ Size: M. **Gate:** exactly one Config parse implementation remains (grep-verifia
 | Dead readiness fallback in screens.js | P2-5 (client rework) |
 | "Deferred per D144" validator shipped | decide in P4 schema pass |
 | menuStart_ (no production caller) | delete + tests, P0/P4 |
-| api_healthSyncDays Android-only | keep while Android app lives; document |
+| api_healthSyncDays Android-only | REMOVED (P1-8, 2026-12-23): Android app deprecated and deleted (`android/`, APK guide, endpoint); the web client syncs via the health_sync job, the nightly Drive trigger stays |
 | android/ clutter, root .gitignore | P0-3 |
 
 ---

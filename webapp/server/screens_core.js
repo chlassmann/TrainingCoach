@@ -155,7 +155,7 @@ var ScreensCore = (function () {
 
 
   // ---------------- per-day body data (D120/D121) ----------------
-  // Circumferences can come from the Android sync app (android/); flat per-day columns, no JSON, no weekly averages
+  // Circumferences/health days come from manual entry or the Health Sync pipeline (Drive import); flat per-day columns, no JSON, no weekly averages
   var DAY_KEYS = ['weight', 'bodyFat', 'muscleMass', 'kcal', 'protein', 'carbs', 'fat', 'steps', 'waist', 'chest', 'arm', 'thigh', 'sleep', 'sleepQuality'];
   var DAY_RANGE_KEY = { weight: 'weight', bodyFat: 'body_fat_pct', muscleMass: 'muscle_mass_kg', kcal: 'kcal', protein: 'protein_g', carbs: 'carbs_g', fat: 'fat_g', steps: 'steps', waist: 'waist_cm', chest: 'chest_cm', arm: 'arm_cm', thigh: 'thigh_cm', sleep: 'sleep_min', sleepQuality: 'sleep_quality' };
   var DAY_LABEL = { weight: 'Gewicht', bodyFat: 'Körperfett', muscleMass: 'Muskelmasse', kcal: 'kcal', protein: 'Protein', carbs: 'Kohlenhydrate', fat: 'Fett', steps: 'Schritte', waist: 'Taille', chest: 'Brust', arm: 'Oberarm', thigh: 'Oberschenkel', sleep: 'Schlaf', sleepQuality: 'Schlafqualität' };

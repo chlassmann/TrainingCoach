@@ -172,7 +172,7 @@ const weekOf = (/** @type {string} */ iso) => TcShot.weekStartOf(iso);
     assert.strictEqual(ShotCore.resolveDate('XXXX-02-29', '2027-03-01'), '2024-02-29');
   });
 
-  // ---- Health Sync (android/): tracked day keys validate; sleep is tracked again (D191) ----
+  // ---- Health Sync pipeline: tracked day keys validate; sleep is tracked again (D191) ----
   await test('HC sync: muscleMass, steps, circumferences, sleep and Note validate, land in flat columns and read back', () => {
     const r = /** @type {any} */ (ScreensCore.planBodyWeek('hc1', { weekStart: '2026-11-13', days: { '2026-11-14': { muscleMass: 33.3, steps: 8200, waist: 80.5, chest: 98.5, arm: 31.5, thigh: 47.5, sleep: 465, sleepQuality: 80 } }, source: 'manual', note: 'via Health Sync' }, {}, { weekOf: Rules.weekOf, nowIso: '2026-11-15T10:00:00Z' }));
     assert.strictEqual(r.ok, true, JSON.stringify(r.err));
