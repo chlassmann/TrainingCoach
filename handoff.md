@@ -1,5 +1,13 @@
 # Handoff index
 
+## Current status — 2026-12-22 (full review + refactoring plan)
+
+- **State:** Review and refactoring plan complete; Phase 0 (hygiene) in progress. Everything below is the historical index.
+- **Read first:** `docs/webapp/reviews/full-review-2026-12-22.md` (verified findings: bugs B1-B13, latency L1-L10, config sprawl, schema drift, workbook signals) and `docs/webapp/reviews/refactoring-plan-2026-12-22.md` (phases 0-7 with user decisions of 2026-12-22).
+- **Decisions (2026-12-22, binding):** WeekOverride remove · Prompts tab seed · Profile+Anchors remove · SafetyEvents gate-read remove (stays manual log) · HorizonTargets keep as optional prior · OP_TYPES: implement all 8 (Phase 7 roadmap, per-type confirmation before build).
+- **Known stale references in this index:** MIG-11 manifest tools (verify_manifest.py is at `migration/verify_manifest.py`; several `reports/*.md` and `webapp/schema/test_import.js`/`importCsv.js` no longer exist) — historical, do not follow.
+- **Phase 0 changes 2026-12-22:** clasp workflow script-id literal removed (fails without the `CLASP_SCRIPT_ID` repo variable), importer-test skips made visible in CI, root `.gitignore` added (dist, migration/out, fixtures/, .clasp.json, android build outputs, bundle).
+
 - **Release 2026.12.21 incl. Nachtrag 1 (D194-D197, code tested, NOT live)**: review fixes H2/H3/H6/M1, Health-Sync-Konsolidierung D195, CI-Haertung M10, AppLog-IDs L5; D197: no automatic confirm (day split, held days logged), access MYSELF. Session handoff: `docs/webapp/handoff/review-session-2026-12-21.md`. Next: release 2026.12.x per `docs/webapp/plans/release-2026.12.x-plan.md`. Release notes, runbook and rollback: `docs/webapp/releases/release-2026.12.21.md`; user checks: `docs/webapp/handoff/review-phase0-2026-12-21.md`.
 
 - **Review-Fixes 20.12.2026 (D192/D193, Code getestet, NOT live)**: AppLog-Locking/Batching, Request-Cache, Retention-Lock, Drive-/Job-Fehlerlogs, Config-Parser, echter 1RM und präzisere Safety-Phrasen. Deployment und manuelle Live-Schritte: `docs/webapp/handoff/review-runtime-fixes-2026-12-20.md`.
