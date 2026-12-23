@@ -55,7 +55,6 @@ No code in this round (D4). Language English; sheet column names are ASCII `Snak
 | TAB-36 | LearningExperiments | S | Experiment_ID+Rev | Append-only revision chain of user-approved learning experiments, frozen baselines, outcomes and rollback state |
 | TAB-37 | Start | U | - | App-managed UI tab (menuStart_, 16x2 links/labels); no schema columns (P4) |
 | TAB-38 | Wochenstatus | U | - | App-managed UI tab (menuDashboard_, weekly KPI table); no schema columns (P4) |
-| TAB-39 | LLM-Modelle | V | - | Manual German notes view; model/pricing truth is TAB-22 ModelRouting; Phase 5 replaces it (P4) |
 | TAB-40 | ModelCatalog | S | Provider+Model | Live model metadata (limits, prices) synced monthly; price truth for the routing editor prefill and drift check |
 
 ## 3. Tab definitions
@@ -290,8 +289,6 @@ Purpose: durable, append-only revision chain for continuous learning (D189). A n
 App-managed UI tab, written by `menuStart_` (16x2 labels/links, layout owned by the app). Kind U, no schema columns; documented here so the schema check does not flag it as an orphan tab (P4). The app rewrites it only when it recognises its own marker in A1.
 ### TAB-38 Wochenstatus
 App-managed UI tab, written by `menuDashboard_` (weekly KPI table Soll/Ist). Kind U, no schema columns; documented here so the schema check does not flag it as an orphan tab (P4).
-### TAB-39 LLM-Modelle
-Manual German notes/view tab, no code reads or writes it. Source of truth for models and prices is TAB-22 ModelRouting; Phase 5 (model catalog) will replace this view. Kind V, no schema columns; documented here so the schema check does not flag it as an orphan tab (P4).
 
 ### TAB-40 ModelCatalog
 P5: live model catalog, one row per provider+model, written only by the `catalog_sync` job (monthly trigger + admin menu item) and never by hand. Kind S, key `Provider`+`Model`. Columns: `Model` text, req, `gpt-6.2-sol`; `Provider` text, req, `litellm` (the proxy; `gemini` = direct); `Context_Length` int; `Max_Completion_Tokens` int; `Price_In_per_1M`/`Price_Out_per_1M` num (blank = no source states a price, never guessed; Gemini lists limits but no prices); `Currency` enum(EUR|USD) (`EUR` only when Config `usd_eur` is a positive number, else `USD`; blank when no price); `Source` text, `litellm+openrouter` (sources that contributed, in priority order); `Fetched_At` ts, req (an unchanged row is rewritten only when the fetch day changes, so a rerun on the same day is a no-op). The routing editor prefills from it and the drift check compares ModelRouting prices (EUR) against it, only for EUR rows: deviation above 20 percent either way raises a `price_drift` DataQuality row.

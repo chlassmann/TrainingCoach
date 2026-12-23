@@ -84,21 +84,21 @@ const parsed = parseDoc();
 const byId = {};
 schema.tabs.forEach((t) => { byId[t.id] = t; });
 
-test('tab count is 37 in tabs.json and in 02 (34 schema tabs + 3 ui/view; P4: Profile/WeekOverride/PlanHorizon removed, P5: ModelCatalog added)', () => {
-  assert.strictEqual(schema.tabs.length, 37);
+test('tab count is 36 in tabs.json and in 02 (34 schema tabs + 2 ui tabs; P4: Profile/WeekOverride/PlanHorizon removed, P5: ModelCatalog added, LLM-Modelle retired)', () => {
+  assert.strictEqual(schema.tabs.length, 36);
   assert.strictEqual(schema.tabs.filter((t) => t.kind === 'S' || t.kind === 'E').length, 34);
-  assert.strictEqual(schema.tabs.filter((t) => t.kind === 'U' || t.kind === 'V').length, 3);
-  assert.strictEqual(Object.keys(parsed.tabs).length, 37);
-  assert.strictEqual(Object.keys(parsed.overview).length, 37);
+  assert.strictEqual(schema.tabs.filter((t) => t.kind === 'U' || t.kind === 'V').length, 2);
+  assert.strictEqual(Object.keys(parsed.tabs).length, 36);
+  assert.strictEqual(Object.keys(parsed.overview).length, 36);
 });
 
-test('tab ids are unique, ascending TAB-xx; removed ids TAB-02/09/10 stay retired (never reused); names unique', () => {
+test('tab ids are unique, ascending TAB-xx; removed ids TAB-02/09/10/39 stay retired (never reused); names unique', () => {
   schema.tabs.forEach((t, i) => {
     assert.ok(/^TAB-\d\d$/.test(t.id), t.id + ' format');
     if (i) assert.ok(t.id > schema.tabs[i - 1].id, t.id + ' ascending');
   });
-  assert.ok(!schema.tabs.some((t) => ['TAB-02', 'TAB-09', 'TAB-10'].includes(t.id)), 'retired ids must not come back');
-  assert.strictEqual(new Set(schema.tabs.map((t) => t.tab)).size, 37);
+  assert.ok(!schema.tabs.some((t) => ['TAB-02', 'TAB-09', 'TAB-10', 'TAB-39'].includes(t.id)), 'retired ids must not come back');
+  assert.strictEqual(new Set(schema.tabs.map((t) => t.tab)).size, 36);
 });
 
 test('tab name, kind and key equal the overview table of 02', () => {

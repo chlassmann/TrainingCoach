@@ -26,7 +26,7 @@ const SCAN = ['server', 'schema/migrateLive.js'];
   'menuSchemaCheck_': 'menu callback (custom menu; WP7/M8 schema check)',
   'menuSeedConfigDefaults_': 'menu callback (custom menu; P3-2 seeds missing Config default rows)',
   'menuCleanConfigRows_': 'menu callback (custom menu; P3-3 deletes Config rows with an empty Key)',
-  'menuDropRemovedTabs_': 'menu callback (custom menu; P4 deletes the retired tabs Profile/Anchors/WeekOverride/PlanHorizon after backup)',
+  'menuDropRemovedTabs_': 'menu callback (custom menu; P4 deletes the retired tabs Profile/Anchors/WeekOverride/PlanHorizon/LLM-Modelle after backup)',
   'menuSeedPrompts_': 'menu callback (custom menu; P4-3 seeds/updates the Prompts tab from the inline prompt constants)',
   'menuMaintenance_': 'menu callback (custom menu; P4-10 deletes Jobs husks, backfills Config Updated_At/Rev, resolves the historical ChangeLog DQ backlog)',
   'menuCatalogSync_': 'menu callback (custom menu; P5 syncs ModelCatalog and runs the price-drift check)',

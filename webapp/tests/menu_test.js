@@ -387,21 +387,22 @@ test('P3-3 menuCleanConfigRows: deletes ONLY rows with an empty Key (the corrupt
   assert.strictEqual(bumps, 1, 'no bump without a change');
 });
 
-test('P4 menuDropRemovedTabs: deletes exactly the four retired tabs, one ChangeLog row per tab, idempotent, version bumped once', () => {
+test('P4 menuDropRemovedTabs: deletes exactly the five retired tabs, one ChangeLog row per tab, idempotent, version bumped once', () => {
   const data = seed();
   data.Profile = [['Key', 'Value', 'Source', 'Updated_At', 'Rev']];
   data.Anchors = [['Anchor_ID', 'Muscle', 'Exercise_ID', 'Gym_ID', 'Active', 'Updated_At', 'Rev']];
   data.WeekOverride = [['Override_ID', 'Date', 'Session_ID', 'Week_Start_Override', 'Reason', 'Stated_On'], ['WO_001', '2026-10-27', 's', '2026-10-30', 'r', '2026-10-26']];
   data.PlanHorizon = [['Horizon_ID']];
+  data['LLM-Modelle'] = [['Modell', 'Preis']];
   const h = harness(data);
   let bumps = 0;
   vm.runInContext('var Api_bumpVersion_ = () => { bumpsHook(); };', Object.assign(h.ctx, { bumpsHook: () => { bumps++; } }));
   const msg = vm.runInContext('menuDropRemovedTabs_()', h.ctx);
-  assert.ok(/4 Tab/.test(msg) && msg.includes('Profile') && msg.includes('Anchors'), msg);
-  ['Profile', 'Anchors', 'WeekOverride', 'PlanHorizon'].forEach((t) => assert.ok(!(t in h.data), t + ' deleted'));
+  assert.ok(/5 Tab/.test(msg) && msg.includes('Profile') && msg.includes('Anchors'), msg);
+  ['Profile', 'Anchors', 'WeekOverride', 'PlanHorizon', 'LLM-Modelle'].forEach((t) => assert.ok(!(t in h.data), t + ' deleted'));
   assert.ok('Sessions' in h.data && 'Config' in h.data, 'productive tabs survive');
   const drops = h.state.appended.filter((/** @type {any[]} */ r) => r[2] === 'sheet');
-  assert.strictEqual(drops.length, 4, 'one ChangeLog row per deleted tab');
+  assert.strictEqual(drops.length, 5, 'one ChangeLog row per deleted tab');
   assert.ok(drops.every((/** @type {any[]} */ r) => r[4] === 'delete' && r[7] === 'user'), 'audit shape Entity/Action/Source');
   assert.strictEqual(bumps, 1, 'dataVersion bumped so clients refetch');
   const msg2 = vm.runInContext('menuDropRemovedTabs_()', h.ctx);

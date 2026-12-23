@@ -3,9 +3,9 @@
 > **Update 2026-12-23 (P4 umgesetzt):** `Profile` (TAB-02), `WeekOverride` (TAB-09) und `PlanHorizon`
 > (TAB-10) sind aus `tabs.json` entfernt — die IDs bleiben dauerhaft reserviert. Der Menüpunkt
 > „Entfernte Tabs löschen (P4 — zuerst Backup!)“ tilgt sie (plus die Waise `Anchors`) aus dem Live-Sheet.
-> `Start`, `Wochenstatus` und `LLM-Modelle` sind als kind U/V dokumentiert (TAB-37/38/39) und lösen
+> `Start` und `Wochenstatus` sind als kind U dokumentiert (TAB-37/38) und lösen
 > damit keine `schema_orphan_tab`-Befunde mehr aus. `Prompts` wird aus den Inline-Prompt-Konstanten
-> geseedet (P4-3); `LLM-Modelle` wird in Phase 5 durch den ModelCatalog ersetzt; der SafetyEvents-Gate-Read
+> geseedet (P4-3); `LLM-Modelle` (TAB-39) ist entfernt (Nutzer-Entscheid 2026-12-23, ersetzt durch ModelCatalog TAB-40; ID dauerhaft reserviert, der Menüpunkt „Entfernte Tabs löschen“ tilgt das Live-Tab); der SafetyEvents-Gate-Read
 > ist entfernt (Nutzer-Entscheid 2026-12-22). Die Tabellen unten sind teilweise noch der historische
 > Stand (2026-12-03); maßgeblich sind `tabs.json` + `02-data-model.md`.
 

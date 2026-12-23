@@ -199,7 +199,7 @@ function menuCleanConfigRows_() {
  */
 function menuDropRemovedTabs() { return Menu_run_('Entfernte Tabs löschen', menuDropRemovedTabs_); }
 function menuDropRemovedTabs_() {
-  var victims = ['Profile', 'Anchors', 'WeekOverride', 'PlanHorizon']; // P4: fixed list — never a name from a cell
+  var victims = ['Profile', 'Anchors', 'WeekOverride', 'PlanHorizon', 'LLM-Modelle']; // P4: fixed list — never a name from a cell
   var ss = Api_ss_();
   var out = ApiJobs_withLock_(function () {
     /** @type {string[]} */ var gone = [];
@@ -212,7 +212,7 @@ function menuDropRemovedTabs_() {
     return { gone: gone };
   });
   if (out.busy) return 'Ein anderer Lauf hält gerade den Script-Lock — bitte in wenigen Sekunden wiederholen.';
-  if (!out.gone.length) return 'Nichts zu tun: keine der entfernten Tabs (Profile, Anchors, WeekOverride, PlanHorizon) existiert mehr.';
+  if (!out.gone.length) return 'Nichts zu tun: keine der entfernten Tabs (Profile, Anchors, WeekOverride, PlanHorizon, LLM-Modelle) existiert mehr.';
   var sh = ss.getSheetByName('ChangeLog');
   if (sh) { // one audit row per deleted tab, like every other state change
     var h = Api_header_(sh), now = new Date().toISOString();

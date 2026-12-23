@@ -10,12 +10,12 @@ Datum: 2026-12-23 · Vorgänger: `gemini-phase5-handoff-2026-12-23.md` · Plan: 
 ## Decisions
 1. TAB-40 = kind S (Rev nötig für In-Place-Upsert), Spalten `Price_In/Out_per_1M` + `Currency`, `Fetched_At` (statt `*_EUR`/`Updated_At`).
 2. EUR-Preise nur mit Config `usd_eur` (nie geraten); ohne Kurs: USD-Zeilen, Drift übersprungen, Prefill nur Limits + Hinweis.
-3. `catalog_sync` flaggt nur (DataQuality `price_drift`), korrigiert nichts. LLM-Modelle-Tab (TAB-39) unberührt.
+3. `catalog_sync` flaggt nur (DataQuality `price_drift`), korrigiert nichts. LLM-Modelle-Tab (TAB-39) per Nutzer-Entscheid 2026-12-23 aus dem Schema entfernt (ID reserviert); der Menüpunkt „Entfernte Tabs löschen (P4 — zuerst Backup!)“ löscht das Live-Tab mit.
 4. Cache 6 h (CacheService-Maximum) statt 24 h; ein Cache-Eintrag pro Modell (100-KB-Limit).
 5. P5-5 ist Nutzeraktion (siehe Open) — kein Code schreibt Preise ins Live-Sheet.
 
 ## Open (Nutzer, nach Deploy)
-① Menü „Modellkatalog synchronisieren (P5)" einmal laufen lassen (Config `usd_eur` vorher pflegen), ② optional `catalogSyncInstallTrigger` (Monatstrigger), ③ Drift-Befunde in DataQuality lesen und die Preise im Routing-Editor korrigieren (gpt-6.2-sol, gemini-flash-lite), ④ Zeilen AG-06-embed + Fallbacks AG-01/02/04/05 im Editor anlegen (Prefill), ⑤ Entscheid: TAB-39 löschen oder behalten; Pflege von `usd_eur` (manuell).
+① Menü „Modellkatalog synchronisieren (P5)" einmal laufen lassen (Config `usd_eur` vorher pflegen), ② optional `catalogSyncInstallTrigger` (Monatstrigger), ③ Drift-Befunde in DataQuality lesen und die Preise im Routing-Editor korrigieren (gpt-6.2-sol, gemini-flash-lite), ④ Zeilen AG-06-embed + Fallbacks AG-01/02/04/05 im Editor anlegen (Prefill), ⑤ `usd_eur` pflegt der Nutzer selbst (entschieden 2026-12-23); den Menüpunkt „Entfernte Tabs löschen“ nach Backup einmal laufen lassen (entfernt nun auch `LLM-Modelle`, sonst `schema_orphan_tab`).
 
 ## Next
 Phase 7 (OP_TYPES) erst nach „go". Vor dem Push: Review-Befunde erledigt, Nutzer bestätigt Push-als-Deploy.
