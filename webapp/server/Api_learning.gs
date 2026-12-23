@@ -161,7 +161,7 @@ function ApiLearning_flushPending_(ss, context) {
       var exists = (context.tables.ChangeLog || []).some(function (candidate) { return String(candidate.Change_ID) === String(change.Change_ID); });
       if (exists) return;
       try {
-        var before = (context.tables.LearningExperiments || []).filter(function (candidate) { return String(candidate.Experiment_ID) === String(row.Experiment_ID) && Number(row.Rev) === Number(row.Rev) - 1; })[0];
+        var before = (context.tables.LearningExperiments || []).filter(function (candidate) { return String(candidate.Experiment_ID) === String(row.Experiment_ID) && Number(candidate.Rev) === Number(row.Rev) - 1; })[0];
         var appended = ApiLearning_appendSuccessor_(ss, context.tables, row, before, context.nowIso, row.Invalidation_Reason || 'Learning-Status');
         if (appended.experiment || appended.change) wrote = true;
       } catch (e) { Api_log_('WARN', 'learning_status', 'ChangeLog retry failed; derived gate remains authoritative', { experimentId: String(row.Experiment_ID) }); }
@@ -185,11 +185,12 @@ function ApiLearning_context_(ss, nowIso) {
   return context;
 }
 
-/** Read + compute happen OUTSIDE the script lock (P2-1); the lock covers only the flush and the callback's own writes.
- *  @param {any} ss @param {(context:any)=>any} fn @param {number=} waitMs */
+/** Write-path context (rememberPlan_, runJob_): read + compute UNDER the script lock, so the callback's writes and the
+ *  verified stamp see exactly the state the lock protects (P2-1 review — the read is bounded, the lock no longer waits on
+ *  full-tab reads). @param {any} ss @param {(context:any)=>any} fn @param {number=} waitMs */
 function ApiLearning_withContext_(ss, fn, waitMs) {
-  var context = ApiLearning_readContext_(ss, new Date().toISOString());
   var out = ApiJobs_withLock_(function () {
+    var context = ApiLearning_readContext_(ss, new Date().toISOString());
     var flushed = ApiLearning_flushPending_(ss, context);
     if (flushed.busy) return { busy: true };
     return fn(context);
@@ -221,10 +222,10 @@ function ApiLearning_cachedKey_(mode) {
   return null;
 }
 
-/** Fresh key computation + best-effort flush + cache write (shared by the key and snapshot paths). @returns {{mode:string, key:string}} */
+/** Fresh key computation (pure read, NO flush — pending successors are written by the write paths or the nightly job, and a
+ *  flush here would put the script lock back into the bootstrap key path). @returns {{mode:string, key:string}} */
 function ApiLearning_freshKey_(ss, nowIso) {
   var context = ApiLearning_readContext_(ss, nowIso);
-  ApiLearning_flushPending_(ss, context);
   var entry = { mode: context.mode, key: String(context.key || '') };
   ApiLearning_keyCachePut_(JSON.stringify(entry));
   return entry;
@@ -271,12 +272,11 @@ function ApiLearning_proposalContext_(ss, ctx) {
   return ctx;
 }
 
-/** Lock-free runtime path (P2-1): the read+compute runs outside the script lock, pending successors flush best-effort (the
- *  nightly job or the next session start retries); the applied overrides are derived from the fresh snapshot either way. */
+/** Lock-free runtime path (P2-1): the read+compute runs outside the script lock, NO flush here (the write paths and the
+ *  nightly job persist pending successors; the derived gate is authoritative regardless). */
 function ApiLearning_runtime_(ss, input, params, date) {
   if (ApiLearning_mode_(ss) === 'off') return { input: input, params: params, context: { mode: 'off', key: 'off', overrides: [] }, applied: [] };
   var context = ApiLearning_readContext_(ss, new Date().toISOString());
-  ApiLearning_flushPending_(ss, context);
   var valid = [], muscles = ApiLearning_muscleCaps_(ss, context.params);
   context.overrides.forEach(function (override) {
     var change = override.change || {}, type = String(change.type || '');

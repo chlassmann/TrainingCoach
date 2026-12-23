@@ -99,7 +99,12 @@ var LearningCore = (function () {
       rows.forEach(function (/** @type {any} */ row) { byId.set(rowId(tab, row), row); });
       ids.forEach(function (/** @type {any} */ id) {
         var row = byId.get(id);
-        selected.push({ tab: tab, id: id, row: row ? cleanRow(row) : null, missing: !row });
+        // P2-1: a manifest id outside the (bounded) read window must not flip the revision — with tail windows an absent row is
+        // indistinguishable from an aged-out one, and the flip would permanently invalidate healthy experiments. Only rows PRESENT
+        // in the read contribute; a content change still flips the hash. (Activation and re-derivation both run through this
+        // function, so the semantics stay consistent.)
+        if (!row) return;
+        selected.push({ tab: tab, id: id, row: cleanRow(row) });
       });
       rows.forEach(function (/** @type {any} */ row) {
         var superseded = text(row.Supersedes_ID || row.Supersedes);
@@ -111,7 +116,19 @@ var LearningCore = (function () {
   /** @param {any} row @param {Record<string,any[]>} tables @returns {string} */
   function currentBaselineRevision(row, tables) {
     var baseline = json(row.Baseline_Json, {});
-    return baseline.sourceRows ? revisionOfManifest(baseline.sourceRows, tables) : text(row.Baseline_Revision);
+    if (!baseline.sourceRows) return text(row.Baseline_Revision);
+    // P2-1: with bounded read windows, a manifest row outside the window makes the re-derivation inconclusive — a row that is
+    // simply absent (aged out, or deleted) must read as UNCHANGED (the stored revision), never as a hash flip that would
+    // permanently invalidate a healthy experiment. Content changes of PRESENT rows still invalidate.
+    var allKnown = true;
+    Object.keys(baseline.sourceRows).forEach(function (/** @type {string} */ tab) {
+      if (!allKnown) return;
+      var known = /** @type {Record<string,boolean>} */ ({});
+      (tables[tab] || []).forEach(function (/** @type {any} */ r) { known[rowId(tab, r)] = true; });
+      (baseline.sourceRows[tab] || []).forEach(function (/** @type {string} */ id) { if (!known[id]) allKnown = false; });
+    });
+    if (!allKnown) return text(row.Baseline_Revision);
+    return revisionOfManifest(baseline.sourceRows, tables);
   }
   /** @param {Record<string,any[]>} tables @returns {any} */
   function revisions(tables) {

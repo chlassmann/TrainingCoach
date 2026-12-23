@@ -75,6 +75,13 @@ function Api_batchWriteImpl_(ops, clientVersion, lockWaitMs) {
     // outside the lock: params + assisted ids, validation (a batch with nothing writable skips the lock)
     var schema = Api_schema_(ss);
     var anyValid = ops.some(function (op) { return ApiCore.validateOp(op, schema).ok; });
+    // P2-1 review: the learning snapshot context is read OUTSIDE the lock (pure read, no flush); a cold key cache must not
+    // extend the script-lock hold of every batchWrite with a full learning read.
+    var learningContextPre = null;
+    if (ops.some(function (op) { return op && op.type === 'session_start' && op.payload && op.payload.planSnapshotId; })) {
+      try { learningContextPre = typeof ApiLearning_snapshotContext_ === 'function' ? ApiLearning_snapshotContext_(ss, new Date().toISOString()) : null; }
+      catch (e) { learningContextPre = { mode: 'unknown', key: '' }; Api_log_('WARN', 'learning_snapshot', 'Current learning context unavailable; snapshots stay unverified', { error: String(e).slice(0, 120) }); }
+    }
     var lock = LockService.getScriptLock();
     var waitMs = Api_batchLockWaitMs_(ops, lockWaitMs);
     if (anyValid && !lock.tryLock(waitMs)) return { err: { code: 'LOCK_BUSY' }, retryable: true };
@@ -100,8 +107,7 @@ function Api_batchWriteImpl_(ops, clientVersion, lockWaitMs) {
       if (needsHealthFlags) state.healthFlags = ApiHealthSync_rows_(ss);
       if (ops.some(function (op) { return op && op.type === 'session_start' && op.payload && op.payload.planSnapshotId; })) {
         learningSnapshots = Api_learningSnapshots_(Api_sheet_(ss, 'OpsDedup'));
-        try { learningContext = typeof ApiLearning_snapshotContext_ === 'function' ? ApiLearning_snapshotContext_(ss, batchNow) : null; }
-        catch (e) { learningContext = { mode: 'unknown', key: '' }; Api_log_('WARN', 'learning_snapshot', 'Current learning context unavailable; snapshots stay unverified', { error: String(e).slice(0, 120) }); }
+        learningContext = learningContextPre; // read before the lock (P2-1 review); may be null when no learning module is deployed
       }
       if (ops.some(function (op) { return op && op.type === 'outlook_save'; })) { // E-10 queue op: existing rows for the by-Date upsert (read inside the lock, like the body weeks)
         state.outlook = { rows: ApiJobs_readTable_(Api_sheet_(ss, 'OutlookDays'), 800).rows };
@@ -511,8 +517,10 @@ function Api_dataVersion_() {
   if (!v) { v = String(Date.now()); c.put('dataVersion', v, API_BOOTSTRAP_TTL_S); }
   return v;
 }
+var _versionSeq = 0; // P2-1 review: two bumps in the same millisecond must not produce the same version string (stale caches)
 function Api_bumpVersion_() {
-  CacheService.getScriptCache().put('dataVersion', String(Date.now()) + Math.floor(Math.random() * 1000), API_BOOTSTRAP_TTL_S);
+  _versionSeq++;
+  CacheService.getScriptCache().put('dataVersion', String(Date.now()) + '-' + _versionSeq + '-' + Math.floor(Math.random() * 1000), API_BOOTSTRAP_TTL_S);
 }
 function Api_cachePut_(key, obj) {
   try {

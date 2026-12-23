@@ -80,6 +80,13 @@ assert.strictEqual(C.revisionOfRows([largeRow]), largeRevision);
 assert.notStrictEqual(C.revisionOfRows([Object.assign({}, largeRow, { Summary_Json: largePrefix + 'B' + '😀'.repeat(40000) })]), largeRevision, 'content beyond the first chunk changes the revision');
 assert.strictEqual(C.revisionOfRows(Array.from({ length: 1100 }, (_, index) => ({ Set_ID: 'SET' + index }))).length, 64);
 
+// P2-1: a manifest id outside the (bounded) read window must not flip the revision — it would permanently invalidate healthy experiments
+const manifestTables = { Sessions: [session(0, 60)], Sets: [set(0)] };
+const manifest = { Sessions: ['S0', 'GHOST_SESSION'], Sets: ['SET0', 'GHOST_SET'] };
+assert.strictEqual(C.revisionOfManifest(manifest, manifestTables), C.revisionOfManifest({ Sessions: ['S0'], Sets: ['SET0'] }, manifestTables), 'an absent manifest row does not change the revision');
+assert.notStrictEqual(C.revisionOfManifest({ Sessions: ['S0'] }, Object.assign({}, manifestTables, { Sessions: [Object.assign({}, session(0, 60), { Session_Min: 99 })] })), C.revisionOfManifest({ Sessions: ['S0'] }, manifestTables), 'a present row still flips on content change');
+assert.strictEqual(C.currentBaselineRevision(experimentRow, manifestTables), C.currentBaselineRevision(experimentRow, Object.assign({}, manifestTables, { Sets: [] })), 'a manifest row aged out of the window keeps the revision stable');
+
 const snapPlan = { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', exercises: [{ exerciseId: 'EX_A', sets: [{ weightKg: 50, reps: 10 }] }] };
 const snapInput = { plan: snapPlan, date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60,
   estimatedMinutes: 63, baselineEstimatedMinutes: 60, params: { 'est.overhead.min': 8 }, planStructure: 'A', plannedSetCount: 3, planItems: [], experimentIds: ['LE1'],

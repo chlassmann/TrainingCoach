@@ -579,6 +579,25 @@ test('P2-6: keystrokes persist debounced — the input event does not write, the
 });
 
 // ---------- fix round A: glue harness ----------
+test('P2-5: the runner CSS is injected once per document, not per init or render', () => {
+  const created = /** @type {any[]} */ ([]);
+  const doc = /** @type {any} */ ({
+    getElementById: (/** @type {string} */ id) => created.some((el) => el.id === id) ? { id } : null,
+    createElement: (/** @type {string} */ _tag) => { const el = { id: '', textContent: '' }; created.push(el); return el; },
+    head: { appendChild: () => {} }
+  });
+  const mkRoot = () => /** @type {any} */ ({ ownerDocument: doc, innerHTML: '', addEventListener: () => {}, querySelector: () => null });
+  /** @type {any} */ (globalThis).Rules = { parseWeight, nextLoad, topSetBackoff, loadCheck };
+  const mkCtx = (/** @type {any} */ root) => ({ root,
+    queue: { enqueue: () => ({ opId: 'q' }), peek: () => [], rejected: () => [] },
+    kick: () => Promise.resolve(), lsGet: () => null, lsSet: () => {}, isoToday: () => '2026-11-10', bootstrap: () => ({ params: PARAMS, session: PLAN }) });
+  try {
+    TcRunner.init(mkCtx(mkRoot()));
+    TcRunner.init(mkCtx(mkRoot()));
+    assert.strictEqual(created.length, 1, 'two inits, one style element');
+    assert.ok(created[0].textContent.includes('.tcr'), 'the style carries the runner CSS');
+  } finally { delete /** @type {any} */ (globalThis).Rules; }
+});
 /** @param {{today?:string, gate?:any, checkText?:Function, safety?:any, boot?:any, store?:Map<string,string>, call?:Function}} [o] */
 function glue(o) {
   const op = o || {};
