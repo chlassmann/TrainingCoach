@@ -45,7 +45,7 @@ function fakeSheet(header) {
 function harness(opts) {
   opts = opts || {};
   /** @type {Record<string, any>} */ const sheets = {};
-  ['Config', 'OpsDedup', 'LlmUsage', 'ModelRouting'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
+  ['Config', 'OpsDedup', 'LlmUsage', 'ModelRouting', 'DataQuality'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
   const seed = (/** @type {string} */ tab, /** @type {any[]} */ rows) => rows.forEach((r) => sheets[tab].data.push(headerOf(tab).map((h) => (r[h] === undefined ? '' : r[h]))));
   seed('Config', opts.config || []);
   seed('OpsDedup', opts.opsDedup || []);
@@ -61,13 +61,14 @@ function harness(opts) {
   }
   const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'Europe/Berlin' };
   /** @type {any[]} */ const llmCalls = [];
+  /** @type {number[]} */ const lockCalls = [];
   /** @type {any} */ let reenteredEnv = null;
   const sandbox = {
     console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, ApiCore, SCHEMA_V: 1, BUILD_ID: 'b',
     Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'OWNER_EMAIL' ? 'me@x' : null) }) },
     CacheService: { getScriptCache: () => ({ get: () => null, put: () => {} }) },
-    LockService: { getScriptLock: () => ({ tryLock: () => !opts.lockBusy, hasLock: () => false, releaseLock() {} }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => { lockCalls.push(1); return !opts.lockBusy || (opts.lockFreeAfter !== undefined ? lockCalls.length > opts.lockFreeAfter : false); }, hasLock: () => false, releaseLock() {} }) },
     Utilities: { formatDate: (/** @type {Date} */ d) => d.toISOString().slice(0, 10) },
     Rules: { RULES_HASH: 'h', tableObjects: (/** @type {any} */ t) => t.rows.map((/** @type {any[]} */ r) => Object.fromEntries(t.header.map((/** @type {string} */ h, /** @type {number} */ i) => [h, r[i]]))) }
   };
@@ -90,7 +91,7 @@ function harness(opts) {
   const why = (op, payload) => run('api_loadCheckWhy(' + JSON.stringify(op) + ',' + JSON.stringify(payload) + ')');
   /** @param {string} tab @returns {any[]} */
   const rows = (tab) => sheets[tab].data.slice(1).map((/** @type {any[]} */ r) => Object.fromEntries(headerOf(tab).map((h, i) => [h, r[i]])));
-  return { run, why, rows, llmCalls, sheets, reenteredEnv: () => reenteredEnv };
+  return { run, why, rows, llmCalls, sheets, lockCalls: () => lockCalls.length, reenteredEnv: () => reenteredEnv };
 }
 
 const PAYLOAD = { exercise: 'Bankdrücken', weightKg: 62.5, reps: 6, rir: 0, targetRepMin: 8, targetRepMax: 10, targetRirMin: 1, targetRirMax: 2, suggestKg: 60, direction: 'down', reason_de: 'RIR 0 < Ziel 1-2 (Regel).' };
@@ -181,6 +182,31 @@ test('api_loadCheckWhy P1-1: parallel duplicate opId (race) -> exactly 1 LLM cal
   assert.strictEqual(dup.data.duplicate, true);
   assert.strictEqual(dup.data.llm, false, 'duplicate falls back to the rule answer while the first call is pending');
   assert.strictEqual(dup.data.why, PAYLOAD.reason_de);
+});
+
+const USAGE_ROW = { Usage_ID: 'LU_test_1', Ts: '2026-12-22T10:00:00.000Z', Task_Key: 'AG-01', Model: 'main-model', Status: 'ok', Prompt_Version: 1 };
+
+test('api_loadCheckWhy P1-3: ApiLlm_writeUsage_ retries the lock; final lock-busy parks the usage rows in DataQuality instead of losing them', () => {
+  const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'TRUE' }], lockBusy: true });
+  const run = () => h.run('ApiLlm_writeUsage_(Api_ss_(), ' + JSON.stringify([USAGE_ROW]) + ')');
+  assert.doesNotThrow(run, 'final lock-busy must not throw (the caller treats a throw as lost rows)');
+  assert.strictEqual(h.rows('LlmUsage').length, 0);
+  assert.strictEqual(h.lockCalls(), 3, 'first try + 2 retries');
+  const dq = h.rows('DataQuality');
+  assert.strictEqual(dq.length, 1);
+  assert.strictEqual(dq[0].Tab, 'LlmUsage');
+  assert.strictEqual(dq[0].Type, 'other');
+  assert.strictEqual(dq[0].Status, 'open');
+  assert.ok(String(dq[0].Raw_Value).indexOf('LU_test_1') >= 0, 'the lost row is recoverable from Raw_Value');
+});
+
+test('api_loadCheckWhy P1-3: lock free on retry -> usage rows appended to LlmUsage, DataQuality untouched', () => {
+  const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'TRUE' }], lockBusy: true, lockFreeAfter: 1 });
+  h.run('ApiLlm_writeUsage_(Api_ss_(), ' + JSON.stringify([USAGE_ROW]) + ')');
+  assert.strictEqual(h.rows('LlmUsage').length, 1);
+  assert.strictEqual(h.rows('LlmUsage')[0].Usage_ID, 'LU_test_1');
+  assert.strictEqual(h.rows('DataQuality').length, 0);
+  assert.strictEqual(h.lockCalls(), 2);
 });
 
 test('api_loadCheckWhy: gateway failure -> fallback reason_de with llm:false, still acked (user never sees an error)', () => {

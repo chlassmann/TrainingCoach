@@ -49,7 +49,7 @@ function harness(/** @type {any[]=} */ configRows = []) {
     try { logEntries.push(JSON.parse(entry)); } catch { logEntries.push(entry); }
   };
   /** @type {Record<string, any>} */ const sheets = {};
-  ['ModelRouting', 'ChangeLog', 'Jobs', 'Config', 'AppLog', 'LlmUsage', 'Cycle'].forEach((/** @type {string} */ t) => { sheets[t] = fakeSheet(headerOf(t)); });
+  ['ModelRouting', 'ChangeLog', 'Jobs', 'Config', 'AppLog', 'LlmUsage', 'Cycle', 'DataQuality'].forEach((/** @type {string} */ t) => { sheets[t] = fakeSheet(headerOf(t)); });
   (configRows || []).forEach((/** @type {any} */ r) => sheets.Config.data.push(headerOf('Config').map((/** @type {string} */ h) => r[h] === undefined ? '' : r[h])));
   sheets.ModelRouting.data.push(headerOf('ModelRouting').map((/** @type {string} */ h) => (/** @type {Record<string,string>} */ ({ Task_Key: 'AG-02', Order: '1', Alias: 'planner', Model: 'planner', Active: 'TRUE', Price_In_per_1M: '1', Price_Out_per_1M: '2', Timeout_s: '50', Provider: '' }))[h] || ''));
   const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'Europe/Berlin' };
@@ -221,7 +221,7 @@ test('Api_ss_ opens the spreadsheet once per execution', () => {
   assert.strictEqual(h.openCount(), 1);
 });
 
-test('LlmUsage always waits 8000 ms and surfaces LOCK_BUSY without throwing away the call result', () => {
+test('LlmUsage waits 8000 ms first, retries twice (P1-3), and parks the rows in DataQuality on final lock-busy — the call result is never thrown away', () => {
   const h = harness();
   h.run(`
     var usageSeq = 0;
@@ -241,8 +241,10 @@ test('LlmUsage always waits 8000 ms and surfaces LOCK_BUSY without throwing away
   h.lockState.held = true;
   const busy = h.run(`ApiLlm_call_({ task: 'AG-02', messages: [], sync: true })`);
   assert.strictEqual(busy.ok, true, JSON.stringify(busy));
-  assert.strictEqual(h.lockState.waits[3], 8000);
-  assert.strictEqual(h.sheets.LlmUsage.data.length, 4);
+  assert.deepStrictEqual(h.lockState.waits.slice(3), [8000, 2000, 2000], 'P1-3: first try with the full wait, then 2 short retries');
+  assert.strictEqual(h.sheets.LlmUsage.data.length, 4, 'no partial write while the lock is held');
+  assert.strictEqual(h.sheets.DataQuality.data.length, 2, 'P1-3: the billed usage row is parked in DataQuality, not lost');
+  assert.ok(JSON.stringify(h.sheets.DataQuality.data).includes('U4'), 'the parked row keeps the full usage JSON in Raw_Value');
   const errors = h.logEntries.filter((/** @type {any} */ entry) => entry && entry.fn === 'llm_usage_write' && entry.level === 'error');
   assert.strictEqual(errors.length, 1);
   h.lockState.held = false;

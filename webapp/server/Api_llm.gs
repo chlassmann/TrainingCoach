@@ -183,17 +183,41 @@ function ApiLlm_usageRows_(ss) {
   return t.header.length ? Rules.tableObjects(t) : [];
 }
 
-/** Appends usage rows in the sheet's own column order (missing columns stay empty). */
+/** Appends usage rows in the sheet's own column order (missing columns stay empty).
+ *  P1-3: a single lock-busy used to throw and lose the rows (5 live losses on 2026-12-22) — the lock is now retried
+ *  twice, and a final failure parks the rows in DataQuality (Raw_Value = the full JSON) instead of losing them. */
 function ApiLlm_writeUsage_(ss, rows, waitMs) {
   if (!rows.length) return;
   var sh = Api_sheet_(ss, 'LlmUsage');
   var header = Api_header_(sh);
   var lock = LockService.getScriptLock(); // Api_append_ reads getLastRow()+1 then writes: a parallel job/sync call must not hit the same row (spend would be undercounted)
   var timeoutMs = waitMs === undefined ? API_LLM_BACKGROUND_LOCK_WAIT_MS : waitMs;
-  if (!lock.tryLock(timeoutMs)) throw new Error('LlmUsage lock busy');
+  var got = lock.tryLock(timeoutMs);
+  for (var i = 0; !got && i < 2; i++) {
+    if (typeof Utilities !== 'undefined' && typeof Utilities.sleep === 'function') Utilities.sleep(400);
+    got = lock.tryLock(Math.min(2000, timeoutMs));
+  }
+  if (!got) { ApiLlm_usageLost_(ss, rows); return; }
   try {
     ApiLlm_appendRows_(sh, header, rows);
   } finally { lock.releaseLock(); }
+}
+
+/** P1-3: last resort after repeated lock-busy — the (already billed) usage rows go to DataQuality for manual reconciliation. Never throws. */
+function ApiLlm_usageLost_(ss, rows) {
+  Api_log_('ERROR', 'llm_usage_write', 'LlmUsage lock busy nach 3 Versuchen — ' + rows.length + ' Usage-Zeile(n) nach DataQuality gerettet (Typ other, Status open).', { rows: rows.length });
+  try {
+    var dq = Api_sheet_(ss, 'DataQuality');
+    var header = Api_header_(dq);
+    var payload = ApiCore.safeText(JSON.stringify(rows), 45000);
+    Api_append_(dq, [ApiCore.toRow({
+      DQ_ID: 'DQ_llmusage_' + Date.now() + '_' + Math.floor(Math.random() * 1e6),
+      Ts: new Date().toISOString(), Tab: 'LlmUsage', Row_Key: String((rows[0] && rows[0].Ts) || ''), Field: 'Usage_Rows',
+      Type: 'other', Raw_Value: payload,
+      Handling: 'Lock busy nach 3 Versuchen — Zeilen manuell in LlmUsage nachtragen (JSON in Raw_Value).',
+      Status: 'open'
+    }, header)], 'DataQuality', header);
+  } catch (e) { Api_log_('ERROR', 'llm_usage_write', 'DataQuality-Fallback fehlgeschlagen — Usage-Zeilen VERLOREN: ' + String(e).slice(0, 120), { rows: rows.length }); }
 }
 
 function ApiLlm_appendRows_(sh, header, rows) {
