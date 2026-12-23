@@ -27,6 +27,7 @@ function onOpen() {
     .addItem('Config: Zeilen ohne Key aufräumen (P3-3)', 'menuCleanConfigRows')
     .addItem('Entfernte Tabs löschen (P4 — zuerst Backup!)', 'menuDropRemovedTabs')
     .addItem('Prompts: aus Code befüllen (P4-3)', 'menuSeedPrompts')
+    .addItem('Wartung: Jobs/Config/DataQuality aufräumen (P4-10)', 'menuMaintenance')
 
     .addSeparator()
     .addItem('Bootstrap-Cache leeren', 'menuClearCache')
@@ -99,6 +100,76 @@ function menuSeedConfigDefaults_() {
 /** P3-3: deletes Config rows with an EMPTY Key (the corrupt multi-line JSON row in the live sheet, 2026-12-22). Reports what was removed; rows with a Key are never touched. */
 function menuCleanConfigRows() { return Menu_run_('Config aufräumen', menuCleanConfigRows_); }
 function menuSeedPrompts() { return Menu_run_('Prompts befüllen', menuSeedPrompts_); } /* P4-3: backend in Api_prompts.gs */
+
+/**
+ * P4-10 one-time + repeatable maintenance of the live sheet's known debris (all counts verified in the MIG-05 snapshot):
+ *  1. Jobs husks — rows with an empty Status AND Type (5 in the live sheet: JOB_OP_* crash remains) are DELETED; they carry
+ *     only a Job_ID and can never run. Legitimate failed/queued rows are never touched.
+ *  2. Config backfill — rows with a Key but an empty Updated_At/Rev get Updated_At=now, Rev=1 (5 in the live sheet), so the
+ *     schema check's schema_empty_required noise disappears at the source.
+ *  3. ChangeLog backlog — open schema_empty_required DataQuality rows on Tab ChangeLog are resolved as historical (60 in the
+ *     live sheet, all CHG_PR_* from the FL-08 development phase; every current writer fills Entity/Entity_ID/Action/Source).
+ *     A genuinely new empty row would be re-flagged by the next Schema-Check (it dedups only against OPEN rows).
+ *  4. Triage report — the remaining open DataQuality rows are grouped by Tab+Type+Field and listed in the result message.
+ * Everything under the script lock (scan + apply is one step); the fixed name/class filters are machine constants, never cell values.
+ */
+function menuMaintenance() { return Menu_run_('Wartung (P4)', menuMaintenance_); }
+function menuMaintenance_() {
+  var ss = Api_ss_(), nowIso = new Date().toISOString();
+  var out = ApiJobs_withLock_(function () {
+    // 1. Jobs husks
+    var jobs = Api_readTail_(Api_sheet_(ss, 'Jobs'), 2000);
+    var ji = jobs.header.indexOf('Status'), ti = jobs.header.indexOf('Type');
+    /** @type {number[]} */ var husks = [];
+    if (ji >= 0 && ti >= 0) {
+      var jStart = Math.max(2, Api_sheet_(ss, 'Jobs').getLastRow() - jobs.rows.length + 1);
+      jobs.rows.forEach(function (r, i) {
+        if (String(r[ji] == null ? '' : r[ji]).trim() === '' && String(r[ti] == null ? '' : r[ti]).trim() === '') husks.push(jStart + i);
+      });
+      husks.slice().sort(function (a, b) { return b - a; }).forEach(function (row) { Api_sheet_(ss, 'Jobs').deleteRow(row); }); // bottom-up
+    }
+    // 2. Config backfill (Key present, Updated_At/Rev empty)
+    var cfg = Api_readTail_(Api_sheet_(ss, 'Config'), API_CONFIG_WINDOW_ROWS);
+    var ki = cfg.header.indexOf('Key'), ui = cfg.header.indexOf('Updated_At'), ri = cfg.header.indexOf('Rev');
+    var cfgBackfilled = 0;
+    if (ki >= 0 && ui >= 0 && ri >= 0) {
+      var cStart = Math.max(2, Api_sheet_(ss, 'Config').getLastRow() - cfg.rows.length + 1);
+      cfg.rows.forEach(function (r, i) {
+        if (String(r[ki] == null ? '' : r[ki]).trim() === '') return;
+        if (String(r[ui] == null ? '' : r[ui]).trim() !== '' && String(r[ri] == null ? '' : r[ri]).trim() !== '') return;
+        var row = cStart + i;
+        if (String(r[ui] == null ? '' : r[ui]).trim() === '') Api_sheet_(ss, 'Config').getRange(row, ui + 1).setValue(nowIso);
+        if (String(r[ri] == null ? '' : r[ri]).trim() === '') Api_sheet_(ss, 'Config').getRange(row, ri + 1).setValue(1);
+        cfgBackfilled++;
+      });
+    }
+    // 3. ChangeLog historical backlog in DataQuality
+    var dq = Api_readTail_(Api_sheet_(ss, 'DataQuality'), 2000);
+    var dqSh = Api_sheet_(ss, 'DataQuality');
+    var dqi = { Tab: dq.header.indexOf('Tab'), Type: dq.header.indexOf('Type'), Status: dq.header.indexOf('Status'), DQ: dq.header.indexOf('DQ_ID'), Field: dq.header.indexOf('Field') };
+    var resolved = 0;
+    /** @type {Record<string, number>} */ var open = {};
+    if (dq.header.length) {
+      var updates = [];
+      dq.rows.forEach(function (r) {
+        var tab = String(r[dqi.Tab]), type = String(r[dqi.Type]), status = String(r[dqi.Status] == null ? '' : r[dqi.Status]).trim();
+        if (status === 'open') {
+          var group = tab + '/' + type + '/' + String(dqi.Field >= 0 ? r[dqi.Field] : '') ;
+          open[group] = (open[group] || 0) + 1;
+          if (tab === 'ChangeLog' && type === 'schema_empty_required') updates.push({ tab: 'DataQuality', keyCol: 'DQ_ID', key: String(r[dqi.DQ]), values: { Status: 'resolved', Handling: 'P4-10: historisch (FL-08-Altbestand); jeder aktuelle ChangeLog-Writer fuellt Entity/Entity_ID/Action/Source' } });
+        }
+      });
+      if (updates.length) { Api_applyUpdates_(ss, updates, { DataQuality: dq.header }); resolved = updates.length; }
+    }
+    return { husks: husks.length, cfgBackfilled: cfgBackfilled, resolved: resolved, open: open };
+  });
+  if (out.busy) return 'Ein anderer Lauf hält gerade den Script-Lock — bitte in wenigen Sekunden wiederholen.';
+  if (out.husks || out.cfgBackfilled || out.resolved) Api_bumpVersion_(ss);
+  var groups = Object.keys(out.open).sort().map(function (g) { return g + ' (' + out.open[g] + ')'; });
+  var msg = 'Wartung: ' + out.husks + ' Job-Leichen gelöscht, ' + out.cfgBackfilled + ' Config-Zeilen ergänzt, ' + out.resolved + ' ChangeLog-Befunde erledigt.';
+  if (groups.length) msg += ' Offen zur Prüfung: ' + groups.join(', ') + '.';
+  return msg;
+}
 function menuCleanConfigRows_() {
   var ss = Api_ss_(), sh = Api_sheet_(ss, 'Config');
   var out = ApiJobs_withLock_(function () { /* P3-2 review: scan + delete under the script lock, like every Config write */

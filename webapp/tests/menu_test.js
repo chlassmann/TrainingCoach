@@ -186,7 +186,19 @@ function harness(data, noUiSelection) {
     Api_readTail_: (/** @type {any} */ sh, /** @type {number} */ _maxRows) => ({ header: sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String), rows: sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues() : [] }), /* P3-3: menuCleanConfigRows_ reads Config through Api_readTail_ */
     ApiJobs_withLock_: (/** @type {any} */ fn) => fn(), /* P3-2 review: the cleanup runs under the script lock in production; the menu harness stubs the lock like Api_append_ */
     API_CONFIG_WINDOW_ROWS: 400, /* P3-3: Api_config.gs is not loaded here; the window constant comes from the stub */
-    Api_append_: (/** @type {any} */ _sh, /** @type {any[][]} */ rows, /** @type {string} */ tab) => { state.appended.push(...rows); data[tab].push(...rows); }, console });
+    Api_append_: (/** @type {any} */ _sh, /** @type {any[][]} */ rows, /** @type {string} */ tab) => { state.appended.push(...rows); data[tab].push(...rows); },
+    Api_applyUpdates_: (/** @type {any} */ _ss, /** @type {any[]} */ updates, /** @type {any} */ columns) => { /* P4-10: naive in-memory apply, same semantics as Api.gs (last matching key wins) */
+      updates.forEach((/** @type {any} */ u) => {
+        const t = data[u.tab]; if (!t) return;
+        const header = (columns && columns[u.tab]) || t[0];
+        const ki = header.indexOf(u.keyCol); if (ki < 0) return;
+        for (let i = 1; i < t.length; i++) {
+          if (String(t[i][ki]) !== String(u.key)) continue;
+          header.forEach((/** @type {string} */ h, /** @type {number} */ c) => { if (u.values[h] !== undefined) t[i][c] = u.values[h]; });
+          break;
+        }
+      });
+    }, console });
   return { ctx, state, data, setActive: (/** @type {any} */ a) => { active = a; } };
 }
 /** @returns {Record<string, any[][]>} seed shaped like the live tabs (Status 'finished', weekly BodyMetrics rows, as in migration/out) */
@@ -394,6 +406,36 @@ test('P4 menuDropRemovedTabs: deletes exactly the four retired tabs, one ChangeL
   assert.strictEqual(bumps, 1, 'dataVersion bumped so clients refetch');
   const msg2 = vm.runInContext('menuDropRemovedTabs_()', h.ctx);
   assert.ok(/Nichts zu tun/.test(msg2), 'second run: idempotent no-op');
+  assert.strictEqual(bumps, 1, 'no bump without a change');
+});
+
+test('P4-10 menuMaintenance: deletes Jobs husks, backfills Config, resolves the historical ChangeLog DQ backlog, reports the rest', () => {
+  const data = seed();
+  data.Jobs = [['Job_ID', 'Type', 'Status', 'Op_ID'], ['JOB_OP_hs-1', '', '', ''], ['JOB_OP_hs-2', '', '', ''], ['JOB_real', 'health_sync', 'failed', 'op-1']];
+  data.Config = [['Key', 'Value', 'Type', 'Description', 'Updated_At', 'Rev'], ['llm_budget_eur', '30', 'num', '', '', ''], ['nl_budget_ms', '30000', 'int', '', '2026-12-01', '2']];
+  data.DataQuality = [['DQ_ID', 'Ts', 'Tab', 'Row_Key', 'Field', 'Type', 'Raw_Value', 'Handling', 'Status'],
+    ['DQ-1', '2026-11-28', 'ChangeLog', 'CHG_PR_fl08-a', 'Entity', 'schema_empty_required', '(leer)', '', 'open'],
+    ['DQ-2', '2026-11-29', 'ChangeLog', 'CHG_PR_fl08-b', 'Action', 'schema_empty_required', '(leer)', '', 'open'],
+    ['DQ-3', '2026-12-01', 'Sets', 'S_x', 'Exercise_ID', 'schema_empty_required', '(leer)', '', 'open'],
+    ['DQ-4', '2026-11-28', 'ChangeLog', 'CHG_PR_fl08-c', 'Entity', 'schema_empty_required', '(leer)', '', 'resolved']];
+  const h = harness(data);
+  let bumps = 0;
+  vm.runInContext('var Api_bumpVersion_ = () => { bumpsHook(); };', Object.assign(h.ctx, { bumpsHook: () => { bumps++; } }));
+  const msg = vm.runInContext('menuMaintenance_()', h.ctx);
+  assert.ok(/2 Job-Leichen/.test(msg), msg);
+  assert.deepStrictEqual(h.data.Jobs.map((/** @type {any[]} */ r) => r[0]), ['Job_ID', 'JOB_real'], 'only the husks are deleted, the failed job stays');
+  const cfg = /** @type {any[]} */ (h.data.Config.find((/** @type {any[]} */ r) => r[0] === 'llm_budget_eur'));
+  assert.ok(String(cfg[4]).length > 0 && String(cfg[5]) === '1', 'Config row backfilled (Updated_At + Rev)');
+  assert.strictEqual((/** @type {any[]} */ (h.data.Config.find((/** @type {any[]} */ r) => r[0] === 'nl_budget_ms')))[5], '2', 'complete rows untouched');
+  const dq = (/** @type {string} */ id) => /** @type {any[]} */ (h.data.DataQuality.find((/** @type {any[]} */ r) => r[0] === id));
+  assert.strictEqual(dq('DQ-1')[8], 'resolved', 'historical ChangeLog row resolved');
+  assert.strictEqual(dq('DQ-2')[8], 'resolved', 'historical ChangeLog row resolved');
+  assert.strictEqual(dq('DQ-4')[8], 'resolved', 'already-resolved row not touched twice (no update sent)');
+  assert.strictEqual(dq('DQ-3')[8], 'open', 'the genuine Sets gap stays open for the user');
+  assert.ok(/2 ChangeLog-Befunde erledigt/.test(msg) && /Sets\/schema_empty_required\/Exercise_ID \(1\)/.test(msg), 'report names the remaining open groups: ' + msg);
+  assert.strictEqual(bumps, 1, 'dataVersion bumped once');
+  const msg2 = vm.runInContext('menuMaintenance_()', h.ctx);
+  assert.ok(/0 Job-Leichen/.test(msg2), 'second run: nothing to do');
   assert.strictEqual(bumps, 1, 'no bump without a change');
 });
 

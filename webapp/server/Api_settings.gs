@@ -123,7 +123,8 @@ var API_SET_DEFAULT_CONFIG = [
   ['followup_poll_ms', '3000', 'int', 'Client: Abfrage-Intervall in ms für Folge-Jobs (Plan-Nachbereitung), via bootstrap.timings'],
   ['followup_max_polls', '60', 'int', 'Client: max. Abfragen pro Folge-Job, bevor der Client aufgibt, via bootstrap.timings'],
   ['screenshot_poll_ms', '2000', 'int', 'Client: Abfrage-Intervall in ms für Screenshot-Jobs, via bootstrap.timings'],
-  ['screenshot_max_polls', '100', 'int', 'Client: max. Abfragen pro Screenshot-Job, via bootstrap.timings']
+  ['screenshot_max_polls', '100', 'int', 'Client: max. Abfragen pro Screenshot-Job, via bootstrap.timings'],
+  ['chatlog_retention_days', '90', 'int', 'ChatLog: Tage bevor NL-Chat-Zeilen geloescht werden (7..365). OPT-IN (P4-12): ohne diese Zeile loescht der Retention-Job ChatLog NICHT'],
 ];
 
 /**

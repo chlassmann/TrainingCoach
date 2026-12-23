@@ -125,6 +125,21 @@ function ApiRetention_opsDays_(ss) {
 }
 
 /**
+ * ChatLog retention days from Config key chatlog_retention_days (P4-12). STRICT OPT-IN, unlike the other specs: ChatLog is
+ * user-visible chat history, so a MISSING key means the retention job never deletes a row (0 = skip) — no WARN-default, no
+ * inert fallback deletion. After menuSeedConfigDefaults the Config row is authoritative; values outside 7..365 are clamped.
+ * @param {any} ss @returns {number} 0 = ChatLog retention inactive
+ */
+function ApiRetention_chatLogDays_(ss) {
+  var m = ApiConfig_read_(ss);
+  if (String(ApiConfig_str_(m, 'chatlog_retention_days')).trim() === '') return 0;
+  var n = ApiConfig_num_(m, 'chatlog_retention_days', RetentionCore.CHATLOG_RETENTION_DAYS);
+  var clamped = Math.max(7, Math.min(365, n));
+  if (clamped !== n) Api_log_('WARN', 'chatlog_retention', 'Config chatlog_retention_days=' + n + ' ausserhalb 7..365, geklemmt auf ' + clamped, {});
+  return clamped;
+}
+
+/**
  * Drive screens/ retention days from Config key screens_retention_days (P3-2), clamped 1..365. WARN-defaulted until seeded:
  * missing -> RetentionCore.RETENTION_DAYS + WARN, never an outage; after menuSeedConfigDefaults the Config row is authoritative.
  * @param {any} ss @returns {number}
@@ -183,6 +198,9 @@ function ApiRetention_logRun_(dryRun) {
   var appLogDays = ApiRetention_appLogDays_(ss);
   /** @type {Array<[string, string, number]>} tab, date column, days */
   var specs = [['AppLog', 'Ts', appLogDays], ['OpsDedup', 'Processed_At', ApiRetention_opsDays_(ss)]]; /* P3-2: OpsDedup days from Config ops_retention_days */
+  var chatLogDays = ApiRetention_chatLogDays_(ss); /* P4-12: OPT-IN — without the seeded Config key ChatLog is never deleted */
+  if (chatLogDays > 0) specs.push(['ChatLog', 'Ts', chatLogDays]);
+  else out.tabs.ChatLog = { skipped: 'inaktiv: Config chatlog_retention_days fehlt (Opt-in, Menü Config-Defaults ergänzen)' };
   specs.forEach(function (spec) {
     var name = spec[0], dateCol = spec[1], days = spec[2];
     var lock = dryRun ? null : LockService.getScriptLock();

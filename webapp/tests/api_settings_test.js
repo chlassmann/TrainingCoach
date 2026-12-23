@@ -165,15 +165,15 @@ test('P3-2 ApiSet_seedDefaults_: appends ONLY missing default rows, never overwr
   const h = harness([{ Key: 'nl_budget_ms', Value: '30000', Type: 'int', Description: 'x', Updated_At: '', Rev: '2' }]);
   const before = h.rows('Config').length;
   const r1 = h.run('ApiSet_seedDefaults_(Api_ss_())');
-  assert.strictEqual(r1.seeded.length, 14, 'every table row except the existing key');
+  assert.strictEqual(r1.seeded.length, 15, 'every table row except the existing key (P4-12: + chatlog_retention_days)');
   assert.strictEqual(r1.existing.join(','), 'nl_budget_ms', 'the existing key is reported, not touched');
   const kept = h.rows('Config').find((/** @type {any} */ r) => r.Key === 'nl_budget_ms');
   assert.strictEqual(kept.Value, '30000', 'an existing user value is never overwritten');
-  assert.strictEqual(h.rows('Config').length, before + 14, 'appended after the existing rows');
+  assert.strictEqual(h.rows('Config').length, before + 15, 'appended after the existing rows');
   assert.ok(h.state.bumps >= 1, 'dataVersion bumped so clients refetch bootstrap');
   const r2 = h.run('ApiSet_seedDefaults_(Api_ss_())');
   assert.strictEqual(r2.seeded.length, 0, 'second run: nothing to do (idempotent)');
-  assert.strictEqual(h.rows('Config').length, before + 14);
+  assert.strictEqual(h.rows('Config').length, before + 15);
   const seeded = h.rows('Config').find((/** @type {any} */ r) => r.Key === 'ops_retention_days');
   assert.ok(seeded, 'ops_retention_days row exists after seeding'); assert.strictEqual(String(seeded.Value), '60'); assert.strictEqual(Number(seeded.Rev), 0);
 });

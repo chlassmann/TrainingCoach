@@ -18,6 +18,7 @@ var RetentionCore = (function () {
   var RETENTION_DAYS = 14;
   var LOG_RETENTION_DAYS = 14;  // AppLog: pure debug log (Gemini feedback 26.11.2026)
   var OPS_RETENTION_DAYS = 60;  // OpsDedup: replay protection; 60 d > Sets window (800 rows ~ 6-7 weeks), so a deleted op is always outside the replay window
+  var CHATLOG_RETENTION_DAYS = 90; // ChatLog (P4-12): inert core default — the runtime source is Config chatlog_retention_days, and WITHOUT that key the adapter deletes nothing (opt-in)
   var DAY_MS = 86400000;
 
   /** @param {unknown} v @returns {number|null} UTC day number of a yyyy-mm-dd prefix, null if not a real calendar date */
@@ -162,7 +163,7 @@ var RetentionCore = (function () {
     return out;
   }
 
-  return { RETENTION_DAYS: RETENTION_DAYS, LOG_RETENTION_DAYS: LOG_RETENTION_DAYS, OPS_RETENTION_DAYS: OPS_RETENTION_DAYS, dayNumber: dayNumber, selectExpired: selectExpired, selectExpiredRows: selectExpiredRows, parseSourceFileIds: parseSourceFileIds, confirmationsFromBodyRows: confirmationsFromBodyRows };
+  return { RETENTION_DAYS: RETENTION_DAYS, LOG_RETENTION_DAYS: LOG_RETENTION_DAYS, OPS_RETENTION_DAYS: OPS_RETENTION_DAYS, CHATLOG_RETENTION_DAYS: CHATLOG_RETENTION_DAYS, /* P4-12: inert core default, the adapter deletes nothing without the Config key */ dayNumber: dayNumber, selectExpired: selectExpired, selectExpiredRows: selectExpiredRows, parseSourceFileIds: parseSourceFileIds, confirmationsFromBodyRows: confirmationsFromBodyRows };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = RetentionCore; // Node tests only; inert in Apps Script
