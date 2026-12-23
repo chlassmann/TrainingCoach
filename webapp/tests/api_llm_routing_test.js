@@ -141,6 +141,17 @@ test('api_saveRouting: replaces the task rows in place, ChangeLog written; rejec
   assert.strictEqual(h.run('api_saveRouting("op-test12348", "AG-02", [{order:1, alias:"reviewer", active:false, priceIn:"1", priceOut:"2"}])').err.code, 'VALIDATION', 'at least one active row (D29)');
 });
 
+test('api_saveRouting: the live model fetches run BEFORE the script lock is taken (P2-2)', () => {
+  const h = harness();
+  h.run('var __ev = []; var __realL = LockService; LockService = { getScriptLock: function () { var real = __realL.getScriptLock(); return { tryLock: function (w) { __ev.push("lock"); return real.tryLock(w); }, releaseLock: function () { return real.releaseLock(); }, hasLock: function () { return real.hasLock(); } }; } };'
+    + ' UrlFetchApp = { fetch: function () { __ev.push("fetch"); return { getResponseCode: function () { return 200; }, getContentText: function () { return JSON.stringify({ data: [{ id: "planner" }, { id: "reviewer" }] }); } }; } };');
+  const env = h.run('api_saveRouting("op-p2fetch01", "AG-02", [{order:1, alias:"reviewer", active:true, priceIn:"1", priceOut:"2"}])');
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  const ev = h.run('__ev');
+  assert.strictEqual(ev.filter((/** @type {string} */ e) => e === 'fetch').length, 1, 'litellm fetched (gemini: no key -> skipped before any fetch)');
+  assert.ok(ev.indexOf('fetch') < ev.indexOf('lock'), 'first fetch happens before the lock: ' + JSON.stringify(ev));
+});
+
 
 test('api_getRouting: speaking German labels for every routing task incl. AG-06-pick / AG-06-embed / AG-07 (no raw tech ids like "pick" shown)', () => {
   const h = harness();

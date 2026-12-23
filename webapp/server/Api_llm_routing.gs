@@ -137,6 +137,12 @@ function api_saveRouting(opId, task, rows) {
   return Api_guardCall_(function () {
     if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     task = String(task || '').trim();
+    // P2-2: both live model fetches run BEFORE the lock — a slow provider must not block every other sheet op for seconds.
+    /** @type {Record<string, boolean>} */ var known = {};
+    ['litellm', 'gemini'].forEach(function (p) { // live aliases: the proxy list is the source of truth for "aktuell gültig"
+      var m = ApiLlmR_fetchModels_(p);
+      if (m.ok) m.models.forEach(function (x) { known[x.id] = true; });
+    });
     var lock = LockService.getScriptLock();
     if (!lock.tryLock(API_INTERACTIVE_LOCK_WAIT_MS)) return { err: { code: 'LOCK_BUSY' }, retryable: true };
     try {
@@ -147,12 +153,7 @@ function api_saveRouting(opId, task, rows) {
       /** @type {Record<string, boolean>} */ var allowedTasks = {};
       sheetRows.forEach(function (r) { var k = String(r.Task_Key || '').trim(); if (k) allowedTasks[k] = true; });
       API_LLMR_KNOWN_TASKS.forEach(function (k) { allowedTasks[k] = true; });
-      /** @type {Record<string, boolean>} */ var known = {};
       sheetRows.forEach(function (r) { var a = String(r.Alias || '').trim(); if (a) known[a] = true; });
-      ['litellm', 'gemini'].forEach(function (p) { // live aliases: the proxy list is the source of truth for "aktuell gültig"
-        var m = ApiLlmR_fetchModels_(p);
-        if (m.ok) m.models.forEach(function (x) { known[x.id] = true; });
-      });
       var inRows = Array.isArray(rows) ? rows : [];
       var edit = { task: task, rows: inRows.map(function (r) {
         r = r || {};
