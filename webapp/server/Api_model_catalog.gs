@@ -63,9 +63,11 @@ function ApiCat_usdEur_(ss) { return ApiConfig_num_(ApiConfig_read_(ss), 'usd_eu
 /**
  * FN: live metadata of one model for the routing editor. Never throws to the client: failures are {ok:false, code, msg} data.
  * Prices are EUR per 1M tokens (ModelRouting is EUR) and only present when Config.usd_eur is set. Cached 6 h per provider+model.
- * @param {string} provider '' = LiteLLM proxy @param {string} model @returns {{ok:boolean, priceIn1M?:number, priceOut1M?:number, context?:number, maxCompletion?:number, source?:string, fetchedAt?:string, currency?:string, cached?:boolean, note?:string, code?:string, msg?:string}}
+ * Also returns `prefill` {priceIn, priceOut, maxTokens, timeoutS} for the editor (CatalogCore.prefill): Max_Tokens = min(taskMaxTokens, maxCompletion), Timeout_s = clamp(maxTokens/250, 15, 120);
+ * only fields with a stated value are present, the client leaves the others untouched.
+ * @param {string} provider '' = LiteLLM proxy @param {string} model @param {number=} taskMaxTokens the row's task default Max_Tokens (optional) @returns {{ok:boolean, priceIn1M?:number, priceOut1M?:number, context?:number, maxCompletion?:number, source?:string, fetchedAt?:string, currency?:string, cached?:boolean, note?:string, code?:string, msg?:string}}
  */
-function api_modelMeta(provider, model) {
+function api_modelMeta(provider, model, taskMaxTokens) {
   return Api_guardCall_(function () {
     var prov = String(provider || '').trim().toLowerCase() || 'litellm';
     var m = String(model || '').trim();
@@ -73,11 +75,15 @@ function api_modelMeta(provider, model) {
     var cache = CacheService.getScriptCache();
     var ck = 'meta:' + prov + ':' + CatalogCore.normId(m);
     var hit = cache.get(ck);
-    if (hit) { try { var d = JSON.parse(hit); d.cached = true; return { data: d }; } catch (e) { /* refetch */ } }
+    var withPrefill = function (d) {
+      if (d && d.ok) d.prefill = CatalogCore.prefill({ priceIn1M: d.priceIn1M, priceOut1M: d.priceOut1M, maxCompletion: d.maxCompletion }, Number(taskMaxTokens) > 0 ? Number(taskMaxTokens) : undefined);
+      return d;
+    };
+    if (hit) { try { var d = JSON.parse(hit); d.cached = true; return { data: withPrefill(d) }; } catch (e) { /* refetch */ } }
     var out;
     try { out = ApiCat_lookup_(prov, m); } catch (e) { out = { ok: false, code: 'INTERNAL', msg: 'Modellmetadaten nicht abrufbar.' }; }
     if (out.ok) { try { cache.put(ck, JSON.stringify(out), API_CAT_CACHE_S); } catch (e) { /* cache is best effort */ } }
-    return { data: out };
+    return { data: withPrefill(out) };
   }, 'modelMeta');
 }
 

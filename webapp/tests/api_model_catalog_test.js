@@ -145,6 +145,21 @@ test('api_modelMeta: gemini = limits only; the prices of a gemini model come fro
   assert.ok(/gemini/.test(d.source) && /openrouter/.test(d.source), d.source);
 });
 
+test('api_modelMeta prefill: 4 fields, max tokens = min(task default, limit), timeout = clamp(maxTokens/250, 15, 120); the cache never keeps a stale prefill', () => {
+  const h = harness(EUR);
+  const p = h.run('api_modelMeta("litellm", "gpt-6.2-sol", 2000)').data.prefill;
+  assert.deepStrictEqual(p, { priceIn: 0.63, priceOut: 5.4, maxTokens: 2000, timeoutS: 15 });
+  const big = h.run('api_modelMeta("litellm", "gpt-6.2-sol", 90000)').data;
+  assert.strictEqual(big.cached, true);
+  assert.strictEqual(big.prefill.maxTokens, 64000, 'capped at the model limit');
+  assert.strictEqual(big.prefill.timeoutS, 120, 'timeout clamped to 120');
+  assert.strictEqual(h.run('api_modelMeta("litellm", "gpt-6.2-sol")').data.prefill.maxTokens, 64000, 'no task default -> the limit');
+  const noRate = harness([]).run('api_modelMeta("litellm", "gpt-6.2-sol", 2000)').data.prefill;
+  assert.strictEqual(noRate.priceIn, undefined, 'no usd_eur -> no price prefill');
+  assert.strictEqual(noRate.priceOut, undefined);
+  assert.strictEqual(noRate.maxTokens, 2000);
+});
+
 test('api_modelMeta: sources down / unknown model / bad input -> {ok:false} data, never an error envelope', () => {
   const h = harness(EUR);
   assert.strictEqual(h.run('api_modelMeta("litellm", "no-such-model-zzz")').data.code, 'NOT_FOUND');

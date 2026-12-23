@@ -1598,6 +1598,36 @@ var TcScreens = (function () {
       }
       return L.edit[task];
     }
+    /* P5-3: after a model pick, price/limit fields are prefilled from the live catalog (api_modelMeta). A failed or empty lookup changes NOTHING (only a note is shown); pricesOk() on the server still validates the save. */
+    function deNum(/** @type {any} */ n) { return String(n).replace('.', ','); }
+    function applyModelMeta(/** @type {any} */ r, /** @type {any} */ d) {
+      var p = d && d.prefill || {};
+      if (p.priceIn !== undefined) r.priceIn = deNum(p.priceIn);
+      if (p.priceOut !== undefined) r.priceOut = deNum(p.priceOut);
+      if (p.maxTokens !== undefined) r.maxTokens = String(p.maxTokens);
+      if (p.timeoutS !== undefined) r.timeoutS = String(p.timeoutS);
+      var when;
+      try { when = new Date(d.fetchedAt).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { when = ''; }
+      r.metaNote = 'live @ ' + when + ' (Quelle: ' + String(d.source || '?') + ')' + (d.note ? ' - ' + d.note : '') + ' - bitte prüfen, dann speichern.';
+    }
+    function prefillRow(/** @type {any} */ r) {
+      var alias = String(r.model || r.alias || '');
+      if (!alias) return;
+      if (r.taskMax === undefined) { var cur = Number(String(r.maxTokens || '').replace(',', '.')); r.taskMax = cur > 0 ? cur : 0; }
+      var stamp = alias + '|' + String(r.provider || '');
+      r.metaFor = stamp; r.metaNote = 'Katalog wird abgefragt …';
+      ctx.call('api_modelMeta', String(r.provider || ''), alias, r.taskMax || 0).then(function (/** @type {any} */ env) {
+        if (r.metaFor !== stamp) return;
+        var d = env && env.ok && env.data;
+        if (!d || !d.ok) r.metaNote = 'Keine Live-Daten aus dem Katalog' + (d && d.msg ? ' (' + d.msg + ')' : '') + ' - Werte unverändert.';
+        else applyModelMeta(r, d);
+        if (st.tab === 'einst') render();
+      }, function () {
+        if (r.metaFor !== stamp) return;
+        r.metaNote = 'Keine Verbindung - Werte unverändert.';
+        if (st.tab === 'einst') render();
+      });
+    }
     function saveRoutingTask(/** @type {string} */ task) {
       var L = llmState();
       var rows = (L.edit[task] || []).map(function (/** @type {any} */ r) {
@@ -1667,7 +1697,7 @@ var TcScreens = (function () {
           var label = L.labels[t.task] || t.task; // E-8b: show the function name, the tech id stays in brackets
           var rowKids = rows.map(function (/** @type {any} */ r, /** @type {number} */ ix) {
             return h('div', { style: 'display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:6px 0;' }, [
-              fld('Modell (Alias aus Modell-Routing)', h('select', { 'aria-label': 'Modell ' + t.task, style: 'min-height:36px;max-width:230px;', onchange: function (/** @type {any} */ ev) { r.alias = String(ev.target.value); r.model = r.alias; r.provider = aliasProvider(r.alias, r.provider || ''); render(); } },
+              fld('Modell (Alias aus Modell-Routing)', h('select', { 'aria-label': 'Modell ' + t.task, style: 'min-height:36px;max-width:230px;', onchange: function (/** @type {any} */ ev) { r.alias = String(ev.target.value); r.model = r.alias; r.provider = aliasProvider(r.alias, r.provider || ''); prefillRow(r); render(); } },
                 opts.map(function (o) { return h('option', { value: o, selected: r.alias === o ? true : null }, o); }))),
               fld('Reihenfolge', h('input', { type: 'text', value: String(r.order), style: 'width:52px;min-height:36px;', 'aria-label': 'Reihenfolge ' + t.task, oninput: function (/** @type {any} */ ev) { r.order = ev.target.value; } })),
               fld('Aktiv', h('label', { style: 'display:flex;align-items:center;gap:4px;min-height:36px;' }, [h('input', { type: 'checkbox', checked: !!r.active, onchange: function (/** @type {any} */ ev) { r.active = ev.target.checked; render(); } }), ' aktiv'])),
@@ -1677,6 +1707,7 @@ var TcScreens = (function () {
               fld('Timeout (Sek.)', h('input', { type: 'text', value: String(r.timeoutS), placeholder: 'z. B. 6', style: 'width:80px;min-height:36px;', 'aria-label': 'Timeout Sekunden ' + t.task, oninput: function (/** @type {any} */ ev) { r.timeoutS = ev.target.value; } })),
               fld('Max Tokens', h('input', { type: 'text', value: String(r.maxTokens), placeholder: 'z. B. 4000', style: 'width:88px;min-height:36px;', 'aria-label': 'Max Tokens ' + t.task, oninput: function (/** @type {any} */ ev) { r.maxTokens = ev.target.value; } })),
               fld('Temperatur', h('input', { type: 'text', value: String(r.temperature), placeholder: 'z. B. 0,2', style: 'width:70px;min-height:36px;', 'aria-label': 'Temperatur ' + t.task, oninput: function (/** @type {any} */ ev) { r.temperature = ev.target.value; } })),
+              r.metaNote ? h('div', { style: MUTED + 'flex-basis:100%;', 'data-meta': 'note' }, r.metaNote) : null,
               h('button', { type: 'button', style: BTN, 'aria-label': 'Zeile entfernen ' + t.task, onclick: function () { rows.splice(ix, 1); render(); } }, '–')
             ]);
           });
