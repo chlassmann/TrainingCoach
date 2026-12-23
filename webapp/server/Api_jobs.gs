@@ -423,7 +423,7 @@ function ApiJobs_afterFinish_(sessionIds, knownDates) {
     var today = ApiJobs_todayIso_();
     var ss = Api_ss_();
     var configValues = ApiJobs_configValues_(ss, ['post_review_enabled', 'learning_mode']);
-    var reviewEnabled = configValues.post_review_enabled === 'TRUE'; // one Config read for the whole batch, not per session
+    var reviewEnabled = Api_isTrue_(configValues.post_review_enabled); // P3-1: no more uppercase drift; Api_isTrue_ accepts every sheet spelling
     var learningMode = String(configValues.learning_mode || '').toLowerCase(), learningSessions = null;
     var requests = [], requestMeta = [];
     sessionIds.forEach(function (id) {
@@ -474,23 +474,15 @@ function ApiJobs_afterFinish_(sessionIds, knownDates) {
   } catch (e) { Api_log_('ERROR', 'fl08', 'afterFinish failed: ' + String(e).slice(0, 120), {}); }
 }
 
-/** Config value by key (tail window; missing -> ''). @param {any} ss @param {string} key @returns {string} */
+/** Config value by key (P3-1: delegates to the ONE Config parser, Api_config.gs; missing -> '', NO case folding). @param {any} ss @param {string} key @returns {string} */
 function ApiJobs_configValue_(ss, key) {
-  var t = Api_readTail_(Api_sheet_(ss, 'Config'), 200);
-  var ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value');
-  var out = '';
-  t.rows.forEach(function (r) { if (String(r[ki]).trim() === key) out = String(r[vi]).trim().toUpperCase(); });
-  return out;
+  return ApiConfig_str_(ApiConfig_read_(ss), key);
 }
 
-/** One Config tail read for several keys. @param {any} ss @param {string[]} keys @returns {Record<string,string>} */
+/** One Config read for several keys (P3-1: Api_config.gs, no case folding; missing keys -> ''). @param {any} ss @param {string[]} keys @returns {Record<string,string>} */
 function ApiJobs_configValues_(ss, keys) {
-  var t = Api_readTail_(Api_sheet_(ss, 'Config'), 200), ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value'), out = {};
-  keys.forEach(function (key) { out[key] = ''; });
-  t.rows.forEach(function (row) {
-    var key = String(row[ki] || '').trim();
-    if (Object.prototype.hasOwnProperty.call(out, key)) out[key] = String(row[vi] == null ? '' : row[vi]).trim().toUpperCase();
-  });
+  var m = ApiConfig_read_(ss), out = {};
+  keys.forEach(function (key) { out[key] = ApiConfig_str_(m, key); });
   return out;
 }
 
@@ -563,7 +555,7 @@ function ApiJobs_llmForJob_(ss, jobId) {
 function ApiJobs_notifyPostReview_(ss, jobId) {
   try {
     var notify = ApiJobs_configValue_(ss, 'post_review_notify');
-    if (notify.indexOf('MAIL') < 0) return; // 'banner+mail' (Config-Werte sind case-insensitive, configValue_ uppercases) — 'banner' alone = no mail
+    if (String(notify).toLowerCase().indexOf('mail') < 0) return; // 'banner+mail' — P3-1: case-insensitive here, the parser no longer uppercases
     var owner = PropertiesService.getScriptProperties().getProperty('OWNER_EMAIL');
     if (!owner) { Api_log_('WARN', 'post_review', 'notify: OWNER_EMAIL fehlt, keine Mail', { jobId: jobId }); return; }
     var job = ApiJobs_readJobs_(ss).filter(function (j) { return String(j.Job_ID) === jobId; })[0];

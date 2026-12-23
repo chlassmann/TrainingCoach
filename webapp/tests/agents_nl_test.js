@@ -94,7 +94,7 @@ function harness(llm, cfgRows) {
     Rules: { RULES_HASH: 'h', tableObjects: (/** @type {any} */ t) => t.rows.map((/** @type {any[]} */ r) => Object.fromEntries(t.header.map((/** @type {string} */ h, /** @type {number} */ i) => [h, r[i]]))) }
   };
   const c = vm.createContext(sandbox);
-  for (const f of ['Api.gs', 'Api_jobs.gs', 'Api_nl.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
+  for (const f of ['Api.gs', 'Api_config.gs', 'Api_jobs.gs', 'Api_nl.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
   Object.assign(c, { Api_ss_: () => ss, Api_log_() {}, Api_bumpVersion_() {}, ApiNl_llmCall_: llmSpy });
   /** @param {string} opId @param {string} text @param {any} context @returns {any} */
   const nl = (opId, text, context) => vm.runInContext('api_nlInput(' + JSON.stringify(opId) + ',' + JSON.stringify(text) + ',' + JSON.stringify(context === undefined ? {} : context) + ')', c);

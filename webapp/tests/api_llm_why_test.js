@@ -74,7 +74,7 @@ function harness(opts) {
     Rules: { RULES_HASH: 'h', tableObjects: (/** @type {any} */ t) => t.rows.map((/** @type {any[]} */ r) => Object.fromEntries(t.header.map((/** @type {string} */ h, /** @type {number} */ i) => [h, r[i]]))) }
   };
   const c = vm.createContext(sandbox);
-  for (const f of ['Api.gs', 'Api_jobs.gs', 'Api_llm.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
+  for (const f of ['Api.gs', 'Api_config.gs', 'Api_jobs.gs', 'Api_llm.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
   Object.assign(c, {
     Api_ss_: () => ss,
     Api_log_: (/** @type {string} */ level, /** @type {string} */ fn, /** @type {string} */ msg, /** @type {any=} */ ctx) => logs.push({ level: level, fn: fn, msg: msg, ctx: ctx }),

@@ -291,24 +291,12 @@ function Api_columnTail_(sh, header, colName, maxRows) {
   return t.rows.map(function (r) { return String(r[i]); }).filter(function (v) { return v !== ''; });
 }
 /**
- * Strict Config read (MIG part 2/4): reads the Config tab (Key, Value) like ApiJobs_configValue_, but a MISSING key is an error,
+ * Strict Config read (MIG part 2/4), P3-1: delegates to the ONE Config parser (Api_config.gs). A MISSING key is an error,
  * never a default. Throws an Error with e.code = "CONFIG_MISSING", e.key = key and a German message; Api_guardCall_() passes the code through.
  * @param {any} ss @param {string} key @returns {string} the trimmed raw value
  */
 function Api_configRequired_(ss, key) {
-  var t = Api_readTail_(Api_sheet_(ss, 'Config'), 200);
-  var ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value');
-  var found = false, out = '';
-  t.rows.forEach(function (r) {
-    if (ki >= 0 && String(r[ki]).trim() === key) { found = true; out = String(r[vi]).trim(); }
-  });
-  if (!found || out === '') {
-    var e = new Error('Config-Key "' + key + '" fehlt im Config-Tab (kein Default im Code). Bitte in den Config-Einstellungen eintragen.');
-    e.code = 'CONFIG_MISSING';
-    e.key = key;
-    throw e;
-  }
-  return out;
+  return ApiConfig_requiredStr_(ss, ApiConfig_read_(ss), key);
 }
 
 function Api_configNum_(raw, fallback) {

@@ -78,6 +78,7 @@ function harness(opts) {
   };
   const c = vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api.gs'), 'utf8'), c, { filename: 'Api.gs' });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_config.gs'), 'utf8'), c, { filename: 'Api_config.gs' });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_plan.gs'), 'utf8'), c, { filename: 'Api_plan.gs' });
   Object.assign(c, { Api_log_: (/** @type {string} */ level, /** @type {string} */ fn, /** @type {string} */ msg, /** @type {any} */ ctx) => { logs.push({ level: level, fn: fn, msg: msg, ctx: ctx }); } }); /* Api.gs ships its own console-based Api_log_ — replace it with the capture */
   const run = (/** @type {string} */ code) => vm.runInContext(code, c);

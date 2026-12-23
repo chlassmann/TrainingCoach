@@ -41,7 +41,7 @@ function ApiLearning_readTables_(ss) {
 }
 
 function ApiLearning_mode_(ss) {
-  var value = ApiJobs_configValue_(ss, 'learning_mode').toLowerCase();
+  var value = ApiConfig_str_(ApiConfig_read_(ss), 'learning_mode'); // P3-1: the ONE Config parser; modeOf lowercases
   return LearningCore.modeOf(value);
 }
 

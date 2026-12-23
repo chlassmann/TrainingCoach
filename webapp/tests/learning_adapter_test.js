@@ -94,10 +94,12 @@ function harness(mode) {
       const tableRows = sheet.data.slice(first).map((/** @type {any[]} */ row) => Object.fromEntries(header.map((/** @type {string} */ column, /** @type {number} */ index) => [column, row[index] === undefined ? '' : row[index]])));
       return { header, rows: tableRows, firstRow: first + 1 };
     },
-    ApiJobs_configValue_: (/** @type {any} */ spreadsheet, /** @type {string} */ key) => {
-      const row = rows('Config').filter((/** @type {any} */ candidate) => candidate.Key === key).pop();
-      return row ? String(row.Value) : '';
+    ApiConfig_read_: (/** @type {any} */ _spreadsheet) => {
+      /** @type {Record<string, string>} */ const m = {};
+      rows('Config').forEach((/** @type {any} */ candidate) => { if (candidate.Key) m[String(candidate.Key)] = String(candidate.Value); });
+      return m;
     },
+    ApiConfig_str_: (/** @type {any} */ m, /** @type {string} */ key) => (m && m[key] !== undefined ? String(m[key]).trim() : ''), /* P3-1: the parser's str getter, stubbed like read (Api_config.gs is not loaded here) */
     ApiJobs_withLock_: (/** @type {() => any} */ fn) => {
       if (state.busy) return { busy: true };
       state.locks++;

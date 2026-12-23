@@ -111,9 +111,7 @@ function Menu_iso_(ss, v) {
 }
 /** Config tab as key -> value map (later rows win). */
 function Menu_config_(ss) {
-  var t = Menu_read_(ss, 'Config', 400), m = {}, ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value');
-  if (ki >= 0 && vi >= 0) t.rows.forEach(function (r) { m[String(r[ki]).trim()] = r[vi]; });
-  return m;
+  return ApiConfig_read_(ss); // P3-1: the ONE Config parser (Api_config.gs); values are trimmed strings now, no raw cell objects
 }
 
 /** P19: writes A1:B16 of the Start tab ONLY when the content differs from what is there (no flicker, no needless revision history), and never into a Start tab the app did not create (marker A1 "Training Coach"). */

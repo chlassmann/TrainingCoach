@@ -593,6 +593,7 @@ test('FL-08 adapter: one fl08-<id> daily_plan job per finished session, date fro
   const rows = [['SES_A', '2026-11-13'], ['SES_B', new Date('2026-11-14T00:00:00Z')], ['SES_C', 'garbage'], ['SES_OLD', '2026-10-01']];
   const ctx = /** @type {any} */ (loadGs('Api_jobs.gs', {
     Api_ss_: () => ({ getSpreadsheetTimeZone: () => 'UTC' }), Api_sheet_: () => ({}), Api_readTail_: () => { reads++; return { header: ['Session_ID', 'Date'], rows }; },
+    ApiConfig_read_: () => { reads++; return {}; }, ApiConfig_str_: (/** @type {any} */ m, /** @type {string} */ k) => (m && m[k] !== undefined ? String(m[k]).trim() : ''), Api_isTrue_: (/** @type {any} */ v) => v === true || String(v).toUpperCase() === 'TRUE', // P3-1: ApiJobs_configValues_ reads through the ONE parser; FL-08 runs with defaults off
     Api_cycleSplit_: () => SPLIT, // Cycle.split_json from the sheet
     Utilities: { formatDate: (/** @type {Date} */ d) => d.toISOString().slice(0, 10) }, ReviewCore, Api_log_: (/** @type {any[]} */ ...a) => logs.push(a),
   }));

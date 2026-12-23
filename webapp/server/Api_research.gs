@@ -43,10 +43,7 @@ function ApiResearch_writeCycle_(ss, key, value) {
 }
 
 function ApiResearch_config_(ss, key) {
-  var t = Api_readTail_(Api_sheet_(ss, 'Config'), 200);
-  var ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value');
-  for (var i = 0; i < t.rows.length; i++) if (ki >= 0 && vi >= 0 && String(t.rows[i][ki]) === key) return String(t.rows[i][vi] || '').trim();
-  return '';
+  return ApiConfig_str_(ApiConfig_read_(ss), key); // P3-1: the ONE Config parser
 }
 
 function ApiResearch_evidenceRows_(ss) {

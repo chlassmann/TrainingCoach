@@ -159,13 +159,16 @@ function harness(data, noUiSelection) {
   /** @param {string} name @returns {any} */
   const mkSheet = (name) => {
     const d = () => data[name];
+    /** one range object over the sheet data (P3-1: getRangeList added for Api_readTail_ — Menu_config_ reads Config through the ONE parser now) */
+    const mkRange = (/** @type {number} */ r, /** @type {number} */ c, /** @type {number=} */ nr, /** @type {number=} */ nc) => {
+      const get = () => d().slice(r - 1, r - 1 + (nr || 1)).map((x) => { const o = x.slice(c - 1, c - 1 + (nc || 1)); while (o.length < (nc || 1)) o.push(''); return o; });
+      const put = (/** @type {any[][]} */ v) => { state.writes++; v.forEach((row, i) => { d()[r - 1 + i] = d()[r - 1 + i] || []; row.forEach((x, k) => { d()[r - 1 + i][c - 1 + k] = x; }); }); return {}; };
+      return { getA1Notation: () => [r, c, nr || 1, nc || 1].join(','), getValues: get, getFormulas: () => get().map((row) => row.map((v) => (String(v).startsWith('=') ? String(v) : ''))), setFormulas: put, setValues: put, setValue: (/** @type {any} */ v) => put([[v]]),
+        setFontColors: () => ({}), setBackgrounds: () => ({}), setFontWeight: () => ({}), setWrap: () => ({}), setNumberFormat: () => ({}) };
+    };
     return { getSheetId: () => 11, getName: () => name, getLastRow: () => d().length, getLastColumn: () => Math.max(0, ...d().map((r) => r.length)),
-      getRange: (/** @type {number} */ r, /** @type {number} */ c, /** @type {number=} */ nr, /** @type {number=} */ nc) => {
-        const get = () => d().slice(r - 1, r - 1 + (nr || 1)).map((x) => { const o = x.slice(c - 1, c - 1 + (nc || 1)); while (o.length < (nc || 1)) o.push(''); return o; });
-        const put = (/** @type {any[][]} */ v) => { state.writes++; v.forEach((row, i) => { d()[r - 1 + i] = d()[r - 1 + i] || []; row.forEach((x, k) => { d()[r - 1 + i][c - 1 + k] = x; }); }); return {}; };
-        return { getValues: get, getFormulas: () => get().map((row) => row.map((v) => (String(v).startsWith('=') ? String(v) : ''))), setFormulas: put, setValues: put, setValue: (/** @type {any} */ v) => put([[v]]),
-          setFontColors: () => ({}), setBackgrounds: () => ({}), setFontWeight: () => ({}), setWrap: () => ({}), setNumberFormat: () => ({}) };
-      }, clear: () => { data[name] = []; }, setColumnWidth: () => {}, setFrozenRows: () => {} };
+      getRange: (/** @type {number} */ r, /** @type {number} */ c, /** @type {number=} */ nr, /** @type {number=} */ nc) => mkRange(r, c, nr, nc),
+      getRangeList: (/** @type {string[]} */ list) => ({ getRanges: () => list.map((a) => { const [r, c, n, m] = a.split(',').map(Number); return mkRange(r, c, n, m); }) }), clear: () => { data[name] = []; }, setColumnWidth: () => {}, setFrozenRows: () => {} };
   };
   const ss = { getSheetByName: (/** @type {string} */ n) => (n in data ? mkSheet(n) : null), insertSheet: (/** @type {string} */ n) => { data[n] = []; return mkSheet(n); }, getSheets: () => Object.keys(data).map(mkSheet), getSpreadsheetTimeZone: () => 'Europe/Berlin', getName: () => 'Live', getId: () => 'SID',
     getActiveSheet: () => mkSheet(active.name), getActiveRange: () => ({ getRow: () => active.row, getNumRows: () => active.rows }) };
@@ -178,6 +181,7 @@ function harness(data, noUiSelection) {
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) }, Utilities: { formatDate: () => '2026-11-12', getUuid: () => 'u1' }, Rules: { isoDateCell: (/** @type {any} */ v) => { if (!/^\d{4}-\d\d-\d\d$/.test(String(v))) throw new Error('not an ISO date'); return String(v); }, weekOf: (/** @type {any} */ v) => require('../rules/volumeWeek.js').weekOf(String(v)) },
     ScriptApp: { getProjectTriggers: () => trig, newTrigger: (/** @type {string} */ fn) => ({ forSpreadsheet: () => ({ onOpen: () => ({ create: () => { trig.push({ getHandlerFunction: () => fn }); state.triggers.push(fn); } }) }) }) },
     ApiCore: { safeText: (/** @type {any} */ v, /** @type {any} */ max) => { const t = String(v == null ? '' : v).trim().slice(0, max || 5000); return /^[=+\-@\t\r]/.test(t) ? "'" + t : t; } },
+    ApiConfig_read_: () => { const m = /** @type {Record<string, string>} */ ({}); (data.Config || []).slice(1).forEach((/** @type {any[]} */ r) => { if (r[0]) m[String(r[0])] = r[1] == null ? '' : String(r[1]).trim(); }); return m; }, /* P3-1: Menu_config_ delegates to the ONE parser; stubbed here like Api_append_ (loading Api.gs would override the write-capture stubs) */
     Api_ss_: () => ss, Api_header_: (/** @type {any} */ sh) => sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], Api_sheet_: (/** @type {any} */ _ss, /** @type {string} */ n) => mkSheet(n),
     Api_append_: (/** @type {any} */ _sh, /** @type {any[][]} */ rows, /** @type {string} */ tab) => { state.appended.push(...rows); data[tab].push(...rows); }, console });
   return { ctx, state, data, setActive: (/** @type {any} */ a) => { active = a; } };

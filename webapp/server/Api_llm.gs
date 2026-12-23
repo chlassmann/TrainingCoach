@@ -19,10 +19,7 @@ function ApiLlm_monthKey_(ss, d) { return Utilities.formatDate(d, ss.getSpreadsh
 function ApiLlm_monthOf_(ss) { return function (d) { return ApiLlm_monthKey_(ss, d); }; }
 
 function ApiLlm_debugEnabled_(ss) {
-  var t = Api_readTail_(Api_sheet_(ss, 'Config'), 200);
-  var ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value'), enabled = false;
-  t.rows.forEach(function (r) { if (ki >= 0 && vi >= 0 && String(r[ki]).trim() === 'llm_debug') enabled = Api_isTrue_(r[vi]); });
-  return enabled;
+  return ApiConfig_bool_(ApiConfig_read_(ss), 'llm_debug');
 }
 
 function ApiLlm_writeDebug_(evt) {
@@ -150,30 +147,14 @@ function ApiLlm_fetch_(url, f) {
  * throws CONFIG_MISSING (no more default 30/80). usd_eur stays optional: absent/empty/non-numeric -> undefined.
  */
 function ApiLlm_config_(ss) {
-  var m = {};
-  var t = Api_readTail_(Api_sheet_(ss, 'Config'), 200);
-  var ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value');
-  t.rows.forEach(function (r) { if (ki >= 0 && vi >= 0) m[String(r[ki])] = r[vi]; });
-  // decimal comma (de locale) is normalised before Number()
-  var reqNum = function (k) {
-    var raw = Api_configRequired_(ss, k); // missing key -> CONFIG_MISSING
-    var n = Api_configNum_(raw, NaN);
-    if (!isFinite(n)) {
-      var e = new Error('Config-Key "' + k + '" ist keine Zahl: "' + raw + '" (kein Default im Code). Bitte in den Config-Einstellungen korrigieren.');
-      e.code = 'CONFIG_MISSING';
-      e.key = k;
-      throw e;
-    }
-    return n;
-  };
-  var optNum = function (k) { return Api_configNum_(m[k], undefined); };
+  var m = ApiConfig_read_(ss); // P3-1: the ONE Config read; strict getters throw CONFIG_MISSING, optional ones return undefined
   /* P1-2: optional override for blank ModelRouting Timeout_s cells; without it LlmCore falls back to 50 s (was: silent 1 s) */
-  var timeoutDefaultS = optNum('llm_timeout_default_s');
+  var timeoutDefaultS = ApiConfig_num_(m, 'llm_timeout_default_s');
   if (!(isFinite(timeoutDefaultS) && timeoutDefaultS > 0)) {
     Api_log_('WARN', 'llm_config', 'Config-Key llm_timeout_default_s fehlt oder ist keine positive Zahl — Timeout-Default 50 s wird benutzt. Bitte in den Config-Einstellungen ergänzen.', {});
     timeoutDefaultS = undefined;
   }
-  return { budgetEur: reqNum('llm_budget_eur'), warnPct: reqNum('llm_warn_pct'), usdEur: optNum('usd_eur'), timeoutDefaultS: timeoutDefaultS, debug: Api_isTrue_(m.llm_debug) };
+  return { budgetEur: ApiConfig_requiredNum_(ss, m, 'llm_budget_eur'), warnPct: ApiConfig_requiredNum_(ss, m, 'llm_warn_pct'), usdEur: ApiConfig_num_(m, 'usd_eur'), timeoutDefaultS: timeoutDefaultS, debug: ApiConfig_bool_(m, 'llm_debug') };
 }
 
 function ApiLlm_usageRows_(ss) {
