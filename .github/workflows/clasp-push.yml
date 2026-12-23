@@ -73,6 +73,24 @@ jobs:
           npm ci
           npm run check
 
+      - name: Importer-Abdeckung sichtbar machen (P0-2)
+        if: always()
+        working-directory: webapp
+        run: |
+          # Die Importer-Tests (migration/tests) skippen ohne fixtures/legacy-snapshot
+          # (private Daten, bewusst nicht im oeffentlichen Repo). Gruen bedeutet damit
+          # NICHT, dass die Importer-Pipeline getestet wird — dieser Step macht die
+          # Skips sichtbar statt sie still zu verschweigen.
+          OUT=$(python -I -m unittest discover -s ../migration/tests 2>&1 | tail -3) || true
+          echo "$OUT"
+          SKIPPED=$(echo "$OUT" | grep -oE 'skipped=[0-9]+' | grep -oE '[0-9]+' | head -1)
+          SKIPPED="${SKIPPED:-0}"
+          echo "Importer-Tests geskippt: $SKIPPED"
+          if [ "$SKIPPED" != "0" ]; then
+            echo "::warning::$SKIPPED Importer-/Seed-Tests uebersprungen (private Fixtures nicht im Repo) — CI-Gruen deckt die Importer-Pipeline nicht ab."
+          fi
+          echo "**Importer-Tests geskippt:** $SKIPPED (private Fixtures nicht im Repo)" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build (dist/ erzeugen)
         run: node build.mjs
 
@@ -130,15 +148,19 @@ jobs:
         # und pusht dann silently 0 Dateien).
         working-directory: ${{ github.workspace }}
         env:
-          SCRIPT_ID: ${{ vars.CLASP_SCRIPT_ID || '1ltAFRm-m5l3fRbOE1YYuDaXrI81-Tljsv3PoXGLmzLxGV6b2T67Zt1bh' }} # D196: Repository-Variable, Literal nur als Fallback
+          SCRIPT_ID: ${{ vars.CLASP_SCRIPT_ID }}
         run: |
           node -e "
+            if(!process.env.SCRIPT_ID || !process.env.SCRIPT_ID.trim()){
+              console.error('::error::Repository-Variable CLASP_SCRIPT_ID ist nicht gesetzt (Settings -> Secrets and variables -> Actions -> Variables). Kein Literal-Fallback mehr: ein Fork ohne diese Variable darf nicht in ein fremdes Projekt pushen.');
+              process.exit(1);
+            }
             const fs=require('fs');
             fs.writeFileSync('clasp-ci.json', JSON.stringify({
-              scriptId: process.env.SCRIPT_ID,
+              scriptId: process.env.SCRIPT_ID.trim(),
               rootDir: 'webapp/dist'
             }, null, 2));
-            console.log('CI-Config clasp-ci.json erzeugt (rootDir=webapp/dist)');
+            console.log('CI-Config clasp-ci.json erzeugt (rootDir=webapp/dist, scriptId aus Repo-Variable)');
           "
           clasp push --force --project "$GITHUB_WORKSPACE/clasp-ci.json"
 
