@@ -227,6 +227,32 @@ test('drift: the 10x gemini-flash-lite routing price is flagged once in DataQual
   assert.strictEqual(dqRows(h).length, 2, 'second run adds nothing');
 });
 
+test('P5-4 api_saveRouting: saving a 10x price flags it in DataQuality after the save; a failing drift check never fails the save', () => {
+  const h = harness(EUR);
+  addRouting(h, 'gemini-flash-lite', '0.027', '0.27'); /* gives the alias "a" and a correct price; sync first -> no drift */
+  h.run('ApiCat_sync_(Api_ss_())');
+  assert.strictEqual(dqRows(h).length, 0);
+  const save = (/** @type {string} */ op, /** @type {string} */ pin, /** @type {string} */ pout) => h.run('api_saveRouting("' + op + '", "AG-12", [{order:1, alias:"a", model:"gemini-flash-lite", provider:"", active:true, priceIn:"' + pin + '", priceOut:"' + pout + '"}])');
+  const env = save('op-drift-0001', '0,3', '2,5');
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  assert.strictEqual(dqRows(h).length, 2, 'in + out flagged');
+  assert.ok(dqRows(h).every((/** @type {any[]} */ x) => x[h.sheets.DataQuality.data[0].indexOf('Type')] === 'price_drift'));
+  assert.strictEqual(save('op-drift-0002', '0,3', '2,5').ok, true);
+  assert.strictEqual(dqRows(h).length, 2, 'saving again does not duplicate');
+  h.run('ApiCat_driftCheck_ = function () { throw new Error("boom"); }');
+  const again = save('op-drift-0003', '0,027', '0,27');
+  assert.strictEqual(again.ok, true, 'a throwing drift check must not fail the save: ' + JSON.stringify(again));
+  assert.strictEqual(again.data.rows, 1);
+});
+
+test('P5-4 api_saveRouting: no ModelCatalog tab -> the save still succeeds', () => {
+  const h = harness(EUR);
+  addRouting(h, 'gemini-flash-lite', '1', '2');
+  delete h.sheets.ModelCatalog;
+  const env = h.run('api_saveRouting("op-drift-0004", "AG-12", [{order:1, alias:"a", model:"gemini-flash-lite", provider:"", active:true, priceIn:"1", priceOut:"2"}])');
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+});
+
 test('drift: a routing price within 20 % of the catalog is not flagged', () => {
   const h = harness(EUR);
   addRouting(h, 'gemini-flash-lite', '0.027', '0.27'); // catalog 0.027 / 0.27 EUR

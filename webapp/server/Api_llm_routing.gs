@@ -143,6 +143,7 @@ function api_saveRouting(opId, task, rows) {
       var m = ApiLlmR_fetchModels_(p);
       if (m.ok) m.models.forEach(function (x) { known[x.id] = true; });
     });
+    var saved;
     var lock = LockService.getScriptLock();
     if (!lock.tryLock(API_INTERACTIVE_LOCK_WAIT_MS)) return { err: { code: 'LOCK_BUSY' }, retryable: true };
     try {
@@ -155,14 +156,15 @@ function api_saveRouting(opId, task, rows) {
       API_LLMR_KNOWN_TASKS.forEach(function (k) { allowedTasks[k] = true; });
       sheetRows.forEach(function (r) { var a = String(r.Alias || '').trim(); if (a) known[a] = true; });
       var inRows = Array.isArray(rows) ? rows : [];
+      /* decimal comma is the UI format ("0,4"), so normalise before ANY numeric check (the validator used to see Number("0,4") = NaN) */
+      var numOrNull = function (v) { var s = String(v === undefined || v === null ? '' : v).trim().replace(',', '.'); if (s === '') return null; var n = Number(s); return isFinite(n) && n >= 0 ? n : NaN; };
       var edit = { task: task, rows: inRows.map(function (r) {
         r = r || {};
         var active = r.active === true || String(r.active).toUpperCase() === 'TRUE';
-        return { alias: String(r.alias || ''), order: Number(r.order), active: active, price: r.priceIn !== undefined && r.priceIn !== '' ? Number(r.priceIn) : (r.price !== undefined ? r.price : '') };
+        return { alias: String(r.alias || ''), order: Number(r.order), active: active, price: r.priceIn !== undefined && r.priceIn !== '' ? numOrNull(r.priceIn) : (r.price !== undefined ? r.price : '') };
       }) };
       var chk = SettingsCore.validateRoutingEdit(edit, { allowedTasks: Object.keys(allowedTasks), knownAliases: Object.keys(known) });
       if (!chk.ok) return { err: chk.err };
-      var numOrNull = function (v) { var s = String(v === undefined || v === null ? '' : v).trim().replace(',', '.'); if (s === '') return null; var n = Number(s); return isFinite(n) && n >= 0 ? n : NaN; };
       for (var i = 0; i < inRows.length; i++) { // active rows need both prices (direct provider rows bill via the price table, llm_core pricesOk)
         var r = inRows[i] || {};
         var active = r.active === true || String(r.active).toUpperCase() === 'TRUE';
@@ -200,9 +202,12 @@ function api_saveRouting(opId, task, rows) {
         Source: 'user', Proposal_ID: '', Reason: 'Einstellungen: Modell-Routing ' + task
       });
       Api_log_('INFO', 'saveRouting', task + ' -> ' + newRows.length + ' Zeilen', { task: task });
-      return { data: { task: task, rows: newRows.length } };
+      saved = { data: { task: task, rows: newRows.length } };
     } finally {
       try { lock.releaseLock(); } catch (e) { /* not held */ }
     }
+    /* P5-4: price drift vs. the model catalog, best effort AFTER the lock is released (the check takes its own lock). It only flags (DataQuality) and can never fail or delay the save. */
+    try { ApiCat_driftCheck_(Api_ss_()); } catch (e) { Api_log_('WARN', 'saveRouting', 'drift check failed: ' + String(e)); }
+    return saved;
   }, 'saveRouting');
 }
