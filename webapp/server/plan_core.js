@@ -575,7 +575,7 @@ var PlanCore = (function () {
       var unit = stRot(sessionKey);
       if (unit === 'fullbody' || !lowerMuscles.length) return true;
       var lowerN = e.direct.filter(function (/** @type {string} */ m) { return lowerMuscles.indexOf(m) >= 0; }).length;
-      return unit === 'legsa' ? lowerN === e.direct.length : lowerN === 0;
+      return unit === 'legsa' ? lowerN * 2 >= e.direct.length : lowerN * 2 < e.direct.length; // mixed region (RDL: hamstrings+back) goes to the majority side, tie = legs
     }
 
     // --- internal item list ---
@@ -603,6 +603,7 @@ var PlanCore = (function () {
         var cand = covered ? null : ids.filter(function (id) { return pick.indexOf(id) < 0 && cat[id].direct.indexOf(g) >= 0 && poolUsable(cat[id]); })[0];
         if (cand) pick.push(cand);
       });
+      if (pick.length < 2 && pick.length > 0) warnings.push({ code: 'pool_thin', msg: 'Übungspool für ' + sessionKey + ' liefert nur ' + pick.length + ' Übung (keine weiteren Anker/Kerngruppen verfügbar)' });
       if (!lowerMuscles.length) warnings.push({ code: 'pool_unit_unscoped', msg: 'Config plan.lower_muscles leer: Einheit ' + sessionKey + ' nicht auf Ober-/Unterkörper eingegrenzt' });
       return pick.map(function (id, i) {
         return { Pos: i + 1, Exercise_ID: id, Sets: 3, Rep_Min: 8, Rep_Max: 12, Structure: 'straight', Target_RIR: '1-2', Rest_s: 120, Superset_Group: '', Notes: '', Cue: '' };
