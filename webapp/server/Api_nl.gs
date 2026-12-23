@@ -112,7 +112,7 @@ function ApiNl_llmSchema_() {
 function ApiNl_gateway_(text, ctx, opId, budgetMs) {
   var res = ApiNl_llmCall_({
     task: API_NL_TASK, messages: ApiNl_messages_(text, ctx), schema: ApiNl_llmSchema_(),
-    opId: opId, promptId: API_NL_PROMPT_ID, promptVersion: API_NL_PROMPT_VERSION, sync: true, maxTotalMs: budgetMs || API_NL_MAX_TOTAL_MS_DEFAULT
+    opId: opId, promptId: API_NL_PROMPT_ID, promptVersion: API_NL_PROMPT_VERSION, sync: true, maxTotalMs: budgetMs /* P3-2 review: ApiNl_budgetMs_ always returns a clamped number (>= 1000); the dead constant fallback is gone */
   });
   if (!res || !res.ok) {
     var e = new Error(String(res && res.code || 'ERROR'));

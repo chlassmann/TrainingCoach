@@ -491,7 +491,7 @@ var TcRunner = (function () {
    * @param {FollowUp} fu @param {(fn:string, ...a:any[])=>Promise<any>} call @param {{pollMs?:number, maxPolls?:number, sleep?:(ms:number)=>Promise<void>, onChange?:()=>void}} [o] @returns {Promise<FollowUp>}
    */
   async function fuRun(fu, call, o) {
-    var opt = o || {}; fu.tries = 0; /* every (re-)entry polls afresh: a timed-out follow-up resumes on the retry timer */ var pollMs = opt.pollMs == null ? 3000 : opt.pollMs; var maxPolls = opt.maxPolls == null ? 60 : opt.maxPolls;
+    var opt = o || {}; fu.tries = 0; /* every (re-)entry polls afresh: a timed-out follow-up resumes on the retry timer */ var pollMs = typeof opt.pollMs === 'number' && opt.pollMs > 0 ? opt.pollMs : 3000; /* P3-2 review: non-positive timings (bad Config) fall back to the default, never a poll burst */ var maxPolls = typeof opt.maxPolls === 'number' && opt.maxPolls > 0 ? opt.maxPolls : 60;
     var sleep = opt.sleep || function (/** @type {number} */ ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
     var changed = function () { if (opt.onChange) { try { opt.onChange(); } catch { /* UI hook must not break the poll */ } } };
     try {

@@ -184,6 +184,7 @@ function harness(data, noUiSelection) {
     ApiConfig_read_: () => { const m = /** @type {Record<string, string>} */ ({}); (data.Config || []).slice(1).forEach((/** @type {any[]} */ r) => { if (r[0]) m[String(r[0])] = r[1] == null ? '' : String(r[1]).trim(); }); return m; }, /* P3-1: Menu_config_ delegates to the ONE parser; stubbed here like Api_append_ (loading Api.gs would override the write-capture stubs) */
     Api_ss_: () => ss, Api_header_: (/** @type {any} */ sh) => sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], Api_sheet_: (/** @type {any} */ _ss, /** @type {string} */ n) => mkSheet(n),
     Api_readTail_: (/** @type {any} */ sh, /** @type {number} */ _maxRows) => ({ header: sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String), rows: sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues() : [] }), /* P3-3: menuCleanConfigRows_ reads Config through Api_readTail_ */
+    ApiJobs_withLock_: (/** @type {any} */ fn) => fn(), /* P3-2 review: the cleanup runs under the script lock in production; the menu harness stubs the lock like Api_append_ */
     API_CONFIG_WINDOW_ROWS: 400, /* P3-3: Api_config.gs is not loaded here; the window constant comes from the stub */
     Api_append_: (/** @type {any} */ _sh, /** @type {any[][]} */ rows, /** @type {string} */ tab) => { state.appended.push(...rows); data[tab].push(...rows); }, console });
   return { ctx, state, data, setActive: (/** @type {any} */ a) => { active = a; } };

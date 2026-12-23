@@ -632,13 +632,19 @@ function Api_buildBootstrap_(sessionDate) {
     proposalsOpen: null,    // MIG-31/32
     budget: null,           // MIG-31/32
     nlBudgetMs: ApiNl_budgetMs_(ss) + API_NL_BUDGET_OVERHEAD_MS, // client budget for one api_nlInput call: Config nl_budget_ms + Apps-Script overhead (E-2.2)
-    timings: (function () { /* P3-2: client poll timings from Config (seeded keys; WARN-defaulted until seeded, never an outage) */
+    timings: (function () { /* P3-2: client poll timings from Config (seeded keys; WARN-defaulted until seeded, never an outage). P3-2 review: poll intervals are floored at 500 ms and maxPolls at 1 — a user-set 0/negative must not become a back-to-back poll burst. */
       var m = ApiConfig_read_(ss);
+      var clamped = function (key, dflt, min, max) {
+        var n = ApiConfig_defaultedNum_(m, key, dflt);
+        var c = Math.max(min, Math.min(max, Math.floor(n)));
+        if (c !== n) Api_log_('WARN', 'bootstrap_timings', 'Config ' + key + '=' + n + ' ausserhalb ' + min + '..' + max + ', geklemmt auf ' + c, {});
+        return c;
+      };
       return {
-        followupPollMs: ApiConfig_defaultedNum_(m, 'followup_poll_ms', 3000),
-        followupMaxPolls: ApiConfig_defaultedNum_(m, 'followup_max_polls', 60),
-        screenshotPollMs: ApiConfig_defaultedNum_(m, 'screenshot_poll_ms', 2000),
-        screenshotMaxPolls: ApiConfig_defaultedNum_(m, 'screenshot_max_polls', 100)
+        followupPollMs: clamped('followup_poll_ms', 3000, 500, 60000),
+        followupMaxPolls: clamped('followup_max_polls', 60, 1, 1000),
+        screenshotPollMs: clamped('screenshot_poll_ms', 2000, 500, 60000),
+        screenshotMaxPolls: clamped('screenshot_max_polls', 100, 1, 1000)
       };
     })()
   };

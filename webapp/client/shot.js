@@ -381,7 +381,7 @@ var TcShot = (function () {
    *   pendingIds?:()=>string[], rejected?:()=>any[], validate?:(p:any)=>{errors:string[]}, today?:string}} d  validate = the shared body check (checkBody), called with the parsed payload
    */
   function createController(d) {
-    var pollMs = d.pollMs === undefined ? 2000 : d.pollMs;
+    var pollMs = typeof d.pollMs === 'number' && d.pollMs > 0 ? d.pollMs : 2000; /* P3-2 review: non-positive timings (bad Config) fall back to the default, never a poll burst */
     var maxPolls = d.maxPolls || 100; // 100 x 2 s: job deadline 2 min + claim wait
     var sleep = d.sleep || function (/** @type {number} */ ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
     /** @type {Record<string,string>} */ var f = {};

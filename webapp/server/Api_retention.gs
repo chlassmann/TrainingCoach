@@ -112,9 +112,10 @@ function ApiRetention_appLogDays_(ss) {
 }
 
 /**
- * OpsDedup retention days from Config key ops_retention_days (P3-2). STRICT like applog_retention_days. The clamp keeps the
- * documented invariant: the window must exceed the Sets tail window (800 rows ~ 6-7 weeks), so a deleted op is always outside
- * the replay window. @param {any} ss @returns {number}
+ * OpsDedup retention days from Config key ops_retention_days (P3-2). WARN-defaulted until seeded (the live sheet does not
+ * have the key yet): missing -> RetentionCore.OPS_RETENTION_DAYS + WARN, never an outage; after menuSeedConfigDefaults the
+ * Config row is authoritative. The clamp keeps the documented invariant: the window must exceed the Sets tail window
+ * (800 rows ~ 6-7 weeks), so a deleted op is always outside the replay window. @param {any} ss @returns {number}
  */
 function ApiRetention_opsDays_(ss) {
   var n = ApiConfig_defaultedNum_(ApiConfig_read_(ss), 'ops_retention_days', RetentionCore.OPS_RETENTION_DAYS);
@@ -124,7 +125,8 @@ function ApiRetention_opsDays_(ss) {
 }
 
 /**
- * Drive screens/ retention days from Config key screens_retention_days (P3-2), clamped 1..365. STRICT: missing -> CONFIG_MISSING.
+ * Drive screens/ retention days from Config key screens_retention_days (P3-2), clamped 1..365. WARN-defaulted until seeded:
+ * missing -> RetentionCore.RETENTION_DAYS + WARN, never an outage; after menuSeedConfigDefaults the Config row is authoritative.
  * @param {any} ss @returns {number}
  */
 function ApiRetention_screensDays_(ss) {

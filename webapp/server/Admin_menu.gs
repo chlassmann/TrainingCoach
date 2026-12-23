@@ -88,6 +88,7 @@ function menuSchemaCheck_() {
 function menuSeedConfigDefaults() { return Menu_run_('Config-Defaults', menuSeedConfigDefaults_); }
 function menuSeedConfigDefaults_() {
   var res = ApiSet_seedDefaults_(Api_ss_());
+  if (res.busy) return 'Ein anderer Lauf hält gerade den Script-Lock — bitte in wenigen Sekunden wiederholen.';
   if (res.seeded.length) return 'Ergänzt: ' + res.seeded.join(', ') + '. Bereits vorhanden: ' + res.existing.length + '.';
   return 'Alle ' + res.existing.length + ' Default-Keys sind bereits im Config-Tab — nichts zu ergänzen.';
 }
@@ -96,16 +97,21 @@ function menuSeedConfigDefaults_() {
 function menuCleanConfigRows() { return Menu_run_('Config aufräumen', menuCleanConfigRows_); }
 function menuCleanConfigRows_() {
   var ss = Api_ss_(), sh = Api_sheet_(ss, 'Config');
-  var t = Api_readTail_(sh, API_CONFIG_WINDOW_ROWS);
-  var ki = t.header.indexOf('Key');
-  if (ki < 0) return 'Config-Tab hat keine Key-Spalte — nichts gemacht.';
-  var start = Math.max(2, sh.getLastRow() - t.rows.length + 1); // t.rows is the tail window: map the index back to the sheet row
-  /** @type {number[]} */ var victims = [];
-  t.rows.forEach(function (r, i) { if (String(r[ki] == null ? '' : r[ki]).trim() === '') victims.push(start + i); });
-  if (!victims.length) return 'Keine Zeilen ohne Key gefunden — Config ist sauber.';
-  victims.sort(function (a, b) { return b - a; }).forEach(function (row) { sh.deleteRow(row); }); // bottom-up: the row numbers above stay valid
+  var out = ApiJobs_withLock_(function () { /* P3-2 review: scan + delete under the script lock, like every Config write */
+    var t = Api_readTail_(sh, API_CONFIG_WINDOW_ROWS);
+    var ki = t.header.indexOf('Key');
+    if (ki < 0) return { noKeyCol: true };
+    var start = Math.max(2, sh.getLastRow() - t.rows.length + 1); // t.rows is the tail window: map the index back to the sheet row
+    /** @type {number[]} */ var victims = [];
+    t.rows.forEach(function (r, i) { if (String(r[ki] == null ? '' : r[ki]).trim() === '') victims.push(start + i); });
+    victims.sort(function (a, b) { return b - a; }).forEach(function (row) { sh.deleteRow(row); }); // bottom-up: the row numbers above stay valid
+    return { victims: victims };
+  });
+  if (out.busy) return 'Ein anderer Lauf hält gerade den Script-Lock — bitte in wenigen Sekunden wiederholen.';
+  if (out.noKeyCol) return 'Config-Tab hat keine Key-Spalte — nichts gemacht.';
+  if (!out.victims.length) return 'Keine Zeilen ohne Key gefunden — Config ist sauber.';
   Api_bumpVersion_(ss);
-  return victims.length + ' Zeile(n) ohne Key gelöscht (Zeilen ' + victims.slice().sort(function (a, b) { return a - b; }).join(', ') + ').';
+  return out.victims.length + ' Zeile(n) ohne Key gelöscht (Zeilen ' + out.victims.slice().sort(function (a, b) { return a - b; }).join(', ') + ').';
 }
 
 /** The UI adapter MenuCore expects ({prompt, alert}); a thrown action error ends up as one alert plus an AppLog-style console line. */

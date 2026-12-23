@@ -25,6 +25,14 @@ const offenders = fs.readdirSync(SERVER).filter((f) => f.endsWith('.gs') && !ALL
 test('static gate: no Config read outside Api_config.gs (allowlist: Api_config, Api_settings, Admin_menu)', () => {
   assert.deepStrictEqual(offenders, [], 'files referencing the Config tab outside the allowlist: ' + offenders.join(', '));
 });
+// P3-2 review: a tabs.json/variable-driven reader could bypass the literal-'Config' regex — getSheets() iteration is the other
+// way to reach the Config tab. Legitimate: the schema check (reads EVERY tab by design) and the menu (Start-tab gids).
+const SHEETS_ALLOWED = new Set(['Api_schema_check.gs', 'Admin_menu.gs']);
+const sheetsOffenders = fs.readdirSync(SERVER).filter((f) => f.endsWith('.gs') && !SHEETS_ALLOWED.has(f))
+  .filter((f) => /getSheets\(\)/.test(fs.readFileSync(path.join(SERVER, f), 'utf8')));
+test('static gate: no whole-spreadsheet iteration outside the schema check and the menu', () => {
+  assert.deepStrictEqual(sheetsOffenders, [], 'files iterating ss.getSheets() outside the allowlist: ' + sheetsOffenders.join(', '));
+});
 
 // ---------- Part B: behavior ----------
 const TABS = JSON.parse(fs.readFileSync(path.join(__dirname, '../schema/tabs.json'), 'utf8')).tabs;

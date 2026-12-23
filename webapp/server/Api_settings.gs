@@ -129,17 +129,28 @@ var API_SET_DEFAULT_CONFIG = [
 /**
  * Editor-only (menuSeedConfigDefaults): appends every DEFAULT row whose Key is missing — never overwrites, never touches Rev of
  * existing rows. Idempotent; run once after a deploy that introduces new keys.
- * @param {any} ss @returns {{seeded:string[], existing:string[]}}
+ * P3-2 review: the read+append runs inside the script lock (like every Config write), and the existence check reads the WHOLE
+ * tab, not the 400-row parser window — an out-of-window key would otherwise look missing and the appended default would win
+ * ("later rows win"), silently overriding the user's value.
+ * @param {any} ss @returns {{seeded:string[], existing:string[]}=} or {busy:true} when the lock is held
  */
 function ApiSet_seedDefaults_(ss) {
-  var m = ApiConfig_read_(ss);
-  var nowIso = new Date().toISOString();
-  var seeded = [], existing = [];
-  API_SET_DEFAULT_CONFIG.forEach(function (row) {
-    if (ApiConfig_str_(m, row[0]) !== '') { existing.push(row[0]); return; }
-    ApiJobs_appendRow_(ss, 'Config', { Key: row[0], Value: row[1], Type: row[2], Description: row[3], Updated_At: nowIso, Rev: 0 });
-    seeded.push(row[0]);
+  var sh = Api_sheet_(ss, 'Config');
+  var out = ApiJobs_withLock_(function () {
+    var t = Api_readTail_(sh, Math.max(1, sh.getLastRow())); // FULL read: editor-only one-shot, the tab is small
+    var ki = t.header.indexOf('Key');
+    /** @type {Record<string, boolean>} */ var have = {};
+    if (ki >= 0) t.rows.forEach(function (r) { var k = String(r[ki] == null ? '' : r[ki]).trim(); if (k !== '') have[k] = true; });
+    var nowIso = new Date().toISOString();
+    var seeded = [], existing = [];
+    API_SET_DEFAULT_CONFIG.forEach(function (row) {
+      if (have[row[0]]) { existing.push(row[0]); return; }
+      ApiJobs_appendRow_(ss, 'Config', { Key: row[0], Value: row[1], Type: row[2], Description: row[3], Updated_At: nowIso, Rev: 0 });
+      seeded.push(row[0]);
+    });
+    return { seeded: seeded, existing: existing };
   });
-  if (seeded.length) Api_bumpVersion_(ss); // parallel clients drop the cached bootstrap and see the new keys
-  return { seeded: seeded, existing: existing };
+  if (out.busy) return out;
+  if (out.seeded.length) Api_bumpVersion_(ss); // parallel clients drop the cached bootstrap and see the new keys
+  return out;
 }

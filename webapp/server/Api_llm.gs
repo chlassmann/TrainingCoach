@@ -156,6 +156,18 @@ function ApiLlm_fetch_(url, f) {
  * STRICT (MIG part 2/4): llm_budget_eur and llm_warn_pct are read via Api_configRequired_ — a missing key OR a non-numeric value
  * throws CONFIG_MISSING (no more default 30/80). usd_eur stays optional: absent/empty/non-numeric -> undefined.
  */
+/**
+ * P3-2 review: WARN-defaulted Config number WITH range clamp — a user-set value is never silently replaced by another number
+ * (the nl_budget_ms rule), and a fractional value is floored, not rounded up.
+ * @param {any} ss @param {Record<string, string>} m @param {string} key @param {number} dflt @param {number} min @param {number} max @returns {number}
+ */
+function ApiLlm_clampedNum_(ss, m, key, dflt, min, max) {
+  var n = ApiConfig_defaultedNum_(m, key, dflt);
+  var c = Math.max(min, Math.min(max, Math.floor(n)));
+  if (c !== n) Api_log_('WARN', 'llm_config', 'Config ' + key + '=' + n + ' ausserhalb ' + min + '..' + max + ', geklemmt auf ' + c, {});
+  return c;
+}
+
 function ApiLlm_config_(ss) {
   var m = ApiConfig_read_(ss); // P3-1: the ONE Config read; strict getters throw CONFIG_MISSING, optional ones return undefined
   /* P1-2: optional override for blank ModelRouting Timeout_s cells; without it LlmCore falls back to 50 s (was: silent 1 s) */
@@ -165,7 +177,7 @@ function ApiLlm_config_(ss) {
     timeoutDefaultS = undefined;
   }
   return { budgetEur: ApiConfig_requiredNum_(ss, m, 'llm_budget_eur'), warnPct: ApiConfig_requiredNum_(ss, m, 'llm_warn_pct'), usdEur: ApiConfig_num_(m, 'usd_eur'), timeoutDefaultS: timeoutDefaultS, debug: ApiConfig_bool_(m, 'llm_debug'),
-    syncTotalMs: ApiConfig_defaultedNum_(m, 'llm_sync_budget_ms', LlmCore.DEFAULTS.syncTotalMs), jobTotalMs: ApiConfig_defaultedNum_(m, 'llm_job_budget_ms', LlmCore.DEFAULTS.jobTotalMs), maxTries: ApiConfig_defaultedNum_(m, 'llm_max_tries', LlmCore.DEFAULTS.maxTries), geminiBaseUrl: ApiConfig_str_(m, 'gemini_base_url') }; /* P3-2: new keys are WARN-defaulted until seeded (live sheet does not have them); budget_eur/warn_pct stay strict */
+    syncTotalMs: ApiLlm_clampedNum_(ss, m, 'llm_sync_budget_ms', LlmCore.DEFAULTS.syncTotalMs, 1000, 120000), jobTotalMs: ApiLlm_clampedNum_(ss, m, 'llm_job_budget_ms', LlmCore.DEFAULTS.jobTotalMs, 1000, 300000), maxTries: ApiLlm_clampedNum_(ss, m, 'llm_max_tries', LlmCore.DEFAULTS.maxTries, 1, 6), geminiBaseUrl: ApiConfig_str_(m, 'gemini_base_url') }; /* P3-2: new keys are clamped+WARN-defaulted until seeded (review); budget_eur/warn_pct stay strict */
 }
 
 function ApiLlm_usageRows_(ss) {
@@ -333,7 +345,7 @@ function api_loadCheckWhy(opId, payload) {
     var data;
     try {
       var res = ApiLlm_call_({
-        task: 'AG-01', opId: opId, promptId: 'loadcheck_why', promptVersion: 1, sync: true, maxTotalMs: ApiConfig_defaultedNum_(ApiConfig_read_(ss), 'loadcheck_budget_ms', 6000),
+        task: 'AG-01', opId: opId, promptId: 'loadcheck_why', promptVersion: 1, sync: true, maxTotalMs: ApiLlm_clampedNum_(ss, ApiConfig_read_(ss), 'loadcheck_budget_ms', 6000, 500, 30000), /* P3-2 review: clamped like nl_budget_ms */
         messages: [
           { role: 'system', content: 'Du bist ein knapper, deutschsprachiger Krafttrainings-Coach. Erklaere in 1-2 Saetzen, warum die vorgeschlagene Gewichtsaenderung sinnvoll ist. Nutze nur die gegebenen Fakten, erfinde keine neuen Zahlen. Antworte nur mit dem erklaerenden Text.' },
           { role: 'user', content: 'Fakten: ' + JSON.stringify(facts) }
