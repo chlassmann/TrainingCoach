@@ -20,7 +20,7 @@
 - Truncation bound = 4096 = `LIMITS.stringBytes`: only previously-throwing inputs change → no stored hash invalidates (no TTL/migration needed).
 - `Plan_Item_ID` = `DAILY_<sanitized proposalId>_<pos>`: retries idempotent, two plans for one date don't collide.
 - Known/accepted: a hard kill between claim and finalize leaves the claim pending — that opId answers from the rule forever (no TTL), never re-bills.
-- Health-sync **pipeline** not retired with Android: producer gone (Drive folder goes quiet), removal of the pipeline/client card/tabs is a phase-4 product decision.
+- P1-8 scope (user decision 2026-12-23, final): **only the Android app goes — the Google Drive sync stays.** The health_sync pipeline (Drive import, nightly trigger, web "Sync" button via the health_sync job) remains fully functional; only the Android-only HTTP endpoint `api_healthSyncDays` was removed. The pipeline is NOT a retirement candidate — do not remove it in phase 4 or later.
 
 ## Open / Next
 - Phase 2 (latency): `Api_learning.gs` 19 full-tab reads under the script lock; routing lock across HTTP fetches; client innerHTML/polling/stringify items (P2-7).
