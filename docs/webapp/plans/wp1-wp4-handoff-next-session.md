@@ -1,3 +1,5 @@
+> **HISTORISCH (2026-12-23):** Dieser Handoff beschreibt den Stand von Release 2026.12.x (Branch vibe/release-2026.12.x, PR #89/90-Ära) und enthält absolute lokale Pfade. Der Branch wurde zwischenzeitlich zurückgesetzt; aktueller Stand: `docs/webapp/handoff/refactor-phase0-2026-12-22.md` und `docs/webapp/reviews/refactoring-plan-2026-12-22.md`. Nur als Historie lesen, nichts daraus aktivieren.
+
 # Handoff — WP1–WP4 (Release 2026.12.x) für eine neue Session
 
 Stand: 21.12.2026, nach WP5/WP6/WP8/WP9(L1-L3,M11)/WP7. Quelle der WP-Beschreibungen:

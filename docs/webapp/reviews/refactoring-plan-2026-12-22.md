@@ -16,8 +16,8 @@ Sizing: **S** = one focused change + test · **M** = several files/tests · **L*
 
 | ID | Item | Fix | Files | Size |
 |----|------|-----|-------|------|
-| P0-1 | CI `clasp-push.yml:124` literal script-id fallback pushes forks to your deployment | Remove fallback; require `CLASP_SCRIPT_ID` from secrets/vars only; fail loudly if absent | `.github/workflows/clasp-push.yml` | S |
-| P0-2 | CI never runs Python importers (fixture-skip) → green means nothing for the riskiest pipeline | Generate fixtures from seed generators in CI (pattern already used for migration/out), run `make_import`-style tests unconditionally | `.github/workflows/*`, `migration/` | M |
+| P0-1 | Literal script-id fallback in the clasp-push workflow (push step) pushes forks to your deployment | Remove fallback; require `CLASP_SCRIPT_ID` from secrets/vars only; fail loudly if absent | `.github/workflows/clasp-push.yml` | S |
+| P0-2 | CI never ran the importers (fixture-skip). SHIPPED 2026-12-22 in reduced scope: skip-visibility step in CI that FAILS when the suite does not run (76 of 98 still skip without the private fixtures). FULL coverage open: needs an anonymized/synthetic legacy snapshot — user decision | Shipped: skip-visibility step in clasp-push.yml. Open: synthetic legacy fixture + unconditional importer run | partial |
 | P0-3 | No root `.gitignore`; `android/` build artifacts + `training-coach.bundle` only locally excluded | Root `.gitignore` (`android/build/`, `.gradle/`, `.idea/`, `*.bundle`, `.sunfire/`, `dist/`); keep sources in git, drop artifacts from working tree | `.gitignore` | S |
 | P0-4 | Stale docs: `handoff.md` documents nonexistent files; `sheet-overview.md` says 35 tabs, removed fallbacks | Rewrite handoff hand-over style (Done/Decisions/Open/Next); regenerate sheet-overview from `tabs.json` | `handoff.md`, `docs/webapp/sheet-overview.md` | S |
 
@@ -29,11 +29,11 @@ Acceptance: CI fails loudly without script id; `npm run check` + `pytest`-equiva
 
 | ID | Bug | Fix | Files | Size |
 |----|-----|-----|-------|------|
-| P1-1 | `api_loadCheckWhy` dedup check+append not atomic → double LLM billing (proven: `OP_pc-20261219-…` twice in OpsDedup) | Wrap check+append in one `LockService` critical section; reuse `ApiPlan_dedupRemember_` pattern (Api_plan.gs:200-216); idempotency per Op_ID | Api_llm.gs:262-284, tests | S |
+| P1-1 | `api_loadCheckWhy` dedup check+append not atomic → double LLM billing (proven: `OP_pc-20261219-…` twice in OpsDedup) | Wrap check+append in one `LockService` critical section; reuse `ApiPlan_dedupRemember_` pattern (Api_plan.gs:200-216); idempotency per Op_ID | Api_llm.gs `api_loadCheckWhy` (check-then-append block, ~291-313), tests | S |
 | P1-2 | Blank `Timeout_s` → `Number('')=0` → 1 s silent timeout | `timeoutS = clamp(Number(route.Timeout_s) || DEFAULT_TIMEOUT_S, 1, left)` with `DEFAULT_TIMEOUT_S` from Config (see P3), ~50 s; log when defaulting | llm_core.js:243, tests | S |
 | P1-3 | LlmUsage writes lost on lock-busy (5× on 2026-12-22; D192 fix doesn't cover it) | Retry-with-backoff on lock-busy for LlmUsage append; on final failure write to AppLog + DataQuality instead of dropping | Api.gs:193-206 area, tests | S |
-| P1-4 | Un guarded `JSON.parse` of templated `deep` at bootstrap → white screen | try/catch → `deep = {}` + AppLog + safe fallback screen; add client test with malformed `deep` | Index.html:301, client tests | S |
-| P1-5 | `Api_plan.gs:74-88` positional misalignment `vi.rows` vs `setObjs[i]`; unparseable date aborts whole read | Key volume rows by `Session_ID`/`Set_ID` instead of index; per-row try/catch, skip+DataQuality row instead of abort | Api_plan.gs, plan_core, tests | M |
+| P1-4 | Un guarded `JSON.parse` of templated `deep` at bootstrap → white screen | try/catch → `deep = {}` + AppLog + safe fallback screen; add client test with malformed `deep` | Index.html deep-parse block (~305), client tests | S |
+| P1-5 | CORRECTED (follow-up review 2026-12-23): no positional shift possible — both sides use `tableObjects`, blank rows dropped identically. Real defect: `isoDateCell` throws on unparseable dates inside `buildVolumeInput` (called unguarded in ApiPlan_buildInput_) and in the templates map, aborting the whole plan read on one bad date | Wrap those calls per row: skip the row with a DataQuality entry instead of aborting; NO re-indexing needed | Api_plan (ApiPlan_buildInput_), volumeAdapter callers, tests | S |
 | P1-6 | `clhash.v1: string limit` → nightly learning review fails (4× live) | Chunk/normalize long strings before hash, or version hash `v2` with length guard; migrate gracefully (old hashes stay valid for dedup) | learning_hash_core.js, tests | S |
 | P1-7 | PlanSessions rows written with empty required `Plan_Kind`/`Status`/`Horizon_ID` (schema_empty_required noise) | Fill required fields in `applyDailyPlan` (`Plan_Kind='daily'`, `Status='accepted'`, sensible Horizon value) or relax schema with decision note | proposal_core.js, schema, tests | S |
 
@@ -51,7 +51,7 @@ Acceptance: CI fails loudly without script id; `npm run check` + `pytest`-equiva
 | P2-4 | 7+ remaining full-tab reads vs own "never full-sheet" doctrine | Sweep with the bounded-read helper from P2-1; add a lint-ish test asserting read helpers use bounds | M |
 | P2-5 | Client: full-screen innerHTML rebuild + full CSS re-inline per tap | Hoist CSS out of re-render; render only the active screen container; keep CSS static in the page | M |
 | P2-6 | Client: whole-session `JSON.stringify` per keystroke | Debounce persistence (e.g. 800 ms) + dirty flag; persist on visibilitychange/unload | S |
-| P7-7 | Three unbounded polling loops (jobs/proposals/log) | Cap loops + exponential backoff + stop on hidden tab | S |
+| P2-7 | Three unbounded polling loops (jobs/proposals/log) | Cap loops + exponential backoff + stop on hidden tab | S |
 | P2-8 | Screenshot chunks uploaded strictly sequentially | Upload chunks with small concurrency (2-3), preserve order server-side via op id | S |
 
 **Acceptance:** bootstrap/plan measured before/after (AppLog latency fields); client render path re-renders one container; no polling loop without cap/backoff. Use the D155/per-op logging added in 937d6cf as the measurement source.
@@ -86,7 +86,7 @@ Size: M. **Gate:** exactly one Config parse implementation remains (grep-verifia
 | P4-9 | Sets.Import_Flag repurposed | Document new semantics in tabs.json description (or rename column in a future migration) |
 | P4-10 | 5 half-written Job rows + 500-row DataQuality backlog | One-time cleanup script (Jobs → failed/failed_final), triage DataQuality by type; add DQ triage to Admin menu |
 | P4-11 | Expired PlanHorizon row removed with P4-1; `HorizonTargets` empty is fine (corridor fallback works) — keep if Phase 6 planned, else drop with P6 |
-| P4-12 | ChatLog write-only: decide retention (currently unbounded? → add to retention job) | S |
+| P4-12 | ChatLog is write-only: decide retention (currently unbounded; add to the retention job) | decision + retention rule |
 
 **Gate:** schema check (`Api_schema_check`) runs clean on a copy of the live sheet; tabs.json == live tabs (± intentional UI tabs Start/Wochenstatus, which should then be documented in tabs.json as `kind: ui`).
 
@@ -96,7 +96,7 @@ Size: M. **Gate:** exactly one Config parse implementation remains (grep-verifia
 
 1. **P5-1 (S)** Extend `LlmCore.parseModelList` to retain metadata (pricing, context, max completion) — currently discarded. Unit test with LiteLLM `/model/info` + OpenRouter `/v1/models` fixture payloads.
 2. **P5-2 (M)** New `api_modelMeta(provider, model)`: LiteLLM `/model/info` → OpenRouter fallback → Gemini limits-only. Cache 24 h. Returns normalized `{priceIn1M, priceOut1M, context, maxCompletion, source, fetchedAt}` (USD→EUR via `usd_eur`).
-3. **P3-tab** New `ModelCatalog` tab (in tabs.json): model, provider, context, max_completion, price_in/out, fetched_at. Monthly `catalog_sync` job upserts; replaces manual `LLM-Modelle` (keep German tab as formatted view or delete).
+3. **P5-tab** New `ModelCatalog` tab (in tabs.json): model, provider, context, max_completion, price_in/out, fetched_at. Monthly `catalog_sync` job upserts; replaces manual `LLM-Modelle` (keep German tab as formatted view or delete).
 4. **P5-3 (S)** Routing editor prefill: on model pick, call `api_modelMeta`, prefill Price_In/Out, Max_Tokens (= min(task default, maxCompletion)), Timeout = clamp(maxTokens/250, 15, 120) — all editable, annotated "live @ date".
 5. **P5-4 (S)** Drift detector: on routing save + in `catalog_sync`, flag >20 % price deviation vs ModelRouting as DataQuality entry. Closes the silently-wrong-price trap (current live data is already 10× off on gemini-flash-lite).
 6. **P5-5 (S)** Fix existing price drift rows in ModelRouting (gpt-6.2-sol 0.7/6 → 2/10 etc.) once catalog exists.
@@ -133,7 +133,7 @@ Size: M. **Gate:** exactly one Config parse implementation remains (grep-verifia
 
 ```
 P0 (hygiene)          ── no deps, do first, one commit each
-P1 correctness ────────► deploy early (stops money/data loss) — needs P0-2 CI green for importer safety
+P1 correctness ────────► deploy early (stops money/data loss) — importer coverage remains partial (P0-2 shipped reduced); Phase 1 does not block on it
 P3 config ─────────────► before P2-1 (cache needs typed accessors) and P1-2 (timeout default key)
 P2 latency ──────────── after P3 (cache invalidation uses Config); client items independent
 P4 schema/workbook ──── after P1-7 (PlanSessions required fields) + P5-2 (prices for P4-4)

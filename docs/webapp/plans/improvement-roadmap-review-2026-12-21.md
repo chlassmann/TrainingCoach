@@ -1,3 +1,5 @@
+> **HISTORISCH (2026-12-23):** Basis dieses Dokuments ist der Stand vor 2026-12-22. Hinweis: genannte `Api_health.gs` existiert nicht (nur `Api_health_sync.gs`); aktueller Stand: `docs/webapp/reviews/refactoring-plan-2026-12-22.md`.
+
 # Improvement Roadmap — aus dem Review 2026.12.21 (D194–D197) abgeleitet
 
 Datum: 21.12.2026 · Basis: Review-Paket `TrainingCoach-2026.12.21` (Handover-ZIP) + eigens verifizierter Repo-Stand `origin/main` (1f0d386)
