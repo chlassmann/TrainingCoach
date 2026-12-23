@@ -170,7 +170,7 @@ function harness(data, noUiSelection) {
       getRange: (/** @type {number} */ r, /** @type {number} */ c, /** @type {number=} */ nr, /** @type {number=} */ nc) => mkRange(r, c, nr, nc),
       getRangeList: (/** @type {string[]} */ list) => ({ getRanges: () => list.map((a) => { const [r, c, n, m] = a.split(',').map(Number); return mkRange(r, c, n, m); }) }), deleteRow: (/** @type {number} */ r) => { d().splice(r - 1, 1); }, clear: () => { data[name] = []; }, setColumnWidth: () => {}, setFrozenRows: () => {} }; /* P3-3: deleteRow for menuCleanConfigRows_ */
   };
-  const ss = { getSheetByName: (/** @type {string} */ n) => (n in data ? mkSheet(n) : null), insertSheet: (/** @type {string} */ n) => { data[n] = []; return mkSheet(n); }, getSheets: () => Object.keys(data).map(mkSheet), getSpreadsheetTimeZone: () => 'Europe/Berlin', getName: () => 'Live', getId: () => 'SID',
+  const ss = { getSheetByName: (/** @type {string} */ n) => (n in data ? mkSheet(n) : null), insertSheet: (/** @type {string} */ n) => { data[n] = []; return mkSheet(n); }, deleteSheet: (/** @type {any} */ sh) => { delete data[sh.getName()]; }, /* P4: menuDropRemovedTabs_ */ getSheets: () => Object.keys(data).map(mkSheet), getSpreadsheetTimeZone: () => 'Europe/Berlin', getName: () => 'Live', getId: () => 'SID',
     getActiveSheet: () => mkSheet(active.name), getActiveRange: () => ({ getRow: () => active.row, getNumRows: () => active.rows }) };
   const menu = { addItem: (/** @type {string} */ l, /** @type {string} */ f) => { state.items.push([l, f]); return menu; }, addSeparator: () => menu, addToUi: () => {} };
   const ui = { createMenu: () => menu, alert: (/** @type {string} */ _t, /** @type {string} */ m) => { state.alerts.push(m); }, ButtonSet: { OK: 1, OK_CANCEL: 2 }, Button: { OK: 'OK', CANCEL: 'CANCEL' },
@@ -220,11 +220,11 @@ test('P19 wiring: start tab is created, written only on change, and rewritten wh
 
 test('P20 wiring: dashboard of the last complete week from Sessions/BodyMetrics (last row per day wins, open session not counted)', () => {
   const h = harness(seed());
-  h.data.BodyMetrics.push(['m9', '', 99, 1, 1]); h.data.Sessions.push(['z', '31.10.2026', '', 'finished']); h.data.Sessions.push(['y', '2026-10-25', '2026-10-30', 'finished']); // WeekOverride move: Date in week 2026-10-23, stored Week_Start 2026-10-30
+  h.data.BodyMetrics.push(['m9', '', 99, 1, 1]); h.data.Sessions.push(['z', '31.10.2026', '', 'finished']); h.data.Sessions.push(['y', '2026-10-25', '2026-10-30', 'finished']); // stored week move (pre-P4 WeekOverride data): Date in week 2026-10-23, stored Week_Start 2026-10-30
   const msg = vm.runInContext('menuDashboard_()', h.ctx);
   assert.ok(msg.includes('2026-10-30') && /2 Zeile\(n\) mit unlesbarem Datum/.test(msg), 'unreadable dates are skipped and reported, not fatal');
   const t = h.data.Wochenstatus, row = (/** @type {string} */ m) => /** @type {any[]} */ (t.find((r) => r[0] === m));
-  assert.deepStrictEqual(row('Einheiten').slice(1, 3), ['5', '3'], '3 finished in the week of 30.10. (incl. the WeekOverride move y); the open one and the next week do not count');
+  assert.deepStrictEqual(row('Einheiten').slice(1, 3), ['5', '3'], '3 finished in the week of 30.10. (incl. the stored week move y); the open one and the next week do not count');
   assert.strictEqual(row('Einheiten')[4], 'Abweichung');
   assert.strictEqual(row('Gewichtstrend pro Woche')[2], '0,5 %', 'm3 is the last row of 30.10.: (70,35-70)/70 = 0,5 %');
   assert.strictEqual(row('Gewichtstrend pro Woche')[4], 'OK');
@@ -372,6 +372,28 @@ test('P3-3 menuCleanConfigRows: deletes ONLY rows with an empty Key (the corrupt
   assert.strictEqual(bumps, 1, 'dataVersion bumped so clients refetch');
   const msg2 = vm.runInContext('menuCleanConfigRows_()', h.ctx);
   assert.ok(/sauber/.test(msg2), 'second run: nothing to delete');
+  assert.strictEqual(bumps, 1, 'no bump without a change');
+});
+
+test('P4 menuDropRemovedTabs: deletes exactly the four retired tabs, one ChangeLog row per tab, idempotent, version bumped once', () => {
+  const data = seed();
+  data.Profile = [['Key', 'Value', 'Source', 'Updated_At', 'Rev']];
+  data.Anchors = [['Anchor_ID', 'Muscle', 'Exercise_ID', 'Gym_ID', 'Active', 'Updated_At', 'Rev']];
+  data.WeekOverride = [['Override_ID', 'Date', 'Session_ID', 'Week_Start_Override', 'Reason', 'Stated_On'], ['WO_001', '2026-10-27', 's', '2026-10-30', 'r', '2026-10-26']];
+  data.PlanHorizon = [['Horizon_ID']];
+  const h = harness(data);
+  let bumps = 0;
+  vm.runInContext('var Api_bumpVersion_ = () => { bumpsHook(); };', Object.assign(h.ctx, { bumpsHook: () => { bumps++; } }));
+  const msg = vm.runInContext('menuDropRemovedTabs_()', h.ctx);
+  assert.ok(/4 Tab/.test(msg) && msg.includes('Profile') && msg.includes('Anchors'), msg);
+  ['Profile', 'Anchors', 'WeekOverride', 'PlanHorizon'].forEach((t) => assert.ok(!(t in h.data), t + ' deleted'));
+  assert.ok('Sessions' in h.data && 'Config' in h.data, 'productive tabs survive');
+  const drops = h.state.appended.filter((/** @type {any[]} */ r) => r[2] === 'sheet');
+  assert.strictEqual(drops.length, 4, 'one ChangeLog row per deleted tab');
+  assert.ok(drops.every((/** @type {any[]} */ r) => r[4] === 'delete' && r[7] === 'user'), 'audit shape Entity/Action/Source');
+  assert.strictEqual(bumps, 1, 'dataVersion bumped so clients refetch');
+  const msg2 = vm.runInContext('menuDropRemovedTabs_()', h.ctx);
+  assert.ok(/Nichts zu tun/.test(msg2), 'second run: idempotent no-op');
   assert.strictEqual(bumps, 1, 'no bump without a change');
 });
 

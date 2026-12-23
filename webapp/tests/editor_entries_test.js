@@ -26,6 +26,7 @@ const SCAN = ['server', 'schema/migrateLive.js'];
   'menuSchemaCheck_': 'menu callback (custom menu; WP7/M8 schema check)',
   'menuSeedConfigDefaults_': 'menu callback (custom menu; P3-2 seeds missing Config default rows)',
   'menuCleanConfigRows_': 'menu callback (custom menu; P3-3 deletes Config rows with an empty Key)',
+  'menuDropRemovedTabs_': 'menu callback (custom menu; P4 deletes the retired tabs Profile/Anchors/WeekOverride/PlanHorizon after backup)',
   'menuMigrateBodyDays_': 'menu callback (custom menu; public wrapper menuMigrateBodyDays is the editor/menu entry)',
   // internal helpers
   'Api_ss_': 'internal', 'Api_dataVersion_': 'internal', 'Api_bumpVersion_': 'internal',

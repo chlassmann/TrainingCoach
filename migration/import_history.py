@@ -28,7 +28,7 @@ import seed_rules  # noqa: E402
 SCHEMA_FILE = ROOT / "webapp" / "schema" / "tabs.json"
 IMPORT_TS = "2026-11-08T00:00:00+01:00"  # fixed: output must not depend on the clock
 
-OUT_TABS = ["Sets", "Sessions", "Readiness", "BodyMetrics", "WeekOverride", "GymEquipment",
+OUT_TABS = ["Sets", "Sessions", "Readiness", "BodyMetrics", "GymEquipment",
             "Exercises", "ExerciseMuscle", "ExerciseAlias", "Gyms", "Principles", "RuleParams", "Preferences"]
 
 # Static seed tabs (no legacy source file): their initial rows ARE the former code fallbacks/defaults, so the
@@ -608,17 +608,16 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
         sess.setdefault(key, []).append(rec)
     skeys = sorted(sess, key=lambda k: (k[0], SESSION_ORDER.index(k[1])))
 
-    ov_rows, ov_of_session = [], {}
+    # P4: the WeekOverride tab left the schema; the override ids still land on Sessions.Week_Override_ID (stored week attribution)
+    ov_of_session = {}
     for n_, ov in enumerate(sorted(overrides, key=lambda o: (o["date"], o["session_type"])), start=1):
         key = (ov["date"], ov["session_type"])
         sid = "SES_%s_%s" % (ov["date"].replace("-", ""), ov["session_type"]) if key in sess else ""
         if not sid:
-            flag("other", "review", 0, "week override without matching session", json.dumps(ov), tab="WeekOverride")
+            flag("other", "review", 0, "week override without matching session", json.dumps(ov), tab="Sessions")
         oid = "WO_%03d" % n_
         if date.fromisoformat(ov["week_start_override"]).weekday() != 4:
-            flag("other", "review", 0, "week override target is not a Friday", ov["week_start_override"], tab="WeekOverride", key=oid)
-        ov_rows.append({"Override_ID": oid, "Date": ov["date"], "Session_ID": sid,
-                        "Week_Start_Override": ov["week_start_override"], "Reason": ov["reason"], "Stated_On": ov["stated_on"]})
+            flag("other", "review", 0, "week override target is not a Friday", ov["week_start_override"], tab="Sessions", key=sid)
         if sid:
             ov_of_session[key] = (oid, ov["week_start_override"])
             flag("week_override", "info", 0, "rebooked into week %s" % ov["week_start_override"], ov["date"] + " " + ov["session_type"],
@@ -887,7 +886,7 @@ def build(log_rows, body_rows, map_rows, overrides=WEEK_OVERRIDES, import_ts=IMP
                 "Chest": chest if chest is not None else "", "Note": note, "Sleep": "", "SleepQuality": ""}) # legacy CSV has no sleep columns
 
     tabs = {"Sets": set_rows, "Sessions": session_rows, "Readiness": readiness_rows, "BodyMetrics": bm_rows,
-            "WeekOverride": ov_rows, "Exercises": ex_rows, "ExerciseMuscle": em_rows, "ExerciseAlias": alias_rows,
+            "Exercises": ex_rows, "ExerciseMuscle": em_rows, "ExerciseAlias": alias_rows,
             "Gyms": gym_rows, "GymEquipment": gym_equipment_rows(), "Preferences": preference_rows(ex_rows),
             "Principles": seed_rules.principles_from_text(principles_text) if principles_text else [],
             "RuleParams": seed_rules.rule_param_rows()}

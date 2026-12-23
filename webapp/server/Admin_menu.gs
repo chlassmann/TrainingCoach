@@ -25,6 +25,7 @@ function onOpen() {
     .addItem('Schema-Check (M8)', 'menuSchemaCheck')
     .addItem('Config-Defaults ergänzen (P3-2)', 'menuSeedConfigDefaults')
     .addItem('Config: Zeilen ohne Key aufräumen (P3-3)', 'menuCleanConfigRows')
+    .addItem('Entfernte Tabs löschen (P4 — zuerst Backup!)', 'menuDropRemovedTabs')
 
     .addSeparator()
     .addItem('Bootstrap-Cache leeren', 'menuClearCache')
@@ -112,6 +113,40 @@ function menuCleanConfigRows_() {
   if (!out.victims.length) return 'Keine Zeilen ohne Key gefunden — Config ist sauber.';
   Api_bumpVersion_(ss);
   return out.victims.length + ' Zeile(n) ohne Key gelöscht (Zeilen ' + out.victims.slice().sort(function (a, b) { return a - b; }).join(', ') + ').';
+}
+
+/**
+ * P4 (refactoring 2026-12-22, decisions 1/3): Profile, WeekOverride and PlanHorizon left the schema (dead at runtime, see tabs.json TAB-02/09/10 —
+ * retired), Anchors was never in tabs.json (orphan; the runtime flag is Exercises.Is_Anchor). One-time cleanup after a manual backup export.
+ * Deletes only these four names, logs one ChangeLog row per deleted tab, bumps the data version so caches (Start links, bootstrap) rebuild.
+ */
+function menuDropRemovedTabs() { return Menu_run_('Entfernte Tabs löschen', menuDropRemovedTabs_); }
+function menuDropRemovedTabs_() {
+  var victims = ['Profile', 'Anchors', 'WeekOverride', 'PlanHorizon']; // P4: fixed list — never a name from a cell
+  var ss = Api_ss_();
+  var out = ApiJobs_withLock_(function () {
+    /** @type {string[]} */ var gone = [];
+    victims.forEach(function (name) {
+      var sh = ss.getSheetByName(name);
+      if (!sh) return;
+      ss.deleteSheet(sh);
+      gone.push(name);
+    });
+    return { gone: gone };
+  });
+  if (out.busy) return 'Ein anderer Lauf hält gerade den Script-Lock — bitte in wenigen Sekunden wiederholen.';
+  if (!out.gone.length) return 'Nichts zu tun: keine der entfernten Tabs (Profile, Anchors, WeekOverride, PlanHorizon) existiert mehr.';
+  var sh = ss.getSheetByName('ChangeLog');
+  if (sh) { // one audit row per deleted tab, like every other state change
+    var h = Api_header_(sh), now = new Date().toISOString();
+    var rows = out.gone.map(function (name) {
+      var row = { Change_ID: 'CHG_' + Utilities.getUuid(), Ts: now, Entity: 'sheet', Entity_ID: name, Action: 'delete', Before_Json: '', After_Json: '', Source: 'user', Proposal_ID: '', Reason: 'P4: Tab aus Schema/Sheet entfernt (nach Backup)' };
+      return h.map(function (c) { return row[c] === undefined ? '' : row[c]; });
+    });
+    Api_append_(sh, rows, 'ChangeLog', h);
+  }
+  Api_bumpVersion_(ss);
+  return out.gone.length + ' Tab(s) gelöscht: ' + out.gone.join(', ') + '. Start-Tab bei nächster Gelegenheit neu aufbauen lassen (Menü: Bootstrap-Cache leeren).';
 }
 
 /** The UI adapter MenuCore expects ({prompt, alert}); a thrown action error ends up as one alert plus an AppLog-style console line. */

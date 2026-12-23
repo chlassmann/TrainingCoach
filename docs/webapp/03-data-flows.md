@@ -2,7 +2,7 @@
 
 Binding inputs: `decided_rules.md` (append-only), `00-outline.md`, perspectives (ux, coach, ui-robustness, health, research-llmops).
 Tab names are generic placeholders (final names and columns in `02-data-model.md`): Sets, Sessions, Readiness, SafetyEvents,
-BodyMetrics, PlanSessions, PlanHorizon, Preferences, Exercises, ExerciseAlias, ExerciseMuscle, MuscleGroups, RuleParams, WeekOverride, Cycle, ResearchQueries, EvidenceLog, Gyms, Principles, Proposals, ChangeLog, Jobs, LlmUsage, ModelRouting, OpsDedup, AppLog (Altbestand), Config.
+BodyMetrics, PlanSessions, Preferences, Exercises, ExerciseAlias, ExerciseMuscle, MuscleGroups, RuleParams, Cycle, ResearchQueries, EvidenceLog, Gyms, Principles, Proposals, ChangeLog, Jobs, LlmUsage, ModelRouting, OpsDedup, AppLog (Altbestand), Config.
 All latency figures are p95 targets and must be confirmed with Cloud Logging timing entries. Quotas: verify on the current Google quota page.
 
 ## Conventions used in every flow
@@ -29,7 +29,7 @@ sequenceDiagram
   U->>C: open app
   C->>C: render Heute from cached bundle (if any)
   C->>A: api_bootstrap(clientVersion, schemaV)
-  A->>S: one batched read per tab (PlanSessions for the day's slot, Sets, Sessions, Preferences, Exercises, ExerciseAlias, ExerciseMuscle, MuscleGroups, Gyms, Config, RuleParams, WeekOverride, Readiness, SafetyEvents, Cycle)
+  A->>S: one batched read per tab (PlanSessions for the day's slot, Sets, Sessions, Preferences, Exercises, ExerciseAlias, ExerciseMuscle, MuscleGroups, Gyms, Config, RuleParams, Readiness, SafetyEvents, Cycle)
   A->>R: volumeWeek, lastLoad per exercise and gym, estimateMinutes
   A-->>C: bundle {session, lastLoads, prefs, params, catalogue, weekVolume, gateState, flags, buildId, schemaV}
   C->>C: store bundle + timestamp
@@ -43,7 +43,7 @@ sequenceDiagram
 4. The KH/LH cross-gym load rule is applied inside `lastLoad`, silently (D16).
 **Failure/retry.** Bootstrap fails: keep cached bundle, retry on `online`/visibilitychange; no cache at all gives a blocking "Bitte einmal online laden" screen (only case with a full-screen state).
 **Latency.** Cached Heute under 2 s; bootstrap under 3 s.
-**Tabs touched.** Read: PlanSessions (day's slot, not PlanHorizon), Sets, Sessions, Preferences, Exercises, ExerciseAlias, ExerciseMuscle, MuscleGroups, Gyms, Config, RuleParams, WeekOverride, Readiness, SafetyEvents, Cycle (`Gate_State`), Proposals. Write: none.
+**Tabs touched.** Read: PlanSessions (day's slot), Sets, Sessions, Preferences, Exercises, ExerciseAlias, ExerciseMuscle, MuscleGroups, Gyms, Config, RuleParams, Readiness, SafetyEvents, Cycle (`Gate_State`), Proposals. Write: none.
 
 ### FL-02 Set logging, local queue and dedup
 **Purpose.** One row per set (D9), optimistic, never lost, never duplicated.
@@ -208,6 +208,8 @@ sequenceDiagram
 **Tabs touched.** BodyMetrics (append), OpsDedup; Drive (read only). Logs go to Cloud Logging.
 
 ### FL-06 Weekly review, horizon proposal, accept
+
+> **Status (P4, 2026-12-23):** historical design. The PlanHorizon header tab left the schema (dead at runtime, refactoring decision 2026-12-22); daily planning is autonomous via PlanSessions templates (FL-08) and OutlookDays/HorizonTargets. `PlanHorizon` mentions below describe the pre-P4 state.
 **Purpose.** Replace `weekly-review` skill and manual `plan_horizon.md` maintenance.
 **Trigger.** Thursday evening/Friday trigger or user tap in Coach; needs the weekly body package or a flagged "fehlt".
 ```mermaid
@@ -234,7 +236,7 @@ sequenceDiagram
   C-->>U: inbox card with diff and per-session sums
   U->>C: Annehmen / Ablehnen
   C->>A: decideProposal(opId, id, accept)
-  A->>S: on accept: upsert PlanHorizon rows and append ChangeLog, on decline: Status declined
+  A->>S: on accept: upsert plan rows and append ChangeLog, on decline: Status declined  (P4: historical — the PlanHorizon header tab is gone; the app plans daily from PlanSessions templates)
 ```
 **Steps.**
 1. Facts are computed by code (rules module), the LLM never does arithmetic (coach A). Context builder passes only allowlisted fields.
@@ -279,6 +281,8 @@ sequenceDiagram
 **Tabs touched.** Jobs, Proposals, Principles, ChangeLog, LlmUsage, Config, Cycle, ResearchQueries; EvidenceLog, Drive `research/` and `principles/`.
 
 ### FL-08 Daily plan generation after session end
+
+> `PlanHorizon` mentions below are pre-P4 wording; the deterministic fallback template comes from PlanSessions (the only template source since P4).
 **Purpose.** Mandatory follow-up step after logging (pitfall "Folgeschritt vergessen"): the next session plan exists without being asked.
 **Trigger.** Session saved: the duration and session-RPE sheet opens when the last set of the last exercise becomes active (user rule 06.11.2026, D31), can be skipped, and its values go into the `session_finish` op; the flow starts when that op is acked.
 ```mermaid

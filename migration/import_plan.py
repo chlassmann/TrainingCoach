@@ -1,4 +1,4 @@
-"""MIG-35 offline importer: Markdown session tables -> PlanHorizon.csv / PlanSessions.csv (TAB-10 / TAB-11).
+"""MIG-35 offline importer: Markdown session tables -> PlanSessions.csv (TAB-11; the PlanHorizon header tab left the schema in P4).
 
 Run (after `python -I migration/import_history.py`, which writes the Exercises/ExerciseAlias seeds):
     python -I migration/import_plan.py [--out DIR]
@@ -10,7 +10,6 @@ to an Exercise_ID (explicit NAME_MAP first, then the ExerciseAlias seed) and FAI
 name is unmapped. No Markdown parser ships in Apps Script: the Sheet only ever sees these CSV rows.
 """
 import csv
-import json
 import re
 import sys
 from collections import OrderedDict
@@ -23,9 +22,7 @@ sys.path.insert(0, str(HERE))
 import import_history as ih  # noqa: E402
 from classify_notes import split_note  # noqa: E402
 
-IMPORT_TS = ih.IMPORT_TS
 HORIZON_ID = "HZ_tpl_20261110"
-HORIZON_FROM, HORIZON_TO = "2026-11-10", "2026-11-19"
 PLAN_MD = "fixtures/legacy-snapshot/data/plan_horizon.md"
 
 # key -> template definition. Date follows the Block-Woche 5/6 tables of plan_horizon.md (Nutzerangaben 08.11.). est: fallback if the text has no "geschätzt ~N Min".
@@ -258,7 +255,8 @@ def apply_overrides(key, rows):
 
 # ----------------------------------------------------------------------------- build
 def build_plan(root, alias, exercise_ids, columns=None):
-    """-> {'PlanHorizon': rows, 'PlanSessions': rows, 'unmapped': []}. Raises UnmappedError after scanning all templates."""
+    """-> {'PlanSessions': rows, 'unmapped': []}. Raises UnmappedError after scanning all templates.
+    P4: PlanHorizon left the schema (dead at runtime); the importer no longer writes the horizon header CSV."""
     root = Path(root)
     cols = columns or ih.load_columns()
     texts = {}
@@ -305,13 +303,7 @@ def build_plan(root, alias, exercise_ids, columns=None):
                               Exercise_ID=r["eid"], Superset_Group=r["group"], Sets=r["sets"], Rep_Min=r["rmin"],
                               Rep_Max=r["rmax"], Structure=r["structure"], Target_RIR=r["rir"], Rest_s=r["rest"],
                               Status="planned", Notes=split_note(r["notes"])[1], Cue=split_note(r["notes"])[0], Rev=1))
-    horizon = [dict(dict.fromkeys(cols["PlanHorizon"], ""), Horizon_ID=HORIZON_ID, From_Date=HORIZON_FROM, To_Date=HORIZON_TO,
-                    Status="accepted", Generated_By="user",
-                    Validation_Json=json.dumps({"source": "markdown_import", "templates": [s["key"] for s in SOURCES]}),
-                    Group_Sums_Json="{}",
-                    Assumptions="Session-Vorlagen aus data/plan_horizon.md (MIG-35); Lasten stehen nicht im Plan",
-                    Created_At=IMPORT_TS, Accepted_At=IMPORT_TS, Rev=1)]
-    return {"PlanHorizon": horizon, "PlanSessions": items, "unmapped": [], "NotesOriginal": originals}
+    return {"PlanSessions": items, "unmapped": [], "NotesOriginal": originals}
 
 
 def run(root=ROOT, out=None, seed_dir=None):
@@ -325,7 +317,6 @@ def run(root=ROOT, out=None, seed_dir=None):
     cols = ih.load_columns()
     res = build_plan(root, alias, ids, cols)
     out.mkdir(parents=True, exist_ok=True)
-    ih.write_csv(out / "PlanHorizon.csv", cols["PlanHorizon"], res["PlanHorizon"])
     ih.write_csv(out / "PlanSessions.csv", cols["PlanSessions"], res["PlanSessions"])
     return res
 
@@ -340,7 +331,7 @@ def main(argv=None):
         for n in e.names:
             print("  unmapped: %s" % n, file=sys.stderr)
         return 1
-    print("PlanHorizon: %d row, PlanSessions: %d rows (%d templates)" % (len(res["PlanHorizon"]), len(res["PlanSessions"]), len(SOURCES)))
+    print("PlanSessions: %d rows (%d templates)" % (len(res["PlanSessions"]), len(SOURCES)))
     return 0
 
 

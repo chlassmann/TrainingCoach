@@ -55,6 +55,7 @@ function planSchema(schema, existing) {
   var ops = [], errors = [], diffs = [];
   existing = existing || {};
   schema.tabs.forEach(function (t) {
+    if (t.kind === 'U' || t.kind === 'V') return; // P4: ui/view tabs are app- or user-managed (no headers, no validation) — the kit never creates or touches them
     var st = normalizeState_(existing[t.tab]);
     var expected = t.columns.map(function (c) { return c.name; });
     var tabOps = [];

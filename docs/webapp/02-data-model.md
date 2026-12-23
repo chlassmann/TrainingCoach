@@ -21,15 +21,12 @@ No code in this round (D4). Language English; sheet column names are ASCII `Snak
 | ID | Tab | Kind | Key | Purpose |
 |---|---|---|---|---|
 | TAB-01 | Config | S | Key | Editable constants, SCHEMA_V, flags |
-| TAB-02 | Profile | S | Key | Body base, goals, nutrition targets |
 | TAB-03 | Preferences | S | Rule_ID | Durable user rules as rows (priority, scope) |
 | TAB-04 | Gyms | S | Gym_ID | Gyms, equipment class, quirks |
 | TAB-05 | Exercises | S | Exercise_ID | Catalog: Equipment_Type, Gym_Bound, assisted flag, mapping status (aliases live in TAB-30) |
 | TAB-06 | ExerciseMuscle | S | Exercise_ID+Muscle | Direct/indirect muscle mapping |
 | TAB-07 | MuscleGroups | S | Muscle | Group list, core flag, display order (no numbers, see TAB-28) |
 | TAB-08 | Cycle | S | Key | Split, block week, deload state, gate state, training days, day budgets |
-| TAB-09 | WeekOverride | E | Override_ID | Manual rebooking into a block week |
-| TAB-10 | PlanHorizon | S | Horizon_ID | Rolling 2-week plan header per version |
 | TAB-11 | PlanSessions | S | Plan_Item_ID | Planned session slots and exercise lines |
 | TAB-12 | Sessions | S | Session_ID | One actual session |
 | TAB-13 | Sets | E | Set_ID (dedup Op_ID) | One row per set, plus legacy per-exercise rows |
@@ -56,13 +53,14 @@ No code in this round (D4). Language English; sheet column names are ASCII `Snak
 | TAB-34 | HorizonTargets | S | Week_Start+Session_Type+Muscle | Planned sets per muscle group and session for the coming weeks (the outlook; the plan generator builds each day from it, D103) |
 | TAB-35 | OutlookDays | S | Date | Per-day outlook (gym, training yes/no/auto, time budget, note) for the next weeks; history days read-only (E-10, D139) |
 | TAB-36 | LearningExperiments | S | Experiment_ID+Rev | Append-only revision chain of user-approved learning experiments, frozen baselines, outcomes and rollback state |
+| TAB-37 | Start | U | - | App-managed UI tab (menuStart_, 16x2 links/labels); no schema columns (P4) |
+| TAB-38 | Wochenstatus | U | - | App-managed UI tab (menuDashboard_, weekly KPI table); no schema columns (P4) |
+| TAB-39 | LLM-Modelle | V | - | Manual German notes view; model/pricing truth is TAB-22 ModelRouting; Phase 5 replaces it (P4) |
 
 ## 3. Tab definitions
 ### TAB-01 Config
 Purpose: tested constants and flags in one place (coach.md "Config"). Kind S, key `Key`. Columns (name: type, req, example): `Key` text, req, `cap_min_sat_sun`; `Value` text, req, `75`; `Type` enum(int|num|text|bool|json), req; `Description` text; `Updated_At` ts, req.
 Seed keys: `SCHEMA_V`, `llm_budget_eur=30`, `llm_warn_pct=80`, `time_estimate_calibration` (json), `safety_keywords` (json: `stems_substring`, `stems_boundary`, `phrases`; the keyword list of the safety gate, FL-04; owned in Config, changes are reviewed together with the monthly evidence review and are never LLM-written), `plan.lower_muscles` (json array: muscle groups labelled region 'lower' in plan rows; missing/invalid = CONFIG_MISSING, no code default) and feature flags. **No rule numbers here**: corridor, caps, time limits, back-off %, hard-set RIR, indirect weight and `bodycheck.stale_days` live only in TAB-28 RuleParams. LLM usage totals are computed on read from TAB-24, never stored in Config.
-### TAB-02 Profile
-Purpose: physiological base and goals (`profile.md`; the import writes profile data here, not into Config). Kind S, key `Key`. Columns: `Key` text, req, `weight_gain_pct_week` (also height, goal, protein_g_per_kg); `Value` text, req, `0.25-0.5`; `Source` text, `profile.md`; `Updated_At` ts, req.
 ### TAB-03 Preferences
 Purpose: durable user rules as rows (replaces `preferences.md`); read first by every planning job; validators enforce `hard` rules. Kind S; original wording always kept.
 | Column | Type | Req | Example | Note |
@@ -113,22 +111,6 @@ Migration: `exercise_map.csv` keyword rows (keyword, direct, indirect, note) are
 Kind S, key `Muscle`. Columns: `Muscle` text, req, `Calves` (the group ID); `Name_DE` text, req, `Waden`; `Core` bool, req (counts for corridor checks, Abs: no corridor); `Display_Order` int, req. **No numeric columns**: corridor, session cap and user caps are TAB-28 RuleParams rows (`corridor.*`, `session.group_cap`, `cap.week.<group>` with `Scope` = this `Muscle`).
 ### TAB-08 Cycle
 Purpose: split and cycle state, kind S. Columns: `Key` text, req; `Value` text, req; `Updated_At` ts, req. Keys: `deload_active` (`FALSE`), `split_json` (the ONLY source of the weekly split at runtime - the app has no hard-coded copy; missing/empty = CONFIG_MISSING), `block_no`, `block_week`, `deload_start`, `Last_Evidence_Review` (date, the only source of the research window `since`), `Training_Days` (json, weekdays e.g. `["Fri","Sat","Sun","Tue","Wed"]`), `Day_Budget_Min` (json, minutes per weekday, may be lower than the RuleParams caps `time.cap.weekday`/`time.cap.weekend`, never higher; the settings field maximum = the cap), `Gate_State` (json `{"mode":"none|pain_mode|red_flag","since":"<ts>","event_id":"<Event_ID>"}`, written by the safety gate, cleared by writing `mode=none` plus a TAB-15 row `Type=resolved`).
-### TAB-09 WeekOverride
-Purpose: `Week_Override` (D10), manual rebooking of a date into a block week (e.g. Pull 27-28.10.2026 into block week 4). Kind E. Columns: `Override_ID` id, req, `WO_001`; `Date` date, req, `2026-10-27`; `Session_ID` id; `Week_Start_Override` date, req, Friday of the window it counts into; `Reason` text, req; `Stated_On` date, req. `volumeWeek` applies the override before date math; the ID is copied to `Sets.Week_Override_ID`.
-### TAB-10 PlanHorizon
-Purpose: header per horizon version (~2 weeks); at most one `accepted`.
-| Column | Type | Req | Example | Note |
-|---|---|---|---|---|
-| Horizon_ID | id | yes | `HZ_20261106_1` | |
-| From_Date / To_Date | date | yes | `2026-11-06` / `2026-11-19` | |
-| Status | enum(draft\|validated\|accepted\|superseded\|rejected) | yes | `accepted` | |
-| Generated_By | enum(rules\|llm\|user) | yes | `llm` | |
-| Model / Prompt_Version | text | no | `mistral-large-3` / `plan_horizon@3` | |
-| Job_ID / Proposal_ID | id | no | | |
-| Validation_Json | json | yes | `{"ok":true,"warnings":[]}` | `validatePlan` output |
-| Group_Sums_Json | json | yes | `{"Chest":13.5}` | fractional per group and week |
-| Assumptions | text | no | Gym assumed Full Gym | flagged in UI |
-| Created_At / Accepted_At | ts | yes / no | | |
 ### TAB-11 PlanSessions
 Purpose: planned slots and exercise lines per horizon; `Plan_Kind=daily` holds the adapted day plan (replaces `next_session_plan.md`).
 | Column | Type | Req | Example | Note |
@@ -255,7 +237,7 @@ Purpose: descriptive catalogue of equipment models per manufacturer (D34; E-9 D1
 Purpose: what each gym has, entered by the user over time (e.g. Sheraton: no barbell, D43; `unknown` until recorded). Gym-to-brand is `Gyms.Brands` (TAB-04); item rows refine it, no separate link tab. `Known_Devices` (TAB-04) is not replaced: it stays a derived cache from Sets for the new-device test, a different fact (logged vs declared). Kind S, key `Gym_Item_ID`. Columns: `Gym_Item_ID` id, req; `Gym_ID` id, req, FK TAB-04; `Equipment_ID` id, FK TAB-32 (empty = generic item); `Generic_Name` text (required when `Equipment_ID` is empty, e.g. `Langhantel`); `Present` enum(yes|no|unknown), req (no = known absent; unknown = not yet recorded, the default); `Notes` text; `Source` enum(user|seed|log), req; `Updated_At` ts, req; `Load_Share` enum(own|shared), req (default `own`; `shared` only on rows with `Equipment_ID` and only after the user confirms the link once, D142 — never inferred; free weights stay shared by rule regardless)
 
 ### TAB-34 HorizonTargets
-Purpose: the outlook the plan generator works from (D103). One row per training week (Friday `Week_Start`), session type and muscle group: how many fractional sets that session should deliver. Maintained by the coach (weekly review, like `plan_horizon.md`) or by hand in the Sheet. The generator builds a day's plan from these rows (templates in `PlanSessions` only supply the exercise pool and structure) and clamps them: week corridor (logged sets plus the targets of the sessions not yet trained), `cap.week.*`, session cap. Not to be confused with `PlanHorizon` (TAB-10, batch header of `PlanSessions`). Kind S.
+Purpose: the outlook the plan generator works from (D103). One row per training week (Friday `Week_Start`), session type and muscle group: how many fractional sets that session should deliver. Maintained by the coach (weekly review, like `plan_horizon.md`) or by hand in the Sheet. The generator builds a day's plan from these rows (templates in `PlanSessions` only supply the exercise pool and structure) and clamps them: week corridor (logged sets plus the targets of the sessions not yet trained), `cap.week.*`, session cap. Kind S.
 | Column | Type | Req | Example | Note |
 |---|---|---|---|---|
 | Week_Start | date | yes | `2026-11-13` | Friday of the Fri-Thu training week |
@@ -265,7 +247,7 @@ Purpose: the outlook the plan generator works from (D103). One row per training 
 | Notes | text | no | | |
 
 ### TAB-35 OutlookDays
-Purpose: per-day outlook for the next ~3 weeks (E-10, D139/D140/D143): gym, training yes/no/auto, time budget and note per calendar day. One row per day, key `Date`; rows older than today are kept as read-only history. The daily plan reads the day row for gym/minutes/"kein Training" defaults; the horizon generator (`assembleHorizonInput`) reads it to know how many sessions and minutes each week really has. `WeekOverride` (TAB-09) stays separate: it moves a session into another block week, the outlook only sets availability. Kind S, key `Date`.
+Purpose: per-day outlook for the next ~3 weeks (E-10, D139/D140/D143): gym, training yes/no/auto, time budget and note per calendar day. One row per day, key `Date`; rows older than today are kept as read-only history. The daily plan reads the day row for gym/minutes/"kein Training" defaults; the horizon generator (`assembleHorizonInput`) reads it to know how many sessions and minutes each week really has. A session moved into another block week keeps its stored `Week_Start` (the dashboard counts by it); the removed WeekOverride tab is no longer read. Kind S, key `Date`.
 | Column | Type | Req | Example | Note |
 |---|---|---|---|---|
 | Date | date | yes | `2026-11-24` | calendar day; < today = history, read-only |
@@ -303,6 +285,13 @@ Purpose: durable, append-only revision chain for continuous learning (D189). A n
 | Supersedes_ID | id | no | | Optional predecessor experiment |
 | Created_At | ts | yes | | Row creation time |
 
+### TAB-37 Start
+App-managed UI tab, written by `menuStart_` (16x2 labels/links, layout owned by the app). Kind U, no schema columns; documented here so the schema check does not flag it as an orphan tab (P4). The app rewrites it only when it recognises its own marker in A1.
+### TAB-38 Wochenstatus
+App-managed UI tab, written by `menuDashboard_` (weekly KPI table Soll/Ist). Kind U, no schema columns; documented here so the schema check does not flag it as an orphan tab (P4).
+### TAB-39 LLM-Modelle
+Manual German notes/view tab, no code reads or writes it. Source of truth for models and prices is TAB-22 ModelRouting; Phase 5 (model catalog) will replace this view. Kind V, no schema columns; documented here so the schema check does not flag it as an orphan tab (P4).
+
 ## 4. Entity relationships
 ```mermaid
 erDiagram
@@ -313,12 +302,9 @@ erDiagram
   Sessions ||--o{ Sets : contains
   Sessions ||--o| Readiness : starts_with
   Readiness ||--o| SafetyEvents : raises
-  PlanHorizon ||--o{ PlanSessions : has
   PlanSessions ||--o| Sessions : realised_by
-  WeekOverride ||--o{ Sets : rebooks
   Jobs ||--o| Proposals : produces
   Proposals ||--o| ChangeLog : applied_as
-  Proposals ||--o| PlanHorizon : may_create
   Principles ||--o{ EvidenceLog : reviewed_by
   Principles ||--o{ RuleParams : parameterised_by
   ModelRouting }o--|| Prompts : uses

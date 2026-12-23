@@ -102,7 +102,6 @@ class TestImport(unittest.TestCase):
         self.assertEqual(ws["2026-10-27Pull"], "2026-10-30")
         self.assertEqual(ws["2026-10-28Pull"], "2026-10-30")
         self.assertEqual(ws["2026-10-29Push"], "2026-10-23")
-        self.assertEqual(len(res["tabs"]["WeekOverride"]), 2)
 
     def test_readiness_parse(self):
         res = build([row(Readiness="B2!")])

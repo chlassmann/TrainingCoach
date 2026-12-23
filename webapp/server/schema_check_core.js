@@ -83,6 +83,8 @@ var SchemaCheckCore = (function () {
     tabs.forEach(function (/** @type {any} */ t) {
       schemaNames[t.tab] = true;
       var snap = sheet.tabs[t.tab];
+      // P4: ui/view tabs (kind U/V, no schema columns) are documented only — never checked, never reported as missing (the app creates them on demand)
+      if (t.kind === 'U' || t.kind === 'V') return;
       if (!snap || !sheet.tabNames || sheet.tabNames.indexOf(t.tab) < 0) {
         add('schema_missing_tab', t.tab, '-', '-', '(Tab fehlt)');
         return;

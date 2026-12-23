@@ -29,13 +29,13 @@ const TYPE_WORDS = ['int', 'text', 'num', 'bool', 'date', 'ts', 'id', 'json', 'e
 function parseDoc() {
   const overview = {};
   for (const l of doc) {
-    const m = /^\|\s*(TAB-\d+)\s*\|\s*(\w+)\s*\|\s*([ES])\s*\|\s*([^|]+?)\s*\|/.exec(l);
+    const m = /^\|\s*(TAB-\d+)\s*\|\s*([A-Za-z0-9_-]+)\s*\|\s*([ESUV])\s*\|\s*([^|]+?)\s*\|/.exec(l);
     if (m) overview[m[1]] = { tab: m[2], kind: m[3], key: m[4] };
   }
   const tabs = {};
   let cur = null;
   for (const l of doc) {
-    const h = /^### (TAB-\d+) (\w+)/.exec(l);
+    const h = /^### (TAB-\d+) ([A-Za-z0-9_-]+)/.exec(l);
     if (h) { cur = { id: h[1], tab: h[2], names: [], enums: {}, tableMode: false, inlineDone: false }; tabs[h[1]] = cur; continue; }
     if (/^## /.test(l) || /^### /.test(l)) { cur = null; continue; }
     if (!cur) continue;
@@ -84,14 +84,20 @@ const parsed = parseDoc();
 const byId = {};
 schema.tabs.forEach((t) => { byId[t.id] = t; });
 
-test('tab count is 36 in tabs.json and in 02', () => {
+test('tab count is 36 in tabs.json and in 02 (33 schema tabs + 3 ui/view, P4: Profile/WeekOverride/PlanHorizon removed)', () => {
   assert.strictEqual(schema.tabs.length, 36);
+  assert.strictEqual(schema.tabs.filter((t) => t.kind === 'S' || t.kind === 'E').length, 33);
+  assert.strictEqual(schema.tabs.filter((t) => t.kind === 'U' || t.kind === 'V').length, 3);
   assert.strictEqual(Object.keys(parsed.tabs).length, 36);
   assert.strictEqual(Object.keys(parsed.overview).length, 36);
 });
 
-test('tabs are TAB-01..TAB-36 in order, names unique', () => {
-  schema.tabs.forEach((t, i) => assert.strictEqual(t.id, 'TAB-' + String(i + 1).padStart(2, '0')));
+test('tab ids are unique, ascending TAB-xx; removed ids TAB-02/09/10 stay retired (never reused); names unique', () => {
+  schema.tabs.forEach((t, i) => {
+    assert.ok(/^TAB-\d\d$/.test(t.id), t.id + ' format');
+    if (i) assert.ok(t.id > schema.tabs[i - 1].id, t.id + ' ascending');
+  });
+  assert.ok(!schema.tabs.some((t) => ['TAB-02', 'TAB-09', 'TAB-10'].includes(t.id)), 'retired ids must not come back');
   assert.strictEqual(new Set(schema.tabs.map((t) => t.tab)).size, 36);
 });
 
@@ -106,8 +112,12 @@ test('tab name, kind and key equal the overview table of 02', () => {
   }
 });
 
-test('header names per tab equal the doc (Rev appended on S tabs)', () => {
+test('header names per tab equal the doc (Rev appended on S tabs; ui/view tabs carry no columns)', () => {
   for (const t of schema.tabs) {
+    if (t.kind === 'U' || t.kind === 'V') { // P4: app/user-managed, no schema columns
+      assert.deepStrictEqual(t.columns, [], t.id + ' ' + t.tab + ' must stay column-free');
+      continue;
+    }
     const docNames = parsed.tabs[t.id].names.slice();
     assert.ok(docNames.length > 0, t.id + ' no columns parsed from doc');
     if (t.kind === 'S') docNames.push('Rev');
@@ -180,14 +190,15 @@ function applyOps(model, ops) {
   }
 }
 
-test('first run on an empty spreadsheet creates all 36 tabs', () => {
+test('first run on an empty spreadsheet creates all 33 schema tabs (ui/view tabs are never created)', () => {
   const m = emptyModel();
   const p = planSchema(schema, m);
   assert.strictEqual(p.errors.length, 0);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'create_tab').length, 36);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'write_headers').length, 36);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'freeze').length, 36);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'protect_header').length, 36);
+  assert.strictEqual(p.ops.filter((o) => o.op === 'create_tab').length, 33);
+  assert.strictEqual(p.ops.filter((o) => o.op === 'write_headers').length, 33);
+  assert.strictEqual(p.ops.filter((o) => o.op === 'freeze').length, 33);
+  assert.strictEqual(p.ops.filter((o) => o.op === 'protect_header').length, 33);
+  assert.ok(!p.ops.some((o) => ['Start', 'Wochenstatus', 'LLM-Modelle'].includes(o.tab)), 'ui/view tabs must stay untouched');
   const enumCols = schema.tabs.reduce((n, t) => n + t.columns.filter((c) => c.type === 'enum').length, 0);
   assert.strictEqual(p.ops.filter((o) => o.op === 'validation').length, enumCols);
   assert.ok(p.ops.some((o) => o.op === 'text_format' && o.tab === 'Sets' && o.column === 'Weight_Raw'));

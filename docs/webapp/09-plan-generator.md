@@ -56,7 +56,7 @@ AG-03 remains advisory: it cannot edit the plan, apply readiness, lift a safety 
 No readiness or a safety block/needs-answers means no LLM call. An initial gateway/budget/schema failure returns the deterministic plan with an explicit German „nicht KI-geprüft“ notice (D29); a failure during an already started revision instead leaves it unresolved and blocked. Successful reviews are deduplicated as `plan_day_review`, successful planner answers as `plan_day_planner`, and terminal approved/negative revisions as `plan_day_revision` in `OpsDedup`. Failed calls and transient revision failures are not cached as terminal results; payloads over 45000 chars are not cached. See `decided_rules.md` D186-D188 and `handoff/d186-daily-plan-review-user-checks.md` for the live check.
 
 ## Import (offline, migration style)
-Python/Node script parses the Markdown plan tables into `PlanHorizon`/`PlanSessions` rows (Plan_Kind horizon, Pos=0 header), maps names via `ExerciseAlias`, FAILS LOUDLY on unmapped names. No Markdown parser in Apps Script. Real files as test fixtures.
+Python/Node script parses the Markdown plan tables into `PlanSessions` rows (Plan_Kind horizon, Pos=0 header; P4: the `PlanHorizon` header tab is gone — the `Horizon_ID` stays a plain batch label), maps names via `ExerciseAlias`, FAILS LOUDLY on unmapped names. No Markdown parser in Apps Script. Real files as test fixtures.
 
 ## Out of scope (P4)
 Free exercise choice outside the allowlisted AG-02 catalogue, automatic evidence research, new schema columns.

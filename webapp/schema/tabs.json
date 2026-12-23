@@ -48,39 +48,6 @@
    ]
   },
   {
-   "id": "TAB-02",
-   "tab": "Profile",
-   "kind": "S",
-   "key": "Key",
-   "columns": [
-    {
-     "name": "Key",
-     "type": "text",
-     "req": true
-    },
-    {
-     "name": "Value",
-     "type": "text",
-     "req": true
-    },
-    {
-     "name": "Source",
-     "type": "text",
-     "req": false
-    },
-    {
-     "name": "Updated_At",
-     "type": "ts",
-     "req": true
-    },
-    {
-     "name": "Rev",
-     "type": "int",
-     "req": true
-    }
-   ]
-  },
-  {
    "id": "TAB-03",
    "tab": "Preferences",
    "kind": "S",
@@ -486,139 +453,6 @@
      "name": "Updated_At",
      "type": "ts",
      "req": true
-    },
-    {
-     "name": "Rev",
-     "type": "int",
-     "req": true
-    }
-   ]
-  },
-  {
-   "id": "TAB-09",
-   "tab": "WeekOverride",
-   "kind": "E",
-   "key": "Override_ID",
-   "columns": [
-    {
-     "name": "Override_ID",
-     "type": "id",
-     "req": true
-    },
-    {
-     "name": "Date",
-     "type": "date",
-     "req": true
-    },
-    {
-     "name": "Session_ID",
-     "type": "id",
-     "req": false
-    },
-    {
-     "name": "Week_Start_Override",
-     "type": "date",
-     "req": true
-    },
-    {
-     "name": "Reason",
-     "type": "text",
-     "req": true
-    },
-    {
-     "name": "Stated_On",
-     "type": "date",
-     "req": true
-    }
-   ]
-  },
-  {
-   "id": "TAB-10",
-   "tab": "PlanHorizon",
-   "kind": "S",
-   "key": "Horizon_ID",
-   "columns": [
-    {
-     "name": "Horizon_ID",
-     "type": "id",
-     "req": true
-    },
-    {
-     "name": "From_Date",
-     "type": "date",
-     "req": true
-    },
-    {
-     "name": "To_Date",
-     "type": "date",
-     "req": true
-    },
-    {
-     "name": "Status",
-     "type": "enum",
-     "req": true,
-     "enum": [
-      "draft",
-      "validated",
-      "accepted",
-      "superseded",
-      "rejected"
-     ]
-    },
-    {
-     "name": "Generated_By",
-     "type": "enum",
-     "req": true,
-     "enum": [
-      "rules",
-      "llm",
-      "user"
-     ]
-    },
-    {
-     "name": "Model",
-     "type": "text",
-     "req": false
-    },
-    {
-     "name": "Prompt_Version",
-     "type": "text",
-     "req": false
-    },
-    {
-     "name": "Job_ID",
-     "type": "id",
-     "req": false
-    },
-    {
-     "name": "Proposal_ID",
-     "type": "id",
-     "req": false
-    },
-    {
-     "name": "Validation_Json",
-     "type": "json",
-     "req": true
-    },
-    {
-     "name": "Group_Sums_Json",
-     "type": "json",
-     "req": true
-    },
-    {
-     "name": "Assumptions",
-     "type": "text",
-     "req": false
-    },
-    {
-     "name": "Created_At",
-     "type": "ts",
-     "req": true
-    },
-    {
-     "name": "Accepted_At",
-     "type": "ts",
-     "req": false
     },
     {
      "name": "Rev",
@@ -2808,6 +2642,30 @@
      "req": true
     }
    ]
+  },
+  {
+   "id": "TAB-37",
+   "tab": "Start",
+   "kind": "U",
+   "key": "-",
+   "columns": [],
+   "note": "App-managed UI tab (menuStart_, 16x2 links/labels). Layout owned by the app, no schema columns; documented here so the schema check does not flag it as an orphan (P4)."
+  },
+  {
+   "id": "TAB-38",
+   "tab": "Wochenstatus",
+   "kind": "U",
+   "key": "-",
+   "columns": [],
+   "note": "App-managed UI tab (menuDashboard_, weekly KPI table). Layout owned by the app, no schema columns; documented here so the schema check does not flag it as an orphan (P4)."
+  },
+  {
+   "id": "TAB-39",
+   "tab": "LLM-Modelle",
+   "kind": "V",
+   "key": "-",
+   "columns": [],
+   "note": "Manual German view/notes tab, no code reads or writes it. Source of truth for models/prices is ModelRouting (TAB-22); Phase 5 (model catalog) will replace this view. Documented here so the schema check does not flag it as an orphan (P4)."
   }
  ]
 }

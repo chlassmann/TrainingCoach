@@ -1,21 +1,13 @@
 # WebApp Sheets – Übersicht
 
-> **Update 2026-12-22** (nachvollziehbar in `reviews/full-review-2026-12-22.md` + Refactoring-Plan):
-> Der Stand unten (2026-12-03) ist teils überholt. Das Live-Sheet hat 38 Tabs:
-> alle 36 aus `webapp/schema/tabs.json` (TAB-01 bis TAB-36, lückenlos) plus zwei Schema-Waisen
-> (`LLM-Modelle`, `Anchors`). `Start`/`Wochenstatus` fehlen im Export — sie werden erst vom
-> Admin-Menü erzeugt. Bekannte Abweichungen:
-> - `PlanHorizon` (TAB-10) wird zur Laufzeit nicht mehr gelesen — Entfernung geplant (P4-1).
-> - `WeekOverride`, `Profile`, `Anchors`: Entfernung beschlossen (Nutzer-Entscheid 2026-12-22).
-> - `Prompts` (leer) wird aus den Inline-Prompt-Konstanten geseedet (P4-3).
-> - `LLM-Modelle` wird durch eine `ModelCatalog`-Synchronisation ersetzt (Phase 5); seine Preise
->   weichen bereits um bis zu 10x von ModelRouting ab.
-> - `FALLBACK_GROUPS`-Fallback existiert nicht mehr (strict CONFIG_MISSING) — die Abschnitte dazu
->   unten sind damit erledigt/überholt.
-> - `SafetyEvents` wird gelesen, aber von keinem Code geschrieben; der Gate-Read wird entfernt
->   (Nutzer-Entscheid 2026-12-22).
->
-> Die Tabellen unten bleiben als historischer Überblick nützlich; TAB-Nummern gelten weiterhin.
+> **Update 2026-12-23 (P4 umgesetzt):** `Profile` (TAB-02), `WeekOverride` (TAB-09) und `PlanHorizon`
+> (TAB-10) sind aus `tabs.json` entfernt — die IDs bleiben dauerhaft reserviert. Der Menüpunkt
+> „Entfernte Tabs löschen (P4 — zuerst Backup!)“ tilgt sie (plus die Waise `Anchors`) aus dem Live-Sheet.
+> `Start`, `Wochenstatus` und `LLM-Modelle` sind als kind U/V dokumentiert (TAB-37/38/39) und lösen
+> damit keine `schema_orphan_tab`-Befunde mehr aus. `Prompts` wird aus den Inline-Prompt-Konstanten
+> geseedet (P4-3); `LLM-Modelle` wird in Phase 5 durch den ModelCatalog ersetzt; der SafetyEvents-Gate-Read
+> ist entfernt (Nutzer-Entscheid 2026-12-22). Die Tabellen unten sind teilweise noch der historische
+> Stand (2026-12-03); maßgeblich sind `tabs.json` + `02-data-model.md`.
 
 Stand: 2026-12-03. Quelle: `webapp/schema/tabs.json`, `docs/webapp/02-data-model.md`.
 
@@ -24,7 +16,6 @@ Stand: 2026-12-03. Quelle: `webapp/schema/tabs.json`, `docs/webapp/02-data-model
 | Tab | Sinn | Abhängigkeiten | Warum nötig |
 |---|---|---|---|
 | Config (TAB-01) | Zentrale Key-Value-Konfiguration (Schema-Version, Feature-Flags, Konstanten) | Keine | Single Source of Truth für Laufzeitparameter; Änderungen ohne Code-Deploy |
-| Profile (TAB-02) | Nutzerprofil: Körperbasis, Ziele, Ernährungsziele | Keine | Personalisierte Planung und Progression |
 | Preferences (TAB-03) | Dauerhafte Nutzerregeln (hart/weich, Scope global/Übung/Muskel) | Referenziert Exercise_ID, Muscle, Session_Type | Maschinell auswertbare Präferenzen für Plan-Generator |
 | Cycle (TAB-08) | Aktueller Split, Block-Woche, Deload-Status, Gate-State, Trainingstage + Budgets | Referenziert SafetyEvents (Gate_State.event_id) | Zyklussteuerung und Sicherheitsschaltung |
 | RuleParams (TAB-28) | Einzige Quelle für numerische Regelparameter (Korridor 12–16, Caps, Zeitgrenzen, Back-off %, Inkremente) | Referenziert Principles (Principle_ID) | Trennung von Logik (Code) und Werten (Sheet) – anpassbar ohne Deploy |
@@ -50,8 +41,7 @@ Stand: 2026-12-03. Quelle: `webapp/schema/tabs.json`, `docs/webapp/02-data-model
 
 | Tab | Sinn | Abhängigkeiten | Warum nötig |
 |---|---|---|---|
-| PlanHorizon (TAB-10) | 2-Wochen-Plan-Header mit Status, Validierung, Group-Sums | Referenziert Jobs, Proposals | Versionierter Planungshorizont |
-| PlanSessions (TAB-11) | Einzelne Plan-Positionen (Datum, Session-Type, Gym, Übungen, Sätze) | FK: PlanHorizon.Horizon_ID, Gyms.Gym_ID, Exercises.Exercise_ID | Konkrete Trainingsplanung |
+| PlanSessions (TAB-11) | Einzelne Plan-Positionen (Datum, Session-Type, Gym, Übungen, Sätze) — einzige Vorlagen-Quelle der Tagesplanung | FK: Gyms.Gym_ID, Exercises.Exercise_ID | Konkrete Trainingsplanung |
 | HorizonTargets (TAB-34) | Wochenziele: Ziel-Sets pro Woche + Session-Type + Muskel | FK: MuscleGroups.Muscle | Zielvorgabe für Volumen-Steuerung |
 | OutlookDays (TAB-35) | Tagesplanung: Training ja/nein/auto, Gym, Budget, Session-Type-Override | FK: Gyms.Gym_ID | Vorschau auf kommende Tage |
 
@@ -59,9 +49,8 @@ Stand: 2026-12-03. Quelle: `webapp/schema/tabs.json`, `docs/webapp/02-data-model
 
 | Tab | Sinn | Abhängigkeiten | Warum nötig |
 |---|---|---|---|
-| WeekOverride (TAB-09) | Manuelle Umbuchung eines Datums in eine andere Block-Woche | Referenziert Sessions.Session_ID | Korrektur der Wochenzuordnung |
-| Sessions (TAB-12) | Eine tatsächliche Trainingseinheit (Datum, Typ, Gym, Status, RPE, Readiness) | FK: Gyms.Gym_ID, PlanSessions.Plan_Item_ID, Readiness.Readiness_ID, WeekOverride.Override_ID | Session-Header für alle Sätze |
-| Sets (TAB-13) | Ein Row pro Satz (Gewicht, Reps, RIR, RPE, Status, Hard_Set) | FK: Sessions.Session_ID, Exercises.Exercise_ID, EquipmentCatalog.Equipment_ID, WeekOverride.Override_ID | Primäre Leistungsdaten für Progression und Volumen |
+| Sessions (TAB-12) | Eine tatsächliche Trainingseinheit (Datum, Typ, Gym, Status, RPE, Readiness) | FK: Gyms.Gym_ID, PlanSessions.Plan_Item_ID, Readiness.Readiness_ID | Session-Header für alle Sätze |
+| Sets (TAB-13) | Ein Row pro Satz (Gewicht, Reps, RIR, RPE, Status, Hard_Set) | FK: Sessions.Session_ID, Exercises.Exercise_ID, EquipmentCatalog.Equipment_ID | Primäre Leistungsdaten für Progression und Volumen |
 | Readiness (TAB-14) | Pre-Session-Check (Schlaf, Energie, Flag, Code) | Referenziert Sessions.Session_ID | Safety-Gate und Anpassung vor dem Training |
 | SafetyEvents (TAB-15) | Sicherheits-Gate-Entscheidungen (red_flag, msk_warning, Outcome) | Referenziert Sessions.Session_ID, Readiness.Readiness_ID, LlmUsage.Usage_ID | Dokumentation von Sicherheitsentscheidungen |
 | BodyMetrics (TAB-16) | Wöchentliche Körperdaten (Gewicht, Maße, Kcal, Protein, Fotos) | – | Fortschritts-Tracking außerhalb des Gyms |
@@ -92,24 +81,24 @@ Stand: 2026-12-03. Quelle: `webapp/schema/tabs.json`, `docs/webapp/02-data-model
 ## Abhängigkeitsgraph (vereinfacht)
 
 ```
-Config, Profile ─────────────────────────────┐
+Config ───────────────────────────────────────┐
 RuleParams ← Principles ← ResearchQueries ← EvidenceLog
                                               ↓
 Gyms ← GymEquipment → EquipmentCatalog       ↓
 Exercises ← ExerciseAlias, ExerciseMuscle → MuscleGroups
     ↓                    ↓
-PlanHorizon → PlanSessions ← HorizonTargets, OutlookDays → Gyms
+PlanSessions ← HorizonTargets, OutlookDays → Gyms
     ↓
-Sessions ← WeekOverride, Readiness ← SafetyEvents ← LlmUsage
+Sessions ← Readiness ← SafetyEvents ← LlmUsage
     ↓         ↓
-Sets ← EquipmentCatalog, WeekOverride
+Sets ← EquipmentCatalog
     ↓
 ChangeLog ← Proposals ← Jobs ← ModelRouting, Prompts
     ↓
 OpsDedup, AppLog, DataQuality, ChatLog
 ```
 
-Alle 35 Tabs sind notwendig, weil sie entweder Stammdaten (Config, Exercises, Gyms), Planungsdaten (PlanHorizon, PlanSessions), Durchführungsdaten (Sessions, Sets), KI-Infrastruktur (Jobs, Prompts, LlmUsage) oder Betriebsdaten (AppLog, ChangeLog, DataQuality) bereitstellen.
+Alle 33 Schema-Tabs sind notwendig, weil sie entweder Stammdaten (Config, Exercises, Gyms), Planungsdaten (PlanSessions, HorizonTargets, OutlookDays), Durchführungsdaten (Sessions, Sets), KI-Infrastruktur (Jobs, Prompts, LlmUsage) oder Betriebsdaten (AppLog, ChangeLog, DataQuality) bereitstellen; dazu 3 UI-/View-Tabs (Start, Wochenstatus, LLM-Modelle).
 
 ---
 
@@ -147,10 +136,9 @@ Append-only (E-Tabs) – sie dokumentieren erst, was passiert ist:
 
 | Tab | Warum kein Seed |
 |---|---|
-| Profile | Persönliche Daten – werden vom Nutzer in der App eingetragen |
 | ResearchQueries | Suchfragen pro Prinzip – manuell oder per Research-Job |
 
-**Fazit:** Leer heißt nicht „kaputt". Event-Tabs sind bewusst leer, Fallback-Tabs können leer starten (Code hat Defaults), Profile/ResearchQueries sind Nutzerdaten.
+**Fazit:** Leer heißt nicht „kaputt". Event-Tabs sind bewusst leer, Fallback-Tabs können leer starten (Code hat Defaults), ResearchQueries sind Nutzerdaten.
 
 ---
 

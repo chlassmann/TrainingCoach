@@ -1,4 +1,4 @@
-"""MIG-35 importer: Markdown plan tables -> PlanHorizon.csv / PlanSessions.csv, plus the Sheraton GymEquipment seed.
+"""MIG-35 importer: Markdown plan tables -> PlanSessions.csv (P4: no PlanHorizon header CSV anymore), plus the Sheraton GymEquipment seed.
 Real files (data/*.md) are the fixtures. Run: python -I -m unittest discover -s migration/tests"""
 import csv, re, shutil, sys, tempfile, unittest
 from pathlib import Path
@@ -38,7 +38,6 @@ class TestPlanImport(unittest.TestCase):
     def setUpClass(cls):
         cls.b = built()
         cls.items = read(cls.b["out"] / "PlanSessions.csv")
-        cls.horizon = read(cls.b["out"] / "PlanHorizon.csv")
         cls.ex = {r["Exercise_ID"]: r for r in read(cls.b["out"] / "Exercises.csv")}
         cls.em = {}
         for r in read(cls.b["out"] / "ExerciseMuscle.csv"):
@@ -52,10 +51,9 @@ class TestPlanImport(unittest.TestCase):
 
     def test_columns_exactly_as_schema(self):
         cols = ih.load_columns()
+        self.assertFalse((cls.b["out"] / "PlanHorizon.csv").exists(), "P4: the horizon header CSV is no longer written")
         with open(self.b["out"] / "PlanSessions.csv", encoding="utf-8") as f:
             self.assertEqual(f.readline().strip().split(","), cols["PlanSessions"])
-        with open(self.b["out"] / "PlanHorizon.csv", encoding="utf-8") as f:
-            self.assertEqual(f.readline().strip().split(","), cols["PlanHorizon"])
 
     def test_eight_templates_each_with_header_row(self):
         self.assertEqual(set(self.by_tpl), {"PI_pull_elz", "PI_push_elz", "PI_legsa_elz", "PI_legsa_gym100", "PI_upper_gym100",
@@ -70,7 +68,7 @@ class TestPlanImport(unittest.TestCase):
             for r in rows:
                 self.assertEqual(r["Plan_Kind"], "horizon")
                 self.assertEqual(r["Status"], "planned")
-                self.assertEqual(r["Horizon_ID"], self.horizon[0]["Horizon_ID"])
+                self.assertEqual(r["Horizon_ID"], "HZ_tpl_20261110")  # P4: label kept, the PlanHorizon header tab is gone
 
     def test_every_exercise_id_exists_and_has_direct_muscle(self):
         for r in self.items:
@@ -188,12 +186,6 @@ class TestPlanImport(unittest.TestCase):
             shutil.copy(ROOT / ip.PLAN_MD, Path(root) / ip.PLAN_MD)
             res = ip.run(root=root, out=out, seed_dir=self.b["out"])
             self.assertEqual(len(res["PlanSessions"]), len(self.items))
-
-    def test_horizon_row(self):
-        self.assertEqual(len(self.horizon), 1)
-        h = self.horizon[0]
-        self.assertEqual((h["Status"], h["Generated_By"], h["Rev"]), ("accepted", "user", "1"))
-        self.assertLessEqual(h["From_Date"], h["To_Date"])
 
     def test_fails_loudly_on_unmapped_names(self):
         md = "### Fr 23.10. Pull (voll) — geschätzt ~50 Min\n| Übung | Sätze | Wdh. | RIR | Pause | Hinweis |\n|---|---|---|---|---|---|\n" \
