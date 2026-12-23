@@ -1225,4 +1225,16 @@ test('P6-1 with a template the pool is not used (behavior unchanged)', () => {
   assert.deepStrictEqual(flat(r.plan).map((f) => f.exerciseId).sort(), ['EX_biceps_curl', 'EX_face_pull', 'EX_lat_pulldown', 'EX_seated_row']);
 });
 
+test('P6 planWeek without any template: pool days get NO week-plan targets (known limitation, documented in 09) - gaps are reported, not stuffed; planDay still returns a pool plan', () => {
+  const weekPlan = [{ date: '2026-11-10', type: 'Push' }, { date: '2026-11-11', type: 'LegsA' }];
+  const wp = PlanCore.planWeek({ ...input({ date: '2026-11-10', gymId: 'GYM_elz', templates: [], weekRows: d179WeekRows, horizon: undefined }), weekPlan }, params);
+  assert.ok(wp.ok, String(wp.err));
+  const days = /** @type {any[]} */ (wp.days);
+  assert.strictEqual(days.length, 2);
+  assert.ok(days.every((d) => Object.values(d.targets || {}).every((v) => !(Number(v) > 0))), 'no template covers any group -> no day target: ' + JSON.stringify(days.map((d) => d.targets)));
+  assert.ok(wp.warnings.some((w) => w.code === 'week_gap_open'), 'open gaps are reported: ' + JSON.stringify(wp.warnings));
+  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'Push', templates: [], horizon: undefined }), params);
+  assert.ok(r.plan && r.source === 'pool', JSON.stringify(r.warnings || r.err));
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
