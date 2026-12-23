@@ -92,6 +92,20 @@ function harness(header, rows) {
 }
 
 {
+  // P2-3: the key map keeps the scan semantics — an ISO datetime key cell matches its plain date, the last matching row wins
+  const h = harness(['Session_ID', 'Status'], [
+    ['2026-12-20T18:00:00.000Z', 'open'],
+    ['2026-12-21', 'open']
+  ]);
+  const columns = { Sessions: ['Session_ID', 'Status'] };
+  assert.strictEqual(h.context.Api_applyUpdates_(h.ss, [
+    { tab: 'Sessions', keyCol: 'Session_ID', key: '2026-12-20', values: { Status: 'finished' } }
+  ], columns), true);
+  assert.strictEqual(JSON.stringify(h.data[1]), JSON.stringify(['2026-12-20T18:00:00.000Z', 'finished']), 'datetime cell matched by date');
+  assert.strictEqual(JSON.stringify(h.data[2]), JSON.stringify(['2026-12-21', 'open']), 'plain date cell untouched');
+}
+
+{
   const h = harness(['ID', 'Value'], []);
   const header = ['ID', 'Value'];
   h.context.Api_append_(h.sheet, [['A', '1']], 'Jobs', header);

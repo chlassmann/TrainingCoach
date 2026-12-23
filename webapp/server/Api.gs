@@ -5,6 +5,7 @@ var API_CACHE_CHUNK_CHARS = 30000;    // <= 90 KB UTF-8 worst case (3 bytes/char
 var API_SETS_WINDOW_ROWS = 800;       // MIG-03: never a full-sheet read; ~6 weeks of per-set rows
 var API_SESSIONS_WINDOW_ROWS = 200;
 var API_READINESS_WINDOW_ROWS = 60;
+var API_OUTLOOK_READ_ROWS = 200;      // P2-4: OutlookDays reads are date-filtered (today or a 14-day horizon); 200 rows bound the history growth
 var API_OPS_WINDOW_ROWS = 2000;
 // Replay protection (OpsDedup opIds, natural keys, Session_ID / Readiness_ID) only covers these tail windows. Replays older than the
 // windows are unsupported: queue ops are minutes/days old, not weeks. Natural-key window = Sets bootstrap window (800 rows).
@@ -357,11 +358,6 @@ function Api_rowChanged_(header, current, next) {
   return false;
 }
 
-function Api_updateKeyMatches_(value, key) {
-  var cellVal = String(ApiJobs_cell_(value));
-  return cellVal === key || (/^\d{4}-\d{2}-\d{2}T/.test(cellVal) && cellVal.slice(0, 10) === String(key).slice(0, 10));
-}
-
 function Api_mergeRowRanges_(ranges) {
   var sorted = ranges.filter(function (r) { return r && r.start >= 1 && r.end >= r.start; }).map(function (r) { return { start: r.start, end: r.end }; }).sort(function (a, b) { return a.start - b.start || a.end - b.end; });
   var merged = [];
@@ -457,11 +453,18 @@ function Api_applyUpdates_(ss, updates, columns) {
     var keyIndex = header.indexOf(first.keyCol), lastRow = sh.getLastRow();
     if (keyIndex < 0 || lastRow < 2) return;
     var keys = sh.getRange(2, keyIndex + 1, lastRow - 1, 1).getValues();
+    var byExact = {}, byDate = {}; // P2-3: one pass over the key column instead of a full scan per update
+    for (var i = 0; i < keys.length; i++) {
+      var cellVal = String(ApiJobs_cell_(keys[i][0]));
+      if (!cellVal) continue;
+      byExact[cellVal] = i + 2;
+      if (/^\d{4}-\d{2}-\d{2}T/.test(cellVal)) byDate[cellVal.slice(0, 10)] = i + 2;
+    }
     var placements = [], rowIndexes = [];
     list.forEach(function (u) {
-      var hit = -1;
-      for (var i = 0; i < keys.length; i++) if (Api_updateKeyMatches_(keys[i][0], u.key)) hit = i + 2;
-      if (hit < 0) return;
+      var k = String(u.key), hitEx = byExact[k] || 0, hitDt = byDate[k.slice(0, 10)] || 0;
+      var hit = Math.max(hitEx, hitDt); // "last matching row wins" — same row the linear scan picked
+      if (hit < 1) return;
       placements.push({ update: u, rowIndex: hit });
       rowIndexes.push(hit);
     });
