@@ -111,7 +111,7 @@ sequenceDiagram
 **Tabs touched.** Sets (flags `Role`, `Deviation`, `New_Device`), Exercises/Gyms (read: plate step, equipment type).
 
 ### FL-04 Safety gate (code)
-**Purpose.** Red flags and MSK warning signs are decided by fixed rules and texts (D7); the LLM can never lift a block.
+**Purpose.** Red flags and MSK warning signs are decided by fixed rules and texts (D7); the LLM can never lift a block. **Status P4-6:** the client keeps gate decisions in localStorage only — no SafetyEvents/Gate_State writes happen; this flow describes the design, the persisted log (TAB-15) is manual.
 **Trigger.** `!` on the readiness sheet, or red-flag/pain keyword in any free text (chat, notes, swap reason, new exercise name); the keyword list is the Config key `safety_keywords` (`stems_substring`, `stems_boundary`, `phrases`).
 ```mermaid
 sequenceDiagram

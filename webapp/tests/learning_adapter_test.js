@@ -201,9 +201,9 @@ function snapshotFixture(h) {
   h.seed('LearningExperiments', [experiment(h)]);
   h.seed('SafetyEvents', [{ Event_ID: 'SE1', Type: 'event', Date: '2026-02-28', Session_ID: 'S1' }]);
   const context = h.call('ApiLearning_context_(ss, "' + NOW + '")');
-  assert.strictEqual(context.safetyActive, false);
-  assert.strictEqual(context.overrides.length, 0);
-  assert.strictEqual(context.rejected[0].reason, 'safety_stop');
+  assert.strictEqual(context.safetyActive, true, 'P4-6: an unresolved manual SafetyEvents row no longer blocks the gate - only Cycle.Gate_State does');
+  assert.ok(context.overrides.length > 0, 'learning proceeds');
+  assert.strictEqual((context.rejected || []).length, 0);
 }
 
 {
@@ -303,8 +303,10 @@ function snapshotFixture(h) {
   const before = active.call('ApiLearning_snapshotContext_(ss, "' + NOW + '")');
   assert.strictEqual(active.call('ApiLearning_cacheValid_({ learningContextKey: "' + before.key + '" }, { mode: "active", key: "' + before.key + '" })'), true);
   active.seed('SafetyEvents', [{ Event_ID: 'SE_CACHE', Type: 'event', Date: '2026-02-28', Session_ID: 'S1' }]);
+  assert.strictEqual(active.call('ApiLearning_snapshotContext_(ss, "' + NOW + '")').key, before.key, 'P4-6: SafetyEvents no longer feeds the gate, so the context key stays put');
+  active.seed('Cycle', [{ Key: 'Gate_State', Value: JSON.stringify({ mode: 'pain_mode', since: '2026-03-01' }) }]);
   const after = active.call('ApiLearning_snapshotContext_(ss, "' + NOW + '")');
-  assert.notStrictEqual(after.key, before.key);
+  assert.notStrictEqual(after.key, before.key, 'a Gate_State change invalidates the key');
   assert.strictEqual(active.call('ApiLearning_cacheValid_({ learningContextKey: "' + before.key + '" }, { mode: "active", key: "' + after.key + '" })'), false);
 }
 
@@ -396,7 +398,7 @@ function snapshotFixture(h) {
   const firstStored = JSON.parse(h.rows('OpsDedup')[0].Result_Json);
   const start = { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, planContent: planContent(first.plan) };
   assert.strictEqual(LearningCore.verifySnapshot(firstStored, start, fixture.previous).ok, true);
-  h.seed('SafetyEvents', [{ Event_ID: 'SE_SNAPSHOT', Type: 'event', Date: '2026-03-06', Session_ID: 'S1' }]);
+  h.seed('Cycle', [{ Key: 'Gate_State', Value: JSON.stringify({ mode: 'pain_mode', since: '2026-03-06' }) }]); /* P4-6: the context key follows Cycle.Gate_State, not SafetyEvents */
   const current = h.call('ApiLearning_snapshotContext_(ss, "' + NOW + '")');
   assert.strictEqual(LearningCore.verifySnapshot(firstStored, start, current).reason, 'stale_context', 'an old verified cache row cannot survive a context change');
   const second = h.call('ApiLearning_rememberPlan_(ss, TEST_BUILT, TEST_PARAMS, TEST_RESULT, TEST_PREVIOUS)');

@@ -72,16 +72,20 @@ function ApiLearning_revisions_(tables) {
   return Object.assign(LearningCore.revisions(tables), { baselineRevision: LearningCore.revisionOfRows(baselineRows) });
 }
 
+/**
+ * P4-6 (user decision 2026-12-22): the learning gate reads ONLY Cycle.Gate_State — SafetyEvents is a manual log with no
+ * writer, so an empty unresolved-event scan could never fire on real data and only cost a read. Manual SafetyEvents rows
+ * still flow into the LLM proposal context (ApiLearning_proposalContext_ ctx.safetyEvents) and the session exclusions in
+ * LearningCore; they just no longer hard-block the learning pipeline. Gate_State mode !== 'none' (and unparseable Gate_State,
+ * which parses as mode 'unknown' upstream) still blocks.
+ * @param {{Cycle?: any[]}} tables tab snapshots
+ * @returns {boolean} false = safety stop (learning blocked)
+ */
 function ApiLearning_safetyActive_(tables) {
   var gate = {};
   (tables.Cycle || []).forEach(function (row) { if (String(row.Key) === 'Gate_State') { try { gate = JSON.parse(String(row.Value || '{}')); } catch (e) { gate = { mode: 'unknown' }; } } });
   if (gate.mode && gate.mode !== 'none') return false;
-  var unresolved = {};
-  (tables.SafetyEvents || []).forEach(function (row) {
-    if (String(row.Type) === 'event') unresolved[String(row.Event_ID)] = true;
-    if (String(row.Type) === 'resolved') delete unresolved[String(row.Resolves_Event_ID)];
-  });
-  return Object.keys(unresolved).length === 0;
+  return true;
 }
 
 function ApiLearning_available_(tables) {
