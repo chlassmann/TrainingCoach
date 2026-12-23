@@ -287,26 +287,107 @@ function api_loadCheckWhy(opId, payload) {
       targetReps: [num(p.targetRepMin), num(p.targetRepMax)], targetRir: [num(p.targetRirMin), num(p.targetRirMax)],
       suggestKg: num(p.suggestKg), direction: String(p.direction || ''), reason_de: ApiCore.safeText(String(p.reason_de || ''), 200)
     };
-    // replay: known opId -> stored answer, no second LLM call
-    var t = Api_readTail_(Api_sheet_(ss, 'OpsDedup'), API_LLM_USAGE_WINDOW_ROWS);
-    var oi = t.header.indexOf('Op_ID'), ri = t.header.indexOf('Result_Json');
-    for (var i = t.rows.length - 1; i >= 0; i--) {
-      if (oi >= 0 && String(t.rows[i][oi]) === opId) {
-        try { return { data: Object.assign(JSON.parse(String(t.rows[i][ri])), { duplicate: true }) }; } catch { break; }
-      }
+    // replay: known opId -> stored answer, no second LLM call. A {"state":"pending"} claim row means a parallel
+    // call with the same opId is in flight right now (P1-1).
+    var sh = Api_sheet_(ss, 'OpsDedup');
+    var hit = ApiLlm_dedupFind_(sh, opId);
+    if (hit && hit.state === 'done') return { data: Object.assign({}, hit.data, { duplicate: true }) };
+    if (hit && (hit.state === 'pending' || hit.state === 'corrupt')) return { data: ApiLlm_waitForPeer_(sh, opId, facts) };
+    /* P1-1: the old check-then-append was two unlocked steps with the (billed) LLM call between them — two parallel
+       calls both billed (production: OpsDedup held OP_pc-20261219-… twice). The opId is now CLAIMED under the script
+       lock before the LLM call, so the duplicate sees the pending claim and falls back to the rule answer.
+       Finalize rewrites the claim row in place: single writer by construction (only the claimer finalizes), so no
+       lock is needed there. If anything between claim and finalize throws (config error, gateway crash), the finally
+       finalizes the claim with the rule answer, so the opId never degrades to a pending-forever fallback. */
+    var claim = ApiLlm_dedupClaim_(sh, opId);
+    if (claim.data) return { data: Object.assign({}, claim.data, { duplicate: true }) };
+    if (!claim.claimed) return { data: ApiLlm_waitForPeer_(sh, opId, facts) }; /* pending claim by a parallel call, or lock busy */
+    var data;
+    try {
+      var res = ApiLlm_call_({
+        task: 'AG-01', opId: opId, promptId: 'loadcheck_why', promptVersion: 1, sync: true, maxTotalMs: API_LC_WHY_MAX_TOTAL_MS,
+        messages: [
+          { role: 'system', content: 'Du bist ein knapper, deutschsprachiger Krafttrainings-Coach. Erklaere in 1-2 Saetzen, warum die vorgeschlagene Gewichtsaenderung sinnvoll ist. Nutze nur die gegebenen Fakten, erfinde keine neuen Zahlen. Antworte nur mit dem erklaerenden Text.' },
+          { role: 'user', content: 'Fakten: ' + JSON.stringify(facts) }
+        ]
+      });
+      var usedLlm = !!(res && res.ok && typeof res.content === 'string' && res.content.trim());
+      data = { why: usedLlm ? ApiCore.safeText(res.content.trim(), 400) : facts.reason_de, llm: usedLlm };
+    } finally {
+      /* finalize whatever we have (LLM answer or, on a throw, the rule answer), then let the error propagate */
+      if (!data) data = { why: facts.reason_de, llm: false };
+      ApiLlm_dedupFinalize_(sh, claim, data); /* never throws */
     }
-    var res = ApiLlm_call_({
-      task: 'AG-01', opId: opId, promptId: 'loadcheck_why', promptVersion: 1, sync: true, maxTotalMs: API_LC_WHY_MAX_TOTAL_MS,
-      messages: [
-        { role: 'system', content: 'Du bist ein knapper, deutschsprachiger Krafttrainings-Coach. Erklaere in 1-2 Saetzen, warum die vorgeschlagene Gewichtsaenderung sinnvoll ist. Nutze nur die gegebenen Fakten, erfinde keine neuen Zahlen. Antworte nur mit dem erklaerenden Text.' },
-        { role: 'user', content: 'Fakten: ' + JSON.stringify(facts) }
-      ]
-    });
-    var usedLlm = !!(res && res.ok && typeof res.content === 'string' && res.content.trim());
-    var data = { why: usedLlm ? ApiCore.safeText(res.content.trim(), 400) : facts.reason_de, llm: usedLlm };
-    try { // best effort: a failed dedup write must not lose the (billed) answer
-      Api_append_(Api_sheet_(ss, 'OpsDedup'), [ApiCore.toRow({ Op_ID: opId, Op_Type: 'loadcheck_why', Result_Json: JSON.stringify(data), Processed_At: new Date().toISOString() }, Api_header_(Api_sheet_(ss, 'OpsDedup')))], 'OpsDedup', Api_header_(Api_sheet_(ss, 'OpsDedup')));
-    } catch (e) { Api_log_('WARN', 'loadcheckWhy', 'dedup write failed: ' + String(e).slice(0, 80), {}); }
     return { data: data };
   }, 'loadCheckWhy');
+}
+
+/** P1-1: finalize the claim row in place (never throws). Re-verifies Op_ID at rowNo first — retention deleteRows could
+ *  have shifted the grid, and an unchecked write would corrupt a foreign op's row. On drift or any write error the
+ *  answer is appended as a fresh done row instead (best effort, logged) — the billed answer is never silently lost. */
+function ApiLlm_dedupFinalize_(sh, claim, data) {
+  var placed = false;
+  try {
+    var ri1 = claim.header.indexOf('Result_Json') + 1, oi1 = claim.header.indexOf('Op_ID') + 1;
+    if (ri1 < 1 || oi1 < 1) throw new Error('OpsDedup header columns missing');
+    var ok = false;
+    try { ok = String(sh.getRange(claim.rowNo, oi1).getValues()[0][0]) === claim.opId; } catch (e) { ok = false; }
+    if (ok) { sh.getRange(claim.rowNo, ri1).setValues([[JSON.stringify(data)]]); placed = true; }
+    else Api_log_('WARN', 'loadcheckWhy', 'claim row drifted, appending done row', { opId: String(claim.opId).slice(0, 64) });
+  } catch (e) {
+    Api_log_('WARN', 'loadcheckWhy', 'dedup finalize failed: ' + String(e).slice(0, 80), { opId: String(claim.opId).slice(0, 64) });
+  }
+  if (!placed) {
+    try { Api_append_(sh, [ApiCore.toRow({ Op_ID: claim.opId, Op_Type: 'loadcheck_why', Result_Json: JSON.stringify(data), Processed_At: new Date().toISOString() }, claim.header)], 'OpsDedup', claim.header); } catch (e2) { Api_log_('WARN', 'loadcheckWhy', 'dedup write failed: ' + String(e2).slice(0, 80), {}); }
+  }
+}
+
+/** P1-1: scan the OpsDedup tail for opId. Returns {state:'done', data:object}, {state:'pending'}, {state:'corrupt'}
+ *  (unparsable Result_Json — treated like pending: rule fallback, no re-billing of a possibly billed call), or null (not found). */
+function ApiLlm_dedupFind_(sh, opId) {
+  var t = Api_readTail_(sh, API_LLM_USAGE_WINDOW_ROWS);
+  var oi = t.header.indexOf('Op_ID'), ri = t.header.indexOf('Result_Json');
+  if (oi < 0 || ri < 0) return null;
+  for (var i = t.rows.length - 1; i >= 0; i--) {
+    if (String(t.rows[i][oi]) !== opId) continue;
+    try {
+      var v = JSON.parse(String(t.rows[i][ri]));
+      if (!v || typeof v !== 'object') return { state: 'corrupt' };
+      return (v.state === 'pending') ? { state: 'pending' } : { state: 'done', data: v };
+    } catch (e) { return { state: 'corrupt' }; }
+  }
+  return null;
+}
+
+/** P1-1: a parallel call holds the pending claim — wait briefly for its finalize, then answer from the rule (never a second LLM call).
+ *  The wait (8 x 250 ms = 2 s) is deliberately shorter than the peer's 6 s LLM budget: under real concurrency the duplicate
+ *  usually still gets the rule fallback, which is acceptable per spec E-6 (the user never sees an error, only a plain answer). */
+function ApiLlm_waitForPeer_(sh, opId, facts) {
+  for (var w = 0; w < 8; w++) {
+    if (typeof Utilities !== 'undefined' && typeof Utilities.sleep === 'function') Utilities.sleep(250);
+    var hit = ApiLlm_dedupFind_(sh, opId);
+    if (hit && hit.state === 'done' && hit.data) return Object.assign({}, hit.data, { duplicate: true });
+  }
+  Api_log_('WARN', 'loadcheckWhy', 'dedup pending/busy, rule fallback', { opId: String(opId).slice(0, 64) });
+  return { why: facts.reason_de, llm: false, duplicate: true };
+}
+
+/** P1-1: atomically (script lock, ApiPlan_dedupRemember_ pattern) either return the stored answer or write the pending claim row. */
+function ApiLlm_dedupClaim_(sh, opId) {
+  var lock = LockService.getScriptLock(), release = false;
+  if (!(typeof lock.hasLock === 'function' && lock.hasLock())) {
+    if (!lock.tryLock(500)) return { busy: true };
+    release = true;
+  }
+  try {
+    var hit = ApiLlm_dedupFind_(sh, opId);
+    if (hit && hit.state === 'done') return { data: hit.data };
+    if (hit && (hit.state === 'pending' || hit.state === 'corrupt')) return { pending: true }; /* no second row, no re-billing */
+    var header = Api_header_(sh);
+    var rowNo = sh.getLastRow() + 1;
+    Api_append_(sh, [ApiCore.toRow({ Op_ID: opId, Op_Type: 'loadcheck_why', Result_Json: '{"state":"pending"}', Processed_At: new Date().toISOString() }, header)], 'OpsDedup', header);
+    return { claimed: true, rowNo: rowNo, header: header, opId: opId };
+  } finally {
+    if (release) { try { lock.releaseLock(); } catch (e) { /* not held */ } }
+  }
 }

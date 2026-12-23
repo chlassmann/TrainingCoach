@@ -48,14 +48,26 @@ function harness(opts) {
   ['Config', 'OpsDedup', 'LlmUsage', 'ModelRouting'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
   const seed = (/** @type {string} */ tab, /** @type {any[]} */ rows) => rows.forEach((r) => sheets[tab].data.push(headerOf(tab).map((h) => (r[h] === undefined ? '' : r[h]))));
   seed('Config', opts.config || []);
+  seed('OpsDedup', opts.opsDedup || []);
+  if (opts.finalizeFails) { /* the finalize setValues (single cell, non-pending JSON) throws; claim writes still succeed */
+    const sh = sheets.OpsDedup;
+    const origGetRange = sh.getRange.bind(sh);
+    sh.getRange = (/** @type {number} */ r, /** @type {number} */ c, /** @type {number=} */ n, /** @type {number=} */ m) => {
+      const rng = origGetRange(r, c, n, m);
+      const origSet = rng.setValues.bind(rng);
+      rng.setValues = (/** @type {any[][]} */ vals) => { if ((n || 1) === 1 && (m || 1) === 1 && !String(vals[0][0]).includes('pending')) throw new Error('simulated finalize failure'); return origSet(vals); };
+      return rng;
+    };
+  }
   const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'Europe/Berlin' };
   /** @type {any[]} */ const llmCalls = [];
+  /** @type {any} */ let reenteredEnv = null;
   const sandbox = {
     console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, ApiCore, SCHEMA_V: 1, BUILD_ID: 'b',
     Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'OWNER_EMAIL' ? 'me@x' : null) }) },
     CacheService: { getScriptCache: () => ({ get: () => null, put: () => {} }) },
-    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => !opts.lockBusy, hasLock: () => false, releaseLock() {} }) },
     Utilities: { formatDate: (/** @type {Date} */ d) => d.toISOString().slice(0, 10) },
     Rules: { RULES_HASH: 'h', tableObjects: (/** @type {any} */ t) => t.rows.map((/** @type {any[]} */ r) => Object.fromEntries(t.header.map((/** @type {string} */ h, /** @type {number} */ i) => [h, r[i]]))) }
   };
@@ -65,15 +77,20 @@ function harness(opts) {
     Api_ss_: () => ss,
     Api_log_() {},
     Api_bumpVersion_: () => {},
-    // stub the gateway: records the request, returns opts.llmRes
-    ApiLlm_call_: (/** @type {any} */ req) => { llmCalls.push(req); return opts.llmRes !== undefined ? opts.llmRes : { ok: true, content: 'RIR 0 unter Ziel 1-2, eine Stufe runter.' }; }
+    // stub the gateway: records the request, returns opts.llmRes; opts.reenter simulates the parallel race:
+    // on the first call it re-invokes api_loadCheckWhy with the SAME opId while the first call is "in flight"
+    ApiLlm_call_: (/** @type {any} */ req) => {
+      llmCalls.push(req);
+      if (opts.reenter && llmCalls.length === 1) { try { reenteredEnv = run('api_loadCheckWhy(' + JSON.stringify(req.opId) + ',' + JSON.stringify(opts.reenterPayload || PAYLOAD) + ')'); } catch (e) { reenteredEnv = { threw: String(e) }; } }
+      return opts.llmRes !== undefined ? opts.llmRes : { ok: true, content: 'RIR 0 unter Ziel 1-2, eine Stufe runter.' };
+    }
   });
   const run = (/** @type {string} */ code) => vm.runInContext(code, c);
   /** @param {string} op @param {any} payload */
   const why = (op, payload) => run('api_loadCheckWhy(' + JSON.stringify(op) + ',' + JSON.stringify(payload) + ')');
   /** @param {string} tab @returns {any[]} */
   const rows = (tab) => sheets[tab].data.slice(1).map((/** @type {any[]} */ r) => Object.fromEntries(headerOf(tab).map((h, i) => [h, r[i]])));
-  return { run, why, rows, llmCalls, sheets };
+  return { run, why, rows, llmCalls, sheets, reenteredEnv: () => reenteredEnv };
 }
 
 const PAYLOAD = { exercise: 'Bankdrücken', weightKg: 62.5, reps: 6, rir: 0, targetRepMin: 8, targetRepMax: 10, targetRirMin: 1, targetRirMax: 2, suggestKg: 60, direction: 'down', reason_de: 'RIR 0 < Ziel 1-2 (Regel).' };
@@ -102,7 +119,68 @@ test('api_loadCheckWhy: loadcheck_llm=TRUE -> one AG-01 sync call (6 s), German 
   assert.strictEqual(h.rows('OpsDedup')[0].Op_Type, 'loadcheck_why');
   const again = h.why('why-op-0002', PAYLOAD);
   assert.strictEqual(again.ok, true); assert.strictEqual(again.data.duplicate, true);
+  assert.strictEqual(again.data.why, 'RIR 0 unter Ziel 1-2, eine Stufe runter.', 'replay returns the STORED answer');
+  assert.strictEqual(again.data.llm, true);
   assert.strictEqual(h.llmCalls.length, 1, 'replay must not call the LLM again');
+});
+
+test('api_loadCheckWhy P1-1: pre-existing PENDING claim row (crashed prior execution) -> rule fallback, duplicate:true, 0 LLM calls, no second row', () => {
+  const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'TRUE' }], opsDedup: [{ Op_ID: 'why-op-0006', Op_Type: 'loadcheck_why', Result_Json: '{"state":"pending"}', Processed_At: '2026-12-22T10:00:00.000Z' }] });
+  const env = h.why('why-op-0006', PAYLOAD);
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  assert.strictEqual(env.data.duplicate, true);
+  assert.strictEqual(env.data.llm, false);
+  assert.strictEqual(env.data.why, PAYLOAD.reason_de);
+  assert.strictEqual(h.llmCalls.length, 0, 'a pending claim must never trigger a second billed call');
+  assert.strictEqual(h.rows('OpsDedup').length, 1);
+});
+
+test('api_loadCheckWhy P1-1: CORRUPT Result_Json row -> rule fallback, duplicate:true, 0 LLM calls, no second row for the opId', () => {
+  const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'TRUE' }], opsDedup: [{ Op_ID: 'why-op-0007', Op_Type: 'loadcheck_why', Result_Json: 'nicht-parsebar{', Processed_At: '2026-12-22T10:00:00.000Z' }] });
+  const env = h.why('why-op-0007', PAYLOAD);
+  assert.strictEqual(env.ok, true);
+  assert.strictEqual(env.data.duplicate, true);
+  assert.strictEqual(env.data.llm, false);
+  assert.strictEqual(h.llmCalls.length, 0);
+  assert.strictEqual(h.rows('OpsDedup').filter((/** @type {any} */ r) => r.Op_ID === 'why-op-0007').length, 1, 'no second row appended for the corrupt opId');
+});
+
+test('api_loadCheckWhy P1-1: script lock busy on claim -> rule fallback, 0 LLM calls (never bill without owning the opId)', () => {
+  const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'TRUE' }], lockBusy: true });
+  const env = h.why('why-op-0008', PAYLOAD);
+  assert.strictEqual(env.ok, true);
+  assert.strictEqual(env.data.llm, false);
+  assert.strictEqual(env.data.why, PAYLOAD.reason_de);
+  assert.strictEqual(h.llmCalls.length, 0);
+  assert.strictEqual(h.rows('OpsDedup').length, 0);
+});
+
+test('api_loadCheckWhy P1-1: finalize write fails -> answer appended as fresh done row (never lost), caller still gets the LLM answer', () => {
+  const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'TRUE' }], finalizeFails: true });
+  const env = h.why('why-op-0009', PAYLOAD);
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  assert.strictEqual(env.data.llm, true);
+  assert.strictEqual(env.data.why, 'RIR 0 unter Ziel 1-2, eine Stufe runter.');
+  const rows = h.rows('OpsDedup').filter((/** @type {any} */ r) => r.Op_ID === 'why-op-0009');
+  assert.strictEqual(rows.length, 2, 'pending claim row + appended done row');
+  assert.strictEqual(JSON.parse(rows[1].Result_Json).llm, true, 'the appended row holds the final answer');
+});
+
+test('api_loadCheckWhy P1-1: parallel duplicate opId (race) -> exactly 1 LLM call, 1 OpsDedup row (no double claim), duplicate falls back to the rule answer', () => {
+  const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'TRUE' }], reenter: true });
+  const env = h.why('why-op-0005', PAYLOAD);
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  assert.strictEqual(env.data.llm, true, 'the first (claiming) call gets the LLM answer');
+  assert.strictEqual(h.llmCalls.length, 1, 'the parallel duplicate must NOT trigger a second LLM call');
+  const rows = h.rows('OpsDedup');
+  assert.strictEqual(rows.length, 1, 'exactly one OpsDedup row (claim finalized in place, no second row)');
+  assert.strictEqual(rows[0].Op_ID, 'why-op-0005');
+  assert.strictEqual(JSON.parse(rows[0].Result_Json).llm, true, 'the claim row holds the final answer, not the pending marker');
+  const dup = h.reenteredEnv();
+  assert.ok(dup && dup.ok === true, 'the duplicate call is acked');
+  assert.strictEqual(dup.data.duplicate, true);
+  assert.strictEqual(dup.data.llm, false, 'duplicate falls back to the rule answer while the first call is pending');
+  assert.strictEqual(dup.data.why, PAYLOAD.reason_de);
 });
 
 test('api_loadCheckWhy: gateway failure -> fallback reason_de with llm:false, still acked (user never sees an error)', () => {
@@ -123,7 +201,7 @@ test('api_loadCheckWhy: opId validation; formula-like exercise text is guarded i
 });
 
 test('ApiLlm_config_: Config ohne llm_budget_eur -> Error code CONFIG_MISSING (kein num(...,30)-Fallback mehr); llm_warn_pct ebenso Pflicht, usd_eur optional', () => {
-  const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'TRUE' }] }); // no llm_budget_eur / llm_warn_pct
+  const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'TRUE' }] }); /* no llm_budget_eur / llm_warn_pct */
   const cfgCall = (/** @type {string} */ code) => { try { return { val: h.run(code) }; } catch (e) { return { err: /** @type {any} */ (e) }; } };
   const missing = cfgCall('ApiLlm_config_(Api_ss_())');
   assert.ok(missing.err, 'must throw');

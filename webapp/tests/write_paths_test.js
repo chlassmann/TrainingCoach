@@ -26,7 +26,7 @@ const REGISTERED = {
   'Api_outlook.gs': { count: 3, guard: 'ApiOut_upsertMany_ rewrites every OutlookDays cell via ApiCore.safeText(ApiJobs_cell_(...), 50000) (Note free text); OutlookDays/ChangeLog appends go through guarded batch/single helpers', needs: 'safeText' },
 
   'Api_devices.gs': { count: 3, guard: 'ApiDev_upsert_ rewrites every GymEquipment cell via ApiCore.safeText(ApiJobs_cell_(...), 50000); ChangeLog/GymEquipment appends go through ApiJobs_appendRow_ (safeText inside); ids/enums validated by DevicesCore (idOk/whitelist) before any write', needs: 'safeText' },
-  'Api_llm.gs': { count: 4, guard: 'machine-made LlmUsage rows (model, tokens, cost); the D154 api_loadCheckWhy OpsDedup dedup row goes through ApiCore.toRow with safeText-guarded answer text' },
+  'Api_llm.gs': { count: 6, guard: 'machine-made LlmUsage rows (model, tokens, cost); the P1-1 api_loadCheckWhy dedup claims the opId under the script lock (pending claim row via ApiCore.toRow) and finalizes it in place (setValues of the JSON answer, single writer by construction); the finalize-failure append goes through ApiCore.toRow with safeText-guarded answer text' },
   'Api_nl.gs': { count: 2, guard: 'ChatLog uses one guarded ApiJobs_appendRows_ batch and OpsDedup uses ApiJobs_appendRow_ (ApiCore.safeText on every cell); the proposal goes through ApiJobs_appendProposalOnce_ (same guard)', needs: 'safeText' },
   'Api_research.gs': { count: 5, guard: 'ApiCore.safeText on text cells', needs: 'safeText' },
   'Api_llm_routing.gs': { count: 2, guard: 'ModelRouting rows are machine-made via ApiCore.toRow(o, header); the ChangeLog append goes through ApiJobs_appendRow_ (safeText inside); free text (task/opId) is id-validated before use' },
