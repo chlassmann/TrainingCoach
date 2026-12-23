@@ -24,11 +24,12 @@ test('rows(): the full registry — every billed prompt id/version with a non-em
   const ids = rows.map((r) => r.Prompt_ID + '@' + r.Version);
   assert.deepStrictEqual(ids.sort(), [
     'ag02_daily@1', 'ag03_review@1', 'ag03_review@3', 'ag04_weekly@1',
-    'ag05_screen@1', 'ag05_synth@1', 'ag09_screenshot@2', 'ag10_nl@1', 'loadcheck_why@1'
+    'ag05_screen@1', 'ag05_synth@1', 'ag09_screenshot@2', 'ag10_nl@1',
+    'ag11_post_review@1', 'ag12_session_assess@1', 'loadcheck_why@1'
   ].sort(), 'ids/versions of every prompt the server can bill (LlmUsage cites these)');
   rows.forEach((r) => {
     assert.ok(/^(Du bist|Du liest)/.test(r.System_Text), r.Prompt_ID + ' system text starts like a role definition');
-    assert.ok(r.System_Text.includes('\n') || r.Prompt_ID === 'loadcheck_why', r.Prompt_ID + ' multi-line system text');
+    assert.ok(r.System_Text.includes('\n') || ['loadcheck_why', 'ag11_post_review', 'ag12_session_assess'].indexOf(r.Prompt_ID) >= 0, r.Prompt_ID + ' multi-line system text (single-paragraph prompts are ok)');
     assert.ok(!/[\t\r]/.test(r.System_Text), r.Prompt_ID + ' no tab/CR in the cell');
     assert.ok(r.System_Text.length < 50000, r.Prompt_ID + ' fits the 50000 safeText cap');
     assert.ok(r.User_Template.length > 10, r.Prompt_ID + ' documents the user-message shape');
@@ -55,10 +56,10 @@ test('rows(): output schemas parse where present; loadcheck_why is free text', (
   assert.strictEqual(PromptCore.nlSchema().name, require('../server/nl_core.js').NL_SCHEMA.name);
 });
 
-test('planSeed(): empty tab -> 9 appends (Active TRUE, Rev 1); identical rows -> untouched; drifted text -> update with Rev+1', () => {
+test('planSeed(): empty tab -> 11 appends (Active TRUE, Rev 1); identical rows -> untouched; drifted text -> update with Rev+1', () => {
   const now = '2026-12-23T12:00:00.000Z';
   const first = PromptCore.planSeed([], now);
-  assert.strictEqual(first.appends.length, 9);
+  assert.strictEqual(first.appends.length, 11);
   assert.strictEqual(first.updates.length, 0);
   assert.strictEqual(first.unchanged, 0);
   assert.ok(first.appends.every((/** @type {any} */ a) => a.Active === 'TRUE' && a.Created_At === now && a.Rev === 1));
@@ -67,14 +68,14 @@ test('planSeed(): empty tab -> 9 appends (Active TRUE, Rev 1); identical rows ->
   const second = PromptCore.planSeed(seeded, now);
   assert.strictEqual(second.appends.length, 0);
   assert.strictEqual(second.updates.length, 0);
-  assert.strictEqual(second.unchanged, 9, 'byte-identical rows are not rewritten');
+  assert.strictEqual(second.unchanged, 11, 'byte-identical rows are not rewritten');
 
   const drifted = seeded.map((/** @type {any} */ a) => a.Prompt_ID === 'ag02_daily' ? Object.assign({}, a, { System_Text: a.System_Text + ' ALT' }) : a);
   const third = PromptCore.planSeed(drifted, now);
   assert.strictEqual(third.updates.length, 1);
   assert.strictEqual(third.updates[0].row.System_Text, byId('ag02_daily', 1).System_Text, 'drift is repaired from the registry');
   assert.strictEqual(third.updates[0].row.Rev, 2, 'Rev bumps on repair');
-  assert.strictEqual(third.unchanged, 8);
+  assert.strictEqual(third.unchanged, 10);
 });
 
 if (failed) { console.log('\n' + failed + ' test(s) failed'); process.exit(1); }

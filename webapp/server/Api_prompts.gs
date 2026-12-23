@@ -16,7 +16,8 @@ var API_PROMPTS_WINDOW_ROWS = 400;
  * @returns {string} German result message
  */
 function menuSeedPrompts_() {
-  var ss = Api_ss_(), sh = Api_sheet_(ss, 'Prompts');
+  var ss = Api_ss_(), sh = ss.getSheetByName('Prompts'); /* review follow-up: Api_sheet_ throws, the null check must be reachable */
+  if (!sh) return 'Prompts-Tab fehlt - bitte zuerst mit dem Schema-Kit anlegen, dann erneut ausfuehren.';
   var out = ApiJobs_withLock_(function () {
     var t = Api_readTail_(sh, API_PROMPTS_WINDOW_ROWS);
     if (!t.header.length) return { noTab: true };
@@ -46,7 +47,7 @@ function menuSeedPrompts_() {
   var cl = ss.getSheetByName('ChangeLog');
   if (cl && (n || u)) { // one summary audit row, like every other state change
     var h = Api_header_(cl), row = {
-      Change_ID: 'CHG_' + Utilities.getUuid(), Ts: new Date().toISOString(), Entity: 'prompts', Entity_ID: 'seed', Action: 'update',
+      Change_ID: 'CHG_' + Utilities.getUuid(), Ts: new Date().toISOString(), Entity: 'prompt', Entity_ID: 'seed', Action: 'update', /* review follow-up: 'prompt' is in the TAB-18 enum, 'prompts' is not */
       Before_Json: '', After_Json: JSON.stringify({ appended: n, updated: u, unchanged: out.plan.unchanged }),
       Source: 'user', Proposal_ID: '', Reason: 'P4-3: Prompts aus Inline-Konstanten befüllt/aktualisiert'
     };

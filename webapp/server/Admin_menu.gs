@@ -156,7 +156,7 @@ function menuMaintenance_() {
         if (status === 'open') {
           var group = tab + '/' + type + '/' + String(dqi.Field >= 0 ? r[dqi.Field] : '') ;
           open[group] = (open[group] || 0) + 1;
-          if (tab === 'ChangeLog' && type === 'schema_empty_required') updates.push({ tab: 'DataQuality', keyCol: 'DQ_ID', key: String(r[dqi.DQ]), values: { Status: 'resolved', Handling: 'P4-10: historisch (FL-08-Altbestand); jeder aktuelle ChangeLog-Writer fuellt Entity/Entity_ID/Action/Source' } });
+          if (tab === 'ChangeLog' && type === 'schema_empty_required') updates.push({ tab: 'DataQuality', keyCol: 'DQ_ID', key: String(r[dqi.DQ]), all: true, values: { Status: 'resolved', Handling: 'P4-10: historisch (FL-08-Altbestand); jeder aktuelle ChangeLog-Writer fuellt Entity/Entity_ID/Action/Source' } }); /* review follow-up: all:true resolves duplicate DQ_IDs too */
         }
       });
       if (updates.length) { Api_applyUpdates_(ss, updates, { DataQuality: dq.header }); resolved = updates.length; }

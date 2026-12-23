@@ -613,10 +613,15 @@ var AgentsCore = (function () {
   };
   var TASK_POST_REVIEW = 'AG-11';
 
+  // P4-3 (review follow-up): billable prompt, same treatment as AG-12 above
+  var PROMPT_POST_REVIEW_ID = 'ag11_post_review';
+  var PROMPT_POST_REVIEW_VERSION = 1;
+  var PROMPT_SYSTEM_POST_REVIEW = 'Du bist der Nach-Einheit-Reviewer des Trainingscoach. Bewerte AUSSCHLIESSLICH die übergebenen Code-Fakten einer beendeten Trainingseinheit. Antworte nur mit JSON nach Schema (max 3 findings). Keine medizinische Beratung; bei safety-Fakten nur den Code-Hinweis bestätigen. suggested_change nur, wenn eine konkrete, konservative Änderung sinnvoll ist (horizon_adjust = andere Satzzahl/Woche, preference = Regel, calibration_note = Kalibrierung), sonst kind none.';
+
   /** @param {any} factsJson compact code facts (ReviewFactsCore) @returns {{role:string, content:string}[]} */
   function buildPostReviewMessages(factsJson) {
     return [
-      { role: 'system', content: 'Du bist der Nach-Einheit-Reviewer des Trainingscoach. Bewerte AUSSCHLIESSLICH die übergebenen Code-Fakten einer beendeten Trainingseinheit. Antworte nur mit JSON nach Schema (max 3 findings). Keine medizinische Beratung; bei safety-Fakten nur den Code-Hinweis bestätigen. suggested_change nur, wenn eine konkrete, konservative Änderung sinnvoll ist (horizon_adjust = andere Satzzahl/Woche, preference = Regel, calibration_note = Kalibrierung), sonst kind none.' },
+      { role: 'system', content: PROMPT_SYSTEM_POST_REVIEW },
       { role: 'user', content: 'Fakten der Einheit (JSON):\n' + JSON.stringify(factsJson) }
     ];
   }
@@ -632,10 +637,15 @@ var AgentsCore = (function () {
   };
   var TASK_ASSESS = 'AG-12';
 
+  // P4-3 (review follow-up): AG-11/AG-12 are billable prompts too - texts hoisted + promptId at the call site, so the Prompts tab documents every LlmUsage row
+  var PROMPT_ASSESS_ID = 'ag12_session_assess';
+  var PROMPT_ASSESS_VERSION = 1;
+  var PROMPT_SYSTEM_ASSESS = 'Du bist der Coach-Assessor des Trainingscoach. Der Nutzer hat mitten in einer Trainingseinheit etwas geändert (Übung getauscht/hinzugefügt, Satz entfernt/hinzugefügt). Bewerte KURZ, ob das sinnvoll ist, und nenne die wichtigste Konsequenz. Antworte nur mit JSON nach Schema: verdict ok|hint|warn, consequence_de max 140 Zeichen, deutsch, konservativ formuliert ("kann" statt "wird"). Keine medizinische Beratung.';
+
   /** @param {any} input {sessionId, diff, weekNote} @returns {{role:string, content:string}[]} */
   function buildAssessMessages(input) {
     return [
-      { role: 'system', content: 'Du bist der Coach-Assessor des Trainingscoach. Der Nutzer hat mitten in einer Trainingseinheit etwas geändert (Übung getauscht/hinzugefügt, Satz entfernt/hinzugefügt). Bewerte KURZ, ob das sinnvoll ist, und nenne die wichtigste Konsequenz. Antworte nur mit JSON nach Schema: verdict ok|hint|warn, consequence_de max 140 Zeichen, deutsch, konservativ formuliert ("kann" statt "wird"). Keine medizinische Beratung.' },
+      { role: 'system', content: PROMPT_SYSTEM_ASSESS },
       { role: 'user', content: 'Änderung (JSON):\n' + JSON.stringify({ sessionId: input.sessionId, diff: input.diff, weekNote: input.weekNote || '' }) }
     ];
   }
@@ -664,7 +674,7 @@ var AgentsCore = (function () {
     var llmOk = false;
     try {
       var call = env.llmCall({
-        task: TASK_ASSESS, messages: buildAssessMessages({ sessionId: sessionId, diff: diff, weekNote: String(params.weekNote || '') }),
+        task: TASK_ASSESS, messages: buildAssessMessages({ sessionId: sessionId, diff: diff, weekNote: String(params.weekNote || '') }), promptId: PROMPT_ASSESS_ID, promptVersion: PROMPT_ASSESS_VERSION, /* P4-3: bill the seeded id */
         schema: { name: 'session_assess', schema: ASSESS_SCHEMA }, jobId: String(job.Job_ID), opId: String(job.Op_ID), sync: false, maxTotalMs: 20000
       });
       if (call && call.ok && call.parsed) {
@@ -704,7 +714,7 @@ var AgentsCore = (function () {
       return { ok: true, resultRef: row.Proposal_ID, proposalId: row.Proposal_ID, findings: 0, llm: false };
     }
     var call = env.llmCall({
-      task: TASK_POST_REVIEW, messages: buildPostReviewMessages(facts.factsJson),
+      task: TASK_POST_REVIEW, messages: buildPostReviewMessages(facts.factsJson), promptId: PROMPT_POST_REVIEW_ID, promptVersion: PROMPT_POST_REVIEW_VERSION, /* P4-3: bill the seeded id */
       schema: { name: 'post_review', schema: POST_REVIEW_SCHEMA }, jobId: String(job.Job_ID), opId: String(job.Op_ID), sync: false, maxTotalMs: 45000
     });
     if (!call || !call.ok) return fail('LLM_FAIL', 'Review-Call fehlgeschlagen: ' + String(call && call.code || 'ERROR'));
@@ -903,7 +913,7 @@ var AgentsCore = (function () {
   return {
     TASK_DAILY: TASK_DAILY, PROMPT_ID: PROMPT_ID, PROMPT_VERSION: PROMPT_VERSION, PROMPT_SYSTEM_DAILY: PROMPT_SYSTEM_DAILY, SCHEMA_V: SCHEMA_V, DAILY_SCHEMA: DAILY_SCHEMA, HORIZON_SCHEMA: HORIZON_SCHEMA, MAX_REPAIRS: MAX_REPAIRS, PERMANENT: PERMANENT, JOB_DEADLINE_MS: JOB_DEADLINE_MS, deadlineCall: deadlineCall,
     buildExerciseMap: buildExerciseMap, assembleDailyInput: assembleDailyInput, buildDailyMessages: buildDailyMessages, toDraft: toDraft, validateDraft: validateDraft, labelDe: labelDe,
-    parseGate: parseGate, POST_REVIEW_SCHEMA: POST_REVIEW_SCHEMA, buildPostReviewMessages: buildPostReviewMessages, executePostReview: executePostReview, executeSessionAssess: executeSessionAssess, ASSESS_SCHEMA: ASSESS_SCHEMA, fallbackAssess: fallbackAssess, gateBlocked: gateBlocked, runDailyPlan: runDailyPlan, runPlanner: runPlanner, assembleHorizonInput: assembleHorizonInput, buildHorizonMessages: buildHorizonMessages, validateHorizon: validateHorizon, proposalIdFor: proposalIdFor, proposalRow: proposalRow, aliasProposalsFromWarnings: aliasProposalsFromWarnings, recommendationProposals: recommendationProposals, executeJob: executeJob, tick: tick
+    parseGate: parseGate, POST_REVIEW_SCHEMA: POST_REVIEW_SCHEMA, PROMPT_SYSTEM_POST_REVIEW: PROMPT_SYSTEM_POST_REVIEW, PROMPT_SYSTEM_ASSESS: PROMPT_SYSTEM_ASSESS, buildPostReviewMessages: buildPostReviewMessages, executePostReview: executePostReview, executeSessionAssess: executeSessionAssess, ASSESS_SCHEMA: ASSESS_SCHEMA, fallbackAssess: fallbackAssess, gateBlocked: gateBlocked, runDailyPlan: runDailyPlan, runPlanner: runPlanner, assembleHorizonInput: assembleHorizonInput, buildHorizonMessages: buildHorizonMessages, validateHorizon: validateHorizon, proposalIdFor: proposalIdFor, proposalRow: proposalRow, aliasProposalsFromWarnings: aliasProposalsFromWarnings, recommendationProposals: recommendationProposals, executeJob: executeJob, tick: tick
   };
 })();
 

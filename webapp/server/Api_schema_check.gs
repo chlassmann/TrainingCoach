@@ -72,11 +72,11 @@ function ApiSchemaCheck_run_(ss) {
     // P4: self-healing backlog — an open schema_* row whose finding no longer reproduces (enum extended, row cleaned,
     // tab dropped) is resolved in the same locked step. Capped runs resolve nothing: a missing key could be the cap.
     var resolved = 0;
-    if (!res.capped) {
+    if (!res.capped && !truncated.length) { /* review follow-up: a truncated read window hides findings just like the cap */
       var stale = SchemaCheckCore.planResolutions(res.findings, openRows, 'Re-Check bestanden (P4): Befund reproduziert sich nicht mehr');
       if (stale.length) {
         var updates = stale.map(function (r) {
-          return { tab: 'DataQuality', keyCol: 'DQ_ID', key: r.DQ_ID, values: { Status: 'resolved', Handling: r.Handling } };
+          return { tab: 'DataQuality', keyCol: 'DQ_ID', key: r.DQ_ID, all: true, values: { Status: 'resolved', Handling: r.Handling } }; /* review follow-up: resolve every duplicate DQ_ID, not just the last */
         });
         Api_applyUpdates_(ss, updates, { DataQuality: header });
         resolved = updates.length;

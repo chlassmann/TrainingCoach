@@ -132,8 +132,13 @@ function ApiRetention_opsDays_(ss) {
  */
 function ApiRetention_chatLogDays_(ss) {
   var m = ApiConfig_read_(ss);
-  if (String(ApiConfig_str_(m, 'chatlog_retention_days')).trim() === '') return 0;
-  var n = ApiConfig_num_(m, 'chatlog_retention_days', RetentionCore.CHATLOG_RETENTION_DAYS);
+  var raw = String(ApiConfig_str_(m, 'chatlog_retention_days')).trim();
+  if (raw === '') return 0;
+  var n = Number(raw);
+  if (!isFinite(n) || n <= 0) { /* review follow-up: 0 or a non-numeric value means OFF (never silently delete history), not a clamp to 7 */
+    Api_log_('WARN', 'chatlog_retention', 'Config chatlog_retention_days=' + raw + ' ist keine positive Zahl - ChatLog-Retention ist INAKTIV, nichts wird geloescht.', {});
+    return 0;
+  }
   var clamped = Math.max(7, Math.min(365, n));
   if (clamped !== n) Api_log_('WARN', 'chatlog_retention', 'Config chatlog_retention_days=' + n + ' ausserhalb 7..365, geklemmt auf ' + clamped, {});
   return clamped;

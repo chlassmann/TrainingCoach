@@ -90,6 +90,17 @@ Size: M. **Gate:** exactly one Config parse implementation remains (grep-verifia
 
 **Gate:** schema check (`Api_schema_check`) runs clean on a copy of the live sheet; tabs.json == live tabs (± intentional UI tabs Start/Wochenstatus, which should then be documented in tabs.json as `kind: ui`).
 
+**Status 2026-12-23 (P4 umgesetzt, Commits 53aa3f0..3d49fe4):**
+- **P4-1/P4-2/P4-5 ✓** — Profile/WeekOverride/PlanHorizon aus `tabs.json` entfernt (IDs TAB-02/09/10 bleiben dauerhaft reserviert, die Nummerierung ist bewusst nicht mehr lückenlos); Start/Wochenstatus/LLM-Modelle als kind U/V dokumentiert (TAB-37/38/39, kein orphan-Befund mehr); Menü „Entfernte Tabs löschen (P4 — zuerst Backup!)" tilgt die drei Tabs + die Waise Anchors aus dem Live-Sheet (ausstehende Nutzer-Aktion).
+- **P4-3 ✓** — PromptCore (`server/prompt_core.js`) ist das eine Register aller 9 Prompt-Varianten mit byte-identischen Texten (die Module exportieren ihre gehoisteten Konstanten); Menü „Prompts: aus Code befüllen" seedet/updatet den Prompts-Tab.
+- **P4-4 → Phase 5 verschoben** — die fehlenden ModelRouting-Zeilen (AG-06-embed, Fallbacks AG-01/02/04/05) brauchen Live-Preise aus dem ModelCatalog; Zeilen mit geratenen Preisen wären genau die „manually typed price silently wrong"-Falle. Mit P5-2 (api_modelMeta) und P5-5 zusammen bauen.
+- **P4-6 ✓** — der Learning-Gate liest nur noch Cycle.Gate_State; SafetyEvents ist manuelles Log (Kontext-Konsumer bleibt).
+- **P4-7/8/9 ✓** — BodyMetrics-Drift in 02-data-model korrigiert (Doku folgt der reduzierten Schema-Wahrheit); ExerciseAlias.Source +catalog_review, EquipmentCatalog.Unilateral +true/false (Schema folgt den echten Seed-Daten, kein Code liest die Spalte); Sets.Import_Flag-Doppelsemantik dokumentiert.
+- **P4-10 ✓** — Menü „Wartung (P4)": Jobs-Leichen (Status+Type leer) löschen, Config Updated_At/Rev nachziehen, historische ChangeLog-Backlog erledigen + Rest-Gruppen reporten; ZUSÄTZLICH heilt der Schema-Check seinen eigenen Backlog: nicht mehr reproduzierende schema_*-Befunde werden bei einem UNCAPPED Lauf automatisch auf resolved gesetzt (löst die 59 veralteten Movement_Pattern- und 10 catalog_review-Zeilen beim nächsten Check).
+- **P4-11 ✓** — die abgelaufene PlanHorizon-Zeile fällt mit dem Tab; HorizonTargets bleibt als leerer Prior (Nutzer-Entscheid 5).
+- **P4-12 ✓** — ChatLog in der Zeilen-Retention, Config-Schlüssel `chatlog_retention_days` (Seed-Default 90), striktes Opt-in: ohne geseedeten Schlüssel wird keine ChatLog-Zeile gelöscht.
+- **Offene Nutzer-Aktionen am Live-Sheet** (nach Deploy): ① Menü „Config-Defaults ergänzen", ② „Config: Zeilen ohne Key aufräumen", ③ „Entfernte Tabs löschen (zuerst Backup!)", ④ „Prompts: aus Code befüllen", ⑤ „Wartung", ⑥ „Schema-Check" (löst die veralteten Befunde). Danach sollte der Check auf dem Live-Sheet bis auf die echten Datenlücken (Sets/ExerciseAlias/RuleParams/PlanSessions-Einzelzeilen, siehe Wartungs-Report) sauber sein.
+
 ---
 
 ## Phase 5 — LLM model catalog + routing prefill (new capability, design §5b of supplement)
