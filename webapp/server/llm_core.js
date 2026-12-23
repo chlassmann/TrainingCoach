@@ -13,6 +13,7 @@ var LlmCore = (function () {
   var FALLBACK_MIN_LEFT_MS = 2000; // fallback only if >= 2 s remain (sync path)
   var JOB_TOTAL_MS = 200000;  // job calls: < 4 min per step (05 3.5), well inside the 6 min execution limit
   var MAX_TRIES = 3;          // per route row: first try + 2 retries (1 s, 2 s backoff; the 4 s step is never reached with 3 tries)
+  var DEFAULT_TIMEOUT_S = 50; // P1-2: blank/0/non-numeric Timeout_s in a ModelRouting row used to become a silent 1 s timeout (Number('') = 0); now the Config key llm_timeout_default_s (cfg.timeoutDefaultS) or this fallback applies
   var BACKOFF_MS = [1000, 2000, 4000];
 
   // ---------- JSON schema subset (Apps Script has no npm): type, required, properties, enum, items, additionalProperties ----------
@@ -162,9 +163,9 @@ var LlmCore = (function () {
   /**
    * @typedef {{task:string, messages:any[], tools?:any[], schema?:{name:string, schema:any}, jobId?:string, opId?:string, promptId?:string, promptVersion?:number, sync?:boolean, maxTotalMs?:number, skipPrimary?:boolean}} CallReq
    * @param {{fetch:Function, now:()=>number, sleep:(ms:number)=>void, random:()=>number, onResponse?:Function}} deps
-   * @param {{baseUrl:string, key:string, providers?:Record<string,{baseUrl:string, key:string}>, usdEur?:number, routing:any[], budgetEur:number, spendEur:number, warnPct:number}} cfg
+   * @param {{baseUrl:string, key:string, providers?:Record<string,{baseUrl:string, key:string}>, usdEur?:number, timeoutDefaultS?:number, routing:any[], budgetEur:number, spendEur:number, warnPct:number}} cfg
    * @param {CallReq} req
-   * @returns {{result:any, usageRows:any[]}}
+   * @returns {{result:any, usageRows:any[], warnings?:string[]}}
    */
   function call(deps, cfg, req) {
     /** @type {any[]} */
@@ -191,6 +192,17 @@ var LlmCore = (function () {
     var t0 = deps.now();
     var totalMs = req.maxTotalMs || (req.sync ? SYNC_TOTAL_MS : JOB_TOTAL_MS);
     var left = function () { return totalMs ? totalMs - (deps.now() - t0) : Infinity; };
+    /** @type {string[]} */
+    var warnings = []; /* P1-2: observability for defaulted route timeouts, logged by the adapter (Api_llm.gs) */
+    var timeoutOf = function (/** @type {any} */ route) {
+      var cell = route.Timeout_s;
+      /* a German-locale price/timeout cell can silently become a Date (epoch ms: finite, huge) — treat as blank */
+      var raw = (cell instanceof Date) ? NaN : Number(cell);
+      if (isFinite(raw) && raw > 0) return raw; /* blank cell / 0 / text / Date -> default below */
+      var s = isFinite(Number(cfg.timeoutDefaultS)) && Number(cfg.timeoutDefaultS) > 0 ? Number(cfg.timeoutDefaultS) : DEFAULT_TIMEOUT_S;
+      warnings.push('timeout_defaulted:' + req.task + ':' + String(route.Alias) + '->' + s + 's');
+      return s;
+    };
     /** @type {{code:string, status?:number, reason?:string}} */
     var lastErr = { code: 'ERROR' };
 
@@ -223,7 +235,7 @@ var LlmCore = (function () {
             if (!valid) { record(a, route, 'schema_fail', false, isFb(ri), repairUsed); lastErr = { code: 'SCHEMA_FAIL' }; break; } // -> fallback model
           }
           record(a, route, 'ok', req.schema ? true : undefined, isFb(ri), repairUsed);
-          return { result: { ok: true, content: a.content, parsed: parsed, toolCalls: a.toolCalls, usage: a.usage, costEur: a.cost.costEur, modelUsed: a.model || route.Alias, fallbackUsed: isFb(ri), latencyMs: deps.now() - t0, repairUsed: repairUsed }, usageRows: usageRows };
+          return { result: { ok: true, content: a.content, parsed: parsed, toolCalls: a.toolCalls, usage: a.usage, costEur: a.cost.costEur, modelUsed: a.model || route.Alias, fallbackUsed: isFb(ri), latencyMs: deps.now() - t0, repairUsed: repairUsed }, usageRows: usageRows, warnings: warnings };
         }
         // failure kinds: retry inside the budget for rate_limit/server/timeout/network, never for rejected
         record(a, route, kind === 'timeout' ? 'timeout' : 'error', undefined, isFb(ri), repairUsed);
@@ -236,11 +248,11 @@ var LlmCore = (function () {
         deps.sleep(wait);
       }
     }
-    return { result: { ok: false, code: lastErr.code, status: lastErr.status, reason: lastErr.reason, latencyMs: deps.now() - t0 }, usageRows: usageRows };
+    return { result: { ok: false, code: lastErr.code, status: lastErr.status, reason: lastErr.reason, latencyMs: deps.now() - t0 }, usageRows: usageRows, warnings: warnings };
 
     /** One HTTP attempt. @param {any} route @param {any[]} messages */
     function attempt(route, messages) {
-      var timeoutS = Math.max(1, Math.min(Number(route.Timeout_s), Math.floor(left() / 1000))); // never longer than the time left in the total budget
+      var timeoutS = Math.max(1, Math.min(timeoutOf(route), Math.floor(left() / 1000))); // never longer than the time left in the total budget
       var prov = providerOf(route);
       var direct = prov && cfg.providers ? cfg.providers[prov] : null; // direct provider (Gemini, NATIVE generateContent: the OpenAI-compatible path answered 404 for the user's key)
       var rq = direct ? geminiRequest(direct, route, messages) : proxyRequest(route, messages, timeoutS);

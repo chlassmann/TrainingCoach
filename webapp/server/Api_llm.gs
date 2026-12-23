@@ -105,6 +105,7 @@ function ApiLlm_call_(req) {
   var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), month, ApiLlm_monthOf_(ss));
   var out = ApiLlm_run_(cfg, routing, spend, req);
   try { ApiLlm_writeUsage_(ss, out.usageRows); } catch (e) { Api_log_('ERROR', 'llm_usage_write', 'usage rows not written: ' + String(e).slice(0, 120), { task: req.task, rows: out.usageRows.length }); } // the call is already billed: never throw it away
+  if (out.warnings && out.warnings.length) Api_log_('WARN', 'llm_timeout_default', out.warnings.join(' | ').slice(0, 300), { task: req.task }); /* P1-2: a blank route Timeout_s was defaulted — fix the ModelRouting cell or set llm_timeout_default_s */
   var rejected = out.usageRows.filter(function (u) { return u.Cost_Source === 'price_table_header_rejected'; }).length;
   if (rejected) Api_log_('WARN', 'llm_cost_header', 'proxy cost header rejected, token estimate used', { task: req.task, rows: rejected }); // metadata only
   if (!out.result.ok && out.result.code !== 'NO_ROUTE') Api_log_('WARN', 'llm_' + req.task, 'call failed ' + out.result.code, { task: req.task, rows: out.usageRows.length, status: out.result.status, reason: out.result.reason }); // metadata only
@@ -166,7 +167,13 @@ function ApiLlm_config_(ss) {
     return n;
   };
   var optNum = function (k) { return Api_configNum_(m[k], undefined); };
-  return { budgetEur: reqNum('llm_budget_eur'), warnPct: reqNum('llm_warn_pct'), usdEur: optNum('usd_eur'), debug: Api_isTrue_(m.llm_debug) };
+  /* P1-2: optional override for blank ModelRouting Timeout_s cells; without it LlmCore falls back to 50 s (was: silent 1 s) */
+  var timeoutDefaultS = optNum('llm_timeout_default_s');
+  if (!(isFinite(timeoutDefaultS) && timeoutDefaultS > 0)) {
+    Api_log_('WARN', 'llm_config', 'Config-Key llm_timeout_default_s fehlt oder ist keine positive Zahl — Timeout-Default 50 s wird benutzt. Bitte in den Config-Einstellungen ergänzen.', {});
+    timeoutDefaultS = undefined;
+  }
+  return { budgetEur: reqNum('llm_budget_eur'), warnPct: reqNum('llm_warn_pct'), usdEur: optNum('usd_eur'), timeoutDefaultS: timeoutDefaultS, debug: Api_isTrue_(m.llm_debug) };
 }
 
 function ApiLlm_usageRows_(ss) {

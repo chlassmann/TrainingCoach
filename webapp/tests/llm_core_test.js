@@ -202,6 +202,47 @@ test('sync budget: 6 s timeout sent to the proxy; fallback skipped when < 2 s of
   assert.strictEqual(r.usageRows[0].Status, 'timeout');
 });
 
+test('P1-2: blank, 0 or non-numeric Timeout_s no longer means a silent 1 s timeout — cfg.timeoutDefaultS (else 50) applies and is surfaced as a warning', () => {
+  const mk = (/** @type {any} */ timeoutCell, /** @type {number=} */ cfgDefault = undefined) => {
+    const h = harness([ok('antwort')]);
+    h.cfg.routing = [{ Task_Key: 'AG-01', Order: 1, Alias: 'm', Model: 'm', Timeout_s: timeoutCell, Active: true }];
+    if (cfgDefault !== undefined) h.cfg.timeoutDefaultS = cfgDefault;
+    return h;
+  };
+  const h45 = mk('', 45);
+  const r = LlmCore.call(h45.deps, h45.cfg, Object.assign({}, REQ, { maxTotalMs: 60000 }));
+  assert.strictEqual(r.result.ok, true);
+  assert.strictEqual(h45.fetches[0].f.timeoutS, 45, 'cfg.timeoutDefaultS wins over the code fallback');
+  assert.ok(r.warnings && r.warnings.some((/** @type {string} */ w) => w.indexOf('timeout_defaulted') === 0), 'defaulting is surfaced in warnings: ' + JSON.stringify(r.warnings));
+  const h50 = mk('');
+  LlmCore.call(h50.deps, h50.cfg, Object.assign({}, REQ, { maxTotalMs: 60000 }));
+  assert.strictEqual(h50.fetches[0].f.timeoutS, 50, 'no cfg default -> 50 s, not the old 1 s');
+  const h0 = mk(0, 30);
+  LlmCore.call(h0.deps, h0.cfg, Object.assign({}, REQ, { maxTotalMs: 60000 }));
+  assert.strictEqual(h0.fetches[0].f.timeoutS, 30, 'Timeout_s 0 is treated as blank');
+  const hTxt = mk('bald', undefined);
+  LlmCore.call(hTxt.deps, hTxt.cfg, Object.assign({}, REQ, { maxTotalMs: 60000 }));
+  assert.strictEqual(hTxt.fetches[0].f.timeoutS, 50, 'a text cell (German-locale date trap) is treated as blank');
+  const hNeg = mk(-5, 30);
+  LlmCore.call(hNeg.deps, hNeg.cfg, Object.assign({}, REQ, { maxTotalMs: 60000 }));
+  assert.strictEqual(hNeg.fetches[0].f.timeoutS, 30, 'a negative Timeout_s is treated as blank');
+  const hDate = mk(new Date('2026-01-31T23:00:00Z'), undefined);
+  const rDate = LlmCore.call(hDate.deps, hDate.cfg, Object.assign({}, REQ, { maxTotalMs: 60000 }));
+  assert.strictEqual(hDate.fetches[0].f.timeoutS, 50, 'a Date cell (locale trap) is treated as blank, not as epoch ms');
+  assert.ok(rDate.warnings && rDate.warnings.some((/** @type {string} */ w) => w.indexOf('timeout_defaulted') === 0));
+  const hValid = mk(6, undefined);
+  const rValid = LlmCore.call(hValid.deps, hValid.cfg, Object.assign({}, REQ, { maxTotalMs: 60000 }));
+  assert.ok(rValid.warnings && rValid.warnings.length === 0, 'all timeouts valid -> no warnings');
+  const hFail = harness([{ status: 500, body: 'x' }, { status: 500, body: 'x' }, { status: 500, body: 'x' }, { status: 500, body: 'x' }]);
+  hFail.cfg.routing = [{ Task_Key: 'AG-01', Order: 1, Alias: 'm', Model: 'm', Timeout_s: '', Active: true }];
+  const rFail = LlmCore.call(hFail.deps, hFail.cfg, Object.assign({}, REQ, { maxTotalMs: 60000 }));
+  assert.strictEqual(rFail.result.ok, false);
+  assert.ok(Array.isArray(rFail.warnings) && rFail.warnings.filter((/** @type {string} */ w) => w.indexOf('timeout_defaulted') === 0).length === 3, 'the failure-path return carries the timeout warning (one per attempt)');
+  const hOk = mk(6, 45);
+  LlmCore.call(hOk.deps, hOk.cfg, REQ);
+  assert.strictEqual(hOk.fetches[0].f.timeoutS, 6, 'a valid route Timeout_s is untouched');
+});
+
 test('sync budget: fallback is used when >= 2 s remain after a fast timeout/server error', () => {
   const h = harness([{ status: 503, body: 'x' }, { status: 503, body: 'x' }, { status: 503, body: 'x' }, ok('fb')], { fetchMs: 100 });
   const r = LlmCore.call(h.deps, h.cfg, REQ);

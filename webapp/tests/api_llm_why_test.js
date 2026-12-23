@@ -213,6 +213,9 @@ test('ApiLlm_config_: Config ohne llm_budget_eur -> Error code CONFIG_MISSING (k
   assert.strictEqual(cfg.budgetEur, 30);
   assert.strictEqual(cfg.warnPct, 80);
   assert.strictEqual(cfg.usdEur, undefined);
+  assert.strictEqual(cfg.timeoutDefaultS, undefined, 'llm_timeout_default_s is optional (P1-2): absent -> LlmCore falls back to 50 s');
+  const h7 = harness({ config: [{ Key: 'llm_budget_eur', Value: '30' }, { Key: 'llm_warn_pct', Value: '80' }, { Key: 'llm_timeout_default_s', Value: '45' }] });
+  assert.strictEqual(h7.run('ApiLlm_config_(Api_ss_())').timeoutDefaultS, 45);
   assert.strictEqual(cfg.debug, false, 'raw response logging is opt-in');
   const h4 = harness({ config: [{ Key: 'llm_budget_eur', Value: '30' }, { Key: 'llm_warn_pct', Value: '80' }, { Key: 'llm_debug', Value: 'TRUE' }] });
   assert.strictEqual(h4.run('ApiLlm_config_(Api_ss_())').debug, true);
