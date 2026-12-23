@@ -8,6 +8,8 @@
 // Proposal row is written LAST, so an interrupted decide stays pending and can simply be repeated.
 var API_PROP_WINDOW_ROWS = 600;      // Preferences / HorizonTargets / ChangeLog tail windows (small tabs, never a full-sheet read)
 var API_PROP_CHANGELOG_ROWS = 400;
+// P2-4: the "full tab" reads are caps, not unbounded reads — LearningExperiments grows with every experiment rev and must not scale the decide path.
+var API_PROP_TAB_CAPS = { Exercises: 1000, ExerciseMuscle: 1000, LearningExperiments: 300, RuleParams: 500 };
 
 /** Deterministic id source: prefix + proposal id (sanitised) + running number. @param {string} proposalId */
 function ApiProp_idFactory_(proposalId) {
@@ -28,14 +30,14 @@ function ApiProp_rowKey_(tab, r) {
   return String(r.Rule_ID !== undefined ? r.Rule_ID : r.Change_ID);
 }
 
-/** Finds rows by key, rewrites changed rows in blocks and appends new rows as one batch per tab. Caller holds the lock. HorizonTargets and Exercises are always searched as the FULL tab (small, coach-maintained), never a tail window. */
+/** Finds rows by key, rewrites changed rows in blocks and appends new rows as one batch per tab. Caller holds the lock. HorizonTargets and Exercises are read as the complete (small, coach-maintained) tab, capped by API_PROP_TAB_CAPS (P2-4). */
 function ApiProp_upsertMany_(ss, writes, windowRows) {
   var byTab = Object.create(null);
   writes.forEach(function (w) { (byTab[w.tab] = byTab[w.tab] || []).push(w.row); });
   var result = { existing: 0, updated: 0, appended: 0 };
   Object.keys(byTab).forEach(function (tab) {
     var sh = Api_sheet_(ss, tab);
-    var t = ApiJobs_readTable_(sh, (tab === 'HorizonTargets' || tab === 'Exercises' || tab === 'ExerciseMuscle' || tab === 'LearningExperiments') ? Math.max(sh.getLastRow(), 1) : windowRows);
+    var t = ApiJobs_readTable_(sh, tab === 'HorizonTargets' ? Math.max(sh.getLastRow(), 1) : (API_PROP_TAB_CAPS[tab] || windowRows)); // FULL-OK: retro horizon deltas must update old rows in place, never re-append (api_proposals_test)
     var pending = Object.create(null), updates = Object.create(null);
     byTab[tab].forEach(function (row) {
       var key = ApiProp_rowKey_(tab, row);
@@ -80,12 +82,12 @@ function ApiProp_context_(ss, proposalId) {
   var shHz = ss.getSheetByName('HorizonTargets');
   return {
     preferences: opt('Preferences', API_PROP_WINDOW_ROWS),
-    // FULL tab read (small, coach-maintained), never a tail window: older rows outside a tail window would look "new" (duplicate append / refused delta / incomplete week sum)
-    horizonTargets: shHz ? ApiJobs_readTable_(shHz, Math.max(shHz.getLastRow(), 1)).rows : [],
-    // FULL tab read (small, coach-maintained), like horizonTargets: a candidate outside a tail window must still be found (D149)
-    exercises: (function () { var sh = ss.getSheetByName('Exercises'); return sh ? ApiJobs_readTable_(sh, Math.max(sh.getLastRow(), 1)).rows : []; })(),
+    // "Full" tab reads are capped (P2-4): small, coach-maintained tabs stay effectively complete; the cap only stops unbounded growth
+    horizonTargets: shHz ? ApiJobs_readTable_(shHz, Math.max(shHz.getLastRow(), 1)).rows : [], // FULL-OK: retro horizon deltas must update old rows in place, never re-append (api_proposals_test)
+    // full-tab semantics for candidates (D149), capped
+    exercises: (function () { var sh = ss.getSheetByName('Exercises'); return sh ? ApiJobs_readTable_(sh, API_PROP_TAB_CAPS.Exercises).rows : []; })(),
     aliases: opt('ExerciseAlias', API_PROP_WINDOW_ROWS),
-    ruleParams: shRp ? ApiJobs_readTable_(shRp, Math.max(shRp.getLastRow(), 1)).rows : [], // D184: full tab read (small, coach-maintained) so applyRuleParam finds the active row of any param
+    ruleParams: shRp ? ApiJobs_readTable_(shRp, API_PROP_TAB_CAPS.RuleParams).rows : [], // D184: applyRuleParam finds the active row of any param
     validMuscles: muscles, caps: caps,
     params: { session_cap: typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : undefined, week_max: typeof params['corridor.ok.max'] === 'number' ? params['corridor.ok.max'] : undefined },
     newId: ApiProp_idFactory_(proposalId)
@@ -152,7 +154,7 @@ function api_exerciseOptions() {
   return Api_guardCall_(function () {
     var ss = Api_ss_();
     var sh = ss.getSheetByName('Exercises');
-    var rows = sh ? ApiJobs_readTable_(sh, Math.max(sh.getLastRow(), 1)).rows : [];
+    var rows = sh ? ApiJobs_readTable_(sh, API_PROP_TAB_CAPS.Exercises).rows : [];
     var opts = rows.filter(function (/** @type {any} */ r) { return String(r.Mapping_Status || '') === 'mapped' && r.Exercise_ID; })
       .map(function (/** @type {any} */ r) { return { id: String(r.Exercise_ID), name: String(r.Name_DE || r.Name_Canonical || r.Exercise_ID) }; });
     opts.sort(function (a, b) { return a.name.localeCompare(b.name, 'de', { numeric: true }); });

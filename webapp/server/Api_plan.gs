@@ -117,7 +117,7 @@ function ApiPlan_buildInput_(ss, p) {
   var outRows = [];
   var shOut = ss.getSheetByName('OutlookDays');
   if (shOut) {
-    outRows = ApiJobs_readTable_(shOut, Math.max(shOut.getLastRow(), 1)).rows;
+    outRows = ApiJobs_readTable_(shOut, API_OUTLOOK_READ_ROWS).rows; // P2-4: bounded — only the row of p.date is picked
     outRows.forEach(function (r) {
       try { r.Date = Rules.isoDateCell(r.Date, fmt); } catch (e) { r.Date = ''; }
     });

@@ -229,7 +229,7 @@ function ApiJobs_loadRaw_(ss, p) {
   try {
     var shOut = ss.getSheetByName('OutlookDays');
     if (shOut) {
-      var outRows = ApiJobs_readTable_(shOut, Math.max(shOut.getLastRow(), 1)).rows;
+      var outRows = ApiJobs_readTable_(shOut, API_OUTLOOK_READ_ROWS).rows; // P2-4: bounded — only the row of p.date is picked
       outRows.forEach(function (row) {
         try {
           if (Rules.isoDateCell(row.Date, fmt) === p.date) {
@@ -277,7 +277,7 @@ function ApiJobs_loadInput_(ss, p, type) {
     var days = ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 14, Api_cycleSplit_(ss) || {}); // split only from Cycle.split_json in the sheet
     var shOut = ss.getSheetByName('OutlookDays');
     if (shOut) {
-      var outRows = ApiJobs_readTable_(shOut, Math.max(shOut.getLastRow(), 1)).rows;
+      var outRows = ApiJobs_readTable_(shOut, API_OUTLOOK_READ_ROWS).rows; // P2-4: bounded — the horizon covers 14 days
       var tz = ss.getSpreadsheetTimeZone();
       var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
       outRows.forEach(function (row) { try { row.Date = Rules.isoDateCell(row.Date, fmt); } catch (e) { row.Date = ''; } });
