@@ -145,10 +145,10 @@ test('api_modelMeta: gemini = limits only; the prices of a gemini model come fro
   assert.ok(/gemini/.test(d.source) && /openrouter/.test(d.source), d.source);
 });
 
-test('api_modelMeta prefill: 4 fields, max tokens = min(task default, limit), timeout = clamp(maxTokens/250, 15, 120); the cache never keeps a stale prefill', () => {
+test('api_modelMeta prefill: 4 fields, max tokens = min(task default, limit), timeout = clamp(maxTokens/50, 30, 120); the cache never keeps a stale prefill', () => {
   const h = harness(EUR);
   const p = h.run('api_modelMeta("litellm", "gpt-6.2-sol", 2000)').data.prefill;
-  assert.deepStrictEqual(p, { priceIn: 0.63, priceOut: 5.4, maxTokens: 2000, timeoutS: 15 });
+  assert.deepStrictEqual(p, { priceIn: 0.63, priceOut: 5.4, maxTokens: 2000, timeoutS: 40 });
   const big = h.run('api_modelMeta("litellm", "gpt-6.2-sol", 90000)').data;
   assert.strictEqual(big.cached, true);
   assert.strictEqual(big.prefill.maxTokens, 64000, 'capped at the model limit');
@@ -325,6 +325,60 @@ test('monthly trigger: install is idempotent (one trigger, day 1), remove clears
   assert.strictEqual(h.sheets.Jobs.data.length - 1, 1, 'idempotent by opId');
   assert.strictEqual(h.run('catalogSyncRemoveTrigger()'), 1);
   assert.strictEqual(h.triggers.length, 0);
+});
+
+// ---- error-only sheet log (24.12.2026, partial reversal of D203) ----
+const appLogRows = (/** @type {any} */ h) => h.sheets.AppLog.data.slice(1);
+
+test('ApiCore.errorLogRows: dedups identical fn+message, caps the rows, adds one summary row, guards formula characters', () => {
+  const hdr = headerOf('AppLog');
+  const mk = (/** @type {number} */ i, /** @type {string} */ msg = '') => ({ logId: 'L' + i, ts: '2026-12-24T10:00:00.000Z', level: 'error', origin: 'server', fn: 'f' + i, message: msg || 'boom ' + i, context: { a: i }, appVersion: 'b', schemaV: 1 });
+  const same = [mk(1, '=cmd'), mk(1, '=cmd'), mk(1, '=cmd')];
+  const r = ApiCore.errorLogRows(same, hdr);
+  assert.strictEqual(r.length, 1);
+  assert.strictEqual(r[0][hdr.indexOf('Message')], "'=cmd (x3)", 'collapsed with a count, formula-guarded');
+  assert.strictEqual(r[0][hdr.indexOf('Level')], 'error');
+  assert.strictEqual(r[0][hdr.indexOf('Context_Json')], '{"a":1}');
+  const many = Array.from({ length: 30 }, (_, i) => mk(i));
+  const capped = ApiCore.errorLogRows(many, hdr);
+  assert.strictEqual(capped.length, ApiCore.ERRLOG_MAX_ROWS + 1, 'cap + one summary row');
+  assert.ok(/10 weitere/.test(String(capped[capped.length - 1][hdr.indexOf('Message')])));
+  assert.deepStrictEqual(ApiCore.errorLogRows([], hdr), []);
+});
+
+test('error-only sheet log: an ERROR (not info/warn) is written to AppLog once at the end of the call; the row has the AppLog columns', () => {
+  const h = harness(EUR);
+  h.run("Api_log_('INFO', 'x', 'just info', {}); Api_log_('WARN', 'x', 'just warn', {});");
+  h.run('Api_flushErrorLog_()');
+  assert.strictEqual(appLogRows(h).length, 0, 'info/warn stay in Cloud Logging only (D203)');
+  h.run("Api_guard_(function () { throw new Error('kaputt'); }, 'api_boom')");
+  const rows = appLogRows(h);
+  assert.strictEqual(rows.length, 1, JSON.stringify(rows));
+  const hdr = h.sheets.AppLog.data[0];
+  assert.strictEqual(rows[0][hdr.indexOf('Level')], 'error');
+  assert.strictEqual(rows[0][hdr.indexOf('Fn')], 'api_boom');
+  assert.ok(/kaputt/.test(rows[0][hdr.indexOf('Message')]));
+  assert.strictEqual(h.lockState.held, false, 'lock released');
+  h.run('Api_flushErrorLog_()');
+  assert.strictEqual(appLogRows(h).length, 1, 'the buffer is emptied by a flush: no duplicate on a second flush');
+});
+
+test('error-only sheet log: lock busy or missing AppLog tab never throws and never loses the Cloud Logging entry', () => {
+  const h = harness(EUR);
+  h.lockState.held = true; /* another run holds the lock; our context does not hold it either (hasLock mirrors held, so simulate "other holder") */
+  h.run("globalThis.__hl = LockService.getScriptLock; LockService.getScriptLock = function () { var l = __hl(); return { hasLock: function () { return false; }, tryLock: function () { return false; }, releaseLock: function () {} }; };");
+  h.run("Api_log_('ERROR', 'x', 'busy case', {}); Api_flushErrorLog_();");
+  assert.strictEqual(appLogRows(h).length, 0, 'skipped quietly');
+  assert.ok(h.logEntries.some((/** @type {any} */ e) => e && e.level === 'error' && e.message === 'busy case'), 'Cloud Logging has it');
+  const h2 = harness(EUR);
+  delete h2.sheets.AppLog;
+  h2.run("Api_log_('ERROR', 'x', 'no tab', {}); Api_flushErrorLog_();");
+  assert.strictEqual(h2.logEntries.some((/** @type {any} */ e) => e && e.level === 'error' && e.message === 'no tab'), true, 'missing tab: no throw, Cloud Logging still has it');
+  const h3 = harness(EUR);
+  h3.lockState.held = true; /* caller already holds the script lock: flush appends without tryLock and must not release it */
+  h3.run("Api_log_('ERROR', 'x', 'held case', {}); Api_flushErrorLog_();");
+  assert.strictEqual(appLogRows(h3).length, 1, 'caller holds the lock: appended');
+  assert.strictEqual(h3.lockState.held, true, 'a lock the caller holds is not released by the flush');
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

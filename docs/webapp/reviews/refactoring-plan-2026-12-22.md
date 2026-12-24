@@ -108,7 +108,7 @@ Size: M. **Gate:** exactly one Config parse implementation remains (grep-verifia
 1. **P5-1 (S)** Extend `LlmCore.parseModelList` to retain metadata (pricing, context, max completion) — currently discarded. Unit test with LiteLLM `/model/info` + OpenRouter `/v1/models` fixture payloads.
 2. **P5-2 (M)** New `api_modelMeta(provider, model)`: LiteLLM `/model/info` → OpenRouter fallback → Gemini limits-only. Cache 24 h. Returns normalized `{priceIn1M, priceOut1M, context, maxCompletion, source, fetchedAt}` (USD→EUR via `usd_eur`).
 3. **P5-tab** New `ModelCatalog` tab (in tabs.json): model, provider, context, max_completion, price_in/out, fetched_at. Monthly `catalog_sync` job upserts; replaces manual `LLM-Modelle` (keep German tab as formatted view or delete).
-4. **P5-3 (S)** Routing editor prefill: on model pick, call `api_modelMeta`, prefill Price_In/Out, Max_Tokens (= min(task default, maxCompletion)), Timeout = clamp(maxTokens/250, 15, 120) — all editable, annotated "live @ date".
+4. **P5-3 (S)** Routing editor prefill: on model pick, call `api_modelMeta`, prefill Price_In/Out, Max_Tokens (= min(task default, maxCompletion)), Timeout = clamp(maxTokens/50, 30, 120) (changed 24.12.2026, D204; never lowers an existing value) — all editable, annotated "live @ date".
 5. **P5-4 (S)** Drift detector: on routing save + in `catalog_sync`, flag >20 % price deviation vs ModelRouting as DataQuality entry. Closes the silently-wrong-price trap (current live data is already 10× off on gemini-flash-lite).
 6. **P5-5 (S)** Fix existing price drift rows in ModelRouting (gpt-6.2-sol 0.7/6 → 2/10 etc.) once catalog exists.
 

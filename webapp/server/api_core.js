@@ -76,6 +76,41 @@ var ApiCore = (function () {
     return /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
   }
 
+  var ERRLOG_MAX_ROWS = 20; // per flush (one execution): a runaway loop cannot fill the sheet
+  /**
+   * AppLog rows for the error-only sheet log (24.12.2026, partial reversal of D203: info/warn stay in Cloud Logging, ERROR also lands in the sheet).
+   * Identical fn+message pairs collapse into one row ("(xN)"); at most `max` rows; entries beyond the cap (and `dropped`, counted by the buffer) become one summary row.
+   * Every cell goes through safeText (formula guard); Context_Json is a capped JSON string.
+   * @param {Array<{logId?:string, ts?:string, level?:string, origin?:string, fn?:string, message?:string, context?:any, appVersion?:any, schemaV?:any}>} entries
+   * @param {string[]} header AppLog header row @param {number=} dropped entries the buffer already discarded @param {number=} max
+   * @returns {any[][]} rows in header order
+   */
+  function errorLogRows(entries, header, dropped, max) {
+    var cap = max || ERRLOG_MAX_ROWS;
+    /** @type {Record<string, any>} */ var seen = {};
+    /** @type {any[]} */ var uniq = [];
+    (entries || []).forEach(function (e) {
+      var k = String(e.fn || '') + '|' + String(e.message || '');
+      if (seen[k]) { seen[k].n++; return; }
+      seen[k] = { e: e, n: 1 }; uniq.push(seen[k]);
+    });
+    var over = Math.max(0, uniq.length - cap) + (dropped || 0);
+    var keep = uniq.slice(0, cap);
+    /** @type {Array<Record<string, any>>} */ var objs = keep.map(function (u) {
+      var e = u.e;
+      /** @type {string} */ var ctx;
+      try { ctx = e.context === undefined ? '' : JSON.stringify(e.context); } catch { ctx = ''; }
+      return { Log_ID: e.logId, Ts: e.ts, Level: 'error', Origin: e.origin || 'server', Fn: e.fn, Message: String(e.message || '') + (u.n > 1 ? ' (x' + u.n + ')' : ''), Context_Json: ctx === '{}' ? '' : ctx, App_Version: e.appVersion, Schema_V: e.schemaV };
+    });
+    if (over > 0 && keep.length) {
+      var last = keep[keep.length - 1].e;
+      objs.push({ Log_ID: String(last.logId || '') + '_more', Ts: last.ts, Level: 'error', Origin: 'server', Fn: 'applog_cap', Message: over + ' weitere Fehlereinträge dieses Laufs nicht gespeichert (Cap ' + cap + '); Cloud Logging hat alle', Context_Json: '', App_Version: last.appVersion, Schema_V: last.schemaV });
+    }
+    return objs.map(function (o) {
+      return header.map(function (h) { var v = o[h]; return safeText(v === undefined || v === null ? '' : v, h === 'Context_Json' ? 5000 : 2000); });
+    });
+  }
+
   /** @returns {any} */
   function learningCore() { var g = /** @type {any} */ (globalThis); return g.LearningCore || require('./learning_core.js'); }
   /** @returns {any} */
@@ -582,7 +617,7 @@ var ApiCore = (function () {
     return m;
   }
 
-  return { trackDroppedKeys: trackDroppedKeys, sessionStartDates: sessionStartDates, finishedSessionIds: finishedSessionIds, bodyWeekStarts: bodyWeekStarts, ERR_MSG: ERR_MSG, MAX_OPS: MAX_OPS, TYPED_COLUMNS: TYPED_COLUMNS, textColumns: textColumns, OP_TYPES: OP_TYPES, IMPLEMENTED: IMPLEMENTED, SESSION_TYPES: SESSION_TYPES, envelope: envelope, safeText: safeText, deepLink: deepLink, validateOp: validateOp, planBatch: planBatch, naturalKey: naturalKey, skipKey: skipKey, toRow: toRow };
+  return { errorLogRows: errorLogRows, ERRLOG_MAX_ROWS: ERRLOG_MAX_ROWS, trackDroppedKeys: trackDroppedKeys, sessionStartDates: sessionStartDates, finishedSessionIds: finishedSessionIds, bodyWeekStarts: bodyWeekStarts, ERR_MSG: ERR_MSG, MAX_OPS: MAX_OPS, TYPED_COLUMNS: TYPED_COLUMNS, textColumns: textColumns, OP_TYPES: OP_TYPES, IMPLEMENTED: IMPLEMENTED, SESSION_TYPES: SESSION_TYPES, envelope: envelope, safeText: safeText, deepLink: deepLink, validateOp: validateOp, planBatch: planBatch, naturalKey: naturalKey, skipKey: skipKey, toRow: toRow };
 })();
 
 if (typeof module !== 'undefined') module.exports = ApiCore;

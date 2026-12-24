@@ -23,6 +23,7 @@ const SCAN = ['server', 'schema/migrateLive.js'];
   // custom-menu callbacks (menu items invoke them like triggers) + internal menu helpers
   'menuClearCache_': 'menu callback (custom menu)', 'Menu_ui_': 'internal menu helper', 'menuStart_': 'menu callback (custom menu)',
   'menuDashboard_': 'menu callback (custom menu)', 'menuSetTarget_': 'menu callback (custom menu)', 'menuCheckRow_': 'menu callback (custom menu)',
+  'Api_flushErrorLog_': 'internal: writes the buffered ERROR log entries to AppLog at the end of an execution (error-only sheet log, 24.12.2026)',
   'menuSchemaCheck_': 'menu callback (custom menu; WP7/M8 schema check)',
   'menuSeedConfigDefaults_': 'menu callback (custom menu; P3-2 seeds missing Config default rows)',
   'menuCleanConfigRows_': 'menu callback (custom menu; P3-3 deletes Config rows with an empty Key)',

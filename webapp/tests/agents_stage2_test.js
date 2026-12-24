@@ -110,6 +110,14 @@ test('repair: no fallback row (NO_ROUTE) or a gateway error after a first draft 
   assert.deepStrictEqual([none.ok, /** @type {any} */ (none).code], [false, 'TIMEOUT']);
 });
 
+test('a failed LLM call names the HTTP status and the short provider reason in the job message (not just REJECTED)', () => {
+  const rej = AgentsCore.runPlanner('daily', input(), { llmCall: () => ({ ok: false, code: 'REJECTED', status: 400, reason: 'Invalid model name' }), rules });
+  assert.strictEqual(/** @type {any} */ (rej).code, 'REJECTED');
+  assert.ok(/REJECTED \(HTTP 400: Invalid model name\)/.test(/** @type {any} */ (rej).msg), String(/** @type {any} */ (rej).msg));
+  const plain = AgentsCore.runPlanner('daily', input(), { llmCall: () => ({ ok: false, code: 'TIMEOUT' }), rules });
+  assert.strictEqual(/** @type {any} */ (plain).msg, 'LLM-Aufruf fehlgeschlagen: TIMEOUT', 'no status, no brackets');
+});
+
 test('repair: a crashed validatePlan is not repaired (no pointless LLM loop), it is a blocker warning', () => {
   const g = scripted([GOOD]);
   const r = AgentsCore.runPlanner('daily', input(), { llmCall: g, rules: { validatePlan: () => { throw new Error('boom'); }, estimateMinutes } });

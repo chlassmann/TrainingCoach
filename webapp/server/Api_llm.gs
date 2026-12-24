@@ -105,7 +105,7 @@ function ApiLlm_call_(req) {
   if (out.warnings && out.warnings.length) Api_log_('WARN', 'llm_timeout_default', out.warnings.join(' | ').slice(0, 300), { task: req.task }); /* P1-2: a blank route Timeout_s was defaulted — fix the ModelRouting cell or set llm_timeout_default_s */
   var rejected = out.usageRows.filter(function (u) { return u.Cost_Source === 'price_table_header_rejected'; }).length;
   if (rejected) Api_log_('WARN', 'llm_cost_header', 'proxy cost header rejected, token estimate used', { task: req.task, rows: rejected }); // metadata only
-  if (!out.result.ok && out.result.code !== 'NO_ROUTE') Api_log_('WARN', 'llm_' + req.task, 'call failed ' + out.result.code, { task: req.task, rows: out.usageRows.length, status: out.result.status, reason: out.result.reason }); // metadata only
+  if (!out.result.ok && out.result.code !== 'NO_ROUTE') Api_log_(out.result.code === 'BUDGET' || out.result.code === 'NOT_CONFIGURED' ? 'WARN' : 'ERROR', 'llm_' + req.task, 'call failed ' + out.result.code + (out.result.status ? ' (HTTP ' + out.result.status + (out.result.reason ? ': ' + out.result.reason : '') + ')' : ''), { task: req.task, rows: out.usageRows.length, status: out.result.status, reason: out.result.reason }); // metadata only
   return out.result;
 }
 

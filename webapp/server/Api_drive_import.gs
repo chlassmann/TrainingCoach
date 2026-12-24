@@ -194,6 +194,7 @@ function ApiDriveImport_runImpl_(daysBack) {
   } catch (e) {
     console.error('ApiDriveImport_run_: ' + String(e && e.stack ? e.stack : e));
     Api_log_('ERROR', 'driveImport', String(e).slice(0, 300), {});
+    Api_flushErrorLog_();
     return { files: 0, folders: 0, ops: 0, processed: 0, results: [], held: 0, skippedDecided: 0, skippedFolders: [], error: String(e).slice(0, 200) };
   }
 }

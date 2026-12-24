@@ -380,6 +380,14 @@ var AgentsCore = (function () {
   /** @param {any} v validate result @returns {any[]} the blocker issues a repair can address (a crashed validator cannot be repaired) */
   function repairable(v) { return v.issues.filter(function (/** @type {any} */ i) { return i.code !== 'validation_error'; }); }
 
+  /** ' (HTTP 400: reason)' for a failed gateway result that carries a status; '' otherwise. The reason is already capped by LlmCore. @param {any} res @returns {string} */
+  function failDetail(res) {
+    var st = res && Number(res.status);
+    if (!st) return '';
+    var why = res.reason ? String(res.reason).slice(0, 160) : '';
+    return ' (HTTP ' + st + (why ? ': ' + why : '') + ')';
+  }
+
   /**
    * Planner run with the repair loop (04 AG-02/AG-03): gate -> call -> validatePlan; on a HARD failure back to AG-02 up to MAX_REPAIRS times with the issues as
    * feedback, then ONE attempt on the fallback row(s) (req.skipPrimary), then the result stays a flagged PROPOSAL (never dropped, never silently fixed).
@@ -397,6 +405,7 @@ var AgentsCore = (function () {
     /** @type {any} */ var last = null;
     var usage = { calls: 0, repairs: 0, fallbackUsed: false, repairUsed: false, costEur: 0, modelUsed: '' };
     var stop = '';
+    var stopDetail = ''; // HTTP status + short provider reason of the last failed gateway call (REJECTED etc.), shown in Jobs.Error
     var now = deps.now || Date.now;
     var t0 = now();
     var budgetMs = deps.budgetMs || Infinity; // the per-job deadline is enforced by the llmCall wrapper in executeJob (TIME_BUDGET)
@@ -409,7 +418,7 @@ var AgentsCore = (function () {
       var res = deps.llmCall({ task: TASK_DAILY, messages: msgs, schema: { name: cfg.schemaName, schema: cfg.schema }, jobId: deps.jobId, opId: deps.opId, promptId: PROMPT_ID, promptVersion: PROMPT_VERSION, sync: deps.sync === true, maxTotalMs: deps.maxTotalMs || 90000, skipPrimary: toFallback });
       usage.calls++;
       if (res && typeof res.costEur === 'number') usage.costEur += res.costEur;
-      if (!res || !res.ok) { stop = String(res && res.code || 'ERROR'); break; }
+      if (!res || !res.ok) { stop = String(res && res.code || 'ERROR'); stopDetail = failDetail(res); break; }
       if (res.fallbackUsed) usage.fallbackUsed = true; // the gateway flag is authoritative (skipPrimary marks it itself)
       if (res.repairUsed) usage.repairUsed = true;
       usage.modelUsed = String(res.modelUsed || usage.modelUsed);
@@ -425,7 +434,7 @@ var AgentsCore = (function () {
         { role: 'user', content: 'Der Entwurf verletzt harte Regeln. Korrigiere genau diese Punkte und antworte erneut nur mit dem vollständigen JSON-Objekt:\n' + repairable(v).slice(0, 12).map(function (/** @type {any} */ i) { return '- ' + i.code + ': ' + i.msg; }).join('\n') }
       ]);
     }
-    if (!last) return { ok: false, code: stop || 'ERROR', msg: 'LLM-Aufruf fehlgeschlagen: ' + (stop || 'ERROR') };
+    if (!last) return { ok: false, code: stop || 'ERROR', msg: 'LLM-Aufruf fehlgeschlagen: ' + (stop || 'ERROR') + stopDetail };
     var unresolved = !last.v.passed;
     var budgetWarn = stop === 'TIME_BUDGET' ? [{ code: 'planner_time_budget', severity: 'blocker', msg: 'time budget reached before the draft passed', text_de: 'Zeitbudget erreicht: Entwurf erfüllt die Regeln noch nicht, bitte nicht übernehmen.' }] : [];
     var warnings = last.v.warnings.concat(budgetWarn);

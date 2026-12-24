@@ -1451,7 +1451,7 @@ var TcRunner = (function () {
     if (w.state === 'err' || !w.data) return head + '<div class="mu" style="color:var(--red)">' + esc(w.err || 'Keine Daten.') + '</div><div class="acts"><button data-act="weekreload">Erneut laden</button></div></div></div>';
     var proj = projGroups(st);
     var rows = (w.data.groups || []).map(function (/** @type {any} */ g) {
-      var p = proj[String(g.name || '').toLowerCase()] || 0;
+      var p = proj[String(g.group || g.name || '').toLowerCase()] || 0; // g.group = English muscle id (same key as ExerciseMuscle); g.name is the German display label
       var cur = Number(g.frac) || 0, after = cur + p;
       var scaleMax = Math.max(24, after + 2, g.cap != null ? g.cap + 2 : 0);
       var pct = function (/** @type {number} */ x) { return Math.min(100, Math.max(0, x / scaleMax * 100)).toFixed(1) + '%'; };

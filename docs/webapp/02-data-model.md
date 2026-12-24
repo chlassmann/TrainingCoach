@@ -42,7 +42,7 @@ No code in this round (D4). Language English; sheet column names are ASCII `Snak
 | TAB-23 | Prompts | S | Prompt_ID+Version | Prompt templates and output schemas |
 | TAB-24 | LlmUsage | E | Usage_ID | Tokens, cost, latency per call |
 | TAB-25 | OpsDedup | E | Op_ID | Processed client ops |
-| TAB-26 | AppLog | E | Log_ID | Historical entries only; new logs go to Cloud Logging |
+| TAB-26 | AppLog | E | Log_ID | Error-only sheet log (D204): ERROR entries, max 20 rows per execution, pruned by `applog_retention_days`; info/warn go to Cloud Logging (D203) |
 | TAB-27 | DataQuality | E | DQ_ID | Visible flags on rows |
 | TAB-28 | RuleParams | S | Param_ID+Scope | The only source of numeric rule parameters (corridor, caps, time limits, back-off %, increments), read by the rules module via bootstrap |
 | TAB-29 | ResearchQueries | S | Query_ID | Search questions of the monthly research job, per principle |

@@ -159,6 +159,7 @@ function ApiRetention_screensDays_(ss) {
 /** Time-trigger handler (daily). Never throws into the trigger log without a trace. */
 function screensRetentionTick() {
   try { ApiRetention_run_(false); } catch (e) { console.error('screensRetentionTick: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'screens_retention', String(e).slice(0, 200), {}); }
+  Api_flushErrorLog_();
 }
 
 // ---------- editor entries (the user runs them; read the execution log) ----------
@@ -267,6 +268,7 @@ function ApiRetention_logRun_(dryRun) {
 /** Time-trigger handler (daily). Never throws into the trigger log without a trace. */
 function logRetentionTick() {
   try { ApiRetention_logRun_(false); } catch (e) { console.error('logRetentionTick: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'log_retention', String(e).slice(0, 200), {}); }
+  Api_flushErrorLog_();
 }
 
 /** Installs the daily trigger (04:00-05:00 script time) once; idempotent. */

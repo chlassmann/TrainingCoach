@@ -143,6 +143,16 @@ var LlmCore = (function () {
     return 'rejected';
   }
 
+  /** Short reason for a 4xx: the provider's JSON error.message (LiteLLM, OpenAI and Gemini all use it), capped at 160 chars; a plain body is never quoted. @param {number} status @param {any} body @returns {string} */
+  function errorReason(status, body) {
+    var j = parseJson(String(body || ''));
+    var m = j && j.error && (typeof j.error === 'string' ? j.error : j.error.message);
+    var t = typeof m === 'string' ? m.replace(/\s+/g, ' ').trim() : '';
+    t = t.replace(/\bBearer\s+\S+/gi, 'Bearer [redacted]').replace(/\b(?:sk|AIza|key)[-_A-Za-z0-9]{8,}/g, '[redacted]').replace(/[A-Za-z0-9+/_=-]{24,}/g, '[redacted]'); // a provider message can echo an API key, key hash or request fragment: never copy those into Jobs.Error / AppLog
+    if (!t) return 'http ' + status;
+    return t.length > 160 ? t.slice(0, 157) + '...' : t;
+  }
+
   /** @param {Record<string,string>|undefined} headers @returns {Record<string,string>} lower-cased keys */
   function lowerHeaders(headers) {
     var o = /** @type {Record<string,string>} */ ({});
@@ -240,8 +250,7 @@ var LlmCore = (function () {
         }
         // failure kinds: retry inside the budget for rate_limit/server/timeout/network, never for rejected
         record(a, route, kind === 'timeout' ? 'timeout' : 'error', undefined, isFb(ri), repairUsed);
-        if (kind === 'rejected' && providerOf(route)) { lastErr = { code: 'REJECTED', status: a.status, reason: a.reason || 'http ' + a.status }; break; } // direct provider 4xx (bad schema, retired model, bad key): no retry, but the next row may still work
-        if (kind === 'rejected') return { result: { ok: false, code: 'REJECTED', status: a.status }, usageRows: usageRows }; // proxy 4xx other than 429: no retry, no fallback
+        if (kind === 'rejected') { lastErr = { code: 'REJECTED', status: a.status, reason: a.reason || 'http ' + a.status }; break; } // 4xx (proxy or direct: bad schema, unknown/retired model, bad key): no retry on this row, but the next row may still work
         lastErr = { code: kind === 'timeout' ? 'TIMEOUT' : kind === 'rate_limit' ? 'RATE_LIMIT' : 'ERROR' };
         if (tries >= cfgNum(cfg.maxTries, MAX_TRIES)) break;
         var wait = a.retryAfterMs !== undefined ? a.retryAfterMs : Math.round(BACKOFF_MS[tries - 1] * (0.5 + deps.random()));
@@ -282,6 +291,7 @@ var LlmCore = (function () {
         out.content = pr.content; out.toolCalls = pr.toolCalls; out.model = pr.model; out.usage = pr.usage;
         if (pr.blocked) { out.kind = 'rejected'; out.reason = 'blocked:' + (pr.finishReason || 'no candidate'); } // safety block / truncated / no candidate: deterministic, no repair, no retry; the next row may still work (billed tokens stay in the usage row)
       }
+      if (kind === 'rejected') out.reason = errorReason(r.status, r.body);
       out.cost = cost(headers, out.usage, route, cfg.usdEur);
       return out;
     }

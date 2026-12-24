@@ -429,11 +429,11 @@ test('P4-10 menuMaintenance: deletes Jobs husks, backfills Config, resolves the 
   assert.ok(String(cfg[4]).length > 0 && String(cfg[5]) === '1', 'Config row backfilled (Updated_At + Rev)');
   assert.strictEqual((/** @type {any[]} */ (h.data.Config.find((/** @type {any[]} */ r) => r[0] === 'nl_budget_ms')))[5], '2', 'complete rows untouched');
   const dq = (/** @type {string} */ id) => /** @type {any[]} */ (h.data.DataQuality.find((/** @type {any[]} */ r) => r[0] === id));
-  assert.strictEqual(dq('DQ-1')[8], 'resolved', 'historical ChangeLog row resolved');
-  assert.strictEqual(dq('DQ-2')[8], 'resolved', 'historical ChangeLog row resolved');
+  assert.strictEqual(dq('DQ-1')[8], 'ignored', 'historical ChangeLog row ignored (not resolved: the schema check would re-open a resolved one)');
+  assert.strictEqual(dq('DQ-2')[8], 'ignored', 'historical ChangeLog row ignored');
   assert.strictEqual(dq('DQ-4')[8], 'resolved', 'already-resolved row not touched twice (no update sent)');
   assert.strictEqual(dq('DQ-3')[8], 'open', 'the genuine Sets gap stays open for the user');
-  assert.ok(/2 ChangeLog-Befunde erledigt/.test(msg) && /Sets\/schema_empty_required\/Exercise_ID \(1\)/.test(msg), 'report names the remaining open groups: ' + msg);
+  assert.ok(/2 ChangeLog-Befunde auf ignoriert gesetzt/.test(msg) && /Sets\/schema_empty_required\/Exercise_ID \(1\)/.test(msg), 'report names the remaining open groups: ' + msg);
   assert.strictEqual(bumps, 1, 'dataVersion bumped once');
   const msg2 = vm.runInContext('menuMaintenance_()', h.ctx);
   assert.ok(/0 Job-Leichen/.test(msg2), 'second run: nothing to do');
