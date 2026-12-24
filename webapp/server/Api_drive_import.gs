@@ -222,6 +222,7 @@ function ApiDriveImport_runExclusive_(request) {
         if (current && String(current.owner || '') === owner) props.deleteProperty(API_DRIVE_IMPORT_RUN_FLAG);
       } finally { lock.releaseLock(); }
     }
+    Api_flushErrorLog_(); // error-only sheet log: ERROR entries of a successful run too (afterFinish, usage writes); runs after the lock is released, never throws
   }
 }
 

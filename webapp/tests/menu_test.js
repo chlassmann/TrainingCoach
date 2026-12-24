@@ -287,6 +287,18 @@ test('P18 wiring: menuCheckRow lists the marked row; header row, several rows or
   g.state.answers.push(null); assert.strictEqual(vm.runInContext('menuCheckRow_()', g.ctx), '');
 });
 
+test('error-only sheet log: a failed menu action is logged as ERROR and flushed after the alert logic; a good action only flushes', () => {
+  const h = harness(seed());
+  vm.runInContext('globalThis.__flushes = 0; globalThis.__logs = []; var Api_flushErrorLog_ = function () { globalThis.__flushes++; }; var Api_log_ = function (lvl, fn, msg) { globalThis.__logs.push(lvl + "|" + fn + "|" + msg); };', h.ctx);
+  vm.runInContext("Menu_run_('ok', function () { return 'x'; })", h.ctx);
+  assert.strictEqual(vm.runInContext('globalThis.__flushes', h.ctx), 1);
+  assert.strictEqual(vm.runInContext('globalThis.__logs.length', h.ctx), 0, 'no ERROR row for a good action');
+  const r = vm.runInContext("Menu_run_('boom', function () { throw new Error('kaputt'); })", h.ctx);
+  assert.strictEqual(r.ok, false, 'the menu still reports the error');
+  assert.strictEqual(vm.runInContext('globalThis.__flushes', h.ctx), 2, 'flushed after a throwing action');
+  assert.strictEqual(vm.runInContext('globalThis.__logs.join(";")', h.ctx), 'ERROR|menu|boom: kaputt', 'the failure is buffered before the flush');
+});
+
 test('D150 wiring: menu "Bootstrap-Cache leeren" bumps dataVersion via Api_bumpVersion_ (direct Sheet edits become visible)', () => {
   const h = harness(seed());
   let bumps = 0;

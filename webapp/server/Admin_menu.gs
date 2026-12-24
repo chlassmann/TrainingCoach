@@ -235,7 +235,11 @@ function Menu_ui_() {
     alert: function (title, text) { ui.alert(title, text, ui.ButtonSet.OK); },
   };
 }
-function Menu_run_(label, fn) { return MenuCore.uiRun(Menu_ui_(), label, fn, function (l, e) { console.error('menu ' + l + ': ' + (e && e.message)); }); }
+function Menu_run_(label, fn) {
+  try {
+    return MenuCore.uiRun(Menu_ui_(), label, fn, function (l, e) { console.error('menu ' + l + ': ' + (e && e.message)); if (typeof Api_log_ === 'function') Api_log_('ERROR', 'menu', String(l) + ': ' + String(e && e.message || e).slice(0, 200), {}); }); // error-only sheet log: a failed menu action is an ERROR row
+  } finally { if (typeof Api_flushErrorLog_ === 'function') Api_flushErrorLog_(); } // after uiRun (its error is buffered by now); never throws
+}
 
 /** Header + up to maxRows last data rows as {header, rows}; a missing or empty tab gives empty lists. */
 function Menu_read_(ss, name, maxRows) {

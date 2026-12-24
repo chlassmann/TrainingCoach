@@ -381,5 +381,18 @@ test('error-only sheet log: lock busy or missing AppLog tab never throws and nev
   assert.strictEqual(h3.lockState.held, true, 'a lock the caller holds is not released by the flush');
 });
 
+test('error-only sheet log: a failed job logs ERROR with its Type and Error text; expected permanent codes (BUDGET) stay WARN and write no row', () => {
+  const h = harness(EUR);
+  h.run("AgentsCore = { tick: function () { return { results: [{ ran: true, jobId: 'J1', outcome: 'failed' }, { ran: true, jobId: 'J2', outcome: 'exhausted' }, { ran: true, jobId: 'J3', outcome: 'done' }] }; } }; ApiJobs_io_ = function () { return {}; }; ApiJobs_readJobs_ = function () { return [{ Job_ID: 'J1', Type: 'weekly_review', Error: 'REJECTED (HTTP 400: Invalid model name)' }, { Job_ID: 'J2', Type: 'daily_plan', Error: 'BUDGET: Tageslimit erreicht' }]; };");
+  h.run('ApiJobs_processNext_(); Api_flushErrorLog_();');
+  const rows = appLogRows(h);
+  const hdr = h.sheets.AppLog.data[0];
+  assert.strictEqual(rows.length, 1, JSON.stringify(rows));
+  assert.strictEqual(rows[0][hdr.indexOf('Level')], 'error');
+  assert.strictEqual(rows[0][hdr.indexOf('Fn')], 'jobs_tick');
+  const msg = String(rows[0][hdr.indexOf('Message')]);
+  assert.ok(/J1/.test(msg) && /weekly_review/.test(msg) && /HTTP 400: Invalid model name/.test(msg), msg);
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('all api_model_catalog tests passed');
