@@ -1761,7 +1761,7 @@
     {
      "name": "Output_Schema_Json",
      "type": "json",
-     "req": true
+     "req": false
     },
     {
      "name": "Active",

@@ -78,5 +78,14 @@ test('planSeed(): empty tab -> 11 appends (Active TRUE, Rev 1); identical rows -
   assert.strictEqual(third.unchanged, 10);
 });
 
+test('a seeded prompt may have an empty Output_Schema_Json (free-text answer), so the tab must not declare the column required', () => {
+  const tabs = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', 'schema', 'tabs.json'), 'utf8'));
+  const tab = (tabs.tabs || tabs).filter((/** @type {any} */ t) => t.tab === 'Prompts')[0];
+  const col = tab.columns.filter((/** @type {any} */ c) => c.name === 'Output_Schema_Json')[0];
+  const emptySeeded = PromptCore.rows().filter((/** @type {any} */ c) => c.Output_Schema_Json === '').map((/** @type {any} */ c) => c.Prompt_ID);
+  assert.ok(emptySeeded.indexOf('loadcheck_why') >= 0, 'loadcheck_why is seeded without a schema');
+  assert.strictEqual(col.req, false, 'req:true made the schema check flag loadcheck_why as schema_empty_required');
+});
+
 if (failed) { console.log('\n' + failed + ' test(s) failed'); process.exit(1); }
 console.log('\nprompt_catalog_test: all tests passed');
