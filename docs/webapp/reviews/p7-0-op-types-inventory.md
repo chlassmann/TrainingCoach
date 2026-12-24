@@ -1,6 +1,6 @@
 # P7-0 inventory: 8 unimplemented OP_TYPES
 
-Status: proposal, read-only. Nothing built. Each item needs your confirmation (checklist at the end) before P7-1.
+Status: decisions recorded 2026-12-24 (section 5 and 6). Nothing built or committed.
 Sources: `webapp/server/api_core.js:49-51` (OP_TYPES / IMPLEMENTED), `docs/webapp/03-data-flows.md` (FL-03, FL-10), `05-api-requirements.md` (FN-02, FN-06..FN-09, FN-13, FN-17), `02-data-model.md` (TAB-03, 12, 13, 18, 19, 25, 30, 31), `07-frontend.md`, `webapp/client/runner.js`, `screens.js`, `flow.js`.
 Caveat: line numbers are from the working tree, which has uncommitted changes on `fix/p5-followups-routing-dq-weeksheet` (`api_core.js`, `Api.gs` are modified there).
 
@@ -63,11 +63,19 @@ Gaps not covered: no tests run (inventory only); behavior of `api_decideProposal
 
 Confirm name and one-line behavior for each. Mark ✅ confirm, ✏️ change (say how), or ❌ drop.
 
-- [ ] 1 `exercise_skip` / "Übung überspringen": skips all pending sets of one exercise in one op.
-- [ ] 2 `exercise_add` / "Übung hinzufügen": adds an unplanned exercise (catalogue or typed name) with 1–10 sets; typed name stays unmapped until confirmed.
-- [ ] 3 `exercise_free_text` / "Freitext-Übung hinzufügen": fold into #2 (yes / no)?
-- [ ] 4 `exercise_reorder` / "Reihenfolge ändern": persists the exercise order; storage option a / b / c?
-- [ ] 5 `note` / "Notiz speichern": target? (ChatLog / Sessions column / other)
-- [ ] 6 `new_device_baseline` / "Gerät bekannt": fold into `set_edit` (yes / no)?
-- [ ] 7 `pref_save` / "Regel speichern": save a rule from a new form, deactivate instead of delete.
-- [ ] 8 `proposal_decide` / "Übernehmen": op wrapper for idempotency, or keep the direct endpoint (yes / no)?
+- [x] 1 `exercise_skip` / "Übung überspringen": skips all pending sets of one exercise in one op. **Confirmed.**
+- [x] 2 `exercise_add` / "Übung hinzufügen": adds an unplanned exercise (catalogue or typed name) with 1–10 sets; typed name stays unmapped until confirmed. **Confirmed.**
+- [x] 3 `exercise_free_text` / "Freitext-Übung hinzufügen": **Yes, folded into #2.**
+- [x] 4 `exercise_reorder` / "Reihenfolge ändern": **Option c:** no new op; the order travels as `exerciseOrder` on set ops.
+- [x] 5 `note` / "Notiz speichern": **ChatLog** (TAB-31).
+- [x] 6 `new_device_baseline` / "Gerät bekannt": **Yes, via `set_edit`; no new op.**
+- [x] 7 `pref_save` / "Regel speichern": save a rule from a new form; deactivate, never delete. **Confirmed.**
+- [x] 8 `proposal_decide` / "Übernehmen": **Add an op** (wrapper over the decide function, with OpsDedup).
+
+## 6. Decisions (2026-12-24)
+
+- Ops to build: `exercise_skip`, `exercise_add` (absorbs free text), `proposal_decide` (wrapper), `pref_save` (with new form), `note` (ChatLog).
+- No op: `new_device_baseline` (uses `set_edit`), `exercise_reorder` (order via `exerciseOrder`).
+- Consequence of option c: an exercise with no logged set has no server-side order.
+- My choice, not yet confirmed: existing direct callers of `api_decideProposal` (screens.js, flow.js, runner.js) stay on the direct endpoint until the op exists.
+- Build order: P7-1 prep PR, then `exercise_skip`, `exercise_add`, `proposal_decide`, `pref_save`, `note`.
