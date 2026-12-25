@@ -49,7 +49,7 @@ var ApiCore = (function () {
   // P7-0 decisions: exercise_reorder (order travels as exerciseOrder on set ops), new_device_baseline (set_edit) and exercise_free_text (folded into exercise_add) get no op type.
   var OP_TYPES = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'session_start',
     'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'note', 'pref_save', 'proposal_decide', 'outlook_save'];
-  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'outlook_save'];
+  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'outlook_save', 'proposal_decide'];
   var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
   var ROLES = ['top', 'backoff', 'work', 'warmup'];
   var CAP_ID = 64, CAP_TEXT = 200, CAP_NOTES = 500;
@@ -147,6 +147,13 @@ var ApiCore = (function () {
     if (t === 'health_flag_discard') {
       if (!idOk(pl.flagId)) return bad('VALIDATION', 'flagId fehlt oder ist ungültig.');
       return { ok: true, type: t, p: { flagId: pl.flagId } };
+    }
+    if (t === 'proposal_decide') { // P7-4: queue wrapper over api_decideProposal (FN-13); the decide logic itself is injected via ctx.decideProposal
+      if (!idOk(pl.proposalId)) return bad('VALIDATION', 'Vorschlags-ID ungültig.');
+      if (['accept', 'decline', 'defer'].indexOf(pl.decision) < 0) return bad('VALIDATION', 'Entscheidung ungültig.');
+      var decBaseRev = intIn(pl.baseRev, 0, 1000000);
+      if (decBaseRev === null) return bad('VALIDATION', 'baseRev fehlt oder ist ungültig.');
+      return { ok: true, type: t, p: { proposalId: pl.proposalId, decision: pl.decision, baseRev: decBaseRev } };
     }
     if (t === 'session_start') {
       if (!idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId fehlt.');
@@ -329,7 +336,7 @@ var ApiCore = (function () {
    * unsupported (queue ops are minutes/days old, not weeks). sessionIds/readinessIds undefined = check skipped (unit tests / legacy callers).
    * readiness = tail of existing Readiness rows (id, date ISO, sessionId, sup); undefined = no Supersedes_ID chain and no Session_ID backfill (unit tests / legacy callers).
    * @typedef {{opIds: Record<string,string|object>|Map<string,string|object>, naturalKeys?: Iterable<string>, sessionIds?: Iterable<string>, readinessIds?: Iterable<string>, readiness?: Array<{id:string,date:string,sessionId:string,sup:string}>, sessionRows?: any[], changeLog?: any[], body?: Record<string,any>, bodyFailed?: Record<string,boolean>}} PlanState
-   * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any, outlookCore?: any, opHandlers?: Record<string,(b:any)=>any>, healthFlags?: any[], learningSnapshots?: Record<string,any>, learningContext?: {mode:string,key:string}|null, outlook?: {ctx: {todayIso:string, params:Record<string,any>, knownGyms:string[], sessionTypes:string[], maxDays:number}, rows: any[]}|null}} PlanCtx
+   * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any, outlookCore?: any, opHandlers?: Record<string,(b:any)=>any>, decideProposal?: (proposalId:string, decision:string, baseRev:number)=>{err?:{code:string,msg?:string}, data?:any}, healthFlags?: any[], learningSnapshots?: Record<string,any>, learningContext?: {mode:string,key:string}|null, outlook?: {ctx: {todayIso:string, params:Record<string,any>, knownGyms:string[], sessionTypes:string[], maxDays:number}, rows: any[]}|null}} PlanCtx
    * @typedef {{opId:string, status:'acked'|'duplicate'|'rejected'|'failed', err?:{code:string,msg:string,retryable?:boolean,confirmable?:boolean}, stored?:any}} OpResult
    * @param {any[]} ops @param {PlanState} state @param {PlanCtx} ctx
    * @returns {{results:OpResult[], appends:Record<string,any[][]>, updates:Array<{tab:string,keyCol:string,key:string,values:Record<string,any>}>, dedupRows:any[][]}}

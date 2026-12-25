@@ -87,6 +87,7 @@ function Api_batchWriteImpl_(ops, clientVersion, lockWaitMs) {
     var waitMs = Api_batchLockWaitMs_(ops, lockWaitMs);
     if (anyValid && !lock.tryLock(waitMs)) return { err: { code: 'LOCK_BUSY' }, retryable: true };
     var finished = [], startDates = {}, out, learningSnapshots = {};
+    var decided = []; // P7-4: successful proposal_decide results; bump + learning follow-up run after the lock is released
     var needsHealthFlags = ops.some(function (op) { return op && (op.type === 'health_flag_discard' || op.type === 'body_week' && op.payload && op.payload.healthFlagId); });
     try {
       var batchNow = new Date().toISOString(), learningContext = null;
@@ -132,6 +133,11 @@ function Api_batchWriteImpl_(ops, clientVersion, lockWaitMs) {
       });
       var plan = ApiCore.planBatch(ops, state, { columns: columns, schema: schema, nowIso: batchNow, screensCore: ScreensCore, healthFlags: state.healthFlags || [], learningSnapshots: learningSnapshots, learningContext: learningContext,
         outlookCore: typeof OutlookCore !== 'undefined' ? OutlookCore : null, // E-10 queue op outlook_save (D152)
+        decideProposal: function (proposalId, decision, baseRev) { // P7-4 queue op proposal_decide: the decide body without its own lock (this batch holds it; locks are not reentrant)
+          var r = ApiProp_decideLocked_(ss, proposalId, decision, baseRev);
+          if (!r.err) decided.push(r);
+          return r;
+        },
         outlook: state.outlook ? { ctx: { todayIso: ApiJobs_todayIso_(), params: schema.params, knownGyms: ApiOut_gyms_(ss), sessionTypes: ApiCore.SESSION_TYPES, maxDays: 31 }, rows: state.outlook.rows } : null });
       var wrote = false;
       Object.keys(plan.appends).forEach(function (tab) { // data first, then OpsDedup: a crash in between is healed by natural key / opId retry
@@ -152,6 +158,7 @@ function Api_batchWriteImpl_(ops, clientVersion, lockWaitMs) {
       out = { data: { results: plan.results, warnings: learningWarnings, dataVersion: Api_dataVersion_(), serverBuildId: BUILD_ID } };
     } finally {
       if (anyValid) { try { lock.releaseLock(); } catch (e) { /* not held */ } }
+      decided.forEach(function (d) { try { ApiProp_afterDecide_(d); } catch (e) { Api_log_('WARN', 'batchWrite', 'proposal follow-up failed: ' + String(e).slice(0, 200), {}); } }); // also after a failed append: the decisions are already written, the cache must not stay stale
     }
     ApiJobs_afterFinish_(finished, startDates); // FL-08: after the lock is released (enqueue takes it); idempotent by opId fl08-<sessionId>, never throws
     return out;

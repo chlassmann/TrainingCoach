@@ -99,8 +99,22 @@ function ApiProp_context_(ss, proposalId) {
  * @returns {{err?:{code:string,msg?:string}, retryable?:boolean, data?:object}}
  */
 function ApiProp_decide_(proposalId, decision, baseRev) {
-  var ss = Api_ss_(), followUp = null;
-  var out = ApiJobs_withLock_(function () {
+  var ss = Api_ss_();
+  var out = ApiJobs_withLock_(function () { return ApiProp_decideLocked_(ss, proposalId, decision, baseRev); });
+  if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };
+  if (out.err) return out;
+  ApiProp_afterDecide_(out);
+  return out;
+}
+
+/**
+ * The decide body WITHOUT taking the lock: the caller holds it (ApiProp_decide_ above, or api_batchWrite for the proposal_decide queue op; locks are not reentrant).
+ * Returns {err} | {data} (duplicate) | {data, bump, followUp}; the caller runs ApiProp_afterDecide_(out) AFTER releasing the lock.
+ * @returns {{err?:{code:string,msg?:string}, data?:object, bump?:boolean, followUp?:{opId:string, params:object}|null}}
+ */
+function ApiProp_decideLocked_(ss, proposalId, decision, baseRev) {
+  var followUp = null;
+  var out = (function () {
     var row = ApiJobs_getProposal_(ss, proposalId);
     var ctx = row ? ApiProp_context_(ss, proposalId) : { newId: ApiProp_idFactory_(proposalId) };
     ctx.changeLog = ApiJobs_readTable_(Api_sheet_(ss, 'ChangeLog'), API_PROP_CHANGELOG_ROWS).rows; // crash-replay source: decide() rebuilds the writes from these rows when they already exist
@@ -122,15 +136,19 @@ function ApiProp_decide_(proposalId, decision, baseRev) {
       followUp = { opId: 'learning-proposal-' + proposalId + '-' + res.next.Rev, params: { proposalId: proposalId } };
     }
     return { data: { status: res.next.Status, rev: res.next.Rev, changes: res.changes.length }, bump: res.bumpVersion };
-  });
-  if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };
-  if (out.err) return out;
-  if (out.bump) Api_bumpVersion_(); // preferences / horizon targets changed: the next bootstrap must not serve the cached payload
-  if (followUp && typeof ApiLearning_enqueueReview_ === 'function') {
-    var enqueued = ApiLearning_enqueueReview_(ss, followUp.opId, followUp.params);
-    if (!enqueued.ok) Api_log_('WARN', 'learning_review', 'enqueue after proposal failed', { proposalId: proposalId, code: String(enqueued.code || '') });
-  }
+  })();
+  if (followUp) out.followUp = followUp;
   return out;
+}
+
+/** After the lock is released: bootstrap cache bump (preferences / horizon targets changed) and the learning follow-up enqueue (takes the lock itself). @param {{bump?:boolean, followUp?:any, data?:any}} out a successful ApiProp_decideLocked_ result */
+function ApiProp_afterDecide_(out) {
+  if (out.bump) Api_bumpVersion_(); // the next bootstrap must not serve the cached payload
+  var followUp = out.followUp;
+  if (followUp && typeof ApiLearning_enqueueReview_ === 'function') {
+    var enqueued = ApiLearning_enqueueReview_(Api_ss_(), followUp.opId, followUp.params);
+    if (!enqueued.ok) Api_log_('WARN', 'learning_review', 'enqueue after proposal failed', { proposalId: String(followUp.params.proposalId), code: String(enqueued.code || '') });
+  }
 }
 
 /** FN-13: decision accept|decline|defer; baseRev = the Rev the client saw in api_listProposals (stale -> STALE_REV, nothing written). opId = client idempotency key (8-64 chars), logged only. */
