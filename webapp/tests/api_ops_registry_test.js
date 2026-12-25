@@ -19,7 +19,7 @@ function test(name, fn) {
 }
 
 /** Decided in P7-0 (docs/webapp/reviews/p7-0-op-types-inventory.md) and not built yet. Remove an entry when its op ships. */
-const PLANNED = ['note'];
+/** @type {string[]} */ const PLANNED = [];
 /** Decided "no op" in P7-0: they must not be accepted as op types. */
 const DROPPED = ['exercise_reorder', 'new_device_baseline', 'exercise_free_text'];
 

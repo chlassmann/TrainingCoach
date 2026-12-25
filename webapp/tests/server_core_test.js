@@ -146,7 +146,7 @@ test('planBatch: set_edit writes Supersedes_ID and is not deduped by natural key
 });
 
 test('planBatch: unimplemented type rejected NOT_IMPLEMENTED without blocking others', () => {
-  const p = ApiCore.planBatch([{ opId: 'b1', type: 'body_week', payload: { weights: [80] } }, setOp('o1'), { opId: 'b2', type: 'note', payload: {} }], emptyState(), ctx);
+  const p = ApiCore.planBatch([{ opId: 'b1', type: 'body_week', payload: { weights: [80] } }, setOp('o1'), { opId: 'b2', type: 'bogus_type', payload: {} }], emptyState(), ctx);
   assert.deepStrictEqual(p.results.map((r) => r.status), ['rejected', 'acked', 'rejected']);
   assert.strictEqual(p.results[0].err && p.results[0].err.code, 'NOT_IMPLEMENTED');
   assert.strictEqual(p.results[0].err && p.results[0].err.retryable, false);

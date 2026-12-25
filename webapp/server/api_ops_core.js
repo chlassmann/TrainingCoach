@@ -323,6 +323,23 @@ var ApiOpsCore = (function () {
   }
 
   /**
+   * note (P7-6): appends ONE ChatLog row (Role user, Agent note, Session_ID optional). Msg_ID = CL_<opId>; a Msg_ID already in state.chatMsgIds means the row landed before a crash
+   * cut the OpsDedup row, so the retry answers duplicate instead of appending a second line. Without the ChatLog tab the op fails retryable (never silently dropped).
+   * @param {any} b @returns {any}
+   */
+  function note(b) {
+    var opId = b.opId, p = b.p, ctx = b.ctx, state = b.state, now = b.now, add = b.add;
+    if (!ctx.columns.ChatLog || !Array.isArray(state.chatMsgIds)) {
+      return { result: { opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: 'ChatLog fehlt; die Notiz wird nicht gespeichert.', retryable: true } } };
+    }
+    var msgId = 'CL_' + String(opId).replace(/[^A-Za-z0-9_.:-]/g, '');
+    if (state.chatMsgIds.indexOf(msgId) >= 0) return { result: b.dup({ duplicateOf: 'msg_id', msgId: msgId, rowRef: { tab: 'ChatLog', id: msgId } }) };
+    add('ChatLog', { Msg_ID: msgId, Ts: now, Role: 'user', Text: p.text, Agent: 'note', Session_ID: p.sessionId });
+    state.chatMsgIds.push(msgId);
+    return { stored: { rowRef: { tab: 'ChatLog', id: msgId } } };
+  }
+
+  /**
    * pref_save (P7-5): one Preferences row per op. Create (no ruleId): Rule_ID = 'RUL_' + opId, Source app, Rev 1, optional Supersedes deactivates the old rule (Rev+1).
    * Update (ruleId + baseRev): STALE_REV unless baseRev equals the stored Rev (legacy/empty = 0); the editable columns are replaced and Rev+1. Never deletes; Active=false is the
    * deactivation. Every change writes one ChangeLog row (Entity preference, Change_ID CHG_<opId>[_sup]); a row already in state.changeLog means the data was written before a crash
@@ -416,7 +433,7 @@ var ApiOpsCore = (function () {
   var HANDLERS = {
     set_log: setOp, set_edit: setOp, set_skip: setOp, set_add: setOp, exercise_skip: exerciseSkip, exercise_add: exerciseAdd,
     session_start: sessionStart, session_finish: sessionFinish, session_reopen: sessionFinish,
-    readiness: readiness, body_week: bodyWeek, health_flag_discard: healthFlagDiscard, outlook_save: outlookSave, proposal_decide: proposalDecide, pref_save: prefSave,
+    readiness: readiness, body_week: bodyWeek, health_flag_discard: healthFlagDiscard, outlook_save: outlookSave, proposal_decide: proposalDecide, pref_save: prefSave, note: note,
   };
 
   return { HANDLERS: HANDLERS };
