@@ -140,7 +140,20 @@ var JobsCore = (function () {
   function holdsLease(stored, claimed) {
     return !!stored && !!claimed && stored.Status === 'running' && Number(stored.Attempts) === Number(claimed.Attempts) && String(stored.Lease_Until) === String(claimed.Lease_Until);
   }
-  return { holdsLease: holdsLease, TYPES: TYPES, LEASE_MS: LEASE_MS, MAX_SESSION_ASSESS: MAX_SESSION_ASSESS,
+  /**
+   * P8 week-start trigger: the planning job the Friday-early time trigger enqueues. The week runs Friday to Thursday (Rules.weekOf), the opId carries the
+   * week start so a trigger that fires twice (or a manual rerun) never creates a second job. The result is an ordinary horizon proposal that the user
+   * approves on the next app start.
+   * @param {string} todayIso yyyy-mm-dd (script timezone) @returns {{type:string, params:{date:string}, opId:string, weekStart:string}}
+   */
+  function weekPlanJob(todayIso) {
+    var d = new Date(Date.parse(String(todayIso) + 'T00:00:00Z'));
+    if (isNaN(d.getTime())) throw new Error('weekPlanJob: date invalid: ' + todayIso);
+    var back = (d.getUTCDay() + 2) % 7; // Fri 0, Sat 1, Sun 2, Mon 3 ... Thu 6
+    var weekStart = new Date(d.getTime() - back * 86400000).toISOString().slice(0, 10);
+    return { type: 'horizon_update', params: { date: String(todayIso) }, opId: 'weekplan_' + weekStart, weekStart: weekStart };
+  }
+  return { weekPlanJob: weekPlanJob, holdsLease: holdsLease, TYPES: TYPES, LEASE_MS: LEASE_MS, MAX_SESSION_ASSESS: MAX_SESSION_ASSESS,
     sessionAssessKey: sessionAssessKey, reserveSessionAssess: reserveSessionAssess, sessionAssessSeen: sessionAssessSeen,
     enqueue: enqueue, claim: claim, complete: complete, fail: fail, defer: defer };
 })();

@@ -107,5 +107,15 @@ test('review: holdsLease - a worker whose lease was taken over (attempt moved on
   assert.strictEqual(JobsCore.holdsLease(JobsCore.complete(w2, T0), w2), false, 'already done');
 });
 
+test('P8 weekPlanJob: Friday-early trigger -> one horizon_update per Fri-Thu week (opId carries the week start)', () => {
+  const fri = JobsCore.weekPlanJob('2026-11-27'); // Friday
+  assert.deepStrictEqual(fri, { type: 'horizon_update', params: { date: '2026-11-27' }, opId: 'weekplan_2026-11-27', weekStart: '2026-11-27' });
+  assert.strictEqual(JobsCore.weekPlanJob('2026-12-03').opId, 'weekplan_2026-11-27', 'Thursday still belongs to the week that started on Friday');
+  assert.strictEqual(JobsCore.weekPlanJob('2026-11-29').opId, 'weekplan_2026-11-27', 'Sunday');
+  assert.strictEqual(JobsCore.weekPlanJob('2026-12-04').opId, 'weekplan_2026-12-04', 'next Friday starts the next week');
+  assert.ok(/^[A-Za-z0-9_.:-]{8,60}$/.test(fri.opId), 'passes the api_enqueueJob opId rule');
+  assert.throws(() => JobsCore.weekPlanJob('nope'));
+});
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

@@ -45,12 +45,14 @@ const SCAN = ['server', 'schema/migrateLive.js'];
   'ApiShot_folder_': 'internal', 'ApiShot_env_': 'internal', 'repairReadinessPlan_': 'internal (called by the public dry-run/apply wrappers)',
   // time-trigger handlers: triggers may call private (underscore) functions; the underscore keeps them off google.script.run
   'jobsTick_': 'time-trigger handler (API_JOBS_TICK_FN)',
+  'weekPlanTick_': 'time-trigger handler (API_JOBS_WEEKPLAN_FN, P8 Friday week planning)',
 };
 
 /** Editor entries users run from the dropdown: must be parameterless and must NOT end with an underscore. */
 const EDITOR_ENTRIES = [
   'ApiDriveImport_backfill', 'ApiDriveImport_backfill40', 'ApiDriveImport_installTrigger', // Drive-CSV import (D177/D178)
   'jobsInstallTrigger', 'jobsRemoveTrigger', 'jobsStatusLog', 'jobsDailyPlanLog', // jobs (MIG-41)
+  'weekPlanInstallTrigger', 'weekPlanRemoveTrigger', 'weekPlanRunNow', // P8 Friday week planning
   'planLog', 'screensLog', 'shotSetupLog', 'repairReadinessDryRun', 'repairReadinessApply',
   'installMenuTrigger', 'logRetentionInstallTrigger', 'logRetentionRemoveTrigger', 'logRetentionDryRunLog', 'screensRetentionTestFolderLog',
   'crosscheckVolume', 'catalogReviewLoad', 'migrateLiveDryRun', 'migrateLiveApply',

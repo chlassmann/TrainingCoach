@@ -660,6 +660,40 @@ function jobsRemoveTrigger() {
   console.log('jobsRemoveTrigger: removed ' + n);
 }
 
+// ---------- P8 week-start trigger: the whole week is planned early on Friday from the outlook; the user approves on the next app start ----------
+
+var API_JOBS_WEEKPLAN_FN = 'weekPlanTick_';
+var API_JOBS_WEEKPLAN_HOUR = 4; // Friday 04:00-05:00 script time, before the first session of the week
+
+/** Time-trigger handler: ONE horizon_update job per Fri-Thu week (JobsCore.weekPlanJob; the opId carries the week start, a second firing is a no-op), then one worker tick. Never throws into the trigger log without a trace. */
+function weekPlanTick_() {
+  try {
+    var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    var job = JobsCore.weekPlanJob(today);
+    var enq = ApiJobs_enqueue_(job.type, job.params, job.opId, false, undefined, API_JOBS_BACKGROUND_LOCK_WAIT_MS);
+    if (!enq.ok) { Api_log_('WARN', 'weekplan_tick', 'enqueue failed: ' + String(enq.code || enq.msg || '').slice(0, 120), { opId: job.opId }); return; }
+    ApiJobs_processNext_();
+  } catch (e) { console.error('weekPlanTick_: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'weekplan_tick', String(e).slice(0, 200), {}); }
+  Api_flushErrorLog_();
+}
+
+/** Installs the Friday week-planning trigger once (idempotent). Editor entry. */
+function weekPlanInstallTrigger() {
+  weekPlanRemoveTrigger();
+  ScriptApp.newTrigger(API_JOBS_WEEKPLAN_FN).timeBased().onWeekDay(ScriptApp.WeekDay.FRIDAY).atHour(API_JOBS_WEEKPLAN_HOUR).create();
+  console.log('weekPlanInstallTrigger: ' + API_JOBS_WEEKPLAN_FN + ' every Friday at ' + API_JOBS_WEEKPLAN_HOUR + ':00 installed');
+}
+
+/** Removes the Friday week-planning trigger. Editor entry. */
+function weekPlanRemoveTrigger() {
+  var n = 0;
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === API_JOBS_WEEKPLAN_FN) { ScriptApp.deleteTrigger(t); n++; } });
+  console.log('weekPlanRemoveTrigger: removed ' + n);
+}
+
+/** Runs the week-planning job for today once (same idempotent opId as the trigger). Editor entry. */
+function weekPlanRunNow() { weekPlanTick_(); console.log('weekPlanRunNow: done, see the Jobs tab and the proposal inbox'); }
+
 /** Jobs queue summary (counts per status, newest 5 rows without params). Editor entry. */
 function jobsStatusLog() {
   var rows = ApiJobs_readJobs_(Api_ss_());
