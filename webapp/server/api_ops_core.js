@@ -85,7 +85,7 @@ var ApiOpsCore = (function () {
 
   /** set_log / set_edit / set_skip / set_add: one Sets row per op, natural-key dedup (a superseding skip is deduplicated by its opId only). @param {any} b @returns {any} */
   function setOp(b) {
-    var opId = b.opId, t = b.t, p = b.p, ctx = b.ctx, now = b.now, add = b.add, keys = b.keys, naturalKey = b.naturalKey, skipKey = b.skipKey;
+    var t = b.t, p = b.p, add = b.add, keys = b.keys, naturalKey = b.naturalKey, skipKey = b.skipKey;
     /** @type {any} */ var stored;
     if (t === 'set_log' || t === 'set_add' || (t === 'set_skip' && !p.supersedesId)) { // a superseding skip (delete) is deduplicated by its opId only
       var nk = t === 'set_skip' ? skipKey(p) : naturalKey(p);
@@ -94,12 +94,23 @@ var ApiOpsCore = (function () {
       }
       keys.add(nk);
     }
-    var setId = 'S_' + opId;
+    var built = buildSetRow(b, p, 'S_' + b.opId, p.setNo);
+    add('Sets', built.row);
+    stored = { rowRef: { tab: 'Sets', id: built.row.Set_ID }, computed: built.computed, warnings: built.warnings };
+    return { stored: stored };
+  }
+
+  /**
+   * The Sets row of one set op plus its computed echo and provenance warnings (shared by setOp and exerciseSkip).
+   * @param {any} b @param {Record<string,any>} p validated payload @param {string} setId @param {number} setNo @returns {{row:Record<string,any>, computed:Record<string,any>, warnings:any[]}}
+   */
+  function buildSetRow(b, p, setId, setNo) {
+    var opId = b.opId, ctx = b.ctx, now = b.now;
     var hard = p.status === 'done' && p.role !== 'warmup' && (p.rir === '' || p.rir <= (ctx.schema.params['hard_set.max_rir'] == null ? 4 : ctx.schema.params['hard_set.max_rir']));
     /** @type {Record<string,any>} */ var setRow = {
       Set_ID: setId, Op_ID: opId, Granularity: 'set', Session_ID: p.sessionId, Slot_ID: p.slotId, Date: p.date,
       Week_Start: ctx.schema.rules.weekOf ? ctx.schema.rules.weekOf(p.date) : '', Exercise_ID: p.exerciseId, Exercise_Typed: p.exerciseTyped,
-      Set_No: p.setNo, Exercise_Order: p.exerciseOrder, Role: p.role, Status: p.status, Weight_Raw: p.weightRaw, Weight_Kg: p.weightKg,
+      Set_No: setNo, Exercise_Order: p.exerciseOrder, Role: p.role, Status: p.status, Weight_Raw: p.weightRaw, Weight_Kg: p.weightKg,
       Weight_Parse: p.weightParse, Reps: p.reps, RIR: p.rir, RPE: p.rpe, Superset_Group: p.supersetGroup, Round: p.round,
       New_Device: p.newDevice, Deviation: p.deviation, Substitution_Of: p.substitutionOf, Hard_Set: hard, Supersedes_ID: p.supersedesId,
       Block_Week: p.blockWeek, Notes: p.notes, Import_Flag: p.weightFlag, Written_At: now, Equipment_ID: p.equipmentId || '',
@@ -109,10 +120,31 @@ var ApiOpsCore = (function () {
     else provenanceWarnings.push({ code: 'learning_provenance_column_missing', msg: 'Sets.Feedback_Source fehlt; diese Zeile wird vom Lernen ausgeschlossen.' });
     if ((ctx.columns.Sets || []).indexOf('Substitution_Reason') >= 0) setRow.Substitution_Reason = p.substitutionReason;
     else if (p.substitutionOf) provenanceWarnings.push({ code: 'learning_substitution_column_missing', msg: 'Sets.Substitution_Reason fehlt; dieser Tausch wird nicht als Präferenz gelernt.' });
-    add('Sets', setRow);
-    stored = { rowRef: { tab: 'Sets', id: setId }, computed: { weightParse: p.weightParse, weightKg: p.weightKg === '' ? null : p.weightKg, weightFlag: p.weightFlag || null, hardSet: hard,
-      learningExcluded: provenanceWarnings.length > 0 || p.feedbackSource === 'unknown', feedbackSource: p.feedbackSource }, warnings: provenanceWarnings };
-    return { stored: stored };
+    return { row: setRow, warnings: provenanceWarnings, computed: { weightParse: p.weightParse, weightKg: p.weightKg === '' ? null : p.weightKg, weightFlag: p.weightFlag || null, hardSet: hard,
+      learningExcluded: provenanceWarnings.length > 0 || p.feedbackSource === 'unknown', feedbackSource: p.feedbackSource } };
+  }
+
+  /**
+   * exercise_skip: skip several sets of one exercise slot in one op. One skipped Sets row per set (Set_ID S_<opId>_<setNo>), deduplicated by opId (tail)
+   * and per set by the set_skip natural key, so a re-keyed retry never appends twice: sets already skipped are left out, all already skipped = duplicate.
+   * @param {any} b @returns {any}
+   */
+  function exerciseSkip(b) {
+    var opId = b.opId, p = b.p, add = b.add, keys = b.keys, skipKey = b.skipKey;
+    /** @type {string[]} */ var ids = [];
+    /** @type {any[]} */ var warnings = [];
+    var already = 0;
+    p.setNos.forEach(function (/** @type {number} */ n) {
+      var nk = skipKey({ sessionId: p.sessionId, slotId: p.slotId, setNo: n });
+      if (keys.has(nk)) { already++; return; }
+      keys.add(nk);
+      var built = buildSetRow(b, p.supersetGroup ? Object.assign({}, p, { round: n }) : p, 'S_' + opId + '_' + n, n); // a superset round is the set number (as the client sends it per row)
+      add('Sets', built.row);
+      ids.push(built.row.Set_ID);
+      if (!warnings.length) warnings = built.warnings;
+    });
+    if (!ids.length) return { result: b.dup({ duplicateOf: 'natural_key', naturalKey: skipKey({ sessionId: p.sessionId, slotId: p.slotId, setNo: p.setNos[0] }) }) };
+    return { stored: { rowRef: { tab: 'Sets', id: ids[0] }, rowRefs: ids.map(function (id) { return { tab: 'Sets', id: id }; }), skipped: ids.length, alreadySkipped: already, warnings: warnings } };
   }
 
   /** session_start (D174 readiness backfill, plan override audit, learning snapshot). @param {any} b @returns {any} */
@@ -254,7 +286,7 @@ var ApiOpsCore = (function () {
 
   /** @type {Record<string, (b:any) => any>} */
   var HANDLERS = {
-    set_log: setOp, set_edit: setOp, set_skip: setOp, set_add: setOp,
+    set_log: setOp, set_edit: setOp, set_skip: setOp, set_add: setOp, exercise_skip: exerciseSkip,
     session_start: sessionStart, session_finish: sessionFinish, session_reopen: sessionFinish,
     readiness: readiness, body_week: bodyWeek, health_flag_discard: healthFlagDiscard, outlook_save: outlookSave,
   };

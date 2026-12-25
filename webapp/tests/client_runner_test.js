@@ -128,12 +128,19 @@ test('superset round: one OK -> two set_log (A1, A2) with own slotIds, group and
   tapRir(m.st, 1, 0); L.confirmRow(m.st, 1, m.deps); assert.strictEqual(m.ops.length, 3);
 });
 
-test('skip set / skip exercise write set_skip (never set_log); skipped flag, validates', () => {
+test('skip set writes set_skip; skip exercise writes ONE exercise_skip per part (never set_log); skipped flag, validates', () => {
   const m = fresh(null);
   assert.ok(L.skipRow(m.st, 0, m.deps).ok); assert.strictEqual(m.ops[0].type, 'set_skip'); assert.strictEqual(m.st.exercises[0].rows[0].status, 'skipped');
-  assert.ok(L.skipExercise(m.st, 0, m.deps).ok); assert.strictEqual(m.ops.length, 3); assert.ok(m.ops.every((o) => o.type === 'set_skip'));
+  assert.ok(L.skipExercise(m.st, 0, m.deps).ok); assert.strictEqual(m.ops.length, 2); // the set_skip above + one exercise_skip for the 2 remaining sets
+  const es = m.ops[1]; assert.strictEqual(es.type, 'exercise_skip'); assert.deepStrictEqual(es.payload.setNos, [2, 3]);
+  assert.deepStrictEqual(m.st.exercises[0].rows.slice(1).map((r) => r.cells[0].opId), [es.opId + '_2', es.opId + '_3'], 'cell.opId = Set_ID without the S_ prefix (edit/delete supersede it)');
   assert.strictEqual(L.activeIdx(m.st.exercises[0]), -1); validateAll(m.ops);
-  assert.strictEqual(L.skipExercise(m.st, 1, m.deps).ops.length, 3); // superset: round (2 cells) + solo round (1 cell)
+  const before = m.ops.length;
+  assert.ok(L.skipExercise(m.st, 1, m.deps).ok); // superset: round (2 cells) + solo round (1 cell)
+  const sup = m.ops.slice(before); assert.ok(sup.every((o) => o.type === 'exercise_skip')); assert.strictEqual(sup.length, 2, 'one op per part');
+  assert.deepStrictEqual(sup.map((o) => o.payload.slotId), m.st.exercises[1].parts.map((pt) => pt.slotId));
+  assert.strictEqual(sup.reduce((n, o) => n + o.payload.setNos.length, 0), 3); validateAll(m.ops);
+  assert.strictEqual(L.skipExercise(m.st, 1, m.deps).ok, false, 'nothing pending: no op');
 });
 
 test('add set -> set_add flagged unplanned; add exercise free text -> exerciseId "" + notes unmapped; alias hit maps', () => {
@@ -1614,6 +1621,23 @@ test('C review: OK stays disabled until the first RIR tap; "Nächste Übung" wra
   g2.click('tab', { i: '2' }); g2.click('skipex'); // last exercise done: only exercise 0 is open, before this one
   assert.ok(g2.html().includes('data-act="nextex"')); g2.click('nextex'); assert.strictEqual(savedState(g2.store).cur, 0);
   g2.click('skipex'); assert.ok(!g2.html().includes('data-act="nextex"'), 'nothing open anywhere -> no button');
+  } finally { Date.now = realNow; }
+});
+test('P7-2: skipping an exercise with mixed roles sends one exercise_skip per role (a payload carries one role)', () => {
+  const m = fresh(null); const rows = m.st.exercises[0].rows;
+  rows[0].role = 'top'; rows[1].role = 'backoff'; rows[2].role = 'backoff';
+  assert.ok(L.skipExercise(m.st, 0, m.deps).ok);
+  assert.deepStrictEqual(m.ops.map((o) => [o.payload.role, o.payload.setNos]), [['top', [1]], ['backoff', [2, 3]]]);
+  validateAll(m.ops);
+});
+test('P7-2: a queued exercise_skip shows the per-set "not saved yet" dot on every skipped row (queueView maps <opId>_<setNo>)', () => {
+  const realNow = Date.now; let clock = realNow(); Date.now = () => (clock += 1000);
+  try {
+    const g = glue(); g.start(); g.click('skipex');
+    const html = g.html();
+    const ops = savedState(g.store).exercises[0].rows.map((/** @type {any} */ r) => r.cells[0].opId);
+    assert.ok(ops.every((/** @type {string} */ id) => /^q\d+_\d+$/.test(id)), 'cell.opId = <opId>_<setNo>: ' + ops.join());
+    assert.ok(html.includes('class="dw"'), 'pending dot while the op is queued');
   } finally { Date.now = realNow; }
 });
 // ---- package D ----
