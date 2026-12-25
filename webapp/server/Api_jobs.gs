@@ -307,7 +307,7 @@ function ApiJobs_loadInput_(ss, p, type) {
 function ApiJobs_loadDeloadInput_(ss, p) {
   var r = ApiJobs_loadRaw_(ss, p);
   var inp = AgentsCore.assembleHorizonInput(Object.assign({}, r.raw, { days: ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 7, Api_cycleSplit_(ss) || {}).slice(0, 5) }));
-  var setRows = r.objs(r.opt('Sets', API_SETS_WINDOW_ROWS));
+  var setRows = ApiScale_apply_(ss, r.objs(r.opt('Sets', API_SETS_WINDOW_ROWS))); // P8 max-load: deload % applies to the re-based load
   // D68: machine/cable loads count only at the asked gym (Gym_Bound/Plate_Step_Kg come from the Exercises rows); undeterminable = missing load + hint
   var lastLoads = ReviewCore.pickLastLoads(inp.rowsByType, inp.exerciseMap, setRows, String(p.gymId || ''), Rules.lastLoad);
   return { days: inp.days, rowsByType: inp.rowsByType, lastLoads: lastLoads, exerciseMap: inp.exerciseMap, params: r.raw.params, gate: r.raw.gate };
@@ -324,7 +324,7 @@ function ApiJobs_loadWeeklyInput_(ss, p) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) throw new Error('weekStart must be yyyy-mm-dd');
   var r = ApiJobs_loadRaw_(ss, { date: weekStart });
   var w = ReviewCore.buildWeeklyTables({
-    weekStart: weekStart, sets: r.objs(r.opt('Sets', API_SETS_WINDOW_ROWS)), exercises: r.raw.exercises, body: r.objs(r.opt('BodyMetrics', 200)),
+    weekStart: weekStart, sets: ApiScale_apply_(ss, r.objs(r.opt('Sets', API_SETS_WINDOW_ROWS))), exercises: r.raw.exercises, body: r.objs(r.opt('BodyMetrics', 200)),
     readiness: r.objs(r.opt('Readiness', 300)), e1rmFn: Rules.e1rm, params: r.raw.params, volume: r.raw.weekVolume
   });
   var weekEnd = new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);

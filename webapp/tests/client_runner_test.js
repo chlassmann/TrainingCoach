@@ -1583,6 +1583,43 @@ asyncTests.push((async () => {
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 })());
 
+// P8d max-load: sheet per single exercise, preview first, a second tap saves, nothing is written on the preview
+asyncTests.push((async () => {
+  const name = 'P8d: "Max-Load messen" sheet previews the factor, saves only on the second tap, refuses bad input client-side';
+  try {
+  /** @type {any[]} */ const calls = [];
+  const call = (/** @type {string} */ fn, /** @type {any[]} */ ...args) => { if (fn !== 'api_maxLoad') return Promise.resolve({ ok: false }); calls.push([fn].concat(args)); const save = args[5] === true; return Promise.resolve(save ? { ok: true, data: { factor: 1.08 } } : { ok: true, data: { factor: 1.08, oldE1rm: 100, newE1rm: 108 } }); };
+  const g = glue({ call: /** @type {any} */ (call) }); g.start();
+  assert.ok(g.html().includes('data-act="maxload"'), 'button on a single exercise');
+  g.click('maxload');
+  assert.ok(g.html().includes('id="tcr-mw"') && g.html().includes('data-act="mlpreview"'), 'sheet with inputs');
+  assert.ok(!g.html().includes('data-act="mlsave"'), 'no save before a preview');
+  /** @type {Record<string,string>} */ const inp = { 'tcr-mw': '', 'tcr-mr': '3', 'tcr-mi': '0' };
+  g.ctx.root.querySelector = (/** @type {string} */ sel) => { const k = sel.replace('#', ''); return k in inp ? { value: inp[k] } : null; };
+  g.click('mlpreview'); await Promise.resolve();
+  assert.strictEqual(calls.length, 0, 'missing weight is refused client-side');
+  assert.ok(g.html().includes('Bitte Gewicht'), 'error shown');
+  inp['tcr-mw'] = '72,5';
+  g.click('mlpreview'); await new Promise((r) => setTimeout(r, 0));
+  assert.deepStrictEqual(calls[0], ['api_maxLoad', 'BENCH', 72.5, 3, 0, '2026-11-10', false], 'preview call: confirm=false');
+  assert.ok(g.html().includes('Faktor 1,08') || g.html().includes('Faktor 1.08'), 'factor shown');
+  assert.ok(g.html().includes('data-act="mlsave"'), 'save offered after the preview');
+  inp['tcr-mw'] = '80';
+  g.click('mlsave'); await new Promise((r) => setTimeout(r, 0));
+  assert.strictEqual(calls.length, 1, 'changed input: no save with the stale preview');
+  assert.ok(g.html().includes('neu berechnen') && !g.html().includes('data-act="mlsave"'), 'preview dropped, recompute asked');
+  inp['tcr-mw'] = '72,5';
+  g.click('mlpreview'); await new Promise((r) => setTimeout(r, 0));
+  assert.strictEqual(calls.length, 2);
+  g.click('mlsave'); await new Promise((r) => setTimeout(r, 0));
+  assert.strictEqual(calls.length, 3); assert.strictEqual(calls[2][6], true, 'third call confirms');
+  assert.ok(g.html().includes('id="tcr-mldone"'), 'done message');
+  assert.ok(!g.html().includes('data-act="mlsave"'), 'cannot save twice');
+  console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+
+
 Promise.all(asyncTests).then(() => {
 // ---- D110/D111: progression of supersets, top-set rows only, rep target ----
 /** @type {any} */

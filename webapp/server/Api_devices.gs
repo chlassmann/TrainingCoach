@@ -274,7 +274,7 @@ function api_deviceContext(gymId) {
     });
     var gymOf = {};
     ApiJobs_readTable_(Api_sheet_(ss, 'Sessions'), API_DEV_SESSIONS_ROWS).rows.forEach(function (s) { gymOf[String(s.Session_ID)] = String(s.Gym_ID || ''); });
-    var rows = ApiJobs_readTable_(Api_sheet_(ss, 'Sets'), API_DEV_SETS_ROWS).rows.map(function (r) { return ApiDev_setRow_(r, gymOf, fmt); });
+    var rows = ApiScale_apply_(ss, ApiJobs_readTable_(Api_sheet_(ss, 'Sets'), API_DEV_SETS_ROWS).rows.map(function (r) { return ApiDev_setRow_(r, gymOf, fmt); })); // P8 max-load
     var exerciseDevices = DevicesCore.exerciseDevicesFromSets(rows);
     var deviceExercises = DevicesCore.deviceExercises(exerciseDevices, anchors);
     // deviceLast: lastLoad with the device key for every exercise that has a device in the history

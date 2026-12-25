@@ -1368,6 +1368,7 @@ var TcRunner = (function () {
     else if (activeIdx(ex) < 0 && !ar) h += '<div class="note">Übung fertig. Weiter mit der nächsten Übung (Tab oben).</div>';
     var fin = ex.rows.length && activeIdx(ex) < 0 && !ar;
     h += '<div class="acts"><button data-act="addset">' + (ex.kind === 'superset' ? 'Runde +' : 'Satz +') + '</button>' +
+      (ex.kind === 'single' && st && ex.parts[0].exerciseId && !ex.parts[0].gymBound ? '<button data-act="maxload" title="Neue Basis messen: frühere Arbeitsgewichte dieser Übung werden angepasst">Max-Load messen</button>' : '') +
       (ex.kind === 'superset' ? ex.parts.map(function (_pt, k) { return '<button data-act="addset" data-part="' + k + '">Satz + A' + (k + 1) + '</button>'; }).join('') : '') + (fin && st && nextExIdx(st, exIdx) >= 0 ? '<button data-act="nextex">Nächste Übung</button>' : '') + (activeIdx(ex) >= 0 ? '<button data-act="skipex">Übung überspringen</button>' : '') + '</div>';
     if (st && unstarted(ex)) { // an exercise that has not started yet can move, be replaced by an alternative, or be combined into a superset
       var up = exIdx > 0, dn = exIdx < st.exercises.length - 1;
@@ -1568,6 +1569,19 @@ var TcRunner = (function () {
       return '<div class="sheet"><div class="in"><div class="row"><h2>Supersatz bilden</h2><span class="sp"></span><button data-act="closesheet">Schließen</button></div>' +
         '<div class="mu">' + esc(mx ? mx.name : '') + ' kombinieren mit:</div>' + cands.map(function (c) { return '<button class="sug" data-act="ssdo" data-j="' + c.k + '">' + esc(c.o.name) + '</button>'; }).join('') + '</div></div>';
     }
+    if (sheet === 'maxload') {
+      var ml = v.ui.ml || {}, mex = st.exercises[ml.i == null ? -1 : ml.i], mp = ml.pv;
+      return '<div class="sheet"><div class="in"><div class="row"><h2>Max-Load messen</h2><span class="sp"></span><button data-act="closesheet">Schließen</button></div>' +
+        '<div class="mu">' + esc(mex ? mex.name : '') + ': ein schwerer Satz (1–5 Wdh.). Aus Gewicht, Wdh. und RIR wird die neue Basis berechnet; alle früheren Arbeitsgewichte dieser Übung werden mit neu/alt skaliert.</div>' +
+        '<div class="row"><label class="mu" for="tcr-mw">Gewicht (kg)</label><input class="fld" id="tcr-mw" type="text" inputmode="decimal" autocomplete="off" value="' + esc(ml.w || '') + '"></div>' +
+        '<div class="row"><label class="mu" for="tcr-mr">Wdh.</label><input class="fld" id="tcr-mr" type="text" inputmode="numeric" autocomplete="off" value="' + esc(ml.reps || '') + '">' +
+        '<label class="mu" for="tcr-mi">RIR</label><input class="fld" id="tcr-mi" type="text" inputmode="numeric" autocomplete="off" value="' + esc(ml.rir == null ? '0' : ml.rir) + '"></div>' +
+        (ml.err ? '<div class="note" id="tcr-mlerr" style="border-color:var(--red)">' + esc(ml.err) + '</div>' : '') +
+        (ml.done ? '<div class="note" id="tcr-mldone">Gespeichert: alle früheren Arbeitsgewichte × ' + esc(fmtNum(ml.done.factor)) + '. Gilt ab dem nächsten Laden der App; laufende Sätze bleiben unverändert.</div>' :
+          mp ? '<div class="note" id="tcr-mlpv"><b>Faktor ' + esc(fmtNum(mp.factor)) + '</b>: e1RM alt ' + esc(fmtNum(mp.oldE1rm)) + ' kg → neu ' + esc(fmtNum(mp.newE1rm)) + ' kg. Alle früheren Arbeitsgewichte dieser Übung × ' + esc(fmtNum(mp.factor)) + '.</div>' +
+            '<button class="ok" data-act="mlsave"' + (ml.busy ? ' disabled' : '') + '>Skalierung speichern</button>' : '') +
+        (ml.done ? '' : '<div class="acts"><button data-act="mlpreview"' + (ml.busy ? ' disabled' : '') + '>' + (mp ? 'Neu berechnen' : 'Faktor berechnen') + '</button></div>') + '</div></div>';
+    }
     if (sheet === 'delrow') {
       var dx = st.exercises[v.ui.del ? v.ui.del.i : -1], dro = dx && dx.rows.filter(function (r) { return v.ui.del && r.no === v.ui.del.no; })[0];
       var what = dx && dx.kind === 'superset' ? 'Runde' : 'Satz';
@@ -1739,7 +1753,7 @@ var TcRunner = (function () {
     var g = /** @type {any} */ (globalThis);
     /** @type {State|null} */
     var st = null;
-    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, swapReason?:string, ssFrom:number|null, rpe:number|null, finishContext?:any, fcedit?:boolean, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, nlDraft:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null, week:{state:string, data:any, err:string, seq:number}, assess:{busy:boolean, text:string, verdict:string}|null}} */
+    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, swapReason?:string, ssFrom:number|null, rpe:number|null, finishContext?:any, fcedit?:boolean, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, nlDraft:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null, week:{state:string, data:any, err:string, seq:number}, assess:{busy:boolean, text:string, verdict:string}|null, ml?:any}} */
     var ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', nl: null, week: { state: '', data: null, err: '', seq: 0 }, assess: null };
 
     function boot() {
@@ -2228,6 +2242,25 @@ var TcRunner = (function () {
       if (act === 'nldiscard') { ui.sheet = ''; ui.nl = null; ui.nlDraft = ''; render(); return; }
       if (act === 'closesheet') { ui.sheet = ''; render(); return; }
       if (!st) return;
+      if (act === 'maxload') { ui.ml = { i: st.cur, w: '', reps: '', rir: '0', pv: null, err: '', busy: false, done: null }; ui.sheet = 'maxload'; render(); return; }
+      if (act === 'mlpreview' || act === 'mlsave') {
+        var mls = ui.ml, mlex = mls && st.exercises[mls.i], mlId = mlex && mlex.parts[0] && mlex.parts[0].exerciseId;
+        if (!mls || !mlId || mls.busy || typeof ctx.call !== 'function') return;
+        var mlW0 = mls.w, mlR0 = mls.reps, mlI0 = mls.rir;
+        mls.w = val('tcr-mw'); mls.reps = val('tcr-mr'); mls.rir = val('tcr-mi');
+        if (act === 'mlsave' && (mls.w !== mlW0 || mls.reps !== mlR0 || mls.rir !== mlI0)) { mls.pv = null; mls.err = 'Eingaben geändert — bitte den Faktor neu berechnen.'; render(); return; } // never save a factor the shown inputs no longer produce
+        if (act === 'mlpreview') mls.pv = null;
+        var mlW = Number(String(mls.w).replace(',', '.')), mlR = Number(mls.reps), mlI = mls.rir === '' ? 0 : Number(mls.rir);
+        if (!(mlW > 0) || !Number.isInteger(mlR) || mlR < 1 || mlR > 5 || !Number.isInteger(mlI) || mlI < 0) { mls.err = 'Bitte Gewicht, Wdh. (1–5) und RIR (0 oder mehr) eingeben.'; render(); return; }
+        mls.busy = true; mls.err = ''; render();
+        var mlSave = act === 'mlsave';
+        Promise.resolve(ctx.call('api_maxLoad', mlId, mlW, mlR, mlI, st.date, mlSave)).then(function (env) {
+          mls.busy = false;
+          if (env && env.ok && env.data) { if (mlSave) mls.done = env.data; else mls.pv = env.data; } else mls.err = (env && env.err && env.err.msg) || 'Max-Load konnte nicht berechnet werden.';
+          render();
+        }, function () { mls.busy = false; mls.err = 'Keine Verbindung — bitte erneut versuchen.'; render(); });
+        return;
+      }
       if (act === 'abort') { ui.sheet = 'abort'; render(); return; } // P17: in-app confirm sheet (window.confirm is blocked in the sandboxed iframe)
       if (act === 'abortyes') { abortSession(st, d); clearSaved(); st = null; ui.sheet = ''; sync(false); return; }
       if (blockReason()) { render(); return; }

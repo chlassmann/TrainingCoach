@@ -17,6 +17,8 @@ const vm = require('vm');
 const ApiCore = require('../server/api_core.js');
 
 const DevicesCore = require('../server/devices_core.js');
+const LoadScaleCore = require('../server/load_scale_core.js');
+const { applyLoadScale } = require('../rules/loadScale.js');
 
 const { isoDateCell } = require('../rules/volumeAdapter.js');
 
@@ -87,14 +89,15 @@ const SETS = [
 function harness(links, changelog, extra) {
   const ex = extra || {};
   /** @type {Record<string, any>} */ const sheets = {};
-  ['Gyms', 'EquipmentCatalog', 'GymEquipment', 'ChangeLog', 'Exercises', 'Sets', 'Sessions'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
+  ['Gyms', 'EquipmentCatalog', 'GymEquipment', 'ChangeLog', 'Exercises', 'Sets', 'Sessions', 'RuleParams'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
   const seed = (/** @type {string} */ tab, /** @type {any[]} */ rows) => rows.forEach((r) => sheets[tab].data.push(headerOf(tab).map((h) => (r[h] === undefined ? '' : r[h]))));
   seed('Gyms', GYMS); seed('EquipmentCatalog', ex.catalog || CATALOG_FULL); seed('GymEquipment', links || LINKS); seed('ChangeLog', changelog || []);
+  seed('RuleParams', [{ Param_ID: 'e1rm.max_reps_rir', Value: '12', Status: 'active' }]);
   seed('Exercises', ex.exercises || EXERCISES); seed('Sets', ex.sets || SETS); seed('Sessions', ex.sessions || SESSIONS);
   const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'Europe/Berlin' };
   const state = { bumps: 0, locks: 0, busy: false };
   const sandbox = {
-    console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, ApiCore, DevicesCore, SCHEMA_V: 1, BUILD_ID: 'b',
+    console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, ApiCore, DevicesCore, LoadScaleCore, SCHEMA_V: 1, BUILD_ID: 'b',
     Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'OWNER_EMAIL' ? 'me@x' : null) }) },
     CacheService: { getScriptCache: () => ({ get: () => null, put: () => { state.bumps++; } }) },
@@ -102,11 +105,11 @@ function harness(links, changelog, extra) {
     Utilities: { formatDate: (/** @type {any} */ d) => (d instanceof Date ? d.toISOString() : String(d)).slice(0, 10) },
     Rules: {
       tableObjects: (/** @type {any} */ t) => t.rows.map((/** @type {any[]} */ r) => Object.fromEntries(t.header.map((/** @type {string} */ h, /** @type {number} */ i) => [h, r[i]]))),
-      isoDateCell, lastLoad
+      isoDateCell, lastLoad, applyLoadScale, e1rm: require('../rules/e1rm.js').e1rm
     }
   };
   const c = vm.createContext(sandbox);
-  for (const f of ['Api.gs', 'Api_jobs.gs', 'Api_devices.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
+  for (const f of ['Api.gs', 'Api_jobs.gs', 'Api_devices.gs', 'Api_loadscale.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
   Object.assign(c, { Api_ss_: () => ss, Api_log_() {}, Api_bumpVersion_: () => { state.bumps++; } });
   /** @param {string} code @returns {any} */
   const run = (code) => vm.runInContext(code, c);
@@ -443,6 +446,47 @@ test('api_linkDevices (batch): validation — bad gym id, empty list, >50 device
   assert.strictEqual(mixed.data.results[1].err.code, 'VALIDATION');
   assert.strictEqual(h.rows('GymEquipment').length, 2, 'only the valid device written');
   assert.strictEqual(h.rows('ChangeLog').length, 1);
+});
+
+/** @param {string} d @param {string} w */
+const press = (d, w) => ({ Set_ID: 'P' + d, Session_ID: 'SES_a', Granularity: 'set', Date: d, Exercise_ID: 'EX_db_press', Set_No: '1', Role: 'work', Status: 'done', Weight_Kg: w, Reps: '5', RIR: '0' });
+
+test('P8 api_maxLoad: preview writes nothing; confirm appends ONE ChangeLog row; the next read sees the scaled load; same day twice = DUPLICATE', () => {
+  const h = harness(undefined, undefined, { sets: [press('2026-12-10', '100')] });
+  const today = '2026-12-25';
+  const pv = h.run("api_maxLoad('EX_db_press', 110, 5, 0, '" + today + "', false)");
+  assert.strictEqual(pv.ok, true, JSON.stringify(pv));
+  assert.deepStrictEqual([pv.data.factor, pv.data.saved], [1.1, false]);
+  assert.strictEqual(h.rows('ChangeLog').length, 0, 'preview is read-only');
+  const ok = h.run("api_maxLoad('EX_db_press', 110, 5, 0, '" + today + "', true)");
+  assert.strictEqual(ok.ok, true, JSON.stringify(ok));
+  assert.strictEqual(ok.data.saved, true);
+  const ch = h.rows('ChangeLog');
+  assert.strictEqual(ch.length, 1);
+  assert.deepStrictEqual([ch[0].Entity, ch[0].Entity_ID, ch[0].Source], ['exercise', 'EX_db_press', 'user']);
+  assert.strictEqual(JSON.parse(ch[0].After_Json).kind, 'load_scale');
+  assert.ok(h.state.bumps >= 1, 'data version bumped so the next bootstrap re-reads');
+  const scales = h.run("ApiScale_load_(Api_ss_())");
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(scales)), [{ exerciseId: 'EX_db_press', date: today, factor: 1.1 }]);
+  const dup = h.run("api_maxLoad('EX_db_press', 110, 5, 0, '" + today + "', true)");
+  assert.strictEqual(dup.ok, false); assert.strictEqual(dup.err.code, 'DUPLICATE');
+  assert.strictEqual(h.rows('ChangeLog').length, 1, 'no second row');
+});
+
+test('P8 api_maxLoad: bad reps / unknown exercise / absurd factor are refused with no write; busy lock is retryable', () => {
+  const h = harness(undefined, undefined, { sets: [press('2026-12-10', '100')] });
+  assert.strictEqual(h.run("api_maxLoad('EX_db_press', 110, 9, 0, '2026-12-25', true)").err.code, 'VALIDATION');
+  assert.strictEqual(h.run("api_maxLoad('EX_unknown', 110, 5, 0, '2026-12-25', true)").ok, false);
+  assert.strictEqual(h.run("api_maxLoad('EX_db_press', 900, 5, 0, '2026-12-25', true)").ok, false);
+  assert.strictEqual(h.rows('ChangeLog').length, 0);
+  h.state.busy = true;
+  const busy = h.run("api_maxLoad('EX_db_press', 110, 5, 0, '2026-12-25', true)");
+  assert.strictEqual(busy.err.code, 'LOCK_BUSY');
+});
+
+test('P8 ApiScale_load_ never throws: no ChangeLog tab -> no scales', () => {
+  const h = harness();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(h.run("ApiScale_load_({ getSheetByName: function () { return null; } })"))), []);
 });
 
 if (failed) { console.error(failed + ' test(s) failed'); process.exit(1); }

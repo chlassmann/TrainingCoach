@@ -637,6 +637,7 @@ function Api_buildBootstrap_(sessionDate) {
         Status: String(r.Status), Role: String(r.Role), Weight_Raw: String(r.Weight_Raw), Weight_Kg: r.Weight_Kg === '' ? null : Number(r.Weight_Kg), Reps: r.Reps, RIR: r.RIR === '' ? null : Number(r.RIR),
         Deviation: Api_isTrue_(r.Deviation), Feedback_Source: String(r.Feedback_Source || 'unknown'), Substitution_Reason: String(r.Substitution_Reason || 'unknown') };
     }) : [];
+    rows = Rules.applyLoadScale(rows, ApiScale_load_(ss), { plateStep: plateSteps }); // P8 max-load: earlier weights of a re-measured exercise count on the new basis
     var exIds = {};
     rows.forEach(function (r) { if (r.Exercise_ID) exIds[r.Exercise_ID] = true; });
     // key `last` by every gym id that actually occurs (Gyms tab AND Sessions.Gym_ID): a spelling mismatch between the tabs
