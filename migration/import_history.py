@@ -239,8 +239,6 @@ for _id in (
     "EX_machine_rows_chest_supported_or_seated",
     "EX_seated_cable_row",
     "EX_t_bar_rows",
-    "EX_reverse_pec_deck",
-    "EX_cable_reverse_fly",
 ):
     MOVEMENT_PATTERN[_id] = "horizontal_pull"
 for _id in (
@@ -258,7 +256,6 @@ for _id in (
     "EX_machine_overhead_press",
     "EX_schulterdr_cken_kh",
     "EX_schulterdr_cken_kh_5c59",
-    "EX_tricep_dips",
 ):
     MOVEMENT_PATTERN[_id] = "vertical_push"
 for _id in (
@@ -289,6 +286,15 @@ for _id in (
     "EX_barbell_reverse_curls",
 ):
     MOVEMENT_PATTERN[_id] = "brachialis"
+for _id in (
+    "EX_tricep_dips",
+):
+    MOVEMENT_PATTERN[_id] = "dip"
+for _id in (
+    "EX_reverse_pec_deck",
+    "EX_cable_reverse_fly",
+):
+    MOVEMENT_PATTERN[_id] = "rear_delt"
 
 ANCHOR_RE = re.compile(r"^(barbell bench press|barbell overhead press|barbell rows?|lat pulldown|"
                        r"weighted pull-ups.*|romanian deadlift \(lh\)|back squat)$", re.I)
