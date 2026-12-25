@@ -301,6 +301,27 @@ var ApiOpsCore = (function () {
     return { stored: stored };
   }
 
+  /**
+   * proposal_decide: thin wrapper over the existing decide logic (api_decideProposal / ProposalCore.decide), injected as ctx.decideProposal(proposalId, decision, baseRev)
+   * -> {err}|{data}. planBatch stays pure: the injected function does the sheet writes (ChangeLog first, Proposals last) and is idempotent by proposal status, so a crash between
+   * it and the OpsDedup row heals on retry. Replay protection by opId is the shared OpsDedup tail; a repeat of an already applied decision answers duplicate.
+   * @param {any} b @returns {any}
+   */
+  function proposalDecide(b) {
+    var opId = b.opId, p = b.p, ctx = b.ctx;
+    if (typeof ctx.decideProposal !== 'function') { return { result: { opId: opId, status: 'rejected', err: { code: 'NOT_IMPLEMENTED', msg: b.ERR_MSG.NOT_IMPLEMENTED, retryable: false } } }; }
+    var r = ctx.decideProposal(p.proposalId, p.decision, p.baseRev);
+    if (r.err) {
+      var code = String(r.err.code || 'INTERNAL');
+      if (code === 'LOCK_BUSY' || code === 'INTERNAL') return { result: { opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: b.ERR_MSG.INTERNAL, retryable: true } } };
+      return { result: { opId: opId, status: 'rejected', err: { code: code, msg: String(r.err.msg || 'Der Vorschlag lässt sich nicht entscheiden.'), retryable: false } } };
+    }
+    var data = r.data || {};
+    var stored = { rowRef: { tab: 'Proposals', id: p.proposalId }, status: data.status, rev: data.rev, changes: data.changes };
+    if (data.duplicate) return { result: b.dup(Object.assign({ duplicateOf: 'proposal_status' }, stored)) };
+    return { stored: stored };
+  }
+
   /** readiness (D174: only the last answer of a day counts). @param {any} b @returns {any} */
   function readiness(b) {
     var opId = b.opId, p = b.p, ctx = b.ctx, add = b.add, readinessIds = b.readinessIds, readinessRows = b.readinessRows, latestReadinessOf = b.latestReadinessOf;
@@ -324,7 +345,7 @@ var ApiOpsCore = (function () {
   var HANDLERS = {
     set_log: setOp, set_edit: setOp, set_skip: setOp, set_add: setOp, exercise_skip: exerciseSkip, exercise_add: exerciseAdd,
     session_start: sessionStart, session_finish: sessionFinish, session_reopen: sessionFinish,
-    readiness: readiness, body_week: bodyWeek, health_flag_discard: healthFlagDiscard, outlook_save: outlookSave,
+    readiness: readiness, body_week: bodyWeek, health_flag_discard: healthFlagDiscard, outlook_save: outlookSave, proposal_decide: proposalDecide,
   };
 
   return { HANDLERS: HANDLERS };

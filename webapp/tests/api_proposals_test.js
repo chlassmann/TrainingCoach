@@ -99,6 +99,20 @@ test('accept a preference: Preferences row, ChangeLog row, Proposals row last (a
   assert.strictEqual(h.state.bumps, 1); assert.strictEqual(h.state.locks, 1);
 });
 
+test('P7-4: ApiProp_decideLocked_ (the proposal_decide queue op body) writes like the endpoint but takes no lock and defers bump/follow-up to ApiProp_afterDecide_', () => {
+  const h = harness([prop('PR_X1', PREF_PAYLOAD)]);
+  const out = h.c.ApiProp_decideLocked_(h.c.Api_ss_(), 'PR_X1', 'accept', 1);
+  assert.strictEqual(out.data.status, 'accepted');
+  assert.strictEqual(h.state.locks, 0, 'caller holds the lock'); assert.strictEqual(h.state.bumps, 0, 'bump is the caller\'s job, after the lock');
+  assert.deepStrictEqual([h.rows('Preferences').length, h.rows('ChangeLog').length, h.rows('Proposals')[0].Status], [1, 1, 'accepted']);
+  h.c.ApiProp_afterDecide_(out);
+  assert.strictEqual(h.state.bumps, 1);
+  const again = h.c.ApiProp_decideLocked_(h.c.Api_ss_(), 'PR_X1', 'accept', 1);
+  assert.strictEqual(again.data.duplicate, true);
+  const stale = h.c.ApiProp_decideLocked_(h.c.Api_ss_(), 'PR_X1', 'decline', 1);
+  assert.strictEqual(stale.err.code, 'CONFLICT');
+});
+
 test('replay of the same decision: duplicate ack, nothing written twice, no second bump', () => {
   const h = harness([prop('PR_X1', PREF_PAYLOAD)]);
   h.call('PR_X1', 'accept', 1);
