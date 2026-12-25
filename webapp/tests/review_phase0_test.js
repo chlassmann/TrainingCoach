@@ -117,8 +117,8 @@ test('D197 adapter (vm): ApiDriveImport_writeWithSplit_ re-sends a soft-rejected
   const held = logs.find((l) => /zurückgehalten/.test(l.msg));
   assert.ok(held, 'held days logged'); assert.strictEqual(JSON.stringify(Array.from(held.c.held, (h) => h.day)), JSON.stringify(['2026-11-20']));
 });
-test('D197 api_core passes the confirmable flag of a soft body_week rejection through to the client and the importer', () => {
-  assert.ok(/confirmable: bw\.err && bw\.err\.confirmable === true \? true : undefined/.test(read('server/api_core.js')));
+test('D197 the body_week handler (api_ops_core) passes the confirmable flag of a soft body_week rejection through to the client and the importer', () => {
+  assert.ok(/confirmable: bw\.err && bw\.err\.confirmable === true \? true : undefined/.test(read('server/api_ops_core.js')));
 });
 test('H6 the original rejection is real: the same week WITHOUT confirm is rejected as "Bitte prüfen"', () => {
   const pl = { weekStart: '2026-11-20', days: { '2026-11-20': { kcal: 1390 } }, source: 'healthsync' };

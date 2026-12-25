@@ -71,7 +71,7 @@ sequenceDiagram
 3. Server per op: validate, dedup by `opId`, for `set_log`/`set_add` only, secondary natural key `Session_ID|Slot_ID|Set_No` (`Slot_ID` is stable per exercise instance, reorder never changes it), append; result stored in OpsDedup (replay returns stored result).
 4. Edits of a saved set are `set_edit` ops that append a new Sets row with `Supersedes_ID` = `Set_ID` of the corrected row (append-only; readers use only rows not superseded, `Op_ID` kept for audit). `set_edit` is not natural-key deduplicated.
 5. `Granularity=set` for new rows; legacy per-exercise rows stay readable (D9).
-6. Op types in the same batch path (as in 05 FN-02): `set_log`, `set_edit`, `set_skip`, `set_add`, `exercise_skip`, `exercise_add`, `exercise_reorder`, `session_start`, `session_finish`, `readiness`; session start and finish are ops like sets, not separate endpoints.
+6. Op types in the same batch path (as in 05 FN-02): `set_log`, `set_edit`, `set_skip`, `set_add`, `exercise_skip`, `exercise_add`, `session_start`, `session_finish`, `readiness`; session start and finish are ops like sets, not separate endpoints.
 **Failure/retry.** Partial batch failure returns per-op results, only failed ops stay queued. `failed-permanent` shows a red dot and an entry in the queue screen; export-to-clipboard as last resort. `beforeunload` hint if queue non-empty. Finish sheet says "Alles gesichert" or "N Sätze offen, App nicht schließen".
 **Latency.** Local commit under 50 ms; server ack under 3 s, never blocking.
 **Tabs touched.** Sets (append), OpsDedup (append), Sessions (upsert on first set); errors go to Cloud Logging.
@@ -365,7 +365,7 @@ sequenceDiagram
 ```
 **Steps.**
 1. **Skip** is a logged row with `Status=skipped` (no weight/reps), never a missing row; skipped sets do not count towards volume, progression ignores them. Skipping an anchor's top set shows the effect on the weekly group sum (rules module), no block.
-2. **Add set/exercise** is logged with `Status=unplanned`; added sets count to volume once mapped; `validatePlan` runs as warning only (session cap about 11 per group, time cap) because the user's action wins. Reorder (`exercise_reorder` op) changes `Exercise_Order` and superset grouping, nothing else.
+2. **Add set/exercise** is logged with `Status=unplanned`; added sets count to volume once mapped; `validatePlan` runs as warning only (session cap about 11 per group, time cap) because the user's action wins. Reorder (`exerciseOrder` on the set ops, no separate op) changes `Exercise_Order` and superset grouping, nothing else.
 3. **Free text** keeps the typed name verbatim (through `safeText`); the Exercises row carries `Mapping_Status=unmapped`. Unmapped exercises are excluded from volume and Woche shows a visible hint "1 Übung nicht zugeordnet" with a tap to resolve (D19).
 4. Mapping job: exact alias match first (deterministic, TAB-30 `ExerciseAlias`), else embedding similarity; the user always confirms (proposal `Kind = exercise_alias`), nothing maps automatically. Confirmation writes an `ExerciseAlias` row and re-links earlier rows with the same text. Catalogue entry needs `Equipment_Type`; if unknown the proposal asks one chip question.
 5. The first-keyword-wins collision pitfall ("Maschine" contains "chin") is avoided because runtime matching is exact alias only, never substring (`exercise_map.csv` keywords are used once at import).
