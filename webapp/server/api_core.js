@@ -49,7 +49,7 @@ var ApiCore = (function () {
   // P7-0 decisions: exercise_reorder (order travels as exerciseOrder on set ops), new_device_baseline (set_edit) and exercise_free_text (folded into exercise_add) get no op type.
   var OP_TYPES = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'session_start',
     'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'note', 'pref_save', 'proposal_decide', 'outlook_save'];
-  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'outlook_save'];
+  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'outlook_save'];
   var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
   var ROLES = ['top', 'backoff', 'work', 'warmup'];
   var CAP_ID = 64, CAP_TEXT = 200, CAP_NOTES = 500;
@@ -222,6 +222,17 @@ var ApiCore = (function () {
           Note: safeText(d.Note, 500), Source: d.Source === 'proposal' ? 'proposal' : 'user' });
       }
       return { ok: true, type: t, p: { days: days } };
+    }
+    if (t === 'exercise_add') { // declares an unplanned slot (one ChangeLog row, no Sets rows); the sets follow as set_add under the same slotId
+      if (!idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId fehlt.');
+      if (!idOk(pl.slotId)) return bad('VALIDATION', 'slotId fehlt.');
+      var addExId = pl.exerciseId == null ? '' : pl.exerciseId;
+      if (addExId !== '' && !/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(addExId)) return bad('VALIDATION', 'exerciseId ungültig.');
+      var addTyped = safeText(pl.exerciseTyped, CAP_TEXT);
+      if (addExId === '' && addTyped === '') return bad('VALIDATION', 'Übung fehlt.');
+      var addSets = intIn(pl.sets, 1, 10);
+      if (addSets === null) return bad('VALIDATION', 'Satzanzahl muss zwischen 1 und 10 liegen.');
+      return { ok: true, type: t, p: { sessionId: pl.sessionId, slotId: pl.slotId, exerciseId: addExId, exerciseTyped: addTyped, sets: addSets } };
     }
     // set_log | set_edit | set_skip | set_add | exercise_skip (= set_skip for several sets of one slot)
     /** @type {number[]|null} */ var skipNos = null;

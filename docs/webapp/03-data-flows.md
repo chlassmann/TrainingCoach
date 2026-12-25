@@ -353,9 +353,9 @@ sequenceDiagram
   else unknown text
     R-->>C: unmapped (stored as typed)
   end
-  C->>Q: enqueue op {set_skip | exercise_skip | set_add | exercise_add (Status=unplanned)}
+  C->>Q: enqueue op {set_skip | exercise_skip | set_add (Status=unplanned) | exercise_add (declares the slot)}
   Q->>A: api_batchWrite
-  A->>S: append Sets rows (Status=skipped | unplanned), Exercises candidate (Mapping_Status=unmapped)
+  A->>S: append Sets rows (Status=skipped | unplanned), ChangeLog row for exercise_add (no Sets rows), Exercises candidate (Mapping_Status=unmapped)
   A->>S: enqueue Jobs (Type=exercise_mapping, agent AG-06, when unmapped, FN-06/FN-10)
   J->>G: embed name, rank against Exercises (text-embedding-3-small), optional LLM label
   J->>S: Proposals(mapping: top-3 candidates, muscles, Equipment_Type)

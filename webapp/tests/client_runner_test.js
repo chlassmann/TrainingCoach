@@ -451,7 +451,7 @@ test('makeSuperset: two unstarted singles -> one superset (longer leads, extra r
   assert.notStrictEqual(merged.group, k.st.exercises[1].group);
   const view = { now: k.deps.now(), ui: { sheet: '' }, pending: {}, rejected: {} };
   k.st.cur = 2; assert.ok(L.renderHtml(k.st, view, k.deps).includes('Runde 1'));
-  tapRir(k.st, 2, 1); assert.ok(L.confirmRow(k.st, 2, k.deps).ok); assert.strictEqual(k.ops.length, 2); assert.strictEqual(k.ops[0].payload.supersetGroup, merged.group); validateAll(k.ops);
+  tapRir(k.st, 2, 1); assert.ok(L.confirmRow(k.st, 2, k.deps).ok); const kSets = k.ops.filter((o) => o.type !== 'exercise_add'); assert.strictEqual(kSets.length, 2); assert.strictEqual(kSets[0].payload.supersetGroup, merged.group); validateAll(k.ops);
   assert.strictEqual(L.makeSuperset(k.st, 2, 1, k.deps), null, 'started exercise cannot be combined');
 });
 
@@ -498,8 +498,9 @@ test('render: escapes free text, no connectivity header, per-set dot only when u
   assert.match(TcRunner.CSS, /\.ok\{[^}]*min-height:var\(--tc-btn-primary\)/); assert.match(TcRunner.CSS, /button\{[^}]*min-height:var\(--tc-btn-min\)/);
   assert.ok(!html.includes('<style>'), 'P2-5: the render no longer inlines the CSS (injected once per document)');
   m.st.cur = 0; tapRir(m.st, 0, 1); L.confirmRow(m.st, 0, m.deps);
-  view.pending[m.ops[0].opId] = true; html = L.renderHtml(m.st, view, m.deps); assert.ok(html.includes('class="dw"'));
-  view.pending = {}; view.rejected[m.ops[0].opId] = true; assert.ok(L.renderHtml(m.st, view, m.deps).includes('dot err'));
+  const setOp0 = m.ops.filter((o) => o.type !== 'exercise_add')[0];
+  view.pending[setOp0.opId] = true; html = L.renderHtml(m.st, view, m.deps); assert.ok(html.includes('class="dw"'));
+  view.pending = {}; view.rejected[setOp0.opId] = true; assert.ok(L.renderHtml(m.st, view, m.deps).includes('dot err'));
   assert.ok(L.renderHtml(m.st, Object.assign({}, view, { ui: { sheet: 'finish' } }), m.deps).includes('Training abschließen'));
   assert.ok(L.renderHtml(null, Object.assign({}, view, { startInfo: { hasPlan: false } }), m.deps).includes('Training starten'));
 });
@@ -754,6 +755,33 @@ test('fix A(f): checkText red-flag hit on a new exercise name or note blocks add
   assert.strictEqual(savedState(g.store).exercises.length, n0);
   fields['tcr-nt'] = ''; g.click('doadd');
   assert.strictEqual(savedState(g.store).exercises.length, n0 + 1);
+});
+
+test('P7-3: adding an exercise enqueues one exercise_add with the part slotId; the later set_add carries the same slotId', () => {
+  const m = fresh({ exerciseAlias: { 'triceps kickback': 'TRIKICK' } });
+  const before = m.ops.length;
+  const ex = L.addExercise(m.st, { name: ' Triceps   Kickback ', sets: 4 }, m.deps);
+  assert.ok(ex);
+  const added = m.ops.slice(before); assert.strictEqual(added.length, 1);
+  assert.strictEqual(added[0].type, 'exercise_add');
+  assert.strictEqual(added[0].payload.sessionId, m.st.sessionId);
+  assert.strictEqual(added[0].payload.slotId, ex.parts[0].slotId);
+  assert.strictEqual(added[0].payload.exerciseId, 'TRIKICK', 'alias lookup collapses inner whitespace like the server');
+  assert.strictEqual(added[0].payload.sets, 4);
+  assert.ok(!('exerciseOrder' in added[0].payload), 'the order is set by the first logged set');
+  validateAll(added);
+  const idx = m.st.exercises.length - 1; tapRir(m.st, idx, 1); L.confirmRow(m.st, idx, m.deps);
+  const setAdd = m.ops[m.ops.length - 1]; assert.strictEqual(setAdd.type, 'set_add'); assert.strictEqual(setAdd.payload.slotId, ex.parts[0].slotId);
+  assert.ok(!ex.rows.some((r) => r.cells.some((c) => c.opId && c.opId === added[0].opId)), 'exercise_add writes no Sets row, so no cell carries its opId');
+});
+
+test('P7-3: an unmapped free-text exercise is declared with exerciseId "" and the typed name; a rejected add (empty name) enqueues nothing', () => {
+  const m = fresh(null); const before = m.ops.length;
+  L.addExercise(m.st, { name: 'Zottelcurl' }, m.deps);
+  assert.strictEqual(L.addExercise(m.st, { name: '  ' }, m.deps), null);
+  const added = m.ops.slice(before); assert.strictEqual(added.length, 1);
+  assert.strictEqual(added[0].payload.exerciseId, ''); assert.strictEqual(added[0].payload.exerciseTyped, 'Zottelcurl'); assert.strictEqual(added[0].payload.sets, 3);
+  validateAll(added);
 });
 
 test('fix A(14): double tap on Überspringen skips only one set', () => {
