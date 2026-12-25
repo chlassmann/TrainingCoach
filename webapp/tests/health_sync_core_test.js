@@ -115,6 +115,18 @@ test('health_sync executeJob stores a compact result and requeues a deferred run
   assert.strictEqual(HealthSyncCore.executeJob(job, {}).permanent, true);
 });
 
+test('health_sync executeJob falls back for invalid retry delays and caps long delays', () => {
+  const job = { Job_ID: 'JOB_hs_retry', Params_Json: '{"days":["2026-12-10"]}' };
+  const executeWithRetryMs = (retryMs) => HealthSyncCore.executeJob(job, {
+    todayIso: () => '2026-12-21',
+    healthSyncRun: () => ({ deferred: true, retryMs })
+  });
+  for (const retryMs of [0, -1, NaN, Infinity]) {
+    assert.strictEqual(executeWithRetryMs(retryMs).retryMs, 60000, String(retryMs));
+  }
+  assert.strictEqual(executeWithRetryMs(3600000).retryMs, 900000);
+});
+
 test('jobResult counts rejected days as errors, keeps held days separate and reports deferred separately', () => {
   const result = HealthSyncCore.jobResult({ processed: 4, results: [
     { status: 'rejected', err: 'hard' }, { status: 'rejected', held: true }, { status: 'deferred' }, { status: 'acked' }
