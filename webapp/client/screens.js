@@ -372,6 +372,7 @@ var TcScreens = (function () {
   /** @returns {any} the shared picker/catalogue module (global in the browser, require under Node) */
   function picker() { var g = /** @type {any} */ (globalThis); return g.TcPicker || require('./picker.js'); }
   function settingsRef() { var g = /** @type {any} */ (globalThis); return g.TcSettings || require('./settings.js'); }
+  function prefsRef() { var g = /** @type {any} */ (globalThis); return g.TcPrefs || require('./prefs.js'); }
   function outlookRef() { var g = /** @type {any} */ (globalThis); return g.TcOutlook || require('./outlook.js'); }
   /** Catalogue type key (pull, push, legsa, upper, fullbody, other) -> the RETRO_TYPES value the session_start carries, '' when none. @param {string} key @returns {string} */
   function retroTypeOf(key) {
@@ -1852,9 +1853,12 @@ var TcScreens = (function () {
       if (rejected.length) kids.push(card('Zuletzt abgelehnt', rejected.slice(-5).reverse().map(function (/** @type {any} */ e) {
         return h('div', { style: 'margin:0 0 6px;' }, [h('strong', null, (e.op && e.op.type) || 'Eintrag'), h('div', { style: MUTED }, (e.err && e.err.msg) || 'abgelehnt')]);
       })));
-      kids.push(card('Regeln (nur Anzeige)', [row('Ziel je Gruppe', p['corridor.target.min'] != null ? p['corridor.target.min'] + '–' + p['corridor.target.max'] + ' Sätze' : ''),
+      var prefBox = h('div', null, []);
+      try { prefsRef().renderInto(ctx, prefBox, render); } catch (e) { prefBox.appendChild(h('div', { style: 'color:var(--bad);' }, 'Regeln nicht verfügbar: ' + String(e))); }
+      kids.push(card('Regeln', [prefBox]));
+      kids.push(card('Rechenparameter (nur Anzeige)', [row('Ziel je Gruppe', p['corridor.target.min'] != null ? p['corridor.target.min'] + '–' + p['corridor.target.max'] + ' Sätze' : ''),
         row('Akzeptabel', p['corridor.ok.min'] != null ? p['corridor.ok.min'] + '–' + p['corridor.ok.max'] + ' Sätze' : ''), row('Waden-Obergrenze', p['cap.week.calves']),
-        row('Obergrenze je Einheit', p['session.group_cap']), note('Regeln werden im Coach-Chat geändert, nicht hier.')]));
+        row('Obergrenze je Einheit', p['session.group_cap']), note('Diese Zahlen kommen aus der Tabelle RuleParams und werden nicht hier geändert.')]));
       kids.push(card('Version', [row('Server-Build', boot && boot.serverBuildId), row('Regeln', boot && boot.rulesHash), row('Schema', boot && boot.schemaV)]));
       return kids;
     }

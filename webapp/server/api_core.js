@@ -49,7 +49,7 @@ var ApiCore = (function () {
   // P7-0 decisions: exercise_reorder (order travels as exerciseOrder on set ops), new_device_baseline (set_edit) and exercise_free_text (folded into exercise_add) get no op type.
   var OP_TYPES = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'session_start',
     'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'note', 'pref_save', 'proposal_decide', 'outlook_save'];
-  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'outlook_save'];
+  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'outlook_save', 'proposal_decide', 'pref_save', 'note'];
   var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
   var ROLES = ['top', 'backoff', 'work', 'warmup'];
   var CAP_ID = 64, CAP_TEXT = 200, CAP_NOTES = 500;
@@ -147,6 +147,48 @@ var ApiCore = (function () {
     if (t === 'health_flag_discard') {
       if (!idOk(pl.flagId)) return bad('VALIDATION', 'flagId fehlt oder ist ungültig.');
       return { ok: true, type: t, p: { flagId: pl.flagId } };
+    }
+    if (t === 'proposal_decide') { // P7-4: queue wrapper over api_decideProposal (FN-13); the decide logic itself is injected via ctx.decideProposal
+      if (!idOk(pl.proposalId)) return bad('VALIDATION', 'Vorschlags-ID ungültig.');
+      if (['accept', 'decline', 'defer'].indexOf(pl.decision) < 0) return bad('VALIDATION', 'Entscheidung ungültig.');
+      var decBaseRev = intIn(pl.baseRev, 0, 1000000);
+      if (decBaseRev === null) return bad('VALIDATION', 'baseRev fehlt oder ist ungültig.');
+      return { ok: true, type: t, p: { proposalId: pl.proposalId, decision: pl.decision, baseRev: decBaseRev } };
+    }
+    if (t === 'note') { // P7-6: one free-text line the user wants kept (ChatLog TAB-31, Role user); no schema change
+      var noteText = safeText(pl.text, 1000);
+      if (!noteText) return bad('VALIDATION', 'Notiz fehlt.');
+      if (pl.sessionId != null && pl.sessionId !== '' && !idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId ungültig.');
+      return { ok: true, type: t, p: { text: noteText, sessionId: pl.sessionId ? pl.sessionId : '' } };
+    }
+    if (t === 'pref_save') { // P7-5: insert (no Rule_ID) or update (Rule_ID + baseRev) one Preferences row; deactivation is Active=false, never a delete
+      var prefId = pl.Rule_ID == null || pl.Rule_ID === '' ? '' : pl.Rule_ID;
+      if (prefId !== '' && !idOk(prefId)) return bad('VALIDATION', 'Rule_ID ungültig.');
+      /** @type {Record<string,string[]>} */
+      var prefEnums = { Priority: ['hard', 'soft'], Scope_Type: ['global', 'exercise', 'superset', 'muscle', 'week_count', 'session_type'],
+        Rule_Type: ['exclude', 'require', 'pairing', 'order', 'cap', 'ui', 'note', 'rest_min_hours'] };
+      for (var pk in prefEnums) if (prefEnums[pk].indexOf(String(pl[pk])) < 0) return bad('VALIDATION', 'Feld ' + pk + ' ist ungültig.');
+      var prefText = safeText(pl.Text_DE, 300);
+      if (!prefText) return bad('VALIDATION', 'Text fehlt.');
+      var prefScope = safeText(pl.Scope_Value == null ? '' : pl.Scope_Value, 100);
+      if (prefScope.charAt(0) === "'") return bad('VALIDATION', 'Bereich enthält ein unzulässiges Zeichen am Anfang.');
+      var prefJson = '';
+      if (pl.Rule_Json != null && pl.Rule_Json !== '') {
+        if (typeof pl.Rule_Json === 'string') { try { JSON.parse(pl.Rule_Json); } catch { return bad('VALIDATION', 'Rule_Json ist kein gültiges JSON.'); } prefJson = pl.Rule_Json; }
+        else prefJson = JSON.stringify(pl.Rule_Json);
+        if (prefJson.length > 2000) return bad('VALIDATION', 'Rule_Json ist zu lang.');
+      }
+      if (pl.Active != null && typeof pl.Active !== 'boolean') return bad('VALIDATION', 'Active muss ein boolescher Wert sein.');
+      /** @type {number|null} */ var prefBaseRev = 0;
+      if (prefId !== '') {
+        prefBaseRev = intIn(pl.baseRev, 0, 1000000);
+        if (prefBaseRev === null) return bad('VALIDATION', 'baseRev fehlt oder ist ungültig.');
+        if (pl.Supersedes) return bad('VALIDATION', 'Supersedes gilt nur beim Anlegen.');
+      } else if (pl.baseRev != null) return bad('VALIDATION', 'baseRev gilt nur beim Ändern.');
+      var prefSup = pl.Supersedes ? String(pl.Supersedes) : '';
+      if (prefSup !== '' && !idOk(prefSup)) return bad('VALIDATION', 'Supersedes ungültig.');
+      return { ok: true, type: t, p: { ruleId: prefId, baseRev: /** @type {number} */ (prefBaseRev), Priority: pl.Priority, Scope_Type: pl.Scope_Type, Scope_Value: prefScope, Rule_Type: pl.Rule_Type,
+        Rule_Json: prefJson, Text_DE: prefText, Active: pl.Active !== false, activeGiven: pl.Active != null, Supersedes: prefSup } };
     }
     if (t === 'session_start') {
       if (!idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId fehlt.');
@@ -329,7 +371,7 @@ var ApiCore = (function () {
    * unsupported (queue ops are minutes/days old, not weeks). sessionIds/readinessIds undefined = check skipped (unit tests / legacy callers).
    * readiness = tail of existing Readiness rows (id, date ISO, sessionId, sup); undefined = no Supersedes_ID chain and no Session_ID backfill (unit tests / legacy callers).
    * @typedef {{opIds: Record<string,string|object>|Map<string,string|object>, naturalKeys?: Iterable<string>, sessionIds?: Iterable<string>, readinessIds?: Iterable<string>, readiness?: Array<{id:string,date:string,sessionId:string,sup:string}>, sessionRows?: any[], changeLog?: any[], body?: Record<string,any>, bodyFailed?: Record<string,boolean>}} PlanState
-   * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any, outlookCore?: any, opHandlers?: Record<string,(b:any)=>any>, healthFlags?: any[], learningSnapshots?: Record<string,any>, learningContext?: {mode:string,key:string}|null, outlook?: {ctx: {todayIso:string, params:Record<string,any>, knownGyms:string[], sessionTypes:string[], maxDays:number}, rows: any[]}|null}} PlanCtx
+   * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any, outlookCore?: any, opHandlers?: Record<string,(b:any)=>any>, decideProposal?: (proposalId:string, decision:string, baseRev:number)=>{err?:{code:string,msg?:string}, data?:any}, healthFlags?: any[], learningSnapshots?: Record<string,any>, learningContext?: {mode:string,key:string}|null, outlook?: {ctx: {todayIso:string, params:Record<string,any>, knownGyms:string[], sessionTypes:string[], maxDays:number}, rows: any[]}|null}} PlanCtx
    * @typedef {{opId:string, status:'acked'|'duplicate'|'rejected'|'failed', err?:{code:string,msg:string,retryable?:boolean,confirmable?:boolean}, stored?:any}} OpResult
    * @param {any[]} ops @param {PlanState} state @param {PlanCtx} ctx
    * @returns {{results:OpResult[], appends:Record<string,any[][]>, updates:Array<{tab:string,keyCol:string,key:string,values:Record<string,any>}>, dedupRows:any[][]}}
