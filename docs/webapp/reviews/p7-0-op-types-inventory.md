@@ -79,3 +79,4 @@ Confirm name and one-line behavior for each. Mark ✅ confirm, ✏️ change (sa
 - Consequence of option c: an exercise with no logged set has no server-side order.
 - My choice, not yet confirmed: existing direct callers of `api_decideProposal` (screens.js, flow.js, runner.js) stay on the direct endpoint until the op exists.
 - Build order: P7-1 prep PR, then `exercise_skip`, `exercise_add`, `proposal_decide`, `pref_save`, `note`.
+- Build status: P7-1 merged (PR #111). `exercise_skip` built in P7-2 (payload as above plus the shared set fields; Set_ID `S_<opId>_<setNo>`; per-set dedup via the `skip:` natural key; `Api_naturalKeys_` reads it; runner `skipExercise` sends one op per part).

@@ -49,7 +49,7 @@ var ApiCore = (function () {
   // P7-0 decisions: exercise_reorder (order travels as exerciseOrder on set ops), new_device_baseline (set_edit) and exercise_free_text (folded into exercise_add) get no op type.
   var OP_TYPES = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'session_start',
     'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'note', 'pref_save', 'proposal_decide', 'outlook_save'];
-  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'outlook_save'];
+  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'outlook_save'];
   var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
   var ROLES = ['top', 'backoff', 'work', 'warmup'];
   var CAP_ID = 64, CAP_TEXT = 200, CAP_NOTES = 500;
@@ -223,7 +223,21 @@ var ApiCore = (function () {
       }
       return { ok: true, type: t, p: { days: days } };
     }
-    // set_log | set_edit | set_skip | set_add
+    // set_log | set_edit | set_skip | set_add | exercise_skip (= set_skip for several sets of one slot)
+    /** @type {number[]|null} */ var skipNos = null;
+    if (t === 'exercise_skip') {
+      var rawNos = pl.setNos;
+      if (!Array.isArray(rawNos) || rawNos.length < 1 || rawNos.length > 20) return bad('VALIDATION', 'setNos fehlt oder ist ungültig (1..20 Sätze).');
+      skipNos = [];
+      for (var ni = 0; ni < rawNos.length; ni++) {
+        var sn = intIn(rawNos[ni], 1, 50);
+        if (sn === null || skipNos.indexOf(sn) >= 0) return bad('VALIDATION', 'Satznummern müssen verschiedene ganze Zahlen zwischen 1 und 50 sein.');
+        skipNos.push(sn);
+      }
+      skipNos.sort(function (a, b) { return a - b; });
+      pl = Object.assign({}, pl, { setNo: skipNos[0] }); // the shared checks below run on the first set; setNos is attached to p at the end
+    }
+    var isSkip = t === 'set_skip' || t === 'exercise_skip';
     if (!idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId fehlt.');
     if (!idOk(pl.slotId)) return bad('VALIDATION', 'slotId fehlt.');
     if (!isIsoDate(pl.date)) return bad('VALIDATION', 'Datum muss JJJJ-MM-TT sein.');
@@ -242,7 +256,7 @@ var ApiCore = (function () {
       supersetGroup: safeText(pl.supersetGroup, CAP_ID), round: pl.round == null || pl.round === '' ? '' : intIn(pl.round, 1, 50),
       newDevice: pl.newDevice === true, deviation: pl.deviation === true, notes: safeText(pl.notes, CAP_NOTES),
       substitutionOf: pl.substitutionOf ? safeText(pl.substitutionOf, CAP_ID) : '', blockWeek: pl.blockWeek == null || pl.blockWeek === '' ? '' : Number(pl.blockWeek),
-      supersedesId: '', status: t === 'set_skip' ? 'skipped' : (t === 'set_add' ? 'unplanned' : 'done'),
+      supersedesId: '', status: isSkip ? 'skipped' : (t === 'set_add' ? 'unplanned' : 'done'),
       weightRaw: '', weightKg: '', weightParse: 'empty', weightFlag: '', reps: '', rir: '', rpe: '',
       feedbackSource: pl.feedbackSource == null || pl.feedbackSource === '' ? (pl.deviation === true ? 'automatic_loadcheck' : 'unknown') : pl.feedbackSource,
       substitutionReason: pl.substitutionReason == null || pl.substitutionReason === '' ? (pl.substitutionOf ? 'unknown' : '') : pl.substitutionReason };
@@ -257,7 +271,7 @@ var ApiCore = (function () {
       if (!idOk(pl.supersedesId)) return bad('VALIDATION', 'supersedesId ungültig.');
       p.supersedesId = pl.supersedesId;
     }
-    if (t !== 'set_skip') {
+    if (!isSkip) {
       var reps = intIn(pl.reps, 0, 50);
       if (reps === null) return bad('VALIDATION', 'Wiederholungen müssen zwischen 0 und 50 liegen.');
       p.reps = reps;
@@ -277,6 +291,7 @@ var ApiCore = (function () {
       p.weightFlag = w.flag || '';
       p.weightRaw = (w.parse === 'ok' || w.parse === 'negative') ? String(w.raw).trim().slice(0, 40) : safeText(w.raw, 40); // raw kept; weight is never rejected (D15)
     }
+    if (skipNos) p.setNos = skipNos;
     return { ok: true, type: t, p: p };
   }
 

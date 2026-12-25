@@ -359,7 +359,7 @@ function Api_learningSnapshots_(sh) {
 function Api_naturalKeys_(sh, header, ops) {
   var sessions = {};
   ops.forEach(function (op) {
-    if (op && (op.type === 'set_log' || op.type === 'set_add' || op.type === 'set_skip') && op.payload && op.payload.sessionId) sessions[String(op.payload.sessionId)] = true;
+    if (op && (op.type === 'set_log' || op.type === 'set_add' || op.type === 'set_skip' || op.type === 'exercise_skip') && op.payload && op.payload.sessionId) sessions[String(op.payload.sessionId)] = true;
   });
   if (!Object.keys(sessions).length) return [];
   var t = Api_readTail_(sh, API_NATKEY_WINDOW_ROWS);

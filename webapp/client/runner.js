@@ -890,13 +890,28 @@ var TcRunner = (function () {
     row.status = 'skipped';
     return ops;
   }
-  /** Skip the rest of the exercise: set_skip for every pending set. @param {State} st @param {number} exIdx @param {Deps} deps */
+  /**
+   * Skip the rest of the exercise: one exercise_skip op per part (slot) and role (a payload carries one role) with the set numbers of the pending sets that use it. The server writes Set_ID
+   * S_<opId>_<setNo>, so each cell's opId is <opId>_<setNo> (a later edit/delete supersedes 'S_' + cell.opId, and queueView maps it back to the queued op).
+   * @param {State} st @param {number} exIdx @param {Deps} deps
+   */
   function skipExercise(st, exIdx, deps) {
     var ex = st.exercises[exIdx];
     if (!ex) return { ok: false, ops: [], openFinish: false };
     /** @type {Array<{opId:string}>} */
     var ops = [];
-    ex.rows.forEach(function (r) { if (r.status === 'pending') ops = ops.concat(skipOne(st, ex, exIdx, r, deps)); });
+    var pending = ex.rows.filter(function (r) { return r.status === 'pending'; });
+    ex.parts.forEach(function (_part, pi) {
+      /** @type {string[]} */ var roles = [];
+      pending.forEach(function (r) { if (rowUses(r, pi) && roles.indexOf(r.role) < 0) roles.push(r.role); });
+      roles.forEach(function (role) {
+        var rows = pending.filter(function (r) { return rowUses(r, pi) && r.role === role; });
+        var op = deps.enqueue('exercise_skip', Object.assign(payloadFor(st, ex, pi, rows[0], rows[0].cells[pi], exIdx, deps), { setNos: rows.map(function (r) { return r.no; }) }));
+        rows.forEach(function (r) { r.cells[pi].opId = op.opId + '_' + r.no; });
+        ops.push(op);
+      });
+    });
+    pending.forEach(function (r) { r.editing = false; r.status = 'skipped'; });
     var open = checkFinish(st);
     return { ok: ops.length > 0, ops: ops, openFinish: open };
   }
@@ -1796,7 +1811,12 @@ var TcRunner = (function () {
     function queueView() {
       /** @type {Record<string,boolean>} */ var pending = {};
       /** @type {Record<string,boolean>} */ var rejected = {};
-      try { ctx.queue.peek().forEach(function (/** @type {any} */ o) { pending[o.opId] = true; }); ctx.queue.rejected().forEach(function (/** @type {any} */ r) { rejected[r.op.opId] = true; }); } catch { /* no queue view */ }
+      /** @param {Record<string,boolean>} into @param {any} o a queued op: exercise_skip also marks the per-set ids <opId>_<setNo> the cells carry */
+      var mark = function (into, o) {
+        into[o.opId] = true;
+        if (o.type === 'exercise_skip' && o.payload && Array.isArray(o.payload.setNos)) o.payload.setNos.forEach(function (/** @type {number} */ n) { into[o.opId + '_' + n] = true; });
+      };
+      try { ctx.queue.peek().forEach(function (/** @type {any} */ o) { mark(pending, o); }); ctx.queue.rejected().forEach(function (/** @type {any} */ r) { mark(rejected, r.op); }); } catch { /* no queue view */ }
       return { pending: pending, rejected: rejected };
     }
     /** @returns {{gym:string,bud:string,type:string,readiness:string}} the plan inputs: gym and budget were set by the step before, the type override is typed on the preview */

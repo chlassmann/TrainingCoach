@@ -117,6 +117,7 @@ test('health_sync executeJob stores a compact result and requeues a deferred run
 
 test('health_sync executeJob falls back for invalid retry delays and caps long delays', () => {
   const job = { Job_ID: 'JOB_hs_retry', Params_Json: '{"days":["2026-12-10"]}' };
+  /** @param {any} retryMs */
   const executeWithRetryMs = (retryMs) => HealthSyncCore.executeJob(job, {
     todayIso: () => '2026-12-21',
     healthSyncRun: () => ({ deferred: true, retryMs })
