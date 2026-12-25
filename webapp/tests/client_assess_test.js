@@ -10,7 +10,7 @@ const { planContent } = require('../rules/planContent.js');
 
 const PARAMS = { 'weight.range.min': -100, 'weight.range.max': 500, 'backoff.pct.default': 0.88, 'backoff.pct.deviation': 0.85,
   'top.reps.min': 4, 'top.reps.max': 6, 'backoff.reps.min': 8, 'backoff.reps.max': 10, 'backoff.sets': 2,
-  'rir.multi.min': 1, 'rir.multi.max': 2, 'loadcheck.rir_margin': 1, 'loadcheck.max_changes': 1, 'inc.assisted': 2.5, 'plate.step.default': 2.5 };
+  'rir.multi.min': 1, 'rir.multi.max': 2, 'loadcheck.rir_margin': 1, 'inc.assisted': 2.5, 'plate.step.default': 2.5 };
 
 async function main() {
   const realNow = Date.now;

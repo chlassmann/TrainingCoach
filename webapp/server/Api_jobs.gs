@@ -307,7 +307,7 @@ function ApiJobs_loadInput_(ss, p, type) {
 function ApiJobs_loadDeloadInput_(ss, p) {
   var r = ApiJobs_loadRaw_(ss, p);
   var inp = AgentsCore.assembleHorizonInput(Object.assign({}, r.raw, { days: ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 7, Api_cycleSplit_(ss) || {}).slice(0, 5) }));
-  var setRows = r.objs(r.opt('Sets', API_SETS_WINDOW_ROWS));
+  var setRows = ApiScale_apply_(ss, r.objs(r.opt('Sets', API_SETS_WINDOW_ROWS))); // P8 max-load: deload % applies to the re-based load
   // D68: machine/cable loads count only at the asked gym (Gym_Bound/Plate_Step_Kg come from the Exercises rows); undeterminable = missing load + hint
   var lastLoads = ReviewCore.pickLastLoads(inp.rowsByType, inp.exerciseMap, setRows, String(p.gymId || ''), Rules.lastLoad);
   return { days: inp.days, rowsByType: inp.rowsByType, lastLoads: lastLoads, exerciseMap: inp.exerciseMap, params: r.raw.params, gate: r.raw.gate };
@@ -324,7 +324,7 @@ function ApiJobs_loadWeeklyInput_(ss, p) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) throw new Error('weekStart must be yyyy-mm-dd');
   var r = ApiJobs_loadRaw_(ss, { date: weekStart });
   var w = ReviewCore.buildWeeklyTables({
-    weekStart: weekStart, sets: r.objs(r.opt('Sets', API_SETS_WINDOW_ROWS)), exercises: r.raw.exercises, body: r.objs(r.opt('BodyMetrics', 200)),
+    weekStart: weekStart, sets: ApiScale_apply_(ss, r.objs(r.opt('Sets', API_SETS_WINDOW_ROWS))), exercises: r.raw.exercises, body: r.objs(r.opt('BodyMetrics', 200)),
     readiness: r.objs(r.opt('Readiness', 300)), e1rmFn: Rules.e1rm, params: r.raw.params, volume: r.raw.weekVolume
   });
   var weekEnd = new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
@@ -659,6 +659,40 @@ function jobsRemoveTrigger() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === API_JOBS_TICK_FN || t.getHandlerFunction() === 'jobsTick') { ScriptApp.deleteTrigger(t); n++; } /* also cleans pre-rename 'jobsTick' triggers */ });
   console.log('jobsRemoveTrigger: removed ' + n);
 }
+
+// ---------- P8 week-start trigger: the whole week is planned early on Friday from the outlook; the user approves on the next app start ----------
+
+var API_JOBS_WEEKPLAN_FN = 'weekPlanTick_';
+var API_JOBS_WEEKPLAN_HOUR = 4; // Friday 04:00-05:00 script time, before the first session of the week
+
+/** Time-trigger handler: ONE horizon_update job per Fri-Thu week (JobsCore.weekPlanJob; the opId carries the week start, a second firing is a no-op), then one worker tick. Never throws into the trigger log without a trace. */
+function weekPlanTick_() {
+  try {
+    var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    var job = JobsCore.weekPlanJob(today);
+    var enq = ApiJobs_enqueue_(job.type, job.params, job.opId, false, undefined, API_JOBS_BACKGROUND_LOCK_WAIT_MS);
+    if (!enq.ok) { Api_log_('WARN', 'weekplan_tick', 'enqueue failed: ' + String(enq.code || enq.msg || '').slice(0, 120), { opId: job.opId }); return; }
+    ApiJobs_processNext_();
+  } catch (e) { console.error('weekPlanTick_: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'weekplan_tick', String(e).slice(0, 200), {}); }
+  Api_flushErrorLog_();
+}
+
+/** Installs the Friday week-planning trigger once (idempotent). Editor entry. */
+function weekPlanInstallTrigger() {
+  weekPlanRemoveTrigger();
+  ScriptApp.newTrigger(API_JOBS_WEEKPLAN_FN).timeBased().onWeekDay(ScriptApp.WeekDay.FRIDAY).atHour(API_JOBS_WEEKPLAN_HOUR).create();
+  console.log('weekPlanInstallTrigger: ' + API_JOBS_WEEKPLAN_FN + ' every Friday at ' + API_JOBS_WEEKPLAN_HOUR + ':00 installed');
+}
+
+/** Removes the Friday week-planning trigger. Editor entry. */
+function weekPlanRemoveTrigger() {
+  var n = 0;
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === API_JOBS_WEEKPLAN_FN) { ScriptApp.deleteTrigger(t); n++; } });
+  console.log('weekPlanRemoveTrigger: removed ' + n);
+}
+
+/** Runs the week-planning job for today once (same idempotent opId as the trigger). Editor entry. */
+function weekPlanRunNow() { weekPlanTick_(); console.log('weekPlanRunNow: done, see the Jobs tab and the proposal inbox'); }
 
 /** Jobs queue summary (counts per status, newest 5 rows without params). Editor entry. */
 function jobsStatusLog() {

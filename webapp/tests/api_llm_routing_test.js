@@ -57,7 +57,7 @@ function harness(/** @type {any[]=} */ configRows = []) {
   const lockState = { held: false, acquisitions: 0, releases: 0, waits: /** @type {number[]} */ ([]) };
   let openCount = 0;
   const sandbox = {
-    console: { log: capture, info: capture, warn: capture, error: capture }, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, isNaN, encodeURIComponent, ApiCore, SettingsCore, LlmCore, ReviewCore,
+    console: { log: capture, info: capture, warn: capture, error: capture }, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, isNaN, encodeURIComponent, ApiCore, SettingsCore, LlmCore, ReviewCore, JobsCore: require('../server/jobs_core.js'),
     SCHEMA_V: 1, BUILD_ID: 'b', MIN_CLIENT_SCHEMA_V: 1,
     Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => props[k] || null, getProperties: () => props, setProperty: (/** @type {string} */ k, /** @type {string} */ v) => { props[k] = v; }, deleteProperty: (/** @type {string} */ k) => { delete props[k]; } }) },
@@ -312,6 +312,24 @@ test('api_enqueueJob logs the rejected type before validation returns', () => {
   assert.strictEqual(entries.length, 2);
   assert.strictEqual(entries[0].context.type, 'bad_type');
   assert.strictEqual(h.sheets.AppLog.writes.length, 0);
+});
+
+test('P8 weekPlanTick_: enqueues the week-start horizon_update with the per-week opId, then runs one worker tick', () => {
+  const h = harness();
+  const out = h.run(`(function () {
+    var calls = [];
+    Session.getScriptTimeZone = function () { return 'UTC'; }; Utilities.formatDate = function () { return '2026-11-27'; };
+    ApiJobs_enqueue_ = function (type, params, opId) { calls.push(['enqueue', type, params, opId]); return { ok: true, jobId: opId }; };
+    ApiJobs_processNext_ = function () { calls.push(['tick']); return {}; };
+    weekPlanTick_();
+    return JSON.stringify(calls);
+  })()`);
+  const calls = JSON.parse(out);
+  assert.strictEqual(calls[0][0], 'enqueue'); assert.strictEqual(calls[0][1], 'horizon_update');
+  assert.ok(/^weekplan_\d{4}-\d{2}-\d{2}$/.test(calls[0][3]), calls[0][3]);
+  assert.strictEqual(calls[1][0], 'tick');
+  const bad = harness();
+  bad.run(`var ticked = false; ApiJobs_enqueue_ = function () { return { ok: false, code: 'LOCK_BUSY' }; }; ApiJobs_processNext_ = function () { ticked = true; return {}; }; weekPlanTick_(); if (ticked) throw new Error('must not tick after a failed enqueue');`);
 });
 
 test('jobsTick_ and the Drive trigger emit Cloud Logging directly without AppLog writes', () => {

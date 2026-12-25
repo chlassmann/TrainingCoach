@@ -54,7 +54,7 @@ function api_e1rmTrend(exerciseId) {
       return out;
     };
     var params = Api_params_(Api_readTail_(Api_sheet_(ss, 'RuleParams'), 500));
-    var sets = norm(Api_readTail_(Api_sheet_(ss, 'Sets'), API_HISTORY_SETS_WINDOW_ROWS));
+    var sets = ApiScale_apply_(ss, norm(Api_readTail_(Api_sheet_(ss, 'Sets'), API_HISTORY_SETS_WINDOW_ROWS))); // P8 max-load: one trend line across a re-measured baseline
     var sessions = Api_readTail_(Api_sheet_(ss, 'Sessions'), API_SESSIONS_WINDOW_ROWS);
     var sess = sessions.header.length ? Rules.tableObjects(sessions) : [];
     var exTab = Api_readTail_(Api_sheet_(ss, 'Exercises'), 1000);

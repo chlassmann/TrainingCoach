@@ -58,7 +58,7 @@ class TestRuleParamsSeed(unittest.TestCase):
         """E-6 load check (D132): the rule reads its numbers only from RuleParams (spec E-6, webapp/rules/loadCheck.js)."""
         p = params()
         self.assertEqual(p[("loadcheck.rir_margin", "global")], 1)
-        self.assertEqual(p[("loadcheck.max_changes", "global")], 1)
+        self.assertEqual(p[("loadcheck.step_pct", "global")], 8)
         self.assertEqual(p[("inc.assisted", "global")], 2.5)
 
     def test_keys_unique_and_principle_fk(self):

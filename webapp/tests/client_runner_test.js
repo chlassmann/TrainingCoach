@@ -17,7 +17,7 @@ function test(name, fn) { try { fn(); console.log('ok   ' + name); } catch (e) {
 
 const PARAMS = { 'weight.range.min': -100, 'weight.range.max': 500, 'backoff.pct.default': 0.88, 'backoff.pct.deviation': 0.85, 'top.reps.min': 4, 'top.reps.max': 6,
   'backoff.reps.min': 8, 'backoff.reps.max': 10, 'backoff.sets': 2, 'rir.multi.min': 1, 'rir.multi.max': 2,
-  'loadcheck.rir_margin': 1, 'loadcheck.max_changes': 1, 'inc.assisted': 2.5, 'plate.step.default': 2.5 };
+  'loadcheck.rir_margin': 1, 'inc.assisted': 2.5, 'plate.step.default': 2.5 };
 const SCHEMA = { params: PARAMS, rules: { parseWeight }, assistedIds: { ASSIST: true } };
 
 /** @param {any} boot */
@@ -108,6 +108,42 @@ test('top set triggers back-off suggestion on the pending back-off rows (RM-04)'
   cell(m.st, 0).weightRaw = '65'; tapRir(m.st, 0, 1); L.confirmRow(m.st, 0, m.deps);
   assert.strictEqual(m.st.exercises[0].rows[1].cells[0].weightRaw, '57,5');
   assert.ok(m.st.exercises[0].backoff);
+});
+
+test('P8: the next pending set is prefilled with the last logged weight (INCL: planned 22.5, logged 25 -> next 25)', () => {
+  const m = fresh(null);
+  logAll(m, 0);
+  const ex = m.st.exercises[2];
+  cell(m.st, 2).weightRaw = '25'; tapRir(m.st, 2, 1); L.confirmRow(m.st, 2, m.deps);
+  const nx = ex.rows[1].cells[0];
+  assert.strictEqual(nx.weightRaw, '25'); assert.strictEqual(nx.tgtKg, '25');
+});
+
+test('P8: a weight the user already typed into the next set is never overwritten', () => {
+  const m = fresh(null);
+  const ex = m.st.exercises[2];
+  ex.rows[1].cells[0].weightRaw = '20'; // typed ahead; tgtKg stays at the plan
+  cell(m.st, 2).weightRaw = '25'; tapRir(m.st, 2, 1); L.confirmRow(m.st, 2, m.deps);
+  assert.strictEqual(ex.rows[1].cells[0].weightRaw, '20');
+});
+
+test('P8: an open load-check suggestion wins over the last weight for the next set', () => {
+  const m = fresh(null);
+  const ex = m.st.exercises[2];
+  ex.repRange = { min: 8, max: 10 }; ex.targetRir = { min: 2, max: 3 }; ex.parts[0].repRange = ex.repRange; ex.parts[0].targetRir = ex.targetRir; ex.parts[0].plateStep = 2.5; ex.parts[0].newDevice = false;
+  cell(m.st, 2).weightRaw = '22,5'; cell(m.st, 2).reps = 6; tapRir(m.st, 2, 0); L.confirmRow(m.st, 2, m.deps);
+  assert.ok(ex.loadCheck, 'too heavy -> banner');
+  assert.strictEqual(ex.rows[1].cells[0].weightRaw, L.fmtNum ? L.fmtNum(ex.loadCheck.suggest) : ex.rows[1].cells[0].weightRaw);
+  assert.notStrictEqual(ex.rows[1].cells[0].weightRaw, '22,5');
+});
+
+test('P8: the LAST set gets no load check (its result only counts for the next session)', () => {
+  const m = fresh(null);
+  const ex = m.st.exercises[2];
+  ex.repRange = { min: 8, max: 10 }; ex.targetRir = { min: 2, max: 3 }; ex.parts[0].repRange = ex.repRange; ex.parts[0].targetRir = ex.targetRir; ex.parts[0].plateStep = 2.5; ex.parts[0].newDevice = false;
+  cell(m.st, 2).weightRaw = '22,5'; tapRir(m.st, 2, 2); L.confirmRow(m.st, 2, m.deps);
+  cell(m.st, 2).weightRaw = '22,5'; cell(m.st, 2).reps = 5; tapRir(m.st, 2, 0); L.confirmRow(m.st, 2, m.deps);
+  assert.strictEqual(ex.loadCheck, null);
 });
 
 test('rest timer runs from a stored end timestamp and survives JSON round trip', () => {
@@ -1547,6 +1583,43 @@ asyncTests.push((async () => {
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 })());
 
+// P8d max-load: sheet per single exercise, preview first, a second tap saves, nothing is written on the preview
+asyncTests.push((async () => {
+  const name = 'P8d: "Max-Load messen" sheet previews the factor, saves only on the second tap, refuses bad input client-side';
+  try {
+  /** @type {any[]} */ const calls = [];
+  const call = (/** @type {string} */ fn, /** @type {any[]} */ ...args) => { if (fn !== 'api_maxLoad') return Promise.resolve({ ok: false }); calls.push([fn].concat(args)); const save = args[5] === true; return Promise.resolve(save ? { ok: true, data: { factor: 1.08 } } : { ok: true, data: { factor: 1.08, oldE1rm: 100, newE1rm: 108 } }); };
+  const g = glue({ call: /** @type {any} */ (call) }); g.start();
+  assert.ok(g.html().includes('data-act="maxload"'), 'button on a single exercise');
+  g.click('maxload');
+  assert.ok(g.html().includes('id="tcr-mw"') && g.html().includes('data-act="mlpreview"'), 'sheet with inputs');
+  assert.ok(!g.html().includes('data-act="mlsave"'), 'no save before a preview');
+  /** @type {Record<string,string>} */ const inp = { 'tcr-mw': '', 'tcr-mr': '3', 'tcr-mi': '0' };
+  g.ctx.root.querySelector = (/** @type {string} */ sel) => { const k = sel.replace('#', ''); return k in inp ? { value: inp[k] } : null; };
+  g.click('mlpreview'); await Promise.resolve();
+  assert.strictEqual(calls.length, 0, 'missing weight is refused client-side');
+  assert.ok(g.html().includes('Bitte Gewicht'), 'error shown');
+  inp['tcr-mw'] = '72,5';
+  g.click('mlpreview'); await new Promise((r) => setTimeout(r, 0));
+  assert.deepStrictEqual(calls[0], ['api_maxLoad', 'BENCH', 72.5, 3, 0, '2026-11-10', false], 'preview call: confirm=false');
+  assert.ok(g.html().includes('Faktor 1,08') || g.html().includes('Faktor 1.08'), 'factor shown');
+  assert.ok(g.html().includes('data-act="mlsave"'), 'save offered after the preview');
+  inp['tcr-mw'] = '80';
+  g.click('mlsave'); await new Promise((r) => setTimeout(r, 0));
+  assert.strictEqual(calls.length, 1, 'changed input: no save with the stale preview');
+  assert.ok(g.html().includes('neu berechnen') && !g.html().includes('data-act="mlsave"'), 'preview dropped, recompute asked');
+  inp['tcr-mw'] = '72,5';
+  g.click('mlpreview'); await new Promise((r) => setTimeout(r, 0));
+  assert.strictEqual(calls.length, 2);
+  g.click('mlsave'); await new Promise((r) => setTimeout(r, 0));
+  assert.strictEqual(calls.length, 3); assert.strictEqual(calls[2][6], true, 'third call confirms');
+  assert.ok(g.html().includes('id="tcr-mldone"'), 'done message');
+  assert.ok(!g.html().includes('data-act="mlsave"'), 'cannot save twice');
+  console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+
+
 Promise.all(asyncTests).then(() => {
 // ---- D110/D111: progression of supersets, top-set rows only, rep target ----
 /** @type {any} */
@@ -1768,7 +1841,7 @@ test('E-6: a too-heavy working set shows a one-line banner under the set chip wi
   const html = L.renderHtml(st, lcView(m), m.deps);
   assertRendered(html, 'lcaccept'); assertRendered(html, 'lckeep');
   assert.ok(html.includes('id="tcr-lc"'), 'banner missing');
-  assert.ok(html.includes('Zu schwer (RIR 0, Ziel 1-2). Vorschlag Satz 2-3: 60 kg.'), (html.match(/id="tcr-lc"[\s\S]{0,300}/) || ['?'])[0]);
+  assert.ok(html.includes('Zu schwer (RIR 0, Ziel 1-2). Vorschlag Satz 2-3: 57,5 kg.'), (html.match(/id="tcr-lc"[\s\S]{0,300}/) || ['?'])[0]);
   assert.ok(html.indexOf('id="tcr-lc"') > html.indexOf('class="srow"'), 'banner must sit under the logged set chip');
   assertRendered(html, 'lcwhy'); // D154: the "Warum?" tap is part of the banner
   assert.strictEqual(m.ops.length, 1); assert.strictEqual(m.ops[0].type, 'set_log'); // the banner itself enqueues nothing
@@ -1792,7 +1865,7 @@ asyncTests.push((async () => {
     assert.strictEqual(c.length, 1, 'exactly one why-call');
     assert.ok(/^[A-Za-z0-9_.:-]{8,64}$/.test(c[0][1]), 'opId shape: ' + c[0][1]);
     assert.strictEqual(c[0][2].exercise, 'Barbell Bench Press');
-    assert.strictEqual(c[0][2].suggestKg, 62.5); assert.strictEqual(c[0][2].direction, 'down');
+    assert.strictEqual(c[0][2].suggestKg, 60); assert.strictEqual(c[0][2].direction, 'down');
     assert.ok(g.html().includes('RIR 0 liegt unter dem Ziel'), 'LLM answer shown in the banner');
     // error path: fallback = the rule's reason_de
     env = { ok: false, err: { code: 'VALIDATION', msg: 'deaktiviert' } };
@@ -1827,14 +1900,14 @@ test('E-6: Übernehmen rewrites the planned weight of the remaining sets in clie
   const logOp = m.ops[0];
   const r = L.acceptLoadCheck(st, 0, m.deps);
   assert.ok(r.ok);
-  assert.strictEqual(st.exercises[0].rows[1].cells[0].weightRaw, '60');
-  assert.strictEqual(st.exercises[0].rows[1].cells[0].tgtKg, '60');
-  assert.strictEqual(st.exercises[0].rows[2].cells[0].weightRaw, '60');
+  assert.strictEqual(st.exercises[0].rows[1].cells[0].weightRaw, '57,5');
+  assert.strictEqual(st.exercises[0].rows[1].cells[0].tgtKg, '57,5');
+  assert.strictEqual(st.exercises[0].rows[2].cells[0].weightRaw, '57,5');
   const ed = m.ops[m.ops.length - 1];
   assert.strictEqual(ed.type, 'set_edit');
   assert.strictEqual(ed.payload.supersedesId, 'S_' + logOp.opId);
   assert.strictEqual(ed.payload.deviation, true);
-  assert.ok(ed.payload.notes.includes('Lastanpassung: 62.5 -> 60 (RIR 0)'), ed.payload.notes);
+  assert.ok(ed.payload.notes.includes('Lastanpassung: 62.5 -> 57.5 (RIR 0)'), ed.payload.notes);
   assert.strictEqual(st.exercises[0].loadChanges, 1, 'changesSoFar comes from the state');
   assert.ok(!L.renderHtml(st, lcView(m), m.deps).includes('id="tcr-lc"'), 'banner closed after Übernehmen');
   validateAll(m.ops);
@@ -1856,7 +1929,7 @@ test('E-6: a too-light set suggests one plate step up; readiness C3 and the top-
   cell(st, 0).reps = 10; tapRir(st, 0, 4); // 10 >= 10 and RIR 4 > 2+1 -> up
   L.confirmRow(st, 0, m.deps);
   const html = L.renderHtml(st, lcView(m), m.deps);
-  assert.ok(html.includes('Zu leicht (RIR 4, Ziel 1-2). Vorschlag Satz 2-3: 65 kg.'), (html.match(/id="tcr-lc"[\s\S]{0,300}/) || ['?'])[0]);
+  assert.ok(html.includes('Zu leicht (RIR 4, Ziel 1-2). Vorschlag Satz 2-3: 67,5 kg.'), (html.match(/id="tcr-lc"[\s\S]{0,300}/) || ['?'])[0]);
   // readiness C3: no raise
   const m2 = mkDeps(null); /** @type {any} */ (m2.deps).safety = { code: 'C3', modifier: { noTopSetIncrease: true, dropSetPerExercise: true }, noProgression: true, painMode: null };
   const st2 = L.buildState(LCPLAN, opts, m2.deps);
@@ -1905,19 +1978,45 @@ test('E-6: no banner for warm-up, new-device calibration, pain mode, or an in-ra
   assert.ok(!L.renderHtml(st4, lcView(m4), m4.deps).includes('id="tcr-lc"'), 'in range: no banner');
 });
 
-test('E-6: at most one accepted change per exercise+session (changesSoFar from st) — a second too-heavy set stays silent after Übernehmen', () => {
+test('P8: no per-session change limit - a second too-heavy set suggests again after Übernehmen; Bleibt returns the prefilled next set to the logged weight', () => {
   const { m, st } = lcState();
   cell(st, 0).reps = 6; tapRir(st, 0, 0); L.confirmRow(st, 0, m.deps);
   assert.ok(L.acceptLoadCheck(st, 0, m.deps).ok);
-  cell(st, 0).reps = 6; tapRir(st, 0, 0); L.confirmRow(st, 0, m.deps); // too heavy again
-  assert.ok(!L.renderHtml(st, lcView(m), m.deps).includes('id="tcr-lc"'), 'second change blocked');
-  assert.strictEqual(st.exercises[0].loadChanges, 1);
-  // after Bleibt the change was NOT counted: the next set may still suggest
+  cell(st, 0).reps = 6; tapRir(st, 0, 0); L.confirmRow(st, 0, m.deps); // too heavy again (set 2 of 3, one set remains)
+  assert.ok(L.renderHtml(st, lcView(m), m.deps).includes('id="tcr-lc"'), 'second change allowed');
   const k = lcState();
   cell(k.st, 0).reps = 6; tapRir(k.st, 0, 0); L.confirmRow(k.st, 0, k.m.deps);
+  assert.strictEqual(k.st.exercises[0].rows[1].cells[0].weightRaw, '57,5', 'next set prefilled with the proposal');
   L.dismissLoadCheck(k.st, 0);
-  cell(k.st, 0).reps = 6; tapRir(k.st, 0, 0); L.confirmRow(k.st, 0, k.m.deps);
-  assert.ok(L.renderHtml(k.st, lcView(k.m), k.m.deps).includes('id="tcr-lc"'), 'Bleibt does not count as a change');
+  assert.strictEqual(k.st.exercises[0].rows[1].cells[0].weightRaw, '62,5', 'Bleibt: back to the logged weight');
+});
+
+test('P8: a planned ramp (back-off 92.5 after 100, 100) keeps its planned weight; Bleibt restores only the prefilled cell', () => {
+  const m = mkDeps(null);
+  const plan = { sessionType: 'Push', exercises: [{ exerciseId: 'BP', name: 'Bankdrücken', plateStep: 2.5, repRange: { min: 8, max: 10 }, targetRir: { min: 1, max: 2 },
+    sets: [{ weightKg: 100, reps: 8 }, { weightKg: 100, reps: 8 }, { weightKg: 92.5, reps: 8 }] }] };
+  const st = L.buildState(/** @type {any} */ (plan), opts, m.deps);
+  cell(st, 0).reps = 6; tapRir(st, 0, 0); L.confirmRow(st, 0, m.deps); // too heavy -> suggest 92.5
+  const rows = st.exercises[0].rows;
+  assert.strictEqual(rows[1].cells[0].weightRaw, '92,5', 'next equal-plan set prefilled with the proposal');
+  assert.strictEqual(rows[2].cells[0].weightRaw, '92,5', 'planned 92.5 stays');
+  L.dismissLoadCheck(st, 0);
+  assert.strictEqual(rows[1].cells[0].weightRaw, '100', 'Bleibt: prefilled cell back to the logged weight');
+  assert.strictEqual(rows[2].cells[0].weightRaw, '92,5', 'the unrelated planned set is not touched');
+  // pyramid: next set has a different planned weight -> no prefill from the logged set
+  const m2 = mkDeps(null);
+  const plan2 = { sessionType: 'Push', exercises: [{ exerciseId: 'BP', name: 'Bankdrücken', plateStep: 2.5, repRange: { min: 8, max: 10 }, targetRir: { min: 1, max: 2 },
+    sets: [{ weightKg: 80, reps: 10 }, { weightKg: 90, reps: 8 }, { weightKg: 100, reps: 6 }] }] };
+  const st2 = L.buildState(/** @type {any} */ (plan2), opts, m2.deps);
+  cell(st2, 0).weightRaw = '82,5'; cell(st2, 0).reps = 10; tapRir(st2, 0, 2); L.confirmRow(st2, 0, m2.deps);
+  assert.strictEqual(st2.exercises[0].rows[1].cells[0].weightRaw, '90', 'pyramid keeps the planned weight');
+});
+
+test('P8: the last set of an exercise is not checked (no banner), whatever the reps/RIR', () => {
+  const { m, st } = lcState();
+  tapRir(st, 0, 2); L.confirmRow(st, 0, m.deps); tapRir(st, 0, 2); L.confirmRow(st, 0, m.deps);
+  cell(st, 0).reps = 4; tapRir(st, 0, 0); L.confirmRow(st, 0, m.deps);
+  assert.ok(!L.renderHtml(st, lcView(m), m.deps).includes('id="tcr-lc"'), 'last set: no check');
 });
 
 test('E-6 glue: banner after Satz OK, Übernehmen rewrites the remaining sets + set_edit with Deviation, Bleibt enqueues nothing', () => {
@@ -1929,11 +2028,11 @@ test('E-6 glue: banner after Satz OK, Übernehmen rewrites the remaining sets + 
   assertRendered(g.html(), 'lcaccept'); assertRendered(g.html(), 'lckeep');
   g.click('lcaccept');
   const st = savedState(g.store);
-  assert.strictEqual(st.exercises[0].rows[1].cells[0].weightRaw, '60');
-  assert.strictEqual(st.exercises[0].rows[2].cells[0].tgtKg, '60');
+  assert.strictEqual(st.exercises[0].rows[1].cells[0].weightRaw, '57,5');
+  assert.strictEqual(st.exercises[0].rows[2].cells[0].tgtKg, '57,5');
   const ed = g.q[g.q.length - 1];
   assert.strictEqual(ed.type, 'set_edit'); assert.strictEqual(ed.payload.deviation, true);
-  assert.ok(ed.payload.notes.includes('Lastanpassung: 62.5 -> 60 (RIR 0)'), ed.payload.notes);
+  assert.ok(ed.payload.notes.includes('Lastanpassung: 62.5 -> 57.5 (RIR 0)'), ed.payload.notes);
   assert.strictEqual(ed.payload.supersedesId, 'S_' + g.q[1].opId);
   validateAll(g.q);
   assert.ok(!g.html().includes('id="tcr-lc"'), 'banner closed after Übernehmen');
@@ -1972,6 +2071,16 @@ const devBoot = (/** @type {string} */ shareAtGym100) => ({
     deviceLast: { INCL: { equipmentId: 'EQ_gym80_3001', found: true, crossGym: true, sharedGyms: ['gym100', 'GYM_elz'],
       rows: [{ setId: 'S2', date: '2026-11-23', gym: 'GYM_elz', weightKg: 52.5, weightRaw: '52,5', reps: 12, rir: 1, role: 'work', equipmentId: 'EQ_gym80_3001' }] } },
   },
+});
+
+test('deviceNameFor: gym-specific device name (manufacturer + model number + model) for the exercise; at-gym link wins over history; none -> empty', () => {
+  assert.strictEqual(L.deviceNameFor(devBoot('own'), 'INCL'), 'gym80 3001 · 3001 Beinstrecker (leg extension)');
+  const b = /** @type {any} */ (devBoot('own')); b.deviceCtx.exerciseDevices = {}; b.deviceCtx.exerciseDevicesAtGym = { INCL: 'EQ_gym80_3001' };
+  assert.strictEqual(L.deviceNameFor(b, 'INCL'), 'gym80 3001 · 3001 Beinstrecker (leg extension)', 'unique present link at the gym');
+  const c = /** @type {any} */ (devBoot('own')); c.deviceCtx.exerciseDevicesAtGym = { INCL: 'EQ_other' }; c.deviceCtx.catalog.push({ equipmentId: 'EQ_other', manufacturer: 'Life Fitness', model: 'Insignia Leg Extension' });
+  assert.strictEqual(L.deviceNameFor(c, 'INCL'), 'Life Fitness Insignia · Insignia Leg Extension', 'the device linked at the session gym wins over the history device');
+  assert.strictEqual(L.deviceNameFor(devBoot('own'), 'BENCH'), '');
+  assert.strictEqual(L.deviceNameFor(null, 'INCL'), '');
 });
 
 test('E-9 sharedDeviceAt/sharedDeviceHint (pure): shared link + other shared gyms + last load -> "Zuletzt (gym80 3001, auch Elz): 52,5 kg"', () => {

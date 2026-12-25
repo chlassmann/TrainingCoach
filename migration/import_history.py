@@ -296,6 +296,37 @@ for _id in (
 ):
     MOVEMENT_PATTERN[_id] = "rear_delt"
 
+# P8: lower-body patterns for the weekly top-set minimum (squat, hinge); explicit ids like above
+for _id in (
+    "EX_leg_press",
+    "EX_45_beinpresse_test_lift",
+    "EX_hack_squat_maschine_tief",
+    "EX_sissy_squat",
+):
+    MOVEMENT_PATTERN[_id] = "squat"
+for _id in (
+    "EX_bulgarian_split_squat",
+    "EX_bulgarian_split_squat_kh",
+    "EX_bulgarian_split_squat_tief_maschine_kh",
+    "EX_split_squat_maschine_tief",
+    "EX_walking_lunges",
+):
+    MOVEMENT_PATTERN[_id] = "lunge"
+for _id in (
+    "EX_romanian_deadlift",
+    "EX_romanian_deadlift_lh",
+    "EX_romanian_deadlift_einbeinig_leichte_kh",
+    "EX_db_kb_romanian_deadlift_tempo_ab_satz_2",
+    "EX_hyperextension",
+):
+    MOVEMENT_PATTERN[_id] = "hinge"
+for _id in (
+    "EX_hip_thrust_lh_maschine",
+    "EX_glute_bridge_einbeinig",
+    "EX_glute_bridge_einbeinig_fu_erh_ht_kh",
+):
+    MOVEMENT_PATTERN[_id] = "hip_extension"
+
 ANCHOR_RE = re.compile(r"^(barbell bench press|barbell overhead press|barbell rows?|lat pulldown|"
                        r"weighted pull-ups.*|romanian deadlift \(lh\)|back squat)$", re.I)
 UNILATERAL_RE = re.compile(r"unilateral|einarmig|einseitig|je seite|einbeinig", re.I)

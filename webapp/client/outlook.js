@@ -13,7 +13,7 @@
 /**
  * @typedef {{Date:string, Training:string, Gym_ID:string, Time_Budget_Min:any, Session_Type_Override:string, Note:string, range:boolean, from:string, to:string}} Sheet
  * @typedef {Record<string, {Training?:string, Gym_ID?:string, Time_Budget_Min?:any, Session_Type_Override?:string, Note?:string}>} Pend
- * @typedef {{days:any[], baseRev:number, today:string, enabled:boolean, loading:boolean, err:string, msg:string, sheet:Sheet|null, gyms:any[]|null, saving:boolean, offerReplan:boolean, replanOpId:string, pend:Pend, bulk:boolean, sel:Record<string, boolean>}} St
+ * @typedef {{days:any[], baseRev:number, today:string, enabled:boolean, loading:boolean, err:string, msg:string, sheet:Sheet|null, gyms:any[]|null, saving:boolean, offerReplan:boolean, confirmDeload?:boolean, replanOpId:string, pend:Pend, bulk:boolean, sel:Record<string, boolean>}} St
  */
 var TcOutlook = (function () {
   'use strict';
@@ -209,6 +209,12 @@ var TcOutlook = (function () {
         h('button', { type: 'button', style: BTN, onclick: function () { load(ctx, false, rerender); } }, 'Aktualisieren')
       ])
     ]));
+    // P8 manual deload: horizon_update with deload:true (the deterministic deload proposal), two taps against a mis-tap
+    kids.push(h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0;' }, st.confirmDeload ? [
+      h('span', { style: 'color:var(--mu);' }, 'Deload-Woche jetzt vorschlagen?'),
+      h('button', { type: 'button', style: BTN_ON, onclick: function () { startDeload(ctx, rerender); } }, 'Ja, Deload vorschlagen'),
+      h('button', { type: 'button', style: BTN, onclick: function () { st.confirmDeload = false; rerender(); } }, 'Abbrechen')
+    ] : [h('button', { type: 'button', style: BTN, onclick: function () { st.confirmDeload = true; rerender(); } }, 'Deload starten')]));
     if (st.err) kids.push(h('div', { style: 'color:var(--bad);margin:6px 0;' }, st.err));
     if (st.msg) kids.push(h('div', { style: 'color:var(--ok);margin:6px 0;' }, st.msg));
     if (!st.enabled) kids.push(h('div', { style: 'color:var(--bad);margin:6px 0;' }, 'Ausblick ist in den Einstellungen deaktiviert.'));
@@ -423,8 +429,17 @@ var TcOutlook = (function () {
     }).catch(function () { st.err = 'Plan-Anpassung konnte nicht angestoßen werden.'; rerender(); });
   }
 
+  /** P8: manual deload trigger. One job per day (the opId carries the date), the proposal appears in the inbox like the automatic one. @param {any} ctx @param {() => void} rerender */
+  function startDeload(ctx, rerender) {
+    st.confirmDeload = false;
+    ctx.call('api_enqueueJob', 'horizon_update', { date: st.today, deload: true }, 'deload_' + st.today).then(function (/** @type {any} */ env) {
+      if (env && env.err) { st.err = (env.err && env.err.msg) || 'Deload konnte nicht angestoßen werden.'; st.msg = ''; } else { st.err = ''; st.msg = env && env.data && env.data.created === false ? 'Für heute gibt es schon einen Deload-Auftrag — Vorschlag in der Woche prüfen (oder morgen erneut starten).' : 'Deload angestoßen — der Vorschlag erscheint in der Woche.'; }
+      rerender();
+    }).catch(function () { st.err = 'Deload konnte nicht angestoßen werden.'; rerender(); });
+  }
+
   return {
-    renderInto: renderInto, load: load, save: save, transfer: transfer, offerReplan: offerReplan,
+    renderInto: renderInto, load: load, save: save, transfer: transfer, offerReplan: offerReplan, startDeload: startDeload,
     __test: { weekOf: weekOf, fmtDay: fmtDay, capOf: capOf, groupByWeek: groupByWeek, expandRange: expandRange, buildSavePayload: buildSavePayload, newOpId: newOpId, effDay: effDay, pendDays: pendDays, _st: st }
   };
 })();

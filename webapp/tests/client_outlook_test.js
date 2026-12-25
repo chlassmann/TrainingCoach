@@ -102,6 +102,19 @@ test('E-10 save(): stages the sheet edit into st.pend (no transfer yet); transfe
   assert.deepStrictEqual(st.pend, {}, 'pend cleared after transfer');
 });
 
+test('P8 manual deload: startDeload enqueues horizon_update {deload:true} with a per-day opId, then reports the outcome', async () => {
+  /** @type {any[]} */ const calls = [];
+  const ctx = { call: (/** @type {any[]} */ ...a) => { calls.push(a); return Promise.resolve({ data: { jobId: 'J1' } }); } };
+  const st = T._st; st.today = '2026-11-27'; st.msg = ''; st.err = ''; st.confirmDeload = true;
+  await new Promise((res) => { TcOutlook.startDeload(ctx, () => res(undefined)); });
+  assert.deepStrictEqual(calls[0], ['api_enqueueJob', 'horizon_update', { date: '2026-11-27', deload: true }, 'deload_2026-11-27']);
+  assert.strictEqual(st.confirmDeload, false);
+  assert.ok(st.msg.includes('Deload'), st.msg);
+  const bad = { call: () => Promise.resolve({ err: { code: 'VALIDATION', msg: 'Datum ungültig.' } }) };
+  await new Promise((res) => { TcOutlook.startDeload(bad, () => res(undefined)); });
+  assert.strictEqual(st.err, 'Datum ungültig.');
+});
+
 test('pendDays: stored values merged with pending overrides, unstored days get defaults, past dates dropped', () => {
   const stored = [{ Date: '2026-11-28', Training: 'yes', Gym_ID: 'GYM_sheraton', Time_Budget_Min: 45, Session_Type_Override: '', Note: 'alt' }];
   const pend = {

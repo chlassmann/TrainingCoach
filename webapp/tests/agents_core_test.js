@@ -509,6 +509,20 @@ test('D184 recommendationProposals: deterministic ids, kind per suggested_change
   assert.strictEqual(rows[0].Status, 'pending');
 });
 
+test('Proposal_ID of derived rows (rec/alias) stays within the 64-char decide limit even for a long job id, deterministic and distinct', () => {
+  const longJob = Object.assign(queued('J9'), { Job_ID: 'JOB_' + 'x'.repeat(60) });
+  const recs = [
+    { candidate_id: 'RPT-VOL-HARDSET', topic: 't', text_de: 'a', rationale_de: '', change: 'rule_param' },
+    { candidate_id: 'RPT-PROG-ONEVAR', topic: 'x', text_de: 'y', rationale_de: '', change: 'preference' }
+  ];
+  const run = () => AgentsCore.recommendationProposals(longJob, 'PR_' + longJob.Job_ID, recs, PACK.candidates, '2026-11-11T10:00:00.000Z', {});
+  const rows = run();
+  assert.strictEqual(rows.length, 2);
+  rows.forEach((/** @type {any} */ r) => assert.ok(/^[A-Za-z0-9_.:-]{1,64}$/.test(r.Proposal_ID), r.Proposal_ID + ' (' + r.Proposal_ID.length + ')'));
+  assert.notStrictEqual(rows[0].Proposal_ID, rows[1].Proposal_ID);
+  assert.deepStrictEqual(run().map((/** @type {any} */ r) => r.Proposal_ID), rows.map((/** @type {any} */ r) => r.Proposal_ID));
+});
+
 test('D184 executeJob: raised candidates are appended as own pending proposals next to the plan; retry dedupes by candidateId', () => {
   const parsed = Object.assign({}, GOOD, { proposed_changes: [{ candidate_id: 'RPT-VOL-HARDSET', raise: 'raise', text_de: 'RIR 4->3', rationale_de: 'ACSM' }] });
   const e = env({ loadInput: () => input({ evidenceCandidates: PACK.candidates, evidencePack: PACK }), llmCall: gateway(parsed) });

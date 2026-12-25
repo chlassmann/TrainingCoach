@@ -99,6 +99,15 @@ test('accept a preference: Preferences row, ChangeLog row, Proposals row last (a
   assert.strictEqual(h.state.bumps, 1); assert.strictEqual(h.state.locks, 1);
 });
 
+test('a stored proposal with a long Proposal_ID (> 64 chars, as old rec/alias rows have) can still be decided', () => {
+  const id = 'PR_JOB_' + 'a'.repeat(50) + '_rec_RPT-VOL-HARDSET';
+  assert.ok(id.length > 64 && id.length <= 128);
+  const h = harness([prop(id, PREF_PAYLOAD)]);
+  const env = h.call(id, 'accept', 1);
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  assert.strictEqual(h.rows('Proposals')[0].Status, 'accepted');
+});
+
 test('P7-4: ApiProp_decideLocked_ (the proposal_decide queue op body) writes like the endpoint but takes no lock and defers bump/follow-up to ApiProp_afterDecide_', () => {
   const h = harness([prop('PR_X1', PREF_PAYLOAD)]);
   const out = h.c.ApiProp_decideLocked_(h.c.Api_ss_(), 'PR_X1', 'accept', 1);

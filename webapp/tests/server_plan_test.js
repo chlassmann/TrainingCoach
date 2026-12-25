@@ -63,7 +63,7 @@ function tpl(type, gym, lines, date) {
 }
 
 const lowerA = tpl('Lower A', 'GYM_sheraton', [
-  ['EX_back_squat', 3, '', 'topset_backoff'], ['EX_barbell_rdl', 3], ['EX_lying_leg_curl', 3], ['EX_hip_thrust', 3], ['EX_leg_press', 3], ['EX_calf_raise', 3, 'A'], ['EX_lateral_raise_db', 3, 'A'],
+  ['EX_back_squat', 4, '', 'topset_backoff'], ['EX_barbell_rdl', 3], ['EX_lying_leg_curl', 3], ['EX_hip_thrust', 2], ['EX_leg_press', 2], ['EX_calf_raise', 3, 'A'], ['EX_lateral_raise_db', 3, 'A'],
 ]);
 const elzPull = tpl('Pull', 'GYM_elz', [
   ['EX_lat_pulldown', 3, '', 'topset_backoff'], ['EX_seated_row', 3], ['EX_biceps_curl', 4, 'A'], ['EX_face_pull', 2, 'A'],
@@ -224,7 +224,7 @@ test('Elz Pull: superset round rule (more sets starts, the other drops out of th
     if (i < 2) { assert.strictEqual(rd.parts.length, 2); assert.ok(!rd.solo); } else { assert.strictEqual(rd.parts.length, 1); assert.strictEqual(rd.solo, true); }
   });
   const lat = r.plan.exercises[0];
-  assert.deepStrictEqual(lat.sets.map((/** @type {any} */ s) => s.role), ['top', 'backoff', 'backoff']);
+  assert.deepStrictEqual(lat.sets.map((/** @type {any} */ s) => s.role), ['top', 'backoff', 'backoff', 'backoff']);
   assert.ok(r.ok, JSON.stringify(r.validation.issues));
   for (const f of flat(r.plan)) assert.ok(availableAt(f.exerciseId, 'GYM_elz'));
 });
@@ -369,7 +369,7 @@ test('validatePlan result is returned; violations surface as ok=false', () => {
 test('weekAfter = logged week + plan; plan shape matches the runner typedef', () => {
   const weekRows = [{ Date: '2026-11-06', Exercise_ID: 'EX_seated_row', Session_Type: 'Pull', Role: 'work' }];
   const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', weekRows }), params);
-  assert.strictEqual(r.weekAfter.Back, 1 + 3 + 3 + 0); // logged 1 + lat 3 + row 3
+  assert.strictEqual(r.weekAfter.Back, 1 + 3 + 3 + 0); // logged 1 + lat 4 + row 3
   assert.strictEqual(r.plan.gymId, 'GYM_elz');
   assert.strictEqual(r.plan.date, '2026-11-10');
   for (const e of r.plan.exercises) { assert.ok(['single', 'superset'].includes(e.kind)); assert.ok(e.slotId); assert.ok(e.region === 'upper' || e.region === 'lower'); }
@@ -450,7 +450,7 @@ testOut('Sheraton on REAL importer output: template plan proposes no Nordic/Slid
     gymEquipment: outRows('GymEquipment'), gyms: outRows('Gyms'), prefs: outRows('Preferences'), weekRows: [], accepted: [], coreGroups: CORE, lowerMuscles: LOWER_SHEET };
   for (const [sessionType, date] of [['Pull', '2026-11-13'], ['Push', '2026-11-14'], ['Upper', '2026-11-16']]) {
     const r = PlanCore.planDay({ ...base, date, sessionType }, p);
-    assert.ok(r.ok, sessionType + ': ' + (r.err || ''));
+    assert.ok(r.ok, sessionType + ': ' + (r.err || '') + JSON.stringify(r.validation && r.validation.issues) + JSON.stringify(r.warnings));
     assert.ok(!/nordic|hamstring_slider/i.test(JSON.stringify(r.proposals)), sessionType + ' proposes Nordic/Slider, which do not work at the Sheraton (user 10.11.2026)');
   }
 });
@@ -865,10 +865,53 @@ test('D111 top-set exercise: back-off sets use the back-off range (params backof
   const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3, '', 'topset_backoff'], ['EX_seated_row', 3]]).map((x) => Object.assign(x, x.Exercise_ID === 'EX_lat_pulldown' ? { Rep_Min: 4, Rep_Max: 6 } : {}));
   const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t }), p2);
   const lat = r.plan.exercises[0];
-  assert.deepStrictEqual(lat.repRange, { min: 4, max: 6 });
+  assert.deepStrictEqual(lat.repRange, { min: 4, max: 5 }); // P8: top reps clamped to top.reps 3-5
   assert.deepStrictEqual(lat.backoffRepRange, { min: 8, max: 10 });
-  assert.deepStrictEqual(lat.sets.map((/** @type {any} */ s) => s.reps), [4, 8, 8], 'top at the bottom of 4-6, back-offs at the bottom of 8-10');
+  assert.deepStrictEqual(lat.sets.map((/** @type {any} */ s) => s.reps), [4, 8, 8, 8], 'top at the bottom of 4-6, back-offs at the bottom of 8-10');
 });
+// ---- P8 (Wave B): top set 3-5 reps + >= 3 back-offs; one top-set exercise per movement pattern per week (not in a deload) ----
+const taggedEx = exercises.map((e) => ({ ...e, Movement_Pattern: (/** @type {Record<string,string>} */ ({ EX_lat_pulldown: 'vertical_pull', EX_seated_row: 'horizontal_pull' }))[e.Exercise_ID] || '' }));
+const pullNoTop = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 4], ['EX_seated_row', 3], ['EX_biceps_curl', 3, 'A'], ['EX_face_pull', 3, 'A']]);
+/** @param {Record<string, any>} over */
+const pullPlan = (over) => PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: pullNoTop, exercises: taggedEx, ...over }), params);
+test('P8 weekly minimum: a session that trains a pattern without a top set promotes one exercise (shape: top + >= 3 back-offs, reps 3-5)', () => {
+  const r = pullPlan({});
+  const tops = r.plan.exercises.filter((/** @type {any} */ e) => e.kind === 'single' && e.sets.some((/** @type {any} */ s) => s.role === 'top'));
+  assert.strictEqual(tops.length, 1, JSON.stringify(r.warnings));
+  assert.deepStrictEqual(tops[0].sets.map((/** @type {any} */ s) => s.role), ['top', 'backoff', 'backoff', 'backoff']);
+  assert.ok(tops[0].repRange.min >= 3 && tops[0].repRange.max <= 5, JSON.stringify(tops[0].repRange));
+  assert.ok(r.warnings.some((/** @type {any} */ w) => w.code === 'topset_promoted'));
+});
+test('P8 weekly minimum: a top-set row already logged this week for the pattern means no second promotion', () => {
+  const weekRows = [{ Date: '2026-11-06', Exercise_ID: 'EX_seated_row', Session_Type: 'Pull', Role: 'top', Set_No: 1 }];
+  const r = pullPlan({ weekRows });
+  assert.ok(!r.warnings.some((/** @type {any} */ w) => w.code === 'topset_promoted'), JSON.stringify(r.warnings));
+  assert.ok(r.plan.exercises.every((/** @type {any} */ e) => e.kind !== 'single' || e.sets.every((/** @type {any} */ s) => s.role !== 'top')));
+});
+test('P8 weekly minimum: a top-set exercise planned earlier in the same week (plannedTopIds) counts, and the result lists the top-set ids', () => {
+  const first = pullPlan({});
+  assert.ok(first.topIds && first.topIds.length === 1, JSON.stringify(first.topIds));
+  const second = pullPlan({ plannedTopIds: first.topIds });
+  assert.ok(!second.warnings.some((/** @type {any} */ w) => w.code === 'topset_promoted'), JSON.stringify(second.warnings));
+  assert.deepStrictEqual(second.topIds, []);
+});
+test('P8 rep clamp: a template range above the top-set window (8-12) becomes 3-5, not 5-5', () => {
+  const r = pullPlan({});
+  const top = r.plan.exercises.find((/** @type {any} */ e) => e.kind === 'single' && e.sets.some((/** @type {any} */ s) => s.role === 'top'));
+  assert.deepStrictEqual(top.repRange, { min: 3, max: 5 });
+});
+test('P8 weekly minimum: skipped in a deload', () => {
+  const r = pullPlan({ deload: true });
+  assert.ok(!r.warnings.some((/** @type {any} */ w) => w.code === 'topset_promoted'));
+});
+test('P8 shape: a template top-set exercise with 2 sets is raised to top + 3 back-offs, the sets come from an exercise of the same muscle', () => {
+  const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 2, '', 'topset_backoff'], ['EX_seated_row', 4], ['EX_biceps_curl', 3, 'A'], ['EX_face_pull', 3, 'A']]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, exercises: taggedEx }), params);
+  const f = flat(r.plan);
+  const lat = f.find((x) => x.exerciseId === 'EX_lat_pulldown');
+  assert.ok(lat && lat.sets >= 4, JSON.stringify(f));
+});
+
 // ---- A6: pattern attributes for validatePlan's soft warnings (real seed) ----
 testOut('A6/D115 real seed: Exercises carry Movement_Pattern, both exercise maps pass it on, validatePlan stops warning', () => {
   const AgentsCore = require('../server/agents_core.js');
@@ -1047,6 +1090,11 @@ test('D179 Api_plan.gs exposes api_weekPlan for the Woche popup (guarded, per-da
   assert.ok(/function api_weekPlan\(params, clientVersion\)/.test(src) && /Api_guardCall_\(function \(\)/.test(src), 'public guarded endpoint');
   assert.ok(/function ApiPlan_weekPlan_\(ss, date\)/.test(src) && /PlanCore\.planWeek\(b\.input, b\.params\)/.test(src), 'week-level warnings from planWeek');
   assert.ok(/PlanCore\.planDay\(dayInput/.test(src) && /PlanCore\.planDay\(Object\.assign\(\{\}, dayInput, \{ accepted: autoAccept \}\)/.test(src) && /ApiPlan_summarizeExercises_/.test(src), 'per-day plan + compact exercise list');
+});
+
+test('P8 week popup carries the weekly top-set minimum forward: each planned day gets the top-set ids of the days before it (source check, no GAS harness)', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'server', 'Api_plan.gs'), 'utf8');
+  assert.ok(/var plannedTop = \[\]/.test(src) && /plannedTopIds: plannedTop\.slice\(\)/.test(src) && /r\.topIds/.test(src));
 });
 
 // ---- D179+ rest_min_hours across planned days: a muscle group must not be re-planned within its rest window ----

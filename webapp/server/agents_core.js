@@ -476,7 +476,22 @@ var AgentsCore = (function () {
   }
 
   /** Deterministic Proposal_ID per job: a re-run after a lost lease finds the existing row instead of writing a second proposal. @param {string} jobId @returns {string} */
-  function proposalIdFor(jobId) { return 'PR_' + String(jobId); }
+  function proposalIdFor(jobId) { return derivedProposalId('PR_', String(jobId)); }
+
+  /**
+   * Proposal_ID of a row derived from another id (rec/alias/finding suffix). api_decideProposal accepts only 1-64 chars, so a long Job_ID
+   * made such proposals undecidable ("Vorschlag ungültig"). Over the limit the base is cut and an 8-hex FNV-1a hash of the FULL id keeps it deterministic and distinct.
+   * @param {string} base @param {string} suffix @returns {string}
+   */
+  function derivedProposalId(base, suffix) {
+    var full = String(base) + String(suffix);
+    if (full.length <= 64) return full;
+    var h = 0x811c9dc5;
+    for (var i = 0; i < full.length; i++) { h ^= full.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    var tag = ('00000000' + h.toString(16)).slice(-8);
+    var tail = String(suffix).slice(-22);
+    return full.slice(0, 64 - 9 - tail.length) + '_' + tag + tail;
+  }
 
   /**
    * D149 / D160: one actionable exercise_alias proposal per unmapped_exercise warning of a stored plan proposal. Deterministic id
@@ -504,7 +519,7 @@ var AgentsCore = (function () {
         validation: { review: { state: 'not_needed' }, applyable: true },
         summary_de: 'Übungs-Zuordnung: ' + (info.typedAs || info.name || id) + ' -> ' + (cand.name || info.candidate) + ' übernehmen?'
       }, nowIso);
-      row.Proposal_ID = proposalIdFor(String(job.Job_ID)) + '_alias_' + id.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 40);
+      row.Proposal_ID = derivedProposalId(proposalIdFor(String(job.Job_ID)), '_alias_' + id.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 40));
       out.push(row);
     });
     return out;
@@ -543,7 +558,7 @@ var AgentsCore = (function () {
         validation: { review: { state: 'not_needed' }, applyable: kind !== 'review_finding' },
         summary_de: 'Report-Vorschlag [' + String(cand.topic || cand.id) + ']: ' + text.slice(0, 160)
       }, nowIso);
-      row.Proposal_ID = planProposalId + '_rec_' + String(cand.id).replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 40);
+      row.Proposal_ID = derivedProposalId(planProposalId, '_rec_' + String(cand.id).replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 40));
       out.push(row);
     });
     return out;
@@ -752,7 +767,7 @@ var AgentsCore = (function () {
         validation: { review: { state: 'done' }, applyable: sc.kind !== 'none' },
         summary_de: (safety && i === 0 ? safety + ' ' : '') + String(f.text_de || '').slice(0, 200)
       }, nowIso);
-      row.Proposal_ID = proposalIdFor(String(job.Job_ID)) + '_' + (i + 1); // deterministic per finding: retry after lost lease finds the row
+      row.Proposal_ID = derivedProposalId(proposalIdFor(String(job.Job_ID)), '_' + (i + 1)); // deterministic per finding: retry after lost lease finds the row
       env.appendProposal(row);
       proposals.push(row.Proposal_ID);
     });

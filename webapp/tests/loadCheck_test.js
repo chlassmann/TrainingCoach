@@ -15,7 +15,7 @@ function test(name, fn) {
 
 const PARAMS = {
   'loadcheck.rir_margin': 1,
-  'loadcheck.max_changes': 1,
+  'loadcheck.step_pct': 8,
   'inc.assisted': 2.5,
   'plate.step.default': 2.5,
   'plate.step.Barbell': 2.5,
@@ -46,14 +46,14 @@ test('output shape: {suggest, direction, reason_de}, in range -> null', () => {
 
 test('too heavy by reps (reps < range.min) -> one plate step down', () => {
   const r = loadCheck(base({ set: { weight: 100, reps: 6, rir: 2 } }), PARAMS);
-  assert.strictEqual(r.suggest, 97.5);
+  assert.strictEqual(r.suggest, 92.5);
   assert.strictEqual(r.direction, 'down');
 });
 
 test('too heavy by RIR (RIR < targetRir.min - margin) -> one plate step down', () => {
   // targetRir.min 2, margin 1 -> RIR 0 < 1 triggers
   const r = loadCheck(base({ set: { weight: 100, reps: 8, rir: 0 }, targetRir: { min: 2, max: 3 } }), PARAMS);
-  assert.strictEqual(r.suggest, 97.5);
+  assert.strictEqual(r.suggest, 92.5);
   assert.strictEqual(r.direction, 'down');
 });
 
@@ -66,7 +66,7 @@ test('RIR exactly at targetRir.min - margin is NOT too heavy', () => {
 test('too light (reps >= range.max AND RIR > targetRir.max + margin) -> one plate step up', () => {
   // targetRir.max 2, margin 1 -> RIR 4 > 3 triggers; reps 10 >= max 10
   const r = loadCheck(base({ set: { weight: 100, reps: 10, rir: 4 } }), PARAMS);
-  assert.strictEqual(r.suggest, 102.5);
+  assert.strictEqual(r.suggest, 107.5);
   assert.strictEqual(r.direction, 'up');
 });
 
@@ -123,7 +123,7 @@ test('New_Device calibration set -> no suggestion', () => {
 test('D161: a too-heavy back-off set gets a DOWN suggestion; a too-light back-off never gets a raise', () => {
   const r = loadCheck(base({ set: { weight: 100, reps: 6, rir: 0, role: 'backoff' }, flags: { backoff: true } }), PARAMS);
   assert.strictEqual(r.direction, 'down', 'user report 28.11.2026: Satz 2 (Back-off) zu schwer -> Reduktionsvorschlag');
-  assert.strictEqual(r.suggest, 97.5);
+  assert.strictEqual(r.suggest, 92.5);
   const up = loadCheck(base({ set: { weight: 100, reps: 11, rir: 4, role: 'backoff' }, flags: { backoff: true } }), PARAMS);
   assert.strictEqual(up.suggest, null, 'a back-off is never raised');
 });
@@ -134,9 +134,9 @@ test('readiness C or 3 suppresses the raise (too light), not the drop', () => {
     assert.strictEqual(r.suggest, null, readiness);
   }
   const ok = loadCheck(base({ readiness: 'B2', set: { weight: 100, reps: 10, rir: 4 } }), PARAMS);
-  assert.strictEqual(ok.suggest, 102.5);
+  assert.strictEqual(ok.suggest, 107.5);
   const down = loadCheck(base({ readiness: 'C3', set: { weight: 100, reps: 6, rir: 2 } }), PARAMS);
-  assert.strictEqual(down.suggest, 97.5);
+  assert.strictEqual(down.suggest, 92.5);
 });
 
 test('top-set rule flag (D53/D66) forbids a raise -> no suggestion on too light', () => {
@@ -144,27 +144,42 @@ test('top-set rule flag (D53/D66) forbids a raise -> no suggestion on too light'
   assert.strictEqual(r.suggest, null);
   // a drop is still allowed
   const down = loadCheck(base({ flags: { topSetForbidsRaise: true }, set: { weight: 100, reps: 6, rir: 2 } }), PARAMS);
-  assert.strictEqual(down.suggest, 97.5);
+  assert.strictEqual(down.suggest, 92.5);
 });
 
-test('max 1 change per exercise+session: changesThisSession >= loadcheck.max_changes -> null', () => {
-  const r = loadCheck(base({ changesThisSession: 1, set: { weight: 100, reps: 6, rir: 2 } }), PARAMS);
+test('P8: no per-session change limit (changesThisSession ignored) — every set but the last may adjust', () => {
+  const r = loadCheck(base({ changesThisSession: 3, set: { weight: 100, reps: 6, rir: 2 } }), PARAMS);
+  assert.strictEqual(r.suggest, 92.5);
+});
+
+test('P8: the LAST set (remainingSets 0) is never checked; it only feeds the next session', () => {
+  const r = loadCheck(base({ remainingSets: 0, set: { weight: 100, reps: 6, rir: 2 } }), PARAMS);
   assert.strictEqual(r.suggest, null);
-  const r2 = loadCheck(base({ changesThisSession: 1, set: { weight: 100, reps: 10, rir: 4 } }), PARAMS);
+  const r2 = loadCheck(base({ remainingSets: 0, set: { weight: 100, reps: 10, rir: 4 } }), PARAMS);
   assert.strictEqual(r2.suggest, null);
 });
 
+test('P8: step is loadcheck.step_pct (default 8 %) of the logged weight, snapped to the plate step, never less than one plate step', () => {
+  const p = (/** @type {number} */ pct) => Object.assign({}, PARAMS, { 'loadcheck.step_pct': pct });
+  assert.strictEqual(loadCheck(base({ set: { weight: 60, reps: 6, rir: 2 } }), PARAMS).suggest, 55); // 60 * 0.92 = 55.2 -> 55
+  assert.strictEqual(loadCheck(base({ set: { weight: 20, reps: 10, rir: 4 } }), PARAMS).suggest, 22.5); // 20 * 1.08 = 21.6 -> 22.5 (nearest 2.5)
+  assert.strictEqual(loadCheck(base({ set: { weight: 10, reps: 10, rir: 4 } }), PARAMS).suggest, 12.5); // 8 % = 0.8 -> snapped to 10, so at least one plate step
+  assert.strictEqual(loadCheck(base({ set: { weight: 100, reps: 6, rir: 2 } }), p(4)).suggest, 95); // configurable
+  const noPct = /** @type {Record<string,number>} */ (Object.assign({}, PARAMS)); delete noPct['loadcheck.step_pct'];
+  assert.strictEqual(loadCheck(base({ set: { weight: 100, reps: 6, rir: 2 } }), noPct).suggest, 92.5, 'default 8 % when the param is not seeded');
+});
+
 test('unknown plate step (no equipment key, no default) -> no suggestion', () => {
-  const params = { 'loadcheck.rir_margin': 1, 'loadcheck.max_changes': 1, 'inc.assisted': 2.5 };
+  const params = { 'loadcheck.rir_margin': 1, 'inc.assisted': 2.5 };
   const r = loadCheck(base({ equipment: 'Cable' }), params);
   assert.strictEqual(r.suggest, null);
 });
 
-test('equipment-specific plate step wins over default (Machine step 5: 100 -> 105)', () => {
+test('equipment-specific plate step wins over default (Machine step 5: 100 -> 110, 8 % = 108 snapped to the nearest 5)', () => {
   const r = loadCheck(base({ equipment: 'Machine', set: { weight: 100, reps: 10, rir: 4 } }), PARAMS);
-  assert.strictEqual(r.suggest, 105);
+  assert.strictEqual(r.suggest, 110);
   const down = loadCheck(base({ equipment: 'Machine', set: { weight: 100, reps: 6, rir: 2 } }), PARAMS);
-  assert.strictEqual(down.suggest, 95);
+  assert.strictEqual(down.suggest, 90); // 92 snapped to the nearest 5
 });
 
 test('never negative: drop below one plate step clamps at 0', () => {
@@ -173,7 +188,7 @@ test('never negative: drop below one plate step clamps at 0', () => {
   assert.strictEqual(r.direction, 'down');
 });
 
-test('never more than one plate step: |suggest - weight| <= plate step', () => {
+test('P8: change stays within step_pct plus one plate step', () => {
   const cases = [
     base({ set: { weight: 100, reps: 6, rir: 0, }, targetRir: { min: 2, max: 3 } }),
     base({ set: { weight: 100, reps: 12, rir: 5 } }),
@@ -181,7 +196,7 @@ test('never more than one plate step: |suggest - weight| <= plate step', () => {
   ];
   for (const c of cases) {
     const r = loadCheck(c, PARAMS);
-    assert.ok(r.suggest === null || Math.abs(r.suggest - c.set.weight) <= 5, JSON.stringify(r));
+    assert.ok(r.suggest === null || Math.abs(r.suggest - c.set.weight) <= c.set.weight * 0.08 + 5, JSON.stringify(r));
   }
 });
 
