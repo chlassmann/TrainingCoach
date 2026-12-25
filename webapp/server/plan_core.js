@@ -39,6 +39,15 @@ var PlanCore = (function () {
   var MAX_ALTERNATIVES = 3;
   var WARNED_PATTERNS = ['vertical_pull', 'horizontal_pull', 'triceps_overhead']; // D115: Movement_Pattern values validatePlan warns about when a week lacks them
   var MAX_STEPS = 60;
+  /**
+   * P8: coarse movement pattern per Movement_Pattern tag (push / pull / squat / hinge = hip extension). Isolation tags (curls, raises, calf, core ...) are not
+   * part of the weekly top-set minimum. Unknown tag = '' (no minimum for that exercise).
+   * @type {Record<string,string>}
+   */
+  var COARSE_PATTERN = { horizontal_push: 'push', vertical_push: 'push', dip: 'push', horizontal_pull: 'pull', vertical_pull: 'pull',
+    squat: 'squat', lunge: 'squat', hinge: 'hinge', hip_extension: 'hinge', hip_thrust: 'hinge', back_extension: 'hinge' };
+  /** @param {any} movementPattern Movement_Pattern tag @returns {string} push|pull|squat|hinge or '' */
+  function coarsePattern(movementPattern) { return Object.prototype.hasOwnProperty.call(COARSE_PATTERN, String(movementPattern)) ? COARSE_PATTERN[String(movementPattern)] : ''; }
 
   /**
    * Normalizes any date-ish cell (ISO text, German dd.mm.yyyy text, Date object) to yyyy-mm-dd; '' when unparseable.
@@ -425,7 +434,7 @@ var PlanCore = (function () {
 
   /**
    * @param {any} input @param {Record<string, any>} params
-   * @returns {{ok:boolean, source?:string, plan:any, proposals:any[], estMin:number, baselineEstMin?:number, weekAfter:Record<string,number>, validation:any, warnings:Array<{code:string,msg:string}>, err?:string}}
+   * @returns {{ok:boolean, topIds?:string[], source?:string, plan:any, proposals:any[], estMin:number, baselineEstMin?:number, weekAfter:Record<string,number>, validation:any, warnings:Array<{code:string,msg:string}>, err?:string}}
    */
   function planDay(input, params) {
     /** @type {Array<{code:string,msg:string}>} */ var warnings = [];
@@ -446,6 +455,10 @@ var PlanCore = (function () {
     var vParams = Object.assign({}, params, { core_groups: coreGroups });
     if (typeof params['indirect.weight'] !== 'number') return fail('RuleParams "indirect.weight" fehlt im Sheet (kein Default im Code).');
     var indW = params['indirect.weight']; // RuleParams only, never hard-coded
+    // P8: a top set needs at least `backoff.sets` back-off sets (default 3, user rule) and its reps sit in top.reps.min..max (default 3-5)
+    var minTopSets = 1 + (typeof params['backoff.sets'] === 'number' ? Math.max(3, params['backoff.sets']) : 3);
+    var topRepsMin = typeof params['top.reps.min'] === 'number' ? params['top.reps.min'] : 3;
+    var topRepsMax = typeof params['top.reps.max'] === 'number' ? params['top.reps.max'] : 5;
 
     // --- exercise map for the rules + week volume (needed before the session pick: the rotation-complete gap pick reads them) ---
     /** @type {Record<string, any>} */ var exerciseMap = {};
@@ -616,6 +629,34 @@ var PlanCore = (function () {
     var unknown = items.filter(function (it) { return !it.e; });
     if (unknown.length) return fail('Übung nicht im Katalog: ' + unknown.map(function (u) { return u.exerciseId; }).join(', '));
 
+    // --- P8 weekly minimum: every coarse pattern (push/pull/squat/hinge) that this session trains gets one top-set exercise per week, except in a deload.
+    // The first session of the week that trains the pattern carries it (earlier top-set rows of the week and top-set items of this session count). ---
+    if (!input.deload) {
+      /** @type {Record<string,boolean>} */ var haveTop = {};
+      weekRows.forEach(function (/** @type {any} */ r) {
+        if (String(r.Role) !== 'top') return;
+        var re = cat[String(r.Exercise_ID)]; var rp = re ? coarsePattern(re.movementPattern) : '';
+        if (rp) haveTop[rp] = true;
+      });
+      (Array.isArray(input.plannedTopIds) ? input.plannedTopIds : []).forEach(function (/** @type {any} */ id) { var pe = cat[String(id)]; var pp = pe ? coarsePattern(pe.movementPattern) : ''; if (pp) haveTop[pp] = true; }); // earlier planned days of the same week (week-plan popup)
+      items.forEach(function (it) { var ip = it.e ? coarsePattern(it.e.movementPattern) : ''; if (ip && it.structure === 'topset_backoff') haveTop[ip] = true; });
+      /** @type {Record<string,any[]>} */ var byPattern = {};
+      items.forEach(function (it) { var ip = it.e ? coarsePattern(it.e.movementPattern) : ''; if (ip && !haveTop[ip] && availability(it.e, gym, gymEq).ok && it.structure !== 'topset_backoff') (byPattern[ip] = byPattern[ip] || []).push(it); });
+      Object.keys(byPattern).sort().forEach(function (pat) {
+        var c = byPattern[pat].slice().sort(function (a, b) {
+          return (a.group ? 1 : 0) - (b.group ? 1 : 0) || (a.e.unilateral ? 1 : 0) - (b.e.unilateral ? 1 : 0) || (b.e.anchor ? 1 : 0) - (a.e.anchor ? 1 : 0) || b.sets - a.sets || a.pos - b.pos;
+        })[0];
+        var tBefore = minutesOf(items), oldGroup = c.group;
+        c.structure = 'topset_backoff'; c.group = null;
+        // unpairing a superset costs time: never push a session that fits over its time limit for the weekly minimum
+        var tCap = rules.estimateMinutes({ plan: { exercises: [] }, weekday: weekday }, params).cap;
+        var tLimit = Math.min(typeof input.timeBudgetMin === 'number' ? input.timeBudgetMin : tCap, tCap);
+        var tAfter = minutesOf(items);
+        if (tAfter > tLimit && tAfter > tBefore) { c.structure = 'straight'; c.group = oldGroup; warnings.push({ code: 'topset_skipped_time', msg: c.e.name + ': Wochenminimum-Top-Set würde die Zeit sprengen, nicht gesetzt' }); return; }
+        warnings.push({ code: 'topset_promoted', msg: c.e.name + ': Top-Set (Wochenminimum Bewegungsmuster ' + pat + ')' });
+      });
+    }
+
     // --- targets: D179 the week plan (outlook) supplies THIS day's targets (already distributed over the whole week);
     // fallback HorizonTargets of the week/session (D103); fallback the plain template. Gaps are never filled into this session. ---
     var source = 'template';
@@ -632,6 +673,34 @@ var PlanCore = (function () {
       items = fromHorizon(items, hzRows, reserveMap());
       source = hzUsed ? 'horizon' : 'template';
     }
+    // P8: shape of every top-set exercise: top reps in top.reps.min..max, one top set plus at least backoff.sets back-offs
+    items.forEach(function (it) {
+      if (it.structure !== 'topset_backoff' || input.deload) return; // a deload keeps the template sets and reps
+      if (it.sets < minTopSets) {
+        // time- and volume-neutral: the extra sets come from other non-top-set exercises (only exercises with a shared direct muscle, never below 2 sets)
+        var need = minTopSets - it.sets;
+        /** @type {any[]} */ var taken = [];
+        var shared = function (/** @type {any} */ x) { return x.e.direct.filter(function (/** @type {string} */ g) { return it.e.direct.indexOf(g) >= 0; }).length; };
+        while (need > 0) {
+          var donor = items.filter(function (x) { return x !== it && x.structure !== 'topset_backoff' && x.sets > 2 && !x.unavailable && availability(x.e, gym, gymEq).ok && shared(x) > 0; })
+            .sort(function (a, b) { return b.sets - a.sets || b.pos - a.pos; })[0];
+          if (!donor) break;
+          donor.sets -= 1; need -= 1; taken.push(donor);
+        }
+        if (need) { // not fundable without exceeding the week corridor / time: stay a straight exercise instead of growing the session
+          taken.forEach(function (x) { x.sets += 1; });
+          it.structure = 'straight';
+          warnings.push({ code: 'topset_dropped', msg: it.e.name + ': Top-Set + ' + (minTopSets - 1) + ' Back-offs nicht ohne Mehrvolumen möglich, bleibt Standardübung' });
+          return;
+        }
+        it.sets = minTopSets;
+        warnings.push({ code: 'topset_sets', msg: it.e.name + ': Top-Set + mindestens ' + (minTopSets - 1) + ' Back-off-Sätze' });
+      }
+      var fits = it.repMin && it.repMin <= topRepsMax; // a template range above the top-set window (8-12) restarts at the window, never collapses to its upper edge
+      var lo = fits ? Math.max(it.repMin, topRepsMin) : topRepsMin;
+      var hi = fits && it.repMax ? Math.min(Math.max(it.repMax, lo), topRepsMax) : topRepsMax;
+      it.repMin = lo; it.repMax = hi;
+    });
     if (poolMode && source === 'template') source = 'pool';
     if (source === 'template') warnings.push({ code: 'no_horizon', msg: 'kein Wochenplan/HorizonTargets-Eintrag für Woche ' + weekStart + ' / ' + sessionKey + ', Vorlage wird verwendet' });
 
@@ -712,6 +781,8 @@ var PlanCore = (function () {
       // fill / trim towards the targets, one set at a time, largest gap first (|gap| < 1 is as close as whole sets get)
       /** @type {Record<string,boolean>} */ var settled = {};
       /** @type {Record<string,number>} */ var moves = {};
+      /** @param {any} it @returns {number} 1 when the item is a top-set exercise at its minimum shape (cut it last) */
+      function isTopShape(it) { return it.structure === 'topset_backoff' && it.sets <= minTopSets ? 1 : 0; }
       /** @param {string} m @returns {any[]} */
       function owners(m) { return list.filter(function (it) { return it.e.direct.indexOf(m) >= 0; }); }
       /** @param {string} m @param {number} gap @returns {boolean} */
@@ -731,16 +802,17 @@ var PlanCore = (function () {
         var pos = list.reduce(function (mx, it) { return Math.max(mx, it.pos); }, 0) + 1;
         var it2 = c.row ? itemOf(c.row) : { pos: 0, exerciseId: c.e.id, sets: 0, group: null, repMin: 8, repMax: 12, structure: 'straight', rir: parseRir('1-2'), restSec: 120, note: '', cue: '', unavailable: false, unavailableWhy: '', e: c.e };
         it2.pos = pos; it2.sets = n; it2.group = null; it2.note = ''; it2.cue = '';
-        if (it2.structure === 'topset_backoff' && n < 2) it2.structure = 'straight';
+        if (it2.structure === 'topset_backoff' && n < minTopSets) it2.structure = 'straight';
         list.push(it2);
         return true;
       }
       /** @param {string} m @returns {boolean} */
       function shrink(m) {
-        var own = owners(m).filter(function (it) { return it.sets > (it.structure === 'topset_backoff' ? 2 : 1) || (!it.e.anchor && it.structure !== 'topset_backoff'); })
-          .sort(function (a, b) { return (b.sets - a.sets) || (b.pos - a.pos); })[0];
+        var own = owners(m).filter(function (it) { return it.sets > 1 || !it.e.anchor; })
+          .sort(function (a, b) { return (isTopShape(a) - isTopShape(b)) || (b.sets - a.sets) || (b.pos - a.pos); })[0];
         if (!own) return false;
-        if (own.sets > (own.structure === 'topset_backoff' ? 2 : 1)) own.sets -= 1; else list.splice(list.indexOf(own), 1);
+        if (own.structure === 'topset_backoff' && own.sets <= minTopSets) { own.structure = 'straight'; warnings.push({ code: 'topset_dropped', msg: own.e.name + ': Wochenkorridor hat Vorrang, Top-Set-Form entfällt' }); } // the week corridor wins over the top-set shape
+        if (own.sets > 1) own.sets -= 1; else list.splice(list.indexOf(own), 1);
         return true;
       }
       for (var guard = 0; guard < 300; guard++) {
@@ -965,7 +1037,7 @@ var PlanCore = (function () {
       // first candidate (group order, then most sets) whose cut really saves time; never offer a 0-minute cut
       /** @type {any} */ var pick = null; var g0 = ''; var after = before;
       for (var gi = 0; gi < groupsLeft.length && !pick; gi++) {
-        var cands2 = droppable.filter(function (it) { return (it.e.direct[0] || it.exerciseId) === groupsLeft[gi]; }).sort(function (a, b) { return b.sets - a.sets; });
+        var cands2 = droppable.filter(function (it) { return (it.e.direct[0] || it.exerciseId) === groupsLeft[gi]; }).sort(function (a, b) { return ((a.structure === 'topset_backoff' && a.sets <= minTopSets ? 1 : 0) - (b.structure === 'topset_backoff' && b.sets <= minTopSets ? 1 : 0)) || (b.sets - a.sets); });
         for (var ci = 0; ci < cands2.length; ci++) {
           cands2[ci].sets -= 1;
           var aft = minutesOf(sim);
@@ -1051,10 +1123,11 @@ var PlanCore = (function () {
     var pv = planVol(items);
     /** @type {Record<string,number>} */ var weekAfter = {};
     Object.keys(weekVol.byGroup).concat(Object.keys(pv)).forEach(function (g) { weekAfter[g] = r2((weekVol.byGroup[g] || 0) + (pv[g] || 0)); });
-    return { ok: vp.ok, source: source, plan: plan, proposals: proposals, estMin: r2(estMin), baselineEstMin: r2(baselineEstMin), weekAfter: weekAfter, validation: vp, warnings: warnings };
+    var topIds = items.filter(function (it) { return it.structure === 'topset_backoff' && !it.unavailable; }).map(function (it) { return it.exerciseId; });
+    return { topIds: topIds, ok: vp.ok, source: source, plan: plan, proposals: proposals, estMin: r2(estMin), baselineEstMin: r2(baselineEstMin), weekAfter: weekAfter, validation: vp, warnings: warnings };
   }
 
-  return { planDay: planDay, planWeek: planWeek, availability: availability, ROTATION: ROTATION, ALIAS: ALIAS, weekdaySplitFromCycle: weekdaySplitFromCycle, catalogue: catalogue, pickTemplate: pickTemplate, templateCoverOf: templateCoverOf, stKey: stKey, stRot: stRot, parseRir: parseRir };
+  return { planDay: planDay, planWeek: planWeek, availability: availability, ROTATION: ROTATION, ALIAS: ALIAS, weekdaySplitFromCycle: weekdaySplitFromCycle, catalogue: catalogue, pickTemplate: pickTemplate, templateCoverOf: templateCoverOf, stKey: stKey, stRot: stRot, parseRir: parseRir, coarsePattern: coarsePattern };
 })();
 
 if (typeof module !== 'undefined') module.exports = PlanCore;

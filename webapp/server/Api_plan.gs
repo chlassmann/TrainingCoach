@@ -414,6 +414,7 @@ function ApiPlan_weekPlan_(ss, date) {
   var wp = PlanCore.planWeek(b.input, b.params);
   /** @type {Array<{code:string,msg:string}>} */ var warnings = wp && wp.ok ? wp.warnings.slice() : [];
   /** @type {any[]} */ var days = [];
+  /** @type {string[]} */ var plannedTop = [];
   (b.weekPlan || []).forEach(function (/** @type {any} */ d) {
     var iso = String(d.date || '');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || iso < weekStart || iso > weekEnd) return;
@@ -421,7 +422,7 @@ function ApiPlan_weekPlan_(ss, date) {
       minutes: Number(d.minutes) || 0, past: iso < date, logged: b.setDates.has(iso) };
     if (!entry.past && entry.type) {
       // first pass: collect the time-fit proposal ids, second pass: accept them all so estMin reflects the budget-trimmed plan
-      var dayInput = Object.assign({}, b.input, { date: iso, sessionType: entry.type, gymId: entry.gymId || b.gymId, timeBudgetMin: entry.minutes || b.budget });
+      var dayInput = Object.assign({}, b.input, { plannedTopIds: plannedTop.slice(), date: iso, sessionType: entry.type, gymId: entry.gymId || b.gymId, timeBudgetMin: entry.minutes || b.budget });
       var dayBuilt = Object.assign({}, b, { input: dayInput, gymId: entry.gymId || b.gymId, budget: entry.minutes || b.budget });
       var r0 = PlanCore.planDay(dayInput, b.params), scoped0 = ApiPlan_learningScope_(dayBuilt, b.params, r0, b.learningApplied || []);
       r0 = scoped0.result;
@@ -430,6 +431,7 @@ function ApiPlan_weekPlan_(ss, date) {
       var r = PlanCore.planDay(Object.assign({}, dayInput, { accepted: autoAccept }), dayParams), scoped = ApiPlan_learningScope_(dayBuilt, dayParams, r, scoped0.applied);
       r = scoped.result;
       r.warnings = (r0.warnings || []).filter(function (/** @type {any} */ warning) { return warning.code === 'learning_scope_mismatch'; }).concat(r.warnings || []);
+      (r.topIds || []).forEach(function (/** @type {string} */ id) { if (plannedTop.indexOf(id) < 0) plannedTop.push(id); }); // P8: the weekly top-set minimum is met once per week, not once per planned day
       entry.ok = !!r.ok;
       entry.source = r.source || '';
       entry.estMin = r.estMin;
