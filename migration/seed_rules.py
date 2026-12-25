@@ -37,7 +37,7 @@ RULE_PARAMS = [
     ("deload.reps.cap", "global", 15, "reps", "PRI_deload"),
     ("plate.step.default", "global", 2.5, "kg", "PRI_load"),
     ("loadcheck.rir_margin", "global", 1, "rir", "PRI_load"),
-    ("loadcheck.max_changes", "global", 1, "count", "PRI_load"),
+    ("loadcheck.step_pct", "global", 8, "percent", "PRI_load"),
     ("top.reps.min", "global", 4, "reps", "PRI_load"),
     ("top.reps.max", "global", 6, "reps", "PRI_load"),
     ("e1rm.max_reps_rir", "global", 10, "reps", "PRI_progression"),

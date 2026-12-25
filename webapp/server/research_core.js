@@ -35,6 +35,11 @@ var ResearchCore = (function () {
   var MAX_SCREEN_BATCHES = 6;      // RES-14 cap per question (a capped run is marked partial, never silently truncated)
   var MAX_PAPERS = 40;             // RES-14 papers to synthesis per question
   var RETMAX = 50;                 // RES-03
+  /** Proposal_ID of this job's proposal: the one derivation agents_core uses (ids over 64 chars are hashed). @param {any} jobId @returns {string} */
+  function ownProposalId(jobId) {
+    var core = /** @type {any} */ (globalThis).AgentsCore || (typeof require === 'function' ? require('./agents_core.js') : null);
+    return core ? core.proposalIdFor(String(jobId)) : 'PR_' + String(jobId);
+  }
   var LOW_QUALITY_PCT = 20;        // RES-09.4
   var SCREEN_BATCH_MS = 60000;     // D181: one screening batch may use this long (its own maxTotalMs)
   var SYNTH_RESERVE_MS = 120000;   // D181: kept free for the synthesis call + the proposal write when the last batch of a slice runs
@@ -795,7 +800,7 @@ var ResearchCore = (function () {
     var prop = gated.proposal ? buildPrincipleProposal({ runId: runId, query: query, principle: principle, gated: gated, pool: included, since: since }) : null;
     var proposalId = prop ? str(env.proposalRow(job, prop, nowIso).Proposal_ID) : '';
     env.appendEvidence(included.map(function (/** @type {any} */ p) {
-      return { Review_Month: month, Principle_ID: str(query.Principle_ID), Query_ID: queryId, Source_Type: p.sources.indexOf('pubmed') >= 0 ? 'pubmed' : 'europepmc', Source_Ref: canonRef(p), Title: p.title, Year: p.year || 0, Grade: gradeFor(gated, canonRef(p)), Outcome: gated.proposal ? 'proposal' : 'no_change', Status: status, Watch_Count: status === 'watch' ? watchPrev + 1 : 0, Proposal_ID: proposalId, _ownProposalId: 'PR_' + str(job.Job_ID) };
+      return { Review_Month: month, Principle_ID: str(query.Principle_ID), Query_ID: queryId, Source_Type: p.sources.indexOf('pubmed') >= 0 ? 'pubmed' : 'europepmc', Source_Ref: canonRef(p), Title: p.title, Year: p.year || 0, Grade: gradeFor(gated, canonRef(p)), Outcome: gated.proposal ? 'proposal' : 'no_change', Status: status, Watch_Count: status === 'watch' ? watchPrev + 1 : 0, Proposal_ID: proposalId, _ownProposalId: ownProposalId(job.Job_ID) };
     }));
     var lowQuality = gated.claimsTotal > 0 && gated.claimsDropped * 100 / gated.claimsTotal > LOW_QUALITY_PCT;
     var res = { q: queryId, c: gated.proposal ? 'proposal' : gated.conclusion, p: proposalId, w: since, n: merged.length, f: fresh.length, s: included.length, x: excluded, du: part.unverified.length, dr: part.retracted.length, ct: gated.claimsTotal, cd: gated.claimsDropped, lq: lowQuality ? 1 : 0, cap: capped ? 1 : 0, sum: summaryDe.slice(0, 160) };

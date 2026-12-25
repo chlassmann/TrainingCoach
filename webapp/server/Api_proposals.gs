@@ -137,7 +137,7 @@ function ApiProp_decide_(proposalId, decision, baseRev) {
 function api_decideProposal(opId, proposalId, decision, baseRev) {
   return Api_guardCall_(function () {
     if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
-    if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(String(proposalId || ''))) return { err: { code: 'VALIDATION', msg: 'Vorschlags-ID ungültig.' } };
+    if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(String(proposalId || ''))) return { err: { code: 'VALIDATION', msg: 'Vorschlags-ID ungültig.' } };
     if (['accept', 'decline', 'defer'].indexOf(String(decision)) < 0) return { err: { code: 'VALIDATION', msg: 'Entscheidung ungültig.' } };
     var r = ApiProp_decide_(String(proposalId), String(decision), baseRev);
     if (r.err) { if (r.err.code === 'LOCK_BUSY') return { err: r.err, retryable: true }; return { err: r.err }; }

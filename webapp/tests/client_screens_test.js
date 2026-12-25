@@ -298,6 +298,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.deepStrictEqual(T.decisionButtons({}), []);
     assert.deepStrictEqual(T.decisionButtons({ decide: ['accept', 'bogus'] }).map((/** @type {any} */ b) => b.decision), ['accept']);
     for (const c of ['STALE_REV', 'APPLY_UNAVAILABLE', 'CONFLICT', 'VALIDATION', 'LOCK_BUSY']) { const t = T.decideMessage({ ok: false, err: { code: c } }); assert.ok(/[a-zäöü]{3}/.test(t) && !/[A-Z]{3,}_/.test(t), c); }
+    assert.ok(T.decideMessage({ ok: false, err: { code: 'VALIDATION', msg: 'Dieser Wert ist bereits aktiv.' } }).includes('Dieser Wert ist bereits aktiv.'), 'the concrete server reason is shown');
     assert.strictEqual(T.decideMessage({ ok: true, data: { status: 'accepted' } }), 'Übernommen.');
     assert.strictEqual(T.decideMessage({ ok: true, data: { status: 'deferred' } }), 'Auf später verschoben.');
     assert.ok(T.decideMessage(null).includes('nicht gespeichert'));

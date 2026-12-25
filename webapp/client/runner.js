@@ -24,7 +24,7 @@
  * @typedef {{kind:'single'|'superset', order?:number, name:string, tab:string, parts:Part[], unplanned:boolean, unmapped:boolean, assisted:boolean, region:string,
  *   restSec:number, repRange:{min:number,max:number}|null, targetRir:{min:number,max:number}|null, topSet:boolean, backoffRepRange?:{min:number,max:number}|null, note:string, cue?:string, unit:string,
  *   src:string, group:string, knownDevice:boolean, backoff:{weight:number, hint:string, next?:string}|null, rows:Row[],
- *   loadCheck?:LoadCheckBanner|null, loadChanges?:number}} Exercise
+ *   loadCheck?:LoadCheckBanner|null, loadChanges?:number, prefilled?:{rowNo:number, part:number, was:string}|null}} Exercise
  * @typedef {{rowNo:number, part:number, suggest:number, direction:'up'|'down'|null, fromKg:number, rir:number, targetRir:{min:number,max:number}, remaining:number[], reason?:string, repRange?:{min:number,max:number}|null, exerciseName?:string, why?:string, whyBusy?:boolean}} LoadCheckBanner
  * @typedef {{v:number, sessionId:string, date:string, gymId:string, sessionType:string, blockWeek:number|string, planItemId:string, planSnapshotId:string, planContent:any,
  *   planOverride?:boolean, planOverrideReason?:string, planRevisionCode?:string, timeBudgetMin:number, startedAt:number, exercises:Exercise[], cur:number, timerEnd:number, closed:boolean,
@@ -102,6 +102,21 @@ var TcRunner = (function () {
     if (!mine || String(mine.loadShare || '') !== 'shared') return null;
     var cat = (dc.catalog || []).filter(function (/** @type {any} */ c) { return String(c.equipmentId || '') === eq; })[0] || null;
     return { equipmentId: eq, label: pickerRef().deviceLabel(cat) || eq, otherSharedGyms: others, last: (dc.deviceLast || {})[exId] || null };
+  }
+
+  /**
+   * Gym-specific device name of an exercise ("gym80 3001 · 3001 Beinstrecker"): the device linked at the session gym (exerciseDevicesAtGym) wins, else the device of the
+   * newest Sets row. Read-only display; '' when no device is known (free weights, no catalogue row). @param {any} boot @param {string} exId @returns {string}
+   */
+  function deviceNameFor(boot, exId) {
+    var dc = boot && boot.deviceCtx;
+    if (!dc || !exId) return '';
+    var eq = String((dc.exerciseDevicesAtGym || {})[exId] || (dc.exerciseDevices || {})[exId] || '');
+    if (!eq) return '';
+    var cat = (dc.catalog || []).filter(function (/** @type {any} */ c) { return String(c.equipmentId || '') === eq; })[0] || null;
+    if (!cat) return '';
+    var label = pickerRef().deviceLabel(cat), model = String(cat.model || '').trim();
+    return model && model !== label ? label + ' · ' + model : label;
   }
 
   /**
@@ -636,9 +651,40 @@ var TcRunner = (function () {
       st.timerEnd = deps.now() + ex.restSec * 1000;
       if (ex.topSet && ex.kind === 'single' && row.role === 'top') applyBackoff(ex, row, deps);
       runLoadCheck(st, exIdx, ex, rw, deps); // E-6: clears the old banner, maybe sets a new one (never blocks logging)
+      prefillNextSet(ex, rw);
     }
     var open = checkFinish(st);
     return { ok: true, ops: ops, openFinish: open };
+  }
+
+  /**
+   * P8: the next pending set of the same role starts with the proposed weight (open load-check suggestion of that part) or else the
+   * weight just logged. Only an untouched cell (weightRaw still equals the planned target) is filled, so a value the user typed stays;
+   * warm-up sets never carry over, and the back-off after a top set keeps the RM-04 value (applyBackoff).
+   * @param {Exercise} ex @param {Row} row the set just confirmed
+   */
+  function prefillNextSet(ex, row) {
+    if (row.role === 'warmup' || (row.role === 'top' && ex.backoff)) return;
+    /** @type {Row|null} */
+    var next = null;
+    for (var i = 0; i < ex.rows.length; i++) {
+      var r = ex.rows[i];
+      if (r.status === 'pending' && r.no > row.no && (!next || r.no < next.no)) next = r;
+    }
+    if (!next || next.role !== row.role) return;
+    var lc = ex.loadCheck;
+    ex.prefilled = null;
+    usedCells(ex, row).forEach(function (cell) {
+      var pi = row.cells.indexOf(cell);
+      var tc = next && next.cells[pi];
+      if (!tc || !next || !rowUses(next, pi)) return;
+      if (tc.tgtKg == null ? !!tc.weightRaw : tc.weightRaw !== tc.tgtKg) return; // user already typed something: never overwrite
+      if (cell.tgtKg != null && tc.tgtKg !== cell.tgtKg) return; // a planned ramp (pyramid, drop set): keep the planned weight of that set
+      var w = lc && lc.part === pi ? fmtNum(lc.suggest) : String(cell.weightRaw || '').trim();
+      if (!w) return;
+      tc.weightRaw = w; tc.tgtKg = w;
+      if (lc && lc.part === pi) ex.prefilled = { rowNo: next.no, part: pi, was: String(cell.weightRaw || '').trim() };
+    });
   }
 
   /** RM-04: after the top set, suggest the back-off load for the pending back-off rows (actual top load, deviation rule). @param {Exercise} ex @param {Row} row @param {Deps} deps */
@@ -691,7 +737,7 @@ var TcRunner = (function () {
       // this gym's plate step for this exercise (the plan carries it per exercise/gym)
       var params = Object.assign({}, deps.params, { 'plate.step.default': pt.plateStep || DEFAULT_PLATE_STEP });
       var input = { set: { weight: wf.weightKg, reps: cell.reps, rir: rir, role: row.role, newDevice: pt.newDevice },
-        repRange: repRange, targetRir: targetRir, remainingSets: remaining.length, changesThisSession: ex.loadChanges || 0,
+        repRange: repRange, targetRir: targetRir, remainingSets: remaining.filter(function (r) { return rowUses(r, pi); }).length,
         flags: { warmup: row.role === 'warmup', backoff: row.role === 'backoff', newDevice: pt.newDevice,
           topSetForbidsRaise: row.role === 'top' && !!(sf && (sf.noProgression || sf.painMode || (sf.modifier && sf.modifier.noTopSetIncrease))) },
         readiness: sf && sf.code ? String(sf.code) : '' };
@@ -761,6 +807,15 @@ var TcRunner = (function () {
 
     var ex = st.exercises[exIdx];
     if (!ex || !ex.loadCheck) return false;
+    var lc = ex.loadCheck;
+    // P8: the next set was prefilled with the proposal; "Bleibt" returns exactly that cell to the weight that was just logged
+    var pf = ex.prefilled;
+    if (pf) ex.rows.forEach(function (r) {
+      if (!pf) return;
+      var c = r.no === pf.rowNo && r.status === 'pending' && r.cells[pf.part];
+      if (c && c.weightRaw === fmtNum(lc.suggest)) { c.weightRaw = pf.was; c.tgtKg = pf.was; }
+    });
+    ex.prefilled = null;
     ex.loadCheck = null;
     return true;
   }
@@ -1281,12 +1336,13 @@ var TcRunner = (function () {
     var shDev = st && ex.kind === 'single' ? sharedDeviceAt(deps.boot, ex.parts[0].exerciseId, st.gymId) : null; // E-9: shared link at this gym
     var h = '<div class="card"><div class="row"><h2>' + esc(ex.name) + '</h2><span class="sp"></span>' + (ex.kind === 'single' && ex.parts[0].gymBound && !shDev ? '<label class="chk" title="Angehakt: Gerät wird neu kalibriert (keine Lastanpassung). Abwählen: Kalibrierung überspringen, normale Lastvorschläge."><input type="checkbox" data-act="devchk"' + (ex.parts[0].newDevice ? ' checked' : '') + '> Kalibrieren</label>' : '') + (ex.unmapped ? '<span class="badge">neu – Zuordnung später</span>' : '') + '</div>';
     if (ex.unplanned) h += '<div class="mu">ungeplante Übung</div>';
+    if (ex.kind === 'single') { var devName = deviceNameFor(deps.boot, ex.parts[0].exerciseId); if (devName) h += '<div class="mu">Gerät: ' + esc(devName) + '</div>'; }
     if (ex.src && ex.kind === 'single' && !(st && ex.parts[0].exerciseId)) h += '<div class="mu">' + esc(ex.src) + '</div>'; // a single exercise shows the previous-round table (with RIR) instead; a superset shows one line per part (D162)
     if (ex.kind === 'single' && st && ex.parts[0].exerciseId) h += prevRoundHtml(lastRows(deps.boot, ex.parts[0].exerciseId, st.gymId));
     if (ex.kind === 'superset' && st) ex.parts.forEach(function (pt, k) { // D162: history and cue per part (user report 28.11.2026: only A1 was shown)
       var rows = pt.exerciseId ? lastRows(deps.boot, pt.exerciseId, st.gymId) : [];
       var cue = (ex.cue || '').split(' | ').filter(function (/** @type {string} */ c) { return c.indexOf(pt.name + ':') === 0; })[0];
-      h += '<div class="mu"><b>A' + (k + 1) + ' ' + esc(pt.name) + '</b>' + (cue ? ' · <span class="cue" style="font-weight:600">' + esc(cue.slice(pt.name.length + 2)) + '</span>' : '') + (rows.length ? '<br>' + esc(srcText(rows)) : '') + '</div>';
+      h += '<div class="mu"><b>A' + (k + 1) + ' ' + esc(pt.name) + '</b>' + (deviceNameFor(deps.boot, pt.exerciseId) ? ' · Gerät: ' + esc(deviceNameFor(deps.boot, pt.exerciseId)) : '') + (cue ? ' · <span class="cue" style="font-weight:600">' + esc(cue.slice(pt.name.length + 2)) + '</span>' : '') + (rows.length ? '<br>' + esc(srcText(rows)) : '') + '</div>';
     });
     if (shDev && st) { var shHint = sharedDeviceHint(deps.boot, ex.parts[0].exerciseId, st.gymId); if (shHint) h += '<div class="mu">' + esc(shHint) + '</div>'; } // E-9 spec step 5
     if (ex.cue && ex.kind !== 'superset') h += '<div class="cue">' + esc(ex.cue) + '</div>'; // D114: the training cue is what the runner shows; the internal note stays collapsed; a superset's cue is per part (D162)
@@ -2308,7 +2364,7 @@ var TcRunner = (function () {
       planListHtml: planListHtml, startPlanGate: startPlanGate, unverifiedHint: unverifiedHint, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
       cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, replanHtml: replanHtml, revisionHtml: revisionHtml, llmReviewHtml: llmReviewHtml, sugsHtml: sugsHtml, mmss: mmss,
       runLoadCheck: runLoadCheck, loadCheckHtml: loadCheckHtml, acceptLoadCheck: acceptLoadCheck, dismissLoadCheck: dismissLoadCheck,
-      sharedDeviceAt: sharedDeviceAt, sharedDeviceHint: sharedDeviceHint, lastRows: lastRows, splitSuperset: splitSuperset,
+      sharedDeviceAt: sharedDeviceAt, sharedDeviceHint: sharedDeviceHint, deviceNameFor: deviceNameFor, lastRows: lastRows, splitSuperset: splitSuperset,
       nlContextOf: nlContextOf, nlOpId: nlOpId, nlClassDe: nlClassDe, nlHandleEnv: nlHandleEnv, nlBudgetMs: nlBudgetMs, nlResultHtml: nlResultHtml, applyNlLocal: applyNlLocal, NL_UNAVAILABLE: NL_UNAVAILABLE }
   };
 })();

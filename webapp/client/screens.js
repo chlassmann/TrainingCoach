@@ -119,7 +119,10 @@ var TcScreens = (function () {
   function decideMessage(env) {
     if (env && env.ok && env.data) { var s = env.data.status; return s === 'accepted' || s === 'accepted_needs_release' ? 'Übernommen.' : s === 'deferred' ? 'Auf später verschoben.' : s === 'declined' ? 'Verworfen.' : 'Erledigt.'; }
     var c = env && env.err && env.err.code;
-    return (c && /** @type {Record<string,string>} */ (DECIDE_ERR_DE)[c]) || 'Entscheidung konnte nicht gespeichert werden.';
+    var base = (c && /** @type {Record<string,string>} */ (DECIDE_ERR_DE)[c]) || 'Entscheidung konnte nicht gespeichert werden.';
+    /* the server names the concrete reason for a rejected proposal (e.g. which rule failed): show it, otherwise the user cannot tell what is wrong */
+    var why = c === 'VALIDATION' && env.err && typeof env.err.msg === 'string' ? env.err.msg.trim().slice(0, 200) : '';
+    return why && base.indexOf(why) < 0 ? base + ' Grund: ' + why : base;
   }
   var SEVERITY_DE = { blocker: 'Blocker', major: 'Wichtig', minor: 'Hinweis' };
   var REC_DE = { volume_add: 'Volumen erhöhen', rotate_isolation: 'Isolation wechseln', deload_ask: 'Deload erwägen', nutrition: 'Ernährung', ask_user: 'Rückfrage' };
