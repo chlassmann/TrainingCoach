@@ -59,6 +59,25 @@ function api_batchWrite(ops, clientVersion) {
   }, 'batchWrite');
 }
 
+/**
+ * P7-5 read side of pref_save: every Preferences row (active and deactivated) as {Rule_ID, Priority, Scope_Type, Scope_Value, Rule_Type, Rule_Json, Text_DE, Stated_On, Source, Active (boolean), Supersedes, rev}.
+ * rev = the Rev column (empty/legacy = 0); the client sends it back as baseRev in pref_save. Read-only, no lock, tail window like the other small tabs.
+ */
+function api_listPreferences() {
+  return Api_guardCall_(function () {
+    var rows = ApiJobs_readTable_(Api_sheet_(Api_ss_(), 'Preferences'), API_PROP_WINDOW_ROWS).rows;
+    var rules = rows.filter(function (r) { return String(r.Rule_ID || '') !== ''; }).map(function (r) {
+      var out = {};
+      Object.keys(r).forEach(function (k) { if (k !== 'Rev') out[k] = r[k]; });
+      out.Active = r.Active === true || /^(true|yes|ja|1)$/i.test(String(r.Active == null ? '' : r.Active).trim());
+      var n = Number(r.Rev);
+      out.rev = isFinite(n) && n > 0 ? Math.floor(n) : 0;
+      return out;
+    });
+    return { data: { rules: rules } };
+  }, 'listPreferences');
+}
+
 function Api_batchLockWaitMs_(ops, lockWaitMs) {
   if (lockWaitMs !== undefined) return lockWaitMs;
   var critical = ops.some(function (op) {
@@ -100,8 +119,11 @@ function Api_batchWriteImpl_(ops, clientVersion, lockWaitMs) {
       if (hasOutlookSave) tabs.push('OutlookDays'); // E-10 queue op
       // exercise_add degrades per op: a sheet without ChangeLog fails only that op (handler guard), one without ExerciseAlias leaves typed names unmapped
       var addNeedsChangeLog = hasExerciseAdd && !!ss.getSheetByName('ChangeLog');
+      var hasPrefSave = ops.some(function (op) { return op && op.type === 'pref_save'; }); // P7-5: needs Preferences (Rev compare, Supersedes) and ChangeLog (audit + crash dedupe); missing tabs fail only that op (handler guard)
+      var prefNeedsTabs = hasPrefSave && !!ss.getSheetByName('Preferences') && !!ss.getSheetByName('ChangeLog');
       var addNeedsAlias = !!ss.getSheetByName('ExerciseAlias') && ops.some(function (op) { return op && op.type === 'exercise_add' && op.payload && !op.payload.exerciseId; }); // P7-3: only typed names need the alias table
-      if (hasOutlookSave || hasPlanOverride || addNeedsChangeLog) tabs.push('ChangeLog');
+      if (hasOutlookSave || hasPlanOverride || addNeedsChangeLog || prefNeedsTabs) tabs.push('ChangeLog');
+      if (prefNeedsTabs) tabs.push('Preferences');
       if (addNeedsAlias) tabs.push('ExerciseAlias');
       var columns = {};
       tabs.forEach(function (n) { columns[n] = Api_header_(Api_sheet_(ss, n)); });
@@ -113,7 +135,8 @@ function Api_batchWriteImpl_(ops, clientVersion, lockWaitMs) {
         readiness: Api_readinessTail_(ss), // D174: Supersedes_ID chain + Session_ID backfill of the day's readiness rows
         sessionRows: ApiJobs_readTable_(Api_sheet_(ss, 'Sessions'), API_SESSIONS_WINDOW_ROWS).rows
       };
-      if (hasPlanOverride || addNeedsChangeLog) state.changeLog = ApiJobs_readTable_(Api_sheet_(ss, 'ChangeLog'), API_OPS_WINDOW_ROWS).rows;
+      if (prefNeedsTabs) state.preferences = ApiJobs_readTable_(Api_sheet_(ss, 'Preferences'), API_PROP_WINDOW_ROWS).rows;
+      if (hasPlanOverride || addNeedsChangeLog || prefNeedsTabs) state.changeLog = ApiJobs_readTable_(Api_sheet_(ss, 'ChangeLog'), API_OPS_WINDOW_ROWS).rows;
       if (addNeedsAlias) { // Alias_Norm -> Exercise_ID, same normalisation as the bootstrap alias map and ApiOpsCore.aliasNorm
         state.exerciseAlias = {};
         ApiJobs_readTable_(Api_sheet_(ss, 'ExerciseAlias'), 2000).rows.forEach(function (r) { state.exerciseAlias[String(r.Alias_Norm || '').toLowerCase().replace(/\s+/g, ' ').trim()] = String(r.Exercise_ID || ''); });
