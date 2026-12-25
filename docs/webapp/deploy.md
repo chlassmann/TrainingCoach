@@ -3,8 +3,7 @@
 Steps marked **[USER]** can only be done by the owner (Google login, phone). Nothing here needs a secret in the repo.
 
 ## Build
-`cd webapp && npm run check` (typecheck, lint, tests, bundle), then `node build.mjs` writes `webapp/dist/`:
-`rules.gs`, `ApiCore.gs`, `Api.gs`, `Config.gs`, `Crosscheck.gs`, `Index.html`, `js/rules.html`, `js/queue.html`, `appsscript.json`.
+`cd webapp && npm run check` (typecheck, lint, tests, bundle), then `node build.mjs` writes `webapp/dist/`: every `server/*.gs`, every `server/*_core.js` (shipped as a `*Core.gs` global, e.g. `ApiCore.gs`, `Api_opsCore.gs`), the rules bundle, `Index.html`, the client `js/*.html` files and `appsscript.json`. `build.mjs` is the list of record.
 `BUILD_ID` (12 hex chars, SHA-256 over all dist files) replaces `__BUILD_ID__` in server and client files after `RULES_HASH` is computed; `RULES_HASH` never changes because of it.
 
 ## One-time setup

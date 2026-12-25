@@ -164,7 +164,7 @@ Purpose: **one row per set** (D9, D18). Legacy per-exercise rows are migrated wi
 | Set_No / Sets_Count | int | set / legacy | 2 / 3 | |
 | Sets_Raw / Reps_Raw / Rest_Raw | text | no | `3-4` / `10-12` / `2-3 Min` | legacy only, verbatim (plan ranges and rest text); `Sets_Count` = lower bound of the range |
 | Import_Flag | text | no | `list_length_mismatch` | P4-9 dual semantics: live queue rows carry the weight-parse flag class (`weight_unparsed`/`weight_multi`/`weight_negative`, via parseWeight), legacy import rows keep their one-time import reason; the parse verdict itself lives in `Weight_Parse` |
-| Exercise_Order | int | no | 3 | position of the exercise in the session (D18 reorder via `exercise_reorder` op) |
+| Exercise_Order | int | no | 3 | position of the exercise in the session (D18 reorder: set ops carry `exerciseOrder`, there is no reorder op) |
 | Role | enum(top\|backoff\|work\|warmup) | yes | `top` | warmup excluded from volume |
 | Status | enum(done\|skipped\|unplanned) | yes | `done` | D18: skipped is logged, not missing; unplanned = added in session |
 | Weight_Raw | text | done/unplanned | `62,5` / `Stufe 7` / `KG` | D15 verbatim, never rejected; legacy `62,5;52,5` stays raw |

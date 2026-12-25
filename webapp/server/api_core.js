@@ -46,8 +46,9 @@ var ApiCore = (function () {
     var pick = function (v, list) { return typeof v === 'string' && list.indexOf(v) >= 0 ? v : ''; };
     return { tab: pick(p && p.tab, DEEP_TABS), view: pick(p && p.view, DEEP_VIEWS), period: pick(p && p.period, DEEP_PERIODS) };
   }
-  var OP_TYPES = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'exercise_reorder', 'session_start',
-    'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'note', 'new_device_baseline', 'pref_save', 'proposal_decide', 'exercise_free_text', 'outlook_save'];
+  // P7-0 decisions: exercise_reorder (order travels as exerciseOrder on set ops), new_device_baseline (set_edit) and exercise_free_text (folded into exercise_add) get no op type.
+  var OP_TYPES = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'session_start',
+    'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'note', 'pref_save', 'proposal_decide', 'outlook_save'];
   var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'outlook_save'];
   var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
   var ROLES = ['top', 'backoff', 'work', 'warmup'];
@@ -113,6 +114,8 @@ var ApiCore = (function () {
 
   /** @returns {any} */
   function learningCore() { var g = /** @type {any} */ (globalThis); return g.LearningCore || require('./learning_core.js'); }
+  /** @returns {any} */
+  function opsCore() { var g = /** @type {any} */ (globalThis); return g.ApiOpsCore || require('./api_ops_core.js'); }
   /** @returns {any} */
   function healthSyncCore() { var g = /** @type {any} */ (globalThis); return g.HealthSyncCore || require('./health_sync_core.js'); }
 
@@ -300,7 +303,7 @@ var ApiCore = (function () {
    * unsupported (queue ops are minutes/days old, not weeks). sessionIds/readinessIds undefined = check skipped (unit tests / legacy callers).
    * readiness = tail of existing Readiness rows (id, date ISO, sessionId, sup); undefined = no Supersedes_ID chain and no Session_ID backfill (unit tests / legacy callers).
    * @typedef {{opIds: Record<string,string|object>|Map<string,string|object>, naturalKeys?: Iterable<string>, sessionIds?: Iterable<string>, readinessIds?: Iterable<string>, readiness?: Array<{id:string,date:string,sessionId:string,sup:string}>, sessionRows?: any[], changeLog?: any[], body?: Record<string,any>, bodyFailed?: Record<string,boolean>}} PlanState
-   * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any, outlookCore?: any, healthFlags?: any[], learningSnapshots?: Record<string,any>, learningContext?: {mode:string,key:string}|null, outlook?: {ctx: {todayIso:string, params:Record<string,any>, knownGyms:string[], sessionTypes:string[], maxDays:number}, rows: any[]}|null}} PlanCtx
+   * @typedef {{columns: Record<string,string[]>, schema: Schema, nowIso: string, screensCore?: any, outlookCore?: any, opHandlers?: Record<string,(b:any)=>any>, healthFlags?: any[], learningSnapshots?: Record<string,any>, learningContext?: {mode:string,key:string}|null, outlook?: {ctx: {todayIso:string, params:Record<string,any>, knownGyms:string[], sessionTypes:string[], maxDays:number}, rows: any[]}|null}} PlanCtx
    * @typedef {{opId:string, status:'acked'|'duplicate'|'rejected'|'failed', err?:{code:string,msg:string,retryable?:boolean,confirmable?:boolean}, stored?:any}} OpResult
    * @param {any[]} ops @param {PlanState} state @param {PlanCtx} ctx
    * @returns {{results:OpResult[], appends:Record<string,any[][]>, updates:Array<{tab:string,keyCol:string,key:string,values:Record<string,any>}>, dedupRows:any[][]}}
@@ -338,6 +341,10 @@ var ApiCore = (function () {
     };
     /** @param {any} s */
     var parse = function (s) { if (typeof s !== 'string') return s; try { return JSON.parse(s); } catch { return s; } };
+    /** Batch-scoped helpers and dedup state handed to every op handler (see api_ops_core.js). */
+    var shared = { ctx: ctx, state: state, now: now, ERR_MSG: ERR_MSG, add: add, updates: updates, parse: parse, toRow: toRow, naturalKey: naturalKey, skipKey: skipKey, keys: keys,
+      sessionIds: sessionIds, sessionRows: sessionRows, readinessIds: readinessIds, readinessRows: readinessRows, latestReadinessOf: latestReadinessOf,
+      healthResolved: healthResolved, resolveHealthFlag: resolveHealthFlag, healthSyncCore: healthSyncCore, learningCore: learningCore };
 
     (ops || []).forEach(function (op) {
       var opId = op && typeof op.opId === 'string' ? op.opId : '';
@@ -350,226 +357,13 @@ var ApiCore = (function () {
         }
         var p = v.p, t = v.type;
         /** @type {any} */ var stored;
-        if (t === 'body_week') { // ScreensCore.planBodyWeek validates (hard reject 30-200 kg, Friday week start, confirmable plausibility) and builds the row
-          state.body = state.body || {};
-          var bst = state.body[p.weekStart] || {};
-          if (state.bodyFailed && state.bodyFailed[p.weekStart]) { // the week could not be read: never accept blind (no supersede, no plausibility), retry later; nothing written
-            results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: ERR_MSG.INTERNAL, retryable: true } });
-            return;
-          }
-          /** @type {any} */
-          var healthFlag = null;
-          if (p.healthFlagId !== undefined || p.healthFlagMode !== undefined) {
-            if (healthResolved[String(p.healthFlagId || '')]) {
-              results.push({ opId: opId, status: 'rejected', err: { code: 'VALIDATION', msg: 'Der Prüf-Eintrag ist bereits entschieden.', retryable: false } });
-              return;
-            }
-            var hd = healthSyncCore().validateBodyDecision(ctx.healthFlags || [], p, ctx.schema.rules.weekOf, true);
-            if (!hd.ok) {
-              results.push({ opId: opId, status: 'rejected', err: { code: hd.err.code, msg: hd.err.msg, retryable: false } });
-              return;
-            }
-            healthFlag = hd.flag;
-            var healthDayId = 'B_' + opId + '_' + healthFlag.date.replace(/-/g, '');
-            var currentDayIds = bst.current && bst.current.dayIds || {};
-            if (currentDayIds[healthFlag.date] === healthDayId) {
-              var storedDay = bst.current.days && bst.current.days[healthFlag.date];
-              if (!healthSyncCore().bodyValuesMatch(storedDay, p.days[healthFlag.date])) {
-                results.push({ opId: opId, status: 'rejected', err: { code: 'VALIDATION', msg: 'Die Operation wurde bereits mit anderen Werten gespeichert.', retryable: false } });
-                return;
-              }
-              if (healthFlag.status === 'open') resolveHealthFlag(healthFlag);
-              results.push(dupResult(opId, t, { duplicateOf: 'metric_id', rowRef: { tab: 'BodyMetrics', id: healthDayId } }));
-              return;
-            }
-            if (healthFlag.status !== 'open') {
-              results.push({ opId: opId, status: 'rejected', err: { code: 'VALIDATION', msg: 'Der Prüf-Eintrag ist bereits entschieden.', retryable: false } });
-              return;
-            }
-          }
-          var metricId = String(bst.currentMetricId || '');
-          if (!healthFlag && (metricId === 'B_' + opId || metricId.indexOf('B_' + opId + '_') === 0)) { results.push(dupResult(opId, t, { duplicateOf: 'metric_id', rowRef: { tab: 'BodyMetrics', id: metricId } })); return; } // retry after a crash between the BodyMetrics and OpsDedup appends: the row exists, do not supersede it with itself
-          if (!ctx.screensCore) { results.push({ opId: opId, status: 'rejected', err: { code: 'NOT_IMPLEMENTED', msg: ERR_MSG.NOT_IMPLEMENTED, retryable: false } }); return; }
-          if (!ctx.columns.BodyMetrics || !ctx.screensCore.BODY_COLS.every(function (/** @type {string} */ h) { return ctx.columns.BodyMetrics.indexOf(h) >= 0; })) { // a save into an incomplete sheet would silently lose values (toRow drops unknown columns)
-            results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: 'Das Tabellenblatt BodyMetrics hat nicht alle Spalten laut Schema (ID … Note). Bitte zuerst die fehlenden Spalten ergänzen, dann wird neu versucht.', retryable: true } });
-            return;
-          }
-          var bw = ctx.screensCore.planBodyWeek(opId, p, bst, { weekOf: ctx.schema.rules.weekOf, nowIso: now });
-          if (!bw.ok) { results.push({ opId: opId, status: 'rejected', err: { code: (bw.err && bw.err.code) || 'VALIDATION', msg: (bw.err && bw.err.msg) || 'Ungültige Eingabe.', retryable: false, confirmable: bw.err && bw.err.confirmable === true ? true : undefined } }); return; }
-          // one row per day, UPSERT by Date: a touched day with an existing row is updated in place, only new days are appended (never a second row for the same Date)
-          var dayIds = (bst.current && bst.current.dayIds) || {};
-          (bw.rows || [bw.row]).forEach(function (/** @type {any} */ r) {
-            if (dayIds[String(r.Date)]) updates.push({ tab: 'BodyMetrics', keyCol: 'Date', key: String(r.Date), values: r });
-            else add('BodyMetrics', r);
-          });
-          state.body[p.weekStart] = Object.assign({}, bst, { currentMetricId: bw.merged && bw.merged.metricId || 'B_' + opId, current: bw.merged || bst.current }); // a second op of the same week in this batch supersedes the first AND merges onto it (D121)
-          resolveHealthFlag(healthFlag);
-          known.set(opId, bw.stored);
-          dedupRows.push(toRow({ Op_ID: opId, Op_Type: t, Result_Json: JSON.stringify(bw.stored), Processed_At: now }, ctx.columns.OpsDedup));
-          results.push({ opId: opId, status: 'acked', stored: bw.stored });
-          return;
-        }
-        var isSet = t === 'set_log' || t === 'set_edit' || t === 'set_skip' || t === 'set_add';
-        if (t === 'health_flag_discard') {
-          var rawFlag = (ctx.healthFlags || []).filter(function (/** @type {any} */ row) { return String(row && row.DQ_ID || '') === p.flagId; })[0];
-          var discardFlag = healthSyncCore().parseRow(rawFlag);
-          if (!discardFlag) {
-            results.push({ opId: opId, status: 'rejected', err: { code: 'NOT_FOUND', msg: 'Der Prüf-Eintrag wurde nicht gefunden.', retryable: false } });
-            return;
-          }
-          if (discardFlag.status === 'resolved' || discardFlag.status !== 'open' && discardFlag.status !== 'ignored') {
-            results.push({ opId: opId, status: 'rejected', err: { code: 'VALIDATION', msg: 'Der Prüf-Eintrag ist bereits entschieden.', retryable: false } });
-            return;
-          }
-          if (discardFlag.status === 'open' && !healthResolved[discardFlag.id]) {
-            healthResolved[discardFlag.id] = true;
-            updates.push({ tab: 'DataQuality', keyCol: 'DQ_ID', key: discardFlag.id, values: { Status: 'ignored' } });
-          }
-          stored = { rowRef: { tab: 'DataQuality', id: discardFlag.id }, computed: { status: 'ignored' } };
-        } else if (isSet) {
-          if (t === 'set_log' || t === 'set_add' || (t === 'set_skip' && !p.supersedesId)) { // a superseding skip (delete) is deduplicated by its opId only
-            var nk = t === 'set_skip' ? skipKey(p) : naturalKey(p);
-            if (keys.has(nk)) {
-              results.push(dupResult(opId, t, { duplicateOf: 'natural_key', naturalKey: nk }));
-              return;
-            }
-            keys.add(nk);
-          }
-          var setId = 'S_' + opId;
-          var hard = p.status === 'done' && p.role !== 'warmup' && (p.rir === '' || p.rir <= (ctx.schema.params['hard_set.max_rir'] == null ? 4 : ctx.schema.params['hard_set.max_rir']));
-          /** @type {Record<string,any>} */ var setRow = {
-            Set_ID: setId, Op_ID: opId, Granularity: 'set', Session_ID: p.sessionId, Slot_ID: p.slotId, Date: p.date,
-            Week_Start: ctx.schema.rules.weekOf ? ctx.schema.rules.weekOf(p.date) : '', Exercise_ID: p.exerciseId, Exercise_Typed: p.exerciseTyped,
-            Set_No: p.setNo, Exercise_Order: p.exerciseOrder, Role: p.role, Status: p.status, Weight_Raw: p.weightRaw, Weight_Kg: p.weightKg,
-            Weight_Parse: p.weightParse, Reps: p.reps, RIR: p.rir, RPE: p.rpe, Superset_Group: p.supersetGroup, Round: p.round,
-            New_Device: p.newDevice, Deviation: p.deviation, Substitution_Of: p.substitutionOf, Hard_Set: hard, Supersedes_ID: p.supersedesId,
-            Block_Week: p.blockWeek, Notes: p.notes, Import_Flag: p.weightFlag, Written_At: now, Equipment_ID: p.equipmentId || '',
-          };
-          var provenanceWarnings = [];
-          if ((ctx.columns.Sets || []).indexOf('Feedback_Source') >= 0) setRow.Feedback_Source = p.feedbackSource;
-          else provenanceWarnings.push({ code: 'learning_provenance_column_missing', msg: 'Sets.Feedback_Source fehlt; diese Zeile wird vom Lernen ausgeschlossen.' });
-          if ((ctx.columns.Sets || []).indexOf('Substitution_Reason') >= 0) setRow.Substitution_Reason = p.substitutionReason;
-          else if (p.substitutionOf) provenanceWarnings.push({ code: 'learning_substitution_column_missing', msg: 'Sets.Substitution_Reason fehlt; dieser Tausch wird nicht als Präferenz gelernt.' });
-          add('Sets', setRow);
-          stored = { rowRef: { tab: 'Sets', id: setId }, computed: { weightParse: p.weightParse, weightKg: p.weightKg === '' ? null : p.weightKg, weightFlag: p.weightFlag || null, hardSet: hard,
-            learningExcluded: provenanceWarnings.length > 0 || p.feedbackSource === 'unknown', feedbackSource: p.feedbackSource }, warnings: provenanceWarnings };
-        } else if (t === 'session_start') {
-          if (sessionIds && sessionIds.has(p.sessionId)) { results.push(dupResult(opId, t, { duplicateOf: 'session_id', sessionId: p.sessionId })); return; }
-          if (p.planOverride && (!ctx.columns.ChangeLog || (ctx.columns.Sessions || []).indexOf('Summary_Json') < 0)) {
-            results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: 'ChangeLog oder Sessions.Summary_Json fehlt; der Override wird nicht ohne Audit und Session-Flag gestartet.', retryable: true } });
-            return;
-          }
-          var overrideChangeId = p.planOverride ? 'CHG_' + String(opId).replace(/[^A-Za-z0-9_.:-]/g, '') : '';
-          /** @type {any} */
-          var existingOverrideChange = null;
-          if (p.planOverride) {
-            existingOverrideChange = (Array.isArray(state.changeLog) ? state.changeLog : []).filter(function (/** @type {any} */ row) { return String(row && row.Change_ID || '') === overrideChangeId; })[0] || null;
-            if (existingOverrideChange) {
-              var existingAfter = parse(String(existingOverrideChange.After_Json || '{}'));
-              var sameOverride = existingAfter && typeof existingAfter === 'object' && !Array.isArray(existingAfter) && existingAfter.planOverride === true &&
-                String(existingOverrideChange.Entity || '') === 'plan' && String(existingOverrideChange.Entity_ID || '') === String(p.sessionId) &&
-                String(existingAfter.reason || '') === String(p.planOverrideReason || '') && String(existingAfter.revisionCode || '') === String(p.planRevisionCode || '') &&
-                String(existingAfter.planSnapshotId || '') === String(p.planSnapshotId || '');
-              if (!sameOverride) {
-                results.push({ opId: opId, status: 'rejected', err: { code: 'VALIDATION', msg: 'Die Override-Operation wurde bereits mit anderen Werten protokolliert.', retryable: false } });
-                return;
-              }
-            }
-          }
-          if (sessionIds) sessionIds.add(p.sessionId);
-          if (p.planOverride && !existingOverrideChange) add('ChangeLog', {
-            Change_ID: overrideChangeId, Ts: now, Entity: 'plan', Entity_ID: p.sessionId, Action: 'update', Before_Json: '',
-            After_Json: JSON.stringify({ planOverride: true, reason: p.planOverrideReason, revisionCode: p.planRevisionCode, planSnapshotId: p.planSnapshotId }),
-            Source: 'user', Proposal_ID: '', Reason: 'Unaufgelöste Planüberarbeitung trotz Warnung gestartet'
-          });
-          var storedSnapshot = p.planSnapshotId && ctx.learningSnapshots ? ctx.learningSnapshots[p.planSnapshotId] : null;
-          var snapshotCheck = storedSnapshot ? learningCore().verifySnapshot(storedSnapshot, p, ctx.learningContext) : { ok: false, reason: p.planSnapshotId ? 'missing_snapshot' : 'no_plan_snapshot' };
-          var learningSummary = snapshotCheck.ok ? Object.assign({ planSnapshotId: p.planSnapshotId }, storedSnapshot.snapshot, { verified: true }) : { planSnapshotId: p.planSnapshotId, verified: false, reason: snapshotCheck.reason };
-          /** @type {Record<string,any>} */ var sessionRow = {
-            Session_ID: p.sessionId, Date: p.date, Week_Start: ctx.schema.rules.weekOf ? ctx.schema.rules.weekOf(p.date) : '', Session_Type: p.sessionType,
-            Plan_Item_ID: p.planItemId, Gym_ID: p.gymId, Block_Week: p.blockWeek, Status: 'open', Started_At: now, Time_Budget_Min: p.timeBudgetMin, Op_ID: opId, Rev: 1,
-          };
-          var snapshotWarnings = [];
-          if ((ctx.columns.Sessions || []).indexOf('Summary_Json') >= 0) {
-            /** @type {any} */ var sessionSummary = { learning: learningSummary };
-            if (p.planOverride) sessionSummary.planOverride = { active: true, reason: p.planOverrideReason, revisionCode: p.planRevisionCode, changeId: overrideChangeId };
-            sessionRow.Summary_Json = JSON.stringify(sessionSummary);
-          } else snapshotWarnings.push({ code: 'learning_snapshot_column_missing', msg: 'Sessions.Summary_Json fehlt; die Dauer-Kalibrierung ist für diese Einheit ausgeschlossen.' });
-          if (p.planSnapshotId && !snapshotCheck.ok) snapshotWarnings.push({ code: 'learning_snapshot_unverified', msg: 'Der Plan-Snapshot konnte nicht serverseitig verifiziert werden; die Dauer-Kalibrierung ist ausgeschlossen.' });
-          sessionRows[p.sessionId] = sessionRow;
-          add('Sessions', sessionRow);
-          if (readinessRows) { // the readiness op is queued before the start, so its row cannot carry the Session_ID yet: backfill it here (D174)
-            readinessRows.forEach(function (r) {
-              if (r.date === p.date && !r.sessionId) {
-                updates.push({ tab: 'Readiness', keyCol: 'Readiness_ID', key: r.id, values: { Session_ID: p.sessionId } });
-                r.sessionId = p.sessionId;
-              }
-            });
-          }
-          stored = { rowRef: { tab: 'Sessions', id: p.sessionId }, learningSnapshot: { verified: snapshotCheck.ok, reason: snapshotCheck.reason || '', planSnapshotId: p.planSnapshotId }, warnings: snapshotWarnings };
-          if (p.planOverride) stored.planOverride = { changeId: overrideChangeId, revisionCode: p.planRevisionCode };
-        } else if (t === 'session_finish' || t === 'session_reopen') {
-          if (sessionIds && !sessionIds.has(p.sessionId)) { // unknown session: retryable, never acked, no OpsDedup row (the start may still be queued/in flight)
-            results.push({ opId: opId, status: 'failed', err: { code: 'NOT_FOUND', msg: 'Einheit nicht gefunden, ich versuche es nochmal.', retryable: true } });
-            return;
-          }
-          var priorSession = sessionRows[p.sessionId] || {};
-          /** @type {Record<string,any>} */ var sessionValues = t === 'session_reopen' ? { Status: 'open', Ended_At: '' } : { Status: p.status, Ended_At: now, Session_Min: p.sessionMin, Session_RPE: p.sessionRpe };
-          if (p.context || priorSession.Summary_Json) {
-            var summaryValue = parse(priorSession.Summary_Json || '{}');
-            var summary = summaryValue && typeof summaryValue === 'object' && !Array.isArray(summaryValue) ? summaryValue : {};
-            if (t !== 'session_reopen') {
-              if (p.context) summary.context = p.context;
-              summary.feedback = { durationSource: 'user_entered', rpeSource: 'user_entered' };
-            }
-            sessionValues.Summary_Json = JSON.stringify(summary);
-            sessionValues.Rev = (Number(priorSession.Rev) || 0) + 1;
-            sessionRows[p.sessionId] = Object.assign({}, priorSession, sessionValues);
-          }
-          updates.push({ tab: 'Sessions', keyCol: 'Session_ID', key: p.sessionId, values: sessionValues });
-          stored = { rowRef: { tab: 'Sessions', id: p.sessionId } };
-        } else if (t === 'outlook_save') {
-          // E-10 (D139/D152): upsert OutlookDays by Date (update existing, append new, Rev+1 via OutlookCore.applyToRows) + one
-          // ChangeLog audit row. Idempotent by opId (OpsDedup); a retry after a crash finds the Date row and updates instead of appending.
-          var OC = ctx.outlookCore || (/** @type {any} */ (globalThis).OutlookCore) || null; // bundle global OutlookCore.gs
-          var octx = ctx.outlook || null; // {ctx:{todayIso,params,knownGyms,sessionTypes,maxDays}, rows:any[]}
-          if (!OC || !octx || !octx.ctx) { results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: ERR_MSG.INTERNAL, retryable: true } }); return; }
-          var oHeader = ctx.columns.OutlookDays;
-          if (!oHeader || oHeader.indexOf('Date') < 0) { results.push({ opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: 'OutlookDays-Tab fehlt oder hat keine Spalte Date. Bitte Schema anlegen, dann erneut versuchen.', retryable: true } }); return; }
-          var ov = OC.validateBatch(p.days, octx.ctx);
-          if (!ov.ok) { results.push({ opId: opId, status: 'rejected', err: { code: ov.err.code, msg: ov.err.msg, retryable: false } }); return; }
-          var oplan = OC.applyToRows(oHeader, octx.rows || [], ov.days, now);
-          if (!oplan.ok) { results.push({ opId: opId, status: 'rejected', err: { code: oplan.err.code, msg: oplan.err.msg, retryable: false } }); return; }
-          /** @type {any[]} */ var afterRows = [];
-          oplan.writes.forEach(function (/** @type {{rowIndex:number|null, row:any[]}} */ w) {
-            /** @type {Record<string,any>} */ var obj = {};
-            oHeader.forEach(function (h, j) { obj[h] = w.row[j]; });
-            afterRows.push(obj);
-            if (w.rowIndex === null) add('OutlookDays', obj);
-            else updates.push({ tab: 'OutlookDays', keyCol: 'Date', key: String(obj.Date).slice(0, 10), values: obj });
-          });
-          var replanOffered = ov.days.some(function (/** @type {any} */ d) { return String(d.Training).toLowerCase() === 'no'; }); // D143
-          if (ctx.columns.ChangeLog) add('ChangeLog', {
-            Change_ID: 'CHG_' + String(opId).replace(/[^A-Za-z0-9_.:-]/g, ''), Ts: now, Entity: 'outlook',
-            Entity_ID: ov.days.map(function (/** @type {any} */ d) { return d.Date; }).join(','), Action: 'update',
-            Before_Json: '', After_Json: JSON.stringify({ rows: afterRows, replanOffered: replanOffered }),
-            Source: 'user', Proposal_ID: '', Reason: 'Ausblick gespeichert (Queue, ' + ov.days.length + ' Tage)'
-          });
-          stored = { rowRef: { tab: 'OutlookDays', ids: ov.days.map(function (/** @type {any} */ d) { return d.Date; }) }, replanOffered: replanOffered };
-        } else { // readiness
-          var code = p.sleep + p.energy + (p.flag ? '!' : '');
-          var modifier = { noTopSetIncrease: p.sleep === 'C' || p.energy === 3, dropSetPerExercise: p.sleep === 'C' && p.energy === 3 };
-          if (ctx.schema.rules.applyReadiness) modifier = ctx.schema.rules.applyReadiness({ code: code, plan: { exercises: [] } }, ctx.schema.params).modifier;
-          var rid = 'R_' + opId;
-          if (readinessIds.has(rid)) { results.push(dupResult(opId, t, { duplicateOf: 'readiness_id', readinessId: rid })); return; }
-          readinessIds.add(rid);
-          var prev = latestReadinessOf(p.date); // D174: only the last answer of a day counts, earlier rows stay for history but readers filter superseded
-          var supId = p.supersedesId || (prev ? prev.id : '');
-          add('Readiness', { Readiness_ID: rid, Date: p.date, Session_ID: p.sessionId, Sleep: p.sleep, Energy: p.energy, Flag: p.flag, Code: code,
-            Adjustment_Json: JSON.stringify(modifier), Supersedes_ID: supId, Op_ID: opId });
-          if (readinessRows) readinessRows.push({ id: rid, date: p.date, sessionId: p.sessionId, sup: supId });
-          stored = { rowRef: { tab: 'Readiness', id: rid }, computed: { readinessCode: code, modifier: modifier, gateRequired: p.flag } };
-        }
+        var handler = (ctx.opHandlers || opsCore().HANDLERS)[t]; // P7-1: one handler per op type in api_ops_core.js, injected like screensCore/outlookCore
+        if (typeof handler !== 'function') { results.push({ opId: opId, status: 'rejected', err: { code: 'NOT_IMPLEMENTED', msg: ERR_MSG.NOT_IMPLEMENTED, retryable: false } }); return; }
+        var out = handler(Object.assign({ opId: opId, t: t, p: p }, shared, {
+          dup: function (/** @type {any} */ s) { return dupResult(opId, t, s); },
+        }));
+        if (out.result) { results.push(out.result); return; }
+        stored = out.stored;
         known.set(opId, stored);
         dedupRows.push(toRow({ Op_ID: opId, Op_Type: t, Result_Json: JSON.stringify(stored), Processed_At: now }, ctx.columns.OpsDedup));
         results.push({ opId: opId, status: 'acked', stored: stored });
