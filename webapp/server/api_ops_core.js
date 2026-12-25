@@ -322,6 +322,77 @@ var ApiOpsCore = (function () {
     return { stored: stored };
   }
 
+  /**
+   * pref_save (P7-5): one Preferences row per op. Create (no ruleId): Rule_ID = 'RUL_' + opId, Source app, Rev 1, optional Supersedes deactivates the old rule (Rev+1).
+   * Update (ruleId + baseRev): STALE_REV unless baseRev equals the stored Rev (legacy/empty = 0); the editable columns are replaced and Rev+1. Never deletes; Active=false is the
+   * deactivation. Every change writes one ChangeLog row (Entity preference, Change_ID CHG_<opId>[_sup]); a row already in state.changeLog means the data was written before a crash
+   * cut the OpsDedup row, so the retry answers duplicate instead of turning into STALE_REV. state.preferences is updated in place so a second op in the batch sees the first.
+   * @param {any} b @returns {any}
+   */
+  function prefSave(b) {
+    var opId = b.opId, p = b.p, ctx = b.ctx, state = b.state, now = b.now, add = b.add, updates = b.updates;
+    var fail = function (/** @type {string} */ code, /** @type {string} */ msg) { return { result: { opId: opId, status: 'rejected', err: { code: code, msg: msg, retryable: false } } }; };
+    if (!ctx.columns.ChangeLog || !ctx.columns.Preferences || !Array.isArray(state.preferences) || !Array.isArray(state.changeLog)) {
+      return { result: { opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: 'Preferences oder ChangeLog fehlt; die Regel wird nicht ohne Protokoll gespeichert.', retryable: true } } };
+    }
+    var idPart = String(opId).replace(/[^A-Za-z0-9_.:-]/g, '');
+    if (idPart !== String(opId) || idPart.length > 55) return fail('VALIDATION', 'opId ist für pref_save ungeeignet (nur A-Z a-z 0-9 _ . : -, höchstens 55 Zeichen).'); // Rule_ID/Change_ID derive from it, a collision would lose data
+    var changeId = 'CHG_' + idPart;
+    var log = state.changeLog, prefs = state.preferences;
+    var logged = function (/** @type {string} */ cid) { return log.some(function (/** @type {any} */ r) { return String(r && r.Change_ID || '') === cid; }); };
+    var isTrue = function (/** @type {any} */ v) { return v === true || /^(true|yes|ja|1)$/i.test(String(v == null ? '' : v).trim()); };
+    var revOf = function (/** @type {any} */ v) { var n = Number(v); return isFinite(n) && n > 0 ? Math.floor(n) : 0; };
+    var find = function (/** @type {string} */ id) { return prefs.filter(function (/** @type {any} */ r) { return String(r.Rule_ID) === id; })[0] || null; };
+    var snap = function (/** @type {any} */ r) { return r ? JSON.stringify(r) : ''; };
+    // Crash healing: the sheet writes are appends (Preferences, ChangeLog) -> updates -> OpsDedup, so a crash can leave any prefix of them. A retry redoes exactly the missing pieces;
+    // only when nothing was missing it answers duplicate. A ChangeLog row alone never proves the Preferences write landed.
+    var wrote = false;
+    var changeRow = function (/** @type {string} */ id, /** @type {string} */ action, /** @type {any} */ before, /** @type {any} */ after, /** @type {string} */ cid, /** @type {string} */ reason) {
+      if (logged(cid)) return;
+      var row = { Change_ID: cid, Ts: now, Entity: 'preference', Entity_ID: id, Action: action, Before_Json: snap(before), After_Json: snap(after), Source: 'user', Proposal_ID: '', Reason: reason };
+      add('ChangeLog', row); log.push(row); wrote = true;
+    };
+    var editable = { Priority: p.Priority, Scope_Type: p.Scope_Type, Scope_Value: p.Scope_Value, Rule_Type: p.Rule_Type, Rule_Json: p.Rule_Json, Text_DE: p.Text_DE };
+    var after, ruleId;
+    if (p.ruleId) {
+      ruleId = p.ruleId;
+      var cur = find(ruleId);
+      if (!cur) return fail('NOT_FOUND', 'Die Regel existiert nicht.');
+      if (logged(changeId) && revOf(cur.Rev) > p.baseRev) return { result: b.dup({ duplicateOf: 'change_id', changeId: changeId }) }; // already applied
+      if (revOf(cur.Rev) !== p.baseRev) return fail('STALE_REV', 'Die Regel wurde inzwischen geändert; bitte neu laden.');
+      var wasActive = isTrue(cur.Active), nowActive = p.activeGiven ? p.Active : wasActive;
+      after = Object.assign({}, cur, editable, { Active: nowActive ? 'TRUE' : 'FALSE', Rev: revOf(cur.Rev) + 1 });
+      updates.push({ tab: 'Preferences', keyCol: 'Rule_ID', key: ruleId, values: after }); wrote = true;
+      changeRow(ruleId, wasActive && !nowActive ? 'deactivate' : 'update', cur, after, changeId, wasActive && !nowActive ? 'Regel deaktiviert' : 'Regel geändert');
+      Object.assign(cur, after);
+    } else {
+      ruleId = 'RUL_' + idPart;
+      var existing = find(ruleId);
+      var old = null;
+      if (p.Supersedes) {
+        old = find(p.Supersedes);
+        if (!old) return fail('VALIDATION', 'Die zu ersetzende Regel existiert nicht.');
+        if (!isTrue(old.Active) && !existing) return fail('VALIDATION', 'Die zu ersetzende Regel ist nicht aktiv.'); // with an existing new rule this is a retry whose deactivation already landed
+      }
+      if (existing) after = existing;
+      else {
+        after = Object.assign({ Rule_ID: ruleId }, editable, { Stated_On: String(now).slice(0, 10), Source: 'app', Active: p.Active ? 'TRUE' : 'FALSE', Supersedes: p.Supersedes, Rev: 1 });
+        add('Preferences', after); prefs.push(after); wrote = true;
+      }
+      changeRow(ruleId, 'create', null, after, changeId, 'Regel angelegt');
+      if (old && isTrue(old.Active)) {
+        var deact = Object.assign({}, old, { Active: 'FALSE', Rev: revOf(old.Rev) + 1 });
+        updates.push({ tab: 'Preferences', keyCol: 'Rule_ID', key: p.Supersedes, values: deact }); wrote = true;
+        changeRow(p.Supersedes, 'deactivate', old, deact, changeId + '_sup', 'Regel ersetzt durch ' + ruleId);
+        Object.assign(old, deact);
+      } else if (old) {
+        changeRow(p.Supersedes, 'deactivate', old, old, changeId + '_sup', 'Regel ersetzt durch ' + ruleId); // retry: deactivation landed but its log row did not
+      }
+    }
+    if (!wrote) return { result: b.dup({ duplicateOf: 'change_id', changeId: changeId, rowRef: { tab: 'Preferences', id: ruleId } }) };
+    return { stored: { rowRef: { tab: 'Preferences', id: ruleId }, rev: after.Rev, active: after.Active === 'TRUE', changeId: changeId } };
+  }
+
   /** readiness (D174: only the last answer of a day counts). @param {any} b @returns {any} */
   function readiness(b) {
     var opId = b.opId, p = b.p, ctx = b.ctx, add = b.add, readinessIds = b.readinessIds, readinessRows = b.readinessRows, latestReadinessOf = b.latestReadinessOf;
@@ -345,7 +416,7 @@ var ApiOpsCore = (function () {
   var HANDLERS = {
     set_log: setOp, set_edit: setOp, set_skip: setOp, set_add: setOp, exercise_skip: exerciseSkip, exercise_add: exerciseAdd,
     session_start: sessionStart, session_finish: sessionFinish, session_reopen: sessionFinish,
-    readiness: readiness, body_week: bodyWeek, health_flag_discard: healthFlagDiscard, outlook_save: outlookSave, proposal_decide: proposalDecide,
+    readiness: readiness, body_week: bodyWeek, health_flag_discard: healthFlagDiscard, outlook_save: outlookSave, proposal_decide: proposalDecide, pref_save: prefSave,
   };
 
   return { HANDLERS: HANDLERS };
