@@ -120,10 +120,13 @@ function Api_batchWriteImpl_(ops, clientVersion, lockWaitMs) {
       // exercise_add degrades per op: a sheet without ChangeLog fails only that op (handler guard), one without ExerciseAlias leaves typed names unmapped
       var addNeedsChangeLog = hasExerciseAdd && !!ss.getSheetByName('ChangeLog');
       var hasPrefSave = ops.some(function (op) { return op && op.type === 'pref_save'; }); // P7-5: needs Preferences (Rev compare, Supersedes) and ChangeLog (audit + crash dedupe); missing tabs fail only that op (handler guard)
+      var hasNote = ops.some(function (op) { return op && op.type === 'note'; }); // P7-6: ChatLog Msg_ID tail for the crash-retry check; a sheet without ChatLog fails only that op (handler guard)
+      var noteNeedsChatLog = hasNote && !!ss.getSheetByName('ChatLog');
       var prefNeedsTabs = hasPrefSave && !!ss.getSheetByName('Preferences') && !!ss.getSheetByName('ChangeLog');
       var addNeedsAlias = !!ss.getSheetByName('ExerciseAlias') && ops.some(function (op) { return op && op.type === 'exercise_add' && op.payload && !op.payload.exerciseId; }); // P7-3: only typed names need the alias table
       if (hasOutlookSave || hasPlanOverride || addNeedsChangeLog || prefNeedsTabs) tabs.push('ChangeLog');
       if (prefNeedsTabs) tabs.push('Preferences');
+      if (noteNeedsChatLog) tabs.push('ChatLog');
       if (addNeedsAlias) tabs.push('ExerciseAlias');
       var columns = {};
       tabs.forEach(function (n) { columns[n] = Api_header_(Api_sheet_(ss, n)); });
@@ -135,6 +138,7 @@ function Api_batchWriteImpl_(ops, clientVersion, lockWaitMs) {
         readiness: Api_readinessTail_(ss), // D174: Supersedes_ID chain + Session_ID backfill of the day's readiness rows
         sessionRows: ApiJobs_readTable_(Api_sheet_(ss, 'Sessions'), API_SESSIONS_WINDOW_ROWS).rows
       };
+      if (noteNeedsChatLog) state.chatMsgIds = Api_columnTail_(Api_sheet_(ss, 'ChatLog'), columns.ChatLog, 'Msg_ID', API_OPS_WINDOW_ROWS);
       if (prefNeedsTabs) state.preferences = ApiJobs_readTable_(Api_sheet_(ss, 'Preferences'), API_PROP_WINDOW_ROWS).rows;
       if (hasPlanOverride || addNeedsChangeLog || prefNeedsTabs) state.changeLog = ApiJobs_readTable_(Api_sheet_(ss, 'ChangeLog'), API_OPS_WINDOW_ROWS).rows;
       if (addNeedsAlias) { // Alias_Norm -> Exercise_ID, same normalisation as the bootstrap alias map and ApiOpsCore.aliasNorm

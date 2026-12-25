@@ -49,7 +49,7 @@ var ApiCore = (function () {
   // P7-0 decisions: exercise_reorder (order travels as exerciseOrder on set ops), new_device_baseline (set_edit) and exercise_free_text (folded into exercise_add) get no op type.
   var OP_TYPES = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'session_start',
     'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'note', 'pref_save', 'proposal_decide', 'outlook_save'];
-  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'outlook_save', 'proposal_decide', 'pref_save'];
+  var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'outlook_save', 'proposal_decide', 'pref_save', 'note'];
   var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
   var ROLES = ['top', 'backoff', 'work', 'warmup'];
   var CAP_ID = 64, CAP_TEXT = 200, CAP_NOTES = 500;
@@ -154,6 +154,12 @@ var ApiCore = (function () {
       var decBaseRev = intIn(pl.baseRev, 0, 1000000);
       if (decBaseRev === null) return bad('VALIDATION', 'baseRev fehlt oder ist ungültig.');
       return { ok: true, type: t, p: { proposalId: pl.proposalId, decision: pl.decision, baseRev: decBaseRev } };
+    }
+    if (t === 'note') { // P7-6: one free-text line the user wants kept (ChatLog TAB-31, Role user); no schema change
+      var noteText = safeText(pl.text, 1000);
+      if (!noteText) return bad('VALIDATION', 'Notiz fehlt.');
+      if (pl.sessionId != null && pl.sessionId !== '' && !idOk(pl.sessionId)) return bad('VALIDATION', 'sessionId ungültig.');
+      return { ok: true, type: t, p: { text: noteText, sessionId: pl.sessionId ? pl.sessionId : '' } };
     }
     if (t === 'pref_save') { // P7-5: insert (no Rule_ID) or update (Rule_ID + baseRev) one Preferences row; deactivation is Active=false, never a delete
       var prefId = pl.Rule_ID == null || pl.Rule_ID === '' ? '' : pl.Rule_ID;
