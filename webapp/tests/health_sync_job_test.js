@@ -17,15 +17,16 @@ function harness() {
   /** @type {Record<string,string>} */
   const values = {};
   let held = false;
+  const flushes = { n: 0, atFlush: /** @type {any[]} */ ([]) };
   const lock = { tryLock: () => { if (held) return false; held = true; return true; }, releaseLock: () => { held = false; } };
   const ctx = vm.createContext({
     PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ key) => values[key] || null,
       setProperty: (/** @type {string} */ key, /** @type {string} */ value) => { values[key] = value; }, deleteProperty: (/** @type {string} */ key) => { delete values[key]; } }) },
     LockService: { getScriptLock: () => lock }, Date, JSON, String, Number, Object, Array,
-    Api_log_: () => {}, ApiJobs_todayIso_: () => '2026-12-21',
+    Api_log_: () => {}, ApiJobs_todayIso_: () => '2026-12-21', Api_flushErrorLog_: () => { flushes.n++; flushes.atFlush.push({ lock: held, lease: values.HEALTHSYNC_RUN_LEASE }); },
   });
   vm.runInContext(source, ctx);
-  return { ctx, values, lock: () => held };
+  return { ctx, values, lock: () => held, flushes };
 }
 
 test('runExclusive defers an overlapping run and always clears its lease', () => {
@@ -42,6 +43,8 @@ test('runExclusive defers an overlapping run and always clears its lease', () =>
   assert.strictEqual(first.processed, 1);
   assert.strictEqual(runs, 1);
   assert.strictEqual(overlap.deferred, true);
+  assert.strictEqual(h.flushes.n, 1, 'error-only sheet log flushed once after the run; the deferred overlap flushes nothing');
+  assert.deepStrictEqual(h.flushes.atFlush[0], { lock: false, lease: undefined }, 'the flush runs after the lock and the lease are released');
   assert.strictEqual(h.values.HEALTHSYNC_RUN_LEASE, undefined);
   assert.strictEqual(h.lock(), false);
 });
@@ -51,6 +54,7 @@ test('runExclusive takes over a stale lease and clears the flag after an excepti
   h.values.HEALTHSYNC_RUN_LEASE = JSON.stringify({ owner: 'dead', startedAt: Date.now() - 360001 });
   h.ctx.ApiDriveImport_runImpl_ = () => { throw new Error('simulated'); };
   assert.throws(() => vm.runInContext('ApiDriveImport_runExclusive_', h.ctx)({ daysBack: 2, runId: 'new' }), /simulated/);
+  assert.strictEqual(h.flushes.n, 1, 'flushed even when the run threw');
   assert.strictEqual(h.values.HEALTHSYNC_RUN_LEASE, undefined);
   assert.strictEqual(h.lock(), false);
 });

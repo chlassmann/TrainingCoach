@@ -152,12 +152,14 @@ test('planUpsert: a blank incoming price/limit (failed or silent source) never w
   assert.strictEqual(C.planUpsert(sheet, [better]).updates[0].values.Price_In_per_1M, 1.5, 'a real new value still wins');
 });
 
-test('prefill: min(task default, maxCompletion), timeout = clamp(maxTokens/250, 15, 120); unknown fields stay absent', () => {
-  assert.deepStrictEqual(C.prefill({ priceIn1M: 0.7, priceOut1M: 6, maxCompletion: 64000 }, 4096), { priceIn: 0.7, priceOut: 6, maxTokens: 4096, timeoutS: 16 });
-  assert.deepStrictEqual(C.prefill({ maxCompletion: 2000 }, 4096), { maxTokens: 2000, timeoutS: 15 });
+test('prefill: min(task default, maxCompletion), timeout = clamp(maxTokens/50, 30, 120); unknown fields stay absent', () => {
+  assert.deepStrictEqual(C.prefill({ priceIn1M: 0.7, priceOut1M: 6, maxCompletion: 64000 }, 4096), { priceIn: 0.7, priceOut: 6, maxTokens: 4096, timeoutS: 82 });
+  assert.deepStrictEqual(C.prefill({ maxCompletion: 2000 }, 4096), { maxTokens: 2000, timeoutS: 40 });
+  assert.strictEqual(C.prefill({ maxCompletion: 1000 }, 4096).timeoutS, 30, 'floor 30 s');
+  assert.strictEqual(C.prefill({}, 4000).timeoutS, 80, 'the live AG-02 case: 4000 tokens = 80 s, not 16 s (a Sonnet planner call takes 12-26 s)');
   assert.strictEqual(C.prefill({ maxCompletion: 64000 }, 64000).timeoutS, 120);
   assert.deepStrictEqual(C.prefill({ priceIn1M: 1 }, undefined), { priceIn: 1 });
-  assert.deepStrictEqual(C.prefill({}, 4096), { maxTokens: 4096, timeoutS: 16 });
+  assert.deepStrictEqual(C.prefill({}, 4096), { maxTokens: 4096, timeoutS: 82 });
 });
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }

@@ -196,7 +196,7 @@ var CatalogCore = (function () {
 
   /**
    * Editor prefill from one catalog/meta result. Max_Tokens = min(task default, maxCompletion) when both are known, else whichever is known;
-   * Timeout_s = clamp(maxTokens / 250, 15, 120). Only fields with a stated value are returned - the client leaves the others untouched.
+   * Timeout_s = clamp(maxTokens / 50, 30, 120) (a planner call of 4000 tokens needs ~80 s; /250 gave 16 s and broke AG-02 live, 24.12.2026). Only fields with a stated value are returned - the client leaves the others untouched.
    * @param {{priceIn1M?:number, priceOut1M?:number, maxCompletion?:number}} meta @param {number|undefined} taskMaxTokens task-class default (undefined = none)
    * @returns {{priceIn?:number, priceOut?:number, maxTokens?:number, timeoutS?:number}}
    */
@@ -206,7 +206,7 @@ var CatalogCore = (function () {
     if (pos(meta.priceOut1M) !== undefined) o.priceOut = Number(meta.priceOut1M);
     var mc = pos(meta.maxCompletion), td = pos(taskMaxTokens);
     var mt = mc !== undefined && td !== undefined ? Math.min(mc, td) : (mc !== undefined ? mc : td);
-    if (mt !== undefined) { o.maxTokens = Math.floor(mt); o.timeoutS = Math.min(120, Math.max(15, Math.round(o.maxTokens / 250))); }
+    if (mt !== undefined) { o.maxTokens = Math.floor(mt); o.timeoutS = Math.min(120, Math.max(30, Math.round(o.maxTokens / 50))); }
     return o;
   }
 

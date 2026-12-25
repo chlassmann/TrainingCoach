@@ -1605,7 +1605,7 @@ var TcScreens = (function () {
       if (p.priceIn !== undefined) r.priceIn = deNum(p.priceIn);
       if (p.priceOut !== undefined) r.priceOut = deNum(p.priceOut);
       if (p.maxTokens !== undefined) { r.maxTokens = String(p.maxTokens); r.lastPrefillMax = r.maxTokens; }
-      if (p.timeoutS !== undefined) r.timeoutS = String(p.timeoutS);
+      if (p.timeoutS !== undefined) { var curT = Number(String(r.timeoutS || '').replace(',', '.')); if (!(curT >= p.timeoutS)) r.timeoutS = String(p.timeoutS); } /* never LOWER an existing timeout (24.12.2026: AG-02 80 s -> 16 s) */
       var when;
       try { when = new Date(d.fetchedAt).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { when = ''; }
       r.metaNote = 'live @ ' + when + ' (Quelle: ' + String(d.source || '?') + ')' + (d.note ? ' - ' + d.note : '') + ' - bitte prüfen, dann speichern.';

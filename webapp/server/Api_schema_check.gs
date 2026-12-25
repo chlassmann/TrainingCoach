@@ -51,18 +51,22 @@ function ApiSchemaCheck_run_(ss) {
 
     // dedup keys of findings that are still open (a re-run never duplicates them); P4: the open row objects are reused for the stale-resolution pass
     var openKeys = [];
+    /** @type {string[]} */ var ignoredKeys = []; // Status 'ignored' rows: the owner said "known, leave it" - never re-flagged
     /** @type {any[]} */ var openRows = [];
     if (dq.header.length) {
       Menu_objects_(dq).forEach(function (r) {
-        if (String(r.Status).trim() === 'open') {
+        var st = String(r.Status).trim();
+        if (st === 'open') {
           openKeys.push(SchemaCheckCore.findingKey(String(r.Type), String(r.Tab), String(r.Row_Key), String(r.Field), String(r.Raw_Value)));
           openRows.push(r);
+        } else if (st === 'ignored') {
+          ignoredKeys.push(SchemaCheckCore.findingKey(String(r.Type), String(r.Tab), String(r.Row_Key), String(r.Field), String(r.Raw_Value)));
         }
       });
     }
 
     var nowIso = Utilities.formatDate(new Date(), 'Europe/Berlin', "yyyy-MM-dd'T'HH:mm:ss");
-    var plan = SchemaCheckCore.planAppends(res.findings, openKeys, nowIso);
+    var plan = SchemaCheckCore.planAppends(res.findings, openKeys, nowIso, ignoredKeys);
     // one batch append (ApiJobs_appendRow_ maps+safeTexts per row; replicated here for all rows at once)
     var header = Api_header_(dqSh);
     var rows = plan.rows.map(function (row) {

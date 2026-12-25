@@ -110,9 +110,10 @@ function menuSeedPrompts() { return Menu_run_('Prompts befüllen', menuSeedPromp
  *     only a Job_ID and can never run. Legitimate failed/queued rows are never touched.
  *  2. Config backfill — rows with a Key but an empty Updated_At/Rev get Updated_At=now, Rev=1 (5 in the live sheet), so the
  *     schema check's schema_empty_required noise disappears at the source.
- *  3. ChangeLog backlog — open schema_empty_required DataQuality rows on Tab ChangeLog are resolved as historical (60 in the
+ *  3. ChangeLog backlog — open schema_empty_required DataQuality rows on Tab ChangeLog are set to Status 'ignored' as historical (60 in the
  *     live sheet, all CHG_PR_* from the FL-08 development phase; every current writer fills Entity/Entity_ID/Action/Source).
- *     A genuinely new empty row would be re-flagged by the next Schema-Check (it dedups only against OPEN rows).
+ *     'ignored' (not 'resolved'): the Schema-Check dedups against open AND ignored rows, so the same legacy rows are not re-flagged every run
+ *     (24.12.2026: 244 resolved rows were re-opened by the next check). A genuinely new empty row has another key and is still flagged.
  *  4. Triage report — the remaining open DataQuality rows are grouped by Tab+Type+Field and listed in the result message.
  * Everything under the script lock (scan + apply is one step); the fixed name/class filters are machine constants, never cell values.
  */
@@ -159,7 +160,7 @@ function menuMaintenance_() {
         if (status === 'open') {
           var group = tab + '/' + type + '/' + String(dqi.Field >= 0 ? r[dqi.Field] : '') ;
           open[group] = (open[group] || 0) + 1;
-          if (tab === 'ChangeLog' && type === 'schema_empty_required') updates.push({ tab: 'DataQuality', keyCol: 'DQ_ID', key: String(r[dqi.DQ]), all: true, values: { Status: 'resolved', Handling: 'P4-10: historisch (FL-08-Altbestand); jeder aktuelle ChangeLog-Writer fuellt Entity/Entity_ID/Action/Source' } }); /* review follow-up: all:true resolves duplicate DQ_IDs too */
+          if (tab === 'ChangeLog' && type === 'schema_empty_required') updates.push({ tab: 'DataQuality', keyCol: 'DQ_ID', key: String(r[dqi.DQ]), all: true, values: { Status: 'ignored', Handling: 'P4-10: historisch (FL-08-Altbestand); jeder aktuelle ChangeLog-Writer fuellt Entity/Entity_ID/Action/Source' } }); /* review follow-up: all:true resolves duplicate DQ_IDs too */
         }
       });
       if (updates.length) { Api_applyUpdates_(ss, updates, { DataQuality: dq.header }); resolved = updates.length; }
@@ -169,7 +170,7 @@ function menuMaintenance_() {
   if (out.busy) return 'Ein anderer Lauf hält gerade den Script-Lock — bitte in wenigen Sekunden wiederholen.';
   if (out.husks || out.cfgBackfilled || out.resolved) Api_bumpVersion_(ss);
   var groups = Object.keys(out.open).sort().map(function (g) { return g + ' (' + out.open[g] + ')'; });
-  var msg = 'Wartung: ' + out.husks + ' Job-Leichen gelöscht, ' + out.cfgBackfilled + ' Config-Zeilen ergänzt, ' + out.resolved + ' ChangeLog-Befunde erledigt.';
+  var msg = 'Wartung: ' + out.husks + ' Job-Leichen gelöscht, ' + out.cfgBackfilled + ' Config-Zeilen ergänzt, ' + out.resolved + ' ChangeLog-Befunde auf ignoriert gesetzt.';
   if (groups.length) msg += ' Offen zur Prüfung: ' + groups.join(', ') + '.';
   return msg;
 }
@@ -234,7 +235,11 @@ function Menu_ui_() {
     alert: function (title, text) { ui.alert(title, text, ui.ButtonSet.OK); },
   };
 }
-function Menu_run_(label, fn) { return MenuCore.uiRun(Menu_ui_(), label, fn, function (l, e) { console.error('menu ' + l + ': ' + (e && e.message)); }); }
+function Menu_run_(label, fn) {
+  try {
+    return MenuCore.uiRun(Menu_ui_(), label, fn, function (l, e) { console.error('menu ' + l + ': ' + (e && e.message)); if (typeof Api_log_ === 'function') Api_log_('ERROR', 'menu', String(l) + ': ' + String(e && e.message || e).slice(0, 200), {}); }); // error-only sheet log: a failed menu action is an ERROR row
+  } finally { if (typeof Api_flushErrorLog_ === 'function') Api_flushErrorLog_(); } // after uiRun (its error is buffered by now); never throws
+}
 
 /** Header + up to maxRows last data rows as {header, rows}; a missing or empty tab gives empty lists. */
 function Menu_read_(ss, name, maxRows) {

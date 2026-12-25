@@ -1,5 +1,14 @@
 # Handoff index
 
+## Known pitfalls (check new changes against these; added 2026-12-24 after D204)
+
+- **Display label vs canonical id as a lookup key.** The week sheet looked up volume projections by the German label (`g.name`) while the catalogue keys on the English muscle id (`g.group`), so the yellow "after this session" bar never showed. Look up by the id; use the label only for display. Test with data where label and id differ.
+- **A UI prefill must never lower a value the user set.** The routing-editor prefill overwrote AG-02's Timeout 80 s with 16 s. A suggestion may only raise a value or fill an empty cell.
+- **Dedup keys must honour every terminal status.** The schema check deduplicated only against `open` DataQuality rows, so `resolved` findings re-opened on every run. Statuses are `open|resolved|ignored`; a finding the owner decided on (`ignored`) must be skipped, not re-appended.
+- **A required column must be required for every seeded row.** `Prompts.Output_Schema_Json` was `req:true` although the free-text prompt `loadcheck_why` is seeded empty on purpose, so the schema check kept flagging it. Check each seeded row against `schema/tabs.json` `req` flags.
+- **Error messages quoting a provider response must be redacted and capped.** A 4xx `error.message` can echo API keys or request fragments; it ends up in `Jobs.Error`, AppLog (retained) and Cloud Logging. Redact tokens, cap the length, never quote plain-text bodies.
+
+
 ## Current status — 2026-12-22 (full review + refactoring plan)
 
 - **State:** Review and refactoring plan complete; Phase 0 (hygiene) in progress. Everything below is the historical index.

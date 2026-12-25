@@ -398,7 +398,13 @@ function ApiJobs_processNext_() {
   var res = AgentsCore.tick(ApiJobs_io_(ss), { maxJobs: API_JOBS_TICK_MAX_JOBS, budgetMs: API_JOBS_TICK_BUDGET_MS });
   var results = res.results && res.results.length ? res.results : [{ jobId: res.jobId, outcome: res.outcome }];
   results.forEach(function (r) {
-    if (r.ran || r.outcome === 'exhausted') Api_log_(r.outcome === 'done' ? 'INFO' : 'WARN', 'jobs_tick', 'job ' + (r.jobId || '') + ' -> ' + r.outcome, { jobId: r.jobId || '', outcome: r.outcome }); // metadata only, no prompt/answer text
+    if (r.ran || r.outcome === 'exhausted') {
+      var failedJob = r.outcome === 'failed' || r.outcome === 'exhausted'; // error-only sheet log: a failed job is an ERROR row with its type and Error text (metadata only, no prompt/answer text)
+      var jrow = null;
+      if (failedJob && r.jobId) { try { jrow = ApiJobs_readJobs_(ss).filter(function (x) { return String(x.Job_ID) === String(r.jobId); })[0] || null; } catch (e) { jrow = null; } }
+      var expectedFail = jrow && /^(BUDGET|NOT_CONFIGURED|NO_ROUTE|GATE_BLOCKED|DECISION_PENDING)\b/.test(String(jrow.Error || '')); // expected permanent codes stay WARN (same split as Api_llm.gs), so an exhausted budget does not write one ERROR row per job
+      Api_log_(r.outcome === 'done' ? 'INFO' : failedJob && !expectedFail ? 'ERROR' : 'WARN', 'jobs_tick', 'job ' + (r.jobId || '') + ' -> ' + r.outcome + (jrow ? ' (' + String(jrow.Type) + '): ' + String(jrow.Error || '').slice(0, 200) : ''), { jobId: r.jobId || '', outcome: r.outcome });
+    }
     if (r.outcome === 'done' && r.jobId) { // E-7 D141: actively notify after a finished post_review
       var j = ApiJobs_readJobs_(ss).filter(function (x) { return String(x.Job_ID) === String(r.jobId); })[0];
       if (j && String(j.Type) === 'post_review') ApiJobs_notifyPostReview_(ss, String(r.jobId));
@@ -634,6 +640,7 @@ function api_processJobs() {
 /** Time-trigger handler. Never throws into the trigger log without a trace. */
 function jobsTick_() {
   try { ApiJobs_processNext_(); } catch (e) { console.error('jobsTick_: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'jobs_tick', String(e).slice(0, 200), {}); }
+  Api_flushErrorLog_(); // error-only sheet log: failed jobs and tick errors of this execution
 }
 
 // ---------- editor entries (the user runs them; the editor shows no return values, read the execution log) ----------

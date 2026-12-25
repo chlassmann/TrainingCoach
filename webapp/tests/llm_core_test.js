@@ -198,12 +198,41 @@ test('budget guard: month-to-date >= budget returns BUDGET without any fetch; wa
   assert.strictEqual(LlmCore.monthSpend(edge, '2026-11'), 4, 'default stays the UTC prefix');
 });
 
-test('4xx other than 429 is not retried and does not fall back', () => {
-  const h = harness([{ status: 400, body: 'bad request' }, ok('x')]);
+test('proxy 4xx other than 429 is not retried on the same row, but the next row is tried (like a direct-provider 4xx)', () => {
+  const h = harness([{ status: 400, body: JSON.stringify({ error: { message: 'Invalid model name' } }) }, ok('x')]);
+  const r = LlmCore.call(h.deps, h.cfg, REQ);
+  assert.strictEqual(r.result.ok, true);
+  assert.strictEqual(r.result.fallbackUsed, true);
+  assert.strictEqual(h.fetches.length, 2, 'row 1 once (no retry), then row 2');
+  assert.strictEqual(r.usageRows[0].Status, 'error');
+});
+
+test('4xx reason never echoes credentials or long opaque tokens (Jobs.Error / AppLog are retained)', () => {
+  const msg = 'Invalid proxy server token passed. Received API Key = sk-abcdef1234567890WXYZ, Key Hash (Token) = 88dc28d0f030c55ed4ab77ed8faf098196cb1c05df778539800c9f1243fe6b4b; Authorization: Bearer eyJhbGciOi.payload.sig';
+  const h = harness([{ status: 401, body: JSON.stringify({ error: { message: msg } }) }]);
+  h.cfg.routing = [h.cfg.routing.filter((/** @type {any} */ x) => x.Task_Key === 'AG-01')[0]];
+  const r = LlmCore.call(h.deps, h.cfg, REQ);
+  assert.strictEqual(r.result.code, 'REJECTED');
+  assert.ok(!/sk-abcdef|88dc28d0|eyJhbGci/.test(r.result.reason || ''), 'redacted: ' + r.result.reason);
+  assert.ok(/Invalid proxy server token passed/.test(r.result.reason || ''), 'readable part kept');
+});
+
+test('proxy 4xx on every row: REJECTED carries the HTTP status and the provider reason (short, no retry)', () => {
+  const long = 'x'.repeat(400);
+  const h = harness([{ status: 400, body: JSON.stringify({ error: { message: 'Invalid model name' } }) }, { status: 404, body: JSON.stringify({ error: { message: long } }) }]);
   const r = LlmCore.call(h.deps, h.cfg, REQ);
   assert.strictEqual(r.result.ok, false);
   assert.strictEqual(r.result.code, 'REJECTED');
-  assert.strictEqual(h.fetches.length, 1);
+  assert.strictEqual(h.fetches.length, 2);
+  assert.strictEqual(r.result.status, 404, 'status of the last row');
+  assert.ok(r.result.reason && r.result.reason.length <= 160, 'reason is short: ' + (r.result.reason || '').length);
+  const h2 = harness([{ status: 400, body: JSON.stringify({ error: { message: 'Invalid model name' } }) }]);
+  h2.cfg.routing = [h2.cfg.routing.filter((/** @type {any} */ x) => x.Task_Key === 'AG-01')[0]];
+  const r2 = LlmCore.call(h2.deps, h2.cfg, REQ);
+  assert.strictEqual(r2.result.reason, 'Invalid model name');
+  const h3 = harness([{ status: 400, body: 'plain text body' }]);
+  h3.cfg.routing = [h3.cfg.routing.filter((/** @type {any} */ x) => x.Task_Key === 'AG-01')[0]];
+  assert.strictEqual(LlmCore.call(h3.deps, h3.cfg, REQ).result.reason, 'http 400', 'only a JSON error.message is quoted; a plain body never is');
 });
 
 test('sync budget: 6 s timeout sent to the proxy; fallback skipped when < 2 s of the 8 s remain', () => {
@@ -482,10 +511,10 @@ test('review: a Gemini 4xx (bad schema, retired model) falls back to the next ro
   h2.cfg.routing = h2.cfg.routing.slice(0, 1);
   const n = LlmCore.call(h2.deps, h2.cfg, REQ9);
   assert.deepStrictEqual([n.result.ok, n.result.code], [false, 'REJECTED']);
-  const p = gemHarness([{ status: 400, body: 'bad' }]); // proxy 4xx stays final (D80 5)
+  const p = gemHarness([{ status: 400, body: 'bad' }, { status: 400, body: 'bad' }]); // proxy 4xx: once per row, next row tried (2026-12-24 change of D80 5; was final)
   p.cfg.routing = [Object.assign({}, p.cfg.routing[1], { Order: 1 }), Object.assign({}, p.cfg.routing[1], { Order: 2, Alias: 'other' })];
   assert.strictEqual(LlmCore.call(p.deps, p.cfg, REQ9).result.code, 'REJECTED');
-  assert.strictEqual(p.fetches.length, 1);
+  assert.strictEqual(p.fetches.length, 2);
 });
 
 test('review: a Gemini row with a blank price cell is not used (cost would book 0 and hide the spend): BAD_PRICE or the proxy row', () => {

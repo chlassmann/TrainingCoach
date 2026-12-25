@@ -211,7 +211,7 @@ Consequence: no joins or transactions, so hot reads come from one `getValues` pe
 
 ### ADR-02 Append-only event tabs plus small state tabs
 Context: concurrent phone retries, two possible devices, audit needs (health perspective: undo, audit trail).
-Decision: `Sets`, `Readiness`, `BodyMetrics`, `OpsDedup` and `LlmUsage` are append-only, subject to the documented BodyMetrics upsert exception; corrections are new rows referencing the old one. `AppLog` is historical only and receives no new entries. Mutable records (preferences, plan horizon, config, principles) are keyed state tabs with a `Rev` counter; writes send `baseRev`, stale writes are rejected with the current record.
+Decision: `Sets`, `Readiness`, `BodyMetrics`, `OpsDedup` and `LlmUsage` are append-only, subject to the documented BodyMetrics upsert exception; corrections are new rows referencing the old one. `AppLog` receives only ERROR-level entries (D204: one buffered append per execution, capped, deduplicated); info/warn go to Cloud Logging only (D203). Mutable records (preferences, plan horizon, config, principles) are keyed state tabs with a `Rev` counter; writes send `baseRev`, stale writes are rejected with the current record.
 Consequence: no write conflicts on events, lock held only 100-300 ms; volume and last-load are derived, never hand-maintained; history grows (yearly archive later).
 
 ### ADR-03 One shared pure-JS rules module, double build (D8)

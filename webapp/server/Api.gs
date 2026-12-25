@@ -14,6 +14,7 @@ var API_READINESS_DEDUP_ROWS = 200;
 var API_INTERACTIVE_LOCK_WAIT_MS = 250;
 var API_BACKGROUND_LOCK_WAIT_MS = 8000;
 var _ssCache = null;
+var _errBuf = []; var _errDropped = 0; /* error-only sheet log buffer, see Api_log_ / Api_flushErrorLog_ */
 var _ssLegacyWarned = false; // M11: Legacy-Property-Namen (TEST_SS_ID/SHEET_ID) nur einmal pro Execution warnen
 var _textFormatStates = [];
 
@@ -181,6 +182,7 @@ function Api_guard_(fn, name) {
   }
   var ms = Date.now() - t0;
   if (ms > 2000) Api_log_('INFO', name, 'slow call', { ms: ms });
+  Api_flushErrorLog_();
   return env;
 }
 
@@ -188,7 +190,10 @@ function Api_env_(ok, data, err, retryable) {
   return ApiCore.envelope(ok, data, err, retryable, { schemaV: SCHEMA_V, rulesHash: Rules.RULES_HASH, nowIso: new Date().toISOString() });
 }
 
-/** Best effort structured Cloud Logging; the historical AppLog sheet receives no new entries. */
+/**
+ * Best effort structured Cloud Logging. info/warn go to Cloud Logging only (D203); ERROR entries are additionally buffered and written to the
+ * AppLog sheet by Api_flushErrorLog_() at the end of the execution (24.12.2026: the owner reads failures in the sheet).
+ */
 function Api_log_(level, fn, message, ctx) {
   try {
     var now = new Date().toISOString();
@@ -212,8 +217,35 @@ function Api_log_(level, fn, message, ctx) {
     var serializedEntry = JSON.stringify(entry);
     if (typeof console[method] === 'function') console[method](serializedEntry);
     else console.log(serializedEntry);
+    if (normalized === 'error') { // error-only sheet log: buffered, written once per execution by Api_flushErrorLog_
+      if (_errBuf.length < 100) _errBuf.push(entry); else _errDropped++; // memory cap; the sheet cap (ERRLOG_MAX_ROWS) is applied at flush
+    }
   } catch (e) {
     try { console.error('Api_log_ failed: ' + String(e)); } catch (_) {}
+  }
+}
+
+/**
+ * Writes the buffered ERROR entries to the AppLog tab in ONE append (error-only, capped, deduplicated by ApiCore.errorLogRows; AppLog retention
+ * applog_retention_days prunes it). Never throws and never logs through Api_log_ (no loop). Skips quietly when the tab is missing or the lock is busy
+ * (Cloud Logging has every entry anyway). Call at the end of an execution, outside any lock the caller holds.
+ */
+function Api_flushErrorLog_() {
+  if (!_errBuf.length) return;
+  var entries = _errBuf, dropped = _errDropped;
+  _errBuf = []; _errDropped = 0;
+  try {
+    var sh = Api_ss_().getSheetByName('AppLog');
+    if (!sh) return;
+    var header = Api_header_(sh);
+    var rows = ApiCore.errorLogRows(entries, header, dropped);
+    if (!rows.length) return;
+    var lock = LockService.getScriptLock();
+    var held = lock.hasLock();
+    if (!held && !lock.tryLock(1000)) { console.warn('Api_flushErrorLog_: lock busy, ' + rows.length + ' error row(s) only in Cloud Logging'); return; }
+    try { Api_append_(sh, rows, 'AppLog', header); } finally { if (!held) { try { lock.releaseLock(); } catch (e) { /* not held */ } } }
+  } catch (e) {
+    try { console.error('Api_flushErrorLog_ failed: ' + String(e)); } catch (_) { /* nothing left to do */ }
   }
 }
 

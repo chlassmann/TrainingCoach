@@ -2026,5 +2026,32 @@ test('D163: the ssmerge sheet lists unstarted single candidates (the started exe
   assert.ok(!h.includes('>Barbell Bench Press<'), 'top-set exercise not a candidate');
 });
 
+test('Woche sheet: the yellow "nach dieser Einheit" segment keys on the English group id (api_weekVolume rows carry group=Chest, name=Brust), not on the German display name', () => {
+  const m = fresh(null);
+  const g = /** @type {any} */ (globalThis), prev = g.TcPicker;
+  g.TcPicker = { get: () => ({ exercises: [{ exerciseId: 'BENCH', primaryMuscles: ['Chest'], secondaryMuscles: ['Triceps'] }] }) };
+  try {
+    const week = { state: 'ok', err: '', data: { groups: [
+      { group: 'Chest', name: 'Brust', core: true, frac: 6, corridor: [8, 10, 16, 20], cap: null },
+      { group: 'Triceps', name: 'Trizeps', core: true, frac: 3, corridor: [6, 8, 12, 16], cap: null }] } };
+    const h = L.renderHtml(m.st, { now: m.deps.now(), ui: { sheet: 'week', week: week }, pending: {}, rejected: {} }, m.deps);
+    assert.ok(h.includes('title="nach dieser Einheit"'), 'projected (yellow) segment is drawn');
+    assert.ok(h.includes('6 \u2192 9 S\u00e4tze') || h.includes('6 → 9 Sätze'), 'Brust: 6 current + 3 pending sets = 9');
+    assert.ok(h.includes('3 \u2192 4.5 S\u00e4tze') || h.includes('3 → 4.5 Sätze'), 'Trizeps: secondary counts 0.5 per pending set');
+  } finally { g.TcPicker = prev; }
+});
+
+test('Woche sheet: without the exercise catalogue (TcPicker.get() null: offline / load failed) the sheet still renders the current volume, just without the yellow segment', () => {
+  const m = fresh(null);
+  const g = /** @type {any} */ (globalThis), prev = g.TcPicker;
+  g.TcPicker = { get: () => null };
+  try {
+    const week = { state: 'ok', err: '', data: { groups: [{ group: 'Chest', name: 'Brust', core: true, frac: 6, corridor: [8, 10, 16, 20], cap: null }] } };
+    const h = L.renderHtml(m.st, { now: m.deps.now(), ui: { sheet: 'week', week: week }, pending: {}, rejected: {} }, m.deps);
+    assert.ok(h.includes('Brust'), 'group still listed');
+    assert.ok(!h.includes('title="nach dieser Einheit"'), 'no projection segment without a catalogue');
+  } finally { g.TcPicker = prev; }
+});
+
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');
 });

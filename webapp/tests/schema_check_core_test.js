@@ -155,6 +155,20 @@ test('planAppends dedups still-open findings, re-flags resolved ones, builds val
   assert.strictEqual(SchemaCheckCore.findingKey(row.Type, row.Tab, row.Row_Key, row.Field, row.Raw_Value), res.findings[1].key);
 });
 
+test('planAppends never re-flags a finding whose DataQuality row is Status ignored (live bug 24.12.2026: 244 legacy ChangeLog rows were resolved, then re-opened by the next check, every run)', () => {
+  const tabs = [{ id: 'T1', tab: 'T', kind: 'S', key: 'A', columns: [
+    { name: 'A', type: 'text', req: true }, { name: 'C', type: 'enum', req: true, enum: ['x'] }
+  ] }];
+  const sheet = { tabNames: ['T'], tabs: { T: { header: ['A', 'C'], rows: [['a1', 'bad'], ['a2', 'worse']] } } };
+  const res = SchemaCheckCore.checkSchema(tabs, sheet);
+  const plan = SchemaCheckCore.planAppends(res.findings, [], '2026-12-21T10:00:00', [res.findings[0].key]);
+  assert.strictEqual(plan.rows.length, 1, 'the ignored finding is not appended');
+  assert.strictEqual(plan.rows[0].Row_Key, 'a2');
+  assert.strictEqual(plan.skipped, 1);
+  assert.strictEqual(SchemaCheckCore.planAppends(res.findings, [], '2026-12-21T10:00:00').rows.length, 2, 'no ignored keys: unchanged behaviour (a resolved finding may be flagged again)');
+  assert.strictEqual(SchemaCheckCore.planAppends(res.findings, [res.findings[0].key], '2026-12-21T10:00:00', [res.findings[0].key]).skipped, 1, 'open + ignored key counts once');
+});
+
 test('findings are capped at MAX_FINDINGS while total counts everything', () => {
   const tabs = [{ id: 'T1', tab: 'T', kind: 'S', key: 'A', columns: [
     { name: 'A', type: 'text', req: true }, { name: 'C', type: 'enum', req: true, enum: ['x'] }

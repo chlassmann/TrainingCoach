@@ -33,13 +33,13 @@ class Txt { t = ''; text = ''; constructor(/** @type {string} */ t) { this.t = t
 const findAll = (n, pred, out = []) => { if (n instanceof El) { if (pred(n)) out.push(n); n.children.forEach((/** @type {any} */ c) => findAll(c, pred, out)); } return out; };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-/** @param {(fn:string, args:any[]) => any} metaFn */
-async function mount(metaFn) {
+/** @param {(fn:string, args:any[]) => any} metaFn @param {string=} startTimeout Timeout_s of the routing row (default 30) */
+async function mount(metaFn, startTimeout) {
   /** @type {any[]} */ const calls = [];
   const root = new El('div');
   Object.assign(globalThis, { document: { createElement: (/** @type {string} */ t) => new El(t), createTextNode: (/** @type {string} */ t) => new Txt(t), documentElement: { dataset: {} } } });
   /** @type {Record<string,string>} */ const store = {};
-  const routing = { taskLabels: { 'AG-12': 'Session-Bewertung' }, tasks: [{ task: 'AG-12', rows: [{ order: 1, alias: 'old-model', model: 'old-model', provider: '', active: true, priceIn: '1', priceOut: '2', timeoutS: '30', maxTokens: '2000', temperature: '0,2' }] }] };
+  const routing = { taskLabels: { 'AG-12': 'Session-Bewertung' }, tasks: [{ task: 'AG-12', rows: [{ order: 1, alias: 'old-model', model: 'old-model', provider: '', active: true, priceIn: '1', priceOut: '2', timeoutS: startTimeout || '30', maxTokens: '2000', temperature: '0,2' }] }] };
   const ctx = {
     root, queue: { enqueue: () => ({ opId: 'x' }), pending: () => 0, rejected: () => [] }, kick: () => Promise.resolve(),
     lsGet: (/** @type {string} */ k) => (k in store ? store[k] : null), lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store[k] = v; return true; }, isoToday: () => '2026-12-23', banner: () => {}, $: () => null,
@@ -75,7 +75,7 @@ async function pick(root, /** @type {string} */ alias) {
 
 (async () => {
   await test('model pick with a live result fills the 4 fields (price in/out, max tokens = min(task default, limit), timeout) and shows "live @ ... (Quelle: ...)"', async () => {
-    const m = await mount(() => Promise.resolve({ ok: true, data: { ok: true, source: 'litellm', fetchedAt: '2026-12-23T20:00:00.000Z', currency: 'EUR', priceIn1M: 0.63, priceOut1M: 5.4, maxCompletion: 1000, prefill: { priceIn: 0.63, priceOut: 5.4, maxTokens: 1000, timeoutS: 15 } } }));
+    const m = await mount(() => Promise.resolve({ ok: true, data: { ok: true, source: 'litellm', fetchedAt: '2026-12-23T20:00:00.000Z', currency: 'EUR', priceIn1M: 0.63, priceOut1M: 5.4, maxCompletion: 1000, prefill: { priceIn: 0.63, priceOut: 5.4, maxTokens: 1000, timeoutS: 40 } } }));
     await pick(m.root, 'old-model');
     const call = m.calls.find((c) => c[0] === 'api_modelMeta');
     assert.ok(call, 'api_modelMeta called');
@@ -83,7 +83,7 @@ async function pick(root, /** @type {string} */ alias) {
     assert.strictEqual(field(m.root, 'Preis In AG-12').value, '0,63');
     assert.strictEqual(field(m.root, 'Preis Out AG-12').value, '5,4');
     assert.strictEqual(field(m.root, 'Max Tokens AG-12').value, '1000');
-    assert.strictEqual(field(m.root, 'Timeout Sekunden AG-12').value, '15');
+    assert.strictEqual(field(m.root, 'Timeout Sekunden AG-12').value, '40', 'a higher suggestion raises the existing 30 s');
     const note = findAll(m.root, (e) => e.attrs['data-meta'] === 'note')[0];
     assert.ok(note && /live @ .*\(Quelle: litellm\)/.test(note.text), 'annotation: ' + (note && note.text));
     assert.strictEqual(field(m.root, 'Temperatur AG-12').value, '0,2', 'untouched field stays');
@@ -100,6 +100,16 @@ async function pick(root, /** @type {string} */ alias) {
     assert.ok(note && /unverändert/.test(note.text), 'note: ' + (note && note.text));
   });
 
+  await test('a prefill never LOWERS an existing timeout (live bug: AG-02 80 s became 16 s and every call failed)', async () => {
+    const m = await mount(() => Promise.resolve({ ok: true, data: { ok: true, source: 'litellm', fetchedAt: '2026-12-23T20:00:00.000Z', currency: 'EUR', prefill: { maxTokens: 1000, timeoutS: 30 } } }));
+    await pick(m.root, 'old-model');
+    assert.strictEqual(field(m.root, 'Max Tokens AG-12').value, '1000', 'max tokens is still prefilled');
+    assert.strictEqual(field(m.root, 'Timeout Sekunden AG-12').value, '30', 'existing 30 s stays (suggestion 30 is not higher)');
+    const m2 = await mount(() => Promise.resolve({ ok: true, data: { ok: true, source: 'litellm', fetchedAt: '2026-12-23T20:00:00.000Z', currency: 'EUR', prefill: { maxTokens: 500, timeoutS: 30 } } }), '80');
+    await pick(m2.root, 'old-model');
+    assert.strictEqual(field(m2.root, 'Timeout Sekunden AG-12').value, '80', 'an existing 80 s is kept when the suggestion is 30 s');
+  });
+
   await test('offline (rejected call) leaves the fields untouched', async () => {
     const m = await mount(() => Promise.reject(new Error('offline')));
     await pick(m.root, 'old-model');
@@ -109,11 +119,11 @@ async function pick(root, /** @type {string} */ alias) {
   });
 
   await test('a limits-only result (no usd_eur: no prices) fills max tokens/timeout but keeps the prices', async () => {
-    const m = await mount(() => Promise.resolve({ ok: true, data: { ok: true, source: 'gemini', fetchedAt: '2026-12-23T20:00:00.000Z', currency: '', maxCompletion: 4000, note: 'Preise nicht übernommen: Config-Key usd_eur fehlt (kein geschätzter Kurs).', prefill: { maxTokens: 2000, timeoutS: 15 } } }));
+    const m = await mount(() => Promise.resolve({ ok: true, data: { ok: true, source: 'gemini', fetchedAt: '2026-12-23T20:00:00.000Z', currency: '', maxCompletion: 4000, note: 'Preise nicht übernommen: Config-Key usd_eur fehlt (kein geschätzter Kurs).', prefill: { maxTokens: 2000, timeoutS: 40 } } }));
     await pick(m.root, 'old-model');
     assert.strictEqual(field(m.root, 'Preis In AG-12').value, '1');
     assert.strictEqual(field(m.root, 'Preis Out AG-12').value, '2');
-    assert.strictEqual(field(m.root, 'Timeout Sekunden AG-12').value, '15');
+    assert.strictEqual(field(m.root, 'Timeout Sekunden AG-12').value, '40');
     assert.ok(/usd_eur/.test(findAll(m.root, (e) => e.attrs['data-meta'] === 'note')[0].text));
   });
 

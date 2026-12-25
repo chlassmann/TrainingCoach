@@ -19,7 +19,7 @@
  * default 2, because Menu_read_ reads a tail window that need not start at row 2 — review finding #4).
  *
  * Findings carry a stable `key` (type|tab|rowKey|field|rawValue). planAppends dedups against the keys of still-open
- * DataQuality rows (a re-run never duplicates an open finding; a resolved finding may be flagged again) and builds
+ * DataQuality rows (a re-run never duplicates an open finding; a resolved finding may be flagged again; a finding whose row is Status 'ignored' is never flagged again - the owner's "known, leave it") and builds
  * the append rows with a run-unique DQ_ID (hash of key+now+index, so a re-flagged resolved finding never collides
  * with its old DQ_ID; unique within a run, not stable across runs — review finding #7). Findings are capped at MAX_FINDINGS; `total` still counts everything found.
  */
@@ -153,11 +153,13 @@ var SchemaCheckCore = (function () {
    * @param {any[]} findings checkSchema findings
    * @param {string[]} existingOpenKeys finding keys of still-open DataQuality rows (dedup)
    * @param {string} nowIso run timestamp for Ts and the DQ_ID hash
+   * @param {string[]=} ignoredKeys finding keys of DataQuality rows with Status 'ignored' (never re-flagged)
    * @returns {{rows: any[], skipped: number}} DataQuality rows to append (Status 'open') and how many findings were skipped as already open
    */
-  function planAppends(findings, existingOpenKeys, nowIso) {
+  function planAppends(findings, existingOpenKeys, nowIso, ignoredKeys) {
     /** @type {Record<string, boolean>} */ var open = {};
     (existingOpenKeys || []).forEach(function (k) { open[k] = true; });
+    (ignoredKeys || []).forEach(function (k) { open[k] = true; }); // Status 'ignored' rows suppress the finding for good
     /** @type {any[]} */ var rows = [];
     var skipped = 0;
     findings.forEach(function (/** @type {any} */ f, i) {
