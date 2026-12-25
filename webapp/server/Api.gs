@@ -92,8 +92,16 @@ function Api_batchWriteImpl_(ops, clientVersion, lockWaitMs) {
       var batchNow = new Date().toISOString(), learningContext = null;
       var tabs = ['Sets', 'Sessions', 'Readiness', 'OpsDedup', 'BodyMetrics'];
       if (needsHealthFlags) tabs.push('DataQuality');
-      if (ops.some(function (op) { return op && op.type === 'outlook_save'; })) tabs.push('OutlookDays', 'ChangeLog'); // E-10 queue op: read only when needed (test sheets may lack the tabs)
-      else if (ops.some(function (op) { return op && op.type === 'session_start' && op.payload && op.payload.planOverride === true; })) tabs.push('ChangeLog');
+      // Op-specific tabs are read only when the batch needs them (test sheets may lack them). ChangeLog is shared by three ops, so no else-if chain.
+      var hasOutlookSave = ops.some(function (op) { return op && op.type === 'outlook_save'; });
+      var hasPlanOverride = ops.some(function (op) { return op && op.type === 'session_start' && op.payload && op.payload.planOverride === true; });
+      var hasExerciseAdd = ops.some(function (op) { return op && op.type === 'exercise_add'; });
+      if (hasOutlookSave) tabs.push('OutlookDays'); // E-10 queue op
+      // exercise_add degrades per op: a sheet without ChangeLog fails only that op (handler guard), one without ExerciseAlias leaves typed names unmapped
+      var addNeedsChangeLog = hasExerciseAdd && !!ss.getSheetByName('ChangeLog');
+      var addNeedsAlias = !!ss.getSheetByName('ExerciseAlias') && ops.some(function (op) { return op && op.type === 'exercise_add' && op.payload && !op.payload.exerciseId; }); // P7-3: only typed names need the alias table
+      if (hasOutlookSave || hasPlanOverride || addNeedsChangeLog) tabs.push('ChangeLog');
+      if (addNeedsAlias) tabs.push('ExerciseAlias');
       var columns = {};
       tabs.forEach(function (n) { columns[n] = Api_header_(Api_sheet_(ss, n)); });
       var state = {
@@ -104,7 +112,11 @@ function Api_batchWriteImpl_(ops, clientVersion, lockWaitMs) {
         readiness: Api_readinessTail_(ss), // D174: Supersedes_ID chain + Session_ID backfill of the day's readiness rows
         sessionRows: ApiJobs_readTable_(Api_sheet_(ss, 'Sessions'), API_SESSIONS_WINDOW_ROWS).rows
       };
-      if (ops.some(function (op) { return op && op.type === 'session_start' && op.payload && op.payload.planOverride === true; })) state.changeLog = ApiJobs_readTable_(Api_sheet_(ss, 'ChangeLog'), API_OPS_WINDOW_ROWS).rows;
+      if (hasPlanOverride || addNeedsChangeLog) state.changeLog = ApiJobs_readTable_(Api_sheet_(ss, 'ChangeLog'), API_OPS_WINDOW_ROWS).rows;
+      if (addNeedsAlias) { // Alias_Norm -> Exercise_ID, same normalisation as the bootstrap alias map and ApiOpsCore.aliasNorm
+        state.exerciseAlias = {};
+        ApiJobs_readTable_(Api_sheet_(ss, 'ExerciseAlias'), 2000).rows.forEach(function (r) { state.exerciseAlias[String(r.Alias_Norm || '').toLowerCase().replace(/\s+/g, ' ').trim()] = String(r.Exercise_ID || ''); });
+      }
       if (needsHealthFlags) state.healthFlags = ApiHealthSync_rows_(ss);
       if (ops.some(function (op) { return op && op.type === 'session_start' && op.payload && op.payload.planSnapshotId; })) {
         learningSnapshots = Api_learningSnapshots_(Api_sheet_(ss, 'OpsDedup'));
@@ -599,7 +611,7 @@ function Api_buildBootstrap_(sessionDate) {
   var cycle = {};
   if (cy.header.length) Rules.tableObjects(cy).forEach(function (r) { cycle[String(r.Key)] = r.Value; });
   var aliasMap = {};
-  if (al.header.length) Rules.tableObjects(al).forEach(function (r) { aliasMap[String(r.Alias_Norm).trim().toLowerCase()] = String(r.Exercise_ID); });
+  if (al.header.length) Rules.tableObjects(al).forEach(function (r) { aliasMap[String(r.Alias_Norm).toLowerCase().replace(/\s+/g, ' ').trim()] = String(r.Exercise_ID); });
   var plateSteps = {}, exMap = {};
   if (ex.header.length) Rules.tableObjects(ex).forEach(function (r) {
     plateSteps[r.Exercise_ID] = r.Plate_Step_Kg === '' ? null : Number(r.Plate_Step_Kg);

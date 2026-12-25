@@ -73,6 +73,7 @@ Purpose: the single write path (FL-02). The local queue flushes up to N=20 ops p
   Types FN-04, FN-06..FN-09 and FN-13(decide) are thin wrappers that submit one op to this path.
 - Behaviour: validate all ops (outside lock), take ScriptLock once, per op: dedup by `opId`, then (`set_log`/`set_add`, and `set_skip`/`exercise_skip` in their own `skip:` namespace) by natural key `Session_ID|Slot_ID|Set_No`, append to its target tab (`set_edit`: new row with `Supersedes_ID`), record in `OpsDedup`, flush, release.
   `exercise_skip` (payload `sessionId, slotId, date, setNos[1..20], …` of one slot) appends one skipped Sets row per set (`Set_ID = S_<opId>_<setNo>`); sets already skipped are left out, all skipped = `duplicate`; `stored.rowRefs` lists the rows. The client sends one op per part (superset slot) instead of N `set_skip`.
+  `exercise_add` (payload `sessionId, slotId, exerciseId | exerciseTyped, sets[1..10]`) declares an unplanned exercise slot: it writes ONE `ChangeLog` row (`Entity=plan`, `Action=update`, `Source=user`, `Entity_ID=sessionId`, `After_Json.exerciseAdd`) and NO `Sets` rows, because the volume reader counts every Sets row that is not warmup/skipped/superseded. The sets follow as `set_add` under the same `slotId`. `Change_ID = CHG_ADD_<sessionId>_<slotId>`, so a re-keyed retry is a `duplicate` (`stored.duplicateOf = change_id`). A typed name is resolved by exact `ExerciseAlias` lookup (lower case, whitespace collapsed); `stored.mapped` / `stored.exerciseId` report the result, no hit = unmapped (D19, D26). Without a `ChangeLog` column the op fails `INTERNAL` (retryable).
   Partial failure is allowed: each op gets its own result.
 - Response `data`: `{ results: [{opId, status: "acked"|"duplicate"|"rejected"|"failed", err?, stored?: {rowRef, computed?}}], weekVolumeDelta?, dataVersion }`.
   Whole-call errors: `LOCK_BUSY` (retryable, client backoff 2-4-8-16-30 s + jitter), `TIMEOUT`.
@@ -103,7 +104,7 @@ Purpose: deterministic safety gate (D7). Sources: readiness flag, keyword scan o
 
 ### FN-06 `addExercise(opId, freeText, {sessionId, position, gym})` (D19, D18)
 Purpose: add an unplanned exercise typed as free text, mid-session.
-- Behaviour: stores the text as typed in the `Sets` rows (`Status=unplanned`, `Exercise_Typed`, new `Slot_ID`, `Mapping_Status=unmapped`), attempts an **exact alias lookup** (`lower-case, trimmed, single spaces` -> TAB-30 `ExerciseAlias.Alias_Norm`; no substring/keyword matching at runtime, no LLM);
+- Behaviour (as built in P7-3 by the FN-02 op `exercise_add`): declares the slot with one `ChangeLog` row and no `Sets` rows; the typed text is stored as typed in the later `set_add` rows (`Status=unplanned`, `Exercise_Typed`, the declared `Slot_ID`, `Mapping_Status=unmapped`). Retro sessions (client/screens.js) write `set_add` without a declaration. It attempts an **exact alias lookup** (`lower-case, trimmed, single spaces` -> TAB-30 `ExerciseAlias.Alias_Norm`; no substring/keyword matching at runtime, no LLM);
   on a hit returns `mapped:true` and the key. Otherwise it stays `unmapped` (excluded from volume, hint in Woche) and an async mapping job is enqueued (embeddings alias `embed` + candidate
   list; the job (FL-10, agent AG-06 exercise mapper) writes an `exercise_mapping` proposal via FN-17 `proposeMapping`, the user confirms later in Coach via FN-17 `confirmMapping` / FN-13 decide).
 - Response `data`: `{ exerciseRef, mapped: bool, key?, lastLoads?: (via FN-03), mappingJobId?, unmappedCount }`.
@@ -112,7 +113,7 @@ Purpose: add an unplanned exercise typed as free text, mid-session.
 ### FN-07 `skipOrAdd(opId, action, payload)` (D18)
 Purpose: skip/add sets, skip/reorder/add exercises.
 - `action`: `skip_set {sessionId, exerciseRef, setNo, reason?}`, `add_set {sessionId, exerciseRef, role:'work', weight?, reps?, rir?}`, `skip_exercise {sessionId, exerciseRef, reason?}`,
-  `reorder_exercises {sessionId, order[]}`, `add_exercise` (delegates to FN-06). Skipped rows are written with `Status='skipped'` (never missing), added rows `Status='unplanned'` (no `Planned` flag).
+  `reorder_exercises {sessionId, order[]}`, `exercise_add` (see FN-02). Skipped rows are written with `Status='skipped'` (never missing), added rows `Status='unplanned'` (no `Planned` flag).
 - Response `data`: `{ rowRefs, weekVolume (recomputed via RM-01), warnings: ['calves_cap','group_over_session_cap'] }`. Warnings are hints, never blocking.
 - Lock: ScriptLock. Max latency 2 s. Errors: `VALIDATION`, `NOT_FOUND`.
 

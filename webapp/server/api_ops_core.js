@@ -147,6 +147,42 @@ var ApiOpsCore = (function () {
     return { stored: { rowRef: { tab: 'Sets', id: ids[0] }, rowRefs: ids.map(function (id) { return { tab: 'Sets', id: id }; }), skipped: ids.length, alreadySkipped: already, warnings: warnings } };
   }
 
+  /** Alias_Norm form of a typed exercise name: lower case, inner whitespace collapsed, trimmed (same as proposal_core / the bootstrap alias map). @param {any} s */
+  function aliasNorm(s) { return String(s == null ? '' : s).toLowerCase().replace(/\s+/g, ' ').trim(); }
+
+  /**
+   * exercise_add: declares an unplanned exercise slot as ONE ChangeLog row (Entity plan, Action update, Source user) and writes NO Sets rows,
+   * because the volume reader counts every Sets row that is not warmup/skipped/superseded. The sets arrive later as set_add under the same slotId.
+   * Change_ID = session + slot, so a re-keyed retry finds the row in state.changeLog. A typed name is resolved by an exact ExerciseAlias hit
+   * (state.exerciseAlias, keyed by Alias_Norm); the result is informational (the Sets rows keep the client's exerciseId).
+   * @param {any} b @returns {any}
+   */
+  function exerciseAdd(b) {
+    var opId = b.opId, p = b.p, ctx = b.ctx, state = b.state, now = b.now, add = b.add;
+    if (!ctx.columns.ChangeLog) {
+      return { result: { opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: 'ChangeLog fehlt; die Übung wird nicht ohne Protokoll hinzugefügt.', retryable: true } } };
+    }
+    var changeId = 'CHG_ADD_' + String(p.sessionId).replace(/[^A-Za-z0-9_.:-]/g, '') + '_' + String(p.slotId).replace(/[^A-Za-z0-9_.:-]/g, '');
+    var log = Array.isArray(state.changeLog) ? state.changeLog : null;
+    if (log && log.some(function (/** @type {any} */ row) { return String(row && row.Change_ID || '') === changeId; })) {
+      return { result: b.dup({ duplicateOf: 'change_id', changeId: changeId }) };
+    }
+    var exerciseId = p.exerciseId;
+    if (exerciseId === '' && state.exerciseAlias) {
+      var hit = state.exerciseAlias[aliasNorm(String(p.exerciseTyped).replace(/^'(?=[=+\-@\t\r])/, ''))]; // undo safeText's formula guard for the lookup
+      if (hit) exerciseId = String(hit);
+    }
+    var mapped = exerciseId !== '';
+    var row = {
+      Change_ID: changeId, Ts: now, Entity: 'plan', Entity_ID: p.sessionId, Action: 'update', Before_Json: '',
+      After_Json: JSON.stringify({ exerciseAdd: { slotId: p.slotId, exerciseId: exerciseId, exerciseTyped: p.exerciseTyped, sets: p.sets, mapped: mapped } }),
+      Source: 'user', Proposal_ID: '', Reason: 'Ungeplante Übung zur Einheit hinzugefügt'
+    };
+    add('ChangeLog', row);
+    if (log) log.push(row); // a second add of the same slot later in this batch is a duplicate
+    return { stored: { rowRef: { tab: 'ChangeLog', id: changeId }, changeId: changeId, slotId: p.slotId, exerciseId: exerciseId, mapped: mapped } };
+  }
+
   /** session_start (D174 readiness backfill, plan override audit, learning snapshot). @param {any} b @returns {any} */
   function sessionStart(b) {
     var opId = b.opId, p = b.p, ctx = b.ctx, state = b.state, now = b.now, add = b.add, updates = b.updates, parse = b.parse, sessionIds = b.sessionIds, sessionRows = b.sessionRows, readinessRows = b.readinessRows, learningCore = b.learningCore;
@@ -286,7 +322,7 @@ var ApiOpsCore = (function () {
 
   /** @type {Record<string, (b:any) => any>} */
   var HANDLERS = {
-    set_log: setOp, set_edit: setOp, set_skip: setOp, set_add: setOp, exercise_skip: exerciseSkip,
+    set_log: setOp, set_edit: setOp, set_skip: setOp, set_add: setOp, exercise_skip: exerciseSkip, exercise_add: exerciseAdd,
     session_start: sessionStart, session_finish: sessionFinish, session_reopen: sessionFinish,
     readiness: readiness, body_week: bodyWeek, health_flag_discard: healthFlagDiscard, outlook_save: outlookSave,
   };

@@ -980,7 +980,7 @@ var TcRunner = (function () {
 
   /**
    * "+ Übung": free text, exact alias hit gives the Exercise_ID, otherwise exerciseId '' = unmapped (the empty id is the flag the server and volumeWeek see;
-   * notes also carry "unmapped"). Sets are written with set_add (Status unplanned).
+   * notes also carry "unmapped"). Declares the slot with one exercise_add (ChangeLog, no Sets rows); the sets are written later with set_add (Status unplanned) under the same slotId.
    * @param {State} st @param {{name:string, sets?:number, note?:string, exerciseId?:string}} input @param {Deps} deps @returns {Exercise|null}
    */
   function addExercise(st, input, deps) {
@@ -988,7 +988,8 @@ var TcRunner = (function () {
     if (!name) return null;
     var n = Math.max(1, Math.min(10, Math.floor(Number(input.sets)) || 3));
     var alias = deps.boot && deps.boot.exerciseAlias;
-    var hit = input.exerciseId ? String(input.exerciseId) : (alias && Object.prototype.hasOwnProperty.call(alias, name.toLowerCase()) ? String(alias[name.toLowerCase()]) : ''); // a picked catalogue exercise carries its id (D86)
+    var aliasKey = name.toLowerCase().replace(/\s+/g, ' '); // same normalisation as the server (ApiOpsCore.aliasNorm)
+    var hit = input.exerciseId ? String(input.exerciseId) : (alias && Object.prototype.hasOwnProperty.call(alias, aliasKey) ? String(alias[aliasKey]) : ''); // a picked catalogue exercise carries its id (D86)
     var idx = st.exercises.length;
     var base = 'x' + (idx + 1) + rid(deps.random, 3);
     /** @type {Exercise} */
@@ -999,6 +1000,7 @@ var TcRunner = (function () {
     for (var i = 0; i < n; i++) ex.rows.push({ no: i + 1, role: 'work', status: 'pending', unplanned: true, solo: false, editing: false, corrected: false, cells: [{ weightRaw: '', reps: DEFAULT_REPS, rir: null, opId: '' }] });
     st.exercises.push(ex);
     st.cur = idx;
+    deps.enqueue('exercise_add', { sessionId: st.sessionId, slotId: ex.parts[0].slotId, exerciseId: hit, exerciseTyped: name, sets: n });
     return ex;
   }
   /** Performed order: an exercise gets its position when its first set is logged or skipped (tabs and "↑/↓" are free, so the tab index is not the order). @param {State} st @param {Exercise} ex @returns {number} 1-based */
