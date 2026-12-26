@@ -16,7 +16,7 @@
  * @typedef {{kind?:'single'|'superset', exerciseId?:string, name?:string, tab?:string, slotId?:string, gymBound?:boolean, newDevice?:boolean,
  *   assisted?:boolean, plateStep?:number, restSec?:number, repRange?:{min:number,max:number}, targetRir?:{min:number,max:number},
  *   region?:'upper'|'lower', topSet?:boolean, backoffRepRange?:{min:number,max:number}, note?:string, cue?:string, unit?:string, sets?:PlanSet[], parts?:PlanPart[], rounds?:PlanRound[]}} PlanExercise
- * @typedef {{sessionType?:string, gymId?:string, blockWeek?:number|string, planItemId?:string, learningSnapshotId?:string, learningVerified?:boolean, learningStale?:boolean, learningSnapshotUnverified?:boolean, learningScopeMismatch?:boolean, timeBudgetMin?:number, date?:string, exercises?:PlanExercise[]}} Plan
+ * @typedef {{sessionType?:string, gymId?:string, blockWeek?:number|string, planItemId?:string, learningSnapshotId?:string, learningVerified?:boolean, learningStale?:boolean, learningReason?:string, learningSnapshotUnverified?:boolean, learningScopeMismatch?:boolean, timeBudgetMin?:number, date?:string, exercises?:PlanExercise[]}} Plan
  *
  * @typedef {{weightRaw:string, reps:number, rir:number|null, opId:string, tgtKg?:string}} Cell
  * @typedef {{no:number, role:string, status:'pending'|'done'|'skipped'|'deleted', unplanned:boolean, solo:boolean, soloPart?:number, editing:boolean, corrected:boolean, cells:Cell[]}} Row
@@ -1097,10 +1097,14 @@ var TcRunner = (function () {
     /** @type {Row[]} */ var rowsA = [], rowsB = [];
     ex.rows.forEach(function (r) {
       if (r.status === 'deleted') return;
-      rowsA.push(mkRow(r, 0));
-      if (!r.solo && r.cells[1]) rowsB.push(mkRow(r, 1));
+      var sp = r.solo ? (r.soloPart || 0) : -1; // an extra set on part B (solo A2) goes back to B (issue #124)
+      if (sp !== 1) rowsA.push(mkRow(r, 0));
+      if (sp !== 0 && r.cells[1]) rowsB.push(mkRow(r, 1));
     });
-    if (!rowsB.length) rowsB.push(/** @type {any} */ ({ no: 1, role: 'work', status: 'pending', unplanned: false, solo: false, editing: false, corrected: false, cells: [{ weightRaw: '', tgtKg: '', reps: 0, rir: null, opId: '' }] })); // all rounds solo: B starts with one empty pending row
+    /** @returns {any} */
+    var emptyRow = function () { return { no: 1, role: 'work', status: 'pending', unplanned: false, solo: false, editing: false, corrected: false, cells: [{ weightRaw: '', tgtKg: '', reps: 0, rir: null, opId: '' }] }; };
+    if (!rowsB.length) rowsB.push(emptyRow()); // all rounds solo on A: B starts with one empty pending row
+    if (!rowsA.length) rowsA.push(emptyRow()); // all rounds solo on B: A starts with one empty pending row
     var a = mk(ex.parts[0], rowsA), b = mk(ex.parts[1], rowsB);
     st.exercises.splice(i, 1, a, b);
     return [a, b];
@@ -1238,30 +1242,30 @@ var TcRunner = (function () {
   // ---------- render (pure state -> HTML string) ----------
   var CSS = '' +
     '.tcr{background:var(--bg);color:var(--ink);font:var(--tc-font)/1.35 system-ui,Segoe UI,Roboto,sans-serif;min-height:100vh;position:relative;padding-bottom:24px}' +
-    '.tcr *{box-sizing:border-box}.tcr button{font:inherit;color:inherit;background:var(--card2);border:1px solid var(--ln);border-radius:12px;min-height:var(--tc-btn-min);min-width:48px;padding:0 12px;cursor:pointer}' +
+    '.tcr *{box-sizing:border-box}.tcr button{font:inherit;color:inherit;background:var(--card2);border:1px solid var(--ln);border-radius:var(--tc-radius);min-height:var(--tc-btn-min);min-width:48px;padding:0 12px;cursor:pointer}' +
     '.tcr button:disabled{opacity:.4;cursor:not-allowed}.tcr .row{display:flex;align-items:center;gap:8px}.tcr .sp{flex:1}.tcr h1{font-size:16px;margin:0}.tcr h2{font-size:17px;margin:0}' +
     '.tcr header{padding:10px 12px;background:var(--card);border-bottom:2px solid var(--ink)}.tcr h1{font-family:Bahnschrift,Roboto Condensed,Arial Narrow,system-ui,sans-serif;letter-spacing:.02em;text-transform:uppercase}.tcr .mu{color:var(--mu);font-size:13px}' +
     '.tcr .timer{display:none;background:var(--plate);color:var(--plate-ink);border-bottom:1px solid var(--ink);padding:6px 12px;align-items:center;gap:8px}.tcr .timer b{font-size:20px;font-variant-numeric:tabular-nums}' +
     '.tcr .tabs{display:flex;gap:6px;padding:6px 12px;overflow-x:auto}.tcr .tabs button{flex:none;font-size:13px}.tcr .tabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:700}' +
     '.tcr .tabs button.sk{text-decoration:line-through;opacity:.6}.tcr .tabs button.add{border-style:dashed;color:var(--ink)}.tcr main{padding:0 12px}' +
-    '.tcr .card{background:var(--card);border:1px solid var(--ln);border-radius:16px;padding:12px;margin-bottom:10px}.tcr .badge{font-size:11px;border-radius:6px;padding:2px 7px;background:var(--amber-bg);color:var(--amber);border:1px solid var(--amber)}' +
-    '.tcr .srow{display:flex;align-items:center;gap:8px;min-height:48px;border-top:1px solid var(--ln)}.tcr .srow.skipped{opacity:.55}.tcr .srow .n{width:28px;font-weight:700;color:var(--mu)}.tcr .val{font-variant-numeric:tabular-nums;font-weight:600}' +
-    '.tcr .act{background:var(--card2);border-radius:14px;padding:10px;margin-top:8px;border:2px solid var(--ink)}.tcr .stp{display:flex;align-items:center;gap:6px;margin:4px 0}.tcr .stp .lab{width:54px;font-size:12px;color:var(--mu)}' +
-    '.tcr .stp .v{flex:1;text-align:center;font-size:22px;font-weight:700}.tcr .stp button{width:48px;font-size:22px;padding:0}.tcr .half{background:var(--bg);border-radius:12px;padding:8px;margin-top:8px}' +
-    '.tcr .wi,.tcr .fld{background:var(--bg);color:var(--ink);border:1px solid var(--ln);border-radius:12px;font:inherit;height:var(--tc-btn-min);padding:0 8px}.tcr .wi{flex:1;min-width:0;text-align:center;font-size:20px;font-weight:700}.tcr .fld{width:100%;margin:6px 0}' +
-    '.tcr .hint{font-size:11px;color:var(--amber);margin:0 0 2px 60px;min-height:0}.tcr .chips{display:flex;gap:6px;flex-wrap:wrap}.tcr .chips button{flex:1;font-weight:700;padding:0}.tcr .chips button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}' +
-    '.tcr .ok{width:100%;min-height:var(--tc-btn-primary);font-size:20px;font-weight:800;background:var(--plate);color:var(--plate-ink);border:2px solid var(--ink);border-radius:16px;margin-top:8px}' +
-    '.tcr .acts{display:flex;gap:8px;margin-top:8px}.tcr .acts button,.tcr .acts .ok{flex:1 1 0;width:auto;min-width:0;font-size:15px;min-height:var(--tc-btn-min);margin-top:0;font-weight:700;border-width:1px;border-radius:12px}.tcr .acts .ok{background:var(--plate);border:2px solid var(--ink)}.tcr .ziel{font-size:17px;font-weight:700;color:var(--ink)}.tcr .cue{font-size:15px;font-weight:600;margin:4px 0}.tcr .inote{font-size:13px;color:var(--mu);margin:4px 0}.tcr .inote summary{cursor:pointer;min-height:32px}.tcr .chk{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600}.tcr .chk input{width:22px;height:22px}.tcr .note{border-radius:12px;padding:10px;margin:8px 0;font-size:13px;background:var(--card2);border:1px solid var(--ok);color:var(--ink)}.tcr .note.cal{background:var(--amber-bg);border-color:var(--amber)}' +
+    '.tcr .card{background:var(--card);border:1px solid var(--ln);border-radius:var(--tc-radius-lg);padding:12px;margin-bottom:10px}.tcr .badge{font-size:11px;border-radius:var(--tc-radius);padding:2px 7px;background:var(--amber-bg);color:var(--amber);border:1px solid var(--amber)}' +
+    '.tcr .srow{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-height:48px;padding:4px 0;border-top:1px solid var(--ln)}.tcr .srow .val{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}.tcr .srow .rl{font-weight:700}.tcr .srow button{margin:0}.tcr .ssbox{border:1px solid var(--ln);border-left:5px solid var(--plate);border-radius:var(--tc-radius);padding:6px 8px;margin:8px 0}.tcr .sshead{font-weight:700;font-size:14px;overflow-wrap:anywhere}.tcr .sshead+.srow{border-top:0}.tcr .srow.skipped{opacity:.55}.tcr .srow .n{width:28px;font-weight:700;color:var(--mu)}.tcr .val{font-variant-numeric:tabular-nums;font-weight:600}' +
+    '.tcr .act{background:var(--card2);border-radius:var(--tc-radius-lg);padding:10px;margin-top:8px;border:2px solid var(--ink)}.tcr .stp{display:flex;align-items:center;gap:6px;margin:4px 0}.tcr .stp .lab{width:68px;flex:none;font-size:12px;line-height:1.15;color:var(--mu)}' +
+    '.tcr .stp .v{flex:1;text-align:center;font-size:22px;font-weight:700}.tcr .stp button{width:48px;font-size:22px;padding:0}.tcr .half{background:var(--bg);border-radius:var(--tc-radius);padding:8px;margin-top:8px}' +
+    '.tcr .wi,.tcr .fld{background:var(--bg);color:var(--ink);border:1px solid var(--ln);border-radius:var(--tc-radius);font:inherit;height:var(--tc-btn-min);padding:0 8px}.tcr .wi{flex:1;min-width:0;text-align:center;font-size:20px;font-weight:700}.tcr .fld{width:100%;margin:6px 0}' +
+    '.tcr .hint{font-size:12px;color:var(--amber);margin:0 0 2px 74px;min-height:0}.tcr .chips{display:flex;gap:6px;flex-wrap:wrap}.tcr .chips button{flex:1;font-weight:700;padding:0}.tcr .chips button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}' +
+    '.tcr .ok{width:100%;min-height:var(--tc-btn-primary);font-size:20px;font-weight:800;background:var(--plate);color:var(--plate-ink);border:2px solid var(--ink);border-radius:var(--tc-radius-lg);margin-top:8px}' +
+    '.tcr .acts{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:6px;margin-top:8px}.tcr .acts button,.tcr .acts .ok{width:auto;min-width:0;font-size:14px;line-height:1.15;padding:4px 6px;white-space:normal;overflow-wrap:anywhere;hyphens:auto;min-height:var(--tc-btn-min);margin-top:0;font-weight:700;border-width:1px;border-radius:var(--tc-radius)}.tcr .acts .ok{background:var(--plate);border:2px solid var(--ink)}.tcr .ziel{font-size:17px;font-weight:700;color:var(--ink)}.tcr .cue{font-size:15px;font-weight:600;margin:4px 0}.tcr .inote{font-size:13px;color:var(--mu);margin:4px 0}.tcr .inote summary{cursor:pointer;min-height:32px}.tcr .chk{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600}.tcr .chk input{width:22px;height:22px}.tcr .note{border-radius:var(--tc-radius);padding:10px;margin:8px 0;font-size:13px;background:var(--card2);border:1px solid var(--ok);color:var(--ink)}.tcr .note.cal{background:var(--amber-bg);border-color:var(--amber)}' +
     '.tcr .note.lc{background:var(--amber-bg);border-color:var(--amber)}.tcr .note.lc .acts{margin-top:6px}.tcr .note.lc .acts button{flex:1;min-height:44px}' +
     '.tcr .dw{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;flex:none}.tcr .dot{width:10px;height:10px;border-radius:50%;background:var(--amber);display:inline-block}.tcr .dot.err{background:var(--red)}' +
     '.tcr .seg{display:flex;gap:6px;margin:6px 0}.tcr .seg button{flex:1}.tcr .seg button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}' +
-    '.tcr .sheet{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:9}.tcr .sheet{overflow-y:auto}.tcr .sheet .in{background:var(--card);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:92%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}' +
-    '.tcr .kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:10px 0}.tcr .kpi{background:var(--bg);border:1px solid var(--ln);border-radius:14px;padding:10px;display:flex;flex-direction:column}.tcr .kpi b{font-size:24px}.tcr .kpi span{font-size:13px;font-weight:600}.tcr .kpi i{font-size:12px;font-style:normal;opacity:.7}' +
-    '.tcr .rx{border-top:1px solid var(--ln);padding:10px 0}.tcr .rx.om{opacity:.55}.tcr .bar{height:8px;background:var(--bg);border-radius:6px;margin:8px 0;overflow:hidden}.tcr .bar i{display:block;height:100%;background:var(--plate);border-radius:6px}' +
-    '.tcr .schips{display:flex;flex-wrap:wrap;gap:6px}.tcr .sc{background:var(--bg);border:1px solid var(--ln);border-radius:10px;padding:4px 8px;font-size:14px;font-weight:600}.tcr .sc.top{border-color:var(--plate);border-width:2px}.tcr .sc small{font-weight:400;opacity:.7}' +
-    '.tcr .dlt{font-size:13px;font-weight:700;border-radius:8px;padding:2px 8px}.tcr .dlt.up{background:var(--card2);color:var(--ok)}.tcr .dlt.dn{background:var(--amber-bg);color:var(--warn)}.tcr .dlt.eq{background:var(--bg)}' +
+    '.tcr .sheet{position:fixed;top:var(--tc-vvt,0px);left:0;right:0;height:var(--tc-vvh,100%);background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:60}.tcr .sheet .acts{position:sticky;bottom:0;background:var(--card);padding:8px 0 6px}.tcr .sheet textarea{max-height:28vh}.tcr .sheet{overflow-y:auto}.tcr .sheet .in{background:var(--card);width:100%;border-radius:8px 8px 0 0;padding:14px;max-height:92%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}' +
+    '.tcr .kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:10px 0}.tcr .kpi{background:var(--bg);border:1px solid var(--ln);border-radius:var(--tc-radius-lg);padding:10px;display:flex;flex-direction:column}.tcr .kpi b{font-size:24px}.tcr .kpi span{font-size:13px;font-weight:600}.tcr .kpi i{font-size:12px;font-style:normal;opacity:.7}' +
+    '.tcr .rx{border-top:1px solid var(--ln);padding:10px 0}.tcr .rx.om{opacity:.55}.tcr .bar{height:8px;background:var(--bg);border-radius:var(--tc-radius);margin:8px 0;overflow:hidden}.tcr .bar i{display:block;height:100%;background:var(--plate);border-radius:var(--tc-radius)}' +
+    '.tcr .schips{display:flex;flex-wrap:wrap;gap:6px}.tcr .sc{background:var(--bg);border:1px solid var(--ln);border-radius:var(--tc-radius);padding:4px 8px;font-size:14px;font-weight:600}.tcr .sc.top{border-color:var(--plate);border-width:2px}.tcr .sc small{font-weight:400;opacity:.7}' +
+    '.tcr .dlt{font-size:13px;font-weight:700;border-radius:var(--tc-radius);padding:2px 8px}.tcr .dlt.up{background:var(--card2);color:var(--ok)}.tcr .dlt.dn{background:var(--amber-bg);color:var(--warn)}.tcr .dlt.eq{background:var(--bg)}' +
     
-    '.tcr textarea{width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--ln);border-radius:12px;padding:10px;font:inherit;min-height:64px}.tcr .sug{display:block;width:100%;text-align:left;margin:6px 0}.tcr .plist{margin:8px 0;padding-left:22px}.tcr .plist li{padding:4px 0;font-weight:600}.tcr .alt{margin-top:10px}.tcr .alt summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:600}' +
+    '.tcr textarea{width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--ln);border-radius:var(--tc-radius);padding:10px;font:inherit;min-height:64px}.tcr .sug{display:block;width:100%;text-align:left;margin:6px 0}.tcr .plist{margin:8px 0;padding-left:22px}.tcr .plist li{padding:4px 0;font-weight:600}.tcr .alt{margin-top:10px}.tcr .alt summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:600}' +
     '.tcr .nlrow{display:flex;align-items:center;gap:8px;margin:8px 0}.tcr .nlrow .badge{font-size:13px}';
 
   /** @param {Row} row @param {{pending:Record<string,boolean>, rejected:Record<string,boolean>}} view @returns {string} D17: a per-set dot only while something is unsaved or rejected, nothing otherwise */
@@ -1274,8 +1278,18 @@ var TcRunner = (function () {
   }
   /** @param {Cell} c @returns {string} */
   function cellTxt(c) { return (c.weightRaw === '' ? '–' : esc(c.weightRaw)) + ' kg × ' + c.reps + (c.rir != null ? ' @ RIR ' + c.rir : ''); }
-  /** @param {Exercise} ex @param {Row} row @returns {string} */
-  function rowTxt(ex, row) { return usedCells(ex, row).map(cellTxt).join(' | ') + (row.solo ? ' <span class="mu">solo' + (ex.kind === 'superset' && row.soloPart ? ' A' + (row.soloPart + 1) : '') + '</span>' : ''); }
+  /** Human label of a round/set row: "Runde 2 · nur A1 · Übungsname" (superset) or "Satz 2". @param {Exercise} ex @param {Row} row @returns {string} escaped HTML */
+  function rowLabel(ex, row) {
+    if (ex.kind !== 'superset') return 'Satz ' + row.no;
+    var k = row.soloPart || 0;
+    return 'Runde ' + row.no + (row.solo ? ' · nur A' + (k + 1) + (ex.parts[k] ? ' · ' + esc(ex.parts[k].name) : '') : '');
+  }
+  /** @param {Exercise} ex @param {Row} row @returns {string} values of the used cells; a superset round names A1/A2 per line */
+  function rowTxt(ex, row) {
+    if (ex.kind !== 'superset') return usedCells(ex, row).map(cellTxt).join(' | ') + (row.solo ? ' <span class="mu">nur diese Übung</span>' : '');
+    var cells = usedCells(ex, row);
+    return row.solo ? cellTxt(cells[0]) : cells.map(function (c, k) { return 'A' + (k + 1) + ' ' + cellTxt(c); }).join('<br>');
+  }
   /** @param {string} lab @param {number} pi @param {Cell} c @param {Exercise} ex @param {Deps} deps @returns {string} */
   function stepperW(lab, pi, c, ex, deps) {
     var ht = weightHint(c.weightRaw, deps);
@@ -1296,7 +1310,7 @@ var TcRunner = (function () {
   function chipsRir(pi, c, ex) {
     var tg = ex.parts[pi] && ex.parts[pi].targetRir || ex.targetRir || null;
     var inT = tg && c.rir != null && c.rir >= tg.min && c.rir <= tg.max;
-    return '<div class="stp" id="tcr-rir' + pi + '"><span class="lab">RIR</span><button data-act="rirstep" data-part="' + pi + '" data-d="-1" aria-label="RIR weniger">−</button>' +
+    return '<div class="stp" id="tcr-rir' + pi + '"><span class="lab" title="RIR = Wiederholungen, die du noch geschafft hättest">Reserve (RIR)</span><button data-act="rirstep" data-part="' + pi + '" data-d="-1" aria-label="RIR weniger">−</button>' +
       '<span class="v">' + (c.rir == null ? '–' : c.rir) + (tg ? ' <small class="mu">' + (inT ? '✓ Ziel ' : 'Ziel ') + tg.min + '–' + tg.max + '</small>' : '') + '</span>' +
       '<button data-act="rirstep" data-part="' + pi + '" data-d="1" aria-label="RIR mehr">+</button></div>';
   }
@@ -1318,8 +1332,8 @@ var TcRunner = (function () {
   /** @param {Exercise} ex @param {Row} row @param {Deps} deps @returns {string} */
   function activeCard(ex, row, deps) {
     var superset = ex.kind === 'superset';
-    var label = superset ? 'Runde ' + row.no + (row.solo ? ' · nur A' + ((row.soloPart || 0) + 1) : '') : 'Satz ' + row.no + (row.role === 'top' ? ' · Top-Set' : row.role === 'backoff' ? ' · Back-off' : '');
-    var h = '<div class="act"><div class="row"><b>' + esc(label) + '</b>' + (row.unplanned ? ' <span class="mu">ungeplant</span>' : '') + (row.editing ? ' <span class="badge">Korrektur</span>' : '') + '<span class="sp"></span>' +
+    var label = superset ? '' : 'Satz ' + row.no + (row.role === 'top' ? ' · Top-Set' : row.role === 'backoff' ? ' · Back-off' : '');
+    var h = '<div class="act"><div class="row"><b>' + (superset ? rowLabel(ex, row) : esc(label)) + '</b>' + (row.unplanned ? ' <span class="mu">ungeplant</span>' : '') + (row.editing ? ' <span class="badge">Korrektur</span>' : '') + '<span class="sp"></span>' +
       (!superset && targetText(ex, row, 0) ? '<span class="ziel" id="tcr-ziel">' + targetText(ex, row, 0) + '</span>' : '') + '</div>';
     usedCells(ex, row).forEach(function (c) {
       var pi = row.cells.indexOf(c);
@@ -1327,7 +1341,7 @@ var TcRunner = (function () {
       h += superset ? '<div class="half"><b>A' + (pi + 1) + '</b> <span class="mu">' + esc(ex.parts[pi].name) + '</span>' + (targetText(ex, row, pi) ? ' <div class="ziel">' + targetText(ex, row, pi) + '</div>' : '') + inner + '</div>' : inner;
     });
     h += '<div class="acts"><button class="ok" data-act="ok"' + (canConfirm(ex, row) ? '' : ' disabled') + '>' + (row.editing ? 'Korrektur speichern' : (superset ? 'Runde OK' : 'Satz OK')) + '</button>' +
-      (row.editing ? '<button data-act="canceledit" data-no="' + row.no + '">Abbrechen</button>' : '<button data-act="skipset">Überspringen</button>') + '<button data-act="delrow" data-no="' + row.no + '">' + (superset ? 'Runde' : 'Satz') + ' löschen</button></div></div>';
+      (row.editing ? '<button data-act="canceledit" data-no="' + row.no + '">Abbrechen</button>' : '<button data-act="skipset">' + (superset ? 'Runde' : 'Satz') + ' überspringen</button>') + '<button data-act="delrow" data-no="' + row.no + '">' + (superset ? 'Runde' : 'Satz') + ' löschen</button></div></div>';
     return h;
   }
   /** @param {Exercise} ex @param {number} exIdx @param {Deps} deps @param {{pending:Record<string,boolean>, rejected:Record<string,boolean>}} view @param {State} [st] the session (for the earlier/later buttons) @returns {string} */
@@ -1352,24 +1366,28 @@ var TcRunner = (function () {
       var nd = ex.parts[0].newDevice;
       if (nd) h += '<div class="mu">Neues Gerät: Sätze zählen als Kalibrierung, nicht für Progression.</div>';
     }
+    var ssBox = ex.kind === 'superset' && ex.rows.some(function (r) { return r.status !== 'deleted'; });
+    if (ssBox) h += '<div class="ssbox" role="group" aria-label="Supersatz"><div class="sshead">Supersatz · ' + ex.parts.map(function (pt, k) { return 'A' + (k + 1) + ' ' + esc(pt.name); }).join(' + ') + '</div>';
     ex.rows.forEach(function (row) {
       if (row.status === 'deleted') return;
-      var n = (ex.kind === 'superset' ? 'R' : '') + row.no;
+      var n = ex.kind === 'superset' ? '' : '<span class="n">' + row.no + '</span>';
+      var valHd = ex.kind === 'superset' ? '<span class="rl">' + rowLabel(ex, row) + '</span><br>' : '';
       var dot = dotHtml(row, view);
       var edit = (canEdit(row) ? '<button data-act="edit" data-no="' + row.no + '">Ändern</button>' : '') + '<button data-act="delrow" data-no="' + row.no + '" aria-label="' + (ex.kind === 'superset' ? 'Runde ' : 'Satz ') + row.no + ' löschen">Löschen</button>';
       if (row === ar) { h += activeCard(ex, row, deps); return; }
-      if (row.status === 'skipped') h += '<div class="srow skipped"><span class="n">' + n + '</span><span class="val"><s>Satz ' + row.no + '</s></span><span class="mu">übersprungen</span><span class="sp"></span>' + dot + edit + '</div>';
-      else if (row.status === 'done') h += '<div class="srow"><span class="n">' + n + '</span><span class="val">' + rowTxt(ex, row) + '</span>' + (row.corrected ? '<span class="badge">korrigiert</span>' : '') + (row.unplanned ? '<span class="mu">ungeplant</span>' : '') + '<span class="sp"></span>' + dot + edit + '</div>';
-      else h += '<div class="srow"><span class="n">' + n + '</span><span class="val">' + rowTxt(ex, row) + '</span><span class="mu">' + esc(row.role === 'top' ? 'Top-Set' : row.role === 'backoff' ? 'Back-off' : '') + '</span><span class="sp"></span>' + edit + '</div>';
+      if (row.status === 'skipped') h += '<div class="srow skipped">' + n + '<span class="val"><s>' + rowLabel(ex, row) + '</s></span><span class="mu">übersprungen</span><span class="sp"></span>' + dot + edit + '</div>';
+      else if (row.status === 'done') h += '<div class="srow">' + n + '<span class="val">' + valHd + rowTxt(ex, row) + '</span>' + (row.corrected ? '<span class="badge">korrigiert</span>' : '') + (row.unplanned ? '<span class="mu">ungeplant</span>' : '') + '<span class="sp"></span>' + dot + edit + '</div>';
+      else h += '<div class="srow">' + n + '<span class="val">' + valHd + rowTxt(ex, row) + '</span><span class="mu">' + esc(row.role === 'top' ? 'Top-Set' : row.role === 'backoff' ? 'Back-off' : '') + '</span><span class="sp"></span>' + edit + '</div>';
       if (row.status === 'done' && ex.loadCheck && ex.loadCheck.rowNo === row.no) h += loadCheckHtml(ex); // E-6: banner directly under the logged set chip
       if (row.status === 'done' && row.role === 'top' && ex.backoff) h += '<div class="note"><b>Back-off-Vorschlag: ' + fmtNum(ex.backoff.weight) + ' kg</b>' + (ex.backoff.hint ? ' (' + esc(ex.backoff.hint) + ')' : '') + (ex.backoff.next ? '<br>Nächstes Mal Top-Set: ' + esc(ex.backoff.next) : '') + '</div>';
     });
-    if (!ex.rows.length) h += '<div class="mu">Keine Sätze geplant. „Satz +“ fügt einen hinzu.</div>';
+    if (ssBox) h += '</div>';
+    if (!ex.rows.length) h += '<div class="mu">Keine Sätze geplant. „Satz hinzufügen“ legt einen an.</div>';
     else if (activeIdx(ex) < 0 && !ar) h += '<div class="note">Übung fertig. Weiter mit der nächsten Übung (Tab oben).</div>';
     var fin = ex.rows.length && activeIdx(ex) < 0 && !ar;
-    h += '<div class="acts"><button data-act="addset">' + (ex.kind === 'superset' ? 'Runde +' : 'Satz +') + '</button>' +
+    h += '<div class="acts"><button data-act="addset">' + (ex.kind === 'superset' ? 'Ganze Runde +' : 'Satz hinzufügen') + '</button>' +
       (ex.kind === 'single' && st && ex.parts[0].exerciseId && !ex.parts[0].gymBound ? '<button data-act="maxload" title="Neue Basis messen: frühere Arbeitsgewichte dieser Übung werden angepasst">Max-Load messen</button>' : '') +
-      (ex.kind === 'superset' ? ex.parts.map(function (_pt, k) { return '<button data-act="addset" data-part="' + k + '">Satz + A' + (k + 1) + '</button>'; }).join('') : '') + (fin && st && nextExIdx(st, exIdx) >= 0 ? '<button data-act="nextex">Nächste Übung</button>' : '') + (activeIdx(ex) >= 0 ? '<button data-act="skipex">Übung überspringen</button>' : '') + '</div>';
+      (ex.kind === 'superset' ? ex.parts.map(function (_pt, k) { return '<button data-act="addset" data-part="' + k + '" title="Zusatzsatz nur für ' + esc(_pt.name) + '">Extra-Satz A' + (k + 1) + '</button>'; }).join('') : '') + (fin && st && nextExIdx(st, exIdx) >= 0 ? '<button data-act="nextex">Nächste Übung</button>' : '') + (activeIdx(ex) >= 0 ? '<button data-act="skipex">Übung überspringen</button>' : '') + '</div>';
     if (st && unstarted(ex)) { // an exercise that has not started yet can move, be replaced by an alternative, or be combined into a superset
       var up = exIdx > 0, dn = exIdx < st.exercises.length - 1;
       if (up || dn) h += '<div class="acts"><button data-act="exup"' + (up ? '' : ' disabled') + '>↑ früher</button><button data-act="exdown"' + (dn ? '' : ' disabled') + '>↓ später</button></div>';
@@ -1438,7 +1456,13 @@ var TcRunner = (function () {
    */
   function unverifiedHint(plan) {
     if (!plan || !(plan.learningSnapshotUnverified === true || plan.learningVerified === false)) return '';
-    return 'Lern-Kontext nicht verifiziert: die Einheit startet, zählt aber nicht zur Dauer-Kalibrierung.';
+    /** @type {Record<string,string>} */
+    var why = {
+      mode_off: 'Kontinuierliches Lernen ist ausgeschaltet (Einstellungen)', stale_context: 'der Lern-Kontext hat sich seit dem Planen geändert', scope_mismatch: 'die Dauer-Kalibrierung passt nicht zum Planumfang',
+      snapshot_too_large: 'der Plan-Snapshot ist zu groß', snapshot_conflict: 'der gespeicherte Snapshot ist widersprüchlich', context_busy: 'der Lern-Kontext war gerade gesperrt', snapshot_error: 'der Snapshot konnte nicht gespeichert werden'
+    };
+    var reason = plan.learningReason ? why[String(plan.learningReason)] : '';
+    return 'Lern-Kontext nicht verifiziert' + (reason ? ' (' + reason + ')' : '') + ': die Einheit startet, zählt aber nicht zur Dauer-Kalibrierung.';
   }
   /**
    * D168: which plan may be started for the form's gym. The shown plan (ui.rp) starts only while the form still matches
@@ -1530,7 +1554,7 @@ var TcRunner = (function () {
       var scaleMax = Math.max(24, after + 2, g.cap != null ? g.cap + 2 : 0);
       var pct = function (/** @type {number} */ x) { return Math.min(100, Math.max(0, x / scaleMax * 100)).toFixed(1) + '%'; };
       var c = g.corridor;
-      var track = '<div style="position:relative;height:14px;background:var(--card2);border-radius:7px;overflow:hidden" aria-hidden="true">' +
+      var track = '<div style="position:relative;height:14px;background:var(--card2);border-radius:var(--tc-radius);overflow:hidden" aria-hidden="true">' +
         (c ? '<div style="position:absolute;top:0;bottom:0;left:' + pct(c[0]) + ';width:calc(' + pct(c[3]) + ' - ' + pct(c[0]) + ');background:var(--chart-seg-a)"></div>' : '') +
         (c ? '<div style="position:absolute;top:0;bottom:0;left:' + pct(c[1]) + ';width:calc(' + pct(c[2]) + ' - ' + pct(c[1]) + ');background:var(--chart-seg-b)"></div>' : '') +
         (g.cap != null ? '<div style="position:absolute;top:0;bottom:0;left:' + pct(g.cap) + ';width:2px;background:var(--bad)"></div>' : '') +
@@ -1559,9 +1583,9 @@ var TcRunner = (function () {
       var sx = st.exercises[v.ui.swap ? v.ui.swap.i : -1];
       return '<div class="sheet"><div class="in"><div class="row"><h2>Alternative</h2><span class="sp"></span><button data-act="closesheet">Schließen</button></div>' +
         '<div class="mu">Ersetzt ' + esc(sx && v.ui.swap ? (sx.parts[v.ui.swap.part] || sx.parts[0]).name : '') + ' für diese Einheit. Die Sätze bleiben, die Gewichte werden neu vorgeschlagen.</div>' +
-        '<div class="mu">Grund des Tauschs</div><div class="acts">' + [['availability', 'Verfügbarkeit'], ['preference', 'Bewusste Präferenz'], ['other', 'Anderer Grund']].map(function (reason) {
-          return '<button data-act="swapreason" data-v="' + reason[0] + '" class="' + ((v.ui.swapReason || 'other') === reason[0] ? 'on' : '') + '">' + reason[1] + '</button>';
-        }).join('') + '</div><div class="mu">Nur „Bewusste Präferenz“ kann nach wiederholter Bestätigung eine Planpräferenz lernen; Verfügbarkeit wird nie dafür verwendet.</div><div id="tcr-picker"></div></div></div>';
+        '<label class="mu" for="tcr-swapreason">Grund des Tauschs</label><select id="tcr-swapreason" data-act="swapreason">' + [['availability', 'Verfügbarkeit'], ['preference', 'Bewusste Präferenz'], ['other', 'Anderer Grund']].map(function (reason) {
+          return '<option value="' + reason[0] + '"' + ((v.ui.swapReason || 'other') === reason[0] ? ' selected' : '') + '>' + reason[1] + '</option>';
+        }).join('') + '</select><div class="mu">Nur „Bewusste Präferenz“ kann nach wiederholter Bestätigung eine Planpräferenz lernen; Verfügbarkeit wird nie dafür verwendet.</div><div id="tcr-picker"></div></div></div>';
     }
     if (sheet === 'ssmerge') {
       var mi = v.ui.ssFrom == null ? -1 : v.ui.ssFrom, mx = st.exercises[mi];
@@ -1634,15 +1658,33 @@ var TcRunner = (function () {
     if (sheet === 'week') { return weekSheetHtml(st, v); }
     return '';
   }
-  /** @param {any} review @returns {string} */
-  function llmReviewHtml(review) {
+  /** @param {any} plan @returns {Record<string,string>} exerciseId -> display name of every exercise/part in a plan */
+  function planNames(plan) {
+    /** @type {Record<string,string>} */ var m = {};
+    ((plan && plan.exercises) || []).forEach(function (/** @type {any} */ e) {
+      if (e && e.exerciseId && e.name) m[e.exerciseId] = e.name;
+      (e && e.parts || []).forEach(function (/** @type {any} */ pt) { if (pt && pt.exerciseId && pt.name) m[pt.exerciseId] = pt.name; });
+    });
+    return m;
+  }
+  /** Reviewer texts must not show raw ids: EX_cable_chest_flies -> the plan's name, else "Cable chest flies". @param {any} text @param {Record<string,string>} names @returns {string} */
+  function humanIds(text, names) {
+    return String(text == null ? '' : text).replace(/\bEX_[A-Za-z0-9_]+/g, function (id) {
+      if (names && names[id]) return names[id];
+      var w = id.slice(3).replace(/_+/g, ' ').trim(); return w ? w.charAt(0).toUpperCase() + w.slice(1) : id;
+    });
+  }
+  var SEVERITY_DE = /** @type {Record<string,string>} */ ({ high: 'Wichtig', critical: 'Wichtig', medium: 'Mittel', low: 'Gering' });
+  /** @param {any} review @param {Record<string,string>} [names] @returns {string} */
+  function llmReviewHtml(review, names) {
+    if (review && review.state === 'not_requested' && review.reason === 'no_deviation' && review.summary_de) return '<div class="mu">' + esc(String(review.summary_de)) + '</div>';
     if (!review || !review.state || review.state === 'not_requested') return '';
     var done = review.state === 'done';
     var label = done ? (review.verdict === 'accept' ? 'Coach-Urteil (KI): Absegnung empfohlen' : review.verdict === 'revise' ? 'Coach-Urteil (KI): Überarbeitung empfohlen' : 'Coach-Urteil (KI): Absegnung nicht empfohlen') : review.state === 'unavailable' ? 'Coach-Urteil (KI) nicht verfügbar' : 'Coach-Urteil (KI) pausiert';
     var color = done && review.verdict === 'accept' ? 'var(--muted)' : done && review.verdict === 'reject' ? 'var(--red)' : 'var(--amber)';
-    var h = '<div class="mu" id="tcr-llm-review" style="color:' + color + '"><b>' + esc(label) + '</b>' + (review.summary_de ? ' · ' + esc(review.summary_de) : '') + '</div>';
+    var h = '<div class="mu" id="tcr-llm-review" style="color:' + color + '"><b>' + esc(label) + '</b>' + (review.summary_de ? ' · ' + esc(humanIds(review.summary_de, names || {})) : '') + '</div>';
     if (done && Array.isArray(review.findings)) review.findings.forEach(function (/** @type {any} */ f) {
-      h += '<div class="mu" style="color:' + color + '">' + esc([f.severity, f.where, f.fix].filter(Boolean).join(' · ')) + '</div>';
+      h += '<div class="mu" style="color:' + color + '">' + esc([SEVERITY_DE[String(f.severity)] || f.severity, /[[\]]/.test(String(f.where || '')) ? '' : humanIds(f.where, names || {}), humanIds(f.fix, names || {})].filter(Boolean).join(' · ')) + '</div>';
     });
     return h;
   }
@@ -1672,7 +1714,7 @@ var TcRunner = (function () {
     var all = rp.res, r = selectedPlanResult(rp); if (!r || !r.plan) return '';
     var acc = rp.accepted || [];
     var toggle = all && all.originalResult && all.originalResult.plan ? '<button data-act="revisiontoggle">' + (rp.showOriginal ? 'Überarbeitung wiederherstellen' : 'Rückgängig') + '</button>' : '';
-    var h = revisionHtml(all && all.revision) + llmReviewHtml(all && all.llmReview) + toggle + '<div id="tcr-rp">' + (rp.showOriginal ? '<div class="mu" style="color:var(--amber)">Originalplan ausgewählt.</div>' : '') + (rp.note ? '<div class="mu" style="color:var(--red)">' + esc(rp.note) + ' Der letzte Plan bleibt gültig.</div>' : '') + '<div class="mu">' + esc(r.plan.sessionType) + ' · ' + (r.plan.exercises || []).length + ' Übungen · ca. ' + Math.round(r.estMin) + ' Min (Budget ' + Math.round(r.timeBudgetMin) + ')' +
+    var h = revisionHtml(all && all.revision) + llmReviewHtml(all && all.llmReview, planNames(r.plan)) + toggle + '<div id="tcr-rp">' + (rp.showOriginal ? '<div class="mu" style="color:var(--amber)">Originalplan ausgewählt.</div>' : '') + (rp.note ? '<div class="mu" style="color:var(--red)">' + esc(rp.note) + ' Der letzte Plan bleibt gültig.</div>' : '') + '<div class="mu">' + esc(r.plan.sessionType) + ' · ' + (r.plan.exercises || []).length + ' Übungen · ca. ' + Math.round(r.estMin) + ' Min (Budget ' + Math.round(r.timeBudgetMin) + ')' +
       (r.ok === false ? ' · Regelprüfung: nicht ok' : '') + '</div>';
     (r.warnings || []).forEach(function (/** @type {any} */ w) { h += '<div class="mu" style="color:var(--amber)">' + esc(w.msg || w.code) + '</div>'; });
     var hasLearningWarning = (r.warnings || []).some(function (/** @type {any} */ w) { return String(w && w.code || '').indexOf('learning_snapshot') === 0; });
@@ -2220,6 +2262,7 @@ var TcRunner = (function () {
     });
     root.addEventListener('change', function (/** @type {any} */ ev) { // dropdown: session type of "Andere Einheit" (start view); "Neu" checkbox of the open exercise
       var t = ev && ev.target; if (!t || !t.dataset) return;
+      if (t.dataset.act === 'swapreason') { ui.swapReason = ['availability', 'preference', 'other'].indexOf(String(t.value)) >= 0 ? String(t.value) : 'other'; return; } // in place: no render, the picker below stays untouched
       if (!st && t.dataset.act === 'settype') { var tf = ui.form || { gym: '', bud: '', type: '' }; tf.type = String(t.value || ''); ui.form = tf; return; } // in place (no render): the surrounding <details> stays open
       if (st && t.dataset.act === 'devchk') {
         if (blockReason()) { render(); return; }
@@ -2301,7 +2344,6 @@ var TcRunner = (function () {
       if (act === 'skipset') { var r2 = skipRow(st, i, d); if (r2.ok) { noteEdit('Satz übersprungen: ' + (ex ? ex.name : '')); sync(r2.openFinish); } return; }
       if (act === 'skipex') { var r3 = skipExercise(st, i, d); if (r3.ok) { noteEdit('Übung übersprungen: ' + (ex ? ex.name : '')); sync(r3.openFinish); } return; }
       if (act === 'swapex') { ui.sheet = 'swap'; ui.swap = { i: i, part: Number(t.dataset.part) || 0 }; ui.swapReason = 'other'; render(); return; }
-      if (act === 'swapreason') { ui.swapReason = ['availability', 'preference', 'other'].indexOf(String(t.dataset.v)) >= 0 ? String(t.dataset.v) : 'other'; render(); return; }
       if (act === 'ssopen') { ui.sheet = 'ssmerge'; ui.ssFrom = i; render(); return; }
       if (act === 'ssdo') { var made2 = makeSuperset(st, ui.ssFrom == null ? -1 : ui.ssFrom, Number(t.dataset.j), d); ui.sheet = ''; ui.ssFrom = null; if (made2) { save(); noteEdit('Supersatz gebildet'); } render(); return; }
       if (act === 'sssplit') { var sp = splitSuperset(st, i); if (sp) { save(); } render(); return; } // D156: superset back to two singles (only when unstarted)
@@ -2422,7 +2464,7 @@ var TcRunner = (function () {
       planListHtml: planListHtml, startPlanGate: startPlanGate, unverifiedHint: unverifiedHint, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
       cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, replanHtml: replanHtml, revisionHtml: revisionHtml, llmReviewHtml: llmReviewHtml, sugsHtml: sugsHtml, mmss: mmss,
       runLoadCheck: runLoadCheck, loadCheckHtml: loadCheckHtml, acceptLoadCheck: acceptLoadCheck, dismissLoadCheck: dismissLoadCheck,
-      sharedDeviceAt: sharedDeviceAt, sharedDeviceHint: sharedDeviceHint, deviceNameFor: deviceNameFor, lastRows: lastRows, splitSuperset: splitSuperset,
+      sharedDeviceAt: sharedDeviceAt, sharedDeviceHint: sharedDeviceHint, deviceNameFor: deviceNameFor, lastRows: lastRows, splitSuperset: splitSuperset, humanIds: humanIds,
       nlContextOf: nlContextOf, nlOpId: nlOpId, nlClassDe: nlClassDe, nlHandleEnv: nlHandleEnv, nlBudgetMs: nlBudgetMs, nlResultHtml: nlResultHtml, applyNlLocal: applyNlLocal, NL_UNAVAILABLE: NL_UNAVAILABLE }
   };
 })();

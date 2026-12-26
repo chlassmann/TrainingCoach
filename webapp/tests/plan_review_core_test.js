@@ -176,5 +176,60 @@ test('adapter: Api_plan.gs invokes the review only for a readiness-bearing plan'
   assert.ok(src.includes('ApiLlm_call_(req)'));
 });
 
+/** @param {any=} over @returns {any} */
+function quiet(over) {
+  return Object.assign({ readiness: 'B2', gate: { blocked: false, branch: 'ok' }, weekDay: { date: '2026-12-26', type: 'Push' },
+    plannedGymId: 'GYM_a', gymId: 'GYM_a', plannedBudgetMin: 60, budgetMin: 60, plannedType: 'Push', sessionType: 'Push', valid: true }, over || {});
+}
+test('reviewNeed (D205): week plan stands and readiness shows no deviation -> no review', () => {
+  const r = PlanReviewCore.reviewNeed(quiet());
+  assert.strictEqual(r.needed, false);
+  assert.deepStrictEqual(r.reasons, []);
+  assert.ok(/Kein KI-Check/.test(r.reason_de));
+});
+test('reviewNeed (D205): explicit params equal to the plan or absent are no deviation', () => {
+  assert.strictEqual(PlanReviewCore.reviewNeed(quiet({ gymId: undefined, budgetMin: undefined, sessionType: undefined })).needed, false);
+  assert.strictEqual(PlanReviewCore.reviewNeed(quiet({ readiness: 'A1' })).needed, false);
+});
+/** @type {Array<[string, any, string]>} */
+const deviations = [
+  ['no week plan', { weekDay: null }, 'no_week_plan'],
+  ['week plan day without type', { weekDay: { date: 'x', type: '' } }, 'no_week_plan'],
+  ['no readiness code', { readiness: '' }, 'no_readiness'],
+  ['sleep under 6h', { readiness: 'C2' }, 'sleep_low'],
+  ['flat freshness', { readiness: 'A3' }, 'fitness_low'],
+  ['pain flag', { readiness: 'B2!' }, 'safety'],
+  ['blocked gate', { gate: { blocked: true, branch: 'red_flag' } }, 'safety'],
+  ['needs_answers branch', { gate: { blocked: false, branch: 'needs_answers' } }, 'safety'],
+  ['pain-free variants', { gate: { blocked: false, branch: 'pain_free_variants', painMode: true } }, 'safety'],
+  ['missing gate', { gate: undefined }, 'no_safety_gate'],
+  ['empty gate (no branch)', { gate: {} }, 'no_safety_gate'],
+  ['no progression', { gate: { blocked: false, branch: 'ok', noProgression: true } }, 'safety'],
+  ['different gym', { gymId: 'GYM_b' }, 'gym_changed'],
+  ['unknown planned gym', { plannedGymId: '' }, 'gym_changed'],
+  ['changed time budget', { budgetMin: 45 }, 'time_changed'],
+  ['changed session type', { sessionType: 'Pull' }, 'type_changed'],
+  ['deterministic validation failed', { valid: false }, 'rule_violation']
+];
+deviations.forEach(([name, over, code]) => test('reviewNeed (D205): ' + name + ' -> review (' + code + ')', () => {
+  const r = PlanReviewCore.reviewNeed(quiet(over));
+  assert.strictEqual(r.needed, true);
+  assert.ok(r.reasons.indexOf(code) >= 0, JSON.stringify(r.reasons));
+}));
+test('reviewNeed (D205): several deviations are all listed', () => {
+  const r = PlanReviewCore.reviewNeed(quiet({ readiness: 'C3', gymId: 'GYM_b' }));
+  assert.deepStrictEqual(r.reasons.slice().sort(), ['fitness_low', 'gym_changed', 'sleep_low']);
+});
+test('reviewNeed (D205): ApiPlan_run_ gates the review block on reviewNeed', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../server/Api_plan.gs'), 'utf8');
+  assert.ok(src.includes('PlanReviewCore.reviewNeed('));
+});
+test('reviewNeed (D205): planned budget = raw outlook minutes (like the client sends), not capped', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../server/Api_plan.gs'), 'utf8');
+  assert.ok(/plannedBudgetMin: outMin != null && isFinite\(outMin\) && outMin >= 10 && outMin <= 240 \? outMin : cap/.test(src), 'plannedBudgetMin uncapped outlook minutes');
+  // outlook 90 min above a 60 min cap: the client sends 90, the planned budget is 90 -> no time_changed
+  assert.strictEqual(PlanReviewCore.reviewNeed(quiet({ plannedBudgetMin: 90, budgetMin: 90 })).needed, false);
+});
+
 if (failed) process.exitCode = 1;
 else console.log('plan_review_core_test: ok');

@@ -911,6 +911,29 @@ test('P8 shape: a template top-set exercise with 2 sets is raised to top + 3 bac
   const lat = f.find((x) => x.exerciseId === 'EX_lat_pulldown');
   assert.ok(lat && lat.sets >= 4, JSON.stringify(f));
 });
+// Issue #124: a realistic Push (3-set bench/OHP, 2-set incline, 2-round superset, 3 calves) never had a donor with > 2 sets, so every top set was dropped
+const pushExtra = [['EX_ohp', 'Overhead Press', 'barbell', 'Side Delts', 'Triceps', 'vertical_push'], ['EX_incline_db', 'Incline DB Press', 'dumbbell', 'Chest', 'Triceps', '']];
+const pushExs = exercises.concat(pushExtra.map(([id, name, eq]) => ({ Exercise_ID: id, Name_Canonical: name, Name_DE: '', Equipment_Type: eq, Gym_Bound: false, Mapping_Status: 'mapped' })))
+  .map((r) => Object.assign({}, r, { Movement_Pattern: (/** @type {Record<string,string>} */ ({ EX_bench_press: 'horizontal_push', EX_ohp: 'vertical_push' }))[r.Exercise_ID] || '' }));
+const pushExm = exerciseMuscle.concat(pushExtra.flatMap(([id, , , d, i]) => [{ Exercise_ID: id, Muscle: d, Role: 'direct' }, { Exercise_ID: id, Muscle: i, Role: 'indirect' }]));
+const pushTpl = tpl('Push', 'GYM_elz', [['EX_bench_press', 3, '', 'topset_backoff'], ['EX_ohp', 3, '', 'topset_backoff'], ['EX_incline_db', 2], ['EX_triceps_pushdown', 2, 'A'], ['EX_lateral_raise_db', 2, 'A'], ['EX_calf_raise', 3]]);
+/** @param {Record<string, any>} over */
+const pushPlan = (over) => PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Push', templates: pushTpl, exercises: pushExs, exerciseMuscle: pushExm, ...over }), params);
+test('Issue #124 realistic Push: the weekly-minimum top sets are created (top + 3 back-offs), not dropped for lack of donors', () => {
+  const r = pushPlan({});
+  assert.ok(r.plan, String(r.err));
+  assert.ok(!r.warnings.some((/** @type {any} */ w) => w.code === 'topset_dropped'), JSON.stringify(r.warnings));
+  const tops = r.plan.exercises.filter((/** @type {any} */ e) => e.kind === 'single' && e.sets.some((/** @type {any} */ s) => s.role === 'top'));
+  assert.deepStrictEqual(tops.map((/** @type {any} */ e) => e.exerciseId).sort(), ['EX_bench_press', 'EX_ohp']);
+  tops.forEach((/** @type {any} */ e) => assert.deepStrictEqual(e.sets.map((/** @type {any} */ s) => s.role), ['top', 'backoff', 'backoff', 'backoff']));
+  const f = flat(r.plan);
+  assert.ok((f.find((x) => x.exerciseId === 'EX_incline_db') || { sets: 0 }).sets >= 2, 'donor/other exercises never below 2 sets');
+});
+test('Issue #124: growing a top-set exercise is refused when the session time limit would be exceeded (stays a straight exercise with a warning)', () => {
+  const r = pushPlan({ timeBudgetMin: 45 });
+  assert.ok(r.plan, String(r.err));
+  assert.ok(r.warnings.some((/** @type {any} */ w) => w.code === 'topset_dropped' || w.code === 'topset_skipped_time'), JSON.stringify(r.warnings));
+});
 
 // ---- A6: pattern attributes for validatePlan's soft warnings (real seed) ----
 testOut('A6/D115 real seed: Exercises carry Movement_Pattern, both exercise maps pass it on, validatePlan stops warning', () => {

@@ -677,15 +677,36 @@ var PlanCore = (function () {
     items.forEach(function (it) {
       if (it.structure !== 'topset_backoff' || input.deload) return; // a deload keeps the template sets and reps
       if (it.sets < minTopSets) {
-        // time- and volume-neutral: the extra sets come from other non-top-set exercises (only exercises with a shared direct muscle, never below 2 sets)
+        // Extra sets, in order: (1) volume-neutral from other non-top-set exercises sharing a direct muscle (never below 2 sets), (2) same from exercises sharing
+        // a direct/indirect muscle, (3) grow the exercise itself when the session time limit and the week corridor of its direct muscles still allow it (#124)
         var need = minTopSets - it.sets;
         /** @type {any[]} */ var taken = [];
         var shared = function (/** @type {any} */ x) { return x.e.direct.filter(function (/** @type {string} */ g) { return it.e.direct.indexOf(g) >= 0; }).length; };
-        while (need > 0) {
-          var donor = items.filter(function (x) { return x !== it && x.structure !== 'topset_backoff' && x.sets > 2 && !x.unavailable && availability(x.e, gym, gymEq).ok && shared(x) > 0; })
-            .sort(function (a, b) { return b.sets - a.sets || b.pos - a.pos; })[0];
-          if (!donor) break;
-          donor.sets -= 1; need -= 1; taken.push(donor);
+        var sharedAny = function (/** @type {any} */ x) { return x.e.direct.concat(x.e.indirect).filter(function (/** @type {string} */ g) { return it.e.direct.indexOf(g) >= 0 || it.e.indirect.indexOf(g) >= 0; }).length; };
+        for (var tier = 0; tier < 2; tier++) {
+          while (need > 0) {
+            var donor = items.filter(function (x) { return x !== it && x.structure !== 'topset_backoff' && x.sets > 2 && !x.unavailable && availability(x.e, gym, gymEq).ok && (tier === 0 ? shared(x) : sharedAny(x)) > 0; })
+              .sort(function (a, b) { return b.sets - a.sets || b.pos - a.pos; })[0];
+            if (!donor) break;
+            donor.sets -= 1; need -= 1; taken.push(donor);
+          }
+        }
+        if (need && !it.group) { // growth: only whole-session time limit + week corridor decide (a superset member stays as is)
+          var tCapG = rules.estimateMinutes({ plan: { exercises: [] }, weekday: weekday }, params).cap;
+          var tLimitG = Math.min(typeof input.timeBudgetMin === 'number' ? input.timeBudgetMin : tCapG, tCapG);
+          var sessCapG = typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11;
+          var minBefore = minutesOf(items), volBefore = planVol(items);
+          var sets0 = it.sets;
+          it.sets += need;
+          var minAfter = minutesOf(items);
+          var corridorOk = it.e.direct.every(function (/** @type {string} */ m) {
+            var capKeyG = 'cap.week.' + m.toLowerCase().replace(/ /g, '_');
+            var weekMaxG = typeof params[capKeyG] === 'number' ? params[capKeyG] : params['corridor.target.max'];
+            var added = need; // each added set is one direct set of m
+            return (volBefore[m] || 0) + added <= sessCapG + 1e-9 && (weekVol.byGroup[m] || 0) + (volBefore[m] || 0) + added <= weekMaxG + 1e-9;
+          });
+          if (minAfter <= tLimitG + 1e-9 || minAfter <= minBefore + 1e-9) { if (corridorOk) need = 0; }
+          if (need) it.sets = sets0;
         }
         if (need) { // not fundable without exceeding the week corridor / time: stay a straight exercise instead of growing the session
           taken.forEach(function (x) { x.sets += 1; });

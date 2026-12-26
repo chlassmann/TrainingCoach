@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const PlanRevisionCore = require('../server/plan_revision_core.js');
+const RealReviewCore = require('../server/plan_review_core.js');
 
 let failed = 0;
 /** @param {string} name @param {() => void} fn */
@@ -20,7 +21,7 @@ function load(globals) {
   const context = Object.assign({
     console, PlanRevisionCore,
     PlanCore: { planDay: () => { throw new Error('PlanCore stub missing'); } },
-    PlanReviewCore: {},
+    PlanReviewCore: { reviewNeed: RealReviewCore.reviewNeed },
     AgentsCore: {},
     Rules: { validatePlan: () => ({ ok: true, issues: [], warnings: [] }), estimateMinutes: () => ({ minutes: 50, cap: 60 }) },
     ApiJobs_loadRaw_: () => { throw new Error('ApiJobs_loadRaw_ stub missing'); },
@@ -187,6 +188,31 @@ test('adapter: transient planner failures are visible and are not cached as a fi
   assert.strictEqual(out.revision.state, 'unresolved');
   assert.strictEqual(out.revision.code, 'BUDGET');
   assert.strictEqual(writes, 0);
+});
+
+test('adapter (D205): no deviation -> no review, no revision, no LLM, reason for the plan', () => {
+  const ctx = load();
+  wireRun(ctx, planResult(), planResult(), []);
+  const base = ctx.ApiPlan_buildInput_;
+  ctx.ApiPlan_buildInput_ = () => Object.assign(base(), { weekDay: { date: '2026-12-19', type: 'Push' }, plannedGymId: 'GYM_a', plannedBudgetMin: 60, plannedType: 'Push' });
+  ctx.PlanRevisionCore = { opIdFor: () => { throw new Error('no revision expected'); }, run: () => { throw new Error('no revision expected'); } };
+  ctx.PlanReviewCore.review = () => { throw new Error('no review expected'); };
+  const out = ctx.ApiPlan_run_({}, { date: '2026-12-19', readiness: 'B2', gate: { blocked: false, branch: 'ok' } });
+  assert.strictEqual(out.llmReview.state, 'not_requested');
+  assert.strictEqual(out.llmReview.reason, 'no_deviation');
+  assert.ok(/Kein KI-Check/.test(out.llmReview.summary_de));
+  assert.ok(!out.revision);
+});
+test('adapter (D205): a deviation (different gym) still reviews', () => {
+  const ctx = load();
+  wireRun(ctx, planResult(), planResult(), [{ state: 'done', verdict: 'accept', findings: [] }]);
+  const base = ctx.ApiPlan_buildInput_;
+  ctx.ApiPlan_buildInput_ = () => Object.assign(base(), { weekDay: { date: '2026-12-19', type: 'Push' }, plannedGymId: 'GYM_a', plannedBudgetMin: 60, plannedType: 'Push' });
+  ctx.ApiPlan_revisionCached_ = () => null;
+  ctx.ApiPlan_revisionRemember_ = () => true;
+  const out = ctx.ApiPlan_run_({}, { date: '2026-12-19', readiness: 'B2', gymId: 'GYM_b', gate: {} });
+  assert.notStrictEqual(out.llmReview && out.llmReview.reason, 'no_deviation');
+  assert.ok(out.revision || out.llmReview);
 });
 
 if (failed) process.exitCode = 1;

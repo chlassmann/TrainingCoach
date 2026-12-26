@@ -100,8 +100,8 @@ var TcPrefs = (function () {
     });
     return el;
   }
-  var BTN = 'min-height:var(--tc-btn-min);min-width:48px;font-size:var(--tc-font);padding:10px 14px;border-radius:10px;border:1px solid var(--ln);background:var(--card);color:var(--ink);';
-  var BTN_ON = 'min-height:var(--tc-btn-min);min-width:48px;font-size:var(--tc-font);padding:10px 14px;border-radius:10px;border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:700;';
+  var BTN = 'min-height:var(--tc-btn-min);min-width:44px;font-size:var(--tc-font);padding:6px 10px;border-radius:var(--tc-radius);border:1px solid var(--ln);background:var(--card);color:var(--ink);';
+  var BTN_ON = 'min-height:var(--tc-btn-min);min-width:44px;font-size:var(--tc-font);padding:6px 10px;border-radius:var(--tc-radius);border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:700;';
   var MUTED = 'color:var(--mu);font-size:14px;';
   var FLD = 'width:100%;min-height:44px;box-sizing:border-box;font-size:var(--tc-font);';
 
@@ -218,7 +218,7 @@ var TcPrefs = (function () {
       h('button', { type: 'button', id: 'btn-pref-save', style: BTN_ON, onclick: function () { save(ctx, d, rr, editing ? 'Änderung gespeichert — wird übertragen.' : 'Regel gespeichert — wird übertragen.'); } }, 'Regel speichern'),
       h('button', { type: 'button', style: BTN, onclick: function () { st.draft = null; st.err = ''; rr(); } }, 'Abbrechen')
     ]));
-    return h('div', { id: 'pref-form', style: 'border:1px solid var(--ln);border-radius:10px;padding:10px;margin:8px 0;' }, kids);
+    return h('div', { id: 'pref-form', style: 'border:1px solid var(--ln);border-radius:var(--tc-radius);padding:10px;margin:8px 0;' }, kids);
   }
 
   /** Draw the whole "Regeln" body into `box`. @param {any} ctx @param {any} box @param {() => void} rerender */
@@ -226,7 +226,7 @@ var TcPrefs = (function () {
     var kids = [];
     var stale = staleEntries(ctx, st.dismissed);
     if (stale.length) {
-      kids.push(h('div', { style: 'border:1px solid var(--bad);border-radius:10px;padding:10px;margin:0 0 8px;', role: 'alert', 'data-stale': 'pref' }, [
+      kids.push(h('div', { style: 'border:1px solid var(--bad);border-radius:var(--tc-radius);padding:10px;margin:0 0 8px;', role: 'alert', 'data-stale': 'pref' }, [
         h('div', null, ERR_DE.STALE_REV),
         h('button', { type: 'button', style: BTN, onclick: function () { stale.forEach(function (/** @type {any} */ e) { st.dismissed[e.op.opId] = true; }); load(ctx, rerender); } }, 'Neu laden')
       ]));

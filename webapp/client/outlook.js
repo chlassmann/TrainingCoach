@@ -107,10 +107,10 @@ var TcOutlook = (function () {
     return el;
   }
 
-  var BTN = 'min-height:44px;padding:8px 12px;border:1px solid var(--ln);border-radius:8px;background:var(--card);color:var(--ink);font-size:15px;';
-  var BTN_ON = 'min-height:44px;padding:8px 12px;border:1px solid var(--ink);border-radius:8px;background:var(--ink);color:var(--bg);font-size:15px;';
-  var SEG = 'min-height:36px;padding:4px 9px;border:1px solid var(--ln);border-radius:6px;background:var(--card);color:var(--ink);font-size:13px;';
-  var SEG_ON = 'min-height:36px;padding:4px 9px;border:1px solid var(--ink);border-radius:6px;background:var(--ink);color:var(--bg);font-size:13px;font-weight:700;';
+  var BTN = 'min-height:44px;padding:8px 12px;border:1px solid var(--ln);border-radius:var(--tc-radius);background:var(--card);color:var(--ink);font-size:15px;';
+  var BTN_ON = 'min-height:44px;padding:8px 12px;border:1px solid var(--ink);border-radius:var(--tc-radius);background:var(--ink);color:var(--bg);font-size:15px;';
+  var SEG = 'min-height:36px;padding:4px 9px;border:1px solid var(--ln);border-radius:var(--tc-radius);background:var(--card);color:var(--ink);font-size:13px;';
+  var SEG_ON = 'min-height:36px;padding:4px 9px;border:1px solid var(--ink);border-radius:var(--tc-radius);background:var(--ink);color:var(--bg);font-size:13px;font-weight:700;';
 
   // ---- module state (survives re-render: draft pitfall) ----
   /** @type {St} */ var st = { days: [], baseRev: 0, today: '', enabled: true, loading: false, err: '', msg: '', sheet: null, gyms: null, saving: false, offerReplan: false, replanOpId: '', pend: {}, bulk: false, sel: {} };
@@ -204,7 +204,7 @@ var TcOutlook = (function () {
     var kids = [];
     kids.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;' }, [
       h('strong', null, 'Ausblick (3 Wochen)'),
-      h('span', { style: 'display:flex;gap:6px;' }, [
+      h('span', { style: 'display:flex;flex-wrap:wrap;gap:6px;' }, [
         h('button', { type: 'button', style: st.bulk ? BTN_ON : BTN, onclick: function () { st.bulk = !st.bulk; if (!st.bulk) st.sel = {}; rerender(); } }, st.bulk ? 'Mehrfachauswahl an' : 'Mehrfachauswahl'),
         h('button', { type: 'button', style: BTN, onclick: function () { load(ctx, false, rerender); } }, 'Aktualisieren')
       ])
@@ -241,7 +241,7 @@ var TcOutlook = (function () {
         st.sel = {}; rerender();
       } }, v === 'yes' ? 'Ja' : v === 'no' ? 'Nein' : 'Auto');
     });
-    return h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;padding:8px;border:1px dashed var(--ln);border-radius:8px;' }, [
+    return h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;padding:8px;border:1px dashed var(--ln);border-radius:var(--tc-radius);' }, [
       h('label', null, [h('input', { type: 'checkbox', checked: selCount === selectable.length && selectable.length > 0 ? '' : null, onchange: function (/** @type {any} */ e) {
         st.sel = {};
         if (e.target.checked) selectable.forEach(function (iso) { st.sel[iso] = true; });
@@ -256,7 +256,7 @@ var TcOutlook = (function () {
   function transferBarEl(ctx, rerender) {
     var n = Object.keys(st.pend).length;
     if (!n) return null;
-    return h('div', { style: 'position:fixed;left:12px;right:12px;bottom:66px;z-index:50;display:flex;gap:8px;align-items:center;padding:10px;border:1px solid var(--amber);border-radius:10px;background:var(--card);' }, [
+    return h('div', { style: 'position:fixed;left:12px;right:12px;bottom:66px;z-index:50;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px;border:1px solid var(--amber);border-radius:var(--tc-radius);background:var(--card);' }, [
       h('span', { style: 'flex:1;font-weight:700;' }, n + ' Änderung' + (n === 1 ? '' : 'en') + ' offen'),
       h('button', { type: 'button', style: BTN_ON, onclick: function () { transfer(ctx, rerender); } }, 'Übertragen'),
       h('button', { type: 'button', style: BTN, onclick: function () { st.pend = {}; st.sel = {}; rerender(); } }, 'Verwerfen')
@@ -273,7 +273,7 @@ var TcOutlook = (function () {
     var mins = d.Time_Budget_Min === '' || d.Time_Budget_Min == null ? '' : String(d.Time_Budget_Min) + ' Min';
     var openBtn = h('button', {
       type: 'button', disabled: past ? true : null, 'aria-label': 'Tag ' + fmtDay(date) + ' bearbeiten',
-      style: 'flex:1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;text-align:left;padding:10px;border:1px solid ' + (changed ? 'var(--amber)' : 'var(--ln)') + ';border-radius:8px;background:' + (past ? 'var(--bg)' : 'var(--card)') + ';',
+      style: 'flex:1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;text-align:left;padding:10px;border:1px solid ' + (changed ? 'var(--amber)' : 'var(--ln)') + ';border-radius:var(--tc-radius);background:' + (past ? 'var(--bg)' : 'var(--card)') + ';',
       onclick: function () { if (past) return; openSheet(ctx, d, rerender); }
     }, [
       h('span', { style: 'min-width:86px;font-weight:600;' }, fmtDay(date)),
@@ -283,7 +283,7 @@ var TcOutlook = (function () {
       String(d.Note || '') ? h('span', { style: 'color:var(--amber);' }, 'Notiz') : null,
       changed ? h('span', { style: 'color:var(--amber);font-weight:700;' }, 'geändert') : null
     ]);
-    return h('div', { style: 'display:flex;gap:6px;align-items:center;margin:4px 0;' }, [
+    return h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0;' }, [
       st.bulk ? h('input', { type: 'checkbox', checked: st.sel[date] ? '' : null, 'aria-label': 'Tag ' + fmtDay(date) + ' auswählen', onchange: function (/** @type {any} */ e) { if (e.target.checked) st.sel[date] = true; else delete st.sel[date]; rerender(); } }) : null,
       openBtn,
       st.bulk ? null : segEl(date, String(d.Training || 'auto'), past, rerender)
@@ -346,7 +346,7 @@ var TcOutlook = (function () {
       h('div', { style: 'margin:8px 0;' }, [
         h('input', { type: 'text', value: s.Note, placeholder: 'Notiz', style: 'width:100%;min-height:40px;', oninput: function (/** @type {any} */ e) { s.Note = e.target.value; } })
       ]),
-      h('div', { style: 'display:flex;gap:8px;margin-top:10px;' }, [
+      h('div', { class: 'btnrow', style: 'margin-top:10px;' }, [
         h('button', { type: 'button', style: BTN_ON, onclick: function () { save(ctx, rerender); } }, 'Übernehmen'),
         h('button', { type: 'button', style: BTN, onclick: function () { st.sheet = null; rerender(); } }, 'Abbrechen')
       ])

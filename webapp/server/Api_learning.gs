@@ -16,6 +16,8 @@ var API_LEARNING_CHANGELOG_WINDOW_ROWS = 500; // flush re-read: enough for the i
 var API_LEARNING_DATE_COLUMNS = { Date: true, Week_Start: true, Valid_From: true, Stated_On: true, Created_At: false, Updated_At: false };
 var API_LEARNING_KEY_CACHE_S = 3600; // context key cache, invalidated by Api_bumpVersion_ (the key lives under the dataVersion it was computed for)
 var API_LEARNING_PROPOSAL_WINDOW_ROWS = typeof API_JOBS_PROPOSAL_WINDOW_ROWS === 'number' ? API_JOBS_PROPOSAL_WINDOW_ROWS : 300;
+/** Issue #124: the plan-time snapshot used the 250 ms interactive wait, so any concurrent bootstrap/preload/queue call (each holds the lock for a full learning-table read) made it return busy -> 'nicht verifiziert' although learning was on. Waits longer; still fail-open. */
+var API_LEARNING_SNAPSHOT_LOCK_WAIT_MS = 4000;
 var API_LEARNING_BACKGROUND_LOCK_WAIT_MS = typeof API_JOBS_BACKGROUND_LOCK_WAIT_MS === 'number' ? API_JOBS_BACKGROUND_LOCK_WAIT_MS : 8000;
 
 function ApiLearning_cell_(tab, column, value) {
@@ -406,7 +408,7 @@ function ApiLearning_rememberPlan_(ss, built, params, result, previousContext, o
         result.plan.learningStale = true;
       } else delete result.plan.learningStale;
       return result;
-    });
+    }, API_LEARNING_SNAPSHOT_LOCK_WAIT_MS);
     return out && !out.busy ? out : ApiLearning_unverifiedResult_(result, 'learning_snapshot_busy', 'Der Lernkontext konnte nicht geprüft werden; die Einheit startet, wird aber nicht zum Lernen verwendet.', true);
   } catch (e) {
     Api_log_('WARN', 'learning_snapshot', 'Snapshot failed open; plan remains usable but unverified', { error: String(e).slice(0, 120) });

@@ -102,6 +102,12 @@ assert.strictEqual(C.verifySnapshot(snap, changedContent, snapContext).reason, '
 assert.strictEqual(C.verifySnapshot(snap, Object.assign({}, snapStart, { planContent: null }), snapContext).reason, 'missing_plan_content');
 assert.strictEqual(C.verifySnapshot(snap, snapStart, { mode: 'active', key: 'ctx-new' }).reason, 'stale_context');
 assert.strictEqual(C.verifySnapshot(snap, snapStart, { mode: 'off', key: 'off' }).reason, 'learning_mode_off');
+// issue #124 Q4: the reason a plan is left out of the calibration is named
+assert.strictEqual(C.unverifiedReason({ plan: { learningVerified: true } }, snapContext), '');
+assert.strictEqual(C.unverifiedReason({ plan: { learningVerified: false, learningSnapshotUnverified: true } }, { mode: 'off', key: 'off' }), 'mode_off', 'learning mode off: no snapshot can ever verify');
+assert.strictEqual(C.unverifiedReason({ plan: { learningVerified: false, learningStale: true }, warnings: [{ code: 'learning_snapshot_stale' }] }, snapContext), 'stale_context');
+assert.strictEqual(C.unverifiedReason({ plan: { learningVerified: false, learningScopeMismatch: true } }, snapContext), 'scope_mismatch');
+assert.strictEqual(C.unverifiedReason({ plan: { learningVerified: false }, warnings: [{ code: 'learning_snapshot_conflict' }] }, snapContext), 'snapshot_conflict');
 const outerUnverified = JSON.parse(JSON.stringify(snap)); outerUnverified.verified = false;
 assert.strictEqual(C.verifySnapshot(outerUnverified, snapStart, snapContext).reason, 'unverified_snapshot');
 const innerUnverified = JSON.parse(JSON.stringify(snap)); innerUnverified.snapshot.verified = false;
