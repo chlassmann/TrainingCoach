@@ -45,7 +45,7 @@ var PlanCore = (function () {
    * @type {Record<string,string>}
    */
   var COARSE_PATTERN = { horizontal_push: 'push', vertical_push: 'push', dip: 'push', horizontal_pull: 'pull', vertical_pull: 'pull',
-    squat: 'squat', lunge: 'squat', hinge: 'hinge', hip_extension: 'hinge', hip_thrust: 'hinge', back_extension: 'hinge' };
+    squat: 'squat', lunge: 'squat', hinge: 'hinge', hip_extension: 'hinge', back_extension: 'hinge' };
   /** @param {any} movementPattern Movement_Pattern tag @returns {string} push|pull|squat|hinge or '' */
   function coarsePattern(movementPattern) { return Object.prototype.hasOwnProperty.call(COARSE_PATTERN, String(movementPattern)) ? COARSE_PATTERN[String(movementPattern)] : ''; }
 

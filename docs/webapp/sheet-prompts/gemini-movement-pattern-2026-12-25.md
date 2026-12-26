@@ -1,3 +1,5 @@
+> SUPERSEDED 2026-12-26 by gemini-movement-pattern-update-2026-12-26.md: `hip_thrust` is no longer in the Movement_Pattern enum (now `hip_extension`). Do not paste this prompt again.
+
 # Gemini-Prompt: Movement_Pattern im Tab `Exercises` korrigieren (2026-12-25)
 
 Basis: Sheet "Trainingscoach DB (MIG-05 Test)", Tab `Exercises`, Spalte `Movement_Pattern`.
