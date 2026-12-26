@@ -232,7 +232,7 @@ test('api_loadCheckWhy: gateway failure -> fallback reason_de with llm:false, st
 test('api_loadCheckWhy: opId validation; formula-like exercise text is guarded in the prompt facts', () => {
   const h = harness({ config: [{ Key: 'loadcheck_llm', Value: 'TRUE' }] });
   assert.ok(!h.why('=bad', PAYLOAD).ok);
-  assert.ok(!h.why('short', PAYLOAD).ok);
+  assert.ok(!h.why('-shortopid', PAYLOAD).ok);
   const env = h.why('why-op-0004', Object.assign({}, PAYLOAD, { exercise: '=HYPERLINK("x")' }));
   assert.strictEqual(env.ok, true);
   assert.ok(JSON.stringify(h.llmCalls[0].messages).includes("'=HYPERLINK"), 'formula char escaped in facts');

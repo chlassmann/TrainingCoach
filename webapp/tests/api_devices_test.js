@@ -484,6 +484,78 @@ test('P8 api_maxLoad: bad reps / unknown exercise / absurd factor are refused wi
   assert.strictEqual(busy.err.code, 'LOCK_BUSY');
 });
 
+/** @param {string} ex @param {string} d @param {number} f */
+const scaleRow = (ex, d, f) => LoadScaleCore.changeRow({ ok: true, oldE1rm: 100, newE1rm: 100 * f, factor: f }, { exerciseId: ex, weightKg: 110, reps: 5, rir: 0, today: d, nowIso: 'n', opId: 'maxload_' + ex + '_' + d });
+/** @param {number} n */
+const filler = (n) => /** @type {any[]} */ (Array.from({ length: n }, (_, i) => ({ Change_ID: 'CHG_x' + i, Ts: 'n', Entity: 'gym', Entity_ID: 'GYM_x', Action: 'update', After_Json: '{}', Source: 'user' })));
+test('C4 full scan: a scale older than 2000 ChangeLog rows still applies, and the same-day duplicate check still sees it', () => {
+  const h = harness(undefined, /** @type {any[]} */ ([scaleRow('EX_db_press', '2026-12-25', 1.1)]).concat(filler(2600)), { sets: [press('2026-12-10', '100')] });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(h.run('ApiScale_load_(Api_ss_())'))), [{ exerciseId: 'EX_db_press', date: '2026-12-25', factor: 1.1 }]);
+  const dup = h.run("api_maxLoad('EX_db_press', 110, 5, 0, '2026-12-25', true)");
+  assert.strictEqual(dup.ok, false); assert.strictEqual(dup.err.code, 'DUPLICATE');
+});
+test('C4 undo: preview names the latest active scale; confirm appends ONE cancelling row; scales are gone; a repeat is idempotent; unknown id refused', () => {
+  const h = harness(undefined, undefined, { sets: [press('2026-12-10', '100')] });
+  assert.strictEqual(h.run("api_maxLoadUndo('EX_db_press', '', false)").err.code, 'NOT_FOUND', 'nothing to undo yet');
+  h.run("api_maxLoad('EX_db_press', 110, 5, 0, '2026-12-25', true)");
+  const pv = h.run("api_maxLoadUndo('EX_db_press', '', false)");
+  assert.strictEqual(pv.ok, true, JSON.stringify(pv));
+  assert.deepStrictEqual([pv.data.date, pv.data.factor, pv.data.saved, pv.data.changeId], ['2026-12-25', 1.1, false, 'CHG_ls_maxload_EX_db_press_2026-12-25']);
+  assert.strictEqual(h.rows('ChangeLog').length, 1, 'preview writes nothing');
+  assert.strictEqual(h.run("api_maxLoadUndo('EX_db_press', 'CHG_ls_nope', true)").err.code, 'NOT_FOUND');
+  const ok = h.run("api_maxLoadUndo('EX_db_press', '" + pv.data.changeId + "', true)");
+  assert.strictEqual(ok.ok, true, JSON.stringify(ok)); assert.strictEqual(ok.data.saved, true);
+  const ch = h.rows('ChangeLog');
+  assert.strictEqual(ch.length, 2);
+  assert.strictEqual(JSON.parse(ch[1].After_Json).kind, 'load_scale_undo');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(h.run('ApiScale_load_(Api_ss_())'))), []);
+  const again = h.run("api_maxLoadUndo('EX_db_press', '" + pv.data.changeId + "', true)");
+  assert.strictEqual(again.ok, true); assert.strictEqual(again.data.saved, false); assert.strictEqual(again.data.already, true);
+  assert.strictEqual(h.rows('ChangeLog').length, 2, 'no second cancel row');
+  assert.ok(h.state.bumps >= 2, 'data version bumped');
+});
+test('C4 undo then re-measure on the same day: allowed (fresh opId -r2), the new scale is the active one', () => {
+  const h = harness(undefined, undefined, { sets: [press('2026-12-10', '100')] });
+  h.run("api_maxLoad('EX_db_press', 110, 5, 0, '2026-12-25', true)");
+  h.run("api_maxLoadUndo('EX_db_press', 'CHG_ls_maxload_EX_db_press_2026-12-25', true)");
+  const r = h.run("api_maxLoad('EX_db_press', 105, 5, 0, '2026-12-25', true)");
+  assert.strictEqual(r.ok, true, JSON.stringify(r)); assert.strictEqual(r.data.factor, 1.05);
+  const scales = JSON.parse(JSON.stringify(h.run('ApiScale_load_(Api_ss_())')));
+  assert.deepStrictEqual(scales, [{ exerciseId: 'EX_db_press', date: '2026-12-25', factor: 1.05 }]);
+  assert.ok(h.rows('ChangeLog').some((/** @type {any} */ c) => c.Change_ID === 'CHG_ls_maxload_EX_db_press_2026-12-25-r2'));
+  assert.strictEqual(h.run("api_maxLoad('EX_db_press', 105, 5, 0, '2026-12-25', true)").err.code, 'DUPLICATE');
+});
+test('C4-2 ApiScale_applyLoose_: string weights and Date cells are scaled and written back in the original type; other exercises, later days and unparseable dates stay', () => {
+  const h = harness(undefined, [scaleRow('EX_db_press', '2026-12-25', 1.1)]);
+  const rows = [
+    { Set_ID: 'a', Date: '2026-12-10', Exercise_ID: 'EX_db_press', Weight_Kg: '100', Weight_Raw: '100' },
+    { Set_ID: 'b', Date: new Date('2026-12-11T00:00:00Z'), Exercise_ID: 'EX_db_press', Weight_Kg: 50 },
+    { Set_ID: 'c', Date: '2026-12-26', Exercise_ID: 'EX_db_press', Weight_Kg: '120' },
+    { Set_ID: 'd', Date: '2026-12-10', Exercise_ID: 'EX_other', Weight_Kg: '100' },
+    { Set_ID: 'e', Date: 'garbage', Exercise_ID: 'EX_db_press', Weight_Kg: '100' },
+    { Set_ID: 'f', Date: '2026-12-10', Exercise_ID: 'EX_db_press', Weight_Kg: '' },
+  ];
+  const out = JSON.parse(JSON.stringify(h.run('ApiScale_applyLoose_(Api_ss_(), ' + JSON.stringify(rows.map((r) => (r.Date instanceof Date ? Object.assign({}, r, { Date: '__D__' }) : r))).replace('"__D__"', 'new Date("2026-12-11T00:00:00Z")') + ')')));
+  assert.deepStrictEqual(out.map((/** @type {any} */ r) => r.Weight_Kg), ['110', 55, '120', '100', '100', '']);
+  assert.strictEqual(out[0].Weight_Raw, '110');
+  const none = harness();
+  assert.strictEqual(none.run('ApiScale_applyLoose_(Api_ss_(), [{ Date: "2026-12-10", Exercise_ID: "EX_db_press", Weight_Kg: "100" }])')[0].Weight_Kg, '100', 'no scales: untouched');
+});
+test('C4 undo: a pinned older scale cannot be cancelled once a newer scale exists (STALE, nothing written)', () => {
+  const h = harness(undefined, [scaleRow('EX_db_press', '2026-12-20', 1.1), scaleRow('EX_db_press', '2026-12-25', 1.05)], { sets: [press('2026-12-10', '100')] });
+  const old = h.run("api_maxLoadUndo('EX_db_press', 'CHG_ls_maxload_EX_db_press_2026-12-20', true)");
+  assert.strictEqual(old.ok, false, JSON.stringify(old)); assert.strictEqual(old.err.code, 'STALE');
+  assert.strictEqual(h.rows('ChangeLog').length, 2, 'nothing written');
+  const newest = h.run("api_maxLoadUndo('EX_db_press', 'CHG_ls_maxload_EX_db_press_2026-12-25', true)");
+  assert.strictEqual(newest.ok, true, JSON.stringify(newest));
+});
+test('C4 undo: busy lock is retryable, bad exercise id refused, nothing written', () => {
+  const h = harness(undefined, [scaleRow('EX_db_press', '2026-12-25', 1.1)], { sets: [press('2026-12-10', '100')] });
+  h.state.busy = true;
+  assert.strictEqual(h.run("api_maxLoadUndo('EX_db_press', 'CHG_ls_maxload_EX_db_press_2026-12-25', true)").err.code, 'LOCK_BUSY');
+  assert.strictEqual(h.run("api_maxLoadUndo('', '', false)").err.code, 'VALIDATION');
+  assert.strictEqual(h.rows('ChangeLog').length, 1);
+});
 test('P8 ApiScale_load_ never throws: no ChangeLog tab -> no scales', () => {
   const h = harness();
   assert.deepStrictEqual(JSON.parse(JSON.stringify(h.run("ApiScale_load_({ getSheetByName: function () { return null; } })"))), []);

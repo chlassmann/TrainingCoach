@@ -133,7 +133,7 @@ function ApiProp_decideLocked_(ss, proposalId, decision, baseRev) {
     ApiProp_upsertMany_(ss, res.writes, API_PROP_WINDOW_ROWS); // upserts by key: re-writing the same after-state is idempotent
     ApiJobs_writeRow_(ss, 'Proposals', 'Proposal_ID', res.next, API_JOBS_PROPOSAL_WINDOW_ROWS); // LAST: a crash before this line leaves the proposal pending and the repeat is idempotent
     if (decision === 'accept' && !learningProposal && ['review_finding', 'principle_param', 'principle_logic', 'preference', 'horizon'].indexOf(String(row.Kind)) >= 0) {
-      followUp = { opId: 'learning-proposal-' + proposalId + '-' + res.next.Rev, params: { proposalId: proposalId } };
+      followUp = { opId: LearningCore.learningReviewOpId(proposalId, res.next.Rev), params: { proposalId: proposalId } };
     }
     return { data: { status: res.next.Status, rev: res.next.Rev, changes: res.changes.length }, bump: res.bumpVersion };
   })();
@@ -151,10 +151,10 @@ function ApiProp_afterDecide_(out) {
   }
 }
 
-/** FN-13: decision accept|decline|defer; baseRev = the Rev the client saw in api_listProposals (stale -> STALE_REV, nothing written). opId = client idempotency key (8-64 chars), logged only. */
+/** FN-13: decision accept|decline|defer; baseRev = the Rev the client saw in api_listProposals (stale -> STALE_REV, nothing written). opId = client idempotency key (ApiCore.idOk: 1-64 chars, no leading '-'), logged only. */
 function api_decideProposal(opId, proposalId, decision, baseRev) {
   return Api_guardCall_(function () {
-    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    if (!ApiCore.idOk(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(String(proposalId || ''))) return { err: { code: 'VALIDATION', msg: 'Vorschlags-ID ungültig.' } };
     if (['accept', 'decline', 'defer'].indexOf(String(decision)) < 0) return { err: { code: 'VALIDATION', msg: 'Entscheidung ungültig.' } };
     var r = ApiProp_decide_(String(proposalId), String(decision), baseRev);
@@ -190,7 +190,7 @@ function api_exerciseOptions() {
  */
 function api_createExercise(opId, name, muscle, aliasFor, muscleRoles, aliasName) {
   return Api_guardCall_(function () {
-    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    if (!ApiCore.idOk(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     var nm = ApiCore.safeText(String(name || '').trim(), 64);
     if (!nm) return { err: { code: 'VALIDATION', msg: 'Name der Übung fehlt.' } };
     var ss = Api_ss_();
@@ -269,7 +269,7 @@ function api_createExercise(opId, name, muscle, aliasFor, muscleRoles, aliasName
  */
 function api_assignExercise(opId, exerciseId, candidateId) {
   return Api_guardCall_(function () {
-    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    if (!ApiCore.idOk(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(String(exerciseId || ''))) return { err: { code: 'VALIDATION', msg: 'Übungs-ID ungültig.' } }; // P21: kein führendes Formelzeichen; plan-seitige IDs dürfen Umlaute tragen (EX_...körper)
     if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(String(candidateId || ''))) return { err: { code: 'VALIDATION', msg: 'Kandidaten-ID ungültig.' } };
     var ss = Api_ss_();
@@ -339,7 +339,7 @@ function ApiProp_aliasRow_(aliases, aliasNorm, candidateId, nowIso) {
  */
 function api_aliasExercise(opId, typedName, candidateId) {
   return Api_guardCall_(function () {
-    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    if (!ApiCore.idOk(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     var tn = ApiProp_typedName_(typedName);
     if (tn.err) return { err: tn.err };
     var norm = String(tn.norm);

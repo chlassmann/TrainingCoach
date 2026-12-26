@@ -138,14 +138,14 @@ function ApiNl_store_(ss, opId, sessionId, userText, assistantText, resultData, 
 }
 
 /**
- * FN (E-2.2): one natural-language input. opId 8-64 chars (idempotency key), text max 500 chars, context {sessionId?, exerciseId?, gymId?, date}.
+ * FN (E-2.2): one natural-language input. opId (ApiCore.idOk: 1-64 chars, no leading -) (idempotency key), text max 500 chars, context {sessionId?, exerciseId?, gymId?, date}.
  * Safety-first: pain keyword -> safety answer without LLM. Otherwise one AG-10 call (sync, 6 s) -> NlCore classification -> German diff +
  * pending Proposal (Kind per D147) + ChatLog. Result {class, diff, proposalId, question?}; a replay adds duplicate:true.
  * @param {string} opId @param {string} text @param {any} context
  */
 function api_nlInput(opId, text, context) {
   return Api_guardCall_(function () {
-    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    if (!ApiCore.idOk(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     opId = String(opId);
     var cc = ApiNl_context_(context);
     if (!cc.ok) return { err: { code: 'VALIDATION', msg: cc.msg } };

@@ -45,8 +45,8 @@ var JobsCore = (function () {
       var id = String(row.Op_ID || '');
       if (id) value.ops[id] = { job: assessJobSummary(row), seen: true };
     });
-    var fullId = 'OP_' + opId;
-    var existing = rows.filter(function (row) { return String(row.Op_ID) === fullId; })[0];
+    var fullId = ensureOpPrefix(opId);
+    var existing = rows.filter(function (row) { return opIdIs(row.Op_ID, opId); })[0];
     /** @type {any} */
     var out;
     if (existing) out = { job: existing, created: false, append: false, value: value };
@@ -71,7 +71,7 @@ var JobsCore = (function () {
   /** @param {any} value @param {string} opId @param {any} job @returns {any} */
   function sessionAssessSeen(value, opId, job) {
     var next = JSON.parse(JSON.stringify(value || { count: 0, ops: {} }));
-    next.ops['OP_' + opId] = { job: assessJobSummary(job), seen: true };
+    next.ops[ensureOpPrefix(opId)] = { job: assessJobSummary(job), seen: true };
     return next;
   }
 
@@ -83,13 +83,13 @@ var JobsCore = (function () {
   function enqueue(jobs, a) {
     if (TYPES.indexOf(a.type) < 0) return { error: 'Unbekannter Job-Typ: ' + a.type };
     if (!a.opId) return { error: 'Op_ID required' };
-    for (var i = 0; i < jobs.length; i++) if (String(jobs[i].Op_ID) === 'OP_' + a.opId) return { job: jobs[i], created: false };
+    for (var i = 0; i < jobs.length; i++) if (opIdIs(jobs[i].Op_ID, a.opId)) return { job: jobs[i], created: false };
     if (a.type === 'session_assess') {
       var sessionId = String(a.params && a.params.sessionId || '');
       var reservation = a.assessReservation;
       if (!reservation || reservation.opId !== a.opId || reservation.sessionId !== sessionId || !Number.isInteger(reservation.count) || reservation.count < 1 || reservation.count > MAX_SESSION_ASSESS) return { error: 'AG-12-Reservierung fehlt oder ist ungültig.' };
     }
-    var job = { Job_ID: 'JOB_' + a.jobId, Type: a.type, Status: 'queued', Params_Json: JSON.stringify(a.params || {}), Result_Ref: '', Attempts: 0, Max_Attempts: a.maxAttempts || MAX_ATTEMPTS, Created_At: a.nowIso, Started_At: '', Finished_At: '', Lease_Until: '', Error: '', Op_ID: 'OP_' + a.opId, Rev: 1 };
+    var job = { Job_ID: 'JOB_' + a.jobId, Type: a.type, Status: 'queued', Params_Json: JSON.stringify(a.params || {}), Result_Ref: '', Attempts: 0, Max_Attempts: a.maxAttempts || MAX_ATTEMPTS, Created_At: a.nowIso, Started_At: '', Finished_At: '', Lease_Until: '', Error: '', Op_ID: ensureOpPrefix(a.opId), Rev: 1 };
     return { job: job, created: true };
   }
 
@@ -153,7 +153,11 @@ var JobsCore = (function () {
     var weekStart = new Date(d.getTime() - back * 86400000).toISOString().slice(0, 10);
     return { type: 'horizon_update', params: { date: String(todayIso) }, opId: 'weekplan_' + weekStart, weekStart: weekStart };
   }
-  return { weekPlanJob: weekPlanJob, holdsLease: holdsLease, TYPES: TYPES, LEASE_MS: LEASE_MS, MAX_SESSION_ASSESS: MAX_SESSION_ASSESS,
+  /** Op_IDs of jobs carry one OP_ prefix; callers may pass it with or without (never OP_OP_). @param {any} id @returns {string} */
+  function ensureOpPrefix(id) { var s = String(id); return s.indexOf('OP_') === 0 ? s : 'OP_' + s; }
+  /** True when a stored Op_ID belongs to id: the single-prefix form or the legacy double-prefix row (OP_OP_x) written before ensureOpPrefix. @param {any} stored @param {any} id @returns {boolean} */
+  function opIdIs(stored, id) { var s = String(stored); return s === ensureOpPrefix(id) || s === 'OP_' + String(id); }
+  return { opIdIs: opIdIs, ensureOpPrefix: ensureOpPrefix, weekPlanJob: weekPlanJob, holdsLease: holdsLease, TYPES: TYPES, LEASE_MS: LEASE_MS, MAX_SESSION_ASSESS: MAX_SESSION_ASSESS,
     sessionAssessKey: sessionAssessKey, reserveSessionAssess: reserveSessionAssess, sessionAssessSeen: sessionAssessSeen,
     enqueue: enqueue, claim: claim, complete: complete, fail: fail, defer: defer };
 })();

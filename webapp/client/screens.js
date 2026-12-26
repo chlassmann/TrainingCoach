@@ -620,7 +620,7 @@ var TcScreens = (function () {
       if (st.assignBusy) return;
       if (!candidateId) { st.decideLast = 'Bitte zuerst eine Übung aus dem Katalog wählen.'; render(); return; }
       st.assignBusy = exerciseId; st.decideLast = ''; render();
-      var opId = 'OP_asg-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the exercise id (server accepts 8-64 chars)
+      var opId = 'OP_asg-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the exercise id (server: ApiCore.idOk, 1-64 chars)
       ctx.call('api_assignExercise', opId, exerciseId, candidateId).then(function (/** @type {any} */ env) {
         st.decideLast = env && env.ok ? 'Übung zugeordnet: ' + exerciseId + ' → ' + candidateId + '.' : (env && env.err && env.err.msg) || 'Zuordnung fehlgeschlagen.';
         return loadInbox();
@@ -632,7 +632,7 @@ var TcScreens = (function () {
       if (!String(name || '').trim()) { st.decideLast = 'Bitte zuerst einen Namen für die neue Übung eingeben.'; render(); return; }
       if (!muscle) { st.decideLast = 'Bitte eine Muskelgruppe wählen.'; render(); return; }
       st.assignBusy = aliasFor; st.decideLast = ''; render();
-      var opId = 'OP_new-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the exercise id (server accepts 8-64 chars)
+      var opId = 'OP_new-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the exercise id (server: ApiCore.idOk, 1-64 chars)
       ctx.call('api_createExercise', opId, String(name).trim(), muscle, aliasFor).then(function (/** @type {any} */ env) {
         st.decideLast = env && env.ok ? 'Neue Übung angelegt und zugeordnet: ' + String(name).trim() + ' → ' + aliasFor + '.' : (env && env.err && env.err.msg) || 'Anlegen fehlgeschlagen.';
         return loadInbox();

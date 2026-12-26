@@ -98,6 +98,25 @@ test('debug hook: every raw response arrives before parsing, including retries a
   assert.strictEqual(LlmCore.call(broken.deps, broken.cfg, REQ).result.content, 'trotzdem');
 });
 
+test('debug hook: onSchemaFail reports validator paths (no values) for each invalid answer, repair flag set on the retry; hook errors are swallowed', () => {
+  const h = harness([ok('{"text":5,"KEYSENTINEL-7":"VALSENTINEL-9"}'), ok('not json'), ok('{"text":"fertig"}')]);
+  /** @type {any[]} */
+  const events = [];
+  h.deps.onSchemaFail = (/** @type {any} */ e) => events.push(e);
+  const r = LlmCore.call(h.deps, h.cfg, Object.assign({}, REQ, { schema: SCHEMA, maxTotalMs: 60000 }));
+  assert.strictEqual(r.result.ok, true);
+  assert.strictEqual(events.length, 2);
+  assert.deepStrictEqual(events.map((/** @type {any} */ e) => [e.repair, e.fallback]), [[false, false], [true, false]]);
+  assert.ok(events[0].errors.length >= 1 && events[0].errorCount === events[0].errors.length);
+  assert.deepStrictEqual(events[1].errors, ['invalid JSON']);
+  assert.ok(events.every((/** @type {any} */ e) => e.task === 'AG-01' && e.jobId === 'J1' && e.chars > 0));
+  assert.deepStrictEqual(events[0].errors, ['$.text: type integer, expected string', '$.<extra key>: not allowed'], 'exact masked error list');
+  assert.ok(!/SENTINEL/.test(JSON.stringify(events)), 'neither response values nor model-chosen keys reach the hook');
+  const b = harness([ok('kaputt'), ok('kaputt'), ok('{"text":"ok"}')]);
+  b.deps.onSchemaFail = () => { throw new Error('logging failed'); };
+  assert.strictEqual(LlmCore.call(b.deps, b.cfg, Object.assign({}, REQ, { schema: SCHEMA, maxTotalMs: 60000 })).result.ok, true);
+});
+
 test('review: schema validator enforces minimum/maximum/minItems/maxItems/const/anyOf and rejects unsupported keywords', () => {
   const v = (/** @type {any} */ sc, /** @type {any} */ val) => LlmCore.validate(sc, val);
   assert.ok(v({ type: 'number', minimum: 1 }, 0).length);

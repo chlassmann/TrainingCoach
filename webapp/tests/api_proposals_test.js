@@ -57,7 +57,7 @@ function harness(proposals, prefs, horizon) {
     console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, ApiCore, ProposalCore, SCHEMA_V: 1, BUILD_ID: 'b',
     Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }) },
     Utilities: { formatDate: (/** @type {any} */ d, /** @type {string} */ _tz, /** @type {string} */ _f) => new Date(d.getTime ? d.getTime() : d).toISOString().slice(0, 10) },
-    ScreensCore, volumeWeek, weekOf, buildVolumeInput,
+    ScreensCore, JobsCore: require("../server/jobs_core.js"), LearningCore: require("../server/learning_core.js"), volumeWeek, weekOf, buildVolumeInput,
     PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'OWNER_EMAIL' ? 'me@x' : null) }) },
     CacheService: { getScriptCache: () => ({ get: () => null, put: () => { state.bumps++; } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => { if (state.busy) return false; state.locks++; return true; }, releaseLock() {} }) },
@@ -415,6 +415,34 @@ test('api_weekVolume: empty MuscleGroups sheet -> CONFIG_MISSING; filled sheet -
   const filled = callWeek();
   assert.strictEqual(filled.ok, true, JSON.stringify(filled));
   assert.deepStrictEqual(filled.data.groups.map((/** @type {any} */ g) => [g.group, g.name]), [['Chest', 'Brust'], ['Back', 'Rücken']]);
+});
+
+test('api_decideProposal opId uses the shared idOk: 1-64 chars, no leading "-" (was {8,64} and allowed "-")', () => {
+  const h = harness([prop('PR_ID1', PREF_PAYLOAD)]);
+  const callOp = (/** @type {string} */ op) => /** @type {any} */ (vm.runInContext('api_decideProposal(' + JSON.stringify(op) + ',"PR_ID1","defer",1)', h.c));
+  const code = (/** @type {string} */ op) => { const e = callOp(op); return e.err ? e.err.code : 'ok'; };
+  assert.strictEqual(code('-abcdefgh'), 'VALIDATION', 'leading dash refused');
+  assert.strictEqual(code('a'.repeat(65)), 'VALIDATION', '65 chars refused');
+  assert.notStrictEqual(code('a'.repeat(64)), 'VALIDATION', '64 chars accepted');
+  assert.notStrictEqual(code('a'), 'VALIDATION', '1 char accepted');
+});
+
+test('api_createExercise / api_assignExercise / api_aliasExercise opId use the shared idOk (one rule per ID): 1-64 chars, no leading "-"', () => {
+  const h = harness([]);
+  const bad = 'opId fehlt oder ist ungültig.';
+  /** @type {Array<[string, string]>} */
+  const calls = [
+    ['api_createExercise', ',"Kabel-Seitheben stehend","Back"'],
+    ['api_assignExercise', ',"EX_plan_side_id","EX_cat"'],
+    ['api_aliasExercise', ',"LifeFitness Pulldown","EX_lat_pulldown"']
+  ];
+  calls.forEach(([fn, rest]) => {
+    const msg = (/** @type {string} */ op) => { const e = /** @type {any} */ (vm.runInContext(fn + '(' + JSON.stringify(op) + rest + ')', h.c)); return e.err ? e.err.msg : ''; };
+    assert.strictEqual(msg('-abcdefgh'), bad, fn + ': leading dash refused');
+    assert.strictEqual(msg('a'.repeat(65)), bad, fn + ': 65 chars refused');
+    assert.notStrictEqual(msg('a'.repeat(64)), bad, fn + ': 64 chars accepted');
+    assert.notStrictEqual(msg('a'), bad, fn + ': 1 char accepted');
+  });
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

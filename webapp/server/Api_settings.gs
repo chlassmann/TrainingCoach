@@ -52,13 +52,13 @@ function api_getSettings() {
 }
 
 /**
- * FN: one Config key per call (E-8 Trigger card). opId = client idempotency key (8-64 chars, Change_ID derives from it: CHG_<opId>).
+ * FN: one Config key per call (E-8 Trigger card). opId = client idempotency key (ApiCore.idOk: 1-64 chars, no leading -, Change_ID derives from it: CHG_<opId>).
  * baseRev = the Rev the client saw in api_getSettings (0 for a missing key); stale -> STALE_REV, nothing written.
  * @param {string} opId @param {string} key @param {any} value @param {any} baseRev
  */
 function api_saveConfig(opId, key, value, baseRev) {
   return Api_guardCall_(function () {
-    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    if (!ApiCore.idOk(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     key = String(key || '');
     if (!SettingsCore.TRIGGER_KEYS[key]) return { err: { code: 'VALIDATION', msg: 'Unbekannter Schlüssel.' } };
     var lock = LockService.getScriptLock();

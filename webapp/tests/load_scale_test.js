@@ -106,6 +106,45 @@ test('changeRow + scalesFromChangeLog round trip; foreign and broken rows ignore
   assert.deepStrictEqual(scales, [{ exerciseId: 'EX_a', date: '2026-12-25', factor: 1.1 }]);
 });
 
+test('C4 undo: a cancelling row drops exactly that scale; the other scales stay; undoRow is deterministic per cancelled scale', () => {
+  const pv = { ok: /** @type {true} */ (true), oldE1rm: 100, newE1rm: 110, factor: 1.1 };
+  const a = LoadScaleCore.changeRow(pv, { exerciseId: 'EX_a', weightKg: 110, reps: 5, rir: 0, today: '2026-12-10', nowIso: 'n', opId: 'maxload_EX_a_2026-12-10' });
+  const b = LoadScaleCore.changeRow(pv, { exerciseId: 'EX_a', weightKg: 110, reps: 5, rir: 0, today: '2026-12-20', nowIso: 'n', opId: 'maxload_EX_a_2026-12-20' });
+  const all = LoadScaleCore.allScales([a, b]);
+  assert.deepStrictEqual(all.map((x) => x.date), ['2026-12-10', '2026-12-20']);
+  const u = LoadScaleCore.undoRow(all[1], { nowIso: '2026-12-21T08:00:00Z' });
+  assert.deepStrictEqual([u.Entity, u.Entity_ID, u.Action, u.Source], ['exercise', 'EX_a', 'update', 'user']);
+  assert.strictEqual(JSON.parse(u.After_Json).kind, 'load_scale_undo');
+  assert.strictEqual(JSON.parse(u.After_Json).cancels, b.Change_ID);
+  assert.strictEqual(u.Change_ID, LoadScaleCore.undoRow(all[1], { nowIso: 'later' }).Change_ID, 'same id on replay');
+  const left = LoadScaleCore.scalesFromChangeLog([a, b, u]);
+  assert.deepStrictEqual(left.map((x) => x.date), ['2026-12-10']);
+  assert.deepStrictEqual(applyLoadScale([row({ Set_ID: 'A', Date: '2026-12-01', Exercise_ID: 'EX_a', Weight_Kg: 100 })], left)[0].Weight_Kg, 110, 'only the remaining scale applies');
+  assert.deepStrictEqual(LoadScaleCore.scalesFromChangeLog([u, a, b]).map((x) => x.date), ['2026-12-10'], 'row order does not matter');
+});
+test('C4 resolveOpId: active scale of the day = duplicate; after an undo the same day gets a fresh opId (-r2, -r3); other day untouched', () => {
+  const pv = { ok: /** @type {true} */ (true), oldE1rm: 100, newE1rm: 110, factor: 1.1 };
+  const mk = (/** @type {string} */ opId) => LoadScaleCore.changeRow(pv, { exerciseId: 'EX_a', weightKg: 110, reps: 5, rir: 0, today: '2026-12-10', nowIso: 'n', opId });
+  assert.deepStrictEqual(LoadScaleCore.resolveOpId([], 'EX_a', '2026-12-10'), { duplicate: false, opId: 'maxload_EX_a_2026-12-10' });
+  const a = mk('maxload_EX_a_2026-12-10');
+  assert.strictEqual(LoadScaleCore.resolveOpId([a], 'EX_a', '2026-12-10').duplicate, true);
+  const ua = LoadScaleCore.undoRow(/** @type {any} */ (LoadScaleCore.latestActive([a], 'EX_a')), { nowIso: 'n' });
+  assert.deepStrictEqual(LoadScaleCore.resolveOpId([a, ua], 'EX_a', '2026-12-10'), { duplicate: false, opId: 'maxload_EX_a_2026-12-10-r2' });
+  const b = mk('maxload_EX_a_2026-12-10-r2');
+  assert.strictEqual(LoadScaleCore.resolveOpId([a, ua, b], 'EX_a', '2026-12-10').duplicate, true);
+  const ub = LoadScaleCore.undoRow(/** @type {any} */ (LoadScaleCore.latestActive([a, ua, b], 'EX_a')), { nowIso: 'n' });
+  assert.strictEqual(LoadScaleCore.resolveOpId([a, ua, b, ub], 'EX_a', '2026-12-10').opId, 'maxload_EX_a_2026-12-10-r3');
+  assert.strictEqual(LoadScaleCore.resolveOpId([a], 'EX_b', '2026-12-10').duplicate, false);
+});
+test('C4 latestActive: newest active scale of an exercise (by date, then row order); none when all cancelled', () => {
+  const pv = { ok: /** @type {true} */ (true), oldE1rm: 100, newE1rm: 110, factor: 1.1 };
+  const mk = (/** @type {string} */ ex, /** @type {string} */ d) => LoadScaleCore.changeRow(pv, { exerciseId: ex, weightKg: 110, reps: 5, rir: 0, today: d, nowIso: 'n', opId: 'maxload_' + ex + '_' + d });
+  const rows = [mk('EX_a', '2026-12-10'), mk('EX_a', '2026-12-20'), mk('EX_b', '2026-12-22')];
+  assert.strictEqual(/** @type {any} */ (LoadScaleCore.latestActive(rows, 'EX_a')).date, '2026-12-20');
+  const u = LoadScaleCore.undoRow(/** @type {any} */ (LoadScaleCore.latestActive(rows, 'EX_a')), { nowIso: 'n' });
+  assert.strictEqual(/** @type {any} */ (LoadScaleCore.latestActive(rows.concat([u]), 'EX_a')).date, '2026-12-10');
+  assert.strictEqual(LoadScaleCore.latestActive(rows, 'EX_none'), null);
+});
 test('every Sets read site that feeds lastLoad / e1RM applies the scale (guard against a missed site)', () => {
   const dir = path.join(__dirname, '..', 'server');
   for (const f of ['Api.gs', 'Api_devices.gs', 'Api_jobs.gs', 'Api_history.gs']) {
@@ -115,6 +154,19 @@ test('every Sets read site that feeds lastLoad / e1RM applies the scale (guard a
   // the weekly review (per-week e1RM / top-weight tables, deload signals) reads Sets too
   const jobs = fs.readFileSync(path.join(dir, 'Api_jobs.gs'), 'utf8');
   assert.ok(/sets: ApiScale_apply_\(ss, /.test(jobs), 'ApiJobs_loadWeeklyInput_ must scale its Sets');
+  // C4-2: the plan-review input (LLM) and the learning tables carry weights too: loose helper (string cells, Date cells)
+  const plan = fs.readFileSync(path.join(dir, 'Api_plan.gs'), 'utf8');
+  assert.ok(/sets: ApiScale_applyLoose_\(ss, /.test(plan), 'ApiPlan_buildInput_ reviewRows.sets must be scaled');
+  // a trailing // comment on the reviewRows line once swallowed readinessRows (code review): both keys must live in code, not in a comment
+  const rr = plan.split(/\r?\n/).filter((l) => /sets: ApiScale_applyLoose_\(ss, /.test(l))[0] || '';
+  assert.ok(/readinessRows: dateRows\(/.test(rr) && !/\/\/.*readinessRows/.test(rr), 'reviewRows.readinessRows must not be commented out: ' + rr);
+  const learning = fs.readFileSync(path.join(dir, 'Api_learning.gs'), 'utf8');
+  assert.ok(/ApiScale_applyLoose_\(ss, tables\.Sets/.test(learning), 'ApiLearning_readTables_ must scale tables.Sets');
+});
+test('C4-2 NL input and post_review stay raw by design: NL sends no history; post_review sees the session\'s own performance', () => {
+  const dir = path.join(__dirname, '..', 'server');
+  const nl = fs.readFileSync(path.join(dir, 'Api_nl.gs'), 'utf8');
+  assert.ok(!/\bSets\b/.test(nl.replace(/\/\/.*$/gm, '')), 'Api_nl.gs reads no Sets: if it ever does, route it through ApiScale_apply_ and extend this guard');
 });
 
 if (failed) { console.log(failed + ' FAIL'); process.exit(1); }

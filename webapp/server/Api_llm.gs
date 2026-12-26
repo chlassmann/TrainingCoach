@@ -64,6 +64,15 @@ function ApiLlm_writeDebug_(evt) {
   Api_log_(status >= 400 || status === 0 ? 'WARN' : 'INFO', 'llm_debug', summary, metadata);
 }
 
+/** llm_debug only: why a 200 answer failed the schema check (validator paths, never values). One WARN per failed answer. */
+function ApiLlm_logSchemaFail_(evt) {
+  var errs = (evt.errors || []).map(function (e) { return String(e).slice(0, 120); });
+  Api_log_('WARN', 'llm_schema_fail', 'LLM ' + evt.task + ' · ' + evt.alias + ' · Schema ungültig (' + evt.errorCount + '): ' + errs.join(' | ').slice(0, 600), {
+    task: String(evt.task || ''), jobId: String(evt.jobId || ''), opId: String(evt.opId || ''), promptId: String(evt.promptId || ''), alias: String(evt.alias || ''),
+    attempt: Number(evt.attempt) || 1, fallback: !!evt.fallback, repair: !!evt.repair, chars: Number(evt.chars) || 0, errorCount: Number(evt.errorCount) || 0
+  });
+}
+
 function api_llmDebug() {
   return Api_guardCall_(function () {
     var ss = Api_ss_();
@@ -133,7 +142,7 @@ function ApiLlm_run_(cfg, routing, spend, req, fetchFn) {
   var gemKey = String(props.getProperty('GEMINI_KEY') || '').trim();
   if (gemKey) providers.gemini = { baseUrl: ApiLlm_geminiBase_(props, cfg.geminiBaseUrl), key: gemKey }; /* P3-2: property > Config gemini_base_url */
   var deps = { fetch: fetchFn || ApiLlm_fetch_, now: function () { return Date.now(); }, sleep: function (ms) { Utilities.sleep(ms); }, random: Math.random };
-  if (cfg.debug) deps.onResponse = ApiLlm_writeDebug_;
+  if (cfg.debug) { deps.onResponse = ApiLlm_writeDebug_; deps.onSchemaFail = ApiLlm_logSchemaFail_; }
   return LlmCore.call(
     deps,
     { baseUrl: props.getProperty('LITELLM_BASE_URL'), key: props.getProperty('LITELLM_KEY'), providers: providers, usdEur: cfg.usdEur, timeoutDefaultS: cfg.timeoutDefaultS, routing: routing, budgetEur: cfg.budgetEur, spendEur: spend, warnPct: cfg.warnPct, syncTotalMs: cfg.syncTotalMs, jobTotalMs: cfg.jobTotalMs, maxTries: cfg.maxTries }, /* P1-2 wiring fix: the review caught timeoutDefaultS being dropped here; P3-2: budgets/tries from Config */
@@ -314,7 +323,7 @@ function llmBudgetLog() {
  */
 function api_loadCheckWhy(opId, payload) {
   return Api_guardCall_(function () {
-    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    if (!ApiCore.idOk(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     opId = String(opId);
     var ss = Api_ss_();
     var enabled = ApiJobs_configValue_(ss, 'loadcheck_llm');
