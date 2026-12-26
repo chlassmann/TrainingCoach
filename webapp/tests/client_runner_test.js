@@ -2318,5 +2318,12 @@ test('#124 coach verdict: raw exercise ids become names (plan name, else a reada
   assert.ok(!h.includes('EX_') && h.includes('Hip Thrust zu schwer') && h.includes('Wichtig · Hip Thrust senken') && !h.includes('sessions['), h);
 });
 
+test('D208 review: the logged Session_Type is the plan unit enum (plan.unitType), never "Other" for a display label like "Legs A" / "Ganzkörper Push"', () => {
+  for (const [label, unit] of [['Legs A', 'LegsA'], ['Ganzkörper Push', 'FBPush'], ['Full Body B', 'FullBody']]) {
+    const m = mkDeps(null); const st = L.buildState(Object.assign({}, PLAN, { sessionType: label, unitType: unit }), opts, m.deps);
+    assert.strictEqual(st.sessionType, unit, label);
+  }
+});
+
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');
 });

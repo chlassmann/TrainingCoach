@@ -9,7 +9,7 @@
 var ProposalCore = (function () {
   var KINDS = ['daily_plan', 'horizon', 'deload', 'principle_param', 'principle_text', 'principle_logic', 'exercise_alias', 'report', 'preference', 'session_edit', 'review_finding'];
   var STATUSES = ['pending', 'accepted', 'declined', 'deferred', 'accepted_needs_release'];
-  var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
+  var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'FBPush', 'FBPull', 'Lower', 'Gaps', 'Other'];
   var PREF_ENUMS = {
     Priority: ['hard', 'soft'],
     Scope_Type: ['global', 'exercise', 'superset', 'muscle', 'week_count', 'session_type'],

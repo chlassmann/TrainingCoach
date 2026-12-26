@@ -231,5 +231,10 @@ test('reviewNeed (D205): planned budget = raw outlook minutes (like the client s
   assert.strictEqual(PlanReviewCore.reviewNeed(quiet({ plannedBudgetMin: 90, budgetMin: 90 })).needed, false);
 });
 
+test('reviewNeed (D208 review): the auto-split type "FB Push A" equals the explicit unit "FBPush" / "fbpush" (no type_changed); a real switch still is one', () => {
+  for (const st of ['FBPush', 'fbpush', 'FB Push A']) assert.ok(!PlanReviewCore.reviewNeed(quiet({ plannedType: 'FB Push A', weekDay: { date: '2026-12-26', type: 'FB Push A' }, sessionType: st })).reasons.includes('type_changed'), st);
+  assert.ok(PlanReviewCore.reviewNeed(quiet({ plannedType: 'FB Push A', weekDay: { date: '2026-12-26', type: 'FB Push A' }, sessionType: 'Pull' })).reasons.includes('type_changed'));
+});
+
 if (failed) process.exitCode = 1;
 else console.log('plan_review_core_test: ok');

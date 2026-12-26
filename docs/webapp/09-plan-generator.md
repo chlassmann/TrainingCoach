@@ -37,6 +37,9 @@ The `HorizonTargets` tab (TAB-34) was removed by D206 (never filled in the live 
 - Warnings: `horizon_clamped`, `horizon_unfillable`, `no_horizon` (codes kept for the client).
 - Swap proposals, `dissolveInvalid`, calf/leg-press pairing, time fit and `validatePlan` are unchanged and run after the build.
 
+## Automatic split (D208)
+`Api_plan.gs` builds the week's training days (Cycle.split_json weekdays overlaid with OutlookDays) and, when Config `plan.split_by_days` exists, `PlanCore.assignSplit` gives them the sequence for their count (outlook override / logged session = fixed, keeps its type). Units: Pull, Push, Legs A (alias Legs), Upper, Full Body, FB Push, FB Pull, Lower, Gaps; a trailing A/B/C is a variant of the unit (different pool order and variety key). Config `plan.unit_groups` names each unit's muscle groups for template-free planning. Mapping and research: `docs/webapp/research/2026-12-split-auswahl.md`; decision D208.
+
 ## Week planning at week start (D179, supersedes D175/D176)
 
 The week is planned AS A WHOLE from the outlook, not re-derived before every session: `PlanCore.planWeek(input, params)` (pure, deterministic) takes `input.weekPlan` = the week's outlook plan (`[{date,type,gymId,minutes}]`, Cycle.split_json days overlaid with OutlookDays, built in `Api_plan.gs`) and `input.date` as the reference day (days before it are already logged). The week's open muscle gaps (`corridor.target.min` capped at the group's week cap, minus logged week volume) are distributed over the planned sessions whose unit template COVERS the group (direct muscles of the unit's template pool) - a session never receives a target for a group its unit does not cover, so units are never mixed inside one session (no Lower+Upper in one session, no extra sets stuffed into a single exercise to cover a group).

@@ -24,7 +24,7 @@ var TcPicker = (function () {
    * the catalogue is not loaded (offline first start) or lacks the map (old cached copy).
    * @type {{typeAliases:Record<string,string>}}
    */
-  var FALLBACK = Object.freeze({ typeAliases: Object.freeze({ lowera: 'legsa', lowerb: 'fullbody' }) });
+  var FALLBACK = Object.freeze({ typeAliases: Object.freeze({ lowera: 'legsa', lowerb: 'fullbody', legs: 'legsa' }) });
   /** @param {any} c catalogue or undefined (= the loaded one) @param {'typeAliases'|'weekdaySplit'} name @returns {Record<string,string>|undefined} */
   function mapOf(c, name) { var src = c === undefined ? cat : c; var m = src && src[name]; return m && typeof m === 'object' ? m : /** @type {any} */ (FALLBACK)[name]; }
   /** @param {any} s @param {any} c catalogue or undefined (= the loaded one) @returns {string} */
