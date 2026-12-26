@@ -105,7 +105,7 @@ var PromptCore = (function () {
         Output_Schema_Json: j(sc.SCHEMA), Note: '' },
       { Prompt_ID: 'ag10_nl', Version: 1, Task: 'AG-10', System_Text: NL_SYSTEM, User_Template: 'Nutzereingabe (JSON):\n{eingabe, kontext}',
         Output_Schema_Json: j(nlSchema()), Note: '' },
-      { Prompt_ID: 'ag11_post_review', Version: 1, Task: 'AG-11', System_Text: ac.PROMPT_SYSTEM_POST_REVIEW, User_Template: 'Fakten der Einheit (JSON):\n{compact code facts (ReviewFactsCore)}',
+      { Prompt_ID: 'ag11_post_review', Version: 2, Task: 'AG-11', System_Text: ac.PROMPT_SYSTEM_POST_REVIEW, User_Template: 'Fakten der Einheit (JSON):\n{compact code facts (ReviewFactsCore)}',
         Output_Schema_Json: j(ac.POST_REVIEW_SCHEMA), Note: '' },
       { Prompt_ID: 'ag12_session_assess', Version: 1, Task: 'AG-12', System_Text: ac.PROMPT_SYSTEM_ASSESS, User_Template: 'Aenderung (JSON):\n{sessionId, diff, weekNote}',
         Output_Schema_Json: j(ac.ASSESS_SCHEMA), Note: '' },

@@ -133,10 +133,10 @@ var ProposalCore = (function () {
 
   /** @param {any} sc @param {any} ctx @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}} */
   function applyLearningExperiment(sc, ctx, req, proposalId) {
+    var experiment = sc && sc.experiment;
+    if (experiment && String(experiment.ruleId || '') === 'CL-04') return err('VALIDATION', 'Die Lernregel CL-04 wurde entfernt (D206); bitte ablehnen.'); // before mode/safety: the retired rule answers the same in every mode
     if (String(ctx.learningMode || 'off') !== 'active') return err('LEARNING_MODE', 'Lern-Experimente sind derzeit nicht aktiv. Bitte zuerst in den Einstellungen den aktiven Modus wählen.');
     if (ctx.learningSafetyActive === false) return err('SAFETY_STOP', 'Das Lern-System ist wegen eines Safety-Ereignisses pausiert.');
-    var experiment = sc && sc.experiment;
-    if (experiment && String(experiment.ruleId || '') === 'CL-04') return err('VALIDATION', 'Die Lernregel CL-04 wurde entfernt (D206); bitte ablehnen.');
     if (!experiment || !experiment.candidateEnvelope || !experiment.candidateId || !experiment.baseline || !experiment.baseline.sourceRows) return err('VALIDATION', 'Learning-Experiment unvollständig.');
     /** @type {string} */ var candidateId;
     /* P1-6 review fix: the SAME truncation opts as learning_core.candidate() — a re-hash without them fails accept-time

@@ -25,7 +25,7 @@ test('rows(): the full registry — every billed prompt id/version with a non-em
   assert.deepStrictEqual(ids.sort(), [
     'ag02_daily@1', 'ag03_review@1', 'ag03_review@3', 'ag04_weekly@1',
     'ag05_screen@1', 'ag05_synth@1', 'ag09_screenshot@2', 'ag10_nl@1',
-    'ag11_post_review@1', 'ag12_session_assess@1', 'loadcheck_why@1'
+    'ag11_post_review@2', 'ag12_session_assess@1', 'loadcheck_why@1'
   ].sort(), 'ids/versions of every prompt the server can bill (LlmUsage cites these)');
   rows.forEach((r) => {
     assert.ok(/^(Du bist|Du liest)/.test(r.System_Text), r.Prompt_ID + ' system text starts like a role definition');
