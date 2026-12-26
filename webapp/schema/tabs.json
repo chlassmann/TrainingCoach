@@ -353,7 +353,12 @@
       "core_anti_lateral_flexion",
       "core_rotation",
       "core_anti_rotation",
-      "carry"
+      "carry",
+      "dip",
+      "rear_delt",
+      "upright_row",
+      "lat_isolation",
+      "back_extension"
      ]
     },
     {

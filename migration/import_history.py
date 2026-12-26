@@ -223,7 +223,7 @@ READINESS_RE = re.compile(r"^([ABC])([123])(!?)$")
 
 ASSISTED_RE = re.compile(r"\bdips?\b|assist", re.I)
 # D115 (replaces D112's Pull_Pattern/Overhead_Triceps): one Movement_Pattern per exercise, set from explicit ids (no keyword matching, pitfall "Maschine"/"chin");
-# a new exercise stays without a pattern until it is listed here. Ambiguous ones stay empty on purpose (face pulls, barbell curls). validatePlan only warns on vertical_pull / horizontal_pull / triceps_overhead, the rest are tags (test A6 in webapp/tests/server_plan_test.js).
+# a new exercise stays without a pattern until it is listed here. Ambiguous ones stay empty on purpose. validatePlan only warns on vertical_pull / horizontal_pull / triceps_overhead, the rest are tags (test A6 in webapp/tests/server_plan_test.js).
 MOVEMENT_PATTERN = {}
 for _id in (
     "EX_lat_pulldown",
@@ -317,7 +317,6 @@ for _id in (
     "EX_romanian_deadlift_lh",
     "EX_romanian_deadlift_einbeinig_leichte_kh",
     "EX_db_kb_romanian_deadlift_tempo_ab_satz_2",
-    "EX_hyperextension",
 ):
     MOVEMENT_PATTERN[_id] = "hinge"
 for _id in (
@@ -326,6 +325,74 @@ for _id in (
     "EX_glute_bridge_einbeinig_fu_erh_ht_kh",
 ):
     MOVEMENT_PATTERN[_id] = "hip_extension"
+
+
+# D116: tags for formerly untagged / `isolated` / `hip_thrust` exercises (hip_thrust merged into hip_extension). Only ids of this import; live-only catalogue rows are tagged in webapp/catalog_data.gs and the sheet (docs/webapp/sheet-prompts/gemini-movement-pattern-update-2026-12-26.md).
+for _id in (
+    "EX_hyperextension",
+):
+    MOVEMENT_PATTERN[_id] = "back_extension"
+for _id in (
+    "EX_barbell_curls",
+):
+    MOVEMENT_PATTERN[_id] = "biceps_curl"
+for _id in (
+    "EX_calf_raise_an_der_beinpresse",
+    "EX_calf_raise_einseitig_2_s_pause_unten_zusatzgewicht",
+    "EX_calf_raise_maschine",
+):
+    MOVEMENT_PATTERN[_id] = "calf"
+for _id in (
+    "EX_unilateral_seated_leg_raises",
+):
+    MOVEMENT_PATTERN[_id] = "core_flexion"
+for _id in (
+    "EX_one_handed_kettlebell_swings",
+):
+    MOVEMENT_PATTERN[_id] = "hinge"
+for _id in (
+    "EX_abductors_machine",
+):
+    MOVEMENT_PATTERN[_id] = "hip_abduction"
+for _id in (
+    "EX_adductors_machine",
+):
+    MOVEMENT_PATTERN[_id] = "hip_adduction"
+for _id in (
+    "EX_glute_builder",
+    "EX_kneeling_glute_isolator",
+):
+    MOVEMENT_PATTERN[_id] = "hip_extension"
+for _id in (
+    "EX_cable_chest_flies",
+    "EX_cable_fly_low_to_high",
+    "EX_pectoral_fly_maschine_life_fitness",
+):
+    MOVEMENT_PATTERN[_id] = "horizontal_adduction"
+for _id in (
+    "EX_beinstrecker",
+    "EX_leg_extension",
+):
+    MOVEMENT_PATTERN[_id] = "knee_extension"
+for _id in (
+    "EX_leg_curl",
+    "EX_leg_curl_liegend_ersatz_f_r_sitzend",
+    "EX_leg_curls",
+    "EX_nordic_curl_assistiert",
+    "EX_unilateral_seated_leg_curls",
+):
+    MOVEMENT_PATTERN[_id] = "knee_flexion"
+for _id in (
+    "EX_cable_lateral_raise",
+    "EX_cable_lateral_raises",
+    "EX_dumbbell_lateral_raise",
+    "EX_machine_lateral_raise",
+):
+    MOVEMENT_PATTERN[_id] = "lateral_raise"
+for _id in (
+    "EX_face_pulls",
+):
+    MOVEMENT_PATTERN[_id] = "rear_delt"
 
 ANCHOR_RE = re.compile(r"^(barbell bench press|barbell overhead press|barbell rows?|lat pulldown|"
                        r"weighted pull-ups.*|romanian deadlift \(lh\)|back squat)$", re.I)
