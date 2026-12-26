@@ -76,6 +76,7 @@ Purpose: durable user rules as rows (replaces `preferences.md`); read first by e
 | Source | enum(chat\|app\|migration\|proposal) | yes | `chat` | |
 | Active | bool | yes | TRUE | deactivate, never delete |
 | Supersedes | id | no | `PR_003` | |
+| Rev | int | yes | `1` | optimistic-lock counter (see the `Rev` convention in section 1); empty reads as 0. `api_listPreferences` returns it as `rev`; `pref_save` updates must send it as `baseRev` (`STALE_REV` on mismatch) |
 ### TAB-04 Gyms
 Kind S, key `Gym_ID`. Columns: `Gym_ID` id, req, `GYM_elz`; `Name` text, req, `Sportpark Elz` (equals legacy `Gym` text); `Equipment_Class` enum(full|basic|free_weight), req; `Has_Rack` bool; `Brands` json, manufacturers present at the gym (user-entered; empty = not yet known; item rows in TAB-33 refine it); `Quirks` text, `Leg Extension/Curl not in superset` (feeds pairing validator); `Known_Devices` json, cache from Sets for the new-device test; `Active` bool, req.
 ### TAB-05 Exercises
