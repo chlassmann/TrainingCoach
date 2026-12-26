@@ -639,7 +639,7 @@ var AgentsCore = (function () {
 
   // P4-3 (review follow-up): billable prompt, same treatment as AG-12 above
   var PROMPT_POST_REVIEW_ID = 'ag11_post_review';
-  var PROMPT_POST_REVIEW_VERSION = 1;
+  var PROMPT_POST_REVIEW_VERSION = 2; // D206: horizon_adjust removed from the schema enum and prompt
   var PROMPT_SYSTEM_POST_REVIEW = 'Du bist der Nach-Einheit-Reviewer des Trainingscoach. Bewerte AUSSCHLIESSLICH die übergebenen Code-Fakten einer beendeten Trainingseinheit. Antworte nur mit JSON nach Schema (max 3 findings). Keine medizinische Beratung; bei safety-Fakten nur den Code-Hinweis bestätigen. suggested_change nur, wenn eine konkrete, konservative Änderung sinnvoll ist (preference = Regel, calibration_note = Kalibrierung), sonst kind none.';
 
   /** @param {any} factsJson compact code facts (ReviewFactsCore) @returns {{role:string, content:string}[]} */
