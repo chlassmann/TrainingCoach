@@ -358,7 +358,9 @@
       "rear_delt",
       "upright_row",
       "lat_isolation",
-      "back_extension"
+      "back_extension",
+      "wrist_flexion",
+      "ankle_dorsiflexion"
      ]
     },
     {
