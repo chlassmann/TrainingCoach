@@ -135,7 +135,7 @@ function api_getRouting() {
  */
 function api_saveRouting(opId, task, rows) {
   return Api_guardCall_(function () {
-    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    if (!ApiCore.idOk(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     task = String(task || '').trim();
     // P2-2: both live model fetches run BEFORE the lock — a slow provider must not block every other sheet op for seconds.
     /** @type {Record<string, boolean>} */ var known = {};
