@@ -115,6 +115,23 @@ test('P8 manual deload: startDeload enqueues horizon_update {deload:true} with a
   assert.strictEqual(st.err, 'Datum ungültig.');
 });
 
+test('manual week re-plan: startReplan enqueues horizon_update under a fresh opId each time (never the weekplan_ key), ignores a double tap, reports the outcome', async () => {
+  await new Promise((r) => setTimeout(r, 30)); // TcOutlook state is shared: let the earlier async tests finish first
+  /** @type {any[]} */ const calls = [];
+  const ctx = { call: (/** @type {any[]} */ ...a) => { calls.push(a); return Promise.resolve({ data: { jobId: 'J2' } }); } };
+  const st = T._st; st.today = '2026-11-27'; st.msg = ''; st.err = ''; st.replanning = false;
+  await new Promise((res) => { let n = 0; TcOutlook.startReplan(ctx, () => { if (++n === 2) res(undefined); }); });
+  assert.deepStrictEqual(calls[0].slice(0, 3), ['api_enqueueJob', 'horizon_update', { date: '2026-11-27' }]);
+  assert.ok(/^manual_replan_[a-z0-9_]{8,}$/.test(calls[0][3]) && !/^weekplan_/.test(calls[0][3]), calls[0][3]);
+  assert.ok(st.msg.includes('Wochenplan'), st.msg);
+  st.replanning = true; TcOutlook.startReplan(ctx, () => {});
+  assert.strictEqual(calls.length, 1, 'a second tap while running enqueues nothing');
+  st.replanning = false;
+  const bad = { call: () => Promise.resolve({ err: { code: 'VALIDATION', msg: 'Datum ungültig.' } }) };
+  await new Promise((res) => { let n = 0; TcOutlook.startReplan(bad, () => { if (++n === 2) res(undefined); }); });
+  assert.strictEqual(st.err, 'Datum ungültig.');
+});
+
 test('pendDays: stored values merged with pending overrides, unstored days get defaults, past dates dropped', () => {
   const stored = [{ Date: '2026-11-28', Training: 'yes', Gym_ID: 'GYM_sheraton', Time_Budget_Min: 45, Session_Type_Override: '', Note: 'alt' }];
   const pend = {

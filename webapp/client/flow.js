@@ -108,6 +108,50 @@ var TcFlow = (function () {
     return { gym: gym || null, bud: bud, noTraining: noTraining, hint: hint };
   }
 
+
+  /**
+   * Issue #124 (8): central pending feedback for submit-style buttons (button.ok / .primary / [data-busy]).
+   * press(btn) sets aria-busy="true" (CSS: busy look + pointer-events none) until the shortest display time (minMs) is over
+   * AND no tracked async call is in flight; track(promise) counts in-flight calls (wired around ctx.call / ctx.decide in Index.html).
+   * A safety timer (maxMs) always releases. Chips, steppers and tabs are not touched (rapid taps must stay possible).
+   * @param {{setTimeout?:Function, minMs?:number, maxMs?:number}} [o]
+   */
+  function createBusyTracker(o) {
+    o = o || {};
+    var st = o.setTimeout || setTimeout, minMs = o.minMs == null ? 350 : o.minMs, maxMs = o.maxMs == null ? 30000 : o.maxMs;
+    var inflight = 0;
+    /** @type {Array<{btn:any, minDone:boolean, n:number}>} */ var held = [];
+    function release(/** @type {any} */ e) { try { e.btn.removeAttribute('aria-busy'); } catch { /* detached */ } }
+    function sweep() {
+      held = held.filter(function (e) {
+        if (e.minDone && e.n === 0) { release(e); return false; }
+        return true;
+      });
+    }
+    /** @param {any} btn @returns {boolean} true when the button now shows busy */
+    function press(btn) {
+      if (!btn || !btn.getAttribute || !btn.setAttribute) return false;
+      if (btn.getAttribute('aria-busy') === 'true' || btn.hasAttribute && btn.hasAttribute('disabled') || btn.getAttribute('role') === 'tab' || btn.getAttribute('data-nobusy') != null) return false;
+      var cls = ' ' + String(btn.className || '') + ' ';
+      if (!(/ (ok|primary) /.test(cls) || btn.getAttribute('data-busy') != null)) return false;
+      btn.setAttribute('aria-busy', 'true');
+      var e = { btn: btn, minDone: false, n: 0 }; // n = calls started after this press that are still running
+      held.push(e);
+      st(function () { e.minDone = true; sweep(); }, minMs);
+      st(function () { var i = held.indexOf(e); if (i >= 0) { held.splice(i, 1); release(e); } }, maxMs); // only this button's own entry
+      return true;
+    }
+    /** @param {any} p @returns {any} p unchanged (a rejection stays the caller's to handle) */
+    function track(p) {
+      inflight++;
+      var mine = held.slice(); mine.forEach(function (e) { e.n++; });
+      var done = function () { inflight = Math.max(0, inflight - 1); mine.forEach(function (e) { e.n = Math.max(0, e.n - 1); }); sweep(); };
+      if (p && typeof p.then === 'function') p.then(done, done); else done();
+      return p;
+    }
+    return { press: press, track: track, inflight: function () { return inflight; }, held: function () { return held.length; } };
+  }
+
   /** @param {any} ctx */
   function init(ctx) {
     var g = /** @type {any} */ (globalThis);
@@ -293,16 +337,16 @@ var TcFlow = (function () {
     /** @type {any} */ var nlRes = null;
     /** @type {Record<string,any>} */ var nlBars = {};
     var nlCssDone = false;
-    var NL_CSS = '.flownl-sheet{position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:60}' + /* z-index above the tab bar (50): the Absenden row must stay tappable, not hide behind the nav */
-      '.flownl-sheet{overflow-y:auto}.flownl-sheet .in{background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;padding-bottom:calc(14px + env(safe-area-inset-bottom, 0px));max-height:92%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:flex;flex-direction:column}' +
+    var NL_CSS = '.flownl-sheet{position:fixed;top:var(--tc-vvt,0px);left:0;right:0;height:var(--tc-vvh,100%);background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:60}' + /* z-index above the tab bar (50): the Absenden row must stay tappable, not hide behind the nav */
+      '.flownl-sheet{overflow-y:auto}.flownl-sheet .in{background:var(--card);color:var(--ink);width:100%;border-radius:8px 8px 0 0;padding:14px;padding-bottom:calc(14px + env(safe-area-inset-bottom, 0px));max-height:92%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:flex;flex-direction:column}' +
       '.flownl-sheet .row{display:flex;align-items:center;gap:8px}.flownl-sheet .sp{flex:1}.flownl-sheet h2{margin:0}' +
-      '.flownl-sheet textarea{width:100%;min-height:72px;max-height:34vh;font:inherit;padding:8px 10px;border:1.5px solid var(--ctl-border);border-radius:10px;background:var(--field-bg);color:var(--ink);margin:8px 0;flex:0 1 auto;resize:vertical}' +
+      '.flownl-sheet textarea{width:100%;min-height:72px;max-height:28vh;font:inherit;padding:8px 10px;border:1.5px solid var(--ctl-border);border-radius:var(--tc-radius);background:var(--field-bg);color:var(--ink);margin:8px 0;flex:0 1 auto;resize:vertical}' +
       '.flownl-sheet .nlstatus{margin:2px 0 0;min-height:1.2em}.flownl-sheet .nlstatus.err{color:var(--red);font-weight:600}' +
       '.flownl-sheet .acts{display:flex;gap:8px;margin-top:8px;position:sticky;bottom:0;background:var(--card);padding:8px 0 6px}.flownl-sheet .acts button{flex:1;min-height:var(--tc-btn-min)}' +
       '.flownl-sheet .ok{background:var(--plate);color:var(--plate-ink);border:2px solid var(--ink);font-weight:700}' +
-      '.flownl-sheet .badge{font-size:12px;font-weight:700;border-radius:6px;padding:2px 8px;background:var(--amber-bg);color:var(--amber);border:1px solid var(--amber)}' +
+      '.flownl-sheet .badge{font-size:12px;font-weight:700;border-radius:var(--tc-radius);padding:2px 8px;background:var(--amber-bg);color:var(--amber);border:1px solid var(--amber)}' +
       '.flownl-sheet .nlrow{margin:8px 0 4px}.flownl-sheet ol.plist{margin:8px 0;padding-left:22px}' +
-      '.flownl-sheet .note{border-radius:12px;padding:10px;margin:8px 0;font-size:14px;background:var(--amber-bg);border:1px solid var(--amber)}' +
+      '.flownl-sheet .note{border-radius:var(--tc-radius);padding:10px;margin:8px 0;font-size:14px;background:var(--amber-bg);border:1px solid var(--amber)}' +
       '.flownl-sheet .note.err{background:var(--banner-bg);border-color:var(--red)}';
     /** @returns {any} the runner's pure NL logic (envelope mapping, class chips, opId) */
     function nlLogic() { return runnerMod().logic; }
@@ -331,6 +375,7 @@ var TcFlow = (function () {
       if (nlSheetEl) return;
       nlText = h('textarea', { id: 'flow-nltext', rows: '3', placeholder: 'z. B. Kombiniere Bizeps mit Waden', 'aria-label': 'Anweisung (ein Satz, deutsch)' });
       nlText.addEventListener('input', function (/** @type {any} */ ev) { uiNl.draft = String(ev && ev.target && ev.target.value != null ? ev.target.value : (nlText ? nlText.value : '')); if (nlStatus) { nlStatus.textContent = nlStatusText(); nlStatus.className = 'muted nlstatus' + (uiNl.nl && (uiNl.nl.err || uiNl.nl.safety) ? ' err' : ''); } });
+      nlText.addEventListener('focus', function () { setTimeout(function () { if (nlSendBtn && typeof nlSendBtn.scrollIntoView === 'function') nlSendBtn.scrollIntoView({ block: 'nearest' }); }, 300); }); // keyboard opening: keep the send button in view
       nlSendBtn = h('button', { type: 'button', class: 'ok', id: 'flow-nlsend' }, 'Absenden');
       nlSendBtn.addEventListener('click', function () { nlSend(); });
       nlStatus = h('p', { class: 'muted nlstatus', id: 'flow-nlstatus', role: 'status' }, ''); // persistent status line: idle hint, busy, error/safety, received
@@ -515,7 +560,7 @@ var TcFlow = (function () {
       __test: {} };
   }
 
-  return { init: init, LAYOUT: LAYOUT, TABS: TABS, logic: { gymLabel: gymLabel, gymOptions: gymOptions, dayCap: dayCap, budgetOptions: budgetOptions, missingOf: missingOf, applyOutlookDefaults: applyOutlookDefaults,
+  return { init: init, createBusyTracker: createBusyTracker, LAYOUT: LAYOUT, TABS: TABS, logic: { gymLabel: gymLabel, gymOptions: gymOptions, dayCap: dayCap, budgetOptions: budgetOptions, missingOf: missingOf, applyOutlookDefaults: applyOutlookDefaults,
     nlContext: nlContext, NL_NO_PROPOSAL_NOTE: NL_NO_PROPOSAL_NOTE,
     // the envelope mapping / chip labels / opId shape are the runner's, so the flow entry and the runner sheet behave identically
     nlHandleEnv: function (/** @type {any} */ env) { return runnerMod().logic.nlHandleEnv(env); },

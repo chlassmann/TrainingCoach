@@ -367,6 +367,8 @@ test('D202 startPlanGate: an unverified learning snapshot starts and the session
   assert.strictEqual(m.ops[0].payload.planSnapshotId, 'PS_UNVERIFIED', 'the server rechecks the snapshot and marks the session unverified');
   assert.ok(L.unverifiedHint(plan).includes('nicht zur Dauer-Kalibrierung'), 'the start view says that the session is left out of the calibration');
   assert.strictEqual(L.unverifiedHint({ learningVerified: true }), '', 'a verified plan carries no hint');
+  assert.ok(L.unverifiedHint(Object.assign({}, plan, { learningReason: 'mode_off' })).includes('Kontinuierliches Lernen ist ausgeschaltet'), 'issue #124: the hint names the concrete reason');
+  assert.ok(L.unverifiedHint(Object.assign({}, plan, { learningReason: 'stale_context' })).includes('seit dem Planen geändert'));
   const silent = { in: form, day: '2026-11-30', res: { plan, estMin: 40, timeBudgetMin: 45, warnings: [] } };
   assert.ok(L.replanHtml(silent, '').includes('tcr-lhint'), 'the plan panel shows the hint when the server sent no learning warning');
   const warned = { in: form, day: '2026-11-30', res: { plan, estMin: 40, timeBudgetMin: 45, warnings: [{ code: 'learning_snapshot_stale', msg: 'Kontext geändert' }] } };
@@ -2268,6 +2270,52 @@ test('Woche sheet: without the exercise catalogue (TcPicker.get() null: offline 
     assert.ok(h.includes('Brust'), 'group still listed');
     assert.ok(!h.includes('title="nach dieser Einheit"'), 'no projection segment without a catalogue');
   } finally { g.TcPicker = prev; }
+});
+
+// ---- issue #124: an extra set on one superset part stays inside the superset ----
+test('#124 an extra set on one superset part is listed as a round of the superset, naming the part (done and skipped)', () => {
+  const g = glue({ boot: Object.assign({}, PROGBOOT, { session: SSPLAN }) }); g.start();
+  for (let i = 0; i < 20 && /data-act="skipset"/.test(g.html()); i++) g.click('skipset');
+  g.click('addset', { part: '1' }); g.change('rir', '1'); g.click('ok');
+  g.click('addset', { part: '1' }); g.click('skipset');
+  const html = g.html();
+  assert.ok(/class="rl">Runde \d+ · nur A2 · Fly<\/span>/.test(html), 'done extra set reads "Runde N · nur A2 · <Übung>" inside the superset list: ' + (html.match(/<div class="srow">[\s\S]{0,200}/) || ['?'])[0]);
+  assert.ok(!/>solo( A\d)?</.test(html) && !/>R\d+</.test(html), 'no cryptic "solo"/"R2" labels');
+  assert.ok(!/<s>Satz \d+<\/s>/.test(html), 'a skipped superset round is a "Runde", not a separate "Satz"');
+});
+test('#124 splitSuperset keeps a solo A2 round with part B (not A)', () => {
+  const m = mkDeps(PROGBOOT); const st = L.buildState(SSPLAN, { gymId: 'gym100', timeBudgetMin: 60, date: '2026-11-10' }, m.deps);
+  const ex = st.exercises[0]; const full = ex.rows.filter((r) => !r.solo).length;
+  L.addRow(st, 0, 1); const out = L.splitSuperset(st, 0); assert.ok(out);
+  assert.strictEqual(out[0].rows.length, ex.rows.length - 1, 'A gets every row except the solo-B one');
+  assert.strictEqual(out[1].rows.length, full + 1, 'B gets the full rounds plus its extra set');
+});
+test('review: splitSuperset with every round solo on B gives A an empty pending row', () => {
+  const m = mkDeps(PROGBOOT); const st = L.buildState(SSPLAN, { gymId: 'gym100', timeBudgetMin: 60, date: '2026-11-10' }, m.deps);
+  st.exercises[0].rows.forEach((r) => { r.solo = true; r.soloPart = 1; });
+  const out = L.splitSuperset(st, 0); assert.ok(out);
+  assert.strictEqual(out[0].rows.length, 1, 'A has one fallback row');
+  assert.strictEqual(out[0].rows[0].status, 'pending');
+  assert.ok(out[1].rows.length >= 1);
+});
+
+test('#124 superset: all rounds (incl. extra single-part sets) sit in one "Supersatz" box with a heading; buttons are named in German', () => {
+  const g = glue({ boot: Object.assign({}, PROGBOOT, { session: SSPLAN }) }); g.start();
+  g.click('addset', { part: '0' });
+  const html = g.html();
+  const box = html.indexOf('class="ssbox"'); assert.ok(box > 0, 'ssbox group present');
+  const head = html.indexOf('class="sshead"'); assert.ok(head > box, 'heading inside the box');
+  assert.ok(/class="sshead">Supersatz/.test(html), 'heading names it Supersatz');
+  const rowAt = html.search(/Runde \d+ · nur A1 · /); assert.ok(rowAt > head, 'extra A1 set is listed inside the superset box, after its heading');
+  assert.ok(html.includes('Extra-Satz A1') && html.includes('Extra-Satz A2') && html.includes('Ganze Runde +'), 'clear button names');
+  assert.ok(!/Satz \+ A\d|>Runde \+</.test(html), 'old cryptic names gone');
+});
+
+test('#124 coach verdict: raw exercise ids become names (plan name, else a readable fallback)', () => {
+  assert.strictEqual(L.humanIds('Zu viel EX_cable_chest_flies', { EX_cable_chest_flies: 'Kabel-Crossover' }), 'Zu viel Kabel-Crossover');
+  assert.strictEqual(L.humanIds('EX_cable_chest_flies', {}), 'Cable chest flies');
+  const h = L.llmReviewHtml({ state: 'done', verdict: 'revise', summary_de: 'EX_hip_thrust zu schwer', findings: [{ severity: 'high', where: 'sessions[0].rows[4]', fix: 'EX_hip_thrust senken' }] }, { EX_hip_thrust: 'Hip Thrust' });
+  assert.ok(!h.includes('EX_') && h.includes('Hip Thrust zu schwer') && h.includes('Wichtig · Hip Thrust senken') && !h.includes('sessions['), h);
 });
 
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');

@@ -282,10 +282,36 @@ var PlanReviewCore = (function () {
     } catch { return unavailable('ERROR'); }
   }
 
+  /**
+   * D205: does the day need the LLM review at all? Pure. No deviation (week plan stands, readiness at baseline, safety ok,
+   * same gym, same time budget, same session type, deterministic validation passed) means the session just starts.
+   * Baseline = sleep A/B and freshness 1/2 (no readiness modifier in applyReadiness). An explicit param that is absent counts as "as planned".
+   * @param {{readiness?:string, gate?:any, weekDay?:any, plannedGymId?:string, gymId?:string, plannedBudgetMin?:number, budgetMin?:number, plannedType?:string, sessionType?:string, valid?:boolean}} x
+   * @returns {{needed:boolean, reasons:string[], reason_de:string}}
+   */
+  function reviewNeed(x) {
+    var reasons = [];
+    var code = String(x.readiness || '').toUpperCase();
+    var gate = x.gate || {};
+    if (!x.weekDay || !String(x.weekDay.type || '')) reasons.push('no_week_plan');
+    if (!code) reasons.push('no_readiness');
+    if (code.charAt(0) === 'C') reasons.push('sleep_low');
+    if (code.charAt(1) === '3') reasons.push('fitness_low');
+    if (!x.gate || !x.gate.branch) reasons.push('no_safety_gate');
+    if (code.indexOf('!') >= 0 || gate.blocked || gate.painMode || gate.noProgression || (gate.branch && gate.branch !== 'ok')) reasons.push('safety');
+    var planned = String(x.plannedGymId || '');
+    if (!planned || (x.gymId != null && String(x.gymId) !== '' && String(x.gymId) !== planned)) reasons.push('gym_changed');
+    if (x.budgetMin != null && Number(x.budgetMin) > 0 && Number(x.budgetMin) !== Number(x.plannedBudgetMin)) reasons.push('time_changed');
+    if (x.sessionType && String(x.sessionType) !== String(x.plannedType || '')) reasons.push('type_changed');
+    if (x.valid === false) reasons.push('rule_violation');
+    var needed = reasons.length > 0;
+    return { needed: needed, reasons: reasons, reason_de: needed ? '' : 'Kein KI-Check: Wochenplan steht, Bereitschaft ohne Abweichung' };
+  }
+
   return {
     buildContext: buildContext, compactPlan: compactPlan, completedTrainings: completedTrainings,
     outlookNextDays: outlookNextDays, buildMessages: buildMessages, check: check,
-    unavailable: unavailable, skipped: skipped, opIdFor: opIdFor, review: review,
+    unavailable: unavailable, skipped: skipped, opIdFor: opIdFor, review: review, reviewNeed: reviewNeed,
     HISTORY_LIMIT: HISTORY_LIMIT, OUTLOOK_LIMIT: OUTLOOK_LIMIT, REVIEW_MAX_TOTAL_MS: REVIEW_MAX_TOTAL_MS, PROMPT_VERSION: PROMPT_VERSION, REVIEW_EXTRA: REVIEW_EXTRA
   };
 })();

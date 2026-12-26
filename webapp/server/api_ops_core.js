@@ -183,6 +183,13 @@ var ApiOpsCore = (function () {
     return { stored: { rowRef: { tab: 'ChangeLog', id: changeId }, changeId: changeId, slotId: p.slotId, exerciseId: exerciseId, mapped: mapped } };
   }
 
+  /** @type {Record<string,string>} verifySnapshot reasons in plain German (issue #124 Q4) */
+  var SNAPSHOT_REASON_DE = {
+    missing_snapshot: 'kein gespeicherter Snapshot zu dieser Plan-ID', unverified_snapshot: 'Snapshot war beim Planen schon unverifiziert', unsupported_snapshot: 'Snapshot-Version nicht unterstützt',
+    snapshot_mismatch: 'Datum, Typ, Gym oder Zeitbudget weichen vom Plan ab', learning_context_unavailable: 'Lern-Kontext nicht lesbar', learning_mode_off: 'Kontinuierliches Lernen ist ausgeschaltet',
+    stale_context: 'Lern-Kontext hat sich seit dem Planen geändert', missing_plan_content: 'Planinhalt fehlt', invalid_plan_content: 'Planinhalt ungültig', plan_content_mismatch: 'Plan wurde nach dem Planen verändert',
+    unverified_estimate: 'Zeitschätzung nicht verifiziert', no_plan_snapshot: 'kein Plan-Snapshot vorhanden'
+  };
   /** session_start (D174 readiness backfill, plan override audit, learning snapshot). @param {any} b @returns {any} */
   function sessionStart(b) {
     var opId = b.opId, p = b.p, ctx = b.ctx, state = b.state, now = b.now, add = b.add, updates = b.updates, parse = b.parse, sessionIds = b.sessionIds, sessionRows = b.sessionRows, readinessRows = b.readinessRows, learningCore = b.learningCore;
@@ -226,7 +233,7 @@ var ApiOpsCore = (function () {
       if (p.planOverride) sessionSummary.planOverride = { active: true, reason: p.planOverrideReason, revisionCode: p.planRevisionCode, changeId: overrideChangeId };
       sessionRow.Summary_Json = JSON.stringify(sessionSummary);
     } else snapshotWarnings.push({ code: 'learning_snapshot_column_missing', msg: 'Sessions.Summary_Json fehlt; die Dauer-Kalibrierung ist für diese Einheit ausgeschlossen.' });
-    if (p.planSnapshotId && !snapshotCheck.ok) snapshotWarnings.push({ code: 'learning_snapshot_unverified', msg: 'Der Plan-Snapshot konnte nicht serverseitig verifiziert werden; die Dauer-Kalibrierung ist ausgeschlossen.' });
+    if (p.planSnapshotId && !snapshotCheck.ok) snapshotWarnings.push({ code: 'learning_snapshot_unverified', msg: 'Der Plan-Snapshot konnte nicht serverseitig verifiziert werden' + (SNAPSHOT_REASON_DE[String(snapshotCheck.reason)] ? ' (' + SNAPSHOT_REASON_DE[String(snapshotCheck.reason)] + ')' : '') + '; die Dauer-Kalibrierung ist ausgeschlossen.', reason: snapshotCheck.reason || '' });
     sessionRows[p.sessionId] = sessionRow;
     add('Sessions', sessionRow);
     if (readinessRows) { // the readiness op is queued before the start, so its row cannot carry the Session_ID yet: backfill it here (D174)

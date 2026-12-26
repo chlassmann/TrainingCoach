@@ -12,7 +12,7 @@ Coach** plus settings, and a full-screen **Session runner** for the gym floor. A
 **rules module** (D8) computes everything deterministic on the phone instantly and again on the
 server for validation. Writes go phone → local queue (op IDs) → `api_batchWrite` under ScriptLock →
 append-only event tabs + small state tabs; the server confirms in the background (D3). LLM work goes
-through one `LlmGateway` to the EU LiteLLM proxy: the gym-floor assistant is synchronous; the D186-D188 post-readiness review and one bounded AG-02 revision are an explicit synchronous exception;
+through one `LlmGateway` to the EU LiteLLM proxy: the gym-floor assistant is synchronous; the D186-D188 post-readiness review and one bounded AG-02 revision (only on a deviation from the week plan, D205) are an explicit synchronous exception;
 other planning, weekly review, research and the other validations run as jobs in a `Jobs` tab (started immediately
 after enqueue, safety-net trigger (>= 2 min, P0) as safety net), the client polls. LLM output is schema-validated JSON
 and becomes a **proposal**; only a user tap applies it. Safety gate is code (D7). Drive holds

@@ -66,13 +66,13 @@ var TcDebug = (function () {
       var entries = queue.splice(0, queue.length);
       var closeBtn = h('button', { type: 'button', onclick: close }, 'Schließen');
       var content = entries.map(function (/** @type {any} */ entry, /** @type {number} */ i) {
-        return h('section', { style: 'border:1px solid var(--ln);border-radius:10px;padding:10px;margin:10px 0;background:var(--field-bg);' }, [
+        return h('section', { style: 'border:1px solid var(--ln);border-radius:var(--tc-radius);padding:10px;margin:10px 0;background:var(--field-bg);' }, [
           entries.length > 1 ? h('h3', { style: 'font-size:16px;' }, 'Antwort ' + (i + 1) + ' von ' + entries.length) : null,
           h('pre', { style: 'max-height:none;white-space:pre-wrap;overflow-wrap:anywhere;' }, formatEntry(entry))
         ]);
       });
       overlay = h('div', { id: 'tc-llm-debug', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'LLM API-Antwort', style: 'position:fixed;inset:0;z-index:300;background:rgba(16,20,24,.72);display:flex;align-items:center;justify-content:center;padding:16px;' }, [
-        h('div', { style: 'width:100%;max-width:760px;max-height:90vh;overflow-y:auto;background:var(--card);color:var(--ink);border:2px solid var(--ink);border-radius:14px;padding:14px;' }, [
+        h('div', { style: 'width:100%;max-width:760px;max-height:90vh;overflow-y:auto;background:var(--card);color:var(--ink);border:2px solid var(--ink);border-radius:var(--tc-radius-lg);padding:14px;' }, [
           h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;position:sticky;top:0;background:var(--card);padding-bottom:8px;' }, [
             h('h2', { style: 'margin:0;font-size:20px;' }, 'LLM API-Antwort' + (entries.length > 1 ? 'en (' + entries.length + ')' : '')),
             closeBtn

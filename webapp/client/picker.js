@@ -155,7 +155,7 @@ var TcPicker = (function () {
       (typeof kids === 'string' ? [kids] : (kids || [])).forEach(function (/** @type {any} */ c) { if (c == null || c === false) return; n.appendChild(typeof c === 'string' ? doc.createTextNode(c) : c); });
       return n;
     }
-    var BTN = 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:6px 12px;border-radius:10px;border:1px solid var(--ln);background:var(--card);color:var(--ink);margin:0 6px 6px 0;';
+    var BTN = 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:6px 10px;border-radius:var(--tc-radius);border:1px solid var(--ln);background:var(--card);color:var(--ink);margin:0 6px 6px 0;';
     var SEL = 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;width:100%;box-sizing:border-box;margin:4px 0;';
     var selBox = h('div', { class: 'tcp-list', style: 'margin:6px 0;' });
     var otherBox = h('div', { class: 'tcp-other', style: 'margin:6px 0;' });

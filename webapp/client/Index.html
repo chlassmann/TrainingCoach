@@ -15,7 +15,7 @@
     --btn-off-bg: #DADDE0; --btn-off-ink: #5C656D; --btn-off-border: #9AA3AB;
     --chart-seg-a: #F3E4B5; --chart-seg-b: #BFE3C8;
     --tc-grid: #DDDDDD; --tc-muted: #666666; --tc-target: #888888; --tc-accent: #0A6CD1;
-    --tc-font: 17px; --tc-btn-min: 44px; --tc-btn-primary: 60px;
+    --tc-font: 17px; --tc-btn-min: 44px; --tc-btn-primary: 60px; --tc-radius: 4px; --tc-radius-lg: 6px;
     --disp: Bahnschrift, "Roboto Condensed", "Arial Narrow", system-ui, sans-serif; }
   /* E-8 Darstellung (D136/D146, per device in localStorage tc.display.v1): theme + font size + button size as CSS custom
      properties on <html data-theme/data-size/data-buttons>. No blanket overrides — components read the vars.
@@ -44,25 +44,29 @@
   body { font-family: system-ui, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 0 0 calc(var(--nav-h) + 16px + env(safe-area-inset-bottom, 0px)); font-size: var(--tc-font); line-height: 1.35; color: var(--ink); background: var(--bg); }
   .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background: var(--card); border-bottom: 2px solid var(--ink); }
   .brand { font-family: var(--disp); font-weight: 700; font-size: 18px; letter-spacing: .06em; text-transform: uppercase; }
-  #status { font-size: 14px; font-weight: 700; padding: 6px 10px; border-radius: 8px; background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber); }
+  #status { font-size: 14px; font-weight: 700; padding: 6px 10px; border-radius: var(--tc-radius); background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber); }
   /* notifications are pop-ups app-wide: system banners float as cards under the header, transient toasts stack on top (both above the tab bar) */
   #banners { position: fixed; top: 52px; left: 8px; right: 8px; z-index: 200; display: flex; flex-direction: column; gap: 8px; }
-  .banner { padding: 10px 12px; border-radius: 10px; background: var(--banner-bg); border: 1.5px solid var(--red); border-left: 6px solid var(--red); box-shadow: 0 4px 16px rgba(0,0,0,.35); font-weight: 600; }
+  .banner { padding: 10px 12px; border-radius: var(--tc-radius); background: var(--banner-bg); border: 1.5px solid var(--red); border-left: 6px solid var(--red); box-shadow: 0 4px 16px rgba(0,0,0,.35); font-weight: 600; }
   .banner button { margin-left: 8px; }
   #tc-toasts { position: fixed; top: 52px; left: 8px; right: 8px; z-index: 210; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
-  .tc-toast { pointer-events: auto; padding: 10px 12px; border-radius: 10px; background: var(--card); color: var(--ink); border: 1.5px solid var(--info); border-left: 6px solid var(--info); box-shadow: 0 4px 16px rgba(0,0,0,.35); font-weight: 600; }
+  .tc-toast { pointer-events: auto; padding: 10px 12px; border-radius: var(--tc-radius); background: var(--card); color: var(--ink); border: 1.5px solid var(--info); border-left: 6px solid var(--info); box-shadow: 0 4px 16px rgba(0,0,0,.35); font-weight: 600; }
   .tc-toast.ok { border-color: var(--ok); border-left-color: var(--ok); }
   .tc-toast.err { border-color: var(--bad); border-left-color: var(--bad); background: var(--banner-bg); }
   main { padding: 12px; }
   h1, h2, h3 { font-family: var(--disp); text-transform: uppercase; letter-spacing: .03em; margin: 0 0 8px; }
   h3 { font-size: 22px; }
   p { margin: 0 0 8px; }
-  button { font: inherit; font-size: var(--tc-font); padding: 10px 14px; margin: 4px 6px 4px 0; border-radius: 10px; border: 1.5px solid var(--ctl-border); background: var(--card); color: var(--ink); min-height: var(--tc-btn-min); cursor: pointer; }
+  button { font: inherit; font-size: var(--tc-font); padding: 6px 10px; margin: 4px 6px 4px 0; border-radius: var(--tc-radius); border: 1.5px solid var(--ctl-border); background: var(--card); color: var(--ink); min-height: var(--tc-btn-min); cursor: pointer; }
   button:disabled { opacity: .45; cursor: not-allowed; }
   /* one primary button per step: plate yellow, ink border, full width */
   button.primary { display: block; width: 100%; min-height: var(--tc-btn-primary); margin: 14px 0 4px; font-family: var(--disp); font-size: 22px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
-    background: var(--plate); color: var(--plate-ink); border: 2px solid var(--ink); border-radius: 14px; }
+    background: var(--plate); color: var(--plate-ink); border: 2px solid var(--ink); border-radius: var(--tc-radius); }
   button.primary:disabled { background: var(--btn-off-bg); color: var(--btn-off-ink); border-color: var(--btn-off-border); opacity: 1; }
+  /* button rows: equal share, wrap instead of clipping on narrow screens / large font settings */
+  .btnrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; }
+  .btnrow > button { flex: 1 1 120px; margin: 0; min-width: 0; overflow-wrap: anywhere; line-height: 1.2; }
+  button { overflow-wrap: anywhere; }
   .chips { display: flex; gap: 8px; flex-wrap: wrap; }
   .chips button { flex: 1 1 auto; font-weight: 600; margin: 0; min-width: 56px; }
   /* Selected state of toggle buttons (aria-pressed), used by safety.js and flow.js: ink fill, white text, check mark */
@@ -74,12 +78,12 @@
   .hint { margin: 10px 0 0; }
   .link { background: none; border: 0; padding: 0 4px; text-decoration: underline; min-height: 44px; font-size: 16px; }
   .panel > section, #safety-root, #shot-root, #screens-root { max-width: 640px; margin-left: auto; margin-right: auto; }
-  #safety-root { background: var(--card); border: 1px solid var(--ln); border-radius: 14px; padding: 14px; }
+  #safety-root { background: var(--card); border: 1px solid var(--ln); border-radius: var(--tc-radius-lg); padding: 14px; }
   .ask { margin: 14px 0 0; } .ask-l { font-weight: 700; margin: 0 0 6px; }
-  .fld { width: 100%; min-height: 48px; font: inherit; padding: 0 10px; border: 1.5px solid var(--ctl-border); border-radius: 10px; background: var(--field-bg); color: var(--ink); margin: 8px 0 0; }
+  .fld { width: 100%; min-height: 48px; font: inherit; padding: 0 10px; border: 1.5px solid var(--ctl-border); border-radius: var(--tc-radius); background: var(--field-bg); color: var(--ink); margin: 8px 0 0; }
   /* every form control follows the theme, also the ones styled inline by the client modules */
   input, select, textarea { background: var(--field-bg); color: var(--ink); }
-  .nudge { background: var(--amber-bg); border-left: 6px solid var(--plate); border-radius: 8px; padding: 10px 12px; margin: 0 0 10px; }
+  .nudge { background: var(--amber-bg); border-left: 6px solid var(--plate); border-radius: var(--tc-radius); padding: 10px 12px; margin: 0 0 10px; }
   /* signature: the step rail is a barbell, the plates fill as the steps are done */
   .rail { list-style: none; display: flex; justify-content: space-between; margin: 0 4px 14px; padding: 0; position: relative; }
   .rail::before { content: ""; position: absolute; left: 6%; right: 6%; top: 21px; height: 6px; background: var(--ink); border-radius: 3px; }
@@ -91,6 +95,11 @@
   .rail .rl { font-size: 13px; font-weight: 700; }
   .rail .next .rl { color: var(--mu); font-weight: 400; }
   /* bottom tab bar */
+  button:active:not([disabled]) { transform: scale(.97); filter: brightness(.92); } /* press feedback (#124 item 8) */
+  button[aria-busy="true"] { opacity: .75; pointer-events: none; cursor: progress; position: relative; }
+  button[aria-busy="true"]::after { content: ""; display: inline-block; width: .8em; height: .8em; margin-left: .5em; vertical-align: -.1em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: tc-spin .7s linear infinite; }
+  @keyframes tc-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { button[aria-busy="true"]::after { animation: none; } }
   #flow-nav { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); background: var(--card); border-top: 2px solid var(--ink); z-index: 50; }
   #flow-nav button { overflow: hidden; text-overflow: ellipsis; padding: 0 2px; margin: 0; min-height: 60px; border: 0; border-radius: 0; font-size: 15px; font-weight: 600; background: var(--card); border-top: 5px solid transparent; }
   #flow-nav button[aria-selected="true"] { background: var(--ink); color: var(--bg); border-top-color: var(--plate); font-weight: 700; }
@@ -98,12 +107,12 @@
   body.running { padding-bottom: 0; }
   body.running #status { display: none; } /* D17: no connectivity header while training */
   /* Körper form (TcShot DOM) */
-  .shot { background: var(--card); border: 1px solid var(--ln); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+  .shot { background: var(--card); border: 1px solid var(--ln); border-radius: var(--tc-radius-lg); padding: 14px; margin-bottom: 12px; }
   .shot h2 { font-size: 22px; }
   .shot-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin: 10px 0; }
   .shot-grid .grp { grid-column: 1 / -1; font-size: 17px; margin: 10px 0 0; padding-top: 8px; border-top: 1px solid var(--ln); }
   .shot-grid label { display: block; font-size: 14px; color: var(--mu); margin-bottom: 3px; }
-  .shot-grid input { width: 100%; min-height: 52px; font: inherit; font-size: 20px; font-variant-numeric: tabular-nums; padding: 0 10px; border: 1.5px solid var(--ctl-border); border-radius: 10px; background: var(--field-bg); color: var(--ink); }
+  .shot-grid input { width: 100%; min-height: 52px; font: inherit; font-size: 20px; font-variant-numeric: tabular-nums; padding: 0 10px; border: 1.5px solid var(--ctl-border); border-radius: var(--tc-radius); background: var(--field-bg); color: var(--ink); }
   .shot-grid input.bad { border: 3px solid var(--red); }
   .shot-grid input.flag { border: 3px solid var(--amber); }
   #safety-root .chips + .chips { margin-top: 8px; }
@@ -111,7 +120,7 @@
   .shot .pruef { color: var(--amber); font-weight: 700; }
   .shot-review { margin: 10px 0; }
   .shot-date { font-weight: 700; margin: 10px 0 4px; }
-  .shot-item { border: 1.5px solid var(--ln); border-radius: 10px; padding: 8px 10px; margin: 6px 0; }
+  .shot-item { border: 1.5px solid var(--ln); border-radius: var(--tc-radius); padding: 8px 10px; margin: 6px 0; }
   .shot-item.flag { border: 3px solid var(--amber); }
   .shot-cand { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 16px; }
   .shot-cand input { width: 24px; height: 24px; }
@@ -119,12 +128,12 @@
   .shot-same { color: var(--mu); }
   .shot-ok { min-height: 44px; font: inherit; margin-top: 4px; }
   .shot-sub { color: var(--mu); font-size: 14px; margin: 8px 0; }
-  .shot-warn { background: var(--amber-bg); border-left: 6px solid var(--amber); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
-  .shot-chip { display: inline-block; font-size: 14px; font-weight: 700; border: 1.5px solid var(--ink); border-radius: 999px; padding: 2px 10px; margin-bottom: 8px; }
+  .shot-warn { background: var(--amber-bg); border-left: 6px solid var(--amber); border-radius: var(--tc-radius); padding: 8px 10px; margin: 8px 0; }
+  .shot-chip { display: inline-block; font-size: 14px; font-weight: 700; border: 1.5px solid var(--ink); border-radius: var(--tc-radius); padding: 2px 10px; margin-bottom: 8px; }
   .shot label:has(#shot-photo) { display: flex; align-items: center; gap: 10px; min-height: 48px; }
   #shot-photo { width: 28px; height: 28px; }
   #shot-msg { margin-top: 8px; }
-  pre { white-space: pre-wrap; font-size: 13px; background: var(--field-bg); border: 1px solid var(--ln); padding: 8px; border-radius: 6px; max-height: 40vh; overflow: auto; }
+  pre { white-space: pre-wrap; font-size: 13px; background: var(--field-bg); border: 1px solid var(--ln); padding: 8px; border-radius: var(--tc-radius); max-height: 40vh; overflow: auto; }
   @media (max-width: 380px) { button.primary { font-size: 19px; } .shot-grid { grid-template-columns: 1fr; } #flow-nav button { font-size: 13px; } }
   @media (prefers-reduced-motion: no-preference) { button { transition: background-color .12s; } }
 </style>
@@ -260,7 +269,7 @@
   }
   var auto = queue.startAutoFlush(transport);
   /** queued proposal decision for flow/runner/screens (idempotent retries via OpsDedup) */
-  function decide(proposalId, decision, baseRev) { return TcQueue.decide(queue, function (i) { return auto.kick(i); }, proposalId, decision, baseRev); }
+  function decide(proposalId, decision, baseRev) { var p = TcQueue.decide(queue, function (i) { return auto.kick(i); }, proposalId, decision, baseRev); return busy ? busy.track(p) : p; }
   window.addEventListener('online', function () { auto.kick(true); });
   setInterval(function () { if (queue.pending() > 0) auto.kick(true); }, 30000);
 
@@ -286,12 +295,25 @@
   }
   var cachedRaw = lsGet(BOOT_KEY);
   if (cachedRaw) { try { showBootstrap(JSON.parse(cachedRaw), true); } catch (e) { /* ignore corrupt cache */ } }
+  /* #124 (8): one central busy tracker (TcFlow.createBusyTracker); every API call/decision is counted, submit-style buttons show aria-busy meanwhile */
+  var busy = window.TcFlow && TcFlow.createBusyTracker ? TcFlow.createBusyTracker() : null;
+  if (busy) document.addEventListener('click', function (ev) { var b = ev.target && ev.target.closest && ev.target.closest('button'); if (b) busy.press(b); }, true);
+  /* #124 (2): keep bottom sheets inside the visible area (keyboard open): --tc-vvh/--tc-vvt follow visualViewport */
+  if (window.visualViewport) {
+    var vv = window.visualViewport, syncVv = function () {
+      var st = document.documentElement.style;
+      // only when the keyboard clearly shrinks the viewport (>120px) and the page is not pinch-zoomed; otherwise sheets use the normal bottom-sheet CSS
+      if (window.innerHeight - vv.height > 120 && vv.scale <= 1.01) { st.setProperty('--tc-vvh', Math.round(vv.height) + 'px'); st.setProperty('--tc-vvt', Math.round(vv.offsetTop) + 'px'); }
+      else { st.removeProperty('--tc-vvh'); st.removeProperty('--tc-vvt'); }
+    };
+    vv.addEventListener('resize', syncVv); vv.addEventListener('scroll', syncVv); syncVv();
+  }
   function call(fn) {
     var args = Array.prototype.slice.call(arguments, 1).concat([{ buildId: BUILD_ID, schemaV: CLIENT_SCHEMA_V }]);
-    return new Promise(function (resolve, reject) {
+    return (busy ? busy.track : function (x) { return x; })(new Promise(function (resolve, reject) {
       var r = google.script.run.withSuccessHandler(function (env) { resolve(env); if (debug) debug.afterCall(fn); }).withFailureHandler(function (e) { reject(new Error((e && e.message) || 'Keine Verbindung')); });
       r[fn].apply(r, args);
-    });
+    }));
   }
   if (window.TcDebug) debug = TcDebug.init({ call: call, doc: document });
   bootstrap();

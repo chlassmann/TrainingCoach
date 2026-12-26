@@ -490,6 +490,24 @@ var LearningCore = (function () {
     var id = snapshotId(payload);
     return { id: id, verified: payload.verified, snapshot: payload };
   }
+  /**
+   * Why a freshly planned result is not counted for the duration calibration (issue #124 Q4): the client names this reason instead of a generic
+   * "nicht verifiziert". '' when the plan is verified. Learning mode off is the common case: no snapshot is ever stored, so no plan can be verified.
+   * @param {any} result planDay result after the snapshot step @param {any=} context learning context ({mode,key}) @returns {string}
+   */
+  function unverifiedReason(result, context) {
+    var plan = result && result.plan;
+    if (!plan || plan.learningVerified !== false && plan.learningSnapshotUnverified !== true) return '';
+    if (plan.learningScopeMismatch) return 'scope_mismatch';
+    if (context && text(context.mode) === 'off') return 'mode_off';
+    var codes = (result.warnings || []).map(function (/** @type {any} */ w) { return text(w && w.code); });
+    if (codes.indexOf('learning_snapshot_too_large') >= 0) return 'snapshot_too_large';
+    if (codes.indexOf('learning_snapshot_conflict') >= 0) return 'snapshot_conflict';
+    if (codes.indexOf('learning_snapshot_busy') >= 0) return 'context_busy';
+    if (codes.indexOf('learning_snapshot_error') >= 0) return 'snapshot_error';
+    if (codes.indexOf('learning_snapshot_stale') >= 0 || plan.learningStale === true) return 'stale_context';
+    return 'unknown';
+  }
   /** @param {any} snapshot @param {any} start @param {any=} current @returns {{ok:boolean,reason?:string}} */
   function verifySnapshot(snapshot, start, current) {
     if (!snapshot || snapshot.verified !== true || !snapshot.snapshot || snapshot.snapshot.verified !== true) return { ok: false, reason: 'unverified_snapshot' };
@@ -514,7 +532,7 @@ var LearningCore = (function () {
   return { learningReviewOpId: learningReviewOpId, learningReviewRef: learningReviewRef, modeOf: modeOf, cleanRow: cleanRow, revisionOfRows: revisionOfRows, manifestOf: manifestOf, revisionOfManifest: revisionOfManifest, currentBaselineRevision: currentBaselineRevision,
     revisions: revisions, contextOf: contextOf, cleanContext: cleanContext, snapshotOf: snapshotOf, eligibleSession: eligibleSession, latestSets: latestSets,
     duration: duration, substitutions: substitutions, rpe: rpe, compatibility: compatibility, dedup: dedup, outcomes: outcomes, review: review,
-    planSnapshot: planSnapshot, snapshotId: snapshotId, verifySnapshot: verifySnapshot, sourceManifest: sourceManifest, decimalStrings: decimalStrings, canonicalJson: canonicalJson };
+    planSnapshot: planSnapshot, snapshotId: snapshotId, verifySnapshot: verifySnapshot, unverifiedReason: unverifiedReason, sourceManifest: sourceManifest, decimalStrings: decimalStrings, canonicalJson: canonicalJson };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = LearningCore;

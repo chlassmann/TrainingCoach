@@ -534,9 +534,9 @@ var TcScreens = (function () {
     return el;
   }
   /* E-8 Darstellung (D136): shared inline styles read the theme/size CSS vars — hardcoded colors here would override them */
-  var BTN = 'min-height:var(--tc-btn-min);min-width:48px;font-size:var(--tc-font);padding:10px 14px;border-radius:10px;border:1px solid var(--ln);background:var(--card);color:var(--ink);';
-  var BTN_ON = 'min-height:var(--tc-btn-min);min-width:48px;font-size:var(--tc-font);padding:10px 14px;border-radius:10px;border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:700;';
-  var CARD = 'background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:12px;margin:0 0 10px;';
+  var BTN = 'min-height:var(--tc-btn-min);min-width:44px;font-size:var(--tc-font);padding:6px 10px;border-radius:var(--tc-radius);border:1px solid var(--ln);background:var(--card);color:var(--ink);';
+  var BTN_ON = 'min-height:var(--tc-btn-min);min-width:44px;font-size:var(--tc-font);padding:6px 10px;border-radius:var(--tc-radius);border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:700;';
+  var CARD = 'background:var(--card);border:1px solid var(--ln);border-radius:var(--tc-radius);padding:12px;margin:0 0 10px;';
   var MUTED = 'color:var(--mu);font-size:14px;';
 
   // ---------------- module ----------------
@@ -680,7 +680,7 @@ var TcScreens = (function () {
       var scaleMax = Math.max(24, g.frac + 2, g.cap != null ? g.cap + 2 : 0);
       var pct = function (/** @type {number} */ v) { return Math.min(100, Math.max(0, (v / scaleMax) * 100)).toFixed(1) + '%'; };
       var c = g.corridor;
-      var track = h('div', { style: 'position:relative;height:14px;background:var(--card2);border-radius:7px;overflow:hidden;', 'aria-hidden': 'true' }, [
+      var track = h('div', { style: 'position:relative;height:14px;background:var(--card2);border-radius:var(--tc-radius);overflow:hidden;', 'aria-hidden': 'true' }, [
         c ? h('div', { style: 'position:absolute;top:0;bottom:0;left:' + pct(c[0]) + ';width:calc(' + pct(c[3]) + ' - ' + pct(c[0]) + ');background:var(--chart-seg-a);' }) : null,
         c ? h('div', { style: 'position:absolute;top:0;bottom:0;left:' + pct(c[1]) + ';width:calc(' + pct(c[2]) + ' - ' + pct(c[1]) + ');background:var(--chart-seg-b);' }) : null,
         g.cap != null ? h('div', { style: 'position:absolute;top:0;bottom:0;left:' + pct(g.cap) + ';width:2px;background:var(--bad);' }) : null,
@@ -703,7 +703,7 @@ var TcScreens = (function () {
       if (!d || !d.unmappedCount) return null;
       var n = d.unmappedCount;
       var list = (d.unmapped || []).slice(0, 5).map(function (/** @type {any} */ u) { return typeof u === 'string' ? u : (u && (u.text || u.exerciseRef)) || ''; }).filter(Boolean);
-      return h('div', { style: 'background:var(--amber-bg);border-radius:8px;padding:10px 12px;margin:0 0 10px;', role: 'status' }, [
+      return h('div', { style: 'background:var(--amber-bg);border-radius:var(--tc-radius);padding:10px 12px;margin:0 0 10px;', role: 'status' }, [
         n + (n === 1 ? ' Übung ist nicht zugeordnet und zählt noch nicht.' : ' Übungen sind nicht zugeordnet und zählen noch nicht.'),
         list.length ? h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px;' }, list.map(function (/** @type {string} */ nm) {
           return h('button', { type: 'button', style: BTN, 'aria-label': 'Zuordnen: ' + nm, onclick: function () { openMapName(nm); } }, nm);
@@ -734,7 +734,7 @@ var TcScreens = (function () {
         return it.kind === 'review_finding' && !it.readOnly && String(it.status || 'pending') === 'pending';
       });
       var reports = (st.inbox || []).filter(function (/** @type {any} */ it) { return it.kind === 'report' && it.report; });
-      if (revItems.length) kids.push(h('div', { role: 'status', style: 'background:var(--ok-bg);border:1px solid var(--ok);border-radius:8px;padding:8px 10px;margin:0 0 8px;' },
+      if (revItems.length) kids.push(h('div', { role: 'status', style: 'background:var(--ok-bg);border:1px solid var(--ok);border-radius:var(--tc-radius);padding:8px 10px;margin:0 0 8px;' },
         [h('span', null, 'Auswertung der letzten Einheit: ' + revItems.length + ' offener Befund' + (revItems.length > 1 ? 'e' : '') + '. '), h('button', { type: 'button', style: BTN, onclick: function () { setTab('woche'); } }, 'Ansehen')]));
       else if (reports.length) kids.push(note('Auswertung der letzten Einheit: keine Auffälligkeiten. Details in der Woche.'));
       // plan of the day
@@ -760,7 +760,7 @@ var TcScreens = (function () {
       }
       // body package due
       var due = bodyDue();
-      if (due) kids.push(h('div', { style: 'background:var(--info-bg);border-radius:8px;padding:10px 12px;margin:0 0 10px;' }, [due + ' ', h('button', { type: 'button', style: BTN, onclick: function () { setTab('koerper'); } }, 'Zum Körperpaket')]));
+      if (due) kids.push(h('div', { style: 'background:var(--info-bg);border-radius:var(--tc-radius);padding:10px 12px;margin:0 0 10px;' }, [due + ' ', h('button', { type: 'button', style: BTN, onclick: function () { setTab('koerper'); } }, 'Zum Körperpaket')]));
       return kids;
     }
     /** @returns {string} text if the body package is overdue, else '' */
@@ -868,7 +868,7 @@ var TcScreens = (function () {
       var acts = inboxActions(items, done);
       if (st.decideLast) kids.push(h('p', { style: 'margin:6px 0;font-weight:600;color:var(--info);', role: 'status' }, st.decideLast)); // the decided item has left the list: the answer is shown above it
       kids.push(card('Handlungsbedarf', acts.length ? acts.map(function (a) {
-        return h('div', { style: 'display:flex;gap:8px;align-items:center;justify-content:space-between;margin:4px 0;' }, [h('span', { style: 'font-weight:600;color:var(--warn);' }, a.text),
+        return h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:4px 0;' }, [h('span', { style: 'font-weight:600;color:var(--warn);' }, a.text),
           a.key ? h('button', { type: 'button', style: BTN, 'aria-label': 'Als erledigt markieren', onclick: function () { done.push(/** @type {string} */ (a.key)); try { ctx.lsSet(LS_DONE, JSON.stringify(done.slice(-50))); } catch { /* storage blocked: hidden until the next reload */ } render(); } }, 'Erledigt') : null]);
       }) : [note('Nichts zu tun.')]));
       var hasReport = items.some(function (/** @type {any} */ it) { return it.kind === 'report' && it.report; });
@@ -918,7 +918,7 @@ var TcScreens = (function () {
           [(it.kind === 'daily_plan' || it.kind === 'horizon') && it.review && it.review.state !== 'done' && it.review.state !== 'queued' && it.decide && it.decide.length ? h('button', { type: 'button', style: BTN, disabled: st.decideBusy ? true : null, 'aria-label': 'KI-Prüfung anfordern: ' + m.title, onclick: function () { reviewItem(it); } }, 'KI-Prüfung') : null], // D165: manual AG-03 review of the stored plan
           [it.kind === 'daily_plan' && it.planDate && it.decide && it.decide.indexOf('accept') >= 0 ? ((st.adjustOpen || (st.adjustOpen = {}))[it.id] ? h('div', { style: 'margin:6px 0;', role: 'group', 'aria-label': 'Vorschlag anpassen: ' + m.title }, [
             h('input', { type: 'text', value: ((st.adjustText || (st.adjustText = {}))[it.id]) || '', placeholder: 'z. B. Übung X streichen, dafür Y 3 Sätze', 'aria-label': 'Anpassung beschreiben: ' + m.title, style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;width:100%;', oninput: function (/** @type {any} */ ev) { (st.adjustText || (st.adjustText = {}))[it.id] = String(ev && ev.target ? ev.target.value : ''); } }),
-            h('div', { style: 'display:flex;gap:8px;margin-top:6px;' }, [
+            h('div', { class: 'btnrow', style: 'margin-top:6px;' }, [
               h('button', { type: 'button', style: BTN, 'aria-label': 'Anpassung senden: ' + m.title, onclick: function () { adjustItem(it); } }, 'Anpassen senden'),
               h('button', { type: 'button', style: BTN, onclick: function () { (st.adjustOpen || (st.adjustOpen = {}))[it.id] = false; render(); } }, 'Abbrechen')])]) : h('button', { type: 'button', style: BTN, 'aria-label': 'Vorschlag per Anweisung anpassen: ' + m.title, onclick: function () { (st.adjustOpen || (st.adjustOpen = {}))[it.id] = true; render(); } }, 'Anpassen …')) : null], // D164
           [decisionButtons(it).length ? h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;' }, decisionButtons(it).map(function (/** @type {any} */ b) {
@@ -966,7 +966,7 @@ var TcScreens = (function () {
       }
       // scrollable on overflow: the overlay itself scrolls as a fallback, the sheet caps at 92% and scrolls (overscroll contained, touch momentum on iOS); the header stays sticky so "Schließen" is always reachable
       return h('div', { role: 'dialog', 'aria-label': 'Wochenplan der Woche', style: 'position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:60;overflow-y:auto;' }, [
-        h('div', { style: 'background:var(--card);color:var(--ink);width:100%;border-radius:20px 20px 0 0;padding:14px;max-height:92%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:flex;flex-direction:column;gap:8px;' }, [
+        h('div', { style: 'background:var(--card);color:var(--ink);width:100%;border-radius:8px 8px 0 0;padding:14px;max-height:92%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:flex;flex-direction:column;gap:8px;' }, [
           h('div', { style: 'display:flex;align-items:center;gap:8px;position:sticky;top:-14px;background:var(--card);padding:6px 0;z-index:1;' }, [
             h('h2', { style: 'margin:0;font-size:18px;flex:1;' }, title),
             h('button', { type: 'button', style: BTN, onclick: function () { st.wpOpen = false; render(); } }, 'Schließen')]),
@@ -979,9 +979,9 @@ var TcScreens = (function () {
       var d = weekData();
       var kids = [];
       var head = d ? 'Woche ' + deDate(d.weekStart) + ' – ' + deDate(d.weekEnd) : 'Woche';
-      kids.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px;' }, [
+      kids.push(h('div', { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px;' }, [
         h('strong', null, head),
-        h('span', { style: 'display:flex;gap:8px;' }, [
+        h('span', { class: 'btnrow', style: '' }, [
           h('button', { type: 'button', style: BTN, 'aria-label': 'Wochenplan anzeigen', onclick: function () { openWeekPlan(); } }, 'Wochenplan'),
           h('button', { type: 'button', style: BTN, onclick: function () { loadWeek(); } }, 'Aktualisieren')])]));
       if (st.weekErr) kids.push(note(st.weekErr, 'var(--bad)'));
@@ -1032,7 +1032,7 @@ var TcScreens = (function () {
       var d = t.data, C = /** @type {any} */ (globalThis).TcChart, doc = /** @type {any} */ (globalThis).document;
       kids.push(h('select', { 'aria-label': 'Übung', style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;width:100%;margin:0 0 8px;', onchange: function (/** @type {any} */ ev) { t.ex = String(ev.target.value); t.data = null; loadTrend(t.ex); render(); } },
         (d.exercises || []).map(function (/** @type {any} */ e) { return h('option', { value: e.id, selected: e.id === d.exerciseId }, e.name + ' (' + e.n + ' Sätze)'); })));
-      kids.push(h('div', { style: 'display:flex;gap:8px;margin:0 0 6px;' }, [[28, '4 Wochen'], [0, 'Alles']].map(function (/** @type {any} */ z) {
+      kids.push(h('div', { class: 'btnrow', style: 'margin:0 0 6px;' }, [[28, '4 Wochen'], [0, 'Alles']].map(function (/** @type {any} */ z) {
         var on = (st.chartDays || 0) === z[0];
         return h('button', { type: 'button', 'aria-pressed': on ? 'true' : 'false', style: on ? BTN_ON : BTN, onclick: function () { st.chartDays = z[0]; render(); } }, z[1]);
       })));
@@ -1062,10 +1062,10 @@ var TcScreens = (function () {
           h('input', { type: 'text', inputmode: mode, value: e.vals[key], 'aria-label': label + ' ' + ex.name, style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);width:84px;padding:4px 8px;',
             oninput: function (/** @type {any} */ ev) { e.vals[key] = ev.target.value; } })]);
       };
-      return h('div', { style: 'margin:4px 0 8px;padding:8px;background:var(--card2);border-radius:8px;' }, [
+      return h('div', { style: 'margin:4px 0 8px;padding:8px;background:var(--card2);border-radius:var(--tc-radius);' }, [
         h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;' }, [inp('weight', 'Gewicht', 'decimal'), inp('reps', 'Wdh.', 'numeric'), inp('rir', 'RIR', 'decimal')]),
         e.err ? note(e.err, 'var(--bad)') : null,
-        h('div', { style: 'display:flex;gap:8px;margin-top:8px;' }, [
+        h('div', { class: 'btnrow', style: 'margin-top:8px;' }, [
           h('button', { type: 'button', style: BTN_ON, onclick: function () { histSave(set); } }, 'Speichern'),
           h('button', { type: 'button', style: BTN, onclick: function () { st.hist.editing = null; render(); } }, 'Abbrechen')]),
       ]);
@@ -1179,9 +1179,9 @@ var TcScreens = (function () {
         } })]);
       var gyms = gymChoices();
       if (f.gym && f.gym !== '__other' && !gyms.some(function (g) { return g.id === f.gym; })) gyms.unshift({ id: f.gym, label: gymName(f.gym) });
-      var askBox = f.ask ? h('div', { role: 'alertdialog', 'aria-label': f.ask.msg, style: 'margin:8px 0;padding:10px;border:2px solid var(--ink);border-radius:10px;background:var(--amber-bg);' }, [
+      var askBox = f.ask ? h('div', { role: 'alertdialog', 'aria-label': f.ask.msg, style: 'margin:8px 0;padding:10px;border:2px solid var(--ink);border-radius:var(--tc-radius);background:var(--amber-bg);' }, [
         h('p', { style: 'margin:0 0 8px;font-weight:600;' }, f.ask.msg),
-        h('div', { style: 'display:flex;gap:8px;' }, [
+        h('div', { class: 'btnrow', style: '' }, [
           h('button', { type: 'button', style: BTN_ON, onclick: function () { var a = f.ask; f.ask = null; a.onYes(); render(); } }, f.ask.yes),
           h('button', { type: 'button', style: BTN, onclick: function () { f.ask = null; render(); } }, f.ask.no)])]) : null;
       var kids = [h('strong', null, 'Einheit nachtragen'), askBox, note('Für eine Einheit, die du nicht live erfasst hast. Heutige Einheit und Plan bleiben unberührt.'),
@@ -1194,7 +1194,7 @@ var TcScreens = (function () {
         var alias = /** @type {any} */ (ctx.bootstrap()) && /** @type {any} */ (ctx.bootstrap()).exerciseAlias;
         var nm = String(ex.name || '').trim();
         var known = !!ex.exerciseId || (!!nm && alias && Object.prototype.hasOwnProperty.call(alias, nm.toLowerCase()));
-        kids.push(h('div', { style: 'margin:10px 0 4px;padding:8px;background:var(--card2);border-radius:8px;' }, [
+        kids.push(h('div', { style: 'margin:10px 0 4px;padding:8px;background:var(--card2);border-radius:var(--tc-radius);' }, [
           h('div', { style: 'display:flex;align-items:center;gap:8px;' }, [h('strong', { style: 'flex:1;' }, 'Übung ' + (xi + 1) + ': ' + nm),
             h('button', { type: 'button', style: BTN, disabled: xi === 0, 'aria-label': 'Übung ' + (xi + 1) + ' nach oben', onclick: function () { if (moveRetroExercise(f, xi, -1)) render(); } }, '↑'),
             h('button', { type: 'button', style: BTN, disabled: xi === f.exs.length - 1, 'aria-label': 'Übung ' + (xi + 1) + ' nach unten', onclick: function () { if (moveRetroExercise(f, xi, 1)) render(); } }, '↓'),
@@ -1214,29 +1214,29 @@ var TcScreens = (function () {
           return h('div', { style: 'margin:6px 0 0;' }, [
             h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;' }, [h('span', { style: 'min-width:20px;' }, String(si + 1)), cell('Gewicht', 'w', 'decimal'), cell('Wdh.', 'r', 'numeric'), rirSel]
               .concat(freeRir ? [cell('RIR (z. B. 0,5)', 'i', 'decimal')] : []))]);
-        })).concat([h('div', { style: 'margin-top:6px;display:flex;gap:8px;' }, [
-          h('button', { type: 'button', style: BTN, onclick: function () { ex.sets.push(nextRetroSet(ex.sets[ex.sets.length - 1])); f.dirty = true; ex.touched = true; render(); } }, 'Satz +'),
-          ex.sets.length > 1 ? h('button', { type: 'button', style: BTN, 'aria-label': 'Letzten Satz von Übung ' + (xi + 1) + ' entfernen', onclick: function () { ex.sets.pop(); f.dirty = true; ex.touched = true; render(); } }, 'Satz −') : null,
+        })).concat([h('div', { class: 'btnrow', style: 'margin-top:6px;' }, [
+          h('button', { type: 'button', style: BTN, onclick: function () { ex.sets.push(nextRetroSet(ex.sets[ex.sets.length - 1])); f.dirty = true; ex.touched = true; render(); } }, 'Satz hinzufügen'),
+          ex.sets.length > 1 ? h('button', { type: 'button', style: BTN, 'aria-label': 'Letzten Satz von Übung ' + (xi + 1) + ' entfernen', onclick: function () { ex.sets.pop(); f.dirty = true; ex.touched = true; render(); } }, 'Letzten Satz entfernen') : null,
           ex.planned && !ex.touched ? h('button', { type: 'button', style: BTN, 'aria-label': 'Übung ' + (xi + 1) + ' wie geplant bestätigen', onclick: function () { ex.touched = true; render(); } }, '✓ wie geplant') : null])])));
       });
       if (f.picking || !f.exs.length) {
-        var box2 = h('div', { style: 'margin:8px 0;padding:8px;border:1px dashed var(--ln);border-radius:8px;' }, [h('div', { style: MUTED }, f.exs.length ? 'Übung hinzufügen' : 'Übung wählen')]);
+        var box2 = h('div', { style: 'margin:8px 0;padding:8px;border:1px dashed var(--ln);border-radius:var(--tc-radius);' }, [h('div', { style: MUTED }, f.exs.length ? 'Übung hinzufügen' : 'Übung wählen')]);
         picker().mount(box2, { catalog: catalog, type: function () { return f.type; }, gym: function () { return retroGym(f); }, onPick: function (/** @type {any} */ sel) {
           f.exs.push(pickedRetroRow(catalog(), ctx.bootstrap(), f.type, retroGym(f), sel)); f.dirty = true; f.picking = false; render(); // D169: Wdh/RIR come from the template, not empty
         } });
         kids.push(box2);
       } else kids.push(h('button', { type: 'button', style: BTN + 'margin:6px 0;', onclick: function () { f.picking = true; render(); } }, 'Übung +'));
       if (f.err) kids.push(note(f.err, 'var(--bad)'));
-      kids.push(h('div', { style: 'display:flex;gap:8px;margin-top:8px;' }, [
+      kids.push(h('div', { class: 'btnrow', style: 'margin-top:8px;' }, [
         h('button', { type: 'button', style: BTN_ON, onclick: retroSave }, 'Nachtrag speichern'),
         h('button', { type: 'button', style: BTN, onclick: function () { st.hist.add = null; render(); } }, 'Abbrechen')]));
-      return h('div', { style: 'margin:0 0 12px;padding:10px;border:1px solid var(--ln);border-radius:10px;' }, kids);
+      return h('div', { style: 'margin:0 0 12px;padding:10px;border:1px solid var(--ln);border-radius:var(--tc-radius);' }, kids);
     }
 
     function renderVerlauf() {
       var hs = st.hist, ws = histWeek(), kids = [];
       var canBack = ws > addWeeks(weekStart(), -HIST_MAX_WEEKS_BACK), canFwd = ws < weekStart();
-      kids.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px;' }, [
+      kids.push(h('div', { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px;' }, [
         h('button', { type: 'button', style: BTN, disabled: !canBack, 'aria-label': 'Vorherige Woche', onclick: function () { histShift(-1); } }, '‹'),
         h('strong', null, deDate(ws) + ' – ' + deDate(addDays(ws, 6))),
         h('button', { type: 'button', style: BTN, disabled: !canFwd, 'aria-label': 'Nächste Woche', onclick: function () { histShift(1); } }, '›')]));
@@ -1247,7 +1247,7 @@ var TcScreens = (function () {
       if (!hs.data) { if (!hs.err) kids.push(note('Lade …')); return kids; }
       if (hs.data.fallbackWeekStart) kids.push(note('Keine Einheiten in der Woche ab ' + deDate(ws) + ' – angezeigt wird die neueste Woche mit Daten (ab ' + deDate(hs.data.fallbackWeekStart) + ').')); // D126
       var view = hs.view === 'tabelle' || hs.view === 'trend' ? hs.view : 'liste';
-      kids.push(h('div', { role: 'tablist', 'aria-label': 'Ansicht', style: 'display:flex;gap:8px;margin:0 0 8px;' }, [['liste', 'Einheiten'], ['tabelle', 'Tabelle'], ['trend', 'Trend']].map(function (t) {
+      kids.push(h('div', { role: 'tablist', 'aria-label': 'Ansicht', class: 'btnrow', style: 'margin:0 0 8px;' }, [['liste', 'Einheiten'], ['tabelle', 'Tabelle'], ['trend', 'Trend']].map(function (t) {
         var on = view === t[0];
         return h('button', { type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false', style: on ? BTN_ON : BTN, onclick: function () { hs.view = t[0]; hs.editing = null; render(); } }, t[1]);
       })));
@@ -1269,7 +1269,7 @@ var TcScreens = (function () {
         while (dyn.firstChild) dyn.removeChild(dyn.firstChild);
         var fl = filterHist(hs.data, hf), out = /** @type {any[]} */ ([]);
         if (hs.data.sessions.length) {
-          out.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px;' }, [h('span', { style: MUTED, 'aria-live': 'polite' }, fl.count + ' Sätze'),
+          out.push(h('div', { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px;' }, [h('span', { style: MUTED, 'aria-live': 'polite' }, fl.count + ' Sätze'),
             hf.type || hf.ex || hf.q ? h('button', { type: 'button', style: BTN, onclick: function () { hs.f = { type: '', ex: '', q: '' }; hs.editing = null; render(); } }, 'Filter zurücksetzen') : null]));
           if (!fl.sessions.length) out.push(note('Kein Satz passt zum Filter.'));
         }
@@ -1368,7 +1368,7 @@ var TcScreens = (function () {
       var doc = /** @type {any} */ (globalThis).document;
       var svg = C ? C.render(doc, { points: hist.map(function (/** @type {any} */ w) { return { x: w.weekStart, y: w.mean }; }), periodDays: st.chartDays || null, unit: 'kg', label: 'Wochenmittel Körpergewicht' }) : null;
       if (svg) {
-        kids.push(h('div', { style: 'display:flex;gap:8px;margin:0 0 6px;' }, [[28, '4 Wochen'], [0, 'Alles']].map(function (/** @type {any} */ z) {
+        kids.push(h('div', { class: 'btnrow', style: 'margin:0 0 6px;' }, [[28, '4 Wochen'], [0, 'Alles']].map(function (/** @type {any} */ z) {
           var on = (st.chartDays || 0) === z[0];
           return h('button', { type: 'button', 'aria-pressed': on ? 'true' : 'false', style: on ? BTN_ON : BTN, onclick: function () { st.chartDays = z[0]; render(); } }, z[1]);
         })));
@@ -1416,7 +1416,7 @@ var TcScreens = (function () {
         var val = idx == null ? f[/** @type {'waist'} */ (key)] : f.weights[idx];
         return h('label', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 6px;min-height:48px;' }, [
           h('span', { style: 'min-width:110px;' }, label),
-          h('input', { type: 'text', inputmode: key === 'note' ? 'text' : 'decimal', autocomplete: 'off', value: val, 'aria-label': label + ' (' + unit + ')', style: 'flex:1;min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:6px 10px;border:1px solid var(--ln);border-radius:8px;',
+          h('input', { type: 'text', inputmode: key === 'note' ? 'text' : 'decimal', autocomplete: 'off', value: val, 'aria-label': label + ' (' + unit + ')', style: 'flex:1;min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:6px 10px;border:1px solid var(--ln);border-radius:var(--tc-radius);',
             oninput: function (/** @type {any} */ ev) { if (idx == null) /** @type {any} */ (f)[key] = ev.target.value; else f.weights[idx] = ev.target.value; st.confirm = null; st.msg = ''; st.formDirty = true; } }),
           h('span', { style: MUTED + 'min-width:32px;' }, unit)]);
       };
@@ -1437,7 +1437,7 @@ var TcScreens = (function () {
       var meanTxt = mean === null ? 'Wochenmittel: kein Urteil (mindestens 4 Wiegungen nötig).' : 'Wochenmittel ' + fmtNum(mean) + ' kg' + (prev && prev.mean ? ' (Vorwoche ' + fmtNum(prev.mean) + ' kg, ' + (mean - prev.mean >= 0 ? '+' : '') + fmtNum(((mean - prev.mean) / prev.mean) * 100).replace('0,0', '0') + ' %)' : '') + '.';
       kids.push(note(meanTxt));
       chk.errors.forEach(function (e) { kids.push(note(e, 'var(--bad)')); });
-      if (st.confirm && st.confirm.length) kids.push(h('div', { style: 'background:var(--amber-bg);border-radius:8px;padding:10px 12px;margin:0 0 10px;', role: 'alert' }, [
+      if (st.confirm && st.confirm.length) kids.push(h('div', { style: 'background:var(--amber-bg);border-radius:var(--tc-radius);padding:10px 12px;margin:0 0 10px;', role: 'alert' }, [
         'Bitte prüfen:', h('ul', { style: 'margin:4px 0;padding-left:20px;' }, st.confirm.map(function (/** @type {any} */ r) { return h('li', null, r); })),
         h('button', { type: 'button', style: BTN_ON, onclick: function () { doSave(true); } }, 'Ja, stimmt'), h('button', { type: 'button', style: BTN, onclick: function () { st.confirm = null; render(); } }, 'Korrigieren')]));
       if (st.msg) kids.push(note(st.msg, 'var(--ok)'));
@@ -1646,16 +1646,17 @@ var TcScreens = (function () {
         if (st.tab === 'einst') render();
       }, function () { var L2 = llmState(); L2.busy = ''; L2.msg = 'Keine Verbindung.'; render(); });
     }
-    function renderLlmCard() {
+    /** @param {any} [wrap] */
+    function renderLlmCard(wrap) {
       var L = llmState();
       loadLlm();
       /** @type {any[]} */ var kids = [];
       kids.push(note('API-Schlüssel werden als Script-Property gespeichert und nie angezeigt. „litellm“ = LiteLLM-Proxy (alle dort angebundenen APIs), „gemini“ = direkt. Modell-Liste: live vom Anbieter (10 min Cache).'));
       if (L.provErr) kids.push(note(L.provErr, 'var(--bad)'));
       (L.providers || []).forEach(function (/** @type {any} */ p) {
-        kids.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:40px;' }, [
+        kids.push(h('div', { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;min-height:40px;' }, [
           h('span', null, p.name + (p.keySet ? ' (Schlüssel gesetzt)' : ' (kein Schlüssel)') + (p.baseUrl ? ' · ' + p.baseUrl : '')),
-          h('span', { style: 'display:flex;gap:6px;' }, [
+          h('span', { style: 'display:flex;flex-wrap:wrap;gap:6px;' }, [
             h('button', { type: 'button', style: BTN, 'aria-label': 'Modelle laden: ' + p.name, onclick: function () { loadModels(p.name, true); } }, 'Modelle laden'),
             h('button', { type: 'button', style: BTN, 'aria-label': 'Schlüssel ändern: ' + p.name, onclick: function () { L.provForm = { open: true, name: p.name, key: '', baseUrl: p.baseUrl || '' }; render(); } }, 'Schlüssel …')
           ])
@@ -1666,12 +1667,12 @@ var TcScreens = (function () {
       kids.push(h('button', { type: 'button', style: BTN, onclick: function () { L.provForm = { open: true, name: '', key: '', baseUrl: '' }; render(); } }, 'Anbieter hinzufügen …'));
       if (L.provForm.open) {
         var f = L.provForm;
-        kids.push(h('div', { style: 'border:1px solid var(--ln);border-radius:8px;padding:8px;margin:6px 0;', role: 'group', 'aria-label': 'API anbinden' }, [
+        kids.push(h('div', { style: 'border:1px solid var(--ln);border-radius:var(--tc-radius);padding:8px;margin:6px 0;', role: 'group', 'aria-label': 'API anbinden' }, [
           h('div', { style: MUTED + 'margin-bottom:4px;' }, 'API anbinden / Schlüssel ändern (Schlüssel leer = entfernen)'),
           h('input', { type: 'text', value: f.name, placeholder: 'Anbieter (z. B. litellm, gemini)', 'aria-label': 'Anbieter', style: 'width:100%;min-height:36px;margin-bottom:4px;', oninput: function (/** @type {any} */ ev) { f.name = String(ev && ev.target ? ev.target.value : ''); } }),
           h('input', { type: 'password', value: f.key, placeholder: 'API-Schlüssel', 'aria-label': 'API-Schlüssel', style: 'width:100%;min-height:36px;margin-bottom:4px;', oninput: function (/** @type {any} */ ev) { f.key = String(ev && ev.target ? ev.target.value : ''); } }),
           h('input', { type: 'text', value: f.baseUrl, placeholder: 'Basis-URL https://… (optional)', 'aria-label': 'Basis-URL', style: 'width:100%;min-height:36px;margin-bottom:6px;', oninput: function (/** @type {any} */ ev) { f.baseUrl = String(ev && ev.target ? ev.target.value : ''); } }),
-          h('div', { style: 'display:flex;gap:8px;' }, [
+          h('div', { class: 'btnrow', style: '' }, [
             h('button', { type: 'button', style: BTN, disabled: !!L.busy, onclick: function () { saveProviderCfg(); } }, 'Speichern'),
             h('button', { type: 'button', style: BTN, onclick: function () { f.open = false; render(); } }, 'Abbrechen')
           ])
@@ -1717,15 +1718,15 @@ var TcScreens = (function () {
           kids.push(h('details', { style: 'margin:6px 0;', open: L.open[t.task] ? true : null, ontoggle: function (/** @type {any} */ ev) { L.open[t.task] = Boolean(ev && ev.target && ev.target.open); } }, [
             h('summary', { style: 'cursor:pointer;font-weight:600;min-height:32px;' }, label + ' (' + t.task + ', ' + rows.length + ' Zeilen)'),
             h('div', null, rowKids),
-            h('div', { style: 'display:flex;gap:8px;margin-top:4px;' }, [
-              h('button', { type: 'button', style: BTN, onclick: function () { var a = opts[0] || ''; rows.push({ order: rows.length + 1, alias: a, model: a, provider: aliasProvider(a, ''), active: true, priceIn: '', priceOut: '', timeoutS: '', maxTokens: '', temperature: '' }); render(); } }, 'Zeile +'),
+            h('div', { class: 'btnrow', style: 'margin-top:4px;' }, [
+              h('button', { type: 'button', style: BTN, onclick: function () { var a = opts[0] || ''; rows.push({ order: rows.length + 1, alias: a, model: a, provider: aliasProvider(a, ''), active: true, priceIn: '', priceOut: '', timeoutS: '', maxTokens: '', temperature: '' }); render(); } }, 'Zeile hinzufügen'),
               h('button', { type: 'button', style: BTN, disabled: !!L.busy, onclick: function () { saveRoutingTask(t.task); } }, 'Speichern')
             ])
           ]));
         });
       }
       if (L.msg) kids.push(note(L.msg, /gespeichert/.test(L.msg) ? 'var(--ok)' : 'var(--bad)'));
-      return card('LLM: Anbieter & Modell-Routing', kids);
+      return (wrap || card)('LLM: Anbieter & Modell-Routing', kids);
     }
     /** @param {string} key @param {any} value */
     function saveConfigKey(key, value) {
@@ -1778,9 +1779,17 @@ var TcScreens = (function () {
           }))
         ]);
       };
+      /** Collapsible Einstellungen section (native details/summary = keyboard accessible); open state lives in st.einst.open only, first section open by default. @param {string} title @param {any[]} body @returns {any} */
+      var fold = function (title, body) {
+        if (!E.open) E.open = {};
+        var isOpen = title in E.open ? E.open[title] === true : title === 'Darstellung';
+        var sum = h('summary', { class: 'tc-fold-sum', 'aria-expanded': isOpen ? 'true' : 'false', style: 'cursor:pointer;font-size:18px;font-weight:700;min-height:var(--tc-btn-min,44px);display:flex;align-items:center;' }, title);
+        var det = h('details', { class: 'tc-fold', 'data-fold': title, open: isOpen ? true : null, style: CARD, ontoggle: function (/** @type {any} */ ev) { var d = (ev && ev.target) || det; E.open[title] = d.open === true; sum.setAttribute('aria-expanded', d.open === true ? 'true' : 'false'); } }, [sum].concat(body));
+        return det;
+      };
       var kids = [];
       // Card 1: Darstellung (per device, localStorage only — D136, no server call)
-      kids.push(card('Darstellung', [
+      kids.push(fold('Darstellung', [
         chipRow('Design', TS.THEMES, E.display.theme, TS.THEME_DE, function (v) { E.display = Object.assign({}, E.display, { theme: v }); TS.applyDisplay(ctx, E.display); render(); }),
         chipRow('Schriftgröße', TS.SIZES, E.display.size, TS.SIZE_DE, function (v) { E.display = Object.assign({}, E.display, { size: v }); TS.applyDisplay(ctx, E.display); render(); }),
         chipRow('Schaltflächen', TS.BUTTONS, E.display.buttons, TS.BUTTONS_DE, function (v) { E.display = Object.assign({}, E.display, { buttons: v }); TS.applyDisplay(ctx, E.display); render(); }),
@@ -1794,7 +1803,7 @@ var TcScreens = (function () {
         var val = curVal(t.key);
         if (t.kind === 'bool') {
           var on = TS.boolOf(val);
-          trig.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:48px;' }, [
+          trig.push(h('div', { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;min-height:48px;' }, [
             h('span', null, t.label),
             h('button', { type: 'button', style: BTN, 'aria-pressed': on ? 'true' : null, 'aria-label': t.label + ' umschalten', disabled: !!E.saveBusy[t.key],
               onclick: function () { var nv = !on; E.draft[t.key] = nv ? 'TRUE' : 'FALSE'; render(); saveConfigKey(t.key, nv); } }, TS.boolDe(on))
@@ -1831,34 +1840,34 @@ var TcScreens = (function () {
         }
       });
       // D155: manual research trigger button (research_run job via api_enqueueJob)
-      trig.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:48px;margin-top:8px;' }, [
+      trig.push(h('div', { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;min-height:48px;margin-top:8px;' }, [
         h('span', null, 'Recherche jetzt starten'),
         h('button', { type: 'button', id: 'btn-research-now', style: BTN, disabled: !!E.researchBusy, onclick: function () { startResearch(); } }, E.researchBusy ? 'Läuft …' : 'Jetzt starten')
       ]));
       if (E.msg) trig.push(note(E.msg, /geändert|fehlgeschlagen|Verbindung/.test(E.msg) ? 'var(--bad)' : 'var(--ok)'));
       trig.push(note('KI-Modelle pro Funktion, API-Schlüssel und Preise verwaltest du in der Karte „LLM: Anbieter & Modell-Routing“ darunter.'));
       trig.push(note('LLM-Debug speichert echte API-Antworten höchstens eine Stunde vorübergehend im Script-Cache und zeigt sie als Pop-up. Antworten können Trainings- und Gesundheitsdaten enthalten; Debug nur kurz aktivieren.'));
-      kids.push(card('Trigger', trig));
-      kids.push(renderLlmCard()); // E-8b: Anbieter-Schlüssel + ModelRouting-Editor
+      kids.push(fold('Trigger', trig));
+      kids.push(renderLlmCard(fold)); // E-8b: Anbieter-Schlüssel + ModelRouting-Editor
 
       // Card: Gyms und Geräte (E-9 Wave 2: linked devices per gym, share confirmation)
-      kids.push(card('Gyms und Geräte', [
+      kids.push(fold('Gyms und Geräte', [
         h('button', { type: 'button', style: BTN, onclick: function () { openGymList(); } }, 'Gyms verwalten'),
         note('Geräte pro Gym verknüpfen; gleiches Modell in mehreren Gyms kann Lasten teilen (nach deiner Bestätigung).')
       ]));
-      kids.push(card('Verbindung und Daten', [row('Offene Einträge', pend), row('Abgelehnte Einträge', rejected.length),
+      kids.push(fold('Verbindung und Daten', [row('Offene Einträge', pend), row('Abgelehnte Einträge', rejected.length),
         h('div', null, [h('button', { type: 'button', style: BTN, onclick: function () { ctx.kick(true); render(); } }, 'Jetzt senden'),
           h('button', { type: 'button', style: BTN, onclick: function () { loadWeek(); loadBody(); } }, 'Daten neu laden')])]));
-      if (rejected.length) kids.push(card('Zuletzt abgelehnt', rejected.slice(-5).reverse().map(function (/** @type {any} */ e) {
+      if (rejected.length) kids.push(fold('Zuletzt abgelehnt', rejected.slice(-5).reverse().map(function (/** @type {any} */ e) {
         return h('div', { style: 'margin:0 0 6px;' }, [h('strong', null, (e.op && e.op.type) || 'Eintrag'), h('div', { style: MUTED }, (e.err && e.err.msg) || 'abgelehnt')]);
       })));
       var prefBox = h('div', null, []);
       try { prefsRef().renderInto(ctx, prefBox, render); } catch (e) { prefBox.appendChild(h('div', { style: 'color:var(--bad);' }, 'Regeln nicht verfügbar: ' + String(e))); }
-      kids.push(card('Regeln', [prefBox]));
-      kids.push(card('Rechenparameter (nur Anzeige)', [row('Ziel je Gruppe', p['corridor.target.min'] != null ? p['corridor.target.min'] + '–' + p['corridor.target.max'] + ' Sätze' : ''),
+      kids.push(fold('Regeln', [prefBox]));
+      kids.push(fold('Rechenparameter (nur Anzeige)', [row('Ziel je Gruppe', p['corridor.target.min'] != null ? p['corridor.target.min'] + '–' + p['corridor.target.max'] + ' Sätze' : ''),
         row('Akzeptabel', p['corridor.ok.min'] != null ? p['corridor.ok.min'] + '–' + p['corridor.ok.max'] + ' Sätze' : ''), row('Waden-Obergrenze', p['cap.week.calves']),
         row('Obergrenze je Einheit', p['session.group_cap']), note('Diese Zahlen kommen aus der Tabelle RuleParams und werden nicht hier geändert.')]));
-      kids.push(card('Version', [row('Server-Build', boot && boot.serverBuildId), row('Regeln', boot && boot.rulesHash), row('Schema', boot && boot.schemaV)]));
+      kids.push(fold('Version', [row('Server-Build', boot && boot.serverBuildId), row('Regeln', boot && boot.rulesHash), row('Schema', boot && boot.schemaV)]));
       return kids;
     }
 
@@ -1958,7 +1967,7 @@ var TcScreens = (function () {
       var catRow = link.equipmentId ? cat.filter(function (/** @type {any} */ c) { return c.equipmentId === link.equipmentId; })[0] : null;
       var label = link.equipmentId ? (picker().deviceLabel(catRow) || link.equipmentId) : (link.genericName || '—');
       /** @param {string} txt @param {boolean} on */
-      var chip = function (txt, on) { return h('span', { style: 'font-size:12px;border-radius:6px;padding:2px 8px;margin-left:6px;border:1px solid ' + (on ? 'var(--info)' : 'var(--ctl-border)') + ';color:' + (on ? 'var(--info)' : 'var(--mu)') + ';font-weight:' + (on ? '700' : '400') + ';', class: 'chip' }, txt); };
+      var chip = function (txt, on) { return h('span', { style: 'font-size:12px;border-radius:var(--tc-radius);padding:2px 8px;margin-left:6px;border:1px solid ' + (on ? 'var(--info)' : 'var(--ctl-border)') + ';color:' + (on ? 'var(--info)' : 'var(--mu)') + ';font-weight:' + (on ? '700' : '400') + ';', class: 'chip' }, txt); };
       var kids = [h('div', { style: 'display:flex;align-items:center;flex-wrap:wrap;min-height:44px;' }, [
         h('strong', null, label),
         chip(presentDe(link.present), link.present === 'yes'),

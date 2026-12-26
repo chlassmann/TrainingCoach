@@ -54,7 +54,7 @@ function harness(mode) {
   const sheets = {};
   TABS.forEach((/** @type {any} */ tab) => { sheets[tab.tab] = fakeSheet(headerOf(tab.tab)); });
   const ss = { getSheetByName: (/** @type {string} */ name) => sheets[name] || null };
-  const state = { busy: false, locks: 0, lockCalls: 0, bumps: 0, reads: 0, version: 1, logs: /** @type {any[]} */ ([]), failTabs: /** @type {Record<string,boolean>} */ ({}) };
+  const state = { busy: false, locks: 0, lockCalls: 0, lockWaits: /** @type {any[]} */ ([]), bumps: 0, reads: 0, version: 1, logs: /** @type {any[]} */ ([]), failTabs: /** @type {Record<string,boolean>} */ ({}) };
 
   /** @param {string} tab @param {any[]} rows */
   const seed = (tab, rows) => rows.forEach((row) => sheets[tab].data.push(headerOf(tab).map((column) => row[column] === undefined ? '' : row[column])));
@@ -100,7 +100,8 @@ function harness(mode) {
       return m;
     },
     ApiConfig_str_: (/** @type {any} */ m, /** @type {string} */ key) => (m && m[key] !== undefined ? String(m[key]).trim() : ''), /* P3-1: the parser's str getter, stubbed like read (Api_config.gs is not loaded here) */
-    ApiJobs_withLock_: (/** @type {() => any} */ fn) => {
+    ApiJobs_withLock_: (/** @type {() => any} */ fn, /** @type {number=} */ waitMs) => {
+      state.lockWaits.push(waitMs);
       if (state.busy) return { busy: true };
       state.locks++;
       state.lockCalls++;
@@ -444,6 +445,36 @@ function snapshotFixture(h) {
   const duplicate = h.call('ApiLearning_runJob_(ss, { Job_ID: "JOB1" })');
   assert.strictEqual(duplicate.ok, true);
   assert.strictEqual(h.rows('OpsDedup').length, 1);
+}
+
+{
+  // issue #124 Q2: a normal plan -> start flow must stay verified. runtime context (lock-free, plan time) -> rememberPlan (locked, flush) -> snapshotContext at session_start.
+  for (const scenario of ['quiet', 'pending_successor']) {
+    const h = harness('active');
+    const row = experiment(h, null, { Min_Outcomes: 3, Scope_Key: 'duration|Pull|G1|A|60', Evaluate_After: '2020-01-01T00:00:00.000Z', Evaluate_Until: '2099-01-01T00:00:00.000Z' });
+    h.seed('LearningExperiments', [row]);
+    if (scenario === 'pending_successor') {
+      h.seed('Sessions', [0, 1, 2].map((index) => ({
+        Session_ID: 'OUT' + index, Date: '2026-02-2' + index, Ended_At: '2026-02-2' + index + 'T18:00:00.000Z', Week_Start: '2026-02-20',
+        Session_Type: 'Pull', Gym_ID: 'G1', Time_Budget_Min: 60, Status: 'finished', Session_Min: 60, Session_RPE: 6, Rev: 1,
+        Summary_Json: JSON.stringify({ learning: { verified: true, baselineEstimatedMinutes: 60, estimatedMinutes: 63, planStructure: 'A', plannedSetCount: 1, planItems: [], experimentIds: ['LE1'] }, context: { provided: true, interrupted: false, illness: false, unusualStress: false, travel: false } })
+      })));
+    }
+    h.c.TEST_INPUT = { horizon: [], templates: [], exerciseMuscle: [], date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60 };
+    h.c.TEST_PARAMS = { 'est.overhead.min': 8 };
+    const runtime = h.call('ApiLearning_runtime_(ss, TEST_INPUT, TEST_PARAMS, "2026-03-06")');
+    h.c.TEST_BUILT = { input: h.c.TEST_INPUT, gymId: 'G1', budget: 60, learningApplied: runtime.applied };
+    h.c.TEST_RESULT = { plan: { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, exercises: [] }, source: 'template', gymId: 'G1', timeBudgetMin: 60, estMin: 63, baselineEstMin: 60, proposals: [], warnings: [] };
+    h.c.TEST_PREVIOUS = runtime.context;
+    h.c.PlanCore = { planDay: () => h.c.TEST_RESULT };
+    const remembered = h.call('ApiLearning_rememberPlan_(ss, TEST_BUILT, TEST_PARAMS, TEST_RESULT, TEST_PREVIOUS)');
+    assert.strictEqual(remembered.learningVerified, true, scenario + ': plan-time context equals the locked context');
+    assert.ok(h.state.lockWaits.length && h.state.lockWaits.every((/** @type {any} */ w) => typeof w === 'number' && w >= 2000), scenario + ': the snapshot lock waits long enough to survive a concurrent bootstrap/preload (issue #124 Q2, was 250 ms): ' + JSON.stringify(h.state.lockWaits));
+    const stored = JSON.parse(h.rows('OpsDedup')[0].Result_Json);
+    const current = h.call('ApiLearning_snapshotContext_(ss, new Date().toISOString())');
+    const start = { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, planContent: planContent(remembered.plan) };
+    assert.strictEqual(LearningCore.verifySnapshot(stored, start, current).ok, true, scenario + ': the start-time context equals the snapshot context (' + JSON.stringify(LearningCore.verifySnapshot(stored, start, current)) + ')');
+  }
 }
 
 console.log('learning_adapter_test: ok');

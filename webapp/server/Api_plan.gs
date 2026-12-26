@@ -8,7 +8,16 @@ var API_PLAN_MUSCLE_ROWS = 3000;      // ExerciseMuscle
 var API_PLAN_LOCK_WAIT_MS = typeof API_INTERACTIVE_LOCK_WAIT_MS === 'number' ? API_INTERACTIVE_LOCK_WAIT_MS : 250;
 
 function ApiPlan_learningCacheValid_(cached, context) { return typeof ApiLearning_cacheValid_ === 'function' ? ApiLearning_cacheValid_(cached, context) : true; }
-function ApiPlan_learningRemember_(ss, built, params, result, context, options) { return typeof ApiLearning_rememberPlan_ === 'function' ? ApiLearning_rememberPlan_(ss, built, params, result, context, options) : result; }
+function ApiPlan_learningRemember_(ss, built, params, result, context, options) {
+  if (typeof ApiLearning_rememberPlan_ !== 'function') return result;
+  var out = ApiLearning_rememberPlan_(ss, built, params, result, context, options);
+  // issue #124 Q4: name the concrete reason a plan is left out of the duration calibration (client shows it in the start view)
+  if (out && out.plan && typeof LearningCore !== 'undefined' && typeof LearningCore.unverifiedReason === 'function') {
+    var reason = LearningCore.unverifiedReason(out, context);
+    if (reason) out.plan.learningReason = reason; else delete out.plan.learningReason;
+  }
+  return out;
+}
 function ApiPlan_learningScope_(built, params, result, applied) { return typeof ApiLearning_enforceDurationScope_ === 'function' ? ApiLearning_enforceDurationScope_(built, params, result, applied) : { result: result, applied: applied || [] }; }
 function ApiPlan_learningRememberRevision_(ss, built, params, result, context) {
   var original = result && result.originalResult;
@@ -132,6 +141,8 @@ function ApiPlan_buildInput_(ss, p) {
     if (outRows.length) days = OutlookCore.applyToDays(days, outRows).days;
     weekPlan = days.map(function (d) { return { date: d.date, type: d.type, gymId: d.gymId || '', minutes: d.minutes }; });
   } catch (e) { weekPlan = null; }
+  var weekDay = null;
+  (weekPlan || []).forEach(function (d) { if (d.date === p.date) weekDay = d; });
   if (outRow && String(outRow.Training).toLowerCase() === 'no') {
     return { noTraining: { plan: { date: p.date, sessionType: '', exercises: [], noTraining: true }, ok: true, proposals: [], estMin: 0, warnings: [{ code: 'outlook_no_training', msg: 'Ausblick: kein Training am ' + p.date + '.' }], gymId: '', timeBudgetMin: 0 } };
   }
@@ -141,10 +152,10 @@ function ApiPlan_buildInput_(ss, p) {
 
   // gym: explicit param, else the outlook row, else the gym of today's session, else the last session's gym
   var gymId = String(p.gymId || outGym || gymToday || '');
-  if (!gymId) {
-    var ids = Object.keys(gymOfSession);
-    if (ids.length) gymId = gymOfSession[ids[ids.length - 1]];
-  }
+  var lastGym = '';
+  var ids = Object.keys(gymOfSession);
+  if (ids.length) lastGym = gymOfSession[ids[ids.length - 1]];
+  if (!gymId) gymId = lastGym;
   // time budget: explicit param, else the outlook row, else the weekday/weekend cap from RuleParams (CLAUDE.md: Mo-Fr 60, Sa/So 75)
   var dow = new Date(Date.parse(p.date + 'T00:00:00Z')).getUTCDay();
   var capKey = (dow === 0 || dow === 6) ? 'time.cap.weekend' : 'time.cap.weekday';
@@ -192,7 +203,8 @@ function ApiPlan_buildInput_(ss, p) {
   var learning = typeof ApiLearning_runtime_ === 'function' ? ApiLearning_runtime_(ss, input, params, p.date) : { input: input, params: params, context: { mode: 'off', key: 'off' }, applied: [] };
   if (learning.context) { input = learning.input; params = learning.params; }
   return { input: input, params: params, baselineInput: baselineInput, baselineParams: baselineParams, learningContext: learning.context, learningApplied: learning.applied || [],
-    weekPlan: weekPlan, weekStart: weekStart, gymId: gymId, budget: budget, setDates: setDates, reviewRows: reviewRows };
+    weekPlan: weekPlan, weekStart: weekStart, gymId: gymId, budget: budget,
+    plannedGymId: String(outGym || (weekDay && weekDay.gymId) || gymToday || lastGym || ''), plannedBudgetMin: outMin != null && isFinite(outMin) && outMin >= 10 && outMin <= 240 ? outMin : cap, /* same rule as the client's applyOutlookDefaults (raw outlook minutes, uncapped) */ plannedType: String(outType || (weekDay && weekDay.type) || ''), weekDay: weekDay, setDates: setDates, reviewRows: reviewRows };
 }
 
 /** @param {any} ss @param {string} opId @param {string} opType @returns {any|null} */
@@ -340,7 +352,15 @@ function ApiPlan_run_(ss, p) {
   res.gymId = b.gymId;
   res.timeBudgetMin = b.budget;
   res.learningContextKey = b.learningContext && b.learningContext.key || 'off';
-  if (p.readiness && res.plan) {
+  var need = p.readiness && res.plan ? PlanReviewCore.reviewNeed({
+    readiness: p.readiness, gate: p.gate || {}, weekDay: b.weekDay, plannedGymId: b.plannedGymId, gymId: p.gymId,
+    plannedBudgetMin: b.plannedBudgetMin, budgetMin: p.timeBudgetMin, plannedType: b.plannedType, sessionType: p.sessionType, valid: res.ok !== false
+  }) : null;
+  if (need && !need.needed) {
+    res.llmReview = { state: 'not_requested', coachApproval: 'not_requested', reason: 'no_deviation', summary_de: need.reason_de };
+    try { Api_log_('INFO', 'planReview', 'no deviation, review skipped', { date: p.date }); } catch (e) { /* logging never blocks the plan */ }
+  } else if (p.readiness && res.plan) {
+    if (need && need.reasons.length) res.reviewReasons = need.reasons;
     var raw = b.reviewRows || {};
     var contextFor = function (/** @type {any} */ candidate) {
       return PlanReviewCore.buildContext({

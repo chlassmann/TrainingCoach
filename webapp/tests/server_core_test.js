@@ -212,6 +212,7 @@ test('D202 an unverified snapshot never blocks the session, it only leaves the c
   assert.strictEqual(batch.results[0].stored.learningSnapshot.verified, false);
   assert.strictEqual(batch.results[0].stored.learningSnapshot.reason, 'unverified_snapshot');
   assert.ok((batch.results[0].stored.warnings || []).some((/** @type {any} */ w) => w.code === 'learning_snapshot_unverified'), 'the client is told that the session stays unverified');
+  assert.ok((batch.results[0].stored.warnings || []).some((/** @type {any} */ w) => w.code === 'learning_snapshot_unverified' && /unverifiziert/.test(w.msg) && w.reason === 'unverified_snapshot'), 'issue #124: the warning names the concrete reason');
   const summary = JSON.parse(batch.appends.Sessions[0][columns.Sessions.indexOf('Summary_Json')]);
   assert.strictEqual(summary.learning.verified, false, 'the session is excluded from the duration calibration');
 });
