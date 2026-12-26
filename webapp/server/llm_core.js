@@ -377,7 +377,7 @@ var LlmCore = (function () {
       var gc = {};
       if (isNum(route.Max_Tokens)) gc.maxOutputTokens = Number(route.Max_Tokens);
       if (isNum(route.Temperature)) gc.temperature = Number(route.Temperature);
-      if (req.schema) { gc.responseMimeType = 'application/json'; gc.responseJsonSchema = req.schema.schema; }
+      if (req.schema) { gc.responseMimeType = 'application/json'; gc.responseJsonSchema = geminiSchema(req.schema.schema); } // slim copy; the answer is still validated against the full schema
       if (Object.keys(gc).length) body.generationConfig = gc;
       return body;
     }
@@ -393,6 +393,29 @@ var LlmCore = (function () {
         Job_ID: req.jobId || '', Op_ID: req.opId || ''
       });
     }
+  }
+
+  /** Keywords that blow up Gemini's constrained decoding ("schema produces a constraint that has too many states", 400 on the AG-02 horizon schema). */
+  var GEMINI_DROP = ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minLength', 'maxLength', 'minItems', 'maxItems', 'format', 'pattern', 'multipleOf', 'uniqueItems'];
+  /** Deep copy of a response schema without bounds/length limits/formats, for Gemini only. Structure (type, properties, required, items, enum, additionalProperties, anyOf) stays;
+   * the dropped constraints are still enforced by validate() on the parsed answer (schema_fail -> repair turn). Never mutates the input. @param {any} s @returns {any} */
+  function geminiSchema(s) {
+    if (Array.isArray(s)) return s.map(geminiSchema);
+    if (!s || typeof s !== 'object') return s;
+    /** @type {any} */ var o = {};
+    Object.keys(s).forEach(function (k) {
+      if (GEMINI_DROP.indexOf(k) >= 0) return;
+      o[k] = (k === 'enum' || k === 'const' || k === 'default' || k === 'examples') ? s[k] // values, not schemas
+        : ((k === 'properties' || k === '$defs' || k === 'definitions') && s[k] && typeof s[k] === 'object') ? mapValues(s[k]) : geminiSchema(s[k]);
+    });
+    return o;
+  }
+  /** properties map: keys are field names (a field may be called "format" or "pattern"), only the values are schemas. @param {any} props @returns {any} */
+  function mapValues(props) {
+    /** @type {any} */
+    var o = {};
+    Object.keys(props).forEach(function (k) { o[k] = geminiSchema(props[k]); });
+    return o;
   }
 
   /** @param {any} v @returns {boolean} */
