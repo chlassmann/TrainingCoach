@@ -118,7 +118,7 @@ test('api_saveConfig: stale baseRev -> STALE_REV conflict message, nothing writt
   assert.ok(/geändert/.test(stale.err.msg), 'conflict message is German');
   assert.deepStrictEqual([h.rows('Config').length, h.rows('ChangeLog').length], [2, 0], 'nothing written on conflict');
   assert.strictEqual(h.save('op-bbbbbbbb', 'llm_budget_eur', '5', 1).err.code, 'VALIDATION', 'non-trigger key refused');
-  assert.strictEqual(h.save('kurz', 'research_enabled', true, 3).err.code, 'VALIDATION', 'opId too short');
+  assert.strictEqual(h.save('-kurzkurz', 'research_enabled', true, 3).err.code, 'VALIDATION', 'opId leading dash (ApiCore.idOk)');
   const dateLike = h.save('op-cccccccc', 'research_day', '1.2', 0);
   assert.strictEqual(dateLike.err.code, 'VALIDATION', 'date-like string refused (would become a date serial in the de locale)');
   const dateObj = h.run('api_saveConfig("op-dddddddd","research_day",new Date("2026-01-31T23:00:00Z"),0)');

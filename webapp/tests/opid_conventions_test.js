@@ -48,5 +48,19 @@ test('learningReviewRef bounded to 64 and unchanged for short Job_IDs', () => {
   assert.strictEqual(long, LearningCore.learningReviewRef('JOB_OP_' + 'z'.repeat(64)));
 });
 
+test('one rule per opId: every public api_* validates opId via ApiCore.idOk, no own regex', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const dir = path.join(__dirname, '..', 'server');
+  /** @type {string[]} */
+  const offenders = [];
+  fs.readdirSync(dir).filter((f) => f.endsWith('.gs')).forEach((f) => {
+    fs.readFileSync(path.join(dir, f), 'utf8').split(/\r?\n/).forEach((line, i) => {
+      if (/\.test\(\s*String\(\s*opId\b/.test(line)) offenders.push(f + ':' + (i + 1));
+    });
+  });
+  assert.deepStrictEqual(offenders, [], 'own opId regex instead of ApiCore.idOk');
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('opid_conventions tests passed');
