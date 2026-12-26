@@ -206,6 +206,18 @@ var PlanCore = (function () {
   }
 
   /**
+   * Catalogue scope of a rotation unit without templates (same rule as planDay's pool skeleton): legsa = lower body
+   * (majority of direct muscles in Config plan.lower_muscles, tie = legs), fullbody or an empty lower list = everything,
+   * every other unit = not lower body. Pull/Push/Upper are not told apart yet.
+   * @param {string} unitKey stRot key @param {any} e catalogue entry @param {string[]} lowerMuscles @returns {boolean}
+   */
+  function unitScopeFits(unitKey, e, lowerMuscles) {
+    if (unitKey === 'fullbody' || !lowerMuscles.length) return true;
+    var lowerN = e.direct.filter(function (/** @type {string} */ m) { return lowerMuscles.indexOf(m) >= 0; }).length;
+    return unitKey === 'legsa' ? lowerN * 2 >= e.direct.length : lowerN * 2 < e.direct.length;
+  }
+
+  /**
    * Direct-muscle set coverage of one rotation unit's template pool (all templates of that session type).
    * @param {any[]} templates @param {Record<string, any>} cat catalogue() index @param {string} rk stRot-normalized session key @returns {Record<string,number>}
    */
@@ -240,7 +252,7 @@ var PlanCore = (function () {
    *
    * @param {any} input same fields as planDay (date, weekPlan, weekRows, templates, exercises, exerciseMuscle, prefs, coreGroups, rules)
    * @param {Record<string, any>} params
-   * @returns {{ok:boolean, weekStart?:string, days?:Array<{date:string, sessionKey:string, gymId:string, minutes:number, targets:Record<string,number>}>, weekAfter?:Record<string,number>, warnings:Array<{code:string,msg:string}>, err?:string}}
+   * @returns {{ok:boolean, weekStart?:string, days?:Array<{date:string, sessionKey:string, gymId:string, minutes:number, targets:Record<string,number>, limits?:Record<string,number>}>, weekAfter?:Record<string,number>, warnings:Array<{code:string,msg:string}>, err?:string}}
    */
   function planWeek(input, params) {
     /** @type {Array<{code:string,msg:string}>} */ var warnings = [];
@@ -264,7 +276,7 @@ var PlanCore = (function () {
     var weekVol = rules.volumeWeek({ rows: weekRows, aliasMap: {}, exerciseMap: exerciseMap, weekStart: weekStart }, vParams);
 
     // planned days of the remaining week (from the reference date on), one entry per date, date order
-    /** @type {Array<{date:string, sessionKey:string, gymId:string, minutes:number, targets:Record<string,number>}>} */ var days = [];
+    /** @type {Array<{date:string, sessionKey:string, gymId:string, minutes:number, targets:Record<string,number>, limits?:Record<string,number>}>} */ var days = [];
     (Array.isArray(input.weekPlan) ? input.weekPlan : []).forEach(function (/** @type {any} */ r) {
       var d = isoDay(r.date); var k = stRot(stKey(r.type));
       if (!d || d < date || d > weekEnd || !k) return;
@@ -342,11 +354,28 @@ var PlanCore = (function () {
       return blocked;
     }
 
-    // distribute the residual gap over the covering days only (a day covers a group when its unit's template pool trains it)
+    // distribute the residual gap over the covering days only (a day covers a group when its unit's template pool trains it;
+    // a unit WITHOUT any template covers what its catalogue scope trains - regression 26.12.2026: template-free weeks got no targets)
+    var lowerW = Array.isArray(input.lowerMuscles) ? input.lowerMuscles.map(String) : [];
+    /** @type {Record<string, Record<string,number>>} */ var coverCache = {};
+    /** @param {string} unitKey stRot key @returns {Record<string,number>} */
+    function coverOf(unitKey) {
+      if (coverCache[unitKey]) return coverCache[unitKey];
+      var c = templateCoverOf(input.templates || [], cat, unitKey);
+      if (!Object.keys(c).length && ROTATION.indexOf(unitKey) >= 0) {
+        Object.keys(cat).forEach(function (id) {
+          var e = cat[id];
+          if (!e.mapped || !e.direct.length || !unitScopeFits(unitKey, e, lowerW)) return;
+          e.direct.forEach(function (/** @type {string} */ m) { c[m] = (c[m] || 0) + 1; });
+        });
+      }
+      coverCache[unitKey] = c;
+      return c;
+    }
     var sessCap = typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11;
     Object.keys(need).sort().forEach(function (/** @type {string} */ g) {
       // days are already date-sorted; rest-blocked days are re-checked per assignment
-      var coverAll = days.filter(function (/** @type {any} */ day) { return (templateCoverOf(input.templates || [], cat, day.sessionKey)[g] || 0) > 0; });
+      var coverAll = days.filter(function (/** @type {any} */ day) { return (coverOf(day.sessionKey)[g] || 0) > 0; });
       var base = 0; days.forEach(function (/** @type {any} */ day) { base += day.targets[g] || 0; });
       var weekRoom = Math.max(0, capOf[g] - (weekVol.byGroup[g] || 0)) - base; // the week cap allows at most this much more
       var residual = Math.min(need[g], weekRoom);
@@ -378,6 +407,25 @@ var PlanCore = (function () {
         leftover -= give;
       }
       if (leftover > 1e-9) warnings.push({ code: 'week_gap_open', msg: g + ': Einheiten-Cap oder Ruhezeit lässt nur einen Teil der Wochenlücke schließen (' + d2(leftover) + ' Sätze offen)' });
+    });
+
+    // per-day upper limits for EVERY covered group (regression 26.12.2026: a group without an open gap kept its template sets,
+    // e.g. 18 Quads over the corridor max 16). The week room left after the targets is split over the covering days
+    // (same weights as the gap); limit = own target + share, clamped by the session cap. Sum of limits <= week room.
+    days.forEach(function (/** @type {any} */ day) { day.limits = {}; });
+    groups.forEach(function (/** @type {string} */ g) {
+      var blockedG = restBlockedDays(g); // a day inside the rest window of an earlier target day gets no spare room (limit = its own target)
+      var coverAllG = days.filter(function (/** @type {any} */ day) { return (coverOf(day.sessionKey)[g] || 0) > 0; });
+      coverAllG.forEach(function (day) { if (blockedG.has(day.date)) /** @type {Record<string,number>} */ (day.limits)[g] = r2(day.targets[g] || 0); });
+      var coverG = coverAllG.filter(function (day) { return !blockedG.has(day.date); });
+      if (!coverG.length) return;
+      var planned = 0; days.forEach(function (/** @type {any} */ day) { planned += day.targets[g] || 0; });
+      var spare = Math.max(0, capOf[g] - (weekVol.byGroup[g] || 0) - planned);
+      var totalMinL = coverG.reduce(function (s, day) { return s + Math.max(0, Number(day.minutes) || 0); }, 0);
+      coverG.forEach(function (day) {
+        var w = totalMinL > 0 ? Math.max(0, Number(day.minutes) || 0) / totalMinL : 1 / coverG.length;
+        /** @type {Record<string,number>} */ (day.limits)[g] = r2(Math.min(sessCap, (day.targets[g] || 0) + spare * w));
+      });
     });
 
     /** @type {Record<string,number>} */ var weekAfter = {};
@@ -496,7 +544,7 @@ var PlanCore = (function () {
     /** @type {any} */ var weekPlanRes = null;
     if (weekPlan && weekPlan.length) {
       weekPlanRes = planWeek({ date: date, weekPlan: input.weekPlan, weekRows: input.weekRows, templates: input.templates,
-        exercises: input.exercises, exerciseMuscle: input.exerciseMuscle, prefs: input.prefs, coreGroups: coreGroups, rules: rules }, params);
+        exercises: input.exercises, exerciseMuscle: input.exerciseMuscle, prefs: input.prefs, coreGroups: coreGroups, rules: rules, lowerMuscles: lowerMuscles, muscleGroups: input.muscleGroups }, params);
       if (weekPlanRes.ok) weekPlanRes.warnings.forEach(function (/** @type {any} */ w) { warnings.push(w); });
       else weekPlanRes = null; // no usable outlook -> fallback below (template), never a silent fill
     }
@@ -522,12 +570,7 @@ var PlanCore = (function () {
     var sessionType = String((tpl && tpl.rows[0].Session_Type) || input.sessionType || /** @type {Record<string,string>} */ (UNIT_LABEL)[stRot(sessionKey)] || sessionKey);
     if (poolMode && ROTATION.indexOf(stRot(sessionKey)) < 0) return fail('Keine Vorlage und kein bekannter Einheitentyp: ' + sessionKey);
     /** P6-1: lower vs non-lower scope of a unit (fullbody / unknown lowerMuscles = no scope). @param {any} e @returns {boolean} */
-    function unitFits(e) {
-      var unit = stRot(sessionKey);
-      if (unit === 'fullbody' || !lowerMuscles.length) return true;
-      var lowerN = e.direct.filter(function (/** @type {string} */ m) { return lowerMuscles.indexOf(m) >= 0; }).length;
-      return unit === 'legsa' ? lowerN * 2 >= e.direct.length : lowerN * 2 < e.direct.length; // mixed region (RDL: hamstrings+back) goes to the majority side, tie = legs
-    }
+    function unitFits(e) { return unitScopeFits(stRot(sessionKey), e, lowerMuscles); } // mixed region (RDL: hamstrings+back) goes to the majority side, tie = legs
 
     // --- internal item list ---
     /** @param {any} r template row @returns {any} */
@@ -605,10 +648,13 @@ var PlanCore = (function () {
     var skKey = stRot(sessionKey);
     var hzUsed = false; // true once at least one row carried a usable target
     var dayEntry = weekPlanRes ? weekPlanRes.days.filter(function (/** @type {any} */ d) { return d.date === date; })[0] : null;
-    if (dayEntry && Object.keys(dayEntry.targets).length) {
+    // regression 26.12.2026 (D207): the day's limits are a hard upper bound for EVERY covered group, also without an open week gap
+    /** @type {Record<string,number>} */ var dayLimits = (dayEntry && dayEntry.limits) || {};
+    var overLimit = (function () { var v0 = planVol(items); return Object.keys(dayLimits).some(function (m) { return (v0[m] || 0) > dayLimits[m] + 1e-9; }); })();
+    if (dayEntry && (Object.keys(dayEntry.targets).length || overLimit)) {
       // D179: the week plan already balanced the whole week (distributed gaps), so no reserve is subtracted here
-      items = fromTargets(items, dayEntry.targets);
-      source = hzUsed ? 'weekplan' : 'template';
+      items = fromTargets(items, dayEntry.targets, dayLimits);
+      source = hzUsed ? 'weekplan' : 'template'; // a limit-only trim keeps the template/pool source (and its no_horizon warning)
     }
     // P8: shape of every top-set exercise: top reps in top.reps.min..max, one top set plus at least backoff.sets back-offs
     /** Raise a top-set item to top + back-offs. Extra sets, in order: (1) volume-neutral from other non-top-set exercises sharing a direct muscle (never below 2 sets),
@@ -697,16 +743,18 @@ var PlanCore = (function () {
     if (source === 'template') warnings.push({ code: 'no_horizon', msg: 'kein Wochenplan-Eintrag für Woche ' + weekStart + ' / ' + sessionKey + ', Vorlage wird verwendet' });
 
     /**
-     * @param {any[]} skel template items (structure/exercise order) @param {Record<string,number>} dayTargets this day's targets per muscle group (the week plan D179)
+     * @param {any[]} skel template items (structure/exercise order) @param {Record<string,number>} dayTargets this day's targets per muscle group (the week plan D179) @param {Record<string,number>} [dayLimits] D207 hard upper bound per covered group
      * @returns {any[]}
      */
-    function fromTargets(skel, dayTargets) {
+    function fromTargets(skel, dayTargets, dayLimits) {
       /** @type {Record<string,number>} */ var targets = {};
       Object.keys(dayTargets || {}).forEach(function (m) {
         var n = Number(dayTargets[m]);
         if (!m || !isFinite(n) || n < 0) return; // planWeek only emits known groups with numeric targets
         targets[m] = n; hzUsed = true;
       });
+      /** @type {Record<string,number>|null} */ var limits = null;
+      Object.keys(dayLimits || {}).forEach(function (m) { var n = Number(/** @type {Record<string,number>} */ (dayLimits)[m]); if (m && isFinite(n) && n >= 0) { limits = limits || {}; limits[m] = n; } });
       var sessCap = typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11;
       Object.keys(targets).forEach(function (m) {
         var capKey = 'cap.week.' + m.toLowerCase().replace(/ /g, '_');
@@ -737,7 +785,7 @@ var PlanCore = (function () {
       var vkey = weekStart + '|' + skKey + '|' + gymId;
       var cand = list.filter(function (it) { return !it.e.anchor && it.structure !== 'topset_backoff' && usable(it.e); })
         .sort(function (a, b) { return (hash(vkey + a.exerciseId) - hash(vkey + b.exerciseId)) || (a.pos - b.pos); })[0];
-      if (cand) {
+      if (cand && hzUsed) { // a limit-only trim (D207) keeps the template's exercises: variety belongs to target-driven builds
         var inList = new Set(list.map(function (it) { return it.exerciseId; }));
         var weekIds = new Set(weekRows.map(function (/** @type {any} */ r) { return String(r.Exercise_ID); }));
         var alts = pool.map(function (/** @type {any} */ r) { return cat[String(r.Exercise_ID)]; }).filter(function (/** @type {any} */ c) {
@@ -772,16 +820,27 @@ var PlanCore = (function () {
       /** @param {string} m @returns {any[]} */
       function owners(m) { return list.filter(function (it) { return it.e.direct.indexOf(m) >= 0; }); }
       /** @param {string} m @param {number} gap @returns {boolean} */
+      /** D207: one more set of e must not push any group (direct or indirect) past its day limit
+       * (filling Hamstrings with RDLs must not overflow a Glutes week limit). @param {any} e @returns {boolean} */
+      function overflows(e) {
+        var v0 = planVol(list);
+        return e.direct.concat(e.indirect).some(function (/** @type {string} */ g) {
+          var add = e.direct.indexOf(g) >= 0 ? 1 : indW;
+          return !!limits && g in limits && (v0[g] || 0) + add > limits[g] + 1e-9; // D207: never past a day limit (also the group being filled); targets alone are no bound
+        });
+      }
+      /** @param {string} m @param {number} gap @returns {boolean} */
       function grow(m, gap) {
-        var own = owners(m).filter(function (it) { return !it.unavailable && usable(it.e) && it.sets < MAX_SETS; }).sort(function (a, b) { return (a.sets - b.sets) || (a.pos - b.pos); })[0];
+        var own = owners(m).filter(function (it) { return !it.unavailable && usable(it.e) && it.sets < MAX_SETS && !overflows(it.e); }).sort(function (a, b) { return (a.sets - b.sets) || (a.pos - b.pos); })[0];
         if (own) { own.sets += 1; return true; }
         var inList = new Set(list.map(function (it) { return it.exerciseId; }));
         /** @type {any[]} */ var cands = [];
-        pool.forEach(function (/** @type {any} */ r) { var e = cat[String(r.Exercise_ID)]; if (!inList.has(e.id) && e.direct.indexOf(m) >= 0 && usable(e)) cands.push({ e: e, row: r }); });
+        pool.forEach(function (/** @type {any} */ r) { var e = cat[String(r.Exercise_ID)]; if (!inList.has(e.id) && e.direct.indexOf(m) >= 0 && usable(e) && !overflows(e)) cands.push({ e: e, row: r }); });
         Object.keys(cat).forEach(function (id) { var e = cat[id]; if (e.anchor && !inList.has(id) && e.direct.indexOf(m) >= 0 && usable(e) && (!poolMode || (unitFits(e) && !restWhyOf(e))) && !cands.some(function (c) { return c.e.id === id; })) cands.push({ e: e, row: null }); });
         if (poolMode) { // P6-1: no template pool -> the whole catalogue usable at this gym is the pool
           Object.keys(cat).sort().forEach(function (id) { var e = cat[id]; if (!inList.has(id) && e.direct.indexOf(m) >= 0 && usable(e) && unitFits(e) && !restWhyOf(e) && !cands.some(function (c) { return c.e.id === id; })) cands.push({ e: e, row: null }); });
         }
+        cands = cands.filter(function (c) { return !overflows(c.e); });
         cands.sort(function (a, b) { return (a.e.anchor ? 0 : 1) - (b.e.anchor ? 0 : 1); });
         if (!cands.length) return false;
         var c = cands[0], n = Math.min(3, Math.ceil(gap));
@@ -793,14 +852,35 @@ var PlanCore = (function () {
         return true;
       }
       /** @param {string} m @returns {boolean} */
-      function shrink(m) {
+      /** @param {string} m @param {boolean} [hard] D207 limit violation: may trim indirect owners when no direct owner is left @returns {boolean} */
+      function shrink(m, hard) {
         var own = owners(m).filter(function (it) { return it.sets > 1 || !it.e.anchor; })
           .sort(function (a, b) { return (isTopShape(a) - isTopShape(b)) || (b.sets - a.sets) || (b.pos - a.pos); })[0];
+        if (!own && hard) { // no direct owner left -> the indirect volume comes from other exercises; trim those, first the ones whose own groups have room to lose, sets before removal
+          var vS = planVol(list);
+          /** @param {any} it @returns {number} 0 when every direct group of it sits above its target (losing a set costs no target) */
+          var cost = function (it) { return it.e.direct.some(function (/** @type {string} */ g) { return g in targets && (vS[g] || 0) - 1 < targets[g] - 1e-9; }) ? 1 : 0; };
+          own = list.filter(function (it) { return it.e.indirect.indexOf(m) >= 0 && (it.sets > 1 || !it.e.anchor); })
+            .sort(function (a, b) { return (cost(a) - cost(b)) || ((a.sets > 1 ? 0 : 1) - (b.sets > 1 ? 0 : 1)) || (isTopShape(a) - isTopShape(b)) || (b.sets - a.sets) || (b.pos - a.pos); })[0];
+        }
         if (!own) return false;
         if (own.structure === 'topset_backoff' && own.sets <= minTopSets) { own.structure = 'straight'; warnings.push({ code: 'topset_dropped', msg: own.e.name + ': Wochenkorridor hat Vorrang, Top-Set-Form entfällt' }); } // the week corridor wins over the top-set shape
         if (own.sets > 1) own.sets -= 1; else list.splice(list.indexOf(own), 1);
         return true;
       }
+      /** @type {Record<string,boolean>} */ var limitStuck = {};
+      for (var guardL = 0; guardL < 300 && limits; guardL++) { // D207: hard upper bound first, exactly (not only to within one set)
+        var vL = planVol(list);
+        var lims = /** @type {Record<string,number>} */ (limits);
+        var over = Object.keys(lims).sort().filter(function (m) { return !limitStuck[m] && (vL[m] || 0) > lims[m] + 1e-9; })
+          .sort(function (a, b) { return ((vL[b] || 0) - lims[b]) - ((vL[a] || 0) - lims[a]) || (a < b ? -1 : 1); })[0];
+        if (!over) break;
+        if (!shrink(over, true)) {
+          limitStuck[over] = true;
+          warnings.push({ code: 'week_limit_open', msg: over + ': Wochen-Obergrenze ' + d2(lims[over]) + ' für heute nicht ganz einhaltbar (' + d2(vL[over] || 0) + ' Sätze, Anker behalten ihren letzten Satz)' });
+        }
+      }
+      if (limits) Object.keys(limits).forEach(function (m) { if (m in targets && targets[m] > /** @type {Record<string,number>} */ (limits)[m]) targets[m] = /** @type {Record<string,number>} */ (limits)[m]; });
       for (var guard = 0; guard < 300; guard++) {
         var v = planVol(list);
         /** @type {string|null} */ var worst = null; var wd = 0;
