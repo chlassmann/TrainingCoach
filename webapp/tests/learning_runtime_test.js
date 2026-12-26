@@ -31,7 +31,7 @@ const capped = estimateMinutes(input, Object.assign({}, params, { 'time.cap.week
 assert.strictEqual(capped.over, true);
 assert.ok(capped.suggestions.length > 0, 'suggestions use the calibrated duration');
 
-const runtime = E.applyRuntimeOverrides({ horizon: [], templates: [{ Date: '2026-03-06', Session_Type: 'Pull', Exercise_ID: 'A' }] }, {}, [
+const runtime = E.applyRuntimeOverrides({ templates: [{ Date: '2026-03-06', Session_Type: 'Pull', Exercise_ID: 'A' }] }, {}, [
   { change: { type: 'substitution_preference', plannedExerciseId: 'A', alternativeExerciseId: 'B', validated: false } }
 ], '2026-03-06');
 assert.strictEqual(runtime.input.templates[0].Exercise_ID, 'A', 'unvalidated substitutions never reach PlanCore');

@@ -16,9 +16,6 @@ var ProposalCore = (function () {
     Rule_Type: ['exclude', 'require', 'pairing', 'order', 'cap', 'ui', 'note', 'rest_min_hours']
   };
   var DECISIONS = { accept: 'accepted', decline: 'declined', defer: 'deferred' };
-  var DEFAULT_SESSION_CAP = 11; // Prinzip 1: <= ~11 fractional sets per group and session
-  var DEFAULT_WEEK_MAX = 20;    // acceptable corridor maximum (10-20); the target corridor 12-16 is the planner's job, the apply guard only blocks the hard edge
-  var HORIZON_MAX_CHANGES = 20;
 
   /** Formula guard: single copy in ApiCore.safeText (global in Apps Script, required in Node). @param {any} v @param {number} max @returns {string} */
   function safeText(v, max) { var g = /** @type {any} */ (globalThis); var core = g.ApiCore || /** @type {any} */ (require)('./api_core.js'); return core.safeText(v, max); }
@@ -35,7 +32,6 @@ var ProposalCore = (function () {
   /** @param {any} v @returns {boolean} */
   function isIsoDate(v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v + 'T00:00:00Z')); }
   /** @param {string} iso @returns {boolean} */
-  function isFriday(iso) { return new Date(iso + 'T00:00:00Z').getUTCDay() === 5; }
   /** @param {any} v @returns {number} */
   function revOf(v) { var n = Number(v); return isFinite(n) ? n : 0; }
   /** D159: the planner stores its LLM answer under `payload.plan` ({plan:{sessions:[...]}}); older/other rows carry it at the top level. @param {any} payload @returns {any} the part with `sessions` */
@@ -106,64 +102,9 @@ var ProposalCore = (function () {
     return { writes: writes, changes: changes };
   }
 
-  /**
-   * HorizonTargets edits (TAB-34): each change {weekStart (Friday), sessionType, muscle, target | delta}. All-or-nothing: every change validated, then the WEEK SUM per
-   * muscle is checked against caps[muscle] (e.g. calves 8) or the week maximum, so one adjusted session cannot push the week out of the corridor (pitfall "Tagesweise Drift").
-   * @param {any} changesIn @param {any} ctx @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}}
-   */
-  function applyHorizon(changesIn, ctx, req, proposalId) {
-    if (!Array.isArray(changesIn) || !changesIn.length) return err('VALIDATION', 'Keine Änderungen im Vorschlag.');
-    if (changesIn.length > HORIZON_MAX_CHANGES) return err('VALIDATION', 'Zu viele Änderungen in einem Vorschlag.');
-    var params = ctx.params || {};
-    var sessionCap = typeof params.session_cap === 'number' ? params.session_cap : DEFAULT_SESSION_CAP;
-    var weekMax = typeof params.week_max === 'number' ? params.week_max : DEFAULT_WEEK_MAX;
-    var caps = ctx.caps || {};
-    var muscles = ctx.validMuscles || [];
-    /** @type {Record<string, any>} */ var table = {};
-    /** @param {any} r @returns {string} */
-    var key = function (r) { return [r.Week_Start, r.Session_Type, r.Muscle].join('|'); };
-    (ctx.horizonTargets || []).forEach(function (/** @type {any} */ r) { table[key(r)] = { exists: true, row: r, target: Number(r.Target_Sets) }; });
-    /** @type {Record<string, {before:any, after:any, isNew:boolean, base:any}>} */ var edits = {};
-    for (var i = 0; i < changesIn.length; i++) {
-      var c = changesIn[i] || {};
-      if (!isIsoDate(c.weekStart) || !isFriday(c.weekStart)) return err('VALIDATION', 'Änderung ' + (i + 1) + ': Wochenbeginn muss ein Freitag sein.');
-      if (SESSION_TYPES.indexOf(String(c.sessionType)) < 0) return err('VALIDATION', 'Änderung ' + (i + 1) + ': Einheitentyp ungültig.');
-      if (muscles.indexOf(String(c.muscle)) < 0) return err('VALIDATION', 'Änderung ' + (i + 1) + ': Muskelgruppe unbekannt.');
-      var k = [c.weekStart, c.sessionType, c.muscle].join('|');
-      var cur = table[k];
-      /** @type {number} */ var target;
-      if (typeof c.target === 'number') target = c.target;
-      else if (typeof c.delta === 'number' && cur) target = cur.target + c.delta;
-      else return err('VALIDATION', 'Änderung ' + (i + 1) + ': Zielwert muss eine Zahl sein (bei Delta muss die Zeile existieren).');
-      if (!isFinite(target) || target < 0 || target > sessionCap) return err('VALIDATION', 'Änderung ' + (i + 1) + ': Sätze je Einheit müssen zwischen 0 und ' + sessionCap + ' liegen.');
-      target = Math.round(target * 2) / 2;
-      if (edits[k]) return err('VALIDATION', 'Änderung ' + (i + 1) + ': dieselbe Zeile doppelt.');
-      edits[k] = { before: cur ? cur.row : null, after: null, isNew: !cur, base: { Week_Start: c.weekStart, Session_Type: c.sessionType, Muscle: c.muscle, target: target } };
-    }
-    /** @type {Record<string, boolean>} */ var touched = {};
-    Object.keys(edits).forEach(function (k2) { var b = edits[k2].base; touched[b.Week_Start + '|' + b.Muscle] = true; });
-    for (var wk in touched) {
-      var muscle = wk.split('|')[1];
-      var sum = 0;
-      Object.keys(table).forEach(function (k2) { var r = table[k2].row; if (r.Week_Start + '|' + r.Muscle === wk) sum += (edits[k2] ? edits[k2].base.target : Number(r.Target_Sets)); });
-      Object.keys(edits).forEach(function (k2) { var b = edits[k2].base; if (!table[k2] && b.Week_Start + '|' + b.Muscle === wk) sum += b.target; });
-      var limit = typeof caps[muscle] === 'number' ? caps[muscle] : weekMax;
-      if (sum > limit) return err('VALIDATION', 'Die Woche ' + wk.split('|')[0] + ' hätte ' + sum + ' Sätze für ' + muscle + ' (Grenze ' + limit + ').');
-    }
-    /** @type {Write[]} */ var writes = [];
-    /** @type {any[]} */ var changes = [];
-    Object.keys(edits).forEach(function (k2) {
-      var e = edits[k2]; var b = e.base;
-      var after = { Week_Start: b.Week_Start, Session_Type: b.Session_Type, Muscle: b.Muscle, Target_Sets: b.target, Notes: e.before ? String(e.before.Notes || '') : '', Rev: e.before ? revOf(e.before.Rev) + 1 : 1 };
-      writes.push({ tab: 'HorizonTargets', mode: e.isNew ? 'append' : 'update', keyCol: 'Week_Start|Session_Type|Muscle', row: after });
-      changes.push(change(ctx, req, proposalId, 'horizon', k2, e.isNew ? 'create' : 'update', e.before, after));
-    });
-    return { writes: writes, changes: changes };
-  }
-
   /** @param {any} ctx @returns {Record<string,any[]>} */
   function learningTables(ctx) {
-    return ctx.tables || { Exercises: ctx.exercises || [], ExerciseMuscle: ctx.exerciseMuscle || [], Preferences: ctx.preferences || [], HorizonTargets: ctx.horizonTargets || [],
+    return ctx.tables || { Exercises: ctx.exercises || [], ExerciseMuscle: ctx.exerciseMuscle || [], Preferences: ctx.preferences || [],
       RuleParams: ctx.ruleParams || [], Sessions: ctx.sessions || [], Sets: ctx.sets || [], Readiness: ctx.readiness || [], Proposals: ctx.proposals || [], EvidenceLog: ctx.evidenceLog || [],
       LearningExperiments: ctx.learningExperiments || [], SafetyEvents: ctx.safetyEvents || [], PlanSessions: ctx.planSessions || [], Principles: ctx.principles || [], GymEquipment: ctx.gymEquipment || [] };
   }
@@ -178,22 +119,6 @@ var ProposalCore = (function () {
       if (!Array.isArray(estimates)) estimates = [estimates];
       if (!Number.isFinite(minutes) || minutes === 0 || Math.abs(minutes) > 10 || !estimates.length || estimates.some(function (/** @type {any} */ value) { return !Number.isFinite(Number(value)) || Number(value) <= 0 || Math.abs(minutes) > Math.abs(Number(value)) * 0.2 + 1e-9; })) return { ok: false, reason: 'duration_clamp' };
       return { ok: true, change: { type: type, minutes: minutes } };
-    }
-    if (type === 'volume_adjust') {
-      var delta = Number(change.delta), horizon = ctx.horizonTargets || [];
-      if ((delta !== 1 && delta !== -1) || !isIsoDate(change.weekStart) || !isFriday(change.weekStart) || SESSION_TYPES.indexOf(String(change.sessionType)) < 0) return { ok: false, reason: 'volume_shape' };
-      if ((ctx.validMuscles || []).length && ctx.validMuscles.indexOf(String(change.muscle)) < 0) return { ok: false, reason: 'volume_muscle' };
-      /** @type {any} */ var current = null;
-      horizon.forEach(function (/** @type {any} */ row) { if (String(row.Week_Start) === String(change.weekStart) && String(row.Session_Type) === String(change.sessionType) && String(row.Muscle) === String(change.muscle)) current = row; });
-      if (!current || !Number.isFinite(Number(current.Target_Sets))) return { ok: false, reason: 'volume_baseline_missing' };
-      var target = Number(current.Target_Sets) + delta, params = ctx.params || {};
-      var sessionCap = typeof params.session_cap === 'number' ? params.session_cap : DEFAULT_SESSION_CAP, weekMax = typeof params.week_max === 'number' ? params.week_max : DEFAULT_WEEK_MAX;
-      var weekSum = delta;
-      horizon.forEach(function (/** @type {any} */ row) { if (String(row.Week_Start) === String(change.weekStart) && String(row.Muscle) === String(change.muscle)) weekSum += Number(row.Target_Sets) || 0; });
-      var muscleCap = ctx.caps && typeof ctx.caps[String(change.muscle)] === 'number' ? ctx.caps[String(change.muscle)] : weekMax;
-      if (target < 0 || target > sessionCap || weekSum > Math.min(weekMax, muscleCap)) return { ok: false, reason: 'volume_cap' };
-      if (typeof params.week_min === 'number' && weekSum < params.week_min) return { ok: false, reason: 'volume_corridor' };
-      return { ok: true, change: { type: type, weekStart: String(change.weekStart), sessionType: String(change.sessionType), muscle: String(change.muscle), delta: delta, validated: true } };
     }
     if (type === 'substitution_preference') {
       var idPattern = /^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u;
@@ -211,6 +136,7 @@ var ProposalCore = (function () {
     if (String(ctx.learningMode || 'off') !== 'active') return err('LEARNING_MODE', 'Lern-Experimente sind derzeit nicht aktiv. Bitte zuerst in den Einstellungen den aktiven Modus wählen.');
     if (ctx.learningSafetyActive === false) return err('SAFETY_STOP', 'Das Lern-System ist wegen eines Safety-Ereignisses pausiert.');
     var experiment = sc && sc.experiment;
+    if (experiment && String(experiment.ruleId || '') === 'CL-04') return err('VALIDATION', 'Die Lernregel CL-04 wurde entfernt (D206); bitte ablehnen.');
     if (!experiment || !experiment.candidateEnvelope || !experiment.candidateId || !experiment.baseline || !experiment.baseline.sourceRows) return err('VALIDATION', 'Learning-Experiment unvollständig.');
     /** @type {string} */ var candidateId;
     /* P1-6 review fix: the SAME truncation opts as learning_core.candidate() — a re-hash without them fails accept-time
@@ -270,10 +196,10 @@ var ProposalCore = (function () {
     /* producer (AG-11) writes suggested_change.kind, older rows used .type: accept both; a pure note (none/calibration_note) applies nothing and just closes the finding */
     var t = sc && typeof sc === 'object' ? String(sc.type || sc.kind || 'none') : 'none';
     if (t === 'none' || t === 'calibration_note') return { writes: [], changes: [] };
-    /* parity with the inbox noteOnly flag (review_core.js): a preference/horizon_adjust without rule/changes is offered as "Gelesen" — accept must acknowledge it, not fail VALIDATION */
+    /* parity with the inbox noteOnly flag (review_core.js): a preference without rule is offered as "Gelesen" — accept must acknowledge it, not fail VALIDATION.
+       D206: horizon_adjust is always a note (the HorizonTargets tab is gone); old rows with changes are acknowledged, nothing is written */
     if (t === 'preference' && !(sc.rule && typeof sc.rule === 'object')) return { writes: [], changes: [] };
-    if (t === 'horizon_adjust' && !(Array.isArray(sc.changes) && sc.changes.length > 0)) return { writes: [], changes: [] };
-    if (t === 'horizon_adjust') return applyHorizon(sc.changes, ctx, req, proposalId);
+    if (t === 'horizon_adjust') return { writes: [], changes: [] };
     if (t === 'preference') return applyPreference(normalizeStoredRule_(sc.rule, String(sc.detail || '')), ctx, req, proposalId);
     if (t === 'learning_experiment') return applyLearningExperiment(sc, ctx, req, proposalId);
     return err('VALIDATION', 'Unbekannte Änderungsart im Befund.');
@@ -406,8 +332,7 @@ var ProposalCore = (function () {
     prior.forEach(function (/** @type {any} */ c) {
       /** @type {any} */ var r; try { r = JSON.parse(String(c.After_Json || '')); } catch { return; }
       if (!r || typeof r !== 'object') return;
-      if (c.Entity === 'horizon') out.push({ tab: 'HorizonTargets', mode: String(c.Action) === 'create' ? 'append' : 'update', keyCol: 'Week_Start|Session_Type|Muscle', row: r });
-      else if (c.Entity === 'rule_param') out.push({ tab: 'RuleParams', mode: 'update', keyCol: 'Param_ID|Scope', row: r }); // D184
+      if (c.Entity === 'rule_param') out.push({ tab: 'RuleParams', mode: 'update', keyCol: 'Param_ID|Scope', row: r }); // D184
       else if (c.Entity === 'preference') out.push({ tab: 'Preferences', mode: String(c.Action) === 'create' ? 'append' : 'update', keyCol: 'Rule_ID', row: r });
       else if (c.Entity === 'exercise') out.push({ tab: 'Exercises', mode: String(c.Action) === 'create' ? 'append' : 'update', keyCol: 'Exercise_ID', row: r });
       else if (c.Entity === 'exercise_alias') out.push({ tab: 'ExerciseAlias', mode: 'append', row: r });
@@ -453,7 +378,6 @@ var ProposalCore = (function () {
       if (prior.length && !learningRetry) plan = { writes: replayWrites(prior), changes: [] };
       else if (kind === 'preference') plan = applyPreference(normalizeStoredRule_(payload.rule, String(payload.after || row.Summary_DE || '')), ctx, req, id);
       else if (kind === 'review_finding') plan = applyFinding(payload, ctx, req, id);
-      else if (kind === 'horizon' && payload && Array.isArray(payload.changes)) plan = applyHorizon(payload.changes, ctx, req, id);
       else if (kind === 'exercise_alias') plan = applyExerciseAlias(payload, ctx, req, id);
       else if (kind === 'daily_plan') plan = applyDailyPlan(planOf(payload), ctx, req, id);
       else if (kind === 'session_edit') return err('APPLY_UNAVAILABLE', 'Sitzungsänderungen werden direkt vom Client übernommen; eine serverseitige Übernahme ist noch nicht angebunden.');
@@ -479,9 +403,11 @@ var ProposalCore = (function () {
     /** @type {any} */ var v; try { v = JSON.parse(String(row.Validation_Json || '{}')); } catch { v = null; }
     var pl = planOf(payload);
     var planOk = Array.isArray(pl.sessions) && !!pl.sessions[0] && isIsoDate(pl.sessions[0].date) && Array.isArray(pl.sessions[0].rows) && !!pl.sessions[0].rows.length;
-    var applicable = kind === 'preference' || kind === 'review_finding' || (kind === 'daily_plan' && planOk) || (kind === 'horizon' && Array.isArray(payload.changes)) ||
+    var applicable = kind === 'preference' || kind === 'review_finding' || (kind === 'daily_plan' && planOk) ||
       (kind === 'principle_param' && !!payload && !!payload.param && typeof payload.param.paramId === 'string' && !!payload.param.paramId.trim() && isFinite(Number(payload.param.value))) || // D184
       (kind === 'exercise_alias' && !!payload && typeof payload.exerciseId === 'string' && !!payload.exerciseId.trim() && typeof payload.candidateId === 'string' && !!payload.candidateId.trim() && payload.candidateId !== payload.exerciseId);
+    var legacyCl04 = kind === 'review_finding' && !!payload.suggested_change && !!payload.suggested_change.experiment && String(payload.suggested_change.experiment.ruleId || '') === 'CL-04'; // D206: removed rule, decline/defer only
+    if (legacyCl04) return ['defer', 'decline'];
     var offered = !(v && v.review && (String(v.review.verdict) === 'reject' || v.review.offered === false));
     if (applicable) return (v && v.passed === false) || !offered ? ['defer', 'decline'] : ['accept', 'defer', 'decline'];
     if (kind === 'session_edit') return ['defer', 'decline'];

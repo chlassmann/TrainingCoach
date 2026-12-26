@@ -50,7 +50,6 @@ No code in this round (D4). Language English; sheet column names are ASCII `Snak
 | TAB-31 | ChatLog | E | Msg_ID | Coach and gym-floor chat messages |
 | TAB-32 | EquipmentCatalog | S | Equipment_ID | Equipment models by manufacturer (descriptive; seeds in `docs/webapp/equipment/`) |
 | TAB-33 | GymEquipment | S | Gym_Item_ID | Equipment declared per gym (present or known absent); gym-to-brand link via `Manufacturer` |
-| TAB-34 | HorizonTargets | S | Week_Start+Session_Type+Muscle | Planned sets per muscle group and session for the coming weeks (the outlook; the plan generator builds each day from it, D103) |
 | TAB-35 | OutlookDays | S | Date | Per-day outlook (gym, training yes/no/auto, time budget, note) for the next weeks; history days read-only (E-10, D139) |
 | TAB-36 | LearningExperiments | S | Experiment_ID+Rev | Append-only revision chain of user-approved learning experiments, frozen baselines, outcomes and rollback state |
 | TAB-37 | Start | U | - | App-managed UI tab (menuStart_, 16x2 links/labels); no schema columns (P4) |
@@ -237,16 +236,6 @@ Purpose: descriptive catalogue of equipment models per manufacturer (D34; E-9 D1
 ### TAB-33 GymEquipment
 Purpose: what each gym has, entered by the user over time (e.g. Sheraton: no barbell, D43; `unknown` until recorded). Gym-to-brand is `Gyms.Brands` (TAB-04); item rows refine it, no separate link tab. `Known_Devices` (TAB-04) is not replaced: it stays a derived cache from Sets for the new-device test, a different fact (logged vs declared). Kind S, key `Gym_Item_ID`. Columns: `Gym_Item_ID` id, req; `Gym_ID` id, req, FK TAB-04; `Equipment_ID` id, FK TAB-32 (empty = generic item); `Generic_Name` text (required when `Equipment_ID` is empty, e.g. `Langhantel`); `Present` enum(yes|no|unknown), req (no = known absent; unknown = not yet recorded, the default); `Notes` text; `Source` enum(user|seed|log), req; `Updated_At` ts, req; `Load_Share` enum(own|shared), req (default `own`; `shared` only on rows with `Equipment_ID` and only after the user confirms the link once, D142 — never inferred; free weights stay shared by rule regardless)
 
-### TAB-34 HorizonTargets
-Purpose: the outlook the plan generator works from (D103). One row per training week (Friday `Week_Start`), session type and muscle group: how many fractional sets that session should deliver. Maintained by the coach (weekly review, like `plan_horizon.md`) or by hand in the Sheet. The generator builds a day's plan from these rows (templates in `PlanSessions` only supply the exercise pool and structure) and clamps them: week corridor (logged sets plus the targets of the sessions not yet trained), `cap.week.*`, session cap. Kind S.
-| Column | Type | Req | Example | Note |
-|---|---|---|---|---|
-| Week_Start | date | yes | `2026-11-13` | Friday of the Fri-Thu training week |
-| Session_Type | enum(Pull\|Push\|LegsA\|Upper\|FullBody\|Other) | yes | `Pull` | |
-| Muscle | text | yes | `Back` | FK TAB-07; an unknown name is reported as a plan warning and ignored |
-| Target_Sets | num | yes | `6` | fractional sets (direct 1.0, indirect 0.5), 0-30 |
-| Notes | text | no | | |
-
 ### TAB-35 OutlookDays
 Purpose: per-day outlook for the next ~3 weeks (E-10, D139/D140/D143): gym, training yes/no/auto, time budget and note per calendar day. One row per day, key `Date`; rows older than today are kept as read-only history. The daily plan reads the day row for gym/minutes/"kein Training" defaults; the horizon generator (`assembleHorizonInput`) reads it to know how many sessions and minutes each week really has. A session moved into another block week keeps its stored `Week_Start` (the dashboard counts by it); the removed WeekOverride tab is no longer read. Kind S, key `Date`.
 | Column | Type | Req | Example | Note |
@@ -255,7 +244,7 @@ Purpose: per-day outlook for the next ~3 weeks (E-10, D139/D140/D143): gym, trai
 | Training | enum(yes\|no\|auto) | yes | `yes` | `auto` = split default (weekday rule) |
 | Gym_ID | id | no | `GYM_sheraton` | empty = default gym of the weekday |
 | Time_Budget_Min | int | no | `45` | 30..90 (Cap aus RuleParams `time.cap.*`, Fallback 90); über Cap rejected |
-| Session_Type_Override | enum(Pull\|Push\|LegsA\|Upper\|FullBody\|Other) | no | `Pull` | empty = template/horizon split |
+| Session_Type_Override | enum(Pull\|Push\|LegsA\|Upper\|FullBody\|Other) | no | `Pull` | empty = split default |
 | Note | text | no | `Schulter gereizt` | free text, formula-guarded |
 | Source | enum(user\|proposal) | yes | `user` | |
 | Updated_At | ts | yes | | |

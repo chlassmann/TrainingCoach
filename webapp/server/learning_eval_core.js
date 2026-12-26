@@ -7,7 +7,7 @@ var LearningEvalCore = (function () {
   var BLOCK_WEEKS = 2;
   var DAY_MS = 86400000;
   var PRIORITY = /** @type {Record<string,number>} */ ({ safety: 0, user: 1, load: 2, duration: 3, availability: 4, rpe: 5, preference: 6 });
-  var RULE_CHANGE_TYPES = /** @type {Record<string,string>} */ ({ 'CL-02': 'substitution_preference', 'CL-03': 'duration_calibration', 'CL-04': 'volume_adjust' });
+  var RULE_CHANGE_TYPES = /** @type {Record<string,string>} */ ({ 'CL-02': 'substitution_preference', 'CL-03': 'duration_calibration' });
 
   /** @returns {any} */
   function hashes() {
@@ -251,7 +251,6 @@ var LearningEvalCore = (function () {
     var change = changeOf(row);
     if (change.direction) return String(change.direction);
     if (change.type === 'duration_calibration' && Number.isFinite(Number(change.minutes))) return Number(change.minutes) >= 0 ? 'up' : 'down';
-    if (change.type === 'volume_adjust' && Number.isFinite(Number(change.delta))) return Number(change.delta) >= 0 ? 'up' : 'down';
     if (change.type === 'substitution_preference') return 'preference';
     return '';
   }
@@ -355,19 +354,12 @@ var LearningEvalCore = (function () {
     var nextParams = Object.assign({}, params);
     delete nextParams['learning.runtime.calibration.min'];
     var nextInput = Object.assign({}, input);
-    nextInput.horizon = (input.horizon || []).map(function (/** @type {any} */ row) { return Object.assign({}, row); });
     nextInput.templates = (input.templates || []).map(function (/** @type {any} */ row) { return Object.assign({}, row); });
     overrides.forEach(function (override) {
       var change = override.change || {};
       var type = String(change.type || '');
       if (type === 'duration_calibration' && Number.isFinite(Number(change.minutes))) {
         nextParams['learning.runtime.calibration.min'] = Number(change.minutes);
-      } else if (type === 'volume_adjust') {
-        nextInput.horizon.forEach(function (/** @type {any} */ row) {
-          if (String(row.Week_Start) !== String(change.weekStart) || String(row.Session_Type) !== String(change.sessionType) || String(row.Muscle) !== String(change.muscle)) return;
-          var current = Number(row.Target_Sets), delta = Number(change.delta);
-          if (Number.isFinite(current) && Number.isFinite(delta)) row.Target_Sets = Math.max(0, current + delta);
-        });
       } else if (type === 'substitution_preference' && change.validated === true && change.alternativeExerciseId) {
         nextInput.templates.forEach(function (/** @type {any} */ row) {
           if (String(row.Exercise_ID) !== String(change.plannedExerciseId)) return;

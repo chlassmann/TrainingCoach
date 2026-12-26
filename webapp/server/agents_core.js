@@ -626,7 +626,7 @@ var AgentsCore = (function () {
               type: ['object', 'null'], additionalProperties: false,
               required: ['kind', 'detail'],
               properties: {
-                kind: { type: 'string', enum: ['horizon_adjust', 'preference', 'calibration_note', 'none'] },
+                kind: { type: 'string', enum: ['preference', 'calibration_note', 'none'] },
                 detail: { type: ['string', 'null'], maxLength: 300 }
               }
             }
@@ -640,7 +640,7 @@ var AgentsCore = (function () {
   // P4-3 (review follow-up): billable prompt, same treatment as AG-12 above
   var PROMPT_POST_REVIEW_ID = 'ag11_post_review';
   var PROMPT_POST_REVIEW_VERSION = 1;
-  var PROMPT_SYSTEM_POST_REVIEW = 'Du bist der Nach-Einheit-Reviewer des Trainingscoach. Bewerte AUSSCHLIESSLICH die übergebenen Code-Fakten einer beendeten Trainingseinheit. Antworte nur mit JSON nach Schema (max 3 findings). Keine medizinische Beratung; bei safety-Fakten nur den Code-Hinweis bestätigen. suggested_change nur, wenn eine konkrete, konservative Änderung sinnvoll ist (horizon_adjust = andere Satzzahl/Woche, preference = Regel, calibration_note = Kalibrierung), sonst kind none.';
+  var PROMPT_SYSTEM_POST_REVIEW = 'Du bist der Nach-Einheit-Reviewer des Trainingscoach. Bewerte AUSSCHLIESSLICH die übergebenen Code-Fakten einer beendeten Trainingseinheit. Antworte nur mit JSON nach Schema (max 3 findings). Keine medizinische Beratung; bei safety-Fakten nur den Code-Hinweis bestätigen. suggested_change nur, wenn eine konkrete, konservative Änderung sinnvoll ist (preference = Regel, calibration_note = Kalibrierung), sonst kind none.';
 
   /** @param {any} factsJson compact code facts (ReviewFactsCore) @returns {{role:string, content:string}[]} */
   function buildPostReviewMessages(factsJson) {
@@ -760,7 +760,7 @@ var AgentsCore = (function () {
     var safety = rf.safetyText(facts.safetyHits);
     /** @type {string[]} */ var proposals = [];
     findings.forEach(function (f, i) {
-      var sc = f.suggested_change && ['horizon_adjust', 'preference', 'calibration_note'].indexOf(String(f.suggested_change.kind)) >= 0 ? { kind: String(f.suggested_change.kind), detail: String(f.suggested_change.detail || '') } : { kind: 'none' };
+      var sc = f.suggested_change && ['preference', 'calibration_note'].indexOf(String(f.suggested_change.kind)) >= 0 ? { kind: String(f.suggested_change.kind), detail: String(f.suggested_change.detail || '') } : { kind: 'none' };
       var row = proposalRow(job, {
         kind: 'review_finding',
         payload: { sessionId: sessionId, finding: { type: String(f.type || 'other'), severity: String(f.severity || 'info'), text_de: String(f.text_de || '').slice(0, 400), detail: sc.detail }, suggested_change: sc, safety_text: i === 0 ? safety : '', evidence: facts.factsJson },

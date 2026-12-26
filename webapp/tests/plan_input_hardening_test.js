@@ -52,7 +52,7 @@ function fakeSheet(header) {
 function harness(opts) {
   opts = opts || {};
   /** @type {Record<string, any>} */ const sheets = {};
-  ['PlanSessions', 'Sets', 'Sessions', 'RuleParams', 'Config', 'Exercises', 'ExerciseMuscle', 'GymEquipment', 'Gyms', 'EquipmentCatalog', 'Preferences', 'Readiness', 'HorizonTargets', 'OutlookDays', 'Cycle'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
+  ['PlanSessions', 'Sets', 'Sessions', 'RuleParams', 'Config', 'Exercises', 'ExerciseMuscle', 'GymEquipment', 'Gyms', 'EquipmentCatalog', 'Preferences', 'Readiness', 'OutlookDays', 'Cycle'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
   const row = (/** @type {string} */ tab, /** @type {Record<string, any>} */ o) => sheets[tab].data.push(headerOf(tab).map((h) => (o[h] === undefined ? '' : o[h])));
   (opts.rows || []).forEach((/** @type {any} */ r) => row(r.tab, r.o));
   row('Config', { Key: 'plan.lower_muscles', Value: '["Quads","Hamstrings","Glutes","Calves"]' });

@@ -144,7 +144,7 @@ function experiment(h, change, overrides) {
   const baseline = { sourceRows, baselineEstimatedMinutes: [60] };
   const baselineRevision = LearningCore.revisionOfManifest(sourceRows, tables);
   const changeValue = change || { type: 'duration_calibration', minutes: 3 };
-  const ruleId = changeValue.type === 'volume_adjust' ? 'CL-04' : changeValue.type === 'substitution_preference' ? 'CL-02' : 'CL-03';
+  const ruleId = changeValue.type === 'substitution_preference' ? 'CL-02' : 'CL-03';
   const artifact = /** @type {any} */ ({ spec_version: 'clboot.v1', activation: true, rejection_reasons: [], evidence_revision: revisions.evidenceRevision, baseline_revision: baselineRevision });
   artifact.artifact_digest = LearningHashCore.hashCanonical(JSON.stringify(artifact));
   return Object.assign({
@@ -160,7 +160,7 @@ function experiment(h, change, overrides) {
 /** @param {any} h @returns {any} */
 function snapshotFixture(h) {
   const previous = h.call('ApiLearning_context_(ss, new Date().toISOString())');
-  const built = { input: { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, exerciseMuscle: [], templates: [], horizon: [] }, gymId: 'G1', budget: 60, learningApplied: previous.overrides };
+  const built = { input: { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, exerciseMuscle: [], templates: [] }, gymId: 'G1', budget: 60, learningApplied: previous.overrides };
   const result = { plan: { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, exercises: [] }, source: 'template', gymId: 'G1', timeBudgetMin: 60, estMin: 63, baselineEstMin: 60, proposals: [], warnings: [] };
   h.c.TEST_BUILT = built;
   h.c.TEST_PARAMS = { 'est.overhead.min': 8 };
@@ -315,7 +315,7 @@ function snapshotFixture(h) {
 {
   const h = harness('active');
   h.seed('LearningExperiments', [experiment(h, null, { Evaluate_After: '2020-01-01T00:00:00.000Z', Evaluate_Until: '2099-01-01T00:00:00.000Z' })]);
-  h.c.TEST_INPUT = { horizon: [], templates: [] };
+  h.c.TEST_INPUT = { templates: [] };
   h.c.TEST_PARAMS = { 'est.overhead.min': 8 };
   const result = h.call('ApiLearning_runtime_(ss, TEST_INPUT, TEST_PARAMS, "2026-03-06")');
   assert.strictEqual(result.params['learning.runtime.calibration.min'], 3);
@@ -326,19 +326,18 @@ function snapshotFixture(h) {
 {
   const h = harness('active');
   h.update('Sessions', 'Session_ID', 'S1', { Summary_Json: 'x'.repeat(5000) });
-  h.c.TEST_INPUT = { horizon: [], templates: [] };
+  h.c.TEST_INPUT = { templates: [] };
   h.c.TEST_PARAMS = {};
   const result = h.call('ApiLearning_runtime_(ss, TEST_INPUT, TEST_PARAMS, "2026-03-06")');
   assert.strictEqual(result.context.mode, 'active');
   assert.strictEqual(result.applied.length, 0);
-  assert.strictEqual(result.input.horizon.length, 0);
 }
 
 {
   const h = harness('active');
   h.seed('LearningExperiments', [experiment(h, null, { Evaluate_After: '2020-01-01T00:00:00.000Z', Evaluate_Until: '2099-01-01T00:00:00.000Z' })]);
   const previous = h.call('ApiLearning_context_(ss, new Date().toISOString())');
-  const built = { input: { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, exerciseMuscle: [], templates: [], horizon: [] }, gymId: 'G1', budget: 60, learningApplied: previous.overrides };
+  const built = { input: { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, exerciseMuscle: [], templates: [] }, gymId: 'G1', budget: 60, learningApplied: previous.overrides };
   const result = { plan: { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, exercises: [] }, source: 'template', gymId: 'G1', timeBudgetMin: 60, estMin: 63, baselineEstMin: 60, proposals: [], warnings: [] };
   let fallbackParams = /** @type {any} */ (null);
   h.c.TEST_BUILT = built;
@@ -360,7 +359,7 @@ function snapshotFixture(h) {
   const h = harness('active');
   h.seed('LearningExperiments', [experiment(h, null, { Evaluate_After: '2020-01-01T00:00:00.000Z', Evaluate_Until: '2099-01-01T00:00:00.000Z' })]);
   const previous = h.call('ApiLearning_context_(ss, new Date().toISOString())');
-  const built = { input: { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, exerciseMuscle: [], templates: [], horizon: [] }, gymId: 'G1', budget: 60, learningApplied: previous.overrides };
+  const built = { input: { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, exerciseMuscle: [], templates: [] }, gymId: 'G1', budget: 60, learningApplied: previous.overrides };
   const result = { plan: { date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60, exercises: [] }, source: 'template', gymId: 'G1', timeBudgetMin: 60, estMin: 63, baselineEstMin: 60, proposals: [], warnings: [] };
   let rebuilds = 0;
   h.c.TEST_BUILT = built;
@@ -414,17 +413,10 @@ function snapshotFixture(h) {
 
 {
   const h = harness('active');
-  h.seed('HorizonTargets', [
-    { Week_Start: '2026-03-06', Session_Type: 'Pull', Muscle: 'Upper Back', Target_Sets: 4, Rev: 1 },
-    { Week_Start: '2026-03-06', Session_Type: 'Push', Muscle: 'Upper Back', Target_Sets: 4, Rev: 1 }
-  ]);
-  const caps = h.call('ApiLearning_muscleCaps_(ss, ApiLearning_params_(ApiLearning_readTables_(ss)))');
-  assert.strictEqual(caps.caps['Upper Back'], 8, 'muscle-specific cap keys normalise spaces');
   h.seed('LearningExperiments', [experiment(h, { type: 'volume_adjust', weekStart: '2026-03-06', sessionType: 'Pull', muscle: 'Upper Back', delta: 1 }, { Evaluate_After: '2020-01-01T00:00:00.000Z', Evaluate_Until: '2099-01-01T00:00:00.000Z' })]);
-  h.c.TEST_INPUT = { horizon: h.rows('HorizonTargets'), templates: [] };
+  h.c.TEST_INPUT = { templates: [] };
   const blocked = h.call('ApiLearning_runtime_(ss, TEST_INPUT, {}, "2026-03-06")');
-  assert.strictEqual(blocked.applied.length, 0, 'runtime enforces the muscle-specific week cap');
-  assert.strictEqual(blocked.input.horizon[0].Target_Sets, 4);
+  assert.strictEqual(blocked.applied.length, 0, 'D206: a legacy CL-04 volume_adjust experiment is never applied at runtime');
 }
 
 {
@@ -460,7 +452,7 @@ function snapshotFixture(h) {
         Summary_Json: JSON.stringify({ learning: { verified: true, baselineEstimatedMinutes: 60, estimatedMinutes: 63, planStructure: 'A', plannedSetCount: 1, planItems: [], experimentIds: ['LE1'] }, context: { provided: true, interrupted: false, illness: false, unusualStress: false, travel: false } })
       })));
     }
-    h.c.TEST_INPUT = { horizon: [], templates: [], exerciseMuscle: [], date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60 };
+    h.c.TEST_INPUT = { templates: [], exerciseMuscle: [], date: '2026-03-06', sessionType: 'Pull', gymId: 'G1', timeBudgetMin: 60 };
     h.c.TEST_PARAMS = { 'est.overhead.min': 8 };
     const runtime = h.call('ApiLearning_runtime_(ss, TEST_INPUT, TEST_PARAMS, "2026-03-06")');
     h.c.TEST_BUILT = { input: h.c.TEST_INPUT, gymId: 'G1', budget: 60, learningApplied: runtime.applied };

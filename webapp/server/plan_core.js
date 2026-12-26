@@ -12,22 +12,21 @@
  *  - time fit: only PROPOSALS (1 iso into superset, 2 one set at a time from the group with the largest week buffer); applied only
  *    when the id is in `input.accepted`. The proposal chain is built as if all earlier steps were applied; `applied` marks accepted ones;
  *  - no applyReadiness, no loads (runner owns both).
- * Horizon (D103): `input.horizon` = HorizonTargets rows {Week_Start, Session_Type, Muscle, Target_Sets}. When the week and session type have rows, the plan is BUILT
- *  from them: the templates only supply the exercise pool and structure, sets are adjusted to the targets (raised or lowered), clamped by the week corridor
- *  (logged sets + targets of the not yet trained sessions), cap.week.* and the session cap; one accessory varies deterministically (hash of week/session/gym).
- *  Without rows the latest template is used as before (`source: 'template'`, warning `no_horizon`).
+ * Targets (D103 mechanics, D206 without the HorizonTargets tab): when the week plan has targets for the day, the plan is BUILT from them: the templates only
+ *  supply the exercise pool and structure, sets are adjusted to the targets (raised or lowered), clamped by the week corridor, cap.week.* and the session cap;
+ *  one accessory varies deterministically (hash of week/session/gym). Without targets the latest template is used (`source: 'template'`, warning `no_horizon`).
  * `input.lowerMuscles` = muscle groups counted as lower body (region label of plan rows); comes from Config `plan.lower_muscles` in the sheet, never hard-coded.
  *
  * Week planning (D179, supersedes D175/D176): the week is planned AS A WHOLE from the outlook - `PlanCore.planWeek` distributes the
  * week's open muscle gaps over the planned sessions whose unit template COVERS the group, so every core group reaches the corridor
  * target by week end without mixing units into one session (no Lower+Upper in a single session, no extra sets stuffed into one
  * exercise). `planDay` reads its day out of that week plan (`source:'weekplan'`); without an outlook (`input.weekPlan` = the week's
- * outlook plan [{date,type,...}], split overlaid with OutlookDays, from Api_plan.gs) it falls back to HorizonTargets (D103) or the
+ * outlook plan [{date,type,...}], split overlaid with OutlookDays, from Api_plan.gs) it falls back to the plain
  * template and reports gaps no planned session can cover as `week_gap_open` instead of filling them into the current session.
  * P6-1 template-free pool: when the unit has no template at all (pickTemplate -> null), the skeleton is built from the exercise pool
  * (usable Is_Anchor exercises of the unit, then one gym-available exercise per still uncovered core group; unit scope via `lowerMuscles` =
  * lower vs. non-lower body only: Pull/Push/Upper are NOT told apart without a template, targets refine that) and reported as
- * `source:'pool'` + warning `no_template_pool`; HorizonTargets/week-plan targets still grow it from the whole pool. Only when the pool is
+ * `source:'pool'` + warning `no_template_pool`; week-plan targets still grow it from the whole pool. Only when the pool is
  * empty (nothing available at the gym) does planDay fail. With a template nothing changes.
  * Preference rules read from `prefs` (Rule_Json): `in_superset:'dumbbell_only'`, `no_superset:true`; Calf Raise <-> Leg Press and
  * Leg Extension/Curl quirks (Gyms.Quirks 'not in superset' / 'nicht im Supersatz') are code rules from data/preferences.md.
@@ -206,14 +205,6 @@ var PlanCore = (function () {
     return { rows: groups[best].slice().sort(function (a, b) { return Number(a.Pos) - Number(b.Pos); }) };
   }
 
-  /** @param {any} v @returns {number|null} a valid target (number or numeric text 0-30), else null; a date-typed cell never passes */
-  function targetOf(v) {
-    if (typeof v === 'number') return isFinite(v) && v >= 0 && v <= 30 ? v : null;
-    if (typeof v !== 'string' || !/^\s*\d+([.,]\d+)?\s*$/.test(v)) return null;
-    var n = Number(v.replace(',', '.'));
-    return n <= 30 ? n : null;
-  }
-
   /**
    * Direct-muscle set coverage of one rotation unit's template pool (all templates of that session type).
    * @param {any[]} templates @param {Record<string, any>} cat catalogue() index @param {string} rk stRot-normalized session key @returns {Record<string,number>}
@@ -236,18 +227,18 @@ var PlanCore = (function () {
    * logged (their volume is in weekRows), so the distribution runs over the remaining planned days only.
    * The week's open muscle gaps (corridor target capped at the group's week cap, minus logged week volume) are distributed over
    * the planned sessions whose unit template COVERS the group - a session never receives a target for a group its unit does not
-   * cover (no Lower/Upper mixing inside one session). HorizonTargets rows of the week are the per-day base; the residual gap is
+   * cover (no Lower/Upper mixing inside one session). The gap is
    * split proportionally to each day's time budget (progressive: more minutes = more sets, equal split when no minutes set), clamped per day by session.group_cap and by the week cap room.
    * A group no remaining planned session covers -> warning `week_gap_open` (reported, never stuffed into an unrelated session).
    * rest_min_hours across planned days: hard rest rules also apply BETWEEN planned days of the outlook — a group with a
    * target on day X is not given further targets on days within rest_h of X (date granularity: dayDiff*24 >= rest_h).
-   * Base targets from HorizonTargets that already violate this are reported as `rest_week_conflict`. Limitation: logged
+   * Limitation: logged
    * sessions (recentRows) are NOT consulted here — a group logged yesterday may still get a target tomorrow in the week
    * plan; planDay blocks it at execution time via rest_block. The week popup therefore shows targets that planDay may
    * later mark unavailable.
    * Pure + deterministic (same input, same week plan: bootstrap, preload and re-plan agree).
    *
-   * @param {any} input same fields as planDay (date, weekPlan, weekRows, horizon, templates, exercises, exerciseMuscle, prefs, coreGroups, rules)
+   * @param {any} input same fields as planDay (date, weekPlan, weekRows, templates, exercises, exerciseMuscle, prefs, coreGroups, rules)
    * @param {Record<string, any>} params
    * @returns {{ok:boolean, weekStart?:string, days?:Array<{date:string, sessionKey:string, gymId:string, minutes:number, targets:Record<string,number>}>, weekAfter?:Record<string,number>, warnings:Array<{code:string,msg:string}>, err?:string}}
    */
@@ -290,39 +281,17 @@ var PlanCore = (function () {
     var targetMin = typeof params['corridor.target.min'] === 'number' ? params['corridor.target.min'] : (typeof params['corridor.ok.min'] === 'number' ? params['corridor.ok.min'] : 0);
     /** @type {Record<string,number>} */ var need = {};
     /** @type {Record<string,number>} */ var capOf = {};
-    var hzAllWeek = (Array.isArray(input.horizon) ? input.horizon : []).filter(function (/** @type {any} */ r) { return isoDay(r.Week_Start) === weekStart; });
     groups.forEach(function (/** @type {string} */ g) {
       var capKey = 'cap.week.' + g.toLowerCase().replace(/ /g, '_');
       var cap = typeof params[capKey] === 'number' ? params[capKey] : (typeof params['corridor.target.max'] === 'number' ? params['corridor.target.max'] : targetMin);
       capOf[g] = cap;
-      // Carry-over: das Wochenziel ist die Summe der HorizonTargets (geplant), nicht nur das Corridor-Minimum.
-      // Wer früher gekürzt hat, holt über den Residual auf den verbleibenden Tagen nach (bis zum Cap).
-      var planned = 0;
-      hzAllWeek.forEach(function (/** @type {any} */ r) {
-        if (String(r.Muscle == null ? '' : r.Muscle).trim() !== g) return;
-        var n = targetOf(r.Target_Sets);
-        if (n != null) planned += n;
-      });
-      var goal = Math.min(Math.max(planned, targetMin), cap); // mind. Corridor-Min, max. Cap
+      var goal = Math.min(targetMin, cap); // Corridor-Min, max. Cap
       var gap = goal - (weekVol.byGroup[g] || 0); // a user-capped group (calves) never needs more than its cap
       if (gap > 1e-9) need[g] = gap;
     });
 
-    // per-day base: the week's HorizonTargets rows of the day's session type (D103)
-    var hzWeekRows = (Array.isArray(input.horizon) ? input.horizon : []).filter(function (/** @type {any} */ r) { return isoDay(r.Week_Start) === weekStart; });
-    days.forEach(function (/** @type {any} */ day) {
-      hzWeekRows.forEach(function (/** @type {any} */ r) {
-        if (stRot(stKey(r.Session_Type)) !== day.sessionKey) return;
-        var m = String(r.Muscle == null ? '' : r.Muscle).trim();
-        var n = targetOf(r.Target_Sets);
-        if (!m || !known[m] || n == null) return;
-        day.targets[m] = (day.targets[m] || 0) + n;
-      });
-    });
-
     // rest_min_hours rules across planned days (D179+): a muscle group planned on day X must not be planned again
-    // within rest_h hours — with date-only granularity that means dayDiff*24 >= rest_h. HorizonTargets base rows are
-    // checked too; a violating base row is reported and excluded from further residual distribution on the blocked day.
+    // within rest_h hours — with date-only granularity that means dayDiff*24 >= rest_h.
     // German Scope_Value ("Rücken") resolves over the same muscleAlias map as planDay (input.muscleGroups Name_DE -> catalogue key);
     // an unknown group is reported (D29: never a silent no-op), exactly like planDay's rest_unknown_group.
     /** local foldDe matching planDay's foldDe @param {any} v @returns {string} */
@@ -355,7 +324,7 @@ var PlanCore = (function () {
     });
     /**
      * Rest-blocked covering days for group g: a day is blocked when an earlier planned day already carries a target
-     * for g and the date gap (in whole days * 24h) is below the group's rest_h. Base (HorizonTargets) targets count too.
+     * for g and the date gap (in whole days * 24h) is below the group's rest_h.
      * @param {string} g @returns {Set<string>} blocked dates
      */
     function restBlockedDays(g) {
@@ -372,24 +341,11 @@ var PlanCore = (function () {
       }
       return blocked;
     }
-    // warn about base-target rest violations (HorizonTargets put the same group on consecutive days)
-    groups.forEach(function (/** @type {string} */ g) {
-      var rh = restHoursOf[foldDeLocal(g)];
-      if (!rh) return;
-      var blocked = restBlockedDays(g);
-      blocked.forEach(function (/** @type {string} */ d) {
-        var day = days.find(function (/** @type {any} */ x) { return x.date === d; });
-        if (day && (day.targets[g] || 0) > 0) {
-          warnings.push({ code: 'rest_week_conflict', msg: (restGroupLabel[foldDeLocal(g)] || g) + ': Ruhezeit ' + d2(rh) + 'h — Ziel auf ' + d + ' kollidiert mit früherem Ziel derselben Muskelgruppe; Rest-Tag wird bei der Restverteilung übersprungen' });
-        }
-      });
-    });
 
     // distribute the residual gap over the covering days only (a day covers a group when its unit's template pool trains it)
     var sessCap = typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11;
     Object.keys(need).sort().forEach(function (/** @type {string} */ g) {
-      // days are already date-sorted; rest-blocked days are re-checked per assignment (a day blocked by a base target
-      // also blocks later days transitively — the base target stays planned, so the rest window carries forward)
+      // days are already date-sorted; rest-blocked days are re-checked per assignment
       var coverAll = days.filter(function (/** @type {any} */ day) { return (templateCoverOf(input.templates || [], cat, day.sessionKey)[g] || 0) > 0; });
       var base = 0; days.forEach(function (/** @type {any} */ day) { base += day.targets[g] || 0; });
       var weekRoom = Math.max(0, capOf[g] - (weekVol.byGroup[g] || 0)) - base; // the week cap allows at most this much more
@@ -530,37 +486,19 @@ var PlanCore = (function () {
       return '';
     }
 
-    // --- week context: horizon rows of the week, the outlook plan of the remaining week (D179, passed by Api_plan.gs) ---
-    var hzAll = Array.isArray(input.horizon) ? input.horizon : [];
+    // --- week context: the outlook plan of the remaining week (D179, passed by Api_plan.gs) ---
     var weekEnd = new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
     // D179: the week's outlook plan (split days overlaid with OutlookDays); null = unknown
     var weekPlan = Array.isArray(input.weekPlan) ? input.weekPlan.filter(function (/** @type {any} */ r) { var d = isoDay(r.date); return d >= date && d <= weekEnd; }) : null;
     var loggedTypes = new Set(weekRows.map(function (/** @type {any} */ r) { return r.Session_Type ? stRot(stKey(r.Session_Type)) : ''; }));
 
-    /**
-     * Sets the not yet trained sessions of this week still reserve (their horizon targets), so an early session does
-     * not eat the week budget. @returns {Record<string,number>}
-     */
-    function reserveMap() {
-      /** @type {Record<string,boolean>} */ var known = {};
-      Object.keys(cat).forEach(function (id) { cat[id].direct.concat(cat[id].indirect).forEach(function (/** @type {string} */ m) { known[m] = true; }); });
-      /** @type {Record<string,number>} */ var reserve = {};
-      hzAll.forEach(function (/** @type {any} */ r) {
-        if (isoDay(r.Week_Start) !== weekStart) return;
-        var k = stRot(stKey(r.Session_Type)); var n = targetOf(r.Target_Sets); var m = String(r.Muscle == null ? '' : r.Muscle).trim();
-        if (k === stRot(sessionKey) || loggedTypes.has(k) || n == null || !known[m]) return;
-        reserve[m] = (reserve[m] || 0) + Math.min(n, typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11); // one typo'd target must not starve this session
-      });
-      return reserve;
-    }
-
     // --- D179: the week plan from the outlook; planDay reads its day out of it (built once, deterministic) ---
     /** @type {any} */ var weekPlanRes = null;
     if (weekPlan && weekPlan.length) {
-      weekPlanRes = planWeek({ date: date, weekPlan: input.weekPlan, weekRows: input.weekRows, horizon: hzAll, templates: input.templates,
+      weekPlanRes = planWeek({ date: date, weekPlan: input.weekPlan, weekRows: input.weekRows, templates: input.templates,
         exercises: input.exercises, exerciseMuscle: input.exerciseMuscle, prefs: input.prefs, coreGroups: coreGroups, rules: rules }, params);
       if (weekPlanRes.ok) weekPlanRes.warnings.forEach(function (/** @type {any} */ w) { warnings.push(w); });
-      else weekPlanRes = null; // no usable outlook -> fallback below (horizon/template), never a silent fill
+      else weekPlanRes = null; // no usable outlook -> fallback below (template), never a silent fill
     }
 
     // --- session type: D179 the outlook decides today's unit; without it the next not-yet-logged rotation unit (shifted day) ---
@@ -602,7 +540,7 @@ var PlanCore = (function () {
     /**
      * P6-1: template-free skeleton. Unit scope from Config plan.lower_muscles (legs = lower body only, fullbody = all, every other unit = no lower body).
      * Anchors (Is_Anchor) usable at the gym come first (id order); without anchors one exercise per core group (first usable by id).
-     * Sets/reps/rest are neutral defaults; HorizonTargets / the week plan then grow or trim the sets through fromHorizon.
+     * Sets/reps/rest are neutral defaults; the week plan then grows or trims the sets through fromTargets.
      * @returns {any[]}
      */
     function poolSkeleton() {
@@ -662,20 +600,15 @@ var PlanCore = (function () {
     }
 
     // --- targets: D179 the week plan (outlook) supplies THIS day's targets (already distributed over the whole week);
-    // fallback HorizonTargets of the week/session (D103); fallback the plain template. Gaps are never filled into this session. ---
+    // fallback the plain template. Gaps are never filled into this session. ---
     var source = 'template';
     var skKey = stRot(sessionKey);
-    var hzRows = hzAll.filter(function (/** @type {any} */ r) { return isoDay(r.Week_Start) === weekStart && stRot(stKey(r.Session_Type)) === skKey; });
     var hzUsed = false; // true once at least one row carried a usable target
     var dayEntry = weekPlanRes ? weekPlanRes.days.filter(function (/** @type {any} */ d) { return d.date === date; })[0] : null;
     if (dayEntry && Object.keys(dayEntry.targets).length) {
-      // D179: the week plan already balanced the whole week (horizon base + distributed residual), so no reserve is subtracted here
-      var wpRows = Object.keys(dayEntry.targets).map(function (/** @type {string} */ m) { return { Week_Start: weekStart, Session_Type: sessionType, Muscle: m, Target_Sets: dayEntry.targets[m] }; });
-      items = fromHorizon(items, wpRows, {});
+      // D179: the week plan already balanced the whole week (distributed gaps), so no reserve is subtracted here
+      items = fromTargets(items, dayEntry.targets);
       source = hzUsed ? 'weekplan' : 'template';
-    } else if (hzRows.length) {
-      items = fromHorizon(items, hzRows, reserveMap());
-      source = hzUsed ? 'horizon' : 'template';
     }
     // P8: shape of every top-set exercise: top reps in top.reps.min..max, one top set plus at least backoff.sets back-offs
     /** Raise a top-set item to top + back-offs. Extra sets, in order: (1) volume-neutral from other non-top-set exercises sharing a direct muscle (never below 2 sets),
@@ -746,7 +679,7 @@ var PlanCore = (function () {
       var tLimit2 = Math.min(typeof input.timeBudgetMin === 'number' ? input.timeBudgetMin : tCap2, tCap2);
       for (var ci3 = 0; ci3 < wm.cands.length; ci3++) {
         var cand0 = wm.cands[ci3];
-        // fromHorizon copies the items: re-resolve the candidate in the live list by position, never by object identity
+        // fromTargets copies the items: re-resolve the candidate in the live list by position, never by object identity
         var cand = items.filter(function (x) { return x.pos === cand0.pos; })[0];
         if (!cand || wm.tried.some(function (t) { return t.pos === cand.pos; }) || cand.unavailable || cand.structure === 'topset_backoff') continue;
         wm.tried.push(cand);
@@ -761,33 +694,27 @@ var PlanCore = (function () {
       warnings.push({ code: 'topset_week_min_missed', msg: 'Wochenminimum Top-Set für Bewegungsmuster ' + pat + ' nicht erreichbar (keine finanzierbare Übung in dieser Einheit)' });
     });
     if (poolMode && source === 'template') source = 'pool';
-    if (source === 'template') warnings.push({ code: 'no_horizon', msg: 'kein Wochenplan/HorizonTargets-Eintrag für Woche ' + weekStart + ' / ' + sessionKey + ', Vorlage wird verwendet' });
+    if (source === 'template') warnings.push({ code: 'no_horizon', msg: 'kein Wochenplan-Eintrag für Woche ' + weekStart + ' / ' + sessionKey + ', Vorlage wird verwendet' });
 
     /**
-     * @param {any[]} skel template items (structure/exercise order) @param {any[]} rows this session's target rows (HorizonTargets D103 or the week plan D179)
-     * @param {Record<string,number>} reserve sets the other not-yet-logged sessions of the week still need (empty when the week plan already balanced the week)
+     * @param {any[]} skel template items (structure/exercise order) @param {Record<string,number>} dayTargets this day's targets per muscle group (the week plan D179)
      * @returns {any[]}
      */
-    function fromHorizon(skel, rows, reserve) {
+    function fromTargets(skel, dayTargets) {
       /** @type {Record<string,number>} */ var targets = {};
-      /** @type {Record<string,number>} */ var known = {};
-      Object.keys(cat).forEach(function (id) { cat[id].direct.concat(cat[id].indirect).forEach(function (/** @type {string} */ m) { known[m] = 1; }); });
-      rows.forEach(function (/** @type {any} */ r) {
-        var m = String(r.Muscle == null ? '' : r.Muscle).trim();
-        if (!m) return;
-        if (!known[m]) { warnings.push({ code: 'horizon_unknown_muscle', msg: 'HorizonTargets: unbekannte Muskelgruppe "' + m + '" (ignoriert)' }); return; }
-        var n = targetOf(r.Target_Sets);
-        if (n == null) { warnings.push({ code: 'horizon_bad_target', msg: 'HorizonTargets: ' + m + ' hat keine gültige Satzzahl (0-30), ignoriert' }); return; }
+      Object.keys(dayTargets || {}).forEach(function (m) {
+        var n = Number(dayTargets[m]);
+        if (!m || !isFinite(n) || n < 0) return; // planWeek only emits known groups with numeric targets
         targets[m] = n; hzUsed = true;
       });
       var sessCap = typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11;
       Object.keys(targets).forEach(function (m) {
         var capKey = 'cap.week.' + m.toLowerCase().replace(/ /g, '_');
         var weekMax = typeof params[capKey] === 'number' ? params[capKey] : params['corridor.target.max'];
-        var room = Math.max(0, weekMax - (weekVol.byGroup[m] || 0) - (reserve[m] || 0));
+        var room = Math.max(0, weekMax - (weekVol.byGroup[m] || 0));
         var lim = Math.min(sessCap, room);
         if (targets[m] > lim + 1e-9) {
-          warnings.push({ code: 'horizon_clamped', msg: m + ': Ziel ' + targets[m] + ' auf ' + d2(lim) + ' begrenzt (Woche ' + d2(weekVol.byGroup[m] || 0) + ' geloggt + ' + d2(reserve[m] || 0) + ' für die anderen Einheiten, Maximum ' + weekMax + ', Einheit ' + sessCap + ')' });
+          warnings.push({ code: 'horizon_clamped', msg: m + ': Ziel ' + targets[m] + ' auf ' + d2(lim) + ' begrenzt (Woche ' + d2(weekVol.byGroup[m] || 0) + ' geloggt, Maximum ' + weekMax + ', Einheit ' + sessCap + ')' });
           targets[m] = lim;
         }
       });
