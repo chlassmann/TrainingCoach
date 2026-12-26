@@ -1580,7 +1580,10 @@ var TcRunner = (function () {
         (ml.done ? '<div class="note" id="tcr-mldone">Gespeichert: alle früheren Arbeitsgewichte × ' + esc(fmtNum(ml.done.factor)) + '. Gilt ab dem nächsten Laden der App; laufende Sätze bleiben unverändert.</div>' :
           mp ? '<div class="note" id="tcr-mlpv"><b>Faktor ' + esc(fmtNum(mp.factor)) + '</b>: e1RM alt ' + esc(fmtNum(mp.oldE1rm)) + ' kg → neu ' + esc(fmtNum(mp.newE1rm)) + ' kg. Alle früheren Arbeitsgewichte dieser Übung × ' + esc(fmtNum(mp.factor)) + '.</div>' +
             '<button class="ok" data-act="mlsave"' + (ml.busy ? ' disabled' : '') + '>Skalierung speichern</button>' : '') +
-        (ml.done ? '' : '<div class="acts"><button data-act="mlpreview"' + (ml.busy ? ' disabled' : '') + '>' + (mp ? 'Neu berechnen' : 'Faktor berechnen') + '</button></div>') + '</div></div>';
+        (ml.done ? '' : '<div class="acts"><button data-act="mlpreview"' + (ml.busy ? ' disabled' : '') + '>' + (mp ? 'Neu berechnen' : 'Faktor berechnen') + '</button></div>') +
+        (ml.undone ? '<div class="note" id="tcr-mlundone">Rückgängig gemacht: Skalierung vom ' + esc(ml.undone.date) + ' (× ' + esc(fmtNum(ml.undone.factor)) + ') gilt nicht mehr. Wirkt ab dem nächsten Laden der App.</div>' :
+          ml.undo ? '<div class="note" id="tcr-mlundopv">Letzte Skalierung vom ' + esc(ml.undo.date) + ' (× ' + esc(fmtNum(ml.undo.factor)) + ') rückgängig machen?</div><button class="danger" style="background:var(--red);color:var(--danger-ink)" data-act="mlundoyes"' + (ml.busy ? ' disabled' : '') + '>Skalierung rückgängig machen</button>' :
+          '<div class="acts"><button data-act="mlundo"' + (ml.busy ? ' disabled' : '') + '>Letzte Skalierung rückgängig</button></div>') + '</div></div>';
     }
     if (sheet === 'delrow') {
       var dx = st.exercises[v.ui.del ? v.ui.del.i : -1], dro = dx && dx.rows.filter(function (r) { return v.ui.del && r.no === v.ui.del.no; })[0];
@@ -2274,16 +2277,30 @@ var TcRunner = (function () {
         var mlW0 = mls.w, mlR0 = mls.reps, mlI0 = mls.rir;
         mls.w = val('tcr-mw'); mls.reps = val('tcr-mr'); mls.rir = val('tcr-mi');
         if (act === 'mlsave' && (mls.w !== mlW0 || mls.reps !== mlR0 || mls.rir !== mlI0)) { mls.pv = null; mls.err = 'Eingaben geändert — bitte den Faktor neu berechnen.'; render(); return; } // never save a factor the shown inputs no longer produce
-        if (act === 'mlpreview') mls.pv = null;
+        if (act === 'mlpreview') { mls.pv = null; mls.undone = null; }
         var mlW = Number(String(mls.w).replace(',', '.')), mlR = Number(mls.reps), mlI = mls.rir === '' ? 0 : Number(mls.rir);
         if (!(mlW > 0) || !Number.isInteger(mlR) || mlR < 1 || mlR > 5 || !Number.isInteger(mlI) || mlI < 0) { mls.err = 'Bitte Gewicht, Wdh. (1–5) und RIR (0 oder mehr) eingeben.'; render(); return; }
         mls.busy = true; mls.err = ''; render();
         var mlSave = act === 'mlsave';
         Promise.resolve(ctx.call('api_maxLoad', mlId, mlW, mlR, mlI, st.date, mlSave)).then(function (env) {
           mls.busy = false;
-          if (env && env.ok && env.data) { if (mlSave) mls.done = env.data; else mls.pv = env.data; } else mls.err = (env && env.err && env.err.msg) || 'Max-Load konnte nicht berechnet werden.';
+          if (env && env.ok && env.data) { if (mlSave) { mls.done = env.data; mls.undone = null; mls.undo = null; } else mls.pv = env.data; } else mls.err = (env && env.err && env.err.msg) || 'Max-Load konnte nicht berechnet werden.';
           render();
         }, function () { mls.busy = false; mls.err = 'Keine Verbindung — bitte erneut versuchen.'; render(); });
+        return;
+      }
+      if (act === 'mlundo' || act === 'mlundoyes') { // C4: undo = a cancelling ChangeLog row; the preview names the scale, the confirm pins it by changeId
+        var mus = ui.ml, muex = mus && st.exercises[mus.i], muId = muex && muex.parts[0] && muex.parts[0].exerciseId;
+        if (!mus || !muId || mus.busy || typeof ctx.call !== 'function') return;
+        var muYes = act === 'mlundoyes';
+        if (muYes && !mus.undo) return;
+        mus.w = val('tcr-mw'); mus.reps = val('tcr-mr'); mus.rir = val('tcr-mi'); // keep the typed measurement across the re-render
+        mus.busy = true; mus.err = ''; render();
+        Promise.resolve(ctx.call('api_maxLoadUndo', muId, muYes ? mus.undo.changeId : '', muYes)).then(function (env) {
+          mus.busy = false;
+          if (env && env.ok && env.data) { if (muYes) { mus.undone = env.data; mus.undo = null; mus.done = null; mus.pv = null; } else mus.undo = env.data; } else { mus.undo = null; mus.err = (env && env.err && env.err.msg) || 'Rückgängig machen fehlgeschlagen.'; }
+          render();
+        }, function () { mus.busy = false; mus.err = 'Keine Verbindung — bitte erneut versuchen.'; render(); });
         return;
       }
       if (act === 'abort') { ui.sheet = 'abort'; render(); return; } // P17: in-app confirm sheet (window.confirm is blocked in the sandboxed iframe)

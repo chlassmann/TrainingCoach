@@ -912,6 +912,51 @@ test('P8 shape: a template top-set exercise with 2 sets is raised to top + 3 bac
   assert.ok(lat && lat.sets >= 4, JSON.stringify(f));
 });
 
+// ---- C3a: the time-fit chain never cuts a top-set exercise below its form (top + back-offs) ----
+test('C3a time pressure: accepting every proposal never leaves a top-set exercise below top + back-offs, and the gap is warned', () => {
+  const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 4, '', 'topset_backoff'], ['EX_seated_row', 3], ['EX_biceps_curl', 3], ['EX_face_pull', 3]]);
+  const base = { gymId: 'GYM_elz', sessionType: 'Pull', templates: t, exercises: taggedEx, timeBudgetMin: 12 };
+  const r0 = PlanCore.planDay(input(base), params);
+  const r = PlanCore.planDay(input({ ...base, accepted: r0.proposals.map((/** @type {any} */ p) => p.id) }), params);
+  const lat = r.plan.exercises.find((/** @type {any} */ e) => e.kind === 'single' && e.exerciseId === 'EX_lat_pulldown');
+  assert.ok(lat, 'the top-set exercise is kept: ' + JSON.stringify(flat(r.plan)));
+  assert.ok(lat.sets.length >= 4, 'top + 3 back-offs kept, got ' + lat.sets.length);
+  assert.deepStrictEqual(lat.sets.map((/** @type {any} */ s) => s.role), ['top', 'backoff', 'backoff', 'backoff']);
+  assert.ok(r.warnings.some((/** @type {any} */ w) => w.code === 'topset_time_unfit' || w.code === 'over_time'), JSON.stringify(r.warnings));
+  assert.ok(r.warnings.some((/** @type {any} */ w) => w.code === 'topset_time_unfit'), 'explicit top-set warning: ' + JSON.stringify(r.warnings));
+});
+test('C3a time pressure: with only a top-set exercise left the chain proposes nothing that breaks its form', () => {
+  const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 4, '', 'topset_backoff']]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, exercises: taggedEx, timeBudgetMin: 5 }), params);
+  assert.ok(!r.proposals.some((/** @type {any} */ p) => p.exerciseId === 'EX_lat_pulldown' && (p.kind === 'time_cut' || p.kind === 'drop_exercise')), JSON.stringify(r.proposals));
+});
+// ---- C3b: the weekly top-set minimum survives a funding failure (fallback candidate or explicit warning) ----
+test('C3b weekly minimum: when the first candidate cannot be funded, the next candidate of the pattern gets the top set', () => {
+  // lat pulldown (ungrouped, 3 sets) is tried first but has no Back donor; the face pull (grouped, 4 sets, other muscle, same coarse pull pattern) needs no funding
+  const ex = taggedEx.map((e) => (e.Exercise_ID === 'EX_face_pull' ? { ...e, Movement_Pattern: 'horizontal_pull' } : e));
+  const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3], ['EX_face_pull', 4, 'A'], ['EX_biceps_curl', 3, 'A']]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, exercises: ex, timeBudgetMin: 90 }), params);
+  const tops = r.plan.exercises.filter((/** @type {any} */ e) => e.kind === 'single' && e.sets.some((/** @type {any} */ s) => s.role === 'top'));
+  assert.deepStrictEqual(tops.map((/** @type {any} */ e) => e.exerciseId), ['EX_face_pull'], JSON.stringify(r.warnings));
+  assert.ok(!r.warnings.some((/** @type {any} */ w) => w.code === 'topset_week_min_missed'));
+});
+test('C3b weekly minimum: the fallback also works on the horizon path (items are copied by fromHorizon)', () => {
+  const ex = taggedEx.map((e) => (e.Exercise_ID === 'EX_face_pull' ? { ...e, Movement_Pattern: 'horizontal_pull' } : e));
+  const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3], ['EX_face_pull', 4, 'A'], ['EX_biceps_curl', 3, 'A']]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, exercises: ex, timeBudgetMin: 90, horizon: hz({ Back: 3, 'Rear Delts': 4, Biceps: 3 }, '2026-11-06', 'Pull'), date: '2026-11-08' }), params);
+  assert.strictEqual(r.source, 'horizon', JSON.stringify(r.warnings));
+  assert.ok(!r.warnings.some((/** @type {any} */ w) => w.code === 'topset_week_min_missed'), JSON.stringify(r.warnings));
+  const tops = r.plan.exercises.filter((/** @type {any} */ e) => e.kind === 'single' && e.sets.some((/** @type {any} */ s) => s.role === 'top'));
+  assert.ok(tops.length >= 1, JSON.stringify(r.warnings));
+});
+test('C3b weekly minimum: when no candidate of a pattern can be funded, an explicit warning says so (never silent)', () => {
+  const t = tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 1], ['EX_seated_row', 1]]);
+  const r = PlanCore.planDay(input({ gymId: 'GYM_elz', sessionType: 'Pull', templates: t, exercises: taggedEx, timeBudgetMin: 90 }), params);
+  const tops = r.plan.exercises.filter((/** @type {any} */ e) => e.kind === 'single' && e.sets.some((/** @type {any} */ s) => s.role === 'top'));
+  assert.strictEqual(tops.length, 0, JSON.stringify(flat(r.plan)));
+  assert.ok(r.warnings.some((/** @type {any} */ w) => w.code === 'topset_week_min_missed' && /vertical_pull|horizontal_pull|pull/i.test(w.msg)), JSON.stringify(r.warnings));
+});
+
 // ---- A6: pattern attributes for validatePlan's soft warnings (real seed) ----
 testOut('A6/D115 real seed: Exercises carry Movement_Pattern, both exercise maps pass it on, validatePlan stops warning', () => {
   const AgentsCore = require('../server/agents_core.js');

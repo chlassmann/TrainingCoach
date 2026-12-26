@@ -1,7 +1,7 @@
 // Continuous-learning sheet adapter. All public-looking helpers are private by trailing underscore; rules live in LearningCore/LearningEvalCore.
 var API_LEARNING_TABS = ['Sessions', 'Sets', 'Readiness', 'Proposals', 'EvidenceLog', 'LearningExperiments', 'SafetyEvents', 'PlanSessions', 'HorizonTargets', 'Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment', 'EquipmentCatalog', 'Gyms', 'Cycle'];
 // Bounded reads (P2-1, MIG-03 doctrine): every learning read is a tail window, mirrored from the bootstrap constants where the same tab is read there.
-// ChangeLog is deliberately NOT pre-read: it grows unboundedly (one row per op) and only the flush needs it, which re-reads it bounded.
+// ChangeLog is deliberately NOT pre-read here: it grows unboundedly (one row per op) and only the flush needs it, which re-reads it bounded. (Max-load scales are the exception: ApiScale_rows_ reads only the Change_ID column in bulk.)
 var API_LEARNING_SESSIONS_ROWS = typeof API_SESSIONS_WINDOW_ROWS === 'number' ? API_SESSIONS_WINDOW_ROWS : 200;
 var API_LEARNING_SETS_ROWS = typeof API_SETS_WINDOW_ROWS === 'number' ? API_SETS_WINDOW_ROWS : 800;
 var API_LEARNING_READINESS_ROWS = typeof API_READINESS_WINDOW_ROWS === 'number' ? API_READINESS_WINDOW_ROWS : 60;
@@ -37,6 +37,7 @@ function ApiLearning_readTables_(ss) {
       return out;
     });
   });
+  tables.Sets = ApiScale_applyLoose_(ss, tables.Sets || []); // C4-2: learning compares weights on today's basis (a max-load scale changes the evidence revision, intended)
   return tables;
 }
 

@@ -114,6 +114,7 @@ function harness(mode) {
       if (!row) return null;
       try { return JSON.parse(row.Result_Json); } catch { return null; }
     },
+    ApiScale_applyLoose_: (/** @type {any} */ spreadsheet, /** @type {any[]} */ list) => list, /* C4-2: max-load scaling of the Sets table (own tests: api_devices_test / load_scale_test), identity here */
     ApiScreens_muscleGroups_: () => rows('MuscleGroups'),
     Api_isTrue_: (/** @type {any} */ value) => value === true || /^(true|yes|ja|1)$/i.test(String(value)),
     Api_log_: (/** @type {string} */ level, /** @type {string} */ code, /** @type {string} */ message, /** @type {any} */ details) => state.logs.push({ level, code, message, details }),

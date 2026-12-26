@@ -332,6 +332,45 @@ test('P8 weekPlanTick_: enqueues the week-start horizon_update with the per-week
   bad.run(`var ticked = false; ApiJobs_enqueue_ = function () { return { ok: false, code: 'LOCK_BUSY' }; }; ApiJobs_processNext_ = function () { ticked = true; return {}; }; weekPlanTick_(); if (ticked) throw new Error('must not tick after a failed enqueue');`);
 });
 
+/** @param {any} h @param {string} opId @param {string} status */
+function seedJob(h, opId, status) {
+  const hdr = headerOf('Jobs');
+  const row = { Job_ID: 'JOB_' + opId, Type: 'horizon_update', Status: status, Params_Json: '{}', Attempts: 3, Max_Attempts: 3, Created_At: '2026-12-01T00:00:00.000Z', Op_ID: 'OP_' + opId, Rev: 1 };
+  h.sheets.Jobs.data.push(hdr.map((/** @type {string} */ k) => ((/** @type {any} */ (row))[k] === undefined ? '' : (/** @type {any} */ (row))[k])));
+}
+/** @param {any} h @returns {string[]} */
+const jobOpIds = (h) => h.sheets.Jobs.data.slice(1).map((/** @type {any[]} */ r) => String(r[headerOf('Jobs').indexOf('Op_ID')]));
+
+test('C3c: a failed deload job (same opId) is re-queued as -r2; a done or queued one stays idempotent', () => {
+  const failed = harness();
+  seedJob(failed, 'deload_2026-12-25', 'failed');
+  const env = failed.run(`api_enqueueJob('horizon_update', { date: '2026-12-25', deload: true }, 'deload_2026-12-25')`);
+  assert.strictEqual(env.ok, true, JSON.stringify(env));
+  assert.strictEqual(env.data.created, true, 'failed job must be re-enqueued');
+  assert.deepStrictEqual(jobOpIds(failed), ['OP_deload_2026-12-25', 'OP_deload_2026-12-25-r2']);
+  const again = failed.run(`api_enqueueJob('horizon_update', { date: '2026-12-25', deload: true }, 'deload_2026-12-25')`);
+  assert.strictEqual(again.data.created, false, 'the queued retry is idempotent');
+  for (const st of ['done', 'queued']) {
+    const h = harness();
+    seedJob(h, 'deload_2026-12-25', st);
+    const e = h.run(`api_enqueueJob('horizon_update', { date: '2026-12-25', deload: true }, 'deload_2026-12-25')`);
+    assert.strictEqual(e.data.created, false, st + ' stays idempotent');
+    assert.strictEqual(jobOpIds(h).length, 1);
+  }
+});
+
+test('C3c: a failed week-start job is re-queued by the Friday trigger; done/queued stay idempotent', () => {
+  const run = (/** @type {string} */ status) => {
+    const h = harness();
+    seedJob(h, 'weekplan_2026-11-27', status);
+    h.run(`Session.getScriptTimeZone = function () { return 'UTC'; }; Utilities.formatDate = function () { return '2026-11-27'; }; ApiJobs_processNext_ = function () { return {}; }; weekPlanTick_();`);
+    return jobOpIds(h);
+  };
+  assert.deepStrictEqual(run('failed'), ['OP_weekplan_2026-11-27', 'OP_weekplan_2026-11-27-r2']);
+  assert.deepStrictEqual(run('done'), ['OP_weekplan_2026-11-27']);
+  assert.deepStrictEqual(run('queued'), ['OP_weekplan_2026-11-27']);
+});
+
 test('jobsTick_ and the Drive trigger emit Cloud Logging directly without AppLog writes', () => {
   const jobs = harness();
   jobs.run(`ApiJobs_processNext_ = function () {
