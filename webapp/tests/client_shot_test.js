@@ -521,7 +521,7 @@ const FILES = [{ name: 'a.jpg', mime: 'image/jpeg', dataB64: '/9j/AAAA', w: 10, 
       /** @type {Record<string,any>} */ const files = {}; const jobs = /** @type {any[]} */ ([]); const enq = /** @type {any[]} */ ([]); let created = 0;
       const folder = { getFilesByName: (/** @type {string} */ n) => { const f = files[n]; return { hasNext: () => !!f, next: () => f }; },
         createFile: (/** @type {any} */ a, /** @type {string} */ b) => { const name = typeof a === 'string' ? a : a.name; const id = 'F' + (++created) + 'x'.repeat(18); files[name] = { getId: () => id, getName: () => name, getBlob: () => ({ getDataAsString: () => b, getBytes: () => [1] }) }; return files[name]; } };
-      const ctx = vm.createContext({ Session: { getScriptTimeZone: () => 'UTC' }, ShotCore, LlmCore: require('../server/llm_core.js'), MIN_CLIENT_SCHEMA_V: 1, API_LLM_ROUTING_ROWS: 50,
+      const ctx = vm.createContext({ Session: { getScriptTimeZone: () => 'UTC' }, ShotCore, JobsCore: require('../server/jobs_core.js'), LlmCore: require('../server/llm_core.js'), MIN_CLIENT_SCHEMA_V: 1, API_LLM_ROUTING_ROWS: 50,
         Api_guardCall_: (/** @type {Function} */ fn) => { const r = fn(); return r.err ? { ok: false, data: null, err: r.err, retryable: !!r.retryable } : { ok: true, data: r.data, err: null }; },
         Api_ss_: () => ({}), Api_sheet_: () => ({}), Api_readTail_: () => cfg.routing, Rules: { tableObjects: (/** @type {any} */ x) => x },
         ApiJobs_readJobs_: () => jobs, ApiJobs_enqueue_: (/** @type {string} */ t, /** @type {any} */ p, /** @type {string} */ op) => { enq.push({ t, p, op }); jobs.push({ Op_ID: 'OP_' + op, Job_ID: 'JOB_' + op }); return { ok: true, jobId: 'JOB_' + op, created: true }; },

@@ -166,7 +166,7 @@ function ApiJobs_enqueueMany_(requests, waitMs) {
       assessmentRows.forEach(function (item) {
         if (item.property !== property) return;
         value = JobsCore.sessionAssessSeen(value, item.key, item.job);
-        value.ops['OP_' + item.key].seen = false;
+        value.ops[JobsCore.ensureOpPrefix(item.key)].seen = false;
       });
       beforeProperties[property] = JSON.stringify(value);
     });

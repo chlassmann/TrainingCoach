@@ -479,7 +479,7 @@ var ApiCore = (function () {
     return m;
   }
 
-  return { errorLogRows: errorLogRows, ERRLOG_MAX_ROWS: ERRLOG_MAX_ROWS, trackDroppedKeys: trackDroppedKeys, sessionStartDates: sessionStartDates, finishedSessionIds: finishedSessionIds, bodyWeekStarts: bodyWeekStarts, ERR_MSG: ERR_MSG, MAX_OPS: MAX_OPS, TYPED_COLUMNS: TYPED_COLUMNS, textColumns: textColumns, OP_TYPES: OP_TYPES, IMPLEMENTED: IMPLEMENTED, SESSION_TYPES: SESSION_TYPES, envelope: envelope, safeText: safeText, deepLink: deepLink, validateOp: validateOp, planBatch: planBatch, naturalKey: naturalKey, skipKey: skipKey, toRow: toRow };
+  return { idOk: idOk, errorLogRows: errorLogRows, ERRLOG_MAX_ROWS: ERRLOG_MAX_ROWS, trackDroppedKeys: trackDroppedKeys, sessionStartDates: sessionStartDates, finishedSessionIds: finishedSessionIds, bodyWeekStarts: bodyWeekStarts, ERR_MSG: ERR_MSG, MAX_OPS: MAX_OPS, TYPED_COLUMNS: TYPED_COLUMNS, textColumns: textColumns, OP_TYPES: OP_TYPES, IMPLEMENTED: IMPLEMENTED, SESSION_TYPES: SESSION_TYPES, envelope: envelope, safeText: safeText, deepLink: deepLink, validateOp: validateOp, planBatch: planBatch, naturalKey: naturalKey, skipKey: skipKey, toRow: toRow };
 })();
 
 if (typeof module !== 'undefined') module.exports = ApiCore;

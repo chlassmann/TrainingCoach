@@ -27,7 +27,7 @@ function api_uploadScreenshot(opId, payload, clientVersion) {
     var v = ShotCore.validateSubmit(payload);
     if (!v.ok) return { err: { code: 'VALIDATION', msg: v.msg } };
     var ss = Api_ss_();
-    var dup = ApiJobs_readJobs_(ss).filter(function (j) { return String(j.Op_ID) === 'OP_' + opId; });
+    var dup = ApiJobs_readJobs_(ss).filter(function (j) { return JobsCore.opIdIs(j.Op_ID, opId); });
     if (dup.length) return { data: { jobId: String(dup[0].Job_ID), created: false } }; // before any Drive write
     if (!ApiShot_routeOk_(ss)) return { err: { code: 'NOT_AVAILABLE', msg: ShotCore.NOT_AVAILABLE_MSG } }; // nothing is stored that could never be processed
     var folder = ApiShot_folder_();

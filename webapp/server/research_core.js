@@ -812,7 +812,7 @@ var ResearchCore = (function () {
   /** @param {any[]} jobs @param {string} runId @param {string} queryId @param {string} month yyyy-mm @param {string} since @returns {any|null} decoded result of an earlier run's done question job (same month, same window) */
   function findReusableResult(jobs, runId, queryId, month, since) {
     var re = new RegExp('^OP_res-RES-' + month + '-\\d{2}[A-Za-z0-9-]*-q-' + queryId.replace(/[^A-Za-z0-9_-]/g, '\\$&') + '$');
-    var own = 'OP_' + questionJobId(runId, queryId);
+    var own = (/** @type {any} */ (globalThis).JobsCore || require('./jobs_core.js')).ensureOpPrefix(questionJobId(runId, queryId));
     for (var i = 0; i < jobs.length; i++) {
       var j = jobs[i], op = str(j.Op_ID);
       if (op === own || !re.test(op) || str(j.Status) !== 'done') continue;

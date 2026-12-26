@@ -31,6 +31,17 @@ Where a perspective note conflicts with a decision, the decision wins (see secti
   `toCell(key, value)` formula-injection guard (`safeText`).
 - **Latency figures** are p95 targets on the owner's phone including Apps Script overhead (cold start can add 1-3 s, **verify**).
 
+### Op_ID and derived ID conventions
+
+- **Server rule (`ApiCore.idOk`, `webapp/server/api_core.js`):** 1-64 chars of `[A-Za-z0-9_:.-]`, no leading `-` (formula character in CSV/Excel exports). One shared function: queue ops, `api_decideProposal` and every other id-checked endpoint use it. The 64 chars include the `OP_`/`JOB_` prefix that jobs add.
+- **Queue ops:** `OP_<uuid>`, created at tap. These are the only Op_IDs that land in `OpsDedup`.
+- **Direct-endpoint keys** (idempotency of one endpoint call; they go to `Jobs.Op_ID`, not `OpsDedup`): `OP_nl-` natural-language input, `OP_nld-` and `OP_exm-` (decision and exercise-map calls of `client/flow.js` and `client/exmap.js`: client idempotency keys only, never in `OpsDedup`), `OP_hs-` health sync (`client/health_sync.js`), `OP_drivehs-` Drive health-sync import (`server/drive_import_core.js`). `OP_hc-` appears in older sheet rows but not in the code: legacy, UNVERIFIED (probably an earlier health-sync client).
+- **One prefix only:** `JobsCore.ensureOpPrefix(id)` prepends `OP_` only if missing; every site that builds or looks up a job Op_ID uses it (no `OP_OP_`).
+- **Learning follow-up:** `LearningCore.learningReviewOpId(proposalId, rev)` = `learning-<12 hex of sha256(proposalId)>-<rev>` (proposalIds reach 128 chars). `LearningCore.learningReviewRef(jobId)` bounds the result ref to 64 chars. Earlier rows keep their old, longer ids; they are not rewritten.
+- **Content-hash keys:** `PS_<hash>` plan snapshots (`learning_core.js` `snapshotId`) use the canonical content hash as key on purpose (same content = same snapshot). It is not an Op_ID.
+- **Derived row ids:** `S_<opId>` single set, `S_<opId>_<n>` skip/superset rows, `RUL_<opId>` preference rule, `CL_<opId>` chat-log message, `CHG_<opId>` ChangeLog entry, `CH_LE_<hash>` learning-experiment change. Characters outside the id set are stripped.
+- **Legacy rows in the live sheet:** `SET_<uuid>` (Sets) and `CH_` (ChangeLog) predate the current prefixes. Do not generate them; leave them as they are.
+
 ## 1. Server API (google.script.run)
 
 Summary table (details in the items below).
