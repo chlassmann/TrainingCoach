@@ -1625,6 +1625,12 @@ var TcRunner = (function () {
         '<div class="acts"><button class="ok" data-act="nlsend"' + (nl.busy ? ' disabled' : '') + '>Senden</button></div>' +
         nlResultHtml(nl) + '</div></div>';
     }
+    if (sheet === 'note') { // C1 (P7-6 note op): free-text note, kept in ui state so a re-render writes it back into the field
+      return '<div class="sheet"><div class="in"><div class="row"><h2>Notiz</h2><span class="sp"></span><button data-act="closesheet">Schließen</button></div>' +
+        '<label class="mu" for="tcr-notetext">Notiz (frei, max. 1000 Zeichen)</label><textarea id="tcr-notetext" maxlength="1000" placeholder="z. B. Schulter heute etwas steif">' + esc(v.ui.noteDraft || '') + '</textarea>' +
+        '<div class="mu" id="tcr-notemsg" role="status" style="color:var(--red)">' + esc(v.ui.noteMsg || '') + '</div>' +
+        '<div class="acts"><button class="ok" data-act="notesave">Notiz speichern</button></div></div></div>';
+    }
     if (sheet === 'week') { return weekSheetHtml(st, v); }
     return '';
   }
@@ -1707,7 +1713,7 @@ var TcRunner = (function () {
       var revisionOverride = !!planOverrideWarning(rp, selected);
       var bootHint = !(selected && selected.plan) && si.learningHint ? si.learningHint : ''; // D202: only for the bootstrap plan, the shown plan carries its own hint in replanHtml
       var list = planListHtml(exs);
-      return '<div class="tcr"><header><div class="row"><h1>Plan</h1><span class="sp"></span><button data-act="nlopen">Anweisung</button></div></header><main><div class="card"><h2>' + (si.hasPlan ? esc(si.title || 'Heutige Einheit') : 'Kein Plan geladen') + '</h2>' +
+      return '<div class="tcr"><header><div class="row"><h1>Plan</h1><span class="sp"></span><button data-act="noteopen">Notiz</button><button data-act="nlopen">Anweisung</button></div></header><main><div class="card"><h2>' + (si.hasPlan ? esc(si.title || 'Heutige Einheit') : 'Kein Plan geladen') + '</h2>' +
         (view.fuLine ? '<div class="mu" id="tcr-fu">' + esc(view.fuLine) + '</div>' : '') + '<div class="mu">' + (si.hasPlan ? esc(si.count + ' Übungen geplant') : 'Übungen kannst du im Training frei hinzufügen.') + (rin && rin.gym ? ' · ' + esc(gymLabel(rin.gym)) + (rin.bud ? ' · ' + esc(rin.bud) + ' Min' : '') : '') + '</div>' +
         (bootHint ? '<div class="mu" id="tcr-lhint">' + esc(bootHint) + '</div>' : '') +
         replanHtml(rp, view.readiness) + list +
@@ -1722,7 +1728,7 @@ var TcRunner = (function () {
         '</div><div class="acts"><button data-act="abort">Einheit beenden</button></div></div></main>' + sheetHtml(view.ui.sheet || '', st, view, deps) + '</div>';
     }
     var done = allDone(st.exercises);
-    var h = '<div class="tcr"><header><div class="row"><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1><span class="sp"></span><button data-act="weekopen" aria-label="Wochenbelastung je Muskelgruppe anzeigen">Woche</button><button data-act="nlopen">Anweisung</button></div></header>' +
+    var h = '<div class="tcr"><header><div class="row"><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1><span class="sp"></span><button data-act="weekopen" aria-label="Wochenbelastung je Muskelgruppe anzeigen">Woche</button><button data-act="noteopen">Notiz</button><button data-act="nlopen">Anweisung</button></div></header>' +
       (view.ui.assess && view.ui.assess.text ? '<div class="note cal" id="tcr-assess" role="status">' + esc(view.ui.assess.text) + '</div>' : '') +
       '<div class="timer" id="tcr-timer"><span class="mu">Pause</span><b id="tcr-tt"></b><span class="sp"></span><button data-act="tadd">+30 s</button><button data-act="tskip">Überspringen</button></div>' +
       '<div class="tabs">' + st.exercises.map(function (x, i) { return '<button data-act="tab" data-i="' + i + '" class="' + (i === st.cur ? 'on' : '') + (x.rows.length && x.rows.every(function (r) { return r.status === 'skipped'; }) ? ' sk' : '') + '">' + (i + 1) + ' ' + esc(x.tab) + '</button>'; }).join('') +
@@ -1753,8 +1759,8 @@ var TcRunner = (function () {
     var g = /** @type {any} */ (globalThis);
     /** @type {State|null} */
     var st = null;
-    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, swapReason?:string, ssFrom:number|null, rpe:number|null, finishContext?:any, fcedit?:boolean, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, nlDraft:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null, week:{state:string, data:any, err:string, seq:number}, assess:{busy:boolean, text:string, verdict:string}|null, ml?:any}} */
-    var ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', nl: null, week: { state: '', data: null, err: '', seq: 0 }, assess: null };
+    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, swapReason?:string, ssFrom:number|null, rpe:number|null, finishContext?:any, fcedit?:boolean, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, nlDraft:string, noteDraft:string, noteMsg:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null, week:{state:string, data:any, err:string, seq:number}, assess:{busy:boolean, text:string, verdict:string}|null, ml?:any}} */
+    var ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', noteDraft: '', noteMsg: '', nl: null, week: { state: '', data: null, err: '', seq: 0 }, assess: null };
 
     function boot() {
       var b = ctx.bootstrap && ctx.bootstrap();
@@ -1925,6 +1931,25 @@ var TcRunner = (function () {
       });
     }
     /**
+     * C1: "Notiz speichern" -> one queued `note` op (ChatLog row, Role user, Agent note). Same safety phrase gate as the free-text inputs: a pain/danger phrase shows the safety
+     * lines and nothing is saved. The draft is cleared only after the op is persisted in the queue (enqueue writes storage before it returns), then the queue is kicked.
+     */
+    function noteSave() {
+      var text = String(ui.noteDraft || '').trim();
+      if (!text) { ui.noteMsg = 'Bitte eine Notiz eingeben.'; render(); return; }
+      if (text.length > 1000) { ui.noteMsg = 'Die Notiz ist zu lang (max. 1000 Zeichen).'; render(); return; }
+      var g = typeof ctx.checkText === 'function' ? ctx.checkText(text) : null;
+      if (g && g.blocked) { ui.noteMsg = (g.lines || []).join(' ') || 'Bitte zuerst die Sicherheitsfragen beantworten.'; render(); return; }
+      var d = deps();
+      /** @type {any} */ var payload = { text: text };
+      if (st && st.sessionId) payload.sessionId = st.sessionId;
+      d.enqueue('note', payload);
+      ui.noteDraft = ''; ui.noteMsg = ''; ui.sheet = '';
+      if (typeof ctx.kick === 'function') { try { Promise.resolve(ctx.kick(true)).catch(function () { /* queue retries */ }); } catch { /* queue retries */ } }
+      if (typeof ctx.notify === 'function') ctx.notify('Notiz gespeichert.', 'ok');
+      render();
+    }
+    /**
      * E-6 (D154) "Warum?": one sync api_loadCheckWhy call (AG-01, 6 s server budget, 8 s client budget). Any failure or disabled
      * Config -> the deterministic rule's reason_de is shown instead; the banner never blocks. opId-idempotent server-side.
      * @param {State} st @param {number} exIdx @param {Deps} deps
@@ -1963,13 +1988,10 @@ var TcRunner = (function () {
         else { ui.nl = Object.assign({}, ui.nl, { busy: false, err: ap.msg }); render(); }
         return;
       }
-      if (!r.proposalId || typeof ctx.call !== 'function') return;
-      var d = deps();
-      var opBase = st ? st.sessionId : ('plan' + ctx.isoToday().replace(/-/g, '')); // start view: no session, plan-level decide
-      var dopId = nlOpId(opBase, ++nlSeq, d.random).replace(/^OP_nl-/, 'OP_nld-'); // decideProposal needs its own idempotency key
+      if (!r.proposalId || typeof ctx.decide !== 'function') return;
       ui.nl = Object.assign({}, ui.nl, { busy: true, err: '' });
       render();
-      Promise.resolve(ctx.call('api_decideProposal', dopId, r.proposalId, 'accept', r.baseRev != null ? r.baseRev : 1)).then(function (env) {
+      Promise.resolve(ctx.decide(r.proposalId, 'accept', r.baseRev != null ? r.baseRev : 1)).then(function (env) {
         if (env && env.ok) { ui.sheet = ''; ui.nl = null; ui.nlDraft = ''; render(); return; }
         ui.nl = { busy: false, opId: (ui.nl && ui.nl.opId) || undefined, res: r, err: (env && env.err && env.err.msg) || NL_UNAVAILABLE, safety: '' };
         render();
@@ -2167,7 +2189,7 @@ var TcRunner = (function () {
       if (plan && plan.gymId && String(plan.gymId) !== gymId) { ui.startMsg = 'Der Plan gehört zu ' + gymLabel(String(plan.gymId)) + ', nicht zu ' + gymLabel(gymId) + ' — bitte zuerst für dieses Gym neu planen.'; render(); return false; } // D168: never start a plan of another gym
       ctx.lsSet(GYM_KEY, gymId);
       st = buildState(plan, { gymId: gymId, timeBudgetMin: Math.round(budget), date: ctx.isoToday(), planOverride: o.planOverride === true, planOverrideReason: String(o.planOverrideReason || ''), planRevisionCode: String(o.planRevisionCode || '') }, d);
-      ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', nl: null, week: { state: '', data: null, err: '', seq: 0 }, assess: null };
+      ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', noteDraft: '', noteMsg: '', nl: null, week: { state: '', data: null, err: '', seq: 0 }, assess: null };
       enqueueStart(st, d);
       loadDeviceCtx(gymId); // E-9: shared-device hint needs the gym's links + device last loads
       sync(false);
@@ -2186,6 +2208,7 @@ var TcRunner = (function () {
     root.addEventListener('input', function (/** @type {any} */ ev) {
       var t = ev.target; if (!t) return;
       if (t.id === 'tcr-fmin') { ui.finMin = t.value; return; }
+      if (t.id === 'tcr-notetext') { ui.noteDraft = String(t.value == null ? '' : t.value); return; }
       if (t.id === 'tcr-nltext') { ui.nlDraft = String(t.value == null ? '' : t.value); return; } // E-2.2: draft in ui state, re-render writes it back (never persisted in st)
       if (!st && t.id === 'tcr-type') { var f = ui.form || { gym: '', bud: '', type: '' }; f.type = t.value; ui.form = f; return; }
       if (t.id === 'tcr-nn') { if (ui.pickName !== t.value) ui.pickId = ''; var s = root.querySelector('#tcr-sugs'); if (s) s.innerHTML = sugsHtml(t.value, boot()); return; }
@@ -2236,6 +2259,8 @@ var TcRunner = (function () {
       if (act === 'weekopen') { ui.sheet = 'week'; ui.week = { state: '', data: ui.week && ui.week.data, err: '', seq: ui.week ? ui.week.seq : 0 }; loadWeekVol(); render(); return; }
       if (act === 'weekreload') { ui.week.state = ''; loadWeekVol(); render(); return; }
       if (act === 'nlopen') { ui.sheet = 'nl'; render(); return; }
+      if (act === 'noteopen') { ui.sheet = 'note'; ui.noteMsg = ''; render(); return; }
+      if (act === 'notesave') { noteSave(); return; }
       if (act === 'nlsend') { nlSend(); return; }
       if (act === 'nlaccept') { nlAccept(); return; }
       if (act === 'nledit') { if (ui.nl) ui.nl = { busy: false, opId: ui.nl.opId, res: null, err: '', safety: '' }; render(); return; }

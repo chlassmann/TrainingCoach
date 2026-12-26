@@ -237,7 +237,7 @@
     onClientStale: function () { banner('stale', 'Neue Version verfügbar. Offene Einträge bleiben erhalten.', true); },
     onBuildMismatch: function () { banner('build', 'Der Server hat eine neuere Version. Bitte neu laden, sobald die Warteschlange leer ist.', true); },
     onRulesHashChanged: function () { bootstrap(); },
-    onRejected: function (e) { banner('rej', 'Ein Eintrag wurde vom Server abgelehnt: ' + ((e.err && e.err.msg) || 'unbekannt') + ' (' + queue.rejected().length + ' insgesamt)', false); },
+    onRejected: function (e) { if (e.handled) return; banner('rej', 'Ein Eintrag wurde vom Server abgelehnt: ' + ((e.err && e.err.msg) || 'unbekannt') + ' (' + queue.rejected().length + ' insgesamt)', false); },
     onError: function (e) { var s = $('status'); s.hidden = false; s.title = e.code + ': ' + e.msg; if (queue.pending() === 0) s.textContent = 'Senden fehlgeschlagen: ' + (e.msg || e.code); }
   });
 
@@ -259,6 +259,8 @@
     });
   }
   var auto = queue.startAutoFlush(transport);
+  /** queued proposal decision for flow/runner/screens (idempotent retries via OpsDedup) */
+  function decide(proposalId, decision, baseRev) { return TcQueue.decide(queue, function (i) { return auto.kick(i); }, proposalId, decision, baseRev); }
   window.addEventListener('online', function () { auto.kick(true); });
   setInterval(function () { if (queue.pending() > 0) auto.kick(true); }, 30000);
 
@@ -307,13 +309,13 @@
   try { deep = JSON.parse('<?!= typeof deep === "undefined" ? "{}" : deep ?>') || {}; } catch (eDeep) { deep = {}; }
   window.TC_DEEP = deep && typeof deep === 'object' ? deep : {}; /*  ?tab=woche&view=tabelle&period=4w (validated server-side) */
   try { /*  the flow first: it hands the other modules their hooks (tab bar, gym/time chips, validation, step changes) */
-    flow = TcFlow.init({ call: call, $: $, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, notify: notify, bootstrap: function () { return lastBoot; },
+    flow = TcFlow.init({ call: call, decide: decide, $: $, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, notify: notify, bootstrap: function () { return lastBoot; },
       runner: function () { return window.TcRunner; }, safety: function () { return window.TcSafety; }, screens: function () { return window.TcScreens; } });
   } catch (e) { flow = null; banner('init-flow', 'Navigation konnte nicht starten: ' + e.message, false); }
   [['TcRunner', 'runner'], ['TcScreens', 'screens'], ['TcSafety', 'safety'], ['TcShot', 'shot']].forEach(function (m) {
     try {
       var mod = window[m[0]];
-      var ctx = { queue: queue, kick: function (immediate) { return auto.kick(immediate); }, $: $, banner: banner, notify: notify, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, call: call, deep: window.TC_DEEP, canStart: canStart, safetyOwnsReadiness: true, shotOwnsBody: true, safetyState: function () { return window.TcSafety && TcSafety.getState ? TcSafety.getState() : null; }, checkText: function (t) { return window.TcSafety && TcSafety.checkText ? TcSafety.checkText(t) : { blocked: false, lines: [] }; }, bootstrap: function () { return lastBoot; }, root: $(m[1] + '-root') };
+      var ctx = { queue: queue, kick: function (immediate) { return auto.kick(immediate); }, $: $, banner: banner, notify: notify, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, call: call, decide: decide, deep: window.TC_DEEP, canStart: canStart, safetyOwnsReadiness: true, shotOwnsBody: true, safetyState: function () { return window.TcSafety && TcSafety.getState ? TcSafety.getState() : null; }, checkText: function (t) { return window.TcSafety && TcSafety.checkText ? TcSafety.checkText(t) : { blocked: false, lines: [] }; }, bootstrap: function () { return lastBoot; }, root: $(m[1] + '-root') };
       if (flow && flow.hooks[m[1]]) Object.assign(ctx, flow.hooks[m[1]]);
       if (mod && mod.init) mod.init(ctx);
     } catch (e) { banner('init-' + m[1], 'Modul ' + m[1] + ' konnte nicht starten: ' + e.message, false); }

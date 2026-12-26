@@ -642,7 +642,7 @@ test('P2-5: the runner CSS is injected once per document, not per init or render
     assert.ok(created[0].textContent.includes('.tcr'), 'the style carries the runner CSS');
   } finally { delete /** @type {any} */ (globalThis).Rules; }
 });
-/** @param {{today?:string, gate?:any, checkText?:Function, safety?:any, boot?:any, store?:Map<string,string>, call?:Function}} [o] */
+/** @param {{today?:string, gate?:any, checkText?:Function, safety?:any, boot?:any, store?:Map<string,string>, call?:Function, decide?:Function}} [o] */
 function glue(o) {
   const op = o || {};
   /** @type {Record<string,Function>} */ const handlers = {};
@@ -655,7 +655,7 @@ function glue(o) {
     kick: () => Promise.resolve(), lsGet: (/** @type {string} */ k) => store.get(k) || null, lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store.set(k, v); },
     isoToday: () => op.today || '2026-11-10', bootstrap: () => op.boot || ({ params: PARAMS, session: PLAN }), canStart: () => op.gate || { ok: true } };
   if (op.call) ctx.call = op.call;
-  if (op.call) ctx.call = op.call;
+  if (op.decide) ctx.decide = op.decide;
   if (op.checkText) ctx.checkText = op.checkText;
   if (op.safety) ctx.safetyState = () => op.safety;
   /** @type {any} */ (globalThis).Rules = { parseWeight, nextLoad, topSetBackoff, loadCheck };
@@ -683,6 +683,27 @@ function glue(o) {
   };
   return { ctx, q, store, click, change, type, start, html: () => html, renders: () => renders, handlers, setPlanInput };
 }
+test('C1 Notiz speichern: queues ONE note op with text + sessionId, clears the draft and closes; empty text is refused; a safety phrase blocks it; works on the start view without a session', () => {
+  const g = glue({ checkText: (/** @type {string} */ t) => /brust/i.test(t) ? { blocked: true, branch: 'red_flag', lines: ['FIXTEXT Warnzeichen'] } : { blocked: false, branch: 'ok', lines: [] } });
+  g.start();
+  const notes = () => g.q.filter((/** @type {any} */ x) => x.type === 'note');
+  g.click('noteopen'); assert.ok(g.html().includes('id="tcr-notetext"'), 'sheet open');
+  g.click('notesave'); assert.ok(g.html().includes('Bitte eine Notiz eingeben.'), 'empty refused'); assert.strictEqual(notes().length, 0);
+  g.type('tcr-notetext', 'Brustschmerz beim Druecken'); g.click('notesave');
+  assert.ok(g.html().includes('FIXTEXT Warnzeichen'), 'safety text shown'); assert.strictEqual(notes().length, 0, 'nothing saved after a safety hit');
+  g.type('tcr-notetext', '  Schulter heute steif  '); g.click('notesave');
+  assert.strictEqual(notes().length, 1);
+  assert.strictEqual(notes()[0].payload.text, 'Schulter heute steif'); assert.ok(/^[A-Za-z0-9_.:-]{1,64}$/.test(notes()[0].payload.sessionId), 'sessionId of the running session');
+  assert.ok(!g.html().includes('id="tcr-notetext"'), 'sheet closed'); g.click('noteopen'); assert.ok(!g.html().includes('Schulter heute steif'), 'draft cleared');
+});
+
+test('C1 Notiz speichern: start view (no session) enqueues a note without sessionId', () => {
+  const g = glue(); // no g.start(): start view
+  /** @type {any} */ (g).ctx.kick = () => Promise.resolve();
+  g.click('noteopen'); g.type('tcr-notetext', 'Heute Ruhetag'); g.click('notesave');
+  assert.strictEqual(g.q.length, 1); assert.deepStrictEqual(g.q[0].payload, { text: 'Heute Ruhetag' });
+});
+
 /** @type {Array<Promise<void>>} */
 const asyncTests = [];
 asyncTests.push((async () => {
@@ -1331,7 +1352,9 @@ const NL_OK_RULE = { ok: true, data: { class: 'rule_preference', diff: ['Neue Re
 /** @param {any} envFor envelope or (fn, args) => envelope @param {any} [boot] */
 function nlGlue(envFor, boot) {
   /** @type {any[]} */ const calls = [];
-  const g = glue({ boot: boot || { params: PARAMS, session: PLAN }, call: (/** @type {string} */ fn, /** @type {any[]} */ ...a) => { calls.push([fn, ...a]); return Promise.resolve(typeof envFor === 'function' ? envFor(/** @type {string} */ (fn), /** @type {any[]} */ (a)) : envFor); } });
+  const envOf = (/** @type {string} */ fn, /** @type {any[]} */ a) => (typeof envFor === 'function' ? envFor(fn, a) : envFor);
+  const g = glue({ boot: boot || { params: PARAMS, session: PLAN }, call: (/** @type {string} */ fn, /** @type {any[]} */ ...a) => { calls.push([fn, ...a]); return Promise.resolve(envOf(fn, a)); },
+    decide: (/** @type {any[]} */ ...a) => { calls.push(['decide', ...a]); return Promise.resolve(envOf('api_decideProposal', a)); } }); // queued decision: same envelope shape as api_decideProposal
   g.start();
   return Object.assign(g, { calls });
 }
@@ -1533,21 +1556,21 @@ asyncTests.push((async () => {
     assert.ok(!g.html().includes('data-act="nlaccept"'), 'safety: no accept button');
     g.click('nldiscard');
     assert.strictEqual(g.calls.filter((c) => c[0] === 'api_nlInput').length, 1, 'one input call only');
-    assert.strictEqual(g.calls.filter((c) => c[0] === 'api_decideProposal').length, 0, 'never call further after safety');
+    assert.strictEqual(g.calls.filter((c) => c[0] === 'decide' || c[0] === 'api_decideProposal').length, 0, 'never call further after safety');
     assert.ok(!g.html().includes('id="tcr-nltext"'), 'discard closes the sheet');
     console.log('ok   ' + name);
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 })());
 asyncTests.push((async () => {
-  const name = 'E-2.2 glue: Übernehmen calls api_decideProposal(opId, proposalId, accept, baseRev) and closes on ok';
+  const name = 'E-2.2 glue: Übernehmen queues proposal_decide(proposalId, accept, baseRev) and closes on ok';
   try {
     const g = nlGlue((/** @type {string} */ fn) => fn === 'api_nlInput' ? NL_OK_RULE : { ok: true, data: { status: 'accepted', rev: 2, changes: 1 } });
     g.click('nlopen'); g.type('tcr-nltext', NL_TXT); g.click('nlsend'); await nlTick();
     g.click('nlaccept'); await nlTick();
-    const d = g.calls.filter((c) => c[0] === 'api_decideProposal');
+    const d = g.calls.filter((c) => c[0] === 'decide');
     assert.strictEqual(d.length, 1);
-    assert.ok(/^[A-Za-z0-9_.:-]{8,64}$/.test(d[0][1]), 'decide opId shape');
-    assert.strictEqual(d[0][2], 'PR_NL_op1'); assert.strictEqual(d[0][3], 'accept'); assert.strictEqual(d[0][4], 1, 'baseRev of the fresh proposal');
+    assert.strictEqual(g.calls.filter((c) => c[0] === 'api_decideProposal').length, 0, 'decision goes through the queued op, never the direct call');
+    assert.strictEqual(d[0][1], 'PR_NL_op1'); assert.strictEqual(d[0][2], 'accept'); assert.strictEqual(d[0][3], 1, 'baseRev of the fresh proposal');
     assert.ok(!g.html().includes('id="tcr-nltext"'), 'sheet closed after accept');
     console.log('ok   ' + name);
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
@@ -1562,7 +1585,7 @@ asyncTests.push((async () => {
     g.click('nlopen'); g.type('tcr-nltext', NL_TXT); g.click('nlsend'); await nlTick();
     assertRendered(g.html(), 'nlaccept');
     g.click('nlaccept'); await nlTick();
-    assert.strictEqual(g.calls.filter((c) => c[0] === 'api_decideProposal').length, 0, 'session-local: applied in the runner, not via decideProposal');
+    assert.strictEqual(g.calls.filter((c) => c[0] === 'decide' || c[0] === 'api_decideProposal').length, 0, 'session-local: applied in the runner, not via decideProposal');
     const st = savedState(g.store);
     assert.strictEqual(st.exercises.length, 1); assert.strictEqual(st.exercises[0].kind, 'superset');
     assert.ok(!g.html().includes('id="tcr-nltext"'), 'sheet closed after local apply');

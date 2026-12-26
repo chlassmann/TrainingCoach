@@ -286,6 +286,52 @@ const mk = (/** @type {any} */ opts) => TcQueue.create(Object.assign({ storage: 
     assert.strictEqual(b.pending(), 0);
   });
 
+  await test('decide: queued proposal_decide resolves with the acked status/rev envelope; a repeat after a lost answer is a duplicate, never a second decision', async () => {
+    const q = mk({});
+    const fn = async (/** @type {any[]} */ ops) => env({ data: { results: ops.map((o) => ({ opId: o.opId, status: 'acked', stored: { status: 'accepted', rev: 3, changes: 2 } })) } });
+    const e = await TcQueue.decide(q, () => q.flush(fn), 'PR_1', 'accept', 2);
+    assert.deepStrictEqual(e, { ok: true, data: { status: 'accepted', rev: 3, changes: 2, duplicate: false } });
+    assert.strictEqual(q.pending(), 0);
+    // answer lost (transport throws after the server applied it): the op stays queued with the SAME opId, the retry gets 'duplicate'
+    const q2 = mk({}); const seen = new Set(); let lose = true;
+    const fn2 = async (/** @type {any[]} */ ops) => {
+      const res = ops.map((o) => { const st = seen.has(o.opId) ? 'duplicate' : 'acked'; seen.add(o.opId); return { opId: o.opId, status: st, stored: { status: 'accepted', rev: 3 } }; });
+      if (lose) { lose = false; throw new Error('Zeitüberschreitung'); }
+      return env({ data: { results: res } });
+    };
+    const e1 = await TcQueue.decide(q2, () => q2.flush(fn2), 'PR_1', 'accept', 2);
+    assert.strictEqual(e1.queued, true); assert.strictEqual(e1.err.code, 'QUEUED'); assert.strictEqual(q2.pending(), 1);
+    const id = q2.peek()[0].opId;
+    await q2.flush(fn2);
+    assert.strictEqual(q2.pending(), 0); assert.strictEqual(seen.size, 1, 'same opId resent, not a new decision'); assert.ok(seen.has(id));
+  });
+
+  await test('decide: queued decision -> a second tap reuses the queued op (no second op); a late rejection after QUEUED is NOT handled, so the banner fires', async () => {
+    /** @type {any[]} */ const banners = [];
+    const q = mk({ onRejected: (/** @type {any} */ e) => banners.push(e) });
+    const down = async () => { throw new Error('offline'); };
+    const e1 = await TcQueue.decide(q, () => q.flush(down), 'PR_7', 'accept', 1);
+    const e2 = await TcQueue.decide(q, () => q.flush(down), 'PR_7', 'decline', 1);
+    assert.strictEqual(e1.err.code, 'QUEUED'); assert.strictEqual(e2.err.code, 'QUEUED');
+    assert.strictEqual(q.pending(), 1, 'one op for one proposal'); assert.strictEqual(q.peek()[0].payload.decision, 'accept', 'first decision stands');
+    await q.flush(async (/** @type {any[]} */ ops) => env({ data: { results: ops.map((o) => ({ opId: o.opId, status: 'rejected', err: { code: 'STALE_REV', msg: 'Geändert.' } })) } }));
+    assert.strictEqual(banners.length, 1); assert.strictEqual(banners[0].handled, false, 'late rejection reaches the banner');
+    // a different proposal still gets its own op
+    await TcQueue.decide(q, () => q.flush(down), 'PR_8', 'accept', 1); assert.strictEqual(q.pending(), 1);
+  });
+
+  await test('decide: a rejected op resolves {ok:false, err.code} and is marked handled (no extra banner) but stays in rejected()', async () => {
+    /** @type {any[]} */ const banners = [];
+    const q = mk({ onRejected: (/** @type {any} */ e) => banners.push(e) });
+    const fn = async (/** @type {any[]} */ ops) => env({ data: { results: ops.map((o) => ({ opId: o.opId, status: 'rejected', err: { code: 'STALE_REV', msg: 'Geändert.' } })) } });
+    const e = await TcQueue.decide(q, () => q.flush(fn), 'PR_1', 'decline', 1);
+    assert.deepStrictEqual(e, { ok: false, err: { code: 'STALE_REV', msg: 'Geändert.' } });
+    assert.strictEqual(banners.length, 1); assert.strictEqual(banners[0].handled, true);
+    assert.strictEqual(q.rejected().length, 1);
+    q.enqueue('set_log', {}); await q.flush(fn); // an unwatched rejection is not handled
+    assert.strictEqual(banners[1].handled, false);
+  });
+
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
   console.log('all client queue tests passed');
 })();
