@@ -631,6 +631,7 @@ var PlanCore = (function () {
 
     // --- P8 weekly minimum: every coarse pattern (push/pull/squat/hinge) that this session trains gets one top-set exercise per week, except in a deload.
     // The first session of the week that trains the pattern carries it (earlier top-set rows of the week and top-set items of this session count). ---
+    /** @type {Record<string,{pat:string, tried:any[], cands:any[]}>} */ var weekMin = {}; var wmGroup = /** @type {Record<number,any>} */ ({}); // C3b: patterns whose promotion this session attempted (remembers the candidates for a fallback)
     if (!input.deload) {
       /** @type {Record<string,boolean>} */ var haveTop = {};
       weekRows.forEach(function (/** @type {any} */ r) {
@@ -643,16 +644,19 @@ var PlanCore = (function () {
       /** @type {Record<string,any[]>} */ var byPattern = {};
       items.forEach(function (it) { var ip = it.e ? coarsePattern(it.e.movementPattern) : ''; if (ip && !haveTop[ip] && availability(it.e, gym, gymEq).ok && it.structure !== 'topset_backoff') (byPattern[ip] = byPattern[ip] || []).push(it); });
       Object.keys(byPattern).sort().forEach(function (pat) {
-        var c = byPattern[pat].slice().sort(function (a, b) {
+        var sortedC = byPattern[pat].slice().sort(function (a, b) {
           return (a.group ? 1 : 0) - (b.group ? 1 : 0) || (a.e.unilateral ? 1 : 0) - (b.e.unilateral ? 1 : 0) || (b.e.anchor ? 1 : 0) - (a.e.anchor ? 1 : 0) || b.sets - a.sets || a.pos - b.pos;
-        })[0];
+        });
+        var c = sortedC[0];
+        weekMin[pat] = { pat: pat, tried: [c], cands: sortedC };
         var tBefore = minutesOf(items), oldGroup = c.group;
+        wmGroup[c.pos] = oldGroup;
         c.structure = 'topset_backoff'; c.group = null;
         // unpairing a superset costs time: never push a session that fits over its time limit for the weekly minimum
         var tCap = rules.estimateMinutes({ plan: { exercises: [] }, weekday: weekday }, params).cap;
         var tLimit = Math.min(typeof input.timeBudgetMin === 'number' ? input.timeBudgetMin : tCap, tCap);
         var tAfter = minutesOf(items);
-        if (tAfter > tLimit && tAfter > tBefore) { c.structure = 'straight'; c.group = oldGroup; warnings.push({ code: 'topset_skipped_time', msg: c.e.name + ': Wochenminimum-Top-Set würde die Zeit sprengen, nicht gesetzt' }); return; }
+        if (tAfter > tLimit && tAfter > tBefore) { c.structure = 'straight'; c.group = oldGroup; warnings.push({ code: 'topset_skipped_time', msg: c.e.name + ': Wochenminimum-Top-Set würde die Zeit sprengen, nicht gesetzt' }); delete weekMin[pat]; return; }
         warnings.push({ code: 'topset_promoted', msg: c.e.name + ': Top-Set (Wochenminimum Bewegungsmuster ' + pat + ')' });
       });
     }
@@ -674,32 +678,65 @@ var PlanCore = (function () {
       source = hzUsed ? 'horizon' : 'template';
     }
     // P8: shape of every top-set exercise: top reps in top.reps.min..max, one top set plus at least backoff.sets back-offs
-    items.forEach(function (it) {
-      if (it.structure !== 'topset_backoff' || input.deload) return; // a deload keeps the template sets and reps
-      if (it.sets < minTopSets) {
-        // time- and volume-neutral: the extra sets come from other non-top-set exercises (only exercises with a shared direct muscle, never below 2 sets)
-        var need = minTopSets - it.sets;
-        /** @type {any[]} */ var taken = [];
-        var shared = function (/** @type {any} */ x) { return x.e.direct.filter(function (/** @type {string} */ g) { return it.e.direct.indexOf(g) >= 0; }).length; };
-        while (need > 0) {
-          var donor = items.filter(function (x) { return x !== it && x.structure !== 'topset_backoff' && x.sets > 2 && !x.unavailable && availability(x.e, gym, gymEq).ok && shared(x) > 0; })
-            .sort(function (a, b) { return b.sets - a.sets || b.pos - a.pos; })[0];
-          if (!donor) break;
-          donor.sets -= 1; need -= 1; taken.push(donor);
-        }
-        if (need) { // not fundable without exceeding the week corridor / time: stay a straight exercise instead of growing the session
-          taken.forEach(function (x) { x.sets += 1; });
-          it.structure = 'straight';
-          warnings.push({ code: 'topset_dropped', msg: it.e.name + ': Top-Set + ' + (minTopSets - 1) + ' Back-offs nicht ohne Mehrvolumen möglich, bleibt Standardübung' });
-          return;
-        }
-        it.sets = minTopSets;
-        warnings.push({ code: 'topset_sets', msg: it.e.name + ': Top-Set + mindestens ' + (minTopSets - 1) + ' Back-off-Sätze' });
+    /** Raise a top-set item to top + back-offs, time- and volume-neutral: the extra sets come from other non-top-set exercises (only exercises with a shared direct muscle, never below 2 sets).
+     * @param {any} it @returns {boolean} false (nothing changed) when not fundable */
+    function fundTop(it) {
+      if (it.sets >= minTopSets) return true;
+      var need = minTopSets - it.sets;
+      /** @type {any[]} */ var taken = [];
+      var shared = function (/** @type {any} */ x) { return x.e.direct.filter(function (/** @type {string} */ g) { return it.e.direct.indexOf(g) >= 0; }).length; };
+      while (need > 0) {
+        var donor = items.filter(function (x) { return x !== it && x.structure !== 'topset_backoff' && x.sets > 2 && !x.unavailable && availability(x.e, gym, gymEq).ok && shared(x) > 0; })
+          .sort(function (a, b) { return b.sets - a.sets || b.pos - a.pos; })[0];
+        if (!donor) break;
+        donor.sets -= 1; need -= 1; taken.push(donor);
       }
+      if (need) { taken.forEach(function (x) { x.sets += 1; }); return false; }
+      it.sets = minTopSets;
+      return true;
+    }
+    /** @param {any} it */
+    function clampTopReps(it) {
       var fits = it.repMin && it.repMin <= topRepsMax; // a template range above the top-set window (8-12) restarts at the window, never collapses to its upper edge
       var lo = fits ? Math.max(it.repMin, topRepsMin) : topRepsMin;
       var hi = fits && it.repMax ? Math.min(Math.max(it.repMax, lo), topRepsMax) : topRepsMax;
       it.repMin = lo; it.repMax = hi;
+    }
+    items.forEach(function (it) {
+      if (it.structure !== 'topset_backoff' || input.deload) return; // a deload keeps the template sets and reps
+      if (it.sets < minTopSets) {
+        if (!fundTop(it)) { // not fundable without exceeding the week corridor / time: stay a straight exercise instead of growing the session
+          it.structure = 'straight';
+          if (wmGroup[it.pos] !== undefined) it.group = wmGroup[it.pos]; // restore the superset pairing the weekly-minimum promotion removed
+          warnings.push({ code: 'topset_dropped', msg: it.e.name + ': Top-Set + ' + (minTopSets - 1) + ' Back-offs nicht ohne Mehrvolumen möglich, bleibt Standardübung' });
+          return;
+        }
+        warnings.push({ code: 'topset_sets', msg: it.e.name + ': Top-Set + mindestens ' + (minTopSets - 1) + ' Back-off-Sätze' });
+      }
+      clampTopReps(it);
+    });
+    // C3b: the weekly minimum must survive a funding/corridor failure: try the next candidate of the pattern, else warn explicitly (never silent)
+    Object.keys(weekMin).sort().forEach(function (pat) {
+      var wm = weekMin[pat];
+      var stillTop = items.some(function (it) { return it.structure === 'topset_backoff' && it.e && coarsePattern(it.e.movementPattern) === pat; });
+      if (stillTop) return;
+      var tCap2 = rules.estimateMinutes({ plan: { exercises: [] }, weekday: weekday }, params).cap;
+      var tLimit2 = Math.min(typeof input.timeBudgetMin === 'number' ? input.timeBudgetMin : tCap2, tCap2);
+      for (var ci3 = 0; ci3 < wm.cands.length; ci3++) {
+        var cand0 = wm.cands[ci3];
+        // fromHorizon copies the items: re-resolve the candidate in the live list by position, never by object identity
+        var cand = items.filter(function (x) { return x.pos === cand0.pos; })[0];
+        if (!cand || wm.tried.some(function (t) { return t.pos === cand.pos; }) || cand.unavailable || cand.structure === 'topset_backoff') continue;
+        wm.tried.push(cand);
+        var tB = minutesOf(items), oG = cand.group, oSets = cand.sets;
+        cand.structure = 'topset_backoff'; cand.group = null;
+        var tA = minutesOf(items);
+        if ((tA > tLimit2 && tA > tB) || !fundTop(cand)) { cand.structure = 'straight'; cand.group = oG; cand.sets = oSets; continue; }
+        clampTopReps(cand);
+        warnings.push({ code: 'topset_promoted', msg: cand.e.name + ': Top-Set (Wochenminimum Bewegungsmuster ' + pat + ', Ersatzkandidat)' });
+        return;
+      }
+      warnings.push({ code: 'topset_week_min_missed', msg: 'Wochenminimum Top-Set für Bewegungsmuster ' + pat + ' nicht erreichbar (keine finanzierbare Übung in dieser Einheit)' });
     });
     if (poolMode && source === 'template') source = 'pool';
     if (source === 'template') warnings.push({ code: 'no_horizon', msg: 'kein Wochenplan/HorizonTargets-Eintrag für Woche ' + weekStart + ' / ' + sessionKey + ', Vorlage wird verwendet' });
@@ -975,6 +1012,8 @@ var PlanCore = (function () {
     function copy(list) { return list.map(function (it) { return Object.assign({}, it); }); }
 
     // --- time-fit proposals: simulate the chain, mark accepted ones, apply them to the real item list ---
+    /** C3a: a top-set exercise at its form (top + back-offs) is never cut or dropped by the time chain; the gap is warned instead. @param {any} it */
+    function topFormLocked(it) { return !input.deload && it.structure === 'topset_backoff' && it.sets <= minTopSets; }
     var sim = copy(items);
     var steps = 0;
     /** @type {Array<{p:any, apply:(list:any[])=>void}>} */ var chain = [];
@@ -1010,10 +1049,10 @@ var PlanCore = (function () {
         var top = typeof params[capKey] === 'number' ? params[capKey] : params['corridor.target.max'];
         return top - ((weekVol.byGroup[g] || 0) + (totals[g] || 0));
       };
-      var droppable = sim.filter(function (it) { return it.sets > 1 && !it.unavailable; });
+      var droppable = sim.filter(function (it) { return it.sets > 1 && !it.unavailable && !topFormLocked(it); });
       if (!droppable.length) {
         // no more sets to cut -> drop the whole exercise with the smallest time saving that still helps, largest week buffer first
-        var dropEx = sim.filter(function (it) { return !it.unavailable && !it.e.anchor; });
+        var dropEx = sim.filter(function (it) { return !it.unavailable && !it.e.anchor && !topFormLocked(it); });
         if (!dropEx.length) break;
         var exGroups = Array.from(new Set(dropEx.map(function (it) { return it.e.direct[0] || it.exerciseId; })));
         exGroups.sort(function (a, b) { return (buffer(b) - buffer(a)) || ((totals[b] || 0) - (totals[a] || 0)); });
@@ -1051,6 +1090,7 @@ var PlanCore = (function () {
       chain.push({ p: { id: 'cut:' + pick.exerciseId + ':' + cutNo, kind: 'time_cut', exerciseId: pick.exerciseId, label: pick.e.name + ': 1 Satz weniger', minSaved: r2(before - after), weekImpact: cleanImpact(imp),
         reason: 'Zeit: ' + r2(before) + ' > ' + limit + ' min; Wochenpuffer ' + g0 + ' ' + r2(buffer(g0) + 1) }, apply: (function (id) { return function (/** @type {any[]} */ list) { list.forEach(function (x) { if (x.exerciseId === id) x.sets -= 1; }); }; })(pick.exerciseId) });
     }
+    if (minutesOf(sim) > limit && sim.some(topFormLocked)) warnings.push({ code: 'topset_time_unfit', msg: 'Zeitlimit wird nicht erreicht; Top-Sets werden nicht unter ihre Form (Top-Set + Back-offs) gekürzt, Einheit bleibt über ' + limit + ' min' });
     chain.forEach(function (c) {
       c.p.applied = accepted.has(c.p.id);
       proposals.push(c.p);

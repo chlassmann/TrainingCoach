@@ -596,7 +596,8 @@ function api_enqueueJob(type, params, opId) {
     if (after && !ReviewCore.fl08Key(after)) return { err: { code: 'VALIDATION', msg: 'Einheiten-ID ungültig.' } };
     var key = after ? ReviewCore.fl08Key(after) : String(opId || ''); // FL-08: one follow-up plan per finished session, however often the client retries
     if (!/^[A-Za-z0-9_.:-]{8,60}$/.test(key)) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } }; // 60 + JOB_/OP_-Präfix = max 64 Zeichen in Job_ID/Op_ID
-    var res = ApiJobs_enqueue_(chk.type, chk.params, key, !!after);
+    var retryFailed = !!after || chk.params.deload === true; // deload: the user taps again after a failure (done/queued of the same day stay idempotent)
+    var res = ApiJobs_enqueue_(chk.type, chk.params, key, retryFailed);
     if (!res.ok && res.code === 'VALIDATION') Api_log_('WARN', 'enqueueJob', 'rejected enqueue: ' + String(chk.type), { type: String(chk.type), opId: key, reason: String(res.msg || '').slice(0, 200) });
     if (!res.ok) return res.code === 'LOCK_BUSY' ? { err: { code: 'LOCK_BUSY' }, retryable: true } : { err: { code: res.code || 'INTERNAL', msg: res.msg } };
     return { data: { jobId: res.jobId, created: res.created, status: res.status } };
@@ -670,7 +671,7 @@ function weekPlanTick_() {
   try {
     var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
     var job = JobsCore.weekPlanJob(today);
-    var enq = ApiJobs_enqueue_(job.type, job.params, job.opId, false, undefined, API_JOBS_BACKGROUND_LOCK_WAIT_MS);
+    var enq = ApiJobs_enqueue_(job.type, job.params, job.opId, true /* retryFailed: a failed week-start job must not block this week for good; done/queued stay idempotent */, undefined, API_JOBS_BACKGROUND_LOCK_WAIT_MS);
     if (!enq.ok) { Api_log_('WARN', 'weekplan_tick', 'enqueue failed: ' + String(enq.code || enq.msg || '').slice(0, 120), { opId: job.opId }); return; }
     ApiJobs_processNext_();
   } catch (e) { console.error('weekPlanTick_: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'weekplan_tick', String(e).slice(0, 200), {}); }

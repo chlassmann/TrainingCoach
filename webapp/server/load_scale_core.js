@@ -73,21 +73,62 @@ var LoadScaleCore = (function () {
       Source: 'user', Proposal_ID: '', Reason: 'Max-Load: neue Basis, frühere Arbeitsgewichte x ' + pv.factor };
   }
 
-  /** @param {any[]} changeRows ChangeLog rows @returns {{exerciseId:string, date:string, factor:number}[]} sorted by date */
-  function scalesFromChangeLog(changeRows) {
-    /** @type {{exerciseId:string, date:string, factor:number}[]} */ var out = [];
-    (changeRows || []).forEach(function (r) {
+  /**
+   * Every scale in the ChangeLog rows with its state. A row with After_Json.kind 'load_scale_undo' cancels the scale whose Change_ID is in `cancels`
+   * (a cancel row is itself never cancelled; order of the rows does not matter).
+   * @param {any[]} changeRows ChangeLog rows
+   * @returns {{exerciseId:string, date:string, factor:number, changeId:string, cancelled:boolean, seq:number}[]} sorted by date, then row order
+   */
+  function allScales(changeRows) {
+    /** @type {{exerciseId:string, date:string, factor:number, changeId:string, cancelled:boolean, seq:number}[]} */ var out = [];
+    /** @type {Record<string, boolean>} */ var cancels = {};
+    (changeRows || []).forEach(function (r, i) {
       if (!r || String(r.Entity) !== 'exercise') return;
       var a;
       try { a = JSON.parse(String(r.After_Json || '')); } catch { return; }
-      if (!a || a.kind !== 'load_scale' || !isoOk(a.date) || !(Number(a.factor) > 0) || !isFinite(Number(a.factor)) || !idOk(String(r.Entity_ID))) return;
-      out.push({ exerciseId: String(r.Entity_ID), date: String(a.date), factor: Number(a.factor) });
+      if (!a) return;
+      if (a.kind === 'load_scale_undo' && typeof a.cancels === 'string') { cancels[a.cancels] = true; return; }
+      if (a.kind !== 'load_scale' || !isoOk(a.date) || !(Number(a.factor) > 0) || !isFinite(Number(a.factor)) || !idOk(String(r.Entity_ID))) return;
+      out.push({ exerciseId: String(r.Entity_ID), date: String(a.date), factor: Number(a.factor), changeId: String(r.Change_ID || ''), cancelled: false, seq: i });
     });
-    out.sort(function (x, y) { return x.date < y.date ? -1 : x.date > y.date ? 1 : 0; });
+    out.forEach(function (x) { x.cancelled = !!x.changeId && cancels[x.changeId] === true; });
+    out.sort(function (x, y) { return x.date < y.date ? -1 : x.date > y.date ? 1 : x.seq - y.seq; });
     return out;
   }
 
-  return { WINDOW_DAYS: WINDOW_DAYS, MAX_REPS: MAX_REPS, idOk: idOk, changeId: changeId, preview: preview, changeRow: changeRow, scalesFromChangeLog: scalesFromChangeLog };
+  /** @param {any[]} changeRows ChangeLog rows @returns {{exerciseId:string, date:string, factor:number}[]} the ACTIVE scales (cancelled ones dropped), sorted by date */
+  function scalesFromChangeLog(changeRows) {
+    return allScales(changeRows).filter(function (x) { return !x.cancelled; }).map(function (x) { return { exerciseId: x.exerciseId, date: x.date, factor: x.factor }; });
+  }
+
+  /** @param {any[]} changeRows @param {string} exerciseId @returns {{exerciseId:string, date:string, factor:number, changeId:string}|null} newest active scale of the exercise */
+  function latestActive(changeRows, exerciseId) {
+    var l = allScales(changeRows).filter(function (x) { return !x.cancelled && x.exerciseId === exerciseId; });
+    return l.length ? l[l.length - 1] : null;
+  }
+
+  /**
+   * Undo = a cancelling ChangeLog row (the log stays append-only). Change_ID is derived from the cancelled scale, so a replay is detected.
+   * @param {{exerciseId:string, date:string, factor:number, changeId:string}} scale @param {{nowIso:string}} p
+   */
+  function undoRow(scale, p) {
+    var after = { kind: 'load_scale_undo', cancels: scale.changeId, date: scale.date, factor: scale.factor };
+    return { Change_ID: 'CHG_lsu_' + String(scale.changeId).replace(/^CHG_ls_/, '').replace(/[^A-Za-z0-9_.:-]/g, ''), Ts: p.nowIso, Entity: 'exercise', Entity_ID: scale.exerciseId, Action: 'update', Before_Json: '',
+      After_Json: JSON.stringify(after), Source: 'user', Proposal_ID: '', Reason: 'Max-Load rückgängig: Skalierung vom ' + scale.date + ' (x ' + scale.factor + ') aufgehoben' };
+  }
+
+  /**
+   * One measurement per exercise and day while its scale is active (DUPLICATE); after an undo the day can be measured again under a fresh opId (-r2, -r3, ...).
+   * @param {any[]} changeRows @param {string} exerciseId @param {string} today @returns {{duplicate:boolean, opId:string}}
+   */
+  function resolveOpId(changeRows, exerciseId, today) {
+    var base = 'maxload_' + exerciseId + '_' + today;
+    var mine = allScales(changeRows).filter(function (x) { return x.exerciseId === exerciseId && x.date === today; });
+    if (mine.some(function (x) { return !x.cancelled; })) return { duplicate: true, opId: base };
+    return { duplicate: false, opId: mine.length ? base + '-r' + (mine.length + 1) : base };
+  }
+
+  return { WINDOW_DAYS: WINDOW_DAYS, MAX_REPS: MAX_REPS, idOk: idOk, changeId: changeId, preview: preview, changeRow: changeRow, scalesFromChangeLog: scalesFromChangeLog, allScales: allScales, latestActive: latestActive, undoRow: undoRow, resolveOpId: resolveOpId };
 })();
 
 if (typeof module !== 'undefined') module.exports = LoadScaleCore;

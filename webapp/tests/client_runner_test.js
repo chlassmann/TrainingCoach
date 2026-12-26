@@ -646,8 +646,9 @@ test('P2-5: the runner CSS is injected once per document, not per init or render
 function glue(o) {
   const op = o || {};
   /** @type {Record<string,Function>} */ const handlers = {};
+  /** @type {Record<string,string>} */ const fields = {}; // typed input values, read back by the runner's val(id)
   let renders = 0; let html = '';
-  const root = /** @type {any} */ ({ addEventListener: (/** @type {string} */ n, /** @type {Function} */ f) => { handlers[n] = f; }, querySelector: () => null });
+  const root = /** @type {any} */ ({ addEventListener: (/** @type {string} */ n, /** @type {Function} */ f) => { handlers[n] = f; }, querySelector: (/** @type {string} */ sel) => (Object.prototype.hasOwnProperty.call(fields, sel.slice(1)) ? { value: fields[sel.slice(1)] } : null) });
   Object.defineProperty(root, 'innerHTML', { get: () => html, set: (v) => { html = v; renders++; } });
   const store = op.store || new Map();
   /** @type {any[]} */ const q = [];
@@ -666,7 +667,7 @@ function glue(o) {
   const start = () => /** @type {any} */ (TcRunner).start({ gymId: 'gym100', timeBudgetMin: 60 });
   const setPlanInput = /** @type {any} */ (TcRunner).setPlanInput; // captured per glue: init rebinds the module-level hook
   /** @param {string} id @param {string} value */
-  const type = (id, value) => handlers.input({ target: { id, value, dataset: {} } });
+  const type = (id, value) => { fields[id] = value; handlers.input({ target: { id, value, dataset: {} } }); };
   /** @param {string} act @param {string} value */
   const change = (/** @type {string} */ act, /** @type {string} */ value) => {
     if (act !== 'rir') return handlers.change({ target: { dataset: { act, part: '0' }, value } });
@@ -1615,6 +1616,38 @@ asyncTests.push((async () => {
   assert.strictEqual(calls.length, 3); assert.strictEqual(calls[2][6], true, 'third call confirms');
   assert.ok(g.html().includes('id="tcr-mldone"'), 'done message');
   assert.ok(!g.html().includes('data-act="mlsave"'), 'cannot save twice');
+  console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+
+
+// C4-1 max-load undo: the sheet names the newest active scale first, cancels only after the second tap and pins the exact scale (changeId)
+asyncTests.push((async () => {
+  const name = 'C4: "Max-Load messen" sheet can undo the latest scaling (preview names it, second tap cancels exactly that scale, errors shown)';
+  try {
+  /** @type {any[]} */ const calls = [];
+  let none = false;
+  const call = (/** @type {string} */ fn, /** @type {any[]} */ ...args) => {
+    if (fn !== 'api_maxLoadUndo') return Promise.resolve({ ok: false });
+    calls.push([fn].concat(args));
+    if (none) return Promise.resolve({ ok: false, err: { code: 'NOT_FOUND', msg: 'Keine aktive Skalierung für diese Übung.' } });
+    return Promise.resolve({ ok: true, data: { changeId: 'CHG_ls_x', date: '2026-11-09', factor: 1.08, saved: args[2] === true } });
+  };
+  const g = glue({ call: /** @type {any} */ (call) }); g.start();
+  g.click('maxload');
+  g.type('tcr-mw', '110'); g.type('tcr-mr', '5');
+  assert.ok(g.html().includes('data-act="mlundo"'), 'undo entry in the sheet');
+  g.click('mlundo'); await new Promise((r) => setTimeout(r, 0));
+  assert.deepStrictEqual(calls[0], ['api_maxLoadUndo', 'BENCH', '', false], 'first call is a preview (no write)');
+  assert.ok(g.html().includes('id="tcr-mlundopv"') && g.html().includes('2026-11-09') && g.html().includes('data-act="mlundoyes"'), 'names the scale, asks to confirm');
+  g.click('mlundoyes'); await new Promise((r) => setTimeout(r, 0));
+  assert.deepStrictEqual(calls[1], ['api_maxLoadUndo', 'BENCH', 'CHG_ls_x', true], 'confirm pins the previewed scale');
+  assert.ok(g.html().includes('id="tcr-mlundone"') && !g.html().includes('data-act="mlundoyes"'), 'done message, no second confirm');
+  assert.ok(g.html().includes('value="110"') && g.html().includes('value="5"'), 'typed measurement survives the undo re-render ' + (g.html().match(/id="tcr-m[wr]"[^>]*>/g) || []).join(' '));
+  assert.ok(!g.html().includes('id="tcr-mldone"') && g.html().includes('data-act="mlpreview"'), 'a new measurement is possible right after the undo');
+  none = true;
+  g.click('maxload'); g.click('mlundo'); await new Promise((r) => setTimeout(r, 0));
+  assert.ok(g.html().includes('Keine aktive Skalierung') && !g.html().includes('data-act="mlundoyes"'), 'server refusal shown');
   console.log('ok   ' + name);
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 })());

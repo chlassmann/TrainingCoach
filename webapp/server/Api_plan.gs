@@ -174,7 +174,7 @@ function ApiPlan_buildInput_(ss, p) {
     var reviewSplit = {};
     try { reviewSplit = Api_cycleSplit_(ss) || {}; } catch (e) { reviewSplit = {}; }
     reviewRows = {
-      sessions: dateRows(objs(sess)), sets: dateRows(setObjs), readinessRows: dateRows(objs(opt('Readiness', API_READINESS_WINDOW_ROWS))),
+      sessions: dateRows(objs(sess)), sets: ApiScale_applyLoose_(ss, dateRows(setObjs)), /* C4-2: review LLM sees weights on today's basis */ readinessRows: dateRows(objs(opt('Readiness', API_READINESS_WINDOW_ROWS))),
       outlookRows: outRows, split: reviewSplit
     };
   }
