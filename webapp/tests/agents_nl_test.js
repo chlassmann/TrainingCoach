@@ -164,7 +164,7 @@ test('garbage / empty / over-length input and bad opId/context -> VALIDATION, ga
     assert.strictEqual(r.ok, false, JSON.stringify(t.slice(0, 8)));
     assert.strictEqual(r.err.code, 'VALIDATION');
   }
-  assert.strictEqual(h.nl('kurz', 'Seitheben künftig immer mit Kabel', CTX).err.code, 'VALIDATION', 'opId < 8 chars');
+  assert.strictEqual(h.nl('-kurzkurz', 'Seitheben künftig immer mit Kabel', CTX).err.code, 'VALIDATION', 'opId leading dash (ApiCore.idOk)');
   assert.strictEqual(h.nl('op-eeeeeeeeee', 'Seitheben künftig immer mit Kabel', { date: '15.11.2026' }).err.code, 'VALIDATION', 'date must be ISO');
   assert.strictEqual(h.nl('op-eeeeeeeeee', 'Seitheben künftig immer mit Kabel', { date: '2026-13-99' }).err.code, 'VALIDATION');
   assert.strictEqual(h.nl('op-eeeeeeeeee', 'Seitheben künftig immer mit Kabel', { sessionId: 'bad id!' }).err.code, 'VALIDATION');

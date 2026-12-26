@@ -323,7 +323,7 @@ function llmBudgetLog() {
  */
 function api_loadCheckWhy(opId, payload) {
   return Api_guardCall_(function () {
-    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    if (!ApiCore.idOk(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     opId = String(opId);
     var ss = Api_ss_();
     var enabled = ApiJobs_configValue_(ss, 'loadcheck_llm');

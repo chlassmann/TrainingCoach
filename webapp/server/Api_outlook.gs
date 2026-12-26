@@ -107,7 +107,7 @@ function api_getOutlook(fromIso, toIso) {
 }
 
 /**
- * FN: save a batch of outlook days (E-10). opId = client idempotency key (8-64 chars, Change_ID derives from it: CHG_<opId>).
+ * FN: save a batch of outlook days (E-10). opId = client idempotency key (ApiCore.idOk: 1-64 chars, no leading -, Change_ID derives from it: CHG_<opId>).
  * days = [{Date, Training, Gym_ID, Time_Budget_Min, Session_Type_Override, Note, Source}], validated by OutlookCore against
  * today (history read-only), the weekday caps and the known gyms. baseRev = tab baseRev from api_getOutlook; stale -> STALE_REV.
  * Saving a day with Training=no always returns replanOffered=true so the client can offer "Plan anpassen" (D143).
@@ -115,7 +115,7 @@ function api_getOutlook(fromIso, toIso) {
  */
 function api_saveOutlook(opId, days, baseRev) {
   return Api_guardCall_(function () {
-    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    if (!ApiCore.idOk(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     if (!ApiOut_enabled_(Api_ss_())) return { err: { code: 'VALIDATION', msg: 'Ausblick ist in den Config-Einstellungen deaktiviert (outlook_enabled).' } };
     var out = ApiJobs_withLock_(function () {
       var ss = Api_ss_();
