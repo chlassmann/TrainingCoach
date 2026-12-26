@@ -1266,12 +1266,13 @@ test('P6-1 no template + unavailable anchor is skipped (never planned as unavail
   assert.strictEqual(r.ok, true, String(r.err));
   assert.ok(!flat(r.plan).some((f) => f.exerciseId === 'EX_lat_pulldown'));
 });
-test('P6-1 no template + outlook day: stays a pool plan (source pool); planWeek finds no template cover, so the gaps are reported, not targeted', () => {
-  // KNOWN GAP after D206: a template-free unit covers no group in planWeek (templateCoverOf reads templates only), so the pool plan no longer grows toward week targets
+test('P6-1 no template + outlook day: the pool day gets week-plan targets from its catalogue scope (regression 26.12.2026, was a known gap after D206)', () => {
   const r = PlanCore.planDay(poolInput({ weekRows: hzLogged({ Back: 6 }), weekPlan: [{ date: '2026-11-10', type: 'Pull', gymId: 'GYM_elz', minutes: 90 }], timeBudgetMin: 90 }), params);
   assert.ok(r.plan, String(r.err));
-  assert.strictEqual(r.source, 'pool', JSON.stringify(r.warnings));
-  assert.ok(r.warnings.some((/** @type {any} */ w) => w.code === 'week_gap_open' && /Back/.test(w.msg)), JSON.stringify(r.warnings));
+  assert.strictEqual(r.source, 'weekplan', JSON.stringify(r.warnings));
+  assert.ok(r.warnings.some((/** @type {any} */ w) => w.code === 'no_template_pool'), 'still built from the pool: ' + JSON.stringify(r.warnings));
+  assert.ok(!r.warnings.some((/** @type {any} */ w) => w.code === 'week_gap_open' && /^Back: keine/.test(w.msg)), JSON.stringify(r.warnings));
+  assert.ok(r.weekAfter.Back >= 12 - 1e-9, 'Back grows toward the corridor min: ' + r.weekAfter.Back);
   assert.ok(flat(r.plan).some((f) => f.exerciseId === 'EX_biceps_curl'), 'pool still covers Biceps');
 });
 test('P6-1 review: one anchor does not suppress the per-group fill; empty lowerMuscles warns; display name for the unit', () => {
@@ -1312,16 +1313,105 @@ test('P6-1 with a template the pool is not used (behavior unchanged)', () => {
   assert.deepStrictEqual(flat(r.plan).map((f) => f.exerciseId).sort(), ['EX_biceps_curl', 'EX_face_pull', 'EX_lat_pulldown', 'EX_seated_row']);
 });
 
-test('P6 planWeek without any template: pool days get NO week-plan targets (known limitation, documented in 09) - gaps are reported, not stuffed; planDay still returns a pool plan', () => {
+test('P6 planWeek without any template: pool days get targets within their unit scope (regression 26.12.2026, no longer a known limitation); planDay still builds from the pool', () => {
   const weekPlan = [{ date: '2026-11-10', type: 'Push' }, { date: '2026-11-11', type: 'LegsA' }];
   const wp = PlanCore.planWeek({ ...input({ date: '2026-11-10', gymId: 'GYM_elz', templates: [], weekRows: d179WeekRows }), weekPlan }, params);
   assert.ok(wp.ok, String(wp.err));
   const days = /** @type {any[]} */ (wp.days);
   assert.strictEqual(days.length, 2);
-  assert.ok(days.every((d) => Object.values(d.targets || {}).every((v) => !(Number(v) > 0))), 'no template covers any group -> no day target: ' + JSON.stringify(days.map((d) => d.targets)));
-  assert.ok(wp.warnings.some((w) => w.code === 'week_gap_open'), 'open gaps are reported: ' + JSON.stringify(wp.warnings));
-  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'Push', templates: [] }), params);
+  assert.ok(Object.keys(days[0].targets).length > 0 && Object.keys(days[0].targets).every((g) => !LOWER_SHEET.includes(g)), 'Push: upper-body targets only: ' + JSON.stringify(days[0].targets));
+  assert.ok(Object.keys(days[1].targets).length > 0 && Object.keys(days[1].targets).every((g) => LOWER_SHEET.includes(g)), 'LegsA: lower-body targets only: ' + JSON.stringify(days[1].targets));
+  const r = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: 'Push', templates: [] }), params); // no outlook: plain pool skeleton
   assert.ok(r.plan && r.source === 'pool', JSON.stringify(r.warnings || r.err));
+});
+
+// ---- Regression (user report 26.12.2026, after D206): the week plan must work without templates and must cap every group ----
+const WG_OUTLOOK = [
+  { date: '2026-11-07', type: 'Pull', gymId: 'GYM_elz', minutes: 60 },
+  { date: '2026-11-08', type: 'Legs A', gymId: 'GYM_elz', minutes: 75 },
+  { date: '2026-11-10', type: 'Push', gymId: 'GYM_elz', minutes: 60 },
+  { date: '2026-11-12', type: 'Full Body', gymId: 'GYM_elz', minutes: 60 },
+];
+test('regression gap 1: without ANY template the week plan still gives every core group a target on some day (pool units cover by catalogue)', () => {
+  const r = PlanCore.planWeek({ date: '2026-11-07', weekPlan: WG_OUTLOOK, weekRows: [], templates: [], exercises, exerciseMuscle, prefs, coreGroups: CORE, lowerMuscles: LOWER_SHEET, gymId: 'GYM_elz' }, params);
+  assert.ok(r.ok, String(r.err));
+  const days = r.days || [];
+  for (const g of CORE) assert.ok(days.some((d) => (d.targets[g] || 0) > 0), g + ' gets no target: ' + JSON.stringify(r.warnings));
+  // unit scope: a Pull/Push day never gets lower-body targets, a Legs day never upper-body ones
+  for (const d of days) {
+    const gs = Object.keys(d.targets).filter((g) => d.targets[g] > 0);
+    if (d.sessionKey === 'legsa') assert.ok(gs.every((g) => LOWER_SHEET.includes(g)), d.sessionKey + ': ' + gs);
+    if (d.sessionKey === 'pull' || d.sessionKey === 'push') assert.ok(gs.every((g) => !LOWER_SHEET.includes(g)), d.sessionKey + ': ' + gs);
+  }
+});
+test('regression gap 1: a template-free day out of the week plan grows toward its targets (source weekplan, not a flat pool skeleton)', () => {
+  const r = PlanCore.planDay(input({ date: '2026-11-07', gymId: 'GYM_elz', sessionType: 'Pull', templates: [], exercises: anchorExercises, weekRows: [], weekPlan: WG_OUTLOOK }), params);
+  assert.ok(r.plan, String(r.err));
+  assert.strictEqual(r.source, 'weekplan', JSON.stringify(r.warnings));
+  assert.ok(!r.warnings.some((/** @type {any} */ w) => w.code === 'week_gap_open' && /^Back/.test(w.msg)), JSON.stringify(r.warnings));
+  const skeleton = PlanCore.planDay(input({ date: '2026-11-07', gymId: 'GYM_elz', sessionType: 'Pull', templates: [], exercises: anchorExercises, weekRows: [] }), params); // same day without outlook
+  assert.ok(r.weekAfter.Back > skeleton.weekAfter.Back, 'Back grows beyond the flat skeleton: ' + r.weekAfter.Back + ' vs ' + skeleton.weekAfter.Back);
+});
+test('regression gap 2: a group WITHOUT an open week gap is still capped at the week maximum (no 18 Quads over the corridor max 16)', () => {
+  const quadHeavy = tpl('LegsA', 'GYM_elz', [['EX_back_squat', 4, '', 'topset_backoff'], ['EX_leg_press', 3], ['EX_barbell_rdl', 3], ['EX_calf_raise', 3]], '2026-11-06');
+  const r = PlanCore.planDay(hzIn({ templates: quadHeavy, weekRows: hzLogged({ Quads: 12 }) }), params); // Quads goal 12 already met: no gap
+  assert.ok(r.plan, String(r.err));
+  assert.ok(vol(r).Quads <= 16 + 1e-9, 'Quads ' + vol(r).Quads + ' over the corridor max 16');
+});
+test('regression gap 2 (property): for every group, logged + planned week volume never exceeds its week maximum, also when no group has a gap', () => {
+  const full = { Quads: 15, Hamstrings: 15, Glutes: 15, Calves: 8, 'Side Delts': 15, Back: 15, 'Rear Delts': 15, Biceps: 15 };
+  /** @type {Array<Record<string, number>>} */ const cases = [full, { Quads: 16 }, { Calves: 8, Hamstrings: 12 }, { Quads: 12, Glutes: 10 }];
+  for (const logged of cases) {
+    const inp = hzIn({ weekRows: hzLogged(logged) });
+    const r = PlanCore.planDay(inp, params);
+    assert.ok(r.plan, String(r.err));
+    const wp = PlanCore.planWeek(inp, params);
+    for (const g of Object.keys(r.weekAfter)) {
+      const max = g === 'Calves' ? 8 : 16;
+      const loggedVol = (wp.weekAfter || {})[g] - ((wp.days || [])[0].targets[g] || 0); // the real logged volume (volumeWeek counts indirect sets at 0.5)
+      // a group already at/over its max from logging alone may not grow further; an anchor keeps its last set, so 1 set of slack for indirect anchor volume
+      const limit = Math.max(max, loggedVol) + (loggedVol >= max ? 1 : 0);
+      assert.ok(r.weekAfter[g] <= limit + 1e-9, g + ' ' + r.weekAfter[g] + ' > ' + limit + ' (logged ' + JSON.stringify(logged) + ')');
+    }
+  }
+});
+
+test('D207 review: two covering days never exceed the week room together (exact, no one-set slack per day)', () => {
+  const quadHeavy = tpl('LegsA', 'GYM_elz', [['EX_back_squat', 4, '', 'topset_backoff'], ['EX_leg_press', 4], ['EX_leg_extension', 3], ['EX_barbell_rdl', 3]], '2026-11-06');
+  const weekPlan = [{ date: '2026-11-08', type: 'LegsA', gymId: 'GYM_elz', minutes: 60 }, { date: '2026-11-11', type: 'LegsA', gymId: 'GYM_elz', minutes: 60 }];
+  const weekRows = hzLogged({ Quads: 10 });
+  const base = { templates: quadHeavy, weekRows, weekPlan, exercises: anchorEx };
+  const wp = PlanCore.planWeek(hzIn(base), params);
+  assert.ok(wp.ok, String(wp.err));
+  const lim = (wp.days || []).reduce((s, d) => s + ((d.limits || {}).Quads || 0), 0);
+  const loggedQ = (wp.weekAfter || {}).Quads - (wp.days || []).reduce((s, d) => s + (d.targets.Quads || 0), 0);
+  assert.ok(loggedQ + lim <= 16 + 1e-9, 'limits sum ' + lim + ' + logged ' + loggedQ + ' > 16');
+  let planned = 0;
+  for (const d of wp.days || []) {
+    const r = PlanCore.planDay(hzIn({ ...base, date: '2026-11-08', sessionType: 'LegsA' }), params); // each day is planned out of the same week plan
+    if (d.date !== '2026-11-08') continue;
+    planned += r.weekAfter.Quads - loggedQ;
+    assert.ok(r.weekAfter.Quads - loggedQ <= (d.limits || {}).Quads + 1e-9, 'day ' + d.date + ' Quads ' + (r.weekAfter.Quads - loggedQ) + ' > limit ' + (d.limits || {}).Quads);
+  }
+  assert.ok(planned > 0, 'the day still trains Quads');
+});
+test('D207 review: a limit-only trim keeps the template source and its no_horizon warning; no variety swap', () => {
+  const quadHeavy = tpl('LegsA', 'GYM_elz', [['EX_back_squat', 4, '', 'topset_backoff'], ['EX_leg_press', 4], ['EX_lying_leg_curl', 3]], '2026-11-06');
+  const logged = { Quads: 13, Hamstrings: 12, Glutes: 12, Calves: 8, 'Side Delts': 12 }; // no open gap anywhere on the Legs day
+  const r = PlanCore.planDay(hzIn({ templates: quadHeavy, weekRows: hzLogged(logged) }), params);
+  assert.ok(r.plan, String(r.err));
+  assert.strictEqual(r.source, 'template', JSON.stringify(r.warnings));
+  assert.ok(r.warnings.some((/** @type {any} */ w) => w.code === 'no_horizon'));
+  assert.deepStrictEqual(flat(r.plan).map((f) => f.exerciseId).filter((id) => !['EX_back_squat', 'EX_leg_press', 'EX_lying_leg_curl'].includes(id)), [], 'no exercise swapped in');
+});
+test('D207 review: a day inside the rest window of an earlier target day gets no spare room (limit = its own target)', () => {
+  const rest = { Rule_ID: 'PR_REST_Q', Priority: 'hard', Scope_Type: 'muscle', Scope_Value: 'Quads', Rule_Type: 'rest_min_hours', Rule_Json: '{"rest_h": 48}', Text_DE: 'Quads 48h', Active: 'TRUE' };
+  const weekPlan = [{ date: '2026-11-08', type: 'LegsA', gymId: 'GYM_elz', minutes: 60 }, { date: '2026-11-09', type: 'LegsA', gymId: 'GYM_elz', minutes: 60 }];
+  const wp = PlanCore.planWeek(hzIn({ weekPlan, weekRows: hzLogged({ Quads: 4 }), prefs: [...prefs, rest] }), params);
+  assert.ok(wp.ok, String(wp.err));
+  const [d1, d2x] = /** @type {any[]} */ (wp.days);
+  assert.ok(d1.targets.Quads > 0, 'first day carries the Quads target');
+  assert.strictEqual(d2x.limits.Quads, d2x.targets.Quads || 0, 'rest-blocked day: limit = own target, no spare share');
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
