@@ -1,5 +1,5 @@
 // Continuous-learning sheet adapter. All public-looking helpers are private by trailing underscore; rules live in LearningCore/LearningEvalCore.
-var API_LEARNING_TABS = ['Sessions', 'Sets', 'Readiness', 'Proposals', 'EvidenceLog', 'LearningExperiments', 'SafetyEvents', 'PlanSessions', 'HorizonTargets', 'Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment', 'EquipmentCatalog', 'Gyms', 'Cycle'];
+var API_LEARNING_TABS = ['Sessions', 'Sets', 'Readiness', 'Proposals', 'EvidenceLog', 'LearningExperiments', 'SafetyEvents', 'PlanSessions', 'Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment', 'EquipmentCatalog', 'Gyms', 'Cycle'];
 // Bounded reads (P2-1, MIG-03 doctrine): every learning read is a tail window, mirrored from the bootstrap constants where the same tab is read there.
 // ChangeLog is deliberately NOT pre-read here: it grows unboundedly (one row per op) and only the flush needs it, which re-reads it bounded. (Max-load scales are the exception: ApiScale_rows_ reads only the Change_ID column in bulk.)
 var API_LEARNING_SESSIONS_ROWS = typeof API_SESSIONS_WINDOW_ROWS === 'number' ? API_SESSIONS_WINDOW_ROWS : 200;
@@ -8,7 +8,7 @@ var API_LEARNING_READINESS_ROWS = typeof API_READINESS_WINDOW_ROWS === 'number' 
 var API_LEARNING_TAB_LIMITS = {
   Sessions: API_LEARNING_SESSIONS_ROWS, Sets: API_LEARNING_SETS_ROWS, Readiness: API_LEARNING_READINESS_ROWS,
   Proposals: API_LEARNING_PROPOSAL_WINDOW_ROWS, EvidenceLog: 500, LearningExperiments: 300, SafetyEvents: 200,
-  PlanSessions: 400, HorizonTargets: 50, Preferences: 50, RuleParams: 500, Principles: 50,
+  PlanSessions: 400, Preferences: 50, RuleParams: 500, Principles: 50,
   Exercises: 1000, ExerciseMuscle: 1000, GymEquipment: 500, EquipmentCatalog: 500, Gyms: 50, Cycle: 50
 };
 var API_LEARNING_EXPERIMENT_WINDOW_ROWS = API_LEARNING_TAB_LIMITS.LearningExperiments;
@@ -56,15 +56,6 @@ function ApiLearning_params_(tables) {
     params[String(row.Param_ID)] = isNaN(value) ? row.Value : value;
   });
   return params;
-}
-
-function ApiLearning_muscleCaps_(ss, params) {
-  var validMuscles = ApiScreens_muscleGroups_(ss).map(function (group) { return String(group.Muscle); }), caps = {};
-  validMuscles.forEach(function (muscle) {
-    var value = params['cap.week.' + muscle.toLowerCase().replace(/ /g, '_')];
-    if (typeof value === 'number') caps[muscle] = value;
-  });
-  return { validMuscles: validMuscles, caps: caps };
 }
 
 function ApiLearning_revisions_(tables) {
@@ -270,12 +261,6 @@ function ApiLearning_proposalContext_(ss, ctx) {
   ctx.principles = context.tables.Principles;
   ctx.gymEquipment = context.tables.GymEquipment;
   ctx.exerciseMuscle = context.tables.ExerciseMuscle;
-  var muscles = ApiLearning_muscleCaps_(ss, context.params);
-  ctx.validMuscles = muscles.validMuscles;
-  ctx.caps = muscles.caps;
-  ctx.params.session_cap = typeof context.params['session.group_cap'] === 'number' ? context.params['session.group_cap'] : undefined;
-  ctx.params.week_max = typeof context.params['corridor.ok.max'] === 'number' ? context.params['corridor.ok.max'] : undefined;
-  ctx.params.week_min = typeof context.params['corridor.ok.min'] === 'number' ? context.params['corridor.ok.min'] : undefined;
   return ctx;
 }
 
@@ -284,15 +269,10 @@ function ApiLearning_proposalContext_(ss, ctx) {
 function ApiLearning_runtime_(ss, input, params, date) {
   if (ApiLearning_mode_(ss) === 'off') return { input: input, params: params, context: { mode: 'off', key: 'off', overrides: [] }, applied: [] };
   var context = ApiLearning_readContext_(ss, new Date().toISOString());
-  var valid = [], muscles = ApiLearning_muscleCaps_(ss, context.params);
+  var valid = [];
   context.overrides.forEach(function (override) {
     var change = override.change || {}, type = String(change.type || '');
     if (type === 'duration_calibration' && Number.isFinite(Number(change.minutes)) && Math.abs(Number(change.minutes)) <= 10) valid.push(override);
-    if (type === 'volume_adjust') {
-      var check = ProposalCore.validateLearningChange({ change: change, baseline: {} }, { horizonTargets: context.tables.HorizonTargets, validMuscles: muscles.validMuscles,
-        caps: muscles.caps, params: { session_cap: context.params['session.group_cap'], week_max: context.params['corridor.ok.max'], week_min: context.params['corridor.ok.min'] } });
-      if (check.ok) valid.push({ row: override.row, change: check.change });
-    }
     if (type === 'substitution_preference') {
       var compatible = LearningCore.compatibility({ tables: context.tables, revisions: context.revisions, availableExerciseIds: context.availableExerciseIds }, String(change.plannedExerciseId), String(change.alternativeExerciseId), String(change.gymId || ''));
       if (compatible.ok && String(change.planRevision) === String(context.revisions.planRevision)) valid.push(override);
@@ -440,7 +420,7 @@ function ApiLearning_runJob_(ss, job) {
     var existing = ApiPlan_dedupCached_(ss, ref, 'learning_review');
     if (existing) return existing.result || { ok: true, resultRef: ref, duplicate: true, llm: false };
     var input = { mode: context.mode, tables: context.tables, params: context.params, revisions: context.revisions, nowIso: context.nowIso, jobId: String(job.Job_ID),
-      nextWeekStart: new Date(Date.parse(Rules.weekOf(context.nowIso.slice(0, 10)) + 'T00:00:00Z') + 7 * 86400000).toISOString().slice(0, 10), availableExerciseIds: context.availableExerciseIds, skipOutcomes: true };
+      availableExerciseIds: context.availableExerciseIds, skipOutcomes: true };
     var result = LearningCore.review(input), proposalIds = [], outcomeCount = context.outcomeSuccessors.length + result.outcomeSuccessors.length;
     var existingProposalIds = {};
     ApiJobs_readTable_(Api_sheet_(ss, 'Proposals'), API_LEARNING_PROPOSAL_WINDOW_ROWS).rows.forEach(function (row) { existingProposalIds[String(row.Proposal_ID)] = true; });

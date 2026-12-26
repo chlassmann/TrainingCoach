@@ -28,23 +28,22 @@ plan = runner Plan typedef (client/runner.js lines 11-19), load-free
 - Result must pass `validatePlan`; its issues/warnings are returned.
 - Acceptance is property-based, not equality with the hand-made plan: every exercise available at the gym, validatePlan ok, preferences respected, unequal supersets follow the round rule. Case: Sheraton Lower A (10.11.) and Elz Pull (13.11.).
 
-## Horizon-driven build (D103, D104)
-`input.horizon` = `HorizonTargets` rows (TAB-34). When the week (Friday of `date`) and session type have rows, `planDay` builds the items from them instead of replaying the template (`source:'horizon'`); otherwise it falls back to the latest template (`source:'template'`, warning `no_horizon`).
+## Target-driven build (D103/D104 mechanics; D206: no HorizonTargets tab)
+The `HorizonTargets` tab (TAB-34) was removed by D206 (never filled in the live sheet; retired id). The build mechanics of D103/D104 stay and now take their targets from the week plan (D179): when the day has targets, `planDay` builds the items from them instead of replaying the template (`source:'weekplan'`); otherwise it uses the latest template (`source:'template'`, warning `no_horizon`).
 - Pool: earlier templates of the session type (this gym first, newest first) + catalogue anchors (`Is_Anchor`), filtered by availability and mapping.
-- Targets are fractional sets (direct 1.0, indirect 0.5), clamped to min(session cap 11, week corridor max minus logged week sets minus the targets of the other not-yet-logged sessions); calves to the weekly cap 8.
+- Targets are fractional sets (direct 1.0, indirect 0.5), clamped to min(session cap 11, week corridor max minus logged week sets); calves to the weekly cap.
 - Grow/shrink one set at a time, largest gap first; max 5 sets per exercise, top-set floor 2.
 - Variety: one non-anchor accessory per session may be swapped for a pool exercise with the same direct muscles; deterministic djb2 hash of `weekStart|sessionKey|gymId`.
-- Warnings: `horizon_clamped`, `horizon_unknown_muscle`, `horizon_bad_target`, `horizon_unfillable`, `no_horizon`.
+- Warnings: `horizon_clamped`, `horizon_unfillable`, `no_horizon` (codes kept for the client).
 - Swap proposals, `dissolveInvalid`, calf/leg-press pairing, time fit and `validatePlan` are unchanged and run after the build.
-- Seed: `python -I migration/make_horizon_seed.py` -> `migration/out/HorizonTargets.csv`.
 
 ## Week planning at week start (D179, supersedes D175/D176)
 
 The week is planned AS A WHOLE from the outlook, not re-derived before every session: `PlanCore.planWeek(input, params)` (pure, deterministic) takes `input.weekPlan` = the week's outlook plan (`[{date,type,gymId,minutes}]`, Cycle.split_json days overlaid with OutlookDays, built in `Api_plan.gs`) and `input.date` as the reference day (days before it are already logged). The week's open muscle gaps (`corridor.target.min` capped at the group's week cap, minus logged week volume) are distributed over the planned sessions whose unit template COVERS the group (direct muscles of the unit's template pool) - a session never receives a target for a group its unit does not cover, so units are never mixed inside one session (no Lower+Upper in one session, no extra sets stuffed into a single exercise to cover a group).
 
-- Per-day base = the week's HorizonTargets rows of the day's session type (D103). Residual gap = need - base, capped by the week-cap room; split equally (fractional sets) over the covering days, clamped per day by `session.group_cap`; leftovers go to later covering days, the rest is reported.
+- Gap = need, capped by the week-cap room (D206: no per-day base from HorizonTargets any more); split proportionally to the day's minutes (equal without minutes) (fractional sets) over the covering days, clamped per day by `session.group_cap`; leftovers go to later covering days, the rest is reported.
 - Warnings: `week_gap_open` (no remaining planned session covers the group, or caps leave a residual) - gaps are reported, never stuffed into an unrelated session.
-- `planDay` reads its day out of the week plan (`source:'weekplan'`; targets through the existing `fromHorizon` with an empty reserve, because the week plan already balanced the whole week). No session type given -> the outlook decides today's unit (fallback: the blind rotation order). Without an outlook: HorizonTargets (`source:'horizon'`) or the plain template (`source:'template'`, warning `no_horizon`) - no per-session gap fill.
+- `planDay` reads its day out of the week plan (`source:'weekplan'`; targets through `fromTargets`, because the week plan already balanced the whole week). No session type given -> the outlook decides today's unit (fallback: the blind rotation order). Without an outlook: the plain template (`source:'template'`, warning `no_horizon`) - no per-session gap fill.
 - The D175/D176 machinery (last-session gap closing, `weekGapFill`/`gapfill`, warnings `week_gap_close`/`week_gap_fill`, `session:<key>` proposals) is removed.
 - Availability/swap proposals, superset rules, rest rules, time-fit proposals and `validatePlan` run unchanged after the build.
 

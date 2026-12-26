@@ -43,13 +43,13 @@ function fakeSheet(header) {
   return sh;
 }
 
-/** @param {any[]=} proposals @param {any[]=} prefs @param {any[]=} horizon @returns {any} */
-function harness(proposals, prefs, horizon) {
+/** @param {any[]=} proposals @param {any[]=} prefs @returns {any} */
+function harness(proposals, prefs) {
   /** @type {Record<string, any>} */ const sheets = {};
-  ['Proposals', 'Preferences', 'HorizonTargets', 'ChangeLog', 'MuscleGroups', 'RuleParams', 'Sets', 'ExerciseAlias', 'ExerciseMuscle'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
+  ['Proposals', 'Preferences', 'ChangeLog', 'MuscleGroups', 'RuleParams', 'Sets', 'ExerciseAlias', 'ExerciseMuscle'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
   /** @param {string} tab @param {any[]} rows */
   const seed = (tab, rows) => rows.forEach((r) => sheets[tab].data.push(headerOf(tab).map((h) => (r[h] === undefined ? '' : r[h]))));
-  seed('Proposals', proposals || []); seed('Preferences', prefs || []); seed('HorizonTargets', horizon || []);
+  seed('Proposals', proposals || []); seed('Preferences', prefs || []);
   ['Back', 'Chest', 'Calves'].forEach((m) => seed('MuscleGroups', [{ Muscle: m, Name_DE: m }]));
   const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'UTC' };
   const state = { bumps: 0, locks: 0, busy: false };
@@ -157,13 +157,14 @@ test('empty Rev cell (rows created by the agent jobs) = Rev 0: the Rev the inbox
   assert.strictEqual(h.call('PR_E2', 'accept', rev).ok, true);
 });
 
-test('horizon proposal: unknown muscle / over-cap are VALIDATION through the real context read (MuscleGroups + RuleParams), valid change updates HorizonTargets', () => {
-  const hz = { Week_Start: '2026-11-20', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: '8', Rev: '1' };
-  const h = harness([prop('PR_H1', { changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', target: 10 }] }, { Kind: 'horizon' }),
-    prop('PR_H2', { changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Quads', target: 6 }] }, { Kind: 'horizon' })], [], [hz]);
-  assert.strictEqual(h.call('PR_H2', 'accept', 1).err.code, 'VALIDATION');
-  assert.strictEqual(h.call('PR_H1', 'accept', 1).ok, true);
-  assert.deepStrictEqual([h.rows('HorizonTargets').length, h.rows('HorizonTargets')[0].Target_Sets, h.rows('HorizonTargets')[0].Rev], [1, '10', '2']);
+test('D206 legacy horizon proposal with changes (HorizonTargets tab removed): accept is APPLY_UNAVAILABLE, nothing written; decline still works', () => {
+  const h = harness([prop('PR_H1', { changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', target: 10 }] }, { Kind: 'horizon' })]);
+  const env = h.call('PR_H1', 'accept', 1);
+  assert.strictEqual(env.err && env.err.code, 'APPLY_UNAVAILABLE', JSON.stringify(env));
+  assert.strictEqual(h.rows('ChangeLog').length, 0, 'nothing applied');
+  assert.strictEqual(h.rows('Proposals')[0].Status, 'pending');
+  assert.strictEqual(h.call('PR_H1', 'decline', 1).ok, true);
+  assert.strictEqual(h.rows('Proposals')[0].Status, 'declined');
 });
 
 test('public endpoint validates input before any sheet access', () => {
@@ -171,32 +172,6 @@ test('public endpoint validates input before any sheet access', () => {
   assert.strictEqual(h.call('PR_X1', 'explode', 1).err.code, 'VALIDATION');
   assert.strictEqual(h.call('PR_X1', 'accept', 'abc').err.code, 'VALIDATION');
   assert.strictEqual(h.rows('Proposals')[0].Status, 'pending');
-});
-
-test('crash replay of a horizon delta edit: the repeat neither double-applies the delta nor bumps Rev twice, no duplicate rows', () => {
-  const hz = { Week_Start: '2026-11-20', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: '8', Rev: '1' };
-  const h = harness([prop('PR_H9', { changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', delta: 2 }] }, { Kind: 'horizon' })], [], [hz]);
-  assert.strictEqual(h.call('PR_H9', 'accept', 1).ok, true);
-  h.sheets.Proposals.data[1][headerOf('Proposals').indexOf('Status')] = 'pending'; // simulate the lost last write
-  h.sheets.Proposals.data[1][headerOf('Proposals').indexOf('Rev')] = '1';
-  const again = h.call('PR_H9', 'accept', 1);
-  assert.strictEqual(again.ok, true, JSON.stringify(again));
-  const rows = h.rows('HorizonTargets');
-  assert.strictEqual(rows.length, 1, 'no duplicate HorizonTargets row');
-  assert.deepStrictEqual([rows[0].Target_Sets, rows[0].Rev], ['10', '2'], 'delta applied once, Rev bumped once');
-  assert.strictEqual(h.rows('ChangeLog').length, 1, 'no duplicate ChangeLog row');
-});
-
-test('HorizonTargets is read as the FULL tab, not a 600-row tail: a row older than the window is updated in place (delta works), never refused or re-appended', () => {
-  const old = { Week_Start: '2026-10-02', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: '8', Rev: '1' };
-  /** @type {any[]} */ const filler = [];
-  for (let i = 0; i < 601; i++) filler.push({ Week_Start: '2026-11-20', Session_Type: 'Upper', Muscle: 'Chest', Target_Sets: '1', Rev: '1' });
-  const h = harness([prop('PR_H8', { changes: [{ weekStart: '2026-10-02', sessionType: 'Pull', muscle: 'Back', delta: 2 }] }, { Kind: 'horizon' })], [], [old].concat(filler));
-  const env = h.call('PR_H8', 'accept', 1);
-  assert.strictEqual(env.ok, true, JSON.stringify(env));
-  const rows = h.rows('HorizonTargets');
-  assert.strictEqual(rows.length, 602, 'no duplicate append of the old row');
-  assert.deepStrictEqual([rows[0].Target_Sets, rows[0].Rev], ['10', '2'], 'the old row (outside the former tail window) was updated in place');
 });
 
 test('session_edit: a direct accept is refused server-side (no full server apply path in step 0), nothing written; decline works', () => {

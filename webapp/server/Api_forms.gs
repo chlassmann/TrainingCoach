@@ -19,7 +19,7 @@ function api_formCatalog(clientVersion) {
     var tz = ss.getSpreadsheetTimeZone();
     var split = Api_cycleSplit_(ss); // weekly split comes ONLY from Cycle.split_json in the sheet - no code fallback
     if (!split || !Object.keys(split).length) return { err: { code: 'CONFIG_MISSING', msg: 'Cycle.split_json fehlt oder ist leer - bitte im Sheet pflegen (kein Code-Fallback).' } };
-    var pin = ApiPlan_readPlanInputs_(ss, function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); }, ['templates', 'exercises', 'exerciseMuscle', 'gymEquipment', 'gyms', 'equipmentCatalog']); // the catalogue needs no HorizonTargets
+    var pin = ApiPlan_readPlanInputs_(ss, function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); }, ['templates', 'exercises', 'exerciseMuscle', 'gymEquipment', 'gyms', 'equipmentCatalog']);
     var data = FormCore.formCatalog(Object.assign({}, pin, { weekdaySplit: split }));
     try { var s = JSON.stringify(data); if (s.length < 90000) CacheService.getScriptCache().put(API_FORMS_CACHE_KEY, s, API_FORMS_TTL_S); } catch (e) { /* too big or no cache: fine */ }
     return { data: data };

@@ -61,7 +61,7 @@ Build a closed, auditable loop:
 | Post-session review | `ReviewFactsCore` collects skips, substitutions, unplanned work, RIR outliers, devices, deviations, safety counts, and over-time facts (D133/D134). | Add session RPE, predicted-versus-actual duration, longitudinal patterns, and deterministic learning candidates. |
 | Weekly/coaching agents | AG-04/AG-11/AG-12 predominantly produce findings, verdicts, and proposals. | Route code-verified findings into the same candidate/outcome loop; LLM text alone is not learning. |
 | Research | AG-05 has retrieval, Crossref, citation, grading, watch, and approval gates (RES-01..RES-19). | Connect accepted evidence to versioned learning-rule revalidation and prospective evaluation, never directly to self-modifying code. |
-| Planning/apply | `PlanCore`, `PlanSessions`, `HorizonTargets`, `Preferences`, `RuleParams`, `Proposals`, and `ChangeLog` provide deterministic planning and user-approved apply paths. | Reuse these paths and add an auditable experiment lifecycle rather than a parallel write path. |
+| Planning/apply | `PlanCore`, `PlanSessions`, `Preferences`, `RuleParams`, `Proposals`, and `ChangeLog` provide deterministic planning and user-approved apply paths. | Reuse these paths and add an auditable experiment lifecycle rather than a parallel write path. |
 | Data | `Sessions.Session_Min`, `Session_RPE`, `Summary_Json`; set-level weight/reps/RIR, `Deviation`, `Substitution_Of`, `New_Device`, `Equipment_ID`, and supersession already exist. | Use existing fields first. Add only the durable experiment record and validated plan-estimate snapshot required for evaluation. |
 
 ### Known semantic hazard
@@ -181,6 +181,8 @@ The canonical signal also carries `planRevision`. Apply rejects any mismatch amo
 
 ### CL-04 Session RPE and holistic plan adjustment
 
+> **Status (D206, 2026-12-26):** removed from the code. Its only output was a `volume_adjust` on the `HorizonTargets` tab, which left the schema; the `learning.rpe.*` params were never seeded, so the rule never ran. The design below is kept as history.
+
 **Signals:** session RPE, actual/estimated duration, app-specific session load (`minutes × RPE`), set-level RIR/reps, readiness, structured context, completed volume, and subsequent outcomes.
 
 **Hard activation eligibility:** complete duration/RPE/set data and a verified plan snapshot are required. Readiness C/3 or flag, safety events, illness, unusual stress, travel, interruption, missing context, or a recent confounding plan change excludes the session from an active RPE experiment. Unknown context permits at most a user question, never activation. The integer app RPE scale is used only for within-app longitudinal comparison; session load is secondary and is never compared directly with CR10 study values.
@@ -203,7 +205,7 @@ The canonical signal also carries `planRevision`. Apply rejects any mismatch amo
 
 AG-11/AG-12 and AG-04 supply context and German explanations, but deterministic code computes every number and candidate. Code-first candidates need no LLM call. An LLM may phrase an already validated candidate or propose only from an allowlist; it cannot invent loads, compute effects, or bypass minimum data.
 
-Every accepted coaching recommendation links to a `LearningExperiments` row and changes a future plan through `nextLoad`, `estimateMinutes`, `PlanCore`, `HorizonTargets`, or `Preferences`.
+Every accepted coaching recommendation links to a `LearningExperiments` row and changes a future plan through `nextLoad`, `estimateMinutes`, `PlanCore`, or `Preferences`.
 
 ### CL-06 Research-review feedback
 

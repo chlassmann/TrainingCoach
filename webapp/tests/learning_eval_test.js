@@ -129,14 +129,13 @@ assert.strictEqual(E.checkAcceptance({ scopeKey: 'global', evidenceRevision: 'e'
 assert.strictEqual(E.checkAcceptance({ scopeKey: 'global', evidenceRevision: 'e', baselineRevision: 'b', planRevision: 'p', direction: 'up' }, Object.assign({}, context, { rows: [Object.assign({}, baseRow, { Status: 'expired', Change_Json: JSON.stringify({ type: 'duration_calibration', minutes: -2 }) })], nowIso: '2026-02-01T00:00:00Z', cleanSessions: [{ date: '2026-01-20' }] })).reason, 'oscillation_stop', 'direction is derived from the stored change, not an optional duplicate field');
 
 const runtime = E.applyRuntimeOverrides({
-  horizon: [{ Week_Start: '2026-01-02', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: 10 }],
   templates: [{ Date: '2026-01-03', Session_Type: 'Pull', Exercise_ID: 'A' }]
 }, {}, [
   { change: { type: 'duration_calibration', minutes: 3 } },
-  { change: { type: 'volume_adjust', weekStart: '2026-01-02', sessionType: 'Pull', muscle: 'Back', delta: -1 } },
+  { change: { type: 'volume_adjust', weekStart: '2026-01-02', sessionType: 'Pull', muscle: 'Back', delta: -1 } }, // D206: a legacy CL-04 override is ignored
   { change: { type: 'substitution_preference', plannedExerciseId: 'A', alternativeExerciseId: 'B', sessionType: 'Pull', validated: true } }
 ], '2026-01-03');
 assert.strictEqual(runtime.params['learning.runtime.calibration.min'], 3);
-assert.strictEqual(runtime.input.horizon[0].Target_Sets, 9);
+assert.strictEqual(runtime.input.horizon, undefined, 'D206: no horizon input is created');
 assert.strictEqual(runtime.input.templates[0].Exercise_ID, 'B');
 console.log('learning_eval_test: ok');

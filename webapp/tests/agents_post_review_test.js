@@ -57,7 +57,7 @@ test('findings -> one AG-11 call, review_finding proposals with deterministic id
   ], ['schmerz']);
   const llm = { ok: true, parsed: { findings: [
     { type: 'safety', severity: 'warning', text_de: 'Schmerz notiert — siehe Code-Hinweis.', suggested_change: { kind: 'none', detail: null } },
-    { type: 'skip', severity: 'hint', text_de: 'Ein Satz Bankdrücken ausgelassen.', suggested_change: { kind: 'horizon_adjust', detail: 'Bankdrücken nächste Woche -1 Satz' } }
+    { type: 'skip', severity: 'hint', text_de: 'Ein Satz Bankdrücken ausgelassen.', suggested_change: { kind: 'preference', detail: 'Bankdrücken nächste Woche -1 Satz' } }
   ] }, costEur: 0.0016 };
   const { env, state } = makeEnv({ input, llm });
   const r = AgentsCore.executePostReview(JOB, env);
@@ -71,7 +71,7 @@ test('findings -> one AG-11 call, review_finding proposals with deterministic id
   assert.strictEqual(state.proposals[0].Proposal_ID, 'PR_postrev-S_9_1');
   assert.ok(/Sicherheitshinweis/.test(state.proposals[0].Summary_DE), 'code-only safety text prepended, not LLM wording');
   const p2 = JSON.parse(state.proposals[1].Payload_Json);
-  assert.strictEqual(p2.suggested_change.kind, 'horizon_adjust');
+  assert.strictEqual(p2.suggested_change.kind, 'preference');
   assert.strictEqual(JSON.parse(state.proposals[1].Validation_Json).applyable, true);
   assert.strictEqual(JSON.parse(state.proposals[0].Validation_Json).applyable, false, 'kind none -> no apply button');
 });
@@ -91,7 +91,7 @@ test('LLM schema violation -> SCHEMA_FAIL; LLM transport failure -> LLM_FAIL (bo
 test('dedupe: open review_finding with same type+detail is not re-proposed; all deduped -> report fallback', () => {
   const input = baseInput([{ Session_ID: 'S_9', Exercise_ID: 'EX_bench', Status: 'skipped', Set_No: '1' }]);
   const open = [{ Payload_Json: JSON.stringify({ finding: { type: 'skip', detail: 'Bankdrücken -1 Satz' } }) }];
-  const llm = { ok: true, parsed: { findings: [{ type: 'skip', severity: 'hint', text_de: 'Bankdrücken ausgelassen.', suggested_change: { kind: 'horizon_adjust', detail: 'Bankdrücken -1 Satz' } }] } };
+  const llm = { ok: true, parsed: { findings: [{ type: 'skip', severity: 'hint', text_de: 'Bankdrücken ausgelassen.', suggested_change: { kind: 'preference', detail: 'Bankdrücken -1 Satz' } }] } };
   const { env, state } = makeEnv({ input, llm, open });
   const r = AgentsCore.executePostReview(JOB, env);
   assert.strictEqual(r.ok, true);

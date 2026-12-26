@@ -55,7 +55,7 @@ function read(file) {
   const tabsMatch = /var API_LEARNING_TABS = \[([^\]]+)\]/.exec(src);
   assert.ok(tabsMatch, 'API_LEARNING_TABS found');
   const tabs = tabsMatch[1].split(',').map((s) => s.trim().replace(/^'|'$/g, ''));
-  assert.ok(tabs.length >= 18, 'learning tabs present');
+  assert.ok(tabs.length >= 17, 'learning tabs present');
   for (const tab of tabs) assert.ok(src.indexOf(tab + ': ') >= 0 || tab === 'ChangeLog', 'API_LEARNING_TAB_LIMITS covers ' + tab);
   assert.ok(!tabs.includes('ChangeLog'), 'ChangeLog is not pre-read (flush re-reads it bounded)');
 }

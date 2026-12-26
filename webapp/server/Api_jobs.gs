@@ -217,7 +217,7 @@ function ApiJobs_loadRaw_(ss, p) {
   var ki = ct.header.indexOf('Key'), vi2 = ct.header.indexOf('Value');
   if (ki >= 0 && vi2 >= 0) ct.rows.forEach(function (r) { cycle[String(r[ki])] = r[vi2]; });
   var gate = AgentsCore.parseGate(cycle.Gate_State); // fails CLOSED: a missing/garbled Gate_State is mode 'unknown' and blocks the planner (D7)
-  var pin = ApiPlan_readPlanInputs_(ss, fmt, ['templates', 'exercises', 'exerciseMuscle', 'gyms', 'horizon']); // exactly the tabs this loader read before (no GymEquipment), plus horizon for gated learning overrides
+  var pin = ApiPlan_readPlanInputs_(ss, fmt, ['templates', 'exercises', 'exerciseMuscle', 'gyms']); // exactly the tabs this loader read before (no GymEquipment)
   var gyms = pin.gyms;
   var gym = null;
   gyms.forEach(function (g) { if (String(g.Gym_ID) === String(p.gymId || '')) gym = g; });
@@ -246,7 +246,7 @@ function ApiJobs_loadRaw_(ss, p) {
   return {
     raw: {
       date: p.date, params: ruleParams, prefs: objs(opt('Preferences', 200)), exercises: pin.exercises, muscles: pin.exerciseMuscle,
-      gym: gym, gymId: p.gymId, sessionType: p.sessionType, templates: templates, horizon: pin.horizon, weekVolume: weekVolume, coreGroups: coreGroups, readiness: p.readiness,
+      gym: gym, gymId: p.gymId, sessionType: p.sessionType, templates: templates, weekVolume: weekVolume, coreGroups: coreGroups, readiness: p.readiness,
       timeBudgetMin: effBudget, gate: gate, deload: p.deload === true, revisionFindings: findings,
       evidenceCandidates: pack ? pack.candidates : [], evidencePack: pack
     },

@@ -558,7 +558,7 @@ var ReviewCore = (function () {
       if (kind === 'review_finding') {
         var sc = pl && pl.suggested_change && typeof pl.suggested_change === 'object' ? pl.suggested_change : null;
         var st2 = sc ? String(sc.type || sc.kind || 'none') : 'none';
-        noteOnly = !((st2 === 'horizon_adjust' && Array.isArray(sc.changes) && sc.changes.length > 0) || (st2 === 'preference' && !!sc.rule));
+        noteOnly = !(st2 === 'preference' && !!sc.rule); // D206: horizon_adjust is always a note (no HorizonTargets tab)
       }
       var ct = readOnly || kind === 'report' ? { lines: [], planDate: '' } : contentOf(kind, pl);
       return {

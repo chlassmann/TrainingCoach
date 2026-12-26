@@ -42,7 +42,6 @@ Stand: 2026-12-03. Quelle: `webapp/schema/tabs.json`, `docs/webapp/02-data-model
 | Tab | Sinn | Abhängigkeiten | Warum nötig |
 |---|---|---|---|
 | PlanSessions (TAB-11) | Einzelne Plan-Positionen (Datum, Session-Type, Gym, Übungen, Sätze) — einzige Vorlagen-Quelle der Tagesplanung | FK: Gyms.Gym_ID, Exercises.Exercise_ID | Konkrete Trainingsplanung |
-| HorizonTargets (TAB-34) | Wochenziele: Ziel-Sets pro Woche + Session-Type + Muskel | FK: MuscleGroups.Muscle | Zielvorgabe für Volumen-Steuerung |
 | OutlookDays (TAB-35) | Tagesplanung: Training ja/nein/auto, Gym, Budget, Session-Type-Override | FK: Gyms.Gym_ID | Vorschau auf kommende Tage |
 
 ## Durchführung & Historie (E-Tabs)
@@ -87,7 +86,7 @@ RuleParams ← Principles ← ResearchQueries ← EvidenceLog
 Gyms ← GymEquipment → EquipmentCatalog       ↓
 Exercises ← ExerciseAlias, ExerciseMuscle → MuscleGroups
     ↓                    ↓
-PlanSessions ← HorizonTargets, OutlookDays → Gyms
+PlanSessions, OutlookDays → Gyms
     ↓
 Sessions ← Readiness ← SafetyEvents ← LlmUsage
     ↓         ↓
@@ -98,7 +97,7 @@ ChangeLog ← Proposals ← Jobs ← ModelRouting, Prompts
 OpsDedup, AppLog, DataQuality, ChatLog
 ```
 
-Alle 33 Schema-Tabs sind notwendig, weil sie entweder Stammdaten (Config, Exercises, Gyms), Planungsdaten (PlanSessions, HorizonTargets, OutlookDays), Durchführungsdaten (Sessions, Sets), KI-Infrastruktur (Jobs, Prompts, LlmUsage) oder Betriebsdaten (AppLog, ChangeLog, DataQuality) bereitstellen; dazu 3 UI-/View-Tabs (Start, Wochenstatus, LLM-Modelle).
+Alle Schema-Tabs (Anzahl: `node webapp/schema/test_schema.js`, Test "tab count") sind notwendig, weil sie entweder Stammdaten (Config, Exercises, Gyms), Planungsdaten (PlanSessions, OutlookDays), Durchführungsdaten (Sessions, Sets), KI-Infrastruktur (Jobs, Prompts, LlmUsage) oder Betriebsdaten (AppLog, ChangeLog, DataQuality) bereitstellen; dazu 3 UI-/View-Tabs (Start, Wochenstatus, LLM-Modelle).
 
 ---
 

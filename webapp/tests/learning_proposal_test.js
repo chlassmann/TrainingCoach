@@ -10,7 +10,7 @@ const NOW = '2026-03-01T12:00:00.000Z';
 const tables = {
   Sessions: [{ Session_ID: 'S1', Date: '2026-02-27', Week_Start: '2026-02-27', Session_Min: 63, Status: 'finished', Summary_Json: '{}' }],
   Sets: [{ Set_ID: 'SET1', Session_ID: 'S1', Status: 'done', Role: 'work', Exercise_ID: 'EX_A', Weight_Kg: 50, Reps: 10, RIR: 2 }],
-  Readiness: [], Proposals: [], EvidenceLog: [], LearningExperiments: [], SafetyEvents: [], PlanSessions: [], HorizonTargets: [], Preferences: [], RuleParams: [], Principles: [], Exercises: [], ExerciseMuscle: [], GymEquipment: [], ChangeLog: []
+  Readiness: [], Proposals: [], EvidenceLog: [], LearningExperiments: [], SafetyEvents: [], PlanSessions: [], Preferences: [], RuleParams: [], Principles: [], Exercises: [], ExerciseMuscle: [], GymEquipment: [], ChangeLog: []
 };
 const sourceRows = { Sessions: ['S1'], Sets: ['SET1'] };
 const revisions = Object.assign(C.revisions(tables), { baselineRevision: C.revisionOfManifest(sourceRows, tables) });
@@ -27,7 +27,7 @@ const experiment = { ruleId: 'CL-03', ruleVersion: 1, scopeKey: 'duration|test',
 function context() {
   let seq = 0;
   return /** @type {any} */ ({ learningMode: 'active', learningSafetyActive: true, learningRevisions: revisions, tables: JSON.parse(JSON.stringify(tables)), learningExperiments: [],
-    horizonTargets: [], validMuscles: [], params: {}, caps: {}, changeLog: [], newId: (/** @type {string} */ prefix) => prefix + '_PR1_' + (++seq) });
+    params: {}, changeLog: [], newId: (/** @type {string} */ prefix) => prefix + '_PR1_' + (++seq) });
 }
 const sc = { kind: 'learning_experiment', type: 'learning_experiment', experiment: experiment };
 
@@ -49,7 +49,7 @@ assert.strictEqual(applied.writes[0].row.Status, 'active');
 assert.strictEqual(applied.writes[0].row.Change_Json, '{"type":"duration_calibration","minutes":3}');
 assert.strictEqual(JSON.parse(applied.writes[0].row.Outcome_Json).duration_evaluation.artifact_digest, artifact.artifact_digest);
 assert.strictEqual(applied.changes[0].Entity, 'learning_experiment');
-assert.ok(!applied.writes.some((/** @type {any} */ write) => write.tab === 'RuleParams' || write.tab === 'Preferences' || write.tab === 'HorizonTargets'));
+assert.ok(!applied.writes.some((/** @type {any} */ write) => write.tab === 'RuleParams' || write.tab === 'Preferences'));
 
 const off = context(); off.learningMode = 'shadow';
 assert.strictEqual(/** @type {any} */ (P.applyLearningExperiment(sc, off, { nowIso: NOW }, 'PR1')).err.code, 'LEARNING_MODE');
@@ -96,12 +96,7 @@ assert.strictEqual(retried.writes[0].row.Experiment_ID, applied.writes[0].row.Ex
 
 assert.strictEqual(P.validateLearningChange({ change: { type: 'duration_calibration', minutes: 11 }, baseline: { baselineEstimatedMinutes: [60] } }, {}).reason, 'duration_clamp');
 assert.strictEqual(P.validateLearningChange({ change: { type: 'duration_calibration', minutes: 13 }, baseline: { baselineEstimatedMinutes: [60] } }, {}).reason, 'duration_clamp');
-assert.strictEqual(P.validateLearningChange({ change: { type: 'volume_adjust', weekStart: '2026-03-06', sessionType: 'Pull', muscle: 'Back', delta: -1 }, baseline: {} }, {
-  horizonTargets: [{ Week_Start: '2026-03-06', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: 10 }], validMuscles: ['Back'], params: { session_cap: 11, week_max: 20 }, caps: {}
-}).ok, true);
-assert.strictEqual(P.validateLearningChange({ change: { type: 'volume_adjust', weekStart: '2026-03-06', sessionType: 'Pull', muscle: 'Back', delta: 1 }, baseline: {} }, {
-  horizonTargets: [{ Week_Start: '2026-03-06', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: 11 }], validMuscles: ['Back'], params: { session_cap: 11, week_max: 20 }, caps: {}
-}).reason, 'volume_cap');
+assert.strictEqual(P.validateLearningChange({ change: { type: 'volume_adjust', weekStart: '2026-03-06', sessionType: 'Pull', muscle: 'Back', delta: -1 }, baseline: {} }, {}).reason, 'change_allowlist', 'D206: CL-04 volume_adjust is no longer an allowed learning change');
 
 const proposalRow = { Proposal_ID: 'PR1', Kind: 'review_finding', Status: 'pending', Payload_Json: JSON.stringify({ suggested_change: sc }), Validation_Json: '{"passed":true}', Summary_DE: 'Test', Rev: 1, Applied_Change_ID: '' };
 const decided = /** @type {any} */ (P.decide(proposalRow, { decision: 'accept', baseRev: 1, nowIso: NOW }, context()));

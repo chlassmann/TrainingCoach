@@ -30,7 +30,7 @@ function set(index, overrides) {
 function durationInput() {
   const sessions = trainingPattern.concat(holdoutPattern).map((error, index) => session(index, 60 + error));
   const sets = sessions.map((row, index) => set(index, { Session_ID: row.Session_ID, Date: row.Date, Week_Start: row.Week_Start }));
-  return { mode: 'shadow', nowIso: NOW, jobId: 'JOB_LEARN', params: {}, tables: { Sessions: sessions, Sets: sets, Proposals: [], EvidenceLog: [], LearningExperiments: [], Exercises: [], ExerciseMuscle: [], Preferences: [], HorizonTargets: [], Readiness: [], SafetyEvents: [] } };
+  return { mode: 'shadow', nowIso: NOW, jobId: 'JOB_LEARN', params: {}, tables: { Sessions: sessions, Sets: sets, Proposals: [], EvidenceLog: [], LearningExperiments: [], Exercises: [], ExerciseMuscle: [], Preferences: [], Readiness: [], SafetyEvents: [] } };
 }
 
 const durationInputValue = durationInput();
@@ -128,7 +128,7 @@ function substitutionInput(reason) {
   }
   return { mode: 'shadow', nowIso: NOW, params: {}, availableExerciseIds: ['EX_A', 'EX_B'], tables: { Sessions: sessions, Sets: sets, Proposals: [], EvidenceLog: [], LearningExperiments: [],
     Exercises: [{ Exercise_ID: 'EX_A', Mapping_Status: 'mapped', Movement_Pattern: 'vertical_pull', Gym_Bound: false }, { Exercise_ID: 'EX_B', Mapping_Status: 'mapped', Movement_Pattern: 'vertical_pull', Gym_Bound: false, Name_DE: 'B' }],
-    ExerciseMuscle: [{ Exercise_ID: 'EX_A', Muscle: 'Back', Role: 'direct' }, { Exercise_ID: 'EX_B', Muscle: 'Back', Role: 'direct' }], Preferences: [], HorizonTargets: [], Readiness: [], SafetyEvents: [] } };
+    ExerciseMuscle: [{ Exercise_ID: 'EX_A', Muscle: 'Back', Role: 'direct' }, { Exercise_ID: 'EX_B', Muscle: 'Back', Role: 'direct' }], Preferences: [], Readiness: [], SafetyEvents: [] } };
 }
 assert.strictEqual(C.substitutions(substitutionInput('availability')).candidates.length, 0, 'availability is never preference evidence');
 assert.strictEqual(C.substitutions(substitutionInput('other')).candidates.length, 0);
@@ -137,55 +137,6 @@ const preferenceSwaps = C.substitutions(substitutionInput('preference'));
 assert.strictEqual(preferenceSwaps.candidates.length, 1);
 assert.strictEqual(preferenceSwaps.candidates[0].experiment.change.type, 'substitution_preference');
 assert.strictEqual(preferenceSwaps.candidates[0].experiment.change.validated, true);
-
-/** @param {number} recentRpe @param {boolean} allowIncrease @returns {any} */
-function rpeInput(recentRpe, allowIncrease) {
-  const input = durationInput();
-  input.params = { 'learning.rpe.target_min': 5, 'learning.rpe.target_max': 7, 'learning.rpe.allow_volume_increase': allowIncrease ? 'TRUE' : 'FALSE', 'session.group_cap': 11, 'corridor.ok.max': 20 };
-  input.nextWeekStart = friday(12);
-  input.tables.Sessions = Array.from({ length: 9 }, (_, index) => {
-    const row = session(index, 60 + (index % 3), { Session_RPE: index < 6 ? 6 : recentRpe });
-    const summary = JSON.parse(row.Summary_Json);
-    summary.learning.planItems = [{ exerciseId: 'EX_A', directMuscles: ['Back'], muscle: 'Back', targetRir: { min: 1, max: 2 }, repRange: { min: 8, max: 12 } }];
-    row.Summary_Json = JSON.stringify(summary);
-    return row;
-  });
-  input.tables.Sets = input.tables.Sessions.map((/** @type {any} */ row, /** @type {number} */ index) => set(index, { Session_ID: row.Session_ID, Date: row.Date, Week_Start: row.Week_Start, Reps: allowIncrease ? 12 : 10, RIR: allowIncrease ? 3 : 2 }));
-  input.tables.HorizonTargets = [{ Week_Start: input.nextWeekStart, Session_Type: 'Pull', Muscle: 'Back', Target_Sets: 10, Rev: 1 }];
-  return input;
-}
-const highRpe = C.rpe(rpeInput(9, false));
-assert.strictEqual(highRpe.candidates.length, 1, JSON.stringify(highRpe.artifacts));
-assert.strictEqual(highRpe.candidates[0].experiment.change.delta, -1);
-const lowRpe = C.rpe(rpeInput(3, true));
-assert.strictEqual(lowRpe.candidates.length, 1, JSON.stringify(lowRpe.artifacts));
-assert.strictEqual(lowRpe.candidates[0].experiment.change.delta, 1);
-const lowWithoutPermission = C.rpe(rpeInput(3, false));
-assert.strictEqual(lowWithoutPermission.candidates.length, 0);
-
-const scopedRpeInput = rpeInput(9, false);
-scopedRpeInput.tables.Sessions = scopedRpeInput.tables.Sessions.map((/** @type {any} */ row) => {
-  const summary = JSON.parse(row.Summary_Json);
-  summary.learning.planItems.push({ exerciseId: 'EX_LEG', directMuscles: ['Legs'], muscle: 'Legs', targetRir: { min: 1, max: 2 }, repRange: { min: 8, max: 12 } });
-  row.Summary_Json = JSON.stringify(summary);
-  return row;
-});
-scopedRpeInput.tables.Sets = scopedRpeInput.tables.Sets.concat(scopedRpeInput.tables.Sessions.map((/** @type {any} */ row, /** @type {number} */ index) => set(index, {
-  Set_ID: 'LEG' + index, Session_ID: row.Session_ID, Date: row.Date, Week_Start: row.Week_Start, Exercise_ID: 'EX_LEG'
-})));
-const scopedRpe = C.rpe(scopedRpeInput).candidates[0];
-assert.ok(scopedRpe, 'scoped RPE candidate');
-assert.ok(!scopedRpe.experiment.baseline.sourceRows.Sets.some((/** @type {string} */ id) => id.indexOf('LEG') === 0), 'unrelated muscle sets stay outside the baseline');
-const scopedBaselineRow = { Baseline_Json: JSON.stringify(scopedRpe.experiment.baseline), Baseline_Revision: scopedRpe.experiment.baselineRevision };
-const scopedBaseline = C.currentBaselineRevision(scopedBaselineRow, scopedRpeInput.tables);
-const unrelatedCorrection = Object.assign({}, scopedRpeInput.tables, { Sets: scopedRpeInput.tables.Sets.map((/** @type {any} */ row) => row.Set_ID === 'LEG0' ? Object.assign({}, row, { Weight_Kg: 99 }) : row) });
-assert.strictEqual(C.currentBaselineRevision(scopedBaselineRow, unrelatedCorrection), scopedBaseline);
-const relevantCorrection = Object.assign({}, scopedRpeInput.tables, { Sets: scopedRpeInput.tables.Sets.map((/** @type {any} */ row) => row.Set_ID === 'SET0' ? Object.assign({}, row, { Weight_Kg: 99 }) : row) });
-assert.notStrictEqual(C.currentBaselineRevision(scopedBaselineRow, relevantCorrection), scopedBaseline);
-
-const missingContext = rpeInput(9, false);
-missingContext.tables.Sessions = missingContext.tables.Sessions.map((/** @type {any} */ row) => { const summary = JSON.parse(row.Summary_Json); delete summary.context.provided; row.Summary_Json = JSON.stringify(summary); return row; });
-assert.strictEqual(C.rpe(missingContext).candidates.length, 0, 'missing context blocks RPE activation');
 
 const duplicate = C.dedup([durationResult.candidate], [Object.assign({}, durationResult.candidate.proposal, { Status: 'declined' })], NOW);
 assert.strictEqual(duplicate.candidates.length, 0, 'declined identical candidates are not respammed');
@@ -244,5 +195,14 @@ assert.strictEqual(confirmed.length, 1, JSON.stringify(confirmed));
 assert.strictEqual(confirmed[0].Status, 'kept');
 assert.strictEqual(confirmed[0].Rev, 3);
 assert.strictEqual(JSON.parse(confirmed[0].Outcome_Json).newSourceSessionIds.length, 12);
+
+// D206: a legacy CL-04 experiment (volume_adjust, HorizonTargets gone) is closed, not left active forever
+const legacyInput = { nowIso: '2026-03-10T00:00:00.000Z', tables: { Sessions: [], Sets: [], SafetyEvents: [], LearningExperiments: [{ Experiment_ID: 'LEV', Scope_Key: 'rpe|x', Status: 'active', Rev: 1, Activated_At: '2025-12-01T00:00:00.000Z', Min_Outcomes: 3,
+  Change_Json: JSON.stringify({ type: 'volume_adjust', delta: 1 }), Baseline_Json: '{}', Outcome_Json: '{}' }] } };
+const legacyRows = C.outcomes(legacyInput);
+assert.strictEqual(legacyRows.length, 1, JSON.stringify(legacyRows));
+assert.strictEqual(legacyRows[0].Status, 'inconclusive');
+assert.strictEqual(JSON.parse(legacyRows[0].Outcome_Json).reason, 'rule_retired_d206');
+assert.strictEqual(C.outcomes(Object.assign({}, legacyInput, { tables: Object.assign({}, legacyInput.tables, { LearningExperiments: legacyRows }) })).length, 0, 'a closed legacy experiment is not touched again');
 
 console.log('learning_core_test: ok');

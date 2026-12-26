@@ -84,21 +84,21 @@ const parsed = parseDoc();
 const byId = {};
 schema.tabs.forEach((t) => { byId[t.id] = t; });
 
-test('tab count is 36 in tabs.json and in 02 (34 schema tabs + 2 ui tabs; P4: Profile/WeekOverride/PlanHorizon removed, P5: ModelCatalog added, LLM-Modelle retired)', () => {
-  assert.strictEqual(schema.tabs.length, 36);
-  assert.strictEqual(schema.tabs.filter((t) => t.kind === 'S' || t.kind === 'E').length, 34);
+test('tab count is 35 in tabs.json and in 02 (33 schema tabs + 2 ui tabs; P4: Profile/WeekOverride/PlanHorizon removed, P5: ModelCatalog added, LLM-Modelle retired, D206: HorizonTargets removed)', () => {
+  assert.strictEqual(schema.tabs.length, 35);
+  assert.strictEqual(schema.tabs.filter((t) => t.kind === 'S' || t.kind === 'E').length, 33);
   assert.strictEqual(schema.tabs.filter((t) => t.kind === 'U' || t.kind === 'V').length, 2);
-  assert.strictEqual(Object.keys(parsed.tabs).length, 36);
-  assert.strictEqual(Object.keys(parsed.overview).length, 36);
+  assert.strictEqual(Object.keys(parsed.tabs).length, 35);
+  assert.strictEqual(Object.keys(parsed.overview).length, 35);
 });
 
-test('tab ids are unique, ascending TAB-xx; removed ids TAB-02/09/10/39 stay retired (never reused); names unique', () => {
+test('tab ids are unique, ascending TAB-xx; removed ids TAB-02/09/10/34/39 stay retired (never reused); names unique', () => {
   schema.tabs.forEach((t, i) => {
     assert.ok(/^TAB-\d\d$/.test(t.id), t.id + ' format');
     if (i) assert.ok(t.id > schema.tabs[i - 1].id, t.id + ' ascending');
   });
-  assert.ok(!schema.tabs.some((t) => ['TAB-02', 'TAB-09', 'TAB-10', 'TAB-39'].includes(t.id)), 'retired ids must not come back');
-  assert.strictEqual(new Set(schema.tabs.map((t) => t.tab)).size, 36);
+  assert.ok(!schema.tabs.some((t) => ['TAB-02', 'TAB-09', 'TAB-10', 'TAB-34', 'TAB-39'].includes(t.id)), 'retired ids must not come back');
+  assert.strictEqual(new Set(schema.tabs.map((t) => t.tab)).size, 35);
 });
 
 test('tab name, kind and key equal the overview table of 02', () => {
@@ -190,14 +190,14 @@ function applyOps(model, ops) {
   }
 }
 
-test('first run on an empty spreadsheet creates all 34 schema tabs (ui/view tabs are never created)', () => {
+test('first run on an empty spreadsheet creates all 33 schema tabs (ui/view tabs are never created)', () => {
   const m = emptyModel();
   const p = planSchema(schema, m);
   assert.strictEqual(p.errors.length, 0);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'create_tab').length, 34);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'write_headers').length, 34);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'freeze').length, 34);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'protect_header').length, 34);
+  assert.strictEqual(p.ops.filter((o) => o.op === 'create_tab').length, 33);
+  assert.strictEqual(p.ops.filter((o) => o.op === 'write_headers').length, 33);
+  assert.strictEqual(p.ops.filter((o) => o.op === 'freeze').length, 33);
+  assert.strictEqual(p.ops.filter((o) => o.op === 'protect_header').length, 33);
   assert.ok(!p.ops.some((o) => ['Start', 'Wochenstatus', 'LLM-Modelle'].includes(o.tab)), 'ui/view tabs must stay untouched');
   const enumCols = schema.tabs.reduce((n, t) => n + t.columns.filter((c) => c.type === 'enum').length, 0);
   assert.strictEqual(p.ops.filter((o) => o.op === 'validation').length, enumCols);

@@ -15,7 +15,6 @@ const NOW = '2026-11-15T10:00:00.000Z';
 let seq = 0;
 const ctxBase = () => ({
   preferences: [{ Rule_ID: 'PR_003', Active: 'TRUE', Rev: '2', Text_DE: 'alt' }],
-  horizonTargets: [{ Week_Start: '2026-11-20', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: '8', Notes: '', Rev: '1' }],
   exercises: [
     { Exercise_ID: 'EX_lat_raise_cable', Name_DE: 'Seitheben Kabel', Mapping_Status: 'mapped', Rev: '1' },
     { Exercise_ID: 'EX_seitheben_typed', Name_DE: '', Typed_As: 'Seitheben Maschine', Mapping_Status: 'pending_confirm', Mapping_Candidate: 'EX_lat_raise_cable', Rev: '2' }
@@ -138,39 +137,32 @@ test('preference: stored rule with out-of-enum fields (pre-fix NL payload) is do
   assert.strictEqual(kept.writes[0].row.Rule_Type, 'exclude');
 });
 
-test('horizon targets: update of an existing row (Rev+1) and append of a new one; delta is relative to the current value', () => {
-  const r = decide(row('horizon', { changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', delta: 2 }, { weekStart: '2026-11-20', sessionType: 'Upper', muscle: 'Back', target: 4 }] }));
-  const u = r.writes.find((/** @type {any} */ w) => w.mode === 'update');
-  assert.strictEqual(u.tab, 'HorizonTargets'); assert.strictEqual(u.row.Target_Sets, 10); assert.strictEqual(u.row.Rev, 2);
-  const a = r.writes.find((/** @type {any} */ w) => w.mode === 'append');
-  assert.strictEqual(a.row.Session_Type, 'Upper'); assert.strictEqual(a.row.Target_Sets, 4); assert.strictEqual(a.row.Rev, 1);
-  assert.ok(r.changes.every((/** @type {any} */ c) => c.Entity === 'horizon'));
+test('D206 legacy horizon proposals (HorizonTargets tab removed): with or without a changes list accept is APPLY_UNAVAILABLE, nothing is written', () => {
+  for (const pl of [{ changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', delta: 2 }] }, { changes: [] }]) {
+    const r = decide(row('horizon', pl));
+    assert.strictEqual(r.err && r.err.code, 'APPLY_UNAVAILABLE', JSON.stringify(pl));
+  }
 });
 
-test('horizon targets outside the corridor / caps are rejected (Prinzip 1: session cap 11, week max 20, calves 8), never applied partly', () => {
-  const ch = (/** @type {any} */ o) => row('horizon', { changes: [Object.assign({ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', target: 5 }, o)] });
-  assert.strictEqual(decide(ch({ target: 12 })).err.code, 'VALIDATION');
-  assert.strictEqual(decide(ch({ muscle: 'Calves', target: 9 })).err.code, 'VALIDATION');
-  assert.strictEqual(decide(ch({ target: -1 })).err.code, 'VALIDATION');
-  assert.strictEqual(decide(ch({ muscle: 'Quadriceps' })).err.code, 'VALIDATION', 'unknown muscle');
-  assert.strictEqual(decide(ch({ weekStart: '2026-11-21' })).err.code, 'VALIDATION', 'week start must be a Friday');
-  assert.strictEqual(decide(ch({ sessionType: 'Arms' })).err.code, 'VALIDATION');
-  assert.strictEqual(decide(ch({ target: '8' })).err.code, 'VALIDATION', 'target must be a number, not text (date-as-number class)');
-  const ctx = ctxBase(); ctx.horizonTargets.push({ Week_Start: '2026-11-20', Session_Type: 'Upper', Muscle: 'Back', Target_Sets: '10', Notes: '', Rev: '1' }, { Week_Start: '2026-11-20', Session_Type: 'FullBody', Muscle: 'Back', Target_Sets: '2', Notes: '', Rev: '1' });
-  assert.strictEqual(decide(ch({ target: 9 }), {}, ctx).err.code, 'VALIDATION', 'week sum 9+10+2 = 21 > 20');
-  assert.strictEqual(decide(row('horizon', { changes: [] })).err.code, 'VALIDATION');
+test('D206 legacy CL-04 learning proposal: only defer/decline are offered, accept is refused with a clear VALIDATION, decline works', () => {
+  const pl = { suggested_change: { kind: 'learning_experiment', experiment: { ruleId: 'CL-04', change: { type: 'volume_adjust', delta: 1 } } } };
+  assert.deepStrictEqual(ProposalCore.decisionsFor(row('review_finding', pl)), ['defer', 'decline']);
+  const r = decide(row('review_finding', pl), {}, Object.assign(ctxBase(), { learningMode: 'active' }));
+  assert.strictEqual(r.err && r.err.code, 'VALIDATION');
+  assert.ok(/CL-04/.test(r.err.msg), r.err.msg);
+  assert.ok(decide(row('review_finding', pl), { decision: 'decline' }).ok);
 });
 
-test('review_finding: horizon_adjust applies as horizon targets; preference reuses the preference path; calibration_note / none only acknowledge', () => {
+test('review_finding: horizon_adjust only acknowledges (D206, even with a legacy changes list); preference reuses the preference path; calibration_note / none only acknowledge', () => {
   const hf = decide(row('review_finding', { sessionId: 'S1', finding: { type: 'volume', text_de: 'x' }, suggested_change: { type: 'horizon_adjust', changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', target: 6 }] } }));
-  assert.strictEqual(hf.writes[0].tab, 'HorizonTargets');
+  assert.strictEqual(hf.next.Status, 'accepted'); assert.deepStrictEqual(hf.writes, []); assert.deepStrictEqual(hf.changes, []);
   const pf = decide(row('review_finding', { sessionId: 'S1', suggested_change: { type: 'preference', rule: prefRule } }));
   assert.strictEqual(pf.writes[0].tab, 'Preferences');
   for (const t of ['calibration_note', 'none']) {
     const r = decide(row('review_finding', { sessionId: 'S1', suggested_change: { type: t } }));
     assert.strictEqual(r.next.Status, 'accepted'); assert.deepStrictEqual(r.writes, []); assert.deepStrictEqual(r.changes, []);
   }
-  /* noteOnly parity (review_core.js offers "Gelesen" for these): preference without rule / horizon_adjust without changes must acknowledge, not VALIDATION-fail */
+  /* noteOnly parity (review_core.js offers "Gelesen" for these): preference without rule / any horizon_adjust must acknowledge, not VALIDATION-fail */
   for (const sc of [{ type: 'preference', detail: 'als Präferenz hinterlegen' }, { kind: 'horizon_adjust', detail: 'x' }, { kind: 'horizon_adjust', changes: [] }]) {
     const r = decide(row('review_finding', { sessionId: 'S1', suggested_change: sc }));
     assert.strictEqual(r.next.Status, 'accepted', JSON.stringify(sc)); assert.deepStrictEqual(r.writes, []); assert.deepStrictEqual(r.changes, []);
@@ -214,18 +206,22 @@ test('supersedes accepts a live-sheet boolean Active=true (Apps Script reads boo
   }
 });
 
-test('crash replay (ChangeLog rows for this proposal already exist): writes are rebuilt from After_Json, the payload is NOT re-applied (delta must not double-apply, Rev must not bump twice)', () => {
+test('crash replay (ChangeLog rows for this proposal already exist): writes are rebuilt from After_Json, the payload is NOT re-applied (Rev must not bump twice); a legacy horizon ChangeLog row replays nothing (D206)', () => {
   const ctx = ctxBase();
-  ctx.horizonTargets = [{ Week_Start: '2026-11-20', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: '10', Notes: '', Rev: '2' }]; // the crashed attempt already wrote this row
-  ctx.changeLog = [{ Change_ID: 'CH_9', Ts: NOW, Entity: 'horizon', Entity_ID: '2026-11-20|Pull|Back', Action: 'update', Before_Json: '{"Target_Sets":8,"Rev":1}', After_Json: JSON.stringify({ Week_Start: '2026-11-20', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: 10, Notes: '', Rev: 2 }), Source: 'proposal', Proposal_ID: 'P1', Reason: 'x' }];
-  const r = decide(row('horizon', { changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', delta: 2 }] }), {}, ctx);
+  const after = Object.assign({ Rule_ID: 'PR_900', Active: 'TRUE', Rev: 1 }, prefRule);
+  ctx.changeLog = [{ Change_ID: 'CH_9', Ts: NOW, Entity: 'preference', Entity_ID: 'PR_900', Action: 'create', Before_Json: '', After_Json: JSON.stringify(after), Source: 'proposal', Proposal_ID: 'P1' }];
+  const r = decide(row('preference', { rule: prefRule }), {}, ctx);
   assert.ok(r.ok, JSON.stringify(r.err || {}));
   assert.strictEqual(r.changes.length, 0, 'ChangeLog rows are not appended twice');
-  const w = r.writes.find((/** @type {any} */ x) => x.tab === 'HorizonTargets');
+  const w = r.writes.find((/** @type {any} */ x) => x.tab === 'Preferences');
   assert.ok(w, 'the replay still returns the write (the adapter re-upserts the same row)');
-  assert.strictEqual(w.row.Target_Sets, 10, 'replay rewrites the same after-state (10), not 12');
-  assert.strictEqual(w.row.Rev, 2, 'Rev stays 2, not 3');
+  assert.strictEqual(w.row.Rule_ID, 'PR_900', 'replay rewrites the same after-state');
   assert.strictEqual(r.next.Applied_Change_ID, 'CH_9');
+  const legacy = ctxBase();
+  legacy.changeLog = [{ Change_ID: 'CH_8', Ts: NOW, Entity: 'horizon', Entity_ID: '2026-11-20|Pull|Back', Action: 'update', Before_Json: '{}', After_Json: JSON.stringify({ Week_Start: '2026-11-20', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: 10, Rev: 2 }), Source: 'proposal', Proposal_ID: 'P1' }];
+  const lr = decide(row('review_finding', { suggested_change: { type: 'none' } }), {}, legacy);
+  assert.ok(lr.ok, JSON.stringify(lr.err || {}));
+  assert.ok(!lr.writes.some((/** @type {any} */ x) => x.tab === 'HorizonTargets'), 'nothing is written to the removed tab');
 });
 
 test('payload that is not valid JSON -> VALIDATION on accept', () => {
@@ -238,7 +234,7 @@ test('decisionsFor: what the inbox may offer (report none; applicable kinds all 
   assert.deepStrictEqual(d('report', {}), []);
   assert.deepStrictEqual(d('preference', { rule: prefRule }), ['accept', 'defer', 'decline']);
   assert.deepStrictEqual(d('preference', {}, { Validation_Json: '{"passed":false}' }), ['defer', 'decline']);
-  assert.deepStrictEqual(d('horizon', { changes: [] }), ['accept', 'defer', 'decline']);
+  assert.deepStrictEqual(d('horizon', { changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', target: 6 }] }), ['decline'], 'D206: a legacy target list is no longer applicable');
   assert.deepStrictEqual(d('horizon', { scope: 'horizon' }), ['decline']);
   assert.deepStrictEqual(d('daily_plan', planPayload), ['accept', 'defer', 'decline'], 'D-plan: a plan draft is acceptable');
   assert.deepStrictEqual(d('daily_plan', {}), ['decline'], 'D-plan: no session payload = nothing to accept (consistent with decide, never a button that ends in VALIDATION)');
@@ -333,18 +329,6 @@ test('reviewer verdict reject / offered=false: accept is refused server-side in 
   assert.ok(decide(rev).ok, 'revise with offered=true may still be accepted');
   assert.deepStrictEqual(ProposalCore.decisionsFor(rej), ['defer', 'decline'], 'the inbox never offers accept on a reject');
   assert.deepStrictEqual(ProposalCore.decisionsFor(noOffer), ['defer', 'decline'], 'the inbox never offers accept when offered=false');
-});
-
-test('horizon week-sum check evaluates only the (week, muscle) pairs the proposal touches; an over-limit week elsewhere does not block', () => {
-  const ctx = ctxBase();
-  ctx.horizonTargets.push(
-    { Week_Start: '2026-11-27', Session_Type: 'Pull', Muscle: 'Back', Target_Sets: '15', Notes: '', Rev: '1' },
-    { Week_Start: '2026-11-27', Session_Type: 'Upper', Muscle: 'Back', Target_Sets: '10', Notes: '', Rev: '1' }); // week 2026-11-27 Back sums to 25 > 20, NOT touched by the proposal below
-  const ok = decide(row('horizon', { changes: [{ weekStart: '2026-11-20', sessionType: 'Pull', muscle: 'Back', delta: 2 }] }), {}, ctx);
-  assert.ok(ok.ok, 'an unrelated over-limit week must not block the proposal: ' + JSON.stringify(ok.err || {}));
-  assert.strictEqual(ok.writes[0].row.Target_Sets, 10);
-  const touched = decide(row('horizon', { changes: [{ weekStart: '2026-11-27', sessionType: 'Pull', muscle: 'Back', target: 11 }] }), {}, ctx); // 11 + 10 = 21 > 20
-  assert.strictEqual(touched.err && touched.err.code, 'VALIDATION', 'a touched over-limit (week, muscle) pair still blocks');
 });
 
 if (failed) { console.log(failed + ' proposal_core test(s) failed'); process.exit(1); }

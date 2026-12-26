@@ -3,8 +3,8 @@
 
 var LearningCore = (function () {
   var DAY_MS = 86400000;
-  /** @typedef {{mode?:any,nowIso?:any,jobId?:any,params?:Record<string,any>,nextWeekStart?:any,tables:Record<string,any[]>,revisions?:any,availableExerciseIds?:any,skipOutcomes?:boolean}} LearningInput */
-  var ID_COLUMNS = /** @type {Record<string,string>} */ ({ Sessions: 'Session_ID', Sets: 'Set_ID', Readiness: 'Readiness_ID', Proposals: 'Proposal_ID', EvidenceLog: 'Evidence_ID', PlanSessions: 'Plan_Item_ID', HorizonTargets: 'Week_Start', Preferences: 'Rule_ID', RuleParams: 'Param_ID', Principles: 'Principle_ID', SafetyEvents: 'Event_ID' });
+  /** @typedef {{mode?:any,nowIso?:any,jobId?:any,params?:Record<string,any>,tables:Record<string,any[]>,revisions?:any,availableExerciseIds?:any,skipOutcomes?:boolean}} LearningInput */
+  var ID_COLUMNS = /** @type {Record<string,string>} */ ({ Sessions: 'Session_ID', Sets: 'Set_ID', Readiness: 'Readiness_ID', Proposals: 'Proposal_ID', EvidenceLog: 'Evidence_ID', PlanSessions: 'Plan_Item_ID', Preferences: 'Rule_ID', RuleParams: 'Param_ID', Principles: 'Principle_ID', SafetyEvents: 'Event_ID' });
 
   function hash() { var g = /** @type {any} */ (globalThis); return g.LearningHashCore || require('./learning_hash_core.js'); }
   function evaluation() { var g = /** @type {any} */ (globalThis); return g.LearningEvalCore || require('./learning_eval_core.js'); }
@@ -78,7 +78,6 @@ var LearningCore = (function () {
   }
   /** @param {string} tab @param {any} row @returns {string} */
   function rowId(tab, row) {
-    if (tab === 'HorizonTargets') return [row.Week_Start, row.Session_Type, row.Muscle].join('|');
     if (tab === 'RuleParams') return [row.Param_ID, row.Scope || 'global'].join('|');
     return text(row[ID_COLUMNS[tab] || '']);
   }
@@ -140,7 +139,7 @@ var LearningCore = (function () {
       if (!learning && ['accepted', 'accepted_needs_release'].indexOf(text(row.Status)) >= 0 && ['review_finding', 'principle_param', 'principle_logic', 'preference', 'horizon'].indexOf(text(row.Kind)) >= 0) evidenceRows.push({ tab: 'Proposals', row: cleanRow(row) });
     });
     /** @type {any[]} */ var planRows = [];
-    ['PlanSessions', 'HorizonTargets', 'Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment'].forEach(function (tab) {
+    ['PlanSessions', 'Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment'].forEach(function (tab) {
       (tables[tab] || []).forEach(function (/** @type {any} */ row) { planRows.push({ tab: tab, row: cleanRow(row) }); });
     });
     return { evidenceRevision: revisionOfRows(evidenceRows), planRevision: revisionOfRows(planRows) };
@@ -296,92 +295,6 @@ var LearningCore = (function () {
     });
     return { artifacts: artifacts, questions: questions, candidates: candidates };
   }
-  /** @param {LearningInput} input @returns {any[]} */
-  function cleanRpeSessions(input) {
-    var readiness = new Map(), safety = new Set();
-    (input.tables.Readiness || []).forEach(function (/** @type {any} */ row) { readiness.set(text(row.Session_ID), row); });
-    (input.tables.SafetyEvents || []).forEach(function (/** @type {any} */ row) { if (text(row.Type) === 'event') safety.add(text(row.Session_ID)); });
-    var setsBySession = new Map();
-    latestSets(input.tables.Sets).forEach(function (/** @type {any} */ row) { var id = text(row.Session_ID); if (!setsBySession.has(id)) setsBySession.set(id, []); setsBySession.get(id).push(row); });
-    return (input.tables.Sessions || []).filter(function (/** @type {any} */ session) {
-      var id = text(session.Session_ID), r = readiness.get(id), sets = setsBySession.get(id) || [], snapshot = snapshotOf(session);
-      if (!eligibleSession(session, true) || safety.has(id) || !sets.length) return false;
-      if (r && (text(r.Sleep) === 'C' || Number(r.Energy) === 3 || bool(r.Flag))) return false;
-      if (sets.some(function (/** @type {any} */ row) { return !Number.isFinite(number(row.Weight_Kg)) || !Number.isFinite(number(row.Reps)) || !Number.isFinite(number(row.RIR)) || ['unknown', 'automatic_loadcheck'].indexOf(text(row.Feedback_Source)) >= 0; })) return false;
-      return Number.isFinite(number(snapshot.plannedSetCount)) && number(snapshot.plannedSetCount) > 0;
-    }).sort(function (/** @type {any} */ a, /** @type {any} */ b) { return text(a.Date).localeCompare(text(b.Date)) || text(a.Session_ID).localeCompare(text(b.Session_ID)); });
-  }
-  /** @param {any} snapshot @param {any} set @returns {any} */
-  function setTarget(snapshot, set) {
-    var id = text(set.Substitution_Of || set.Exercise_ID);
-    return (snapshot.planItems || []).filter(function (/** @type {any} */ item) { return text(item.exerciseId) === id; })[0] || {};
-  }
-  /** @param {LearningInput} input @returns {{artifacts:any[],candidates:any[]}} */
-  function rpe(input) {
-    var params = input.params || {}, low = number(params['learning.rpe.target_min']), high = number(params['learning.rpe.target_max']);
-    if (!Number.isInteger(low) || !Number.isInteger(high) || low < 1 || high > 10 || low > high) return { artifacts: [{ ruleId: 'CL-04', status: 'inactive' }], candidates: [] };
-    var sessions = cleanRpeSessions(input), sets = latestSets(input.tables.Sets), bySession = new Map(), sessionById = new Map();
-    sessions.forEach(function (/** @type {any} */ row) { sessionById.set(text(row.Session_ID), row); });
-    sets.forEach(function (/** @type {any} */ row) { var id = text(row.Session_ID); if (!bySession.has(id)) bySession.set(id, []); bySession.get(id).push(row); });
-    var groups = new Map();
-    sessions.forEach(function (/** @type {any} */ session) {
-      var snapshot = snapshotOf(session), bucket = Math.round(number(snapshot.baselineEstimatedMinutes) / 10) * 10;
-      var key = [session.Session_Type, session.Gym_ID, snapshot.planStructure, bucket, snapshot.plannedSetCount].join('|');
-      if (!groups.has(key)) groups.set(key, []); groups.get(key).push(session);
-    });
-    /** @type {any[]} */ var artifacts = [];
-    /** @type {any[]} */ var candidates = [];
-    groups.forEach(function (rows, key) {
-      if (rows.length < 9) { artifacts.push({ ruleId: 'CL-04', scopeKey: key, status: 'insufficient', cleanSessions: rows.length }); return; }
-      var baseline = rows.slice(0, -3), recent = rows.slice(-3);
-      var highRecent = recent.every(function (/** @type {any} */ row) { return number(row.Session_RPE) > high; }), lowRecent = recent.every(function (/** @type {any} */ row) { return number(row.Session_RPE) < low; });
-      if (!highRecent && !lowRecent) { artifacts.push({ ruleId: 'CL-04', scopeKey: key, status: 'in_band', cleanSessions: rows.length }); return; }
-      var muscleSets = new Map();
-      recent.forEach(function (/** @type {any} */ session) {
-        (bySession.get(text(session.Session_ID)) || []).forEach(function (/** @type {any} */ set) {
-          var target = setTarget(snapshotOf(session), set), rir = number(set.RIR), reps = number(set.Reps);
-          var targetMin = number(target.targetRir && target.targetRir.min != null ? target.targetRir.min : target.targetRir), targetMax = number(target.targetRir && target.targetRir.max != null ? target.targetRir.max : target.targetRir);
-          var repMin = number(target.repRange && target.repRange.min), repMax = number(target.repRange && target.repRange.max);
-          var onTarget = Number.isFinite(rir) && Number.isFinite(targetMin) && rir >= targetMin && (!Number.isFinite(repMin) || reps >= repMin);
-          var upper = Number.isFinite(repMax) && reps >= repMax && Number.isFinite(targetMax) && rir > targetMax;
-          ((target.directMuscles && target.directMuscles.length ? target.directMuscles : [text(target.muscle) || 'unknown'])).forEach(function (/** @type {any} */ muscle) {
-            if (!muscleSets.has(muscle)) muscleSets.set(muscle, []); muscleSets.get(muscle).push({ session: session, set: set, onTarget: onTarget, upper: upper, weight: number(set.Weight_Kg) });
-          });
-        });
-      });
-      muscleSets.forEach(function (items, muscle) {
-        if (!items.length || items.some(function (/** @type {any} */ item) { return highRecent && !item.onTarget; })) return;
-        var direction = highRecent ? 'down' : 'up';
-        if (lowRecent && (bool(params['learning.rpe.allow_volume_increase']) === false || items.some(function (/** @type {any} */ item) { return !item.upper; }))) return;
-        if (lowRecent) {
-          var stable = items.every(function (/** @type {any} */ item, /** @type {number} */ index) { return index === 0 || item.weight === items[index - 1].weight; });
-          if (!stable) return;
-        }
-        var horizon = (input.tables.HorizonTargets || []).filter(function (/** @type {any} */ row) { return text(row.Week_Start) === text(input.nextWeekStart) && text(row.Muscle) === muscle; })[0];
-        if (!horizon) return;
-        var delta = highRecent ? -1 : 1, current = number(horizon.Target_Sets), target = current + delta;
-        var sessionCap = number(params['session.group_cap']) || 11, weekMax = number(params['corridor.ok.max']) || 20, muscleCap = number(params['cap.week.' + muscle.toLowerCase().replace(/ /g, '_')]) || weekMax;
-        var weekSum = (input.tables.HorizonTargets || []).filter(function (/** @type {any} */ row) { return text(row.Week_Start) === text(input.nextWeekStart) && text(row.Muscle) === muscle; }).reduce(function (/** @type {number} */ sum, /** @type {any} */ row) { return sum + number(row.Target_Sets); }, 0) + delta;
-        if (!Number.isFinite(target) || target < 0 || target > sessionCap || weekSum > Math.min(weekMax, muscleCap)) return;
-        var weekMin = number(params['corridor.ok.min']);
-        if (Number.isFinite(weekMin) && weekSum < weekMin) return;
-        var recentIds = recent.map(function (/** @type {any} */ row) { return text(row.Session_ID); });
-        var relevantSessions = baseline.concat(recent), relevantSessionIds = new Set(relevantSessions.map(function (/** @type {any} */ row) { return text(row.Session_ID); }));
-        var relevantSets = sets.filter(function (/** @type {any} */ set) {
-          if (!relevantSessionIds.has(text(set.Session_ID))) return false;
-          var target = setTarget(snapshotOf(sessionById.get(text(set.Session_ID)) || {}), set);
-          var muscles = target.directMuscles && target.directMuscles.length ? target.directMuscles : [text(target.muscle) || 'unknown'];
-          return muscles.indexOf(muscle) >= 0;
-        });
-        var made = candidate(input, { ruleId: 'CL-04', scopeKey: 'rpe|' + key + '|' + muscle, change: { type: 'volume_adjust', weekStart: text(input.nextWeekStart), sessionType: text(horizon.Session_Type), muscle: muscle, delta: delta },
-          baseline: { targetBand: [low, high], baselineSessions: baseline.length, recentRpe: recent.map(function (/** @type {any} */ row) { return number(row.Session_RPE); }), currentTargetSets: current }, sourceRows: sourceManifest({}, relevantSessions, relevantSets), sourceSessionIds: relevantSessions.map(function (/** @type {any} */ row) { return text(row.Session_ID); }),
-          signal: { muscle: muscle, direction: direction, recentRpe: recent.map(function (/** @type {any} */ row) { return number(row.Session_RPE); }) }, priority: 'rpe', direction: direction, minOutcomes: 3, cleanExposuresRequired: 2,
-          detailDe: (highRecent ? 'Reduzierung um einen Satz für ' + muscle + ': drei vergleichbare Einheiten lagen über dem persönlichen RPE-Ziel bei erhaltener Satzqualität.' : 'Ein zusätzlicher Satz für ' + muscle + ' ist zur Prüfung vorgeschlagen: drei leichte Einheiten, obere Wiederholungen und unveränderte Last.') + ' Bitte einzeln freigeben; Last und Volumen werden nicht gleichzeitig geändert.' });
-        candidates.push(made); artifacts.push({ ruleId: 'CL-04', scopeKey: made.experiment.scopeKey, status: 'candidate', candidateId: made.candidateId, sourceSessionIds: recentIds });
-      });
-    });
-    return { artifacts: artifacts, candidates: candidates };
-  }
   /** @param {any[]} candidates @param {any[]} proposals @param {string} nowIso @returns {{candidates:any[],collisions:any[]}} */
   function dedup(candidates, proposals, nowIso) {
     var byId = new Map();
@@ -424,11 +337,12 @@ var LearningCore = (function () {
     /** @type {any[]} */ var out = [];
     latest.forEach(function (/** @type {any} */ row) {
       if (['active', 'evaluating'].indexOf(text(row.Status)) < 0) return;
-      var change = json(row.Change_Json, {}), baseline = json(row.Baseline_Json, {}), activated = Date.parse(text(row.Activated_At));
+      var change = json(row.Change_Json, {}), activated = Date.parse(text(row.Activated_At));
       var matched = sessions.filter(function (/** @type {any} */ session) {
         var snapshot = snapshotOf(session), ended = Date.parse(text(session.Ended_At || session.Date));
         return isFinite(ended) && ended >= activated && ended <= now && !safety.has(text(session.Session_ID)) && (snapshot.experimentIds || []).indexOf(text(row.Experiment_ID)) >= 0 && eligibleSession(session, change.type !== 'duration_calibration') && (change.type !== 'duration_calibration' || text(row.Scope_Key) === 'duration|' + durationScope(session));
       });
+      if (change.type === 'volume_adjust') { out.push(successor(row, 'inconclusive', text(input.nowIso), { experimentId: text(row.Experiment_ID), reason: 'rule_retired_d206' })); return; } // CL-04 removed (D206): close old experiments instead of leaving them active
       var minimum = Number(row.Min_Outcomes || 3);
       if (matched.length < minimum) return;
       var previous = json(row.Outcome_Json, {}), previousIds = new Set(previous.sourceSessionIds || []);
@@ -446,12 +360,6 @@ var LearningCore = (function () {
         else if (!confirming) { status = 'evaluating'; outcome.reason = 'confirmation_pending'; }
         else if (durationImproved) { status = text(row.Status) === 'evaluating' ? 'kept' : 'evaluating'; outcome.reason = 'confirmed_improvement'; }
         else { status = 'inconclusive'; outcome.reason = 'insufficient_improvement'; }
-      } else if (change.type === 'volume_adjust') {
-        var band = baseline.targetBand || [1, 10], distances = evaluationRows.map(function (/** @type {any} */ session) { var rpe = number(session.Session_RPE); return rpe < band[0] ? band[0] - rpe : rpe > band[1] ? rpe - band[1] : 0; });
-        var rpeImproved = distances.every(function (distance) { return distance === 0; });
-        if (!confirming) { status = 'evaluating'; outcome.reason = 'confirmation_pending'; }
-        else { status = rpeImproved ? (text(row.Status) === 'evaluating' ? 'kept' : 'evaluating') : 'inconclusive'; outcome.reason = rpeImproved ? 'rpe_band_reached' : 'rpe_outside_band'; }
-        outcome.distances = distances;
       } else if (change.type === 'substitution_preference') {
         var reverse = 0;
         evaluationRows.forEach(function (/** @type {any} */ session) { latestSets((input.tables.Sets || []).filter(function (/** @type {any} */ set) { return text(set.Session_ID) === text(session.Session_ID); })).forEach(function (/** @type {any} */ set) { if (text(set.Substitution_Of) === text(change.alternativeExerciseId) && text(set.Exercise_ID) === text(change.plannedExerciseId)) reverse++; }); });
@@ -469,12 +377,12 @@ var LearningCore = (function () {
     var mode = modeOf(input.mode);
     if (mode === 'off') return { mode: mode, proposals: [], artifacts: [], questions: [], outcomeSuccessors: [], collisions: [] };
     input.tables = input.tables || {}; input.revisions = input.revisions || revisions(input.tables);
-    var durationResult = duration(input), substitutionResult = substitutions(input), rpeResult = rpe(input);
-    var candidates = [durationResult.candidate].concat(substitutionResult.candidates, rpeResult.candidates).filter(Boolean);
+    var durationResult = duration(input), substitutionResult = substitutions(input);
+    var candidates = [durationResult.candidate].concat(substitutionResult.candidates).filter(Boolean);
     candidates = evaluation().prioritizeCandidates(candidates);
     var deduped = dedup(candidates, input.tables.Proposals || [], text(input.nowIso));
     var research = (input.tables.Proposals || []).filter(function (/** @type {any} */ row) { return text(row.Kind) === 'principle_logic' && text(row.Status) === 'accepted_needs_release'; }).map(function (/** @type {any} */ row) { return { ruleId: 'CL-06', status: 'accepted_needs_release', proposalId: text(row.Proposal_ID), message: 'Externe Evidenz bleibt freigabepflichtig; kein selbstmodifizierender Code.' }; });
-    return { mode: mode, proposals: deduped.candidates.slice(0, 1).map(function (made) { return made.proposal; }), artifacts: [durationResult.artifact].concat(substitutionResult.artifacts, rpeResult.artifacts, research),
+    return { mode: mode, proposals: deduped.candidates.slice(0, 1).map(function (made) { return made.proposal; }), artifacts: [durationResult.artifact].concat(substitutionResult.artifacts, research),
       questions: substitutionResult.questions, outcomeSuccessors: input.skipOutcomes ? [] : outcomes(input), collisions: deduped.collisions };
   }
   /** P1-6: truncateStrings opt-in — a long plan-snapshot text (Cue/Notes from real data) used to throw clhash "string limit". @param {any} payload @returns {string} */
@@ -531,7 +439,7 @@ var LearningCore = (function () {
   function learningReviewRef(jobId) { var full = 'LEARNING_REVIEW_' + String(jobId); return full.length <= 64 ? full : 'LEARNING_REVIEW_' + hash().sha256Hex(String(jobId)).slice(0, 32); }
   return { learningReviewOpId: learningReviewOpId, learningReviewRef: learningReviewRef, modeOf: modeOf, cleanRow: cleanRow, revisionOfRows: revisionOfRows, manifestOf: manifestOf, revisionOfManifest: revisionOfManifest, currentBaselineRevision: currentBaselineRevision,
     revisions: revisions, contextOf: contextOf, cleanContext: cleanContext, snapshotOf: snapshotOf, eligibleSession: eligibleSession, latestSets: latestSets,
-    duration: duration, substitutions: substitutions, rpe: rpe, compatibility: compatibility, dedup: dedup, outcomes: outcomes, review: review,
+    duration: duration, substitutions: substitutions, compatibility: compatibility, dedup: dedup, outcomes: outcomes, review: review,
     planSnapshot: planSnapshot, snapshotId: snapshotId, verifySnapshot: verifySnapshot, unverifiedReason: unverifiedReason, sourceManifest: sourceManifest, decimalStrings: decimalStrings, canonicalJson: canonicalJson };
 })();
 

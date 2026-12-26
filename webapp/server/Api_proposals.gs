@@ -6,7 +6,7 @@
 // (e.g. the E-10 re-plan) are enqueued by the caller AFTER this returns (ApiJobs_enqueue_ takes the lock itself; locks are not reentrant).
 // REPLAY SAFETY: ids of created rows derive from the Proposal_ID (a retry after a crash between "apply" and "status" writes the same keys, appends are upserts), and the
 // Proposal row is written LAST, so an interrupted decide stays pending and can simply be repeated.
-var API_PROP_WINDOW_ROWS = 600;      // Preferences / HorizonTargets / ChangeLog tail windows (small tabs, never a full-sheet read)
+var API_PROP_WINDOW_ROWS = 600;      // Preferences / ChangeLog tail windows (small tabs, never a full-sheet read)
 var API_PROP_CHANGELOG_ROWS = 400;
 // P2-4: the "full tab" reads are caps, not unbounded reads — LearningExperiments grows with every experiment rev and must not scale the decide path.
 var API_PROP_TAB_CAPS = { Exercises: 1000, ExerciseMuscle: 1000, LearningExperiments: 300, RuleParams: 500 };
@@ -18,9 +18,8 @@ function ApiProp_idFactory_(proposalId) {
   return function (prefix) { n++; return prefix + '_' + base + '_' + n; };
 }
 
-/** Row object -> value of a composite key (HorizonTargets: Week_Start|Session_Type|Muscle). */
+/** Row object -> value of the tab's (composite) key. */
 function ApiProp_rowKey_(tab, r) {
-  if (tab === 'HorizonTargets') return [r.Week_Start, r.Session_Type, r.Muscle].join('|');
   if (tab === 'Exercises') return String(r.Exercise_ID); // D149
   if (tab === 'ExerciseAlias') return String(r.Alias_Norm); // D149
   if (tab === 'ExerciseMuscle') return String(r.Exercise_ID) + '|' + String(r.Muscle); // D171: the schema key — without it every row shares the fallback key and an upsert overwrote the previous muscle
@@ -30,14 +29,14 @@ function ApiProp_rowKey_(tab, r) {
   return String(r.Rule_ID !== undefined ? r.Rule_ID : r.Change_ID);
 }
 
-/** Finds rows by key, rewrites changed rows in blocks and appends new rows as one batch per tab. Caller holds the lock. HorizonTargets and Exercises are read as the complete (small, coach-maintained) tab, capped by API_PROP_TAB_CAPS (P2-4). */
+/** Finds rows by key, rewrites changed rows in blocks and appends new rows as one batch per tab. Caller holds the lock. Exercises and the other capped tabs are read up to API_PROP_TAB_CAPS (P2-4). */
 function ApiProp_upsertMany_(ss, writes, windowRows) {
   var byTab = Object.create(null);
   writes.forEach(function (w) { (byTab[w.tab] = byTab[w.tab] || []).push(w.row); });
   var result = { existing: 0, updated: 0, appended: 0 };
   Object.keys(byTab).forEach(function (tab) {
     var sh = Api_sheet_(ss, tab);
-    var t = ApiJobs_readTable_(sh, tab === 'HorizonTargets' ? Math.max(sh.getLastRow(), 1) : (API_PROP_TAB_CAPS[tab] || windowRows)); // FULL-OK: retro horizon deltas must update old rows in place, never re-append (api_proposals_test)
+    var t = ApiJobs_readTable_(sh, API_PROP_TAB_CAPS[tab] || windowRows);
     var pending = Object.create(null), updates = Object.create(null);
     byTab[tab].forEach(function (row) {
       var key = ApiProp_rowKey_(tab, row);
@@ -75,21 +74,13 @@ function ApiProp_upsertMany_(ss, writes, windowRows) {
 function ApiProp_context_(ss, proposalId) {
   var opt = function (name, n) { var sh = ss.getSheetByName(name); return sh ? ApiJobs_readTable_(sh, n).rows : []; };
   var shRp = ss.getSheetByName('RuleParams');
-  var params = shRp ? Api_params_(Api_readTail_(shRp, 500)) : {};
-  var muscles = ApiScreens_muscleGroups_(ss).map(function (g) { return String(g.Muscle); });
-  var caps = {};
-  muscles.forEach(function (m) { var c = params['cap.week.' + m.toLowerCase()]; if (typeof c === 'number') caps[m] = c; });
-  var shHz = ss.getSheetByName('HorizonTargets');
   return {
     preferences: opt('Preferences', API_PROP_WINDOW_ROWS),
     // "Full" tab reads are capped (P2-4): small, coach-maintained tabs stay effectively complete; the cap only stops unbounded growth
-    horizonTargets: shHz ? ApiJobs_readTable_(shHz, Math.max(shHz.getLastRow(), 1)).rows : [], // FULL-OK: retro horizon deltas must update old rows in place, never re-append (api_proposals_test)
     // full-tab semantics for candidates (D149), capped
     exercises: (function () { var sh = ss.getSheetByName('Exercises'); return sh ? ApiJobs_readTable_(sh, API_PROP_TAB_CAPS.Exercises).rows : []; })(),
     aliases: opt('ExerciseAlias', API_PROP_WINDOW_ROWS),
     ruleParams: shRp ? ApiJobs_readTable_(shRp, API_PROP_TAB_CAPS.RuleParams).rows : [], // D184: applyRuleParam finds the active row of any param
-    validMuscles: muscles, caps: caps,
-    params: { session_cap: typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : undefined, week_max: typeof params['corridor.ok.max'] === 'number' ? params['corridor.ok.max'] : undefined },
     newId: ApiProp_idFactory_(proposalId)
   };
 }
