@@ -486,6 +486,56 @@ test('provider gemini: native URL, x-goog-api-key, native payload without LiteLL
   assert.ok(JSON.stringify(r.usageRows).indexOf('gem-secret') < 0);
 });
 
+test('regression (AG-02 fallback 400 "too many states"): Gemini gets the schema without bounds/length limits; the proxy keeps it whole; the answer is still validated against the full schema', () => {
+  const AgentsCore = require('../server/agents_core.js');
+  const BOUNDS = ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minLength', 'maxLength', 'minItems', 'maxItems', 'format', 'pattern', 'multipleOf', 'uniqueItems'];
+  /** @param {any} s @returns {string[]} */
+  const boundsIn = (s) => (s && typeof s === 'object') ? Object.keys(s).reduce((/** @type {string[]} */ acc, k) => acc.concat(BOUNDS.indexOf(k) >= 0 && !Array.isArray(s) ? [k] : [], boundsIn(s[k])), []) : [];
+  const full = { name: 'horizon_plan', schema: AgentsCore.HORIZON_SCHEMA };
+  const before = JSON.stringify(full.schema);
+  const filler = () => [1, 2, 3, 4, 5, 6].map(() => gok('{"text":"a"}')); // answers do not fit the horizon schema; only the first request body matters here
+  const h = gemHarness(filler());
+  h.cfg.routing = h.cfg.routing.slice(0, 1);
+  LlmCore.call(h.deps, h.cfg, Object.assign({}, REQ9, { schema: full }));
+  const sent = h.fetches[0].f.payload.generationConfig.responseJsonSchema;
+  assert.deepStrictEqual(boundsIn(sent), [], 'no state-heavy keywords reach Gemini');
+  assert.deepStrictEqual(sent.required, full.schema.required, 'structure (required) is kept');
+  assert.deepStrictEqual(sent.properties.sessions.items.properties.type.enum, full.schema.properties.sessions.items.properties.type.enum, 'enums are kept');
+  assert.strictEqual(sent.additionalProperties, false);
+  assert.strictEqual(JSON.stringify(full.schema), before, 'the caller schema is not mutated');
+  // proxy route: unchanged strict schema
+  const p = gemHarness([1, 2, 3, 4, 5, 6].map(() => ok('{"text":"a"}')));
+  p.cfg.routing = p.cfg.routing.slice(1);
+  LlmCore.call(p.deps, p.cfg, Object.assign({}, REQ9, { schema: full }));
+  assert.ok(boundsIn(p.fetches[0].f.payload.response_format.json_schema.schema).length > 0, 'proxy keeps bounds');
+  // validation still uses the full schema: a too-long answer from Gemini triggers the repair turn
+  const short = { name: 'answer', schema: { type: 'object', required: ['text'], additionalProperties: false, properties: { text: { type: 'string', maxLength: 3 } } } };
+  const v = gemHarness([gok('{"text":"zu lang"}'), gok('{"text":"ok"}')]);
+  const r = LlmCore.call(v.deps, v.cfg, Object.assign({}, REQ9, { schema: short }));
+  assert.deepStrictEqual([r.result.ok, r.result.repairUsed], [true, true]);
+});
+
+test('regression (AG-02 thinking ate max_tokens): proxy finish_reason "length" is no repair and no retry: next row runs, billed tokens stay booked; a cut free-text answer with text stays usable', () => {
+  const cutBody = (/** @type {any} */ content) => ({ status: 200, headers: {}, body: JSON.stringify({ model: 'claude', choices: [{ finish_reason: 'length', message: { content: content } }], usage: { prompt_tokens: 14695, completion_tokens: 4000 } }) });
+  [null, '{"te'].forEach((c) => {
+    const h = gemHarness([cutBody(c), gok('{"text":"g"}'), gok('{"text":"g"}'), gok('{"text":"g"}')]); // spare answers so the old behaviour fails on the assertion, not on an empty script
+    h.cfg.routing = [Object.assign({}, h.cfg.routing[1], { Order: 1 }), Object.assign({}, h.cfg.routing[0], { Order: 2 })]; // proxy first, Gemini as fallback
+    const r = LlmCore.call(h.deps, h.cfg, REQ9);
+    assert.strictEqual(h.fetches[1].url, GEM_URL + '/models/gemini-3.6-flash:generateContent', 'one proxy attempt (no repair turn, no retry), then the fallback row');
+    assert.strictEqual(h.fetches.length, 2);
+    assert.deepStrictEqual([r.result.ok, r.result.fallbackUsed], [true, true], JSON.stringify(r.result));
+    assert.deepStrictEqual([r.usageRows[0].Status, r.usageRows[0].Tokens_Out], ['error', 4000]);
+  });
+  const only = gemHarness([cutBody(null)]);
+  only.cfg.routing = only.cfg.routing.slice(1);
+  const o = LlmCore.call(only.deps, only.cfg, REQ9);
+  assert.deepStrictEqual([o.result.code, o.result.reason, only.fetches.length], ['REJECTED', 'blocked:length', 1]);
+  const free = gemHarness([cutBody('halber Satz')]);
+  free.cfg.routing = free.cfg.routing.slice(1);
+  const f = LlmCore.call(free.deps, free.cfg, Object.assign({}, REQ9, { schema: undefined }));
+  assert.deepStrictEqual([f.result.ok, f.result.content], [true, 'halber Satz']);
+});
+
 test('provider gemini: tools are not supported on a direct route (no HTTP call), the next row runs', () => {
   const h = gemHarness([ok('{"text":"t"}')]);
   const r = LlmCore.call(h.deps, h.cfg, Object.assign({}, REQ9, { tools: [{ type: 'function', function: { name: 'f' } }] }));

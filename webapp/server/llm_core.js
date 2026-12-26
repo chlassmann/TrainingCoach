@@ -229,7 +229,7 @@ var LlmCore = (function () {
         var a = attempt(route, messages);
         tries++;
         var kind = a.kind;
-        if (kind === 'ok' && !req.schema && !a.content && !(a.toolCalls && a.toolCalls.length)) kind = 'server'; // empty 200 (content filter / length): retry, then fall back
+        if (kind === 'ok' && !req.schema && !a.content && !(a.toolCalls && a.toolCalls.length)) kind = 'server'; // empty 200 (content filter; a cut "length" answer is already rejected in attempt()): retry, then fall back
         if (kind === 'budget') return { result: { ok: false, code: 'BUDGET' }, usageRows: usageRows }; // not retryable, no fallback (ARCH-08); no row
         if (kind === 'ok') {
           var parsed;
@@ -317,11 +317,17 @@ var LlmCore = (function () {
       return { url: String(direct.baseUrl).replace(/\/+$/, '') + '/models/' + encodeURIComponent(String(route.Alias)) + ':generateContent', headers: { 'x-goog-api-key': direct.key }, payload: geminiPayload(route, messages) };
     }
 
-    /** @param {any} body @returns {{content:string, toolCalls:any, model:any, usage:{promptTokens:number, completionTokens:number, cachedTokens:number}, blocked:boolean, finishReason?:string}} */
+    /** OpenAI-compatible answer. blocked = finish_reason "length" with a schema or without text. @param {any} body @returns {{content:string, toolCalls:any, model:any, usage:{promptTokens:number, completionTokens:number, cachedTokens:number}, blocked:boolean, finishReason?:string}} */
     function parseProxy(body) {
-      var msg = (body.choices && body.choices[0] && body.choices[0].message) || {};
+      var ch = (body.choices && body.choices[0]) || {};
+      var msg = ch.message || {};
       var u = body.usage || {};
-      return { content: typeof msg.content === 'string' ? msg.content : '', toolCalls: msg.tool_calls, model: body.model, blocked: false,
+      var text = typeof msg.content === 'string' ? msg.content : '';
+      var fr = ch.finish_reason ? String(ch.finish_reason) : '';
+      // finish_reason "length" = cut at max_tokens (e.g. thinking used the whole budget, content null): the same request on the same model ends the same way,
+      // so no repair turn and no retry - the next row runs. A cut free-text answer with visible text stays usable (already paid), as on Gemini MAX_TOKENS.
+      var cut = fr === 'length' && (!!req.schema || !text);
+      return { content: text, toolCalls: msg.tool_calls, model: body.model, blocked: cut, finishReason: fr,
         usage: { promptTokens: Number(u.prompt_tokens) || 0, completionTokens: Number(u.completion_tokens) || 0, cachedTokens: Number(u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens) || 0 } };
     }
 
@@ -377,7 +383,7 @@ var LlmCore = (function () {
       var gc = {};
       if (isNum(route.Max_Tokens)) gc.maxOutputTokens = Number(route.Max_Tokens);
       if (isNum(route.Temperature)) gc.temperature = Number(route.Temperature);
-      if (req.schema) { gc.responseMimeType = 'application/json'; gc.responseJsonSchema = req.schema.schema; }
+      if (req.schema) { gc.responseMimeType = 'application/json'; gc.responseJsonSchema = geminiSchema(req.schema.schema); } // slim copy; the answer is still validated against the full schema
       if (Object.keys(gc).length) body.generationConfig = gc;
       return body;
     }
@@ -393,6 +399,29 @@ var LlmCore = (function () {
         Job_ID: req.jobId || '', Op_ID: req.opId || ''
       });
     }
+  }
+
+  /** Keywords that blow up Gemini's constrained decoding ("schema produces a constraint that has too many states", 400 on the AG-02 horizon schema). */
+  var GEMINI_DROP = ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minLength', 'maxLength', 'minItems', 'maxItems', 'format', 'pattern', 'multipleOf', 'uniqueItems'];
+  /** Deep copy of a response schema without bounds/length limits/formats, for Gemini only. Structure (type, properties, required, items, enum, additionalProperties, anyOf) stays;
+   * the dropped constraints are still enforced by validate() on the parsed answer (schema_fail -> repair turn). Never mutates the input. @param {any} s @returns {any} */
+  function geminiSchema(s) {
+    if (Array.isArray(s)) return s.map(geminiSchema);
+    if (!s || typeof s !== 'object') return s;
+    /** @type {any} */ var o = {};
+    Object.keys(s).forEach(function (k) {
+      if (GEMINI_DROP.indexOf(k) >= 0) return;
+      o[k] = (k === 'enum' || k === 'const' || k === 'default' || k === 'examples') ? s[k] // values, not schemas
+        : ((k === 'properties' || k === '$defs' || k === 'definitions') && s[k] && typeof s[k] === 'object') ? mapValues(s[k]) : geminiSchema(s[k]);
+    });
+    return o;
+  }
+  /** properties map: keys are field names (a field may be called "format" or "pattern"), only the values are schemas. @param {any} props @returns {any} */
+  function mapValues(props) {
+    /** @type {any} */
+    var o = {};
+    Object.keys(props).forEach(function (k) { o[k] = geminiSchema(props[k]); });
+    return o;
   }
 
   /** @param {any} v @returns {boolean} */
