@@ -172,7 +172,7 @@ var LlmCore = (function () {
 
   /**
    * @typedef {{task:string, messages:any[], tools?:any[], schema?:{name:string, schema:any}, jobId?:string, opId?:string, promptId?:string, promptVersion?:number, sync?:boolean, maxTotalMs?:number, skipPrimary?:boolean}} CallReq
-   * @param {{fetch:Function, now:()=>number, sleep:(ms:number)=>void, random:()=>number, onResponse?:Function}} deps
+   * @param {{fetch:Function, now:()=>number, sleep:(ms:number)=>void, random:()=>number, onResponse?:Function, onSchemaFail?:Function}} deps
    * @param {{baseUrl:string, key:string, providers?:Record<string,{baseUrl:string, key:string}>, usdEur?:number, timeoutDefaultS?:number, routing:any[], budgetEur:number, spendEur:number, warnPct:number, syncTotalMs?:number, jobTotalMs?:number, maxTries?:number}} cfg
    * @param {CallReq} req
    * @returns {{result:any, usageRows:any[], warnings?:string[]}}
@@ -237,6 +237,9 @@ var LlmCore = (function () {
             parsed = parseJson(a.content);
             var errs = parsed === undefined ? ['invalid JSON'] : validate(req.schema.schema, parsed);
             var valid = errs.length === 0;
+            if (!valid && typeof deps.onSchemaFail === 'function') { // debug hook: validator paths only (never values), so it is safe to log
+              try { deps.onSchemaFail({ task: req.task, jobId: req.jobId || '', opId: req.opId || '', promptId: req.promptId || '', alias: String(route.Alias), attempt: tries, fallback: isFb(ri), repair: repairUsed, chars: String(a.content || '').length, errorCount: errs.length, errors: errs.slice(0, 8).map(function (/** @type {string} */ e) { return e.replace(/\.[^.]*: not allowed$/, '.<extra key>: not allowed'); }) /* an unknown key is model-chosen text: mask it */ }); } catch (e) { void e; }
+            }
             if (!valid && !repairUsed) { // one repair on the same model, error message appended (05 3.4)
               repairUsed = true;
               record(a, route, 'schema_fail', false, isFb(ri), true);
