@@ -427,5 +427,23 @@ test('api_decideProposal opId uses the shared idOk: 1-64 chars, no leading "-" (
   assert.notStrictEqual(code('a'), 'VALIDATION', '1 char accepted');
 });
 
+test('api_createExercise / api_assignExercise / api_aliasExercise opId use the shared idOk (one rule per ID): 1-64 chars, no leading "-"', () => {
+  const h = harness([]);
+  const bad = 'opId fehlt oder ist ungültig.';
+  /** @type {Array<[string, string]>} */
+  const calls = [
+    ['api_createExercise', ',"Kabel-Seitheben stehend","Back"'],
+    ['api_assignExercise', ',"EX_plan_side_id","EX_cat"'],
+    ['api_aliasExercise', ',"LifeFitness Pulldown","EX_lat_pulldown"']
+  ];
+  calls.forEach(([fn, rest]) => {
+    const msg = (/** @type {string} */ op) => { const e = /** @type {any} */ (vm.runInContext(fn + '(' + JSON.stringify(op) + rest + ')', h.c)); return e.err ? e.err.msg : ''; };
+    assert.strictEqual(msg('-abcdefgh'), bad, fn + ': leading dash refused');
+    assert.strictEqual(msg('a'.repeat(65)), bad, fn + ': 65 chars refused');
+    assert.notStrictEqual(msg('a'.repeat(64)), bad, fn + ': 64 chars accepted');
+    assert.notStrictEqual(msg('a'), bad, fn + ': 1 char accepted');
+  });
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('api_proposals tests passed');

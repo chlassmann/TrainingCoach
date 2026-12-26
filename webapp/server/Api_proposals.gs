@@ -190,7 +190,7 @@ function api_exerciseOptions() {
  */
 function api_createExercise(opId, name, muscle, aliasFor, muscleRoles, aliasName) {
   return Api_guardCall_(function () {
-    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    if (!ApiCore.idOk(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     var nm = ApiCore.safeText(String(name || '').trim(), 64);
     if (!nm) return { err: { code: 'VALIDATION', msg: 'Name der Übung fehlt.' } };
     var ss = Api_ss_();
@@ -269,7 +269,7 @@ function api_createExercise(opId, name, muscle, aliasFor, muscleRoles, aliasName
  */
 function api_assignExercise(opId, exerciseId, candidateId) {
   return Api_guardCall_(function () {
-    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    if (!ApiCore.idOk(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(String(exerciseId || ''))) return { err: { code: 'VALIDATION', msg: 'Übungs-ID ungültig.' } }; // P21: kein führendes Formelzeichen; plan-seitige IDs dürfen Umlaute tragen (EX_...körper)
     if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(String(candidateId || ''))) return { err: { code: 'VALIDATION', msg: 'Kandidaten-ID ungültig.' } };
     var ss = Api_ss_();
@@ -339,7 +339,7 @@ function ApiProp_aliasRow_(aliases, aliasNorm, candidateId, nowIso) {
  */
 function api_aliasExercise(opId, typedName, candidateId) {
   return Api_guardCall_(function () {
-    if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
+    if (!ApiCore.idOk(String(opId || ''))) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } };
     var tn = ApiProp_typedName_(typedName);
     if (tn.err) return { err: tn.err };
     var norm = String(tn.norm);
