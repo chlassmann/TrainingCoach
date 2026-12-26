@@ -13,7 +13,7 @@
 /**
  * @typedef {{Date:string, Training:string, Gym_ID:string, Time_Budget_Min:any, Session_Type_Override:string, Note:string, range:boolean, from:string, to:string}} Sheet
  * @typedef {Record<string, {Training?:string, Gym_ID?:string, Time_Budget_Min?:any, Session_Type_Override?:string, Note?:string}>} Pend
- * @typedef {{days:any[], baseRev:number, today:string, enabled:boolean, loading:boolean, err:string, msg:string, sheet:Sheet|null, gyms:any[]|null, saving:boolean, offerReplan:boolean, confirmDeload?:boolean, replanOpId:string, pend:Pend, bulk:boolean, sel:Record<string, boolean>}} St
+ * @typedef {{days:any[], baseRev:number, today:string, enabled:boolean, loading:boolean, err:string, msg:string, sheet:Sheet|null, gyms:any[]|null, saving:boolean, offerReplan:boolean, confirmDeload?:boolean, replanning?:boolean, replanOpId:string, pend:Pend, bulk:boolean, sel:Record<string, boolean>}} St
  */
 var TcOutlook = (function () {
   'use strict';
@@ -214,7 +214,8 @@ var TcOutlook = (function () {
       h('span', { style: 'color:var(--mu);' }, 'Deload-Woche jetzt vorschlagen?'),
       h('button', { type: 'button', style: BTN_ON, onclick: function () { startDeload(ctx, rerender); } }, 'Ja, Deload vorschlagen'),
       h('button', { type: 'button', style: BTN, onclick: function () { st.confirmDeload = false; rerender(); } }, 'Abbrechen')
-    ] : [h('button', { type: 'button', style: BTN, onclick: function () { st.confirmDeload = true; rerender(); } }, 'Deload starten')]));
+    ] : [h('button', { type: 'button', style: BTN, 'data-busy': '1', title: 'Berechnet den Plan für den Rest der Woche neu (z. B. nach geänderten Parametern oder einem verpassten Wochen-Trigger). Der Vorschlag erscheint in der Woche.', onclick: function () { startReplan(ctx, rerender); } }, 'Wochenplan neu berechnen'),
+      h('button', { type: 'button', style: BTN, onclick: function () { st.confirmDeload = true; rerender(); } }, 'Deload starten')]));
     if (st.err) kids.push(h('div', { style: 'color:var(--bad);margin:6px 0;' }, st.err));
     if (st.msg) kids.push(h('div', { style: 'color:var(--ok);margin:6px 0;' }, st.msg));
     if (!st.enabled) kids.push(h('div', { style: 'color:var(--bad);margin:6px 0;' }, 'Ausblick ist in den Einstellungen deaktiviert.'));
@@ -429,6 +430,17 @@ var TcOutlook = (function () {
     }).catch(function () { st.err = 'Plan-Anpassung konnte nicht angestoßen werden.'; rerender(); });
   }
 
+  /** Manual week re-plan (works mid-week, after changed parameters/outlook or a failed Friday trigger): a horizon_update job under a FRESH opId (the automatic trigger's weekplan_<week> key would make a rerun a no-op). The proposal appears in the inbox. @param {any} ctx @param {() => void} rerender */
+  function startReplan(ctx, rerender) {
+    if (st.replanning) return;
+    st.replanning = true; st.err = ''; st.msg = 'Wochenplan wird angestoßen …'; rerender();
+    ctx.call('api_enqueueJob', 'horizon_update', { date: st.today }, 'manual_replan_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1e6).toString(36)).then(function (/** @type {any} */ env) {
+      st.replanning = false;
+      if (env && env.err) { st.err = (env.err && env.err.msg) || 'Wochenplan konnte nicht angestoßen werden.'; st.msg = ''; } else { st.err = ''; st.msg = 'Wochenplan neu berechnet — der Vorschlag erscheint in der Woche.'; }
+      rerender();
+    }).catch(function () { st.replanning = false; st.msg = ''; st.err = 'Wochenplan konnte nicht angestoßen werden.'; rerender(); });
+  }
+
   /** P8: manual deload trigger. One job per day (the opId carries the date), the proposal appears in the inbox like the automatic one. @param {any} ctx @param {() => void} rerender */
   function startDeload(ctx, rerender) {
     st.confirmDeload = false;
@@ -439,7 +451,7 @@ var TcOutlook = (function () {
   }
 
   return {
-    renderInto: renderInto, load: load, save: save, transfer: transfer, offerReplan: offerReplan, startDeload: startDeload,
+    renderInto: renderInto, load: load, save: save, transfer: transfer, offerReplan: offerReplan, startDeload: startDeload, startReplan: startReplan,
     __test: { weekOf: weekOf, fmtDay: fmtDay, capOf: capOf, groupByWeek: groupByWeek, expandRange: expandRange, buildSavePayload: buildSavePayload, newOpId: newOpId, effDay: effDay, pendDays: pendDays, _st: st }
   };
 })();
