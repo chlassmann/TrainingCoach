@@ -112,7 +112,8 @@ function wire(o) {
     return { ok: true, msg: '' };
   };
   // call is passed only when an nlEnv stub is given: without it flow must behave as before (no api_getOutlook preload, calls stay planDay-only)
-  flow = TcFlow.init({ doc, $: base.$, lsGet, lsSet, isoToday: base.isoToday, bootstrap: base.bootstrap, runner: () => runnerApi, safety: () => TcSafety, screens: () => null, call: op.nlEnv ? base.call : undefined });
+  const decide = (/** @type {string} */ id, /** @type {string} */ dec, /** @type {number} */ rev) => { calls.push({ fn: 'decide', p: [id, dec, rev] }); return Promise.resolve(typeof op.nlEnv === 'function' ? op.nlEnv('api_decideProposal', [id, dec, rev]) : op.nlEnv); }; // queued decision, same envelope as api_decideProposal
+  flow = TcFlow.init({ doc, $: base.$, lsGet, lsSet, isoToday: base.isoToday, bootstrap: base.bootstrap, runner: () => runnerApi, safety: () => TcSafety, screens: () => null, call: op.nlEnv ? base.call : undefined, decide: op.nlEnv ? decide : undefined });
   /** @type {Record<string,Function>} */ const handlers = {};
   const root = /** @type {any} */ ({ addEventListener: (/** @type {string} */ n, /** @type {Function} */ f) => { handlers[n] = f; }, querySelector: () => null, innerHTML: '' });
   TcRunner.init(Object.assign({}, base, { root, canStart, safetyOwnsReadiness: true, safetyState, checkText: () => ({ blocked: false, lines: [] }) }, flow.hooks.runner));
@@ -422,7 +423,7 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     const c2 = w2.calls.filter((x) => x.fn === 'api_nlInput');
     assert.ok(!('sessionId' in c2[0].p[2]), 'stale session not referenced: ' + JSON.stringify(c2[0].p[2]));
   }]);
-  queue.push(['E-2.2 flow glue: success shows class chip + German diff + Übernehmen/Ändern/Verwerfen; Übernehmen calls api_decideProposal(opId, proposalId, accept, baseRev=1) and closes', async () => {
+  queue.push(['E-2.2 flow glue: success shows class chip + German diff + Übernehmen/Ändern/Verwerfen; Übernehmen queues the decision (proposalId, accept, baseRev=1) and closes', async () => {
     const w = wire({ nlEnv: (/** @type {string} */ fn) => fn === 'api_nlInput' ? NL_OK : { ok: true, data: { status: 'accepted', rev: 2, changes: 1 } } });
     w.flow.start();
     tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Absenden'); await tick();
@@ -430,10 +431,10 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     const chip = findId(s, 'flow-nlchip'); assert.ok(chip && textOf(chip) === 'Regel', 'class chip: ' + (chip && textOf(chip)));
     assert.ok(textOf(s).includes('Neue Regel: Seitheben nur mit Kabel'), 'German diff line');
     tap(s, 'Übernehmen'); await tick();
-    const d = w.calls.filter((x) => x.fn === 'api_decideProposal');
-    assert.strictEqual(d.length, 1, 'one decideProposal call');
-    assert.ok(/^[A-Za-z0-9_.:-]{8,64}$/.test(d[0].p[0]) && d[0].p[0].startsWith('OP_nld-'), 'decide opId shape: ' + d[0].p[0]);
-    assert.deepStrictEqual([d[0].p[1], d[0].p[2], d[0].p[3]], ['PR_NL_op1', 'accept', 1]);
+    const d = w.calls.filter((x) => x.fn === 'decide');
+    assert.strictEqual(d.length, 1, 'one queued decision');
+    assert.strictEqual(w.calls.filter((x) => x.fn === 'api_decideProposal').length, 0, 'never the direct call');
+    assert.deepStrictEqual(d[0].p, ['PR_NL_op1', 'accept', 1]);
     s = nlSheet(w); assert.ok(s.hidden, 'sheet closed after accept');
     tap(w.doc.getElementById('tab-heute'), 'Anweisung');
     assert.strictEqual(findTag(nlSheet(w), 'textarea').value, '', 'draft cleared after accept');
@@ -459,7 +460,7 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     tap(s, 'Verwerfen');
     assert.ok(nlSheet(w).hidden, 'Verwerfen closes the sheet');
     assert.strictEqual(w.calls.filter((x) => x.fn === 'api_nlInput').length, 1);
-    assert.strictEqual(w.calls.filter((x) => x.fn === 'api_decideProposal').length, 0, 'never decide after safety');
+    assert.strictEqual(w.calls.filter((x) => x.fn === 'decide' || x.fn === 'api_decideProposal').length, 0, 'never decide after safety');
   }]);
   queue.push(['E-2.2 flow glue: RULE_CONFLICT shows the conflict text; a clarifying question keeps Ändern/Verwerfen (closable)', async () => {
     const w = wire({ nlEnv: { ok: false, err: { code: 'RULE_CONFLICT', msg: 'Verletzt harte Regel PR_003' } } });
@@ -480,7 +481,7 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     tap(nlSheet(w), 'Übernehmen'); await tick();
     let s = nlSheet(w);
     assert.ok(textOf(s).includes('Wird mit dem nächsten Plan-Refresh übernommen'), 'note missing: ' + textOf(s));
-    assert.strictEqual(w.calls.filter((x) => x.fn === 'api_decideProposal').length, 0, 'no decideProposal without a proposalId');
+    assert.strictEqual(w.calls.filter((x) => x.fn === 'decide' || x.fn === 'api_decideProposal').length, 0, 'no decideProposal without a proposalId');
     assert.ok(!s.hidden, 'sheet stays open');
     tap(s, 'Ändern'); // keeps the text, clears the result, Absenden resends
     s = nlSheet(w);

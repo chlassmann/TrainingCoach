@@ -434,13 +434,12 @@ var TcFlow = (function () {
       var r = nl.res; if (!r) return;
       var L = nlLogic();
       if (!r.proposalId) { uiNl.note = NL_NO_PROPOSAL_NOTE; renderNl(); return; }
-      if (typeof ctx.call !== 'function') return;
-      var dopId = L.nlOpId(nlOpBase(), ++uiNl.seq, Math.random).replace(/^OP_nl-/, 'OP_nld-'); // decideProposal needs its own idempotency key
+      if (typeof ctx.decide !== 'function') return;
       var opId0 = nl.opId;
       uiNl.nl = Object.assign({}, nl, { busy: true, err: '' });
       uiNl.note = '';
       renderNl();
-      Promise.resolve(ctx.call('api_decideProposal', dopId, r.proposalId, 'accept', r.baseRev != null ? r.baseRev : 1)).then(function (/** @type {any} */ env) {
+      Promise.resolve(ctx.decide(r.proposalId, 'accept', r.baseRev != null ? r.baseRev : 1)).then(function (/** @type {any} */ env) {
         if (env && env.ok) { uiNl.open = false; uiNl.nl = null; uiNl.draft = ''; uiNl.note = ''; renderNl(); return; }
         uiNl.nl = { busy: false, opId: opId0, res: r, err: (env && env.err && env.err.msg) || L.NL_UNAVAILABLE, safety: '' };
         renderNl();

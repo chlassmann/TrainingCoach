@@ -8,7 +8,7 @@
  */
 /**
  * @typedef {{opId:string, type:string, payload:any, createdAt:string}} Op
- * @typedef {{op:Op, err:{code?:string, msg?:string}|null, at:string}} RejectedEntry
+ * @typedef {{op:Op, err:{code?:string, msg?:string}|null, at:string, handled?:boolean}} RejectedEntry
  * @typedef {{status:'idle'|'ok'|'retry'|'client_stale', sent:number, remaining:number, delayMs?:number, err?:{code:string, msg:string}}} FlushResult
  * @typedef {{getItem:(k:string)=>string|null, setItem:(k:string,v:string)=>void, removeItem:(k:string)=>void}} StorageLike
  * @typedef {(ops:Op[])=>Promise<any>} Transport
@@ -130,6 +130,19 @@ var TcQueue = (function () {
     var storedRej = load(REJECTED_KEY, null);
     if (storedRej && Array.isArray(storedRej.items)) rejectedList = storedRej.items;
 
+    /** Per-op outcome waiters (in memory only): opId -> resolve. @type {Object<string, (o:any)=>void>} */
+    var watchers = {};
+    /**
+     * Resolves ONCE with the server's final answer for this op: {status:'acked'|'duplicate', result} or {status:'rejected', err}.
+     * Never resolves while the op stays queued (offline / failed): callers decide how long to wait (see TcQueue consumers).
+     * @param {string} opId @returns {Promise<{status:string, result?:any, err?:any}>}
+     */
+    function watch(opId) { return new Promise(function (resolve) { watchers[opId] = resolve; }); }
+    /** Stop waiting for an op (the caller gave up): a later rejection then counts as unhandled and raises the banner. @param {string} opId */
+    function unwatch(opId) { delete watchers[opId]; }
+    /** @param {string} opId @param {any} outcome */
+    function settleWatch(opId, outcome) { var w = watchers[opId]; if (w) { delete watchers[opId]; w(outcome); } }
+
     /** @param {string} type @param {any} payload @returns {Op} */
     function enqueue(type, payload) {
       /** @type {Op} */
@@ -218,14 +231,15 @@ var TcQueue = (function () {
         batch.forEach(function (op) {
           var r = byId[op.opId];
           var st = r && r.status;
-          if (st === 'acked' || st === 'duplicate') { done[op.opId] = 1; }
+          if (st === 'acked' || st === 'duplicate') { done[op.opId] = 1; settleWatch(op.opId, { status: st, result: r }); }
           else if (st === 'rejected') {
             done[op.opId] = 1;
             /** @type {RejectedEntry} */
-            var entry = { op: op, err: r.err || null, at: new Date(clock()).toISOString() };
+            var entry = { op: op, err: r.err || null, at: new Date(clock()).toISOString(), handled: !!watchers[op.opId] }; // handled: a caller waits for this op and shows the error itself
             rejectedList.push(entry);
             rejectedNow = true;
             if (o.onRejected) o.onRejected(entry);
+            settleWatch(op.opId, { status: 'rejected', err: r.err || null });
           } else anyKept = true; // failed, unknown status or no result: stays queued
         });
         if (rejectedNow) { while (rejectedList.length > MAX_REJECTED) rejectedList.shift(); persistRejected(); }
@@ -324,6 +338,8 @@ var TcQueue = (function () {
 
     return {
       enqueue: enqueue,
+      watch: watch,
+      unwatch: unwatch,
       replay: replay,
       flush: flush,
       startAutoFlush: startAutoFlush,
@@ -338,7 +354,30 @@ var TcQueue = (function () {
     };
   }
 
-  return { create: create, uuidV4: uuidV4, QUEUE_KEY: QUEUE_KEY, REJECTED_KEY: REJECTED_KEY, BATCH_WINDOW_MS: BATCH_WINDOW_MS, MAX_BATCH_WAIT_MS: MAX_BATCH_WAIT_MS };
+  /**
+   * proposal_decide through the queue (P7 C2): the opId is minted once, so a retry of the same tap is answered `duplicate` by OpsDedup instead of deciding twice.
+   * Resolves with the same envelope shape api_decideProposal returned ({ok,data:{status,rev}} | {ok:false,err}); if the op is still queued after the flush
+   * (offline / server busy) it resolves {ok:false, queued:true, err.code 'QUEUED'} and the queue delivers it later.
+   * @param {any} q queue from create() @param {(immediate?:boolean)=>any} kick @param {string} proposalId @param {string} decision @param {number} baseRev
+   * @returns {Promise<any>}
+   */
+  function decide(q, kick, proposalId, decision, baseRev) {
+    // a decision for this proposal that is still queued (offline / busy) stands: a second tap never mints a second op (the first one would win, the second only produce CONFLICT)
+    var op = q.peek().filter(function (/** @type {Op} */ x) { return x.type === 'proposal_decide' && x.payload && x.payload.proposalId === proposalId; })[0]
+      || q.enqueue('proposal_decide', { proposalId: proposalId, decision: decision, baseRev: baseRev });
+    var answer = q.watch(op.opId);
+    var stillQueued = Promise.resolve().then(function () { return kick(true); }).then(function () { return null; }, function () { return null; }).then(function () {
+      return q.peek().some(function (/** @type {Op} */ x) { return x.opId === op.opId; }) ? { status: 'queued' } : new Promise(function () { /* answered: the watcher wins the race */ });
+    });
+    return Promise.race([answer, stillQueued]).then(function (/** @type {any} */ out) {
+      if (out.status === 'acked' || out.status === 'duplicate') { var r = out.result || {}; var d = r.stored || r; return { ok: true, data: { status: d.status, rev: d.rev, changes: d.changes, duplicate: out.status === 'duplicate' } }; }
+      if (out.status === 'rejected') return { ok: false, err: { code: (out.err && out.err.code) || 'INTERNAL', msg: (out.err && out.err.msg) || 'Entscheidung abgelehnt.' } };
+      q.unwatch(op.opId); // nobody waits any more: a late rejection must reach the user through the global banner
+      return { ok: false, queued: true, err: { code: 'QUEUED', msg: 'Entscheidung vorgemerkt: wird beim nächsten Senden übertragen.' } };
+    });
+  }
+
+  return { create: create, decide: decide, uuidV4: uuidV4, QUEUE_KEY: QUEUE_KEY, REJECTED_KEY: REJECTED_KEY, BATCH_WINDOW_MS: BATCH_WINDOW_MS, MAX_BATCH_WAIT_MS: MAX_BATCH_WAIT_MS };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = TcQueue;

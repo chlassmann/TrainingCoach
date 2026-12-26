@@ -103,7 +103,7 @@ var TcScreens = (function () {
   }
   var KIND_DE = { daily_plan: 'Tagesplan', horizon: 'Horizont', deload: 'Deload', principle_param: 'Prinzip-Parameter', principle_text: 'Prinzip-Text', principle_logic: 'Prinzip-Logik', report: 'Wochenreview', preference: 'Regel-Vorschlag', session_edit: 'Änderung der Einheit', review_finding: 'Hinweis aus dem Review', exercise_alias: 'Übungs-Zuordnung' };
   var DECISION_DE = { accept: 'Übernehmen', defer: 'Später', decline: 'Verwerfen' };
-  var DECIDE_ERR_DE = { STALE_REV: 'Der Vorschlag wurde inzwischen geändert. Liste neu geladen, bitte erneut entscheiden.', APPLY_UNAVAILABLE: 'Dieser Vorschlag kann hier noch nicht übernommen werden. Du kannst ihn verwerfen oder später ansehen.', CONFLICT: 'Der Vorschlag ist schon entschieden.', VALIDATION: 'Der Vorschlag ist ungültig und wurde nicht übernommen.', LOCK_BUSY: 'Gerade beschäftigt, bitte gleich nochmal tippen.' };
+  var DECIDE_ERR_DE = { STALE_REV: 'Der Vorschlag wurde inzwischen geändert. Liste neu geladen, bitte erneut entscheiden.', APPLY_UNAVAILABLE: 'Dieser Vorschlag kann hier noch nicht übernommen werden. Du kannst ihn verwerfen oder später ansehen.', CONFLICT: 'Der Vorschlag ist schon entschieden.', VALIDATION: 'Der Vorschlag ist ungültig und wurde nicht übernommen.', LOCK_BUSY: 'Gerade beschäftigt, bitte gleich nochmal tippen.', QUEUED: 'Entscheidung vorgemerkt: wird beim nächsten Senden übertragen.' };
   /** FN-13: buttons of one inbox item (server item.decide drives it; the order is always accept, defer, decline). @param {any} it @returns {{decision:string,label:string}[]} */
   function decisionButtons(it) {
     var d = it && Array.isArray(it.decide) ? it.decide : [];
@@ -609,8 +609,7 @@ var TcScreens = (function () {
     function decideItem(it, decision, onDone) {
       if (st.decideBusy) return;
       st.decideBusy = it.id; st.decideLast = ''; render();
-      var opId = 'OP_dec-' + decision + '-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); // never embeds the proposal id (server accepts 8-64 chars)
-      ctx.call('api_decideProposal', opId, it.id, decision, it.rev != null ? Number(it.rev) : 0).then(function (/** @type {any} */ env) { /* rev fehlt -> 0 loest serverseitig STALE_REV aus (Liste neu laden) statt VALIDATION */
+      ctx.decide(it.id, decision, it.rev != null ? Number(it.rev) : 0).then(function (/** @type {any} */ env) { /* rev fehlt -> 0 loest serverseitig STALE_REV aus (Liste neu laden) statt VALIDATION */
         st.decideLast = decideMessage(env);
         if (typeof onDone === 'function') { try { onDone(env); } catch { /* dialog hook must never break the decide flow */ } }
         return loadInbox();
