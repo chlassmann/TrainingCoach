@@ -515,6 +515,27 @@ test('regression (AG-02 fallback 400 "too many states"): Gemini gets the schema 
   assert.deepStrictEqual([r.result.ok, r.result.repairUsed], [true, true]);
 });
 
+test('regression (AG-02 thinking ate max_tokens): proxy finish_reason "length" is no repair and no retry: next row runs, billed tokens stay booked; a cut free-text answer with text stays usable', () => {
+  const cutBody = (/** @type {any} */ content) => ({ status: 200, headers: {}, body: JSON.stringify({ model: 'claude', choices: [{ finish_reason: 'length', message: { content: content } }], usage: { prompt_tokens: 14695, completion_tokens: 4000 } }) });
+  [null, '{"te'].forEach((c) => {
+    const h = gemHarness([cutBody(c), gok('{"text":"g"}'), gok('{"text":"g"}'), gok('{"text":"g"}')]); // spare answers so the old behaviour fails on the assertion, not on an empty script
+    h.cfg.routing = [Object.assign({}, h.cfg.routing[1], { Order: 1 }), Object.assign({}, h.cfg.routing[0], { Order: 2 })]; // proxy first, Gemini as fallback
+    const r = LlmCore.call(h.deps, h.cfg, REQ9);
+    assert.strictEqual(h.fetches[1].url, GEM_URL + '/models/gemini-3.6-flash:generateContent', 'one proxy attempt (no repair turn, no retry), then the fallback row');
+    assert.strictEqual(h.fetches.length, 2);
+    assert.deepStrictEqual([r.result.ok, r.result.fallbackUsed], [true, true], JSON.stringify(r.result));
+    assert.deepStrictEqual([r.usageRows[0].Status, r.usageRows[0].Tokens_Out], ['error', 4000]);
+  });
+  const only = gemHarness([cutBody(null)]);
+  only.cfg.routing = only.cfg.routing.slice(1);
+  const o = LlmCore.call(only.deps, only.cfg, REQ9);
+  assert.deepStrictEqual([o.result.code, o.result.reason, only.fetches.length], ['REJECTED', 'blocked:length', 1]);
+  const free = gemHarness([cutBody('halber Satz')]);
+  free.cfg.routing = free.cfg.routing.slice(1);
+  const f = LlmCore.call(free.deps, free.cfg, Object.assign({}, REQ9, { schema: undefined }));
+  assert.deepStrictEqual([f.result.ok, f.result.content], [true, 'halber Satz']);
+});
+
 test('provider gemini: tools are not supported on a direct route (no HTTP call), the next row runs', () => {
   const h = gemHarness([ok('{"text":"t"}')]);
   const r = LlmCore.call(h.deps, h.cfg, Object.assign({}, REQ9, { tools: [{ type: 'function', function: { name: 'f' } }] }));
