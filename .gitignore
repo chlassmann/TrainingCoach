@@ -22,3 +22,6 @@ training-coach.bundle
 
 # ---- Agent / tooling workspaces ----
 .sunfire/
+
+# ---- Handoffs ----
+docs/attachments/*.zip
