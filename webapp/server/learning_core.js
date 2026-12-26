@@ -507,7 +507,11 @@ var LearningCore = (function () {
     return { ok: true };
   }
 
-  return { modeOf: modeOf, cleanRow: cleanRow, revisionOfRows: revisionOfRows, manifestOf: manifestOf, revisionOfManifest: revisionOfManifest, currentBaselineRevision: currentBaselineRevision,
+  /** Op_ID of the learning_review follow-up of a decided proposal: proposalIds reach 128 chars, Op_IDs (plus the OP_ prefix jobs add) must stay <= 64 and pass idOk. Deterministic. @param {string} proposalId @param {number|string} rev @returns {string} */
+  function learningReviewOpId(proposalId, rev) { return 'learning-' + hash().sha256Hex(String(proposalId)).slice(0, 12) + '-' + String(rev); }
+  /** OpsDedup ref of a learning_review job result: 'LEARNING_REVIEW_' + Job_ID, hashed when that would exceed 64 chars (Job_IDs of earlier calls keep their old ref). @param {string} jobId @returns {string} */
+  function learningReviewRef(jobId) { var full = 'LEARNING_REVIEW_' + String(jobId); return full.length <= 64 ? full : 'LEARNING_REVIEW_' + hash().sha256Hex(String(jobId)).slice(0, 32); }
+  return { learningReviewOpId: learningReviewOpId, learningReviewRef: learningReviewRef, modeOf: modeOf, cleanRow: cleanRow, revisionOfRows: revisionOfRows, manifestOf: manifestOf, revisionOfManifest: revisionOfManifest, currentBaselineRevision: currentBaselineRevision,
     revisions: revisions, contextOf: contextOf, cleanContext: cleanContext, snapshotOf: snapshotOf, eligibleSession: eligibleSession, latestSets: latestSets,
     duration: duration, substitutions: substitutions, rpe: rpe, compatibility: compatibility, dedup: dedup, outcomes: outcomes, review: review,
     planSnapshot: planSnapshot, snapshotId: snapshotId, verifySnapshot: verifySnapshot, sourceManifest: sourceManifest, decimalStrings: decimalStrings, canonicalJson: canonicalJson };

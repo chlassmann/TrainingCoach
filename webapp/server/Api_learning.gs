@@ -432,7 +432,7 @@ function ApiLearning_enqueueReview_(ss, opId, params) {
 
 /** Deterministic learning_review executor; no LLM and no nested locks. */
 function ApiLearning_runJob_(ss, job) {
-  var ref = 'LEARNING_REVIEW_' + String(job.Job_ID);
+  var ref = LearningCore.learningReviewRef(job.Job_ID);
   var out = ApiLearning_withContext_(ss, function (context) {
     var existing = ApiPlan_dedupCached_(ss, ref, 'learning_review');
     if (existing) return existing.result || { ok: true, resultRef: ref, duplicate: true, llm: false };
