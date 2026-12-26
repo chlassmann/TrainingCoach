@@ -508,6 +508,10 @@
       "LegsA",
       "Upper",
       "FullBody",
+      "FBPush",
+      "FBPull",
+      "Lower",
+      "Gaps",
       "Other"
      ]
     },
@@ -629,6 +633,10 @@
       "LegsA",
       "Upper",
       "FullBody",
+      "FBPush",
+      "FBPull",
+      "Lower",
+      "Gaps",
       "Other"
      ]
     },
@@ -2456,6 +2464,10 @@
       "LegsA",
       "Upper",
       "FullBody",
+      "FBPush",
+      "FBPull",
+      "Lower",
+      "Gaps",
       "Other"
      ]
     },

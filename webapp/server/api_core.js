@@ -50,7 +50,7 @@ var ApiCore = (function () {
   var OP_TYPES = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'session_start',
     'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'note', 'pref_save', 'proposal_decide', 'outlook_save'];
   var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'outlook_save', 'proposal_decide', 'pref_save', 'note'];
-  var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
+  var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'FBPush', 'FBPull', 'Lower', 'Gaps', 'Other'];
   var ROLES = ['top', 'backoff', 'work', 'warmup'];
   var CAP_ID = 64, CAP_TEXT = 200, CAP_NOTES = 500;
 

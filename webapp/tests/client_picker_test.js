@@ -123,7 +123,7 @@ test('drift guard: client fallback aliases equal the server values; the weekday 
 });
 test('drift guard: every Nachtrag chip value maps (typeKey) to a server session key or "other"', () => {
   const FormCore = require('../server/form_core.js'), PlanCore = require('../server/plan_core.js');
-  const keys = PlanCore.ROTATION.concat(['other']);
+  const keys = PlanCore.UNITS.concat(['other']); // D208: the chips also offer the automatic-split units
   for (const [v] of S.__test.RETRO_TYPES) assert.ok(keys.includes(P.typeKey(v)), v);
   const SPLIT_SHEET = { 5: 'Pull', 6: 'Push', 0: 'LegsA', 2: 'Upper', 3: 'FullBody' }; // Cycle.split_json value
   assert.deepStrictEqual(Object.values(FormCore.formCatalog({ exercises: [], exerciseMuscle: [], gymEquipment: [], gyms: [], templates: [], weekdaySplit: SPLIT_SHEET }).weekdaySplit).sort(), PlanCore.ROTATION.slice().sort());

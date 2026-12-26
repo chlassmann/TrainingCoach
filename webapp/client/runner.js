@@ -16,7 +16,7 @@
  * @typedef {{kind?:'single'|'superset', exerciseId?:string, name?:string, tab?:string, slotId?:string, gymBound?:boolean, newDevice?:boolean,
  *   assisted?:boolean, plateStep?:number, restSec?:number, repRange?:{min:number,max:number}, targetRir?:{min:number,max:number},
  *   region?:'upper'|'lower', topSet?:boolean, backoffRepRange?:{min:number,max:number}, note?:string, cue?:string, unit?:string, sets?:PlanSet[], parts?:PlanPart[], rounds?:PlanRound[]}} PlanExercise
- * @typedef {{sessionType?:string, gymId?:string, blockWeek?:number|string, planItemId?:string, learningSnapshotId?:string, learningVerified?:boolean, learningStale?:boolean, learningReason?:string, learningSnapshotUnverified?:boolean, learningScopeMismatch?:boolean, timeBudgetMin?:number, date?:string, exercises?:PlanExercise[]}} Plan
+ * @typedef {{sessionType?:string, unitType?:string, gymId?:string, blockWeek?:number|string, planItemId?:string, learningSnapshotId?:string, learningVerified?:boolean, learningStale?:boolean, learningReason?:string, learningSnapshotUnverified?:boolean, learningScopeMismatch?:boolean, timeBudgetMin?:number, date?:string, exercises?:PlanExercise[]}} Plan
  *
  * @typedef {{weightRaw:string, reps:number, rir:number|null, opId:string, tgtKg?:string}} Cell
  * @typedef {{no:number, role:string, status:'pending'|'done'|'skipped'|'deleted', unplanned:boolean, solo:boolean, soloPart?:number, editing:boolean, corrected:boolean, cells:Cell[]}} Row
@@ -53,7 +53,7 @@ var TcRunner = (function () {
   var DEFAULT_REST_SEC = 90;
   var DEFAULT_REPS = 10;
   var DEFAULT_PLATE_STEP = 2.5;
-  var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
+  var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'FBPush', 'FBPull', 'Lower', 'Gaps', 'Other'];
   var AssessBuffer = /** @type {any} */ (globalThis).TcAssessBuffer || (typeof require === 'function' ? require('./assess_buffer.js') : null);
 
   /** @param {any} t @returns {string} */
@@ -261,7 +261,8 @@ var TcRunner = (function () {
    */
   function buildState(plan, opts, deps) {
     var p = plan || {};
-    var sessionType = SESSION_TYPES.indexOf(p.sessionType || '') >= 0 ? /** @type {string} */ (p.sessionType) : 'Other';
+    // D208: the plan's unit enum wins (a display label like "Legs A" / "Ganzkörper Push" is no enum value and used to log 'Other')
+    var sessionType = SESSION_TYPES.indexOf(p.unitType || '') >= 0 ? /** @type {string} */ (p.unitType) : SESSION_TYPES.indexOf(p.sessionType || '') >= 0 ? /** @type {string} */ (p.sessionType) : 'Other';
     var sid = newSessionId(deps, opts.date);
     return { v: 1, sessionId: sid, date: opts.date, gymId: opts.gymId, sessionType: sessionType, blockWeek: p.blockWeek == null ? '' : p.blockWeek,
       planItemId: p.planItemId || '', planSnapshotId: p.learningSnapshotId || '', planContent: contentOfPlan(p),

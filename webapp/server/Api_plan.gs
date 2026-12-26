@@ -132,11 +132,29 @@ function ApiPlan_buildInput_(ss, p) {
   // D179: the whole outlook plan of the current week (split days overlaid with OutlookDays, like the horizon_update job),
   // so PlanCore plans the week as a whole; fail-soft, the planner falls back without it
   var weekPlan = null;
+  // D208: optional automatic split (Config plan.split_by_days) and unit muscle groups (Config plan.unit_groups); without them the
+  // split_json/outlook types stay as before. An invalid JSON value is reported (CONFIG_INVALID), never silently ignored.
+  var cfgMap = ApiConfig_read_(ss);
+  var splitByDays = ApiConfig_json_(cfgMap, 'plan.split_by_days');
+  var unitGroups = ApiConfig_json_(cfgMap, 'plan.unit_groups');
+  /** @type {Array<{code:string,msg:string}>} */ var splitWarnings = [];
   try {
     var split = Api_cycleSplit_(ss) || {};
     var days = ReviewCore.horizonDays(weekStart, 7, split);
     if (outRows.length) days = OutlookCore.applyToDays(days, outRows).days;
     weekPlan = days.map(function (d) { return { date: d.date, type: d.type, gymId: d.gymId || '', minutes: d.minutes }; });
+    if (splitByDays) {
+      // fixed days keep their type: an outlook Session_Type_Override, or a session already logged on that date (its real type)
+      var overrideOn = {}, loggedOn = {};
+      outRows.forEach(function (r) { if (r.Date && String(r.Session_Type_Override || '')) overrideOn[r.Date] = true; });
+      weekRows.forEach(function (r) { if (r.Session_Type && !loggedOn[r.Date]) loggedOn[r.Date] = r.Session_Type; });
+      var asg = PlanCore.assignSplit(weekPlan.map(function (d) {
+        if (loggedOn[d.date]) return Object.assign({}, d, { type: loggedOn[d.date], fixed: true });
+        return overrideOn[d.date] ? Object.assign({}, d, { fixed: true }) : d;
+      }), splitByDays);
+      splitWarnings = asg.warnings;
+      weekPlan = asg.days.map(function (d) { return { date: d.date, type: d.type, gymId: d.gymId || '', minutes: d.minutes }; });
+    }
   } catch (e) { weekPlan = null; }
   var weekDay = null;
   (weekPlan || []).forEach(function (d) { if (d.date === p.date) weekDay = d; });
@@ -193,6 +211,7 @@ function ApiPlan_buildInput_(ss, p) {
     gymEquipment: pin.gymEquipment, gyms: pin.gyms, prefs: objs(opt('Preferences', 200)),
     coreGroups: ApiScreens_muscleGroups_(ss).filter(function (g) { return g.Core === true || String(g.Core).toUpperCase() === 'TRUE'; }).map(function (g) { return g.Muscle; }),
     muscleGroups: ApiScreens_muscleGroups_(ss).map(function (g) { return { Muscle: g.Muscle, Name_DE: g.Name_DE }; }), // rest_min_hours: resolve a German Scope_Value to catalogue keys
+    unitGroups: unitGroups, splitWarnings: splitWarnings, // D208
     weekRows: weekRows, recentRows: vi.rows, accepted: Array.isArray(p.accepted) ? p.accepted : [], weekPlan: weekPlan, // recentRows: whole Sets window (rest_min_hours needs yesterday even across the week boundary)
     rules: { estimateMinutes: Rules.estimateMinutes, volumeWeek: Rules.volumeWeek, validatePlan: Rules.validatePlan, weekOf: Rules.weekOf }
   };

@@ -59,7 +59,7 @@ No code in this round (D4). Language English; sheet column names are ASCII `Snak
 ## 3. Tab definitions
 ### TAB-01 Config
 Purpose: tested constants and flags in one place (coach.md "Config"). Kind S, key `Key`. Columns (name: type, req, example): `Key` text, req, `cap_min_sat_sun`; `Value` text, req, `75`; `Type` enum(int|num|text|bool|json), req; `Description` text; `Updated_At` ts, req.
-Seed keys: `SCHEMA_V`, `llm_budget_eur=30`, `llm_warn_pct=80`, `time_estimate_calibration` (json), `safety_keywords` (json: `stems_substring`, `stems_boundary`, `phrases`; the keyword list of the safety gate, FL-04; owned in Config, changes are reviewed together with the monthly evidence review and are never LLM-written), `plan.lower_muscles` (json array: muscle groups labelled region 'lower' in plan rows; missing/invalid = CONFIG_MISSING, no code default) and feature flags. **No rule numbers here**: corridor, caps, time limits, back-off %, hard-set RIR, indirect weight and `bodycheck.stale_days` live only in TAB-28 RuleParams. LLM usage totals are computed on read from TAB-24, never stored in Config.
+Seed keys: `SCHEMA_V`, `llm_budget_eur=30`, `llm_warn_pct=80`, `time_estimate_calibration` (json), `safety_keywords` (json: `stems_substring`, `stems_boundary`, `phrases`; the keyword list of the safety gate, FL-04; owned in Config, changes are reviewed together with the monthly evidence review and are never LLM-written), `plan.lower_muscles` (json array: muscle groups labelled region 'lower' in plan rows; missing/invalid = CONFIG_MISSING, no code default), `plan.split_by_days` (D208, optional json: training-day count -> session sequence; missing = split_json/outlook types unchanged) and `plan.unit_groups` (D208, optional json: unit -> muscle groups or "*"; missing = only the lower/non-lower scope) and feature flags. **No rule numbers here**: corridor, caps, time limits, back-off %, hard-set RIR, indirect weight and `bodycheck.stale_days` live only in TAB-28 RuleParams. LLM usage totals are computed on read from TAB-24, never stored in Config.
 ### TAB-03 Preferences
 Purpose: durable user rules as rows (replaces `preferences.md`); read first by every planning job; validators enforce `hard` rules. Kind S; original wording always kept.
 | Column | Type | Req | Example | Note |
@@ -119,7 +119,7 @@ Purpose: planned slots and exercise lines per horizon; `Plan_Kind=daily` holds t
 | Horizon_ID | id | yes | | |
 | Plan_Kind | enum(horizon\|daily) | yes | `daily` | |
 | Date | date | yes | `2026-11-09` | |
-| Session_Type | enum(Pull\|Push\|LegsA\|Upper\|FullBody\|Other) | yes | `Upper` | the one Session_Type enum for TAB-11/12/13; display labels ("Legs A", "Full Body") are UI text. Short units are `Other`. |
+| Session_Type | enum(Pull\|Push\|LegsA\|Upper\|FullBody\|FBPush\|FBPull\|Lower\|Gaps\|Other) | yes | `Upper` | the one Session_Type enum for TAB-11/12/13; display labels ("Legs A", "Full Body") are UI text. Short units are `Other`. |
 | Pos | int | yes | 3 | order; 0 = slot header row |
 | Exercise_ID | id | line | `EX_lat_pulldown` | empty on header |
 | Superset_Group | text | no | `A` | the member with more sets starts the round |
@@ -136,7 +136,7 @@ Purpose: one actual session; state row written at start and finish.
 |---|---|---|---|---|
 | Session_ID | id | yes | `SES_20261108_a` | |
 | Date / Week_Start | date | yes | `2026-11-08` / `2026-11-06` | |
-| Session_Type | enum(Pull\|Push\|LegsA\|Upper\|FullBody\|Other) | yes | `LegsA` | same enum as TAB-11; legacy free text maps via an alias list, raw text kept in `Session_Type_Raw` |
+| Session_Type | enum(Pull\|Push\|LegsA\|Upper\|FullBody\|FBPush\|FBPull\|Lower\|Gaps\|Other) | yes | `LegsA` | same enum as TAB-11; legacy free text maps via an alias list, raw text kept in `Session_Type_Raw` |
 | Session_Type_Raw | text | no | `Pull (Back, Biceps, Rear Delts)` | legacy import only, verbatim |
 | Plan_Item_ID | id | no | | planned origin |
 | Gym_ID | id | yes (legacy: no) | | empty for legacy rows without Gym (D23) |
@@ -244,7 +244,7 @@ Purpose: per-day outlook for the next ~3 weeks (E-10, D139/D140/D143): gym, trai
 | Training | enum(yes\|no\|auto) | yes | `yes` | `auto` = split default (weekday rule) |
 | Gym_ID | id | no | `GYM_sheraton` | empty = default gym of the weekday |
 | Time_Budget_Min | int | no | `45` | 30..90 (Cap aus RuleParams `time.cap.*`, Fallback 90); über Cap rejected |
-| Session_Type_Override | enum(Pull\|Push\|LegsA\|Upper\|FullBody\|Other) | no | `Pull` | empty = split default |
+| Session_Type_Override | enum(Pull\|Push\|LegsA\|Upper\|FullBody\|FBPush\|FBPull\|Lower\|Gaps\|Other) | no | `Pull` | empty = split default |
 | Note | text | no | `Schulter gereizt` | free text, formula-guarded |
 | Source | enum(user\|proposal) | yes | `user` | |
 | Updated_At | ts | yes | | |

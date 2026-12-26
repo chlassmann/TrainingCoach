@@ -282,6 +282,8 @@ var PlanReviewCore = (function () {
     } catch { return unavailable('ERROR'); }
   }
 
+  /** D208: unit key of a session type ("FB Push A", "FBPush", "fbpush" -> fbpush) via PlanCore. @param {any} t @returns {string} */
+  function unitOf(t) { var P = /** @type {any} */ (globalThis).PlanCore || require('./plan_core.js'); return P.stRot(P.stKey(t)); }
   /**
    * D205: does the day need the LLM review at all? Pure. No deviation (week plan stands, readiness at baseline, safety ok,
    * same gym, same time budget, same session type, deterministic validation passed) means the session just starts.
@@ -302,7 +304,7 @@ var PlanReviewCore = (function () {
     var planned = String(x.plannedGymId || '');
     if (!planned || (x.gymId != null && String(x.gymId) !== '' && String(x.gymId) !== planned)) reasons.push('gym_changed');
     if (x.budgetMin != null && Number(x.budgetMin) > 0 && Number(x.budgetMin) !== Number(x.plannedBudgetMin)) reasons.push('time_changed');
-    if (x.sessionType && String(x.sessionType) !== String(x.plannedType || '')) reasons.push('type_changed');
+    if (x.sessionType && unitOf(x.sessionType) !== unitOf(x.plannedType)) reasons.push('type_changed'); // D208: compare units ("FB Push A" = "FBPush")
     if (x.valid === false) reasons.push('rule_violation');
     var needed = reasons.length > 0;
     return { needed: needed, reasons: reasons, reason_de: needed ? '' : 'Kein KI-Check: Wochenplan steht, Bereitschaft ohne Abweichung' };

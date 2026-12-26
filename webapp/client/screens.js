@@ -354,7 +354,7 @@ var TcScreens = (function () {
   /** @param {string} iso @param {number} n weeks @returns {string} */
   function addWeeks(iso, n) { return addDays(iso, n * 7); }
 
-  var RETRO_TYPES = [['Pull', 'Pull'], ['Push', 'Push'], ['LegsA', 'Legs A'], ['Upper', 'Upper'], ['FullBody', 'Full Body'], ['Other', 'Andere']];
+  var RETRO_TYPES = [['Pull', 'Pull'], ['Push', 'Push'], ['LegsA', 'Legs A'], ['Upper', 'Upper'], ['FullBody', 'Full Body'], ['FBPush', 'Ganzkörper Push'], ['FBPull', 'Ganzkörper Pull'], ['Lower', 'Lower'], ['Gaps', 'Lücken'], ['Other', 'Andere']];
   var GYM_ID_RE = /^[A-Za-z0-9_\-:.]{1,64}$/;
 
   /** "10.11.2026" or "2026-11-10" -> ISO, '' when not a real date. @param {string} v @returns {string} */

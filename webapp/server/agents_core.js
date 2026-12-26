@@ -41,7 +41,7 @@ var AgentsCore = (function () {
   /** Failure codes that never get better by trying again (no job-level retry, no extra cost). */
   var PERMANENT = ['BUDGET', 'GATE_BLOCKED', 'NOT_CONFIGURED', 'NO_ROUTE', 'UNSUPPORTED', 'BUNDLE_STALE', 'REJECTED', 'SCHEMA_FAIL', 'NOT_IMPLEMENTED', 'BAD_INPUT', 'BAD_PRICE', 'DECISION_PENDING', 'PAYLOAD_TOO_LARGE'];
   var WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  var PLAN_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other'];
+  var PLAN_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'FBPush', 'FBPull', 'Lower', 'Gaps', 'Other'];
 
   /** JSON schema (LlmCore.validate subset) of the AG-02 daily answer (04 AG-02 output sketch, scope 'daily'). Loads are never part of the plan. */
   var DAILY_SCHEMA = {

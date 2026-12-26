@@ -33,7 +33,11 @@
  */
 var PlanCore = (function () {
   var ROTATION = ['pull', 'push', 'legsa', 'upper', 'fullbody'];
-  var ALIAS = { lowera: 'legsa', lowerb: 'fullbody' };
+  // D208: units of the automatic split (Config plan.split_by_days). ROTATION stays the blind fallback order without an outlook.
+  var UNITS = ROTATION.concat(['fbpush', 'fbpull', 'lower', 'gaps']);
+  var ALIAS = { lowera: 'legsa', lowerb: 'fullbody', legs: 'legsa' };
+  /** D208: Session_Type enum value (TAB-11/12) of each unit - what the runner logs; display labels ("Legs A") are not enum values. */
+  var UNIT_ENUM = { pull: 'Pull', push: 'Push', legsa: 'LegsA', upper: 'Upper', fullbody: 'FullBody', fbpush: 'FBPush', fbpull: 'FBPull', lower: 'Lower', gaps: 'Gaps' };
   var WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var MAX_ALTERNATIVES = 3;
   var WARNED_PATTERNS = ['vertical_pull', 'horizontal_pull', 'triceps_overhead']; // D115: Movement_Pattern values validatePlan warns about when a week lacks them
@@ -70,7 +74,53 @@ var PlanCore = (function () {
   /** @param {any} s @returns {string} */
   function stKey(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
   /** @param {string} k @returns {string} */
-  function stRot(k) { return Object.prototype.hasOwnProperty.call(ALIAS, k) ? /** @type {Record<string,string>} */ (ALIAS)[k] : k; }
+  function stRot(k) {
+    var a = /** @type {Record<string,string>} */ (ALIAS);
+    if (Object.prototype.hasOwnProperty.call(a, k)) return a[k];
+    if (UNITS.indexOf(k) >= 0) return k;
+    var m = /^([a-z0-9]*[a-z])([abc])$/.exec(k); // D208: a variant letter ("Push B", "Full Body C") belongs to its unit
+    if (m) { var b = Object.prototype.hasOwnProperty.call(a, m[1]) ? a[m[1]] : m[1]; if (UNITS.indexOf(b) >= 0) return b; }
+    return k;
+  }
+  /** D208: variant letter of a session type key ('' for none; "Legs A" is the unit legsa itself, not a variant). @param {string} k stKey @returns {string} */
+  function variantOf(k) {
+    if (Object.prototype.hasOwnProperty.call(ALIAS, k) || UNITS.indexOf(k) >= 0) return '';
+    var m = /^([a-z0-9]*[a-z])([abc])$/.exec(k);
+    return m && stRot(k) !== k ? m[2] : '';
+  }
+  /**
+   * D208: automatic split. `days` = the week's training days in date order ([{date,type,fixed?}]); a fixed day (outlook
+   * Session_Type_Override or an already logged session) keeps its type and consumes the first matching unit of the
+   * sequence; the remaining sequence entries go to the other days in date order (cycled when the list is short).
+   * `splitByDays` = Config plan.split_by_days ({"<n>": [session type, ...]}); no entry for the day count -> days unchanged + warning.
+   * @param {Array<any>} days @param {any} splitByDays @returns {{days:Array<any>, warnings:Array<{code:string,msg:string}>}}
+   */
+  function assignSplit(days, splitByDays) {
+    /** @type {Array<{code:string,msg:string}>} */ var warnings = [];
+    var list = (days || []).slice().sort(function (a, b) { return String(a.date) < String(b.date) ? -1 : 1; });
+    var n = list.length;
+    var seq = splitByDays && typeof splitByDays === 'object' && Array.isArray(splitByDays[String(n)]) ? splitByDays[String(n)].map(String) : null;
+    if (!n) return { days: list, warnings: warnings };
+    if (!seq || !seq.length) {
+      warnings.push({ code: 'split_auto_missing', msg: 'Config plan.split_by_days hat keinen Eintrag für ' + n + ' Trainingstage, Einheiten bleiben wie im Split/Ausblick' });
+      return { days: list, warnings: warnings };
+    }
+    var rest = seq.slice();
+    list.forEach(function (d) {
+      if (!d.fixed) return;
+      var u = stRot(stKey(d.type));
+      for (var i = 0; i < rest.length; i++) if (stRot(stKey(rest[i])) === u) { rest.splice(i, 1); return; }
+      warnings.push({ code: 'split_fixed_extra', msg: d.date + ': ' + d.type + ' ist fest gesetzt, aber nicht Teil des ' + n + '-Tage-Splits; die übrigen Tage bekommen die Folge ab Anfang' });
+    });
+    var k = 0;
+    var out = list.map(function (d) {
+      if (d.fixed) return Object.assign({}, d);
+      var ty = rest.length ? rest[k % rest.length] : seq[k % seq.length];
+      k++;
+      return Object.assign({}, d, { type: ty, auto: true });
+    });
+    return { days: out, warnings: warnings };
+  }
   /**
    * Cycle.split_json ({"Fri":"Pull",...}) -> {Date#getUTCDay: Session_Type as written in the sheet}. The Sheet is the ONLY source of the weekly split - never hard-coded.
    * @param {any} splitJson parsed split_json value @returns {Record<string,string>}
@@ -206,15 +256,29 @@ var PlanCore = (function () {
   }
 
   /**
-   * Catalogue scope of a rotation unit without templates (same rule as planDay's pool skeleton): legsa = lower body
-   * (majority of direct muscles in Config plan.lower_muscles, tie = legs), fullbody or an empty lower list = everything,
-   * every other unit = not lower body. Pull/Push/Upper are not told apart yet.
-   * @param {string} unitKey stRot key @param {any} e catalogue entry @param {string[]} lowerMuscles @returns {boolean}
+   * Catalogue scope of a unit without templates (same rule as planDay's pool skeleton). D208: with Config plan.unit_groups the
+   * unit's muscle groups decide (majority of the direct muscles); without it: legsa/lower = lower body (majority of direct
+   * muscles in Config plan.lower_muscles, tie = legs), fullbody/fbpush/fbpull/gaps or an empty lower list = everything,
+   * every other unit = not lower body (Pull/Push/Upper are then not told apart).
+   * @param {string} unitKey stRot key @param {any} e catalogue entry @param {string[]} lowerMuscles @param {Record<string,any>|null} [unitGroups] @returns {boolean}
    */
-  function unitScopeFits(unitKey, e, lowerMuscles) {
-    if (unitKey === 'fullbody' || !lowerMuscles.length) return true;
+  function unitScopeFits(unitKey, e, lowerMuscles, unitGroups) {
+    var ug = unitGroups && Object.prototype.hasOwnProperty.call(unitGroups, unitKey) ? unitGroups[unitKey] : null;
+    if (ug === '*') return true;
+    if (Array.isArray(ug)) { // D208: Config plan.unit_groups names the muscle groups of the unit (majority of the direct muscles, tie = in)
+      var inN = e.direct.filter(function (/** @type {string} */ m) { return ug.indexOf(m) >= 0; }).length;
+      return inN > 0 && inN * 2 >= e.direct.length;
+    }
+    if (unitKey === 'fullbody' || unitKey === 'fbpush' || unitKey === 'fbpull' || unitKey === 'gaps' || !lowerMuscles.length) return true;
     var lowerN = e.direct.filter(function (/** @type {string} */ m) { return lowerMuscles.indexOf(m) >= 0; }).length;
-    return unitKey === 'legsa' ? lowerN * 2 >= e.direct.length : lowerN * 2 < e.direct.length;
+    return unitKey === 'legsa' || unitKey === 'lower' ? lowerN * 2 >= e.direct.length : lowerN * 2 < e.direct.length;
+  }
+  /** D208: Config plan.unit_groups ({"FB Push": ["Chest", ...], "Full Body": "*"}) keyed by unit key; null without it. @param {any} raw @returns {Record<string, any>|null} */
+  function unitGroupsOf(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    /** @type {Record<string, any>} */ var out = {};
+    Object.keys(raw).forEach(function (k) { var v = raw[k]; if (v === '*' || Array.isArray(v)) out[stRot(stKey(k))] = v === '*' ? '*' : v.map(String); });
+    return Object.keys(out).length ? out : null;
   }
 
   /**
@@ -252,7 +316,7 @@ var PlanCore = (function () {
    *
    * @param {any} input same fields as planDay (date, weekPlan, weekRows, templates, exercises, exerciseMuscle, prefs, coreGroups, rules)
    * @param {Record<string, any>} params
-   * @returns {{ok:boolean, weekStart?:string, days?:Array<{date:string, sessionKey:string, gymId:string, minutes:number, targets:Record<string,number>, limits?:Record<string,number>}>, weekAfter?:Record<string,number>, warnings:Array<{code:string,msg:string}>, err?:string}}
+   * @returns {{ok:boolean, weekStart?:string, days?:Array<{date:string, sessionKey:string, type?:string, gymId:string, minutes:number, targets:Record<string,number>, limits?:Record<string,number>}>, weekAfter?:Record<string,number>, warnings:Array<{code:string,msg:string}>, err?:string}}
    */
   function planWeek(input, params) {
     /** @type {Array<{code:string,msg:string}>} */ var warnings = [];
@@ -276,15 +340,16 @@ var PlanCore = (function () {
     var weekVol = rules.volumeWeek({ rows: weekRows, aliasMap: {}, exerciseMap: exerciseMap, weekStart: weekStart }, vParams);
 
     // planned days of the remaining week (from the reference date on), one entry per date, date order
-    /** @type {Array<{date:string, sessionKey:string, gymId:string, minutes:number, targets:Record<string,number>, limits?:Record<string,number>}>} */ var days = [];
+    /** @type {Array<{date:string, sessionKey:string, type?:string, gymId:string, minutes:number, targets:Record<string,number>, limits?:Record<string,number>}>} */ var days = [];
     (Array.isArray(input.weekPlan) ? input.weekPlan : []).forEach(function (/** @type {any} */ r) {
       var d = isoDay(r.date); var k = stRot(stKey(r.type));
       if (!d || d < date || d > weekEnd || !k) return;
       if (days.some(function (x) { return x.date === d; })) return;
-      days.push({ date: d, sessionKey: k, gymId: String(r.gymId || input.gymId || ''), minutes: Number(r.minutes) || 0, targets: {} });
+      days.push({ date: d, sessionKey: k, type: String(r.type), gymId: String(r.gymId || input.gymId || ''), minutes: Number(r.minutes) || 0, targets: {} });
     });
     days.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
     if (!days.length) return failW('kein Ausblick (weekPlan) für die Restwoche ab ' + date);
+    (Array.isArray(input.splitWarnings) ? input.splitWarnings : []).forEach(function (/** @type {any} */ w) { warnings.push({ code: String(w.code), msg: String(w.msg) }); }); // D208 assignSplit (Api_plan.gs)
 
     // known muscle groups + open week gaps per group (corridor target capped at the group's week cap, minus logged)
     /** @type {Record<string, boolean>} */ var known = {};
@@ -357,15 +422,16 @@ var PlanCore = (function () {
     // distribute the residual gap over the covering days only (a day covers a group when its unit's template pool trains it;
     // a unit WITHOUT any template covers what its catalogue scope trains - regression 26.12.2026: template-free weeks got no targets)
     var lowerW = Array.isArray(input.lowerMuscles) ? input.lowerMuscles.map(String) : [];
+    var unitGroupsW = unitGroupsOf(input.unitGroups);
     /** @type {Record<string, Record<string,number>>} */ var coverCache = {};
     /** @param {string} unitKey stRot key @returns {Record<string,number>} */
     function coverOf(unitKey) {
       if (coverCache[unitKey]) return coverCache[unitKey];
       var c = templateCoverOf(input.templates || [], cat, unitKey);
-      if (!Object.keys(c).length && ROTATION.indexOf(unitKey) >= 0) {
+      if (!Object.keys(c).length && UNITS.indexOf(unitKey) >= 0) {
         Object.keys(cat).forEach(function (id) {
           var e = cat[id];
-          if (!e.mapped || !e.direct.length || !unitScopeFits(unitKey, e, lowerW)) return;
+          if (!e.mapped || !e.direct.length || !unitScopeFits(unitKey, e, lowerW, unitGroupsW)) return;
           e.direct.forEach(function (/** @type {string} */ m) { c[m] = (c[m] || 0) + 1; });
         });
       }
@@ -544,7 +610,7 @@ var PlanCore = (function () {
     /** @type {any} */ var weekPlanRes = null;
     if (weekPlan && weekPlan.length) {
       weekPlanRes = planWeek({ date: date, weekPlan: input.weekPlan, weekRows: input.weekRows, templates: input.templates,
-        exercises: input.exercises, exerciseMuscle: input.exerciseMuscle, prefs: input.prefs, coreGroups: coreGroups, rules: rules, lowerMuscles: lowerMuscles, muscleGroups: input.muscleGroups }, params);
+        exercises: input.exercises, exerciseMuscle: input.exerciseMuscle, prefs: input.prefs, coreGroups: coreGroups, rules: rules, lowerMuscles: lowerMuscles, muscleGroups: input.muscleGroups, unitGroups: input.unitGroups, splitWarnings: input.splitWarnings }, params);
       if (weekPlanRes.ok) weekPlanRes.warnings.forEach(function (/** @type {any} */ w) { warnings.push(w); });
       else weekPlanRes = null; // no usable outlook -> fallback below (template), never a silent fill
     }
@@ -553,7 +619,7 @@ var PlanCore = (function () {
     var sessionKey = stKey(input.sessionType);
     if (!sessionKey) {
       var todayEntry = weekPlanRes ? weekPlanRes.days.filter(function (/** @type {any} */ d) { return d.date === date; })[0] : null;
-      if (todayEntry) sessionKey = todayEntry.sessionKey;
+      if (todayEntry) sessionKey = stKey(todayEntry.type) || todayEntry.sessionKey; // D208: keep the variant letter ("Push B")
       else {
         var next = ROTATION.filter(function (k) { return !loggedTypes.has(k); })[0];
         if (!next) {
@@ -566,11 +632,13 @@ var PlanCore = (function () {
     var tpl = pickTemplate(input.templates || [], sessionKey);
     // P6-1: no template of this unit -> build the skeleton from the exercise pool (anchors + gym-available catalogue) instead of failing
     var poolMode = !tpl;
-    var UNIT_LABEL = { pull: 'Pull', push: 'Push', legsa: 'Legs A', upper: 'Upper', fullbody: 'Full Body' };
+    var UNIT_LABEL = { pull: 'Pull', push: 'Push', legsa: 'Legs A', upper: 'Upper', fullbody: 'Full Body', fbpush: 'Ganzkörper Push', fbpull: 'Ganzkörper Pull', lower: 'Lower', gaps: 'Lücken' };
     var sessionType = String((tpl && tpl.rows[0].Session_Type) || input.sessionType || /** @type {Record<string,string>} */ (UNIT_LABEL)[stRot(sessionKey)] || sessionKey);
-    if (poolMode && ROTATION.indexOf(stRot(sessionKey)) < 0) return fail('Keine Vorlage und kein bekannter Einheitentyp: ' + sessionKey);
+    if (poolMode && UNITS.indexOf(stRot(sessionKey)) < 0) return fail('Keine Vorlage und kein bekannter Einheitentyp: ' + sessionKey);
+    var variant = variantOf(sessionKey); // D208: "Push B" is a second, different session of the unit push
+    var unitGroupsD = unitGroupsOf(input.unitGroups);
     /** P6-1: lower vs non-lower scope of a unit (fullbody / unknown lowerMuscles = no scope). @param {any} e @returns {boolean} */
-    function unitFits(e) { return unitScopeFits(stRot(sessionKey), e, lowerMuscles); } // mixed region (RDL: hamstrings+back) goes to the majority side, tie = legs
+    function unitFits(e) { return unitScopeFits(stRot(sessionKey), e, lowerMuscles, unitGroupsD); } // mixed region (RDL: hamstrings+back) goes to the majority side, tie = legs
 
     // --- internal item list ---
     /** @param {any} r template row @returns {any} */
@@ -589,9 +657,15 @@ var PlanCore = (function () {
     function poolSkeleton() {
       /** @param {any} e @returns {boolean} */
       function poolUsable(e) { return e.mapped && e.direct.length > 0 && unitFits(e) && !restWhyOf(e) && availability(e, gym, gymEq).ok; }
-      var ids = Object.keys(cat).sort();
-      var pick = ids.filter(function (id) { return cat[id].anchor && poolUsable(cat[id]); }).slice(0, 4);
-      coreGroups.forEach(function (/** @type {string} */ g) { // anchors first, then one exercise per core group the anchors do not cover yet
+      // D208: variant B/C orders the pool by a deterministic hash, so a second session of the unit differs from variant A (id order)
+      var ids = Object.keys(cat).sort(function (a, b) { return variant ? (hash(variant + '|' + a) - hash(variant + '|' + b)) || (a < b ? -1 : 1) : (a < b ? -1 : 1); });
+      var gapsDay = stRot(sessionKey) === 'gaps' && earlyDay ? Object.keys(earlyDay.targets).filter(function (g) { return earlyDay.targets[g] > 0; }).sort() : null;
+      if (gapsDay && !gapsDay.length) { // no open gap left: a normal pool session, the week limits trim it (never an empty plan)
+        warnings.push({ code: 'gaps_none', msg: 'Lücken-Tag: keine offene Wochenlücke, normale Einheit innerhalb der Wochen-Obergrenzen' });
+        gapsDay = null;
+      }
+      var pick = gapsDay ? [] : ids.filter(function (id) { return cat[id].anchor && poolUsable(cat[id]); }).slice(0, 4); // a Gaps day trains only the open gaps of the week
+      (gapsDay || coreGroups).forEach(function (/** @type {string} */ g) { // anchors first, then one exercise per core group the anchors do not cover yet
         if (pick.length >= 6) return;
         var covered = pick.some(function (id) { return cat[id].direct.indexOf(g) >= 0; });
         var cand = covered ? null : ids.filter(function (id) { return pick.indexOf(id) < 0 && cat[id].direct.indexOf(g) >= 0 && poolUsable(cat[id]); })[0];
@@ -603,6 +677,7 @@ var PlanCore = (function () {
         return { Pos: i + 1, Exercise_ID: id, Sets: 3, Rep_Min: 8, Rep_Max: 12, Structure: 'straight', Target_RIR: '1-2', Rest_s: 120, Superset_Group: '', Notes: '', Cue: '' };
       });
     }
+    var earlyDay = weekPlanRes ? weekPlanRes.days.filter(function (/** @type {any} */ d) { return d.date === date; })[0] : null;
     var tplRows = tpl ? tpl.rows : poolSkeleton();
     if (!tplRows.length) return fail('Keine verfügbaren Übungen für den Einheitentyp ' + sessionKey + ' (keine Vorlage, Gym-Equipment/Anker liefern keinen Pool)');
     if (poolMode) warnings.push({ code: 'no_template_pool', msg: 'keine Vorlage für ' + sessionKey + ', Plan aus Anker-/Gym-Übungspool erzeugt' });
@@ -782,7 +857,7 @@ var PlanCore = (function () {
       function usable(e) { return !!e && e.mapped && e.direct.length > 0 && availability(e, gym, gymEq).ok; }
 
       // variety: at most ONE non-anchor, non-top-set accessory may be exchanged for an exercise with the same direct muscles; deterministic per week/session/gym
-      var vkey = weekStart + '|' + skKey + '|' + gymId;
+      var vkey = weekStart + '|' + skKey + (variant ? '|' + variant : '') + '|' + gymId;
       var cand = list.filter(function (it) { return !it.e.anchor && it.structure !== 'topset_backoff' && usable(it.e); })
         .sort(function (a, b) { return (hash(vkey + a.exerciseId) - hash(vkey + b.exerciseId)) || (a.pos - b.pos); })[0];
       if (cand && hzUsed) { // a limit-only trim (D207) keeps the template's exercises: variety belongs to target-driven builds
@@ -1183,7 +1258,7 @@ var PlanCore = (function () {
         targetRir: ord[0].rir, region: regionOf(ord[0]), note: ord.map(function (m) { return m.note; }).filter(Boolean).join(' | '), cue: ord.filter(function (m) { return m.cue; }).map(function (m) { return m.e.name + ': ' + m.cue; }).join(' | ') || undefined, // names the part: one cue line under the whole superset
         unavailable: ord.some(function (m) { return m.unavailable; }) || undefined });
     });
-    var plan = { sessionType: sessionType, gymId: input.gymId, date: date, timeBudgetMin: input.timeBudgetMin, exercises: planEx };
+    var plan = { sessionType: sessionType, unitType: /** @type {Record<string,string>} */ (UNIT_ENUM)[stRot(stKey(sessionType))] || /** @type {Record<string,string>} */ (UNIT_ENUM)[stRot(sessionKey)] || 'Other', gymId: input.gymId, date: date, timeBudgetMin: input.timeBudgetMin, exercises: planEx };
 
     // --- validate (volume of the applied plan on top of the logged week) ---
     var vp = rules.validatePlan({ plan: { sessions: [{ date: date, weekday: weekday, exercises: timed(items).map(function (e) { return Object.assign({}, e, { kind: e.kind, supersetGroup: e.supersetGroup }); }) }] },
@@ -1196,7 +1271,7 @@ var PlanCore = (function () {
     return { topIds: topIds, ok: vp.ok, source: source, plan: plan, proposals: proposals, estMin: r2(estMin), baselineEstMin: r2(baselineEstMin), weekAfter: weekAfter, validation: vp, warnings: warnings };
   }
 
-  return { planDay: planDay, planWeek: planWeek, availability: availability, ROTATION: ROTATION, ALIAS: ALIAS, weekdaySplitFromCycle: weekdaySplitFromCycle, catalogue: catalogue, pickTemplate: pickTemplate, templateCoverOf: templateCoverOf, stKey: stKey, stRot: stRot, parseRir: parseRir, coarsePattern: coarsePattern };
+  return { planDay: planDay, planWeek: planWeek, assignSplit: assignSplit, variantOf: variantOf, UNITS: UNITS, UNIT_ENUM: UNIT_ENUM, availability: availability, ROTATION: ROTATION, ALIAS: ALIAS, weekdaySplitFromCycle: weekdaySplitFromCycle, catalogue: catalogue, pickTemplate: pickTemplate, templateCoverOf: templateCoverOf, stKey: stKey, stRot: stRot, parseRir: parseRir, coarsePattern: coarsePattern };
 })();
 
 if (typeof module !== 'undefined') module.exports = PlanCore;

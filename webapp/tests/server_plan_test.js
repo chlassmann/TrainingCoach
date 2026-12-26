@@ -1414,4 +1414,95 @@ test('D207 review: a day inside the rest window of an earlier target day gets no
   assert.strictEqual(d2x.limits.Quads, d2x.targets.Quads || 0, 'rest-blocked day: limit = own target, no spare share');
 });
 
+// ---- D208 automatic split: day count -> session sequence (Config plan.split_by_days), unit muscle groups (Config plan.unit_groups) ----
+// fixtures = the proposed sheet values (docs/webapp/research/2026-12-split-auswahl.md), not code defaults
+const SPLIT = { 1: ['Full Body A'], 2: ['Full Body A', 'Full Body B'], 3: ['Full Body A', 'Full Body B', 'Full Body C'], 4: ['FB Push A', 'FB Pull A', 'FB Push B', 'FB Pull B'],
+  5: ['Push', 'Pull', 'Legs A', 'Upper', 'Lower'], 6: ['Push A', 'Pull A', 'Legs A', 'Push B', 'Pull B', 'Legs B'], 7: ['Push A', 'Pull A', 'Legs A', 'Push B', 'Pull B', 'Legs B', 'Gaps'] };
+const UPPER = ['Chest', 'Back', 'Side Delts', 'Rear Delts', 'Biceps', 'Triceps'];
+const UNIT_GROUPS = { 'Full Body': '*', Gaps: '*', 'FB Push': ['Chest', 'Triceps', 'Side Delts', 'Quads', 'Calves'], 'FB Pull': ['Back', 'Biceps', 'Rear Delts', 'Hamstrings', 'Glutes'],
+  Push: ['Chest', 'Triceps', 'Side Delts'], Pull: ['Back', 'Biceps', 'Rear Delts'], 'Legs A': LOWER_SHEET, Lower: LOWER_SHEET, Upper: UPPER };
+const dayList = (/** @type {string[]} */ dates) => /** @type {any[]} */ (dates.map((date) => ({ date, type: 'Pull', gymId: 'GYM_elz', minutes: 60 })));
+
+test('D208 unit keys: variant letters belong to their unit, Legs A stays the legs unit, historic Lower A/B aliases unchanged', () => {
+  const k = (/** @type {string} */ s) => PlanCore.stRot(PlanCore.stKey(s));
+  assert.deepStrictEqual(['Push B', 'Full Body C', 'FB Pull A', 'Legs A', 'Legs B', 'Lower', 'Lower A', 'Gaps', 'Pull'].map(k), ['push', 'fullbody', 'fbpull', 'legsa', 'legsa', 'lower', 'legsa', 'gaps', 'pull']);
+  assert.deepStrictEqual(['Push B', 'Legs A', 'Full Body', 'FB Push A'].map((s) => PlanCore.variantOf(PlanCore.stKey(s))), ['b', '', '', 'a']);
+});
+test('D208 assignSplit: the day count picks the sequence; 4 days -> FB Push/Pull A/B alternating', () => {
+  const r = PlanCore.assignSplit(dayList(['2026-11-06', '2026-11-08', '2026-11-10', '2026-11-12']), SPLIT);
+  assert.deepStrictEqual(r.days.map((d) => d.type), ['FB Push A', 'FB Pull A', 'FB Push B', 'FB Pull B']);
+  for (const n of [1, 2, 3, 5, 6, 7]) {
+    const dates = Array.from({ length: n }, (_, i) => new Date(Date.UTC(2026, 10, 6 + i)).toISOString().slice(0, 10));
+    assert.deepStrictEqual(PlanCore.assignSplit(dayList(dates), SPLIT).days.map((d) => d.type), SPLIT[/** @type {1} */ (n)], n + ' days');
+  }
+});
+test('D208 assignSplit: an override or logged day keeps its type and consumes its unit; no entry for the count warns and changes nothing', () => {
+  const days = dayList(['2026-11-06', '2026-11-08', '2026-11-10', '2026-11-12']);
+  days[1] = { ...days[1], type: 'FB Push', fixed: true }; // user override on day 2
+  const r = PlanCore.assignSplit(days, SPLIT);
+  assert.deepStrictEqual(r.days.map((d) => d.type), ['FB Pull A', 'FB Push', 'FB Push B', 'FB Pull B']);
+  const none = PlanCore.assignSplit(days, { 4: [] });
+  assert.ok(none.warnings.some((w) => w.code === 'split_auto_missing'));
+  assert.deepStrictEqual(none.days.map((d) => d.type), days.map((d) => d.type));
+});
+test('D208 unit groups: a template-free Pull day gets only Pull groups (no Chest), Push only Push groups', () => {
+  const weekPlan = [{ date: '2026-11-07', type: 'Push', gymId: 'GYM_elz', minutes: 60 }, { date: '2026-11-08', type: 'Pull', gymId: 'GYM_elz', minutes: 60 }];
+  const wp = PlanCore.planWeek(input({ date: '2026-11-07', gymId: 'GYM_elz', templates: [], exercises: anchorExercises, weekPlan, unitGroups: UNIT_GROUPS }), params);
+  assert.ok(wp.ok, String(wp.err));
+  const [push, pull] = /** @type {any[]} */ (wp.days);
+  assert.ok(Object.keys(push.targets).length && Object.keys(push.targets).every((g) => UNIT_GROUPS.Push.includes(g)), 'Push ' + JSON.stringify(push.targets));
+  assert.ok(Object.keys(pull.targets).length && Object.keys(pull.targets).every((g) => UNIT_GROUPS.Pull.includes(g)), 'Pull ' + JSON.stringify(pull.targets));
+  const r = PlanCore.planDay(input({ date: '2026-11-08', gymId: 'GYM_elz', sessionType: 'Pull', templates: [], exercises: anchorExercises, weekPlan, unitGroups: UNIT_GROUPS }), params);
+  assert.ok(r.plan, String(r.err));
+  assert.ok(!flat(r.plan).some((f) => f.exerciseId === 'EX_bench_press' || f.exerciseId === 'EX_cable_fly'), 'no chest work on a Pull day: ' + flat(r.plan).map((f) => f.exerciseId));
+});
+test('D208 4 training days without any template: FB Push/Pull hits every core group on at least two days', () => {
+  const dates = ['2026-11-06', '2026-11-08', '2026-11-10', '2026-11-12'];
+  const weekPlan = PlanCore.assignSplit(dayList(dates), SPLIT).days;
+  const wp = PlanCore.planWeek(input({ date: '2026-11-06', gymId: 'GYM_elz', templates: [], exercises: anchorExercises, weekPlan, unitGroups: UNIT_GROUPS }), params);
+  assert.ok(wp.ok, String(wp.err));
+  for (const g of CORE.filter((x) => x !== 'Calves')) { // calves cap 8 may sit on fewer days
+    const n = (wp.days || []).filter((d) => (d.targets[g] || 0) > 0).length;
+    assert.ok(n >= 2, g + ' on ' + n + ' day(s): ' + JSON.stringify((wp.days || []).map((d) => d.targets)));
+  }
+});
+test('D208 variants: Full Body A and Full Body B of the same week are different sessions (pool)', () => {
+  const weekPlan = [{ date: '2026-11-07', type: 'Full Body A', gymId: 'GYM_elz', minutes: 60 }, { date: '2026-11-10', type: 'Full Body B', gymId: 'GYM_elz', minutes: 60 }];
+  const many = anchorExercises.map((e) => ({ ...e, Is_Anchor: false }));
+  const a = PlanCore.planDay(input({ date: '2026-11-07', gymId: 'GYM_elz', sessionType: undefined, templates: [], exercises: many, weekPlan, unitGroups: UNIT_GROUPS }), params);
+  const b = PlanCore.planDay(input({ date: '2026-11-10', gymId: 'GYM_elz', sessionType: undefined, templates: [], exercises: many, weekPlan, unitGroups: UNIT_GROUPS }), params);
+  assert.ok(a.plan && b.plan, String(a.err || b.err));
+  const ia = flat(a.plan).map((f) => f.exerciseId).sort().join(','), ib = flat(b.plan).map((f) => f.exerciseId).sort().join(',');
+  assert.notStrictEqual(ia, ib, 'A and B identical: ' + ia);
+});
+test('D208 Gaps day: trains only the groups with an open week gap', () => {
+  const weekPlan = [{ date: '2026-11-12', type: 'Gaps', gymId: 'GYM_elz', minutes: 60 }];
+  const logged = { Quads: 12, Hamstrings: 12, Glutes: 12, Calves: 8, 'Side Delts': 12, Back: 6, 'Rear Delts': 12, Biceps: 12 }; // open: Back, Chest, Triceps
+  const r = PlanCore.planDay(input({ date: '2026-11-12', gymId: 'GYM_elz', sessionType: undefined, templates: [], exercises: anchorExercises, weekRows: hzLogged(logged, '2026-11-07'), weekPlan, unitGroups: UNIT_GROUPS }), params);
+  assert.ok(r.plan, String(r.err));
+  const groups = new Set(flat(r.plan).flatMap((f) => direct(f.exerciseId).split('|')));
+  for (const g of groups) assert.ok(['Back', 'Chest', 'Triceps'].includes(g), 'Gaps day trains ' + g + ': ' + [...groups]);
+});
+
+test('D208 review: a Gaps day with NO open gap still builds a plan (never PLAN_FAILED), trimmed by the week limits', () => {
+  const weekPlan = [{ date: '2026-11-12', type: 'Gaps', gymId: 'GYM_elz', minutes: 60 }];
+  const logged = { Quads: 12, Hamstrings: 12, Glutes: 12, Calves: 8, 'Side Delts': 12, Back: 12, 'Rear Delts': 12, Biceps: 12 };
+  const extra = [...hzLogged(logged, '2026-11-07'), ...Array.from({ length: 12 }, (_, i) => ({ Date: '2026-11-07', Exercise_ID: 'EX_cable_fly', Session_Type: 'Upper', Role: 'work', Set_No: i + 1 })), ...Array.from({ length: 12 }, (_, i) => ({ Date: '2026-11-07', Exercise_ID: 'EX_triceps_pushdown', Session_Type: 'Upper', Role: 'work', Set_No: i + 1 }))];
+  const r = PlanCore.planDay(input({ date: '2026-11-12', gymId: 'GYM_elz', sessionType: undefined, templates: [], exercises: anchorExercises, weekRows: extra, weekPlan, unitGroups: UNIT_GROUPS }), params);
+  assert.ok(r.plan, String(r.err));
+  assert.ok(r.warnings.some((/** @type {any} */ w) => w.code === 'gaps_none'), JSON.stringify(r.warnings));
+});
+test('D208 review: the plan carries the Session_Type enum of its unit (plan.unitType) for the runner', () => {
+  const r = PlanCore.planDay(input({ date: '2026-11-07', gymId: 'GYM_elz', sessionType: 'FB Push A', templates: [], exercises: anchorExercises, unitGroups: UNIT_GROUPS }), params);
+  assert.ok(r.plan, String(r.err));
+  assert.strictEqual(r.plan.unitType, 'FBPush');
+  assert.strictEqual(PlanCore.planDay(input({}), params).plan.unitType, 'LegsA'); // template "Lower A" -> legs unit
+});
+test('D208 review: the Gaps test is not vacuous (the Gaps day trains at least one open group)', () => {
+  const weekPlan = [{ date: '2026-11-12', type: 'Gaps', gymId: 'GYM_elz', minutes: 60 }];
+  const logged = { Quads: 12, Hamstrings: 12, Glutes: 12, Calves: 8, 'Side Delts': 12, Back: 6, 'Rear Delts': 12, Biceps: 12 };
+  const r = PlanCore.planDay(input({ date: '2026-11-12', gymId: 'GYM_elz', sessionType: undefined, templates: [], exercises: anchorExercises, weekRows: hzLogged(logged, '2026-11-07'), weekPlan, unitGroups: UNIT_GROUPS }), params);
+  assert.ok(flat(r.plan).some((f) => direct(f.exerciseId).split('|').includes('Back')), 'Back trained: ' + flat(r.plan).map((f) => f.exerciseId));
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

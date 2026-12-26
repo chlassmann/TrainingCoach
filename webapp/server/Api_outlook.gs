@@ -8,7 +8,7 @@
 var API_OUT_WINDOW_ROWS = 800;   // OutlookDays full read window (small tab: ~1 row/day; never a tail-truncated read, older rows are history)
 var API_OUT_CHANGELOG_ROWS = 400;
 var API_OUT_MAX_RANGE_DAYS = 62; // api_getOutlook range limit
-var API_OUT_SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'Other']; // TAB-11/TAB-35 Session_Type enum
+var API_OUT_SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'FBPush', 'FBPull', 'Lower', 'Gaps', 'Other']; // TAB-11/TAB-35 Session_Type enum
 
 /** @param {string[]} header @param {any[]} row @returns {any} */
 function ApiOut_obj_(header, row) {
