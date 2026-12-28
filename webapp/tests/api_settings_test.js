@@ -43,13 +43,13 @@ function fakeSheet(header) {
 /** @param {any[]=} configRows @returns {any} */
 function harness(configRows) {
   /** @type {Record<string, any>} */ const sheets = {};
-  ['Config', 'ChangeLog'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
+  ['Config', 'ChangeLog', 'Sessions'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
   const seed = (/** @type {string} */ tab, /** @type {any[]} */ rows) => rows.forEach((r) => sheets[tab].data.push(headerOf(tab).map((h) => (r[h] === undefined ? '' : r[h]))));
   seed('Config', configRows || []);
   const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null };
   const state = { bumps: 0, locks: 0, busy: false };
   const sandbox = {
-    console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, ApiCore, SettingsCore, SCHEMA_V: 1, BUILD_ID: 'b',
+    console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, ApiCore, SettingsCore, LearningCore: require('../server/learning_core.js'), SCHEMA_V: 1, BUILD_ID: 'b',
     Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'OWNER_EMAIL' ? 'me@x' : null) }) },
     CacheService: { getScriptCache: () => ({ get: () => null, put: () => { state.bumps++; } }) },
@@ -83,6 +83,17 @@ test('api_getSettings returns exactly the nine trigger keys with value+rev (miss
   assert.strictEqual(cfg.loadcheck_llm, null, 'missing key -> null');
   assert.strictEqual(cfg.learning_mode, null, 'missing learning mode -> null');
   assert.ok(!('llm_budget_eur' in cfg), 'non-trigger keys are not exposed');
+});
+
+test('api_getSettings returns the learning progress (x/24) from the Sessions tab; empty tab -> zero counts', () => {
+  const h = harness(CFG);
+  assert.deepStrictEqual(h.getSettings().data.learning, { required: 24, finished: 0, eligible: 0, largestScope: 0, scopes: 0, reasons: {} });
+  const summary = JSON.stringify({ learning: { verified: true, baselineEstimatedMinutes: 60, planStructure: 'A' }, context: { provided: true } });
+  const header = headerOf('Sessions');
+  const row = { Session_ID: 'S1', Date: '2026-03-01', Week_Start: '2026-02-27', Session_Type: 'Pull', Gym_ID: 'G', Time_Budget_Min: '60', Status: 'finished', Session_Min: '66', Summary_Json: summary };
+  h.sheets.Sessions.data.push(header.map((c) => /** @type {any} */ (row)[c] === undefined ? '' : /** @type {any} */ (row)[c]));
+  const learning = h.getSettings().data.learning;
+  assert.deepStrictEqual([learning.finished, learning.eligible, learning.largestScope], [1, 1, 1]);
 });
 
 test('api_saveConfig: existing key updated in place (row count unchanged, Rev+1), ChangeLog row keeps the old row (Before_Json) and carries CHG_<opId>, one lock, version bumped', () => {
@@ -165,17 +176,18 @@ test('P3-2 ApiSet_seedDefaults_: appends ONLY missing default rows, never overwr
   const h = harness([{ Key: 'nl_budget_ms', Value: '30000', Type: 'int', Description: 'x', Updated_At: '', Rev: '2' }]);
   const before = h.rows('Config').length;
   const r1 = h.run('ApiSet_seedDefaults_(Api_ss_())');
-  assert.strictEqual(r1.seeded.length, 15, 'every table row except the existing key (P4-12: + chatlog_retention_days)');
+  assert.strictEqual(r1.seeded.length, 16, 'every table row except the existing key (P4-12: + chatlog_retention_days, D212: + learning_mode)');
   assert.strictEqual(r1.existing.join(','), 'nl_budget_ms', 'the existing key is reported, not touched');
   const kept = h.rows('Config').find((/** @type {any} */ r) => r.Key === 'nl_budget_ms');
   assert.strictEqual(kept.Value, '30000', 'an existing user value is never overwritten');
-  assert.strictEqual(h.rows('Config').length, before + 15, 'appended after the existing rows');
+  assert.strictEqual(h.rows('Config').length, before + 16, 'appended after the existing rows');
   assert.ok(h.state.bumps >= 1, 'dataVersion bumped so clients refetch bootstrap');
   const r2 = h.run('ApiSet_seedDefaults_(Api_ss_())');
   assert.strictEqual(r2.seeded.length, 0, 'second run: nothing to do (idempotent)');
-  assert.strictEqual(h.rows('Config').length, before + 15);
+  assert.strictEqual(h.rows('Config').length, before + 16);
   const seeded = h.rows('Config').find((/** @type {any} */ r) => r.Key === 'ops_retention_days');
   assert.ok(seeded, 'ops_retention_days row exists after seeding'); assert.strictEqual(String(seeded.Value), '60'); assert.strictEqual(Number(seeded.Rev), 0);
+  assert.strictEqual(String(h.rows('Config').find((/** @type {any} */ r) => r.Key === 'learning_mode').Value), 'shadow', 'D212: a missing learning_mode is seeded as shadow, never active');
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

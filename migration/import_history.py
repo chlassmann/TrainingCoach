@@ -52,7 +52,7 @@ CONFIG_SEED = [
     ("safety_keywords", '{"stems_substring":["schmerz","stechend"],"stems_boundary":["brenn","kribbel","taub"],"phrases":["schmerzen in der brust","ziehen im gelenk","ziehender schmerz","stechendes ziehen"]}',
      "json", "Safety-Gate Keywords (JSON; rules/safetyGate.js keywordHit); Ausgangsliste, vom User pruefen/ergaenzen"),
     ("time_estimate_calibration", "{}", "json", "Zeit-Kalibrierung (D70/D189: nur freigeschaltete Learning-Experimente wirken zur Laufzeit)"),
-    ("learning_mode", "off", "text", "Kontinuierliches Lernen: off|shadow|active (D189); Standard off, aktive Overrides nur nach Proposal-Freigabe"),
+    ("learning_mode", "shadow", "text", "Kontinuierliches Lernen: off|shadow|active (D189/D212); Standard shadow (sammelt Daten ohne Planwirkung), aktive Overrides nur nach Proposal-Freigabe"),
 ]
 
 CYCLE_SEED = [
