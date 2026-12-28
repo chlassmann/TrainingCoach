@@ -246,7 +246,7 @@ assert.strictEqual(C.outcomes(Object.assign({}, legacyInput, { tables: Object.as
   assert.strictEqual(C.progress(durationInput().tables.Sessions).largestScope, 24, 'the full fixture reaches the CL-03 threshold');
 }
 
-{ // D215 CL-07 skip_pattern (audit gap #5)
+{ // D215 CL-08 skip_pattern (audit gap #5)
   /** @param {number} i @param {string} status @returns {any} */
   const skipSet = (i, status) => set(100 + i, { Set_ID: 'SK' + i, Session_ID: 'S' + i, Exercise_ID: 'EX_SKIP', Status: status });
   const sessions = [0, 1, 2, 3, 4].map((i) => session(i * 2, 60));

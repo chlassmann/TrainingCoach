@@ -332,7 +332,7 @@ var LearningCore = (function () {
     return { artifacts: artifacts, questions: questions, candidates: candidates };
   }
   /**
-   * Audit 2026-12 gap #5 (CL-07, D215): an exercise skipped in >=3 of its last 5 exposures (>=2 weeks) yields a soft Preferences proposal
+   * Audit 2026-12 gap #5 (CL-08, D215): an exercise skipped in >=3 of its last 5 exposures (>=2 weeks) yields a soft Preferences proposal
    * (Scope exercise, Rule_Type exclude, Rule_Json {skip_pattern:true}); plan_core.planDay drops such exercises from the template.
    * Plain `preference` finding (user-gated accept via applyPreference), no learning experiment. @param {LearningInput} input @returns {{artifacts:any[],proposals:any[]}}
    */
@@ -360,18 +360,18 @@ var LearningCore = (function () {
       var recent = Array.from(perExercise.get(id).values()).sort(function (/** @type {any} */ a, /** @type {any} */ b) { return text(a.session.Date).localeCompare(text(b.session.Date)) || text(a.session.Session_ID).localeCompare(text(b.session.Session_ID)); }).slice(-5);
       var skipped = recent.filter(function (/** @type {any} */ e) { return e.skipped > 0 && e.done === 0; });
       var weeks = new Set(skipped.map(function (/** @type {any} */ e) { return text(e.session.Week_Start).slice(0, 10); }));
-      var artifact = { ruleId: 'CL-07', scopeKey: 'skip|' + id, skipped: skipped.length, weeks: weeks.size, recentExposures: recent.length };
+      var artifact = { ruleId: 'CL-08', scopeKey: 'skip|' + id, skipped: skipped.length, weeks: weeks.size, recentExposures: recent.length };
       if (recent.length < 5 || skipped.length < 3 || weeks.size < 2) { if (skipped.length) artifacts.push(Object.assign(artifact, { status: 'insufficient' })); return; }
       if (blocked.has(id)) { artifacts.push(Object.assign(artifact, { status: 'already_excluded' })); return; }
       var sessionIds = skipped.map(function (/** @type {any} */ e) { return text(e.session.Session_ID); }).sort();
-      var proposalId = 'PR_SK_' + hash().hashCanonical(JSON.stringify({ rule: 'CL-07', exercise: id })).slice(0, 40);
+      var proposalId = 'PR_SK_' + hash().hashCanonical(JSON.stringify({ rule: 'CL-08', exercise: id })).slice(0, 40);
       var prior = existing.get(proposalId), priorStatus = prior ? text(prior.Status) : '';
       if (prior && (priorStatus === 'pending' || priorStatus === 'accepted' || priorStatus === 'declined' || (priorStatus === 'deferred' && Date.parse(now) - Date.parse(text(prior.Decided_At)) < 7 * DAY_MS))) { artifacts.push(Object.assign(artifact, { status: 'suppressed' })); return; }
       var detailDe = 'Übung ' + id + ' wurde in ' + skipped.length + ' der letzten ' + recent.length + ' Einheiten übersprungen. Als weiche Regel aus künftigen Plänen ausblenden? (Rückgängig über Präferenzen.)';
       var rule = { Priority: 'soft', Scope_Type: 'exercise', Scope_Value: id, Rule_Type: 'exclude', Rule_Json: { skip_pattern: true }, Text_DE: ('Übung ' + id + ' häufig übersprungen: ausblenden').slice(0, 300) };
-      var payload = { learning: true, mode: mode, finding: { type: 'learning', severity: 'info', text_de: detailDe, detail: detailDe }, suggested_change: { kind: 'preference', type: 'preference', detail: detailDe, rule: rule }, evidence: { ruleId: 'CL-07', exerciseId: id, skippedSessionIds: sessionIds, recentExposures: recent.length } };
+      var payload = { learning: true, mode: mode, finding: { type: 'learning', severity: 'info', text_de: detailDe, detail: detailDe }, suggested_change: { kind: 'preference', type: 'preference', detail: detailDe, rule: rule }, evidence: { ruleId: 'CL-08', exerciseId: id, skippedSessionIds: sessionIds, recentExposures: recent.length } };
       artifacts.push(Object.assign(artifact, { status: 'candidate', proposalId: proposalId }));
-      proposals.push({ Proposal_ID: proposalId, Kind: 'review_finding', Status: 'pending', Payload_Json: JSON.stringify(payload), Validation_Json: JSON.stringify({ passed: true, deterministic: true, ruleId: 'CL-07' }),
+      proposals.push({ Proposal_ID: proposalId, Kind: 'review_finding', Status: 'pending', Payload_Json: JSON.stringify(payload), Validation_Json: JSON.stringify({ passed: true, deterministic: true, ruleId: 'CL-08' }),
         Summary_DE: detailDe, Job_ID: text(input.jobId), Llm_Usage_ID: '', Created_At: now, Decided_At: '', Applied_Change_ID: '', Rev: 1 });
     });
     return { artifacts: artifacts, proposals: proposals };
@@ -453,17 +453,67 @@ var LearningCore = (function () {
     });
     return out;
   }
+  /**
+   * CL-07 (audit gap #8): deterministic e1RM plateau. Per anchor exercise and gym the weekly best e1RM (live, non-warmup, done sets); when the last
+   * `plateau.weeks` consecutive weeks all stay within `plateau.tol_pct` of the best earlier week, a pending review_finding note (Variation/Deload) is proposed.
+   * No LLM, independent of the weekly review job. The note applies nothing on accept (calibration_note).
+   * @param {LearningInput} input tables Sets/Sessions/Exercises, params, nowIso @returns {any[]} proposal rows (deterministic Proposal_ID; one per exercise@gym)
+   */
+  function plateau(input) {
+    var tables = input.tables || {}, params = /** @type {Record<string, number>} */ (input.params || {});
+    var need = Math.max(2, Math.round(Number(params['plateau.weeks']) || 3)), tol = Number(params['plateau.tol_pct']);
+    if (!isFinite(tol) || tol < 0) tol = 1;
+    var maxRir = Number(params['e1rm.max_reps_rir']); if (!isFinite(maxRir)) maxRir = 6;
+    var g = /** @type {any} */ (globalThis);
+    var e1 = g.Rules && typeof g.Rules.e1rm === 'function' ? g.Rules.e1rm : require('../rules/e1rm.js').e1rm;
+    var anchors = new Set((tables.Exercises || []).filter(function (/** @type {any} */ r) { return bool(r.Is_Anchor); }).map(function (/** @type {any} */ r) { return text(r.Exercise_ID); }));
+    var sessionOf = new Map(); (tables.Sessions || []).forEach(function (/** @type {any} */ r) { if (text(r.Status) === 'finished') sessionOf.set(text(r.Session_ID), r); });
+    /** @type {Record<string, Record<string, number>>} */ var best = {};
+    latestSets(tables.Sets || []).forEach(function (/** @type {any} */ row) {
+      var ex = text(row.Exercise_ID), ses = sessionOf.get(text(row.Session_ID)); // finished sessions only
+      var wk = text(row.Week_Start).slice(0, 10) || (ses ? text(ses.Week_Start).slice(0, 10) : '');
+      if (!ses || !anchors.has(ex) || !wk || text(row.Weight_Kg) === '' || text(row.Reps) === '') return;
+      var rir = text(row.RIR).trim() === '' ? null : number(row.RIR);
+      var e = e1({ weight: number(row.Weight_Kg), reps: number(row.Reps), rir: rir }, Object.assign({ 'e1rm.max_reps_rir': maxRir }, params));
+      if (e == null || !isFinite(e)) return;
+      var key = ex + '\u0001' + text(ses.Gym_ID);
+      var m = best[key] = best[key] || {}; m[wk] = Math.max(m[wk] || 0, e);
+    });
+    /** @type {any[]} */ var out = [];
+    Object.keys(best).sort().forEach(function (key) {
+      var weeks = Object.keys(best[key]).sort();
+      if (weeks.length < need + 1) return;
+      var recent = weeks.slice(-need), earlier = weeks.slice(0, -need);
+      for (var i = 1; i < recent.length; i++) if (Date.parse(recent[i]) - Date.parse(recent[i - 1]) !== 7 * DAY_MS) return; // consecutive weeks only
+      if (Date.parse(recent[0]) - Date.parse(earlier[earlier.length - 1]) !== 7 * DAY_MS) return; // no gap to the baseline week
+      var base = Math.max.apply(null, earlier.map(function (w) { return best[key][w]; }));
+      var peak = Math.max.apply(null, recent.map(function (w) { return best[key][w]; }));
+      if (peak > base * (1 + tol / 100)) return;
+      var parts = key.split('\u0001'), now = text(input.nowIso);
+      var baseWeek = earlier.filter(function (w) { return best[key][w] === base; })[0]; // stable while the plateau lasts: a decided note is not re-proposed weekly
+      var id = 'PR_PL_' + hash().sha256Hex(key + '|' + baseWeek).slice(0, 40);
+      var detail = 'e1RM-Plateau: ' + parts[0] + (parts[1] ? ' (' + parts[1] + ')' : '') + ' seit ' + need + ' Wochen ohne Steigerung (bester früherer Wert ' + Math.round(base * 10) / 10 + ' kg, zuletzt ' + Math.round(peak * 10) / 10 + ' kg). Variation oder Deload erwägen.';
+      out.push({ Proposal_ID: id, Kind: 'review_finding', Status: 'pending', Summary_DE: detail, Job_ID: text(input.jobId), Llm_Usage_ID: '', Created_At: now, Decided_At: '', Applied_Change_ID: '', Rev: 1,
+        Payload_Json: JSON.stringify({ learning: true, finding: { type: 'plateau', severity: 'info', text_de: detail, detail: detail }, suggested_change: { kind: 'calibration_note', type: 'calibration_note', detail: detail },
+          evidence: { ruleId: 'CL-07', exerciseId: parts[0], gymId: parts[1] || '', weeks: recent, baselineE1rm: Math.round(base * 10) / 10, recentBestE1rm: Math.round(peak * 10) / 10 } }),
+        Validation_Json: JSON.stringify({ passed: true, deterministic: true, ruleId: 'CL-07' }) });
+    });
+    return out;
+  }
   /** @param {LearningInput} input @returns {any} */
   function review(input) {
     var mode = modeOf(input.mode);
     if (mode === 'off') return { mode: mode, proposals: [], artifacts: [], questions: [], outcomeSuccessors: [], collisions: [] };
     input.tables = input.tables || {}; input.revisions = input.revisions || revisions(input.tables);
-    var durationResult = duration(input), substitutionResult = substitutions(input); var skipResult = skipPatterns(input);
+    var durationResult = duration(input), substitutionResult = substitutions(input), skipResult = skipPatterns(input);
     var candidates = [durationResult.candidate].concat(substitutionResult.candidates).filter(Boolean);
     candidates = evaluation().prioritizeCandidates(candidates);
     var deduped = dedup(candidates, input.tables.Proposals || [], text(input.nowIso));
+    var known = new Set((input.tables.Proposals || []).map(function (/** @type {any} */ row) { return text(row.Proposal_ID); }));
+    /** @type {any[]} */ var plateaus; try { plateaus = plateau(input); } catch { plateaus = []; } // never let the plateau rule take the whole review down
+    plateaus = plateaus.filter(function (/** @type {any} */ row) { return !known.has(text(row.Proposal_ID)); }); // CL-07: any earlier status (declined/accepted/pending) suppresses a repeat
     var research = (input.tables.Proposals || []).filter(function (/** @type {any} */ row) { return text(row.Kind) === 'principle_logic' && text(row.Status) === 'accepted_needs_release'; }).map(function (/** @type {any} */ row) { return { ruleId: 'CL-06', status: 'accepted_needs_release', proposalId: text(row.Proposal_ID), message: 'Externe Evidenz bleibt freigabepflichtig; kein selbstmodifizierender Code.' }; });
-    return { mode: mode, proposals: deduped.candidates.slice(0, 1).map(function (made) { return made.proposal; }).concat(skipResult.proposals.slice(0, 1)), artifacts: [durationResult.artifact].concat(substitutionResult.artifacts, skipResult.artifacts, research),
+    return { mode: mode, proposals: deduped.candidates.map(function (made) { return made.proposal; }).concat(plateaus).slice(0, 1).concat(skipResult.proposals.slice(0, 1)), artifacts: [durationResult.artifact].concat(substitutionResult.artifacts, skipResult.artifacts, research),
       questions: substitutionResult.questions, outcomeSuccessors: input.skipOutcomes ? [] : outcomes(input), collisions: deduped.collisions };
   }
   /** P1-6: truncateStrings opt-in — a long plan-snapshot text (Cue/Notes from real data) used to throw clhash "string limit". @param {any} payload @returns {string} */
@@ -520,7 +570,7 @@ var LearningCore = (function () {
   function learningReviewRef(jobId) { var full = 'LEARNING_REVIEW_' + String(jobId); return full.length <= 64 ? full : 'LEARNING_REVIEW_' + hash().sha256Hex(String(jobId)).slice(0, 32); }
   return { learningReviewOpId: learningReviewOpId, learningReviewRef: learningReviewRef, modeOf: modeOf, cleanRow: cleanRow, revisionOfRows: revisionOfRows, manifestOf: manifestOf, revisionOfManifest: revisionOfManifest, currentBaselineRevision: currentBaselineRevision,
     revisions: revisions, contextOf: contextOf, cleanContext: cleanContext, snapshotOf: snapshotOf, eligibleSession: eligibleSession, sessionBlocker: sessionBlocker, progress: progress, coarseDurationScope: coarseDurationScope, durationScopeMatches: durationScopeMatches, CL03_MIN_SESSIONS: CL03_MIN_SESSIONS, latestSets: latestSets,
-    duration: duration, skipPatterns: skipPatterns, substitutions: substitutions, compatibility: compatibility, dedup: dedup, outcomes: outcomes, review: review,
+    duration: duration, skipPatterns: skipPatterns, plateau: plateau, substitutions: substitutions, compatibility: compatibility, dedup: dedup, outcomes: outcomes, review: review,
     planSnapshot: planSnapshot, snapshotId: snapshotId, verifySnapshot: verifySnapshot, unverifiedReason: unverifiedReason, sourceManifest: sourceManifest, decimalStrings: decimalStrings, canonicalJson: canonicalJson };
 })();
 

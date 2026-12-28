@@ -720,7 +720,7 @@ var PlanCore = (function () {
         sessionKey = next;
       }
     }
-    /* D215 (CL-07): an accepted skip_pattern preference hides that exercise from the template (soft; pool/catalogue path unchanged) */
+    /* D215 (CL-08): an accepted skip_pattern preference hides that exercise from the template (soft; pool/catalogue path unchanged) */
     var skipHidden = /** @type {Record<string,boolean>} */ ({});
     (input.prefs || []).map(normPref).forEach(function (/** @type {any} */ p) { if (p.Active && p.Scope_Type === 'exercise' && p.Rule_Type === 'exclude' && p.Rule_Json && p.Rule_Json.skip_pattern === true) skipHidden[String(p.Scope_Value)] = true; });
     var tpl = pickTemplate((input.templates || []).filter(function (/** @type {any} */ r) { return !skipHidden[String(r.Exercise_ID)]; }), sessionKey);
