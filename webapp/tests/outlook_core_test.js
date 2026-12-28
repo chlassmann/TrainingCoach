@@ -205,5 +205,19 @@ test('validateDay: duration freely selectable 30..90 regardless of the weekday c
   assert.ok(!OutlookCore.validateDay({ Date: '2026-11-24', Training: 'yes', Time_Budget_Min: 29 }, lowCap).ok);
 });
 
+test('weekdayPatterns (D218): Wednesday planned 4x, trained 1x -> flagged; reliable Monday and a 2x-planned Friday are not; today and older-than-6-weeks ignored', () => {
+  const row = (/** @type {any} */ d, /** @type {string} */ tr = '') => ({ Date: d, Training: tr || 'yes' });
+  const out = [row('2026-11-04'), row('2026-11-11'), row('2026-11-18'), row('2026-10-28'), row('2026-10-07'), // Wed (10-07 is outside 6 weeks)
+    row('2026-11-02'), row('2026-11-09'), row('2026-11-16'), // Mon
+    row('2026-11-06'), row('2026-11-13'), // Fri, only 2 planned
+    row('2026-11-25', 'auto'), row('2026-11-23')]; // auto never counts; today (Mon) not completed
+  const sess = ['2026-11-11', '2026-11-02', '2026-11-09', '2026-11-16', '2026-11-06', '2026-11-13', '2026-11-23'];
+  const p = OutlookCore.weekdayPatterns(out, sess, '2026-11-23');
+  assert.deepStrictEqual(p, [{ dow: 3, planned: 4, missed: 3 }]);
+  assert.deepStrictEqual(OutlookCore.weekdayPatterns(out, sess.concat(['2026-11-04', '2026-11-18', '2026-10-28']), '2026-11-23'), []);
+  assert.deepStrictEqual(OutlookCore.weekdayPatterns([], [], '2026-11-23'), []);
+  assert.deepStrictEqual(OutlookCore.weekdayPatterns([row(5), row('1.2')], [null], '2026-11-23'), []);
+});
+
 if (failed) { console.log('outlook_core_test: ' + failed + ' FAILED'); process.exit(1); }
 console.log('outlook_core_test: all ok');

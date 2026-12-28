@@ -269,8 +269,40 @@ var OutlookCore = (function () {
     return { days: out, dropped: dropped };
   }
 
+  /**
+   * D218 (learning audit gap 6): weekday pattern over the last `weeks` completed weeks (days before todayIso). A weekday is flagged when the user
+   * explicitly planned training on it (outlook Training=yes) at least `minPlanned` times and no session happened on at least `minMissRate` of them.
+   * Hint only: it never changes the plan. @param {any[]} outlookRows OutlookDays rows (any range) @param {any[]} sessionDates Sessions.Date values
+   * @param {string} todayIso @param {{weeks?:number, minPlanned?:number, minMissRate?:number}=} opts
+   * @returns {{dow:number, planned:number, missed:number}[]} worst weekday first (dow 0=Sun..6=Sat)
+   */
+  function weekdayPatterns(outlookRows, sessionDates, todayIso, opts) {
+    var o = opts || {}, weeks = o.weeks || 6, minPlanned = o.minPlanned || 3, minMiss = o.minMissRate || 0.5;
+    var end = toMs(todayIso), start = end - weeks * 7 * MS_PER_DAY;
+    /** @type {Record<string, boolean>} */ var trained = Object.create(null);
+    (sessionDates || []).forEach(function (v) { var d = parseIsoDay(v); if (d) trained[d] = true; });
+    /** @type {Record<string, any>} */ var last = Object.create(null);
+    (outlookRows || []).forEach(function (r) { // last row per date wins (same as applyToRows / api_saveOutlook)
+      var d = parseIsoDay(r && r.Date);
+      if (d) last[d] = r;
+    });
+    /** @type {Record<number, {planned:number, missed:number}>} */ var by = {};
+    Object.keys(last).forEach(function (d) {
+      if (String(last[d].Training).toLowerCase() !== 'yes') return;
+      var ms = toMs(d);
+      if (ms < start || ms >= end) return;
+      var dow = new Date(ms).getUTCDay();
+      var b = by[dow] = by[dow] || { planned: 0, missed: 0 };
+      b.planned++;
+      if (!trained[d]) b.missed++;
+    });
+    return Object.keys(by).map(function (k) { return { dow: Number(k), planned: by[Number(k)].planned, missed: by[Number(k)].missed }; })
+      .filter(function (x) { return x.planned >= minPlanned && x.missed / x.planned >= minMiss; })
+      .sort(function (a, b) { return b.missed / b.planned - a.missed / a.planned || a.dow - b.dow; });
+  }
+
   return {
-    weekOf: weekOf, parseIsoDay: parseIsoDay, capFor: capFor, revOf: revOf,
+    weekOf: weekOf, parseIsoDay: parseIsoDay, weekdayPatterns: weekdayPatterns, capFor: capFor, revOf: revOf,
     validateDay: validateDay, validateBatch: validateBatch, capacityDiff: capacityDiff,
     rangeSet: rangeSet, applyToRows: applyToRows, resolveDefaults: resolveDefaults, applyToDays: applyToDays,
     MIN_MINUTES: MIN_MINUTES, MAX_NOTE: MAX_NOTE, TRAINING_VALUES: TRAINING_VALUES
