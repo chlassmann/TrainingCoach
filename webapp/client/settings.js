@@ -75,10 +75,26 @@ var TcSettings = (function () {
     try { var a = JSON.parse(String(json == null ? '' : json)); return Array.isArray(a) ? a.map(String) : []; } catch { return []; }
   }
 
+  /** Why a finished session does not count for the duration calibration (server LearningCore.sessionBlocker). */
+  var LEARN_REASON_DE = { unverified: 'ohne verifizierten Plan-Snapshot', no_context: 'ohne Kontextangabe', unclean_context: 'mit Krankheit/Reise/Stress/Unterbrechung', incomplete_data: 'mit unvollständigen Daten' };
+  /**
+   * Audit gap #3: one German status line "x/24 verifizierte Sessions" for the learning card (null when the server sent nothing).
+   * @param {any} learning api_getSettings data.learning @param {string} mode off|shadow|active @returns {string|null}
+   */
+  function learningProgressDe(learning, mode) {
+    if (!learning || typeof learning.required !== 'number') return null;
+    var line = 'Verifizierte Sessions für die Dauer-Kalibrierung: ' + (learning.largestScope || 0) + '/' + learning.required + ' (gleicher Scope; ' + (learning.eligible || 0) + ' zählen insgesamt, ' + (learning.finished || 0) + ' beendet).';
+    var reasons = learning.reasons || {};
+    var parts = Object.keys(LEARN_REASON_DE).filter(function (k) { return reasons[k] > 0; }).map(function (k) { return reasons[k] + ' ' + /** @type {any} */ (LEARN_REASON_DE)[k]; });
+    if (parts.length) line += ' Nicht gezählt: ' + parts.join(', ') + '.';
+    if (mode === 'off' || mode === '') line += ' Lernen ist aus: neue Sessions werden nie verifiziert. „Shadow" einschalten, um Daten zu sammeln.';
+    return line;
+  }
+
   return {
     LS_DISPLAY: LS_DISPLAY, THEMES: THEMES, SIZES: SIZES, BUTTONS: BUTTONS, THEME_DE: THEME_DE, SIZE_DE: SIZE_DE, BUTTONS_DE: BUTTONS_DE,
     TRIGGER_UI: TRIGGER_UI, defaults: defaults, valid: valid, loadDisplay: loadDisplay, applyDisplay: applyDisplay, applyStored: applyStored,
-    boolOf: boolOf, boolDe: boolDe, scopesOf: scopesOf
+    boolOf: boolOf, boolDe: boolDe, scopesOf: scopesOf, learningProgressDe: learningProgressDe
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcSettings;

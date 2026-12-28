@@ -93,6 +93,15 @@ const PARAMS = { 'corridor.target.min': 12, 'corridor.target.max': 16, 'corridor
     globalThis.document = realDoc;
   });
 
+  await test('TcSettings.learningProgressDe: x/24 line, reasons, off hint, null without data', () => {
+    assert.strictEqual(TcSettings.learningProgressDe(null, 'shadow'), null);
+    const l = { required: 24, finished: 10, eligible: 7, largestScope: 5, reasons: { unverified: 2, no_context: 1 } };
+    const text = String(TcSettings.learningProgressDe(l, 'shadow'));
+    assert.ok(text.includes('5/24') && text.includes('7 zählen') && text.includes('2 ohne verifizierten Plan-Snapshot') && text.includes('1 ohne Kontextangabe'), text);
+    assert.ok(!/Lernen ist aus/.test(text), 'no off hint in shadow');
+    assert.ok(/Lernen ist aus/.test(String(TcSettings.learningProgressDe(l, 'off'))), 'off mode explains why nothing is verified');
+  });
+
   if (failed) { console.error('client_settings_test: ' + failed + ' failed'); process.exit(1); }
   console.log('client_settings_test: ok');
 })();

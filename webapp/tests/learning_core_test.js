@@ -205,4 +205,22 @@ assert.strictEqual(legacyRows[0].Status, 'inconclusive');
 assert.strictEqual(JSON.parse(legacyRows[0].Outcome_Json).reason, 'rule_retired_d206');
 assert.strictEqual(C.outcomes(Object.assign({}, legacyInput, { tables: Object.assign({}, legacyInput.tables, { LearningExperiments: legacyRows }) })).length, 0, 'a closed legacy experiment is not touched again');
 
+/* Audit gap #3: progress counter + blocker reasons (sessionBlocker must equal eligibleSession(false) for every session) */
+{
+  const ok = session(0, 66);
+  const unverified = session(1, 66, { Summary_Json: JSON.stringify({ learning: { verified: false, baselineEstimatedMinutes: 60, planStructure: 'A' }, context: { provided: true } }) });
+  const noContext = session(2, 66, { Summary_Json: JSON.stringify({ learning: { verified: true, baselineEstimatedMinutes: 60, planStructure: 'A' } }) });
+  const ill = session(3, 66, { Summary_Json: JSON.stringify({ learning: { verified: true, baselineEstimatedMinutes: 60, planStructure: 'A' }, context: { provided: true, illness: true } }) });
+  const running = session(4, 66, { Status: 'running' });
+  const otherScope = session(5, 66, { Gym_ID: 'G2' });
+  const all = [ok, unverified, noContext, ill, running, otherScope];
+  all.forEach((row) => assert.strictEqual(C.sessionBlocker(row) === '', C.eligibleSession(row, false), row.Session_ID));
+  assert.deepStrictEqual([unverified, noContext, ill, running].map((row) => C.sessionBlocker(row)), ['unverified', 'no_context', 'unclean_context', 'not_finished']);
+  const p = C.progress(all, 24);
+  assert.deepStrictEqual([p.required, p.finished, p.eligible, p.largestScope, p.scopes], [24, 5, 2, 1, 2]);
+  assert.deepStrictEqual(p.reasons, { unverified: 1, no_context: 1, unclean_context: 1 });
+  assert.deepStrictEqual(C.progress([], 24).largestScope, 0);
+  assert.strictEqual(C.progress(durationInput().tables.Sessions).largestScope, 24, 'the full fixture reaches the CL-03 threshold');
+}
+
 console.log('learning_core_test: ok');

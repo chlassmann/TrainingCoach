@@ -33,6 +33,16 @@ function ApiSet_upsert_(ss, sh, t, rowObj) {
   return false;
 }
 
+/** Audit gap #3: "x/24 verified sessions" for the learning card. Read-only, same Sessions window as learning itself (API_LEARNING_SESSIONS_ROWS); never fails getSettings (null on any error). @param {any} ss @returns {any} */
+function ApiSet_learningProgress_(ss) {
+  try {
+    var sh = ss.getSheetByName('Sessions');
+    if (!sh) return LearningCore.progress([]);
+    var table = ApiJobs_readTable_(sh, typeof API_LEARNING_SESSIONS_ROWS === 'number' ? API_LEARNING_SESSIONS_ROWS : 200);
+    return LearningCore.progress(table.rows);
+  } catch (e) { Api_log_('WARN', 'settings_learning', 'learning progress unavailable', { error: String(e).slice(0, 120) }); return null; }
+}
+
 /** FN: read-only. The trigger keys of the Einstellungen card with value/rev (missing key -> null). Other Config keys stay private. */
 function api_getSettings() {
   return Api_guardCall_(function () {
@@ -47,7 +57,7 @@ function api_getSettings() {
       if (!(k in out)) return;
       out[k] = { value: String(r[vi]), type: String(r[ti]), rev: SettingsCore.revOf(r[ri]), description: String(r[di]) };
     });
-    return { data: { config: out } };
+    return { data: { config: out, learning: ApiSet_learningProgress_(ss) } };
   }, 'getSettings');
 }
 
@@ -124,6 +134,7 @@ var API_SET_DEFAULT_CONFIG = [
   ['followup_max_polls', '60', 'int', 'Client: max. Abfragen pro Folge-Job, bevor der Client aufgibt, via bootstrap.timings'],
   ['screenshot_poll_ms', '2000', 'int', 'Client: Abfrage-Intervall in ms für Screenshot-Jobs, via bootstrap.timings'],
   ['screenshot_max_polls', '100', 'int', 'Client: max. Abfragen pro Screenshot-Job, via bootstrap.timings'],
+  ['learning_mode', 'shadow', 'text', 'Kontinuierliches Lernen: off|shadow|active (D189/D212); Standard shadow: sammelt verifizierte Sessions ohne Planwirkung, aktive Overrides nur nach Freigabe'],
   ['chatlog_retention_days', '90', 'int', 'ChatLog: Tage bevor NL-Chat-Zeilen geloescht werden (7..365). OPT-IN (P4-12): ohne diese Zeile loescht der Retention-Job ChatLog NICHT'],
 ];
 

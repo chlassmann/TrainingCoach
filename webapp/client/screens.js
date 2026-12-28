@@ -1477,7 +1477,7 @@ var TcScreens = (function () {
       if (!st.einst) st.einst = { display: settingsRef().loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null, researchBusy: false };
       return ctx.call('api_getSettings').then(function (/** @type {any} */ env) {
         if (seq !== st.einstSeq || !st.einst) return;
-        if (env && env.ok && env.data) { st.einst.cfg = env.data.config || {}; st.einst.cfgErr = ''; }
+        if (env && env.ok && env.data) { st.einst.cfg = env.data.config || {}; st.einst.learning = env.data.learning || null; st.einst.cfgErr = ''; }
         else st.einst.cfgErr = (env && env.err && env.err.msg) || 'Einstellungen konnten nicht geladen werden.';
       }, function () { if (seq === st.einstSeq && st.einst) st.einst.cfgErr = 'Keine Verbindung.'; }).then(function () { if (st.tab === 'einst') render(); });
     }
@@ -1823,6 +1823,7 @@ var TcScreens = (function () {
           trig.push(h('div', { style: 'margin:0 0 8px;' }, [h('div', { style: MUTED + 'margin:0 0 4px;' }, t.label),
             h('select', { style: 'min-height:44px;', disabled: !!E.saveBusy[t.key], onchange: function (/** @type {any} */ ev) { var v = ev.target.value; E.draft[t.key] = v; render(); saveConfigKey(t.key, v); } },
               t.values.map(function (/** @type {any} */ o) { return h('option', { value: o.id, selected: curE === o.id ? '' : null }, o.de); }))]));
+          if (t.key === 'learning_mode') { var lp = TS.learningProgressDe(E.learning, String(curE || '')); if (lp) trig.push(note(lp)); }
         } else if (t.kind === 'scopes') {
           var cur = TS.scopesOf(val);
           trig.push(h('div', { style: 'margin:0 0 8px;' }, [h('div', { style: MUTED + 'margin:0 0 4px;' }, t.label)].concat(t.scopes.map(function (/** @type {any} */ s) {
