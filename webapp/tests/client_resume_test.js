@@ -43,7 +43,7 @@ test('a safe call that fails while the page is hidden is retried once on visible
 test('the page was hidden during the call and is visible again at failure: retried right away', async () => {
   const doc = fakeDoc(); const r = TcResume.create({ doc });
   let n = 0;
-  const res = await r.wrap('api_planDay', () => { n++; if (n === 1) { doc.set(true); doc.set(false); return Promise.reject(new Error('x')); } return Promise.resolve('ok'); });
+  const res = await r.wrap('api_planDay', () => { n++; if (n === 1) { doc.set(true); doc.set(false); return Promise.reject(new Error('Keine Verbindung')); } return Promise.resolve('ok'); });
   assert.strictEqual(res, 'ok'); assert.strictEqual(n, 2);
 });
 
@@ -57,14 +57,34 @@ test('a failure with the page visible the whole time is not retried', async () =
 test('a non-idempotent call is never retried, even after backgrounding', async () => {
   const doc = fakeDoc(); const r = TcResume.create({ doc });
   let n = 0;
-  await assert.rejects(r.wrap('api_assignExercise', () => { n++; doc.set(true); doc.set(false); return Promise.reject(new Error('x')); }));
+  await assert.rejects(r.wrap('api_assignExercise', () => { n++; doc.set(true); doc.set(false); return Promise.reject(new Error('Keine Verbindung')); }));
   assert.strictEqual(n, 1);
+});
+
+test('a real server error after backgrounding is not retried (no second AG-03 call / LLM charge)', async () => {
+  const doc = fakeDoc(); const r = TcResume.create({ doc });
+  let n = 0;
+  await assert.rejects(r.wrap('api_planDay', () => { n++; doc.set(true); doc.set(false); return Promise.reject(new Error('AG-03 fehlgeschlagen: Timeout')); }), /AG-03/);
+  assert.strictEqual(n, 1);
+});
+
+test('an error without a message counts as a lost connection and is retried', async () => {
+  const doc = fakeDoc(); const r = TcResume.create({ doc });
+  let n = 0;
+  const res = await r.wrap('api_planDay', () => { n++; if (n === 1) { doc.set(true); doc.set(false); return Promise.reject(new Error('')); } return Promise.resolve('ok'); });
+  assert.strictEqual(res, 'ok'); assert.strictEqual(n, 2);
+});
+
+test('lostConnection: transport texts yes, server answers no', () => {
+  ['', 'Keine Verbindung', 'NetworkError when attempting to fetch resource.', 'Failed to fetch', 'Load failed'].forEach((m) => assert.ok(TcResume.lostConnection(new Error(m)), m));
+  assert.ok(TcResume.lostConnection(undefined));
+  ['AG-03 fehlgeschlagen: Timeout', 'Exceeded maximum execution time'].forEach((m) => assert.ok(!TcResume.lostConnection(new Error(m)), m));
 });
 
 test('only one retry: a second background failure is surfaced', async () => {
   const doc = fakeDoc(); const r = TcResume.create({ doc });
   let n = 0;
-  await assert.rejects(r.wrap('api_getJob', () => { n++; doc.set(true); doc.set(false); return Promise.reject(new Error('again')); }), /again/);
+  await assert.rejects(r.wrap('api_getJob', () => { n++; doc.set(true); doc.set(false); return Promise.reject(new Error('Keine Verbindung')); }), /Keine Verbindung/);
   assert.strictEqual(n, 2);
 });
 
@@ -90,7 +110,7 @@ test('freeze without visibilitychange counts as backgrounding', async () => {
   const doc = { hidden: false, /** @param {string} ev @param {() => void} f */ addEventListener(/** @type {string} */ ev, /** @type {() => void} */ f) { ls[ev] = f; } };
   const r = TcResume.create({ doc });
   let n = 0;
-  const res = await r.wrap('api_getJob', () => { n++; if (n === 1) { ls.freeze(); return Promise.reject(new Error('x')); } return Promise.resolve('ok'); });
+  const res = await r.wrap('api_getJob', () => { n++; if (n === 1) { ls.freeze(); return Promise.reject(new Error('Keine Verbindung')); } return Promise.resolve('ok'); });
   assert.strictEqual(res, 'ok'); assert.strictEqual(n, 2);
 });
 

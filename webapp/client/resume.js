@@ -2,7 +2,7 @@
  * Issue #141 (2): resume after the mobile page was in the background. Locking the screen or switching apps suspends the
  * page; google.script.run then fails ("Keine Verbindung") although the server finished or keeps running the work.
  * A retry-safe call that failed while the page was hidden (or was hidden at any time during the call) is sent once more
- * as soon as the page is visible again; everything else fails as before. Global TcResume; module.exports for Node tests.
+ * as soon as the page is visible again (only if it looks like a lost connection, not a server error); everything else fails as before. Global TcResume; module.exports for Node tests.
  */
 var TcResume = (function () {
   'use strict';
@@ -16,6 +16,16 @@ var TcResume = (function () {
   function retrySafe(fn) {
     var f = String(fn || '');
     return SAFE.indexOf(f) >= 0 || /^api_(get|list)[A-Z]/.test(f);
+  }
+
+  /**
+   * Only a lost connection is worth a retry: the failure handler of Index.html turns "no server message" into
+   * "Keine Verbindung"; browser transport errors (NetworkError, Failed to fetch, Load failed) count too. A real server error (timeout, AG-03 failure) carries its message and must not run (and bill) twice.
+   * @param {any} err @returns {boolean}
+   */
+  function lostConnection(err) {
+    var m = err && err.message != null ? String(err.message) : '';
+    return m === '' || m === 'Keine Verbindung' || /network|failed to fetch|load failed|offline|connection/i.test(m);
   }
 
   /**
@@ -47,6 +57,7 @@ var TcResume = (function () {
       var epoch = hideEpoch;
       var wasHidden = !!doc.hidden;
       return invoke().catch(function (err) {
+        if (!lostConnection(err)) throw err; // a server answer (timeout, AG-03 failure): never run twice
         if (!wasHidden && !doc.hidden && epoch === hideEpoch) throw err; // failed in the foreground: a real error
         return visible().then(function () { return invoke(); }); // one retry; a second failure is surfaced
       });
@@ -54,7 +65,7 @@ var TcResume = (function () {
     return { wrap: wrap };
   }
 
-  return { create: create, retrySafe: retrySafe, SAFE: SAFE };
+  return { create: create, retrySafe: retrySafe, lostConnection: lostConnection, SAFE: SAFE };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = TcResume;
