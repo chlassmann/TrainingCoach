@@ -79,6 +79,17 @@ test('context: outlook includes the next calendar days, no-training days, overri
   assert.strictEqual(c.outlookNextDays[2].minutes, 45);
 });
 
+test('D209 prompt: the frozen week plan is a frozen_week section only when one exists, targets rounded and capped', () => {
+  const none = JSON.stringify(PlanReviewCore.buildMessages(PlanReviewCore.buildContext(raw())));
+  assert.ok(!none.includes('"frozen_week"'), 'no frozen plan, no section');
+  const frozenWeek = { weekStart: '2026-11-06', rev: 2, reason: 'outlook_changed', days: [{ date: '2026-11-08', type: 'LegsA', targets: { Quads: 5.04, Calves: 2 } }] };
+  const c = PlanReviewCore.buildContext({ ...raw(), frozenWeek });
+  assert.deepStrictEqual(c.frozenWeek, { weekStart: '2026-11-06', rev: 2, reason: 'outlook_changed', days: [{ date: '2026-11-08', sessionType: 'LegsA', targets: { Quads: 5, Calves: 2 } }] });
+  const wire = JSON.stringify(PlanReviewCore.buildMessages(c));
+  assert.ok(wire.includes('frozen_week') && wire.includes('eingefrorene Wochenplan'));
+  assert.strictEqual(PlanReviewCore.frozenWeekOf({ frozenWeek: { days: 'x' } }), null);
+});
+
 test('prompt: history, today readiness and outlook are data in the AG-03 request', () => {
   const c = PlanReviewCore.buildContext(raw());
   const messages = PlanReviewCore.buildMessages(c);
@@ -110,7 +121,7 @@ test('review: one schema-checked sync AG-03 call and successful-result dedup', (
   assert.strictEqual(calls[0].task, 'AG-03');
   assert.strictEqual(calls[0].sync, true);
   assert.strictEqual(calls[0].maxTotalMs, 25000, 'issue #141: 6 s was shorter than a real AG-03 answer (10 s)');
-  assert.strictEqual(calls[0].promptVersion, 3);
+  assert.strictEqual(calls[0].promptVersion, PlanReviewCore.PROMPT_VERSION);
   assert.strictEqual(calls[0].schema.name, 'plan_review');
   assert.strictEqual(storedId, PlanReviewCore.opIdFor(c));
   const second = PlanReviewCore.review(c, deps);

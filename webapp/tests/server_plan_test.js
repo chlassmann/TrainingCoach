@@ -1506,4 +1506,25 @@ test('D208 review: the Gaps test is not vacuous (the Gaps day trains at least on
   assert.ok(flat(r.plan).some((f) => direct(f.exerciseId).split('|').includes('Back')), 'Back trained: ' + flat(r.plan).map((f) => f.exerciseId));
 });
 
+// ---- D209: frozen week plan - planDay reuses input.frozenWeek instead of recomputing the week ----
+test('frozen week: planDay uses the stored week plan; a later logged session does not change the targets (a fresh plan would)', () => {
+  const frozen = PlanCore.planWeek(hzIn({}), params);
+  assert.ok(frozen.ok);
+  const more = hzLogged({ ...HZ_LOGGED, 'Side Delts': 12 }); // gap closed: a fresh week plan gives Side Delts no sets, the live caps (corridor max 16) stay out of play
+  const fresh = PlanCore.planDay(hzIn({ weekRows: more }), params);
+  const reused = PlanCore.planDay(hzIn({ weekRows: more, frozenWeek: frozen }), params);
+  const original = PlanCore.planDay(hzIn({}), params);
+  const sets = (/** @type {any} */ r) => JSON.stringify(r.plan.exercises.map((/** @type {any} */ e) => [e.exerciseId, e.sets && e.sets.length]));
+  assert.strictEqual(reused.source, 'weekplan');
+  assert.notStrictEqual(sets(fresh), sets(original), 'fixture: the extra logged volume must change a fresh plan');
+  assert.strictEqual(sets(reused), sets(original), 'frozen targets win over the changed week volume');
+  assert.ok(reused.plan.exercises.some((/** @type {any} */ e) => e.exerciseId === 'EX_lateral_raise_db'), 'Side Delts session part kept from the frozen plan');
+});
+
+test('frozen week: an unusable frozenWeek (ok:false) is ignored, planDay recomputes as before', () => {
+  const r = PlanCore.planDay(hzIn({ frozenWeek: { ok: false } }), params);
+  assert.strictEqual(sets0(r), sets0(PlanCore.planDay(hzIn({}), params)));
+  /** @param {any} x */ function sets0(x) { return JSON.stringify(x.plan.exercises.map((/** @type {any} */ e) => [e.exerciseId, e.sets && e.sets.length])); }
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
