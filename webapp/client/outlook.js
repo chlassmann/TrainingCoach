@@ -13,7 +13,7 @@
 /**
  * @typedef {{Date:string, Training:string, Gym_ID:string, Time_Budget_Min:any, Session_Type_Override:string, Note:string, range:boolean, from:string, to:string}} Sheet
  * @typedef {Record<string, {Training?:string, Gym_ID?:string, Time_Budget_Min?:any, Session_Type_Override?:string, Note?:string}>} Pend
- * @typedef {{days:any[], baseRev:number, today:string, enabled:boolean, loading:boolean, err:string, msg:string, sheet:Sheet|null, gyms:any[]|null, saving:boolean, offerReplan:boolean, confirmDeload?:boolean, replanning?:boolean, replanOpId:string, pend:Pend, bulk:boolean, sel:Record<string, boolean>}} St
+ * @typedef {{days:any[], baseRev:number, today:string, enabled:boolean, loading:boolean, err:string, msg:string, sheet:Sheet|null, gyms:any[]|null, saving:boolean, offerReplan:boolean, confirmDeload?:boolean, replanning?:boolean, replanOpId:string, pend:Pend, bulk:boolean, sel:Record<string, boolean>, patterns:any[]}} St
  */
 var TcOutlook = (function () {
   'use strict';
@@ -113,7 +113,7 @@ var TcOutlook = (function () {
   var SEG_ON = 'min-height:36px;padding:4px 9px;border:1px solid var(--ink);border-radius:var(--tc-radius);background:var(--ink);color:var(--bg);font-size:13px;font-weight:700;';
 
   // ---- module state (survives re-render: draft pitfall) ----
-  /** @type {St} */ var st = { days: [], baseRev: 0, today: '', enabled: true, loading: false, err: '', msg: '', sheet: null, gyms: null, saving: false, offerReplan: false, replanOpId: '', pend: {}, bulk: false, sel: {} };
+  /** @type {St} */ var st = { days: [], baseRev: 0, today: '', enabled: true, loading: false, err: '', msg: '', sheet: null, gyms: null, saving: false, offerReplan: false, replanOpId: '', pend: {}, bulk: false, sel: {}, patterns: [] };
 
   /** The list always shows the whole range (spec E-10: 21 days, grouped Fr-Do). api_getOutlook returns only STORED rows, so
    *  the grid is generated from today and the stored rows overlay their date — without this an empty OutlookDays tab shows
@@ -198,6 +198,22 @@ var TcOutlook = (function () {
     if (Object.keys(e).length) st.pend[iso] = e; else delete st.pend[iso];
   }
 
+  var DOW_NAMES = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
+  /** D218: German hint per flagged weekday + the next such day (after today). @param {any[]|undefined} patterns server weekdayPatterns @param {string} todayIso @returns {{text:string, name:string, nextIso:string}[]} */
+  function patternHints(patterns, todayIso) {
+    if (!todayIso || !st.enabled) return [];
+    /** @type {{text:string, name:string, nextIso:string}[]} */ var out = [];
+    (patterns || []).forEach(function (p) {
+      var dow = Number(p && p.dow);
+      if (!(dow >= 0 && dow <= 6) || dow !== Math.floor(dow)) return;
+      var nextIso = new Date(Date.parse(todayIso + 'T00:00:00Z') + (((dow - new Date(Date.parse(todayIso + 'T00:00:00Z')).getUTCDay() + 6) % 7) + 1) * MS_PER_DAY).toISOString().slice(0, 10);
+      var cur = effDay(byDateMap()[nextIso] || { Date: nextIso, Training: 'auto' }, st.pend[nextIso]);
+      if (String(cur.Training) === 'no') return; // already "no" (stored or staged): no hint, a second click would undo the first
+      out.push({ name: DOW_NAMES[dow], nextIso: nextIso, text: DOW_NAMES[dow] + ' wurde oft nicht trainiert (' + p.missed + ' von ' + p.planned + ' geplanten Einheiten in 6 Wochen). Einheit verschieben?' });
+    });
+    return out;
+  }
+
   /** @param {any} ctx screens ctx (call, isoToday, ...) @param {HTMLElement} root @param {() => void} rerender screens re-render */
   function renderInto(ctx, root, rerender) {
     if (!st.today) { st.today = ctx.isoToday(); load(ctx, false, rerender); }
@@ -219,6 +235,9 @@ var TcOutlook = (function () {
     if (st.err) kids.push(h('div', { style: 'color:var(--bad);margin:6px 0;' }, st.err));
     if (st.msg) kids.push(h('div', { style: 'color:var(--ok);margin:6px 0;' }, st.msg));
     if (!st.enabled) kids.push(h('div', { style: 'color:var(--bad);margin:6px 0;' }, 'Ausblick ist in den Einstellungen deaktiviert.'));
+    patternHints(st.patterns, st.today).forEach(function (p) {
+      kids.push(h('div', { style: 'margin:6px 0;padding:6px 8px;border:1px solid var(--bd);border-radius:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;' }, [h('span', null, p.text), h('button', { type: 'button', style: BTN, onclick: function () { stage(p.nextIso, { Training: 'no' }); rerender(); } }, 'Nächsten ' + p.name + ' auf Nein setzen')]));
+    });
     if (st.bulk) kids.push(bulkBarEl(rerender));
     if (st.loading && !st.days.length) kids.push(h('div', null, 'Laden …'));
     var grid = expandRange(st.today, st.days).map(function (d) { return effDay(d, st.pend[String(d.Date).slice(0, 10)]); });
@@ -407,7 +426,7 @@ var TcOutlook = (function () {
 
   /** @param {any} ctx @param {boolean=} keepMsg @param {(() => void)=} rerender paints the answer (the caller paints 'Laden …' synchronously) */
   function load(ctx, keepMsg, rerender) {
-    st.loading = true; if (!keepMsg) { st.err = ''; st.msg = ''; }
+    st.loading = true; st.patterns = []; if (!keepMsg) { st.err = ''; st.msg = ''; }
     var from = st.today, to = new Date(Date.parse(st.today + 'T00:00:00Z') + (LIST_DAYS - 1) * MS_PER_DAY).toISOString().slice(0, 10);
     ctx.call('api_getOutlook', from, to).then(function (/** @type {any} */ env) {
       st.loading = false;
@@ -416,6 +435,7 @@ var TcOutlook = (function () {
       st.baseRev = env.data.baseRev;
       st.today = env.data.today || st.today;
       st.enabled = env.data.enabled !== false;
+      st.patterns = env.data.patterns || [];
       if (rerender) rerender(); // the caller painted 'Laden …' synchronously; only this re-render shows the answer (regression 30.11.2026: without it the tab stayed empty)
     }).catch(function () { st.loading = false; st.err = 'Keine Verbindung.'; if (rerender) rerender(); });
   }
@@ -452,7 +472,7 @@ var TcOutlook = (function () {
 
   return {
     renderInto: renderInto, load: load, save: save, transfer: transfer, offerReplan: offerReplan, startDeload: startDeload, startReplan: startReplan,
-    __test: { weekOf: weekOf, fmtDay: fmtDay, capOf: capOf, groupByWeek: groupByWeek, expandRange: expandRange, buildSavePayload: buildSavePayload, newOpId: newOpId, effDay: effDay, pendDays: pendDays, _st: st }
+    __test: { weekOf: weekOf, fmtDay: fmtDay, capOf: capOf, groupByWeek: groupByWeek, expandRange: expandRange, buildSavePayload: buildSavePayload, newOpId: newOpId, effDay: effDay, pendDays: pendDays, patternHints: patternHints, stage: stage, _st: st }
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcOutlook;

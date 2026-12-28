@@ -250,6 +250,26 @@ function fakeEl() {
     failed++;
     console.log('FAIL renderInto: a finished load re-renders\n  ' + (/** @type {Error} */ (e).stack));
   }
+  try { // D218: weekday-pattern hint
+    const st = T._st; st.today = '2026-11-23'; st.enabled = true; st.days = []; st.pend = {}; // Monday
+    const pats = [{ dow: 3, planned: 4, missed: 3 }, { dow: 'x', planned: 4, missed: 4 }, { dow: 9, planned: 4, missed: 4 }];
+    let hints = T.patternHints(pats, '2026-11-23');
+    assert.strictEqual(hints.length, 1, 'invalid dow values are skipped, no endless loop');
+    assert.strictEqual(hints[0].nextIso, '2026-11-25');
+    assert.ok(/^Mittwoch wurde oft nicht trainiert \(3 von 4/.test(hints[0].text), hints[0].text);
+    assert.strictEqual(T.patternHints([{ dow: 1, planned: 3, missed: 3 }], '2026-11-23')[0].nextIso, '2026-11-30', 'today is the flagged weekday: next one is a week away');
+    T.stage('2026-11-25', { Training: 'no' });
+    assert.strictEqual(T.patternHints(pats, '2026-11-23').length, 0, 'staged "no": hint gone, a second click cannot undo it');
+    st.pend = {}; st.days = [{ Date: '2026-11-25', Training: 'no', Gym_ID: '', Time_Budget_Min: '', Session_Type_Override: '', Note: '' }];
+    assert.strictEqual(T.patternHints(pats, '2026-11-23').length, 0, 'stored "no": no hint');
+    st.days = []; st.enabled = false;
+    assert.strictEqual(T.patternHints(pats, '2026-11-23').length, 0, 'outlook disabled: no hint');
+    st.enabled = true; st.pend = {};
+    console.log('ok   patternHints (D218)');
+  } catch (e) {
+    failed++;
+    console.log('FAIL patternHints\n  ' + (/** @type {Error} */ (e).stack));
+  }
   if (failed) { console.log('client_outlook: ' + failed + ' FAILED'); process.exit(1); }
   console.log('client_outlook: all ok');
 })();

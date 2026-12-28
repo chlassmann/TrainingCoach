@@ -102,7 +102,13 @@ function api_getOutlook(fromIso, toIso) {
       if (d >= from && d <= to) rows.push(r);
     });
     rows.sort(function (a, b) { return String(a.Date) < String(b.Date) ? -1 : 1; });
-    return { data: { days: rows, baseRev: ApiOut_maxRev_(t), today: today, enabled: ApiOut_enabled_(ss) } };
+    // D218: weekday pattern hint (planned vs trained, last 6 weeks); fail-soft, a missing/unreadable Sessions tab only drops the hint
+    /** @type {any[]} */ var patterns = [];
+    try {
+      var shS = ss.getSheetByName('Sessions');
+      if (shS) patterns = OutlookCore.weekdayPatterns(t.rows, ApiJobs_readTable_(shS, API_SESSIONS_WINDOW_ROWS).rows.map(function (/** @type {any} */ r) { return r.Date; }), today);
+    } catch (e) { patterns = []; }
+    return { data: { days: rows, baseRev: ApiOut_maxRev_(t), today: today, enabled: ApiOut_enabled_(ss), patterns: patterns } };
   }, 'getOutlook');
 }
 

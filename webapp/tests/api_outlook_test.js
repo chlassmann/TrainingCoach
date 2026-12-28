@@ -198,5 +198,14 @@ test('api_getOutlook/api_saveOutlook: Config ohne outlook_enabled -> err.code CO
   assert.strictEqual(h.rows('OutlookDays').length, 0, 'nothing written');
 });
 
+test('api_getOutlook (D218): patterns from OutlookDays history + Sessions; missing Sessions tab -> empty list, call still ok', () => {
+  const wed = ['2026-11-04', '2026-11-11', '2026-11-18'].map((d) => ({ Date: d, Training: 'yes', Source: 'user', Rev: '1' }));
+  const h = harness({ outlook: wed });
+  assert.strictEqual(JSON.stringify(h.get('2026-11-23', '2026-11-30').data.patterns), JSON.stringify([]));
+  h.sheets.Sessions = fakeSheet(headerOf('Sessions'));
+  h.sheets.Sessions.data.push(headerOf('Sessions').map((c) => (c === 'Date' ? '2026-11-11' : '')));
+  assert.strictEqual(JSON.stringify(h.get('2026-11-23', '2026-11-30').data.patterns), JSON.stringify([{ dow: 3, planned: 3, missed: 2 }]));
+});
+
 if (failed) { console.log('api_outlook_test: ' + failed + ' FAILED'); process.exit(1); }
 console.log('api_outlook_test: all ok');
