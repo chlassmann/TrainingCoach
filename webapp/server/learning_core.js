@@ -176,6 +176,10 @@ var LearningCore = (function () {
     var snapshot = snapshotOf(session);
     return [session.Session_Type, session.Gym_ID, snapshot.planStructure, session.Time_Budget_Min].join('|');
   }
+  /** Audit 2026-12 gap #4: coarser fallback scope (Session_Type|Gym, any plan structure/budget). Used only when no exact scope reaches the threshold. @param {any} session @returns {string} */
+  function coarseDurationScope(session) { return [session.Session_Type, session.Gym_ID, '*'].join('|'); }
+  /** Does an experiment's Scope_Key cover this session (exact scope or the coarse fallback scope)? @param {any} scopeKey @param {any} session @returns {boolean} */
+  function durationScopeMatches(scopeKey, session) { var key = text(scopeKey); return key === 'duration|' + durationScope(session) || key === 'duration|' + coarseDurationScope(session); }
   /** Why a session does not count for CL-03 ('' = counts). Mirrors eligibleSession(session, false) exactly (a test pins the equivalence). @param {any} session @returns {string} */
   function sessionBlocker(session) {
     var snapshot = snapshotOf(session), context = contextOf(session);
@@ -189,15 +193,16 @@ var LearningCore = (function () {
    * the largest duration scope (what duration() actually needs 24 of) and why the others do not count. @param {any[]} sessions @param {number=} required @returns {any}
    */
   function progress(sessions, required) {
-    var need = required || CL03_MIN_SESSIONS, finished = 0, eligible = 0, groups = new Map(), reasons = /** @type {Record<string,number>} */ ({});
+    var need = required || CL03_MIN_SESSIONS, finished = 0, eligible = 0, groups = new Map(), coarseGroups = new Map(), reasons = /** @type {Record<string,number>} */ ({});
     (sessions || []).forEach(function (/** @type {any} */ session) {
       if (text(session.Status) === 'finished') finished++;
       var why = sessionBlocker(session);
       if (why) { if (why !== 'not_finished') reasons[why] = (reasons[why] || 0) + 1; return; }
       eligible++;
       var key = durationScope(session); groups.set(key, (groups.get(key) || 0) + 1);
+      var coarseKey = coarseDurationScope(session) + '|' + text(snapshotOf(session).planStructure); coarseGroups.set(coarseKey, (coarseGroups.get(coarseKey) || 0) + 1);
     });
-    var largest = 0; groups.forEach(function (count) { if (count > largest) largest = count; });
+    var largest = 0; groups.forEach(function (count) { if (count > largest) largest = count; }); coarseGroups.forEach(function (count) { if (count > largest) largest = count; });
     return { required: need, finished: finished, eligible: eligible, largestScope: largest, scopes: groups.size, reasons: reasons };
   }
   /** @param {any[]} rows @returns {any[]} */
@@ -245,6 +250,11 @@ var LearningCore = (function () {
     sessions.forEach(function (/** @type {any} */ session) { var key = durationScope(session); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(session); });
     /** @type {any} */ var best = null;
     groups.forEach(function (rows, key) { if (!best || rows.length > best.rows.length || (rows.length === best.rows.length && key < best.key)) best = { key: key, rows: rows }; });
+    if (!best || best.rows.length < CL03_MIN_SESSIONS) {
+      var coarse = new Map();
+      sessions.forEach(function (/** @type {any} */ session) { var key = coarseDurationScope(session); if (!coarse.has(key)) coarse.set(key, []); coarse.get(key).push(session); });
+      coarse.forEach(function (/** @type {any[]} */ pooled, key) { var lastStructure = text(snapshotOf(pooled[pooled.length - 1]).planStructure), rows = pooled.filter(function (/** @type {any} */ row) { return text(snapshotOf(row).planStructure) === lastStructure; }); if (rows.length >= CL03_MIN_SESSIONS && (!best || best.rows.length < CL03_MIN_SESSIONS || rows.length > best.rows.length || (rows.length === best.rows.length && key < best.key))) best = { key: key, rows: rows }; });
+    }
     if (!best || best.rows.length < CL03_MIN_SESSIONS) return { artifact: { ruleId: 'CL-03', status: 'insufficient', eligibleSessions: sessions.length, required: CL03_MIN_SESSIONS }, candidate: null };
     var holdout = best.rows.slice(-12), training = best.rows.slice(0, -12).slice(-12);
     var residuals = training.map(function (/** @type {any} */ session) { return number(session.Session_Min) - number(snapshotOf(session).baselineEstimatedMinutes); });
@@ -366,7 +376,7 @@ var LearningCore = (function () {
       var change = json(row.Change_Json, {}), activated = Date.parse(text(row.Activated_At));
       var matched = sessions.filter(function (/** @type {any} */ session) {
         var snapshot = snapshotOf(session), ended = Date.parse(text(session.Ended_At || session.Date));
-        return isFinite(ended) && ended >= activated && ended <= now && !safety.has(text(session.Session_ID)) && (snapshot.experimentIds || []).indexOf(text(row.Experiment_ID)) >= 0 && eligibleSession(session, change.type !== 'duration_calibration') && (change.type !== 'duration_calibration' || text(row.Scope_Key) === 'duration|' + durationScope(session));
+        return isFinite(ended) && ended >= activated && ended <= now && !safety.has(text(session.Session_ID)) && (snapshot.experimentIds || []).indexOf(text(row.Experiment_ID)) >= 0 && eligibleSession(session, change.type !== 'duration_calibration') && (change.type !== 'duration_calibration' || durationScopeMatches(row.Scope_Key, session));
       });
       if (change.type === 'volume_adjust') { out.push(successor(row, 'inconclusive', text(input.nowIso), { experimentId: text(row.Experiment_ID), reason: 'rule_retired_d206' })); return; } // CL-04 removed (D206): close old experiments instead of leaving them active
       var minimum = Number(row.Min_Outcomes || 3);
@@ -398,53 +408,6 @@ var LearningCore = (function () {
     });
     return out;
   }
-  /**
-   * CL-07 (audit gap #8): deterministic e1RM plateau. Per anchor exercise and gym the weekly best e1RM (live, non-warmup, done sets); when the last
-   * `plateau.weeks` consecutive weeks all stay within `plateau.tol_pct` of the best earlier week, a pending review_finding note (Variation/Deload) is proposed.
-   * No LLM, independent of the weekly review job. The note applies nothing on accept (calibration_note).
-   * @param {LearningInput} input tables Sets/Sessions/Exercises, params, nowIso @returns {any[]} proposal rows (deterministic Proposal_ID; one per exercise@gym)
-   */
-  function plateau(input) {
-    var tables = input.tables || {}, params = /** @type {Record<string, number>} */ (input.params || {});
-    var need = Math.max(2, Math.round(Number(params['plateau.weeks']) || 3)), tol = Number(params['plateau.tol_pct']);
-    if (!isFinite(tol) || tol < 0) tol = 1;
-    var maxRir = Number(params['e1rm.max_reps_rir']); if (!isFinite(maxRir)) maxRir = 6;
-    var g = /** @type {any} */ (globalThis);
-    var e1 = g.Rules && typeof g.Rules.e1rm === 'function' ? g.Rules.e1rm : require('../rules/e1rm.js').e1rm;
-    var anchors = new Set((tables.Exercises || []).filter(function (/** @type {any} */ r) { return bool(r.Is_Anchor); }).map(function (/** @type {any} */ r) { return text(r.Exercise_ID); }));
-    var sessionOf = new Map(); (tables.Sessions || []).forEach(function (/** @type {any} */ r) { if (text(r.Status) === 'finished') sessionOf.set(text(r.Session_ID), r); });
-    /** @type {Record<string, Record<string, number>>} */ var best = {};
-    latestSets(tables.Sets || []).forEach(function (/** @type {any} */ row) {
-      var ex = text(row.Exercise_ID), ses = sessionOf.get(text(row.Session_ID)); // finished sessions only
-      var wk = text(row.Week_Start).slice(0, 10) || (ses ? text(ses.Week_Start).slice(0, 10) : '');
-      if (!ses || !anchors.has(ex) || !wk || text(row.Weight_Kg) === '' || text(row.Reps) === '') return;
-      var rir = text(row.RIR).trim() === '' ? null : number(row.RIR);
-      var e = e1({ weight: number(row.Weight_Kg), reps: number(row.Reps), rir: rir }, Object.assign({ 'e1rm.max_reps_rir': maxRir }, params));
-      if (e == null || !isFinite(e)) return;
-      var key = ex + '\u0001' + text(ses.Gym_ID);
-      var m = best[key] = best[key] || {}; m[wk] = Math.max(m[wk] || 0, e);
-    });
-    /** @type {any[]} */ var out = [];
-    Object.keys(best).sort().forEach(function (key) {
-      var weeks = Object.keys(best[key]).sort();
-      if (weeks.length < need + 1) return;
-      var recent = weeks.slice(-need), earlier = weeks.slice(0, -need);
-      for (var i = 1; i < recent.length; i++) if (Date.parse(recent[i]) - Date.parse(recent[i - 1]) !== 7 * DAY_MS) return; // consecutive weeks only
-      if (Date.parse(recent[0]) - Date.parse(earlier[earlier.length - 1]) !== 7 * DAY_MS) return; // no gap to the baseline week
-      var base = Math.max.apply(null, earlier.map(function (w) { return best[key][w]; }));
-      var peak = Math.max.apply(null, recent.map(function (w) { return best[key][w]; }));
-      if (peak > base * (1 + tol / 100)) return;
-      var parts = key.split('\u0001'), now = text(input.nowIso);
-      var baseWeek = earlier.filter(function (w) { return best[key][w] === base; })[0]; // stable while the plateau lasts: a decided note is not re-proposed weekly
-      var id = 'PR_PL_' + hash().sha256Hex(key + '|' + baseWeek).slice(0, 40);
-      var detail = 'e1RM-Plateau: ' + parts[0] + (parts[1] ? ' (' + parts[1] + ')' : '') + ' seit ' + need + ' Wochen ohne Steigerung (bester früherer Wert ' + Math.round(base * 10) / 10 + ' kg, zuletzt ' + Math.round(peak * 10) / 10 + ' kg). Variation oder Deload erwägen.';
-      out.push({ Proposal_ID: id, Kind: 'review_finding', Status: 'pending', Summary_DE: detail, Job_ID: text(input.jobId), Llm_Usage_ID: '', Created_At: now, Decided_At: '', Applied_Change_ID: '', Rev: 1,
-        Payload_Json: JSON.stringify({ learning: true, finding: { type: 'plateau', severity: 'info', text_de: detail, detail: detail }, suggested_change: { kind: 'calibration_note', type: 'calibration_note', detail: detail },
-          evidence: { ruleId: 'CL-07', exerciseId: parts[0], gymId: parts[1] || '', weeks: recent, baselineE1rm: Math.round(base * 10) / 10, recentBestE1rm: Math.round(peak * 10) / 10 } }),
-        Validation_Json: JSON.stringify({ passed: true, deterministic: true, ruleId: 'CL-07' }) });
-    });
-    return out;
-  }
   /** @param {LearningInput} input @returns {any} */
   function review(input) {
     var mode = modeOf(input.mode);
@@ -454,11 +417,8 @@ var LearningCore = (function () {
     var candidates = [durationResult.candidate].concat(substitutionResult.candidates).filter(Boolean);
     candidates = evaluation().prioritizeCandidates(candidates);
     var deduped = dedup(candidates, input.tables.Proposals || [], text(input.nowIso));
-    var known = new Set((input.tables.Proposals || []).map(function (/** @type {any} */ row) { return text(row.Proposal_ID); }));
-    /** @type {any[]} */ var plateaus; try { plateaus = plateau(input); } catch { plateaus = []; } // never let the plateau rule take the whole review down
-    plateaus = plateaus.filter(function (/** @type {any} */ row) { return !known.has(text(row.Proposal_ID)); }); // CL-07: any earlier status (declined/accepted/pending) suppresses a repeat
     var research = (input.tables.Proposals || []).filter(function (/** @type {any} */ row) { return text(row.Kind) === 'principle_logic' && text(row.Status) === 'accepted_needs_release'; }).map(function (/** @type {any} */ row) { return { ruleId: 'CL-06', status: 'accepted_needs_release', proposalId: text(row.Proposal_ID), message: 'Externe Evidenz bleibt freigabepflichtig; kein selbstmodifizierender Code.' }; });
-    return { mode: mode, proposals: deduped.candidates.map(function (made) { return made.proposal; }).concat(plateaus).slice(0, 1), artifacts: [durationResult.artifact].concat(substitutionResult.artifacts, research),
+    return { mode: mode, proposals: deduped.candidates.slice(0, 1).map(function (made) { return made.proposal; }), artifacts: [durationResult.artifact].concat(substitutionResult.artifacts, research),
       questions: substitutionResult.questions, outcomeSuccessors: input.skipOutcomes ? [] : outcomes(input), collisions: deduped.collisions };
   }
   /** P1-6: truncateStrings opt-in — a long plan-snapshot text (Cue/Notes from real data) used to throw clhash "string limit". @param {any} payload @returns {string} */
@@ -514,8 +474,8 @@ var LearningCore = (function () {
   /** OpsDedup ref of a learning_review job result: 'LEARNING_REVIEW_' + Job_ID, hashed when that would exceed 64 chars (Job_IDs of earlier calls keep their old ref). @param {string} jobId @returns {string} */
   function learningReviewRef(jobId) { var full = 'LEARNING_REVIEW_' + String(jobId); return full.length <= 64 ? full : 'LEARNING_REVIEW_' + hash().sha256Hex(String(jobId)).slice(0, 32); }
   return { learningReviewOpId: learningReviewOpId, learningReviewRef: learningReviewRef, modeOf: modeOf, cleanRow: cleanRow, revisionOfRows: revisionOfRows, manifestOf: manifestOf, revisionOfManifest: revisionOfManifest, currentBaselineRevision: currentBaselineRevision,
-    revisions: revisions, contextOf: contextOf, cleanContext: cleanContext, snapshotOf: snapshotOf, eligibleSession: eligibleSession, sessionBlocker: sessionBlocker, progress: progress, CL03_MIN_SESSIONS: CL03_MIN_SESSIONS, latestSets: latestSets,
-    duration: duration, plateau: plateau, substitutions: substitutions, compatibility: compatibility, dedup: dedup, outcomes: outcomes, review: review,
+    revisions: revisions, contextOf: contextOf, cleanContext: cleanContext, snapshotOf: snapshotOf, eligibleSession: eligibleSession, sessionBlocker: sessionBlocker, progress: progress, coarseDurationScope: coarseDurationScope, durationScopeMatches: durationScopeMatches, CL03_MIN_SESSIONS: CL03_MIN_SESSIONS, latestSets: latestSets,
+    duration: duration, substitutions: substitutions, compatibility: compatibility, dedup: dedup, outcomes: outcomes, review: review,
     planSnapshot: planSnapshot, snapshotId: snapshotId, verifySnapshot: verifySnapshot, unverifiedReason: unverifiedReason, sourceManifest: sourceManifest, decimalStrings: decimalStrings, canonicalJson: canonicalJson };
 })();
 
