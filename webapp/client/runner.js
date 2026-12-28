@@ -2167,6 +2167,8 @@ var TcRunner = (function () {
         var tries = 0;
         (function poll() {
           if (!active()) return;
+          // #141 (2): a hidden page spends no tries (no server call, the timer is throttled anyway); counting resumes when visible
+          var pageDocA = /** @type {any} */ (globalThis).document; if (pageDocA && pageDocA.hidden) { setTimeout(poll, 3000); return; }
           if (tries++ >= 10) { fallback(); return; }
           setTimeout(function () {
             if (!active()) return;

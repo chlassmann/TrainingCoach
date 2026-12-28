@@ -183,6 +183,7 @@
 <?!= include_('js/settings') ?>
 <?!= include_('js/exmap') ?>
 <?!= include_('js/assess_buffer') ?>
+<?!= include_('js/resume') ?>
 <?!= include_('js/runner') ?>
 <?!= include_('js/screens') ?>
 <?!= include_('js/safety') ?>
@@ -308,12 +309,17 @@
     };
     vv.addEventListener('resize', syncVv); vv.addEventListener('scroll', syncVv); syncVv();
   }
+  /* #141 (2): a retry-safe call that failed while the page was in the background is sent once more when it is visible again */
+  var resume = window.TcResume ? TcResume.create({ doc: document }) : null;
   function call(fn) {
     var args = Array.prototype.slice.call(arguments, 1).concat([{ buildId: BUILD_ID, schemaV: CLIENT_SCHEMA_V }]);
-    return (busy ? busy.track : function (x) { return x; })(new Promise(function (resolve, reject) {
-      var r = google.script.run.withSuccessHandler(function (env) { resolve(env); if (debug) debug.afterCall(fn); }).withFailureHandler(function (e) { reject(new Error((e && e.message) || 'Keine Verbindung')); });
-      r[fn].apply(r, args);
-    }));
+    var invoke = function () {
+      return new Promise(function (resolve, reject) {
+        var r = google.script.run.withSuccessHandler(function (env) { resolve(env); if (debug) debug.afterCall(fn); }).withFailureHandler(function (e) { reject(new Error((e && e.message) || 'Keine Verbindung')); });
+        r[fn].apply(r, args);
+      });
+    };
+    return (busy ? busy.track : function (x) { return x; })(resume ? resume.wrap(fn, invoke) : invoke());
   }
   if (window.TcDebug) debug = TcDebug.init({ call: call, doc: document });
   bootstrap();

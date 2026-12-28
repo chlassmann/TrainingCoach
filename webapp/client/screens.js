@@ -1510,6 +1510,7 @@ var TcScreens = (function () {
         var tries = 0;
         while (tries++ < 60) { // 60 x 5 s = 5 min: a sliced research run (D181) needs several job attempts; the time trigger stays the safety net
           await new Promise(function (r) { setTimeout(r, 5000); });
+          var pageDocR = /** @type {any} */ (globalThis).document; if (pageDocR && pageDocR.hidden) { tries--; continue; } // #141 (2): no tries spent while the page is in the background
           var r = await ctx.call('api_getJob', jobId);
           var job = r && r.ok && r.data && r.data.job;
           if (job && job.status === 'failed') {
