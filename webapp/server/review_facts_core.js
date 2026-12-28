@@ -72,9 +72,11 @@ var ReviewFactsCore = (function () {
       if (s.Substitution_Of) substituted.push({ exerciseId: ex || typed, of: String(s.Substitution_Of) });
       /* a substitution replaces a planned exercise: not "unplanned" too. Without plan rows (session not persisted as a dated PlanSessions row) only the explicit unplanned status counts — otherwise every logged set would be flagged */
       else if (status === 'unplanned' || (planItems.length > 0 && ex && !plannedIds[ex] && status !== 'skipped')) unplanned.push({ exerciseId: ex, typed: typed });
-      var rir = s.RIR === '' || s.RIR == null ? 0 : num(s.RIR); // missing RIR counts as hard (0), per K1 pitfall
+      // missing RIR = unknown (D211, same as rules/nextLoad.js): never 0, never failure-proximity evidence. (K1 "null RIR counts as hard" is about VOLUME only.)
+      var rirMissing = s.RIR == null || String(s.RIR).trim() === '';
+      var rir = rirMissing ? NaN : num(s.RIR);
       var target = targetByExercise[ex] !== undefined ? targetByExercise[ex] : DEFAULT_TARGET_RIR;
-      if (isFinite(rir) && Math.abs(rir - target) > RIR_TOLERANCE) rirOutliers.push({ exerciseId: ex || typed, setNo: String(s.Set_No || ''), rir: rir, target: target });
+      if (!rirMissing && isFinite(rir) && Math.abs(rir - target) > RIR_TOLERANCE) rirOutliers.push({ exerciseId: ex || typed, setNo: String(s.Set_No || ''), rir: rir, target: target });
       if (String(s.New_Device).toUpperCase() === 'TRUE') newDevices.push({ exerciseId: ex || typed, gymId: String(session.Gym_ID || '') });
       if (String(s.Deviation).toUpperCase() === 'TRUE') deviations.push({ exerciseId: ex || typed, note: safeNote });
     });

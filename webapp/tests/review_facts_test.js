@@ -66,13 +66,13 @@ test('no plan rows (session not persisted in PlanSessions): only the explicit un
   assert.deepStrictEqual(r2.unplanned, [{ exerciseId: 'EX_other', typed: '' }]);
 });
 
-test('RIR outliers: |RIR - Target_RIR| > 2 flagged; missing target defaults to 2; missing RIR counts as hard (0)', () => {
+test('RIR outliers: |RIR - Target_RIR| > 2 flagged; missing target defaults to 2; missing RIR is unknown, see next test', () => {
   const r = ReviewFactsCore.collectFacts({
     session: SESSION,
     sets: [
       setRow({ Exercise_ID: 'EX_bench', RIR: '0' }),   // target 2 -> |0-2|=2, not >2 -> ok? no: RIR 0 means hard... spec: >2 off target. 0 vs 2 = 2 -> not flagged
       setRow({ Exercise_ID: 'EX_bench', Set_No: '2', RIR: '5' }), // |5-2|=3 -> outlier
-      setRow({ Exercise_ID: 'EX_free', RIR: '' }) // no plan target -> default 2; missing RIR counts as 0 -> |0-2|=2 -> not flagged
+      setRow({ Exercise_ID: 'EX_free', RIR: '' }) // no plan target -> default 2; missing RIR is unknown -> not flagged
     ],
     planItems: PLAN, params: PARAMS, safetyKeywords: [], weekVolume: { total: 14, min: 12, max: 16 }
   });
@@ -82,6 +82,18 @@ test('RIR outliers: |RIR - Target_RIR| > 2 flagged; missing target defaults to 2
     planItems: PLAN, params: PARAMS, safetyKeywords: [], weekVolume: { total: 14, min: 12, max: 16 }
   });
   assert.strictEqual(r2.rirOutliers.length, 1); // -1 vs 2 -> 3 off
+});
+
+test('missing RIR (null / "" / undefined / whitespace) is unknown: never 0, never an outlier (D211, aligns with nextLoad)', () => {
+  /** @param {any} rir @returns {any} */
+  const run = (rir) => ReviewFactsCore.collectFacts({
+    session: SESSION,
+    sets: [setRow({ Exercise_ID: 'EX_bench', RIR: rir })],
+    planItems: [{ Plan_Item_ID: 'PI_1', Pos: 1, Exercise_ID: 'EX_bench', Sets: 3, Target_RIR: '5', Status: '' }], // target 5: a fake 0 would be |0-5|=5 -> outlier
+    params: PARAMS, safetyKeywords: [], weekVolume: { total: 14, min: 12, max: 16 }
+  });
+  [null, '', undefined, '  '].forEach((rir) => assert.deepStrictEqual(run(rir).rirOutliers, [], 'RIR ' + JSON.stringify(rir) + ' must not be an outlier'));
+  assert.strictEqual(run('0').rirOutliers.length, 1); // a real 0 is still hard evidence
 });
 
 test('new device + deviation flags collected; safety keyword in notes -> code-only safety hit (German text, no LLM wording)', () => {
