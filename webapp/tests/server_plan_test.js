@@ -1527,4 +1527,51 @@ test('frozen week: an unusable frozenWeek (ok:false) is ignored, planDay recompu
   /** @param {any} x */ function sets0(x) { return JSON.stringify(x.plan.exercises.map((/** @type {any} */ e) => [e.exerciseId, e.sets && e.sets.length])); }
 });
 
+// ---- D217: session-RPE week-volume modifier (learning audit gap #2); off unless input.rpeSessions + all learning.rpe_mod.* params ----
+/** @type {Record<string, any>} */
+const rpeParams = { ...params, 'learning.rpe_mod.sets': 1, 'learning.rpe_mod.weeks': 3, 'learning.rpe_mod.threshold': 9, 'learning.rpe_mod.min_sessions': 2 };
+const rpeRules = { weekOf: require('../rules/volumeWeek.js').weekOf };
+const rpeSess = (/** @type {string[]} */ dates, rpe = 9.5) => dates.map((d) => ({ Date: d, Status: 'finished', Session_RPE: rpe }));
+// the three Fri-Thu weeks before the week of 2026-11-10 (starts 2026-11-06): 10-16 Oct is wrong, so derive from weekOf
+const rpeWeekStart = rpeRules.weekOf('2026-11-10');
+const rpeBack = (/** @type {number} */ k) => new Date(Date.parse(rpeWeekStart + 'T00:00:00Z') - 7 * k * 86400000 + 86400000).toISOString().slice(0, 10);
+const rpeHigh = [1, 2, 3].flatMap((k) => rpeSess([rpeBack(k), new Date(Date.parse(rpeBack(k)) + 86400000).toISOString().slice(0, 10)]));
+const rpeWeekPlan = [{ date: '2026-11-10', type: 'Push' }, { date: '2026-11-11', type: 'LegsA' }, { date: '2026-11-12', type: 'LegsA' }];
+/** @param {Record<string, any>} over @param {Record<string, any>} [pr] */
+const rpeWeek = (over, pr = rpeParams) => PlanCore.planWeek({ ...input({ date: '2026-11-10', gymId: 'GYM_elz', templates: D179_TEMPLATES, weekRows: d179WeekRows }), weekPlan: rpeWeekPlan, ...over }, pr);
+
+test('D217 rpeVolMod: 3 high-RPE weeks -> modifier; one low week, too few sessions, unfinished, missing/invalid params -> 0', () => {
+  assert.strictEqual(PlanCore.rpeVolMod(rpeHigh, rpeWeekStart, rpeParams, rpeRules), 1);
+  assert.strictEqual(PlanCore.rpeVolMod(rpeHigh.map((r, i) => (i === 2 || i === 3 ? { ...r, Session_RPE: 7 } : r)), rpeWeekStart, rpeParams, rpeRules), 0, 'week 2 mean below threshold');
+  assert.strictEqual(PlanCore.rpeVolMod(rpeHigh.slice(1), rpeWeekStart, rpeParams, rpeRules), 0, 'a week with fewer than min_sessions');
+  assert.strictEqual(PlanCore.rpeVolMod(rpeHigh.map((r) => ({ ...r, Status: 'open' })), rpeWeekStart, rpeParams, rpeRules), 0);
+  assert.strictEqual(PlanCore.rpeVolMod(rpeHigh.map((r) => ({ ...r, Session_RPE: '' })), rpeWeekStart, rpeParams, rpeRules), 0);
+  for (const k of Object.keys(rpeParams).filter((x) => x.startsWith('learning.rpe_mod.'))) {
+    const pr = { ...rpeParams }; delete pr[k];
+    assert.strictEqual(PlanCore.rpeVolMod(rpeHigh, rpeWeekStart, pr, rpeRules), 0, 'missing ' + k);
+  }
+  assert.strictEqual(PlanCore.rpeVolMod(rpeHigh, rpeWeekStart, { ...rpeParams, 'learning.rpe_mod.sets': 5 }, rpeRules), 0, 'sets out of range');
+  assert.strictEqual(PlanCore.rpeVolMod('x', rpeWeekStart, rpeParams, rpeRules), 0);
+  assert.strictEqual(PlanCore.rpeVolMod(rpeHigh, 'bad', rpeParams, rpeRules), 0);
+});
+
+test('D217 planWeek: no change when off (no rpeSessions / params absent / low RPE) - byte-identical to the baseline', () => {
+  const base = JSON.stringify(rpeWeek({}, params));
+  assert.strictEqual(JSON.stringify(rpeWeek({ rpeSessions: rpeHigh }, params)), base, 'RuleParams absent');
+  assert.strictEqual(JSON.stringify(rpeWeek({}, rpeParams)), base, 'no rpeSessions (mode not active)');
+  assert.strictEqual(JSON.stringify(rpeWeek({ rpeSessions: [] }, rpeParams)), base, 'empty history');
+  assert.strictEqual(JSON.stringify(rpeWeek({ rpeSessions: rpeHigh.map((r) => ({ ...r, Session_RPE: 7 })) }, rpeParams)), base, 'low RPE');
+});
+
+test('D217 planWeek: high RPE lowers the weekly goal by 1 set, never below corridor.ok.min, with a warning', () => {
+  const base = /** @type {any} */ (rpeWeek({}, params)), mod = /** @type {any} */ (rpeWeek({ rpeSessions: rpeHigh }));
+  assert.ok(mod.ok && base.ok);
+  assert.ok(Math.abs(base.weekAfter.Quads - 12) < 1e-9 && Math.abs(mod.weekAfter.Quads - 11) < 1e-9, 'Quads ' + base.weekAfter.Quads + ' -> ' + mod.weekAfter.Quads);
+  assert.ok(mod.warnings.some((/** @type {any} */ w) => w.code === 'rpe_vol_mod'));
+  const big = /** @type {any} */ (rpeWeek({ rpeSessions: rpeHigh }, { ...rpeParams, 'learning.rpe_mod.sets': 2, 'corridor.ok.min': 11 }));
+  assert.ok(big.weekAfter.Quads >= 11 - 1e-9, 'floored at corridor.ok.min: ' + big.weekAfter.Quads);
+  const noFloor = /** @type {any} */ (rpeWeek({ rpeSessions: rpeHigh }, (() => { const p = { ...rpeParams }; delete p['corridor.ok.min']; return p; })()));
+  assert.ok(Math.abs(noFloor.weekAfter.Quads - 12) < 1e-9, 'no corridor.ok.min -> no modifier');
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
