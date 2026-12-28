@@ -471,7 +471,10 @@ function ApiPlan_run_(ss, p) {
       if (replay.revision) replay.revision = Object.assign({}, replay.revision, { duplicate: true });
       return ApiPlan_learningRememberRevision_(ss, b, b.params, replay, b.learningContext);
     }
+    var reviewBudgetMs = PlanReviewCore.budgetMs(undefined);
+    try { reviewBudgetMs = PlanReviewCore.budgetMs(ApiConfig_read_(ss)['plan.review_budget_ms']); } catch (e) { /* issue #141: optional key, the default stands */ }
     var reviewDeps = {
+      maxTotalMs: reviewBudgetMs,
       llmCall: function (/** @type {any} */ req) { return ApiLlm_call_(req); },
       getCached: function (/** @type {string} */ opId) { var value = ApiPlan_reviewCached_(ss, opId); return ApiPlan_learningCacheValid_(value, b.learningContext) ? value : null; },
       putCached: function (/** @type {string} */ opId, /** @type {any} */ review) { ApiPlan_reviewRemember_(ss, opId, Object.assign({}, review, { learningContextKey: b.learningContext && b.learningContext.key || 'off' })); }

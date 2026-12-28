@@ -21,7 +21,7 @@ function load(globals) {
   const context = Object.assign({
     console, PlanRevisionCore,
     PlanCore: { planDay: () => { throw new Error('PlanCore stub missing'); } },
-    PlanReviewCore: { reviewNeed: RealReviewCore.reviewNeed },
+    PlanReviewCore: { reviewNeed: RealReviewCore.reviewNeed, budgetMs: RealReviewCore.budgetMs },
     AgentsCore: {},
     Rules: { validatePlan: () => ({ ok: true, issues: [], warnings: [] }), estimateMinutes: () => ({ minutes: 50, cap: 60 }) },
     ApiJobs_loadRaw_: () => { throw new Error('ApiJobs_loadRaw_ stub missing'); },
