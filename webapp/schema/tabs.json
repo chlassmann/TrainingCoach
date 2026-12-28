@@ -2701,6 +2701,55 @@
      "req": true
     }
    ]
+  },
+  {
+   "id": "TAB-41",
+   "tab": "WeekPlan",
+   "kind": "S",
+   "key": "Week_Start",
+   "columns": [
+    {
+     "name": "Week_Start",
+     "type": "date",
+     "req": true
+    },
+    {
+     "name": "Outlook_Hash",
+     "type": "text",
+     "req": true
+    },
+    {
+     "name": "Plan_Json",
+     "type": "json",
+     "req": true
+    },
+    {
+     "name": "Reason",
+     "type": "enum",
+     "req": true,
+     "enum": [
+      "new_week",
+      "outlook_changed",
+      "config_changed",
+      "invalid_stored"
+     ]
+    },
+    {
+     "name": "Created_At",
+     "type": "ts",
+     "req": true
+    },
+    {
+     "name": "Updated_At",
+     "type": "ts",
+     "req": true
+    },
+    {
+     "name": "Rev",
+     "type": "int",
+     "req": true
+    }
+   ]
   }
  ]
 }

@@ -297,6 +297,62 @@ var PlanCore = (function () {
     return covered;
   }
 
+
+  // ---- D209: frozen week plan (WeekPlan tab). Pure helpers; I/O lives in Api_plan.gs ----
+
+  /** @param {any} v @returns {string} JSON with sorted object keys (stable across key order) */
+  function canonJson(v) {
+    if (v === null || v === undefined) return 'null';
+    if (Array.isArray(v)) return '[' + v.map(canonJson).join(',') + ']';
+    if (typeof v === 'object') return '{' + Object.keys(v).sort().map(function (k) { return JSON.stringify(k) + ':' + canonJson(v[k]); }).join(',') + '}';
+    return JSON.stringify(v);
+  }
+
+  /** Non-cryptographic change-detection hash (two FNV-1a 32-bit lanes, 16 hex chars). @param {string} str @returns {string} */
+  function hash16(str) {
+    var h1 = 0x811c9dc5, h2 = 0x01000193 ^ 0x5bd1e995;
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+      h2 = Math.imul(h2 ^ c, 0x85ebca6b) >>> 0;
+    }
+    return ('00000000' + h1.toString(16)).slice(-8) + ('00000000' + h2.toString(16)).slice(-8);
+  }
+
+  /**
+   * D209: change-detection key of the week's plan inputs, "<outlookHash>.<configHash>". The outlook part covers the OutlookDays rows
+   * of the week (Date, Training, Gym_ID, Time_Budget_Min, Session_Type_Override; Note and Rev do not matter); the config part covers
+   * Config plan.split_by_days and plan.unit_groups.
+   * @param {string} weekStart yyyy-mm-dd @param {any[]} outlookRows rows with an ISO `Date` @param {any} splitByDays @param {any} unitGroups @returns {string}
+   */
+  function weekInputHash(weekStart, outlookRows, splitByDays, unitGroups) {
+    var end = new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
+    var rows = (outlookRows || []).filter(function (/** @type {any} */ r) { var d = String(r && r.Date || ''); return d >= weekStart && d <= end; })
+      .map(function (/** @type {any} */ r) { return [String(r.Date), String(r.Training || ''), String(r.Gym_ID || ''), String(r.Time_Budget_Min == null ? '' : r.Time_Budget_Min), String(r.Session_Type_Override || '')]; })
+      .sort(function (/** @type {string[]} */ a, /** @type {string[]} */ b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a.join('|') < b.join('|') ? -1 : 1; });
+    return hash16(canonJson(rows)) + '.' + hash16(canonJson([splitByDays || null, unitGroups || null]));
+  }
+
+  /**
+   * D209: reuse the stored week plan or recompute. Reuse only when a row of this week exists, its key equals `hash` and its Plan_Json is a
+   * usable `{weekPlan:[...], planWeek:{ok:true, days:[...]}}`. Recompute otherwise (new week, outlook change, config change, unusable row).
+   * @param {{weekStart:string, hash:string, stored:any}} a `stored` = the WeekPlan row object of that week or null
+   * @returns {{action:'reuse'|'recompute', reason:string, rev:number, frozen?:{weekPlan:any[], planWeek:any}}} `rev` = the Rev to write on a recompute
+   */
+  function freezeDecision(a) {
+    var st = a.stored;
+    if (!st || String(st.Week_Start || '').slice(0, 10) !== a.weekStart) return { action: 'recompute', reason: 'new_week', rev: 1 };
+    var rev = (Number(st.Rev) || 0) + 1;
+    var parts = String(st.Outlook_Hash || '').split('.'), want = a.hash.split('.');
+    /** @type {any} */ var parsed;
+    try { parsed = JSON.parse(String(st.Plan_Json || '')); } catch (e) { parsed = null; if (e) parsed = null; }
+    var usable = !!(parsed && Array.isArray(parsed.weekPlan) && parsed.weekPlan.length && parsed.planWeek && parsed.planWeek.ok === true && Array.isArray(parsed.planWeek.days));
+    if (!usable) return { action: 'recompute', reason: 'invalid_stored', rev: rev };
+    if (parts[0] !== want[0]) return { action: 'recompute', reason: 'outlook_changed', rev: rev };
+    if (parts[1] !== want[1]) return { action: 'recompute', reason: 'config_changed', rev: rev };
+    return { action: 'reuse', reason: 'frozen', rev: Number(st.Rev) || 1, frozen: { weekPlan: parsed.weekPlan, planWeek: parsed.planWeek } };
+  }
+
   /**
    * D179: plan the WHOLE week at once from the outlook. `input.weekPlan` = the week's outlook plan ([{date,type,gymId,minutes}],
    * split days overlaid with OutlookDays, built in Api_plan.gs); `input.date` is the reference day - days before it are already
@@ -608,7 +664,11 @@ var PlanCore = (function () {
 
     // --- D179: the week plan from the outlook; planDay reads its day out of it (built once, deterministic) ---
     /** @type {any} */ var weekPlanRes = null;
-    if (weekPlan && weekPlan.length) {
+    if (weekPlan && weekPlan.length && input.frozenWeek && input.frozenWeek.ok && Array.isArray(input.frozenWeek.days)) {
+      // D209: the week plan frozen at week start (WeekPlan tab) - reused as is, never recomputed per session
+      weekPlanRes = input.frozenWeek;
+      (weekPlanRes.warnings || []).forEach(function (/** @type {any} */ w) { warnings.push(w); });
+    } else if (weekPlan && weekPlan.length) {
       weekPlanRes = planWeek({ date: date, weekPlan: input.weekPlan, weekRows: input.weekRows, templates: input.templates,
         exercises: input.exercises, exerciseMuscle: input.exerciseMuscle, prefs: input.prefs, coreGroups: coreGroups, rules: rules, lowerMuscles: lowerMuscles, muscleGroups: input.muscleGroups, unitGroups: input.unitGroups, splitWarnings: input.splitWarnings }, params);
       if (weekPlanRes.ok) weekPlanRes.warnings.forEach(function (/** @type {any} */ w) { warnings.push(w); });
@@ -1271,7 +1331,7 @@ var PlanCore = (function () {
     return { topIds: topIds, ok: vp.ok, source: source, plan: plan, proposals: proposals, estMin: r2(estMin), baselineEstMin: r2(baselineEstMin), weekAfter: weekAfter, validation: vp, warnings: warnings };
   }
 
-  return { planDay: planDay, planWeek: planWeek, assignSplit: assignSplit, variantOf: variantOf, UNITS: UNITS, UNIT_ENUM: UNIT_ENUM, availability: availability, ROTATION: ROTATION, ALIAS: ALIAS, weekdaySplitFromCycle: weekdaySplitFromCycle, catalogue: catalogue, pickTemplate: pickTemplate, templateCoverOf: templateCoverOf, stKey: stKey, stRot: stRot, parseRir: parseRir, coarsePattern: coarsePattern };
+  return { planDay: planDay, planWeek: planWeek, freezeDecision: freezeDecision, weekInputHash: weekInputHash, assignSplit: assignSplit, variantOf: variantOf, UNITS: UNITS, UNIT_ENUM: UNIT_ENUM, availability: availability, ROTATION: ROTATION, ALIAS: ALIAS, weekdaySplitFromCycle: weekdaySplitFromCycle, catalogue: catalogue, pickTemplate: pickTemplate, templateCoverOf: templateCoverOf, stKey: stKey, stRot: stRot, parseRir: parseRir, coarsePattern: coarsePattern };
 })();
 
 if (typeof module !== 'undefined') module.exports = PlanCore;

@@ -55,6 +55,7 @@ No code in this round (D4). Language English; sheet column names are ASCII `Snak
 | TAB-37 | Start | U | - | App-managed UI tab (menuStart_, 16x2 links/labels); no schema columns (P4) |
 | TAB-38 | Wochenstatus | U | - | App-managed UI tab (menuDashboard_, weekly KPI table); no schema columns (P4) |
 | TAB-40 | ModelCatalog | S | Provider+Model | Live model metadata (limits, prices) synced monthly; price truth for the routing editor prefill and drift check |
+| TAB-41 | WeekPlan | S | Week_Start | Frozen week plan (D209): the split and `planWeek` result computed once per week, recomputed only on a new week or a changed outlook/split config |
 
 ## 3. Tab definitions
 ### TAB-01 Config
@@ -282,6 +283,17 @@ App-managed UI tab, written by `menuDashboard_` (weekly KPI table Soll/Ist). Kin
 
 ### TAB-40 ModelCatalog
 P5: live model catalog, one row per provider+model, written only by the `catalog_sync` job (monthly trigger + admin menu item) and never by hand. Kind S, key `Provider`+`Model`. Columns: `Model` text, req, `gpt-6.2-sol`; `Provider` text, req, `litellm` (the proxy; `gemini` = direct); `Context_Length` int; `Max_Completion_Tokens` int; `Price_In_per_1M`/`Price_Out_per_1M` num (blank = no source states a price, never guessed; Gemini lists limits but no prices); `Currency` enum(EUR|USD) (`EUR` only when Config `usd_eur` is a positive number, else `USD`; blank when no price); `Source` text, `litellm+openrouter` (sources that contributed, in priority order); `Fetched_At` ts, req (an unchanged row is rewritten only when the fetch day changes, so a rerun on the same day is a no-op). The routing editor prefills from it and the drift check compares ModelRouting prices (EUR) against it, only for EUR rows: deviation above 20 percent either way raises a `price_drift` DataQuality row.
+
+### TAB-41 WeekPlan
+Purpose (D209): the week plan is computed once per week and reused by every `planDay`/`api_weekPlan` call; one row per week, key `Week_Start`. Written by `ApiPlan_freezeWeek_` (Api_plan.gs) under the script lock, never by hand. No seed rows.
+| Column | Type | Req | Example | Note |
+|---|---|---|---|---|
+| Week_Start | date | yes | `2026-12-25` | Friday of the week (`Rules.weekOf`) |
+| Outlook_Hash | text | yes | `1a2b3c4d5e6f7a8b.9c8d7e6f5a4b3c2d` | `<outlookHash>.<configHash>` from `PlanCore.weekInputHash`: OutlookDays rows of the week (Date, Training, Gym_ID, Time_Budget_Min, Session_Type_Override) and Config `plan.split_by_days` / `plan.unit_groups`; Note and Rev are not part of it |
+| Plan_Json | json | yes | `{"weekPlan":[...],"planWeek":{...}}` | split days `[{date,type,gymId,minutes}]` plus the `PlanCore.planWeek` result; cell cap 50000 chars, longer is not stored |
+| Reason | enum(new_week\|outlook_changed\|config_changed\|invalid_stored) | yes | `new_week` | why the row was (re)computed last |
+| Created_At | ts | yes | | first computation of the week |
+| Updated_At | ts | yes | | last recompute |
 
 ## 4. Entity relationships
 ```mermaid

@@ -52,6 +52,15 @@ The week is planned AS A WHOLE from the outlook, not re-derived before every ses
 - The D175/D176 machinery (last-session gap closing, `weekGapFill`/`gapfill`, warnings `week_gap_close`/`week_gap_fill`, `session:<key>` proposals) is removed.
 - Availability/swap proposals, superset rules, rest rules, time-fit proposals and `validatePlan` run unchanged after the build.
 
+## Frozen week plan (D209)
+The week plan is computed once per week and stored in the `WeekPlan` tab (TAB-41, one row per `Week_Start`, `Plan_Json` = `{weekPlan:[{date,type,gymId,minutes}], planWeek:{...}}`). `ApiPlan_buildInput_` (phase 1, `ApiPlan_freezeLoad_`) builds the key with `PlanCore.weekInputHash` (OutlookDays rows of the week: Date, Training, Gym_ID, Time_Budget_Min, Session_Type_Override; plus Config `plan.split_by_days` and `plan.unit_groups`) and asks `PlanCore.freezeDecision`:
+- **Reuse** when the row of the week exists, the key is equal and `Plan_Json` is usable: the stored split replaces the live one and `input.frozenWeek` carries the stored `planWeek`; `planDay` reads its day out of it and does not call `planWeek`. `api_weekPlan` (popup) uses it too.
+- **Recompute + upsert** (Rev+1) on a new week (`new_week`), a changed outlook part (`outlook_changed`), a changed config part (`config_changed`) or an unusable row (`invalid_stored`). Phase 2 (`ApiPlan_freezeApply_`) runs `planWeek` and writes the row under the script lock.
+- Not triggers: logged sessions, readiness, learning, catalogue/template/preference changes. Live safety limits in `planDay` (week cap, corridor max, rest rules) still apply on top of the frozen targets.
+- Fail-soft: no `WeekPlan` tab -> warning `week_freeze_off`; lock busy / write error / over 49000 chars -> warning `week_freeze_unsaved`; in both cases the week is planned live as before D209.
+- Outlook override (D208): override fields are in the key, so an edit recomputes; an explicit client parameter for one session still wins.
+- LLM review: `PlanReviewCore` (PROMPT_VERSION 4) adds `ctx.frozen_week` (`{weekStart, rev, reason, days:[{date, sessionType, targets}]}`) and tells the reviewer to judge the day against the frozen week targets without proposing a whole-week redistribution.
+
 ## Server adapter (`server/Api_plan.gs`, untestable I/O)
 `api_planDay(params)` reads tabs through `Api_ss_`, calls `PlanCore.planDay`; `api_bootstrap` fills `session` with the base plan for today (no proposals applied). Owner guard like the other endpoints. Failure -> envelope `retryable`.
 
