@@ -138,6 +138,29 @@ assert.strictEqual(preferenceSwaps.candidates.length, 1);
 assert.strictEqual(preferenceSwaps.candidates[0].experiment.change.type, 'substitution_preference');
 assert.strictEqual(preferenceSwaps.candidates[0].experiment.change.validated, true);
 
+// audit gap 7: a declined (or ignored) time_cut proposal must not take the session out of CL-03. The plan stays long, the snapshot is verified
+// for that long plan (estimate and baseline both over the budget), and the residual actual - baseline is independent of the proposal decision.
+/** @param {number} index @param {number} actual @param {boolean} declinedCut @returns {any} */
+function cutSession(index, actual, declinedCut) {
+  const base = session(index, actual);
+  const summary = JSON.parse(base.Summary_Json);
+  summary.learning.baselineEstimatedMinutes = declinedCut ? 75 : 60;
+  summary.learning.estimatedMinutes = declinedCut ? 75 : 60;
+  summary.learning.acceptedProposalIds = declinedCut ? [] : ['cut:EX_A:1'];
+  summary.learning.plannedSetCount = declinedCut ? 12 : 11;
+  base.Summary_Json = JSON.stringify(summary);
+  return base;
+}
+const declinedFlags = trainingPattern.concat(holdoutPattern).map((_, index) => index % 2 === 0);
+const cutSessions = trainingPattern.concat(holdoutPattern).map((error, index) => cutSession(index, (declinedFlags[index] ? 75 : 60) + error, declinedFlags[index]));
+cutSessions.forEach((row) => assert.strictEqual(C.eligibleSession(row, false), true, 'declined time_cut session is eligible: ' + row.Session_ID));
+assert.strictEqual(C.progress(cutSessions).largestScope, 24, 'declined and accepted cuts share one duration scope');
+const cutInput = Object.assign({}, durationInput(), { tables: Object.assign({}, durationInput().tables, { Sessions: cutSessions }) });
+const cutResult = C.duration(cutInput);
+assert.strictEqual(cutResult.artifact.status === 'insufficient', false, 'declined time_cut sessions count toward the 24 sessions');
+assert.ok(cutResult.candidate, 'duration candidate from a mixed accepted/declined time_cut history');
+assert.strictEqual(cutResult.candidate.experiment.change.minutes, 3, 'residual is actual - baseline, whatever the proposal decision');
+
 const duplicate = C.dedup([durationResult.candidate], [Object.assign({}, durationResult.candidate.proposal, { Status: 'declined' })], NOW);
 assert.strictEqual(duplicate.candidates.length, 0, 'declined identical candidates are not respammed');
 const collisionProposal = JSON.parse(JSON.stringify(durationResult.candidate.proposal));
