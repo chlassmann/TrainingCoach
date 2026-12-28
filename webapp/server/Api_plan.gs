@@ -287,6 +287,8 @@ function ApiPlan_buildInput_(ss, p) {
     weekRows: weekRows, recentRows: vi.rows, accepted: Array.isArray(p.accepted) ? p.accepted : [], weekPlan: weekPlan, // recentRows: whole Sets window (rest_min_hours needs yesterday even across the week boundary)
     rules: { estimateMinutes: Rules.estimateMinutes, volumeWeek: Rules.volumeWeek, validatePlan: Rules.validatePlan, weekOf: Rules.weekOf }
   };
+  // D217: session-RPE week-volume modifier, ONLY in learning mode active (rpeVolMod additionally needs its RuleParams); any failure = no modifier
+  try { if (typeof ApiLearning_mode_ === 'function' && ApiLearning_mode_(ss) === 'active') input.rpeSessions = objs(sess); } catch (e) { delete input.rpeSessions; }
   ApiPlan_freezeApply_(ss, input, params, freeze, weekPlan, weekStart);
   if (reviewRows && input.frozenWeek) reviewRows.frozenWeek = { weekStart: weekStart, rev: freeze.rev, reason: freeze.reason, days: input.frozenWeek.days };
   var baselineInput = input, baselineParams = params;
