@@ -246,4 +246,28 @@ assert.strictEqual(C.outcomes(Object.assign({}, legacyInput, { tables: Object.as
   assert.strictEqual(C.progress(durationInput().tables.Sessions).largestScope, 24, 'the full fixture reaches the CL-03 threshold');
 }
 
+
+/* Audit 2026-12 gap #4: 24 clean sessions split over two time budgets fall short of the exact scope, but the coarse Session_Type|Gym scope calibrates. */
+{
+  const split = durationInput();
+  split.tables.Sessions.forEach((/** @type {any} */ row, /** @type {number} */ index) => {
+    row.Time_Budget_Min = index % 2 ? 45 : 60;
+  });
+  assert.ok(C.progress(split.tables.Sessions).largestScope >= C.CL03_MIN_SESSIONS, 'the counter follows the same coarse fallback duration() uses');
+  const fallback = C.duration(split);
+  assert.ok(fallback.candidate, 'coarse fallback yields a candidate: ' + JSON.stringify(fallback.artifact));
+  assert.strictEqual(fallback.candidate.scopeKey, 'duration|Pull|G1|*');
+  assert.ok(C.durationScopeMatches('duration|Pull|G1|*', split.tables.Sessions[0]), 'coarse key covers its sessions in outcomes');
+  assert.ok(C.durationScopeMatches('duration|Pull|G1|A|60', split.tables.Sessions[0]), 'exact key still covers its session');
+  assert.ok(!C.durationScopeMatches('duration|Push|G1|*', split.tables.Sessions[0]), 'other type is not covered');
+  const few = durationInput();
+  few.tables.Sessions = few.tables.Sessions.slice(0, 23);
+  assert.strictEqual(C.duration(few).artifact.status, 'insufficient', 'under 24 even coarsely stays insufficient');
+  const other = durationInput();
+  other.tables.Sessions.forEach((/** @type {any} */ row, /** @type {number} */ index) => { row.Time_Budget_Min = 45 + index; if (index % 2) row.Gym_ID = 'G2'; });
+  assert.strictEqual(C.duration(other).artifact.status, 'insufficient', 'different gyms are never pooled');
+  const mixed = durationInput();
+  mixed.tables.Sessions.forEach((/** @type {any} */ row, /** @type {number} */ index) => { row.Time_Budget_Min = 45 + index; if (index >= 12) row.Summary_Json = row.Summary_Json.replace('"planStructure":"A"', '"planStructure":"B"'); });
+  assert.strictEqual(C.duration(mixed).artifact.status, 'insufficient', 'pooled sessions of different plan structures are not mixed');
+}
 console.log('learning_core_test: ok');
