@@ -1415,7 +1415,8 @@ test('D207 review: a day inside the rest window of an earlier target day gets no
 });
 
 // ---- D208 automatic split: day count -> session sequence (Config plan.split_by_days), unit muscle groups (Config plan.unit_groups) ----
-// fixtures = the proposed sheet values (docs/webapp/research/2026-12-split-auswahl.md), not code defaults
+// fixtures = the shape of the sheet values (docs/webapp/research/2026-12-split-auswahl.md) with the muscle names of the inline test catalogue;
+// the live value (Rev 4, Lats/Upper Back/Traps/... plus catalogue 'Back') is guarded by tests/config_unit_groups_test.js
 const SPLIT = { 1: ['Full Body A'], 2: ['Full Body A', 'Full Body B'], 3: ['Full Body A', 'Full Body B', 'Full Body C'], 4: ['FB Push A', 'FB Pull A', 'FB Push B', 'FB Pull B'],
   5: ['Push', 'Pull', 'Legs A', 'Upper', 'Lower'], 6: ['Push A', 'Pull A', 'Legs A', 'Push B', 'Pull B', 'Legs B'], 7: ['Push A', 'Pull A', 'Legs A', 'Push B', 'Pull B', 'Legs B', 'Gaps'] };
 const UPPER = ['Chest', 'Back', 'Side Delts', 'Rear Delts', 'Biceps', 'Triceps'];
