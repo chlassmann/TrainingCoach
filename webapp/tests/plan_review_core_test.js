@@ -109,7 +109,7 @@ test('review: one schema-checked sync AG-03 call and successful-result dedup', (
   assert.strictEqual(calls.length, 1);
   assert.strictEqual(calls[0].task, 'AG-03');
   assert.strictEqual(calls[0].sync, true);
-  assert.strictEqual(calls[0].maxTotalMs, 6000);
+  assert.strictEqual(calls[0].maxTotalMs, 25000, 'issue #141: 6 s was shorter than a real AG-03 answer (10 s)');
   assert.strictEqual(calls[0].promptVersion, 3);
   assert.strictEqual(calls[0].schema.name, 'plan_review');
   assert.strictEqual(storedId, PlanReviewCore.opIdFor(c));
@@ -234,6 +234,15 @@ test('reviewNeed (D205): planned budget = raw outlook minutes (like the client s
 test('reviewNeed (D208 review): the auto-split type "FB Push A" equals the explicit unit "FBPush" / "fbpush" (no type_changed); a real switch still is one', () => {
   for (const st of ['FBPush', 'fbpush', 'FB Push A']) assert.ok(!PlanReviewCore.reviewNeed(quiet({ plannedType: 'FB Push A', weekDay: { date: '2026-12-26', type: 'FB Push A' }, sessionType: st })).reasons.includes('type_changed'), st);
   assert.ok(PlanReviewCore.reviewNeed(quiet({ plannedType: 'FB Push A', weekDay: { date: '2026-12-26', type: 'FB Push A' }, sessionType: 'Pull' })).reasons.includes('type_changed'));
+});
+
+test('issue #141: review budget from Config is clamped to 6-60 s, invalid -> default', () => {
+  assert.strictEqual(PlanReviewCore.budgetMs(undefined), 25000);
+  assert.strictEqual(PlanReviewCore.budgetMs(''), 25000);
+  assert.strictEqual(PlanReviewCore.budgetMs('abc'), 25000);
+  assert.strictEqual(PlanReviewCore.budgetMs(15000), 15000);
+  assert.strictEqual(PlanReviewCore.budgetMs('1000'), 6000);
+  assert.strictEqual(PlanReviewCore.budgetMs(999999), 60000);
 });
 
 if (failed) process.exitCode = 1;
