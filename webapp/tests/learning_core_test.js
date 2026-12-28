@@ -246,6 +246,34 @@ assert.strictEqual(C.outcomes(Object.assign({}, legacyInput, { tables: Object.as
   assert.strictEqual(C.progress(durationInput().tables.Sessions).largestScope, 24, 'the full fixture reaches the CL-03 threshold');
 }
 
+{ // D215 CL-08 skip_pattern (audit gap #5)
+  /** @param {number} i @param {string} status @returns {any} */
+  const skipSet = (i, status) => set(100 + i, { Set_ID: 'SK' + i, Session_ID: 'S' + i, Exercise_ID: 'EX_SKIP', Status: status });
+  const sessions = [0, 1, 2, 3, 4].map((i) => session(i * 2, 60));
+  const mk = (/** @type {string[]} */ statuses, /** @type {any} */ extra = undefined) => Object.assign({ mode: 'shadow', nowIso: NOW, jobId: 'J', tables: { Sessions: sessions, Sets: statuses.map((st, i) => skipSet(i * 2, st)), Proposals: [], Preferences: [] } }, extra || {});
+  const hit = C.skipPatterns(mk(['skipped', 'done', 'skipped', 'skipped', 'done']));
+  assert.strictEqual(hit.proposals.length, 1, JSON.stringify(hit.artifacts));
+  const rule = JSON.parse(hit.proposals[0].Payload_Json).suggested_change.rule;
+  assert.deepStrictEqual([rule.Priority, rule.Scope_Type, rule.Scope_Value, rule.Rule_Type, rule.Rule_Json.skip_pattern], ['soft', 'exercise', 'EX_SKIP', 'exclude', true]);
+  assert.strictEqual(C.review(mk(['skipped', 'done', 'skipped', 'skipped', 'done'])).proposals.filter((/** @type {any} */ p) => p.Proposal_ID.startsWith('PR_SK_')).length, 1, 'review() carries it');
+  assert.strictEqual(C.skipPatterns(mk(['skipped', 'done', 'skipped', 'done', 'done'])).proposals.length, 0, '2 of 5 is not enough');
+  assert.strictEqual(C.skipPatterns(mk(['skipped', 'skipped', 'skipped'])).proposals.length, 0, 'fewer than 5 exposures');
+  assert.strictEqual(C.skipPatterns(mk(['skipped', 'skipped', 'skipped', 'done', 'done'], { mode: 'off' })).proposals.length, 1, 'skipPatterns itself is mode-agnostic');
+  assert.strictEqual(C.review(mk(['skipped', 'skipped', 'skipped', 'done', 'done'], { mode: 'off' })).proposals.length, 0, 'off mode proposes nothing');
+  const pending = hit.proposals[0];
+  assert.strictEqual(C.skipPatterns(mk(['skipped', 'done', 'skipped', 'skipped', 'done'], { tables: Object.assign(mk([]).tables, { Sets: mk(['skipped', 'done', 'skipped', 'skipped', 'done']).tables.Sets, Proposals: [pending] }) })).proposals.length, 0, 'pending proposal dedups');
+  const slid = mk(['skipped', 'done', 'skipped', 'skipped', 'done']); slid.tables.Proposals = [Object.assign({}, pending, { Status: 'declined' })]; slid.tables.Sets = slid.tables.Sets.map((/** @type {any} */ x, /** @type {number} */ i) => i === 1 ? Object.assign({}, x, { Status: 'skipped' }) : x);
+  assert.strictEqual(C.skipPatterns(slid).proposals.length, 0, 'a declined exercise is not re-proposed when the window slides');
+  const withPref = mk(['skipped', 'done', 'skipped', 'skipped', 'done']); withPref.tables.Preferences = [{ Rule_ID: 'R', Active: 'TRUE', Scope_Type: 'exercise', Rule_Type: 'exclude', Scope_Value: 'EX_SKIP' }];
+  assert.strictEqual(C.skipPatterns(withPref).proposals.length, 0, 'already excluded');
+  const P = require('../server/proposal_core.js');
+  let seq = 0;
+  const accepted = /** @type {any} */ (P.decide(Object.assign({ Rev: 1, Applied_Change_ID: '' }, pending), { decision: 'accept', baseRev: 1, nowIso: NOW }, { preferences: [], changeLog: [], newId: (/** @type {string} */ prefix) => prefix + '_' + (++seq) }));
+  assert.ok(accepted.ok, JSON.stringify(accepted.err || {}));
+  const row = accepted.writes[0].row;
+  assert.deepStrictEqual([row.Scope_Type, row.Scope_Value, row.Rule_Type, row.Priority, row.Active], ['exercise', 'EX_SKIP', 'exclude', 'soft', 'TRUE']);
+}
+
 
 /* Audit 2026-12 gap #4: 24 clean sessions split over two time budgets fall short of the exact scope, but the coarse Session_Type|Gym scope calibrates. */
 {

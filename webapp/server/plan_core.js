@@ -720,7 +720,10 @@ var PlanCore = (function () {
         sessionKey = next;
       }
     }
-    var tpl = pickTemplate(input.templates || [], sessionKey);
+    /* D215 (CL-08): an accepted skip_pattern preference hides that exercise from the template (soft; pool/catalogue path unchanged) */
+    var skipHidden = /** @type {Record<string,boolean>} */ ({});
+    (input.prefs || []).map(normPref).forEach(function (/** @type {any} */ p) { if (p.Active && p.Scope_Type === 'exercise' && p.Rule_Type === 'exclude' && p.Rule_Json && p.Rule_Json.skip_pattern === true) skipHidden[String(p.Scope_Value)] = true; });
+    var tpl = pickTemplate((input.templates || []).filter(function (/** @type {any} */ r) { return !skipHidden[String(r.Exercise_ID)]; }), sessionKey);
     // P6-1: no template of this unit -> build the skeleton from the exercise pool (anchors + gym-available catalogue) instead of failing
     var poolMode = !tpl;
     var UNIT_LABEL = { pull: 'Pull', push: 'Push', legsa: 'Legs A', upper: 'Upper', fullbody: 'Full Body', fbpush: 'Ganzkörper Push', fbpull: 'Ganzkörper Pull', lower: 'Lower', gaps: 'Lücken' };
