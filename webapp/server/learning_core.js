@@ -321,6 +321,51 @@ var LearningCore = (function () {
     });
     return { artifacts: artifacts, questions: questions, candidates: candidates };
   }
+  /**
+   * Audit 2026-12 gap #5 (CL-07, D215): an exercise skipped in >=3 of its last 5 exposures (>=2 weeks) yields a soft Preferences proposal
+   * (Scope exercise, Rule_Type exclude, Rule_Json {skip_pattern:true}); plan_core.planDay drops such exercises from the template.
+   * Plain `preference` finding (user-gated accept via applyPreference), no learning experiment. @param {LearningInput} input @returns {{artifacts:any[],proposals:any[]}}
+   */
+  function skipPatterns(input) {
+    var tables = input.tables || {};
+    var bySession = new Map();
+    (tables.Sessions || []).forEach(function (/** @type {any} */ row) { if (text(row.Status) === 'finished') bySession.set(text(row.Session_ID), row); });
+    var superseded = new Set(), perExercise = new Map();
+    (tables.Sets || []).forEach(function (/** @type {any} */ row) { if (text(row.Supersedes_ID)) superseded.add(text(row.Supersedes_ID)); });
+    (tables.Sets || []).forEach(function (/** @type {any} */ row) {
+      var session = bySession.get(text(row.Session_ID)), id = text(row.Exercise_ID), status = text(row.Status);
+      if (!session || !id || text(row.Role) === 'warmup' || (text(row.Supersedes_ID) && status === 'skipped') || superseded.has(text(row.Set_ID)) || text(row.Substitution_Of)) return;
+      if (status !== 'done' && status !== 'skipped') return;
+      if (!perExercise.has(id)) perExercise.set(id, new Map());
+      var exposures = perExercise.get(id), entry = exposures.get(text(row.Session_ID)) || { session: session, done: 0, skipped: 0 };
+      if (status === 'done') entry.done++; else entry.skipped++;
+      exposures.set(text(row.Session_ID), entry);
+    });
+    var blocked = new Set((tables.Preferences || []).filter(function (/** @type {any} */ row) { return bool(row.Active) && text(row.Scope_Type) === 'exercise' && text(row.Rule_Type) === 'exclude'; }).map(function (/** @type {any} */ row) { return text(row.Scope_Value); }));
+    var existing = new Map((tables.Proposals || []).map(function (/** @type {any} */ row) { return [text(row.Proposal_ID), row]; }));
+    var now = text(input.nowIso), mode = modeOf(input.mode);
+    /** @type {any[]} */ var artifacts = [];
+    /** @type {any[]} */ var proposals = [];
+    Array.from(perExercise.keys()).sort().forEach(function (id) {
+      var recent = Array.from(perExercise.get(id).values()).sort(function (/** @type {any} */ a, /** @type {any} */ b) { return text(a.session.Date).localeCompare(text(b.session.Date)) || text(a.session.Session_ID).localeCompare(text(b.session.Session_ID)); }).slice(-5);
+      var skipped = recent.filter(function (/** @type {any} */ e) { return e.skipped > 0 && e.done === 0; });
+      var weeks = new Set(skipped.map(function (/** @type {any} */ e) { return text(e.session.Week_Start).slice(0, 10); }));
+      var artifact = { ruleId: 'CL-07', scopeKey: 'skip|' + id, skipped: skipped.length, weeks: weeks.size, recentExposures: recent.length };
+      if (recent.length < 5 || skipped.length < 3 || weeks.size < 2) { if (skipped.length) artifacts.push(Object.assign(artifact, { status: 'insufficient' })); return; }
+      if (blocked.has(id)) { artifacts.push(Object.assign(artifact, { status: 'already_excluded' })); return; }
+      var sessionIds = skipped.map(function (/** @type {any} */ e) { return text(e.session.Session_ID); }).sort();
+      var proposalId = 'PR_SK_' + hash().hashCanonical(JSON.stringify({ rule: 'CL-07', exercise: id })).slice(0, 40);
+      var prior = existing.get(proposalId), priorStatus = prior ? text(prior.Status) : '';
+      if (prior && (priorStatus === 'pending' || priorStatus === 'accepted' || priorStatus === 'declined' || (priorStatus === 'deferred' && Date.parse(now) - Date.parse(text(prior.Decided_At)) < 7 * DAY_MS))) { artifacts.push(Object.assign(artifact, { status: 'suppressed' })); return; }
+      var detailDe = 'Übung ' + id + ' wurde in ' + skipped.length + ' der letzten ' + recent.length + ' Einheiten übersprungen. Als weiche Regel aus künftigen Plänen ausblenden? (Rückgängig über Präferenzen.)';
+      var rule = { Priority: 'soft', Scope_Type: 'exercise', Scope_Value: id, Rule_Type: 'exclude', Rule_Json: { skip_pattern: true }, Text_DE: ('Übung ' + id + ' häufig übersprungen: ausblenden').slice(0, 300) };
+      var payload = { learning: true, mode: mode, finding: { type: 'learning', severity: 'info', text_de: detailDe, detail: detailDe }, suggested_change: { kind: 'preference', type: 'preference', detail: detailDe, rule: rule }, evidence: { ruleId: 'CL-07', exerciseId: id, skippedSessionIds: sessionIds, recentExposures: recent.length } };
+      artifacts.push(Object.assign(artifact, { status: 'candidate', proposalId: proposalId }));
+      proposals.push({ Proposal_ID: proposalId, Kind: 'review_finding', Status: 'pending', Payload_Json: JSON.stringify(payload), Validation_Json: JSON.stringify({ passed: true, deterministic: true, ruleId: 'CL-07' }),
+        Summary_DE: detailDe, Job_ID: text(input.jobId), Llm_Usage_ID: '', Created_At: now, Decided_At: '', Applied_Change_ID: '', Rev: 1 });
+    });
+    return { artifacts: artifacts, proposals: proposals };
+  }
   /** @param {any[]} candidates @param {any[]} proposals @param {string} nowIso @returns {{candidates:any[],collisions:any[]}} */
   function dedup(candidates, proposals, nowIso) {
     var byId = new Map();
@@ -403,12 +448,12 @@ var LearningCore = (function () {
     var mode = modeOf(input.mode);
     if (mode === 'off') return { mode: mode, proposals: [], artifacts: [], questions: [], outcomeSuccessors: [], collisions: [] };
     input.tables = input.tables || {}; input.revisions = input.revisions || revisions(input.tables);
-    var durationResult = duration(input), substitutionResult = substitutions(input);
+    var durationResult = duration(input), substitutionResult = substitutions(input); var skipResult = skipPatterns(input);
     var candidates = [durationResult.candidate].concat(substitutionResult.candidates).filter(Boolean);
     candidates = evaluation().prioritizeCandidates(candidates);
     var deduped = dedup(candidates, input.tables.Proposals || [], text(input.nowIso));
     var research = (input.tables.Proposals || []).filter(function (/** @type {any} */ row) { return text(row.Kind) === 'principle_logic' && text(row.Status) === 'accepted_needs_release'; }).map(function (/** @type {any} */ row) { return { ruleId: 'CL-06', status: 'accepted_needs_release', proposalId: text(row.Proposal_ID), message: 'Externe Evidenz bleibt freigabepflichtig; kein selbstmodifizierender Code.' }; });
-    return { mode: mode, proposals: deduped.candidates.slice(0, 1).map(function (made) { return made.proposal; }), artifacts: [durationResult.artifact].concat(substitutionResult.artifacts, research),
+    return { mode: mode, proposals: deduped.candidates.slice(0, 1).map(function (made) { return made.proposal; }).concat(skipResult.proposals.slice(0, 1)), artifacts: [durationResult.artifact].concat(substitutionResult.artifacts, skipResult.artifacts, research),
       questions: substitutionResult.questions, outcomeSuccessors: input.skipOutcomes ? [] : outcomes(input), collisions: deduped.collisions };
   }
   /** P1-6: truncateStrings opt-in — a long plan-snapshot text (Cue/Notes from real data) used to throw clhash "string limit". @param {any} payload @returns {string} */
@@ -465,7 +510,7 @@ var LearningCore = (function () {
   function learningReviewRef(jobId) { var full = 'LEARNING_REVIEW_' + String(jobId); return full.length <= 64 ? full : 'LEARNING_REVIEW_' + hash().sha256Hex(String(jobId)).slice(0, 32); }
   return { learningReviewOpId: learningReviewOpId, learningReviewRef: learningReviewRef, modeOf: modeOf, cleanRow: cleanRow, revisionOfRows: revisionOfRows, manifestOf: manifestOf, revisionOfManifest: revisionOfManifest, currentBaselineRevision: currentBaselineRevision,
     revisions: revisions, contextOf: contextOf, cleanContext: cleanContext, snapshotOf: snapshotOf, eligibleSession: eligibleSession, sessionBlocker: sessionBlocker, progress: progress, CL03_MIN_SESSIONS: CL03_MIN_SESSIONS, latestSets: latestSets,
-    duration: duration, substitutions: substitutions, compatibility: compatibility, dedup: dedup, outcomes: outcomes, review: review,
+    duration: duration, skipPatterns: skipPatterns, substitutions: substitutions, compatibility: compatibility, dedup: dedup, outcomes: outcomes, review: review,
     planSnapshot: planSnapshot, snapshotId: snapshotId, verifySnapshot: verifySnapshot, unverifiedReason: unverifiedReason, sourceManifest: sourceManifest, decimalStrings: decimalStrings, canonicalJson: canonicalJson };
 })();
 

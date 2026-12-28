@@ -1527,4 +1527,13 @@ test('frozen week: an unusable frozenWeek (ok:false) is ignored, planDay recompu
   /** @param {any} x */ function sets0(x) { return JSON.stringify(x.plan.exercises.map((/** @type {any} */ e) => [e.exerciseId, e.sets && e.sets.length])); }
 });
 
+test('D215 CL-07: an active skip_pattern exclude preference hides that exercise from the template; an inactive or plain one does not', () => {
+  const skipPref = (/** @type {any} */ over) => Object.assign({ Rule_ID: 'RUL_sk', Priority: 'soft', Scope_Type: 'exercise', Scope_Value: 'EX_hip_thrust', Rule_Type: 'exclude', Rule_Json: '{"skip_pattern":true}', Text_DE: 'x', Active: 'TRUE' }, over);
+  const ids = (/** @type {any[]} */ extra) => flat(PlanCore.planDay(input({ prefs: [...prefs, ...extra] }), params).plan).map((f) => f.exerciseId);
+  assert.ok(ids([]).includes('EX_hip_thrust'), 'baseline has the exercise');
+  assert.ok(!ids([skipPref({})]).includes('EX_hip_thrust'), 'accepted skip_pattern removes it');
+  assert.ok(ids([skipPref({ Active: 'FALSE' })]).includes('EX_hip_thrust'), 'deactivated rule restores it');
+  assert.ok(ids([skipPref({ Rule_Json: '' })]).includes('EX_hip_thrust'), 'a plain exclude without skip_pattern is untouched here');
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
