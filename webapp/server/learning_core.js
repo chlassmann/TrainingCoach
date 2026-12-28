@@ -176,6 +176,10 @@ var LearningCore = (function () {
     var snapshot = snapshotOf(session);
     return [session.Session_Type, session.Gym_ID, snapshot.planStructure, session.Time_Budget_Min].join('|');
   }
+  /** Audit 2026-12 gap #4: coarser fallback scope (Session_Type|Gym, any plan structure/budget). Used only when no exact scope reaches the threshold. @param {any} session @returns {string} */
+  function coarseDurationScope(session) { return [session.Session_Type, session.Gym_ID, '*'].join('|'); }
+  /** Does an experiment's Scope_Key cover this session (exact scope or the coarse fallback scope)? @param {any} scopeKey @param {any} session @returns {boolean} */
+  function durationScopeMatches(scopeKey, session) { var key = text(scopeKey); return key === 'duration|' + durationScope(session) || key === 'duration|' + coarseDurationScope(session); }
   /** Why a session does not count for CL-03 ('' = counts). Mirrors eligibleSession(session, false) exactly (a test pins the equivalence). @param {any} session @returns {string} */
   function sessionBlocker(session) {
     var snapshot = snapshotOf(session), context = contextOf(session);
@@ -189,15 +193,16 @@ var LearningCore = (function () {
    * the largest duration scope (what duration() actually needs 24 of) and why the others do not count. @param {any[]} sessions @param {number=} required @returns {any}
    */
   function progress(sessions, required) {
-    var need = required || CL03_MIN_SESSIONS, finished = 0, eligible = 0, groups = new Map(), reasons = /** @type {Record<string,number>} */ ({});
+    var need = required || CL03_MIN_SESSIONS, finished = 0, eligible = 0, groups = new Map(), coarseGroups = new Map(), reasons = /** @type {Record<string,number>} */ ({});
     (sessions || []).forEach(function (/** @type {any} */ session) {
       if (text(session.Status) === 'finished') finished++;
       var why = sessionBlocker(session);
       if (why) { if (why !== 'not_finished') reasons[why] = (reasons[why] || 0) + 1; return; }
       eligible++;
       var key = durationScope(session); groups.set(key, (groups.get(key) || 0) + 1);
+      var coarseKey = coarseDurationScope(session) + '|' + text(snapshotOf(session).planStructure); coarseGroups.set(coarseKey, (coarseGroups.get(coarseKey) || 0) + 1);
     });
-    var largest = 0; groups.forEach(function (count) { if (count > largest) largest = count; });
+    var largest = 0; groups.forEach(function (count) { if (count > largest) largest = count; }); coarseGroups.forEach(function (count) { if (count > largest) largest = count; });
     return { required: need, finished: finished, eligible: eligible, largestScope: largest, scopes: groups.size, reasons: reasons };
   }
   /** @param {any[]} rows @returns {any[]} */
@@ -245,6 +250,11 @@ var LearningCore = (function () {
     sessions.forEach(function (/** @type {any} */ session) { var key = durationScope(session); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(session); });
     /** @type {any} */ var best = null;
     groups.forEach(function (rows, key) { if (!best || rows.length > best.rows.length || (rows.length === best.rows.length && key < best.key)) best = { key: key, rows: rows }; });
+    if (!best || best.rows.length < CL03_MIN_SESSIONS) {
+      var coarse = new Map();
+      sessions.forEach(function (/** @type {any} */ session) { var key = coarseDurationScope(session); if (!coarse.has(key)) coarse.set(key, []); coarse.get(key).push(session); });
+      coarse.forEach(function (/** @type {any[]} */ pooled, key) { var lastStructure = text(snapshotOf(pooled[pooled.length - 1]).planStructure), rows = pooled.filter(function (/** @type {any} */ row) { return text(snapshotOf(row).planStructure) === lastStructure; }); if (rows.length >= CL03_MIN_SESSIONS && (!best || best.rows.length < CL03_MIN_SESSIONS || rows.length > best.rows.length || (rows.length === best.rows.length && key < best.key))) best = { key: key, rows: rows }; });
+    }
     if (!best || best.rows.length < CL03_MIN_SESSIONS) return { artifact: { ruleId: 'CL-03', status: 'insufficient', eligibleSessions: sessions.length, required: CL03_MIN_SESSIONS }, candidate: null };
     var holdout = best.rows.slice(-12), training = best.rows.slice(0, -12).slice(-12);
     var residuals = training.map(function (/** @type {any} */ session) { return number(session.Session_Min) - number(snapshotOf(session).baselineEstimatedMinutes); });
@@ -411,7 +421,7 @@ var LearningCore = (function () {
       var change = json(row.Change_Json, {}), activated = Date.parse(text(row.Activated_At));
       var matched = sessions.filter(function (/** @type {any} */ session) {
         var snapshot = snapshotOf(session), ended = Date.parse(text(session.Ended_At || session.Date));
-        return isFinite(ended) && ended >= activated && ended <= now && !safety.has(text(session.Session_ID)) && (snapshot.experimentIds || []).indexOf(text(row.Experiment_ID)) >= 0 && eligibleSession(session, change.type !== 'duration_calibration') && (change.type !== 'duration_calibration' || text(row.Scope_Key) === 'duration|' + durationScope(session));
+        return isFinite(ended) && ended >= activated && ended <= now && !safety.has(text(session.Session_ID)) && (snapshot.experimentIds || []).indexOf(text(row.Experiment_ID)) >= 0 && eligibleSession(session, change.type !== 'duration_calibration') && (change.type !== 'duration_calibration' || durationScopeMatches(row.Scope_Key, session));
       });
       if (change.type === 'volume_adjust') { out.push(successor(row, 'inconclusive', text(input.nowIso), { experimentId: text(row.Experiment_ID), reason: 'rule_retired_d206' })); return; } // CL-04 removed (D206): close old experiments instead of leaving them active
       var minimum = Number(row.Min_Outcomes || 3);
@@ -509,7 +519,7 @@ var LearningCore = (function () {
   /** OpsDedup ref of a learning_review job result: 'LEARNING_REVIEW_' + Job_ID, hashed when that would exceed 64 chars (Job_IDs of earlier calls keep their old ref). @param {string} jobId @returns {string} */
   function learningReviewRef(jobId) { var full = 'LEARNING_REVIEW_' + String(jobId); return full.length <= 64 ? full : 'LEARNING_REVIEW_' + hash().sha256Hex(String(jobId)).slice(0, 32); }
   return { learningReviewOpId: learningReviewOpId, learningReviewRef: learningReviewRef, modeOf: modeOf, cleanRow: cleanRow, revisionOfRows: revisionOfRows, manifestOf: manifestOf, revisionOfManifest: revisionOfManifest, currentBaselineRevision: currentBaselineRevision,
-    revisions: revisions, contextOf: contextOf, cleanContext: cleanContext, snapshotOf: snapshotOf, eligibleSession: eligibleSession, sessionBlocker: sessionBlocker, progress: progress, CL03_MIN_SESSIONS: CL03_MIN_SESSIONS, latestSets: latestSets,
+    revisions: revisions, contextOf: contextOf, cleanContext: cleanContext, snapshotOf: snapshotOf, eligibleSession: eligibleSession, sessionBlocker: sessionBlocker, progress: progress, coarseDurationScope: coarseDurationScope, durationScopeMatches: durationScopeMatches, CL03_MIN_SESSIONS: CL03_MIN_SESSIONS, latestSets: latestSets,
     duration: duration, skipPatterns: skipPatterns, substitutions: substitutions, compatibility: compatibility, dedup: dedup, outcomes: outcomes, review: review,
     planSnapshot: planSnapshot, snapshotId: snapshotId, verifySnapshot: verifySnapshot, unverifiedReason: unverifiedReason, sourceManifest: sourceManifest, decimalStrings: decimalStrings, canonicalJson: canonicalJson };
 })();

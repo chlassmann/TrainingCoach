@@ -305,9 +305,13 @@ function ApiLearning_resultScopeKey_(result, built) {
   return 'duration|' + [result.plan.sessionType, result.gymId || built.gymId, structure, result.timeBudgetMin || built.budget].join('|');
 }
 
+function ApiLearning_coarseScopeKey_(result, built) {
+  return 'duration|' + [result.plan.sessionType, result.gymId || built.gymId, '*'].join('|');
+}
+
 function ApiLearning_enforceDurationScope_(built, params, result, applied) {
   var current = applied || [], mismatch = current.some(function (override) {
-    return String(override.change && override.change.type || '') === 'duration_calibration' && String(override.row.Scope_Key) !== ApiLearning_resultScopeKey_(result, built);
+    return String(override.change && override.change.type || '') === 'duration_calibration' && String(override.row.Scope_Key) !== ApiLearning_resultScopeKey_(result, built) && String(override.row.Scope_Key) !== ApiLearning_coarseScopeKey_(result, built);
   });
   if (!mismatch) {
     result.learningParams = params;

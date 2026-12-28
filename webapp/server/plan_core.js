@@ -354,6 +354,34 @@ var PlanCore = (function () {
   }
 
   /**
+   * D217 (learning audit gap #2): conservative week-volume modifier from the session-RPE trend. Pure. Returns the number of sets
+   * to LOWER each group's weekly target by (0 = no change). Fires only when ALL of these RuleParams exist and are valid
+   * (`learning.rpe_mod.sets` 1-2, `.weeks` 2-6, `.threshold` 1-10, `.min_sessions` >= 1) and each of the `weeks` calendar weeks
+   * BEFORE `weekStart` has >= min_sessions finished sessions with a Session_RPE and a mean >= threshold. Missing/invalid input -> 0.
+   * @param {any} sessions Sessions rows ({Date, Status, Session_RPE}) @param {string} weekStart @param {Record<string, any>} params @param {any} rules {weekOf}
+   * @returns {number}
+   */
+  function rpeVolMod(sessions, weekStart, params, rules) {
+    try {
+      if (!Array.isArray(sessions) || !params || !rules || typeof rules.weekOf !== 'function' || !/^\d{4}-\d{2}-\d{2}$/.test(String(weekStart))) return 0;
+      var sets = params['learning.rpe_mod.sets'], weeks = params['learning.rpe_mod.weeks'], thr = params['learning.rpe_mod.threshold'], minS = params['learning.rpe_mod.min_sessions'];
+      if (!Number.isInteger(sets) || sets < 1 || sets > 2 || !Number.isInteger(weeks) || weeks < 2 || weeks > 6 || typeof thr !== 'number' || !(thr >= 1 && thr <= 10) || !Number.isInteger(minS) || minS < 1) return 0;
+      for (var k = 1; k <= weeks; k++) {
+        var ws = new Date(Date.parse(weekStart + 'T00:00:00Z') - 7 * k * 86400000).toISOString().slice(0, 10);
+        /** @type {number[]} */ var rpes = [];
+        sessions.forEach(function (/** @type {any} */ s) {
+          var d = isoDay(s && s.Date), r = Number(s && s.Session_RPE);
+          if (!s || String(s.Status) !== 'finished' || !d || s.Session_RPE === '' || s.Session_RPE == null || !(r >= 1 && r <= 10)) return;
+          if (rules.weekOf(d) === ws) rpes.push(r);
+        });
+        if (rpes.length < minS) return 0;
+        if (rpes.reduce(function (a, b) { return a + b; }, 0) / rpes.length < thr) return 0;
+      }
+      return sets;
+    } catch { return 0; } // fail-safe: any error = no modifier
+  }
+
+  /**
    * D179: plan the WHOLE week at once from the outlook. `input.weekPlan` = the week's outlook plan ([{date,type,gymId,minutes}],
    * split days overlaid with OutlookDays, built in Api_plan.gs); `input.date` is the reference day - days before it are already
    * logged (their volume is in weekRows), so the distribution runs over the remaining planned days only.
@@ -412,6 +440,8 @@ var PlanCore = (function () {
     Object.keys(cat).forEach(function (id) { cat[id].direct.concat(cat[id].indirect).forEach(function (/** @type {string} */ m) { known[m] = true; }); });
     var groups = (coreGroups && coreGroups.length ? coreGroups : Object.keys(known)).filter(function (/** @type {string} */ g) { return known[g]; });
     var targetMin = typeof params['corridor.target.min'] === 'number' ? params['corridor.target.min'] : (typeof params['corridor.ok.min'] === 'number' ? params['corridor.ok.min'] : 0);
+    var rpeMod = Array.isArray(input.rpeSessions) ? rpeVolMod(input.rpeSessions, weekStart, params, rules) : 0; // D217: input.rpeSessions is set by Api_plan.gs only in learning mode active
+    if (rpeMod > 0 && typeof params['corridor.ok.min'] === 'number') warnings.push({ code: 'rpe_vol_mod', msg: 'Hohe Session-RPE der letzten Wochen: Wochenziel je Gruppe um ' + rpeMod + ' Satz/Sätze gesenkt (nie unter dem Korridor-Minimum)' });
     /** @type {Record<string,number>} */ var need = {};
     /** @type {Record<string,number>} */ var capOf = {};
     groups.forEach(function (/** @type {string} */ g) {
@@ -419,6 +449,7 @@ var PlanCore = (function () {
       var cap = typeof params[capKey] === 'number' ? params[capKey] : (typeof params['corridor.target.max'] === 'number' ? params['corridor.target.max'] : targetMin);
       capOf[g] = cap;
       var goal = Math.min(targetMin, cap); // Corridor-Min, max. Cap
+      if (rpeMod > 0 && typeof params['corridor.ok.min'] === 'number') goal = Math.max(Math.min(goal, params['corridor.ok.min']), goal - rpeMod); // D217: never below the corridor minimum
       var gap = goal - (weekVol.byGroup[g] || 0); // a user-capped group (calves) never needs more than its cap
       if (gap > 1e-9) need[g] = gap;
     });
@@ -1334,7 +1365,7 @@ var PlanCore = (function () {
     return { topIds: topIds, ok: vp.ok, source: source, plan: plan, proposals: proposals, estMin: r2(estMin), baselineEstMin: r2(baselineEstMin), weekAfter: weekAfter, validation: vp, warnings: warnings };
   }
 
-  return { planDay: planDay, planWeek: planWeek, freezeDecision: freezeDecision, weekInputHash: weekInputHash, assignSplit: assignSplit, variantOf: variantOf, UNITS: UNITS, UNIT_ENUM: UNIT_ENUM, availability: availability, ROTATION: ROTATION, ALIAS: ALIAS, weekdaySplitFromCycle: weekdaySplitFromCycle, catalogue: catalogue, pickTemplate: pickTemplate, templateCoverOf: templateCoverOf, stKey: stKey, stRot: stRot, parseRir: parseRir, coarsePattern: coarsePattern };
+  return { planDay: planDay, planWeek: planWeek, freezeDecision: freezeDecision, rpeVolMod: rpeVolMod, weekInputHash: weekInputHash, assignSplit: assignSplit, variantOf: variantOf, UNITS: UNITS, UNIT_ENUM: UNIT_ENUM, availability: availability, ROTATION: ROTATION, ALIAS: ALIAS, weekdaySplitFromCycle: weekdaySplitFromCycle, catalogue: catalogue, pickTemplate: pickTemplate, templateCoverOf: templateCoverOf, stKey: stKey, stRot: stRot, parseRir: parseRir, coarsePattern: coarsePattern };
 })();
 
 if (typeof module !== 'undefined') module.exports = PlanCore;
