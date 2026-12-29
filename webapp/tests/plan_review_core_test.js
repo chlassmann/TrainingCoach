@@ -72,9 +72,7 @@ test('context: outlook includes the next calendar days, no-training days, overri
   assert.strictEqual(c.outlookNextDays.length, 10);
   assert.strictEqual(c.outlookNextDays[0].date, '2026-12-18');
   assert.strictEqual(c.outlookNextDays[1].training, 'no');
-  assert.strictEqual(c.outlookNextDays[1].sessionType, '');
   assert.strictEqual(c.outlookNextDays[1].note, 'Reisetag');
-  assert.strictEqual(c.outlookNextDays[2].sessionType, 'Pull');
   assert.strictEqual(c.outlookNextDays[2].gymId, 'GYM_b');
   assert.strictEqual(c.outlookNextDays[2].minutes, 45);
 });
@@ -205,7 +203,6 @@ test('reviewNeed (D205): explicit params equal to the plan or absent are no devi
 /** @type {Array<[string, any, string]>} */
 const deviations = [
   ['no week plan', { weekDay: null }, 'no_week_plan'],
-  ['week plan day without type', { weekDay: { date: 'x', type: '' } }, 'no_week_plan'],
   ['no readiness code', { readiness: '' }, 'no_readiness'],
   ['sleep under 6h', { readiness: 'C2' }, 'sleep_low'],
   ['flat freshness', { readiness: 'A3' }, 'fitness_low'],
@@ -219,7 +216,6 @@ const deviations = [
   ['different gym', { gymId: 'GYM_b' }, 'gym_changed'],
   ['unknown planned gym', { plannedGymId: '' }, 'gym_changed'],
   ['changed time budget', { budgetMin: 45 }, 'time_changed'],
-  ['changed session type', { sessionType: 'Pull' }, 'type_changed'],
   ['deterministic validation failed', { valid: false }, 'rule_violation']
 ];
 deviations.forEach(([name, over, code]) => test('reviewNeed (D205): ' + name + ' -> review (' + code + ')', () => {
@@ -240,11 +236,6 @@ test('reviewNeed (D205): planned budget = raw outlook minutes (like the client s
   assert.ok(/plannedBudgetMin: outMin != null && isFinite\(outMin\) && outMin >= 10 && outMin <= 240 \? outMin : cap/.test(src), 'plannedBudgetMin uncapped outlook minutes');
   // outlook 90 min above a 60 min cap: the client sends 90, the planned budget is 90 -> no time_changed
   assert.strictEqual(PlanReviewCore.reviewNeed(quiet({ plannedBudgetMin: 90, budgetMin: 90 })).needed, false);
-});
-
-test('reviewNeed (D208 review): the auto-split type "FB Push A" equals the explicit unit "FBPush" / "fbpush" (no type_changed); a real switch still is one', () => {
-  for (const st of ['FBPush', 'fbpush', 'FB Push A']) assert.ok(!PlanReviewCore.reviewNeed(quiet({ plannedType: 'FB Push A', weekDay: { date: '2026-12-26', type: 'FB Push A' }, sessionType: st })).reasons.includes('type_changed'), st);
-  assert.ok(PlanReviewCore.reviewNeed(quiet({ plannedType: 'FB Push A', weekDay: { date: '2026-12-26', type: 'FB Push A' }, sessionType: 'Pull' })).reasons.includes('type_changed'));
 });
 
 test('issue #141: review budget from Config is clamped to 6-60 s, invalid -> default', () => {

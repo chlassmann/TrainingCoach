@@ -141,7 +141,8 @@ function Api_batchWriteImpl_(ops, clientVersion, lockWaitMs) {
       if (noteNeedsChatLog) state.chatMsgIds = Api_columnTail_(Api_sheet_(ss, 'ChatLog'), columns.ChatLog, 'Msg_ID', API_OPS_WINDOW_ROWS);
       if (prefNeedsTabs) state.preferences = ApiJobs_readTable_(Api_sheet_(ss, 'Preferences'), API_PROP_WINDOW_ROWS).rows;
       if (hasPlanOverride || addNeedsChangeLog || prefNeedsTabs) state.changeLog = ApiJobs_readTable_(Api_sheet_(ss, 'ChangeLog'), API_OPS_WINDOW_ROWS).rows;
-      if (addNeedsAlias) { // Alias_Norm -> Exercise_ID, same normalisation as the bootstrap alias map and ApiOpsCore.aliasNorm
+      if (ops.some(function (op) { return op && /^(set_log|set_add|set_edit|set_skip|exercise_add)$/.test(op.type); })) Object.assign(state, Api_performedState_(ss, state.sessionRows));
+      else if (addNeedsAlias) { // Alias_Norm -> Exercise_ID, same normalisation as the bootstrap alias map and ApiOpsCore.aliasNorm
         state.exerciseAlias = {};
         ApiJobs_readTable_(Api_sheet_(ss, 'ExerciseAlias'), 2000).rows.forEach(function (r) { state.exerciseAlias[String(r.Alias_Norm || '').toLowerCase().replace(/\s+/g, ' ').trim()] = String(r.Exercise_ID || ''); });
       }
@@ -622,16 +623,28 @@ function Api_cacheGet_(key) {
 function Api_isTrue_(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
 
 /**
- * Cycle.split_json -> {Date#getUTCDay: Session_Type} via PlanCore.weekdaySplitFromCycle. The Sheet is the only source of the weekly split;
- * null when the tab/key is missing or unparsable (callers decide: CONFIG_MISSING, never a code fallback).
+ * Write-path history for the one-exercise-per-week rule: Session_ID -> date, Exercise_ID -> performed dates (Sets tail) and the alias map.
+ * @param {any} ss @returns {{sessionDates:Record<string,string>, weekExerciseDates:Record<string,string[]>, exerciseAlias:Record<string,string>}}
  */
-function Api_cycleSplit_(ss) {
-  var cy = Api_readTail_(Api_sheet_(ss, 'Cycle'), 100);
-  if (!cy.header.length) return null;
-  var v = '';
-  Rules.tableObjects(cy).forEach(function (r) { if (String(r.Key) === 'split_json') v = String(r.Value); });
-  if (!v) return null;
-  try { return PlanCore.weekdaySplitFromCycle(JSON.parse(v)); } catch (e) { return null; }
+function Api_performedState_(ss, sessionRows) {
+  var tz = ss.getSpreadsheetTimeZone();
+  var iso = function (v) { try { return Rules.isoDateCell(v, function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); }); } catch (e) { return ''; } };
+  var out = { sessionDates: {}, weekExerciseDates: {}, exerciseAlias: {} };
+  sessionRows.forEach(function (r) { var d = iso(r.Date); if (d) out.sessionDates[String(r.Session_ID)] = d; });
+  var al = ss.getSheetByName('ExerciseAlias');
+  if (al) ApiJobs_readTable_(al, 2000).rows.forEach(function (r) { out.exerciseAlias[String(r.Alias_Norm || '').toLowerCase().replace(/\s+/g, ' ').trim()] = String(r.Exercise_ID || ''); });
+  var rows = ApiJobs_readTable_(Api_sheet_(ss, 'Sets'), API_SETS_WINDOW_ROWS).rows;
+  var gone = {};
+  rows.forEach(function (r) { if (r.Supersedes_ID) gone[String(r.Supersedes_ID)] = true; });
+  rows.forEach(function (r) {
+    if (gone[String(r.Set_ID)] || String(r.Role || '') === 'warmup' || /^(skipped|deleted)$/i.test(String(r.Status || ''))) return;
+    var id = String(r.Exercise_ID || '') || out.exerciseAlias[String(r.Exercise_Typed || '').toLowerCase().replace(/\s+/g, ' ').trim()];
+    var d = iso(r.Date);
+    if (!id || !d) return;
+    var dates = out.weekExerciseDates[id] = out.weekExerciseDates[id] || [];
+    if (dates.indexOf(d) < 0) dates.push(d);
+  });
+  return out;
 }
 
 function Api_buildBootstrap_(sessionDate) {

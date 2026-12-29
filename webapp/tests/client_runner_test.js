@@ -64,6 +64,29 @@ test('session_start payload validates and carries type/gym/budget', () => {
   assert.strictEqual(m.ops[0].payload.sessionType, 'Push'); assert.strictEqual(m.ops[0].payload.timeBudgetMin, 60);
 });
 
+test('session start snapshot survives offline queue and includes superset parts', () => {
+  const Q = require('../client/queue.js');
+  const data = new Map();
+  const storage = { getItem: (/** @type {string} */ k) => data.get(k) || null, setItem: (/** @type {string} */ k, /** @type {string} */ v) => { data.set(k, v); }, removeItem: (/** @type {string} */ k) => { data.delete(k); } };
+  const q = Q.create({ storage });
+  const m = fresh(null); m.deps.enqueue = q.enqueue;
+  L.enqueueStart(m.st, m.deps);
+  const snapshot = Q.create({ storage }).peek()[0].payload.planSnapshot;
+  assert.deepStrictEqual(snapshot, { date: opts.date, exercises: [
+    { exerciseId: 'BENCH', sets: 3, targetRir: 0 }, { exerciseId: 'LAT', sets: 2, targetRir: null },
+    { exerciseId: 'FLY', sets: 1, targetRir: null }, { exerciseId: 'INCL', sets: 2, targetRir: null }
+  ] });
+  m.st.exercises[0].rows.pop();
+  assert.strictEqual(snapshot.exercises[0].sets, 3);
+});
+
+test('add and swap reject known other-day conflicts within Friday–Thursday', () => {
+  const m = fresh({ exerciseAlias: { rudern: 'ROW' }, weekExerciseDates: { ROW: ['2026-11-06'], NEXT: ['2026-11-13'] }, weekPlan: { days: [{ date: '2026-11-12', exercises: [{ exerciseId: 'FUTURE' }] }] } });
+  assert.strictEqual(L.addExercise(m.st, { name: 'Rudern' }, m.deps), null);
+  assert.strictEqual(L.swapExercise(m.st, 0, 0, { name: 'Future', exerciseId: 'FUTURE' }, m.deps), false);
+  assert.ok(L.addExercise(m.st, { name: 'Next', exerciseId: 'NEXT' }, m.deps));
+});
+
 test('session_start sends the exact plan content for server-side snapshot verification', () => {
   const plan = Object.assign({}, PLAN, { learningSnapshotId: 'PS_TEST', learningVerified: true });
   const m = mkDeps(null); const st = L.buildState(plan, opts, m.deps);
@@ -564,10 +587,6 @@ test('review: a session saved before the performed-order change keeps idx+1 for 
   m.st.cur = 2; tapRir(m.st, 2, 1); L.confirmRow(m.st, 2, m.deps);
   assert.strictEqual(/** @type {any} */ (m.ops.filter((o) => o.type === 'set_log').pop()).payload.exerciseOrder, 3);
 });
-test('review: typeHtml keeps a typed type that is not in the catalogue as the selected option (no silent "Rotation")', () => {
-  const html = L.typeHtml([{ key: 'pull', label: 'Pull' }], 'Zirkel');
-  assert.ok(/<option value="zirkel" selected>/.test(html) && !/<option value="" selected>/.test(html), html);
-});
 test('state survives JSON round trip (persisted via lsSet) and slotIds are stable', () => {
   const m = fresh(null); const slots = m.st.exercises.flatMap((e) => e.parts.map((p) => p.slotId));
   assert.strictEqual(new Set(slots).size, slots.length);
@@ -884,11 +903,22 @@ function replanGlue() {
   return Object.assign(g, { fields, calls, props: null, hold: false, release: () => {} });
 }
 asyncTests.push((async () => {
+  const name = 'planner diagnostics remain visible when no plan is produced';
+  try {
+    const g = replanGlue();
+    g.ctx.call = () => Promise.resolve({ ok: true, data: { plan: null, warnings: [{ msg: 'Gym fehlt' }] } });
+    g.click('replan'); await new Promise((r) => setTimeout(r, 5));
+    assert.ok(g.html().includes('Gym fehlt'));
+    assert.ok(!g.html().includes('Andere Einheit wählen'));
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+asyncTests.push((async () => {
   const name = 'replan: click calls api_planDay with form values and shows estimate, proposal and warning; nothing accepted yet';
   try {
     const g = replanGlue(); g.click('replan'); await new Promise((r) => setTimeout(r, 5));
     assert.strictEqual(g.calls.length, 1); assert.strictEqual(g.calls[0].fn, 'api_planDay');
-    assert.deepStrictEqual([g.calls[0].p.gymId, g.calls[0].p.timeBudgetMin, g.calls[0].p.sessionType, g.calls[0].p.date, g.calls[0].p.accepted], ['GYM_sheraton', 45, 'Pull', '2026-11-10', []]);
+    assert.deepStrictEqual([g.calls[0].p.gymId, g.calls[0].p.timeBudgetMin, g.calls[0].p.sessionType, g.calls[0].p.date, g.calls[0].p.accepted], ['GYM_sheraton', 45, undefined, '2026-11-10', []]);
     const h = g.html(); assert.ok(h.includes('Incline: 1 Satz weniger') && h.includes('8 Min') && h.includes('Hinweis Eins') && h.includes('52'), h.slice(0, 300));
     console.log('ok   ' + name);
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
@@ -1056,7 +1086,7 @@ asyncTests.push((async () => {
     const g = glue({ boot: { params: PARAMS, session: null }, gate: { ok: false, msg: 'Erst Bereitschaft.' } });
     g.setPlanInput({ gymId: 'GYM_typed', timeBudgetMin: 52 }, { replan: false }); g.handlers.input({ target: { id: 'tcr-type', value: 'Legs A' } });
     g.click('start');
-    assert.ok(g.html().includes('Typed') && g.html().includes('52 Min') && g.html().includes('value="Legs A"'), 'typed values lost');
+    assert.ok(g.html().includes('Typed') && g.html().includes('52 Min') && !g.html().includes('Andere Einheit wählen'), 'typed values lost');
     assert.ok(!g.html().includes('id="tcr-gym"') && !g.html().includes('id="tcr-bud"'), 'gym and budget are no longer typed on the preview');
     console.log('ok   ' + name);
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
@@ -2330,10 +2360,3 @@ test('D208 review: the logged Session_Type is the plan unit enum (plan.unitType)
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');
 });
 
-test('"Andere Einheit": only types of the current cycle split (+ Andere) are offered, legacy templates are hidden', () => {
-  const types = [{ key: 'pull', label: 'Pull' }, { key: 'push', label: 'Push' }, { key: 'legsa', label: 'Legs A' }, { key: 'upper', label: 'Upper' }, { key: 'fullbody', label: 'Full Body' }, { key: 'other', label: 'Andere' }];
-  const keys = (/** @type {any} */ x) => x.map((/** @type {any} */ t) => t.key).join();
-  assert.strictEqual(keys(L.currentTypes(types, { 1: 'upper', 3: 'fullbody', 5: 'upper' })), 'upper,fullbody,other');
-  assert.strictEqual(keys(L.currentTypes(types, undefined)), keys(types), 'no split known: full list');
-  assert.strictEqual(keys(L.currentTypes(types, { 1: 'gaps' })), keys(types), 'no overlap: full list, never an empty dropdown');
-});

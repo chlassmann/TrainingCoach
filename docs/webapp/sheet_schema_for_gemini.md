@@ -21,7 +21,7 @@ Known live deviations from this spec (as of 29.12.2026, UNVERIFIED after any lat
 | TAB-07 | `MuscleGroups` | S | `Muscle` | 5 |
 | TAB-08 | `Cycle` | S | `Key` | 4 |
 | TAB-11 | `PlanSessions` | S | `Plan_Item_ID` | 19 |
-| TAB-12 | `Sessions` | S | `Session_ID` | 19 |
+| TAB-12 | `Sessions` | S | `Session_ID` | 20 |
 | TAB-13 | `Sets` | E | `Set_ID (dedup Op_ID)` | 42 |
 | TAB-14 | `Readiness` | E | `Readiness_ID` | 10 |
 | TAB-15 | `SafetyEvents` | E | `Event_ID` | 13 |
@@ -195,7 +195,8 @@ Kinds: E = append-only event/log (rows are never edited; a correction is a new r
 | 16 | `Readiness_ID` | id |  |  |
 | 17 | `Summary_Json` | json |  |  |
 | 18 | `Op_ID` | text | yes |  |
-| 19 | `Rev` | int | yes |  |
+| 19 | `Plan_Snapshot_Json` | json |  |  |
+| 20 | `Rev` | int | yes |  |
 
 ## Sets (TAB-13, kind E, key `Set_ID (dedup Op_ID)`)
 

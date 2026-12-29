@@ -354,18 +354,14 @@ var LearningEvalCore = (function () {
     var nextParams = Object.assign({}, params);
     delete nextParams['learning.runtime.calibration.min'];
     var nextInput = Object.assign({}, input);
-    nextInput.templates = (input.templates || []).map(function (/** @type {any} */ row) { return Object.assign({}, row); });
+    nextInput.substitutions = [];
     overrides.forEach(function (override) {
       var change = override.change || {};
       var type = String(change.type || '');
       if (type === 'duration_calibration' && Number.isFinite(Number(change.minutes))) {
         nextParams['learning.runtime.calibration.min'] = Number(change.minutes);
       } else if (type === 'substitution_preference' && change.validated === true && change.alternativeExerciseId) {
-        nextInput.templates.forEach(function (/** @type {any} */ row) {
-          if (String(row.Exercise_ID) !== String(change.plannedExerciseId)) return;
-          if (change.sessionType && String(row.Session_Type) !== String(change.sessionType)) return;
-          row.Exercise_ID = String(change.alternativeExerciseId);
-        });
+        nextInput.substitutions.push({ from: String(change.plannedExerciseId), to: String(change.alternativeExerciseId) });
       }
     });
     return { input: nextInput, params: nextParams };

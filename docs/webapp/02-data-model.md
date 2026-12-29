@@ -150,6 +150,7 @@ Purpose: one actual session; state row written at start and finish.
 | Readiness_ID | id | no | | FK TAB-14 (readiness is never stored in Sessions columns) |
 | Summary_Json | json | no | `{"done":18,"skipped":2,"unplanned":1}` | |
 | Op_ID | text | yes | | |
+| Plan_Snapshot_Json | json | no | `{"date":"2026-12-28","exercises":[{"exerciseId":"EX_bench","sets":3,"targetRir":"1-2"}]}` | plan shown at session start; the post-review compares against it |
 ### TAB-13 Sets
 Purpose: **one row per set** (D9, D18). Legacy per-exercise rows are migrated with `Granularity=legacy_exercise`. Kind E.
 | Column | Type | Req | Example | Note |
