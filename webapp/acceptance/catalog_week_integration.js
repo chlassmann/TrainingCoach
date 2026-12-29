@@ -189,7 +189,8 @@ test('B09 accepted daily proposal does not write another PlanSessions template',
     Validation_Json: '{"passed":true}', Rev: 1 };
   const out = ProposalCore.decide(proposal, { decision: 'accept', baseRev: 1, nowIso: '2026-12-25T10:00:00Z' }, {
     exercises: [{ Exercise_ID: 'EX_chest_a', Name_DE: 'Brust', Mapping_Status: 'mapped' }],
-    preferences: [], aliases: [], changeLog: [], newId: (/** @type {string} */ p) => p + '_1'
+    preferences: [], aliases: [], changeLog: [], dailyPlanSchedule: { date: '2026-12-28', gymId: 'GYM_A', minutes: 45 },
+    validateDailyPlan: () => null, newId: (/** @type {string} */ p) => p + '_1'
   });
   assert.ok(out.ok, JSON.stringify(out));
   assert.ok(!out.writes.some((/** @type {any} */ w) => w.tab === 'PlanSessions'), JSON.stringify(out.writes));
