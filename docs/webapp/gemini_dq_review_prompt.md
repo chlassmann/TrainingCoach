@@ -4,7 +4,7 @@ Gemini liest die Daten selbst aus dem Sheet (Fähigkeit laut Nutzer; UNVERIFIED:
 
 Sheet: https://docs.google.com/spreadsheets/d/1Z_UiehE7iZf9qBQhsbbU4ANA5IrL1jlnTBPOUzavEfg/edit
 
-Vor dem Absenden ist nichts zu kopieren. Der Prompt unten nennt die Quellen, Gemini holt sie.
+Hänge zusätzlich `docs/webapp/sheet_schema_for_gemini.md` an (Spalten, Typen, Enums aller Tabs; generiert aus `tabs.json`). Sonst ist nichts zu kopieren. Der Prompt unten nennt die Quellen, Gemini holt sie.
 
 ---
 
@@ -19,7 +19,7 @@ Du bist Datenqualitäts-Prüfer für ein persönliches Trainings-Tracking (Kraft
 - **[C]** Tab `Sessions` für die betroffenen Session_IDs (Datum, Split/Typ).
 - **[D]** Tab `BodyMetrics`, 19.12.–29.12.2026 (Datum, weight, kcal, protein, carbs, fat, steps, sleep).
 - **[E]** Tab `AppLog`: Zeile 1 (Header) und 15 Datenzeilen, davon mindestens 5 mit gefülltem `Action` und mindestens 5 mit gefülltem `Fn` (nur für Aufgabe 3).
-Spaltennamen kommen aus Zeile 1 des jeweiligen Tabs, nicht aus dieser Liste. Fehlt ein Tab oder eine Spalte, melde das zuerst, statt zu raten. Zeige zu jedem Block kurz, wie viele Zeilen du gelesen hast (Plausibilitätscheck: [A] muss 8 Set-Zeilen liefern).
+Spaltennamen kommen aus Zeile 1 des jeweiligen Tabs, nicht aus dieser Liste. Falls die Schema-Datei `sheet_schema_for_gemini.md` angehängt ist, gilt sie als Soll-Zustand. Fehlt ein Tab oder eine Spalte, melde das zuerst, statt zu raten. Zeige zu jedem Block kurz, wie viele Zeilen du gelesen hast (Plausibilitätscheck: [A] muss 8 Set-Zeilen liefern).
 
 ### Aufgabe 1: Sets ohne Exercise_ID
 Die Sets in [A] (aus dem Sheet gelesen) haben eine leere Exercise_ID. Schlage für jedes Set die wahrscheinlichste Übung aus [B] vor.

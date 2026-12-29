@@ -292,5 +292,11 @@ test('spotCheck_ skips app-managed U/V tabs (verifySchema must not flag Start/Wo
   assert.deepStrictEqual(r.bad, ['A: missing']);
 });
 
+test('docs/webapp/sheet_schema_for_gemini.md is up to date (run node webapp/schema/export_for_gemini.js)', () => {
+  const { render, OUT } = require('./export_for_gemini.js');
+  const have = fs.readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n');
+  assert.strictEqual(have, render(schema) + '\n', 'stale: regenerate the Gemini schema export');
+});
+
 if (failed) { console.log('\n' + failed + ' test(s) failed'); process.exit(1); } // final gate: tests added after the first gate must fail the run too
 console.log('\nall tests passed');
