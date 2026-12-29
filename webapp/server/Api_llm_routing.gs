@@ -197,7 +197,7 @@ function api_saveRouting(opId, task, rows) {
       delIdx.sort(function (a, b) { return b - a; }).forEach(function (i) { sh.deleteRow(firstRow + i); });
       if (newRows.length) Api_append_(sh, newRows.map(function (o) { return ApiCore.toRow(o, header); }), 'ModelRouting', header);
       ApiJobs_appendRow_(ss, 'ChangeLog', {
-        Change_ID: 'CHG_' + String(opId).replace(/[^A-Za-z0-9_.:-]/g, ''), Ts: new Date().toISOString(), Entity: 'modelrouting', Entity_ID: task, Action: 'update',
+        Change_ID: 'CHG_' + String(opId).replace(/[^A-Za-z0-9_.:-]/g, ''), Ts: new Date().toISOString(), Entity: 'model_routing', Entity_ID: task, Action: 'update',
         Before_Json: JSON.stringify(sheetRows.filter(function (r) { return String(r.Task_Key) === task; })), After_Json: JSON.stringify(newRows),
         Source: 'user', Proposal_ID: '', Reason: 'Einstellungen: Modell-Routing ' + task
       });

@@ -47,6 +47,23 @@ test('planAppends parks complete day values and dedups open, resolved and ignore
   assert.deepStrictEqual(HealthSyncCore.planAppends(held.concat(held), [], NOW).rows.length, 1, 'duplicates inside one run collapse');
 });
 
+test('planAppends does not re-flag a decided anomaly when only volatile extras change, but does when a core metric changes', () => {
+  const hint = 'Bitte prüfen: Protein über 300 g am 26.12. ist ungewöhnlich.';
+  const v1 = { kcal: 6616, protein: 448, steps: 21050, muscleMass: 61.4 };
+  const v2 = { kcal: 6616, protein: 448, steps: 21124 };
+  const first = HealthSyncCore.planAppends([{ day: '2026-12-26', values: v1, hint }], [], NOW).rows[0];
+  for (const status of ['open', 'resolved', 'ignored']) {
+    const out = HealthSyncCore.planAppends([{ day: '2026-12-26', values: v2, hint }], [{ ...first, Status: status }], NOW);
+    assert.deepStrictEqual(out, { rows: [], skipped: 1 }, status);
+  }
+  for (const changed of [{ ...v2, protein: 900 }, { ...v2, weight: 120 }, { ...v2, kcal: 6700 }]) {
+    const out = HealthSyncCore.planAppends([{ day: '2026-12-26', values: changed, hint }], [{ ...first, Status: 'ignored' }], NOW);
+    assert.strictEqual(out.rows.length, 1, 'same generic hint, changed core metric is a new flag: ' + JSON.stringify(changed));
+  }
+  const noHint = HealthSyncCore.planAppends([{ day: '2026-12-26', values: { kcal: 1 } }, { day: '2026-12-26', values: { kcal: 2 } }], [], NOW);
+  assert.strictEqual(noHint.rows.length, 2, 'hint-less anomalies with different values stay distinct');
+});
+
 test('filterDays skips only an identical hash with open/resolved/ignored status', () => {
   const row = HealthSyncCore.planAppends([{ day: '2026-12-10', values: VALUES, hint: 'hint' }], [], NOW).rows[0];
   const days = { '2026-12-10': VALUES, '2026-12-11': { weight: 70 } };

@@ -36,6 +36,18 @@ var HealthSyncCore = (function () {
     return !isNaN(ms) && new Date(ms).toISOString().slice(0, 10) === iso;
   }
 
+  /* Dedup fingerprint of a held day: only the metrics the import validator flags on. Volatile extras (steps, sleep, muscleMass, bodyFat) change
+   * between syncs and must not re-flag an already decided anomaly; any change in a core metric does. Days without core metrics use the full hash. */
+  var CORE = ['weight', 'kcal', 'protein', 'carbs', 'fat'];
+
+  /** @param {any} values @returns {string} */
+  function dedupHash(values) {
+    /** @type {Record<string,any>} */
+    var core = {};
+    CORE.forEach(function (key) { if (values && values[key] !== undefined && values[key] !== null && values[key] !== '') core[key] = values[key]; });
+    return valuesHash(Object.keys(core).length ? core : values);
+  }
+
   /** @param {string} date @param {any} values @returns {string} */
   function flagId(date, values) { return 'DQ-HS-' + date + '-' + valuesHash(values); }
 
@@ -49,7 +61,7 @@ var HealthSyncCore = (function () {
     try { values = JSON.parse(String(row.Raw_Value || '')); } catch { return null; }
     if (!values || typeof values !== 'object' || Array.isArray(values)) return null;
     var hash = valuesHash(values);
-    return { id: String(row.DQ_ID || flagId(date, values)), date: date, values: values, hash: hash,
+    return { id: String(row.DQ_ID || flagId(date, values)), date: date, values: values, hash: hash, dkey: dedupHash(values),
       status: String(row.Status || ''), hint: String(row.Handling || ''), ts: String(row.Ts || '') };
   }
 
@@ -63,7 +75,7 @@ var HealthSyncCore = (function () {
     var existing = parseRows(existingRows);
     /** @type {Record<string,boolean>} */
     var seen = {};
-    existing.forEach(function (flag) { if (DECIDED.indexOf(flag.status) >= 0) seen[flag.date + '|' + flag.hash] = true; });
+    existing.forEach(function (flag) { if (DECIDED.indexOf(flag.status) >= 0) seen[flag.date + '|' + flag.dkey] = true; });
     /** @type {any[]} */
     var rows = [];
     var skipped = 0;
@@ -71,8 +83,7 @@ var HealthSyncCore = (function () {
       var date = String(item && item.day || '');
       var values = item && item.values;
       if (!isIsoDay(date) || !values || typeof values !== 'object' || Array.isArray(values) || !Object.keys(values).length) return;
-      var hash = valuesHash(values);
-      var key = date + '|' + hash;
+      var key = date + '|' + dedupHash(values);
       if (seen[key]) { skipped++; return; }
       seen[key] = true;
       rows.push({ DQ_ID: flagId(date, values), Ts: nowIso, Tab: TAB, Row_Key: date, Field: FIELD, Type: TYPE,
