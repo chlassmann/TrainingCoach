@@ -2,14 +2,14 @@
 /**
  * TcPicker (D86): the form catalogue on the client (api_formCatalog, loaded ONCE per page, lazily, cached in localStorage for offline) and the
  * shared exercise picker used by the Nachtrag form (screens.js) and the runner's "+ Übung" sheet (runner.js).
- * Pure helpers are exported for tests: stKey/typeKey (same normalisation as PlanCore.stKey/stRot), weekdayType, filterExercises, templateFor, lastWeights.
- * Picker RULE: list = exercises of the chosen session type AND available at the chosen gym (availableAt[gym] !== false: unknown equipment stays visible);
+ * Pure helpers are exported for tests: stKey/typeKey (same normalisation as PlanCore.stKey/stRot), weekdayType, filterExercises, lastWeights.
+ * Picker RULE: list = catalogue exercises available at the chosen gym (availableAt[gym] !== false: unknown equipment stays visible);
  * "alle Übungen" widens to everything (exercises that are missing at the gym are marked); "Andere…" keeps the free-text path (stored unmapped as before).
  * All text goes in via text nodes (no innerHTML). Contract: define the global TcPicker.
  */
 var TcPicker = (function () {
   'use strict';
-  var LS_CAT = 'tc.formcatalog.v2'; // v2: catalogue carries typeAliases/weekdaySplit
+  var LS_CAT = 'tc.formcatalog.v3'; // catalogue-only cache
   /** @type {any} */ var cat = null;
   /** @type {Promise<any>|null} */ var memo = null;
   var FAIL_TTL_MS = 60000;
@@ -18,25 +18,17 @@ var TcPicker = (function () {
 
   /** @param {any} s @returns {string} same as PlanCore.stKey */
   function stKey(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
-  /**
-   * Single source = the server via api_formCatalog (typeAliases from PlanCore.ALIAS; weekdaySplit from Cycle.split_json in the sheet - the split is
-   * NEVER hard-coded here, so without a loaded catalogue weekdayType() returns ''). FALLBACK carries only the legacy type aliases and is used while
-   * the catalogue is not loaded (offline first start) or lacks the map (old cached copy).
-   * @type {{typeAliases:Record<string,string>}}
-   */
+  /** Legacy aliases for historical session labels. @type {{typeAliases:Record<string,string>}} */
   var FALLBACK = Object.freeze({ typeAliases: Object.freeze({ lowera: 'legsa', lowerb: 'fullbody', legs: 'legsa' }) });
-  /** @param {any} c catalogue or undefined (= the loaded one) @param {'typeAliases'|'weekdaySplit'} name @returns {Record<string,string>|undefined} */
+  /** @param {any} c catalogue or undefined (= the loaded one) @param {'typeAliases'} name @returns {Record<string,string>|undefined} */
   function mapOf(c, name) { var src = c === undefined ? cat : c; var m = src && src[name]; return m && typeof m === 'object' ? m : /** @type {any} */ (FALLBACK)[name]; }
   /** @param {any} s @param {any} c catalogue or undefined (= the loaded one) @returns {string} */
   function typeKeyIn(s, c) { var k = stKey(s); var a = mapOf(c, 'typeAliases') || {}; return Object.prototype.hasOwnProperty.call(a, k) ? a[k] : k; }
   /** Catalogue type key of any spelling ("Legs A", "LegsA", "Lower A", "Full Body"), aliases from the loaded catalogue. Single argument on purpose (safe for .map). @param {any} s @returns {string} */
   function typeKey(s) { return typeKeyIn(s, undefined); }
-  /** Weekday -> type key from the catalogue's weekdaySplit (Cycle.split_json in the sheet; no hard-coded split). '' while no catalogue is loaded. @param {string} iso @returns {string} type key or '' */
-  function weekdayType(iso) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso))) return '';
-    var d = new Date(Date.parse(iso + 'T00:00:00Z')).getUTCDay();
-    return (mapOf(undefined, 'weekdaySplit') || {})[d] || '';
-  }
+  /** No weekday type is inferred, including from old cached catalogues. @param {string} _iso @returns {string} */
+  function weekdayType(_iso) { return ''; }
+
   /**
    * @param {any} c catalogue @param {{type?:string, gym?:string, all?:boolean, q?:string, musclesOf?:string}} o
    *   musclesOf = exerciseId whose PRIMARY muscle groups the listed alternatives must share (swap filter, coach rule:
@@ -46,15 +38,11 @@ var TcPicker = (function () {
    */
   function filterExercises(c, o) {
     if (!c || !Array.isArray(c.exercises)) return [];
-    var tk = typeKeyIn(o.type, c), gym = String(o.gym || '');
-    // "Other", an empty type or a type without a template in the catalogue has no exercise list of its own: no type filter (the gym filter stays)
-    var known = (c.sessionTypes || []).some(function (/** @type {any} */ t) { return t && t.key === tk; });
-    if (!known) tk = '';
+    var gym = String(o.gym || '');
     var toks = String(o.q || '').toLowerCase().split(/\s+/).filter(Boolean);
     /** @param {any} e @returns {boolean} */
     var base = function (e) {
       if (!o.all) {
-        if (tk && (e.sessionTypes || []).indexOf(tk) < 0) return false;
         if (gym && e.availableAt && e.availableAt[gym] === false) return false;
       }
       var hay = (String(e.name) + ' ' + String(e.exerciseId).replace(/^EX_/, '').replace(/_/g, ' ')).toLowerCase();
@@ -92,13 +80,6 @@ var TcPicker = (function () {
     if (!Array.isArray(a) || i < 0 || i >= a.length || j < 0 || j >= a.length) return false;
     var t = a[i]; a[i] = a[j]; a[j] = t;
     return true;
-  }
-  /** Template lines for type + gym (gym table, else generic). @param {any} c @param {string} type @param {string} gym @returns {Array<{exerciseId:string,name:string,sets:number,reps:number|null}>|null} */
-  function templateFor(c, type, gym) {
-    var t = c && c.templates; var k = typeKeyIn(type, c);
-    if (!t || !k) return null;
-    var l = t[k + '|' + gym] || t[k + '|'] || null;
-    return l && l.length ? l : null;
   }
   /** Weights of the most recent session of an exercise at a gym from bootstrap.last (one entry per logged set, in set order, '' where a set has no weight); [] when never logged there. @param {any} boot @param {string} exId @param {string} gym @returns {string[]} */
   function lastWeights(boot, exId, gym) {
@@ -183,7 +164,7 @@ var TcPicker = (function () {
         if (ev && ev.target) ev.target.value = ''; // back to the placeholder: picking the same exercise again fires change again
       } }, m.options.map(function (x) { return h('option', { value: x.value }, x.label); }));
       selBox.appendChild(sel);
-      if (m.options.length < 2) selBox.appendChild(h('p', { style: 'color:var(--mu);font-size:14px;margin:4px 0;' }, st.all ? 'Keine Übungen im Katalog. „Andere …“ nimmt einen freien Namen.' : 'Keine Treffer für diese Einheit und dieses Gym. „alle Übungen“ zeigt den ganzen Katalog.'));
+      if (m.options.length < 2) selBox.appendChild(h('p', { style: 'color:var(--mu);font-size:14px;margin:4px 0;' }, st.all ? 'Keine Übungen im Katalog. „Andere …“ nimmt einen freien Namen.' : 'Keine Treffer für dieses Gym. „alle Übungen“ zeigt den ganzen Katalog.'));
     }
     function refresh() {
       allChk.checked = st.all; otherChk.checked = st.other;
@@ -235,7 +216,7 @@ var TcPicker = (function () {
     return raw + ((dev && dev.musclesVerified) ? '' : ' (ungeprüft)');
   }
 
-  return { selectModel: selectModel, moveItem: moveItem, load: load, get: get, reset: reset, error: error, mount: mount, stKey: stKey, typeKey: typeKey, weekdayType: weekdayType, FALLBACK: FALLBACK, filterExercises: filterExercises, templateFor: templateFor, lastWeights: lastWeights,
+  return { selectModel: selectModel, moveItem: moveItem, load: load, get: get, reset: reset, error: error, mount: mount, stKey: stKey, typeKey: typeKey, weekdayType: weekdayType, FALLBACK: FALLBACK, filterExercises: filterExercises, lastWeights: lastWeights,
     deviceLabel: deviceLabel, filterDevices: filterDevices, deviceMusclesText: deviceMusclesText };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcPicker;

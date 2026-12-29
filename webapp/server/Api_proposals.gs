@@ -18,6 +18,20 @@ function ApiProp_idFactory_(proposalId) {
   return function (prefix) { n++; return prefix + '_' + base + '_' + n; };
 }
 
+/** Reads date cells in the spreadsheet timezone before converting other cells to text. */
+function ApiProp_readDated_(ss, sh, maxRows, dateColumn) {
+  var table = Api_readTail_(sh, maxRows), fmt = function (d) { return Utilities.formatDate(d, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'); };
+  return { header: table.header, rows: table.rows.map(function (cells) {
+    var row = {};
+    table.header.forEach(function (name, i) {
+      var value = cells[i];
+      if (name === dateColumn) { try { row[name] = Rules.isoDateCell(value, fmt); return; } catch (e) { /* leave malformed cells untouched */ } }
+      row[name] = ApiJobs_cell_(value);
+    });
+    return row;
+  }), firstRow: sh.getLastRow() - table.rows.length + 1 };
+}
+
 /** Row object -> value of the tab's (composite) key. */
 function ApiProp_rowKey_(tab, r) {
   if (tab === 'Exercises') return String(r.Exercise_ID); // D149
@@ -25,7 +39,7 @@ function ApiProp_rowKey_(tab, r) {
   if (tab === 'ExerciseMuscle') return String(r.Exercise_ID) + '|' + String(r.Muscle); // D171: the schema key — without it every row shares the fallback key and an upsert overwrote the previous muscle
   if (tab === 'RuleParams') return String(r.Param_ID) + '|' + String(r.Scope || 'global'); // D184: the schema key of TAB-28
   if (tab === 'LearningExperiments') return String(r.Experiment_ID) + '|' + String(r.Rev);
-  if (tab === 'PlanSessions') return String(r.Plan_Item_ID); /* P1-7 review fix: without this every daily-plan row shared the fallback key and the pending-merge collapsed a multi-exercise plan into ONE row */
+  if (tab === 'WeekPlan') { try { return Rules.isoDateCell(r.Week_Start, function (d) { return Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd'); }); } catch (e) { return String(r.Week_Start); } }
   return String(r.Rule_ID !== undefined ? r.Rule_ID : r.Change_ID);
 }
 
@@ -36,7 +50,7 @@ function ApiProp_upsertMany_(ss, writes, windowRows) {
   var result = { existing: 0, updated: 0, appended: 0 };
   Object.keys(byTab).forEach(function (tab) {
     var sh = Api_sheet_(ss, tab);
-    var t = ApiJobs_readTable_(sh, API_PROP_TAB_CAPS[tab] || windowRows);
+    var t = tab === 'WeekPlan' ? ApiProp_readDated_(ss, sh, 60, 'Week_Start') : ApiJobs_readTable_(sh, API_PROP_TAB_CAPS[tab] || windowRows);
     var pending = Object.create(null), updates = Object.create(null);
     byTab[tab].forEach(function (row) {
       var key = ApiProp_rowKey_(tab, row);
@@ -80,6 +94,7 @@ function ApiProp_context_(ss, proposalId) {
     // full-tab semantics for candidates (D149), capped
     exercises: (function () { var sh = ss.getSheetByName('Exercises'); return sh ? ApiJobs_readTable_(sh, API_PROP_TAB_CAPS.Exercises).rows : []; })(),
     aliases: opt('ExerciseAlias', API_PROP_WINDOW_ROWS),
+    exerciseMuscle: opt('ExerciseMuscle', API_PROP_TAB_CAPS.ExerciseMuscle),
     ruleParams: shRp ? ApiJobs_readTable_(shRp, API_PROP_TAB_CAPS.RuleParams).rows : [], // D184: applyRuleParam finds the active row of any param
     newId: ApiProp_idFactory_(proposalId)
   };
@@ -109,6 +124,37 @@ function ApiProp_decideLocked_(ss, proposalId, decision, baseRev) {
     var row = ApiJobs_getProposal_(ss, proposalId);
     var ctx = row ? ApiProp_context_(ss, proposalId) : { newId: ApiProp_idFactory_(proposalId) };
     ctx.changeLog = ApiJobs_readTable_(Api_sheet_(ss, 'ChangeLog'), API_PROP_CHANGELOG_ROWS).rows; // crash-replay source: decide() rebuilds the writes from these rows when they already exist
+    if (row && String(row.Kind) === 'daily_plan' && decision === 'accept') {
+      var date = '';
+      try {
+        var pp = JSON.parse(String(row.Payload_Json || '{}')); pp = pp.plan || pp;
+        date = String(pp.sessions && pp.sessions[0] && pp.sessions[0].date || '');
+        if (!date) ctx.changeLog.some(function (c) {
+          if (String(c.Proposal_ID) !== String(proposalId) || c.Entity !== 'plan') return false;
+          var after = JSON.parse(String(c.After_Json || '{}')); date = String(after.date || after.Week_Start || ''); return !!date;
+        });
+      } catch (e) { date = ''; }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        var start = Rules.weekOf(date), tz = ss.getSpreadsheetTimeZone();
+        var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
+        var ws = ss.getSheetByName('WeekPlan');
+        var weekRows = ws ? ApiProp_readDated_(ss, ws, 60, 'Week_Start').rows : [];
+        ctx.weekPlanRow = null;
+        weekRows.forEach(function (r) { try { if (Rules.isoDateCell(r.Week_Start, fmt) === start) ctx.weekPlanRow = Object.assign({}, r, { Week_Start: start }); } catch (e) { /* ignore invalid rows */ } });
+        var setsSheet = ss.getSheetByName('Sets');
+        var sets = setsSheet ? ApiProp_readDated_(ss, setsSheet, API_SETS_WINDOW_ROWS, 'Date').rows : [];
+        var superseded = {}; sets.forEach(function (r) { if (r.Supersedes_ID) superseded[String(r.Supersedes_ID)] = true; });
+        var aliases = {}; (ctx.aliases || []).forEach(function (r) { aliases[String(r.Alias_Norm || '').trim().toLowerCase()] = String(r.Exercise_ID || ''); });
+        ctx.weekExerciseDates = {};
+        sets.forEach(function (r) {
+          if (superseded[String(r.Set_ID)] || String(r.Role).toLowerCase() === 'warmup' || ['skipped', 'deleted'].indexOf(String(r.Status).toLowerCase()) >= 0) return;
+          var d; try { d = Rules.isoDateCell(r.Date, fmt); } catch (e) { return; }
+          if (Rules.weekOf(d) !== start) return;
+          var id = String(r.Exercise_ID || '') || aliases[String(r.Exercise_Typed || '').trim().replace(/\s+/g, ' ').toLowerCase()];
+          if (id) (ctx.weekExerciseDates[id] = ctx.weekExerciseDates[id] || []).push(d);
+        });
+      }
+    }
     var learningProposal = false;
     if (row && String(row.Kind) === 'review_finding') {
       try { var payload = JSON.parse(String(row.Payload_Json || '{}')); learningProposal = String(payload.suggested_change && (payload.suggested_change.kind || payload.suggested_change.type) || '') === 'learning_experiment'; } catch (e) { learningProposal = false; }

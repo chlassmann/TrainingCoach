@@ -1,6 +1,6 @@
 # Katalogbasierte Wochenplanung: Test- und Big-Bang-Plan
 
-Status: Test-first, noch nicht implementiert. Die Freischaltung erfolgt als ein zusammenhaengendes Release, nicht als Parallelbetrieb zweier Planer.
+Status: umgesetzt (Branch `copilot/catalog-week-planner`); Live-Retrofit und Freischaltung stehen aus.
 
 ## Ziel und verbindlicher Rahmen
 

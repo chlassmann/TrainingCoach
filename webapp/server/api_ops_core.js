@@ -83,6 +83,17 @@ var ApiOpsCore = (function () {
     return { stored: stored };
   }
 
+  /** @param {any} b @param {string} exerciseId @param {string} date @returns {boolean} */
+  function weekConflict(b, exerciseId, date) {
+    var weekOf = b.ctx.schema.rules.weekOf;
+    var dates = (b.state.weekExerciseDates || {})[exerciseId] || [];
+    return !!(exerciseId && date && typeof weekOf === 'function' && dates.some(function (/** @type {string} */ d) { return d !== date && weekOf(d) === weekOf(date); }));
+  }
+  /** @param {any} state @param {any} p @returns {string} */
+  function resolvedExercise(state, p) {
+    return p.exerciseId || (state.exerciseAlias || {})[aliasNorm(String(p.exerciseTyped || '').replace(/^'(?=[=+\-@\t\r])/, ''))] || '';
+  }
+
   /** set_log / set_edit / set_skip / set_add: one Sets row per op, natural-key dedup (a superseding skip is deduplicated by its opId only). @param {any} b @returns {any} */
   function setOp(b) {
     var t = b.t, p = b.p, add = b.add, keys = b.keys, naturalKey = b.naturalKey, skipKey = b.skipKey;
@@ -92,10 +103,14 @@ var ApiOpsCore = (function () {
       if (keys.has(nk)) {
         return { result: b.dup({ duplicateOf: 'natural_key', naturalKey: nk }) };
       }
-      keys.add(nk);
     }
+    var ex = resolvedExercise(b.state, p);
+    var date = (b.state.sessionDates || {})[p.sessionId] || (b.sessionRows[p.sessionId] || {}).Date || p.date;
+    if (t !== 'set_skip' && p.role !== 'warmup' && weekConflict(b, ex, date)) return { result: { opId: b.opId, status: 'rejected', err: { code: 'VALIDATION', msg: 'Diese Übung wurde in dieser Trainingswoche bereits an einem anderen Tag trainiert.', retryable: false } } };
+    if (nk) keys.add(nk);
     var built = buildSetRow(b, p, 'S_' + b.opId, p.setNo);
     add('Sets', built.row);
+    if (t !== 'set_skip' && p.role !== 'warmup' && ex) { var dates = (b.state.weekExerciseDates = b.state.weekExerciseDates || {})[ex] = (b.state.weekExerciseDates || {})[ex] || []; if (dates.indexOf(date) < 0) dates.push(date); }
     stored = { rowRef: { tab: 'Sets', id: built.row.Set_ID }, computed: built.computed, warnings: built.warnings };
     return { stored: stored };
   }
@@ -172,6 +187,10 @@ var ApiOpsCore = (function () {
       var hit = state.exerciseAlias[aliasNorm(String(p.exerciseTyped).replace(/^'(?=[=+\-@\t\r])/, ''))]; // undo safeText's formula guard for the lookup
       if (hit) exerciseId = String(hit);
     }
+    var date = (state.sessionDates || {})[p.sessionId] || (b.sessionRows[p.sessionId] || {}).Date || '';
+    if (weekConflict(b, exerciseId, date)) {
+      return { result: { opId: opId, status: 'rejected', err: { code: 'VALIDATION', msg: 'Diese Übung wurde in dieser Trainingswoche bereits an einem anderen Tag trainiert.', retryable: false } } };
+    }
     var mapped = exerciseId !== '';
     var row = {
       Change_ID: changeId, Ts: now, Entity: 'plan', Entity_ID: p.sessionId, Action: 'update', Before_Json: '',
@@ -214,6 +233,7 @@ var ApiOpsCore = (function () {
         }
       }
     }
+    if (p.planSnapshot && (ctx.columns.Sessions || []).indexOf('Plan_Snapshot_Json') < 0) return { result: { opId: opId, status: 'failed', err: { code: 'INTERNAL', msg: 'Sessions.Plan_Snapshot_Json fehlt; der Plan kann nicht gesichert werden.', retryable: true } } };
     if (sessionIds) sessionIds.add(p.sessionId);
     if (p.planOverride && !existingOverrideChange) add('ChangeLog', {
       Change_ID: overrideChangeId, Ts: now, Entity: 'plan', Entity_ID: p.sessionId, Action: 'update', Before_Json: '',
@@ -227,6 +247,7 @@ var ApiOpsCore = (function () {
       Session_ID: p.sessionId, Date: p.date, Week_Start: ctx.schema.rules.weekOf ? ctx.schema.rules.weekOf(p.date) : '', Session_Type: p.sessionType,
       Plan_Item_ID: p.planItemId, Gym_ID: p.gymId, Block_Week: p.blockWeek, Status: 'open', Started_At: now, Time_Budget_Min: p.timeBudgetMin, Op_ID: opId, Rev: 1,
     };
+    if (p.planSnapshot) sessionRow.Plan_Snapshot_Json = JSON.stringify(p.planSnapshot);
     var snapshotWarnings = [];
     if ((ctx.columns.Sessions || []).indexOf('Summary_Json') >= 0) {
       /** @type {any} */ var sessionSummary = { learning: learningSummary };

@@ -1,5 +1,5 @@
 // Continuous-learning sheet adapter. All public-looking helpers are private by trailing underscore; rules live in LearningCore/LearningEvalCore.
-var API_LEARNING_TABS = ['Sessions', 'Sets', 'Readiness', 'Proposals', 'EvidenceLog', 'LearningExperiments', 'SafetyEvents', 'PlanSessions', 'Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment', 'EquipmentCatalog', 'Gyms', 'Cycle'];
+var API_LEARNING_TABS = ['Sessions', 'Sets', 'Readiness', 'Proposals', 'EvidenceLog', 'LearningExperiments', 'SafetyEvents', 'WeekPlan', 'OutlookDays', 'Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment', 'EquipmentCatalog', 'Gyms', 'Cycle'];
 // Bounded reads (P2-1, MIG-03 doctrine): every learning read is a tail window, mirrored from the bootstrap constants where the same tab is read there.
 // ChangeLog is deliberately NOT pre-read here: it grows unboundedly (one row per op) and only the flush needs it, which re-reads it bounded. (Max-load scales are the exception: ApiScale_rows_ reads only the Change_ID column in bulk.)
 var API_LEARNING_SESSIONS_ROWS = typeof API_SESSIONS_WINDOW_ROWS === 'number' ? API_SESSIONS_WINDOW_ROWS : 200;
@@ -8,7 +8,7 @@ var API_LEARNING_READINESS_ROWS = typeof API_READINESS_WINDOW_ROWS === 'number' 
 var API_LEARNING_TAB_LIMITS = {
   Sessions: API_LEARNING_SESSIONS_ROWS, Sets: API_LEARNING_SETS_ROWS, Readiness: API_LEARNING_READINESS_ROWS,
   Proposals: API_LEARNING_PROPOSAL_WINDOW_ROWS, EvidenceLog: 500, LearningExperiments: 300, SafetyEvents: 200,
-  PlanSessions: 400, Preferences: 50, RuleParams: 500, Principles: 50,
+  WeekPlan: 400, OutlookDays: 800, Preferences: 50, RuleParams: 500, Principles: 50,
   Exercises: 1000, ExerciseMuscle: 1000, GymEquipment: 500, EquipmentCatalog: 500, Gyms: 50, Cycle: 50
 };
 var API_LEARNING_EXPERIMENT_WINDOW_ROWS = API_LEARNING_TAB_LIMITS.LearningExperiments;
@@ -257,7 +257,6 @@ function ApiLearning_proposalContext_(ss, ctx) {
   ctx.proposals = context.tables.Proposals;
   ctx.evidenceLog = context.tables.EvidenceLog;
   ctx.safetyEvents = context.tables.SafetyEvents;
-  ctx.planSessions = context.tables.PlanSessions;
   ctx.principles = context.tables.Principles;
   ctx.gymEquipment = context.tables.GymEquipment;
   ctx.exerciseMuscle = context.tables.ExerciseMuscle;

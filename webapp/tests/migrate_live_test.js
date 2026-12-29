@@ -59,7 +59,7 @@ const edited = cueIds.find(k => k !== withCue && k !== plain) || '';
 const psSheet = () => fakeSheet([['Plan_Item_ID', 'Notes', 'Rev'], [withCue, data.cue[withCue].orig, 1], [plain, data.cue[plain].orig, 1], [edited, 'hand written note', 1]], 50);
 const bmSheet = () => fakeSheet([BM_COLS, ['B1', '2026-11-01', 70, '', '', '', '', '', '', '', '', '', '', '', '', '', ''], ['B2', '2026-11-02', 70.5, '', '', '', '', '', '', '', '', '', '', '', '']], 10);
 
-const sheets = { Exercises: exSheet(), PlanSessions: psSheet(), BodyMetrics: bmSheet() };
+const sheets = { Exercises: exSheet(), PlanSessions: psSheet(), BodyMetrics: bmSheet(), Sessions: fakeSheet([['Session_ID', 'Rev'], ['S1', 1]], 5) };
 installGlobals(sheets);
 const before = JSON.stringify(Object.values(sheets).map(s => s.grid));
 const dry = M.liveMigrate_({ dryRun: true, allowDrop: true });
@@ -74,6 +74,7 @@ assert.ok(gated.errors.some((/** @type {string} */ e) => /would be deleted/.test
 assert.strictEqual(JSON.stringify(Object.values(sheets).map(s => s.grid)), before, 'gated apply writes nothing');
 const r1 = M.liveMigrate_({ allowDrop: true });
 assert.deepStrictEqual(r1.errors, []);
+assert.deepStrictEqual(sheets.Sessions.grid, [['Session_ID', 'Plan_Snapshot_Json', 'Rev'], ['S1', '', 1]]);
 const ex = sheets.Exercises.grid;
 assert.deepStrictEqual(ex[0], ['Exercise_ID', 'Movement_Pattern', 'Rev'], 'old columns dropped, new one before Rev');
 assert.deepStrictEqual(ex.slice(1).map(r => r[1]), [data.movement[ids[0]], data.movement[ids[1]], ''], 'filled by id, unknown id untouched');

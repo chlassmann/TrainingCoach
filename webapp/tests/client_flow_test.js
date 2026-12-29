@@ -151,9 +151,7 @@ test('missingOf lists the open answers', () => {
 // ---------- preload: the plan is asked for before any answer ----------
 test('preload: flow.start() asks api_planDay with the last/planned gym and the day cap, before any chip is tapped', async () => {
   const w = wire(); w.flow.start(); await tick();
-  assert.strictEqual(w.calls.length, 1, 'one planDay call at app open');
-  assert.strictEqual(w.calls[0].fn, 'api_planDay');
-  assert.deepStrictEqual([w.calls[0].p.gymId, w.calls[0].p.timeBudgetMin, w.calls[0].p.date], ['GYM_a', 60, TODAY]);
+  assert.strictEqual(w.calls.length, 0, 'no invented gym or budget at app open');
   assert.deepStrictEqual(w.flow.answers().gym, null, 'preload does not answer for the user');
   assert.deepStrictEqual(w.flow.missing(), ['Gym', 'Zeit']);
   assert.strictEqual(w.q.length, 0);
@@ -259,7 +257,7 @@ test('review(9): the gym id pattern and storage key exist once (runner exports t
 
 test('review(A): after Los the plan panel shows the committed readiness, not "noch nicht erfasst"', async () => {
   const w = wire(); w.flow.start(); await tick();
-  assert.ok(w.html().includes('noch nicht erfasst'), 'before the answer');
+  assert.strictEqual(w.calls.length, 0, 'no plan before gym and budget are known');
   w.readiness('A', '1'); w.flow.setGym('GYM_a'); w.flow.setBud(45); await tick(); // plan already loaded when Los is tapped
   tap(w.sroot, TcSafety.TEXTS.ui.go); await tick();
   assert.ok(!w.html().includes('noch nicht erfasst'), w.html().slice(0, 400)); assert.ok(w.html().includes('Bereitschaft A1'));
@@ -270,7 +268,7 @@ test('review(A): after Los the plan panel shows the committed readiness, not "no
 test('review(R1): a running session with a valid safety state renders normally after a reload without flow answers (module init order: runner before safety)', async () => {
   const w1 = wire(); w1.flow.start(); await tick(); w1.readiness('B', '2'); w1.flow.setGym('GYM_a'); w1.flow.setBud(45); await tick();
   tap(w1.sroot, TcSafety.TEXTS.ui.go); await tick(); assert.ok(w1.startRunner(), 'session started');
-  const store = new Map(w1.store); store.delete('tc.flow.answers.v1'); // the reload: runner and safety state survive, the flow answers do not
+  const store = new Map(w1.store); store.delete('tc.flow.answers.v2'); // the reload: runner and safety state survive, the flow answers do not
   const late = { ready: false };
   const w2 = wire({ store, safetyLate: late }); assert.ok(/gesperrt/i.test(w2.html()), 'precondition: the first render was stale: ' + w2.html().replace(/<style>[^]*?<\/style>/, '').replace(/<[^>]+>/g, ' ').slice(0, 300)); late.ready = true; w2.flow.start(); await tick();
   assert.ok(!/gesperrt/i.test(w2.html()), 'locked: ' + w2.html().replace(/<[^>]+>/g, ' ').slice(0, 300));
@@ -385,9 +383,9 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     r = apply({ gym: null, bud: null }, { Training: 'no', Gym_ID: '', Time_Budget_Min: '' }, fb);
     assert.strictEqual(r.noTraining, true);
     assert.ok(/kein Training/.test(r.hint));
-    assert.strictEqual(r.bud, 60, 'cap fallback when the row has no minutes');
+    assert.strictEqual(r.bud, null, 'no invented budget');
     r = apply({ gym: null, bud: null }, null, { lastGym: 'GYM_gym100', bootGym: '', cap: 75 });
-    assert.deepStrictEqual([r.gym, r.bud], ['GYM_gym100', 75]);
+    assert.deepStrictEqual([r.gym, r.bud], [null, null]);
   }]);
   queue.push(['E-2.2 flow glue: "Anweisung" opens the bottom sheet; the draft survives re-renders and is never persisted', async () => {
     const w = wire({ nlEnv: NL_OK }); w.flow.start();
