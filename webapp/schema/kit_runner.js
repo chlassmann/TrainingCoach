@@ -40,14 +40,8 @@ function verifySchema() {
   var schema = JSON.parse(SCHEMA_JSON);
   var t0 = Date.now();
   var second = ensureSchema(ss.getId(), schema, { dryRun: true }); // plan only, never mutates
-  var bad = [];
-  schema.tabs.forEach(function (t) {
-    var sh = ss.getSheetByName(t.tab);
-    if (!sh) { bad.push(t.tab + ': missing'); return; }
-    var hdr = sh.getRange(1, 1, 1, t.columns.length).getValues()[0];
-    if (hdr.join('|') !== t.columns.map(function (c) { return c.name; }).join('|')) bad.push(t.tab + ': header differs');
-    if (sh.getFrozenRows() < 1) bad.push(t.tab + ': row 1 not frozen');
-  });
+  var check = spotCheck_(schema, function (n) { return ss.getSheetByName(n); });
+  var bad = check.bad;
   var out = { url: ss.getUrl(), second_planned: second.planned, second_errors: second.errors.length };
   var setsSpec = schema.tabs.filter(function (t) { return t.tab === 'Sets'; })[0];
   var sets = ss.getSheetByName('Sets');
@@ -58,8 +52,8 @@ function verifySchema() {
     var rule = sets.getRange(2, statusIdx).getDataValidation();
     out.sets_status_dropdown = rule ? rule.getCriteriaValues()[0] : null;
   }
-  out.tabs_in_sheet = ss.getSheets().length;
-  out.tabs_in_schema = schema.tabs.length;
+  out.tabs_in_sheet = ss.getSheets().filter(function (sh) { return !schema.tabs.some(function (t) { return t.tab === sh.getName() && (t.kind === 'U' || t.kind === 'V'); }); }).length; // app-managed U/V tabs excluded on both sides
+  out.tabs_in_schema = check.tabsInSchema;
   out.spot_check_problems = bad;
   out.seconds = Math.round((Date.now() - t0) / 1000);
   out.verdict = (!second.partial && second.planned === 0 && second.errors.length === 0 && bad.length === 0 &&

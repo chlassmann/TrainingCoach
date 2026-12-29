@@ -275,4 +275,22 @@ test('colLetter_ builds A1 column letters', () => {
   assert.deepStrictEqual([1, 26, 27, 39, 41, 42, 52, 53].map(colLetter_), ['A', 'Z', 'AA', 'AM', 'AO', 'AP', 'AZ', 'BA']);
 });
 
+test('spotCheck_ skips app-managed U/V tabs (verifySchema must not flag Start/Wochenstatus as missing)', () => {
+  const { spotCheck_ } = require('./createSchema.js');
+  const sch = { tabs: [
+    { tab: 'A', kind: 'E', columns: [{ name: 'X' }, { name: 'Y' }] },
+    { tab: 'Start', kind: 'U', columns: [] },
+    { tab: 'Wochenstatus', kind: 'U', columns: [] },
+    { tab: 'View1', kind: 'V', columns: [] }] };
+  const sheet = (hdr, frozen) => ({ getRange: () => ({ getValues: () => [hdr] }), getFrozenRows: () => frozen });
+  let r = spotCheck_(sch, (n) => (n === 'A' ? sheet(['X', 'Y'], 1) : null));
+  assert.deepStrictEqual(r.bad, []);
+  assert.strictEqual(r.tabsInSchema, 1);
+  r = spotCheck_(sch, (n) => (n === 'A' ? sheet(['X', 'Z'], 0) : null));
+  assert.deepStrictEqual(r.bad, ['A: header differs', 'A: row 1 not frozen']);
+  r = spotCheck_(sch, () => null);
+  assert.deepStrictEqual(r.bad, ['A: missing']);
+});
+
+if (failed) { console.log('\n' + failed + ' test(s) failed'); process.exit(1); } // final gate: tests added after the first gate must fail the run too
 console.log('\nall tests passed');
