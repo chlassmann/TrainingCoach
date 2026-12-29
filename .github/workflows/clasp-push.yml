@@ -46,6 +46,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Branch-Guard für manuellen Start
+        # Security hardening: workflow_dispatch darf nur von main deployen.
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::workflow_dispatch ist nur auf main erlaubt (aktuell: $GITHUB_REF)."
+            exit 1
+          fi
+
       - name: Variablen prüfen (Deployment-ID, Script-ID)
         # D202 + Review 2026-12-23: beide Variablen werden als allererstes geprüft, damit ein
         # Lauf ohne eine der beiden nichts ans Script-Projekt schickt und keine Minuten in

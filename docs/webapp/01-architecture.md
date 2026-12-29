@@ -84,8 +84,8 @@ webapp/
   rules/         pure JS rule modules (volumeWeek, volumeAdapter, nextLoad, lastLoad, loadCheck,
                  topSetBackoff, e1rm, estimateMinutes, deloadSets, applyReadiness, safetyGate,
                  validatePlan, parseWeight; no GAS globals)
-  schema/        tabs.json, createSchema.js, importCsv.js, build_kit.js, kit_runner.js, kit/,
-                 test_import.js, test_schema.js
+  schema/        tabs.json, createSchema.js, build_kit.js, kit_runner.js, migrateLive.js, kit/,
+                 test_schema.js
   tests/         node:test suites (server_*, client_*, agents_*, golden/, harness helpers:
                  dispatch.js, fake_dom.js, client_build.js, run_goldens.js, ...)
   spikes/        spike scripts (not shipped)
