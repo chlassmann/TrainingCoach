@@ -2731,7 +2731,11 @@
       "new_week",
       "outlook_changed",
       "config_changed",
-      "invalid_stored"
+      "invalid_stored",
+      "deviation_load",
+      "deviation_readiness",
+      "deviation_gym",
+      "deviation_time"
      ]
     },
     {

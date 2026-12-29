@@ -354,6 +354,61 @@ var PlanCore = (function () {
   }
 
   /**
+   * D219: deviation of the logged week from the frozen week plan. Pure; all inputs are sheet data (never request params), so two calls
+   * on the same data give the same key. Kinds: load (a muscle group's logged sets so far differ from the summed targets of the past days by
+   * >= RuleParams `week.replan.load_sets`), readiness (today's latest code has the pain flag "!" or is C3), gym (a finished/open session of
+   * this week ran in another gym than planned), time (a finished session's Session_Min differs from the planned minutes by >= `week.replan.time_min`).
+   * A kind whose RuleParam is missing/invalid is skipped and listed in `missing` (no default in code).
+   * @param {{input:any, params:Record<string,any>, frozen:{weekPlan:any[], planWeek:any}, today:string, sessions?:any[], readinessCode?:string, readinessFlag?:boolean}} a
+   * `sessions` = {Date (ISO), Gym_ID, Session_Min, Status} of the week; `today` is the reference day (only days before it count for load).
+   * @returns {{part:string, kinds:string[], missing:string[]}} `part` = hash of the deviation key ('' = no deviation), stored as 3rd segment of Outlook_Hash
+   */
+  function weekDeviation(a) {
+    var input = a.input, params = a.params || {}, today = isoDay(a.today), rules = rulesOf(input);
+    var weekStart = rules.weekOf(today);
+    /** @type {string[]} */ var missing = [];
+    /** @type {Record<string,string[]>} */ var tokens = { load: [], readiness: [], gym: [], time: [] };
+    var thrLoad = params['week.replan.load_sets'], thrTime = params['week.replan.time_min'];
+    var okLoad = typeof thrLoad === 'number' && thrLoad > 0, okTime = typeof thrTime === 'number' && thrTime > 0;
+    if (!okLoad) missing.push('week.replan.load_sets');
+    if (!okTime) missing.push('week.replan.time_min');
+    var days = a.frozen && a.frozen.planWeek && Array.isArray(a.frozen.planWeek.days) ? a.frozen.planWeek.days : [];
+    if (okLoad) {
+      var cat = catalogue(input, []);
+      /** @type {Record<string, any>} */ var exerciseMap = {};
+      Object.keys(cat).forEach(function (id) {
+        var e = cat[id];
+        exerciseMap[id] = { direct: e.direct, indirect: e.indirect, Mapping_Status: e.mapped ? 'mapped' : 'unmapped', Equipment_Type: e.eqType, Family: e.Family, Category: 'strength', Movement_Pattern: e.movementPattern || undefined };
+      });
+      var rows = (input.weekRows || []).filter(function (/** @type {any} */ r) { return isoDay(r.Date) < today; });
+      var vol = rules.volumeWeek({ rows: rows, aliasMap: {}, exerciseMap: exerciseMap, weekStart: weekStart }, Object.assign({}, params, { core_groups: input.coreGroups || params.core_groups || [] }));
+      /** @type {Record<string,number>} */ var planned = {};
+      days.forEach(function (/** @type {any} */ d) { if (String(d.date) < today) Object.keys(d.targets || {}).forEach(function (g) { planned[g] = (planned[g] || 0) + (Number(d.targets[g]) || 0); }); });
+      var byGroup = (vol && vol.byGroup) || {};
+      var coreSet = /** @type {Record<string,boolean>} */ ({});
+      (input.coreGroups || []).forEach(function (/** @type {string} */ g) { coreSet[g] = true; });
+      Object.keys(Object.assign({}, planned, byGroup)).filter(function (g) { return coreSet[g] || g in planned; }).forEach(function (g) { // only planned/core groups (non-core logged volume is no deviation)
+        var dev = (byGroup[g] || 0) - (planned[g] || 0);
+        if (Math.abs(dev) >= thrLoad - 1e-9) tokens.load.push(g + '=' + Math.round(dev));
+      });
+    }
+    var code = String(a.readinessCode || '').trim().toUpperCase();
+    if (code && (a.readinessFlag === true || code.indexOf('!') >= 0 || code.slice(0, 2) === 'C3')) tokens.readiness.push(today + ':' + code);
+    var plan = a.frozen && Array.isArray(a.frozen.weekPlan) ? a.frozen.weekPlan : [];
+    (a.sessions || []).forEach(function (/** @type {any} */ s) {
+      var d = isoDay(s.Date); if (!d || d < weekStart || d > today) return;
+      var pd = plan.filter(function (/** @type {any} */ x) { return isoDay(x.date) === d; })[0]; if (!pd) return;
+      var gym = String(s.Gym_ID || ''), pg = String(pd.gymId || '');
+      if (gym && pg && gym !== pg) tokens.gym.push(d + '=' + gym);
+      var min = Number(s.Session_Min), pm = Number(pd.minutes);
+      if (okTime && String(s.Status) === 'finished' && min > 0 && pm > 0 && Math.abs(min - pm) >= thrTime - 1e-9) tokens.time.push(d + '=' + Math.round(min - pm));
+    });
+    var kinds = ['load', 'readiness', 'gym', 'time'].filter(function (k) { return tokens[k].length > 0; });
+    var key = kinds.map(function (k) { return k + ':' + tokens[k].sort().join(','); }).join('|');
+    return { part: key ? hash16(key) : '', kinds: kinds, missing: missing };
+  }
+
+  /**
    * D217 (learning audit gap #2): conservative week-volume modifier from the session-RPE trend. Pure. Returns the number of sets
    * to LOWER each group's weekly target by (0 = no change). Fires only when ALL of these RuleParams exist and are valid
    * (`learning.rpe_mod.sets` 1-2, `.weeks` 2-6, `.threshold` 1-10, `.min_sessions` >= 1) and each of the `weeks` calendar weeks
@@ -1365,7 +1420,7 @@ var PlanCore = (function () {
     return { topIds: topIds, ok: vp.ok, source: source, plan: plan, proposals: proposals, estMin: r2(estMin), baselineEstMin: r2(baselineEstMin), weekAfter: weekAfter, validation: vp, warnings: warnings };
   }
 
-  return { planDay: planDay, planWeek: planWeek, freezeDecision: freezeDecision, rpeVolMod: rpeVolMod, weekInputHash: weekInputHash, assignSplit: assignSplit, variantOf: variantOf, UNITS: UNITS, UNIT_ENUM: UNIT_ENUM, availability: availability, ROTATION: ROTATION, ALIAS: ALIAS, weekdaySplitFromCycle: weekdaySplitFromCycle, catalogue: catalogue, pickTemplate: pickTemplate, templateCoverOf: templateCoverOf, stKey: stKey, stRot: stRot, parseRir: parseRir, coarsePattern: coarsePattern };
+  return { planDay: planDay, planWeek: planWeek, freezeDecision: freezeDecision, weekDeviation: weekDeviation, rpeVolMod: rpeVolMod, weekInputHash: weekInputHash, assignSplit: assignSplit, variantOf: variantOf, UNITS: UNITS, UNIT_ENUM: UNIT_ENUM, availability: availability, ROTATION: ROTATION, ALIAS: ALIAS, weekdaySplitFromCycle: weekdaySplitFromCycle, catalogue: catalogue, pickTemplate: pickTemplate, templateCoverOf: templateCoverOf, stKey: stKey, stRot: stRot, parseRir: parseRir, coarsePattern: coarsePattern };
 })();
 
 if (typeof module !== 'undefined') module.exports = PlanCore;

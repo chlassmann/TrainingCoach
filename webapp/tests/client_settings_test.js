@@ -79,17 +79,18 @@ const PARAMS = { 'corridor.target.min': 12, 'corridor.target.max': 16, 'corridor
     for (const s of ['Design', 'Schriftgröße', 'Schaltflächen']) assert.ok(root.text.includes(s), 'chip row ' + s);
     assert.ok(root.text.includes('Verbindung') && root.text.includes('Version'), 'existing cards stay below');
     assert.ok(root.text.includes('dieses Gerät'), 'per-device note');
-    // defaults pressed: System / M / Normal
-    const pressed = () => findAll(root, (e) => e.tag === 'button' && e.attrs['aria-pressed'] === 'true').map((e) => e.text.trim());
-    assert.deepStrictEqual(pressed().sort(), ['M', 'Normal', 'System'], 'defaults pressed: ' + pressed());
-    // tap Dunkel + XL + Groß -> applied on <html> and persisted at once
-    click('Dunkel'); click('XL'); click('Groß');
+    // Darstellung rows are dropdowns (no buttons): defaults selected System / M / Normal
+    const sel = (/** @type {string} */ label) => { const s = findAll(root, (e) => e.tag === 'select' && e.attrs['aria-label'] === label)[0]; assert.ok(s, 'select ' + label); return s; };
+    const chosen = (/** @type {string} */ label) => findAll(sel(label), (e) => e.tag === 'option' && e.attrs.selected !== undefined).map((e) => e.text.trim()).join();
+    const pick = (/** @type {string} */ label, /** @type {string} */ text) => { const o = findAll(sel(label), (e) => e.tag === 'option' && e.text.trim() === text)[0]; assert.ok(o, 'option ' + text); sel(label).value = o.value; fire(sel(label), 'change', { target: sel(label) }); };
+    assert.strictEqual(findAll(root, (e) => e.tag === 'button' && e.attrs['aria-pressed'] === 'true' && ['Dunkel', 'XL', 'Groß', 'System', 'Normal'].includes(e.text.trim())).length, 0, 'no chip buttons left');
+    assert.deepStrictEqual([chosen('Design'), chosen('Schriftgröße'), chosen('Schaltflächen')], ['System', 'M', 'Normal'], 'defaults selected');
+    pick('Design', 'Dunkel'); pick('Schriftgröße', 'XL'); pick('Schaltflächen', 'Groß');
     assert.strictEqual(docEl.dataset.theme, 'dark'); assert.strictEqual(docEl.dataset.size, 'xl'); assert.strictEqual(docEl.dataset.buttons, 'big');
     assert.deepStrictEqual(JSON.parse(store[TcSettings.LS_DISPLAY]), { theme: 'dark', size: 'xl', buttons: 'big' }, 'persisted in tc.display.v1');
-    assert.deepStrictEqual(pressed().sort(), ['Dunkel', 'Groß', 'XL'], 'pressed chips follow the pick');
-    // survives a tab switch + re-render
+    assert.deepStrictEqual([chosen('Design'), chosen('Schriftgröße'), chosen('Schaltflächen')], ['Dunkel', 'XL', 'Groß'], 'selected options follow the pick');
     click('Heute'); click('Einstellungen'); await new Promise((r) => setTimeout(r, 0));
-    assert.deepStrictEqual(pressed().sort(), ['Dunkel', 'Groß', 'XL'], 'choice survives re-render');
+    assert.deepStrictEqual([chosen('Design'), chosen('Schriftgröße'), chosen('Schaltflächen')], ['Dunkel', 'XL', 'Groß'], 'choice survives re-render');
     globalThis.document = realDoc;
   });
 

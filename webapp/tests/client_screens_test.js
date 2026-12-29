@@ -670,14 +670,17 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.ok(root.text.includes('Verbindung') && root.text.includes('Version'), 'existing cards stay below');
     assert.ok(root.text.includes('LLM: Anbieter & Modell-Routing'), 'the routing editor card renders (E-8b, no longer deferred)');
     assert.ok(!/dreistufig/.test(root.text), 'the outdated "comes later" note is gone');
-    // display: tap Dunkel + XL -> applied on <html> and persisted at once
-    click(root, 'Dunkel'); click(root, 'XL');
+    // display: pick Dunkel + XL in the dropdowns -> applied on <html> and persisted at once
+    const dsel = (/** @type {string} */ label) => findAll(root, (e) => e.tag === 'select' && e.attrs['aria-label'] === label)[0];
+    const dpick = (/** @type {string} */ label, /** @type {string} */ text) => { const s = dsel(label); const o = findAll(s, (e) => e.tag === 'option' && e.text.trim() === text)[0]; assert.ok(o, 'option ' + text); s.value = o.value; s.l.change.forEach((/** @type {any} */ f) => f({ target: s })); };
+    dpick('Design', 'Dunkel'); dpick('Schriftgröße', 'XL');
     assert.strictEqual(docEl.dataset.theme, 'dark'); assert.strictEqual(docEl.dataset.size, 'xl');
     assert.strictEqual(JSON.parse(store['tc.display.v1']).theme, 'dark');
-    assert.ok(findAll(root, (e) => e.tag === 'button' && e.text.trim() === 'Dunkel' && e.attrs['aria-pressed'] === 'true').length === 1, 'Dunkel is the pressed chip');
+    const darkOn = () => findAll(dsel('Design'), (e) => e.tag === 'option' && e.attrs.selected !== undefined).map((e) => e.text.trim()).join() === 'Dunkel';
+    assert.ok(darkOn(), 'Dunkel is the selected option');
     // re-render (tab switch) keeps the choice
     click(root, 'Heute'); click(root, 'Einstellungen'); await new Promise((r) => setTimeout(r, 0));
-    assert.ok(findAll(root, (e) => e.tag === 'button' && e.text.trim() === 'Dunkel' && e.attrs['aria-pressed'] === 'true').length === 1, 'display survives re-render');
+    assert.ok(darkOn(), 'display survives re-render');
     // trigger: toggle research_enabled (server FALSE rev 3) -> one api_saveConfig call with baseRev 3, draft visible while pending
     const tog = findAll(root, (e) => e.tag === 'button' && e.attrs['aria-label'] === 'Recherche (monatlich) umschalten')[0];
     assert.ok(tog, 'bool toggle rendered'); assert.strictEqual(tog.text, 'Aus');

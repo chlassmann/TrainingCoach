@@ -291,7 +291,7 @@ Purpose (D209): the week plan is computed once per week and reused by every `pla
 | Week_Start | date | yes | `2026-12-25` | Friday of the week (`Rules.weekOf`) |
 | Outlook_Hash | text | yes | `1a2b3c4d5e6f7a8b.9c8d7e6f5a4b3c2d` | `<outlookHash>.<configHash>` from `PlanCore.weekInputHash`: OutlookDays rows of the week (Date, Training, Gym_ID, Time_Budget_Min, Session_Type_Override) and Config `plan.split_by_days` / `plan.unit_groups`; Note and Rev are not part of it |
 | Plan_Json | json | yes | `{"weekPlan":[...],"planWeek":{...}}` | split days `[{date,type,gymId,minutes}]` plus the `PlanCore.planWeek` result; cell cap 50000 chars, longer is not stored |
-| Reason | enum(new_week\|outlook_changed\|config_changed\|invalid_stored) | yes | `new_week` | why the row was (re)computed last |
+| Reason | enum(new_week\|outlook_changed\|config_changed\|invalid_stored\|deviation_load\|deviation_readiness\|deviation_gym\|deviation_time) | yes | `new_week` | why the row was (re)computed last |
 | Created_At | ts | yes | | first computation of the week |
 | Updated_At | ts | yes | | last recompute |
 

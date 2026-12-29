@@ -369,6 +369,8 @@ test('D202 startPlanGate: an unverified learning snapshot starts and the session
   assert.strictEqual(L.unverifiedHint({ learningVerified: true }), '', 'a verified plan carries no hint');
   assert.ok(L.unverifiedHint(Object.assign({}, plan, { learningReason: 'mode_off' })).includes('Kontinuierliches Lernen ist ausgeschaltet'), 'issue #124: the hint names the concrete reason');
   assert.ok(L.unverifiedHint(Object.assign({}, plan, { learningReason: 'stale_context' })).includes('seit dem Planen geändert'));
+  assert.ok(L.unverifiedHint(Object.assign({}, plan, { learningReason: 'cached_boot' })).includes('Zwischenspeicher'), 'cached bootstrap plan names its reason');
+  assert.ok(L.unverifiedHint(Object.assign({}, plan, { learningReason: 'unknown' })).includes('nicht bestätigt'), 'unknown reason is not left blank');
   const silent = { in: form, day: '2026-11-30', res: { plan, estMin: 40, timeBudgetMin: 45, warnings: [] } };
   assert.ok(L.replanHtml(silent, '').includes('tcr-lhint'), 'the plan panel shows the hint when the server sent no learning warning');
   const warned = { in: form, day: '2026-11-30', res: { plan, estMin: 40, timeBudgetMin: 45, warnings: [{ code: 'learning_snapshot_stale', msg: 'Kontext geändert' }] } };
@@ -2326,4 +2328,12 @@ test('D208 review: the logged Session_Type is the plan unit enum (plan.unitType)
 });
 
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');
+});
+
+test('"Andere Einheit": only types of the current cycle split (+ Andere) are offered, legacy templates are hidden', () => {
+  const types = [{ key: 'pull', label: 'Pull' }, { key: 'push', label: 'Push' }, { key: 'legsa', label: 'Legs A' }, { key: 'upper', label: 'Upper' }, { key: 'fullbody', label: 'Full Body' }, { key: 'other', label: 'Andere' }];
+  const keys = (/** @type {any} */ x) => x.map((/** @type {any} */ t) => t.key).join();
+  assert.strictEqual(keys(L.currentTypes(types, { 1: 'upper', 3: 'fullbody', 5: 'upper' })), 'upper,fullbody,other');
+  assert.strictEqual(keys(L.currentTypes(types, undefined)), keys(types), 'no split known: full list');
+  assert.strictEqual(keys(L.currentTypes(types, { 1: 'gaps' })), keys(types), 'no overlap: full list, never an empty dropdown');
 });
