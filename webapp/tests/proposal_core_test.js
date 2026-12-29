@@ -23,6 +23,8 @@ const ctxBase = () => ({
   validMuscles: ['Back', 'Chest', 'Calves', 'Biceps'],
   caps: { Calves: 8 },
   params: { session_cap: 11, week_max: 20 },
+  dailyPlanSchedule: { date: '2026-11-27', gymId: 'GYM1', minutes: 60 },
+  validateDailyPlan: () => null,
   ruleParams: /** @type {any[]} */ ([]), // D184: applyRuleParam reads ctx.ruleParams
   changeLog: /** @type {any[]} */ ([]),
   newId: (/** @type {string} */ p) => p + '_' + (++seq)

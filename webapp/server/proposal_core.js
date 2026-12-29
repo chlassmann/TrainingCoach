@@ -304,7 +304,18 @@ var ProposalCore = (function () {
     })) return err('CONFLICT', 'Eine Übung wurde in dieser Woche bereits absolviert oder an einem anderen Tag eingeplant.');
     if (legacy && existing.exercises && existing.exercises.length && JSON.stringify(existing.exercises.map(function (/** @type {any} */ e) { return [e.exerciseId, e.sets]; })) !== JSON.stringify(s.exercises.map(function (/** @type {any} */ e) { return [e.exerciseId, e.sets]; }))) return err('CONFLICT', 'Der Tagesplan wurde inzwischen geändert; der alte Vorschlag kann nicht erneut eingespielt werden.');
     if (legacy && existing.exercises && existing.exercises.length) return { tab: 'WeekPlan', mode: 'update', keyCol: 'Week_Start', row: stored };
-    var day = Object.assign({ date: s.date, gymId: s.gym || '', minutes: Number(s.minutes) || 0 }, existing, { exercises: s.exercises });
+    var schedule = ctx.dailyPlanSchedule || {};
+    var day = Object.assign({}, schedule, existing, {
+      date: s.date,
+      gymId: s.gym || existing.gymId || schedule.gymId || '',
+      minutes: Number(s.minutes) || Number(existing.minutes) || Number(schedule.minutes) || 0,
+      exercises: s.exercises
+    });
+    if (!legacy) {
+      if (typeof ctx.validateDailyPlan !== 'function') return err('APPLY_UNAVAILABLE', 'Gym- und Zeitbudget-Prüfung für Tagespläne ist nicht verfügbar.');
+      var constraintError = ctx.validateDailyPlan(day);
+      if (constraintError) return constraintError;
+    }
     // past-day targets feed the load deviation of the week, so they must follow the accepted exercises
     var indW = (ctx.ruleParams || []).filter(function (/** @type {any} */ r) { return String(r.Param_ID) === 'indirect.weight' && String(r.Status) === 'active'; })[0];
     /** @type {Record<string,number>} */ var targets = {};
@@ -317,7 +328,9 @@ var ProposalCore = (function () {
     data.version = 2;
     data.planWeek.days = days.filter(function (/** @type {any} */ d) { return d.date !== s.date; }).concat([day]).sort(function (/** @type {any} */ a, /** @type {any} */ b) { return String(a.date).localeCompare(String(b.date)); });
     if (!Array.isArray(data.weekPlan)) data.weekPlan = [];
-    if (!data.weekPlan.some(function (/** @type {any} */ d) { return d.date === s.date; })) data.weekPlan.push({ date: s.date, gymId: day.gymId, minutes: day.minutes });
+    var scheduleIndex = data.weekPlan.findIndex(function (/** @type {any} */ d) { return d.date === s.date; });
+    var scheduleDay = { date: s.date, gymId: day.gymId, minutes: day.minutes };
+    if (scheduleIndex < 0) data.weekPlan.push(scheduleDay); else data.weekPlan[scheduleIndex] = scheduleDay;
     return { tab: 'WeekPlan', mode: 'update', keyCol: 'Week_Start', row: { Week_Start: start, Outlook_Hash: stored ? stored.Outlook_Hash : '', Plan_Json: JSON.stringify(data), Reason: stored && stored.Reason || 'new_week', Created_At: stored && stored.Created_At || req.nowIso, Updated_At: req.nowIso, Rev: stored ? revOf(stored.Rev) + 1 : 1 } };
   }
 

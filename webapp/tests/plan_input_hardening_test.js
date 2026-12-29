@@ -176,6 +176,32 @@ test('D209: an outlook change of the week recomputes in place (Rev 2 outlook_cha
   assert.strictEqual(cell(1, 'Week_Start'), '2027-01-01'); assert.strictEqual(String(cell(1, 'Rev')), '1');
 });
 
+test('D209: changing planner catalogue or RuleParams recomputes the frozen week', () => {
+  const pc = countingPlanCore();
+  const h = harness({ weekPlanTab: true, planCore: pc.planCore });
+  addTrainingDay(h, '2026-12-26');
+  build(h, '2026-12-26');
+  const hdr = h.sheets.WeekPlan.header, cell = (/** @type {string} */ name) => h.sheets.WeekPlan.rows[0][hdr.indexOf(name)];
+  h.sheets.Exercises.data.push(headerOf('Exercises').map((n) => ({ Exercise_ID: 'EX_new', Name_Canonical: 'New', Mapping_Status: 'mapped' }[n] || '')));
+  build(h, '2026-12-26');
+  assert.strictEqual(pc.calls.n, 2, 'catalogue changes invalidate the freeze');
+  assert.strictEqual(cell('Reason'), 'config_changed');
+  h.sheets.RuleParams.data.push(headerOf('RuleParams').map((n) => ({ Param_ID: 'indirect.weight', Value: 0.4, Status: 'active' }[n] || '')));
+  build(h, '2026-12-26');
+  assert.strictEqual(pc.calls.n, 3, 'RuleParams changes invalidate the freeze');
+  assert.strictEqual(h.sheets.WeekPlan.rows.length, 1, 'replanning still upserts by week key');
+});
+
+test('D209: simultaneous first saves with a stale empty-row lookup upsert one WeekPlan row', () => {
+  const h = harness({ weekPlanTab: true });
+  const first = h.run('ApiPlan_freezeSave_(Api_ss_(), {created:"",rowIndex:0}, "2026-12-25", JSON.stringify({version:2}), "h1", 1, "new_week")');
+  const second = h.run('ApiPlan_freezeSave_(Api_ss_(), {created:"",rowIndex:0}, "2026-12-25", JSON.stringify({version:2}), "h2", 1, "new_week")');
+  assert.strictEqual(first, '');
+  assert.strictEqual(second, '');
+  assert.strictEqual(h.sheets.WeekPlan.rows.length, 1);
+  assert.strictEqual(h.sheets.WeekPlan.rows[0][h.sheets.WeekPlan.header.indexOf('Outlook_Hash')], 'h2');
+});
+
 test('D209: no WeekPlan tab -> no throw, no freeze, warning week_freeze_off reaches the planner input', () => {
   const pc = countingPlanCore();
   const h = harness({ planCore: pc.planCore });
