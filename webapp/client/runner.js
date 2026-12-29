@@ -1899,6 +1899,8 @@ var TcRunner = (function () {
     var revBusy = false;
     /** Polls the deterministic postrev-<sessionId> job a few times and re-renders the report line. Never throws. */
     function revTick() {
+      var doc = /** @type {any} */ (globalThis).document;
+      if (doc && doc.hidden) return;
       if (!st || !st.finish || !st.finish.sent || st.finish.aborted || revBusy || typeof ctx.call !== 'function') return;
       var jobId = 'JOB_postrev-' + String(st.sessionId || '');
       if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(jobId)) return;
@@ -1918,6 +1920,8 @@ var TcRunner = (function () {
 
     /** Advances the follow-up: arm after the finish went out, wait for the ack, then run (one at a time). */
     function fuTick() {
+      var doc = /** @type {any} */ (globalThis).document;
+      if (doc && doc.hidden) return;
       var next = st ? fuArm(st) : null; // a newer finished session replaces an old (also finished or stuck) follow-up: its own plan job is requested
       if (next && (!fu || fu.sessionId !== next.sessionId)) { fu = next; fuSave(); }
       if (!fu || fuBusy || fuTerminal(fu) || typeof ctx.call !== 'function') return;
@@ -2108,6 +2112,8 @@ var TcRunner = (function () {
         gymId: (plan && plan.gymId) || lsGetMigrated(ctx, GYM_KEY, GYM_KEY_LEGACY) || '', budget: (plan && plan.timeBudgetMin) || cap, learningHint: unverifiedHint(plan) };
     }
     function tickTimer() {
+      var doc = /** @type {any} */ (globalThis).document;
+      if (doc && doc.hidden) return; // Hidden tabs throttle anyway; skip DOM work completely to cut background CPU.
       var t = root.querySelector('#tcr-timer'); var tt = root.querySelector('#tcr-tt');
       if (!t || !tt || !st) return;
       var left = restLeft(st, Date.now());

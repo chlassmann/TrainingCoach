@@ -161,6 +161,11 @@ function api_saveOutlook(opId, days, baseRev) {
       var plan = OutlookCore.applyToRows(t.header, t.rows, v.days, nowIso);
       if (!plan.ok) return { err: plan.err };
       var afterRows = plan.writes.map(function (w) { return ApiOut_obj_(t.header, w.row); });
+      var nextRev = curRev;
+      afterRows.forEach(function (r) {
+        var rr = OutlookCore.revOf(r.Rev);
+        if (rr > nextRev) nextRev = rr;
+      });
       var replanOffered = v.days.some(function (d) { return d.Training === 'no'; }); // D143: "kein Training" always offers re-plan
       ApiJobs_appendRow_(ss, 'ChangeLog', { // FIRST: a crash after this line replays from the stored After_Json
         Change_ID: chgId, Ts: nowIso, Entity: 'outlook', Entity_ID: v.days.map(function (d) { return d.Date; }).join(','), Action: 'update',
@@ -169,7 +174,7 @@ function api_saveOutlook(opId, days, baseRev) {
         Source: 'user', Proposal_ID: '', Reason: 'Ausblick gespeichert (' + v.days.length + ' Tage)'
       });
       ApiOut_upsertMany_(ss, t, plan.writes.map(function (w) { return ApiOut_obj_(t.header, w.row); }));
-      return { data: { saved: v.days.length, baseRev: ApiOut_maxRev_(ApiOut_table_(ss)), duplicate: false, replanOffered: replanOffered, capacity: { changed: diff.changed, weeks: diff.weeks } } };
+      return { data: { saved: v.days.length, baseRev: nextRev, duplicate: false, replanOffered: replanOffered, capacity: { changed: diff.changed, weeks: diff.weeks } } };
     });
     if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };
     if (out.err) return { err: out.err };
