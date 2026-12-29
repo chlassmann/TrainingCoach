@@ -1418,6 +1418,17 @@ var TcRunner = (function () {
       (v && !exact ? '<div class="note cal"><span class="badge">neu – Zuordnung später</span> Wird so gespeichert, wie du es schreibst; zählt erst nach der Zuordnung zum Wochenvolumen.</div>' : '');
   }
   /**
+   * Only the session types of the CURRENT cycle split (Cycle.split_json via the catalogue's weekdaySplit) stay in the "Andere Einheit" dropdown;
+   * legacy templates (e.g. Pull/Push/Legs A after the switch to Upper/Full Body) are hidden. "Andere" stays; no split or no overlap = the full list.
+   * @param {Array<{key:string,label:string}>} types @param {Record<string,string>|undefined} split {getUTCDay: key} @returns {Array<{key:string,label:string}>}
+   */
+  function currentTypes(types, split) {
+    /** @type {Record<string,boolean>} */ var inSplit = {};
+    Object.keys(split || {}).forEach(function (d) { if (split && split[d]) inSplit[String(split[d])] = true; });
+    var kept = types.filter(function (t) { return inSplit[t.key] || t.key === 'other'; });
+    return kept.some(function (t) { return t.key !== 'other'; }) ? kept : types;
+  }
+  /**
    * "Andere Einheit": dropdown of the session types that have a template (api_formCatalog), "Rotation" = empty = next of the rotation. Without a catalogue
    * (offline, not loaded yet) the old free-text field stays. @param {Array<{key:string,label:string}>|null|undefined} types @param {string} cur @returns {string}
    */
@@ -1460,7 +1471,7 @@ var TcRunner = (function () {
     /** @type {Record<string,string>} */
     var why = {
       mode_off: 'Kontinuierliches Lernen ist ausgeschaltet (Einstellungen)', stale_context: 'der Lern-Kontext hat sich seit dem Planen geändert', scope_mismatch: 'die Dauer-Kalibrierung passt nicht zum Planumfang',
-      snapshot_too_large: 'der Plan-Snapshot ist zu groß', snapshot_conflict: 'der gespeicherte Snapshot ist widersprüchlich', context_busy: 'der Lern-Kontext war gerade gesperrt', snapshot_error: 'der Snapshot konnte nicht gespeichert werden'
+      snapshot_too_large: 'der Plan-Snapshot ist zu groß', snapshot_conflict: 'der gespeicherte Snapshot ist widersprüchlich', context_busy: 'der Lern-Kontext war gerade gesperrt', snapshot_error: 'der Snapshot konnte nicht gespeichert werden', cached_boot: 'Plan aus dem Zwischenspeicher, wird noch geprüft', unknown: 'Lern-Kontext zum Planen nicht bestätigt'
     };
     var reason = plan.learningReason ? why[String(plan.learningReason)] : '';
     return 'Lern-Kontext nicht verifiziert' + (reason ? ' (' + reason + ')' : '') + ': die Einheit startet, zählt aber nicht zur Dauer-Kalibrierung.';
@@ -1757,7 +1768,7 @@ var TcRunner = (function () {
       var exs = selected && selected.plan && !rp.busy ? (selected.plan.exercises || []) : [];
       var unseen = !!view.canPlan && !(rp && rp.res && rp.res.plan); // the plan for these answers was never shown (failed or not asked): do not start the unseen bootstrap plan
       var revisionOverride = !!planOverrideWarning(rp, selected);
-      var bootHint = !(selected && selected.plan) && si.learningHint ? si.learningHint : ''; // D202: only for the bootstrap plan, the shown plan carries its own hint in replanHtml
+      var bootHint = !(selected && selected.plan) && !rp && si.learningHint ? si.learningHint : ''; // not while a plan for the form is loading or failed: that plan replaces the bootstrap one // D202: only for the bootstrap plan, the shown plan carries its own hint in replanHtml
       var list = planListHtml(exs);
       return '<div class="tcr"><header><div class="row"><h1>Plan</h1><span class="sp"></span><button data-act="noteopen">Notiz</button><button data-act="nlopen">Anweisung</button></div></header><main><div class="card"><h2>' + (si.hasPlan ? esc(si.title || 'Heutige Einheit') : 'Kein Plan geladen') + '</h2>' +
         (view.fuLine ? '<div class="mu" id="tcr-fu">' + esc(view.fuLine) + '</div>' : '') + '<div class="mu">' + (si.hasPlan ? esc(si.count + ' Übungen geplant') : 'Übungen kannst du im Training frei hinzufügen.') + (rin && rin.gym ? ' · ' + esc(gymLabel(rin.gym)) + (rin.bud ? ' · ' + esc(rin.bud) + ' Min' : '') : '') + '</div>' +
@@ -2104,7 +2115,7 @@ var TcRunner = (function () {
       tt.textContent = left > 0 ? mmss(left) : '';
     }
     /** @returns {Array<{key:string,label:string}>|null} session types of the form catalogue (null until it is loaded) */
-    function formTypes() { var P = g.TcPicker; var c = P && P.get && P.get(); return c && Array.isArray(c.sessionTypes) && c.sessionTypes.length ? c.sessionTypes : null; }
+    function formTypes() { var P = g.TcPicker; var c = P && P.get && P.get(); return c && Array.isArray(c.sessionTypes) && c.sessionTypes.length ? currentTypes(c.sessionTypes, c.weekdaySplit) : null; }
     /** "+ Übung": the shared picker (session type + gym of the running session); a pick fills the name field and remembers the exercise id. */
     function mountPicker() {
       var P = g.TcPicker; var el = /** @type {HTMLElement|null} */ (root.querySelector('#tcr-picker'));
@@ -2481,7 +2492,7 @@ var TcRunner = (function () {
     /** @type {(()=>void)|undefined} */ rerender: undefined,
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string, readiness?:string}, opts?:{replan?:boolean,force?:boolean})=>void)|undefined} */ setPlanInput: undefined,
     logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, reviewLineOf: reviewLineOf, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
-      planListHtml: planListHtml, startPlanGate: startPlanGate, unverifiedHint: unverifiedHint, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
+      planListHtml: planListHtml, currentTypes: currentTypes, startPlanGate: startPlanGate, unverifiedHint: unverifiedHint, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
       cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, replanHtml: replanHtml, revisionHtml: revisionHtml, llmReviewHtml: llmReviewHtml, sugsHtml: sugsHtml, mmss: mmss,
       runLoadCheck: runLoadCheck, loadCheckHtml: loadCheckHtml, acceptLoadCheck: acceptLoadCheck, dismissLoadCheck: dismissLoadCheck,
       sharedDeviceAt: sharedDeviceAt, sharedDeviceHint: sharedDeviceHint, deviceNameFor: deviceNameFor, lastRows: lastRows, splitSuperset: splitSuperset, humanIds: humanIds,

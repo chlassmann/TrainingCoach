@@ -1647,6 +1647,23 @@ var TcScreens = (function () {
         if (st.tab === 'einst') render();
       }, function () { var L2 = llmState(); L2.busy = ''; L2.msg = 'Keine Verbindung.'; render(); });
     }
+    /** One-sentence purpose + recommended model class (Menge = Quantity/günstig, Mid, Complex) per routing task; shown behind the "?" button of each function. */
+    var TASK_HELP = /** @type {Record<string,{desc:string,rec:string}>} */ ({
+      'AG-01': { desc: 'Beantwortet deine Fragen im Chat zu Training und Plan.', rec: 'Mid' },
+      'AG-02': { desc: 'Erstellt und überarbeitet Tages- und Horizontpläne.', rec: 'Complex' },
+      'AG-03': { desc: 'Prüft einen Plan auf Regelverstöße und Plausibilität (Tages-Review).', rec: 'Mid, schnell (Zeitbudget beachten)' },
+      'AG-04': { desc: 'Fasst die Woche zusammen und schlägt Anpassungen vor.', rec: 'Complex' },
+      'AG-05-screen': { desc: 'Sortiert Recherche-Treffer grob nach Relevanz vor.', rec: 'Quantity (günstig, viele Aufrufe)' },
+      'AG-05-synth': { desc: 'Fasst die ausgewählten Recherche-Quellen zu einem Bericht zusammen.', rec: 'Complex' },
+      'AG-06': { desc: 'Ordnet neue Übungsnamen dem Übungskatalog zu.', rec: 'Mid' },
+      'AG-06-embed': { desc: 'Berechnet Ähnlichkeitsvektoren für die Übungs-Zuordnung.', rec: 'Embedding-Modell (Quantity)' },
+      'AG-06-pick': { desc: 'Wählt aus den ähnlichsten Kandidaten den besten Treffer.', rec: 'Quantity oder Mid' },
+      'AG-07': { desc: 'Erklärt Auffälligkeiten in der Datenqualität in einfachen Worten.', rec: 'Quantity' },
+      'AG-09': { desc: 'Liest Werte aus einem Screenshot (Bild) aus.', rec: 'Mid mit Bildverständnis (Vision)' },
+      'AG-10': { desc: 'Setzt deine Anweisung in normaler Sprache in eine Planänderung um.', rec: 'Mid' },
+      'AG-11': { desc: 'Wertet eine abgeschlossene Einheit im Rückblick aus.', rec: 'Mid' },
+      'AG-12': { desc: 'Gibt eine kurze Bewertung der Einheit nach dem Training.', rec: 'Quantity' }
+    });
     /** @param {any} [wrap] */
     function renderLlmCard(wrap) {
       var L = llmState();
@@ -1718,6 +1735,14 @@ var TcScreens = (function () {
           });
           kids.push(h('details', { style: 'margin:6px 0;', open: L.open[t.task] ? true : null, ontoggle: function (/** @type {any} */ ev) { L.open[t.task] = Boolean(ev && ev.target && ev.target.open); } }, [
             h('summary', { style: 'cursor:pointer;font-weight:600;min-height:32px;' }, label + ' (' + t.task + ', ' + rows.length + ' Zeilen)'),
+            (function () {
+              var info = TASK_HELP[t.task]; if (!info) return null;
+              var open = L.help && L.help[t.task] === true;
+              return h('div', { style: 'margin:2px 0 6px;' }, [
+                h('button', { type: 'button', style: BTN, 'aria-label': 'Hilfe zu ' + label, 'aria-expanded': open ? 'true' : 'false', 'data-help': t.task, onclick: function () { L.help = L.help || {}; L.help[t.task] = !open; render(); } }, '?'),
+                open ? h('div', { style: MUTED + 'margin-top:4px;', role: 'note', 'data-help-text': t.task }, info.desc + ' Empfohlen: ' + info.rec + '.') : null
+              ]);
+            })(),
             h('div', null, rowKids),
             h('div', { class: 'btnrow', style: 'margin-top:4px;' }, [
               h('button', { type: 'button', style: BTN, onclick: function () { var a = opts[0] || ''; rows.push({ order: rows.length + 1, alias: a, model: a, provider: aliasProvider(a, ''), active: true, priceIn: '', priceOut: '', timeoutS: '', maxTokens: '', temperature: '' }); render(); } }, 'Zeile hinzufügen'),
@@ -1773,11 +1798,10 @@ var TcScreens = (function () {
       };
       /** @param {string} label @param {string[]} vals @param {string} cur @param {Record<string,string>} de @param {(v:string)=>void} onPick */
       var chipRow = function (label, vals, cur, de, onPick) {
-        return h('div', { style: 'margin:0 0 10px;' }, [
-          h('div', { style: MUTED + 'margin:0 0 4px;' }, label),
-          h('div', { class: 'chips' }, vals.map(function (v) {
-            return h('button', { type: 'button', 'aria-pressed': v === cur ? 'true' : null, style: BTN, onclick: function () { onPick(v); } }, de[v] || v);
-          }))
+        return h('label', { style: 'display:block;margin:0 0 10px;' }, [
+          h('span', { style: MUTED + 'display:block;margin:0 0 4px;' }, label),
+          h('select', { class: 'fld', 'aria-label': label, style: 'min-height:var(--tc-btn-min,44px);', onchange: function (/** @type {any} */ ev) { onPick(String(ev.target.value)); } },
+            vals.map(function (v) { return h('option', { value: v, selected: v === cur ? true : null }, de[v] || v); }))
         ]);
       };
       /** Collapsible Einstellungen section (native details/summary = keyboard accessible); open state lives in st.einst.open only, first section open by default. @param {string} title @param {any[]} body @returns {any} */

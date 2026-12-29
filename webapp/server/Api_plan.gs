@@ -92,7 +92,7 @@ function ApiPlan_dateSafeRows_(t, fmt, tab) {
  * @returns {{enabled:boolean, hash:string, action:string, reason:string, rev:number, frozen:any, rowIndex:number, created:string, warn:Array<{code:string,msg:string}>}}
  */
 function ApiPlan_freezeLoad_(ss, fmt, weekStart, weekPlan, outRows, splitByDays, unitGroups) {
-  var out = { enabled: false, hash: '', action: 'recompute', reason: 'new_week', rev: 1, frozen: null, rowIndex: 0, created: '', warn: [] };
+  var out = { enabled: false, hash: '', action: 'recompute', reason: 'new_week', rev: 1, frozen: null, rowIndex: 0, created: '', devPart: '', warn: [] };
   if (!weekPlan) return out; // no outlook plan -> nothing to freeze
   try {
     var sh = ss.getSheetByName('WeekPlan');
@@ -103,7 +103,7 @@ function ApiPlan_freezeLoad_(ss, fmt, weekStart, weekPlan, outRows, splitByDays,
     var stored = null;
     t.rows.forEach(function (r, i) {
       var ws = ''; try { ws = Rules.isoDateCell(r.Week_Start, fmt); } catch (e) { ws = ''; }
-      if (ws === weekStart) { stored = Object.assign({}, r, { Week_Start: ws }); out.rowIndex = t.firstRow + i; out.created = String(r.Created_At || ''); }
+      if (ws === weekStart) { stored = Object.assign({}, r, { Week_Start: ws }); out.rowIndex = t.firstRow + i; out.created = String(r.Created_At || ''); out.devPart = String(r.Outlook_Hash || '').split('.')[2] || ''; }
     });
     var d = PlanCore.freezeDecision({ weekStart: weekStart, hash: out.hash, stored: stored });
     out.action = d.action; out.reason = d.reason; out.rev = d.rev; out.frozen = d.frozen || null;
@@ -116,38 +116,96 @@ function ApiPlan_freezeLoad_(ss, fmt, weekStart, weekPlan, outRows, splitByDays,
 }
 
 /**
+ * D219: write the WeekPlan row (upsert by Week_Start) under the script lock. Returns '' on success, else the reason it was not saved.
+ * @param {any} ss @param {any} fz @param {string} weekStart @param {string} json @param {string} hash full Outlook_Hash (outlook.config[.deviation]) @param {number} rev @param {string} reason
+ * @returns {string}
+ */
+function ApiPlan_freezeSave_(ss, fz, weekStart, json, hash, rev, reason) {
+  if (json.length > 49000) return 'zu gross';
+  try {
+    var res = ApiJobs_withLock_(function () {
+      var sh = Api_sheet_(ss, 'WeekPlan'), header = Api_header_(sh), now = new Date().toISOString();
+      var row = { Week_Start: weekStart, Outlook_Hash: hash, Plan_Json: json, Rev: rev, Reason: reason, Created_At: fz.created || now, Updated_At: now };
+      if (fz.rowIndex) {
+        var values = header.map(function (/** @type {string} */ h) { return ApiCore.safeText(ApiJobs_cell_(row[h]), 50000); });
+        Api_writeRowValues_(sh, 'WeekPlan', header, fz.rowIndex, values);
+      } else ApiJobs_appendRows_(ss, 'WeekPlan', [row]);
+      return { ok: true };
+    }, API_PLAN_LOCK_WAIT_MS);
+    if (res && res.busy) return 'Sperre belegt';
+  } catch (e) {
+    try { Api_log_('WARN', 'weekFreezeWrite', String(e && e.message || e)); } catch (e2) { /* logging never blocks the plan */ }
+    return 'Schreibfehler';
+  }
+  return '';
+}
+
+/**
+ * D219: deviation of the logged week from the frozen plan (load / readiness / gym / time), from sheet data only. Only for the
+ * script-today (a replayed past date never re-plans). Fail-soft: any error = no deviation.
+ * @param {any} ss @param {any} input @param {Record<string,any>} params @param {any} frozen {weekPlan, planWeek} @param {boolean} [anyDate] true = fresh freeze (key of the script-today whatever date was requested)
+ * @returns {{part:string, kinds:string[], missing:string[], today:string}|null}
+ */
+function ApiPlan_deviation_(ss, input, params, frozen, anyDate) {
+  try {
+    var tz = ss.getSpreadsheetTimeZone(), today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+    if (!anyDate && input.date !== today) return null;
+    var code = '', flag = false;
+    var shR = ss.getSheetByName('Readiness');
+    if (shR) {
+      var rt = Api_readTail_(shR, API_READINESS_WINDOW_ROWS), fmt = function (/** @type {Date} */ d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
+      var rrows = rt.header.length ? Rules.tableObjects(rt) : [], superseded = {};
+      rrows.forEach(function (/** @type {any} */ r) { if (r.Supersedes_ID) superseded[String(r.Supersedes_ID)] = true; });
+      rrows.forEach(function (/** @type {any} */ r) {
+        var d = ''; try { d = Rules.isoDateCell(r.Date, fmt); } catch (e) { d = ''; }
+        if (d === today && !superseded[String(r.Readiness_ID)]) { code = String(r.Code || ''); flag = r.Flag === true || String(r.Flag).toUpperCase() === 'TRUE'; }
+      });
+    }
+    var d2 = PlanCore.weekDeviation({ input: input, params: params, frozen: frozen, today: today, sessions: input.weekSessions || [], readinessCode: code, readinessFlag: flag });
+    return { part: d2.part, kinds: d2.kinds, missing: d2.missing, today: today };
+  } catch (e) {
+    try { Api_log_('WARN', 'weekDeviation', String(e && e.message || e)); } catch (e2) { /* logging never blocks the plan */ }
+    return null;
+  }
+}
+
+/**
  * D209 phase 2 (input built): attach `input.frozenWeek` - the stored week plan on reuse, else a fresh PlanCore.planWeek that is
  * written to the WeekPlan tab (upsert by Week_Start, Rev+1) under the script lock. A busy lock or write failure keeps the fresh
  * plan for this request only (warning week_freeze_unsaved); it is recomputed on the next request.
+ * D219: on reuse, a NEW deviation (key differs from the stored 3rd hash segment) re-plans only the rest of the week (days from today on);
+ * past days stay as frozen. A cleared deviation does not re-plan. Missing deviation RuleParams only warn.
  * @param {any} ss @param {any} input @param {Record<string,any>} params @param {any} fz result of ApiPlan_freezeLoad_ @param {any} weekPlan @param {string} weekStart
  */
 function ApiPlan_freezeApply_(ss, input, params, fz, weekPlan, weekStart) {
   if (fz.warn.length) input.splitWarnings = (input.splitWarnings || []).concat(fz.warn);
   if (!fz.enabled || !weekPlan) return;
-  if (fz.frozen) { input.frozenWeek = fz.frozen.planWeek; return; }
+  if (fz.frozen) {
+    input.frozenWeek = fz.frozen.planWeek;
+    var dev = ApiPlan_deviation_(ss, input, params, fz.frozen);
+    if (!dev) return;
+    var missingW = dev.missing.length ? [{ code: 'week_replan_params_missing', msg: 'Abweichungsprüfung unvollständig, RuleParams fehlen: ' + dev.missing.join(', ') }] : [];
+    if (!dev.part || dev.part === fz.devPart) { if (missingW.length) input.frozenWeek = Object.assign({}, input.frozenWeek, { warnings: (input.frozenWeek.warnings || []).concat(missingW) }); return; }
+    var hasRest = (fz.frozen.planWeek.days || []).some(function (/** @type {any} */ d) { return String(d.date) >= dev.today; });
+    if (!hasRest) return; // week is over / no outlook days left: nothing to re-plan
+    var rest = PlanCore.planWeek(Object.assign({}, input, { date: dev.today }), params);
+    if (!rest || !rest.ok) { input.splitWarnings = (input.splitWarnings || []).concat([{ code: 'week_replan_failed', msg: 'Neuplanung der Restwoche nicht möglich, eingefrorener Plan bleibt.' }]); return; }
+    var past = (fz.frozen.planWeek.days || []).filter(function (/** @type {any} */ d) { return String(d.date) < dev.today; });
+    var merged = Object.assign({}, rest, { weekStart: fz.frozen.planWeek.weekStart || weekStart, days: past.concat(rest.days || []) });
+    var reason = 'deviation_' + dev.kinds[0], rev2 = fz.rev + 1;
+    var uns = ApiPlan_freezeSave_(ss, fz, weekStart, JSON.stringify({ weekPlan: fz.frozen.weekPlan, planWeek: merged }), fz.hash + '.' + dev.part, rev2, reason);
+    if (uns) merged.warnings = (merged.warnings || []).concat([{ code: 'week_freeze_unsaved', msg: 'Neuplanung nicht gespeichert (' + uns + '); sie wird beim nächsten Aufruf neu berechnet.' }]);
+    else { fz.rev = rev2; fz.reason = reason; fz.devPart = dev.part; }
+    input.frozenWeek = missingW.length ? Object.assign({}, merged, { warnings: (merged.warnings || []).concat(missingW) }) : merged;
+    return;
+  }
   // D209 review: freeze the WHOLE week (reference date = week start), not just the days from the first requested date on
   var wp = PlanCore.planWeek(Object.assign({}, input, { date: weekStart }), params);
   if (!wp || !wp.ok) return; // planDay falls back exactly as before
-  var json = JSON.stringify({ weekPlan: weekPlan, planWeek: wp });
-  var unsaved = '';
-  if (json.length > 49000) unsaved = 'zu gross';
-  else {
-    try {
-      var res = ApiJobs_withLock_(function () {
-        var sh = Api_sheet_(ss, 'WeekPlan'), header = Api_header_(sh), now = new Date().toISOString();
-        var row = { Week_Start: weekStart, Outlook_Hash: fz.hash, Plan_Json: json, Rev: fz.rev, Reason: fz.reason, Created_At: fz.created || now, Updated_At: now };
-        if (fz.rowIndex) {
-          var values = header.map(function (/** @type {string} */ h) { return ApiCore.safeText(ApiJobs_cell_(row[h]), 50000); });
-          Api_writeRowValues_(sh, 'WeekPlan', header, fz.rowIndex, values);
-        } else ApiJobs_appendRows_(ss, 'WeekPlan', [row]);
-        return { ok: true };
-      }, API_PLAN_LOCK_WAIT_MS);
-      if (res && res.busy) unsaved = 'Sperre belegt';
-    } catch (e) {
-      unsaved = 'Schreibfehler';
-      try { Api_log_('WARN', 'weekFreezeWrite', String(e && e.message || e)); } catch (e2) { /* logging never blocks the plan */ }
-    }
-  }
+  // D219: remember the current deviation so a fresh plan does not re-plan again at once (its inputs already include the logged week)
+  var dev0 = ApiPlan_deviation_(ss, input, params, { weekPlan: weekPlan, planWeek: wp }, true);
+  var hashFull = fz.hash + (dev0 && dev0.part ? '.' + dev0.part : '');
+  var unsaved = ApiPlan_freezeSave_(ss, fz, weekStart, JSON.stringify({ weekPlan: weekPlan, planWeek: wp }), hashFull, fz.rev, fz.reason);
   if (unsaved) wp.warnings = (wp.warnings || []).concat([{ code: 'week_freeze_unsaved', msg: 'Wochenplan nicht eingefroren (' + unsaved + '); er wird beim nächsten Aufruf neu berechnet.' }]);
   input.frozenWeek = wp;
 }
@@ -184,6 +242,13 @@ function ApiPlan_buildInput_(ss, p) {
     if (Rules.weekOf(r.Date) !== weekStart) return;
     r.Session_Type = typeOf[String(so && so.Session_ID)] || '';
     weekRows.push(r);
+  });
+
+  // D219: sessions of the week (date/gym/minutes/status) for the deviation check; unreadable dates are skipped
+  var weekSessions = [];
+  objs(sess).forEach(function (r) {
+    var d = ''; try { d = Rules.isoDateCell(r.Date, fmt); } catch (e) { d = ''; }
+    if (d && Rules.weekOf(d) === weekStart) weekSessions.push({ Date: d, Gym_ID: String(r.Gym_ID || ''), Session_Min: r.Session_Min, Status: String(r.Status || '') });
   });
 
   // E-10 (D139): the outlook day row is the default for gym/minutes/session type; an explicit client param (per-session override) wins.
@@ -284,6 +349,7 @@ function ApiPlan_buildInput_(ss, p) {
     coreGroups: ApiScreens_muscleGroups_(ss).filter(function (g) { return g.Core === true || String(g.Core).toUpperCase() === 'TRUE'; }).map(function (g) { return g.Muscle; }),
     muscleGroups: ApiScreens_muscleGroups_(ss).map(function (g) { return { Muscle: g.Muscle, Name_DE: g.Name_DE }; }), // rest_min_hours: resolve a German Scope_Value to catalogue keys
     unitGroups: unitGroups, splitWarnings: splitWarnings, // D208
+    weekSessions: weekSessions, // D219 deviation check
     weekRows: weekRows, recentRows: vi.rows, accepted: Array.isArray(p.accepted) ? p.accepted : [], weekPlan: weekPlan, // recentRows: whole Sets window (rest_min_hours needs yesterday even across the week boundary)
     rules: { estimateMinutes: Rules.estimateMinutes, volumeWeek: Rules.volumeWeek, validatePlan: Rules.validatePlan, weekOf: Rules.weekOf }
   };

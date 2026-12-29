@@ -71,4 +71,66 @@ test('Week_Start of a Date cell / ISO instant does not match a different week', 
   assert.strictEqual(d.reason, 'new_week');
 });
 
+// ---- D219 weekDeviation ----
+const VW = require('../rules/volumeWeek');
+const DEV_PARAMS = { 'indirect.weight': 0.5, 'week.replan.load_sets': 2, 'week.replan.time_min': 15 };
+const devInput = {
+  rules: { weekOf: VW.weekOf, volumeWeek: VW.volumeWeek, estimateMinutes: () => 0, validatePlan: () => ({ ok: true }) },
+  exercises: [{ Exercise_ID: 'E1', Name: 'Bench', Category: 'strength', Equipment_Type: 'barbell', Family: 'press', Mapping_Status: 'mapped', Active: true }],
+  exerciseMuscle: [{ Exercise_ID: 'E1', Muscle: 'Chest', Role: 'direct' }],
+  weekRows: /** @type {any[]} */ ([]), coreGroups: ['Chest']
+};
+const devFrozen = { weekPlan: [{ date: '2026-12-26', type: 'Upper', gymId: 'G1', minutes: 60 }, { date: '2026-12-27', type: 'Lower', gymId: 'G1', minutes: 60 }], planWeek: { ok: true, days: [{ date: '2026-12-26', targets: { Chest: 4 } }, { date: '2026-12-27', targets: {} }] } };
+/** @param {Record<string, any>} [over] */
+const dev = (over) => PlanCore.weekDeviation({ input: devInput, params: DEV_PARAMS, frozen: devFrozen, today: '2026-12-27', ...over });
+
+test('D219 no deviation: nothing logged beyond plan -> empty part', () => {
+  const r = dev({ input: { ...devInput, weekRows: [] }, frozen: { ...devFrozen, planWeek: { ok: true, days: [{ date: '2026-12-26', targets: {} }] } } });
+  assert.strictEqual(r.part, ''); assert.deepStrictEqual(r.kinds, []);
+});
+test('D219 gym deviation: session in another gym than planned', () => {
+  const r = dev({ sessions: [{ Date: '2026-12-26', Gym_ID: 'G2', Session_Min: 60, Status: 'finished' }], frozen: { ...devFrozen, planWeek: { ok: true, days: [] } } });
+  assert.deepStrictEqual(r.kinds, ['gym']); assert.notStrictEqual(r.part, '');
+});
+test('D219 time deviation: >= threshold only', () => {
+  const frozen = { ...devFrozen, planWeek: { ok: true, days: [] } };
+  assert.deepStrictEqual(dev({ frozen, sessions: [{ Date: '2026-12-26', Gym_ID: 'G1', Session_Min: 44, Status: 'finished' }] }).kinds, ['time']);
+  assert.deepStrictEqual(dev({ frozen, sessions: [{ Date: '2026-12-26', Gym_ID: 'G1', Session_Min: 46, Status: 'finished' }] }).kinds, []);
+  assert.deepStrictEqual(dev({ frozen, sessions: [{ Date: '2026-12-26', Gym_ID: 'G1', Session_Min: 20, Status: 'open' }] }).kinds, []);
+});
+test('D219 readiness deviation: pain flag or C3; today only (code passed by adapter)', () => {
+  const frozen = { ...devFrozen, planWeek: { ok: true, days: [] } };
+  assert.deepStrictEqual(dev({ frozen, readinessCode: 'B2!' }).kinds, ['readiness']);
+  assert.deepStrictEqual(dev({ frozen, readinessCode: 'C3' }).kinds, ['readiness']);
+  assert.deepStrictEqual(dev({ frozen, readinessCode: 'A1' }).kinds, []);
+  assert.deepStrictEqual(dev({ frozen, readinessCode: 'A1', readinessFlag: true }).kinds, ['readiness']);
+});
+test('D219 load deviation: planned past targets not done -> flagged; done -> not', () => {
+  const miss = dev({});
+  assert.ok(miss.kinds.includes('load'), JSON.stringify(miss));
+  const rows = Array.from({ length: 4 }, (_, i) => ({ Date: '2026-12-26', Exercise_ID: 'E1', Set_No: i + 1, Reps: 8, Weight: 50, Status: 'done', Set_Type: 'work', Session_Type: 'Upper' }));
+  const ok = dev({ input: { ...devInput, weekRows: rows } });
+  assert.ok(!ok.kinds.includes('load'), JSON.stringify(ok));
+});
+test('D219 missing RuleParams: kind skipped and reported, never a default', () => {
+  const r = dev({ params: { 'indirect.weight': 0.5 }, sessions: [{ Date: '2026-12-26', Gym_ID: 'G1', Session_Min: 10, Status: 'finished' }] });
+  assert.deepStrictEqual(r.missing.sort(), ['week.replan.load_sets', 'week.replan.time_min']);
+  assert.deepStrictEqual(r.kinds, []);
+});
+test('D219 key is stable: same data -> same part, other data -> other part', () => {
+  const a = dev({ sessions: [{ Date: '2026-12-26', Gym_ID: 'G2', Status: 'finished', Session_Min: 60 }] });
+  const b = dev({ sessions: [{ Date: '2026-12-26', Gym_ID: 'G2', Status: 'finished', Session_Min: 60 }] });
+  const c = dev({ sessions: [{ Date: '2026-12-26', Gym_ID: 'G3', Status: 'finished', Session_Min: 60 }] });
+  assert.strictEqual(a.part, b.part); assert.notStrictEqual(a.part, c.part);
+});
+test('D219 non-core logged group is no load deviation (review finding)', () => {
+  const rows = Array.from({ length: 5 }, (_, i) => ({ Date: '2026-12-26', Exercise_ID: 'E1', Set_No: i + 1, Reps: 8, Weight: 50, Status: 'done', Set_Type: 'work', Session_Type: 'Upper' }));
+  const r = dev({ input: { ...devInput, coreGroups: ['Back'], weekRows: rows }, frozen: { ...devFrozen, planWeek: { ok: true, days: [{ date: '2026-12-26', targets: {} }] } } });
+  assert.deepStrictEqual(r.kinds, []);
+});
+test('D219 freezeDecision ignores a 3rd hash segment (deviation part)', () => {
+  const d = PlanCore.freezeDecision({ weekStart: WEEK, hash: h0, stored: row(h0 + '.abc123') });
+  assert.strictEqual(d.action, 'reuse');
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
