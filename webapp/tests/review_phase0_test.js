@@ -21,11 +21,9 @@ function test(name, fn) {
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 
 // ---------- H2 ----------
-test('H2 keywordList: the real Config seed (safetyGate object from import_history.py) yields every stem and phrase', () => {
-  const py = fs.readFileSync(path.join(__dirname, '..', '..', 'migration', 'import_history.py'), 'utf8');
-  const m = py.match(/\("safety_keywords", '([^']+)'/);
-  assert.ok(m, 'safety_keywords seed literal found');
-  const list = ReviewFactsCore.keywordList(JSON.parse(m[1].toLowerCase()));
+test('H2 keywordList: Config safetyGate object yields every configured stem and phrase', () => {
+  const config = { stems_substring: ['schmerz', 'stechend', 'brenn'], stems_boundary: ['kribbel', 'taub'], phrases: ['schmerzen in der brust'] };
+  const list = ReviewFactsCore.keywordList(config);
   ['schmerz', 'stechend', 'brenn', 'kribbel', 'taub', 'schmerzen in der brust'].forEach((k) => assert.ok(list.includes(k), k));
 });
 test('H2 keywordList: legacy array, dedup + lower case, junk -> []', () => {

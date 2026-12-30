@@ -201,7 +201,7 @@ function harness(data, noUiSelection) {
     }, console });
   return { ctx, state, data, setActive: (/** @type {any} */ a) => { active = a; } };
 }
-/** @returns {Record<string, any[][]>} seed shaped like the live tabs (Status 'finished', weekly BodyMetrics rows, as in migration/out) */
+/** @returns {Record<string, any[][]>} synthetic seed shaped like the live tabs (finished sessions and weekly BodyMetrics rows) */
 const seed = () => ({
   Sessions: [['Session_ID', 'Date', 'Week_Start', 'Status'], ['a', '2026-10-30', '2026-10-30', 'finished'], ['b', '2026-10-31', '2026-10-30', 'finished'], ['c', '2026-11-01', '2026-10-30', 'open'], ['d', '2026-11-06', '2026-11-06', 'finished']],
   BodyMetrics: [['ID', 'Date', 'Weight', 'Kcal', 'Protein'], ['m1', '2026-10-23', 70, 3000, 140], ['m2', '2026-10-30', 70.2, 3000, 150], ['m3', '2026-10-30', 70.35, 2950, 151]], // one row per day; last row per Date wins (m3 over m2)

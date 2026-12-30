@@ -6,7 +6,7 @@
     "Keys present in `expected` are asserted exactly; output keys absent from `expected` are not asserted.",
     "`*_include`: every listed object must match (partially: listed keys only) some element of the output list; extra elements are allowed and the list length is NOT checked. `*_exclude`: no element may match.",
     "`<key>_partial` (opt-in): output[key] is compared partially. Objects: every expected key must match, extra output keys are allowed, recursive. Arrays: same length, elementwise partial. Without the suffix the comparison is exact (nested objects too).",
-    "`params` holds only the RuleParams keys (migration/seed_rules.py RULE_PARAMS) the case depends on. D74 keys: deload.load.pct (0.2) and deload.reps.add (2); both numbers are proposed defaults, not yet confirmed by the user.",
+    "`params` records the RuleParams values used by the case. D74 keys deload.load.pct (0.2) and deload.reps.add (2) are proposed defaults, not yet confirmed by the user.",
     "Dates are ISO (storage format, D33). Weights in kg as numbers; `Weight_Raw` keeps the typed text.",
     "status `blocked` = rule ambiguous or sources conflict; `expected` is empty and `open_question` names the entry in coach.md.",
     "D74 (overrides D56/D73): a deload does NOT cut sets; it lowers the weight and raises the repetitions. deloadSets: a weight above lastTopWeight is capped first, then weight = nearest plate step (exercise.plateStep, default 2.5) of weight x (1 - deload.load.pct); reps = reps + deload.reps.add (a repRange raises both ends); sets unchanged. `input.call` selects `deloadSets` or `checkDeload`. deloadSets output: plan_exercises, group_sets {group: total sets}, invariants (named properties: sets_unchanged, checkDeload_ok, top_weight_lte_lastTopWeight).",

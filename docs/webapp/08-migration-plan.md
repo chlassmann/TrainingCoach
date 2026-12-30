@@ -1,5 +1,7 @@
 # 08 Migration plan: repo (Claude Code + CSV) to Google Sheets web app
 
+> **Historisches Archiv — nicht als aktuelle Anleitung verwenden.** Die private CSV-Importpipeline und ihre Generatoren wurden retired; die aktive App- und Sheet-Architektur ist in den aktuellen Architektur- und Schema-Dokumenten beschrieben.
+
 Status: design, 08.11.2026. No implementation code (D4). Binding: `decided_rules.md` (append-only, all rows) and the review fixes of `review/2026-11-08-fix-brief.md`.
 **P4-Update 2026-12-23:** dieser Text beschreibt den historischen Migrationslauf (2026-11). `Profile` (TAB-02), `WeekOverride` (TAB-09) und `PlanHorizon` (TAB-10) sind seit P4 nicht mehr Teil des Schemas; die Importer schreiben sie nicht mehr, bereits importierte Zeilen werden per Admin-Menü aus dem Sheet entfernt. `WeekOverride`-Erwähnungen unten sind historisch — die Wochenzuordnung steht seit jeher auf `Sessions.Week_Start`/`Week_Override_ID`.
 Read with `00-outline.md` (K1), `perspectives/coach.md`, `perspectives/ui-robustness.md`.

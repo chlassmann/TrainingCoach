@@ -1,5 +1,7 @@
 # WebApp Sheets – Übersicht
 
+> **Historischer Stand (2026-12-03):** Die damaligen Seed-/CSV-Schritte sind kein aktueller Betriebsablauf. Die private Importpipeline wurde stillgelegt; `migration/out/` und die dort beschriebenen CSV-Importe nicht wiederherstellen oder ausführen. Für Schema und aktuelle Codeanforderungen gelten `webapp/schema/tabs.json` und `docs/webapp/02-data-model.md`; der Live-Sheet-Zustand muss separat geprüft werden.
+
 > **Update 2026-12-23 (P4 umgesetzt):** `Profile` (TAB-02), `WeekOverride` (TAB-09) und `PlanHorizon`
 > (TAB-10) sind aus `tabs.json` entfernt — die IDs bleiben dauerhaft reserviert. Der Menüpunkt
 > „Entfernte Tabs löschen (P4 — zuerst Backup!)“ tilgt sie (plus die Waise `Anchors`) aus dem Live-Sheet.
@@ -141,30 +143,22 @@ Append-only (E-Tabs) – sie dokumentieren erst, was passiert ist:
 
 ---
 
-## Umsetzungsplan: Defaults ins Sheet, Code-Fallbacks eliminieren
+## Historischer Rollout: Defaults ins Sheet, Code-Fallbacks eliminieren
 
-Status: an Session "Training Coach WebApp fixes" übergeben (2026-12-03), dort umgesetzt.
+Abgeschlossen am 2026-12-03. Die folgenden Punkte dokumentieren den damaligen Rollout, nicht ein ausführbares Verfahren. Der dafür verwendete private CSV-Importer und seine Generatoren sind entfernt.
 
 ### Teil 1 — MuscleGroups
-- `FALLBACK_GROUPS` aus `screens_core.js` als `migration/out/MuscleGroups.csv` exportieren
-- Importer (`migration/import_history.py`) generiert die CSV; `test_out_fresh` deckt sie ab
-- `FALLBACK_GROUPS` aus dem Code entfernen; leeres Sheet → `CONFIG_MISSING`
-- Tests: Drift-Test gegen CSV, leer/ gefüllt in `api_proposals_test.js`
+MuscleGroups-Konfiguration wurde in den Live-Sheet-Daten eingerichtet; ein fehlender oder leerer Tab führt zu `CONFIG_MISSING`. Die früheren CSV-Export-/Drift-Tests wurden im Legacy-Cleanup entfernt.
 
 ### Teil 2 — Config
-- Alle Code-Defaults (`outlook_enabled=TRUE`, `llm_budget_eur=30`, `llm_warn_pct=80`, `SCHEMA_V=1`, `safety_keywords`, `time_estimate_calibration`) als `migration/out/Config.csv`
-- Neuer Helper `Api_configRequired_`; fehlender Key = `CONFIG_MISSING` + AppLog (statt Default)
-- Tests in `api_outlook_test.js` / `api_llm_why_test.js`
+Die Laufzeit liest die dafür vorgesehenen Werte aus `Config`; fehlende Pflichtwerte erzeugen `CONFIG_MISSING` und AppLog statt stiller Defaults.
 
 ### Teil 3 — Cycle
-- `migration/out/Cycle.csv` mit allen 8 Keys (`split_json`, `block_no=1`, `block_week=1`, `deload_active=FALSE`, `Gate_State={"mode":"none"}`, `Training_Days`, `Day_Budget_Min`, `Last_Evidence_Review`)
-- `ApiResearch_readCycle_` liest strikt → leeres Cycle verweigert Research-Job mit klarem Fehler
-- Adapter-Test in `research_core_test.js`
+`ApiResearch_readCycle_` liest strikt; ein fehlendes Blatt oder ein fehlender Key bricht den Research-Job mit `CONFIG_MISSING` ab.
 
 ### Teil 4 — OutlookDays
 - Klarstellung in `docs/webapp/handoff/E-10-user-checks.md`: „Abgeschlossen" = Code+Deploy fertig; Tab bleibt by design leer bis Nutzereingabe
 - Optionaler 7-Tage-Seed bewusst nicht erzeugt
 
 ### Reihenfolge
-1. MuscleGroups + 2. Config (parallel, unabhängig) → 3. Cycle → 4. OutlookDays
-Danach: `python -I migration/import_history.py` && `npm run check` in `webapp/`
+Die historische Reihenfolge war MuscleGroups + Config → Cycle → OutlookDays. Für heutige Änderungen keine alten Import-Skripte oder CSV-Exporte verwenden.

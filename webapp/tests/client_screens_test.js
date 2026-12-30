@@ -5,20 +5,13 @@
  * Usage: node tests/client_screens.js
  */
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
 const ScreensCore = require('../server/screens_core.js');
 const TcScreens = require('../client/screens.js');
 const { weekOf } = require('../rules/volumeWeek.js');
 const { volumeAllWeeks } = require('../rules/volumeAdapter.js');
-const { parseCsv } = require('./crosscheck_csv.js');
-
-/** MuscleGroups sheet content (migration/out/MuscleGroups.csv) — the only source of the groups, no code fallback. @returns {Array<{Muscle:string, Name_DE:string, Core:string, Display_Order:string}>} */
-function muscleGroupsCsv() {
-  const rows = parseCsv(fs.readFileSync(path.join(__dirname, '../../migration/out/MuscleGroups.csv'), 'utf8'));
-  const header = rows[0];
-  return rows.slice(1).filter((r) => r[0]).map((r) => ({ Muscle: r[header.indexOf('Muscle')], Name_DE: r[header.indexOf('Name_DE')], Core: r[header.indexOf('Core')], Display_Order: r[header.indexOf('Display_Order')] }));
-}
+const T = /** @type {any} */ (TcScreens).__test;
+const EXPECTED_GROUP_NAMES = { Chest: 'Brust', Back: 'Rücken', 'Side Delts': 'Seitliche Schulter', 'Rear Delts': 'Hintere Schulter', Biceps: 'Bizeps', Triceps: 'Trizeps', Quads: 'Quadrizeps', Hamstrings: 'Beinbeuger', Glutes: 'Gesäß', Calves: 'Waden' };
+const GROUPS = Object.entries(EXPECTED_GROUP_NAMES).map(([Muscle, Name_DE], i) => ({ Muscle, Name_DE, Core: 'TRUE', Display_Order: String(i + 1) }));
 
 let failed = 0;
 /** @param {string} name @param {() => Promise<void>|void} fn */
@@ -26,25 +19,16 @@ async function test(name, fn) {
   try { await fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 }
 
-/* D196/H1: migration/out sind lokale Daten (fixtures/legacy-snapshot, nicht im oeffentlichen Repo).
-   Tests, die daraus lesen, werden ohne generierte CSVs sichtbar uebersprungen statt rot zu werden. */
-const HAS_OUT = fs.existsSync(path.join(__dirname, '../../migration/out/MuscleGroups.csv'));
-/** @param {string} name @param {() => Promise<void>|void} fn */
-async function testOut(name, fn) {
-  if (!HAS_OUT) { console.log('skip   ' + name + ' (migration/out fehlt — lokale Daten, nicht im Checkout)'); return; }
-  return test(name, fn);
-}
-const T = /** @type {any} */ (TcScreens).__test;
 const PARAMS = { 'corridor.target.min': 12, 'corridor.target.max': 16, 'corridor.ok.min': 10, 'corridor.ok.max': 20, 'session.group_cap': 11, 'cap.week.calves': 8, 'hard_set.max_rir': 4, 'indirect.weight': 0.5 };
 const NOW = '2026-11-10T10:00:00.000Z';
 const ctxPlan = { weekOf, nowIso: NOW };
 
 (async () => {
   // ---------- Woche view ----------
-  await testOut('weekVolumeView: corridor bands, calves cap without lower bound, sessionMax, partial flag', () => {
+  await test('weekVolumeView: corridor bands, calves cap without lower bound, sessionMax, partial flag', () => {
     const v = ScreensCore.weekVolumeView({
       volume: { byGroup: { Chest: 14, Back: 9, Side_X: 0, Triceps: 21, Calves: 0, Quads: 4.5 }, bySession: { '2026-11-06': { Chest: 6, Quads: 4.5 }, '2026-11-07': { Chest: 8 } }, unmapped: ['Foo'] },
-      params: PARAMS, groups: muscleGroupsCsv(), weekStart: '2026-11-06', asOf: '2026-11-10' });
+      params: PARAMS, groups: GROUPS, weekStart: '2026-11-06', asOf: '2026-11-10' });
     const g = (/** @type {string} */ n) => /** @type {any} */ (v.groups.find((x) => x.group === n));
     assert.strictEqual(g('Chest').status, 'in_target'); assert.deepStrictEqual(g('Chest').corridor, [10, 12, 16, 20]); assert.strictEqual(g('Chest').sessionMax, 8);
     assert.strictEqual(g('Back').status, 'below'); assert.strictEqual(g('Triceps').status, 'above');
@@ -54,7 +38,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.strictEqual(ScreensCore.groupStatus(9, { targetMin: 12, targetMax: 16, okMin: 10, okMax: 20, cap: 8 }), 'over_cap');
   });
 
-  await testOut('Woche equals the MIG-23 adapter output (volumeAllWeeks) for the week, incl. superseded + unmapped + RIR 5 exclusion', () => {
+  await test('Woche equals the MIG-23 adapter output (volumeAllWeeks) for the week, incl. superseded + unmapped + RIR 5 exclusion', () => {
     const t = (/** @type {any[]} */ rows) => rows;
     const tables = {
       Sets: t([['Set_ID', 'Granularity', 'Date', 'Exercise_ID', 'Exercise_Typed', 'Sets_Count', 'Role', 'Status', 'RIR', 'Supersedes_ID', 'Week_Start'],
@@ -70,7 +54,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     const { volumeWeek } = require('../rules/volumeWeek.js');
     const vi = buildVolumeInput(tables);
     const vw = volumeWeek({ rows: vi.rows, aliasMap: vi.aliasMap, exerciseMap: vi.exerciseMap, weekStart: '2026-11-06' }, vi.params);
-    const view = ScreensCore.weekVolumeView({ volume: vw, params: PARAMS, groups: muscleGroupsCsv(), weekStart: '2026-11-06', asOf: '2026-11-10' });
+    const view = ScreensCore.weekVolumeView({ volume: vw, params: PARAMS, groups: GROUPS, weekStart: '2026-11-06', asOf: '2026-11-10' });
     for (const [grp, val] of Object.entries(all.weeks['2026-11-06'])) assert.strictEqual(view.groups.find((x) => x.group === grp)?.frac, Math.round(val * 10) / 10, grp);
     assert.strictEqual(view.groups.find((x) => x.group === 'Chest')?.frac, 2); // a + b2 (b superseded, c RIR 5 excluded)
     assert.strictEqual(view.groups.find((x) => x.group === 'Triceps')?.frac, 1);
@@ -156,9 +140,9 @@ const ctxPlan = { weekOf, nowIso: NOW };
       else assert.ok(sv.ok, JSON.stringify(c) + JSON.stringify(sv));
     }
   });
-  await testOut('drift: weekOfIso fallback == rules weekOf; GROUP_NAMES == migration/out/MuscleGroups.csv; readiness effect text', () => {
+  await test('drift: weekOfIso fallback == rules weekOf; group labels; readiness effect text', () => {
     for (const d of ['2026-11-05', '2026-11-06', '2026-11-07', '2026-11-12', '2026-11-13', '2026-01-01', '2024-02-29']) assert.strictEqual(T.weekOfIso(d), weekOf(d), d);
-    assert.deepStrictEqual(T.GROUP_NAMES, Object.fromEntries(muscleGroupsCsv().map((g) => [g.Muscle, g.Name_DE])));
+    assert.deepStrictEqual(T.GROUP_NAMES, EXPECTED_GROUP_NAMES);
     assert.match(T.readinessEffect({ sleep: 'C', energy: 3 }), /1 Satz/); assert.match(T.readinessEffect({ sleep: 'B', energy: 2 }), /wie geplant/); assert.match(T.readinessEffect({ sleep: 'A', energy: 3 }), /nicht über/);
   });
   await test('weekFromBootstrap: offline fallback from bootstrap weekVolume, calves capped, D19 count', () => {
