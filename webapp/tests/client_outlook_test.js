@@ -146,6 +146,19 @@ test('B4 offerReplan: reports the actual operation status (env.err, created:fals
   assert.ok(st.msg.includes('schon') && !st.err, st.msg);
 });
 
+test('F9 offerReplan: after a failed job the retry uses a NEW opId, so the server creates a fresh job', async () => {
+  await new Promise((r) => setTimeout(r, 30));
+  const st = T._st; st.today = '2026-11-27'; st.replanOpId = 'replan_old'; st.offerReplan = true; st.msg = ''; st.err = '';
+  /** @type {string[]} */ const ids = [];
+  const ctx = { call: (/** @type {string} */ _fn, /** @type {string} */ _t, /** @type {any} */ _p, /** @type {string} */ opId) => { ids.push(opId); return Promise.resolve(ids.length === 1 ? { data: { jobId: 'J1', created: false, status: 'failed' } } : { data: { jobId: 'J2', created: true, status: 'queued' } }); } };
+  await new Promise((res) => TcOutlook.offerReplan(ctx, () => res(undefined)));
+  assert.strictEqual(st.offerReplan, true, 'offer stays after a failed job');
+  assert.ok(st.err.includes('fehlgeschlagen'), st.err);
+  await new Promise((res) => TcOutlook.offerReplan(ctx, () => res(undefined)));
+  assert.notStrictEqual(ids[1], ids[0], 'retry must not reuse the failed opId');
+  assert.ok(!st.offerReplan && st.msg.includes('angestoßen'), st.msg);
+});
+
 test('pendDays: stored values merged with pending overrides, unstored days get defaults, past dates dropped', () => {
   const stored = [{ Date: '2026-11-28', Training: 'yes', Gym_ID: 'GYM_sheraton', Time_Budget_Min: 45, Session_Type_Override: '', Note: 'alt' }];
   const pend = {

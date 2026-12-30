@@ -442,7 +442,7 @@ var TcOutlook = (function () {
     ctx.call('api_enqueueJob', 'horizon_update', { date: st.today }, st.replanOpId).then(function (/** @type {any} */ env) {
       if (env && env.err) { st.err = (env.err && env.err.msg) || 'Plan-Anpassung konnte nicht angestoßen werden.'; st.msg = ''; rerender(); return; } // the offer stays, the user can retry
       st.err = '';
-      if (env && env.data && env.data.created === false && env.data.status === 'failed') { st.err = 'Der frühere Auftrag ist fehlgeschlagen — bitte „Wochenplan neu berechnen“ in der Woche verwenden.'; st.msg = ''; rerender(); return; } // the offer is cleared by the manual re-plan, a failed job is not retried under this opId
+      if (env && env.data && env.data.created === false && env.data.status === 'failed') { st.replanOpId = 'replan_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1e6).toString(36); st.err = 'Der frühere Auftrag ist fehlgeschlagen — bitte erneut versuchen.'; st.msg = ''; rerender(); return; } // the offer stays; a failed job is never retried under its old opId (the server would return the same failed job)
       st.msg = env && env.data && env.data.created === false ? 'Für diese Plan-Anpassung gibt es schon einen Auftrag — Vorschlag in der Woche prüfen.' : 'Plan-Anpassung angestoßen — der Vorschlag erscheint in der Woche.';
       st.offerReplan = false;
       rerender();

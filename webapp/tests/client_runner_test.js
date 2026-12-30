@@ -96,6 +96,16 @@ test('B7: a performed repeat in the week is never blocked: addExercise saves it 
   assert.ok(next && !(/** @type {any} */ (next).weekRepeat));
 });
 
+test('F8: a swapped/added exercise with weekRepeat shows a visible warning on the run screen, others do not', () => {
+  const m = fresh({ weekExerciseDates: { FUTURE: ['2026-11-06'] } });
+  const view = { now: m.deps.now(), ui: { sheet: '' }, pending: /** @type {Record<string,boolean>} */ ({}), rejected: /** @type {Record<string,boolean>} */ ({}) };
+  assert.ok(!L.renderHtml(m.st, view, m.deps).includes('tcr-weekrepeat'), 'no flag, no warning');
+  assert.strictEqual(L.swapExercise(m.st, 0, 0, { name: 'Future', exerciseId: 'FUTURE' }, m.deps), true);
+  m.st.cur = 0;
+  const h = L.renderHtml(m.st, view, m.deps);
+  assert.ok(h.includes('tcr-weekrepeat') && h.includes('diese Woche'), 'warning rendered for the swapped exercise');
+});
+
 test('B8: addExercise decides from the bootstrap history alone (no api_weekPlan fetch), week boundary is Friday-Thursday, no history = no flag', () => {
   const hist = (/** @type {string} */ d) => fresh({ weekExerciseDates: { ROW: [d] } }); // session date 2026-11-10 -> week 2026-11-06 .. 2026-11-12
   const flag = (/** @type {any} */ m) => /** @type {any} */ (L.addExercise(m.st, { name: 'Rudern', exerciseId: 'ROW' }, m.deps)).weekRepeat === true;

@@ -1398,6 +1398,7 @@ var TcRunner = (function () {
     var shDev = st && ex.kind === 'single' ? sharedDeviceAt(deps.boot, ex.parts[0].exerciseId, st.gymId) : null; // E-9: shared link at this gym
     var h = '<div class="card"><div class="row"><h2>' + esc(ex.name) + '</h2><span class="sp"></span>' + (ex.kind === 'single' && ex.parts[0].gymBound && !shDev ? '<label class="chk" title="Angehakt: Gerät wird neu kalibriert (keine Lastanpassung). Abwählen: Kalibrierung überspringen, normale Lastvorschläge."><input type="checkbox" data-act="devchk"' + (ex.parts[0].newDevice ? ' checked' : '') + '> Kalibrieren</label>' : '') + (ex.unmapped ? '<span class="badge">neu – Zuordnung später</span>' : '') + '</div>';
     if (ex.unplanned) h += '<div class="mu">ungeplante Übung</div>';
+    if (ex.weekRepeat) h += '<div class="note cal tcr-weekrepeat"><span class="badge">Wiederholung</span> Diese Übung wurde diese Woche schon an einem anderen Tag trainiert (oder ist dafür geplant).</div>';
     if (ex.kind === 'single') { var devName = deviceNameFor(deps.boot, ex.parts[0].exerciseId); if (devName) h += '<div class="mu">Gerät: ' + esc(devName) + '</div>'; }
     if (ex.src && ex.kind === 'single' && !(st && ex.parts[0].exerciseId)) h += '<div class="mu">' + esc(ex.src) + '</div>'; // a single exercise shows the previous-round table (with RIR) instead; a superset shows one line per part (D162)
     if (ex.kind === 'single' && st && ex.parts[0].exerciseId) h += prevRoundHtml(lastRows(deps.boot, ex.parts[0].exerciseId, st.gymId));
