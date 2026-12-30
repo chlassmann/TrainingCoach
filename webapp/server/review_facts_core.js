@@ -15,7 +15,7 @@ var ReviewFactsCore = (function () {
    * @typedef {{Session_ID:string, Date:string, Gym_ID?:string, Session_Type?:string, Status?:string, Session_Min?:any, Time_Budget_Min?:any, Summary_Json?:string}} SessionRow
    * @typedef {any} SetRow
    * @typedef {any} PlanItem
-   * @typedef {{session:SessionRow, sets:SetRow[], planItems:PlanItem[], planSnapshot?:any, params:Record<string,any>, safetyKeywords:string[], weekVolume?:{total:number,min:number,max:number}}} FactsInput
+   * @typedef {{session:SessionRow, sets:SetRow[], planItems:PlanItem[], params:Record<string,any>, safetyKeywords:string[], weekVolume?:{total:number,min:number,max:number}}} FactsInput
    */
 
   /** @param {any} v @returns {number} */
@@ -31,7 +31,7 @@ var ReviewFactsCore = (function () {
   function collectFacts(input) {
     var session = input.session || {};
     var sets = Array.isArray(input.sets) ? input.sets : [];
-    /** @type {any[]} */ var planItems = input.planSnapshot && Array.isArray(input.planSnapshot.exercises) ? input.planSnapshot.exercises.map(function (/** @type {any} */ p) { return { Exercise_ID: p.exerciseId, Target_RIR: p.targetRir }; }) : (Array.isArray(input.planItems) ? input.planItems : []);
+    var planItems = Array.isArray(input.planItems) ? input.planItems : [];
     var keywords = (input.safetyKeywords || []).map(function (k) { return String(k).toLowerCase(); });
     /** @type {any} */ var planOverride = null;
     try {
@@ -71,7 +71,7 @@ var ReviewFactsCore = (function () {
       if (status === 'skipped') { skipped.push({ exerciseId: ex, slotId: String(s.Slot_ID || ''), note: safeNote }); return; }
       if (s.Substitution_Of) substituted.push({ exerciseId: ex || typed, of: String(s.Substitution_Of) });
       /* a substitution replaces a planned exercise: not "unplanned" too. Without plan rows (session not persisted as a dated PlanSessions row) only the explicit unplanned status counts — otherwise every logged set would be flagged */
-      else if (status === 'unplanned' || ((input.planSnapshot || planItems.length > 0) && ex && !plannedIds[ex] && status !== 'skipped')) unplanned.push({ exerciseId: ex, typed: typed });
+      else if (status === 'unplanned' || (planItems.length > 0 && ex && !plannedIds[ex] && status !== 'skipped')) unplanned.push({ exerciseId: ex, typed: typed });
       // missing RIR = unknown (D211, same as rules/nextLoad.js): never 0, never failure-proximity evidence. (K1 "null RIR counts as hard" is about VOLUME only.)
       var rirMissing = s.RIR == null || String(s.RIR).trim() === '';
       var rir = rirMissing ? NaN : num(s.RIR);

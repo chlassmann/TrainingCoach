@@ -77,18 +77,17 @@ var ReviewCore = (function () {
   function ms(iso) { return Date.parse(String(iso).slice(0, 10) + 'T00:00:00Z'); }
   /** @param {number} t @returns {string} */
   function iso(t) { return new Date(t).toISOString().slice(0, 10); }
-  /** @param {string} fromIso @param {any[]} outlookRows @returns {string|null} */
-  function nextTrainingDay(fromIso, outlookRows) {
-    var outlook = /** @type {any} */ (globalThis).OutlookCore || require('./outlook_core.js');
-    var days = outlook.applyToDays([], Array.isArray(outlookRows) ? outlookRows : []).days;
-    for (var i = 0; i < days.length; i++) if (days[i].date > fromIso) return days[i].date;
-    return null;
+  /** @param {string} fromIso @param {Record<string,string>} split {getUTCDay: Session_Type} from Cycle.split_json (the only source - never hard-coded) @returns {string} the next split day strictly after fromIso (FL-08: plan for the NEXT session) */
+  function nextTrainingDay(fromIso, split) {
+    var t = ms(fromIso);
+    for (var i = 1; i <= 7; i++) if (/** @type {any} */ (split || {})[new Date(t + i * DAY_MS).getUTCDay()]) return iso(t + i * DAY_MS);
+    return iso(t + DAY_MS);
   }
-  /** @param {string} startIso @param {number=} n @param {any[]=} outlookRows @returns {any[]} */
-  function horizonDays(startIso, n, outlookRows) {
-    var outlook = /** @type {any} */ (globalThis).OutlookCore || require('./outlook_core.js');
-    var end = iso(ms(startIso) + (n || 14) * DAY_MS);
-    return outlook.applyToDays([], Array.isArray(outlookRows) ? outlookRows : []).days.filter(function (/** @type {any} */ day) { return day.date >= startIso && day.date < end; });
+  /** @param {string} startIso first day (included) @param {number=} n days @param {Record<string,string>=} split {getUTCDay: Session_Type} from Cycle.split_json @returns {{date:string, type:string}[]} split days in [start, start+n) */
+  function horizonDays(startIso, n, split) {
+    /** @type {{date:string, type:string}[]} */ var out = [];
+    for (var i = 0; i < (n || 14); i++) { var t = ms(startIso) + i * DAY_MS; var ty = /** @type {any} */ (split || {})[new Date(t).getUTCDay()]; if (ty) out.push({ date: iso(t), type: ty }); }
+    return out;
   }
   /** @param {any} stored @param {any} id @returns {boolean} single or legacy double prefix */
   function opIs(stored, id) { return (/** @type {any} */ (globalThis).JobsCore || require('./jobs_core.js')).opIdIs(stored, id); }
@@ -258,10 +257,10 @@ var ReviewCore = (function () {
     /** @type {any[]} */ var before = [];
     /** @type {any[]} */ var keyed = [];
     input.days.forEach(function (d) {
-      ((/** @type {any} */ (d).rows) || input.rowsByType[d.type] || []).forEach(function (/** @type {any} */ r) {
+      (input.rowsByType[d.type] || []).forEach(function (/** @type {any} */ r) {
         var id = String(r.exercise_id);
         var m = input.exerciseMap[id] || {};
-        var last = (/** @type {any} */ (d).lastLoads || input.lastLoads)[id];
+        var last = input.lastLoads[id];
         var reps = last && typeof last.reps === 'number' ? last.reps : parseInt(String(r.reps || ''), 10);
         var ex = { exerciseId: id, group: (m.direct && m.direct[0]) || 'Other', sets: Number(r.sets) || 1, weight: last ? last.weight : undefined, reps: isFinite(reps) ? reps : undefined, plateStep: (last && last.plateStep) || m.Plate_Step_Kg || undefined };
         before.push(ex); keyed.push({ date: d.date, type: d.type, ex: ex });
@@ -442,7 +441,7 @@ var ReviewCore = (function () {
 
   /**
    * Validates a client enqueue request. Only allow-listed types and keys pass; everything else is rejected (the client never sets findings, proposal ids or loads).
-   * @param {any} type @param {any} params @param {any[]=} split outlook rows
+   * @param {any} type @param {any} params @param {Record<string,string>=} split {getUTCDay: Session_Type} from Cycle.split_json; afterDate needs it (fail-closed without it)
    * @returns {{ok:true, type:string, params:Record<string,any>}|{ok:false, msg:string}}
    */
   function sanitizeEnqueue(type, params, split) {
@@ -450,7 +449,7 @@ var ReviewCore = (function () {
     var p = params && typeof params === 'object' ? params : {};
     /** @type {Record<string, any>} */ var out = {};
     if (p.date !== undefined && p.date !== null && p.date !== '') { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) return { ok: false, msg: 'Datum ungültig.' }; out.date = String(p.date); }
-    if (p.afterDate !== undefined && p.afterDate !== '') { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(p.afterDate))) return { ok: false, msg: 'Datum ungültig.' }; var next = nextTrainingDay(String(p.afterDate), split || []); if (!next) return { ok: false, msg: 'Kein nächster bestätigter Trainingstag im Ausblick.' }; out.date = next; } // FL-08: plan for the session AFTER the one just finished
+    if (p.afterDate !== undefined && p.afterDate !== '') { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(p.afterDate))) return { ok: false, msg: 'Datum ungültig.' }; if (!split || !Object.keys(split).length) return { ok: false, msg: 'Cycle.split_json fehlt im Sheet.' }; out.date = nextTrainingDay(String(p.afterDate), split); } // FL-08: plan for the session AFTER the one just finished
     ['sessionType', 'gymId', 'readiness'].forEach(function (k) { if (p[k] !== undefined && p[k] !== '') { var s = String(p[k]); if (s.length > 64 || /[\r\n]/.test(s)) out.__bad = true; out[k] = s; } });
     if (out.__bad) return { ok: false, msg: 'Parameter ungültig.' };
     if (p.timeBudgetMin !== undefined && p.timeBudgetMin !== '') { var n = Number(p.timeBudgetMin); if (!(n >= 10 && n <= 240)) return { ok: false, msg: 'Zeitbudget ungültig.' }; out.timeBudgetMin = n; }

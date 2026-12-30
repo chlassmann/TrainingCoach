@@ -3,7 +3,7 @@
  * TcOutlook (E-10, D139/D140/D143): per-day outlook editor (TAB-35 OutlookDays) — 21 days as a vertical list grouped by
  * training week (Fr-Do). Two editing paths (user request 30.11.2026): (a) inline segmented control Ja/Nein/Auto directly
  * on every row, (b) "Mehrfachauswahl" bulk mode: checkboxes + one Ja/Nein/Auto action for all selected days. All edits
- * (inline, bulk AND the bottom sheet with Gym/Minuten/Notiz, "Mehrere Tage" range mode) stage into the module
+ * (inline, bulk AND the bottom sheet with Gym/Minuten/Einheit/Notiz, "Mehrere Tage" range mode) stage into the module
  * state `st.pend` ("offene Änderungen"); ONE "Übertragen" sends everything as ONE offline queue op `outlook_save` with
  * the consolidated days array (server accepts up to 31 days per op — no per-row round trips; D152; the direct FN
  * api_saveOutlook with baseRev/STALE_REV stays for user checks). A transferred "kein Training" day always offers
@@ -22,6 +22,7 @@ var TcOutlook = (function () {
   var MIN_MINUTES = 30;
   var MAX_MINUTES = 90; // freely selectable session duration 30–90 min
   var STEP = 15;
+  var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'FBPush', 'FBPull', 'Lower', 'Gaps', 'Other'];
   var DOW_DE = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
   var MONTH_DE = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 
@@ -287,8 +288,8 @@ var TcOutlook = (function () {
     var date = String(d.Date).slice(0, 10);
     var past = !!(st.today && date < st.today);
     var changed = !!st.pend[date];
+    var type = String(d.Session_Type_Override || '');
     var gym = String(d.Gym_ID || '');
-    var gymValid = /^[A-Za-z0-9_.:-]+$/.test(gym) && (!st.gyms || st.gyms.some(function (g) { return String(g.gymId) === gym; }));
     var mins = d.Time_Budget_Min === '' || d.Time_Budget_Min == null ? '' : String(d.Time_Budget_Min) + ' Min';
     var openBtn = h('button', {
       type: 'button', disabled: past ? true : null, 'aria-label': 'Tag ' + fmtDay(date) + ' bearbeiten',
@@ -296,9 +297,9 @@ var TcOutlook = (function () {
       onclick: function () { if (past) return; openSheet(ctx, d, rerender); }
     }, [
       h('span', { style: 'min-width:86px;font-weight:600;' }, fmtDay(date)),
+      type ? h('span', { style: 'color:var(--mu);' }, type) : null,
       gym ? h('span', { style: 'color:var(--mu);' }, gym.replace(/^GYM_/, '')) : null,
       mins ? h('span', { style: 'color:var(--mu);' }, mins) : null,
-      String(d.Training || '').toLowerCase() === 'yes' && (!gymValid || !(Number(d.Time_Budget_Min) >= MIN_MINUTES && Number(d.Time_Budget_Min) <= MAX_MINUTES)) ? h('span', { style: 'color:var(--amber);font-weight:700;' }, 'Unvollständig: Gym und Zeitbudget angeben') : null,
       String(d.Note || '') ? h('span', { style: 'color:var(--amber);' }, 'Notiz') : null,
       changed ? h('span', { style: 'color:var(--amber);font-weight:700;' }, 'geändert') : null
     ]);
@@ -350,7 +351,7 @@ var TcOutlook = (function () {
         'Gym: ',
         h('select', { style: 'min-height:40px;', onchange: function (/** @type {any} */ e) { s.Gym_ID = e.target.value; } }, (st.gyms || []).map(function (g) {
           return h('option', { value: String(g.gymId), selected: s.Gym_ID === String(g.gymId) ? '' : null }, String(g.name || String(g.gymId)));
-        }).concat([h('option', { value: '', selected: s.Gym_ID === '' ? '' : null }, 'Gym wählen …')]))
+        }).concat([h('option', { value: '', selected: s.Gym_ID === '' ? '' : null }, 'Standard')]))
       ]),
       h('div', { style: 'margin:8px 0;' }, [
         'Minuten (' + MIN_MINUTES + '–' + MAX_MINUTES + '): ',
@@ -359,6 +360,9 @@ var TcOutlook = (function () {
         h('button', { type: 'button', style: BTN, 'aria-label': 'Minuten mehr', onclick: function () { s.Time_Budget_Min = Math.min(MAX_MINUTES, (typeof s.Time_Budget_Min === 'number' ? s.Time_Budget_Min : 0) + STEP); rerender(); } }, '+' + STEP),
         h('button', { type: 'button', style: BTN, onclick: function () { s.Time_Budget_Min = ''; rerender(); } }, 'frei')
       ]),
+      h('div', { style: 'margin:8px 0;' }, ['Einheit: '].concat([''].concat(SESSION_TYPES)).map(function (v) {
+        return h('button', { type: 'button', style: s.Session_Type_Override === v ? BTN_ON : BTN, onclick: function () { s.Session_Type_Override = v; rerender(); } }, v === '' ? 'auto' : v);
+      })),
       h('div', { style: 'margin:8px 0;' }, [
         h('input', { type: 'text', value: s.Note, placeholder: 'Notiz', style: 'width:100%;min-height:40px;', oninput: function (/** @type {any} */ e) { s.Note = e.target.value; } })
       ]),

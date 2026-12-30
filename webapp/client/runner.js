@@ -36,7 +36,7 @@
 var TcRunner = (function () {
   'use strict';
   var STATE_KEY = 'tc.runner.v1';
-  var BOOT_KEY = 'tc.bootstrap.v2';
+  var BOOT_KEY = 'tc.bootstrap.v1';
   var GYM_KEY = 'tc.runner.gym.v1';
   var GYM_KEY_LEGACY = 'tc.runner.gym'; // pre-v1 key: migrated on first read (see lsGetMigrated)
   /** Reads a versioned key, falling back to the legacy unversioned key and migrating the value (copied to the new key, legacy cleared). @param {any} ctx @param {string} key @param {string} legacyKey @returns {string|null} */
@@ -276,15 +276,6 @@ var TcRunner = (function () {
     /** @type {any} */
     var payload = { sessionId: st.sessionId, date: st.date, sessionType: st.sessionType, gymId: st.gymId, timeBudgetMin: st.timeBudgetMin,
       blockWeek: st.blockWeek, planItemId: st.planItemId, planSnapshotId: st.planSnapshotId || '' };
-    payload.planSnapshot = { date: st.date, exercises: [] };
-    st.exercises.forEach(function (ex) {
-      ex.parts.forEach(function (part, k) {
-        var sets = ex.rows.filter(function (row) { return rowUses(row, k); }).length;
-        if (!part.exerciseId || !sets) return;
-        var rir = part.targetRir || ex.targetRir;
-        payload.planSnapshot.exercises.push({ exerciseId: part.exerciseId, sets: sets, targetRir: rir && rir.min != null ? rir.min : null });
-      });
-    });
     if (st.planSnapshotId) payload.planContent = st.planContent;
     if (st.planOverride) {
       payload.planOverride = true;
@@ -1046,23 +1037,6 @@ var TcRunner = (function () {
   /** @param {State} st @param {number} exIdx @param {number} rowNo */
   function cancelEdit(st, exIdx, rowNo) { var ex = st.exercises[exIdx]; if (ex) ex.rows.forEach(function (r) { if (r.no === rowNo) r.editing = false; }); }
 
-  /** @param {string} id @param {string} date @param {any} boot @returns {boolean} */
-  function weekConflict(id, date, boot) {
-    if (!id || !boot || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
-    var day = new Date(date + 'T00:00:00Z');
-    day.setUTCDate(day.getUTCDate() - (day.getUTCDay() + 2) % 7);
-    var start = day.toISOString().slice(0, 10);
-    day.setUTCDate(day.getUTCDate() + 6);
-    var end = day.toISOString().slice(0, 10);
-    var dates = boot.weekExerciseDates && boot.weekExerciseDates[id];
-    if (Array.isArray(dates) && dates.some(function (/** @type {any} */ d) { return d !== date && d >= start && d <= end; })) return true;
-    var week = boot.weekPlan;
-    var days = Array.isArray(week) ? week : week && week.days;
-    return Array.isArray(days) && days.some(function (/** @type {any} */ d) {
-      return d && d.date !== date && d.date >= start && d.date <= end && Array.isArray(d.exercises) && d.exercises.some(function (/** @type {any} */ e) { return e.exerciseId === id || (Array.isArray(e.parts) && e.parts.some(function (/** @type {any} */ p) { return p.exerciseId === id; })); });
-    });
-  }
-
   /**
    * "+ Übung": free text, exact alias hit gives the Exercise_ID, otherwise exerciseId '' = unmapped (the empty id is the flag the server and volumeWeek see;
    * notes also carry "unmapped"). Declares the slot with one exercise_add (ChangeLog, no Sets rows); the sets are written later with set_add (Status unplanned) under the same slotId.
@@ -1075,7 +1049,6 @@ var TcRunner = (function () {
     var alias = deps.boot && deps.boot.exerciseAlias;
     var aliasKey = name.toLowerCase().replace(/\s+/g, ' '); // same normalisation as the server (ApiOpsCore.aliasNorm)
     var hit = input.exerciseId ? String(input.exerciseId) : (alias && Object.prototype.hasOwnProperty.call(alias, aliasKey) ? String(alias[aliasKey]) : ''); // a picked catalogue exercise carries its id (D86)
-    if (weekConflict(hit, st.date, deps.boot)) return null;
     var idx = st.exercises.length;
     var base = 'x' + (idx + 1) + rid(deps.random, 3);
     /** @type {Exercise} */
@@ -1167,7 +1140,7 @@ var TcRunner = (function () {
     var ex = st.exercises[exIdx]; var part = ex && ex.parts[partIdx];
     var name = String((pick && pick.name) || '').trim().slice(0, 200);
     var id = pick && pick.exerciseId ? String(pick.exerciseId) : '';
-    if (!ex || !part || !name || !unstarted(ex) || (id && id === part.exerciseId) || weekConflict(id, st.date, deps.boot)) return false;
+    if (!ex || !part || !name || !unstarted(ex) || (id && id === part.exerciseId)) return false;
     part.substitutionOf = part.substitutionOf || part.exerciseId || part.name;
     part.substitutionReason = pick && pick.substitutionReason ? pick.substitutionReason : 'other';
     part.exerciseId = id; part.name = name; part.gymBound = !!(pick && /** @type {any} */ (pick).gymBound);
@@ -1447,6 +1420,30 @@ var TcRunner = (function () {
     return (l.length ? '<div class="mu">Vorschläge aus der Übungsliste</div>' + l.map(function (n) { return '<button class="sug" data-act="sug" data-name="' + esc(n) + '">' + esc(n) + '</button>'; }).join('') : '') +
       (v && !exact ? '<div class="note cal"><span class="badge">neu – Zuordnung später</span> Wird so gespeichert, wie du es schreibst; zählt erst nach der Zuordnung zum Wochenvolumen.</div>' : '');
   }
+  /**
+   * Only the session types of the CURRENT cycle split (Cycle.split_json via the catalogue's weekdaySplit) stay in the "Andere Einheit" dropdown;
+   * legacy templates (e.g. Pull/Push/Legs A after the switch to Upper/Full Body) are hidden. "Andere" stays; no split or no overlap = the full list.
+   * @param {Array<{key:string,label:string}>} types @param {Record<string,string>|undefined} split {getUTCDay: key} @returns {Array<{key:string,label:string}>}
+   */
+  function currentTypes(types, split) {
+    /** @type {Record<string,boolean>} */ var inSplit = {};
+    Object.keys(split || {}).forEach(function (d) { if (split && split[d]) inSplit[String(split[d])] = true; });
+    var kept = types.filter(function (t) { return inSplit[t.key] || t.key === 'other'; });
+    return kept.some(function (t) { return t.key !== 'other'; }) ? kept : types;
+  }
+  /**
+   * "Andere Einheit": dropdown of the session types that have a template (api_formCatalog), "Rotation" = empty = next of the rotation. Without a catalogue
+   * (offline, not loaded yet) the old free-text field stays. @param {Array<{key:string,label:string}>|null|undefined} types @param {string} cur @returns {string}
+   */
+  function typeHtml(types, cur) {
+    if (!types || !types.length) return '<label class="mu" for="tcr-type">Einheit (leer = nächste der Rotation)</label><input class="fld" id="tcr-type" type="text" autocomplete="off" value="' + esc(cur) + '" placeholder="z. B. Pull, Legs A, Lower A">';
+    var tp = /** @type {any} */ (globalThis).TcPicker; // same normalisation as the catalogue keys (Lower A -> legsa)
+    var k = tp && tp.typeKey ? tp.typeKey(cur) : String(cur || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    var known = !k || types.some(function (t) { return t.key === k; }); // a typed type outside the catalogue stays the selected option (the start uses it as typed)
+    return '<label class="mu" for="tcr-types">Einheit (ohne Auswahl = nächste der Rotation)</label><select class="fld" id="tcr-types" data-act="settype"><option value=""' + (k ? '' : ' selected') + '>Rotation</option>' +
+      (known ? '' : '<option value="' + esc(k) + '" selected>' + esc(String(cur)) + '</option>') +
+      types.map(function (t) { return '<option value="' + esc(t.key) + '"' + (k === t.key ? ' selected' : '') + '>' + esc(t.label) + '</option>'; }).join('') + '</select>';
+  }
   /** @param {any} rp @returns {any} */
   function selectedPlanResult(rp) {
     var r = rp && rp.res;
@@ -1601,7 +1598,7 @@ var TcRunner = (function () {
       var sx = st.exercises[v.ui.swap ? v.ui.swap.i : -1];
       return '<div class="sheet"><div class="in"><div class="row"><h2>Alternative</h2><span class="sp"></span><button data-act="closesheet">Schließen</button></div>' +
         '<div class="mu">Ersetzt ' + esc(sx && v.ui.swap ? (sx.parts[v.ui.swap.part] || sx.parts[0]).name : '') + ' für diese Einheit. Die Sätze bleiben, die Gewichte werden neu vorgeschlagen.</div>' +
-        (v.ui.addMsg ? '<div class="note" style="border-color:var(--red)">' + esc(v.ui.addMsg) + '</div>' : '') + '<label class="mu" for="tcr-swapreason">Grund des Tauschs</label><select id="tcr-swapreason" data-act="swapreason">' + [['availability', 'Verfügbarkeit'], ['preference', 'Bewusste Präferenz'], ['other', 'Anderer Grund']].map(function (reason) {
+        '<label class="mu" for="tcr-swapreason">Grund des Tauschs</label><select id="tcr-swapreason" data-act="swapreason">' + [['availability', 'Verfügbarkeit'], ['preference', 'Bewusste Präferenz'], ['other', 'Anderer Grund']].map(function (reason) {
           return '<option value="' + reason[0] + '"' + ((v.ui.swapReason || 'other') === reason[0] ? ' selected' : '') + '>' + reason[1] + '</option>';
         }).join('') + '</select><div class="mu">Nur „Bewusste Präferenz“ kann nach wiederholter Bestätigung eine Planpräferenz lernen; Verfügbarkeit wird nie dafür verwendet.</div><div id="tcr-picker"></div></div></div>';
     }
@@ -1735,9 +1732,9 @@ var TcRunner = (function () {
     var all = rp.res, r = selectedPlanResult(rp); if (!r || !r.plan) return '';
     var acc = rp.accepted || [];
     var toggle = all && all.originalResult && all.originalResult.plan ? '<button data-act="revisiontoggle">' + (rp.showOriginal ? 'Überarbeitung wiederherstellen' : 'Rückgängig') + '</button>' : '';
-    var h = revisionHtml(all && all.revision) + llmReviewHtml(all && all.llmReview, planNames(r.plan)) + toggle + '<div id="tcr-rp">' + (rp.showOriginal ? '<div class="mu" style="color:var(--amber)">Originalplan ausgewählt.</div>' : '') + (rp.note ? '<div class="mu" style="color:var(--red)">' + esc(rp.note) + ' Der letzte Plan bleibt gültig.</div>' : '') + '<div class="mu">' + esc(r.plan.sessionType || r.plan.unitType || 'Einheit') + ' · ' + (r.plan.exercises || []).length + ' Übungen · ca. ' + Math.round(r.estMin) + ' Min (Budget ' + Math.round(r.timeBudgetMin) + ')' +
+    var h = revisionHtml(all && all.revision) + llmReviewHtml(all && all.llmReview, planNames(r.plan)) + toggle + '<div id="tcr-rp">' + (rp.showOriginal ? '<div class="mu" style="color:var(--amber)">Originalplan ausgewählt.</div>' : '') + (rp.note ? '<div class="mu" style="color:var(--red)">' + esc(rp.note) + ' Der letzte Plan bleibt gültig.</div>' : '') + '<div class="mu">' + esc(r.plan.sessionType) + ' · ' + (r.plan.exercises || []).length + ' Übungen · ca. ' + Math.round(r.estMin) + ' Min (Budget ' + Math.round(r.timeBudgetMin) + ')' +
       (r.ok === false ? ' · Regelprüfung: nicht ok' : '') + '</div>';
-    (r.warnings || []).forEach(function (/** @type {any} */ w) { h += '<div class="mu" style="color:var(--amber)">' + esc(typeof w === 'string' ? w : w.msg || w.code) + '</div>'; });
+    (r.warnings || []).forEach(function (/** @type {any} */ w) { h += '<div class="mu" style="color:var(--amber)">' + esc(w.msg || w.code) + '</div>'; });
     var hasLearningWarning = (r.warnings || []).some(function (/** @type {any} */ w) { return String(w && w.code || '').indexOf('learning_snapshot') === 0; });
     var lHint = hasLearningWarning ? '' : unverifiedHint(r.plan); // the server warning already names the cause; the hint only adds the consequence
     if (lHint) h += '<div class="mu" id="tcr-lhint">' + esc(lHint) + '</div>';
@@ -1779,7 +1776,9 @@ var TcRunner = (function () {
       return '<div class="tcr"><header><div class="row"><h1>Plan</h1><span class="sp"></span><button data-act="noteopen">Notiz</button><button data-act="nlopen">Anweisung</button></div></header><main><div class="card"><h2>' + (si.hasPlan ? esc(si.title || 'Heutige Einheit') : 'Kein Plan geladen') + '</h2>' +
         (view.fuLine ? '<div class="mu" id="tcr-fu">' + esc(view.fuLine) + '</div>' : '') + '<div class="mu">' + (si.hasPlan ? esc(si.count + ' Übungen geplant') : 'Übungen kannst du im Training frei hinzufügen.') + (rin && rin.gym ? ' · ' + esc(gymLabel(rin.gym)) + (rin.bud ? ' · ' + esc(rin.bud) + ' Min' : '') : '') + '</div>' +
         (bootHint ? '<div class="mu" id="tcr-lhint">' + esc(bootHint) + '</div>' : '') +
-        replanHtml(rp, view.readiness) + list + '<button data-act="replan">Neu planen</button>' +
+        replanHtml(rp, view.readiness) + list +
+        '<details class="alt"><summary>Andere Einheit wählen</summary>' + typeHtml(view.types, rin && rin.type != null ? String(rin.type) : '') +
+        '<div class="acts"><button data-act="replan">Neu planen</button></div></details>' +
         '<div class="mu" id="tcr-smsg" style="color:' + (revisionOverride ? 'var(--amber)' : 'var(--red)') + '">' + esc(view.ui.startMsg || '') + '</div>' +
         (unseen ? '<button data-act="replan">Plan neu laden</button>' : '') +
         '<button class="ok" data-act="' + (revisionOverride ? 'override' : 'start') + '"' + (unseen || (rp && rp.busy) ? ' disabled' : '') + '>' + (revisionOverride ? 'Trotzdem starten' : 'Training starten') + '</button></div></main>' + sheetHtml(view.ui.sheet || '', /** @type {any} */ (null), view, deps) + '</div>'; // start view: only the nl sheet is reachable there
@@ -1865,20 +1864,9 @@ var TcRunner = (function () {
         } else devCtxGym = ''; // failed: retry on the next start/resume
       }, function () { devCtxGym = ''; });
     }
-    /** @type {any} */ var pickerWeek = null;
-    function loadPickerWeek() {
-      if (!st || typeof ctx.call !== 'function') return;
-      var date = st.date;
-      pickerWeek = null;
-      Promise.resolve(ctx.call('api_weekPlan', { date: date })).then(function (/** @type {any} */ env) {
-        if (!st || st.date !== date || !env || !env.ok || !env.data) return;
-        pickerWeek = env.data;
-      }, function () { /* server remains authoritative while offline */ });
-    }
     /** @returns {Deps} read lazily: bootstrap and Rules arrive after init */
     function deps() {
       var b = boot();
-      if (pickerWeek) b = Object.assign({}, b || {}, { weekPlan: pickerWeek });
       if (b && devCtx && !b.deviceCtx) { try { b.deviceCtx = devCtx; } catch { /* ignore */ } }
       var R = g.Rules || {};
       return { enqueue: function (t, p) { return ctx.queue.enqueue(t, p); }, now: Date.now, random: Math.random,
@@ -2088,6 +2076,7 @@ var TcRunner = (function () {
       if (!planned) ui.form = { gym: inp.gym, bud: inp.bud, type: inp.type, readiness: inp.readiness }; // fields typed so far stay what is shown; a toggle does not touch them
       var prev = planned ? ui.rp : null; var seq = ++rpSeq; var day = ctx.isoToday(); ui.rp = { in: inp, busy: true, accepted: accepted, day: day, res: prev && prev.res }; render();
       /** @type {any} */ var p = { date: day, gymId: inp.gym, timeBudgetMin: Math.round(bud), accepted: accepted };
+      if (inp.type) p.sessionType = inp.type;
       if (inp.readiness) {
         p.readiness = String(inp.readiness).toUpperCase();
         var sf = safetyNow();
@@ -2100,9 +2089,7 @@ var TcRunner = (function () {
           var applied = (env.data.proposals || []).filter(function (/** @type {any} */ x) { return x.applied; }).map(function (/** @type {any} */ x) { return x.id; });
           ui.rp = { in: inp, res: env.data, accepted: accepted.filter(function (x) { return applied.indexOf(x) >= 0; }), day: day };
         } else {
-          var detail = env && env.data;
-          var warningText = detail && Array.isArray(detail.warnings) ? detail.warnings.map(function (/** @type {any} */ w) { return String(typeof w === 'string' ? w : w.msg || w.code || ''); }).filter(Boolean).join(' · ') : '';
-          var msg = (env && env.err && env.err.msg) || (detail && (typeof detail.err === 'string' ? detail.err : detail.err && detail.err.msg)) || warningText || 'Planer nicht erreichbar.';
+          var msg = (env && env.err && env.err.msg) || 'Planer nicht erreichbar.';
           // a failed toggle keeps the last good plan, its buttons and approvals; only a failed first plan shows the bare error
           ui.rp = prev && prev.res ? { in: prev.in, res: prev.res, accepted: prev.accepted, day: prev.day, note: msg } : { in: inp, err: msg, accepted: [], day: day };
         }
@@ -2128,7 +2115,7 @@ var TcRunner = (function () {
       var dow = new Date(d + 'T12:00:00Z').getUTCDay();
       var params = (b && b.params) || {};
       var cap = (dow === 0 || dow === 6) ? (params['time.cap.weekend'] || 75) : (params['time.cap.weekday'] || 60);
-      return { hasPlan: !!(plan && plan.exercises && plan.exercises.length), count: plan && plan.exercises ? plan.exercises.length : 0, title: plan && (plan.sessionType || plan.unitType),
+      return { hasPlan: !!(plan && plan.exercises && plan.exercises.length), count: plan && plan.exercises ? plan.exercises.length : 0, title: plan && plan.sessionType,
         gymId: (plan && plan.gymId) || lsGetMigrated(ctx, GYM_KEY, GYM_KEY_LEGACY) || '', budget: (plan && plan.timeBudgetMin) || cap, learningHint: unverifiedHint(plan) };
     }
     function tickTimer() {
@@ -2141,6 +2128,7 @@ var TcRunner = (function () {
       tt.textContent = left > 0 ? mmss(left) : '';
     }
     /** @returns {Array<{key:string,label:string}>|null} session types of the form catalogue (null until it is loaded) */
+    function formTypes() { var P = g.TcPicker; var c = P && P.get && P.get(); return c && Array.isArray(c.sessionTypes) && c.sessionTypes.length ? currentTypes(c.sessionTypes, c.weekdaySplit) : null; }
     /** "+ Übung": the shared picker (session type + gym of the running session); a pick fills the name field and remembers the exercise id. */
     function mountPicker() {
       var P = g.TcPicker; var el = /** @type {HTMLElement|null} */ (root.querySelector('#tcr-picker'));
@@ -2148,9 +2136,8 @@ var TcRunner = (function () {
       var swapMode = ui.sheet === 'swap';
       var h = P.mount(el, { catalog: function () { return P.get(); }, type: function () { return st ? st.sessionType : ''; }, gym: function () { return st ? st.gymId : ''; }, musclesOf: function () { var sw = ui.swap; var ex = sw && st ? st.exercises[sw.i] : null; var pt = ex && sw ? ex.parts[sw.part || 0] : null; return pt && pt.exerciseId ? String(pt.exerciseId) : ''; }, onPick: function (/** @type {any} */ sel) {
         if (swapMode) { // Alternative: the pick replaces the exercise right away
-          var sw = ui.swap;
-          if (st && sw && swapExercise(st, sw.i, sw.part, Object.assign({}, sel, { substitutionReason: ui.swapReason || 'other' }), deps())) { ui.sheet = ''; ui.swap = null; ui.addMsg = ''; save(); noteEdit('Übung getauscht: ' + (sel && sel.name ? sel.name : '')); }
-          else ui.addMsg = 'Übung kann nicht getauscht werden: möglicherweise bereits diese Woche trainiert oder für einen anderen Tag geplant.';
+          var sw = ui.swap; ui.sheet = ''; ui.swap = null;
+          if (st && sw && swapExercise(st, sw.i, sw.part, Object.assign({}, sel, { substitutionReason: ui.swapReason || 'other' }), deps())) { save(); noteEdit('Übung getauscht: ' + (sel && sel.name ? sel.name : '')); }
           render(); return;
         }
         var nn = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-nn'));
@@ -2240,7 +2227,7 @@ var TcRunner = (function () {
       var nowDone = !!st && allDone(st.exercises);
       if (nowDone && !ui.wasDone) ui.exView = false; // the report shows again each time the last set is finished
       ui.wasDone = nowDone;
-      root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { canPlan: typeof ctx.call === 'function', fuLine: fuLine(fu), reviewLine: revLine, startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()) }), deps());
+      root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { canPlan: typeof ctx.call === 'function', fuLine: fuLine(fu), reviewLine: revLine, startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()), types: st ? null : formTypes() }), deps());
       if (st && (ui.sheet === 'add' || ui.sheet === 'swap')) mountPicker();
       if (st && ui.sheet === 'week' && ui.week.state === '') loadWeekVol();
       tickTimer();
@@ -2295,6 +2282,7 @@ var TcRunner = (function () {
       if (t.id === 'tcr-fmin') { ui.finMin = t.value; return; }
       if (t.id === 'tcr-notetext') { ui.noteDraft = String(t.value == null ? '' : t.value); return; }
       if (t.id === 'tcr-nltext') { ui.nlDraft = String(t.value == null ? '' : t.value); return; } // E-2.2: draft in ui state, re-render writes it back (never persisted in st)
+      if (!st && t.id === 'tcr-type') { var f = ui.form || { gym: '', bud: '', type: '' }; f.type = t.value; ui.form = f; return; }
       if (t.id === 'tcr-nn') { if (ui.pickName !== t.value) ui.pickId = ''; var s = root.querySelector('#tcr-sugs'); if (s) s.innerHTML = sugsHtml(t.value, boot()); return; }
       if (!st || t.dataset.wi === undefined) return;
       var ex = st.exercises[st.cur]; var row = ex && activeRow(ex); if (!row) return;
@@ -2302,9 +2290,10 @@ var TcRunner = (function () {
       var h = root.querySelector('#tcr-h' + pi); if (h) h.textContent = weightHint(t.value, deps());
       saveSoon(); // P2-6: keystrokes persist debounced, the next action or page hide flushes
     });
-    root.addEventListener('change', function (/** @type {any} */ ev) {
+    root.addEventListener('change', function (/** @type {any} */ ev) { // dropdown: session type of "Andere Einheit" (start view); "Neu" checkbox of the open exercise
       var t = ev && ev.target; if (!t || !t.dataset) return;
       if (t.dataset.act === 'swapreason') { ui.swapReason = ['availability', 'preference', 'other'].indexOf(String(t.value)) >= 0 ? String(t.value) : 'other'; return; } // in place: no render, the picker below stays untouched
+      if (!st && t.dataset.act === 'settype') { var tf = ui.form || { gym: '', bud: '', type: '' }; tf.type = String(t.value || ''); ui.form = tf; return; } // in place (no render): the surrounding <details> stays open
       if (st && t.dataset.act === 'devchk') {
         if (blockReason()) { render(); return; }
         if (setDeviceKnown(st, st.cur, !t.checked)) { save(); render(); }
@@ -2398,7 +2387,7 @@ var TcRunner = (function () {
       if (act === 'skipset' || act === 'skipex') lastSkipAt = Date.now();
       if (act === 'skipset') { var r2 = skipRow(st, i, d); if (r2.ok) { noteEdit('Satz übersprungen: ' + (ex ? ex.name : '')); sync(r2.openFinish); } return; }
       if (act === 'skipex') { var r3 = skipExercise(st, i, d); if (r3.ok) { noteEdit('Übung übersprungen: ' + (ex ? ex.name : '')); sync(r3.openFinish); } return; }
-      if (act === 'swapex') { loadPickerWeek(); ui.addMsg = ''; ui.sheet = 'swap'; ui.swap = { i: i, part: Number(t.dataset.part) || 0 }; ui.swapReason = 'other'; render(); return; }
+      if (act === 'swapex') { ui.sheet = 'swap'; ui.swap = { i: i, part: Number(t.dataset.part) || 0 }; ui.swapReason = 'other'; render(); return; }
       if (act === 'ssopen') { ui.sheet = 'ssmerge'; ui.ssFrom = i; render(); return; }
       if (act === 'ssdo') { var made2 = makeSuperset(st, ui.ssFrom == null ? -1 : ui.ssFrom, Number(t.dataset.j), d); ui.sheet = ''; ui.ssFrom = null; if (made2) { save(); noteEdit('Supersatz gebildet'); } render(); return; }
       if (act === 'sssplit') { var sp = splitSuperset(st, i); if (sp) { save(); } render(); return; } // D156: superset back to two singles (only when unstarted)
@@ -2429,7 +2418,7 @@ var TcRunner = (function () {
       }
       if (act === 'tadd') { addRest(st, Date.now(), 30); save(); tickTimer(); return; }
       if (act === 'tskip') { st.timerEnd = 0; save(); tickTimer(); return; }
-      if (act === 'addex') { loadPickerWeek(); ui.sheet = 'add'; ui.addMsg = ''; ui.draft = { nn: '', ns: '', nt: '' }; ui.pickId = ''; ui.pickName = ''; render(); return; }
+      if (act === 'addex') { ui.sheet = 'add'; ui.addMsg = ''; ui.draft = { nn: '', ns: '', nt: '' }; ui.pickId = ''; ui.pickName = ''; render(); return; }
       if (act === 'map') { var me = st && st.exercises[Number(t.dataset.ex)]; if (me) openMap(me, d); return; }
       if (act === 'sug') { var nn = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-nn')); if (nn) { nn.value = t.dataset.name; var sg = root.querySelector('#tcr-sugs'); if (sg) sg.innerHTML = sugsHtml(nn.value, d.boot); } return; }
       if (act === 'nsets') { var ns = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-ns')); if (ns) ns.value = String(Math.max(1, Math.min(10, (Number(ns.value) || 3) + Number(t.dataset.d)))); return; }
@@ -2438,8 +2427,7 @@ var TcRunner = (function () {
         var gt = gateTexts([dn, dt], ctx.checkText);
         if (gt.blocked) { ui.sheet = 'add'; ui.addMsg = gt.lines.join(' '); ui.draft = { nn: dn, ns: ds, nt: dt }; render(); return; }
         var made = addExercise(st, { name: dn, sets: Number(ds), note: dt, exerciseId: ui.pickName === dn.trim() ? ui.pickId : '' }, d);
-        if (made) { ui.sheet = ''; ui.addMsg = ''; save(); noteEdit('Übung hinzugefügt: ' + dn + ' (' + ds + ' Sätze)'); render(); if (made.unmapped) openMap(made, d); }
-        else { ui.addMsg = 'Übung kann nicht hinzugefügt werden: Name fehlt oder diese Woche bereits trainiert bzw. für einen anderen Tag geplant.'; ui.draft = { nn: dn, ns: ds, nt: dt }; render(); } // D171: a name the catalogue does not know gets its mapping popup right away
+        if (made) { ui.sheet = ''; ui.addMsg = ''; save(); noteEdit('Übung hinzugefügt: ' + dn + ' (' + ds + ' Sätze)'); render(); if (made.unmapped) openMap(made, d); } // D171: a name the catalogue does not know gets its mapping popup right away
         return;
       }
       if (act === 'rpe') { ui.rpe = Number(t.dataset.v); render(); return; }
@@ -2471,6 +2459,8 @@ var TcRunner = (function () {
     resume();
     if (st) loadDeviceCtx(String(/** @type {State} */ (st).gymId)); // E-9: a resumed session gets its deviceCtx too
     render();
+    // the form catalogue (once per page, memoised in TcPicker) brings the session-type chips of "Andere Einheit"; the start view redraws once, untouched
+    if (g.TcPicker && typeof ctx.call === 'function') Promise.resolve(g.TcPicker.load(ctx)).then(function () { var ae = /** @type {any} */ (g).document && /** @type {any} */ (g).document.activeElement; if (!st && !ui.sheet && !(ae && /^(INPUT|TEXTAREA)$/i.test(String(ae.tagName || '')))) render(); }, function () { /* offline: free-text type field stays */ });
     fuTick(); // a follow-up restored from storage (offline finish, reload) continues without waiting for the next sync()
     var fuHandle = /** @type {any} */ (setInterval(fuTick, 15000)); // retry of a waiting/lock-busy follow-up; fuTick is a no-op when nothing is due
     if (fuHandle && typeof fuHandle.unref === 'function') fuHandle.unref();
@@ -2517,8 +2507,8 @@ var TcRunner = (function () {
     /** @type {(()=>boolean)|undefined} */ isActive: undefined,
     /** @type {(()=>void)|undefined} */ rerender: undefined,
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string, readiness?:string}, opts?:{replan?:boolean,force?:boolean})=>void)|undefined} */ setPlanInput: undefined,
-    logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, reviewLineOf: reviewLineOf, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
-      planListHtml: planListHtml, startPlanGate: startPlanGate, unverifiedHint: unverifiedHint, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
+    logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, typeHtml: typeHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, reviewLineOf: reviewLineOf, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
+      planListHtml: planListHtml, currentTypes: currentTypes, startPlanGate: startPlanGate, unverifiedHint: unverifiedHint, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
       cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, replanHtml: replanHtml, revisionHtml: revisionHtml, llmReviewHtml: llmReviewHtml, sugsHtml: sugsHtml, mmss: mmss,
       runLoadCheck: runLoadCheck, loadCheckHtml: loadCheckHtml, acceptLoadCheck: acceptLoadCheck, dismissLoadCheck: dismissLoadCheck,
       sharedDeviceAt: sharedDeviceAt, sharedDeviceHint: sharedDeviceHint, deviceNameFor: deviceNameFor, lastRows: lastRows, splitSuperset: splitSuperset, humanIds: humanIds,

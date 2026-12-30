@@ -5,7 +5,8 @@
  *
  * Rules stay where they are: the safety gate (D7) is TcSafety + the single canStart() of Index.html, which now also asks gate() below;
  * the runner still decides replan/start. This module only orders the screens and feeds the runner its inputs:
- * the plan is loaded once gym and budget are known from explicit outlook entries or user answers, and re-asked on gym/time changes.
+ * the plan is PRE-LOADED in the background (TcRunner.setPlanInput -> api_planDay) from app open on, with the last used gym and the day's
+ * time cap, and re-asked on every gym/time tap. The answers only gate the display of the plan and the start.
  *
  * E-2.2 part 2 (D130/D147, docs/webapp/specs/E-2.2-nl-input.md): an "Anweisung" button on the Heute and Woche panels opens the same
  * bottom sheet the runner has — text field + Senden -> api_nlInput -> class chip + German diff + Übernehmen/Ändern/Verwerfen.
@@ -18,7 +19,7 @@
  */
 var TcFlow = (function () {
   'use strict';
-  var LS_ANS = 'tc.flow.answers.v2';
+  var LS_ANS = 'tc.flow.answers.v1';
   // the runner owns the gym-id pattern and the "last used gym" key (exported once); resolved lazily because bundle load order is not guaranteed
   /** @returns {any} */
   function runnerMod() { var t = /** @type {any} */ (globalThis).TcRunner; return t || require('./runner.js'); }
@@ -94,15 +95,15 @@ var TcFlow = (function () {
    * answer always wins (the row is never written back). Training=no is a display-only hint. Pure.
    * @param {{gym:string|null, bud:number|null}} ans explicit answers (null = not answered yet)
    * @param {any} dayRow OutlookDays row of today or null
-   * @param {{lastGym:string, bootGym:string, cap:number}} _fb legacy fallbacks (ignored)
+   * @param {{lastGym:string, bootGym:string, cap:number}} fb fallbacks
    * @returns {{gym:string|null, bud:number|null, noTraining:boolean, hint:string}}
    */
-  function applyOutlookDefaults(ans, dayRow, _fb) {
-    var row = dayRow && String(dayRow.Training || '').toLowerCase() === 'yes' ? dayRow : null;
-    var gym = ans.gym || (row && row.Gym_ID ? String(row.Gym_ID) : '') || '';
+  function applyOutlookDefaults(ans, dayRow, fb) {
+    var row = dayRow || null;
+    var gym = ans.gym || (row && row.Gym_ID ? String(row.Gym_ID) : '') || fb.lastGym || fb.bootGym || '';
     var rowMin = row && row.Time_Budget_Min !== '' && row.Time_Budget_Min != null ? Number(row.Time_Budget_Min) : 0;
-    var bud = ans.bud || (rowMin >= 10 && rowMin <= 240 ? rowMin : null);
-    var noTraining = !!(dayRow && String(dayRow.Training).toLowerCase() === 'no');
+    var bud = ans.bud || (rowMin >= 10 && rowMin <= 240 ? rowMin : 0) || fb.cap;
+    var noTraining = !!(row && String(row.Training).toLowerCase() === 'no');
     var hint = noTraining ? 'Ausblick: heute kein Training — im Ausblick-Tab anpassen.' : (row && (row.Gym_ID || rowMin) ? 'Ausblick übernommen: ' + [row.Gym_ID ? gymLabel(String(row.Gym_ID)) : '', rowMin ? rowMin + ' Min' : ''].filter(Boolean).join(' · ') : '');
     return { gym: gym || null, bud: bud, noTraining: noTraining, hint: hint };
   }
@@ -179,7 +180,6 @@ var TcFlow = (function () {
         ctx.call('api_getOutlook', today(), today()).then(function (/** @type {any} */ env) {
           if (env && env.ok && env.data && Array.isArray(env.data.days) && env.data.days.length) outlookDay = env.data.days[0];
           else if (env && env.ok) outlookDay = null;
-          if (outlookDay) preload();
         }).catch(function () { /* offline: no prefill */ });
       } catch { /* no call: no prefill */ }
     }
@@ -196,14 +196,14 @@ var TcFlow = (function () {
       return m.length ? { ok: false, msg: 'Bitte zuerst ' + m.join(' und ') + ' unter „Vor dem Training“ wählen.' } : { ok: true, msg: '' };
     }
 
-    /** Ask the runner to plan only when explicit gym and budget are available. */
+    /** Ask the runner to plan in the background: answers if given, else the last used / planned gym and the day cap. No default gym -> nothing to plan yet. */
     function preload() {
       var r = ctx.runner && ctx.runner(); if (!r || !r.setPlanInput || (r.isActive && r.isActive())) return;
       var a = answers(); var b = boot();
       var pre = applyOutlookDefaults({ gym: a.gym, bud: a.bud }, outlookDay, { lastGym: lastGym(), bootGym: b && b.session && b.session.gymId ? String(b.session.gymId) : '', cap: dayCap(b, today()) });
       var gym = pre.gym || '';
-      if (!gymRe().test(String(gym)) || !pre.bud) return;
-      r.setPlanInput({ gymId: String(gym), timeBudgetMin: Number(pre.bud) });
+      if (!gymRe().test(String(gym))) return;
+      r.setPlanInput({ gymId: String(gym), timeBudgetMin: Number(pre.bud) || dayCap(b, today()) });
     }
 
     // ---------------- DOM ----------------

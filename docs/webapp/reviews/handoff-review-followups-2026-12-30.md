@@ -40,4 +40,4 @@ Die Änderungen dieses PR ergänzen PR #163: Action-SHAs, parallele Inbox-Anfrag
 
 ## Validierung der Review-Fixes
 
-`npm run check` besteht nach dem Cleanup (TypeScript, ESLint und 106 Node-Testdateien); `node webapp/build.mjs` und der Schema-Kit-Freshness-Test bestehen ebenfalls. Eine Live-GAS-Verifikation ist davon unabhängig und steht noch aus.
+`npm --prefix webapp run check` besteht nach dem Cleanup (TypeScript, ESLint und 107 Node-Testdateien); `npm --prefix webapp run build` und der Schema-Kit-Freshness-Test bestehen ebenfalls. Eine Live-GAS-Verifikation ist davon unabhängig und steht noch aus.

@@ -97,7 +97,7 @@ for (const [tables, name] of /** @type {[any,string][]} */ ([[durationTables, 'd
   const shadow = chain(tables, 'shadow');
   assert.strictEqual(shadow.review.proposals.length, 1, name + ': shadow still proposes');
   assert.strictEqual(shadow.overrides.length, 0, name + ': shadow gate yields no override');
-  assert.deepStrictEqual(shadow.result.plan.exercises.map((/** @type {any} */ x) => x.exerciseId), baseline.plan.exercises.map((/** @type {any} */ x) => x.exerciseId));
+  assert.deepStrictEqual(shadow.result.plan.exercises.map((/** @type {any} */ x) => x.exerciseId), ['A']);
   assert.strictEqual(shadow.result.estMin, baseline.estMin, name + ': shadow leaves the estimate unchanged');
   const off = chain(tables, 'off');
   assert.strictEqual(off.review.proposals.length, 0, name + ': off proposes nothing');

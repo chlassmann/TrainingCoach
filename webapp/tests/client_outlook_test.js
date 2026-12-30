@@ -188,11 +188,6 @@ function fakeEl() {
     assert.ok(!root2.textContent.includes('Laden …'), 'the next paint shows the data, not the loading hint');
     assert.ok(root2.textContent.includes('Mo 30. Nov'), 'the day row is painted: ' + root2.textContent.slice(0, 120));
     assert.ok(root2.textContent.includes('Di 1. Dez'), 'the generated grid shows unstored days too — an empty OutlookDays tab is not a dead end');
-    T._st.days = [{ Date: '2026-11-30', Training: 'yes', Gym_ID: '', Time_Budget_Min: '', Session_Type_Override: 'Push' }];
-    const incomplete = fakeEl(); TcOutlook.renderInto(ctx, incomplete, () => {});
-    assert.ok(incomplete.textContent.includes('Unvollständig: Gym und Zeitbudget angeben'));
-    assert.ok(!incomplete.textContent.includes('Push'), 'legacy type is not displayed');
-    T._st.days = [{ Date: '2026-11-30', Training: 'auto', Time_Budget_Min: '', Gym_ID: '', Note: '', Session_Type_Override: '' }];
     console.log('ok   renderInto: a finished load re-renders (regression 30.11.2026: "Laden …" never cleared)');
 
     // ---- inline segmented + bulk mode + consolidated transfer (user request 30.11.2026) ----

@@ -200,7 +200,7 @@
   var CLIENT_SCHEMA_V = 1; /*  reported to the server in api_bootstrap */
   function isoToday() { var t = new Date(); return t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2); }
   var TIMEOUT_MS = 25000;
-  var BOOT_KEY = 'tc.bootstrap.v2';
+  var BOOT_KEY = 'tc.bootstrap.v1';
   var $ = function (id) { return document.getElementById(id); };
   var flow = null; /*  TcFlow instance (screen flow), set below; canStart() asks it for gym and time */
   var debug = null;

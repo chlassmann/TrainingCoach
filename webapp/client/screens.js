@@ -48,11 +48,10 @@ var TcScreens = (function () {
    */
   function weekPlanModel(data) {
     var d = data || {};
-    var warnings = (d.warnings || []).map(function (/** @type {any} */ w) { return String(typeof w === 'string' ? w : w.msg || w.code || ''); });
+    var warnings = (d.warnings || []).map(function (/** @type {any} */ w) { return String(w.msg || w.code || ''); });
     var days = (d.days || []).map(function (/** @type {any} */ day) {
       var head = (WD_SHORT[day.dow] || '') + ' ' + deDate(String(day.date)) + ' · ' + String(day.type || 'Einheit');
       /** @type {string[]} */ var bits = [];
-      (day.warnings || []).forEach(function (/** @type {any} */ w) { warnings.push(String(day.date || '') + ': ' + String(typeof w === 'string' ? w : w.msg || w.code || '')); });
       if (day.gymId) bits.push(gymName(day.gymId));
       if (day.minutes) bits.push(day.minutes + ' Min');
       if (!day.past && day.estMin != null) bits.push('geschätzt ' + day.estMin + ' Min');
@@ -383,12 +382,39 @@ var TcScreens = (function () {
   }
   /** Bounds of the date input: today and today minus HIST_MAX_WEEKS_BACK weeks (never looser than the buildRetroOps check). @param {string} today @returns {{min:string, max:string}} */
   function retroDateBounds(today) { return { min: addWeeks(today, -HIST_MAX_WEEKS_BACK), max: today }; }
-  /** Legacy test helper: retroactive entries never prefill a plan. @param {any} _cat @param {any} _boot @param {string} _type @param {string} _gym @returns {null} */
-  function prefillRetro(_cat, _boot, _type, _gym) { return null; }
-  /** @param {any} _cat @param {any} boot @param {string} _type @param {string} gym @param {{name:string, exerciseId?:string}} sel @returns {{name:string, exerciseId:string, sets:Array<{w:string,r:string,i:string}>}} */
-  function pickedRetroRow(_cat, boot, _type, gym, sel) {
-    var lw = sel.exerciseId ? picker().lastWeights(boot, sel.exerciseId, gym) : [];
-    return { name: sel.name, exerciseId: String(sel.exerciseId || ''), sets: [{ w: lw.length ? lw[0] : '', r: '', i: '' }] };
+  /**
+   * Exercises of the template for type + gym as form rows: one row per planned set, reps = the template's lower rep bound, weight = the weight of the
+   * same set at that gym last time (else the last known set, else empty), RIR empty. null when the catalogue has no template for the pair.
+   * @param {any} cat catalogue @param {any} boot bootstrap data @param {string} type RETRO_TYPES value @param {string} gym gym id
+   * @returns {Array<{name:string, exerciseId:string, sets:Array<{w:string, r:string, i:string}>, planned:boolean, touched:boolean}>|null}
+   */
+  function prefillRetro(cat, boot, type, gym) {
+    var P = picker();
+    var lines = P.templateFor(cat, type, gym);
+    if (!lines) return null;
+    return lines.map(function (/** @type {any} */ l) {
+      var lw = P.lastWeights(boot, l.exerciseId, gym);
+      var sets = [];
+      for (var i = 0; i < Math.max(1, Math.min(20, Number(l.sets) || 1)); i++) sets.push({ w: lw.length ? (lw[i] != null ? lw[i] : lw[lw.length - 1]) : '', r: l.reps ? String(l.reps) : '', i: l.rir != null && l.rir >= 0 && l.rir <= 5 ? String(l.rir) : '' });
+      return { name: l.name, exerciseId: l.exerciseId, sets: sets, planned: true, touched: false };
+    });
+  }
+  /**
+   * D169: one picked exercise of the Nachtrag picker as a form row. Weight = the first set of the last session at that gym
+   * (as before); reps and RIR are inherited from the template line of type + gym (the session's concept), so changing/adding
+   * an exercise in the form does not reset Wdh/RIR to empty. Free text (no exerciseId) keeps empty reps/RIR.
+   * @param {any} cat catalogue @param {any} boot bootstrap data @param {string} type RETRO_TYPES value @param {string} gym gym id @param {{name:string, exerciseId?:string}} sel picker pick
+   * @returns {{name:string, exerciseId:string, sets:Array<{w:string,r:string,i:string}>}}
+   */
+  function pickedRetroRow(cat, boot, type, gym, sel) {
+    var P = picker();
+    var lw = sel.exerciseId ? P.lastWeights(boot, sel.exerciseId, gym) : [];
+    var lines = P.templateFor(cat, type, gym) || [];
+    /** @type {any} */ var line = null;
+    if (sel.exerciseId) lines.forEach(function (/** @type {any} */ l) { if (!line && l.exerciseId === sel.exerciseId) line = l; });
+    var reps = line && line.reps != null && line.reps !== '' ? String(line.reps) : '';
+    var rir = line && line.rir != null && line.rir >= 0 && line.rir <= 5 ? String(line.rir) : '';
+    return { name: sel.name, exerciseId: String(sel.exerciseId || ''), sets: [{ w: lw.length ? (lw[0] != null ? lw[0] : '') : '', r: reps, i: rir }] };
   }
   /**
    * Save gate: validate FIRST (a missing RIR is reported with the exercise name), and only a fully valid form asks about untouched plan values.
@@ -408,8 +434,20 @@ var TcScreens = (function () {
   function onlyUntouchedPlanned(f) { return !f.dirty && f.exs.every(function (/** @type {any} */ e) { return e.planned && !e.touched; }); }
   /** No template for the new type/gym: untouched planned rows would be stale, so they go; rows the user touched stay. @param {any} f */
   function clearUntouchedPlanned(f) { if (onlyUntouchedPlanned(f)) f.exs = []; }
-  /** @param {any} f @param {string} iso @returns {string} */
-  function applyRetroDate(f, iso) { f.date = iso; return ''; }
+  /**
+   * The date input changed: set the date; the weekday proposes the type unless the user chose one. Untouched rows follow the type silently; a weekday
+   * without a session (Di/Do) clears an untouched prefill with the type. With touched rows nothing is replaced here: the proposed type is RETURNED and the
+   * caller asks (inline confirm) before switching; '' = nothing to ask. @param {any} f @param {string} iso @returns {string} proposed type needing confirmation or ''
+   */
+  function applyRetroDate(f, iso) {
+    f.date = iso;
+    if (f.typeTouched) return '';
+    var nt = retroTypeOf(picker().weekdayType(iso));
+    if (nt === f.type) return '';
+    if (!onlyUntouchedPlanned(f)) return nt; // touched rows (Di/Do: nt is '' and the previous type simply stays)
+    f.type = nt; if (!nt) f.exs = [];
+    return '';
+  }
   /** Options of a Nachtrag dropdown: a current value that is not in the list (empty type on Di/Do, no gym yet) gets a "wählen …" placeholder, so the box never shows a value the form does not hold. @param {Array<[string,string]>} opts @param {string} cur @returns {Array<[string,string]>} */
   function ddOptions(opts, cur) {
     return opts.some(function (o) { return o[0] === cur; }) ? opts : /** @type {Array<[string,string]>} */ ([['', 'wählen …']]).concat(opts);
@@ -1063,6 +1101,22 @@ var TcScreens = (function () {
     function catalog() { return picker().get(); }
     /** @param {any} f @returns {string} the gym id the form currently stands on ('' = none/invalid) */
     function retroGym(f) { var g = f.gym === '__other' ? String(f.gymOther || '').trim() : f.gym; return GYM_ID_RE.test(g || '') ? g : ''; }
+    /**
+     * Type or gym or date changed: fill the exercises from the template of type + gym. Untouched rows are replaced silently; rows the user already
+     * edited are replaced only after a confirmation (ctx.confirm, else window.confirm; neither available = keep the user's rows).
+     * @param {any} f
+     */
+    function autoPrefill(f) {
+      var gym = retroGym(f);
+      if (!f.type || !gym) return;
+      var rows = prefillRetro(catalog(), ctx.bootstrap(), f.type, gym);
+      if (!rows) { clearUntouchedPlanned(f); return; }
+      if (!onlyUntouchedPlanned(f) && f.exs.length) { // the user's edits: replace only after an inline confirm in the form (no window.confirm)
+        f.ask = { msg: 'Übungen aus der Vorlage übernehmen? Deine bisherigen Eingaben werden ersetzt.', yes: 'Übernehmen', no: 'Behalten', onYes: function () { f.exs = rows; f.dirty = false; f.picking = false; } };
+        return;
+      }
+      f.exs = rows; f.dirty = false; f.picking = false;
+    }
     /** A late catalogue must not rebuild the form under the user's fingers: while a text field has focus, redraw after it loses focus (search text and caret survive). */
     function renderWhenIdle() {
       var doc = /** @type {any} */ (globalThis).document, ae = doc && doc.activeElement;
@@ -1073,9 +1127,10 @@ var TcScreens = (function () {
     /** @returns {any} */
     function blankRetro() {
       var y = addDays(today(), -1);
-      var f = { date: y, type: '', typeTouched: false, gym: lastGymId(), gymOther: '', min: '', exs: /** @type {any[]} */ ([]), dirty: false, picking: false, err: '' };
+      var f = { date: y, type: retroTypeOf(picker().weekdayType(y)), typeTouched: false, gym: lastGymId(), gymOther: '', min: '', exs: /** @type {any[]} */ ([]), dirty: false, picking: false, err: '' };
+      autoPrefill(f);
       // the catalogue loads lazily once per page; when it arrives an untouched form gets its template
-      Promise.resolve(picker().load(ctx)).then(function () { if (st.hist.add === f) { renderWhenIdle(); } }, function () { /* offline: free text path stays */ });
+      Promise.resolve(picker().load(ctx)).then(function () { if (st.hist.add === f) { if (!f.exs.length && !f.dirty) autoPrefill(f); renderWhenIdle(); } }, function () { /* offline: free text path stays */ });
       return f;
     }
     /** Gym ids the app already knows (last used / logged history), never hard-coded: only the fallback while the catalogue is not loaded. @returns {string[]} */
@@ -1128,7 +1183,9 @@ var TcScreens = (function () {
         h('input', { type: 'date', min: bounds.min, max: bounds.max, value: f.date, 'aria-label': 'Datum', style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;', onchange: function (/** @type {any} */ ev) {
           var v = String(ev && ev.target ? ev.target.value : '');
           if (!parseDateInput(v)) return; // cleared or half-typed: keep the last good date
-          applyRetroDate(f, v);
+          var pend = applyRetroDate(f, v); // Fr Pull, Sa Push, So Legs A, Di Upper, Mi Full Body, Mo/Do none
+          if (pend) f.ask = { msg: 'Einheitstyp für diesen Wochentag auf „' + pend + '“ wechseln? Deine Eingaben werden ersetzt.', yes: 'Wechseln', no: 'Behalten', onYes: function () { f.type = pend; f.exs = []; f.dirty = false; autoPrefill(f); } };
+          else autoPrefill(f);
           render();
         } })]);
       var gyms = gymChoices();
@@ -1141,8 +1198,8 @@ var TcScreens = (function () {
       var kids = [h('strong', null, 'Einheit nachtragen'), askBox, note('Für eine Einheit, die du nicht live erfasst hast. Heutige Einheit und Plan bleiben unberührt.'),
         h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:6px 0;' }, [dateBox, box('Dauer (Min., optional)', 'min', 'numeric', 90)]),
         h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin:6px 0;' }, [
-          dd('Einheitstyp', RETRO_TYPES.map(function (t) { return /** @type {[string,string]} */ ([t[0], t[1]]); }), f.type, function (v) { f.type = v; f.typeTouched = true; render(); }),
-          dd('Gym', gyms.map(function (/** @type {any} */ g) { return /** @type {[string,string]} */ ([g.id, g.label]); }).concat([/** @type {[string,string]} */ (['__other', 'Anderes Gym'])]), f.gym, function (v) { f.gym = v; render(); })]),
+          dd('Einheitstyp', RETRO_TYPES.map(function (t) { return /** @type {[string,string]} */ ([t[0], t[1]]); }), f.type, function (v) { f.type = v; f.typeTouched = true; autoPrefill(f); render(); }),
+          dd('Gym', gyms.map(function (/** @type {any} */ g) { return /** @type {[string,string]} */ ([g.id, g.label]); }).concat([/** @type {[string,string]} */ (['__other', 'Anderes Gym'])]), f.gym, function (v) { f.gym = v; if (v !== '__other') autoPrefill(f); render(); })]),
         f.gym === '__other' ? h('div', { style: 'margin:0 0 8px;' }, [box('Gym-ID', 'gymOther', 'text', 200)]) : null];
       f.exs.forEach(function (/** @type {any} */ ex, /** @type {number} */ xi) {
         var alias = /** @type {any} */ (ctx.bootstrap()) && /** @type {any} */ (ctx.bootstrap()).exerciseAlias;
@@ -1176,7 +1233,7 @@ var TcScreens = (function () {
       if (f.picking || !f.exs.length) {
         var box2 = h('div', { style: 'margin:8px 0;padding:8px;border:1px dashed var(--ln);border-radius:var(--tc-radius);' }, [h('div', { style: MUTED }, f.exs.length ? 'Übung hinzufügen' : 'Übung wählen')]);
         picker().mount(box2, { catalog: catalog, type: function () { return f.type; }, gym: function () { return retroGym(f); }, onPick: function (/** @type {any} */ sel) {
-          f.exs.push(pickedRetroRow(catalog(), ctx.bootstrap(), f.type, retroGym(f), sel)); f.dirty = true; f.picking = false; render();
+          f.exs.push(pickedRetroRow(catalog(), ctx.bootstrap(), f.type, retroGym(f), sel)); f.dirty = true; f.picking = false; render(); // D169: Wdh/RIR come from the template, not empty
         } });
         kids.push(box2);
       } else kids.push(h('button', { type: 'button', style: BTN + 'margin:6px 0;', onclick: function () { f.picking = true; render(); } }, 'Übung +'));

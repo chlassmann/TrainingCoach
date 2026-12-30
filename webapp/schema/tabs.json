@@ -719,11 +719,6 @@
      "req": true
     },
     {
-     "name": "Plan_Snapshot_Json",
-     "type": "json",
-     "req": false
-    },
-    {
      "name": "Rev",
      "type": "int",
      "req": true

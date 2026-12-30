@@ -102,26 +102,6 @@ function validatePlan(input, params) {
     }
   }
 
-  // One exercise in at most one session per Friday-Thursday training week, counting already performed dates (ctx.weekExerciseDates).
-  const weekKey = (/** @type {string} */ d) => {
-    const ms = Date.parse(d + 'T00:00:00Z');
-    return new Date(ms - ((new Date(ms).getUTCDay() + 2) % 7) * MS_PER_DAY).toISOString().slice(0, 10);
-  };
-  /** @type {Map<string, string>} */
-  const usedOn = new Map();
-  for (const [id, dates] of Object.entries(ctx.weekExerciseDates || {})) {
-    for (const d of /** @type {string[]} */ (dates)) usedOn.set(id + '|' + weekKey(d), d);
-  }
-  for (const s of plan.sessions) {
-    if (!s.date || !/^\d{4}-\d{2}-\d{2}$/.test(s.date)) continue;
-    for (const ex of s.exercises) {
-      const key = ex.exerciseId + '|' + weekKey(s.date);
-      const other = usedOn.get(key);
-      if (other && other !== s.date) issues.push({ code: 'exercise_repeated_in_week', exercise: ex.exerciseId, msg: `${ex.exerciseId}: planned on ${s.date}, already used on ${other} in the same training week`, msg_de: `${ex.exerciseId}: am ${deDay(s.date)} geplant, in derselben Trainingswoche schon am ${deDay(other)}` });
-      usedOn.set(key, s.date);
-    }
-  }
-
   // Session checks: group cap per session (core groups only, like volumeWeek), time, hard preferences.
   const vol = planVolume(plan, map, { ...params, core_groups: ctx.coreGroups });
   for (const f of vol.sessionFlags) {
