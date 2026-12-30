@@ -508,6 +508,45 @@ function ApiPlan_llmRevision_(ss, b, p, current, lastReview, context, opId) {
   return { ok: true, result: revised, summary_de: planned.proposal.summary_de, usage: planned.usage };
 }
 
+/**
+ * B3 (user decision): an APPROVED LLM revision of today/a future day is saved at once as a fixed day (`fixedBy:'revision'`) in the WeekPlan row,
+ * so the day view and the week view stay consistent and later re-plans keep it. Fail-soft: no WeekPlan tab, a day in the past, a conflict
+ * (e.g. an exercise already planned on another day) or any error leaves the row untouched and never blocks the plan.
+ * @param {any} ss @param {{date:string}} p @param {any} res planDay result with source 'llm_revision' and revision.state 'approved' @returns {boolean} true when saved
+ */
+function ApiPlan_persistRevision_(ss, p, res) {
+  try {
+    if (!res || res.source !== 'llm_revision' || !res.revision || res.revision.state !== 'approved' || !res.plan || !/^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) return false;
+    if (String(p.date) < ApiPlan_today_(ss) || !ss.getSheetByName('WeekPlan')) return false;
+    var exercises = ApiPlan_summarizeExercises_(res.plan.exercises).filter(function (/** @type {any} */ e) { return e.exerciseId && e.sets > 0; })
+      .map(function (/** @type {any} */ e) { return { exerciseId: e.exerciseId, sets: e.sets, kind: 'iso', supersetGroup: '' }; });
+    if (!exercises.length) return false;
+    var saved = ApiJobs_withLock_(function () {
+      var sh = Api_sheet_(ss, 'WeekPlan'), header = Api_header_(sh), tz = ss.getSpreadsheetTimeZone();
+      var fmt = function (/** @type {Date} */ d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
+      var weekStart = Rules.weekOf(p.date), table = ApiJobs_readTable_(sh, API_PLAN_WEEKPLAN_ROWS), rowIndex = 0, stored = null;
+      table.rows.forEach(function (/** @type {any} */ r, /** @type {number} */ i) {
+        var ws = ''; try { ws = Rules.isoDateCell(r.Week_Start, fmt); } catch (e) { ws = ''; }
+        if (ws === weekStart) { rowIndex = table.firstRow + i; stored = Object.assign({}, r, { Week_Start: ws }); }
+      });
+      var opt = function (/** @type {string} */ name, /** @type {number} */ n) { var t = ss.getSheetByName(name); return t ? Api_readTail_(t, n) : { header: [], rows: [] }; };
+      var objs = function (/** @type {any} */ t) { return t.header.length ? Rules.tableObjects(t) : []; };
+      var ctx = { weekPlanRow: stored, validateDailyPlan: function () { return null; }, dailyPlanSchedule: { date: p.date, gymId: String(res.gymId || ''), minutes: Number(res.timeBudgetMin) || 0 },
+        exerciseMuscle: objs(opt('ExerciseMuscle', 5000)), ruleParams: objs(opt('RuleParams', 500)), weekExerciseDates: {} };
+      var w = ProposalCore.weekWrite({ date: p.date, gym: String(res.gymId || ''), minutes: Number(res.timeBudgetMin) || 0, exercises: exercises, fixedBy: 'revision' }, ctx, { nowIso: new Date().toISOString() }, false);
+      if (!w || !w.row) return { ok: false, why: w && w.err && w.err.code || 'write' };
+      var row = w.row, values = header.map(function (/** @type {string} */ h) { return ApiCore.safeText(ApiJobs_cell_(row[h]), 50000); });
+      if (values.join('').length > 49000) return { ok: false, why: 'zu gross' };
+      if (rowIndex) Api_writeRowValues_(sh, 'WeekPlan', header, rowIndex, values); else ApiJobs_appendRows_(ss, 'WeekPlan', [row]);
+      return { ok: true };
+    }, API_PLAN_LOCK_WAIT_MS);
+    return !!(saved && saved.ok);
+  } catch (e) {
+    try { Api_log_('WARN', 'planRevisionPersist', String(e && e.message || e).slice(0, 120), {}); } catch (e2) { /* logging never blocks the plan */ }
+    return false;
+  }
+}
+
 /** Reads the tabs, calls PlanCore.planDay and, after a readiness check-in, reviews and if needed revises the suggestion. @returns {object} the planDay result plus gymId and timeBudgetMin (the effective inputs). */
 function ApiPlan_run_(ss, p) {
   var b = ApiPlan_buildInput_(ss, p);
@@ -569,6 +608,7 @@ function ApiPlan_run_(ss, p) {
     res.llmReview = out.llmReview;
     if (out.revision) {
       res.revision = out.revision;
+      if (res.source === 'llm_revision' && !res.revision.duplicate && ApiPlan_persistRevision_(ss, p, res)) res.revision.saved = true;
       var cacheable = out.revision.state === 'approved' || ['hard_fail', 'revise', 'reject', 'coach_rejected'].indexOf(String(out.revision.code)) >= 0;
       if (cacheable) try { ApiPlan_revisionRemember_(ss, revisionOpId, { result: res }); } catch (e) { Api_log_('WARN', 'planRevisionDedup', 'dedup write failed: ' + String(e).slice(0, 80), {}); }
     }

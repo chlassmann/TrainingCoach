@@ -199,5 +199,47 @@ test('B3 changing gym, budget or training of an accepted day reports a conflict 
   });
 });
 
+// ---- B3: an approved LLM revision is saved at once (user decision), as a fixed day ----
+/** @param {any} h @param {string} date @param {string[]} ids @param {string} [state] @returns {any} */
+function persistRevision(h, date, ids, state = 'approved') {
+  const res = { source: 'llm_revision', gymId: 'GYM_A', timeBudgetMin: 45, revision: { state },
+    plan: { exercises: ids.map((id) => ({ exerciseId: id, kind: 'iso', sets: [{}, {}, {}] })) } };
+  return h.ev('ApiPlan_persistRevision_(Api_ss_(), ' + JSON.stringify({ date }) + ', ' + JSON.stringify(res) + ')');
+}
+
+test('B3 an approved revision for today is saved at once as a fixed day and survives a re-plan', () => {
+  const h = seededBig('2026-12-30');
+  h.week('2026-12-30');
+  const pick = unusedIds(h, WEEK).slice(0, 2);
+  persistRevision(h, '2026-12-30', pick);
+  let d = dayOf(h.stored(WEEK).plan.planWeek, '2026-12-30');
+  assert.deepEqual(d.exercises.map((/** @type {any} */ e) => e.exerciseId), pick);
+  assert.equal(d.fixed, true); assert.equal(d.fixedBy, 'revision');
+  h.outlook('2026-12-31'); // forces a re-plan
+  h.week('2026-12-30');
+  d = dayOf(h.stored(WEEK).plan.planWeek, '2026-12-30');
+  assert.deepEqual(d.exercises.map((/** @type {any} */ e) => e.exerciseId), pick, 'revision survives the re-plan');
+});
+
+test('B3 a revision that is not approved, or is for a past day, is not saved', () => {
+  const h = seededBig('2026-12-30');
+  h.week('2026-12-30');
+  const before = JSON.stringify(h.weekPlanRows());
+  const pick = unusedIds(h, WEEK).slice(0, 2);
+  persistRevision(h, '2026-12-30', pick, 'rejected');
+  persistRevision(h, '2026-12-28', pick);
+  assert.equal(JSON.stringify(h.weekPlanRows()), before);
+});
+
+test('B3 a revision that would duplicate an exercise of another day is not saved (day view stays valid)', () => {
+  const h = seededBig('2026-12-30');
+  h.week('2026-12-30');
+  const ids = h.idsByDate(h.stored(WEEK).plan.planWeek);
+  const other = Object.keys(ids).find((k) => k !== '2026-12-30' && ids[k].length);
+  const before = JSON.stringify(h.weekPlanRows());
+  if (other) persistRevision(h, '2026-12-30', [ids[other][0]]);
+  assert.equal(JSON.stringify(h.weekPlanRows()), before);
+});
+
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); }
 console.log('\nweek_freeze_adapter_test: all passed');
