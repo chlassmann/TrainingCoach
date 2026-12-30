@@ -20,7 +20,7 @@ After each logged working set the app compares reps and RIR with the target and,
 - Next time: the note marks `Deviation=true`, so `nextLoad` does not read the adapted weight as progression of the planned load (`LastSet.Deviation` in `nextLoad.js`).
 
 ## Data model changes
-- `RuleParams` new keys `loadcheck.rir_margin`, `loadcheck.max_changes` (seed `migration/seed_rules.py`).
+- `RuleParams` new keys `loadcheck.rir_margin`, `loadcheck.max_changes` (historically seeded by the retired `migration/seed_rules.py`).
 - `Sets.Notes` structured prefix `Lastanpassung:`; no new column.
 - `Config` key `loadcheck_llm=FALSE` (optional explanation, see below).
 

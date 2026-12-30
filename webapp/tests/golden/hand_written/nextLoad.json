@@ -6,7 +6,7 @@
     "Keys present in `expected` are asserted exactly; output keys absent from `expected` are not asserted.",
     "`*_include`: every listed object must match (partially: listed keys only) some element of the output list; extra elements are allowed and the list length is NOT checked. `*_exclude`: no element may match.",
     "`<key>_partial` (opt-in): output[key] is compared partially. Objects: every expected key must match, extra output keys are allowed, recursive. Arrays: same length, elementwise partial. Without the suffix the comparison is exact (nested objects too).",
-    "`params` holds only the RuleParams keys (migration/seed_rules.py RULE_PARAMS) the case depends on; values equal the seed.",
+    "`params` holds the RuleParams values used by the case.",
     "Dates are ISO (storage format, D33). Weights in kg as numbers; `Weight_Raw` keeps the typed text.",
     "status `blocked` = rule ambiguous or sources conflict; `expected` is empty and `open_question` names the entry in coach.md.",
     "RM-03 has no params argument; `params` carries the keys the rule needs (inc.assisted, rir.*) so no number is a literal (OQ-10)."

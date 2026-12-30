@@ -44,7 +44,7 @@ jobs:
         working-directory: webapp
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Branch-Guard für manuellen Start
         # Security hardening: workflow_dispatch darf nur von main deployen.
@@ -70,49 +70,16 @@ jobs:
             echo "::error::Repository-Variable CLASP_SCRIPT_ID fehlt (Settings -> Secrets and variables -> Actions -> Variables). Kein Literal-Fallback mehr: ein Fork ohne diese Variable darf nicht in ein fremdes Projekt pushen."
             exit 1
           fi
-      - name: Python einrichten (npm pretest ruft `python`, wie auf dem Windows-Entwicklungsrechner)
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
       - name: Node einrichten
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-
-      # D196/H1: die Seeddaten (migration/out) erzeugt npm "pretest" in npm run check (eine Quelle statt zwei).
-      # fixtures/legacy-snapshot und docs/webapp/equipment sind lokale Daten und bewusst nicht im oeffentlichen
-      # Repo: ohne sie ueberspringt pretest die Generatoren und die abhaengigen Tests sichtbar (CI-safe skips).
 
       - name: Dependencies + Checks (npm ci, npm run check)
         run: |
           npm ci
           npm run check
 
-      - name: Importer-Abdeckung sichtbar machen (P0-2)
-        working-directory: webapp
-        run: |
-          # Die Importer-Tests (migration/tests) skippen ohne fixtures/legacy-snapshot
-          # (private Daten, bewusst nicht im oeffentlichen Repo). Gruen bedeutet damit nur
-          # teilweise Importer-Deckung — dieser Step macht das sichtbar. Läuft die Suite
-          # gar nicht an (Discovery-/Import-Fehler, Python fehlt), muss der Step scheitern,
-          # statt "0 skipped" zu behaupten.
-          set -o pipefail
-          OUT=$(python -I -m unittest discover -s ../migration/tests 2>&1 | tail -5)
-          echo "$OUT"
-          RAN=$(echo "$OUT" | grep -oE "Ran [0-9]+ tests?" | grep -oE "[0-9]+" | head -1)
-          VERDICT=$(echo "$OUT" | grep -E "^(OK|FAILED)" | head -1)
-          if [ -z "$RAN" ] || [ -z "$VERDICT" ]; then
-            echo "::error::Importer-Suite ist nicht gelaufen (Discovery-/Import-Fehler oder Python fehlt) — es kann keine Aussage ueber die Importer-Deckung gemacht werden."
-            exit 1
-          fi
-          SKIPPED=$(echo "$OUT" | grep -oE "skipped=[0-9]+" | grep -oE "[0-9]+" | head -1)
-          SKIPPED="${SKIPPED:-0}"
-          echo "Importer-Suite: $VERDICT (ran=$RAN, skipped=$SKIPPED)"
-          if [ "$SKIPPED" != "0" ]; then
-            echo "::warning::$SKIPPED von $RAN Importer-/Seed-Tests uebersprungen (private Fixtures nicht im Repo) — CI-Gruen deckt die Importer-Pipeline nur teilweise ab."
-          fi
-          echo "Importer-Suite: $VERDICT (ran=$RAN, skipped=$SKIPPED von $RAN)" >> "$GITHUB_STEP_SUMMARY"
       - name: Build (dist/ erzeugen)
         run: node build.mjs
 

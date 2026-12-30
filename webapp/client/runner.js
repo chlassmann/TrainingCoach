@@ -513,13 +513,14 @@ var TcRunner = (function () {
   /**
    * Enqueue (idempotent: the server key is built from afterSessionId, the server hook usually created the job already), fire one worker tick, poll the job.
    * Mutates fu; `call` = ctx.call-like. Never throws; a network failure leaves the state resumable.
-   * @param {FollowUp} fu @param {(fn:string, ...a:any[])=>Promise<any>} call @param {{pollMs?:number, maxPolls?:number, sleep?:(ms:number)=>Promise<void>, onChange?:()=>void}} [o] @returns {Promise<FollowUp>}
+   * @param {FollowUp} fu @param {(fn:string, ...a:any[])=>Promise<any>} call @param {{pollMs?:number, maxPolls?:number, sleep?:(ms:number)=>Promise<void>, onChange?:()=>void, isVisible?:()=>boolean}} [o] @returns {Promise<FollowUp>}
    */
   async function fuRun(fu, call, o) {
     var opt = o || {}; fu.tries = 0; /* every (re-)entry polls afresh: a timed-out follow-up resumes on the retry timer */ var pollMs = typeof opt.pollMs === 'number' && opt.pollMs > 0 ? opt.pollMs : 3000; /* P3-2 review: non-positive timings (bad Config) fall back to the default, never a poll burst */ var maxPolls = typeof opt.maxPolls === 'number' && opt.maxPolls > 0 ? opt.maxPolls : 60;
     var sleep = opt.sleep || function (/** @type {number} */ ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
     var changed = function () { if (opt.onChange) { try { opt.onChange(); } catch { /* UI hook must not break the poll */ } } };
     try {
+      if (opt.isVisible && !opt.isVisible()) return fu;
       if (!fu.jobId) {
         var e = await call('api_enqueueJob', 'daily_plan', { afterDate: fu.date, afterSessionId: fu.sessionId }); // the server derives the idempotency key (ReviewCore.fl08Key) from afterSessionId
         if (!e || !e.ok || !e.data || !e.data.jobId) {
@@ -528,8 +529,10 @@ var TcRunner = (function () {
         }
         fu.jobId = String(e.data.jobId); fu.status = 'queued'; changed();
       }
+      if (opt.isVisible && !opt.isVisible()) return fu;
       try { Promise.resolve(call('api_processJobs')).catch(function () { /* the time trigger is the safety net */ }); } catch { /* ditto */ }
       while (fu.tries < maxPolls) {
+        if (opt.isVisible && !opt.isVisible()) return fu;
         var r = await call('api_getJob', fu.jobId);
         var job = r && r.ok && r.data && r.data.job;
         if (!job && r && r.err && r.err.code === 'NOT_FOUND') { fu.jobId = ''; fu.status = 'waiting'; changed(); return fu; } // job row gone: the retry enqueues again (idempotent)
@@ -1607,6 +1610,11 @@ var TcRunner = (function () {
   function fallbackAssess(diff) { return 'Änderung übernommen: ' + String(diff || '').slice(0, 120); }
   /** @param {string} sheet @param {State} st @param {{now:number, ui:any}} v @param {Deps} _deps @returns {string} */
   function sheetHtml(sheet, st, v, _deps) {
+    if (sheet === 'assess' && v.ui.assessPopup) {
+      return '<div class="sheet"><div class="in" role="dialog" aria-labelledby="tcr-assess-title" aria-describedby="tcr-assess-text">' +
+        '<h2 id="tcr-assess-title">Rückmeldung zur Änderung</h2><div class="note" id="tcr-assess-text">' + esc(v.ui.assessPopup) + '</div>' +
+        '<div class="acts"><button id="tcr-assess-close" data-act="closesheet">Schließen</button></div></div></div>';
+    }
     if (sheet === 'add') {
       var dr = v.ui.draft || { nn: '', ns: '', nt: '' };
       return '<div class="sheet"><div class="in"><div class="row"><h2>+ Übung</h2><span class="sp"></span><button data-act="closesheet">Schließen</button></div>' +
@@ -1838,7 +1846,7 @@ var TcRunner = (function () {
     var g = /** @type {any} */ (globalThis);
     /** @type {State|null} */
     var st = null;
-    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, swapReason?:string, ssFrom:number|null, rpe:number|null, finishContext?:any, fcedit?:boolean, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, repeatOk?:string, nlDraft:string, noteDraft:string, noteMsg:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null, week:{state:string, data:any, err:string, seq:number}, assess:{busy:boolean, text:string, verdict:string}|null, ml?:any}} */
+    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, swapReason?:string, ssFrom:number|null, rpe:number|null, finishContext?:any, fcedit?:boolean, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, repeatOk?:string, nlDraft:string, noteDraft:string, noteMsg:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null, week:{state:string, data:any, err:string, seq:number}, assess:{busy:boolean, text:string, verdict:string}|null, assessPopup?:string, ml?:any}} */
     var ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', noteDraft: '', noteMsg: '', nl: null, week: { state: '', data: null, err: '', seq: 0 }, assess: null };
 
     function boot() {
@@ -1939,8 +1947,12 @@ var TcRunner = (function () {
       if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(jobId)) return;
       revBusy = true;
       var polls = 0;
+      var isCurrent = function () { return !!(st && st.finish && st.finish.sent && !st.finish.aborted && 'JOB_postrev-' + String(st.sessionId || '') === jobId); };
       var step = function () {
+        var currentDoc = /** @type {any} */ (globalThis).document;
+        if ((currentDoc && currentDoc.hidden) || !isCurrent()) { revBusy = false; return; }
         ctx.call('api_getJob', jobId).then(function (/** @type {any} */ env) {
+          if (!isCurrent()) { revBusy = false; return; }
           var line = reviewLineOf(env);
           if (line !== revLine) { revLine = line; refresh(); }
           var status = env && env.ok && env.data && env.data.job ? String(env.data.job.status) : '';
@@ -1964,7 +1976,7 @@ var TcRunner = (function () {
       if (gate === 'blocked') { fu.status = 'blocked'; fuSave(); return; }
       fuBusy = true;
       var bootNow = ctx.bootstrap ? ctx.bootstrap() : null, bootTimings = (bootNow && bootNow.timings) || {}; /* P3-2: Config followup_poll_ms / followup_max_polls via bootstrap.timings; undefined offline = fuRun defaults (3000/60) */
-      fuRun(fu, ctx.call, { pollMs: bootTimings.followupPollMs, maxPolls: bootTimings.followupMaxPolls, onChange: function () { fuSave(); if (!(st && !allDone(st.exercises))) refresh(); } }).then(function () { fuBusy = false; fuSave(); });
+      fuRun(fu, ctx.call, { pollMs: bootTimings.followupPollMs, maxPolls: bootTimings.followupMaxPolls, isVisible: function () { return !doc || !doc.hidden; }, onChange: function () { fuSave(); if (!(st && !allDone(st.exercises))) refresh(); } }).then(function () { fuBusy = false; fuSave(); });
     }
     // P2-6: keystrokes persist debounced (800 ms) — typing no longer stringifies the whole session per key. Every discrete
     // action still saves synchronously (and flushes a pending keystroke save first); hidden tab / page hide flush immediately.
@@ -2175,7 +2187,18 @@ var TcRunner = (function () {
     }
   /** @type {any} */ var assessTimer = null;
   var assessSeq = 0;
+  /** @type {string[]} */ var assessPending = [];
   var assessBuffer = AssessBuffer ? AssessBuffer.create({ now: function () { return Date.now(); } }) : null;
+  function editingInput() {
+    var doc = root.ownerDocument || g.document, el = doc && doc.activeElement;
+    return !!(el && root.contains(el) && /^(INPUT|TEXTAREA|SELECT)$/.test(String(el.tagName || '')));
+  }
+  /** @param {string} text */
+  function showAssess(text) {
+    ui.assess = { busy: false, text: text, verdict: '' };
+    assessPending.push(text);
+    if (!ui.sheet && !editingInput()) render();
+  }
   /** @param {number} dueAt @param {string} sessionId */
   function scheduleAssess(dueAt, sessionId) {
     if (assessTimer) clearTimeout(assessTimer);
@@ -2195,7 +2218,11 @@ var TcRunner = (function () {
     var sessionId = String(st.sessionId);
     var added = assessBuffer.add(sessionId, diff);
     if (!added.accepted) {
-      if (added.reason === 'budget') { assessSeq++; ui.assess = { busy: false, text: fallbackAssess(diff), verdict: 'info' }; }
+      if (added.reason === 'budget') {
+        assessSeq++;
+        var text = 'Bewertung nicht verfügbar. ' + fallbackAssess(diff);
+        ui.assess = { busy: false, text: text, verdict: 'info' };
+      }
       return;
     }
     scheduleAssess(added.dueAt, sessionId);
@@ -2206,9 +2233,9 @@ var TcRunner = (function () {
     var sessionId = String(st.sessionId), seq = ++assessSeq;
     var opId = 'OP_sas-' + Date.now().toString(36) + '-' + Number(callNumber || 1).toString(36) + Math.floor(Math.random() * 1e6).toString(36);
     ui.assess = { busy: true, text: 'Bewertung läuft …', verdict: '' };
-    render();
+    if (!ui.sheet && !editingInput()) render();
     var active = function () { return seq === assessSeq && !!st && !st.closed && String(st.sessionId) === sessionId && !!ui.assess && ui.assess.busy; };
-    var fallback = function () { if (!active()) return; ui.assess = { busy: false, text: fallbackAssess(diff), verdict: 'info' }; render(); };
+    var fallback = function () { if (!active()) return; showAssess('Bewertung nicht verfügbar. ' + fallbackAssess(diff)); };
     try {
       Promise.resolve(ctx.call('api_enqueueJob', 'session_assess', { sessionId: sessionId, diff: diff }, opId)).then(function (/** @type {any} */ env) {
         if (!active()) return;
@@ -2228,7 +2255,11 @@ var TcRunner = (function () {
                 if (!active()) return;
                 var job = r && r.ok && r.data && r.data.job;
                 if (!job) { poll(); return; }
-                if (job.status === 'done') { var sum = job.proposal && job.proposal.summary ? String(job.proposal.summary) : ''; ui.assess = { busy: false, text: sum || fallbackAssess(diff), verdict: '' }; render(); return; }
+                if (job.status === 'done') {
+                  var sum = job.proposal && job.proposal.summary ? String(job.proposal.summary).trim() : '';
+                  if (sum) showAssess(sum); else fallback();
+                  return;
+                }
                 if (job.status === 'failed') { fallback(); return; }
                 poll();
               }, function () { if (active()) poll(); });
@@ -2251,10 +2282,20 @@ var TcRunner = (function () {
       }, function () { if (seq === ui.week.seq) { ui.week.state = 'err'; ui.week.err = 'Keine Verbindung.'; render(); } });
     }
     function render() {
+      var openingAssess = false;
+      if (st && !ui.sheet && assessPending.length && !editingInput() && !blockReason()) {
+        ui.assessPopup = assessPending.shift();
+        ui.sheet = 'assess';
+        openingAssess = true;
+      }
       var nowDone = !!st && allDone(st.exercises);
       if (nowDone && !ui.wasDone) ui.exView = false; // the report shows again each time the last set is finished
       ui.wasDone = nowDone;
       root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { canPlan: typeof ctx.call === 'function', fuLine: fuLine(fu), reviewLine: revLine, startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()) }), deps());
+      if (openingAssess) {
+        var closeAssess = /** @type {HTMLElement|null} */ (root.querySelector('#tcr-assess-close'));
+        if (closeAssess) closeAssess.focus();
+      }
       if (st && (ui.sheet === 'add' || ui.sheet === 'swap')) mountPicker();
       if (st && ui.sheet === 'week' && ui.week.state === '') loadWeekVol();
       tickTimer();
@@ -2288,6 +2329,7 @@ var TcRunner = (function () {
       if (plan && plan.gymId && String(plan.gymId) !== gymId) { ui.startMsg = 'Der Plan gehört zu ' + gymLabel(String(plan.gymId)) + ', nicht zu ' + gymLabel(gymId) + ' — bitte zuerst für dieses Gym neu planen.'; render(); return false; } // D168: never start a plan of another gym
       ctx.lsSet(GYM_KEY, gymId);
       st = buildState(plan, { gymId: gymId, timeBudgetMin: Math.round(budget), date: ctx.isoToday(), planOverride: o.planOverride === true, planOverrideReason: String(o.planOverrideReason || ''), planRevisionCode: String(o.planRevisionCode || '') }, d);
+      assessPending = [];
       ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', noteDraft: '', noteMsg: '', nl: null, week: { state: '', data: null, err: '', seq: 0 }, assess: null };
       enqueueStart(st, d);
       loadDeviceCtx(gymId); // E-9: shared-device hint needs the gym's links + device last loads
@@ -2324,6 +2366,9 @@ var TcRunner = (function () {
         if (setDeviceKnown(st, st.cur, !t.checked)) { save(); render(); }
         return;
       }
+    });
+    root.addEventListener('focusout', function () {
+      if (assessPending.length) setTimeout(function () { if (st && !ui.sheet && !editingInput()) render(); }, 0);
     });
     root.addEventListener('click', function (/** @type {any} */ ev) {
       var t = ev.target && ev.target.closest && ev.target.closest('button'); if (!t) return;
@@ -2498,7 +2543,10 @@ var TcRunner = (function () {
     if (timerHandle && typeof timerHandle.unref === 'function') timerHandle.unref();
     var pageDoc = /** @type {any} */ (g.document); // P2-6: a debounced save must not die with the page
     if (pageDoc && typeof pageDoc.addEventListener === 'function') {
-      pageDoc.addEventListener('visibilitychange', function () { if (pageDoc.hidden) flushSave(); });
+      pageDoc.addEventListener('visibilitychange', function () {
+        if (pageDoc.hidden) flushSave();
+        else { tickTimer(); fuTick(); revTick(); }
+      });
       var pageWin = /** @type {any} */ (g.window || pageDoc.defaultView || pageDoc);
       if (pageWin !== pageDoc && typeof pageWin.addEventListener === 'function') pageWin.addEventListener('pagehide', flushSave);
       else if (pageWin === pageDoc && typeof pageWin.addEventListener === 'function') pageWin.addEventListener('pagehide', flushSave); // test double: only the doc object exists

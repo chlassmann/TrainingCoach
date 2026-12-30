@@ -53,7 +53,7 @@ async function main() {
       kick: () => Promise.resolve({ remaining: 0 }), lsGet: (/** @type {string} */ key) => store.get(key) || null,
       lsSet: (/** @type {string} */ key, /** @type {string} */ value) => { store.set(key, value); }, isoToday: () => '2026-11-10',
       bootstrap: () => ({ params: PARAMS, session: plan, last: {} }), canStart: () => ({ ok: true }),
-      call: /** @param {string} fn @param {any[]} args */ (fn, ...args) => { calls.push({ fn, args }); return Promise.resolve({ ok: false, err: { msg: 'Kein Netz' } }); }
+      call: /** @param {string} fn @param {any[]} args @returns {Promise<any>} */ (fn, ...args) => { calls.push({ fn, args }); return Promise.resolve({ ok: false, err: { msg: 'Kein Netz' } }); }
     };
     TcRunner.init(ctx);
     assert.strictEqual(/** @type {any} */ (TcRunner).start({ gymId: 'gym100', timeBudgetMin: 60 }), true);
@@ -91,7 +91,64 @@ async function main() {
     assert.strictEqual(assessCalls().length, 10, 'hard cap includes the first bundled call');
     assert.strictEqual(ops.filter((op) => op.type === 'set_skip').length, 13, 'every workout edit is stored despite the assessment cap');
     assert.ok(root.innerHTML.includes('Änderung übernommen'), 'rule-based fallback remains visible');
+    for (let i = 0; i < 10; i++) click('closesheet');
+    assert.ok(!root.innerHTML.includes('id="tcr-assess-text"'), 'edits beyond the assessment cap do not queue extra dialogs');
     console.log('ok   WP4 runner glue: swap/add/remove share a 30 s bundle, storm capped at 10, workout never blocked');
+
+    timers.clear();
+    store.clear();
+    const feedback = 'Die vier Extrasätze können Beine und unteren Rücken stärker ermüden. Behalte saubere Technik im Blick.';
+    ctx.call = (fn, ...args) => {
+      calls.push({ fn, args });
+      if (fn === 'api_enqueueJob') return Promise.resolve({ ok: true, data: { jobId: 'JOB_assess' } });
+      if (fn === 'api_getJob') return Promise.resolve({ ok: true, data: { job: { status: 'done', proposal: { summary: 'Hinweis: ' + feedback } } } });
+      return Promise.resolve({ ok: false });
+    };
+    TcRunner.init(ctx);
+    assert.strictEqual(/** @type {any} */ (TcRunner).start({ gymId: 'gym100', timeBudgetMin: 60 }), true);
+    click('addset');
+    click('noteopen');
+    clock += 30000;
+    runDue();
+    await Promise.resolve();
+    await Promise.resolve();
+    clock += 3000;
+    runDue();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.ok(root.innerHTML.includes('id="tcr-notetext"'), 'an open editor is not replaced when feedback arrives');
+    assert.ok(!root.innerHTML.includes('id="tcr-assess-text"'), 'feedback waits for the current sheet');
+    click('closesheet');
+    assert.ok(root.innerHTML.includes('role="dialog"'), 'feedback opens in an in-app dialog');
+    assert.ok(root.innerHTML.includes(feedback), 'the actual AG-12 consequence is displayed');
+    click('closesheet');
+    assert.ok(!root.innerHTML.includes('id="tcr-assess-text"'), 'feedback can be dismissed');
+
+    ctx.call = (fn) => {
+      if (fn === 'api_enqueueJob') return Promise.resolve({ ok: true, data: { jobId: 'JOB_assess2' } });
+      if (fn === 'api_getJob') return Promise.resolve({ ok: true, data: { job: { status: 'done', proposal: { summary: '<img src=x onerror=alert(1)>' } } } });
+      return Promise.resolve({ ok: false });
+    };
+    click('addset');
+    root.ownerDocument = { activeElement: { tagName: 'INPUT' } };
+    root.contains = () => true;
+    const before = root.innerHTML;
+    clock += 30000;
+    runDue();
+    await Promise.resolve();
+    await Promise.resolve();
+    clock += 3000;
+    runDue();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.strictEqual(root.innerHTML, before, 'a focused input is not re-rendered while assessment arrives');
+    root.ownerDocument.activeElement = null;
+    handlers.focusout({});
+    runDue();
+    assert.ok(root.innerHTML.includes('&lt;img src=x onerror=alert(1)&gt;'), 'agent text is escaped');
+    assert.ok(!root.innerHTML.includes('<img src=x onerror=alert(1)>'), 'agent text cannot inject markup');
+    click('closesheet');
+    console.log('ok   AG-12 feedback appears in a dismissible dialog without interrupting editors or allowing markup');
   } finally {
     Date.now = realNow;
     /** @type {any} */ (global).setTimeout = realSetTimeout;

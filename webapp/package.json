@@ -3,15 +3,13 @@
   "private": true,
   "description": "Rules module, goldens and build for the Trainingscoach web app (docs/webapp/01-architecture.md ARCH-04)",
   "scripts": {
-    "pretest": "node pretest_seeds.js",
     "typecheck": "tsc --noEmit -p .",
     "lint": "eslint .",
     "test": "node tests/run_all.js",
     "build": "node build.mjs",
     "test:server": "node tests/run_all.js server_core_test repair_readiness_test menu_test",
     "test:bundle": "node tests/run_all.js test_bundle_test client_build_test",
-    "check:py": "python -I -m unittest discover -s ../migration/tests",
-    "check": "npm run typecheck && npm run lint && npm test && npm run check:py"
+    "check": "npm run typecheck && npm run lint && npm test"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

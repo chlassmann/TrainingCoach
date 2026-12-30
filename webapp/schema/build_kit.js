@@ -2,7 +2,7 @@
 // Usage: node webapp/schema/build_kit.js   (re-run after any change to tabs.json, createSchema.js, kit_runner.js)
 const fs = require('fs'), path = require('path');
 const dir = __dirname;
-/** Values for migrateLive.js, parsed from the generated upload files (migration/make_upload_files.py, guarded by migration/tests). */
+/** Frozen values for migrateLive.js, parsed from the checked-in migration-kit upload files. */
 function liveMigrationData() {
   const up = path.join(dir, '..', '..', 'docs', 'webapp', 'handoff', 'upload');
   /** @param {string} f @param {number} n expected fields per row @returns {string[][]} rows without header; throws on a wrong field count or duplicate key */

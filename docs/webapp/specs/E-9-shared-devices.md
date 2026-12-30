@@ -23,7 +23,7 @@ The user picks devices from preloaded manufacturer catalogues (gym80, Technogym)
 - `webapp/rules/lastLoad.js`: lookup key = `(Exercise_ID, Equipment_ID)` over all gyms whose link for that `Equipment_ID` is `Load_Share=shared` **and** the current gym is also `shared`; otherwise `(Exercise_ID, Gym_ID)` as today. Dumbbells/barbells/bodyweight keep the existing rule ("KH sind immer gleich", pitfall "Filter blendet geteilte Ressourcen aus").
 - `webapp/server/Api_screens.gs`/bootstrap: deliver per gym the link rows incl. `Load_Share`; new `Api_devices.gs` (`api_linkDevice`, `api_setLoadShare`, validated, ScriptLock, ChangeLog `Entity=gym`).
 - `tools/training_tools.py last`: add `--device <Equipment_ID>` so the PC coach and the app agree; unit test with two gyms.
-- `migration/gym_equipment_seed.csv` and `migration/make_equipment_catalog.py`: any fact about shared devices is entered as a seed only after user confirmation; `Present=no` only after confirmation, otherwise `unknown` (pitfall "Tabellenzeile ≠ Wirkung im Code").
+- The retired `migration/gym_equipment_seed.csv` and `migration/make_equipment_catalog.py` captured the original seed-only approach; live shared-device facts still require user confirmation. `Present=no` only after confirmation, otherwise `unknown` (pitfall "Tabellenzeile ≠ Wirkung im Code").
 - `webapp/client/screens.js` (gym/device pages), `picker.js` (reuse), `runner.js` (display hint; **after A/C/D merge**).
 - Docs: 02 TAB-32/33/13, `docs/gym-floor-chat-addendum.md` (synchronise, pitfall "Widersprüchliche Regeln").
 

@@ -21,7 +21,7 @@ function api_weekVolume(sessionDate) {
     };
     var vi = Rules.buildVolumeInput(tables, { formatDate: fmt });
     var groups = ApiScreens_muscleGroups_(ss);
-    if (!groups.length) return { err: { code: 'CONFIG_MISSING', msg: 'MuscleGroups-Tab fehlt oder ist leer – bitte migration/out/MuscleGroups.csv importieren.' } };
+    if (!groups.length) return { err: { code: 'CONFIG_MISSING', msg: 'MuscleGroups-Tab fehlt oder ist leer – bitte die Muskelgruppen-Konfiguration prüfen.' } };
     var params = {};
     Object.keys(vi.params).forEach(function (k) { params[k] = vi.params[k]; });
     params.core_groups = groups.filter(function (g) { return g.Core === true || String(g.Core).toUpperCase() === 'TRUE'; }).map(function (g) { return g.Muscle; });

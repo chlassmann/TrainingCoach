@@ -293,15 +293,15 @@ var LIVE_MIGRATION_JSON = "{\"movement\":{\"EX_45_beinpresse_test_lift\":\"squat
 
 // @ts-nocheck (Apps Script globals: SpreadsheetApp, LockService, Logger; same as the other kit files, which tsc never reaches)
 /**
- * Live-sheet column migration (D114 PlanSessions.Cue, D115 Exercises.Movement_Pattern, BodyMetrics day columns). The CSV import never
- * changes existing headers or rows, so a live sheet needs these steps once. Appended to createSchema.js by build_kit.js; LIVE_MIGRATION_JSON
- * (values from docs/webapp/handoff/upload/*.tsv, themselves generated from the seed by migration/make_upload_files.py) is embedded there.
+ * Live-sheet column migration (D114 PlanSessions.Cue, D115 Exercises.Movement_Pattern, BodyMetrics day columns). A live sheet needs
+ * these steps once. Appended to createSchema.js by build_kit.js; LIVE_MIGRATION_JSON (values from the checked-in
+ * docs/webapp/handoff/upload/*.tsv) is embedded there.
  * Pure parts (planLiveColumns_, planLiveHeaders_, runs_) run in Node; liveMigrate_ is tested against a fake sheet (tests/migrate_live_test.js).
  * Editor entries: migrateLiveDryRun, migrateLiveApply. Idempotent: a second run plans nothing. Only the cells that change are written;
  * a non-empty value that differs from the seed is never overwritten (reported as edited). Do not use the app while it runs.
  */
 
-/** Values come from the seed (machine-made), so a leading formula character is refused, never silently neutralised. */
+/** These checked-in values are configuration, so a leading formula character is refused, never silently neutralised. */
 function formulaUnsafe_(v) { return /^[=+\-@]/.test(String(v)); }
 
 /** Contiguous runs of row indexes: [0,1,2,5] -> [[0,3],[5,1]] (start, length). */

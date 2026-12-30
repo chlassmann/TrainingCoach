@@ -21,11 +21,9 @@ function test(name, fn) {
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 
 // ---------- H2 ----------
-test('H2 keywordList: the real Config seed (safetyGate object from import_history.py) yields every stem and phrase', () => {
-  const py = fs.readFileSync(path.join(__dirname, '..', '..', 'migration', 'import_history.py'), 'utf8');
-  const m = py.match(/\("safety_keywords", '([^']+)'/);
-  assert.ok(m, 'safety_keywords seed literal found');
-  const list = ReviewFactsCore.keywordList(JSON.parse(m[1].toLowerCase()));
+test('H2 keywordList: Config safetyGate object yields every configured stem and phrase', () => {
+  const config = { stems_substring: ['schmerz', 'stechend', 'brenn'], stems_boundary: ['kribbel', 'taub'], phrases: ['schmerzen in der brust'] };
+  const list = ReviewFactsCore.keywordList(config);
   ['schmerz', 'stechend', 'brenn', 'kribbel', 'taub', 'schmerzen in der brust'].forEach((k) => assert.ok(list.includes(k), k));
 });
 test('H2 keywordList: legacy array, dedup + lower case, junk -> []', () => {
@@ -38,6 +36,49 @@ test('H2 adapter: ApiJobs_loadPostReviewInput_ flattens via keywordList and no l
   const src = read('server/Api_jobs.gs');
   assert.ok(/safetyKeywords = ReviewFactsCore\.keywordList\(/.test(src));
   assert.ok(!/if \(Array\.isArray\(arr\)\) safetyKeywords/.test(src), 'old array-only parse removed');
+});
+test('post-review reads Sets and RuleParams only once and reuses the same snapshot', () => {
+  const reads = {};
+  const tables = {
+    Sessions: { header: ['Session_ID', 'Date', 'Session_Type'], rows: [['S1', '2026-11-10', 'Push']] },
+    Sets: { header: ['Session_ID'], rows: [['S1']] },
+    RuleParams: { header: ['Param_ID', 'Value'], rows: [['corridor.ok.min', 10]] },
+    ExerciseAlias: { header: ['Alias'], rows: [] },
+    ExerciseMuscle: { header: ['Exercise_ID'], rows: [] }
+  };
+  const ss = { getSpreadsheetTimeZone: () => 'UTC', getSheetByName: (name) => tables[name] ? { name } : null };
+  const context = vm.createContext({
+    console, ReviewFactsCore, API_SESSIONS_WINDOW_ROWS: 200, API_SETS_WINDOW_ROWS: 800, Utilities: { formatDate: () => '2026-11-10' },
+    Rules: {
+      tableObjects: (t) => t.rows.map((r) => Object.fromEntries(t.header.map((h, i) => [h, r[i]]))),
+      isoDateCell: (date) => date,
+      buildVolumeInput: (input) => { assert.strictEqual(input.Sets, tables.Sets); assert.strictEqual(input.RuleParams, tables.RuleParams); return { rows: [], aliasMap: {}, exerciseMap: {}, params: {} }; },
+      weekOf: () => '2026-11-06', volumeWeek: () => ({ byGroup: {} })
+    },
+    Api_readTail_: (sheet) => { reads[sheet.name] = (reads[sheet.name] || 0) + 1; return tables[sheet.name]; },
+    Api_params_: () => ({ 'corridor.ok.min': 10 }),
+    ApiPlan_readPlanInputs_: () => ({ templates: [] }),
+    ApiConfig_read_: () => ({}), ApiConfig_str_: () => ''
+  });
+  vm.runInContext(read('server/Api_jobs.gs'), context);
+  const result = context.ApiJobs_loadPostReviewInput_(ss, { sessionId: 'S1' });
+  assert.strictEqual(result.sets.length, 1);
+  assert.strictEqual(result.weekVolume.min, 10);
+  assert.strictEqual(reads.Sets, 1);
+  assert.strictEqual(reads.RuleParams, 1);
+});
+test('job feedback logs a read failure while leaving optional feedback empty', () => {
+  const logs = [];
+  const context = vm.createContext({
+    console, API_LLM_USAGE_WINDOW_ROWS: 3000,
+    Api_sheet_: () => { throw new Error('LlmUsage unavailable'); },
+    Api_log_: (level, fn, msg, data) => logs.push({ level, fn, msg, data })
+  });
+  vm.runInContext(read('server/Api_jobs.gs'), context);
+  assert.strictEqual(context.ApiJobs_llmForJob_({}, 'JOB_1').length, 0);
+  assert.strictEqual(logs.length, 1);
+  assert.strictEqual(logs[0].level, 'WARN');
+  assert.strictEqual(logs[0].data.jobId, 'JOB_1');
 });
 
 // ---------- H3 ----------
