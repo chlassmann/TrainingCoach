@@ -298,6 +298,9 @@ function Api_flushErrorLog_() {
 
 // ---------- Sheet helpers (bounded reads only) ----------
 
+/** The ONE "today" of the backend: yyyy-mm-dd of the script clock in the SPREADSHEET time zone (never the script zone, never a request date). @param {any} ss @returns {string} */
+function Api_todayIso_(ss) { return Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'); }
+
 function Api_ss_() {
   if (_ssCache) return _ssCache;
   var props = PropertiesService.getScriptProperties();

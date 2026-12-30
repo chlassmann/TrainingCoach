@@ -35,7 +35,7 @@ function world(opt) {
   const w = { store, writes: 0, builds: /** @type {any[]} */ ([]), busy: o.busy || 0, enqueued: /** @type {any[]} */ ([]), order: /** @type {string[]} */ ([]), trainingDays: o.trainingDays || [], ctx: /** @type {any} */ (null) };
   const ctx = {
     console, Rules: { weekOf }, JobsCore,
-    Utilities: { formatDate: () => '2026-12-25' }, Session: { getScriptTimeZone: () => 'UTC' },
+    Utilities: { formatDate: () => '2026-12-25' }, Session: { getScriptTimeZone: () => 'UTC' }, Api_todayIso_: () => '2026-12-25', // F4: the shared sheet-zone "today" of Api.gs
     Api_log_: () => {}, Api_flushErrorLog_: () => {}, Api_ss_: () => ({}),
     ApiPlan_buildInput_: (/** @type {any} */ ss, /** @type {any} */ p) => {
       w.builds.push(p.date);

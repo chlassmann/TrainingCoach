@@ -27,19 +27,26 @@ function ApiWeekPlan_weeks_(fromDate, endDate) {
 /**
  * Makes sure every week of fromDate..endDate has a usable stored plan (idempotent). One week failing never stops the others.
  * @param {any} ss @param {string} fromDate first day that must be plannable (the first week is planned as of this day) @param {string} endDate last day
- * @returns {{ok:boolean, weeks:Array<{weekStart:string, ok:boolean, empty?:boolean, code?:string, msg?:string}>}}
+ * @returns {{ok:boolean, weeks:Array<{weekStart:string, ok:boolean, empty?:boolean, skipped?:boolean, stale?:boolean, code?:string, msg?:string}>}}
  */
 function ApiWeekPlan_ensure_(ss, fromDate, endDate) {
   var firstWeek = Rules.weekOf(fromDate);
   var weeks = ApiWeekPlan_weeks_(fromDate, endDate).map(function (weekStart) {
     var refDate = weekStart === firstWeek ? String(fromDate) : weekStart;
-    var res = { weekStart: weekStart, ok: false };
+    var res = /** @type {any} */ ({ weekStart: weekStart, ok: false });
     for (var attempt = 0; attempt < API_WEEKPLAN_ENSURE_ATTEMPTS; attempt++) {
       try {
         var b = ApiPlan_buildInput_(ss, { date: refDate, accepted: [], weekView: true }); // weekView: a "kein Training" reference day must not short-circuit the week
         var fw = b && b.input && b.input.frozenWeek;
         if (!b.weekPlan || !b.weekPlan.length) { res = { weekStart: weekStart, ok: true, empty: true }; break; } // no training day in the outlook: nothing to plan
+        if (!fw && b.historical === true) { res = { weekStart: weekStart, ok: true, skipped: true }; break; } // F2: a finished week without a usable stored plan is never planned or written: nothing to ensure
         if (!fw || fw.ok !== true || !Array.isArray(fw.days)) { res = { weekStart: weekStart, ok: false, code: 'no_plan', msg: 'Wochenplan ' + weekStart + ' konnte nicht erstellt werden.' }; break; }
+        var staleStored = (fw.warnings || []).some(function (w) { return w && w.code === 'week_freeze_stale'; }); // F5: busy lock, the stored week is served instead
+        if (staleStored) {
+          res = { weekStart: weekStart, ok: true, stale: true, code: 'stale', msg: 'Wochenplan ' + weekStart + ': gespeicherter Plan verwendet (Sperre belegt).' };
+          if (typeof Utilities !== 'undefined' && Utilities.sleep) Utilities.sleep(200);
+          continue; // retry; if the lock stays busy the last attempt keeps the stale-but-stored result
+        }
         var unsaved = (fw.warnings || []).some(function (w) { return w && w.code === 'week_freeze_unsaved'; });
         var off = ((b.input && b.input.splitWarnings) || []).some(function (w) { return w && w.code === 'week_freeze_off'; }); // WeekPlan tab missing/unreadable: planned live, nothing persisted
         if (off) { res = { weekStart: weekStart, ok: false, code: 'freeze_off', msg: 'Wochenplan ' + weekStart + ' kann nicht gespeichert werden (Tab WeekPlan fehlt oder ist nicht lesbar).' }; break; }

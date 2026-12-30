@@ -39,7 +39,7 @@ function ApiProp_rowKey_(tab, r) {
   if (tab === 'ExerciseMuscle') return String(r.Exercise_ID) + '|' + String(r.Muscle); // D171: the schema key — without it every row shares the fallback key and an upsert overwrote the previous muscle
   if (tab === 'RuleParams') return String(r.Param_ID) + '|' + String(r.Scope || 'global'); // D184: the schema key of TAB-28
   if (tab === 'LearningExperiments') return String(r.Experiment_ID) + '|' + String(r.Rev);
-  if (tab === 'WeekPlan') { try { return Rules.isoDateCell(r.Week_Start, function (d) { return Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd'); }); } catch (e) { return String(r.Week_Start); } }
+  if (tab === 'WeekPlan') { try { return Rules.isoDateCell(r.Week_Start, function (d) { return Utilities.formatDate(d, Api_ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd'); }); } catch (e) { return String(r.Week_Start); } }
   return String(r.Rule_ID !== undefined ? r.Rule_ID : r.Change_ID);
 }
 

@@ -451,7 +451,7 @@ function ApiJobs_processNext_() {
 }
 
 /** Today as yyyy-mm-dd in the spreadsheet's time zone. */
-function ApiJobs_todayIso_() { return Utilities.formatDate(new Date(), Api_ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd'); }
+function ApiJobs_todayIso_() { return Api_todayIso_(Api_ss_()); }
 
 /**
  * FL-08, server side: called by api_batchWrite AFTER it released the script lock (ApiJobs_enqueueMany_ takes it again). One daily_plan job per finished session,
@@ -714,7 +714,7 @@ var API_JOBS_WEEKPLAN_HOUR = 4; // Friday 04:00-05:00 script time, before the fi
 /** Time-trigger handler: ONE horizon_update job per Fri-Thu week (JobsCore.weekPlanJob; the opId carries the week start, a second firing is a no-op), then one worker tick. Never throws into the trigger log without a trace. */
 function weekPlanTick_() {
   try {
-    var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    var today = ApiJobs_todayIso_();
     var job = JobsCore.weekPlanJob(today);
     var weeks = ApiWeekPlan_ensure_(Api_ss_(), today, ApiWeekPlan_addDays_(today, 14)); // B4: plan the weeks of the horizon first; a failure is logged and the job still runs, so the Jobs tab shows the real error
     if (!weeks.ok) Api_log_('WARN', 'weekplan_tick', 'weeks not planned: ' + weeks.weeks.filter(function (w) { return !w.ok; }).map(function (w) { return w.weekStart + ' ' + w.code; }).join(', '), { opId: job.opId });
@@ -753,7 +753,7 @@ function jobsStatusLog() {
 
 /** Enqueues ONE daily_plan job for today (unique Op_ID per run, so every run is a new job and a new proposal), runs one tick (a real planner call, a few cents) and logs the result. */
 function jobsDailyPlanLog() {
-  var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  var today = ApiJobs_todayIso_();
   var enq = ApiJobs_enqueue_('daily_plan', { date: today }, 'jobs-log-daily-' + Date.now(), false, undefined, API_JOBS_BACKGROUND_LOCK_WAIT_MS);
   console.log('enqueue: ' + JSON.stringify(enq));
   if (!enq.ok) return;

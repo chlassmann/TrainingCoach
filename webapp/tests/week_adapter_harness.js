@@ -47,7 +47,7 @@ function sheet(tab) {
 }
 
 /**
- * @param {{today?:string}} [opts] script-today (UTC date, noon) of the fake clock
+ * @param {{today?:string, sheetTz?:string, scriptTz?:string}} [opts] script-today (UTC date, noon) of the fake clock; time zones of the sheet and of the script (default UTC)
  * @returns {any}
  */
 function createHarness(opts) {
@@ -57,7 +57,10 @@ function createHarness(opts) {
     'Gyms', 'EquipmentCatalog', 'Preferences', 'Readiness', 'WeekPlan'].forEach((name) => { sheets[name] = sheet(name); });
   /** @param {string} tab @param {Record<string, any>} row */
   function add(tab, row) { sheets[tab].data.push(header(tab).map((key) => row[key] ?? '')); }
-  const ss = { getSheetByName: (/** @type {string} */ name) => sheets[name] || null, getSpreadsheetTimeZone: () => 'UTC' };
+  const sheetTz = (opts && opts.sheetTz) || 'UTC', scriptTz = (opts && opts.scriptTz) || 'UTC';
+  /** @param {Date} d @param {string} tz @returns {string} yyyy-mm-dd of the instant in that zone */
+  const dayIn = (d, tz) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  const ss = { getSheetByName: (/** @type {string} */ name) => sheets[name] || null, getSpreadsheetTimeZone: () => sheetTz };
   class FakeDate extends Date {
     /** @param {any[]} a */
     constructor(...a) { if (a.length === 0) super(clock.now); else super(.../** @type {[any]} */ (a)); }
@@ -69,12 +72,12 @@ function createHarness(opts) {
     Rules: { tableObjects: volumeAdapter.tableObjects, isoDateCell: volumeAdapter.isoDateCell, buildVolumeInput: volumeAdapter.buildVolumeInput,
       weekOf: volumeWeek.weekOf, volumeWeek: volumeWeek.volumeWeek, estimateMinutes, validatePlan },
     SpreadsheetApp: { openById: () => ss, getActive: () => ss },
-    Session: { getActiveUser: () => ({ getEmail: () => 'owner@example.test' }), getScriptTimeZone: () => 'UTC' },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
+    Session: { getActiveUser: () => ({ getEmail: () => 'owner@example.test' }), getScriptTimeZone: () => scriptTz },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'OWNER_EMAIL' ? 'owner@example.test' : null) }) },
     CacheService: { getScriptCache: () => ({ get: () => null, put: () => {} }) },
-    Utilities: { formatDate: (/** @type {Date} */ d) => d.toISOString().slice(0, 10) }
+    Utilities: { formatDate: (/** @type {Date} */ d, /** @type {string} */ tz) => dayIn(d, tz || 'UTC') }
   });
-  for (const name of ['Api.gs', 'Api_config.gs', 'Api_plan.gs']) {
+  for (const name of ['Api.gs', 'Api_config.gs', 'Api_plan.gs', 'Api_weekplan.gs']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', name), 'utf8'), sandbox, { filename: name });
   }
   Object.assign(sandbox, {
@@ -95,6 +98,8 @@ function createHarness(opts) {
     sheets, add, ev, sandbox,
     /** @param {string} date yyyy-mm-dd, noon UTC */
     setToday(date) { clock.now = Date.parse(date + 'T12:00:00Z'); },
+    /** @param {string} iso full UTC instant */
+    setNow(iso) { clock.now = Date.parse(iso); },
     seedCatalogue(/** @type {number} */ n) {
       add('Config', { Key: 'plan.lower_muscles', Value: '["Quads"]' });
       add('RuleParams', { Param_ID: 'time.cap.weekday', Value: 60, Status: 'active' });

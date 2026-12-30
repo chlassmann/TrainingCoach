@@ -306,6 +306,12 @@ var PlanCore = (function () {
     var done = performed(weekRows, input.aliasMap || {}, cat).done;
     /** @type {Record<string,string[]>} */ var performedByDate = {};
     Object.keys(done).forEach(function (id) { done[id].forEach(function (d) { (performedByDate[d] = performedByDate[d] || []).push(id); }); });
+    /** @type {Record<string,boolean>} */ var loggedOn = {}; // dates with counted sets, resolved or not (F5: a day with unresolved ids was still trained)
+    var goneIds = new Set(weekRows.map(function (/** @type {any} */ r) { return String(r.Supersedes_ID || ''); }).filter(Boolean));
+    weekRows.forEach(function (/** @type {any} */ r) {
+      if (/^(skipped|deleted)$/i.test(String(r.Status || '')) || String(r.Role || '') === 'warmup' || (r.Set_ID && goneIds.has(String(r.Set_ID)))) return;
+      loggedOn[isoDay(r.Date)] = true;
+    });
     /** @type {any[]} */ var past = [];
     /** @type {Record<string,boolean>} */ var seen = {};
     outlook.forEach(function (/** @type {any} */ r) {
@@ -313,6 +319,7 @@ var PlanCore = (function () {
       if (d >= from || seen[d]) return;
       seen[d] = true;
       var old = prev.filter(function (/** @type {any} */ x) { return isoDay(x.date) === d; })[0] || null, did = performedByDate[d] || [];
+      if (!did.length && loggedOn[d]) { past.push({ date: d, gymId: String(old && old.gymId || r.gymId || ''), minutes: Number(old && old.minutes || r.minutes) || 0, estMin: Number(old && old.estMin) || 0, exercises: [], targets: old && old.targets ? Object.assign({}, old.targets) : {}, unresolved: true }); return; } // trained, but no logged exercise resolves to the catalogue: not missed
       if (!did.length) { past.push({ date: d, gymId: String(r.gymId || ''), minutes: Number(r.minutes) || 0, estMin: 0, exercises: [], targets: {}, missed: true }); return; }
       past.push({ date: d, gymId: String(old && old.gymId || r.gymId || ''), minutes: Number(old && old.minutes || r.minutes) || 0, estMin: Number(old && old.estMin) || 0,
         exercises: old ? old.exercises.filter(function (/** @type {any} */ e) { return did.indexOf(String(e.exerciseId)) >= 0; }) : [], targets: old && old.targets ? Object.assign({}, old.targets) : {} });
@@ -333,8 +340,11 @@ var PlanCore = (function () {
         if (Number(o.minutes) > 0 && Number(base.minutes) > 0 && Number(o.minutes) !== Number(base.minutes)) kinds.push('Zeitbudget');
       }
       var copy = Object.assign({}, d);
-      if (kinds.length) { copy.conflict = kinds; conflicts.push({ code: 'fixed_day_conflict', msg: '�bernommener Plan am ' + date + ' passt nicht mehr zum Ausblick (' + kinds.join(', ') + ' ge�ndert); der Tag bleibt unver�ndert, bitte pr�fen.' }); }
-      else delete copy.conflict;
+      // F5: a fixed exercise already performed on another day of this week breaks the once-per-week rule (the accept check cannot see later logs)
+      var performedIds = d.exercises.map(function (/** @type {any} */ e) { return String(e.exerciseId); }).filter(function (/** @type {string} */ id) { return (done[id] || []).some(function (/** @type {string} */ x) { return x !== date; }); });
+      if (kinds.length) conflicts.push({ code: 'fixed_day_conflict', msg: 'Übernommener Plan am ' + date + ' passt nicht mehr zum Ausblick (' + kinds.join(', ') + ' geändert); der Tag bleibt unverändert, bitte prüfen.' });
+      if (performedIds.length) { kinds.push('Übung'); conflicts.push({ code: 'fixed_day_performed', msg: 'Übernommener Plan am ' + date + ' enthält bereits absolvierte Übungen (' + performedIds.join(', ') + '); der Tag bleibt unverändert, bitte prüfen.' }); }
+      if (kinds.length) copy.conflict = kinds; else delete copy.conflict;
       fixed.push(copy);
       d.exercises.forEach(function (/** @type {any} */ e) { reservedIds.push(String(e.exerciseId)); });
       // today's fixed day: sets already logged today are counted by planWeek from the log, so its planned targets would count twice
@@ -1210,7 +1220,18 @@ var PlanCore = (function () {
     return { topIds: topIds, ok: vp.ok, source: source, plan: plan, proposals: proposals, estMin: r2(estMin), baselineEstMin: r2(baselineEstMin), weekAfter: weekAfter, validation: vp, warnings: warnings };
   }
 
-  return { planDay: planDay, planWeek: planWeek, replanFrom: replanFrom, freezeDecision: freezeDecision, weekDeviation: weekDeviation, rpeVolMod: rpeVolMod, weekInputHash: weekInputHash, UNIT_ENUM: UNIT_ENUM, availability: availability, catalogue: catalogue, parseRir: parseRir, coarsePattern: coarsePattern };
+  /**
+   * F3: dates (of the week of `input.date`) on which each catalogue exercise was performed, from `input.weekRows`. Same facts replanFrom uses.
+   * @param {any} input planner input (date, weekRows, aliasMap, prefs, exercises ...) @returns {Record<string,string[]>} exerciseId -> ISO dates
+   */
+  function performedDates(input) {
+    var rules = rulesOf(input), weekStart = rules.weekOf(isoDay(input.date));
+    var prefs = (input.prefs || []).map(normPref).filter(function (/** @type {any} */ p) { return p.Active; });
+    var rows = (input.weekRows || []).filter(function (/** @type {any} */ r) { return rules.weekOf(isoDay(r.Date)) === weekStart; });
+    return performed(rows, input.aliasMap || {}, catalogue(input, prefs)).done;
+  }
+
+  return { planDay: planDay, planWeek: planWeek, replanFrom: replanFrom, performedDates: performedDates, freezeDecision: freezeDecision, weekDeviation: weekDeviation, rpeVolMod: rpeVolMod, weekInputHash: weekInputHash, UNIT_ENUM: UNIT_ENUM, availability: availability, catalogue: catalogue, parseRir: parseRir, coarsePattern: coarsePattern };
 })();
 
 if (typeof module !== 'undefined') module.exports = PlanCore;
