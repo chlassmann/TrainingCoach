@@ -118,7 +118,10 @@ function ApiLearning_appendSuccessor_(ss, tables, row, before, nowIso, reason) {
 /** PURE read+compute, no sheet writes and no lock (P2-1): call OUTSIDE the script lock. The pending successor rows are returned
  *  in pendingWrites and flushed separately by ApiLearning_flushPending_ (lock + fresh existence check). */
 function ApiLearning_readContext_(ss, nowIso) {
-  var tables = ApiLearning_readTables_(ss), revisions = ApiLearning_revisions_(tables), mode = ApiLearning_mode_(ss), safetyActive = ApiLearning_safetyActive_(tables), params = ApiLearning_params_(tables);
+  var tables = ApiLearning_readTables_(ss), revisions = ApiLearning_revisions_(tables), rebaselines = [], mode = ApiLearning_mode_(ss), safetyActive = ApiLearning_safetyActive_(tables), params = ApiLearning_params_(tables);
+  // F10: legacy bare-hex planRevision -> one successor row with the current 'pr2:' value (written by flushPending_); the derived rows see it immediately
+  rebaselines = LearningEvalCore.rebaselineSuccessors(tables.LearningExperiments || [], { planRevision: revisions.planRevision });
+  if (rebaselines.length) tables.LearningExperiments = (tables.LearningExperiments || []).concat(rebaselines);
   var rows = (tables.LearningExperiments || []).map(function (row) { return Object.assign({}, row, { __currentBaselineRevision: LearningCore.currentBaselineRevision(row, tables) }); });
   var outcomeSuccessors = mode === 'off' || !safetyActive ? [] : LearningCore.outcomes({ mode: mode, tables: tables, params: params, revisions: revisions, nowIso: nowIso });
   var derived = rows.concat(outcomeSuccessors).map(function (row) { return Object.assign({}, row, { __currentBaselineRevision: LearningCore.currentBaselineRevision(row, tables) }); });
@@ -128,8 +131,8 @@ function ApiLearning_readContext_(ss, nowIso) {
   var key = LearningCore.revisionOfRows([{ mode: mode, revisions: revisions, safetyActive: safetyActive, overrides: gate.overrides.map(function (override) { return { id: override.row.Experiment_ID, rev: override.row.Rev, change: override.change }; }) }]);
   var changeLogRetry = LearningEvalCore.latestExperiments(tables.LearningExperiments || []).filter(function (row) { return Number(row.Rev || 0) > 1; });
   var context = { mode: mode, tables: tables, params: params, revisions: revisions, rows: gated, overrides: gate.overrides, rejected: gate.rejected,
-    safetyActive: safetyActive, availableExerciseIds: ApiLearning_available_(tables), outcomeSuccessors: outcomeSuccessors, invalidations: invalidations, key: key, nowIso: nowIso,
-    pendingWrites: outcomeSuccessors.length + invalidations.length + changeLogRetry.length };
+    safetyActive: safetyActive, availableExerciseIds: ApiLearning_available_(tables), rebaselines: rebaselines, outcomeSuccessors: outcomeSuccessors, invalidations: invalidations, key: key, nowIso: nowIso,
+    pendingWrites: outcomeSuccessors.length + invalidations.length + rebaselines.length + changeLogRetry.length };
   return context;
 }
 
@@ -146,10 +149,10 @@ function ApiLearning_flushPending_(ss, context) {
     context.tables.LearningExperiments = readTail('LearningExperiments', API_LEARNING_EXPERIMENT_WINDOW_ROWS);
     context.tables.ChangeLog = readTail('ChangeLog', API_LEARNING_CHANGELOG_WINDOW_ROWS);
     var wrote = false;
-    context.outcomeSuccessors.concat(context.invalidations).forEach(function (successor) {
+    (context.rebaselines || []).concat(context.outcomeSuccessors, context.invalidations).forEach(function (successor) {
       try {
         var before = context.rows.filter(function (row) { return String(row.Experiment_ID) === String(successor.Experiment_ID) && Number(row.Rev) === Number(successor.Rev) - 1; })[0];
-        var appended = ApiLearning_appendSuccessor_(ss, context.tables, successor, before, context.nowIso, successor.Invalidation_Reason || 'Prospective outcome');
+        var appended = ApiLearning_appendSuccessor_(ss, context.tables, successor, before, context.nowIso, successor.Invalidation_Reason || ((context.rebaselines || []).indexOf(successor) >= 0 ? 'Plan-Revision neu verankert' : 'Prospective outcome'));
         if (appended.experiment || appended.change) wrote = true;
       } catch (e) { Api_log_('WARN', 'learning_status', 'Status write failed; derived gate remains authoritative', { experimentId: String(successor.Experiment_ID), error: String(e).slice(0, 120) }); }
     });

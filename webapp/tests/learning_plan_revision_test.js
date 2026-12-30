@@ -33,10 +33,20 @@ const ctx = { nowIso: '2026-12-30T00:00:00Z', evidenceRevision: 'e', baselineRev
 const reasons = (/** @type {string} */ planRev) => E.gateExperiments([row(planRev)], ctx).rejected.map((/** @type {any} */ r) => r.reason);
 assert.ok(reasons(base).indexOf('stale_revision') < 0, 'current fingerprint is not stale');
 assert.deepStrictEqual(reasons('pr2:other'), ['stale_revision'], 'changed rules are stale');
-assert.ok(reasons('1a2b3c4d').indexOf('stale_revision') < 0, 'legacy fingerprint is re-baselined');
-assert.strictEqual(E.invalidationSuccessors([row('1a2b3c4d')], ctx).length, 0, 'legacy fingerprint is not invalidated');
+// F10: a legacy fingerprint is re-baselined ONCE (successor row with the current pr2: value); afterwards matching is strict again
+const rb = E.rebaselineSuccessors([row('1a2b3c4d')], ctx);
+assert.strictEqual(rb.length, 1, 'one successor for the legacy row');
+assert.strictEqual(rb[0].Plan_Revision, base, 'successor carries the current pr2 fingerprint');
+assert.strictEqual(rb[0].Rev, 2, 'successor is the next revision');
+assert.strictEqual(rb[0].Status, 'active', 'status unchanged');
+assert.strictEqual(JSON.parse(rb[0].Change_Json).minutes, 3, 'change payload kept');
+assert.deepStrictEqual(E.rebaselineSuccessors([row('1a2b3c4d')].concat(rb), ctx), [], 'idempotent once the successor exists');
+assert.deepStrictEqual(E.rebaselineSuccessors([row(base), row('pr2:other')], ctx), [], 'pr2 rows (current or changed) are never re-baselined');
+assert.deepStrictEqual(reasons('1a2b3c4d'), ['stale_revision'], 'a legacy fingerprint that was not re-baselined no longer passes the gate silently');
+assert.ok(E.gateExperiments([row('1a2b3c4d')].concat(rb), ctx).rejected.every((/** @type {any} */ r) => r.reason !== 'stale_revision'), 'after re-baselining the plan fingerprint is not stale');
+assert.strictEqual(E.invalidationSuccessors([row('1a2b3c4d')].concat(rb), ctx).length, 0, 'and not invalidated');
 assert.strictEqual(E.invalidationSuccessors([row('pr2:other')], ctx).length, 1, 'changed rules invalidate');
 assert.ok(!E.planRevisionMatches('', base) && !E.planRevisionMatches(null, base) && !E.planRevisionMatches('PR2:x', base), 'empty/garbage is stale, not legacy');
-assert.ok(E.planRevisionMatches(base, base) && E.planRevisionMatches('1a2b3c', base) && !E.planRevisionMatches('pr2:z', base));
+assert.ok(E.planRevisionMatches(base, base) && !E.planRevisionMatches('1a2b3c', base) && !E.planRevisionMatches('pr2:z', base), 'legacy hex is not a free pass any more');
 
 console.log('learning_plan_revision_test OK');

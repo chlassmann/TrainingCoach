@@ -256,13 +256,34 @@ var LearningEvalCore = (function () {
   }
 
   /**
-   * B6 contract: a stored plan fingerprint matches when equal to the current one, or when it is LEGACY (bare lowercase-hex hash, no 'pr2:' version prefix; computed over
-   * mutable week plans, so it cannot be compared). Legacy experiments are re-baselined: accepted until their own Evaluate_Until expiry.
+   * B6/F10 contract: a stored plan fingerprint matches only when equal to the current one. A LEGACY fingerprint (bare lowercase-hex hash, no 'pr2:' prefix;
+   * computed over mutable week plans, so it cannot be compared) is not a permanent free pass: rebaselineSuccessors() replaces it ONCE with the current value.
    * @param {any} stored @param {any} current @returns {boolean}
    */
   function planRevisionMatches(stored, current) {
-    var s = String(stored == null ? '' : stored);
-    return s === String(current) || /^[0-9a-f]+$/.test(s);
+    return String(stored == null ? '' : stored) === String(current);
+  }
+
+  /** @param {any} value @returns {boolean} */
+  function isLegacyPlanRevision(value) { return /^[0-9a-f]+$/.test(String(value == null ? '' : value)); }
+
+  /**
+   * F10: successor rows (Rev+1, same status) that re-baseline experiments still carrying a legacy bare-hex planRevision to the current 'pr2:' value on first sight.
+   * Idempotent: once the successor exists, the latest row is no longer legacy.
+   * @param {any[]} rows @param {{planRevision:string}} context @returns {any[]}
+   */
+  function rebaselineSuccessors(rows, context) {
+    /** @type {any[]} */
+    var out = [];
+    latestExperiments(rows).forEach(function (row) {
+      if (['active', 'evaluating', 'kept'].indexOf(String(row.Status || '')) < 0) return;
+      if (!isLegacyPlanRevision(row.Plan_Revision)) return;
+      var change = changeOf(row), next = Object.assign({}, row, { Plan_Revision: context.planRevision, Rev: (Number(row.Rev) || 0) + 1 });
+      if (change && isLegacyPlanRevision(change.planRevision)) { change = Object.assign({}, change, { planRevision: context.planRevision }); next.Change_Json = JSON.stringify(change); }
+      delete next.__change;
+      out.push(next);
+    });
+    return out;
   }
 
   /**
@@ -383,6 +404,7 @@ var LearningEvalCore = (function () {
     BLOCK_WEEKS: BLOCK_WEEKS,
     PRIORITY: PRIORITY,
     planRevisionMatches: planRevisionMatches,
+    rebaselineSuccessors: rebaselineSuccessors,
     mean: mean,
     median: median,
     nearestRank: nearestRank,
