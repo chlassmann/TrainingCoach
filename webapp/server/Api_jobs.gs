@@ -302,6 +302,7 @@ function ApiJobs_outlookRows_(ss) {
 
 /** AgentsCore input for daily_plan / horizon_update (the job type decides the scope). */
 function ApiJobs_loadInput_(ss, p, type) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) ApiWeekPlan_ensureOrThrow_(ss, p.date, type === 'horizon_update' ? ApiWeekPlan_addDays_(p.date, 14) : p.date); // B4: every needed week exists before the stored plan is read
   var r = ApiJobs_loadRaw_(ss, p, type === 'horizon_update');
   if (type === 'horizon_update') {
     var days = ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 14, ApiJobs_outlookRows_(ss));
@@ -328,6 +329,7 @@ function ApiJobs_loadInput_(ss, p, type) {
  * Deload uses the next explicit outlook days and their persisted concrete WeekPlan exercises.
  */
 function ApiJobs_loadDeloadInput_(ss, p) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) ApiWeekPlan_ensureOrThrow_(ss, p.date, ApiWeekPlan_addDays_(p.date, 7)); // B4: the next 5 split days may reach into the following week
   var r = ApiJobs_loadRaw_(ss, p, true);
   var days = ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 7, ApiJobs_outlookRows_(ss)).slice(0, 5);
   var inp = AgentsCore.assembleHorizonInput(Object.assign({}, r.raw, { days: days }));
@@ -635,6 +637,10 @@ function api_enqueueJob(type, params, opId) {
     if (after && !ReviewCore.fl08Key(after)) return { err: { code: 'VALIDATION', msg: 'Einheiten-ID ungültig.' } };
     var key = after ? ReviewCore.fl08Key(after) : String(opId || ''); // FL-08: one follow-up plan per finished session, however often the client retries
     if (!/^[A-Za-z0-9_.:-]{8,60}$/.test(key)) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } }; // 60 + JOB_/OP_-Präfix = max 64 Zeichen in Job_ID/Op_ID
+    if (chk.type === 'horizon_update' && /^\d{4}-\d{2}-\d{2}$/.test(String(chk.params && chk.params.date))) { // B4 manual re-plan: create the needed weeks first, report the real outcome
+      var weeks = ApiWeekPlan_ensure_(Api_ss_(), chk.params.date, ApiWeekPlan_addDays_(chk.params.date, chk.params.deload === true ? 7 : 14));
+      if (!weeks.ok) return { err: { code: 'PLAN_FAILED', msg: weeks.weeks.filter(function (w) { return !w.ok; }).map(function (w) { return w.msg; }).join(' ') }, retryable: true };
+    }
     var retryFailed = !!after || chk.params.deload === true; // deload: the user taps again after a failure (done/queued of the same day stay idempotent)
     var res = ApiJobs_enqueue_(chk.type, chk.params, key, retryFailed);
     if (!res.ok && res.code === 'VALIDATION') Api_log_('WARN', 'enqueueJob', 'rejected enqueue: ' + String(chk.type), { type: String(chk.type), opId: key, reason: String(res.msg || '').slice(0, 200) });
@@ -710,6 +716,8 @@ function weekPlanTick_() {
   try {
     var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
     var job = JobsCore.weekPlanJob(today);
+    var weeks = ApiWeekPlan_ensure_(Api_ss_(), today, ApiWeekPlan_addDays_(today, 14)); // B4: plan the weeks of the horizon first; a failure is logged and the job still runs, so the Jobs tab shows the real error
+    if (!weeks.ok) Api_log_('WARN', 'weekplan_tick', 'weeks not planned: ' + weeks.weeks.filter(function (w) { return !w.ok; }).map(function (w) { return w.weekStart + ' ' + w.code; }).join(', '), { opId: job.opId });
     var enq = ApiJobs_enqueue_(job.type, job.params, job.opId, true /* retryFailed: a failed week-start job must not block this week for good; done/queued stay idempotent */, undefined, API_JOBS_BACKGROUND_LOCK_WAIT_MS);
     if (!enq.ok) { Api_log_('WARN', 'weekplan_tick', 'enqueue failed: ' + String(enq.code || enq.msg || '').slice(0, 120), { opId: job.opId }); return; }
     ApiJobs_processNext_();
