@@ -469,4 +469,24 @@ function snapshotFixture(h) {
   }
 }
 
+// F10 (review 2, finding 3): the legacy planRevision re-baseline is gated like outcomes/invalidations (mode off / safety active write nothing)
+{
+  /** @param {string} mode @param {boolean} [pain] @returns {any} */
+  const read = (mode, pain) => {
+    const h = harness(mode);
+    if (pain) h.seed('Cycle', [{ Key: 'Gate_State', Value: JSON.stringify({ mode: 'pain_mode', since: '2026-03-06' }) }]);
+    h.seed('LearningExperiments', [experiment(h, null, { Plan_Revision: '1a2b3c4d' })]);
+    const context = h.call('ApiLearning_readContext_(ss, "' + NOW + '")');
+    return { context, h };
+  };
+  assert.strictEqual(read('active').context.rebaselines.length, 1, 'active: legacy fingerprint is re-baselined once');
+  assert.strictEqual(read('off').context.rebaselines.length, 0, 'mode off: no re-baseline');
+  assert.strictEqual(read('off').context.pendingWrites, 0, 'mode off: nothing to write');
+  assert.strictEqual(read('active', true).context.rebaselines.length, 0, 'safety gate active: no re-baseline');
+  const off = read('off');
+  off.h.call('ApiLearning_context_(ss, "' + NOW + '")');
+  assert.strictEqual(off.h.rows('LearningExperiments').length, 1, 'mode off: a status read appends no LearningExperiments row');
+  assert.strictEqual(off.h.rows('ChangeLog').length, 0, 'mode off: a status read appends no ChangeLog row');
+}
+
 console.log('learning_adapter_test: ok');

@@ -119,8 +119,9 @@ function ApiLearning_appendSuccessor_(ss, tables, row, before, nowIso, reason) {
  *  in pendingWrites and flushed separately by ApiLearning_flushPending_ (lock + fresh existence check). */
 function ApiLearning_readContext_(ss, nowIso) {
   var tables = ApiLearning_readTables_(ss), revisions = ApiLearning_revisions_(tables), rebaselines = [], mode = ApiLearning_mode_(ss), safetyActive = ApiLearning_safetyActive_(tables), params = ApiLearning_params_(tables);
-  // F10: legacy bare-hex planRevision -> one successor row with the current 'pr2:' value (written by flushPending_); the derived rows see it immediately
-  rebaselines = LearningEvalCore.rebaselineSuccessors(tables.LearningExperiments || [], { planRevision: revisions.planRevision });
+  // F10: legacy bare-hex planRevision -> one successor row with the current 'pr2:' value (written by flushPending_); the derived rows see it immediately.
+  // Gated like outcomes/invalidations: with learning off or the safety gate active a status read writes nothing.
+  if (mode !== 'off' && safetyActive) rebaselines = LearningEvalCore.rebaselineSuccessors(tables.LearningExperiments || [], { planRevision: revisions.planRevision });
   if (rebaselines.length) tables.LearningExperiments = (tables.LearningExperiments || []).concat(rebaselines);
   var rows = (tables.LearningExperiments || []).map(function (row) { return Object.assign({}, row, { __currentBaselineRevision: LearningCore.currentBaselineRevision(row, tables) }); });
   var outcomeSuccessors = mode === 'off' || !safetyActive ? [] : LearningCore.outcomes({ mode: mode, tables: tables, params: params, revisions: revisions, nowIso: nowIso });
