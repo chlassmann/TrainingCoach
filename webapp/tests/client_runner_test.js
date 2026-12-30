@@ -80,7 +80,7 @@ test('session start snapshot survives offline queue and includes superset parts'
   assert.strictEqual(snapshot.exercises[0].sets, 3);
 });
 
-test('B7: a performed repeat in the week is never blocked: addExercise saves it (exercise_add enqueued) and flags weekRepeat; a swap into a known conflict is still refused', () => {
+test('B7: a performed repeat in the week is never blocked: addExercise saves it (exercise_add enqueued) and flags weekRepeat; a swap into a known conflict is saved with weekRepeat too', () => {
   const m = fresh({ exerciseAlias: { rudern: 'ROW' }, weekExerciseDates: { ROW: ['2026-11-06'], NEXT: ['2026-11-13'] }, weekPlan: { days: [{ date: '2026-11-12', exercises: [{ exerciseId: 'FUTURE' }] }] } });
   const before = m.ops.length;
   const rep = L.addExercise(m.st, { name: 'Rudern' }, m.deps);
@@ -88,7 +88,10 @@ test('B7: a performed repeat in the week is never blocked: addExercise saves it 
   assert.strictEqual(/** @type {any} */ (rep).weekRepeat, true);
   assert.strictEqual(m.ops.length, before + 1);
   assert.strictEqual(m.ops[m.ops.length - 1].type, 'exercise_add');
-  assert.strictEqual(L.swapExercise(m.st, 0, 0, { name: 'Future', exerciseId: 'FUTURE' }, m.deps), false);
+  assert.strictEqual(L.swapExercise(m.st, 0, 0, { name: 'Future', exerciseId: 'FUTURE' }, m.deps), true, 'swap into a known week conflict is saved, not refused');
+  assert.strictEqual(/** @type {any} */ (m.st.exercises[0]).weekRepeat, true, 'swap flags weekRepeat');
+  assert.strictEqual(L.swapExercise(m.st, 0, 0, { name: 'Fresh', exerciseId: 'FRESH' }, m.deps), true);
+  assert.ok(!(/** @type {any} */ (m.st.exercises[0]).weekRepeat), 'swap to a free exercise clears the flag');
   const next = L.addExercise(m.st, { name: 'Next', exerciseId: 'NEXT' }, m.deps);
   assert.ok(next && !(/** @type {any} */ (next).weekRepeat));
 });

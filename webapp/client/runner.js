@@ -1183,7 +1183,8 @@ var TcRunner = (function () {
     var ex = st.exercises[exIdx]; var part = ex && ex.parts[partIdx];
     var name = String((pick && pick.name) || '').trim().slice(0, 200);
     var id = pick && pick.exerciseId ? String(pick.exerciseId) : '';
-    if (!ex || !part || !name || !unstarted(ex) || (id && id === part.exerciseId) || weekConflict(id, st.date, deps.boot)) return false;
+    if (!ex || !part || !name || !unstarted(ex) || (id && id === part.exerciseId)) return false;
+    ex.weekRepeat = weekConflict(id, st.date, deps.boot); // B7: a swap into a known same-week conflict is saved (the server warns), never refused
     part.substitutionOf = part.substitutionOf || part.exerciseId || part.name;
     part.substitutionReason = pick && pick.substitutionReason ? pick.substitutionReason : 'other';
     part.exerciseId = id; part.name = name; part.gymBound = !!(pick && /** @type {any} */ (pick).gymBound);
