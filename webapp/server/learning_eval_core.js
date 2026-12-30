@@ -256,6 +256,16 @@ var LearningEvalCore = (function () {
   }
 
   /**
+   * B6 contract: a stored plan fingerprint matches when equal to the current one, or when it is LEGACY (bare lowercase-hex hash, no 'pr2:' version prefix; computed over
+   * mutable week plans, so it cannot be compared). Legacy experiments are re-baselined: accepted until their own Evaluate_Until expiry.
+   * @param {any} stored @param {any} current @returns {boolean}
+   */
+  function planRevisionMatches(stored, current) {
+    var s = String(stored == null ? '' : stored);
+    return s === String(current) || /^[0-9a-f]+$/.test(s);
+  }
+
+  /**
    * @param {any[]} rows
    * @param {{nowIso:string,evidenceRevision:string,baselineRevision:string,planRevision:string,globalActive?:boolean}} context
    * @returns {{overrides:any[],rejected:any[]}}
@@ -275,7 +285,7 @@ var LearningEvalCore = (function () {
       var reason = '';
       if (!isFinite(until) || now >= until) reason = 'expired';
       else if (isFinite(after) && now < after) reason = 'not_yet';
-      else if (String(row.Evidence_Revision) !== String(context.evidenceRevision) || String(row.Baseline_Revision) !== String(row.__currentBaselineRevision || context.baselineRevision) || String(row.Plan_Revision) !== String(context.planRevision)) reason = 'stale_revision';
+      else if (String(row.Evidence_Revision) !== String(context.evidenceRevision) || String(row.Baseline_Revision) !== String(row.__currentBaselineRevision || context.baselineRevision) || !planRevisionMatches(row.Plan_Revision, context.planRevision)) reason = 'stale_revision';
       else if (!validRuleChange(row.Rule_ID, change)) reason = 'rule_change_mismatch';
       else if (!durationArtifactValid(row, change)) reason = 'duration_activation';
       if (reason) { rejected.push({ id: id, reason: reason }); return; }
@@ -300,7 +310,7 @@ var LearningEvalCore = (function () {
       if (['active', 'evaluating', 'kept'].indexOf(String(row.Status || '')) < 0) return;
       var until = Date.parse(String(row.Evaluate_Until));
       var expired = !isFinite(until) || now >= until;
-      var stale = String(row.Evidence_Revision) !== String(context.evidenceRevision) || String(row.Baseline_Revision) !== String(row.__currentBaselineRevision || context.baselineRevision) || String(row.Plan_Revision) !== String(context.planRevision);
+      var stale = String(row.Evidence_Revision) !== String(context.evidenceRevision) || String(row.Baseline_Revision) !== String(row.__currentBaselineRevision || context.baselineRevision) || !planRevisionMatches(row.Plan_Revision, context.planRevision);
       if (!expired && !stale) return;
       var reason = expired ? 'expired' : 'stale_revision';
       out.push(Object.assign({}, row, {
@@ -345,7 +355,7 @@ var LearningEvalCore = (function () {
       var previousDirection = directionOf(latest);
       if (candidate.direction && previousDirection && candidate.direction !== previousDirection && String(latest.Scope_Key) === String(candidate.scopeKey)) return { ok: false, reason: 'oscillation_stop' };
     }
-    if (String(candidate.evidenceRevision) !== String(context.evidenceRevision) || String(candidate.baselineRevision) !== String(context.baselineRevision) || String(candidate.planRevision) !== String(context.planRevision)) return { ok: false, reason: 'stale_revision' };
+    if (String(candidate.evidenceRevision) !== String(context.evidenceRevision) || String(candidate.baselineRevision) !== String(context.baselineRevision) || !planRevisionMatches(candidate.planRevision, context.planRevision)) return { ok: false, reason: 'stale_revision' };
     return { ok: true };
   }
 
@@ -372,6 +382,7 @@ var LearningEvalCore = (function () {
     REPLICATES: REPLICATES,
     BLOCK_WEEKS: BLOCK_WEEKS,
     PRIORITY: PRIORITY,
+    planRevisionMatches: planRevisionMatches,
     mean: mean,
     median: median,
     nearestRank: nearestRank,

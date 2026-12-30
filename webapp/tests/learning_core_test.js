@@ -7,7 +7,7 @@ const { planContent } = require('../rules/planContent.js');
 
 const planRevision = C.revisions({ WeekPlan: [{ Week_Start: '2026-11-06', Plan_Json: 'first' }], PlanSessions: [{ Plan_Item_ID: 'old', Sets: 1 }] }).planRevision;
 assert.strictEqual(C.revisions({ WeekPlan: [{ Week_Start: '2026-11-06', Plan_Json: 'first' }], PlanSessions: [{ Plan_Item_ID: 'old', Sets: 9 }] }).planRevision, planRevision);
-assert.notStrictEqual(C.revisions({ WeekPlan: [{ Week_Start: '2026-11-06', Plan_Json: 'changed' }] }).planRevision, planRevision);
+assert.strictEqual(C.revisions({ WeekPlan: [{ Week_Start: '2026-11-06', Plan_Json: 'changed' }] }).planRevision, planRevision, 'B6: mutable week plans do not enter the fingerprint (see learning_plan_revision_test)');
 
 const NOW = '2026-03-01T12:00:00.000Z';
 const holdoutPattern = [3, 4, 4, 6, 6, 3, 3, 6, 2, 3, 0, 5];

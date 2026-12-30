@@ -1,5 +1,5 @@
 // Continuous-learning sheet adapter. All public-looking helpers are private by trailing underscore; rules live in LearningCore/LearningEvalCore.
-var API_LEARNING_TABS = ['Sessions', 'Sets', 'Readiness', 'Proposals', 'EvidenceLog', 'LearningExperiments', 'SafetyEvents', 'WeekPlan', 'OutlookDays', 'Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment', 'EquipmentCatalog', 'Gyms', 'Cycle'];
+var API_LEARNING_TABS = ['Sessions', 'Sets', 'Readiness', 'Proposals', 'EvidenceLog', 'LearningExperiments', 'SafetyEvents', 'Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment', 'EquipmentCatalog', 'Gyms', 'Cycle'];
 // Bounded reads (P2-1, MIG-03 doctrine): every learning read is a tail window, mirrored from the bootstrap constants where the same tab is read there.
 // ChangeLog is deliberately NOT pre-read here: it grows unboundedly (one row per op) and only the flush needs it, which re-reads it bounded. (Max-load scales are the exception: ApiScale_rows_ reads only the Change_ID column in bulk.)
 var API_LEARNING_SESSIONS_ROWS = typeof API_SESSIONS_WINDOW_ROWS === 'number' ? API_SESSIONS_WINDOW_ROWS : 200;
@@ -8,7 +8,7 @@ var API_LEARNING_READINESS_ROWS = typeof API_READINESS_WINDOW_ROWS === 'number' 
 var API_LEARNING_TAB_LIMITS = {
   Sessions: API_LEARNING_SESSIONS_ROWS, Sets: API_LEARNING_SETS_ROWS, Readiness: API_LEARNING_READINESS_ROWS,
   Proposals: API_LEARNING_PROPOSAL_WINDOW_ROWS, EvidenceLog: 500, LearningExperiments: 300, SafetyEvents: 200,
-  WeekPlan: 400, OutlookDays: 800, Preferences: 50, RuleParams: 500, Principles: 50,
+  Preferences: 50, RuleParams: 500, Principles: 50,
   Exercises: 1000, ExerciseMuscle: 1000, GymEquipment: 500, EquipmentCatalog: 500, Gyms: 50, Cycle: 50
 };
 var API_LEARNING_EXPERIMENT_WINDOW_ROWS = API_LEARNING_TAB_LIMITS.LearningExperiments;
@@ -274,7 +274,7 @@ function ApiLearning_runtime_(ss, input, params, date) {
     if (type === 'duration_calibration' && Number.isFinite(Number(change.minutes)) && Math.abs(Number(change.minutes)) <= 10) valid.push(override);
     if (type === 'substitution_preference') {
       var compatible = LearningCore.compatibility({ tables: context.tables, revisions: context.revisions, availableExerciseIds: context.availableExerciseIds }, String(change.plannedExerciseId), String(change.alternativeExerciseId), String(change.gymId || ''));
-      if (compatible.ok && String(change.planRevision) === String(context.revisions.planRevision)) valid.push(override);
+      if (compatible.ok && LearningEvalCore.planRevisionMatches(change.planRevision, context.revisions.planRevision)) valid.push(override);
     }
   });
   var applied = LearningEvalCore.applyRuntimeOverrides(input, params, valid, date);

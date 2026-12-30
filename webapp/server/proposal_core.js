@@ -106,7 +106,7 @@ var ProposalCore = (function () {
   function learningTables(ctx) {
     return ctx.tables || { Exercises: ctx.exercises || [], ExerciseMuscle: ctx.exerciseMuscle || [], Preferences: ctx.preferences || [],
       RuleParams: ctx.ruleParams || [], Sessions: ctx.sessions || [], Sets: ctx.sets || [], Readiness: ctx.readiness || [], Proposals: ctx.proposals || [], EvidenceLog: ctx.evidenceLog || [],
-      LearningExperiments: ctx.learningExperiments || [], SafetyEvents: ctx.safetyEvents || [], PlanSessions: ctx.planSessions || [], Principles: ctx.principles || [], GymEquipment: ctx.gymEquipment || [] };
+      LearningExperiments: ctx.learningExperiments || [], SafetyEvents: ctx.safetyEvents || [], Principles: ctx.principles || [], GymEquipment: ctx.gymEquipment || [] };
   }
 
   /** @param {any} experiment @param {any} ctx @returns {{ok:boolean,reason?:string,change?:any}} */
@@ -125,7 +125,7 @@ var ProposalCore = (function () {
       if (change.validated !== true || !idPattern.test(String(change.plannedExerciseId || '')) || !idPattern.test(String(change.alternativeExerciseId || '')) || change.plannedExerciseId === change.alternativeExerciseId) return { ok: false, reason: 'substitution_shape' };
       var revisionsNow = ctx.learningRevisions || learningCore().revisions(learningTables(ctx));
       var compatible = learningCore().compatibility({ tables: learningTables(ctx), revisions: revisionsNow, availableExerciseIds: ctx.availableExerciseIds || [] }, String(change.plannedExerciseId), String(change.alternativeExerciseId), String(change.gymId || ''));
-      if (!compatible.ok || String(change.planRevision) !== String(revisionsNow.planRevision) || JSON.stringify(change.directMuscles || []) !== JSON.stringify(compatible.directMuscles || []) || String(change.movementPattern || '') !== String(compatible.movementPattern || '')) return { ok: false, reason: String(compatible.reason || 'substitution_stale') };
+      if (!compatible.ok || !learningEval().planRevisionMatches(change.planRevision, revisionsNow.planRevision) || JSON.stringify(change.directMuscles || []) !== JSON.stringify(compatible.directMuscles || []) || String(change.movementPattern || '') !== String(compatible.movementPattern || '')) return { ok: false, reason: String(compatible.reason || 'substitution_stale') };
       return { ok: true, change: Object.assign({}, change, { validated: true, directMuscles: compatible.directMuscles, movementPattern: compatible.movementPattern, planRevision: revisionsNow.planRevision }) };
     }
     return { ok: false, reason: 'change_allowlist' };
@@ -158,7 +158,7 @@ var ProposalCore = (function () {
     } catch { return err('VALIDATION', 'Learning-Änderung ist nicht kanonisch.'); }
     if (changeDigest !== signalDigest) return err('VALIDATION', 'Learning-Änderung und signierter Kandidateninhalt passen nicht zusammen.');
     var tables = learningTables(ctx), revisionsNow = ctx.learningRevisions || learningCore().revisions(tables);
-    if (String(experiment.evidenceRevision) !== String(revisionsNow.evidenceRevision) || String(experiment.planRevision) !== String(revisionsNow.planRevision)) return err('STALE_REV', 'Evidenz oder Plan wurde geändert; bitte einen neuen Learning-Vorschlag prüfen.');
+    if (String(experiment.evidenceRevision) !== String(revisionsNow.evidenceRevision) || !learningEval().planRevisionMatches(experiment.planRevision, revisionsNow.planRevision)) return err('STALE_REV', 'Evidenz oder Plan wurde geändert; bitte einen neuen Learning-Vorschlag prüfen.');
     var currentBaseline = learningCore().currentBaselineRevision({ Baseline_Json: JSON.stringify(experiment.baseline), Baseline_Revision: experiment.baselineRevision }, tables);
     if (String(experiment.baselineRevision) !== currentBaseline) return err('STALE_REV', 'Die Trainingsdaten der Baseline wurden korrigiert; bitte einen neuen Learning-Vorschlag prüfen.');
     var validated = validateLearningChange(experiment, ctx);
