@@ -1586,6 +1586,11 @@ var TcRunner = (function () {
   function fallbackAssess(diff) { return 'Änderung übernommen: ' + String(diff || '').slice(0, 120); }
   /** @param {string} sheet @param {State} st @param {{now:number, ui:any}} v @param {Deps} _deps @returns {string} */
   function sheetHtml(sheet, st, v, _deps) {
+    if (sheet === 'assess' && v.ui.assessPopup) {
+      return '<div class="sheet"><div class="in" role="dialog" aria-labelledby="tcr-assess-title" aria-describedby="tcr-assess-text">' +
+        '<h2 id="tcr-assess-title">Rückmeldung zur Änderung</h2><div class="note" id="tcr-assess-text">' + esc(v.ui.assessPopup) + '</div>' +
+        '<div class="acts"><button id="tcr-assess-close" data-act="closesheet">Schließen</button></div></div></div>';
+    }
     if (sheet === 'add') {
       var dr = v.ui.draft || { nn: '', ns: '', nt: '' };
       return '<div class="sheet"><div class="in"><div class="row"><h2>+ Übung</h2><span class="sp"></span><button data-act="closesheet">Schließen</button></div>' +
@@ -1819,7 +1824,7 @@ var TcRunner = (function () {
     var g = /** @type {any} */ (globalThis);
     /** @type {State|null} */
     var st = null;
-    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, swapReason?:string, ssFrom:number|null, rpe:number|null, finishContext?:any, fcedit?:boolean, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, nlDraft:string, noteDraft:string, noteMsg:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null, week:{state:string, data:any, err:string, seq:number}, assess:{busy:boolean, text:string, verdict:string}|null, ml?:any}} */
+    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, swapReason?:string, ssFrom:number|null, rpe:number|null, finishContext?:any, fcedit?:boolean, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, nlDraft:string, noteDraft:string, noteMsg:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null, week:{state:string, data:any, err:string, seq:number}, assess:{busy:boolean, text:string, verdict:string}|null, assessPopup?:string, ml?:any}} */
     var ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', noteDraft: '', noteMsg: '', nl: null, week: { state: '', data: null, err: '', seq: 0 }, assess: null };
 
     function boot() {
@@ -2148,7 +2153,18 @@ var TcRunner = (function () {
     }
   /** @type {any} */ var assessTimer = null;
   var assessSeq = 0;
+  /** @type {string[]} */ var assessPending = [];
   var assessBuffer = AssessBuffer ? AssessBuffer.create({ now: function () { return Date.now(); } }) : null;
+  function editingInput() {
+    var doc = root.ownerDocument || g.document, el = doc && doc.activeElement;
+    return !!(el && root.contains(el) && /^(INPUT|TEXTAREA|SELECT)$/.test(String(el.tagName || '')));
+  }
+  /** @param {string} text */
+  function showAssess(text) {
+    ui.assess = { busy: false, text: text, verdict: '' };
+    assessPending.push(text);
+    if (!ui.sheet && !editingInput()) render();
+  }
   /** @param {number} dueAt @param {string} sessionId */
   function scheduleAssess(dueAt, sessionId) {
     if (assessTimer) clearTimeout(assessTimer);
@@ -2168,7 +2184,11 @@ var TcRunner = (function () {
     var sessionId = String(st.sessionId);
     var added = assessBuffer.add(sessionId, diff);
     if (!added.accepted) {
-      if (added.reason === 'budget') { assessSeq++; ui.assess = { busy: false, text: fallbackAssess(diff), verdict: 'info' }; }
+      if (added.reason === 'budget') {
+        assessSeq++;
+        var text = 'Bewertung nicht verfügbar. ' + fallbackAssess(diff);
+        ui.assess = { busy: false, text: text, verdict: 'info' };
+      }
       return;
     }
     scheduleAssess(added.dueAt, sessionId);
@@ -2179,9 +2199,9 @@ var TcRunner = (function () {
     var sessionId = String(st.sessionId), seq = ++assessSeq;
     var opId = 'OP_sas-' + Date.now().toString(36) + '-' + Number(callNumber || 1).toString(36) + Math.floor(Math.random() * 1e6).toString(36);
     ui.assess = { busy: true, text: 'Bewertung läuft …', verdict: '' };
-    render();
+    if (!ui.sheet && !editingInput()) render();
     var active = function () { return seq === assessSeq && !!st && !st.closed && String(st.sessionId) === sessionId && !!ui.assess && ui.assess.busy; };
-    var fallback = function () { if (!active()) return; ui.assess = { busy: false, text: fallbackAssess(diff), verdict: 'info' }; render(); };
+    var fallback = function () { if (!active()) return; showAssess('Bewertung nicht verfügbar. ' + fallbackAssess(diff)); };
     try {
       Promise.resolve(ctx.call('api_enqueueJob', 'session_assess', { sessionId: sessionId, diff: diff }, opId)).then(function (/** @type {any} */ env) {
         if (!active()) return;
@@ -2201,7 +2221,11 @@ var TcRunner = (function () {
                 if (!active()) return;
                 var job = r && r.ok && r.data && r.data.job;
                 if (!job) { poll(); return; }
-                if (job.status === 'done') { var sum = job.proposal && job.proposal.summary ? String(job.proposal.summary) : ''; ui.assess = { busy: false, text: sum || fallbackAssess(diff), verdict: '' }; render(); return; }
+                if (job.status === 'done') {
+                  var sum = job.proposal && job.proposal.summary ? String(job.proposal.summary).trim() : '';
+                  if (sum) showAssess(sum); else fallback();
+                  return;
+                }
                 if (job.status === 'failed') { fallback(); return; }
                 poll();
               }, function () { if (active()) poll(); });
@@ -2224,10 +2248,20 @@ var TcRunner = (function () {
       }, function () { if (seq === ui.week.seq) { ui.week.state = 'err'; ui.week.err = 'Keine Verbindung.'; render(); } });
     }
     function render() {
+      var openingAssess = false;
+      if (st && !ui.sheet && assessPending.length && !editingInput() && !blockReason()) {
+        ui.assessPopup = assessPending.shift();
+        ui.sheet = 'assess';
+        openingAssess = true;
+      }
       var nowDone = !!st && allDone(st.exercises);
       if (nowDone && !ui.wasDone) ui.exView = false; // the report shows again each time the last set is finished
       ui.wasDone = nowDone;
       root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { canPlan: typeof ctx.call === 'function', fuLine: fuLine(fu), reviewLine: revLine, startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()), types: st ? null : formTypes() }), deps());
+      if (openingAssess) {
+        var closeAssess = /** @type {HTMLElement|null} */ (root.querySelector('#tcr-assess-close'));
+        if (closeAssess) closeAssess.focus();
+      }
       if (st && (ui.sheet === 'add' || ui.sheet === 'swap')) mountPicker();
       if (st && ui.sheet === 'week' && ui.week.state === '') loadWeekVol();
       tickTimer();
@@ -2261,6 +2295,7 @@ var TcRunner = (function () {
       if (plan && plan.gymId && String(plan.gymId) !== gymId) { ui.startMsg = 'Der Plan gehört zu ' + gymLabel(String(plan.gymId)) + ', nicht zu ' + gymLabel(gymId) + ' — bitte zuerst für dieses Gym neu planen.'; render(); return false; } // D168: never start a plan of another gym
       ctx.lsSet(GYM_KEY, gymId);
       st = buildState(plan, { gymId: gymId, timeBudgetMin: Math.round(budget), date: ctx.isoToday(), planOverride: o.planOverride === true, planOverrideReason: String(o.planOverrideReason || ''), planRevisionCode: String(o.planRevisionCode || '') }, d);
+      assessPending = [];
       ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', noteDraft: '', noteMsg: '', nl: null, week: { state: '', data: null, err: '', seq: 0 }, assess: null };
       enqueueStart(st, d);
       loadDeviceCtx(gymId); // E-9: shared-device hint needs the gym's links + device last loads
@@ -2299,6 +2334,9 @@ var TcRunner = (function () {
         if (setDeviceKnown(st, st.cur, !t.checked)) { save(); render(); }
         return;
       }
+    });
+    root.addEventListener('focusout', function () {
+      if (assessPending.length) setTimeout(function () { if (st && !ui.sheet && !editingInput()) render(); }, 0);
     });
     root.addEventListener('click', function (/** @type {any} */ ev) {
       var t = ev.target && ev.target.closest && ev.target.closest('button'); if (!t) return;
