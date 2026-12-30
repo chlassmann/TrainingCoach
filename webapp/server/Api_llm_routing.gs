@@ -55,20 +55,40 @@ function ApiLlmR_fetchModels_(provider) {
   return { ok: true, models: parsed.models };
 }
 
-/** FN: live model ids of one provider ('litellm' = the proxy incl. every API it fronts, 'gemini' = direct, or any custom <NAME>_KEY). Cached 10 min; refresh=TRUE bypasses. Models only — never keys. */
+/** FN: model ids of one provider ('litellm' = proxy, 'gemini' = direct, 'openrouter', or custom <NAME>_KEY). Reads persisted ModelCatalog (Firestore) first when !refresh; triggers catalog sync persistence on live fetch. Models only — never keys. */
 function api_listModels(provider, refresh) {
   return Api_guardCall_(function () {
     var pp = ApiLlmR_providerProps_(provider);
     if (!pp) return { err: { code: 'VALIDATION', msg: 'Anbietername ungültig (a-z, 0-9, _, max 16 Zeichen).' } };
     var cache = CacheService.getScriptCache();
     var ck = 'models:' + pp.name;
+    var ss = Api_ss_();
     if (!refresh) {
       var hit = cache.get(ck);
       if (hit) { try { var d = JSON.parse(hit); d.cached = true; return { data: d }; } catch { /* refetch */ } }
+      if (typeof ApiCat_listPersisted_ === 'function') {
+        var persisted = ApiCat_listPersisted_(ss, pp.name);
+        if (persisted && persisted.models.length) {
+          try { cache.put(ck, JSON.stringify(persisted), API_LLMR_MODEL_CACHE_S); } catch (e) { /* best effort */ }
+          return { data: persisted };
+        }
+      }
     }
-    var out = ApiLlmR_fetchModels_(pp.name);
+    var out = pp.name === 'openrouter' && typeof ApiCat_fetchSource_ === 'function'
+      ? ApiCat_fetchSource_('openrouter')
+      : ApiLlmR_fetchModels_(pp.name);
     if (!out.ok) return { err: { code: out.code, msg: out.msg }, retryable: out.code === 'NETWORK' || out.code === 'UPSTREAM' };
-    var data = { provider: pp.name, models: out.models, fetchedAt: new Date().toISOString(), cached: false };
+    var syncSummary = null;
+    if (typeof ApiCat_syncProviderModels_ === 'function') {
+      syncSummary = ApiCat_syncProviderModels_(ss, pp.name, out.models);
+    }
+    var data = {
+      provider: pp.name,
+      models: out.models,
+      fetchedAt: new Date().toISOString(),
+      cached: false,
+      persisted: !!(syncSummary && syncSummary.ok)
+    };
     try { cache.put(ck, JSON.stringify(data), API_LLMR_MODEL_CACHE_S); } catch (e) { /* cache is best effort */ }
     return { data: data };
   }, 'listModels');

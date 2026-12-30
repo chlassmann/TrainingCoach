@@ -117,5 +117,21 @@ test('P8 weekPlanJob: Friday-early trigger -> one horizon_update per Fri-Thu wee
   assert.throws(() => JobsCore.weekPlanJob('nope'));
 });
 
+test('config-driven week_start_day: parseWeekStartDay, isWeekStartDay, and custom weekPlanJob', () => {
+  assert.strictEqual(JobsCore.parseWeekStartDay('mon'), 1);
+  assert.strictEqual(JobsCore.parseWeekStartDay('Montag'), 1);
+  assert.strictEqual(JobsCore.parseWeekStartDay('fri'), 5);
+  assert.strictEqual(JobsCore.parseWeekStartDay('So'), 0);
+  assert.strictEqual(JobsCore.parseWeekStartDay('7'), 0);
+  assert.strictEqual(JobsCore.parseWeekStartDay('invalid'), null, 'unknown day returns null');
+  // 2026-11-30 is Monday, 2026-11-27 is Friday
+  assert.strictEqual(JobsCore.isWeekStartDay('2026-11-30', 1), true);
+  assert.strictEqual(JobsCore.isWeekStartDay('2026-11-29', 1), false);
+  assert.strictEqual(JobsCore.isWeekStartDay('2026-11-27', 5), true);
+  const monJob = JobsCore.weekPlanJob('2026-12-02', 1); // Wednesday in Monday-start week -> 2026-11-30
+  assert.strictEqual(monJob.weekStart, '2026-11-30');
+  assert.strictEqual(monJob.opId, 'weekplan_2026-11-30');
+});
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

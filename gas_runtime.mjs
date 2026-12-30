@@ -55,6 +55,7 @@ function createTrackedSheet(name, sheetId, initialMatrix, rowCount, colCount, re
   let maxCols = Math.max(Number(colCount) || 26, headerLen + 5);
 
   const sheet = {
+    _getRawMatrix: () => data.map((r) => (Array.isArray(r) ? r.slice() : [])),
     getName: () => name,
     getSheetId: () => sheetId,
     getLastRow: () => data.length,
@@ -280,7 +281,7 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
     ['SPREADSHEET_ID', spreadsheetId],
   ]);
   if (process.env.GEMINI_API_KEY) {
-    scriptProps.set('GEMINI_API_KEY', process.env.GEMINI_API_KEY);
+    scriptProps.set('GEMINI_KEY', process.env.GEMINI_API_KEY);
   }
 
   const cacheMap = new Map();
@@ -333,41 +334,128 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
   };
 
   const driveFiles = new Map();
-  const makeDriveFile = (id, name, bytes, mimeType) => ({
-    getId: () => id,
-    getName: () => name,
-    getMimeType: () => mimeType,
-    getBlob: () => ({
-      getBytes: () => bytes,
-      getContentType: () => mimeType,
+  let driveMountActive = false;
+  const mountedFoldersById = new Map();
+  const mountedFilesById = new Map();
+  const mountedRootsByName = new Map();
+  const trashedDriveIds = new Set();
+
+  const makeIterator = (list) => {
+    let idx = 0;
+    return { hasNext: () => idx < list.length, next: () => list[idx++] };
+  };
+
+  const makeDriveFile = (id, name, bytes, mimeType, meta = {}) => {
+    const createdDate = meta.createdTime ? new Date(meta.createdTime) : new Date();
+    const updatedDate = meta.modifiedTime ? new Date(meta.modifiedTime) : createdDate;
+    const parentIds = Array.isArray(meta.parents) ? meta.parents.slice() : [];
+    const textContent = typeof meta.text === 'string' ? meta.text : null;
+    let trashed = false;
+    return {
+      getId: () => id,
       getName: () => name,
-    }),
-    getDateCreated: () => new Date(),
-    setTrashed: () => {
-      driveFiles.delete(id);
-    },
-  });
-  const makeDriveFolder = (id, name) => ({
-    getId: () => id,
-    getName: () => name,
-    createFile(blob) {
-      const fid = 'drive_' + crypto.randomUUID().replace(/-/g, '').slice(0, 22);
-      const file = makeDriveFile(
-        fid,
-        blob.getName ? blob.getName() : 'file',
-        blob.getBytes ? blob.getBytes() : [],
-        blob.getContentType ? blob.getContentType() : 'application/octet-stream'
-      );
-      driveFiles.set(fid, file);
-      return file;
-    },
-    getFiles() {
-      const list = Array.from(driveFiles.values());
-      let idx = 0;
-      return { hasNext: () => idx < list.length, next: () => list[idx++] };
-    },
-  });
+      getMimeType: () => mimeType,
+      getBlob: () => ({
+        getBytes: () => bytes,
+        getContentType: () => mimeType,
+        getName: () => name,
+        getDataAsString: () =>
+          textContent !== null ? textContent : Buffer.from(Array.isArray(bytes) ? bytes : []).toString('utf8'),
+      }),
+      getDateCreated: () => createdDate,
+      getLastUpdated: () => updatedDate,
+      getParents: () => makeIterator(parentIds.map((pid) => ({ getId: () => pid }))),
+      isTrashed: () => trashed,
+      setTrashed: (flag) => {
+        trashed = flag !== false;
+        if (trashed) {
+          trashedDriveIds.add(id);
+          driveFiles.delete(id);
+        } else {
+          trashedDriveIds.delete(id);
+        }
+      },
+    };
+  };
+
+  const makeDriveFolder = (id, name, initialFiles = null, initialSubFolders = null) => {
+    const localFiles = Array.isArray(initialFiles) ? initialFiles : null;
+    const localSubFolders = Array.isArray(initialSubFolders) ? initialSubFolders : [];
+    return {
+      getId: () => id,
+      getName: () => name,
+      createFile(blob) {
+        const fid = 'drive_' + crypto.randomUUID().replace(/-/g, '').slice(0, 22);
+        const file = makeDriveFile(
+          fid,
+          blob.getName ? blob.getName() : 'file',
+          blob.getBytes ? blob.getBytes() : [],
+          blob.getContentType ? blob.getContentType() : 'application/octet-stream',
+          { parents: [id] }
+        );
+        driveFiles.set(fid, file);
+        if (localFiles) localFiles.push(file);
+        return file;
+      },
+      getFiles() {
+        const list = (localFiles || Array.from(driveFiles.values())).filter((f) => !f.isTrashed || !f.isTrashed());
+        return makeIterator(list);
+      },
+      getFolders() {
+        return makeIterator(localSubFolders);
+      },
+      getFoldersByName(targetName) {
+        return makeIterator(localSubFolders.filter((sub) => sub.getName() === targetName));
+      },
+    };
+  };
+
   const rootFolder = makeDriveFolder('drive_root_local_00000000', 'Trainingscoach');
+
+  function mountFolderNode(node, isTopLevel) {
+    const fileObjs = (node.files || []).map((f) => {
+      const fObj = makeDriveFile(
+        String(f.id),
+        String(f.name || ''),
+        typeof f.text === 'string' ? Array.from(Buffer.from(f.text, 'utf8')) : [],
+        String(f.mimeType || 'application/octet-stream'),
+        {
+          createdTime: f.createdTime,
+          modifiedTime: f.modifiedTime,
+          parents: Array.isArray(f.parents) && f.parents.length ? f.parents : [String(node.id)],
+          text: typeof f.text === 'string' ? f.text : '',
+        }
+      );
+      mountedFilesById.set(String(f.id), fObj);
+      return fObj;
+    });
+    const subObjs = (node.folders || []).map((sub) => mountFolderNode(sub, false));
+    const folderObj = makeDriveFolder(String(node.id), String(node.name || ''), fileObjs, subObjs);
+    mountedFoldersById.set(String(node.id), folderObj);
+    if (isTopLevel) {
+      const list = mountedRootsByName.get(folderObj.getName()) || [];
+      list.push(folderObj);
+      mountedRootsByName.set(folderObj.getName(), list);
+    }
+    return folderObj;
+  }
+
+  function resetDriveMount() {
+    driveMountActive = false;
+    mountedFoldersById.clear();
+    mountedFilesById.clear();
+    mountedRootsByName.clear();
+    trashedDriveIds.clear();
+  }
+
+  function mountDriveTree(rootNode) {
+    resetDriveMount();
+    if (!rootNode) return;
+    driveMountActive = true;
+    mountFolderNode(rootNode, true);
+  }
+
+  const httpResponses = new Map();
 
   const htmlFiles = new Map(distFiles.map((f) => [f.name, f.content]));
 
@@ -468,8 +556,17 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
     },
     DriveApp: {
       getRootFolder: () => rootFolder,
-      getFolderById: () => rootFolder,
-      getFoldersByName: () => ({ hasNext: () => true, next: () => rootFolder }),
+      getFolderById: (id) => {
+        if (mountedFoldersById.has(id)) return mountedFoldersById.get(id);
+        if (driveMountActive) throw new Error(`Drive-Ordner nicht gefunden: ${id}`);
+        return rootFolder;
+      },
+      getFoldersByName: (name) => {
+        if (driveMountActive) {
+          return makeIterator(mountedRootsByName.get(name) || []);
+        }
+        return makeIterator([rootFolder]);
+      },
       createFolder: (name) => makeDriveFolder('drive_dir_' + Date.now(), name),
       createFile: (name, content) =>
         rootFolder.createFile({
@@ -477,14 +574,30 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
           getBytes: () => Array.from(Buffer.from(String(content || ''))),
           getContentType: () => 'text/plain',
         }),
-      getFileById: (id) => driveFiles.get(id) || makeDriveFile(id, 'missing', [], 'application/octet-stream'),
+      getFileById: (id) => {
+        if (mountedFilesById.has(id)) return mountedFilesById.get(id);
+        if (driveFiles.has(id)) return driveFiles.get(id);
+        if (driveMountActive) throw new Error(`Drive-Datei nicht gefunden: ${id}`);
+        return makeDriveFile(id, 'missing', [], 'application/octet-stream');
+      },
     },
     UrlFetchApp: {
-      fetch: (url) => ({
-        getResponseCode: () => 503,
-        getContentText: () => JSON.stringify({ error: { message: `Externer Abruf im lokalen Modus deaktiviert (${url})` } }),
-        getAllHeaders: () => ({}),
-      }),
+      fetch: (url) => {
+        const key = String(url || '');
+        const hit = httpResponses.get(key);
+        if (hit) {
+          return {
+            getResponseCode: () => Number(hit.status) || 200,
+            getContentText: () => String(hit.body || ''),
+            getAllHeaders: () => hit.headers || {},
+          };
+        }
+        return {
+          getResponseCode: () => 503,
+          getContentText: () => JSON.stringify({ error: { message: `Externer Abruf nicht vorbereitet (${key})` } }),
+          getAllHeaders: () => ({}),
+        };
+      },
       fetchAll: (reqs) => (reqs || []).map((r) => sandbox.UrlFetchApp.fetch(typeof r === 'string' ? r : r.url)),
     },
     HtmlService: {
@@ -522,6 +635,30 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
     },
     clearCache() {
       cacheMap.clear();
+    },
+    mountDriveTree,
+    resetDriveMount,
+    getTrashedDriveIds() {
+      return Array.from(trashedDriveIds);
+    },
+    setHttpResponses(entries) {
+      httpResponses.clear();
+      if (!entries) return;
+      for (const [k, v] of entries instanceof Map ? entries.entries() : Object.entries(entries)) {
+        httpResponses.set(String(k), v);
+      }
+    },
+    clearHttpResponses() {
+      httpResponses.clear();
+    },
+    getScriptProperty(key) {
+      return scriptProps.has(key) ? scriptProps.get(key) : null;
+    },
+    setScriptProperty(key, val) {
+      scriptProps.set(String(key), String(val));
+    },
+    deleteScriptProperty(key) {
+      scriptProps.delete(String(key));
     },
   };
 }

@@ -14,7 +14,6 @@ var TcScreens = (function () {
   var LS_WEEK = 'tc.screens.week.v1';
   var LS_INBOX = 'tc.screens.inbox.v1';
   var LS_BODY = 'tc.screens.body.v1';
-  var LS_READY = 'tc.screens.readiness.v1';
   var LS_TAB = 'tc.screens.tab.v1';
   var TABS = [['heute', 'Heute'], ['koerper', 'Körper'], ['woche', 'Woche'], ['ausblick', 'Ausblick'], ['einst', 'Einstellungen']]; /*  same order as TcFlow.TABS: flow.js owns the visible bar */
   var DAY_LABELS = ['Fr', 'Sa', 'So', 'Mo', 'Di', 'Mi', 'Do'];
@@ -259,14 +258,6 @@ var TcScreens = (function () {
   function meanOf(ws) {
     var v = (ws || []).filter(function (/** @type {any} */ x) { return x != null; });
     return v.length < 4 ? null : v.reduce(function (/** @type {number} */ a, /** @type {any} */ b) { return a + Number(b); }, 0) / v.length;
-  }
-
-  /** @param {{sleep:string|null, energy:number|null}} s @returns {string} plain-language effect of the readiness code (CLAUDE.md Prinzip 7) */
-  function readinessEffect(s) {
-    if (!s.sleep || !s.energy) return '';
-    if (s.sleep === 'C' && s.energy === 3) return 'Je Übung 1 Satz weniger, Last halten.';
-    if (s.sleep === 'C' || s.energy === 3) return 'Top-Set nicht über den letzten Wert steigern.';
-    return 'Plan wie geplant.';
   }
 
   // ---------------- Verlauf: correct a saved set of a past session (set_edit) ----------------
@@ -528,8 +519,8 @@ var TcScreens = (function () {
   function init(ctx) {
     var root = /** @type {HTMLElement} */ (ctx.root);
     if (!root) return;
-    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, exerciseOptions?:any[], muscles?:any[], assignBusy?:string, assignNew?:Record<string,{open:boolean,name:string,muscle:string}>, assignSel?:Record<string,string>, adjustOpen?:Record<string,boolean>, adjustText?:Record<string,string>, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, ready:any, form:any, confirm:string[]|null, msg:string, einst:any, einstSeq:number, rdlg?:{open:boolean, idx:number, ids:string[]}|null, wpOpen?:boolean, wp?:{state:string, data:any, err:string, seq:number}, _seen:Record<string,string>}} */
-    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', exerciseOptions: [], muscles: [], assignBusy: '', assignNew: {}, assignSel: {}, adjustOpen: {}, adjustText: {}, week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', ready: null, form: null, confirm: null, msg: '', einst: null, einstSeq: 0, wpOpen: false, wp: { state: '', data: null, err: '', seq: 0 }, _seen: {} };
+    /** @type {{hist:{weekStart:string, data:any, err:string, open:string, editing:any, msg:string, add:any, stale:boolean, dirtyWeek:string, f?:{type:string, ex:string, q:string}, view?:string, sort?:{key:string, dir:string}}, trend:{ex:string, state:string, data:any, err:string, seq?:number}, formDirty:boolean, chartDays:number, tab:string, inbox:any[]|null, inboxAt:string, inboxErr:string, inboxOpen?:boolean, decideBusy?:string, decideLast?:string, exerciseOptions?:any[], muscles?:any[], assignBusy?:string, assignNew?:Record<string,{open:boolean,name:string,muscle:string}>, assignSel?:Record<string,string>, adjustOpen?:Record<string,boolean>, adjustText?:Record<string,string>, week:any, weekAt:string, weekErr:string, body:any, bodyErr:string, form:any, confirm:string[]|null, msg:string, einst:any, einstSeq:number, rdlg?:{open:boolean, idx:number, ids:string[]}|null, wpOpen?:boolean, wp?:{state:string, data:any, err:string, seq:number}, _seen:Record<string,string>}} */
+    var st = { hist: { weekStart: '', data: null, err: '', open: '', editing: null, msg: '', add: null, stale: false, dirtyWeek: '' }, trend: { ex: '', state: '', data: null, err: '' }, formDirty: false, chartDays: 0, tab: 'heute', inbox: null, inboxAt: '', inboxErr: '', exerciseOptions: [], muscles: [], assignBusy: '', assignNew: {}, assignSel: {}, adjustOpen: {}, adjustText: {}, week: null, weekAt: '', weekErr: '', body: null, bodyErr: '', form: null, confirm: null, msg: '', einst: null, einstSeq: 0, wpOpen: false, wp: { state: '', data: null, err: '', seq: 0 }, _seen: {} };
     var today = function () { return ctx.isoToday(); };
     var weekStart = function () { return weekOfIso(today()); };
     /** @param {string} k @returns {any} */
@@ -547,8 +538,6 @@ var TcScreens = (function () {
     if (ci && Array.isArray(ci.items)) { st.inbox = ci.items; st.inboxAt = ci.at || ''; }
     var cb = lsJson(LS_BODY);
     if (cb && cb.weekStart === weekStart()) st.body = cb.data;
-    var cr = lsJson(LS_READY);
-    if (cr && cr.date === today()) st.ready = cr;
 
     // ---- data ----
     /** P5 request counters: only the newest answer of each read is drawn */
@@ -742,9 +731,10 @@ var TcScreens = (function () {
           })),
         ]));
       } else {
-        kids.push(card('Plan für heute', [note('Noch kein Plan geladen. Der Plan wird erstellt, sobald der Plan-Generator angebunden ist. Du kannst die Bereitschaft trotzdem eintragen.')]));
+        kids.push(card('Plan für heute', [note('Noch kein Plan geladen. Der Plan wird erstellt, sobald der Plan-Generator angebunden ist.')]));
       }
-      kids.push(readinessCard());
+      // single readiness entry: TcSafety owns chips, "!" and the red-flag questions; TcFlow + TcRunner own starting a session
+      kids.push(card('Training', [note('Bereitschaft und Sicherheitsfragen: im Abschnitt „Bereitschaft“ ausfüllen. Ohne diese Angabe startet das Training nicht.')]));
       // week status teaser
       var wd = weekData();
       if (wd) {
@@ -767,61 +757,6 @@ var TcScreens = (function () {
       if (!last) return st.body ? 'Noch kein Körperpaket gespeichert.' : '';
       var days = Math.round((toMs(today()) - toMs(last)) / MS_PER_DAY);
       return days > BODY_DUE_DAYS ? 'Körperpaket fehlt seit ' + days + ' Tagen.' : '';
-    }
-
-    function readinessCard() {
-      if (ctx.safetyOwnsReadiness) { // single readiness entry: the safety flow (TcSafety) owns chips, "!" and the red-flag questions; Heute only starts
-        return card('Training', [note('Bereitschaft und Sicherheitsfragen: im Abschnitt „Bereitschaft“ ausfüllen. Ohne diese Angabe startet das Training nicht.'),
-          h('button', { type: 'button', style: BTN_ON, onclick: startSession }, 'Training starten')]);
-      }
-      var r = st.ready;
-      if (r && r.saved) {
-        var eff = readinessEffect({ sleep: r.sleep, energy: r.energy });
-        return card('Bereitschaft', [h('p', { style: 'margin:0 0 6px;font-size:var(--tc-font-xl);font-weight:700;' }, r.sleep + r.energy + (r.flag ? '!' : '')),
-          eff ? note(eff) : null,
-          r.flag ? note('Du hast "!" gemeldet: Es folgen die Sicherheitsfragen. Bis dahin keine Progression, nur schmerzfreie Übungen.', 'var(--bad)') : null,
-          note('Gespeichert' + (ctx.queue && ctx.queue.pending() > 0 ? ' (noch in der Warteschlange)' : '') + '.'),
-          h('button', { type: 'button', style: r.flag ? BTN : BTN_ON, disabled: !!r.flag, onclick: startSession }, 'Training starten')]);
-      }
-      var preSleep = null;
-      try {
-        var bmToday = ctx.bootstrap && ctx.bootstrap() ? /** @type {any} */ (ctx.bootstrap()).bodyToday : null;
-        var sMin = bmToday && bmToday.sleepMin != null ? Number(bmToday.sleepMin) : NaN;
-        if (isFinite(sMin) && sMin > 0) {
-          var mins = sMin <= 24 ? sMin * 60 : sMin;
-          preSleep = mins >= 420 ? 'A' : mins >= 360 ? 'B' : 'C';
-        }
-      } catch { /* ignore */ }
-      var cur = r ? Object.assign({ sleep: preSleep, energy: null, flag: false }, r, { sleep: r.sleep || preSleep }) : { sleep: preSleep, energy: null, flag: false };
-      /** @param {string} label @param {Array<[any,string]>} opts @param {string} field @param {any} v */
-      var chips = function (label, opts, field, v) {
-        return h('div', { style: 'margin:0 0 8px;' }, [h('div', { style: MUTED }, label), h('div', { role: 'radiogroup', 'aria-label': label, style: 'display:flex;gap:8px;flex-wrap:wrap;' },
-          opts.map(function (o) {
-            return h('button', { type: 'button', role: 'radio', 'aria-checked': String(v === o[0]), style: v === o[0] ? BTN_ON : BTN,
-              onclick: function () { st.ready = Object.assign({}, cur, /** @type {any} */ ({ [field]: o[0] })); render(); } }, o[1]);
-          }))]);
-      };
-      var complete = !!(cur.sleep && cur.energy);
-      return card('Bereitschaft vor dem Training', [
-        chips('Schlaf letzte Nacht', [['A', 'A ≥ 7 h'], ['B', 'B 6–7 h'], ['C', 'C < 6 h']], 'sleep', cur.sleep),
-        chips('Frische / Energie', [[1, '1 frisch'], [2, '2 normal'], [3, '3 platt']], 'energy', cur.energy),
-        h('button', { type: 'button', role: 'switch', 'aria-checked': String(!!cur.flag), style: cur.flag ? BTN_ON : BTN,
-          onclick: function () { st.ready = Object.assign({}, cur, { flag: !cur.flag }); render(); } }, '! etwas tut weh oder ich bin krank'),
-        complete ? note('Wirkung: ' + readinessEffect({ sleep: cur.sleep, energy: cur.energy })) : null,
-        h('div', null, [h('button', { type: 'button', style: complete ? BTN_ON : BTN, disabled: !complete, onclick: saveReadiness }, 'Los')]),
-      ]);
-    }
-    function saveReadiness() {
-      var r = st.ready; if (!r || !r.sleep || !r.energy) return;
-      ctx.queue.enqueue('readiness', { sleep: r.sleep, energy: r.energy, flag: !!r.flag, date: today() });
-      st.ready = { date: today(), sleep: r.sleep, energy: r.energy, flag: !!r.flag, saved: true };
-      ctx.lsSet(LS_READY, JSON.stringify(st.ready));
-      ctx.kick(true);
-      render();
-    }
-    function startSession() {
-      var detail = { readiness: st.ready, session: ctx.bootstrap() && /** @type {any} */ (ctx.bootstrap()).session };
-      try { root.dispatchEvent(new CustomEvent('tc:start-session', { bubbles: true, detail: detail })); } catch { /* no CustomEvent: nothing to start */ }
     }
 
     // ---- Woche ----
@@ -1456,7 +1391,7 @@ var TcScreens = (function () {
       render();
     }
 
-    // ---- Einstellungen (E-8 part 1, D146: Darstellung + Trigger; routing editor E-8b deferred per D144) ----
+    // ---- Einstellungen (E-8, D146: Darstellung + Trigger; Routing-Editor per api_saveRouting) ----
     /** Read the trigger Config keys (seq-guarded like the other reads). */
     function loadSettings() {
       var seq = ++st.einstSeq;
@@ -2195,7 +2130,7 @@ var TcScreens = (function () {
     /** @type {((tab:string)=>void)|undefined} */ showTab: undefined,
     /** @type {(()=>string)|undefined} */ bodyDue: undefined,
     checkBody: checkBody, // the one body check: TcShot gets it as ctx.validateBody (drift-tested against ScreensCore.validateBodyWeek)
-    __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, noteRetroHistory: noteRetroHistory, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, pickedRetroRow: pickedRetroRow, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, inboxActions: inboxActions, decisionButtons: decisionButtons, decideMessage: decideMessage, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT,
+    __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, noteRetroHistory: noteRetroHistory, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, pickedRetroRow: pickedRetroRow, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, inboxActions: inboxActions, decisionButtons: decisionButtons, decideMessage: decideMessage, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT,
       presentDe: presentDe, gymLinkRows: gymLinkRows, linkCountFor: linkCountFor, weekPlanModel: weekPlanModel } };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcScreens;

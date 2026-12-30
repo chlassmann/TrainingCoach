@@ -60,34 +60,166 @@ function ApiCat_fetchSource_(src) {
 /** usd_eur from Config (optional key; undefined when absent/invalid - never defaulted). */
 function ApiCat_usdEur_(ss) { return ApiConfig_num_(ApiConfig_read_(ss), 'usd_eur'); }
 
+/** Read persisted ModelCatalog rows for one provider (used by api_listModels when refresh is false). */
+function ApiCat_listPersisted_(ss, prov) {
+  try {
+    var sh = ss.getSheetByName('ModelCatalog');
+    if (!sh || sh.getLastRow() < 2) return null;
+    var t = ApiJobs_readTable_(sh, API_CAT_WINDOW_ROWS);
+    var p = String(prov || '').trim().toLowerCase();
+    var matched = t.rows.filter(function (r) {
+      return String(r.Provider || '').trim().toLowerCase() === p && String(r.Model || '').trim() !== '';
+    });
+    if (!matched.length) return null;
+    var latestFetchedAt = '';
+    var models = matched.map(function (r) {
+      var fa = String(r.Fetched_At || '');
+      if (fa > latestFetchedAt) latestFetchedAt = fa;
+      var item = { id: String(r.Model || '').trim() };
+      if (r.Context_Length !== '' && r.Context_Length !== undefined) item.context = Number(r.Context_Length);
+      if (r.Max_Completion_Tokens !== '' && r.Max_Completion_Tokens !== undefined) item.maxCompletion = Number(r.Max_Completion_Tokens);
+      if (r.Price_In_per_1M !== '' && r.Price_In_per_1M !== undefined) item.priceIn1M = Number(r.Price_In_per_1M);
+      if (r.Price_Out_per_1M !== '' && r.Price_Out_per_1M !== undefined) item.priceOut1M = Number(r.Price_Out_per_1M);
+      return item;
+    });
+    return { provider: p, models: models, fetchedAt: latestFetchedAt || new Date().toISOString(), cached: true, persisted: true };
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Read one persisted ModelCatalog row for api_modelMeta when currency matches current Config.usd_eur. */
+function ApiCat_findPersisted_(ss, prov, model, usdEur) {
+  try {
+    var sh = ss.getSheetByName('ModelCatalog');
+    if (!sh || sh.getLastRow() < 2) return null;
+    var t = ApiJobs_readTable_(sh, API_CAT_WINDOW_ROWS);
+    var p = String(prov || '').trim().toLowerCase();
+    var wn = CatalogCore.normId(model);
+    var want = String(model || '').trim().toLowerCase();
+    var row = t.rows.filter(function (r) {
+      return String(r.Provider || '').trim().toLowerCase() === p &&
+        (String(r.Model || '').trim().toLowerCase() === want || CatalogCore.normId(r.Model) === wn);
+    })[0];
+    if (!row) return null;
+    // Never serve a stored USD row when Config.usd_eur is now configured (or EUR row when usd_eur was removed)
+    var cur = String(row.Currency || '').trim().toUpperCase();
+    if (usdEur && cur === 'USD') return null;
+    if (!usdEur && cur === 'EUR') return null;
+    var hasMeta = row.Context_Length !== '' || row.Max_Completion_Tokens !== '' || row.Price_In_per_1M !== '' || row.Price_Out_per_1M !== '';
+    if (!hasMeta) return null;
+    var out = {
+      ok: true,
+      source: String(row.Source || 'database'),
+      fetchedAt: String(row.Fetched_At || new Date().toISOString()),
+      currency: cur === 'EUR' ? 'EUR' : '',
+      cached: true,
+      persisted: true
+    };
+    if (row.Context_Length !== '' && row.Context_Length !== undefined) out.context = Number(row.Context_Length);
+    if (row.Max_Completion_Tokens !== '' && row.Max_Completion_Tokens !== undefined) out.maxCompletion = Number(row.Max_Completion_Tokens);
+    if (cur === 'EUR') {
+      if (row.Price_In_per_1M !== '' && row.Price_In_per_1M !== undefined) out.priceIn1M = Number(row.Price_In_per_1M);
+      if (row.Price_Out_per_1M !== '' && row.Price_Out_per_1M !== undefined) out.priceOut1M = Number(row.Price_Out_per_1M);
+    } else if (cur === 'USD') {
+      out.note = 'Preise nicht übernommen: Config-Key usd_eur fehlt (kein geschätzter Kurs).';
+    }
+    return out;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Upsert normalized CatalogCore rows into ModelCatalog (best effort, short lock, never logs to AppLog unless called from full sync). */
+function ApiCat_persistRows_(ss, incomingRows, runDrift) {
+  if (!incomingRows || !incomingRows.length) return { ok: true, inserted: 0, updated: 0, unchanged: 0 };
+  var sh = ss.getSheetByName('ModelCatalog');
+  if (!sh) return { ok: false, code: 'SCHEMA' };
+  var res = ApiJobs_withLock_(function () {
+    var t = ApiJobs_readTable_(sh, API_CAT_WINDOW_ROWS);
+    var plan = CatalogCore.planUpsert(t.rows, incomingRows);
+    ApiCat_applyPlan_(ss, sh, t, plan);
+    return plan;
+  }, API_CAT_LOCK_WAIT_MS);
+  if (res.busy) return { ok: false, code: 'LOCK_BUSY' };
+  if (runDrift && (res.inserts.length || res.updates.length)) {
+    try { ApiCat_driftCheck_(ss, API_CAT_LOCK_WAIT_MS); } catch (e) { /* best effort */ }
+  }
+  return { ok: true, inserted: res.inserts.length, updated: res.updates.length, unchanged: res.unchanged };
+}
+
+/** Triggered on LLM model list fetch: enriches provider models with OpenRouter pricing when reachable and persists to ModelCatalog. */
+function ApiCat_syncProviderModels_(ss, prov, providerModels) {
+  try {
+    if (!ss || !ss.getSheetByName('ModelCatalog') || !Array.isArray(providerModels) || !providerModels.length) return null;
+    var usdEur = ApiCat_usdEur_(ss);
+    var now = new Date().toISOString();
+    var or = prov === 'openrouter' ? { ok: true, models: providerModels } : ApiCat_fetchSource_('openrouter');
+    var rows = [];
+    providerModels.slice(0, API_CAT_MAX_ROWS_PER_PROVIDER).forEach(function (mm) {
+      var id = String(mm && mm.id || '').trim();
+      if (!id || /^[=+@\t\r-]/.test(id)) return;
+      var sources = [{ source: prov, models: providerModels }];
+      if (or.ok && prov !== 'openrouter') sources.push({ source: 'openrouter', models: or.models });
+      var meta = CatalogCore.mergeMeta(sources, id);
+      if (meta) {
+        rows.push(CatalogCore.toRow(prov, id, meta, usdEur, now));
+      } else {
+        rows.push({
+          Model: id,
+          Provider: String(prov).toLowerCase(),
+          Context_Length: '',
+          Max_Completion_Tokens: '',
+          Price_In_per_1M: '',
+          Price_Out_per_1M: '',
+          Currency: '',
+          Source: String(prov),
+          Fetched_At: now
+        });
+      }
+    });
+    return ApiCat_persistRows_(ss, rows, true);
+  } catch (e) {
+    return null;
+  }
+}
+
 /**
  * FN: live metadata of one model for the routing editor. Never throws to the client: failures are {ok:false, code, msg} data.
- * Prices are EUR per 1M tokens (ModelRouting is EUR) and only present when Config.usd_eur is set. Cached 6 h per provider+model.
- * Also returns `prefill` {priceIn, priceOut, maxTokens, timeoutS} for the editor (CatalogCore.prefill): Max_Tokens = min(taskMaxTokens, maxCompletion), Timeout_s = clamp(maxTokens/250, 15, 120);
- * only fields with a stated value are present, the client leaves the others untouched.
- * @param {string} provider '' = LiteLLM proxy @param {string} model @param {number=} taskMaxTokens the row's task default Max_Tokens (optional) @returns {{ok:boolean, priceIn1M?:number, priceOut1M?:number, context?:number, maxCompletion?:number, source?:string, fetchedAt?:string, currency?:string, cached?:boolean, note?:string, code?:string, msg?:string}}
+ * Checks ScriptCache and persisted ModelCatalog (Firestore) first so repeated lookups never refetch externally; persists new lookups into ModelCatalog.
+ * Prices are EUR per 1M tokens (ModelRouting is EUR) and only present when Config.usd_eur is set.
+ * @param {string} provider '' = LiteLLM proxy @param {string} model @param {number=} taskMaxTokens the row's task default Max_Tokens (optional) @returns {{ok:boolean, priceIn1M?:number, priceOut1M?:number, context?:number, maxCompletion?:number, source?:string, fetchedAt?:string, currency?:string, cached?:boolean, persisted?:boolean, note?:string, code?:string, msg?:string}}
  */
 function api_modelMeta(provider, model, taskMaxTokens) {
   return Api_guardCall_(function () {
     var prov = String(provider || '').trim().toLowerCase() || 'litellm';
     var m = String(model || '').trim();
     if (!/^[a-z][a-z0-9_]{0,15}$/.test(prov) || !m || m.length > 120) return { data: { ok: false, code: 'VALIDATION', msg: 'Anbieter oder Modell ungültig.' } };
+    var ss = Api_ss_();
+    var usdEur = ApiCat_usdEur_(ss);
     var cache = CacheService.getScriptCache();
-    var ck = 'meta:' + prov + ':' + CatalogCore.normId(m) + ':' + String(ApiCat_usdEur_(Api_ss_()) || 'x'); /* the rate is part of the key: a changed/added usd_eur must not serve stale prices */
+    var ck = 'meta:' + prov + ':' + CatalogCore.normId(m) + ':' + String(usdEur || 'x'); /* the rate is part of the key: a changed/added usd_eur must not serve stale prices */
     var hit = cache.get(ck);
     var withPrefill = function (d) {
       if (d && d.ok) d.prefill = CatalogCore.prefill({ priceIn1M: d.priceIn1M, priceOut1M: d.priceOut1M, maxCompletion: d.maxCompletion }, Number(taskMaxTokens) > 0 ? Number(taskMaxTokens) : undefined);
       return d;
     };
     if (hit) { try { var d = JSON.parse(hit); d.cached = true; return { data: withPrefill(d) }; } catch (e) { /* refetch */ } }
+    var persisted = ApiCat_findPersisted_(ss, prov, m, usdEur);
+    if (persisted) {
+      try { cache.put(ck, JSON.stringify(persisted), API_CAT_CACHE_S); } catch (e) { /* best effort */ }
+      return { data: withPrefill(persisted) };
+    }
     var out;
     try { out = ApiCat_lookup_(prov, m); } catch (e) { out = { ok: false, code: 'INTERNAL', msg: 'Modellmetadaten nicht abrufbar.' }; }
-    if (out.ok) { try { cache.put(ck, JSON.stringify(out), API_CAT_CACHE_S); } catch (e) { /* cache is best effort */ } }
+    if (out.ok) {
+      try { cache.put(ck, JSON.stringify(out), API_CAT_CACHE_S); } catch (e) { /* cache is best effort */ }
+    }
     return { data: withPrefill(out) };
   }, 'modelMeta');
 }
 
-/** Cascade lookup, no cache. @returns {any} api_modelMeta payload */
+/** Cascade lookup, no cache. Persists discovered metadata into ModelCatalog (Firestore) so future reads come from DB. @returns {any} api_modelMeta payload */
 function ApiCat_lookup_(prov, model) {
   var names = [];
   if (prov === 'litellm' || prov === 'gemini') names.push(prov); // own provider first (gemini: limits only)
@@ -101,7 +233,11 @@ function ApiCat_lookup_(prov, model) {
   var meta = CatalogCore.mergeMeta(sources, model);
   if (!meta) return { ok: false, code: sources.length ? 'NOT_FOUND' : 'UPSTREAM', msg: sources.length ? 'Modell in keiner Katalogquelle gefunden.' : 'Keine Katalogquelle erreichbar (' + errors.join(', ') + ').' };
   var now = new Date().toISOString();
-  var row = CatalogCore.toRow(prov, model, meta, ApiCat_usdEur_(Api_ss_()), now);
+  var ss = Api_ss_();
+  var row = CatalogCore.toRow(prov, model, meta, ApiCat_usdEur_(ss), now);
+  if (!/^[=+@\t\r-]/.test(String(model))) {
+    try { ApiCat_persistRows_(ss, [row], false); } catch (e) { /* best effort DB persistence */ }
+  }
   var out = { ok: true, source: meta.source, fetchedAt: now, currency: String(row.Currency) };
   if (row.Context_Length !== '') out.context = Number(row.Context_Length);
   if (row.Max_Completion_Tokens !== '') out.maxCompletion = Number(row.Max_Completion_Tokens);

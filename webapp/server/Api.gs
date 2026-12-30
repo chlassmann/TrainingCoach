@@ -388,9 +388,10 @@ function Api_configNum_(raw, fallback) {
 }
 
 function Api_knownOps_(sh) {
-  var t = Api_readTail_(sh, API_OPS_WINDOW_ROWS);
-  var m = {};
-  t.rows.forEach(function (r) { if (r[0] !== '' && r[2] !== '') m[String(r[0])] = r[2]; }); // only ops with a stored result_json count as known
+  var t = Api_readTail_(sh, API_OPS_WINDOW_ROWS), m = {};
+  var oi = t.header.indexOf('Op_ID'), ri = t.header.indexOf('Result_Json');
+  if (oi < 0 || ri < 0) return m;
+  t.rows.forEach(function (r) { if (r[oi] !== '' && r[ri] !== '') m[String(r[oi])] = r[ri]; }); // only ops with a stored result_json count as known
   return m;
 }
 

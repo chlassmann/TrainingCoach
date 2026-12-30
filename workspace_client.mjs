@@ -1,15 +1,36 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from 'firebase/auth';
+import {
+  getAuth,
+  signInWithPopup,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signOut,
+} from 'firebase/auth';
+import {
+  getFirestore,
+  doc,
+  getDoc,
+  getDocFromServer,
+  getDocs,
+  collection,
+  query,
+  where,
+  limit,
+} from 'firebase/firestore';
 import firebaseConfig from './firebase-applet-config.json';
 
-const SCOPES = [
+const SHEET_IMPORT_SCOPES = [
   'https://www.googleapis.com/auth/drive.readonly',
-  'https://www.googleapis.com/auth/drive.file',
-  'https://www.googleapis.com/auth/spreadsheets',
+  'https://www.googleapis.com/auth/spreadsheets.readonly',
+];
+const DRIVE_MANAGE_SCOPES = [
+  'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/drive.readonly',
+  'https://www.googleapis.com/auth/spreadsheets.readonly',
 ];
 
-const STORAGE_KEY = 'tc.datasource.v1';
 const CACHE_KEYS_TO_CLEAR = [
+  'tc.datasource.v1',
   'tc.bootstrap.v1',
   'tc.bootstrap.v2',
   'tc.formcatalog.v3',
@@ -19,14 +40,60 @@ const CACHE_KEYS_TO_CLEAR = [
   'tc.screens.readiness.v1',
 ];
 
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const provider = new GoogleAuthProvider();
-SCOPES.forEach((scope) => provider.addScope(scope));
+const OperationType = {
+  CREATE: 'create',
+  UPDATE: 'update',
+  DELETE: 'delete',
+  LIST: 'list',
+  GET: 'get',
+  WRITE: 'write',
+};
 
-// Strictly in-memory OAuth access token (never written to localStorage/sessionStorage)
-let cachedAccessToken = null;
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const auth = getAuth(app);
+const googleProvider = new GoogleAuthProvider();
+
+function handleFirestoreError(error, operationType, path) {
+  const errInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+if (typeof window !== 'undefined') {
+  testConnection();
+}
+
+// Short-lived Google Drive/Sheets token held strictly in memory ONLY during optional on-demand Drive/Sheet actions
+let sheetImportAccessToken = null;
+let driveTokenHasWriteScope = false;
 let isSigningIn = false;
+let startupHooksFiredForUid = null;
 
 const state = {
   isCheckingAuth: true,
@@ -34,18 +101,13 @@ const state = {
   isLoggingIn: false,
   authNotice: '',
   user: null,
-  activeSheet: loadSavedSheet(),
+  workspace: null, // { tabCount, totalRows, sourceSheetTitle, lastSyncedAt }
   appBooted: false,
-  wizardOpen: false,
-  sheetMenuOpen: false,
-  diffModalOpen: false,
-  diffSourceInput: '',
-  diffLoading: false,
-  diffApplying: false,
-  diffError: '',
-  diffReport: null,
-  diffSelectedTabs: new Set(),
-  diffApplySchema: true,
+  setupOpen: false,
+  dbMenuOpen: false,
+  importModalOpen: false,
+  importBusy: false,
+  importNotice: '',
   searchQuery: 'Trainingscoach',
   searchLoading: false,
   searchError: '',
@@ -53,38 +115,34 @@ const state = {
   selectedSource: null,
   urlInput: '',
   urlChecking: false,
-  copyNameInput: '',
-  wizardNotice: '',
-  wizardBusy: false,
+  applySchemaOnImport: true,
+  // On-demand Health Sync Drive CSV import modal state
+  driveImportModalOpen: false,
+  driveFolderQuery: 'Health Sync',
+  driveFolderLoading: false,
+  driveFolderError: '',
+  driveFolders: [],
+  selectedDriveFolder: null,
+  driveFolderIdInput: '',
+  driveImportDaysBack: 2,
+  driveImportBusy: false,
+  driveImportNotice: '',
+  // On-demand maintenance busy states
+  screensBusy: false,
+  catalogBusy: false,
+  jobsBusy: false,
   confirmDialog: null,
   syncBusy: false,
+  seedBusy: false,
+  exportBusy: false,
+  lastImportReport: null,
 };
-
-function loadSavedSheet() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed && parsed.spreadsheetId ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveSheetMeta(sheet) {
-  try {
-    if (!sheet) localStorage.removeItem(STORAGE_KEY);
-    else localStorage.setItem(STORAGE_KEY, JSON.stringify(sheet));
-  } catch {
-    // ignore storage errors
-  }
-}
 
 function clearBootstrapCache() {
   try {
     for (const key of CACHE_KEYS_TO_CLEAR) localStorage.removeItem(key);
   } catch {
-    // ignore
+    // ignore storage errors
   }
 }
 
@@ -104,34 +162,61 @@ function formatIsoShort(iso) {
 }
 
 function handleUnauthorized(msg) {
-  cachedAccessToken = null;
   state.needsAuth = true;
   state.isCheckingAuth = false;
   state.authNotice =
-    msg || 'Deine Google-Sitzung ist abgelaufen. Bitte melde dich erneut an – offene Einträge in der Warteschlange bleiben erhalten.';
+    msg || 'Deine Anmeldung ist abgelaufen. Bitte melde dich erneut mit Google an – offene Einträge in der Warteschlange bleiben erhalten.';
   renderOverlay();
 }
 
+async function getFreshIdToken(forceRefresh = false) {
+  const user = auth.currentUser;
+  if (!user) return null;
+  try {
+    return await user.getIdToken(forceRefresh);
+  } catch {
+    return null;
+  }
+}
+
 async function apiFetch(url, options = {}) {
-  if (!cachedAccessToken) {
+  let idToken = await getFreshIdToken(false);
+  if (!idToken) {
     handleUnauthorized('Bitte melde dich mit deinem Google-Konto an.');
     throw new Error('Nicht angemeldet');
   }
-  const headers = {
-    Authorization: `Bearer ${cachedAccessToken}`,
-    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-    ...(state.activeSheet?.spreadsheetId ? { 'X-Spreadsheet-Id': state.activeSheet.spreadsheetId } : {}),
-    ...(state.user?.email ? { 'X-User-Email': state.user.email } : {}),
-    ...(options.headers || {}),
+  const makeRequest = async (token) => {
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.headers || {}),
+    };
+    return fetch(url, { ...options, headers });
   };
-  const res = await fetch(url, { ...options, headers });
+
+  let res = await makeRequest(idToken);
+  if (res.status === 401 && !options.skipAuthLogout) {
+    const refreshed = await getFreshIdToken(true);
+    if (refreshed) {
+      idToken = refreshed;
+      res = await makeRequest(idToken);
+    }
+  }
   const body = await res.json().catch(() => ({}));
   if (res.status === 401) {
-    handleUnauthorized(body?.error);
-    throw new Error(body?.error || 'Sitzung abgelaufen (401)');
+    if (!options.skipAuthLogout && body?.errorScope !== 'google') {
+      handleUnauthorized(body?.error);
+    }
+    const err = new Error(body?.error || 'Sitzung abgelaufen (401)');
+    err.status = 401;
+    err.errorScope = body?.errorScope || '';
+    throw err;
   }
   if (!res.ok) {
-    throw new Error(body?.error || `Fehler ${res.status}`);
+    const err = new Error(body?.error || `Fehler ${res.status}`);
+    err.status = res.status;
+    err.errorScope = body?.errorScope || '';
+    throw err;
   }
   return body;
 }
@@ -169,7 +254,54 @@ function installGasBridge() {
 
 installGasBridge();
 
-// ---------- Styles (Plates-aligned + official Google Sign-In button) ----------
+// ---------- Direct Firestore SDK reads (rule-enforced) ----------
+
+async function loadFirestoreWorkspaceSummary(uid) {
+  const userPath = `users/${uid}`;
+  let wsData = null;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid));
+    wsData = snap.exists() ? snap.data() : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, userPath);
+  }
+  if (!wsData || Number(wsData.tabCount || 0) <= 0) {
+    return null;
+  }
+
+  const tablesPath = `users/${uid}/tables`;
+  let totalRows = 0;
+  let tabCount = Number(wsData.tabCount || 0);
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'tables'),
+      where('ownerId', '==', uid),
+      limit(120)
+    );
+    const snap = await getDocs(q);
+    tabCount = snap.size || tabCount;
+    snap.forEach((d) => {
+      totalRows += Number(d.data()?.rowCount || 0);
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, tablesPath);
+  }
+
+  const updatedIso =
+    wsData.updatedAt && typeof wsData.updatedAt.toDate === 'function'
+      ? wsData.updatedAt.toDate().toISOString()
+      : new Date().toISOString();
+
+  return {
+    tabCount,
+    totalRows,
+    sourceSheetId: String(wsData.sourceSheetId || ''),
+    sourceSheetTitle: String(wsData.sourceSheetTitle || ''),
+    lastSyncedAt: updatedIso,
+  };
+}
+
+// ---------- Styles ----------
 
 function injectStyles() {
   if (document.getElementById('tc-ws-styles')) return;
@@ -202,14 +334,13 @@ function injectStyles() {
     }
     .ws-notice.err { background: var(--banner-bg); color: var(--red); border-left-color: var(--red); }
     .ws-notice.ok { background: var(--ok-bg); color: var(--ok); border-left-color: var(--ok); }
-    .ws-list { display: flex; flex-direction: column; gap: var(--tc-gap, 8px); margin: var(--tc-gap, 10px) 0; max-height: 260px; overflow-y: auto; }
+    .ws-list { display: flex; flex-direction: column; gap: var(--tc-gap, 8px); margin: var(--tc-gap, 10px) 0; max-height: 240px; overflow-y: auto; }
     .ws-item {
       display: flex; flex-direction: column; align-items: flex-start; text-align: left; width: 100%;
       padding: var(--tc-card-pad, 10px); margin: 0; border-radius: var(--tc-radius); border: 1.5px solid var(--ln);
       background: var(--card2); color: var(--ink); cursor: pointer;
     }
     .ws-item[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
-    .ws-item[aria-pressed="true"]::before { content: ""; }
     .ws-item-name { font-weight: 700; font-size: var(--tc-font-md, 15px); word-break: break-word; }
     .ws-item-meta { font-size: var(--tc-font-xs, 12px); opacity: .82; margin-top: 2px; }
     .ws-row { display: flex; gap: var(--tc-gap, 8px); align-items: stretch; margin: var(--tc-gap, 8px) 0; }
@@ -220,20 +351,20 @@ function injectStyles() {
       background: var(--field-bg); color: var(--ink);
     }
     .ws-label { display: block; font-weight: 700; font-size: var(--tc-font-sm, 14px); margin: var(--tc-gap, 10px) 0 4px; }
+    .ws-check-row {
+      display: flex; gap: 10px; align-items: flex-start; padding: 10px; border-radius: var(--tc-radius);
+      border: 1.5px solid var(--ln); background: var(--card2); margin: 8px 0; cursor: pointer; font-size: var(--tc-font-sm, 14px);
+    }
+    .ws-check-row input { width: 20px; height: 20px; margin: 2px 0 0; flex: 0 0 auto; }
     .ws-divider { border: 0; border-top: 1px solid var(--ln); margin: var(--tc-gap, 12px) 0; }
     .ws-actions { display: flex; flex-direction: column; gap: var(--tc-gap, 8px); margin-top: var(--tc-gap, 10px); }
     .ws-actions-row { display: flex; flex-wrap: wrap; gap: var(--tc-gap, 8px); margin-top: var(--tc-gap, 10px); }
-    .ws-actions-row > button, .ws-actions-row > a { flex: 1 1 140px; margin: 0; text-align: center; }
-    .ws-link-btn {
-      display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
-      min-height: var(--tc-btn-min, 44px); padding: var(--tc-btn-pad, 6px 12px); border-radius: var(--tc-radius);
-      border: 1.5px solid var(--ctl-border); background: var(--card); color: var(--ink); font-weight: 600; font-size: var(--tc-font, 15px);
-    }
+    .ws-actions-row > button { flex: 1 1 140px; margin: 0; text-align: center; }
     .ws-meta-box {
       background: var(--card2); border: 1px solid var(--ln); border-radius: var(--tc-radius);
       padding: var(--tc-card-pad, 10px); font-size: var(--tc-font-sm, 14px); margin: var(--tc-gap, 8px) 0; line-height: 1.45;
     }
-    .ws-meta-box strong { display: inline-block; min-width: 100px; }
+    .ws-meta-box strong { display: inline-block; min-width: 112px; }
     #tc-ws-header-btn {
       display: inline-flex; align-items: center; gap: 6px; margin: 0; min-height: var(--tc-btn-sm, 34px);
       padding: var(--tc-btn-pad, 4px 10px); font-size: var(--tc-font-sm, 13px); font-weight: 700; max-width: 55vw;
@@ -248,17 +379,6 @@ function injectStyles() {
       position: fixed; inset: 0; z-index: 350; background: rgba(16, 20, 24, 0.78);
       display: flex; align-items: center; justify-content: center; padding: 16px;
     }
-    .ws-diff-list { display: flex; flex-direction: column; gap: var(--tc-gap, 8px); margin: var(--tc-gap, 10px) 0; max-height: 290px; overflow-y: auto; }
-    .ws-diff-row {
-      display: flex; gap: var(--tc-gap, 10px); align-items: flex-start; padding: var(--tc-card-pad, 10px); border-radius: var(--tc-radius);
-      border: 1.5px solid var(--ln); background: var(--card2); cursor: pointer;
-    }
-    .ws-diff-row input[type="checkbox"] { width: var(--tc-check, 20px); height: var(--tc-check, 20px); margin: 2px 0 0; flex: 0 0 auto; }
-    .ws-diff-body { flex: 1 1 auto; min-width: 0; font-size: var(--tc-font-sm, 14px); line-height: 1.4; }
-    .ws-diff-title { font-weight: 700; font-size: var(--tc-font-md, 15px); }
-    .ws-diff-detail { font-size: var(--tc-font-xs, 13px); color: var(--mu); margin-top: 2px; word-break: break-word; }
-    .ws-diff-keys { font-size: var(--tc-font-xs, 12px); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: 4px; color: var(--ink); opacity: .88; word-break: break-word; }
-    /* Official Google Sign-In button style */
     .gsi-material-button {
       -moz-user-select: none; -webkit-user-select: none; -ms-user-select: none;
       background-color: #FFFFFF; background-image: none; border: 1px solid #747775;
@@ -334,16 +454,11 @@ async function handleGoogleLogin() {
   renderOverlay();
   try {
     isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Kein Google-Zugriffstoken erhalten.');
-    }
-    cachedAccessToken = credential.accessToken;
+    const result = await signInWithPopup(auth, googleProvider);
     state.user = result.user;
     state.needsAuth = false;
     state.isCheckingAuth = false;
-    await afterSignedIn();
+    await afterSignedIn(result.user);
   } catch (err) {
     console.error('Google Sign-In failed:', err);
     state.authNotice =
@@ -357,232 +472,100 @@ async function handleGoogleLogin() {
 
 async function handleSignOut() {
   await signOut(auth);
-  cachedAccessToken = null;
+  sheetImportAccessToken = null;
+  driveTokenHasWriteScope = false;
+  startupHooksFiredForUid = null;
   state.user = null;
+  state.workspace = null;
   state.needsAuth = true;
-  state.sheetMenuOpen = false;
-  state.diffModalOpen = false;
-  state.wizardOpen = false;
+  state.dbMenuOpen = false;
+  state.importModalOpen = false;
+  state.driveImportModalOpen = false;
+  state.setupOpen = false;
   state.confirmDialog = null;
   state.authNotice = 'Du wurdest abgemeldet.';
   renderHeaderControl();
   renderOverlay();
 }
 
-async function afterSignedIn() {
-  if (state.activeSheet?.spreadsheetId) {
-    state.wizardBusy = true;
-    renderOverlay();
-    try {
-      const res = await apiFetch('/api/workspace/connect', {
-        method: 'POST',
-        body: JSON.stringify({ spreadsheetId: state.activeSheet.spreadsheetId }),
-      });
-      state.activeSheet = {
-        ...state.activeSheet,
-        spreadsheetId: res.spreadsheetId,
-        title: res.title,
-        webViewLink: res.webViewLink,
-        tabCount: res.tabCount,
-        lastSyncedAt: res.syncedAt,
-      };
-      saveSheetMeta(state.activeSheet);
-      state.wizardOpen = false;
-      state.wizardBusy = false;
-      bootOrRefreshApp();
+async function afterSignedIn(user) {
+  state.isCheckingAuth = true;
+  renderOverlay();
+  try {
+    const summary = await loadFirestoreWorkspaceSummary(user.uid);
+    if (summary && summary.tabCount > 0) {
+      state.workspace = summary;
+      state.setupOpen = false;
+      state.isCheckingAuth = false;
+      bootOrRefreshApp(false);
       renderHeaderControl();
       renderOverlay();
       return;
-    } catch (err) {
-      state.wizardBusy = false;
-      state.wizardNotice =
-        'Das zuletzt verbundene Google Sheet konnte nicht geöffnet werden (' +
-        err.message +
-        '). Bitte wähle oder kopiere ein Sheet neu.';
-      state.activeSheet = null;
-      saveSheetMeta(null);
     }
-  }
-  state.wizardOpen = true;
-  renderOverlay();
-  await runDriveSearch(state.searchQuery);
-}
-
-async function runDriveSearch(query) {
-  state.searchLoading = true;
-  state.searchError = '';
-  renderOverlay();
-  try {
-    const res = await apiFetch('/api/workspace/drive/search?q=' + encodeURIComponent(query || ''));
-    state.driveFiles = Array.isArray(res.files) ? res.files : [];
-    // Preselect best Trainingscoach match if nothing selected yet
-    if (!state.selectedSource && state.driveFiles.length) {
-      const best =
-        state.driveFiles.find((f) => /Trainingscoach_DB.*MIG-05/i.test(f.name)) ||
-        state.driveFiles.find((f) => /Trainingscoach/i.test(f.name)) ||
-        state.driveFiles[0];
-      selectSourceFile(best);
-    }
+    state.workspace = null;
+    state.setupOpen = true;
+    state.isCheckingAuth = false;
+    renderOverlay();
   } catch (err) {
-    state.searchError = err.message || 'Drive-Suche fehlgeschlagen.';
-  } finally {
-    state.searchLoading = false;
+    console.error('Workspace check failed:', err);
+    state.isCheckingAuth = false;
+    state.setupOpen = true;
+    state.importNotice = 'Firestore-Status konnte nicht geladen werden. Bitte erneut versuchen.';
     renderOverlay();
   }
 }
 
-function selectSourceFile(file) {
-  state.selectedSource = file;
-  if (file) {
-    const base = String(file.name || 'Trainingscoach').replace(/\s*[–-]\s*Kopie$/i, '');
-    state.copyNameInput = `${base} – Kopie`;
-  }
-  renderOverlay();
-}
-
-async function inspectUrlOrId() {
-  const raw = state.urlInput.trim();
-  if (!raw) return;
-  state.urlChecking = true;
-  state.wizardNotice = '';
+async function handleSeedDefaultDatabase() {
+  if (state.seedBusy) return;
+  state.seedBusy = true;
+  state.importNotice = '';
   renderOverlay();
   try {
-    const res = await apiFetch('/api/workspace/sheet-meta?input=' + encodeURIComponent(raw));
-    selectSourceFile({
-      id: res.spreadsheetId,
-      name: res.title,
-      webViewLink: res.webViewLink,
+    const res = await apiFetch('/api/db/seed-default', { method: 'POST', body: JSON.stringify({}) });
+    state.workspace = {
       tabCount: res.tabCount,
-    });
-    state.wizardNotice = '';
+      totalRows: res.totalRows,
+      sourceSheetId: '',
+      sourceSheetTitle: '',
+      lastSyncedAt: res.syncedAt,
+    };
+    clearBootstrapCache();
+    state.setupOpen = false;
+    state.seedBusy = false;
+    bootOrRefreshApp(true);
+    renderHeaderControl();
+    renderOverlay();
+    if (window.TcNotify) {
+      window.TcNotify(`Firestore-Datenbank mit ${res.tabCount} Tabellen initialisiert.`, 'ok');
+    }
   } catch (err) {
-    state.wizardNotice = err.message || 'Spreadsheet-URL oder ID konnte nicht geladen werden.';
-  } finally {
-    state.urlChecking = false;
+    state.seedBusy = false;
+    state.importNotice = 'Initialisierung fehlgeschlagen: ' + err.message;
     renderOverlay();
   }
-}
-
-function openCopyConfirmation() {
-  if (!state.selectedSource) return;
-  const targetName = (state.copyNameInput || '').trim() || `${state.selectedSource.name} – Kopie`;
-  state.confirmDialog = {
-    title: 'Kopie in Google Drive erstellen?',
-    body: [
-      `Original-Sheet: ${state.selectedSource.name}`,
-      `Neue Kopie in deinem Google Drive: ${targetName}`,
-      'Alle Tabellenblätter werden vollständig kopiert. Trainingscoach liest und schreibt Trainingsdaten künftig live in diese neue Kopie. Das Original-Sheet bleibt unverändert.',
-    ],
-    confirmLabel: 'Kopie erstellen & verbinden',
-    onConfirm: async () => {
-      state.confirmDialog = null;
-      state.wizardBusy = true;
-      state.wizardNotice = '';
-      renderOverlay();
-      try {
-        const res = await apiFetch('/api/workspace/copy', {
-          method: 'POST',
-          body: JSON.stringify({
-            sourceId: state.selectedSource.id,
-            copyName: targetName,
-          }),
-        });
-        state.activeSheet = {
-          spreadsheetId: res.spreadsheetId,
-          title: res.title,
-          sourceId: state.selectedSource.id,
-          sourceTitle: state.selectedSource.name,
-          webViewLink: res.webViewLink,
-          tabCount: res.tabCount,
-          lastSyncedAt: res.syncedAt,
-        };
-        saveSheetMeta(state.activeSheet);
-        clearBootstrapCache();
-        state.wizardOpen = false;
-        state.wizardBusy = false;
-        bootOrRefreshApp(true);
-        renderHeaderControl();
-        renderOverlay();
-        if (window.TcNotify) {
-          window.TcNotify(`Kopie „${res.title}“ erstellt und als Datenquelle verbunden.`, 'ok');
-        }
-      } catch (err) {
-        state.wizardBusy = false;
-        state.wizardNotice = 'Kopie fehlgeschlagen: ' + err.message;
-        renderOverlay();
-      }
-    },
-  };
-  renderOverlay();
-}
-
-function openDirectConnectConfirmation() {
-  if (!state.selectedSource) return;
-  state.confirmDialog = {
-    title: 'Bestehendes Sheet direkt als Datenquelle nutzen?',
-    body: [
-      `Ausgewähltes Google Sheet: ${state.selectedSource.name}`,
-      'Es wird keine Kopie erstellt. Trainingscoach liest und schreibt deine Trainingsdaten künftig direkt live in dieses bestehende Sheet.',
-    ],
-    confirmLabel: 'Direkt verbinden',
-    onConfirm: async () => {
-      state.confirmDialog = null;
-      state.wizardBusy = true;
-      state.wizardNotice = '';
-      renderOverlay();
-      try {
-        const res = await apiFetch('/api/workspace/connect', {
-          method: 'POST',
-          body: JSON.stringify({ spreadsheetId: state.selectedSource.id }),
-        });
-        state.activeSheet = {
-          spreadsheetId: res.spreadsheetId,
-          title: res.title,
-          webViewLink: res.webViewLink,
-          tabCount: res.tabCount,
-          lastSyncedAt: res.syncedAt,
-        };
-        saveSheetMeta(state.activeSheet);
-        clearBootstrapCache();
-        state.wizardOpen = false;
-        state.wizardBusy = false;
-        bootOrRefreshApp(true);
-        renderHeaderControl();
-        renderOverlay();
-        if (window.TcNotify) {
-          window.TcNotify(`Datenquelle „${res.title}“ verbunden.`, 'ok');
-        }
-      } catch (err) {
-        state.wizardBusy = false;
-        state.wizardNotice = 'Verbindung fehlgeschlagen: ' + err.message;
-        renderOverlay();
-      }
-    },
-  };
-  renderOverlay();
 }
 
 async function handleManualSync() {
-  if (!state.activeSheet?.spreadsheetId || state.syncBusy) return;
+  if (!state.workspace || state.syncBusy) return;
   state.syncBusy = true;
   renderOverlay();
   try {
-    const res = await apiFetch('/api/workspace/sync', { method: 'POST', body: JSON.stringify({}) });
-    state.activeSheet = {
-      ...state.activeSheet,
-      title: res.title || state.activeSheet.title,
+    const res = await apiFetch('/api/db/sync', { method: 'POST', body: JSON.stringify({}) });
+    state.workspace = {
+      ...state.workspace,
       tabCount: res.tabCount,
+      totalRows: res.totalRows,
+      sourceSheetTitle: res.sourceSheetTitle || state.workspace.sourceSheetTitle,
       lastSyncedAt: res.syncedAt,
     };
-    saveSheetMeta(state.activeSheet);
     clearBootstrapCache();
-    state.sheetMenuOpen = false;
+    state.dbMenuOpen = false;
     renderHeaderControl();
     if (typeof window.__TC_REBOOTSTRAP__ === 'function') {
       window.__TC_REBOOTSTRAP__();
     }
     if (window.TcNotify) {
-      window.TcNotify(`Mit Google Sheet „${state.activeSheet.title}“ synchronisiert.`, 'ok');
+      window.TcNotify(`Firestore synchronisiert (${res.tabCount} Tabellen, ${res.totalRows} Einträge).`, 'ok');
     }
   } catch (err) {
     if (window.TcNotify) window.TcNotify('Sync fehlgeschlagen: ' + err.message, 'err');
@@ -592,114 +575,231 @@ async function handleManualSync() {
   }
 }
 
-function openDiffModal() {
-  state.sheetMenuOpen = false;
-  state.diffModalOpen = true;
-  state.diffError = '';
-  state.diffReport = null;
-  state.diffSelectedTabs = new Set();
-  state.diffApplySchema = true;
-  state.diffSourceInput = state.activeSheet?.sourceId || '';
-  renderOverlay();
-  if (state.diffSourceInput) {
-    runSourceDiff(state.diffSourceInput);
-  }
-}
-
-async function runSourceDiff(sourceInput) {
-  const input = String(sourceInput || '').trim();
-  if (!input) {
-    state.diffError = 'Bitte gib die URL oder ID des Original-Sheets an.';
-    renderOverlay();
-    return;
-  }
-  state.diffLoading = true;
-  state.diffError = '';
-  state.diffReport = null;
+async function handleExportJson() {
+  if (state.exportBusy) return;
+  state.exportBusy = true;
   renderOverlay();
   try {
-    const report = await apiFetch('/api/workspace/diff-source', {
-      method: 'POST',
-      body: JSON.stringify({ sourceId: input }),
-    });
-    state.diffReport = report;
-    state.diffSelectedTabs = new Set((report.diffs || []).map((d) => d.tab));
-    state.diffApplySchema = (report.schemaFindings || []).length > 0;
-    if (state.activeSheet && report.sourceId) {
-      state.activeSheet = {
-        ...state.activeSheet,
-        sourceId: report.sourceId,
-        sourceTitle: report.sourceTitle,
-      };
-      saveSheetMeta(state.activeSheet);
+    const data = await apiFetch('/api/db/export', { method: 'GET' });
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `trainingscoach-firestore-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    if (window.TcNotify) {
+      window.TcNotify('JSON-Backup aus Firestore heruntergeladen.', 'ok');
     }
   } catch (err) {
-    state.diffError = err.message || 'Vergleich fehlgeschlagen.';
+    if (window.TcNotify) window.TcNotify('Backup fehlgeschlagen: ' + err.message, 'err');
   } finally {
-    state.diffLoading = false;
+    state.exportBusy = false;
     renderOverlay();
   }
 }
 
-function openApplyDiffConfirmation() {
-  if (!state.diffReport) return;
-  const tabs = Array.from(state.diffSelectedTabs);
-  const doSchema = state.diffApplySchema && (state.diffReport.schemaFindings || []).length > 0;
-  if (!tabs.length && !doSchema) return;
+// ---------- Optional One-Time Google Sheet Import ----------
 
-  const lines = [
-    `Original-Sheet: ${state.diffReport.sourceTitle}`,
-    `Ziel-Sheet (deine Kopie): ${state.diffReport.targetTitle}`,
-  ];
-  if (tabs.length) {
-    lines.push(`Ausgewählte Tabs (${tabs.length}) werden aus dem Original-Sheet in deine Kopie übernommen: ${tabs.join(', ')}.`);
+async function authorizeGoogleDriveAccess(options = {}) {
+  const { forceConsent = false, needWrite = false } = options;
+  state.searchError = '';
+  state.importNotice = '';
+  state.driveFolderError = '';
+  state.driveImportNotice = '';
+  renderOverlay();
+  try {
+    isSigningIn = true;
+    const importProvider = new GoogleAuthProvider();
+    const scopes = needWrite ? DRIVE_MANAGE_SCOPES : SHEET_IMPORT_SCOPES;
+    scopes.forEach((s) => importProvider.addScope(s));
+    importProvider.setCustomParameters(
+      forceConsent || needWrite
+        ? { include_granted_scopes: 'true', prompt: 'consent' }
+        : { include_granted_scopes: 'true' }
+    );
+    const result = await signInWithPopup(auth, importProvider);
+    const cred = GoogleAuthProvider.credentialFromResult(result);
+    if (!cred?.accessToken) {
+      throw new Error('Kein Google-Drive-Zugriff erhalten.');
+    }
+    sheetImportAccessToken = cred.accessToken;
+    if (needWrite) driveTokenHasWriteScope = true;
+    state.user = result.user;
+    return true;
+  } catch (err) {
+    const msg =
+      err?.message || 'Google-Drive-Freigabe abgebrochen. Bitte Pop-up zulassen und erneut versuchen.';
+    state.searchError = msg;
+    state.driveFolderError = msg;
+    renderOverlay();
+    return false;
+  } finally {
+    isSigningIn = false;
   }
-  if (doSchema) {
-    lines.push('Fehlende Schema-Spalten & Validierungen aus PR #167 (z. B. Sessions.Plan_Snapshot_Json, WeekPlan.Reason) werden ergänzt.');
-  }
+}
 
+async function authorizeOneTimeSheetRead(forceConsent = false) {
+  return authorizeGoogleDriveAccess({ forceConsent, needWrite: false });
+}
+
+async function openSheetImportModal() {
+  state.dbMenuOpen = false;
+  state.importModalOpen = true;
+  state.importNotice = '';
+  state.searchError = '';
+  state.selectedSource = null;
+  renderOverlay();
+  if (!sheetImportAccessToken) {
+    const ok = await authorizeOneTimeSheetRead(false);
+    if (!ok) return;
+  }
+  await runDriveSearch(state.searchQuery);
+}
+
+async function runDriveSearch(queryText) {
+  if (!sheetImportAccessToken) {
+    const ok = await authorizeOneTimeSheetRead(Boolean(state.searchError));
+    if (!ok) return;
+  }
+  state.searchLoading = true;
+  state.searchError = '';
+  renderOverlay();
+  try {
+    const res = await apiFetch('/api/db/sheet/search', {
+      method: 'POST',
+      skipAuthLogout: true,
+      body: JSON.stringify({
+        query: queryText || '',
+        googleAccessToken: sheetImportAccessToken,
+      }),
+    });
+    state.driveFiles = Array.isArray(res.files) ? res.files : [];
+    if (!state.selectedSource && state.driveFiles.length) {
+      const best =
+        state.driveFiles.find((f) => /Trainingscoach_DB/i.test(f.name)) ||
+        state.driveFiles.find((f) => /Trainingscoach/i.test(f.name)) ||
+        state.driveFiles[0];
+      state.selectedSource = best;
+    }
+  } catch (err) {
+    if (err.status === 401 || err.status === 403) {
+      sheetImportAccessToken = null;
+      state.searchError =
+        'Google-Drive-Leseberechtigung fehlt oder abgelaufen. Klicke auf „Suchen“, um den Lesezugriff erneut freizugeben.';
+    } else {
+      state.searchError = err.message || 'Drive-Suche fehlgeschlagen.';
+    }
+  } finally {
+    state.searchLoading = false;
+    renderOverlay();
+  }
+}
+
+async function inspectUrlOrId() {
+  const raw = state.urlInput.trim();
+  if (!raw) return;
+  if (!sheetImportAccessToken) {
+    const ok = await authorizeOneTimeSheetRead(Boolean(state.importNotice));
+    if (!ok) return;
+  }
+  state.urlChecking = true;
+  state.importNotice = '';
+  renderOverlay();
+  try {
+    const res = await apiFetch('/api/db/sheet/meta', {
+      method: 'POST',
+      skipAuthLogout: true,
+      body: JSON.stringify({
+        input: raw,
+        googleAccessToken: sheetImportAccessToken,
+      }),
+    });
+    state.selectedSource = {
+      id: res.spreadsheetId,
+      name: res.title,
+      webViewLink: res.webViewLink,
+      tabCount: res.tabCount,
+    };
+  } catch (err) {
+    if (err.status === 401 || err.status === 403) {
+      sheetImportAccessToken = null;
+    }
+    state.importNotice = err.message || 'Spreadsheet-URL oder ID konnte nicht geladen werden.';
+  } finally {
+    state.urlChecking = false;
+    renderOverlay();
+  }
+}
+
+function openImportConfirmation() {
+  if (!state.selectedSource) return;
+  const src = state.selectedSource;
   state.confirmDialog = {
-    title: 'Änderungen in deine Kopie übernehmen?',
-    body: lines,
-    confirmLabel: 'Jetzt übertragen',
+    title: 'Einmalig nach Firestore importieren?',
+    body: [
+      `Quelle (nur lesend): ${src.name}`,
+      'Alle Tabellenblätter und Trainingsdaten werden in deine eigene Firebase-Firestore-Datenbank übertragen. Danach arbeitet Trainingscoach vollständig ohne Google Sheet.',
+      state.applySchemaOnImport
+        ? 'Fehlende Spalten aus dem aktuellen Schema (tabs.json) werden beim Import automatisch ergänzt.'
+        : 'Tabellen werden unverändert übernommen.',
+    ],
+    confirmLabel: 'Jetzt nach Firestore importieren',
     onConfirm: async () => {
       state.confirmDialog = null;
-      state.diffApplying = true;
-      state.diffError = '';
+      if (!sheetImportAccessToken) {
+        const ok = await authorizeOneTimeSheetRead(true);
+        if (!ok) return;
+      }
+      state.importBusy = true;
+      state.importNotice = '';
       renderOverlay();
       try {
-        const res = await apiFetch('/api/workspace/apply-source-diff', {
+        const res = await apiFetch('/api/db/import-sheet', {
           method: 'POST',
+          skipAuthLogout: true,
           body: JSON.stringify({
-            sourceId: state.diffReport.sourceId,
-            tabs,
-            applySchema: doSchema,
+            sourceId: src.id,
+            applySchema: state.applySchemaOnImport,
+            googleAccessToken: sheetImportAccessToken,
           }),
         });
-        state.activeSheet = {
-          ...state.activeSheet,
+        // Discard Google Drive/Sheets token immediately after migration
+        sheetImportAccessToken = null;
+        state.workspace = {
           tabCount: res.tabCount,
+          totalRows: res.totalRows,
+          sourceSheetId: res.sourceId,
+          sourceSheetTitle: res.sourceTitle,
           lastSyncedAt: res.syncedAt,
         };
-        saveSheetMeta(state.activeSheet);
+        state.lastImportReport = {
+          sourceTitle: res.sourceTitle,
+          tabCount: res.tabCount,
+          totalRows: res.totalRows,
+          importedTabs: Array.isArray(res.importedTabs) ? res.importedTabs : [],
+        };
         clearBootstrapCache();
-        state.diffApplying = false;
-        state.diffModalOpen = false;
-        state.diffReport = null;
+        state.importBusy = false;
+        state.importModalOpen = false;
+        state.setupOpen = false;
+        bootOrRefreshApp(true);
         renderHeaderControl();
         renderOverlay();
-        if (typeof window.__TC_REBOOTSTRAP__ === 'function') {
-          window.__TC_REBOOTSTRAP__();
-        }
         if (window.TcNotify) {
-          const parts = [];
-          if (res.updatedTabs?.length) parts.push(`${res.updatedTabs.length} Tab(s) übertragen`);
-          if (res.schemaApplied?.length) parts.push(`${res.schemaApplied.length} Schema-Update(s)`);
-          window.TcNotify(`Änderungen übernommen (${parts.join(', ') || 'aktuell'}).`, 'ok');
+          window.TcNotify(
+            `Komplettimport abgeschlossen: ${res.tabCount} Tabellen (${res.totalRows} Einträge) jetzt in Firestore.`,
+            'ok'
+          );
         }
       } catch (err) {
-        state.diffApplying = false;
-        state.diffError = 'Übertragung fehlgeschlagen: ' + err.message;
+        if (err.errorScope === 'google' && (err.status === 401 || err.status === 403)) {
+          sheetImportAccessToken = null;
+        }
+        state.importBusy = false;
+        state.importNotice = 'Import fehlgeschlagen: ' + err.message;
         renderOverlay();
       }
     },
@@ -707,20 +807,315 @@ function openApplyDiffConfirmation() {
   renderOverlay();
 }
 
-function bootOrRefreshApp(switchedSheet = false) {
+// ---------- App-Start Background Hooks & On-Demand Maintenance ----------
+
+function fireStartupHooksOnce() {
+  const uid = state.user?.uid;
+  if (!uid || !state.workspace || startupHooksFiredForUid === uid) return;
+  startupHooksFiredForUid = uid;
+  // Run completely non-blocking in the background after App Start:
+  // - logRetentionTick (every App Start)
+  // - weekPlanTick_(true) (only on configured Config.week_start_day)
+  // - jobsTick_ (only if pending jobs exist)
+  apiFetch('/api/db/startup-hooks', {
+    method: 'POST',
+    skipAuthLogout: true,
+    body: JSON.stringify({}),
+  })
+    .then((res) => {
+      if (res?.weekPlan?.triggered && !res?.weekPlan?.alreadyQueued && window.TcNotify) {
+        window.TcNotify(
+          `Wochenstart (${res.weekPlan.weekStart || 'heute'}): Wochenplaner wurde automatisch angestoßen.`,
+          'ok'
+        );
+        if (typeof window.__TC_REBOOTSTRAP__ === 'function') {
+          window.__TC_REBOOTSTRAP__();
+        }
+      }
+    })
+    .catch((err) => {
+      console.warn('Startup hooks warning:', err?.message || err);
+    });
+}
+
+async function openDriveImportModal() {
+  state.dbMenuOpen = false;
+  state.driveImportModalOpen = true;
+  state.driveImportNotice = '';
+  state.driveFolderError = '';
+  renderOverlay();
+  if (!sheetImportAccessToken) {
+    const ok = await authorizeGoogleDriveAccess({ forceConsent: false, needWrite: false });
+    if (!ok) return;
+  }
+  await runDriveFolderSearch(state.driveFolderQuery);
+}
+
+async function runDriveFolderSearch(queryText) {
+  if (!sheetImportAccessToken) {
+    const ok = await authorizeGoogleDriveAccess({ forceConsent: Boolean(state.driveFolderError), needWrite: false });
+    if (!ok) return;
+  }
+  state.driveFolderLoading = true;
+  state.driveFolderError = '';
+  renderOverlay();
+  try {
+    const res = await apiFetch('/api/db/drive/folders', {
+      method: 'POST',
+      skipAuthLogout: true,
+      body: JSON.stringify({
+        query: queryText || '',
+        googleAccessToken: sheetImportAccessToken,
+      }),
+    });
+    state.driveFolders = Array.isArray(res.folders) ? res.folders : [];
+    if (res.savedFolderId && !state.driveFolderIdInput) {
+      state.driveFolderIdInput = res.savedFolderId;
+    }
+    if (!state.selectedDriveFolder) {
+      const savedMatch = res.savedFolderId
+        ? state.driveFolders.find((f) => f.id === res.savedFolderId)
+        : null;
+      const nameMatch = state.driveFolders.find((f) => /health\s*sync/i.test(f.name));
+      state.selectedDriveFolder = savedMatch || nameMatch || state.driveFolders[0] || null;
+    }
+  } catch (err) {
+    if (err.status === 401 || err.status === 403) {
+      sheetImportAccessToken = null;
+      driveTokenHasWriteScope = false;
+      state.driveFolderError =
+        'Google-Drive-Leseberechtigung fehlt oder ist abgelaufen. Klicke auf „Suchen“, um den Zugriff freizugeben.';
+    } else {
+      state.driveFolderError = err.message || 'Drive-Ordnersuche fehlgeschlagen.';
+    }
+  } finally {
+    state.driveFolderLoading = false;
+    renderOverlay();
+  }
+}
+
+async function handleRunDriveImport() {
+  if (state.driveImportBusy) return;
+  const folderId = (state.driveFolderIdInput || '').trim() || state.selectedDriveFolder?.id || '';
+  if (!folderId) {
+    state.driveImportNotice = 'Bitte zuerst einen Google-Drive-Ordner auswählen oder eine Ordner-ID eintragen.';
+    renderOverlay();
+    return;
+  }
+  if (!sheetImportAccessToken) {
+    const ok = await authorizeGoogleDriveAccess({ forceConsent: false, needWrite: false });
+    if (!ok) return;
+  }
+  state.driveImportBusy = true;
+  state.driveImportNotice = '';
+  renderOverlay();
+  try {
+    const res = await apiFetch('/api/db/drive-import', {
+      method: 'POST',
+      skipAuthLogout: true,
+      body: JSON.stringify({
+        folderId,
+        daysBack: Number(state.driveImportDaysBack) || 2,
+        googleAccessToken: sheetImportAccessToken,
+      }),
+    });
+    state.driveImportBusy = false;
+    if (!res.ok && res.error) {
+      state.driveImportNotice = 'Import meldet Fehler: ' + res.error;
+      renderOverlay();
+      return;
+    }
+    state.driveImportModalOpen = false;
+    clearBootstrapCache();
+    renderOverlay();
+    if (typeof window.__TC_REBOOTSTRAP__ === 'function') {
+      window.__TC_REBOOTSTRAP__();
+    }
+    if (window.TcNotify) {
+      window.TcNotify(
+        `Health-Sync-Import abgeschlossen (${res.folderName || folderId}): ${res.files} CSVs, ${res.processed} Tage verarbeitet, ${res.ops} Schreibvorgänge.`,
+        'ok'
+      );
+    }
+  } catch (err) {
+    if (err.errorScope === 'google' && (err.status === 401 || err.status === 403)) {
+      sheetImportAccessToken = null;
+      driveTokenHasWriteScope = false;
+    }
+    state.driveImportBusy = false;
+    state.driveImportNotice = 'Health-Sync-Import fehlgeschlagen: ' + err.message;
+    renderOverlay();
+  }
+}
+
+async function handleScreensRetentionPreview() {
+  if (state.screensBusy) return;
+  if (!sheetImportAccessToken || !driveTokenHasWriteScope) {
+    const ok = await authorizeGoogleDriveAccess({ forceConsent: true, needWrite: true });
+    if (!ok) return;
+  }
+  state.screensBusy = true;
+  renderOverlay();
+  try {
+    const preview = await apiFetch('/api/db/screens-retention', {
+      method: 'POST',
+      skipAuthLogout: true,
+      body: JSON.stringify({
+        dryRun: true,
+        googleAccessToken: sheetImportAccessToken,
+      }),
+    });
+    state.screensBusy = false;
+    if (preview.error) {
+      if (window.TcNotify) window.TcNotify('Screenshot-Prüfung: ' + preview.error, 'err');
+      renderOverlay();
+      return;
+    }
+    const dueFiles = Array.isArray(preview.dueFiles) ? preview.dueFiles : [];
+    if (dueFiles.length === 0) {
+      if (window.TcNotify) {
+        window.TcNotify(
+          `Screenshots geprüft (${preview.scanned} Dateien in „${preview.folderName}“): Keine abgelaufenen Screenshots vorhanden.`,
+          'ok'
+        );
+      }
+      renderOverlay();
+      return;
+    }
+    const previewNames = dueFiles
+      .slice(0, 8)
+      .map((f) => `• ${f.name}${f.createdTime ? ' (' + formatIsoShort(f.createdTime) + ')' : ''}`)
+      .join('\n');
+    const moreLine = dueFiles.length > 8 ? `\n… sowie ${dueFiles.length - 8} weitere Dateien.` : '';
+    state.confirmDialog = {
+      title: `${dueFiles.length} abgelaufene Screenshots in den Papierkorb verschieben?`,
+      body: [
+        `Geprüfter Drive-Ordner: ${preview.folderName} (${preview.scanned} Dateien insgesamt).`,
+        'Folgende abgelaufene Dateien werden in den Google-Drive-Papierkorb verschoben (dort 30 Tage wiederherstellbar):',
+        previewNames + moreLine,
+      ],
+      confirmLabel: `${dueFiles.length} Dateien in Papierkorb verschieben`,
+      onConfirm: async () => {
+        state.confirmDialog = null;
+        state.screensBusy = true;
+        renderOverlay();
+        try {
+          const exec = await apiFetch('/api/db/screens-retention', {
+            method: 'POST',
+            skipAuthLogout: true,
+            body: JSON.stringify({
+              dryRun: false,
+              folderId: preview.folderId,
+              confirmedFileIds: dueFiles.map((f) => f.id),
+              googleAccessToken: sheetImportAccessToken,
+            }),
+          });
+          state.screensBusy = false;
+          state.dbMenuOpen = false;
+          renderOverlay();
+          if (window.TcNotify) {
+            window.TcNotify(
+              `Screenshots aufgeräumt: ${exec.trashed} in den Papierkorb verschoben${exec.failed ? `, ${exec.failed} Fehler` : ''}.`,
+              exec.failed ? 'err' : 'ok'
+            );
+          }
+        } catch (err) {
+          if (err.errorScope === 'google' && (err.status === 401 || err.status === 403)) {
+            sheetImportAccessToken = null;
+            driveTokenHasWriteScope = false;
+          }
+          state.screensBusy = false;
+          renderOverlay();
+          if (window.TcNotify) window.TcNotify('Screenshot-Bereinigung fehlgeschlagen: ' + err.message, 'err');
+        }
+      },
+    };
+    renderOverlay();
+  } catch (err) {
+    if (err.errorScope === 'google' && (err.status === 401 || err.status === 403)) {
+      sheetImportAccessToken = null;
+      driveTokenHasWriteScope = false;
+    }
+    state.screensBusy = false;
+    renderOverlay();
+    if (window.TcNotify) window.TcNotify('Screenshot-Prüfung fehlgeschlagen: ' + err.message, 'err');
+  }
+}
+
+async function handleManualCatalogSync() {
+  if (state.catalogBusy) return;
+  state.catalogBusy = true;
+  renderOverlay();
+  try {
+    const res = await apiFetch('/api/db/catalog-sync', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    state.catalogBusy = false;
+    renderOverlay();
+    if (!res.ok) {
+      if (window.TcNotify) window.TcNotify('Modellkatalog: ' + (res.msg || 'Abruf fehlgeschlagen.'), 'err');
+      return;
+    }
+    if (window.TcNotify) {
+      window.TcNotify(
+        `Modellkatalog in Firestore gespeichert: +${res.inserted || 0} neu, ~${res.updated || 0} aktualisiert, ${res.unchanged || 0} unverändert (${res.currency || 'USD'}).`,
+        'ok'
+      );
+    }
+  } catch (err) {
+    state.catalogBusy = false;
+    renderOverlay();
+    if (window.TcNotify) window.TcNotify('Modellkatalog-Sync fehlgeschlagen: ' + err.message, 'err');
+  }
+}
+
+async function handleRunPendingJobsNow() {
+  if (state.jobsBusy) return;
+  state.jobsBusy = true;
+  renderOverlay();
+  try {
+    const res = await apiFetch('/api/rpc/api_processJobs', {
+      method: 'POST',
+      body: JSON.stringify({ args: [5] }),
+    });
+    state.jobsBusy = false;
+    renderOverlay();
+    const data = res?.result?.data || {};
+    if (window.TcNotify) {
+      window.TcNotify(
+        data.ran
+          ? `Offene Jobs verarbeitet (${data.processed || 1} Job${(data.processed || 1) === 1 ? '' : 's'}).`
+          : 'Aktuell sind keine offenen Jobs in der Warteschlange.',
+        'ok'
+      );
+    }
+    if (data.ran && typeof window.__TC_REBOOTSTRAP__ === 'function') {
+      clearBootstrapCache();
+      window.__TC_REBOOTSTRAP__();
+    }
+  } catch (err) {
+    state.jobsBusy = false;
+    renderOverlay();
+    if (window.TcNotify) window.TcNotify('Job-Verarbeitung fehlgeschlagen: ' + err.message, 'err');
+  }
+}
+
+function bootOrRefreshApp(forceRebootstrap = false) {
   if (!state.appBooted) {
     state.appBooted = true;
     clearBootstrapCache();
     if (typeof window.__TC_BOOT_APP__ === 'function') {
       window.__TC_BOOT_APP__();
     }
-  } else if (switchedSheet) {
+  } else if (forceRebootstrap) {
     if (typeof window.__TC_REBOOTSTRAP__ === 'function') {
       window.__TC_REBOOTSTRAP__();
     } else {
       location.reload();
     }
   }
+  fireStartupHooksOnce();
 }
 
 // ---------- UI Rendering ----------
@@ -729,7 +1124,7 @@ function renderHeaderControl() {
   const header = document.querySelector('header.top');
   if (!header) return;
   let btn = document.getElementById('tc-ws-header-btn');
-  if (state.needsAuth || !state.activeSheet) {
+  if (state.needsAuth || !state.workspace) {
     if (btn) btn.remove();
     return;
   }
@@ -738,7 +1133,7 @@ function renderHeaderControl() {
     btn.id = 'tc-ws-header-btn';
     btn.type = 'button';
     btn.addEventListener('click', () => {
-      state.sheetMenuOpen = true;
+      state.dbMenuOpen = true;
       renderOverlay();
     });
     const status = document.getElementById('status');
@@ -746,8 +1141,12 @@ function renderHeaderControl() {
   }
   btn.textContent = '';
   btn.appendChild(el('span', { className: 'ws-dot', 'aria-hidden': 'true' }));
-  btn.appendChild(document.createTextNode(state.activeSheet.title || 'Google Sheet'));
-  btn.title = `Aktive Datenquelle: ${state.activeSheet.title}`;
+  btn.appendChild(
+    document.createTextNode(
+      state.workspace.tabCount ? `Firestore · ${state.workspace.tabCount} Tab.` : 'Firestore'
+    )
+  );
+  btn.title = 'Aktive Datenbank: Firebase Firestore';
 }
 
 function renderConfirmModal() {
@@ -761,7 +1160,7 @@ function renderConfirmModal() {
     { className: 'ws-card', role: 'alertdialog', 'aria-modal': 'true' },
     el('div', { className: 'ws-kicker' }, 'Bestätigung erforderlich'),
     el('h2', { className: 'ws-title' }, dlg.title),
-    ...dlg.body.map((p) => el('p', { className: 'ws-sub' }, p)),
+    ...dlg.body.map((p) => el('p', { className: 'ws-sub', style: 'white-space:pre-line' }, p)),
     el(
       'div',
       { className: 'ws-actions-row' },
@@ -796,18 +1195,20 @@ function renderOverlay() {
   const existing = document.getElementById('tc-ws-backdrop');
   if (existing) existing.remove();
 
-  const shouldGate = state.isCheckingAuth || state.needsAuth || !state.activeSheet || state.wizardOpen;
+  const shouldGate =
+    state.isCheckingAuth || state.needsAuth || (!state.workspace && !state.importModalOpen) || state.setupOpen;
   document.body.classList.toggle('ws-gated', shouldGate);
   renderHeaderControl();
 
-  if (!shouldGate && !state.sheetMenuOpen && !state.diffModalOpen) {
+  if (!shouldGate && !state.dbMenuOpen && !state.importModalOpen && !state.driveImportModalOpen) {
     renderConfirmModal();
     return;
   }
 
   const backdrop = el('div', {
     id: 'tc-ws-backdrop',
-    className: (state.sheetMenuOpen || state.diffModalOpen) && !shouldGate ? 'modal-mode' : '',
+    className:
+      (state.dbMenuOpen || state.importModalOpen || state.driveImportModalOpen) && state.workspace ? 'modal-mode' : '',
   });
 
   if (state.isCheckingAuth) {
@@ -815,9 +1216,9 @@ function renderOverlay() {
       el(
         'div',
         { className: 'ws-card' },
-        el('div', { className: 'ws-kicker' }, 'Trainingscoach'),
-        el('h1', { className: 'ws-title' }, 'Verbindung wird geprüft …'),
-        el('p', { className: 'ws-sub' }, 'Anmeldestatus wird geladen.')
+        el('div', { className: 'ws-kicker' }, 'Trainingscoach · Firebase Firestore'),
+        el('h1', { className: 'ws-title' }, 'Datenbank wird geladen …'),
+        el('p', { className: 'ws-sub' }, 'Anmeldung und Firestore-Workspace werden geprüft.')
       )
     );
   } else if (state.needsAuth) {
@@ -825,29 +1226,29 @@ function renderOverlay() {
       el(
         'div',
         { className: 'ws-card' },
-        el('div', { className: 'ws-kicker' }, 'Trainingscoach · Google Workspace'),
-        el('h1', { className: 'ws-title' }, 'Mit Google Sheet verbinden'),
+        el('div', { className: 'ws-kicker' }, 'Trainingscoach · Firebase Firestore'),
+        el('h1', { className: 'ws-title' }, 'Anmelden'),
         el(
           'p',
           { className: 'ws-sub' },
-          'Melde dich mit deinem Google-Konto an, um dein Trainingscoach-Spreadsheet in Google Drive zu finden, eine vollständige Kopie anzulegen und deine Trainingsdaten live zu lesen und zu speichern.'
+          'Deine Trainingsdaten werden direkt in deiner persönlichen Firebase-Firestore-Datenbank gespeichert – schnell, ohne Sheet-Abhängigkeit und ohne ablaufende Drive-Tokens.'
         ),
         state.authNotice ? el('div', { className: 'ws-notice' }, state.authNotice) : null,
         el(
           'div',
           { className: 'ws-meta-box' },
-          el('div', null, el('strong', null, 'Google Drive:'), 'Original-Sheet suchen & Kopie erstellen'),
-          el('div', null, el('strong', null, 'Google Sheets:'), 'Alle 36 Tabs live lesen & Änderungen speichern')
+          el('div', null, el('strong', null, 'Datenbank:'), 'Firebase Firestore (privat, pro Konto isoliert)'),
+          el('div', null, el('strong', null, 'Migration:'), 'Bestehendes Google Sheet einmalig importierbar')
         ),
         createGoogleSignInButton(state.isLoggingIn, handleGoogleLogin)
       )
     );
-  } else if (state.wizardOpen || !state.activeSheet) {
+  } else if (state.importModalOpen) {
     const searchInput = el('input', {
       type: 'search',
       className: 'ws-input',
       value: state.searchQuery,
-      placeholder: 'Name in Google Drive suchen (z. B. Trainingscoach) …',
+      placeholder: 'Sheet in Google Drive suchen (z. B. Trainingscoach) …',
       onInput: (e) => {
         state.searchQuery = e.target.value;
       },
@@ -864,15 +1265,6 @@ function renderOverlay() {
         state.urlInput = e.target.value;
       },
     });
-    const copyField = el('input', {
-      type: 'text',
-      className: 'ws-input',
-      value: state.copyNameInput,
-      placeholder: 'Name der neuen Kopie in Google Drive',
-      onInput: (e) => {
-        state.copyNameInput = e.target.value;
-      },
-    });
 
     const listBox = state.searchLoading
       ? el('p', { className: 'ws-sub' }, 'Durchsuche Google Drive nach Spreadsheets …')
@@ -882,7 +1274,7 @@ function renderOverlay() {
           ? el(
               'p',
               { className: 'ws-sub' },
-              'Keine passenden Google Sheets gefunden. Probiere einen anderen Suchbegriff oder füge unten direkt die URL ein.'
+              'Keine passenden Google Sheets gefunden. Gib oben einen Suchbegriff ein oder füge unten die Sheet-URL ein.'
             )
           : el(
               'div',
@@ -894,7 +1286,10 @@ function renderOverlay() {
                     type: 'button',
                     className: 'ws-item',
                     'aria-pressed': state.selectedSource?.id === f.id ? 'true' : 'false',
-                    onClick: () => selectSourceFile(f),
+                    onClick: () => {
+                      state.selectedSource = f;
+                      renderOverlay();
+                    },
                   },
                   el('span', { className: 'ws-item-name' }, f.name),
                   el('span', { className: 'ws-item-meta' }, 'Zuletzt geändert: ' + formatIsoShort(f.modifiedTime))
@@ -902,352 +1297,413 @@ function renderOverlay() {
               )
             );
 
-    const card = el(
-      'div',
-      { className: 'ws-card' },
-      el('div', { className: 'ws-kicker' }, `Angemeldet als ${state.user?.email || ''}`),
-      el('h1', { className: 'ws-title' }, 'Datenquelle kopieren & verbinden'),
-      el(
-        'p',
-        { className: 'ws-sub' },
-        'Wähle dein Original-Spreadsheet (z. B. Trainingscoach_DB (MIG-05 Test)) aus Google Drive oder füge den Link ein. Die App erstellt eine vollständige Kopie mit allen Tabs und nutzt sie live als Datenquelle.'
-      ),
-      state.wizardNotice ? el('div', { className: 'ws-notice err' }, state.wizardNotice) : null,
-      state.wizardBusy ? el('div', { className: 'ws-notice' }, 'Spreadsheet wird kopiert und synchronisiert …') : null,
-      el('label', { className: 'ws-label' }, '1. Original-Sheet in Google Drive suchen'),
+    backdrop.appendChild(
       el(
         'div',
-        { className: 'ws-row' },
-        searchInput,
-        el('button', { type: 'button', disabled: state.searchLoading, onClick: () => runDriveSearch(state.searchQuery) }, 'Suchen'),
+        { className: 'ws-card', role: 'dialog', 'aria-modal': 'true' },
+        el('div', { className: 'ws-kicker' }, 'Einmaliger Umzug nach Firestore'),
+        el('h2', { className: 'ws-title' }, 'Aus Google Sheet importieren'),
         el(
-          'button',
-          {
-            type: 'button',
-            disabled: state.searchLoading,
-            onClick: () => {
-              state.searchQuery = '';
-              runDriveSearch('');
+          'p',
+          { className: 'ws-sub' },
+          'Wähle dein bestehendes Trainingscoach-Sheet (nur Lesezugriff). Alle Tabellen und Daten werden nach Firestore kopiert; danach wird das Sheet nicht mehr benötigt.'
+        ),
+        state.importNotice ? el('div', { className: 'ws-notice err' }, state.importNotice) : null,
+        state.importBusy
+          ? el('div', { className: 'ws-notice' }, 'Importiere alle Tabellen nach Firebase Firestore …')
+          : null,
+        el('label', { className: 'ws-label' }, '1. Sheet in Google Drive suchen'),
+        el(
+          'div',
+          { className: 'ws-row' },
+          searchInput,
+          el(
+            'button',
+            { type: 'button', disabled: state.searchLoading || state.importBusy, onClick: () => runDriveSearch(state.searchQuery) },
+            'Suchen'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              disabled: state.searchLoading || state.importBusy,
+              onClick: () => {
+                state.searchQuery = '';
+                runDriveSearch('');
+              },
             },
-          },
-          'Alle'
-        )
-      ),
-      listBox,
-      el('label', { className: 'ws-label' }, 'Oder Google-Sheet-URL / ID direkt einfügen'),
-      el(
-        'div',
-        { className: 'ws-row' },
-        urlField,
-        el('button', { type: 'button', disabled: state.urlChecking, onClick: inspectUrlOrId }, state.urlChecking ? 'Prüfe …' : 'Laden')
-      ),
-      el('hr', { className: 'ws-divider' }),
-      state.selectedSource
-        ? el(
-            'div',
-            null,
-            el(
+            'Alle'
+          )
+        ),
+        listBox,
+        el('label', { className: 'ws-label' }, 'Oder Google-Sheet-URL / ID einfügen'),
+        el(
+          'div',
+          { className: 'ws-row' },
+          urlField,
+          el(
+            'button',
+            { type: 'button', disabled: state.urlChecking || state.importBusy, onClick: inspectUrlOrId },
+            state.urlChecking ? 'Prüfe …' : 'Laden'
+          )
+        ),
+        state.selectedSource
+          ? el(
               'div',
-              { className: 'ws-meta-box' },
-              el('div', null, el('strong', null, 'Ausgewählt:'), state.selectedSource.name),
-              el('div', null, el('strong', null, 'Sheet-ID:'), state.selectedSource.id)
-            ),
-            el('label', { className: 'ws-label' }, '2. Name für die Kopie in deinem Google Drive'),
-            copyField,
-            el(
-              'div',
-              { className: 'ws-actions' },
+              null,
               el(
+                'div',
+                { className: 'ws-meta-box' },
+                el('div', null, el('strong', null, 'Ausgewählt:'), state.selectedSource.name),
+                el('div', null, el('strong', null, 'Sheet-ID:'), state.selectedSource.id)
+              ),
+              el(
+                'label',
+                { className: 'ws-check-row' },
+                el('input', {
+                  type: 'checkbox',
+                  checked: state.applySchemaOnImport ? true : false,
+                  onChange: (e) => {
+                    state.applySchemaOnImport = e.target.checked;
+                    renderOverlay();
+                  },
+                }),
+                el('span', null, 'Fehlende Spalten & Tabellen gemäß aktuellem Schema (tabs.json) automatisch ergänzen')
+              )
+            )
+          : null,
+        el(
+          'div',
+          { className: 'ws-actions' },
+          state.selectedSource
+            ? el(
                 'button',
                 {
                   type: 'button',
                   className: 'primary',
-                  disabled: state.wizardBusy,
-                  onClick: openCopyConfirmation,
+                  disabled: state.importBusy,
+                  onClick: openImportConfirmation,
                 },
-                'Kopie erstellen & als Datenquelle verbinden'
-              ),
-              el(
-                'button',
-                {
-                  type: 'button',
-                  disabled: state.wizardBusy,
-                  onClick: openDirectConnectConfirmation,
-                },
-                'Ausgewähltes Sheet direkt verbinden (ohne Kopie)'
+                state.importBusy ? 'Import läuft …' : 'Jetzt nach Firestore importieren'
               )
-            )
-          )
-        : el('p', { className: 'ws-sub' }, 'Wähle oben ein Spreadsheet aus, um eine Kopie anzulegen.'),
-      el(
-        'div',
-        { className: 'ws-actions-row' },
-        state.activeSheet
-          ? el(
-              'button',
-              {
-                type: 'button',
-                onClick: () => {
-                  state.wizardOpen = false;
-                  renderOverlay();
-                },
+            : null,
+          el(
+            'button',
+            {
+              type: 'button',
+              disabled: state.importBusy,
+              onClick: () => {
+                state.importModalOpen = false;
+                renderOverlay();
               },
-              'Zurück zur App'
-            )
-          : null,
-        el('button', { type: 'button', onClick: handleSignOut }, 'Abmelden')
+            },
+            'Zurück'
+          )
+        )
       )
     );
-    backdrop.appendChild(card);
-  } else if (state.diffModalOpen && state.activeSheet) {
-    const rep = state.diffReport;
-    const sourceField = el('input', {
-      type: 'text',
+  } else if (state.setupOpen || !state.workspace) {
+    backdrop.appendChild(
+      el(
+        'div',
+        { className: 'ws-card' },
+        el('div', { className: 'ws-kicker' }, `Angemeldet als ${state.user?.email || ''}`),
+        el('h1', { className: 'ws-title' }, 'Firestore-Datenbank einrichten'),
+        el(
+          'p',
+          { className: 'ws-sub' },
+          'Deine Firestore-Datenbank ist noch leer. Du kannst entweder einmalig alle Daten aus deinem bisherigen Google Sheet übernehmen oder direkt mit einer sauberen neuen Datenbank starten.'
+        ),
+        state.importNotice ? el('div', { className: 'ws-notice err' }, state.importNotice) : null,
+        state.seedBusy ? el('div', { className: 'ws-notice' }, 'Initialisiere neue Firestore-Datenbank …') : null,
+        el(
+          'div',
+          { className: 'ws-actions' },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'primary',
+              disabled: state.seedBusy,
+              onClick: openSheetImportModal,
+            },
+            'Aus Google Sheet einmalig importieren'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              disabled: state.seedBusy,
+              onClick: handleSeedDefaultDatabase,
+            },
+            state.seedBusy ? 'Wird erstellt …' : 'Neu mit leerer Firestore-Datenbank starten'
+          )
+        ),
+        el(
+          'div',
+          { className: 'ws-actions-row' },
+          el('button', { type: 'button', onClick: handleSignOut }, 'Abmelden')
+        )
+      )
+    );
+  } else if (state.driveImportModalOpen && state.workspace) {
+    const folderQueryInput = el('input', {
+      type: 'search',
       className: 'ws-input',
-      value: state.diffSourceInput,
-      placeholder: 'Original-Sheet URL oder ID (z. B. Trainingscoach_DB)',
+      value: state.driveFolderQuery,
+      placeholder: 'Ordner in Google Drive suchen (z. B. Health Sync) …',
       onInput: (e) => {
-        state.diffSourceInput = e.target.value;
+        state.driveFolderQuery = e.target.value;
       },
       onKeydown: (e) => {
-        if (e.key === 'Enter') runSourceDiff(state.diffSourceInput);
+        if (e.key === 'Enter') runDriveFolderSearch(state.driveFolderQuery);
       },
     });
+    const folderIdInput = el('input', {
+      type: 'text',
+      className: 'ws-input',
+      value: state.driveFolderIdInput,
+      placeholder: 'Oder Google-Drive-Ordner-ID direkt eingeben',
+      onInput: (e) => {
+        state.driveFolderIdInput = e.target.value;
+      },
+    });
+    const daysSelect = el(
+      'select',
+      {
+        className: 'ws-input',
+        onChange: (e) => {
+          state.driveImportDaysBack = Number(e.target.value) || 2;
+        },
+      },
+      ...[
+        { v: 2, label: 'Letzte 2 Tage (Standard)' },
+        { v: 7, label: 'Letzte 7 Tage (Backfill)' },
+        { v: 21, label: 'Letzte 21 Tage (großer Backfill)' },
+      ].map((opt) =>
+        el('option', { value: String(opt.v), selected: state.driveImportDaysBack === opt.v ? true : false }, opt.label)
+      )
+    );
 
-    const diffListNodes = [];
-    if (rep) {
-      if (!rep.diffs.length && !(rep.schemaFindings || []).length) {
-        diffListNodes.push(
-          el('div', { className: 'ws-notice ok' }, `Alle ${rep.unchangedCount} Tabs sind identisch mit dem Original-Sheet und entsprechen dem aktuellen Schema (PR #167).`)
-        );
-      } else {
-        diffListNodes.push(
+    const folderList = state.driveFolderLoading
+      ? el('p', { className: 'ws-sub' }, 'Durchsuche Google Drive nach Ordnern …')
+      : state.driveFolderError
+        ? el('div', { className: 'ws-notice err' }, state.driveFolderError)
+        : state.driveFolders.length === 0
+          ? el('p', { className: 'ws-sub' }, 'Keine passenden Ordner gefunden. Suchbegriff ändern oder Ordner-ID unten eintragen.')
+          : el(
+              'div',
+              { className: 'ws-list' },
+              ...state.driveFolders.map((f) =>
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'ws-item',
+                    'aria-pressed':
+                      (state.driveFolderIdInput || state.selectedDriveFolder?.id) === f.id ? 'true' : 'false',
+                    onClick: () => {
+                      state.selectedDriveFolder = f;
+                      state.driveFolderIdInput = f.id;
+                      renderOverlay();
+                    },
+                  },
+                  el('span', { className: 'ws-item-name' }, f.name),
+                  el('span', { className: 'ws-item-meta' }, 'Zuletzt geändert: ' + formatIsoShort(f.modifiedTime))
+                )
+              )
+            );
+
+    backdrop.appendChild(
+      el(
+        'div',
+        { className: 'ws-card', role: 'dialog', 'aria-modal': 'true' },
+        el('div', { className: 'ws-kicker' }, 'Manueller On-Demand-Import'),
+        el('h2', { className: 'ws-title' }, 'Health-Sync-CSVs aus Drive'),
+        el(
+          'p',
+          { className: 'ws-sub' },
+          'Importiert Health-Sync-CSV-Dateien aus deinem Google-Drive-Ordner direkt in die Firestore-Tabelle BodyMetrics. Der gewählte Ordner wird in Config gespeichert.'
+        ),
+        state.driveImportNotice ? el('div', { className: 'ws-notice err' }, state.driveImportNotice) : null,
+        state.driveImportBusy
+          ? el('div', { className: 'ws-notice' }, 'Lade CSVs aus Google Drive und importiere nach Firestore …')
+          : null,
+        el('label', { className: 'ws-label' }, '1. Health-Sync-Ordner in Google Drive suchen'),
+        el(
+          'div',
+          { className: 'ws-row' },
+          folderQueryInput,
           el(
-            'div',
-            { className: 'ws-meta-box' },
-            el('div', null, el('strong', null, 'Original:'), rep.sourceTitle),
-            el('div', null, el('strong', null, 'Deine Kopie:'), rep.targetTitle),
-            el('div', null, el('strong', null, 'Ergebnis:'), `${rep.diffs.length} Tab(s) mit Abweichungen, ${rep.unchangedCount} unverändert`)
-          )
-        );
-      }
-
-      if (rep.diffs.length) {
-        const list = el('div', { className: 'ws-diff-list' });
-        for (const d of rep.diffs) {
-          const checked = state.diffSelectedTabs.has(d.tab);
-          const parts = [];
-          if (d.status === 'missing_in_target') {
-            parts.push(`Neuer Tab (${d.sourceRows} Zeilen)`);
-          } else {
-            if (d.addedCols?.length) parts.push(`Neue Spalten: ${d.addedCols.join(', ')}`);
-            if (d.removedCols?.length) parts.push(`Entfernte Spalten: ${d.removedCols.join(', ')}`);
-            if (d.headerChanged && !d.addedCols?.length && !d.removedCols?.length) parts.push('Header-Reihenfolge geändert');
-            const rowParts = [];
-            if (d.addedRows) rowParts.push(`+${d.addedRows} neu`);
-            if (d.modifiedRows) rowParts.push(`~${d.modifiedRows} geändert`);
-            if (d.removedRows) rowParts.push(`-${d.removedRows} entfernt`);
-            if (rowParts.length) parts.push(`Zeilen: ${rowParts.join(', ')}`);
-          }
-          const cb = el('input', {
-            type: 'checkbox',
-            checked: checked ? true : false,
-            onChange: (e) => {
-              if (e.target.checked) state.diffSelectedTabs.add(d.tab);
-              else state.diffSelectedTabs.delete(d.tab);
-              renderOverlay();
+            'button',
+            {
+              type: 'button',
+              disabled: state.driveFolderLoading || state.driveImportBusy,
+              onClick: () => runDriveFolderSearch(state.driveFolderQuery),
             },
-          });
-          list.appendChild(
-            el(
-              'label',
-              { className: 'ws-diff-row' },
-              cb,
+            'Suchen'
+          )
+        ),
+        folderList,
+        el('label', { className: 'ws-label' }, '2. Ordner-ID (wird aus Auswahl übernommen)'),
+        folderIdInput,
+        el('label', { className: 'ws-label' }, '3. Zeitraum'),
+        daysSelect,
+        el(
+          'div',
+          { className: 'ws-actions' },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'primary',
+              disabled: state.driveImportBusy,
+              onClick: handleRunDriveImport,
+            },
+            state.driveImportBusy ? 'Import läuft …' : 'Health-Sync-CSVs jetzt importieren'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              disabled: state.driveImportBusy,
+              onClick: () => {
+                state.driveImportModalOpen = false;
+                state.dbMenuOpen = true;
+                renderOverlay();
+              },
+            },
+            'Zurück'
+          )
+        )
+      )
+    );
+  } else if (state.dbMenuOpen && state.workspace) {
+    const w = state.workspace;
+    backdrop.appendChild(
+      el(
+        'div',
+        { className: 'ws-card', role: 'dialog', 'aria-modal': 'true' },
+        el('div', { className: 'ws-kicker' }, 'Aktive Datenbank'),
+        el('h2', { className: 'ws-title' }, 'Firebase Firestore'),
+        el(
+          'div',
+          { className: 'ws-meta-box' },
+          el('div', null, el('strong', null, 'Konto:'), state.user?.email || ''),
+          el('div', null, el('strong', null, 'Speicher:'), 'Firebase Firestore (kein Live-Sheet)'),
+          el('div', null, el('strong', null, 'Tabellen:'), String(w.tabCount || 0)),
+          el('div', null, el('strong', null, 'Datensätze:'), String(w.totalRows || 0)),
+          w.sourceSheetTitle ? el('div', null, el('strong', null, 'Importiert von:'), w.sourceSheetTitle) : null,
+          w.lastSyncedAt ? el('div', null, el('strong', null, 'Letzter Sync:'), formatIsoShort(w.lastSyncedAt)) : null
+        ),
+        state.lastImportReport && state.lastImportReport.importedTabs.length
+          ? el(
+              'details',
+              { className: 'ws-meta-box' },
+              el(
+                'summary',
+                { style: 'cursor:pointer;font-weight:700;' },
+                `Importprotokoll: ${state.lastImportReport.tabCount} Tabellen (${state.lastImportReport.totalRows} Zeilen)`
+              ),
               el(
                 'div',
-                { className: 'ws-diff-body' },
-                el('div', { className: 'ws-diff-title' }, d.tab),
-                el('div', { className: 'ws-diff-detail' }, parts.join(' · ') || 'Inhalt abweichend'),
-                d.sampleKeys?.length ? el('div', { className: 'ws-diff-keys' }, d.sampleKeys.join('  |  ')) : null
+                { style: 'margin-top:8px;max-height:180px;overflow-y:auto;font-size:13px;' },
+                ...state.lastImportReport.importedTabs.map((t) =>
+                  el('div', null, `${t.title}: ${t.rows} Zeilen`)
+                )
               )
-            )
-          );
-        }
-        diffListNodes.push(list);
-      }
-
-      if ((rep.schemaFindings || []).length) {
-        const schemaSummary = rep.schemaFindings
-          .map((f) => (f.type === 'missing_tab' ? `${f.tab} (Tab fehlt)` : `${f.tab}: ${f.columns.join(', ')}`))
-          .join('; ');
-        const cbSchema = el('input', {
-          type: 'checkbox',
-          checked: state.diffApplySchema ? true : false,
-          onChange: (e) => {
-            state.diffApplySchema = e.target.checked;
-            renderOverlay();
-          },
-        });
-        diffListNodes.push(
-          el(
-            'label',
-            { className: 'ws-diff-row' },
-            cbSchema,
-            el(
-              'div',
-              { className: 'ws-diff-body' },
-              el('div', { className: 'ws-diff-title' }, 'Schema-Update (PR #167) ergänzen'),
-              el('div', { className: 'ws-diff-detail' }, schemaSummary)
-            )
-          )
-        );
-      }
-    }
-
-    const canApply =
-      rep &&
-      !state.diffApplying &&
-      (state.diffSelectedTabs.size > 0 || (state.diffApplySchema && (rep.schemaFindings || []).length > 0));
-
-    const card = el(
-      'div',
-      { className: 'ws-card', role: 'dialog', 'aria-modal': 'true' },
-      el('div', { className: 'ws-kicker' }, 'Original-Sheet vergleichen'),
-      el('h2', { className: 'ws-title' }, 'Änderungen aus Original-Sheet'),
-      el(
-        'p',
-        { className: 'ws-sub' },
-        'Vergleicht dein Original-Sheet mit deiner aktuellen Kopie sowie dem PR-#167-Schema und überträgt ausgewählte Tabs gezielt.'
-      ),
-      state.diffError ? el('div', { className: 'ws-notice err' }, state.diffError) : null,
-      state.diffLoading ? el('div', { className: 'ws-notice' }, 'Lade beide Google Sheets und vergleiche Tabs …') : null,
-      state.diffApplying ? el('div', { className: 'ws-notice' }, 'Übertrage Änderungen in deine Kopie …') : null,
-      el('label', { className: 'ws-label' }, 'Original-Sheet (URL oder ID)'),
-      el(
-        'div',
-        { className: 'ws-row' },
-        sourceField,
-        el(
-          'button',
-          {
-            type: 'button',
-            disabled: state.diffLoading || state.diffApplying,
-            onClick: () => runSourceDiff(state.diffSourceInput),
-          },
-          state.diffLoading ? 'Prüfe …' : 'Vergleichen'
-        )
-      ),
-      ...diffListNodes,
-      el(
-        'div',
-        { className: 'ws-actions' },
-        canApply
-          ? el(
-              'button',
-              {
-                type: 'button',
-                className: 'primary',
-                disabled: state.diffApplying,
-                onClick: openApplyDiffConfirmation,
-              },
-              `Ausgewählte Änderungen übernehmen (${state.diffSelectedTabs.size} Tab${state.diffSelectedTabs.size === 1 ? '' : 's'})`
             )
           : null,
         el(
-          'button',
-          {
-            type: 'button',
-            disabled: state.diffApplying,
-            onClick: () => {
-              state.diffModalOpen = false;
-              renderOverlay();
+          'div',
+          { className: 'ws-actions' },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'primary',
+              disabled: state.syncBusy,
+              onClick: handleManualSync,
             },
-          },
-          'Schließen'
+            state.syncBusy ? 'Synchronisiere …' : 'Jetzt aus Firestore neu laden'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              onClick: openSheetImportModal,
+            },
+            'Aus Google Sheet importieren / aktualisieren'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              disabled: state.exportBusy,
+              onClick: handleExportJson,
+            },
+            state.exportBusy ? 'Exportiere …' : 'Backup als JSON herunterladen'
+          )
+        ),
+        el('hr', { className: 'ws-divider' }),
+        el('div', { className: 'ws-kicker' }, 'Wartung & On-Demand-Aktionen'),
+        el(
+          'div',
+          { className: 'ws-actions' },
+          el(
+            'button',
+            {
+              type: 'button',
+              onClick: openDriveImportModal,
+            },
+            'Health-Sync-CSVs aus Drive importieren'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              disabled: state.screensBusy,
+              onClick: handleScreensRetentionPreview,
+            },
+            state.screensBusy ? 'Prüfe Drive-Screenshots …' : 'Screenshots aufräumen (Drive)'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              disabled: state.catalogBusy,
+              onClick: handleManualCatalogSync,
+            },
+            state.catalogBusy ? 'Lade Modellkatalog …' : 'Modellkatalog aktualisieren (in DB speichern)'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              disabled: state.jobsBusy,
+              onClick: handleRunPendingJobsNow,
+            },
+            state.jobsBusy ? 'Prüfe offene Jobs …' : 'Offene Jobs jetzt ausführen'
+          )
+        ),
+        el(
+          'div',
+          { className: 'ws-actions-row' },
+          el(
+            'button',
+            {
+              type: 'button',
+              onClick: () => {
+                state.dbMenuOpen = false;
+                renderOverlay();
+              },
+            },
+            'Schließen'
+          ),
+          el('button', { type: 'button', onClick: handleSignOut }, 'Abmelden')
         )
       )
     );
-    backdrop.appendChild(card);
-  } else if (state.sheetMenuOpen && state.activeSheet) {
-    const s = state.activeSheet;
-    const card = el(
-      'div',
-      { className: 'ws-card', role: 'dialog', 'aria-modal': 'true' },
-      el('div', { className: 'ws-kicker' }, 'Aktive Live-Datenquelle'),
-      el('h2', { className: 'ws-title' }, s.title || 'Google Sheet'),
-      el(
-        'div',
-        { className: 'ws-meta-box' },
-        el('div', null, el('strong', null, 'Konto:'), state.user?.email || ''),
-        el('div', null, el('strong', null, 'Sheet-ID:'), s.spreadsheetId),
-        s.sourceTitle ? el('div', null, el('strong', null, 'Kopiert von:'), s.sourceTitle) : null,
-        s.tabCount ? el('div', null, el('strong', null, 'Tabellenblätter:'), String(s.tabCount)) : null,
-        s.lastSyncedAt ? el('div', null, el('strong', null, 'Letzter Sync:'), formatIsoShort(s.lastSyncedAt)) : null
-      ),
-      el(
-        'div',
-        { className: 'ws-actions' },
-        el(
-          'button',
-          {
-            type: 'button',
-            className: 'primary',
-            disabled: state.syncBusy,
-            onClick: handleManualSync,
-          },
-          state.syncBusy ? 'Synchronisiere …' : 'Jetzt mit Google Sheet synchronisieren'
-        ),
-        el(
-          'button',
-          {
-            type: 'button',
-            onClick: openDiffModal,
-          },
-          'Änderungen aus Original-Sheet prüfen & übernehmen'
-        ),
-        el(
-          'a',
-          {
-            className: 'ws-link-btn',
-            href: s.webViewLink || `https://docs.google.com/spreadsheets/d/${s.spreadsheetId}`,
-            target: '_blank',
-            rel: 'noopener noreferrer',
-          },
-          'In Google Sheets öffnen'
-        ),
-        el(
-          'button',
-          {
-            type: 'button',
-            onClick: () => {
-              state.sheetMenuOpen = false;
-              state.wizardOpen = true;
-              state.selectedSource = null;
-              renderOverlay();
-              runDriveSearch(state.searchQuery);
-            },
-          },
-          'Datenquelle wechseln / neu kopieren'
-        )
-      ),
-      el(
-        'div',
-        { className: 'ws-actions-row' },
-        el(
-          'button',
-          {
-            type: 'button',
-            onClick: () => {
-              state.sheetMenuOpen = false;
-              renderOverlay();
-            },
-          },
-          'Schließen'
-        ),
-        el('button', { type: 'button', onClick: handleSignOut }, 'Abmelden')
-      )
-    );
-    backdrop.appendChild(card);
   }
 
   document.body.appendChild(backdrop);
@@ -1259,14 +1715,15 @@ function renderOverlay() {
 function startAuthWatcher() {
   renderOverlay();
   onAuthStateChanged(auth, (user) => {
-    if (user && cachedAccessToken) {
+    if (isSigningIn) return;
+    if (user) {
       state.user = user;
       state.needsAuth = false;
-      state.isCheckingAuth = false;
-      renderOverlay();
-    } else if (!isSigningIn) {
-      cachedAccessToken = null;
+      afterSignedIn(user);
+    } else {
+      sheetImportAccessToken = null;
       state.user = null;
+      state.workspace = null;
       state.needsAuth = true;
       state.isCheckingAuth = false;
       renderOverlay();

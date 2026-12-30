@@ -1,0 +1,201 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Private owner workspace metadata and storage configuration for a Trainingscoach user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the workspace owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified owner email address (PII, owner-only read).",
+          "minLength": 0,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Owner display name.",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "storageMode": {
+          "type": "string",
+          "description": "Active persistence backend.",
+          "enum": ["firestore"]
+        },
+        "sourceSheetId": {
+          "type": "string",
+          "description": "Optional Google Spreadsheet ID used for one-time import.",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "sourceSheetTitle": {
+          "type": "string",
+          "description": "Optional title of the imported Google Spreadsheet.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "tabCount": {
+          "type": "integer",
+          "description": "Number of Trainingscoach tables currently stored in Firestore."
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Trainingscoach schema version (matches webapp/schema/tabs.json schema_v)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the workspace was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last workspace update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "email",
+        "displayName",
+        "storageMode",
+        "sourceSheetId",
+        "sourceSheetTitle",
+        "tabCount",
+        "schemaVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TableMeta": {
+      "title": "TableMeta",
+      "description": "Schema header and chunk metadata for one Trainingscoach domain table (e.g. Sets, Sessions, WeekPlan, Config).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tableName": {
+          "type": "string",
+          "description": "Canonical Trainingscoach table name (matches webapp/schema/tabs.json tab).",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "headers": {
+          "type": "array",
+          "description": "Ordered column header names (max 80 columns)."
+        },
+        "rowCount": {
+          "type": "integer",
+          "description": "Number of data rows currently stored across all chunks."
+        },
+        "chunkCount": {
+          "type": "integer",
+          "description": "Number of chunk documents currently stored under this table."
+        },
+        "chunkSize": {
+          "type": "integer",
+          "description": "Maximum rows stored per chunk document (1..150)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the table was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last table update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "tableName",
+        "headers",
+        "rowCount",
+        "chunkCount",
+        "chunkSize",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TableChunk": {
+      "title": "TableChunk",
+      "description": "Bounded page (up to 150 rows) of native Firestore row maps belonging to a Trainingscoach table.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tableId": {
+          "type": "string",
+          "description": "Parent table document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "integer",
+          "description": "Zero-based sequential page index."
+        },
+        "rows": {
+          "type": "array",
+          "description": "Native list of row maps ({ r: rowIndex, c: { colIndex: cellValue } }), max 150 entries."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the chunk was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last chunk update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "tableId",
+        "chunkIndex",
+        "rows",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserWorkspace"
+      },
+      "description": "Private workspace root document per verified Firebase user."
+    },
+    "/users/{userId}/tables/{tableId}": {
+      "schema": {
+        "$ref": "#/entities/TableMeta"
+      },
+      "description": "Metadata and column headers for each Trainingscoach table belonging to the user."
+    },
+    "/users/{userId}/tables/{tableId}/chunks/{chunkId}": {
+      "schema": {
+        "$ref": "#/entities/TableChunk"
+      },
+      "description": "Chunked native row pages (up to 150 rows per chunk) for each Trainingscoach table."
+    }
+  }
+}

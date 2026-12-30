@@ -5,32 +5,46 @@ import { fileURLToPath } from 'node:url';
 import { assembleDist } from './webapp/build.mjs';
 import { createGasRuntimeFromSnapshot } from './gas_runtime.mjs';
 import {
+  FirestoreApiError,
+  buildDefaultSeedTabs,
+  decodeFirebaseIdToken,
+  flushRuntimeMutationsToFirestore,
+  getWorkspaceDoc,
+  hydrateFirestoreWorkspace,
+  normalizeTabsWithSchema,
+  saveTablesToFirestore,
+  upsertWorkspaceDoc,
+} from './firestore_store.mjs';
+import {
   GoogleApiError,
-  applySchemaUpdates,
-  applySourceDiff,
-  copySpreadsheet,
-  diffSpreadsheets,
+  collectHealthSyncDriveTree,
   extractSpreadsheetId,
-  flushMutations,
+  findScreensDriveFolder,
   getSpreadsheetMeta,
   hydrateSpreadsheet,
+  listDriveFolderFiles,
+  searchDriveFolders,
   searchSpreadsheets,
+  trashDriveFile,
 } from './sheets_sync.mjs';
+import { prefetchCatalogResponses } from './catalog_http.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
-const MIRROR_TTL_MS = 60_000;
+const MIRROR_TTL_MS = 120_000;
 
 const dist = assembleDist();
 const distByName = new Map(dist.files.map((f) => [f.name, f.content]));
-const schemaTabs = JSON.parse(fs.readFileSync(path.join(ROOT, 'webapp', 'schema', 'tabs.json'), 'utf8')).tabs || [];
+const schemaJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'webapp', 'schema', 'tabs.json'), 'utf8'));
+const schemaTabs = schemaJson.tabs || [];
+const schemaVersion = Number(schemaJson.schema_v) || 1;
 
-// Per-spreadsheet hydrated runtime cache + per-spreadsheet serial execution queue
-/** @type {Map<string, {runtime: any, meta: any, syncedAt: string, syncedMs: number, ownerEmail: string}>} */
-const spreadsheetPool = new Map();
+// Per-user Firestore-hydrated runtime cache + serial execution queue
+/** @type {Map<string, {runtime: any, meta: any, persistedState: Map<string, any>, syncedAt: string, syncedMs: number, ownerEmail: string}>} */
+const userPool = new Map();
 /** @type {Map<string, Promise<any>>} */
-const sheetQueues = new Map();
+const userQueues = new Map();
 
 function extractBearerToken(req) {
   const auth = String(req.headers.authorization || '').trim();
@@ -38,16 +52,41 @@ function extractBearerToken(req) {
   return m ? m[1].trim() : '';
 }
 
+function requireFirebaseAuth(req, res) {
+  const idToken = extractBearerToken(req);
+  if (!idToken) {
+    res.status(401).json({ error: 'Nicht angemeldet. Bitte mit Google anmelden.' });
+    return null;
+  }
+  const user = decodeFirebaseIdToken(idToken);
+  if (!user) {
+    res.status(401).json({ error: 'Ungültiges Firebase-Token. Bitte erneut anmelden.' });
+    return null;
+  }
+  if (!user.emailVerified) {
+    res.status(403).json({ error: 'E-Mail-Adresse ist nicht verifiziert.' });
+    return null;
+  }
+  return { idToken, user };
+}
+
 function sendError(res, err) {
   if (err instanceof GoogleApiError) {
-    return res.status(err.status).json({ error: err.message });
+    return res.status(err.status).json({ error: err.message, errorScope: 'google' });
+  }
+  if (err instanceof FirestoreApiError) {
+    return res.status(err.status).json({ error: err.message, errorScope: 'firestore' });
   }
   console.error('[Server Error]', err);
   return res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
 }
 
-async function hydrateOrReuse(spreadsheetId, accessToken, ownerEmail, forceRefresh = false) {
-  const existing = spreadsheetPool.get(spreadsheetId);
+function countTotalRows(tabs) {
+  return (tabs || []).reduce((sum, t) => sum + Math.max(0, (t.values?.length || 0) - 1), 0);
+}
+
+async function hydrateOrReuseUser(uid, idToken, ownerEmail, forceRefresh = false) {
+  const existing = userPool.get(uid);
   const now = Date.now();
   if (
     !forceRefresh &&
@@ -57,35 +96,136 @@ async function hydrateOrReuse(spreadsheetId, accessToken, ownerEmail, forceRefre
   ) {
     return existing;
   }
-  const snapshot = await hydrateSpreadsheet(accessToken, spreadsheetId);
+  const snapshot = await hydrateFirestoreWorkspace(idToken, uid);
+  if (!snapshot || !snapshot.tabs.length) {
+    userPool.delete(uid);
+    throw new FirestoreApiError(
+      404,
+      'Noch keine Firestore-Datenbank eingerichtet. Bitte zuerst aus einem Google Sheet importieren oder neu starten.'
+    );
+  }
   const runtime = createGasRuntimeFromSnapshot(dist.files, snapshot, ownerEmail);
   const entry = {
     runtime,
     meta: snapshot.meta,
+    persistedState: snapshot.persistedState,
     syncedAt: new Date().toISOString(),
     syncedMs: Date.now(),
     ownerEmail,
   };
-  spreadsheetPool.set(spreadsheetId, entry);
+  userPool.set(uid, entry);
   return entry;
 }
 
-function enqueueForSheet(spreadsheetId, task) {
-  const prev = sheetQueues.get(spreadsheetId) || Promise.resolve();
+function enqueueForUser(uid, task) {
+  const prev = userQueues.get(uid) || Promise.resolve();
   const next = prev.then(task, task);
   const settled = next.catch(() => {});
-  sheetQueues.set(spreadsheetId, settled);
+  userQueues.set(uid, settled);
   settled.finally(() => {
-    if (sheetQueues.get(spreadsheetId) === settled) {
-      sheetQueues.delete(spreadsheetId);
+    if (userQueues.get(uid) === settled) {
+      userQueues.delete(uid);
     }
   });
   return next;
 }
 
+async function flushEntryMutations(auth, entry, mutations) {
+  if (!mutations || !mutations.length) return;
+  try {
+    await flushRuntimeMutationsToFirestore(
+      auth.idToken,
+      auth.user.uid,
+      entry.runtime,
+      mutations,
+      entry.persistedState
+    );
+    if (mutations.some((m) => m && m.op === 'insertSheet')) {
+      await upsertWorkspaceDoc(auth.idToken, auth.user, {
+        tabCount: entry.runtime.spreadsheet.getSheets().length,
+        schemaVersion,
+      });
+    }
+    entry.syncedAt = new Date().toISOString();
+    entry.syncedMs = Date.now();
+  } catch (writeErr) {
+    userPool.delete(auth.user.uid);
+    throw writeErr;
+  }
+}
+
+function readConfigValue(runtime, key) {
+  const sh = runtime.spreadsheet.getSheetByName('Config');
+  if (!sh || sh.getLastRow() < 2) return '';
+  const values = sh.getDataRange().getValues();
+  const header = (values[0] || []).map((c) => String(c || '').trim());
+  const keyIdx = header.indexOf('Key');
+  const valIdx = header.indexOf('Value');
+  if (keyIdx < 0 || valIdx < 0) return '';
+  for (let i = 1; i < values.length; i++) {
+    if (String(values[i][keyIdx] || '').trim() === key) {
+      return String(values[i][valIdx] ?? '').trim();
+    }
+  }
+  return '';
+}
+
+function upsertConfigValue(runtime, key, value, description = '') {
+  const sh = runtime.spreadsheet.getSheetByName('Config');
+  if (!sh) return;
+  const values = sh.getLastRow() > 0 ? sh.getDataRange().getValues() : [];
+  const header = (values[0] || []).map((c) => String(c || '').trim());
+  const keyIdx = header.indexOf('Key');
+  const valIdx = header.indexOf('Value');
+  if (keyIdx < 0 || valIdx < 0) return;
+  const cleanVal = String(value ?? '').trim();
+  for (let i = 1; i < values.length; i++) {
+    if (String(values[i][keyIdx] || '').trim() === key) {
+      if (String(values[i][valIdx] ?? '').trim() !== cleanVal) {
+        sh.getRange(i + 1, valIdx + 1).setValue(cleanVal);
+      }
+      return;
+    }
+  }
+  const row = header.map((h) => {
+    if (h === 'Key') return key;
+    if (h === 'Value') return cleanVal;
+    if (h === 'Type') return 'text';
+    if (h === 'Description') return description;
+    return '';
+  });
+  sh.appendRow(row);
+}
+
+function scheduleBackgroundJobDrain(auth) {
+  enqueueForUser(auth.user.uid, async () => {
+    const entry = await hydrateOrReuseUser(
+      auth.user.uid,
+      auth.idToken,
+      auth.user.email || 'coach@local.dev',
+      false
+    );
+    const gas = entry.runtime.context;
+    const ss = entry.runtime.spreadsheet;
+    if (typeof gas.ApiJobs_hasPending_ === 'function' && !gas.ApiJobs_hasPending_(ss)) {
+      return;
+    }
+    entry.runtime.drainMutations();
+    if (typeof gas.ApiJobs_drain_ === 'function') {
+      gas.ApiJobs_drain_(5);
+    } else if (typeof gas.jobsTick_ === 'function') {
+      gas.jobsTick_();
+    }
+    const mutations = entry.runtime.drainMutations();
+    await flushEntryMutations(auth, entry, mutations);
+  }).catch((err) => {
+    console.warn('[On-Demand Jobs Drain]', err instanceof Error ? err.message : String(err));
+  });
+}
+
 function renderIndex(query) {
   const raw = distByName.get('Index.html') || '';
-  // Deep-link whitelisting (matches ApiCore.deepLink without needing a live sheet yet)
+  // Deep-link whitelisting (matches ApiCore.deepLink without needing a live DB yet)
   const allowedTabs = new Set(['heute', 'koerper', 'woche', 'ausblick', 'einst']);
   const allowedViews = new Set(['woche', 'tabelle', 'verlauf', 'trend']);
   const deepObj = {};
@@ -103,12 +243,11 @@ function renderIndex(query) {
 
   html = html.replace(
     '<title>Trainingscoach</title>',
-    '<title>Trainingscoach</title>\n<meta name="description" content="Hypertrophie- und Krafttrainings-Webapp mit Google-Sheets-Live-Datenquelle, Tagesplanung, Trainings-Runner, Wochenvolumen, Körper-Tracking und Ausblick.">\n<meta property="og:title" content="Trainingscoach">\n<meta property="og:description" content="Hypertrophie- und Krafttrainings-Webapp mit Google-Sheets-Live-Datenquelle.">\n<style>body.ws-gated main, body.ws-gated #flow-nav { visibility: hidden; pointer-events: none; }</style>'
+    '<title>Trainingscoach</title>\n<meta name="description" content="Hypertrophie- und Krafttrainings-Webapp mit Firebase-Firestore-Datenbank, Tagesplanung, Trainings-Runner, Wochenvolumen, Körper-Tracking und Ausblick.">\n<meta property="og:title" content="Trainingscoach">\n<meta property="og:description" content="Hypertrophie- und Krafttrainings-Webapp mit Firebase-Firestore-Datenbank.">\n<style>body.ws-gated main, body.ws-gated #flow-nav { visibility: hidden; pointer-events: none; }</style>'
   );
   html = html.replace('<body>', '<body class="ws-gated">');
 
-  // Wrap Trainingscoach's main boot IIFE so it runs ONLY after Google Sign-In & Sheet selection.
-  // Also expose window.__TC_REBOOTSTRAP__ so manual sync / sheet switch refreshes live data cleanly.
+  // Wrap Trainingscoach's main boot IIFE so it runs ONLY after Firebase Auth & Firestore workspace readiness.
   const bootMarker = "<script>\n(function () {\n  'use strict';\n  var BUILD_ID =";
   const bootIdx = html.lastIndexOf(bootMarker);
   if (bootIdx >= 0) {
@@ -126,8 +265,13 @@ function renderIndex(query) {
     html = before + bootBlock;
   }
 
-  // Inject our bundled Firebase Auth + Drive/Sheets Workspace client right before the first <script> block.
-  const wsScriptTag = '<script type="module" src="/workspace_client.js"></script>\n';
+  let wsVer = dist.buildId;
+  try {
+    wsVer = String(Math.floor(fs.statSync(path.join(ROOT, 'public', 'workspace_client.js')).mtimeMs));
+  } catch {
+    // fallback to buildId
+  }
+  const wsScriptTag = `<script type="module" src="/workspace_client.js?v=${encodeURIComponent(wsVer)}"></script>\n`;
   const firstScript = html.indexOf('<script>');
   if (firstScript >= 0) {
     html = html.slice(0, firstScript) + wsScriptTag + html.slice(firstScript);
@@ -139,32 +283,163 @@ function renderIndex(query) {
 
 const app = express();
 app.use(express.json({ limit: '15mb' }));
-app.use(express.static(path.join(ROOT, 'public')));
+app.use(
+  express.static(path.join(ROOT, 'public'), {
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith('workspace_client.js')) {
+        res.setHeader('Cache-Control', 'no-store');
+      }
+    },
+  })
+);
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, buildId: dist.buildId, rulesHash: dist.rulesHash });
+  res.json({ ok: true, storage: 'firestore', buildId: dist.buildId, rulesHash: dist.rulesHash });
 });
 
-// Search Google Spreadsheets in the signed-in user's Drive
-app.get('/api/workspace/drive/search', async (req, res) => {
-  const token = extractBearerToken(req);
-  if (!token) return res.status(401).json({ error: 'Nicht angemeldet.' });
+// Check Firestore workspace initialization status
+app.get('/api/db/status', async (req, res) => {
+  const auth = requireFirebaseAuth(req, res);
+  if (!auth) return;
   try {
-    const files = await searchSpreadsheets(token, String(req.query.q || ''));
+    const workspace = await getWorkspaceDoc(auth.idToken, auth.user.uid);
+    if (!workspace || Number(workspace.tabCount || 0) <= 0) {
+      return res.json({ initialized: false, workspace: workspace || null });
+    }
+    const cached = userPool.get(auth.user.uid);
+    return res.json({
+      initialized: true,
+      workspace,
+      tabCount: Number(workspace.tabCount || cached?.meta?.tabs?.length || 0),
+      syncedAt: cached?.syncedAt || workspace.updatedAt || new Date().toISOString(),
+    });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
+// Force a fresh re-hydration of the active user's Firestore database
+app.post('/api/db/sync', async (req, res) => {
+  const auth = requireFirebaseAuth(req, res);
+  if (!auth) return;
+  try {
+    const entry = await enqueueForUser(auth.user.uid, () =>
+      hydrateOrReuseUser(auth.user.uid, auth.idToken, auth.user.email || 'coach@local.dev', true)
+    );
+    const tabs = entry.runtime.spreadsheet.getSheets().map((sh) => ({
+      title: sh.getName(),
+      values: typeof sh._getRawMatrix === 'function' ? sh._getRawMatrix() : [],
+    }));
+    return res.json({
+      ok: true,
+      title: entry.meta.title,
+      tabCount: tabs.length,
+      totalRows: countTotalRows(tabs),
+      sourceSheetTitle: entry.meta.sourceSheetTitle || '',
+      syncedAt: entry.syncedAt,
+    });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
+// Initialize a brand-new Firestore database from webapp/schema/tabs.json defaults (no Sheet required)
+app.post('/api/db/seed-default', async (req, res) => {
+  const auth = requireFirebaseAuth(req, res);
+  if (!auth) return;
+  try {
+    const summary = await enqueueForUser(auth.user.uid, async () => {
+      const seedTabs = buildDefaultSeedTabs(schemaTabs);
+      await upsertWorkspaceDoc(auth.idToken, auth.user, {
+        sourceSheetId: '',
+        sourceSheetTitle: '',
+        tabCount: seedTabs.length,
+        schemaVersion,
+      });
+      const existingSnap = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid);
+      const persistedState = existingSnap?.persistedState || new Map();
+      const writeRes = await saveTablesToFirestore(auth.idToken, auth.user.uid, seedTabs, persistedState);
+      userPool.delete(auth.user.uid);
+      const entry = await hydrateOrReuseUser(
+        auth.user.uid,
+        auth.idToken,
+        auth.user.email || 'coach@local.dev',
+        true
+      );
+      return {
+        initialized: true,
+        tabCount: seedTabs.length,
+        totalRows: writeRes.totalRows,
+        title: entry.meta.title,
+        syncedAt: entry.syncedAt,
+      };
+    });
+    return res.json(summary);
+  } catch (err) {
+    userPool.delete(auth.user.uid);
+    return sendError(res, err);
+  }
+});
+
+// Export the user's entire Firestore workspace as a JSON backup snapshot
+app.get('/api/db/export', async (req, res) => {
+  const auth = requireFirebaseAuth(req, res);
+  if (!auth) return;
+  try {
+    const snapshot = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid);
+    if (!snapshot) {
+      return res.status(404).json({ error: 'Keine Firestore-Daten zum Exportieren gefunden.' });
+    }
+    return res.json({
+      exportedAt: new Date().toISOString(),
+      storageMode: 'firestore',
+      schemaVersion,
+      sourceSheetTitle: snapshot.meta.sourceSheetTitle || '',
+      tables: snapshot.tabs.map((t) => ({
+        tableName: t.title,
+        rowCount: Math.max(0, t.values.length - 1),
+        values: t.values,
+      })),
+    });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
+// Optional one-time Google Sheet search (googleAccessToken passed in POST JSON body — never X-Google-* headers which GFE strips)
+app.post('/api/db/sheet/search', async (req, res) => {
+  const auth = requireFirebaseAuth(req, res);
+  if (!auth) return;
+  const googleToken = String(req.body?.googleAccessToken || '').trim();
+  if (!googleToken) {
+    return res.status(401).json({
+      error: 'Google-Drive-Leseberechtigung fehlt für den Import.',
+      errorScope: 'google',
+    });
+  }
+  try {
+    const files = await searchSpreadsheets(googleToken, String(req.body?.query || ''));
     return res.json({ files });
   } catch (err) {
     return sendError(res, err);
   }
 });
 
-// Inspect a Google Spreadsheet by URL or ID
-app.get('/api/workspace/sheet-meta', async (req, res) => {
-  const token = extractBearerToken(req);
-  if (!token) return res.status(401).json({ error: 'Nicht angemeldet.' });
-  const id = extractSpreadsheetId(String(req.query.input || ''));
+// Optional one-time Google Sheet metadata lookup by URL or ID
+app.post('/api/db/sheet/meta', async (req, res) => {
+  const auth = requireFirebaseAuth(req, res);
+  if (!auth) return;
+  const googleToken = String(req.body?.googleAccessToken || '').trim();
+  if (!googleToken) {
+    return res.status(401).json({
+      error: 'Google-Sheets-Leseberechtigung fehlt für den Import.',
+      errorScope: 'google',
+    });
+  }
+  const id = extractSpreadsheetId(String(req.body?.input || ''));
   if (!id) return res.status(400).json({ error: 'Ungültige Google-Sheet-URL oder Spreadsheet-ID.' });
   try {
-    const meta = await getSpreadsheetMeta(token, id);
+    const meta = await getSpreadsheetMeta(googleToken, id);
     return res.json({
       spreadsheetId: meta.spreadsheetId,
       title: meta.title,
@@ -176,185 +451,529 @@ app.get('/api/workspace/sheet-meta', async (req, res) => {
   }
 });
 
-// Create a full copy of an existing Google Sheet in the user's Drive and hydrate it as the active data source
-app.post('/api/workspace/copy', async (req, res) => {
-  const token = extractBearerToken(req);
-  if (!token) return res.status(401).json({ error: 'Nicht angemeldet.' });
+// One-time migration: read an existing Google Sheet and persist all tabs into Firestore
+app.post('/api/db/import-sheet', async (req, res) => {
+  const auth = requireFirebaseAuth(req, res);
+  if (!auth) return;
+  const googleToken = String(req.body?.googleAccessToken || '').trim();
+  if (!googleToken) {
+    return res.status(401).json({
+      error: 'Google-Sheets-Leseberechtigung fehlt für den Import.',
+      errorScope: 'google',
+    });
+  }
   const sourceId = extractSpreadsheetId(String(req.body?.sourceId || ''));
-  const copyName = String(req.body?.copyName || '').trim();
-  const ownerEmail = String(req.headers['x-user-email'] || process.env.OWNER_EMAIL || 'coach@local.dev');
-  if (!sourceId) return res.status(400).json({ error: 'Quell-Spreadsheet-ID fehlt oder ist ungültig.' });
+  const applySchema = req.body?.applySchema !== false;
+  if (!sourceId) {
+    return res.status(400).json({ error: 'Quell-Spreadsheet-ID fehlt oder ist ungültig.' });
+  }
+
   try {
-    const copied = await copySpreadsheet(token, sourceId, copyName);
-    const entry = await hydrateOrReuse(copied.spreadsheetId, token, ownerEmail, true);
-    return res.json({
-      spreadsheetId: copied.spreadsheetId,
-      title: copied.title,
-      webViewLink: copied.webViewLink,
-      method: copied.method,
-      tabCount: entry.meta.tabs.length,
-      syncedAt: entry.syncedAt,
+    const summary = await enqueueForUser(auth.user.uid, async () => {
+      const sheetSnap = await hydrateSpreadsheet(googleToken, sourceId);
+      const rawTabs = sheetSnap.tabs.map((t) => ({ title: t.title, values: t.values }));
+      const finalTabs = applySchema ? normalizeTabsWithSchema(rawTabs, schemaTabs) : rawTabs;
+
+      const existingWorkspace = await getWorkspaceDoc(auth.idToken, auth.user.uid);
+      if (!existingWorkspace) {
+        // Create root workspace with tabCount: 0 first so parentWorkspaceOwned() passes without marking a partial import complete
+        await upsertWorkspaceDoc(auth.idToken, auth.user, {
+          sourceSheetId: sheetSnap.meta.spreadsheetId,
+          sourceSheetTitle: sheetSnap.meta.title,
+          tabCount: 0,
+          schemaVersion,
+        });
+      }
+
+      const existingFs = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid);
+      const persistedState = existingFs?.persistedState || new Map();
+      const writeRes = await saveTablesToFirestore(auth.idToken, auth.user.uid, finalTabs, persistedState);
+
+      // Finalize workspace metadata only after every table & chunk succeeded
+      await upsertWorkspaceDoc(auth.idToken, auth.user, {
+        sourceSheetId: sheetSnap.meta.spreadsheetId,
+        sourceSheetTitle: sheetSnap.meta.title,
+        tabCount: finalTabs.length,
+        schemaVersion,
+      });
+
+      userPool.delete(auth.user.uid);
+      const entry = await hydrateOrReuseUser(
+        auth.user.uid,
+        auth.idToken,
+        auth.user.email || 'coach@local.dev',
+        true
+      );
+      return {
+        initialized: true,
+        sourceId: sheetSnap.meta.spreadsheetId,
+        sourceTitle: sheetSnap.meta.title,
+        tabCount: finalTabs.length,
+        totalRows: writeRes.totalRows,
+        metaWriteCount: writeRes.metaWriteCount,
+        chunkWriteCount: writeRes.chunkWriteCount,
+        importedTabs: finalTabs.map((t) => ({
+          title: t.title,
+          rows: Math.max(0, (t.values || []).length - 1),
+        })),
+        syncedAt: entry.syncedAt,
+      };
     });
+    return res.json(summary);
   } catch (err) {
+    userPool.delete(auth.user.uid);
     return sendError(res, err);
   }
 });
 
-// Connect to an existing Google Sheet and hydrate its tabs
-app.post('/api/workspace/connect', async (req, res) => {
-  const token = extractBearerToken(req);
-  if (!token) return res.status(401).json({ error: 'Nicht angemeldet.' });
-  const spreadsheetId = extractSpreadsheetId(String(req.body?.spreadsheetId || ''));
-  const ownerEmail = String(req.headers['x-user-email'] || process.env.OWNER_EMAIL || 'coach@local.dev');
-  if (!spreadsheetId) return res.status(400).json({ error: 'Spreadsheet-ID fehlt oder ist ungültig.' });
+// App-Start background maintenance hooks:
+// 1. logRetentionTick (every App Start, non-blocking from client)
+// 2. weekPlanTick_(true) (only on the configured 1st day of the week from Config.week_start_day)
+// 3. jobsTick_ (on-demand drain if pending jobs exist)
+app.post('/api/db/startup-hooks', async (req, res) => {
+  const auth = requireFirebaseAuth(req, res);
+  if (!auth) return;
   try {
-    const entry = await hydrateOrReuse(spreadsheetId, token, ownerEmail, true);
-    return res.json({
-      spreadsheetId: entry.meta.spreadsheetId,
-      title: entry.meta.title,
-      webViewLink: entry.meta.webViewLink,
-      tabCount: entry.meta.tabs.length,
-      syncedAt: entry.syncedAt,
-    });
-  } catch (err) {
-    return sendError(res, err);
-  }
-});
+    const report = await enqueueForUser(auth.user.uid, async () => {
+      const entry = await hydrateOrReuseUser(
+        auth.user.uid,
+        auth.idToken,
+        auth.user.email || 'coach@local.dev',
+        false
+      );
+      const gas = entry.runtime.context;
+      const ss = entry.runtime.spreadsheet;
+      entry.runtime.drainMutations();
 
-// Force a fresh re-sync of the active connected Google Sheet
-app.post('/api/workspace/sync', async (req, res) => {
-  const token = extractBearerToken(req);
-  if (!token) return res.status(401).json({ error: 'Nicht angemeldet.' });
-  const spreadsheetId = extractSpreadsheetId(String(req.headers['x-spreadsheet-id'] || req.body?.spreadsheetId || ''));
-  const ownerEmail = String(req.headers['x-user-email'] || process.env.OWNER_EMAIL || 'coach@local.dev');
-  if (!spreadsheetId) return res.status(400).json({ error: 'Keine aktive Datenquelle ausgewählt.' });
-  try {
-    const entry = await hydrateOrReuse(spreadsheetId, token, ownerEmail, true);
-    return res.json({
-      spreadsheetId: entry.meta.spreadsheetId,
-      title: entry.meta.title,
-      tabCount: entry.meta.tabs.length,
-      syncedAt: entry.syncedAt,
-    });
-  } catch (err) {
-    return sendError(res, err);
-  }
-});
+      let logRetention = { ran: false };
+      try {
+        if (typeof gas.ApiRetention_logRun_ === 'function') {
+          logRetention = { ran: true, ...(gas.ApiRetention_logRun_(false) || {}) };
+        } else if (typeof gas.logRetentionTick === 'function') {
+          gas.logRetentionTick();
+          logRetention = { ran: true };
+        }
+      } catch (e) {
+        logRetention = { ran: false, error: e instanceof Error ? e.message : String(e) };
+      } finally {
+        try {
+          if (typeof gas.Api_flushErrorLog_ === 'function') gas.Api_flushErrorLog_();
+        } catch {
+          // ignore
+        }
+      }
 
-// Compare an original Source Sheet against the active copied Google Sheet + PR #167 schema (tabs.json)
-app.post('/api/workspace/diff-source', async (req, res) => {
-  const token = extractBearerToken(req);
-  if (!token) return res.status(401).json({ error: 'Nicht angemeldet.' });
-  const targetId = extractSpreadsheetId(String(req.headers['x-spreadsheet-id'] || req.body?.targetId || ''));
-  const sourceId = extractSpreadsheetId(String(req.body?.sourceId || ''));
-  if (!targetId) return res.status(400).json({ error: 'Keine aktive Datenquelle ausgewählt.' });
-  if (!sourceId) return res.status(400).json({ error: 'Bitte gib eine gültige Original-Sheet-URL oder ID an.' });
-  if (sourceId === targetId) {
-    return res.status(400).json({ error: 'Original-Sheet und aktive Datenquelle sind identisch.' });
-  }
-  try {
-    const [sourceSnap, targetSnap] = await Promise.all([
-      hydrateSpreadsheet(token, sourceId),
-      hydrateSpreadsheet(token, targetId),
-    ]);
-    const report = diffSpreadsheets(sourceSnap, targetSnap, schemaTabs);
+      let weekPlan = { triggered: false };
+      try {
+        if (typeof gas.ApiJobs_weekPlanRun_ === 'function') {
+          weekPlan = gas.ApiJobs_weekPlanRun_(true) || { triggered: false };
+        } else if (typeof gas.weekPlanTick_ === 'function') {
+          weekPlan = gas.weekPlanTick_() || { triggered: false };
+        }
+      } catch (e) {
+        weekPlan = { triggered: false, error: e instanceof Error ? e.message : String(e) };
+      }
+
+      let jobs = { processed: 0, ran: false };
+      try {
+        const hasPending = typeof gas.ApiJobs_hasPending_ === 'function' ? gas.ApiJobs_hasPending_(ss) : false;
+        if (hasPending) {
+          if (typeof gas.ApiJobs_drain_ === 'function') {
+            jobs = { ran: true, ...(gas.ApiJobs_drain_(5) || {}) };
+          } else if (typeof gas.jobsTick_ === 'function') {
+            jobs = { ran: true, ...(gas.jobsTick_() || {}) };
+          }
+        }
+      } catch (e) {
+        jobs = { ran: false, error: e instanceof Error ? e.message : String(e) };
+      }
+
+      const mutations = entry.runtime.drainMutations();
+      await flushEntryMutations(auth, entry, mutations);
+      return { ok: true, logRetention, weekPlan, jobs };
+    });
     return res.json(report);
   } catch (err) {
     return sendError(res, err);
   }
 });
 
-// Apply selected differing tabs from the Source Sheet and/or missing tabs.json schema updates into the active copied Sheet
-app.post('/api/workspace/apply-source-diff', async (req, res) => {
-  const token = extractBearerToken(req);
-  if (!token) return res.status(401).json({ error: 'Nicht angemeldet.' });
-  const targetId = extractSpreadsheetId(String(req.headers['x-spreadsheet-id'] || req.body?.targetId || ''));
-  const sourceId = extractSpreadsheetId(String(req.body?.sourceId || ''));
-  const selectedTabs = Array.isArray(req.body?.tabs) ? req.body.tabs.map(String) : [];
-  const runSchema = Boolean(req.body?.applySchema);
-  const ownerEmail = String(req.headers['x-user-email'] || process.env.OWNER_EMAIL || 'coach@local.dev');
-
-  if (!targetId) return res.status(400).json({ error: 'Keine aktive Datenquelle ausgewählt.' });
-  if (!selectedTabs.length && !runSchema) {
-    return res.status(400).json({ error: 'Keine Änderungen zum Übertragen ausgewählt.' });
-  }
-  if (selectedTabs.length && (!sourceId || sourceId === targetId)) {
-    return res.status(400).json({ error: 'Ungültige Original-Sheet-ID für die Übertragung.' });
-  }
-
-  try {
-    const summary = await enqueueForSheet(targetId, async () => {
-      let updatedTabs = [];
-      let schemaApplied = [];
-
-      if (selectedTabs.length) {
-        const [sourceSnap, targetSnap] = await Promise.all([
-          hydrateSpreadsheet(token, sourceId),
-          hydrateSpreadsheet(token, targetId),
-        ]);
-        const resCopy = await applySourceDiff(token, targetId, sourceSnap, targetSnap, selectedTabs);
-        updatedTabs = resCopy.updatedTabs;
-      }
-
-      if (runSchema) {
-        const freshTarget = await hydrateSpreadsheet(token, targetId);
-        const resSchema = await applySchemaUpdates(token, targetId, freshTarget, schemaTabs);
-        schemaApplied = resSchema.applied;
-      }
-
-      spreadsheetPool.delete(targetId);
-      const entry = await hydrateOrReuse(targetId, token, ownerEmail, true);
-      return {
-        updatedTabs,
-        schemaApplied,
-        tabCount: entry.meta.tabs.length,
-        syncedAt: entry.syncedAt,
-      };
+// Search Google Drive folders for on-demand Health Sync CSV import
+app.post('/api/db/drive/folders', async (req, res) => {
+  const auth = requireFirebaseAuth(req, res);
+  if (!auth) return;
+  const googleToken = String(req.body?.googleAccessToken || '').trim();
+  if (!googleToken) {
+    return res.status(401).json({
+      error: 'Google-Drive-Leseberechtigung fehlt.',
+      errorScope: 'google',
     });
-    return res.json(summary);
+  }
+  try {
+    const [folders, savedFolderId] = await Promise.all([
+      searchDriveFolders(googleToken, String(req.body?.query || '')),
+      enqueueForUser(auth.user.uid, async () => {
+        const entry = await hydrateOrReuseUser(
+          auth.user.uid,
+          auth.idToken,
+          auth.user.email || 'coach@local.dev',
+          false
+        );
+        return readConfigValue(entry.runtime, 'healthsync_drive_folder_id');
+      }).catch(() => ''),
+    ]);
+    return res.json({ folders, savedFolderId });
   } catch (err) {
-    spreadsheetPool.delete(targetId);
     return sendError(res, err);
   }
 });
 
-// Live Google Sheets-backed GAS RPC endpoint
+// Manual on-demand Health Sync Drive CSV import (replaces scheduled ApiDriveImport_run_ trigger)
+app.post('/api/db/drive-import', async (req, res) => {
+  const auth = requireFirebaseAuth(req, res);
+  if (!auth) return;
+  const googleToken = String(req.body?.googleAccessToken || '').trim();
+  if (!googleToken) {
+    return res.status(401).json({
+      error: 'Google-Drive-Leseberechtigung fehlt für den Health-Sync-Import.',
+      errorScope: 'google',
+    });
+  }
+  const requestedFolderId = String(req.body?.folderId || '').trim();
+  const daysBack = Math.max(1, Math.min(90, Number(req.body?.daysBack) || 2));
+
+  try {
+    const entryPre = await enqueueForUser(auth.user.uid, () =>
+      hydrateOrReuseUser(auth.user.uid, auth.idToken, auth.user.email || 'coach@local.dev', false)
+    );
+    const folderId = requestedFolderId || readConfigValue(entryPre.runtime, 'healthsync_drive_folder_id');
+    if (!folderId || !/^[A-Za-z0-9_-]{5,128}$/.test(folderId)) {
+      return res.status(400).json({ error: 'Bitte einen gültigen Health-Sync-Ordner in Google Drive auswählen.' });
+    }
+
+    const driveTree = await collectHealthSyncDriveTree(googleToken, folderId, daysBack);
+
+    const summary = await enqueueForUser(auth.user.uid, async () => {
+      const entry = await hydrateOrReuseUser(
+        auth.user.uid,
+        auth.idToken,
+        auth.user.email || 'coach@local.dev',
+        false
+      );
+      const gas = entry.runtime.context;
+      entry.runtime.drainMutations();
+      entry.runtime.mountDriveTree(driveTree.root);
+      entry.runtime.setScriptProperty('HEALTHSYNC_DRIVE_FOLDER_ID', folderId);
+      try {
+        upsertConfigValue(
+          entry.runtime,
+          'healthsync_drive_folder_id',
+          folderId,
+          'Google-Drive-Ordner-ID für manuellen Health-Sync-CSV-Import'
+        );
+        const out = gas.ApiDriveImport_run_(daysBack) || {};
+        const mutations = entry.runtime.drainMutations();
+        await flushEntryMutations(auth, entry, mutations);
+        return {
+          ok: !out.error,
+          folderId,
+          folderName: driveTree.root.name,
+          daysBack,
+          files: Number(out.files || 0),
+          folders: Number(out.folders || 0),
+          ops: Number(out.ops || 0),
+          processed: Number(out.processed || 0),
+          held: Number(out.held || 0),
+          skippedDecided: Number(out.skippedDecided || 0),
+          truncated: Boolean(driveTree.truncated),
+          error: out.error || '',
+        };
+      } finally {
+        entry.runtime.resetDriveMount();
+      }
+    });
+    return res.json(summary);
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
+// Manual on-demand Drive screens/ retention (dry-run preview + confirmed trash only)
+app.post('/api/db/screens-retention', async (req, res) => {
+  const auth = requireFirebaseAuth(req, res);
+  if (!auth) return;
+  const googleToken = String(req.body?.googleAccessToken || '').trim();
+  if (!googleToken) {
+    return res.status(401).json({
+      error: 'Google-Drive-Berechtigung fehlt für die Screenshot-Bereinigung.',
+      errorScope: 'google',
+    });
+  }
+  const dryRun = req.body?.dryRun !== false;
+  const requestedFolderId = String(req.body?.folderId || '').trim();
+  if (requestedFolderId && !/^[A-Za-z0-9_-]{5,128}$/.test(requestedFolderId)) {
+    return res.status(400).json({ error: 'Ungültige Google-Drive-Ordner-ID.' });
+  }
+  const confirmedIds = Array.isArray(req.body?.confirmedFileIds)
+    ? req.body.confirmedFileIds.map((x) => String(x || '').trim()).filter((x) => /^[A-Za-z0-9_-]{5,128}$/.test(x))
+    : [];
+
+  try {
+    const entryPre = await enqueueForUser(auth.user.uid, () =>
+      hydrateOrReuseUser(auth.user.uid, auth.idToken, auth.user.email || 'coach@local.dev', false)
+    );
+    const savedScreensFolderId = requestedFolderId || readConfigValue(entryPre.runtime, 'screens_folder_id');
+    const folder = await findScreensDriveFolder(googleToken, savedScreensFolderId);
+    const listed = await listDriveFolderFiles(googleToken, folder.id, 2000);
+    const fileById = new Map(listed.files.map((f) => [f.id, f]));
+
+    const evalRes = await enqueueForUser(auth.user.uid, async () => {
+      const entry = await hydrateOrReuseUser(
+        auth.user.uid,
+        auth.idToken,
+        auth.user.email || 'coach@local.dev',
+        false
+      );
+      const gas = entry.runtime.context;
+      entry.runtime.drainMutations();
+      entry.runtime.mountDriveTree({
+        id: folder.id,
+        name: folder.name,
+        files: listed.files,
+        folders: [],
+      });
+      entry.runtime.setScriptProperty('SCREENS_FOLDER_ID', folder.id);
+      try {
+        const preview = gas.ApiRetention_run_(true) || {};
+        const mutations = entry.runtime.drainMutations();
+        await flushEntryMutations(auth, entry, mutations);
+        return preview;
+      } finally {
+        entry.runtime.resetDriveMount();
+      }
+    });
+
+    if (evalRes.error) {
+      return res.json({
+        ok: false,
+        dryRun,
+        folderId: folder.id,
+        folderName: folder.name,
+        scanned: Number(evalRes.scanned || 0),
+        due: Number(evalRes.due || 0),
+        dueFiles: [],
+        error: String(evalRes.error),
+      });
+    }
+
+    const dueIds = Array.isArray(evalRes.dueIds) ? evalRes.dueIds : [];
+    const dueFiles = dueIds.map((id) => {
+      const meta = fileById.get(id);
+      return {
+        id,
+        name: meta?.name || id,
+        createdTime: meta?.createdTime || '',
+      };
+    });
+
+    if (dryRun) {
+      return res.json({
+        ok: true,
+        dryRun: true,
+        folderId: folder.id,
+        folderName: folder.name,
+        scanned: Number(evalRes.scanned || listed.files.length),
+        due: dueFiles.length,
+        truncated: Boolean(evalRes.truncated || listed.truncated),
+        dueFiles,
+      });
+    }
+
+    if (!confirmedIds.length) {
+      return res.status(400).json({ error: 'Keine bestätigten Dateien zum Verschieben in den Papierkorb angegeben.' });
+    }
+    const dueSet = new Set(dueIds);
+    const toTrash = confirmedIds.filter((id) => dueSet.has(id));
+    let trashed = 0;
+    let failed = 0;
+    for (const id of toTrash) {
+      try {
+        await trashDriveFile(googleToken, id);
+        trashed++;
+      } catch {
+        failed++;
+      }
+    }
+
+    await enqueueForUser(auth.user.uid, async () => {
+      const entry = await hydrateOrReuseUser(
+        auth.user.uid,
+        auth.idToken,
+        auth.user.email || 'coach@local.dev',
+        false
+      );
+      const gas = entry.runtime.context;
+      entry.runtime.drainMutations();
+      if (typeof gas.Api_log_ === 'function') {
+        const msg = `Aufbewahrung (manuell): ${Number(evalRes.scanned || listed.files.length)} Dateien, ${dueIds.length} abgelaufen, ${trashed} in den Papierkorb, ${failed} Fehler.`;
+        gas.Api_log_(failed ? 'WARN' : 'INFO', 'screens_retention', msg, {
+          scanned: Number(evalRes.scanned || listed.files.length),
+          trashed,
+          failed,
+        });
+      }
+      const mutations = entry.runtime.drainMutations();
+      await flushEntryMutations(auth, entry, mutations);
+    });
+
+    return res.json({
+      ok: failed === 0,
+      dryRun: false,
+      folderId: folder.id,
+      folderName: folder.name,
+      scanned: Number(evalRes.scanned || listed.files.length),
+      due: dueIds.length,
+      trashed,
+      failed,
+    });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
+// On-demand / manual model catalog sync persisted to Firestore ModelCatalog tab
+app.post('/api/db/catalog-sync', async (req, res) => {
+  const auth = requireFirebaseAuth(req, res);
+  if (!auth) return;
+  try {
+    const result = await enqueueForUser(auth.user.uid, async () => {
+      const entry = await hydrateOrReuseUser(
+        auth.user.uid,
+        auth.idToken,
+        auth.user.email || 'coach@local.dev',
+        false
+      );
+      const gas = entry.runtime.context;
+      const ss = entry.runtime.spreadsheet;
+      const responses = await prefetchCatalogResponses(entry.runtime, { includeOpenRouter: true });
+      entry.runtime.setHttpResponses(responses);
+      entry.runtime.drainMutations();
+      try {
+        let out = gas.ApiCat_sync_(ss);
+        if (out && !out.ok && out.code === 'NOT_CONFIGURED' && typeof gas.ApiCat_fetchSource_ === 'function') {
+          const orRes = gas.ApiCat_fetchSource_('openrouter');
+          if (orRes && orRes.ok && Array.isArray(orRes.models) && orRes.models.length) {
+            const syncOr = gas.ApiCat_syncProviderModels_(ss, 'openrouter', orRes.models);
+            if (syncOr && syncOr.ok) {
+              out = {
+                ok: true,
+                source: 'openrouter',
+                inserted: syncOr.inserted,
+                updated: syncOr.updated,
+                unchanged: syncOr.unchanged,
+                currency: gas.ApiCat_usdEur_(ss) ? 'EUR' : 'USD',
+                errors: ['Kein privater Provider-Key konfiguriert; öffentlicher OpenRouter-Katalog in Firestore gespeichert.'],
+              };
+            }
+          }
+        }
+        const mutations = entry.runtime.drainMutations();
+        await flushEntryMutations(auth, entry, mutations);
+        return out;
+      } finally {
+        entry.runtime.clearHttpResponses();
+      }
+    });
+    return res.json(result);
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
+// Live Firestore-backed Trainingscoach RPC endpoint
 app.post('/api/rpc/:fn', async (req, res) => {
   const fnName = String(req.params.fn || '');
   if (!/^api_[A-Za-z0-9_]+$/.test(fnName)) {
     return res.status(404).json({ error: `Unbekannte API-Funktion: ${fnName}` });
   }
-  const token = extractBearerToken(req);
-  if (!token) return res.status(401).json({ error: 'Nicht angemeldet.' });
-  const spreadsheetId = extractSpreadsheetId(String(req.headers['x-spreadsheet-id'] || ''));
-  if (!spreadsheetId) return res.status(400).json({ error: 'Kein Google Sheet als Datenquelle verbunden.' });
-  const ownerEmail = String(req.headers['x-user-email'] || process.env.OWNER_EMAIL || 'coach@local.dev');
+  const auth = requireFirebaseAuth(req, res);
+  if (!auth) return;
   const args = Array.isArray(req.body?.args) ? req.body.args : [];
 
   try {
-    const result = await enqueueForSheet(spreadsheetId, async () => {
-      const entry = await hydrateOrReuse(spreadsheetId, token, ownerEmail, false);
+    let shouldDrainJobs = false;
+    const result = await enqueueForUser(auth.user.uid, async () => {
+      const entry = await hydrateOrReuseUser(
+        auth.user.uid,
+        auth.idToken,
+        auth.user.email || 'coach@local.dev',
+        false
+      );
       const gas = entry.runtime.context;
+      const ss = entry.runtime.spreadsheet;
       if (typeof gas[fnName] !== 'function') {
-        throw new GoogleApiError(404, `Unbekannte API-Funktion: ${fnName}`);
+        throw new FirestoreApiError(404, `Unbekannte API-Funktion: ${fnName}`);
       }
-      // Clear any leftover mutations before executing this RPC
-      entry.runtime.drainMutations();
-      const out = gas[fnName](...args);
-      const mutations = entry.runtime.drainMutations();
-      if (mutations.length > 0) {
-        try {
-          await flushMutations(token, spreadsheetId, mutations, entry.runtime.tabMetaMap);
-          entry.syncedAt = new Date().toISOString();
-          entry.syncedMs = Date.now();
-        } catch (writeErr) {
-          // Discard local mirror on write failure so next call re-hydrates ground truth from Google Sheets
-          spreadsheetPool.delete(spreadsheetId);
-          throw writeErr;
+
+      let prefetched = false;
+      if (fnName === 'api_listModels') {
+        const prov = String(args[0] || '').trim().toLowerCase();
+        const forceRefresh = Boolean(args[1]);
+        const hasPersisted =
+          !forceRefresh && typeof gas.ApiCat_listPersisted_ === 'function' && Boolean(gas.ApiCat_listPersisted_(ss, prov));
+        if (forceRefresh || !hasPersisted) {
+          const responses = await prefetchCatalogResponses(entry.runtime, {
+            provider: prov,
+            includeOpenRouter: true,
+          });
+          entry.runtime.setHttpResponses(responses);
+          prefetched = true;
         }
+      } else if (fnName === 'api_modelMeta') {
+        const prov = String(args[0] || '').trim().toLowerCase() || 'litellm';
+        const model = String(args[1] || '').trim();
+        const usdEur = typeof gas.ApiCat_usdEur_ === 'function' ? gas.ApiCat_usdEur_(ss) : undefined;
+        const hasPersisted =
+          typeof gas.ApiCat_findPersisted_ === 'function' && Boolean(gas.ApiCat_findPersisted_(ss, prov, model, usdEur));
+        if (!hasPersisted) {
+          const responses = await prefetchCatalogResponses(entry.runtime, {
+            provider: prov,
+            includeOpenRouter: true,
+          });
+          entry.runtime.setHttpResponses(responses);
+          prefetched = true;
+        }
+      } else if (fnName === 'api_saveRouting') {
+        const responses = await prefetchCatalogResponses(entry.runtime, { includeOpenRouter: false });
+        entry.runtime.setHttpResponses(responses);
+        prefetched = true;
+      }
+
+      entry.runtime.drainMutations();
+      let out;
+      try {
+        out = gas[fnName](...args);
+      } finally {
+        if (prefetched) entry.runtime.clearHttpResponses();
+      }
+      const mutations = entry.runtime.drainMutations();
+      await flushEntryMutations(auth, entry, mutations);
+
+      if (
+        (fnName === 'api_enqueueJob' || fnName === 'api_uploadScreenshot') &&
+        out &&
+        out.ok !== false &&
+        typeof gas.ApiJobs_hasPending_ === 'function' &&
+        gas.ApiJobs_hasPending_(ss)
+      ) {
+        shouldDrainJobs = true;
       }
       return out;
     });
+
+    if (shouldDrainJobs) {
+      scheduleBackgroundJobDrain(auth);
+    }
     return res.json({ result });
   } catch (err) {
     return sendError(res, err);
@@ -366,5 +985,5 @@ app.get('/', (req, res) => {
 });
 
 app.listen(PORT, HOST, () => {
-  console.log(`Trainingscoach server running at http://${HOST}:${PORT} (BUILD_ID=${dist.buildId})`);
+  console.log(`Trainingscoach Firestore server running at http://${HOST}:${PORT} (BUILD_ID=${dist.buildId})`);
 });

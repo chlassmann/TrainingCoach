@@ -679,20 +679,66 @@ function api_listProposals() {
   }, 'listProposals');
 }
 
-/** One worker tick on demand: the client fires it (fire-and-forget, the LLM call can take minutes) after api_enqueueJob and polls api_getJob; the time trigger is the safety net. */
-function api_processJobs() {
-  return Api_guardCall_(function () {
+/** True when at least one queued job or expired running lease waits in the Jobs tab. */
+function ApiJobs_hasPending_(ss) {
+  try {
+    var now = Date.now();
+    return ApiJobs_readJobs_(ss).some(function (j) {
+      if (String(j.Status) === 'queued') return true;
+      if (String(j.Status) === 'running') {
+        var lease = Date.parse(String(j.Lease_Until || ''));
+        return isNaN(lease) || lease <= now;
+      }
+      return false;
+    });
+  } catch (e) {
+    return false;
+  }
+}
+
+/** Drain up to maxJobs queued/expired jobs synchronously on demand. */
+function ApiJobs_drain_(maxJobs) {
+  var cap = Math.max(1, Math.min(10, Number(maxJobs) || 5));
+  var processed = 0, lastOutcome = '';
+  for (var i = 0; i < cap; i++) {
     var res = ApiJobs_processNext_();
-    return { data: { ran: !!res.ran, outcome: res.outcome || '' } };
+    if (!res || !res.ran) break;
+    processed++;
+    lastOutcome = String(res.outcome || '');
+  }
+  return { ran: processed > 0, processed: processed, outcome: lastOutcome };
+}
+
+/** Configured first day of the training week from Config.week_start_day (0=Sun..6=Sat; fallback 5=Fri if absent in legacy sheets). */
+function ApiJobs_weekStartDow_(ss) {
+  var raw = (typeof ApiConfig_read_ === 'function' && typeof ApiConfig_str_ === 'function')
+    ? ApiConfig_str_(ApiConfig_read_(ss), 'week_start_day')
+    : '';
+  if (!raw) return 5;
+  var parsed = JobsCore.parseWeekStartDay(raw);
+  if (parsed === null) {
+    Api_log_('WARN', 'weekplan_tick', 'Config week_start_day="' + raw + '" ungültig — Fallback fri (Freitag).', {});
+    return 5;
+  }
+  return parsed;
+}
+
+/** On-demand worker trigger called by the app when jobs are queued; Firestore performance makes background polling unnecessary. */
+function api_processJobs(maxJobs) {
+  return Api_guardCall_(function () {
+    var res = Number(maxJobs) > 1 ? ApiJobs_drain_(Number(maxJobs)) : ApiJobs_processNext_();
+    return { data: { ran: !!res.ran, processed: res.processed !== undefined ? res.processed : (res.ran ? 1 : 0), outcome: res.outcome || '' } };
   }, 'processJobs');
 }
 
-// ---------- trigger (safety net, spikes.md MIG-03) ----------
+// ---------- on-demand / app-start handlers ----------
 
-/** Time-trigger handler. Never throws into the trigger log without a trace. */
+/** On-demand job tick handler (parameterless for Apps Script trigger compatibility). Never throws without a trace. */
 function jobsTick_() {
-  try { ApiJobs_processNext_(); } catch (e) { console.error('jobsTick_: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'jobs_tick', String(e).slice(0, 200), {}); }
+  var out = { ran: false, processed: 0, outcome: '' };
+  try { out = ApiJobs_processNext_(); } catch (e) { console.error('jobsTick_: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'jobs_tick', String(e).slice(0, 200), {}); }
   Api_flushErrorLog_(); // error-only sheet log: failed jobs and tick errors of this execution
+  return out;
 }
 
 // ---------- editor entries (the user runs them; the editor shows no return values, read the execution log) ----------
@@ -712,27 +758,62 @@ function jobsRemoveTrigger() {
   console.log('jobsRemoveTrigger: removed ' + n);
 }
 
-// ---------- P8 week-start trigger: the whole week is planned early on Friday from the outlook; the user approves on the next app start ----------
+// ---------- P8 week-start handler: triggered on app start on the configured 1st day of the week (Config.week_start_day) ----------
 
 var API_JOBS_WEEKPLAN_FN = 'weekPlanTick_';
-var API_JOBS_WEEKPLAN_HOUR = 4; // Friday 04:00-05:00 script time, before the first session of the week
+var API_JOBS_WEEKPLAN_HOUR = 4; // Legacy GAS trigger hour (runs on the script clock)
 
-/** Time-trigger handler: ONE horizon_update job per Fri-Thu week (JobsCore.weekPlanJob; the opId carries the week start, a second firing is a no-op), then one worker tick. Never throws into the trigger log without a trace.
- *  Time zones: the trigger hour (API_JOBS_WEEKPLAN_HOUR) runs on the script clock (appsscript.json timeZone); "today" and the weeks are the sheet zone (Api_todayIso_).
- *  Keep both zones identical, else the Friday run can still see the previous day. A week served from the stored plan (busy lock, stale:true) is logged too. */
-function weekPlanTick_() {
+/**
+ * Config-driven week-start planner runner: reads Config.week_start_day (not hard-coded).
+ * When onlyOnFirstDay=true (App Start hook), exits immediately on every other day of the week.
+ * @param {boolean=} onlyOnFirstDay
+ */
+function ApiJobs_weekPlanRun_(onlyOnFirstDay) {
+  var result = { triggered: false, alreadyQueued: false, reason: '', today: '', weekStart: '', weekStartDow: 5, created: false, jobId: '' };
   try {
+    var ss = Api_ss_();
     var today = ApiJobs_todayIso_();
-    var job = JobsCore.weekPlanJob(today);
-    var weeks = ApiWeekPlan_ensure_(Api_ss_(), today, ApiWeekPlan_addDays_(today, 14)); // B4: plan the weeks of the horizon first; a failure is logged and the job still runs, so the Jobs tab shows the real error
-    var staleWeeks = weeks.weeks.filter(function (w) { return w.ok && w.stale; });
-    if (staleWeeks.length) Api_log_('WARN', 'weekplan_tick', 'stored plan served, deviation re-plan postponed (lock busy): ' + staleWeeks.map(function (w) { return w.weekStart; }).join(', '), { opId: job.opId });
-    if (!weeks.ok) Api_log_('WARN', 'weekplan_tick', 'weeks not planned: ' + weeks.weeks.filter(function (w) { return !w.ok; }).map(function (w) { return w.weekStart + ' ' + w.code; }).join(', '), { opId: job.opId });
+    var startDow = ApiJobs_weekStartDow_(ss);
+    result.today = today;
+    result.weekStartDow = startDow;
+    if (onlyOnFirstDay === true && !JobsCore.isWeekStartDay(today, startDow)) {
+      result.reason = 'not_week_start';
+      return result;
+    }
+    var job = JobsCore.weekPlanJob(today, startDow);
+    result.weekStart = job.weekStart;
+    if (typeof ApiWeekPlan_ensure_ === 'function' && typeof ApiWeekPlan_addDays_ === 'function') {
+      var weeks = ApiWeekPlan_ensure_(ss, today, ApiWeekPlan_addDays_(today, 14)); // B4: plan the weeks of the horizon first; a failure is logged and the job still runs, so the Jobs tab shows the real error
+      var staleWeeks = weeks.weeks.filter(function (w) { return w.ok && w.stale; });
+      if (staleWeeks.length) Api_log_('WARN', 'weekplan_tick', 'stored plan served, deviation re-plan postponed (lock busy): ' + staleWeeks.map(function (w) { return w.weekStart; }).join(', '), { opId: job.opId });
+      if (!weeks.ok) Api_log_('WARN', 'weekplan_tick', 'weeks not planned: ' + weeks.weeks.filter(function (w) { return !w.ok; }).map(function (w) { return w.weekStart + ' ' + w.code; }).join(', '), { opId: job.opId });
+    }
     var enq = ApiJobs_enqueue_(job.type, job.params, job.opId, true /* retryFailed: a failed week-start job must not block this week for good; done/queued stay idempotent */, undefined, API_JOBS_BACKGROUND_LOCK_WAIT_MS);
-    if (!enq.ok) { Api_log_('WARN', 'weekplan_tick', 'enqueue failed: ' + String(enq.code || enq.msg || '').slice(0, 120), { opId: job.opId }); return; }
+    if (!enq.ok) {
+      Api_log_('WARN', 'weekplan_tick', 'enqueue failed: ' + String(enq.code || enq.msg || '').slice(0, 120), { opId: job.opId });
+      result.reason = String(enq.code || 'enqueue_failed');
+      return result;
+    }
+    result.triggered = true;
+    result.created = !!enq.created;
+    result.alreadyQueued = enq.created === false;
+    result.jobId = String(enq.jobId || '');
     ApiJobs_processNext_();
-  } catch (e) { console.error('weekPlanTick_: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'weekplan_tick', String(e).slice(0, 200), {}); }
+  } catch (e) {
+    console.error('weekPlanTick_: ' + String(e && e.stack ? e.stack : e));
+    Api_log_('ERROR', 'weekplan_tick', String(e).slice(0, 200), {});
+    result.reason = String(e && e.message ? e.message : e).slice(0, 120);
+  }
   Api_flushErrorLog_();
+  return result;
+}
+
+/**
+ * Legacy Apps Script trigger handler (trigger hour runs on the script clock; parameterless for GAS compatibility).
+ * Delegates to ApiJobs_weekPlanRun_(false), reading Config.week_start_day.
+ */
+function weekPlanTick_() {
+  return ApiJobs_weekPlanRun_(false);
 }
 
 /** Installs the Friday week-planning trigger once (idempotent). Editor entry. */

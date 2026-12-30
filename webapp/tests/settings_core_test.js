@@ -2,7 +2,7 @@
 'use strict';
 /**
  * E-8 part 1 (D146): SettingsCore pure rules — Trigger Config-key validation (incl. the numeric-vs-date guard, pitfall
- * "Zahlenfeld wird Datum") and the routing validator for the deferred editor (E-8b, D144: pure + tested now, no endpoint yet).
+ * "Zahlenfeld wird Datum") and the active routing validator (E-8b, D144: used by api_saveRouting).
  * Usage: node tests/settings_core_test.js
  */
 const assert = require('assert');
@@ -20,10 +20,10 @@ const HEADER = ['Key', 'Value', 'Type', 'Description', 'Updated_At', 'Rev'];
 /** @param {string} k @param {string} v @param {string=} rev @returns {any[]} */
 const cfgRow = (k, v, rev) => [k, v, 'bool', '', '', rev || '1'];
 
-test('TRIGGER_KEYS: exactly the nine E-8/E-7/D189 keys with their Config.Type enum values (int|num|text|bool|json from TAB-01)', () => {
+test('TRIGGER_KEYS: all E-8/E-7/D189 + week_start_day keys with their Config.Type enum values (int|num|text|bool|json from TAB-01)', () => {
   const tabs = /** @type {any} */ (require('../schema/tabs.json')).tabs.find((/** @type {any} */ t) => t.tab === 'Config');
   const typeEnum = /** @type {any} */ (tabs.columns.find((/** @type {any} */ c) => c.name === 'Type')).enum;
-  assert.deepStrictEqual(Object.keys(SettingsCore.TRIGGER_KEYS).sort(), ['learning_mode', 'llm_debug', 'loadcheck_llm', 'plan_check_scopes', 'post_review_enabled', 'post_review_notify', 'research_day', 'research_enabled', 'review_reminder']);
+  assert.deepStrictEqual(Object.keys(SettingsCore.TRIGGER_KEYS).sort(), ['learning_mode', 'llm_debug', 'loadcheck_llm', 'plan_check_scopes', 'post_review_enabled', 'post_review_notify', 'research_day', 'research_enabled', 'review_reminder', 'week_start_day']);
   for (const k of Object.keys(SettingsCore.TRIGGER_KEYS)) assert.ok(typeEnum.includes(SettingsCore.TRIGGER_KEYS[k].type), k + ': Type ' + SettingsCore.TRIGGER_KEYS[k].type + ' not in TAB-01 enum');
 });
 
@@ -77,7 +77,7 @@ test('validateConfigWrite: new key -> append row Rev 1 with Type/Updated_At set;
   assert.ok(!SettingsCore.validateConfigWrite(HEADER, rows, { key: 'research_enabled', value: '1.2', baseRev: 3 }, NOW).ok, 'value validation runs before the Rev check result is used');
 });
 
-test('validateRoutingEdit (E-8b editor, deferred per D144 — pure validator only, no endpoint yet): reject empty/unknown task, duplicate Order, unknown alias, formula alias, missing price, last active row off; accept reorder', () => {
+test('validateRoutingEdit (E-8b, D144 — active rule used by api_saveRouting): reject empty/unknown task, duplicate Order, unknown alias, formula alias, missing price, last active row off; accept reorder', () => {
   const env = { allowedTasks: ['AG-01', 'AG-03'], knownAliases: ['mistral-large-3', 'gpt-5.4-mini', 'openai/gpt-4o-mini', 'anthropic/claude-sonnet-4.5'] };
   const rows = [
     { alias: 'mistral-large-3', order: 1, active: true, price: 0.5 },

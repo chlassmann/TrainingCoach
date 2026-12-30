@@ -78,7 +78,7 @@ test('api_getSettings returns exactly the nine trigger keys with value+rev (miss
   const env = h.getSettings();
   assert.strictEqual(env.ok, true);
   const cfg = env.data.config;
-  assert.deepStrictEqual(Object.keys(cfg).sort(), ['learning_mode', 'llm_debug', 'loadcheck_llm', 'plan_check_scopes', 'post_review_enabled', 'post_review_notify', 'research_day', 'research_enabled', 'review_reminder']);
+  assert.deepStrictEqual(Object.keys(cfg).sort(), ['learning_mode', 'llm_debug', 'loadcheck_llm', 'plan_check_scopes', 'post_review_enabled', 'post_review_notify', 'research_day', 'research_enabled', 'review_reminder', 'week_start_day']);
   assert.strictEqual(cfg.research_enabled.value, 'FALSE'); assert.strictEqual(cfg.research_enabled.rev, 3);
   assert.strictEqual(cfg.loadcheck_llm, null, 'missing key -> null');
   assert.strictEqual(cfg.learning_mode, null, 'missing learning mode -> null');
@@ -176,15 +176,15 @@ test('P3-2 ApiSet_seedDefaults_: appends ONLY missing default rows, never overwr
   const h = harness([{ Key: 'nl_budget_ms', Value: '30000', Type: 'int', Description: 'x', Updated_At: '', Rev: '2' }]);
   const before = h.rows('Config').length;
   const r1 = h.run('ApiSet_seedDefaults_(Api_ss_())');
-  assert.strictEqual(r1.seeded.length, 16, 'every table row except the existing key (P4-12: + chatlog_retention_days, D212: + learning_mode)');
+  assert.strictEqual(r1.seeded.length, 17, 'every table row except the existing key (P4-12: + chatlog_retention_days, D212: + learning_mode, + week_start_day)');
   assert.strictEqual(r1.existing.join(','), 'nl_budget_ms', 'the existing key is reported, not touched');
   const kept = h.rows('Config').find((/** @type {any} */ r) => r.Key === 'nl_budget_ms');
   assert.strictEqual(kept.Value, '30000', 'an existing user value is never overwritten');
-  assert.strictEqual(h.rows('Config').length, before + 16, 'appended after the existing rows');
+  assert.strictEqual(h.rows('Config').length, before + 17, 'appended after the existing rows');
   assert.ok(h.state.bumps >= 1, 'dataVersion bumped so clients refetch bootstrap');
   const r2 = h.run('ApiSet_seedDefaults_(Api_ss_())');
   assert.strictEqual(r2.seeded.length, 0, 'second run: nothing to do (idempotent)');
-  assert.strictEqual(h.rows('Config').length, before + 16);
+  assert.strictEqual(h.rows('Config').length, before + 17);
   const seeded = h.rows('Config').find((/** @type {any} */ r) => r.Key === 'ops_retention_days');
   assert.ok(seeded, 'ops_retention_days row exists after seeding'); assert.strictEqual(String(seeded.Value), '60'); assert.strictEqual(Number(seeded.Rev), 0);
   assert.strictEqual(String(h.rows('Config').find((/** @type {any} */ r) => r.Key === 'learning_mode').Value), 'shadow', 'D212: a missing learning_mode is seeded as shadow, never active');

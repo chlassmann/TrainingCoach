@@ -63,7 +63,8 @@ var TcSettings = (function () {
     { key: 'post_review_notify', kind: 'enum', label: 'Review-Benachrichtigung', values: [{ id: 'banner', de: 'Nur App-Banner' }, { id: 'banner+mail', de: 'Banner + E-Mail' }] }, // E-7 D141
     { key: 'loadcheck_llm', kind: 'bool', label: 'Last-Check mit Erklärung (Warum?-Tap)' }, // D154
     { key: 'llm_debug', kind: 'bool', label: 'LLM-Debug: API-Antworten protokollieren + Pop-up' },
-    { key: 'review_reminder', kind: 'bool', label: 'Wochenreview-Erinnerung' }
+    { key: 'review_reminder', kind: 'bool', label: 'Wochenreview-Erinnerung' },
+    { key: 'week_start_day', kind: 'enum', label: 'Wochenstart (1. Tag der Woche)', values: [{ id: 'mon', de: 'Montag' }, { id: 'tue', de: 'Dienstag' }, { id: 'wed', de: 'Mittwoch' }, { id: 'thu', de: 'Donnerstag' }, { id: 'fri', de: 'Freitag' }, { id: 'sat', de: 'Samstag' }, { id: 'sun', de: 'Sonntag' }] }
   ];
 
   /** Server bool cell ('TRUE'/'FALSE') -> client bool. @param {any} v @returns {boolean} */

@@ -2461,6 +2461,42 @@ test('D208 review: the logged Session_Type is the plan unit enum (plan.unitType)
   }
 });
 
+test('review followup: resume() quarantines invalid JSON and invalid state shape to tc.runner.v1.corrupt and clears tc.runner.v1', () => {
+  const s1 = new Map([['tc.runner.v1', '{broken-json']]);
+  const g1 = glue({ store: s1 });
+  assert.strictEqual(g1.store.get('tc.runner.v1.corrupt'), '{broken-json');
+  assert.strictEqual(g1.store.get('tc.runner.v1'), '');
+  assert.ok(!g1.html().includes('Barbell Bench Press'), 'corrupt state does not resume a session');
+
+  const badShape = JSON.stringify({ v: 1, sessionId: 'S1', exercises: 'not-an-array' });
+  const s2 = new Map([['tc.runner.v1', badShape]]);
+  const g2 = glue({ store: s2 });
+  assert.strictEqual(g2.store.get('tc.runner.v1.corrupt'), badShape);
+  assert.strictEqual(g2.store.get('tc.runner.v1'), '');
+
+  const badVer = JSON.stringify({ v: 2, sessionId: 'S1', exercises: [] });
+  const s3 = new Map([['tc.runner.v1', badVer]]);
+  const g3 = glue({ store: s3 });
+  assert.strictEqual(g3.store.get('tc.runner.v1.corrupt'), badVer);
+  assert.strictEqual(g3.store.get('tc.runner.v1'), '');
+});
+
+test('review followup: resume() preserves valid open and closed sessions without touching tc.runner.v1.corrupt', () => {
+  const m = fresh(null);
+  const openRaw = JSON.stringify(m.st);
+  const sOpen = new Map([['tc.runner.v1', openRaw]]);
+  const gOpen = glue({ store: sOpen });
+  assert.strictEqual(gOpen.store.get('tc.runner.v1.corrupt'), undefined, 'valid open session is never quarantined');
+  assert.ok(gOpen.html().includes('Barbell Bench Press'), 'valid open session resumes');
+
+  const closedState = Object.assign({}, m.st, { closed: true });
+  const closedRaw = JSON.stringify(closedState);
+  const sClosed = new Map([['tc.runner.v1', closedRaw]]);
+  const gClosed = glue({ store: sClosed });
+  assert.strictEqual(gClosed.store.get('tc.runner.v1.corrupt'), undefined, 'valid closed session is never quarantined');
+  assert.strictEqual(gClosed.store.get('tc.runner.v1'), closedRaw, 'valid closed session is not overwritten');
+});
+
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');
 });
 

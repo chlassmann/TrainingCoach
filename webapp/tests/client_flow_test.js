@@ -409,13 +409,13 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     assert.deepStrictEqual(c[0].p[2], { exerciseId: 'BENCH', gymId: 'GYM_b', date: TODAY }, 'context: planned exercise obvious, gym answered, no sessionId without a session');
   }]);
   queue.push(['E-2.2 flow glue: with an open session of today the context carries sessionId; a stale session of another day does not', async () => {
-    const store = new Map(); store.set('tc.runner.v1', JSON.stringify({ v: 1, sessionId: 'SES-2026-11-10-abcde', date: TODAY, gymId: 'GYM_a' }));
+    const store = new Map(); store.set('tc.runner.v1', JSON.stringify({ v: 1, sessionId: 'SES-2026-11-10-abcde', date: TODAY, gymId: 'GYM_a', exercises: [], finish: { shown: false, sent: false } }));
     const w = wire({ store, nlEnv: NL_OK }); w.flow.start();
     tap(w.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w, NL_TXT); tap(nlSheet(w), 'Absenden'); await tick();
     const c = w.calls.filter((x) => x.fn === 'api_nlInput');
     assert.strictEqual(c[0].p[2].sessionId, 'SES-2026-11-10-abcde', JSON.stringify(c[0].p[2]));
     assert.ok(/^OP_nl-SES-2026-11-10-abcde-\d+-[a-z0-9]{6}$/.test(c[0].p[0]), 'opId carries the sessionId: ' + c[0].p[0]);
-    const store2 = new Map(); store2.set('tc.runner.v1', JSON.stringify({ v: 1, sessionId: 'SES-old', date: '2026-11-09', gymId: 'GYM_a' }));
+    const store2 = new Map(); store2.set('tc.runner.v1', JSON.stringify({ v: 1, sessionId: 'SES-old', date: '2026-11-09', gymId: 'GYM_a', exercises: [], finish: { shown: false, sent: false } }));
     const w2 = wire({ store: store2, nlEnv: NL_OK }); w2.flow.start();
     tap(w2.doc.getElementById('tab-heute'), 'Anweisung'); typeNl(w2, NL_TXT); tap(nlSheet(w2), 'Absenden'); await tick();
     const c2 = w2.calls.filter((x) => x.fn === 'api_nlInput');

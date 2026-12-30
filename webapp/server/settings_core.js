@@ -6,8 +6,8 @@
  *  - Config trigger keys (TAB-01) editable from the Einstellungen screen: validateValue + validateConfigWrite (upsert row, Rev+1,
  *    STALE_REV conflict). Numeric fields carry the date-coercion guard (pitfall "Zahlenfeld wird Datum": a de-locale cell "1.2" becomes
  *    a date serial ~1.7e12, so a Date object or a date-like string in a numeric Config field is rejected, never stored).
- *  - validateRoutingEdit: the routing editor (E-8b) is DEFERRED per D144 — no endpoint, no UI yet; the pure validator is built and
- *    tested now so part 2 only wires it up.
+ *  - validateRoutingEdit: active validator for the routing editor (E-8b, D144), used by api_saveRouting in Api_llm_routing.gs
+ *    (one Task_Key edit per call).
  * Global `SettingsCore` (build.mjs ships server/*_core.js as SettingsCore.gs).
  */
 var SettingsCore = (function () {
@@ -26,7 +26,8 @@ var SettingsCore = (function () {
     post_review_notify: { type: 'text', label: 'Review-Benachrichtigung', values: ['banner', 'banner+mail'] }, // E-7 D141 (cell stores text, validated against values)
     loadcheck_llm: { type: 'bool', label: 'Last-Check mit Erklärung (Warum?-Tap, AG-01)' }, // D154: user enabled the optional LLM explanation 27.11.2026
     llm_debug: { type: 'bool', label: 'LLM-Debug: API-Antworten protokollieren und als Pop-up anzeigen' },
-    review_reminder: { type: 'bool', label: 'Wochenreview-Erinnerung' }
+    review_reminder: { type: 'bool', label: 'Wochenreview-Erinnerung' },
+    week_start_day: { type: 'text', label: 'Wochenstart (1. Tag der Woche)', values: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] }
   };
 
   /** @param {any} v @returns {number} */
@@ -125,7 +126,7 @@ var SettingsCore = (function () {
   }
 
   /**
-   * Routing editor validator (E-8b, deferred per D144 — pure, no endpoint yet). One task (Task_Key) edit at a time:
+   * Routing editor validator (E-8b, D144; active rule used by api_saveRouting in Api_llm_routing.gs). One task (Task_Key) edit at a time:
    * rows = [{alias, order, active, price}]; aliases may only come from ModelRouting rows already present (no free alias picking in-app).
    * @param {{task:string, rows:any[]}} edit @param {{allowedTasks:string[], knownAliases:string[]}} env
    * @returns {{ok:true}|{ok:false, err:{code:string,msg:string}}}

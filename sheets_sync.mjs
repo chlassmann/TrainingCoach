@@ -807,3 +807,284 @@ export async function applySchemaUpdates(accessToken, targetSpreadsheetId, targe
   return { applied };
 }
 
+/** @param {string} url @param {string} accessToken */
+async function googleFetchText(url, accessToken) {
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    throw new GoogleApiError(
+      res.status,
+      res.status === 401
+        ? 'Google-Sitzung abgelaufen. Bitte erneut anmelden.'
+        : res.status === 403
+          ? 'Kein Zugriff auf diese Google-Drive-Datei.'
+          : `Google Drive Fehler (${res.status})`
+    );
+  }
+  return text;
+}
+
+/**
+ * Search Google Drive folders (non-trashed).
+ * @param {string} accessToken
+ * @param {string} [query]
+ */
+export async function searchDriveFolders(accessToken, query = '') {
+  const trimmed = String(query || '').trim();
+  const escaped = trimmed.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  let q = "mimeType='application/vnd.google-apps.folder' and trashed=false";
+  if (escaped) q += ` and name contains '${escaped}'`;
+  const params = new URLSearchParams({
+    q,
+    orderBy: 'modifiedTime desc',
+    pageSize: '25',
+    fields: 'files(id,name,modifiedTime)',
+    includeItemsFromAllDrives: 'true',
+    supportsAllDrives: 'true',
+  });
+  const data = await googleFetchJson(`${DRIVE_API}/files?${params.toString()}`, accessToken);
+  return Array.isArray(data?.files) ? data.files : [];
+}
+
+/**
+ * Fetch metadata for a single Google Drive folder.
+ * @param {string} accessToken
+ * @param {string} folderId
+ */
+export async function getDriveFolderMeta(accessToken, folderId) {
+  const url = `${DRIVE_API}/files/${encodeURIComponent(folderId)}?fields=id,name,mimeType,trashed&supportsAllDrives=true`;
+  const data = await googleFetchJson(url, accessToken);
+  if (!data || data.trashed || data.mimeType !== 'application/vnd.google-apps.folder') {
+    throw new GoogleApiError(404, 'Der angegebene Google-Drive-Ordner wurde nicht gefunden.');
+  }
+  return { id: String(data.id), name: String(data.name || '') };
+}
+
+/**
+ * Paginated listing of direct children inside a Google Drive folder.
+ * @param {string} accessToken
+ * @param {string} folderId
+ * @param {string} extraFilter
+ * @param {string} fields
+ * @param {number} maxItems
+ */
+async function listDriveChildren(accessToken, folderId, extraFilter, fields, maxItems) {
+  const escapedId = String(folderId).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  let q = `'${escapedId}' in parents and trashed=false`;
+  if (extraFilter) q += ` and ${extraFilter}`;
+  const files = [];
+  let pageToken = '';
+  let truncated = false;
+
+  while (files.length < maxItems) {
+    const remaining = maxItems - files.length;
+    const params = new URLSearchParams({
+      q,
+      pageSize: String(Math.min(100, remaining)),
+      fields: `nextPageToken,files(${fields})`,
+      includeItemsFromAllDrives: 'true',
+      supportsAllDrives: 'true',
+    });
+    if (pageToken) params.set('pageToken', pageToken);
+    const data = await googleFetchJson(`${DRIVE_API}/files?${params.toString()}`, accessToken);
+    const batch = Array.isArray(data?.files) ? data.files : [];
+    files.push(...batch);
+    if (!data?.nextPageToken) break;
+    if (files.length >= maxItems) {
+      truncated = true;
+      break;
+    }
+    pageToken = data.nextPageToken;
+  }
+  return { files, truncated };
+}
+
+/**
+ * Download Health Sync CSV files (root + immediate subfolders) modified within `daysBack` days.
+ * @param {string} accessToken
+ * @param {string} rootFolderId
+ * @param {number} [daysBack]
+ */
+export async function collectHealthSyncDriveTree(accessToken, rootFolderId, daysBack = 2) {
+  const MAX_CSV_FILES = 120;
+  const CONCURRENCY = 6;
+  const back = Math.max(1, Math.min(90, Number(daysBack) || 2));
+  const sinceIso = new Date(Date.now() - (back + 1) * 86400000).toISOString();
+
+  const rootMeta = await getDriveFolderMeta(accessToken, rootFolderId);
+  const { files: subFolderEntries } = await listDriveChildren(
+    accessToken,
+    rootMeta.id,
+    "mimeType='application/vnd.google-apps.folder'",
+    'id,name',
+    50
+  );
+
+  const csvFilter = `mimeType!='application/vnd.google-apps.folder' and modifiedTime >= '${sinceIso}'`;
+  const csvFields = 'id,name,mimeType,createdTime,modifiedTime,parents';
+
+  const folderEntries = [
+    { id: rootMeta.id, name: rootMeta.name, isRoot: true },
+    ...subFolderEntries.map((f) => ({ id: String(f.id), name: String(f.name || ''), isRoot: false })),
+  ];
+
+  const folderFileMap = new Map();
+  const toDownload = [];
+  let truncated = false;
+
+  for (const folder of folderEntries) {
+    if (toDownload.length >= MAX_CSV_FILES) {
+      truncated = true;
+      folderFileMap.set(folder.id, []);
+      continue;
+    }
+    const { files, truncated: folderTrunc } = await listDriveChildren(
+      accessToken,
+      folder.id,
+      csvFilter,
+      csvFields,
+      Math.max(1, MAX_CSV_FILES - toDownload.length)
+    );
+    if (folderTrunc) truncated = true;
+    const csvs = files.filter((f) => /\.csv$/i.test(String(f.name || '')));
+    const items = csvs.map((f) => ({
+      id: String(f.id),
+      name: String(f.name || ''),
+      mimeType: String(f.mimeType || 'text/csv'),
+      createdTime: String(f.createdTime || f.modifiedTime || new Date().toISOString()),
+      modifiedTime: String(f.modifiedTime || f.createdTime || new Date().toISOString()),
+      parents: Array.isArray(f.parents) ? f.parents.map(String) : [folder.id],
+      text: '',
+    }));
+    folderFileMap.set(folder.id, items);
+    toDownload.push(...items);
+  }
+
+  let cursor = 0;
+  async function worker() {
+    while (cursor < toDownload.length) {
+      const item = toDownload[cursor++];
+      item.text = await googleFetchText(
+        `${DRIVE_API}/files/${encodeURIComponent(item.id)}?alt=media&supportsAllDrives=true`,
+        accessToken
+      );
+    }
+  }
+  const workers = Array.from({ length: Math.min(CONCURRENCY, toDownload.length) }, () => worker());
+  await Promise.all(workers);
+
+  return {
+    root: {
+      id: rootMeta.id,
+      name: rootMeta.name,
+      files: folderFileMap.get(rootMeta.id) || [],
+      folders: subFolderEntries.map((sub) => ({
+        id: String(sub.id),
+        name: String(sub.name || ''),
+        files: folderFileMap.get(String(sub.id)) || [],
+        folders: [],
+      })),
+    },
+    truncated,
+  };
+}
+
+/**
+ * Locate the unique `Trainingscoach/screens` folder (or validate an explicit folderId named `screens`).
+ * @param {string} accessToken
+ * @param {string} [folderIdOpt]
+ */
+export async function findScreensDriveFolder(accessToken, folderIdOpt = '') {
+  const explicitId = String(folderIdOpt || '').trim();
+  if (explicitId) {
+    const meta = await getDriveFolderMeta(accessToken, explicitId);
+    if (meta.name !== 'screens') {
+      throw new GoogleApiError(
+        400,
+        `Ordner "${meta.name}" heißt nicht "screens". Aus Sicherheitsgründen wird nichts gelöscht.`
+      );
+    }
+    return meta;
+  }
+
+  const rootParams = new URLSearchParams({
+    q: "mimeType='application/vnd.google-apps.folder' and name='Trainingscoach' and trashed=false",
+    pageSize: '5',
+    fields: 'files(id,name)',
+    includeItemsFromAllDrives: 'true',
+    supportsAllDrives: 'true',
+  });
+  const roots = await googleFetchJson(`${DRIVE_API}/files?${rootParams.toString()}`, accessToken);
+  const rootList = Array.isArray(roots?.files) ? roots.files : [];
+  if (rootList.length !== 1) {
+    throw new GoogleApiError(
+      404,
+      rootList.length === 0
+        ? 'Ordner "Trainingscoach" in Google Drive nicht gefunden.'
+        : `Ordner "Trainingscoach" ist nicht eindeutig (${rootList.length} Treffer).`
+    );
+  }
+  const { files: subs } = await listDriveChildren(
+    accessToken,
+    String(rootList[0].id),
+    "mimeType='application/vnd.google-apps.folder' and name='screens'",
+    'id,name',
+    5
+  );
+  if (subs.length !== 1) {
+    throw new GoogleApiError(
+      404,
+      subs.length === 0
+        ? 'Unterordner "Trainingscoach/screens" in Google Drive nicht gefunden.'
+        : `Unterordner "screens" ist nicht eindeutig (${subs.length} Treffer).`
+    );
+  }
+  return { id: String(subs[0].id), name: String(subs[0].name || 'screens') };
+}
+
+/**
+ * List non-trashed files inside a Google Drive folder (for screens retention).
+ * @param {string} accessToken
+ * @param {string} folderId
+ * @param {number} [maxFiles]
+ */
+export async function listDriveFolderFiles(accessToken, folderId, maxFiles = 2000) {
+  const { files, truncated } = await listDriveChildren(
+    accessToken,
+    folderId,
+    "mimeType!='application/vnd.google-apps.folder'",
+    'id,name,mimeType,createdTime,modifiedTime,parents',
+    maxFiles
+  );
+  return {
+    files: files.map((f) => ({
+      id: String(f.id),
+      name: String(f.name || ''),
+      mimeType: String(f.mimeType || 'application/octet-stream'),
+      createdTime: String(f.createdTime || f.modifiedTime || new Date().toISOString()),
+      modifiedTime: String(f.modifiedTime || f.createdTime || new Date().toISOString()),
+      parents: Array.isArray(f.parents) ? f.parents.map(String) : [folderId],
+    })),
+    truncated,
+  };
+}
+
+/**
+ * Move a single Google Drive file to the Drive trash (recoverable for 30 days).
+ * @param {string} accessToken
+ * @param {string} fileId
+ */
+export async function trashDriveFile(accessToken, fileId) {
+  return googleFetchJson(
+    `${DRIVE_API}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,trashed`,
+    accessToken,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ trashed: true }),
+    }
+  );
+}
+
+

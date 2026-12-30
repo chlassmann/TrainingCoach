@@ -394,5 +394,44 @@ test('error-only sheet log: a failed job logs ERROR with its Type and Error text
   assert.ok(/J1/.test(msg) && /weekly_review/.test(msg) && /HTTP 400: Invalid model name/.test(msg), msg);
 });
 
+test('catalog persistence: api_listModels and api_modelMeta persist to ModelCatalog and serve from DB after cache clear without refetching', () => {
+  const h = harness(EUR);
+  const first = h.run('api_listModels("gemini", false)');
+  assert.strictEqual(first.ok, true, JSON.stringify(first));
+  assert.strictEqual(first.data.persisted, true);
+  assert.ok(catRows(h).length > 0, 'ModelCatalog persisted in DB');
+  const fetchesAfterFirst = h.fetched.length;
+  // Clear ScriptCache to prove subsequent reads come from persisted ModelCatalog (Firestore)
+  Object.keys(h.cacheValues).forEach((k) => { delete h.cacheValues[k]; });
+  const second = h.run('api_listModels("gemini", false)');
+  assert.strictEqual(second.ok, true);
+  assert.strictEqual(second.data.persisted, true);
+  assert.strictEqual(h.fetched.length, fetchesAfterFirst, 'no outbound network call when served from ModelCatalog');
+  // api_modelMeta also serves from persisted ModelCatalog after cache clear
+  const meta = h.run('api_modelMeta("gemini", "gemini-flash-lite")').data;
+  assert.strictEqual(meta.ok, true, JSON.stringify(meta));
+  assert.strictEqual(meta.persisted, true);
+  assert.strictEqual(h.fetched.length, fetchesAfterFirst, 'api_modelMeta served from persisted ModelCatalog');
+});
+
+test('ApiJobs_weekPlanRun_(true): reads Config.week_start_day and only triggers on the 1st day of the week', () => {
+  const h = harness([{ Key: 'week_start_day', Value: 'mon', Type: 'text' }]);
+  // Override today to Tuesday 2026-12-01 -> must NOT trigger
+  h.run('ApiJobs_todayIso_ = function () { return "2026-12-01"; };');
+  const skip = h.run('ApiJobs_weekPlanRun_(true)');
+  assert.strictEqual(skip.triggered, false);
+  assert.strictEqual(skip.reason, 'not_week_start');
+  assert.strictEqual(h.sheets.Jobs.data.length - 1, 0);
+  // Override today to Monday 2026-11-30 -> MUST trigger idempotently
+  h.run('ApiJobs_todayIso_ = function () { return "2026-11-30"; };');
+  const fire1 = h.run('ApiJobs_weekPlanRun_(true)');
+  assert.strictEqual(fire1.triggered, true, JSON.stringify(fire1));
+  assert.strictEqual(fire1.weekStart, '2026-11-30');
+  assert.strictEqual(h.sheets.Jobs.data.length - 1, 1);
+  const fire2 = h.run('ApiJobs_weekPlanRun_(true)');
+  assert.strictEqual(fire2.alreadyQueued, true);
+  assert.strictEqual(h.sheets.Jobs.data.length - 1, 1, 'idempotent: only one week_plan job per week');
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('all api_model_catalog tests passed');

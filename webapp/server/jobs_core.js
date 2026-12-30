@@ -146,10 +146,18 @@ var JobsCore = (function () {
    * approves on the next app start.
    * @param {string} todayIso yyyy-mm-dd (script timezone) @returns {{type:string, params:{date:string}, opId:string, weekStart:string}}
    */
-  function weekPlanJob(todayIso) {
+  /** @type {Record<string, number>} */
+  var WEEK_DAY_MAP = { sun: 0, sunday: 0, so: 0, sonntag: 0, '0': 0, '7': 0, mon: 1, monday: 1, mo: 1, montag: 1, '1': 1, tue: 2, tuesday: 2, di: 2, dienstag: 2, '2': 2, wed: 3, wednesday: 3, mi: 3, mittwoch: 3, '3': 3, thu: 4, thursday: 4, do: 4, donnerstag: 4, '4': 4, fri: 5, friday: 5, fr: 5, freitag: 5, '5': 5, sat: 6, saturday: 6, sa: 6, samstag: 6, '6': 6 };
+  /** Parse Config week_start_day into getUTCDay() (0=Sun..6=Sat), or null. @param {any} raw @returns {number|null} */
+  function parseWeekStartDay(raw) { if (raw === null || raw === undefined) return null; var k = String(raw).trim().toLowerCase(); return k && Object.prototype.hasOwnProperty.call(WEEK_DAY_MAP, k) ? WEEK_DAY_MAP[k] : null; }
+  /** True when todayIso falls on weekStartDow (0=Sun..6=Sat, default 5=Fri). @param {string} todayIso @param {number=} weekStartDow @returns {boolean} */
+  function isWeekStartDay(todayIso, weekStartDow) { var d = new Date(Date.parse(String(todayIso) + 'T00:00:00Z')); if (isNaN(d.getTime())) throw new Error('isWeekStartDay: date invalid: ' + todayIso); var s = typeof weekStartDow === 'number' && weekStartDow >= 0 && weekStartDow <= 6 ? Math.floor(weekStartDow) : 5; return d.getUTCDay() === s; }
+  /** @param {string} todayIso yyyy-mm-dd @param {number=} weekStartDow @returns {{type:string, params:{date:string}, opId:string, weekStart:string}} */
+  function weekPlanJob(todayIso, weekStartDow) {
     var d = new Date(Date.parse(String(todayIso) + 'T00:00:00Z'));
     if (isNaN(d.getTime())) throw new Error('weekPlanJob: date invalid: ' + todayIso);
-    var back = (d.getUTCDay() + 2) % 7; // Fri 0, Sat 1, Sun 2, Mon 3 ... Thu 6
+    var startDow = typeof weekStartDow === 'number' && weekStartDow >= 0 && weekStartDow <= 6 ? Math.floor(weekStartDow) : 5;
+    var back = (d.getUTCDay() - startDow + 7) % 7;
     var weekStart = new Date(d.getTime() - back * 86400000).toISOString().slice(0, 10);
     return { type: 'horizon_update', params: { date: String(todayIso) }, opId: 'weekplan_' + weekStart, weekStart: weekStart };
   }
@@ -157,7 +165,7 @@ var JobsCore = (function () {
   function ensureOpPrefix(id) { var s = String(id); return s.indexOf('OP_') === 0 ? s : 'OP_' + s; }
   /** True when a stored Op_ID belongs to id: the single-prefix form or the legacy double-prefix row (OP_OP_x) written before ensureOpPrefix. @param {any} stored @param {any} id @returns {boolean} */
   function opIdIs(stored, id) { var s = String(stored); return s === ensureOpPrefix(id) || s === 'OP_' + String(id); }
-  return { opIdIs: opIdIs, ensureOpPrefix: ensureOpPrefix, weekPlanJob: weekPlanJob, holdsLease: holdsLease, TYPES: TYPES, LEASE_MS: LEASE_MS, MAX_SESSION_ASSESS: MAX_SESSION_ASSESS,
+  return { opIdIs: opIdIs, ensureOpPrefix: ensureOpPrefix, parseWeekStartDay: parseWeekStartDay, isWeekStartDay: isWeekStartDay, weekPlanJob: weekPlanJob, holdsLease: holdsLease, TYPES: TYPES, LEASE_MS: LEASE_MS, MAX_SESSION_ASSESS: MAX_SESSION_ASSESS,
     sessionAssessKey: sessionAssessKey, reserveSessionAssess: reserveSessionAssess, sessionAssessSeen: sessionAssessSeen,
     enqueue: enqueue, claim: claim, complete: complete, fail: fail, defer: defer };
 })();

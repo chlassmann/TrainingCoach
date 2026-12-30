@@ -1,0 +1,229 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Hardened Primitives ----
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function parentWorkspaceOwned(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    function parentTableOwned(userId, tableId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/tables/$(tableId)) &&
+        get(/databases/$(database)/documents/users/$(userId)/tables/$(tableId)).data.ownerId == request.auth.uid;
+    }
+
+    // ---- Validation Blueprints (Anti-Update-Gap) ----
+
+    function isValidUserWorkspace(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'email', 'displayName', 'storageMode',
+          'sourceSheetId', 'sourceSheetTitle', 'tabCount',
+          'schemaVersion', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'email', 'displayName', 'storageMode',
+          'sourceSheetId', 'sourceSheetTitle', 'tabCount',
+          'schemaVersion', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        data.email is string && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() <= 128 &&
+        data.storageMode is string && data.storageMode.size() <= 32 &&
+        data.storageMode == 'firestore' &&
+        data.sourceSheetId is string && data.sourceSheetId.size() <= 128 &&
+        data.sourceSheetTitle is string && data.sourceSheetTitle.size() <= 200 &&
+        data.tabCount is int && data.tabCount >= 0 && data.tabCount <= 200 &&
+        data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 100 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTableMeta(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'tableName', 'headers', 'rowCount',
+          'chunkCount', 'chunkSize', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'tableName', 'headers', 'rowCount',
+          'chunkCount', 'chunkSize', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        data.tableName is string && data.tableName.size() >= 1 && data.tableName.size() <= 128 &&
+        data.headers is list && data.headers.size() <= 80 &&
+        (data.headers.size() == 0 || (data.headers[0] is string && data.headers[0].size() <= 128)) &&
+        data.rowCount is int && data.rowCount >= 0 && data.rowCount <= 100000 &&
+        data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 1000 &&
+        data.chunkSize is int && data.chunkSize >= 1 && data.chunkSize <= 150 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTableChunk(data, userId, tableId) {
+      return data.keys().hasAll([
+          'ownerId', 'tableId', 'chunkIndex', 'rows', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'tableId', 'chunkIndex', 'rows', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        isValidId(data.tableId) &&
+        data.tableId == tableId &&
+        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 1000 &&
+        data.rows is list && data.rows.size() <= 150 &&
+        (data.rows.size() == 0 || data.rows[0] is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // ---- Collection Rules ----
+
+    // PII Isolation: /users/{userId} is strictly owner-only; list is forbidden.
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserWorkspace(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserWorkspace(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action: Update sync metadata after table mutations
+          incoming().diff(existing()).affectedKeys().hasOnly(['tabCount', 'schemaVersion', 'updatedAt']) ||
+          // Action: Record one-time Google Sheet import metadata
+          incoming().diff(existing()).affectedKeys().hasOnly(['sourceSheetId', 'sourceSheetTitle', 'tabCount', 'schemaVersion', 'updatedAt']) ||
+          // Action: Refresh profile info from verified Auth token
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'updatedAt'])
+        );
+
+      allow delete: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+
+      // Subcollection: Trainingscoach domain tables (e.g. Sets, Sessions, WeekPlan, Config)
+      match /tables/{tableId} {
+        allow get: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(tableId) &&
+          (resource == null || existing().ownerId == request.auth.uid) &&
+          parentWorkspaceOwned(userId);
+
+        allow list: if isOwner(userId) &&
+          isValidId(userId) &&
+          resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(tableId) &&
+          isValidTableMeta(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentWorkspaceOwned(userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(tableId) &&
+          isValidTableMeta(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'tableName', 'headers', 'rowCount', 'chunkCount', 'chunkSize', 'updatedAt'
+          ]) &&
+          parentWorkspaceOwned(userId);
+
+        allow delete: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(tableId) &&
+          existing().ownerId == request.auth.uid &&
+          parentWorkspaceOwned(userId);
+
+        // Subcollection: Bounded row chunks (max 150 row maps per chunk)
+        match /chunks/{chunkId} {
+          allow get: if isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(tableId) &&
+            isValidId(chunkId) &&
+            (resource == null || (existing().ownerId == request.auth.uid && existing().tableId == tableId)) &&
+            parentTableOwned(userId, tableId);
+
+          allow list: if isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(tableId) &&
+            resource.data.ownerId == request.auth.uid &&
+            resource.data.tableId == tableId;
+
+          allow create: if isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(tableId) &&
+            isValidId(chunkId) &&
+            isValidTableChunk(incoming(), userId, tableId) &&
+            incoming().createdAt == request.time &&
+            incoming().updatedAt == request.time &&
+            parentTableOwned(userId, tableId);
+
+          allow update: if isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(tableId) &&
+            isValidId(chunkId) &&
+            isValidTableChunk(incoming(), userId, tableId) &&
+            incoming().ownerId == existing().ownerId &&
+            incoming().tableId == existing().tableId &&
+            incoming().chunkIndex == existing().chunkIndex &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['rows', 'updatedAt']) &&
+            parentTableOwned(userId, tableId);
+
+          allow delete: if isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(tableId) &&
+            isValidId(chunkId) &&
+            existing().ownerId == request.auth.uid &&
+            existing().tableId == tableId &&
+            parentTableOwned(userId, tableId);
+        }
+      }
+    }
+  }
+}

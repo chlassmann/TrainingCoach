@@ -140,10 +140,9 @@ const ctxPlan = { weekOf, nowIso: NOW };
       else assert.ok(sv.ok, JSON.stringify(c) + JSON.stringify(sv));
     }
   });
-  await test('drift: weekOfIso fallback == rules weekOf; group labels; readiness effect text', () => {
+  await test('drift: weekOfIso fallback == rules weekOf; group labels', () => {
     for (const d of ['2026-11-05', '2026-11-06', '2026-11-07', '2026-11-12', '2026-11-13', '2026-01-01', '2024-02-29']) assert.strictEqual(T.weekOfIso(d), weekOf(d), d);
     assert.deepStrictEqual(T.GROUP_NAMES, EXPECTED_GROUP_NAMES);
-    assert.match(T.readinessEffect({ sleep: 'C', energy: 3 }), /1 Satz/); assert.match(T.readinessEffect({ sleep: 'B', energy: 2 }), /wie geplant/); assert.match(T.readinessEffect({ sleep: 'A', energy: 3 }), /nicht über/);
   });
   await test('weekFromBootstrap: offline fallback from bootstrap weekVolume, calves capped, D19 count', () => {
     const w = T.weekFromBootstrap({ weekVolume: { Chest: 13, Calves: 9 }, params: PARAMS, unmapped: ['A', 'B'] }, '2026-11-06');
@@ -352,7 +351,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
   });
 
   // ---------- fake-DOM smoke ----------
-  await test('smoke: init renders all four tabs offline, readiness + body package enqueue ops, unmapped hint shown, no throw', async () => {
+  await test('smoke: init renders all four tabs offline, body package enqueues op, Heute delegates readiness to TcSafety, unmapped hint shown, no throw', async () => {
     class El {
       /** @type {any[]} */ children = [];
       /** @type {Record<string,any>} */ attrs = {};
@@ -403,9 +402,8 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.ok(!root.text.includes('Foto gemacht') && root.text.includes('Notiz'));
     assert.ok(root.text.includes('Gespeichert'));
     click(root, 'Heute');
-    click(root, 'A ≥ 7 h'); click(root, '2 normal'); click(root, 'Los');
-    assert.deepStrictEqual(enq.find((e) => e.t === 'readiness').p, { sleep: 'A', energy: 2, flag: false, date: '2026-11-10' });
-    assert.ok(root.text.includes('A2') && root.text.includes('Training starten'));
+    assert.ok(root.text.includes('Abschnitt „Bereitschaft“'), 'Heute delegates readiness to TcSafety');
+    assert.ok(!root.text.includes('A ≥ 7 h') && !enq.some((e) => e.t === 'readiness'), 'legacy readiness chips removed');
     click(root, 'Einstellungen'); assert.ok(root.text.includes('Offene Einträge') && root.text.includes('b1'));
     // targets: every button has min-height 44+ (builder style), tab bar present
     const small = findAll(root, (e) => e.tag === 'button' && !/min-height:(4[4-9]|[5-9]\d)px|min-height:var\(--tc-btn-min\)/.test(e.attrs.style || ''));

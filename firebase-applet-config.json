@@ -7,5 +7,6 @@
   "messagingSenderId": "269137774929",
   "measurementId": "",
   "oAuthClientId": "269137774929-87horfaa6eg4mkf9ior9qvrmhf3sk1oe.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  "recaptchaSiteKey": "",
+  "firestoreDatabaseId": "ai-studio-trainingcoach-fa55c9a9-f218-4c91-b591-da0545941452"
 }

@@ -498,7 +498,7 @@ var TcRunner = (function () {
   /** @typedef {{sessionId:string, date:string, jobId:string, status:'waiting'|'queued'|'running'|'done'|'failed'|'blocked', summary:string, msg:string, tries:number}} FollowUp */
   /** Armed when the finish op of a finished (not aborted) session went out. @param {State} st @returns {FollowUp|null} */
   function fuArm(st) {
-    if (!st.finish.sent || st.finish.aborted || st.finish.reopened || !st.sessionId || !/^\d{4}-\d{2}-\d{2}$/.test(st.date)) return null;
+    if (!st.finish || !st.finish.sent || st.finish.aborted || st.finish.reopened || !st.sessionId || !/^\d{4}-\d{2}-\d{2}$/.test(st.date)) return null;
     return { sessionId: st.sessionId, date: st.date, jobId: '', status: 'waiting', summary: '', msg: '', tries: 0 };
   }
   /** @param {FollowUp|null} fu @returns {boolean} no further work (and no polling) needed */
@@ -2338,10 +2338,19 @@ var TcRunner = (function () {
     }
     var lastSkipAt = 0;
     function resume() {
+      var raw = '';
       try {
-        var raw = ctx.lsGet(STATE_KEY); var s = raw && JSON.parse(raw);
-        if (s && s.v === 1 && s.sessionId && Array.isArray(s.exercises) && !s.closed) { st = s; backfillOrder(s); if (allDone(s.exercises) && s.finish && s.finish.shown && !s.finish.sent) ui.sheet = 'finish'; } // app killed with the sheet open: it comes back
-      } catch { st = null; }
+        raw = ctx.lsGet(STATE_KEY) || '';
+        if (!raw) return;
+        var s = JSON.parse(raw);
+        if (s && typeof s === 'object' && s.v === 1 && typeof s.sessionId === 'string' && s.sessionId && Array.isArray(s.exercises)) {
+          if (!s.closed) { st = s; backfillOrder(s); if (allDone(s.exercises) && s.finish && s.finish.shown && !s.finish.sent) ui.sheet = 'finish'; } // app killed with the sheet open: it comes back
+          return;
+        }
+      } catch { /* invalid JSON handled by quarantine below */ }
+      st = null;
+      try { ctx.lsSet(STATE_KEY + '.corrupt', raw); } catch { /* ignore storage errors */ }
+      try { ctx.lsSet(STATE_KEY, ''); } catch { /* ignore storage errors */ }
     }
 
     /** @param {string} id @returns {string} */
