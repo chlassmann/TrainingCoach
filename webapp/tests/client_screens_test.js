@@ -266,6 +266,41 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.ok(hasDetails(root), 'inbox history collapsed in <details>');
   });
 
+  await test('inbox starts independent requests concurrently and ignores stale proposals', async () => {
+    const R = /** @type {any} */ (globalThis);
+    class El {
+      constructor() { this.children = /** @type {any[]} */ ([]); this.nodeType = 1; }
+      get firstChild() { return this.children[0] || null; }
+      appendChild(/** @type {any} */ c) { this.children.push(c); return c; }
+      removeChild(/** @type {any} */ c) { this.children.splice(this.children.indexOf(c), 1); return c; }
+      setAttribute() {} addEventListener() {}
+    }
+    R.document = { createElement: () => new El(), createTextNode: (/** @type {string} */ t) => ({ nodeType: 3, textContent: t }) };
+    /** @type {Array<(value:any)=>void>} */ const proposals = [];
+    /** @type {string[]} */ const calls = [];
+    /** @type {Record<string,string>} */ const store = {};
+    const ctx = { root: new El(), externalNav: true, queue: { pending: () => 0, rejected: () => [] }, kick: () => Promise.resolve(),
+      lsGet: (/** @type {string} */ k) => store[k] || null, lsSet: (/** @type {string} */ k, /** @type {string} */ v) => { store[k] = v; return true; },
+      isoToday: () => '2026-11-10', banner: () => {}, $: () => null, bootstrap: () => ({ weekVolume: {}, params: PARAMS }),
+      call: (/** @type {string} */ fn) => {
+        calls.push(fn);
+        if (fn === 'api_listProposals') return new Promise((resolve) => proposals.push(resolve));
+        if (fn === 'api_exerciseOptions') return Promise.resolve({ ok: true, data: {} });
+        return Promise.resolve({ ok: false, err: { code: 'X' } });
+      } };
+    const interval = globalThis.setInterval; R.setInterval = () => 0;
+    try { TcScreens.init(ctx); } finally { globalThis.setInterval = interval; }
+    assert.ok(calls.includes('api_listProposals') && calls.includes('api_exerciseOptions'), 'options start without waiting for proposals');
+    /** @type {any} */ (TcScreens).showTab('woche');
+    assert.ok(proposals.length >= 2, 'switching tabs starts a newer request');
+    proposals[proposals.length - 1]({ ok: true, data: { items: [{ id: 'new' }] } });
+    await Promise.resolve();
+    proposals[0]({ ok: true, data: { items: [{ id: 'old' }] } });
+    await Promise.resolve();
+    assert.ok(Object.values(store).some((value) => value.includes('"new"')), 'new result is cached');
+    assert.ok(!Object.values(store).some((value) => value.includes('"old"')), 'stale result does not replace it');
+  });
+
   await test('D164/D165: a pending plan shows its Inhalt plus KI-Prüfung and Anpassen … (accept present)', async () => {
     const R = /** @type {any} */ (globalThis);
     class El { constructor(/** @type {string} */ tag) { this.tag = tag; this.children = /** @type {any[]} */ ([]); this.attrs = /** @type {any} */ ({}); this.className = ''; this.nodeType = 1; }

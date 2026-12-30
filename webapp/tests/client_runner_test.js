@@ -1187,6 +1187,37 @@ test('fl08: gate waits while the finish op is queued, goes when acked, blocks wh
   assert.strictEqual(L.fuGate(fu, [{ type: 'session_finish', payload: { sessionId: 'S2' } }], []), 'go', 'another session does not hold it');
 });
 asyncTests.push((async () => {
+  const name = 'fl08: hidden page stops an existing poll and resumes without another enqueue';
+  try {
+    const fu = /** @type {any} */ (L.fuArm(mkSt('S-hidden')));
+    let visible = true;
+    /** @type {string[]} */ const calls = [];
+    const call = (/** @type {string} */ fn) => {
+      calls.push(fn);
+      if (fn === 'api_enqueueJob') return Promise.resolve({ ok: true, data: { jobId: 'J-hidden' } });
+      if (fn === 'api_getJob') return Promise.resolve({ ok: true, data: { job: { status: visible ? 'done' : 'queued' } } });
+      return Promise.resolve({ ok: true });
+    };
+    const enqueue = (/** @type {string} */ fn) => {
+      if (fn === 'api_getJob') {
+        calls.push(fn);
+        visible = false;
+        return Promise.resolve({ ok: true, data: { job: { status: 'running' } } });
+      }
+      return call(fn);
+    };
+    await L.fuRun(fu, enqueue, { isVisible: () => visible, sleep: () => Promise.resolve(), maxPolls: 2 });
+    assert.strictEqual(calls.filter((fn) => fn === 'api_getJob').length, 1);
+    assert.strictEqual(fu.jobId, 'J-hidden');
+    assert.strictEqual(fu.status, 'running');
+    visible = true;
+    await L.fuRun(fu, call, { isVisible: () => visible, sleep: () => Promise.resolve() });
+    assert.strictEqual(fu.status, 'done');
+    assert.strictEqual(calls.filter((fn) => fn === 'api_enqueueJob').length, 1);
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
+})());
+asyncTests.push((async () => {
   const name = 'fl08: fuRun enqueues once with the fl08 key, fires a tick, polls to done and keeps the summary';
   try {
     const fu = /** @type {any} */ (L.fuArm(mkSt('S1')));
@@ -1333,7 +1364,7 @@ asyncTests.push(chain = chain.then(async () => {
     console.log('ok   ' + name);
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); }
 }));
-asyncTests.push(chain.then(async () => {
+asyncTests.push(chain = chain.then(async () => {
   const name = 'fl08 glue: a poll change never re-renders while an input has focus (typing on the start panel is not wiped)';
   const g0 = /** @type {any} */ (globalThis);
   try {
@@ -1343,6 +1374,39 @@ asyncTests.push(chain.then(async () => {
     g.ctx.root.contains = () => true;
     const before = g.renders(); await tick();
     assert.strictEqual(g.renders(), before, 'no re-render while the field has focus');
+    console.log('ok   ' + name);
+  } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); } finally { delete g0.document; }
+}));
+
+asyncTests.push(chain.then(async () => {
+  const name = 'visibility: follow-up and review polling resume in the foreground and stop in the background';
+  const g0 = /** @type {any} */ (globalThis);
+  /** @type {Record<string, Function>} */ const events = {};
+  const doc = { hidden: true, addEventListener: (/** @type {string} */ name, /** @type {Function} */ fn) => { events[name] = fn; } };
+  try {
+    g0.document = doc;
+    const state = mkSt('S-visibility');
+    const store = new Map([['tc.runner.v1', JSON.stringify(state)]]);
+    /** @type {string[]} */ const calls = [];
+    glue({ store, call: (/** @type {string} */ fn, /** @type {string} */ id) => {
+      if (fn === 'api_enqueueJob') return Promise.resolve({ ok: true, data: { jobId: 'J-fu' } });
+      if (fn === 'api_getJob') {
+        calls.push(id);
+        return Promise.resolve({ ok: true, data: { job: { status: id === 'J-fu' || calls.filter((entry) => entry === id).length > 1 ? 'done' : 'running' } } });
+      }
+      return Promise.resolve({ ok: true });
+    } });
+    await tick();
+    assert.strictEqual(calls.length, 0, 'hidden at initialization');
+    doc.hidden = false; events.visibilitychange(); await tick();
+    assert.ok(calls.includes('J-fu'), 'follow-up resumes');
+    assert.strictEqual(calls.filter((id) => id === 'JOB_postrev-S-visibility').length, 1, 'review resumes');
+    doc.hidden = true; events.visibilitychange();
+    await new Promise((resolve) => setTimeout(resolve, 4100));
+    assert.strictEqual(calls.filter((id) => id === 'JOB_postrev-S-visibility').length, 1, 'review stops before the next request');
+    doc.hidden = false; events.visibilitychange(); await tick();
+    assert.strictEqual(calls.filter((id) => id === 'JOB_postrev-S-visibility').length, 2, 'review restarts');
+    doc.hidden = true;
     console.log('ok   ' + name);
   } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); } finally { delete g0.document; }
 }));

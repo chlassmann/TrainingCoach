@@ -513,13 +513,14 @@ var TcRunner = (function () {
   /**
    * Enqueue (idempotent: the server key is built from afterSessionId, the server hook usually created the job already), fire one worker tick, poll the job.
    * Mutates fu; `call` = ctx.call-like. Never throws; a network failure leaves the state resumable.
-   * @param {FollowUp} fu @param {(fn:string, ...a:any[])=>Promise<any>} call @param {{pollMs?:number, maxPolls?:number, sleep?:(ms:number)=>Promise<void>, onChange?:()=>void}} [o] @returns {Promise<FollowUp>}
+   * @param {FollowUp} fu @param {(fn:string, ...a:any[])=>Promise<any>} call @param {{pollMs?:number, maxPolls?:number, sleep?:(ms:number)=>Promise<void>, onChange?:()=>void, isVisible?:()=>boolean}} [o] @returns {Promise<FollowUp>}
    */
   async function fuRun(fu, call, o) {
     var opt = o || {}; fu.tries = 0; /* every (re-)entry polls afresh: a timed-out follow-up resumes on the retry timer */ var pollMs = typeof opt.pollMs === 'number' && opt.pollMs > 0 ? opt.pollMs : 3000; /* P3-2 review: non-positive timings (bad Config) fall back to the default, never a poll burst */ var maxPolls = typeof opt.maxPolls === 'number' && opt.maxPolls > 0 ? opt.maxPolls : 60;
     var sleep = opt.sleep || function (/** @type {number} */ ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
     var changed = function () { if (opt.onChange) { try { opt.onChange(); } catch { /* UI hook must not break the poll */ } } };
     try {
+      if (opt.isVisible && !opt.isVisible()) return fu;
       if (!fu.jobId) {
         var e = await call('api_enqueueJob', 'daily_plan', { afterDate: fu.date, afterSessionId: fu.sessionId }); // the server derives the idempotency key (ReviewCore.fl08Key) from afterSessionId
         if (!e || !e.ok || !e.data || !e.data.jobId) {
@@ -528,8 +529,10 @@ var TcRunner = (function () {
         }
         fu.jobId = String(e.data.jobId); fu.status = 'queued'; changed();
       }
+      if (opt.isVisible && !opt.isVisible()) return fu;
       try { Promise.resolve(call('api_processJobs')).catch(function () { /* the time trigger is the safety net */ }); } catch { /* ditto */ }
       while (fu.tries < maxPolls) {
+        if (opt.isVisible && !opt.isVisible()) return fu;
         var r = await call('api_getJob', fu.jobId);
         var job = r && r.ok && r.data && r.data.job;
         if (!job && r && r.err && r.err.code === 'NOT_FOUND') { fu.jobId = ''; fu.status = 'waiting'; changed(); return fu; } // job row gone: the retry enqueues again (idempotent)
@@ -1918,8 +1921,12 @@ var TcRunner = (function () {
       if (!/^[A-Za-z0-9_.:-]{8,64}$/.test(jobId)) return;
       revBusy = true;
       var polls = 0;
+      var isCurrent = function () { return !!(st && st.finish && st.finish.sent && !st.finish.aborted && 'JOB_postrev-' + String(st.sessionId || '') === jobId); };
       var step = function () {
+        var currentDoc = /** @type {any} */ (globalThis).document;
+        if ((currentDoc && currentDoc.hidden) || !isCurrent()) { revBusy = false; return; }
         ctx.call('api_getJob', jobId).then(function (/** @type {any} */ env) {
+          if (!isCurrent()) { revBusy = false; return; }
           var line = reviewLineOf(env);
           if (line !== revLine) { revLine = line; refresh(); }
           var status = env && env.ok && env.data && env.data.job ? String(env.data.job.status) : '';
@@ -1943,7 +1950,7 @@ var TcRunner = (function () {
       if (gate === 'blocked') { fu.status = 'blocked'; fuSave(); return; }
       fuBusy = true;
       var bootNow = ctx.bootstrap ? ctx.bootstrap() : null, bootTimings = (bootNow && bootNow.timings) || {}; /* P3-2: Config followup_poll_ms / followup_max_polls via bootstrap.timings; undefined offline = fuRun defaults (3000/60) */
-      fuRun(fu, ctx.call, { pollMs: bootTimings.followupPollMs, maxPolls: bootTimings.followupMaxPolls, onChange: function () { fuSave(); if (!(st && !allDone(st.exercises))) refresh(); } }).then(function () { fuBusy = false; fuSave(); });
+      fuRun(fu, ctx.call, { pollMs: bootTimings.followupPollMs, maxPolls: bootTimings.followupMaxPolls, isVisible: function () { return !doc || !doc.hidden; }, onChange: function () { fuSave(); if (!(st && !allDone(st.exercises))) refresh(); } }).then(function () { fuBusy = false; fuSave(); });
     }
     // P2-6: keystrokes persist debounced (800 ms) — typing no longer stringifies the whole session per key. Every discrete
     // action still saves synchronously (and flushes a pending keystroke save first); hidden tab / page hide flush immediately.
@@ -2471,7 +2478,10 @@ var TcRunner = (function () {
     if (timerHandle && typeof timerHandle.unref === 'function') timerHandle.unref();
     var pageDoc = /** @type {any} */ (g.document); // P2-6: a debounced save must not die with the page
     if (pageDoc && typeof pageDoc.addEventListener === 'function') {
-      pageDoc.addEventListener('visibilitychange', function () { if (pageDoc.hidden) flushSave(); });
+      pageDoc.addEventListener('visibilitychange', function () {
+        if (pageDoc.hidden) flushSave();
+        else { tickTimer(); fuTick(); revTick(); }
+      });
       var pageWin = /** @type {any} */ (g.window || pageDoc.defaultView || pageDoc);
       if (pageWin !== pageDoc && typeof pageWin.addEventListener === 'function') pageWin.addEventListener('pagehide', flushSave);
       else if (pageWin === pageDoc && typeof pageWin.addEventListener === 'function') pageWin.addEventListener('pagehide', flushSave); // test double: only the doc object exists
