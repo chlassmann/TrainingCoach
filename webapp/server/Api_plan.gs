@@ -85,6 +85,9 @@ function ApiPlan_dateSafeRows_(t, fmt, tab) {
   return { header: t.header, rows: rows };
 }
 
+/** B2: today in the spreadsheet time zone (script clock), never a request date. @param {any} ss @returns {string} yyyy-mm-dd */
+function ApiPlan_today_(ss) { return Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'); }
+
 /**
  * D209 phase 1 (before the input exists): decide reuse/recompute for the week from the WeekPlan tab.
  * Never throws: a missing tab or an unreadable row means "no freeze" (the week is planned live like before D209).
@@ -92,8 +95,10 @@ function ApiPlan_dateSafeRows_(t, fmt, tab) {
  * @param {any[]} outRows ISO-dated OutlookDays rows
  * @returns {{enabled:boolean, hash:string, action:string, reason:string, rev:number, frozen:any, previous:any, rowIndex:number, created:string, warn:Array<{code:string,msg:string}>}}
  */
-function ApiPlan_freezeLoad_(ss, fmt, weekStart, weekPlan, outRows, plannerConfig) {
-  var out = { enabled: false, hash: '', action: 'recompute', reason: 'new_week', rev: 1, frozen: null, previous: null, rowIndex: 0, created: '', devPart: '', warn: [] };
+function ApiPlan_freezeLoad_(ss, fmt, weekStart, weekPlan, outRows, plannerConfig, today) {
+  var weekEnd = new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
+  var out = { enabled: false, hash: '', action: 'recompute', reason: 'new_week', rev: 1, frozen: null, previous: null, rowIndex: 0, created: '', devPart: '', warn: [], today: String(today || ApiPlan_today_(ss)), historical: false };
+  out.historical = weekEnd < out.today; // B1: a finished week is never rewritten
   if (!weekPlan) return out; // no outlook plan -> nothing to freeze
   try {
     var sh = ss.getSheetByName('WeekPlan');
@@ -106,7 +111,7 @@ function ApiPlan_freezeLoad_(ss, fmt, weekStart, weekPlan, outRows, plannerConfi
       var ws = ''; try { ws = Rules.isoDateCell(r.Week_Start, fmt); } catch (e) { ws = ''; }
       if (ws === weekStart) { stored = Object.assign({}, r, { Week_Start: ws }); out.rowIndex = t.firstRow + i; out.created = String(r.Created_At || ''); out.devPart = String(r.Outlook_Hash || '').split('.')[2] || ''; }
     });
-    var d = PlanCore.freezeDecision({ weekStart: weekStart, hash: out.hash, stored: stored });
+    var d = PlanCore.freezeDecision({ weekStart: weekStart, hash: out.hash, stored: stored, historical: out.historical });
     out.action = d.action; out.reason = d.reason; out.rev = d.rev; out.frozen = d.frozen || null;
     if (!out.frozen && stored) { try { out.previous = JSON.parse(String(stored.Plan_Json)).planWeek || null; } catch (e) { out.previous = null; } }
   } catch (e) {
@@ -157,7 +162,7 @@ function ApiPlan_freezeSave_(ss, fz, weekStart, json, hash, rev, reason) {
  */
 function ApiPlan_deviation_(ss, input, params, frozen, anyDate) {
   try {
-    var tz = ss.getSpreadsheetTimeZone(), today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+    var tz = ss.getSpreadsheetTimeZone(), today = ApiPlan_today_(ss);
     if (!anyDate && input.date !== today) return null;
     var code = '', flag = false;
     var shR = ss.getSheetByName('Readiness');
@@ -197,10 +202,9 @@ function ApiPlan_freezeApply_(ss, input, params, fz, weekPlan, weekStart) {
     if (!dev.part || dev.part === fz.devPart) { if (missingW.length) input.frozenWeek = Object.assign({}, input.frozenWeek, { warnings: (input.frozenWeek.warnings || []).concat(missingW) }); return; }
     var hasRest = (fz.frozen.planWeek.days || []).some(function (/** @type {any} */ d) { return String(d.date) >= dev.today; });
     if (!hasRest) return; // week is over / no outlook days left: nothing to re-plan
-    var rest = PlanCore.planWeek(Object.assign({}, input, { date: dev.today }), params);
+    var rest = PlanCore.replanFrom(input, params, { from: dev.today, previousDays: fz.frozen.planWeek.days });
     if (!rest || !rest.ok) { input.splitWarnings = (input.splitWarnings || []).concat([{ code: 'week_replan_failed', msg: 'Neuplanung der Restwoche nicht möglich, eingefrorener Plan bleibt.' }]); return; }
-    var past = (fz.frozen.planWeek.days || []).filter(function (/** @type {any} */ d) { return String(d.date) < dev.today; });
-    var merged = Object.assign({}, rest, { weekStart: fz.frozen.planWeek.weekStart || weekStart, days: past.concat(rest.days || []) });
+    var merged = Object.assign({}, rest, { weekStart: fz.frozen.planWeek.weekStart || weekStart }); // replanFrom returns the whole week: settled past days + fixed days + the re-planned rest
     var reason = 'deviation_' + dev.kinds[0], rev2 = fz.rev + 1;
     var uns = ApiPlan_freezeSave_(ss, fz, weekStart, JSON.stringify({ version: 2, weekPlan: fz.frozen.weekPlan, planWeek: merged }), fz.hash + '.' + dev.part, rev2, reason);
     if (uns) merged.warnings = (merged.warnings || []).concat([{ code: 'week_freeze_unsaved', msg: 'Neuplanung nicht gespeichert (' + uns + '); sie wird beim nächsten Aufruf neu berechnet.' }]);
@@ -208,11 +212,18 @@ function ApiPlan_freezeApply_(ss, input, params, fz, weekPlan, weekStart) {
     input.frozenWeek = missingW.length ? Object.assign({}, merged, { warnings: (merged.warnings || []).concat(missingW) }) : merged;
     return;
   }
-  // D209 review: freeze the WHOLE week (reference date = week start). A changed outlook re-plans from the requested day on and keeps the earlier days.
-  var from = fz.previous && String(input.date) > weekStart ? String(input.date) : weekStart;
-  var wp = PlanCore.planWeek(Object.assign({}, input, { date: from }), params);
+  // D209 review: freeze the WHOLE week. B2: planning starts at max(script-today, week start) - days before it reserve nothing and stay empty/`missed`;
+  // B3: explicitly accepted (fixed) days of the stored row are carried over. A finished week is never planned or written here.
+  if (fz.historical) return;
+  var from = fz.today > weekStart ? fz.today : weekStart;
+  var wp = PlanCore.replanFrom(input, params, { from: from, previousDays: fz.previous && Array.isArray(fz.previous.days) ? fz.previous.days : [] });
   if (!wp || !wp.ok) return; // planDay plans the day alone
-  if (from > weekStart) wp = Object.assign({}, wp, { days: (fz.previous.days || []).filter(function (/** @type {any} */ d) { return String(d.date) < from && Array.isArray(d.exercises); }).concat(wp.days) });
+  wp.weekStart = weekStart;
+  // B3: an accepted (fixed) day stays a scheduled training day in the stored outlook even if the live outlook no longer lists it
+  weekPlan = (weekPlan || []).slice();
+  (wp.days || []).forEach(function (/** @type {any} */ d) {
+    if (d.fixed === true && !weekPlan.some(function (/** @type {any} */ x) { return String(x.date) === String(d.date); })) weekPlan.push({ date: d.date, gymId: d.gymId || '', minutes: d.minutes || 0 });
+  });
   input.frozenWeek = wp;
   if (!fz.enabled) return;
   // D219: remember the current deviation so a fresh plan does not re-plan again at once (its inputs already include the logged week)
@@ -297,10 +308,11 @@ function ApiPlan_buildInput_(ss, p) {
   var plannerConfig = {
     lowerMuscles: lowerMuscles, aliasMap: aliasMap, params: params, preferences: prefs,
     exercises: pin.exercises, exerciseMuscle: pin.exerciseMuscle, gymEquipment: pin.gymEquipment, gyms: pin.gyms,
-    coreGroups: coreGroups, muscleGroups: muscleGroups, weekRows: weekRows, recentRows: vi.rows
-  };
+    coreGroups: coreGroups, muscleGroups: muscleGroups
+  }; // B1: NO weekRows/recentRows here - logged sets are history, not planner config. A logged set must never change the fingerprint (log-driven re-planning = weekDeviation).
   // Re-plan a frozen week whenever any input that can change its concrete exercises or sets changes.
-  var freeze = ApiPlan_freezeLoad_(ss, fmt, weekStart, weekPlan, outRows, plannerConfig);
+  var today = ApiPlan_today_(ss);
+  var freeze = ApiPlan_freezeLoad_(ss, fmt, weekStart, weekPlan, outRows, plannerConfig, today);
   if (freeze.frozen) weekPlan = freeze.frozen.weekPlan;
   var weekDay = null;
   (weekPlan || []).forEach(function (d) { if (d.date === p.date) weekDay = d; });

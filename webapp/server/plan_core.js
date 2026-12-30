@@ -261,7 +261,8 @@ var PlanCore = (function () {
   /**
    * D209: reuse the stored week plan or recompute. Reuse only when a row of this week exists, its key equals `hash` and its Plan_Json is a
    * usable version-2 `{version:2, weekPlan:[...], planWeek:{ok:true, days:[{exercises:[...]}]}}` (concrete exercises). Recompute otherwise.
-   * @param {{weekStart:string, hash:string, stored:any}} a `stored` = the WeekPlan row object of that week or null
+   * B1: `historical` (the week is over) never recomputes a usable stored plan - a finished week is not rewritten, whatever its inputs did afterwards.
+   * @param {{weekStart:string, hash:string, stored:any, historical?:boolean}} a `stored` = the WeekPlan row object of that week or null
    * @returns {{action:'reuse'|'recompute', reason:string, rev:number, frozen?:{weekPlan:any[], planWeek:any}}} `rev` = the Rev to write on a recompute
    */
   function freezeDecision(a) {
@@ -274,9 +275,79 @@ var PlanCore = (function () {
     var usable = !!(parsed && parsed.version === 2 && Array.isArray(parsed.weekPlan) && parsed.weekPlan.length && parsed.planWeek && parsed.planWeek.ok === true
       && Array.isArray(parsed.planWeek.days) && parsed.planWeek.days.every(function (/** @type {any} */ d) { return d && Array.isArray(d.exercises); }));
     if (!usable) return { action: 'recompute', reason: 'invalid_stored', rev: rev };
+    if (a.historical) return { action: 'reuse', reason: 'historical', rev: Number(st.Rev) || 1, frozen: { weekPlan: parsed.weekPlan, planWeek: parsed.planWeek } };
+    if (!String(st.Outlook_Hash || '')) return { action: 'recompute', reason: 'unhashed', rev: rev }; // B3: a row written by an accepted day before any plan (no fingerprint yet): plan once, keeping the accepted day
     if (parts[0] !== want[0]) return { action: 'recompute', reason: 'outlook_changed', rev: rev };
     if (parts[1] !== want[1]) return { action: 'recompute', reason: 'config_changed', rev: rev };
     return { action: 'reuse', reason: 'frozen', rev: Number(st.Rev) || 1, frozen: { weekPlan: parsed.weekPlan, planWeek: parsed.planWeek } };
+  }
+
+  /**
+   * B2/B3: (re-)plan the week from `from` (the script-today, clamped into the week by the caller) and return the WHOLE week.
+   *  - days before `from` reserve no exercise and no volume: a day that was not logged stays empty and is marked `missed`; a logged day keeps
+   *    only the exercises really performed that day (facts from `input.weekRows`) and its planned targets (the load deviation compares them with the log);
+   *  - days from `from` on that were explicitly accepted (`fixed` in `a.previousDays`, B3) stay exactly as they are, their exercise ids are reserved
+   *    and their sets count as planned volume; a fixed day whose outlook day changed (no longer a training day, other gym, other minutes) is kept and
+   *    reported as `fixed_day_conflict` (never silently re-planned);
+   *  - every other outlook day from `from` on is planned by planWeek around the fixed days.
+   * Pure + deterministic.
+   * @param {any} input planWeek input (`date` is overridden), `weekPlan` = outlook training days @param {Record<string, any>} params
+   * @param {{from:string, previousDays?:any[]}} a
+   * @returns {{ok:boolean, weekStart?:string, days?:any[], weekAfter?:Record<string,number>, warnings:Array<{code:string,msg:string}>, err?:string}}
+   */
+  function replanFrom(input, params, a) {
+    var rules = rulesOf(input), from = isoDay(a.from), weekStart = rules.weekOf(from);
+    var weekEnd = new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
+    var outlook = (Array.isArray(input.weekPlan) ? input.weekPlan : []).filter(function (/** @type {any} */ r) { var d = isoDay(r.date); return d >= weekStart && d <= weekEnd; });
+    var prev = Array.isArray(a.previousDays) ? a.previousDays.filter(function (/** @type {any} */ d) { return d && Array.isArray(d.exercises); }) : [];
+    var prefs = (input.prefs || []).map(normPref).filter(function (/** @type {any} */ p) { return p.Active; });
+    var cat = catalogue(input, prefs);
+    var weekRows = (input.weekRows || []).filter(function (/** @type {any} */ r) { return rules.weekOf(isoDay(r.Date)) === weekStart; });
+    var done = performed(weekRows, input.aliasMap || {}, cat).done;
+    /** @type {Record<string,string[]>} */ var performedByDate = {};
+    Object.keys(done).forEach(function (id) { done[id].forEach(function (d) { (performedByDate[d] = performedByDate[d] || []).push(id); }); });
+    /** @type {any[]} */ var past = [];
+    /** @type {Record<string,boolean>} */ var seen = {};
+    outlook.forEach(function (/** @type {any} */ r) {
+      var d = isoDay(r.date);
+      if (d >= from || seen[d]) return;
+      seen[d] = true;
+      var old = prev.filter(function (/** @type {any} */ x) { return isoDay(x.date) === d; })[0] || null, did = performedByDate[d] || [];
+      if (!did.length) { past.push({ date: d, gymId: String(r.gymId || ''), minutes: Number(r.minutes) || 0, estMin: 0, exercises: [], targets: {}, missed: true }); return; }
+      past.push({ date: d, gymId: String(old && old.gymId || r.gymId || ''), minutes: Number(old && old.minutes || r.minutes) || 0, estMin: Number(old && old.estMin) || 0,
+        exercises: old ? old.exercises.filter(function (/** @type {any} */ e) { return did.indexOf(String(e.exerciseId)) >= 0; }) : [], targets: old && old.targets ? Object.assign({}, old.targets) : {} });
+    });
+    /** @type {any[]} */ var fixed = [];
+    /** @type {Array<{code:string,msg:string}>} */ var conflicts = [];
+    /** @type {Record<string,number>} */ var fixedTargets = {};
+    /** @type {string[]} */ var reservedIds = (input.reservedIds || []).map(String);
+    prev.forEach(function (/** @type {any} */ d) {
+      var date = isoDay(d.date);
+      if (d.fixed !== true || date < from || date > weekEnd || fixed.some(function (x) { return x.date === date; })) return;
+      var o = outlook.filter(function (/** @type {any} */ r) { return isoDay(r.date) === date; })[0] || null;
+      /** @type {string[]} */ var kinds = [];
+      if (!o) kinds.push('Training');
+      else {
+        var base = d.fixedOutlook || d; // the outlook values at acceptance (an accepted proposal may carry its own gym/minutes)
+        if (o.gymId && base.gymId && String(o.gymId) !== String(base.gymId)) kinds.push('Gym');
+        if (Number(o.minutes) > 0 && Number(base.minutes) > 0 && Number(o.minutes) !== Number(base.minutes)) kinds.push('Zeitbudget');
+      }
+      var copy = Object.assign({}, d);
+      if (kinds.length) { copy.conflict = kinds; conflicts.push({ code: 'fixed_day_conflict', msg: 'Übernommener Plan am ' + date + ' passt nicht mehr zum Ausblick (' + kinds.join(', ') + ' geändert); der Tag bleibt unverändert, bitte prüfen.' }); }
+      else delete copy.conflict;
+      fixed.push(copy);
+      d.exercises.forEach(function (/** @type {any} */ e) { reservedIds.push(String(e.exerciseId)); });
+      // today's fixed day: sets already logged today are counted by planWeek from the log, so its planned targets would count twice
+      if (date === from && weekRows.some(function (/** @type {any} */ r) { return isoDay(r.Date) === date; })) return;
+      Object.keys(d.targets || {}).forEach(function (g) { fixedTargets[g] = (fixedTargets[g] || 0) + (Number(d.targets[g]) || 0); });
+    });
+    var remaining = outlook.filter(function (/** @type {any} */ r) { var d = isoDay(r.date); return d >= from && !fixed.some(function (x) { return x.date === d; }); });
+    /** @type {any} */ var rest;
+    if (!remaining.length && fixed.length) rest = { ok: true, weekStart: weekStart, days: [], weekAfter: {}, warnings: (Array.isArray(input.splitWarnings) ? input.splitWarnings : []).map(function (/** @type {any} */ w) { return { code: String(w.code), msg: String(w.msg) }; }) };
+    else rest = planWeek(Object.assign({}, input, { date: from, weekPlan: remaining, reservedIds: reservedIds, fixedTargets: fixedTargets }), params);
+    if (!rest.ok) return rest;
+    var days = past.concat(fixed, rest.days || []).sort(function (/** @type {any} */ x, /** @type {any} */ y) { return x.date < y.date ? -1 : x.date > y.date ? 1 : 0; });
+    return { ok: true, weekStart: weekStart, days: days, weekAfter: rest.weekAfter, warnings: (rest.warnings || []).concat(conflicts) };
   }
 
   /**
@@ -482,7 +553,7 @@ var PlanCore = (function () {
       });
     });
 
-    /** @type {Record<string,number>} */ var weekPlanned = {};
+    /** @type {Record<string,number>} */ var weekPlanned = Object.assign({}, input.fixedTargets || {}); // B3: accepted (fixed) days outside `days` already hold their volume
     /** @param {any} day @returns {Record<string,number>} planned fractional sets per group of one day */
     function dayVolume(day) {
       /** @type {Record<string,number>} */ var out = {};
@@ -1139,7 +1210,7 @@ var PlanCore = (function () {
     return { topIds: topIds, ok: vp.ok, source: source, plan: plan, proposals: proposals, estMin: r2(estMin), baselineEstMin: r2(baselineEstMin), weekAfter: weekAfter, validation: vp, warnings: warnings };
   }
 
-  return { planDay: planDay, planWeek: planWeek, freezeDecision: freezeDecision, weekDeviation: weekDeviation, rpeVolMod: rpeVolMod, weekInputHash: weekInputHash, UNIT_ENUM: UNIT_ENUM, availability: availability, catalogue: catalogue, parseRir: parseRir, coarsePattern: coarsePattern };
+  return { planDay: planDay, planWeek: planWeek, replanFrom: replanFrom, freezeDecision: freezeDecision, weekDeviation: weekDeviation, rpeVolMod: rpeVolMod, weekInputHash: weekInputHash, UNIT_ENUM: UNIT_ENUM, availability: availability, catalogue: catalogue, parseRir: parseRir, coarsePattern: coarsePattern };
 })();
 
 if (typeof module !== 'undefined') module.exports = PlanCore;

@@ -324,6 +324,9 @@ var ProposalCore = (function () {
       s.exercises.forEach(function (/** @type {any} */ e) { if (weight && e.exerciseId === String(m.Exercise_ID)) targets[m.Muscle] = (targets[m.Muscle] || 0) + e.sets * weight; });
     });
     day.targets = targets;
+    // B3: an explicitly accepted day is binding: a later re-plan keeps its exercises, reserves its ids and only reports outlook conflicts
+    day.fixedOutlook = { gymId: schedule.gymId || '', minutes: Number(schedule.minutes) || 0 };
+    day.fixed = true; day.fixedBy = s.fixedBy === 'revision' ? 'revision' : 'proposal'; day.fixedAt = req.nowIso;
     delete day.estMin; // unknown for the accepted exercises; the client hides a missing value
     data.version = 2;
     data.planWeek.days = days.filter(function (/** @type {any} */ d) { return d.date !== s.date; }).concat([day]).sort(function (/** @type {any} */ a, /** @type {any} */ b) { return String(a.date).localeCompare(String(b.date)); });
@@ -331,7 +334,7 @@ var ProposalCore = (function () {
     var scheduleIndex = data.weekPlan.findIndex(function (/** @type {any} */ d) { return d.date === s.date; });
     var scheduleDay = { date: s.date, gymId: day.gymId, minutes: day.minutes };
     if (scheduleIndex < 0) data.weekPlan.push(scheduleDay); else data.weekPlan[scheduleIndex] = scheduleDay;
-    return { tab: 'WeekPlan', mode: 'update', keyCol: 'Week_Start', row: { Week_Start: start, Outlook_Hash: stored ? stored.Outlook_Hash : '', Plan_Json: JSON.stringify(data), Reason: stored && stored.Reason || 'new_week', Created_At: stored && stored.Created_At || req.nowIso, Updated_At: req.nowIso, Rev: stored ? revOf(stored.Rev) + 1 : 1 } };
+    return { tab: 'WeekPlan', mode: 'update', keyCol: 'Week_Start', row: { Week_Start: start, Outlook_Hash: stored ? stored.Outlook_Hash : '', Plan_Json: JSON.stringify(data), Reason: stored && stored.Reason || 'accepted_day', Created_At: stored && stored.Created_At || req.nowIso, Updated_At: req.nowIso, Rev: stored ? revOf(stored.Rev) + 1 : 1 } };
   }
 
   /** @param {any} payload @param {any} ctx @param {any} req @param {string} proposalId @returns {any} */
@@ -466,7 +469,7 @@ var ProposalCore = (function () {
     return ['decline'];
   }
 
-  return { KINDS: KINDS, STATUSES: STATUSES, SESSION_TYPES: SESSION_TYPES, PREF_ENUMS: PREF_ENUMS, decide: decide, decisionsFor: decisionsFor, applyExerciseAlias: applyExerciseAlias, applyRuleParam: applyRuleParam, applyLearningExperiment: applyLearningExperiment, validateLearningChange: validateLearningChange };
+  return { KINDS: KINDS, STATUSES: STATUSES, SESSION_TYPES: SESSION_TYPES, PREF_ENUMS: PREF_ENUMS, decide: decide, decisionsFor: decisionsFor, applyExerciseAlias: applyExerciseAlias, applyRuleParam: applyRuleParam, applyLearningExperiment: applyLearningExperiment, validateLearningChange: validateLearningChange, weekWrite: weekWrite, planWeekStart: planWeekStart };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = ProposalCore;
