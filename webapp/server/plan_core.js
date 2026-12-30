@@ -800,6 +800,7 @@ var PlanCore = (function () {
       dayEntry = weekPlanRes.days[0];
     }
     (weekPlanRes.warnings || []).forEach(function (/** @type {any} */ w) { warnings.push(w); });
+    if (!dayEntry.exercises.length && (dayEntry.unresolved === true || dayEntry.missed === true)) return fail('Der ' + date + ' ist vergangen' + (dayEntry.unresolved === true ? ' und wurde bereits trainiert (Übungen nicht dem Katalog zugeordnet)' : ' und wurde nicht trainiert') + '; es gibt keinen Plan mehr für diesen Tag');
     if (!dayEntry.exercises.length) return fail('Keine verfügbaren Übungen für den ' + date + ' (Gym-Ausstattung, Zeitbudget, Ruhezeiten und bereits verplante Übungen prüfen)');
 
     // --- internal item list ---

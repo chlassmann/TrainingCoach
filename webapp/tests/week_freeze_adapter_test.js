@@ -204,7 +204,7 @@ test('B3 changing gym, budget or training of an accepted day reports a conflict 
 function persistRevision(h, date, ids, state = 'approved') {
   const res = { source: 'llm_revision', gymId: 'GYM_A', timeBudgetMin: 45, revision: { state },
     plan: { exercises: ids.map((id) => ({ exerciseId: id, kind: 'iso', sets: [{}, {}, {}] })) } };
-  return h.ev('ApiPlan_persistRevision_(Api_ss_(), ' + JSON.stringify({ date }) + ', ' + JSON.stringify(res) + ')');
+  return h.ev('ApiPlan_persistRevision_(Api_ss_(), ' + JSON.stringify({ date }) + ', ' + JSON.stringify(res) + ', ApiPlan_buildInput_(Api_ss_(), {date:' + JSON.stringify(date) + ', accepted:[], weekView:true}))'); // b = the request build, as ApiPlan_run_ passes it
 }
 
 test('B3 an approved revision for today is saved at once as a fixed day and survives a re-plan', () => {

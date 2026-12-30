@@ -203,25 +203,25 @@ function ApiPlan_freezeApply_(ss, input, params, fz, weekPlan, weekStart) {
   if (fz.frozen) {
     input.frozenWeek = fz.frozen.planWeek;
     var dev = ApiPlan_deviation_(ss, input, params, fz.frozen);
-    if (!dev) return;
+    if (!dev) return weekPlan;
     var missingW = dev.missing.length ? [{ code: 'week_replan_params_missing', msg: 'Abweichungsprüfung unvollständig, RuleParams fehlen: ' + dev.missing.join(', ') }] : [];
-    if (!dev.part || dev.part === fz.devPart) { if (missingW.length) input.frozenWeek = Object.assign({}, input.frozenWeek, { warnings: (input.frozenWeek.warnings || []).concat(missingW) }); return; }
+    if (!dev.part || dev.part === fz.devPart) { if (missingW.length) input.frozenWeek = Object.assign({}, input.frozenWeek, { warnings: (input.frozenWeek.warnings || []).concat(missingW) }); return weekPlan; }
     var hasRest = (fz.frozen.planWeek.days || []).some(function (/** @type {any} */ d) { return String(d.date) >= dev.today; });
-    if (!hasRest) return; // week is over / no outlook days left: nothing to re-plan
+    if (!hasRest) return weekPlan; // week is over / no outlook days left: nothing to re-plan
     var rest = PlanCore.replanFrom(input, params, { from: dev.today, previousDays: fz.frozen.planWeek.days });
-    if (!rest || !rest.ok) { input.splitWarnings = (input.splitWarnings || []).concat([{ code: 'week_replan_failed', msg: 'Neuplanung der Restwoche nicht möglich, eingefrorener Plan bleibt.' }]); return; }
+    if (!rest || !rest.ok) { input.splitWarnings = (input.splitWarnings || []).concat([{ code: 'week_replan_failed', msg: 'Neuplanung der Restwoche nicht möglich, eingefrorener Plan bleibt.' }]); return weekPlan; }
     var merged = Object.assign({}, rest, { weekStart: fz.frozen.planWeek.weekStart || weekStart }); // replanFrom returns the whole week: settled past days + fixed days + the re-planned rest
     var reason = 'deviation_' + dev.kinds[0], rev2 = fz.rev + 1;
     var uns = ApiPlan_freezeSave_(ss, fz, weekStart, JSON.stringify({ version: 2, weekPlan: fz.frozen.weekPlan, planWeek: merged }), fz.hash + '.' + dev.part, rev2, reason);
     if (uns === 'Sperre belegt') { // F5: a busy lock keeps the stored week (it exists) for this call; the deviation is re-planned on the next one
       input.frozenWeek = Object.assign({}, fz.frozen.planWeek, { warnings: (fz.frozen.planWeek.warnings || []).concat([{ code: 'week_freeze_stale', msg: 'Neuplanung nicht gespeichert (Sperre belegt); der gespeicherte Wochenplan wird verwendet.' }]).concat(missingW) });
-      return;
+      return weekPlan;
     }
     if (uns === 'Rev geändert') fz.stale = true;
     if (uns) merged.warnings = (merged.warnings || []).concat([{ code: 'week_freeze_unsaved', msg: 'Neuplanung nicht gespeichert (' + uns + '); sie wird beim nächsten Aufruf neu berechnet.' }]);
     else { fz.rev = rev2; fz.reason = reason; fz.devPart = dev.part; }
     input.frozenWeek = missingW.length ? Object.assign({}, merged, { warnings: (merged.warnings || []).concat(missingW) }) : merged;
-    return;
+    return weekPlan;
   }
   // D209 review: freeze the WHOLE week. B2: planning starts at max(script-today, week start) - days before it reserve nothing and stay empty/`missed`;
   // B3: explicitly accepted (fixed) days of the stored row are carried over. A finished week is never planned or written here.
@@ -537,15 +537,16 @@ function ApiPlan_llmRevision_(ss, b, p, current, lastReview, context, opId) {
  * (e.g. an exercise already planned on another day) or any error leaves the row untouched and never blocks the plan.
  * F3: the once-per-week rule sees the exercises really performed earlier this week (PlanCore.performedDates of the request input `b.input`, built here when
  * the caller passes none), and kind (multi/iso) and supersets of the revised plan are kept.
- * @param {any} ss @param {{date:string}} p @param {any} res planDay result with source 'llm_revision' and revision.state 'approved' @param {any} [b] ApiPlan_buildInput_ result of the request @returns {boolean} true when saved
+ * @param {any} ss @param {{date:string}} p @param {any} res planDay result with source 'llm_revision' and revision.state 'approved' @param {any} b ApiPlan_buildInput_ result of the request (required: a full input build outside the lock could freeze/write WeekPlan itself) @returns {boolean} true when saved
  */
 function ApiPlan_persistRevision_(ss, p, res, b) {
   try {
     if (!res || res.source !== 'llm_revision' || !res.revision || res.revision.state !== 'approved' || !res.plan || !/^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) return false;
+    if (!b || !b.input) { try { Api_log_('WARN', 'planRevisionPersist', 'request input missing, revision not saved', {}); } catch (e2) { /* logging never blocks the plan */ } return false; }
     if (String(p.date) < ApiPlan_today_(ss) || !ss.getSheetByName('WeekPlan')) return false;
     var summary = ApiPlan_summarizeExercises_(res.plan.exercises).filter(function (/** @type {any} */ e) { return e.exerciseId && e.sets > 0; });
     if (!summary.length) return false;
-    var performedDates = PlanCore.performedDates((b && b.input) || ApiPlan_buildInput_(ss, { date: p.date, accepted: [], weekView: true }).input);
+    var performedDates = PlanCore.performedDates(b.input);
     var saved = ApiJobs_withLock_(function () {
       var sh = Api_sheet_(ss, 'WeekPlan'), header = Api_header_(sh), tz = ss.getSpreadsheetTimeZone();
       var fmt = function (/** @type {Date} */ d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };

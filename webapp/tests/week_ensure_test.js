@@ -96,6 +96,17 @@ test('ensure: horizon across the week boundary creates both weeks; weeks without
   assert.strictEqual(res.weeks[2].empty, true);
 });
 
+test('Friday trigger logs a week that was served stale (busy lock) so a postponed deviation re-plan is not silent', () => {
+  const w = world({ trainingDays: ALL_DAYS });
+  w.ctx.Utilities.formatDate = () => FRI;
+  /** @type {any[]} */ const logs = [];
+  w.ctx.Api_log_ = (/** @type {string} */ level, /** @type {string} */ code, /** @type {string} */ msg) => { logs.push({ level, code, msg }); };
+  w.ctx.ApiWeekPlan_ensure_ = () => ({ ok: true, weeks: [{ weekStart: FRI, ok: true, stale: true, code: 'stale' }] });
+  w.ctx.weekPlanTick_();
+  assert.ok(logs.some((l) => l.code === 'weekplan_tick' && /stale|gespeicherten|stored/i.test(l.msg) && l.msg.indexOf(FRI) >= 0), JSON.stringify(logs));
+  same(w.order, ['enqueue', 'tick']);
+});
+
 test('ensure: second call is a no-op (idempotent)', () => {
   const w = world({ trainingDays: ALL_DAYS });
   w.ctx.ApiWeekPlan_ensure_({}, FRI, addDays(FRI, 14));

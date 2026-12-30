@@ -711,12 +711,16 @@ function jobsRemoveTrigger() {
 var API_JOBS_WEEKPLAN_FN = 'weekPlanTick_';
 var API_JOBS_WEEKPLAN_HOUR = 4; // Friday 04:00-05:00 script time, before the first session of the week
 
-/** Time-trigger handler: ONE horizon_update job per Fri-Thu week (JobsCore.weekPlanJob; the opId carries the week start, a second firing is a no-op), then one worker tick. Never throws into the trigger log without a trace. */
+/** Time-trigger handler: ONE horizon_update job per Fri-Thu week (JobsCore.weekPlanJob; the opId carries the week start, a second firing is a no-op), then one worker tick. Never throws into the trigger log without a trace.
+ *  Time zones: the trigger hour (API_JOBS_WEEKPLAN_HOUR) runs on the script clock (appsscript.json timeZone); "today" and the weeks are the sheet zone (Api_todayIso_).
+ *  Keep both zones identical, else the Friday run can still see the previous day. A week served from the stored plan (busy lock, stale:true) is logged too. */
 function weekPlanTick_() {
   try {
     var today = ApiJobs_todayIso_();
     var job = JobsCore.weekPlanJob(today);
     var weeks = ApiWeekPlan_ensure_(Api_ss_(), today, ApiWeekPlan_addDays_(today, 14)); // B4: plan the weeks of the horizon first; a failure is logged and the job still runs, so the Jobs tab shows the real error
+    var staleWeeks = weeks.weeks.filter(function (w) { return w.ok && w.stale; });
+    if (staleWeeks.length) Api_log_('WARN', 'weekplan_tick', 'stored plan served, deviation re-plan postponed (lock busy): ' + staleWeeks.map(function (w) { return w.weekStart; }).join(', '), { opId: job.opId });
     if (!weeks.ok) Api_log_('WARN', 'weekplan_tick', 'weeks not planned: ' + weeks.weeks.filter(function (w) { return !w.ok; }).map(function (w) { return w.weekStart + ' ' + w.code; }).join(', '), { opId: job.opId });
     var enq = ApiJobs_enqueue_(job.type, job.params, job.opId, true /* retryFailed: a failed week-start job must not block this week for good; done/queued stay idempotent */, undefined, API_JOBS_BACKGROUND_LOCK_WAIT_MS);
     if (!enq.ok) { Api_log_('WARN', 'weekplan_tick', 'enqueue failed: ' + String(enq.code || enq.msg || '').slice(0, 120), { opId: job.opId }); return; }

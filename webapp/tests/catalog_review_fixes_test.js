@@ -60,7 +60,7 @@ test('F2 ensure treats a finished, never-stored week as skipped, not PLAN_FAILED
 /** @param {any} h @param {string} date @param {any[]} exercises @returns {any} */
 function persist(h, date, exercises) {
   const res = { source: 'llm_revision', gymId: 'GYM_A', timeBudgetMin: 45, revision: { state: 'approved' }, plan: { exercises } };
-  return h.ev('ApiPlan_persistRevision_(Api_ss_(), ' + JSON.stringify({ date }) + ', ' + JSON.stringify(res) + ')');
+  return h.ev('ApiPlan_persistRevision_(Api_ss_(), ' + JSON.stringify({ date }) + ', ' + JSON.stringify(res) + ', ApiPlan_buildInput_(Api_ss_(), {date:' + JSON.stringify(date) + ', accepted:[], weekView:true}))'); // b = the request build, as ApiPlan_run_ passes it
 }
 /** @param {string} id @param {number} n @returns {any} */
 const single = (id, n) => ({ kind: 'single', exerciseId: id, sets: Array.from({ length: n }, () => ({})) });

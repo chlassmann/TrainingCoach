@@ -324,6 +324,7 @@ var ProposalCore = (function () {
       s.exercises.forEach(function (/** @type {any} */ e) { if (weight && e.exerciseId === String(m.Exercise_ID)) targets[m.Muscle] = (targets[m.Muscle] || 0) + e.sets * weight; });
     });
     day.targets = targets;
+    delete day.unresolved; delete day.missed; // settled-past-day flags of an exercise-less day (replanFrom) do not belong on a day that now has exercises
     // B3: an explicitly accepted day is binding: a later re-plan keeps its exercises, reserves its ids and only reports outlook conflicts
     day.fixedOutlook = { gymId: schedule.gymId || '', minutes: Number(schedule.minutes) || 0 };
     day.fixed = true; day.fixedBy = s.fixedBy === 'revision' ? 'revision' : 'proposal'; day.fixedAt = req.nowIso;
