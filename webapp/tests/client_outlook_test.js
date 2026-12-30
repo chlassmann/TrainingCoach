@@ -230,20 +230,48 @@ function fakeEl() {
     /** @param {any} root @param {string} txt @returns {any} (fake DOM: every element has tag 'div' — match by text + click listener) */
     const btnText = (root, txt) => { let f = /** @type {any} */ (null); walk(root, (n) => { if (!f && n.textContent === txt && n.listeners && n.listeners.click) f = n; }); return f; };
     /** @type {Array<{opId:string, type:string, payload:any}>} */ const domOps = [];
+    // toolbar order: Wochenplan -> Wochenplan neu berechnen -> Mehrfachauswahl -> Aktualisieren
+    let wpOpened = 0;
     const ctx2 = {
       isoToday: () => '2026-11-30',
-      call: () => Promise.resolve({ data: { days: T._st.days, baseRev: 7, today: '2026-11-30', enabled: true } }),
+      openWeekPlan: () => { wpOpened++; },
+      call: (/** @type {string} */ fn) => {
+        if (fn === 'api_formCatalog') return Promise.resolve({ data: { gyms: [{ gymId: 'GYM_sheraton', name: 'Sheraton' }, { gymId: 'GYM_home', name: 'Home' }] } });
+        if (fn === 'api_enqueueJob') return Promise.resolve({ data: { jobId: 'JD1', created: true } });
+        return Promise.resolve({ data: { days: T._st.days, baseRev: 7, today: '2026-11-30', enabled: true } });
+      },
       queue: { enqueue: (/** @type {string} */ t, /** @type {any} */ p) => { const op = { opId: 'dom' + (domOps.length + 1), type: t, payload: p }; domOps.push(op); return op; } }
     };
-    T._st.pend = {}; T._st.sel = {}; T._st.bulk = false; T._st.msg = ''; T._st.err = '';
+    T._st.pend = {}; T._st.sel = {}; T._st.bulk = false; T._st.msg = ''; T._st.err = ''; T._st.gyms = [{ gymId: 'GYM_sheraton', name: 'Sheraton' }, { gymId: 'GYM_home', name: 'Home' }]; T._st.deloadWeeks = {}; T._st.deloadBusy = {};
 
-    // inline: tap "Nein" directly on the Di 1. Dez row -> pending edit, transfer bar shows 1 open change
+    // inline quick-select dropdowns: Zeitbudget, Gym, Training on Di 1. Dez -> pending edit, transfer bar shows 1 open change
     const root3 = fakeEl();
     TcOutlook.renderInto(ctx2, root3, () => { rerenders++; });
-    const seg = byAria(root3, 'Training Di 1. Dez');
-    assert.ok(seg && seg.children.length === 3, 'every row carries the inline segmented control');
-    seg.children[1].listeners.click[0]();
-    assert.strictEqual(T._st.pend['2026-12-01'].Training, 'no', 'inline tap stages the edit locally');
+    const txt3 = root3.textContent;
+    const iWp = txt3.indexOf('Wochenplan');
+    const iReplan = txt3.indexOf('Wochenplan neu berechnen');
+    const iBulk = txt3.indexOf('Mehrfachauswahl');
+    assert.ok(iWp >= 0 && iReplan > iWp && iBulk > iReplan, 'toolbar order: Wochenplan -> Wochenplan neu berechnen -> Mehrfachauswahl');
+    btnText(root3, 'Wochenplan').listeners.click[0]();
+    assert.strictEqual(wpOpened, 1, 'Wochenplan button in Ausblick opens the week plan popup');
+
+    const deloadChk = byAria(root3, 'Deload starten Woche ab Fr 4. Dez');
+    assert.ok(deloadChk && deloadChk.listeners && deloadChk.listeners.change, 'per-week Deload starten checkbox exists for each week');
+    deloadChk.listeners.change[0]({ target: { checked: true } });
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(T._st.deloadWeeks['2026-12-04'], true, 'per-week deload checkbox stays checked for that week');
+
+    const timeSel = byAria(root3, 'Zeitbudget Di 1. Dez');
+    const gymSel = byAria(root3, 'Gym Di 1. Dez');
+    const trainSel = byAria(root3, 'Training Di 1. Dez');
+    assert.ok(timeSel && gymSel && trainSel, 'every row carries Zeitbudget, Gym, and Training dropdowns');
+    assert.ok(gymSel.textContent.includes('Sheraton'), 'Gym dropdown lists catalog gyms');
+    timeSel.listeners.change[0]({ target: { value: '60' } });
+    gymSel.listeners.change[0]({ target: { value: 'GYM_sheraton' } });
+    trainSel.listeners.change[0]({ target: { value: 'no' } });
+    assert.strictEqual(T._st.pend['2026-12-01'].Time_Budget_Min, 60, 'inline Zeitbudget dropdown stages locally');
+    assert.strictEqual(T._st.pend['2026-12-01'].Gym_ID, 'GYM_sheraton', 'inline Gym dropdown stages locally');
+    assert.strictEqual(T._st.pend['2026-12-01'].Training, 'no', 'inline Training dropdown stages locally');
     const root4 = fakeEl();
     TcOutlook.renderInto(ctx2, root4, () => { rerenders++; });
     assert.ok(root4.textContent.includes('1 Änderung offen'), 'transfer bar counts the open change');
@@ -252,6 +280,8 @@ function fakeEl() {
     assert.strictEqual(domOps[0].payload.days.length, 1);
     assert.strictEqual(domOps[0].payload.days[0].Date, '2026-12-01');
     assert.strictEqual(domOps[0].payload.days[0].Training, 'no');
+    assert.strictEqual(domOps[0].payload.days[0].Gym_ID, 'GYM_sheraton');
+    assert.strictEqual(domOps[0].payload.days[0].Time_Budget_Min, 60);
     assert.deepStrictEqual(T._st.pend, {}, 'pend cleared after transfer');
 
     // bulk: select all 21 days, one "Nein" action for all, ONE transfer op with 21 days
@@ -276,7 +306,7 @@ function fakeEl() {
     assert.strictEqual(domOps[1].payload.days.length, 21);
     assert.ok(domOps[1].payload.days.every((/** @type {any} */ d) => d.Training === 'no'));
     assert.strictEqual(T._st.bulk, false, 'bulk mode ends after transfer');
-    console.log('ok   inline segmented + bulk mode: all edits leave the client as ONE consolidated outlook_save op');
+    console.log('ok   quick-select dropdowns + toolbar order + per-week Deload + bulk mode');
     g.document = prevDoc;
   } catch (e) {
     failed++;

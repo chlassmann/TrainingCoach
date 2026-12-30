@@ -303,5 +303,27 @@ test('D166: today\'s synced readiness prefills the sleep/energy chips (user repo
   assert.strictEqual(buttons(w.root, 'B: 6 bis 7 Std.')[0].attrs['aria-pressed'], 'false', 'no bootstrap readiness: empty chips as before');
 });
 
+test('BodyMetrics sleep prefill: bodyToday.sleepMin prefills sleep chip (A/B/C) at init and after async bootstrap refresh without overwriting manual taps', () => {
+  assert.strictEqual(S.sleepGradeFromMinutes(450), 'A');
+  assert.strictEqual(S.sleepGradeFromMinutes(420), 'A');
+  assert.strictEqual(S.sleepGradeFromMinutes(390), 'B');
+  assert.strictEqual(S.sleepGradeFromMinutes(300), 'C');
+  assert.strictEqual(S.sleepGradeFromMinutes(7.5), 'A');
+  assert.strictEqual(S.sleepGradeFromMinutes(''), '');
+  const u = flowUi({ open: [] }, { bodyToday: { date: '2026-11-10', sleepMin: 435 } });
+  assert.strictEqual(buttons(u.root, 'A: 7 Std. oder mehr')[0].attrs['aria-pressed'], 'true', 'sleep >= 420 min prefills A');
+  // async arrival via refresh()
+  const bootBox = { bodyToday: null };
+  const u2 = flowUi({ open: [] }, bootBox);
+  assert.strictEqual(buttons(u2.root, 'B: 6 bis 7 Std.')[0].attrs['aria-pressed'], 'false');
+  bootBox.bodyToday = { date: '2026-11-10', sleepMin: 380 };
+  S.refresh();
+  assert.strictEqual(buttons(u2.root, 'B: 6 bis 7 Std.')[0].attrs['aria-pressed'], 'true', 'async bodyToday prefills B on refresh()');
+  // user manual tap wins over later refresh()
+  u2.tap('C: unter 6 Std.');
+  S.refresh();
+  assert.strictEqual(buttons(u2.root, 'C: unter 6 Std.')[0].attrs['aria-pressed'], 'true', 'manual sleep selection survives later refresh()');
+});
+
 if (failed) { console.log(failed + ' FAILED'); process.exit(1); }
 console.log('client_safety: all passed');

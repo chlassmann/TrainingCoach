@@ -13,7 +13,7 @@
 /**
  * @typedef {{Date:string, Training:string, Gym_ID:string, Time_Budget_Min:any, Session_Type_Override:string, Note:string, range:boolean, from:string, to:string}} Sheet
  * @typedef {Record<string, {Training?:string, Gym_ID?:string, Time_Budget_Min?:any, Session_Type_Override?:string, Note?:string}>} Pend
- * @typedef {{days:any[], baseRev:number, today:string, enabled:boolean, loading:boolean, err:string, msg:string, sheet:Sheet|null, gyms:any[]|null, saving:boolean, offerReplan:boolean, confirmDeload?:boolean, replanning?:boolean, replanOpId:string, pend:Pend, bulk:boolean, sel:Record<string, boolean>, patterns:any[]}} St
+ * @typedef {{days:any[], baseRev:number, today:string, enabled:boolean, loading:boolean, err:string, msg:string, sheet:Sheet|null, gyms:any[]|null, gymsLoading?:boolean, saving:boolean, offerReplan:boolean, confirmDeload?:boolean, replanning?:boolean, replanOpId:string, pend:Pend, bulk:boolean, sel:Record<string, boolean>, patterns:any[], deloadWeeks:Record<string, boolean>, deloadBusy:Record<string, boolean>}} St
  */
 var TcOutlook = (function () {
   'use strict';
@@ -106,13 +106,12 @@ var TcOutlook = (function () {
     return el;
   }
 
-  var BTN = 'min-height:var(--tc-btn-min);padding:var(--tc-btn-pad);border:1px solid var(--ln);border-radius:var(--tc-radius);background:var(--card);color:var(--ink);font-size:var(--tc-font-md);';
-  var BTN_ON = 'min-height:var(--tc-btn-min);padding:var(--tc-btn-pad);border:1px solid var(--ink);border-radius:var(--tc-radius);background:var(--ink);color:var(--bg);font-size:var(--tc-font-md);';
-  var SEG = 'min-height:var(--tc-btn-sm);padding:var(--tc-btn-pad);border:1px solid var(--ln);border-radius:var(--tc-radius);background:var(--card);color:var(--ink);font-size:var(--tc-font-sm);';
-  var SEG_ON = 'min-height:var(--tc-btn-sm);padding:var(--tc-btn-pad);border:1px solid var(--ink);border-radius:var(--tc-radius);background:var(--ink);color:var(--bg);font-size:var(--tc-font-sm);font-weight:700;';
+  var BTN = 'min-height:var(--tc-btn-min);padding:var(--tc-btn-pad);margin:1pt;border:1px solid var(--ln);border-radius:var(--tc-radius);background:var(--card);color:var(--ink);font-size:var(--tc-font-md);';
+  var BTN_ON = 'min-height:var(--tc-btn-min);padding:var(--tc-btn-pad);margin:1pt;border:1px solid var(--ink);border-radius:var(--tc-radius);background:var(--ink);color:var(--bg);font-size:var(--tc-font-md);';
+  var SEL = 'min-height:var(--tc-btn-sm);padding:2px 6px;margin:1pt;border:1px solid var(--ln);border-radius:var(--tc-radius);background:var(--field-bg);color:var(--ink);font-size:var(--tc-font-sm);min-width:0;';
 
   // ---- module state (survives re-render: draft pitfall) ----
-  /** @type {St} */ var st = { days: [], baseRev: 0, today: '', enabled: true, loading: false, err: '', msg: '', sheet: null, gyms: null, saving: false, offerReplan: false, replanOpId: '', pend: {}, bulk: false, sel: {}, patterns: [] };
+  /** @type {St} */ var st = { days: [], baseRev: 0, today: '', enabled: true, loading: false, err: '', msg: '', sheet: null, gyms: null, gymsLoading: false, saving: false, offerReplan: false, replanOpId: '', pend: {}, bulk: false, sel: {}, patterns: [], deloadWeeks: {}, deloadBusy: {} };
 
   /** The list always shows the whole range (spec E-10: 21 days, grouped Fr-Do). api_getOutlook returns only STORED rows, so
    *  the grid is generated from today and the stored rows overlay their date — without this an empty OutlookDays tab shows
@@ -197,6 +196,30 @@ var TcOutlook = (function () {
     if (Object.keys(e).length) st.pend[iso] = e; else delete st.pend[iso];
   }
 
+  /** Effective outlook row for a date if known in memory (stored or staged). @param {string} iso @returns {any|null} */
+  function todayRow(iso) {
+    var k = String(iso || '').slice(0, 10);
+    if (!k) return null;
+    var b = byDateMap()[k];
+    var p = st.pend && st.pend[k];
+    if (!b && !p) return null;
+    return effDay(b || { Date: k, Training: 'auto', Gym_ID: '', Time_Budget_Min: '', Session_Type_Override: '', Note: '' }, p);
+  }
+
+  /** Populate gym list from TcPicker cache or api_formCatalog so per-day quick-select dropdowns work immediately. @param {any} ctx @param {(() => void)=} rerender */
+  function ensureGyms(ctx, rerender) {
+    if (st.gyms && st.gyms.length) return;
+    var P = /** @type {any} */ (globalThis).TcPicker;
+    var cached = P && typeof P.get === 'function' ? P.get() : null;
+    if (cached && Array.isArray(cached.gyms) && cached.gyms.length) { st.gyms = cached.gyms; return; }
+    if (st.gymsLoading || !ctx || typeof ctx.call !== 'function') return;
+    st.gymsLoading = true;
+    Promise.resolve(ctx.call('api_formCatalog')).then(function (/** @type {any} */ env) {
+      st.gymsLoading = false;
+      if (env && env.data && Array.isArray(env.data.gyms)) { st.gyms = env.data.gyms; if (rerender) rerender(); }
+    }).catch(function () { st.gymsLoading = false; });
+  }
+
   var DOW_NAMES = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
   /** D218: German hint per flagged weekday + the next such day (after today). @param {any[]|undefined} patterns server weekdayPatterns @param {string} todayIso @returns {{text:string, name:string, nextIso:string}[]} */
   function patternHints(patterns, todayIso) {
@@ -213,24 +236,21 @@ var TcOutlook = (function () {
     return out;
   }
 
-  /** @param {any} ctx screens ctx (call, isoToday, ...) @param {HTMLElement} root @param {() => void} rerender screens re-render */
+  /** @param {any} ctx screens ctx (call, isoToday, openWeekPlan?, ...) @param {HTMLElement} root @param {() => void} rerender screens re-render */
   function renderInto(ctx, root, rerender) {
     if (!st.today) { st.today = ctx.isoToday(); load(ctx, false, rerender); }
+    ensureGyms(ctx, rerender);
     var kids = [];
-    kids.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;' }, [
+    var toolbarBtns = [
+      h('button', { type: 'button', style: BTN, 'aria-label': 'Wochenplan anzeigen', onclick: function () { if (ctx && typeof ctx.openWeekPlan === 'function') ctx.openWeekPlan(); } }, 'Wochenplan'),
+      h('button', { type: 'button', style: BTN, 'data-busy': '1', title: 'Berechnet den Plan für den Rest der Woche neu (z. B. nach geänderten Parametern oder einem verpassten Wochen-Trigger). Der Vorschlag erscheint in der Woche.', onclick: function () { startReplan(ctx, rerender); } }, 'Wochenplan neu berechnen'),
+      h('button', { type: 'button', style: st.bulk ? BTN_ON : BTN, onclick: function () { st.bulk = !st.bulk; if (!st.bulk) st.sel = {}; rerender(); } }, st.bulk ? 'Mehrfachauswahl an' : 'Mehrfachauswahl'),
+      h('button', { type: 'button', style: BTN, onclick: function () { load(ctx, false, rerender); } }, 'Aktualisieren')
+    ];
+    kids.push(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;' }, [
       h('strong', null, 'Ausblick (3 Wochen)'),
-      h('span', { style: 'display:flex;flex-wrap:wrap;gap:6px;' }, [
-        h('button', { type: 'button', style: st.bulk ? BTN_ON : BTN, onclick: function () { st.bulk = !st.bulk; if (!st.bulk) st.sel = {}; rerender(); } }, st.bulk ? 'Mehrfachauswahl an' : 'Mehrfachauswahl'),
-        h('button', { type: 'button', style: BTN, onclick: function () { load(ctx, false, rerender); } }, 'Aktualisieren')
-      ])
+      h('span', { style: 'display:flex;flex-wrap:wrap;gap:2px;align-items:center;' }, toolbarBtns)
     ]));
-    // P8 manual deload: horizon_update with deload:true (the deterministic deload proposal), two taps against a mis-tap
-    kids.push(h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0;' }, st.confirmDeload ? [
-      h('span', { style: 'color:var(--mu);' }, 'Deload-Woche jetzt vorschlagen?'),
-      h('button', { type: 'button', style: BTN_ON, onclick: function () { startDeload(ctx, rerender); } }, 'Ja, Deload vorschlagen'),
-      h('button', { type: 'button', style: BTN, onclick: function () { st.confirmDeload = false; rerender(); } }, 'Abbrechen')
-    ] : [h('button', { type: 'button', style: BTN, 'data-busy': '1', title: 'Berechnet den Plan für den Rest der Woche neu (z. B. nach geänderten Parametern oder einem verpassten Wochen-Trigger). Der Vorschlag erscheint in der Woche.', onclick: function () { startReplan(ctx, rerender); } }, 'Wochenplan neu berechnen'),
-      h('button', { type: 'button', style: BTN, onclick: function () { st.confirmDeload = true; rerender(); } }, 'Deload starten')]));
     if (st.err) kids.push(h('div', { style: 'color:var(--bad);margin:6px 0;' }, st.err));
     if (st.msg) kids.push(h('div', { style: 'color:var(--ok);margin:6px 0;' }, st.msg));
     if (!st.enabled) kids.push(h('div', { style: 'color:var(--bad);margin:6px 0;' }, 'Ausblick ist in den Einstellungen deaktiviert.'));
@@ -241,7 +261,19 @@ var TcOutlook = (function () {
     if (st.loading && !st.days.length) kids.push(h('div', null, 'Laden …'));
     var grid = expandRange(st.today, st.days).map(function (d) { return effDay(d, st.pend[String(d.Date).slice(0, 10)]); });
     groupByWeek(grid).forEach(function (w) {
-      kids.push(h('div', { style: 'margin:10px 0 4px;font-weight:700;color:var(--mu);' }, 'Woche ab ' + fmtDay(w.weekStart)));
+      var ws = w.weekStart;
+      var checked = !!(st.deloadWeeks && st.deloadWeeks[ws]);
+      var busy = !!(st.deloadBusy && st.deloadBusy[ws]);
+      kids.push(h('div', { style: 'margin:10px 0 4px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;' }, [
+        h('span', { style: 'font-weight:700;color:var(--mu);' }, 'Woche ab ' + fmtDay(ws)),
+        h('label', { style: 'display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:var(--tc-font-sm);color:var(--ink);' }, [
+          h('input', { type: 'checkbox', style: 'width:var(--tc-check);height:var(--tc-check);margin:0;', 'aria-label': 'Deload starten Woche ab ' + fmtDay(ws), checked: checked ? '' : null, disabled: busy ? true : null, onchange: function (/** @type {any} */ e) {
+            if (e && e.target && e.target.checked) startDeload(ctx, rerender, ws);
+            else { if (st.deloadWeeks) delete st.deloadWeeks[ws]; rerender(); }
+          } }),
+          'Deload starten'
+        ])
+      ]));
       w.rows.forEach(function (d) { kids.push(rowEl(ctx, d, rerender)); });
     });
     if (!st.loading && st.days.length === 0 && !st.err) kids.push(h('div', null, 'Noch keine Einträge — tippe auf einen Tag, um ihn zu setzen.'));
@@ -289,31 +321,72 @@ var TcOutlook = (function () {
     var changed = !!st.pend[date];
     var gym = String(d.Gym_ID || '');
     var gymValid = /^[A-Za-z0-9_.:-]+$/.test(gym) && (!st.gyms || st.gyms.some(function (g) { return String(g.gymId) === gym; }));
-    var mins = d.Time_Budget_Min === '' || d.Time_Budget_Min == null ? '' : String(d.Time_Budget_Min) + ' Min';
-    var openBtn = h('button', {
+    var curMin = d.Time_Budget_Min === '' || d.Time_Budget_Min == null ? '' : Number(d.Time_Budget_Min);
+    var curTrain = String(d.Training || 'auto').toLowerCase();
+    if (curTrain !== 'yes' && curTrain !== 'no' && curTrain !== 'auto') curTrain = 'auto';
+    var incomplete = curTrain === 'yes' && (!gymValid || !(Number(d.Time_Budget_Min) >= MIN_MINUTES && Number(d.Time_Budget_Min) <= MAX_MINUTES));
+
+    var metaParts = [String(d.Note || '') ? 'Notiz' : '', changed ? 'geändert' : ''].filter(Boolean);
+    var dayTile = h('button', {
       type: 'button', disabled: past ? true : null, 'aria-label': 'Tag ' + fmtDay(date) + ' bearbeiten',
-      style: 'flex:1;display:flex;gap:var(--tc-gap);align-items:center;flex-wrap:wrap;text-align:left;min-height:var(--tc-btn-min);padding:var(--tc-card-pad);border:1px solid ' + (changed ? 'var(--amber)' : 'var(--ln)') + ';border-radius:var(--tc-radius);background:' + (past ? 'var(--bg)' : 'var(--card)') + ';',
+      style: 'flex:0 0 auto;min-width:82px;display:inline-flex;flex-direction:column;align-items:flex-start;justify-content:center;text-align:left;min-height:var(--tc-btn-sm);padding:var(--tc-btn-pad);margin:1pt;border:1px solid ' + (changed ? 'var(--amber)' : 'var(--ln)') + ';border-radius:var(--tc-radius);background:' + (past ? 'var(--bg)' : 'var(--card)') + ';color:var(--ink);font-size:var(--tc-font-sm);line-height:1.15;',
       onclick: function () { if (past) return; openSheet(ctx, d, rerender); }
     }, [
-      h('span', { style: 'min-width:86px;font-weight:600;' }, fmtDay(date)),
-      gym ? h('span', { style: 'color:var(--mu);' }, gym.replace(/^GYM_/, '')) : null,
-      mins ? h('span', { style: 'color:var(--mu);' }, mins) : null,
-      String(d.Training || '').toLowerCase() === 'yes' && (!gymValid || !(Number(d.Time_Budget_Min) >= MIN_MINUTES && Number(d.Time_Budget_Min) <= MAX_MINUTES)) ? h('span', { style: 'color:var(--amber);font-weight:700;' }, 'Unvollständig: Gym und Zeitbudget angeben') : null,
-      String(d.Note || '') ? h('span', { style: 'color:var(--amber);' }, 'Notiz') : null,
-      changed ? h('span', { style: 'color:var(--amber);font-weight:700;' }, 'geändert') : null
+      h('span', { style: 'font-weight:700;white-space:nowrap;' }, fmtDay(date)),
+      metaParts.length ? h('span', { style: 'color:var(--amber);font-size:var(--tc-font-xs);font-weight:600;' }, metaParts.join(' · ')) : null
     ]);
-    return h('div', { style: 'display:flex;flex-wrap:wrap;gap:var(--tc-gap);align-items:center;margin:4px 0;' }, [
-      st.bulk ? h('input', { type: 'checkbox', style: 'width:var(--tc-check);height:var(--tc-check);', checked: st.sel[date] ? '' : null, 'aria-label': 'Tag ' + fmtDay(date) + ' auswählen', onchange: function (/** @type {any} */ e) { if (e.target.checked) st.sel[date] = true; else delete st.sel[date]; rerender(); } }) : null,
-      openBtn,
-      st.bulk ? null : segEl(date, String(d.Training || 'auto'), past, rerender)
-    ]);
-  }
 
-  /** Inline segmented control Training Ja/Nein/Auto — direct selection without opening the sheet. @param {string} date @param {string} cur @param {boolean} past @param {() => void} rerender */
-  function segEl(date, cur, past, rerender) {
-    return h('span', { role: 'group', 'aria-label': 'Training ' + fmtDay(date), style: 'display:flex;gap:2px;flex-shrink:0;' }, ['yes', 'no', 'auto'].map(function (v) {
-      return h('button', { type: 'button', disabled: past ? true : null, 'aria-pressed': String(cur === v), style: cur === v ? SEG_ON : SEG, onclick: function () { if (past) return; stage(date, { Training: v }); rerender(); } }, v === 'yes' ? 'Ja' : v === 'no' ? 'Nein' : 'Auto');
+    var timeVals = [30, 45, 60, 75, 90];
+    if (typeof curMin === 'number' && isFinite(curMin) && curMin > 0 && timeVals.indexOf(curMin) < 0) timeVals = timeVals.concat([curMin]).sort(function (a, b) { return a - b; });
+    var timeSel = h('select', {
+      disabled: past ? true : null, 'aria-label': 'Zeitbudget ' + fmtDay(date),
+      style: SEL + 'flex:0 1 auto;min-width:74px;',
+      onchange: function (/** @type {any} */ e) {
+        if (past) return;
+        var v = String(e && e.target ? e.target.value : '');
+        stage(date, { Time_Budget_Min: v === '' ? '' : Number(v) });
+        rerender();
+      }
+    }, [h('option', { value: '', selected: curMin === '' ? '' : null }, 'Zeit …')].concat(timeVals.map(function (m) {
+      return h('option', { value: String(m), selected: curMin === m ? '' : null }, m + ' Min');
+    })));
+
+    var gymList = (st.gyms || []).map(function (g) { return { id: String(g.gymId), label: String(g.name || String(g.gymId).replace(/^GYM_/, '')) }; });
+    if (gym && !gymList.some(function (g) { return g.id === gym; })) gymList.push({ id: gym, label: gym.replace(/^GYM_/, '') });
+    var gymSel = h('select', {
+      disabled: past ? true : null, 'aria-label': 'Gym ' + fmtDay(date),
+      style: SEL + 'flex:1 1 92px;',
+      onchange: function (/** @type {any} */ e) {
+        if (past) return;
+        stage(date, { Gym_ID: String(e && e.target ? e.target.value : '') });
+        rerender();
+      }
+    }, [h('option', { value: '', selected: gym === '' ? '' : null }, 'Gym …')].concat(gymList.map(function (g) {
+      return h('option', { value: g.id, selected: gym === g.id ? '' : null }, g.label);
+    })));
+
+    var trainSel = h('select', {
+      disabled: past ? true : null, 'aria-label': 'Training ' + fmtDay(date),
+      style: SEL + 'flex:0 1 auto;min-width:68px;' + (curTrain === 'yes' ? 'border-color:var(--ok);font-weight:700;' : curTrain === 'no' ? 'border-color:var(--bad);' : ''),
+      onchange: function (/** @type {any} */ e) {
+        if (past) return;
+        stage(date, { Training: String(e && e.target ? e.target.value : 'auto') });
+        rerender();
+      }
+    }, [['yes', 'Ja'], ['no', 'Nein'], ['auto', 'Auto']].map(function (p) {
+      return h('option', { value: p[0], selected: curTrain === p[0] ? '' : null }, p[1]);
     }));
+
+    return h('div', { style: 'margin:3px 0;' }, [
+      h('div', { style: 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;' }, [
+        st.bulk ? h('input', { type: 'checkbox', style: 'width:var(--tc-check);height:var(--tc-check);margin:0;', checked: st.sel[date] ? '' : null, 'aria-label': 'Tag ' + fmtDay(date) + ' auswählen', onchange: function (/** @type {any} */ e) { if (e.target.checked) st.sel[date] = true; else delete st.sel[date]; rerender(); } }) : null,
+        dayTile,
+        timeSel,
+        gymSel,
+        trainSel
+      ]),
+      incomplete ? h('div', { style: 'color:var(--amber);font-weight:700;font-size:var(--tc-font-xs);margin-top:2px;' }, 'Unvollständig: Gym und Zeitbudget angeben') : null
+    ]);
   }
 
   /** @param {any} ctx @param {any} d @param {() => void} rerender */
@@ -324,7 +397,7 @@ var TcOutlook = (function () {
       Session_Type_Override: String(d.Session_Type_Override || ''), Note: String(d.Note || ''),
       range: false, from: String(d.Date).slice(0, 10), to: String(d.Date).slice(0, 10)
     };
-    if (!st.gyms) ctx.call('api_formCatalog').then(function (/** @type {any} */ env) { if (env && env.data && Array.isArray(env.data.gyms)) { st.gyms = env.data.gyms; rerender(); } }).catch(function () { /* gym list optional */ });
+    ensureGyms(ctx, rerender);
     rerender();
   }
 
@@ -460,18 +533,43 @@ var TcOutlook = (function () {
     }).catch(function () { st.replanning = false; st.msg = ''; st.err = 'Wochenplan konnte nicht angestoßen werden.'; rerender(); });
   }
 
-  /** P8: manual deload trigger. One job per day (the opId carries the date), the proposal appears in the inbox like the automatic one. @param {any} ctx @param {() => void} rerender */
-  function startDeload(ctx, rerender) {
+  /** P8: manual deload trigger for a specific week (per-week checkbox) or today (legacy 2-arg call). @param {any} ctx @param {() => void} rerender @param {string=} weekStart */
+  function startDeload(ctx, rerender, weekStart) {
     st.confirmDeload = false;
-    ctx.call('api_enqueueJob', 'horizon_update', { date: st.today, deload: true }, 'deload_' + st.today).then(function (/** @type {any} */ env) {
-      if (env && env.err) { st.err = (env.err && env.err.msg) || 'Deload konnte nicht angestoßen werden.'; st.msg = ''; } else { st.err = ''; st.msg = env && env.data && env.data.created === false ? 'Für heute gibt es schon einen Deload-Auftrag — Vorschlag in der Woche prüfen (oder morgen erneut starten).' : 'Deload angestoßen — der Vorschlag erscheint in der Woche.'; }
+    var ws = weekStart ? String(weekStart).slice(0, 10) : '';
+    var weekKey = ws || (st.today ? weekOf(st.today) : '');
+    var targetDate = st.today;
+    if (ws && st.today && ws > st.today) {
+      targetDate = new Date(Date.parse(ws + 'T00:00:00Z') - MS_PER_DAY).toISOString().slice(0, 10);
+    }
+    var opId = 'deload_' + (ws || st.today);
+    if (!st.deloadWeeks) st.deloadWeeks = {};
+    if (!st.deloadBusy) st.deloadBusy = {};
+    if (weekKey) { st.deloadWeeks[weekKey] = true; st.deloadBusy[weekKey] = true; }
+    ctx.call('api_enqueueJob', 'horizon_update', { date: targetDate, deload: true }, opId).then(function (/** @type {any} */ env) {
+      if (weekKey) delete st.deloadBusy[weekKey];
+      if (env && env.err) {
+        if (weekKey) delete st.deloadWeeks[weekKey];
+        st.err = (env.err && env.err.msg) || 'Deload konnte nicht angestoßen werden.';
+        st.msg = '';
+      } else {
+        st.err = '';
+        var lbl = ws ? ' für Woche ab ' + fmtDay(ws) : '';
+        st.msg = env && env.data && env.data.created === false
+          ? 'Für diese Woche gibt es schon einen Deload-Auftrag — Vorschlag in der Woche prüfen.'
+          : 'Deload' + lbl + ' angestoßen — der Vorschlag erscheint in der Woche.';
+      }
       rerender();
-    }).catch(function () { st.err = 'Deload konnte nicht angestoßen werden.'; rerender(); });
+    }).catch(function () {
+      if (weekKey) { delete st.deloadBusy[weekKey]; delete st.deloadWeeks[weekKey]; }
+      st.err = 'Deload konnte nicht angestoßen werden.';
+      rerender();
+    });
   }
 
   return {
-    renderInto: renderInto, load: load, save: save, transfer: transfer, offerReplan: offerReplan, startDeload: startDeload, startReplan: startReplan,
-    __test: { weekOf: weekOf, fmtDay: fmtDay, capOf: capOf, groupByWeek: groupByWeek, expandRange: expandRange, buildSavePayload: buildSavePayload, newOpId: newOpId, effDay: effDay, pendDays: pendDays, patternHints: patternHints, stage: stage, _st: st }
+    renderInto: renderInto, load: load, save: save, transfer: transfer, offerReplan: offerReplan, startDeload: startDeload, startReplan: startReplan, todayRow: todayRow,
+    __test: { weekOf: weekOf, fmtDay: fmtDay, capOf: capOf, groupByWeek: groupByWeek, expandRange: expandRange, buildSavePayload: buildSavePayload, newOpId: newOpId, effDay: effDay, pendDays: pendDays, patternHints: patternHints, stage: stage, todayRow: todayRow, _st: st }
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcOutlook;

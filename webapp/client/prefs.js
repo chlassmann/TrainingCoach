@@ -100,8 +100,8 @@ var TcPrefs = (function () {
     });
     return el;
   }
-  var BTN = 'min-height:var(--tc-btn-min);min-width:var(--tc-btn-min);font-size:var(--tc-font);padding:var(--tc-btn-pad);border-radius:var(--tc-radius);border:1px solid var(--ln);background:var(--card);color:var(--ink);';
-  var BTN_ON = 'min-height:var(--tc-btn-min);min-width:var(--tc-btn-min);font-size:var(--tc-font);padding:var(--tc-btn-pad);border-radius:var(--tc-radius);border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:700;';
+  var BTN = 'min-height:var(--tc-btn-min);min-width:var(--tc-btn-min);font-size:var(--tc-font);padding:var(--tc-btn-pad);margin:1pt;border-radius:var(--tc-radius);border:1px solid var(--ln);background:var(--card);color:var(--ink);';
+  var BTN_ON = 'min-height:var(--tc-btn-min);min-width:var(--tc-btn-min);font-size:var(--tc-font);padding:var(--tc-btn-pad);margin:1pt;border-radius:var(--tc-radius);border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:700;';
   var MUTED = 'color:var(--mu);font-size:var(--tc-font-sm);';
   var FLD = 'width:100%;min-height:var(--tc-ctl-h);box-sizing:border-box;font-size:var(--tc-font);padding:var(--tc-btn-pad);';
 
@@ -253,7 +253,7 @@ var TcPrefs = (function () {
     };
     active.forEach(function (/** @type {any} */ r) { kids.push(ruleRow(r, true)); });
     if (inactive.length) {
-      kids.push(h('button', { type: 'button', style: BTN + 'margin-top:8px;', 'aria-pressed': st.showInactive ? 'true' : null, onclick: function () { st.showInactive = !st.showInactive; rerender(); } }, (st.showInactive ? 'Inaktive ausblenden' : 'Inaktive anzeigen') + ' (' + inactive.length + ')'));
+      kids.push(h('button', { type: 'button', style: BTN + 'margin-top:1pt;', 'aria-pressed': st.showInactive ? 'true' : null, onclick: function () { st.showInactive = !st.showInactive; rerender(); } }, (st.showInactive ? 'Inaktive ausblenden' : 'Inaktive anzeigen') + ' (' + inactive.length + ')'));
       if (st.showInactive) inactive.forEach(function (/** @type {any} */ r) { kids.push(ruleRow(r, false)); });
     }
     if (st.draft) kids.push(renderForm(ctx, rerender));

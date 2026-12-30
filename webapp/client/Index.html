@@ -62,7 +62,7 @@
   /* notifications are pop-ups app-wide: system banners float as cards under the header, transient toasts stack on top (both above the tab bar) */
   #banners { position: fixed; top: 52px; left: 8px; right: 8px; z-index: 200; display: flex; flex-direction: column; gap: var(--tc-gap); }
   .banner { padding: var(--tc-card-pad); border-radius: var(--tc-radius); background: var(--banner-bg); border: 1.5px solid var(--red); border-left: 6px solid var(--red); box-shadow: 0 4px 16px rgba(0,0,0,.35); font-weight: 600; font-size: var(--tc-font); }
-  .banner button { margin-left: var(--tc-gap); }
+  .banner button { margin-left: 1pt; }
   #tc-toasts { position: fixed; top: 52px; left: 8px; right: 8px; z-index: 210; display: flex; flex-direction: column; gap: var(--tc-gap); pointer-events: none; }
   .tc-toast { pointer-events: auto; padding: var(--tc-card-pad); border-radius: var(--tc-radius); background: var(--card); color: var(--ink); border: 1.5px solid var(--info); border-left: 6px solid var(--info); box-shadow: 0 4px 16px rgba(0,0,0,.35); font-weight: 600; font-size: var(--tc-font); }
   .tc-toast.ok { border-color: var(--ok); border-left-color: var(--ok); }
@@ -73,10 +73,10 @@
   h2 { font-size: var(--tc-font-xl); }
   h3 { font-size: var(--tc-font-lg); }
   p { margin: 0 0 var(--tc-gap); }
-  button { font: inherit; font-size: var(--tc-font); padding: var(--tc-btn-pad); margin: 4px 6px 4px 0; border-radius: var(--tc-radius); border: 1.5px solid var(--ctl-border); background: var(--card); color: var(--ink); min-height: var(--tc-btn-min); cursor: pointer; }
+  button { font: inherit; font-size: var(--tc-font); padding: var(--tc-btn-pad); margin: 1pt; border-radius: var(--tc-radius); border: 1.5px solid var(--ctl-border); background: var(--card); color: var(--ink); min-height: var(--tc-btn-min); cursor: pointer; }
   button:disabled { opacity: .45; cursor: not-allowed; }
   /* one primary button per step: plate yellow, ink border, full width */
-  button.primary { display: block; width: 100%; min-height: var(--tc-btn-primary); margin: var(--tc-gap) 0 4px; font-family: var(--disp); font-size: var(--tc-font-xl); font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  button.primary { display: block; width: 100%; min-height: var(--tc-btn-primary); margin: 1pt 0; font-family: var(--disp); font-size: var(--tc-font-xl); font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
     background: var(--plate); color: var(--plate-ink); border: 2px solid var(--ink); border-radius: var(--tc-radius); }
   button.primary:disabled { background: var(--btn-off-bg); color: var(--btn-off-ink); border-color: var(--btn-off-border); opacity: 1; }
   /* button rows: equal share, wrap instead of clipping on narrow screens / large font settings */
@@ -142,7 +142,7 @@
   .shot-cand input { width: var(--tc-check); height: var(--tc-check); }
   .shot-over { color: var(--amber); font-weight: 700; }
   .shot-same { color: var(--mu); }
-  .shot-ok { min-height: var(--tc-btn-min); font: inherit; margin-top: 4px; }
+  .shot-ok { min-height: var(--tc-btn-min); font: inherit; margin-top: 1pt; }
   .shot-sub { color: var(--mu); font-size: var(--tc-font-sm); margin: var(--tc-gap) 0; }
   .shot-warn { background: var(--amber-bg); border-left: 6px solid var(--amber); border-radius: var(--tc-radius); padding: var(--tc-card-pad); margin: var(--tc-gap) 0; }
   .shot-chip { display: inline-block; font-size: var(--tc-font-sm); font-weight: 700; border: 1.5px solid var(--ink); border-radius: var(--tc-radius); padding: 2px 10px; margin-bottom: var(--tc-gap); }

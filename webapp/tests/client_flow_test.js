@@ -522,6 +522,21 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     w.flow.go('heute'); await tick();
     assert.ok(!w.calls.some((/** @type {any} */ c) => c.fn === 'api_healthSyncDays'), 'no health-sync call from the day page');
   }]);
+  queue.push(['Readiness prefills Gym and Zeit from Ausblick (bootstrap.outlookToday + Training=auto), explicit answers still override', async () => {
+    const apply = TcFlow.logic.applyOutlookDefaults;
+    const autoRow = { Date: TODAY, Training: 'auto', Gym_ID: 'GYM_a', Time_Budget_Min: 45 };
+    const rAuto = apply({ gym: null, bud: null }, autoRow, { lastGym: '', bootGym: '', cap: 60 });
+    assert.deepStrictEqual([rAuto.gym, rAuto.bud, rAuto.noTraining], ['GYM_a', 45, false]);
+    const w = wire({ boot: { params: { 'time.cap.weekday': 75 }, session: { gymId: 'GYM_a' }, outlookToday: autoRow } });
+    w.flow.start();
+    assert.deepStrictEqual(w.flow.missing(), [], 'outlookToday satisfies Gym and Zeit so missing() is empty');
+    assert.strictEqual(w.flow.gate().ok, true, 'gate passes with Ausblick prefill');
+    const saf = w.doc.getElementById('safety-root');
+    const timeBtn = buttons(saf).find((b) => textOf(b) === '45 Min');
+    assert.ok(timeBtn && timeBtn.attrs['aria-pressed'] === 'true', '45 Min chip preselected from Ausblick');
+    const gymSel = findId(saf, 'flow-gym');
+    assert.ok(gymSel && gymSel.children.some((/** @type {any} */ o) => o.value === 'GYM_a' && o.attrs.selected !== undefined), 'Gym select preselected from Ausblick');
+  }]);
   for (const [name, fn] of queue) { try { await fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); } }
   delete /** @type {any} */ (globalThis).Rules; delete /** @type {any} */ (globalThis).document;
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

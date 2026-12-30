@@ -98,11 +98,12 @@ var TcFlow = (function () {
    * @returns {{gym:string|null, bud:number|null, noTraining:boolean, hint:string}}
    */
   function applyOutlookDefaults(ans, dayRow, _fb) {
-    var row = dayRow && String(dayRow.Training || '').toLowerCase() === 'yes' ? dayRow : null;
+    var isNo = !!(dayRow && String(dayRow.Training || '').toLowerCase() === 'no');
+    var row = dayRow && !isNo ? dayRow : null;
     var gym = ans.gym || (row && row.Gym_ID ? String(row.Gym_ID) : '') || '';
     var rowMin = row && row.Time_Budget_Min !== '' && row.Time_Budget_Min != null ? Number(row.Time_Budget_Min) : 0;
     var bud = ans.bud || (rowMin >= 10 && rowMin <= 240 ? rowMin : null);
-    var noTraining = !!(dayRow && String(dayRow.Training).toLowerCase() === 'no');
+    var noTraining = isNo;
     var hint = noTraining ? 'Ausblick: heute kein Training — im Ausblick-Tab anpassen.' : (row && (row.Gym_ID || rowMin) ? 'Ausblick übernommen: ' + [row.Gym_ID ? gymLabel(String(row.Gym_ID)) : '', rowMin ? rowMin + ' Min' : ''].filter(Boolean).join(' · ') : '');
     return { gym: gym || null, bud: bud, noTraining: noTraining, hint: hint };
   }
@@ -171,22 +172,38 @@ var TcFlow = (function () {
     var boot = function () { return ctx.bootstrap ? ctx.bootstrap() : null; };
     /** @type {any} E-10: today's OutlookDays row (null until loaded / when disabled) */
     var outlookDay = null, outlookLoaded = false;
-    /** Loads today's outlook row once; prefill applies it as DEFAULT (explicit answers win). */
-    function loadOutlook() {
-      if (outlookLoaded || typeof ctx.call !== 'function') return;
+    /** Loads today's outlook row (or reloads when force=true); prefill applies it as DEFAULT (explicit answers win). @param {boolean=} force */
+    function loadOutlook(force) {
+      if ((!force && outlookLoaded) || typeof ctx.call !== 'function') return;
       outlookLoaded = true;
       try {
         ctx.call('api_getOutlook', today(), today()).then(function (/** @type {any} */ env) {
-          if (env && env.ok && env.data && Array.isArray(env.data.days) && env.data.days.length) outlookDay = env.data.days[0];
-          else if (env && env.ok) outlookDay = null;
+          var next = (env && env.ok && env.data && Array.isArray(env.data.days) && env.data.days.length) ? env.data.days[0] : (env && env.ok ? null : outlookDay);
+          var changed = JSON.stringify(next || null) !== JSON.stringify(outlookDay || null);
+          outlookDay = next;
           if (outlookDay) preload();
+          if (changed) refreshSafety();
         }).catch(function () { /* offline: no prefill */ });
       } catch { /* no call: no prefill */ }
     }
     function save() { try { ctx.lsSet(LS_ANS, JSON.stringify(ans)); } catch { /* storage blocked: answers live in memory only */ } }
     function answers() { if (ans.date !== today()) ans = { date: today(), gym: null, bud: null }; return ans; }
+    /** Best available OutlookDays row for today: live TcOutlook memory (incl. unsaved Ausblick edits), else api_getOutlook, else bootstrap.outlookToday. */
+    function outlookNow() {
+      var O = g.TcOutlook;
+      var live = O && typeof O.todayRow === 'function' ? O.todayRow(today()) : null;
+      if (live) return live;
+      if (outlookDay) return outlookDay;
+      var b = boot();
+      return (b && b.outlookToday) || null;
+    }
+    /** Explicit user answers merged with today's Ausblick defaults (explicit answers always win). */
+    function effectiveAnswers() {
+      var a = answers(); var b = boot();
+      return applyOutlookDefaults({ gym: a.gym, bud: a.bud }, outlookNow(), { lastGym: lastGym(), bootGym: b && b.session && b.session.gymId ? String(b.session.gymId) : '', cap: dayCap(b, today()) });
+    }
     /** @returns {string[]} */
-    function missing() { return missingOf(answers()); }
+    function missing() { return missingOf(effectiveAnswers()); }
     /** @returns {any} the form catalogue loaded so far (TcPicker), or null: gym chips fall back to the derivation from the bootstrap */
     function formCatalog() { var P = g.TcPicker; return P && P.get ? P.get() : null; }
     function lastGym() { try { return String(ctx.lsGet(runnerMod().GYM_KEY) || ''); } catch { return ''; } }
@@ -199,8 +216,7 @@ var TcFlow = (function () {
     /** Ask the runner to plan only when explicit gym and budget are available. */
     function preload() {
       var r = ctx.runner && ctx.runner(); if (!r || !r.setPlanInput || (r.isActive && r.isActive())) return;
-      var a = answers(); var b = boot();
-      var pre = applyOutlookDefaults({ gym: a.gym, bud: a.bud }, outlookDay, { lastGym: lastGym(), bootGym: b && b.session && b.session.gymId ? String(b.session.gymId) : '', cap: dayCap(b, today()) });
+      var pre = effectiveAnswers();
       var gym = pre.gym || '';
       if (!gymRe().test(String(gym)) || !pre.bud) return;
       r.setPlanInput({ gymId: String(gym), timeBudgetMin: Number(pre.bud) });
@@ -227,7 +243,7 @@ var TcFlow = (function () {
     /** @returns {any[]} nodes for TcSafety's select view: gym and time chips (fresh nodes on every call) */
     function extraSelect() {
       if (!doc) return [];
-      var b = boot(); var a = answers();
+      var b = boot(); var a = effectiveAnswers();
       var opts = gymOptions(b, lastGym(), formCatalog());
       if (a.gym && !opts.some(function (o) { return o.id === a.gym; })) opts.push({ id: a.gym, label: gymLabel(a.gym), recent: false });
       var gymSel = h('select', { class: 'fld', id: 'flow-gym', 'aria-label': 'Gym', onchange: function (/** @type {any} */ ev) {
@@ -247,7 +263,10 @@ var TcFlow = (function () {
         }
         nodes.push(h('div', null, [otherInp, otherMsg, h('button', { type: 'button', onclick: commitOther }, 'Gym übernehmen')]));
       }
-      nodes.push(chipGroup('Zeit', budgetOptions(b, today()).map(function (m) { return { id: String(m), text: m + ' Min' }; }), a.bud ? String(a.bud) : null, function (id) { setBud(Number(id)); }));
+      var bOpts = budgetOptions(b, today());
+      if (a.bud && bOpts.indexOf(Number(a.bud)) < 0) bOpts = bOpts.concat([Number(a.bud)]).sort(function (x, y) { return x - y; });
+      nodes.push(chipGroup('Zeit', bOpts.map(function (m) { return { id: String(m), text: m + ' Min' }; }), a.bud ? String(a.bud) : null, function (id) { setBud(Number(id)); }));
+      if (a.hint) nodes.push(h('p', { class: 'hint' }, a.hint));
       return nodes;
     }
     /** The free gym id is committed by a button (or Enter), not on blur: a blur/change refresh would replace the chip under the finger and eat the tap. */
@@ -267,7 +286,7 @@ var TcFlow = (function () {
     function onDone(current) {
       if (missing().length) { refreshSafety(); return; }
       stage = 'plan';
-      var r = ctx.runner && ctx.runner(), a = answers();
+      var r = ctx.runner && ctx.runner(), a = effectiveAnswers();
       if (r && r.setPlanInput) r.setPlanInput({ gymId: String(a.gym || ''), timeBudgetMin: Number(a.bud), readiness: current && current.code ? String(current.code) : '' }, { force: true });
       if (r && r.rerender) r.rerender();
       apply();
@@ -314,7 +333,14 @@ var TcFlow = (function () {
       renderNl();
     }
     /** @param {string} t */
-    function go(t) { if (!TABS.some(function (x) { return x[0] === t; })) return; tab = t; apply(); try { var w = g.window || g; if (w.scrollTo) w.scrollTo(0, 0); } catch { /* no window */ } }
+    function go(t) {
+      if (!TABS.some(function (x) { return x[0] === t; })) return;
+      var prev = tab;
+      tab = t;
+      if (tab === 'heute' && prev !== 'heute') { loadOutlook(true); preload(); refreshSafety(); }
+      apply();
+      try { var w = g.window || g; if (w.scrollTo) w.scrollTo(0, 0); } catch { /* no window */ }
+    }
     function backToBefore() { if (!running) { stage = 'before'; var s = ctx.safety && ctx.safety(); if (s && s.reopen) s.reopen(); apply(); } } // redraw from the stored result, not the stale nodes of the last view
 
     /** Runner reports each render: a started session switches Heute to the runner, a closed one back to step 1. */
@@ -342,7 +368,7 @@ var TcFlow = (function () {
       '.flownl-sheet .row{display:flex;align-items:center;gap:var(--tc-gap)}.flownl-sheet .sp{flex:1}.flownl-sheet h2{margin:0}' +
       '.flownl-sheet textarea{width:100%;min-height:72px;max-height:28vh;font:inherit;padding:var(--tc-btn-pad);border:1.5px solid var(--ctl-border);border-radius:var(--tc-radius);background:var(--field-bg);color:var(--ink);margin:var(--tc-gap) 0;flex:0 1 auto;resize:vertical}' +
       '.flownl-sheet .nlstatus{margin:2px 0 0;min-height:1.2em}.flownl-sheet .nlstatus.err{color:var(--red);font-weight:600}' +
-      '.flownl-sheet .acts{display:flex;gap:var(--tc-gap);margin-top:var(--tc-gap);position:sticky;bottom:0;background:var(--card);padding:var(--tc-gap) 0 6px}.flownl-sheet .acts button{flex:1;min-height:var(--tc-btn-min)}' +
+      '.flownl-sheet .acts{display:flex;gap:var(--tc-gap);margin-top:var(--tc-gap);position:sticky;bottom:0;background:var(--card);padding:var(--tc-gap) 0 6px}.flownl-sheet .acts button{flex:1;min-height:var(--tc-btn-min);margin:0}' +
       '.flownl-sheet .ok{background:var(--plate);color:var(--plate-ink);border:2px solid var(--ink);font-weight:700}' +
       '.flownl-sheet .badge{font-size:var(--tc-font-xs);font-weight:700;border-radius:var(--tc-radius);padding:2px 8px;background:var(--amber-bg);color:var(--amber);border:1px solid var(--amber)}' +
       '.flownl-sheet .nlrow{margin:var(--tc-gap) 0 4px}.flownl-sheet ol.plist{margin:var(--tc-gap) 0;padding-left:22px}' +
@@ -362,7 +388,7 @@ var TcFlow = (function () {
     function nlOpBase() { return nlSessionId() || ('flow' + today().replace(/-/g, '')); }
     /** @returns {{gymId:string, date:string, sessionId?:string, exerciseId?:string}} context of api_nlInput: sessionId when a session of today is open, exerciseId when the plan makes one obvious */
     function nlContextNow() {
-      var b = boot(); var a = answers();
+      var b = boot(); var a = effectiveAnswers();
       var gym = a.gym || (b && b.session && b.session.gymId ? String(b.session.gymId) : '') || lastGym();
       var exs = b && b.session && b.session.exercises;
       var ex = exs && exs[0] && exs[0].exerciseId ? String(exs[0].exerciseId) : '';

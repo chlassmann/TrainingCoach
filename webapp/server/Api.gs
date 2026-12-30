@@ -714,12 +714,55 @@ function Api_buildBootstrap_(sessionDate) {
   var trainingDays = null;
   if (cycle.Training_Days) { try { trainingDays = JSON.parse(cycle.Training_Days); } catch (e) { trainingDays = String(cycle.Training_Days); } }
 
+  // bodyToday: latest BodyMetrics row for sessionDate carrying Sleep (minutes) for Readiness prefill
+  var bodyToday = null;
+  try {
+    var bm = opt('BodyMetrics', 100);
+    if (bm.header.length) {
+      Rules.tableObjects(bm).forEach(function (r) {
+        var d = '';
+        try { d = Rules.isoDateCell(r.Date, fmt); } catch (e) { d = ''; }
+        if (d === sessionDate && r.Sleep !== '' && r.Sleep != null && isFinite(Number(r.Sleep)) && Number(r.Sleep) > 0) {
+          bodyToday = {
+            date: sessionDate,
+            sleepMin: Number(r.Sleep),
+            sleepQuality: r.SleepQuality !== '' && r.SleepQuality != null && isFinite(Number(r.SleepQuality)) ? Number(r.SleepQuality) : null
+          };
+        }
+      });
+    }
+  } catch (e) { Api_log_('WARN', 'bootstrap', 'bodyToday failed: ' + e, {}); }
+
+  // outlookToday: latest OutlookDays row for sessionDate for Readiness Gym/Zeit prefill
+  var outlookToday = null;
+  try {
+    var ol = opt('OutlookDays', 100);
+    if (ol.header.length) {
+      Rules.tableObjects(ol).forEach(function (r) {
+        var d = '';
+        try { d = Rules.isoDateCell(r.Date, fmt); } catch (e) { d = ''; }
+        if (d === sessionDate) {
+          outlookToday = {
+            Date: sessionDate,
+            Training: String(r.Training || 'auto'),
+            Gym_ID: String(r.Gym_ID == null ? '' : r.Gym_ID),
+            Time_Budget_Min: r.Time_Budget_Min === '' || r.Time_Budget_Min == null ? '' : Number(r.Time_Budget_Min),
+            Session_Type_Override: String(r.Session_Type_Override == null ? '' : r.Session_Type_Override),
+            Note: String(r.Note == null ? '' : r.Note)
+          };
+        }
+      });
+    }
+  } catch (e) { Api_log_('WARN', 'bootstrap', 'outlookToday failed: ' + e, {}); }
+
   return {
     session: ApiPlan_baseSession_(sessionDate), // MIG-35: base plan of today (PlanCore, accepted = []); null + Cloud Logging reason if no template matches; never throws
     last: last,
     preferences: null,      // MIG-31/32
     weekVolume: weekVolume,
     readinessState: readinessState,
+    bodyToday: bodyToday,
+    outlookToday: outlookToday,
     gateState: gateState,
     trainingDays: trainingDays,
     exerciseAlias: aliasMap,

@@ -518,8 +518,8 @@ var TcScreens = (function () {
     return el;
   }
   /* E-8 Darstellung (D136): shared inline styles read the theme/size CSS vars — hardcoded colors here would override them */
-  var BTN = 'min-height:var(--tc-btn-min);min-width:var(--tc-btn-min);font-size:var(--tc-font);padding:var(--tc-btn-pad);border-radius:var(--tc-radius);border:1px solid var(--ln);background:var(--card);color:var(--ink);';
-  var BTN_ON = 'min-height:var(--tc-btn-min);min-width:var(--tc-btn-min);font-size:var(--tc-font);padding:var(--tc-btn-pad);border-radius:var(--tc-radius);border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:700;';
+  var BTN = 'min-height:var(--tc-btn-min);min-width:var(--tc-btn-min);font-size:var(--tc-font);padding:var(--tc-btn-pad);margin:1pt;border-radius:var(--tc-radius);border:1px solid var(--ln);background:var(--card);color:var(--ink);';
+  var BTN_ON = 'min-height:var(--tc-btn-min);min-width:var(--tc-btn-min);font-size:var(--tc-font);padding:var(--tc-btn-pad);margin:1pt;border-radius:var(--tc-radius);border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:700;';
   var CARD = 'background:var(--card);border:1px solid var(--ln);border-radius:var(--tc-radius);padding:var(--tc-card-pad);margin:0 0 var(--tc-gap);';
   var MUTED = 'color:var(--mu);font-size:var(--tc-font-sm);';
 
@@ -783,7 +783,16 @@ var TcScreens = (function () {
           note('Gespeichert' + (ctx.queue && ctx.queue.pending() > 0 ? ' (noch in der Warteschlange)' : '') + '.'),
           h('button', { type: 'button', style: r.flag ? BTN : BTN_ON, disabled: !!r.flag, onclick: startSession }, 'Training starten')]);
       }
-      var cur = r || { sleep: null, energy: null, flag: false };
+      var preSleep = null;
+      try {
+        var bmToday = ctx.bootstrap && ctx.bootstrap() ? /** @type {any} */ (ctx.bootstrap()).bodyToday : null;
+        var sMin = bmToday && bmToday.sleepMin != null ? Number(bmToday.sleepMin) : NaN;
+        if (isFinite(sMin) && sMin > 0) {
+          var mins = sMin <= 24 ? sMin * 60 : sMin;
+          preSleep = mins >= 420 ? 'A' : mins >= 360 ? 'B' : 'C';
+        }
+      } catch { /* ignore */ }
+      var cur = r ? Object.assign({ sleep: preSleep, energy: null, flag: false }, r, { sleep: r.sleep || preSleep }) : { sleep: preSleep, energy: null, flag: false };
       /** @param {string} label @param {Array<[any,string]>} opts @param {string} field @param {any} v */
       var chips = function (label, opts, field, v) {
         return h('div', { style: 'margin:0 0 8px;' }, [h('div', { style: MUTED }, label), h('div', { role: 'radiogroup', 'aria-label': label, style: 'display:flex;gap:8px;flex-wrap:wrap;' },
@@ -935,7 +944,7 @@ var TcScreens = (function () {
         if (env && env.ok && env.data) { wp.data = env.data; wp.state = 'done'; }
         else { wp.err = (env && env.err && env.err.msg) || 'Wochenplan konnte nicht geladen werden.'; wp.state = 'err'; }
       }, function () { if (seq !== wp.seq) return; wp.err = 'Keine Verbindung. Der Wochenplan lässt sich nur mit Verbindung laden.'; wp.state = 'err'; })
-        .then(function () { if (st.tab === 'woche') render(); });
+        .then(function () { if (st.tab === 'woche' || st.tab === 'ausblick') render(); });
     }
     function openWeekPlan() { st.wpOpen = true; if (!st.wp || st.wp.state !== 'done') loadWeekPlan(); render(); }
     /** The popup overlay (fixed, above the tab bar z-50). @returns {any} */
@@ -1202,7 +1211,7 @@ var TcScreens = (function () {
           f.exs.push(pickedRetroRow(catalog(), ctx.bootstrap(), f.type, retroGym(f), sel)); f.dirty = true; f.picking = false; render();
         } });
         kids.push(box2);
-      } else kids.push(h('button', { type: 'button', style: BTN + 'margin:6px 0;', onclick: function () { f.picking = true; render(); } }, 'Übung +'));
+      } else kids.push(h('button', { type: 'button', style: BTN + 'margin:1pt 0;', onclick: function () { f.picking = true; render(); } }, 'Übung +'));
       if (f.err) kids.push(note(f.err, 'var(--bad)'));
       kids.push(h('div', { class: 'btnrow', style: 'margin-top:8px;' }, [
         h('button', { type: 'button', style: BTN_ON, onclick: retroSave }, 'Nachtrag speichern'),
@@ -1218,7 +1227,7 @@ var TcScreens = (function () {
         h('strong', null, deDate(ws) + ' – ' + deDate(addDays(ws, 6))),
         h('button', { type: 'button', style: BTN, disabled: !canFwd, 'aria-label': 'Nächste Woche', onclick: function () { histShift(1); } }, '›')]));
       if (hs.add) kids.push(renderRetro());
-      else kids.push(h('button', { type: 'button', style: BTN + 'width:100%;margin:0 0 8px;', onclick: function () { hs.add = blankRetro(); hs.msg = ''; render(); } }, 'Einheit nachtragen'));
+      else kids.push(h('button', { type: 'button', style: BTN + 'width:100%;margin:0 0 1pt;', onclick: function () { hs.add = blankRetro(); hs.msg = ''; render(); } }, 'Einheit nachtragen'));
       if (hs.err) kids.push(note(hs.err, 'var(--bad)'));
       if (hs.msg) kids.push(note(hs.msg));
       if (!hs.data) { if (!hs.err) kids.push(note('Lade …')); return kids; }
@@ -1278,7 +1287,7 @@ var TcScreens = (function () {
         sessions.forEach(function (/** @type {any} */ se) {
           var open = hs.open === se.sessionId;
           var title = deDate(se.date) + ' · ' + (se.type || 'Einheit') + (se.gymId ? ' · ' + gymName(se.gymId) : '') + (se.editable ? '' : ' · Altdaten');
-          kids.push(h('button', { type: 'button', 'aria-expanded': open ? 'true' : 'false', style: BTN + 'width:100%;text-align:left;margin:0 0 6px;', onclick: function () { hs.open = open ? '' : se.sessionId; hs.editing = null; render(); } }, title));
+          kids.push(h('button', { type: 'button', 'aria-expanded': open ? 'true' : 'false', style: BTN + 'width:100%;text-align:left;margin:0 0 1pt;', onclick: function () { hs.open = open ? '' : se.sessionId; hs.editing = null; render(); } }, title));
           if (!open) return;
           if (!se.editable) kids.push(note('Altdaten (Import) sind schreibgeschützt: sie liegen als Übungszeile ohne Einzelsätze vor.'));
           se.exercises.forEach(function (/** @type {any} */ ex) {
@@ -2061,7 +2070,7 @@ var TcScreens = (function () {
             // whole catalogue is listed (all manufacturers, chip "Alle"); mark devices already linked at THIS gym
             var linkedHere = ((G.ctx && G.ctx.links) || []).some(function (/** @type {any} */ l) { return l.equipmentId === d.equipmentId && l.gymId === G.gymId && l.present === 'yes'; });
             var sel = !!G.sel[d.equipmentId];
-            return h('button', { type: 'button', class: 'tc-dev', 'data-eq': d.equipmentId, 'aria-pressed': sel ? 'true' : null, style: BTN + 'display:block;width:100%;text-align:left;margin:0 0 6px;' + (sel ? 'border-color:var(--ink);font-weight:700;' : ''),
+            return h('button', { type: 'button', class: 'tc-dev', 'data-eq': d.equipmentId, 'aria-pressed': sel ? 'true' : null, style: BTN + 'display:block;width:100%;text-align:left;margin:0 0 1pt;' + (sel ? 'border-color:var(--ink);font-weight:700;' : ''),
               onclick: function () { toggleDevice(d.equipmentId); } }, [
               h('div', { style: 'font-weight:700;' }, (sel ? '✓ ' : '') + P.deviceLabel(d) + (d.model ? ' — ' + String(d.model) : '') + (linkedHere ? ' · ✓ verknüpft' : '')),
               h('div', { style: MUTED }, [String(d.movement || ''), P.deviceMusclesText(d)].filter(Boolean).join(' · '))
@@ -2103,8 +2112,9 @@ var TcScreens = (function () {
 
     function renderAusblick() {
       var box = h('div', null, []);
-      try { outlookRef().renderInto(ctx, box, render); } catch (e) { box.appendChild(h('div', { style: 'color:var(--bad);' }, 'Ausblick nicht verfügbar: ' + String(e))); }
-      return [box];
+      var oCtx = Object.assign({}, ctx, { openWeekPlan: openWeekPlan });
+      try { outlookRef().renderInto(oCtx, box, render); } catch (e) { box.appendChild(h('div', { style: 'color:var(--bad);' }, 'Ausblick nicht verfügbar: ' + String(e))); }
+      return st.wpOpen ? [box, weekPlanOverlay()] : [box];
     }
 
     // ---- shell ----

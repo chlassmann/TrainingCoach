@@ -100,6 +100,15 @@ var TcSafety = (function () {
   /** @param {string} sleep @param {number|string} energy @param {boolean} flag @returns {string} readiness code like B2 or B2! */
   function buildCode(sleep, energy, flag) { return String(sleep) + String(energy) + (flag ? '!' : ''); }
 
+  /** Converts BodyMetrics Sleep (minutes, or hours if <= 24) to Readiness grade A (>=7h), B (6-7h), C (<6h). @param {any} v @returns {string} */
+  function sleepGradeFromMinutes(v) {
+    if (v === '' || v == null) return '';
+    var n = Number(v);
+    if (!isFinite(n) || n <= 0) return '';
+    var mins = n <= 24 ? n * 60 : n;
+    return mins >= 420 ? 'A' : mins >= 360 ? 'B' : 'C';
+  }
+
   /**
    * Pure decision. Calls Rules.safetyGate and Rules.applyReadiness only.
    * @param {{sleep:string, energy:number|string, flag?:boolean, text?:string, answers?:any, override?:string, painMode?:any, keywords?:any}} input
@@ -234,16 +243,25 @@ var TcSafety = (function () {
     var root = ctx.root;
     root.textContent = '';
     /** @type {any} */ var sel = { sleep: '', energy: 0, flag: false };
-    // D166: prefill today's sleep/energy from the bootstrap readiness (health sync wrote it server-side; user report 28.11.2026:
-    // "trotz vorherigem Sync nicht vorbelegt"). Only when no local result of today exists (that path fills sel from its code below)
-    // and the row has no session yet; the flag stays untouched (a red flag is never preselected).
-    try {
-      var rs = ctx.bootstrap && ctx.bootstrap() ? ctx.bootstrap().readinessState : null;
-      if (rs && rs.code && /^[A-C][1-3]/.test(String(rs.code)) && !String(rs.sessionId || '') && !(current && current.date === ctx.isoToday())) {
-        sel.sleep = String(rs.code).charAt(0);
-        sel.energy = Number(String(rs.code).charAt(1));
-      }
-    } catch { /* bootstrap not wired (tests): plain empty chips */ }
+    var touchedSleep = false, touchedEnergy = false;
+    // D166 + Körperdaten sleep prefill: prefill today's sleep/energy from bootstrap readinessState and/or BodyMetrics.Sleep
+    // (runs both at init and when async bootstrap arrives via refreshFn, without overwriting manual user taps).
+    function applyBootstrapPrefill() {
+      try {
+        if (current && current.date === ctx.isoToday()) return;
+        var b = ctx.bootstrap ? ctx.bootstrap() : null;
+        var rs = b ? b.readinessState : null;
+        if (rs && rs.code && /^[A-C][1-3]/.test(String(rs.code)) && !String(rs.sessionId || '')) {
+          if (!touchedSleep && !sel.sleep) sel.sleep = String(rs.code).charAt(0);
+          if (!touchedEnergy && !sel.energy) sel.energy = Number(String(rs.code).charAt(1));
+        }
+        if (!touchedSleep && !sel.sleep && b && b.bodyToday && b.bodyToday.sleepMin != null) {
+          var sg = sleepGradeFromMinutes(b.bodyToday.sleepMin);
+          if (sg) sel.sleep = sg;
+        }
+      } catch { /* bootstrap not wired (tests): plain empty chips */ }
+    }
+    applyBootstrapPrefill();
     /** @type {Record<string, any>} */
     var redA = {};
     /** @type {Record<string, any>} */
@@ -338,9 +356,9 @@ var TcSafety = (function () {
       var nodes = [
         h('h3', { text: TEXTS.ui.title }),
         h('p', { text: TEXTS.ui.sleep }),
-        chips(TEXTS.ui.sleepOpts, function () { return sel.sleep; }, function (v) { sel.sleep = v; }, stepSelect),
+        chips(TEXTS.ui.sleepOpts, function () { return sel.sleep; }, function (v) { touchedSleep = true; sel.sleep = v; }, stepSelect),
         h('p', { text: TEXTS.ui.energy }),
-        chips(/** @type {any} */ (TEXTS.ui.energyOpts), function () { return sel.energy; }, function (v) { sel.energy = Number(v); }, stepSelect),
+        chips(/** @type {any} */ (TEXTS.ui.energyOpts), function () { return sel.energy; }, function (v) { touchedEnergy = true; sel.energy = Number(v); }, stepSelect),
         h('div', { class: 'chips' }, [h('button', { type: 'button', text: TEXTS.ui.flag, 'aria-pressed': String(sel.flag), onclick: function () { sel.flag = !sel.flag; stepSelect(); } })])
       ];
       extras().forEach(function (/** @type {any} */ n) { nodes.push(n); });
@@ -390,7 +408,7 @@ var TcSafety = (function () {
       show(nodes, 'questions');
     }
 
-    refreshFn = function () { if (viewName === 'select') stepSelect(); else if ((viewName === 'saved' || viewName === 'result') && current) savedScreen(); }; // 'result' is the one-time notice; coming back to it redraws the stored result instead of unhiding stale nodes
+    refreshFn = function () { applyBootstrapPrefill(); if (viewName === 'select') stepSelect(); else if ((viewName === 'saved' || viewName === 'result') && current) savedScreen(); }; // 'result' is the one-time notice; coming back to it redraws the stored result instead of unhiding stale nodes
     /** Flow "Vor dem Training ändern": a plain-ok result reopens the readiness chips at once (preselected from the stored code); a block/pain result keeps its saved screen. */
     reopenFn = function () {
       var c = current, m = c && !c.blocked && !c.painMode ? /^([ABC])([123])/.exec(String(c.code || '')) : null;
@@ -419,6 +437,6 @@ var TcSafety = (function () {
   function _setRules(r) { rulesOverride = r; }
 
   return { init: init, refresh: refresh, reopen: reopen, getView: getView, onNoWarning: onNoWarning, onEvent: onEvent, checkText: checkText, getState: getState, getEvents: getEvents,
-    evaluate: evaluate, buildOpPayload: buildOpPayload, buildCode: buildCode, textGate: textGate, TEXTS: TEXTS, RED_KEYS: RED_KEYS, MSK_KEYS: MSK_KEYS, _setRules: _setRules };
+    evaluate: evaluate, buildOpPayload: buildOpPayload, buildCode: buildCode, sleepGradeFromMinutes: sleepGradeFromMinutes, textGate: textGate, TEXTS: TEXTS, RED_KEYS: RED_KEYS, MSK_KEYS: MSK_KEYS, _setRules: _setRules };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcSafety;
