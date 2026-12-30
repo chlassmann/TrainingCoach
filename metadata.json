@@ -1,0 +1,5 @@
+{
+  "name": "Trainingscoach",
+  "description": "Hypertrophie- und Krafttrainings-Webapp mit Tagesplanung, Trainings-Runner, Wochenvolumen, Körper-Tracking und Ausblick.",
+  "requestFramePermissions": []
+}

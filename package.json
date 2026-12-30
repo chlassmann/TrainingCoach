@@ -1,0 +1,19 @@
+{
+  "name": "trainingscoach-webapp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Trainingscoach web app running locally via Express with an in-memory Google Apps Script runtime",
+  "scripts": {
+    "dev": "npm run build:client && node server.mjs",
+    "start": "node server.mjs",
+    "build:client": "esbuild workspace_client.mjs --bundle --format=esm --outfile=public/workspace_client.js --target=es2020",
+    "build": "node webapp/build.mjs && npm run build:client",
+    "lint": "node --check server.mjs && node --check gas_runtime.mjs && node --check sheets_sync.mjs"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "express": "^5.3.0",
+    "firebase": "^13.5.1"
+  }
+}

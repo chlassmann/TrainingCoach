@@ -100,10 +100,10 @@ var TcPrefs = (function () {
     });
     return el;
   }
-  var BTN = 'min-height:var(--tc-btn-min);min-width:44px;font-size:var(--tc-font);padding:6px 10px;border-radius:var(--tc-radius);border:1px solid var(--ln);background:var(--card);color:var(--ink);';
-  var BTN_ON = 'min-height:var(--tc-btn-min);min-width:44px;font-size:var(--tc-font);padding:6px 10px;border-radius:var(--tc-radius);border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:700;';
-  var MUTED = 'color:var(--mu);font-size:14px;';
-  var FLD = 'width:100%;min-height:44px;box-sizing:border-box;font-size:var(--tc-font);';
+  var BTN = 'min-height:var(--tc-btn-min);min-width:var(--tc-btn-min);font-size:var(--tc-font);padding:var(--tc-btn-pad);border-radius:var(--tc-radius);border:1px solid var(--ln);background:var(--card);color:var(--ink);';
+  var BTN_ON = 'min-height:var(--tc-btn-min);min-width:var(--tc-btn-min);font-size:var(--tc-font);padding:var(--tc-btn-pad);border-radius:var(--tc-radius);border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:700;';
+  var MUTED = 'color:var(--mu);font-size:var(--tc-font-sm);';
+  var FLD = 'width:100%;min-height:var(--tc-ctl-h);box-sizing:border-box;font-size:var(--tc-font);padding:var(--tc-btn-pad);';
 
   /** @type {St} */
   var st = { rules: null, loading: false, err: '', msg: '', draft: null, showInactive: false, dismissed: {}, pending: {}, tried: false };
@@ -210,15 +210,15 @@ var TcPrefs = (function () {
       kids.push(h('div', { style: 'margin-top:10px;' }, field('Maschinenform (JSON, optional – leer lassen, wenn der Regeltext reicht)', h('textarea', { id: 'pref-json', rows: '2', style: FLD + 'font-family:monospace;', 'aria-label': 'Maschinenform JSON', value: d.Rule_Json, oninput: function (/** @type {any} */ ev) { d.Rule_Json = String(ev.target.value); } }))));
     }
     if (editing) {
-      kids.push(h('label', { style: 'display:flex;align-items:center;gap:10px;min-height:48px;' }, [
-        h('input', { type: 'checkbox', checked: d.Active ? true : null, 'data-field': 'active', style: 'width:28px;height:28px;', onchange: function (/** @type {any} */ ev) { d.Active = !!ev.target.checked; } }), 'Regel aktiv']));
+      kids.push(h('label', { style: 'display:flex;align-items:center;gap:var(--tc-gap);min-height:var(--tc-btn-min);' }, [
+        h('input', { type: 'checkbox', checked: d.Active ? true : null, 'data-field': 'active', style: 'width:var(--tc-check);height:var(--tc-check);', onchange: function (/** @type {any} */ ev) { d.Active = !!ev.target.checked; } }), 'Regel aktiv']));
     }
     if (st.err) kids.push(h('div', { style: 'color:var(--bad);margin:6px 0;', role: 'alert' }, st.err));
-    kids.push(h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;' }, [
+    kids.push(h('div', { style: 'display:flex;gap:var(--tc-gap);flex-wrap:wrap;margin-top:var(--tc-gap);' }, [
       h('button', { type: 'button', id: 'btn-pref-save', style: BTN_ON, onclick: function () { save(ctx, d, rr, editing ? 'Änderung gespeichert — wird übertragen.' : 'Regel gespeichert — wird übertragen.'); } }, 'Regel speichern'),
       h('button', { type: 'button', style: BTN, onclick: function () { st.draft = null; st.err = ''; rr(); } }, 'Abbrechen')
     ]));
-    return h('div', { id: 'pref-form', style: 'border:1px solid var(--ln);border-radius:var(--tc-radius);padding:10px;margin:8px 0;' }, kids);
+    return h('div', { id: 'pref-form', style: 'border:1px solid var(--ln);border-radius:var(--tc-radius);padding:var(--tc-card-pad);margin:var(--tc-gap) 0;' }, kids);
   }
 
   /** Draw the whole "Regeln" body into `box`. @param {any} ctx @param {any} box @param {() => void} rerender */

@@ -106,10 +106,10 @@ var TcOutlook = (function () {
     return el;
   }
 
-  var BTN = 'min-height:44px;padding:8px 12px;border:1px solid var(--ln);border-radius:var(--tc-radius);background:var(--card);color:var(--ink);font-size:15px;';
-  var BTN_ON = 'min-height:44px;padding:8px 12px;border:1px solid var(--ink);border-radius:var(--tc-radius);background:var(--ink);color:var(--bg);font-size:15px;';
-  var SEG = 'min-height:36px;padding:4px 9px;border:1px solid var(--ln);border-radius:var(--tc-radius);background:var(--card);color:var(--ink);font-size:13px;';
-  var SEG_ON = 'min-height:36px;padding:4px 9px;border:1px solid var(--ink);border-radius:var(--tc-radius);background:var(--ink);color:var(--bg);font-size:13px;font-weight:700;';
+  var BTN = 'min-height:var(--tc-btn-min);padding:var(--tc-btn-pad);border:1px solid var(--ln);border-radius:var(--tc-radius);background:var(--card);color:var(--ink);font-size:var(--tc-font-md);';
+  var BTN_ON = 'min-height:var(--tc-btn-min);padding:var(--tc-btn-pad);border:1px solid var(--ink);border-radius:var(--tc-radius);background:var(--ink);color:var(--bg);font-size:var(--tc-font-md);';
+  var SEG = 'min-height:var(--tc-btn-sm);padding:var(--tc-btn-pad);border:1px solid var(--ln);border-radius:var(--tc-radius);background:var(--card);color:var(--ink);font-size:var(--tc-font-sm);';
+  var SEG_ON = 'min-height:var(--tc-btn-sm);padding:var(--tc-btn-pad);border:1px solid var(--ink);border-radius:var(--tc-radius);background:var(--ink);color:var(--bg);font-size:var(--tc-font-sm);font-weight:700;';
 
   // ---- module state (survives re-render: draft pitfall) ----
   /** @type {St} */ var st = { days: [], baseRev: 0, today: '', enabled: true, loading: false, err: '', msg: '', sheet: null, gyms: null, saving: false, offerReplan: false, replanOpId: '', pend: {}, bulk: false, sel: {}, patterns: [] };
@@ -235,7 +235,7 @@ var TcOutlook = (function () {
     if (st.msg) kids.push(h('div', { style: 'color:var(--ok);margin:6px 0;' }, st.msg));
     if (!st.enabled) kids.push(h('div', { style: 'color:var(--bad);margin:6px 0;' }, 'Ausblick ist in den Einstellungen deaktiviert.'));
     patternHints(st.patterns, st.today).forEach(function (p) {
-      kids.push(h('div', { style: 'margin:6px 0;padding:6px 8px;border:1px solid var(--bd);border-radius:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;' }, [h('span', null, p.text), h('button', { type: 'button', style: BTN, onclick: function () { stage(p.nextIso, { Training: 'no' }); rerender(); } }, 'Nächsten ' + p.name + ' auf Nein setzen')]));
+      kids.push(h('div', { style: 'margin:6px 0;padding:var(--tc-btn-pad);border:1px solid var(--bd);border-radius:var(--tc-radius);display:flex;gap:var(--tc-gap);align-items:center;flex-wrap:wrap;' }, [h('span', null, p.text), h('button', { type: 'button', style: BTN, onclick: function () { stage(p.nextIso, { Training: 'no' }); rerender(); } }, 'Nächsten ' + p.name + ' auf Nein setzen')]));
     });
     if (st.bulk) kids.push(bulkBarEl(rerender));
     if (st.loading && !st.days.length) kids.push(h('div', null, 'Laden …'));
@@ -260,8 +260,8 @@ var TcOutlook = (function () {
         st.sel = {}; rerender();
       } }, v === 'yes' ? 'Ja' : v === 'no' ? 'Nein' : 'Auto');
     });
-    return h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;padding:8px;border:1px dashed var(--ln);border-radius:var(--tc-radius);' }, [
-      h('label', null, [h('input', { type: 'checkbox', checked: selCount === selectable.length && selectable.length > 0 ? '' : null, onchange: function (/** @type {any} */ e) {
+    return h('div', { style: 'display:flex;gap:var(--tc-gap);align-items:center;flex-wrap:wrap;margin:var(--tc-gap) 0;padding:var(--tc-card-pad);border:1px dashed var(--ln);border-radius:var(--tc-radius);' }, [
+      h('label', { style: 'display:inline-flex;align-items:center;gap:6px;' }, [h('input', { type: 'checkbox', style: 'width:var(--tc-check);height:var(--tc-check);', checked: selCount === selectable.length && selectable.length > 0 ? '' : null, onchange: function (/** @type {any} */ e) {
         st.sel = {};
         if (e.target.checked) selectable.forEach(function (iso) { st.sel[iso] = true; });
         rerender();
@@ -275,7 +275,7 @@ var TcOutlook = (function () {
   function transferBarEl(ctx, rerender) {
     var n = Object.keys(st.pend).length;
     if (!n) return null;
-    return h('div', { style: 'position:fixed;left:12px;right:12px;bottom:66px;z-index:50;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px;border:1px solid var(--amber);border-radius:var(--tc-radius);background:var(--card);' }, [
+    return h('div', { style: 'position:fixed;left:var(--tc-page-pad);right:var(--tc-page-pad);bottom:calc(var(--nav-h) + 6px);z-index:50;display:flex;flex-wrap:wrap;gap:var(--tc-gap);align-items:center;padding:var(--tc-card-pad);border:1px solid var(--amber);border-radius:var(--tc-radius);background:var(--card);' }, [
       h('span', { style: 'flex:1;font-weight:700;' }, n + ' Änderung' + (n === 1 ? '' : 'en') + ' offen'),
       h('button', { type: 'button', style: BTN_ON, onclick: function () { transfer(ctx, rerender); } }, 'Übertragen'),
       h('button', { type: 'button', style: BTN, onclick: function () { st.pend = {}; st.sel = {}; rerender(); } }, 'Verwerfen')
@@ -292,7 +292,7 @@ var TcOutlook = (function () {
     var mins = d.Time_Budget_Min === '' || d.Time_Budget_Min == null ? '' : String(d.Time_Budget_Min) + ' Min';
     var openBtn = h('button', {
       type: 'button', disabled: past ? true : null, 'aria-label': 'Tag ' + fmtDay(date) + ' bearbeiten',
-      style: 'flex:1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;text-align:left;padding:10px;border:1px solid ' + (changed ? 'var(--amber)' : 'var(--ln)') + ';border-radius:var(--tc-radius);background:' + (past ? 'var(--bg)' : 'var(--card)') + ';',
+      style: 'flex:1;display:flex;gap:var(--tc-gap);align-items:center;flex-wrap:wrap;text-align:left;min-height:var(--tc-btn-min);padding:var(--tc-card-pad);border:1px solid ' + (changed ? 'var(--amber)' : 'var(--ln)') + ';border-radius:var(--tc-radius);background:' + (past ? 'var(--bg)' : 'var(--card)') + ';',
       onclick: function () { if (past) return; openSheet(ctx, d, rerender); }
     }, [
       h('span', { style: 'min-width:86px;font-weight:600;' }, fmtDay(date)),
@@ -302,8 +302,8 @@ var TcOutlook = (function () {
       String(d.Note || '') ? h('span', { style: 'color:var(--amber);' }, 'Notiz') : null,
       changed ? h('span', { style: 'color:var(--amber);font-weight:700;' }, 'geändert') : null
     ]);
-    return h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0;' }, [
-      st.bulk ? h('input', { type: 'checkbox', checked: st.sel[date] ? '' : null, 'aria-label': 'Tag ' + fmtDay(date) + ' auswählen', onchange: function (/** @type {any} */ e) { if (e.target.checked) st.sel[date] = true; else delete st.sel[date]; rerender(); } }) : null,
+    return h('div', { style: 'display:flex;flex-wrap:wrap;gap:var(--tc-gap);align-items:center;margin:4px 0;' }, [
+      st.bulk ? h('input', { type: 'checkbox', style: 'width:var(--tc-check);height:var(--tc-check);', checked: st.sel[date] ? '' : null, 'aria-label': 'Tag ' + fmtDay(date) + ' auswählen', onchange: function (/** @type {any} */ e) { if (e.target.checked) st.sel[date] = true; else delete st.sel[date]; rerender(); } }) : null,
       openBtn,
       st.bulk ? null : segEl(date, String(d.Training || 'auto'), past, rerender)
     ]);
@@ -334,33 +334,33 @@ var TcOutlook = (function () {
     if (!s) return h('div', null, null);
     var mins = typeof s.Time_Budget_Min === 'number' ? s.Time_Budget_Min : '';
     var kids = [];
-    kids.push(h('div', { style: 'position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:2px solid var(--ln);padding:12px;z-index:60;max-height:70vh;overflow:auto;' }, [
+    kids.push(h('div', { style: 'position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:2px solid var(--ln);padding:var(--tc-card-pad);z-index:60;max-height:70vh;overflow:auto;' }, [
       h('strong', null, (s.range ? 'Mehrere Tage: ' : 'Tag: ') + fmtDay(s.Date)),
-      h('div', { style: 'margin:8px 0;' }, [
-        h('label', null, [h('input', { type: 'checkbox', checked: s.range ? '' : null, onchange: function (/** @type {any} */ e) { s.range = !!e.target.checked; rerender(); } }), ' Mehrere Tage'])
+      h('div', { style: 'margin:var(--tc-gap) 0;' }, [
+        h('label', { style: 'display:inline-flex;align-items:center;gap:6px;' }, [h('input', { type: 'checkbox', style: 'width:var(--tc-check);height:var(--tc-check);', checked: s.range ? '' : null, onchange: function (/** @type {any} */ e) { s.range = !!e.target.checked; rerender(); } }), ' Mehrere Tage'])
       ]),
       s.range ? h('div', { style: 'margin:6px 0;' }, [
-        'Von ', h('input', { type: 'date', value: s.from, style: 'min-height:40px;', onchange: function (/** @type {any} */ e) { s.from = e.target.value; } }),
-        ' bis ', h('input', { type: 'date', value: s.to, style: 'min-height:40px;', onchange: function (/** @type {any} */ e) { s.to = e.target.value; } })
+        'Von ', h('input', { type: 'date', value: s.from, style: 'min-height:var(--tc-ctl-h);', onchange: function (/** @type {any} */ e) { s.from = e.target.value; } }),
+        ' bis ', h('input', { type: 'date', value: s.to, style: 'min-height:var(--tc-ctl-h);', onchange: function (/** @type {any} */ e) { s.to = e.target.value; } })
       ]) : null,
-      h('div', { style: 'margin:8px 0;' }, /** @type {any[]} */ (['Training: ']).concat(['auto', 'yes', 'no'].map(function (v) {
+      h('div', { style: 'margin:var(--tc-gap) 0;' }, /** @type {any[]} */ (['Training: ']).concat(['auto', 'yes', 'no'].map(function (v) {
         return h('button', { type: 'button', role: 'radio', 'aria-checked': String(s.Training === v), style: s.Training === v ? BTN_ON : BTN, onclick: function () { s.Training = v; rerender(); } }, v === 'yes' ? 'Ja' : v === 'no' ? 'Nein' : 'Auto');
       }))),
-      h('div', { style: 'margin:8px 0;' }, [
+      h('div', { style: 'margin:var(--tc-gap) 0;' }, [
         'Gym: ',
-        h('select', { style: 'min-height:40px;', onchange: function (/** @type {any} */ e) { s.Gym_ID = e.target.value; } }, (st.gyms || []).map(function (g) {
+        h('select', { style: 'min-height:var(--tc-ctl-h);', onchange: function (/** @type {any} */ e) { s.Gym_ID = e.target.value; } }, (st.gyms || []).map(function (g) {
           return h('option', { value: String(g.gymId), selected: s.Gym_ID === String(g.gymId) ? '' : null }, String(g.name || String(g.gymId)));
         }).concat([h('option', { value: '', selected: s.Gym_ID === '' ? '' : null }, 'Gym wählen …')]))
       ]),
-      h('div', { style: 'margin:8px 0;' }, [
+      h('div', { style: 'margin:var(--tc-gap) 0;' }, [
         'Minuten (' + MIN_MINUTES + '–' + MAX_MINUTES + '): ',
         h('button', { type: 'button', style: BTN, 'aria-label': 'Minuten weniger', onclick: function () { s.Time_Budget_Min = Math.max(MIN_MINUTES, (typeof s.Time_Budget_Min === 'number' ? s.Time_Budget_Min : MAX_MINUTES) - STEP); rerender(); } }, '−' + STEP),
         h('span', { style: 'padding:0 8px;font-weight:700;' }, mins === '' ? '—' : String(mins)),
         h('button', { type: 'button', style: BTN, 'aria-label': 'Minuten mehr', onclick: function () { s.Time_Budget_Min = Math.min(MAX_MINUTES, (typeof s.Time_Budget_Min === 'number' ? s.Time_Budget_Min : 0) + STEP); rerender(); } }, '+' + STEP),
         h('button', { type: 'button', style: BTN, onclick: function () { s.Time_Budget_Min = ''; rerender(); } }, 'frei')
       ]),
-      h('div', { style: 'margin:8px 0;' }, [
-        h('input', { type: 'text', value: s.Note, placeholder: 'Notiz', style: 'width:100%;min-height:40px;', oninput: function (/** @type {any} */ e) { s.Note = e.target.value; } })
+      h('div', { style: 'margin:var(--tc-gap) 0;' }, [
+        h('input', { type: 'text', value: s.Note, placeholder: 'Notiz', style: 'width:100%;min-height:var(--tc-ctl-h);', oninput: function (/** @type {any} */ e) { s.Note = e.target.value; } })
       ]),
       h('div', { class: 'btnrow', style: 'margin-top:10px;' }, [
         h('button', { type: 'button', style: BTN_ON, onclick: function () { save(ctx, rerender); } }, 'Übernehmen'),

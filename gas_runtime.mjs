@@ -1,0 +1,527 @@
+import crypto from 'node:crypto';
+import vm from 'node:vm';
+
+function colToLetters(col) {
+  let n = col;
+  let out = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+function lettersToCol(letters) {
+  let col = 0;
+  for (let i = 0; i < letters.length; i++) {
+    col = col * 26 + (letters.charCodeAt(i) - 64);
+  }
+  return col;
+}
+
+function parseA1(a1) {
+  const clean = String(a1 || '').replace(/^.*!/, '').replace(/\$/g, '').trim();
+  const [start, end] = clean.split(':');
+  const parseCell = (cell) => {
+    const m = /^([A-Z]+)(\d+)$/i.exec(cell);
+    if (!m) throw new Error(`Invalid A1 notation: ${a1}`);
+    return { col: lettersToCol(m[1].toUpperCase()), row: Number(m[2]) };
+  };
+  const s = parseCell(start);
+  const e = end ? parseCell(end) : s;
+  return {
+    r: s.row,
+    c: s.col,
+    nr: Math.max(1, e.row - s.row + 1),
+    nc: Math.max(1, e.col - s.col + 1),
+  };
+}
+
+function normalizeCellForSheet(val) {
+  if (val === undefined || val === null) return '';
+  if (val instanceof Date) return val.toISOString();
+  return val;
+}
+
+function createTrackedSheet(name, sheetId, initialMatrix, rowCount, colCount, recordMutation) {
+  const data = (initialMatrix || []).map((r) => (Array.isArray(r) ? r.slice() : []));
+  // Trim trailing completely empty rows so getLastRow matches Google Sheets semantics.
+  while (data.length > 0 && data[data.length - 1].every((c) => c === '' || c === null || c === undefined)) {
+    data.pop();
+  }
+  const headerLen = data[0] ? data[0].length : 0;
+  let maxRows = Math.max(Number(rowCount) || 1000, data.length + 50);
+  let maxCols = Math.max(Number(colCount) || 26, headerLen + 5);
+
+  const sheet = {
+    getName: () => name,
+    getSheetId: () => sheetId,
+    getLastRow: () => data.length,
+    getLastColumn: () => {
+      let max = 0;
+      for (let i = 0; i < data.length; i++) {
+        const row = data[i];
+        if (!row) continue;
+        for (let j = row.length - 1; j >= 0; j--) {
+          if (row[j] !== '' && row[j] !== null && row[j] !== undefined) {
+            if (j + 1 > max) max = j + 1;
+            break;
+          }
+        }
+      }
+      return max;
+    },
+    getMaxRows: () => maxRows,
+    getMaxColumns: () => maxCols,
+    insertRowsAfter(_after, howMany) {
+      maxRows += Number(howMany) || 0;
+    },
+    insertColumnsAfter(_after, howMany) {
+      maxCols += Number(howMany) || 0;
+    },
+    appendRow(rowValues) {
+      const clean = rowValues.map(normalizeCellForSheet);
+      const targetRow = data.length + 1;
+      data.push(clean);
+      if (data.length > maxRows) maxRows = data.length + 50;
+      recordMutation({
+        op: 'setValues',
+        tab: name,
+        row: targetRow,
+        col: 1,
+        rowCount: 1,
+        colCount: Math.max(1, clean.length),
+        values: [clean],
+      });
+    },
+    deleteRow(rowPosition) {
+      sheet.deleteRows(rowPosition, 1);
+    },
+    deleteRows(rowPosition, howMany) {
+      const count = Math.max(0, Number(howMany) || 0);
+      if (!count || rowPosition < 1 || rowPosition > data.length) return;
+      data.splice(rowPosition - 1, count);
+      recordMutation({
+        op: 'deleteRows',
+        tab: name,
+        startRow: rowPosition,
+        howMany: count,
+      });
+    },
+    clearContent() {
+      data.length = 0;
+      recordMutation({ op: 'clearSheet', tab: name });
+    },
+    getDataRange() {
+      return sheet.getRange(1, 1, Math.max(1, sheet.getLastRow()), Math.max(1, sheet.getLastColumn()));
+    },
+    getRange(r, c, nr, nc) {
+      let row = r;
+      let col = c;
+      let rowCountArg = nr || 1;
+      let colCountArg = nc || 1;
+      if (typeof r === 'string') {
+        const parsed = parseA1(r);
+        row = parsed.r;
+        col = parsed.c;
+        rowCountArg = parsed.nr;
+        colCountArg = parsed.nc;
+      }
+      const range = {
+        getA1Notation() {
+          const start = `${colToLetters(col)}${row}`;
+          const end = `${colToLetters(col + colCountArg - 1)}${row + rowCountArg - 1}`;
+          return rowCountArg === 1 && colCountArg === 1 ? start : `${start}:${end}`;
+        },
+        getRow: () => row,
+        getColumn: () => col,
+        getNumRows: () => rowCountArg,
+        getNumColumns: () => colCountArg,
+        getValues() {
+          return Array.from({ length: rowCountArg }, (_, i) =>
+            Array.from({ length: colCountArg }, (_, j) => {
+              const v = (data[row - 1 + i] || [])[col - 1 + j];
+              return v === undefined || v === null ? '' : v;
+            })
+          );
+        },
+        getValue() {
+          const v = (data[row - 1] || [])[col - 1];
+          return v === undefined || v === null ? '' : v;
+        },
+        setValues(values) {
+          const cleanMatrix = values.map((valueRow) => valueRow.map(normalizeCellForSheet));
+          cleanMatrix.forEach((valueRow, i) => {
+            const targetIdx = row - 1 + i;
+            if (!data[targetIdx]) {
+              data[targetIdx] = Array.from({ length: Math.max(headerLen, col + colCountArg - 1) }, () => '');
+            }
+            valueRow.forEach((val, j) => {
+              data[targetIdx][col - 1 + j] = val;
+            });
+          });
+          recordMutation({
+            op: 'setValues',
+            tab: name,
+            row,
+            col,
+            rowCount: cleanMatrix.length,
+            colCount: cleanMatrix[0] ? cleanMatrix[0].length : colCountArg,
+            values: cleanMatrix,
+          });
+          return range;
+        },
+        setValue(val) {
+          return range.setValues([[val]]);
+        },
+        setNumberFormat() {
+          return range;
+        },
+        setFontWeight() {
+          return range;
+        },
+        setBackground() {
+          return range;
+        },
+        clearContent() {
+          const emptyMatrix = Array.from({ length: rowCountArg }, () => Array.from({ length: colCountArg }, () => ''));
+          return range.setValues(emptyMatrix);
+        },
+      };
+      return range;
+    },
+    getRangeList(a1List) {
+      return {
+        getRanges: () => a1List.map((a1) => sheet.getRange(a1)),
+        setNumberFormat: () => {},
+      };
+    },
+  };
+  return sheet;
+}
+
+function formatDateWithPattern(date, timeZone, pattern) {
+  const d = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(d.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timeZone || 'Europe/Berlin',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(d);
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  const hour = map.hour === '24' ? '00' : map.hour;
+  return String(pattern || 'yyyy-MM-dd')
+    .replace(/yyyy/g, map.year)
+    .replace(/MM/g, map.month)
+    .replace(/dd/g, map.day)
+    .replace(/HH/g, hour)
+    .replace(/mm/g, map.minute)
+    .replace(/ss/g, map.second);
+}
+
+/**
+ * Create a GAS VM runtime backed by a hydrated live Google Spreadsheet snapshot.
+ * Every mutation against SpreadsheetApp is recorded for write-through flushing to Google Sheets API v4.
+ *
+ * @param {Array<{name:string, content:string}>} distFiles
+ * @param {{meta:{spreadsheetId:string, title:string, timeZone:string}, tabs:Array<{sheetId:number, title:string, rowCount:number, colCount:number, values:any[][]}>}} snapshot
+ * @param {string} ownerEmail
+ */
+export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
+  const activeEmail = String(ownerEmail || process.env.OWNER_EMAIL || 'coach@local.dev');
+  const spreadsheetId = snapshot.meta.spreadsheetId;
+  const timeZone = snapshot.meta.timeZone || 'Europe/Berlin';
+
+  /** @type {Array<any>} */
+  let mutations = [];
+  const recordMutation = (m) => {
+    mutations.push(m);
+  };
+
+  const tabMetaMap = new Map();
+  const sheetsByName = new Map();
+  let tempSheetId = 900000;
+
+  for (const tab of snapshot.tabs) {
+    tabMetaMap.set(tab.title, {
+      sheetId: tab.sheetId,
+      rowCount: tab.rowCount,
+      colCount: tab.colCount,
+    });
+    sheetsByName.set(
+      tab.title,
+      createTrackedSheet(tab.title, tab.sheetId, tab.values, tab.rowCount, tab.colCount, recordMutation)
+    );
+  }
+
+  const spreadsheet = {
+    getId: () => spreadsheetId,
+    getName: () => snapshot.meta.title || 'Trainingscoach',
+    getSpreadsheetTimeZone: () => timeZone,
+    getSheetByName: (name) => sheetsByName.get(name) || null,
+    getSheets: () => Array.from(sheetsByName.values()),
+    insertSheet(name) {
+      const id = tempSheetId++;
+      const sh = createTrackedSheet(name, id, [], 1000, 26, recordMutation);
+      sheetsByName.set(name, sh);
+      recordMutation({ op: 'insertSheet', tab: name });
+      return sh;
+    },
+  };
+
+  const scriptProps = new Map([
+    ['OWNER_EMAIL', activeEmail],
+    ['SPREADSHEET_ID', spreadsheetId],
+  ]);
+  if (process.env.GEMINI_API_KEY) {
+    scriptProps.set('GEMINI_API_KEY', process.env.GEMINI_API_KEY);
+  }
+
+  const cacheMap = new Map();
+  const scriptCache = {
+    get(key) {
+      const hit = cacheMap.get(key);
+      if (!hit) return null;
+      if (hit.exp && Date.now() > hit.exp) {
+        cacheMap.delete(key);
+        return null;
+      }
+      return hit.val;
+    },
+    put(key, val, ttlSec = 600) {
+      cacheMap.set(key, { val: String(val), exp: Date.now() + ttlSec * 1000 });
+    },
+    getAll(keys) {
+      const out = {};
+      for (const k of keys) {
+        const v = scriptCache.get(k);
+        if (v !== null) out[k] = v;
+      }
+      return out;
+    },
+    putAll(obj, ttlSec = 600) {
+      for (const [k, v] of Object.entries(obj)) scriptCache.put(k, v, ttlSec);
+    },
+    remove(key) {
+      cacheMap.delete(key);
+    },
+    removeAll(keys) {
+      for (const k of keys) cacheMap.delete(k);
+    },
+  };
+
+  let lockHeld = false;
+  const scriptLock = {
+    tryLock() {
+      if (lockHeld) return false;
+      lockHeld = true;
+      return true;
+    },
+    waitLock() {
+      lockHeld = true;
+    },
+    hasLock: () => lockHeld,
+    releaseLock() {
+      lockHeld = false;
+    },
+  };
+
+  const driveFiles = new Map();
+  const makeDriveFile = (id, name, bytes, mimeType) => ({
+    getId: () => id,
+    getName: () => name,
+    getMimeType: () => mimeType,
+    getBlob: () => ({
+      getBytes: () => bytes,
+      getContentType: () => mimeType,
+      getName: () => name,
+    }),
+    getDateCreated: () => new Date(),
+    setTrashed: () => {
+      driveFiles.delete(id);
+    },
+  });
+  const makeDriveFolder = (id, name) => ({
+    getId: () => id,
+    getName: () => name,
+    createFile(blob) {
+      const fid = 'drive_' + crypto.randomUUID().replace(/-/g, '').slice(0, 22);
+      const file = makeDriveFile(
+        fid,
+        blob.getName ? blob.getName() : 'file',
+        blob.getBytes ? blob.getBytes() : [],
+        blob.getContentType ? blob.getContentType() : 'application/octet-stream'
+      );
+      driveFiles.set(fid, file);
+      return file;
+    },
+    getFiles() {
+      const list = Array.from(driveFiles.values());
+      let idx = 0;
+      return { hasNext: () => idx < list.length, next: () => list[idx++] };
+    },
+  });
+  const rootFolder = makeDriveFolder('drive_root_local_00000000', 'Trainingscoach');
+
+  const htmlFiles = new Map(distFiles.map((f) => [f.name, f.content]));
+
+  const sandbox = {
+    console,
+    Date,
+    Math,
+    JSON,
+    Number,
+    String,
+    Boolean,
+    Object,
+    Array,
+    RegExp,
+    Error,
+    TypeError,
+    RangeError,
+    SyntaxError,
+    Map,
+    Set,
+    Promise,
+    parseInt,
+    parseFloat,
+    isNaN,
+    isFinite,
+    encodeURIComponent,
+    decodeURIComponent,
+    SpreadsheetApp: {
+      openById: () => spreadsheet,
+      getActive: () => spreadsheet,
+      flush: () => {},
+      getUi: () => ({
+        createMenu: () => ({
+          addItem() { return this; },
+          addSeparator() { return this; },
+          addSubMenu() { return this; },
+          addToUi() {},
+        }),
+        alert: () => {},
+      }),
+    },
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (k) => (scriptProps.has(k) ? scriptProps.get(k) : null),
+        setProperty: (k, v) => { scriptProps.set(k, String(v)); },
+        deleteProperty: (k) => { scriptProps.delete(k); },
+        getProperties: () => Object.fromEntries(scriptProps.entries()),
+      }),
+    },
+    CacheService: {
+      getScriptCache: () => scriptCache,
+    },
+    LockService: {
+      getScriptLock: () => scriptLock,
+    },
+    Session: {
+      getActiveUser: () => ({ getEmail: () => activeEmail }),
+      getScriptTimeZone: () => timeZone,
+    },
+    Utilities: {
+      formatDate: (d, tz, fmt) => formatDateWithPattern(d, tz || timeZone, fmt),
+      getUuid: () => crypto.randomUUID(),
+      sleep: () => {},
+      base64Decode: (s) => Array.from(Buffer.from(String(s || ''), 'base64')),
+      base64Encode: (bytes) => Buffer.from(Array.isArray(bytes) ? bytes : String(bytes || '')).toString('base64'),
+      newBlob: (bytes, mimeType, name) => ({
+        getBytes: () => (Array.isArray(bytes) ? bytes : Array.from(Buffer.from(String(bytes || '')))),
+        getContentType: () => mimeType || 'application/octet-stream',
+        getName: () => name || 'blob',
+      }),
+      DigestAlgorithm: { SHA_256: 'sha256', MD5: 'md5' },
+      Charset: { UTF_8: 'utf8' },
+      computeDigest: (alg, text) => {
+        const algo = alg === 'md5' ? 'md5' : 'sha256';
+        return Array.from(crypto.createHash(algo).update(String(text || ''), 'utf8').digest());
+      },
+    },
+    Logger: {
+      log: (...args) => console.log('[GAS]', ...args),
+    },
+    ScriptApp: {
+      WeekDay: { MONDAY: 1, TUESDAY: 2, WEDNESDAY: 3, THURSDAY: 4, FRIDAY: 5, SATURDAY: 6, SUNDAY: 7 },
+      getProjectTriggers: () => [],
+      deleteTrigger: () => {},
+      newTrigger: () => ({
+        timeBased() { return this; },
+        everyMinutes() { return this; },
+        everyDays() { return this; },
+        onWeekDay() { return this; },
+        atHour() { return this; },
+        nearMinute() { return this; },
+        create() {},
+      }),
+    },
+    MailApp: {
+      sendEmail: () => {},
+      getRemainingDailyQuota: () => 100,
+    },
+    DriveApp: {
+      getRootFolder: () => rootFolder,
+      getFolderById: () => rootFolder,
+      getFoldersByName: () => ({ hasNext: () => true, next: () => rootFolder }),
+      createFolder: (name) => makeDriveFolder('drive_dir_' + Date.now(), name),
+      createFile: (name, content) =>
+        rootFolder.createFile({
+          getName: () => name,
+          getBytes: () => Array.from(Buffer.from(String(content || ''))),
+          getContentType: () => 'text/plain',
+        }),
+      getFileById: (id) => driveFiles.get(id) || makeDriveFile(id, 'missing', [], 'application/octet-stream'),
+    },
+    UrlFetchApp: {
+      fetch: (url) => ({
+        getResponseCode: () => 503,
+        getContentText: () => JSON.stringify({ error: { message: `Externer Abruf im lokalen Modus deaktiviert (${url})` } }),
+        getAllHeaders: () => ({}),
+      }),
+      fetchAll: (reqs) => (reqs || []).map((r) => sandbox.UrlFetchApp.fetch(typeof r === 'string' ? r : r.url)),
+    },
+    HtmlService: {
+      createHtmlOutputFromFile: (name) => {
+        const key = name.endsWith('.html') ? name : `${name}.html`;
+        return { getContent: () => htmlFiles.get(key) || '' };
+      },
+    },
+  };
+
+  const context = vm.createContext(sandbox);
+
+  const gsFiles = distFiles.filter((f) => f.name.endsWith('.gs'));
+  const priority = (name) => {
+    if (name === 'rules.gs') return 0;
+    if (name === 'Config.gs' || name === 'Schema_data.gs' || name === 'catalog_data.gs' || name === 'report_data.gs') return 1;
+    if (name.endsWith('Core.gs')) return 2;
+    if (name === 'Api.gs') return 3;
+    return 4;
+  };
+  gsFiles.sort((a, b) => priority(a.name) - priority(b.name) || a.name.localeCompare(b.name));
+
+  for (const f of gsFiles) {
+    vm.runInContext(f.content, context, { filename: f.name });
+  }
+
+  return {
+    context,
+    spreadsheet,
+    tabMetaMap,
+    drainMutations() {
+      const drained = mutations;
+      mutations = [];
+      return drained;
+    },
+    clearCache() {
+      cacheMap.clear();
+    },
+  };
+}

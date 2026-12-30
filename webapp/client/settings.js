@@ -9,11 +9,11 @@ var TcSettings = (function () {
   'use strict';
   var LS_DISPLAY = 'tc.display.v1';
   var THEMES = ['system', 'light', 'dark'];
-  var SIZES = ['s', 'm', 'l', 'xl'];
-  var BUTTONS = ['normal', 'big'];
+  var SIZES = ['xs', 's', 'm', 'l', 'xl'];
+  var BUTTONS = ['xs', 's', 'normal', 'big', 'xl'];
   var THEME_DE = { system: 'System', light: 'Hell', dark: 'Dunkel' };
-  var SIZE_DE = { s: 'S', m: 'M', l: 'L', xl: 'XL' };
-  var BUTTONS_DE = { normal: 'Normal', big: 'Groß' };
+  var SIZE_DE = { xs: 'XS', s: 'S', m: 'M', l: 'L', xl: 'XL' };
+  var BUTTONS_DE = { xs: 'Sehr klein', s: 'Klein', normal: 'Normal', big: 'Groß', xl: 'Sehr groß' };
 
   /** @returns {{theme:string, size:string, buttons:string}} */
   function defaults() { return { theme: 'system', size: 'm', buttons: 'normal' }; }

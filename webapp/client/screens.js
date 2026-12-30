@@ -518,10 +518,10 @@ var TcScreens = (function () {
     return el;
   }
   /* E-8 Darstellung (D136): shared inline styles read the theme/size CSS vars — hardcoded colors here would override them */
-  var BTN = 'min-height:var(--tc-btn-min);min-width:44px;font-size:var(--tc-font);padding:6px 10px;border-radius:var(--tc-radius);border:1px solid var(--ln);background:var(--card);color:var(--ink);';
-  var BTN_ON = 'min-height:var(--tc-btn-min);min-width:44px;font-size:var(--tc-font);padding:6px 10px;border-radius:var(--tc-radius);border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:700;';
-  var CARD = 'background:var(--card);border:1px solid var(--ln);border-radius:var(--tc-radius);padding:12px;margin:0 0 10px;';
-  var MUTED = 'color:var(--mu);font-size:14px;';
+  var BTN = 'min-height:var(--tc-btn-min);min-width:var(--tc-btn-min);font-size:var(--tc-font);padding:var(--tc-btn-pad);border-radius:var(--tc-radius);border:1px solid var(--ln);background:var(--card);color:var(--ink);';
+  var BTN_ON = 'min-height:var(--tc-btn-min);min-width:var(--tc-btn-min);font-size:var(--tc-font);padding:var(--tc-btn-pad);border-radius:var(--tc-radius);border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:700;';
+  var CARD = 'background:var(--card);border:1px solid var(--ln);border-radius:var(--tc-radius);padding:var(--tc-card-pad);margin:0 0 var(--tc-gap);';
+  var MUTED = 'color:var(--mu);font-size:var(--tc-font-sm);';
 
   // ---------------- module ----------------
   /** @param {any} ctx */
@@ -666,7 +666,7 @@ var TcScreens = (function () {
 
     // ---- shared pieces ----
     /** @param {string} title @param {Array<any>} kids */
-    var card = function (title, kids) { return h('section', { style: CARD }, [title ? h('h2', { style: 'font-size:18px;margin:0 0 8px;' }, title) : null].concat(kids)); };
+    var card = function (title, kids) { return h('section', { style: CARD }, [title ? h('h2', { style: 'font-size:var(--tc-font-lg);margin:0 0 var(--tc-gap);' }, title) : null].concat(kids)); };
     /** @param {string} text @param {string=} color */
     var note = function (text, color) { return h('p', { style: MUTED + (color ? 'color:' + color + ';' : '') + 'margin:6px 0;' }, text); };
 
@@ -777,7 +777,7 @@ var TcScreens = (function () {
       var r = st.ready;
       if (r && r.saved) {
         var eff = readinessEffect({ sleep: r.sleep, energy: r.energy });
-        return card('Bereitschaft', [h('p', { style: 'margin:0 0 6px;font-size:20px;font-weight:700;' }, r.sleep + r.energy + (r.flag ? '!' : '')),
+        return card('Bereitschaft', [h('p', { style: 'margin:0 0 6px;font-size:var(--tc-font-xl);font-weight:700;' }, r.sleep + r.energy + (r.flag ? '!' : '')),
           eff ? note(eff) : null,
           r.flag ? note('Du hast "!" gemeldet: Es folgen die Sicherheitsfragen. Bis dahin keine Progression, nur schmerzfreie Übungen.', 'var(--bad)') : null,
           note('Gespeichert' + (ctx.queue && ctx.queue.pending() > 0 ? ' (noch in der Warteschlange)' : '') + '.'),
@@ -845,7 +845,7 @@ var TcScreens = (function () {
         m.rationaleLine ? h('p', { style: 'margin:4px 0;font-style:italic;color:var(--info);' }, 'Begründung: ' + m.rationaleLine) : null,
         m.reviewLine ? h('p', { style: 'margin:6px 0;font-weight:600;' }, m.reviewLine) : null
       ].concat(m.findings.map(function (/** @type {string} */ f) { return h('p', { style: 'margin:4px 0;' }, f); }),
-        [(it.content || []).length ? h('details', { style: 'margin:2px 0;' }, [h('summary', { style: 'min-height:32px;cursor:pointer;font-weight:600;' }, 'Inhalt (' + (it.content || []).length + ')')].concat((it.content || []).map(function (/** @type {string} */ c) { return h('p', { style: 'margin:2px 0;' }, c); }))) : null],
+        [(it.content || []).length ? h('details', { style: 'margin:2px 0;' }, [h('summary', { style: 'min-height:var(--tc-btn-sm);cursor:pointer;font-weight:600;display:flex;align-items:center;' }, 'Inhalt (' + (it.content || []).length + ')')].concat((it.content || []).map(function (/** @type {string} */ c) { return h('p', { style: 'margin:2px 0;' }, c); }))) : null],
         [h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;' }, decisionButtons(it).map(function (/** @type {any} */ b) {
           return h('button', { type: 'button', style: BTN, disabled: st.decideBusy ? true : null, 'aria-label': b.label + ': ' + m.title, onclick: function () { decideItem(it, b.decision, function (/** @type {any} */ env) { if (env && env.ok && env.data) rd.idx++; }); } }, b.label);
         }).concat([h('button', { type: 'button', style: BTN, 'aria-label': 'Research Dialog beenden', onclick: function () { st.rdlg = null; render(); } }, 'Dialog beenden')]))]);
@@ -875,7 +875,7 @@ var TcScreens = (function () {
           h('strong', null, m.title),
           m.summary ? note(m.summary) : null,
           m.rationaleLine ? h('p', { style: 'margin:4px 0;font-style:italic;color:var(--info);' }, 'Begründung: ' + m.rationaleLine) : null, // why the improvement is proposed
-          (it.content || []).length ? h('details', { style: 'margin:2px 0;' }, [h('summary', { style: 'min-height:32px;cursor:pointer;font-weight:600;' }, 'Inhalt (' + (/** @type {any[]} */ (it.content)).length + ')')]
+          (it.content || []).length ? h('details', { style: 'margin:2px 0;' }, [h('summary', { style: 'min-height:var(--tc-btn-sm);cursor:pointer;font-weight:600;display:flex;align-items:center;' }, 'Inhalt (' + (/** @type {any[]} */ (it.content)).length + ')')]
             .concat((/** @type {any[]} */ (it.content)).map(function (/** @type {string} */ c) { return h('p', { style: 'margin:2px 0;' }, c); }))) : null, // D164: what the proposal CONTAINS, decide before accepting
           m.reviewLine ? h('p', { style: 'margin:6px 0;font-weight:600;' }, m.reviewLine) : null,
           m.reviewNote ? note(m.reviewNote) : null
@@ -921,7 +921,7 @@ var TcScreens = (function () {
           })) : null]));
       });
       // history of plans/checks is detail, not the week: collapsed by default
-      kids.push(h('details', { style: CARD, open: st.inboxOpen || null, ontoggle: function (/** @type {any} */ ev) { st.inboxOpen = !!(ev && ev.target && ev.target.open); } }, [h('summary', { style: 'min-height:44px;font-weight:700;cursor:pointer;' }, 'Vorschläge und Prüfungen (' + items.length + ') – Details')].concat(list)));
+      kids.push(h('details', { style: CARD, open: st.inboxOpen || null, ontoggle: function (/** @type {any} */ ev) { st.inboxOpen = !!(ev && ev.target && ev.target.open); } }, [h('summary', { style: 'min-height:var(--tc-btn-min);font-weight:700;cursor:pointer;display:flex;align-items:center;' }, 'Vorschläge und Prüfungen (' + items.length + ') – Details')].concat(list)));
       return kids;
     }
     // ---- D179: Wochenplan-Popup (Button "Wochenplan" in der Woche): pro Tag die geplante Einheit mit Übungen (model: weekPlanModel, IIFE-Ebene) ----
@@ -963,7 +963,7 @@ var TcScreens = (function () {
       return h('div', { role: 'dialog', 'aria-label': 'Wochenplan der Woche', style: 'position:fixed;inset:0;background:rgba(16,20,24,.6);display:flex;align-items:flex-end;z-index:60;overflow-y:auto;' }, [
         h('div', { style: 'background:var(--card);color:var(--ink);width:100%;border-radius:8px 8px 0 0;padding:14px;max-height:92%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:flex;flex-direction:column;gap:8px;' }, [
           h('div', { style: 'display:flex;align-items:center;gap:8px;position:sticky;top:-14px;background:var(--card);padding:6px 0;z-index:1;' }, [
-            h('h2', { style: 'margin:0;font-size:18px;flex:1;' }, title),
+            h('h2', { style: 'margin:0;font-size:var(--tc-font-lg);flex:1;' }, title),
             h('button', { type: 'button', style: BTN, onclick: function () { st.wpOpen = false; render(); } }, 'Schließen')]),
           h('div', { style: 'min-height:0;' }, body)
         ])
@@ -1053,7 +1053,7 @@ var TcScreens = (function () {
     function histEditForm(set, ex) {
       var e = st.hist.editing;
       var inp = function (/** @type {string} */ key, /** @type {string} */ label, /** @type {string} */ mode) {
-        return h('label', { style: 'display:flex;flex-direction:column;font-size:14px;gap:2px;' }, [label,
+        return h('label', { style: 'display:flex;flex-direction:column;font-size:var(--tc-font-sm);gap:2px;' }, [label,
           h('input', { type: 'text', inputmode: mode, value: e.vals[key], 'aria-label': label + ' ' + ex.name, style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);width:84px;padding:4px 8px;',
             oninput: function (/** @type {any} */ ev) { e.vals[key] = ev.target.value; } })]);
       };
@@ -1137,18 +1137,18 @@ var TcScreens = (function () {
       var f = st.hist.add;
       var bounds = retroDateBounds(today());
       var box = function (/** @type {string} */ label, /** @type {string} */ key, /** @type {string} */ mode, /** @type {number} */ w) {
-        return h('label', { style: 'display:flex;flex-direction:column;font-size:14px;gap:2px;' }, [label,
-          h('input', { type: 'text', inputmode: mode, value: f[key], 'aria-label': label, style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);width:' + w + 'px;padding:4px 8px;', oninput: function (/** @type {any} */ ev) { f[key] = ev.target.value; } })]);
+        return h('label', { style: 'display:flex;flex-direction:column;font-size:var(--tc-font-sm);gap:2px;' }, [label,
+          h('input', { type: 'text', inputmode: mode, value: f[key], 'aria-label': label, style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);width:' + w + 'px;padding:var(--tc-btn-pad);', oninput: function (/** @type {any} */ ev) { f[key] = ev.target.value; } })]);
       };
       /** Dropdown: opts = [value,label]; onchange gets the chosen value. */
       var dd = function (/** @type {string} */ label, /** @type {Array<[string,string]>} */ opts0, /** @type {string} */ cur, /** @type {(v:string)=>void} */ fn) {
         var opts = ddOptions(opts0, cur);
-        return h('label', { style: 'display:flex;flex-direction:column;font-size:14px;gap:2px;flex:1;min-width:140px;' }, [label,
-          h('select', { 'aria-label': label, style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;', onchange: function (/** @type {any} */ ev) { fn(String(ev && ev.target ? ev.target.value : '')); } },
+        return h('label', { style: 'display:flex;flex-direction:column;font-size:var(--tc-font-sm);gap:2px;flex:1;min-width:140px;' }, [label,
+          h('select', { 'aria-label': label, style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:var(--tc-btn-pad);', onchange: function (/** @type {any} */ ev) { fn(String(ev && ev.target ? ev.target.value : '')); } },
             opts.map(function (/** @type {[string,string]} */ o) { return h('option', { value: o[0], selected: o[0] === cur }, o[1]); }))]);
       };
-      var dateBox = h('label', { style: 'display:flex;flex-direction:column;font-size:14px;gap:2px;' }, ['Datum',
-        h('input', { type: 'date', min: bounds.min, max: bounds.max, value: f.date, 'aria-label': 'Datum', style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:4px 8px;', onchange: function (/** @type {any} */ ev) {
+      var dateBox = h('label', { style: 'display:flex;flex-direction:column;font-size:var(--tc-font-sm);gap:2px;' }, ['Datum',
+        h('input', { type: 'date', min: bounds.min, max: bounds.max, value: f.date, 'aria-label': 'Datum', style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:var(--tc-btn-pad);', onchange: function (/** @type {any} */ ev) {
           var v = String(ev && ev.target ? ev.target.value : '');
           if (!parseDateInput(v)) return; // cleared or half-typed: keep the last good date
           applyRetroDate(f, v);
@@ -1262,15 +1262,15 @@ var TcScreens = (function () {
         var head = h('tr', null, cols.map(function (c) {
           var on = sort.key === c[0];
           return h('th', { scope: 'col', 'data-key': c[0], 'aria-sort': on ? (sort.dir === 'desc' ? 'descending' : 'ascending') : 'none', style: TH },
-            [h('button', { type: 'button', style: BTN + 'border:0;background:transparent;font-size:15px;padding:6px 8px;width:100%;text-align:left;', onclick: function () { hs.sort = { key: c[0], dir: on && sort.dir === 'asc' ? 'desc' : 'asc' }; fill(); var nb = /** @type {any} */ (dyn.querySelector ? dyn.querySelector('th[data-key="' + c[0] + '"] button') : null); if (nb && nb.focus) nb.focus(); } }, c[1] + (on ? (sort.dir === 'desc' ? ' ▼' : ' ▲') : ''))]);
+            [h('button', { type: 'button', style: BTN + 'border:0;background:transparent;font-size:var(--tc-font-md);padding:var(--tc-btn-pad);width:100%;text-align:left;', onclick: function () { hs.sort = { key: c[0], dir: on && sort.dir === 'asc' ? 'desc' : 'asc' }; fill(); var nb = /** @type {any} */ (dyn.querySelector ? dyn.querySelector('th[data-key="' + c[0] + '"] button') : null); if (nb && nb.focus) nb.focus(); } }, c[1] + (on ? (sort.dir === 'desc' ? ' ▼' : ' ▲') : ''))]);
         }));
         var body = rows.map(function (/** @type {any} */ r) {
           return h('tr', null, cols.map(function (c) {
             var v = r[c[0]];
-            return h('td', { 'data-key': c[0], style: 'padding:6px 8px;border-top:1px solid var(--ln);white-space:nowrap;' }, c[0] === 'date' ? deDate(String(v)).slice(0, 5) : c[0] === 'kg' ? (r.weightRaw || '–') : (v == null || v === '' ? '–' : String(v)));
+            return h('td', { 'data-key': c[0], style: 'padding:var(--tc-btn-pad);border-top:1px solid var(--ln);white-space:nowrap;' }, c[0] === 'date' ? deDate(String(v)).slice(0, 5) : c[0] === 'kg' ? (r.weightRaw || '–') : (v == null || v === '' ? '–' : String(v)));
           }));
         });
-        return h('div', { style: 'max-height:60vh;overflow:auto;margin:0 0 8px;' }, [h('table', { style: 'border-collapse:collapse;width:100%;font-size:15px;' }, [h('thead', null, [head]), h('tbody', null, body)])]);
+        return h('div', { style: 'max-height:60vh;overflow:auto;margin:0 0 var(--tc-gap);' }, [h('table', { style: 'border-collapse:collapse;width:100%;font-size:var(--tc-font-md);' }, [h('thead', null, [head]), h('tbody', null, body)])]);
       }
       /** The accordion list (open a session, correct a set). @param {any[]} sessions @returns {any[]} */
       function histList(sessions) {
@@ -1286,7 +1286,7 @@ var TcScreens = (function () {
             ex.sets.forEach(function (/** @type {any} */ s) {
               if (!se.editable) { kids.push(note((s.setsCount ? s.setsCount + ' Sätze: ' : '') + (s.weightRaw || '–') + (s.reps != null ? ' × ' + s.reps : ''))); return; }
               var editing = hs.editing && hs.editing.setId === s.setId;
-              kids.push(h('div', { style: 'display:flex;align-items:center;gap:8px;min-height:44px;' }, [
+              kids.push(h('div', { style: 'display:flex;align-items:center;gap:var(--tc-gap);min-height:var(--tc-btn-min);' }, [
                 h('span', { style: 'min-width:24px;' }, String(s.setNo)), h('span', { style: 'flex:1;' }, histSetText(s)),
                 s.corrected ? h('span', { style: MUTED }, s.pending ? 'korrigiert (nicht gesendet)' : 'korrigiert') : null,
                 h('button', { type: 'button', style: BTN, 'aria-label': 'Satz ' + s.setNo + ' ' + ex.name + ' ändern', onclick: function () {
@@ -1335,7 +1335,7 @@ var TcScreens = (function () {
     function chartRow(label, points, unit, dec) {
       var svg = chartLine(points, unit, label, dec);
       if (!svg) return [];
-      return [h('div', { style: 'margin:0 0 4px;font-weight:600;font-size:14px;' }, label), h('div', { style: 'margin:0 0 10px;' }, [svg])];
+      return [h('div', { style: 'margin:0 0 4px;font-weight:600;font-size:var(--tc-font-sm);' }, label), h('div', { style: 'margin:0 0 10px;' }, [svg])];
     }
     /** P13 + D178: weekly means as TcChart line (zoom 4 weeks / all, period anchored at the latest value) above the per-day/per-week
      *  charts (Gewicht, Körperfett, Muskelmasse, Ernährung, Schritte, Körpermaße) and the list of weeks. @param {any[]} hist @returns {any[]} */
@@ -1369,7 +1369,7 @@ var TcScreens = (function () {
         chartRow('Oberschenkel (cm)', weekPoints(hist, 'thigh'), 'cm', 1));
       if (dayCharts.length) kids.push(card('Verlauf (einzelne Tage)', dayCharts));
       return kids.concat(hist.map(function (/** @type {any} */ w) {
-        return h('div', { style: 'display:flex;justify-content:space-between;min-height:32px;' }, [h('span', null, deDate(w.weekStart)),
+        return h('div', { style: 'display:flex;justify-content:space-between;align-items:center;min-height:var(--tc-btn-sm);' }, [h('span', null, deDate(w.weekStart)),
           h('span', null, w.mean != null ? fmtNum(w.mean) + ' kg' : 'kein Urteil (' + w.count + ' Wiegungen)')]);
       }));
     }
@@ -1391,9 +1391,9 @@ var TcScreens = (function () {
       /** @param {string} label @param {string} key @param {string} unit @param {number=} idx */
       var field = function (label, key, unit, idx) {
         var val = idx == null ? f[/** @type {'waist'} */ (key)] : f.weights[idx];
-        return h('label', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 6px;min-height:48px;' }, [
+        return h('label', { style: 'display:flex;align-items:center;justify-content:space-between;gap:var(--tc-gap);margin:0 0 6px;min-height:var(--tc-btn-min);' }, [
           h('span', { style: 'min-width:110px;' }, label),
-          h('input', { type: 'text', inputmode: key === 'note' ? 'text' : 'decimal', autocomplete: 'off', value: val, 'aria-label': label + ' (' + unit + ')', style: 'flex:1;min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:6px 10px;border:1px solid var(--ln);border-radius:var(--tc-radius);',
+          h('input', { type: 'text', inputmode: key === 'note' ? 'text' : 'decimal', autocomplete: 'off', value: val, 'aria-label': label + ' (' + unit + ')', style: 'flex:1;min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:var(--tc-btn-pad);border:1px solid var(--ln);border-radius:var(--tc-radius);',
             oninput: function (/** @type {any} */ ev) { if (idx == null) /** @type {any} */ (f)[key] = ev.target.value; else f.weights[idx] = ev.target.value; st.confirm = null; st.msg = ''; st.formDirty = true; } }),
           h('span', { style: MUTED + 'min-width:32px;' }, unit)]);
       };
@@ -1649,9 +1649,9 @@ var TcScreens = (function () {
       kids.push(note('API-Schlüssel werden als Script-Property gespeichert und nie angezeigt. „litellm“ = LiteLLM-Proxy (alle dort angebundenen APIs), „gemini“ = direkt. Modell-Liste: live vom Anbieter (10 min Cache).'));
       if (L.provErr) kids.push(note(L.provErr, 'var(--bad)'));
       (L.providers || []).forEach(function (/** @type {any} */ p) {
-        kids.push(h('div', { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;min-height:40px;' }, [
+        kids.push(h('div', { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--tc-gap);min-height:var(--tc-ctl-h);' }, [
           h('span', null, p.name + (p.keySet ? ' (Schlüssel gesetzt)' : ' (kein Schlüssel)') + (p.baseUrl ? ' · ' + p.baseUrl : '')),
-          h('span', { style: 'display:flex;flex-wrap:wrap;gap:6px;' }, [
+          h('span', { style: 'display:flex;flex-wrap:wrap;gap:var(--tc-gap);' }, [
             h('button', { type: 'button', style: BTN, 'aria-label': 'Modelle laden: ' + p.name, onclick: function () { loadModels(p.name, true); } }, 'Modelle laden'),
             h('button', { type: 'button', style: BTN, 'aria-label': 'Schlüssel ändern: ' + p.name, onclick: function () { L.provForm = { open: true, name: p.name, key: '', baseUrl: p.baseUrl || '' }; render(); } }, 'Schlüssel …')
           ])
@@ -1662,11 +1662,11 @@ var TcScreens = (function () {
       kids.push(h('button', { type: 'button', style: BTN, onclick: function () { L.provForm = { open: true, name: '', key: '', baseUrl: '' }; render(); } }, 'Anbieter hinzufügen …'));
       if (L.provForm.open) {
         var f = L.provForm;
-        kids.push(h('div', { style: 'border:1px solid var(--ln);border-radius:var(--tc-radius);padding:8px;margin:6px 0;', role: 'group', 'aria-label': 'API anbinden' }, [
+        kids.push(h('div', { style: 'border:1px solid var(--ln);border-radius:var(--tc-radius);padding:var(--tc-card-pad);margin:6px 0;', role: 'group', 'aria-label': 'API anbinden' }, [
           h('div', { style: MUTED + 'margin-bottom:4px;' }, 'API anbinden / Schlüssel ändern (Schlüssel leer = entfernen)'),
-          h('input', { type: 'text', value: f.name, placeholder: 'Anbieter (z. B. litellm, gemini)', 'aria-label': 'Anbieter', style: 'width:100%;min-height:36px;margin-bottom:4px;', oninput: function (/** @type {any} */ ev) { f.name = String(ev && ev.target ? ev.target.value : ''); } }),
-          h('input', { type: 'password', value: f.key, placeholder: 'API-Schlüssel', 'aria-label': 'API-Schlüssel', style: 'width:100%;min-height:36px;margin-bottom:4px;', oninput: function (/** @type {any} */ ev) { f.key = String(ev && ev.target ? ev.target.value : ''); } }),
-          h('input', { type: 'text', value: f.baseUrl, placeholder: 'Basis-URL https://… (optional)', 'aria-label': 'Basis-URL', style: 'width:100%;min-height:36px;margin-bottom:6px;', oninput: function (/** @type {any} */ ev) { f.baseUrl = String(ev && ev.target ? ev.target.value : ''); } }),
+          h('input', { type: 'text', value: f.name, placeholder: 'Anbieter (z. B. litellm, gemini)', 'aria-label': 'Anbieter', style: 'width:100%;min-height:var(--tc-ctl-h);margin-bottom:4px;', oninput: function (/** @type {any} */ ev) { f.name = String(ev && ev.target ? ev.target.value : ''); } }),
+          h('input', { type: 'password', value: f.key, placeholder: 'API-Schlüssel', 'aria-label': 'API-Schlüssel', style: 'width:100%;min-height:var(--tc-ctl-h);margin-bottom:4px;', oninput: function (/** @type {any} */ ev) { f.key = String(ev && ev.target ? ev.target.value : ''); } }),
+          h('input', { type: 'text', value: f.baseUrl, placeholder: 'Basis-URL https://… (optional)', 'aria-label': 'Basis-URL', style: 'width:100%;min-height:var(--tc-ctl-h);margin-bottom:6px;', oninput: function (/** @type {any} */ ev) { f.baseUrl = String(ev && ev.target ? ev.target.value : ''); } }),
           h('div', { class: 'btnrow', style: '' }, [
             h('button', { type: 'button', style: BTN, disabled: !!L.busy, onclick: function () { saveProviderCfg(); } }, 'Speichern'),
             h('button', { type: 'button', style: BTN, onclick: function () { f.open = false; render(); } }, 'Abbrechen')
@@ -1687,7 +1687,7 @@ var TcScreens = (function () {
         /** One labeled field of a routing row: visible caption + control (the LLM config fields are labeled, not placeholder-only). */
         var fld = function (/** @type {string} */ caption, /** @type {any} */ ctrl) {
           return h('div', { style: 'display:flex;flex-direction:column;gap:2px;' }, [
-            h('span', { style: 'font-size:11px;color:var(--mu);' }, caption),
+            h('span', { style: 'font-size:var(--tc-font-xs);color:var(--mu);' }, caption),
             ctrl
           ]);
         };
@@ -1695,23 +1695,23 @@ var TcScreens = (function () {
           var rows = routingDraft(t.task);
           var label = L.labels[t.task] || t.task; // E-8b: show the function name, the tech id stays in brackets
           var rowKids = rows.map(function (/** @type {any} */ r, /** @type {number} */ ix) {
-            return h('div', { style: 'display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:6px 0;' }, [
-              fld('Modell (Alias aus Modell-Routing)', h('select', { 'aria-label': 'Modell ' + t.task, style: 'min-height:36px;max-width:230px;', onchange: function (/** @type {any} */ ev) { r.alias = String(ev.target.value); r.model = r.alias; r.provider = aliasProvider(r.alias, r.provider || ''); prefillRow(r); render(); } },
+            return h('div', { style: 'display:flex;flex-wrap:wrap;gap:var(--tc-gap);align-items:flex-end;margin:6px 0;' }, [
+              fld('Modell (Alias aus Modell-Routing)', h('select', { 'aria-label': 'Modell ' + t.task, style: 'min-height:var(--tc-ctl-h);max-width:230px;', onchange: function (/** @type {any} */ ev) { r.alias = String(ev.target.value); r.model = r.alias; r.provider = aliasProvider(r.alias, r.provider || ''); prefillRow(r); render(); } },
                 opts.map(function (o) { return h('option', { value: o, selected: r.alias === o ? true : null }, o); }))),
-              fld('Reihenfolge', h('input', { type: 'text', value: String(r.order), style: 'width:52px;min-height:36px;', 'aria-label': 'Reihenfolge ' + t.task, oninput: function (/** @type {any} */ ev) { r.order = ev.target.value; } })),
-              fld('Aktiv', h('label', { style: 'display:flex;align-items:center;gap:4px;min-height:36px;' }, [h('input', { type: 'checkbox', checked: !!r.active, onchange: function (/** @type {any} */ ev) { r.active = ev.target.checked; render(); } }), ' aktiv'])),
-              fld('Preis In (€/1M Token)', h('input', { type: 'text', value: String(r.priceIn), placeholder: 'z. B. 0,4', style: 'width:90px;min-height:36px;', 'aria-label': 'Preis In ' + t.task, oninput: function (/** @type {any} */ ev) { r.priceIn = ev.target.value; } })),
-              fld('Preis Out (€/1M Token)', h('input', { type: 'text', value: String(r.priceOut), placeholder: 'z. B. 2', style: 'width:90px;min-height:36px;', 'aria-label': 'Preis Out ' + t.task, oninput: function (/** @type {any} */ ev) { r.priceOut = ev.target.value; } })),
-              fld('Provider (leer = Proxy)', h('input', { type: 'text', value: String(r.provider), placeholder: 'litellm, gemini …', style: 'width:110px;min-height:36px;', 'aria-label': 'Provider (leer = Proxy) ' + t.task, oninput: function (/** @type {any} */ ev) { r.provider = ev.target.value; } })),
-              fld('Timeout (Sek.)', h('input', { type: 'text', value: String(r.timeoutS), placeholder: 'z. B. 6', style: 'width:80px;min-height:36px;', 'aria-label': 'Timeout Sekunden ' + t.task, oninput: function (/** @type {any} */ ev) { r.timeoutS = ev.target.value; } })),
-              fld('Max Tokens', h('input', { type: 'text', value: String(r.maxTokens), placeholder: 'z. B. 4000', style: 'width:88px;min-height:36px;', 'aria-label': 'Max Tokens ' + t.task, oninput: function (/** @type {any} */ ev) { r.maxTokens = ev.target.value; } })),
-              fld('Temperatur', h('input', { type: 'text', value: String(r.temperature), placeholder: 'z. B. 0,2', style: 'width:70px;min-height:36px;', 'aria-label': 'Temperatur ' + t.task, oninput: function (/** @type {any} */ ev) { r.temperature = ev.target.value; } })),
+              fld('Reihenfolge', h('input', { type: 'text', value: String(r.order), style: 'width:52px;min-height:var(--tc-ctl-h);', 'aria-label': 'Reihenfolge ' + t.task, oninput: function (/** @type {any} */ ev) { r.order = ev.target.value; } })),
+              fld('Aktiv', h('label', { style: 'display:flex;align-items:center;gap:4px;min-height:var(--tc-ctl-h);' }, [h('input', { type: 'checkbox', checked: !!r.active, style: 'width:var(--tc-check);height:var(--tc-check);', onchange: function (/** @type {any} */ ev) { r.active = ev.target.checked; render(); } }), ' aktiv'])),
+              fld('Preis In (€/1M Token)', h('input', { type: 'text', value: String(r.priceIn), placeholder: 'z. B. 0,4', style: 'width:90px;min-height:var(--tc-ctl-h);', 'aria-label': 'Preis In ' + t.task, oninput: function (/** @type {any} */ ev) { r.priceIn = ev.target.value; } })),
+              fld('Preis Out (€/1M Token)', h('input', { type: 'text', value: String(r.priceOut), placeholder: 'z. B. 2', style: 'width:90px;min-height:var(--tc-ctl-h);', 'aria-label': 'Preis Out ' + t.task, oninput: function (/** @type {any} */ ev) { r.priceOut = ev.target.value; } })),
+              fld('Provider (leer = Proxy)', h('input', { type: 'text', value: String(r.provider), placeholder: 'litellm, gemini …', style: 'width:110px;min-height:var(--tc-ctl-h);', 'aria-label': 'Provider (leer = Proxy) ' + t.task, oninput: function (/** @type {any} */ ev) { r.provider = ev.target.value; } })),
+              fld('Timeout (Sek.)', h('input', { type: 'text', value: String(r.timeoutS), placeholder: 'z. B. 6', style: 'width:80px;min-height:var(--tc-ctl-h);', 'aria-label': 'Timeout Sekunden ' + t.task, oninput: function (/** @type {any} */ ev) { r.timeoutS = ev.target.value; } })),
+              fld('Max Tokens', h('input', { type: 'text', value: String(r.maxTokens), placeholder: 'z. B. 4000', style: 'width:88px;min-height:var(--tc-ctl-h);', 'aria-label': 'Max Tokens ' + t.task, oninput: function (/** @type {any} */ ev) { r.maxTokens = ev.target.value; } })),
+              fld('Temperatur', h('input', { type: 'text', value: String(r.temperature), placeholder: 'z. B. 0,2', style: 'width:70px;min-height:var(--tc-ctl-h);', 'aria-label': 'Temperatur ' + t.task, oninput: function (/** @type {any} */ ev) { r.temperature = ev.target.value; } })),
               r.metaNote ? h('div', { style: MUTED + 'flex-basis:100%;', 'data-meta': 'note' }, r.metaNote) : null,
               h('button', { type: 'button', style: BTN, 'aria-label': 'Zeile entfernen ' + t.task, onclick: function () { rows.splice(ix, 1); render(); } }, '–')
             ]);
           });
           kids.push(h('details', { style: 'margin:6px 0;', open: L.open[t.task] ? true : null, ontoggle: function (/** @type {any} */ ev) { L.open[t.task] = Boolean(ev && ev.target && ev.target.open); } }, [
-            h('summary', { style: 'cursor:pointer;font-weight:600;min-height:32px;' }, label + ' (' + t.task + ', ' + rows.length + ' Zeilen)'),
+            h('summary', { style: 'cursor:pointer;font-weight:600;min-height:var(--tc-btn-sm);display:flex;align-items:center;' }, label + ' (' + t.task + ', ' + rows.length + ' Zeilen)'),
             (function () {
               var info = TASK_HELP[t.task]; if (!info) return null;
               var open = L.help && L.help[t.task] === true;
@@ -1761,7 +1761,7 @@ var TcScreens = (function () {
       var rejected = ctx.queue && ctx.queue.rejected ? ctx.queue.rejected() : [];
       var pend = ctx.queue && ctx.queue.pending ? ctx.queue.pending() : 0;
       /** @param {string} k @param {any} v */
-      var row = function (k, v) { return h('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:8px;min-height:32px;' }, [h('span', { style: MUTED }, k), h('span', { class: 'tc-version-value', style: 'text-align:right;' }, v == null || v === '' ? '–' : String(v))]); }; // D126: scoped class instead of word-break:break-all
+      var row = function (k, v) { return h('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:var(--tc-gap);min-height:var(--tc-btn-sm);' }, [h('span', { style: MUTED }, k), h('span', { class: 'tc-version-value', style: 'text-align:right;' }, v == null || v === '' ? '–' : String(v))]); }; // D126: scoped class instead of word-break:break-all
       var p = (boot && boot.params) || {};
       var TS = settingsRef();
       if (!st.einst) st.einst = { display: TS.loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null, researchBusy: false };
@@ -1775,9 +1775,9 @@ var TcScreens = (function () {
       };
       /** @param {string} label @param {string[]} vals @param {string} cur @param {Record<string,string>} de @param {(v:string)=>void} onPick */
       var chipRow = function (label, vals, cur, de, onPick) {
-        return h('label', { style: 'display:block;margin:0 0 10px;' }, [
-          h('span', { style: MUTED + 'display:block;margin:0 0 4px;' }, label),
-          h('select', { class: 'fld', 'aria-label': label, style: 'min-height:var(--tc-btn-min,44px);', onchange: function (/** @type {any} */ ev) { onPick(String(ev.target.value)); } },
+        return h('label', { class: 'tc-disp-field' }, [
+          h('span', { class: 'tc-disp-label' }, label),
+          h('select', { class: 'tc-disp-sel', 'aria-label': label, onchange: function (/** @type {any} */ ev) { onPick(String(ev.target.value)); } },
             vals.map(function (v) { return h('option', { value: v, selected: v === cur ? true : null }, de[v] || v); }))
         ]);
       };
@@ -1785,17 +1785,20 @@ var TcScreens = (function () {
       var fold = function (title, body) {
         if (!E.open) E.open = {};
         var isOpen = title in E.open ? E.open[title] === true : title === 'Darstellung';
-        var sum = h('summary', { class: 'tc-fold-sum', 'aria-expanded': isOpen ? 'true' : 'false', style: 'cursor:pointer;font-size:18px;font-weight:700;min-height:var(--tc-btn-min,44px);display:flex;align-items:center;' }, title);
-        var det = h('details', { class: 'tc-fold', 'data-fold': title, open: isOpen ? true : null, style: CARD, ontoggle: function (/** @type {any} */ ev) { var d = (ev && ev.target) || det; E.open[title] = d.open === true; sum.setAttribute('aria-expanded', d.open === true ? 'true' : 'false'); } }, [sum].concat(body));
+        var isDisp = title === 'Darstellung';
+        var sum = h('summary', { class: 'tc-fold-sum', 'aria-expanded': isOpen ? 'true' : 'false', style: isDisp ? 'cursor:pointer;font-size:var(--tc-font-md);font-weight:700;min-height:var(--tc-btn-sm);display:flex;align-items:center;' : 'cursor:pointer;font-size:var(--tc-font-lg);font-weight:700;min-height:var(--tc-btn-min);display:flex;align-items:center;' }, title);
+        var det = h('details', { class: 'tc-fold', 'data-fold': title, open: isOpen ? true : null, style: isDisp ? CARD + 'padding:6px 10px 8px;' : CARD, ontoggle: function (/** @type {any} */ ev) { var d = (ev && ev.target) || det; E.open[title] = d.open === true; sum.setAttribute('aria-expanded', d.open === true ? 'true' : 'false'); } }, [sum].concat(body));
         return det;
       };
       var kids = [];
       // Card 1: Darstellung (per device, localStorage only — D136, no server call)
       kids.push(fold('Darstellung', [
-        chipRow('Design', TS.THEMES, E.display.theme, TS.THEME_DE, function (v) { E.display = Object.assign({}, E.display, { theme: v }); TS.applyDisplay(ctx, E.display); render(); }),
-        chipRow('Schriftgröße', TS.SIZES, E.display.size, TS.SIZE_DE, function (v) { E.display = Object.assign({}, E.display, { size: v }); TS.applyDisplay(ctx, E.display); render(); }),
-        chipRow('Schaltflächen', TS.BUTTONS, E.display.buttons, TS.BUTTONS_DE, function (v) { E.display = Object.assign({}, E.display, { buttons: v }); TS.applyDisplay(ctx, E.display); render(); }),
-        note('Gilt nur für dieses Gerät (lokal gespeichert, ohne Server-Aufruf).')
+        h('div', { class: 'tc-disp-grid' }, [
+          chipRow('Design', TS.THEMES, E.display.theme, TS.THEME_DE, function (v) { E.display = Object.assign({}, E.display, { theme: v }); TS.applyDisplay(ctx, E.display); render(); }),
+          chipRow('Schriftgröße', TS.SIZES, E.display.size, TS.SIZE_DE, function (v) { E.display = Object.assign({}, E.display, { size: v }); TS.applyDisplay(ctx, E.display); render(); }),
+          chipRow('Schaltflächen', TS.BUTTONS, E.display.buttons, TS.BUTTONS_DE, function (v) { E.display = Object.assign({}, E.display, { buttons: v }); TS.applyDisplay(ctx, E.display); render(); })
+        ]),
+        h('div', { class: 'tc-disp-note' }, 'Gilt nur für dieses Gerät (lokal gespeichert, ohne Server-Aufruf).')
       ]));
       // Card 2: Trigger (Config keys, one server write per change)
       /** @type {any[]} */ var trig = [];
@@ -1805,7 +1808,7 @@ var TcScreens = (function () {
         var val = curVal(t.key);
         if (t.kind === 'bool') {
           var on = TS.boolOf(val);
-          trig.push(h('div', { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;min-height:48px;' }, [
+          trig.push(h('div', { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--tc-gap);min-height:var(--tc-ctl-h);' }, [
             h('span', null, t.label),
             h('button', { type: 'button', style: BTN, 'aria-pressed': on ? 'true' : null, 'aria-label': t.label + ' umschalten', disabled: !!E.saveBusy[t.key],
               onclick: function () { var nv = !on; E.draft[t.key] = nv ? 'TRUE' : 'FALSE'; render(); saveConfigKey(t.key, nv); } }, TS.boolDe(on))
@@ -1813,7 +1816,7 @@ var TcScreens = (function () {
         } else if (t.kind === 'int') {
           var opts = [];
           for (var d = t.min; d <= t.max; d++) opts.push(h('option', { value: String(d) }, String(d)));
-          trig.push(h('label', { style: 'display:block;margin:0 0 8px;' }, [
+          trig.push(h('label', { style: 'display:block;margin:0 0 var(--tc-gap);' }, [
             h('span', { style: MUTED + 'display:block;margin:0 0 4px;' }, t.label),
             h('select', { class: 'fld', 'aria-label': t.label, disabled: !!E.saveBusy[t.key], onchange: function (/** @type {any} */ ev) { var v = String(ev.target.value); E.draft[t.key] = v; render(); saveConfigKey(t.key, v); } }, opts)
           ]));
@@ -1822,16 +1825,16 @@ var TcScreens = (function () {
           if (val !== '') sel.value = String(val); // unset key: nothing is written until the user picks
         } else if (t.kind === 'enum') {
           var curE = curVal(t.key);
-          trig.push(h('div', { style: 'margin:0 0 8px;' }, [h('div', { style: MUTED + 'margin:0 0 4px;' }, t.label),
-            h('select', { style: 'min-height:44px;', disabled: !!E.saveBusy[t.key], onchange: function (/** @type {any} */ ev) { var v = ev.target.value; E.draft[t.key] = v; render(); saveConfigKey(t.key, v); } },
+          trig.push(h('div', { style: 'margin:0 0 var(--tc-gap);' }, [h('div', { style: MUTED + 'margin:0 0 4px;' }, t.label),
+            h('select', { style: 'min-height:var(--tc-btn-min);', disabled: !!E.saveBusy[t.key], onchange: function (/** @type {any} */ ev) { var v = ev.target.value; E.draft[t.key] = v; render(); saveConfigKey(t.key, v); } },
               t.values.map(function (/** @type {any} */ o) { return h('option', { value: o.id, selected: curE === o.id ? '' : null }, o.de); }))]));
           if (t.key === 'learning_mode') { var lp = TS.learningProgressDe(E.learning, String(curE || '')); if (lp) trig.push(note(lp)); }
         } else if (t.kind === 'scopes') {
           var cur = TS.scopesOf(val);
-          trig.push(h('div', { style: 'margin:0 0 8px;' }, [h('div', { style: MUTED + 'margin:0 0 4px;' }, t.label)].concat(t.scopes.map(function (/** @type {any} */ s) {
+          trig.push(h('div', { style: 'margin:0 0 var(--tc-gap);' }, [h('div', { style: MUTED + 'margin:0 0 4px;' }, t.label)].concat(t.scopes.map(function (/** @type {any} */ s) {
             var on = cur.indexOf(s.id) >= 0;
-            return h('label', { style: 'display:flex;align-items:center;gap:10px;min-height:48px;' }, [
-              h('input', { type: 'checkbox', checked: on, 'data-scope': s.id, style: 'width:28px;height:28px;', disabled: !!E.saveBusy[t.key],
+            return h('label', { style: 'display:flex;align-items:center;gap:var(--tc-gap);min-height:var(--tc-ctl-h);' }, [
+              h('input', { type: 'checkbox', checked: on, 'data-scope': s.id, style: 'width:var(--tc-check);height:var(--tc-check);', disabled: !!E.saveBusy[t.key],
                 onchange: function (/** @type {any} */ ev) {
                   var list = TS.scopesOf(curVal(t.key)).filter(function (/** @type {string} */ x) { return x !== s.id; });
                   if (ev.target.checked) list.push(s.id);
@@ -1843,7 +1846,7 @@ var TcScreens = (function () {
         }
       });
       // D155: manual research trigger button (research_run job via api_enqueueJob)
-      trig.push(h('div', { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;min-height:48px;margin-top:8px;' }, [
+      trig.push(h('div', { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--tc-gap);min-height:var(--tc-ctl-h);margin-top:var(--tc-gap);' }, [
         h('span', null, 'Recherche jetzt starten'),
         h('button', { type: 'button', id: 'btn-research-now', style: BTN, disabled: !!E.researchBusy, onclick: function () { startResearch(); } }, E.researchBusy ? 'Läuft …' : 'Jetzt starten')
       ]));
@@ -1970,8 +1973,8 @@ var TcScreens = (function () {
       var catRow = link.equipmentId ? cat.filter(function (/** @type {any} */ c) { return c.equipmentId === link.equipmentId; })[0] : null;
       var label = link.equipmentId ? (picker().deviceLabel(catRow) || link.equipmentId) : (link.genericName || '—');
       /** @param {string} txt @param {boolean} on */
-      var chip = function (txt, on) { return h('span', { style: 'font-size:12px;border-radius:var(--tc-radius);padding:2px 8px;margin-left:6px;border:1px solid ' + (on ? 'var(--info)' : 'var(--ctl-border)') + ';color:' + (on ? 'var(--info)' : 'var(--mu)') + ';font-weight:' + (on ? '700' : '400') + ';', class: 'chip' }, txt); };
-      var kids = [h('div', { style: 'display:flex;align-items:center;flex-wrap:wrap;min-height:44px;' }, [
+      var chip = function (txt, on) { return h('span', { style: 'font-size:var(--tc-font-xs);border-radius:var(--tc-radius);padding:2px 8px;margin-left:6px;border:1px solid ' + (on ? 'var(--info)' : 'var(--ctl-border)') + ';color:' + (on ? 'var(--info)' : 'var(--mu)') + ';font-weight:' + (on ? '700' : '400') + ';', class: 'chip' }, txt); };
+      var kids = [h('div', { style: 'display:flex;align-items:center;flex-wrap:wrap;min-height:var(--tc-btn-min);' }, [
         h('strong', null, label),
         chip(presentDe(link.present), link.present === 'yes'),
         link.equipmentId ? chip(link.loadShare === 'shared' ? 'geteilt' : 'eigen', link.loadShare === 'shared') : null
@@ -2051,7 +2054,7 @@ var TcScreens = (function () {
             return h('button', { type: 'button', style: BTN, 'aria-pressed': (G.man || '') === m ? 'true' : null, onclick: function () { G.man = G.man === m ? '' : m; render(); } }, m === '' ? 'Alle' : m);
           })),
           h('input', { type: 'text', class: 'tc-devq', value: G.q, placeholder: 'Name, Bewegung, Muskel …', 'aria-label': 'Geräte durchsuchen', autocomplete: 'off',
-            style: 'min-height:44px;font-size:17px;padding:4px 8px;width:100%;box-sizing:border-box;margin:4px 0;',
+            style: 'min-height:var(--tc-btn-min);font-size:var(--tc-font);padding:var(--tc-btn-pad);width:100%;box-sizing:border-box;margin:4px 0;',
             oninput: function (/** @type {any} */ ev) { G.q = String(ev && ev.target ? ev.target.value : ''); render(); } }),
           devs.length ? null : note('Keine Treffer. anderer Suchbegriff oder Hersteller.'),
           h('div', null, devs.map(function (/** @type {any} */ d) {
@@ -2064,7 +2067,7 @@ var TcScreens = (function () {
               h('div', { style: MUTED }, [String(d.movement || ''), P.deviceMusclesText(d)].filter(Boolean).join(' · '))
             ]);
           })),
-          h('div', { style: 'margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;' }, [
+          h('div', { style: 'margin-top:var(--tc-gap);display:flex;gap:var(--tc-gap);flex-wrap:wrap;' }, [
             h('button', { type: 'button', style: BTN_ON, class: 'tc-batch-link', disabled: !selectedDevices().length || !!G.busy ? true : null, onclick: batchLink }, 'Verknüpfen (' + selectedDevices().length + ')'),
             h('button', { type: 'button', style: BTN, onclick: function () { G.view = 'gym'; render(); } }, 'Zurück')
           ])
@@ -2079,9 +2082,9 @@ var TcScreens = (function () {
         var addKids = /** @type {any[]} */ ([
           h('div', { style: 'font-weight:600;margin:0 0 6px;' }, 'Auch in anderen Gyms vorhanden? (' + nSel + ' Gerät' + (nSel === 1 ? '' : 'e') + ')'),
           h('div', null, gyms2.filter(function (/** @type {any} */ g) { return g.gymId !== G.gymId; }).map(function (/** @type {any} */ g) {
-            return h('label', { style: 'display:flex;align-items:center;gap:10px;min-height:48px;' }, [
+            return h('label', { style: 'display:flex;align-items:center;gap:var(--tc-gap);min-height:var(--tc-btn-min);' }, [
               h('input', { type: 'checkbox', 'data-gym': g.gymId, checked: G.addGyms[g.gymId] ? 'checked' : null,
-                style: 'width:28px;height:28px;',
+                style: 'width:var(--tc-check);height:var(--tc-check);',
                 onchange: function (/** @type {any} */ ev) { G.addGyms[g.gymId] = !!(ev && ev.target && ev.target.checked); render(); } }),
               g.name || g.gymId
             ]);
@@ -2147,10 +2150,10 @@ var TcScreens = (function () {
       var bar = h('nav', { 'aria-label': 'Bereiche', style: 'position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--ln);z-index:50;' },
         TABS.map(function (t) {
           var on = t[0] === st.tab;
-          return h('button', { type: 'button', 'aria-current': on ? 'page' : null, style: 'flex:1;min-height:56px;font-size:15px;border:0;background:' + (on ? 'var(--ink)' : 'var(--card)') + ';color:' + (on ? 'var(--bg)' : 'var(--ink)') + ';font-weight:' + (on ? '700' : '400') + ';',
+          return h('button', { type: 'button', 'aria-current': on ? 'page' : null, style: 'flex:1;min-height:var(--tc-btn-min);font-size:var(--tc-font-sm);border:0;background:' + (on ? 'var(--ink)' : 'var(--card)') + ';color:' + (on ? 'var(--bg)' : 'var(--ink)') + ';font-weight:' + (on ? '700' : '400') + ';',
             onclick: function () { setTab(t[0]); } }, t[1]);
         }));
-      root.appendChild(h('div', { style: 'padding-bottom:72px;' }, body));
+      root.appendChild(h('div', { style: 'padding-bottom:calc(var(--nav-h) + 8px);' }, body));
       root.appendChild(bar);
       refocusDevSearch();
       if (w && w.scrollTo) { try { w.scrollTo(0, sy); } catch { /* fake DOM in tests */ } } // AFTER refocus: a focus() call would scroll again
