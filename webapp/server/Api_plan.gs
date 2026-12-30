@@ -478,7 +478,7 @@ function ApiPlan_llmRevision_(ss, b, p, current, lastReview, context, opId) {
   ((lastReview && lastReview.findings) || []).forEach(add);
   PlanRevisionCore.validationFindings(current).forEach(add);
   var loaded = ApiJobs_loadRaw_(ss, Object.assign({}, p, {
-    sessionType: current.plan.sessionType, gymId: current.plan.gymId, timeBudgetMin: current.plan.timeBudgetMin, findings: findings
+    date: p.date, dayOverride: { gymId: current.plan.gymId, timeBudgetMin: current.plan.timeBudgetMin }, findings: findings // B5: current date, gym and budget; the session type is derived, not passed
   }));
   loaded.raw = typeof ApiJobs_learningRaw_ === 'function' ? ApiJobs_learningRaw_(ss, loaded.raw, p.date) : loaded.raw;
   loaded.raw.coachContext = {

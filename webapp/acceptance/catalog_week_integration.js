@@ -213,7 +213,7 @@ test('B09 catalogue picker is not filtered by legacy template session types', ()
   assert.ok(ids.includes('EX_back_a'), 'all suitable catalogue exercises remain selectable without template filtering');
 });
 
-test('B09 manual exercise addition cannot silently conflict with an already trained exercise', () => {
+test('B09/B7 manual exercise addition of an already trained exercise is stored with a warning, never rejected', () => {
   const columns = Object.fromEntries(tabs.map((tab) => [tab.tab, tab.columns.map((c) => c.name)]));
   const schema = { params: { 'hard_set.max_rir': 4 },
     rules: { parseWeight, applyReadiness, weekOf: volumeWeek.weekOf }, assistedIds: {} };
@@ -222,8 +222,9 @@ test('B09 manual exercise addition cannot silently conflict with an already trai
   const state = { opIds: {}, naturalKeys: [], changeLog: [], exerciseAlias: {},
     sessionDates: { SES1: '2026-12-28' }, weekExerciseDates: { EX_chest_a: ['2026-12-25'] } };
   const plan = ApiCore.planBatch([op], state, { columns, schema, nowIso: op.createdAt });
-  assert.equal(plan.results[0].status, 'rejected', 'already trained exercises cannot be made valid by replanning');
-  assert.equal((plan.appends.ChangeLog || []).length, 0);
+  assert.equal(plan.results[0].status, 'acked', 'a performed repeat is a fact: stored, not rejected (B7)');
+  assert.equal((plan.appends.ChangeLog || []).length, 1);
+  assert.ok(plan.results[0].stored.warnings.some((/** @type {any} */ w) => w.code === 'week_repeat'));
 });
 
 test('B13 legacy auto and override do not create a training day during retrofit', () => {

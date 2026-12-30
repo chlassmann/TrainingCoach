@@ -53,11 +53,42 @@ test('snapshot persists once and additions/swaps respect training-week history',
   assert.strictEqual(batch.results[0].status, 'acked');
   assert.deepStrictEqual(JSON.parse(batch.appends.Sessions[0][columns.Sessions.indexOf('Plan_Snapshot_Json')]), snap);
   const st = Object.assign(emptyState(), { sessionDates: { SES1: snap.date }, weekExerciseDates: { EX_bench: ['2026-11-09'] } });
-  assert.strictEqual(ApiCore.planBatch([setOp('swap', {}, 'set_add')], st, ctx).results[0].status, 'rejected');
+  const repeat = ApiCore.planBatch([setOp('swap', {}, 'set_add')], st, ctx); // B7: a performed repeat is a fact: stored with a warning, never rejected
+  assert.strictEqual(repeat.results[0].status, 'acked');
+  assert.strictEqual((repeat.appends.Sets || []).length, 1);
+  assert.ok(/** @type {any} */ (repeat.results[0]).stored.warnings.some((/** @type {any} */ w) => w.code === 'week_repeat'), 'warns about the week repeat');
   const same = Object.assign(emptyState(), { sessionDates: { SES1: snap.date }, weekExerciseDates: { EX_bench: [snap.date, '2026-11-05'] } });
   assert.strictEqual(ApiCore.planBatch([setOp('same', {}, 'set_add')], same, ctx).results[0].status, 'acked');
   const replay = Object.assign(emptyState(), { sessionIds: ['SES1'] });
   assert.strictEqual(ApiCore.planBatch([start], replay, ctx).results[0].status, 'duplicate');
+});
+
+test('B7: offline/retro sets, old duplicates and corrections of historical sets are stored with a warning, an unplanned exercise_add warns too', () => {
+  const st = Object.assign(emptyState(), { sessionDates: { SES1: '2026-11-10' }, weekExerciseDates: { EX_bench: ['2026-11-09', '2026-11-10'] } });
+  for (const type of ['set_log', 'set_add', 'set_edit']) {
+    const r = ApiCore.planBatch([setOp('o_' + type, { supersedesId: type === 'set_edit' ? 'S_old' : '' }, type)], st, ctx);
+    assert.strictEqual(r.results[0].status, 'acked', type);
+    assert.strictEqual((r.appends.Sets || []).length, 1, type);
+  }
+  const add = ApiCore.planBatch([{ opId: 'ea1', type: 'exercise_add', createdAt: NOW, payload: { sessionId: 'SES1', slotId: 'SLX', exerciseId: 'EX_bench', exerciseTyped: 'Bankdrücken', sets: 3 } }], st, ctx);
+  assert.strictEqual(add.results[0].status, 'acked');
+  assert.ok(/** @type {any} */ (add.results[0]).stored.warnings.some((/** @type {any} */ w) => w.code === 'week_repeat'));
+  const none = Object.assign(emptyState(), { sessionDates: { SES1: '2026-11-10' }, weekExerciseDates: { EX_bench: ['2026-11-10'] } });
+  const clean = ApiCore.planBatch([setOp('clean', {}, 'set_add')], none, ctx);
+  assert.ok(!((/** @type {any} */ (clean.results[0]).stored.warnings || []).some((/** @type {any} */ w) => w.code === 'week_repeat')), 'same day is no repeat');
+});
+
+test('B8: ApiOpsCore.performedDates builds the bootstrap week history (alias, superseded/skipped/warmup out, only dates since the cut-off)', () => {
+  const OpsCore = require('../server/api_ops_core.js');
+  const rows = [
+    { Set_ID: 'S1', Exercise_ID: 'EX_a', Date: '2026-11-10', Role: 'work', Status: 'done' },
+    { Set_ID: 'S2', Exercise_ID: '', Exercise_Typed: 'Rudern', Date: '2026-11-09', Role: 'work', Status: 'done' },
+    { Set_ID: 'S3', Exercise_ID: 'EX_a', Date: '2026-11-08', Role: 'warmup', Status: 'done' },
+    { Set_ID: 'S4', Exercise_ID: 'EX_b', Date: '2026-11-08', Role: 'work', Status: 'skipped' },
+    { Set_ID: 'S5', Exercise_ID: 'EX_c', Date: '2026-11-08', Role: 'work', Status: 'done' }, { Set_ID: 'S6', Exercise_ID: 'EX_c', Date: '2026-11-08', Role: 'work', Status: 'done', Supersedes_ID: 'S5' },
+    { Set_ID: 'S7', Exercise_ID: 'EX_old', Date: '2026-09-01', Role: 'work', Status: 'done' }, { Set_ID: 'S8', Exercise_ID: 'EX_a', Date: '2026-11-10', Role: 'work', Status: 'done' }];
+  const out = OpsCore.performedDates(rows, { rudern: 'EX_row' }, '2026-10-01', (/** @type {any} */ v) => String(v));
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(out)), { EX_a: ['2026-11-10'], EX_row: ['2026-11-09'], EX_c: ['2026-11-08'] });
 });
 
 test('envelope shape for ok and error, German msg default', () => {

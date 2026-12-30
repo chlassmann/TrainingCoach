@@ -21,7 +21,7 @@
  * @typedef {{weightRaw:string, reps:number, rir:number|null, opId:string, tgtKg?:string}} Cell
  * @typedef {{no:number, role:string, status:'pending'|'done'|'skipped'|'deleted', unplanned:boolean, solo:boolean, soloPart?:number, editing:boolean, corrected:boolean, cells:Cell[]}} Row
  * @typedef {{exerciseId:string, name:string, slotId:string, gymBound:boolean, newDevice:boolean, plateStep:number, substitutionOf?:string, substitutionReason?:string, cue?:string, repRange?:{min:number,max:number}|null, targetRir?:{min:number,max:number}|null}} Part
- * @typedef {{kind:'single'|'superset', order?:number, name:string, tab:string, parts:Part[], unplanned:boolean, unmapped:boolean, assisted:boolean, region:string,
+ * @typedef {{kind:'single'|'superset', order?:number, name:string, tab:string, parts:Part[], unplanned:boolean, unmapped:boolean, weekRepeat?:boolean, assisted:boolean, region:string,
  *   restSec:number, repRange:{min:number,max:number}|null, targetRir:{min:number,max:number}|null, topSet:boolean, backoffRepRange?:{min:number,max:number}|null, note:string, cue?:string, unit:string,
  *   src:string, group:string, knownDevice:boolean, backoff:{weight:number, hint:string, next?:string}|null, rows:Row[],
  *   loadCheck?:LoadCheckBanner|null, loadChanges?:number, prefilled?:{rowNo:number, part:number, was:string}|null}} Exercise
@@ -654,6 +654,7 @@ var TcRunner = (function () {
       var op = deps.enqueue(type, p);
       cell.opId = op.opId;
       ops.push(op);
+      if (!editing && rw.role !== 'warmup') noteWeekDone(deps.boot, ex.parts[pi] && ex.parts[pi].exerciseId, st.date);
     });
     row.status = 'done'; row.editing = false;
     if (editing) row.corrected = true;
@@ -1060,6 +1061,26 @@ var TcRunner = (function () {
     });
   }
 
+  /** Exercise_ID of an added exercise: a picked catalogue id (D86) or an exact alias hit, '' = unmapped. @param {string} name @param {{exerciseId?:string}} input @param {Deps} deps @returns {string} */
+  function addHit(name, input, deps) {
+    var alias = deps.boot && deps.boot.exerciseAlias;
+    var aliasKey = name.toLowerCase().replace(/\s+/g, ' '); // same normalisation as the server (ApiOpsCore.aliasNorm)
+    return input.exerciseId ? String(input.exerciseId) : (alias && Object.prototype.hasOwnProperty.call(alias, aliasKey) ? String(alias[aliasKey]) : '');
+  }
+  /** B7: true when "+ Übung" would repeat an exercise already trained (or planned) on another day of this week: the UI asks once, the add is never refused. @param {State} st @param {{name:string, exerciseId?:string}} input @param {Deps} deps @returns {boolean} */
+  function addRepeats(st, input, deps) {
+    var name = String(input.name || '').trim();
+    return !!name && weekConflict(addHit(name, input, deps), st.date, deps.boot);
+  }
+  /** B8: keeps the bootstrap week history current after each performed set, so later adds/retro entries (also offline) see it. @param {any} boot @param {string} id @param {string} date */
+  function noteWeekDone(boot, id, date) {
+    if (!boot || !id || !date) return;
+    try {
+      var map = boot.weekExerciseDates = boot.weekExerciseDates || {};
+      var dates = map[id] = map[id] || [];
+      if (dates.indexOf(date) < 0) dates.push(date);
+    } catch { /* read-only boot copy */ }
+  }
   /**
    * "+ Übung": free text, exact alias hit gives the Exercise_ID, otherwise exerciseId '' = unmapped (the empty id is the flag the server and volumeWeek see;
    * notes also carry "unmapped"). Declares the slot with one exercise_add (ChangeLog, no Sets rows); the sets are written later with set_add (Status unplanned) under the same slotId.
@@ -1069,14 +1090,12 @@ var TcRunner = (function () {
     var name = String(input.name || '').trim();
     if (!name) return null;
     var n = Math.max(1, Math.min(10, Math.floor(Number(input.sets)) || 3));
-    var alias = deps.boot && deps.boot.exerciseAlias;
-    var aliasKey = name.toLowerCase().replace(/\s+/g, ' '); // same normalisation as the server (ApiOpsCore.aliasNorm)
-    var hit = input.exerciseId ? String(input.exerciseId) : (alias && Object.prototype.hasOwnProperty.call(alias, aliasKey) ? String(alias[aliasKey]) : ''); // a picked catalogue exercise carries its id (D86)
-    if (weekConflict(hit, st.date, deps.boot)) return null;
+    var hit = addHit(name, input, deps);
+    var repeat = weekConflict(hit, st.date, deps.boot); // B7: a performed repeat is saved (the server only warns); it never blocks
     var idx = st.exercises.length;
     var base = 'x' + (idx + 1) + rid(deps.random, 3);
     /** @type {Exercise} */
-    var ex = { kind: 'single', name: name, tab: name.length > 10 ? name.slice(0, 10) + '…' : name, unplanned: true, unmapped: !hit, assisted: false, region: 'upper',
+    var ex = { kind: 'single', name: name, tab: name.length > 10 ? name.slice(0, 10) + '…' : name, unplanned: true, unmapped: !hit, weekRepeat: repeat, assisted: false, region: 'upper',
       restSec: deps.params['rest.default.sec'] || DEFAULT_REST_SEC, repRange: null, targetRir: null, topSet: false, note: String(input.note || '').trim().slice(0, 200), unit: 'kg', src: '',
       group: nextGroup(st), knownDevice: false, backoff: null,
       parts: [{ exerciseId: hit, name: name, slotId: base + 'p1', gymBound: false, newDevice: false, plateStep: DEFAULT_PLATE_STEP }], rows: [] };
@@ -1164,7 +1183,8 @@ var TcRunner = (function () {
     var ex = st.exercises[exIdx]; var part = ex && ex.parts[partIdx];
     var name = String((pick && pick.name) || '').trim().slice(0, 200);
     var id = pick && pick.exerciseId ? String(pick.exerciseId) : '';
-    if (!ex || !part || !name || !unstarted(ex) || (id && id === part.exerciseId) || weekConflict(id, st.date, deps.boot)) return false;
+    if (!ex || !part || !name || !unstarted(ex) || (id && id === part.exerciseId)) return false;
+    ex.weekRepeat = weekConflict(id, st.date, deps.boot); // B7: a swap into a known same-week conflict is saved (the server warns), never refused
     part.substitutionOf = part.substitutionOf || part.exerciseId || part.name;
     part.substitutionReason = pick && pick.substitutionReason ? pick.substitutionReason : 'other';
     part.exerciseId = id; part.name = name; part.gymBound = !!(pick && /** @type {any} */ (pick).gymBound);
@@ -1817,7 +1837,7 @@ var TcRunner = (function () {
     var g = /** @type {any} */ (globalThis);
     /** @type {State|null} */
     var st = null;
-    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, swapReason?:string, ssFrom:number|null, rpe:number|null, finishContext?:any, fcedit?:boolean, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, nlDraft:string, noteDraft:string, noteMsg:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null, week:{state:string, data:any, err:string, seq:number}, assess:{busy:boolean, text:string, verdict:string}|null, ml?:any}} */
+    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, swapReason?:string, ssFrom:number|null, rpe:number|null, finishContext?:any, fcedit?:boolean, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, repeatOk?:string, nlDraft:string, noteDraft:string, noteMsg:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null, week:{state:string, data:any, err:string, seq:number}, assess:{busy:boolean, text:string, verdict:string}|null, ml?:any}} */
     var ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', noteDraft: '', noteMsg: '', nl: null, week: { state: '', data: null, err: '', seq: 0 }, assess: null };
 
     function boot() {
@@ -2422,7 +2442,7 @@ var TcRunner = (function () {
       }
       if (act === 'tadd') { addRest(st, Date.now(), 30); save(); tickTimer(); return; }
       if (act === 'tskip') { st.timerEnd = 0; save(); tickTimer(); return; }
-      if (act === 'addex') { loadPickerWeek(); ui.sheet = 'add'; ui.addMsg = ''; ui.draft = { nn: '', ns: '', nt: '' }; ui.pickId = ''; ui.pickName = ''; render(); return; }
+      if (act === 'addex') { loadPickerWeek(); ui.sheet = 'add'; ui.addMsg = ''; ui.repeatOk = ''; ui.draft = { nn: '', ns: '', nt: '' }; ui.pickId = ''; ui.pickName = ''; render(); return; }
       if (act === 'map') { var me = st && st.exercises[Number(t.dataset.ex)]; if (me) openMap(me, d); return; }
       if (act === 'sug') { var nn = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-nn')); if (nn) { nn.value = t.dataset.name; var sg = root.querySelector('#tcr-sugs'); if (sg) sg.innerHTML = sugsHtml(nn.value, d.boot); } return; }
       if (act === 'nsets') { var ns = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-ns')); if (ns) ns.value = String(Math.max(1, Math.min(10, (Number(ns.value) || 3) + Number(t.dataset.d)))); return; }
@@ -2430,9 +2450,15 @@ var TcRunner = (function () {
         var dn = val('tcr-nn'), ds = val('tcr-ns'), dt = val('tcr-nt');
         var gt = gateTexts([dn, dt], ctx.checkText);
         if (gt.blocked) { ui.sheet = 'add'; ui.addMsg = gt.lines.join(' '); ui.draft = { nn: dn, ns: ds, nt: dt }; render(); return; }
+        var addIn = { name: dn, exerciseId: ui.pickName === dn.trim() ? ui.pickId : '' };
+        var addKey = dn.trim().toLowerCase() + '|' + addIn.exerciseId;
+        if (addRepeats(st, addIn, d) && ui.repeatOk !== addKey) { // B7: ask once, then save (the add is never refused)
+          ui.repeatOk = addKey; ui.sheet = 'add'; ui.addMsg = 'Diese Übung wurde diese Woche schon trainiert bzw. für einen anderen Tag geplant. Noch einmal auf „Hinzufügen“ tippen, um sie trotzdem zu speichern.'; ui.draft = { nn: dn, ns: ds, nt: dt }; render(); return;
+        }
+        ui.repeatOk = '';
         var made = addExercise(st, { name: dn, sets: Number(ds), note: dt, exerciseId: ui.pickName === dn.trim() ? ui.pickId : '' }, d);
         if (made) { ui.sheet = ''; ui.addMsg = ''; save(); noteEdit('Übung hinzugefügt: ' + dn + ' (' + ds + ' Sätze)'); render(); if (made.unmapped) openMap(made, d); }
-        else { ui.addMsg = 'Übung kann nicht hinzugefügt werden: Name fehlt oder diese Woche bereits trainiert bzw. für einen anderen Tag geplant.'; ui.draft = { nn: dn, ns: ds, nt: dt }; render(); } // D171: a name the catalogue does not know gets its mapping popup right away
+        else { ui.addMsg = 'Übung kann nicht hinzugefügt werden: Name fehlt.'; ui.draft = { nn: dn, ns: ds, nt: dt }; render(); } // D171: a name the catalogue does not know gets its mapping popup right away
         return;
       }
       if (act === 'rpe') { ui.rpe = Number(t.dataset.v); render(); return; }
@@ -2509,7 +2535,7 @@ var TcRunner = (function () {
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string, readiness?:string}, opts?:{replan?:boolean,force?:boolean})=>void)|undefined} */ setPlanInput: undefined,
     logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, reviewLineOf: reviewLineOf, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
       planListHtml: planListHtml, startPlanGate: startPlanGate, unverifiedHint: unverifiedHint, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
-      cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, replanHtml: replanHtml, revisionHtml: revisionHtml, llmReviewHtml: llmReviewHtml, sugsHtml: sugsHtml, mmss: mmss,
+      cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, addRepeats: addRepeats, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, replanHtml: replanHtml, revisionHtml: revisionHtml, llmReviewHtml: llmReviewHtml, sugsHtml: sugsHtml, mmss: mmss,
       runLoadCheck: runLoadCheck, loadCheckHtml: loadCheckHtml, acceptLoadCheck: acceptLoadCheck, dismissLoadCheck: dismissLoadCheck,
       sharedDeviceAt: sharedDeviceAt, sharedDeviceHint: sharedDeviceHint, deviceNameFor: deviceNameFor, lastRows: lastRows, splitSuperset: splitSuperset, humanIds: humanIds,
       nlContextOf: nlContextOf, nlOpId: nlOpId, nlClassDe: nlClassDe, nlHandleEnv: nlHandleEnv, nlBudgetMs: nlBudgetMs, nlResultHtml: nlResultHtml, applyNlLocal: applyNlLocal, NL_UNAVAILABLE: NL_UNAVAILABLE }

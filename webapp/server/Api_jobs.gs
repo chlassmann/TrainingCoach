@@ -254,11 +254,11 @@ function ApiJobs_loadRaw_(ss, p, horizon) {
   if (ki >= 0 && vi2 >= 0) ct.rows.forEach(function (r) { cycle[String(r[ki])] = r[vi2]; });
   var gate = AgentsCore.parseGate(cycle.Gate_State); // fails CLOSED: a missing/garbled Gate_State is mode 'unknown' and blocks the planner (D7)
   var day = OutlookCore.applyToDays([], ApiJobs_outlookRows_(ss)).days.filter(function (d) { return horizon ? d.date > p.date : d.date === p.date; })[0];
-  if (!day) throw new Error('Kein bestätigter Trainingstag im Ausblick.');
-  if (!day.gymId || !day.minutes) throw new Error('Gym oder Zeitbudget im Ausblick fehlt.');
+  var dayCtx = PlanRevisionCore.dayContext(day || null, horizon ? {} : (p.dayOverride || {})); // B5: a revision's explicit p.dayOverride (gym/budget) wins over the outlook row; a horizon always plans from the outlook
+  if (!dayCtx.ok) throw new Error(dayCtx.err);
   var pin = ApiPlan_readPlanInputs_(ss, fmt, ['exercises', 'exerciseMuscle', 'gyms']);
   var gym = null;
-  pin.gyms.forEach(function (g) { if (String(g.Gym_ID) === day.gymId) gym = g; });
+  pin.gyms.forEach(function (g) { if (String(g.Gym_ID) === dayCtx.gymId) gym = g; });
   if (!gym) throw new Error('Gym im Ausblick ist unbekannt.');
   var endDate = horizon ? new Date(Date.parse(p.date + 'T00:00:00Z') + 14 * 86400000).toISOString().slice(0, 10) : p.date;
   var planContext = ApiJobs_planningContext_(ss, p.date, endDate, fmt);
@@ -267,8 +267,8 @@ function ApiJobs_loadRaw_(ss, p, horizon) {
   return {
     raw: {
       date: p.date, params: ruleParams, prefs: objs(opt('Preferences', 200)), exercises: pin.exercises, muscles: pin.exerciseMuscle,
-      gym: gym, gymId: day.gymId, sessionType: '', frozenWeek: planContext.frozenWeek, weekExerciseDates: planContext.weekExerciseDates, weekVolume: weekVolume, coreGroups: coreGroups, readiness: p.readiness,
-      timeBudgetMin: day.minutes, gate: gate, deload: p.deload === true, revisionFindings: findings,
+      gym: gym, gymId: dayCtx.gymId, sessionType: '' /* B5: the unit type is derived, never a planning input */, frozenWeek: planContext.frozenWeek, weekExerciseDates: planContext.weekExerciseDates, weekVolume: weekVolume, coreGroups: coreGroups, readiness: p.readiness,
+      timeBudgetMin: dayCtx.minutes, gate: gate, deload: p.deload === true, revisionFindings: findings,
       evidenceCandidates: pack ? pack.candidates : [], evidencePack: pack
     },
     objs: objs, opt: opt

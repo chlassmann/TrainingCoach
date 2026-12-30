@@ -633,17 +633,7 @@ function Api_performedState_(ss, sessionRows) {
   sessionRows.forEach(function (r) { var d = iso(r.Date); if (d) out.sessionDates[String(r.Session_ID)] = d; });
   var al = ss.getSheetByName('ExerciseAlias');
   if (al) ApiJobs_readTable_(al, 2000).rows.forEach(function (r) { out.exerciseAlias[String(r.Alias_Norm || '').toLowerCase().replace(/\s+/g, ' ').trim()] = String(r.Exercise_ID || ''); });
-  var rows = ApiJobs_readTable_(Api_sheet_(ss, 'Sets'), API_SETS_WINDOW_ROWS).rows;
-  var gone = {};
-  rows.forEach(function (r) { if (r.Supersedes_ID) gone[String(r.Supersedes_ID)] = true; });
-  rows.forEach(function (r) {
-    if (gone[String(r.Set_ID)] || String(r.Role || '') === 'warmup' || /^(skipped|deleted)$/i.test(String(r.Status || ''))) return;
-    var id = String(r.Exercise_ID || '') || out.exerciseAlias[String(r.Exercise_Typed || '').toLowerCase().replace(/\s+/g, ' ').trim()];
-    var d = iso(r.Date);
-    if (!id || !d) return;
-    var dates = out.weekExerciseDates[id] = out.weekExerciseDates[id] || [];
-    if (dates.indexOf(d) < 0) dates.push(d);
-  });
+  out.weekExerciseDates = ApiOpsCore.performedDates(ApiJobs_readTable_(Api_sheet_(ss, 'Sets'), API_SETS_WINDOW_ROWS).rows, out.exerciseAlias, '', iso);
   return out;
 }
 
@@ -665,6 +655,11 @@ function Api_buildBootstrap_(sessionDate) {
     exMap[r.Exercise_ID] = { Equipment_Type: r.Equipment_Type, Gym_Bound: Api_isTrue_(r.Gym_Bound), Movement_Pattern: r.Movement_Pattern || undefined };
   });
 
+  var weekExerciseDates = {};
+  try {
+    var histSince = new Date(Date.parse(sessionDate + 'T00:00:00Z') - 21 * 86400000).toISOString().slice(0, 10);
+    weekExerciseDates = sets.header.length ? ApiOpsCore.performedDates(Rules.tableObjects(sets), aliasMap, histSince, function (v) { try { return Rules.isoDateCell(v, fmt); } catch (e) { return ''; } }) : {};
+  } catch (e) { Api_log_('WARN', 'bootstrap', 'weekExerciseDates failed: ' + e, {}); }
   var weekVolume = null, unmapped = [];
   try {
     var vi = Rules.buildVolumeInput({ Sets: sets, ExerciseAlias: al, ExerciseMuscle: em, RuleParams: rp }, { formatDate: fmt });
@@ -725,6 +720,7 @@ function Api_buildBootstrap_(sessionDate) {
     gateState: gateState,
     trainingDays: trainingDays,
     exerciseAlias: aliasMap,
+    weekExerciseDates: weekExerciseDates, // B8: Exercise_ID -> performed dates of the last 3 weeks; the client keeps it current after each set
     params: params,
     plateSteps: plateSteps,
     swapCandidates: null,   // MIG-31/32

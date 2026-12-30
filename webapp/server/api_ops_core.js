@@ -83,6 +83,8 @@ var ApiOpsCore = (function () {
     return { stored: stored };
   }
 
+  /** B7: the once-per-week rule belongs to PLANNING. A performed repeat is a fact: it is stored and only warned about. @returns {{code:string, msg:string}} */
+  function weekRepeatWarning() { return { code: 'week_repeat', msg: 'Diese Übung wurde in dieser Trainingswoche bereits an einem anderen Tag trainiert. Der Satz ist gespeichert; die automatische Planung bietet sie in dieser Woche nicht erneut an.' }; }
   /** @param {any} b @param {string} exerciseId @param {string} date @returns {boolean} */
   function weekConflict(b, exerciseId, date) {
     var weekOf = b.ctx.schema.rules.weekOf;
@@ -106,12 +108,12 @@ var ApiOpsCore = (function () {
     }
     var ex = resolvedExercise(b.state, p);
     var date = (b.state.sessionDates || {})[p.sessionId] || (b.sessionRows[p.sessionId] || {}).Date || p.date;
-    if (t !== 'set_skip' && p.role !== 'warmup' && weekConflict(b, ex, date)) return { result: { opId: b.opId, status: 'rejected', err: { code: 'VALIDATION', msg: 'Diese Übung wurde in dieser Trainingswoche bereits an einem anderen Tag trainiert.', retryable: false } } };
+    var repeat = (t === 'set_log' || t === 'set_add') && p.role !== 'warmup' && weekConflict(b, ex, date); // corrections (set_edit) and skips never warn or block
     if (nk) keys.add(nk);
     var built = buildSetRow(b, p, 'S_' + b.opId, p.setNo);
     add('Sets', built.row);
     if (t !== 'set_skip' && p.role !== 'warmup' && ex) { var dates = (b.state.weekExerciseDates = b.state.weekExerciseDates || {})[ex] = (b.state.weekExerciseDates || {})[ex] || []; if (dates.indexOf(date) < 0) dates.push(date); }
-    stored = { rowRef: { tab: 'Sets', id: built.row.Set_ID }, computed: built.computed, warnings: built.warnings };
+    stored = { rowRef: { tab: 'Sets', id: built.row.Set_ID }, computed: built.computed, warnings: repeat ? built.warnings.concat([weekRepeatWarning()]) : built.warnings };
     return { stored: stored };
   }
 
@@ -188,9 +190,7 @@ var ApiOpsCore = (function () {
       if (hit) exerciseId = String(hit);
     }
     var date = (state.sessionDates || {})[p.sessionId] || (b.sessionRows[p.sessionId] || {}).Date || '';
-    if (weekConflict(b, exerciseId, date)) {
-      return { result: { opId: opId, status: 'rejected', err: { code: 'VALIDATION', msg: 'Diese Übung wurde in dieser Trainingswoche bereits an einem anderen Tag trainiert.', retryable: false } } };
-    }
+    var addWarnings = weekConflict(b, exerciseId, date) ? [weekRepeatWarning()] : []; // B7: stored and warned, never rejected
     var mapped = exerciseId !== '';
     var row = {
       Change_ID: changeId, Ts: now, Entity: 'plan', Entity_ID: p.sessionId, Action: 'update', Before_Json: '',
@@ -199,7 +199,7 @@ var ApiOpsCore = (function () {
     };
     add('ChangeLog', row);
     if (log) log.push(row); // a second add of the same slot later in this batch is a duplicate
-    return { stored: { rowRef: { tab: 'ChangeLog', id: changeId }, changeId: changeId, slotId: p.slotId, exerciseId: exerciseId, mapped: mapped } };
+    return { stored: { rowRef: { tab: 'ChangeLog', id: changeId }, changeId: changeId, slotId: p.slotId, exerciseId: exerciseId, mapped: mapped, warnings: addWarnings } };
   }
 
   /** @type {Record<string,string>} verifySnapshot reasons in plain German (issue #124 Q4) */
@@ -464,7 +464,28 @@ var ApiOpsCore = (function () {
     readiness: readiness, body_week: bodyWeek, health_flag_discard: healthFlagDiscard, outlook_save: outlookSave, proposal_decide: proposalDecide, pref_save: prefSave, note: note,
   };
 
-  return { HANDLERS: HANDLERS };
+  /**
+   * Exercise_ID -> distinct performed dates from raw Sets rows (superseded, skipped/deleted and warmup rows do not count; a typed name resolves through the alias map).
+   * ONE implementation for the write-path history (Api_performedState_) and the bootstrap (boot.weekExerciseDates, B8).
+   * @param {any[]} rows Sets rows (Set_ID, Supersedes_ID, Role, Status, Exercise_ID, Exercise_Typed, Date) @param {Record<string,string>} alias Alias_Norm -> Exercise_ID @param {string} since ISO lower bound ('' = none) @param {(v:any)=>string} iso cell -> yyyy-mm-dd or ''
+   * @returns {Record<string,string[]>}
+   */
+  function performedDates(rows, alias, since, iso) {
+    /** @type {Record<string,string[]>} */ var out = {};
+    /** @type {Record<string,boolean>} */ var gone = {};
+    rows.forEach(function (r) { if (r.Supersedes_ID) gone[String(r.Supersedes_ID)] = true; });
+    rows.forEach(function (r) {
+      if (gone[String(r.Set_ID)] || String(r.Role || '') === 'warmup' || /^(skipped|deleted)$/i.test(String(r.Status || ''))) return;
+      var id = String(r.Exercise_ID || '') || alias[aliasNorm(r.Exercise_Typed)];
+      var d = iso(r.Date);
+      if (!id || !d || (since && d < since)) return;
+      var dates = out[id] = out[id] || [];
+      if (dates.indexOf(d) < 0) dates.push(d);
+    });
+    return out;
+  }
+
+  return { HANDLERS: HANDLERS, performedDates: performedDates };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = ApiOpsCore;

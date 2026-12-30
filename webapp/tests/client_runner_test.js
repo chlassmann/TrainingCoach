@@ -80,11 +80,41 @@ test('session start snapshot survives offline queue and includes superset parts'
   assert.strictEqual(snapshot.exercises[0].sets, 3);
 });
 
-test('add and swap reject known other-day conflicts within Friday–Thursday', () => {
+test('B7: a performed repeat in the week is never blocked: addExercise saves it (exercise_add enqueued) and flags weekRepeat; a swap into a known conflict is saved with weekRepeat too', () => {
   const m = fresh({ exerciseAlias: { rudern: 'ROW' }, weekExerciseDates: { ROW: ['2026-11-06'], NEXT: ['2026-11-13'] }, weekPlan: { days: [{ date: '2026-11-12', exercises: [{ exerciseId: 'FUTURE' }] }] } });
-  assert.strictEqual(L.addExercise(m.st, { name: 'Rudern' }, m.deps), null);
-  assert.strictEqual(L.swapExercise(m.st, 0, 0, { name: 'Future', exerciseId: 'FUTURE' }, m.deps), false);
-  assert.ok(L.addExercise(m.st, { name: 'Next', exerciseId: 'NEXT' }, m.deps));
+  const before = m.ops.length;
+  const rep = L.addExercise(m.st, { name: 'Rudern' }, m.deps);
+  assert.ok(rep, 'saved, not null');
+  assert.strictEqual(/** @type {any} */ (rep).weekRepeat, true);
+  assert.strictEqual(m.ops.length, before + 1);
+  assert.strictEqual(m.ops[m.ops.length - 1].type, 'exercise_add');
+  assert.strictEqual(L.swapExercise(m.st, 0, 0, { name: 'Future', exerciseId: 'FUTURE' }, m.deps), true, 'swap into a known week conflict is saved, not refused');
+  assert.strictEqual(/** @type {any} */ (m.st.exercises[0]).weekRepeat, true, 'swap flags weekRepeat');
+  assert.strictEqual(L.swapExercise(m.st, 0, 0, { name: 'Fresh', exerciseId: 'FRESH' }, m.deps), true);
+  assert.ok(!(/** @type {any} */ (m.st.exercises[0]).weekRepeat), 'swap to a free exercise clears the flag');
+  const next = L.addExercise(m.st, { name: 'Next', exerciseId: 'NEXT' }, m.deps);
+  assert.ok(next && !(/** @type {any} */ (next).weekRepeat));
+});
+
+test('B8: addExercise decides from the bootstrap history alone (no api_weekPlan fetch), week boundary is Friday-Thursday, no history = no flag', () => {
+  const hist = (/** @type {string} */ d) => fresh({ weekExerciseDates: { ROW: [d] } }); // session date 2026-11-10 -> week 2026-11-06 .. 2026-11-12
+  const flag = (/** @type {any} */ m) => /** @type {any} */ (L.addExercise(m.st, { name: 'Rudern', exerciseId: 'ROW' }, m.deps)).weekRepeat === true;
+  assert.strictEqual(flag(hist('2026-11-06')), true, 'Friday = first day');
+  assert.strictEqual(flag(hist('2026-11-12')), true, 'Thursday = last day');
+  assert.strictEqual(flag(hist('2026-11-05')), false, 'previous Thursday is last week');
+  assert.strictEqual(flag(hist('2026-11-13')), false, 'next Friday is next week');
+  assert.strictEqual(flag(fresh({})), false, 'bootstrap without history');
+});
+
+test('B8: a confirmed set updates boot.weekExerciseDates locally, so the next session of the week (also offline) sees it', () => {
+  const boot = { weekExerciseDates: {} };
+  const m = fresh(boot);
+  tapRir(m.st, 0, 1); assert.ok(L.confirmRow(m.st, 0, m.deps).ok);
+  assert.deepStrictEqual(/** @type {any} */ (boot).weekExerciseDates.BENCH, ['2026-11-10']);
+  const later = L.buildState(PLAN, Object.assign({}, opts, { date: '2026-11-12' }), m.deps);
+  assert.strictEqual(/** @type {any} */ (L.addExercise(later, { name: 'Bankdrücken', exerciseId: 'BENCH' }, m.deps)).weekRepeat, true);
+  const noHist = fresh({}); tapRir(noHist.st, 0, 1); assert.ok(L.confirmRow(noHist.st, 0, noHist.deps).ok); // boot without a history map: created, never throws
+  assert.deepStrictEqual(/** @type {any} */ (noHist.deps.boot).weekExerciseDates.BENCH, ['2026-11-10']);
 });
 
 test('session_start sends the exact plan content for server-side snapshot verification', () => {
