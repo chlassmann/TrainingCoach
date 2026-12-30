@@ -143,12 +143,6 @@ var PlanRevisionCore = (function () {
     });
   }
 
-  /** @param {string} value @returns {string} */
-  function typeKey(value) {
-    var key = String(value == null ? '' : value).toLowerCase().replace(/[^a-z0-9]/g, '');
-    return key === 'lowera' ? 'legsa' : key === 'lowerb' ? 'fullbody' : key;
-  }
-
   /** @param {string} code @param {string} msg @returns {any} */
   function draftFail(code, msg) { return { ok: false, code: code, msg: msg }; }
 
@@ -166,7 +160,7 @@ var PlanRevisionCore = (function () {
     var rows = Array.isArray(session.rows) ? session.rows : [];
     if (!rows.length || rows.length > 14) return draftFail('SESSION_INVALID', 'AG-02 muss zwischen 1 und 14 Übungszeilen liefern.');
     if (String(session.date || '') !== String(current.date || '')) return draftFail('DATE_MISMATCH', 'Der überarbeitete Plan hat ein anderes Datum.');
-    if (typeKey(session.type) !== typeKey(current.sessionType)) return draftFail('TYPE_MISMATCH', 'Der überarbeitete Plan hat einen anderen Einheitentyp.');
+    // B5: the unit type is derived from the rows, not a fixed planning input: a differing AG-02 type is ignored (the derived current.sessionType stays)
     if (session.gym && current.gymId && String(session.gym) !== String(current.gymId)) return draftFail('GYM_MISMATCH', 'Der überarbeitete Plan hat ein anderes Gym.');
 
     var source = baseInput || {};
@@ -248,9 +242,22 @@ var PlanRevisionCore = (function () {
     return 'OP_pr-' + String(context && context.date || '').replace(/-/g, '') + '-' + hash(serialized, 5381) + hash(serialized, 52711);
   }
 
+  /**
+   * B5: gym and time budget of the day a job plans for. A synchronous revision names the current plan's gym and budget explicitly (p.gymId, p.timeBudgetMin) and they win over the outlook row,
+   * which may differ (explicit gym override); without an override the outlook day decides, as before.
+   * @param {any} day outlook day or null @param {{gymId?:string, timeBudgetMin?:number}} p @returns {{ok:boolean, gymId:string, minutes:number, err:string}}
+   */
+  function dayContext(day, p) {
+    var gymId = String(p && p.gymId || (day && day.gymId) || '');
+    var minutes = Number(p && p.timeBudgetMin) > 0 ? Number(p && p.timeBudgetMin) : Number(day && day.minutes) || 0;
+    if (!day && !(p && p.gymId && Number(p.timeBudgetMin) > 0)) return { ok: false, gymId: '', minutes: 0, err: 'Kein bestätigter Trainingstag im Ausblick.' };
+    if (!gymId || !minutes) return { ok: false, gymId: gymId, minutes: minutes, err: 'Gym oder Zeitbudget im Ausblick fehlt.' };
+    return { ok: true, gymId: gymId, minutes: minutes, err: '' };
+  }
+
   return {
     run: run, autoAcceptIds: autoAcceptIds, validationFindings: validationFindings,
-    inputFromDraft: inputFromDraft, opIdFor: opIdFor,
+    inputFromDraft: inputFromDraft, dayContext: dayContext, opIdFor: opIdFor,
     REVISION_VERSION: REVISION_VERSION, MAX_PLANNER_CALLS: MAX_PLANNER_CALLS
   };
 })();

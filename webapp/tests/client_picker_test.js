@@ -304,6 +304,18 @@ test('Nachtrag: exerciseOrder in the ops follows the reordered list', () => {
   const sets = r.ops.filter((o) => o.type === 'set_add');
   assert.deepStrictEqual(sets.map((o) => o.payload.exerciseId + ':' + o.payload.exerciseOrder), ['EX_lat:0', 'EX_row:1']);
 });
+test('B7/B8: offline retro entry of an exercise already done in that week is built (never blocked) and reports the repeat; the local history is updated after saving', () => {
+  const f = { date: '2026-11-10', type: 'Pull', gym: 'GYM_a', min: '', exs: [{ name: 'Rudern', exerciseId: 'EX_row', sets: [{ w: '60', r: '8', i: '2' }] }, { name: 'Latzug', exerciseId: 'EX_lat', sets: [{ w: '50', r: '10', i: '2' }] }] };
+  const boot = { weekExerciseDates: { EX_row: ['2026-11-07'], EX_lat: ['2026-11-04'] } }; // Latzug: previous week
+  const r = /** @type {any} */ (S.__test.retroPrepare(f, '2026-11-12', null, () => 0.5, boot.weekExerciseDates));
+  assert.ok(r.ok, r.err);
+  assert.strictEqual(r.ops.filter((/** @type {any} */ o) => o.type === 'set_add').length, 2);
+  assert.deepStrictEqual(r.weekRepeats, ['Rudern']);
+  S.__test.noteRetroHistory(boot, r.ops);
+  assert.deepStrictEqual(boot.weekExerciseDates.EX_row, ['2026-11-07', '2026-11-10']);
+  assert.deepStrictEqual(boot.weekExerciseDates.EX_lat, ['2026-11-04', '2026-11-10']);
+  assert.deepStrictEqual(/** @type {any} */ (S.__test.retroPrepare(f, '2026-11-12', null, () => 0.5)).weekRepeats, [], 'no history known: no warning');
+});
 test('runner moveExercise: only exercises without logged sets move (they may pass a started neighbour); the open tab follows', () => {
   /** @type {any} */ (globalThis).TcPicker = P; const R = require('../client/runner.js');
   const mk = (/** @type {string} */ n, /** @type {string[]} */ rows) => ({ name: n, rows: rows.map((s, i) => ({ no: i + 1, status: s })) });

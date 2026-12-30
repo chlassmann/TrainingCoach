@@ -223,6 +223,25 @@ test('inputFromDraft: AG-02 rows replace one frozen day while runner structure s
   assert.strictEqual(PlanRevisionCore.inputFromDraft(conflict, base, current).ok, false);
 });
 
+test('B5: a draft typed Other against the derived type Upper is accepted and keeps the derived type; the date and gym checks stay', () => {
+  const current = result({ plan: Object.assign({}, result().plan, { sessionType: 'Upper' }) });
+  const draft = { sessions: [{ date: '2026-12-19', type: 'Other', gym: 'GYM_a', rows: [{ exercise_id: 'EX_bench', sets: 3 }] }] };
+  const out = PlanRevisionCore.inputFromDraft(draft, { templates: [] }, current);
+  assert.strictEqual(out.ok, true, out.msg);
+  assert.strictEqual(out.input.sessionType, 'Upper');
+  assert.strictEqual(out.input.date, '2026-12-19');
+});
+
+test('B5: dayContext takes date-bound gym and budget from an explicit override (revision) over the outlook day; without override the outlook decides', () => {
+  const day = { date: '2026-12-19', gymId: 'GYM_a', minutes: 75 };
+  assert.deepStrictEqual(PlanRevisionCore.dayContext(day, { gymId: 'GYM_b', timeBudgetMin: 50 }), { ok: true, gymId: 'GYM_b', minutes: 50, err: '' });
+  assert.deepStrictEqual(PlanRevisionCore.dayContext(day, {}), { ok: true, gymId: 'GYM_a', minutes: 75, err: '' });
+  assert.deepStrictEqual(PlanRevisionCore.dayContext(day, { timeBudgetMin: 50 }), { ok: true, gymId: 'GYM_a', minutes: 50, err: '' });
+  assert.deepStrictEqual(PlanRevisionCore.dayContext(null, { gymId: 'GYM_b', timeBudgetMin: 50 }), { ok: true, gymId: 'GYM_b', minutes: 50, err: '' }, 'no outlook row needed when the revision names gym and budget');
+  assert.strictEqual(PlanRevisionCore.dayContext(null, {}).ok, false);
+  assert.strictEqual(PlanRevisionCore.dayContext({ date: 'd', gymId: '', minutes: 60 }, {}).ok, false);
+});
+
 test('inputFromDraft: wrong day/type/gym and ambiguous supersets are rejected instead of silently changed', () => {
   const current = result();
   const base = { templates: [] };
@@ -232,7 +251,7 @@ test('inputFromDraft: wrong day/type/gym and ambiguous supersets are rejected in
   assert.strictEqual(PlanRevisionCore.inputFromDraft(wrongDate, base, current).code, 'DATE_MISMATCH');
   const wrongType = JSON.parse(JSON.stringify(draft));
   wrongType.sessions[0].type = 'Pull';
-  assert.strictEqual(PlanRevisionCore.inputFromDraft(wrongType, base, current).code, 'TYPE_MISMATCH');
+  assert.strictEqual(PlanRevisionCore.inputFromDraft(wrongType, base, current).ok, true, 'B5: the session type is no fixed planning input, it is derived from the rows'); // was TYPE_MISMATCH
   const wrongGym = JSON.parse(JSON.stringify(draft));
   wrongGym.sessions[0].gym = 'GYM_b';
   assert.strictEqual(PlanRevisionCore.inputFromDraft(wrongGym, base, current).code, 'GYM_MISMATCH');

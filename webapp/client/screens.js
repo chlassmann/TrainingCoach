@@ -392,13 +392,35 @@ var TcScreens = (function () {
   }
   /**
    * Save gate: validate FIRST (a missing RIR is reported with the exercise name), and only a fully valid form asks about untouched plan values.
-   * @param {any} f form (date, type, gym, min, exs) @param {string} today @param {Record<string,string>|null} alias @param {() => number} random
-   * @returns {{ok:boolean, err:string, sessionId:string, date:string, ops:Array<{type:string, payload:any}>, confirm:string[]}}
+   * B7: a repeat of an exercise already trained in that Friday-Thursday week (known history, optional) is only reported in weekRepeats, never blocked.
+   * @param {any} f form (date, type, gym, min, exs) @param {string} today @param {Record<string,string>|null} alias @param {() => number} random @param {Record<string,string[]>} [history] boot.weekExerciseDates
+   * @returns {{ok:boolean, err:string, sessionId:string, date:string, ops:Array<{type:string, payload:any}>, confirm:string[], weekRepeats:string[]}}
    */
-  function retroPrepare(f, today, alias, random) {
+  function retroPrepare(f, today, alias, random, history) {
     var r = buildRetroOps({ date: f.date, type: f.type, gym: f.gym, min: f.min, exs: f.exs }, today, alias, random);
     var named = f.exs.filter(function (/** @type {any} */ e) { return e.sets.some(function (/** @type {any} */ s) { return s.w.trim() || s.r.trim() || s.i.trim(); }); });
-    return Object.assign({ confirm: /** @type {string[]} */ ([]) }, r, { confirm: r.ok ? untouchedPlanned(named) : /** @type {string[]} */ ([]) });
+    /** @type {string[]} */ var weekRepeats = [];
+    if (r.ok && history) {
+      var wk = weekOfIso(r.date);
+      r.ops.forEach(function (o) {
+        var id = o.type === 'set_add' && o.payload.exerciseId;
+        var dates = id && history[id];
+        if (dates && dates.some(function (/** @type {string} */ d) { return d !== r.date && weekOfIso(d) === wk; }) && weekRepeats.indexOf(o.payload.exerciseTyped) < 0) weekRepeats.push(o.payload.exerciseTyped);
+      });
+    }
+    return Object.assign({ confirm: /** @type {string[]} */ ([]), weekRepeats: weekRepeats }, r, { confirm: r.ok ? untouchedPlanned(named) : /** @type {string[]} */ ([]) });
+  }
+  /** B8: after a retro entry is queued, its performed exercises join the local week history (offline-safe). @param {any} boot @param {Array<{type:string, payload:any}>} ops */
+  function noteRetroHistory(boot, ops) {
+    if (!boot) return;
+    try {
+      var map = boot.weekExerciseDates = boot.weekExerciseDates || {};
+      ops.forEach(function (o) {
+        if (o.type !== 'set_add' || !o.payload.exerciseId) return;
+        var dates = map[o.payload.exerciseId] = map[o.payload.exerciseId] || [];
+        if (dates.indexOf(o.payload.date) < 0) dates.push(o.payload.date);
+      });
+    } catch { /* read-only boot copy */ }
   }
   /** RIR chips of the Nachtrag form. An empty RIR is rejected by validateHistEdit, so there is no empty chip; "andere" opens the text field for half values. */
   var RIR_CHIPS = ['0', '1', '2', '3', '4', '5'];
@@ -1087,16 +1109,17 @@ var TcScreens = (function () {
       var f = st.hist.add; if (!f) return;
       var boot = /** @type {any} */ (ctx.bootstrap());
       var gym = f.gym === '__other' ? f.gymOther : f.gym;
-      var r = retroPrepare({ date: f.date, type: f.type, gym: gym, min: f.min, exs: f.exs }, today(), (boot && boot.exerciseAlias) || null, Math.random);
+      var r = retroPrepare({ date: f.date, type: f.type, gym: gym, min: f.min, exs: f.exs }, today(), (boot && boot.exerciseAlias) || null, Math.random, boot && boot.weekExerciseDates);
       if (!r.ok) { f.err = r.err; render(); return; }
       if (r.confirm.length && !f.askedPlan) { // valid, but prefilled from the plan and never edited or confirmed: ask INLINE before it is logged as performed
         f.ask = { msg: 'Unverändert aus Plan: ' + r.confirm.join(', ') + ' – so speichern?', yes: 'So speichern', no: 'Zurück', onYes: function () { f.askedPlan = true; retroSave(); } };
         render(); return;
       }
       r.ops.forEach(function (o) { ctx.queue.enqueue(o.type, o.payload); });
+      noteRetroHistory(boot, r.ops);
       if (ctx.kick) ctx.kick(true);
       st.hist.add = null; st.hist.f = undefined; st.hist.dirtyWeek = st.hist.weekStart = weekOfIso(r.date); st.hist.data = null; st.hist.open = r.sessionId; st.hist.editing = null;
-      st.hist.msg = 'Nachgetragen: ' + deDate(r.date) + ' (' + (r.ops.length - 2) + ' Sätze). Wird gesendet, sobald Verbindung besteht.';
+      st.hist.msg = 'Nachgetragen: ' + deDate(r.date) + ' (' + (r.ops.length - 2) + ' Sätze). Wird gesendet, sobald Verbindung besteht.' + (r.weekRepeats.length ? ' Hinweis: ' + r.weekRepeats.join(', ') + ' wurde in dieser Woche schon an einem anderen Tag trainiert (gespeichert).' : '');
       render(); loadHist();
     }
     function renderRetro() {
@@ -2148,7 +2171,7 @@ var TcScreens = (function () {
     /** @type {((tab:string)=>void)|undefined} */ showTab: undefined,
     /** @type {(()=>string)|undefined} */ bodyDue: undefined,
     checkBody: checkBody, // the one body check: TcShot gets it as ctx.validateBody (drift-tested against ScreensCore.validateBodyWeek)
-    __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, pickedRetroRow: pickedRetroRow, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, inboxActions: inboxActions, decisionButtons: decisionButtons, decideMessage: decideMessage, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT,
+    __test: { histRows: histRows, sortRows: sortRows, RETRO_TYPES: RETRO_TYPES, buildRetroOps: buildRetroOps, noteRetroHistory: noteRetroHistory, retroTypeOf: retroTypeOf, retroDateBounds: retroDateBounds, prefillRetro: prefillRetro, pickedRetroRow: pickedRetroRow, nextRetroSet: nextRetroSet, moveRetroExercise: moveRetroExercise, ddOptions: ddOptions, RIR_CHIPS: RIR_CHIPS, retroPrepare: retroPrepare, untouchedPlanned: untouchedPlanned, applyRetroDate: applyRetroDate, clearUntouchedPlanned: clearUntouchedPlanned, parseDateInput: parseDateInput, histSetText: histSetText, filterHist: filterHist, histOptions: histOptions, validateHistEdit: validateHistEdit, histEditPayload: histEditPayload, inboxModel: inboxModel, inboxActions: inboxActions, decisionButtons: decisionButtons, decideMessage: decideMessage, weekOfIso: weekOfIso, weekFromBootstrap: weekFromBootstrap, checkBody: checkBody, groupStatus: groupStatus, meanOf: meanOf, readinessEffect: readinessEffect, num: num, GROUP_NAMES: GROUP_NAMES, STATUS_TEXT: STATUS_TEXT,
       presentDe: presentDe, gymLinkRows: gymLinkRows, linkCountFor: linkCountFor, weekPlanModel: weekPlanModel } };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcScreens;
