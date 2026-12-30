@@ -6,7 +6,7 @@
  * unreachable Ausblick tab — code exists, a stale parallel copy silently drops it).
  * Pinned today:
  * - SESSION_TYPES values across 7 copies under 3 different names: server/api_core.js + server/proposal_core.js +
- *   client/runner.js (SESSION_TYPES), server/Api_outlook.gs (API_OUT_SESSION_TYPES),
+ *   client/runner.js + client/outlook.js (SESSION_TYPES), server/Api_outlook.gs (API_OUT_SESSION_TYPES),
  *   server/agents_core.js (PLAN_TYPES), client/screens.js (RETRO_TYPES, [value,label] pairs).
  * - client/screens.js KIND_DE covers exactly server/proposal_core.js KINDS: every proposal kind has a German
  *   label (a new kind without label falls back to the generic 'Vorschlag' — that gap is how drift starts).
@@ -57,6 +57,7 @@ const proposalCore = read('server/proposal_core.js');
 const agentsCore = read('server/agents_core.js');
 const apiOutlook = read('server/Api_outlook.gs');
 const runner = read('client/runner.js');
+const outlook = read('client/outlook.js');
 const screens = read('client/screens.js');
 
 const SESSION_COPIES = [
@@ -65,6 +66,7 @@ const SESSION_COPIES = [
   ['server/agents_core.js', list(agentsCore, 'PLAN_TYPES', 'server/agents_core.js')],
   ['server/Api_outlook.gs', list(apiOutlook, 'API_OUT_SESSION_TYPES', 'server/Api_outlook.gs')],
   ['client/runner.js', list(runner, 'SESSION_TYPES', 'client/runner.js')],
+  ['client/outlook.js', list(outlook, 'SESSION_TYPES', 'client/outlook.js')],
   ['client/screens.js', pairFirsts(screens, 'RETRO_TYPES', 'client/screens.js')]
 ];
 

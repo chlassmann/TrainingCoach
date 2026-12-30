@@ -41,7 +41,7 @@ var OutlookCore = (function () {
    */
   function parseIsoDay(v) {
     if (typeof v === 'number') return null; // serials are never a day
-    if (v instanceof Date) return isFinite(v.getTime()) ? toIso(v.getTime()) : null;
+    if (v instanceof Date) return toIso(v.getTime());
     var s = String(v == null ? '' : v).trim();
     var m = /^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/.exec(s);
     if (!m) return null;
@@ -219,32 +219,54 @@ var OutlookCore = (function () {
   }
 
   /**
-   * Resolve explicit outlook commitments; legacy generated days and type overrides are ignored.
+   * Resolve the effective day values: explicit fields win, auto inherits the weekday defaults supplied by the caller
+   * (D139: defaults beat per-session entry). Training no -> no session.
+   * @param {{Date:string, Training:string, Gym_ID?:string, Time_Budget_Min?:any, Session_Type_Override?:string}} day
+   * @param {{gym:string, minutes:number, typeByDow:Record<number,string>}} defaults
+   * @returns {{date:string, training:string, gymId:string, minutes:number, sessionType:string}}
+   */
+  function resolveDefaults(day, defaults) {
+    var date = parseIsoDay(day.Date) || String(day.Date);
+    var training = String(day.Training || 'auto').toLowerCase();
+    if (training === 'no') return { date: date, training: training, gymId: String(day.Gym_ID || ''), minutes: day.Time_Budget_Min === '' || day.Time_Budget_Min == null ? 0 : Number(day.Time_Budget_Min), sessionType: '' };
+    var dow = new Date(toMs(date)).getUTCDay();
+    var gymId = String(day.Gym_ID || defaults.gym || '');
+    var minutes = day.Time_Budget_Min === '' || day.Time_Budget_Min == null ? Number(defaults.minutes) : Number(day.Time_Budget_Min);
+    var sessionType = String(day.Session_Type_Override || (defaults.typeByDow && defaults.typeByDow[dow]) || '');
+    return { date: date, training: training, gymId: gymId, minutes: minutes, sessionType: sessionType };
+  }
+
+  /**
+   * Overlay the outlook on the generator's split days (D139/D140): a day with Training=no is dropped (the horizon gets fewer
+   * sessions); gym/minutes/type overrides are applied to the day. Pure; used by the horizon_update job input.
    * @param {Array<{date:string, type:string, gymId?:string, minutes?:number}>} days
    * @param {any[]} outlookRows OutlookDays rows (objects or arrays)
-   * @returns {{days:Array<{date:string,type:string,gymId:string,minutes:number}>, dropped:string[], warnings:Array<{code:string,msg:string}>}}
+   * @returns {{days:Array<{date:string,type:string,gymId?:string,minutes?:number}>, dropped:string[]}}
    */
   function applyToDays(days, outlookRows) {
     /** @type {Record<string, any>} */ var byDate = {};
-    /** @type {Array<{code:string,msg:string}>} */ var warnings = [];
-    /** @type {string[]} */ var dropped = [];
     (outlookRows || []).forEach(function (r) {
       var d = parseIsoDay(Array.isArray(r) ? r[0] : r.Date);
       if (d) byDate[d] = r;
-      else warnings.push({ code: 'outlook_date_invalid', msg: 'Ausblick enthält ein unlesbares Datum.' });
     });
-    /** @type {Array<{date:string,type:string,gymId:string,minutes:number}>} */ var out = [];
-    Object.keys(byDate).sort().forEach(function (date) {
-      var row = byDate[date];
-      if (String((Array.isArray(row) ? row[1] : row.Training) || '').trim().toLowerCase() !== 'yes') { dropped.push(date); return; }
-      var gym = String((Array.isArray(row) ? row[2] : row.Gym_ID) || '').trim();
-      var rawMinutes = Array.isArray(row) ? row[3] : row.Time_Budget_Min;
-      var minutes = Number(rawMinutes);
-      if (!/^GYM_[A-Za-z0-9_.:-]+$/.test(gym)) { gym = ''; warnings.push({ code: 'outlook_gym_missing', msg: date + ': Gym fehlt oder ist ungültig.' }); }
-      if (!Number.isInteger(minutes) || minutes < MIN_MINUTES || minutes > MAX_MINUTES) { minutes = 0; warnings.push({ code: 'outlook_budget_missing', msg: date + ': Zeitbudget fehlt oder ist ungültig.' }); }
-      out.push({ date: date, type: '', gymId: gym, minutes: minutes });
+    /** @type {Array<{date:string,type:string,gymId?:string,minutes?:number}>} */ var out = [];
+    /** @type {string[]} */ var dropped = [];
+    (days || []).forEach(function (day) {
+      var d = parseIsoDay(day.date);
+      var row = d ? byDate[d] : null;
+      if (row) {
+        var training = String(Array.isArray(row) ? row[1] : row.Training).toLowerCase();
+        if (training === 'no') { dropped.push(/** @type {string} */ (d)); return; }
+        var gym = String(Array.isArray(row) ? row[2] : row.Gym_ID || '');
+        var mins = Array.isArray(row) ? row[3] : row.Time_Budget_Min;
+        var ty = String(Array.isArray(row) ? row[4] : row.Session_Type_Override || '');
+        /** @type {{date:string,type:string,gymId?:string,minutes?:number}} */ var nd = { date: /** @type {string} */ (d), type: ty || String(day.type || '') };
+        if (gym) nd.gymId = gym;
+        if (mins !== '' && mins != null && isFinite(Number(mins))) nd.minutes = Number(mins);
+        out.push(nd);
+      } else out.push(day);
     });
-    return { days: out, dropped: dropped, warnings: warnings };
+    return { days: out, dropped: dropped };
   }
 
   /**
@@ -282,7 +304,7 @@ var OutlookCore = (function () {
   return {
     weekOf: weekOf, parseIsoDay: parseIsoDay, weekdayPatterns: weekdayPatterns, capFor: capFor, revOf: revOf,
     validateDay: validateDay, validateBatch: validateBatch, capacityDiff: capacityDiff,
-    rangeSet: rangeSet, applyToRows: applyToRows, applyToDays: applyToDays,
+    rangeSet: rangeSet, applyToRows: applyToRows, resolveDefaults: resolveDefaults, applyToDays: applyToDays,
     MIN_MINUTES: MIN_MINUTES, MAX_NOTE: MAX_NOTE, TRAINING_VALUES: TRAINING_VALUES
   };
 })();

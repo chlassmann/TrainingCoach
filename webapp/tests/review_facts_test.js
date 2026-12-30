@@ -66,15 +66,6 @@ test('no plan rows (session not persisted in PlanSessions): only the explicit un
   assert.deepStrictEqual(r2.unplanned, [{ exerciseId: 'EX_other', typed: '' }]);
 });
 
-test('start snapshot overrides later plan rows, including an empty snapshot', () => {
-  const base = { session: SESSION, sets: [setRow({ Exercise_ID: 'EX_bench', RIR: '5' })], planItems: [{ Exercise_ID: 'EX_row', Target_RIR: 2 }], params: PARAMS, safetyKeywords: [] };
-  const withPlan = ReviewFactsCore.collectFacts(Object.assign({}, base, { planSnapshot: { date: SESSION.Date, exercises: [{ exerciseId: 'EX_bench', sets: 2, targetRir: 2 }] } }));
-  assert.deepStrictEqual(withPlan.unplanned, []);
-  assert.strictEqual(withPlan.rirOutliers.length, 1);
-  const empty = ReviewFactsCore.collectFacts(Object.assign({}, base, { planSnapshot: { date: SESSION.Date, exercises: [] } }));
-  assert.deepStrictEqual(empty.unplanned, [{ exerciseId: 'EX_bench', typed: '' }]);
-});
-
 test('RIR outliers: |RIR - Target_RIR| > 2 flagged; missing target defaults to 2; missing RIR is unknown, see next test', () => {
   const r = ReviewFactsCore.collectFacts({
     session: SESSION,

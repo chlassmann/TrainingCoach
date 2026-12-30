@@ -191,11 +191,11 @@ test('autoAcceptIds: the complete time-fit chain and only the first swap per exe
   assert.deepStrictEqual(PlanRevisionCore.autoAcceptIds(r), ['swap:A:B', 'swap:D:E', 'cut:A:1', 'superset:A+B', 'drop:B']);
 });
 
-test('inputFromDraft: AG-02 rows replace one frozen day while runner structure survives', () => {
+test('inputFromDraft: AG-02 rows become a fresh template while catalogue metadata and runner structure survive', () => {
   const current = result();
   const base = {
     date: '2026-12-19', sessionType: 'Push', gymId: 'GYM_a', timeBudgetMin: 60, accepted: ['old'], horizon: [{ Target_Sets: 4 }], weekPlan: [{ date: '2026-12-19' }], rules: { marker: true },
-    frozenWeek: { days: [{ date: '2026-12-19', exercises: [{ exerciseId: 'EX_bench', sets: 4, kind: 'multi', structure: 'topset_backoff' }] }, { date: '2026-12-20', exercises: [{ exerciseId: 'EX_other', sets: 2, kind: 'iso' }] }] }
+    templates: [{ Plan_Item_ID: 'base', Horizon_ID: 'H', Date: '2026-12-01', Session_Type: 'Push', Pos: 1, Exercise_ID: 'EX_bench', Sets: 4, Rep_Min: 6, Rep_Max: 8, Target_RIR: '1-2', Rest_s: 150, Structure: 'topset_backoff', Notes: 'alt', Cue: 'Kontrolliert' }]
   };
   const draft = { scope: 'daily', schemaV: 1, sessions: [{ date: '2026-12-19', type: 'Push', gym: 'GYM_a', rows: [
     { exercise_id: 'EX_bench', sets: 3, reps: '5-7', target_rir: '2-3', rest_s: 180, note: 'neu' },
@@ -204,23 +204,21 @@ test('inputFromDraft: AG-02 rows replace one frozen day while runner structure s
   ] }] };
   const out = PlanRevisionCore.inputFromDraft(draft, base, current);
   assert.strictEqual(out.ok, true, out.msg);
-  const days = out.input.frozenWeek.days;
-  const exercises = days.find((/** @type {any} */ d) => d.date === '2026-12-19').exercises;
-  assert.strictEqual(exercises[0].structure, 'topset_backoff');
-  assert.strictEqual(exercises[0].kind, 'multi');
-  assert.strictEqual(exercises[0].sets, 3);
-  assert.strictEqual(exercises[0].repMin, 5);
-  assert.strictEqual(exercises[0].repMax, 7);
-  assert.strictEqual(exercises[0].targetRir, '2-3');
-  assert.strictEqual(exercises[0].restSec, 180);
-  assert.strictEqual(exercises[1].supersetGroup, exercises[2].supersetGroup);
-  assert.strictEqual(days.find((/** @type {any} */ d) => d.date === '2026-12-20').exercises[0].exerciseId, 'EX_other');
+  assert.strictEqual(out.input.templates[0].Date, '9999-12-31');
+  assert.strictEqual(out.input.templates[0].Structure, 'topset_backoff');
+  assert.strictEqual(out.input.templates[0].Cue, 'Kontrolliert');
+  assert.strictEqual(out.input.templates[0].Sets, 3);
+  assert.strictEqual(out.input.templates[0].Rep_Min, 5);
+  assert.strictEqual(out.input.templates[0].Rep_Max, 7);
+  assert.strictEqual(out.input.templates[0].Target_RIR, '2-3');
+  assert.strictEqual(out.input.templates[0].Rest_s, 180);
+  assert.strictEqual(out.input.templates[0].Notes, 'neu');
+  assert.strictEqual(out.input.templates[1].Superset_Group, out.input.templates[2].Superset_Group);
+  assert.deepStrictEqual(out.input.accepted, []);
+  assert.deepStrictEqual(out.input.horizon, []);
+  assert.strictEqual(out.input.weekPlan, null);
   assert.strictEqual(out.input.rules, base.rules);
-  assert.strictEqual(base.frozenWeek.days[0].exercises[0].sets, 4);
-  assert.strictEqual(PlanRevisionCore.inputFromDraft(draft, Object.assign({}, base, { weekExerciseDates: { EX_bench: ['2026-12-18'] } }), current).ok, false);
-  assert.strictEqual(PlanRevisionCore.inputFromDraft(draft, Object.assign({}, base, { weekExerciseDates: { EX_bench: ['2026-12-17'] } }), current).ok, true);
-  const conflict = JSON.parse(JSON.stringify(draft)); conflict.sessions[0].rows[0].exercise_id = 'EX_other';
-  assert.strictEqual(PlanRevisionCore.inputFromDraft(conflict, base, current).ok, false);
+  assert.strictEqual(base.templates.length, 1, 'the source input is not mutated');
 });
 
 test('inputFromDraft: wrong day/type/gym and ambiguous supersets are rejected instead of silently changed', () => {

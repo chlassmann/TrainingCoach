@@ -26,10 +26,7 @@ const params = {
   'deload.load.pct': 0.2, 'deload.reps.add.min': 3, 'deload.reps.add.max': 5, 'deload.reps.cap': 15, 'plate.step.default': 2.5
 };
 const CORE = ['Chest', 'Back', 'Side Delts', 'Rear Delts', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Glutes', 'Calves'];
-/** @type {Record<number, string>} */
-const SPLIT = { 5: 'Pull', 6: 'Push', 0: 'LegsA', 2: 'Upper', 3: 'FullBody' };
-const OUTLOOK = ['2026-10-02', '2026-11-13', '2026-11-14', '2026-11-15', '2026-11-17', '2026-11-18', '2026-11-20', '2026-11-21', '2026-11-22', '2026-11-24', '2026-11-25'].map(Date => ({ Date, Training: 'yes', Gym_ID: 'GYM_elz', Time_Budget_Min: 60 }));
-const legacyDays = () => ReviewCore.horizonDays('2026-11-13', 14, OUTLOOK).map(d => ({ date: d.date, type: SPLIT[new Date(d.date + 'T00:00:00Z').getUTCDay()] }));
+const SPLIT = { 5: 'Pull', 6: 'Push', 0: 'LegsA', 2: 'Upper', 3: 'FullBody' }; // = Cycle.split_json value from the sheet (test fixture, not code)
 const exercises = [
   { Exercise_ID: 'EX_bench_press', Name_DE: 'Bankdrücken', Equipment_Type: 'barbell' },
   { Exercise_ID: 'EX_cable_fly', Name_DE: 'Kabelfliegende', Equipment_Type: 'cable' },
@@ -278,28 +275,17 @@ test('AG-03: the review prompt carries the validate result as data, allowlists r
   assert.ok(d.allowed_rules.includes('PR_001') && d.allowed_rules.includes('no_vertical_pull'));
 });
 
-test('LLM draft checks all performed and reserved dates even when the last date matches the draft', () => {
-  const inp = input({ date: '2026-11-12', weekExerciseDates: { EX_bench_press: ['2026-11-07', '2026-11-12'] }, frozenWeek: { days: [{ date: '2026-11-10', exercises: [{ exerciseId: 'EX_bench_press' }] }] } });
-  const draft = { sessions: [{ date: '2026-11-12', weekday: 'Thu', exercises: [{ exerciseId: 'EX_bench_press', sets: 2 }] }] };
-  const result = AgentsCore.validateDraft(inp, draft, { validatePlan: () => ({ issues: [], warnings: [] }) }, undefined);
-  assert.strictEqual(result.passed, false);
-  assert.ok(result.issues.some((/** @type {any} */ i) => i.code === 'exercise_repeated_in_week'));
-  const next = input({ date: '2026-11-13', weekExerciseDates: { EX_bench_press: ['2026-11-12'] } });
-  draft.sessions[0].date = '2026-11-13'; draft.sessions[0].weekday = 'Fri';
-  assert.strictEqual(AgentsCore.validateDraft(next, draft, { validatePlan: () => ({ issues: [], warnings: [] }) }, undefined).passed, true);
-});
-
-test('assembleHorizonInput ignores legacy template rows', () => {
-  const days = legacyDays();
-  const inp = AgentsCore.assembleHorizonInput({ date: '2026-11-12', params, prefs, exercises, muscles, coreGroups: CORE, weekVolume: {}, templates: [{ Pos: 1, Exercise_ID: 'EX_old', Session_Type: 'Push' }], days });
-  assert.strictEqual(inp.rowsByType, undefined);
-  assert.deepStrictEqual(inp.days, days);
+test('assembleHorizonInput: template reps come from the PlanSessions columns Rep_Min/Rep_Max (no Reps/Rep_Range column exists)', () => {
+  const days = ReviewCore.horizonDays('2026-11-13', 14, SPLIT);
+  const templates = [{ Pos: 1, Exercise_ID: 'EX_bench_press', Session_Type: 'Push', Sets: 3, Rep_Min: 6, Rep_Max: 8 }, { Pos: 2, Exercise_ID: 'EX_cable_fly', Session_Type: 'Push', Sets: 2, Rep_Min: 12, Rep_Max: 12 }, { Pos: 3, Exercise_ID: 'EX_x', Session_Type: 'Push', Sets: 2 }];
+  const inp = AgentsCore.assembleHorizonInput({ date: '2026-11-12', params, prefs, exercises, muscles, coreGroups: CORE, weekVolume: {}, templates, days });
+  assert.deepStrictEqual(inp.rowsByType.Push.map((/** @type {any} */ r) => r.reps), ['6-8', '12', undefined]);
 });
 
 // ---------- horizon, deload, weekly ----------
 
 test('horizon: a week-by-week violation reaches the inbox as a blocker (kind horizon, pending); later weeks are checked as full weeks', () => {
-  const days = legacyDays();
+  const days = ReviewCore.horizonDays('2026-11-13', 14, SPLIT);
   assert.deepStrictEqual(days.slice(0, 3).map((d) => d.type), ['Pull', 'Push', 'LegsA']);
   const inp = AgentsCore.assembleHorizonInput({ date: '2026-11-12', params, prefs, exercises, muscles, coreGroups: CORE, weekVolume: {}, templates: [], days });
   const draft = { scope: 'horizon', schemaV: 1, assumptions: null, changes_vs_horizon: null, proposed_changes: null, sessions: [{ date: '2026-11-14', type: 'Push', gym: null, est_min: null, rows: [{ exercise_id: 'EX_bench_press', sets: 8, reps: null, target_rir: null, rest_s: null, superset_with: null, role: null, note: null }, { exercise_id: 'EX_cable_fly', sets: 8, reps: null, target_rir: null, rest_s: null, superset_with: null, role: null, note: null }] }] };
@@ -344,12 +330,12 @@ test('weekly review: the pure pieces work (deload signals, untraceable numbers, 
 // ---------- client job API helpers ----------
 
 test('client API: allow-listed types and params only; FL-08 afterDate -> next split day; jobView hides params and payload', () => {
-  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-12', OUTLOOK), '2026-11-13'); // Thu -> Fri
-  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-15', OUTLOOK), '2026-11-17'); // Sun -> Tue
-  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-16', OUTLOOK), '2026-11-17'); // Mon -> Tue (Mo is a rest day)
-  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-18', OUTLOOK), '2026-11-20'); // Wed -> Fri
+  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-12', SPLIT), '2026-11-13'); // Thu -> Fri
+  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-15', SPLIT), '2026-11-17'); // Sun -> Tue
+  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-16', SPLIT), '2026-11-17'); // Mon -> Tue (Mo is a rest day)
+  assert.strictEqual(ReviewCore.nextTrainingDay('2026-11-18', SPLIT), '2026-11-20'); // Wed -> Fri
   assert.strictEqual(ReviewCore.sanitizeEnqueue('daily_plan', { afterDate: '2026-11-18' }).ok, false, 'afterDate without split (sheet missing) fails closed');
-  const ok = ReviewCore.sanitizeEnqueue('daily_plan', { afterDate: '2026-11-18', gymId: 'GYM_elz', evil: 'x', findings: [1] }, OUTLOOK);
+  const ok = ReviewCore.sanitizeEnqueue('daily_plan', { afterDate: '2026-11-18', gymId: 'GYM_elz', evil: 'x', findings: [1] }, SPLIT);
   assert.deepStrictEqual(ok, { ok: true, type: 'daily_plan', params: { date: '2026-11-20', gymId: 'GYM_elz' } });
   assert.deepStrictEqual(ReviewCore.sanitizeEnqueue('plan_review', { proposalId: 'PR_J1' }), { ok: true, type: 'plan_review', params: { proposalId: 'PR_J1' } }, 'D165: manual plan review of a stored proposal');
   assert.strictEqual(ReviewCore.sanitizeEnqueue('plan_review', { date: '2026-11-12' }).ok, false, 'plan_review needs a proposalId, not a date');
@@ -499,7 +485,7 @@ test('F5: updateProposal failing after the paid call is retried in place (one LL
 });
 
 test('F6: an over-limit proposal (big horizon) is a PERMANENT German failure, never retried; the plan is stored once', () => {
-  const days = legacyDays();
+  const days = ReviewCore.horizonDays('2026-11-13', 14, SPLIT);
   const inp = AgentsCore.assembleHorizonInput({ date: '2026-11-12', params, prefs, exercises, muscles, coreGroups: CORE, weekVolume: {}, templates: [], days });
   const rowsOf = () => Array.from({ length: 10 }, () => ({ exercise_id: 'EX_bench_press', sets: 3, reps: '6-8' }));
   const big = { scope: 'horizon', schemaV: 1, assumptions: null, changes_vs_horizon: null, proposed_changes: null, sessions: days.slice(0, 10).map((d) => ({ date: d.date, type: d.type, gym: null, est_min: null, rows: rowsOf().map((r) => Object.assign({ reps: null, target_rir: null, rest_s: null, superset_with: null, role: null, note: null }, r)) })) };
@@ -609,28 +595,6 @@ function loadGs(file, globals) {
   return ctx;
 }
 
-test('job context includes saved reservations and active history, not warmups or superseded sets', () => {
-  /** @type {Record<string,any>} */ const sheets = {
-    Sets: { rows: [
-      { Set_ID: 'old', Date: '2026-11-13', Exercise_ID: 'EX_old', Status: 'done' },
-      { Set_ID: 'new', Supersedes_ID: 'old', Date: '2026-11-13', Exercise_Typed: 'Rudern', Status: 'done' },
-      { Set_ID: 'warm', Date: '2026-11-14', Exercise_ID: 'EX_warm', Role: 'warmup' },
-      { Set_ID: 'skip', Date: '2026-11-14', Exercise_ID: 'EX_skip', Status: 'skipped' },
-      { Set_ID: 'prev', Date: '2026-11-12', Exercise_ID: 'EX_prev' }
-    ] },
-    ExerciseAlias: { rows: [{ Alias_Norm: 'rudern', Exercise_ID: 'EX_row' }] },
-    WeekPlan: { rows: [{ Week_Start: '2026-11-13', Plan_Json: JSON.stringify({ planWeek: { ok: true, days: [{ date: '2026-11-14', gymId: 'GYM_A', minutes: 45, exercises: [{ exerciseId: 'EX_plan', sets: 2 }] }] } }) }] }
-  };
-  Object.values(sheets).forEach(sh => { sh.getLastRow = () => sh.rows.length + 1; });
-  const Rules = { weekOf: require('../rules/volumeWeek.js').weekOf, isoDateCell: (/** @type {any} */ d) => String(d) };
-  const ctx = /** @type {any} */ (loadGs('Api_jobs.gs', { Rules }));
-  ctx.ApiJobs_readTable_ = (/** @type {any} */ sh) => sh;
-  const ss = { getSheetByName: (/** @type {string} */ name) => /** @type {any} */ (sheets)[name] || null };
-  const result = ctx.ApiJobs_planningContext_(ss, '2026-11-13', '2026-11-19', () => '');
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(result.weekExerciseDates)), { EX_row: ['2026-11-13'] });
-  assert.strictEqual(result.frozenWeek.days[0].exercises[0].exerciseId, 'EX_plan');
-});
-
 test('FL-08 adapter: one fl08-<id> daily_plan job per finished session, date from batch ops or the Sessions row, NO retryFailed, stale dates skipped, never throws', () => {
   /** @type {any[]} */ const calls = [], logs = [];
   let reads = 0;
@@ -638,10 +602,9 @@ test('FL-08 adapter: one fl08-<id> daily_plan job per finished session, date fro
   const ctx = /** @type {any} */ (loadGs('Api_jobs.gs', {
     Api_ss_: () => ({ getSpreadsheetTimeZone: () => 'UTC' }), Api_sheet_: () => ({}), Api_readTail_: () => { reads++; return { header: ['Session_ID', 'Date'], rows }; },
     ApiConfig_read_: () => { reads++; return {}; }, ApiConfig_str_: (/** @type {any} */ m, /** @type {string} */ k) => (m && m[k] !== undefined ? String(m[k]).trim() : ''), Api_isTrue_: (/** @type {any} */ v) => v === true || String(v).toUpperCase() === 'TRUE', // P3-1: ApiJobs_configValues_ reads through the ONE parser; FL-08 runs with defaults off
-    ApiJobs_outlookRows_: () => OUTLOOK,
+    Api_cycleSplit_: () => SPLIT, // Cycle.split_json from the sheet
     Utilities: { formatDate: (/** @type {Date} */ d) => d.toISOString().slice(0, 10) }, ReviewCore, Api_log_: (/** @type {any[]} */ ...a) => logs.push(a),
   }));
-  ctx.ApiJobs_outlookRows_ = () => OUTLOOK;
   ctx.ApiJobs_enqueueMany_ = (/** @type {any[]} */ requests) => {
     requests.forEach((/** @type {any} */ request) => calls.push([request.type, request.params, request.opId, request.retryFailed]));
     return { results: requests.map((/** @type {any} */ request) => ({ ok: true, jobId: request.opId, created: true, status: 'queued' })) };
@@ -649,7 +612,7 @@ test('FL-08 adapter: one fl08-<id> daily_plan job per finished session, date fro
   ctx.ApiJobs_todayIso_ = () => '2026-11-12';
   ctx.ApiJobs_afterFinish_(['SES_A', 'SES_B', 'SES_C', 'SES_OLD', 'SES_MISSING']);
   assert.deepStrictEqual(calls.map((c) => [c[0], c[2], c[3]]), [['daily_plan', 'fl08-SES_A', false], ['daily_plan', 'fl08-SES_B', false]], 'retryFailed is false: a failed job is never re-created by a replayed finish');
-  assert.strictEqual(calls[0][1].date, ReviewCore.nextTrainingDay('2026-11-13', OUTLOOK));
+  assert.strictEqual(calls[0][1].date, ReviewCore.nextTrainingDay('2026-11-13', SPLIT));
   assert.strictEqual(logs.length, 3, 'garbage date, stale date and unknown session are logged, not thrown');
   calls.length = 0; reads = 0;
   ctx.ApiJobs_afterFinish_(['SES_X'], { SES_X: '2026-11-13' });
@@ -657,17 +620,6 @@ test('FL-08 adapter: one fl08-<id> daily_plan job per finished session, date fro
   assert.strictEqual(calls.length, 1);
   assert.doesNotThrow(() => { ctx.Api_readTail_ = () => { throw new Error('boom'); }; ctx.ApiJobs_afterFinish_(['SES_A']); });
   assert.doesNotThrow(() => ctx.ApiJobs_afterFinish_([]));
-});
-
-test('FL-08: missing future outlook skips only the plan job, not post-review', () => {
-  /** @type {any[]} */ const calls = [];
-  const ctx = /** @type {any} */ (loadGs('Api_jobs.gs', { Api_ss_: () => ({}), ReviewCore, Api_log_: () => {}, Api_isTrue_: (/** @type {any} */ v) => v === true }));
-  ctx.ApiJobs_todayIso_ = () => '2026-11-12';
-  ctx.ApiJobs_configValues_ = () => ({ post_review_enabled: true, learning_mode: 'off' });
-  ctx.ApiJobs_outlookRows_ = () => [];
-  ctx.ApiJobs_enqueueMany_ = (/** @type {any[]} */ requests) => { calls.push(...requests); return { results: requests.map(() => ({ ok: true })) }; };
-  ctx.ApiJobs_afterFinish_(['SES_X'], { SES_X: '2026-11-13' });
-  assert.deepStrictEqual(calls.map(c => c.type), ['post_review']);
 });
 
 test('FL-08 key: one shared validator for the hook and api_enqueueJob', () => {

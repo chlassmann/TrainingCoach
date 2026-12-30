@@ -18,6 +18,7 @@ for (const t of tabs.tabs) for (const c of t.columns) columns.add(c.name);
 const ALLOWED = {
   Gate_State: 'Cycle is key/value (Key, Value): the row map is keyed by the Cycle key names',
   Training_Days: 'Cycle key (see Gate_State)',
+  RIR_Tag: 'legacy alias read as `r.RIR_Tag || r.Target_RIR` in agents_core (fallback only)',
   Days_Json: 'legacy BodyMetrics column, read ONLY by the one-time migration ScreensCore.planBodyMigration/legacyRowToDayRows (screens_core) before migrateLiveApply drops the column',
   Weights_Json: 'legacy BodyMetrics column, read ONLY by the one-time migration ScreensCore.planBodyMigration/legacyRowToDayRows (screens_core) before migrateLiveApply drops the column',
   Metric_ID: 'legacy BodyMetrics id column, read ONLY by the one-time migration ScreensCore.planBodyMigration/legacyRowToDayRows (screens_core)',

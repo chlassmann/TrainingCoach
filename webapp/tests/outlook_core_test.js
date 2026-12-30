@@ -165,18 +165,33 @@ test('applyToRows: builds OutlookDays rows (Rev+1 on existing date, Rev 1 on new
   assert.ok(!r.writes.find((w) => w.row[0] === '2026-11-20'));
 });
 
-test('applyToDays: only last explicit yes rows create type-free days and incomplete rows warn', () => {
-  const days = [{ date: '2026-11-25', type: 'Pull' }];
+test('resolveDefaults: auto day inherits weekday defaults (gym/minutes/session type) from the caller-supplied table', () => {
+  const defaults = { gym: 'GYM_sheraton', minutes: 60, typeByDow: { 1: 'Push', 2: 'Pull', 3: 'LegsA', 4: 'Upper', 5: 'FullBody', 6: 'FullBody', 0: 'Other' } };
+  const d = OutlookCore.resolveDefaults({ Date: '2026-11-24', Training: 'auto' }, defaults); // Tuesday
+  assert.deepStrictEqual([d.gymId, d.minutes, d.sessionType], ['GYM_sheraton', 60, 'Pull']);
+  const no = OutlookCore.resolveDefaults({ Date: '2026-11-24', Training: 'no' }, defaults);
+  assert.strictEqual(no.sessionType, '');
+  const over = OutlookCore.resolveDefaults({ Date: '2026-11-24', Training: 'yes', Gym_ID: 'GYM_gym100', Time_Budget_Min: 30, Session_Type_Override: 'LegsA' }, defaults);
+  assert.deepStrictEqual([over.gymId, over.minutes, over.sessionType], ['GYM_gym100', 30, 'LegsA']);
+});
+
+test('applyToDays: Training=no drops the day; gym/minutes/type override applied; auto leaves the split type', () => {
+  const days = [
+    { date: '2026-11-24', type: 'Pull' },
+    { date: '2026-11-25', type: 'Push' },
+    { date: '2026-11-26', type: 'LegsA' }
+  ];
   const rows = [
-    { Date: '2026-11-24', Training: 'yes', Gym_ID: 'GYM_gym100', Time_Budget_Min: 45, Session_Type_Override: 'Upper' },
-    { Date: '2026-11-25', Training: 'yes' }, { Date: '2026-11-25', Training: 'no' },
-    { Date: '2026-11-26', Training: 'auto' }, { Date: '2026-11-27', Training: 'yes' }
+    { Date: '2026-11-24', Training: 'yes', Gym_ID: 'GYM_gym100', Time_Budget_Min: '45', Session_Type_Override: 'Upper' },
+    { Date: '2026-11-25', Training: 'no' },
+    { Date: '2026-11-26', Training: 'auto' }
   ];
   const r = OutlookCore.applyToDays(days, rows);
-  assert.deepStrictEqual(r.days, [{ date: '2026-11-24', type: '', gymId: 'GYM_gym100', minutes: 45 }, { date: '2026-11-27', type: '', gymId: '', minutes: 0 }]);
-  assert.ok(r.warnings.some(w => /Gym/.test(w.msg)) && r.warnings.some(w => /Zeitbudget/.test(w.msg)));
-  assert.deepStrictEqual(OutlookCore.applyToDays(days, []).days, []);
-  assert.ok(OutlookCore.applyToDays([], [{ Date: new Date('invalid'), Training: 'yes' }]).warnings.some(w => /Datum/.test(w.msg)));
+  assert.deepStrictEqual(r.dropped, ['2026-11-25']);
+  assert.strictEqual(/** @type {any} */ (r).days.length, 2);
+  assert.deepStrictEqual(r.days[0], { date: '2026-11-24', type: 'Upper', gymId: 'GYM_gym100', minutes: 45 });
+  assert.deepStrictEqual(r.days[1], { date: '2026-11-26', type: 'LegsA' });
+  assert.strictEqual(OutlookCore.applyToDays(days, []).days.length, 3);
 });
 
 

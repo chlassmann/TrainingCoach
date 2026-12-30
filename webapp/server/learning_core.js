@@ -139,7 +139,7 @@ var LearningCore = (function () {
       if (!learning && ['accepted', 'accepted_needs_release'].indexOf(text(row.Status)) >= 0 && ['review_finding', 'principle_param', 'principle_logic', 'preference', 'horizon'].indexOf(text(row.Kind)) >= 0) evidenceRows.push({ tab: 'Proposals', row: cleanRow(row) });
     });
     /** @type {any[]} */ var planRows = [];
-    ['WeekPlan', 'OutlookDays', 'Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment'].forEach(function (tab) {
+    ['PlanSessions', 'Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment'].forEach(function (tab) {
       (tables[tab] || []).forEach(function (/** @type {any} */ row) { planRows.push({ tab: tab, row: cleanRow(row) }); });
     });
     return { evidenceRevision: revisionOfRows(evidenceRows), planRevision: revisionOfRows(planRows) };

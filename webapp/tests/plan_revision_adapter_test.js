@@ -69,7 +69,7 @@ test('adapter: AG-02 output is converted, deterministically rebuilt and cached w
   const ctx = load({
     PlanCore: { planDay: (/** @type {any} */ input) => {
       planInputs.push(input);
-      return planResult({ source: 'template', warnings: [{ code: 'hint', msg: 'sichtbar' }] });
+      return planResult({ source: 'template', warnings: [{ code: 'no_horizon', msg: 'intern' }, { code: 'hint', msg: 'sichtbar' }] });
     } },
     ApiJobs_loadRaw_: (/** @type {any} */ ss, /** @type {any} */ params) => { rawParams.push(params); return { raw: { date: params.date, params: {}, prefs: [], exercises: [], muscles: [], templates: [] } }; },
     AgentsCore: {
@@ -97,10 +97,10 @@ test('adapter: AG-02 output is converted, deterministically rebuilt and cached w
   assert.strictEqual(plannerDeps[0].maxTotalMs, 30000);
   assert.strictEqual(rawParams[0].findings[0].rule, 'Aktueller-Entwurf');
   assert.strictEqual(rawParams[0].findings[1].rule, 'P2');
-  assert.strictEqual(planInputs[0].frozenWeek.days[0].date, '2026-12-19');
-  assert.strictEqual(planInputs[0].frozenWeek.days[0].exercises[0].exerciseId, 'EX_bench');
-  assert.strictEqual(planInputs[0].frozenWeek.days[0].exercises[0].sets, 2);
-  assert.strictEqual(planInputs[0].accepted.length, 0);
+  assert.strictEqual(planInputs[0].templates[0].Date, '9999-12-31');
+  assert.strictEqual(planInputs[0].templates[0].Sets, 2);
+  assert.strictEqual(planInputs[0].horizon.length, 0);
+  assert.strictEqual(planInputs[0].weekPlan, null);
   assert.strictEqual(first.result.source, 'llm_revision');
   assert.strictEqual(first.result.warnings.length, 1);
   assert.strictEqual(first.result.warnings[0].code, 'hint');

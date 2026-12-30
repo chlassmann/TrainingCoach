@@ -177,12 +177,12 @@ const ctxPlan = { weekOf, nowIso: NOW };
           exercises: [{ name: 'Lat Pulldown', sets: 3 }, { name: 'Biceps Curl + Face Pull', sets: 4, superset: true }] },
         { date: '2026-11-07', dow: 6, type: 'LegsA', gymId: 'GYM_elz', minutes: 75, past: false, logged: false, estMin: 70, source: 'weekplan',
           exercises: [{ name: 'Leg Press', sets: 5 }, { name: 'Calf Raise', sets: 3, unavailable: true }] },
-        { date: '2026-11-08', dow: 0, type: '', gymId: '', minutes: 0, past: false, logged: false, warnings: [{ msg: 'Gym fehlt' }] }
+        { date: '2026-11-08', dow: 0, type: '', gymId: '', minutes: 0, past: false, logged: false }
       ]
     };
     const m = T.weekPlanModel(data);
     assert.strictEqual(m.title, 'Wochenplan 06.11.2026 – 12.11.2026');
-    assert.deepStrictEqual(m.warnings, ['Triceps: keine geplante Einheit der Restwoche deckt diese Muskelgruppe — 12 Sätze bleiben offen', '2026-11-08: Gym fehlt']);
+    assert.deepStrictEqual(m.warnings, ['Triceps: keine geplante Einheit der Restwoche deckt diese Muskelgruppe — 12 Sätze bleiben offen']);
     assert.strictEqual(m.days.length, 3);
     assert.strictEqual(m.days[0].head, 'Fr 06.11.2026 · Pull');
     assert.strictEqual(m.days[0].sub, 'Elz · 60 Min · bereits trainiert');

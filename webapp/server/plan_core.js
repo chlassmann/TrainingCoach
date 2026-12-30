@@ -7,25 +7,40 @@
  * under Node they default to ../rules/*.js.
  *
  * planDay(input, params) -> { ok, plan, proposals, estMin, weekAfter, validation, warnings, err? }
- *  - the exercises and sets of the day come from the week plan (`input.frozenWeek`, else `planWeek`); an unplanned day is planned
- *    alone without the exercises the rest of the week already holds;
- *  - availability filtered; unavailable -> `swap` proposals (never an exercise of another day of the week) or the exercise stays in the
- *    plan flagged `unavailable` (never silently dropped);
+ *  - base plan = latest template of the session type (gym first), availability filtered; unavailable -> `swap` proposals (derived)
+ *    or the exercise stays in the plan flagged `unavailable` (never silently dropped);
  *  - time fit: only PROPOSALS (1 iso into superset, 2 one set at a time from the group with the largest week buffer); applied only
  *    when the id is in `input.accepted`. The proposal chain is built as if all earlier steps were applied; `applied` marks accepted ones;
  *  - no applyReadiness, no loads (runner owns both).
- * `input.lowerMuscles` = muscle groups counted as lower body (region label and session type); Config `plan.lower_muscles`, never hard-coded.
+ * Targets (D103 mechanics, D206 without the HorizonTargets tab): when the week plan has targets for the day, the plan is BUILT from them: the templates only
+ *  supply the exercise pool and structure, sets are adjusted to the targets (raised or lowered), clamped by the week corridor, cap.week.* and the session cap;
+ *  one accessory varies deterministically (hash of week/session/gym). Without targets the latest template is used (`source: 'template'`, warning `no_horizon`).
+ * `input.lowerMuscles` = muscle groups counted as lower body (region label of plan rows); comes from Config `plan.lower_muscles` in the sheet, never hard-coded.
  *
- * planWeek plans the week AS A WHOLE from the outlook training days with concrete catalogue exercises: each exercise at most once per
- * Friday-Thursday week, open core-group volume first, least recently used exercises preferred.
+ * Week planning (D179, supersedes D175/D176): the week is planned AS A WHOLE from the outlook - `PlanCore.planWeek` distributes the
+ * week's open muscle gaps over the planned sessions whose unit template COVERS the group, so every core group reaches the corridor
+ * target by week end without mixing units into one session (no Lower+Upper in a single session, no extra sets stuffed into one
+ * exercise). `planDay` reads its day out of that week plan (`source:'weekplan'`); without an outlook (`input.weekPlan` = the week's
+ * outlook plan [{date,type,...}], split overlaid with OutlookDays, from Api_plan.gs) it falls back to the plain
+ * template and reports gaps no planned session can cover as `week_gap_open` instead of filling them into the current session.
+ * P6-1 template-free pool: when the unit has no template at all (pickTemplate -> null), the skeleton is built from the exercise pool
+ * (usable Is_Anchor exercises of the unit, then one gym-available exercise per still uncovered core group; unit scope via `lowerMuscles` =
+ * lower vs. non-lower body only: Pull/Push/Upper are NOT told apart without a template, targets refine that) and reported as
+ * `source:'pool'` + warning `no_template_pool`; week-plan targets still grow it from the whole pool. Only when the pool is
+ * empty (nothing available at the gym) does planDay fail. With a template nothing changes.
  * Preference rules read from `prefs` (Rule_Json): `in_superset:'dumbbell_only'`, `no_superset:true`; Calf Raise <-> Leg Press and
  * Leg Extension/Curl quirks (Gyms.Quirks 'not in superset' / 'nicht im Supersatz') are code rules from data/preferences.md.
  */
 var PlanCore = (function () {
-  /** Session_Type enum value (TAB-11/12) the runner logs, derived from the muscles of the day's exercises. */
-  var UNIT_ENUM = { upper: 'Upper', fullbody: 'FullBody', lower: 'Lower' };
+  var ROTATION = ['pull', 'push', 'legsa', 'upper', 'fullbody'];
+  // D208: units of the automatic split (Config plan.split_by_days). ROTATION stays the blind fallback order without an outlook.
+  var UNITS = ROTATION.concat(['fbpush', 'fbpull', 'lower', 'gaps']);
+  var ALIAS = { lowera: 'legsa', lowerb: 'fullbody', legs: 'legsa' };
+  /** D208: Session_Type enum value (TAB-11/12) of each unit - what the runner logs; display labels ("Legs A") are not enum values. */
+  var UNIT_ENUM = { pull: 'Pull', push: 'Push', legsa: 'LegsA', upper: 'Upper', fullbody: 'FullBody', fbpush: 'FBPush', fbpull: 'FBPull', lower: 'Lower', gaps: 'Gaps' };
   var WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var MAX_ALTERNATIVES = 3;
+  var WARNED_PATTERNS = ['vertical_pull', 'horizontal_pull', 'triceps_overhead']; // D115: Movement_Pattern values validatePlan warns about when a week lacks them
   var MAX_STEPS = 60;
   /**
    * P8: coarse movement pattern per Movement_Pattern tag (push / pull / squat / hinge = hip extension). Isolation tags (curls, raises, calf, core ...) are not
@@ -56,6 +71,71 @@ var PlanCore = (function () {
     if (m) return m[3] + '-' + (m[2].length < 2 ? '0' : '') + m[2] + '-' + (m[1].length < 2 ? '0' : '') + m[1];
     return '';
   }
+  /** @param {any} s @returns {string} */
+  function stKey(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  /** @param {string} k @returns {string} */
+  function stRot(k) {
+    var a = /** @type {Record<string,string>} */ (ALIAS);
+    if (Object.prototype.hasOwnProperty.call(a, k)) return a[k];
+    if (UNITS.indexOf(k) >= 0) return k;
+    var m = /^([a-z0-9]*[a-z])([abc])$/.exec(k); // D208: a variant letter ("Push B", "Full Body C") belongs to its unit
+    if (m) { var b = Object.prototype.hasOwnProperty.call(a, m[1]) ? a[m[1]] : m[1]; if (UNITS.indexOf(b) >= 0) return b; }
+    return k;
+  }
+  /** D208: variant letter of a session type key ('' for none; "Legs A" is the unit legsa itself, not a variant). @param {string} k stKey @returns {string} */
+  function variantOf(k) {
+    if (Object.prototype.hasOwnProperty.call(ALIAS, k) || UNITS.indexOf(k) >= 0) return '';
+    var m = /^([a-z0-9]*[a-z])([abc])$/.exec(k);
+    return m && stRot(k) !== k ? m[2] : '';
+  }
+  /**
+   * D208: automatic split. `days` = the week's training days in date order ([{date,type,fixed?}]); a fixed day (outlook
+   * Session_Type_Override or an already logged session) keeps its type and consumes the first matching unit of the
+   * sequence; the remaining sequence entries go to the other days in date order (cycled when the list is short).
+   * `splitByDays` = Config plan.split_by_days ({"<n>": [session type, ...]}); no entry for the day count -> days unchanged + warning.
+   * @param {Array<any>} days @param {any} splitByDays @returns {{days:Array<any>, warnings:Array<{code:string,msg:string}>}}
+   */
+  function assignSplit(days, splitByDays) {
+    /** @type {Array<{code:string,msg:string}>} */ var warnings = [];
+    var list = (days || []).slice().sort(function (a, b) { return String(a.date) < String(b.date) ? -1 : 1; });
+    var n = list.length;
+    var seq = splitByDays && typeof splitByDays === 'object' && Array.isArray(splitByDays[String(n)]) ? splitByDays[String(n)].map(String) : null;
+    if (!n) return { days: list, warnings: warnings };
+    if (!seq || !seq.length) {
+      warnings.push({ code: 'split_auto_missing', msg: 'Config plan.split_by_days hat keinen Eintrag für ' + n + ' Trainingstage, Einheiten bleiben wie im Split/Ausblick' });
+      return { days: list, warnings: warnings };
+    }
+    var rest = seq.slice();
+    list.forEach(function (d) {
+      if (!d.fixed) return;
+      var u = stRot(stKey(d.type));
+      for (var i = 0; i < rest.length; i++) if (stRot(stKey(rest[i])) === u) { rest.splice(i, 1); return; }
+      warnings.push({ code: 'split_fixed_extra', msg: d.date + ': ' + d.type + ' ist fest gesetzt, aber nicht Teil des ' + n + '-Tage-Splits; die übrigen Tage bekommen die Folge ab Anfang' });
+    });
+    var k = 0;
+    var out = list.map(function (d) {
+      if (d.fixed) return Object.assign({}, d);
+      var ty = rest.length ? rest[k % rest.length] : seq[k % seq.length];
+      k++;
+      return Object.assign({}, d, { type: ty, auto: true });
+    });
+    return { days: out, warnings: warnings };
+  }
+  /**
+   * Cycle.split_json ({"Fri":"Pull",...}) -> {Date#getUTCDay: Session_Type as written in the sheet}. The Sheet is the ONLY source of the weekly split - never hard-coded.
+   * @param {any} splitJson parsed split_json value @returns {Record<string,string>}
+   */
+  function weekdaySplitFromCycle(splitJson) {
+    /** @type {Record<string,string>} */ var out = {};
+    if (splitJson && typeof splitJson === 'object') {
+      Object.keys(splitJson).forEach(function (d) {
+        var dow = WEEKDAYS.indexOf(String(d).slice(0, 3));
+        var ty = String(splitJson[d] == null ? '' : splitJson[d]).trim();
+        if (dow >= 0 && ty) out[dow] = ty;
+      });
+    }
+    return out;
+  }
   /** @param {any} v @returns {boolean} */
   function truthy(v) { return v === true || /^(true|yes|ja|1)$/i.test(String(v == null ? '' : v).trim()); }
   /** @param {any} v @returns {boolean} */
@@ -64,8 +144,9 @@ var PlanCore = (function () {
   function words(s) { return ' ' + String(s == null ? '' : s).toLowerCase().replace(/^ex_/, '').replace(/[^a-z0-9]+/g, ' ').trim() + ' '; }
   /** like words() but plural-tolerant (Leg curls = Leg Curl), only for equipment name matching. @param {any} s @returns {string} */
   function stemmed(s) { return ' ' + words(s).trim().split(' ').map(function (/** @type {string} */ w) { return w.length > 3 ? w.replace(/s$/, '') : w; }).join(' ') + ' '; }
-  /** Sets one exercise gets at most in the week plan; further volume comes from another exercise. */
-  var MAX_PLAN_SETS = 4;
+  /** deterministic string hash (djb2), the only source of 'variety' so bootstrap, preload and re-plan agree. @param {string} str @returns {number} */
+  function hash(str) { var h = 5381; for (var i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0; return h; }
+  var MAX_SETS = 5;
   /** @param {number} n @returns {number} */
   function r2(n) { return Math.round(n * 100) / 100; }
   /** @param {number} n @returns {string} */
@@ -159,68 +240,61 @@ var PlanCore = (function () {
     return m ? { min: Number(m[1]), max: Number(m[2] || m[1]) } : undefined;
   }
 
-  /** A hard `exclude` rule or an accepted skip pattern removes the exercise from planning. @param {any[]} prefs normalized active prefs @param {any} e @returns {boolean} */
-  function excluded(prefs, e) {
-    return prefs.some(function (p) {
-      return p.Rule_Type === 'exclude' && (p.Priority === 'hard' || !!(p.Rule_Json && p.Rule_Json.skip_pattern === true)) && inScope(p, e);
-    });
-  }
-
-  /** @param {any} a catalogue entry @param {any} b catalogue entry @param {any[]} prefs @param {any} gym @returns {boolean} both may share one superset (preferences, gym quirks) */
-  function supersetAllowed(a, b, prefs, gym) {
-    var banned = prefs.some(function (p) {
-      return p.Priority === 'hard' && !!p.Rule_Json && [a, b].some(function (e) {
-        return inScope(p, e) && ((p.Rule_Json.in_superset === 'dumbbell_only' && e.eqType !== 'dumbbell') || p.Rule_Json.no_superset === true);
-      });
-    });
-    var quirk = /not in superset|nicht im supersatz/.test(String((gym && gym.Quirks) || '').toLowerCase());
-    return !banned && [a, b].every(function (e) { return e.supersetEligible && !(quirk && /leg (extension|curl)/.test(words(e.canon + ' ' + e.id))); });
+  /** Latest template rows of a session type. @param {any[]} templates @param {string} sessionKey @returns {{rows:any[]}|null} */
+  function pickTemplate(templates, sessionKey) {
+    var rows = templates.filter(function (/** @type {any} */ r) { return Number(r.Pos) > 0 && r.Exercise_ID; });
+    var exact = rows.filter(function (r) { return stKey(r.Session_Type) === sessionKey; });
+    var pool = exact.length ? exact : rows.filter(function (r) { return stRot(stKey(r.Session_Type)) === stRot(sessionKey); });
+    if (!pool.length) return null;
+    /** @type {Record<string, any[]>} */ var groups = {};
+    pool.forEach(function (r) { var k = String(r.Horizon_ID || '') + '|' + String(r.Date || ''); (groups[k] = groups[k] || []).push(r); });
+    var best = Object.keys(groups).sort(function (a, b) {
+      var da = String(groups[a][0].Date || ''), db = String(groups[b][0].Date || '');
+      return da < db ? 1 : da > db ? -1 : a < b ? 1 : -1;
+    })[0];
+    return { rows: groups[best].slice().sort(function (a, b) { return Number(a.Pos) - Number(b.Pos); }) };
   }
 
   /**
-   * Performed work sets with their exercise id (alias-resolved): warm-ups, skipped and superseded rows do not count.
-   * Rows that name an exercise the catalogue cannot resolve are returned in `unresolved`.
-   * @param {any[]} rows @param {Record<string,string>} aliasMap lower-case typed name -> Exercise_ID @param {Record<string, any>} cat
-   * @returns {{done:Record<string,string[]>, unresolved:string[]}} done = Exercise_ID -> ISO dates
+   * Catalogue scope of a unit without templates (same rule as planDay's pool skeleton). D208: with Config plan.unit_groups the
+   * unit's muscle groups decide (majority of the direct muscles); without it: legsa/lower = lower body (majority of direct
+   * muscles in Config plan.lower_muscles, tie = legs), fullbody/fbpush/fbpull/gaps or an empty lower list = everything,
+   * every other unit = not lower body (Pull/Push/Upper are then not told apart).
+   * @param {string} unitKey stRot key @param {any} e catalogue entry @param {string[]} lowerMuscles @param {Record<string,any>|null} [unitGroups] @returns {boolean}
    */
-  function performed(rows, aliasMap, cat) {
-    /** @type {Record<string,string[]>} */ var done = {};
-    /** @type {string[]} */ var unresolved = [];
-    var gone = new Set((rows || []).map(function (r) { return String(r.Supersedes_ID || ''); }).filter(Boolean));
-    (rows || []).forEach(function (r) {
-      if (/^(skipped|deleted)$/i.test(String(r.Status || '')) || String(r.Role || '') === 'warmup') return;
-      if (r.Set_ID && gone.has(String(r.Set_ID))) return;
-      var typed = String(r.Exercise_Typed || '').trim();
-      var id = String(r.Exercise_ID || '') || String((aliasMap || {})[typed.toLowerCase()] || '');
-      var d = isoDay(r.Date);
-      if (id && cat[id]) { if (d) (done[id] = done[id] || []).push(d); }
-      else if ((id || typed) && unresolved.indexOf(typed || id) < 0) unresolved.push(typed || id);
-    });
-    return { done: done, unresolved: unresolved };
+  function unitScopeFits(unitKey, e, lowerMuscles, unitGroups) {
+    var ug = unitGroups && Object.prototype.hasOwnProperty.call(unitGroups, unitKey) ? unitGroups[unitKey] : null;
+    if (ug === '*') return true;
+    if (Array.isArray(ug)) { // D208: Config plan.unit_groups names the muscle groups of the unit (majority of the direct muscles, tie = in)
+      var inN = e.direct.filter(function (/** @type {string} */ m) { return ug.indexOf(m) >= 0; }).length;
+      return inN > 0 && inN * 2 >= e.direct.length;
+    }
+    if (unitKey === 'fullbody' || unitKey === 'fbpush' || unitKey === 'fbpull' || unitKey === 'gaps' || !lowerMuscles.length) return true;
+    var lowerN = e.direct.filter(function (/** @type {string} */ m) { return lowerMuscles.indexOf(m) >= 0; }).length;
+    return unitKey === 'legsa' || unitKey === 'lower' ? lowerN * 2 >= e.direct.length : lowerN * 2 < e.direct.length;
   }
-
-  /** @param {Record<string, any>} cat @returns {Record<string, any>} validatePlan / volumeWeek exercise map */
-  function exerciseMapOf(cat) {
+  /** D208: Config plan.unit_groups ({"FB Push": ["Chest", ...], "Full Body": "*"}) keyed by unit key; null without it. @param {any} raw @returns {Record<string, any>|null} */
+  function unitGroupsOf(raw) {
+    if (!raw || typeof raw !== 'object') return null;
     /** @type {Record<string, any>} */ var out = {};
-    Object.keys(cat).forEach(function (id) {
-      var e = cat[id];
-      out[id] = { direct: e.direct, indirect: e.indirect, Mapping_Status: e.mapped ? 'mapped' : 'unmapped', Equipment_Type: e.eqType, Family: e.Family, Category: 'strength', Movement_Pattern: e.movementPattern || undefined };
-    });
-    return out;
+    Object.keys(raw).forEach(function (k) { var v = raw[k]; if (v === '*' || Array.isArray(v)) out[stRot(stKey(k))] = v === '*' ? '*' : v.map(String); });
+    return Object.keys(out).length ? out : null;
   }
 
-  /** German muscle names resolve to catalogue keys, umlaut-free spellings too. @param {any} v @returns {string} */
-  function foldDe(v) { return String(v == null ? '' : v).trim().toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss'); }
-
-  /** @param {Array<{exercise:any}>|any[]} exercises concrete day exercises ({exerciseId, sets}) @param {Record<string, any>} cat @param {string[]} lowerMuscles @returns {string} Session_Type enum value logged by the runner */
-  function unitTypeOf(exercises, cat, lowerMuscles) {
-    var lower = 0, upper = 0;
-    exercises.forEach(function (/** @type {any} */ x) {
-      var e = cat[String(x.exerciseId)]; if (!e) return;
-      var n = e.direct.filter(function (/** @type {string} */ m) { return lowerMuscles.indexOf(m) >= 0; }).length;
-      if (n * 2 >= e.direct.length && n > 0) lower += Number(x.sets) || 0; else upper += Number(x.sets) || 0;
+  /**
+   * Direct-muscle set coverage of one rotation unit's template pool (all templates of that session type).
+   * @param {any[]} templates @param {Record<string, any>} cat catalogue() index @param {string} rk stRot-normalized session key @returns {Record<string,number>}
+   */
+  function templateCoverOf(templates, cat, rk) {
+    /** @type {Record<string, number>} */ var covered = {};
+    (templates || []).forEach(function (/** @type {any} */ r) {
+      if (!(Number(r.Pos) > 0 && r.Exercise_ID && cat[String(r.Exercise_ID)])) return;
+      if (stRot(stKey(r.Session_Type)) !== rk) return;
+      var e = cat[String(r.Exercise_ID)];
+      var s = Number(r.Sets) || 0;
+      e.direct.forEach(function (/** @type {string} */ m) { covered[m] = (covered[m] || 0) + s; });
     });
-    return lower && !upper ? UNIT_ENUM.lower : upper && !lower ? UNIT_ENUM.upper : UNIT_ENUM.fullbody;
+    return covered;
   }
 
 
@@ -247,20 +321,21 @@ var PlanCore = (function () {
 
   /**
    * D209: change-detection key of the week's plan inputs, "<outlookHash>.<configHash>". The outlook part covers the OutlookDays rows
-   * of the week (Date, Training, Gym_ID, Time_Budget_Min; Note and Rev do not matter); the config part covers planning config, if any.
-   * @param {string} weekStart yyyy-mm-dd @param {any[]} outlookRows rows with an ISO `Date` @param {any} [config] @returns {string}
+   * of the week (Date, Training, Gym_ID, Time_Budget_Min, Session_Type_Override; Note and Rev do not matter); the config part covers
+   * Config plan.split_by_days and plan.unit_groups.
+   * @param {string} weekStart yyyy-mm-dd @param {any[]} outlookRows rows with an ISO `Date` @param {any} splitByDays @param {any} unitGroups @returns {string}
    */
-  function weekInputHash(weekStart, outlookRows, config) {
+  function weekInputHash(weekStart, outlookRows, splitByDays, unitGroups) {
     var end = new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
     var rows = (outlookRows || []).filter(function (/** @type {any} */ r) { var d = String(r && r.Date || ''); return d >= weekStart && d <= end; })
-      .map(function (/** @type {any} */ r) { return [String(r.Date), String(r.Training || ''), String(r.Gym_ID || ''), String(r.Time_Budget_Min == null ? '' : r.Time_Budget_Min)]; })
+      .map(function (/** @type {any} */ r) { return [String(r.Date), String(r.Training || ''), String(r.Gym_ID || ''), String(r.Time_Budget_Min == null ? '' : r.Time_Budget_Min), String(r.Session_Type_Override || '')]; })
       .sort(function (/** @type {string[]} */ a, /** @type {string[]} */ b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a.join('|') < b.join('|') ? -1 : 1; });
-    return hash16(canonJson(rows)) + '.' + hash16(canonJson(config || null));
+    return hash16(canonJson(rows)) + '.' + hash16(canonJson([splitByDays || null, unitGroups || null]));
   }
 
   /**
    * D209: reuse the stored week plan or recompute. Reuse only when a row of this week exists, its key equals `hash` and its Plan_Json is a
-   * usable version-2 `{version:2, weekPlan:[...], planWeek:{ok:true, days:[{exercises:[...]}]}}` (concrete exercises). Recompute otherwise.
+   * usable `{weekPlan:[...], planWeek:{ok:true, days:[...]}}`. Recompute otherwise (new week, outlook change, config change, unusable row).
    * @param {{weekStart:string, hash:string, stored:any}} a `stored` = the WeekPlan row object of that week or null
    * @returns {{action:'reuse'|'recompute', reason:string, rev:number, frozen?:{weekPlan:any[], planWeek:any}}} `rev` = the Rev to write on a recompute
    */
@@ -271,8 +346,7 @@ var PlanCore = (function () {
     var parts = String(st.Outlook_Hash || '').split('.'), want = a.hash.split('.');
     /** @type {any} */ var parsed;
     try { parsed = JSON.parse(String(st.Plan_Json || '')); } catch (e) { parsed = null; if (e) parsed = null; }
-    var usable = !!(parsed && parsed.version === 2 && Array.isArray(parsed.weekPlan) && parsed.weekPlan.length && parsed.planWeek && parsed.planWeek.ok === true
-      && Array.isArray(parsed.planWeek.days) && parsed.planWeek.days.every(function (/** @type {any} */ d) { return d && Array.isArray(d.exercises); }));
+    var usable = !!(parsed && Array.isArray(parsed.weekPlan) && parsed.weekPlan.length && parsed.planWeek && parsed.planWeek.ok === true && Array.isArray(parsed.planWeek.days));
     if (!usable) return { action: 'recompute', reason: 'invalid_stored', rev: rev };
     if (parts[0] !== want[0]) return { action: 'recompute', reason: 'outlook_changed', rev: rev };
     if (parts[1] !== want[1]) return { action: 'recompute', reason: 'config_changed', rev: rev };
@@ -363,16 +437,25 @@ var PlanCore = (function () {
   }
 
   /**
-   * Plan the WHOLE week from the outlook with concrete catalogue exercises. `input.weekPlan` = training days ([{date,gymId,minutes}]);
-   * `input.date` is the reference day - days before it are already logged (their volume is in weekRows), so only the remaining days are
-   * planned. The open muscle gaps (corridor target capped at the week cap, minus logged volume) are filled largest first: each exercise
-   * on at most one day of the Friday-Thursday week, gym equipment, exclusions, time budget, session/week caps and hard rest rules
-   * respected, least recently used exercises first. Unreachable volume is reported as `week_gap_open`.
-   * Pure + deterministic (same input, same week plan).
+   * D179: plan the WHOLE week at once from the outlook. `input.weekPlan` = the week's outlook plan ([{date,type,gymId,minutes}],
+   * split days overlaid with OutlookDays, built in Api_plan.gs); `input.date` is the reference day - days before it are already
+   * logged (their volume is in weekRows), so the distribution runs over the remaining planned days only.
+   * The week's open muscle gaps (corridor target capped at the group's week cap, minus logged week volume) are distributed over
+   * the planned sessions whose unit template COVERS the group - a session never receives a target for a group its unit does not
+   * cover (no Lower/Upper mixing inside one session). The gap is
+   * split proportionally to each day's time budget (progressive: more minutes = more sets, equal split when no minutes set), clamped per day by session.group_cap and by the week cap room.
+   * A group no remaining planned session covers -> warning `week_gap_open` (reported, never stuffed into an unrelated session).
+   * rest_min_hours across planned days: hard rest rules also apply BETWEEN planned days of the outlook — a group with a
+   * target on day X is not given further targets on days within rest_h of X (date granularity: dayDiff*24 >= rest_h).
+   * Limitation: logged
+   * sessions (recentRows) are NOT consulted here — a group logged yesterday may still get a target tomorrow in the week
+   * plan; planDay blocks it at execution time via rest_block. The week popup therefore shows targets that planDay may
+   * later mark unavailable.
+   * Pure + deterministic (same input, same week plan: bootstrap, preload and re-plan agree).
    *
-   * @param {any} input date, weekPlan, weekRows, recentRows, exercises, exerciseMuscle, prefs, gyms, gymEquipment, coreGroups, muscleGroups, rules, aliasMap?, reservedIds?
+   * @param {any} input same fields as planDay (date, weekPlan, weekRows, templates, exercises, exerciseMuscle, prefs, coreGroups, rules)
    * @param {Record<string, any>} params
-   * @returns {{ok:boolean, weekStart?:string, days?:Array<{date:string, gymId:string, minutes:number, estMin:number, exercises:any[], targets:Record<string,number>}>, weekAfter?:Record<string,number>, warnings:Array<{code:string,msg:string}>, err?:string}}
+   * @returns {{ok:boolean, weekStart?:string, days?:Array<{date:string, sessionKey:string, type?:string, gymId:string, minutes:number, targets:Record<string,number>, limits?:Record<string,number>}>, weekAfter?:Record<string,number>, warnings:Array<{code:string,msg:string}>, err?:string}}
    */
   function planWeek(input, params) {
     /** @type {Array<{code:string,msg:string}>} */ var warnings = [];
@@ -387,46 +470,39 @@ var PlanCore = (function () {
     var coreGroups = input.coreGroups || params.core_groups || [];
     var vParams = Object.assign({}, params, { core_groups: coreGroups });
     if (typeof params['indirect.weight'] !== 'number') return failW('RuleParams "indirect.weight" fehlt im Sheet (kein Default im Code).');
-    var indW = params['indirect.weight'];
-    var exerciseMap = exerciseMapOf(cat);
+    /** @type {Record<string, any>} */ var exerciseMap = {};
+    Object.keys(cat).forEach(function (id) {
+      var e = cat[id];
+      exerciseMap[id] = { direct: e.direct, indirect: e.indirect, Mapping_Status: e.mapped ? 'mapped' : 'unmapped', Equipment_Type: e.eqType, Family: e.Family, Category: 'strength', Movement_Pattern: e.movementPattern || undefined };
+    });
+    var weekRows = (input.weekRows || []).filter(function (/** @type {any} */ r) { return isoDay(r.Date) !== date; });
+    var weekVol = rules.volumeWeek({ rows: weekRows, aliasMap: {}, exerciseMap: exerciseMap, weekStart: weekStart }, vParams);
 
     // planned days of the remaining week (from the reference date on), one entry per date, date order
-    /** @type {Array<{date:string, gymId:string, minutes:number, estMin:number, exercises:any[], targets:Record<string,number>}>} */ var days = [];
+    /** @type {Array<{date:string, sessionKey:string, type?:string, gymId:string, minutes:number, targets:Record<string,number>, limits?:Record<string,number>}>} */ var days = [];
     (Array.isArray(input.weekPlan) ? input.weekPlan : []).forEach(function (/** @type {any} */ r) {
-      var d = isoDay(r.date);
-      if (!d || d < date || d > weekEnd) return;
+      var d = isoDay(r.date); var k = stRot(stKey(r.type));
+      if (!d || d < date || d > weekEnd || !k) return;
       if (days.some(function (x) { return x.date === d; })) return;
-      days.push({ date: d, gymId: String(r.gymId || input.gymId || ''), minutes: Number(r.minutes) || 0, estMin: 0, exercises: [], targets: {} });
+      days.push({ date: d, sessionKey: k, type: String(r.type), gymId: String(r.gymId || input.gymId || ''), minutes: Number(r.minutes) || 0, targets: {} });
     });
     days.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
     if (!days.length) return failW('kein Ausblick (weekPlan) für die Restwoche ab ' + date);
-    (Array.isArray(input.splitWarnings) ? input.splitWarnings : []).forEach(function (/** @type {any} */ w) { warnings.push({ code: String(w.code), msg: String(w.msg) }); });
-
-    // logged work of this training week; rows of the reference day belong to the session being (re-)planned
-    var replanDay = days.some(function (x) { return x.date === date; });
-    var logged = (input.weekRows || []).filter(function (/** @type {any} */ r) { return rules.weekOf(isoDay(r.Date)) === weekStart; });
-    var before = logged.filter(function (/** @type {any} */ r) { return !replanDay || isoDay(r.Date) !== date; });
-    var aliasMap = input.aliasMap || {};
-    var volRows = before.map(function (/** @type {any} */ r) {
-      return r.Exercise_ID ? r : Object.assign({}, r, { Exercise_ID: aliasMap[String(r.Exercise_Typed || '').trim().toLowerCase()] || '' });
-    });
-    var weekVol = rules.volumeWeek({ rows: volRows, aliasMap: {}, exerciseMap: exerciseMap, weekStart: weekStart }, vParams);
-    var history = performed(logged, aliasMap, cat);
-    history.unresolved.forEach(function (name) {
-      warnings.push({ code: 'history_unresolved', msg: 'Protokollierte Übung „' + name + '“ ist keiner Katalogübung zugeordnet: Volumen und Wochenregel können sie nicht berücksichtigen' });
-    });
+    (Array.isArray(input.splitWarnings) ? input.splitWarnings : []).forEach(function (/** @type {any} */ w) { warnings.push({ code: String(w.code), msg: String(w.msg) }); }); // D208 assignSplit (Api_plan.gs)
 
     // known muscle groups + open week gaps per group (corridor target capped at the group's week cap, minus logged)
     /** @type {Record<string, boolean>} */ var known = {};
     Object.keys(cat).forEach(function (id) { cat[id].direct.concat(cat[id].indirect).forEach(function (/** @type {string} */ m) { known[m] = true; }); });
-    var groups = coreGroups.length ? coreGroups.slice() : Object.keys(known); // a core group without any catalogue exercise is reported as open
+    var groups = (coreGroups && coreGroups.length ? coreGroups : Object.keys(known)).filter(function (/** @type {string} */ g) { return known[g]; });
     var targetMin = typeof params['corridor.target.min'] === 'number' ? params['corridor.target.min'] : (typeof params['corridor.ok.min'] === 'number' ? params['corridor.ok.min'] : 0);
     var rpeMod = Array.isArray(input.rpeSessions) ? rpeVolMod(input.rpeSessions, weekStart, params, rules) : 0; // D217: input.rpeSessions is set by Api_plan.gs only in learning mode active
     if (rpeMod > 0 && typeof params['corridor.ok.min'] === 'number') warnings.push({ code: 'rpe_vol_mod', msg: 'Hohe Session-RPE der letzten Wochen: Wochenziel je Gruppe um ' + rpeMod + ' Satz/Sätze gesenkt (nie unter dem Korridor-Minimum)' });
     /** @type {Record<string,number>} */ var need = {};
+    /** @type {Record<string,number>} */ var capOf = {};
     groups.forEach(function (/** @type {string} */ g) {
       var capKey = 'cap.week.' + g.toLowerCase().replace(/ /g, '_');
       var cap = typeof params[capKey] === 'number' ? params[capKey] : (typeof params['corridor.target.max'] === 'number' ? params['corridor.target.max'] : targetMin);
+      capOf[g] = cap;
       var goal = Math.min(targetMin, cap); // Corridor-Min, max. Cap
       if (rpeMod > 0 && typeof params['corridor.ok.min'] === 'number') goal = Math.max(Math.min(goal, params['corridor.ok.min']), goal - rpeMod); // D217: never below the corridor minimum
       var gap = goal - (weekVol.byGroup[g] || 0); // a user-capped group (calves) never needs more than its cap
@@ -437,13 +513,16 @@ var PlanCore = (function () {
     // within rest_h hours — with date-only granularity that means dayDiff*24 >= rest_h.
     // German Scope_Value ("Rücken") resolves over the same muscleAlias map as planDay (input.muscleGroups Name_DE -> catalogue key);
     // an unknown group is reported (D29: never a silent no-op), exactly like planDay's rest_unknown_group.
+    /** local foldDe matching planDay's foldDe @param {any} v @returns {string} */
+    function foldDeLocal(v) { return String(v == null ? '' : v).trim().toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss'); }
     /** @type {Record<string,string>} */ var muscleAliasW = {}; // German Name_DE -> folded catalogue key (same as planDay)
     (Array.isArray(input.muscleGroups) ? input.muscleGroups : []).forEach(function (/** @type {any} */ m) {
       if (!m || m.Muscle == null) return;
-      var de = foldDe(m.Name_DE);
-      if (de) muscleAliasW[de] = foldDe(m.Muscle);
+      var de = foldDeLocal(m.Name_DE);
+      if (de) muscleAliasW[de] = foldDeLocal(m.Muscle);
     });
     /** @type {Record<string,number>} */ var restHoursOf = {}; // folded catalogue muscle key -> rest_h (hard rules only; first rule wins, like planDay)
+    /** @type {Record<string,string>} */ var restGroupLabel = {};
     prefs.forEach(function (/** @type {any} */ p) {
       if (p.Rule_Type !== 'rest_min_hours' || !p.Rule_Json || p.Priority !== 'hard') return;
       var rh = Number(p.Rule_Json.rest_h);
@@ -451,155 +530,116 @@ var PlanCore = (function () {
       if (!(isFinite(rh) && rh >= 1 && rh <= 168)) return;
       var globalRest = String(p.Scope_Type == null ? '' : p.Scope_Type).toLowerCase() === 'global' || /^(alle|all)$/i.test(g);
       if (!globalRest && !g) return;
-      if (globalRest) { Object.keys(known).forEach(function (/** @type {string} */ k) { var fk = foldDe(k); if (!(fk in restHoursOf)) restHoursOf[fk] = rh; }); return; }
-      var fk = muscleAliasW[foldDe(g)] || foldDe(g); // German Scope_Value resolves to the catalogue key
-      var knownGroups = groups.map(foldDe).concat(Object.keys(muscleAliasW));
+      if (globalRest) { groups.forEach(function (/** @type {string} */ k) { var fk = foldDeLocal(k); if (!(fk in restHoursOf)) { restHoursOf[fk] = rh; restGroupLabel[fk] = k; } }); return; }
+      var fk = muscleAliasW[foldDeLocal(g)] || foldDeLocal(g); // German Scope_Value resolves to the catalogue key
+      var knownGroups = groups.map(foldDeLocal).concat(Object.keys(muscleAliasW));
       if (knownGroups.indexOf(fk) < 0) {
         warnings.push({ code: 'rest_unknown_group', msg: 'Ruhezeit-Regel ' + (p.Rule_ID || 'ohne ID') + ': unbekannte Muskelgruppe „' + g + '“ — bekannte Gruppen: ' + (Array.isArray(input.muscleGroups) ? input.muscleGroups : []).map(function (/** @type {any} */ m) { return String(m && (m.Name_DE || m.Muscle)); }).join(', ') });
         return;
       }
       if (fk in restHoursOf) return; // first hard rule wins (same precedence as planDay's restBlocked)
       restHoursOf[fk] = rh;
+      restGroupLabel[fk] = g;
     });
-
-    // --- concrete exercises per day: close the largest open group gap first; every exercise on at most one day of the week ---
-    var sessCap = typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11;
-    /** @param {string} g @returns {number} hard upper bound of the group's week volume */
-    var weekMax = function (g) {
-      var capKey = 'cap.week.' + g.toLowerCase().replace(/ /g, '_');
-      if (typeof params[capKey] === 'number') return params[capKey];
-      var max = typeof params['corridor.ok.max'] === 'number' ? params['corridor.ok.max'] : params['corridor.target.max'];
-      return typeof max === 'number' ? max : Infinity;
-    };
-    var reserved = new Set((input.reservedIds || []).map(String)); // exercises other days of this week already hold
-    /** @type {Record<string,string>} */ var lastUsed = {};
-    var recent = performed(input.recentRows || [], aliasMap, cat).done;
-    Object.keys(recent).forEach(function (id) { lastUsed[id] = recent[id].filter(function (d) { return d < date; }).sort().pop() || ''; });
-    /** @type {Record<string,number[]>} */ var trainedMs = {}; // folded muscle -> days already logged
-    Object.keys(recent).forEach(function (id) {
-      recent[id].forEach(function (d) {
-        if (d < date) cat[id].direct.forEach(function (/** @type {string} */ g) { (trainedMs[foldDe(g)] = trainedMs[foldDe(g)] || []).push(Date.parse(d + 'T00:00:00Z')); });
-      });
-    });
-
-    /** @type {Record<string,number>} */ var weekPlanned = {};
-    /** @param {any} day @returns {Record<string,number>} planned fractional sets per group of one day */
-    function dayVolume(day) {
-      /** @type {Record<string,number>} */ var out = {};
-      day.exercises.forEach(function (/** @type {any} */ x) {
-        var e = cat[x.exerciseId];
-        e.direct.forEach(function (/** @type {string} */ g) { out[g] = (out[g] || 0) + x.sets; });
-        e.indirect.forEach(function (/** @type {string} */ g) { out[g] = (out[g] || 0) + x.sets * indW; });
-      });
-      return out;
-    }
-    /** @param {any} day @param {any[]} list @returns {{minutes:number, limit:number}} */
-    function timeOf(day, list) {
-      var est = rules.estimateMinutes({ plan: { exercises: list }, weekday: weekdayOf(day.date) }, params);
-      return { minutes: est.minutes, limit: Math.min(day.minutes || est.cap, est.cap) };
-    }
-    /** @param {any} day @param {any} e @param {any[]} list exercises of the day after the change @param {number} add added sets @returns {boolean} */
-    function fits(day, e, list, add) {
-      var t = timeOf(day, list);
-      if (t.minutes > t.limit) return false;
-      var vol = dayVolume(day);
-      return e.direct.concat(e.indirect).every(function (/** @type {string} */ g) {
-        if (coreGroups.length && coreGroups.indexOf(g) < 0) return true;
-        var n = add * (e.direct.indexOf(g) >= 0 ? 1 : indW);
-        return (vol[g] || 0) + n <= sessCap + 1e-9 && (weekVol.byGroup[g] || 0) + (weekPlanned[g] || 0) + n <= weekMax(g) + 1e-9;
-      });
-    }
-    /** @param {any} day @param {any} e @returns {boolean} no hard rest rule blocks this exercise on this day */
-    function rested(day, e) {
-      var ms = Date.parse(day.date + 'T00:00:00Z');
-      return e.direct.every(function (/** @type {string} */ g) {
-        var rh = restHoursOf[foldDe(g)];
-        if (!rh) return true;
-        var others = (trainedMs[foldDe(g)] || []).concat(days.filter(function (x) {
-          return x !== day && x.exercises.some(function (y) { return cat[y.exerciseId].direct.indexOf(g) >= 0; });
-        }).map(function (x) { return Date.parse(x.date + 'T00:00:00Z'); }));
-        return others.every(function (o) { return Math.abs(ms - o) / 3600000 >= rh; });
-      });
-    }
-    /** @param {any} e @param {number} sets @returns {any} */
-    function entryOf(e, sets) {
-      return { exerciseId: e.id, sets: sets, kind: e.indirect.length ? 'multi' : 'iso', supersetGroup: null, repMin: 8, repMax: 12, targetRir: '1-2', restSec: 120, structure: 'straight' };
-    }
-    /** @param {any} e @param {number} sets @returns {void} */
-    function book(e, sets) {
-      e.direct.forEach(function (/** @type {string} */ g) { weekPlanned[g] = (weekPlanned[g] || 0) + sets; });
-      e.indirect.forEach(function (/** @type {string} */ g) { weekPlanned[g] = (weekPlanned[g] || 0) + sets * indW; });
-    }
-    var candidates = Object.keys(cat).sort().map(function (id) { return cat[id]; })
-      .filter(function (e) { return e.mapped && e.direct.length > 0 && !excluded(prefs, e) && !reserved.has(e.id); });
-    /** @param {any} e @returns {string} '' or the day this exercise was already performed this week */
-    function doneOn(e) { return (history.done[e.id] || []).slice().sort()[0] || ''; }
-    /** @param {string} g @returns {boolean} one more set for a planned exercise, else a new one on the emptiest day */
-    function grow(g) {
-      var gap = need[g] - (weekPlanned[g] || 0);
+    /**
+     * Rest-blocked covering days for group g: a day is blocked when an earlier planned day already carries a target
+     * for g and the date gap (in whole days * 24h) is below the group's rest_h.
+     * @param {string} g @returns {Set<string>} blocked dates
+     */
+    function restBlockedDays(g) {
+      var rh = restHoursOf[foldDeLocal(g)];
+      var blocked = new Set();
+      if (!rh) return blocked;
       for (var i = 0; i < days.length; i++) {
-        var list = days[i].exercises;
-        for (var k = 0; k < list.length; k++) {
-          var e0 = cat[list[k].exerciseId];
-          if (e0.direct.indexOf(g) < 0 || list[k].sets >= MAX_PLAN_SETS) continue;
-          var next = list.map(function (x, n) { return n === k ? Object.assign({}, x, { sets: x.sets + 1 }) : x; });
-          if (!fits(days[i], e0, next, 1)) continue;
-          days[i].exercises = next;
-          book(e0, 1);
-          return true;
+        if (!(days[i].targets[g] > 0)) continue;
+        var baseMs = Date.parse(days[i].date + 'T00:00:00Z');
+        for (var j = i + 1; j < days.length; j++) {
+          var gapH = (Date.parse(days[j].date + 'T00:00:00Z') - baseMs) / 3600000;
+          if (gapH < rh) blocked.add(days[j].date);
         }
       }
-      var used = new Set();
-      days.forEach(function (d) { d.exercises.forEach(function (x) { used.add(x.exerciseId); }); });
-      /** @param {any} e @returns {number} */
-      var coverage = function (e) { return e.direct.filter(function (/** @type {string} */ m) { return need[m] - (weekPlanned[m] || 0) > 0; }).length; };
-      var ranked = candidates.filter(function (e) { return !used.has(e.id) && e.direct.indexOf(g) >= 0; }).sort(function (a, b) {
-        var fa = lastUsed[a.id] || '', fb = lastUsed[b.id] || '';
-        return (doneOn(a) ? 0 : 1) - (doneOn(b) ? 0 : 1) || (fa < fb ? -1 : fa > fb ? 1 : 0) || (b.anchor ? 1 : 0) - (a.anchor ? 1 : 0) || coverage(b) - coverage(a) || (a.id < b.id ? -1 : 1);
+      return blocked;
+    }
+
+    // distribute the residual gap over the covering days only (a day covers a group when its unit's template pool trains it;
+    // a unit WITHOUT any template covers what its catalogue scope trains - regression 26.12.2026: template-free weeks got no targets)
+    var lowerW = Array.isArray(input.lowerMuscles) ? input.lowerMuscles.map(String) : [];
+    var unitGroupsW = unitGroupsOf(input.unitGroups);
+    /** @type {Record<string, Record<string,number>>} */ var coverCache = {};
+    /** @param {string} unitKey stRot key @returns {Record<string,number>} */
+    function coverOf(unitKey) {
+      if (coverCache[unitKey]) return coverCache[unitKey];
+      var c = templateCoverOf(input.templates || [], cat, unitKey);
+      if (!Object.keys(c).length && UNITS.indexOf(unitKey) >= 0) {
+        Object.keys(cat).forEach(function (id) {
+          var e = cat[id];
+          if (!e.mapped || !e.direct.length || !unitScopeFits(unitKey, e, lowerW, unitGroupsW)) return;
+          e.direct.forEach(function (/** @type {string} */ m) { c[m] = (c[m] || 0) + 1; });
+        });
+      }
+      coverCache[unitKey] = c;
+      return c;
+    }
+    var sessCap = typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11;
+    Object.keys(need).sort().forEach(function (/** @type {string} */ g) {
+      // days are already date-sorted; rest-blocked days are re-checked per assignment
+      var coverAll = days.filter(function (/** @type {any} */ day) { return (coverOf(day.sessionKey)[g] || 0) > 0; });
+      var base = 0; days.forEach(function (/** @type {any} */ day) { base += day.targets[g] || 0; });
+      var weekRoom = Math.max(0, capOf[g] - (weekVol.byGroup[g] || 0)) - base; // the week cap allows at most this much more
+      var residual = Math.min(need[g], weekRoom);
+      if (residual <= 1e-9) return;
+      // progressive Verteilung: proportional zum Zeitbudget des Tages (mehr Minuten = mehr Sätze), Fallback equal split;
+      // a day within rest_h of an earlier day that already carries g is skipped (rest rule across planned days)
+      var allowed = coverAll.filter(function (/** @type {any} */ day) { return !restBlockedDays(g).has(day.date); });
+      if (!allowed.length) {
+        warnings.push({ code: 'week_gap_open', msg: g + ': keine geplante Einheit der Restwoche deckt diese Muskelgruppe (ggf. Ruhezeit) — ' + d2(need[g]) + ' Sätze bleiben offen' });
+        return;
+      }
+      var totalMin = allowed.reduce(function (s, day) { return s + Math.max(0, Number(day.minutes) || 0); }, 0);
+      var weights = allowed.map(function (day) { return totalMin > 0 ? Math.max(0, Number(day.minutes) || 0) / totalMin : 1 / allowed.length; });
+      var leftover = 0;
+      allowed.forEach(function (day, i) {
+        if (restBlockedDays(g).has(day.date)) { leftover += residual * weights[i]; return; } // re-check: earlier assignment in this pass may have blocked this day
+        var share = residual * weights[i];
+        var room = Math.max(0, sessCap - (day.targets[g] || 0));
+        var give = Math.min(share, room);
+        day.targets[g] = (day.targets[g] || 0) + give;
+        leftover += share - give;
       });
-      var load = function (/** @type {any} */ d) { var t = timeOf(d, d.exercises); return d.exercises.length ? t.minutes / t.limit : 0; };
-      var order = days.slice().sort(function (a, b) { return load(a) - load(b) || (a.date < b.date ? -1 : 1); });
-      var wanted = Math.max(2, Math.min(3, Math.ceil(gap)));
-      for (var sets = wanted; sets >= 1; sets--) {
-        for (var d2i = 0; d2i < order.length; d2i++) {
-          var day = order[d2i];
-          var gymRow = (input.gyms || []).filter(function (/** @type {any} */ x) { return String(x.Gym_ID) === day.gymId; })[0] || null;
-          for (var c = 0; c < ranked.length; c++) {
-            var e = ranked[c];
-            // work already performed this week stays on its day
-            if (doneOn(e) && doneOn(e) !== day.date) continue;
-            if (!availability(e, gymRow, input.gymEquipment || []).ok || !rested(day, e)) continue;
-            var add = day.exercises.concat([entryOf(e, sets)]);
-            if (!fits(day, e, add, sets)) continue;
-            day.exercises = add;
-            book(e, sets);
-            return true;
-          }
-        }
+      for (var i = 0; i < allowed.length && leftover > 1e-9; i++) { // session-cap leftovers go to later allowed days
+        var day = allowed[i];
+        if (restBlockedDays(g).has(day.date)) continue;
+        var room = Math.max(0, sessCap - (day.targets[g] || 0));
+        var give = Math.min(leftover, room);
+        day.targets[g] = (day.targets[g] || 0) + give;
+        leftover -= give;
       }
-      return false;
-    }
-
-    /** @type {Record<string,boolean>} */ var settled = {};
-    for (var guard = 0; guard < 500; guard++) {
-      var open = Object.keys(need).filter(function (g) { return !settled[g] && need[g] - (weekPlanned[g] || 0) >= 1 - 1e-9; })
-        .sort(function (a, b) { return (need[b] - (weekPlanned[b] || 0)) - (need[a] - (weekPlanned[a] || 0)) || (a < b ? -1 : 1); })[0];
-      if (!open) break;
-      if (!grow(open)) settled[open] = true;
-    }
-    Object.keys(need).sort().forEach(function (g) {
-      var left = need[g] - (weekPlanned[g] || 0);
-      if (left >= 1 - 1e-9) warnings.push({ code: 'week_gap_open', msg: g + ': ' + d2(left) + ' Sätze des Wochenziels bleiben offen (keine weitere passende Übung, Zeitbudget, Ruhezeit oder Obergrenze)' });
+      if (leftover > 1e-9) warnings.push({ code: 'week_gap_open', msg: g + ': Einheiten-Cap oder Ruhezeit lässt nur einen Teil der Wochenlücke schließen (' + d2(leftover) + ' Sätze offen)' });
     });
 
-    days.forEach(function (day) {
-      day.estMin = day.exercises.length ? timeOf(day, day.exercises).minutes : 0;
-      var vol = dayVolume(day);
-      groups.forEach(function (/** @type {string} */ g) { if (vol[g] > 0) day.targets[g] = r2(vol[g]); });
+    // per-day upper limits for EVERY covered group (regression 26.12.2026: a group without an open gap kept its template sets,
+    // e.g. 18 Quads over the corridor max 16). The week room left after the targets is split over the covering days
+    // (same weights as the gap); limit = own target + share, clamped by the session cap. Sum of limits <= week room.
+    days.forEach(function (/** @type {any} */ day) { day.limits = {}; });
+    groups.forEach(function (/** @type {string} */ g) {
+      var blockedG = restBlockedDays(g); // a day inside the rest window of an earlier target day gets no spare room (limit = its own target)
+      var coverAllG = days.filter(function (/** @type {any} */ day) { return (coverOf(day.sessionKey)[g] || 0) > 0; });
+      coverAllG.forEach(function (day) { if (blockedG.has(day.date)) /** @type {Record<string,number>} */ (day.limits)[g] = r2(day.targets[g] || 0); });
+      var coverG = coverAllG.filter(function (day) { return !blockedG.has(day.date); });
+      if (!coverG.length) return;
+      var planned = 0; days.forEach(function (/** @type {any} */ day) { planned += day.targets[g] || 0; });
+      var spare = Math.max(0, capOf[g] - (weekVol.byGroup[g] || 0) - planned);
+      var totalMinL = coverG.reduce(function (s, day) { return s + Math.max(0, Number(day.minutes) || 0); }, 0);
+      coverG.forEach(function (day) {
+        var w = totalMinL > 0 ? Math.max(0, Number(day.minutes) || 0) / totalMinL : 1 / coverG.length;
+        /** @type {Record<string,number>} */ (day.limits)[g] = r2(Math.min(sessCap, (day.targets[g] || 0) + spare * w));
+      });
     });
+
     /** @type {Record<string,number>} */ var weekAfter = {};
     groups.concat(Object.keys(weekVol.byGroup)).forEach(function (/** @type {string} */ g) {
-      weekAfter[g] = r2((weekVol.byGroup[g] || 0) + (weekPlanned[g] || 0));
+      var planned = 0; days.forEach(function (/** @type {any} */ day) { planned += day.targets[g] || 0; });
+      weekAfter[g] = r2((weekVol.byGroup[g] || 0) + planned);
     });
     return { ok: true, weekStart: weekStart, days: days, weekAfter: weekAfter, warnings: warnings };
   }
@@ -702,46 +742,97 @@ var PlanCore = (function () {
       return '';
     }
 
-    // --- today's exercises come from the week plan (frozen, else computed now); an unplanned day is planned alone around the other days ---
-    var weekInput = Object.assign({}, input, { date: date, coreGroups: coreGroups, rules: rules });
-    /** @type {any} */ var weekPlanRes = input.frozenWeek && input.frozenWeek.ok && Array.isArray(input.frozenWeek.days) ? input.frozenWeek
-      : Array.isArray(input.weekPlan) && input.weekPlan.length ? planWeek(weekInput, params) : null;
-    var days = (weekPlanRes && weekPlanRes.ok && weekPlanRes.days) || [];
-    var dayEntry = days.filter(function (/** @type {any} */ d) { return d.date === date; })[0] || null;
-    /** @type {string[]} */ var laterIds = []; // exercises the later days of this week already hold
-    days.forEach(function (/** @type {any} */ d) { if (d.date > date) d.exercises.forEach(function (/** @type {any} */ x) { laterIds.push(String(x.exerciseId)); }); });
-    var history = performed((input.weekRows || []).filter(function (/** @type {any} */ r) { return rules.weekOf(isoDay(r.Date)) === weekStart; }), input.aliasMap || {}, cat);
-    /** Exercises of other days of this week (performed or still planned): never offered for today. */
-    var reserved = new Set(laterIds.concat(Object.keys(history.done).filter(function (id) { return history.done[id].indexOf(date) < 0; })));
-    if (!dayEntry) {
-      weekPlanRes = planWeek(Object.assign({}, weekInput, { weekPlan: [{ date: date, gymId: input.gymId, minutes: input.timeBudgetMin }], reservedIds: laterIds }), params);
-      if (!weekPlanRes.ok) return fail(weekPlanRes.err);
-      dayEntry = weekPlanRes.days[0];
+    // --- week context: the outlook plan of the remaining week (D179, passed by Api_plan.gs) ---
+    var weekEnd = new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
+    // D179: the week's outlook plan (split days overlaid with OutlookDays); null = unknown
+    var weekPlan = Array.isArray(input.weekPlan) ? input.weekPlan.filter(function (/** @type {any} */ r) { var d = isoDay(r.date); return d >= date && d <= weekEnd; }) : null;
+    var loggedTypes = new Set(weekRows.map(function (/** @type {any} */ r) { return r.Session_Type ? stRot(stKey(r.Session_Type)) : ''; }));
+
+    // --- D179: the week plan from the outlook; planDay reads its day out of it (built once, deterministic) ---
+    /** @type {any} */ var weekPlanRes = null;
+    if (weekPlan && weekPlan.length && input.frozenWeek && input.frozenWeek.ok && Array.isArray(input.frozenWeek.days)) {
+      // D209: the week plan frozen at week start (WeekPlan tab) - reused as is, never recomputed per session
+      weekPlanRes = input.frozenWeek;
+      (weekPlanRes.warnings || []).forEach(function (/** @type {any} */ w) { warnings.push(w); });
+    } else if (weekPlan && weekPlan.length) {
+      weekPlanRes = planWeek({ date: date, weekPlan: input.weekPlan, weekRows: input.weekRows, templates: input.templates,
+        exercises: input.exercises, exerciseMuscle: input.exerciseMuscle, prefs: input.prefs, coreGroups: coreGroups, rules: rules, lowerMuscles: lowerMuscles, muscleGroups: input.muscleGroups, unitGroups: input.unitGroups, splitWarnings: input.splitWarnings }, params);
+      if (weekPlanRes.ok) weekPlanRes.warnings.forEach(function (/** @type {any} */ w) { warnings.push(w); });
+      else weekPlanRes = null; // no usable outlook -> fallback below (template), never a silent fill
     }
-    (weekPlanRes.warnings || []).forEach(function (/** @type {any} */ w) { warnings.push(w); });
-    if (!dayEntry.exercises.length) return fail('Keine verfügbaren Übungen für den ' + date + ' (Gym-Ausstattung, Zeitbudget, Ruhezeiten und bereits verplante Übungen prüfen)');
+
+    // --- session type: D179 the outlook decides today's unit; without it the next not-yet-logged rotation unit (shifted day) ---
+    var sessionKey = stKey(input.sessionType);
+    if (!sessionKey) {
+      var todayEntry = weekPlanRes ? weekPlanRes.days.filter(function (/** @type {any} */ d) { return d.date === date; })[0] : null;
+      if (todayEntry) sessionKey = stKey(todayEntry.type) || todayEntry.sessionKey; // D208: keep the variant letter ("Push B")
+      else {
+        var next = ROTATION.filter(function (k) { return !loggedTypes.has(k); })[0];
+        if (!next) {
+          next = ROTATION[0];
+          warnings.push({ code: 'rotation_complete', msg: 'Alle Einheiten der Rotation sind in dieser Woche geloggt, es geht wieder mit Pull los' });
+        }
+        sessionKey = next;
+      }
+    }
+    /* D215 (CL-08): an accepted skip_pattern preference hides that exercise from the template (soft; pool/catalogue path unchanged) */
+    var skipHidden = /** @type {Record<string,boolean>} */ ({});
+    (input.prefs || []).map(normPref).forEach(function (/** @type {any} */ p) { if (p.Active && p.Scope_Type === 'exercise' && p.Rule_Type === 'exclude' && p.Rule_Json && p.Rule_Json.skip_pattern === true) skipHidden[String(p.Scope_Value)] = true; });
+    var tpl = pickTemplate((input.templates || []).filter(function (/** @type {any} */ r) { return !skipHidden[String(r.Exercise_ID)]; }), sessionKey);
+    // P6-1: no template of this unit -> build the skeleton from the exercise pool (anchors + gym-available catalogue) instead of failing
+    var poolMode = !tpl;
+    var UNIT_LABEL = { pull: 'Pull', push: 'Push', legsa: 'Legs A', upper: 'Upper', fullbody: 'Full Body', fbpush: 'Ganzkörper Push', fbpull: 'Ganzkörper Pull', lower: 'Lower', gaps: 'Lücken' };
+    var sessionType = String((tpl && tpl.rows[0].Session_Type) || input.sessionType || /** @type {Record<string,string>} */ (UNIT_LABEL)[stRot(sessionKey)] || sessionKey);
+    if (poolMode && UNITS.indexOf(stRot(sessionKey)) < 0) return fail('Keine Vorlage und kein bekannter Einheitentyp: ' + sessionKey);
+    var variant = variantOf(sessionKey); // D208: "Push B" is a second, different session of the unit push
+    var unitGroupsD = unitGroupsOf(input.unitGroups);
+    /** P6-1: lower vs non-lower scope of a unit (fullbody / unknown lowerMuscles = no scope). @param {any} e @returns {boolean} */
+    function unitFits(e) { return unitScopeFits(stRot(sessionKey), e, lowerMuscles, unitGroupsD); } // mixed region (RDL: hamstrings+back) goes to the majority side, tie = legs
 
     // --- internal item list ---
-    /** @type {any[]} */ var items = dayEntry.exercises.map(function (/** @type {any} */ x, /** @type {number} */ i) {
-      return { pos: i + 1, exerciseId: String(x.exerciseId), sets: Number(x.sets), group: x.supersetGroup ? String(x.supersetGroup) : null,
-        repMin: Number(x.repMin) || null, repMax: Number(x.repMax) || null, structure: x.structure || 'straight', rir: parseRir(x.targetRir),
-        restSec: Number(x.restSec) || null, note: '', cue: '', unavailable: false, unavailableWhy: '', e: cat[String(x.exerciseId)] };
-    });
-    var unknown = items.filter(function (/** @type {any} */ it) { return !it.e; });
-    if (unknown.length) return fail('Übung nicht im Katalog: ' + unknown.map(function (/** @type {any} */ u) { return u.exerciseId; }).join(', '));
-    // learned substitution preferences (validated by Api_learning)
-    (input.substitutions || []).forEach(function (/** @type {any} */ sub) {
-      var c = cat[String(sub.to)], from = String(sub.from);
-      if (!c || !c.mapped || reserved.has(c.id) || excluded(prefs, c) || !availability(c, gym, gymEq).ok) return;
-      if (items.some(function (it) { return it.exerciseId === c.id; })) {
-        // the replacement is already planned today: the disliked exercise just drops out
-        items = items.filter(function (it) { return it.exerciseId !== from; });
-        return;
+    /** @param {any} r template row @returns {any} */
+    function itemOf(r) {
+      var e = cat[String(r.Exercise_ID)];
+      return { pos: Number(r.Pos), exerciseId: String(r.Exercise_ID), sets: Number(r.Sets), group: r.Superset_Group ? String(r.Superset_Group) : null,
+        repMin: Number(r.Rep_Min) || null, repMax: Number(r.Rep_Max) || null, structure: r.Structure || 'straight', rir: parseRir(r.Target_RIR),
+        restSec: Number(r.Rest_s) || null, note: r.Notes || '', cue: r.Cue || '', unavailable: false, unavailableWhy: '', e: e };
+    }
+    /**
+     * P6-1: template-free skeleton. Unit scope from Config plan.lower_muscles (legs = lower body only, fullbody = all, every other unit = no lower body).
+     * Anchors (Is_Anchor) usable at the gym come first (id order); without anchors one exercise per core group (first usable by id).
+     * Sets/reps/rest are neutral defaults; the week plan then grows or trims the sets through fromTargets.
+     * @returns {any[]}
+     */
+    function poolSkeleton() {
+      /** @param {any} e @returns {boolean} */
+      function poolUsable(e) { return e.mapped && e.direct.length > 0 && unitFits(e) && !restWhyOf(e) && availability(e, gym, gymEq).ok; }
+      // D208: variant B/C orders the pool by a deterministic hash, so a second session of the unit differs from variant A (id order)
+      var ids = Object.keys(cat).sort(function (a, b) { return variant ? (hash(variant + '|' + a) - hash(variant + '|' + b)) || (a < b ? -1 : 1) : (a < b ? -1 : 1); });
+      var gapsDay = stRot(sessionKey) === 'gaps' && earlyDay ? Object.keys(earlyDay.targets).filter(function (g) { return earlyDay.targets[g] > 0; }).sort() : null;
+      if (gapsDay && !gapsDay.length) { // no open gap left: a normal pool session, the week limits trim it (never an empty plan)
+        warnings.push({ code: 'gaps_none', msg: 'Lücken-Tag: keine offene Wochenlücke, normale Einheit innerhalb der Wochen-Obergrenzen' });
+        gapsDay = null;
       }
-      items.forEach(function (it) { if (it.exerciseId === from) { it.exerciseId = c.id; it.e = c; } });
-    });
-    var unitType = unitTypeOf(items, cat, lowerMuscles);
-    var sessionType = unitType === UNIT_ENUM.fullbody ? 'Full Body' : unitType;
+      var pick = gapsDay ? [] : ids.filter(function (id) { return cat[id].anchor && poolUsable(cat[id]); }).slice(0, 4); // a Gaps day trains only the open gaps of the week
+      (gapsDay || coreGroups).forEach(function (/** @type {string} */ g) { // anchors first, then one exercise per core group the anchors do not cover yet
+        if (pick.length >= 6) return;
+        var covered = pick.some(function (id) { return cat[id].direct.indexOf(g) >= 0; });
+        var cand = covered ? null : ids.filter(function (id) { return pick.indexOf(id) < 0 && cat[id].direct.indexOf(g) >= 0 && poolUsable(cat[id]); })[0];
+        if (cand) pick.push(cand);
+      });
+      if (pick.length < 2 && pick.length > 0) warnings.push({ code: 'pool_thin', msg: 'Übungspool für ' + sessionKey + ' liefert nur ' + pick.length + ' Übung (keine weiteren Anker/Kerngruppen verfügbar)' });
+      if (!lowerMuscles.length) warnings.push({ code: 'pool_unit_unscoped', msg: 'Config plan.lower_muscles leer: Einheit ' + sessionKey + ' nicht auf Ober-/Unterkörper eingegrenzt' });
+      return pick.map(function (id, i) {
+        return { Pos: i + 1, Exercise_ID: id, Sets: 3, Rep_Min: 8, Rep_Max: 12, Structure: 'straight', Target_RIR: '1-2', Rest_s: 120, Superset_Group: '', Notes: '', Cue: '' };
+      });
+    }
+    var earlyDay = weekPlanRes ? weekPlanRes.days.filter(function (/** @type {any} */ d) { return d.date === date; })[0] : null;
+    var tplRows = tpl ? tpl.rows : poolSkeleton();
+    if (!tplRows.length) return fail('Keine verfügbaren Übungen für den Einheitentyp ' + sessionKey + ' (keine Vorlage, Gym-Equipment/Anker liefern keinen Pool)');
+    if (poolMode) warnings.push({ code: 'no_template_pool', msg: 'keine Vorlage für ' + sessionKey + ', Plan aus Anker-/Gym-Übungspool erzeugt' });
+    var items = tplRows.map(itemOf);
+    var unknown = items.filter(function (it) { return !it.e; });
+    if (unknown.length) return fail('Übung nicht im Katalog: ' + unknown.map(function (u) { return u.exerciseId; }).join(', '));
 
     // --- P8 weekly minimum: every coarse pattern (push/pull/squat/hinge) that this session trains gets one top-set exercise per week, except in a deload.
     // The first session of the week that trains the pattern carries it (earlier top-set rows of the week and top-set items of this session count). ---
@@ -775,7 +866,20 @@ var PlanCore = (function () {
       });
     }
 
-    var source = 'weekplan';
+    // --- targets: D179 the week plan (outlook) supplies THIS day's targets (already distributed over the whole week);
+    // fallback the plain template. Gaps are never filled into this session. ---
+    var source = 'template';
+    var skKey = stRot(sessionKey);
+    var hzUsed = false; // true once at least one row carried a usable target
+    var dayEntry = weekPlanRes ? weekPlanRes.days.filter(function (/** @type {any} */ d) { return d.date === date; })[0] : null;
+    // regression 26.12.2026 (D207): the day's limits are a hard upper bound for EVERY covered group, also without an open week gap
+    /** @type {Record<string,number>} */ var dayLimits = (dayEntry && dayEntry.limits) || {};
+    var overLimit = (function () { var v0 = planVol(items); return Object.keys(dayLimits).some(function (m) { return (v0[m] || 0) > dayLimits[m] + 1e-9; }); })();
+    if (dayEntry && (Object.keys(dayEntry.targets).length || overLimit)) {
+      // D179: the week plan already balanced the whole week (distributed gaps), so no reserve is subtracted here
+      items = fromTargets(items, dayEntry.targets, dayLimits);
+      source = hzUsed ? 'weekplan' : 'template'; // a limit-only trim keeps the template/pool source (and its no_horizon warning)
+    }
     // P8: shape of every top-set exercise: top reps in top.reps.min..max, one top set plus at least backoff.sets back-offs
     /** Raise a top-set item to top + back-offs. Extra sets, in order: (1) volume-neutral from other non-top-set exercises sharing a direct muscle (never below 2 sets),
      * (2) same from exercises sharing a direct/indirect muscle, (3) grow the exercise itself when the session time limit and the week corridor of its direct muscles still allow it (#124).
@@ -859,8 +963,185 @@ var PlanCore = (function () {
       }
       warnings.push({ code: 'topset_week_min_missed', msg: 'Wochenminimum Top-Set für Bewegungsmuster ' + pat + ' nicht erreichbar (keine finanzierbare Übung in dieser Einheit)' });
     });
+    if (poolMode && source === 'template') source = 'pool';
+    if (source === 'template') warnings.push({ code: 'no_horizon', msg: 'kein Wochenplan-Eintrag für Woche ' + weekStart + ' / ' + sessionKey + ', Vorlage wird verwendet' });
+
+    /**
+     * @param {any[]} skel template items (structure/exercise order) @param {Record<string,number>} dayTargets this day's targets per muscle group (the week plan D179) @param {Record<string,number>} [dayLimits] D207 hard upper bound per covered group
+     * @returns {any[]}
+     */
+    function fromTargets(skel, dayTargets, dayLimits) {
+      /** @type {Record<string,number>} */ var targets = {};
+      Object.keys(dayTargets || {}).forEach(function (m) {
+        var n = Number(dayTargets[m]);
+        if (!m || !isFinite(n) || n < 0) return; // planWeek only emits known groups with numeric targets
+        targets[m] = n; hzUsed = true;
+      });
+      /** @type {Record<string,number>|null} */ var limits = null;
+      Object.keys(dayLimits || {}).forEach(function (m) { var n = Number(/** @type {Record<string,number>} */ (dayLimits)[m]); if (m && isFinite(n) && n >= 0) { limits = limits || {}; limits[m] = n; } });
+      var sessCap = typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11;
+      Object.keys(targets).forEach(function (m) {
+        var capKey = 'cap.week.' + m.toLowerCase().replace(/ /g, '_');
+        var weekMax = typeof params[capKey] === 'number' ? params[capKey] : params['corridor.target.max'];
+        var room = Math.max(0, weekMax - (weekVol.byGroup[m] || 0));
+        var lim = Math.min(sessCap, room);
+        if (targets[m] > lim + 1e-9) {
+          warnings.push({ code: 'horizon_clamped', msg: m + ': Ziel ' + targets[m] + ' auf ' + d2(lim) + ' begrenzt (Woche ' + d2(weekVol.byGroup[m] || 0) + ' geloggt, Maximum ' + weekMax + ', Einheit ' + sessCap + ')' });
+          targets[m] = lim;
+        }
+      });
+
+      // pool: exercises of earlier templates of this session type (newest first), one row per exercise
+      var gymId = String(input.gymId);
+      var pool = (input.templates || []).filter(function (/** @type {any} */ r) {
+        return Number(r.Pos) > 0 && r.Exercise_ID && cat[String(r.Exercise_ID)] && stRot(stKey(r.Session_Type)) === skKey;
+      }).sort(function (/** @type {any} */ a, /** @type {any} */ b) {
+        var da = String(a.Date || ''), db = String(b.Date || '');
+        return da < db ? 1 : da > db ? -1 : Number(a.Pos) - Number(b.Pos);
+      });
+      /** @type {Set<string>} */ var seenPool = new Set();
+      pool = pool.filter(function (/** @type {any} */ r) { var id = String(r.Exercise_ID); if (seenPool.has(id)) return false; seenPool.add(id); return true; });
+      var list = skel.map(function (it) { return Object.assign({}, it); });
+      /** @param {any} e @returns {boolean} */
+      function usable(e) { return !!e && e.mapped && e.direct.length > 0 && availability(e, gym, gymEq).ok; }
+
+      // variety: at most ONE non-anchor, non-top-set accessory may be exchanged for an exercise with the same direct muscles; deterministic per week/session/gym
+      var vkey = weekStart + '|' + skKey + (variant ? '|' + variant : '') + '|' + gymId;
+      var cand = list.filter(function (it) { return !it.e.anchor && it.structure !== 'topset_backoff' && usable(it.e); })
+        .sort(function (a, b) { return (hash(vkey + a.exerciseId) - hash(vkey + b.exerciseId)) || (a.pos - b.pos); })[0];
+      if (cand && hzUsed) { // a limit-only trim (D207) keeps the template's exercises: variety belongs to target-driven builds
+        var inList = new Set(list.map(function (it) { return it.exerciseId; }));
+        var weekIds = new Set(weekRows.map(function (/** @type {any} */ r) { return String(r.Exercise_ID); }));
+        var alts = pool.map(function (/** @type {any} */ r) { return cat[String(r.Exercise_ID)]; }).filter(function (/** @type {any} */ c) {
+          return !inList.has(c.id) && usable(c) && !c.anchor && groupSet({ e: c }) === groupSet(cand)
+            && (!cand.group || list.filter(function (m) { return m.group === cand.group && m !== cand; }).every(function (m) { return pairOk({ e: c }, m); }));
+        }).sort(function (/** @type {any} */ a, /** @type {any} */ b) { return a.id < b.id ? -1 : 1; });
+        // A6/D115: the swap keeps the week's pull directions / overhead triceps (validatePlan warns about them): a variant must cover what the line alone covered,
+        // and a variant covering a pattern the week still lacks is preferred. Only the warned patterns count; the other Movement_Pattern values are tags.
+        /** @param {any} c @returns {string[]} */
+        function patternsOf(c) { return WARNED_PATTERNS.indexOf(c.movementPattern) >= 0 ? [c.movementPattern] : []; }
+        /** @type {Set<string>} */ var others = new Set();
+        list.forEach(function (m) { if (m !== cand) patternsOf(m.e).forEach(function (x) { others.add(x); }); });
+        weekIds.forEach(function (id) { if (cat[id]) patternsOf(cat[id]).forEach(function (x) { others.add(x); }); });
+        var lost = patternsOf(cand.e).filter(function (x) { return !others.has(x); });
+        if (lost.length) alts = alts.filter(function (/** @type {any} */ c) { return lost.every(function (x) { return patternsOf(c).indexOf(x) >= 0; }); });
+        var missing = WARNED_PATTERNS.filter(function (x) { return !others.has(x) && lost.indexOf(x) < 0; });
+        var fills = alts.filter(function (/** @type {any} */ c) { return !weekIds.has(c.id) && patternsOf(c).some(function (x) { return missing.indexOf(x) >= 0; }); });
+        var pickFrom = fills.length ? fills : alts;
+        var pickIdx = hash(vkey + '|variant') % (pickFrom.length + (fills.length ? 0 : 1));
+        var alt = pickFrom.length && (fills.length || pickIdx > 0) ? pickFrom[fills.length ? pickIdx : pickIdx - 1] : null;
+        if (alt && !weekIds.has(alt.id)) { // an exercise already trained this week keeps the template line (the pick itself stays stable, so re-plans agree)
+          var was = cand.e.name;
+          cand.exerciseId = alt.id; cand.e = alt; cand.note = (cand.note ? cand.note + ' | ' : '') + 'Variante statt ' + was; cand.cue = ''; // the cue belongs to the template exercise
+        }
+      }
+
+      // fill / trim towards the targets, one set at a time, largest gap first (|gap| < 1 is as close as whole sets get)
+      /** @type {Record<string,boolean>} */ var settled = {};
+      /** @type {Record<string,number>} */ var moves = {};
+      /** @param {any} it @returns {number} 1 when the item is a top-set exercise at its minimum shape (cut it last) */
+      function isTopShape(it) { return it.structure === 'topset_backoff' && it.sets <= minTopSets ? 1 : 0; }
+      /** @param {string} m @returns {any[]} */
+      function owners(m) { return list.filter(function (it) { return it.e.direct.indexOf(m) >= 0; }); }
+      /** @param {string} m @param {number} gap @returns {boolean} */
+      /** D207: one more set of e must not push any group (direct or indirect) past its day limit
+       * (filling Hamstrings with RDLs must not overflow a Glutes week limit). @param {any} e @returns {boolean} */
+      function overflows(e) {
+        var v0 = planVol(list);
+        return e.direct.concat(e.indirect).some(function (/** @type {string} */ g) {
+          var add = e.direct.indexOf(g) >= 0 ? 1 : indW;
+          return !!limits && g in limits && (v0[g] || 0) + add > limits[g] + 1e-9; // D207: never past a day limit (also the group being filled); targets alone are no bound
+        });
+      }
+      /** @param {string} m @param {number} gap @returns {boolean} */
+      function grow(m, gap) {
+        var own = owners(m).filter(function (it) { return !it.unavailable && usable(it.e) && it.sets < MAX_SETS && !overflows(it.e); }).sort(function (a, b) { return (a.sets - b.sets) || (a.pos - b.pos); })[0];
+        if (own) { own.sets += 1; return true; }
+        var inList = new Set(list.map(function (it) { return it.exerciseId; }));
+        /** @type {any[]} */ var cands = [];
+        pool.forEach(function (/** @type {any} */ r) { var e = cat[String(r.Exercise_ID)]; if (!inList.has(e.id) && e.direct.indexOf(m) >= 0 && usable(e) && !overflows(e)) cands.push({ e: e, row: r }); });
+        Object.keys(cat).forEach(function (id) { var e = cat[id]; if (e.anchor && !inList.has(id) && e.direct.indexOf(m) >= 0 && usable(e) && (!poolMode || (unitFits(e) && !restWhyOf(e))) && !cands.some(function (c) { return c.e.id === id; })) cands.push({ e: e, row: null }); });
+        if (poolMode) { // P6-1: no template pool -> the whole catalogue usable at this gym is the pool
+          Object.keys(cat).sort().forEach(function (id) { var e = cat[id]; if (!inList.has(id) && e.direct.indexOf(m) >= 0 && usable(e) && unitFits(e) && !restWhyOf(e) && !cands.some(function (c) { return c.e.id === id; })) cands.push({ e: e, row: null }); });
+        }
+        cands = cands.filter(function (c) { return !overflows(c.e); });
+        cands.sort(function (a, b) { return (a.e.anchor ? 0 : 1) - (b.e.anchor ? 0 : 1); });
+        if (!cands.length) return false;
+        var c = cands[0], n = Math.min(3, Math.ceil(gap));
+        var pos = list.reduce(function (mx, it) { return Math.max(mx, it.pos); }, 0) + 1;
+        var it2 = c.row ? itemOf(c.row) : { pos: 0, exerciseId: c.e.id, sets: 0, group: null, repMin: 8, repMax: 12, structure: 'straight', rir: parseRir('1-2'), restSec: 120, note: '', cue: '', unavailable: false, unavailableWhy: '', e: c.e };
+        it2.pos = pos; it2.sets = n; it2.group = null; it2.note = ''; it2.cue = '';
+        if (it2.structure === 'topset_backoff' && n < minTopSets) it2.structure = 'straight';
+        list.push(it2);
+        return true;
+      }
+      /** @param {string} m @returns {boolean} */
+      /** @param {string} m @param {boolean} [hard] D207 limit violation: may trim indirect owners when no direct owner is left @returns {boolean} */
+      function shrink(m, hard) {
+        var own = owners(m).filter(function (it) { return it.sets > 1 || !it.e.anchor; })
+          .sort(function (a, b) { return (isTopShape(a) - isTopShape(b)) || (b.sets - a.sets) || (b.pos - a.pos); })[0];
+        if (!own && hard) { // no direct owner left -> the indirect volume comes from other exercises; trim those, first the ones whose own groups have room to lose, sets before removal
+          var vS = planVol(list);
+          /** @param {any} it @returns {number} 0 when every direct group of it sits above its target (losing a set costs no target) */
+          var cost = function (it) { return it.e.direct.some(function (/** @type {string} */ g) { return g in targets && (vS[g] || 0) - 1 < targets[g] - 1e-9; }) ? 1 : 0; };
+          own = list.filter(function (it) { return it.e.indirect.indexOf(m) >= 0 && (it.sets > 1 || !it.e.anchor); })
+            .sort(function (a, b) { return (cost(a) - cost(b)) || ((a.sets > 1 ? 0 : 1) - (b.sets > 1 ? 0 : 1)) || (isTopShape(a) - isTopShape(b)) || (b.sets - a.sets) || (b.pos - a.pos); })[0];
+        }
+        if (!own) return false;
+        if (own.structure === 'topset_backoff' && own.sets <= minTopSets) { own.structure = 'straight'; warnings.push({ code: 'topset_dropped', msg: own.e.name + ': Wochenkorridor hat Vorrang, Top-Set-Form entfällt' }); } // the week corridor wins over the top-set shape
+        if (own.sets > 1) own.sets -= 1; else list.splice(list.indexOf(own), 1);
+        return true;
+      }
+      /** @type {Record<string,boolean>} */ var limitStuck = {};
+      for (var guardL = 0; guardL < 300 && limits; guardL++) { // D207: hard upper bound first, exactly (not only to within one set)
+        var vL = planVol(list);
+        var lims = /** @type {Record<string,number>} */ (limits);
+        var over = Object.keys(lims).sort().filter(function (m) { return !limitStuck[m] && (vL[m] || 0) > lims[m] + 1e-9; })
+          .sort(function (a, b) { return ((vL[b] || 0) - lims[b]) - ((vL[a] || 0) - lims[a]) || (a < b ? -1 : 1); })[0];
+        if (!over) break;
+        if (!shrink(over, true)) {
+          limitStuck[over] = true;
+          warnings.push({ code: 'week_limit_open', msg: over + ': Wochen-Obergrenze ' + d2(lims[over]) + ' für heute nicht ganz einhaltbar (' + d2(vL[over] || 0) + ' Sätze, Anker behalten ihren letzten Satz)' });
+        }
+      }
+      if (limits) Object.keys(limits).forEach(function (m) { if (m in targets && targets[m] > /** @type {Record<string,number>} */ (limits)[m]) targets[m] = /** @type {Record<string,number>} */ (limits)[m]; });
+      for (var guard = 0; guard < 300; guard++) {
+        var v = planVol(list);
+        /** @type {string|null} */ var worst = null; var wd = 0;
+        Object.keys(targets).sort().forEach(function (m) {
+          if (settled[m]) return;
+          var d = targets[m] - (v[m] || 0);
+          if (Math.abs(d) >= 1 && Math.abs(d) > Math.abs(wd)) { worst = m; wd = d; }
+        });
+        if (!worst) break;
+        moves[worst] = (moves[worst] || 0) + 1;
+        var ok = moves[worst] > 14 ? false : (wd > 0 ? grow(worst, wd) : shrink(worst));
+        if (!ok) {
+          settled[worst] = true;
+          if (wd > 0) warnings.push({ code: 'horizon_unfillable', msg: worst + ': Ziel ' + d2(targets[worst]) + ' nicht erreichbar (' + d2(v[worst] || 0) + ' Sätze, keine weitere verfügbare Übung)' });
+        }
+      }
+      return list.sort(function (a, b) { return a.pos - b.pos; });
+    }
+
     /** @param {any} a @param {any} b @returns {boolean} both may share one superset (preferences, gym quirks) */
-    function pairOk(a, b) { return supersetAllowed(a.e, b.e, prefs, gym); }
+    function pairOk(a, b) {
+      for (var i = 0; i < prefs.length; i++) {
+        var p = prefs[i];
+        if (p.Priority !== 'hard' || !p.Rule_Json) continue;
+        [a, b].forEach(function (x) {
+          if (p.Rule_Json.in_superset === 'dumbbell_only' && inScope(p, x.e) && x.e.eqType !== 'dumbbell') p._bad = true;
+          if (p.Rule_Json.no_superset === true && inScope(p, x.e)) p._bad = true;
+        });
+        if (p._bad) { delete p._bad; return false; }
+      }
+      return [a, b].every(function (x) { return x.e.supersetEligible && !soloOnly(x); });
+    }
+    /** @param {any} it @returns {boolean} gym quirk: Leg Extension/Curl not in a superset */
+    function soloOnly(it) {
+      var q = String((gym && gym.Quirks) || '').toLowerCase();
+      return /not in superset|nicht im supersatz/.test(q) && /leg (extension|curl)/.test(words(it.e.canon + ' ' + it.e.id));
+    }
     /** Dissolves supersets that violate a preference/quirk (base plan rule, with a warning). */
     function dissolveInvalid() {
       /** @type {Record<string,number>} */ var tags = {};
@@ -896,7 +1177,7 @@ var PlanCore = (function () {
         warnings.push({ code: 'rest_block_item', msg: it.e.name + ': ' + restWhy });
         var restInPlan = new Set(items.map(function (/** @type {any} */ x) { return x.exerciseId; }));
         var restCands = Object.keys(cat).map(function (/** @type {string} */ id) { return cat[id]; }).filter(function (/** @type {any} */ c) {
-          if (c.id === it.exerciseId || restInPlan.has(c.id) || reserved.has(c.id) || !c.mapped || !c.direct.length) return false;
+          if (c.id === it.exerciseId || restInPlan.has(c.id) || !c.mapped || !c.direct.length) return false;
           if (restWhyOf(c)) return false; // alternatives of a resting muscle group are blocked too
           if (!availability(c, gym, gymEq).ok) return false;
           if (it.group) return items.filter(function (/** @type {any} */ m) { return m.group === it.group && m !== it; }).every(function (/** @type {any} */ m) { return pairOk({ e: c }, m); });
@@ -921,7 +1202,7 @@ var PlanCore = (function () {
       it.unavailable = true; it.unavailableWhy = av.why;
       var inPlan = new Set(items.map(function (x) { return x.exerciseId; }));
       var cands = Object.keys(cat).map(function (id) { return cat[id]; }).filter(function (c) {
-        if (c.id === it.exerciseId || inPlan.has(c.id) || reserved.has(c.id) || !c.mapped || !c.direct.length || groupSet({ e: c }) !== groupSet(it)) return false;
+        if (c.id === it.exerciseId || inPlan.has(c.id) || !c.mapped || !c.direct.length || groupSet({ e: c }) !== groupSet(it)) return false;
         if (restWhyOf(c)) return false; // never propose an alternative of a muscle group that is resting
         if (!availability(c, gym, gymEq).ok) return false;
         if (it.group) return items.filter(function (m) { return m.group === it.group && m !== it; }).every(function (m) { return pairOk({ e: c }, m); });
@@ -1126,11 +1407,11 @@ var PlanCore = (function () {
         targetRir: ord[0].rir, region: regionOf(ord[0]), note: ord.map(function (m) { return m.note; }).filter(Boolean).join(' | '), cue: ord.filter(function (m) { return m.cue; }).map(function (m) { return m.e.name + ': ' + m.cue; }).join(' | ') || undefined, // names the part: one cue line under the whole superset
         unavailable: ord.some(function (m) { return m.unavailable; }) || undefined });
     });
-    var plan = { sessionType: sessionType, unitType: unitType, gymId: input.gymId, date: date, timeBudgetMin: input.timeBudgetMin, exercises: planEx };
+    var plan = { sessionType: sessionType, unitType: /** @type {Record<string,string>} */ (UNIT_ENUM)[stRot(stKey(sessionType))] || /** @type {Record<string,string>} */ (UNIT_ENUM)[stRot(sessionKey)] || 'Other', gymId: input.gymId, date: date, timeBudgetMin: input.timeBudgetMin, exercises: planEx };
 
-    // --- validate (volume of the applied plan on top of the logged week, one exercise per week) ---
+    // --- validate (volume of the applied plan on top of the logged week) ---
     var vp = rules.validatePlan({ plan: { sessions: [{ date: date, weekday: weekday, exercises: timed(items).map(function (e) { return Object.assign({}, e, { kind: e.kind, supersetGroup: e.supersetGroup }); }) }] },
-      ctx: { exerciseMap: exerciseMap, coreGroups: coreGroups, weekVolume: weekVol.byGroup, weekExerciseDates: history.done, preferences: prefs, restBlocked: restBlocked, dayBudgetMin: { [weekday]: budget } } }, params);
+      ctx: { exerciseMap: exerciseMap, coreGroups: coreGroups, weekVolume: weekVol.byGroup, preferences: prefs, restBlocked: restBlocked, dayBudgetMin: { [weekday]: budget } } }, params);
     (vp.warnings || []).forEach(function (/** @type {any} */ w) { warnings.push({ code: w.code, msg: w.msg_de || w.msg }); }); // msg shown to the user = the German text; the raw English msg stays in vp.warnings
     var pv = planVol(items);
     /** @type {Record<string,number>} */ var weekAfter = {};
@@ -1139,7 +1420,7 @@ var PlanCore = (function () {
     return { topIds: topIds, ok: vp.ok, source: source, plan: plan, proposals: proposals, estMin: r2(estMin), baselineEstMin: r2(baselineEstMin), weekAfter: weekAfter, validation: vp, warnings: warnings };
   }
 
-  return { planDay: planDay, planWeek: planWeek, freezeDecision: freezeDecision, weekDeviation: weekDeviation, rpeVolMod: rpeVolMod, weekInputHash: weekInputHash, UNIT_ENUM: UNIT_ENUM, availability: availability, catalogue: catalogue, parseRir: parseRir, coarsePattern: coarsePattern };
+  return { planDay: planDay, planWeek: planWeek, freezeDecision: freezeDecision, weekDeviation: weekDeviation, rpeVolMod: rpeVolMod, weekInputHash: weekInputHash, assignSplit: assignSplit, variantOf: variantOf, UNITS: UNITS, UNIT_ENUM: UNIT_ENUM, availability: availability, ROTATION: ROTATION, ALIAS: ALIAS, weekdaySplitFromCycle: weekdaySplitFromCycle, catalogue: catalogue, pickTemplate: pickTemplate, templateCoverOf: templateCoverOf, stKey: stKey, stRot: stRot, parseRir: parseRir, coarsePattern: coarsePattern };
 })();
 
 if (typeof module !== 'undefined') module.exports = PlanCore;

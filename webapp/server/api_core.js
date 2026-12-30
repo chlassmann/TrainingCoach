@@ -24,7 +24,7 @@ var ApiCore = (function () {
   var MAX_OPS = 20;
   /** Columns (per tab written by Api.gs) whose tabs.json type is NOT string-like (id/enum/text); everything else is written as plain text ('@') so locale parsing cannot alter raw values. Drift-checked against tabs.json in server_core_test.js. */
   var TYPED_COLUMNS = {
-    Sessions: ['Date', 'Week_Start', 'Block_Week', 'Started_At', 'Ended_At', 'Time_Budget_Min', 'Session_Min', 'Session_RPE', 'Summary_Json', 'Plan_Snapshot_Json', 'Rev'],
+    Sessions: ['Date', 'Week_Start', 'Block_Week', 'Started_At', 'Ended_At', 'Time_Budget_Min', 'Session_Min', 'Session_RPE', 'Summary_Json', 'Rev'],
     Sets: ['Date', 'Week_Start', 'Set_No', 'Sets_Count', 'Exercise_Order', 'Weight_Kg', 'RIR', 'Round', 'New_Device', 'Deviation', 'Hard_Set', 'Block_Week', 'Written_At'],
     Readiness: ['Date', 'Flag', 'Adjustment_Json'],
     BodyMetrics: ['Date', 'Weight', 'BodyFat', 'Waist', 'Arm', 'Thigh', 'Kcal', 'Protein', 'Fat', 'Carbs', 'Muscle_Mass', 'Steps', 'Chest', 'Sleep', 'SleepQuality'],
@@ -198,13 +198,6 @@ var ApiCore = (function () {
       var budget = intIn(pl.timeBudgetMin, 10, 240);
       if (budget === null) return bad('VALIDATION', 'Zeitbudget muss zwischen 10 und 240 Minuten liegen.');
       if (pl.planSnapshotId != null && pl.planSnapshotId !== '' && !idOk(pl.planSnapshotId)) return bad('VALIDATION', 'planSnapshotId ungültig.');
-      var planSnapshot = null;
-      if (pl.planSnapshot != null) {
-        var snap = pl.planSnapshot;
-        if (!snap || typeof snap !== 'object' || Array.isArray(snap) || snap.date !== pl.date || !Array.isArray(snap.exercises) || snap.exercises.length > 200 || snap.exercises.some(function (/** @type {any} */ e) { return !e || !idOk(e.exerciseId) || typeof e.sets !== 'number' || !Number.isInteger(e.sets) || e.sets < 1 || e.sets > 50 || (e.targetRir != null && (typeof e.targetRir !== 'number' || !isFinite(e.targetRir))); })) return bad('VALIDATION', 'Plan-Snapshot ungültig.');
-        planSnapshot = { date: snap.date, exercises: snap.exercises.map(function (/** @type {any} */ e) { return { exerciseId: e.exerciseId, sets: e.sets, targetRir: e.targetRir }; }) };
-        if (JSON.stringify(planSnapshot).length > 45000) return bad('VALIDATION', 'Plan-Snapshot zu groß.');
-      }
       if (pl.planOverride != null && typeof pl.planOverride !== 'boolean') return bad('VALIDATION', 'planOverride muss ein boolescher Wert sein.');
       var planOverrideReason = pl.planOverride === true ? safeText(pl.planOverrideReason, CAP_NOTES) || 'Unaufgelöste Planüberarbeitung trotz Warnung gestartet' : '';
       var planRevisionCode = pl.planOverride === true ? safeText(pl.planRevisionCode, 80) || 'unresolved' : '';
@@ -220,7 +213,7 @@ var ApiCore = (function () {
       }
       return { ok: true, type: t, p: { sessionId: pl.sessionId, date: pl.date, sessionType: pl.sessionType, gymId: pl.gymId, timeBudgetMin: budget,
         blockWeek: pl.blockWeek == null || pl.blockWeek === '' ? '' : intIn(pl.blockWeek, 1, 99), planItemId: pl.planItemId ? safeText(pl.planItemId, CAP_ID) : '',
-        planSnapshotId: pl.planSnapshotId || '', planSnapshot: planSnapshot, planContent: planContent, planContentInvalid: planContentInvalid,
+        planSnapshotId: pl.planSnapshotId || '', planContent: planContent, planContentInvalid: planContentInvalid,
         planOverride: pl.planOverride === true, planOverrideReason: planOverrideReason, planRevisionCode: planRevisionCode } };
     }
     if (t === 'session_reopen') { // D96: a finished session goes back to open so the runner can correct/add sets and finish again
