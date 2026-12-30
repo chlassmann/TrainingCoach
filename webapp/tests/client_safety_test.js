@@ -241,8 +241,7 @@ test('fix A(c/f): getState exposes modifier; pain mode survives into the next da
 });
 
 // ---------- flow hooks (TcFlow step 1): extraSelect / missing / onDone ----------
-/** @param {{open:string[]}} o shared state: `open` = answers still missing (gym/time) */
-/** @param {{open:string[]}} o @param {{readinessState?:any}=} boot shared state: `open` = answers still missing (gym/time); `boot` = extra bootstrap payload (D166 prefill) */
+/** @param {{open:string[]}} o @param {{readinessState?:any, bodyToday?:any}=} boot shared state: `open` = answers still missing (gym/time); `boot` = extra bootstrap payload (D166 / BodyMetrics prefill) */
 function flowUi(o, boot) {
   const store = new Map();
   /** @type {any} */ const g = globalThis;
@@ -313,7 +312,7 @@ test('BodyMetrics sleep prefill: bodyToday.sleepMin prefills sleep chip (A/B/C) 
   const u = flowUi({ open: [] }, { bodyToday: { date: '2026-11-10', sleepMin: 435 } });
   assert.strictEqual(buttons(u.root, 'A: 7 Std. oder mehr')[0].attrs['aria-pressed'], 'true', 'sleep >= 420 min prefills A');
   // async arrival via refresh()
-  const bootBox = { bodyToday: null };
+  /** @type {{ bodyToday: any }} */ const bootBox = { bodyToday: null };
   const u2 = flowUi({ open: [] }, bootBox);
   assert.strictEqual(buttons(u2.root, 'B: 6 bis 7 Std.')[0].attrs['aria-pressed'], 'false');
   bootBox.bodyToday = { date: '2026-11-10', sleepMin: 380 };
