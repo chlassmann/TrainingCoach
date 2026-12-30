@@ -132,6 +132,20 @@ test('manual week re-plan: startReplan enqueues horizon_update under a fresh opI
   assert.strictEqual(st.err, 'Datum ungültig.');
 });
 
+test('B4 offerReplan: reports the actual operation status (env.err, created:false), not a blanket success', async () => {
+  await new Promise((r) => setTimeout(r, 30));
+  const st = T._st; st.today = '2026-11-27'; st.replanOpId = 'replan_abcdefgh';
+  const run = (/** @type {any} */ env) => new Promise((res) => { st.offerReplan = true; st.msg = ''; st.err = ''; TcOutlook.offerReplan({ call: () => Promise.resolve(env) }, () => res(undefined)); });
+  await run({ err: { code: 'PLAN_FAILED', msg: 'Wochenplan 2026-12-25 konnte nicht erstellt werden.' } });
+  assert.strictEqual(st.err, 'Wochenplan 2026-12-25 konnte nicht erstellt werden.');
+  assert.strictEqual(st.msg, '', 'no success text on an error');
+  assert.strictEqual(st.offerReplan, true, 'the offer stays so the user can retry');
+  await run({ data: { jobId: 'J1', created: true, status: 'queued' } });
+  assert.ok(st.msg.includes('angestoßen') && !st.err && !st.offerReplan, st.msg);
+  await run({ data: { jobId: 'J1', created: false, status: 'running' } });
+  assert.ok(st.msg.includes('schon') && !st.err, st.msg);
+});
+
 test('pendDays: stored values merged with pending overrides, unstored days get defaults, past dates dropped', () => {
   const stored = [{ Date: '2026-11-28', Training: 'yes', Gym_ID: 'GYM_sheraton', Time_Budget_Min: 45, Session_Type_Override: '', Note: 'alt' }];
   const pend = {

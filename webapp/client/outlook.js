@@ -439,8 +439,11 @@ var TcOutlook = (function () {
   /** D143: enqueue the horizon re-plan job after a "kein Training" save. @param {any} ctx @param {() => void} rerender */
   function offerReplan(ctx, rerender) {
     if (!st.offerReplan || !st.replanOpId) return;
-    ctx.call('api_enqueueJob', 'horizon_update', { date: st.today }, st.replanOpId).then(function () {
-      st.msg = 'Plan-Anpassung angestoßen — der Vorschlag erscheint in der Woche.';
+    ctx.call('api_enqueueJob', 'horizon_update', { date: st.today }, st.replanOpId).then(function (/** @type {any} */ env) {
+      if (env && env.err) { st.err = (env.err && env.err.msg) || 'Plan-Anpassung konnte nicht angestoßen werden.'; st.msg = ''; rerender(); return; } // the offer stays, the user can retry
+      st.err = '';
+      if (env && env.data && env.data.created === false && env.data.status === 'failed') { st.err = 'Der frühere Auftrag ist fehlgeschlagen — bitte „Wochenplan neu berechnen“ in der Woche verwenden.'; st.msg = ''; rerender(); return; } // the offer is cleared by the manual re-plan, a failed job is not retried under this opId
+      st.msg = env && env.data && env.data.created === false ? 'Für diese Plan-Anpassung gibt es schon einen Auftrag — Vorschlag in der Woche prüfen.' : 'Plan-Anpassung angestoßen — der Vorschlag erscheint in der Woche.';
       st.offerReplan = false;
       rerender();
     }).catch(function () { st.err = 'Plan-Anpassung konnte nicht angestoßen werden.'; rerender(); });
