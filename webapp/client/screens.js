@@ -597,13 +597,24 @@ var TcScreens = (function () {
     function loadInbox() {
       st.inboxErr = '';
       var seq = ++seqInbox;
-      return ctx.call('api_listProposals').then(function (/** @type {any} */ env) {
+      var proposalsReq = ctx.call('api_listProposals').then(function (/** @type {any} */ env) {
         if (seq !== seqInbox) return; // P5: an older answer never replaces a newer one
-        if (env && env.ok && env.data) { st.inbox = env.data.items || []; st.inboxAt = new Date().toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); ctx.lsSet(LS_INBOX, JSON.stringify({ at: st.inboxAt, items: st.inbox })); }
-        else st.inboxErr = (env && env.err && env.err.msg) || 'Vorschläge konnten nicht geladen werden.';
-      }, function () { if (seq !== seqInbox) return; st.inboxErr = st.inbox ? 'Vorschläge: keine Verbindung, Zwischenspeicher' + (st.inboxAt ? ' von ' + st.inboxAt : '') + '.' : 'Vorschläge: keine Verbindung.'; }).then(function () {
-        return ctx.call('api_exerciseOptions').then(function (/** @type {any} */ env) { if (env && env.ok && env.data) { st.exerciseOptions = env.data.options || []; st.muscles = env.data.muscles || []; } }, function () { /* offline: dropdown stays empty */ });
-      }).then(function () { if (st.tab === 'woche' || st.tab === 'heute') render(); });
+        if (env && env.ok && env.data) {
+          st.inbox = env.data.items || [];
+          st.inboxAt = new Date().toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+          ctx.lsSet(LS_INBOX, JSON.stringify({ at: st.inboxAt, items: st.inbox }));
+        } else st.inboxErr = (env && env.err && env.err.msg) || 'Vorschläge konnten nicht geladen werden.';
+      }, function () {
+        if (seq !== seqInbox) return;
+        st.inboxErr = st.inbox ? 'Vorschläge: keine Verbindung, Zwischenspeicher' + (st.inboxAt ? ' von ' + st.inboxAt : '') + '.' : 'Vorschläge: keine Verbindung.';
+      });
+      var optionsReq = ctx.call('api_exerciseOptions').then(function (/** @type {any} */ env) {
+        if (seq !== seqInbox) return;
+        if (env && env.ok && env.data) { st.exerciseOptions = env.data.options || []; st.muscles = env.data.muscles || []; }
+      }, function () { /* offline: dropdown stays empty */ });
+      return Promise.all([proposalsReq, optionsReq]).then(function () {
+        if (st.tab === 'woche' || st.tab === 'heute') render();
+      });
     }
     /** FN-13: send one decision (online only: a decision needs the current Rev), then reload the list. @param {any} it @param {string} decision @param {(env:any)=>void=} onDone optional hook after the answer (used by the research dialog to advance) */
     function decideItem(it, decision, onDone) {

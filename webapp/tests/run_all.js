@@ -8,10 +8,8 @@
  * fuehrt sie nacheinander in eigenen Node-Prozessen aus und meldet eine Summary
  * mit Exit-Code (0 = alles ok, 1 = mindestens eine Datei fehlgeschlagen).
  *
- * Helper (crosscheck_csv.js, fake_dom.js, dispatch.js, german_scan.js,
- * body_import_fixture.js, shot_fixtures.js) enden nicht auf _test.js und werden
- * nicht ausgefuehrt; crosscheck_csv.js laeuft weiterhin separat aus
- * migration/tests/test_crosscheck.py heraus.
+ * Helper (fake_dom.js, dispatch.js, german_scan.js, body_import_fixture.js,
+ * shot_fixtures.js) enden nicht auf _test.js und werden nicht ausgefuehrt.
  *
  * Optionale Filter als Argumente (Substring auf den Dateipfad), z. B.:
  *   node tests/run_all.js server_core_test menu_test

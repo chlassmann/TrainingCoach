@@ -3,7 +3,6 @@
 /** MIG-35 plan generator core (server/plan_core.js planDay): property tests on small inline fixtures. Usage: node tests/server_plan_test.js */
 const assert = require('assert');
 const PlanCore = require('../server/plan_core.js');
-const { parseCsv } = require('./crosscheck_csv.js');
 
 let failed = 0;
 /** @param {string} name @param {() => void} fn */
@@ -51,7 +50,7 @@ const gyms = [
   { Gym_ID: 'GYM_sheraton', Name: 'Sheraton Frankfurt', Equipment_Class: 'basic', Has_Rack: false, Quirks: '' },
   { Gym_ID: 'GYM_elz', Name: 'Sportpark Elz', Equipment_Class: 'full', Has_Rack: true, Quirks: '' },
   { Gym_ID: 'GYM_100', Name: 'gym100 Limburg', Equipment_Class: 'full', Has_Rack: true, Quirks: 'Leg Extension/Curl not in superset' },
-  { Gym_ID: 'GYM_gym100', Name: 'gym100 Limburg', Equipment_Class: 'full', Has_Rack: true, Quirks: 'Leg Extension und Leg Curl nicht im Supersatz' }, // real seed string (migration/out/Gyms.csv)
+  { Gym_ID: 'GYM_gym100', Name: 'gym100 Limburg', Equipment_Class: 'full', Has_Rack: true, Quirks: 'Leg Extension und Leg Curl nicht im Supersatz' },
 ];
 const gymEquipment = ['Barbell', 'Hip Thrust', 'Leg Curl'].map((g) => ({ Gym_ID: 'GYM_sheraton', Generic_Name: g, Present: 'no' }));
 const prefs = [{ Rule_ID: 'PR_001', Priority: 'hard', Scope_Type: 'family', Scope_Value: 'lateral_raise', Rule_Type: 'pairing', Rule_Json: '{"in_superset":"dumbbell_only"}', Text_DE: 'Seitheben im Supersatz nur mit Kurzhanteln', Active: 'TRUE' }];
@@ -400,71 +399,6 @@ test('Sheraton: Leg Curl = no blocks the machine (also plural) but not the user-
   for (const p of r.proposals.filter((/** @type {any} */ x) => x.kind === 'swap')) assert.ok(!['EX_leg_curls', 'EX_lying_leg_curl'].includes(p.to || ''), 'swap target must be available: ' + p.id);
 });
 
-/** Real Sheraton seed (migration/gym_equipment_seed.csv). Only the first four columns are read: Gym_ID, Generic_Name, Equipment_ID, Present (parseCsv: quoted commas are safe). @returns {Array<{Gym_ID:string, Generic_Name:string, Present:string}>} */
-function sheratonSeed() {
-  const file = require('path').join(__dirname, '..', '..', 'migration', 'gym_equipment_seed.csv');
-  return parseCsv(require('fs').readFileSync(file, 'utf8')).slice(1).filter((c) => c.length > 3)
-    .map((c) => ({ Gym_ID: c[0], Generic_Name: c[1], Present: c[3] }))
-    .filter((r) => r.Gym_ID === 'GYM_sheraton');
-}
-/** @param {any[]} rows @returns {string[]} ids flagged unavailable for a Sheraton plan over the whole catalogue */
-function sheratonFlagged(rows) {
-  const ids = ['EX_back_squat', 'EX_barbell_rdl', 'EX_hip_thrust', 'EX_lying_leg_curl', 'EX_leg_curls', 'EX_cable_leg_curl', 'EX_leg_press', 'EX_leg_extension',
-    'EX_seated_row', 'EX_lat_pulldown', 'EX_single_leg_glute_bridge', 'EX_lateral_raise_db', 'EX_calf_raise'];
-  const t = tpl('Lower A', 'GYM_sheraton', ids.map((id) => /** @type {[string, number]} */ ([id, 2])));
-  const r = PlanCore.planDay(input({ templates: t, gymEquipment: rows, timeBudgetMin: 240 }), params);
-  return r.plan.exercises.filter((/** @type {any} */ e) => e.unavailable).map((/** @type {any} */ e) => e.exerciseId).sort();
-}
-
-test('Sheraton seed (real CSV): barbell, leg curl machine, leg extension machine and hip thrust blocked; leg press and cable leg curl stay available', () => {
-  assert.deepStrictEqual(sheratonFlagged(sheratonSeed()), ['EX_back_squat', 'EX_barbell_rdl', 'EX_hip_thrust', 'EX_leg_curls', 'EX_leg_extension', 'EX_lying_leg_curl']);
-});
-
-test('Sheraton is class basic: Present=yes rows are inventory only, availability is decided by the no rows (docs/webapp/09-plan-generator.md)', () => {
-  const seed = sheratonSeed();
-  assert.ok(seed.some((r) => r.Present === 'yes'), 'seed has yes rows');
-  assert.deepStrictEqual(sheratonFlagged(seed), sheratonFlagged(seed.filter((r) => r.Present === 'no')));
-});
-
-/** Real importer output (migration/out, rebuild with `python -I migration/import_history.py` and `python -I migration/import_plan.py`). @param {string} name @returns {any[]} */
-function outRows(name) {
-  const file = require('path').join(__dirname, '..', '..', 'migration', 'out', name + '.csv');
-  if (!require('fs').existsSync(file)) throw new Error('migration/out/' + name + '.csv fehlt: python -I migration/import_history.py und import_plan.py ausfuehren');
-  const [head, ...body] = parseCsv(require('fs').readFileSync(file, 'utf8'));
-  return body.filter((c) => c.length === head.length).map((c) => Object.fromEntries(head.map((h, i) => [h, c[i]])));
-}
-
-/* D196/H1: outRows liest migration/out (lokale Daten, nicht im oeffentlichen Repo) —
-   die abhängigen Tests werden ohne generierte CSVs sichtbar uebersprungen statt rot zu werden. */
-const HAS_OUT = require('fs').existsSync(require('path').join(__dirname, '..', '..', 'migration', 'out'));
-/** @param {string} name @param {() => void} fn */
-function testOut(name, fn) {
-  if (!HAS_OUT) { console.log('skip   ' + name + ' (migration/out fehlt — lokale Daten, nicht im Checkout)'); return; }
-  return test(name, fn);
-}
-
-testOut('Sheraton on REAL importer output: template plan proposes no Nordic/Slider swap (catalogue typing, GymEquipment rows)', () => {
-  /** @type {Record<string, number>} */ const p = {};
-  outRows('RuleParams').forEach((r) => { p[r.Param_ID] = Number(r.Value); });
-  const base = { gymId: 'GYM_sheraton', timeBudgetMin: 240, templates: outRows('PlanSessions'), exercises: outRows('Exercises'), exerciseMuscle: outRows('ExerciseMuscle'),
-    gymEquipment: outRows('GymEquipment'), gyms: outRows('Gyms'), prefs: outRows('Preferences'), weekRows: [], accepted: [], coreGroups: CORE, lowerMuscles: LOWER_SHEET };
-  for (const [sessionType, date] of [['Pull', '2026-11-13'], ['Push', '2026-11-14'], ['Upper', '2026-11-16']]) {
-    const r = PlanCore.planDay({ ...base, date, sessionType }, p);
-    assert.ok(r.ok, sessionType + ': ' + (r.err || '') + JSON.stringify(r.validation && r.validation.issues) + JSON.stringify(r.warnings));
-    assert.ok(!/nordic|hamstring_slider/i.test(JSON.stringify(r.proposals)), sessionType + ' proposes Nordic/Slider, which do not work at the Sheraton (user 10.11.2026)');
-  }
-});
-
-testOut('Sheraton FullBody day uses the latest FullBody template (availability-checked, no Nordic/Slider)', () => {
-  /** @type {Record<string, number>} */ const p = {};
-  outRows('RuleParams').forEach((r) => { p[r.Param_ID] = Number(r.Value); });
-  const base = { timeBudgetMin: 240, templates: outRows('PlanSessions'), exercises: outRows('Exercises'), exerciseMuscle: outRows('ExerciseMuscle'),
-    gymEquipment: outRows('GymEquipment'), gyms: outRows('Gyms'), prefs: outRows('Preferences'), weekRows: [], accepted: [], coreGroups: CORE, lowerMuscles: LOWER_SHEET };
-  const r = PlanCore.planDay({ ...base, gymId: 'GYM_sheraton', date: '2026-11-18', sessionType: 'FullBody' }, p);
-  assert.ok(r.ok, r.err || '');
-  assert.ok(!/nordic|hamstring_slider/i.test(JSON.stringify(r.proposals)), 'proposes Nordic/Slider');
-  for (const e of r.plan.exercises) if (!e.unavailable) assert.ok(!/barbell|hip_thrust/i.test(e.exerciseId), 'unflagged barbell/hip thrust line ' + e.exerciseId);
-});
 
 // ---- D86 form catalogue (server/form_core.js) ----
 const FormCore = require('../server/form_core.js');
@@ -623,27 +557,6 @@ test('formCatalog templates: latest table per type, unavailable lines dropped, r
 test('formCatalog: repeated exercise in one template is merged (sets summed)', () => {
   const c = FormCore.formCatalog(formIn({ templates: tpl('Pull', 'GYM_elz', [['EX_lat_pulldown', 3], ['EX_lat_pulldown', 2]]) }));
   assert.deepStrictEqual(c.templates['pull|'].map((l) => [l.exerciseId, l.sets]), [['EX_lat_pulldown', 5]]);
-});
-
-testOut('formCatalog on the real seeds: Present=no hides, unknown stays, every template line is a catalogue exercise, types come from PlanSessions', () => {
-  const real = { exercises: outRows('Exercises'), exerciseMuscle: outRows('ExerciseMuscle'), gymEquipment: outRows('GymEquipment'), gyms: outRows('Gyms'), templates: outRows('PlanSessions') };
-  const c = FormCore.formCatalog(real);
-  assert.ok(c.gyms.length >= 2 && c.exercises.length > 20 && c.sessionTypes.length >= 4, JSON.stringify([c.gyms.length, c.exercises.length, c.sessionTypes.length]));
-  const cat = PlanCore.catalogue({ exercises: real.exercises, exerciseMuscle: real.exerciseMuscle }, []);
-  const hidden = real.gymEquipment.filter((r) => /^(no|false|nein|0)$/i.test(String(r.Present)));
-  assert.ok(hidden.length > 0, 'seed has Present=no rows');
-  let sawHidden = 0, sawUnknown = 0;
-  for (const e of c.exercises) for (const g of real.gyms) {
-    const ok = PlanCore.availability(cat[e.exerciseId], g, real.gymEquipment).ok;
-    assert.strictEqual(e.availableAt[g.Gym_ID], ok);
-    if (!ok) sawHidden++; else sawUnknown++;
-  }
-  assert.ok(sawHidden > 0 && sawUnknown > sawHidden, 'some hidden, most still visible: ' + sawHidden + '/' + sawUnknown);
-  const sher = real.gyms.find((g) => g.Gym_ID === 'GYM_sheraton');
-  if (sher) for (const k of Object.keys(c.templates).filter((x) => x.endsWith('|GYM_sheraton'))) for (const l of c.templates[k]) {
-    assert.notStrictEqual(/** @type {any} */ (c.exercises.find((e) => e.exerciseId === l.exerciseId)).availableAt.GYM_sheraton, false, 'prefill line ' + l.exerciseId + ' unavailable at the Sheraton');
-  }
-  for (const k of Object.keys(c.templates)) for (const l of c.templates[k]) assert.ok(l.exerciseId in cat, l.exerciseId);
 });
 
 test('Api_forms.gs: api_formCatalog only reads and delegates to FormCore (no rule copy), cached, version-gated', () => {
@@ -816,22 +729,6 @@ test('overview: a real planDay result with a superset is listed by planListHtml 
   const html = require('../client/runner.js').logic.planListHtml(src.exercises);
   group.forEach((/** @type {any} */ e) => e.parts.forEach((/** @type {any} */ p) => assert.ok(html.includes(p.name), 'part missing in overview: ' + p.name)));
 });
-testOut('REAL seed: every seeded session type plans through the week plan (outlook day), no crash, week totals inside the corridor cap', () => {
-  /** @type {Record<string, number>} */ const p = {};
-  outRows('RuleParams').forEach((r) => { p[r.Param_ID] = Number(r.Value); });
-  const gyms = outRows('Gyms').map((g) => g.Gym_ID);
-  const gymId = gyms.includes('GYM_elz') ? 'GYM_elz' : gyms[0];
-  const sessions = outRows('PlanSessions'); assert.ok(sessions.length > 0, 'seed has rows');
-  const base = { timeBudgetMin: 240, templates: sessions, exercises: outRows('Exercises'), exerciseMuscle: outRows('ExerciseMuscle'), gymEquipment: outRows('GymEquipment'),
-    gyms: outRows('Gyms'), prefs: outRows('Preferences'), weekRows: [], accepted: [], coreGroups: CORE, lowerMuscles: LOWER_SHEET };
-  for (const type of [...new Set(sessions.map((r) => r.Session_Type))]) {
-    const date = '2026-11-07';
-    const r = PlanCore.planDay({ ...base, gymId, date, sessionType: type, weekPlan: [{ date, type, gymId, minutes: 240 }] }, p);
-    assert.ok(r.plan, type + ': ' + String(r.err));
-    assert.ok(r.source === 'weekplan' || r.source === 'template', type + ' source ' + r.source);
-    Object.keys(r.weekAfter).forEach((m) => assert.ok(r.weekAfter[m] <= (m === 'Calves' ? 8 : 16) + 1e-9, type + ' ' + m + ' ' + r.weekAfter[m] + ' above the corridor/cap'));
-  }
-});
 test('weekplan: the varied accessory does not change when another session was logged in between (re-plan agrees)', () => {
   const a = PlanCore.planDay(hzIn({}), params);
   const weekRows = [...hzLogged(HZ_LOGGED), { Date: '2026-11-07', Exercise_ID: 'EX_bench_press', Session_Type: 'Upper', Role: 'work', Set_No: 1 }]; // another session logged in between, no leg volume
@@ -971,29 +868,6 @@ test('C3b weekly minimum: when no candidate of a pattern can be funded, an expli
   assert.ok(r.warnings.some((/** @type {any} */ w) => w.code === 'topset_week_min_missed' && /vertical_pull|horizontal_pull|pull/i.test(w.msg)), JSON.stringify(r.warnings));
 });
 
-// ---- A6: pattern attributes for validatePlan's soft warnings (real seed) ----
-testOut('A6/D115 real seed: Exercises carry Movement_Pattern, both exercise maps pass it on, validatePlan stops warning', () => {
-  const AgentsCore = require('../server/agents_core.js');
-  const exRows = outRows('Exercises');
-  const byId = Object.fromEntries(exRows.map((r) => [r.Exercise_ID, r]));
-  assert.strictEqual(byId.EX_lat_pulldown.Movement_Pattern, 'vertical_pull');
-  assert.strictEqual(byId.EX_seated_cable_row.Movement_Pattern, 'horizontal_pull');
-  assert.strictEqual(byId.EX_barbell_bench_press.Movement_Pattern, 'horizontal_push');
-  assert.strictEqual(byId.EX_barbell_overhead_press.Movement_Pattern, 'vertical_push');
-  assert.strictEqual(byId.EX_overhead_cable_triceps_extension.Movement_Pattern, 'triceps_overhead');
-  assert.strictEqual(byId.EX_cable_triceps_pushdowns.Movement_Pattern, 'triceps_pushdown', 'pushdown is not overhead');
-  assert.strictEqual(byId.EX_incline_db_curl.Movement_Pattern, 'biceps_lengthened');
-  assert.strictEqual(byId.EX_hammer_curls_dumbbell.Movement_Pattern, 'brachialis');
-  assert.strictEqual(byId.EX_face_pulls.Movement_Pattern, '', 'ambiguous exercises stay untagged');
-  const allowed = ['vertical_pull', 'horizontal_pull', 'vertical_push', 'horizontal_push', 'triceps_overhead', 'triceps_pushdown', 'biceps_lengthened', 'biceps_shortened', 'brachialis'];
-  assert.ok(exRows.every((r) => !r.Movement_Pattern || allowed.includes(r.Movement_Pattern)));
-  const map = AgentsCore.buildExerciseMap(exRows, outRows('ExerciseMuscle'));
-  assert.strictEqual(map.EX_lat_pulldown.Movement_Pattern, 'vertical_pull');
-  assert.strictEqual(map.EX_overhead_cable_triceps_extension.Movement_Pattern, 'triceps_overhead');
-  const wk = { kind: 'week', sessions: [{ weekday: 'Fri', exercises: ['EX_lat_pulldown', 'EX_seated_cable_row', 'EX_overhead_cable_triceps_extension'].map((id) => ({ exerciseId: id, sets: 3 })) }] };
-  const v = require('../rules/validatePlan.js').validatePlan({ plan: wk, ctx: { exerciseMap: map, coreGroups: CORE, weekVolume: {}, preferences: [], dayBudgetMin: {} } }, {});
-  assert.deepStrictEqual(v.warnings.map((/** @type {any} */ w) => w.code).filter((/** @type {string} */ c) => /pull|triceps/.test(c)), []);
-});
 test('A6 accessory swap never drops the pull direction a session covers (a covering variant is preferred, a non-covering one never replaces the sole cover)', () => {
   const extra = [['EX_a_pullover', 'Pullover', ''], ['EX_b_cable_row', 'Cable Row Alt', 'horizontal_pull'], ['EX_c_vert_alt', 'Vertical Alt', 'vertical_pull']];
   const pat = /** @type {Record<string,string>} */ ({ EX_seated_row: 'horizontal_pull', EX_lat_pulldown: 'vertical_pull' });
@@ -1416,7 +1290,7 @@ test('D207 review: a day inside the rest window of an earlier target day gets no
 
 // ---- D208 automatic split: day count -> session sequence (Config plan.split_by_days), unit muscle groups (Config plan.unit_groups) ----
 // fixtures = the shape of the sheet values (docs/webapp/research/2026-12-split-auswahl.md) with the muscle names of the inline test catalogue;
-// the live value (Rev 4, Lats/Upper Back/Traps/... plus catalogue 'Back') is guarded by tests/config_unit_groups_test.js
+// the sheet-prompt configuration's coverage of catalogue muscles is guarded by tests/config_unit_groups_test.js
 const SPLIT = { 1: ['Full Body A'], 2: ['Full Body A', 'Full Body B'], 3: ['Full Body A', 'Full Body B', 'Full Body C'], 4: ['FB Push A', 'FB Pull A', 'FB Push B', 'FB Pull B'],
   5: ['Push', 'Pull', 'Legs A', 'Upper', 'Lower'], 6: ['Push A', 'Pull A', 'Legs A', 'Push B', 'Pull B', 'Legs B'], 7: ['Push A', 'Pull A', 'Legs A', 'Push B', 'Pull B', 'Legs B', 'Gaps'] };
 const UPPER = ['Chest', 'Back', 'Side Delts', 'Rear Delts', 'Biceps', 'Triceps'];

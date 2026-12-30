@@ -8,17 +8,17 @@ var API_RESEARCH_EVIDENCE_ROWS = 3000;
 var API_RESEARCH_BACKGROUND_LOCK_WAIT_MS = typeof API_JOBS_BACKGROUND_LOCK_WAIT_MS === 'number' ? API_JOBS_BACKGROUND_LOCK_WAIT_MS : 8000;
 var API_RESEARCH_FETCH_ALL_MAX = 25; // Crossref lookups per fetchAll batch
 
-/** Cycle value by key — STRICT: a missing sheet/key throws CONFIG_MISSING (initial Cycle rows come from migration/out/Cycle.csv; no more ''-when-missing fallback, so an empty Cycle tab fails the research job loudly instead of guessing a window). */
+/** Cycle value by key — STRICT: a missing sheet/key throws CONFIG_MISSING; an empty Cycle tab fails loudly instead of guessing a window. */
 function ApiResearch_readCycle_(ss, key) {
   var sh = ss.getSheetByName('Cycle');
   var t = sh ? Api_readTail_(sh, 200) : { header: [], rows: [] };
   var ki = t.header.indexOf('Key'), vi = t.header.indexOf('Value');
   if (ki < 0 || vi < 0) {
-    var e0 = new Error('CONFIG_MISSING: Cycle-Tab fehlt oder hat keine Key/Value-Spalten – bitte migration/out/Cycle.csv importieren.');
+    var e0 = new Error('CONFIG_MISSING: Cycle-Tab fehlt oder hat keine Key/Value-Spalten – bitte die Cycle-Konfiguration prüfen.');
     e0.code = 'CONFIG_MISSING'; throw e0;
   }
   for (var i = t.rows.length - 1; i >= 0; i--) if (String(t.rows[i][ki]) === key) return ApiJobs_cell_(t.rows[i][vi]).slice(0, 10);
-  var e = new Error('CONFIG_MISSING: Cycle-Key "' + String(key) + '" fehlt – bitte migration/out/Cycle.csv importieren.');
+  var e = new Error('CONFIG_MISSING: Cycle-Key "' + String(key) + '" fehlt – bitte die Cycle-Konfiguration prüfen.');
   e.code = 'CONFIG_MISSING'; throw e;
 }
 

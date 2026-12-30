@@ -509,18 +509,20 @@ function ApiJobs_loadPostReviewInput_(ss, p) {
   if (!session) throw new Error('Session nicht gefunden: ' + sessionId);
   var date = '';
   try { date = Rules.isoDateCell(session.Date, fmt); } catch (e) { throw new Error('Session-Datum unlesbar.'); }
-  var sets = objs(opt('Sets', API_SETS_WINDOW_ROWS)).filter(function (r) { return String(r.Session_ID) === sessionId; });
+  var setsTable = opt('Sets', API_SETS_WINDOW_ROWS);
+  var sets = objs(setsTable).filter(function (r) { return String(r.Session_ID) === sessionId; });
   // plan tabs only via ApiPlan_readPlanInputs_ (guard test in server_plan_test.js)
   var planItems = ApiPlan_readPlanInputs_(ss, fmt, ['templates']).templates.filter(function (r) {
     try { return Rules.isoDateCell(r.Date, fmt) === date && String(r.Session_Type) === String(session.Session_Type); } catch (e) { return false; }
   });
-  var params = Api_params_(opt('RuleParams', 500));
+  var paramsTable = opt('RuleParams', 500);
+  var params = Api_params_(paramsTable);
   var kwRaw = ApiJobs_configValue_(ss, 'safety_keywords');
   /** @type {string[]} */ var safetyKeywords = [];
   if (kwRaw) { try { safetyKeywords = ReviewFactsCore.keywordList(JSON.parse(kwRaw.toLowerCase())); } catch (e) { Api_log_('WARN', 'post_review', 'Config safety_keywords ist kein gültiges JSON; Review ohne Schmerz-Keywords', {}); } } // D194/H2: the Config value is the safetyGate OBJECT, not an array
   // week volume vs corridor (Fr-Do week of the session); real ExerciseAlias/ExerciseMuscle tabs so sets map to muscle groups (empty maps counted every week as 0)
   var weekStart = Rules.weekOf(date);
-  var vi = Rules.buildVolumeInput({ Sets: opt('Sets', API_SETS_WINDOW_ROWS), ExerciseAlias: opt('ExerciseAlias', 2000), ExerciseMuscle: opt('ExerciseMuscle', 3000), RuleParams: opt('RuleParams', 500) }, { formatDate: fmt });
+  var vi = Rules.buildVolumeInput({ Sets: setsTable, ExerciseAlias: opt('ExerciseAlias', 2000), ExerciseMuscle: opt('ExerciseMuscle', 3000), RuleParams: paramsTable }, { formatDate: fmt });
   var weekRows = [];
   vi.rows.forEach(function (r) { if (Rules.weekOf(r.Date) === weekStart) weekRows.push(Object.assign({}, r, { Session_Type: '' })); });
   var wv = Rules.volumeWeek({ rows: weekRows, aliasMap: vi.aliasMap, exerciseMap: vi.exerciseMap, weekStart: weekStart }, vi.params);
@@ -556,7 +558,10 @@ function ApiJobs_llmForJob_(ss, jobId) {
       });
     }
     return out;
-  } catch { return []; }
+  } catch (e) {
+    Api_log_('WARN', 'job_feedback', 'LlmUsage für Job nicht lesbar: ' + String(e).slice(0, 120), { jobId: jobId });
+    return [];
+  }
 }
 
 function ApiJobs_notifyPostReview_(ss, jobId) {

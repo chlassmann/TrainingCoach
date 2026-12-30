@@ -19,8 +19,15 @@ function stepAt(name) {
 }
 
 const preflight = stepAt('Variablen prüfen (Deployment-ID, Script-ID)');
+const branchGuard = stepAt('Branch-Guard für manuellen Start');
 const push = stepAt('clasp push');
 const deploy = stepAt('clasp deploy (bestehende Bereitstellung aktualisieren)');
+
+assert.ok(workflow.indexOf(branchGuard) < workflow.indexOf(preflight), 'manual branch guard must precede deployment preflight');
+assert.ok(/GITHUB_EVENT_NAME" = "workflow_dispatch"[\s\S]*GITHUB_REF" != "refs\/heads\/main"[\s\S]*exit 1/.test(branchGuard), 'manual deployments from other branches must fail');
+const actions = workflow.match(/^\s*uses:\s*actions\/[^\s#]+/gm) || [];
+assert.ok(actions.length > 0, 'workflow uses GitHub Actions');
+actions.forEach((action) => assert.match(action, /@[a-f0-9]{40}$/, 'Actions must be pinned to immutable commit SHAs'));
 
 assert.ok(workflow.indexOf(preflight) < workflow.indexOf(push), 'the deployment id is checked BEFORE clasp push, so a run without it pushes nothing');
 assert.ok(preflight.includes('DEPLOYMENT_ID: ${{ vars.CLASP_DEPLOYMENT_ID }}'), 'the pre-push check reads the repository variable CLASP_DEPLOYMENT_ID');

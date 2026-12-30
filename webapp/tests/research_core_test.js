@@ -668,7 +668,7 @@ test('PR-73 review: exact German reason per known error code (not just "contains
   assert.strictEqual(R.jobReason({ Status: 'failed', Error: 'XYZZY: x', Attempts: 1, Max_Attempts: 3 }), 'Unbekannter Fehler – Details stehen im Job-Protokoll');
 });
 
-// ---------- adapter: strict Cycle read (no ''-when-missing fallback; seed = migration/out/Cycle.csv) ----------
+// ---------- adapter: strict Cycle read (no ''-when-missing fallback) ----------
 test('adapter ApiResearch_readCycle_: empty Cycle sheet or missing key -> CONFIG_MISSING; seeded key -> value', () => {
   const fs = require('fs'); const path = require('path'); const vm = require('vm');
   const TABS = JSON.parse(fs.readFileSync(path.join(__dirname, '../schema/tabs.json'), 'utf8')).tabs;
@@ -703,11 +703,11 @@ test('adapter ApiResearch_readCycle_: empty Cycle sheet or missing key -> CONFIG
   };
   // empty sheet (header only) -> missing key -> CONFIG_MISSING
   const cEmpty = load(fakeSheet(headerOf('Cycle')));
-  assert.throws(() => cEmpty.ApiResearch_readCycle_(cEmpty.Api_ss_(), 'Last_Evidence_Review'), (/** @type {any} */ e) => e.code === 'CONFIG_MISSING' && /Cycle\.csv/.test(e.message));
+  assert.throws(() => cEmpty.ApiResearch_readCycle_(cEmpty.Api_ss_(), 'Last_Evidence_Review'), (/** @type {any} */ e) => e.code === 'CONFIG_MISSING' && /Cycle-Konfiguration/.test(e.message));
   // no sheet at all -> CONFIG_MISSING
   const cNone = load(null);
   assert.throws(() => cNone.ApiResearch_readCycle_(cNone.Api_ss_(), 'Last_Evidence_Review'), (/** @type {any} */ e) => e.code === 'CONFIG_MISSING');
-  // seeded row (as in migration/out/Cycle.csv) -> value
+  // a configured row -> value
   const sh = fakeSheet(headerOf('Cycle'));
   /** @type {Record<string,string>} */ const seedRow = { Key: 'Last_Evidence_Review', Value: '2026-11-08', Updated_At: '2026-11-08T00:00:00+01:00', Rev: '1' };
   sh.data.push(headerOf('Cycle').map((/** @type {string} */ h) => seedRow[h]));
