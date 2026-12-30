@@ -134,8 +134,12 @@ test('P1-5: a Sessions row with a bad date no longer aborts (gymToday/typeOf ski
 /** @returns {{planCore:any, calls:{n:number}}} */
 function countingPlanCore() {
   const calls = { n: 0 };
-  return { calls, planCore: { weekInputHash: RealPlanCore.weekInputHash, freezeDecision: RealPlanCore.freezeDecision,
-    planWeek: (/** @type {any} */ input) => { calls.n++; return { ok: true, weekStart: '2026-12-25', days: input.weekPlan.map((/** @type {any} */ d) => ({ ...d, estMin: 10, exercises: [{ exerciseId: 'EX_chest_press', sets: 1 }], targets: { Chest: calls.n } })), warnings: [] }; } } };
+  /** @type {any} */ let planCoreRef = null;
+  const out = { calls, planCore: { weekInputHash: RealPlanCore.weekInputHash, freezeDecision: RealPlanCore.freezeDecision,
+    planWeek: (/** @type {any} */ input) => { calls.n++; return { ok: true, weekStart: '2026-12-25', days: input.weekPlan.map((/** @type {any} */ d) => ({ ...d, estMin: 10, exercises: [{ exerciseId: 'EX_chest_press', sets: 1 }], targets: { Chest: calls.n } })), warnings: [] }; },
+    replanFrom: (/** @type {any} */ input, /** @type {any} */ params) => /** @type {any} */ (planCoreRef).planWeek(input, params) } };
+  planCoreRef = out.planCore;
+  return out;
 }
 const build = (/** @type {any} */ h, /** @type {string} */ date) => h.run('ApiPlan_buildInput_(Api_ss_(), { date: "' + date + '", accepted: [] })');
 
