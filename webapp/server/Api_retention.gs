@@ -59,7 +59,7 @@ function ApiRetention_confirmations_() {
  * @returns {{scanned:number, due:number, trashed:number, failed:number, error?:string, dueIds:string[], truncated:boolean}}
  */
 function ApiRetention_apply_(folder, confirmations, todayIso, dryRun, blockAll, days) {
-  var tz = Session.getScriptTimeZone();
+  var tz = Api_ss_().getSpreadsheetTimeZone(); // sheet zone, like every other "today" (Api_todayIso_)
   var folderId = folder.getId();
   var files = [];
   var it = folder.getFiles(); // trashed files are not listed
@@ -86,7 +86,7 @@ function ApiRetention_apply_(folder, confirmations, todayIso, dryRun, blockAll, 
 function ApiRetention_run_(dryRun) {
   var found = ApiRetention_findFolder_();
   if (found.error) { Api_log_('WARN', 'screens_retention', found.error, {}); console.error('screensRetention: ' + found.error); return { error: found.error }; }
-  var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  var today = Api_todayIso_(Api_ss_());
   var conf = ApiRetention_confirmations_();
   var res = ApiRetention_apply_(found.folder, conf.confirmations, today, dryRun, conf.blockAll, ApiRetention_screensDays_(Api_ss_())); /* P3-2: days from Config screens_retention_days */
   var msg = (dryRun ? 'Probelauf: ' : 'Aufbewahrung: ') + res.scanned + ' Dateien, ' + res.due + ' abgelaufen, ' + res.trashed + ' in den Papierkorb, ' + res.failed + ' Fehler.';
@@ -197,8 +197,8 @@ var API_RETENTION_LOCK_WAIT_MS = typeof API_BACKGROUND_LOCK_WAIT_MS === 'number'
  */
 function ApiRetention_logRun_(dryRun) {
   var ss = Api_ss_();
-  var tz = Session.getScriptTimeZone();
-  var today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  var tz = ss.getSpreadsheetTimeZone();
+  var today = Api_todayIso_(ss);
   /** @type {Record<string, any>} */
   var out = { today: today, tabs: {} };
   var appLogDays = ApiRetention_appLogDays_(ss);
@@ -294,7 +294,7 @@ function logRetentionDryRunLog() {
  * moved 20 days ahead: all 3 test files must be trashed, the control file must stay. Logs PASS or FAIL.
  */
 function screensRetentionTestFolderLog() {
-  var tz = Session.getScriptTimeZone();
+  var tz = Api_ss_().getSpreadsheetTimeZone();
   var folder = DriveApp.createFolder('screens-retention-test-' + Date.now());
   var control = DriveApp.createFile('retention-control.txt', 'bleibt');
   var ids = ['a', 'b', 'c'].map(function (n) { return folder.createFile('retention-test-' + n + '.txt', n).getId(); });

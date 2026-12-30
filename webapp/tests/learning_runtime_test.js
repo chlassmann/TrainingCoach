@@ -31,10 +31,10 @@ const capped = estimateMinutes(input, Object.assign({}, params, { 'time.cap.week
 assert.strictEqual(capped.over, true);
 assert.ok(capped.suggestions.length > 0, 'suggestions use the calibrated duration');
 
-const runtime = E.applyRuntimeOverrides({ templates: [{ Date: '2026-03-06', Session_Type: 'Pull', Exercise_ID: 'A' }] }, {}, [
+const runtime = E.applyRuntimeOverrides({ exercises: [] }, {}, [
   { change: { type: 'substitution_preference', plannedExerciseId: 'A', alternativeExerciseId: 'B', validated: false } }
 ], '2026-03-06');
-assert.strictEqual(runtime.input.templates[0].Exercise_ID, 'A', 'unvalidated substitutions never reach PlanCore');
+assert.ok(!(runtime.input.substitutions || []).length, 'unvalidated substitutions never reach PlanCore');
 
 const planParams = Object.assign({}, params, { 'corridor.target.min': 12, 'corridor.target.max': 16, 'corridor.ok.min': 10, 'corridor.ok.max': 20, 'indirect.weight': 0.5, 'hard_set.max_rir': 4, 'session.group_cap': 11 });
 const template = (/** @type {string} */ id) => ({ Plan_Item_ID: 'P1', Horizon_ID: 'H1', Plan_Kind: 'horizon', Date: '2026-11-06', Session_Type: 'Pull', Pos: 1, Exercise_ID: id, Superset_Group: '', Sets: 3, Rep_Min: 8, Rep_Max: 12, Structure: 'straight', Target_RIR: '1-2', Rest_s: 120, Notes: '' });

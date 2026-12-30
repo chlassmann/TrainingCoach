@@ -118,7 +118,7 @@ function liveMigrate_(opts) {
   try {
     var report = { dryRun: dryRun, tabs: {}, errors: [] };
     var plans = [];
-    [liveExercisesSpec_(data.movement), livePlanSessionsSpec_(data.cue)].forEach(function (spec) {
+    [liveExercisesSpec_(data.movement), livePlanSessionsSpec_(data.cue), { tab: 'Sessions', drop: [], add: 'Plan_Snapshot_Json', key: 'Session_ID', seedKeys: [], fillByKey: function () { return { set: {} }; } }].forEach(function (spec) {
       var sh = ss.getSheetByName(spec.tab);
       if (!sh) { report.errors.push(spec.tab + ': tab missing'); return; }
       var lc = sh.getLastColumn(), lr = sh.getLastRow();

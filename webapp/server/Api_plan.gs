@@ -1,7 +1,8 @@
 // MIG-35 Apps Script adapter of the plan generator (docs/webapp/09-plan-generator.md). I/O ONLY: plan logic is PlanCore, daily review/revision is PlanReviewCore + PlanRevisionCore.
 // Reuses Api.gs helpers (Api_guardCall_, Api_ss_, Api_sheet_, Api_readTail_, Api_params_, Api_log_; one shared Apps Script global scope). All helpers start with ApiPlan_.
 // Client function: api_planDay. api_bootstrap fills `session` through ApiPlan_baseSession_ (never throws, never blocks the bootstrap).
-var API_PLAN_TEMPLATE_ROWS = 500;     // PlanSessions: header + line rows of all templates (~60 today)
+var API_PLAN_TEMPLATE_ROWS = 500;     // PlanSessions: legacy history, only read by the post-review for sessions without a plan snapshot
+var API_PLAN_ALIAS_ROWS = 2000;       // ExerciseAlias
 var API_PLAN_CATALOGUE_ROWS = 1000;   // Exercises
 var API_PLAN_MUSCLE_ROWS = 3000;      // ExerciseMuscle
 var API_PLAN_WEEKPLAN_ROWS = 60;       // WeekPlan (D209): one row per week, the newest ~year
@@ -28,9 +29,9 @@ function ApiPlan_learningRememberRevision_(ss, built, params, result, context) {
 }
 
 /**
- * @param {{date:string, sessionType?:string, gymId?:string, timeBudgetMin?:number, accepted?:string[], readiness?:string, gate?:object}} params
- * Response data: {ok, plan, proposals, estMin, weekAfter, validation, warnings, sessionKey?, gymId, timeBudgetMin, llmReview?, revision?}.
- * Unknown catalogue entries / empty exercise pool -> error PLAN_FAILED (msg = PlanCore reason), not retryable. No template alone is no failure (P6-1: pool plan, source 'pool').
+ * @param {{date:string, gymId?:string, timeBudgetMin?:number, accepted?:string[], readiness?:string, gate?:object}} params
+ * Response data: {ok, plan, proposals, estMin, weekAfter, validation, warnings, gymId, timeBudgetMin, llmReview?, revision?}.
+ * No plannable catalogue exercise -> error PLAN_FAILED (msg = PlanCore reason), not retryable.
  * @param {{buildId:string, schemaV:number}=} clientVersion
  */
 function api_planDay(params, clientVersion) {
@@ -84,29 +85,36 @@ function ApiPlan_dateSafeRows_(t, fmt, tab) {
   return { header: t.header, rows: rows };
 }
 
+/** B2/F4: today in the spreadsheet time zone (script clock), never a request date: the shared Api_todayIso_ of Api.gs. @param {any} ss @returns {string} yyyy-mm-dd */
+function ApiPlan_today_(ss) { return Api_todayIso_(ss); }
+
 /**
  * D209 phase 1 (before the input exists): decide reuse/recompute for the week from the WeekPlan tab.
  * Never throws: a missing tab or an unreadable row means "no freeze" (the week is planned live like before D209).
- * @param {any} ss @param {(d:Date)=>string} fmt @param {string} weekStart @param {any} weekPlan split days of this week (null = unknown)
- * @param {any[]} outRows ISO-dated OutlookDays rows @param {any} splitByDays @param {any} unitGroups
- * @returns {{enabled:boolean, hash:string, action:string, reason:string, rev:number, frozen:any, rowIndex:number, created:string, warn:Array<{code:string,msg:string}>}}
+ * @param {any} ss @param {(d:Date)=>string} fmt @param {string} weekStart @param {any} weekPlan outlook training days of this week (null = unknown)
+ * @param {any[]} outRows ISO-dated OutlookDays rows
+ * @returns {{enabled:boolean, hash:string, action:string, reason:string, rev:number, frozen:any, previous:any, rowIndex:number, created:string, warn:Array<{code:string,msg:string}>}}
  */
-function ApiPlan_freezeLoad_(ss, fmt, weekStart, weekPlan, outRows, splitByDays, unitGroups) {
-  var out = { enabled: false, hash: '', action: 'recompute', reason: 'new_week', rev: 1, frozen: null, rowIndex: 0, created: '', devPart: '', warn: [] };
+function ApiPlan_freezeLoad_(ss, fmt, weekStart, weekPlan, outRows, plannerConfig, today) {
+  var weekEnd = new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
+  var out = { enabled: false, hash: '', action: 'recompute', reason: 'new_week', rev: 1, frozen: null, previous: null, rowIndex: 0, storedRev: 0, created: '', devPart: '', warn: [], stale: false, today: String(today || ApiPlan_today_(ss)), historical: false };
+  out.historical = weekEnd < out.today; // B1: a finished week is never rewritten
   if (!weekPlan) return out; // no outlook plan -> nothing to freeze
   try {
     var sh = ss.getSheetByName('WeekPlan');
     if (!sh) { out.warn.push({ code: 'week_freeze_off', msg: 'Tab WeekPlan fehlt - Wochenplan wird nicht eingefroren (Schema-Kit ausführen).' }); return out; }
     out.enabled = true;
-    out.hash = PlanCore.weekInputHash(weekStart, outRows, splitByDays, unitGroups);
+    out.hash = PlanCore.weekInputHash(weekStart, outRows, plannerConfig);
     var t = ApiJobs_readTable_(sh, API_PLAN_WEEKPLAN_ROWS);
     var stored = null;
     t.rows.forEach(function (r, i) {
       var ws = ''; try { ws = Rules.isoDateCell(r.Week_Start, fmt); } catch (e) { ws = ''; }
-      if (ws === weekStart) { stored = Object.assign({}, r, { Week_Start: ws }); out.rowIndex = t.firstRow + i; out.created = String(r.Created_At || ''); out.devPart = String(r.Outlook_Hash || '').split('.')[2] || ''; }
+      if (ws === weekStart) { stored = Object.assign({}, r, { Week_Start: ws }); out.rowIndex = t.firstRow + i; out.storedRev = Number(r.Rev) || 0; out.created = String(r.Created_At || ''); out.devPart = String(r.Outlook_Hash || '').split('.')[2] || ''; }
     });
-    var d = PlanCore.freezeDecision({ weekStart: weekStart, hash: out.hash, stored: stored });
+    var d = PlanCore.freezeDecision({ weekStart: weekStart, hash: out.hash, stored: stored, historical: out.historical });
     out.action = d.action; out.reason = d.reason; out.rev = d.rev; out.frozen = d.frozen || null;
+    if (d.reason === 'unhashed' && stored && String(stored.Reason || '')) out.reason = String(stored.Reason); // F6: the first plan over an accepted-day row keeps its reason
+    if (!out.frozen && stored) { try { out.previous = JSON.parse(String(stored.Plan_Json)).planWeek || null; } catch (e) { out.previous = null; } }
   } catch (e) {
     out.enabled = false; out.frozen = null;
     out.warn.push({ code: 'week_freeze_off', msg: 'Eingefrorener Wochenplan nicht lesbar - Wochenplan wird live berechnet.' });
@@ -117,6 +125,8 @@ function ApiPlan_freezeLoad_(ss, fmt, weekStart, weekPlan, outRows, splitByDays,
 
 /**
  * D219: write the WeekPlan row (upsert by Week_Start) under the script lock. Returns '' on success, else the reason it was not saved.
+ * F5: when `fz.storedRev` is a number the row is re-read under the lock and only written if its Rev still is that number - an accept (or another
+ * re-plan) that landed after the load is never overwritten; the reason is then 'Rev geändert' (ApiPlan_buildInput_ re-reads and plans again).
  * @param {any} ss @param {any} fz @param {string} weekStart @param {string} json @param {string} hash full Outlook_Hash (outlook.config[.deviation]) @param {number} rev @param {string} reason
  * @returns {string}
  */
@@ -125,14 +135,24 @@ function ApiPlan_freezeSave_(ss, fz, weekStart, json, hash, rev, reason) {
   try {
     var res = ApiJobs_withLock_(function () {
       var sh = Api_sheet_(ss, 'WeekPlan'), header = Api_header_(sh), now = new Date().toISOString();
-      var row = { Week_Start: weekStart, Outlook_Hash: hash, Plan_Json: json, Rev: rev, Reason: reason, Created_At: fz.created || now, Updated_At: now };
-      if (fz.rowIndex) {
+      var table = ApiJobs_readTable_(sh, API_PLAN_WEEKPLAN_ROWS), rowIndex = 0, created = fz.created || '', curRev = 0;
+      var fmt = function (d) { return Utilities.formatDate(d, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'); };
+      table.rows.forEach(function (r, i) {
+        var storedWeek = '';
+        try { storedWeek = Rules.isoDateCell(r.Week_Start, fmt); } catch (e) { storedWeek = ''; }
+        if (storedWeek === weekStart) { rowIndex = table.firstRow + i; created = created || String(r.Created_At || ''); curRev = Number(r.Rev) || 0; }
+      });
+      if (typeof fz.storedRev === 'number' && curRev !== fz.storedRev) return { ok: false, stale: true };
+      var row = { Week_Start: weekStart, Outlook_Hash: hash, Plan_Json: json, Rev: rev, Reason: reason, Created_At: created || now, Updated_At: now };
+      if (rowIndex) {
         var values = header.map(function (/** @type {string} */ h) { return ApiCore.safeText(ApiJobs_cell_(row[h]), 50000); });
-        Api_writeRowValues_(sh, 'WeekPlan', header, fz.rowIndex, values);
+        Api_writeRowValues_(sh, 'WeekPlan', header, rowIndex, values);
       } else ApiJobs_appendRows_(ss, 'WeekPlan', [row]);
       return { ok: true };
     }, API_PLAN_LOCK_WAIT_MS);
     if (res && res.busy) return 'Sperre belegt';
+    if (res && res.stale) return 'Rev geändert';
+    fz.storedRev = rev;
   } catch (e) {
     try { Api_log_('WARN', 'weekFreezeWrite', String(e && e.message || e)); } catch (e2) { /* logging never blocks the plan */ }
     return 'Schreibfehler';
@@ -148,7 +168,7 @@ function ApiPlan_freezeSave_(ss, fz, weekStart, json, hash, rev, reason) {
  */
 function ApiPlan_deviation_(ss, input, params, frozen, anyDate) {
   try {
-    var tz = ss.getSpreadsheetTimeZone(), today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+    var tz = ss.getSpreadsheetTimeZone(), today = ApiPlan_today_(ss);
     if (!anyDate && input.date !== today) return null;
     var code = '', flag = false;
     var shR = ss.getSheetByName('Readiness');
@@ -179,39 +199,60 @@ function ApiPlan_deviation_(ss, input, params, frozen, anyDate) {
  */
 function ApiPlan_freezeApply_(ss, input, params, fz, weekPlan, weekStart) {
   if (fz.warn.length) input.splitWarnings = (input.splitWarnings || []).concat(fz.warn);
-  if (!fz.enabled || !weekPlan) return;
+  if (!weekPlan) return;
   if (fz.frozen) {
     input.frozenWeek = fz.frozen.planWeek;
     var dev = ApiPlan_deviation_(ss, input, params, fz.frozen);
-    if (!dev) return;
+    if (!dev) return weekPlan;
     var missingW = dev.missing.length ? [{ code: 'week_replan_params_missing', msg: 'Abweichungsprüfung unvollständig, RuleParams fehlen: ' + dev.missing.join(', ') }] : [];
-    if (!dev.part || dev.part === fz.devPart) { if (missingW.length) input.frozenWeek = Object.assign({}, input.frozenWeek, { warnings: (input.frozenWeek.warnings || []).concat(missingW) }); return; }
+    if (!dev.part || dev.part === fz.devPart) { if (missingW.length) input.frozenWeek = Object.assign({}, input.frozenWeek, { warnings: (input.frozenWeek.warnings || []).concat(missingW) }); return weekPlan; }
     var hasRest = (fz.frozen.planWeek.days || []).some(function (/** @type {any} */ d) { return String(d.date) >= dev.today; });
-    if (!hasRest) return; // week is over / no outlook days left: nothing to re-plan
-    var rest = PlanCore.planWeek(Object.assign({}, input, { date: dev.today }), params);
-    if (!rest || !rest.ok) { input.splitWarnings = (input.splitWarnings || []).concat([{ code: 'week_replan_failed', msg: 'Neuplanung der Restwoche nicht möglich, eingefrorener Plan bleibt.' }]); return; }
-    var past = (fz.frozen.planWeek.days || []).filter(function (/** @type {any} */ d) { return String(d.date) < dev.today; });
-    var merged = Object.assign({}, rest, { weekStart: fz.frozen.planWeek.weekStart || weekStart, days: past.concat(rest.days || []) });
+    if (!hasRest) return weekPlan; // week is over / no outlook days left: nothing to re-plan
+    var rest = PlanCore.replanFrom(input, params, { from: dev.today, previousDays: fz.frozen.planWeek.days });
+    if (!rest || !rest.ok) { input.splitWarnings = (input.splitWarnings || []).concat([{ code: 'week_replan_failed', msg: 'Neuplanung der Restwoche nicht möglich, eingefrorener Plan bleibt.' }]); return weekPlan; }
+    var merged = Object.assign({}, rest, { weekStart: fz.frozen.planWeek.weekStart || weekStart }); // replanFrom returns the whole week: settled past days + fixed days + the re-planned rest
     var reason = 'deviation_' + dev.kinds[0], rev2 = fz.rev + 1;
-    var uns = ApiPlan_freezeSave_(ss, fz, weekStart, JSON.stringify({ weekPlan: fz.frozen.weekPlan, planWeek: merged }), fz.hash + '.' + dev.part, rev2, reason);
+    var uns = ApiPlan_freezeSave_(ss, fz, weekStart, JSON.stringify({ version: 2, weekPlan: fz.frozen.weekPlan, planWeek: merged }), fz.hash + '.' + dev.part, rev2, reason);
+    if (uns === 'Sperre belegt') { // F5: a busy lock keeps the stored week (it exists) for this call; the deviation is re-planned on the next one
+      input.frozenWeek = Object.assign({}, fz.frozen.planWeek, { warnings: (fz.frozen.planWeek.warnings || []).concat([{ code: 'week_freeze_stale', msg: 'Neuplanung nicht gespeichert (Sperre belegt); der gespeicherte Wochenplan wird verwendet.' }]).concat(missingW) });
+      return weekPlan;
+    }
+    if (uns === 'Rev geändert') fz.stale = true;
     if (uns) merged.warnings = (merged.warnings || []).concat([{ code: 'week_freeze_unsaved', msg: 'Neuplanung nicht gespeichert (' + uns + '); sie wird beim nächsten Aufruf neu berechnet.' }]);
     else { fz.rev = rev2; fz.reason = reason; fz.devPart = dev.part; }
     input.frozenWeek = missingW.length ? Object.assign({}, merged, { warnings: (merged.warnings || []).concat(missingW) }) : merged;
-    return;
+    return weekPlan;
   }
-  // D209 review: freeze the WHOLE week (reference date = week start), not just the days from the first requested date on
-  var wp = PlanCore.planWeek(Object.assign({}, input, { date: weekStart }), params);
-  if (!wp || !wp.ok) return; // planDay falls back exactly as before
+  // D209 review: freeze the WHOLE week. B2: planning starts at max(script-today, week start) - days before it reserve nothing and stay empty/`missed`;
+  // B3: explicitly accepted (fixed) days of the stored row are carried over. A finished week is never planned or written here.
+  if (fz.historical) return weekPlan;
+  var from = fz.today > weekStart ? fz.today : weekStart;
+  var wp = PlanCore.replanFrom(input, params, { from: from, previousDays: fz.previous && Array.isArray(fz.previous.days) ? fz.previous.days : [] });
+  if (!wp || !wp.ok) return weekPlan; // planDay plans the day alone
+  wp.weekStart = weekStart;
+  // B3: an accepted (fixed) day stays a scheduled training day in the stored outlook even if the live outlook no longer lists it
+  weekPlan = (weekPlan || []).slice();
+  (wp.days || []).forEach(function (/** @type {any} */ d) {
+    if (d.fixed === true && !weekPlan.some(function (/** @type {any} */ x) { return String(x.date) === String(d.date); })) weekPlan.push({ date: d.date, gymId: d.gymId || '', minutes: d.minutes || 0 });
+  });
+  input.frozenWeek = wp;
+  if (!fz.enabled) return weekPlan;
   // D219: remember the current deviation so a fresh plan does not re-plan again at once (its inputs already include the logged week)
   var dev0 = ApiPlan_deviation_(ss, input, params, { weekPlan: weekPlan, planWeek: wp }, true);
   var hashFull = fz.hash + (dev0 && dev0.part ? '.' + dev0.part : '');
-  var unsaved = ApiPlan_freezeSave_(ss, fz, weekStart, JSON.stringify({ weekPlan: weekPlan, planWeek: wp }), hashFull, fz.rev, fz.reason);
-  if (unsaved) wp.warnings = (wp.warnings || []).concat([{ code: 'week_freeze_unsaved', msg: 'Wochenplan nicht eingefroren (' + unsaved + '); er wird beim nächsten Aufruf neu berechnet.' }]);
-  input.frozenWeek = wp;
+  var unsaved = ApiPlan_freezeSave_(ss, fz, weekStart, JSON.stringify({ version: 2, weekPlan: weekPlan, planWeek: wp }), hashFull, fz.rev, fz.reason);
+  if (unsaved === 'Sperre belegt' && fz.previous && Array.isArray(fz.previous.days) && fz.previous.days.length) { // F5: a busy lock falls back to the stored week when one exists
+    input.frozenWeek = Object.assign({}, fz.previous, { warnings: (fz.previous.warnings || []).concat([{ code: 'week_freeze_stale', msg: 'Wochenplan nicht neu eingefroren (Sperre belegt); der gespeicherte Wochenplan wird verwendet.' }]) });
+  } else if (unsaved) {
+    if (unsaved === 'Rev geändert') fz.stale = true;
+    wp.warnings = (wp.warnings || []).concat([{ code: 'week_freeze_unsaved', msg: 'Wochenplan nicht eingefroren (' + unsaved + '); er wird beim nächsten Aufruf neu berechnet.' }]);
+  }
+  return weekPlan;
 }
 
 /**
  * Shared input builder for api_planDay / api_weekPlan: reads the tabs, resolves gym/budget/weekPlan of the week of p.date.
+ * The only planning days are the outlook days with Training=yes; `weekView` skips the "no training today" short cut.
  * @returns {{noTraining?:object, input:any, params:Record<string,any>, weekPlan:any, weekStart:string, gymId:string, budget:number, setDates:Set<string>, reviewRows:any}}
  */
 function ApiPlan_buildInput_(ss, p) {
@@ -219,8 +260,9 @@ function ApiPlan_buildInput_(ss, p) {
   var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
   var opt = function (name, n) { var sh = ss.getSheetByName(name); return sh ? Api_readTail_(sh, n) : { header: [], rows: [] }; };
   var objs = function (t) { return t.header.length ? Rules.tableObjects(t) : []; };
-  var pin = ApiPlan_readPlanInputs_(ss, fmt);
-  var tpl = pin.templates;
+  var pin = ApiPlan_readPlanInputs_(ss, fmt, ['exercises', 'exerciseMuscle', 'gymEquipment', 'gyms', 'equipmentCatalog']);
+  var aliasMap = {};
+  objs(opt('ExerciseAlias', API_PLAN_ALIAS_ROWS)).forEach(function (r) { aliasMap[String(r.Alias_Norm || '').toLowerCase().replace(/\s+/g, ' ').trim()] = String(r.Exercise_ID || ''); });
   var sets = ApiPlan_dateSafeRows_(opt('Sets', API_SETS_WINDOW_ROWS), fmt, 'Sets'), sess = ApiPlan_dateSafeRows_(opt('Sessions', API_SESSIONS_WINDOW_ROWS), fmt, 'Sessions');
   var params = Api_params_(opt('RuleParams', 500));
   var weekStart = Rules.weekOf(p.date);
@@ -251,7 +293,7 @@ function ApiPlan_buildInput_(ss, p) {
     if (d && Rules.weekOf(d) === weekStart) weekSessions.push({ Date: d, Gym_ID: String(r.Gym_ID || ''), Session_Min: r.Session_Min, Status: String(r.Status || '') });
   });
 
-  // E-10 (D139): the outlook day row is the default for gym/minutes/session type; an explicit client param (per-session override) wins.
+  // E-10 (D139): the outlook day row is the default for gym/minutes; an explicit client param (per-session override) wins.
   // Training=no -> no session that day (the plan comes back empty with the noTraining flag, not as an error).
   var outRow = null;
   var outRows = [];
@@ -263,44 +305,39 @@ function ApiPlan_buildInput_(ss, p) {
     });
     outRows.forEach(function (r) { if (r.Date === p.date) outRow = r; });
   }
-  // D179: the whole outlook plan of the current week (split days overlaid with OutlookDays, like the horizon_update job),
-  // so PlanCore plans the week as a whole; fail-soft, the planner falls back without it
-  var weekPlan = null;
-  // D208: optional automatic split (Config plan.split_by_days) and unit muscle groups (Config plan.unit_groups); without them the
-  // split_json/outlook types stay as before. An invalid JSON value is reported (CONFIG_INVALID), never silently ignored.
-  var cfgMap = ApiConfig_read_(ss);
-  var splitByDays = ApiConfig_json_(cfgMap, 'plan.split_by_days');
-  var unitGroups = ApiConfig_json_(cfgMap, 'plan.unit_groups');
-  /** @type {Array<{code:string,msg:string}>} */ var splitWarnings = [];
+  // the training days of this week are exactly the outlook days with Training=yes; PlanCore plans them as a whole
+  var weekEnd = new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
+  var resolved = OutlookCore.applyToDays([], outRows.filter(function (r) { return r.Date >= weekStart && r.Date <= weekEnd; }));
+  var weekPlan = resolved.days.map(function (d) { return { date: d.date, gymId: d.gymId, minutes: d.minutes }; });
+  var splitWarnings = resolved.warnings;
+  var lowerMuscles = [];
   try {
-    var split = Api_cycleSplit_(ss) || {};
-    var days = ReviewCore.horizonDays(weekStart, 7, split);
-    if (outRows.length) days = OutlookCore.applyToDays(days, outRows).days;
-    weekPlan = days.map(function (d) { return { date: d.date, type: d.type, gymId: d.gymId || '', minutes: d.minutes }; });
-    if (splitByDays) {
-      // fixed days keep their type: an outlook Session_Type_Override, or a session already logged on that date (its real type)
-      var overrideOn = {}, loggedOn = {};
-      outRows.forEach(function (r) { if (r.Date && String(r.Session_Type_Override || '')) overrideOn[r.Date] = true; });
-      weekRows.forEach(function (r) { if (r.Session_Type && !loggedOn[r.Date]) loggedOn[r.Date] = r.Session_Type; });
-      var asg = PlanCore.assignSplit(weekPlan.map(function (d) {
-        if (loggedOn[d.date]) return Object.assign({}, d, { type: loggedOn[d.date], fixed: true });
-        return overrideOn[d.date] ? Object.assign({}, d, { fixed: true }) : d;
-      }), splitByDays);
-      splitWarnings = asg.warnings;
-      weekPlan = asg.days.map(function (d) { return { date: d.date, type: d.type, gymId: d.gymId || '', minutes: d.minutes }; });
-    }
-  } catch (e) { weekPlan = null; }
-  // D209: frozen week plan - reuse the stored split/week plan unless a new week starts or the outlook / split config changed
-  var freeze = ApiPlan_freezeLoad_(ss, fmt, weekStart, weekPlan, outRows, splitByDays, unitGroups);
+    lowerMuscles = JSON.parse(Api_configRequired_(ss, 'plan.lower_muscles'));
+    if (!Array.isArray(lowerMuscles) || !lowerMuscles.length) throw new Error('not an array');
+  } catch (e) {
+    var ce = new Error('Config-Key "plan.lower_muscles" fehlt oder ist kein JSON-Array (kein Default im Code).');
+    ce.code = 'CONFIG_MISSING'; ce.key = 'plan.lower_muscles'; throw ce;
+  }
+  var prefs = objs(opt('Preferences', 200));
+  var muscleRows = ApiScreens_muscleGroups_(ss);
+  var coreGroups = muscleRows.filter(function (g) { return g.Core === true || String(g.Core).toUpperCase() === 'TRUE'; }).map(function (g) { return g.Muscle; });
+  var muscleGroups = muscleRows.map(function (g) { return { Muscle: g.Muscle, Name_DE: g.Name_DE }; });
+  var plannerConfig = {
+    lowerMuscles: lowerMuscles, aliasMap: aliasMap, params: params, preferences: prefs,
+    exercises: pin.exercises, exerciseMuscle: pin.exerciseMuscle, gymEquipment: pin.gymEquipment, gyms: pin.gyms,
+    coreGroups: coreGroups, muscleGroups: muscleGroups
+  }; // B1: NO weekRows/recentRows here - logged sets are history, not planner config. A logged set must never change the fingerprint (log-driven re-planning = weekDeviation).
+  // Re-plan a frozen week whenever any input that can change its concrete exercises or sets changes.
+  var today = ApiPlan_today_(ss);
+  var freeze = ApiPlan_freezeLoad_(ss, fmt, weekStart, weekPlan, outRows, plannerConfig, today);
   if (freeze.frozen) weekPlan = freeze.frozen.weekPlan;
   var weekDay = null;
   (weekPlan || []).forEach(function (d) { if (d.date === p.date) weekDay = d; });
-  if (outRow && String(outRow.Training).toLowerCase() === 'no') {
+  if (!p.weekView && outRow && String(outRow.Training).toLowerCase() === 'no') {
     return { noTraining: { plan: { date: p.date, sessionType: '', exercises: [], noTraining: true }, ok: true, proposals: [], estMin: 0, warnings: [{ code: 'outlook_no_training', msg: 'Ausblick: kein Training am ' + p.date + '.' }], gymId: '', timeBudgetMin: 0 } };
   }
   var outGym = outRow ? String(outRow.Gym_ID || '') : '';
   var outMin = outRow && outRow.Time_Budget_Min !== '' && outRow.Time_Budget_Min != null ? Number(outRow.Time_Budget_Min) : null;
-  var outType = outRow ? String(outRow.Session_Type_Override || '') : '';
 
   // gym: explicit param, else the outlook row, else the gym of today's session, else the last session's gym
   var gymId = String(p.gymId || outGym || gymToday || '');
@@ -315,16 +352,6 @@ function ApiPlan_buildInput_(ss, p) {
   if (!(isFinite(cap) && cap > 0)) { var ce2 = new Error('RuleParams "' + capKey + '" fehlt oder ist ungültig (kein Default im Code).'); ce2.code = 'CONFIG_MISSING'; ce2.key = capKey; throw ce2; }
   var budget = Number(p.timeBudgetMin) || (outMin != null && isFinite(outMin) ? Math.min(outMin, cap) : cap);
 
-  // lower-body muscle groups for the region label: Config plan.lower_muscles (sheet), strict - missing/invalid = CONFIG_MISSING, no code default
-  var lowerMuscles = [];
-  try {
-    lowerMuscles = JSON.parse(Api_configRequired_(ss, 'plan.lower_muscles'));
-    if (!Array.isArray(lowerMuscles) || !lowerMuscles.length) throw new Error('not an array');
-  } catch (e) {
-    var ce = new Error('Config-Key "plan.lower_muscles" fehlt oder ist kein JSON-Array (kein Default im Code).');
-    ce.code = 'CONFIG_MISSING'; ce.key = 'plan.lower_muscles'; throw ce;
-  }
-
   var reviewRows = null;
   if (p.readiness) {
     var dateRows = function (/** @type {any[]} */ rows) {
@@ -334,35 +361,38 @@ function ApiPlan_buildInput_(ss, p) {
         return copy;
       });
     };
-    var reviewSplit = {};
-    try { reviewSplit = Api_cycleSplit_(ss) || {}; } catch (e) { reviewSplit = {}; }
     reviewRows = {
       sessions: dateRows(objs(sess)), sets: ApiScale_applyLoose_(ss, dateRows(setObjs)), /* C4-2: review LLM sees weights on today's basis */ readinessRows: dateRows(objs(opt('Readiness', API_READINESS_WINDOW_ROWS))),
-      outlookRows: outRows, split: reviewSplit
+      outlookRows: outRows
     };
   }
 
   var input = {
-    date: p.date, sessionType: p.sessionType || (outType || undefined), gymId: gymId, timeBudgetMin: budget, templates: tpl, lowerMuscles: lowerMuscles,
+    date: p.date, gymId: gymId, timeBudgetMin: budget, lowerMuscles: lowerMuscles, aliasMap: aliasMap,
     exercises: pin.exercises, exerciseMuscle: pin.exerciseMuscle,
-    gymEquipment: pin.gymEquipment, gyms: pin.gyms, prefs: objs(opt('Preferences', 200)),
-    coreGroups: ApiScreens_muscleGroups_(ss).filter(function (g) { return g.Core === true || String(g.Core).toUpperCase() === 'TRUE'; }).map(function (g) { return g.Muscle; }),
-    muscleGroups: ApiScreens_muscleGroups_(ss).map(function (g) { return { Muscle: g.Muscle, Name_DE: g.Name_DE }; }), // rest_min_hours: resolve a German Scope_Value to catalogue keys
-    unitGroups: unitGroups, splitWarnings: splitWarnings, // D208
+    gymEquipment: pin.gymEquipment, gyms: pin.gyms, prefs: prefs,
+    coreGroups: coreGroups, muscleGroups: muscleGroups, // rest_min_hours: resolve a German Scope_Value to catalogue keys
+    splitWarnings: splitWarnings, // outlook diagnostics, forwarded by planWeek
     weekSessions: weekSessions, // D219 deviation check
     weekRows: weekRows, recentRows: vi.rows, accepted: Array.isArray(p.accepted) ? p.accepted : [], weekPlan: weekPlan, // recentRows: whole Sets window (rest_min_hours needs yesterday even across the week boundary)
     rules: { estimateMinutes: Rules.estimateMinutes, volumeWeek: Rules.volumeWeek, validatePlan: Rules.validatePlan, weekOf: Rules.weekOf }
   };
   // D217: session-RPE week-volume modifier, ONLY in learning mode active (rpeVolMod additionally needs its RuleParams); any failure = no modifier
   try { if (typeof ApiLearning_mode_ === 'function' && ApiLearning_mode_(ss) === 'active') input.rpeSessions = objs(sess); } catch (e) { delete input.rpeSessions; }
-  ApiPlan_freezeApply_(ss, input, params, freeze, weekPlan, weekStart);
+  var mergedPlan = ApiPlan_freezeApply_(ss, input, params, freeze, weekPlan, weekStart);
+  if (freeze.stale && !p.staleRetry) return ApiPlan_buildInput_(ss, Object.assign({}, p, { staleRetry: true })); // F5: the row changed between load and save (an accept): read it again and plan around it
+  if (mergedPlan) { // F7: fixed days of the stored row that the live outlook no longer lists belong to the returned schedule too
+    weekPlan = mergedPlan;
+    weekDay = null;
+    weekPlan.forEach(function (d) { if (d.date === p.date) weekDay = d; });
+  }
   if (reviewRows && input.frozenWeek) reviewRows.frozenWeek = { weekStart: weekStart, rev: freeze.rev, reason: freeze.reason, days: input.frozenWeek.days };
   var baselineInput = input, baselineParams = params;
   var learning = typeof ApiLearning_runtime_ === 'function' ? ApiLearning_runtime_(ss, input, params, p.date) : { input: input, params: params, context: { mode: 'off', key: 'off' }, applied: [] };
   if (learning.context) { input = learning.input; params = learning.params; }
   return { input: input, params: params, baselineInput: baselineInput, baselineParams: baselineParams, learningContext: learning.context, learningApplied: learning.applied || [],
-    weekPlan: weekPlan, weekStart: weekStart, gymId: gymId, budget: budget,
-    plannedGymId: String(outGym || (weekDay && weekDay.gymId) || gymToday || lastGym || ''), plannedBudgetMin: outMin != null && isFinite(outMin) && outMin >= 10 && outMin <= 240 ? outMin : cap, /* same rule as the client's applyOutlookDefaults (raw outlook minutes, uncapped) */ plannedType: String(outType || (weekDay && weekDay.type) || ''), weekDay: weekDay, setDates: setDates, reviewRows: reviewRows };
+    weekPlan: weekPlan, weekStart: weekStart, historical: freeze.historical, gymId: gymId, budget: budget,
+    plannedGymId: String(outGym || (weekDay && weekDay.gymId) || gymToday || lastGym || ''), plannedBudgetMin: outMin != null && isFinite(outMin) && outMin >= 10 && outMin <= 240 ? outMin : cap, /* same rule as the client's applyOutlookDefaults (raw outlook minutes, uncapped) */ weekDay: weekDay, setDates: setDates, reviewRows: reviewRows };
 }
 
 /** @param {any} ss @param {string} opId @param {string} opType @returns {any|null} */
@@ -471,7 +501,7 @@ function ApiPlan_llmRevision_(ss, b, p, current, lastReview, context, opId) {
   ((lastReview && lastReview.findings) || []).forEach(add);
   PlanRevisionCore.validationFindings(current).forEach(add);
   var loaded = ApiJobs_loadRaw_(ss, Object.assign({}, p, {
-    sessionType: current.plan.sessionType, gymId: current.plan.gymId, timeBudgetMin: current.plan.timeBudgetMin, findings: findings
+    date: p.date, dayOverride: { gymId: current.plan.gymId, timeBudgetMin: current.plan.timeBudgetMin }, findings: findings // B5: current date, gym and budget; the session type is derived, not passed
   }));
   loaded.raw = typeof ApiJobs_learningRaw_ === 'function' ? ApiJobs_learningRaw_(ss, loaded.raw, p.date) : loaded.raw;
   loaded.raw.coachContext = {
@@ -498,8 +528,53 @@ function ApiPlan_llmRevision_(ss, b, p, current, lastReview, context, opId) {
   revised.gymId = b.gymId;
   revised.timeBudgetMin = b.budget;
   revised.source = 'llm_revision';
-  revised.warnings = (revised.warnings || []).filter(function (/** @type {any} */ warning) { return warning.code !== 'no_horizon'; });
   return { ok: true, result: revised, summary_de: planned.proposal.summary_de, usage: planned.usage };
+}
+
+/**
+ * B3 (user decision): an APPROVED LLM revision of today/a future day is saved at once as a fixed day (`fixedBy:'revision'`) in the WeekPlan row,
+ * so the day view and the week view stay consistent and later re-plans keep it. Fail-soft: no WeekPlan tab, a day in the past, a conflict
+ * (e.g. an exercise already planned on another day) or any error leaves the row untouched and never blocks the plan.
+ * F3: the once-per-week rule sees the exercises really performed earlier this week (PlanCore.performedDates of the request input `b.input`, built here when
+ * the caller passes none), and kind (multi/iso) and supersets of the revised plan are kept.
+ * @param {any} ss @param {{date:string}} p @param {any} res planDay result with source 'llm_revision' and revision.state 'approved' @param {any} b ApiPlan_buildInput_ result of the request (required: a full input build outside the lock could freeze/write WeekPlan itself) @returns {boolean} true when saved
+ */
+function ApiPlan_persistRevision_(ss, p, res, b) {
+  try {
+    if (!res || res.source !== 'llm_revision' || !res.revision || res.revision.state !== 'approved' || !res.plan || !/^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) return false;
+    if (!b || !b.input) { try { Api_log_('WARN', 'planRevisionPersist', 'request input missing, revision not saved', {}); } catch (e2) { /* logging never blocks the plan */ } return false; }
+    if (String(p.date) < ApiPlan_today_(ss) || !ss.getSheetByName('WeekPlan')) return false;
+    var summary = ApiPlan_summarizeExercises_(res.plan.exercises).filter(function (/** @type {any} */ e) { return e.exerciseId && e.sets > 0; });
+    if (!summary.length) return false;
+    var performedDates = PlanCore.performedDates(b.input);
+    var saved = ApiJobs_withLock_(function () {
+      var sh = Api_sheet_(ss, 'WeekPlan'), header = Api_header_(sh), tz = ss.getSpreadsheetTimeZone();
+      var fmt = function (/** @type {Date} */ d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
+      var weekStart = Rules.weekOf(p.date), table = ApiJobs_readTable_(sh, API_PLAN_WEEKPLAN_ROWS), rowIndex = 0, stored = null;
+      table.rows.forEach(function (/** @type {any} */ r, /** @type {number} */ i) {
+        var ws = ''; try { ws = Rules.isoDateCell(r.Week_Start, fmt); } catch (e) { ws = ''; }
+        if (ws === weekStart) { rowIndex = table.firstRow + i; stored = Object.assign({}, r, { Week_Start: ws }); }
+      });
+      var opt = function (/** @type {string} */ name, /** @type {number} */ n) { var t = ss.getSheetByName(name); return t ? Api_readTail_(t, n) : { header: [], rows: [] }; };
+      var objs = function (/** @type {any} */ t) { return t.header.length ? Rules.tableObjects(t) : []; };
+      var ctx = { weekPlanRow: stored, validateDailyPlan: function () { return null; }, dailyPlanSchedule: { date: p.date, gymId: String(res.gymId || ''), minutes: Number(res.timeBudgetMin) || 0 },
+        exerciseMuscle: objs(opt('ExerciseMuscle', 5000)), ruleParams: objs(opt('RuleParams', 500)), weekExerciseDates: performedDates };
+      var exercises = summary.map(function (/** @type {any} */ e) {
+        var multi = ctx.exerciseMuscle.some(function (/** @type {any} */ m) { return String(m.Exercise_ID) === e.exerciseId && String(m.Role) === 'indirect'; });
+        return { exerciseId: e.exerciseId, sets: e.sets, kind: multi ? 'multi' : 'iso', supersetGroup: e.group || '' };
+      });
+      var w = ProposalCore.weekWrite({ date: p.date, gym: String(res.gymId || ''), minutes: Number(res.timeBudgetMin) || 0, exercises: exercises, fixedBy: 'revision' }, ctx, { nowIso: new Date().toISOString() }, false);
+      if (!w || !w.row) return { ok: false, why: w && w.err && w.err.code || 'write' };
+      var row = w.row, values = header.map(function (/** @type {string} */ h) { return ApiCore.safeText(ApiJobs_cell_(row[h]), 50000); });
+      if (values.join('').length > 49000) return { ok: false, why: 'zu gross' };
+      if (rowIndex) Api_writeRowValues_(sh, 'WeekPlan', header, rowIndex, values); else ApiJobs_appendRows_(ss, 'WeekPlan', [row]);
+      return { ok: true };
+    }, API_PLAN_LOCK_WAIT_MS);
+    return !!(saved && saved.ok);
+  } catch (e) {
+    try { Api_log_('WARN', 'planRevisionPersist', String(e && e.message || e).slice(0, 120), {}); } catch (e2) { /* logging never blocks the plan */ }
+    return false;
+  }
 }
 
 /** Reads the tabs, calls PlanCore.planDay and, after a readiness check-in, reviews and if needed revises the suggestion. @returns {object} the planDay result plus gymId and timeBudgetMin (the effective inputs). */
@@ -512,7 +587,7 @@ function ApiPlan_run_(ss, p) {
   res.learningContextKey = b.learningContext && b.learningContext.key || 'off';
   var need = p.readiness && res.plan ? PlanReviewCore.reviewNeed({
     readiness: p.readiness, gate: p.gate || {}, weekDay: b.weekDay, plannedGymId: b.plannedGymId, gymId: p.gymId,
-    plannedBudgetMin: b.plannedBudgetMin, budgetMin: p.timeBudgetMin, plannedType: b.plannedType, sessionType: p.sessionType, valid: res.ok !== false
+    plannedBudgetMin: b.plannedBudgetMin, budgetMin: p.timeBudgetMin, valid: res.ok !== false
   }) : null;
   if (need && !need.needed) {
     res.llmReview = { state: 'not_requested', coachApproval: 'not_requested', reason: 'no_deviation', summary_de: need.reason_de };
@@ -524,7 +599,7 @@ function ApiPlan_run_(ss, p) {
       return PlanReviewCore.buildContext({
         date: p.date, planResult: candidate, readiness: p.readiness, gate: p.gate || {},
         sessions: raw.sessions || [], sets: raw.sets || [], readinessRows: raw.readinessRows || [],
-        outlookRows: raw.outlookRows || [], split: raw.split || {}, frozenWeek: raw.frozenWeek || null, preferences: b.input.prefs || []
+        outlookRows: raw.outlookRows || [], frozenWeek: raw.frozenWeek || null, preferences: b.input.prefs || []
       });
     };
     var revisionOpId = PlanRevisionCore.opIdFor(contextFor(res), {
@@ -563,6 +638,7 @@ function ApiPlan_run_(ss, p) {
     res.llmReview = out.llmReview;
     if (out.revision) {
       res.revision = out.revision;
+      if (res.source === 'llm_revision' && !res.revision.duplicate && ApiPlan_persistRevision_(ss, p, res, b)) res.revision.saved = true;
       var cacheable = out.revision.state === 'approved' || ['hard_fail', 'revise', 'reject', 'coach_rejected'].indexOf(String(out.revision.code)) >= 0;
       if (cacheable) try { ApiPlan_revisionRemember_(ss, revisionOpId, { result: res }); } catch (e) { Api_log_('WARN', 'planRevisionDedup', 'dedup write failed: ' + String(e).slice(0, 80), {}); }
     }
@@ -570,15 +646,17 @@ function ApiPlan_run_(ss, p) {
   return ApiPlan_learningRememberRevision_(ss, b, b.params, res, b.learningContext);
 }
 
-/** Compact exercise list of one planned day for the week-plan popup: one line per plan item, supersets as "A + B". @param {any[]} exercises plan.exercises @returns {Array<{name:string, sets:number, superset:boolean, unavailable?:boolean}>} */
+/** Compact exercise list of one planned day for the week-plan popup: one line per exercise, superset members flagged. @param {any[]} exercises plan.exercises @returns {Array<{exerciseId:string, name:string, sets:number, superset:boolean, unavailable?:boolean}>} */
 function ApiPlan_summarizeExercises_(exercises) {
-  return (exercises || []).map(function (/** @type {any} */ e) {
-    if (e.kind === 'superset') {
-      return { name: (e.parts || []).map(function (/** @type {any} */ p) { return String(p.name || p.exerciseId || ''); }).join(' + '),
-        sets: (e.rounds || []).length, superset: true, unavailable: e.unavailable || undefined };
-    }
-    return { name: String(e.name || e.exerciseId || ''), sets: (e.sets || []).length, superset: false, unavailable: e.unavailable || undefined };
+  /** @type {any[]} */ var out = [];
+  (exercises || []).forEach(function (/** @type {any} */ e) {
+    var superset = e.kind === 'superset';
+    (superset ? (e.parts || []) : [e]).forEach(function (/** @type {any} */ x, /** @type {number} */ i) {
+      var sets = superset ? (e.rounds || []).filter(function (/** @type {any} */ r) { return r.parts && r.parts[i]; }).length : (e.sets || []).length;
+      out.push({ exerciseId: String(x.exerciseId || ''), name: String(x.name || x.exerciseId || ''), sets: sets, superset: superset, group: superset ? (e.parts || []).map(function (/** @type {any} */ q) { return String(q.exerciseId || ''); }).sort().join('+') : '', unavailable: x.unavailable || e.unavailable || undefined });
+    });
   });
+  return out;
 }
 
 /**
@@ -587,8 +665,7 @@ function ApiPlan_summarizeExercises_(exercises) {
  * @param {any} ss @param {string} date yyyy-mm-dd (reference: days before it are past) @returns {{weekStart:string, weekEnd:string, days:Array<any>, warnings:Array<{code:string,msg:string}>}}
  */
 function ApiPlan_weekPlan_(ss, date) {
-  var b = ApiPlan_buildInput_(ss, { date: date, accepted: [] });
-  if (b.noTraining) return { weekStart: b.weekStart, weekEnd: b.weekStart, days: [], warnings: [{ code: 'outlook_no_training', msg: 'Ausblick: kein Training am ' + date + '.' }] };
+  var b = ApiPlan_buildInput_(ss, { date: date, accepted: [], weekView: true });
   var weekStart = b.weekStart;
   var weekEnd = new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
   // week-level warnings of the week plan (reference = the requested date, exactly like planDay)
@@ -599,11 +676,11 @@ function ApiPlan_weekPlan_(ss, date) {
   (b.weekPlan || []).forEach(function (/** @type {any} */ d) {
     var iso = String(d.date || '');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || iso < weekStart || iso > weekEnd) return;
-    var entry = { date: iso, dow: new Date(Date.parse(iso + 'T00:00:00Z')).getUTCDay(), type: String(d.type || ''), gymId: String(d.gymId || ''),
+    var entry = { date: iso, dow: new Date(Date.parse(iso + 'T00:00:00Z')).getUTCDay(), type: '', gymId: String(d.gymId || ''),
       minutes: Number(d.minutes) || 0, past: iso < date, logged: b.setDates.has(iso) };
-    if (!entry.past && entry.type) {
+    if (!entry.past) {
       // first pass: collect the time-fit proposal ids, second pass: accept them all so estMin reflects the budget-trimmed plan
-      var dayInput = Object.assign({}, b.input, { plannedTopIds: plannedTop.slice(), date: iso, sessionType: entry.type, gymId: entry.gymId || b.gymId, timeBudgetMin: entry.minutes || b.budget });
+      var dayInput = Object.assign({}, b.input, { plannedTopIds: plannedTop.slice(), date: iso, gymId: entry.gymId || b.gymId, timeBudgetMin: entry.minutes || b.budget });
       var dayBuilt = Object.assign({}, b, { input: dayInput, gymId: entry.gymId || b.gymId, budget: entry.minutes || b.budget });
       var r0 = PlanCore.planDay(dayInput, b.params), scoped0 = ApiPlan_learningScope_(dayBuilt, b.params, r0, b.learningApplied || []);
       r0 = scoped0.result;
@@ -617,7 +694,7 @@ function ApiPlan_weekPlan_(ss, date) {
       entry.source = r.source || '';
       entry.estMin = r.estMin;
       entry.gymId = r.gymId || entry.gymId;
-      entry.type = (r.plan && r.plan.sessionType) || entry.type;
+      entry.type = (r.plan && r.plan.sessionType) || '';
       entry.exercises = r.plan ? ApiPlan_summarizeExercises_(r.plan.exercises) : [];
       entry.warnings = (r.warnings || []).map(function (/** @type {any} */ w) { return { code: w.code, msg: w.msg }; });
       if (r.err) entry.err = String(r.err);
@@ -638,7 +715,7 @@ function api_weekPlan(params, clientVersion) {
   return Api_guardCall_(function () {
     if (clientVersion && Number(clientVersion.schemaV) < MIN_CLIENT_SCHEMA_V) return { err: { code: 'CLIENT_STALE' } };
     var p = params || {};
-    var date = /^\d{4}-\d{2}-\d{2}$/.test(String(p.date || '')) ? String(p.date) : Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    var date = /^\d{4}-\d{2}-\d{2}$/.test(String(p.date || '')) ? String(p.date) : Api_todayIso_(Api_ss_());
     try {
       return { data: ApiPlan_weekPlan_(Api_ss_(), date) };
     } catch (e) {
@@ -649,7 +726,7 @@ function api_weekPlan(params, clientVersion) {
 
 /**
  * Base plan for api_bootstrap: PlanCore result for today with accepted = [] (no proposal applied). Returns the plan or null.
- * A missing template / any failure is logged (Cloud Logging, reason) and yields null: the bootstrap must still succeed.
+ * A failure (nothing plannable) is logged (Cloud Logging, reason) and yields null: the bootstrap must still succeed.
  */
 function ApiPlan_baseSession_(sessionDate) {
   try {
@@ -667,7 +744,7 @@ function ApiPlan_baseSession_(sessionDate) {
 
 /** Editor entry (the editor shows no return values): select planLog, Run, read the execution log. Today's plan, summarised. */
 function planLog() {
-  var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  var today = Api_todayIso_(Api_ss_());
   var env = api_planDay({ date: today, accepted: [] });
   if (!env.ok) { Logger.log('planLog: ' + JSON.stringify(env.err)); return; }
   var d = env.data;

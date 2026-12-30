@@ -11,7 +11,7 @@ const root = path.join(__dirname, '..');
 const commands = [
   ['acceptance/catalog_week_contract.js'],
   ['acceptance/catalog_week_integration.js'],
-  ['tests/run_all.js', 'server_plan_test', 'outlook_core_test', 'api_outlook_test', 'week_freeze_test',
+  ['tests/run_all.js', 'server_plan_test', 'outlook_core_test', 'api_outlook_test', 'week_freeze_test', 'week_freeze_adapter_test',
     'plan_input_hardening_test', 'agents_stage2_test', 'plan_revision_core_test', 'plan_revision_adapter_test',
     'proposal_core_test', 'api_proposals_test', 'client_outlook_test', 'client_picker_test', 'client_runner_test',
     'client_flow_test', 'client_screens_test', 'client_queue_test', 'learning_core_test', 'learning_adapter_test',

@@ -129,6 +129,8 @@ var LearningCore = (function () {
     if (!allKnown) return text(row.Baseline_Revision);
     return revisionOfManifest(baseline.sourceRows, tables);
   }
+  /** Versioned plan fingerprint; stored values without this prefix are legacy (computed over mutable plan rows) and get re-baselined by LearningEvalCore.planRevisionMatches. */
+  var PLAN_REVISION_PREFIX = 'pr2:';
   /** @param {Record<string,any[]>} tables @returns {any} */
   function revisions(tables) {
     /** @type {any[]} */ var evidenceRows = [];
@@ -138,11 +140,13 @@ var LearningCore = (function () {
       var learning = payload && payload.suggested_change && ['learning_experiment'].indexOf(text(payload.suggested_change.kind || payload.suggested_change.type)) >= 0;
       if (!learning && ['accepted', 'accepted_needs_release'].indexOf(text(row.Status)) >= 0 && ['review_finding', 'principle_param', 'principle_logic', 'preference', 'horizon'].indexOf(text(row.Kind)) >= 0) evidenceRows.push({ tab: 'Proposals', row: cleanRow(row) });
     });
+    // B6: the plan fingerprint covers STABLE plan rules only (catalogue, preferences, params, principles, gym equipment). Mutable week plans
+    // (WeekPlan, OutlookDays, legacy PlanSessions) are deliberately excluded: saving a week must never invalidate an approved experiment.
     /** @type {any[]} */ var planRows = [];
-    ['PlanSessions', 'Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment'].forEach(function (tab) {
+    ['Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment'].forEach(function (tab) {
       (tables[tab] || []).forEach(function (/** @type {any} */ row) { planRows.push({ tab: tab, row: cleanRow(row) }); });
     });
-    return { evidenceRevision: revisionOfRows(evidenceRows), planRevision: revisionOfRows(planRows) };
+    return { evidenceRevision: revisionOfRows(evidenceRows), planRevision: PLAN_REVISION_PREFIX + revisionOfRows(planRows) };
   }
   /** Sessions of one duration scope CL-03 needs (audit 2026-12: one place, used by duration() and the Settings counter). */
   var CL03_MIN_SESSIONS = 24;

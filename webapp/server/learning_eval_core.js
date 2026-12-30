@@ -256,6 +256,37 @@ var LearningEvalCore = (function () {
   }
 
   /**
+   * B6/F10 contract: a stored plan fingerprint matches only when equal to the current one. A LEGACY fingerprint (bare lowercase-hex hash, no 'pr2:' prefix;
+   * computed over mutable week plans, so it cannot be compared) is not a permanent free pass: rebaselineSuccessors() replaces it ONCE with the current value.
+   * @param {any} stored @param {any} current @returns {boolean}
+   */
+  function planRevisionMatches(stored, current) {
+    return String(stored == null ? '' : stored) === String(current);
+  }
+
+  /** @param {any} value @returns {boolean} */
+  function isLegacyPlanRevision(value) { return /^[0-9a-f]+$/.test(String(value == null ? '' : value)); }
+
+  /**
+   * F10: successor rows (Rev+1, same status) that re-baseline experiments still carrying a legacy bare-hex planRevision to the current 'pr2:' value on first sight.
+   * Idempotent: once the successor exists, the latest row is no longer legacy.
+   * @param {any[]} rows @param {{planRevision:string}} context @returns {any[]}
+   */
+  function rebaselineSuccessors(rows, context) {
+    /** @type {any[]} */
+    var out = [];
+    latestExperiments(rows).forEach(function (row) {
+      if (['active', 'evaluating', 'kept'].indexOf(String(row.Status || '')) < 0) return;
+      if (!isLegacyPlanRevision(row.Plan_Revision)) return;
+      var change = changeOf(row), next = Object.assign({}, row, { Plan_Revision: context.planRevision, Rev: (Number(row.Rev) || 0) + 1 });
+      if (change && isLegacyPlanRevision(change.planRevision)) { change = Object.assign({}, change, { planRevision: context.planRevision }); next.Change_Json = JSON.stringify(change); }
+      delete next.__change;
+      out.push(next);
+    });
+    return out;
+  }
+
+  /**
    * @param {any[]} rows
    * @param {{nowIso:string,evidenceRevision:string,baselineRevision:string,planRevision:string,globalActive?:boolean}} context
    * @returns {{overrides:any[],rejected:any[]}}
@@ -275,7 +306,7 @@ var LearningEvalCore = (function () {
       var reason = '';
       if (!isFinite(until) || now >= until) reason = 'expired';
       else if (isFinite(after) && now < after) reason = 'not_yet';
-      else if (String(row.Evidence_Revision) !== String(context.evidenceRevision) || String(row.Baseline_Revision) !== String(row.__currentBaselineRevision || context.baselineRevision) || String(row.Plan_Revision) !== String(context.planRevision)) reason = 'stale_revision';
+      else if (String(row.Evidence_Revision) !== String(context.evidenceRevision) || String(row.Baseline_Revision) !== String(row.__currentBaselineRevision || context.baselineRevision) || !planRevisionMatches(row.Plan_Revision, context.planRevision)) reason = 'stale_revision';
       else if (!validRuleChange(row.Rule_ID, change)) reason = 'rule_change_mismatch';
       else if (!durationArtifactValid(row, change)) reason = 'duration_activation';
       if (reason) { rejected.push({ id: id, reason: reason }); return; }
@@ -300,7 +331,7 @@ var LearningEvalCore = (function () {
       if (['active', 'evaluating', 'kept'].indexOf(String(row.Status || '')) < 0) return;
       var until = Date.parse(String(row.Evaluate_Until));
       var expired = !isFinite(until) || now >= until;
-      var stale = String(row.Evidence_Revision) !== String(context.evidenceRevision) || String(row.Baseline_Revision) !== String(row.__currentBaselineRevision || context.baselineRevision) || String(row.Plan_Revision) !== String(context.planRevision);
+      var stale = String(row.Evidence_Revision) !== String(context.evidenceRevision) || String(row.Baseline_Revision) !== String(row.__currentBaselineRevision || context.baselineRevision) || !planRevisionMatches(row.Plan_Revision, context.planRevision);
       if (!expired && !stale) return;
       var reason = expired ? 'expired' : 'stale_revision';
       out.push(Object.assign({}, row, {
@@ -345,7 +376,7 @@ var LearningEvalCore = (function () {
       var previousDirection = directionOf(latest);
       if (candidate.direction && previousDirection && candidate.direction !== previousDirection && String(latest.Scope_Key) === String(candidate.scopeKey)) return { ok: false, reason: 'oscillation_stop' };
     }
-    if (String(candidate.evidenceRevision) !== String(context.evidenceRevision) || String(candidate.baselineRevision) !== String(context.baselineRevision) || String(candidate.planRevision) !== String(context.planRevision)) return { ok: false, reason: 'stale_revision' };
+    if (String(candidate.evidenceRevision) !== String(context.evidenceRevision) || String(candidate.baselineRevision) !== String(context.baselineRevision) || !planRevisionMatches(candidate.planRevision, context.planRevision)) return { ok: false, reason: 'stale_revision' };
     return { ok: true };
   }
 
@@ -354,18 +385,14 @@ var LearningEvalCore = (function () {
     var nextParams = Object.assign({}, params);
     delete nextParams['learning.runtime.calibration.min'];
     var nextInput = Object.assign({}, input);
-    nextInput.templates = (input.templates || []).map(function (/** @type {any} */ row) { return Object.assign({}, row); });
+    nextInput.substitutions = [];
     overrides.forEach(function (override) {
       var change = override.change || {};
       var type = String(change.type || '');
       if (type === 'duration_calibration' && Number.isFinite(Number(change.minutes))) {
         nextParams['learning.runtime.calibration.min'] = Number(change.minutes);
       } else if (type === 'substitution_preference' && change.validated === true && change.alternativeExerciseId) {
-        nextInput.templates.forEach(function (/** @type {any} */ row) {
-          if (String(row.Exercise_ID) !== String(change.plannedExerciseId)) return;
-          if (change.sessionType && String(row.Session_Type) !== String(change.sessionType)) return;
-          row.Exercise_ID = String(change.alternativeExerciseId);
-        });
+        nextInput.substitutions.push({ from: String(change.plannedExerciseId), to: String(change.alternativeExerciseId) });
       }
     });
     return { input: nextInput, params: nextParams };
@@ -376,6 +403,8 @@ var LearningEvalCore = (function () {
     REPLICATES: REPLICATES,
     BLOCK_WEEKS: BLOCK_WEEKS,
     PRIORITY: PRIORITY,
+    planRevisionMatches: planRevisionMatches,
+    rebaselineSuccessors: rebaselineSuccessors,
     mean: mean,
     median: median,
     nearestRank: nearestRank,

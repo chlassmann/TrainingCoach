@@ -141,7 +141,8 @@ function Api_batchWriteImpl_(ops, clientVersion, lockWaitMs) {
       if (noteNeedsChatLog) state.chatMsgIds = Api_columnTail_(Api_sheet_(ss, 'ChatLog'), columns.ChatLog, 'Msg_ID', API_OPS_WINDOW_ROWS);
       if (prefNeedsTabs) state.preferences = ApiJobs_readTable_(Api_sheet_(ss, 'Preferences'), API_PROP_WINDOW_ROWS).rows;
       if (hasPlanOverride || addNeedsChangeLog || prefNeedsTabs) state.changeLog = ApiJobs_readTable_(Api_sheet_(ss, 'ChangeLog'), API_OPS_WINDOW_ROWS).rows;
-      if (addNeedsAlias) { // Alias_Norm -> Exercise_ID, same normalisation as the bootstrap alias map and ApiOpsCore.aliasNorm
+      if (ops.some(function (op) { return op && /^(set_log|set_add|set_edit|set_skip|exercise_add)$/.test(op.type); })) Object.assign(state, Api_performedState_(ss, state.sessionRows));
+      else if (addNeedsAlias) { // Alias_Norm -> Exercise_ID, same normalisation as the bootstrap alias map and ApiOpsCore.aliasNorm
         state.exerciseAlias = {};
         ApiJobs_readTable_(Api_sheet_(ss, 'ExerciseAlias'), 2000).rows.forEach(function (r) { state.exerciseAlias[String(r.Alias_Norm || '').toLowerCase().replace(/\s+/g, ' ').trim()] = String(r.Exercise_ID || ''); });
       }
@@ -296,6 +297,9 @@ function Api_flushErrorLog_() {
 }
 
 // ---------- Sheet helpers (bounded reads only) ----------
+
+/** The ONE "today" of the backend: yyyy-mm-dd of the script clock in the SPREADSHEET time zone (never the script zone, never a request date). @param {any} ss @returns {string} */
+function Api_todayIso_(ss) { return Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'); }
 
 function Api_ss_() {
   if (_ssCache) return _ssCache;
@@ -622,16 +626,18 @@ function Api_cacheGet_(key) {
 function Api_isTrue_(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
 
 /**
- * Cycle.split_json -> {Date#getUTCDay: Session_Type} via PlanCore.weekdaySplitFromCycle. The Sheet is the only source of the weekly split;
- * null when the tab/key is missing or unparsable (callers decide: CONFIG_MISSING, never a code fallback).
+ * Write-path history for the one-exercise-per-week rule: Session_ID -> date, Exercise_ID -> performed dates (Sets tail) and the alias map.
+ * @param {any} ss @returns {{sessionDates:Record<string,string>, weekExerciseDates:Record<string,string[]>, exerciseAlias:Record<string,string>}}
  */
-function Api_cycleSplit_(ss) {
-  var cy = Api_readTail_(Api_sheet_(ss, 'Cycle'), 100);
-  if (!cy.header.length) return null;
-  var v = '';
-  Rules.tableObjects(cy).forEach(function (r) { if (String(r.Key) === 'split_json') v = String(r.Value); });
-  if (!v) return null;
-  try { return PlanCore.weekdaySplitFromCycle(JSON.parse(v)); } catch (e) { return null; }
+function Api_performedState_(ss, sessionRows) {
+  var tz = ss.getSpreadsheetTimeZone();
+  var iso = function (v) { try { return Rules.isoDateCell(v, function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); }); } catch (e) { return ''; } };
+  var out = { sessionDates: {}, weekExerciseDates: {}, exerciseAlias: {} };
+  sessionRows.forEach(function (r) { var d = iso(r.Date); if (d) out.sessionDates[String(r.Session_ID)] = d; });
+  var al = ss.getSheetByName('ExerciseAlias');
+  if (al) ApiJobs_readTable_(al, 2000).rows.forEach(function (r) { out.exerciseAlias[String(r.Alias_Norm || '').toLowerCase().replace(/\s+/g, ' ').trim()] = String(r.Exercise_ID || ''); });
+  out.weekExerciseDates = ApiOpsCore.performedDates(ApiJobs_readTable_(Api_sheet_(ss, 'Sets'), API_SETS_WINDOW_ROWS).rows, out.exerciseAlias, '', iso);
+  return out;
 }
 
 function Api_buildBootstrap_(sessionDate) {
@@ -652,6 +658,11 @@ function Api_buildBootstrap_(sessionDate) {
     exMap[r.Exercise_ID] = { Equipment_Type: r.Equipment_Type, Gym_Bound: Api_isTrue_(r.Gym_Bound), Movement_Pattern: r.Movement_Pattern || undefined };
   });
 
+  var weekExerciseDates = {};
+  try {
+    var histSince = new Date(Date.parse(sessionDate + 'T00:00:00Z') - 21 * 86400000).toISOString().slice(0, 10);
+    weekExerciseDates = sets.header.length ? ApiOpsCore.performedDates(Rules.tableObjects(sets), aliasMap, histSince, function (v) { try { return Rules.isoDateCell(v, fmt); } catch (e) { return ''; } }) : {};
+  } catch (e) { Api_log_('WARN', 'bootstrap', 'weekExerciseDates failed: ' + e, {}); }
   var weekVolume = null, unmapped = [];
   try {
     var vi = Rules.buildVolumeInput({ Sets: sets, ExerciseAlias: al, ExerciseMuscle: em, RuleParams: rp }, { formatDate: fmt });
@@ -712,6 +723,7 @@ function Api_buildBootstrap_(sessionDate) {
     gateState: gateState,
     trainingDays: trainingDays,
     exerciseAlias: aliasMap,
+    weekExerciseDates: weekExerciseDates, // B8: Exercise_ID -> performed dates of the last 3 weeks; the client keeps it current after each set
     params: params,
     plateSteps: plateSteps,
     swapCandidates: null,   // MIG-31/32

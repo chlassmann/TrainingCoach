@@ -143,12 +143,6 @@ var PlanRevisionCore = (function () {
     });
   }
 
-  /** @param {string} value @returns {string} */
-  function typeKey(value) {
-    var key = String(value == null ? '' : value).toLowerCase().replace(/[^a-z0-9]/g, '');
-    return key === 'lowera' ? 'legsa' : key === 'lowerb' ? 'fullbody' : key;
-  }
-
   /** @param {string} code @param {string} msg @returns {any} */
   function draftFail(code, msg) { return { ok: false, code: code, msg: msg }; }
 
@@ -166,23 +160,28 @@ var PlanRevisionCore = (function () {
     var rows = Array.isArray(session.rows) ? session.rows : [];
     if (!rows.length || rows.length > 14) return draftFail('SESSION_INVALID', 'AG-02 muss zwischen 1 und 14 Übungszeilen liefern.');
     if (String(session.date || '') !== String(current.date || '')) return draftFail('DATE_MISMATCH', 'Der überarbeitete Plan hat ein anderes Datum.');
-    if (typeKey(session.type) !== typeKey(current.sessionType)) return draftFail('TYPE_MISMATCH', 'Der überarbeitete Plan hat einen anderen Einheitentyp.');
+    // B5: the unit type is derived from the rows, not a fixed planning input: a differing AG-02 type is ignored (the derived current.sessionType stays)
     if (session.gym && current.gymId && String(session.gym) !== String(current.gymId)) return draftFail('GYM_MISMATCH', 'Der überarbeitete Plan hat ein anderes Gym.');
 
     var source = baseInput || {};
-    var templates = Array.isArray(source.templates) ? source.templates : [];
-    /** @param {string} id @returns {any} */
-    function baseRow(id) {
-      var matches = templates.filter(function (/** @type {any} */ row) {
-        return String(row.Exercise_ID || '') === id && typeKey(row.Session_Type) === typeKey(current.sessionType);
-      });
-      matches.sort(function (/** @type {any} */ a, /** @type {any} */ b) { return String(a.Date || '') < String(b.Date || '') ? 1 : -1; });
-      return matches[0] || {};
-    }
+    var frozen = source.frozenWeek || {};
+    var date = String(current.date);
+    var startDate = new Date(date + 'T00:00:00Z');
+    startDate.setUTCDate(startDate.getUTCDate() - (startDate.getUTCDay() + 2) % 7);
+    var weekStart = startDate.toISOString().slice(0, 10);
+    var weekEnd = new Date(startDate.getTime() + 6 * 86400000).toISOString().slice(0, 10);
 
     var ids = rows.map(function (/** @type {any} */ row) { return String(row.exercise_id || ''); });
     if (ids.some(function (/** @type {string} */ id) { return !id; })) return draftFail('EXERCISE_INVALID', 'Eine Übungs-ID fehlt.');
     if (ids.some(function (/** @type {string} */ id, /** @type {number} */ index) { return ids.indexOf(id) !== index; })) return draftFail('EXERCISE_INVALID', 'Eine Übung darf nicht doppelt im Plan stehen.');
+    var dates = source.weekExerciseDates || {};
+    var conflict = ids.some(function (/** @type {string} */ id) {
+      return (dates[id] || []).some(function (/** @type {string} */ d) { return d !== date && d >= weekStart && d <= weekEnd; }) ||
+        (frozen.days || []).some(function (/** @type {any} */ day) {
+          return day.date !== date && day.date >= weekStart && day.date <= weekEnd && (day.exercises || []).some(function (/** @type {any} */ ex) { return ex.exerciseId === id; });
+        });
+    });
+    if (conflict) return draftFail('EXERCISE_CONFLICT', 'Eine Übung wurde in dieser Trainingswoche bereits absolviert oder an einem anderen Tag eingeplant.');
     /** @type {Record<string,string>} */
     var groups = {};
     for (var i = 0; i < rows.length; i++) {
@@ -209,26 +208,25 @@ var PlanRevisionCore = (function () {
     });
     if (Object.keys(groupSizes).some(function (/** @type {string} */ label) { return groupSizes[label] !== 2; })) return draftFail('SUPERSET_INVALID', 'Ein Supersatz muss aus genau zwei Übungen bestehen.');
 
-    var synthetic = rows.map(function (/** @type {any} */ row, /** @type {number} */ index) {
-      var id = ids[index], base = baseRow(id);
+    var previousDay = (frozen.days || []).filter(function (/** @type {any} */ day) { return day.date === date; })[0] || {};
+    var exercises = rows.map(function (/** @type {any} */ row, /** @type {number} */ index) {
+      var id = ids[index];
+      var base = (previousDay.exercises || []).filter(function (/** @type {any} */ e) { return e.exerciseId === id; })[0] || {};
       var reps = /^\s*(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?\s*$/.exec(String(row.reps == null ? '' : row.reps));
-      var repMin = reps ? Number(reps[1]) : Number(base.Rep_Min) || null;
-      var repMax = reps ? Number(reps[2] || reps[1]) : Number(base.Rep_Max) || null;
-      return {
-        Plan_Item_ID: 'LLM_REVISION_' + (index + 1), Horizon_ID: 'LLM_REVISION', Plan_Kind: 'daily', Date: '9999-12-31',
-        Session_Type: current.sessionType, Pos: index + 1, Exercise_ID: id, Superset_Group: groups[id] || '', Sets: Number(row.sets),
-        Rep_Min: repMin, Rep_Max: repMax, Structure: base.Structure || (row.role === 'anchor_topset' ? 'topset_backoff' : 'straight'),
-        Target_RIR: row.target_rir || base.Target_RIR || '', Rest_s: Number(row.rest_s) || Number(base.Rest_s) || null,
-        Notes: row.note == null ? String(base.Notes || '') : String(row.note), Cue: String(base.Cue || '')
-      };
+      var ex = Object.assign({}, base, { exerciseId: id, sets: Number(row.sets), kind: base.kind || ((source.exerciseMuscle || []).some(function (/** @type {any} */ m) { return String(m.Exercise_ID) === id && String(m.Role) === 'indirect'; }) ? 'multi' : 'iso'), supersetGroup: groups[id] || '' });
+      if (reps) { ex.repMin = Number(reps[1]); ex.repMax = Number(reps[2] || reps[1]); }
+      if (row.target_rir != null && row.target_rir !== '') ex.targetRir = row.target_rir;
+      if (row.rest_s != null && row.rest_s !== '') ex.restSec = Number(row.rest_s);
+      if (row.role === 'anchor_topset') ex.structure = 'topset_backoff';
+      return ex;
     });
-    return {
-      ok: true,
-      input: Object.assign({}, source, {
-        date: current.date, sessionType: current.sessionType, gymId: current.gymId, timeBudgetMin: current.timeBudgetMin,
-        templates: synthetic.concat(templates), horizon: [], weekPlan: null, accepted: []
-      })
-    };
+    var day = Object.assign({}, previousDay, { date: date, gymId: current.gymId, minutes: current.timeBudgetMin, exercises: exercises });
+    var days = (frozen.days || []).filter(function (/** @type {any} */ d) { return d.date !== date; }).concat([day]);
+    return { ok: true, input: Object.assign({}, source, {
+      date: date, sessionType: current.sessionType, gymId: current.gymId, timeBudgetMin: current.timeBudgetMin, accepted: [],
+      frozenWeek: Object.assign({ ok: true, weekStart: weekStart, warnings: [], weekAfter: {} }, frozen, { days: days })
+    }) };
+
   }
 
   /** @param {string} value @param {number} seed @returns {string} */
@@ -244,9 +242,22 @@ var PlanRevisionCore = (function () {
     return 'OP_pr-' + String(context && context.date || '').replace(/-/g, '') + '-' + hash(serialized, 5381) + hash(serialized, 52711);
   }
 
+  /**
+   * B5: gym and time budget of the day a job plans for. A synchronous revision names the current plan's gym and budget explicitly (p.gymId, p.timeBudgetMin) and they win over the outlook row,
+   * which may differ (explicit gym override); without an override the outlook day decides, as before.
+   * @param {any} day outlook day or null @param {{gymId?:string, timeBudgetMin?:number}} p @returns {{ok:boolean, gymId:string, minutes:number, err:string}}
+   */
+  function dayContext(day, p) {
+    var gymId = String(p && p.gymId || (day && day.gymId) || '');
+    var minutes = Number(p && p.timeBudgetMin) > 0 ? Number(p && p.timeBudgetMin) : Number(day && day.minutes) || 0;
+    if (!day && !(p && p.gymId && Number(p.timeBudgetMin) > 0)) return { ok: false, gymId: '', minutes: 0, err: 'Kein bestätigter Trainingstag im Ausblick.' };
+    if (!gymId || !minutes) return { ok: false, gymId: gymId, minutes: minutes, err: 'Gym oder Zeitbudget im Ausblick fehlt.' };
+    return { ok: true, gymId: gymId, minutes: minutes, err: '' };
+  }
+
   return {
     run: run, autoAcceptIds: autoAcceptIds, validationFindings: validationFindings,
-    inputFromDraft: inputFromDraft, opIdFor: opIdFor,
+    inputFromDraft: inputFromDraft, dayContext: dayContext, opIdFor: opIdFor,
     REVISION_VERSION: REVISION_VERSION, MAX_PLANNER_CALLS: MAX_PLANNER_CALLS
   };
 })();

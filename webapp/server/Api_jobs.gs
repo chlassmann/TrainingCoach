@@ -194,11 +194,47 @@ function ApiJobs_findProposalByJob_(ss, jobId) {
 /** yyyy-mm-dd + 1 day (UTC arithmetic on the date string). */
 function ApiJobs_nextDay_(iso) { return new Date(Date.parse(iso + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10); }
 
+/** Complete performed history and concrete saved weeks for agent uniqueness checks. */
+function ApiJobs_planningContext_(ss, fromDate, endDate, fmt) {
+  var firstWeek = Rules.weekOf(fromDate), lastWeek = Rules.weekOf(endDate);
+  var setSheet = ss.getSheetByName('Sets'), weekSheet = ss.getSheetByName('WeekPlan');
+  if (!setSheet || !weekSheet) throw new Error('Trainingshistorie oder Wochenplan fehlt.');
+  var sets = ApiJobs_readTable_(setSheet, typeof API_SETS_WINDOW_ROWS === 'number' ? API_SETS_WINDOW_ROWS : 800).rows;
+  var aliasesSheet = ss.getSheetByName('ExerciseAlias');
+  var aliases = {};
+  if (aliasesSheet) ApiJobs_readTable_(aliasesSheet, 2000).rows.forEach(function (r) { aliases[String(r.Alias_Norm || '').trim().toLowerCase().replace(/\s+/g, ' ')] = String(r.Exercise_ID || ''); });
+  var superseded = {}, dates = {};
+  sets.forEach(function (r) { if (r.Supersedes_ID) superseded[String(r.Supersedes_ID)] = true; });
+  sets.forEach(function (r) {
+    if (superseded[String(r.Set_ID)] || String(r.Role || '').toLowerCase() === 'warmup' || ['skipped', 'deleted'].indexOf(String(r.Status || '').toLowerCase()) >= 0) return;
+    var date; try { date = Rules.isoDateCell(r.Date, fmt); } catch (e) { throw new Error('Trainingshistorie enthält ein unlesbares Datum.'); }
+    var week = Rules.weekOf(date);
+    if (week < firstWeek || week > lastWeek) return;
+    var id = String(r.Exercise_ID || '') || aliases[String(r.Exercise_Typed || '').trim().toLowerCase().replace(/\s+/g, ' ')];
+    if (!id) return; // an unmapped typed exercise cannot collide with a catalogue ID
+    var values = dates[id] = dates[id] || [];
+    if (values.indexOf(date) < 0) values.push(date);
+  });
+  var weeks = {};
+  ApiJobs_readTable_(weekSheet, 60).rows.forEach(function (r) {
+    var week; try { week = Rules.isoDateCell(r.Week_Start, fmt); } catch (e) { return; }
+    if (week < firstWeek || week > lastWeek) return;
+    try { var payload = JSON.parse(String(r.Plan_Json || '')); weeks[week] = payload && payload.planWeek; } catch (e) { weeks[week] = null; }
+  });
+  var days = [];
+  Object.keys(weeks).forEach(function (week) {
+    var plan = weeks[week];
+    if (!plan || plan.ok !== true || !Array.isArray(plan.days) || plan.days.some(function (d) { return !Array.isArray(d.exercises); })) return; // pre-catalogue row: ignored like a missing week
+    days = days.concat(plan.days);
+  });
+  return { frozenWeek: { days: days }, weekExerciseDates: dates };
+}
+
 /**
  * Raw table rows for AgentsCore.assembleDailyInput / assembleHorizonInput (reads only; same inputs as api_planDay / the volume cross check).
  * p: {date, sessionType?, gymId?, readiness?, timeBudgetMin?, deload?, findings?:[{rule,fix}]}. objs/opt are returned for the deload loader.
  */
-function ApiJobs_loadRaw_(ss, p) {
+function ApiJobs_loadRaw_(ss, p, horizon) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) throw new Error('params.date must be yyyy-mm-dd');
   var tz = ss.getSpreadsheetTimeZone();
   var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
@@ -217,37 +253,22 @@ function ApiJobs_loadRaw_(ss, p) {
   var ki = ct.header.indexOf('Key'), vi2 = ct.header.indexOf('Value');
   if (ki >= 0 && vi2 >= 0) ct.rows.forEach(function (r) { cycle[String(r[ki])] = r[vi2]; });
   var gate = AgentsCore.parseGate(cycle.Gate_State); // fails CLOSED: a missing/garbled Gate_State is mode 'unknown' and blocks the planner (D7)
-  var pin = ApiPlan_readPlanInputs_(ss, fmt, ['templates', 'exercises', 'exerciseMuscle', 'gyms']); // exactly the tabs this loader read before (no GymEquipment)
-  var gyms = pin.gyms;
+  var day = OutlookCore.applyToDays([], ApiJobs_outlookRows_(ss)).days.filter(function (d) { return horizon ? d.date > p.date : d.date === p.date; })[0];
+  var dayCtx = PlanRevisionCore.dayContext(day || null, horizon ? {} : (p.dayOverride || {})); // B5: a revision's explicit p.dayOverride (gym/budget) wins over the outlook row; a horizon always plans from the outlook
+  if (!dayCtx.ok) throw new Error(dayCtx.err);
+  var pin = ApiPlan_readPlanInputs_(ss, fmt, ['exercises', 'exerciseMuscle', 'gyms']);
   var gym = null;
-  gyms.forEach(function (g) { if (String(g.Gym_ID) === String(p.gymId || '')) gym = g; });
-  var templates = pin.templates;
+  pin.gyms.forEach(function (g) { if (String(g.Gym_ID) === dayCtx.gymId) gym = g; });
+  if (!gym) throw new Error('Gym im Ausblick ist unbekannt.');
+  var endDate = horizon ? new Date(Date.parse(p.date + 'T00:00:00Z') + 14 * 86400000).toISOString().slice(0, 10) : p.date;
+  var planContext = ApiJobs_planningContext_(ss, p.date, endDate, fmt);
   var findings = (Array.isArray(p.findings) ? p.findings : []).slice(0, 8).map(function (f) { return { rule: String(f.rule || '').slice(0, 40), fix: String(f.fix || '').slice(0, 600) }; }); // D164: 600 — a prompt adjust carries the current draft as one finding
   var pack = (typeof REPORT_DATA !== 'undefined' && REPORT_DATA && Array.isArray(REPORT_DATA.candidates)) ? REPORT_DATA : null; // D184: shipped evidence pack (report_data.gs); absent bundle copy = no candidates, planner runs unchanged
-  // E-10: when the client sends no timeBudgetMin, fall back to the OutlookDays row of p.date (Time_Budget_Min), else the weekday/weekend cap
-  var outMin = null;
-  try {
-    var shOut = ss.getSheetByName('OutlookDays');
-    if (shOut) {
-      var outRows = ApiJobs_readTable_(shOut, API_OUTLOOK_READ_ROWS).rows; // P2-4: bounded — only the row of p.date is picked
-      outRows.forEach(function (row) {
-        try {
-          if (Rules.isoDateCell(row.Date, fmt) === p.date) {
-            var m = Number(row.Time_Budget_Min);
-            if (row.Time_Budget_Min !== '' && row.Time_Budget_Min != null && isFinite(m) && m > 0) outMin = m;
-          }
-        } catch (e) { /* unparseable row skipped */ }
-      });
-    }
-  } catch (e) { /* no outlook tab -> outMin stays null */ }
-  var dowJ = new Date(Date.parse(p.date + 'T00:00:00Z')).getUTCDay();
-  var capJ = Number(ruleParams[(dowJ === 0 || dowJ === 6) ? 'time.cap.weekend' : 'time.cap.weekday']) || ApiConfig_defaultedNum_(ApiConfig_read_(ss), 'time_cap_default_min', 60); /* P3-2: the || 60 fallback was the last hardcoded time cap — now Config time_cap_default_min (WARN-defaulted until seeded) */
-  var effBudget = Number(p.timeBudgetMin) || outMin || capJ;
   return {
     raw: {
       date: p.date, params: ruleParams, prefs: objs(opt('Preferences', 200)), exercises: pin.exercises, muscles: pin.exerciseMuscle,
-      gym: gym, gymId: p.gymId, sessionType: p.sessionType, templates: templates, weekVolume: weekVolume, coreGroups: coreGroups, readiness: p.readiness,
-      timeBudgetMin: effBudget, gate: gate, deload: p.deload === true, revisionFindings: findings,
+      gym: gym, gymId: dayCtx.gymId, sessionType: '' /* B5: the unit type is derived, never a planning input */, frozenWeek: planContext.frozenWeek, weekExerciseDates: planContext.weekExerciseDates, weekVolume: weekVolume, coreGroups: coreGroups, readiness: p.readiness,
+      timeBudgetMin: dayCtx.minutes, gate: gate, deload: p.deload === true, revisionFindings: findings,
       evidenceCandidates: pack ? pack.candidates : [], evidencePack: pack
     },
     objs: objs, opt: opt
@@ -269,23 +290,27 @@ function ApiJobs_learningRaw_(ss, raw, date) {
   return out;
 }
 
+/** Explicit outlook rows, normalized for every job path. */
+function ApiJobs_outlookRows_(ss) {
+  var sh = ss.getSheetByName('OutlookDays');
+  if (!sh) return [];
+  var rows = ApiJobs_readTable_(sh, API_OUTLOOK_READ_ROWS).rows;
+  var fmt = function (d) { return Utilities.formatDate(d, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'); };
+  rows.forEach(function (row) { try { row.Date = Rules.isoDateCell(row.Date, fmt); } catch (e) { row.Date = ''; } });
+  return rows;
+}
+
 /** AgentsCore input for daily_plan / horizon_update (the job type decides the scope). */
 function ApiJobs_loadInput_(ss, p, type) {
-  var r = ApiJobs_loadRaw_(ss, p);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) ApiWeekPlan_ensureOrThrow_(ss, p.date, type === 'horizon_update' ? ApiWeekPlan_addDays_(p.date, 14) : p.date); // B4: every needed week exists before the stored plan is read
+  var r = ApiJobs_loadRaw_(ss, p, type === 'horizon_update');
   if (type === 'horizon_update') {
-    // E-10 (D139/D140): the outlook sets availability per day — a "kein Training" day drops out of the horizon, gym/minutes/type override the split default
-    var days = ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 14, Api_cycleSplit_(ss) || {}); // split only from Cycle.split_json in the sheet
-    var shOut = ss.getSheetByName('OutlookDays');
-    if (shOut) {
-      var outRows = ApiJobs_readTable_(shOut, API_OUTLOOK_READ_ROWS).rows; // P2-4: bounded — the horizon covers 14 days
-      var tz = ss.getSpreadsheetTimeZone();
-      var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
-      outRows.forEach(function (row) { try { row.Date = Rules.isoDateCell(row.Date, fmt); } catch (e) { row.Date = ''; } });
-      days = OutlookCore.applyToDays(days, outRows).days;
-    }
+    var days = ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 14, ApiJobs_outlookRows_(ss));
+    if (!days.length || days.some(function (day) { return !r.raw.frozenWeek.days.some(function (planned) { return planned.date === day.date && planned.gymId === day.gymId && Number(planned.minutes) === day.minutes; }); })) throw new Error('Konkreter Wochenplan für den Ausblick fehlt oder ist veraltet.');
     r.raw.days = days;
     return AgentsCore.assembleHorizonInput(ApiJobs_learningRaw_(ss, r.raw, p.date));
   }
+  if (!r.raw.frozenWeek.days.some(function (planned) { return planned.date === p.date && planned.gymId === r.raw.gymId && Number(planned.minutes) === r.raw.timeBudgetMin; })) throw new Error('Konkreter Wochenplan für den Ausblick fehlt oder ist veraltet.');
   if (p.revisionOf) { // D164 prompt adjust: the planner gets the draft it revises as an explicit finding (otherwise it re-plans from the horizon)
     var src = null;
     try { src = ApiJobs_getProposal_(ss, String(p.revisionOf)); } catch (e) { src = null; }
@@ -301,16 +326,28 @@ function ApiJobs_loadInput_(ss, p, type) {
 }
 
 /**
- * Input of the deterministic deload proposal: the next 5 split days, template rows per session type, the last top load per exercise (Rules.lastLoad over the
- * Sets window). A load that cannot be read stays missing (the proposal then carries a hint instead of a guessed number). UNVERIFIED in Apps Script (user check).
+ * Deload uses the next explicit outlook days and their persisted concrete WeekPlan exercises.
  */
 function ApiJobs_loadDeloadInput_(ss, p) {
-  var r = ApiJobs_loadRaw_(ss, p);
-  var inp = AgentsCore.assembleHorizonInput(Object.assign({}, r.raw, { days: ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 7, Api_cycleSplit_(ss) || {}).slice(0, 5) }));
-  var setRows = ApiScale_apply_(ss, r.objs(r.opt('Sets', API_SETS_WINDOW_ROWS))); // P8 max-load: deload % applies to the re-based load
-  // D68: machine/cable loads count only at the asked gym (Gym_Bound/Plate_Step_Kg come from the Exercises rows); undeterminable = missing load + hint
-  var lastLoads = ReviewCore.pickLastLoads(inp.rowsByType, inp.exerciseMap, setRows, String(p.gymId || ''), Rules.lastLoad);
-  return { days: inp.days, rowsByType: inp.rowsByType, lastLoads: lastLoads, exerciseMap: inp.exerciseMap, params: r.raw.params, gate: r.raw.gate };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) ApiWeekPlan_ensureOrThrow_(ss, p.date, ApiWeekPlan_addDays_(p.date, 7)); // B4: the next 5 split days may reach into the following week
+  var r = ApiJobs_loadRaw_(ss, p, true);
+  var days = ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 7, ApiJobs_outlookRows_(ss)).slice(0, 5);
+  var inp = AgentsCore.assembleHorizonInput(Object.assign({}, r.raw, { days: days }));
+  var sh = ss.getSheetByName('WeekPlan');
+  if (!sh) throw new Error('Gespeicherter Wochenplan fehlt.');
+  var weeks = {};
+  ApiJobs_readTable_(sh, 400).rows.forEach(function (row) {
+    var date; try { date = Rules.isoDateCell(row.Week_Start, function (d) { return Utilities.formatDate(d, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'); }); } catch (e) { return; }
+    try { var payload = JSON.parse(String(row.Plan_Json || '')); if (payload && payload.planWeek && Array.isArray(payload.planWeek.days)) weeks[date] = payload.planWeek.days; } catch (e) { /* refuse missing plan below */ }
+  });
+  var setRows = ApiScale_apply_(ss, r.objs(r.opt('Sets', API_SETS_WINDOW_ROWS)));
+  days.forEach(function (day) {
+    var planned = (weeks[Rules.weekOf(day.date)] || []).filter(function (d) { return d.date === day.date; })[0];
+    if (!day.gymId || !day.minutes || !planned || !Array.isArray(planned.exercises) || planned.gymId !== day.gymId || Number(planned.minutes) !== day.minutes) throw new Error('Konkreter Wochenplan oder Ausblick für ' + day.date + ' fehlt oder ist veraltet.');
+    day.rows = planned.exercises.map(function (e) { return { exercise_id: e.exerciseId, sets: e.sets, reps: e.reps }; });
+    day.lastLoads = ReviewCore.pickLastLoads({ day: day.rows }, inp.exerciseMap, setRows, day.gymId, Rules.lastLoad);
+  });
+  return { days: days, rowsByType: {}, lastLoads: {}, exerciseMap: inp.exerciseMap, params: r.raw.params, gate: r.raw.gate };
 }
 
 /**
@@ -414,7 +451,7 @@ function ApiJobs_processNext_() {
 }
 
 /** Today as yyyy-mm-dd in the spreadsheet's time zone. */
-function ApiJobs_todayIso_() { return Utilities.formatDate(new Date(), Api_ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd'); }
+function ApiJobs_todayIso_() { return Api_todayIso_(Api_ss_()); }
 
 /**
  * FL-08, server side: called by api_batchWrite AFTER it released the script lock (ApiJobs_enqueueMany_ takes it again). One daily_plan job per finished session,
@@ -441,12 +478,12 @@ function ApiJobs_afterFinish_(sessionIds, knownDates) {
         for (var i = t.rows.length - 1; ii >= 0 && di >= 0 && i >= 0; i--) if (String(t.rows[i][ii]) === id) { var v = t.rows[i][di]; date = v instanceof Date ? Utilities.formatDate(v, Api_ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd') : String(v); break; }
       }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { Api_log_('WARN', 'fl08', 'session date not found, no plan job', { sessionId: id }); return; }
-      var chk = ReviewCore.sanitizeEnqueue('daily_plan', { afterDate: date }, Api_cycleSplit_(Api_ss_()));
+      var chk = ReviewCore.sanitizeEnqueue('daily_plan', { afterDate: date }, ApiJobs_outlookRows_(Api_ss_()));
       var key = ReviewCore.fl08Key(id);
-      if (!chk.ok || !key) { Api_log_('WARN', 'fl08', 'enqueue skipped: bad params', { sessionId: id }); return; }
-      if (chk.params.date < today) { Api_log_('WARN', 'fl08', 'plan day already past, no plan job', { sessionId: id, planDate: chk.params.date }); return; }
-      requests.push({ type: chk.type, params: chk.params, opId: key, retryFailed: false });
-      requestMeta.push({ fn: 'fl08', sessionId: id });
+      if (chk.ok && key && chk.params.date >= today) {
+        requests.push({ type: chk.type, params: chk.params, opId: key, retryFailed: false });
+        requestMeta.push({ fn: 'fl08', sessionId: id });
+      } else Api_log_('WARN', 'fl08', 'kein zukünftiger bestätigter Trainingstag, kein Planjob', { sessionId: id });
       // E-7 (D133): one post_review job per finished session, idempotent by postrev-<sessionId>, only when enabled
       if (reviewEnabled) {
         var prKey = ReviewCore.postReviewKey(id);
@@ -511,8 +548,13 @@ function ApiJobs_loadPostReviewInput_(ss, p) {
   try { date = Rules.isoDateCell(session.Date, fmt); } catch (e) { throw new Error('Session-Datum unlesbar.'); }
   var setsTable = opt('Sets', API_SETS_WINDOW_ROWS);
   var sets = objs(setsTable).filter(function (r) { return String(r.Session_ID) === sessionId; });
+  var planSnapshot = null;
+  if (session.Plan_Snapshot_Json) {
+    try { planSnapshot = JSON.parse(String(session.Plan_Snapshot_Json)); } catch (e) { throw new Error('Session-Plan-Snapshot unlesbar.'); }
+    if (!planSnapshot || !Array.isArray(planSnapshot.exercises)) throw new Error('Session-Plan-Snapshot ungültig.');
+  }
   // plan tabs only via ApiPlan_readPlanInputs_ (guard test in server_plan_test.js)
-  var planItems = ApiPlan_readPlanInputs_(ss, fmt, ['templates']).templates.filter(function (r) {
+  var planItems = planSnapshot ? [] : ApiPlan_readPlanInputs_(ss, fmt, ['templates']).templates.filter(function (r) {
     try { return Rules.isoDateCell(r.Date, fmt) === date && String(r.Session_Type) === String(session.Session_Type); } catch (e) { return false; }
   });
   var paramsTable = opt('RuleParams', 500);
@@ -528,7 +570,7 @@ function ApiJobs_loadPostReviewInput_(ss, p) {
   var wv = Rules.volumeWeek({ rows: weekRows, aliasMap: vi.aliasMap, exerciseMap: vi.exerciseMap, weekStart: weekStart }, vi.params);
   var total = 0; Object.keys(wv.byGroup || {}).forEach(function (g) { total += Number(wv.byGroup[g]) || 0; });
   return {
-    session: session, sets: sets, planItems: planItems, params: params, safetyKeywords: safetyKeywords,
+    session: session, sets: sets, planItems: planItems, planSnapshot: planSnapshot, params: params, safetyKeywords: safetyKeywords,
     weekVolume: { total: total, min: Number(params['corridor.ok.min']) || 0, max: Number(params['corridor.ok.max']) || 0 }
   };
 }
@@ -592,7 +634,7 @@ function api_enqueueJob(type, params, opId) {
       // D155 fallback: older cached clients send no runId — derive it from the opId (deterministic, idempotent per click) so the job never dies with BAD_INPUT
       params = Object.assign({}, params, { runId: String(opId || '').replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 40) });
     }
-    var chk = ReviewCore.sanitizeEnqueue(type, params, Api_cycleSplit_(Api_ss_()));
+    var chk = ReviewCore.sanitizeEnqueue(type, params, ApiJobs_outlookRows_(Api_ss_()));
     if (!chk.ok) {
       Api_log_('WARN', 'enqueueJob', 'rejected enqueue: ' + String(type), { type: String(type), opId: String(opId || ''), reason: String(chk.msg || '').slice(0, 200) });
       return { err: { code: 'VALIDATION', msg: chk.msg } };
@@ -601,6 +643,10 @@ function api_enqueueJob(type, params, opId) {
     if (after && !ReviewCore.fl08Key(after)) return { err: { code: 'VALIDATION', msg: 'Einheiten-ID ungültig.' } };
     var key = after ? ReviewCore.fl08Key(after) : String(opId || ''); // FL-08: one follow-up plan per finished session, however often the client retries
     if (!/^[A-Za-z0-9_.:-]{8,60}$/.test(key)) return { err: { code: 'VALIDATION', msg: 'opId fehlt oder ist ungültig.' } }; // 60 + JOB_/OP_-Präfix = max 64 Zeichen in Job_ID/Op_ID
+    if (chk.type === 'horizon_update' && /^\d{4}-\d{2}-\d{2}$/.test(String(chk.params && chk.params.date))) { // B4 manual re-plan: create the needed weeks first, report the real outcome
+      var weeks = ApiWeekPlan_ensure_(Api_ss_(), chk.params.date, ApiWeekPlan_addDays_(chk.params.date, chk.params.deload === true ? 7 : 14));
+      if (!weeks.ok) return { err: { code: 'PLAN_FAILED', msg: weeks.weeks.filter(function (w) { return !w.ok; }).map(function (w) { return w.msg; }).join(' ') }, retryable: true };
+    }
     var retryFailed = !!after || chk.params.deload === true; // deload: the user taps again after a failure (done/queued of the same day stay idempotent)
     var res = ApiJobs_enqueue_(chk.type, chk.params, key, retryFailed);
     if (!res.ok && res.code === 'VALIDATION') Api_log_('WARN', 'enqueueJob', 'rejected enqueue: ' + String(chk.type), { type: String(chk.type), opId: key, reason: String(res.msg || '').slice(0, 200) });
@@ -671,11 +717,17 @@ function jobsRemoveTrigger() {
 var API_JOBS_WEEKPLAN_FN = 'weekPlanTick_';
 var API_JOBS_WEEKPLAN_HOUR = 4; // Friday 04:00-05:00 script time, before the first session of the week
 
-/** Time-trigger handler: ONE horizon_update job per Fri-Thu week (JobsCore.weekPlanJob; the opId carries the week start, a second firing is a no-op), then one worker tick. Never throws into the trigger log without a trace. */
+/** Time-trigger handler: ONE horizon_update job per Fri-Thu week (JobsCore.weekPlanJob; the opId carries the week start, a second firing is a no-op), then one worker tick. Never throws into the trigger log without a trace.
+ *  Time zones: the trigger hour (API_JOBS_WEEKPLAN_HOUR) runs on the script clock (appsscript.json timeZone); "today" and the weeks are the sheet zone (Api_todayIso_).
+ *  Keep both zones identical, else the Friday run can still see the previous day. A week served from the stored plan (busy lock, stale:true) is logged too. */
 function weekPlanTick_() {
   try {
-    var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    var today = ApiJobs_todayIso_();
     var job = JobsCore.weekPlanJob(today);
+    var weeks = ApiWeekPlan_ensure_(Api_ss_(), today, ApiWeekPlan_addDays_(today, 14)); // B4: plan the weeks of the horizon first; a failure is logged and the job still runs, so the Jobs tab shows the real error
+    var staleWeeks = weeks.weeks.filter(function (w) { return w.ok && w.stale; });
+    if (staleWeeks.length) Api_log_('WARN', 'weekplan_tick', 'stored plan served, deviation re-plan postponed (lock busy): ' + staleWeeks.map(function (w) { return w.weekStart; }).join(', '), { opId: job.opId });
+    if (!weeks.ok) Api_log_('WARN', 'weekplan_tick', 'weeks not planned: ' + weeks.weeks.filter(function (w) { return !w.ok; }).map(function (w) { return w.weekStart + ' ' + w.code; }).join(', '), { opId: job.opId });
     var enq = ApiJobs_enqueue_(job.type, job.params, job.opId, true /* retryFailed: a failed week-start job must not block this week for good; done/queued stay idempotent */, undefined, API_JOBS_BACKGROUND_LOCK_WAIT_MS);
     if (!enq.ok) { Api_log_('WARN', 'weekplan_tick', 'enqueue failed: ' + String(enq.code || enq.msg || '').slice(0, 120), { opId: job.opId }); return; }
     ApiJobs_processNext_();
@@ -711,7 +763,7 @@ function jobsStatusLog() {
 
 /** Enqueues ONE daily_plan job for today (unique Op_ID per run, so every run is a new job and a new proposal), runs one tick (a real planner call, a few cents) and logs the result. */
 function jobsDailyPlanLog() {
-  var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  var today = ApiJobs_todayIso_();
   var enq = ApiJobs_enqueue_('daily_plan', { date: today }, 'jobs-log-daily-' + Date.now(), false, undefined, API_JOBS_BACKGROUND_LOCK_WAIT_MS);
   console.log('enqueue: ' + JSON.stringify(enq));
   if (!enq.ok) return;

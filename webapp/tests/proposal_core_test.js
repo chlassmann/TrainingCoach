@@ -23,6 +23,8 @@ const ctxBase = () => ({
   validMuscles: ['Back', 'Chest', 'Calves', 'Biceps'],
   caps: { Calves: 8 },
   params: { session_cap: 11, week_max: 20 },
+  dailyPlanSchedule: { date: '2026-11-27', gymId: 'GYM1', minutes: 60 },
+  validateDailyPlan: () => null,
   ruleParams: /** @type {any[]} */ ([]), // D184: applyRuleParam reads ctx.ruleParams
   changeLog: /** @type {any[]} */ ([]),
   newId: (/** @type {string} */ p) => p + '_' + (++seq)
@@ -251,40 +253,34 @@ test('decisionsFor: what the inbox may offer (report none; applicable kinds all 
   }
 });
 
-test('D-plan accept: writes the session as dated PlanSessions template rows (pickTemplate prefers newest Date) + one ChangeLog row', () => {
-  const r = decide(row('daily_plan', planPayload));
+test('D-plan accept writes a concrete WeekPlan and preserves other days', () => {
+  /** @type {any} */ const ctx = ctxBase();
+  ctx.weekPlanRow = { Week_Start: '2026-11-27', Outlook_Hash: 'hash', Rev: 4, Created_At: 'old', Plan_Json: JSON.stringify({ version: 2, weekPlan: [], planWeek: { ok: true, weekStart: '2026-11-27', days: [{ date: '2026-11-28', gymId: 'g', minutes: 45, exercises: [{ exerciseId: 'EX_other', sets: 2, kind: 'iso' }] }], warnings: [], weekAfter: {} } }) };
+  const r = decide(row('daily_plan', planPayload), undefined, ctx);
   assert.ok(r.ok, JSON.stringify(r.err));
   assert.strictEqual(r.writes.length, 1);
-  assert.strictEqual(r.writes[0].tab, 'PlanSessions');
-  assert.strictEqual(r.writes[0].mode, 'append');
-  assert.strictEqual(r.writes[0].row.Date, '2026-11-27');
-  assert.strictEqual(r.writes[0].row.Session_Type, 'Pull');
-  assert.strictEqual(r.writes[0].row.Exercise_ID, 'EX_lat_raise_cable');
-  assert.strictEqual(r.writes[0].row.Sets, 3);
-  assert.strictEqual(r.writes[0].row.Rep_Min, '10');
-  assert.strictEqual(r.writes[0].row.Rep_Max, '12');
-  /* P1-7 + review fixes: all eight req:true PlanSessions columns must be filled — the schema check flagged every applied day plan */
-  const tabsP = JSON.parse(fs.readFileSync(path.join(__dirname, '../schema/tabs.json'), 'utf8')).tabs.find((/** @type {any} */ t) => t.tab === 'PlanSessions');
-  const reqCols = tabsP.columns.filter((/** @type {any} */ c) => c.req).map((/** @type {any} */ c) => c.name);
-  for (const col of reqCols) assert.ok(r.writes[0].row[col] !== '' && r.writes[0].row[col] !== undefined, 'req column filled: ' + col);
-  assert.strictEqual(r.writes[0].row.Plan_Kind, 'daily');
-  assert.strictEqual(r.writes[0].row.Status, 'planned');
-  assert.strictEqual(r.writes[0].row.Horizon_ID, 'DAILY', 'sentinel id: a daily plan has no horizon');
-  assert.strictEqual(r.writes[0].row.Plan_Item_ID, 'DAILY_P1_01', 'deterministic id: proposal + position');
-  assert.strictEqual(r.writes[0].row.Rev, 1);
-  assert.strictEqual(r.changes.length, 1);
+  assert.strictEqual(r.writes[0].tab, 'WeekPlan');
+  assert.strictEqual(r.writes[0].row.Outlook_Hash, 'hash');
+  assert.strictEqual(r.writes[0].row.Rev, 5);
+  const days = JSON.parse(r.writes[0].row.Plan_Json).planWeek.days;
+  const ex = days.find((/** @type {any} */ d) => d.date === '2026-11-27').exercises[0];
+  assert.deepStrictEqual([ex.exerciseId, ex.sets, ex.repMin, ex.repMax], ['EX_lat_raise_cable', 3, 10, 12]);
+  assert.strictEqual(days.find((/** @type {any} */ d) => d.date === '2026-11-28').exercises[0].exerciseId, 'EX_other');
+  ctx.exerciseMuscle = [{ Exercise_ID: 'EX_lat_raise_cable', Muscle: 'side_delts', Role: 'direct' }];
+  const retargeted = JSON.parse(decide(row('daily_plan', planPayload), undefined, ctx).writes[0].row.Plan_Json).planWeek.days[0];
+  assert.deepStrictEqual(retargeted.targets, { side_delts: 3 }, 'targets follow the accepted exercises');
   assert.strictEqual(r.changes[0].Entity, 'plan');
   assert.strictEqual(r.next.Status, 'accepted');
+  ctx.weekExerciseDates = { EX_lat_raise_cable: ['2026-11-28'] };
+  assert.strictEqual(decide(row('daily_plan', planPayload), undefined, ctx).err.code, 'CONFLICT');
+  ctx.weekExerciseDates = {}; ctx.weekPlanRow.Plan_Json = ctx.weekPlanRow.Plan_Json.replace('EX_other', 'EX_lat_raise_cable');
+  assert.strictEqual(decide(row('daily_plan', planPayload), undefined, ctx).err.code, 'CONFLICT');
 });
 
-test('D-plan accept: a MULTI-exercise day plan appends one PlanSessions row per exercise (rowKey by Plan_Item_ID), not one merged row', () => {
+test('D-plan refuses duplicate exercise IDs', () => {
   const multi = JSON.parse(JSON.stringify(planPayload));
-  multi.sessions[0].rows.push({ exercise_id: 'EX_lat_raise_cable', sets: 2, reps: '12', target_rir: '2', rest_s: 60, superset_with: null, role: 'secondary', note: '' });
-  const r = decide(row('daily_plan', multi));
-  assert.ok(r.ok, JSON.stringify(r.err));
-  assert.strictEqual(r.writes.length, 2, 'both exercises survive as separate rows');
-  assert.notStrictEqual(r.writes[0].row.Plan_Item_ID, r.writes[1].row.Plan_Item_ID, 'distinct keys (P1-7 review fix: the pending-merge must not collapse them)');
-  assert.deepStrictEqual(r.writes.map((/** @type {any} */ w) => w.row.Pos), [1, 2]);
+  multi.sessions[0].rows.push(Object.assign({}, multi.sessions[0].rows[0]));
+  assert.strictEqual(decide(row('daily_plan', multi)).err.code, 'CONFLICT');
 });
 
 test('D-plan accept refuses an unmapped exercise (assign first) and a bad date / sets count', () => {
@@ -304,16 +300,31 @@ test('D-plan accept accepts an umlaut exercise id (EX_...körper) when it is a m
   const withUmlaut = JSON.parse(JSON.stringify(planPayload)); withUmlaut.sessions[0].rows[0].exercise_id = UML;
   const r = decide(row('daily_plan', withUmlaut), undefined, ctx);
   assert.ok(r.ok, JSON.stringify(r.err));
-  assert.strictEqual(r.writes[0].row.Exercise_ID, UML, 'full umlaut id written to PlanSessions, not truncated');
+  assert.strictEqual(JSON.parse(r.writes[0].row.Plan_Json).planWeek.days[0].exercises[0].exerciseId, UML, 'full umlaut id preserved');
   const formula = JSON.parse(JSON.stringify(planPayload)); formula.sessions[0].rows[0].exercise_id = '=EVIL()';
   assert.strictEqual(decide(row('daily_plan', formula), undefined, ctx).err.code, 'VALIDATION', 'formula id refused');
 });
 
-test('D-plan crash replay: ChangeLog rows of the proposal rebuild the PlanSessions writes without re-applying the payload', () => {
+test('D-plan crash replay: ChangeLog rows of the proposal rebuild the WeekPlan write without re-applying the payload', () => {
   const first = decide(row('daily_plan', planPayload));
   const replayCtx = ctxBase(); replayCtx.changeLog = first.changes;
   const again = decide(row('daily_plan', planPayload, { Rev: '4' }), { baseRev: 4 }, replayCtx);
-  assert.ok(again.ok && again.writes.length === 1 && again.writes[0].tab === 'PlanSessions', 'replay rebuilds the write from ChangeLog');
+  assert.ok(again.ok && again.writes.length === 1 && again.writes[0].tab === 'WeekPlan', 'replay rebuilds the write from ChangeLog');
+});
+
+test('legacy plan replay is idempotent and refuses to overwrite a newer day', () => {
+  const prior = [{ Proposal_ID: 'P1', Source: 'proposal', Entity: 'plan', Action: 'create', After_Json: JSON.stringify({ date: '2026-11-27', rows: [{ Exercise_ID: 'EX_lat_raise_cable', Sets: 3 }] }) }];
+  /** @type {any} */ const ctx = ctxBase(); ctx.changeLog = prior;
+  const first = decide(row('daily_plan', planPayload), undefined, ctx);
+  assert.ok(first.ok && first.writes.length === 1);
+  assert.strictEqual(first.writes[0].tab, 'WeekPlan');
+  ctx.weekPlanRow = first.writes[0].row;
+  const replay = decide(row('daily_plan', planPayload), undefined, ctx);
+  assert.ok(replay.ok);
+  assert.deepStrictEqual(replay.writes[0].row, first.writes[0].row);
+  const changed = JSON.parse(ctx.weekPlanRow.Plan_Json); changed.planWeek.days[0].exercises[0].sets = 4;
+  ctx.weekPlanRow = Object.assign({}, ctx.weekPlanRow, { Plan_Json: JSON.stringify(changed), Rev: 2 });
+  assert.strictEqual(decide(row('daily_plan', planPayload), undefined, ctx).err.code, 'CONFLICT');
 });
 
 test('reviewer verdict reject / offered=false: accept is refused server-side in decide() (not only hidden in the inbox); decline/defer stay possible', () => {
@@ -352,8 +363,8 @@ test('D159: the planner payload shape ({plan:{sessions:[...]}}) is accepted and 
   const r = decide(row('daily_plan', plannerPayload));
   assert.ok(r.ok, JSON.stringify(r.err));
   assert.strictEqual(r.writes.length, 1);
-  assert.strictEqual(r.writes[0].tab, 'PlanSessions');
-  assert.strictEqual(r.writes[0].row.Exercise_ID, 'EX_lat_raise_cable');
+  assert.strictEqual(r.writes[0].tab, 'WeekPlan');
+  assert.strictEqual(JSON.parse(r.writes[0].row.Plan_Json).planWeek.days[0].exercises[0].exerciseId, 'EX_lat_raise_cable');
   assert.strictEqual(r.next.Status, 'accepted');
 });
 
@@ -402,7 +413,7 @@ test('workflow: accept exercise_alias for an unmapped plan-invented id, then the
   const withNew = JSON.parse(JSON.stringify(planPayload)); withNew.sessions[0].rows[0].exercise_id = UML;
   const planRes = decide(row('daily_plan', withNew), undefined, ctx);
   assert.ok(planRes.ok, 'daily_plan accepted after the alias mapped the umlaut id: ' + JSON.stringify(planRes.err || {}));
-  assert.strictEqual(planRes.writes[0].row.Exercise_ID, UML, 'full unicode id written, not slugged');
+  assert.strictEqual(JSON.parse(planRes.writes[0].row.Plan_Json).planWeek.days[0].exercises[0].exerciseId, UML, 'full unicode id written, not slugged');
 });
 
 // ---------- D184 principle_param (RuleParams apply, evidence-pack candidates) ----------

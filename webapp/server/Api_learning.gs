@@ -1,5 +1,5 @@
 // Continuous-learning sheet adapter. All public-looking helpers are private by trailing underscore; rules live in LearningCore/LearningEvalCore.
-var API_LEARNING_TABS = ['Sessions', 'Sets', 'Readiness', 'Proposals', 'EvidenceLog', 'LearningExperiments', 'SafetyEvents', 'PlanSessions', 'Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment', 'EquipmentCatalog', 'Gyms', 'Cycle'];
+var API_LEARNING_TABS = ['Sessions', 'Sets', 'Readiness', 'Proposals', 'EvidenceLog', 'LearningExperiments', 'SafetyEvents', 'Preferences', 'RuleParams', 'Principles', 'Exercises', 'ExerciseMuscle', 'GymEquipment', 'EquipmentCatalog', 'Gyms', 'Cycle'];
 // Bounded reads (P2-1, MIG-03 doctrine): every learning read is a tail window, mirrored from the bootstrap constants where the same tab is read there.
 // ChangeLog is deliberately NOT pre-read here: it grows unboundedly (one row per op) and only the flush needs it, which re-reads it bounded. (Max-load scales are the exception: ApiScale_rows_ reads only the Change_ID column in bulk.)
 var API_LEARNING_SESSIONS_ROWS = typeof API_SESSIONS_WINDOW_ROWS === 'number' ? API_SESSIONS_WINDOW_ROWS : 200;
@@ -8,7 +8,7 @@ var API_LEARNING_READINESS_ROWS = typeof API_READINESS_WINDOW_ROWS === 'number' 
 var API_LEARNING_TAB_LIMITS = {
   Sessions: API_LEARNING_SESSIONS_ROWS, Sets: API_LEARNING_SETS_ROWS, Readiness: API_LEARNING_READINESS_ROWS,
   Proposals: API_LEARNING_PROPOSAL_WINDOW_ROWS, EvidenceLog: 500, LearningExperiments: 300, SafetyEvents: 200,
-  PlanSessions: 400, Preferences: 50, RuleParams: 500, Principles: 50,
+  Preferences: 50, RuleParams: 500, Principles: 50,
   Exercises: 1000, ExerciseMuscle: 1000, GymEquipment: 500, EquipmentCatalog: 500, Gyms: 50, Cycle: 50
 };
 var API_LEARNING_EXPERIMENT_WINDOW_ROWS = API_LEARNING_TAB_LIMITS.LearningExperiments;
@@ -118,7 +118,11 @@ function ApiLearning_appendSuccessor_(ss, tables, row, before, nowIso, reason) {
 /** PURE read+compute, no sheet writes and no lock (P2-1): call OUTSIDE the script lock. The pending successor rows are returned
  *  in pendingWrites and flushed separately by ApiLearning_flushPending_ (lock + fresh existence check). */
 function ApiLearning_readContext_(ss, nowIso) {
-  var tables = ApiLearning_readTables_(ss), revisions = ApiLearning_revisions_(tables), mode = ApiLearning_mode_(ss), safetyActive = ApiLearning_safetyActive_(tables), params = ApiLearning_params_(tables);
+  var tables = ApiLearning_readTables_(ss), revisions = ApiLearning_revisions_(tables), rebaselines = [], mode = ApiLearning_mode_(ss), safetyActive = ApiLearning_safetyActive_(tables), params = ApiLearning_params_(tables);
+  // F10: legacy bare-hex planRevision -> one successor row with the current 'pr2:' value (written by flushPending_); the derived rows see it immediately.
+  // Gated like outcomes/invalidations: with learning off or the safety gate active a status read writes nothing.
+  if (mode !== 'off' && safetyActive) rebaselines = LearningEvalCore.rebaselineSuccessors(tables.LearningExperiments || [], { planRevision: revisions.planRevision });
+  if (rebaselines.length) tables.LearningExperiments = (tables.LearningExperiments || []).concat(rebaselines);
   var rows = (tables.LearningExperiments || []).map(function (row) { return Object.assign({}, row, { __currentBaselineRevision: LearningCore.currentBaselineRevision(row, tables) }); });
   var outcomeSuccessors = mode === 'off' || !safetyActive ? [] : LearningCore.outcomes({ mode: mode, tables: tables, params: params, revisions: revisions, nowIso: nowIso });
   var derived = rows.concat(outcomeSuccessors).map(function (row) { return Object.assign({}, row, { __currentBaselineRevision: LearningCore.currentBaselineRevision(row, tables) }); });
@@ -128,8 +132,8 @@ function ApiLearning_readContext_(ss, nowIso) {
   var key = LearningCore.revisionOfRows([{ mode: mode, revisions: revisions, safetyActive: safetyActive, overrides: gate.overrides.map(function (override) { return { id: override.row.Experiment_ID, rev: override.row.Rev, change: override.change }; }) }]);
   var changeLogRetry = LearningEvalCore.latestExperiments(tables.LearningExperiments || []).filter(function (row) { return Number(row.Rev || 0) > 1; });
   var context = { mode: mode, tables: tables, params: params, revisions: revisions, rows: gated, overrides: gate.overrides, rejected: gate.rejected,
-    safetyActive: safetyActive, availableExerciseIds: ApiLearning_available_(tables), outcomeSuccessors: outcomeSuccessors, invalidations: invalidations, key: key, nowIso: nowIso,
-    pendingWrites: outcomeSuccessors.length + invalidations.length + changeLogRetry.length };
+    safetyActive: safetyActive, availableExerciseIds: ApiLearning_available_(tables), rebaselines: rebaselines, outcomeSuccessors: outcomeSuccessors, invalidations: invalidations, key: key, nowIso: nowIso,
+    pendingWrites: outcomeSuccessors.length + invalidations.length + rebaselines.length + changeLogRetry.length };
   return context;
 }
 
@@ -146,10 +150,10 @@ function ApiLearning_flushPending_(ss, context) {
     context.tables.LearningExperiments = readTail('LearningExperiments', API_LEARNING_EXPERIMENT_WINDOW_ROWS);
     context.tables.ChangeLog = readTail('ChangeLog', API_LEARNING_CHANGELOG_WINDOW_ROWS);
     var wrote = false;
-    context.outcomeSuccessors.concat(context.invalidations).forEach(function (successor) {
+    (context.rebaselines || []).concat(context.outcomeSuccessors, context.invalidations).forEach(function (successor) {
       try {
         var before = context.rows.filter(function (row) { return String(row.Experiment_ID) === String(successor.Experiment_ID) && Number(row.Rev) === Number(successor.Rev) - 1; })[0];
-        var appended = ApiLearning_appendSuccessor_(ss, context.tables, successor, before, context.nowIso, successor.Invalidation_Reason || 'Prospective outcome');
+        var appended = ApiLearning_appendSuccessor_(ss, context.tables, successor, before, context.nowIso, successor.Invalidation_Reason || ((context.rebaselines || []).indexOf(successor) >= 0 ? 'Plan-Revision neu verankert' : 'Prospective outcome'));
         if (appended.experiment || appended.change) wrote = true;
       } catch (e) { Api_log_('WARN', 'learning_status', 'Status write failed; derived gate remains authoritative', { experimentId: String(successor.Experiment_ID), error: String(e).slice(0, 120) }); }
     });
@@ -257,7 +261,6 @@ function ApiLearning_proposalContext_(ss, ctx) {
   ctx.proposals = context.tables.Proposals;
   ctx.evidenceLog = context.tables.EvidenceLog;
   ctx.safetyEvents = context.tables.SafetyEvents;
-  ctx.planSessions = context.tables.PlanSessions;
   ctx.principles = context.tables.Principles;
   ctx.gymEquipment = context.tables.GymEquipment;
   ctx.exerciseMuscle = context.tables.ExerciseMuscle;
@@ -275,7 +278,7 @@ function ApiLearning_runtime_(ss, input, params, date) {
     if (type === 'duration_calibration' && Number.isFinite(Number(change.minutes)) && Math.abs(Number(change.minutes)) <= 10) valid.push(override);
     if (type === 'substitution_preference') {
       var compatible = LearningCore.compatibility({ tables: context.tables, revisions: context.revisions, availableExerciseIds: context.availableExerciseIds }, String(change.plannedExerciseId), String(change.alternativeExerciseId), String(change.gymId || ''));
-      if (compatible.ok && String(change.planRevision) === String(context.revisions.planRevision)) valid.push(override);
+      if (compatible.ok && LearningEvalCore.planRevisionMatches(change.planRevision, context.revisions.planRevision)) valid.push(override);
     }
   });
   var applied = LearningEvalCore.applyRuntimeOverrides(input, params, valid, date);

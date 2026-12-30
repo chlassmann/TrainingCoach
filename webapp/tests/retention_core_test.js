@@ -209,7 +209,7 @@ test('adapter with a stub Drive: trashes only the due file of the folder, one fa
     setTrashed: () => { if (id === 'boom') throw new Error('x'); trashed.push(id); } });
   const iter = (/** @type {any[]} */ a) => { let i = 0; return { hasNext: () => i < a.length, next: () => a[i++] }; };
   const all = [mk('old', '2020-01-01', [S]), mk('boom', '2020-01-01', [S]), mk('new', '2999-01-01', [S]), mk('old2', '2020-01-01', [S])];
-  const ctx = vm.createContext({ RetentionCore: RC, console, Session: { getScriptTimeZone: () => 'UTC' },
+  const ctx = vm.createContext({ RetentionCore: RC, console, Session: { getScriptTimeZone: () => 'UTC' }, Api_ss_: () => ({ getSpreadsheetTimeZone: () => 'UTC' }), Api_todayIso_: () => '2026-11-30',
     Utilities: { formatDate: (/** @type {Date} */ d) => d.toISOString().slice(0, 10) },
     DriveApp: { getFileById: (/** @type {string} */ id) => all.find((x) => x.getId() === id) } });
   vm.runInContext(src, ctx);
@@ -232,7 +232,7 @@ test('adapter: blockAll reaches the core, nothing is trashed, error is surfaced'
     getId: () => 'old', getDateCreated: () => new Date('2020-01-01T12:00:00Z'), setTrashed: () => { trashed.push('old'); },
     getParents: () => ({ hasNext: () => !parentGiven, next: () => { parentGiven = true; return { getId: () => S }; } })
   };
-  const ctx = vm.createContext({ RetentionCore: RC, console, Session: { getScriptTimeZone: () => 'UTC' },
+  const ctx = vm.createContext({ RetentionCore: RC, console, Session: { getScriptTimeZone: () => 'UTC' }, Api_ss_: () => ({ getSpreadsheetTimeZone: () => 'UTC' }), Api_todayIso_: () => '2026-11-30',
     Utilities: { formatDate: (/** @type {Date} */ d) => d.toISOString().slice(0, 10) }, DriveApp: { getFileById: () => file } });
   vm.runInContext(src, ctx);
   const folder = { getId: () => S, getName: () => 'screens', getFiles: () => ({ hasNext: () => !listed, next: () => { listed = true; return file; } }) };
@@ -329,7 +329,8 @@ test('sheet log retention holds the script lock and falls back to single rows wh
       AppLog: retentionSheet(['Log_ID', 'Ts'], ['old-log', '2020-01-01'], ['', '']),
       OpsDedup: retentionSheet(['Op_ID', 'Processed_At'], ['old-op', '2020-01-01'])
     };
-    var Api_ss_ = function () { return { getSheetByName: function (name) { return sheets[name] || null; } }; };
+    var Api_ss_ = function () { return { getSheetByName: function (name) { return sheets[name] || null; }, getSpreadsheetTimeZone: function () { return 'UTC'; } }; };
+    var Api_todayIso_ = function () { return new Date().toISOString().slice(0, 10); };
     var CFG = { applog_retention_days: '14', ops_retention_days: '60', screens_retention_days: '14' }; /* P3-2: strict/defaulted Config reads */
     var ApiConfig_read_ = function () { return CFG; };
     var ApiConfig_str_ = function (m, k) { return (m && m[k] !== undefined) ? String(m[k]).trim() : ''; };

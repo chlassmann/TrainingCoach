@@ -2,8 +2,8 @@
 
 Status: contract for two parallel workstreams. Decisions from the user (10.11.2026): planner is part of P3; deterministic; replanning inputs are time, gym/equipment, readiness, shifted days; evidence research stays offline (Claude Code monthly review) and only arrives as data/rule changes; time cuts are PROPOSALS the user approves; free exercise choice waits for P4.
 
-## Terminology since Phase 6 (23.12.2026): PlanSessions = "exercise templates"
-`PlanSessions` is documented as the **exercise templates** tab (Übungsvorlagen): per session type a latest-date-wins list of exercise lines the generator uses as a skeleton. The tab name stays `PlanSessions` (no rename in `tabs.json`, `ApiPlan_readPlanInputs_` and `api_formCatalog` still read it by that name); older sections below keep the historic wording. It is optional input, not a hard dependency: when a session type has no template (`pickTemplate` -> null) `planDay` builds the day from the exercise pool (up to 4 usable `Is_Anchor` exercises of the unit, THEN one gym-available exercise per core group not yet covered, at most 6 picks in total; unit scope = lower vs non-lower from Config `plan.lower_muscles`, Pull/Push/Upper are not told apart) and returns `source:'pool'` with warning `no_template_pool` (`pool_thin` when fewer than 2 picks, `pool_unit_unscoped` when `plan.lower_muscles` is empty). `PLAN_FAILED` remains for an empty pool (nothing available at the gym) and for a unit type the planner does not know (e.g. Cardio) without a template. HorizonTargets stay an optional prior (user decision 5): with HorizonTargets rows, sets are grown from the whole pool toward the targets. D207: a unit without any template covers the catalogue muscles of its unit scope in `planWeek`, so pool days receive week targets and grow from the pool (`source:'weekplan'`); every day also carries per-group `limits`, so no group (with or without an open gap) passes its week maximum. Limitation: Pull/Push/Upper are not told apart in the scope yet, and `planWeek` does not yet size targets by the session's time budget (time-fit proposals handle overruns).
+## Catalogue week planning (replaces templates and split rotation)
+The planner picks concrete exercises from the catalogue for the whole Fri–Thu week. The user only enters training days, gym and time budget (`OutlookDays`, `Training=yes`). There is no unit-type selection, weekday split or exercise template; `PlanSessions` is only read for the post-review of sessions without a stored plan snapshot (retrofit). Each exercise appears in at most one session per week (`validatePlan` issue `exercise_repeated_in_week`), and history is used to vary exercises between weeks. Design and gates: `2026-12-katalog-wochenplan-big-bang.md`.
 
 ## Facts found (do not re-derive)
 - `PlanSessions` has no alternatives column and no technique/Evidence_Note column. No schema change in P3 (user did not approve one): use `Notes`.
@@ -16,50 +16,29 @@ Status: contract for two parallel workstreams. Decisions from the user (10.11.20
 ## planDay contract (`webapp/server/plan_core.js` -> `dist/PlanCore.gs`, pure, Node-testable)
 ```
 planDay(input, params) -> { ok, plan, proposals, estMin, weekAfter, validation, warnings, err? }
-input = { date, sessionType?, gymId, timeBudgetMin, templates: PlanSessionsRow[], exercises, exerciseMuscle, gymEquipment, gyms, prefs,
-          weekRows (logged sets of the current Fri-Thu week), weekPlan (D179: the week's outlook plan [{date,type,gymId,minutes}], null = unknown),
+input = { date, gymId, timeBudgetMin, exercises, exerciseMuscle, gymEquipment, gyms, prefs, substitutions?,
+          weekRows (logged sets of the current Fri-Thu week), weekPlan (the week's outlook plan [{date,gymId,minutes}]), frozenWeek?,
           accepted: string[] /* proposal ids the user approved */ }
 proposals[i] = { id, kind: 'time_cut'|'swap'|'superset', exerciseId, label (German), minSaved, weekImpact: {group: delta}, reason }
 plan = runner Plan typedef (client/runner.js lines 11-19), load-free
 ```
-- Base plan = template filtered for availability; unavailable exercise -> `swap` proposal (derived alternative) or, if none, it stays flagged `unavailable` (never silently dropped).
+- Base plan = the day's entry in the week plan (`source:'weekplan'`); an unplanned day is planned alone around the other days' exercises. `unitType`/`sessionType` are derived from the trained muscles.
 - Time fit: if `estimateMinutes` > budget, produce proposals in CLAUDE.md order: (1) iso into superset, (2) cut sets of the group with the largest week buffer (`volumeWeek` + corridor). Apply only proposals whose id is in `accepted`. Never cut silently.
-- Shifted day: when `sessionType` is absent, take the next not-yet-logged session of the rotation Pull, Push, Legs A, Upper, Full Body from `weekRows`.
 - Result must pass `validatePlan`; its issues/warnings are returned.
-- Acceptance is property-based, not equality with the hand-made plan: every exercise available at the gym, validatePlan ok, preferences respected, unequal supersets follow the round rule. Case: Sheraton Lower A (10.11.) and Elz Pull (13.11.).
+- Acceptance is property-based, not equality with a hand-made plan: see `webapp/acceptance/`.
 
-## Target-driven build (D103/D104 mechanics; D206: no HorizonTargets tab)
-The `HorizonTargets` tab (TAB-34) was removed by D206 (never filled in the live sheet; retired id). The build mechanics of D103/D104 stay and now take their targets from the week plan (D179): when the day has targets, `planDay` builds the items from them instead of replaying the template (`source:'weekplan'`); otherwise it uses the latest template (`source:'template'`, warning `no_horizon`).
-- Pool: earlier templates of the session type (this gym first, newest first) + catalogue anchors (`Is_Anchor`), filtered by availability and mapping.
-- Targets are fractional sets (direct 1.0, indirect 0.5), clamped to min(session cap 11, week corridor max minus logged week sets); calves to the weekly cap.
-- Grow/shrink one set at a time, largest gap first; max 5 sets per exercise, top-set floor 2.
-- Variety: one non-anchor accessory per session may be swapped for a pool exercise with the same direct muscles; deterministic djb2 hash of `weekStart|sessionKey|gymId`.
-- Warnings: `horizon_clamped`, `horizon_unfillable`, `no_horizon` (codes kept for the client).
-- Swap proposals, `dissolveInvalid`, calf/leg-press pairing, time fit and `validatePlan` are unchanged and run after the build.
-
-## Automatic split (D208)
-`Api_plan.gs` builds the week's training days (Cycle.split_json weekdays overlaid with OutlookDays) and, when Config `plan.split_by_days` exists, `PlanCore.assignSplit` gives them the sequence for their count (outlook override / logged session = fixed, keeps its type). Units: Pull, Push, Legs A (alias Legs), Upper, Full Body, FB Push, FB Pull, Lower, Gaps; a trailing A/B/C is a variant of the unit (different pool order and variety key). Config `plan.unit_groups` names each unit's muscle groups for template-free planning. Mapping and research: `docs/webapp/research/2026-12-split-auswahl.md`; decision D208.
-
-## Week planning at week start (D179, supersedes D175/D176)
-
-The week is planned AS A WHOLE from the outlook, not re-derived before every session: `PlanCore.planWeek(input, params)` (pure, deterministic) takes `input.weekPlan` = the week's outlook plan (`[{date,type,gymId,minutes}]`, Cycle.split_json days overlaid with OutlookDays, built in `Api_plan.gs`) and `input.date` as the reference day (days before it are already logged). The week's open muscle gaps (`corridor.target.min` capped at the group's week cap, minus logged week volume) are distributed over the planned sessions whose unit template COVERS the group (direct muscles of the unit's template pool) - a session never receives a target for a group its unit does not cover, so units are never mixed inside one session (no Lower+Upper in one session, no extra sets stuffed into a single exercise to cover a group).
-
-- Coverage (D207): the unit's template pool, or, without any template of the unit, its catalogue scope (`unitScopeFits`).
-- Limits (D207): every day carries `limits[g]` for every covered group = own target + minutes-weighted share of the week room left after all targets, clamped by `session.group_cap`; `planDay` trims every group above its limit (also without an open gap).
-- Gap = need, capped by the week-cap room (D206: no per-day base from HorizonTargets any more); split proportionally to the day's minutes (equal without minutes) (fractional sets) over the covering days, clamped per day by `session.group_cap`; leftovers go to later covering days, the rest is reported.
-- Warnings: `week_gap_open` (no remaining planned session covers the group, or caps leave a residual) - gaps are reported, never stuffed into an unrelated session.
-- `planDay` reads its day out of the week plan (`source:'weekplan'`; targets through `fromTargets`, because the week plan already balanced the whole week). No session type given -> the outlook decides today's unit (fallback: the blind rotation order). Without an outlook: the plain template (`source:'template'`, warning `no_horizon`) - no per-session gap fill.
-- The D175/D176 machinery (last-session gap closing, `weekGapFill`/`gapfill`, warnings `week_gap_close`/`week_gap_fill`, `session:<key>` proposals) is removed.
-- Availability/swap proposals, superset rules, rest rules, time-fit proposals and `validatePlan` run unchanged after the build.
+## Week planning (`PlanCore.planWeek`, pure, deterministic)
+Takes `input.weekPlan` and `input.date` (earlier days are already logged) and returns `{ok, weekStart, days:[{date,gymId,minutes,estMin,exercises:[{exerciseId,sets,kind,supersetGroup,repMin,repMax,targetRir,restSec,structure}],targets}], warnings, weekAfter}`. It distributes the open weekly muscle volume over the days within week caps, session caps, rest rules, preferences, gym equipment and time budget. Unreachable targets are reported as warnings, never forced.
 
 ## Frozen week plan (D209)
-The week plan is computed once per week and stored in the `WeekPlan` tab (TAB-41, one row per `Week_Start`, `Plan_Json` = `{weekPlan:[{date,type,gymId,minutes}], planWeek:{...}}`). `ApiPlan_buildInput_` (phase 1, `ApiPlan_freezeLoad_`) builds the key with `PlanCore.weekInputHash` (OutlookDays rows of the week: Date, Training, Gym_ID, Time_Budget_Min, Session_Type_Override; plus Config `plan.split_by_days` and `plan.unit_groups`) and asks `PlanCore.freezeDecision`:
+The week plan is computed once per week and stored in the `WeekPlan` tab (TAB-41, one row per `Week_Start`, `Plan_Json` = `{version:2, weekPlan:[{date,gymId,minutes}], planWeek:{...}}`). `ApiPlan_buildInput_` (phase 1, `ApiPlan_freezeLoad_`) builds the key with `PlanCore.weekInputHash` from the week's OutlookDays rows and a stable fingerprint of all planner inputs: RuleParams, lower-muscle Config, Preferences, Exercises/ExerciseMuscle, aliases, GymEquipment/Gyms, muscle groups and relevant Sets history. A changed input therefore invalidates the frozen week.
 - **Reuse** when the row of the week exists, the key is equal and `Plan_Json` is usable: the stored split replaces the live one and `input.frozenWeek` carries the stored `planWeek`; `planDay` reads its day out of it and does not call `planWeek`. `api_weekPlan` (popup) uses it too.
 - **Recompute + upsert** (Rev+1) on a new week (`new_week`), a changed outlook part (`outlook_changed`), a changed config part (`config_changed`) or an unusable row (`invalid_stored`). Phase 2 (`ApiPlan_freezeApply_`) runs `planWeek` and writes the row under the script lock.
 - **Deviation re-plan (D219):** on reuse, a new deviation (load per muscle group >= `week.replan.load_sets`, readiness flag/C3 today, other gym, session time >= `week.replan.time_min`) re-plans only the days from today on; past days stay frozen; Reason `deviation_*`; key = 3rd segment of `Outlook_Hash`. RuleParams must exist in the sheet (no default).
-- Not triggers (besides D219 deviations): logged sessions, readiness, learning, catalogue/template/preference changes. Live safety limits in `planDay` (week cap, corridor max, rest rules) still apply on top of the frozen targets.
+- The `WeekPlan` write re-reads the key row under the script lock and upserts it, so simultaneous first requests cannot create duplicate rows for the same week. Live safety limits in `planDay` (week cap, corridor max, rest rules) still apply on top of the frozen targets.
+- Accepting a daily-plan proposal rechecks that its date is a scheduled training day, every exercise is available at the selected gym, and the estimated duration fits both the day budget and the configured weekday/weekend cap.
 - Fail-soft: no `WeekPlan` tab -> warning `week_freeze_off`; lock busy / write error / over 49000 chars -> warning `week_freeze_unsaved`; in both cases the week is planned live as before D209.
-- Outlook override (D208): override fields are in the key, so an edit recomputes; an explicit client parameter for one session still wins.
+- Outlook edit: the edit changes the key, so the week is re-planned from the requested date; earlier days are kept.
 - LLM review: `PlanReviewCore` (PROMPT_VERSION 4) adds `ctx.frozen_week` (`{weekStart, rev, reason, days:[{date, sessionType, targets}]}`) and tells the reviewer to judge the day against the frozen week targets without proposing a whole-week redistribution.
 
 ## Server adapter (`server/Api_plan.gs`, untestable I/O)

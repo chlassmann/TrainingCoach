@@ -18,6 +18,20 @@ function ApiProp_idFactory_(proposalId) {
   return function (prefix) { n++; return prefix + '_' + base + '_' + n; };
 }
 
+/** Reads date cells in the spreadsheet timezone before converting other cells to text. */
+function ApiProp_readDated_(ss, sh, maxRows, dateColumn) {
+  var table = Api_readTail_(sh, maxRows), fmt = function (d) { return Utilities.formatDate(d, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'); };
+  return { header: table.header, rows: table.rows.map(function (cells) {
+    var row = {};
+    table.header.forEach(function (name, i) {
+      var value = cells[i];
+      if (name === dateColumn) { try { row[name] = Rules.isoDateCell(value, fmt); return; } catch (e) { /* leave malformed cells untouched */ } }
+      row[name] = ApiJobs_cell_(value);
+    });
+    return row;
+  }), firstRow: sh.getLastRow() - table.rows.length + 1 };
+}
+
 /** Row object -> value of the tab's (composite) key. */
 function ApiProp_rowKey_(tab, r) {
   if (tab === 'Exercises') return String(r.Exercise_ID); // D149
@@ -25,7 +39,7 @@ function ApiProp_rowKey_(tab, r) {
   if (tab === 'ExerciseMuscle') return String(r.Exercise_ID) + '|' + String(r.Muscle); // D171: the schema key — without it every row shares the fallback key and an upsert overwrote the previous muscle
   if (tab === 'RuleParams') return String(r.Param_ID) + '|' + String(r.Scope || 'global'); // D184: the schema key of TAB-28
   if (tab === 'LearningExperiments') return String(r.Experiment_ID) + '|' + String(r.Rev);
-  if (tab === 'PlanSessions') return String(r.Plan_Item_ID); /* P1-7 review fix: without this every daily-plan row shared the fallback key and the pending-merge collapsed a multi-exercise plan into ONE row */
+  if (tab === 'WeekPlan') { try { return Rules.isoDateCell(r.Week_Start, function (d) { return Utilities.formatDate(d, Api_ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd'); }); } catch (e) { return String(r.Week_Start); } }
   return String(r.Rule_ID !== undefined ? r.Rule_ID : r.Change_ID);
 }
 
@@ -36,7 +50,7 @@ function ApiProp_upsertMany_(ss, writes, windowRows) {
   var result = { existing: 0, updated: 0, appended: 0 };
   Object.keys(byTab).forEach(function (tab) {
     var sh = Api_sheet_(ss, tab);
-    var t = ApiJobs_readTable_(sh, API_PROP_TAB_CAPS[tab] || windowRows);
+    var t = tab === 'WeekPlan' ? ApiProp_readDated_(ss, sh, 60, 'Week_Start') : ApiJobs_readTable_(sh, API_PROP_TAB_CAPS[tab] || windowRows);
     var pending = Object.create(null), updates = Object.create(null);
     byTab[tab].forEach(function (row) {
       var key = ApiProp_rowKey_(tab, row);
@@ -71,18 +85,51 @@ function ApiProp_upsertMany_(ss, writes, windowRows) {
 }
 
 /** Context rows ProposalCore.decide needs (reads only). */
-function ApiProp_context_(ss, proposalId) {
+function ApiProp_context_(ss, proposalId, includePlanResources) {
   var opt = function (name, n) { var sh = ss.getSheetByName(name); return sh ? ApiJobs_readTable_(sh, n).rows : []; };
   var shRp = ss.getSheetByName('RuleParams');
+  var ruleTable = shRp ? Api_readTail_(shRp, API_PROP_TAB_CAPS.RuleParams) : { header: [], rows: [] };
+  var ruleParams = ruleTable.header.length ? Rules.tableObjects(ruleTable) : [];
   return {
     preferences: opt('Preferences', API_PROP_WINDOW_ROWS),
     // "Full" tab reads are capped (P2-4): small, coach-maintained tabs stay effectively complete; the cap only stops unbounded growth
     // full-tab semantics for candidates (D149), capped
     exercises: (function () { var sh = ss.getSheetByName('Exercises'); return sh ? ApiJobs_readTable_(sh, API_PROP_TAB_CAPS.Exercises).rows : []; })(),
     aliases: opt('ExerciseAlias', API_PROP_WINDOW_ROWS),
-    ruleParams: shRp ? ApiJobs_readTable_(shRp, API_PROP_TAB_CAPS.RuleParams).rows : [], // D184: applyRuleParam finds the active row of any param
+    exerciseMuscle: opt('ExerciseMuscle', API_PROP_TAB_CAPS.ExerciseMuscle),
+    ruleParams: ruleParams, // D184: applyRuleParam finds the active row of any param
+    planParams: includePlanResources ? Api_params_(ruleTable) : {},
+    gyms: includePlanResources ? opt('Gyms', 50) : [],
+    gymEquipment: includePlanResources ? opt('GymEquipment', 500) : [],
     newId: ApiProp_idFactory_(proposalId)
   };
+}
+
+/** Validates the concrete accepted day against the same catalogue availability and duration rules as the planner. */
+function ApiProp_validateDailyPlan_(day, ctx) {
+  if (!ctx.dailyPlanSchedule || String(ctx.dailyPlanSchedule.date) !== String(day.date)) {
+    return { err: { code: 'VALIDATION', msg: 'Tagesplan: für dieses Datum ist kein Trainingstag mit Gym/Zeitbudget geplant.' } };
+  }
+  var gymId = String(day.gymId || '');
+  var gym = null;
+  (ctx.gyms || []).some(function (r) { if (String(r.Gym_ID) === gymId) { gym = r; return true; } return false; });
+  if (gymId && !gym) return { err: { code: 'VALIDATION', msg: 'Tagesplan: Gym ' + gymId + ' existiert nicht im Gym-Katalog.' } };
+  var catalogue = PlanCore.catalogue({ exercises: ctx.exercises || [], exerciseMuscle: ctx.exerciseMuscle || [] }, ctx.preferences || []);
+  for (var i = 0; i < day.exercises.length; i++) {
+    var ex = catalogue[String(day.exercises[i].exerciseId)];
+    if (!ex || !ex.mapped) return { err: { code: 'VALIDATION', msg: 'Tagesplan: Übung ' + String(day.exercises[i].exerciseId) + ' ist nicht mehr im freigegebenen Katalog.' } };
+    var available = PlanCore.availability(ex, gym, ctx.gymEquipment || []);
+    if (!available.ok) return { err: { code: 'VALIDATION', msg: 'Tagesplan: ' + ex.name + ' ist ' + available.why + '.' } };
+  }
+  var weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(day.date + 'T00:00:00Z').getUTCDay()];
+  var params = ctx.planParams || {};
+  var estimate = Rules.estimateMinutes({ plan: { exercises: day.exercises }, weekday: weekday }, params);
+  var budget = Number(day.minutes);
+  if (!isFinite(budget) || budget <= 0) budget = estimate.cap;
+  var limit = Math.min(budget, estimate.cap);
+  if (!isFinite(estimate.minutes) || !isFinite(limit) || limit <= 0) return { err: { code: 'CONFIG_MISSING', msg: 'Tagesplan: Zeitbudget oder Zeitparameter fehlen.' } };
+  if (estimate.minutes > limit) return { err: { code: 'VALIDATION', msg: 'Tagesplan: geschätzte ' + Math.round(estimate.minutes) + ' Min überschreiten das Zeitbudget von ' + Math.round(limit) + ' Min.' } };
+  return null;
 }
 
 /**
@@ -107,8 +154,61 @@ function ApiProp_decideLocked_(ss, proposalId, decision, baseRev) {
   var followUp = null;
   var out = (function () {
     var row = ApiJobs_getProposal_(ss, proposalId);
-    var ctx = row ? ApiProp_context_(ss, proposalId) : { newId: ApiProp_idFactory_(proposalId) };
+    var ctx = row ? ApiProp_context_(ss, proposalId, String(row.Kind) === 'daily_plan' && decision === 'accept') : { newId: ApiProp_idFactory_(proposalId) };
     ctx.changeLog = ApiJobs_readTable_(Api_sheet_(ss, 'ChangeLog'), API_PROP_CHANGELOG_ROWS).rows; // crash-replay source: decide() rebuilds the writes from these rows when they already exist
+    if (row && String(row.Kind) === 'daily_plan' && decision === 'accept') {
+      var date = '';
+      try {
+        var pp = JSON.parse(String(row.Payload_Json || '{}')); pp = pp.plan || pp;
+        date = String(pp.sessions && pp.sessions[0] && pp.sessions[0].date || '');
+        if (!date) ctx.changeLog.some(function (c) {
+          if (String(c.Proposal_ID) !== String(proposalId) || c.Entity !== 'plan') return false;
+          var after = JSON.parse(String(c.After_Json || '{}')); date = String(after.date || after.Week_Start || ''); return !!date;
+        });
+      } catch (e) { date = ''; }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        var start = Rules.weekOf(date), tz = ss.getSpreadsheetTimeZone();
+        var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
+        var ws = ss.getSheetByName('WeekPlan');
+        var weekRows = ws ? ApiProp_readDated_(ss, ws, 60, 'Week_Start').rows : [];
+        ctx.weekPlanRow = null;
+        weekRows.forEach(function (r) { try { if (Rules.isoDateCell(r.Week_Start, fmt) === start) ctx.weekPlanRow = Object.assign({}, r, { Week_Start: start }); } catch (e) { /* ignore invalid rows */ } });
+        ctx.dailyPlanSchedule = null;
+        if (ctx.weekPlanRow) {
+          try {
+            var storedPlan = JSON.parse(String(ctx.weekPlanRow.Plan_Json || '{}'));
+            var scheduleRows = (storedPlan.weekPlan || []).concat(storedPlan.planWeek && storedPlan.planWeek.days || []);
+            scheduleRows.some(function (d) {
+              if (String(d.date) !== date) return false;
+              ctx.dailyPlanSchedule = { date: date, gymId: String(d.gymId || ''), minutes: Number(d.minutes) || 0 };
+              return true;
+            });
+          } catch (e) { ctx.dailyPlanSchedule = null; }
+        }
+        if (!ctx.dailyPlanSchedule) {
+          var outlook = ss.getSheetByName('OutlookDays');
+          var outlookRows = outlook ? ApiProp_readDated_(ss, outlook, typeof API_OUTLOOK_READ_ROWS === 'number' ? API_OUTLOOK_READ_ROWS : 500, 'Date').rows : [];
+          outlookRows.some(function (r) {
+            if (String(r.Date) !== date || String(r.Training || '').toLowerCase() !== 'yes') return false;
+            ctx.dailyPlanSchedule = { date: date, gymId: String(r.Gym_ID || ''), minutes: Number(r.Time_Budget_Min) || 0 };
+            return true;
+          });
+        }
+        ctx.validateDailyPlan = function (day) { return ApiProp_validateDailyPlan_(day, ctx); };
+        var setsSheet = ss.getSheetByName('Sets');
+        var sets = setsSheet ? ApiProp_readDated_(ss, setsSheet, API_SETS_WINDOW_ROWS, 'Date').rows : [];
+        var superseded = {}; sets.forEach(function (r) { if (r.Supersedes_ID) superseded[String(r.Supersedes_ID)] = true; });
+        var aliases = {}; (ctx.aliases || []).forEach(function (r) { aliases[String(r.Alias_Norm || '').trim().toLowerCase()] = String(r.Exercise_ID || ''); });
+        ctx.weekExerciseDates = {};
+        sets.forEach(function (r) {
+          if (superseded[String(r.Set_ID)] || String(r.Role).toLowerCase() === 'warmup' || ['skipped', 'deleted'].indexOf(String(r.Status).toLowerCase()) >= 0) return;
+          var d; try { d = Rules.isoDateCell(r.Date, fmt); } catch (e) { return; }
+          if (Rules.weekOf(d) !== start) return;
+          var id = String(r.Exercise_ID || '') || aliases[String(r.Exercise_Typed || '').trim().replace(/\s+/g, ' ').toLowerCase()];
+          if (id) (ctx.weekExerciseDates[id] = ctx.weekExerciseDates[id] || []).push(d);
+        });
+      }
+    }
     var learningProposal = false;
     if (row && String(row.Kind) === 'review_finding') {
       try { var payload = JSON.parse(String(row.Payload_Json || '{}')); learningProposal = String(payload.suggested_change && (payload.suggested_change.kind || payload.suggested_change.type) || '') === 'learning_experiment'; } catch (e) { learningProposal = false; }

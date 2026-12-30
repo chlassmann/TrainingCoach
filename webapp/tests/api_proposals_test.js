@@ -12,8 +12,10 @@ const vm = require('vm');
 const ApiCore = require('../server/api_core.js');
 const ProposalCore = require('../server/proposal_core.js');
 const ScreensCore = require('../server/screens_core.js');
+const PlanCore = require('../server/plan_core.js');
 const { volumeWeek, weekOf } = require('../rules/volumeWeek.js');
-const { buildVolumeInput } = require('../rules/volumeAdapter.js');
+const { buildVolumeInput, isoDateCell } = require('../rules/volumeAdapter.js');
+const { estimateMinutes } = require('../rules/estimateMinutes.js');
 
 let failed = 0;
 /** @param {string} name @param {() => void} fn */
@@ -46,7 +48,7 @@ function fakeSheet(header) {
 /** @param {any[]=} proposals @param {any[]=} prefs @returns {any} */
 function harness(proposals, prefs) {
   /** @type {Record<string, any>} */ const sheets = {};
-  ['Proposals', 'Preferences', 'ChangeLog', 'MuscleGroups', 'RuleParams', 'Sets', 'ExerciseAlias', 'ExerciseMuscle'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
+  ['Proposals', 'Preferences', 'ChangeLog', 'MuscleGroups', 'RuleParams', 'Sets', 'ExerciseAlias', 'ExerciseMuscle', 'Exercises', 'WeekPlan', 'Gyms', 'GymEquipment', 'OutlookDays'].forEach((t) => { sheets[t] = fakeSheet(headerOf(t)); });
   /** @param {string} tab @param {any[]} rows */
   const seed = (tab, rows) => rows.forEach((r) => sheets[tab].data.push(headerOf(tab).map((h) => (r[h] === undefined ? '' : r[h]))));
   seed('Proposals', proposals || []); seed('Preferences', prefs || []);
@@ -54,14 +56,14 @@ function harness(proposals, prefs) {
   const ss = { getSheetByName: (/** @type {string} */ n) => sheets[n] || null, getSpreadsheetTimeZone: () => 'UTC' };
   const state = { bumps: 0, locks: 0, busy: false };
   const sandbox = {
-    console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, ApiCore, ProposalCore, SCHEMA_V: 1, BUILD_ID: 'b',
-    Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }) },
+    console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, ApiCore, ProposalCore, PlanCore, SCHEMA_V: 1, BUILD_ID: 'b',
+    Session: { getScriptTimeZone: () => 'UTC', getActiveUser: () => ({ getEmail: () => 'me@x' }) },
     Utilities: { formatDate: (/** @type {any} */ d, /** @type {string} */ _tz, /** @type {string} */ _f) => new Date(d.getTime ? d.getTime() : d).toISOString().slice(0, 10) },
     ScreensCore, JobsCore: require("../server/jobs_core.js"), LearningCore: require("../server/learning_core.js"), volumeWeek, weekOf, buildVolumeInput,
     PropertiesService: { getScriptProperties: () => ({ getProperty: (/** @type {string} */ k) => (k === 'OWNER_EMAIL' ? 'me@x' : null) }) },
     CacheService: { getScriptCache: () => ({ get: () => null, put: () => { state.bumps++; } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => { if (state.busy) return false; state.locks++; return true; }, releaseLock() {} }) },
-    Rules: { tableObjects: (/** @type {any} */ t) => t.rows.map((/** @type {any[]} */ r) => Object.fromEntries(t.header.map((/** @type {string} */ h, /** @type {number} */ i) => [h, r[i]]))), buildVolumeInput, weekOf, volumeWeek, RULES_HASH: 'test' }
+    Rules: { tableObjects: (/** @type {any} */ t) => t.rows.map((/** @type {any[]} */ r) => Object.fromEntries(t.header.map((/** @type {string} */ h, /** @type {number} */ i) => [h, r[i]]))), buildVolumeInput, weekOf, volumeWeek, isoDateCell, estimateMinutes, RULES_HASH: 'test' }
   };
   const c = vm.createContext(sandbox);
   for (const f of ['Api.gs', 'Api_jobs.gs', 'Api_screens.gs', 'Api_proposals.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server', f), 'utf8'), c, { filename: f });
@@ -136,6 +138,80 @@ test('crash between apply and status (Proposals still pending): the repeat upser
   h.sheets.Proposals.data[1][headerOf('Proposals').indexOf('Status')] = 'pending'; h.sheets.Proposals.data[1][headerOf('Proposals').indexOf('Rev')] = '1'; // simulate the lost last write
   assert.strictEqual(h.call('PR_X1', 'accept', 1).ok, true);
   assert.deepStrictEqual([h.rows('Preferences').length, h.rows('ChangeLog').length], [1, 1]);
+});
+
+test('daily proposal persists and crash replays one WeekPlan row under lock', () => {
+  const payload = { sessions: [{ date: '2026-11-27', gym: 'G', rows: [{ exercise_id: 'EX_1', sets: 2, reps: '8' }] }] };
+  const h = harness([prop('PR_DAY', payload, { Kind: 'daily_plan' })]);
+  const seed = (/** @type {string} */ tab, /** @type {any} */ row) => h.sheets[tab].data.push(headerOf(tab).map((name) => row[name] === undefined ? '' : row[name]));
+  seed('Exercises', { Exercise_ID: 'EX_1', Name_Canonical: 'EX_1', Name_DE: 'Test', Mapping_Status: 'mapped', Equipment_Type: 'machine' });
+  seed('Gyms', { Gym_ID: 'G', Name: 'Gym', Equipment_Class: 'full', Has_Rack: 'TRUE', Active: 'TRUE', Rev: 1 });
+  seed('OutlookDays', { Date: '2026-11-27', Training: 'yes', Gym_ID: 'G', Time_Budget_Min: 45 });
+  [
+    ['time.cap.weekday', 45], ['time.cap.weekend', 60], ['est.multi.min', 10],
+    ['est.iso.min', 10], ['est.superset_round.min', 1], ['est.overhead.min', 5]
+  ].forEach(([Param_ID, Value]) => seed('RuleParams', { Param_ID, Scope: 'global', Value, Status: 'active' }));
+  assert.strictEqual(h.call('PR_DAY', 'accept', 1).ok, true);
+  assert.strictEqual(h.rows('WeekPlan').length, 1);
+  const first = h.rows('WeekPlan')[0];
+  const savedPlan = JSON.parse(first.Plan_Json);
+  assert.strictEqual(savedPlan.planWeek.days[0].exercises[0].exerciseId, 'EX_1');
+  assert.deepStrictEqual(savedPlan.weekPlan[0], { date: '2026-11-27', gymId: 'G', minutes: 45 }, 'accepted day stays aligned with its validated schedule');
+  h.sheets.Proposals.data[1][headerOf('Proposals').indexOf('Status')] = 'pending';
+  h.sheets.Proposals.data[1][headerOf('Proposals').indexOf('Rev')] = '1';
+  assert.strictEqual(h.call('PR_DAY', 'accept', 1).ok, true);
+  assert.strictEqual(h.rows('WeekPlan').length, 1);
+  assert.strictEqual(h.rows('WeekPlan')[0].Rev, first.Rev);
+  assert.strictEqual(h.rows('ChangeLog').length, 1);
+});
+
+test('daily proposal acceptance rejects an exercise unavailable at the scheduled gym', () => {
+  const payload = { sessions: [{ date: '2026-11-27', gym: 'G', rows: [{ exercise_id: 'EX_1', sets: 2 }] }] };
+  const h = harness([prop('PR_DAY', payload, { Kind: 'daily_plan' })]);
+  const seed = (/** @type {string} */ tab, /** @type {any} */ row) => h.sheets[tab].data.push(headerOf(tab).map((name) => row[name] === undefined ? '' : row[name]));
+  seed('Exercises', { Exercise_ID: 'EX_1', Name_Canonical: 'EX_1', Name_DE: 'Test', Mapping_Status: 'mapped', Equipment_Type: 'machine' });
+  seed('Gyms', { Gym_ID: 'G', Name: 'Gym', Equipment_Class: 'full', Active: 'TRUE', Rev: 1 });
+  seed('GymEquipment', { Gym_Item_ID: 'GE1', Gym_ID: 'G', Generic_Name: 'EX_1', Present: 'no', Rev: 1 });
+  seed('OutlookDays', { Date: '2026-11-27', Training: 'yes', Gym_ID: 'G', Time_Budget_Min: 45 });
+  [['time.cap.weekday', 45], ['time.cap.weekend', 60], ['est.multi.min', 10],
+    ['est.iso.min', 10], ['est.superset_round.min', 1], ['est.overhead.min', 5]]
+    .forEach(([Param_ID, Value]) => seed('RuleParams', { Param_ID, Scope: 'global', Value, Status: 'active' }));
+  const result = h.call('PR_DAY', 'accept', 1);
+  assert.strictEqual(result.ok, false);
+  assert.strictEqual(result.err.code, 'VALIDATION');
+  assert.match(result.err.msg, /nicht vorhanden/);
+  assert.strictEqual(h.rows('WeekPlan').length, 0);
+});
+
+test('daily proposal acceptance rejects sessions over the scheduled time budget', () => {
+  const payload = { sessions: [{ date: '2026-11-27', gym: 'G', rows: [{ exercise_id: 'EX_1', sets: 8 }] }] };
+  const h = harness([prop('PR_DAY', payload, { Kind: 'daily_plan' })]);
+  const seed = (/** @type {string} */ tab, /** @type {any} */ row) => h.sheets[tab].data.push(headerOf(tab).map((name) => row[name] === undefined ? '' : row[name]));
+  seed('Exercises', { Exercise_ID: 'EX_1', Name_Canonical: 'EX_1', Name_DE: 'Test', Mapping_Status: 'mapped', Equipment_Type: 'machine' });
+  seed('Gyms', { Gym_ID: 'G', Name: 'Gym', Equipment_Class: 'full', Active: 'TRUE', Rev: 1 });
+  seed('OutlookDays', { Date: '2026-11-27', Training: 'yes', Gym_ID: 'G', Time_Budget_Min: 20 });
+  [['time.cap.weekday', 60], ['time.cap.weekend', 75], ['est.multi.min', 10],
+    ['est.iso.min', 10], ['est.superset_round.min', 1], ['est.overhead.min', 5]]
+    .forEach(([Param_ID, Value]) => seed('RuleParams', { Param_ID, Scope: 'global', Value, Status: 'active' }));
+  const result = h.call('PR_DAY', 'accept', 1);
+  assert.strictEqual(result.ok, false);
+  assert.strictEqual(result.err.code, 'VALIDATION');
+  assert.match(result.err.msg, /überschreiten das Zeitbudget/);
+  assert.strictEqual(h.rows('WeekPlan').length, 0);
+});
+
+test('daily proposal rejects an exercise already logged via a typed alias', () => {
+  const payload = { sessions: [{ date: '2026-11-28', gym: 'G', rows: [{ exercise_id: 'EX_1', sets: 2 }] }] };
+  const h = harness([prop('PR_DAY', payload, { Kind: 'daily_plan' })]);
+  /** @param {string} tab @param {any} row */
+  const seed = (tab, row) => h.sheets[tab].data.push(headerOf(tab).map((name) => row[name] || ''));
+  seed('Exercises', { Exercise_ID: 'EX_1', Mapping_Status: 'mapped' });
+  seed('ExerciseAlias', { Alias_Norm: 'bench', Exercise_ID: 'EX_1' });
+  seed('Sets', { Set_ID: 'S1', Date: '2026-11-27', Exercise_Typed: 'Bench', Status: 'done' });
+  const result = h.call('PR_DAY', 'accept', 1);
+  assert.strictEqual(result.ok, false);
+  assert.strictEqual(result.err.code, 'CONFLICT');
+  assert.strictEqual(h.rows('WeekPlan').length, 0);
 });
 
 test('stale Rev: STALE_REV envelope, nothing written; unknown id NOT_FOUND; busy lock is retryable', () => {

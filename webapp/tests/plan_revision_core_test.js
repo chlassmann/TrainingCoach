@@ -191,11 +191,11 @@ test('autoAcceptIds: the complete time-fit chain and only the first swap per exe
   assert.deepStrictEqual(PlanRevisionCore.autoAcceptIds(r), ['swap:A:B', 'swap:D:E', 'cut:A:1', 'superset:A+B', 'drop:B']);
 });
 
-test('inputFromDraft: AG-02 rows become a fresh template while catalogue metadata and runner structure survive', () => {
+test('inputFromDraft: AG-02 rows replace one frozen day while runner structure survives', () => {
   const current = result();
   const base = {
     date: '2026-12-19', sessionType: 'Push', gymId: 'GYM_a', timeBudgetMin: 60, accepted: ['old'], horizon: [{ Target_Sets: 4 }], weekPlan: [{ date: '2026-12-19' }], rules: { marker: true },
-    templates: [{ Plan_Item_ID: 'base', Horizon_ID: 'H', Date: '2026-12-01', Session_Type: 'Push', Pos: 1, Exercise_ID: 'EX_bench', Sets: 4, Rep_Min: 6, Rep_Max: 8, Target_RIR: '1-2', Rest_s: 150, Structure: 'topset_backoff', Notes: 'alt', Cue: 'Kontrolliert' }]
+    frozenWeek: { days: [{ date: '2026-12-19', exercises: [{ exerciseId: 'EX_bench', sets: 4, kind: 'multi', structure: 'topset_backoff' }] }, { date: '2026-12-20', exercises: [{ exerciseId: 'EX_other', sets: 2, kind: 'iso' }] }] }
   };
   const draft = { scope: 'daily', schemaV: 1, sessions: [{ date: '2026-12-19', type: 'Push', gym: 'GYM_a', rows: [
     { exercise_id: 'EX_bench', sets: 3, reps: '5-7', target_rir: '2-3', rest_s: 180, note: 'neu' },
@@ -204,21 +204,42 @@ test('inputFromDraft: AG-02 rows become a fresh template while catalogue metadat
   ] }] };
   const out = PlanRevisionCore.inputFromDraft(draft, base, current);
   assert.strictEqual(out.ok, true, out.msg);
-  assert.strictEqual(out.input.templates[0].Date, '9999-12-31');
-  assert.strictEqual(out.input.templates[0].Structure, 'topset_backoff');
-  assert.strictEqual(out.input.templates[0].Cue, 'Kontrolliert');
-  assert.strictEqual(out.input.templates[0].Sets, 3);
-  assert.strictEqual(out.input.templates[0].Rep_Min, 5);
-  assert.strictEqual(out.input.templates[0].Rep_Max, 7);
-  assert.strictEqual(out.input.templates[0].Target_RIR, '2-3');
-  assert.strictEqual(out.input.templates[0].Rest_s, 180);
-  assert.strictEqual(out.input.templates[0].Notes, 'neu');
-  assert.strictEqual(out.input.templates[1].Superset_Group, out.input.templates[2].Superset_Group);
-  assert.deepStrictEqual(out.input.accepted, []);
-  assert.deepStrictEqual(out.input.horizon, []);
-  assert.strictEqual(out.input.weekPlan, null);
+  const days = out.input.frozenWeek.days;
+  const exercises = days.find((/** @type {any} */ d) => d.date === '2026-12-19').exercises;
+  assert.strictEqual(exercises[0].structure, 'topset_backoff');
+  assert.strictEqual(exercises[0].kind, 'multi');
+  assert.strictEqual(exercises[0].sets, 3);
+  assert.strictEqual(exercises[0].repMin, 5);
+  assert.strictEqual(exercises[0].repMax, 7);
+  assert.strictEqual(exercises[0].targetRir, '2-3');
+  assert.strictEqual(exercises[0].restSec, 180);
+  assert.strictEqual(exercises[1].supersetGroup, exercises[2].supersetGroup);
+  assert.strictEqual(days.find((/** @type {any} */ d) => d.date === '2026-12-20').exercises[0].exerciseId, 'EX_other');
   assert.strictEqual(out.input.rules, base.rules);
-  assert.strictEqual(base.templates.length, 1, 'the source input is not mutated');
+  assert.strictEqual(base.frozenWeek.days[0].exercises[0].sets, 4);
+  assert.strictEqual(PlanRevisionCore.inputFromDraft(draft, Object.assign({}, base, { weekExerciseDates: { EX_bench: ['2026-12-18'] } }), current).ok, false);
+  assert.strictEqual(PlanRevisionCore.inputFromDraft(draft, Object.assign({}, base, { weekExerciseDates: { EX_bench: ['2026-12-17'] } }), current).ok, true);
+  const conflict = JSON.parse(JSON.stringify(draft)); conflict.sessions[0].rows[0].exercise_id = 'EX_other';
+  assert.strictEqual(PlanRevisionCore.inputFromDraft(conflict, base, current).ok, false);
+});
+
+test('B5: a draft typed Other against the derived type Upper is accepted and keeps the derived type; the date and gym checks stay', () => {
+  const current = result({ plan: Object.assign({}, result().plan, { sessionType: 'Upper' }) });
+  const draft = { sessions: [{ date: '2026-12-19', type: 'Other', gym: 'GYM_a', rows: [{ exercise_id: 'EX_bench', sets: 3 }] }] };
+  const out = PlanRevisionCore.inputFromDraft(draft, { templates: [] }, current);
+  assert.strictEqual(out.ok, true, out.msg);
+  assert.strictEqual(out.input.sessionType, 'Upper');
+  assert.strictEqual(out.input.date, '2026-12-19');
+});
+
+test('B5: dayContext takes date-bound gym and budget from an explicit override (revision) over the outlook day; without override the outlook decides', () => {
+  const day = { date: '2026-12-19', gymId: 'GYM_a', minutes: 75 };
+  assert.deepStrictEqual(PlanRevisionCore.dayContext(day, { gymId: 'GYM_b', timeBudgetMin: 50 }), { ok: true, gymId: 'GYM_b', minutes: 50, err: '' });
+  assert.deepStrictEqual(PlanRevisionCore.dayContext(day, {}), { ok: true, gymId: 'GYM_a', minutes: 75, err: '' });
+  assert.deepStrictEqual(PlanRevisionCore.dayContext(day, { timeBudgetMin: 50 }), { ok: true, gymId: 'GYM_a', minutes: 50, err: '' });
+  assert.deepStrictEqual(PlanRevisionCore.dayContext(null, { gymId: 'GYM_b', timeBudgetMin: 50 }), { ok: true, gymId: 'GYM_b', minutes: 50, err: '' }, 'no outlook row needed when the revision names gym and budget');
+  assert.strictEqual(PlanRevisionCore.dayContext(null, {}).ok, false);
+  assert.strictEqual(PlanRevisionCore.dayContext({ date: 'd', gymId: '', minutes: 60 }, {}).ok, false);
 });
 
 test('inputFromDraft: wrong day/type/gym and ambiguous supersets are rejected instead of silently changed', () => {
@@ -230,7 +251,7 @@ test('inputFromDraft: wrong day/type/gym and ambiguous supersets are rejected in
   assert.strictEqual(PlanRevisionCore.inputFromDraft(wrongDate, base, current).code, 'DATE_MISMATCH');
   const wrongType = JSON.parse(JSON.stringify(draft));
   wrongType.sessions[0].type = 'Pull';
-  assert.strictEqual(PlanRevisionCore.inputFromDraft(wrongType, base, current).code, 'TYPE_MISMATCH');
+  assert.strictEqual(PlanRevisionCore.inputFromDraft(wrongType, base, current).ok, true, 'B5: the session type is no fixed planning input, it is derived from the rows'); // was TYPE_MISMATCH
   const wrongGym = JSON.parse(JSON.stringify(draft));
   wrongGym.sessions[0].gym = 'GYM_b';
   assert.strictEqual(PlanRevisionCore.inputFromDraft(wrongGym, base, current).code, 'GYM_MISMATCH');

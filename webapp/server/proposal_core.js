@@ -30,7 +30,7 @@ var ProposalCore = (function () {
   /** Same truthy rule as the rest of the codebase (plan_core/agents_core/llm_core/Api_isTrue_): bool cells arrive as boolean, CSV seeds as 'TRUE'. @param {any} v */
   function isTrue_(v) { return v === true || /^(true|yes|ja|1)$/i.test(String(v == null ? '' : v).trim()); }
   /** @param {any} v @returns {boolean} */
-  function isIsoDate(v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v + 'T00:00:00Z')); }
+  function isIsoDate(v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v + 'T00:00:00Z')) && new Date(v + 'T00:00:00Z').toISOString().slice(0, 10) === v; }
   /** @param {string} iso @returns {boolean} */
   /** @param {any} v @returns {number} */
   function revOf(v) { var n = Number(v); return isFinite(n) ? n : 0; }
@@ -106,7 +106,7 @@ var ProposalCore = (function () {
   function learningTables(ctx) {
     return ctx.tables || { Exercises: ctx.exercises || [], ExerciseMuscle: ctx.exerciseMuscle || [], Preferences: ctx.preferences || [],
       RuleParams: ctx.ruleParams || [], Sessions: ctx.sessions || [], Sets: ctx.sets || [], Readiness: ctx.readiness || [], Proposals: ctx.proposals || [], EvidenceLog: ctx.evidenceLog || [],
-      LearningExperiments: ctx.learningExperiments || [], SafetyEvents: ctx.safetyEvents || [], PlanSessions: ctx.planSessions || [], Principles: ctx.principles || [], GymEquipment: ctx.gymEquipment || [] };
+      LearningExperiments: ctx.learningExperiments || [], SafetyEvents: ctx.safetyEvents || [], Principles: ctx.principles || [], GymEquipment: ctx.gymEquipment || [] };
   }
 
   /** @param {any} experiment @param {any} ctx @returns {{ok:boolean,reason?:string,change?:any}} */
@@ -125,7 +125,7 @@ var ProposalCore = (function () {
       if (change.validated !== true || !idPattern.test(String(change.plannedExerciseId || '')) || !idPattern.test(String(change.alternativeExerciseId || '')) || change.plannedExerciseId === change.alternativeExerciseId) return { ok: false, reason: 'substitution_shape' };
       var revisionsNow = ctx.learningRevisions || learningCore().revisions(learningTables(ctx));
       var compatible = learningCore().compatibility({ tables: learningTables(ctx), revisions: revisionsNow, availableExerciseIds: ctx.availableExerciseIds || [] }, String(change.plannedExerciseId), String(change.alternativeExerciseId), String(change.gymId || ''));
-      if (!compatible.ok || String(change.planRevision) !== String(revisionsNow.planRevision) || JSON.stringify(change.directMuscles || []) !== JSON.stringify(compatible.directMuscles || []) || String(change.movementPattern || '') !== String(compatible.movementPattern || '')) return { ok: false, reason: String(compatible.reason || 'substitution_stale') };
+      if (!compatible.ok || !learningEval().planRevisionMatches(change.planRevision, revisionsNow.planRevision) || JSON.stringify(change.directMuscles || []) !== JSON.stringify(compatible.directMuscles || []) || String(change.movementPattern || '') !== String(compatible.movementPattern || '')) return { ok: false, reason: String(compatible.reason || 'substitution_stale') };
       return { ok: true, change: Object.assign({}, change, { validated: true, directMuscles: compatible.directMuscles, movementPattern: compatible.movementPattern, planRevision: revisionsNow.planRevision }) };
     }
     return { ok: false, reason: 'change_allowlist' };
@@ -158,7 +158,7 @@ var ProposalCore = (function () {
     } catch { return err('VALIDATION', 'Learning-Änderung ist nicht kanonisch.'); }
     if (changeDigest !== signalDigest) return err('VALIDATION', 'Learning-Änderung und signierter Kandidateninhalt passen nicht zusammen.');
     var tables = learningTables(ctx), revisionsNow = ctx.learningRevisions || learningCore().revisions(tables);
-    if (String(experiment.evidenceRevision) !== String(revisionsNow.evidenceRevision) || String(experiment.planRevision) !== String(revisionsNow.planRevision)) return err('STALE_REV', 'Evidenz oder Plan wurde geändert; bitte einen neuen Learning-Vorschlag prüfen.');
+    if (String(experiment.evidenceRevision) !== String(revisionsNow.evidenceRevision) || !learningEval().planRevisionMatches(experiment.planRevision, revisionsNow.planRevision)) return err('STALE_REV', 'Evidenz oder Plan wurde geändert; bitte einen neuen Learning-Vorschlag prüfen.');
     var currentBaseline = learningCore().currentBaselineRevision({ Baseline_Json: JSON.stringify(experiment.baseline), Baseline_Revision: experiment.baselineRevision }, tables);
     if (String(experiment.baselineRevision) !== currentBaseline) return err('STALE_REV', 'Die Trainingsdaten der Baseline wurden korrigiert; bitte einen neuen Learning-Vorschlag prüfen.');
     var validated = validateLearningChange(experiment, ctx);
@@ -280,54 +280,101 @@ var ProposalCore = (function () {
     return { writes: writes, changes: changes };
   }
 
-  /**
-   * D-plan apply: "Tagesplan übernehmen" writes the proposed session as a dated PlanSessions template (same Date).
-   * @param {any} payload daily_plan payload
-   * @param {any} ctx @param {any} req @param {string} proposalId @returns {{writes:Write[], changes:any[]}|{err:{code:string,msg:string}}}
-   */
-  function applyDailyPlan(payload, ctx, req, proposalId) {
-    var s = payload && Array.isArray(payload.sessions) ? payload.sessions[0] : null;
-    if (!s) return err('VALIDATION', 'Tagesplan: keine Sitzung im Vorschlag.');
+  /** @param {string} date @returns {string} */
+  function planWeekStart(date) {
+    var d = new Date(date + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 2) % 7);
+    return d.toISOString().slice(0, 10);
+  }
+
+  /** @param {any} s @param {any} ctx @param {any} req @param {boolean} legacy @returns {any} */
+  function weekWrite(s, ctx, req, legacy) {
     if (!isIsoDate(s.date)) return err('VALIDATION', 'Tagesplan: ungültiges Datum.');
-    if (SESSION_TYPES.map(function (/** @type {string} */ t) { return t.toLowerCase(); }).indexOf(String(s.type || '').toLowerCase()) < 0) return err('VALIDATION', 'Tagesplan: unbekannter Einheitentyp.');
-    if (!Array.isArray(s.rows) || !s.rows.length || s.rows.length > 14) return err('VALIDATION', 'Tagesplan: 1-14 Übungen erwartet.');
-    /** @type {Record<string, any>} */ var cat = {};
-    (ctx.exercises || []).forEach(function (/** @type {any} */ e) { cat[String(e.Exercise_ID)] = e; });
-    /** @type {Write[]} */ var writes = [];
-    var pidSafe = String(proposalId || '').replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, 24) || 'X'; /* P1-7 review fix: id per proposal+position — retries are idempotent (same key), two different plans for one date don't collide */
-    for (var i = 0; i < s.rows.length; i++) {
-      var r = s.rows[i];
-      var exId = String(r.exercise_id || '').trim();
-      if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(exId)) return err('VALIDATION', 'Tagesplan: ungültige Übungs-ID in Zeile ' + (i + 1) + '.');
-      var ex = cat[exId];
-      if (!ex) return err('VALIDATION', 'Tagesplan: Übung ' + exId + ' ist nicht im Katalog.');
-      if (String(ex.Mapping_Status || '') !== 'mapped') return err('VALIDATION', 'Tagesplan: Übung ' + (ex.Name_DE || ex.Name_Canonical || exId) + ' ist noch nicht zugeordnet — bitte zuerst zuordnen.');
-      var sets = Number(r.sets);
-      if (!Number.isInteger(sets) || sets < 1 || sets > 8) return err('VALIDATION', 'Tagesplan: Satzzahl in Zeile ' + (i + 1) + ' ist ungültig.');
-      var reps = String(r.reps || '').trim();
-      var repParts = reps.split('-');
-      var row = {
-        /* P1-7: the five req:true PlanSessions columns (schema check flagged every applied day plan as schema_empty_required) */
-        Plan_Item_ID: 'DAILY_' + pidSafe + '_' + String(i + 1).padStart(2, '0'), /* deterministic: proposal + position */
-        Horizon_ID: 'DAILY', Plan_Kind: 'daily', Status: 'planned', /* sentinel id: a daily plan has no horizon */
-        Rev: 1,
-        Date: String(s.date), Session_Type: String(s.type),
-        Pos: i + 1, Exercise_ID: exId, Sets: sets,
-        Superset_Group: safeText(r.superset_with || '', 24), Rep_Min: repParts[0] ? safeText(repParts[0], 12) : '', Rep_Max: repParts[1] ? safeText(repParts[1], 12) : (repParts[0] ? safeText(repParts[0], 12) : ''),
-        Structure: 'straight', Target_RIR: safeText(r.target_rir || '', 8), Rest_s: Math.min(600, Math.max(0, Number(r.rest_s) || 0)),
-        Notes: safeText((r.role ? r.role + ': ' : '') + (r.note || ''), 160), Cue: ''
-      };
-      writes.push({ tab: 'PlanSessions', mode: 'append', row: row });
+    var start = planWeekStart(s.date), end = new Date(Date.parse(start + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
+    var stored = ctx.weekPlanRow || null, data;
+    if (stored && String(stored.Week_Start).slice(0, 10) !== start) return err('CONFLICT', 'Der gespeicherte Wochenplan gehört zu einer anderen Woche.');
+    try { data = stored ? JSON.parse(String(stored.Plan_Json)) : null; } catch { return err('CONFLICT', 'Der gespeicherte Wochenplan ist beschädigt.'); }
+    if (stored && (!data || !data.planWeek || !Array.isArray(data.planWeek.days) || data.planWeek.days.some(function (/** @type {any} */ d) { return !Array.isArray(d.exercises); }))) return err('CONFLICT', 'Der Wochenplan muss vor der Übernahme neu berechnet werden.');
+    data = data || { version: 2, weekPlan: [], planWeek: { ok: true, weekStart: start, days: [], warnings: [], weekAfter: {} } };
+    var days = data.planWeek.days, existing = days.filter(function (/** @type {any} */ d) { return d.date === s.date; })[0] || {};
+    var ids = s.exercises.map(function (/** @type {any} */ e) { return e.exerciseId; });
+    if (ids.some(function (/** @type {string} */ id, /** @type {number} */ i) { return ids.indexOf(id) !== i; })) return err('CONFLICT', 'Eine Übung steht doppelt im Tagesplan.');
+    if (ids.some(function (/** @type {string} */ id) {
+      return ((ctx.weekExerciseDates || {})[id] || []).some(function (/** @type {string} */ d) { return d !== s.date && d >= start && d <= end; }) || days.some(function (/** @type {any} */ d) { return d.date !== s.date && (d.exercises || []).some(function (/** @type {any} */ e) { return e.exerciseId === id; }); });
+    })) return err('CONFLICT', 'Eine Übung wurde in dieser Woche bereits absolviert oder an einem anderen Tag eingeplant.');
+    if (legacy && existing.exercises && existing.exercises.length && JSON.stringify(existing.exercises.map(function (/** @type {any} */ e) { return [e.exerciseId, e.sets]; })) !== JSON.stringify(s.exercises.map(function (/** @type {any} */ e) { return [e.exerciseId, e.sets]; }))) return err('CONFLICT', 'Der Tagesplan wurde inzwischen geändert; der alte Vorschlag kann nicht erneut eingespielt werden.');
+    if (legacy && existing.exercises && existing.exercises.length) return { tab: 'WeekPlan', mode: 'update', keyCol: 'Week_Start', row: stored };
+    var schedule = ctx.dailyPlanSchedule || {};
+    var day = Object.assign({}, schedule, existing, {
+      date: s.date,
+      gymId: s.gym || existing.gymId || schedule.gymId || '',
+      minutes: Number(s.minutes) || Number(existing.minutes) || Number(schedule.minutes) || 0,
+      exercises: s.exercises
+    });
+    if (!legacy) {
+      if (typeof ctx.validateDailyPlan !== 'function') return err('APPLY_UNAVAILABLE', 'Gym- und Zeitbudget-Prüfung für Tagespläne ist nicht verfügbar.');
+      var constraintError = ctx.validateDailyPlan(day);
+      if (constraintError) return constraintError;
     }
-    var changes = [change(ctx, req, proposalId, 'plan', String(s.date), 'create', null, { date: String(s.date), type: String(s.type), rows: writes.map(function (/** @type {any} */ w) { return w.row; }) })];
-    return { writes: writes, changes: changes };
+    // past-day targets feed the load deviation of the week, so they must follow the accepted exercises
+    var indW = (ctx.ruleParams || []).filter(function (/** @type {any} */ r) { return String(r.Param_ID) === 'indirect.weight' && String(r.Status) === 'active'; })[0];
+    /** @type {Record<string,number>} */ var targets = {};
+    (ctx.exerciseMuscle || []).forEach(function (/** @type {any} */ m) {
+      var weight = m.Role === 'direct' ? 1 : m.Role === 'indirect' && indW ? Number(indW.Value) : 0;
+      s.exercises.forEach(function (/** @type {any} */ e) { if (weight && e.exerciseId === String(m.Exercise_ID)) targets[m.Muscle] = (targets[m.Muscle] || 0) + e.sets * weight; });
+    });
+    day.targets = targets;
+    delete day.unresolved; delete day.missed; // settled-past-day flags of an exercise-less day (replanFrom) do not belong on a day that now has exercises
+    // B3: an explicitly accepted day is binding: a later re-plan keeps its exercises, reserves its ids and only reports outlook conflicts
+    day.fixedOutlook = { gymId: schedule.gymId || '', minutes: Number(schedule.minutes) || 0 };
+    day.fixed = true; day.fixedBy = s.fixedBy === 'revision' ? 'revision' : 'proposal'; day.fixedAt = req.nowIso;
+    delete day.estMin; // unknown for the accepted exercises; the client hides a missing value
+    data.version = 2;
+    data.planWeek.days = days.filter(function (/** @type {any} */ d) { return d.date !== s.date; }).concat([day]).sort(function (/** @type {any} */ a, /** @type {any} */ b) { return String(a.date).localeCompare(String(b.date)); });
+    if (!Array.isArray(data.weekPlan)) data.weekPlan = [];
+    var scheduleIndex = data.weekPlan.findIndex(function (/** @type {any} */ d) { return d.date === s.date; });
+    var scheduleDay = { date: s.date, gymId: day.gymId, minutes: day.minutes };
+    if (scheduleIndex < 0) data.weekPlan.push(scheduleDay); else data.weekPlan[scheduleIndex] = scheduleDay;
+    return { tab: 'WeekPlan', mode: 'update', keyCol: 'Week_Start', row: { Week_Start: start, Outlook_Hash: stored ? stored.Outlook_Hash : '', Plan_Json: JSON.stringify(data), Reason: stored && stored.Reason || 'accepted_day', Created_At: stored && stored.Created_At || req.nowIso, Updated_At: req.nowIso, Rev: stored ? revOf(stored.Rev) + 1 : 1 } };
+  }
+
+  /** @param {any} payload @param {any} ctx @param {any} req @param {string} proposalId @returns {any} */
+  function applyDailyPlan(payload, ctx, req, proposalId) {
+    var s = payload && Array.isArray(payload.sessions) && payload.sessions.length === 1 ? payload.sessions[0] : null;
+    if (!s || !isIsoDate(s.date) || !Array.isArray(s.rows) || !s.rows.length || s.rows.length > 14) return err('VALIDATION', 'Tagesplan: eine Sitzung mit 1–14 Übungen und gültigem Datum erwartet.');
+    /** @type {Record<string, any>} */ var cat = {}; (ctx.exercises || []).forEach(function (/** @type {any} */ e) { cat[String(e.Exercise_ID)] = e; });
+    var exercises = [];
+    for (var i = 0; i < s.rows.length; i++) {
+      var r = s.rows[i], id = String(r.exercise_id || '').trim(), ex = cat[id], sets = Number(r.sets);
+      if (!/^[\p{L}\p{N}_:.][\p{L}\p{N}_.:-]{0,63}$/u.test(id) || !ex || String(ex.Mapping_Status || '') !== 'mapped') return err('VALIDATION', 'Tagesplan: Übung ' + id + ' ist nicht zugeordnet oder nicht im Katalog.');
+      if (!Number.isInteger(sets) || sets < 1 || sets > 8) return err('VALIDATION', 'Tagesplan: ungültige Satzzahl.');
+      var reps = r.reps ? /^\s*(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?\s*$/.exec(String(r.reps)) : null;
+      if (r.reps && (!reps || Number(reps[1]) < 1 || Number(reps[2] || reps[1]) > 50 || Number(reps[2] || reps[1]) < Number(reps[1]))) return err('VALIDATION', 'Tagesplan: ungültiger Wiederholungsbereich.');
+      /** @type {any} */ var item = { exerciseId: id, sets: sets, kind: (ctx.exerciseMuscle || []).some(function (/** @type {any} */ m) { return String(m.Exercise_ID) === id && String(m.Role) === 'indirect'; }) ? 'multi' : 'iso', supersetGroup: '' };
+      if (reps) { item.repMin = Number(reps[1]); item.repMax = Number(reps[2] || reps[1]); }
+      if (r.target_rir != null && r.target_rir !== '') item.targetRir = r.target_rir;
+      if (r.rest_s != null && r.rest_s !== '') item.restSec = Math.min(600, Math.max(0, Number(r.rest_s) || 0));
+      exercises.push(item);
+    }
+    for (var j = 0; j < s.rows.length; j++) {
+      var other = String(s.rows[j].superset_with || '');
+      if (!other) continue;
+      var k = exercises.findIndex(function (/** @type {any} */ e) { return e.exerciseId === other; });
+      if (k < 0 || k === j) return err('VALIDATION', 'Tagesplan: ungültiger Supersatz.');
+      var group = [exercises[j].exerciseId, other].sort().join('+');
+      if ((exercises[j].supersetGroup && exercises[j].supersetGroup !== group) || (exercises[k].supersetGroup && exercises[k].supersetGroup !== group)) return err('VALIDATION', 'Tagesplan: mehrdeutiger Supersatz.');
+      exercises[j].supersetGroup = group; exercises[k].supersetGroup = group;
+    }
+    var write = weekWrite({ date: s.date, gym: s.gym, minutes: s.minutes, exercises: exercises }, ctx, req, false);
+    if (write.err) return write;
+    return { writes: [write], changes: [change(ctx, req, proposalId, 'plan', s.date, 'update', ctx.weekPlanRow || null, write.row)] };
   }
 
   /**
    * Crash replay: rebuild the write steps from the ChangeLog rows this proposal already produced.
-   * @param {any[]} prior ChangeLog rows with Source 'proposal' and this Proposal_ID @returns {Write[]}
+   * @param {any[]} prior ChangeLog rows with Source 'proposal' and this Proposal_ID @param {any} ctx @param {any} req @returns {Write[]}
    */
-  function replayWrites(prior) {
+  function replayWrites(prior, ctx, req) {
     /** @type {Write[]} */ var out = [];
     prior.forEach(function (/** @type {any} */ c) {
       /** @type {any} */ var r; try { r = JSON.parse(String(c.After_Json || '')); } catch { return; }
@@ -337,7 +384,16 @@ var ProposalCore = (function () {
       else if (c.Entity === 'exercise') out.push({ tab: 'Exercises', mode: String(c.Action) === 'create' ? 'append' : 'update', keyCol: 'Exercise_ID', row: r });
       else if (c.Entity === 'exercise_alias') out.push({ tab: 'ExerciseAlias', mode: 'append', row: r });
       else if (c.Entity === 'learning_experiment') out.push({ tab: 'LearningExperiments', mode: 'append', keyCol: 'Experiment_ID|Rev', row: r });
-      else if (c.Entity === 'plan' && r && Array.isArray(r.rows)) r.rows.forEach(function (/** @type {any} */ pr) { out.push({ tab: 'PlanSessions', mode: 'append', row: pr }); });
+      else if (c.Entity === 'plan' && r.Week_Start && r.Plan_Json) {
+        var current = ctx.weekPlanRow;
+        if (current && Number(current.Rev) > Number(r.Rev)) { out.push(/** @type {any} */ (err('CONFLICT', 'Der Wochenplan wurde inzwischen geändert.'))); return; }
+        if (current && Number(current.Rev) === Number(r.Rev) && String(current.Plan_Json) !== String(r.Plan_Json)) { out.push(/** @type {any} */ (err('CONFLICT', 'Der Wochenplan wurde inzwischen geändert.'))); return; }
+        out.push({ tab: 'WeekPlan', mode: 'update', keyCol: 'Week_Start', row: r });
+      } else if (c.Entity === 'plan' && Array.isArray(r.rows)) {
+        var legacy = weekWrite({ date: r.date || (r.rows[0] && r.rows[0].Date), exercises: r.rows.map(function (/** @type {any} */ pr) { return { exerciseId: String(pr.Exercise_ID), sets: Number(pr.Sets), kind: 'iso', supersetGroup: String(pr.Superset_Group || '') }; }) }, ctx, req, true);
+        if (legacy.err) { out.push(legacy); return; }
+        out.push(legacy);
+      }
     });
     return out;
   }
@@ -375,7 +431,7 @@ var ProposalCore = (function () {
       prior = (ctx.changeLog || []).filter(function (/** @type {any} */ r) { return String(r.Proposal_ID) === id && String(r.Source) === 'proposal'; });
       /** @type {any} */ var plan;
       var learningRetry = kind === 'review_finding' && payload && payload.suggested_change && String(payload.suggested_change.kind || payload.suggested_change.type) === 'learning_experiment';
-      if (prior.length && !learningRetry) plan = { writes: replayWrites(prior), changes: [] };
+      if (prior.length && !learningRetry) { var replay = replayWrites(prior, ctx, req); plan = replay.some(function (/** @type {any} */ w) { return w.err; }) ? replay.filter(function (/** @type {any} */ w) { return w.err; })[0] : { writes: replay, changes: [] }; }
       else if (kind === 'preference') plan = applyPreference(normalizeStoredRule_(payload.rule, String(payload.after || row.Summary_DE || '')), ctx, req, id);
       else if (kind === 'review_finding') plan = applyFinding(payload, ctx, req, id);
       else if (kind === 'exercise_alias') plan = applyExerciseAlias(payload, ctx, req, id);
@@ -414,7 +470,7 @@ var ProposalCore = (function () {
     return ['decline'];
   }
 
-  return { KINDS: KINDS, STATUSES: STATUSES, SESSION_TYPES: SESSION_TYPES, PREF_ENUMS: PREF_ENUMS, decide: decide, decisionsFor: decisionsFor, applyExerciseAlias: applyExerciseAlias, applyRuleParam: applyRuleParam, applyLearningExperiment: applyLearningExperiment, validateLearningChange: validateLearningChange };
+  return { KINDS: KINDS, STATUSES: STATUSES, SESSION_TYPES: SESSION_TYPES, PREF_ENUMS: PREF_ENUMS, decide: decide, decisionsFor: decisionsFor, applyExerciseAlias: applyExerciseAlias, applyRuleParam: applyRuleParam, applyLearningExperiment: applyLearningExperiment, validateLearningChange: validateLearningChange, weekWrite: weekWrite, planWeekStart: planWeekStart };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = ProposalCore;

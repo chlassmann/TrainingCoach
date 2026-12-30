@@ -1,6 +1,6 @@
 # Katalogbasierte Wochenplanung: Test- und Big-Bang-Plan
 
-Status: Test-first, noch nicht implementiert. Die Freischaltung erfolgt als ein zusammenhaengendes Release, nicht als Parallelbetrieb zweier Planer.
+Status: umgesetzt auf Branch `integration/catalog-week-planner` (Vertragstests und Integrationsfixes F-B1 bis F-B8 siehe unten); Live-Retrofit und Freischaltung stehen aus. Die Freischaltung erfolgt als ein zusammenhaengendes Release, nicht als Parallelbetrieb zweier Planer.
 
 ## Ziel und verbindlicher Rahmen
 
@@ -71,3 +71,14 @@ Die folgenden Gates beschreiben den vollstaendigen Umfang. Wie oben genannt sind
 8. **Einmalig ausrollen.** Vorher Sheet- und Deployment-Backup und Rueckfallverfahren pruefen; aktive Sessions und Pending-Jobs beruecksichtigen. #163 deployt bei Push auf `main` automatisch: Zusammenfuehren erst nach allen Gates und Retrofit-Freigabe. Schema/Apps-Script-Bundle/Client und Datenumstellung als ein koordiniertes Release mit kontrolliertem Umschaltpunkt bereitstellen; Kompatibilitaet waehrend des Umschaltens testen. Danach Live-Smoke fuer Ausblick, Woche, Start, Abschluss, Neuplanung und Offline-Replay. Bei Fehler auf gesicherte Version zurueckstellen, ohne nach dem Umschaltpunkt entstandene Trainingsdaten zu ueberschreiben.
 
 Keine verdeckte Legacy-Fallback-Planung: Historische Daten und explizit dokumentierte Migrations-/Replay-Adapter sind nicht gleichbedeutend mit einem zweiten aktiven Planer.
+
+## Integrationsfixes F-B1 bis F-B8 (Branch `integration/catalog-week-planner`)
+
+Diese Punkte sind Ergebnisse des Integrations-Reviews und nicht mit den Vertragszeilen B01-B18 oben identisch. Wo ein Vertrag davon abweicht, ist die Abweichung hier festgehalten.
+
+- **F-B1 Fingerabdruck:** Die gespeicherte Wochenplan-Version haengt am Fingerabdruck der relevanten Eingaben; geaenderte Regeln, Geraete oder Historie erzeugen eine Neuplanung der offenen Restwoche.
+- **F-B2 Plan ab heute:** Geplant wird ab dem heutigen Tag; vergangene, nicht trainierte Tage werden nicht mehr neu belegt.
+- **F-B3 Feste Tage:** Bereits gespeicherte Trainingstage bleiben fest; eine Neuplanung verschiebt sie nicht.
+- **F-B7 Warnen statt abweisen:** Eine manuell hinzugefuegte Uebung, die in dieser Woche schon trainiert wurde, wird mit Warnung `week_repeat` gespeichert und nicht abgelehnt (Abweichung von B09: Tatsachen werden nie verworfen; die Oberflaeche fragt einmal nach).
+- **F-B8 Wochenhistorie offline:** Der Runner haelt die Wochenhistorie im Bootstrap nach jedem Satz aktuell (Bootstrap-Key `tc.bootstrap.v2`), damit spaetere Ergaenzungen auch offline den Konflikt sehen.
+- F-B4, F-B5 und F-B6 stehen in `reports/cat-b4.md`, `reports/cat-b578.md` und `reports/cat-b6.md`.

@@ -73,7 +73,6 @@ function ApiScreens_muscleGroups_(ss) {
 
 /** Editor entry (the editor shows no return values): select screensLog, Run, read the execution log. */
 function screensLog() {
-  var d = new Date();
-  var today = Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  var today = Api_todayIso_(Api_ss_());
   Logger.log(JSON.stringify({ week: api_weekVolume(today), body: api_bodyState(today) }));
 }
