@@ -46,6 +46,20 @@ function applyPlan(plan, st) {
   if (st.readinessIds) for (const r of plan.appends.Readiness || []) st.readinessIds.push(String(r[columns.Readiness.indexOf('Readiness_ID')]));
 }
 
+test('snapshot persists once and additions/swaps respect training-week history', () => {
+  const snap = { date: '2026-11-10', exercises: [{ exerciseId: 'EX_bench', sets: 3, targetRir: 2 }] };
+  const start = { opId: 'snapstart', type: 'session_start', payload: { sessionId: 'SES1', date: snap.date, sessionType: 'Pull', gymId: 'gym80', timeBudgetMin: 60, planSnapshot: snap } };
+  const batch = ApiCore.planBatch([start], emptyState(), ctx);
+  assert.strictEqual(batch.results[0].status, 'acked');
+  assert.deepStrictEqual(JSON.parse(batch.appends.Sessions[0][columns.Sessions.indexOf('Plan_Snapshot_Json')]), snap);
+  const st = Object.assign(emptyState(), { sessionDates: { SES1: snap.date }, weekExerciseDates: { EX_bench: ['2026-11-09'] } });
+  assert.strictEqual(ApiCore.planBatch([setOp('swap', {}, 'set_add')], st, ctx).results[0].status, 'rejected');
+  const same = Object.assign(emptyState(), { sessionDates: { SES1: snap.date }, weekExerciseDates: { EX_bench: [snap.date, '2026-11-05'] } });
+  assert.strictEqual(ApiCore.planBatch([setOp('same', {}, 'set_add')], same, ctx).results[0].status, 'acked');
+  const replay = Object.assign(emptyState(), { sessionIds: ['SES1'] });
+  assert.strictEqual(ApiCore.planBatch([start], replay, ctx).results[0].status, 'duplicate');
+});
+
 test('envelope shape for ok and error, German msg default', () => {
   const c = { schemaV: 1, rulesHash: 'h', nowIso: NOW };
   assert.deepStrictEqual(ApiCore.envelope(true, { a: 1 }, null, false, c), { ok: true, data: { a: 1 }, err: null, retryable: false, schemaV: 1, rulesHash: 'h', serverTs: NOW });

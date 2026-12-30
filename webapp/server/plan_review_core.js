@@ -154,14 +154,10 @@ var PlanReviewCore = (function () {
     var out = [];
     for (var i = 0; i < OUTLOOK_LIMIT; i++) {
       var date = new Date(start + i * DAY_MS).toISOString().slice(0, 10);
-      var dow = new Date(start + i * DAY_MS).getUTCDay();
       var row = byDate[date];
       var training = row ? (text(outlookValue(row, 'Training'), 20).toLowerCase() || 'auto') : 'auto';
-      var splitType = raw.split && raw.split[dow] ? String(raw.split[dow]) : '';
-      var override = row ? text(outlookValue(row, 'Session_Type_Override'), 40) : '';
-      var type = training === 'no' ? '' : (override || splitType);
       out.push({
-        date: date, training: training, sessionType: text(type, 40),
+        date: date, training: training,
         gymId: row ? text(outlookValue(row, 'Gym_ID'), 80) : '',
         minutes: row ? numberOrNull(outlookValue(row, 'Time_Budget_Min')) : null,
         note: row ? text(outlookValue(row, 'Note'), 160) : ''
@@ -309,20 +305,18 @@ var PlanReviewCore = (function () {
     } catch { return unavailable('ERROR'); }
   }
 
-  /** D208: unit key of a session type ("FB Push A", "FBPush", "fbpush" -> fbpush) via PlanCore. @param {any} t @returns {string} */
-  function unitOf(t) { var P = /** @type {any} */ (globalThis).PlanCore || require('./plan_core.js'); return P.stRot(P.stKey(t)); }
   /**
    * D205: does the day need the LLM review at all? Pure. No deviation (week plan stands, readiness at baseline, safety ok,
-   * same gym, same time budget, same session type, deterministic validation passed) means the session just starts.
+   * same gym, same time budget, deterministic validation passed) means the session just starts.
    * Baseline = sleep A/B and freshness 1/2 (no readiness modifier in applyReadiness). An explicit param that is absent counts as "as planned".
-   * @param {{readiness?:string, gate?:any, weekDay?:any, plannedGymId?:string, gymId?:string, plannedBudgetMin?:number, budgetMin?:number, plannedType?:string, sessionType?:string, valid?:boolean}} x
+   * @param {{readiness?:string, gate?:any, weekDay?:any, plannedGymId?:string, gymId?:string, plannedBudgetMin?:number, budgetMin?:number, valid?:boolean}} x
    * @returns {{needed:boolean, reasons:string[], reason_de:string}}
    */
   function reviewNeed(x) {
     var reasons = [];
     var code = String(x.readiness || '').toUpperCase();
     var gate = x.gate || {};
-    if (!x.weekDay || !String(x.weekDay.type || '')) reasons.push('no_week_plan');
+    if (!x.weekDay) reasons.push('no_week_plan');
     if (!code) reasons.push('no_readiness');
     if (code.charAt(0) === 'C') reasons.push('sleep_low');
     if (code.charAt(1) === '3') reasons.push('fitness_low');
@@ -331,7 +325,6 @@ var PlanReviewCore = (function () {
     var planned = String(x.plannedGymId || '');
     if (!planned || (x.gymId != null && String(x.gymId) !== '' && String(x.gymId) !== planned)) reasons.push('gym_changed');
     if (x.budgetMin != null && Number(x.budgetMin) > 0 && Number(x.budgetMin) !== Number(x.plannedBudgetMin)) reasons.push('time_changed');
-    if (x.sessionType && unitOf(x.sessionType) !== unitOf(x.plannedType)) reasons.push('type_changed'); // D208: compare units ("FB Push A" = "FBPush")
     if (x.valid === false) reasons.push('rule_violation');
     var needed = reasons.length > 0;
     return { needed: needed, reasons: reasons, reason_de: needed ? '' : 'Kein KI-Check: Wochenplan steht, Bereitschaft ohne Abweichung' };

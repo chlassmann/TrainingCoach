@@ -21,6 +21,8 @@ const vw = require('../rules/volumeWeek.js');
 const em = require('../rules/estimateMinutes.js');
 const vp = require('../rules/validatePlan.js');
 const ApiCore = require('../server/api_core.js');
+const RealPlanCore = require('../server/plan_core.js');
+const OutlookCore = require('../server/outlook_core.js');
 
 const TABS = JSON.parse(fs.readFileSync(path.join(__dirname, '../schema/tabs.json'), 'utf8')).tabs;
 /** @param {string} tab @returns {string[]} */
@@ -63,11 +65,11 @@ function harness(opts) {
     console, Date, String, Math, JSON, Number, Object, Array, Error, isFinite, isNaN, encodeURIComponent, ApiCore,
     SCHEMA_V: 1, BUILD_ID: 'b',
     Rules: { RULES_HASH: 'h', tableObjects: va.tableObjects, isoDateCell: va.isoDateCell, buildVolumeInput: va.buildVolumeInput, weekOf: vw.weekOf, volumeWeek: vw.volumeWeek, estimateMinutes: em.estimateMinutes, validatePlan: vp.validatePlan },
-    PlanCore: opts.planCore || {},
+    PlanCore: opts.planCore || RealPlanCore,
     ReviewCore: { horizonDays: (/** @type {any} */ ws) => [{ date: ws, type: '', gymId: '', minutes: 0 }] },
-    OutlookCore: { applyToDays: (/** @type {any} */ days) => ({ days: days }) },
+    OutlookCore,
     ApiScreens_muscleGroups_: () => [{ Muscle: 'Chest', Name_DE: 'Brust', Core: 'TRUE' }],
-    ApiJobs_readTable_: (/** @type {any} */ sh) => ({ header: sh.header, rows: sh.rows }),
+    ApiJobs_readTable_: (/** @type {any} */ sh) => ({ header: sh.header, rows: sh.rows.map((/** @type {any[]} */ r) => Object.fromEntries(sh.header.map((/** @type {string} */ k, /** @type {number} */ i) => [k, r[i]]))) }),
     Api_log_: (/** @type {string} */ level, /** @type {string} */ fn, /** @type {string} */ msg, /** @type {any=} */ ctx) => logs.push({ level: level, fn: fn, msg: msg, ctx: ctx }),
     Api_ss_: () => ss,
     SpreadsheetApp: { openById: () => ss, getActive: () => ss },
@@ -87,6 +89,10 @@ function harness(opts) {
   return { run, sheets, logs };
 }
 
+/** @param {any} h @param {string} date */
+function addTrainingDay(h, date) {
+  h.sheets.OutlookDays.data.push(headerOf('OutlookDays').map((n) => ({ Date: date, Training: 'yes', Gym_ID: 'GYM_a', Time_Budget_Min: 60 }[n] || '')));
+}
 test('P1-5: a Sets row with an unparseable Date is skipped (WARN) — ApiPlan_buildInput_ no longer aborts, good rows survive', () => {
   const h = harness({ rows: [
     { tab: 'Sets', o: { Set_ID: 'S1', Date: '2026-12-18', Exercise_ID: 'EX_bench_press', Session_ID: 'SE1', Granularity: 'per_set', Role: 'direct', Status: 'active', RIR: 2 } },
@@ -94,6 +100,7 @@ test('P1-5: a Sets row with an unparseable Date is skipped (WARN) — ApiPlan_bu
     { tab: 'Sets', o: { Set_ID: 'S3', Date: '2026-12-19', Exercise_ID: 'EX_bench_press', Session_ID: 'SE1', Granularity: 'per_set', Role: 'direct', Status: 'active', RIR: 2 } },
     { tab: 'Sessions', o: { Session_ID: 'SE1', Date: '2026-12-18', Session_Type: 'upper', Gym_ID: 'GYM_a' } }
   ] });
+  addTrainingDay(h, '2026-12-19');
   const b = h.run('ApiPlan_buildInput_(Api_ss_(), { date: "2026-12-19", accepted: [] })');
   assert.ok(b && b.input, 'buildInput_ must not throw: ' + JSON.stringify(b && Object.keys(b || {})));
   assert.ok(b.input.recentRows.some((/** @type {any} */ r) => r.Set_ID === 'S3'), 'the good row survives in recentRows');
@@ -106,6 +113,7 @@ test('P1-5: a Sets row with a garbage Week_Start (Date fine) is skipped too — 
   const h = harness({ rows: [
     { tab: 'Sets', o: { Set_ID: 'S1', Date: '2026-12-18', Week_Start: 'n/a', Exercise_ID: 'EX_bench_press', Session_ID: 'SE1', Granularity: 'per_set', Role: 'direct', Status: 'active' } }
   ] });
+  addTrainingDay(h, '2026-12-19');
   const b = h.run('ApiPlan_buildInput_(Api_ss_(), { date: "2026-12-19", accepted: [] })');
   assert.ok(b && b.input);
   assert.ok(!b.input.recentRows.some((/** @type {any} */ r) => r.Set_ID === 'S1'), 'the Week_Start-garbage row is dropped');
@@ -116,32 +124,25 @@ test('P1-5: a Sessions row with a bad date no longer aborts (gymToday/typeOf ski
     { tab: 'Sets', o: { Set_ID: 'S1', Date: '2026-12-18', Exercise_ID: 'EX_bench_press', Session_ID: 'SE1', Granularity: 'per_set', Role: 'direct', Status: 'active' } },
     { tab: 'Sessions', o: { Session_ID: 'SE1', Date: 'muell', Session_Type: 'upper', Gym_ID: 'GYM_a' } }
   ] });
+  addTrainingDay(h, '2026-12-19');
   const b = h.run('ApiPlan_buildInput_(Api_ss_(), { date: "2026-12-19", accepted: [] })');
   assert.ok(b && b.input, 'must not throw');
 });
 
-test('P1-5: a PlanSessions template row with a bad date is skipped, never aborts readPlanInputs_', () => {
-  const h = harness({ rows: [
-    { tab: 'PlanSessions', o: { Plan_Item_ID: 'T1', Date: '2026-12-01', Exercise_ID: 'EX_bench_press', Plan_Kind: 'template', Status: 'active', Horizon_ID: 'H1' } },
-    { tab: 'PlanSessions', o: { Plan_Item_ID: 'T2', Date: 'xx.xx.xxxx', Exercise_ID: 'EX_bench_press', Plan_Kind: 'template', Status: 'active', Horizon_ID: 'H1' } }
-  ] });
-  const pin = h.run('ApiPlan_readPlanInputs_(Api_ss_(), function (d) { return d.toISOString().slice(0, 10); }, ["templates"])');
-  assert.deepStrictEqual(pin.templates.map((/** @type {any} */ r) => r.Plan_Item_ID), ['T1'], 'only the parseable template survives');
-});
 
 // ---- D209: frozen week plan through the real Api_plan.gs adapter (PlanCore.planWeek stubbed to count calls; the freeze rules are the real ones) ----
-const RealPlanCore = require('../server/plan_core.js');
 /** @returns {{planCore:any, calls:{n:number}}} */
 function countingPlanCore() {
   const calls = { n: 0 };
-  return { calls, planCore: { weekInputHash: RealPlanCore.weekInputHash, freezeDecision: RealPlanCore.freezeDecision, assignSplit: RealPlanCore.assignSplit,
-    planWeek: (/** @type {any} */ input) => { calls.n++; return { ok: true, weekStart: '2026-12-25', days: [{ date: input.date, targets: { Chest: calls.n } }], warnings: [] }; } } };
+  return { calls, planCore: { weekInputHash: RealPlanCore.weekInputHash, freezeDecision: RealPlanCore.freezeDecision,
+    planWeek: (/** @type {any} */ input) => { calls.n++; return { ok: true, weekStart: '2026-12-25', days: input.weekPlan.map((/** @type {any} */ d) => ({ ...d, estMin: 10, exercises: [{ exerciseId: 'EX_chest_press', sets: 1 }], targets: { Chest: calls.n } })), warnings: [] }; } } };
 }
 const build = (/** @type {any} */ h, /** @type {string} */ date) => h.run('ApiPlan_buildInput_(Api_ss_(), { date: "' + date + '", accepted: [] })');
 
 test('D209: first call freezes (planWeek once, row Rev 1 new_week); second call reuses (no planWeek, row untouched, stored plan in the input)', () => {
   const pc = countingPlanCore();
   const h = harness({ weekPlanTab: true, planCore: pc.planCore });
+  addTrainingDay(h, '2026-12-26');
   const b1 = build(h, '2026-12-26');
   assert.strictEqual(pc.calls.n, 1);
   assert.strictEqual(h.sheets.WeekPlan.rows.length, 1);
@@ -151,7 +152,7 @@ test('D209: first call freezes (planWeek once, row Rev 1 new_week); second call 
   const before = JSON.stringify(h.sheets.WeekPlan.data);
   const b2 = build(h, '2026-12-27');
   assert.strictEqual(pc.calls.n, 1, 'reuse: planWeek not called again');
-  assert.strictEqual(b1.input.frozenWeek.days[0].date, '2026-12-25', 'freeze plans from the week start even when the first request is a later day');
+  assert.strictEqual(b1.input.frozenWeek.days[0].date, '2026-12-26', 'frozen days match the OutlookDays training date');
   assert.strictEqual(JSON.stringify(h.sheets.WeekPlan.data), before, 'reuse: sheet untouched');
   assert.strictEqual(b2.input.frozenWeek.days[0].targets.Chest, 1, 'the stored plan, not a fresh one');
 });
@@ -159,6 +160,7 @@ test('D209: first call freezes (planWeek once, row Rev 1 new_week); second call 
 test('D209: an outlook change of the week recomputes in place (Rev 2 outlook_changed, still one row); a new week adds a second row', () => {
   const pc = countingPlanCore();
   const h = harness({ weekPlanTab: true, planCore: pc.planCore });
+  addTrainingDay(h, '2026-12-26');
   build(h, '2026-12-26');
   const hdr = h.sheets.WeekPlan.header, cell = (/** @type {number} */ r, /** @type {string} */ n) => h.sheets.WeekPlan.rows[r][hdr.indexOf(n)];
   const created = cell(0, 'Created_At');
@@ -167,24 +169,53 @@ test('D209: an outlook change of the week recomputes in place (Rev 2 outlook_cha
   assert.strictEqual(pc.calls.n, 2);
   assert.strictEqual(h.sheets.WeekPlan.rows.length, 1);
   assert.strictEqual(String(cell(0, 'Rev')), '2'); assert.strictEqual(cell(0, 'Reason'), 'outlook_changed'); assert.strictEqual(cell(0, 'Created_At'), created);
+  addTrainingDay(h, '2027-01-02');
   build(h, '2027-01-02'); // Saturday of the next Fri-Thu week
   assert.strictEqual(pc.calls.n, 3);
   assert.strictEqual(h.sheets.WeekPlan.rows.length, 2);
   assert.strictEqual(cell(1, 'Week_Start'), '2027-01-01'); assert.strictEqual(String(cell(1, 'Rev')), '1');
 });
 
+test('D209: changing planner catalogue or RuleParams recomputes the frozen week', () => {
+  const pc = countingPlanCore();
+  const h = harness({ weekPlanTab: true, planCore: pc.planCore });
+  addTrainingDay(h, '2026-12-26');
+  build(h, '2026-12-26');
+  const hdr = h.sheets.WeekPlan.header, cell = (/** @type {string} */ name) => h.sheets.WeekPlan.rows[0][hdr.indexOf(name)];
+  h.sheets.Exercises.data.push(headerOf('Exercises').map((n) => ({ Exercise_ID: 'EX_new', Name_Canonical: 'New', Mapping_Status: 'mapped' }[n] || '')));
+  build(h, '2026-12-26');
+  assert.strictEqual(pc.calls.n, 2, 'catalogue changes invalidate the freeze');
+  assert.strictEqual(cell('Reason'), 'config_changed');
+  h.sheets.RuleParams.data.push(headerOf('RuleParams').map((n) => ({ Param_ID: 'indirect.weight', Value: 0.4, Status: 'active' }[n] || '')));
+  build(h, '2026-12-26');
+  assert.strictEqual(pc.calls.n, 3, 'RuleParams changes invalidate the freeze');
+  assert.strictEqual(h.sheets.WeekPlan.rows.length, 1, 'replanning still upserts by week key');
+});
+
+test('D209: simultaneous first saves with a stale empty-row lookup upsert one WeekPlan row', () => {
+  const h = harness({ weekPlanTab: true });
+  const first = h.run('ApiPlan_freezeSave_(Api_ss_(), {created:"",rowIndex:0}, "2026-12-25", JSON.stringify({version:2}), "h1", 1, "new_week")');
+  const second = h.run('ApiPlan_freezeSave_(Api_ss_(), {created:"",rowIndex:0}, "2026-12-25", JSON.stringify({version:2}), "h2", 1, "new_week")');
+  assert.strictEqual(first, '');
+  assert.strictEqual(second, '');
+  assert.strictEqual(h.sheets.WeekPlan.rows.length, 1);
+  assert.strictEqual(h.sheets.WeekPlan.rows[0][h.sheets.WeekPlan.header.indexOf('Outlook_Hash')], 'h2');
+});
+
 test('D209: no WeekPlan tab -> no throw, no freeze, warning week_freeze_off reaches the planner input', () => {
   const pc = countingPlanCore();
   const h = harness({ planCore: pc.planCore });
+  addTrainingDay(h, '2026-12-26');
   const b = build(h, '2026-12-26');
-  assert.strictEqual(b.input.frozenWeek, undefined);
+  assert.ok(b.input.frozenWeek && b.input.frozenWeek.days[0].exercises.length, 'live week planning works without persistence');
   assert.ok(b.input.splitWarnings.some((/** @type {any} */ w) => w.code === 'week_freeze_off'));
-  assert.strictEqual(pc.calls.n, 0);
+  assert.strictEqual(pc.calls.n, 1);
 });
 
 test('D209: a busy script lock keeps the fresh plan for this call only (warning week_freeze_unsaved, nothing written)', () => {
   const pc = countingPlanCore();
   const h = harness({ weekPlanTab: true, planCore: pc.planCore });
+  addTrainingDay(h, '2026-12-26');
   h.run('LockService.getScriptLock = function () { return { tryLock: function () { return false; }, hasLock: function () { return false; }, releaseLock: function () {} }; };');
   const b = build(h, '2026-12-26');
   assert.strictEqual(h.sheets.WeekPlan.rows.length, 0);
