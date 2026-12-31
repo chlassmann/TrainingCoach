@@ -3,7 +3,7 @@
 /**
  * Pitfall "Regel liest Felder, die es nicht gibt" (45, D112): rules/server/client code reads sheet fields as `row.Field_Name`. Every such token
  * (Capitalised_With_Underscore, at least one lower-case letter, so MAX_OPS-style constants are skipped) must be a column in schema/tabs.json
- * or sit in the allowlist below with the reason. An unlisted token fails: add the column (tabs.json + seed + kit + Live-Sheet step) or fix the read.
+ * or sit in the allowlist below with the reason. An unlisted token fails: add the column (tabs.json + seed) or fix the read.
  * Usage: node tests/field_reads_test.js
  */
 const assert = require('assert');
@@ -18,8 +18,8 @@ for (const t of tabs.tabs) for (const c of t.columns) columns.add(c.name);
 const ALLOWED = {
   Gate_State: 'Cycle is key/value (Key, Value): the row map is keyed by the Cycle key names',
   Training_Days: 'Cycle key (see Gate_State)',
-  Days_Json: 'legacy BodyMetrics column, read ONLY by the one-time migration ScreensCore.planBodyMigration/legacyRowToDayRows (screens_core) before migrateLiveApply drops the column',
-  Weights_Json: 'legacy BodyMetrics column, read ONLY by the one-time migration ScreensCore.planBodyMigration/legacyRowToDayRows (screens_core) before migrateLiveApply drops the column',
+  Days_Json: 'legacy BodyMetrics column, read ONLY by the one-time migration ScreensCore.planBodyMigration/legacyRowToDayRows (screens_core) of rows written before the column was dropped',
+  Weights_Json: 'legacy BodyMetrics column, read ONLY by the one-time migration ScreensCore.planBodyMigration/legacyRowToDayRows (screens_core) of rows written before the column was dropped',
   Metric_ID: 'legacy BodyMetrics id column, read ONLY by the one-time migration ScreensCore.planBodyMigration/legacyRowToDayRows (screens_core)',
   Measure_Date: 'legacy BodyMetrics column, read ONLY by the one-time migration legacyRowToDayRows (screens_core)',
   Source_File_ID: 'removed with the reduced BodyMetrics tab: still read by RetentionCore.confirmationsFromBodyRows / ShotCore.cleanSourceFileId for sheets that have it (Api_retention skips when the column is absent)',

@@ -15,7 +15,7 @@ const commands = [
     'plan_input_hardening_test', 'agents_stage2_test', 'plan_revision_core_test', 'plan_revision_adapter_test',
     'proposal_core_test', 'api_proposals_test', 'client_outlook_test', 'client_picker_test', 'client_runner_test',
     'client_flow_test', 'client_screens_test', 'client_queue_test', 'learning_core_test', 'learning_adapter_test',
-    'review_facts_test', 'write_paths_test', 'migrate_live_test', 'test_bundle_test', 'client_build_test',
+    'review_facts_test', 'write_paths_test', 'test_bundle_test', 'client_build_test',
     'test_schema', 'bounded_reads_test', 'exercise_add_test', 'exercise_skip_test']
 ];
 

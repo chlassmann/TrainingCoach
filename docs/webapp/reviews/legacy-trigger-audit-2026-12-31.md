@@ -38,6 +38,13 @@ Vorher: der Health-Sync-Knopf im Körper-Tab (`client/health_sync.js:250,320`) r
 7. **`public/assets/aistudio/Trainingscoach_DB__MIG-05_Test__8a0c875c`**: nicht referenzierter Config-CSV-Export, wird von `express.static` **ohne Anmeldung** ausgeliefert. 36 Zeilen geprüft: keine Schlüssel/Token/Mailadressen, nur Config-Werte → entfernen, geringes Risiko.
 8. Kleinkram: `api_linkDevice` ohne Client-Aufrufer (Batch-Variante ersetzt), UI-Text "Sheet-Protokoll" (`client/debug.js:26`), JobsCore-Typen ohne Handler/Enqueue (`exercise_mapping`, `log_parse`, `nightly_explain`, `backup_export`, `eval_run`; `weekly_review` hat Handler, wird nie eingereiht) – eher "geplant" als Legacy.
 
+### Umsetzung (Stand 31.12.2026)
+
+- Punkte 1, 7, 8: entfernt in `fcf885c` (CI-Deploy, CSV, `api_linkDevice`, "Sheet-Protokoll", 5 Job-Typen).
+- Punkte 2, 3, 4: entfernt in `80a9d07` (Menü, Editor-Einträge, `doGet`, Legacy-Properties). Dabei gefunden: `build.mjs` ließ Dateien gelöschter Quellen in `dist/` liegen, die Node-Laufzeit lud sie weiter; der Build räumt `dist/` jetzt auf.
+- Punkt 6: Sheet-Kit entfernt (Schritt c). `schema/tabs.json`, `export_for_gemini.js` und die Doku-Abgleiche in `test_schema.js` bleiben.
+- Offen: Punkt 5 (tote Exporte in `sheets_sync.mjs`) und Doku zu clasp/Apps Script (`docs/webapp/deploy.md`, `webapp/.clasp.json`, `webapp/appsscript.json`).
+
 ## 3. Android
 
 Sauber: `android/` entfernt, `api_healthSyncDays` entfernt, Guard-Test `drive_import_test.js:176-189`. "Health Connect" kommt nur noch als CSV-Datenquelle vor (kein Legacy).

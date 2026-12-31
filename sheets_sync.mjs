@@ -723,7 +723,7 @@ export async function applySchemaUpdates(accessToken, targetSpreadsheetId, targe
       const revIdx = hdr.indexOf('Rev');
       let targetCol1Based;
       if (revIdx >= 0) {
-        // Insert column right before Rev (matches migrateLive.js)
+        // Insert column right before Rev (Rev stays the last column)
         await googleFetchJson(`${SHEETS_API}/${encodeURIComponent(targetSpreadsheetId)}:batchUpdate`, accessToken, {
           method: 'POST',
           body: JSON.stringify({
