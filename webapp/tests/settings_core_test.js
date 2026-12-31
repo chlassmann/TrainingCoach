@@ -23,7 +23,7 @@ const cfgRow = (k, v, rev) => [k, v, 'bool', '', '', rev || '1'];
 test('TRIGGER_KEYS: all E-8/E-7/D189 + week_start_day keys with their Config.Type enum values (int|num|text|bool|json from TAB-01)', () => {
   const tabs = /** @type {any} */ (require('../schema/tabs.json')).tabs.find((/** @type {any} */ t) => t.tab === 'Config');
   const typeEnum = /** @type {any} */ (tabs.columns.find((/** @type {any} */ c) => c.name === 'Type')).enum;
-  assert.deepStrictEqual(Object.keys(SettingsCore.TRIGGER_KEYS).sort(), ['learning_mode', 'llm_debug', 'loadcheck_llm', 'plan_check_scopes', 'post_review_enabled', 'post_review_notify', 'research_day', 'research_enabled', 'review_reminder', 'week_start_day']);
+  assert.deepStrictEqual(Object.keys(SettingsCore.TRIGGER_KEYS).sort(), ['addtype_backoff_reps', 'addtype_hyp_reps', 'addtype_hyp_rir', 'addtype_max_reps', 'addtype_std_reps', 'addtype_top_reps', 'learning_mode', 'llm_debug', 'loadcheck_llm', 'plan_check_scopes', 'post_review_enabled', 'post_review_notify', 'research_day', 'research_enabled', 'review_reminder', 'week_start_day']);
   for (const k of Object.keys(SettingsCore.TRIGGER_KEYS)) assert.ok(typeEnum.includes(SettingsCore.TRIGGER_KEYS[k].type), k + ': Type ' + SettingsCore.TRIGGER_KEYS[k].type + ' not in TAB-01 enum');
 });
 
@@ -102,6 +102,20 @@ test('validateRoutingEdit (E-8b, D144 — active rule used by api_saveRouting): 
   // one active row is fine, order must be a positive integer
   assert.ok(SettingsCore.validateRoutingEdit({ task: 'AG-01', rows: [Object.assign({}, rows[0], { active: false }), rows[1]] }, env).ok);
   assert.strictEqual(rej({ task: 'AG-01', rows: [Object.assign({}, rows[0], { order: 1.5 }), rows[1]] }), 'VALIDATION', 'non-integer order');
+});
+
+test('31.12.2026 add-dialog ranges: "a bis b" / "a-b" accepted and normalised, reversed or out of range refused, defaults fill gaps', () => {
+  assert.deepStrictEqual(SettingsCore.validateValue('addtype_std_reps', '10-15'), { ok: true, value: '10 bis 15' });
+  assert.deepStrictEqual(SettingsCore.validateValue('addtype_std_reps', ' 8 bis 12 '), { ok: true, value: '8 bis 12' });
+  assert.deepStrictEqual(SettingsCore.validateValue('addtype_max_reps', '1'), { ok: true, value: '1' });
+  assert.strictEqual(SettingsCore.validateValue('addtype_std_reps', '15-10').ok, false, 'from > to');
+  assert.strictEqual(SettingsCore.validateValue('addtype_hyp_rir', '1 bis 9').ok, false, 'RIR above 5');
+  assert.strictEqual(SettingsCore.validateValue('addtype_std_reps', '10.15').ok, false, 'date-like');
+  const t = SettingsCore.addTypesFrom({ addtype_std_reps: '12 bis 20', addtype_hyp_rir: 'kaputt' });
+  assert.deepStrictEqual(t.std.reps, { min: 12, max: 20 }, 'Config wins');
+  assert.deepStrictEqual(t.hyp.rir, { min: 1, max: 2 }, 'invalid cell -> default');
+  assert.deepStrictEqual(t.max.reps, { min: 1, max: 3 }, 'missing key -> default');
+  assert.deepStrictEqual(t.top.reps, { min: 4, max: 6 }); assert.deepStrictEqual(t.backoff.reps, { min: 8, max: 10 });
 });
 
 if (failed) { console.log(failed + ' settings_core test(s) failed'); process.exit(1); }

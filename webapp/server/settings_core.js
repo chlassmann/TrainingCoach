@@ -14,7 +14,7 @@ var SettingsCore = (function () {
 
   /**
    * Trigger keys of the Einstellungen card (E-8 part 1). type = the Config.Type enum value written into the row.
-   * @typedef {{type:string, label:string, min?:number, max?:number, scopes?:string[], values?:string[]}} TriggerKey // NO def: defaults live only in the Config tab, never in code
+   * @typedef {{type:string, label:string, min?:number, max?:number, range?:boolean, scopes?:string[], values?:string[]}} TriggerKey // NO def: defaults live only in the Config tab, never in code
    * @type {Record<string, TriggerKey>}
    */
   var TRIGGER_KEYS = {
@@ -27,8 +27,47 @@ var SettingsCore = (function () {
     loadcheck_llm: { type: 'bool', label: 'Last-Check mit Erklärung (Warum?-Tap, AG-01)' }, // D154: user enabled the optional LLM explanation 27.11.2026
     llm_debug: { type: 'bool', label: 'LLM-Debug: API-Antworten protokollieren und als Pop-up anzeigen' },
     review_reminder: { type: 'bool', label: 'Wochenreview-Erinnerung' },
-    week_start_day: { type: 'text', label: 'Wochenstart (1. Tag der Woche)', values: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] }
+    week_start_day: { type: 'text', label: 'Wochenstart (1. Tag der Woche)', values: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] },
+    // 31.12.2026: rep/RIR ranges of the set schemes in the runner's "+ Übung" dialog (user: must be configurable). Stored as "a bis b"
+    // (a dash would let the sheet turn "10-15" into a date).
+    addtype_std_reps: { type: 'text', range: true, label: 'Übung hinzufügen · Standard: Wiederholungen', min: 1, max: 50 },
+    addtype_hyp_reps: { type: 'text', range: true, label: 'Übung hinzufügen · Hypertrophie: Wiederholungen', min: 1, max: 50 },
+    addtype_hyp_rir: { type: 'text', range: true, label: 'Übung hinzufügen · Hypertrophie: RIR', min: 0, max: 5 },
+    addtype_top_reps: { type: 'text', range: true, label: 'Übung hinzufügen · Top-Set: Wiederholungen', min: 1, max: 30 },
+    addtype_backoff_reps: { type: 'text', range: true, label: 'Übung hinzufügen · Back-Off: Wiederholungen', min: 1, max: 50 },
+    addtype_max_reps: { type: 'text', range: true, label: 'Übung hinzufügen · Maximalmessung: Wiederholungen', min: 1, max: 10 }
   };
+
+  /** Defaults of the add-dialog ranges; the Config rows (seeded from API_SET_DEFAULT_CONFIG) override them. */
+  var ADD_TYPE_DEFAULTS = { addtype_std_reps: '10 bis 15', addtype_hyp_reps: '8 bis 12', addtype_hyp_rir: '1 bis 2', addtype_top_reps: '4 bis 6', addtype_backoff_reps: '8 bis 10', addtype_max_reps: '1 bis 3' };
+
+  /**
+   * "10 bis 15" / "10-15" / "10–15" / "12" -> {min, max}; null when unreadable or outside lo..hi.
+   * @param {any} raw @param {number} lo @param {number} hi @returns {{min:number,max:number}|null}
+   */
+  function parseRange(raw, lo, hi) {
+    var s = String(raw == null ? '' : raw).trim().toLowerCase();
+    var m = /^(\d{1,3})\s*(?:bis|-|–|—|\.\.)\s*(\d{1,3})$/.exec(s) || /^(\d{1,3})$/.exec(s);
+    if (!m) return null;
+    var a = Number(m[1]), b = m[2] != null ? Number(m[2]) : a;
+    if (!(a >= lo && b <= hi && a <= b)) return null;
+    return { min: a, max: b };
+  }
+
+  /**
+   * Ranges for the runner's add dialog (bootstrap.addTypes) from the Config map; a missing/invalid key falls back to its default.
+   * @param {Record<string, any>} cfg @returns {{std:{reps:{min:number,max:number}}, hyp:{reps:{min:number,max:number}, rir:{min:number,max:number}}, top:{reps:{min:number,max:number}}, backoff:{reps:{min:number,max:number}}, max:{reps:{min:number,max:number}}}}
+   */
+  function addTypesFrom(cfg) {
+    var c = cfg || {};
+    /** @param {string} key */
+    var r = function (key) {
+      var spec = TRIGGER_KEYS[key];
+      var d = /** @type {Record<string,string>} */ (ADD_TYPE_DEFAULTS)[key];
+      return parseRange(c[key], spec.min || 0, spec.max || 99) || /** @type {{min:number,max:number}} */ (parseRange(d, spec.min || 0, spec.max || 99));
+    };
+    return { std: { reps: r('addtype_std_reps') }, hyp: { reps: r('addtype_hyp_reps'), rir: r('addtype_hyp_rir') }, top: { reps: r('addtype_top_reps') }, backoff: { reps: r('addtype_backoff_reps') }, max: { reps: r('addtype_max_reps') } };
+  }
 
   /** @param {any} v @returns {number} */
   function revOf(v) { var n = Number(v); return isFinite(n) ? n : 0; }
@@ -74,6 +113,11 @@ var SettingsCore = (function () {
       var n = Number(s);
       if (!Number.isInteger(n) || n < lo || n > hi) return { ok: false, msg: spec.label + ': Wert muss zwischen ' + lo + ' und ' + hi + ' liegen.' };
       return { ok: true, value: String(n) };
+    }
+    if (spec.range) {
+      var rg = parseRange(raw, spec.min || 0, spec.max || 99);
+      if (!rg) return { ok: false, msg: spec.label + ': Bereich wie „10 bis 15“ angeben (' + spec.min + '–' + spec.max + ', von ≤ bis).' };
+      return { ok: true, value: rg.min === rg.max ? String(rg.min) : rg.min + ' bis ' + rg.max };
     }
     if (spec.values) { // whitelist enum stored as text (TAB-01 Type stays 'text')
       var ev = String(raw == null ? '' : raw).trim();
@@ -163,7 +207,7 @@ var SettingsCore = (function () {
     return { ok: true };
   }
 
-  return { TRIGGER_KEYS: TRIGGER_KEYS, validateValue: validateValue, validateConfigWrite: validateConfigWrite, validateRoutingEdit: validateRoutingEdit, looksLikeDate: looksLikeDate, revOf: revOf };
+  return { TRIGGER_KEYS: TRIGGER_KEYS, ADD_TYPE_DEFAULTS: ADD_TYPE_DEFAULTS, parseRange: parseRange, addTypesFrom: addTypesFrom, validateValue: validateValue, validateConfigWrite: validateConfigWrite, validateRoutingEdit: validateRoutingEdit, looksLikeDate: looksLikeDate, revOf: revOf };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = SettingsCore;

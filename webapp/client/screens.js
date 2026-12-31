@@ -1773,6 +1773,13 @@ var TcScreens = (function () {
             h('select', { style: 'min-height:var(--tc-btn-min);', disabled: !!E.saveBusy[t.key], onchange: function (/** @type {any} */ ev) { var v = ev.target.value; E.draft[t.key] = v; render(); saveConfigKey(t.key, v); } },
               t.values.map(function (/** @type {any} */ o) { return h('option', { value: o.id, selected: curE === o.id ? '' : null }, o.de); }))]));
           if (t.key === 'learning_mode') { var lp = TS.learningProgressDe(E.learning, String(curE || '')); if (lp) trig.push(note(lp)); }
+        } else if (t.kind === 'range') { // "10 bis 15": saved on change (blur/enter); the server validates and normalises
+          var curR = curVal(t.key);
+          trig.push(h('label', { style: 'display:block;margin:0 0 var(--tc-gap);' }, [
+            h('span', { style: MUTED + 'display:block;margin:0 0 4px;' }, t.label),
+            h('input', { class: 'fld', type: 'text', inputmode: 'text', 'aria-label': t.label, placeholder: t.placeholder || '', value: curR == null ? '' : String(curR), disabled: !!E.saveBusy[t.key],
+              onchange: function (/** @type {any} */ ev) { var v = String(ev.target.value || '').trim(); if (!v) return; E.draft[t.key] = v; render(); saveConfigKey(t.key, v); } })
+          ]));
         } else if (t.kind === 'scopes') {
           var cur = TS.scopesOf(val);
           trig.push(h('div', { style: 'margin:0 0 var(--tc-gap);' }, [h('div', { style: MUTED + 'margin:0 0 4px;' }, t.label)].concat(t.scopes.map(function (/** @type {any} */ s) {
@@ -2098,7 +2105,7 @@ var TcScreens = (function () {
           return h('button', { type: 'button', 'aria-current': on ? 'page' : null, style: 'flex:1;min-height:var(--tc-btn-min);font-size:var(--tc-font-sm);border:0;background:' + (on ? 'var(--ink)' : 'var(--card)') + ';color:' + (on ? 'var(--bg)' : 'var(--ink)') + ';font-weight:' + (on ? '700' : '400') + ';',
             onclick: function () { setTab(t[0]); } }, t[1]);
         }));
-      root.appendChild(h('div', { style: 'padding-bottom:calc(var(--nav-h) + 8px);' }, body));
+      root.appendChild(h('div', { style: 'padding-bottom:calc(env(safe-area-inset-bottom, 0px) + 8px);' }, body));
       root.appendChild(bar);
       refocusDevSearch();
       if (w && w.scrollTo) { try { w.scrollTo(0, sy); } catch { /* fake DOM in tests */ } } // AFTER refocus: a focus() call would scroll again

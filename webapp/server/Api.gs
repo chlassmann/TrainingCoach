@@ -775,6 +775,7 @@ function Api_buildBootstrap_(sessionDate) {
     proposalsOpen: null,    // MIG-31/32
     budget: null,           // MIG-31/32
     nlBudgetMs: ApiNl_budgetMs_(ss) + API_NL_BUDGET_OVERHEAD_MS, // client budget for one api_nlInput call: Config nl_budget_ms + Apps-Script overhead (E-2.2)
+    addTypes: SettingsCore.addTypesFrom(ApiConfig_read_(ss)), // 31.12.2026: rep/RIR ranges of the runner's "+ Übung" set schemes (Config addtype_*)
     timings: (function () { /* P3-2: client poll timings from Config (seeded keys; WARN-defaulted until seeded, never an outage). P3-2 review: poll intervals are floored at 500 ms and maxPolls at 1 — a user-set 0/negative must not become a back-to-back poll burst. */
       var m = ApiConfig_read_(ss);
       var clamped = function (key, dflt, min, max) {

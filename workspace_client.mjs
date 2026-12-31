@@ -17,7 +17,12 @@ import {
   where,
   limit,
 } from 'firebase/firestore';
-import firebaseConfig from './firebase-applet-config.json';
+import appletConfig from './firebase-applet-config.json';
+import dbPin from './firestore-database.json';
+import { resolveFirebaseConfig } from './firebase_config.mjs';
+
+// Known pitfall: an OAuth setup can rewrite firebase-applet-config.json without firestoreDatabaseId; the pin file restores it.
+const firebaseConfig = resolveFirebaseConfig(appletConfig, dbPin);
 
 const SHEET_IMPORT_SCOPES = [
   'https://www.googleapis.com/auth/drive.readonly',
@@ -216,6 +221,7 @@ async function apiFetch(url, options = {}) {
     const err = new Error(body?.error || `Fehler ${res.status}`);
     err.status = res.status;
     err.errorScope = body?.errorScope || '';
+    err.body = body;
     throw err;
   }
   return body;
@@ -253,6 +259,52 @@ function installGasBridge() {
 }
 
 installGasBridge();
+
+// Device-independent client state (runner session snapshot, readiness gate) in Firestore via /api/state (client_state.mjs).
+// Revs are only remembered from this device's own writes or entries it wrote earlier, so a plain save never silently overwrites a
+// session another device owns: that returns {conflict} and the runner asks "hier fortsetzen?" before it re-sends with force.
+function installRemoteState() {
+  const DEVICE_KEY = 'tc.device.v1';
+  let deviceId = '';
+  try {
+    deviceId = localStorage.getItem(DEVICE_KEY) || '';
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(deviceId)) {
+      deviceId = 'dev_' + crypto.randomUUID().replace(/-/g, '').slice(0, 24);
+      localStorage.setItem(DEVICE_KEY, deviceId);
+    }
+  } catch {
+    deviceId = deviceId || 'dev_' + crypto.randomUUID().replace(/-/g, '').slice(0, 24);
+  }
+  /** @type {Record<string, number>} */
+  const revs = {};
+  window.TcRemoteState = {
+    deviceId,
+    async load() {
+      const body = await apiFetch('/api/state', { method: 'GET', skipAuthLogout: true });
+      const items = (body && body.items) || {};
+      for (const [k, e] of Object.entries(items)) {
+        if (e && e.deviceId === deviceId) revs[k] = Number(e.rev) || 0;
+      }
+      return items;
+    },
+    async save(key, value, opts = {}) {
+      try {
+        const body = await apiFetch('/api/state/' + encodeURIComponent(key), {
+          method: 'PUT',
+          skipAuthLogout: true,
+          body: JSON.stringify({ value: value === undefined ? null : value, deviceId, baseRev: revs[key] || 0, force: !!opts.force }),
+        });
+        revs[key] = body && body.entry ? Number(body.entry.rev) || 0 : 0;
+        return { ok: true, entry: body ? body.entry : null };
+      } catch (err) {
+        if (err && err.status === 409) return { ok: false, conflict: true, current: err.body ? err.body.current : null };
+        return { ok: false, status: err && err.status ? err.status : 0, error: err && err.message ? err.message : String(err) };
+      }
+    },
+  };
+}
+
+installRemoteState();
 
 // ---------- Direct Firestore SDK reads (rule-enforced) ----------
 

@@ -55,8 +55,8 @@
   .tc-disp-note { font-size: var(--tc-font-xs); line-height: 1.2; color: var(--mu); margin: 4px 0 0; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  body { font-family: system-ui, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 0 0 calc(var(--nav-h) + var(--tc-page-pad) + 4px + env(safe-area-inset-bottom, 0px)); font-size: var(--tc-font); line-height: 1.35; color: var(--ink); background: var(--bg); }
-  .top { display: flex; align-items: center; justify-content: space-between; gap: var(--tc-gap); padding: var(--tc-card-pad); background: var(--card); border-bottom: 2px solid var(--ink); }
+  body { font-family: system-ui, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 0 0 calc(var(--tc-page-pad) + 4px + env(safe-area-inset-bottom, 0px)); font-size: var(--tc-font); line-height: 1.35; color: var(--ink); background: var(--bg); }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: var(--tc-gap); padding: var(--tc-card-pad); background: var(--card); border-bottom: 2px solid var(--ink); position: sticky; top: 0; z-index: 60; }
   .brand { font-family: var(--disp); font-weight: 700; font-size: var(--tc-font-lg); letter-spacing: .06em; text-transform: uppercase; }
   #status { font-size: var(--tc-font-sm); font-weight: 700; padding: var(--tc-btn-pad); border-radius: var(--tc-radius); background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber); }
   /* notifications are pop-ups app-wide: system banners float as cards under the header, transient toasts stack on top (both above the tab bar) */
@@ -116,10 +116,16 @@
   button[aria-busy="true"]::after { content: ""; display: inline-block; width: .8em; height: .8em; margin-left: .5em; vertical-align: -.1em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: tc-spin .7s linear infinite; }
   @keyframes tc-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { button[aria-busy="true"]::after { animation: none; } }
-  #flow-nav { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); background: var(--card); border-top: 2px solid var(--ink); z-index: 50; }
-  #flow-nav button { overflow: hidden; text-overflow: ellipsis; padding: 0 2px; margin: 0; min-height: calc(var(--nav-h) - 4px); border: 0; border-radius: 0; font-size: var(--tc-font-sm); font-weight: 600; background: var(--card); border-top: 5px solid transparent; }
-  #flow-nav button[aria-selected="true"] { background: var(--ink); color: var(--bg); border-top-color: var(--plate); font-weight: 700; }
+  /* burger menu (31.12.2026, replaces the bottom tab bar): the tablist is a drop-down panel under the top bar */
+  #flow-menu-btn { display: inline-flex; align-items: center; gap: 6px; min-height: var(--tc-btn-min); padding: var(--tc-btn-pad); font-weight: 700; }
+  #flow-menu-btn .burger-ico { font-size: 1.25em; line-height: 1; }
+  #flow-nav { position: fixed; top: var(--tc-menu-top, 56px); right: 0; width: min(80vw, 300px); max-height: calc(100vh - var(--tc-menu-top, 56px)); overflow-y: auto; display: none; grid-template-columns: minmax(0, 1fr); background: var(--card); border: 2px solid var(--ink); border-right: 0; border-radius: 0 0 0 var(--tc-radius-lg); box-shadow: 0 8px 24px rgba(0,0,0,.25); z-index: 70; }
+  body.menu-open #flow-nav { display: grid; }
+  #flow-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.3); z-index: 65; }
+  #flow-nav button { text-align: left; overflow: hidden; text-overflow: ellipsis; padding: 0 var(--tc-card-pad); margin: 0; min-height: var(--nav-h); border: 0; border-radius: 0; border-bottom: 1px solid var(--ln); font-size: var(--tc-font); font-weight: 600; background: var(--card); border-left: 5px solid transparent; }
+  #flow-nav button[aria-selected="true"] { background: var(--ink); color: var(--bg); border-left-color: var(--plate); font-weight: 700; }
   body.running #flow-nav { display: none; } /* the runner owns the screen (its bottom sheet and Save/Finish must stay tappable) */
+  body.running #flow-menu-btn, body.running #flow-backdrop { display: none; }
   body.running { padding-bottom: 0; }
   body.running #status { display: none; } /* D17: no connectivity header while training */
   /* Körper form (TcShot DOM) */
@@ -150,12 +156,13 @@
   #shot-photo { width: var(--tc-check); height: var(--tc-check); }
   #shot-msg { margin-top: var(--tc-gap); }
   pre { white-space: pre-wrap; font-size: var(--tc-font-sm); background: var(--field-bg); border: 1px solid var(--ln); padding: var(--tc-card-pad); border-radius: var(--tc-radius); max-height: 40vh; overflow: auto; }
-  @media (max-width: 380px) { button.primary { font-size: var(--tc-font-lg); } .shot-grid { grid-template-columns: 1fr; } #flow-nav button { font-size: var(--tc-font-xs); } }
+  @media (max-width: 380px) { button.primary { font-size: var(--tc-font-lg); } .shot-grid { grid-template-columns: 1fr; } #flow-menu-btn .burger-lbl { display: none; } }
   @media (prefers-reduced-motion: no-preference) { button { transition: background-color .12s; } }
 </style>
 </head>
 <body>
-<header class="top"><span class="brand">Trainingscoach</span><div id="status" role="status" hidden></div></header>
+<header class="top"><span class="brand">Trainingscoach</span><div id="status" role="status" hidden></div><button type="button" id="flow-menu-btn" aria-label="Menü öffnen" aria-expanded="false" aria-controls="flow-nav" aria-haspopup="true"><span class="burger-ico" aria-hidden="true">&#9776;</span><span class="burger-lbl" id="flow-menu-label">Heute</span></button></header>
+<div id="flow-backdrop" hidden></div>
 <div id="banners"></div>
 <div id="tc-toasts" aria-live="polite"></div>
 
@@ -359,7 +366,7 @@
   [['TcRunner', 'runner'], ['TcScreens', 'screens'], ['TcSafety', 'safety'], ['TcShot', 'shot']].forEach(function (m) {
     try {
       var mod = window[m[0]];
-      var ctx = { queue: queue, kick: function (immediate) { return auto.kick(immediate); }, $: $, banner: banner, notify: notify, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, call: call, decide: decide, deep: window.TC_DEEP, canStart: canStart, safetyOwnsReadiness: true, shotOwnsBody: true, safetyState: function () { return window.TcSafety && TcSafety.getState ? TcSafety.getState() : null; }, checkText: function (t) { return window.TcSafety && TcSafety.checkText ? TcSafety.checkText(t) : { blocked: false, lines: [] }; }, bootstrap: function () { return lastBoot; }, root: $(m[1] + '-root') };
+      var ctx = { queue: queue, kick: function (immediate) { return auto.kick(immediate); }, $: $, banner: banner, notify: notify, lsGet: lsGet, lsSet: lsSet, isoToday: isoToday, call: call, decide: decide, deep: window.TC_DEEP, canStart: canStart, safetyOwnsReadiness: true, shotOwnsBody: true, safetyState: function () { return window.TcSafety && TcSafety.getState ? TcSafety.getState() : null; }, checkText: function (t) { return window.TcSafety && TcSafety.checkText ? TcSafety.checkText(t) : { blocked: false, lines: [] }; }, bootstrap: function () { return lastBoot; }, remote: function () { return window.TcRemoteState || null; }, root: $(m[1] + '-root') };
       if (flow && flow.hooks[m[1]]) Object.assign(ctx, flow.hooks[m[1]]);
       if (mod && mod.init) mod.init(ctx);
     } catch (e) { banner('init-' + m[1], 'Modul ' + m[1] + ' konnte nicht starten: ' + e.message, false); }

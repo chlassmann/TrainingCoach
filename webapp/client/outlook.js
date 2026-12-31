@@ -307,7 +307,7 @@ var TcOutlook = (function () {
   function transferBarEl(ctx, rerender) {
     var n = Object.keys(st.pend).length;
     if (!n) return null;
-    return h('div', { style: 'position:fixed;left:var(--tc-page-pad);right:var(--tc-page-pad);bottom:calc(var(--nav-h) + 6px);z-index:50;display:flex;flex-wrap:wrap;gap:var(--tc-gap);align-items:center;padding:var(--tc-card-pad);border:1px solid var(--amber);border-radius:var(--tc-radius);background:var(--card);' }, [
+    return h('div', { style: 'position:fixed;left:var(--tc-page-pad);right:var(--tc-page-pad);bottom:calc(env(safe-area-inset-bottom, 0px) + 6px);z-index:50;display:flex;flex-wrap:wrap;gap:var(--tc-gap);align-items:center;padding:var(--tc-card-pad);border:1px solid var(--amber);border-radius:var(--tc-radius);background:var(--card);' }, [
       h('span', { style: 'flex:1;font-weight:700;' }, n + ' Änderung' + (n === 1 ? '' : 'en') + ' offen'),
       h('button', { type: 'button', style: BTN_ON, onclick: function () { transfer(ctx, rerender); } }, 'Übertragen'),
       h('button', { type: 'button', style: BTN, onclick: function () { st.pend = {}; st.sel = {}; rerender(); } }, 'Verwerfen')

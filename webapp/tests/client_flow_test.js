@@ -285,7 +285,7 @@ test('review(C): the plan panel names the gym like the chips (label, not the raw
 });
 test('review(D,E): tab bar columns are minmax(0,1fr); the "tut weh" row has a gap to the chips above', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'client', 'Index.html'), 'utf8');
-  assert.ok(/#flow-nav\s*\{[^}]*repeat\(5,\s*minmax\(0,\s*1fr\)\)/.test(html), 'equal columns');
+  assert.ok(/#flow-nav\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(html), 'burger panel: one entry per row, never wider than the panel');
   assert.ok(/#safety-root \.chips \+ \.chips\s*\{[^}]*margin-top:\s*8px/.test(html), '8px gap');
   assert.ok(/\.ferr\s*\{/.test(html), 'field error style');
 });

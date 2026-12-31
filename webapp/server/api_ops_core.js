@@ -194,7 +194,7 @@ var ApiOpsCore = (function () {
     var mapped = exerciseId !== '';
     var row = {
       Change_ID: changeId, Ts: now, Entity: 'plan', Entity_ID: p.sessionId, Action: 'update', Before_Json: '',
-      After_Json: JSON.stringify({ exerciseAdd: { slotId: p.slotId, exerciseId: exerciseId, exerciseTyped: p.exerciseTyped, sets: p.sets, mapped: mapped } }),
+      After_Json: JSON.stringify({ exerciseAdd: { slotId: p.slotId, exerciseId: exerciseId, exerciseTyped: p.exerciseTyped, sets: p.sets, scheme: p.scheme || 'std', mapped: mapped } }),
       Source: 'user', Proposal_ID: '', Reason: 'Ungeplante Übung zur Einheit hinzugefügt'
     };
     add('ChangeLog', row);

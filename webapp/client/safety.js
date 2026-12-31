@@ -206,7 +206,32 @@ var TcSafety = (function () {
     return e;
   }
 
-  function persist() { try { ctx.lsSet(STATE_KEY, JSON.stringify(current)); } catch { /* storage full: state stays in memory */ } }
+  function persist() {
+    try { ctx.lsSet(STATE_KEY, JSON.stringify(current)); } catch { /* storage full: state stays in memory */ }
+    var rm = remoteStore();
+    if (rm && current) Promise.resolve(rm.save('safety', current, { force: true })).catch(function () { /* offline: the Readiness op in the queue is the durable record */ }); // last writer wins across devices
+  }
+  /** @returns {any} TcRemoteState (Firestore deploy) or null */
+  function remoteStore() { return ctx && typeof ctx.remote === 'function' ? ctx.remote() : null; }
+  /**
+   * Today's gate result (or a running pain mode) from another device: the readiness check-in done on the phone also unlocks the
+   * start on the tablet. Only fills a gap — a local result of today is never replaced.
+   */
+  function restoreRemote() {
+    var rm = remoteStore();
+    if (!rm || typeof rm.load !== 'function') return;
+    Promise.resolve(rm.load()).then(function (/** @type {any} */ items) {
+      var s = items && items.safety && items.safety.value;
+      if (!s || typeof s !== 'object') return;
+      var usable = s.date === ctx.isoToday() || !!s.painMode;
+      if (!usable || (current && current.date === ctx.isoToday())) return;
+      if (current && current.painMode && !s.painMode && s.date !== ctx.isoToday()) return;
+      current = s;
+      try { ctx.lsSet(STATE_KEY, JSON.stringify(current)); } catch { /* ignore */ }
+      render();
+      if (typeof ctx.onRemoteRestore === 'function') { try { ctx.onRemoteRestore(); } catch { /* shell hook */ } }
+    }, function () { /* offline: stay with the local state */ });
+  }
   function restore() {
     try {
       var raw = ctx.lsGet(STATE_KEY);
@@ -425,6 +450,7 @@ var TcSafety = (function () {
     current = null;
     restore();
     render();
+    restoreRemote();
   }
 
   /** The flow shell changed an answer outside this module (gym, time): redraw the select/saved view, the selection stays. */
