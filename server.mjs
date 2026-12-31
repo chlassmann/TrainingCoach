@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assembleDist } from './webapp/build.mjs';
-import { createGasRuntimeFromSnapshot } from './gas_runtime.mjs';
+import { SYSTEM_PROPS_TABLE, createGasRuntimeFromSnapshot } from './gas_runtime.mjs';
 import {
   FirestoreApiError,
   buildDefaultSeedTabs,
@@ -11,6 +11,7 @@ import {
   flushRuntimeMutationsToFirestore,
   getWorkspaceDoc,
   hydrateFirestoreWorkspace,
+  loadSingleTable,
   normalizeTabsWithSchema,
   saveTablesToFirestore,
   upsertWorkspaceDoc,
@@ -28,6 +29,7 @@ import {
   trashDriveFile,
 } from './sheets_sync.mjs';
 import { prefetchCatalogResponses } from './catalog_http.mjs';
+import { CLIENT_STATE_TABLE, applyStatePut, parseStateMatrix, publicEntry, stateToMatrix } from './client_state.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -131,16 +133,29 @@ function enqueueForUser(uid, task) {
 }
 
 async function flushEntryMutations(auth, entry, mutations) {
-  if (!mutations || !mutations.length) return;
+  const propsMatrix =
+    typeof entry.runtime.drainScriptPropsChange === 'function' ? entry.runtime.drainScriptPropsChange() : null;
+  if ((!mutations || !mutations.length) && !propsMatrix) return;
   try {
-    await flushRuntimeMutationsToFirestore(
-      auth.idToken,
-      auth.user.uid,
-      entry.runtime,
-      mutations,
-      entry.persistedState
-    );
-    if (mutations.some((m) => m && m.op === 'insertSheet')) {
+    if (mutations && mutations.length) {
+      await flushRuntimeMutationsToFirestore(
+        auth.idToken,
+        auth.user.uid,
+        entry.runtime,
+        mutations,
+        entry.persistedState
+      );
+    }
+    if (propsMatrix) {
+      // Script Properties (LLM keys/base URLs, import watermarks) live in the _sys_props system table.
+      await saveTablesToFirestore(
+        auth.idToken,
+        auth.user.uid,
+        [{ title: SYSTEM_PROPS_TABLE, values: propsMatrix }],
+        entry.persistedState
+      );
+    }
+    if ((mutations || []).some((m) => m && m.op === 'insertSheet')) {
       await upsertWorkspaceDoc(auth.idToken, auth.user, {
         tabCount: entry.runtime.spreadsheet.getSheets().length,
         schemaVersion,
@@ -243,7 +258,7 @@ function renderIndex(query) {
 
   html = html.replace(
     '<title>Trainingscoach</title>',
-    '<title>Trainingscoach</title>\n<meta name="description" content="Hypertrophie- und Krafttrainings-Webapp mit Firebase-Firestore-Datenbank, Tagesplanung, Trainings-Runner, Wochenvolumen, Körper-Tracking und Ausblick.">\n<meta property="og:title" content="Trainingscoach">\n<meta property="og:description" content="Hypertrophie- und Krafttrainings-Webapp mit Firebase-Firestore-Datenbank.">\n<style>body.ws-gated main, body.ws-gated #flow-nav { visibility: hidden; pointer-events: none; }</style>'
+    '<title>Trainingscoach</title>\n<meta name="description" content="Hypertrophie- und Krafttrainings-Webapp mit Firebase-Firestore-Datenbank, Tagesplanung, Trainings-Runner, Wochenvolumen, Körper-Tracking und Ausblick.">\n<meta property="og:title" content="Trainingscoach">\n<meta property="og:description" content="Hypertrophie- und Krafttrainings-Webapp mit Firebase-Firestore-Datenbank.">\n<style>body.ws-gated main, body.ws-gated #flow-nav, body.ws-gated #flow-menu-btn { visibility: hidden; pointer-events: none; }</style>'
   );
   html = html.replace('<body>', '<body class="ws-gated">');
 
@@ -885,6 +900,47 @@ app.post('/api/db/catalog-sync', async (req, res) => {
       }
     });
     return res.json(result);
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
+// Device-independent client state (training session snapshot, readiness gate): read fresh from Firestore on every call so a
+// second device sees the latest save; writes serialise per user and use Rev-based conflict detection (client_state.mjs).
+app.get('/api/state', async (req, res) => {
+  const auth = requireFirebaseAuth(req, res);
+  if (!auth) return;
+  try {
+    const { values } = await loadSingleTable(auth.idToken, auth.user.uid, CLIENT_STATE_TABLE);
+    /** @type {Record<string, any>} */
+    const items = {};
+    for (const [k, e] of parseStateMatrix(values)) items[k] = publicEntry(e);
+    return res.json({ items, serverTs: new Date().toISOString() });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
+app.put('/api/state/:key', async (req, res) => {
+  const auth = requireFirebaseAuth(req, res);
+  if (!auth) return;
+  const key = String(req.params.key || '');
+  try {
+    const out = await enqueueForUser(auth.user.uid, async () => {
+      const { values, persistedState } = await loadSingleTable(auth.idToken, auth.user.uid, CLIENT_STATE_TABLE);
+      const map = parseStateMatrix(values);
+      const r = applyStatePut(map, key, req.body || {}, new Date().toISOString());
+      if (!r.ok) return r;
+      await saveTablesToFirestore(
+        auth.idToken,
+        auth.user.uid,
+        [{ title: CLIENT_STATE_TABLE, values: stateToMatrix(map) }],
+        persistedState
+      );
+      return r;
+    });
+    if (!out.ok) return res.status(out.status).json({ error: out.error, current: out.current || null });
+    return res.json({ ok: true, entry: out.entry });
   } catch (err) {
     return sendError(res, err);
   }

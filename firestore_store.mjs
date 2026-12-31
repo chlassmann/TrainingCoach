@@ -2,15 +2,38 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PIN_FILE, resolveFirebaseConfig } from './firebase_config.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const firebaseConfig = JSON.parse(
-  fs.readFileSync(path.join(ROOT, 'firebase-applet-config.json'), 'utf8')
-);
 
-export const PROJECT_ID = String(firebaseConfig.projectId || '');
-export const DATABASE_ID = String(firebaseConfig.firestoreDatabaseId || '(default)');
+/** @param {string} file @returns {any} parsed JSON or null when the file is absent */
+function readJsonIfExists(file) {
+  if (!fs.existsSync(file)) return null;
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+/**
+ * Applet config merged with the pinned database id (firebase_config.mjs). Throws when the id is missing or conflicting.
+ * @param {string} rootDir
+ */
+export function loadFirebaseConfig(rootDir) {
+  return resolveFirebaseConfig(
+    readJsonIfExists(path.join(rootDir, 'firebase-applet-config.json')),
+    readJsonIfExists(path.join(rootDir, PIN_FILE))
+  );
+}
+
+const firebaseConfig = loadFirebaseConfig(ROOT);
+
+export const PROJECT_ID = String(firebaseConfig.projectId);
+export const DATABASE_ID = String(firebaseConfig.firestoreDatabaseId);
 export const CHUNK_SIZE = 150;
+/** Prefix of server-only tables (never exposed as a workbook tab). */
+export const SYSTEM_TABLE_PREFIX = '_sys_';
+/** @param {string} title */
+export function isSystemTable(title) {
+  return String(title || '').startsWith(SYSTEM_TABLE_PREFIX);
+}
 export const MAX_HEADERS = 80;
 export const MAX_CHUNK_BYTES = 420_000; // Safe margin under Firestore's 1 MiB document limit after protobuf overhead
 export const MAX_COMMIT_BYTES = 2_500_000; // Safe margin under Firestore's 10 MiB documents:commit request limit
@@ -487,6 +510,84 @@ async function mapPool(items, concurrency, worker) {
 }
 
 /**
+ * Load one TableMeta document plus its chunks into a sheet matrix and the chunk-diff state used by saveTablesToFirestore.
+ * @param {string} idToken @param {string} uid @param {{id: string, data: any}} tDoc
+ */
+async function hydrateTableDoc(idToken, uid, tDoc) {
+  const t = tDoc.data;
+  const tableId = tDoc.id;
+  const chunkCount = Number(t.chunkCount || 0);
+  let chunkDocs = [];
+  if (chunkCount > 0) {
+    chunkDocs = await runQuery(
+      idToken,
+      `users/${encodeURIComponent(uid)}/tables/${encodeURIComponent(tableId)}`,
+      {
+        from: [{ collectionId: 'chunks' }],
+        where: {
+          compositeFilter: {
+            op: 'AND',
+            filters: [
+              {
+                fieldFilter: {
+                  field: { fieldPath: 'ownerId' },
+                  op: 'EQUAL',
+                  value: { stringValue: uid },
+                },
+              },
+              {
+                fieldFilter: {
+                  field: { fieldPath: 'tableId' },
+                  op: 'EQUAL',
+                  value: { stringValue: tableId },
+                },
+              },
+            ],
+          },
+        },
+        limit: 1000,
+      },
+      `listChunks:${tableId}`
+    );
+  }
+
+  const parsedChunks = chunkDocs.map((cDoc) => ({
+    chunkIndex: Number(cDoc.data.chunkIndex || 0),
+    rows: Array.isArray(cDoc.data.rows) ? cDoc.data.rows : [],
+  }));
+  const matrix = tableDocsToMatrix(
+    { headers: Array.isArray(t.headers) ? t.headers : [], rowCount: Number(t.rowCount || 0) },
+    parsedChunks
+  );
+
+  const payload = matrixToTablePayload(String(t.tableName || tableId), matrix);
+  const chunkHashes = new Map();
+  const existingChunks = new Set();
+  for (const c of parsedChunks) {
+    existingChunks.add(c.chunkIndex);
+    const h = crypto.createHash('sha1').update(JSON.stringify(c.rows)).digest('hex');
+    chunkHashes.set(c.chunkIndex, h);
+  }
+  const persisted = {
+    exists: true,
+    tableName: String(t.tableName || tableId),
+    metaHash: payload.metaHash,
+    chunkHashes,
+    existingChunks,
+  };
+
+  return {
+    persisted,
+    sheetId: 0,
+    tableId,
+    title: String(t.tableName || tableId),
+    rowCount: Math.max(1000, matrix.length + 50),
+    colCount: Math.max(26, (matrix[0]?.length || 0) + 5),
+    values: matrix,
+  };
+}
+
+/**
  * Hydrate the full Trainingscoach workspace from Firestore for one verified user.
  * Uses rule-compliant `ownerId == uid` queries bounded by `limit`.
  * @param {string} idToken
@@ -528,111 +629,81 @@ export async function hydrateFirestoreWorkspace(idToken, uid) {
         tabs: [],
       },
       tabs: [],
+      system: {},
       persistedState: new Map(),
     };
+}
+
+/** @type {Map<string, { exists: true, tableName: string, metaHash: string, chunkHashes: Map<number, string>, existingChunks: Set<number> }>} */
+const persistedState = new Map();
+
+const hydratedTabs = await mapPool(tableDocs, 8, async (tDoc) => {
+  const tab = await hydrateTableDoc(idToken, uid, tDoc);
+  persistedState.set(tab.tableId, tab.persisted);
+  return tab;
+});
+
+// System tables (_sys_*: Script Properties, session snapshots) are server state, not workbook tabs: keep them out of the GAS
+// spreadsheet, the export and the sheet sync.
+/** @type {Record<string, any[][]>} */
+const system = {};
+for (let i = hydratedTabs.length - 1; i >= 0; i--) {
+  if (isSystemTable(hydratedTabs[i].title)) {
+    system[hydratedTabs[i].title] = hydratedTabs[i].values;
+    hydratedTabs.splice(i, 1);
   }
+}
+hydratedTabs.forEach((tab, idx) => {
+  tab.sheetId = idx + 1;
+});
 
-  /** @type {Map<string, { exists: true, tableName: string, metaHash: string, chunkHashes: Map<number, string>, existingChunks: Set<number> }>} */
+return {
+  workspace,
+  meta: {
+    spreadsheetId: `firestore:${uid}`,
+    title: workspace.sourceSheetTitle
+      ? `Firestore (${workspace.sourceSheetTitle})`
+      : 'Trainingscoach Firestore',
+    timeZone: 'Europe/Berlin',
+    storageMode: 'firestore',
+    sourceSheetId: workspace.sourceSheetId || '',
+    sourceSheetTitle: workspace.sourceSheetTitle || '',
+    tabs: hydratedTabs.map((t) => ({
+      sheetId: t.sheetId,
+      title: t.title,
+      rowCount: t.rowCount,
+      colCount: t.colCount,
+    })),
+  },
+  tabs: hydratedTabs,
+  system,
+  persistedState,
+};
+}
+
+/**
+ * Fresh read of a single (system) table, bypassing the per-user runtime cache: device B must see what device A wrote a second ago.
+ * @param {string} idToken @param {string} uid @param {string} title
+ * @returns {Promise<{values: any[][], persistedState: Map<string, any>}>} empty matrix when the table does not exist yet
+ */
+export async function loadSingleTable(idToken, uid, title) {
+  const tableId = toTableId(title);
   const persistedState = new Map();
-
-  const hydratedTabs = await mapPool(tableDocs, 8, async (tDoc) => {
-    const t = tDoc.data;
-    const tableId = tDoc.id;
-    const chunkCount = Number(t.chunkCount || 0);
-    let chunkDocs = [];
-    if (chunkCount > 0) {
-      chunkDocs = await runQuery(
-        idToken,
-        `users/${encodeURIComponent(uid)}/tables/${encodeURIComponent(tableId)}`,
-        {
-          from: [{ collectionId: 'chunks' }],
-          where: {
-            compositeFilter: {
-              op: 'AND',
-              filters: [
-                {
-                  fieldFilter: {
-                    field: { fieldPath: 'ownerId' },
-                    op: 'EQUAL',
-                    value: { stringValue: uid },
-                  },
-                },
-                {
-                  fieldFilter: {
-                    field: { fieldPath: 'tableId' },
-                    op: 'EQUAL',
-                    value: { stringValue: tableId },
-                  },
-                },
-              ],
-            },
-          },
-          limit: 1000,
-        },
-        `listChunks:${tableId}`
-      );
-    }
-
-    const parsedChunks = chunkDocs.map((cDoc) => ({
-      chunkIndex: Number(cDoc.data.chunkIndex || 0),
-      rows: Array.isArray(cDoc.data.rows) ? cDoc.data.rows : [],
-    }));
-    const matrix = tableDocsToMatrix(
-      { headers: Array.isArray(t.headers) ? t.headers : [], rowCount: Number(t.rowCount || 0) },
-      parsedChunks
+  let doc = null;
+  try {
+    doc = await fsFetchJson(
+      `${REST_BASE}/users/${encodeURIComponent(uid)}/tables/${encodeURIComponent(tableId)}`,
+      idToken,
+      { method: 'GET' },
+      `getTable:${tableId}`
     );
-
-    const payload = matrixToTablePayload(String(t.tableName || tableId), matrix);
-    const chunkHashes = new Map();
-    const existingChunks = new Set();
-    for (const c of parsedChunks) {
-      existingChunks.add(c.chunkIndex);
-      const h = crypto.createHash('sha1').update(JSON.stringify(c.rows)).digest('hex');
-      chunkHashes.set(c.chunkIndex, h);
-    }
-    persistedState.set(tableId, {
-      exists: true,
-      tableName: String(t.tableName || tableId),
-      metaHash: payload.metaHash,
-      chunkHashes,
-      existingChunks,
-    });
-
-    return {
-      sheetId: 0,
-      tableId,
-      title: String(t.tableName || tableId),
-      rowCount: Math.max(1000, matrix.length + 50),
-      colCount: Math.max(26, (matrix[0]?.length || 0) + 5),
-      values: matrix,
-    };
-  });
-
-  hydratedTabs.forEach((tab, idx) => {
-    tab.sheetId = idx + 1;
-  });
-
-  return {
-    workspace,
-    meta: {
-      spreadsheetId: `firestore:${uid}`,
-      title: workspace.sourceSheetTitle
-        ? `Firestore (${workspace.sourceSheetTitle})`
-        : 'Trainingscoach Firestore',
-      timeZone: 'Europe/Berlin',
-      storageMode: 'firestore',
-      sourceSheetId: workspace.sourceSheetId || '',
-      sourceSheetTitle: workspace.sourceSheetTitle || '',
-      tabs: hydratedTabs.map((t) => ({
-        sheetId: t.sheetId,
-        title: t.title,
-        rowCount: t.rowCount,
-        colCount: t.colCount,
-      })),
-    },
-    tabs: hydratedTabs,
-    persistedState,
-  };
+  } catch (err) {
+    if (err instanceof FirestoreApiError && err.status === 404) return { values: [], persistedState };
+    throw err;
+  }
+  const tab = await hydrateTableDoc(idToken, uid, decodeDoc(doc));
+  persistedState.set(tab.tableId, tab.persisted);
+  return { values: tab.values, persistedState };
 }
 
 /**

@@ -27,7 +27,7 @@
  *   loadCheck?:LoadCheckBanner|null, loadChanges?:number, prefilled?:{rowNo:number, part:number, was:string}|null}} Exercise
  * @typedef {{rowNo:number, part:number, suggest:number, direction:'up'|'down'|null, fromKg:number, rir:number, targetRir:{min:number,max:number}, remaining:number[], reason?:string, repRange?:{min:number,max:number}|null, exerciseName?:string, why?:string, whyBusy?:boolean}} LoadCheckBanner
  * @typedef {{v:number, sessionId:string, date:string, gymId:string, sessionType:string, blockWeek:number|string, planItemId:string, planSnapshotId:string, planContent:any,
- *   planOverride?:boolean, planOverrideReason?:string, planRevisionCode?:string, timeBudgetMin:number, startedAt:number, exercises:Exercise[], cur:number, timerEnd:number, closed:boolean,
+ *   planOverride?:boolean, planOverrideReason?:string, planRevisionCode?:string, timeBudgetMin:number, startedAt:number, exercises:Exercise[], cur:number, timerEnd:number, closed:boolean, paused?:{at:number}|null,
  *   finish:{shown:boolean, sent:boolean, min:number|null, rpe:number|null, context:any, aborted?:boolean, reopened?:boolean}}} State
  * @typedef {{enqueue:(type:string, payload:any)=>{opId:string}, now:()=>number, random:()=>number,
  *   rules:{parseWeight?:Function, nextLoad?:Function, topSetBackoff?:Function, loadCheck?:Function}, params:Record<string,number>, boot:any,
@@ -36,6 +36,7 @@
 var TcRunner = (function () {
   'use strict';
   var STATE_KEY = 'tc.runner.v1';
+  var CLOSED_KEY = 'tc.runner.closed.v1'; // last finished/aborted session id: a server snapshot of it is never restored
   var BOOT_KEY = 'tc.bootstrap.v2';
   var GYM_KEY = 'tc.runner.gym.v1';
   var GYM_KEY_LEGACY = 'tc.runner.gym'; // pre-v1 key: migrated on first read (see lsGetMigrated)
@@ -1084,10 +1085,62 @@ var TcRunner = (function () {
       if (dates.indexOf(date) < 0) dates.push(date);
     } catch { /* read-only boot copy */ }
   }
+  /** Set schemes of the "+ Übung" dialog (31.12.2026). Ranges come from bootstrap.addTypes (Config addtype_*, editable in Einstellungen). */
+  var ADD_SCHEMES = [['std', 'Standard'], ['hyp', 'Hypertrophie'], ['top', 'Top-Set + Back-Off'], ['max', 'Maximalmessung']];
+  /** @type {{std:{reps:{min:number,max:number}}, hyp:{reps:{min:number,max:number}, rir:{min:number,max:number}}, top:{reps:{min:number,max:number}}, backoff:{reps:{min:number,max:number}}, max:{reps:{min:number,max:number}}}} */
+  var ADD_TYPE_FALLBACK = { std: { reps: { min: 10, max: 15 } }, hyp: { reps: { min: 8, max: 12 }, rir: { min: 1, max: 2 } }, top: { reps: { min: 4, max: 6 } }, backoff: { reps: { min: 8, max: 10 } }, max: { reps: { min: 1, max: 3 } } };
+  /** @param {any} boot @returns {typeof ADD_TYPE_FALLBACK} */
+  function addTypesOf(boot) {
+    var t = boot && boot.addTypes;
+    /** @param {any} r @param {{min:number,max:number}} d */
+    var ok = function (r, d) { return r && typeof r.min === 'number' && typeof r.max === 'number' && r.min <= r.max ? { min: r.min, max: r.max } : d; };
+    var F = ADD_TYPE_FALLBACK;
+    return { std: { reps: ok(t && t.std && t.std.reps, F.std.reps) }, hyp: { reps: ok(t && t.hyp && t.hyp.reps, F.hyp.reps), rir: ok(t && t.hyp && t.hyp.rir, F.hyp.rir) },
+      top: { reps: ok(t && t.top && t.top.reps, F.top.reps) }, backoff: { reps: ok(t && t.backoff && t.backoff.reps, F.backoff.reps) }, max: { reps: ok(t && t.max && t.max.reps, F.max.reps) } };
+  }
+  /** @param {{min:number,max:number}} r */
+  function rangeDe(r) { return r.min === r.max ? String(r.min) : r.min + '–' + r.max; }
+  /**
+   * Shape of an added exercise per scheme: rows (role, reps, rir) plus the exercise's targets.
+   * std/hyp: n work sets · top: 1 top set + (n-1) back-offs (weight from the back-off rule once the top set is logged) · max: (n-1) warm-ups + 1 measurement set.
+   * @param {string} scheme @param {number} n @param {any} boot
+   * @returns {{rows:Array<{role:string, reps:number, rir:number|null}>, repRange:{min:number,max:number}, targetRir:{min:number,max:number}|null, topSet:boolean, backoffRepRange:{min:number,max:number}|null, note:string}}
+   */
+  function addSchemeShape(scheme, n, boot) {
+    var T = addTypesOf(boot);
+    /** @type {Array<{role:string, reps:number, rir:number|null}>} */ var rows = [];
+    var i;
+    if (scheme === 'top') {
+      var nt = Math.max(2, n);
+      rows.push({ role: 'top', reps: T.top.reps.min, rir: 1 });
+      for (i = 1; i < nt; i++) rows.push({ role: 'backoff', reps: T.backoff.reps.min, rir: null });
+      return { rows: rows, repRange: T.top.reps, targetRir: { min: 1, max: 1 }, topSet: true, backoffRepRange: T.backoff.reps, note: 'Top-Set + Back-Off' };
+    }
+    if (scheme === 'max') {
+      for (i = 1; i < n; i++) rows.push({ role: 'warmup', reps: Math.max(T.max.reps.max, 5), rir: null });
+      rows.push({ role: 'top', reps: T.max.reps.min, rir: 0 });
+      return { rows: rows, repRange: T.max.reps, targetRir: { min: 0, max: 0 }, topSet: false, backoffRepRange: null, note: 'Maximalmessung' };
+    }
+    if (scheme === 'hyp') {
+      for (i = 0; i < n; i++) rows.push({ role: 'work', reps: T.hyp.reps.min, rir: null });
+      return { rows: rows, repRange: T.hyp.reps, targetRir: T.hyp.rir, topSet: false, backoffRepRange: null, note: 'Hypertrophie' };
+    }
+    for (i = 0; i < n; i++) rows.push({ role: 'work', reps: T.std.reps.min, rir: null });
+    return { rows: rows, repRange: T.std.reps, targetRir: null, topSet: false, backoffRepRange: null, note: '' };
+  }
+  /** @param {string} scheme @param {any} boot @returns {string} one German line under the scheme chips */
+  function addSchemeHint(scheme, boot) {
+    var T = addTypesOf(boot);
+    if (scheme === 'hyp') return 'Arbeitssätze mit ' + rangeDe(T.hyp.reps) + ' Wiederholungen, RIR ' + rangeDe(T.hyp.rir) + '.';
+    if (scheme === 'top') return '1 Top-Satz mit ' + rangeDe(T.top.reps) + ' Wdh. (RIR 1), danach Back-Off-Sätze mit ' + rangeDe(T.backoff.reps) + ' Wdh.; das Back-Off-Gewicht kommt aus dem Top-Satz.';
+    if (scheme === 'max') return 'Aufwärmsätze, dann 1 Messsatz mit ' + rangeDe(T.max.reps) + ' Wdh. bis RIR 0. „Sätze“ zählt den Messsatz mit.';
+    return 'Arbeitssätze mit ' + rangeDe(T.std.reps) + ' Wiederholungen, ohne RIR-Ziel.';
+  }
+
   /**
    * "+ Übung": free text, exact alias hit gives the Exercise_ID, otherwise exerciseId '' = unmapped (the empty id is the flag the server and volumeWeek see;
    * notes also carry "unmapped"). Declares the slot with one exercise_add (ChangeLog, no Sets rows); the sets are written later with set_add (Status unplanned) under the same slotId.
-   * @param {State} st @param {{name:string, sets?:number, note?:string, exerciseId?:string}} input @param {Deps} deps @returns {Exercise|null}
+   * @param {State} st @param {{name:string, sets?:number, note?:string, exerciseId?:string, scheme?:string}} input @param {Deps} deps @returns {Exercise|null}
    */
   function addExercise(st, input, deps) {
     var name = String(input.name || '').trim();
@@ -1097,15 +1150,19 @@ var TcRunner = (function () {
     var repeat = weekConflict(hit, st.date, deps.boot); // B7: a performed repeat is saved (the server only warns); it never blocks
     var idx = st.exercises.length;
     var base = 'x' + (idx + 1) + rid(deps.random, 3);
+    var scheme = ADD_SCHEMES.some(function (x) { return x[0] === input.scheme; }) ? String(input.scheme) : 'std';
+    var shape = addSchemeShape(scheme, n, deps.boot);
+    var userNote = String(input.note || '').trim();
+    var note = (shape.note && userNote.indexOf(shape.note) < 0 ? shape.note + (userNote ? ' · ' + userNote : '') : userNote).slice(0, 200); // the scheme stays visible in the Sets notes / report (e.g. "Maximalmessung")
     /** @type {Exercise} */
     var ex = { kind: 'single', name: name, tab: name.length > 10 ? name.slice(0, 10) + '…' : name, unplanned: true, unmapped: !hit, weekRepeat: repeat, assisted: false, region: 'upper',
-      restSec: deps.params['rest.default.sec'] || DEFAULT_REST_SEC, repRange: null, targetRir: null, topSet: false, note: String(input.note || '').trim().slice(0, 200), unit: 'kg', src: '',
+      restSec: deps.params['rest.default.sec'] || DEFAULT_REST_SEC, repRange: shape.repRange, targetRir: shape.targetRir, topSet: shape.topSet, backoffRepRange: shape.backoffRepRange, note: note, unit: 'kg', src: '',
       group: nextGroup(st), knownDevice: false, backoff: null,
-      parts: [{ exerciseId: hit, name: name, slotId: base + 'p1', gymBound: false, newDevice: false, plateStep: DEFAULT_PLATE_STEP }], rows: [] };
-    for (var i = 0; i < n; i++) ex.rows.push({ no: i + 1, role: 'work', status: 'pending', unplanned: true, solo: false, editing: false, corrected: false, cells: [{ weightRaw: '', reps: DEFAULT_REPS, rir: null, opId: '' }] });
+      parts: [{ exerciseId: hit, name: name, slotId: base + 'p1', gymBound: false, newDevice: false, plateStep: DEFAULT_PLATE_STEP, repRange: shape.repRange, targetRir: shape.targetRir }], rows: [] };
+    shape.rows.forEach(function (r, i) { ex.rows.push({ no: i + 1, role: r.role, status: 'pending', unplanned: true, solo: false, editing: false, corrected: false, cells: [{ weightRaw: '', reps: r.reps || DEFAULT_REPS, rir: r.rir, opId: '' }] }); });
     st.exercises.push(ex);
     st.cur = idx;
-    deps.enqueue('exercise_add', { sessionId: st.sessionId, slotId: ex.parts[0].slotId, exerciseId: hit, exerciseTyped: name, sets: n });
+    deps.enqueue('exercise_add', { sessionId: st.sessionId, slotId: ex.parts[0].slotId, exerciseId: hit, exerciseTyped: name, sets: shape.rows.length, scheme: scheme });
     return ex;
   }
   /** Performed order: an exercise gets its position when its first set is logged or skipped (tabs and "↑/↓" are free, so the tab index is not the order). @param {State} st @param {Exercise} ex @returns {number} 1-based */
@@ -1617,8 +1674,12 @@ var TcRunner = (function () {
     }
     if (sheet === 'add') {
       var dr = v.ui.draft || { nn: '', ns: '', nt: '' };
+      var curScheme = v.ui.addType || 'std';
+      var schemeChips = '<div class="mu" id="tcr-addtype-l">Art</div><div class="row" role="group" aria-labelledby="tcr-addtype-l" style="flex-wrap:wrap;gap:6px">' + ADD_SCHEMES.map(function (x) {
+        return '<button data-act="addtype" data-t="' + x[0] + '" aria-pressed="' + (x[0] === curScheme ? 'true' : 'false') + '">' + esc(x[1]) + '</button>'; }).join('') + '</div>' +
+        '<div class="mu" id="tcr-addtype-hint">' + esc(addSchemeHint(curScheme, _deps && _deps.boot)) + '</div>';
       return '<div class="sheet"><div class="in"><div class="row"><h2>+ Übung</h2><span class="sp"></span><button data-act="closesheet">Schließen</button></div>' +
-        '<div class="mu">Übung wählen (passend zu Einheit und Gym)</div><div id="tcr-picker"></div>' +
+        '<div class="mu">Übung wählen (passend zu Einheit und Gym)</div><div id="tcr-picker"></div>' + schemeChips +
         '<label class="mu" for="tcr-nn">Gewählte Übung oder Name (Freitext)</label><input class="fld" id="tcr-nn" type="text" autocomplete="off" placeholder="z. B. Triceps Kickback" value="' + esc(dr.nn) + '">' +
         (v.ui.addMsg ? '<div class="note" id="tcr-amsg" style="border-color:var(--red)">' + esc(v.ui.addMsg) + '</div>' : '') + '<div id="tcr-sugs"></div><div class="row" style="margin-top:6px"><span>Sätze</span><span class="sp"></span><button data-act="nsets" data-d="-1">−</button><input class="wi" id="tcr-ns" type="text" inputmode="numeric" value="' + esc(dr.ns || '3') + '" style="flex:none;width:64px"><button data-act="nsets" data-d="1">+</button></div>' +
         '<label class="mu" for="tcr-nt">Notiz (optional)</label><textarea id="tcr-nt" placeholder="z. B. Gerät frei geworden">' + esc(dr.nt) + '</textarea><button class="ok" data-act="doadd">Hinzufügen</button></div></div>';
@@ -1787,6 +1848,74 @@ var TcRunner = (function () {
     return 'Bereitschaft ' + sf.code + ': ' + eff + '.';
   }
 
+  // ---------- device-independent session (pause / crash / other device) ----------
+  // The session snapshot is mirrored to the server (ctx.remote, Firestore system table) together with the ops of this session that
+  // are still in the local queue: another device that takes over re-queues them with their ORIGINAL opIds (OpsDedup makes the
+  // re-send idempotent), so no set confirmed on device A is lost when A never comes back online.
+  /** @type {number} days a session snapshot of another device stays offered */
+  var HANDOFF_MAX_AGE_DAYS = 3;
+
+  /** @param {State} st @param {number} now @returns {State} */
+  function pauseSession(st, now) { st.paused = { at: now }; st.timerEnd = 0; return st; }
+  /** @param {State} st @returns {State} */
+  function resumePaused(st) { st.paused = null; return st; }
+
+  /**
+   * @param {State} st @param {Array<{opId:string, type:string, payload:any}>} queued ops still in the local queue
+   * @param {any} fuState follow-up poll state (or null) @param {number} now
+   * @returns {{v:number, st:State, ops:any[], fu:any, savedAt:number}}
+   */
+  function handoffPayload(st, queued, fuState, now) {
+    var ops = (queued || []).filter(function (o) { return !!o && !!o.payload && o.payload.sessionId === st.sessionId; });
+    return { v: 1, st: st, ops: ops, fu: fuState || null, savedAt: now };
+  }
+
+  /** @param {string} a ISO date @param {string} b ISO date @returns {number} whole days b - a */
+  function dayDiff(a, b) { var x = Date.parse(a + 'T00:00:00Z'), y = Date.parse(b + 'T00:00:00Z'); return isFinite(x) && isFinite(y) ? Math.round((y - x) / 86400000) : 9999; }
+
+  /**
+   * What to do with the server snapshot at start / on return to the page.
+   * 'none' nothing to do · 'push' upload the local session (server has none, or only an older copy of this device) ·
+   * 'restore' this device's own snapshot while the local copy is gone (storage cleared / crash) · 'offer' a session of another
+   * device: ask "hier fortsetzen?" · 'takenover' the local session was claimed by another device meanwhile.
+   * @param {{value:any, deviceId:string, updatedAt:string, rev:number}|null} remote
+   * @param {State|null} local @param {string} myDevice @param {string} todayIso
+   * @returns {'none'|'push'|'restore'|'offer'|'takenover'}
+   */
+  function handoffDecision(remote, local, myDevice, todayIso) {
+    var v = remote && remote.value;
+    var rs = v && v.v === 1 && v.st && typeof v.st.sessionId === 'string' && Array.isArray(v.st.exercises) && !v.st.closed ? v.st : null;
+    if (!rs || dayDiff(String(rs.date || ''), todayIso) > HANDOFF_MAX_AGE_DAYS) return local ? 'push' : 'none';
+    var mine = remote && remote.deviceId === myDevice;
+    if (mine) return local ? 'push' : 'restore';
+    if (local && local.sessionId === rs.sessionId) return 'takenover';
+    return 'offer';
+  }
+
+  /** @param {State} st @returns {string} */
+  function pausedHtml(st) {
+    var at = st.paused && st.paused.at ? new Date(st.paused.at) : null;
+    var hhmm = at ? ('0' + at.getHours()).slice(-2) + ':' + ('0' + at.getMinutes()).slice(-2) : '';
+    var doneSets = 0, allSets = 0;
+    st.exercises.forEach(function (x) { x.rows.forEach(function (r) { if (r.status === 'deleted') return; allSets++; if (r.status === 'done' || r.status === 'skipped') doneSets++; }); });
+    return '<div class="tcr"><header><div class="row"><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1></div></header><main><div class="card" id="tcr-paused"><h2>Training pausiert</h2>' +
+      '<div class="mu">' + (hhmm ? 'Seit ' + esc(hhmm) + ' Uhr · ' : '') + esc(doneSets + ' von ' + allSets + ' Sätzen erledigt') + '</div>' +
+      '<div class="mu">Der Stand ist gespeichert – auch auf einem anderen Gerät kannst du hier weitermachen.</div>' +
+      '<button class="ok" data-act="unpause">Training fortsetzen</button><button data-act="abort">Einheit beenden</button></div></main></div>';
+  }
+
+  /** @param {{value:any, deviceId:string, updatedAt:string}} remote @returns {string} */
+  function handoffHtml(remote) {
+    var rs = remote && remote.value && remote.value.st;
+    if (!rs) return '';
+    var at = remote.updatedAt ? new Date(remote.updatedAt) : null;
+    var hhmm = at && isFinite(at.getTime()) ? ('0' + at.getHours()).slice(-2) + ':' + ('0' + at.getMinutes()).slice(-2) : '?';
+    var paused = !!rs.paused;
+    return '<div class="card" id="tcr-handoff" role="alert"><h2>' + (paused ? 'Pausiertes Training' : 'Training läuft auf einem anderen Gerät') + '</h2>' +
+      '<div class="mu">' + esc(String(rs.sessionType || 'Einheit') + ' · ' + String(rs.date || '')) + ' · Stand ' + esc(hhmm) + ' Uhr</div>' +
+      '<button class="ok" data-act="handoffyes">Hier fortsetzen</button><button data-act="handoffno">Nicht jetzt</button></div>';
+  }
+
   /**
    * Whole screen as HTML. No connectivity or timing header (D17): only the per-set dot.
    * @param {State|null} st @param {{now:number, ui:any, pending:Record<string,boolean>, rejected:Record<string,boolean>, startInfo?:any, blocked?:string, readiness?:string, canPlan?:boolean, fuLine?:string, types?:Array<{key:string,label:string}>|null}} view @param {Deps} deps @returns {string}
@@ -1815,7 +1944,7 @@ var TcRunner = (function () {
         '</div><div class="acts"><button data-act="abort">Einheit beenden</button></div></div></main>' + sheetHtml(view.ui.sheet || '', st, view, deps) + '</div>';
     }
     var done = allDone(st.exercises);
-    var h = '<div class="tcr"><header><div class="row"><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1><span class="sp"></span><button data-act="weekopen" aria-label="Wochenbelastung je Muskelgruppe anzeigen">Woche</button><button data-act="noteopen">Notiz</button><button data-act="nlopen">Anweisung</button></div></header>' +
+    var h = '<div class="tcr"><header><div class="row"><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1><span class="sp"></span><button data-act="pause" aria-label="Training pausieren und später (auch auf einem anderen Gerät) fortsetzen">Pausieren</button><button data-act="weekopen" aria-label="Wochenbelastung je Muskelgruppe anzeigen">Woche</button><button data-act="noteopen">Notiz</button><button data-act="nlopen">Anweisung</button></div></header>' +
       (view.ui.assess && view.ui.assess.text ? '<div class="note cal" id="tcr-assess" role="status">' + esc(view.ui.assess.text) + '</div>' : '') +
       '<div class="timer" id="tcr-timer"><span class="mu">Pause</span><b id="tcr-tt"></b><span class="sp"></span><button data-act="tadd">+30 s</button><button data-act="tskip">Überspringen</button></div>' +
       '<div class="tabs">' + st.exercises.map(function (x, i) { return '<button data-act="tab" data-i="' + i + '" class="' + (i === st.cur ? 'on' : '') + (x.rows.length && x.rows.every(function (r) { return r.status === 'skipped'; }) ? ' sk' : '') + '">' + (i + 1) + ' ' + esc(x.tab) + '</button>'; }).join('') +
@@ -1846,7 +1975,7 @@ var TcRunner = (function () {
     var g = /** @type {any} */ (globalThis);
     /** @type {State|null} */
     var st = null;
-    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, swapReason?:string, ssFrom:number|null, rpe:number|null, finishContext?:any, fcedit?:boolean, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, repeatOk?:string, nlDraft:string, noteDraft:string, noteMsg:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null, week:{state:string, data:any, err:string, seq:number}, assess:{busy:boolean, text:string, verdict:string}|null, assessPopup?:string, ml?:any}} */
+    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, swapReason?:string, ssFrom:number|null, rpe:number|null, finishContext?:any, fcedit?:boolean, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, repeatOk?:string, nlDraft:string, noteDraft:string, noteMsg:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null, week:{state:string, data:any, err:string, seq:number}, assess:{busy:boolean, text:string, verdict:string}|null, assessPopup?:string, ml?:any, handoff?:any, addType?:string}} */
     var ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', noteDraft: '', noteMsg: '', nl: null, week: { state: '', data: null, err: '', seq: 0 }, assess: null };
 
     function boot() {
@@ -1987,10 +2116,89 @@ var TcRunner = (function () {
       if (saveTimer || typeof setTimeout !== 'function') return;
       saveTimer = setTimeout(function () { saveTimer = null; saveNow(); }, 800);
     }
-    function saveNow() { saveDirty = false; if (st) { try { ctx.lsSet(STATE_KEY, JSON.stringify(st)); } catch { /* storage full: queue still holds the ops */ } } }
+    function saveNow() { saveDirty = false; if (st) { try { ctx.lsSet(STATE_KEY, JSON.stringify(st)); } catch { /* storage full: queue still holds the ops */ } schedulePush(); } }
     function save() { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } saveNow(); }
     function flushSave() { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } if (saveDirty) saveNow(); }
-    function clearSaved() { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } saveDirty = false; try { ctx.lsSet(STATE_KEY, ''); } catch { /* ignore */ } }
+    function clearSaved() {
+      if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } saveDirty = false;
+      try { if (st && st.sessionId) ctx.lsSet(CLOSED_KEY, String(st.sessionId)); ctx.lsSet(STATE_KEY, ''); } catch { /* ignore */ }
+      rs.pending = true; rs.clearing = true; // finished/aborted: the server snapshot goes too (retried until it is gone)
+      if (typeof setTimeout === 'function') setTimeout(function () { pushNow(false); }, 0); else pushNow(false);
+    }
+    // ---- server mirror of the session (ctx.remote: TcRemoteState from workspace_client; absent in the Apps Script deploy) ----
+    var remote = typeof ctx.remote === 'function' ? ctx.remote() : null;
+    /** @type {{ready:boolean, timer:any, pending:boolean, off:boolean, busy:boolean, again:boolean, againForce:boolean, clearing:boolean, p:Promise<any>|null}} */
+    var rs = { ready: false, timer: null, pending: false, off: false, busy: false, again: false, againForce: false, clearing: false, p: null };
+    function schedulePush() {
+      if (!remote || rs.off) return;
+      rs.pending = true;
+      if (!rs.ready || rs.timer || typeof setTimeout !== 'function') return;
+      rs.timer = setTimeout(function () { rs.timer = null; pushNow(false); }, 1000); // short: a takeover on another device starts from this snapshot
+    }
+    /** @param {boolean} force @returns {Promise<any>} */
+    function pushNow(force) {
+      if (!remote || rs.off || !rs.ready) return Promise.resolve();
+      if (rs.timer) { clearTimeout(rs.timer); rs.timer = null; }
+      if (rs.busy) { rs.again = true; rs.againForce = rs.againForce || !!force; return rs.p || Promise.resolve(); } // review: a forced retry queued while busy must stay forced (else 409 loop)
+      rs.pending = false;
+      var live = st && !st.closed ? st : null;
+      var value = live ? handoffPayload(live, ctx.queue && typeof ctx.queue.peek === 'function' ? ctx.queue.peek() : [], fu, Date.now()) : null;
+      var wasClearing = !live;
+      rs.busy = true;
+      rs.p = Promise.resolve(remote.save('runner', value, { force: !!force })).then(function (/** @type {any} */ r) {
+        if (r && r.conflict) onConflict(r.current);
+        else if (r && r.status === 413) { rs.off = true; if (typeof ctx.banner === 'function') ctx.banner('handoff-size', 'Training zu groß für die Geräte-Synchronisierung; es bleibt auf diesem Gerät gespeichert.', false); }
+        else if (!r || !r.ok) rs.pending = true; // offline / server error: retried on the next save, 'online' or page return
+        else if (wasClearing) rs.clearing = false;
+      }, function () { rs.pending = true; }).then(function () {
+        rs.busy = false;
+        if (rs.again) { var f = rs.againForce; rs.again = false; rs.againForce = false; pushNow(f); }
+      });
+      return rs.p;
+    }
+    /** @param {any} current the server entry that refused our write */
+    function onConflict(current) {
+      var d = handoffDecision(current, st, remote ? remote.deviceId : '', ctx.isoToday());
+      if (d === 'takenover') { takenOver(current); return; }
+      if (d === 'offer') { if (st) rs.off = true; else { rs.clearing = false; ui.handoff = current; render(); } return; } // another device runs a different session: leave its snapshot alone
+      pushNow(true); // the server copy is stale (closed / old / ours): overwrite it
+    }
+    /** @param {any} current */
+    function takenOver(current) {
+      if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } saveDirty = false;
+      st = null; try { ctx.lsSet(STATE_KEY, ''); } catch { /* ignore */ } // the local queue keeps delivering this device's ops
+      ui.sheet = ''; ui.handoff = current;
+      if (typeof ctx.banner === 'function') ctx.banner('handoff', 'Dieses Training wurde auf einem anderen Gerät übernommen.', false);
+      render();
+    }
+    /** @param {any} cur server entry @param {boolean} claim user tapped "Hier fortsetzen" (takeover + unpause) */
+    function adopt(cur, claim) {
+      var v = cur && cur.value; if (!v || !v.st) return;
+      st = /** @type {State} */ (v.st); backfillOrder(st);
+      if (claim) resumePaused(st);
+      if (Array.isArray(v.ops) && v.ops.length && ctx.queue && typeof ctx.queue.replay === 'function') ctx.queue.replay(v.ops); // unsent sets of the other device, original opIds
+      if (v.fu && !fu) { fu = v.fu; fuSave(); }
+      ui.handoff = null; ui.sheet = '';
+      try { ctx.lsSet(STATE_KEY, JSON.stringify(st)); } catch { /* storage full */ }
+      loadDeviceCtx(String(st.gymId));
+      render();
+      pushNow(claim);
+      if (typeof ctx.kick === 'function') ctx.kick(true);
+    }
+    function remoteCheck() {
+      if (!remote || typeof remote.load !== 'function') return Promise.resolve();
+      return Promise.resolve(remote.load()).then(function (/** @type {any} */ items) {
+        rs.ready = true;
+        var cur = (items && items.runner) || null;
+        var closedId = ctx.lsGet(CLOSED_KEY) || '';
+        if (cur && cur.value && cur.value.st && closedId && cur.value.st.sessionId === closedId && !st) { rs.clearing = true; if (cur.deviceId === remote.deviceId) pushNow(false); return; } // finished here, the clear never reached the server
+        var d = handoffDecision(cur, st, remote.deviceId, ctx.isoToday());
+        if (d === 'restore') adopt(cur, false);
+        else if (d === 'offer') { if (st) rs.off = true; else { ui.handoff = cur; render(); } }
+        else if (d === 'takenover') takenOver(cur);
+        else if (d === 'push' || rs.pending) pushNow(false);
+      }, function () { rs.ready = true; if (st || rs.clearing) rs.pending = true; });
+    }
     /** @returns {{pending:Record<string,boolean>, rejected:Record<string,boolean>}} */
     function queueView() {
       /** @type {Record<string,boolean>} */ var pending = {};
@@ -2291,7 +2499,9 @@ var TcRunner = (function () {
       var nowDone = !!st && allDone(st.exercises);
       if (nowDone && !ui.wasDone) ui.exView = false; // the report shows again each time the last set is finished
       ui.wasDone = nowDone;
-      root.innerHTML = renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { canPlan: typeof ctx.call === 'function', fuLine: fuLine(fu), reviewLine: revLine, startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()) }), deps());
+      var html = st && st.paused ? pausedHtml(st) : renderHtml(st, Object.assign({ now: Date.now(), ui: ui }, queueView(), { canPlan: typeof ctx.call === 'function', fuLine: fuLine(fu), reviewLine: revLine, startInfo: st ? null : startInfo(), blocked: blockReason(), readiness: st ? '' : readinessLine(readinessNow()) }), deps());
+      if (!st && ui.handoff) html = html.replace('<main>', '<main>' + handoffHtml(ui.handoff));
+      root.innerHTML = html;
       if (openingAssess) {
         var closeAssess = /** @type {HTMLElement|null} */ (root.querySelector('#tcr-assess-close'));
         if (closeAssess) closeAssess.focus();
@@ -2299,7 +2509,7 @@ var TcRunner = (function () {
       if (st && (ui.sheet === 'add' || ui.sheet === 'swap')) mountPicker();
       if (st && ui.sheet === 'week' && ui.week.state === '') loadWeekVol();
       tickTimer();
-      if (typeof ctx.onRender === 'function') { try { ctx.onRender(!!st); } catch { /* shell hook must never break the runner */ } }
+      if (typeof ctx.onRender === 'function') { try { ctx.onRender(!!st && !st.paused, !!st && !!st.paused); } catch { /* shell hook must never break the runner */ } } // paused: the app shell (menu, other tabs) is usable again
     }
     function sync(/** @type {boolean} */ open) {
       if (open) ui.sheet = 'finish';
@@ -2332,6 +2542,7 @@ var TcRunner = (function () {
       assessPending = [];
       ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', noteDraft: '', noteMsg: '', nl: null, week: { state: '', data: null, err: '', seq: 0 }, assess: null };
       enqueueStart(st, d);
+      rs.off = false; // a new session mirrors again even if an earlier one was left to another device
       loadDeviceCtx(gymId); // E-9: shared-device hint needs the gym's links + device last loads
       sync(false);
       return true;
@@ -2418,7 +2629,11 @@ var TcRunner = (function () {
       if (act === 'nledit') { if (ui.nl) ui.nl = { busy: false, opId: ui.nl.opId, res: null, err: '', safety: '' }; render(); return; }
       if (act === 'nldiscard') { ui.sheet = ''; ui.nl = null; ui.nlDraft = ''; render(); return; }
       if (act === 'closesheet') { ui.sheet = ''; render(); return; }
+      if (act === 'handoffyes') { if (!st && ui.handoff) adopt(ui.handoff, true); return; }
+      if (act === 'handoffno') { ui.handoff = null; render(); return; }
       if (!st) return;
+      if (act === 'pause') { pauseSession(st, Date.now()); ui.sheet = ''; save(); render(); pushNow(false); if (typeof ctx.kick === 'function') Promise.resolve(ctx.kick(true)).then(function () { pushNow(false); }, function () { /* offline: the snapshot carries the ops */ }); return; }
+      if (act === 'unpause') { resumePaused(st); save(); render(); return; }
       if (act === 'maxload') { ui.ml = { i: st.cur, w: '', reps: '', rir: '0', pv: null, err: '', busy: false, done: null }; ui.sheet = 'maxload'; render(); return; }
       if (act === 'mlpreview' || act === 'mlsave') {
         var mls = ui.ml, mlex = mls && st.exercises[mls.i], mlId = mlex && mlex.parts[0] && mlex.parts[0].exerciseId;
@@ -2452,7 +2667,7 @@ var TcRunner = (function () {
         }, function () { mus.busy = false; mus.err = 'Keine Verbindung — bitte erneut versuchen.'; render(); });
         return;
       }
-      if (act === 'abort') { ui.sheet = 'abort'; render(); return; } // P17: in-app confirm sheet (window.confirm is blocked in the sandboxed iframe)
+      if (act === 'abort') { if (st.paused) resumePaused(st); ui.sheet = 'abort'; render(); return; } // P17: in-app confirm sheet (window.confirm is blocked in the sandboxed iframe)
       if (act === 'abortyes') { abortSession(st, d); clearSaved(); st = null; ui.sheet = ''; sync(false); return; }
       if (blockReason()) { render(); return; }
       var i = st.cur; var ex = st.exercises[i]; var row = ex && activeRow(ex);
@@ -2497,7 +2712,8 @@ var TcRunner = (function () {
       }
       if (act === 'tadd') { addRest(st, Date.now(), 30); save(); tickTimer(); return; }
       if (act === 'tskip') { st.timerEnd = 0; save(); tickTimer(); return; }
-      if (act === 'addex') { loadPickerWeek(); ui.sheet = 'add'; ui.addMsg = ''; ui.repeatOk = ''; ui.draft = { nn: '', ns: '', nt: '' }; ui.pickId = ''; ui.pickName = ''; render(); return; }
+      if (act === 'addex') { loadPickerWeek(); ui.sheet = 'add'; ui.addMsg = ''; ui.repeatOk = ''; ui.draft = { nn: '', ns: '', nt: '' }; ui.pickId = ''; ui.pickName = ''; ui.addType = 'std'; render(); return; }
+      if (act === 'addtype') { var tt = String(t.dataset.t || ''); if (!ADD_SCHEMES.some(function (x) { return x[0] === tt; })) return; ui.draft = { nn: val('tcr-nn'), ns: val('tcr-ns'), nt: val('tcr-nt') }; ui.addType = tt; render(); return; } // keeps what was typed
       if (act === 'map') { var me = st && st.exercises[Number(t.dataset.ex)]; if (me) openMap(me, d); return; }
       if (act === 'sug') { var nn = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-nn')); if (nn) { nn.value = t.dataset.name; var sg = root.querySelector('#tcr-sugs'); if (sg) sg.innerHTML = sugsHtml(nn.value, d.boot); } return; }
       if (act === 'nsets') { var ns = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-ns')); if (ns) ns.value = String(Math.max(1, Math.min(10, (Number(ns.value) || 3) + Number(t.dataset.d)))); return; }
@@ -2511,7 +2727,7 @@ var TcRunner = (function () {
           ui.repeatOk = addKey; ui.sheet = 'add'; ui.addMsg = 'Diese Übung wurde diese Woche schon trainiert bzw. für einen anderen Tag geplant. Noch einmal auf „Hinzufügen“ tippen, um sie trotzdem zu speichern.'; ui.draft = { nn: dn, ns: ds, nt: dt }; render(); return;
         }
         ui.repeatOk = '';
-        var made = addExercise(st, { name: dn, sets: Number(ds), note: dt, exerciseId: ui.pickName === dn.trim() ? ui.pickId : '' }, d);
+        var made = addExercise(st, { name: dn, sets: Number(ds), note: dt, exerciseId: ui.pickName === dn.trim() ? ui.pickId : '', scheme: ui.addType || 'std' }, d);
         if (made) { ui.sheet = ''; ui.addMsg = ''; save(); noteEdit('Übung hinzugefügt: ' + dn + ' (' + ds + ' Sätze)'); render(); if (made.unmapped) openMap(made, d); }
         else { ui.addMsg = 'Übung kann nicht hinzugefügt werden: Name fehlt.'; ui.draft = { nn: dn, ns: ds, nt: dt }; render(); } // D171: a name the catalogue does not know gets its mapping popup right away
         return;
@@ -2545,6 +2761,7 @@ var TcRunner = (function () {
     resume();
     if (st) loadDeviceCtx(String(/** @type {State} */ (st).gymId)); // E-9: a resumed session gets its deviceCtx too
     render();
+    remoteCheck(); // other device / crash with lost storage / server copy of a pause
     fuTick(); // a follow-up restored from storage (offline finish, reload) continues without waiting for the next sync()
     var fuHandle = /** @type {any} */ (setInterval(fuTick, 15000)); // retry of a waiting/lock-busy follow-up; fuTick is a no-op when nothing is due
     if (fuHandle && typeof fuHandle.unref === 'function') fuHandle.unref();
@@ -2553,11 +2770,11 @@ var TcRunner = (function () {
     var pageDoc = /** @type {any} */ (g.document); // P2-6: a debounced save must not die with the page
     if (pageDoc && typeof pageDoc.addEventListener === 'function') {
       pageDoc.addEventListener('visibilitychange', function () {
-        if (pageDoc.hidden) flushSave();
-        else { tickTimer(); fuTick(); revTick(); }
+        if (pageDoc.hidden) { flushSave(); if (rs.pending || rs.timer) pushNow(false); }
+        else { tickTimer(); fuTick(); revTick(); if (rs.ready) remoteCheck(); } // back on the page: another device may have taken over
       });
       var pageWin = /** @type {any} */ (g.window || pageDoc.defaultView || pageDoc);
-      if (pageWin !== pageDoc && typeof pageWin.addEventListener === 'function') pageWin.addEventListener('pagehide', flushSave);
+      if (pageWin !== pageDoc && typeof pageWin.addEventListener === 'function') { pageWin.addEventListener('pagehide', flushSave); pageWin.addEventListener('online', function () { if (rs.pending) pushNow(false); }); }
       else if (pageWin === pageDoc && typeof pageWin.addEventListener === 'function') pageWin.addEventListener('pagehide', flushSave); // test double: only the doc object exists
     }
     /**
@@ -2578,7 +2795,8 @@ var TcRunner = (function () {
     }
     TcRunner.setPlanInput = setPlanInput;
     TcRunner.start = start;
-    TcRunner.isActive = function () { return !!st; };
+    TcRunner.isActive = function () { return !!st && !st.paused; };
+    TcRunner.isPaused = function () { return !!st && !!st.paused; };
     TcRunner.rerender = function () { render(); }; // the shell changed what the panel shows (readiness committed)
   }
 
@@ -2589,11 +2807,13 @@ var TcRunner = (function () {
     /** @type {((opts?:{gymId?:string, timeBudgetMin?:number, plan?:Plan, planOverride?:boolean, planOverrideReason?:string, planRevisionCode?:string})=>boolean)|undefined} */ start: undefined,
     GYM_RE: GYM_RE, GYM_KEY: GYM_KEY, gymLabel: gymLabel,
     /** @type {(()=>boolean)|undefined} */ isActive: undefined,
+    /** @type {(()=>boolean)|undefined} */ isPaused: undefined,
     /** @type {(()=>void)|undefined} */ rerender: undefined,
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string, readiness?:string}, opts?:{replan?:boolean,force?:boolean})=>void)|undefined} */ setPlanInput: undefined,
     logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, reviewLineOf: reviewLineOf, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
       planListHtml: planListHtml, startPlanGate: startPlanGate, unverifiedHint: unverifiedHint, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
       cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, addRepeats: addRepeats, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, replanHtml: replanHtml, revisionHtml: revisionHtml, llmReviewHtml: llmReviewHtml, sugsHtml: sugsHtml, mmss: mmss,
+      addSchemeShape: addSchemeShape, addSchemeHint: addSchemeHint, ADD_SCHEMES: ADD_SCHEMES, pauseSession: pauseSession, resumePaused: resumePaused, handoffPayload: handoffPayload, handoffDecision: handoffDecision, pausedHtml: pausedHtml, handoffHtml: handoffHtml,
       runLoadCheck: runLoadCheck, loadCheckHtml: loadCheckHtml, acceptLoadCheck: acceptLoadCheck, dismissLoadCheck: dismissLoadCheck,
       sharedDeviceAt: sharedDeviceAt, sharedDeviceHint: sharedDeviceHint, deviceNameFor: deviceNameFor, lastRows: lastRows, splitSuperset: splitSuperset, humanIds: humanIds,
       nlContextOf: nlContextOf, nlOpId: nlOpId, nlClassDe: nlClassDe, nlHandleEnv: nlHandleEnv, nlBudgetMs: nlBudgetMs, nlResultHtml: nlResultHtml, applyNlLocal: applyNlLocal, NL_UNAVAILABLE: NL_UNAVAILABLE }

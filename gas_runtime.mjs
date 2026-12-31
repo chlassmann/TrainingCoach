@@ -234,6 +234,41 @@ function formatDateWithPattern(date, timeZone, pattern) {
  * @param {{meta:{spreadsheetId:string, title:string, timeZone:string}, tabs:Array<{sheetId:number, title:string, rowCount:number, colCount:number, values:any[][]}>}} snapshot
  * @param {string} ownerEmail
  */
+export const SYSTEM_PROPS_TABLE = '_sys_props';
+/** Derived per runtime (auth user, workspace id, env key) — never written to Firestore. */
+export const RUNTIME_ONLY_PROPS = new Set(['OWNER_EMAIL', 'SPREADSHEET_ID']);
+
+/** @param {any[][]|undefined} matrix [['Key','Value'], ...] @returns {Array<[string, string]>} */
+export function propsFromMatrix(matrix) {
+  if (!Array.isArray(matrix) || matrix.length < 2) return [];
+  const head = (matrix[0] || []).map((c) => String(c || '').trim());
+  const ki = head.indexOf('Key');
+  const vi = head.indexOf('Value');
+  if (ki < 0 || vi < 0) return [];
+  /** @type {Array<[string, string]>} */
+  const out = [];
+  for (let i = 1; i < matrix.length; i++) {
+    const k = String((matrix[i] || [])[ki] ?? '').trim();
+    if (k) out.push([k, String((matrix[i] || [])[vi] ?? '')]);
+  }
+  return out;
+}
+
+/**
+ * @param {Map<string, string>} props
+ * @param {Map<string, string>} [envDefaults] env-derived values: not persisted while unchanged (an env key rotation must still apply)
+ * @returns {any[][]}
+ */
+export function propsToMatrix(props, envDefaults = new Map()) {
+  const rows = [['Key', 'Value']];
+  for (const k of Array.from(props.keys()).sort()) {
+    const v = String(props.get(k));
+    if (RUNTIME_ONLY_PROPS.has(k) || envDefaults.get(k) === v) continue;
+    rows.push([k, v]);
+  }
+  return rows;
+}
+
 export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
   const activeEmail = String(ownerEmail || process.env.OWNER_EMAIL || 'coach@local.dev');
   const spreadsheetId = snapshot.meta.spreadsheetId;
@@ -280,9 +315,32 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
     ['OWNER_EMAIL', activeEmail],
     ['SPREADSHEET_ID', spreadsheetId],
   ]);
+  /** @type {Map<string, string>} */
+  const envProps = new Map();
   if (process.env.GEMINI_API_KEY) {
-    scriptProps.set('GEMINI_KEY', process.env.GEMINI_API_KEY);
+    envProps.set('GEMINI_KEY', String(process.env.GEMINI_API_KEY));
+    scriptProps.set('GEMINI_KEY', String(process.env.GEMINI_API_KEY));
   }
+  // Script Properties persist in Firestore (system table _sys_props, see firestore_store.mjs SYSTEM_PROPS_TABLE): in real Apps Script
+  // they survive between executions; here the runtime is rebuilt on every rehydrate (TTL, restart, write error), so LLM keys, base
+  // URLs and job/import watermarks were lost after ~2 minutes. A user-set value wins over the env default; derived keys never persist.
+  for (const [k, v] of propsFromMatrix(snapshot.system && snapshot.system[SYSTEM_PROPS_TABLE])) {
+    if (!RUNTIME_ONLY_PROPS.has(k)) scriptProps.set(k, v);
+  }
+  let propsDirty = false;
+  const setProp = (k, v) => {
+    const key = String(k);
+    const val = String(v);
+    if (scriptProps.get(key) === val) return;
+    scriptProps.set(key, val);
+    if (!RUNTIME_ONLY_PROPS.has(key)) propsDirty = true;
+  };
+  const deleteProp = (k) => {
+    const key = String(k);
+    if (!scriptProps.has(key)) return;
+    scriptProps.delete(key);
+    if (!RUNTIME_ONLY_PROPS.has(key)) propsDirty = true;
+  };
 
   const cacheMap = new Map();
   const scriptCache = {
@@ -500,8 +558,9 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
     PropertiesService: {
       getScriptProperties: () => ({
         getProperty: (k) => (scriptProps.has(k) ? scriptProps.get(k) : null),
-        setProperty: (k, v) => { scriptProps.set(k, String(v)); },
-        deleteProperty: (k) => { scriptProps.delete(k); },
+        setProperty: (k, v) => { setProp(k, v); },
+        deleteProperty: (k) => { deleteProp(k); },
+        setProperties: (obj) => { for (const [k, v] of Object.entries(obj || {})) setProp(k, v); },
         getProperties: () => Object.fromEntries(scriptProps.entries()),
       }),
     },
@@ -655,10 +714,17 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
       return scriptProps.has(key) ? scriptProps.get(key) : null;
     },
     setScriptProperty(key, val) {
-      scriptProps.set(String(key), String(val));
+      setProp(key, val);
     },
     deleteScriptProperty(key) {
-      scriptProps.delete(String(key));
+      deleteProp(key);
     },
+    /** Persistable Script Properties as a Key/Value matrix when they changed since the last call, else null. */
+    drainScriptPropsChange() {
+      if (!propsDirty) return null;
+      propsDirty = false;
+      return propsToMatrix(scriptProps, envProps);
+    },
+
   };
 }

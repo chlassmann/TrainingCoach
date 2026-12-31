@@ -52,6 +52,8 @@ var ApiCore = (function () {
   var IMPLEMENTED = ['set_log', 'set_edit', 'set_skip', 'set_add', 'exercise_skip', 'exercise_add', 'session_start', 'session_finish', 'session_reopen', 'readiness', 'body_week', 'health_flag_discard', 'outlook_save', 'proposal_decide', 'pref_save', 'note'];
   var SESSION_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'FBPush', 'FBPull', 'Lower', 'Gaps', 'Other'];
   var ROLES = ['top', 'backoff', 'work', 'warmup'];
+  /** Set schemes of an exercise added during a session: Standard, Hypertrophie, Top-Set + Back-Off, Maximalmessung. */
+  var ADD_SCHEMES = ['std', 'hyp', 'top', 'max'];
   var CAP_ID = 64, CAP_TEXT = 200, CAP_NOTES = 500;
 
   /**
@@ -281,7 +283,9 @@ var ApiCore = (function () {
       if (addExId === '' && addTyped === '') return bad('VALIDATION', 'Übung fehlt.');
       var addSets = intIn(pl.sets, 1, 10);
       if (addSets === null) return bad('VALIDATION', 'Satzanzahl muss zwischen 1 und 10 liegen.');
-      return { ok: true, type: t, p: { sessionId: pl.sessionId, slotId: pl.slotId, exerciseId: addExId, exerciseTyped: addTyped, sets: addSets } };
+      var addScheme = pl.scheme == null || pl.scheme === '' ? 'std' : String(pl.scheme); // 31.12.2026: set scheme chosen in the add dialog
+      if (ADD_SCHEMES.indexOf(addScheme) < 0) return bad('VALIDATION', 'Übungsart ungültig.');
+      return { ok: true, type: t, p: { sessionId: pl.sessionId, slotId: pl.slotId, exerciseId: addExId, exerciseTyped: addTyped, sets: addSets, scheme: addScheme } };
     }
     // set_log | set_edit | set_skip | set_add | exercise_skip (= set_skip for several sets of one slot)
     /** @type {number[]|null} */ var skipNos = null;

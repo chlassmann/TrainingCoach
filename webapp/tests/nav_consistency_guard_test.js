@@ -71,10 +71,10 @@ test('flow.js: LAYOUT keys cover exactly the tabs (no dead tab, no missing mount
   assert.deepStrictEqual(keys, ids);
 });
 
-test('Index.html: #flow-nav grid column count equals the tab count', () => {
-  const m = /#flow-nav\s*\{[^}]*repeat\((\d+),/.exec(index);
-  assert.ok(m, 'grid-template-columns with repeat(N, ...) found');
-  assert.strictEqual(Number(m[1]), ids.length, 'repeat(' + Number(m[1]) + ') but ' + ids.length + ' tabs');
+test('Index.html: #flow-nav is the burger panel — one column, opened by #flow-menu-btn (aria-controls/aria-expanded)', () => {
+  assert.ok(/#flow-nav\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(index), 'one menu entry per row');
+  assert.ok(/body\.menu-open #flow-nav\s*\{[^}]*display:\s*grid/.test(index), 'menu-open shows the panel');
+  assert.ok(/<button[^>]*id="flow-menu-btn"[^>]*aria-expanded="false"[^>]*aria-controls="flow-nav"/.test(index), 'burger button is a disclosure for #flow-nav');
 });
 
 test('server: DEEP_TABS (?tab= deep-link whitelist, ApiCore.deepLink) covers exactly the tabs — a missing tab silently drops its links', () => {

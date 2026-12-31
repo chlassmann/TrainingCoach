@@ -137,6 +137,12 @@ var API_SET_DEFAULT_CONFIG = [
   ['learning_mode', 'shadow', 'text', 'Kontinuierliches Lernen: off|shadow|active (D189/D212); Standard shadow: sammelt verifizierte Sessions ohne Planwirkung, aktive Overrides nur nach Freigabe'],
   ['chatlog_retention_days', '90', 'int', 'ChatLog: Tage bevor NL-Chat-Zeilen geloescht werden (7..365). OPT-IN (P4-12): ohne diese Zeile loescht der Retention-Job ChatLog NICHT'],
   ['week_start_day', 'fri', 'text', 'Erster Tag der Trainingswoche für den automatischen Wochenplaner beim App-Start (mon|tue|wed|thu|fri|sat|sun)'],
+  ['addtype_std_reps', '10 bis 15', 'text', 'Runner „+ Übung“, Art Standard: Wiederholungsbereich'],
+  ['addtype_hyp_reps', '8 bis 12', 'text', 'Runner „+ Übung“, Art Hypertrophie: Wiederholungsbereich'],
+  ['addtype_hyp_rir', '1 bis 2', 'text', 'Runner „+ Übung“, Art Hypertrophie: Ziel-RIR'],
+  ['addtype_top_reps', '4 bis 6', 'text', 'Runner „+ Übung“, Art Top-Set + Back-Off: Wiederholungen im Top-Satz'],
+  ['addtype_backoff_reps', '8 bis 10', 'text', 'Runner „+ Übung“, Art Top-Set + Back-Off: Wiederholungen in den Back-Off-Sätzen'],
+  ['addtype_max_reps', '1 bis 3', 'text', 'Runner „+ Übung“, Art Maximalmessung: Wiederholungen im Messsatz'],
 ];
 
 /**

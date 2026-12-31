@@ -64,7 +64,13 @@ var TcSettings = (function () {
     { key: 'loadcheck_llm', kind: 'bool', label: 'Last-Check mit Erklärung (Warum?-Tap)' }, // D154
     { key: 'llm_debug', kind: 'bool', label: 'LLM-Debug: API-Antworten protokollieren + Pop-up' },
     { key: 'review_reminder', kind: 'bool', label: 'Wochenreview-Erinnerung' },
-    { key: 'week_start_day', kind: 'enum', label: 'Wochenstart (1. Tag der Woche)', values: [{ id: 'mon', de: 'Montag' }, { id: 'tue', de: 'Dienstag' }, { id: 'wed', de: 'Mittwoch' }, { id: 'thu', de: 'Donnerstag' }, { id: 'fri', de: 'Freitag' }, { id: 'sat', de: 'Samstag' }, { id: 'sun', de: 'Sonntag' }] }
+    { key: 'week_start_day', kind: 'enum', label: 'Wochenstart (1. Tag der Woche)', values: [{ id: 'mon', de: 'Montag' }, { id: 'tue', de: 'Dienstag' }, { id: 'wed', de: 'Mittwoch' }, { id: 'thu', de: 'Donnerstag' }, { id: 'fri', de: 'Freitag' }, { id: 'sat', de: 'Samstag' }, { id: 'sun', de: 'Sonntag' }] },
+    { key: 'addtype_std_reps', kind: 'range', label: '„+ Übung“ Standard: Wiederholungen', placeholder: '10 bis 15' },
+    { key: 'addtype_hyp_reps', kind: 'range', label: '„+ Übung“ Hypertrophie: Wiederholungen', placeholder: '8 bis 12' },
+    { key: 'addtype_hyp_rir', kind: 'range', label: '„+ Übung“ Hypertrophie: RIR', placeholder: '1 bis 2' },
+    { key: 'addtype_top_reps', kind: 'range', label: '„+ Übung“ Top-Set: Wiederholungen', placeholder: '4 bis 6' },
+    { key: 'addtype_backoff_reps', kind: 'range', label: '„+ Übung“ Back-Off: Wiederholungen', placeholder: '8 bis 10' },
+    { key: 'addtype_max_reps', kind: 'range', label: '„+ Übung“ Maximalmessung: Wiederholungen', placeholder: '1 bis 3' }
   ];
 
   /** Server bool cell ('TRUE'/'FALSE') -> client bool. @param {any} v @returns {boolean} */

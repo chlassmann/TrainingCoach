@@ -79,7 +79,7 @@ test('planBatch: exactly one ChangeLog row and no Sets rows', () => {
   assert.strictEqual(ch[0].Ts, NOW);
   assert.ok(ch[0].Reason && ch[0].Reason.length > 0);
   const after = JSON.parse(ch[0].After_Json);
-  assert.deepStrictEqual(after.exerciseAdd, { slotId: 'xSL1', exerciseId: 'EX_curl', exerciseTyped: 'Bizepscurl', sets: 3, mapped: true });
+  assert.deepStrictEqual(after.exerciseAdd, { slotId: 'xSL1', exerciseId: 'EX_curl', exerciseTyped: 'Bizepscurl', sets: 3, scheme: 'std', mapped: true });
   assert.strictEqual(plan.dedupRows.length, 1);
 });
 

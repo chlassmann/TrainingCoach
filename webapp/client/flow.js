@@ -164,6 +164,7 @@ var TcFlow = (function () {
     var tab = 'heute';
     var stage = 'before'; // before | plan | run
     var running = false;
+    var paused = false; // a paused session: runner card stays on Heute, the app shell (menu, tabs) is usable
     var otherOpen = false;
     // the free gym-id input and its message live as long as the flow: refreshes re-attach them, so typed text and focus are not lost
     /** @type {any} */ var otherInp = null;
@@ -319,8 +320,9 @@ var TcFlow = (function () {
       TABS.forEach(function (t) { showId('tab-' + t[0], t[0] === tab); });
       var nav = $('flow-nav');
       if (nav && nav.querySelectorAll) Array.prototype.forEach.call(nav.querySelectorAll('button'), function (/** @type {any} */ b) { var on = b.getAttribute('data-tab') === tab; b.setAttribute('aria-selected', on ? 'true' : 'false'); b.setAttribute('tabindex', on ? '0' : '-1'); });
-      if (running) stage = 'run';
-      showId('safety-root', stage === 'before'); showId('runner-root', stage !== 'before'); showId('flow-rail', !running);
+      var ml = $('flow-menu-label'); var cur = TABS.filter(function (x) { return x[0] === tab; })[0]; if (ml && cur) ml.textContent = cur[1]; // the burger names the open area
+      if (running || paused) stage = 'run';
+      showId('safety-root', stage === 'before'); showId('runner-root', stage !== 'before'); showId('flow-rail', !running && !paused);
       var back = $('flow-back'); if (back) back.hidden = stage !== 'plan';
       if (doc.body && doc.body.classList) doc.body.classList.toggle('running', running);
       railHtml(); nudge();
@@ -344,10 +346,10 @@ var TcFlow = (function () {
     function backToBefore() { if (!running) { stage = 'before'; var s = ctx.safety && ctx.safety(); if (s && s.reopen) s.reopen(); apply(); } } // redraw from the stored result, not the stale nodes of the last view
 
     /** Runner reports each render: a started session switches Heute to the runner, a closed one back to step 1. */
-    function onRunnerRender(/** @type {boolean} */ active) {
-      var was = running; running = !!active;
-      if (running) stage = 'run'; else if (was) stage = 'before';
-      if (was !== running) apply();
+    function onRunnerRender(/** @type {boolean} */ active, /** @type {boolean=} */ isPaused) {
+      var was = running, wasPaused = paused; running = !!active; paused = !running && !!isPaused;
+      if (running || paused) stage = 'run'; else if (was || wasPaused) stage = 'before';
+      if (was !== running || wasPaused !== paused) apply();
     }
 
     // ---------------- E-2.2 part 2: NL "Anweisung" entry outside the runner (Heute/Woche) ----------------
@@ -538,22 +540,39 @@ var TcFlow = (function () {
     }
 
     var hooks = {
-      safety: { extraSelect: extraSelect, missing: missing, onDone: onDone },
+      safety: { extraSelect: extraSelect, missing: missing, onDone: onDone, onRemoteRestore: function () { var r = ctx.runner && ctx.runner(); if (r && r.rerender) r.rerender(); } }, // readiness checked in on another device
       runner: { onRender: onRunnerRender },
       screens: { externalNav: true },
       shot: { validateBody: function (/** @type {any} */ p) { var s = ctx.screens && ctx.screens(); return s && s.checkBody ? s.checkBody(p, null) : { errors: [] }; } }
     };
+
+    // Burger menu (31.12.2026): the tablist opens as a panel from the top bar; Esc, backdrop tap or a choice closes it.
+    var menuOpen = false;
+    /** @param {boolean} open @param {boolean} returnFocus */
+    function setMenu(open, returnFocus) {
+      menuOpen = !!open;
+      if (!doc) return;
+      if (doc.body && doc.body.classList) doc.body.classList.toggle('menu-open', menuOpen);
+      var mb = $('flow-menu-btn'); var bd = $('flow-backdrop'); var nav = $('flow-nav');
+      if (mb) { mb.setAttribute('aria-expanded', menuOpen ? 'true' : 'false'); mb.setAttribute('aria-label', menuOpen ? 'Menü schließen' : 'Menü öffnen'); }
+      if (bd) bd.hidden = !menuOpen;
+      if (menuOpen && mb && nav && typeof mb.getBoundingClientRect === 'function' && nav.style) { var r = mb.getBoundingClientRect(); var hdr = mb.parentNode && mb.parentNode.getBoundingClientRect ? mb.parentNode.getBoundingClientRect() : r; nav.style.setProperty('--tc-menu-top', Math.round(hdr.bottom) + 'px'); }
+      if (menuOpen && nav && nav.querySelector) { var sel = nav.querySelector('button[aria-selected="true"]'); if (sel && typeof sel.focus === 'function') sel.focus(); }
+      else if (!menuOpen && returnFocus && mb && typeof mb.focus === 'function') mb.focus();
+    }
 
     /** After every module ran init: wire the nav, start the background preload, show the first screen. */
     function start() {
       var nav = $('flow-nav');
       if (nav && nav.querySelectorAll) {
         var navButtons = Array.prototype.slice.call(nav.querySelectorAll('button'));
-        navButtons.forEach(function (/** @type {any} */ b) { b.addEventListener('click', function () { go(b.getAttribute('data-tab')); }); });
+        navButtons.forEach(function (/** @type {any} */ b) { b.addEventListener('click', function () { go(b.getAttribute('data-tab')); setMenu(false, true); }); });
         // WP8 review F1: ARIA tabs pattern keyboard interaction — ArrowLeft/ArrowRight move between tabs,
         // Home/End jump to first/last. Roving tabindex (set in apply()) keeps only the active tab tabbable.
         nav.addEventListener('keydown', function (/** @type {any} */ ev) {
           var key = ev && ev.key;
+          if (key === 'Escape') { ev.preventDefault(); setMenu(false, true); return; }
+          if (key === 'ArrowUp') key = 'ArrowLeft'; else if (key === 'ArrowDown') key = 'ArrowRight'; // vertical menu: up/down move like left/right
           if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'Home' && key !== 'End') return;
           var current = navButtons.findIndex(function (/** @type {any} */ b) { return b.getAttribute('data-tab') === tab; });
           if (current < 0) current = 0;
@@ -566,8 +585,10 @@ var TcFlow = (function () {
           if (target && typeof target.focus === 'function') target.focus();
         });
       }
+      var mb = $('flow-menu-btn'); if (mb && mb.addEventListener) mb.addEventListener('click', function () { setMenu(!menuOpen, false); });
+      var bd = $('flow-backdrop'); if (bd && bd.addEventListener) bd.addEventListener('click', function () { setMenu(false, true); });
       var back = $('flow-back'); if (back) back.addEventListener('click', backToBefore);
-      var r = ctx.runner && ctx.runner(); if (r && r.isActive && r.isActive()) { running = true; stage = 'run'; if (r.rerender) r.rerender(); } // the runner rendered first, before TcSafety had loaded today's result: redraw a resumed session now that every module is up
+      var r = ctx.runner && ctx.runner(); if (r && r.isActive && r.isActive()) { running = true; stage = 'run'; if (r.rerender) r.rerender(); } else if (r && r.isPaused && r.isPaused()) { paused = true; stage = 'run'; apply(); } // the runner rendered first, before TcSafety had loaded today's result: redraw a resumed session now that every module is up
       preload();
       apply();
       var P = g.TcPicker; // catalogue once per page in the background; the gym chips redraw from the Gyms sheet when it arrives
@@ -582,7 +603,7 @@ var TcFlow = (function () {
     function onBootstrap() { preload(); refreshSafety(); }
 
     loadOutlook();
-    return { hooks: hooks, start: start, gate: gate, missing: missing, answers: function () { return Object.assign({}, answers()); }, go: go, onBootstrap: onBootstrap, setGym: setGym, setBud: setBud, getStage: function () { return stage; }, getTab: function () { return tab; },
+    return { hooks: hooks, start: start, setMenu: setMenu, isMenuOpen: function () { return menuOpen; }, gate: gate, missing: missing, answers: function () { return Object.assign({}, answers()); }, go: go, onBootstrap: onBootstrap, setGym: setGym, setBud: setBud, getStage: function () { return stage; }, getTab: function () { return tab; },
       __test: {} };
   }
 
