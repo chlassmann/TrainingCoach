@@ -293,7 +293,7 @@ test('review(D,E): tab bar columns are minmax(0,1fr); the "tut weh" row has a ga
 // ---------- body form in its own tab ----------
 test('LAYOUT: the body form (shot-root) belongs to Körper only, never to Heute', () => {
   assert.ok(TcFlow.LAYOUT.koerper.includes('shot-root')); assert.ok(!TcFlow.LAYOUT.heute.includes('shot-root'));
-  assert.deepStrictEqual(TcFlow.TABS.map((t) => t[1]), ['Heute', 'Körper', 'Woche', 'Ausblick', 'Einstellungen']);
+  assert.deepStrictEqual(TcFlow.TABS.map((t) => t[1]), ['Heute', 'Körper', 'Woche', 'Ausblick', 'Darstellung', 'Trigger', 'KI-Anbieter', 'Gyms und Geräte', 'Regeln', 'Rechenparameter', 'Prinzipien', 'Konfiguration', 'Daten und Version']);
 });
 test('Index.html: shot-root sits inside the Körper panel, the runner and safety roots inside Heute; the tab bar has the five tabs', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'client', 'Index.html'), 'utf8');
@@ -301,7 +301,7 @@ test('Index.html: shot-root sits inside the Körper panel, the runner and safety
   const panel = (id) => { const a = html.indexOf('id="' + id + '"'); assert.ok(a >= 0, id); const b = html.indexOf('</section>', a); return html.slice(a, b); };
   assert.ok(panel('tab-koerper').includes('id="shot-root"')); assert.ok(!panel('tab-heute').includes('id="shot-root"'));
   assert.ok(panel('tab-heute').includes('id="safety-root"') && panel('tab-heute').includes('id="runner-root"'));
-  ['heute', 'koerper', 'woche', 'ausblick', 'einst'].forEach((t) => assert.ok(html.includes('data-tab="' + t + '"'), t));
+  ['heute', 'koerper', 'woche', 'ausblick', 'einst', 'trigger', 'llm', 'gyms', 'regeln', 'param', 'prinz', 'konfig', 'daten'].forEach((t) => assert.ok(html.includes('data-tab="' + t + '"'), t));
   assert.ok(html.includes('id="slot-ausblick"'), 'Ausblick panel + slot exist next to the Woche panel');
   assert.ok(html.includes("include_('js/flow')"), 'flow bundle included');
 });

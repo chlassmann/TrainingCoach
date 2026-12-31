@@ -19,10 +19,10 @@ function test(name, fn) { try { fn(); console.log('ok   ' + name); } catch (e) {
 
 // ---------- Part A: static gate — exactly one Config parse implementation ----------
 const SERVER = path.join(__dirname, '../server');
-const ALLOWED = new Set(['Api_config.gs', 'Api_settings.gs', 'Admin_menu.gs']);
+const ALLOWED = new Set(['Api_config.gs', 'Api_settings.gs', 'Admin_menu.gs', 'Api_params.gs']);
 const offenders = fs.readdirSync(SERVER).filter((f) => f.endsWith('.gs') && !ALLOWED.has(f))
   .filter((f) => /['"]Config['"]/.test(fs.readFileSync(path.join(SERVER, f), 'utf8')));
-test('static gate: no Config read outside Api_config.gs (allowlist: Api_config, Api_settings, Admin_menu)', () => {
+test('static gate: no Config read outside Api_config.gs (allowlist: Api_config, Api_settings, Admin_menu, Api_params)', () => {
   assert.deepStrictEqual(offenders, [], 'files referencing the Config tab outside the allowlist: ' + offenders.join(', '));
 });
 // P3-2 review: a tabs.json/variable-driven reader could bypass the literal-'Config' regex — getSheets() iteration is the other

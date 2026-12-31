@@ -23,14 +23,22 @@ var TcFlow = (function () {
   /** @returns {any} */
   function runnerMod() { var t = /** @type {any} */ (globalThis).TcRunner; return t || require('./runner.js'); }
   function gymRe() { return /** @type {RegExp} */ (runnerMod().GYM_RE); }
-  var TABS = [['heute', 'Heute'], ['koerper', 'Körper'], ['woche', 'Woche'], ['ausblick', 'Ausblick'], ['einst', 'Einstellungen']];
+  var TABS = [['heute', 'Heute'], ['koerper', 'Körper'], ['woche', 'Woche'], ['ausblick', 'Ausblick'], ['einst', 'Darstellung'], ['trigger', 'Trigger'], ['llm', 'KI-Anbieter'], ['gyms', 'Gyms und Geräte'], ['regeln', 'Regeln'], ['param', 'Rechenparameter'], ['prinz', 'Prinzipien'], ['konfig', 'Konfiguration'], ['daten', 'Daten und Version']];
   /** Which static mount points belong to which tab (Index.html nests them accordingly; tests check both). */
   var LAYOUT = {
     heute: ['flow-rail', 'flow-nudge', 'safety-root', 'runner-root'],
     koerper: ['shot-root', 'screens-root'],
     woche: ['screens-root'],
     ausblick: ['screens-root'],
-    einst: ['screens-root']
+    einst: ['screens-root'],
+    trigger: ['screens-root'],
+    llm: ['screens-root'],
+    gyms: ['screens-root'],
+    regeln: ['screens-root'],
+    param: ['screens-root'],
+    prinz: ['screens-root'],
+    konfig: ['screens-root'],
+    daten: ['screens-root']
   };
   var STEPS = [['before', 'Vor dem Training'], ['plan', 'Plan'], ['run', 'Training']];
 

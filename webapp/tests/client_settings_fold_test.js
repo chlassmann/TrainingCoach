@@ -40,22 +40,24 @@ const findAll = (n, pred, out = []) => { if (n instanceof El) { if (pred(n)) out
 
   const folds = () => findAll(root, (e) => e.tag === 'details');
   const fs0 = folds();
-  assert.ok(fs0.length >= 5, 'Einstellungen sections are details elements');
+  assert.ok(fs0.length >= 1, 'the Darstellung page section is a details element');
   fs0.forEach((d) => {
     const sum = d.children[0];
     assert.strictEqual(sum.tag, 'summary', 'summary is the first child (native keyboard toggle)');
     assert.ok(sum.attrs['aria-expanded'] === 'true' || sum.attrs['aria-expanded'] === 'false', 'aria-expanded set');
   });
   assert.strictEqual(fs0[0].attrs['data-fold'], 'Darstellung');
-  assert.strictEqual(fs0[0].attrs.open, '', 'first section open');
-  assert.ok(fs0.slice(1).every((d) => d.attrs.open === undefined), 'all others closed');
-  assert.ok(fs0.some((d) => d.attrs['data-fold'] === 'LLM: Anbieter & Modell-Routing'), 'LLM card is collapsible too');
-  // toggling the second section survives a re-render (state in st only)
-  const second = fs0[1];
-  second.open = true; second.l.toggle.forEach((/** @type {any} */ f) => f({ target: second }));
-  assert.strictEqual(second.children[0].attrs['aria-expanded'], 'true');
-  /** @type {any} */ (TcScreens).showTab('heute'); /** @type {any} */ (TcScreens).showTab('einst'); await new Promise((r) => setTimeout(r, 0));
-  const again = folds().filter((d) => d.attrs['data-fold'] === second.attrs['data-fold'])[0];
-  assert.strictEqual(again.attrs.open, '', 'opened section stays open after re-render');
+  assert.strictEqual(fs0[0].attrs.open, '', 'Darstellung open');
+  // every Einstellungen sub-page shows its section(s) open by default
+  /** @type {any} */ (TcScreens).showTab('llm'); await new Promise((r) => setTimeout(r, 0));
+  const llm = folds().filter((d) => d.attrs['data-fold'] === 'LLM: Anbieter & Modell-Routing')[0];
+  assert.ok(llm, 'LLM card is collapsible too');
+  assert.strictEqual(llm.attrs.open, '', 'a sub-page section is open by default');
+  // closing it survives a re-render (state in st only)
+  llm.open = false; llm.l.toggle.forEach((/** @type {any} */ f) => f({ target: llm }));
+  assert.strictEqual(llm.children[0].attrs['aria-expanded'], 'false');
+  /** @type {any} */ (TcScreens).showTab('heute'); /** @type {any} */ (TcScreens).showTab('llm'); await new Promise((r) => setTimeout(r, 0));
+  const again = folds().filter((d) => d.attrs['data-fold'] === 'LLM: Anbieter & Modell-Routing')[0];
+  assert.strictEqual(again.attrs.open, undefined, 'closed section stays closed after re-render');
   console.log('client_settings_fold: all passed');
 })().catch((e) => { console.error(e); process.exit(1); });

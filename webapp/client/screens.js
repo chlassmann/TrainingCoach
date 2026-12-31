@@ -15,7 +15,7 @@ var TcScreens = (function () {
   var LS_INBOX = 'tc.screens.inbox.v1';
   var LS_BODY = 'tc.screens.body.v1';
   var LS_TAB = 'tc.screens.tab.v1';
-  var TABS = [['heute', 'Heute'], ['koerper', 'Körper'], ['woche', 'Woche'], ['ausblick', 'Ausblick'], ['einst', 'Einstellungen']]; /*  same order as TcFlow.TABS: flow.js owns the visible bar */
+  var TABS = [['heute', 'Heute'], ['koerper', 'Körper'], ['woche', 'Woche'], ['ausblick', 'Ausblick'], ['einst', 'Darstellung'], ['trigger', 'Trigger'], ['llm', 'KI-Anbieter'], ['gyms', 'Gyms und Geräte'], ['regeln', 'Regeln'], ['param', 'Rechenparameter'], ['prinz', 'Prinzipien'], ['konfig', 'Konfiguration'], ['daten', 'Daten und Version']]; /*  same order as TcFlow.TABS: flow.js owns the visible bar */
   var DAY_LABELS = ['Fr', 'Sa', 'So', 'Mo', 'Di', 'Mi', 'Do'];
   var MS_PER_DAY = 86400000;
   var BODY_DUE_DAYS = 8; // CLAUDE.md: "bodycheck meldet, wenn das Paket > 8 Tage fehlt"
@@ -364,6 +364,11 @@ var TcScreens = (function () {
   /** @returns {any} the shared picker/catalogue module (global in the browser, require under Node) */
   function picker() { var g = /** @type {any} */ (globalThis); return g.TcPicker || require('./picker.js'); }
   function settingsRef() { var g = /** @type {any} */ (globalThis); return g.TcSettings || require('./settings.js'); }
+  function paramsRef() { var g = /** @type {any} */ (globalThis); return g.TcParams || require('./params.js'); }
+  /** The Einstellungen sub-pages (burger menu); all share st.einst and the renderEinst() body switch. */
+  var EINST_TABS = ['einst', 'trigger', 'llm', 'gyms', 'regeln', 'param', 'prinz', 'konfig', 'daten'];
+  /** @param {string} t @returns {boolean} */
+  function isEinst(t) { return EINST_TABS.indexOf(t) >= 0; }
   function prefsRef() { var g = /** @type {any} */ (globalThis); return g.TcPrefs || require('./prefs.js'); }
   function outlookRef() { var g = /** @type {any} */ (globalThis); return g.TcOutlook || require('./outlook.js'); }
   /** Catalogue type key (pull, push, legsa, upper, fullbody, other) -> the RETRO_TYPES value the session_start carries, '' when none. @param {string} key @returns {string} */
@@ -1400,7 +1405,7 @@ var TcScreens = (function () {
         if (seq !== st.einstSeq || !st.einst) return;
         if (env && env.ok && env.data) { st.einst.cfg = env.data.config || {}; st.einst.learning = env.data.learning || null; st.einst.cfgErr = ''; }
         else st.einst.cfgErr = (env && env.err && env.err.msg) || 'Einstellungen konnten nicht geladen werden.';
-      }, function () { if (seq === st.einstSeq && st.einst) st.einst.cfgErr = 'Keine Verbindung.'; }).then(function () { if (st.tab === 'einst') render(); });
+      }, function () { if (seq === st.einstSeq && st.einst) st.einst.cfgErr = 'Keine Verbindung.'; }).then(function () { if (isEinst(st.tab)) render(); });
     }
     /** One Config key per call (server: one write per call); opId makes it idempotent; stale Rev reloads the list instead of overwriting. @param {string} key @param {any} value */
     /** Short feedback suffix from the job's LlmUsage rows (api_getJob -> job.llm): task, model, cost, latency, status of the newest call. */
@@ -1476,18 +1481,18 @@ var TcScreens = (function () {
         var L2 = llmState();
         if (env && env.ok && env.data) { L2.providers = env.data.providers || []; L2.provErr = ''; } else L2.provErr = (env && env.err && env.err.msg) || 'Anbieter konnten nicht geladen werden.';
         L2.busy = '';
-        if (st.tab === 'einst') render();
-      }, function () { var L2 = llmState(); L2.provErr = 'Keine Verbindung.'; L2.busy = ''; if (st.tab === 'einst') render(); });
+        if (isEinst(st.tab)) render();
+      }, function () { var L2 = llmState(); L2.provErr = 'Keine Verbindung.'; L2.busy = ''; if (isEinst(st.tab)) render(); });
       ctx.call('api_getRouting').then(function (/** @type {any} */ env) {
         var L2 = llmState();
         if (env && env.ok && env.data) { L2.routing = env.data; L2.labels = env.data.taskLabels || {}; L2.routingErr = ''; } else L2.routingErr = (env && env.err && env.err.msg) || 'Routing konnte nicht geladen werden.';
-        if (st.tab === 'einst') render();
-      }, function () { var L2 = llmState(); L2.routingErr = 'Keine Verbindung.'; if (st.tab === 'einst') render(); });
+        if (isEinst(st.tab)) render();
+      }, function () { var L2 = llmState(); L2.routingErr = 'Keine Verbindung.'; if (isEinst(st.tab)) render(); });
     }
     function loadModels(/** @type {string} */ provider, /** @type {boolean} */ refresh) {
       var L = llmState();
       L.modelsErr[provider] = 'lädt …';
-      if (st.tab === 'einst') render();
+      if (isEinst(st.tab)) render();
       ctx.call('api_listModels', provider, !!refresh).then(function (/** @type {any} */ env) {
         var L2 = llmState();
         if (env && env.ok && env.data) {
@@ -1496,8 +1501,8 @@ var TcScreens = (function () {
           L2.modelsErr[provider] = '';
         }
         else L2.modelsErr[provider] = (env && env.err && env.err.msg) || 'Modell-Liste fehlgeschlagen.';
-        if (st.tab === 'einst') render();
-      }, function () { var L2 = llmState(); L2.modelsErr[provider] = 'Keine Verbindung.'; if (st.tab === 'einst') render(); });
+        if (isEinst(st.tab)) render();
+      }, function () { var L2 = llmState(); L2.modelsErr[provider] = 'Keine Verbindung.'; if (isEinst(st.tab)) render(); });
     }
     function saveProviderCfg() {
       var L = llmState();
@@ -1512,7 +1517,7 @@ var TcScreens = (function () {
           L2.provForm = { open: false, name: '', key: '', baseUrl: '' };
           L2.providers = null; L2.loaded = false; loadLlm();
         }
-        if (st.tab === 'einst') render();
+        if (isEinst(st.tab)) render();
       }, function () { var L2 = llmState(); L2.busy = ''; L2.msg = 'Keine Verbindung.'; render(); });
     }
     function routingDraft(/** @type {string} */ task) {
@@ -1546,11 +1551,11 @@ var TcScreens = (function () {
         var d = env && env.ok && env.data;
         if (!d || !d.ok) r.metaNote = 'Keine Live-Daten aus dem Katalog' + (d && d.msg ? ' (' + d.msg + ')' : '') + ' - Werte unverändert.';
         else applyModelMeta(r, d);
-        if (st.tab === 'einst') render();
+        if (isEinst(st.tab)) render();
       }, function () {
         if (r.metaFor !== stamp) return;
         r.metaNote = 'Keine Verbindung - Werte unverändert.';
-        if (st.tab === 'einst') render();
+        if (isEinst(st.tab)) render();
       });
     }
     function saveRoutingTask(/** @type {string} */ task) {
@@ -1565,7 +1570,7 @@ var TcScreens = (function () {
         L2.busy = '';
         L2.msg = env && env.ok ? 'Routing für ' + task + ' gespeichert.' : ((env && env.err && env.err.msg) || 'Speichern fehlgeschlagen.');
         if (env && env.ok) { delete L2.edit[task]; L2.routing = null; L2.loaded = false; loadLlm(); }
-        if (st.tab === 'einst') render();
+        if (isEinst(st.tab)) render();
       }, function () { var L2 = llmState(); L2.busy = ''; L2.msg = 'Keine Verbindung.'; render(); });
     }
     /** One-sentence purpose + recommended model class (Menge = Quantity/günstig, Mid, Complex) per routing task; shown behind the "?" button of each function. */
@@ -1710,7 +1715,7 @@ var TcScreens = (function () {
       var TS = settingsRef();
       if (!st.einst) st.einst = { display: TS.loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null, researchBusy: false };
       var E = st.einst;
-      if (E.gyms && E.gyms.view) return renderGyms(); // E-9 Wave 2: a gym sub-page (list/gym/picker/add) replaces the Einstellungen cards
+      if (E.gyms && E.gyms.view && st.tab === 'gyms') return renderGyms(); // E-9 Wave 2: a gym sub-page (list/gym/picker/add) replaces the Einstellungen cards
       /** draft wins over the server value (drafts survive re-render, pitfall "Eingabe geht beim Neuzeichnen verloren"). No code default: unset Config key stays ''. @param {string} key @returns {string} */
       var curVal = function (key) { // no code default: an unset Config key stays '' (never restored from a hard-coded def)
         if (E.draft && key in E.draft) return E.draft[key];
@@ -1728,7 +1733,7 @@ var TcScreens = (function () {
       /** Collapsible Einstellungen section (native details/summary = keyboard accessible); open state lives in st.einst.open only, first section open by default. @param {string} title @param {any[]} body @returns {any} */
       var fold = function (title, body) {
         if (!E.open) E.open = {};
-        var isOpen = title in E.open ? E.open[title] === true : title === 'Darstellung';
+        var isOpen = title in E.open ? E.open[title] === true : (title === 'Darstellung' || st.tab !== 'einst');
         var isDisp = title === 'Darstellung';
         var sum = h('summary', { class: 'tc-fold-sum', 'aria-expanded': isOpen ? 'true' : 'false', style: isDisp ? 'cursor:pointer;font-size:var(--tc-font-md);font-weight:700;min-height:var(--tc-btn-sm);display:flex;align-items:center;' : 'cursor:pointer;font-size:var(--tc-font-lg);font-weight:700;min-height:var(--tc-btn-min);display:flex;align-items:center;' }, title);
         var det = h('details', { class: 'tc-fold', 'data-fold': title, open: isOpen ? true : null, style: isDisp ? CARD + 'padding:6px 10px 8px;' : CARD, ontoggle: function (/** @type {any} */ ev) { var d = (ev && ev.target) || det; E.open[title] = d.open === true; sum.setAttribute('aria-expanded', d.open === true ? 'true' : 'false'); } }, [sum].concat(body));
@@ -1736,7 +1741,7 @@ var TcScreens = (function () {
       };
       var kids = [];
       // Card 1: Darstellung (per device, localStorage only — D136, no server call)
-      kids.push(fold('Darstellung', [
+      if (st.tab === 'einst') kids.push(fold('Darstellung', [
         h('div', { class: 'tc-disp-grid' }, [
           chipRow('Design', TS.THEMES, E.display.theme, TS.THEME_DE, function (v) { E.display = Object.assign({}, E.display, { theme: v }); TS.applyDisplay(ctx, E.display); render(); }),
           chipRow('Schriftgröße', TS.SIZES, E.display.size, TS.SIZE_DE, function (v) { E.display = Object.assign({}, E.display, { size: v }); TS.applyDisplay(ctx, E.display); render(); }),
@@ -1802,29 +1807,31 @@ var TcScreens = (function () {
         h('button', { type: 'button', id: 'btn-research-now', style: BTN, disabled: !!E.researchBusy, onclick: function () { startResearch(); } }, E.researchBusy ? 'Läuft …' : 'Jetzt starten')
       ]));
       if (E.msg) trig.push(note(E.msg, /geändert|fehlgeschlagen|Verbindung/.test(E.msg) ? 'var(--bad)' : 'var(--ok)'));
-      trig.push(note('KI-Modelle pro Funktion, API-Schlüssel und Preise verwaltest du in der Karte „LLM: Anbieter & Modell-Routing“ darunter.'));
+      trig.push(note('KI-Modelle pro Funktion, API-Schlüssel und Preise verwaltest du auf der Seite „KI-Anbieter“.'));
       trig.push(note('LLM-Debug speichert echte API-Antworten höchstens eine Stunde vorübergehend im Script-Cache und zeigt sie als Pop-up. Antworten können Trainings- und Gesundheitsdaten enthalten; Debug nur kurz aktivieren.'));
-      kids.push(fold('Trigger', trig));
-      kids.push(renderLlmCard(fold)); // E-8b: Anbieter-Schlüssel + ModelRouting-Editor
+      if (st.tab === 'trigger') kids.push(fold('Trigger', trig));
+      if (st.tab === 'llm') kids.push(renderLlmCard(fold)); // E-8b: Anbieter-Schlüssel + ModelRouting-Editor
 
       // Card: Gyms und Geräte (E-9 Wave 2: linked devices per gym, share confirmation)
-      kids.push(fold('Gyms und Geräte', [
+      if (st.tab === 'gyms') kids.push(fold('Gyms und Geräte', [
         h('button', { type: 'button', style: BTN, onclick: function () { openGymList(); } }, 'Gyms verwalten'),
         note('Geräte pro Gym verknüpfen; gleiches Modell in mehreren Gyms kann Lasten teilen (nach deiner Bestätigung).')
       ]));
-      kids.push(fold('Verbindung und Daten', [row('Offene Einträge', pend), row('Abgelehnte Einträge', rejected.length),
+      if (st.tab === 'daten') kids.push(fold('Verbindung und Daten', [row('Offene Einträge', pend), row('Abgelehnte Einträge', rejected.length),
         h('div', null, [h('button', { type: 'button', style: BTN, onclick: function () { ctx.kick(true); render(); } }, 'Jetzt senden'),
           h('button', { type: 'button', style: BTN, onclick: function () { loadWeek(); loadBody(); } }, 'Daten neu laden')])]));
-      if (rejected.length) kids.push(fold('Zuletzt abgelehnt', rejected.slice(-5).reverse().map(function (/** @type {any} */ e) {
+      if (st.tab === 'daten' && rejected.length) kids.push(fold('Zuletzt abgelehnt', rejected.slice(-5).reverse().map(function (/** @type {any} */ e) {
         return h('div', { style: 'margin:0 0 6px;' }, [h('strong', null, (e.op && e.op.type) || 'Eintrag'), h('div', { style: MUTED }, (e.err && e.err.msg) || 'abgelehnt')]);
       })));
       var prefBox = h('div', null, []);
-      try { prefsRef().renderInto(ctx, prefBox, render); } catch (e) { prefBox.appendChild(h('div', { style: 'color:var(--bad);' }, 'Regeln nicht verfügbar: ' + String(e))); }
-      kids.push(fold('Regeln', [prefBox]));
-      kids.push(fold('Rechenparameter (nur Anzeige)', [row('Ziel je Gruppe', p['corridor.target.min'] != null ? p['corridor.target.min'] + '–' + p['corridor.target.max'] + ' Sätze' : ''),
-        row('Akzeptabel', p['corridor.ok.min'] != null ? p['corridor.ok.min'] + '–' + p['corridor.ok.max'] + ' Sätze' : ''), row('Waden-Obergrenze', p['cap.week.calves']),
-        row('Obergrenze je Einheit', p['session.group_cap']), note('Diese Zahlen kommen aus der Tabelle RuleParams und werden nicht hier geändert.')]));
-      kids.push(fold('Version', [row('Server-Build', boot && boot.serverBuildId), row('Regeln', boot && boot.rulesHash), row('Schema', boot && boot.schemaV)]));
+      if (st.tab === 'regeln') try { prefsRef().renderInto(ctx, prefBox, render); } catch (e) { prefBox.appendChild(h('div', { style: 'color:var(--bad);' }, 'Regeln nicht verfügbar: ' + String(e))); }
+      if (st.tab === 'regeln') kids.push(fold('Regeln', [prefBox]));
+      if (st.tab === 'param' || st.tab === 'prinz' || st.tab === 'konfig') {
+        var edBox = h('div', null, []);
+        try { paramsRef().renderInto(st.tab, ctx, edBox, render); } catch (e) { edBox.appendChild(h('div', { style: 'color:var(--bad);' }, 'Seite nicht verfügbar: ' + String(e))); }
+        kids.push(fold(st.tab === 'param' ? 'Rechenparameter' : st.tab === 'prinz' ? 'Prinzipien' : 'Konfiguration', [edBox]));
+      }
+      if (st.tab === 'daten') kids.push(fold('Version', [row('Server-Build', boot && boot.serverBuildId), row('Regeln', boot && boot.rulesHash), row('Schema', boot && boot.schemaV)]));
       return kids;
     }
 
@@ -1841,7 +1848,7 @@ var TcScreens = (function () {
       return ctx.call('api_listGymDevices', '').then(function (/** @type {any} */ env) {
         if (env && env.ok && env.data) { G.list = env.data; G.listErr = ''; }
         else G.listErr = (env && env.err && env.err.msg) || 'Gyms konnten nicht geladen werden.';
-      }, function () { G.listErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'einst') render(); });
+      }, function () { G.listErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (isEinst(st.tab)) render(); });
     }
     /** Load the device context of one gym (links of ALL gyms, catalog, deviceGymLoads for the confirmation). @param {string} gymId @returns {Promise<void>} */
     function loadGymCtx(gymId) {
@@ -1849,7 +1856,7 @@ var TcScreens = (function () {
       return ctx.call('api_deviceContext', gymId).then(function (/** @type {any} */ env) {
         if (env && env.ok && env.data) { G.ctx = env.data; G.ctxErr = ''; if (!G.cat) { G.cat = env.data.catalog || []; G.mans = env.data.manufacturers || []; } }
         else G.ctxErr = (env && env.err && env.err.msg) || 'Geräte konnten nicht geladen werden.';
-      }, function () { G.ctxErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (st.tab === 'einst') render(); });
+      }, function () { G.ctxErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (isEinst(st.tab)) render(); });
     }
     function openGymList() { var G = gymsState(); G.view = 'list'; G.msg = ''; loadGymList(); render(); }
     /** @param {string} gymId */
@@ -1859,8 +1866,8 @@ var TcScreens = (function () {
       if (!G.cat) ctx.call('api_catalogSearch', '', '').then(function (/** @type {any} */ env) {
         if (env && env.ok && env.data) { G.cat = env.data.devices || []; G.mans = env.data.manufacturers || []; G.catErr = ''; }
         else G.catErr = (env && env.err && env.err.msg) || 'Katalog konnte nicht geladen werden.';
-        if (st.tab === 'einst') render();
-      }, function () { G.catErr = 'Keine Verbindung.'; if (st.tab === 'einst') render(); });
+        if (isEinst(st.tab)) render();
+      }, function () { G.catErr = 'Keine Verbindung.'; if (isEinst(st.tab)) render(); });
       render();
     }
     /** Tap on a catalogue device toggles its selection (multi-select); nothing is written yet. @param {string} eq */
@@ -2066,7 +2073,7 @@ var TcScreens = (function () {
       if (tab === 'woche') { loadWeek(); loadHist(); }
       if (tab === 'heute' || tab === 'woche') loadInbox();
       if (tab === 'koerper') loadBody();
-      if (tab === 'einst') loadSettings();
+      if (isEinst(tab)) loadSettings();
       render();
       if (!external) { try { root.scrollIntoView && root.scrollIntoView(); } catch { /* ignore */ } }
     }
@@ -2097,7 +2104,7 @@ var TcScreens = (function () {
       var sy = w && typeof w.scrollY === 'number' ? w.scrollY : 0; // keep the scroll position across the full re-render (no jump to top)
       flashAll();
       while (root.firstChild) root.removeChild(root.firstChild);
-      var body = st.tab === 'woche' ? renderWoche() : st.tab === 'ausblick' ? renderAusblick() : st.tab === 'koerper' ? renderKoerper() : st.tab === 'einst' ? renderEinst() : external ? [] : renderHeute();
+      var body = st.tab === 'woche' ? renderWoche() : st.tab === 'ausblick' ? renderAusblick() : st.tab === 'koerper' ? renderKoerper() : isEinst(st.tab) ? renderEinst() : external ? [] : renderHeute();
       if (external) { body.forEach(function (n) { root.appendChild(n); }); refocusDevSearch(); if (w && w.scrollTo) { try { w.scrollTo(0, sy); } catch { /* fake DOM */ } } return; }
       var bar = h('nav', { 'aria-label': 'Bereiche', style: 'position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--ln);z-index:50;' },
         TABS.map(function (t) {

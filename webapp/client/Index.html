@@ -188,6 +188,30 @@
   <section id="tab-einst" class="panel" role="tabpanel" aria-labelledby="tab-btn-einst" hidden>
     <div id="slot-einst"></div>
   </section>
+  <section id="tab-trigger" class="panel" role="tabpanel" aria-labelledby="tab-btn-trigger" hidden>
+    <div id="slot-trigger"></div>
+  </section>
+  <section id="tab-llm" class="panel" role="tabpanel" aria-labelledby="tab-btn-llm" hidden>
+    <div id="slot-llm"></div>
+  </section>
+  <section id="tab-gyms" class="panel" role="tabpanel" aria-labelledby="tab-btn-gyms" hidden>
+    <div id="slot-gyms"></div>
+  </section>
+  <section id="tab-regeln" class="panel" role="tabpanel" aria-labelledby="tab-btn-regeln" hidden>
+    <div id="slot-regeln"></div>
+  </section>
+  <section id="tab-param" class="panel" role="tabpanel" aria-labelledby="tab-btn-param" hidden>
+    <div id="slot-param"></div>
+  </section>
+  <section id="tab-prinz" class="panel" role="tabpanel" aria-labelledby="tab-btn-prinz" hidden>
+    <div id="slot-prinz"></div>
+  </section>
+  <section id="tab-konfig" class="panel" role="tabpanel" aria-labelledby="tab-btn-konfig" hidden>
+    <div id="slot-konfig"></div>
+  </section>
+  <section id="tab-daten" class="panel" role="tabpanel" aria-labelledby="tab-btn-daten" hidden>
+    <div id="slot-daten"></div>
+  </section>
 </main>
 
 <div id="flow-nav" role="tablist" aria-label="Bereiche">
@@ -195,7 +219,15 @@
   <button type="button" role="tab" id="tab-btn-koerper" data-tab="koerper" aria-selected="false" aria-controls="tab-koerper" tabindex="-1">Körper</button>
   <button type="button" role="tab" id="tab-btn-woche" data-tab="woche" aria-selected="false" aria-controls="tab-woche" tabindex="-1">Woche</button>
   <button type="button" role="tab" id="tab-btn-ausblick" data-tab="ausblick" aria-selected="false" aria-controls="tab-ausblick" tabindex="-1">Ausblick</button>
-  <button type="button" role="tab" id="tab-btn-einst" data-tab="einst" aria-selected="false" aria-controls="tab-einst" tabindex="-1">Einstellungen</button>
+  <button type="button" role="tab" id="tab-btn-einst" data-tab="einst" aria-selected="false" aria-controls="tab-einst" tabindex="-1">Darstellung</button>
+  <button type="button" role="tab" id="tab-btn-trigger" data-tab="trigger" aria-selected="false" aria-controls="tab-trigger" tabindex="-1">Trigger</button>
+  <button type="button" role="tab" id="tab-btn-llm" data-tab="llm" aria-selected="false" aria-controls="tab-llm" tabindex="-1">KI-Anbieter</button>
+  <button type="button" role="tab" id="tab-btn-gyms" data-tab="gyms" aria-selected="false" aria-controls="tab-gyms" tabindex="-1">Gyms und Geräte</button>
+  <button type="button" role="tab" id="tab-btn-regeln" data-tab="regeln" aria-selected="false" aria-controls="tab-regeln" tabindex="-1">Regeln</button>
+  <button type="button" role="tab" id="tab-btn-param" data-tab="param" aria-selected="false" aria-controls="tab-param" tabindex="-1">Rechenparameter</button>
+  <button type="button" role="tab" id="tab-btn-prinz" data-tab="prinz" aria-selected="false" aria-controls="tab-prinz" tabindex="-1">Prinzipien</button>
+  <button type="button" role="tab" id="tab-btn-konfig" data-tab="konfig" aria-selected="false" aria-controls="tab-konfig" tabindex="-1">Konfiguration</button>
+  <button type="button" role="tab" id="tab-btn-daten" data-tab="daten" aria-selected="false" aria-controls="tab-daten" tabindex="-1">Daten und Version</button>
 </div>
 
 <?!= include_('js/rules') ?>
@@ -214,6 +246,7 @@
 <?!= include_('js/shot') ?>
 <?!= include_('js/outlook') ?>
 <?!= include_('js/prefs') ?>
+<?!= include_('js/params') ?>
 <?!= include_('js/flow') ?>
 <script>
 (function () {
