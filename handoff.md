@@ -17,6 +17,10 @@
 - **User progress must not live only in one browser (added 2026-12-31).** The runner session sat only in localStorage. Mirror it server-side with Rev-based conflict detection and ship the still-queued ops of that session with the snapshot (re-queued with original opIds; OpsDedup keeps the re-send idempotent).
 
 
+## Latest: D209 + learning gaps A-I merged, #141 mobile resume PR #157 open (28.12.2026) -> `docs/webapp/handoff/learn-gaps-2026-12-28.md`
+
+## Previous: Wochenplan-Generator D207/D208 (28.12.2026) -> `docs/webapp/handoff/weekgen-2026-12-28.md`
+
 ## Current status — 2026-12-22 (full review + refactoring plan)
 
 - **State:** Review and refactoring plan complete; Phase 0 (hygiene) in progress. Everything below is the historical index.

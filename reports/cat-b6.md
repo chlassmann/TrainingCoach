@@ -1,0 +1,6 @@
+# cat-b6 — B6 plan fingerprint (done, committed locally, not pushed)
+- Branch claude/zealous-dhawan-ef69d2 (worktree practical-wilson-973280), based on wip/catalog-week-planner 0f32daf (main lacks WeekPlan in the fingerprint; bug exists only on wip).
+- Contract: planRevision = 'pr2:'+hash(Preferences, RuleParams, Principles, Exercises, ExerciseMuscle, GymEquipment). WeekPlan/OutlookDays/PlanSessions excluded and no longer read by Api_learning. Stored bare-hex (legacy) fingerprints are accepted via LearningEvalCore.planRevisionMatches until their own Evaluate_Until; new activations store pr2:.
+- Files: server/learning_core.js, learning_eval_core.js, proposal_core.js (also removed PlanSessions fallback), Api_learning.gs; tests: new learning_plan_revision_test.js, adjusted learning_core_test.js, bounded_reads_test.js.
+- Tests (red first, then green): run_all (108 files), acceptance/run_catalog_week.js, tsc, eslint, node --check. Fresh-context review done; fixed its findings (proposal_core strict compares, empty/garbage fingerprint no longer legacy).
+- Open: legacy experiments are not written back with pr2: (they run to expiry with weaker plan-change detection). Not verified in a live Apps Script run.

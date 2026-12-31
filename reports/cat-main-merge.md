@@ -1,0 +1,11 @@
+# cat-main-merge (worktree TrainingCoach-catalog-int, merge of origin/main into integration/catalog-week-planner; committed, not pushed)
+- docs/.../katalog-wochenplan-big-bang.md: main's text kept; status line updated to "umgesetzt", appended section "Integrationsfixes F-B1..F-B8" (note: B1-B8 wording derived from reports cat-b*.md; F-B4/5/6 only referenced, please proofread).
+- migration/import_history.py: deleted (follows main, legacy import retired).
+- webapp/tests/config_unit_groups_test.js: our side had deleted it only as a side effect of the PR #164 revert/WIP base; main still uses it (now reads docs sheet-prompt) -> main's version kept, passes.
+- webapp/tests/server_plan_test.js: our (catalogue-based, ~220 lines) version kept; main's edits only removed legacy-import helpers (parseCsv/outRows/testOut) that don't exist there. NOTE: main's test "ApiPlan_readPlanInputs_ is the only reader of the plan tabs" (and other old template-planner tests) are not in our file (dropped already by the #164 rewrite, not by this merge).
+- webapp/acceptance/run_catalog_week.js, catalog_week_integration.js: our versions (they include main's catalog_week_contract.js and its run step). Main's differences were reverts-to-test-first state: dropped week_freeze_adapter_test from the run list; B09 manual add test asserted 'rejected' (contract changed: B7 warn-not-reject, stored with week_repeat warning) and removed dailyPlanSchedule/validateDailyPlan args.
+- webapp/client/runner.js: hunk 1 main's type + our repeatOk field; hunk 2 main's assess-focus code, but main's `types: formTypes()` dropped (our branch removed the type chooser; formTypes no longer exists). AG-12 dialog kept.
+- webapp/server/Api_jobs.gs: main's setsTable (used by buildVolumeInput) + our Plan_Snapshot_Json handling + main's guard comment.
+- Contract changes vs #166: only the B09/B7 assertion above (contract file catalog_week_contract.js itself passes unchanged).
+- Verify (webapp/): run_all 112/112 ok, run_catalog_week ok (contract+integration+29 regression files), tsc ok, eslint ok, node --check runner.js + Api_jobs.gs (temp copy) ok, iconv clean, no conflict markers, EOL: index LF as before.
+- Open: not run in live app; /code-review not run on the merge; consider re-adding main's plan-tabs-reader guard test in server_plan_test.js.

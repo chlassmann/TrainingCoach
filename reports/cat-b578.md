@@ -1,0 +1,5 @@
+# cat-b578 — B5, B7, B8
+Status: done, committed on claude/clever-noyce-c92373 (on top of wip/catalog-week-planner 0f32daf), not pushed: 6e1285a (B5/B7/B8) + 14f044d (swap saves with weekRepeat flag, per user decision). Review pass (fresh subagent): 1 finding fixed (override scoped to revision via p.dayOverride); client-side history never shrinks after deleting a logged exercise (stale hint only, accepted).
+Files: server/api_ops_core.js (week_repeat warning, performedDates), Api.gs (boot.weekExerciseDates), Api_jobs.gs, Api_plan.gs, plan_revision_core.js (no TYPE_MISMATCH, dayContext), client/runner.js (incl. swapExercise), client/screens.js; tests server_core/client_runner/client_picker/plan_revision_core; acceptance B09 updated.
+Tests: node tests/run_all.js (107 ok), acceptance/run_catalog_week.js, tsc, eslint green; node --check ok. Not run in a live app / Apps Script (Api*.gs untested in node).
+Open: swapExercise now saves a known week conflict (weekRepeat flag, server warns on its sets; no extra UI note); "+ Übung" asks once (2nd tap saves); retro entry only shows a note after saving; node_modules in worktree is a junction to main checkout (untracked).

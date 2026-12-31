@@ -1,0 +1,20 @@
+# weekgen-a review (D207, uncommitted diff on 7f96950) - manual high-effort review, not run via /code-review
+Verified: `node webapp/tests/server_plan_test.js` passes (all ok). Findings below are from code reading, not from failing probes.
+
+## Important
+1. plan_core.js ~855 (fromTargets loop) + ~650 (dayTargets): a limit-only group is trimmed only until |limit - v| < 1, so a day can stay up to limit+0.99 sets; planDay also skips trimming when v <= limit+1e-9 only. Sum over N covering days can exceed the week room by ~N sets, i.e. the "week limit is a hard upper bound" claim (shrink comment) is false; tests hide it with `+1` slack / loggedVol hack.
+2. Source/warning behavior change (~659, 745): `hzUsed` is set inside fromTargets for ANY key, so a day whose only dayTargets are trim-limits becomes source 'weekplan' and loses `no_horizon` (and, in poolMode, `source==='pool'` at 744 never applies). Source now depends on whether a trim happened, not on a week-plan entry -> inconsistent for clients keyed on source/no_horizon. Suggest: set source from dayEntry.targets non-empty only, or keep hzUsed false for limit-only keys.
+3. Rest-blocked days (~412-427): limits are computed over coverG without restBlockedDays. A blocked day gets target 0 but still a share `spare*w` and a positive limit, so (a) other days' limits are lower than needed, (b) the blocked day may train g up to its limit if planDay's own rest check does not fire. Sum<=room still holds, but allocation ignores rest. Use the same `allowed` set as the gap loop.
+4. shrink indirect fallback (~859): cuts ANY item with indirect m, including a direct-core exercise of another group that is exactly at its target, with no check on that group. Scenario: Glutes limit exceeded only via indirect volume of RDL/Squat; shrink removes RDL sets, Hamstrings drops >=1 below target, grow(Hamstrings) is then blocked by overflows(Glutes) -> settled + horizon_unfillable; net: collateral loss of the main hamstring work. Limit 0 (week max already logged) also deletes every non-anchor owner entirely.
+5. Indirect volume from non-covering days is ignored: coverOf counts direct muscles only, so `planned`/`spare` ignore indirect g sets of other days (volumeWeek counts indirect at 0.5). Week total can exceed capOf[g] while every limit sums <= room.
+
+## Medium / nit
+6. overflows (~828): uses only `targets` (post-clamp, includes new limit-only keys), tolerance +1: allows a group to end at target+1-eps, repeating finding 1 per grow step. It also recomputes planVol(list) per candidate (O(pool*targets) per move, 300 guard; fine for now, nit).
+7. grow oscillation: bounded (moves>14 per group, guard 300). A<->B ping-pong via shared indirect exercise cannot loop because overflows blocks the re-grow, but ends as settled + horizon_unfillable warnings (noise) rather than a stable plan; no test covers it.
+8. Pool-mode days now grow up to 14 sets/group before the time chain; time-fit (line ~1034) trims afterwards, so budget is respected, but the chain then cuts the grown sets "largest week buffer first" - potentially undoing targets; warnings like horizon_unfillable + time proposals stack. No test with a tight timeBudgetMin on a template-free outlook day.
+9. unitScopeFits: Pull/Push/Upper not distinguished, so a Pull day covers Chest/Quads-free-but-all-upper groups and the gap goes to Pull and Push alike; known/documented, but targets for Chest on a Pull day will pull in presses.
+10. dist/PlanCore.gs (generated, committed) is not updated in the diff; dist/Api_plan.gs calls planWeek -> confirm build step before deploy (clasp push uses dist?).
+
+## Tests weaker than claimed
+- "gap 1 ... grows toward its targets": only asserts source==='weekplan' and no Back week_gap_open; never checks sets/volume grew.
+- "gap 2 property": checks single planDay result only (day 0), slack +1, loggedVol derived by subtracting day0 target only; does not sum limits/volumes over all days, so findings 1/3/5 are untested. No rest-rule test with limits; no oscillation/indirect-shrink test; no test for no_horizon preservation (finding 2).

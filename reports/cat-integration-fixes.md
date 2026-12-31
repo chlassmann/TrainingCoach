@@ -1,0 +1,12 @@
+# cat-integration-fixes (branch integration/catalog-week-planner, worktree C:/Claude/TrainingCoach-catalog-int, 3 local commits a844e30, 0b07316, 22eaad9; not pushed)
+- F1 fixed: plan_core.js fixed_day_conflict message now UTF-8; iconv check over all changed files clean; test scans all source files.
+- F2 fixed: ensure treats historical week with no stored row as skipped (Api_weekplan.gs, Api_plan.gs freezeApply returns merged plan).
+- F3 fixed: persistRevision_ passes real performed dates (PlanCore.performedDates) and keeps kind/supersetGroup from the plan.
+- F4 fixed: single Api_todayIso_(ss) (sheet TZ) used by Api_plan, Api_jobs, Api_proposals; no getScriptTimeZone left in those files.
+- F5 fixed (a-d): Rev check in freezeSave_ with one re-read retry; busy lock falls back to stored week (week_freeze_stale); logged day with unresolved ids is "unresolved", not missed; fixed ids vs performed exercises -> fixed_day_performed warning + conflict.
+- F6 fixed: stored Reason kept on first 'unhashed' decision. F7 fixed: merged weekPlan (incl. carried fixed days) is returned.
+- F8 fixed: client/runner.js renders .tcr-weekrepeat note on the exercise card. F9 fixed: failed job -> new replanOpId, offer stays.
+- F10 fixed: LearningEvalCore.rebaselineSuccessors writes one pr2: successor row (flushed via Api_learning pending writes); planRevisionMatches is strict now.
+- Write-path registry: checked by hand and run (write_paths_test passes); no new write sites, Api_plan.gs count 5 unchanged, Api_weekplan.gs has none, weekWrite covered by Api_proposals.gs entry.
+- Tests: new tests/catalog_review_fixes_test.js (13, shown failing before fix), plus F8/F9/F10 tests (shown failing first). run_all 111/111 ok, acceptance/run_catalog_week.js exit 0, tsc clean, eslint clean, node --check all edited files.
+- Open: other getScriptTimeZone uses (Api_retention.gs, Api_screens.gs:77, Api_shot.gs:70) not changed (outside review scope). Not verified in the running app (Apps Script). No independent /code-review run before commit.
