@@ -390,7 +390,57 @@ function sanitizeCell(cell) {
  * @param {string} tabName
  * @param {any[][]} matrix
  */
-export function matrixToTablePayload(tabName, matrix) {
+/**
+ * Hash of a chunk's content. Only the cells count: older chunks also stored an absolute row number `r` (never read), which changed
+ * for every row when rows were deleted at the top; ignoring it keeps unchanged chunks unchanged without a one-time rewrite.
+ * @param {Array<{ c?: Record<string, any> }>} rows
+ */
+export function chunkHash(rows) {
+  return crypto
+    .createHash('sha1')
+    .update(JSON.stringify((rows || []).map((x) => (x && typeof x.c === 'object' && x.c ? x.c : {}))))
+    .digest('hex');
+}
+
+/**
+ * Chunk layout to keep from the previous save, so rows keep their chunk: `start` = index of the first chunk, `sizes` = row count of
+ * each leading chunk (all but the last old chunk; the last one and any appended rows are sliced normally after them).
+ * @typedef {{ start: number, sizes: number[] }} ChunkLayout
+ */
+
+/** Above this first index the layout is dropped and chunks are renumbered from 0 (rules allow chunkIndex <= 1000). */
+const MAX_LAYOUT_START = 500;
+const MAX_CHUNK_INDEX = 1000;
+
+/**
+ * The layout for the next save from the persisted diff state, optionally after `headDeleted` data rows were removed at the top
+ * (log retention): fully deleted leading chunks disappear, the first remaining one shrinks, every later chunk keeps its rows and
+ * index, so only the first chunk is rewritten instead of every chunk.
+ * @param {{ chunkSizes?: Map<number, number> } | undefined} prev @param {number} [headDeleted]
+ * @returns {ChunkLayout | null}
+ */
+export function layoutFromPrevious(prev, headDeleted = 0) {
+  const sizes = prev?.chunkSizes;
+  if (!sizes || !sizes.size) return null;
+  const order = [...sizes.entries()].filter((e) => e[1] > 0).sort((a, b) => a[0] - b[0]); // empty chunks carry no rows
+  let k = Math.max(0, Math.floor(Number(headDeleted) || 0));
+  while (order.length && k >= order[0][1]) {
+    k -= order[0][1];
+    order.shift();
+  }
+  if (!order.length) return null;
+  order[0] = [order[0][0], order[0][1] - k];
+  if (order[0][1] <= 0) order.shift();
+  if (!order.length) return null;
+  const start = order[0][0];
+  if (start > MAX_LAYOUT_START) return null;
+  // consecutive indices only (a gap means an unexpected state: fall back to plain slicing)
+  for (let i = 1; i < order.length; i++) if (order[i][0] !== start + i) return null;
+  return { start, sizes: order.slice(0, -1).map((e) => e[1]) };
+}
+
+/** @param {string} tabName @param {any[][]} matrix @param {ChunkLayout | null} [layout] */
+export function matrixToTablePayload(tabName, matrix, layout = null) {
   const rows = Array.isArray(matrix) ? matrix : [];
   const rawHeader = Array.isArray(rows[0]) ? rows[0] : [];
   const headers = rawHeader
@@ -411,19 +461,24 @@ export function matrixToTablePayload(tabName, matrix) {
   }
   const trimmedData = dataRows.slice(0, lastNonEmpty);
 
-  /** @type {Array<{ chunkIndex: number, rows: Array<{ r: number, c: Record<string, any> }>, hash: string }>} */
+  /** @type {Array<{ chunkIndex: number, rows: Array<{ c: Record<string, any> }>, hash: string }>} */
   const chunks = [];
-  /** @type {Array<{ r: number, c: Record<string, any> }>} */
+  /** @type {Array<{ c: Record<string, any> }>} */
   let currentRows = [];
   let currentBytes = 0;
+  // Leading chunks follow the previous layout while it fits (same rows -> same chunk -> no write); it is dropped when the table
+  // got shorter than the layout or a planned chunk would exceed the byte limit.
+  let layoutSizes = layout ? layout.sizes.slice() : [];
+  const layoutRows = layoutSizes.reduce((a, b) => a + b, 0);
+  if (layoutRows > lastNonEmpty) layoutSizes = [];
+  let nextIndex = layout ? layout.start : 0; // the start index stays even when the sizes no longer fit (no renumbering)
 
   const pushChunk = () => {
     if (!currentRows.length) return;
-    const chunkIndex = chunks.length;
-    const hash = crypto.createHash('sha1').update(JSON.stringify(currentRows)).digest('hex');
-    chunks.push({ chunkIndex, rows: currentRows, hash });
+    chunks.push({ chunkIndex: nextIndex++, rows: currentRows, hash: chunkHash(currentRows) });
     currentRows = [];
     currentBytes = 0;
+    if (layoutSizes.length) layoutSizes.shift();
   };
 
   for (let i = 0; i < trimmedData.length; i++) {
@@ -437,15 +492,22 @@ export function matrixToTablePayload(tabName, matrix) {
         if (v !== '') cells[String(ci)] = v;
       }
     }
-    const encodedRow = { r: i + 1, c: cells };
+    const encodedRow = { c: cells };
     const rowBytes = Buffer.byteLength(JSON.stringify(encodedRow), 'utf8') + 64;
-    if (currentRows.length > 0 && (currentRows.length >= CHUNK_SIZE || currentBytes + rowBytes > MAX_CHUNK_BYTES)) {
-      pushChunk();
+    if (currentRows.length > 0) {
+      const planned = layoutSizes.length ? layoutSizes[0] : 0;
+      const tooBig = currentBytes + rowBytes > MAX_CHUNK_BYTES;
+      if (planned && tooBig) layoutSizes = []; // a planned chunk outgrew the byte limit: plain slicing from here
+      if (planned && !tooBig ? currentRows.length >= planned : currentRows.length >= CHUNK_SIZE || tooBig) pushChunk();
     }
     currentRows.push(encodedRow);
     currentBytes += rowBytes;
   }
   pushChunk();
+  // The rules allow chunkIndex <= MAX_CHUNK_INDEX: a layout that started late and grew past it is renumbered from 0 (one rewrite).
+  if (layout && chunks.length && chunks[chunks.length - 1].chunkIndex > MAX_CHUNK_INDEX) {
+    return matrixToTablePayload(tabName, matrix, null);
+  }
 
   const cleanName = String(tabName || '').trim().slice(0, 128) || 'Tab';
   const metaHash = crypto
@@ -655,14 +717,17 @@ async function hydrateTableDoc(idToken, uid, tDoc) {
     parsedChunks
   );
 
-  const payload = matrixToTablePayload(String(t.tableName || tableId), matrix);
   const chunkHashes = new Map();
   const existingChunks = new Set();
+  /** @type {Map<number, number>} */
+  const chunkSizes = new Map();
   for (const c of parsedChunks) {
     existingChunks.add(c.chunkIndex);
-    const h = crypto.createHash('sha1').update(JSON.stringify(c.rows)).digest('hex');
-    chunkHashes.set(c.chunkIndex, h);
+    chunkHashes.set(c.chunkIndex, chunkHash(c.rows));
+    chunkSizes.set(c.chunkIndex, c.rows.length);
   }
+  // metaHash with the stored layout, so chunkCount matches what the next save produces (no spurious meta write)
+  const payload = matrixToTablePayload(String(t.tableName || tableId), matrix, layoutFromPrevious({ chunkSizes }));
   const persisted = {
     exists: true,
     tableName: String(t.tableName || tableId),
@@ -670,6 +735,7 @@ async function hydrateTableDoc(idToken, uid, tDoc) {
     metaUpdatedAt: String(t.updatedAt || ''),
     chunkHashes,
     existingChunks,
+    chunkSizes,
   };
 
   return {
@@ -900,8 +966,8 @@ export async function loadSingleTableIfChanged(idToken, uid, title, cached) {
  *
  * @param {string} idToken
  * @param {string} uid
- * @param {Array<{ title: string, values: any[][] }>} tables
- * @param {Map<string, { exists: boolean, tableName: string, metaHash: string, chunkHashes: Map<number, string>, existingChunks: Set<number> }>} persistedState
+ * @param {Array<{ title: string, values: any[][], headDeleted?: number }>} tables  headDeleted: data rows removed at the top since the last save
+ * @param {Map<string, { exists: boolean, tableName: string, metaHash: string, chunkHashes: Map<number, string>, existingChunks: Set<number>, chunkSizes?: Map<number, number>, metaUpdatedAt?: string }>} persistedState
  */
 export async function saveTablesToFirestore(idToken, uid, tables, persistedState) {
   /** New TableMeta docs: committed first (old rules: parentTableOwned() needs the meta doc before its chunks). */
@@ -918,7 +984,8 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
   let totalRows = 0;
 
   for (const tab of tables) {
-    const payload = matrixToTablePayload(tab.title, tab.values);
+    const prevForLayout = persistedState.get(toTableId(String(tab.title || '').trim().slice(0, 128) || 'Tab'));
+    const payload = matrixToTablePayload(tab.title, tab.values, layoutFromPrevious(prevForLayout, tab.headDeleted));
     if (seenTableIds.has(payload.tableId)) continue;
     seenTableIds.add(payload.tableId);
     totalRows += payload.rowCount;
@@ -930,10 +997,13 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
     const prevHashes = prev?.chunkHashes || new Map();
     const nextChunks = new Set();
     const nextHashes = new Map();
+    /** @type {Map<number, number>} */
+    const nextSizes = new Map();
 
     for (const chunk of payload.chunks) {
       nextChunks.add(chunk.chunkIndex);
       nextHashes.set(chunk.chunkIndex, chunk.hash);
+      nextSizes.set(chunk.chunkIndex, chunk.rows.length);
       const chunkDocName = `${DOCS_ROOT}/users/${uid}/tables/${payload.tableId}/chunks/${toChunkId(chunk.chunkIndex)}`;
 
       if (!prevChunks.has(chunk.chunkIndex)) {
@@ -1036,6 +1106,7 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
           metaHash: payload.metaHash,
           chunkHashes: nextHashes,
           existingChunks: nextChunks,
+          chunkSizes: nextSizes,
           metaUpdatedAt: prev?.metaUpdatedAt || '',
         },
       });
@@ -1064,6 +1135,25 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
 }
 
 /**
+ * Data rows removed at the top of a table in this flush (log retention deletes the oldest rows from row 2 on), or 0 when the
+ * table had any other structural change (delete elsewhere, clear): then the previous layout is kept without a shift.
+ * @param {any[]} mutations @param {string} tabName
+ */
+export function headDeletedRows(mutations, tabName) {
+  let k = 0;
+  for (const m of mutations) {
+    if (!m || m.tab !== tabName) continue;
+    if (m.op === 'deleteRows') {
+      if (Number(m.startRow) !== 2) return 0;
+      k += Math.max(0, Number(m.howMany) || 0);
+    } else if (m.op === 'clearSheet') {
+      return 0;
+    }
+  }
+  return k;
+}
+
+/**
  * Flush mutated tabs from an executed GAS runtime back to Firestore incrementally.
  * @param {string} idToken
  * @param {string} uid
@@ -1084,7 +1174,7 @@ export async function flushRuntimeMutationsToFirestore(idToken, uid, runtime, mu
     const sh = runtime.spreadsheet.getSheetByName(tabName);
     if (!sh) continue;
     const matrix = typeof sh._getRawMatrix === 'function' ? sh._getRawMatrix() : [];
-    tablesToSave.push({ title: tabName, values: matrix });
+    tablesToSave.push({ title: tabName, values: matrix, headDeleted: headDeletedRows(mutations, tabName) });
   }
   return saveTablesToFirestore(idToken, uid, tablesToSave, persistedState);
 }

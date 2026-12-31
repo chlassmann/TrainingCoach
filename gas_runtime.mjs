@@ -111,12 +111,12 @@ function createTrackedSheet(name, sheetId, initialMatrix, rowCount, colCount, re
     deleteRows(rowPosition, howMany) {
       const count = Math.max(0, Number(howMany) || 0);
       if (!count || rowPosition < 1 || rowPosition > data.length) return;
-      data.splice(rowPosition - 1, count);
+      const removed = data.splice(rowPosition - 1, count).length;
       recordMutation({
         op: 'deleteRows',
         tab: name,
         startRow: rowPosition,
-        howMany: count,
+        howMany: removed, // rows actually removed (the storage layer shifts its chunk layout by this many)
       });
     },
     clearContent() {

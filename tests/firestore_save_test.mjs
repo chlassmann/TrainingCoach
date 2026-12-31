@@ -4,7 +4,14 @@
 // - large batches fall back to rule-safe batches of 8 when old rules refuse them (403).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { saveTablesToFirestore, resetFsUsageStats } from '../firestore_store.mjs';
+import {
+  chunkHash,
+  headDeletedRows,
+  layoutFromPrevious,
+  matrixToTablePayload,
+  saveTablesToFirestore,
+  resetFsUsageStats,
+} from '../firestore_store.mjs';
 
 /** @param {(body: any, n: number) => { status?: number, body?: any } | void} handler */
 function mockFetch(handler) {
@@ -102,4 +109,68 @@ test('creates go in rule-safe batches of 8, updates in large batches with a 403 
   assert.equal(m.commits[0].length, 20, 'first try: one large batch');
   assert.ok(m.commits.slice(1).every((b) => b.length <= 8), 'after the 403 only rule-safe batches');
   assert.equal(m.commits.slice(1).flat().length, 40, 'every write sent exactly once after the refused batch');
+});
+
+// Log retention deletes the oldest rows at the top (AppLog, OpsDedup). Before, every row shifted into another chunk (and each row
+// stored its absolute row number), so every chunk of the table was rewritten on every retention run.
+test('deleting rows at the top rewrites only the first chunk, later chunks keep index and content', async () => {
+  const state = new Map();
+  let m = mockFetch(() => {});
+  await saveTablesToFirestore('tok', 'u1', [{ title: 'AppLog', values: table(450) }], state); // 3 full chunks
+  m.restore();
+
+  const after = [HEADER, ...table(450).slice(1 + 10)]; // retention removed the 10 oldest rows
+  m = mockFetch(() => {});
+  await saveTablesToFirestore('tok', 'u1', [{ title: 'AppLog', values: after, headDeleted: 10 }], state);
+  m.restore();
+  const chunkWrites = m.commits.flat().filter((w) => kind(w) === 'chunk');
+  assert.equal(chunkWrites.length, 1, 'one chunk write instead of three');
+  assert.match(chunkWrites[0].update.name, /chunks\/c_0000$/);
+  assert.deepEqual([...state.get('AppLog').chunkSizes.entries()], [[0, 140], [1, 150], [2, 150]]);
+
+  // a whole chunk expired: it is deleted, nothing else is written but the meta
+  const after2 = [HEADER, ...after.slice(1 + 140)];
+  m = mockFetch(() => {});
+  await saveTablesToFirestore('tok', 'u1', [{ title: 'AppLog', values: after2, headDeleted: 140 }], state);
+  m.restore();
+  assert.deepEqual(m.commits.flat().map(kind), ['delete', 'meta']);
+
+  // appending afterwards fills the last chunk, earlier chunks stay untouched
+  const appended = [...after2, ['new1', 'x']];
+  m = mockFetch(() => {});
+  await saveTablesToFirestore('tok', 'u1', [{ title: 'AppLog', values: appended }], state);
+  m.restore();
+  const names = m.commits.flat().filter((w) => kind(w) === 'chunk').map((w) => w.update.name.slice(-6));
+  assert.deepEqual(names, ['c_0003'], 'only the new chunk after the old last one');
+});
+
+test('the content hash ignores the legacy row number, so old chunks are not rewritten once', () => {
+  assert.equal(chunkHash([{ r: 7, c: { 0: 'a' } }]), chunkHash([{ c: { 0: 'a' } }]));
+  assert.notEqual(chunkHash([{ c: { 0: 'a' } }]), chunkHash([{ c: { 0: 'b' } }]));
+});
+
+test('head-deletion hint: only deletes starting at row 2 count, anything else keeps the plain layout', () => {
+  const del = (/** @type {number} */ startRow, /** @type {number} */ howMany) => ({ op: 'deleteRows', tab: 'AppLog', startRow, howMany });
+  assert.equal(headDeletedRows([del(2, 5), del(2, 3), { op: 'setValues', tab: 'AppLog' }], 'AppLog'), 8);
+  assert.equal(headDeletedRows([del(2, 5), del(9, 1)], 'AppLog'), 0);
+  assert.equal(headDeletedRows([del(2, 5), { op: 'clearSheet', tab: 'AppLog' }], 'AppLog'), 0);
+  assert.equal(headDeletedRows([del(2, 5)], 'Sets'), 0);
+});
+
+test('far-advanced chunk indices are renumbered from 0 (rules allow chunkIndex <= 1000)', () => {
+  assert.equal(layoutFromPrevious({ chunkSizes: new Map([[501, 10], [502, 150]]) }), null);
+  assert.deepEqual(layoutFromPrevious({ chunkSizes: new Map([[3, 10], [4, 150], [5, 20]]) }), { start: 3, sizes: [10, 150] });
+  assert.deepEqual(layoutFromPrevious({ chunkSizes: new Map([[0, 150], [1, 150]]) }, 160), { start: 1, sizes: [] });
+});
+
+test('a layout that would push chunkIndex past 1000 is renumbered from 0 instead of failing in the rules', () => {
+  const layout = { start: 480, sizes: Array.from({ length: 600 }, () => 150) };
+  const rows = [HEADER, ...Array.from({ length: 600 * 150 + 1 }, (_, i) => [`r${i}`, 'x'])];
+  const p = matrixToTablePayload('AppLog', rows, layout);
+  assert.equal(p.chunks[0].chunkIndex, 0);
+  assert.ok(p.chunks.every((c) => c.chunkIndex <= 1000));
+});
+
+test('empty stored chunks do not shift the layout', () => {
+  assert.deepEqual(layoutFromPrevious({ chunkSizes: new Map([[0, 0], [1, 150], [2, 20]]) }), { start: 1, sizes: [150] });
 });
