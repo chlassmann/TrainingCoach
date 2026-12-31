@@ -1,5 +1,7 @@
 # Outline: Training Coach web app (Google Sheets + Apps Script + LiteLLM)
 
+> **Stand 31.12.2026:** Historical target picture. The app now runs as a Node server with Firestore (see `01-architecture.md`, `deploy.md`); clasp and the Apps Script deployment are gone.
+
 Read first: `00-context.md` (constraints, model list), `decided_rules.md` (append-only, binding),
 `perspectives/*.md` (specialist input: ux, ui-robustness, coach, health, research-llmops).
 Language of all design docs: English. UI copy in mock-ups: German, decimal comma.

@@ -8,7 +8,7 @@
 //     references below, NOT off old Jobs rows (Jobs is read through a 300-row tail window).
 //   * Jobs row: Type screenshot_extract, Op_ID = Job_ID = opId, Params_Json {fileIds[], weekStart, kind}, Created_At = upload time, Result_Ref = Drive id of <jobId>_result.json.
 //   * BodyMetrics.Source_File_ID (source 'screenshot', confirmed by the user): 'drive:<id>[,<id>[,<id>]]' = the image file ids of that job (prefix so a leading "-" or "_" of a Drive id is never mangled).
-// Needs the OAuth scope .../auth/drive (appsscript.json): re-authorise once after the upload.
+// Under Node, Drive calls use the browser's Google OAuth token (Drive scope requested by the client login).
 
 var API_SHOT_FOLDER_PROP = 'SCREENS_FOLDER_ID';
 var API_SHOT_ROOT_NAME = 'Trainingscoach';

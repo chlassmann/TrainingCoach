@@ -32,12 +32,12 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
   await test('build removes dist files whose source is gone (stale .gs would still load in the runtime)', () => {
     for (const f of STALE) assert.ok(!fs.existsSync(path.join(DIST, f)), 'stale dist/' + f + ' survived the build');
   });
-  const snapshot = ['rules.gs', 'js/rules.html', 'js/queue.html', 'Index.html', 'appsscript.json'].map((f) => read(f));
+  const snapshot = ['rules.gs', 'js/rules.html', 'js/queue.html', 'Index.html'].map((f) => read(f));
   const out2 = build();
 
   await test('BUILD_ID is deterministic across builds and identical files', () => {
     assert.ok(idOf(out1)); assert.strictEqual(idOf(out1), idOf(out2));
-    ['rules.gs', 'js/rules.html', 'js/queue.html', 'Index.html', 'appsscript.json'].forEach((f, i) => assert.strictEqual(read(f), snapshot[i], f));
+    ['rules.gs', 'js/rules.html', 'js/queue.html', 'Index.html'].forEach((f, i) => assert.strictEqual(read(f), snapshot[i], f));
   });
   await test('placeholder replaced in Index.html and every dist .gs, id present in Index', () => {
     const id = idOf(out1);
@@ -57,11 +57,6 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
     const ctx = vm.createContext({ Date, Math, Array, JSON, Promise, Uint32Array, Object, Error });
     vm.runInContext(read('js/queue.html').replace(/^<script>\n|<\/script>\n$/g, '') + '\nthis.TcQueue = TcQueue;', ctx);
     assert.strictEqual(typeof ctx.TcQueue.create, 'function');
-  });
-  await test('appsscript.json: Europe/Berlin, V8, webapp access MYSELF (D197: the doPost/APK reason of 132a95b ended with D182; script owner = OWNER_EMAIL, user-confirmed 21.12.2026)', () => {
-    const j = JSON.parse(read('appsscript.json'));
-    assert.strictEqual(j.timeZone, 'Europe/Berlin'); assert.strictEqual(j.runtimeVersion, 'V8');
-    assert.strictEqual(j.webapp.access, 'MYSELF'); assert.strictEqual(j.webapp.executeAs, 'USER_ACCESSING');
   });
   await test('Index.html uses the include scriptlets for rules and queue', () => {
     const idx = fs.readFileSync(path.join(ROOT, 'client', 'Index.html'), 'utf8');

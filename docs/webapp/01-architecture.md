@@ -1,5 +1,7 @@
 # 01 Architecture: Training Coach web app
 
+> **Stand 31.12.2026:** The app no longer runs in Apps Script. `server.mjs` (Node/Express) runs the `.gs` sources in an emulator (`gas_runtime.mjs`) against Firestore and is hosted as a Google AI Studio app; see `deploy.md`. clasp, the Apps Script deployment and the Sheet as system of record are gone. Apps-Script-specific parts of this design are historical.
+
 Date: 08.11.2026. Status: design only (D4), no implementation code. Binding inputs: `decided_rules.md`
 (append-only, later rows override perspectives), `00-outline.md` target picture, `00-context.md`.
 Item template: `### <ID> <Name>` with Purpose, Details, Depends on, Open points.
@@ -61,13 +63,13 @@ Screenshot intake (D32): the client sends downscaled JPEGs to `api_uploadScreens
 | Item | Decision |
 |---|---|
 | Sheet | One spreadsheet "Trainingscoach DB" in the owner's private account; tabs per `02-data-model.md` (TAB-xx). Header row = schema. |
-| Script | One **standalone** Apps Script project (not container-bound), `scriptId` in `webapp/.clasp.json` (git-ignored; template committed). Sheet ID in Script Properties. Reason: deployment and sharing independent of the sheet, one ID to rotate. |
+| Script | Historical: one standalone Apps Script project managed with clasp. Today the `.gs` sources run in the Node emulator (`gas_runtime.mjs`) inside `server.mjs`. |
 | Web app | Deployed as web app, **execute as: me**, **access: only myself** (D2). A versioned deployment keeps a stable `/exec` URL (needed so localStorage survives, D20); `/dev` (HEAD) is for owner tests only. |
-| Deploy | CI (`.github/workflows/clasp-push.yml`) runs `clasp push` and then `clasp deploy --deploymentId <CLASP_DEPLOYMENT_ID>`, which updates the existing deployment (stable `/exec` URL, D201/D202); manually `clasp push` + `clasp deploy -i <deploymentId>`. Rollback = redeploy the previous version. `BUILD_ID` (git short hash) and `SCHEMA_V` embedded in server and client. |
+| Deploy | `npm run build` (dist bundle + client bundle), then the Node server (`npm start`) is published as a Google AI Studio app; see `deploy.md`. The clasp CI deploy was removed on 2026-12-31. `BUILD_ID` (git short hash) and `SCHEMA_V` embedded in server and client. |
 | LLM | Self-hosted LiteLLM in the EU, public HTTPS, one virtual key (budget, rate limit, model allowlist, no admin). Key only in Script Properties. |
 | Drive | Private root folder `Trainingscoach/` with `db/` (the Sheet), `backups/` (sheet copies: 8 weekly + 12 monthly), `exports/` (monthly CSV), `screens/` (D32 screenshots, retention in 02), `legacy/` (read-only import originals), `research/` (YYYY-MM evidence reports), `principles/` (approved text, versioned), `cache/` (`exercise_embeddings.json` incl. model name). No physique-photo folder (D30). No link sharing. |
 | Triggers | (1) job safety net (>= 2 min), (2) weekly backup, (3) monthly export, (4) daily log trim + budget roll-up, (5) Thursday-evening weekly-review enqueue (optional). Installed by an owner-only `installTriggers_()`. |
-| Environments | `prod` sheet+script and a throwaway `test` sheet+script (same code, other `.clasp.json`); system tests run only against `test`. |
+| Environments | One Firestore database (id pinned in `firestore-database.json`); tests run in Node against in-memory stores. |
 
 Depends on: ADR-01, ADR-10. Open points: Q-A1 whether the safety-net trigger (>= 2 min, P0) plus self-started `processNextJob()` meets the job latency budgets (spike).
 
@@ -89,9 +91,9 @@ webapp/
   tests/         node:test suites (server_*, client_*, agents_*, golden/, harness helpers:
                  dispatch.js, fake_dom.js, client_build.js, run_goldens.js, ...)
   spikes/        spike scripts (not shipped)
-  build.mjs      assembles dist/ (rootDir for `clasp push`), embeds BUILD_ID/SCHEMA_V
-  dist/          generated, git-ignored; what `clasp push` uploads
-  appsscript.json, package.json, tsconfig.json, eslint.config.js
+  build.mjs      assembles dist/ (loaded by gas_runtime.mjs), embeds BUILD_ID/SCHEMA_V
+  dist/          generated, git-ignored; the build removes files it no longer produces
+  package.json, tsconfig.json, eslint.config.js
 ```
 Conventions: ES2017 only; client JS as IIFE namespaces (no `import` in HtmlService); `include()` uses
 `getContent()` only, never `evaluate()` on data; no versioned function suffixes (git + `BUILD_ID` instead).
@@ -106,8 +108,7 @@ Depends on: ADR-03. Open points: none.
    Both carry the same `RULES_HASH` (SHA-256 of the generated code incl. wrapper and module names); server and client expose it and the
    envelope returns it (shape: see 05). Mismatch = client shows the reload banner (ARCH-07).
 3. Gates in order: typecheck (`// @ts-check` + JSDoc via `tsc --noEmit`) and eslint, Node unit tests, harness tests,
-   build, check that `RULES_HASH` in `rules.gs` equals the one in `rules.html`, then `clasp push` to `test`,
-   `RUN_SYSTEMTEST()`, then deploy to `prod`.
+   build, check that `RULES_HASH` in `rules.gs` equals the one in `rules.html`, then deploy (see `deploy.md`).
 4. Golden files: CSV in, numbers out. `volumeWeek`/`lastLoad`/validate come from a corrected `training_tools.py` (K1: hard-set filter); the other rule functions (`nextLoad`, `topSetBackoff`, `applyReadiness`, `estimateMinutes`, `deloadSets`, `e1rm`, `validatePlan`, `safetyGate`) are hand-written from CLAUDE.md and the skills and user-reviewed. Stored in
    `tests/golden/` with the generating commit; the Node tests fail on any drift.
 5. Function names fixed by the outline: `volumeWeek`, `lastLoad`, `nextLoad`, `topSetBackoff`, `applyReadiness`,

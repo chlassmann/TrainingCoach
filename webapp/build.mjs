@@ -5,7 +5,7 @@
  * top-level `const` names of different modules never collide in the single global scope of Apps Script / the browser.
  * Both outputs carry the same RULES_HASH: SHA-256 of the whole generated code (wrapper, module names, sources; LF-normalised,
  * modules sorted by file name), computed with a placeholder, so a wrapper or rename change also changes the hash (ARCH-07).
- * server/*.gs (API) and client/ (queue.js -> js/queue.html, Index.html) plus appsscript.json go to dist/ too;
+ * server/*.gs (API) and client/ (queue.js -> js/queue.html, Index.html) go to dist/ too;
  * the literal __BUILD_ID__ in them is replaced by BUILD_ID (MIG-30), computed after RULES_HASH and never altering it.
  * Usage: node build.mjs
  */
@@ -93,7 +93,7 @@ ${src}</script>
 }
 
 /**
- * Assembles all dist files in memory (rules bundle, server/*.gs, client queue + Index, appsscript.json) and substitutes the build id.
+ * Assembles all dist files in memory (rules bundle, server/*.gs, client queue + Index) and substitutes the build id.
  * @returns {{files:{name:string, content:string}[], rulesHash:string, buildId:string}}
  */
 export function assembleDist() {
@@ -107,7 +107,6 @@ export function assembleDist() {
   for (const f of readdirSync(CLIENT_DIR).filter((n) => n.endsWith('.js')).sort()) files.push({ name: `js/${f.slice(0, -3)}.html`, content: wrapScript(`client/${f}`, norm(readFileSync(join(CLIENT_DIR, f), 'utf8'))) }); // one script include per client module (queue, runner, screens, safety, shot)
   for (const f of readdirSync(join(ROOT, 'server')).filter((n) => n.endsWith('_core.js') && n !== 'api_core.js')) files.push({ name: f.replace(/_core\.js$/, 'Core').replace(/^./, (c) => c.toUpperCase()) + '.gs', content: norm(readFileSync(join(ROOT, 'server', f), 'utf8')) }); // further pure cores: server/<x>_core.js -> <X>Core.gs
   files.push({ name: 'Index.html', content: norm(readFileSync(join(CLIENT_DIR, 'Index.html'), 'utf8')) });
-  files.push({ name: 'appsscript.json', content: norm(readFileSync(join(ROOT, 'appsscript.json'), 'utf8')) });
   const buildId = computeBuildId(files);
   const out = files.map((f) => (f.name === 'rules.gs' || f.name === 'js/rules.html' ? f : { name: f.name, content: f.content.split(BUILD_ID_PLACEHOLDER).join(buildId) }));
   for (const f of out.slice(0, 2)) if (!f.content.includes(`RULES_HASH: '${hash}'`)) throw new Error(`${f.name}: RULES_HASH changed by the build id step`);

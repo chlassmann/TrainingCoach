@@ -12,10 +12,6 @@ migration/out/
 # ---- Private local data (deliberately NOT in the public repo; CI skips import tests without it) ----
 fixtures/
 
-# ---- Apps Script local config (contains the script id; CI uses the CLASP_SCRIPT_ID repo variable) ----
-webapp/.clasp.json
-clasp-ci.json
-
 # ---- Large local bundle (offline snapshot) ----
 training-coach.bundle
 *.bundle
