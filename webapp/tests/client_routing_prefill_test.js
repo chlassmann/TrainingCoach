@@ -57,7 +57,7 @@ async function mount(metaFn, startTimeout) {
   /** @type {any} */ (globalThis).setInterval = () => 0;
   try { TcScreens.init(ctx); } finally { /** @type {any} */ (globalThis).setInterval = realSI; }
   await tick();
-  const tab = findAll(root, (e) => e.tag === 'button' && e.text.includes('Einstellungen'))[0];
+  const tab = findAll(root, (e) => e.tag === 'button' && e.text.includes('KI-Anbieter'))[0];
   tab.l.click.forEach((/** @type {any} */ f) => f({}));
   await tick(); await tick();
   return { root, calls };
