@@ -25,7 +25,13 @@ const idOf = (/** @type {string} */ out) => (/BUILD_ID=([0-9a-f]{12})/.exec(out)
 const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(out) || [])[1];
 
 (async () => {
+  const STALE = ['Removed_stale_test.gs', 'js/removed_stale_test.html'];
+  fs.mkdirSync(path.join(DIST, 'js'), { recursive: true });
+  for (const f of STALE) fs.writeFileSync(path.join(DIST, f), '// a source file deleted since the last build\n');
   const out1 = build();
+  await test('build removes dist files whose source is gone (stale .gs would still load in the runtime)', () => {
+    for (const f of STALE) assert.ok(!fs.existsSync(path.join(DIST, f)), 'stale dist/' + f + ' survived the build');
+  });
   const snapshot = ['rules.gs', 'js/rules.html', 'js/queue.html', 'Index.html', 'appsscript.json'].map((f) => read(f));
   const out2 = build();
 
@@ -36,7 +42,7 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
   await test('placeholder replaced in Index.html and every dist .gs, id present in Index', () => {
     const id = idOf(out1);
     assert.ok(read('Index.html').includes(`'${id}'`));
-    for (const f of ['Index.html', 'js/queue.html', 'Crosscheck.gs', 'Config.gs', 'ApiCore.gs', 'Api.gs']) assert.ok(!read(f).includes('__BUILD_ID__'), f);
+    for (const f of ['Index.html', 'js/queue.html', 'Config.gs', 'ApiCore.gs', 'Api.gs']) assert.ok(!read(f).includes('__BUILD_ID__'), f);
   });
   await test('RULES_HASH unchanged by the build id step (rules.gs, rules.html, build output agree)', () => {
     const h = hashOf(out1);
@@ -62,9 +68,6 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
     assert.ok(idx.includes("<?!= include_('js/rules') ?>") && idx.includes("<?!= include_('js/queue') ?>"));
     assert.ok(/name="viewport"/.test(idx));
     assert.ok(idx.includes('if (cached && d && d.session) { d.session.learningVerified = false; d.session.learningSnapshotUnverified = true; d.session.learningReason = \'cached_boot\'; }'), 'local bootstrap caches must not claim a currently verified snapshot');
-  });
-  await test('doGet adds the viewport meta server-side (Apps Script ignores the template one: phones render a desktop-width layout)', () => {
-    assert.ok(/addMetaTag\('viewport',\s*'width=device-width/.test(read('Api.gs')));
   });
   await test('WP8 (L6/F5): the production build contains no dev panel, no replay button and no ?page=dev gate', () => {
     const idx = read('Index.html');

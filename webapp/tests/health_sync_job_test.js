@@ -73,11 +73,6 @@ test('a deferred nightly direct run is handed to the health_sync job queue', () 
   assert.strictEqual(JSON.stringify(enqueued), JSON.stringify([{ type: 'health_sync', params: { daysBack: 2, nightly: true }, opId: 'healthsync-nightly-2026-12-21' }]));
 });
 
-test('the nightly trigger keeps the planned 05:45 schedule', () => {
-  assert.match(source, /everyDays\(1\)\.atHour\(5\)\.nearMinute\(45\)/);
-  assert.ok(source.includes('daily at 05:45 installed'));
-});
-
 test('client allow-list validates health_sync days and rejects invalid selections', () => {
   assert.deepStrictEqual(ReviewCore.sanitizeEnqueue('health_sync', { days: ['2026-12-11', '2026-12-10', '2026-12-11'] }, undefined), { ok: true, type: 'health_sync', params: { days: ['2026-12-10', '2026-12-11'] } });
   assert.strictEqual(ReviewCore.sanitizeEnqueue('health_sync', { days: [] }, undefined).ok, false);

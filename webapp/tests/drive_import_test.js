@@ -190,15 +190,6 @@ test('api_healthSyncDays is REMOVED (Android app deprecated): no endpoint, no wi
 });
 
 
-test('editor entries (P22): backfill + installTrigger are parameterless WITHOUT trailing underscore (Apps Script dropdown rule); trigger handler keeps ApiDriveImport_run_', () => {
-  const fs = require('fs'); const path = require('path');
-  const src = fs.readFileSync(path.join(__dirname, '../server/Api_drive_import.gs'), 'utf8');
-  assert.ok(/^function ApiDriveImport_backfill\(\)/m.test(src), 'backfill editor entry: no underscore, no params');
-  assert.ok(/^function ApiDriveImport_installTrigger\(\)/m.test(src), 'installTrigger editor entry: no underscore, no params');
-  assert.ok(!/function ApiDriveImport_(backfill|installTrigger)_\(/.test(src), 'no underscore editor entries left');
-  assert.ok(src.includes("API_DRIVE_IMPORT_FN = 'ApiDriveImport_run_'"), 'trigger handler name unchanged (triggers may call underscore functions)');
-});
-
 
 /**
  * Loads Api_drive_import.gs into a fresh vm context. The file declares its own API_DRIVE_IMPORT_* vars, so constants must be applied

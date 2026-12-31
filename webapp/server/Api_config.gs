@@ -1,7 +1,7 @@
 /**
  * P3-1 (refactoring plan 2026-12-22): the ONE Config-tab Key/Value parser. Before this module there were 7 drifting
  * implementations (Api_configRequired_, ApiJobs_configValue_/Values_, ApiLlm_debugEnabled_/config_, api_getSettings,
- * ApiResearch_config_, Menu_config_); ApiJobs_configValue_ uppercased every value, so JSON keys in safety_keywords
+ * ApiResearch_config_); ApiJobs_configValue_ uppercased every value, so JSON keys in safety_keywords
  * only survived because every consumer lowercased again. Semantics here (verified against the old call sites):
  *   - key match: trimmed, later rows win (Config is an S tab, the upsert rewrites in place)
  *   - value: trimmed string, NO case folding (byte-stable round trip for JSON values)
@@ -10,10 +10,10 @@
  *   - numbers accept the de decimal comma (Api_configNum_), like ApiLlm_config_ always did
  * The static gate tests/config_accessor_test.js fails when any other server file parses the Config tab itself.
  * NOT migrated here: api_getSettings (Api_settings.gs) — a column projection (Key/Value/Type/Rev/Description), not a
- * Key/Value parser; and the Config write paths (ApiSet_upsert_, menuSetTarget_, ApiSet_seedDefaults_).
+ * Key/Value parser; and the Config write paths (ApiSet_upsert_).
  * All helpers start with ApiConfig_ (one shared Apps Script global scope).
  */
-var API_CONFIG_WINDOW_ROWS = 400; // max of the old windows (200 everywhere, Menu_config_ 400): one bound for all readers
+var API_CONFIG_WINDOW_ROWS = 400; // max of the old windows (200 everywhere, the removed menu reader 400): one bound for all readers
 
 /**
  * Config tab as key -> trimmed raw value map. Missing tab or missing Key/Value columns -> {} (callers' strict getters then throw CONFIG_MISSING).
@@ -78,14 +78,14 @@ function ApiConfig_num_(m, key, fallback) {
 
 /**
  * P3-2: number from Config with a WARN-logged inert fallback (the P1-2 llm_timeout_default_s pattern). For NEW keys that the
- * live sheet does not have yet: seeding (menuSeedConfigDefaults) makes the Config row authoritative and silences the warning;
+ * live sheet does not have yet: setting the key (Einstellungen or the Sheet import) makes the Config row authoritative and silences the warning;
  * a missing key degrades to the documented default instead of breaking the deployed app. Existing keys use the strict getters.
  * @param {Record<string, string>} m @param {string} key @param {number} fallback @returns {number}
  */
 function ApiConfig_defaultedNum_(m, key, fallback) {
   var n = ApiConfig_num_(m, key);
   if (n !== undefined && isFinite(n)) return n;
-  Api_log_('WARN', 'config_defaults', 'Config-Key "' + key + '" fehlt oder ist keine Zahl — Code-Default ' + fallback + ' wird benutzt. menuSeedConfigDefaults (Menü) ergänzt die Zeile.', {});
+  Api_log_('WARN', 'config_defaults', 'Config-Key "' + key + '" fehlt oder ist keine Zahl — Code-Default ' + fallback + ' wird benutzt. Bitte den Wert in Einstellungen setzen.', {});
   return fallback;
 }
 

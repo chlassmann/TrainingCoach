@@ -598,11 +598,11 @@ Kinds: E = append-only event/log (rows are never edited; a correction is a new r
 
 ## Start (TAB-37, kind U, key none)
 
-App-managed UI tab (menuStart_, 16x2 links/labels). Layout owned by the app, no schema columns; documented here so the schema check does not flag it as an orphan (P4).
+Former app-managed UI tab of the retired sheet menu (Start, 16x2 links/labels). Layout was owned by the app, no schema columns; documented here so the schema check does not flag it as an orphan (P4).
 
 ## Wochenstatus (TAB-38, kind U, key none)
 
-App-managed UI tab (menuDashboard_, weekly KPI table). Layout owned by the app, no schema columns; documented here so the schema check does not flag it as an orphan (P4).
+Former app-managed UI tab of the retired sheet menu (weekly KPI table). Layout was owned by the app, no schema columns; documented here so the schema check does not flag it as an orphan (P4).
 
 ## ModelCatalog (TAB-40, kind S, key `Provider+Model`)
 

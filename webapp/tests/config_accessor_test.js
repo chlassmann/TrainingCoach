@@ -3,7 +3,7 @@
 /**
  * P3-1 (refactoring plan 2026-12-22): the ONE Config parser. Part A is the plan's grep gate: no server file except the
  * allowlist may reference the Config tab at all (Api_config.gs = the parser; Api_settings.gs = getSettings projection +
- * saveConfig/seed write paths; Admin_menu.gs = menuSetTarget write path). Part B: the drifted semantics are gone —
+ * saveConfig write path). Part B: the drifted semantics are gone —
  * in particular the old ApiJobs_configValue_ uppercased every value, so safety_keywords JSON never round-tripped
  * byte-stable (the plan's acceptance gate). The REAL Api.gs / Api_config.gs / Api_jobs.gs run in a vm against
  * in-memory sheets. Usage: node tests/config_accessor_test.js
@@ -19,19 +19,18 @@ function test(name, fn) { try { fn(); console.log('ok   ' + name); } catch (e) {
 
 // ---------- Part A: static gate — exactly one Config parse implementation ----------
 const SERVER = path.join(__dirname, '../server');
-const ALLOWED = new Set(['Api_config.gs', 'Api_settings.gs', 'Admin_menu.gs']);
+const ALLOWED = new Set(['Api_config.gs', 'Api_settings.gs']);
 const offenders = fs.readdirSync(SERVER).filter((f) => f.endsWith('.gs') && !ALLOWED.has(f))
   .filter((f) => /['"]Config['"]/.test(fs.readFileSync(path.join(SERVER, f), 'utf8')));
-test('static gate: no Config read outside Api_config.gs (allowlist: Api_config, Api_settings, Admin_menu)', () => {
+test('static gate: no Config read outside Api_config.gs (allowlist: Api_config, Api_settings)', () => {
   assert.deepStrictEqual(offenders, [], 'files referencing the Config tab outside the allowlist: ' + offenders.join(', '));
 });
 // P3-2 review: a tabs.json/variable-driven reader could bypass the literal-'Config' regex — getSheets() iteration is the other
-// way to reach the Config tab. Legitimate: the schema check (reads EVERY tab by design) and the menu (Start-tab gids).
-const SHEETS_ALLOWED = new Set(['Api_schema_check.gs', 'Admin_menu.gs']);
-const sheetsOffenders = fs.readdirSync(SERVER).filter((f) => f.endsWith('.gs') && !SHEETS_ALLOWED.has(f))
+// way to reach the Config tab. No server file needs it since the schema check and the sheet menu are gone.
+const sheetsOffenders = fs.readdirSync(SERVER).filter((f) => f.endsWith('.gs'))
   .filter((f) => /getSheets\(\)/.test(fs.readFileSync(path.join(SERVER, f), 'utf8')));
-test('static gate: no whole-spreadsheet iteration outside the schema check and the menu', () => {
-  assert.deepStrictEqual(sheetsOffenders, [], 'files iterating ss.getSheets() outside the allowlist: ' + sheetsOffenders.join(', '));
+test('static gate: no whole-spreadsheet iteration (ss.getSheets()) in any server file', () => {
+  assert.deepStrictEqual(sheetsOffenders, [], 'files iterating ss.getSheets() found: ' + sheetsOffenders.join(', '));
 });
 
 // ---------- Part B: behavior ----------

@@ -658,7 +658,7 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
   const gsFiles = distFiles.filter((f) => f.name.endsWith('.gs'));
   const priority = (name) => {
     if (name === 'rules.gs') return 0;
-    if (name === 'Config.gs' || name === 'Schema_data.gs' || name === 'catalog_data.gs' || name === 'report_data.gs') return 1;
+    if (name === 'Config.gs' || name === 'report_data.gs') return 1;
     if (name.endsWith('Core.gs')) return 2;
     if (name === 'Api.gs') return 3;
     return 4;

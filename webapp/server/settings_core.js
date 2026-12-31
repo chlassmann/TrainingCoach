@@ -38,7 +38,7 @@ var SettingsCore = (function () {
     addtype_max_reps: { type: 'text', range: true, label: 'Übung hinzufügen · Maximalmessung: Wiederholungen', min: 1, max: 10 }
   };
 
-  /** Defaults of the add-dialog ranges; the Config rows (seeded from API_SET_DEFAULT_CONFIG) override them. */
+  /** Defaults of the add-dialog ranges; the Config rows (set in Einstellungen) override them. */
   var ADD_TYPE_DEFAULTS = { addtype_std_reps: '10 bis 15', addtype_hyp_reps: '8 bis 12', addtype_hyp_rir: '1 bis 2', addtype_top_reps: '4 bis 6', addtype_backoff_reps: '8 bis 10', addtype_max_reps: '1 bis 3' };
 
   /**

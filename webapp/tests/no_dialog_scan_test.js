@@ -2,8 +2,7 @@
 'use strict';
 /**
  * Pitfall "window.confirm/alert/prompt im Sandbox-iframe blockiert" (35). ESLint's no-alert only lints *.js; the HtmlService page (client/Index.html)
- * has inline <script>, so it is scanned here. server/Admin_menu.gs is excluded on purpose: the spreadsheet menu uses SpreadsheetApp.getUi()
- * dialogs (not an iframe). Usage: node tests/no_dialog_scan_test.js
+ * has inline <script>, so it is scanned here. Usage: node tests/no_dialog_scan_test.js
  */
 const assert = require('assert');
 const fs = require('fs');

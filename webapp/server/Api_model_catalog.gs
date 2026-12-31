@@ -17,7 +17,6 @@ var API_CAT_MAX_ROWS_PER_PROVIDER = 300;
 var API_CAT_MAX_MODELS = 5000;
 var API_CAT_LOCK_WAIT_MS = 30000;
 var API_CAT_OPENROUTER_URL = 'https://openrouter.ai/api/v1/models';
-var API_CAT_TRIGGER_FN = 'catalogSyncTick';
 
 /** GET with muteHttpExceptions. @returns {{ok:boolean, body?:string, code?:string, msg?:string}} */
 function ApiCat_get_(url, headers) {
@@ -345,36 +344,3 @@ function ApiCat_runJob_(ss, job) {
   return { ok: true, resultRef: 'CATALOG_SYNC_' + String(job.Job_ID), inserted: r.inserted, updated: r.updated, unchanged: r.unchanged, drift: r.drift.flagged, currency: r.currency };
 }
 
-/** Time-trigger handler: enqueues this month's catalog_sync (idempotent by opId; the jobs worker runs it). */
-function catalogSyncTick() {
-  var ym = Utilities.formatDate(new Date(), Api_ss_().getSpreadsheetTimeZone(), 'yyyy-MM');
-  var res = ApiJobs_enqueue_('catalog_sync', {}, 'catalog-sync-' + ym, false, undefined, API_CAT_LOCK_WAIT_MS);
-  if (!res.ok) Api_log_('WARN', 'catalog_sync', 'Monats-Enqueue fehlgeschlagen: ' + String(res.code || res.msg), {});
-  return res;
-}
-
-/** Editor/menu entry: installs the monthly trigger (1st of the month, 04:xx). Replaces an existing one. */
-function catalogSyncInstallTrigger() {
-  catalogSyncRemoveTrigger();
-  ScriptApp.newTrigger(API_CAT_TRIGGER_FN).timeBased().onMonthDay(1).atHour(4).create();
-  console.log('catalogSyncInstallTrigger: ' + API_CAT_TRIGGER_FN + ' monatlich (1., 04 Uhr) installiert');
-}
-
-/** Editor entry: removes the monthly trigger. */
-function catalogSyncRemoveTrigger() {
-  var n = 0;
-  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === API_CAT_TRIGGER_FN) { ScriptApp.deleteTrigger(t); n++; } });
-  console.log('catalogSyncRemoveTrigger: ' + n + ' entfernt');
-  return n;
-}
-
-/** Menu backend (Admin_menu.gs -> menuCatalogSync): runs the sync right now and reports in German. @returns {string} */
-function menuCatalogSync_() {
-  var r = ApiCat_sync_(Api_ss_());
-  if (!r.ok) return 'Modellkatalog: ' + String(r.msg);
-  var msg = 'Modellkatalog: ' + r.inserted + ' neu, ' + r.updated + ' aktualisiert, ' + r.unchanged + ' unverändert (Preise in ' + r.currency + ').';
-  if (r.currency === 'USD') msg += ' Config-Key usd_eur fehlt: kein Preisvergleich, keine EUR-Preise.';
-  else msg += ' Preisabweichungen >20 %: ' + r.drift.flagged + ' (neu in DataQuality: ' + r.drift.appended + ').';
-  if (r.errors.length) msg += ' Hinweise: ' + r.errors.join('; ');
-  return msg;
-}

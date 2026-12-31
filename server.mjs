@@ -543,7 +543,7 @@ app.post('/api/db/import-sheet', async (req, res) => {
 
 // App-Start background maintenance hooks:
 // 1. logRetentionTick (every App Start, non-blocking from client)
-// 2. weekPlanTick_(true) (only on the configured 1st day of the week from Config.week_start_day)
+// 2. ApiJobs_weekPlanRun_("catchup"): on Config.week_start_day, or later in the week when no job of this week exists yet
 // 3. jobsTick_ (on-demand drain if pending jobs exist)
 app.post('/api/db/startup-hooks', async (req, res) => {
   const auth = requireFirebaseAuth(req, res);
@@ -581,7 +581,7 @@ app.post('/api/db/startup-hooks', async (req, res) => {
       let weekPlan = { triggered: false };
       try {
         if (typeof gas.ApiJobs_weekPlanRun_ === 'function') {
-          weekPlan = gas.ApiJobs_weekPlanRun_(true) || { triggered: false };
+          weekPlan = gas.ApiJobs_weekPlanRun_('catchup') || { triggered: false };
         } else if (typeof gas.weekPlanTick_ === 'function') {
           weekPlan = gas.weekPlanTick_() || { triggered: false };
         }

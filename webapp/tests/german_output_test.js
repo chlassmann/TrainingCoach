@@ -50,7 +50,6 @@ const EXCEPTIONS = [
   ['server/agents_core.js', 'time budget reached', 'raw English `msg` of planner_time_budget (machine text); `text_de` is German'],
   ['server/agents_core.js', 'no parsed answer', 'validator diagnostic list sent to the repair loop, never displayed'],
   ['server/Api_jobs.gs', 'Proposals', 'name of the Proposals sheet tab (machine identifier, schema TAB), not UI text'],
-  ['server/menu_core.js', 'Proposals', 'name of the Proposals sheet tab (machine identifier, schema TAB), not UI text'],
   ['server/agents_core.js', 'LlmCore missing', 'module-wiring diagnostic returned as validator error list, never displayed'],
   ['server/review_core.js', 'anchor sets in the last 4 weeks', 'machine key of the report `missing` list; inboxView maps it through MISSING_DE (DYNAMIC test)'],
   ['server/review_core.js', 'no parsed answer', 'validator diagnostic list for the review repair loop, never displayed'],

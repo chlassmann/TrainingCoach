@@ -48,8 +48,7 @@ function world(opt) {
       w.store[weekStart] = planWeek; w.writes++;
       return { weekStart, weekPlan: days, input: { date: p.date, frozenWeek: planWeek } };
     },
-    API_JOBS_BACKGROUND_LOCK_WAIT_MS: 1,
-    API_JOBS_WEEKPLAN_FN: 'weekPlanTick_'
+    API_JOBS_BACKGROUND_LOCK_WAIT_MS: 1
   };
   vm.createContext(ctx);
   for (const f of ['Api_weekplan.gs', 'Api_jobs.gs']) {

@@ -713,18 +713,6 @@ test('review2: an image in a system message cannot go to Gemini (systemInstructi
   assert.strictEqual(r.result.ok, true);
 });
 
-test('review2: Api_llm.gs header lists llmGeminiProbe as an editor entry', () => {
-  const src = fs.readFileSync(path.join(__dirname, '../server/Api_llm.gs'), 'utf8').split('\n').slice(0, 6).join('\n');
-  assert.ok(src.indexOf('llmGeminiProbe') >= 0, 'header comment must name llmGeminiProbe');
-});
-
-test('review2: llmGeminiProbe enforces the month spend (no hard-coded 0 spend)', () => {
-  const src = fs.readFileSync(path.join(__dirname, '../server/Api_llm.gs'), 'utf8');
-  const probe = src.slice(src.indexOf('function llmGeminiProbe'), src.indexOf('function llmBudgetLog'));
-  assert.ok(probe.indexOf('LlmCore.monthSpend') >= 0, 'probe must compute month spend');
-  assert.ok(probe.indexOf('ApiLlm_run_(cfg, only, 0,') < 0, 'probe must not pass spend 0');
-});
-
 test('parseModelList: LiteLLM data[] dedupes, Gemini models[] strips prefix, junk fails', function () {
   const L = require('../server/llm_core.js');
   const lit = L.parseModelList('litellm', JSON.stringify({ data: [{ id: 'gpt-x', owned_by: 'openai' }, { id: 'claude-y' }, { id: 'gpt-x' }] }));

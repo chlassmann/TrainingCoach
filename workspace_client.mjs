@@ -867,7 +867,7 @@ function fireStartupHooksOnce() {
   startupHooksFiredForUid = uid;
   // Run completely non-blocking in the background after App Start:
   // - logRetentionTick (every App Start)
-  // - weekPlanTick_(true) (only on configured Config.week_start_day)
+  // - week plan (on Config.week_start_day, or caught up later in the week if that day was missed)
   // - jobsTick_ (only if pending jobs exist)
   apiFetch('/api/db/startup-hooks', {
     method: 'POST',
@@ -877,7 +877,9 @@ function fireStartupHooksOnce() {
     .then((res) => {
       if (res?.weekPlan?.triggered && !res?.weekPlan?.alreadyQueued && window.TcNotify) {
         window.TcNotify(
-          `Wochenstart (${res.weekPlan.weekStart || 'heute'}): Wochenplaner wurde automatisch angestoßen.`,
+          res.weekPlan.caughtUp
+            ? `Woche ab ${res.weekPlan.weekStart || 'heute'}: Wochenplanung nachgeholt (Wochenstart-Tag war die App nicht offen).`
+            : `Wochenstart (${res.weekPlan.weekStart || 'heute'}): Wochenplaner wurde automatisch angestoßen.`,
           'ok'
         );
         if (typeof window.__TC_REBOOTSTRAP__ === 'function') {

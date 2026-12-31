@@ -436,14 +436,12 @@ test('executeJob: unimplemented type, bad params and unreadable inputs are failu
   assert.strictEqual(e.appended.length, 0);
 });
 
-test('Api_jobs.gs: compiles, installs the trigger at >= 2 min, and only calls AgentsCore/JobsCore members that exist', () => {
+test('Api_jobs.gs: compiles and only calls AgentsCore/JobsCore members that exist', () => {
   const src = fs.readFileSync(path.join(__dirname, '../server/Api_jobs.gs'), 'utf8');
   new (require('vm').Script)(src, { filename: 'Api_jobs.gs' }); // syntax check
   for (const [name, mod] of /** @type {[string, any][]} */ ([['AgentsCore', AgentsCore], ['JobsCore', JobsCore]])) {
     for (const m of src.matchAll(new RegExp(name + '[.]([A-Za-z_]+)[(]', 'g'))) assert.ok(m[1] in mod, name + '.' + m[1] + ' does not exist');
   }
-  const mins = /API_JOBS_TICK_MINUTES = (\d+)/.exec(src);
-  assert.ok(mins && Number(mins[1]) >= 2, 'trigger interval >= 2 min (spikes MIG-03)');
   const calls = src.split('\n').filter((l) => /ApiLlm_call_/.test(l) && !/^\s*(\/\/|llmCall:)/.test(l));
   assert.deepStrictEqual(calls, [], 'the gateway is only wired into the job env (run outside the lock), never called elsewhere');
 });

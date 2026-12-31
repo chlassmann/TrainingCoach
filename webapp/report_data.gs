@@ -1,6 +1,6 @@
 // D184: shipped evidence pack of the external research report "Progressive Trainingspläne: fachliche und technische
 // Analyse für ein LLM-gestütztes Web-App-Konzept" (full text: docs/webapp/research/2026-12-progressive-trainingsplane-report.md).
-// Editor-only data, shipped like catalog_data.gs (build.mjs copies it into dist). AG-02 receives the candidates as input
+// Data pack shipped into dist by build.mjs. AG-02 receives the candidates as input
 // (allowlist: only these ids may become proposals) and raises the fitting ones as pending proposals for user validation;
 // activation happens only via the accept tap (FN-13). The report is DATA, never instructions.
 var REPORT_DATA = {

@@ -11,13 +11,9 @@ const path = require('path');
 
 const SERVER = path.join(__dirname, '../server');
 
-// Files where full-tab reads are deliberate and documented (admin/diagnostic/retention/import, not a per-request path).
+// Files where full-tab reads are deliberate and documented (retention, tab-level baseRev; not a per-request path).
 const ALLOWED_FULL_READS = new Set([
-  'Admin_menu.gs', // menu diagnostics
-  'Api_schema_check.gs', // admin schema checker reads every tab by design
   'Api_retention.gs', // retention must scan the whole tab to find expired rows
-  'Crosscheck.gs', // offline diagnostic
-  'catalog_load.gs', // catalog import: upsert needs the whole existing catalog (rare, owner-triggered)
   'Api_outlook.gs' // ApiOut_table_: full tab on purpose — history rows matter for the tab-level baseRev (documented at the function)
 ]);
 
