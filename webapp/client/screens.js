@@ -1711,7 +1711,6 @@ var TcScreens = (function () {
       var pend = ctx.queue && ctx.queue.pending ? ctx.queue.pending() : 0;
       /** @param {string} k @param {any} v */
       var row = function (k, v) { return h('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:var(--tc-gap);min-height:var(--tc-btn-sm);' }, [h('span', { style: MUTED }, k), h('span', { class: 'tc-version-value', style: 'text-align:right;' }, v == null || v === '' ? '–' : String(v))]); }; // D126: scoped class instead of word-break:break-all
-      var p = (boot && boot.params) || {};
       var TS = settingsRef();
       if (!st.einst) st.einst = { display: TS.loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null, researchBusy: false };
       var E = st.einst;
