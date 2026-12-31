@@ -43,7 +43,8 @@ Vorher: der Health-Sync-Knopf im Körper-Tab (`client/health_sync.js:250,320`) r
 - Punkte 1, 7, 8: entfernt in `fcf885c` (CI-Deploy, CSV, `api_linkDevice`, "Sheet-Protokoll", 5 Job-Typen).
 - Punkte 2, 3, 4: entfernt in `80a9d07` (Menü, Editor-Einträge, `doGet`, Legacy-Properties). Dabei gefunden: `build.mjs` ließ Dateien gelöschter Quellen in `dist/` liegen, die Node-Laufzeit lud sie weiter; der Build räumt `dist/` jetzt auf.
 - Punkt 6: Sheet-Kit entfernt (Schritt c). `schema/tabs.json`, `export_for_gemini.js` und die Doku-Abgleiche in `test_schema.js` bleiben.
-- Offen: Punkt 5 (tote Exporte in `sheets_sync.mjs`) und Doku zu clasp/Apps Script (`docs/webapp/deploy.md`, `webapp/.clasp.json`, `webapp/appsscript.json`).
+- Punkt 5: tote Exporte und ihre Hilfsfunktionen aus `sheets_sync.mjs` entfernt (1090 → 427 Zeilen); der einmalige Sheet-Import (`hydrateSpreadsheet`) bleibt.
+- Offen: Doku zu clasp/Apps Script (`docs/webapp/deploy.md`, `webapp/.clasp.json`, `webapp/appsscript.json`).
 
 ## 3. Android
 
