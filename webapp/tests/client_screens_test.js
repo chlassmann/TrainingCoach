@@ -798,11 +798,6 @@ const ctxPlan = { weekOf, nowIso: NOW };
         if (fn === 'api_listGymDevices') return Promise.resolve({ ok: true, data: { gyms: GYMS_D, links: linksState.slice() } });
         if (fn === 'api_deviceContext') return Promise.resolve({ ok: true, data: ctxOf(args[0]) });
         if (fn === 'api_catalogSearch') return Promise.resolve({ ok: true, data: { manufacturers: ['gym80', 'Technogym'], devices: CAT_D } });
-        if (fn === 'api_linkDevice') {
-          const [g, e] = args;
-          if (!linksState.some((l) => l.gymId === g && l.equipmentId === e)) linksState.push({ gymItemId: 'GI_' + g + '_' + e, gymId: g, equipmentId: e, genericName: '', present: 'yes', loadShare: 'own', notes: '', rev: 1, updatedAt: '2026-11-24' });
-          return Promise.resolve({ ok: true, data: { gymItemId: 'GI_' + g + '_' + e, action: 'create', duplicate: false, present: 'yes', loadShare: 'own', rev: 1 } });
-        }
         if (fn === 'api_linkDevices') {
           const [g, ids] = args;
           ids.forEach((/** @type {any} */ e) => { if (!linksState.some((l) => l.gymId === g && l.equipmentId === e)) linksState.push({ gymItemId: 'GI_' + g + '_' + e, gymId: g, equipmentId: e, genericName: '', present: 'yes', loadShare: 'own', notes: '', rev: 1, updatedAt: '2026-11-24' }); });

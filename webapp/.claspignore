@@ -1,6 +1,0 @@
-# Upload root is dist/ (.clasp.json rootDir). These patterns only guard against stray files inside dist/.
-**/*.md
-**/*.map
-**/node_modules/**
-Code.gs
-spikes/**

@@ -23,7 +23,7 @@ var TcDebug = (function () {
     if (e.opId) lines.push('Op-ID: ' + String(e.opId));
     if (e.error) lines.push('Fehlertyp: ' + String(e.error));
     if (e.errorMessage) lines.push('Fehlermeldung: ' + String(e.errorMessage));
-    if (e.bodyTruncated) lines.push('Hinweis: Der Antworttext wurde für das Sheet-Protokoll gekürzt (' + String(Number(e.bodyChars) || 0) + ' Zeichen ursprünglich).');
+    if (e.bodyTruncated) lines.push('Hinweis: Der Antworttext wurde für das Protokoll gekürzt (' + String(Number(e.bodyChars) || 0) + ' Zeichen ursprünglich).');
     lines.push('', prettyBody(e.body));
     return lines.join('\n');
   }

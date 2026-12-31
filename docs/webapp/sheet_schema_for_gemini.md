@@ -305,7 +305,7 @@ Kinds: E = append-only event/log (rows are never edited; a correction is a new r
 | # | Column | Type | Req | Allowed values / notes |
 |---|---|---|---|---|
 | 1 | `Job_ID` | id | yes |  |
-| 2 | `Type` | enum | yes | daily_plan \| horizon_update \| plan_review \| weekly_review \| research_run \| exercise_mapping \| log_parse \| nightly_explain \| backup_export \| eval_run \| screenshot_extract \| post_review \| session_assess \| learning_review \| health_sync \| catalog_sync |
+| 2 | `Type` | enum | yes | daily_plan \| horizon_update \| plan_review \| weekly_review \| research_run \| screenshot_extract \| post_review \| session_assess \| learning_review \| health_sync \| catalog_sync |
 | 3 | `Status` | enum | yes | queued \| running \| done \| failed \| cancelled |
 | 4 | `Params_Json` | json |  |  |
 | 5 | `Result_Ref` | text |  |  |

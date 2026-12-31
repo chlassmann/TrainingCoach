@@ -95,9 +95,6 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
   await test('deployment excludes the legacy monolith and spikes', () => {
     assert.ok(!fs.existsSync(path.join(DIST, 'Code.gs')));
     assert.ok(!fs.existsSync(path.join(DIST, 'spikes')));
-    const ignore = fs.readFileSync(path.join(ROOT, '.claspignore'), 'utf8').split(/\r?\n/);
-    assert.ok(ignore.includes('Code.gs'));
-    assert.ok(ignore.includes('spikes/**'));
   });
   await test('aria-pressed toggle buttons (safety.js chips) have a visible selected style in Index.html', () => {
     const html = fs.readFileSync(path.join(ROOT, 'client/Index.html'), 'utf8');
