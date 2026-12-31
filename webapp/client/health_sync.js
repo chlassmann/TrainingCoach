@@ -334,7 +334,7 @@ var TcHealthSync = (function () {
 
   /**
    * Decides whether a 5 s tick should call the server: every tick while a sync runs or a decision is in flight,
-   * every 6th tick (30 s) while flags are open, never when idle.
+   * every 3rd tick (15 s) while a finished sync has no result yet, every 6th tick (30 s) while flags are open, never when idle.
    * @param {any} view @param {number} tick @returns {boolean}
    */
   function shouldRefresh(view, tick) {
@@ -342,7 +342,7 @@ var TcHealthSync = (function () {
     var s = view.sync;
     if (s && (s.status === 'queued' || s.status === 'running')) return true;
     if (view.trackedCount > 0) return true;
-    if (s && s.status === 'done' && !s.result) return true;
+    if (s && s.status === 'done' && !s.result) return tick % 3 === 0; // result still loading: every 15 s, not every tick forever
     return !!(view.flags && view.flags.length) && tick % 6 === 0;
   }
 

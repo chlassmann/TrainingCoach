@@ -1,0 +1,24 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "tables",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "ownerId", "order": "ASCENDING" },
+        { "fieldPath": "updatedAt", "order": "ASCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": [
+    {
+      "collectionGroup": "chunks",
+      "fieldPath": "rows",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "tables",
+      "fieldPath": "headers",
+      "indexes": []
+    }
+  ]
+}

@@ -104,6 +104,11 @@ async function main() {
     debug2 = TcDebug.init({ call: call2, doc: globalThis.document });
     await flush();
     assert.strictEqual(debug2.getState().settingsLoaded, false, 'an offline initial settings read is not treated as debug off');
+    /** @type {any} */ (globalThis.document).hidden = true;
+    tick();
+    await flush();
+    assert.strictEqual(settingsCalls, 1, 'no server call while the page is hidden');
+    /** @type {any} */ (globalThis.document).hidden = false;
     tick();
     await flush();
     assert.strictEqual(settingsCalls, 2, 'the timer retries the failed initial settings read');

@@ -32,6 +32,9 @@ service cloud.firestore {
       return isVerified() && request.auth.uid == userId;
     }
 
+    // Parent lookups cost one billed read each (also on denied requests) and count toward the 20-lookups-per-batch limit.
+    // They guard relational integrity on CREATE only (no orphaned tables/chunks, security_spec.md case 8); get/update/delete are
+    // already owner-bound by the path (isOwner(userId)) and the stored ownerId, so they do without.
     function parentWorkspaceOwned(userId) {
       return exists(/databases/$(database)/documents/users/$(userId)) &&
         get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
@@ -145,8 +148,7 @@ service cloud.firestore {
         allow get: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(tableId) &&
-          (resource == null || existing().ownerId == request.auth.uid) &&
-          parentWorkspaceOwned(userId);
+          (resource == null || existing().ownerId == request.auth.uid);
 
         allow list: if isOwner(userId) &&
           isValidId(userId) &&
@@ -169,14 +171,12 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'tableName', 'headers', 'rowCount', 'chunkCount', 'chunkSize', 'updatedAt'
-          ]) &&
-          parentWorkspaceOwned(userId);
+          ]);
 
         allow delete: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(tableId) &&
-          existing().ownerId == request.auth.uid &&
-          parentWorkspaceOwned(userId);
+          existing().ownerId == request.auth.uid;
 
         // Subcollection: Bounded row chunks (max 150 row maps per chunk)
         match /chunks/{chunkId} {
@@ -184,8 +184,7 @@ service cloud.firestore {
             isValidId(userId) &&
             isValidId(tableId) &&
             isValidId(chunkId) &&
-            (resource == null || (existing().ownerId == request.auth.uid && existing().tableId == tableId)) &&
-            parentTableOwned(userId, tableId);
+            (resource == null || (existing().ownerId == request.auth.uid && existing().tableId == tableId));
 
           allow list: if isOwner(userId) &&
             isValidId(userId) &&
@@ -212,16 +211,14 @@ service cloud.firestore {
             incoming().chunkIndex == existing().chunkIndex &&
             incoming().createdAt == existing().createdAt &&
             incoming().updatedAt == request.time &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['rows', 'updatedAt']) &&
-            parentTableOwned(userId, tableId);
+            incoming().diff(existing()).affectedKeys().hasOnly(['rows', 'updatedAt']);
 
           allow delete: if isOwner(userId) &&
             isValidId(userId) &&
             isValidId(tableId) &&
             isValidId(chunkId) &&
             existing().ownerId == request.auth.uid &&
-            existing().tableId == tableId &&
-            parentTableOwned(userId, tableId);
+            existing().tableId == tableId;
         }
       }
     }
