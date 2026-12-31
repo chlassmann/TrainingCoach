@@ -16,7 +16,7 @@
 var API_NL_TASK = 'AG-10';            // ModelRouting.Task_Key of the NL classifier (spec E-2.2 LLM route)
 var API_NL_PROMPT_ID = 'ag10_nl';
 var API_NL_PROMPT_VERSION = 1;
-// P3-2: no code default anymore — nl_budget_ms is a strict Config key (missing = CONFIG_MISSING; seed via menuSeedConfigDefaults)
+// P3-2: no code default anymore — nl_budget_ms is a strict Config key (missing = CONFIG_MISSING; set it in Einstellungen)
 var API_NL_BUDGET_OVERHEAD_MS = 2000;   // client budget = server budget + Apps-Script overhead (served via bootstrap.nlBudgetMs)
 var API_NL_OPS_WINDOW_ROWS = 2000;    // OpsDedup tail window (same as Api.gs API_OPS_WINDOW_ROWS)
 var API_NL_PREFS_WINDOW_ROWS = 600;   // Preferences tail window (same as Api_proposals.gs)

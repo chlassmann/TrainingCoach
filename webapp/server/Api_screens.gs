@@ -71,8 +71,3 @@ function ApiScreens_muscleGroups_(ss) {
   return t.header.length ? Rules.tableObjects(t) : [];
 }
 
-/** Editor entry (the editor shows no return values): select screensLog, Run, read the execution log. */
-function screensLog() {
-  var today = Api_todayIso_(Api_ss_());
-  Logger.log(JSON.stringify({ week: api_weekVolume(today), body: api_bodyState(today) }));
-}

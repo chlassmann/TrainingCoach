@@ -179,6 +179,47 @@ function mk(flags = [flag]) {
     assert.strictEqual(controller.view().syncText, 'fertig: 2 Tage, 0 zu prüfen, 1 Fehler');
   });
 
+  await test('with a Drive bridge (Node/Firestore host) the button imports via driveSync, not via a job that has no Drive', async () => {
+    /** @type {any[]} */
+    const calls = [];
+    /** @type {any[]} */
+    const driveCalls = [];
+    const controller = TcHealthSync.createController({
+      call: async (/** @type {string} */ fn, /** @type {any[]} */ ...args) => {
+        calls.push([fn, ...args]);
+        return { ok: true, data: { flags: [], sync: { jobId: 'JOB_old', status: 'failed', finishedAt: '2026-12-01T08:00:00.000Z' } } };
+      },
+      driveSync: async (/** @type {string[]} */ days) => {
+        driveCalls.push(days);
+        return { ok: true, result: { days: 3, held: 1, errors: 0 }, finishedAt: '2026-12-21T09:00:00.000Z' };
+      },
+      today: () => '2026-12-21', opId: () => 'OP_hs_test_2', enqueue: () => ({ opId: 'OP_unused' }),
+    });
+    await controller.startSync();
+    assert.deepStrictEqual(driveCalls, [['2026-12-19', '2026-12-20', '2026-12-21']]);
+    assert.strictEqual(calls.filter((c) => c[0] === 'api_enqueueJob' || c[0] === 'api_processJobs').length, 0, 'no job without Drive');
+    assert.ok(calls.some((c) => c[0] === 'api_healthFlags'), 'flags are reloaded after the import');
+    assert.strictEqual(controller.view().syncText, 'fertig: 3 Tage, 1 zu prüfen', 'an older server job must not hide the fresh result');
+    controller.setData({ flags: [], sync: { jobId: 'JOB_old', status: 'failed', finishedAt: '2026-12-01T08:00:00.000Z' } });
+    assert.strictEqual(controller.view().syncText, 'fertig: 3 Tage, 1 zu prüfen', 'a later poll with the old job keeps the result');
+    controller.setData({ flags: [], sync: { jobId: 'JOB_new', status: 'done', result: { days: 1, held: 0, errors: 0 }, finishedAt: '2026-12-22T07:00:00.000Z' } });
+    assert.strictEqual(controller.view().syncText, 'fertig: 1 Tage, 0 zu prüfen', 'a newer server job wins');
+  });
+
+  await test('driveSync failure is shown and does not fall back to the job path', async () => {
+    /** @type {any[]} */
+    const calls = [];
+    const controller = TcHealthSync.createController({
+      call: async (/** @type {string} */ fn) => { calls.push(fn); return { ok: true, data: { flags: [], sync: null } }; },
+      driveSync: async () => ({ ok: false, error: 'Google-Drive-Zugriff wurde nicht erteilt.' }),
+      today: () => '2026-12-21', opId: () => 'OP_hs_test_3', enqueue: () => ({ opId: 'OP_unused' }),
+    });
+    await controller.startSync();
+    assert.strictEqual(controller.view().message, 'Google-Drive-Zugriff wurde nicht erteilt.');
+    assert.strictEqual(controller.view().syncBusy, false);
+    assert.ok(!calls.includes('api_enqueueJob'));
+  });
+
   await test('shouldRefresh polls only when there is a reason: never idle, 30 s with open flags, every tick while active', () => {
 
     const idle = { flags: [], trackedCount: 0, sync: null };

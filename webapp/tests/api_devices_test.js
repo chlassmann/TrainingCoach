@@ -115,70 +115,14 @@ function harness(links, changelog, extra) {
   const run = (code) => vm.runInContext(code, c);
   /** @param {string} tab @returns {any[]} */
   const rows = (tab) => sheets[tab].data.slice(1).map((/** @type {any[]} */ r) => Object.fromEntries(headerOf(tab).map((h, i) => [h, r[i]])));
-  /** @param {string} g @param {string} e @param {string} p */
-  const link = (g, e, p) => run('api_linkDevice(' + JSON.stringify(g) + ',' + JSON.stringify(e) + ',' + JSON.stringify(p) + ')');
+  /** api_linkDevice (single) was removed 31.12.2026: links go through the batch API the client uses. @param {string} g @param {string} e @param {string=} _p */
+  const link = (g, e, _p) => run('api_linkDevices(' + JSON.stringify(g) + ',' + JSON.stringify([e]) + ')');
   /** @param {string} g @param {string} e @param {string} s */
   const share = (g, e, s) => run('api_setLoadShare(' + JSON.stringify(g) + ',' + JSON.stringify(e) + ',' + JSON.stringify(s) + ')');
   return { run, rows, state, sheets, link, share };
 }
 
-test('api_linkDevice creates a device link: derived Gym_Item_ID, Load_Share=own (never inferred), Present, Source=user, Rev 1, ChangeLog Entity=gym written first, one lock, version bumped', () => {
-  const h = harness();
-  const env = h.link('GYM_elz', 'EQ_gym80_sygnum_3001', 'yes');
-  assert.strictEqual(env.ok, true, JSON.stringify(env));
-  assert.deepStrictEqual([env.data.action, env.data.duplicate, env.data.loadShare, env.data.rev], ['create', false, 'own', 1]);
-  assert.strictEqual(env.data.gymItemId, 'GI_elz_eq_gym80_sygnum_3001');
-  const links = h.rows('GymEquipment');
-  assert.strictEqual(links.length, 2, 'one new row appended');
-  const r = links.find((/** @type {any} */ x) => x.Gym_ID === 'GYM_elz');
-  assert.deepStrictEqual([r.Equipment_ID, r.Present, r.Load_Share, r.Source, r.Rev], ['EQ_gym80_sygnum_3001', 'yes', 'own', 'user', '1']);
-  assert.strictEqual(r.Generic_Name, '', 'device link: no generic name');
-  const ch = h.rows('ChangeLog');
-  assert.strictEqual(ch.length, 1);
-  assert.deepStrictEqual([ch[0].Change_ID, ch[0].Entity, ch[0].Action, ch[0].Entity_ID, ch[0].Source], ['CHG_link_GYM_elz_EQ_gym80_sygnum_3001_yes', 'gym', 'create', 'GYM_elz/EQ_gym80_sygnum_3001', 'user']);
-  assert.ok(JSON.parse(ch[0].After_Json).Load_Share === 'own');
-  assert.strictEqual(h.state.locks, 1); assert.strictEqual(h.state.bumps, 1);
-});
-
-test('api_linkDevice is idempotent by (Gym_ID, Equipment_ID): same call again -> duplicate, no new row, no second ChangeLog row', () => {
-  const h = harness();
-  h.link('GYM_elz', 'EQ_gym80_sygnum_3001', 'yes');
-  const again = h.link('GYM_elz', 'EQ_gym80_sygnum_3001', 'yes');
-  assert.strictEqual(again.ok, true);
-  assert.strictEqual(again.data.duplicate, true);
-  assert.strictEqual(h.rows('GymEquipment').length, 2);
-  assert.strictEqual(h.rows('ChangeLog').length, 1);
-});
-
-test('api_linkDevice with a different Present updates in place: row count unchanged, Rev+1, Load_Share preserved, ChangeLog Action=update with Before/After', () => {
-  const h = harness();
-  h.link('GYM_elz', 'EQ_gym80_sygnum_3001', 'yes');
-  h.share('GYM_elz', 'EQ_gym80_sygnum_3001', 'shared');
-  const env = h.link('GYM_elz', 'EQ_gym80_sygnum_3001', 'no');
-  assert.strictEqual(env.ok, true, JSON.stringify(env));
-  assert.deepStrictEqual([env.data.action, env.data.duplicate, env.data.rev], ['update', false, 3], 'Rev 1 -> shared bump -> 2, present update -> 3');
-  assert.strictEqual(h.rows('GymEquipment').length, 2, 'rewritten in place');
-  const r = h.rows('GymEquipment').find((/** @type {any} */ x) => x.Gym_ID === 'GYM_elz');
-  assert.deepStrictEqual([r.Present, r.Load_Share, r.Rev], ['no', 'shared', '3'], 'Load_Share survives a Present update');
-  const ch = h.rows('ChangeLog').filter((/** @type {any} */ x) => x.Change_ID === 'CHG_link_GYM_elz_EQ_gym80_sygnum_3001_no');
-  assert.strictEqual(ch.length, 1);
-  assert.strictEqual(ch[0].Action, 'update');
-  assert.strictEqual(JSON.parse(ch[0].Before_Json).Present, 'yes');
-  assert.strictEqual(JSON.parse(ch[0].After_Json).Present, 'no');
-  assert.strictEqual(JSON.parse(ch[0].After_Json).Load_Share, 'shared', 'Load_Share preserved in the after-state');
-});
-
-test('api_linkDevice validation: unknown gym / unknown equipment / bad present / formula-char id -> VALIDATION, nothing written', () => {
-  const h = harness();
-  assert.strictEqual(h.link('GYM_xxx', 'EQ_gym80_sygnum_3001', 'yes').err.code, 'VALIDATION');
-  assert.strictEqual(h.link('GYM_elz', 'EQ_unknown', 'yes').err.code, 'VALIDATION');
-  assert.strictEqual(h.link('GYM_elz', 'EQ_gym80_sygnum_3001', 'vielleicht').err.code, 'VALIDATION');
-  assert.strictEqual(h.link('GYM_elz', '-EQ_gym80_sygnum_3001', 'yes').err.code, 'VALIDATION', 'leading - refused (formula char, P21)');
-  assert.strictEqual(h.link('', 'EQ_gym80_sygnum_3001', 'yes').err.code, 'VALIDATION');
-  assert.deepStrictEqual([h.rows('GymEquipment').length, h.rows('ChangeLog').length], [1, 0]);
-});
-
-test('long catalog Equipment_IDs (gym80 Pure Kraft slugs up to 89 chars) pass eqIdOk and link end-to-end, single and batch', () => {
+test('long catalog Equipment_IDs (gym80 Pure Kraft slugs up to 89 chars) pass eqIdOk and link end-to-end via the batch API', () => {
   const LONG_EQ = 'EQ_gym80_pure_kraft_plate_loaded_4023_pure_kraft_45_grad_beinpresse'; // 67 chars, > the 64-char idOk cap
   assert.strictEqual(LONG_EQ.length, 67);
   assert.strictEqual(DevicesCore.idOk(LONG_EQ), false, 'idOk cap is 64 — the reported "Equipment_ID ungültig" came from here');
@@ -187,9 +131,6 @@ test('long catalog Equipment_IDs (gym80 Pure Kraft slugs up to 89 chars) pass eq
   assert.strictEqual(DevicesCore.eqIdOk('EQ_' + 'a'.repeat(125)), true, '128 chars: at the limit');
   assert.strictEqual(DevicesCore.eqIdOk('EQ_' + 'a'.repeat(126)), false, '129 chars: over the limit');
   const h = harness(undefined, undefined, { catalog: CATALOG_FULL.concat([{ Equipment_ID: LONG_EQ, Manufacturer: 'gym80', Product_Line: 'Pure Kraft (Plate Loaded)', Model: '4023 Pure Kraft 45 Grad Beinpresse', Equipment_Type: 'machine', Loading: 'plate-loaded', Active: 'TRUE', Rev: '1' }]) });
-  const env = h.link('GYM_elz', LONG_EQ, 'yes');
-  assert.strictEqual(env.ok, true, JSON.stringify(env));
-  assert.strictEqual(env.data.present, 'yes');
   const batch = h.run('api_linkDevices(' + JSON.stringify('GYM_gym100') + ',' + JSON.stringify([LONG_EQ, 'EQ_gym80_sygnum_3001']) + ')');
   assert.strictEqual(batch.err, null, JSON.stringify(batch));
   assert.strictEqual(batch.data.saved, 2);

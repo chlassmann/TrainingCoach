@@ -3,7 +3,7 @@
 /**
  * P4-3: the PromptCore registry is the audit-trail source for the Prompts tab (key Prompt_ID+Version) — every prompt the
  * server can bill must appear with the EXACT system text its builder sends (the constants are hoisted into the owning
- * modules, so a drift here means a module export broke). planSeed is the upsert plan the menu applies.
+ * modules, so a drift here means a module export broke).
  * Usage: node tests/prompt_catalog_test.js
  */
 const assert = require('assert');
@@ -54,28 +54,6 @@ test('rows(): output schemas parse where present; loadcheck_why is free text', (
   const nl = JSON.parse(String(byId('ag10_nl', 1).Output_Schema_Json));
   assert.ok(nl.schema.properties.rule.properties.Rule_Json.properties.rest_h, 'the moved AG-10 schema kept the closed rule shape');
   assert.strictEqual(PromptCore.nlSchema().name, require('../server/nl_core.js').NL_SCHEMA.name);
-});
-
-test('planSeed(): empty tab -> 11 appends (Active TRUE, Rev 1); identical rows -> untouched; drifted text -> update with Rev+1', () => {
-  const now = '2026-12-23T12:00:00.000Z';
-  const first = PromptCore.planSeed([], now);
-  assert.strictEqual(first.appends.length, 11);
-  assert.strictEqual(first.updates.length, 0);
-  assert.strictEqual(first.unchanged, 0);
-  assert.ok(first.appends.every((/** @type {any} */ a) => a.Active === 'TRUE' && a.Created_At === now && a.Rev === 1));
-
-  const seeded = first.appends.map((/** @type {any} */ a) => Object.assign({}, a, { Created_At: '2026-12-01T00:00:00.000Z' }));
-  const second = PromptCore.planSeed(seeded, now);
-  assert.strictEqual(second.appends.length, 0);
-  assert.strictEqual(second.updates.length, 0);
-  assert.strictEqual(second.unchanged, 11, 'byte-identical rows are not rewritten');
-
-  const drifted = seeded.map((/** @type {any} */ a) => a.Prompt_ID === 'ag02_daily' ? Object.assign({}, a, { System_Text: a.System_Text + ' ALT' }) : a);
-  const third = PromptCore.planSeed(drifted, now);
-  assert.strictEqual(third.updates.length, 1);
-  assert.strictEqual(third.updates[0].row.System_Text, byId('ag02_daily', 1).System_Text, 'drift is repaired from the registry');
-  assert.strictEqual(third.updates[0].row.Rev, 2, 'Rev bumps on repair');
-  assert.strictEqual(third.unchanged, 10);
 });
 
 test('a seeded prompt may have an empty Output_Schema_Json (free-text answer), so the tab must not declare the column required', () => {

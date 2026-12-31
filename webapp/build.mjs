@@ -5,12 +5,12 @@
  * top-level `const` names of different modules never collide in the single global scope of Apps Script / the browser.
  * Both outputs carry the same RULES_HASH: SHA-256 of the whole generated code (wrapper, module names, sources; LF-normalised,
  * modules sorted by file name), computed with a placeholder, so a wrapper or rename change also changes the hash (ARCH-07).
- * server/*.gs (Crosscheck.gs, API) and client/ (queue.js -> js/queue.html, Index.html) plus appsscript.json go to dist/ too;
+ * server/*.gs (API) and client/ (queue.js -> js/queue.html, Index.html) go to dist/ too;
  * the literal __BUILD_ID__ in them is replaced by BUILD_ID (MIG-30), computed after RULES_HASH and never altering it.
  * Usage: node build.mjs
  */
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -93,7 +93,7 @@ ${src}</script>
 }
 
 /**
- * Assembles all dist files in memory (rules bundle, server/*.gs, client queue + Index, appsscript.json) and substitutes the build id.
+ * Assembles all dist files in memory (rules bundle, server/*.gs, client queue + Index) and substitutes the build id.
  * @returns {{files:{name:string, content:string}[], rulesHash:string, buildId:string}}
  */
 export function assembleDist() {
@@ -103,13 +103,10 @@ export function assembleDist() {
   const norm = (/** @type {string} */ s) => s.replace(/\r\n/g, '\n').replace(/^\u{FEFF}/u, '');
   for (const f of readdirSync(join(ROOT, 'server')).filter((n) => n.endsWith('.gs'))) files.push({ name: f, content: norm(readFileSync(join(ROOT, 'server', f), 'utf8')) }); // Apps Script entries shipped next to rules.gs
   files.push({ name: 'ApiCore.gs', content: norm(readFileSync(join(ROOT, 'server', 'api_core.js'), 'utf8')) }); // pure core (global ApiCore), Node-tested; the module.exports guard is inert in Apps Script
-  files.push({ name: 'catalog_data.gs', content: norm(readFileSync(join(ROOT, 'catalog_data.gs'), 'utf8')) }); // editor-only CATALOG_REVIEW_DATA of catalogReviewLoad (server/catalog_load.gs references it); clasp's rootDir is dist, so without this copy the live project loses the data (drift audit 30.11.2026)
   files.push({ name: 'report_data.gs', content: norm(readFileSync(join(ROOT, 'report_data.gs'), 'utf8')) }); // D182: REPORT_DATA evidence pack of the research report; Api_jobs.gs reads it as a guarded global, so the live project needs the copy in dist
-  files.push({ name: 'Schema_data.gs', content: '// GENERATED at build time from schema/tabs.json (WP7/M8 schema check); do not edit.\nvar SCHEMA_TABS_JSON = ' + JSON.stringify(JSON.stringify(JSON.parse(readFileSync(join(ROOT, 'schema', 'tabs.json'), 'utf8')))) + ';\n' }); // tabs.json for the runtime schema check (Api_schema_check.gs); generated every build, so it can never go stale like a committed copy
   for (const f of readdirSync(CLIENT_DIR).filter((n) => n.endsWith('.js')).sort()) files.push({ name: `js/${f.slice(0, -3)}.html`, content: wrapScript(`client/${f}`, norm(readFileSync(join(CLIENT_DIR, f), 'utf8'))) }); // one script include per client module (queue, runner, screens, safety, shot)
   for (const f of readdirSync(join(ROOT, 'server')).filter((n) => n.endsWith('_core.js') && n !== 'api_core.js')) files.push({ name: f.replace(/_core\.js$/, 'Core').replace(/^./, (c) => c.toUpperCase()) + '.gs', content: norm(readFileSync(join(ROOT, 'server', f), 'utf8')) }); // further pure cores: server/<x>_core.js -> <X>Core.gs
   files.push({ name: 'Index.html', content: norm(readFileSync(join(CLIENT_DIR, 'Index.html'), 'utf8')) });
-  files.push({ name: 'appsscript.json', content: norm(readFileSync(join(ROOT, 'appsscript.json'), 'utf8')) });
   const buildId = computeBuildId(files);
   const out = files.map((f) => (f.name === 'rules.gs' || f.name === 'js/rules.html' ? f : { name: f.name, content: f.content.split(BUILD_ID_PLACEHOLDER).join(buildId) }));
   for (const f of out.slice(0, 2)) if (!f.content.includes(`RULES_HASH: '${hash}'`)) throw new Error(`${f.name}: RULES_HASH changed by the build id step`);
@@ -121,6 +118,11 @@ function main() {
   const { files, rulesHash, buildId } = assembleDist();
   mkdirSync(join(DIST, 'js'), { recursive: true });
   for (const f of files) writeFileSync(join(DIST, f.name), f.content);
+  const built = new Set(files.map((f) => f.name));
+  for (const dir of ['', 'js']) for (const n of readdirSync(join(DIST, dir))) { // a source deleted since the last build must not leave its old copy behind: the Node runtime loads every dist/*.gs
+    const rel = dir ? dir + '/' + n : n;
+    if (!built.has(rel) && statSync(join(DIST, rel)).isFile()) rmSync(join(DIST, rel));
+  }
   console.log(`built ${files.map((f) => 'dist/' + f.name).join(', ')}  RULES_HASH=${rulesHash}  BUILD_ID=${buildId}`);
 }
 

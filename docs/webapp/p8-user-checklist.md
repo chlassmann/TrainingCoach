@@ -3,7 +3,7 @@
 Waves A–C are in code (see `git log --grep "p8"`). These steps touch the live Sheet / Apps Script:
 
 1. **RuleParams (live tab)**: `backoff.sets` → 3, `top.reps.min` → 3, `top.reps.max` → 5, add `loadcheck.step_pct` = 8, remove `loadcheck.max_changes`. Seed changes do not sync to live rows.
-2. **Movement patterns (historical manual step)**: the old `migration/make_upload_files.py` generator is retired. The checked-in `docs/webapp/handoff/upload/exercises_movement_pattern.tsv` remains an input to `webapp/schema/build_kit.js`; review edits to that file and rebuild the kit rather than restoring the legacy importer.
+2. **Movement patterns (historical manual step)**: the old `migration/make_upload_files.py` generator is retired. The checked-in `docs/webapp/handoff/upload/exercises_movement_pattern.tsv` stays as historical provenance only: the Sheet migration kit that read it was removed on 2026-12-31.
 3. **Friday trigger**: in the Apps Script editor run `weekPlanInstallTrigger` once (Friday 04:00). `weekPlanRunNow` tests it; `weekPlanRemoveTrigger` removes it.
 4. **Verify in the app**: Ausblick → "Deload starten" (two taps) → proposal appears in the week; a week plan shows top sets per pattern with 3 back-offs; a proposal accepts without "ungültig".
 

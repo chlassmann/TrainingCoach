@@ -25,18 +25,24 @@ const idOf = (/** @type {string} */ out) => (/BUILD_ID=([0-9a-f]{12})/.exec(out)
 const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(out) || [])[1];
 
 (async () => {
+  const STALE = ['Removed_stale_test.gs', 'js/removed_stale_test.html'];
+  fs.mkdirSync(path.join(DIST, 'js'), { recursive: true });
+  for (const f of STALE) fs.writeFileSync(path.join(DIST, f), '// a source file deleted since the last build\n');
   const out1 = build();
-  const snapshot = ['rules.gs', 'js/rules.html', 'js/queue.html', 'Index.html', 'appsscript.json'].map((f) => read(f));
+  await test('build removes dist files whose source is gone (stale .gs would still load in the runtime)', () => {
+    for (const f of STALE) assert.ok(!fs.existsSync(path.join(DIST, f)), 'stale dist/' + f + ' survived the build');
+  });
+  const snapshot = ['rules.gs', 'js/rules.html', 'js/queue.html', 'Index.html'].map((f) => read(f));
   const out2 = build();
 
   await test('BUILD_ID is deterministic across builds and identical files', () => {
     assert.ok(idOf(out1)); assert.strictEqual(idOf(out1), idOf(out2));
-    ['rules.gs', 'js/rules.html', 'js/queue.html', 'Index.html', 'appsscript.json'].forEach((f, i) => assert.strictEqual(read(f), snapshot[i], f));
+    ['rules.gs', 'js/rules.html', 'js/queue.html', 'Index.html'].forEach((f, i) => assert.strictEqual(read(f), snapshot[i], f));
   });
   await test('placeholder replaced in Index.html and every dist .gs, id present in Index', () => {
     const id = idOf(out1);
     assert.ok(read('Index.html').includes(`'${id}'`));
-    for (const f of ['Index.html', 'js/queue.html', 'Crosscheck.gs', 'Config.gs', 'ApiCore.gs', 'Api.gs']) assert.ok(!read(f).includes('__BUILD_ID__'), f);
+    for (const f of ['Index.html', 'js/queue.html', 'Config.gs', 'ApiCore.gs', 'Api.gs']) assert.ok(!read(f).includes('__BUILD_ID__'), f);
   });
   await test('RULES_HASH unchanged by the build id step (rules.gs, rules.html, build output agree)', () => {
     const h = hashOf(out1);
@@ -52,19 +58,11 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
     vm.runInContext(read('js/queue.html').replace(/^<script>\n|<\/script>\n$/g, '') + '\nthis.TcQueue = TcQueue;', ctx);
     assert.strictEqual(typeof ctx.TcQueue.create, 'function');
   });
-  await test('appsscript.json: Europe/Berlin, V8, webapp access MYSELF (D197: the doPost/APK reason of 132a95b ended with D182; script owner = OWNER_EMAIL, user-confirmed 21.12.2026)', () => {
-    const j = JSON.parse(read('appsscript.json'));
-    assert.strictEqual(j.timeZone, 'Europe/Berlin'); assert.strictEqual(j.runtimeVersion, 'V8');
-    assert.strictEqual(j.webapp.access, 'MYSELF'); assert.strictEqual(j.webapp.executeAs, 'USER_ACCESSING');
-  });
   await test('Index.html uses the include scriptlets for rules and queue', () => {
     const idx = fs.readFileSync(path.join(ROOT, 'client', 'Index.html'), 'utf8');
     assert.ok(idx.includes("<?!= include_('js/rules') ?>") && idx.includes("<?!= include_('js/queue') ?>"));
     assert.ok(/name="viewport"/.test(idx));
     assert.ok(idx.includes('if (cached && d && d.session) { d.session.learningVerified = false; d.session.learningSnapshotUnverified = true; d.session.learningReason = \'cached_boot\'; }'), 'local bootstrap caches must not claim a currently verified snapshot');
-  });
-  await test('doGet adds the viewport meta server-side (Apps Script ignores the template one: phones render a desktop-width layout)', () => {
-    assert.ok(/addMetaTag\('viewport',\s*'width=device-width/.test(read('Api.gs')));
   });
   await test('WP8 (L6/F5): the production build contains no dev panel, no replay button and no ?page=dev gate', () => {
     const idx = read('Index.html');
@@ -95,9 +93,6 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
   await test('deployment excludes the legacy monolith and spikes', () => {
     assert.ok(!fs.existsSync(path.join(DIST, 'Code.gs')));
     assert.ok(!fs.existsSync(path.join(DIST, 'spikes')));
-    const ignore = fs.readFileSync(path.join(ROOT, '.claspignore'), 'utf8').split(/\r?\n/);
-    assert.ok(ignore.includes('Code.gs'));
-    assert.ok(ignore.includes('spikes/**'));
   });
   await test('aria-pressed toggle buttons (safety.js chips) have a visible selected style in Index.html', () => {
     const html = fs.readFileSync(path.join(ROOT, 'client/Index.html'), 'utf8');

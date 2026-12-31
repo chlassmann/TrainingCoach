@@ -1,8 +1,6 @@
 // MIG-46 Drive `screens/` retention (D32, D108), Apps Script adapter. I/O ONLY: the selection is RetentionCore (retention_core.js -> dist/RetentionCore.gs).
 // Reuses Api.gs helpers (Api_ss_, Api_sheet_, Api_readTail_, Api_log_). One shared global scope: all helpers start with ApiRetention_.
 // Files are moved to the Drive trash (recoverable for 30 days by Google), never deleted permanently. Nothing here is client-callable (no api_ function).
-// Trigger handler `screensRetentionTick` has no arguments; the editor entries (`screensRetention*Log`) use fixed arguments only.
-var API_RETENTION_TICK_FN = 'screensRetentionTick';
 var API_RETENTION_BODY_WINDOW_ROWS = 400; // BodyMetrics: one row per day, so the window covers ~a year
 var API_RETENTION_MAX_FILES = 2000;       // safety cap per run (screens/ stays small); more files are left for the next run
 var API_RETENTION_ROOT_NAME = 'Trainingscoach';
@@ -100,7 +98,7 @@ function ApiRetention_run_(dryRun) {
 
 /**
  * AppLog retention days from Config key applog_retention_days (1..365), clamped — never a silent fallback to a default while
- * the user set a value. STRICT (P3-2): a missing key throws CONFIG_MISSING (seed via menuSeedConfigDefaults), the constant in
+ * the user set a value. STRICT (P3-2): a missing key throws CONFIG_MISSING (set it in Einstellungen), the constant in
  * retention_core.js is the pure core's inert default, not the runtime source.
  * @param {any} ss @returns {number}
  */
@@ -113,7 +111,7 @@ function ApiRetention_appLogDays_(ss) {
 
 /**
  * OpsDedup retention days from Config key ops_retention_days (P3-2). WARN-defaulted until seeded (the live sheet does not
- * have the key yet): missing -> RetentionCore.OPS_RETENTION_DAYS + WARN, never an outage; after menuSeedConfigDefaults the
+ * have the key yet): missing -> RetentionCore.OPS_RETENTION_DAYS + WARN, never an outage; once the key is set the
  * Config row is authoritative. The clamp keeps the documented invariant: the window must exceed the Sets tail window
  * (800 rows ~ 6-7 weeks), so a deleted op is always outside the replay window. @param {any} ss @returns {number}
  */
@@ -127,7 +125,7 @@ function ApiRetention_opsDays_(ss) {
 /**
  * ChatLog retention days from Config key chatlog_retention_days (P4-12). STRICT OPT-IN, unlike the other specs: ChatLog is
  * user-visible chat history, so a MISSING key means the retention job never deletes a row (0 = skip) — no WARN-default, no
- * inert fallback deletion. After menuSeedConfigDefaults the Config row is authoritative; values outside 7..365 are clamped.
+ * inert fallback deletion. Once the key is set the Config row is authoritative; values outside 7..365 are clamped.
  * @param {any} ss @returns {number} 0 = ChatLog retention inactive
  */
 function ApiRetention_chatLogDays_(ss) {
@@ -146,7 +144,7 @@ function ApiRetention_chatLogDays_(ss) {
 
 /**
  * Drive screens/ retention days from Config key screens_retention_days (P3-2), clamped 1..365. WARN-defaulted until seeded:
- * missing -> RetentionCore.RETENTION_DAYS + WARN, never an outage; after menuSeedConfigDefaults the Config row is authoritative.
+ * missing -> RetentionCore.RETENTION_DAYS + WARN, never an outage; once the key is set the Config row is authoritative.
  * @param {any} ss @returns {number}
  */
 function ApiRetention_screensDays_(ss) {
@@ -156,39 +154,13 @@ function ApiRetention_screensDays_(ss) {
   return clamped;
 }
 
-/** Time-trigger handler (daily). Never throws into the trigger log without a trace. */
-function screensRetentionTick() {
-  try { ApiRetention_run_(false); } catch (e) { console.error('screensRetentionTick: ' + String(e && e.stack ? e.stack : e)); Api_log_('ERROR', 'screens_retention', String(e).slice(0, 200), {}); }
-  Api_flushErrorLog_();
-}
-
 // ---------- editor entries (the user runs them; read the execution log) ----------
-
-/** Installs the daily trigger (03:00-04:00 script time) once; idempotent. */
-function screensRetentionInstallTrigger() {
-  screensRetentionRemoveTrigger();
-  ScriptApp.newTrigger(API_RETENTION_TICK_FN).timeBased().everyDays(1).atHour(3).create();
-  console.log('screensRetentionInstallTrigger: ' + API_RETENTION_TICK_FN + ' täglich installiert');
-}
-
-function screensRetentionRemoveTrigger() {
-  var n = 0;
-  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === API_RETENTION_TICK_FN) { ScriptApp.deleteTrigger(t); n++; } });
-  console.log('screensRetentionRemoveTrigger: ' + n + ' entfernt');
-}
-
-/** Dry run on the real screens/ folder: logs how many files are due, deletes nothing. */
-function screensRetentionDryRunLog() {
-  var res = ApiRetention_run_(true);
-  console.log(JSON.stringify({ scanned: res.scanned, due: res.due, error: res.error || null }));
-}
 
 // ---------- Sheet log retention (AppLog / OpsDedup), Gemini feedback 26.11.2026, D149 ----------
 // Rows are deleted permanently (no trash for Sheet rows): AppLog is a pure debug log, its retention is configurable via Config key
 // applog_retention_days (1..365 d, clamped, default 14). OpsDedup is replay protection (60 d, longer
 // than the Sets tail window, so a deleted op is always outside the replay window). Fail closed: an unreadable date keeps its row.
 
-var API_LOG_RETENTION_TICK_FN = 'logRetentionTick';
 var API_RETENTION_MAX_ROWS_PER_TAB = 500; // safety cap per tab per run; the rest is due on the next run
 var API_RETENTION_LOCK_WAIT_MS = typeof API_BACKGROUND_LOCK_WAIT_MS === 'number' ? API_BACKGROUND_LOCK_WAIT_MS : 8000;
 
@@ -271,43 +243,3 @@ function logRetentionTick() {
   Api_flushErrorLog_();
 }
 
-/** Installs the daily trigger (04:00-05:00 script time) once; idempotent. */
-function logRetentionInstallTrigger() {
-  logRetentionRemoveTrigger();
-  ScriptApp.newTrigger(API_LOG_RETENTION_TICK_FN).timeBased().everyDays(1).atHour(4).create();
-  console.log('logRetentionInstallTrigger: ' + API_LOG_RETENTION_TICK_FN + ' täglich installiert');
-}
-
-function logRetentionRemoveTrigger() {
-  var n = 0;
-  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === API_LOG_RETENTION_TICK_FN) { ScriptApp.deleteTrigger(t); n++; } });
-  console.log('logRetentionRemoveTrigger: ' + n + ' entfernt');
-}
-
-/** Dry run on the live AppLog/OpsDedup tabs: logs how many rows are due, deletes nothing. */
-function logRetentionDryRunLog() {
-  console.log(JSON.stringify(ApiRetention_logRun_(true)));
-}
-
-/**
- * Self test with a throw-away folder (My Drive root, deleted at the end): 3 files + a control file outside it. Drive cannot back-date files, so "today" is
- * moved 20 days ahead: all 3 test files must be trashed, the control file must stay. Logs PASS or FAIL.
- */
-function screensRetentionTestFolderLog() {
-  var tz = Api_ss_().getSpreadsheetTimeZone();
-  var folder = DriveApp.createFolder('screens-retention-test-' + Date.now());
-  var control = DriveApp.createFile('retention-control.txt', 'bleibt');
-  var ids = ['a', 'b', 'c'].map(function (n) { return folder.createFile('retention-test-' + n + '.txt', n).getId(); });
-  try {
-    var later = Utilities.formatDate(new Date(Date.now() + 20 * 86400000), tz, 'yyyy-MM-dd');
-    var early = Utilities.formatDate(new Date(Date.now() + 5 * 86400000), tz, 'yyyy-MM-dd');
-    var young = ApiRetention_apply_(folder, [], early, false); // 5 days: nothing due
-    var res = ApiRetention_apply_(folder, [{ fileId: ids[2], confirmedIso: later }], later, false); // c confirmed "today+20": not due yet; a, b due
-    var trashed = ids.map(function (id) { return DriveApp.getFileById(id).isTrashed(); });
-    var ok = young.due === 0 && res.trashed === 2 && trashed[0] && trashed[1] && !trashed[2] && !control.isTrashed();
-    console.log('screensRetentionTestFolderLog: ' + (ok ? 'PASS' : 'FAIL') + ' ' + JSON.stringify({ young: young, res: res, trashed: trashed, controlTrashed: control.isTrashed() }));
-  } finally {
-    folder.setTrashed(true);
-    control.setTrashed(true);
-  }
-}

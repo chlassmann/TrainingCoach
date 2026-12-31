@@ -1,4 +1,4 @@
-// E-9 shared devices (D137/D138/D142): link a catalogue device to a gym (api_linkDevice) and confirm/switch the load
+// E-9 shared devices (D137/D138/D142): link catalogue devices to a gym (api_linkDevices) and confirm/switch the load
 // sharing per link (api_setLoadShare). I/O ONLY: all rules are DevicesCore (devices_core.js -> dist/DevicesCore.gs).
 // Reuses Api.gs (Api_guardCall_, Api_ss_, Api_sheet_, Api_readTail_, Api_log_, Api_bumpVersion_) and Api_jobs.gs
 // (ApiJobs_withLock_, ApiJobs_readTable_, ApiJobs_appendRow_, ApiJobs_cell_).
@@ -69,39 +69,10 @@ function ApiDev_ctx_(ss) {
 }
 
 /**
- * FN: link one catalogue device to one gym (E-9 step 2/3: "Gerät hinzufügen" + ticked gyms). Idempotent by
- * (Gym_ID, Equipment_ID): same Present again = duplicate, different Present = in-place update (Rev+1, Load_Share kept).
- * New links start Load_Share=own; `shared` is only set by api_setLoadShare after the confirmation tap (D142).
- * @param {string} gymId @param {string} equipmentId @param {string} present yes|no|unknown
- */
-function api_linkDevice(gymId, equipmentId, present) {
-  return Api_guardCall_(function () {
-    gymId = String(gymId || ''); equipmentId = String(equipmentId || ''); present = String(present || '');
-    var chgId = DevicesCore.changeId('link', gymId, equipmentId, present);
-    var out = ApiJobs_withLock_(function () {
-      var ss = Api_ss_();
-      var ctx = ApiDev_ctx_(ss);
-      var links = ApiJobs_readTable_(Api_sheet_(ss, 'GymEquipment'), API_DEV_LINK_ROWS).rows;
-      ctx.links = links;
-      return ApiDev_write_(ss, 'link', chgId, gymId + '/' + equipmentId, 'Gerät verknüpft: ' + gymId + ' / ' + equipmentId, function (t, nowIso) {
-        ctx.nowIso = nowIso;
-        return DevicesCore.validateLink(gymId, equipmentId, present, ctx);
-      });
-    });
-    if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };
-    if (out.err) return { err: out.err };
-    Api_bumpVersion_();
-    var row = out.data.row;
-    Api_log_('INFO', 'linkDevice', gymId + '/' + equipmentId + ' present=' + row.Present + ' loadShare=' + row.Load_Share, { gymId: gymId, equipmentId: equipmentId });
-    return { data: { gymItemId: String(row.Gym_Item_ID), action: out.data.action || 'update', duplicate: out.data.duplicate, present: String(row.Present), loadShare: String(row.Load_Share || 'own'), rev: DevicesCore.revOf(row.Rev) } };
-  }, 'linkDevice');
-}
-
-/**
- * FN: batch variant of api_linkDevice — link SEVERAL catalogue devices to one gym in ONE lock section
+ * FN: link SEVERAL catalogue devices to one gym in ONE lock section
  * (picker multi-select + one "Verknüpfen" tap; the client sends the whole selection as one call).
  * Per-device outcome in `results`; idempotent per (Gym_ID, Equipment_ID, Present) via the same deterministic
- * Change_IDs as api_linkDevice, so a crash replays each device from its stored After_Json.
+ * Change_IDs (DevicesCore.changeId), so a crash replays each device from its stored After_Json.
  * @param {string} gymId @param {string[]} equipmentIds
  */
 function api_linkDevices(gymId, equipmentIds) {

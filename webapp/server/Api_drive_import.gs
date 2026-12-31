@@ -6,7 +6,6 @@
  * Google Apps Script execution timeout.
  */
 var API_DRIVE_IMPORT_PROP = 'HEALTHSYNC_DRIVE_FOLDER_ID';
-var API_DRIVE_IMPORT_FN = 'ApiDriveImport_run_';
 var API_DRIVE_IMPORT_LOOKBACK_DAYS = 2;
 var API_DRIVE_IMPORT_OPS_PER_BATCH = 2;
 var API_DRIVE_IMPORT_BUDGET_MS = 180000; // 3 min safety budget well below 6 min Apps Script limit
@@ -200,6 +199,11 @@ function ApiDriveImport_runImpl_(daysBack) {
 }
 
 function ApiDriveImport_runExclusive_(request) {
+  // Node host: a job has no Google Drive (the Drive token stays in the browser; only /api/db/drive-import mounts the folder tree).
+  // Without this guard the emulated DriveApp served an empty folder and the run reported success with 0 files.
+  if (typeof TcHost_driveMounted === 'function' && !TcHost_driveMounted()) {
+    return { error: 'DRIVE_NOT_MOUNTED: Health Sync braucht Google-Drive-Zugriff – bitte über „Jetzt synchronisieren“ in Körper starten.', permanent: true };
+  }
   var props = PropertiesService.getScriptProperties();
   var lock = LockService.getScriptLock();
   var owner = String(request.runId || 'health-sync-' + Date.now());
@@ -273,26 +277,3 @@ function ApiDriveImport_runDaysImpl_(isos) {
 /* P1-8: api_healthSyncDays REMOVED — the endpoint was reachable only from the deprecated Android app; the web client
    syncs via api_enqueueJob('health_sync', ...), the Drive trigger imports daily on its own. */
 
-function ApiDriveImport_backfill() {
-  var s = ApiDriveImport_run_(7);
-  console.log('ApiDriveImport_backfill (7d): ' + JSON.stringify({ files: s.files, ops: s.ops, error: s.error || '' }));
-}
-
-function ApiDriveImport_backfill40() {
-  var s = ApiDriveImport_run_(21);
-  console.log('ApiDriveImport_backfill40 (21d): ' + JSON.stringify({ files: s.files, ops: s.ops, results: (s.results || []).length, error: s.error || '' }));
-}
-
-function ApiDriveImport_installTrigger() {
-  ApiDriveImport_removeTrigger_();
-  ScriptApp.newTrigger(API_DRIVE_IMPORT_FN).timeBased().everyDays(1).atHour(5).nearMinute(45).create();
-  console.log('ApiDriveImport_installTrigger: ' + API_DRIVE_IMPORT_FN + ' daily at 05:45 installed');
-}
-
-function ApiDriveImport_removeTrigger_() {
-  var n = 0;
-  ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === API_DRIVE_IMPORT_FN) { ScriptApp.deleteTrigger(t); n++; }
-  });
-  console.log('ApiDriveImport_removeTrigger_: removed ' + n);
-}

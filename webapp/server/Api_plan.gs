@@ -742,21 +742,3 @@ function ApiPlan_baseSession_(sessionDate) {
   }
 }
 
-/** Editor entry (the editor shows no return values): select planLog, Run, read the execution log. Today's plan, summarised. */
-function planLog() {
-  var today = Api_todayIso_(Api_ss_());
-  var env = api_planDay({ date: today, accepted: [] });
-  if (!env.ok) { Logger.log('planLog: ' + JSON.stringify(env.err)); return; }
-  var d = env.data;
-  var lines = (d.plan.exercises || []).map(function (e, i) {
-    var parts = (e.parts || [e]).map(function (x) { return x.exerciseId || x.name || ''; });
-    return (i + 1) + '. ' + e.kind + ' ' + parts.join(' + ') + (e.unavailable ? ' [UNAVAILABLE]' : '');
-  });
-  Logger.log([
-    'planLog ' + today + ' ' + d.plan.sessionType + ' @ ' + d.gymId + ' | ok=' + d.ok + ' est=' + d.estMin + ' min, budget=' + d.timeBudgetMin,
-    lines.join('\n'),
-    'proposals (' + d.proposals.length + '): ' + d.proposals.map(function (x) { return x.id + ' ' + x.kind + ' -' + x.minSaved + 'min'; }).join('; '),
-    'warnings (' + d.warnings.length + '): ' + d.warnings.map(function (w) { return w.code; }).join(', '),
-    'weekAfter: ' + JSON.stringify(d.weekAfter)
-  ].join('\n'));
-}

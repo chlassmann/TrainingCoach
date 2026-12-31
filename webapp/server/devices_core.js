@@ -44,7 +44,7 @@ var DevicesCore = (function () {
   }
 
   /**
-   * Validate api_linkDevice(gymId, equipmentId, present). Idempotent by (Gym_ID, Equipment_ID): an existing link with the
+   * Validate one link (api_linkDevices calls it per device; gymId, equipmentId, present). Idempotent by (Gym_ID, Equipment_ID): an existing link with the
    * same Present is a duplicate (no write); a different Present rewrites the row in place (Rev+1, Load_Share preserved).
    * @param {string} gymId @param {string} equipmentId @param {string} present @param {{knownGyms:string[], knownEquipment:Record<string,any>, links:any[], nowIso:string}} ctx
    * @returns {{ok:true, duplicate:boolean, action?:string, existing?:any, row?:any}|{ok:false, err:{code:string,msg:string}}}
@@ -86,7 +86,7 @@ var DevicesCore = (function () {
     if (!eqIdOk(equipmentId)) return bad('VALIDATION', 'Equipment_ID fehlt — Geräte ohne Equipment_ID (Generic_Name) können keine Lasten teilen.');
     if (LOAD_SHARE_VALUES.indexOf(share) < 0) return bad('VALIDATION', 'Load_Share muss own|shared sein.');
     var existing = findLink(ctx.links, gymId, equipmentId);
-    if (!existing) return bad('VALIDATION', 'Kein Link für dieses Gerät in diesem Gym — zuerst Gerät verknüpfen (api_linkDevice).');
+    if (!existing) return bad('VALIDATION', 'Kein Link für dieses Gerät in diesem Gym — zuerst Gerät verknüpfen (api_linkDevices).');
     if (String(existing.Equipment_ID || '') !== equipmentId) return bad('VALIDATION', 'Link-Zeile hat kein Equipment_ID — Generika werden nie geteilt.');
     if (String(existing.Load_Share || 'own') === share) return { ok: true, duplicate: true, existing: existing };
     /** @type {Record<string, any>} */ var upd = {}; Object.keys(existing).forEach(function (k) { upd[k] = existing[k]; });

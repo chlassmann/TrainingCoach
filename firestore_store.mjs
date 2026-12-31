@@ -174,8 +174,60 @@ function encodeFields(obj) {
   return fields;
 }
 
+// ---- Usage counter (billing diagnosis) ----
+// Counts what Firestore bills for the calls this server makes: a document GET = 1 read (also a 404), a query = its result
+// documents (at least 1), a commit = 1 write per entry. Reads that security rules make (get()/exists()) are not visible here.
+// FS_USAGE_LOG=1 prints one line per call plus a summary per full hydrate.
+const FS_USAGE_LOG = /^(1|true|yes)$/i.test(String(process.env.FS_USAGE_LOG || '').trim());
+const fsUsage = { reads: 0, writes: 0, since: new Date().toISOString(), /** @type {Map<string, {calls: number, reads: number, writes: number}>} */ byKind: new Map() };
+
+/**
+ * @param {string} label e.g. `listChunks:Sets`; grouped by the part before ':'
+ * @param {number} reads @param {number} writes
+ */
+export function noteFsUsage(label, reads, writes) {
+  fsUsage.reads += reads;
+  fsUsage.writes += writes;
+  const kind = String(label || 'unknown').split(/[:#]/)[0];
+  const k = fsUsage.byKind.get(kind) || { calls: 0, reads: 0, writes: 0 };
+  k.calls += 1;
+  k.reads += reads;
+  k.writes += writes;
+  fsUsage.byKind.set(kind, k);
+  if (FS_USAGE_LOG) {
+    console.log(`[fs-usage] ${label} reads=${reads} writes=${writes} | total reads=${fsUsage.reads} writes=${fsUsage.writes}`);
+  }
+}
+
+/** Snapshot of the counters since process start (or the last reset). */
+export function fsUsageStats() {
+  return {
+    since: fsUsage.since,
+    reads: fsUsage.reads,
+    writes: fsUsage.writes,
+    byKind: Object.fromEntries([...fsUsage.byKind.entries()].sort((a, b) => b[1].reads - a[1].reads)),
+  };
+}
+
+export function resetFsUsageStats() {
+  fsUsage.reads = 0;
+  fsUsage.writes = 0;
+  fsUsage.since = new Date().toISOString();
+  fsUsage.byKind.clear();
+}
+
 /** @param {string} url @param {string} idToken @param {RequestInit} [init] @param {string} [contextLabel] */
 async function fsFetchJson(url, idToken, init = {}, contextLabel = '') {
+  try {
+    return await fsFetchJsonRaw(url, idToken, init, contextLabel);
+  } finally {
+    // A document GET costs one read, a 404 (missing document) included. Queries and commits are counted where their size is known.
+    if (String(init.method || 'GET').toUpperCase() === 'GET') noteFsUsage(contextLabel || 'get', 1, 0);
+  }
+}
+
+/** @param {string} url @param {string} idToken @param {RequestInit} [init] @param {string} [contextLabel] */
+async function fsFetchJsonRaw(url, idToken, init = {}, contextLabel = '') {
   const res = await fetch(url, {
     ...init,
     headers: {
@@ -219,8 +271,9 @@ async function runQuery(idToken, parentPath, structuredQuery, contextLabel = 'ru
     },
     contextLabel
   );
-  if (!Array.isArray(rows)) return [];
-  return rows.filter((r) => r && r.document).map((r) => decodeDoc(r.document));
+  const docs = Array.isArray(rows) ? rows.filter((r) => r && r.document) : [];
+  noteFsUsage(contextLabel, Math.max(1, docs.length), 0); // an empty result is billed as one read
+  return docs.map((r) => decodeDoc(r.document));
 }
 
 /**
@@ -278,6 +331,7 @@ async function commitWrites(
       },
       `${contextLabel}#${idx + 1}/${batches.length}`
     );
+    noteFsUsage(`${contextLabel}#${idx + 1}/${batches.length}`, 0, batch.length);
   });
 }
 
@@ -594,6 +648,20 @@ async function hydrateTableDoc(idToken, uid, tDoc) {
  * @param {string} uid
  */
 export async function hydrateFirestoreWorkspace(idToken, uid) {
+  const readsBefore = fsUsage.reads;
+  const startedMs = Date.now();
+  try {
+    return await hydrateFirestoreWorkspaceInner(idToken, uid);
+  } finally {
+    noteFsUsage('fullHydrate', 0, 0); // calls of this kind = number of full hydrates
+    if (FS_USAGE_LOG) {
+      console.log(`[fs-usage] full hydrate: reads=${fsUsage.reads - readsBefore} in ${Date.now() - startedMs} ms`);
+    }
+  }
+}
+
+/** @param {string} idToken @param {string} uid */
+async function hydrateFirestoreWorkspaceInner(idToken, uid) {
   const workspace = await getWorkspaceDoc(idToken, uid);
   if (!workspace) return null;
 

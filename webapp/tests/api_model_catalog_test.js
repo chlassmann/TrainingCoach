@@ -227,14 +227,13 @@ test('catalog_sync: a changed upstream price rewrites the row in place with Rev+
   assert.strictEqual(String(row[hdr.indexOf('Rev')]), '2');
 });
 
-test('catalog_sync without usd_eur: USD rows, no drift comparison, no DataQuality row, clear German menu message', () => {
+test('catalog_sync without usd_eur: USD rows, no drift comparison, no DataQuality row', () => {
   const h = harness([]);
   addRouting(h, 'gemini-flash-lite', '0.3', '2.5');
   const r = h.run('ApiCat_sync_(Api_ss_())');
   assert.strictEqual(r.ok, true);
   assert.strictEqual(r.currency, 'USD');
   assert.strictEqual(dqRows(h).length, 0);
-  assert.ok(/usd_eur/.test(h.run('menuCatalogSync_()')));
 });
 
 test('drift: the 10x gemini-flash-lite routing price is flagged once in DataQuality (price_drift), reruns do not duplicate', () => {
@@ -313,18 +312,6 @@ test('AgentsCore.executeJob dispatches catalog_sync to env.catalogSync; JobsCore
   assert.ok(jobsCore.TYPES.indexOf('catalog_sync') >= 0);
   const missing = AgentsCore.executeJob({ Job_ID: 'J9', Type: 'catalog_sync', Params_Json: '{}' }, {});
   assert.strictEqual(missing.ok, false);
-});
-
-test('monthly trigger: install is idempotent (one trigger, day 1), remove clears it; the tick enqueues once per month', () => {
-  const h = harness(EUR);
-  h.run('catalogSyncInstallTrigger()'); h.run('catalogSyncInstallTrigger()');
-  assert.strictEqual(h.triggers.length, 1);
-  assert.strictEqual(h.triggers[0].fn, 'catalogSyncTick');
-  assert.strictEqual(h.triggers[0].month, 1);
-  h.run('catalogSyncTick()'); h.run('catalogSyncTick()');
-  assert.strictEqual(h.sheets.Jobs.data.length - 1, 1, 'idempotent by opId');
-  assert.strictEqual(h.run('catalogSyncRemoveTrigger()'), 1);
-  assert.strictEqual(h.triggers.length, 0);
 });
 
 // ---- error-only sheet log (24.12.2026, partial reversal of D203) ----
@@ -431,6 +418,38 @@ test('ApiJobs_weekPlanRun_(true): reads Config.week_start_day and only triggers 
   const fire2 = h.run('ApiJobs_weekPlanRun_(true)');
   assert.strictEqual(fire2.alreadyQueued, true);
   assert.strictEqual(h.sheets.Jobs.data.length - 1, 1, 'idempotent: only one week_plan job per week');
+});
+
+test('ApiJobs_weekPlanRun_("catchup"): app start after a missed week-start day plans the week once, then stays quiet', () => {
+  // Regression (31.12.2026): the app-start hook only fired ON the week-start day; opening the app a day later left the week unplanned.
+  const h = harness([{ Key: 'week_start_day', Value: 'mon', Type: 'text' }]);
+  h.run('var ensureCalls = 0; ApiWeekPlan_ensure_ = function () { ensureCalls++; return { ok: true, weeks: [] }; }; ApiWeekPlan_addDays_ = function () { return ""; };');
+  h.run('ApiJobs_todayIso_ = function () { return "2026-12-02"; };'); // Wednesday, Monday 2026-11-30 was missed
+  const first = h.run('ApiJobs_weekPlanRun_("catchup")');
+  assert.strictEqual(first.triggered, true, JSON.stringify(first));
+  assert.strictEqual(first.caughtUp, true);
+  assert.strictEqual(first.weekStart, '2026-11-30');
+  assert.strictEqual(h.sheets.Jobs.data.length - 1, 1);
+  assert.strictEqual(h.run('ensureCalls'), 1);
+  // Every later start of the same week: no re-plan, no ensure over 14 days, no new job.
+  const again = h.run('ApiJobs_weekPlanRun_("catchup")');
+  assert.strictEqual(again.triggered, false);
+  assert.strictEqual(again.reason, 'already_planned');
+  assert.strictEqual(h.run('ensureCalls'), 1, 'an existing job of this week skips ApiWeekPlan_ensure_');
+  assert.strictEqual(h.sheets.Jobs.data.length - 1, 1);
+  // A failed job of this week is not retried on every app start outside the week-start day (paid LLM calls).
+  const hdr = h.sheets.Jobs.data[0];
+  h.sheets.Jobs.data[1][hdr.indexOf('Status')] = 'failed';
+  const failedRetry = h.run('ApiJobs_weekPlanRun_("catchup")');
+  assert.strictEqual(failedRetry.triggered, false);
+  assert.strictEqual(failedRetry.reason, 'already_planned');
+  // Next week's start day behaves as before (true mode semantics): triggers the new week.
+  h.run('ApiJobs_todayIso_ = function () { return "2026-12-07"; };');
+  const nextWeek = h.run('ApiJobs_weekPlanRun_("catchup")');
+  assert.strictEqual(nextWeek.triggered, true);
+  assert.strictEqual(nextWeek.weekStart, '2026-12-07');
+  assert.strictEqual(nextWeek.caughtUp, false);
+  assert.strictEqual(h.sheets.Jobs.data.length - 1, 2);
 });
 
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

@@ -867,7 +867,7 @@ function fireStartupHooksOnce() {
   startupHooksFiredForUid = uid;
   // Run completely non-blocking in the background after App Start:
   // - logRetentionTick (every App Start)
-  // - weekPlanTick_(true) (only on configured Config.week_start_day)
+  // - week plan (on Config.week_start_day, or caught up later in the week if that day was missed)
   // - jobsTick_ (only if pending jobs exist)
   apiFetch('/api/db/startup-hooks', {
     method: 'POST',
@@ -877,7 +877,9 @@ function fireStartupHooksOnce() {
     .then((res) => {
       if (res?.weekPlan?.triggered && !res?.weekPlan?.alreadyQueued && window.TcNotify) {
         window.TcNotify(
-          `Wochenstart (${res.weekPlan.weekStart || 'heute'}): Wochenplaner wurde automatisch angestoßen.`,
+          res.weekPlan.caughtUp
+            ? `Woche ab ${res.weekPlan.weekStart || 'heute'}: Wochenplanung nachgeholt (Wochenstart-Tag war die App nicht offen).`
+            : `Wochenstart (${res.weekPlan.weekStart || 'heute'}): Wochenplaner wurde automatisch angestoßen.`,
           'ok'
         );
         if (typeof window.__TC_REBOOTSTRAP__ === 'function') {
@@ -999,6 +1001,37 @@ async function handleRunDriveImport() {
     renderOverlay();
   }
 }
+
+// Körper-tab "Jetzt synchronisieren" (webapp/client/health_sync.js): under Node a health_sync job has no Google Drive, so the
+// button imports the given days through the Drive route with the user's Drive token. Resolves {ok, result, finishedAt} or
+// {ok:false, error}; never throws. Without a saved folder it opens the folder dialog.
+window.TcHealthSyncViaDrive = async function (days) {
+  if (!sheetImportAccessToken) {
+    const ok = await authorizeGoogleDriveAccess({ forceConsent: false, needWrite: false });
+    if (!ok) return { ok: false, error: 'Google-Drive-Zugriff wurde nicht erteilt. Bitte Pop-up zulassen und erneut versuchen.' };
+  }
+  try {
+    const res = await apiFetch('/api/db/drive-import', {
+      method: 'POST',
+      skipAuthLogout: true,
+      body: JSON.stringify({ days: Array.isArray(days) ? days : [], googleAccessToken: sheetImportAccessToken }),
+    });
+    if (!res?.ok) return { ok: false, error: 'Health-Sync-Import meldet Fehler: ' + (res?.error || 'unbekannt') };
+    clearBootstrapCache();
+    return { ok: true, result: res.result || { days: res.processed, held: res.held, files: res.files, ops: res.ops }, finishedAt: res.finishedAt };
+  } catch (err) {
+    if (err?.errorScope === 'google' && (err.status === 401 || err.status === 403)) {
+      sheetImportAccessToken = null;
+      driveTokenHasWriteScope = false;
+      return { ok: false, error: 'Google-Drive-Zugriff ist abgelaufen. Bitte erneut auf „Jetzt synchronisieren“ tippen.' };
+    }
+    if (err?.status === 400 && /Ordner/.test(String(err.message || ''))) {
+      openDriveImportModal();
+      return { ok: false, error: 'Bitte zuerst den Health-Sync-Ordner in Google Drive auswählen.' };
+    }
+    return { ok: false, error: 'Health-Sync-Import fehlgeschlagen: ' + (err?.message || String(err)) };
+  }
+};
 
 async function handleScreensRetentionPreview() {
   if (state.screensBusy) return;

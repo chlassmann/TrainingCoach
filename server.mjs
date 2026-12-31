@@ -6,9 +6,10 @@ import { assembleDist } from './webapp/build.mjs';
 import { SYSTEM_PROPS_TABLE, createGasRuntimeFromSnapshot } from './gas_runtime.mjs';
 import {
   FirestoreApiError,
+  PROJECT_ID,
   buildDefaultSeedTabs,
-  decodeFirebaseIdToken,
   flushRuntimeMutationsToFirestore,
+  fsUsageStats,
   getWorkspaceDoc,
   hydrateFirestoreWorkspace,
   loadSingleTable,
@@ -29,6 +30,7 @@ import {
   trashDriveFile,
 } from './sheets_sync.mjs';
 import { prefetchCatalogResponses } from './catalog_http.mjs';
+import { verifyFirebaseIdToken } from './firebase_auth.mjs';
 import { CLIENT_STATE_TABLE, applyStatePut, parseStateMatrix, publicEntry, stateToMatrix } from './client_state.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -54,13 +56,22 @@ function extractBearerToken(req) {
   return m ? m[1].trim() : '';
 }
 
-function requireFirebaseAuth(req, res) {
+// The signature is checked here, not only by Firestore: within MIRROR_TTL_MS an RPC is answered from the cached runtime without
+// any Firestore call, so an unverified token would read another user's cached data (tests/firebase_auth_test.mjs).
+async function requireFirebaseAuth(req, res) {
   const idToken = extractBearerToken(req);
   if (!idToken) {
     res.status(401).json({ error: 'Nicht angemeldet. Bitte mit Google anmelden.' });
     return null;
   }
-  const user = decodeFirebaseIdToken(idToken);
+  let user = null;
+  try {
+    user = await verifyFirebaseIdToken(idToken, { projectId: PROJECT_ID });
+  } catch (err) {
+    console.error('[Auth] Token-Prüfung nicht möglich:', err instanceof Error ? err.message : String(err));
+    res.status(503).json({ error: 'Anmeldung kann gerade nicht geprüft werden. Bitte gleich noch einmal versuchen.' });
+    return null;
+  }
   if (!user) {
     res.status(401).json({ error: 'Ungültiges Firebase-Token. Bitte erneut anmelden.' });
     return null;
@@ -314,7 +325,7 @@ app.get('/health', (_req, res) => {
 
 // Check Firestore workspace initialization status
 app.get('/api/db/status', async (req, res) => {
-  const auth = requireFirebaseAuth(req, res);
+  const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   try {
     const workspace = await getWorkspaceDoc(auth.idToken, auth.user.uid);
@@ -333,9 +344,16 @@ app.get('/api/db/status', async (req, res) => {
   }
 });
 
+// Firestore reads/writes this server process made since it started (billing diagnosis; rule lookups not included).
+app.get('/api/db/usage', async (req, res) => {
+  const auth = await requireFirebaseAuth(req, res);
+  if (!auth) return;
+  return res.json(fsUsageStats());
+});
+
 // Force a fresh re-hydration of the active user's Firestore database
 app.post('/api/db/sync', async (req, res) => {
-  const auth = requireFirebaseAuth(req, res);
+  const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   try {
     const entry = await enqueueForUser(auth.user.uid, () =>
@@ -360,7 +378,7 @@ app.post('/api/db/sync', async (req, res) => {
 
 // Initialize a brand-new Firestore database from webapp/schema/tabs.json defaults (no Sheet required)
 app.post('/api/db/seed-default', async (req, res) => {
-  const auth = requireFirebaseAuth(req, res);
+  const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   try {
     const summary = await enqueueForUser(auth.user.uid, async () => {
@@ -398,7 +416,7 @@ app.post('/api/db/seed-default', async (req, res) => {
 
 // Export the user's entire Firestore workspace as a JSON backup snapshot
 app.get('/api/db/export', async (req, res) => {
-  const auth = requireFirebaseAuth(req, res);
+  const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   try {
     const snapshot = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid);
@@ -423,7 +441,7 @@ app.get('/api/db/export', async (req, res) => {
 
 // Optional one-time Google Sheet search (googleAccessToken passed in POST JSON body — never X-Google-* headers which GFE strips)
 app.post('/api/db/sheet/search', async (req, res) => {
-  const auth = requireFirebaseAuth(req, res);
+  const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   const googleToken = String(req.body?.googleAccessToken || '').trim();
   if (!googleToken) {
@@ -442,7 +460,7 @@ app.post('/api/db/sheet/search', async (req, res) => {
 
 // Optional one-time Google Sheet metadata lookup by URL or ID
 app.post('/api/db/sheet/meta', async (req, res) => {
-  const auth = requireFirebaseAuth(req, res);
+  const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   const googleToken = String(req.body?.googleAccessToken || '').trim();
   if (!googleToken) {
@@ -468,7 +486,7 @@ app.post('/api/db/sheet/meta', async (req, res) => {
 
 // One-time migration: read an existing Google Sheet and persist all tabs into Firestore
 app.post('/api/db/import-sheet', async (req, res) => {
-  const auth = requireFirebaseAuth(req, res);
+  const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   const googleToken = String(req.body?.googleAccessToken || '').trim();
   if (!googleToken) {
@@ -543,10 +561,10 @@ app.post('/api/db/import-sheet', async (req, res) => {
 
 // App-Start background maintenance hooks:
 // 1. logRetentionTick (every App Start, non-blocking from client)
-// 2. weekPlanTick_(true) (only on the configured 1st day of the week from Config.week_start_day)
+// 2. ApiJobs_weekPlanRun_("catchup"): on Config.week_start_day, or later in the week when no job of this week exists yet
 // 3. jobsTick_ (on-demand drain if pending jobs exist)
 app.post('/api/db/startup-hooks', async (req, res) => {
-  const auth = requireFirebaseAuth(req, res);
+  const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   try {
     const report = await enqueueForUser(auth.user.uid, async () => {
@@ -581,7 +599,7 @@ app.post('/api/db/startup-hooks', async (req, res) => {
       let weekPlan = { triggered: false };
       try {
         if (typeof gas.ApiJobs_weekPlanRun_ === 'function') {
-          weekPlan = gas.ApiJobs_weekPlanRun_(true) || { triggered: false };
+          weekPlan = gas.ApiJobs_weekPlanRun_('catchup') || { triggered: false };
         } else if (typeof gas.weekPlanTick_ === 'function') {
           weekPlan = gas.weekPlanTick_() || { triggered: false };
         }
@@ -615,7 +633,7 @@ app.post('/api/db/startup-hooks', async (req, res) => {
 
 // Search Google Drive folders for on-demand Health Sync CSV import
 app.post('/api/db/drive/folders', async (req, res) => {
-  const auth = requireFirebaseAuth(req, res);
+  const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   const googleToken = String(req.body?.googleAccessToken || '').trim();
   if (!googleToken) {
@@ -645,7 +663,7 @@ app.post('/api/db/drive/folders', async (req, res) => {
 
 // Manual on-demand Health Sync Drive CSV import (replaces scheduled ApiDriveImport_run_ trigger)
 app.post('/api/db/drive-import', async (req, res) => {
-  const auth = requireFirebaseAuth(req, res);
+  const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   const googleToken = String(req.body?.googleAccessToken || '').trim();
   if (!googleToken) {
@@ -655,12 +673,30 @@ app.post('/api/db/drive-import', async (req, res) => {
     });
   }
   const requestedFolderId = String(req.body?.folderId || '').trim();
-  const daysBack = Math.max(1, Math.min(90, Number(req.body?.daysBack) || 2));
+  // Körper-tab button: explicit day list (like the health_sync job); the menu dialog sends daysBack.
+  let days = null;
+  if (req.body?.days !== undefined) {
+    const raw = Array.isArray(req.body.days) ? req.body.days.map((d) => String(d)) : [];
+    if (!raw.length || raw.length > 62 || raw.some((d) => !/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d + 'T00:00:00Z')))) {
+      return res.status(400).json({ error: 'Ungültige Tagesliste für den Health-Sync-Import.' });
+    }
+    days = raw;
+  }
 
   try {
     const entryPre = await enqueueForUser(auth.user.uid, () =>
       hydrateOrReuseUser(auth.user.uid, auth.idToken, auth.user.email || 'coach@local.dev', false)
     );
+    if (days) {
+      // Same rules as the health_sync job (real calendar days, not in the future, deduped, sorted).
+      const pre = entryPre.runtime.context;
+      const norm = pre.HealthSyncCore.normalizeDays(days, pre.ApiJobs_todayIso_());
+      if (!norm.ok) return res.status(400).json({ error: 'Ungültige Tagesliste: ' + String(norm.msg || '') });
+      days = Array.from(norm.days, String);
+    }
+    const daysBack = days
+      ? Math.max(2, Math.min(90, Math.ceil((Date.now() - Date.parse(days[0] + 'T00:00:00Z')) / 86400000) + 2))
+      : Math.max(1, Math.min(90, Number(req.body?.daysBack) || 2));
     const folderId = requestedFolderId || readConfigValue(entryPre.runtime, 'healthsync_drive_folder_id');
     if (!folderId || !/^[A-Za-z0-9_-]{5,128}$/.test(folderId)) {
       return res.status(400).json({ error: 'Bitte einen gültigen Health-Sync-Ordner in Google Drive auswählen.' });
@@ -686,11 +722,25 @@ app.post('/api/db/drive-import', async (req, res) => {
           folderId,
           'Google-Drive-Ordner-ID für manuellen Health-Sync-CSV-Import'
         );
-        const out = gas.ApiDriveImport_run_(daysBack) || {};
+        // runExclusive_ directly: ApiDriveImport_run_ would queue a job on a busy lease, and a job has no Drive under Node.
+        let out;
+        try {
+          out =
+            gas.ApiDriveImport_runExclusive_(
+              days ? { runId: 'drive-days-' + Date.now(), days } : { runId: 'drive-' + Date.now(), daysBack }
+            ) || {};
+        } catch (e) {
+          // The day-list path has no own try/catch: keep the summary shape and still flush what was written.
+          out = { error: String(e instanceof Error ? e.message : e).slice(0, 200) };
+        }
+        if (out.deferred && !out.error) out.error = 'Health Sync läuft bereits – bitte in ein paar Minuten erneut versuchen.';
         const mutations = entry.runtime.drainMutations();
         await flushEntryMutations(auth, entry, mutations);
         return {
           ok: !out.error,
+          days: days || undefined,
+          result: !out.error && gas.HealthSyncCore ? gas.HealthSyncCore.jobResult(out) : undefined,
+          finishedAt: new Date().toISOString(),
           folderId,
           folderName: driveTree.root.name,
           daysBack,
@@ -715,7 +765,7 @@ app.post('/api/db/drive-import', async (req, res) => {
 
 // Manual on-demand Drive screens/ retention (dry-run preview + confirmed trash only)
 app.post('/api/db/screens-retention', async (req, res) => {
-  const auth = requireFirebaseAuth(req, res);
+  const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   const googleToken = String(req.body?.googleAccessToken || '').trim();
   if (!googleToken) {
@@ -858,7 +908,7 @@ app.post('/api/db/screens-retention', async (req, res) => {
 
 // On-demand / manual model catalog sync persisted to Firestore ModelCatalog tab
 app.post('/api/db/catalog-sync', async (req, res) => {
-  const auth = requireFirebaseAuth(req, res);
+  const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   try {
     const result = await enqueueForUser(auth.user.uid, async () => {
@@ -908,7 +958,7 @@ app.post('/api/db/catalog-sync', async (req, res) => {
 // Device-independent client state (training session snapshot, readiness gate): read fresh from Firestore on every call so a
 // second device sees the latest save; writes serialise per user and use Rev-based conflict detection (client_state.mjs).
 app.get('/api/state', async (req, res) => {
-  const auth = requireFirebaseAuth(req, res);
+  const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   try {
     const { values } = await loadSingleTable(auth.idToken, auth.user.uid, CLIENT_STATE_TABLE);
@@ -922,7 +972,7 @@ app.get('/api/state', async (req, res) => {
 });
 
 app.put('/api/state/:key', async (req, res) => {
-  const auth = requireFirebaseAuth(req, res);
+  const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   const key = String(req.params.key || '');
   try {
@@ -952,7 +1002,7 @@ app.post('/api/rpc/:fn', async (req, res) => {
   if (!/^api_[A-Za-z0-9_]+$/.test(fnName)) {
     return res.status(404).json({ error: `Unbekannte API-Funktion: ${fnName}` });
   }
-  const auth = requireFirebaseAuth(req, res);
+  const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   const args = Array.isArray(req.body?.args) ? req.body.args : [];
 

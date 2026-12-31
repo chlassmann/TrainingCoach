@@ -8,7 +8,7 @@
 //     references below, NOT off old Jobs rows (Jobs is read through a 300-row tail window).
 //   * Jobs row: Type screenshot_extract, Op_ID = Job_ID = opId, Params_Json {fileIds[], weekStart, kind}, Created_At = upload time, Result_Ref = Drive id of <jobId>_result.json.
 //   * BodyMetrics.Source_File_ID (source 'screenshot', confirmed by the user): 'drive:<id>[,<id>[,<id>]]' = the image file ids of that job (prefix so a leading "-" or "_" of a Drive id is never mangled).
-// Needs the OAuth scope .../auth/drive (appsscript.json): re-authorise once after the upload (run shotSetupLog in the editor).
+// Under Node, Drive calls use the browser's Google OAuth token (Drive scope requested by the client login).
 
 var API_SHOT_FOLDER_PROP = 'SCREENS_FOLDER_ID';
 var API_SHOT_ROOT_NAME = 'Trainingscoach';
@@ -93,8 +93,3 @@ function ApiShot_attachResult_(view, row) {
   return view;
 }
 
-/** Editor entry (run once after uploading the bundle): authorises Drive, resolves/creates screens/, logs the folder id and whether an AG-09 route is usable. No images, no model call. */
-function shotSetupLog() {
-  var folder = ApiShot_folder_();
-  console.log(JSON.stringify({ folderId: folder.getId(), folderName: folder.getName(), property: API_SHOT_FOLDER_PROP, routeOk: ApiShot_routeOk_(Api_ss_()) }));
-}

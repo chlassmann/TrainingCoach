@@ -113,6 +113,8 @@ var TcHealthSync = (function () {
     var needConfirm = false;
     /** @type {any} */
     var sync = null;
+    /** @type {any} result of the last driveSync import, shown until a newer server job exists */
+    var localSync = null;
     var syncBusy = false;
 
     function changed() { if (typeof d.onChange === 'function') d.onChange(); }
@@ -121,7 +123,13 @@ var TcHealthSync = (function () {
     /** @param {any} data */
     function setData(data) {
       flags = Array.isArray(data) ? data.slice() : data && Array.isArray(data.flags) ? data.flags.slice() : [];
-      if (data && !Array.isArray(data) && Object.prototype.hasOwnProperty.call(data, 'sync')) sync = data.sync;
+      if (data && !Array.isArray(data) && Object.prototype.hasOwnProperty.call(data, 'sync')) {
+        // A Drive import (driveSync) writes no Jobs row: keep its result until the server reports a newer job.
+        var server = data.sync;
+        var keepLocal = !!(localSync && (!server || !server.finishedAt || String(server.finishedAt) < localSync.finishedAt));
+        sync = keepLocal ? localSync : server;
+        if (!keepLocal) localSync = null;
+      }
       if (editingId && !flagOf(editingId) && !busyId) editingId = '';
       changed();
     }
@@ -239,10 +247,42 @@ var TcHealthSync = (function () {
       if (acked) changed();
       return acked;
     }
+    /**
+     * Node/Firestore host: a server job has no Google Drive (the user's Drive token lives in the browser), so the import runs
+     * through the host's Drive route right away (d.driveSync, provided by workspace_client.mjs). Apps Script keeps the job path.
+     * @param {string[]} days @returns {Promise<any>}
+     */
+    function startDriveSync(days) {
+      syncBusy = true;
+      message = '';
+      sync = { status: 'running' };
+      changed();
+      return Promise.resolve(d.driveSync(days)).then(function (/** @type {any} */ res) {
+        syncBusy = false;
+        if (!res || !res.ok) {
+          sync = localSync;
+          message = res && res.error ? String(res.error) : 'Sync fehlgeschlagen. Bitte später erneut versuchen.';
+          changed();
+          return res;
+        }
+        localSync = { status: 'done', result: res.result || {}, finishedAt: String(res.finishedAt || new Date().toISOString()) };
+        sync = localSync;
+        message = '';
+        changed();
+        return Promise.resolve(reload()).then(function () { return res; }, function () { return res; });
+      }, function () {
+        syncBusy = false;
+        sync = localSync;
+        message = 'Keine Verbindung: Sync konnte nicht gestartet werden.';
+        changed();
+        return null;
+      });
+    }
     function startSync() {
       if (syncBusy || sync && (sync.status === 'queued' || sync.status === 'running')) return Promise.resolve(null);
       if (typeof d.today !== 'function') { message = 'Das lokale Datum ist nicht verfügbar.'; changed(); return Promise.resolve(null); }
       var today = d.today();
+      if (typeof d.driveSync === 'function') return startDriveSync(lastDays(today, 3));
       var opId = typeof d.opId === 'function' ? d.opId() : 'OP_hs-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
       syncBusy = true;
       message = 'Sync wird gestartet …';
@@ -323,6 +363,8 @@ var TcHealthSync = (function () {
     var confirmDiscardId = '';
     var controller = createController({
       call: ctx.call,
+      driveSync: typeof ctx.driveHealthSync === 'function' ? ctx.driveHealthSync
+        : typeof (/** @type {any} */ (globalThis)).TcHealthSyncViaDrive === 'function' ? (/** @type {any} */ (globalThis)).TcHealthSyncViaDrive : undefined,
       today: typeof ctx.isoToday === 'function' ? ctx.isoToday : undefined,
       opId: function () { return 'OP_hs-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); },
       enqueue: function (/** @type {string} */ type, /** @type {any} */ payload) { return ctx.queue.enqueue(type, payload); },

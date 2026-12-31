@@ -223,7 +223,7 @@ var HealthSyncCore = (function () {
       if (!isFinite(retryMs) || retryMs <= 0) retryMs = 60000;
       return { ok: false, error: 'LOCK_BUSY: Health Sync läuft bereits', permanent: false, deferred: true, retryMs: Math.min(900000, retryMs) };
     }
-    if (!summary || summary.error) return { ok: false, error: 'ERROR: ' + String(summary && summary.error || 'Health Sync fehlgeschlagen').slice(0, 300), permanent: false };
+    if (!summary || summary.error) return { ok: false, error: 'ERROR: ' + String(summary && summary.error || 'Health Sync fehlgeschlagen').slice(0, 300), permanent: !!(summary && summary.permanent) };
     return { ok: true, resultRef: JSON.stringify(jobResult(summary)) };
   }
 

@@ -16,8 +16,6 @@ var API_JOBS_PROPOSAL_WINDOW_ROWS = 300; // Proposals tail window for the per-jo
 var API_JOBS_LOCK_WAIT_MS = typeof API_INTERACTIVE_LOCK_WAIT_MS === 'number' ? API_INTERACTIVE_LOCK_WAIT_MS : 250;
 var API_JOBS_BACKGROUND_LOCK_WAIT_MS = typeof API_BACKGROUND_LOCK_WAIT_MS === 'number' ? API_BACKGROUND_LOCK_WAIT_MS : 8000;
 var API_JOBS_CELL_MAX = 49000;           // Sheets cell limit is 50 000 characters
-var API_JOBS_TICK_FN = 'jobsTick_'; /* trailing _ keeps the handler off the google.script.run surface (CLAUDE.md P22); the time trigger calls it directly */
-var API_JOBS_TICK_MINUTES = 5;           // spikes.md MIG-03: >= 2 min (billed 2,67 s per tick); ClockTriggerBuilder.everyMinutes only accepts 1, 5, 10, 15, 30
 var API_JOBS_TICK_MAX_JOBS = 5;          // D148 chaining: queued follow-up jobs (plan_review after daily_plan, post_review) run in the same tick ...
 var API_JOBS_TICK_BUDGET_MS = 240000;    // ... while the tick budget lasts (< 270 s per-job deadline, buffer to the 360 s Apps Script limit)
 
@@ -744,44 +742,40 @@ function jobsTick_() {
 // ---------- editor entries (the user runs them; the editor shows no return values, read the execution log) ----------
 // P22: editor entries must be parameterless AND without a trailing underscore, otherwise the editor dropdown does not list them.
 
-/** Installs the safety-net trigger once (idempotent: removes an existing jobsTick_ trigger first). */
-function jobsInstallTrigger() {
-  jobsRemoveTrigger();
-  ScriptApp.newTrigger(API_JOBS_TICK_FN).timeBased().everyMinutes(API_JOBS_TICK_MINUTES).create();
-  console.log('jobsInstallTrigger: ' + API_JOBS_TICK_FN + ' every ' + API_JOBS_TICK_MINUTES + ' min installed');
-}
-
-/** Removes the safety-net trigger (also cleans pre-rename 'jobsTick' triggers). Editor entry. */
-function jobsRemoveTrigger() {
-  var n = 0;
-  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === API_JOBS_TICK_FN || t.getHandlerFunction() === 'jobsTick') { ScriptApp.deleteTrigger(t); n++; } /* also cleans pre-rename 'jobsTick' triggers */ });
-  console.log('jobsRemoveTrigger: removed ' + n);
-}
-
 // ---------- P8 week-start handler: triggered on app start on the configured 1st day of the week (Config.week_start_day) ----------
 
-var API_JOBS_WEEKPLAN_FN = 'weekPlanTick_';
-var API_JOBS_WEEKPLAN_HOUR = 4; // Legacy GAS trigger hour (runs on the script clock)
 
 /**
  * Config-driven week-start planner runner: reads Config.week_start_day (not hard-coded).
- * When onlyOnFirstDay=true (App Start hook), exits immediately on every other day of the week.
- * @param {boolean=} onlyOnFirstDay
+ * mode true: exits immediately on every day but the week-start day. mode 'catchup' (App Start hook): on the week-start day as
+ * true; on any other day it plans the week only when no job of this week exists yet (missed week-start day), so a later app
+ * start neither re-plans (ApiWeekPlan_ensure_ over 14 days) nor retries a failed job (paid LLM call) on every start.
+ * false / omitted: always (time trigger, editor).
+ * @param {boolean|string=} onlyOnFirstDay
  */
 function ApiJobs_weekPlanRun_(onlyOnFirstDay) {
-  var result = { triggered: false, alreadyQueued: false, reason: '', today: '', weekStart: '', weekStartDow: 5, created: false, jobId: '' };
+  var result = { triggered: false, alreadyQueued: false, caughtUp: false, reason: '', today: '', weekStart: '', weekStartDow: 5, created: false, jobId: '' };
   try {
     var ss = Api_ss_();
     var today = ApiJobs_todayIso_();
     var startDow = ApiJobs_weekStartDow_(ss);
     result.today = today;
     result.weekStartDow = startDow;
-    if (onlyOnFirstDay === true && !JobsCore.isWeekStartDay(today, startDow)) {
+    var startDay = JobsCore.isWeekStartDay(today, startDow);
+    if (onlyOnFirstDay === true && !startDay) {
       result.reason = 'not_week_start';
       return result;
     }
     var job = JobsCore.weekPlanJob(today, startDow);
     result.weekStart = job.weekStart;
+    if (onlyOnFirstDay === 'catchup' && !startDay) {
+      var exists = ApiJobs_readJobs_(ss).some(function (r) { return JobsCore.opIdIs(r.Op_ID, job.opId); });
+      if (exists) {
+        result.reason = 'already_planned';
+        return result;
+      }
+      result.caughtUp = true;
+    }
     if (typeof ApiWeekPlan_ensure_ === 'function' && typeof ApiWeekPlan_addDays_ === 'function') {
       var weeks = ApiWeekPlan_ensure_(ss, today, ApiWeekPlan_addDays_(today, 14)); // B4: plan the weeks of the horizon first; a failure is logged and the job still runs, so the Jobs tab shows the real error
       var staleWeeks = weeks.weeks.filter(function (w) { return w.ok && w.stale; });
@@ -816,41 +810,3 @@ function weekPlanTick_() {
   return ApiJobs_weekPlanRun_(false);
 }
 
-/** Installs the Friday week-planning trigger once (idempotent). Editor entry. */
-function weekPlanInstallTrigger() {
-  weekPlanRemoveTrigger();
-  ScriptApp.newTrigger(API_JOBS_WEEKPLAN_FN).timeBased().onWeekDay(ScriptApp.WeekDay.FRIDAY).atHour(API_JOBS_WEEKPLAN_HOUR).create();
-  console.log('weekPlanInstallTrigger: ' + API_JOBS_WEEKPLAN_FN + ' every Friday at ' + API_JOBS_WEEKPLAN_HOUR + ':00 installed');
-}
-
-/** Removes the Friday week-planning trigger. Editor entry. */
-function weekPlanRemoveTrigger() {
-  var n = 0;
-  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === API_JOBS_WEEKPLAN_FN) { ScriptApp.deleteTrigger(t); n++; } });
-  console.log('weekPlanRemoveTrigger: removed ' + n);
-}
-
-/** Runs the week-planning job for today once (same idempotent opId as the trigger). Editor entry. */
-function weekPlanRunNow() { weekPlanTick_(); console.log('weekPlanRunNow: done, see the Jobs tab and the proposal inbox'); }
-
-/** Jobs queue summary (counts per status, newest 5 rows without params). Editor entry. */
-function jobsStatusLog() {
-  var rows = ApiJobs_readJobs_(Api_ss_());
-  var by = {};
-  rows.forEach(function (r) { by[r.Status] = (by[r.Status] || 0) + 1; });
-  console.log(JSON.stringify({ window: rows.length, byStatus: by, triggers: ScriptApp.getProjectTriggers().filter(function (t) { return t.getHandlerFunction() === API_JOBS_TICK_FN || t.getHandlerFunction() === 'jobsTick'; }).length }));
-  rows.slice(-5).forEach(function (r) { console.log(JSON.stringify({ id: r.Job_ID, type: r.Type, status: r.Status, attempts: r.Attempts, err: r.Error, ref: r.Result_Ref })); });
-}
-
-/** Enqueues ONE daily_plan job for today (unique Op_ID per run, so every run is a new job and a new proposal), runs one tick (a real planner call, a few cents) and logs the result. */
-function jobsDailyPlanLog() {
-  var today = ApiJobs_todayIso_();
-  var enq = ApiJobs_enqueue_('daily_plan', { date: today }, 'jobs-log-daily-' + Date.now(), false, undefined, API_JOBS_BACKGROUND_LOCK_WAIT_MS);
-  console.log('enqueue: ' + JSON.stringify(enq));
-  if (!enq.ok) return;
-  var res = ApiJobs_processNext_();
-  console.log('tick: ' + JSON.stringify(res));
-  ApiJobs_readJobs_(Api_ss_()).forEach(function (r) { if (r.Job_ID === enq.jobId) console.log('job: ' + JSON.stringify({ status: r.Status, attempts: r.Attempts, err: r.Error })); });
-  var p = ApiJobs_findProposalByJob_(Api_ss_(), enq.jobId);
-  console.log('proposal: ' + (p ? JSON.stringify({ id: p.Proposal_ID, status: p.Status, summary: p.Summary_DE, validation: JSON.parse(p.Validation_Json).passed }) : 'none (see the job Error column)'));
-}

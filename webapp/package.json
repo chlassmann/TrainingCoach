@@ -7,7 +7,7 @@
     "lint": "eslint .",
     "test": "node tests/run_all.js",
     "build": "node build.mjs",
-    "test:server": "node tests/run_all.js server_core_test repair_readiness_test menu_test",
+    "test:server": "node tests/run_all.js server_core_test",
     "test:bundle": "node tests/run_all.js test_bundle_test client_build_test",
     "check": "npm run typecheck && npm run lint && npm test"
   },

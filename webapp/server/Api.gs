@@ -15,15 +15,7 @@ var API_INTERACTIVE_LOCK_WAIT_MS = 250;
 var API_BACKGROUND_LOCK_WAIT_MS = 8000;
 var _ssCache = null;
 var _errBuf = []; var _errDropped = 0; /* error-only sheet log buffer, see Api_log_ / Api_flushErrorLog_ */
-var _ssLegacyWarned = false; // M11: Legacy-Property-Namen (TEST_SS_ID/SHEET_ID) nur einmal pro Execution warnen
 var _textFormatStates = [];
-
-function doGet(e) {
-  var t = HtmlService.createTemplateFromFile('Index');
-  t.deep = JSON.stringify(ApiCore.deepLink(e && e.parameter)); // whitelisted tab/view/period (P11), safe to print unescaped
-  // Apps Script drops a <meta viewport> written in the template body; it must be added server-side or phones render a ~980px layout.
-  return t.evaluate().setTitle('Training Coach').addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
-}
 
 /** Template helper: <?!= include_('js/rules') ?> — trailing underscore keeps it off the public google.script.run surface (P22). */
 function include_(name) {
@@ -218,7 +210,7 @@ function Api_guard_(fn, name) {
       if (r.err && r.err.code !== 'LOCK_BUSY' && !r.quiet) Api_log_('WARN', name, 'error ' + r.err.code + (r.err.msg ? ' — ' + String(r.err.msg).slice(0, 300) : ''), {});
     }
   } catch (e) {
-    console.error(name + ': ' + String(e && e.stack ? e.stack : e)); // Executions view works even when the spreadsheet is unreachable (bad TEST_SS_ID, no access)
+    console.error(name + ': ' + String(e && e.stack ? e.stack : e)); // Executions view works even when the spreadsheet is unreachable (bad SPREADSHEET_ID, no access)
     if (e && e.code === 'CONFIG_MISSING') { // strict Config read failed: pass the code + German message through instead of INTERNAL
       Api_log_('WARN', name, 'error CONFIG_MISSING: ' + String(e && e.message ? e.message : e), { key: e.key });
       env = Api_env_(false, null, { code: 'CONFIG_MISSING', msg: String(e && e.message ? e.message : e) }, false);
@@ -304,16 +296,9 @@ function Api_todayIso_(ss) { return Utilities.formatDate(new Date(), ss.getSprea
 function Api_ss_() {
   if (_ssCache) return _ssCache;
   var props = PropertiesService.getScriptProperties();
-  // M11: Lesereihenfolge SPREADSHEET_ID, TEST_SS_ID, SHEET_ID. TEST_SS_ID/SHEET_ID sind Legacy-Namen
-  // (kit, import und crosscheck nutzen sie weiter; CROSSCHECK_SS_ID bleibt unveraendert) und werden
-  // einmal pro Execution gewarnt. Bewusst console.warn statt Api_log_: Api_log_ ruft selbst Api_ss_ auf.
-  var id = props.getProperty('SPREADSHEET_ID') || props.getProperty('TEST_SS_ID') || props.getProperty('SHEET_ID');
-  if (id && !props.getProperty('SPREADSHEET_ID') && !_ssLegacyWarned) {
-    _ssLegacyWarned = true;
-    console.warn('Api_ss_: Legacy-Script-Property TEST_SS_ID/SHEET_ID verwendet — bitte auf SPREADSHEET_ID umstellen.');
-  }
+  var id = props.getProperty('SPREADSHEET_ID');
   var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive(); // getActive() is null in a standalone script
-  if (!ss) throw new Error('No sheet: set script property SPREADSHEET_ID (Legacy: TEST_SS_ID/SHEET_ID)');
+  if (!ss) throw new Error('No sheet: set script property SPREADSHEET_ID');
   _ssCache = ss;
   return ss;
 }

@@ -477,7 +477,7 @@ test('safeText: one shared guard and structured Cloud Logging without sheet acce
   assert.deepStrictEqual(JSON.parse(JSON.stringify(entry.context)), {});
 });
 
-test('P11 deep link: ApiCore.deepLink whitelists tab/view/period; Index.html + doGet are wired to it', () => {
+test('P11 deep link: ApiCore.deepLink whitelists tab/view/period; Index.html is wired to it', () => {
   const fs = require('fs'), path = require('path');
   assert.deepStrictEqual(ApiCore.deepLink({ tab: 'woche', view: 'tabelle', period: '4w' }), { tab: 'woche', view: 'tabelle', period: '4w' });
   assert.strictEqual(ApiCore.deepLink({ view: 'trend' }).view, 'trend');
@@ -487,8 +487,7 @@ test('P11 deep link: ApiCore.deepLink whitelists tab/view/period; Index.html + d
   assert.deepStrictEqual(ApiCore.deepLink(null), { tab: '', view: '', period: '' });
   const out = JSON.stringify(ApiCore.deepLink({ tab: 'woche', view: 'liste', period: 'all' }));
   assert.ok(/^[a-z0-9":,{}]*$/.test(out), 'the JSON is safe inside a single-quoted template string: ' + out);
-  const api = fs.readFileSync(path.join(__dirname, '../server/Api.gs'), 'utf8'), idx = fs.readFileSync(path.join(__dirname, '../client/Index.html'), 'utf8');
-  assert.ok(/ApiCore\.deepLink\(e && e\.parameter\)/.test(api), 'doGet passes the validated deep link to the template');
+  const idx = fs.readFileSync(path.join(__dirname, '../client/Index.html'), 'utf8');
   assert.ok(/TC_DEEP/.test(idx) && /flow\.go\(/.test(idx) && /deep: window\.TC_DEEP/.test(idx), 'Index.html opens the tab and hands the rest to TcScreens');
 });
 

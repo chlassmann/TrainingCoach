@@ -305,7 +305,7 @@ Kinds: E = append-only event/log (rows are never edited; a correction is a new r
 | # | Column | Type | Req | Allowed values / notes |
 |---|---|---|---|---|
 | 1 | `Job_ID` | id | yes |  |
-| 2 | `Type` | enum | yes | daily_plan \| horizon_update \| plan_review \| weekly_review \| research_run \| exercise_mapping \| log_parse \| nightly_explain \| backup_export \| eval_run \| screenshot_extract \| post_review \| session_assess \| learning_review \| health_sync \| catalog_sync |
+| 2 | `Type` | enum | yes | daily_plan \| horizon_update \| plan_review \| weekly_review \| research_run \| screenshot_extract \| post_review \| session_assess \| learning_review \| health_sync \| catalog_sync |
 | 3 | `Status` | enum | yes | queued \| running \| done \| failed \| cancelled |
 | 4 | `Params_Json` | json |  |  |
 | 5 | `Result_Ref` | text |  |  |
@@ -598,11 +598,11 @@ Kinds: E = append-only event/log (rows are never edited; a correction is a new r
 
 ## Start (TAB-37, kind U, key none)
 
-App-managed UI tab (menuStart_, 16x2 links/labels). Layout owned by the app, no schema columns; documented here so the schema check does not flag it as an orphan (P4).
+Former app-managed UI tab of the retired sheet menu (Start, 16x2 links/labels). Layout was owned by the app, no schema columns; documented here so the schema check does not flag it as an orphan (P4).
 
 ## Wochenstatus (TAB-38, kind U, key none)
 
-App-managed UI tab (menuDashboard_, weekly KPI table). Layout owned by the app, no schema columns; documented here so the schema check does not flag it as an orphan (P4).
+Former app-managed UI tab of the retired sheet menu (weekly KPI table). Layout was owned by the app, no schema columns; documented here so the schema check does not flag it as an orphan (P4).
 
 ## ModelCatalog (TAB-40, kind S, key `Provider+Model`)
 

@@ -172,25 +172,5 @@ test('Api_settings.gs: every cell write is guarded — rewrite via ApiCore.safeT
   assert.ok(/Api_guardCall_\(function/.test(pub) && /VALIDATION/.test(pub), 'public endpoint is guarded and validates input');
 });
 
-test('P3-2 ApiSet_seedDefaults_: appends ONLY missing default rows, never overwrites, idempotent', () => {
-  const h = harness([{ Key: 'nl_budget_ms', Value: '30000', Type: 'int', Description: 'x', Updated_At: '', Rev: '2' }]);
-  const before = h.rows('Config').length;
-  const r1 = h.run('ApiSet_seedDefaults_(Api_ss_())');
-  const expected = h.run('API_SET_DEFAULT_CONFIG.length') - 1; // derived from the table, not hard-coded (stale-count pitfall)
-  assert.ok(expected >= 17, 'default table shrank unexpectedly');
-  assert.strictEqual(r1.seeded.length, expected, 'every table row except the existing key');
-  assert.strictEqual(r1.existing.join(','), 'nl_budget_ms', 'the existing key is reported, not touched');
-  const kept = h.rows('Config').find((/** @type {any} */ r) => r.Key === 'nl_budget_ms');
-  assert.strictEqual(kept.Value, '30000', 'an existing user value is never overwritten');
-  assert.strictEqual(h.rows('Config').length, before + expected, 'appended after the existing rows');
-  assert.ok(h.state.bumps >= 1, 'dataVersion bumped so clients refetch bootstrap');
-  const r2 = h.run('ApiSet_seedDefaults_(Api_ss_())');
-  assert.strictEqual(r2.seeded.length, 0, 'second run: nothing to do (idempotent)');
-  assert.strictEqual(h.rows('Config').length, before + expected);
-  const seeded = h.rows('Config').find((/** @type {any} */ r) => r.Key === 'ops_retention_days');
-  assert.ok(seeded, 'ops_retention_days row exists after seeding'); assert.strictEqual(String(seeded.Value), '60'); assert.strictEqual(Number(seeded.Rev), 0);
-  assert.strictEqual(String(h.rows('Config').find((/** @type {any} */ r) => r.Key === 'learning_mode').Value), 'shadow', 'D212: a missing learning_mode is seeded as shadow, never active');
-});
-
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('api_settings tests passed');

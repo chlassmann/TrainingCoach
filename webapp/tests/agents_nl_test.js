@@ -232,7 +232,7 @@ test('Config nl_budget_ms overrides the AG-10 sync budget (clamped 1000..30000; 
   const h0 = harness(fakeLlm(ANSWERS), null); /* no Config rows at all */
   const r0 = h0.nl('op-cccccccccc', 'Seitheben künftig immer mit Kabel', CTX);
   assert.strictEqual(h0.calls.length, 0, 'missing key: no LLM call');
-  assert.strictEqual(r0.err && r0.err.code, 'CONFIG_MISSING', 'missing key is an error, not a silent 6 s default (seed via menuSeedConfigDefaults)');
+  assert.strictEqual(r0.err && r0.err.code, 'CONFIG_MISSING', 'missing key is an error, not a silent 6 s default (set it in Einstellungen)');
   const h1 = harness(fakeLlm(ANSWERS), [{ Key: 'nl_budget_ms', Value: '15000' }]);
   h1.nl('op-dddddddddd', 'Seitheben künftig immer mit Kabel', CTX);
   assert.strictEqual(h1.calls[0].maxTotalMs, 15000, 'configured budget wins');

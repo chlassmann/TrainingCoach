@@ -3,7 +3,7 @@
  * P4-3 (user decision 2026-12-22: "Prompts seeden"): the Prompts tab was an empty promise — every prompt template is an
  * inline code constant and LlmUsage rows cite Prompt_ID/Prompt_Version with no auditable target. This module is the ONE
  * registry of those inline constants: rows() lists every prompt the server can bill (id, version, system text, user
- * template shape, output schema), planSeed() turns it into an upsert plan against the Prompts tab (key Prompt_ID+Version).
+ * template shape, output schema), the Prompts tab in the database holds the live copy (imported from the Sheet).
  * The system texts are NOT duplicated here — each owning module hoists its text into an exported constant and rows()
  * reads it (global in Apps Script, require under Node), so the seeded row can never drift from what is actually sent.
  * Only the two .gs-owned prompts (AG-10 NL, loadcheck_why) live here verbatim (their .gs builders reference PromptCore),
@@ -114,37 +114,7 @@ var PromptCore = (function () {
     ];
   }
 
-  /**
-   * Upsert plan against the Prompts tab rows (objects keyed by header). A catalog row missing in the tab is an append
-   * (Active TRUE, Created_At nowIso, Rev 1); one whose System_Text/User_Template/Output_Schema_Json differ is an
-   * update (same Rev+1, Active TRUE kept). Returns the plan; the .gs adapter applies it under the script lock.
-   * @param {any[]} existing Prompts tab rows as objects (may be empty)
-   * @param {string} nowIso
-   * @returns {{appends:any[], updates:Array<{match:any, row:any}>, unchanged:number}}
-   */
-  function planSeed(existing, nowIso) {
-    /** @type {Record<string, any>} */ var by = {};
-    (existing || []).forEach(function (r) { by[String(r.Prompt_ID) + '|' + String(r.Version)] = r; });
-    /** @type {any[]} */ var appends = [];
-    /** @type {Array<{match:any, row:any}>} */ var updates = [];
-    var unchanged = 0;
-    rows().forEach(function (cat) {
-      var cur = by[cat.Prompt_ID + '|' + cat.Version];
-      if (!cur) {
-        appends.push({ Prompt_ID: cat.Prompt_ID, Version: cat.Version, System_Text: cat.System_Text, User_Template: cat.User_Template,
-          Output_Schema_Json: cat.Output_Schema_Json, Active: 'TRUE', Created_At: nowIso, Rev: 1 });
-        return;
-      }
-      if (String(cur.System_Text) !== cat.System_Text || String(cur.User_Template) !== cat.User_Template || String(cur.Output_Schema_Json) !== cat.Output_Schema_Json) {
-        updates.push({ match: cur, row: Object.assign({}, cur, { System_Text: cat.System_Text, User_Template: cat.User_Template,
-          Output_Schema_Json: cat.Output_Schema_Json, Active: 'TRUE', Rev: (Number(cur.Rev) || 0) + 1 }) });
-        return;
-      }
-      unchanged++;
-    });
-    return { appends: appends, updates: updates, unchanged: unchanged };
-  }
 
-  return { NL_SYSTEM: NL_SYSTEM, LOADCHECK_SYSTEM: LOADCHECK_SYSTEM, nlSchema: nlSchema, rows: rows, planSeed: planSeed };
+  return { NL_SYSTEM: NL_SYSTEM, LOADCHECK_SYSTEM: LOADCHECK_SYSTEM, nlSchema: nlSchema, rows: rows };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = PromptCore;

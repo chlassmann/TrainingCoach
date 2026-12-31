@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import vm from 'node:vm';
+import { createUrlFetchApp } from './http_bridge.mjs';
 
 function colToLetters(col) {
   let n = col;
@@ -518,6 +519,8 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
   const htmlFiles = new Map(distFiles.map((f) => [f.name, f.content]));
 
   const sandbox = {
+    /** Node host only (absent in Apps Script): true while a real Drive folder tree is mounted (see server.mjs drive routes). */
+    TcHost_driveMounted: () => driveMountActive,
     console,
     Date,
     Math,
@@ -640,25 +643,8 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
         return makeDriveFile(id, 'missing', [], 'application/octet-stream');
       },
     },
-    UrlFetchApp: {
-      fetch: (url) => {
-        const key = String(url || '');
-        const hit = httpResponses.get(key);
-        if (hit) {
-          return {
-            getResponseCode: () => Number(hit.status) || 200,
-            getContentText: () => String(hit.body || ''),
-            getAllHeaders: () => hit.headers || {},
-          };
-        }
-        return {
-          getResponseCode: () => 503,
-          getContentText: () => JSON.stringify({ error: { message: `Externer Abruf nicht vorbereitet (${key})` } }),
-          getAllHeaders: () => ({}),
-        };
-      },
-      fetchAll: (reqs) => (reqs || []).map((r) => sandbox.UrlFetchApp.fetch(typeof r === 'string' ? r : r.url)),
-    },
+    // Real synchronous HTTP (http_bridge.mjs); prefetched URLs (catalog calls, server.mjs) are served without network.
+    UrlFetchApp: createUrlFetchApp((url) => httpResponses.get(url)),
     HtmlService: {
       createHtmlOutputFromFile: (name) => {
         const key = name.endsWith('.html') ? name : `${name}.html`;
@@ -672,7 +658,7 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
   const gsFiles = distFiles.filter((f) => f.name.endsWith('.gs'));
   const priority = (name) => {
     if (name === 'rules.gs') return 0;
-    if (name === 'Config.gs' || name === 'Schema_data.gs' || name === 'catalog_data.gs' || name === 'report_data.gs') return 1;
+    if (name === 'Config.gs' || name === 'report_data.gs') return 1;
     if (name.endsWith('Core.gs')) return 2;
     if (name === 'Api.gs') return 3;
     return 4;

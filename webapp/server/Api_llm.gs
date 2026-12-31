@@ -1,7 +1,7 @@
 // MIG-40 Apps Script adapter of the LLM gateway (05 section 3). I/O ONLY: all logic is LlmCore (llm_core.js -> dist/LlmCore.gs).
 // Reuses Api.gs helpers (Api_ss_, Api_sheet_, Api_readTail_, Api_append_, Api_log_; one shared Apps Script global scope). All helpers start with ApiLlm_.
 // Secrets: Script properties LITELLM_BASE_URL and LITELLM_KEY (+ optional GEMINI_KEY, GEMINI_BASE_URL for ModelRouting.Provider = gemini) only. Request headers, prompts and raw responses never go to Cloud Logging; raw responses stay only in the short-lived debug cache while llm_debug=TRUE.
-// Client endpoint: api_llmDebug (owner-only, returns cached raw responses only while llm_debug=TRUE). Editor entries: llmLog (real proxy check), llmGeminiProbe (real Gemini check, books usage rows), llmBudgetLog.
+// Client endpoint: api_llmDebug (owner-only, returns cached raw responses only while llm_debug=TRUE).
 // Config keys read (STRICT, no code defaults — a missing key throws CONFIG_MISSING via Api_configRequired_): llm_budget_eur, llm_warn_pct;
 // usd_eur (USD->EUR rate) stays optional (undefined allowed; without it the proxy cost header is ignored and the price table is used); llm_debug is optional and defaults to FALSE.
 var API_LLM_ROUTING_ROWS = 300;
@@ -129,7 +129,7 @@ function ApiLlm_geminiBase_(props, cfgBaseUrl) {
   if (fromProps) return strip(fromProps);
   var fromCfg = cfgBaseUrl !== undefined ? String(cfgBaseUrl) : (typeof Api_ss_ === 'function' ? ApiConfig_str_(ApiConfig_read_(Api_ss_()), 'gemini_base_url') : '');
   if (fromCfg) return strip(fromCfg);
-  Api_log_('WARN', 'llm_base', 'GEMINI_BASE_URL Property und Config-Key gemini_base_url fehlen — Gemini-Default-URL wird benutzt (menuSeedConfigDefaults ergaenzt die Zeile).', {});
+  Api_log_('WARN', 'llm_base', 'GEMINI_BASE_URL Property und Config-Key gemini_base_url fehlen — Gemini-Default-URL wird benutzt (Wert in Einstellungen setzen).', {});
   return 'https://generativelanguage.googleapis.com/v1beta';
 }
 
@@ -248,72 +248,9 @@ function ApiLlm_appendRows_(sh, header, rows) {
 /** D194/H5: current month spend, the gate every editor entry shares with ApiLlm_call_. */
 function ApiLlm_spend_(ss) { return LlmCore.monthSpend(ApiLlm_usageRows_(ss), ApiLlm_monthKey_(ss, new Date()), ApiLlm_monthOf_(ss)); }
 
-function llmLog() {
-  var ss = Api_ss_();
-  var cfg = ApiLlm_config_(ss);
-  var spend = ApiLlm_spend_(ss); // D194/H5: same budget gate as ApiLlm_call_ (was spend 0)
-  var routing = Rules.tableObjects(Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS));
-  var seen = {};
-  routing.forEach(function (r) {
-    if (!Api_isTrue_(r.Active) || seen[r.Alias] || String(r.Alias).indexOf('embed') >= 0) return; // embeddings use another endpoint (MIG-41+)
-    seen[r.Alias] = true;
-    var t0 = Date.now();
-    var only = [Object.assign({}, r, { Order: 1, Active: true })];
-    var out = ApiLlm_run_(cfg, only, spend, { task: String(r.Task_Key), messages: [{ role: 'user', content: 'Antworte nur mit dem Wort: ok' }], sync: false, maxTotalMs: 50000, opId: 'llmlog-' + t0 });
-    ApiLlm_writeUsage_(ss, out.usageRows);
-    console.log(JSON.stringify({ task: r.Task_Key, alias: r.Alias, ok: out.result.ok, code: out.result.code, model: out.result.modelUsed, costEur: out.result.costEur, ms: Date.now() - t0 }));
-  });
-  llmBudgetLog();
-}
-
-/** Forced primary outage: the fetch is wrapped so every call to the AG-01 primary alias returns a simulated 503 (an unknown alias would give a 4xx = REJECTED, no fallback); the fallback goes to the real proxy. */
-function llmFallbackLog() {
-  var ss = Api_ss_();
-  var cfg = ApiLlm_config_(ss);
-  var routing = Rules.tableObjects(Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS));
-  var rows = LlmCore.routesFor(routing, 'AG-01');
-  if (rows.length < 2) { console.log('llmFallbackLog: AG-01 has no active fallback row'); return; }
-  var primary = String(rows[0].Alias);
-  var outage = function (url, f) { return f.payload.model === primary ? { status: 503, body: 'simulated outage' } : ApiLlm_fetch_(url, f); };
-  var out = ApiLlm_run_(cfg, routing, ApiLlm_spend_(ss), { task: 'AG-01', messages: [{ role: 'user', content: 'Antworte nur mit dem Wort: ok' }], sync: false, maxTotalMs: 50000, opId: 'llmfb-' + Date.now() }, outage);
-  ApiLlm_writeUsage_(ss, out.usageRows);
-  console.log(JSON.stringify({ ok: out.result.ok, code: out.result.code, fallbackUsed: out.result.fallbackUsed, model: out.result.modelUsed, rows: out.usageRows.map(function (u) { return [u.Model, u.Status, u.Fallback_Used]; }) }));
-}
-
-/** Diagnosis for REJECTED on Gemini rows: runs the REAL gateway path (LlmCore, same payload as production) once per active Provider=gemini row with a tiny text prompt, and logs the raw HTTP status, finishReason and the first 400 chars of Google's answer/error (no own prompt content beyond the fixed word prompt). */
-function llmGeminiProbe() {
-  var ss = Api_ss_();
-  var cfg = ApiLlm_config_(ss);
-  var props = PropertiesService.getScriptProperties();
-  console.log(JSON.stringify({ baseUrlUsed: ApiLlm_geminiBase_(props, cfg.geminiBaseUrl), fromProperty: !!props.getProperty('GEMINI_BASE_URL'), keySet: !!String(props.getProperty('GEMINI_KEY') || '').trim() }));
-  var routing = Rules.tableObjects(Api_readTail_(Api_sheet_(ss, 'ModelRouting'), API_LLM_ROUTING_ROWS));
-  var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), ApiLlm_monthKey_(ss, new Date()), ApiLlm_monthOf_(ss)); // same budget gate as ApiLlm_call_: an exhausted month refuses the probe too
-  routing.forEach(function (r) {
-    if (String(r.Provider).toLowerCase() !== 'gemini' || !Api_isTrue_(r.Active)) return;
-    var seen = [];
-    var spy = function (url, f) {
-      var res = ApiLlm_fetch_(url, f);
-      var fr = ''; try { fr = (JSON.parse(res.body).candidates || [{}])[0].finishReason || ''; } catch (e) { /* not JSON */ }
-      seen.push({ status: res.status, finishReason: fr, sent: Object.keys(f.payload), gen: f.payload.generationConfig, body: String(res.body || res.error || '').slice(0, 400) });
-      return res;
-    };
-    var only = [Object.assign({}, r, { Order: 1, Active: true })];
-    var out = ApiLlm_run_(cfg, only, spend, { task: String(r.Task_Key), messages: [{ role: 'user', content: 'Antworte nur mit dem Wort: ok' }], sync: false, maxTotalMs: 50000, opId: 'gemprobe-' + Date.now() }, spy);
-    ApiLlm_writeUsage_(ss, out.usageRows);
-    console.log(JSON.stringify({ alias: r.Alias, ok: out.result.ok, code: out.result.code, attempts: seen }));
-  });
-}
-
-function llmBudgetLog() {
-  var ss = Api_ss_();
-  var cfg = ApiLlm_config_(ss);
-  var spend = LlmCore.monthSpend(ApiLlm_usageRows_(ss), ApiLlm_monthKey_(ss, new Date()), ApiLlm_monthOf_(ss));
-  console.log(JSON.stringify({ spendEur: spend, budget: LlmCore.budgetState(spend, cfg.budgetEur, cfg.warnPct), usdEurConfigured: cfg.usdEur !== undefined }));
-}
-
 // ---------- E-6 optional "Warum?" explanation (D132, enabled per D154): one sync AG-01 call, fallback = the rule's reason_de ----------
 
-// P3-2: the old 6000 ms constant is now the strict Config key loadcheck_budget_ms (seeded via menuSeedConfigDefaults).
+// P3-2: the old 6000 ms constant is now the strict Config key loadcheck_budget_ms (set in Einstellungen).
 
 /**
  * FN (E-6, D154): explain a load-check suggestion in 1-2 German sentences. Only when Config `loadcheck_llm=TRUE`.

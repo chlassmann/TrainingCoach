@@ -195,9 +195,8 @@ const path = require('path');
 const vm = require('vm');
 const src = fs.readFileSync(path.join(__dirname, '../server/Api_retention.gs'), 'utf8');
 
-test('Api_retention.gs: no client-callable api_ function, trigger handler takes no arguments, no permanent delete', () => {
+test('Api_retention.gs: no client-callable api_ function, no permanent delete', () => {
   assert.ok(!/function\s+api_/.test(src));
-  assert.ok(/function screensRetentionTick\(\)/.test(src));
   assert.ok(!/\.deleteFile|Drive\.Files\.(remove|delete)/.test(src));
   assert.ok(/setTrashed\(true\)/.test(src));
 });

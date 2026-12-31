@@ -3,7 +3,6 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
-const { ensureGrid_, planSchema, TEXT_FORMAT_TYPES, HEADER_PROTECTION_DESC } = require('./createSchema.js');
 
 const schema = JSON.parse(fs.readFileSync(path.join(__dirname, 'tabs.json'), 'utf8'));
 const doc = fs.readFileSync(path.join(__dirname, '..', '..', 'docs', 'webapp', '02-data-model.md'), 'utf8').split(/\r?\n/);
@@ -172,124 +171,6 @@ test('required enum columns named in MIG-05 exist with the expected tabs', () =>
   assert.ok(find('TAB-05', 'Equipment_Type').enum.includes('kettlebell'));
   ['TAB-11', 'TAB-12'].forEach((id) => assert.ok(find(id, 'Session_Type').enum.includes('FullBody')));
   assert.deepStrictEqual(find('TAB-13', 'Weight_Parse').enum, ['ok', 'text', 'multi', 'empty', 'negative']);
-});
-
-// ---- fake sheet model: planner idempotency ----
-function emptyModel() { return {}; }
-function applyOps(model, ops) {
-  for (const o of ops) {
-    let s = model[o.tab];
-    if (o.op === 'create_tab') { model[o.tab] = { exists: true, headers: [], frozenRows: 0, validations: {}, textCols: [], headerProtected: false }; continue; }
-    if (!s) throw new Error('op on missing tab ' + o.tab);
-    if (o.op === 'write_headers') s.headers = o.headers.slice();
-    else if (o.op === 'freeze') s.frozenRows = o.rows;
-    else if (o.op === 'validation') s.validations[o.column] = o.values.slice();
-    else if (o.op === 'text_format') s.textCols.push(o.column);
-    else if (o.op === 'protect_header') s.headerProtected = true;
-    else throw new Error('unknown op ' + o.op);
-  }
-}
-
-test('first run on an empty spreadsheet creates all 34 schema tabs (ui/view tabs are never created)', () => {
-  const m = emptyModel();
-  const p = planSchema(schema, m);
-  assert.strictEqual(p.errors.length, 0);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'create_tab').length, 34);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'write_headers').length, 34);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'freeze').length, 34);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'protect_header').length, 34);
-  assert.ok(!p.ops.some((o) => ['Start', 'Wochenstatus', 'LLM-Modelle'].includes(o.tab)), 'ui/view tabs must stay untouched');
-  const enumCols = schema.tabs.reduce((n, t) => n + t.columns.filter((c) => c.type === 'enum').length, 0);
-  assert.strictEqual(p.ops.filter((o) => o.op === 'validation').length, enumCols);
-  assert.ok(p.ops.some((o) => o.op === 'text_format' && o.tab === 'Sets' && o.column === 'Weight_Raw'));
-});
-
-test('second run plans zero operations (idempotent)', () => {
-  const m = emptyModel();
-  applyOps(m, planSchema(schema, m).ops);
-  const p2 = planSchema(schema, m);
-  assert.deepStrictEqual(p2.ops, []);
-  assert.deepStrictEqual(p2.errors, []);
-  assert.deepStrictEqual(p2.diffs, []);
-  assert.strictEqual(HEADER_PROTECTION_DESC.length > 0 && TEXT_FORMAT_TYPES.includes('text'), true);
-});
-
-test('header mismatch is an error and the tab is not touched', () => {
-  const m = emptyModel();
-  applyOps(m, planSchema(schema, m).ops);
-  m.Sets.headers[3] = 'Wrong_Name';
-  m.Sets.frozenRows = 0; // would normally be repaired, but the tab must stay untouched
-  const p = planSchema(schema, m);
-  assert.strictEqual(p.errors.length, 1);
-  assert.strictEqual(p.errors[0].type, 'header_mismatch');
-  assert.strictEqual(p.errors[0].tab, 'Sets');
-  assert.ok(!p.ops.some((o) => o.tab === 'Sets'), 'no op may target the mismatching tab');
-  assert.ok(!p.ops.some((o) => o.op === 'write_headers'), 'headers never overwritten');
-});
-
-test('extra trailing columns are a diff, not an error and not an op', () => {
-  const m = emptyModel();
-  applyOps(m, planSchema(schema, m).ops);
-  m.Config.headers.push('Hand_Added');
-  const p = planSchema(schema, m);
-  assert.deepStrictEqual(p.ops, []);
-  assert.deepStrictEqual(p.errors, []);
-  assert.deepStrictEqual(p.diffs, [{ tab: 'Config', type: 'extra_columns', columns: ['Hand_Added'] }]);
-});
-
-test('partial drift is repaired with only the missing ops, then stable', () => {
-  const m = emptyModel();
-  applyOps(m, planSchema(schema, m).ops);
-  delete m.Sets.validations.Granularity;
-  m.Sets.headerProtected = false;
-  m.Gyms.frozenRows = 0;
-  m.Sessions.textCols = m.Sessions.textCols.filter((c) => c !== 'Session_Type_Raw');
-  const p = planSchema(schema, m);
-  assert.deepStrictEqual(p.ops.map((o) => o.op + ':' + o.tab + ':' + (o.column || '')).sort(), [
-    'freeze:Gyms:', 'protect_header:Sets:', 'text_format:Sessions:Session_Type_Raw', 'validation:Sets:Granularity'
-  ]);
-  applyOps(m, p.ops);
-  assert.deepStrictEqual(planSchema(schema, m).ops, []);
-});
-
-test('a blank row 1 on an existing tab gets headers written', () => {
-  const m = { Config: { exists: true, headers: ['', ''], frozenRows: 1, validations: {}, textCols: [], headerProtected: true } };
-  const p = planSchema(schema, m);
-  assert.ok(p.ops.some((o) => o.op === 'write_headers' && o.tab === 'Config'));
-  assert.ok(!p.ops.some((o) => o.op === 'create_tab' && o.tab === 'Config'));
-});
-
-if (failed) { console.log('\n' + failed + ' test(s) failed'); process.exit(1); }
-test('ensureGrid_ grows a 26-column, 1-row grid to fit the 42-column Sets tab', () => {
-  const g = { c: 26, r: 1 };
-  const sh = { getMaxColumns: () => g.c, getMaxRows: () => g.r,
-    insertColumnsAfter: (a, n) => { assert.strictEqual(a, g.c); g.c += n; },
-    insertRowsAfter: (a, n) => { assert.strictEqual(a, g.r); g.r += n; } };
-  ensureGrid_(sh, 42, 2);
-  assert.strictEqual(g.c, 42); assert.strictEqual(g.r, 2);
-  ensureGrid_(sh, 42, 2); assert.strictEqual(g.c, 42);
-});
-
-test('colLetter_ builds A1 column letters', () => {
-  const { colLetter_ } = require('./createSchema.js');
-  assert.deepStrictEqual([1, 26, 27, 39, 41, 42, 52, 53].map(colLetter_), ['A', 'Z', 'AA', 'AM', 'AO', 'AP', 'AZ', 'BA']);
-});
-
-test('spotCheck_ skips app-managed U/V tabs (verifySchema must not flag Start/Wochenstatus as missing)', () => {
-  const { spotCheck_ } = require('./createSchema.js');
-  const sch = { tabs: [
-    { tab: 'A', kind: 'E', columns: [{ name: 'X' }, { name: 'Y' }] },
-    { tab: 'Start', kind: 'U', columns: [] },
-    { tab: 'Wochenstatus', kind: 'U', columns: [] },
-    { tab: 'View1', kind: 'V', columns: [] }] };
-  const sheet = (hdr, frozen) => ({ getRange: () => ({ getValues: () => [hdr] }), getFrozenRows: () => frozen });
-  let r = spotCheck_(sch, (n) => (n === 'A' ? sheet(['X', 'Y'], 1) : null));
-  assert.deepStrictEqual(r.bad, []);
-  assert.strictEqual(r.tabsInSchema, 1);
-  r = spotCheck_(sch, (n) => (n === 'A' ? sheet(['X', 'Z'], 0) : null));
-  assert.deepStrictEqual(r.bad, ['A: header differs', 'A: row 1 not frozen']);
-  r = spotCheck_(sch, () => null);
-  assert.deepStrictEqual(r.bad, ['A: missing']);
 });
 
 test('docs/webapp/sheet_schema_for_gemini.md is up to date (run node webapp/schema/export_for_gemini.js)', () => {
