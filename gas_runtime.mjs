@@ -519,6 +519,8 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
   const htmlFiles = new Map(distFiles.map((f) => [f.name, f.content]));
 
   const sandbox = {
+    /** Node host only (absent in Apps Script): true while a real Drive folder tree is mounted (see server.mjs drive routes). */
+    TcHost_driveMounted: () => driveMountActive,
     console,
     Date,
     Math,

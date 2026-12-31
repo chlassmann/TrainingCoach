@@ -655,12 +655,30 @@ app.post('/api/db/drive-import', async (req, res) => {
     });
   }
   const requestedFolderId = String(req.body?.folderId || '').trim();
-  const daysBack = Math.max(1, Math.min(90, Number(req.body?.daysBack) || 2));
+  // Körper-tab button: explicit day list (like the health_sync job); the menu dialog sends daysBack.
+  let days = null;
+  if (req.body?.days !== undefined) {
+    const raw = Array.isArray(req.body.days) ? req.body.days.map((d) => String(d)) : [];
+    if (!raw.length || raw.length > 62 || raw.some((d) => !/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d + 'T00:00:00Z')))) {
+      return res.status(400).json({ error: 'Ungültige Tagesliste für den Health-Sync-Import.' });
+    }
+    days = raw;
+  }
 
   try {
     const entryPre = await enqueueForUser(auth.user.uid, () =>
       hydrateOrReuseUser(auth.user.uid, auth.idToken, auth.user.email || 'coach@local.dev', false)
     );
+    if (days) {
+      // Same rules as the health_sync job (real calendar days, not in the future, deduped, sorted).
+      const pre = entryPre.runtime.context;
+      const norm = pre.HealthSyncCore.normalizeDays(days, pre.ApiJobs_todayIso_());
+      if (!norm.ok) return res.status(400).json({ error: 'Ungültige Tagesliste: ' + String(norm.msg || '') });
+      days = Array.from(norm.days, String);
+    }
+    const daysBack = days
+      ? Math.max(2, Math.min(90, Math.ceil((Date.now() - Date.parse(days[0] + 'T00:00:00Z')) / 86400000) + 2))
+      : Math.max(1, Math.min(90, Number(req.body?.daysBack) || 2));
     const folderId = requestedFolderId || readConfigValue(entryPre.runtime, 'healthsync_drive_folder_id');
     if (!folderId || !/^[A-Za-z0-9_-]{5,128}$/.test(folderId)) {
       return res.status(400).json({ error: 'Bitte einen gültigen Health-Sync-Ordner in Google Drive auswählen.' });
@@ -686,11 +704,25 @@ app.post('/api/db/drive-import', async (req, res) => {
           folderId,
           'Google-Drive-Ordner-ID für manuellen Health-Sync-CSV-Import'
         );
-        const out = gas.ApiDriveImport_run_(daysBack) || {};
+        // runExclusive_ directly: ApiDriveImport_run_ would queue a job on a busy lease, and a job has no Drive under Node.
+        let out;
+        try {
+          out =
+            gas.ApiDriveImport_runExclusive_(
+              days ? { runId: 'drive-days-' + Date.now(), days } : { runId: 'drive-' + Date.now(), daysBack }
+            ) || {};
+        } catch (e) {
+          // The day-list path has no own try/catch: keep the summary shape and still flush what was written.
+          out = { error: String(e instanceof Error ? e.message : e).slice(0, 200) };
+        }
+        if (out.deferred && !out.error) out.error = 'Health Sync läuft bereits – bitte in ein paar Minuten erneut versuchen.';
         const mutations = entry.runtime.drainMutations();
         await flushEntryMutations(auth, entry, mutations);
         return {
           ok: !out.error,
+          days: days || undefined,
+          result: !out.error && gas.HealthSyncCore ? gas.HealthSyncCore.jobResult(out) : undefined,
+          finishedAt: new Date().toISOString(),
           folderId,
           folderName: driveTree.root.name,
           daysBack,

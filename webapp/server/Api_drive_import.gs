@@ -200,6 +200,11 @@ function ApiDriveImport_runImpl_(daysBack) {
 }
 
 function ApiDriveImport_runExclusive_(request) {
+  // Node host: a job has no Google Drive (the Drive token stays in the browser; only /api/db/drive-import mounts the folder tree).
+  // Without this guard the emulated DriveApp served an empty folder and the run reported success with 0 files.
+  if (typeof TcHost_driveMounted === 'function' && !TcHost_driveMounted()) {
+    return { error: 'DRIVE_NOT_MOUNTED: Health Sync braucht Google-Drive-Zugriff – bitte über „Jetzt synchronisieren“ in Körper starten.', permanent: true };
+  }
   var props = PropertiesService.getScriptProperties();
   var lock = LockService.getScriptLock();
   var owner = String(request.runId || 'health-sync-' + Date.now());
