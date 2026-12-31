@@ -404,7 +404,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     click(root, 'Heute');
     assert.ok(root.text.includes('Abschnitt „Bereitschaft“'), 'Heute delegates readiness to TcSafety');
     assert.ok(!root.text.includes('A ≥ 7 h') && !enq.some((e) => e.t === 'readiness'), 'legacy readiness chips removed');
-    click(root, 'Einstellungen'); assert.ok(root.text.includes('Offene Einträge') && root.text.includes('b1'));
+    click(root, 'Daten und Version'); assert.ok(root.text.includes('Offene Einträge') && root.text.includes('b1'));
     // targets: every button has min-height 44+ (builder style), tab bar present
     const small = findAll(root, (e) => e.tag === 'button' && !/min-height:(4[4-9]|[5-9]\d)px|min-height:var\(--tc-btn-min\)/.test(e.attrs.style || ''));
     assert.strictEqual(small.length, 0, 'all buttons >= 44 px');
@@ -476,7 +476,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.strictEqual(inputs()[0].value, '82,4', 'typed weight survives a late answer');
     // two requests in flight: the newer answer arrives first, the older one must not overwrite it
     bodyResolvers.length = 0;
-    click(root, 'Einstellungen'); click(root, 'Daten neu laden'); click(root, 'Daten neu laden');
+    click(root, 'Daten und Version'); click(root, 'Daten neu laden'); click(root, 'Daten neu laden');
     const [older, newer] = bodyResolvers.slice(-2);
     newer(answer(2)); await new Promise((r) => setTimeout(r, 0));
     older(answer(1)); await new Promise((r) => setTimeout(r, 0));
@@ -682,11 +682,15 @@ const ctxPlan = { weekOf, nowIso: NOW };
     /** @type {any} */ (globalThis).setInterval = () => 0;
     try { TcScreens.init(ctx); } finally { /** @type {any} */ (globalThis).setInterval = realSI; }
     await new Promise((r) => setTimeout(r, 0));
-    click(root, 'Einstellungen'); await new Promise((r) => setTimeout(r, 0));
-    assert.ok(root.text.includes('Darstellung') && root.text.includes('Trigger'), 'the two new cards render');
-    assert.ok(root.text.includes('Verbindung') && root.text.includes('Version'), 'existing cards stay below');
+    click(root, 'Darstellung'); await new Promise((r) => setTimeout(r, 0));
+    assert.ok(findAll(root, (e) => e.tag === 'details' && e.attrs['data-fold'] === 'Darstellung').length === 1, 'the Darstellung page renders its card');
+    assert.ok(!findAll(root, (e) => e.tag === 'details' && e.attrs['data-fold'] === 'Trigger').length, 'Trigger is its own page now');
+    click(root, 'Daten und Version'); await new Promise((r) => setTimeout(r, 0));
+    assert.ok(root.text.includes('Verbindung') && root.text.includes('Version'), 'Verbindung und Version on the Daten page');
+    click(root, 'KI-Anbieter'); await new Promise((r) => setTimeout(r, 0));
     assert.ok(root.text.includes('LLM: Anbieter & Modell-Routing'), 'the routing editor card renders (E-8b, no longer deferred)');
     assert.ok(!/dreistufig/.test(root.text), 'the outdated "comes later" note is gone');
+    click(root, 'Darstellung'); await new Promise((r) => setTimeout(r, 0));
     // display: pick Dunkel + XL in the dropdowns -> applied on <html> and persisted at once
     const dsel = (/** @type {string} */ label) => findAll(root, (e) => e.tag === 'select' && e.attrs['aria-label'] === label)[0];
     const dpick = (/** @type {string} */ label, /** @type {string} */ text) => { const s = dsel(label); const o = findAll(s, (e) => e.tag === 'option' && e.text.trim() === text)[0]; assert.ok(o, 'option ' + text); s.value = o.value; s.l.change.forEach((/** @type {any} */ f) => f({ target: s })); };
@@ -696,8 +700,9 @@ const ctxPlan = { weekOf, nowIso: NOW };
     const darkOn = () => findAll(dsel('Design'), (e) => e.tag === 'option' && e.attrs.selected !== undefined).map((e) => e.text.trim()).join() === 'Dunkel';
     assert.ok(darkOn(), 'Dunkel is the selected option');
     // re-render (tab switch) keeps the choice
-    click(root, 'Heute'); click(root, 'Einstellungen'); await new Promise((r) => setTimeout(r, 0));
+    click(root, 'Heute'); click(root, 'Darstellung'); await new Promise((r) => setTimeout(r, 0));
     assert.ok(darkOn(), 'display survives re-render');
+    click(root, 'Trigger'); await new Promise((r) => setTimeout(r, 0));
     // trigger: toggle research_enabled (server FALSE rev 3) -> one api_saveConfig call with baseRev 3, draft visible while pending
     const tog = findAll(root, (e) => e.tag === 'button' && e.attrs['aria-label'] === 'Recherche (monatlich) umschalten')[0];
     assert.ok(tog, 'bool toggle rendered'); assert.strictEqual(tog.text, 'Aus');
@@ -706,7 +711,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     const saveCall = calls.find((c) => c[0] === 'api_saveConfig');
     assert.deepStrictEqual(saveCall.slice(2), ['research_enabled', true, 3], 'one key per call, caller value + baseRev');
     // draft survives a re-render while the save is still pending
-    click(root, 'Heute'); click(root, 'Einstellungen'); await new Promise((r) => setTimeout(r, 0));
+    click(root, 'Heute'); click(root, 'Trigger'); await new Promise((r) => setTimeout(r, 0));
     assert.strictEqual(findAll(root, (e) => e.tag === 'button' && e.attrs['aria-label'] === 'Recherche (monatlich) umschalten')[0].text, 'An', 'draft survives re-render while saving');
     if (saveResolve) saveResolve(); await new Promise((r) => setTimeout(r, 0));
     assert.ok(root.text.includes('Gespeichert'), 'saved message after the server ack');
@@ -816,7 +821,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     const realSI = globalThis.setInterval; /** @type {any} */ (globalThis).setInterval = () => 0;
     try { TcScreens.init(ctx); } finally { /** @type {any} */ (globalThis).setInterval = realSI; }
     await new Promise((r) => setTimeout(r, 0));
-    /** @type {any} */ (TcScreens).showTab('einst'); await new Promise((r) => setTimeout(r, 0));
+    /** @type {any} */ (TcScreens).showTab('gyms'); await new Promise((r) => setTimeout(r, 0));
     assert.ok(root.text.includes('Gyms und Geräte'), 'the Gyms card is on Einstellungen');
     // -> list
     click(root, 'Gyms verwalten'); await new Promise((r) => setTimeout(r, 0));

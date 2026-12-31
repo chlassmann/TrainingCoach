@@ -183,7 +183,7 @@ const btn = (/** @type {any} */ n, /** @type {string} */ s) => { const b = findA
     assert.strictEqual(ops.length, 1);
   });
 
-  await test('Einstellungen shows the Regeln card (list + button) next to the read-only parameter card', async () => {
+  await test('Einstellungen shows the Regeln card (list + button) on its own page', async () => {
     install();
     const root = new El('div');
     /** @type {Record<string,string>} */ const store = {};
@@ -197,7 +197,7 @@ const btn = (/** @type {any} */ n, /** @type {string} */ s) => { const b = findA
     const realSI = globalThis.setInterval; /** @type {any} */ (globalThis).setInterval = () => 0;
     try { TcScreens.init(ctx); } finally { /** @type {any} */ (globalThis).setInterval = realSI; }
     await tick();
-    fire(btn(root, 'Einstellungen'), 'click'); for (let i = 0; i < 5; i++) await tick();
+    fire(btn(root, 'Regeln'), 'click'); for (let i = 0; i < 5; i++) await tick();
     assert.ok(root.text.includes('Seitheben im Supersatz'), 'rule listed: ' + root.text.slice(root.text.indexOf('Regeln'), root.text.indexOf('Regeln') + 300));
     assert.ok(root.text.includes('Neue Regel') && root.text.includes('Rechenparameter'));
   });

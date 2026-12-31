@@ -252,7 +252,7 @@ function scheduleBackgroundJobDrain(auth) {
 function renderIndex(query) {
   const raw = distByName.get('Index.html') || '';
   // Deep-link whitelisting (matches ApiCore.deepLink without needing a live DB yet)
-  const allowedTabs = new Set(['heute', 'koerper', 'woche', 'ausblick', 'einst']);
+  const allowedTabs = new Set(['heute', 'koerper', 'woche', 'ausblick', 'einst', 'trigger', 'llm', 'gyms', 'regeln', 'param', 'prinz', 'konfig', 'daten']);
   const allowedViews = new Set(['woche', 'tabelle', 'verlauf', 'trend']);
   const deepObj = {};
   if (query?.tab && allowedTabs.has(String(query.tab))) deepObj.tab = String(query.tab);
