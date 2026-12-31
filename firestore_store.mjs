@@ -337,9 +337,10 @@ function effectiveBatchSize(batchSize = MAX_FAST_BATCH) {
  * @param {number} [batchSize]
  * @param {string} [contextLabel]
  * @param {number} [concurrency]
+ * @param {((inputIndexes: number[]) => void) | null} [onBatch] called after each committed batch with the input indexes it held
  * @returns {Promise<any[]>} the WriteResult of each write, in input order (transformResults hold server timestamps)
  */
-async function commitWrites(idToken, writes, batchSize = MAX_FAST_BATCH, contextLabel = 'commit', concurrency = 3) {
+async function commitWrites(idToken, writes, batchSize = MAX_FAST_BATCH, contextLabel = 'commit', concurrency = 3, onBatch = null) {
   /** @type {any[]} */
   const results = new Array(writes.length).fill(null);
   if (!writes.length) return results;
@@ -357,6 +358,7 @@ async function commitWrites(idToken, writes, batchSize = MAX_FAST_BATCH, context
     batch.forEach((x, k) => {
       results[x.i] = wr[k] || null;
     });
+    if (onBatch) onBatch(batch.map((x) => x.i));
   };
   const batches = partitionWriteBatches(indexed, effectiveBatchSize(batchSize));
   await mapPool(batches, Math.max(1, concurrency), async (batch, idx) => {
@@ -974,6 +976,10 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
   const createWrites = [];
   /** New chunk docs: their create rule still looks up the parent (2 lookups each, max 20 per batch) -> rule-safe batches. */
   const chunkCreateWrites = [];
+  /** @type {Array<{ tableId: string, chunkIndex: number, size: number }>} aligned with chunkCreateWrites */
+  const chunkCreateInfo = [];
+  /** @type {Array<{ tableId: string, tableName: string }>} aligned with createWrites */
+  const createInfo = [];
   /** Chunk updates/deletes: no rule lookups -> large batches. */
   const chunkWrites = [];
   /** Updates/touches of existing TableMeta docs: committed LAST, so a reader that sees the new `updatedAt` also sees the new chunks. */
@@ -1022,6 +1028,7 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
             { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
           ],
         });
+        chunkCreateInfo.push({ tableId: payload.tableId, chunkIndex: chunk.chunkIndex, size: chunk.rows.length });
       } else if (prevHashes.get(chunk.chunkIndex) !== chunk.hash) {
         chunkWrites.push({
           update: {
@@ -1066,7 +1073,18 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
           { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
         ],
       });
+      createInfo.push({ tableId: payload.tableId, tableName: payload.tableName });
       writeRef = { list: createWrites, idx: createWrites.length - 1, tIdx: 1 };
+      if (payload.chunks.length) {
+        // The create is committed before its chunks (old rules need the parent): touch the meta again after them, so another
+        // instance that saw the bare create reloads the table once the rows are there.
+        metaUpdateWrites.push({
+          update: { name: metaDocName, fields: encodeFields({ tableName: payload.tableName }) },
+          updateMask: { fieldPaths: ['tableName'] },
+          updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+        });
+        writeRef = { list: metaUpdateWrites, idx: metaUpdateWrites.length - 1, tIdx: 0 };
+      }
     } else if (prev.metaHash !== payload.metaHash) {
       metaUpdateWrites.push({
         update: {
@@ -1113,10 +1131,38 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
     }
   }
 
-  // The diff state is only advanced after every commit succeeded: after a failure the old state makes the next save rewrite the
-  // affected chunks (idempotent) instead of trusting writes that never landed.
-  const createResults = await commitWrites(idToken, createWrites, MAX_RULE_SAFE_BATCH, 'createTableMeta', 3);
-  await commitWrites(idToken, chunkCreateWrites, MAX_RULE_SAFE_BATCH, 'createTableChunks', 3);
+  // The full diff state is only advanced after every commit succeeded: after a failure the old state makes the next save rewrite
+  // the affected chunks (idempotent) instead of trusting writes that never landed. Creates are the exception: a doc that exists
+  // must never be "created" again (the update rule refuses a new createdAt), so each committed create batch is recorded at once,
+  // with an empty hash/metaHash that forces a plain update of that doc on the retry. Create stages run one batch at a time.
+  const createResults = await commitWrites(idToken, createWrites, MAX_RULE_SAFE_BATCH, 'createTableMeta', 1, (idxs) => {
+    for (const i of idxs) {
+      const info = createInfo[i];
+      if (persistedState.get(info.tableId)?.exists) continue;
+      persistedState.set(info.tableId, {
+        exists: true,
+        tableName: info.tableName,
+        metaHash: '',
+        chunkHashes: new Map(),
+        existingChunks: new Set(),
+        chunkSizes: new Map(),
+        metaUpdatedAt: '',
+      });
+    }
+  });
+  await commitWrites(idToken, chunkCreateWrites, MAX_RULE_SAFE_BATCH, 'createTableChunks', 1, (idxs) => {
+    for (const i of idxs) {
+      const info = chunkCreateInfo[i];
+      const cur = persistedState.get(info.tableId);
+      if (!cur) continue;
+      persistedState.set(info.tableId, {
+        ...cur,
+        chunkHashes: new Map(cur.chunkHashes).set(info.chunkIndex, ''),
+        existingChunks: new Set(cur.existingChunks).add(info.chunkIndex),
+        chunkSizes: new Map(cur.chunkSizes || []).set(info.chunkIndex, info.size),
+      });
+    }
+  });
   await commitWrites(idToken, chunkWrites, MAX_FAST_BATCH, 'writeTableChunks', 3);
   const updateResults = await commitWrites(idToken, metaUpdateWrites, MAX_FAST_BATCH, 'writeTableMeta', 3);
 

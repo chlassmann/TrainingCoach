@@ -729,6 +729,10 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
     deleteScriptProperty(key) {
       deleteProp(key);
     },
+    /** A drained props change could not be saved: hand it out again with the next drainScriptPropsChange(). */
+    markScriptPropsDirty() {
+      propsDirty = true;
+    },
     /** Persistable Script Properties as a Key/Value matrix when they changed since the last call, else null. */
     drainScriptPropsChange() {
       if (!propsDirty) return null;

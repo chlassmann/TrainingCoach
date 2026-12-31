@@ -99,7 +99,10 @@ test('creates go in rule-safe batches of 8, updates in large batches with a 403 
   let m = mockFetch(() => {});
   await saveTablesToFirestore('tok', 'u1', tabs, state);
   m.restore();
-  assert.ok(m.commits.every((b) => b.length <= 8), 'create batches stay rule-safe');
+  const creates = m.commits.filter((b) => b.some((w) => w.updateTransforms?.some((/** @type {any} */ t) => t.fieldPath === 'createdAt')));
+  assert.ok(creates.length && creates.every((b) => b.length <= 8), 'create batches stay rule-safe');
+  const touches = m.commits.flat().filter((w) => kind(w) === 'meta' && w.updateMask?.fieldPaths?.[0] === 'tableName' && w.updateMask.fieldPaths.length === 1);
+  assert.equal(touches.length, 20, 'every new table is touched after its chunks');
 
   // 20 chunk updates + 20 touches: one large batch each, refused once (old rules) -> split into 8s
   const edited = tabs.map((t) => ({ title: t.title, values: table(2, 'y') }));
@@ -173,4 +176,24 @@ test('a layout that would push chunkIndex past 1000 is renumbered from 0 instead
 
 test('empty stored chunks do not shift the layout', () => {
   assert.deepEqual(layoutFromPrevious({ chunkSizes: new Map([[0, 0], [1, 150], [2, 20]]) }), { start: 1, sizes: [150] });
+});
+
+// A save that failed after some creates were committed must not "create" those docs again on the retry: the update rule refuses a
+// new createdAt, so the retry failed forever and the edits were dropped after 3 attempts.
+test('a retry after a partly committed save updates the already created docs instead of re-creating them', async () => {
+  const state = new Map();
+  // stage 1 (meta create) and stage 2 (chunk create) succeed, the touch fails
+  let m = mockFetch((body) => (body.writes.some((/** @type {any} */ w) => w.updateMask?.fieldPaths?.[0] === 'tableName') ? { status: 503, body: { error: { message: 'unavailable' } } } : undefined));
+  await assert.rejects(saveTablesToFirestore('tok', 'u1', [{ title: 'NewTab', values: table(3) }], state));
+  m.restore();
+  assert.equal(state.get('NewTab').exists, true, 'the committed meta create is recorded');
+  assert.ok(state.get('NewTab').existingChunks.has(0), 'the committed chunk create is recorded');
+
+  m = mockFetch(() => {});
+  await saveTablesToFirestore('tok', 'u1', [{ title: 'NewTab', values: table(3) }], state);
+  m.restore();
+  const flat = m.commits.flat();
+  assert.ok(flat.every((w) => !w.updateTransforms?.some((/** @type {any} */ t) => t.fieldPath === 'createdAt')), 'no create is sent again');
+  assert.deepEqual(flat.map(kind), ['chunk', 'meta']);
+  assert.equal(state.get('NewTab').metaHash.length > 0, true);
 });

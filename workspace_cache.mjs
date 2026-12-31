@@ -129,6 +129,15 @@ export function createWorkspaceCache(deps) {
    */
   async function get(uid, idToken, ownerEmail, opts = {}) {
     const entry = pool.get(uid);
+    if (entry && entry.unsavedTables.size && (opts.force || entry.ownerEmail !== ownerEmail)) {
+      // a forced reload must not silently drop edits whose save failed: one more save attempt first
+      try {
+        await retryUnsaved(entry, idToken, uid);
+      } catch (err) {
+        if (/** @type {any} */ (err)?.status === 401) throw err;
+        log.warn('[Cache] Ungespeicherte Änderungen vor dem Neuladen nicht speicherbar, verworfen:', err instanceof Error ? err.message : String(err));
+      }
+    }
     if (opts.force || !entry || entry.ownerEmail !== ownerEmail) return fullHydrate(uid, idToken, ownerEmail);
 
     if (entry.unsavedTables.size) {
@@ -171,6 +180,7 @@ export function createWorkspaceCache(deps) {
         return entry;
       }
       log.warn('[Cache] Änderungsprüfung fehlgeschlagen, nutze den Cache:', err instanceof Error ? err.message : String(err));
+      entry.lastCheckMs = t; // retry in CHECK_INTERVAL_MS, not on every request (each try is a billed read)
       return entry;
     }
   }

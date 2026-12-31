@@ -173,3 +173,28 @@ test('a full hydrate every 30 min catches what the change check cannot see', asy
   await s.cache.get('u', 'tok', 'e');
   assert.equal(s.calls.hydrate, 2);
 });
+
+test('a failing change check is retried after the interval, not on every request', async () => {
+  let n = 0;
+  const s = setup({
+    listChanged: async () => {
+      n++;
+      throw Object.assign(new Error('unavailable'), { status: 503 });
+    },
+  });
+  await s.cache.get('u', 'tok', 'e');
+  s.advance(CHECK_INTERVAL_MS);
+  await s.cache.get('u', 'tok', 'e');
+  await s.cache.get('u', 'tok', 'e');
+  await s.cache.get('u', 'tok', 'e');
+  assert.equal(n, 1);
+});
+
+test('a forced reload saves pending unsaved tables first instead of dropping them', async () => {
+  const s = setup();
+  await s.cache.get('u', 'tok', 'e');
+  s.cache.markUnsaved('u', ['Sets']);
+  await s.cache.get('u', 'tok', 'e', { force: true });
+  assert.deepEqual(s.calls.saved, [['Sets']]);
+  assert.equal(s.calls.hydrate, 2);
+});

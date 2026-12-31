@@ -203,10 +203,11 @@ async function flushEntryMutations(auth, entry, mutations) {
     }
     workspaceCache.touch(auth.user.uid);
   } catch (writeErr) {
-    // Script Properties cannot be re-marked as unsaved: drop the cache (rare). Table writes: save the touched tables again before
-    // the next request instead of re-reading the whole workspace on every call while the error persists.
-    if (propsMatrix) workspaceCache.evict(auth.user.uid);
-    else workspaceCache.markUnsaved(auth.user.uid, new Set((mutations || []).filter((m) => m && m.tab).map((m) => String(m.tab))));
+    // Keep the edits and save them again instead of re-reading the whole workspace on every call while the error persists:
+    // touched tables before the next request, Script Properties with the next flush.
+    if (propsMatrix && typeof entry.runtime.markScriptPropsDirty === 'function') entry.runtime.markScriptPropsDirty();
+    else if (propsMatrix) workspaceCache.evict(auth.user.uid);
+    workspaceCache.markUnsaved(auth.user.uid, new Set((mutations || []).filter((m) => m && m.tab).map((m) => String(m.tab))));
     throw writeErr;
   }
 }
@@ -455,7 +456,8 @@ app.get('/api/db/export', async (req, res) => {
       return {
         sourceSheetTitle: entry.meta.sourceSheetTitle || '',
         tables: entry.runtime.spreadsheet.getSheets().map((/** @type {any} */ sh) => {
-          const values = typeof sh._getRawMatrix === 'function' ? sh._getRawMatrix() : [];
+          // as stored (trailing blank rows trimmed, cells sanitized), so rowCount matches the database
+          const values = storedMatrix(sh.getName(), typeof sh._getRawMatrix === 'function' ? sh._getRawMatrix() : []);
           return { tableName: sh.getName(), rowCount: Math.max(0, values.length - 1), values };
         }),
       };
