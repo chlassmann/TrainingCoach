@@ -12,9 +12,13 @@ import {
   fsUsageStats,
   getWorkspaceDoc,
   hydrateFirestoreWorkspace,
-  loadSingleTable,
+  isSystemTable,
+  listChangedTables,
+  loadSingleTableIfChanged,
+  loadTableFromMetaDoc,
   normalizeTabsWithSchema,
   saveTablesToFirestore,
+  storedMatrix,
   upsertWorkspaceDoc,
 } from './firestore_store.mjs';
 import {
@@ -31,12 +35,12 @@ import {
 } from './sheets_sync.mjs';
 import { prefetchCatalogResponses } from './catalog_http.mjs';
 import { verifyFirebaseIdToken } from './firebase_auth.mjs';
+import { createWorkspaceCache } from './workspace_cache.mjs';
 import { CLIENT_STATE_TABLE, applyStatePut, parseStateMatrix, publicEntry, stateToMatrix } from './client_state.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
-const MIRROR_TTL_MS = 120_000;
 
 const dist = assembleDist();
 const distByName = new Map(dist.files.map((f) => [f.name, f.content]));
@@ -44,9 +48,21 @@ const schemaJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'webapp', 'schema'
 const schemaTabs = schemaJson.tabs || [];
 const schemaVersion = Number(schemaJson.schema_v) || 1;
 
-// Per-user Firestore-hydrated runtime cache + serial execution queue
-/** @type {Map<string, {runtime: any, meta: any, persistedState: Map<string, any>, syncedAt: string, syncedMs: number, ownerEmail: string}>} */
-const userPool = new Map();
+// Per-user Firestore-hydrated runtime cache (change check instead of periodic full re-read, workspace_cache.mjs) + serial queue
+const workspaceCache = createWorkspaceCache({
+  hydrate: hydrateFirestoreWorkspace,
+  listChanged: listChangedTables,
+  loadTableFromMetaDoc,
+  saveTables: saveTablesToFirestore,
+  createRuntime: (snapshot, ownerEmail) => createGasRuntimeFromSnapshot(dist.files, snapshot, ownerEmail),
+  isSystemTable,
+  systemPropsTable: SYSTEM_PROPS_TABLE,
+  notInitialized: () =>
+    new FirestoreApiError(
+      404,
+      'Noch keine Firestore-Datenbank eingerichtet. Bitte zuerst aus einem Google Sheet importieren oder neu starten.'
+    ),
+});
 /** @type {Map<string, Promise<any>>} */
 const userQueues = new Map();
 
@@ -56,7 +72,7 @@ function extractBearerToken(req) {
   return m ? m[1].trim() : '';
 }
 
-// The signature is checked here, not only by Firestore: within MIRROR_TTL_MS an RPC is answered from the cached runtime without
+// The signature is checked here, not only by Firestore: between change checks an RPC is answered from the cached runtime without
 // any Firestore call, so an unverified token would read another user's cached data (tests/firebase_auth_test.mjs).
 async function requireFirebaseAuth(req, res) {
   const idToken = extractBearerToken(req);
@@ -98,36 +114,49 @@ function countTotalRows(tabs) {
   return (tabs || []).reduce((sum, t) => sum + Math.max(0, (t.values?.length || 0) - 1), 0);
 }
 
+/** @param {string} uid @param {string} idToken @param {string} ownerEmail @param {boolean} [forceRefresh] */
 async function hydrateOrReuseUser(uid, idToken, ownerEmail, forceRefresh = false) {
-  const existing = userPool.get(uid);
-  const now = Date.now();
-  if (
-    !forceRefresh &&
-    existing &&
-    existing.ownerEmail === ownerEmail &&
-    now - existing.syncedMs < MIRROR_TTL_MS
-  ) {
-    return existing;
+  return workspaceCache.get(uid, idToken, ownerEmail, { force: forceRefresh });
+}
+
+/**
+ * After a bulk save (seed / import) build the runtime from what was just written instead of reading the whole workspace again.
+ * Falls back to a full hydrate when there was no workspace before (no change-check cursor yet).
+ * @param {{ idToken: string, user: { uid: string, email: string } }} auth
+ * @param {any} before snapshot read before the save (null = fresh workspace)
+ * @param {Array<{ title: string, values: any[][] }>} written
+ * @param {Map<string, any>} persistedState diff state advanced by saveTablesToFirestore
+ * @param {{ sourceSheetId?: string, sourceSheetTitle?: string }} source
+ */
+function adoptAfterBulkSave(auth, before, written, persistedState, source) {
+  const ownerEmail = auth.user.email || 'coach@local.dev';
+  if (!before || !before.syncCursor) return hydrateOrReuseUser(auth.user.uid, auth.idToken, ownerEmail, true);
+  const byTitle = new Map(before.tabs.map((/** @type {any} */ t) => [t.title, t]));
+  for (const t of written) {
+    if (isSystemTable(t.title)) continue;
+    // round-trip through the storage format, so the runtime holds exactly what a hydrate would read back (sanitized cells)
+    byTitle.set(t.title, { title: t.title, values: storedMatrix(t.title, t.values) });
   }
-  const snapshot = await hydrateFirestoreWorkspace(idToken, uid);
-  if (!snapshot || !snapshot.tabs.length) {
-    userPool.delete(uid);
-    throw new FirestoreApiError(
-      404,
-      'Noch keine Firestore-Datenbank eingerichtet. Bitte zuerst aus einem Google Sheet importieren oder neu starten.'
-    );
-  }
-  const runtime = createGasRuntimeFromSnapshot(dist.files, snapshot, ownerEmail);
-  const entry = {
-    runtime,
-    meta: snapshot.meta,
-    persistedState: snapshot.persistedState,
-    syncedAt: new Date().toISOString(),
-    syncedMs: Date.now(),
-    ownerEmail,
+  const tabs = [...byTitle.values()].map((t, idx) => ({
+    ...t,
+    sheetId: idx + 1,
+    rowCount: Math.max(1000, t.values.length + 50),
+    colCount: Math.max(26, (t.values[0]?.length || 0) + 5),
+  }));
+  const sourceSheetTitle = source.sourceSheetTitle ?? before.meta.sourceSheetTitle ?? '';
+  const snapshot = {
+    ...before,
+    meta: {
+      ...before.meta,
+      title: sourceSheetTitle ? `Firestore (${sourceSheetTitle})` : 'Trainingscoach Firestore',
+      sourceSheetId: source.sourceSheetId ?? before.meta.sourceSheetId ?? '',
+      sourceSheetTitle,
+      tabs: tabs.map((t) => ({ sheetId: t.sheetId, title: t.title, rowCount: t.rowCount, colCount: t.colCount })),
+    },
+    tabs,
+    persistedState,
   };
-  userPool.set(uid, entry);
-  return entry;
+  return workspaceCache.adopt(auth.user.uid, snapshot, ownerEmail);
 }
 
 function enqueueForUser(uid, task) {
@@ -172,10 +201,13 @@ async function flushEntryMutations(auth, entry, mutations) {
         schemaVersion,
       });
     }
-    entry.syncedAt = new Date().toISOString();
-    entry.syncedMs = Date.now();
+    workspaceCache.touch(auth.user.uid);
   } catch (writeErr) {
-    userPool.delete(auth.user.uid);
+    // Keep the edits and save them again instead of re-reading the whole workspace on every call while the error persists:
+    // touched tables before the next request, Script Properties with the next flush.
+    if (propsMatrix && typeof entry.runtime.markScriptPropsDirty === 'function') entry.runtime.markScriptPropsDirty();
+    else if (propsMatrix) workspaceCache.evict(auth.user.uid);
+    workspaceCache.markUnsaved(auth.user.uid, new Set((mutations || []).filter((m) => m && m.tab).map((m) => String(m.tab))));
     throw writeErr;
   }
 }
@@ -332,7 +364,7 @@ app.get('/api/db/status', async (req, res) => {
     if (!workspace || Number(workspace.tabCount || 0) <= 0) {
       return res.json({ initialized: false, workspace: workspace || null });
     }
-    const cached = userPool.get(auth.user.uid);
+    const cached = workspaceCache.peek(auth.user.uid);
     return res.json({
       initialized: true,
       workspace,
@@ -392,13 +424,10 @@ app.post('/api/db/seed-default', async (req, res) => {
       const existingSnap = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid);
       const persistedState = existingSnap?.persistedState || new Map();
       const writeRes = await saveTablesToFirestore(auth.idToken, auth.user.uid, seedTabs, persistedState);
-      userPool.delete(auth.user.uid);
-      const entry = await hydrateOrReuseUser(
-        auth.user.uid,
-        auth.idToken,
-        auth.user.email || 'coach@local.dev',
-        true
-      );
+      const entry = await adoptAfterBulkSave(auth, existingSnap, seedTabs, persistedState, {
+        sourceSheetId: '',
+        sourceSheetTitle: '',
+      });
       return {
         initialized: true,
         tabCount: seedTabs.length,
@@ -409,7 +438,7 @@ app.post('/api/db/seed-default', async (req, res) => {
     });
     return res.json(summary);
   } catch (err) {
-    userPool.delete(auth.user.uid);
+    workspaceCache.evict(auth.user.uid);
     return sendError(res, err);
   }
 });
@@ -419,20 +448,25 @@ app.get('/api/db/export', async (req, res) => {
   const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   try {
-    const snapshot = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid);
-    if (!snapshot) {
-      return res.status(404).json({ error: 'Keine Firestore-Daten zum Exportieren gefunden.' });
-    }
+    // From the (change-checked, fresh to the second) runtime cache instead of re-reading every chunk.
+    const out = await enqueueForUser(auth.user.uid, async () => {
+      const entry = await workspaceCache.get(auth.user.uid, auth.idToken, auth.user.email || 'coach@local.dev', {
+        maxStaleMs: 0,
+      });
+      return {
+        sourceSheetTitle: entry.meta.sourceSheetTitle || '',
+        tables: entry.runtime.spreadsheet.getSheets().map((/** @type {any} */ sh) => {
+          // as stored (trailing blank rows trimmed, cells sanitized), so rowCount matches the database
+          const values = storedMatrix(sh.getName(), typeof sh._getRawMatrix === 'function' ? sh._getRawMatrix() : []);
+          return { tableName: sh.getName(), rowCount: Math.max(0, values.length - 1), values };
+        }),
+      };
+    });
     return res.json({
       exportedAt: new Date().toISOString(),
       storageMode: 'firestore',
       schemaVersion,
-      sourceSheetTitle: snapshot.meta.sourceSheetTitle || '',
-      tables: snapshot.tabs.map((t) => ({
-        tableName: t.title,
-        rowCount: Math.max(0, t.values.length - 1),
-        values: t.values,
-      })),
+      ...out,
     });
   } catch (err) {
     return sendError(res, err);
@@ -530,13 +564,10 @@ app.post('/api/db/import-sheet', async (req, res) => {
         schemaVersion,
       });
 
-      userPool.delete(auth.user.uid);
-      const entry = await hydrateOrReuseUser(
-        auth.user.uid,
-        auth.idToken,
-        auth.user.email || 'coach@local.dev',
-        true
-      );
+      const entry = await adoptAfterBulkSave(auth, existingFs, finalTabs, persistedState, {
+        sourceSheetId: sheetSnap.meta.spreadsheetId,
+        sourceSheetTitle: sheetSnap.meta.title,
+      });
       return {
         initialized: true,
         sourceId: sheetSnap.meta.spreadsheetId,
@@ -554,7 +585,7 @@ app.post('/api/db/import-sheet', async (req, res) => {
     });
     return res.json(summary);
   } catch (err) {
-    userPool.delete(auth.user.uid);
+    workspaceCache.evict(auth.user.uid);
     return sendError(res, err);
   }
 });
@@ -955,13 +986,27 @@ app.post('/api/db/catalog-sync', async (req, res) => {
   }
 });
 
-// Device-independent client state (training session snapshot, readiness gate): read fresh from Firestore on every call so a
-// second device sees the latest save; writes serialise per user and use Rev-based conflict detection (client_state.mjs).
+// Device-independent client state (training session snapshot, readiness gate): every call checks the table's meta doc in Firestore
+// (1 read) so a second device sees the latest save; the chunks are only re-read when another writer changed them. Writes serialise
+// per user and use Rev-based conflict detection (client_state.mjs).
+/** @type {Map<string, { values: any[][], persistedState: Map<string, any> }>} */
+const clientStateCache = new Map();
+
+/** @param {{ idToken: string, user: { uid: string } }} auth */
+async function loadClientState(auth) {
+  const cached = clientStateCache.get(auth.user.uid) || null;
+  const fresh = await loadSingleTableIfChanged(auth.idToken, auth.user.uid, CLIENT_STATE_TABLE, cached);
+  const entry = { values: fresh.values, persistedState: fresh.persistedState };
+  clientStateCache.set(auth.user.uid, entry);
+  return entry;
+}
+
 app.get('/api/state', async (req, res) => {
   const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   try {
-    const { values } = await loadSingleTable(auth.idToken, auth.user.uid, CLIENT_STATE_TABLE);
+    // not queued behind RPCs/job drains: a read is safe without the lock (the cache entry is validated by `updatedAt`)
+    const { values } = await loadClientState(auth);
     /** @type {Record<string, any>} */
     const items = {};
     for (const [k, e] of parseStateMatrix(values)) items[k] = publicEntry(e);
@@ -977,16 +1022,20 @@ app.put('/api/state/:key', async (req, res) => {
   const key = String(req.params.key || '');
   try {
     const out = await enqueueForUser(auth.user.uid, async () => {
-      const { values, persistedState } = await loadSingleTable(auth.idToken, auth.user.uid, CLIENT_STATE_TABLE);
+      const { values, persistedState } = await loadClientState(auth);
       const map = parseStateMatrix(values);
       const r = applyStatePut(map, key, req.body || {}, new Date().toISOString());
       if (!r.ok) return r;
-      await saveTablesToFirestore(
-        auth.idToken,
-        auth.user.uid,
-        [{ title: CLIENT_STATE_TABLE, values: stateToMatrix(map) }],
-        persistedState
-      );
+      const nextValues = stateToMatrix(map);
+      // a copy of the diff state: on a failed save the cache keeps the old one and the next call re-checks Firestore
+      const nextState = new Map(persistedState);
+      try {
+        await saveTablesToFirestore(auth.idToken, auth.user.uid, [{ title: CLIENT_STATE_TABLE, values: nextValues }], nextState);
+      } catch (err) {
+        clientStateCache.delete(auth.user.uid);
+        throw err;
+      }
+      clientStateCache.set(auth.user.uid, { values: storedMatrix(CLIENT_STATE_TABLE, nextValues), persistedState: nextState });
       return r;
     });
     if (!out.ok) return res.status(out.status).json({ error: out.error, current: out.current || null });

@@ -1,0 +1,200 @@
+// The runtime cache must not re-read the whole workspace periodically or after a write error (tens of thousands of Firestore reads,
+// 2026-12-31): a cheap change check reloads only tables another writer changed; a failed flush reloads only its tables.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  createWorkspaceCache,
+  CHECK_INTERVAL_MS,
+  CURSOR_OVERLAP_MS,
+  FULL_REFRESH_MS,
+  MAX_SAVE_RETRIES,
+  SAFETY_HYDRATE_MS,
+} from '../workspace_cache.mjs';
+
+/** @param {{ listChanged?: any, saveTables?: any }} [over] */
+function setup(over = {}) {
+  let t = 1_000_000;
+  const calls = { hydrate: 0, listChanged: 0, loadMeta: /** @type {string[]} */ ([]), saved: /** @type {string[][]} */ ([]), since: /** @type {string[]} */ ([]) };
+  /** @type {Array<[string, any[][]]>} */
+  const replaced = [];
+  const runtime = {
+    replaceSheetData: (/** @type {string} */ n, /** @type {any[][]} */ m) => replaced.push([n, m]),
+    spreadsheet: { getSheetByName: (/** @type {string} */ n) => ({ _getRawMatrix: () => [['edited', n]] }) },
+  };
+  const cache = createWorkspaceCache({
+    hydrate: async () => {
+      calls.hydrate++;
+      return {
+        meta: { tabs: [] },
+        tabs: [{ title: 'Sets', values: [['a']] }],
+        system: {},
+        persistedState: new Map([['Sets', { metaUpdatedAt: 'T1' }]]),
+        syncCursor: 'C0',
+      };
+    },
+    listChanged:
+      over.listChanged ||
+      (async (_i, _u, since) => {
+        calls.listChanged++;
+        calls.since.push(since);
+        return { docs: [], readTime: '2026-12-31T10:00:00.000Z' };
+      }),
+    loadTableFromMetaDoc: async (_i, _u, doc) => {
+      calls.loadMeta.push(doc.id);
+      return { tableId: doc.id, title: doc.data.tableName, values: [['new']], persisted: { metaUpdatedAt: doc.data.updatedAt } };
+    },
+    saveTables:
+      over.saveTables ||
+      (async (_i, _u, tables) => {
+        calls.saved.push(tables.map((/** @type {any} */ t) => t.title));
+      }),
+    createRuntime: () => runtime,
+    isSystemTable: (title) => title.startsWith('_sys_'),
+    systemPropsTable: '_sys_props',
+    notInitialized: () => new Error('not initialized'),
+    now: () => t,
+    log: { warn: () => {} },
+  });
+  return { cache, calls, replaced, advance: (/** @type {number} */ ms) => (t += ms) };
+}
+
+test('within the check interval the cache answers without any Firestore call', async () => {
+  const s = setup();
+  await s.cache.get('u', 'tok', 'e');
+  s.advance(CHECK_INTERVAL_MS - 1);
+  await s.cache.get('u', 'tok', 'e');
+  assert.equal(s.calls.hydrate, 1);
+  assert.equal(s.calls.listChanged, 0);
+});
+
+test('after the interval one change check, no reload when nothing changed, and never a periodic full hydrate', async () => {
+  const s = setup();
+  await s.cache.get('u', 'tok', 'e');
+  for (let i = 0; i < 20; i++) {
+    s.advance(CHECK_INTERVAL_MS);
+    await s.cache.get('u', 'tok', 'e');
+  }
+  assert.equal(s.calls.hydrate, 1, 'no full hydrate over 5 minutes');
+  assert.equal(s.calls.listChanged, 20);
+  assert.equal(s.cache.peek('u')?.syncCursor, '2026-12-31T10:00:00.000Z');
+  assert.equal(s.calls.since[1], new Date(Date.parse('2026-12-31T10:00:00.000Z') - CURSOR_OVERLAP_MS).toISOString(), 'query overlaps the cursor');
+});
+
+test('own writes are skipped, a foreign change reloads only that table', async () => {
+  const docs = [
+    { id: 'Sets', data: { tableName: 'Sets', updatedAt: 'T1' } }, // our own write (same updatedAt as known)
+    { id: 'Sessions', data: { tableName: 'Sessions', updatedAt: 'T5' } },
+    { id: '_sys_client_state', data: { tableName: '_sys_client_state', updatedAt: 'T6' } },
+  ];
+  const s = setup({ listChanged: async () => ({ docs, readTime: 'C2' }) });
+  await s.cache.get('u', 'tok', 'e');
+  s.advance(CHECK_INTERVAL_MS);
+  await s.cache.get('u', 'tok', 'e');
+  assert.deepEqual(s.calls.loadMeta, ['Sessions']);
+  assert.deepEqual(s.replaced, [['Sessions', [['new']]]]);
+  assert.equal(s.cache.peek('u')?.persistedState.get('Sessions').metaUpdatedAt, 'T5');
+  assert.equal(s.calls.hydrate, 1);
+});
+
+test('a changed Script Properties table forces a full hydrate', async () => {
+  const s = setup({
+    listChanged: async () => ({ docs: [{ id: '_sys_props', data: { tableName: '_sys_props', updatedAt: 'T7' } }], readTime: 'C3' }),
+  });
+  await s.cache.get('u', 'tok', 'e');
+  s.advance(CHECK_INTERVAL_MS);
+  await s.cache.get('u', 'tok', 'e');
+  assert.equal(s.calls.hydrate, 2);
+});
+
+test('without the index (400/412) the cache falls back to the old 120 s full hydrate', async () => {
+  const s = setup({
+    listChanged: async () => {
+      throw Object.assign(new Error('FAILED_PRECONDITION'), { status: 400 });
+    },
+  });
+  await s.cache.get('u', 'tok', 'e');
+  s.advance(CHECK_INTERVAL_MS);
+  await s.cache.get('u', 'tok', 'e');
+  assert.equal(s.calls.hydrate, 1);
+  s.advance(FULL_REFRESH_MS);
+  await s.cache.get('u', 'tok', 'e');
+  assert.equal(s.calls.hydrate, 2);
+});
+
+test('an expired token (401) in the check surfaces instead of serving the cache', async () => {
+  const s = setup({
+    listChanged: async () => {
+      throw Object.assign(new Error('expired'), { status: 401 });
+    },
+  });
+  await s.cache.get('u', 'tok', 'e');
+  s.advance(CHECK_INTERVAL_MS);
+  await assert.rejects(s.cache.get('u', 'tok', 'e'), /expired/);
+});
+
+test('a failed flush is saved again from memory before the next request, not reloaded', async () => {
+  const s = setup();
+  await s.cache.get('u', 'tok', 'e');
+  s.cache.markUnsaved('u', ['Sets']);
+  await s.cache.get('u', 'tok', 'e');
+  await s.cache.get('u', 'tok', 'e');
+  assert.deepEqual(s.calls.saved, [['Sets']], 'saved once, then clean');
+  assert.equal(s.calls.hydrate, 1);
+  assert.deepEqual(s.replaced, [], 'in-memory edits are not overwritten by a reload');
+});
+
+test('a save that keeps failing fails the requests, then rebuilds the cache after the retry limit', async () => {
+  const s = setup({
+    saveTables: async () => {
+      throw new Error('down');
+    },
+  });
+  await s.cache.get('u', 'tok', 'e');
+  s.cache.markUnsaved('u', ['Sets']);
+  for (let i = 1; i < MAX_SAVE_RETRIES; i++) await assert.rejects(s.cache.get('u', 'tok', 'e'), /down/);
+  await s.cache.get('u', 'tok', 'e');
+  assert.equal(s.calls.hydrate, 2);
+});
+
+test('more changed tables than one query returns -> full hydrate instead of skipping the rest', async () => {
+  const docs = Array.from({ length: 200 }, (_, i) => ({ id: `T${i}`, data: { tableName: `T${i}`, updatedAt: 'X' } }));
+  const s = setup({ listChanged: async () => ({ docs, readTime: 'C9' }) });
+  await s.cache.get('u', 'tok', 'e');
+  s.advance(CHECK_INTERVAL_MS);
+  await s.cache.get('u', 'tok', 'e');
+  assert.equal(s.calls.hydrate, 2);
+  assert.deepEqual(s.calls.loadMeta, []);
+});
+
+test('a full hydrate every 30 min catches what the change check cannot see', async () => {
+  const s = setup();
+  await s.cache.get('u', 'tok', 'e');
+  s.advance(SAFETY_HYDRATE_MS);
+  await s.cache.get('u', 'tok', 'e');
+  assert.equal(s.calls.hydrate, 2);
+});
+
+test('a failing change check is retried after the interval, not on every request', async () => {
+  let n = 0;
+  const s = setup({
+    listChanged: async () => {
+      n++;
+      throw Object.assign(new Error('unavailable'), { status: 503 });
+    },
+  });
+  await s.cache.get('u', 'tok', 'e');
+  s.advance(CHECK_INTERVAL_MS);
+  await s.cache.get('u', 'tok', 'e');
+  await s.cache.get('u', 'tok', 'e');
+  await s.cache.get('u', 'tok', 'e');
+  assert.equal(n, 1);
+});
+
+test('a forced reload saves pending unsaved tables first instead of dropping them', async () => {
+  const s = setup();
+  await s.cache.get('u', 'tok', 'e');
+  s.cache.markUnsaved('u', ['Sets']);
+  await s.cache.get('u', 'tok', 'e', { force: true });
+  assert.deepEqual(s.calls.saved, [['Sets']]);
+  assert.equal(s.calls.hydrate, 2);
+});

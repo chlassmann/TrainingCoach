@@ -1,0 +1,7 @@
+# cat-b4 — status: done, committed on claude/cool-elgamal-0994e2 (not pushed); based on wip/catalog-week-planner (main has no B4 defect, the revert removed the loaders)
+- New `webapp/server/Api_weekplan.gs`: `ApiWeekPlan_ensure_/ensureOrThrow_` (per week via ApiPlan_buildInput_, retry only on busy lock, fails on week_freeze_off/unsaved). Used by weekPlanTick_ (before enqueue), api_enqueueJob horizon_update (PLAN_FAILED, no job queued), ApiJobs_loadInput_ and ApiJobs_loadDeloadInput_. Api_plan.gs untouched.
+- Decision: `horizon_update` stays an LLM report (horizon proposals only `decline`, proposal_core ~450); the concrete weeks are persisted deterministically by ensure, independent of the LLM.
+- Client: outlook.js offerReplan checks env.err, created:false, failed status.
+- Files: Api_weekplan.gs, Api_jobs.gs, outlook.js, tests/week_ensure_test.js (new), client_outlook_test.js, api_llm_routing_test.js (loads Api_weekplan.gs, stubs ensure).
+- Tests: run_all 108/108, run_catalog_week ok, tsc + eslint clean, node --check. Tests written first (failed: ENOENT / client assertion). Fresh-context review done; fixed freeze_off, non-retry of deterministic failures, retryable envelope, failed-job message.
+- Open: deviation re-plan with busy lock reports PLAN_FAILED although an older stored week exists; weekPlanTick_ uses script TZ vs sheet TZ (pre-existing); ensure runs again in the loader (cheap when reused); not verified in real Apps Script.

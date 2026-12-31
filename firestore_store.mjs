@@ -37,9 +37,12 @@ export function isSystemTable(title) {
 export const MAX_HEADERS = 80;
 export const MAX_CHUNK_BYTES = 420_000; // Safe margin under Firestore's 1 MiB document limit after protobuf overhead
 export const MAX_COMMIT_BYTES = 2_500_000; // Safe margin under Firestore's 10 MiB documents:commit request limit
-// Firestore Security Rules allow at most 20 exists()/get() calls per batched write.
-// Each TableMeta/TableChunk rule invokes exists() + get() (2 calls), so 8 writes = at most 16 calls <= 20.
+// Old Security Rules (parentWorkspaceOwned/parentTableOwned) allow at most 20 exists()/get() calls per batched write; each
+// TableMeta/TableChunk rule invoked exists() + get() (2 calls), so 8 writes = at most 16 calls <= 20. The current rules use no
+// lookups, so batches can be large (fewer requests, same billed writes); commitWrites falls back to 8 while old rules are live.
 export const MAX_RULE_SAFE_BATCH = 8;
+export const MAX_FAST_BATCH = 200;
+export const MAX_COMMIT_WRITES = 500; // Firestore limit per commit
 
 const DOCS_ROOT = `projects/${PROJECT_ID}/databases/${DATABASE_ID}/documents`;
 const REST_BASE = `https://firestore.googleapis.com/v1/${DOCS_ROOT}`;
@@ -259,8 +262,12 @@ async function fsFetchJsonRaw(url, idToken, init = {}, contextLabel = '') {
   return json;
 }
 
-/** @param {string} idToken @param {string} parentPath @param {any} structuredQuery @param {string} [contextLabel] */
-async function runQuery(idToken, parentPath, structuredQuery, contextLabel = 'runQuery') {
+/**
+ * Run a structured query; also returns the server read time (the "as of" moment of the result, used as the next change-check cursor).
+ * @param {string} idToken @param {string} parentPath @param {any} structuredQuery @param {string} [contextLabel]
+ * @returns {Promise<{ docs: Array<{id: string, name: string, data: any}>, readTime: string }>}
+ */
+async function runQueryWithReadTime(idToken, parentPath, structuredQuery, contextLabel = 'runQuery') {
   const url = `${REST_BASE}/${parentPath}:runQuery`;
   const rows = await fsFetchJson(
     url,
@@ -271,19 +278,26 @@ async function runQuery(idToken, parentPath, structuredQuery, contextLabel = 'ru
     },
     contextLabel
   );
-  const docs = Array.isArray(rows) ? rows.filter((r) => r && r.document) : [];
+  const list = Array.isArray(rows) ? rows : [];
+  const docs = list.filter((r) => r && r.document);
   noteFsUsage(contextLabel, Math.max(1, docs.length), 0); // an empty result is billed as one read
-  return docs.map((r) => decodeDoc(r.document));
+  const readTime = String(list.find((r) => r && r.readTime)?.readTime || '');
+  return { docs: docs.map((r) => decodeDoc(r.document)), readTime };
+}
+
+/** @param {string} idToken @param {string} parentPath @param {any} structuredQuery @param {string} [contextLabel] */
+async function runQuery(idToken, parentPath, structuredQuery, contextLabel = 'runQuery') {
+  return (await runQueryWithReadTime(idToken, parentPath, structuredQuery, contextLabel)).docs;
 }
 
 /**
- * Partition writes into rule-safe & byte-safe batches (`<= MAX_RULE_SAFE_BATCH` writes and `<= MAX_COMMIT_BYTES`).
+ * Partition writes into count- and byte-bounded batches (`<= batchSize` (max 500) writes and `<= MAX_COMMIT_BYTES`).
  * @param {any[]} writes
  * @param {number} [batchSize]
  * @returns {any[][]}
  */
 export function partitionWriteBatches(writes, batchSize = MAX_RULE_SAFE_BATCH) {
-  const effectiveLimit = Math.max(1, Math.min(batchSize, MAX_RULE_SAFE_BATCH));
+  const effectiveLimit = Math.max(1, Math.min(Number(batchSize) || 1, MAX_COMMIT_WRITES));
   /** @type {any[][]} */
   const batches = [];
   /** @type {any[]} */
@@ -304,35 +318,64 @@ export function partitionWriteBatches(writes, batchSize = MAX_RULE_SAFE_BATCH) {
   return batches;
 }
 
+// Large batches need rules without per-write get()/exists() (limit: 20 lookups per batch). Until those rules are deployed a large
+// batch is refused with 403; the batch is then retried in rule-safe batches of 8 and later batches stay small for a while. A commit is
+// atomic, so the refused batch wrote nothing; a genuine permission error fails again in the small batches and surfaces as before.
+// The fallback lasts 30 min, then large batches are tried again (a single genuine 403 must not slow every write until restart).
+let ruleSafeBatchesUntil = 0;
+const RULE_SAFE_FALLBACK_MS = 30 * 60_000;
+
+/** @param {number} [batchSize] */
+function effectiveBatchSize(batchSize = MAX_FAST_BATCH) {
+  return Date.now() < ruleSafeBatchesUntil ? Math.min(batchSize, MAX_RULE_SAFE_BATCH) : batchSize;
+}
+
 /**
- * Commit Firestore writes in bounded rule-safe batches with limited concurrency.
+ * Commit Firestore writes in bounded batches with limited concurrency.
  * @param {string} idToken
  * @param {any[]} writes
  * @param {number} [batchSize]
  * @param {string} [contextLabel]
  * @param {number} [concurrency]
+ * @param {((inputIndexes: number[]) => void) | null} [onBatch] called after each committed batch with the input indexes it held
+ * @returns {Promise<any[]>} the WriteResult of each write, in input order (transformResults hold server timestamps)
  */
-async function commitWrites(
-  idToken,
-  writes,
-  batchSize = MAX_RULE_SAFE_BATCH,
-  contextLabel = 'commit',
-  concurrency = 3
-) {
-  if (!writes.length) return;
-  const batches = partitionWriteBatches(writes, batchSize);
-  await mapPool(batches, Math.max(1, concurrency), async (batch, idx) => {
-    await fsFetchJson(
+async function commitWrites(idToken, writes, batchSize = MAX_FAST_BATCH, contextLabel = 'commit', concurrency = 3, onBatch = null) {
+  /** @type {any[]} */
+  const results = new Array(writes.length).fill(null);
+  if (!writes.length) return results;
+  const indexed = writes.map((w, i) => ({ w, i }));
+  /** @param {Array<{w: any, i: number}>} batch @param {string} label */
+  const send = async (batch, label) => {
+    const res = await fsFetchJson(
       COMMIT_URL,
       idToken,
-      {
-        method: 'POST',
-        body: JSON.stringify({ writes: batch }),
-      },
-      `${contextLabel}#${idx + 1}/${batches.length}`
+      { method: 'POST', body: JSON.stringify({ writes: batch.map((x) => x.w) }) },
+      label
     );
-    noteFsUsage(`${contextLabel}#${idx + 1}/${batches.length}`, 0, batch.length);
+    noteFsUsage(label, 0, batch.length);
+    const wr = Array.isArray(res?.writeResults) ? res.writeResults : [];
+    batch.forEach((x, k) => {
+      results[x.i] = wr[k] || null;
+    });
+    if (onBatch) onBatch(batch.map((x) => x.i));
+  };
+  const batches = partitionWriteBatches(indexed, effectiveBatchSize(batchSize));
+  await mapPool(batches, Math.max(1, concurrency), async (batch, idx) => {
+    const label = `${contextLabel}#${idx + 1}/${batches.length}`;
+    try {
+      await send(batch, label);
+    } catch (err) {
+      if (!(err instanceof FirestoreApiError) || err.status !== 403 || batch.length <= MAX_RULE_SAFE_BATCH) throw err;
+      if (Date.now() >= ruleSafeBatchesUntil) {
+        console.warn('[Firestore] Großer Batch abgelehnt (alte Rules mit get()/exists()?): 30 min lang Batches zu 8.');
+      }
+      ruleSafeBatchesUntil = Date.now() + RULE_SAFE_FALLBACK_MS;
+      const small = partitionWriteBatches(batch, MAX_RULE_SAFE_BATCH);
+      for (let k = 0; k < small.length; k++) await send(small[k], `${label}.${k + 1}`);
+    }
   });
+  return results;
 }
 
 /** @param {any} cell */
@@ -349,7 +392,57 @@ function sanitizeCell(cell) {
  * @param {string} tabName
  * @param {any[][]} matrix
  */
-export function matrixToTablePayload(tabName, matrix) {
+/**
+ * Hash of a chunk's content. Only the cells count: older chunks also stored an absolute row number `r` (never read), which changed
+ * for every row when rows were deleted at the top; ignoring it keeps unchanged chunks unchanged without a one-time rewrite.
+ * @param {Array<{ c?: Record<string, any> }>} rows
+ */
+export function chunkHash(rows) {
+  return crypto
+    .createHash('sha1')
+    .update(JSON.stringify((rows || []).map((x) => (x && typeof x.c === 'object' && x.c ? x.c : {}))))
+    .digest('hex');
+}
+
+/**
+ * Chunk layout to keep from the previous save, so rows keep their chunk: `start` = index of the first chunk, `sizes` = row count of
+ * each leading chunk (all but the last old chunk; the last one and any appended rows are sliced normally after them).
+ * @typedef {{ start: number, sizes: number[] }} ChunkLayout
+ */
+
+/** Above this first index the layout is dropped and chunks are renumbered from 0 (rules allow chunkIndex <= 1000). */
+const MAX_LAYOUT_START = 500;
+const MAX_CHUNK_INDEX = 1000;
+
+/**
+ * The layout for the next save from the persisted diff state, optionally after `headDeleted` data rows were removed at the top
+ * (log retention): fully deleted leading chunks disappear, the first remaining one shrinks, every later chunk keeps its rows and
+ * index, so only the first chunk is rewritten instead of every chunk.
+ * @param {{ chunkSizes?: Map<number, number> } | undefined} prev @param {number} [headDeleted]
+ * @returns {ChunkLayout | null}
+ */
+export function layoutFromPrevious(prev, headDeleted = 0) {
+  const sizes = prev?.chunkSizes;
+  if (!sizes || !sizes.size) return null;
+  const order = [...sizes.entries()].filter((e) => e[1] > 0).sort((a, b) => a[0] - b[0]); // empty chunks carry no rows
+  let k = Math.max(0, Math.floor(Number(headDeleted) || 0));
+  while (order.length && k >= order[0][1]) {
+    k -= order[0][1];
+    order.shift();
+  }
+  if (!order.length) return null;
+  order[0] = [order[0][0], order[0][1] - k];
+  if (order[0][1] <= 0) order.shift();
+  if (!order.length) return null;
+  const start = order[0][0];
+  if (start > MAX_LAYOUT_START) return null;
+  // consecutive indices only (a gap means an unexpected state: fall back to plain slicing)
+  for (let i = 1; i < order.length; i++) if (order[i][0] !== start + i) return null;
+  return { start, sizes: order.slice(0, -1).map((e) => e[1]) };
+}
+
+/** @param {string} tabName @param {any[][]} matrix @param {ChunkLayout | null} [layout] */
+export function matrixToTablePayload(tabName, matrix, layout = null) {
   const rows = Array.isArray(matrix) ? matrix : [];
   const rawHeader = Array.isArray(rows[0]) ? rows[0] : [];
   const headers = rawHeader
@@ -370,19 +463,24 @@ export function matrixToTablePayload(tabName, matrix) {
   }
   const trimmedData = dataRows.slice(0, lastNonEmpty);
 
-  /** @type {Array<{ chunkIndex: number, rows: Array<{ r: number, c: Record<string, any> }>, hash: string }>} */
+  /** @type {Array<{ chunkIndex: number, rows: Array<{ c: Record<string, any> }>, hash: string }>} */
   const chunks = [];
-  /** @type {Array<{ r: number, c: Record<string, any> }>} */
+  /** @type {Array<{ c: Record<string, any> }>} */
   let currentRows = [];
   let currentBytes = 0;
+  // Leading chunks follow the previous layout while it fits (same rows -> same chunk -> no write); it is dropped when the table
+  // got shorter than the layout or a planned chunk would exceed the byte limit.
+  let layoutSizes = layout ? layout.sizes.slice() : [];
+  const layoutRows = layoutSizes.reduce((a, b) => a + b, 0);
+  if (layoutRows > lastNonEmpty) layoutSizes = [];
+  let nextIndex = layout ? layout.start : 0; // the start index stays even when the sizes no longer fit (no renumbering)
 
   const pushChunk = () => {
     if (!currentRows.length) return;
-    const chunkIndex = chunks.length;
-    const hash = crypto.createHash('sha1').update(JSON.stringify(currentRows)).digest('hex');
-    chunks.push({ chunkIndex, rows: currentRows, hash });
+    chunks.push({ chunkIndex: nextIndex++, rows: currentRows, hash: chunkHash(currentRows) });
     currentRows = [];
     currentBytes = 0;
+    if (layoutSizes.length) layoutSizes.shift();
   };
 
   for (let i = 0; i < trimmedData.length; i++) {
@@ -396,15 +494,22 @@ export function matrixToTablePayload(tabName, matrix) {
         if (v !== '') cells[String(ci)] = v;
       }
     }
-    const encodedRow = { r: i + 1, c: cells };
+    const encodedRow = { c: cells };
     const rowBytes = Buffer.byteLength(JSON.stringify(encodedRow), 'utf8') + 64;
-    if (currentRows.length > 0 && (currentRows.length >= CHUNK_SIZE || currentBytes + rowBytes > MAX_CHUNK_BYTES)) {
-      pushChunk();
+    if (currentRows.length > 0) {
+      const planned = layoutSizes.length ? layoutSizes[0] : 0;
+      const tooBig = currentBytes + rowBytes > MAX_CHUNK_BYTES;
+      if (planned && tooBig) layoutSizes = []; // a planned chunk outgrew the byte limit: plain slicing from here
+      if (planned && !tooBig ? currentRows.length >= planned : currentRows.length >= CHUNK_SIZE || tooBig) pushChunk();
     }
     currentRows.push(encodedRow);
     currentBytes += rowBytes;
   }
   pushChunk();
+  // The rules allow chunkIndex <= MAX_CHUNK_INDEX: a layout that started late and grew past it is renumbered from 0 (one rewrite).
+  if (layout && chunks.length && chunks[chunks.length - 1].chunkIndex > MAX_CHUNK_INDEX) {
+    return matrixToTablePayload(tabName, matrix, null);
+  }
 
   const cleanName = String(tabName || '').trim().slice(0, 128) || 'Tab';
   const metaHash = crypto
@@ -614,20 +719,25 @@ async function hydrateTableDoc(idToken, uid, tDoc) {
     parsedChunks
   );
 
-  const payload = matrixToTablePayload(String(t.tableName || tableId), matrix);
   const chunkHashes = new Map();
   const existingChunks = new Set();
+  /** @type {Map<number, number>} */
+  const chunkSizes = new Map();
   for (const c of parsedChunks) {
     existingChunks.add(c.chunkIndex);
-    const h = crypto.createHash('sha1').update(JSON.stringify(c.rows)).digest('hex');
-    chunkHashes.set(c.chunkIndex, h);
+    chunkHashes.set(c.chunkIndex, chunkHash(c.rows));
+    chunkSizes.set(c.chunkIndex, c.rows.length);
   }
+  // metaHash with the stored layout, so chunkCount matches what the next save produces (no spurious meta write)
+  const payload = matrixToTablePayload(String(t.tableName || tableId), matrix, layoutFromPrevious({ chunkSizes }));
   const persisted = {
     exists: true,
     tableName: String(t.tableName || tableId),
     metaHash: payload.metaHash,
+    metaUpdatedAt: String(t.updatedAt || ''),
     chunkHashes,
     existingChunks,
+    chunkSizes,
   };
 
   return {
@@ -665,7 +775,8 @@ async function hydrateFirestoreWorkspaceInner(idToken, uid) {
   const workspace = await getWorkspaceDoc(idToken, uid);
   if (!workspace) return null;
 
-  const tableDocs = await runQuery(
+  // readTime = change-check cursor: every later write to a table bumps its meta `updatedAt` past this moment.
+  const { docs: tableDocs, readTime: syncCursor } = await runQueryWithReadTime(
     idToken,
     `users/${encodeURIComponent(uid)}`,
     {
@@ -699,6 +810,7 @@ async function hydrateFirestoreWorkspaceInner(idToken, uid) {
       tabs: [],
       system: {},
       persistedState: new Map(),
+      syncCursor,
     };
 }
 
@@ -746,6 +858,7 @@ return {
   tabs: hydratedTabs,
   system,
   persistedState,
+  syncCursor,
 };
 }
 
@@ -775,77 +888,132 @@ export async function loadSingleTable(idToken, uid, title) {
 }
 
 /**
+ * The matrix exactly as a hydrate would read it back after saving `values` (cells sanitized, trailing empties trimmed).
+ * @param {string} title @param {any[][]} values
+ */
+export function storedMatrix(title, values) {
+  const payload = matrixToTablePayload(title, values);
+  return tableDocsToMatrix({ headers: payload.headers, rowCount: payload.rowCount }, payload.chunks);
+}
+
+/**
+ * Change check: table meta docs whose `updatedAt` is after `sinceIso` (every write to a table bumps it, see saveTablesToFirestore).
+ * Costs one read when nothing changed. Needs the composite index tables(ownerId ASC, updatedAt ASC) from firestore.indexes.json;
+ * without it Firestore answers 400 FAILED_PRECONDITION and the caller falls back to the periodic full hydrate.
+ * @param {string} idToken @param {string} uid @param {string} sinceIso
+ * @returns {Promise<{ docs: Array<{id: string, name: string, data: any}>, readTime: string }>}
+ */
+export async function listChangedTables(idToken, uid, sinceIso) {
+  return runQueryWithReadTime(
+    idToken,
+    `users/${encodeURIComponent(uid)}`,
+    {
+      from: [{ collectionId: 'tables' }],
+      where: {
+        compositeFilter: {
+          op: 'AND',
+          filters: [
+            { fieldFilter: { field: { fieldPath: 'ownerId' }, op: 'EQUAL', value: { stringValue: uid } } },
+            { fieldFilter: { field: { fieldPath: 'updatedAt' }, op: 'GREATER_THAN', value: { timestampValue: sinceIso } } },
+          ],
+        },
+      },
+      limit: 200,
+    },
+    'checkChangedTables'
+  );
+}
+
+/**
+ * Load one table from an already fetched meta doc (change check result): its chunks become a sheet matrix plus diff state.
+ * @param {string} idToken @param {string} uid @param {{id: string, data: any}} tDoc
+ */
+export async function loadTableFromMetaDoc(idToken, uid, tDoc) {
+  const tab = await hydrateTableDoc(idToken, uid, tDoc);
+  return { tableId: tab.tableId, title: tab.title, values: tab.values, persisted: tab.persisted };
+}
+
+/**
+ * Like loadSingleTable, but returns `cached` unchanged (no chunk reads) when the table's meta `updatedAt` still matches it.
+ * @param {string} idToken @param {string} uid @param {string} title
+ * @param {{ values: any[][], persistedState: Map<string, any> } | null} cached
+ * @returns {Promise<{ values: any[][], persistedState: Map<string, any>, unchanged: boolean }>}
+ */
+export async function loadSingleTableIfChanged(idToken, uid, title, cached) {
+  const tableId = toTableId(title);
+  let doc = null;
+  try {
+    doc = await fsFetchJson(
+      `${REST_BASE}/users/${encodeURIComponent(uid)}/tables/${encodeURIComponent(tableId)}`,
+      idToken,
+      { method: 'GET' },
+      `getTable:${tableId}`
+    );
+  } catch (err) {
+    if (err instanceof FirestoreApiError && err.status === 404) return { values: [], persistedState: new Map(), unchanged: false };
+    throw err;
+  }
+  const meta = decodeDoc(doc);
+  const known = cached?.persistedState.get(tableId)?.metaUpdatedAt;
+  if (cached && known && known === String(meta.data.updatedAt || '')) {
+    return { values: cached.values, persistedState: cached.persistedState, unchanged: true };
+  }
+  const tab = await hydrateTableDoc(idToken, uid, meta);
+  return { values: tab.values, persistedState: new Map([[tab.tableId, tab.persisted]]), unchanged: false };
+}
+
+/**
  * Persist one or more Trainingscoach tables into Firestore with chunk-level diffing.
  * Always commits TableMeta documents before TableChunk documents so Pillar-1 Master Gate rules pass.
  *
  * @param {string} idToken
  * @param {string} uid
- * @param {Array<{ title: string, values: any[][] }>} tables
- * @param {Map<string, { exists: boolean, tableName: string, metaHash: string, chunkHashes: Map<number, string>, existingChunks: Set<number> }>} persistedState
+ * @param {Array<{ title: string, values: any[][], headDeleted?: number }>} tables  headDeleted: data rows removed at the top since the last save
+ * @param {Map<string, { exists: boolean, tableName: string, metaHash: string, chunkHashes: Map<number, string>, existingChunks: Set<number>, chunkSizes?: Map<number, number>, metaUpdatedAt?: string }>} persistedState
  */
 export async function saveTablesToFirestore(idToken, uid, tables, persistedState) {
-  const metaWrites = [];
+  /** New TableMeta docs: committed first (old rules: parentTableOwned() needs the meta doc before its chunks). */
+  const createWrites = [];
+  /** New chunk docs: their create rule still looks up the parent (2 lookups each, max 20 per batch) -> rule-safe batches. */
+  const chunkCreateWrites = [];
+  /** @type {Array<{ tableId: string, chunkIndex: number, size: number }>} aligned with chunkCreateWrites */
+  const chunkCreateInfo = [];
+  /** @type {Array<{ tableId: string, tableName: string }>} aligned with createWrites */
+  const createInfo = [];
+  /** Chunk updates/deletes: no rule lookups -> large batches. */
   const chunkWrites = [];
+  /** Updates/touches of existing TableMeta docs: committed LAST, so a reader that sees the new `updatedAt` also sees the new chunks. */
+  const metaUpdateWrites = [];
+  /** @type {Array<{ tableId: string, next: any, writeRef: { list: any[], idx: number, tIdx: number } | null }>} */
+  const pending = [];
   const seenTableIds = new Set();
   let totalRows = 0;
 
   for (const tab of tables) {
-    const payload = matrixToTablePayload(tab.title, tab.values);
+    const prevForLayout = persistedState.get(toTableId(String(tab.title || '').trim().slice(0, 128) || 'Tab'));
+    const payload = matrixToTablePayload(tab.title, tab.values, layoutFromPrevious(prevForLayout, tab.headDeleted));
     if (seenTableIds.has(payload.tableId)) continue;
     seenTableIds.add(payload.tableId);
     totalRows += payload.rowCount;
     const prev = persistedState.get(payload.tableId);
     const metaDocName = `${DOCS_ROOT}/users/${uid}/tables/${payload.tableId}`;
-
-    if (!prev || !prev.exists) {
-      metaWrites.push({
-        update: {
-          name: metaDocName,
-          fields: encodeFields({
-            ownerId: uid,
-            tableName: payload.tableName,
-            headers: payload.headers,
-            rowCount: payload.rowCount,
-            chunkCount: payload.chunkCount,
-            chunkSize: payload.chunkSize,
-          }),
-        },
-        updateTransforms: [
-          { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
-          { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-        ],
-      });
-    } else if (prev.metaHash !== payload.metaHash) {
-      metaWrites.push({
-        update: {
-          name: metaDocName,
-          fields: encodeFields({
-            tableName: payload.tableName,
-            headers: payload.headers,
-            rowCount: payload.rowCount,
-            chunkCount: payload.chunkCount,
-            chunkSize: payload.chunkSize,
-          }),
-        },
-        updateMask: {
-          fieldPaths: ['tableName', 'headers', 'rowCount', 'chunkCount', 'chunkSize'],
-        },
-        updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
-      });
-    }
+    const chunkWritesBefore = chunkWrites.length + chunkCreateWrites.length;
 
     const prevChunks = prev?.existingChunks || new Set();
     const prevHashes = prev?.chunkHashes || new Map();
     const nextChunks = new Set();
     const nextHashes = new Map();
+    /** @type {Map<number, number>} */
+    const nextSizes = new Map();
 
     for (const chunk of payload.chunks) {
       nextChunks.add(chunk.chunkIndex);
       nextHashes.set(chunk.chunkIndex, chunk.hash);
+      nextSizes.set(chunk.chunkIndex, chunk.rows.length);
       const chunkDocName = `${DOCS_ROOT}/users/${uid}/tables/${payload.tableId}/chunks/${toChunkId(chunk.chunkIndex)}`;
 
       if (!prevChunks.has(chunk.chunkIndex)) {
-        chunkWrites.push({
+        chunkCreateWrites.push({
           update: {
             name: chunkDocName,
             fields: encodeFields({
@@ -860,6 +1028,7 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
             { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
           ],
         });
+        chunkCreateInfo.push({ tableId: payload.tableId, chunkIndex: chunk.chunkIndex, size: chunk.rows.length });
       } else if (prevHashes.get(chunk.chunkIndex) !== chunk.hash) {
         chunkWrites.push({
           update: {
@@ -882,30 +1051,152 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
         });
       }
     }
+    const chunksChanged = chunkWrites.length + chunkCreateWrites.length > chunkWritesBefore;
 
-    persistedState.set(payload.tableId, {
-      exists: true,
-      tableName: payload.tableName,
-      metaHash: payload.metaHash,
-      chunkHashes: nextHashes,
-      existingChunks: nextChunks,
-    });
+    /** @type {{ list: any[], idx: number, tIdx: number } | null} */
+    let writeRef = null;
+    if (!prev || !prev.exists) {
+      createWrites.push({
+        update: {
+          name: metaDocName,
+          fields: encodeFields({
+            ownerId: uid,
+            tableName: payload.tableName,
+            headers: payload.headers,
+            rowCount: payload.rowCount,
+            chunkCount: payload.chunkCount,
+            chunkSize: payload.chunkSize,
+          }),
+        },
+        updateTransforms: [
+          { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+          { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+        ],
+      });
+      createInfo.push({ tableId: payload.tableId, tableName: payload.tableName });
+      writeRef = { list: createWrites, idx: createWrites.length - 1, tIdx: 1 };
+      if (payload.chunks.length) {
+        // The create is committed before its chunks (old rules need the parent): touch the meta again after them, so another
+        // instance that saw the bare create reloads the table once the rows are there.
+        metaUpdateWrites.push({
+          update: { name: metaDocName, fields: encodeFields({ tableName: payload.tableName }) },
+          updateMask: { fieldPaths: ['tableName'] },
+          updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+        });
+        writeRef = { list: metaUpdateWrites, idx: metaUpdateWrites.length - 1, tIdx: 0 };
+      }
+    } else if (prev.metaHash !== payload.metaHash) {
+      metaUpdateWrites.push({
+        update: {
+          name: metaDocName,
+          fields: encodeFields({
+            tableName: payload.tableName,
+            headers: payload.headers,
+            rowCount: payload.rowCount,
+            chunkCount: payload.chunkCount,
+            chunkSize: payload.chunkSize,
+          }),
+        },
+        updateMask: {
+          fieldPaths: ['tableName', 'headers', 'rowCount', 'chunkCount', 'chunkSize'],
+        },
+        updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+      });
+      writeRef = { list: metaUpdateWrites, idx: metaUpdateWrites.length - 1, tIdx: 0 };
+    } else if (chunksChanged) {
+      // Touch: only `updatedAt` changes (tableName is rewritten with its own value), so the change check
+      // (tables with updatedAt > cursor) also sees row edits that leave rowCount/headers unchanged.
+      metaUpdateWrites.push({
+        update: { name: metaDocName, fields: encodeFields({ tableName: payload.tableName }) },
+        updateMask: { fieldPaths: ['tableName'] },
+        updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+      });
+      writeRef = { list: metaUpdateWrites, idx: metaUpdateWrites.length - 1, tIdx: 0 };
+    }
+
+    if (writeRef) {
+      pending.push({
+        tableId: payload.tableId,
+        writeRef,
+        next: {
+          exists: true,
+          tableName: payload.tableName,
+          metaHash: payload.metaHash,
+          chunkHashes: nextHashes,
+          existingChunks: nextChunks,
+          chunkSizes: nextSizes,
+          metaUpdatedAt: prev?.metaUpdatedAt || '',
+        },
+      });
+    }
   }
 
-  // Commit TableMeta docs FIRST so parentTableOwned() passes for every chunk write.
-  // Each batch is strictly bounded to <= MAX_RULE_SAFE_BATCH (8 writes = <= 16 rule lookups < 20 limit).
-  if (metaWrites.length) {
-    await commitWrites(idToken, metaWrites, MAX_RULE_SAFE_BATCH, 'writeTableMeta', 3);
-  }
-  if (chunkWrites.length) {
-    await commitWrites(idToken, chunkWrites, MAX_RULE_SAFE_BATCH, 'writeTableChunks', 3);
+  // The full diff state is only advanced after every commit succeeded: after a failure the old state makes the next save rewrite
+  // the affected chunks (idempotent) instead of trusting writes that never landed. Creates are the exception: a doc that exists
+  // must never be "created" again (the update rule refuses a new createdAt), so each committed create batch is recorded at once,
+  // with an empty hash/metaHash that forces a plain update of that doc on the retry. Create stages run one batch at a time.
+  const createResults = await commitWrites(idToken, createWrites, MAX_RULE_SAFE_BATCH, 'createTableMeta', 1, (idxs) => {
+    for (const i of idxs) {
+      const info = createInfo[i];
+      if (persistedState.get(info.tableId)?.exists) continue;
+      persistedState.set(info.tableId, {
+        exists: true,
+        tableName: info.tableName,
+        metaHash: '',
+        chunkHashes: new Map(),
+        existingChunks: new Set(),
+        chunkSizes: new Map(),
+        metaUpdatedAt: '',
+      });
+    }
+  });
+  await commitWrites(idToken, chunkCreateWrites, MAX_RULE_SAFE_BATCH, 'createTableChunks', 1, (idxs) => {
+    for (const i of idxs) {
+      const info = chunkCreateInfo[i];
+      const cur = persistedState.get(info.tableId);
+      if (!cur) continue;
+      persistedState.set(info.tableId, {
+        ...cur,
+        chunkHashes: new Map(cur.chunkHashes).set(info.chunkIndex, ''),
+        existingChunks: new Set(cur.existingChunks).add(info.chunkIndex),
+        chunkSizes: new Map(cur.chunkSizes || []).set(info.chunkIndex, info.size),
+      });
+    }
+  });
+  await commitWrites(idToken, chunkWrites, MAX_FAST_BATCH, 'writeTableChunks', 3);
+  const updateResults = await commitWrites(idToken, metaUpdateWrites, MAX_FAST_BATCH, 'writeTableMeta', 3);
+
+  for (const p of pending) {
+    const results = p.writeRef.list === createWrites ? createResults : updateResults;
+    const tr = results[p.writeRef.idx]?.transformResults?.[p.writeRef.tIdx];
+    p.next.metaUpdatedAt = String(tr?.timestampValue || results[p.writeRef.idx]?.updateTime || p.next.metaUpdatedAt || '');
+    persistedState.set(p.tableId, p.next);
   }
 
   return {
-    metaWriteCount: metaWrites.length,
-    chunkWriteCount: chunkWrites.length,
+    metaWriteCount: createWrites.length + metaUpdateWrites.length,
+    chunkWriteCount: chunkWrites.length + chunkCreateWrites.length,
     totalRows,
   };
+}
+
+/**
+ * Data rows removed at the top of a table in this flush (log retention deletes the oldest rows from row 2 on), or 0 when the
+ * table had any other structural change (delete elsewhere, clear): then the previous layout is kept without a shift.
+ * @param {any[]} mutations @param {string} tabName
+ */
+export function headDeletedRows(mutations, tabName) {
+  let k = 0;
+  for (const m of mutations) {
+    if (!m || m.tab !== tabName) continue;
+    if (m.op === 'deleteRows') {
+      if (Number(m.startRow) !== 2) return 0;
+      k += Math.max(0, Number(m.howMany) || 0);
+    } else if (m.op === 'clearSheet') {
+      return 0;
+    }
+  }
+  return k;
 }
 
 /**
@@ -929,7 +1220,7 @@ export async function flushRuntimeMutationsToFirestore(idToken, uid, runtime, mu
     const sh = runtime.spreadsheet.getSheetByName(tabName);
     if (!sh) continue;
     const matrix = typeof sh._getRawMatrix === 'function' ? sh._getRawMatrix() : [];
-    tablesToSave.push({ title: tabName, values: matrix });
+    tablesToSave.push({ title: tabName, values: matrix, headDeleted: headDeletedRows(mutations, tabName) });
   }
   return saveTablesToFirestore(idToken, uid, tablesToSave, persistedState);
 }

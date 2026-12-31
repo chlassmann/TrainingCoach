@@ -57,6 +57,14 @@ function createTrackedSheet(name, sheetId, initialMatrix, rowCount, colCount, re
 
   const sheet = {
     _getRawMatrix: () => data.map((r) => (Array.isArray(r) ? r.slice() : [])),
+    /** Replace the content in place (another writer changed the table): the sheet object stays the same, no mutation is recorded. */
+    _replaceData: (matrix) => {
+      data.length = 0;
+      for (const r of matrix || []) data.push(Array.isArray(r) ? r.slice() : []);
+      while (data.length > 0 && data[data.length - 1].every((c) => c === '' || c === null || c === undefined)) data.pop();
+      maxRows = Math.max(maxRows, data.length + 50);
+      maxCols = Math.max(maxCols, (data[0] ? data[0].length : 0) + 5);
+    },
     getName: () => name,
     getSheetId: () => sheetId,
     getLastRow: () => data.length,
@@ -103,12 +111,12 @@ function createTrackedSheet(name, sheetId, initialMatrix, rowCount, colCount, re
     deleteRows(rowPosition, howMany) {
       const count = Math.max(0, Number(howMany) || 0);
       if (!count || rowPosition < 1 || rowPosition > data.length) return;
-      data.splice(rowPosition - 1, count);
+      const removed = data.splice(rowPosition - 1, count).length;
       recordMutation({
         op: 'deleteRows',
         tab: name,
         startRow: rowPosition,
-        howMany: count,
+        howMany: removed, // rows actually removed (the storage layer shifts its chunk layout by this many)
       });
     },
     clearContent() {
@@ -681,6 +689,22 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
     clearCache() {
       cacheMap.clear();
     },
+    /**
+     * Load a table that changed in Firestore into the running runtime (change check, write-error recovery). Existing sheet objects
+     * keep their identity (GAS code may hold them); a new table becomes a new sheet. Clears CacheService: derived data is stale.
+     * @param {string} name @param {any[][]} matrix
+     */
+    replaceSheetData(name, matrix) {
+      const existing = sheetsByName.get(name);
+      if (existing) {
+        existing._replaceData(matrix);
+      } else {
+        const id = tempSheetId++;
+        // creating the sheet records nothing; later writes to it are recorded like on any other sheet
+        sheetsByName.set(name, createTrackedSheet(name, id, matrix, 1000, 26, recordMutation));
+      }
+      cacheMap.clear();
+    },
     mountDriveTree,
     resetDriveMount,
     getTrashedDriveIds() {
@@ -704,6 +728,10 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
     },
     deleteScriptProperty(key) {
       deleteProp(key);
+    },
+    /** A drained props change could not be saved: hand it out again with the next drainScriptPropsChange(). */
+    markScriptPropsDirty() {
+      propsDirty = true;
     },
     /** Persistable Script Properties as a Key/Value matrix when they changed since the last call, else null. */
     drainScriptPropsChange() {

@@ -234,7 +234,9 @@ function mk(flags = [flag]) {
     assert.strictEqual(TcHealthSync.shouldRefresh({ flags: [], trackedCount: 0, sync: { status: 'queued' } }, 1), true);
     assert.strictEqual(TcHealthSync.shouldRefresh({ flags: [], trackedCount: 0, sync: { status: 'running' } }, 1), true);
     assert.strictEqual(TcHealthSync.shouldRefresh({ flags: [], trackedCount: 1, sync: null }, 1), true);
-    assert.strictEqual(TcHealthSync.shouldRefresh({ flags: [], trackedCount: 0, sync: { status: 'done', result: null } }, 1), true);
+    // a finished sync without result: every 15 s, not every 5 s tick forever (each call keeps the server's Firestore cache busy)
+    assert.strictEqual(TcHealthSync.shouldRefresh({ flags: [], trackedCount: 0, sync: { status: 'done', result: null } }, 1), false);
+    assert.strictEqual(TcHealthSync.shouldRefresh({ flags: [], trackedCount: 0, sync: { status: 'done', result: null } }, 3), true);
     assert.strictEqual(TcHealthSync.shouldRefresh({ flags: [], trackedCount: 0, sync: { status: 'done', result: { days: 3 } } }, 7), false);
     assert.strictEqual(TcHealthSync.shouldRefresh({ flags: [], trackedCount: 0, sync: { status: 'failed' } }, 7), false);
   });

@@ -33,7 +33,9 @@ const read = (file) => fs.readFileSync(path.join(CLIENT, file), 'utf8');
 
 {
   const debug = read('debug.js');
-  assert.ok(/if \(enabled\) poll\(false\); else/.test(debug) || /if \(enabled\) poll\(false\)/.test(debug), 'the debug poll only fires while enabled');
+  assert.ok(/if \(enabled\) \{ poll\(false\); return; \}/.test(debug), 'the debug poll only fires while enabled');
+  assert.ok(/doc && doc\.hidden\) return/.test(debug), 'the debug timer makes no server calls while the tab is hidden');
+  assert.ok(/retryStep = Math\.min\(retryStep \* 2, 12\)/.test(debug), 'a failed settings read is retried with backoff (max every 60 s)');
 }
 
 {

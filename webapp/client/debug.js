@@ -150,7 +150,18 @@ var TcDebug = (function () {
     /** @type {any} */
     var timer = null;
     if (typeof setInterval === 'function') {
-      timer = setInterval(function () { if (enabled) poll(false); else if (!settingsLoaded) refresh(); }, 5000);
+      // No server calls while the page is hidden (each call keeps the server's Firestore cache busy); a failed settings read is
+      // retried with backoff (ticks 1, 2, 4, 8, then every 12 = 60 s) instead of every 5 s forever.
+      var tick = 0, retryAt = 1, retryStep = 1;
+      timer = setInterval(function () {
+        if (doc && doc.hidden) return;
+        tick++;
+        if (enabled) { poll(false); return; }
+        if (settingsLoaded || tick < retryAt) return;
+        retryStep = Math.min(retryStep * 2, 12);
+        retryAt = tick + retryStep;
+        refresh();
+      }, 5000);
       if (timer && typeof /** @type {any} */ (timer).unref === 'function') /** @type {any} */ (timer).unref();
     }
 

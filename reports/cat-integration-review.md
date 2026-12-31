@@ -1,0 +1,17 @@
+# Review: wip/catalog-week-planner..integration/catalog-week-planner (0f32daf..1b3daf1)
+Method: /code-review high (fresh context, git only, tests not run) + own grep for TZ. Not verified: running app.
+
+## Ranked findings
+1. IMPORTANT, confirmed (read) - plan_core.js:336: `fixed_day_conflict` warning text contains raw Latin-1 bytes (0xDC/0xE4/0xFC) in a UTF-8 file. Apps Script shows U+FFFD, editors refuse the file. Re-save as UTF-8 and check `iconv -f UTF-8 -t UTF-8` on all changed files.
+2. IMPORTANT, confirmed - Api_plan.gs:418 (`freezeApply`: `if (fz.historical) return;`): historical week with no stored WeekPlan row leaves `input.frozenWeek` unset, so `ApiWeekPlan_ensure_` returns `no_plan` and `ApiJobs_loadInput_` throws PLAN_FAILED. Scenario: daily_plan/horizon_update job for a past, never-frozen week (replay, manual enqueue) fails on every retry. Fix: ensure treats historical+no row as skipped.
+3. IMPORTANT, confirmed - Api_plan.gs:482 (`persistRevision_`): `weekExerciseDates: {}` disables the "already performed this week" check, and revision exercises are written `kind:'iso'`, `supersetGroup:''`. Result: a binding fixed day can break the once-per-week rule and loses supersets. Pass real performed dates; keep kind/superset from `res.plan.exercises`.
+4. MEDIUM, plausible - TZ mismatch: Api_plan.gs:688/717 use `Session.getScriptTimeZone()` for "today"/date, Api_jobs.gs:454 (`todayIso_`), 239, 298 use the sheet TZ (Api_jobs.gs:717/756 use script TZ again). If script and sheet TZ differ, B2 start = max(today, weekStart) and the "historical" test can disagree between job and request around midnight. Unify on one helper (sheet TZ). Api_proposals.gs:42 WeekPlan Week_Start also uses script TZ.
+5. MEDIUM, confirmed (already reported) - no Rev check in `ApiPlan_freezeSave_`: accept vs re-plan race; busy lock gives PLAN_FAILED although week stored; logged day with unresolved ids marked missed; fixed ids not checked against performed exercises.
+6. NIT, confirmed - plan_core.js:271: row from accepted day/revision has empty `Outlook_Hash`, so the first `freezeDecision` is 'unhashed' and the re-save overwrites Reason 'accepted_day' with 'unhashed'. Keep stored Reason.
+7. NIT, confirmed - Api_plan.gs:423: fixed days carried from the stored row are added to a local copy of `weekPlan`, caller's `weekDay`/`b.weekPlan` stays without them on the recompute request only. Return merged array.
+8. NIT, confirmed - client/runner.js:1098/1187: `ex.weekRepeat` set (add + swapExercise) but no renderer reads it. B7 swap warning is invisible client-side (server `week_repeat` warning exists). Render or drop; add test.
+9. NIT, confirmed - client/outlook.js:445: `offerReplan` after a failed job keeps the offer but re-enqueues same `replanOpId`; server returns the same failed job (no retryFailed), so retry never succeeds. New opId or clear offer.
+10. NIT/contract check - learning_eval_core.js:264 `planRevisionMatches` accepts any bare hex legacy revision forever (also Api_learning.gs:277, proposal_core.js:128/161): legacy experiments never go stale on stable-input changes until Evaluate_Until. Intended? Consider re-baseline to `pr2:` on first sight.
+
+## Write-path registry
+Only checked by grep: no registry entry for WeekPlan writes by `freezeSave_`/`persistRevision_`/`weekWrite` was found by name; confirm manually that the new write paths (accept -> weekWrite, persistRevision, ensure) are listed in the registry/test that guards WeekPlan writers. UNVERIFIED.
