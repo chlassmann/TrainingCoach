@@ -1,0 +1,120 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createGasRuntimeFromSnapshot } from '../gas_runtime.mjs';
+import { createWorkspaceCache } from '../workspace_cache.mjs';
+
+function lazySnapshot() {
+  return {
+    meta: { spreadsheetId: 'firestore:u1', title: 'Test', timeZone: 'Europe/Berlin', tabs: [] },
+    tabs: [
+      {
+        sheetId: 1,
+        title: 'AppLog',
+        tableId: 'AppLog',
+        values: [['Id', 'Value']],
+        storedRowCount: 3,
+        rowCount: 1000,
+        colCount: 26,
+        lazy: true,
+        metaDoc: { id: 'AppLog', data: { tableName: 'AppLog', headers: ['Id', 'Value'], updatedAt: 'T1' } },
+      },
+    ],
+    system: {},
+    persistedState: new Map(),
+    syncCursor: 'C1',
+  };
+}
+
+function lazyRuntime() {
+  return createGasRuntimeFromSnapshot([], lazySnapshot(), 'owner@example.com');
+}
+
+test('a lazy sheet reads its header but never presents missing rows as empty data', () => {
+  const runtime = lazyRuntime();
+  const sh = runtime.spreadsheet.getSheetByName('AppLog');
+  assert.equal(sh.getLastRow(), 3);
+  assert.deepEqual(sh.getRange(1, 1, 1, 2).getValues(), [['Id', 'Value']]);
+  assert.throws(() => sh.getRange(2, 1, 1, 2).getValues(), /not loaded/);
+  assert.throws(() => sh.getRange(2, 1).getValue(), /not loaded/);
+  assert.throws(() => sh._getRawMatrix(), /not loaded/);
+});
+
+test('lazy appends are queued with their original positions and do not become partial mutations', () => {
+  const runtime = lazyRuntime();
+  const sh = runtime.spreadsheet.getSheetByName('AppLog');
+  sh.getRange(4, 1, 1, 2).setValues([['c', '3']]);
+  sh.appendRow(['d', '4']);
+  assert.equal(sh.getLastRow(), 5);
+  assert.deepEqual(runtime.drainMutations(), []);
+  const appends = runtime.getLazyAppends();
+  assert.deepEqual(appends.map((append) => append.row), [4, 5]);
+  assert.deepEqual(appends.map((append) => append.baseRowCount), [3, 3]);
+  assert.deepEqual(appends.map((append) => append.values), [[['c', '3']], [['d', '4']]]);
+  assert.throws(() => sh.getRange(2, 1, 1, 2).setValues([['x', 'y']]), /must be loaded/);
+  assert.throws(() => sh.deleteRows(2, 1), /must be loaded/);
+  assert.throws(() => sh.clearContent(), /must be loaded/);
+  assert.equal(runtime.getLazyAppends().length, 2);
+});
+
+test('loading a lazy sheet preserves queued appends and enables full reads', () => {
+  const runtime = lazyRuntime();
+  const sh = runtime.spreadsheet.getSheetByName('AppLog');
+  sh.getRange(4, 1, 1, 2).setValues([['c', '3']]);
+  runtime.replaceSheetData('AppLog', [['Id', 'Value'], ['a', '1'], ['b', '2'], ['x', 'latest']]);
+  assert.equal(sh.getLastRow(), 4);
+  assert.deepEqual(sh.getRange(4, 1, 1, 2).getValues(), [['x', 'latest']]);
+  assert.equal(sh._getRawMatrix().length, 4);
+  assert.equal(runtime.getLazyAppends().length, 1);
+  assert.equal(runtime.drainLazyAppends().length, 1);
+  assert.deepEqual(runtime.getLazyAppends(), []);
+});
+
+test('cache replay appends queued rows after the latest full table instead of overwriting old rows', async () => {
+  const loads = [];
+  const cache = createWorkspaceCache({
+    hydrate: async () => lazySnapshot(),
+    listChanged: async () => ({ docs: [], readTime: 'C2' }),
+    loadTableFromMetaDoc: async (_token, _uid, doc) => {
+      loads.push(doc);
+      return {
+        tableId: 'AppLog',
+        title: 'AppLog',
+        values: [['Id', 'Value'], ['a', '1'], ['b', '2'], ['x', 'latest']],
+        persisted: { metaUpdatedAt: 'T2' },
+      };
+    },
+    saveTables: async () => {},
+    createRuntime: (snapshot, ownerEmail) => createGasRuntimeFromSnapshot([], snapshot, ownerEmail),
+    isSystemTable: (title) => title.startsWith('_sys_'),
+    systemPropsTable: '_sys_props',
+    notInitialized: () => new Error('not initialized'),
+    log: { warn: () => {} },
+  });
+  const entry = cache.adopt('u1', lazySnapshot(), 'owner@example.com');
+  const sh = entry.runtime.spreadsheet.getSheetByName('AppLog');
+  sh.getRange(4, 1, 1, 2).setValues([['c', '3']]);
+  const mutations = await cache.applyLazyAppends('u1', 'tok');
+  assert.equal(loads.length, 1);
+  assert.deepEqual(sh._getRawMatrix(), [
+    ['Id', 'Value'],
+    ['a', '1'],
+    ['b', '2'],
+    ['x', 'latest'],
+    ['c', '3'],
+  ]);
+  assert.equal(mutations.length, 1);
+  assert.equal(mutations[0].row, 5);
+  assert.deepEqual(entry.runtime.getLazyAppends(), []);
+  assert.equal(entry.persistedState.get('AppLog').metaUpdatedAt, 'T2');
+});
+
+test('lazy meta updates keep the sheet lazy and advance its virtual row count', () => {
+  const runtime = lazyRuntime();
+  const sh = runtime.spreadsheet.getSheetByName('AppLog');
+  runtime.updateLazySheetMeta('AppLog', [['Id', 'Value', 'Extra']], 8, 28);
+  assert.equal(sh.getLastRow(), 8);
+  assert.deepEqual(sh.getRange(1, 1, 1, 3).getValues(), [['Id', 'Value', 'Extra']]);
+  assert.throws(() => sh.getRange(2, 1, 1, 3).getValues(), /not loaded/);
+  sh.getRange(9, 1, 1, 3).setValues([['n', '8', 'x']]);
+  assert.equal(runtime.getLazyAppends()[0].baseRowCount, 8);
+});

@@ -36,6 +36,7 @@ import {
 import { prefetchCatalogResponses } from './catalog_http.mjs';
 import { verifyFirebaseIdToken } from './firebase_auth.mjs';
 import { createWorkspaceCache } from './workspace_cache.mjs';
+import { lazyTablesForRpc } from './rpc_lazy_tables.mjs';
 import { CLIENT_STATE_TABLE, applyStatePut, parseStateMatrix, publicEntry, stateToMatrix } from './client_state.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -117,9 +118,10 @@ function countTotalRows(tabs) {
   return (tabs || []).reduce((sum, t) => sum + Math.max(0, (t.values?.length || 0) - 1), 0);
 }
 
-/** @param {string} uid @param {string} idToken @param {string} ownerEmail @param {boolean} [forceRefresh] */
-async function hydrateOrReuseUser(uid, idToken, ownerEmail, forceRefresh = false) {
-  return workspaceCache.get(uid, idToken, ownerEmail, { force: forceRefresh });
+/** @param {string} uid @param {string} idToken @param {string} ownerEmail @param {boolean} [forceRefresh] @param {string[] | null} [requiredTables] */
+async function hydrateOrReuseUser(uid, idToken, ownerEmail, forceRefresh = false, requiredTables = null) {
+  await workspaceCache.get(uid, idToken, ownerEmail, { force: forceRefresh });
+  return workspaceCache.ensureTables(uid, idToken, requiredTables);
 }
 
 /**
@@ -424,13 +426,16 @@ app.get('/api/db/status', async (req, res) => {
   try {
     const cached = workspaceCache.peek(auth.user.uid);
     if (cached) {
-      const sheets = cached.runtime.spreadsheet.getSheets().map((/** @type {any} */ sh) => ({
-        values: typeof sh._getRawMatrix === 'function' ? sh._getRawMatrix() : [],
-      }));
+      const sheets = cached.runtime.spreadsheet.getSheets().map((/** @type {any} */ sh) => {
+        const lazy = cached.lazyTables?.get(sh.getName());
+        if (lazy && !lazy.loaded) return { rowCount: Math.max(0, lazy.storedRowCount - 1) };
+        const values = typeof sh._getRawMatrix === 'function' ? sh._getRawMatrix() : [];
+        return { rowCount: Math.max(0, values.length - 1) };
+      });
       return res.json({
         initialized: true,
         tabCount: sheets.length,
-        totalRows: countTotalRows(sheets),
+        totalRows: sheets.reduce((sum, sheet) => sum + sheet.rowCount, 0),
         syncedAt: cached.syncedAt,
         fromCache: true,
       });
@@ -496,7 +501,7 @@ app.post('/api/db/seed-default', async (req, res) => {
         tabCount: seedTabs.length,
         schemaVersion,
       });
-      const existingSnap = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid);
+      const existingSnap = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid, { lazyTables: [] });
       const persistedState = existingSnap?.persistedState || new Map();
       const writeRes = await saveTablesToFirestore(auth.idToken, auth.user.uid, seedTabs, persistedState);
       const entry = await adoptAfterBulkSave(auth, existingSnap, seedTabs, persistedState, {
@@ -528,6 +533,7 @@ app.get('/api/db/export', async (req, res) => {
       const entry = await workspaceCache.get(auth.user.uid, auth.idToken, auth.user.email || 'coach@local.dev', {
         maxStaleMs: 0,
       });
+      await workspaceCache.ensureTables(auth.user.uid, auth.idToken, null);
       return {
         sourceSheetTitle: entry.meta.sourceSheetTitle || '',
         tables: entry.runtime.spreadsheet.getSheets().map((/** @type {any} */ sh) => {
@@ -627,7 +633,7 @@ app.post('/api/db/import-sheet', async (req, res) => {
         });
       }
 
-      const existingFs = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid);
+      const existingFs = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid, { lazyTables: [] });
       const persistedState = existingFs?.persistedState || new Map();
       const writeRes = await saveTablesToFirestore(auth.idToken, auth.user.uid, finalTabs, persistedState);
 
@@ -1148,7 +1154,8 @@ app.post('/api/rpc/:fn', async (req, res) => {
           auth.user.uid,
           auth.idToken,
           auth.user.email || 'coach@local.dev',
-          false
+          false,
+          lazyTablesForRpc(fnName)
         ));
       const gas = entry.runtime.context;
       const ss = entry.runtime.spreadsheet;
@@ -1199,6 +1206,8 @@ app.post('/api/rpc/:fn', async (req, res) => {
       }
       const mutations = entry.runtime.drainMutations();
       await flushEntryMutations(auth, entry, mutations);
+      const lazyMutations = await workspaceCache.applyLazyAppends(auth.user.uid, auth.idToken);
+      await flushEntryMutations(auth, entry, lazyMutations);
 
       if (
         (fnName === 'api_enqueueJob' || fnName === 'api_uploadScreenshot') &&

@@ -30,6 +30,7 @@ export const DATABASE_ID = String(firebaseConfig.firestoreDatabaseId);
 export const CHUNK_SIZE = 150;
 /** Prefix of server-only tables (never exposed as a workbook tab). */
 export const SYSTEM_TABLE_PREFIX = '_sys_';
+export const LAZY_HYDRATE_TABLES = new Set(['AppLog', 'OpsDedup', 'LlmUsage', 'ChangeLog']);
 /** @param {string} title */
 export function isSystemTable(title) {
   return String(title || '').startsWith(SYSTEM_TABLE_PREFIX);
@@ -733,9 +734,15 @@ async function hydrateTableDoc(idToken, uid, tDoc, previous = null) {
     previous.metaUpdatedAt &&
     Number.isFinite(Date.parse(previous.metaUpdatedAt))
   ) {
-    const changedDocs = declaredChunkIndexes.length
-      ? await readChunks(String(previous.metaUpdatedAt), 'listChangedChunks')
-      : [];
+    let changedDocs = [];
+    if (declaredChunkIndexes.length) {
+      try {
+        changedDocs = await readChunks(String(previous.metaUpdatedAt), 'listChangedChunks');
+      } catch (err) {
+        if (![400, 412].includes(err?.status)) throw err;
+        changedDocs = await readChunks();
+      }
+    }
     if (changedDocs.length < 1000) {
       const merged = new Map(previous.chunks);
       const declared = new Set(declaredChunkIndexes);
@@ -805,11 +812,11 @@ async function hydrateTableDoc(idToken, uid, tDoc, previous = null) {
  * @param {string} idToken
  * @param {string} uid
  */
-export async function hydrateFirestoreWorkspace(idToken, uid) {
+export async function hydrateFirestoreWorkspace(idToken, uid, options = {}) {
   const readsBefore = fsUsage.reads;
   const startedMs = Date.now();
   try {
-    return await hydrateFirestoreWorkspaceInner(idToken, uid);
+    return await hydrateFirestoreWorkspaceInner(idToken, uid, options);
   } finally {
     noteFsUsage('fullHydrate', 0, 0); // calls of this kind = number of full hydrates
     if (FS_USAGE_LOG) {
@@ -819,8 +826,9 @@ export async function hydrateFirestoreWorkspace(idToken, uid) {
 }
 
 /** @param {string} idToken @param {string} uid */
-async function hydrateFirestoreWorkspaceInner(idToken, uid) {
+async function hydrateFirestoreWorkspaceInner(idToken, uid, options) {
   const workspace = await getWorkspaceDoc(idToken, uid);
+  const lazyTables = options.lazyTables === undefined ? LAZY_HYDRATE_TABLES : new Set(options.lazyTables);
   if (!workspace) return null;
 
   // readTime = change-check cursor: every later write to a table bumps its meta `updatedAt` past this moment.
@@ -866,6 +874,21 @@ async function hydrateFirestoreWorkspaceInner(idToken, uid) {
 const persistedState = new Map();
 
 const hydratedTabs = await mapPool(tableDocs, 8, async (tDoc) => {
+  const title = String(tDoc.data?.tableName || tDoc.id);
+  if (!isSystemTable(title) && lazyTables.has(title)) {
+    const headers = Array.isArray(tDoc.data.headers) ? tDoc.data.headers.map((h) => String(h ?? '')) : [];
+    return {
+      sheetId: 0,
+      tableId: tDoc.id,
+      title,
+      values: headers.length ? [headers] : [],
+      rowCount: Math.max(1000, Number(tDoc.data.rowCount || 0) + 51),
+      colCount: Math.max(26, headers.length + 5),
+      storedRowCount: Number(tDoc.data.rowCount || 0) + (headers.length ? 1 : 0),
+      lazy: true,
+      metaDoc: tDoc,
+    };
+  }
   const tab = await hydrateTableDoc(idToken, uid, tDoc);
   persistedState.set(tab.tableId, tab.persisted);
   return tab;

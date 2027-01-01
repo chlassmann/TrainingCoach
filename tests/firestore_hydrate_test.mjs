@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadTableFromMetaDoc } from '../firestore_store.mjs';
+import { hydrateFirestoreWorkspace, loadTableFromMetaDoc } from '../firestore_store.mjs';
 
 function fsValue(value) {
   if (Array.isArray(value)) return { arrayValue: { values: value.map(fsValue) } };
@@ -32,6 +32,15 @@ function meta(updatedAt, chunkIndexes, rowCount = 4) {
   };
 }
 
+function tableDoc(title, chunkIndexes) {
+  const data = meta('2026-01-01T00:00:00.000Z', chunkIndexes).data;
+  data.tableName = title;
+  return {
+    name: `projects/p/databases/d/documents/users/u1/tables/${title}`,
+    fields: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, fsValue(v)])),
+  };
+}
+
 function chunk(chunkIndex, rows) {
   return doc(`c_${String(chunkIndex).padStart(4, '0')}`, {
     chunkIndex,
@@ -51,9 +60,62 @@ function mockQueries(handler) {
   return { queries, restore: () => (globalThis.fetch = real) };
 }
 
+function mockWorkspace() {
+  const real = globalThis.fetch;
+  const chunkParents = [];
+  const reply = (payload) => ({ ok: true, status: 200, text: async () => JSON.stringify(payload) });
+  globalThis.fetch = async (url, init) => {
+    if (String(init.method || 'GET').toUpperCase() === 'GET') return reply(doc('workspace', { ownerId: 'u1' }));
+    const query = JSON.parse(init.body).structuredQuery;
+    const collection = query.from[0].collectionId;
+    if (collection === 'tables') {
+      return reply([
+        { document: tableDoc('AppLog', [0]), readTime: '2026-01-01T00:00:00.000Z' },
+        { document: tableDoc('Sets', [0]), readTime: '2026-01-01T00:00:00.000Z' },
+      ]);
+    }
+    chunkParents.push(url);
+    return reply([{ document: chunk(0, [['a', 'stored']]) }]);
+  };
+  return { chunkParents, restore: () => (globalThis.fetch = real) };
+}
+
 function updatedAtFilter(query) {
   return query.where.compositeFilter.filters.find((f) => f.fieldFilter.field.fieldPath === 'updatedAt');
 }
+
+test('workspace hydrate reads lazy table meta without reading its chunks', async () => {
+  const m = mockWorkspace();
+  try {
+    const snapshot = await hydrateFirestoreWorkspace('tok', 'u1');
+    assert.equal(m.chunkParents.length, 1);
+    assert.match(m.chunkParents[0], /tables\/Sets:runQuery$/);
+    const appLog = snapshot.tabs.find((tab) => tab.title === 'AppLog');
+    const sets = snapshot.tabs.find((tab) => tab.title === 'Sets');
+    assert.equal(appLog.lazy, true);
+    assert.deepEqual(appLog.values, [['Id', 'Value']]);
+    assert.equal(appLog.storedRowCount, 5);
+    assert.equal(snapshot.persistedState.has('AppLog'), false);
+    assert.equal(sets.lazy, undefined);
+    assert.deepEqual(sets.values, [['Id', 'Value'], ['a', 'stored']]);
+    assert.equal(snapshot.persistedState.has('Sets'), true);
+  } finally {
+    m.restore();
+  }
+});
+
+test('workspace hydrate can disable lazy tables for bulk operations', async () => {
+  const m = mockWorkspace();
+  try {
+    const snapshot = await hydrateFirestoreWorkspace('tok', 'u1', { lazyTables: [] });
+    assert.equal(m.chunkParents.length, 2);
+    assert.equal(snapshot.tabs.every((tab) => !tab.lazy), true);
+    assert.equal(snapshot.persistedState.has('AppLog'), true);
+    assert.equal(snapshot.persistedState.has('Sets'), true);
+  } finally {
+    m.restore();
+  }
+});
 
 async function initialState() {
   const m = mockQueries(() => [chunk(0, [['a', 'old-a'], ['b', 'old-b']]), chunk(1, [['c', 'old-c'], ['d', 'old-d']])]);
@@ -120,6 +182,30 @@ test('a missing declared chunk falls back to a full chunk query', async () => {
     assert.deepEqual(second.values.slice(1).map((r) => r[0]), ['a', 'b', 'e', 'f']);
   } finally {
     m.restore();
+  }
+});
+
+test('a missing changed-chunk index falls back to a full read for that table only', async () => {
+  const first = await initialState();
+  const real = globalThis.fetch;
+  const queries = [];
+  globalThis.fetch = async (_url, init) => {
+    const query = JSON.parse(init.body).structuredQuery;
+    queries.push(query);
+    if (queries.length === 1) {
+      return { ok: false, status: 400, text: async () => JSON.stringify({ error: { message: 'index missing' } }) };
+    }
+    const docs = [chunk(0, [['a', 'old-a'], ['b', 'old-b']]), chunk(1, [['c', 'new-c'], ['d', 'new-d']])];
+    return { ok: true, status: 200, text: async () => JSON.stringify(docs.map((document) => ({ document }))) };
+  };
+  try {
+    const second = await loadTableFromMetaDoc('tok', 'u1', meta('2026-01-02T00:00:00.000Z', [0, 1]), first.persisted);
+    assert.equal(queries.length, 2);
+    assert.equal(updatedAtFilter(queries[0]).fieldFilter.op, 'GREATER_THAN');
+    assert.equal(updatedAtFilter(queries[1]), undefined);
+    assert.deepEqual(second.values.slice(1).map((r) => r[1]), ['old-a', 'old-b', 'new-c', 'new-d']);
+  } finally {
+    globalThis.fetch = real;
   }
 });
 

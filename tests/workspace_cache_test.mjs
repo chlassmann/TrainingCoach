@@ -11,19 +11,22 @@ import {
   SAFETY_HYDRATE_MS,
 } from '../workspace_cache.mjs';
 
-/** @param {{ listChanged?: any, saveTables?: any }} [over] */
+/** @param {{ listChanged?: any, saveTables?: any, hydrate?: any }} [over] */
 function setup(over = {}) {
   let t = 1_000_000;
   const calls = { hydrate: 0, listChanged: 0, loadMeta: /** @type {string[]} */ ([]), previous: /** @type {any[]} */ ([]), saved: /** @type {string[][]} */ ([]), since: /** @type {string[]} */ ([]) };
   /** @type {Array<[string, any[][]]>} */
   const replaced = [];
+  const metaUpdates = [];
   const runtime = {
     replaceSheetData: (/** @type {string} */ n, /** @type {any[][]} */ m) => replaced.push([n, m]),
+    updateLazySheetMeta: (/** @type {string} */ n, /** @type {any[][]} */ m, /** @type {number} */ rows, /** @type {number} */ cols) => metaUpdates.push([n, m, rows, cols]),
     spreadsheet: { getSheetByName: (/** @type {string} */ n) => ({ _getRawMatrix: () => [['edited', n]] }) },
   };
   const cache = createWorkspaceCache({
     hydrate: async () => {
       calls.hydrate++;
+      if (over.hydrate) return over.hydrate();
       return {
         meta: { tabs: [] },
         tabs: [{ title: 'Sets', values: [['a']] }],
@@ -56,7 +59,31 @@ function setup(over = {}) {
     now: () => t,
     log: { warn: () => {} },
   });
-  return { cache, calls, replaced, advance: (/** @type {number} */ ms) => (t += ms) };
+  return { cache, calls, replaced, metaUpdates, advance: (/** @type {number} */ ms) => (t += ms) };
+}
+
+function lazySetup(over = {}) {
+  return setup({
+    ...over,
+    hydrate: () => ({
+      meta: { tabs: [{ title: 'AppLog', rowCount: 1000, colCount: 26 }] },
+      tabs: [
+        {
+          title: 'AppLog',
+          tableId: 'AppLog',
+          values: [['Id']],
+          storedRowCount: 51,
+          rowCount: 1000,
+          colCount: 26,
+          lazy: true,
+          metaDoc: { id: 'AppLog', data: { tableName: 'AppLog', headers: ['Id'], rowCount: 50, updatedAt: 'T1' } },
+        },
+      ],
+      system: {},
+      persistedState: new Map(),
+      syncCursor: 'C0',
+    }),
+  });
 }
 
 test('within the check interval the cache answers without any Firestore call', async () => {
@@ -200,6 +227,37 @@ test('a failing change check is retried after the interval, not on every request
   await s.cache.get('u', 'tok', 'e');
   await s.cache.get('u', 'tok', 'e');
   assert.equal(n, 1);
+});
+
+test('lazy tables load only on demand and only once', async () => {
+  const s = lazySetup();
+  await s.cache.get('u', 'tok', 'e');
+  assert.deepEqual(s.calls.loadMeta, []);
+  await s.cache.ensureTables('u', 'tok', []);
+  assert.deepEqual(s.calls.loadMeta, []);
+  await s.cache.ensureTables('u', 'tok', ['AppLog']);
+  await s.cache.ensureTables('u', 'tok', null);
+  assert.deepEqual(s.calls.loadMeta, ['AppLog']);
+  assert.deepEqual(s.replaced, [['AppLog', [['new']]]]);
+  assert.equal(s.cache.peek('u').persistedState.get('AppLog').metaUpdatedAt, 'T1');
+  assert.equal(s.cache.peek('u').lazyTables.get('AppLog').loaded, true);
+});
+
+test('a foreign change updates an unloaded lazy table meta without reading its chunks', async () => {
+  const s = lazySetup({
+    listChanged: async () => ({
+      docs: [{ id: 'AppLog', data: { tableName: 'AppLog', headers: ['Id', 'Value'], rowCount: 75, updatedAt: 'T2' } }],
+      readTime: 'C2',
+    }),
+  });
+  await s.cache.get('u', 'tok', 'e');
+  s.advance(CHECK_INTERVAL_MS);
+  await s.cache.get('u', 'tok', 'e');
+  assert.deepEqual(s.calls.loadMeta, []);
+  assert.deepEqual(s.metaUpdates, [['AppLog', [['Id', 'Value']], 76, 26]]);
+  await s.cache.ensureTables('u', 'tok', ['AppLog']);
+  assert.deepEqual(s.calls.loadMeta, ['AppLog']);
+  assert.equal(s.cache.peek('u').persistedState.get('AppLog').metaUpdatedAt, 'T2');
 });
 
 test('a forced reload saves pending unsaved tables first instead of dropping them', async () => {
