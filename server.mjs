@@ -8,13 +8,14 @@ import {
   FirestoreApiError,
   PROJECT_ID,
   buildDefaultSeedTabs,
+  defaultSeedResumeConflict,
   flushRuntimeMutationsToFirestore,
   fsUsageStats,
   getWorkspaceDoc,
-  hasWorkspaceTables,
   hydrateFirestoreWorkspace,
   isSystemTable,
   listChangedTables,
+  listWorkspaceTables,
   loadSingleTableIfChanged,
   loadTableFromMetaDoc,
   normalizeTabsWithSchema,
@@ -499,25 +500,31 @@ app.post('/api/db/seed-default', async (req, res) => {
   try {
     const summary = await enqueueForUser(auth.user.uid, async () => {
       const existingWorkspace = await getWorkspaceDoc(auth.idToken, auth.user.uid);
-      if (workspaceHasUserData(existingWorkspace)) {
+      const pendingSeedAt = String(existingWorkspace?.defaultSeedStartedAt || '');
+      const resuming = Boolean(pendingSeedAt) && Number(existingWorkspace?.tabCount || 0) === 0 && Number.isFinite(Date.parse(pendingSeedAt));
+      const seedStartedAt = resuming ? pendingSeedAt : new Date().toISOString();
+      const seedTabs = buildDefaultSeedTabs(schemaTabs, seedStartedAt);
+      if (!resuming && workspaceHasUserData(existingWorkspace)) {
         throw new FirestoreApiError(409, 'Die Firestore-Datenbank ist bereits initialisiert. Der Standard-Seed würde vorhandene Daten überschreiben.');
       }
-      if (await hasWorkspaceTables(auth.idToken, auth.user.uid)) {
+      const existingTables = await listWorkspaceTables(auth.idToken, auth.user.uid);
+      if (!resuming && existingTables.length) {
         throw new FirestoreApiError(409, 'Die Firestore-Datenbank enthält bereits Tabellen. Der Standard-Seed wurde nicht ausgeführt.');
       }
       const existingSnap = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid, { lazyTables: [] });
-      if (workspaceHasUserData(existingWorkspace, existingSnap)) {
+      if (!resuming && workspaceHasUserData(existingWorkspace, existingSnap)) {
         throw new FirestoreApiError(409, 'Die Firestore-Datenbank enthält bereits Tabellen. Der Standard-Seed wurde nicht ausgeführt.');
       }
-      const seedTabs = buildDefaultSeedTabs(schemaTabs);
-      if (!existingWorkspace) {
-        await upsertWorkspaceDoc(auth.idToken, auth.user, {
-          sourceSheetId: '',
-          sourceSheetTitle: '',
-          tabCount: 0,
-          schemaVersion,
-        });
+      if (resuming && defaultSeedResumeConflict(seedTabs, existingTables, existingSnap)) {
+        throw new FirestoreApiError(409, 'Der unvollständige Standard-Seed wurde zwischenzeitlich verändert. Die vorhandenen Daten wurden nicht überschrieben.');
       }
+      await upsertWorkspaceDoc(auth.idToken, auth.user, {
+        sourceSheetId: '',
+        sourceSheetTitle: '',
+        tabCount: 0,
+        schemaVersion,
+        defaultSeedStartedAt: seedStartedAt,
+      });
       const persistedState = existingSnap?.persistedState || new Map();
       const writeRes = await saveTablesToFirestore(auth.idToken, auth.user.uid, seedTabs, persistedState);
       await upsertWorkspaceDoc(auth.idToken, auth.user, {
@@ -525,6 +532,7 @@ app.post('/api/db/seed-default', async (req, res) => {
         sourceSheetTitle: '',
         tabCount: seedTabs.length,
         schemaVersion,
+        defaultSeedStartedAt: '',
       });
       const entry = await adoptAfterBulkSave(auth, existingSnap, seedTabs, persistedState, {
         sourceSheetId: '',

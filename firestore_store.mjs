@@ -593,8 +593,8 @@ export function workspaceHasUserData(workspace, snapshot = null) {
   return Boolean(Number(workspace?.tabCount || 0) > 0 || (snapshot?.tabs || []).length > 0);
 }
 
-export async function hasWorkspaceTables(idToken, uid) {
-  const docs = await runQuery(
+export async function listWorkspaceTables(idToken, uid) {
+  return runQuery(
     idToken,
     `users/${encodeURIComponent(uid)}`,
     {
@@ -606,18 +606,40 @@ export async function hasWorkspaceTables(idToken, uid) {
           value: { stringValue: uid },
         },
       },
-      limit: 1,
+      limit: 1000,
     },
     'checkWorkspaceTables'
   );
-  return docs.length > 0;
+}
+
+export function defaultSeedResumeConflict(seedTabs, tableDocs, snapshot) {
+  const expected = new Map();
+  for (const tab of seedTabs) {
+    expected.set(toTableId(tab.title), { title: tab.title, values: storedMatrix(tab.title, tab.values) });
+  }
+  const docs = new Map((tableDocs || []).map((doc) => [doc.id, doc]));
+  const tabs = new Map((snapshot?.tabs || []).map((tab) => [tab.tableId || toTableId(tab.title), tab]));
+  if (Object.keys(snapshot?.system || {}).length) return true;
+  for (const id of tabs.keys()) if (!docs.has(id)) return true;
+  for (const [id, doc] of docs) {
+    const exp = expected.get(id);
+    const tab = tabs.get(id);
+    if (!exp || !tab || String(doc.data?.tableName || id) !== exp.title) return true;
+    if (Number(doc.data?.rowCount || 0) !== exp.values.length - 1) return true;
+    const actual = Array.isArray(tab.values) ? tab.values : [];
+    if (actual.length > exp.values.length) return true;
+    for (let i = 0; i < actual.length; i++) {
+      if (JSON.stringify(actual[i] || []) !== JSON.stringify(exp.values[i] || [])) return true;
+    }
+  }
+  return false;
 }
 
 /**
  * Create or update the root workspace document `/users/{uid}` using server timestamps.
  * @param {string} idToken
  * @param {{ uid: string, email: string, name: string }} user
- * @param {{ sourceSheetId?: string, sourceSheetTitle?: string, tabCount: number, schemaVersion?: number }} meta
+ * @param {{ sourceSheetId?: string, sourceSheetTitle?: string, tabCount: number, schemaVersion?: number, defaultSeedStartedAt?: string }} meta
  */
 export async function upsertWorkspaceDoc(idToken, user, meta) {
   const existing = await getWorkspaceDoc(idToken, user.uid);
@@ -635,6 +657,7 @@ export async function upsertWorkspaceDoc(idToken, user, meta) {
       sourceSheetTitle: String(meta.sourceSheetTitle || '').slice(0, 200),
       tabCount,
       schemaVersion,
+      ...(meta.defaultSeedStartedAt !== undefined ? { defaultSeedStartedAt: String(meta.defaultSeedStartedAt).slice(0, 40) } : {}),
     });
     await commitWrites(
       idToken,
@@ -654,15 +677,17 @@ export async function upsertWorkspaceDoc(idToken, user, meta) {
     return;
   }
 
-  const updateFields =
-    meta.sourceSheetId !== undefined || meta.sourceSheetTitle !== undefined
+  const updateFields = {
+    ...(meta.sourceSheetId !== undefined || meta.sourceSheetTitle !== undefined
       ? {
           sourceSheetId: String(meta.sourceSheetId ?? existing.sourceSheetId ?? '').slice(0, 128),
           sourceSheetTitle: String(meta.sourceSheetTitle ?? existing.sourceSheetTitle ?? '').slice(0, 200),
-          tabCount,
-          schemaVersion,
         }
-      : { tabCount, schemaVersion };
+      : {}),
+    tabCount,
+    schemaVersion,
+    ...(meta.defaultSeedStartedAt !== undefined ? { defaultSeedStartedAt: String(meta.defaultSeedStartedAt).slice(0, 40) } : {}),
+  };
 
   await commitWrites(
     idToken,
@@ -1388,9 +1413,9 @@ export function normalizeTabsWithSchema(tabs, schemaTabs) {
  * Build a clean default Trainingscoach dataset for users starting fresh in Firestore without a Sheet.
  * Includes every schema tab from `tabs.json` plus required Config, MuscleGroups, RuleParams, Cycle, and Gyms rows.
  * @param {Array<{ tab: string, kind: string, columns?: Array<{ name: string }> }>} schemaTabs
+ * @param {string} [nowIso]
  */
-export function buildDefaultSeedTabs(schemaTabs) {
-  const nowIso = new Date().toISOString();
+export function buildDefaultSeedTabs(schemaTabs, nowIso = new Date().toISOString()) {
   const todayIso = nowIso.slice(0, 10);
   const tabs = normalizeTabsWithSchema([], schemaTabs);
   const byName = new Map(tabs.map((t) => [t.title, t]));

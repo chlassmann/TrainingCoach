@@ -65,6 +65,11 @@ test('the default Firestore seed contains the catalog and its migration marker',
   assert.ok(config.values.slice(1).some((/** @type {any[]} */ row) => row[keyIndex] === EQUIPMENT_CATALOG_MARKER));
 });
 
+test('the default seed is reproducible from its recorded start time', () => {
+  const nowIso = '2027-01-01T00:00:00.000Z';
+  assert.deepEqual(buildDefaultSeedTabs(schemaTabs, nowIso), buildDefaultSeedTabs(schemaTabs, nowIso));
+});
+
 test('the runtime migration is idempotent and respects an intentional clear after marking', () => {
   const dist = assembleDist();
   const tabs = buildDefaultSeedTabs(schemaTabs).map((tab, index) => {

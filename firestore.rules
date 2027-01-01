@@ -55,7 +55,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'ownerId', 'email', 'displayName', 'storageMode',
-          'sourceSheetId', 'sourceSheetTitle', 'tabCount',
+          'sourceSheetId', 'sourceSheetTitle', 'defaultSeedStartedAt', 'tabCount',
           'schemaVersion', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
@@ -67,6 +67,7 @@ service cloud.firestore {
         data.storageMode == 'firestore' &&
         data.sourceSheetId is string && data.sourceSheetId.size() <= 128 &&
         data.sourceSheetTitle is string && data.sourceSheetTitle.size() <= 200 &&
+        (!('defaultSeedStartedAt' in data) || (data.defaultSeedStartedAt is string && data.defaultSeedStartedAt.size() <= 40)) &&
         data.tabCount is int && data.tabCount >= 0 && data.tabCount <= 200 &&
         data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 100 &&
         data.createdAt is timestamp &&
@@ -137,7 +138,7 @@ service cloud.firestore {
           // Action: Update sync metadata after table mutations
           incoming().diff(existing()).affectedKeys().hasOnly(['tabCount', 'schemaVersion', 'updatedAt']) ||
           // Action: Record one-time Google Sheet import metadata
-          incoming().diff(existing()).affectedKeys().hasOnly(['sourceSheetId', 'sourceSheetTitle', 'tabCount', 'schemaVersion', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['sourceSheetId', 'sourceSheetTitle', 'defaultSeedStartedAt', 'tabCount', 'schemaVersion', 'updatedAt']) ||
           // Action: Refresh profile info from verified Auth token
           incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'updatedAt'])
         );

@@ -42,6 +42,12 @@
           "minLength": 0,
           "maxLength": 200
         },
+        "defaultSeedStartedAt": {
+          "type": "string",
+          "description": "ISO start time while a default seed is incomplete; empty after successful finalization.",
+          "minLength": 0,
+          "maxLength": 40
+        },
         "tabCount": {
           "type": "integer",
           "description": "Number of Trainingscoach tables currently stored in Firestore."

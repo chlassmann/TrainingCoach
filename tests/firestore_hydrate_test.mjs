@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hasWorkspaceTables, hydrateFirestoreWorkspace, loadSingleTableIfChanged, loadTableFromMetaDoc, workspaceHasUserData } from '../firestore_store.mjs';
+import { defaultSeedResumeConflict, hydrateFirestoreWorkspace, listWorkspaceTables, loadSingleTableIfChanged, loadTableFromMetaDoc, upsertWorkspaceDoc, workspaceHasUserData } from '../firestore_store.mjs';
 import { createWorkspaceCache } from '../workspace_cache.mjs';
 
 function fsValue(value) {
@@ -105,12 +105,14 @@ test('workspace seed guard detects surviving table metadata without a root docum
     };
   };
   try {
-    assert.equal(await hasWorkspaceTables('tok', 'u1'), true);
+    const tables = await listWorkspaceTables('tok', 'u1');
+    assert.equal(tables.length, 1);
+    assert.equal(tables[0].id, 'Sets');
     assert.equal(calls.length, 1);
     assert.match(calls[0].url, /users\/u1:runQuery$/);
     assert.equal(calls[0].init.method, 'POST');
     const query = JSON.parse(calls[0].init.body).structuredQuery;
-    assert.equal(query.limit, 1);
+    assert.equal(query.limit, 1000);
     assert.deepEqual(query.where.fieldFilter, {
       field: { fieldPath: 'ownerId' },
       op: 'EQUAL',
@@ -119,6 +121,66 @@ test('workspace seed guard detects surviving table metadata without a root docum
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test('workspace metadata records and clears the default seed start marker', async () => {
+  const real = globalThis.fetch;
+  const commits = [];
+  let rootExists = false;
+  globalThis.fetch = async (url, init) => {
+    if (String(init.method || 'GET').toUpperCase() === 'GET') {
+      if (!rootExists) return { ok: false, status: 404, text: async () => JSON.stringify({ error: { message: 'missing' } }) };
+      return { ok: true, status: 200, text: async () => JSON.stringify(doc('workspace', { ownerId: 'u1', tabCount: 0 })) };
+    }
+    commits.push(JSON.parse(init.body));
+    rootExists = true;
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ writeResults: [{ updateTime: '2027-01-01T00:00:00.000Z', transformResults: [{ timestampValue: '2027-01-01T00:00:00.000Z' }] }] }),
+    };
+  };
+  try {
+    const user = { uid: 'u1', email: 'owner@example.com', name: 'Owner' };
+    await upsertWorkspaceDoc('tok', user, { tabCount: 0, schemaVersion: 1, defaultSeedStartedAt: '2027-01-01T00:00:00.000Z' });
+    await upsertWorkspaceDoc('tok', user, { sourceSheetId: '', sourceSheetTitle: '', tabCount: 2, schemaVersion: 1, defaultSeedStartedAt: '' });
+    assert.equal(commits.length, 2);
+    assert.equal(commits[0].writes[0].update.fields.defaultSeedStartedAt.stringValue, '2027-01-01T00:00:00.000Z');
+    assert.equal(commits[1].writes[0].update.fields.defaultSeedStartedAt.stringValue, '');
+    assert.equal(commits[1].writes[0].update.fields.tabCount.integerValue, '2');
+    assert.ok(commits[1].writes[0].updateMask.fieldPaths.includes('defaultSeedStartedAt'));
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('default seed resume accepts only untouched partial default tables', () => {
+  const seedTabs = [
+    { title: 'Sets', values: [['Id', 'Value'], ['a', '1'], ['b', '2']] },
+    { title: 'Config', values: [['Key', 'Value'], ['seeded_at', '2027-01-01T00:00:00.000Z']] },
+  ];
+  const tableDocs = [
+    { id: 'Sets', data: { tableName: 'Sets', rowCount: 2 } },
+    { id: 'Config', data: { tableName: 'Config', rowCount: 1 } },
+  ];
+  const snapshot = {
+    tabs: [
+      { tableId: 'Sets', title: 'Sets', values: [['Id', 'Value'], ['a', '1']] },
+      { tableId: 'Config', title: 'Config', values: [['Key', 'Value'], ['seeded_at', '2027-01-01T00:00:00.000Z']] },
+    ],
+    system: {},
+  };
+  assert.equal(defaultSeedResumeConflict(seedTabs, tableDocs, snapshot), false);
+  const edited = structuredClone(snapshot);
+  edited.tabs[0].values[1][1] = 'changed';
+  assert.equal(defaultSeedResumeConflict(seedTabs, tableDocs, edited), true);
+  assert.equal(defaultSeedResumeConflict(seedTabs, [...tableDocs, { id: 'Other', data: { tableName: 'Other', rowCount: 0 } }], snapshot), true);
+  const wrongRowCount = structuredClone(tableDocs);
+  wrongRowCount[0].data.rowCount = 1;
+  assert.equal(defaultSeedResumeConflict(seedTabs, wrongRowCount, snapshot), true);
+  const renamed = structuredClone(tableDocs);
+  renamed[0].data.tableName = 'Renamed';
+  assert.equal(defaultSeedResumeConflict(seedTabs, renamed, snapshot), true);
 });
 
 test('workspace hydrate reads lazy table meta without reading its chunks', async () => {
