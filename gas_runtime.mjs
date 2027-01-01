@@ -45,7 +45,7 @@ function normalizeCellForSheet(val) {
   return val;
 }
 
-function createTrackedSheet(name, sheetId, initialMatrix, rowCount, colCount, recordMutation) {
+function createTrackedSheet(name, sheetId, initialMatrix, rowCount, colCount, recordMutation, lazyOptions = null) {
   const data = (initialMatrix || []).map((r) => (Array.isArray(r) ? r.slice() : []));
   // Trim trailing completely empty rows so getLastRow matches Google Sheets semantics.
   while (data.length > 0 && data[data.length - 1].every((c) => c === '' || c === null || c === undefined)) {
@@ -54,11 +54,42 @@ function createTrackedSheet(name, sheetId, initialMatrix, rowCount, colCount, re
   const headerLen = data[0] ? data[0].length : 0;
   let maxRows = Math.max(Number(rowCount) || 1000, data.length + 50);
   let maxCols = Math.max(Number(colCount) || 26, headerLen + 5);
+  const initialLazyRows = Math.max(data.length, Number(lazyOptions?.rowCount) || 0);
+  let lazyState = lazyOptions ? { rowCount: initialLazyRows, initialRowCount: initialLazyRows } : null;
+  const onLazyAppend = lazyOptions?.onAppend;
+  const appendLazy = (row, col, values) => {
+    if (col !== 1 || row !== lazyState.rowCount + 1 || !values.length) {
+      throw new Error(`Lazy table ${name} must be loaded before this modification`);
+    }
+    onLazyAppend({
+      tab: name,
+      row,
+      col,
+      baseRowCount: lazyState.initialRowCount,
+      values: values.map((r) => r.slice()),
+    });
+    lazyState.rowCount += values.length;
+  };
+  const assertLazyRead = (row, rowCountArg) => {
+    if (lazyState && row + rowCountArg - 1 > data.length) throw new Error(`Lazy table ${name} is not loaded`);
+  };
 
   const sheet = {
-    _getRawMatrix: () => data.map((r) => (Array.isArray(r) ? r.slice() : [])),
+    _getRawMatrix: () => {
+      if (lazyState) throw new Error(`Lazy table ${name} is not loaded`);
+      return data.map((r) => (Array.isArray(r) ? r.slice() : []));
+    },
+    _updateLazyMeta: (matrix, storedRowCount, storedColCount) => {
+      data.length = 0;
+      for (const r of matrix || []) data.push(Array.isArray(r) ? r.slice() : []);
+      const nextRows = Math.max(data.length, Number(storedRowCount) || 0);
+      lazyState = { rowCount: nextRows, initialRowCount: nextRows };
+      maxRows = Math.max(maxRows, nextRows + 50, data.length + 50);
+      maxCols = Math.max(maxCols, Number(storedColCount) || 0, (data[0]?.length || 0) + 5);
+    },
     /** Replace the content in place (another writer changed the table): the sheet object stays the same, no mutation is recorded. */
     _replaceData: (matrix) => {
+      lazyState = null;
       data.length = 0;
       for (const r of matrix || []) data.push(Array.isArray(r) ? r.slice() : []);
       while (data.length > 0 && data[data.length - 1].every((c) => c === '' || c === null || c === undefined)) data.pop();
@@ -67,7 +98,7 @@ function createTrackedSheet(name, sheetId, initialMatrix, rowCount, colCount, re
     },
     getName: () => name,
     getSheetId: () => sheetId,
-    getLastRow: () => data.length,
+    getLastRow: () => (lazyState ? lazyState.rowCount : data.length),
     getLastColumn: () => {
       let max = 0;
       for (let i = 0; i < data.length; i++) {
@@ -92,7 +123,12 @@ function createTrackedSheet(name, sheetId, initialMatrix, rowCount, colCount, re
     },
     appendRow(rowValues) {
       const clean = rowValues.map(normalizeCellForSheet);
-      const targetRow = data.length + 1;
+      const targetRow = sheet.getLastRow() + 1;
+      if (lazyState) {
+        appendLazy(targetRow, 1, [clean]);
+        if (lazyState.rowCount > maxRows) maxRows = lazyState.rowCount + 50;
+        return;
+      }
       data.push(clean);
       if (data.length > maxRows) maxRows = data.length + 50;
       recordMutation({
@@ -109,6 +145,7 @@ function createTrackedSheet(name, sheetId, initialMatrix, rowCount, colCount, re
       sheet.deleteRows(rowPosition, 1);
     },
     deleteRows(rowPosition, howMany) {
+      if (lazyState) throw new Error(`Lazy table ${name} must be loaded before this modification`);
       const count = Math.max(0, Number(howMany) || 0);
       if (!count || rowPosition < 1 || rowPosition > data.length) return;
       const removed = data.splice(rowPosition - 1, count).length;
@@ -120,6 +157,7 @@ function createTrackedSheet(name, sheetId, initialMatrix, rowCount, colCount, re
       });
     },
     clearContent() {
+      if (lazyState) throw new Error(`Lazy table ${name} must be loaded before this modification`);
       data.length = 0;
       recordMutation({ op: 'clearSheet', tab: name });
     },
@@ -149,6 +187,7 @@ function createTrackedSheet(name, sheetId, initialMatrix, rowCount, colCount, re
         getNumRows: () => rowCountArg,
         getNumColumns: () => colCountArg,
         getValues() {
+          assertLazyRead(row, rowCountArg);
           return Array.from({ length: rowCountArg }, (_, i) =>
             Array.from({ length: colCountArg }, (_, j) => {
               const v = (data[row - 1 + i] || [])[col - 1 + j];
@@ -157,11 +196,17 @@ function createTrackedSheet(name, sheetId, initialMatrix, rowCount, colCount, re
           );
         },
         getValue() {
+          assertLazyRead(row, 1);
           const v = (data[row - 1] || [])[col - 1];
           return v === undefined || v === null ? '' : v;
         },
         setValues(values) {
           const cleanMatrix = values.map((valueRow) => valueRow.map(normalizeCellForSheet));
+          if (lazyState) {
+            appendLazy(row, col, cleanMatrix);
+            if (lazyState.rowCount > maxRows) maxRows = lazyState.rowCount + 50;
+            return range;
+          }
           cleanMatrix.forEach((valueRow, i) => {
             const targetIdx = row - 1 + i;
             if (!data[targetIdx]) {
@@ -285,8 +330,12 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
 
   /** @type {Array<any>} */
   let mutations = [];
+  let lazyAppends = [];
   const recordMutation = (m) => {
     mutations.push(m);
+  };
+  const recordLazyAppend = (append) => {
+    lazyAppends.push(append);
   };
 
   const tabMetaMap = new Map();
@@ -301,7 +350,15 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
     });
     sheetsByName.set(
       tab.title,
-      createTrackedSheet(tab.title, tab.sheetId, tab.values, tab.rowCount, tab.colCount, recordMutation)
+      createTrackedSheet(
+        tab.title,
+        tab.sheetId,
+        tab.values,
+        tab.rowCount,
+        tab.colCount,
+        recordMutation,
+        tab.lazy ? { rowCount: tab.storedRowCount ?? tab.values.length, onAppend: recordLazyAppend } : null
+      )
     );
   }
 
@@ -686,6 +743,14 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
       mutations = [];
       return drained;
     },
+    getLazyAppends() {
+      return lazyAppends.map((append) => ({ ...append, values: append.values.map((row) => row.slice()) }));
+    },
+    drainLazyAppends() {
+      const drained = lazyAppends;
+      lazyAppends = [];
+      return drained;
+    },
     clearCache() {
       cacheMap.clear();
     },
@@ -703,6 +768,12 @@ export function createGasRuntimeFromSnapshot(distFiles, snapshot, ownerEmail) {
         // creating the sheet records nothing; later writes to it are recorded like on any other sheet
         sheetsByName.set(name, createTrackedSheet(name, id, matrix, 1000, 26, recordMutation));
       }
+      cacheMap.clear();
+    },
+    updateLazySheetMeta(name, matrix, storedRowCount, storedColCount) {
+      const existing = sheetsByName.get(name);
+      if (!existing || typeof existing._updateLazyMeta !== 'function') throw new Error(`Lazy table ${name} is not loaded`);
+      existing._updateLazyMeta(matrix, storedRowCount, storedColCount);
       cacheMap.clear();
     },
     mountDriveTree,

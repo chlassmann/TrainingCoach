@@ -37,6 +37,7 @@ function ApiScale_load_(ss) {
   try {
     return LoadScaleCore.scalesFromChangeLog(ApiScale_rows_(ss));
   } catch (e) {
+    if (/^Lazy table .* is not loaded$/.test(String(e && e.message || e))) throw e;
     Api_log_('WARN', 'loadScale', 'scales unreadable: ' + e, {});
     return [];
   }

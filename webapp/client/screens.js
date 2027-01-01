@@ -1854,7 +1854,7 @@ var TcScreens = (function () {
     /** The gyms sub-state lives in st.einst.gyms — drafts (q, man, addGyms, shareAsk) survive re-renders (pitfall "Eingabe geht beim Neuzeichnen verloren"). @returns {any} */
     function gymsState() {
       if (!st.einst) st.einst = { display: settingsRef().loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null, researchBusy: false };
-      if (!st.einst.gyms) st.einst.gyms = { view: '', gymId: '', list: null, listErr: '', ctx: null, ctxErr: '', cat: null, catErr: '', mans: [], q: '', man: '', sel: {}, addGyms: {}, shareAsk: {}, msg: '', busy: '' };
+      if (!st.einst.gyms) st.einst.gyms = { view: '', gymId: '', list: null, listErr: '', ctx: null, ctxErr: '', cat: null, catErr: '', mans: [], q: '', man: '', sel: {}, addGyms: {}, shareAsk: {}, msg: '', busy: '', ctxSeq: 0, catSeq: 0, actionSeq: 0 };
       return st.einst.gyms;
     }
     /** Load the gym list + all link rows (api_listGymDevices ''). @returns {Promise<void>} */
@@ -1868,21 +1868,39 @@ var TcScreens = (function () {
     /** Load the device context of one gym (links of ALL gyms, catalog, deviceGymLoads for the confirmation). @param {string} gymId @returns {Promise<void>} */
     function loadGymCtx(gymId) {
       var G = gymsState();
+      var seq = (G.ctxSeq || 0) + 1, catSeq = (G.catSeq || 0) + 1;
+      G.ctxSeq = seq; G.catSeq = catSeq;
       return ctx.call('api_deviceContext', gymId).then(function (/** @type {any} */ env) {
-        if (env && env.ok && env.data) { G.ctx = env.data; G.ctxErr = ''; if (!G.cat) { G.cat = env.data.catalog || []; G.mans = env.data.manufacturers || []; } }
-        else G.ctxErr = (env && env.err && env.err.msg) || 'Geräte konnten nicht geladen werden.';
-      }, function () { G.ctxErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (isEinst(st.tab)) render(); });
+        if (seq !== G.ctxSeq || G.gymId !== gymId) return;
+        if (env && env.ok && env.data) {
+          G.ctx = env.data; G.ctxErr = '';
+          if (catSeq === G.catSeq) { G.cat = env.data.catalog || []; G.mans = env.data.manufacturers || []; }
+        } else G.ctxErr = (env && env.err && env.err.msg) || 'Geräte konnten nicht geladen werden.';
+      }, function () {
+        if (seq === G.ctxSeq && G.gymId === gymId) G.ctxErr = 'Keine Verbindung, zeige den Zwischenspeicher.';
+      }).then(function () { if (seq === G.ctxSeq && isEinst(st.tab)) render(); });
     }
-    function openGymList() { var G = gymsState(); G.view = 'list'; G.msg = ''; loadGymList(); render(); }
+    function openGymList() { var G = gymsState(); G.actionSeq = (G.actionSeq || 0) + 1; G.busy = ''; G.view = 'list'; G.msg = ''; loadGymList(); render(); }
     /** @param {string} gymId */
-    function openGym(gymId) { var G = gymsState(); G.view = 'gym'; G.gymId = gymId; G.msg = ''; G.shareAsk = {}; loadGymCtx(gymId); render(); }
+    function openGym(gymId) {
+      var G = gymsState();
+      G.actionSeq = (G.actionSeq || 0) + 1; G.busy = '';
+      if (G.gymId !== gymId) {
+        G.q = ''; G.man = ''; G.sel = {}; G.addGyms = {}; G.cat = null; G.mans = []; G.ctx = null; G.catErr = ''; G.ctxErr = '';
+      }
+      G.view = 'gym'; G.gymId = gymId; G.msg = ''; G.shareAsk = {}; loadGymCtx(gymId); render();
+    }
     function openPicker() {
       var G = gymsState(); G.view = 'picker'; G.msg = '';
-      if (!G.cat) ctx.call('api_catalogSearch', '', '').then(function (/** @type {any} */ env) {
-        if (env && env.ok && env.data) { G.cat = env.data.devices || []; G.mans = env.data.manufacturers || []; G.catErr = ''; }
-        else G.catErr = (env && env.err && env.err.msg) || 'Katalog konnte nicht geladen werden.';
-        if (isEinst(st.tab)) render();
-      }, function () { G.catErr = 'Keine Verbindung.'; if (isEinst(st.tab)) render(); });
+      if (!G.cat || !G.cat.length) {
+        var seq = (G.catSeq || 0) + 1; G.catSeq = seq;
+        ctx.call('api_catalogSearch', '', '').then(function (/** @type {any} */ env) {
+          if (seq !== G.catSeq) return;
+          if (env && env.ok && env.data) { G.cat = env.data.devices || []; G.mans = env.data.manufacturers || []; G.catErr = ''; }
+          else G.catErr = (env && env.err && env.err.msg) || 'Katalog konnte nicht geladen werden.';
+          if (isEinst(st.tab)) render();
+        }, function () { if (seq === G.catSeq) { G.catErr = 'Keine Verbindung.'; if (isEinst(st.tab)) render(); } });
+      }
       render();
     }
     /** Tap on a catalogue device toggles its selection (multi-select); nothing is written yet. @param {string} eq */
@@ -1900,34 +1918,37 @@ var TcScreens = (function () {
     /** "Verknüpfen" (batch): ALL selected devices are linked to the current gym in ONE api_linkDevices call, then the other-gyms checklist opens. */
     function batchLink() {
       var G = gymsState();
-      var ids = selectedDevices();
-      if (!G.gymId || !ids.length || G.busy) return;
+      var ids = selectedDevices(), gymId = G.gymId, actionSeq = G.actionSeq || 0;
+      if (!gymId || !ids.length || G.busy) return;
       G.busy = 'link'; G.msg = ''; render();
-      ctx.call('api_linkDevices', G.gymId, ids).then(function (/** @type {any} */ env) {
+      ctx.call('api_linkDevices', gymId, ids).then(function (/** @type {any} */ env) {
+        if (actionSeq !== (G.actionSeq || 0) || G.gymId !== gymId) return;
         G.busy = '';
-        if (env && env.ok) { G.addGyms = {}; G.view = 'add'; G.msg = (env.data.saved || 0) + ' von ' + ids.length + ' Gerät(en) verknüpft.'; loadGymCtx(G.gymId); }
+        if (env && env.ok) { G.addGyms = {}; G.view = 'add'; G.msg = (env.data.saved || 0) + ' von ' + ids.length + ' Gerät(en) verknüpft.'; loadGymCtx(gymId); }
         else { G.msg = (env && env.err && env.err.msg) || 'Verknüpfen fehlgeschlagen.'; render(); }
-      }, function () { G.busy = ''; G.msg = 'Keine Verbindung: nicht verknüpft.'; render(); });
+      }, function () { if (actionSeq !== (G.actionSeq || 0) || G.gymId !== gymId) return; G.busy = ''; G.msg = 'Keine Verbindung: nicht verknüpft.'; render(); });
     }
     /** "Verknüpfen" on the checklist: every ticked gym gets ALL selected devices via one api_linkDevices call per gym (spec step 3). */
     function confirmAdd() {
-      var G = gymsState(); var ids = selectedDevices();
+      var G = gymsState(); var ids = selectedDevices(), gymId = G.gymId, actionSeq = G.actionSeq || 0;
       var ticked = Object.keys(G.addGyms).filter(function (g) { return G.addGyms[g]; });
-      if (!ids.length || G.busy) return;
+      if (!gymId || !ids.length || G.busy) return;
       G.busy = 'add'; G.msg = ''; render();
       Promise.all(ticked.map(function (g) { return Promise.resolve(ctx.call('api_linkDevices', g, ids)).then(function () {}, function () {}); })).then(function () {
+        if (actionSeq !== (G.actionSeq || 0) || G.gymId !== gymId) return;
         G.busy = ''; G.view = 'gym';
         G.msg = ticked.length ? 'Auch in ' + ticked.length + ' weiteren Gym(s) verknüpft.' : 'Nur in diesem Gym verknüpft.';
-        loadGymCtx(G.gymId); render();
+        loadGymCtx(gymId); render();
       });
     }
     function skipAdd() { var G = gymsState(); G.view = 'gym'; G.msg = 'Nur in diesem Gym verknüpft.'; render(); }
     /** The share confirmation (spec step 4, D142): Ja = api_setLoadShare 'shared', the toggle back = 'own'. @param {string} gymId @param {string} eq @param {string} share */
     function setShare(gymId, eq, share) {
-      var G = gymsState();
+      var G = gymsState(), actionSeq = G.actionSeq || 0;
       if (G.busy) return;
       G.busy = gymId + '|' + eq; G.msg = ''; render();
       ctx.call('api_setLoadShare', gymId, eq, share).then(function (/** @type {any} */ env) {
+        if (actionSeq !== (G.actionSeq || 0) || G.gymId !== gymId) return;
         G.busy = '';
         if (env && env.ok) {
           if (share === 'shared') G.shareAsk[gymId + '|' + eq] = 'done'; // asked once while shared: no re-ask
@@ -1935,7 +1956,7 @@ var TcScreens = (function () {
           G.msg = share === 'shared' ? 'Lasten teilen bestätigt — ab jetzt gemeinsam.' : 'Zurück auf eigene Lasten.';
           loadGymCtx(gymId);
         } else { G.msg = (env && env.err && env.err.msg) || 'Speichern fehlgeschlagen.'; render(); }
-      }, function () { G.busy = ''; G.msg = 'Keine Verbindung: nicht gespeichert.'; render(); });
+      }, function () { if (actionSeq !== (G.actionSeq || 0) || G.gymId !== gymId) return; G.busy = ''; G.msg = 'Keine Verbindung: nicht gespeichert.'; render(); });
     }
     /** One linked-device row of the gym page: label, Present chip, share chip/confirmation (spec steps 1 + 4). @param {any} link @returns {any} */
     function gymLinkRow(link) {

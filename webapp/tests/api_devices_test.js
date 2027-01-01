@@ -205,6 +205,15 @@ test('DevicesCore pure validators: gymItemId slug, idOk refuses formula chars, v
   assert.strictEqual(v.row.Rev, 2);
 });
 
+test('DevicesCore.validateLink accepts only own EquipmentCatalog entries, not prototype properties', () => {
+  const ctx = { knownGyms: ['GYM_gym100'], knownEquipment: /** @type {Record<string,any>} */ ({}), links: [], nowIso: '2026-11-24T10:00:00.000Z' };
+  for (const equipmentId of ['__proto__', 'constructor', 'toString']) {
+    assert.strictEqual(DevicesCore.validateLink('GYM_gym100', equipmentId, 'yes', ctx).ok, false, equipmentId);
+  }
+  ctx.knownEquipment.EQ_known = { Equipment_ID: 'EQ_known' };
+  assert.strictEqual(DevicesCore.validateLink('GYM_gym100', 'EQ_known', 'yes', ctx).ok, true);
+});
+
 // ---------- Wave 2 read path: pure helpers + read endpoints (gym device pages, picker, runner hint) ----------
 
 test('DevicesCore read helpers: linkView defaults (legacy row without the new columns -> unknown/own), catalogView bool flags', () => {

@@ -54,7 +54,7 @@ var DevicesCore = (function () {
     if (!idOk(gymId)) return bad('VALIDATION', 'Gym_ID fehlt oder ist ungültig.');
     if (!eqIdOk(equipmentId)) return bad('VALIDATION', 'Equipment_ID fehlt oder ist ungültig.');
     if ((ctx.knownGyms || []).indexOf(gymId) < 0) return bad('VALIDATION', 'Unbekanntes Gym: ' + gymId);
-    if (!ctx.knownEquipment || !ctx.knownEquipment[equipmentId]) return bad('VALIDATION', 'Unbekanntes Gerät (nicht im EquipmentCatalog): ' + equipmentId);
+    if (!ctx.knownEquipment || !Object.prototype.hasOwnProperty.call(ctx.knownEquipment, equipmentId) || !ctx.knownEquipment[equipmentId]) return bad('VALIDATION', 'Unbekanntes Gerät (nicht im EquipmentCatalog): ' + equipmentId);
     if (PRESENT_VALUES.indexOf(present) < 0) return bad('VALIDATION', 'Present-Wert ist ungültig.');
     var existing = findLink(ctx.links, gymId, equipmentId);
     if (existing) {

@@ -8,18 +8,21 @@ import {
   FirestoreApiError,
   PROJECT_ID,
   buildDefaultSeedTabs,
+  defaultSeedResumeConflict,
   flushRuntimeMutationsToFirestore,
   fsUsageStats,
   getWorkspaceDoc,
   hydrateFirestoreWorkspace,
   isSystemTable,
   listChangedTables,
+  listWorkspaceTables,
   loadSingleTableIfChanged,
   loadTableFromMetaDoc,
   normalizeTabsWithSchema,
   saveTablesToFirestore,
   storedMatrix,
   upsertWorkspaceDoc,
+  workspaceHasUserData,
 } from './firestore_store.mjs';
 import {
   GoogleApiError,
@@ -36,7 +39,9 @@ import {
 import { prefetchCatalogResponses } from './catalog_http.mjs';
 import { verifyFirebaseIdToken } from './firebase_auth.mjs';
 import { createWorkspaceCache } from './workspace_cache.mjs';
+import { lazyTablesForRpc } from './rpc_lazy_tables.mjs';
 import { CLIENT_STATE_TABLE, applyStatePut, parseStateMatrix, publicEntry, stateToMatrix } from './client_state.mjs';
+import { EQUIPMENT_CATALOG_MARKER, applyEquipmentCatalogSeed } from './catalog_seed.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -53,6 +58,7 @@ const workspaceCache = createWorkspaceCache({
   hydrate: hydrateFirestoreWorkspace,
   listChanged: listChangedTables,
   loadTableFromMetaDoc,
+  loadTableFresh: loadSingleTableIfChanged,
   saveTables: saveTablesToFirestore,
   createRuntime: (snapshot, ownerEmail) => createGasRuntimeFromSnapshot(dist.files, snapshot, ownerEmail),
   isSystemTable,
@@ -117,9 +123,10 @@ function countTotalRows(tabs) {
   return (tabs || []).reduce((sum, t) => sum + Math.max(0, (t.values?.length || 0) - 1), 0);
 }
 
-/** @param {string} uid @param {string} idToken @param {string} ownerEmail @param {boolean} [forceRefresh] */
-async function hydrateOrReuseUser(uid, idToken, ownerEmail, forceRefresh = false) {
-  return workspaceCache.get(uid, idToken, ownerEmail, { force: forceRefresh });
+/** @param {string} uid @param {string} idToken @param {string} ownerEmail @param {boolean} [forceRefresh] @param {string[] | null} [requiredTables] */
+async function hydrateOrReuseUser(uid, idToken, ownerEmail, forceRefresh = false, requiredTables = null) {
+  await workspaceCache.get(uid, idToken, ownerEmail, { force: forceRefresh });
+  return workspaceCache.ensureTables(uid, idToken, requiredTables);
 }
 
 /**
@@ -424,13 +431,16 @@ app.get('/api/db/status', async (req, res) => {
   try {
     const cached = workspaceCache.peek(auth.user.uid);
     if (cached) {
-      const sheets = cached.runtime.spreadsheet.getSheets().map((/** @type {any} */ sh) => ({
-        values: typeof sh._getRawMatrix === 'function' ? sh._getRawMatrix() : [],
-      }));
+      const sheets = cached.runtime.spreadsheet.getSheets().map((/** @type {any} */ sh) => {
+        const lazy = cached.lazyTables?.get(sh.getName());
+        if (lazy && !lazy.loaded) return { rowCount: Math.max(0, lazy.storedRowCount - 1) };
+        const values = typeof sh._getRawMatrix === 'function' ? sh._getRawMatrix() : [];
+        return { rowCount: Math.max(0, values.length - 1) };
+      });
       return res.json({
         initialized: true,
         tabCount: sheets.length,
-        totalRows: countTotalRows(sheets),
+        totalRows: sheets.reduce((sum, sheet) => sum + sheet.rowCount, 0),
         syncedAt: cached.syncedAt,
         fromCache: true,
       });
@@ -489,16 +499,41 @@ app.post('/api/db/seed-default', async (req, res) => {
   if (!auth) return;
   try {
     const summary = await enqueueForUser(auth.user.uid, async () => {
-      const seedTabs = buildDefaultSeedTabs(schemaTabs);
+      const existingWorkspace = await getWorkspaceDoc(auth.idToken, auth.user.uid);
+      const pendingSeedAt = String(existingWorkspace?.defaultSeedStartedAt || '');
+      const resuming = Boolean(pendingSeedAt) && Number(existingWorkspace?.tabCount || 0) === 0 && Number.isFinite(Date.parse(pendingSeedAt));
+      const seedStartedAt = resuming ? pendingSeedAt : new Date().toISOString();
+      const seedTabs = buildDefaultSeedTabs(schemaTabs, seedStartedAt);
+      if (!resuming && workspaceHasUserData(existingWorkspace)) {
+        throw new FirestoreApiError(409, 'Die Firestore-Datenbank ist bereits initialisiert. Der Standard-Seed würde vorhandene Daten überschreiben.');
+      }
+      const existingTables = await listWorkspaceTables(auth.idToken, auth.user.uid);
+      if (!resuming && existingTables.length) {
+        throw new FirestoreApiError(409, 'Die Firestore-Datenbank enthält bereits Tabellen. Der Standard-Seed wurde nicht ausgeführt.');
+      }
+      const existingSnap = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid, { lazyTables: [] });
+      if (!resuming && workspaceHasUserData(existingWorkspace, existingSnap)) {
+        throw new FirestoreApiError(409, 'Die Firestore-Datenbank enthält bereits Tabellen. Der Standard-Seed wurde nicht ausgeführt.');
+      }
+      if (resuming && defaultSeedResumeConflict(seedTabs, existingTables, existingSnap)) {
+        throw new FirestoreApiError(409, 'Der unvollständige Standard-Seed wurde zwischenzeitlich verändert. Die vorhandenen Daten wurden nicht überschrieben.');
+      }
+      await upsertWorkspaceDoc(auth.idToken, auth.user, {
+        sourceSheetId: '',
+        sourceSheetTitle: '',
+        tabCount: 0,
+        schemaVersion,
+        defaultSeedStartedAt: seedStartedAt,
+      });
+      const persistedState = existingSnap?.persistedState || new Map();
+      const writeRes = await saveTablesToFirestore(auth.idToken, auth.user.uid, seedTabs, persistedState);
       await upsertWorkspaceDoc(auth.idToken, auth.user, {
         sourceSheetId: '',
         sourceSheetTitle: '',
         tabCount: seedTabs.length,
         schemaVersion,
+        defaultSeedStartedAt: '',
       });
-      const existingSnap = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid);
-      const persistedState = existingSnap?.persistedState || new Map();
-      const writeRes = await saveTablesToFirestore(auth.idToken, auth.user.uid, seedTabs, persistedState);
       const entry = await adoptAfterBulkSave(auth, existingSnap, seedTabs, persistedState, {
         sourceSheetId: '',
         sourceSheetTitle: '',
@@ -513,7 +548,7 @@ app.post('/api/db/seed-default', async (req, res) => {
     });
     return res.json(summary);
   } catch (err) {
-    workspaceCache.evict(auth.user.uid);
+    if (!(err instanceof FirestoreApiError && err.status === 409)) workspaceCache.evict(auth.user.uid);
     return sendError(res, err);
   }
 });
@@ -528,6 +563,7 @@ app.get('/api/db/export', async (req, res) => {
       const entry = await workspaceCache.get(auth.user.uid, auth.idToken, auth.user.email || 'coach@local.dev', {
         maxStaleMs: 0,
       });
+      await workspaceCache.ensureTables(auth.user.uid, auth.idToken, null);
       return {
         sourceSheetTitle: entry.meta.sourceSheetTitle || '',
         tables: entry.runtime.spreadsheet.getSheets().map((/** @type {any} */ sh) => {
@@ -627,7 +663,7 @@ app.post('/api/db/import-sheet', async (req, res) => {
         });
       }
 
-      const existingFs = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid);
+      const existingFs = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid, { lazyTables: [] });
       const persistedState = existingFs?.persistedState || new Map();
       const writeRes = await saveTablesToFirestore(auth.idToken, auth.user.uid, finalTabs, persistedState);
 
@@ -684,6 +720,15 @@ app.post('/api/db/startup-hooks', async (req, res) => {
       const ss = entry.runtime.spreadsheet;
       entry.runtime.drainMutations();
 
+      const equipmentCatalog = applyEquipmentCatalogSeed(entry.runtime, schemaTabs);
+      if (equipmentCatalog.seed) {
+        const seedMutations = entry.runtime.drainMutations();
+        await flushEntryMutations(auth, entry, seedMutations);
+      }
+      if (equipmentCatalog.mark) {
+        upsertConfigValue(entry.runtime, EQUIPMENT_CATALOG_MARKER, '1', 'Einmaliger EquipmentCatalog-Standardseed');
+      }
+
       let logRetention = { ran: false };
       try {
         if (typeof gas.ApiRetention_logRun_ === 'function') {
@@ -729,7 +774,7 @@ app.post('/api/db/startup-hooks', async (req, res) => {
 
       const mutations = entry.runtime.drainMutations();
       await flushEntryMutations(auth, entry, mutations);
-      return { ok: true, logRetention, weekPlan, jobs };
+      return { ok: true, equipmentCatalog, logRetention, weekPlan, jobs };
     });
     return res.json(report);
   } catch (err) {
@@ -1148,7 +1193,8 @@ app.post('/api/rpc/:fn', async (req, res) => {
           auth.user.uid,
           auth.idToken,
           auth.user.email || 'coach@local.dev',
-          false
+          false,
+          lazyTablesForRpc(fnName)
         ));
       const gas = entry.runtime.context;
       const ss = entry.runtime.spreadsheet;
@@ -1199,6 +1245,8 @@ app.post('/api/rpc/:fn', async (req, res) => {
       }
       const mutations = entry.runtime.drainMutations();
       await flushEntryMutations(auth, entry, mutations);
+      const lazyMutations = await workspaceCache.applyLazyAppends(auth.user.uid, auth.idToken);
+      await flushEntryMutations(auth, entry, lazyMutations);
 
       if (
         (fnName === 'api_enqueueJob' || fnName === 'api_uploadScreenshot') &&

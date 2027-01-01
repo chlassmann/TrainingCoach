@@ -63,7 +63,7 @@ function ApiDev_write_(ss, chgKind, chgId, entityId, reason, validate) {
 function ApiDev_ctx_(ss) {
   var gyms = ApiJobs_readTable_(Api_sheet_(ss, 'Gyms'), 200);
   var cat = ApiJobs_readTable_(Api_sheet_(ss, 'EquipmentCatalog'), 2000);
-  /** @type {Record<string, any>} */ var knownEquipment = {};
+  /** @type {Record<string, any>} */ var knownEquipment = Object.create(null);
   cat.rows.forEach(function (r) { knownEquipment[String(r.Equipment_ID)] = r; });
   return { knownGyms: gyms.rows.map(function (r) { return String(r.Gym_ID); }), knownEquipment: knownEquipment };
 }
