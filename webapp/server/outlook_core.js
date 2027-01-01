@@ -51,6 +51,20 @@ var OutlookCore = (function () {
     return iso;
   }
 
+  var GYM_ID_RE = /^GYM_[A-Za-z0-9_.:-]+$/;
+
+  /**
+   * True when RuleParams explicitly defines a positive finite time cap for the given date's weekday/weekend key.
+   * @param {string} dateIso @param {Record<string, any>} params RuleParams map
+   * @returns {boolean}
+   */
+  function hasCapFor(dateIso, params) {
+    var dow = new Date(toMs(dateIso)).getUTCDay();
+    var key = (dow === 0 || dow === 6) ? 'time.cap.weekend' : 'time.cap.weekday';
+    var n = Number(params ? params[key] : undefined);
+    return isFinite(n) && n > 0;
+  }
+
   /**
    * Hard time cap of a day in minutes: time.cap.weekday / time.cap.weekend from RuleParams, fallback 90.
    * @param {string} dateIso @param {Record<string, any>} params RuleParams map
@@ -62,6 +76,58 @@ var OutlookCore = (function () {
     var key = weekend ? 'time.cap.weekend' : 'time.cap.weekday';
     var n = Number(params ? params[key] : undefined);
     return isFinite(n) && n > 0 ? n : 90;
+  }
+
+  /**
+   * Default session time budget for an outlook day without explicit minutes: RuleParams cap clamped to 30..90.
+   * @param {string} dateIso @param {Record<string, any>} params RuleParams map
+   * @returns {number}
+   */
+  function defaultMinutesFor(dateIso, params) {
+    var rounded = Math.round(Number(capFor(dateIso, params)) || 90);
+    return Math.max(MIN_MINUTES, Math.min(MAX_MINUTES, rounded));
+  }
+
+  /**
+   * Active Gym_IDs from the Gyms sheet rows.
+   * @param {any[]} gyms
+   * @returns {string[]}
+   */
+  function activeGymIds(gyms) {
+    return (Array.isArray(gyms) ? gyms : [])
+      .filter(function (g) { return g && (!g.Active || String(g.Active).toUpperCase() === 'TRUE' || String(g.Active).trim() === '1'); })
+      .map(function (g) { return String(g.Gym_ID || '').trim(); })
+      .filter(Boolean);
+  }
+
+  /**
+   * Most recent valid active Gym_ID scanned backwards from Sessions rows (does not rely on Object.keys insertion order).
+   * @param {any[]} sessionRows @param {string[]} activeIds
+   * @returns {string}
+   */
+  function lastActiveGym(sessionRows, activeIds) {
+    var rows = Array.isArray(sessionRows) ? sessionRows : [];
+    var active = Array.isArray(activeIds) ? activeIds : [];
+    for (var i = rows.length - 1; i >= 0; i--) {
+      var sg = String(rows[i] && rows[i].Gym_ID || '').trim();
+      if (sg && GYM_ID_RE.test(sg) && (!active.length || active.indexOf(sg) >= 0)) return sg;
+    }
+    return '';
+  }
+
+  /**
+   * Picks the first candidate Gym_ID that matches the id pattern and (when activeIds is non-empty) is active.
+   * @param {string[]} candidates @param {string[]} activeIds
+   * @returns {string}
+   */
+  function resolveDefaultGym(candidates, activeIds) {
+    var list = Array.isArray(candidates) ? candidates : [];
+    var active = Array.isArray(activeIds) ? activeIds : [];
+    for (var i = 0; i < list.length; i++) {
+      var g = String(list[i] || '').trim();
+      if (g && GYM_ID_RE.test(g) && (!active.length || active.indexOf(g) >= 0)) return g;
+    }
+    return '';
   }
 
   /** @param {any} v @returns {number} */
@@ -280,7 +346,10 @@ var OutlookCore = (function () {
   }
 
   return {
-    weekOf: weekOf, parseIsoDay: parseIsoDay, weekdayPatterns: weekdayPatterns, capFor: capFor, revOf: revOf,
+    weekOf: weekOf, parseIsoDay: parseIsoDay, weekdayPatterns: weekdayPatterns,
+    hasCapFor: hasCapFor, capFor: capFor, defaultMinutesFor: defaultMinutesFor,
+    activeGymIds: activeGymIds, lastActiveGym: lastActiveGym, resolveDefaultGym: resolveDefaultGym,
+    revOf: revOf,
     validateDay: validateDay, validateBatch: validateBatch, capacityDiff: capacityDiff,
     rangeSet: rangeSet, applyToRows: applyToRows, applyToDays: applyToDays,
     MIN_MINUTES: MIN_MINUTES, MAX_NOTE: MAX_NOTE, TRAINING_VALUES: TRAINING_VALUES

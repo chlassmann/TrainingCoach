@@ -537,35 +537,50 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     const gymSel = findId(saf, 'flow-gym');
     assert.ok(gymSel && gymSel.children.some((/** @type {any} */ o) => o.value === 'GYM_a' && o.attrs.selected !== undefined), 'Gym select preselected from Ausblick');
   }]);
-  queue.push(['One-click Schnellstart bei normaler Bereitschaft + aufklappbare Detail-Karten (Offline-Modus & Tages-Vorschau)', async () => {
-    const qp = L.quickStartPlan({ eff: { gym: 'GYM_a', bud: 60, noTraining: false }, lastGym: 'GYM_a', boot: BOOT, safetyState: null, today: TODAY });
-    assert.strictEqual(qp.available, true);
-    assert.strictEqual(qp.code, 'B2');
-    assert.strictEqual(qp.gym, 'GYM_a');
-    assert.strictEqual(qp.bud, 60);
-    // Sleep >= 420 min prefills A2 for quick start
-    const qpA = L.quickStartPlan({ eff: { gym: 'GYM_a', bud: 45, noTraining: false }, lastGym: '', boot: Object.assign({}, BOOT, { bodyToday: { sleepMin: 450 } }), safetyState: null, today: TODAY });
-    assert.strictEqual(qpA.code, 'A2');
-    // Blocked or rest day hides quick start
-    assert.strictEqual(L.quickStartPlan({ eff: { gym: 'GYM_a', bud: 60, noTraining: false }, lastGym: 'GYM_a', boot: BOOT, safetyState: { blocked: true }, today: TODAY }).available, false);
-    assert.strictEqual(L.quickStartPlan({ eff: { gym: 'GYM_a', bud: 60, noTraining: true }, lastGym: 'GYM_a', boot: BOOT, safetyState: null, today: TODAY }).available, false);
-    // Wire with normal boot + Schnellstart 1-click enters runner and enqueues readiness + session_start
-    const w = wire({ nlEnv: () => ({ ok: true, data: { ok: true, plan: Object.assign({}, PLAN, { gymId: 'GYM_a', timeBudgetMin: 60 }), gymId: 'GYM_a', timeBudgetMin: 60, estMin: 50, warnings: [], proposals: [], weekAfter: {} } }) });
+  queue.push(['One-click Schnellstart (fail-closed: erst nach bestätigter Bereitschaft) + aufklappbare Detail-Karten (Offline-Modus & Tages-Vorschau)', async () => {
+    // Without confirmed readiness for today: fail closed (D7), never silently invent B2
+    const qpMissing = L.quickStartPlan({ eff: { gym: 'GYM_a', bud: 60, noTraining: false }, lastGym: 'GYM_a', boot: BOOT, safetyState: null, today: TODAY });
+    assert.strictEqual(qpMissing.available, false);
+    assert.strictEqual(qpMissing.reason, 'readiness_required');
+    const qpStale = L.quickStartPlan({ eff: { gym: 'GYM_a', bud: 60, noTraining: false }, lastGym: 'GYM_a', boot: BOOT, safetyState: { date: '2026-01-01', code: 'A1', blocked: false }, today: TODAY });
+    assert.strictEqual(qpStale.available, false);
+    assert.strictEqual(qpStale.reason, 'readiness_required');
+    // Once today's readiness is confirmed cleanly -> Schnellstart is available with that exact code
+    const qpOk = L.quickStartPlan({ eff: { gym: 'GYM_a', bud: 45, noTraining: false }, lastGym: 'GYM_a', boot: BOOT, safetyState: { date: TODAY, code: 'A2', blocked: false, painMode: null }, today: TODAY });
+    assert.strictEqual(qpOk.available, true);
+    assert.strictEqual(qpOk.code, 'A2');
+    assert.strictEqual(qpOk.gym, 'GYM_a');
+    assert.strictEqual(qpOk.bud, 45);
+    assert.strictEqual(qpOk.alreadySaved, true);
+    // Blocked, painMode, or rest day hides quick start
+    assert.strictEqual(L.quickStartPlan({ eff: { gym: 'GYM_a', bud: 60, noTraining: false }, lastGym: 'GYM_a', boot: BOOT, safetyState: { date: TODAY, code: 'B2', blocked: true }, today: TODAY }).available, false);
+    assert.strictEqual(L.quickStartPlan({ eff: { gym: 'GYM_a', bud: 60, noTraining: true }, lastGym: 'GYM_a', boot: BOOT, safetyState: { date: TODAY, code: 'B2', blocked: false }, today: TODAY }).available, false);
+    // Wire without readiness: Schnellstart card stays hidden, detail cards render with native toggle handler
+    const wNo = wire();
+    wNo.flow.start(); await tick();
+    const qsNo = findId(wNo.doc.getElementById('tab-heute'), 'flow-quickstart');
+    assert.ok(qsNo && qsNo.hidden === true, 'Schnellstart hidden before readiness check');
+    const foldOffNo = findId(wNo.doc.getElementById('tab-heute'), 'flow-fold-offline');
+    assert.ok(foldOffNo && foldOffNo.listeners && Array.isArray(foldOffNo.listeners.toggle), 'uses native details toggle event');
+    // Wire with confirmed clean readiness for today + Schnellstart 1-click enters runner
+    const w = wire({
+      store: new Map([['tc.safety.v1', JSON.stringify({ date: TODAY, code: 'B2', blocked: false, painMode: null })]]),
+      nlEnv: () => ({ ok: true, data: { ok: true, plan: Object.assign({}, PLAN, { gymId: 'GYM_a', timeBudgetMin: 60 }), gymId: 'GYM_a', timeBudgetMin: 60, estMin: 50, warnings: [], proposals: [], weekAfter: {} } })
+    });
     w.flow.start(); await tick();
     const tabH = w.doc.getElementById('tab-heute');
     const qsBtn = findId(tabH, 'flow-qs-btn');
-    assert.ok(qsBtn, 'Schnellstart button rendered on Heute');
+    assert.ok(qsBtn, 'Schnellstart button rendered on Heute once readiness is confirmed');
     assert.ok(textOf(qsBtn).includes('Schnellstart') && textOf(qsBtn).includes('B2'), 'Schnellstart label names code: ' + textOf(qsBtn));
     const foldOff = findId(tabH, 'flow-fold-offline');
     const foldPrev = findId(tabH, 'flow-fold-preview');
     assert.ok(foldOff && foldOff.tag === 'details', 'collapsible Offline-Modus card present');
     assert.ok(foldPrev && foldPrev.tag === 'details', 'collapsible Tages-Vorschau card present');
     assert.ok(textOf(foldPrev).includes('Barbell Bench Press'), 'Tages-Vorschau lists cached exercise');
-    // 1 click on Schnellstart commits readiness and starts runner
+    // 1 click on Schnellstart starts runner directly using the confirmed readiness
     qsBtn.listeners.click[0]();
     await tick(); await tick();
     assert.strictEqual(w.flow.getStage(), 'run', '1-click Schnellstart enters runner directly');
-    assert.ok(w.q.some((/** @type {any} */ o) => o.type === 'readiness'), 'readiness op queued');
     assert.ok(w.q.some((/** @type {any} */ o) => o.type === 'session_start'), 'session_start op queued');
     // Regression: real browser Element.children is an HTMLCollection without .filter()
     const wCol = wire();

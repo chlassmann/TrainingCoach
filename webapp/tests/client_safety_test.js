@@ -324,14 +324,20 @@ test('BodyMetrics sleep prefill: bodyToday.sleepMin prefills sleep chip (A/B/C) 
   assert.strictEqual(buttons(u2.root, 'C: unter 6 Std.')[0].attrs['aria-pressed'], 'true', 'manual sleep selection survives later refresh()');
 });
 
-test('quickCommit: commits normal readiness once, reuses clean state without duplicate op, and refuses when blocked or in painMode', () => {
+test('quickCommit: fails closed without explicit readiness and red-flag confirmation, commits once, reuses clean state, and refuses when blocked', () => {
+  const allFalse = Object.fromEntries(S.RED_KEYS.map((k) => [k, false]));
   const u = flowUi({ open: [] });
-  const r1 = S.quickCommit({ sleep: 'B', energy: 2 });
+  // Must refuse silent B2 default or missing red-flag confirmation (D7)
+  assert.strictEqual(S.quickCommit({}).ok, false, 'refuses missing sleep/energy');
+  assert.strictEqual(S.quickCommit({ sleep: 'B', energy: 2 }).ok, false, 'refuses missing red-flag confirmation');
+  assert.strictEqual(S.quickCommit({ sleep: 'B', energy: 2, redFlagsConfirmed: true, redFlags: { ...allFalse, chest_pain: true } }).ok, false, 'refuses any positive red flag');
+  assert.strictEqual(u.q.length, 0, 'no readiness op enqueued on refused quickCommit calls');
+  const r1 = S.quickCommit({ sleep: 'B', energy: 2, redFlagsConfirmed: true, redFlags: allFalse });
   assert.strictEqual(r1.ok, true);
   assert.strictEqual(r1.state.code, 'B2');
   assert.strictEqual(r1.state.blocked, false);
   assert.strictEqual(u.q.length, 1, 'one readiness op enqueued');
-  const r2 = S.quickCommit({ sleep: 'A', energy: 1 });
+  const r2 = S.quickCommit({ sleep: 'A', energy: 1, redFlagsConfirmed: true, redFlags: allFalse });
   assert.strictEqual(r2.ok, true);
   assert.strictEqual(r2.state.code, 'B2', 'already committed clean state is reused');
   assert.strictEqual(u.q.length, 1, 'no duplicate readiness op enqueued');
@@ -340,7 +346,7 @@ test('quickCommit: commits normal readiness once, reuses clean state without dup
   uBlk.tap('B: 6 bis 7 Std.'); uBlk.tap('2: normal'); uBlk.tap(S.TEXTS.ui.flag); uBlk.tap(S.TEXTS.ui.next);
   uBlk.tap(S.TEXTS.ui.yes); uBlk.tap(S.TEXTS.ui.next); // red flag -> blocked
   assert.strictEqual(S.getState().blocked, true);
-  const rBlk = S.quickCommit({ sleep: 'B', energy: 2 });
+  const rBlk = S.quickCommit({ sleep: 'B', energy: 2, redFlagsConfirmed: true, redFlags: allFalse });
   assert.strictEqual(rBlk.ok, false, 'quickCommit refused on blocked state');
 });
 

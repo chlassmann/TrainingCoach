@@ -288,7 +288,7 @@ function installRemoteState() {
     deviceId,
     load() {
       if (window.TcOffline && typeof window.TcOffline.isOffline === 'function' && window.TcOffline.isOffline()) {
-        return Promise.resolve({});
+        return Promise.resolve(null);
       }
       if (inflightLoad) return inflightLoad;
       inflightLoad = apiFetch('/api/state', { method: 'GET', skipAuthLogout: true })
@@ -409,7 +409,8 @@ function initPwaLifecycle() {
     (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches) ||
     window.navigator.standalone === true;
   state.pwaInstalled = Boolean(standalone);
-  state.pwaIsIOS = /iphone|ipad|ipod/i.test(String(window.navigator.userAgent || ''));
+  const ua = String(window.navigator.userAgent || '');
+  state.pwaIsIOS = /iphone|ipad|ipod/i.test(ua) || (/macintosh/i.test(ua) && Number(window.navigator.maxTouchPoints || 0) > 1);
   state.isOnline = window.navigator.onLine !== false;
 
   window.addEventListener('beforeinstallprompt', (ev) => {

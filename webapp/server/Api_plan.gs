@@ -268,10 +268,9 @@ function ApiPlan_buildInput_(ss, p) {
   var weekStart = Rules.weekOf(p.date);
 
   // weekRows: Sets of the current Fri-Thu week (same adapter as the volume cross check) with Session_Type joined from Sessions
-  var typeOf = {}, gymOfSession = {}, gymToday = '';
+  var typeOf = {}, gymToday = '';
   objs(sess).forEach(function (r) {
     typeOf[String(r.Session_ID)] = String(r.Session_Type);
-    gymOfSession[String(r.Session_ID)] = String(r.Gym_ID);
     if (Rules.isoDateCell(r.Date, fmt) === p.date && r.Gym_ID) gymToday = String(r.Gym_ID);
   });
   var vi = Rules.buildVolumeInput({ Sets: sets, ExerciseAlias: { header: [], rows: [] }, ExerciseMuscle: { header: [], rows: [] }, RuleParams: { header: [], rows: [] } }, { formatDate: fmt });
@@ -306,17 +305,27 @@ function ApiPlan_buildInput_(ss, p) {
     outRows.forEach(function (r) { if (r.Date === p.date) outRow = r; });
   }
   // Default gym (last session's active gym, else first active gym) & default time budget (RuleParams time.cap.*, clamped 30..90)
-  var lastGym = '';
-  var sessionIds = Object.keys(gymOfSession);
-  if (sessionIds.length) lastGym = gymOfSession[sessionIds[sessionIds.length - 1]];
-  var activeGymIds = (pin.gyms || []).filter(function (g) { return !g.Active || String(g.Active).toUpperCase() === 'TRUE' || String(g.Active).trim() === '1'; }).map(function (g) { return String(g.Gym_ID || '').trim(); }).filter(Boolean);
+  var sessObjs = objs(sess);
+  var hasOutlookCore = typeof OutlookCore !== 'undefined' && typeof OutlookCore.resolveDefaultGym === 'function';
+  var activeGymIds = hasOutlookCore
+    ? OutlookCore.activeGymIds(pin.gyms || [])
+    : (pin.gyms || []).filter(function (g) { return !g.Active || String(g.Active).toUpperCase() === 'TRUE' || String(g.Active).trim() === '1'; }).map(function (g) { return String(g.Gym_ID || '').trim(); }).filter(Boolean);
+  var lastGym = hasOutlookCore ? OutlookCore.lastActiveGym(sessObjs, activeGymIds) : '';
+  if (!hasOutlookCore) {
+    for (var sIdx = sessObjs.length - 1; sIdx >= 0; sIdx--) {
+      var sg = String(sessObjs[sIdx] && sessObjs[sIdx].Gym_ID || '').trim();
+      if (sg && /^GYM_[A-Za-z0-9_.:-]+$/.test(sg) && (!activeGymIds.length || activeGymIds.indexOf(sg) >= 0)) { lastGym = sg; break; }
+    }
+  }
   var firstActiveGym = activeGymIds[0] || '';
-  var defaultGym = '';
-  [gymToday, lastGym, firstActiveGym].forEach(function (g) {
-    if (!defaultGym && g && /^GYM_[A-Za-z0-9_.:-]+$/.test(g) && (!activeGymIds.length || activeGymIds.indexOf(g) >= 0)) defaultGym = g;
-  });
+  var defaultGym = hasOutlookCore
+    ? OutlookCore.resolveDefaultGym([gymToday, lastGym, firstActiveGym], activeGymIds)
+    : ([gymToday, lastGym, firstActiveGym].filter(function (g) { return g && /^GYM_[A-Za-z0-9_.:-]+$/.test(g) && (!activeGymIds.length || activeGymIds.indexOf(g) >= 0); })[0] || '');
   if (!defaultGym) defaultGym = String(gymToday || lastGym || firstActiveGym || '');
   var defaultMinutesFor = function (/** @type {string} */ isoDate) {
+    if (typeof OutlookCore !== 'undefined' && typeof OutlookCore.defaultMinutesFor === 'function') {
+      return OutlookCore.defaultMinutesFor(isoDate, params);
+    }
     var rawCap = (typeof OutlookCore !== 'undefined' && typeof OutlookCore.capFor === 'function')
       ? OutlookCore.capFor(isoDate, params)
       : (function () {
@@ -324,8 +333,15 @@ function ApiPlan_buildInput_(ss, p) {
           var v = Number(params[(dw === 0 || dw === 6) ? 'time.cap.weekend' : 'time.cap.weekday']);
           return isFinite(v) && v > 0 ? v : 90;
         })();
-    var rounded = Math.round(Number(rawCap) || 90);
-    return Math.max(30, Math.min(90, rounded));
+    return Math.max(30, Math.min(90, Math.round(Number(rawCap) || 90)));
+  };
+  var hasConfiguredCapFor = function (/** @type {string} */ isoDate) {
+    if (typeof OutlookCore !== 'undefined' && typeof OutlookCore.hasCapFor === 'function') {
+      return OutlookCore.hasCapFor(isoDate, params);
+    }
+    var dw = new Date(Date.parse(String(isoDate) + 'T00:00:00Z')).getUTCDay();
+    var v = Number(params[(dw === 0 || dw === 6) ? 'time.cap.weekend' : 'time.cap.weekday']);
+    return isFinite(v) && v > 0;
   };
   // the training days of this week are exactly the outlook days with Training=yes; PlanCore plans them as a whole
   var weekEnd = new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
@@ -339,7 +355,10 @@ function ApiPlan_buildInput_(ss, p) {
   });
   var splitWarnings = (resolved.warnings || []).filter(function (w) {
     if (w && w.code === 'outlook_gym_missing' && defaultGym) return false;
-    if (w && w.code === 'outlook_budget_missing') return false;
+    if (w && w.code === 'outlook_budget_missing') {
+      var mDate = /^(\d{4}-\d{2}-\d{2}):/.exec(String(w.msg || ''));
+      if (mDate && hasConfiguredCapFor(mDate[1])) return false;
+    }
     return true;
   });
   var lowerMuscles = [];

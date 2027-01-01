@@ -1,17 +1,18 @@
 // Per-user runtime cache with a cheap change check instead of a periodic full re-read of the whole workspace.
 //
 // Before: every 120 s (and after every write error) the server re-read every table and every chunk (~100+ reads), kept alive by the
-// client's 5 s pollers. Now: at most every CHECK_INTERVAL_MS one query "tables with updatedAt > cursor" (1 read when nothing changed);
-// only tables another writer changed are reloaded. Every table write bumps its meta `updatedAt` (saveTablesToFirestore), our own
-// writes are recognised by the `updatedAt` the commit returned. Without the composite index (firestore.indexes.json) the check fails
-// with 400/412 and the cache falls back to the old periodic full hydrate.
+// client's 5 s pollers. Now: at most every CHECK_INTERVAL_MS (60 s, raised from 15 s) one query "tables with updatedAt > cursor"
+// (1 read when nothing changed); only tables another writer changed are reloaded. Every table write bumps its meta `updatedAt`
+// (saveTablesToFirestore), our own writes are recognised by the `updatedAt` the commit returned. Without the composite index
+// (firestore.indexes.json) the check fails with 400/412 and the cache falls back to a periodic full hydrate (FULL_REFRESH_MS = 30 min).
 // Write errors no longer drop the cache: the tables of the failed flush are saved again before the next request (after
-// MAX_SAVE_RETRIES failures the cache is rebuilt). A full hydrate every SAFETY_HYDRATE_MS catches deletes/renames elsewhere.
+// MAX_SAVE_RETRIES failures the cache is rebuilt). A full hydrate every SAFETY_HYDRATE_MS (4 h, raised from 30 min) catches tables
+// deleted or renamed elsewhere — deliberately trading up to 4 h delay on rare external table deletes/renames for far fewer reads.
 
 export const CHECK_INTERVAL_MS = 60_000;
-export const FULL_REFRESH_MS = 120_000;
+export const FULL_REFRESH_MS = 30 * 60_000; // fallback while composite index is missing/unavailable (raised from 2 min to avoid runaway reads)
 export const CHECK_RETRY_MS = 10 * 60_000;
-/** Safety net: a full hydrate now and then catches what the change check cannot see (tables deleted or renamed elsewhere). */
+/** Safety net: a full hydrate every 4 h (deliberately raised from 30 min) catches tables deleted or renamed elsewhere. */
 export const SAFETY_HYDRATE_MS = 4 * 60 * 60_000;
 /** The change query looks this far behind the cursor: `updatedAt` is the time a write was received, which can be a little before
  * it became visible. Re-seen tables are skipped by their known `updatedAt`, so the overlap costs at most a few reads. */

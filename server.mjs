@@ -96,6 +96,9 @@ async function requireFirebaseAuth(req, res) {
     res.status(403).json({ error: 'E-Mail-Adresse ist nicht verifiziert.' });
     return null;
   }
+  if (!enforceApiRateLimit(res, `uid:${user.uid}`, API_RATE_MAX_PER_UID)) {
+    return null;
+  }
   return { idToken, user };
 }
 
@@ -352,6 +355,8 @@ function renderIndex(query) {
 }
 
 const app = express();
+// Cloud Run terminates TLS behind a single reverse proxy hop; trust that hop so req.ip reflects the real client IP.
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '15mb' }));
 app.use(
   express.static(path.join(ROOT, 'public'), {
@@ -374,18 +379,16 @@ app.get('/health', (_req, res) => {
 });
 
 // Sliding-window API rate limiter (protects Firestore against runaway client loops / scripts without extra Cloud Functions or DB reads).
+// Authenticated requests are bucketed by verified Firebase UID (in requireFirebaseAuth) so users behind a shared proxy/NAT never
+// throttle each other; a coarser pre-auth IP bucket guards unauthenticated floods.
 const API_RATE_WINDOW_MS = 60_000;
-const API_RATE_MAX_PER_KEY = 120;
+const API_RATE_MAX_PER_UID = 120;
+const API_RATE_MAX_PER_IP = 300;
 /** @type {Map<string, { count: number, resetAt: number }>} */
 const apiRateBuckets = new Map();
 
-function apiRateLimitKey(req) {
-  return String(req.ip || req.socket?.remoteAddress || 'unknown');
-}
-
-app.use('/api', (req, res, next) => {
+function enforceApiRateLimit(res, key, maxRequests) {
   const now = Date.now();
-  const key = apiRateLimitKey(req);
   let bucket = apiRateBuckets.get(key);
   if (!bucket || now >= bucket.resetAt) {
     bucket = { count: 0, resetAt: now + API_RATE_WINDOW_MS };
@@ -397,13 +400,20 @@ app.use('/api', (req, res, next) => {
     }
   }
   bucket.count += 1;
-  if (bucket.count > API_RATE_MAX_PER_KEY) {
+  if (bucket.count > maxRequests) {
     const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
     res.setHeader('Retry-After', String(retryAfterSec));
-    return res.status(429).json({
+    res.status(429).json({
       error: `Zu viele Anfragen (Schutz vor Endlosschleifen). Bitte in ${retryAfterSec} s erneut versuchen.`,
     });
+    return false;
   }
+  return true;
+}
+
+app.use('/api', (req, res, next) => {
+  const ipKey = `ip:${String(req.ip || req.socket?.remoteAddress || 'unknown')}`;
+  if (!enforceApiRateLimit(res, ipKey, API_RATE_MAX_PER_IP)) return;
   return next();
 });
 
@@ -1132,12 +1142,14 @@ app.post('/api/rpc/:fn', async (req, res) => {
   try {
     let shouldDrainJobs = false;
     const result = await enqueueForUser(auth.user.uid, async () => {
-      const entry = await hydrateOrReuseUser(
-        auth.user.uid,
-        auth.idToken,
-        auth.user.email || 'coach@local.dev',
-        false
-      );
+      const entry =
+        (fnName === 'api_llmDebug' && workspaceCache.peek(auth.user.uid)) ||
+        (await hydrateOrReuseUser(
+          auth.user.uid,
+          auth.idToken,
+          auth.user.email || 'coach@local.dev',
+          false
+        ));
       const gas = entry.runtime.context;
       const ss = entry.runtime.spreadsheet;
       if (typeof gas[fnName] !== 'function') {

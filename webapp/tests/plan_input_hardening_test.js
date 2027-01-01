@@ -84,7 +84,7 @@ function harness(opts) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_config.gs'), 'utf8'), c, { filename: 'Api_config.gs' });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_plan.gs'), 'utf8'), c, { filename: 'Api_plan.gs' });
   if (opts.weekPlanTab) vm.runInContext(fs.readFileSync(path.join(__dirname, '../server/Api_jobs.gs'), 'utf8'), c, { filename: 'Api_jobs.gs' }); // D209: the REAL lock/read/append helpers (replace the ApiJobs_readTable_ stub)
-  Object.assign(c, { Api_log_: (/** @type {string} */ level, /** @type {string} */ fn, /** @type {string} */ msg, /** @type {any} */ ctx) => { logs.push({ level: level, fn: fn, msg: msg, ctx: ctx }); } }); /* Api.gs ships its own console-based Api_log_ — replace it with the capture */
+  Object.assign(c, { Api_log_: (/** @type {string} */ level, /** @type {string} */ fn, /** @type {string} */ msg, /** @type {any} */ ctx) => { logs.push({ level: level, fn: fn, msg: msg, ctx: ctx }); }, Api_todayIso_: () => '2026-12-25' }); /* Api.gs ships its own console-based Api_log_ and clock-based Api_todayIso_ — pin both for deterministic tests */
   const run = (/** @type {string} */ code) => vm.runInContext(code, c);
   return { run, sheets, logs };
 }

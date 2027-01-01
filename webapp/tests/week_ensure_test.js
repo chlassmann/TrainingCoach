@@ -246,12 +246,12 @@ test('horizon_update fills standard gym/time defaults when outlook fields are mi
     (/** @type {any} */ e) => e && e.code === 'OUTLOOK_INCOMPLETE' && /2027-01-02/.test(e.message) && /Gym/.test(e.message) && !/Zeitbudget/.test(e.message)
   );
 
-  // Row outside 14-day window -> ignored (no confirmed training day in horizon)
+  // Row outside 14-day window -> ignored (no confirmed training day in horizon; distinct from OUTLOOK_INCOMPLETE)
   rc.ApiPlan_readPlanInputs_ = () => ({ exercises: [], exerciseMuscle: [], gyms: [{ Gym_ID: 'GYM_std', Active: 'TRUE' }] });
   rc.ApiJobs_outlookRows_ = () => [{ Date: '2027-01-25', Training: 'yes', Gym_ID: '', Time_Budget_Min: '' }];
   assert.throws(
     () => rc.ApiJobs_loadRaw_(fakeSs, { date: '2027-01-01' }, true),
-    (/** @type {any} */ e) => e && e.code === 'OUTLOOK_INCOMPLETE' && /Kein bestätigter Trainingstag/.test(e.message)
+    (/** @type {any} */ e) => e && e.code === 'OUTLOOK_NO_TRAINING_DAY' && /Kein bestätigter Trainingstag/.test(e.message)
   );
 
   // AgentsCore marks OUTLOOK_INCOMPLETE as permanent (no retries)

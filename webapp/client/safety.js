@@ -221,7 +221,8 @@ var TcSafety = (function () {
     var rm = remoteStore();
     if (!rm || typeof rm.load !== 'function') return;
     Promise.resolve(rm.load()).then(function (/** @type {any} */ items) {
-      var s = items && items.safety && items.safety.value;
+      if (!items || items.offline) return;
+      var s = items.safety && items.safety.value;
       if (!s || typeof s !== 'object') return;
       var usable = s.date === ctx.isoToday() || !!s.painMode;
       if (!usable || (current && current.date === ctx.isoToday())) return;
@@ -454,9 +455,12 @@ var TcSafety = (function () {
   }
 
   /**
-   * One-click normal readiness commit (no warning flag). Refuses if today is blocked or painMode is active (D7).
-   * If today's readiness is already committed cleanly, returns it without enqueueing a duplicate op.
-   * @param {{sleep?:string, energy?:number}} [opts]
+   * One-click normal readiness commit (no warning flag). Fails closed (D7):
+   * - If today's readiness is already committed cleanly, returns it without enqueueing a duplicate op.
+   * - Refuses if today is blocked or painMode is active (including carried pain mode).
+   * - Otherwise requires explicit sleep (A/B/C), energy (1/2/3), and explicit all-false red_flags confirmation
+   *   (no silent B2 default and no skipping the red-flag check).
+   * @param {{sleep?:string, energy?:number, redFlagsConfirmed?:boolean, redFlags?:Record<string, boolean>}} [opts]
    * @returns {{ok:boolean, state:any, msg?:string}}
    */
   function quickCommit(opts) {
@@ -469,11 +473,20 @@ var TcSafety = (function () {
     }
     if (carriedPain()) return { ok: false, state: current, msg: 'Schmerzmodus aktiv – bitte regulär prüfen.' };
     var o = opts || {};
-    var sleep = /^(A|B|C)$/.test(String(o.sleep || '')) ? String(o.sleep) : 'B';
-    var energy = [1, 2, 3].indexOf(Number(o.energy)) >= 0 ? Number(o.energy) : 2;
+    var sleep = String(o.sleep || '');
+    var energy = Number(o.energy);
+    if (!/^(A|B|C)$/.test(sleep) || [1, 2, 3].indexOf(energy) < 0) {
+      return { ok: false, state: current, msg: 'Bitte Schlaf und Frische ausdrücklich wählen.' };
+    }
+    var rf = o.redFlags && typeof o.redFlags === 'object' ? o.redFlags : null;
+    if (o.redFlagsConfirmed !== true || !rf || !RED_KEYS.every(function (k) { return rf[k] === false; })) {
+      return { ok: false, state: current, msg: 'Bitte Warnzeichen-Fragen ausdrücklich beantworten.' };
+    }
+    var answers = { red_flags: /** @type {Record<string, boolean>} */ ({}) };
+    RED_KEYS.forEach(function (k) { answers.red_flags[k] = false; });
     var res = evaluate({ sleep: sleep, energy: energy, flag: false, painMode: null, keywords: keywords() });
     if (res.blocked || res.painMode) return { ok: false, state: current, msg: 'Bitte Sicherheitsfragen beantworten.' };
-    commit({ sleep: sleep, energy: energy, flag: false }, res, null, null);
+    commit({ sleep: sleep, energy: energy, flag: false }, res, answers, null);
     if (refreshFn) refreshFn();
     return { ok: true, state: current };
   }

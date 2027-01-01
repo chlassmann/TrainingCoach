@@ -261,6 +261,11 @@ function ApiJobs_loadRaw_(ss, p, horizon) {
   var day = scopeDays[0] || null;
   var dayCtx = PlanRevisionCore.dayContext(day, horizon ? {} : (p.dayOverride || {})); // B5: a revision's explicit p.dayOverride (gym/budget) wins over the outlook row; a horizon always plans from the outlook
   if (!dayCtx.ok) {
+    if (!day && !(p && p.dayOverride && p.dayOverride.gymId && Number(p.dayOverride.timeBudgetMin) > 0)) {
+      var noDayErr = new Error(dayCtx.err);
+      noDayErr.code = 'OUTLOOK_NO_TRAINING_DAY';
+      throw noDayErr;
+    }
     if (day && (!day.gymId || !day.minutes)) throw ApiJobs_outlookIncompleteError_(day);
     var dayErr = new Error(dayCtx.err);
     dayErr.code = 'OUTLOOK_INCOMPLETE';
@@ -322,31 +327,17 @@ function ApiJobs_outlookDefaults_(ss, ruleParams, gyms) {
       if (gt && gt.header && gt.header.length) gymRows = Rules.tableObjects(gt);
     }
   }
-  var activeIds = gymRows
-    .filter(function (g) { return g && (!g.Active || String(g.Active).toUpperCase() === 'TRUE' || String(g.Active).trim() === '1'); })
-    .map(function (g) { return String(g.Gym_ID || '').trim(); })
-    .filter(Boolean);
-  var lastGym = '';
+  var sRows = [];
   if (ss && typeof ss.getSheetByName === 'function' && typeof Api_readTail_ === 'function' && typeof Rules !== 'undefined' && typeof Rules.tableObjects === 'function') {
     try {
       var sSh = ss.getSheetByName('Sessions');
       if (sSh) {
         var win = typeof API_SESSIONS_WINDOW_ROWS === 'number' ? API_SESSIONS_WINDOW_ROWS : 200;
         var st = Api_readTail_(sSh, win);
-        if (st && st.header && st.header.length) {
-          var sRows = Rules.tableObjects(st);
-          for (var i = sRows.length - 1; i >= 0; i--) {
-            var sg = String(sRows[i].Gym_ID || '').trim();
-            if (sg && /^GYM_[A-Za-z0-9_.:-]+$/.test(sg) && (!activeIds.length || activeIds.indexOf(sg) >= 0)) { lastGym = sg; break; }
-          }
-        }
+        if (st && st.header && st.header.length) sRows = Rules.tableObjects(st);
       }
-    } catch (e) { lastGym = ''; }
+    } catch (e) { sRows = []; }
   }
-  var gymId = '';
-  [lastGym, activeIds[0] || ''].forEach(function (g) {
-    if (!gymId && g && /^GYM_[A-Za-z0-9_.:-]+$/.test(g)) gymId = g;
-  });
   var rp = ruleParams || {};
   if (!Object.keys(rp).length && ss && typeof ss.getSheetByName === 'function' && typeof Api_readTail_ === 'function' && typeof Api_params_ === 'function') {
     try {
@@ -354,9 +345,26 @@ function ApiJobs_outlookDefaults_(ss, ruleParams, gyms) {
       if (rpSh) rp = Api_params_(Api_readTail_(rpSh, 500));
     } catch (e) { rp = {}; }
   }
+  var hasCore = typeof OutlookCore !== 'undefined' && typeof OutlookCore.resolveDefaultGym === 'function';
+  var activeIds = hasCore
+    ? OutlookCore.activeGymIds(gymRows)
+    : gymRows.filter(function (g) { return g && (!g.Active || String(g.Active).toUpperCase() === 'TRUE' || String(g.Active).trim() === '1'); }).map(function (g) { return String(g.Gym_ID || '').trim(); }).filter(Boolean);
+  var lastGym = hasCore ? OutlookCore.lastActiveGym(sRows, activeIds) : '';
+  if (!hasCore) {
+    for (var i = sRows.length - 1; i >= 0; i--) {
+      var sg = String(sRows[i] && sRows[i].Gym_ID || '').trim();
+      if (sg && /^GYM_[A-Za-z0-9_.:-]+$/.test(sg) && (!activeIds.length || activeIds.indexOf(sg) >= 0)) { lastGym = sg; break; }
+    }
+  }
+  var gymId = hasCore
+    ? OutlookCore.resolveDefaultGym([lastGym, activeIds[0] || ''], activeIds)
+    : ([lastGym, activeIds[0] || ''].filter(function (g) { return g && /^GYM_[A-Za-z0-9_.:-]+$/.test(g); })[0] || '');
   return {
     gymId: gymId,
     minutesFor: function (dateIso) {
+      if (typeof OutlookCore !== 'undefined' && typeof OutlookCore.defaultMinutesFor === 'function') {
+        return OutlookCore.defaultMinutesFor(dateIso, rp);
+      }
       var cap = (typeof OutlookCore !== 'undefined' && typeof OutlookCore.capFor === 'function')
         ? OutlookCore.capFor(dateIso, rp)
         : (function () {
@@ -851,14 +859,6 @@ function jobsTick_() {
 // ---------- P8 week-start handler: triggered on app start on the configured 1st day of the week (Config.week_start_day) ----------
 
 
-/**
- * Config-driven week-start planner runner: reads Config.week_start_day (not hard-coded).
- * mode true: exits immediately on every day but the week-start day. mode 'catchup' (App Start hook): on the week-start day as
- * true; on any other day it plans the week only when no job of this week exists yet (missed week-start day), so a later app
- * start neither re-plans (ApiWeekPlan_ensure_ over 14 days) nor retries a failed job (paid LLM call) on every start.
- * false / omitted: always (time trigger, editor).
- * @param {boolean|string=} onlyOnFirstDay
- */
 /** Inspects the 14-day outlook horizon to see whether all confirmed training days have a valid gym and time budget (after applying standard defaults). */
 function ApiJobs_horizonOutlookStatus_(ss, today) {
   if (typeof OutlookCore === 'undefined' || typeof ApiJobs_outlookRows_ !== 'function' || typeof ApiWeekPlan_addDays_ !== 'function') {
@@ -874,6 +874,14 @@ function ApiJobs_horizonOutlookStatus_(ss, today) {
   return { complete: !bad, incomplete: bad, empty: false };
 }
 
+/**
+ * Config-driven week-start planner runner: reads Config.week_start_day (not hard-coded).
+ * mode true: exits immediately on every day but the week-start day. mode 'catchup' (App Start hook): on the week-start day as
+ * true; on any other day it plans the week only when no job of this week exists yet (missed week-start day), so a later app
+ * start neither re-plans (ApiWeekPlan_ensure_ over 14 days) nor retries a failed job (paid LLM call) on every start.
+ * false / omitted: always (time trigger, editor).
+ * @param {boolean|string=} onlyOnFirstDay
+ */
 function ApiJobs_weekPlanRun_(onlyOnFirstDay) {
   var result = { triggered: false, alreadyQueued: false, caughtUp: false, reason: '', today: '', weekStart: '', weekStartDow: 5, created: false, jobId: '' };
   try {

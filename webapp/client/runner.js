@@ -2344,8 +2344,9 @@ var TcRunner = (function () {
     function remoteCheck() {
       if (!remote || typeof remote.load !== 'function') return Promise.resolve();
       return Promise.resolve(remote.load()).then(function (/** @type {any} */ items) {
+        if (!items || items.offline) { rs.ready = true; if (st || rs.clearing) rs.pending = true; return; }
         rs.ready = true;
-        var cur = (items && items.runner) || null;
+        var cur = items.runner || null;
         var closedId = ctx.lsGet(CLOSED_KEY) || '';
         if (cur && cur.value && cur.value.st && closedId && cur.value.st.sessionId === closedId && !st) { rs.clearing = true; if (cur.deviceId === remote.deviceId) pushNow(false); return; } // finished here, the clear never reached the server
         var d = handoffDecision(cur, st, remote.deviceId, ctx.isoToday());

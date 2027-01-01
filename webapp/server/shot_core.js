@@ -13,7 +13,7 @@ var ShotCore = (function () {
   var MAX_B64_TOTAL = 1572864; // 1,5 MB of base64 per call (05 FN-18)
   var KINDS = ['body', 'nutrition', 'auto'];
   /** Must equal AgentsCore.PERMANENT (test client_shot.js pins it; the core modules cannot import each other in the shared bundle scope). */
-  var PERMANENT_CODES = ['BUDGET', 'GATE_BLOCKED', 'NOT_CONFIGURED', 'NO_ROUTE', 'UNSUPPORTED', 'BUNDLE_STALE', 'REJECTED', 'SCHEMA_FAIL', 'NOT_IMPLEMENTED', 'BAD_INPUT', 'BAD_PRICE', 'DECISION_PENDING', 'PAYLOAD_TOO_LARGE'];
+  var PERMANENT_CODES = ['BUDGET', 'GATE_BLOCKED', 'NOT_CONFIGURED', 'NO_ROUTE', 'UNSUPPORTED', 'BUNDLE_STALE', 'REJECTED', 'SCHEMA_FAIL', 'NOT_IMPLEMENTED', 'BAD_INPUT', 'BAD_PRICE', 'DECISION_PENDING', 'PAYLOAD_TOO_LARGE', 'OUTLOOK_INCOMPLETE'];
   var DAY_MS = 86400000;
   var TASK = 'AG-09';
   var PROMPT_ID = 'ag09_screenshot';

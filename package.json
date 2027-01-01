@@ -9,7 +9,7 @@
     "start": "node server.mjs",
     "build:client": "esbuild workspace_client.mjs --bundle --format=esm --outfile=public/workspace_client.js --target=es2020",
     "build": "node webapp/build.mjs && npm run build:client",
-    "lint": "node --check server.mjs && node --check gas_runtime.mjs && node --check firestore_store.mjs && node --check sheets_sync.mjs && node --check http_bridge.mjs && node --check http_bridge_worker.mjs"
+    "lint": "node --check server.mjs && node --check gas_runtime.mjs && node --check firestore_store.mjs && node --check sheets_sync.mjs && node --check http_bridge.mjs && node --check http_bridge_worker.mjs && node --check workspace_cache.mjs && node --check client_state.mjs && node --check firebase_auth.mjs && node --check firebase_config.mjs && node --check catalog_http.mjs && node --check workspace_client.mjs"
   },
   "dependencies": {
     "esbuild": "^0.28.2",

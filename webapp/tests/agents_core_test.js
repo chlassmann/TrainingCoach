@@ -482,6 +482,25 @@ test('D184 runPlanner: only allowlisted, raised candidates become recommendation
   assert.deepStrictEqual(r.proposal.payload.recommendations, r.recommendations);
 });
 
+test('D184 regression: up to 12 proposed_changes (skip + raise) pass DAILY/HORIZON schema; recs keep raises after skips and cap raised at 6', () => {
+  const cands = Array.from({ length: 12 }, (_, i) => ({ id: 'C' + i, topic: 'T' + i, text_de: 'x', change: 'none' }));
+  const mixed = Array.from({ length: 10 }, (_, i) => ({ candidate_id: 'C' + i, raise: 'skip', text_de: null, rationale_de: null }))
+    .concat([
+      { candidate_id: 'C10', raise: 'raise', text_de: 'ok', rationale_de: 'grund' },
+      { candidate_id: 'UNKNOWN', raise: 'raise', text_de: null, rationale_de: null }
+    ]);
+  assert.deepStrictEqual(LlmCore.validate(AgentsCore.DAILY_SCHEMA, Object.assign({}, GOOD, { proposed_changes: mixed })), []);
+  assert.strictEqual(LlmCore.validate(AgentsCore.HORIZON_SCHEMA, Object.assign({}, GOOD, { scope: 'horizon', proposed_changes: mixed })).length, 0);
+  const r = AgentsCore.runDailyPlan(input({ evidenceCandidates: cands }), { llmCall: gateway(Object.assign({}, GOOD, { proposed_changes: mixed })), rules });
+  assert.strictEqual(r.ok, true);
+  assert.deepStrictEqual(r.recommendations.map((/** @type {any} */ x) => x.candidate_id), ['C10']);
+  const manyRaises = Array.from({ length: 12 }, (_, i) => ({ candidate_id: 'C' + i, raise: 'raise', text_de: 'ok', rationale_de: null }));
+  const r2 = AgentsCore.runDailyPlan(input({ evidenceCandidates: cands }), { llmCall: gateway(Object.assign({}, GOOD, { proposed_changes: manyRaises })), rules });
+  assert.strictEqual(r2.ok, true);
+  assert.strictEqual(r2.recommendations.length, 6);
+
+});
+
 test('D184 prompt: evidence_candidates travel in the data block, the instruction to raise them is in the system message', () => {
   const m = AgentsCore.buildDailyMessages(input({ evidenceCandidates: PACK.candidates }));
   assert.ok(/proposed_changes/.test(m[0].content) && /evidence_candidates/.test(m[0].content), 'system asks for proposed_changes');

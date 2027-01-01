@@ -33487,12 +33487,12 @@ var firebase_applet_config_default = {
   appId: "1:269137774929:web:def9a1636ad5e71315ab70",
   apiKey: "AIzaSyBQ60ZI9Mn8OF-xeGS9r1CNife71HYFw6M",
   authDomain: "gen-lang-client-0415943841.firebaseapp.com",
+  firestoreDatabaseId: "ai-studio-trainingcoach-fa55c9a9-f218-4c91-b591-da0545941452",
   storageBucket: "gen-lang-client-0415943841.firebasestorage.app",
   messagingSenderId: "269137774929",
-  measurementId: "",
+  measurementId: "G-4JZ0TEL81V",
   oAuthClientId: "269137774929-87horfaa6eg4mkf9ior9qvrmhf3sk1oe.apps.googleusercontent.com",
-  recaptchaSiteKey: "",
-  firestoreDatabaseId: "ai-studio-trainingcoach-fa55c9a9-f218-4c91-b591-da0545941452"
+  recaptchaSiteKey: ""
 };
 
 // firestore-database.json
@@ -33773,7 +33773,7 @@ function installRemoteState() {
     deviceId,
     load() {
       if (window.TcOffline && typeof window.TcOffline.isOffline === "function" && window.TcOffline.isOffline()) {
-        return Promise.resolve({});
+        return Promise.resolve(null);
       }
       if (inflightLoad) return inflightLoad;
       inflightLoad = apiFetch("/api/state", { method: "GET", skipAuthLogout: true }).then((body) => {
@@ -33872,7 +33872,8 @@ function initPwaLifecycle() {
   if (typeof window === "undefined") return;
   const standalone = typeof window.matchMedia === "function" && window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
   state.pwaInstalled = Boolean(standalone);
-  state.pwaIsIOS = /iphone|ipad|ipod/i.test(String(window.navigator.userAgent || ""));
+  const ua2 = String(window.navigator.userAgent || "");
+  state.pwaIsIOS = /iphone|ipad|ipod/i.test(ua2) || /macintosh/i.test(ua2) && Number(window.navigator.maxTouchPoints || 0) > 1;
   state.isOnline = window.navigator.onLine !== false;
   window.addEventListener("beforeinstallprompt", (ev) => {
     ev.preventDefault();

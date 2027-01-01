@@ -117,8 +117,9 @@ var TcFlow = (function () {
   }
 
   /**
-   * Computes whether 1-click workout start (normal readiness) is available and its exact parameters.
-   * Disabled whenever today is blocked, painMode is active, Ausblick explicitly sets noTraining, or no gym is known yet.
+   * Computes whether 1-click workout start is available and its exact parameters.
+   * Fail-closed (D7): requires today's readiness & safety gate to be explicitly completed and clean
+   * (no block, no painMode, no invented B2 default), no explicit rest day, and a known gym.
    * @param {{eff:{gym:string|null,bud:number|null,noTraining?:boolean}, lastGym:string, boot:any, safetyState:any, today:string, catalog?:any}} o
    * @returns {{available:boolean, reason?:string, gym:string, gymName:string, bud:number, sleep:string, energy:number, code:string, alreadySaved:boolean}}
    */
@@ -127,29 +128,17 @@ var TcFlow = (function () {
     if (sf && (sf.blocked || sf.painMode)) return { available: false, reason: 'safety', gym: '', gymName: '', bud: 0, sleep: '', energy: 0, code: '', alreadySaved: false };
     var eff = o.eff || { gym: null, bud: null, noTraining: false };
     if (eff.noTraining) return { available: false, reason: 'rest_day', gym: '', gymName: '', bud: 0, sleep: '', energy: 0, code: '', alreadySaved: false };
+    var m = sf && sf.date === o.today && sf.code ? /^([ABC])([123])/.exec(String(sf.code)) : null;
+    if (!m) return { available: false, reason: 'readiness_required', gym: '', gymName: '', bud: 0, sleep: '', energy: 0, code: '', alreadySaved: false };
     var b = o.boot || null;
     var gym = String(eff.gym || o.lastGym || (b && b.session && b.session.gymId) || '').trim();
     if (!gymRe().test(gym)) return { available: false, reason: 'no_gym', gym: '', gymName: '', bud: 0, sleep: '', energy: 0, code: '', alreadySaved: false };
     var rawBud = eff.bud || (b && b.session && Number(b.session.timeBudgetMin)) || dayCap(b, o.today) || 60;
     var bud = rawBud >= 10 && rawBud <= 240 ? Math.round(rawBud) : 60;
-    var sleep = 'B', energy = 2, code = 'B2', alreadySaved = false;
-    if (sf && sf.date === o.today && sf.code) {
-      var m = /^([ABC])([123])/.exec(String(sf.code));
-      if (m) { sleep = m[1]; energy = Number(m[2]); code = String(sf.code); alreadySaved = true; }
-    } else if (b) {
-      var rs = b.readinessState;
-      if (rs && rs.code && /^[AB][12]/.test(String(rs.code)) && !String(rs.sessionId || '')) {
-        sleep = String(rs.code).charAt(0);
-        energy = Number(String(rs.code).charAt(1));
-      } else if (b.bodyToday && b.bodyToday.sleepMin != null) {
-        var mins = Number(b.bodyToday.sleepMin);
-        if (isFinite(mins) && mins >= 420) sleep = 'A';
-      }
-      code = sleep + String(energy);
-    }
+    var sleep = m[1], energy = Number(m[2]), code = String(sf.code);
     var gOpts = gymOptions(b, o.lastGym || '', o.catalog || null);
     var match = gOpts.filter(function (x) { return x.id === gym; })[0];
-    return { available: true, gym: gym, gymName: match ? match.label : gymLabel(gym), bud: bud, sleep: sleep, energy: energy, code: code, alreadySaved: alreadySaved };
+    return { available: true, gym: gym, gymName: match ? match.label : gymLabel(gym), bud: bud, sleep: sleep, energy: energy, code: code, alreadySaved: true };
   }
 
 
@@ -361,6 +350,7 @@ var TcFlow = (function () {
     }
     var quickStartBusy = false;
     var foldOpen = { offline: false, preview: false };
+    var lastDetailsSig = '';
     /** @returns {boolean} */
     function isOfflineNow() { return typeof ctx.isOffline === 'function' ? !!ctx.isOffline() : false; }
     /** @returns {boolean} */
@@ -434,12 +424,38 @@ var TcFlow = (function () {
     function renderDetailsCards() {
       var box = ensureHojeSlot('flow-details', 'bootstrapInfo');
       if (!box || !doc) return;
-      box.textContent = '';
-      if (tab !== 'heute' || running || paused) { box.hidden = true; return; }
-      box.hidden = false;
+      if (tab !== 'heute' || running || paused) {
+        if (lastDetailsSig !== 'hidden') { lastDetailsSig = 'hidden'; box.hidden = true; }
+        return;
+      }
       var off = isOfflineNow();
       var manOff = isManualOfflineNow();
       var pend = pendingCountNow();
+      var b = boot();
+      var sess = b && b.session;
+      var exs = sess && Array.isArray(sess.exercises) ? sess.exercises : [];
+      var eff = effectiveAnswers();
+      var canSync = pend > 0 && !off && typeof ctx.syncNow === 'function';
+      var sig = JSON.stringify({
+        off: off, manOff: manOff, pend: pend, canSync: canSync,
+        hasOffSwitch: typeof ctx.setOfflineMode === 'function',
+        hint: eff.hint || '',
+        sessType: sess ? String(sess.sessionType || sess.unitType || '') : '',
+        sessGym: sess && sess.gymId ? String(sess.gymId) : '',
+        sessMin: sess && sess.timeBudgetMin ? Math.round(Number(sess.timeBudgetMin)) : 0,
+        exs: exs.map(function (/** @type {any} */ ex) {
+          var nm = ex && ex.name ? String(ex.name) : (ex && Array.isArray(ex.parts) ? ex.parts.map(function (/** @type {any} */ pt) { return pt && pt.name ? String(pt.name) : ''; }).filter(Boolean).join(' + ') : 'Übung');
+          var cnt = ex && Array.isArray(ex.sets) ? ex.sets.length : (ex && ex.rounds ? Number(ex.rounds) : 0);
+          return [nm, cnt, !!(ex && Array.isArray(ex.parts))];
+        })
+      });
+      if (sig === lastDetailsSig && box.childNodes && box.childNodes.length) {
+        box.hidden = false;
+        return;
+      }
+      lastDetailsSig = sig;
+      box.textContent = '';
+      box.hidden = false;
       var statusBadge = manOff ? 'Offline-Modus' : (off ? 'Keine Verbindung' : 'Online');
       var sumText = 'Offline-Modus & Synchronisierung · ' + statusBadge + (pend > 0 ? ' · ' + pend + ' offen' : '');
       var offBody = [];
@@ -456,20 +472,18 @@ var TcFlow = (function () {
           : 'Online: Einträge werden automatisch übertragen. Bei schlechtem Empfang im Studio kannst du den Offline-Modus aktivieren.');
       offBody.push(h('p', { class: 'hint' }, explain));
       offBody.push(h('p', { class: 'hint', id: 'flow-queue-info' }, pend === 0 ? 'Alle Einträge sind synchronisiert.' : (pend === 1 ? '1 Eintrag wartet lokal auf Übertragung.' : pend + ' Einträge warten lokal auf Übertragung.')));
-      if (pend > 0 && !off && typeof ctx.syncNow === 'function') {
+      if (canSync) {
         offBody.push(h('button', { type: 'button', id: 'flow-sync-btn', onclick: function () { Promise.resolve(ctx.syncNow()).then(function () { renderDetailsCards(); }, function () { renderDetailsCards(); }); } }, 'Jetzt übertragen'));
       }
-      var detOff = h('details', { class: 'tc-fold', id: 'flow-fold-offline', open: foldOpen.offline }, [
-        h('summary', { class: 'tc-fold-sum', onclick: function () { foldOpen.offline = !foldOpen.offline; } }, sumText),
+      var detOff = h('details', { class: 'tc-fold', id: 'flow-fold-offline', open: foldOpen.offline, ontoggle: function (/** @type {any} */ ev) {
+        foldOpen.offline = !!(ev && ev.target && typeof ev.target.open === 'boolean' ? ev.target.open : detOff.open);
+      } }, [
+        h('summary', { class: 'tc-fold-sum' }, sumText),
         h('div', { class: 'tc-fold-body' }, offBody)
       ]);
       box.appendChild(detOff);
 
       // Detail-Karte 2: Tages-Vorschau & Kontext (collapsible)
-      var b = boot();
-      var sess = b && b.session;
-      var exs = sess && Array.isArray(sess.exercises) ? sess.exercises : [];
-      var eff = effectiveAnswers();
       var prevSum = 'Tages-Vorschau & Kontext · ' + (exs.length ? (String(sess.sessionType || sess.unitType || 'Einheit') + ' (' + exs.length + ' Übungen)') : 'Kein Plan zwischengespeichert');
       var prevBody = [];
       if (eff.hint) prevBody.push(h('p', { class: 'hint' }, eff.hint));
@@ -484,8 +498,10 @@ var TcFlow = (function () {
       } else {
         prevBody.push(h('p', { class: 'hint' }, 'Noch kein Tagesplan zwischengespeichert – im Training kannst du Übungen jederzeit frei hinzufügen.'));
       }
-      var detPrev = h('details', { class: 'tc-fold', id: 'flow-fold-preview', open: foldOpen.preview }, [
-        h('summary', { class: 'tc-fold-sum', onclick: function () { foldOpen.preview = !foldOpen.preview; } }, prevSum),
+      var detPrev = h('details', { class: 'tc-fold', id: 'flow-fold-preview', open: foldOpen.preview, ontoggle: function (/** @type {any} */ ev) {
+        foldOpen.preview = !!(ev && ev.target && typeof ev.target.open === 'boolean' ? ev.target.open : detPrev.open);
+      } }, [
+        h('summary', { class: 'tc-fold-sum' }, prevSum),
         h('div', { class: 'tc-fold-body' }, prevBody)
       ]);
       box.appendChild(detPrev);

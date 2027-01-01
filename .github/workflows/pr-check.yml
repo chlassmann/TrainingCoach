@@ -19,10 +19,27 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install --no-audit --no-fund
+          cache: npm
+          cache-dependency-path: webapp/package-lock.json
+      - name: Install root dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+      - name: Install webapp dependencies
+        working-directory: webapp
+        run: npm ci --no-audit --no-fund
       - run: npm run lint
       - run: npm run build
-      - name: Run tests
+      - name: Check and test webapp
+        working-directory: webapp
+        run: |
+          npm run typecheck
+          npm run lint
+          npm test
+      - name: Run root tests
         run: |
           for f in tests/*_test.mjs; do
             echo "::group::$f"
