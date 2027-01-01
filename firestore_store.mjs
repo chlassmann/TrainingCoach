@@ -1040,10 +1040,10 @@ export async function loadTableFromMetaDoc(idToken, uid, tDoc, previous = null) 
  * Like loadSingleTable, but returns `cached` unchanged (no chunk reads) when the table's meta `updatedAt` still matches it.
  * @param {string} idToken @param {string} uid @param {string} title
  * @param {{ values: any[][], persistedState: Map<string, any> } | null} cached
+ * @param {string} [tableId] existing document ID, when it differs from the title-derived ID
  * @returns {Promise<{ values: any[][], persistedState: Map<string, any>, unchanged: boolean }>}
  */
-export async function loadSingleTableIfChanged(idToken, uid, title, cached) {
-  const tableId = toTableId(title);
+export async function loadSingleTableIfChanged(idToken, uid, title, cached, tableId = toTableId(title)) {
   let doc = null;
   try {
     doc = await fsFetchJson(

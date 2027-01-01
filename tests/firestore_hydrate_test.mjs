@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hasWorkspaceTables, hydrateFirestoreWorkspace, loadTableFromMetaDoc, workspaceHasUserData } from '../firestore_store.mjs';
+import { hasWorkspaceTables, hydrateFirestoreWorkspace, loadSingleTableIfChanged, loadTableFromMetaDoc, workspaceHasUserData } from '../firestore_store.mjs';
+import { createWorkspaceCache } from '../workspace_cache.mjs';
 
 function fsValue(value) {
   if (Array.isArray(value)) return { arrayValue: { values: value.map(fsValue) } };
@@ -150,6 +151,47 @@ test('workspace hydrate can disable lazy tables for bulk operations', async () =
     assert.equal(snapshot.persistedState.has('Sets'), true);
   } finally {
     m.restore();
+  }
+});
+
+test('lazy hydration refreshes a renamed table by its retained document ID', async () => {
+  const real = globalThis.fetch;
+  const requests = [];
+  const renamed = tableDoc('AppLog', [0]);
+  renamed.name = renamed.name.replace('/AppLog', '/OldLog');
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url: String(url), method: init.method, body: init.body });
+    const payload = init.method === 'GET' ? renamed : [{ document: chunk(0, [['a', 'fresh']]) }];
+    return { ok: true, status: 200, text: async () => JSON.stringify(payload) };
+  };
+  try {
+    const replaced = [];
+    const cache = createWorkspaceCache({
+      hydrate: async () => ({
+        meta: { tabs: [] },
+        tabs: [{ title: 'AppLog', lazy: true, values: [['Id']], metaDoc: { id: 'OldLog', data: {} } }],
+        persistedState: new Map(),
+      }),
+      listChanged: async () => ({ docs: [], readTime: '' }),
+      loadTableFromMetaDoc,
+      loadTableFresh: loadSingleTableIfChanged,
+      saveTables: async () => {},
+      createRuntime: () => ({ replaceSheetData: (title, values) => replaced.push([title, values]) }),
+      isSystemTable: () => false,
+      systemPropsTable: '_sys_props',
+      notInitialized: () => new Error('not initialized'),
+    });
+    const entry = await cache.get('u1', 'tok', 'owner');
+    await cache.ensureTables('u1', 'tok', ['AppLog']);
+    assert.match(requests[0].url, /tables\/OldLog$/);
+    assert.match(requests[1].url, /tables\/OldLog:runQuery$/);
+    const filters = JSON.parse(requests[1].body).structuredQuery.where.compositeFilter.filters;
+    assert.equal(filters.find((f) => f.fieldFilter.field.fieldPath === 'tableId').fieldFilter.value.stringValue, 'OldLog');
+    assert.deepEqual(replaced, [['AppLog', [['Id', 'Value'], ['a', 'fresh']]]]);
+    assert.equal(entry.persistedState.get('OldLog').metaUpdatedAt, '2026-01-01T00:00:00.000Z');
+    assert.equal(entry.persistedState.has('AppLog'), false);
+  } finally {
+    globalThis.fetch = real;
   }
 });
 

@@ -34,7 +34,7 @@ export const CHANGE_QUERY_LIMIT = 200;
  *   hydrate: (idToken: string, uid: string) => Promise<any>,
  *   listChanged: (idToken: string, uid: string, sinceIso: string) => Promise<{ docs: Array<{id: string, data: any}>, readTime: string }>,
  *   loadTableFromMetaDoc: (idToken: string, uid: string, doc: {id: string, data: any}, previous?: any) => Promise<{ tableId: string, title: string, values: any[][], persisted: any }>,
- *   loadTableFresh: (idToken: string, uid: string, title: string, cached: null) => Promise<{ values: any[][], persistedState: Map<string, any> }>,
+ *   loadTableFresh: (idToken: string, uid: string, title: string, cached: null, tableId: string) => Promise<{ values: any[][], persistedState: Map<string, any> }>,
  *   saveTables: (idToken: string, uid: string, tables: Array<{ title: string, values: any[][] }>, persistedState: Map<string, any>) => Promise<any>,
  *   createRuntime: (snapshot: any, ownerEmail: string) => any,
  *   isSystemTable: (title: string) => boolean,
@@ -107,12 +107,12 @@ export function createWorkspaceCache(deps) {
         if (!lazy || lazy.loaded) return;
         if (!lazy.loading) {
           lazy.loading = (async () => {
-            const fresh = await deps.loadTableFresh(idToken, uid, title, null);
-            const tableId = fresh.persistedState.keys().next().value || lazy.doc?.id || title;
-            const values = fresh.values.length ? fresh.values : lazy.headerValues.slice(0, 1);
+            const tableId = lazy.doc.id;
+            const fresh = await deps.loadTableFresh(idToken, uid, title, null, tableId);
+            if (!fresh.persistedState.has(tableId)) throw new Error(`Lazy table ${title} no longer exists`);
+            const values = fresh.values;
             entry.runtime.replaceSheetData(title, values);
-            if (fresh.persistedState.has(tableId)) entry.persistedState.set(tableId, fresh.persistedState.get(tableId));
-            else entry.persistedState.delete(tableId);
+            entry.persistedState.set(tableId, fresh.persistedState.get(tableId));
             lazy.doc = null;
             lazy.loaded = true;
             lazy.headerValues = values.slice(0, 1);

@@ -268,6 +268,26 @@ test('a lazy load fetches current table metadata before reading chunks', async (
   assert.equal(s.cache.peek('u').persistedState.get('AppLog').metaUpdatedAt, 'T2');
 });
 
+test('a missing lazy table remains unloaded instead of being replaced by its header', async () => {
+  const s = lazySetup({
+    loadTableFresh: async () => ({ values: [], persistedState: new Map() }),
+  });
+  const entry = await s.cache.get('u', 'tok', 'e');
+  await assert.rejects(s.cache.ensureTables('u', 'tok', ['AppLog']), /no longer exists/);
+  assert.deepEqual(s.replaced, []);
+  assert.equal(entry.lazyTables.get('AppLog').loaded, false);
+  assert.equal(entry.lazyTables.get('AppLog').doc.id, 'AppLog');
+});
+
+test('a cleared lazy table uses the current empty matrix rather than stale headers', async () => {
+  const s = lazySetup({
+    loadTableFresh: async () => ({ values: [], persistedState: new Map([['AppLog', { metaUpdatedAt: 'T2' }]]) }),
+  });
+  await s.cache.get('u', 'tok', 'e');
+  await s.cache.ensureTables('u', 'tok', ['AppLog']);
+  assert.deepEqual(s.replaced, [['AppLog', []]]);
+});
+
 test('a foreign change updates an unloaded lazy table meta without reading its chunks', async () => {
   const s = lazySetup({
     loadTableFresh: async () => ({ values: [['new']], persistedState: new Map([['AppLog', { metaUpdatedAt: 'T2' }]]) }),
